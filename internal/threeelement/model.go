@@ -25,6 +25,14 @@ var (
 	// behaviour in GenerateCRUDGaps, so it is closed for the same reason.
 	crossReferenceKindList = []string{"business-to-function", "function-to-data", "data-to-data", "business-to-data"}
 	crossReferenceKinds    = sliceToSet(crossReferenceKindList)
+
+	// modelEffects is the closed vocabulary of a model's Effect. A model
+	// document can only declare that it is a read-only projection; no reader in
+	// this package grants or evaluates a write authority, so a value claiming
+	// one would be a declaration nothing acts on. Validate reports it instead of
+	// accepting it silently (#6212).
+	modelEffectList = []string{EffectReadOnly}
+	modelEffects    = sliceToSet(modelEffectList)
 )
 
 // sliceToSet turns a vocabulary into a lookup set without a second list to keep
@@ -268,6 +276,21 @@ func (m ThreeElementModel) Index() (map[string]DataElement, map[string]FunctionE
 // Validate runs structural checks and returns diagnostics.
 func (m ThreeElementModel) Validate() []Diagnostic {
 	var diags []Diagnostic
+	// A declared Effect that names no write authority this package can honour
+	// is reported instead of accepted silently. No reader grants or evaluates
+	// one, so a model that says "write-allowed" would carry a promise nothing
+	// acts on; an empty Effect means the declaration is absent, which is the
+	// same state NewThreeElementModel starts from (#6212).
+	if m.Effect != "" {
+		if _, ok := modelEffects[m.Effect]; !ok {
+			diags = append(diags, Diagnostic{
+				Code:       "UNKNOWN_MODEL_EFFECT",
+				Severity:   "warning",
+				Message:    fmt.Sprintf("model effect %q is not one of %s; no reader in this package grants a write effect, so the declaration is carried and not acted on", m.Effect, strings.Join(modelEffectList, ", ")),
+				SubjectIDs: []string{m.ModelID},
+			})
+		}
+	}
 	// Detect collisions against the source arrays before looking anything up.
 	// Code values are literal so repository-wide diagnostic coverage verifies
 	// each public diagnostic contract against its independent test.

@@ -14,6 +14,7 @@ import "testing"
 // projected as if only one declaration existed.
 func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	model := NewThreeElementModel("probe", "Probe")
+	model.Effect = "not-a-read-only-effect"
 
 	// One data element breaks the data rules: no id, no name, an attribute with
 	// no id and a duplicated attribute id, a relation with no target, a relation
@@ -102,6 +103,7 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 		"UNKNOWN_RELATION_KIND":           false,
 		"MISSING_RELATION_KIND":           false,
 		"UNKNOWN_CROSS_REF_KIND":          false,
+		"UNKNOWN_MODEL_EFFECT":            false,
 		"DUPLICATE_ATTRIBUTE_ID":          false,
 		"DUPLICATE_RELATION_ID":           false,
 		"EMPTY_RELATION_ID":               false,
@@ -132,6 +134,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"EMPTY_CROSS_REF_ID", "UNKNOWN_CROSS_REF_FROM", "UNKNOWN_CROSS_REF_TO",
 		"UNKNOWN_CRUD_FUNCTION", "UNKNOWN_CRUD_DATA", "EMPTY_CRUD_DEFINITION",
 		"UNKNOWN_RELATION_KIND", "MISSING_RELATION_KIND", "UNKNOWN_CROSS_REF_KIND",
+		"UNKNOWN_MODEL_EFFECT",
 		"DUPLICATE_ATTRIBUTE_ID", "DUPLICATE_RELATION_ID", "EMPTY_RELATION_ID",
 		"DUPLICATE_CROSS_REF_ID", "DUPLICATE_CRUD_ID",
 	}
@@ -142,7 +145,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 29 {
+	if len(covered) != 30 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }
