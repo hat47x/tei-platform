@@ -25,6 +25,10 @@ const (
 	// uses, so a caller that holds either token reads one value for "the
 	// Workspace changed under me".
 	InspectionStaleSnapshot = "STALE_SNAPSHOT"
+	// InspectionSnapshotUnsupported means a selected read-only Provider has no
+	// supported operation that re-reads the current Source before comparing
+	// an expected snapshot. It is not a Writer or Review capability.
+	InspectionSnapshotUnsupported = "SNAPSHOT_UNSUPPORTED"
 )
 
 type InspectionError struct {
