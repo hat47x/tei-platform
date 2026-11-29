@@ -46,6 +46,7 @@ on:
       - 'cmd/tei/every_within_real_db_test.go'
       - 'cmd/tei/cross_source_assignment_pg_test.go'
       - 'cmd/tei/crosssource_typed_real_db_test.go'
+      - 'cmd/tei/typed_absent_mapping_real_db_test.go'
       - 'cmd/tei/crosssource_truth_any_real_db_test.go'
       - 'cmd/tei/typed_row_empty_relation_pg_test.go'
       - 'testdata/destination-order-change/**'
@@ -101,6 +102,7 @@ on:
       - 'cmd/tei/every_within_real_db_test.go'
       - 'cmd/tei/cross_source_assignment_pg_test.go'
       - 'cmd/tei/crosssource_typed_real_db_test.go'
+      - 'cmd/tei/typed_absent_mapping_real_db_test.go'
       - 'cmd/tei/crosssource_truth_any_real_db_test.go'
       - 'cmd/tei/typed_row_empty_relation_pg_test.go'
       - 'testdata/destination-order-change/**'
@@ -206,6 +208,7 @@ jobs:
             cmd/tei/cli_view_environment_test.go cmd/tei/destination_order_runtime_pg_test.go \
             cmd/tei/operator_multi_input_pg_test.go \
             cmd/tei/row_scoped_operator_pg_test.go \
+            cmd/tei/typed_absent_mapping_real_db_test.go \
             cmd/tei/crosssource_operator_real_db_test.go \
             cmd/tei/presence_row_rule_real_db_test.go \
             cmd/tei/typed_row_rule_real_db_test.go \
@@ -295,7 +298,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/go-test.log"
-          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$' ./cmd/tei | tee -a "$log"
+          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$' ./cmd/tei | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
@@ -414,6 +417,7 @@ jobs:
             'TestACrossSourceAssignmentIsReadByTheEvaluator/order_1002'
             'TestATypedCrossSourceAssignmentIsReadByTheEvaluator'
             'TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows'
+            'TestATypedAbsentMappingDecidesRealPostgresRows'
             'TestARowScopedTruthRuleDecidesRealPostgresRows'
             'TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead'
             'TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows/1001'
