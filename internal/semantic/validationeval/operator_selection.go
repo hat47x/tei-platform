@@ -569,6 +569,10 @@ func BuiltinImplementations() []NamedImplementation {
 			// section 8).
 			ID:    "tei.text.every-same-as",
 			Input: semantic.OperatorInputText,
+			// The row form reads the same `empty` name as the one-record form:
+			// a row that holds no text holds the text of length zero (section
+			// 8.7).
+			AbsentValue: absentEmptyText,
 			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
 				values, ok := rows["value"]
 				if !ok {
@@ -624,6 +628,9 @@ func BuiltinImplementations() []NamedImplementation {
 			// row's own reason.
 			ID:    "tei.truth.every-is-true",
 			Input: semantic.OperatorInputTruth,
+			// The row form reads the same `false` name as the one-record form:
+			// a row that holds no truth does not hold true (section 8.7).
+			AbsentValue: absentFalseTruth,
 			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
 				values, ok := rows["value"]
 				if !ok {
@@ -722,13 +729,7 @@ func BuiltinImplementations() []NamedImplementation {
 			// zero, only when the declaration (or the rule) states
 			// `absent as empty`. Any other name is refused, so an absence keeps
 			// its own reason (decision section 8.7).
-			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
-				if mapping != "empty" {
-					return nil, false
-				}
-				text := ""
-				return &semantic.OperatorValue{Text: &text}, true
-			},
+			AbsentValue: absentEmptyText,
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				value, ok := values["value"]
 				if !ok {
@@ -755,13 +756,7 @@ func BuiltinImplementations() []NamedImplementation {
 			// does not hold, only when the declaration (or the rule) states
 			// `absent as false`. Any other name is refused, so an absence keeps
 			// its own reason (decision section 8.7).
-			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
-				if mapping != "false" {
-					return nil, false
-				}
-				truth := false
-				return &semantic.OperatorValue{Truth: &truth}, true
-			},
+			AbsentValue: absentFalseTruth,
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				value, ok := values["value"]
 				if !ok {
@@ -1004,4 +999,27 @@ func absentOpenDeadline(mapping string) (*semantic.OperatorValue, bool) {
 		return nil, false
 	}
 	return &semantic.OperatorValue{Date: &day}, true
+}
+
+// absentEmptyText reads the name `empty` as the text of length zero, which is a
+// value the text readers report and the text implementations compare (decision
+// section 8.7). A name the text implementations do not state is refused, so an
+// absence keeps its own reason.
+func absentEmptyText(mapping string) (*semantic.OperatorValue, bool) {
+	if mapping != "empty" {
+		return nil, false
+	}
+	text := ""
+	return &semantic.OperatorValue{Text: &text}, true
+}
+
+// absentFalseTruth reads the name `false` as the truth that does not hold
+// (decision section 8.7). A name the truth implementations do not state is
+// refused, so an absence keeps its own reason.
+func absentFalseTruth(mapping string) (*semantic.OperatorValue, bool) {
+	if mapping != "false" {
+		return nil, false
+	}
+	truth := false
+	return &semantic.OperatorValue{Truth: &truth}, true
 }
