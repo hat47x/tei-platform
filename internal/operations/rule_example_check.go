@@ -46,6 +46,17 @@ type exampleSource struct {
 	row     int
 }
 
+// ReadAttempt states that every value of the example came from one read. The
+// example is one authoring statement: its rows are written together, so a rule
+// that reads two of its items reads them from the same statement rather than
+// from two reads that could disagree about what the records held.
+//
+// It is the answer section 14.2 asks a reader for when a rule reads more than
+// one attribute: a reader that states no attempt leaves that rule undecided.
+func (s exampleSource) ReadAttempt(attribute core.CanonicalID) (string, bool) {
+	return "the example table " + s.example.File, true
+}
+
 func (s exampleSource) column(attribute core.CanonicalID) (int, bool) {
 	for i, item := range s.example.Items {
 		if item.Attribute == attribute {
@@ -67,6 +78,11 @@ func (s exampleSource) ReadNumber(attribute core.CanonicalID) (validationeval.Nu
 	if cell.Text == "" {
 		return validationeval.NumberReading{State: validationeval.ValueNull}, nil
 	}
+	// A cell that writes the word for "not read" is read as not fetched, which
+	// is the state the word states, rather than as a decimal it never was.
+	if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+		return validationeval.NumberReading{State: validationeval.ValueNotFetched}, nil
+	}
 	value, err := semantic.ParseOperatorCaseValue(cell.Text)
 	if err != nil {
 		return validationeval.NumberReading{}, err
@@ -86,6 +102,11 @@ func (s exampleSource) ReadDate(attribute core.CanonicalID) (validationeval.Date
 	if cell.Text == "" {
 		return validationeval.DateReading{State: validationeval.ValueNull}, nil
 	}
+	// A cell that writes the word for "not read" is read as not fetched, which
+	// is the state the word states, rather than as a date it never was.
+	if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+		return validationeval.DateReading{State: validationeval.ValueNotFetched}, nil
+	}
 	date, err := semantic.ParseCalendarDate(cell.Text)
 	if err != nil {
 		return validationeval.DateReading{}, err
@@ -95,6 +116,87 @@ func (s exampleSource) ReadDate(attribute core.CanonicalID) (validationeval.Date
 
 // readCellDate reads the date of one cell of one row. A column the example
 // does not have was not written, so it is not fetched.
+// ReadText reads one text of the example. A column the example does not have
+// was not written, so it is not fetched; an empty cell is a record that holds no
+// text; the word for "not read" is that state. The cell states the text with
+// the quotes section 8.3 fixes, so an empty quoted text is a value of length
+// zero and stays apart from a record that holds no value.
+func (s exampleSource) ReadText(attribute core.CanonicalID) (validationeval.TextReading, error) {
+	if s.row < 0 {
+		return validationeval.TextReading{}, fmt.Errorf("a rule about all the rows asked for the single value %s", attribute)
+	}
+	column, written := s.column(attribute)
+	if !written {
+		return validationeval.TextReading{State: validationeval.ValueNotFetched}, nil
+	}
+	cell := s.example.Rows[s.row][column]
+	if cell.Text == "" {
+		return validationeval.TextReading{State: validationeval.ValueNull}, nil
+	}
+	if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+		return validationeval.TextReading{State: validationeval.ValueNotFetched}, nil
+	}
+	value, err := semantic.ParseOperatorTextValue(cell.Text)
+	if err != nil {
+		return validationeval.TextReading{}, err
+	}
+	return validationeval.TextReading{State: validationeval.ValuePresent, Value: value}, nil
+}
+
+// ReadTruth reads one truth of the example. A column the example does not have
+// was not written, so it is not fetched; an empty cell is a record that holds no
+// truth; the word for "not read" is that state. The cell states the truth as the
+// words true and false, never as a number.
+func (s exampleSource) ReadTruth(attribute core.CanonicalID) (validationeval.TruthReading, error) {
+	if s.row < 0 {
+		return validationeval.TruthReading{}, fmt.Errorf("a rule about all the rows asked for the single value %s", attribute)
+	}
+	column, written := s.column(attribute)
+	if !written {
+		return validationeval.TruthReading{State: validationeval.ValueNotFetched}, nil
+	}
+	cell := s.example.Rows[s.row][column]
+	if cell.Text == "" {
+		return validationeval.TruthReading{State: validationeval.ValueNull}, nil
+	}
+	if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+		return validationeval.TruthReading{State: validationeval.ValueNotFetched}, nil
+	}
+	value, err := semantic.ParseOperatorTruthValue(cell.Text)
+	if err != nil {
+		return validationeval.TruthReading{}, err
+	}
+	return validationeval.TruthReading{State: validationeval.ValuePresent, Value: value}, nil
+}
+
+// ReadAny reads one value of an `any` input of the example. The cell's writing
+// decides the type, so an unquoted 100 and a quoted "100" are different values
+// and the value carries which one it was.
+func (s exampleSource) ReadAny(attribute core.CanonicalID) (validationeval.AnyReading, error) {
+	if s.row < 0 {
+		return validationeval.AnyReading{}, fmt.Errorf("a rule about all the rows asked for the single value %s", attribute)
+	}
+	column, written := s.column(attribute)
+	if !written {
+		return validationeval.AnyReading{State: validationeval.ValueNotFetched}, nil
+	}
+	cell := s.example.Rows[s.row][column]
+	if cell.Text == "" {
+		return validationeval.AnyReading{State: validationeval.ValueNull}, nil
+	}
+	if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+		return validationeval.AnyReading{State: validationeval.ValueNotFetched}, nil
+	}
+	value, err := semantic.ParseOperatorInputValue(semantic.OperatorInputAny, cell.Text)
+	if err != nil {
+		return validationeval.AnyReading{}, err
+	}
+	if value.Any == nil {
+		return validationeval.AnyReading{}, fmt.Errorf("%q is not a value of any single type", cell.Text)
+	}
+	return validationeval.AnyReading{State: validationeval.ValuePresent, Value: *value.Any}, nil
+}
+
 func (s exampleSource) readCellDate(row int, attribute core.CanonicalID) (validationeval.DateReading, error) {
 	column, written := s.column(attribute)
 	if !written {
@@ -122,9 +224,31 @@ func (s exampleSource) ReadPresence(attribute core.CanonicalID) (validationeval.
 	if !written {
 		return validationeval.PresenceReading{State: validationeval.ValueNotFetched}, nil
 	}
-	if s.example.Rows[s.row][column].Text == "" {
+	cell := s.example.Rows[s.row][column]
+	// Section 8.3 fixes the two words a presence cell states: `present` means
+	// the record holds a value, and `absent` means it holds none. The word has
+	// to be read before the fallback below, or `absent` would be answered as a
+	// value that is there, which states the opposite of what the author wrote.
+	switch cell.Text {
+	case semantic.OperatorCasePresencePresent:
+		return validationeval.PresenceReading{State: validationeval.ValuePresent}, nil
+	case semantic.OperatorCasePresenceAbsent:
 		return validationeval.PresenceReading{State: validationeval.ValueNull}, nil
 	}
+	if cell.Text == "" {
+		return validationeval.PresenceReading{State: validationeval.ValueNull}, nil
+	}
+	// Section 8.3: the writing for "not read" does not depend on the input's
+	// type, so a cell that states the word is a row nobody read rather than a
+	// row that holds a value. Reading it as present would answer the presence
+	// question from a value nobody looked at, which is the same mistake the
+	// number path already avoids (it checks this word before parsing a decimal).
+	if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+		return validationeval.PresenceReading{State: validationeval.ValueNotFetched}, nil
+	}
+	// Any other written cell states that the record holds a value: the table
+	// already writes a cell per item, and a presence column's other cells are
+	// the author's way of saying the item is there.
 	return validationeval.PresenceReading{State: validationeval.ValuePresent}, nil
 }
 
@@ -158,6 +282,114 @@ func (s exampleSource) ReadRelationPeriods(relation, start, end, group core.Cano
 			}
 		}
 		reading.Rows = append(reading.Rows, period)
+	}
+	return reading, nil
+}
+
+// ReadTypedRows reads one input's column over every row of the example in the
+// type the declaration states. An example is the whole record set it states, so
+// the coverage is complete. A column the example does not have was not written,
+// so every row is not fetched; an empty cell is a row that holds no value; the
+// word for "not read" is that state. A cell that is not the input's type is
+// refused with the text it holds, so the author can find the cell.
+//
+// A rule about one record cannot ask this: its operator reads one record, and
+// the example says which row that is.
+func (s exampleSource) ReadTypedRows(input semantic.OperatorInputDeclaration, relation, attribute core.CanonicalID) (validationeval.TypedRowReading, error) {
+	if s.row >= 0 {
+		return validationeval.TypedRowReading{}, fmt.Errorf("a rule about one record asked for the rows of relation %s", relation)
+	}
+	column, written := s.column(attribute)
+	reading := validationeval.TypedRowReading{
+		Coverage: validationeval.CoverageComplete,
+		State:    validationeval.ValuePresent,
+		Values:   make([]validationeval.RowValueReading, 0, len(s.example.Rows)),
+	}
+	for _, row := range s.example.Rows {
+		switch {
+		case !written:
+			reading.Values = append(reading.Values, validationeval.RowValueReading{State: validationeval.ValueNotFetched})
+		case row[column].Text == "":
+			reading.Values = append(reading.Values, validationeval.RowValueReading{State: validationeval.ValueNull})
+		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
+			reading.Values = append(reading.Values, validationeval.RowValueReading{State: validationeval.ValueNotFetched})
+		default:
+			value, err := semantic.ParseOperatorInputValue(input.Type, row[column].Text)
+			if err != nil {
+				return validationeval.TypedRowReading{}, err
+			}
+			reading.Values = append(reading.Values, validationeval.RowValueReading{State: validationeval.ValuePresent, Value: value})
+		}
+	}
+	return reading, nil
+}
+
+// ReadRelationNumbers reads one numeric attribute over every row of the
+// example. The author wrote the rows the example has, so the coverage is
+// complete: an example is the whole record set it states, not a page of a
+// larger one. A column the example does not have was not written, so every row
+// is not fetched; an empty cell is a row that holds no value.
+//
+// A rule about one record cannot ask this: its operator reads one record, and
+// the example says which row that is.
+// ReadRelationPresence reads whether one item holds a value in every row of the
+// example table. A row-set example states records, so its cell states the item's
+// own value: a written cell is a value the record holds, an empty cell is a
+// record that holds none, and the word for "not read" is that state (section
+// 8.3). The rows of the example are the rows of the relation the mark names.
+func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID) (validationeval.PresenceRowsReading, error) {
+	if s.row >= 0 {
+		return validationeval.PresenceRowsReading{}, fmt.Errorf("a rule about one record asked for the rows of relation %s", relation)
+	}
+	column, written := s.column(attribute)
+	reading := validationeval.PresenceRowsReading{Coverage: validationeval.CoverageComplete}
+	for _, row := range s.example.Rows {
+		cell := row[column].Text
+		switch {
+		case !written:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
+		case cell == semantic.OperatorCasePresenceAbsent:
+			// Section 8.3: `absent` states that the record holds no value, so
+			// the presence question is answered "no" for this row. Reading the
+			// word as a value that is there would answer the opposite of what
+			// the author wrote, which is the same mistake the one-record reader
+			// had before it named the two words.
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
+		case cell == "":
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
+		case semantic.IsOperatorCaseNotFetchedWord(cell):
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
+		default:
+			// `present` and any other written cell state that the record holds
+			// a value: the table writes a cell per item, so a cell the author
+			// wrote is their way of saying the item is there.
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+		}
+	}
+	return reading, nil
+}
+
+func (s exampleSource) ReadRelationNumbers(relation, attribute core.CanonicalID) (validationeval.NumberRowsReading, error) {
+	if s.row >= 0 {
+		return validationeval.NumberRowsReading{}, fmt.Errorf("a rule about one record asked for the rows of relation %s", relation)
+	}
+	column, written := s.column(attribute)
+	reading := validationeval.NumberRowsReading{Coverage: validationeval.CoverageComplete}
+	for _, row := range s.example.Rows {
+		switch {
+		case !written:
+			reading.Rows = append(reading.Rows, validationeval.NumberReading{State: validationeval.ValueNotFetched})
+		case row[column].Text == "":
+			reading.Rows = append(reading.Rows, validationeval.NumberReading{State: validationeval.ValueNull})
+		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
+			reading.Rows = append(reading.Rows, validationeval.NumberReading{State: validationeval.ValueNotFetched})
+		default:
+			value, err := semantic.ParseOperatorCaseValue(row[column].Text)
+			if err != nil {
+				return validationeval.NumberRowsReading{}, err
+			}
+			reading.Rows = append(reading.Rows, validationeval.NumberReading{State: validationeval.ValuePresent, Value: value})
+		}
 	}
 	return reading, nil
 }

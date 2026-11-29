@@ -22,6 +22,11 @@ H2（Tool-only）／H3（Product Skill付き）比較試験の**証拠を取得�
 ```bash
 # 0. 回帰テスト（合成のみ）
 node --test "tools/dsh-session-evidence/*.test.mjs"
+#    CIでは tools/repository-node-tests が同じ3ファイルを実行する（#6110）
+#   collect-session.test.mjs は zlib.zstdCompressSync で合成ログを作るため、
+#   zstd を提供する Node（24系で確認）が必要。Node 20.20.2 では
+#   この関数が無く2件が失敗する（実測、2026-11-29）。試験対象のコードは
+#   zstd 非対応の Node でも動くが、この回帰テストは動かない。
 
 # 1. 腕ごとのステージングRootを組む（H2: Skill無し / H3: Skill付き）
 node tools/dsh-session-evidence/build-participant-root.mjs \
@@ -54,7 +59,9 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
 - **argv分類**: 初回許可群（`version`／`commands`／`model catalog`／`inspect`／
   `trace`／`validate`）外（`source-index`・`dbcheck`等）を`outside-initial-readonly-profile`
   として記録。Workspace targetsの混在も記録する。PowerShellの
-  `$exe = ...; & $exe <cmd>` 形式を解決してから分類する
+  `$exe = ...; & $exe <cmd>` 形式を解決し、`go run ./cmd/tei <cmd>` で起動した
+  実行も同じ1件として数える（`viaGoRun`で区別する）。ビルド済み `tei`／`tei.exe`
+  だけを数えると、Goツールチェーン経由の実行が`not-tei`になり実利用が消える（#2509）
 - **Root構築/slot sync**: pin不一致時のbuild拒否、再構築時の腕残留消去、
   tree digestの決定性、改変の検出性
 

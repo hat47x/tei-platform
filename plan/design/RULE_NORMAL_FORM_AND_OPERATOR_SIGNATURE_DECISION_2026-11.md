@@ -391,6 +391,74 @@ type OperatorValue struct {
 
 本節は設計案であり、Parser・意味型・実装の変更や実行済みの証拠ではない。担当は #4359。優先順位は `plan/NOW.md` のままとする。
 
+### 8.5 `presence` 入力を、実装へどの形で渡すか（2026年11月28日、決定）
+
+§3 は入力の型を `number`・`date`・`text`・`truth`・`any` と定め、`presence` を「値の有無を読む入力で、型を問わない」と定めた。§8.4 は型ごとの値を `semantic.OperatorValue` 一つに載せ、実装はその型の欄だけを見ると決めた。**しかし `presence` は値ではなく「値があるか」という状態であり、`OperatorValue` のどの欄にも載らない。** `ParseOperatorInputValue` は `presence` のセルを「値ではない」として拒否しており、`OperatorImplementation` にも `presence` を受ける欄が無い。`presence` の入力を持つ演算子を決める次の変更は、その口を必要とする。本節がそれを決める。
+
+**`presence` の値は、`OperatorValue` に載せない。** `presence` は「値があるかないか」を問う入力であり、値そのものではない。`OperatorValue` の欄に `Presence bool` を足すと、同じ型の中に「値」と「値の有無」が混ざり、`Any` の `Type` が `presence` を持ちうることも含めて、§8.4 の「型ごとの判別」が二つの意味を持つ。**別の欄にする。**
+
+**実装は `map[string]bool` を受け取る。** 欄は `Presence func(values map[string]bool) (bool, error)` である。`true` はその入力の属性が値を一つ持つこと、`false` は持たないことを表す。
+
+**「読んでいない」は実装へ渡さない。** §5 の「値がない・読んでいないの扱いは評価器が一か所で行う」をそのまま適用する。`presence` の読みは三つの状態を持ち、評価器が次のように扱う。
+
+| 読んだ状態 | 意味 | 扱い |
+| --- | --- | --- |
+| `ValuePresent` | 属性は値を一つ持つ | 実装へ `true` を渡す |
+| `ValueNull` | 属性は値を一つも持たない | 実装へ `false` を渡す |
+| `ValueNotFetched` | 誰も読んでいない | 実装を呼ばず、判定不能（`value-not-fetched`） |
+
+**`ValueNull` が判定不能にならない点が、型ごとの値と違う。** 型ごとの入力では「値がない」ことは答えを決められないので判定不能にした（§5）。`presence` の入力では「値がない」こと自体が問いへの答えである。**「値がない」と「読んでいない」を混ぜない**という §5 の要求は、この表で満たしている。
+
+**`presence` を受ける欄は、それだけで一つの形である。** 実装は `Presence` と他のどの欄（`Number`・`Numbers`・`NumberRows`・`Values`・`ValueRows`）も併せて提供しない。§8.4 と同じ理由である——どちらの値で答えるかが曖昧になる。**形の検査の二箇所を直す必要がある。** 一つは「提供する欄の数を数える」箇所へ `Presence` を足すこと。もう一つは `!rowScoped && !hasTyped` の分岐で、これは複数入力の宣言に多値の欄を要求する。`Presence` だけを提供する実装は多値の欄を持たないので、**この条件へ `hasPresence` を足さないと、新しい欄を見る前に拒否される。****行集合の `presence` は本節が決めない**（行ごとの有無をどう運ぶかは別の判断である）。宣言が `of each row` を付けた `presence` 入力を持つ演算子は、本節の変更では拒否する。
+
+**例の表では、`presence` のセルに値の有無を書く。** `presence` は値を問わない入力なので、セルは値を書く場所ではなく**値があるかないかを書く場所**になる。セルに書くのは語 `present`（属性は値を一つ持つ）と語 `absent`（属性は値を一つも持たない）の二つであり、**この二語は §8.1 の一表一例で `presence` の入力を書く唯一の書き方である。** 空のセルは「値がない行」を意味し、入力の値ではないので、`presence` の「値がない」を空のセルで書くことはできない。
+
+**この二語は `truth` の `true`/`false` と混ぜない。** 「属性が値を一つ持つ」と「その値が真である」は別の問いであり、片方から他方を答えることはしない（§3 の `presence` の定義）。`truth` の入力のセルに `present` を書くことも、`presence` の入力のセルに `true` を書くことも、**セルの位置を指して拒否する。**
+
+**例は実装と照合する。** ある `presence` の演算子の実装が `present` に対して `not-satisfied` を答えるなら、その例と実装は食い違っており、**その実装はその演算子の実装ではない**（§8.1 の「実装を選ぶとき、すべての例と照合する」と同じ位置で拒否する）。**例を書かない代わりに実データで確かめる、という扱いにはしない**——`presence` は値ではなく有無を問うので、実データの読みだけでは「この演算子が何を意味するか」を著者が述べる場所が無くなる。
+
+**この節が変えないもの。** §8.3 の型ごとのセルの書き方、§8.4 の `OperatorValue`・`Values`・`ValueRows` はそのままである。新しい結果分類も作らない。
+
+**次のコード変更は、`internal/semantic/validationeval` の `OperatorImplementation` に `Presence func(values map[string]bool) (bool, error)` を足し、`refuseNonNumberInputs` から `presence` の拒否を外し、評価器の `Values` 経路で `StatefulPresenceSource.ReadPresence` を呼んで上の表どおりに値を埋め、形の検査に `Presence` を一つの形として数え、`presence` のセルの二語を例の照合へ通し、出荷実装を一つ足すことである。** 期待は六つ——`presence` の入力を持つ演算子の規則が `ValuePresent` の属性で `satisfied`／`not-satisfied` を返し、`ValueNull` が `false` として実装へ届き、`ValueNotFetched` が実装を呼ばずに判定不能になり、`Presence` と他の欄を併せて提供する実装が拒否され、`presence` のセルの `present` と `absent` が、それぞれ `true` と `false` として実装へ届き、**既存の型ごとの実装とその試験が変更なく通る**。
+
+### 8.6 `presence` 入力の行集合形を、実装へどの形で渡すか（2026年11月28日、決定）
+
+§8.5 は一件の `presence` 入力を `OperatorImplementation.Presence`（`map[string]bool`）へ渡すと決め、**`of each row` を付けた `presence` は本節が決めないとして拒否に残した。** 本節がその残りを決める。
+
+**いまの状態。** `of each row` を付けた `presence` を持つ演算子は、形の検査（`internal/semantic/validationeval/operator.go`）で「no reader reads yet」として拒否されている。**行ごとの有無を読む口が無いためである**——一件の有無を読む `StatefulPresenceSource.ReadPresence` は在るが、関係のすべての行について同じ属性の有無を返す口は無い。
+
+**読者の口を足す。** `StatefulPresenceRowSource` を足し、`ReadRelationPresence(relation, attribute core.CanonicalID) (PresenceRowsReading, error)` を要求する。`PresenceRowsReading` は `Coverage`（読んだ行が関係のすべてか）と、行ごとの `PresenceReading` の並び（読んだ順）を持つ。**行ごとの状態は `ValuePresent`・`ValueNull`・`ValueNotFetched` の三つで、一件の読者と同じ意味である。**
+
+**実装の欄は、行集合の他の形と同じく `Tri` を返す。** `OperatorImplementation` に `PresenceRows func(rows map[string][]PresenceReading) (Tri, error)` を足す。**既存の `ValueRows` が `Tri` を返すのと同じ理由**であり、`refutes on some rows` を持つ宣言では反例の有無がそのまま `TriNo` になる。**新しい結果分類は作らない。**
+
+**「読んでいない」行は、その行の理由として集め、実装を呼んだうえで合成規則へ渡す。** §5 の「値がない・読んでいないの扱いは評価器が一か所で行う」は、**行集合でも既存の数値・型ごとの行集合と同じ場所**（`decideRowScoped`）で行う。**実装を呼ばない、ではない。**
+
+| 行の状態 | 意味 | 扱い |
+| --- | --- | --- |
+| `ValuePresent` | その行は値を一つ持つ | 実装へ `ValuePresent` として渡す |
+| `ValueNull` | その行は値を一つも持たない | 実装へ `ValueNull` として渡す |
+| `ValueNotFetched` | その行を誰も読んでいない | 実装へ渡し、**その行の理由（`value-not-fetched`）を合成規則へ渡す** |
+
+**実装を呼ばないのは、`ValueNotFetched` の行があるからではなく、答えが決まったからではない。** 既存の行集合の合成規則（`decideRowScoped`）は、**見た反例（`TriNo`）を「他が不明でも規則を決める」ものとして扱う**（§6）。**未読の行があるからといって実装を呼ばないと、別の行で見つかった反例を捨てることになる。** したがって次の順で扱う。
+
+1. 行の理由を読んだ順で集める（最初の `ValueNull` または `ValueNotFetched`）
+2. **実装を呼ぶ**
+3. **合成規則**で、`TriNo`（反例を見た）は理由に関わらず `not-satisfied`、`TriYes` は理由があれば判定不能、`TriMaybe` は理由をそのまま返す
+
+**この合成規則は既存の行集合の型（数値・型ごと）と同じであり、新しいものを作らない。** 一件の `presence`（§8.5）が「`ValueNotFetched` で実装を呼ばず判定不能」としたのは、**一件には見るべき反例が他に無いから**である。**行集合では他の行が反例になりうるので、同じ扱いにしない。**
+
+**一件の規則と違い、`ValueNull` の行は実装へ渡す。** 一件の `presence` でも `ValueNull` は「値がない」という答えとして `false` を渡した（§8.5）。行集合では行ごとの `true`/`false` を並べて渡すので、**`ValueNull` の行を `false` に畳むのは実装の仕事ではなく、値をそのまま渡すのが評価器の仕事**である。**実装は受け取った並びだけを見て `Tri` を返す。**
+
+**`Coverage` は今までどおり扱う。** 読んだ行が関係のすべてでなければ、`TriYes`（反例が無い）は `satisfied` にしない（既存の行集合の規則と同じである）。**部分的に読んだ関係で「反例が無い」を全件の答えとして扱わない。**
+
+**`presence` の行集合の欄は、それだけで一つの形である。** `Presence`（一件）・`PresenceRows`（行集合）と他の欄を併せて提供しない。宣言が `of each row` を付けたかどうかで、どちらの欄を使うかが決まる。
+
+**行集合の例は、§8.1 の表で書く。** セルの語は `present`・`absent`・`not-fetched` の三つであり（§8.3 の「値がないことと読んでいないことは型によらず同じ書き方」）、`presence` の一件の例と同じ語を使う。**行集合の例は、実装と照合する**（§8.1 の「実装を選ぶとき、すべての例と照合する」）。
+
+**この節が変えないもの。** §8.5 の一件の `presence`（`Presence`、`OperatorValue` に載せない、`ValueNotFetched` は判定不能）はそのままである。§8.4 の `ValueRows` とその他の型ごとの行集合もそのままである。**新しい結果分類も作らない。**
+
+**次のコード変更は、`internal/semantic/validationeval` に `StatefulPresenceRowSource`・`PresenceRowsReading` を足し、`OperatorImplementation.PresenceRows` を足し、形の検査の「no reader reads yet」を外して `PresenceRows` を一つの形として数え、評価器の行集合経路で `ReadRelationPresence` を呼んで上の表どおりに判定し、`presence` の行集合の例を照合へ通し、出荷実装を一つ足すことである。** 期待は六つ——`of each row` を付けた `presence` の演算子の規則が実 PostgreSQL の行で `satisfied`／`not-satisfied` を返し、`ValueNull` の行が値なしとして実装へ届き、`ValueNotFetched` の行があるときも実装を呼び、見た反例があれば `not-satisfied`、無ければ判定不能になり、部分的に読んだ関係で反例が無いことが `satisfied` にならず、`present`/`absent`/`not-fetched` の行集合の例が実装と照合され、**既存の行集合の型ごとの実装とその試験が変更なく通る**。
+
 ## 9. 判断：式の入れ子は入れない
 
 規則の入力は項目か定数に限る。`a + b > c`のような入れ子、`let`、`it`、パイプは入れない。

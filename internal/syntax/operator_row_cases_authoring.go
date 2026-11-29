@@ -47,6 +47,17 @@ type OperatorRowCasesAuthoring struct {
 
 // ParseOperatorRowCasesTable reads a marked table as one example of an
 // operator that reads every row.
+// isNoteColumn reports whether the column index is one of the note columns of
+// this table. A note column is not an input, so its cell states no value.
+func isNoteColumn(noteIndexes []int, index int) bool {
+	for _, note := range noteIndexes {
+		if note == index {
+			return true
+		}
+	}
+	return false
+}
+
 func ParseOperatorRowCasesTable(table MarkdownTable) (OperatorRowCasesAuthoring, error) {
 	var out OperatorRowCasesAuthoring
 	words := table.Words
@@ -57,6 +68,20 @@ func ParseOperatorRowCasesTable(table MarkdownTable) (OperatorRowCasesAuthoring,
 	// in the mark, not by a table whose body the author left unwritten.
 	noRows := saysOverNoRows(words)
 	if (len(words) != 5 && !noRows) || words[0].Text != "cases" || words[1].Text != "of" || words[3].Text != "expecting" {
+		// A mark whose words are right but whose answer is missing is refused
+		// as an unknown mark, whose message names the row form's shape and so
+		// the answer word the mark has to carry. That is the right refusal for
+		// it: the table cannot supply the answer, because a row example answers
+		// about the rows together.
+		//
+		// The refusal names the word and points at the mark, because the word
+		// is missing there and the shape is right. An author who reads the
+		// shape instead is sent to a place that needs no repair, so the word is
+		// named with the example that would be right.
+		if len(words) == 4 && words[0].Text == "cases" && words[1].Text == "of" && words[3].Text == "expecting" {
+			return out, &ParseError{Pos: table.Mark.Start, End: table.Mark.End,
+				Msg: "the row example's mark states no answer after `expecting`; a row example answers about the rows together, so write the answer there, for example <!-- tei: cases of " + words[2].Text + " expecting not-satisfied -->"}
+		}
 		return out, &ParseError{Pos: table.Mark.Start, End: table.Mark.End,
 			Msg: "unknown tei mark; the example of an operator that reads every row is marked <!-- tei: cases of <operator> expecting <answer> -->, and an empty relation adds the clause `over no rows`"}
 	}
@@ -85,6 +110,10 @@ func ParseOperatorRowCasesTable(table MarkdownTable) (OperatorRowCasesAuthoring,
 	}
 	out.InputHeaderSpans = map[string]Anchor{}
 	columns := map[string]int{}
+	// The note columns: the names already seen, so a note word written twice is
+	// refused, and the indexes, so a cell under one is not read as a value.
+	noteNames := map[string]bool{}
+	var noteIndexes []int
 	for i, cell := range header {
 		if cell.Text == "" {
 			return out, cellError(cell, "a column header is empty; name one of the operator's inputs")
@@ -92,6 +121,21 @@ func ParseOperatorRowCasesTable(table MarkdownTable) (OperatorRowCasesAuthoring,
 		if cell.Text == "expect" {
 			return out, cellError(cell,
 				"a row example has no expect column; the answer is in the mark, because it is about the rows together")
+		}
+		// A note column states what the rows show, not what an input holds, so
+		// it is not read as an input. It is the same word the one-row-per-
+		// example table treats that way (section 8.1), and the column is kept
+		// for the author rather than parsed: a row example is about the rows
+		// together, and the note says which rows those are. A note word written
+		// twice is refused the way a repeated input column is, because a table
+		// whose columns are read has one column per name.
+		if cell.Text == "note" {
+			if noteNames[cell.Text] {
+				return out, cellError(cell, fmt.Sprintf("column %q appears more than once", cell.Text))
+			}
+			noteNames[cell.Text] = true
+			noteIndexes = append(noteIndexes, i)
+			continue
 		}
 		if _, duplicate := columns[cell.Text]; duplicate {
 			return out, cellError(cell, fmt.Sprintf("column %q appears more than once", cell.Text))
@@ -141,6 +185,9 @@ func ParseOperatorRowCasesTable(table MarkdownTable) (OperatorRowCasesAuthoring,
 		values := map[string]string{}
 		spans := map[string]Anchor{}
 		for _, name := range names {
+			if isNoteColumn(noteIndexes, columns[name]) {
+				continue
+			}
 			cell := row[columns[name]]
 			// A cell states a value of its input's type, the empty text (the
 			// row holds no value), or the word `not-fetched` (the row was not
@@ -150,6 +197,11 @@ func ParseOperatorRowCasesTable(table MarkdownTable) (OperatorRowCasesAuthoring,
 			// text is not the same as an empty text value (section 8.3).
 			switch cell.Text {
 			case semantic.RowCellNoValue, semantic.RowCellNotFetched:
+			// A presence input reads whether a row holds a value, so its cell
+			// states one of the two words rather than a value of a type
+			// (section 8.6). The word is carried as written and read against
+			// the input's type at the Workspace, where the signature is known.
+			case semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent:
 			default:
 				if _, err := semantic.ParseOperatorRowCellValue(cell.Text); err != nil {
 					return out, cellError(cell, fmt.Sprintf("input %q of row %d: %v", name, index+1, err))

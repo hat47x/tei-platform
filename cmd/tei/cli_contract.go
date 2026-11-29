@@ -79,6 +79,13 @@ type cliCommandRecord struct {
 	// A caller that needs "no file writes at all" must also check that none of
 	// these flags was passed. An empty value means the command writes nothing.
 	WriteFlags []string `json:"writeFlags,omitempty"`
+	// Subcommands names the grammar of a parent command that dispatches to
+	// subcommands parsing their own FlagSets. The parent's RequiredFlags and
+	// OptionalFlags stay empty: a subcommand's flag is not the parent's
+	// grammar, so advertising it there would tell a caller to run
+	// `tei three-element -model x`, which the parent refuses. A parent command
+	// with one grammar leaves this empty.
+	Subcommands []cliSubcommandRecord `json:"subcommands,omitempty"`
 }
 
 func commandCatalog() cliCommandCatalog {
@@ -115,6 +122,7 @@ func commandCatalog() cliCommandCatalog {
 		{Name: "rea-evidence", Effect: "read-only", Required: []string{"-analysis-output"}, Optional: []string{"-provider-version", "-view", "-request", "-expected-evidence-id", "-expected-evidence-fingerprint", "-expected-source-revision", "-request-out", "-tool-path"}, Output: "json", SchemaVersion: "tei.cli.rea-evidence/v0", JSONContract: "enveloped", Modes: []string{"evidence", "request", "view", "request-view"}, WriteFlags: []string{"-request-out"}},
 	}
 	fillFlagNameSets(commands)
+	fillSubcommandSets(commands)
 	return cliCommandCatalog{
 		SchemaVersion: "tei.cli.discovery/v0",
 		Scope:         "selected-read-only-commands",
