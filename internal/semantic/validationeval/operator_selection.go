@@ -34,14 +34,34 @@ type NamedImplementation struct {
 	// Numbers is non-nil.
 	Numbers func(values map[string]*big.Rat) (bool, error)
 	// NumberRows decides for an operator whose input reads every row of a
-	// relation. At most one of Number, Numbers, NumberRows and Values is
-	// non-nil.
+	// relation. At most one of Number, Numbers, NumberRows, Values and
+	// ValueRows is non-nil.
 	NumberRows func(rows map[string][]NumberReading) (Tri, error)
+	// ValueRows decides for an operator whose input reads every row of a
+	// relation in a type other than number. It receives, per input name, the
+	// rows that were read in the order they were read, each value carrying the
+	// type it was read as (section 8.4). At most one of Number, Numbers,
+	// NumberRows, Values and ValueRows is non-nil.
+	ValueRows func(rows map[string][]RowValueReading) (Tri, error)
 	// Values decides for an operator whose inputs are of any type. It receives
 	// one value per input name, each carrying the type it was read as
 	// (section 8.4), so a day is decided by the same field that decides a
 	// number and a text.
 	Values func(values map[string]semantic.OperatorValue) (bool, error)
+	// Presence decides for an operator whose input asks whether an attribute
+	// holds a value (decision section 3). It receives, per input name, whether
+	// the record holds a value: true when it holds one, false when it holds
+	// none. At most one of Number, Numbers, NumberRows, Values, ValueRows and
+	// Presence is non-nil.
+	Presence func(present map[string]bool) (bool, error)
+	// PresenceRows decides for an operator whose input asks, of every row of a
+	// relation, whether it holds a value (decision section 15.1). It receives,
+	// per input name, the state of every row in the order the rows were read,
+	// and answers TriYes, TriNo or TriMaybe.
+	//
+	// At most one of Number, Numbers, NumberRows, Values, ValueRows, Presence
+	// and PresenceRows is non-nil.
+	PresenceRows func(rows map[string][]PresenceReading) (Tri, error)
 	// Absent reads an absent value under the mapping the rule named, or
 	// reports that this implementation cannot read that mapping. A shipped
 	// implementation that states none leaves every absence undecided.
@@ -118,6 +138,194 @@ func BuiltinImplementations() []NamedImplementation {
 				}
 				return new(big.Rat), true
 			},
+		},
+		{
+			// tei.number.every-within decides "every row's value is within its
+			// own range". It is the row form of tei.number.within, and it reads
+			// the same three input names: value, low and high. A constant bound
+			// is one value for the whole relation (the evaluator writes it into
+			// every row), so a rule states either a bound column or a limit, and
+			// the comparison is always row against row.
+			//
+			// A range whose low is above its high is a wrong specification, not
+			// an out-of-range row: it is reported and never answered as
+			// not-satisfied. A row whose value or bound was not read leaves the
+			// answer to the composition, so that row's own reason is reported. A
+			// row outside its own range is the counterexample the declaration's
+			// `refutes on some rows` is about, and it is found even when another
+			// row was not read (decision section 8).
+			ID:    "tei.number.every-within",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-within reads an input named \"value\"; the rule supplied no value input")
+				}
+				lows, ok := rows["low"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-within reads an input named \"low\"; the rule supplied no low input")
+				}
+				highs, ok := rows["high"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-within reads an input named \"high\"; the rule supplied no high input")
+				}
+				if len(values) != len(lows) || len(values) != len(highs) {
+					// The three inputs are columns of the same rows, so they must
+					// be the same length. Comparing rows that do not belong
+					// together would answer a question about other records.
+					return TriMaybe, fmt.Errorf("every-within reads %d value rows, %d low rows and %d high rows; all are columns of the same rows",
+						len(values), len(lows), len(highs))
+				}
+				// A row the reader reports as present without a value is a
+				// contract violation, not a row that holds none. It is checked for
+				// every row before any row is compared, so a known counterexample
+				// cannot hide it (decision section 8.1).
+				for index := range values {
+					for name, column := range map[string][]NumberReading{"value": values, "low": lows, "high": highs} {
+						if column[index].State == ValuePresent && column[index].Value == nil {
+							return TriMaybe, fmt.Errorf("every-within reads row %d as present without a %s", index, name)
+						}
+					}
+				}
+				// A low above its high is the same wrong specification on every
+				// row it is stated for, so it is reported before any row is
+				// compared rather than turned into a decided answer.
+				for index := range values {
+					if lows[index].State != ValuePresent || highs[index].State != ValuePresent {
+						continue
+					}
+					if lows[index].Value.Cmp(highs[index].Value) > 0 {
+						return TriMaybe, fmt.Errorf("every-within: row %d states low (%s) above high (%s); the range specification is wrong",
+							index, lows[index].Value.RatString(), highs[index].Value.RatString())
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, low, high := values[index], lows[index], highs[index]
+					if value.State != ValuePresent || low.State != ValuePresent || high.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if value.Value.Cmp(low.Value) < 0 || value.Value.Cmp(high.Value) > 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// A bound that holds no value is read as zero only when the
+			// declaration states `absent as zero` and the rule names it, exactly
+			// as tei.number.within reads it. Any other mapping is refused, so an
+			// absence keeps its own reason.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
+			// tei.number.every-non-negative decides "every row's value is not
+			// negative". It is the row form of tei.number.non-negative, which
+			// already ships for one record; a rule about a column of amounts asks
+			// the same question of every row, and before this the only row form
+			// of a number was a comparison against another column.
+			//
+			// A row that holds no value is not zero: it is a row the operator
+			// was not given a value for, so it answers TriMaybe and the
+			// evaluator reports that row's own reason (section 5). A row that
+			// was not read is the same. A witnessed negative row refutes the
+			// contract however many other rows are unknown, which is the same
+			// rule tei.number.every-at-most follows.
+			ID:    "tei.number.every-non-negative",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-non-negative reads an input named \"value\"; the rule supplied no value input")
+				}
+				// A row the reader reports as present without a value is a
+				// contract violation, not a row that holds none. It is reported
+				// before any row is compared, so a known counterexample cannot
+				// hide it.
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-non-negative reads row %d as present without a value", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					row := values[index]
+					if row.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if row.Value.Sign() < 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// A declaration may state how an absent value is read. This
+			// implementation reads no mapping: "absent is zero" would answer
+			// the question with a value the author never wrote, and zero is
+			// only non-negative by construction.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
+			// tei.number.every-non-zero decides "every row's value is not zero".
+			// It is the row form of tei.number.non-zero, which already ships for
+			// one record; without it a rule about a column of amounts could not
+			// ask the question every one-record form already answers.
+			//
+			// A row that holds no value and a row nobody read are not zero and
+			// not a value either: they leave the answer to the composition
+			// (TriMaybe), so the row's own reason is reported (section 5). A
+			// zero row that was seen refutes the contract however many other
+			// rows are unknown.
+			ID:    "tei.number.every-non-zero",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-non-zero reads an input named \"value\"; the rule supplied no value input")
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-non-zero reads row %d as present without a value", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					row := values[index]
+					if row.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if row.Value.Sign() == 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// An absent value is not zero and is not a value: reading it as zero
+			// would refute the rule from a value the author never wrote, and
+			// reading it as anything else would invent one. This implementation
+			// therefore reads no mapping and leaves the row's own reason.
+			Absent: func(string) (*big.Rat, bool) { return nil, false },
 		},
 		{
 			// tei.number.every-at-most decides "every row's value is at most
@@ -221,10 +429,344 @@ func BuiltinImplementations() []NamedImplementation {
 				return value.Date.Compare(*deadline.Date) >= 0, nil
 			},
 		},
+		{
+			// tei.day.every-not-before decides "every row's day is not before
+			// the deadline's day". It is the row form of tei.day.not-before:
+			// the same two days, asked of every row of a relation instead of
+			// of one record. Both inputs are calendar days, and a day is read
+			// as a day: the reader reports which day each attribute holds, and
+			// this implementation compares the two. A day is never read through
+			// the decimal reader, where `2026-04-01` would not be a value
+			// anyone wrote.
+			//
+			// The deadline may be a column of the rows or one constant for the
+			// whole relation; either way every row is compared against its own
+			// deadline, and one row before its own deadline is the
+			// counterexample the declaration's `refutes on some rows` is about.
+			//
+			// A row whose day or deadline was not read, or holds no value,
+			// answers TriMaybe, so the evaluator reports that row's own reason
+			// instead of reading it as a day this implementation invented. The
+			// rows are all looked at before such a row decides the answer: a
+			// counterexample that was seen is a counterexample however many
+			// rows around it were not read (decision section 8).
+			ID:    "tei.day.every-not-before",
+			Input: semantic.OperatorInputDate,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-not-before reads an input named \"value\"; the rule supplied no value input")
+				}
+				deadlines, ok := rows["deadline"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-not-before reads an input named \"deadline\"; the rule supplied no deadline input")
+				}
+				if len(values) != len(deadlines) {
+					// Both inputs are columns of the same rows, so they must be
+					// the same length. Comparing a short column against a long
+					// one would compare rows that do not belong together.
+					return TriMaybe, fmt.Errorf("every-not-before reads %d value rows and %d deadline rows; both are columns of the same rows", len(values), len(deadlines))
+				}
+				// A row the reader reports as present without a value is a
+				// contract violation, not a value that was absent. It is checked
+				// for every row before any row is compared: a known
+				// counterexample must not hide a violation the reader made
+				// (decision section 8.1).
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("every-not-before reads row %d as present without a day", index)
+					}
+					if deadlines[index].State == ValuePresent && deadlines[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("every-not-before reads row %d as present without a deadline day", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, deadline := values[index], deadlines[index]
+					if value.State != ValuePresent || deadline.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if value.Value.Date.Compare(*deadline.Value.Date) < 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+		},
+		{
+			// tei.text.every-same-as decides "every row's text is exactly the
+			// other text". It is the row form of tei.text.same-as: the same two
+			// texts, asked of every row of a relation instead of of one record.
+			// Both inputs are texts, and a text is read as a text: the reader
+			// reports what each attribute holds, and this implementation
+			// compares the two. A text is never read as a number, so the text
+			// "7" and the number 7 are not the same value and are never
+			// compared.
+			//
+			// One row whose two texts differ is the counterexample the
+			// declaration's `refutes on some rows` is about. A row whose texts
+			// were not read, or holds no text, answers TriMaybe, so the evaluator
+			// reports that row's own reason instead of reading it as a text this
+			// implementation invented. The rows are all looked at before such a
+			// row decides the answer: a counterexample that was seen is a
+			// counterexample however many rows around it were not read (decision
+			// section 8).
+			ID:    "tei.text.every-same-as",
+			Input: semantic.OperatorInputText,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-same-as reads an input named \"value\"; the rule supplied no value input")
+				}
+				others, ok := rows["other"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-same-as reads an input named \"other\"; the rule supplied no other input")
+				}
+				if len(values) != len(others) {
+					return TriMaybe, fmt.Errorf("every-same-as reads %d value rows and %d other rows; both are columns of the same rows", len(values), len(others))
+				}
+				// A row the reader reports as present without a text is a
+				// contract violation, not a text that was absent. It is checked
+				// for every row before any row is compared: a known
+				// counterexample must not hide a violation the reader made
+				// (decision section 8.1).
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputText {
+						return TriMaybe, fmt.Errorf("every-same-as reads row %d as present without a text", index)
+					}
+					if others[index].State == ValuePresent && others[index].Value.Kind() != semantic.OperatorInputText {
+						return TriMaybe, fmt.Errorf("every-same-as reads row %d as present without an other text", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, other := values[index], others[index]
+					if value.State != ValuePresent || other.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if *value.Value.Text != *other.Value.Text {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+		},
+		{
+			// tei.truth.every-is-true decides "every row's truth holds". It is
+			// the row form of tei.truth.is-true: the same truth, asked of every
+			// row of a relation instead of of one record. A truth is read as a
+			// truth, never as the number 1, which would answer a different
+			// question.
+			//
+			// One row that holds false is the counterexample the declaration's
+			// `refutes on some rows` is about. A row whose truth was not read, or
+			// holds no truth, answers TriMaybe, so the evaluator reports that
+			// row's own reason.
+			ID:    "tei.truth.every-is-true",
+			Input: semantic.OperatorInputTruth,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-is-true reads an input named \"value\"; the rule supplied no value input")
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputTruth {
+						return TriMaybe, fmt.Errorf("every-is-true reads row %d as present without a truth", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					if values[index].State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if !*values[index].Value.Truth {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+		},
+		{
+			// tei.any.every-same-as decides "every row's value is exactly the
+			// other value". It is the row form of tei.any.same-as, and it keeps
+			// the same rule about kinds: an `any` value carries the type it was
+			// read as, so a number and a text that spell the same characters are
+			// different values and are never the same.
+			//
+			// One row whose two values differ is the counterexample. A row whose
+			// value was not read answers TriMaybe, so the evaluator reports that
+			// row's own reason.
+			ID:    "tei.any.every-same-as",
+			Input: semantic.OperatorInputAny,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-same-as reads an input named \"value\"; the rule supplied no value input")
+				}
+				others, ok := rows["other"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-same-as reads an input named \"other\"; the rule supplied no other input")
+				}
+				if len(values) != len(others) {
+					return TriMaybe, fmt.Errorf("every-same-as reads %d value rows and %d other rows; both are columns of the same rows", len(values), len(others))
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputAny {
+						return TriMaybe, fmt.Errorf("every-same-as reads row %d as present without a value", index)
+					}
+					if others[index].State == ValuePresent && others[index].Value.Kind() != semantic.OperatorInputAny {
+						return TriMaybe, fmt.Errorf("every-same-as reads row %d as present without an other value", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, other := values[index], others[index]
+					if value.State != ValuePresent || other.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					same, err := sameAnyOperatorValue(value.Value, other.Value)
+					if err != nil {
+						return TriMaybe, err
+					}
+					if !same {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+		},
+		{
+			// tei.text.same-as decides "the text holds exactly the other text".
+			// Both inputs are texts, and a text is read as a text: the reader
+			// reports what each attribute holds, and this implementation
+			// compares the two. A text is never read as a number, so the text
+			// "7" and the number 7 are not the same value and are never
+			// compared.
+			//
+			// Two spellings of one text are one text, because the reader
+			// reports the text and not its spelling. The empty text is a value
+			// of length zero, so a record that holds it and a record that holds
+			// no text are different states and only the first is asked about
+			// here (decision section 8.3).
+			ID:    "tei.text.same-as",
+			Input: semantic.OperatorInputText,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value, ok := values["value"]
+				if !ok {
+					return false, fmt.Errorf("same-as reads an input named \"value\"; the rule supplied no value input")
+				}
+				other, ok := values["other"]
+				if !ok {
+					return false, fmt.Errorf("same-as reads an input named \"other\"; the rule supplied no other input")
+				}
+				if value.Text == nil || other.Text == nil {
+					return false, fmt.Errorf("same-as reads two texts; one of its inputs was not read as a text")
+				}
+				return *value.Text == *other.Text, nil
+			},
+		},
+		{
+			// tei.truth.is-true decides "the truth holds". A truth is read as a
+			// truth: the reader reports whether the attribute holds true, and
+			// this implementation answers that. A truth is never read as the
+			// number 1, which would answer a different question.
+			ID:    "tei.truth.is-true",
+			Input: semantic.OperatorInputTruth,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value, ok := values["value"]
+				if !ok {
+					return false, fmt.Errorf("is-true reads an input named \"value\"; the rule supplied no value input")
+				}
+				if value.Truth == nil {
+					return false, fmt.Errorf("is-true reads a truth; its input was not read as a truth")
+				}
+				return *value.Truth, nil
+			},
+		},
+		{
+			// tei.any.same-as decides "the value holds exactly the other
+			// value", for inputs declared `any`. A value of an `any` input
+			// keeps the type it was read as, so the comparison reads the kind
+			// from there: a number and a text that spell the same characters
+			// are different values and are never the same.
+			ID:    "tei.any.same-as",
+			Input: semantic.OperatorInputAny,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				return anySameAs(values)
+			},
+		},
+		{
+			// tei.presence.is-present decides "the attribute holds a value".
+			// It is the shipped implementation of a presence input: the reader
+			// states whether the record holds a value, and this answers that
+			// question. A record that holds no value is an answer (it does not
+			// hold one), so the rule is refuted there rather than left
+			// undecided; only a value nobody read leaves the rule undecided,
+			// and the evaluator settles that before an implementation is asked.
+			ID:    "tei.presence.is-present",
+			Input: semantic.OperatorInputPresence,
+			Presence: func(present map[string]bool) (bool, error) {
+				value, ok := present["value"]
+				if !ok {
+					return false, fmt.Errorf("is-present reads an input named \"value\"; the rule supplied no value input")
+				}
+				return value, nil
+			},
+		},
+		{
+			// tei.presence.every-present decides "every row of the relation
+			// holds a value". It is the row form of is-present: the same
+			// question, asked of a column instead of one record (section 15.1).
+			//
+			// A row that holds no value is a counterexample, so it answers
+			// TriNo; a row nobody read leaves the answer unknown unless a
+			// counterexample was already seen, which is what TriMaybe says and
+			// what the evaluator composes with Coverage and the operator's
+			// `refutes on some rows` statement.
+			ID:    "tei.presence.every-present",
+			Input: semantic.OperatorInputPresence,
+			PresenceRows: func(rows map[string][]PresenceReading) (Tri, error) {
+				column, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-present reads an input named \"value\"; the rule supplied no value input")
+				}
+				unread := false
+				for _, row := range column {
+					switch row.State {
+					case ValueNull:
+						return TriNo, nil
+					case ValueNotFetched:
+						unread = true
+					case ValuePresent:
+					default:
+						return TriMaybe, fmt.Errorf("every-present reads whether a row holds a value; the reader reported the unknown state %q", row.State)
+					}
+				}
+				if unread {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+		},
 	}
 }
 
-// ResolveImplementations turns the selections of a composition into operator
 // implementations. Every selection must name exactly one available
 // implementation, and one operator may be selected only once. Nothing is
 // chosen by position, and an implementation nobody selected is not returned.
@@ -289,6 +831,33 @@ func ResolveImplementations(selected []ImplementationSelection, available []Name
 				return decide(rows)
 			}
 		}
+		if match.Presence != nil {
+			// Presence asks whether a record holds a value, so its answer is
+			// carried as the two states the reader states, not as a value of a
+			// type. A field of OperatorValue would let an implementation answer
+			// a question about a value from a record that holds none.
+			call := ImplementationCall{Operator: selection.Operator, Implementation: match.ID}
+			decide := match.Presence
+			implementation.Presence = func(present map[string]bool) (bool, error) {
+				if called != nil {
+					called(call)
+				}
+				return decide(present)
+			}
+		}
+		if match.PresenceRows != nil {
+			// Whether every row of a relation holds a value is decided from
+			// the row states the reader reports, not from one record's answer
+			// (section 15.1). The implementation sees no Source.
+			call := ImplementationCall{Operator: selection.Operator, Implementation: match.ID}
+			decide := match.PresenceRows
+			implementation.PresenceRows = func(rows map[string][]PresenceReading) (Tri, error) {
+				if called != nil {
+					called(call)
+				}
+				return decide(rows)
+			}
+		}
 		if match.Values != nil {
 			// A value of any type is decided by the one field that carries the
 			// type it was read as (section 8.4). A day, a number and a text are
@@ -301,6 +870,20 @@ func ResolveImplementations(selected []ImplementationSelection, available []Name
 					called(call)
 				}
 				return decide(values)
+			}
+		}
+		if match.ValueRows != nil {
+			// A row of any type is decided by the one field that carries the
+			// type it was read as (section 8.4), exactly as a value of one
+			// record is: a day, a number and a text are all decided by it, so
+			// there is no second field a rule could be answered from.
+			call := ImplementationCall{Operator: selection.Operator, Implementation: match.ID}
+			decide := match.ValueRows
+			implementation.ValueRows = func(rows map[string][]RowValueReading) (Tri, error) {
+				if called != nil {
+					called(call)
+				}
+				return decide(rows)
 			}
 		}
 		// A shipped implementation may know how to read an absent value under
