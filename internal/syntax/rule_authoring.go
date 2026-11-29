@@ -629,10 +629,6 @@ var acceptedOperatorInputWords = []OperatorInputWord{
 	OperatorInputTruthWord,
 	OperatorInputAnyWord,
 	OperatorInputPresenceWord,
-	OperatorInputDateWord,
-	OperatorInputTextWord,
-	OperatorInputTruthWord,
-	OperatorInputAnyWord,
 }
 
 // acceptedOperatorInputWordsList is the hint's rendering of that list.
