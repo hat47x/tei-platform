@@ -1,0 +1,104 @@
+# モデル駆動パターンの三経路（`model-driven-pattern`）
+
+- 状態: **参照実装**。製品機能ではなく、#1127 の三経路を同じ操作契約で一件ずつ検収するための作業領域です。製品Runtimeや標準画面生成器ではありません。
+- 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)
+- 仕様（保証範囲と限界）: [モデル駆動パターンの保証境界 2026-11](../../plan/design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
+- 背景の設計: [標準CRUDの導出](../../plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](../../plan/design/OPERATION_SURFACE_DESIGN_2026-11.md)
+- 旧製品の観測対象は非公開の資料庫にある参照実装です。この文書へ内容も所在も複製せず、対応関係だけを書きます（[文書品質 §11.1](../../docs/documentation-quality.md#111-非公開資料を指すときの書き方)）。
+
+## 何を実証するか
+
+同じ操作契約（型付き入力と出力、業務キー、規則、更新範囲、確定結果）を、三つの異なる後端経路で扱います。
+
+| 例 | 後端 | 何を標準定義から得るか | 何を手書きへ委ねるか |
+| --- | --- | --- | --- |
+| 1. 標準マスター保守 | 標準定義からの生成 | 一覧・参照・登録・期待状態更新の操作、入力属性、業務キー、規則、SQL（Persistence Mappingから） | なし（adapterは生成SQLを呼ぶだけ） |
+| 2. SQL順位計算＋標準更新 | Native SQL | 順位の読み（Contract Query・SQL realization）、その後の標準更新 | 順位を表す窓関数SQL |
+| 3. 手書き処理の接続 | 手書きコード | 型付き入力、結末語彙、権限・確定記録・確定順序（effectcommit Runner） | 業務本体（DB所有者が設置するルーチン） |
+
+Rmenuとの対応（非公開の旧製品の観測による。名前・所在は書かない）：
+
+- 標準マスター保守: 旧製品では単票・一覧ごとにSQLを生成し、項目検証を宣言から適用する。TEI側は`data`/`persist`/`candidate-key`/`validation`から同じ操作を導出する。
+- 順位計算: 旧製品は総件数と明細の二問い合わせ、`ORDER BY`の文字列、`?`の位置依存置換で組み立てる。TEI側はContract QueryのSQL realizationとして明示し、型付き結果対応を宣言する。**同じSQLでも、被覆の判定は別問題**（下の限界）。
+- 手書き処理: 旧製品はパラメータ行を挿入した後に外部プロセスを起動し、トランザクション境界が無い。TEI側は効果・確定記録・確定順序を`effectcommit.Runner`の同一トランザクションへ置く。
+
+## 宣言の構成
+
+```text
+reference/model-driven-pattern/workspace/
+├─ tei.workspace.yaml
+├─ semantic/school/student.tei        # Class・Student・Notification、candidate-key、規則、三つの能力
+├─ applications/roster/
+│  ├─ application.tei                 # requires contract school_core.student ^1
+│  ├─ patterns/ranked-students.tei     # browse
+│  ├─ patterns/class-roster.tei        # header-detail（relation school.class.students）
+│  ├─ queries/ranked_by_class.tei(.sql)  # Application Query（Native SQL）
+│  └─ realizations/                   # register/save/notify の custom go、header-detail binding
+├─ databases/school-core/
+│  ├─ contracts/student.tei           # read/write/query ranked_by_class（one・zero-or-one・many）
+│  ├─ persistence/{student,class,notification}.tei
+│  └─ query-realizations/student-ranked-by-class.tei(.sql)  # 窓関数RANK
+└─ environments/development/          # database-instance school_core.dev、executor binding
+```
+
+`validation`は`positive`（score）一つだけを宣言しています。規則の判定は行の読みと一緒に返り、拒否は実行エラーではなく業務結果です。
+
+## 実行
+
+```sh
+go run ./cmd/tei validate -workspace reference/model-driven-pattern/workspace
+go run ./cmd/tei operations -workspace reference/model-driven-pattern/workspace -application roster
+go run ./cmd/tei desired-schema -workspace reference/model-driven-pattern/workspace -database school_core -provider postgres -format sql
+```
+
+導出される操作面（2026-11-29 時点）は12件（`list`・`read`・`create`・`update`×3 Data）、未解決1件（`school.student/retire/missing-input`）です。`school.student.create/update`には`school.student.register`/`school.student.save`のbindingが付きます。
+
+### 実PostgreSQLでの検収（3例）
+
+DSNは専用の使い捨てDB `tei_mdp_e2e` を指します。**SKIPは証拠になりません。**
+
+```sh
+TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+go test ./reference/model-driven-pattern/verification -count=1 -v
+```
+
+| 検収 | 試験 | 独立再読取で確かめたこと |
+| --- | --- | --- |
+| 例1 標準マスター保守 | `TestStandardMasterMaintenance` | 生成SELECTの一覧（手書きSeedと一致）、生成INSERT後の行、生成CAS後の`status`、拒否された更新で行が変わらないこと |
+| 例2 順位計算＋標準更新 | `TestRankingNativeSQLThenStandardUpdate` | 窓関数RANKの結果（手書き順位と一致）、同じ順位を別接続の手書きSQLで再計算、その後標準更新の保存結果 |
+| 例3 手書き処理の接続 | `TestHandwrittenNotifyWithIndependentRead` / `TestHandwrittenNotifyCommitAnswerLossIsNotSuccess` / `TestHandwrittenNotifyPartialFailureRollsBack` | 通知行・外部効果の代替表・確定記録、再送で増えないこと、権限失効時の拒否、応答喪失後の`Lookup`、確定記録の失敗で効果が残らないこと |
+| 例1・2（並行変更） | `TestStandardUpdateTwoConcurrentWritersOnlyOneApplies` | 二つの接続が同じ期待状態で同時に更新すると片方だけが適用され、`conflict`側は行を変えないこと |
+
+製品CLIの同じ経路（`tei view -environment`）でも順位の読みを確認できます。
+
+```sh
+TEI_VIEW_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
+  -application roster -pattern roster.class_roster -environment development \
+  -input class_id=1 -format json
+```
+
+同じ結果は`-format html`でも描画されます。**これは既存の汎用描画であり、宣言から生成した画面ではありません。**
+
+## 未対応条件（この参照実装が示す限界）
+
+以下は「未実装だから失敗した」のではなく、**現行の契約・導出が表現していない**ために、この経路で保証できない条件です。詳細と根拠は[保証境界文書](../../plan/design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)にあります。
+
+| # | 条件 | 観測 | 扱い |
+| --- | --- | --- | --- |
+| U1 | 更新してよい属性の範囲 | 導出`update`は業務キーと期待状態だけを持ち、書換え可能属性を持たない | Contractの`write <attribute>`をadapterが解釈する。導出側の拡張が要る |
+| U2 | 関連の全件性（被覆） | 窓関数SQLは被覆判定の受理形ではないため`coverage: partial`、理由は`persistence mapping … does not say how school.class.students is stored` | 全件性を主張しない。`LIMIT`・`DISTINCT`・`GROUP BY`・JOINも同様 |
+| U3 | 方言差 | `desired-schema -provider sqlite`は`physical realization policy is not implemented`で停止。Contract QueryのSQL RunnerはPostgreSQLとOracleだけで、SQLiteはRelation Queryのみ | 生成SQLの方言差は未実証。**同一宣言から別方言のDDLはまだ出せない** |
+| U4 | 同時更新の競合 | 期待状態の不一致（順次の再送）は`conflict`で拒否。**2接続同時の競合・分離水準の差は未実測** | 逐次検収のみ。並行性の保証は未確立 |
+| U5 | 外部作用の応答喪失 | Commit成功後に回答喪失→`COMMIT_UNCERTAIN`で実行エラー、`Lookup`で`replayed`を観測 | 効果の有無は不明のまま。**受信側が効果を観測したことは証明しない** |
+| U6 | 確定結果の対応付け | `replayed`を「送信済み」ではなく`not_sent`とするのはこの参照の読み | 製品の処分対応は未承認 |
+| U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |
+| U8 | 画面生成 | `-format html`は既存の汎用描画。宣言から生成した画面ではない | 画面生成の接続は別段階 |
+
+## 非目標と限界
+
+- この参照は製品Runtimeでも標準画面生成器でもありません。`verification/`のGoはHost側の合成であり、`custom go` adapterの一例です。
+- 合成のGrant、仮の`ExpectedVersion`、テスト専用DDLは検収専用です。本番の所有権・権限・監査へ置き換えずに流用しません。
+- Rmenuの内容は複製していません。参照したのは非公開の資料庫にある観測対象で、対応関係だけを上の表に書きます。
+- 未解決（gap）は「宣言が足りない」ことを示し、製品の不成立を証明しません。
