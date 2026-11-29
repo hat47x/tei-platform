@@ -31,9 +31,19 @@ func writeThreeElementResponse(out io.Writer, response threeElementResponse, exi
 
 func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	if len(args) == 0 {
-		return failThreeElement("INVALID_ARGUMENT", "three-element requires a subcommand: validate|crud|crud-snapshot|crud-cell|cross-reference|diff|rea-intake|rea-candidates|rea-compare", 2, out)
+		return failThreeElement("INVALID_ARGUMENT", "three-element requires a subcommand: "+strings.Join(threeElementSubcommandNames(), "|"), 2, out)
 	}
 	sub := args[0]
+	if sub == "-h" || sub == "-help" || sub == "--help" {
+		// The parent's listing is the subcommand names: it has no flag grammar
+		// of its own, and printing one subcommand's flags here would describe
+		// the wrong command.
+		fmt.Fprintf(out, "usage: tei three-element <%s> [options]\n", strings.Join(threeElementSubcommandNames(), "|"))
+		for _, name := range threeElementSubcommandNames() {
+			fmt.Fprintf(out, "  %s\n", name)
+		}
+		return 0, nil
+	}
 	switch sub {
 	case "validate":
 		return runThreeElementValidate(args[1:], out)
@@ -73,19 +83,18 @@ func failThreeElement(code, message string, exit int, out io.Writer) (int, error
 }
 
 func parseThreeElementModelPath(args []string) (string, error) {
-	fs := flag.NewFlagSet("three-element", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	modelPath := fs.String("model", "", "path to three-element model JSON")
+	var modelPath string
+	fs := threeElementModelFlagSet("three-element", &modelPath)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return "", nil
 		}
 		return "", err
 	}
-	if strings.TrimSpace(*modelPath) == "" {
+	if strings.TrimSpace(modelPath) == "" {
 		return "", fmt.Errorf("three-element requires -model")
 	}
-	return *modelPath, nil
+	return modelPath, nil
 }
 
 func loadThreeElementModel(path string) (threeelement.ThreeElementModel, error) {
@@ -105,12 +114,16 @@ func loadThreeElementModel(path string) (threeelement.ThreeElementModel, error) 
 }
 
 func runThreeElementValidate(args []string, out io.Writer) (int, error) {
+	if requestedHelp(args) {
+		printHelp(out, threeElementSubcommandFlagSet("validate"), "three-element validate")
+		return 0, nil
+	}
 	path, err := parseThreeElementModelPath(args)
 	if err != nil {
 		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
 	}
 	if path == "" {
-		printHelp(out, flag.NewFlagSet("three-element validate", flag.ContinueOnError), "three-element validate")
+		printHelp(out, threeElementSubcommandFlagSet("validate"), "three-element validate")
 		return 0, nil
 	}
 	model, err := loadThreeElementModel(path)
@@ -128,12 +141,16 @@ func runThreeElementValidate(args []string, out io.Writer) (int, error) {
 }
 
 func runThreeElementCRUD(args []string, out io.Writer) (int, error) {
+	if requestedHelp(args) {
+		printHelp(out, threeElementSubcommandFlagSet("crud"), "three-element crud")
+		return 0, nil
+	}
 	path, err := parseThreeElementModelPath(args)
 	if err != nil {
 		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
 	}
 	if path == "" {
-		printHelp(out, flag.NewFlagSet("three-element crud", flag.ContinueOnError), "three-element crud")
+		printHelp(out, threeElementSubcommandFlagSet("crud"), "three-element crud")
 		return 0, nil
 	}
 	model, err := loadThreeElementModel(path)
@@ -166,12 +183,16 @@ func runThreeElementCRUD(args []string, out io.Writer) (int, error) {
 }
 
 func runThreeElementCrossReference(args []string, out io.Writer) (int, error) {
+	if requestedHelp(args) {
+		printHelp(out, threeElementSubcommandFlagSet("cross-reference"), "three-element cross-reference")
+		return 0, nil
+	}
 	path, err := parseThreeElementModelPath(args)
 	if err != nil {
 		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
 	}
 	if path == "" {
-		printHelp(out, flag.NewFlagSet("three-element cross-reference", flag.ContinueOnError), "three-element cross-reference")
+		printHelp(out, threeElementSubcommandFlagSet("cross-reference"), "three-element cross-reference")
 		return 0, nil
 	}
 	model, err := loadThreeElementModel(path)
