@@ -66,6 +66,12 @@ type NamedImplementation struct {
 	// reports that this implementation cannot read that mapping. A shipped
 	// implementation that states none leaves every absence undecided.
 	Absent func(mapping string) (*big.Rat, bool)
+	// AbsentValue is the same reader for an input of a type other than number
+	// (decision section 8.7): the mapped value carries its own type, because the
+	// implementation that declared the name is the one that knows which type
+	// the name denotes. A shipped implementation that states none leaves a
+	// typed absence undecided.
+	AbsentValue func(mapping string) (*semantic.OperatorValue, bool)
 }
 
 // ImplementationSelection is one choice of a composition: this operator is
@@ -453,6 +459,22 @@ func BuiltinImplementations() []NamedImplementation {
 			// is not before itself, which holds.
 			ID:    "tei.day.not-before",
 			Input: semantic.OperatorInputDate,
+			// A deadline that holds no day is read as `open`, meaning "no
+			// deadline was set", only when the declaration (or the rule) states
+			// `absent as open`. An open deadline constrains nothing, so the
+			// rule holds. Any other name is refused, so an absence keeps its
+			// own reason rather than becoming a day this implementation
+			// invented (decision section 8.7).
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "open" {
+					return nil, false
+				}
+				day, err := semantic.ParseCalendarDate("9999-12-31")
+				if err != nil {
+					return nil, false
+				}
+				return &semantic.OperatorValue{Date: &day}, true
+			},
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				value, ok := values["value"]
 				if !ok || value.Date == nil {
@@ -702,6 +724,17 @@ func BuiltinImplementations() []NamedImplementation {
 			// here (decision section 8.3).
 			ID:    "tei.text.same-as",
 			Input: semantic.OperatorInputText,
+			// A text that holds nothing is read as `empty`, the text of length
+			// zero, only when the declaration (or the rule) states
+			// `absent as empty`. Any other name is refused, so an absence keeps
+			// its own reason (decision section 8.7).
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "empty" {
+					return nil, false
+				}
+				text := ""
+				return &semantic.OperatorValue{Text: &text}, true
+			},
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				value, ok := values["value"]
 				if !ok {
@@ -724,6 +757,17 @@ func BuiltinImplementations() []NamedImplementation {
 			// number 1, which would answer a different question.
 			ID:    "tei.truth.is-true",
 			Input: semantic.OperatorInputTruth,
+			// A truth that holds nothing is read as `false`, the truth that
+			// does not hold, only when the declaration (or the rule) states
+			// `absent as false`. Any other name is refused, so an absence keeps
+			// its own reason (decision section 8.7).
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "false" {
+					return nil, false
+				}
+				truth := false
+				return &semantic.OperatorValue{Truth: &truth}, true
+			},
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				value, ok := values["value"]
 				if !ok {
@@ -926,6 +970,10 @@ func ResolveImplementations(selected []ImplementationSelection, available []Name
 		// one named mapping; the rule names which mapping it wants, so the
 		// reader is carried as it is.
 		implementation.Absent = match.Absent
+		// A typed absence is read the same way: the name the rule states is
+		// answered by the implementation that declared it, as a value of the
+		// input's type (decision section 8.7).
+		implementation.AbsentValue = match.AbsentValue
 		out = append(out, implementation)
 	}
 	return out, nil

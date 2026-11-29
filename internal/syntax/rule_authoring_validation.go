@@ -130,11 +130,17 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 			// silently ignored — the rule would stay undecided where the
 			// declaration promised a value. Refusing it keeps the Source honest
 			// until the typed paths read it (#4359).
-			if inputType != semantic.OperatorInputNumber && inputType != semantic.OperatorInputPresence && inp.AbsentAs != "" {
+			// `any` is still refused: it declares no type, so which type the
+			// name denotes cannot be decided (decision section 8.7). The
+			// shipped implementations of the other typed kinds read one name
+			// each and the evaluator now asks them for it, so declaring one
+			// there is accepted.
+			if inputType == semantic.OperatorInputAny && inp.AbsentAs != "" {
 				issues = append(issues, RuleConversionIssue{
 					RuleID: operator.ID, Span: inp.AbsentAsSpan,
 					Msg: "operator " + string(operator.ID) + " declares value-absent mapping " + inp.AbsentAs +
-						" on the " + string(inp.Word) + " input " + inp.Name + "; only a number input reads an absent value through a mapping today, so this mapping would be declared and never read",
+						" on the " + string(inp.Word) + " input " + inp.Name + "; an any input declares no type, so a mapped value of " +
+						inp.AbsentAs + " would have no type to be read as",
 				})
 				continue
 			}

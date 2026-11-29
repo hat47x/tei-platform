@@ -86,6 +86,17 @@ type OperatorImplementation struct {
 	// implementation cannot read the absence that way, and the decision stays
 	// undecided instead of reading the absence as zero or as present.
 	Absent func(mapping string) (*big.Rat, bool)
+	// AbsentValue reads an absent value of a typed input under the mapping the
+	// rule named (decision section 8.7). A date cannot be read as a number, so
+	// the mapped value carries its own type: the implementation that declared
+	// the mapping is the one that knows which type the name denotes.
+	//
+	// It is asked only when the input held no value (never when nobody read it)
+	// and the declaration stated a mapping for that input. A nil AbsentValue,
+	// or ok=false for that mapping, means this implementation cannot read the
+	// absence that way, and the decision stays undecided instead of the absence
+	// being read as a value nobody stated.
+	AbsentValue func(mapping string) (*semantic.OperatorValue, bool)
 }
 
 // Operators is what an evaluation knows about declared operators: the
