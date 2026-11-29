@@ -344,14 +344,25 @@ func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID
 	column, written := s.column(attribute)
 	reading := validationeval.PresenceRowsReading{Coverage: validationeval.CoverageComplete}
 	for _, row := range s.example.Rows {
+		cell := row[column].Text
 		switch {
 		case !written:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
-		case row[column].Text == "":
+		case cell == semantic.OperatorCasePresenceAbsent:
+			// Section 8.3: `absent` states that the record holds no value, so
+			// the presence question is answered "no" for this row. Reading the
+			// word as a value that is there would answer the opposite of what
+			// the author wrote, which is the same mistake the one-record reader
+			// had before it named the two words.
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
-		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
+		case cell == "":
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
+		case semantic.IsOperatorCaseNotFetchedWord(cell):
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
 		default:
+			// `present` and any other written cell state that the record holds
+			// a value: the table writes a cell per item, so a cell the author
+			// wrote is their way of saying the item is there.
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
 		}
 	}
