@@ -1,6 +1,7 @@
 package threeelement
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -111,7 +112,8 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		case b.ID != "" && a.ID == "":
 			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "data", ID: b.ID, Name: b.Name, Detail: "data element"})
 		case !equalData(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "data", ID: b.ID, Name: b.Name, Before: summarize(b), After: summarize(a)})
+			before, after := dataChangeSummary(b, a)
+			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "data", ID: b.ID, Name: b.Name, Before: before, After: after})
 		}
 	}
 
@@ -248,7 +250,47 @@ func equalData(a, b DataElement) bool {
 	if len(a.Attributes) != len(b.Attributes) || len(a.Relations) != len(b.Relations) {
 		return false
 	}
-	return true // conservative: treat attribute/relation content changes as changed via JSON summary
+	// Compare the content, not only the counts. The previous comment claimed
+	// content changes reached the summary, but summarize() only runs when this
+	// function returns false, so an attribute edit produced an empty diff (#6173).
+	// Encoding both sides and comparing the bytes keeps this honest for every
+	// field of the structs without listing each one here, which is what the
+	// removed comment promised.
+	return equalJSON(a.Attributes, b.Attributes) && equalJSON(a.Relations, b.Relations)
+}
+
+// dataChangeSummary names the parts of two data elements that differ, rather
+// than encoding the whole element. summarize() truncates at 120 bytes, which
+// sits before the relations of a realistic element, so a relation-only edit
+// produced identical Before/After text even after the change was detected
+// (#6173).
+func dataChangeSummary(before, after DataElement) (string, string) {
+	switch {
+	case before.Name != after.Name:
+		return "name=" + before.Name, "name=" + after.Name
+	case before.Description != after.Description:
+		return "description=" + before.Description, "description=" + after.Description
+	case !equalJSON(before.CompositeKey, after.CompositeKey):
+		return "compositeKey=" + summarize(before.CompositeKey), "compositeKey=" + summarize(after.CompositeKey)
+	case !equalJSON(before.Attributes, after.Attributes):
+		return "attributes=" + summarize(before.Attributes), "attributes=" + summarize(after.Attributes)
+	default:
+		return "relations=" + summarize(before.Relations), "relations=" + summarize(after.Relations)
+	}
+}
+
+// equalJSON reports whether two values encode to the same JSON. It is used to
+// compare structure content field-by-field without a hand-written field list
+// that could drift from the struct.
+func equalJSON(a, b any) bool {
+	left, leftErr := json.Marshal(a)
+	right, rightErr := json.Marshal(b)
+	if leftErr != nil || rightErr != nil {
+		// An unencodable value cannot be shown equal; the models this package
+		// holds are plain data, so this is unreachable in practice.
+		return false
+	}
+	return bytes.Equal(left, right)
 }
 
 func equalFunction(a, b FunctionElement) bool {
