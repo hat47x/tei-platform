@@ -297,13 +297,20 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// three-element's subcommands parse their own FlagSets and are
 			// dispatched before the shared FlagSet exists, so they cannot carry
 			// an allowlist entry. Each listing is derived from the same
-			// FlagSet that parses its arguments, not restated by hand (#2332).
-			if command == "three-element rea-intake" {
-				var args reaIntakeArgs
-				writeFlagHelp(&out, reaIntakeFlagSet(&args), command, nil)
+			// FlagSet that parses its arguments, not restated by hand (#2332,
+			// #6113): a hand-written line said only `-model` for a subcommand
+			// that needs four flags, and the machine-readable discovery had
+			// nothing to check it against.
+			subcommand := strings.TrimSpace(strings.TrimPrefix(command, "three-element"))
+			if subcommand == "" {
+				fmt.Fprintf(&out, "  requires a subcommand: %s\n", strings.Join(threeElementSubcommandNames(), "|"))
 				return out.String()
 			}
-			fmt.Fprintf(&out, "  -model string\n    \tpath to three-element model JSON\n")
+			if fs := threeElementSubcommandFlagSet(subcommand); fs != nil {
+				writeFlagHelp(&out, fs, command, nil)
+				return out.String()
+			}
+			fmt.Fprintf(&out, "%s parses its own arguments; `tei three-element %s -h` lists them\n", command, subcommand)
 			return out.String()
 		}
 		// This command is dispatched but is not in the discovery catalogue, so
