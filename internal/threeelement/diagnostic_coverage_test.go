@@ -29,6 +29,7 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 				{ID: "dup_attr", Name: "B", Type: "text"},
 				{ID: "no_type", Name: "No type"},
 				{ID: "nullable_key", Name: "Nullable key", Type: "text", Key: true, Nullable: true},
+				{ID: "bad_type", Name: "Bad type", Type: "not-a-declared-type"},
 			},
 			Relations: []DataRelation{
 				{ID: "r_kind", TargetID: "missing", Kind: "not-a-kind"},
@@ -64,7 +65,7 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	// activity with no id, and an activity referencing a missing function.
 	model.BusinessElements = []BusinessElement{
 		{
-			ID: "", Name: "",
+			ID: "", Name: "", Role: "not-a-declared-role",
 			Activities: []BusinessActivity{{ID: "", FunctionIDs: []string{"missing"}}},
 		},
 		{ID: "dup_bus", Name: "A"},
@@ -85,6 +86,7 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	model.CRUDDefinitions = []CRUDDefinition{
 		{ID: "crud_unknown", FunctionID: "missing", DataID: "missing"},
 		{ID: "crud_empty", FunctionID: "missing", DataID: "missing"},
+		{ID: "bad_source", FunctionID: "missing", DataID: "missing", Read: true, Source: "not-a-declared-source"},
 		{ID: "dup_crud", FunctionID: "missing", DataID: "missing"},
 		{ID: "dup_crud", FunctionID: "missing", DataID: "missing"},
 	}
@@ -125,6 +127,9 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 		"DUPLICATE_DATA_ID":               false,
 		"DUPLICATE_FUNCTION_ID":           false,
 		"DUPLICATE_BUSINESS_ID":           false,
+		"UNKNOWN_ATTRIBUTE_TYPE":          false,
+		"UNKNOWN_BUSINESS_ROLE":           false,
+		"UNKNOWN_CRUD_SOURCE":             false,
 	}
 	for _, diagnostic := range model.Validate() {
 		if _, tracked := want[diagnostic.Code]; tracked {
@@ -155,6 +160,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"DUPLICATE_ATTRIBUTE_ID", "DUPLICATE_RELATION_ID", "EMPTY_RELATION_ID",
 		"DUPLICATE_CROSS_REF_ID", "DUPLICATE_CRUD_ID",
 		"DUPLICATE_DATA_ID", "DUPLICATE_FUNCTION_ID", "DUPLICATE_BUSINESS_ID",
+		"UNKNOWN_ATTRIBUTE_TYPE", "UNKNOWN_BUSINESS_ROLE", "UNKNOWN_CRUD_SOURCE",
 	}
 	covered := map[string]bool{}
 	for _, code := range declared {
@@ -163,7 +169,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 35 {
+	if len(covered) != 38 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }

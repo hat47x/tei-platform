@@ -261,6 +261,25 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 				Attributes: []DataAttribute{{ID: "a1", Name: "A", Type: "text", Key: true, Nullable: true}}}}
 			return m
 		}},
+		// The three remaining closed vocabularies (#6113, TE-MS-01).
+		{"UNKNOWN_ATTRIBUTE_TYPE", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1",
+				Attributes: []DataAttribute{{ID: "a1", Name: "A", Type: "not-a-type"}}}}
+			return m
+		}},
+		{"UNKNOWN_BUSINESS_ROLE", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.BusinessElements = []BusinessElement{{ID: "b1", Name: "B1", Role: "not-a-role"}}
+			return m
+		}},
+		{"UNKNOWN_CRUD_SOURCE", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1"}}
+			m.FunctionElements = []FunctionElement{{ID: "f1", Name: "F1"}}
+			m.CRUDDefinitions = []CRUDDefinition{{ID: "c1", FunctionID: "f1", DataID: "d1", Read: true, Source: "not-a-source"}}
+			return m
+		}},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
