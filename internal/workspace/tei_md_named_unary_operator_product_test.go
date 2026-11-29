@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"tei/internal/core"
@@ -158,21 +157,39 @@ func TestNamedUnaryOperatorPreservesSubjectMeaningAndSourceRevision(t *testing.T
 // index. It must fail closed on any assigned input value rather than promise
 // the more specific subject-rebinding diagnostic that a co-located
 // declaration can provide.
-func TestNamedUnaryOperatorRefusesCrossDocumentValueAtProductLoad(t *testing.T) {
+func TestNamedUnaryOperatorCarriesCrossDocumentValueAtProductLoad(t *testing.T) {
 	const operatorPath = "semantic/sales/zz-operators.tei.md"
 	const rulePath = "semantic/sales/discount-rules.tei.md"
 	root := teiMDOperatorWorkspace(t)
 	rewriteTEIMDTestFile(t, root, operatorPath,
 		"operator sales.non_negative: takes number",
-		"operator sales.non_negative: takes amount: number")
+		"operator sales.non_negative: takes value: number\n  takes amount: number")
 	rewriteTEIMDTestFile(t, root, rulePath,
 		"sales.order_line.discount is sales.non_negative",
 		"sales.order_line.discount is sales.non_negative amount: 0")
-	_, err := Load(root)
-	if err == nil || !strings.Contains(err.Error(), "the meaning has no place for an operator input value yet") ||
-		!strings.Contains(err.Error(), "sales.order_line.discount_non_negative") ||
-		!strings.Contains(err.Error(), "discount-rules.tei.md:") {
-		t.Fatalf("a cross-document input value escaped product fail-closed diagnostics: %v", err)
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatalf("a rule that assigns an input of an operator declared in another document was refused: %v", err)
+	}
+	// The assignment is carried into the meaning, and the World checks it
+	// against the declaration: the two documents are one World, so an assignment
+	// naming an input the operator does not take is refused there.
+	var carried []semantic.Validation
+	for _, ns := range loaded.World.Semantics {
+		for _, validation := range ns.Validations {
+			if validation.ID == "sales.order_line.discount_non_negative" {
+				carried = append(carried, validation)
+			}
+		}
+	}
+	if len(carried) != 1 {
+		t.Fatalf("the rule was not carried into the meaning: %+v", carried)
+	}
+	if len(carried[0].Inputs) != 1 || carried[0].Inputs[0].Name != "amount" || carried[0].Inputs[0].Value != "0" {
+		t.Fatalf("the assignment was dropped: %+v", carried[0].Inputs)
+	}
+	if codes := diagnosticCodes(loaded); len(codes) != 0 {
+		t.Fatalf("a valid cross-document assignment was refused: %v", codes)
 	}
 }
 
