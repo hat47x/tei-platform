@@ -418,6 +418,16 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 		values := map[string]*big.Rat{}
 		if example.Inputs != nil {
 			for name, text := range example.Inputs {
+				// Section 8.3: the writing for "not read" does not depend on the
+				// input's type, so a cell that states it says nobody read this
+				// input rather than a decimal the author never wrote. An
+				// implementation is not asked about a value nobody read (section
+				// 5), so the check stops here with that reason. The typed values
+				// path says the same thing (measured: a text input said
+				// "not-fetched is not a text" before it was fixed).
+				if semantic.IsOperatorCaseNotFetchedWord(text) {
+					return fmt.Errorf("operator %s has an example whose input %q was not read; an implementation is not asked about a value nobody read", contract.ID, name)
+				}
 				value, err := semantic.ParseOperatorCaseValue(text)
 				if err != nil {
 					return fmt.Errorf("operator %s has an unreadable example (%s): %w", contract.ID, name, err)
@@ -425,6 +435,11 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 				values[name] = value
 			}
 		} else {
+			// The single-value form writes the same word for the same state, so
+			// it is answered the same way rather than read as a decimal.
+			if semantic.IsOperatorCaseNotFetchedWord(example.Value) {
+				return fmt.Errorf("operator %s has an example whose value was not read; an implementation is not asked about a value nobody read", contract.ID)
+			}
 			value, err := semantic.ParseOperatorCaseValue(example.Value)
 			if err != nil {
 				return fmt.Errorf("operator %s has an unreadable example: %w", contract.ID, err)
