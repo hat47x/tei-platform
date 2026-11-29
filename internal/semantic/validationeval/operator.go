@@ -275,6 +275,18 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 	// are what decide which value each input gets, not how many inputs there
 	// are. A contract that declares a calendar day is one of those, so it is
 	// decided by the typed field and never by a number one.
+	//
+	// The reverse also holds: a contract that declares an input of a type other
+	// than `number` needs the typed field, whatever the first input's type is.
+	// A numeric field would be handed only decimals, so the day, text, truth or
+	// `any` value the declaration names would arrive as a number or not at
+	// all (section 8.4). The first input's type does not stand for the rest of
+	// the signature.
+	typedInputs := declaresTypedInput(inputs)
+	if !rowScoped && typedInputs && !hasTyped {
+		return fmt.Errorf("operator %s declares a non-number input, but its implementation decides values as decimals; the %s value an input names is not read from one",
+			contract.ID, typedInputName(inputs))
+	}
 	if !rowScoped && !hasTyped && !hasPresence {
 		multiInput := len(inputs) > 1
 		if multiInput && !hasMulti {
@@ -712,4 +724,36 @@ func operatorRowTriWord(answer Tri) string {
 		return string(semantic.OperatorRowNotSatisfied)
 	}
 	return "undecided"
+}
+
+// declaresTypedInput reports whether any declared input reads a type other than
+// a number: a calendar day, a text, a truth, or a value of any type. A presence
+// input is not one of them; it reads whether a value is there rather than which
+// value it holds (sections 3 and 8.5).
+func declaresTypedInput(inputs []semantic.OperatorInputDeclaration) bool {
+	for _, input := range inputs {
+		switch input.Type {
+		case semantic.OperatorInputDate, semantic.OperatorInputText,
+			semantic.OperatorInputTruth, semantic.OperatorInputAny:
+			return true
+		}
+	}
+	return false
+}
+
+// typedInputName returns the name and type of the first input of a type other
+// than a number, so a refusal can name the declaration the author has to
+// change.
+func typedInputName(inputs []semantic.OperatorInputDeclaration) string {
+	for _, input := range inputs {
+		switch input.Type {
+		case semantic.OperatorInputDate, semantic.OperatorInputText,
+			semantic.OperatorInputTruth, semantic.OperatorInputAny:
+			if input.Name == "" {
+				return "value (" + string(input.Type) + ")"
+			}
+			return input.Name + " (" + string(input.Type) + ")"
+		}
+	}
+	return ""
 }
