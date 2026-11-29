@@ -97,7 +97,13 @@ export function resolvePowerShellVars(command) {
 }
 
 /** Tokenize a shell command into argv. Handles double quotes the way the
- *  PowerShell tool calls in this experiment write them. */
+ *  PowerShell tool calls in this experiment write them.
+ *
+ *  The `;` that ends a command also ends a token, but the separator itself is
+ *  kept as a token: dropping it loses the only signal that a following
+ *  `go run ./cmd/tei` is a second command rather than an argument of the first
+ *  (`echo go run ./cmd/tei` and `git status; go run ./cmd/tei` tokenize to the
+ *  same argv without it). */
 export function tokenizeCommand(command) {
   const tokens = [];
   let current = "";
@@ -111,7 +117,12 @@ export function tokenizeCommand(command) {
       continue;
     }
     if (c === '"') { quote = c; has = true; continue; }
-    if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === ";") {
+    if (c === ";") {
+      if (has || current) { tokens.push(current); current = ""; has = false; }
+      tokens.push(";");
+      continue;
+    }
+    if (c === " " || c === "\t" || c === "\r" || c === "\n") {
       if (has || current) { tokens.push(current); current = ""; has = false; }
       continue;
     }
@@ -192,6 +203,23 @@ export function classifyTeiInvocations(argv) {
   return findTeiInvocationStarts(argv).map((start) => classifyFromStart(argv, start));
 }
 
+/** Shell words that only print their arguments. A TEI command mentioned after
+ *  one of these is text the Session wrote, not a process it started
+ *  (`Write-Host 'go run ./cmd/tei validate'` ran no CLI). */
+const PRINTS_ONLY = new Set(["echo", "write-host", "write-output", "write-warning", "write-error", "print"]);
+
+function startsSegment(argv, index) {
+  return index === 0 || ["&", ";", "|", "&&", "||"].includes(argv[index - 1]);
+}
+
+/** Index just past the segment that begins at `from`, or argv.length. */
+function segmentEnd(argv, from) {
+  for (let i = from; i < argv.length; i++) {
+    if (SEPARATORS.has(argv[i])) return i;
+  }
+  return argv.length;
+}
+
 /** Find every place in argv where a TEI invocation begins. */
 function findTeiInvocationStarts(argv) {
   const starts = [];
@@ -199,7 +227,12 @@ function findTeiInvocationStarts(argv) {
   while (i < argv.length) {
     const t = argv[i];
     if (typeof t !== "string" || t.length === 0) break;
-    const afterSeparator = i === 0 || ["&", ";", "|", "&&", "||"].includes(argv[i - 1]);
+    const word = String(t).replace(/\\/g, "/").split("/").pop().toLowerCase();
+    if (startsSegment(argv, i) && PRINTS_ONLY.has(word)) {
+      i = segmentEnd(argv, i) + 1;
+      continue;
+    }
+    const afterSeparator = startsSegment(argv, i);
     if (isTeiToken(t) && afterSeparator) {
       starts.push({ argvStart: i, start: i, viaGoRun: false });
       i = invocationEnd(argv, i + 1) + 1;
@@ -479,7 +512,12 @@ export function collectSession(logText, options = {}) {
       unparseableLines,
       toolCalls: toolCalls.length,
       toolResults: toolResults.length,
+      // `teiInvocations` counts CLI *commands*, not tool calls: one `pwsh`
+      // call that chains two `tei …` commands gives 2. The number of tool
+      // calls that held at least one CLI command is separate, so a reader
+      // cannot mistake one meaning for the other.
       teiInvocations: teiInvocations.length,
+      teiInvokingToolCalls: calls.filter((c) => (c.teiInvocations ?? []).length > 0).length,
       skillInvocations: skillCalls.length,
       steps: steps.length,
     },

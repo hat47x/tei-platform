@@ -66,6 +66,11 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   数え、記録するargvはその区間だけに切る。最初の1件だけを数えると実行回数が
   少なくなり、2件目のトークンが1件目の引数として記録される。ビルド済み `tei`／`tei.exe`
   だけを数えると、Goツールチェーン経由の実行が`not-tei`になり実利用が消える（#2509）
+- **CLI実行の数え方**: `;`は**トークンとして残す**（落とすと`git status; go run ./cmd/tei …`と
+  `echo go run ./cmd/tei …`が同じargvになり、2件目と「印刷だけの命令」を見分けられない）。
+  `echo`・`Write-Host`等の**印刷だけの命令の後ろ**に現れるTEIは、起動ではないので数えない。
+  `counts.teiInvocations`は**CLIコマンド数**（1呼出しに2コマンドなら2）、
+  `counts.teiInvokingToolCalls`は**TEIを1件以上含む`pwsh`呼出し数**で、意味を分けて持つ
 - **Root構築/slot sync**: pin不一致時のbuild拒否、再構築時の腕残留消去、
   tree digestの決定性、改変の検出性
 
@@ -77,3 +82,7 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
 - 正答・Skill効果・Owner意味受理・OS/Network強制・Network egressは**評価しない**
   （SK-02 Checkerの`eligible-to-score`は比較資格の入口に過ぎない）
 - OS隔離の検証は実行環境の強制機構（例: Windows NTFS ACL）に依存する
+- **CLI実行数の数え方はシェルの意味を単純化している**。`;`で連ねた実行は区切りごとに数えるが、
+  `&&`・`||`の右側は左の成否で実行されない（実行されなかった場合も1件と数える）、
+  `|`の両側で別のCLIを起動する形も2件と数える。引用符の中のTEI（引数の文字列）は
+  トークン化で区切りにならないため、`echo`等の印刷命令以外の引数に現れる形は未対応
