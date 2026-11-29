@@ -707,6 +707,66 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					}
 				}
 
+				// The same question for a rule about one record. Its named inputs
+				// read columns of the record, and an input of a kind the column
+				// cannot supply fails the whole read the same way. Measured: a
+				// `truth` input assigned a `std.date` column, and a `number` input
+				// assigned a `std.code` column, both passed validate and then
+				// failed the read with VIEW_EXECUTION_FAILED (#4359).
+				//
+				// This block is the one place a named input's assigned column is
+				// refused: the row-scoped case above checks only a number input,
+				// so a date or a text input over the wrong column is refused
+				// here whichever shape the rule has, and one assignment is
+				// reported once.
+				//
+				// The refusal names the operator and the declared input, because
+				// the author has to change the declaration or the assignment, not
+				// guess which of the rule's inputs the message is about.
+				//
+				// The row-scoped block above already refuses a number input over
+				// a non-numeric column of the relation's rows, so that one
+				// assignment keeps its existing diagnostic and is not reported
+				// twice here.
+				rowScopedNumericsAreChecked := rule.Relation != "" && operatorReadsEachRow(operator)
+				if len(rule.Inputs) > 0 {
+					for _, assignment := range rule.Inputs {
+						if !isCanonicalReference(assignment.Value) {
+							continue
+						}
+						column, err := core.ParseCanonicalID(assignment.Value)
+						if err != nil {
+							continue
+						}
+						columnAttribute, present := attributes[column]
+						if !present {
+							continue // an unknown column is reported elsewhere
+						}
+						inputType := declaredInputType(operator, assignment.Name)
+						if inputType == semantic.OperatorInputNumber && !isNumericType(columnAttribute.TypeRef) {
+							if !rowScopedNumericsAreChecked {
+								out = append(out, errFor(
+									ruleSubject,
+									"SEMANTIC_VALIDATION_OPERATOR_INPUT_REQUIRES_NUMERIC_ATTRIBUTE",
+									"operator semantic validation %s reads operator %s input %q from %s, which takes a number, but has type %s",
+									rule.ID, rule.Operator, assignment.Name, column, columnAttribute.TypeRef,
+								))
+							}
+							continue
+						}
+						if refusal := subjectAttributeTypeIssue(inputType, columnAttribute.TypeRef,
+							types, isDateType); refusal != "" {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_TYPE_MISMATCH",
+								"operator semantic validation %s reads operator %s input %q, declared as %s, from %s of type %s: %s",
+								rule.ID, rule.Operator, assignment.Name, inputType,
+								column, columnAttribute.TypeRef, refusal,
+							))
+						}
+					}
+				}
+
 			case semantic.ValidationPositive:
 				if rule.Relation != "" {
 					out = append(out, errFor(ruleSubject, "SEMANTIC_VALIDATION_RELATION_NOT_ALLOWED", "positive semantic validation %s does not accept a relation", rule.ID))

@@ -66,7 +66,9 @@ func (s snapshotInspectionService) Inspect(_ sourceindex.Subject) (operations.Su
 	return s.result, nil
 }
 
-func TestSelectedInspectorAlsoEnforcesExpectedSnapshot(t *testing.T) {
+// A Host-selected Inspector may cache its ordinary Inspect response. It must
+// not claim a CURRENT snapshot by comparing one cached response to itself.
+func TestSelectedInspectorWithoutCurrentReadRejectsSnapshot(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
 	baseline, err := NewReadOnly([]string{root})
 	if err != nil {
@@ -90,18 +92,87 @@ func TestSelectedInspectorAlsoEnforcesExpectedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	match := selected.InspectSubjectAtSnapshot(
-		"workspace-1", subject.Kind, subject.ID, observed.Value.SnapshotFingerprint)
-	if !match.OK || match.Value == nil || calls != 1 {
-		t.Fatalf("selected Inspector rejected matching snapshot: %+v, calls=%d", match, calls)
+	unconditional := selected.InspectSubject("workspace-1", subject.Kind, subject.ID)
+	if !unconditional.OK || unconditional.Value == nil || calls != 1 {
+		t.Fatalf("ordinary selected Inspect changed: %+v calls=%d", unconditional, calls)
 	}
-	stale := selected.InspectSubjectAtSnapshot(
-		"workspace-1", subject.Kind, subject.ID, "sha256:"+strings.Repeat("f", 64))
-	if stale.Failure == nil || stale.Failure.Code != "STALE_SNAPSHOT" ||
-		stale.Failure.Kind != "business_rejection" || stale.Failure.EffectUnknown {
-		t.Fatalf("selected Provider did not reject stale snapshot safely: %+v", stale)
+	for _, expected := range []string{observed.Value.SnapshotFingerprint, "sha256:" + strings.Repeat("f", 64)} {
+		atSnapshot := selected.InspectSubjectAtSnapshot("workspace-1", subject.Kind, subject.ID, expected)
+		if atSnapshot.OK || atSnapshot.Value != nil || atSnapshot.Failure == nil ||
+			atSnapshot.Failure.Code != "SNAPSHOT_UNSUPPORTED" ||
+			atSnapshot.Failure.Kind != "business_rejection" ||
+			atSnapshot.Failure.Retryable != "not_retryable" || atSnapshot.Failure.EffectUnknown {
+			t.Fatalf("cached Inspector was used as a current Source read: %+v", atSnapshot)
+		}
 	}
-	if calls != 2 {
-		t.Fatalf("selected Inspector was bypassed: %d calls", calls)
+	if calls != 1 {
+		t.Fatalf("snapshot precondition fell back to cached ordinary Inspect: calls=%d", calls)
+	}
+}
+
+// This test service actually re-reads the current authoritative workspace on
+// each conditional call; the interface alone is not independent provenance.
+type sourceResolvingInspectionService struct {
+	root  string
+	calls *int
+}
+
+func (s sourceResolvingInspectionService) Inspect(subject sourceindex.Subject) (operations.SubjectInspection, error) {
+	(*s.calls)++
+	return operations.InspectSubject(s.root, subject)
+}
+
+func (s sourceResolvingInspectionService) InspectAtSnapshot(subject sourceindex.Subject, expectedSnapshot string) (operations.SubjectInspection, error) {
+	(*s.calls)++
+	return operations.InspectSubjectWithOptions(s.root, subject,
+		operations.InspectOptions{ExpectedFingerprint: expectedSnapshot})
+}
+
+type staleProjectionSnapshotService struct {
+	snapshotInspectionService
+}
+
+func (s staleProjectionSnapshotService) InspectAtSnapshot(_ sourceindex.Subject, _ string) (operations.SubjectInspection, error) {
+	(*s.calls)++
+	return s.result, nil
+}
+
+// An opt-in interface alone does not authorize a Provider to return a
+// projection for a different token. The Host still checks its result.
+func TestSelectedSnapshotAwareInspectorRejectsWrongReturnedVersion(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	baseline, err := NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := baseline.CatalogWorkspace("workspace-1", "")
+	if !catalog.OK || catalog.Value == nil || len(catalog.Value.Entries) == 0 {
+		t.Fatalf("missing fixture subjects: %+v", catalog)
+	}
+	subject := catalog.Value.Entries[0].Subject
+	observed := baseline.InspectSubject("workspace-1", subject.Kind, subject.ID)
+	if !observed.OK || observed.Value == nil {
+		t.Fatalf("missing fixture inspection: %+v", observed)
+	}
+	calls := 0
+	selected, err := NewReadOnlyWithFactory([]string{root}, func(string) (RootServices, error) {
+		return RootServices{Inspection: staleProjectionSnapshotService{
+			snapshotInspectionService{result: *observed.Value, calls: &calls},
+		}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := "sha256:" + strings.Repeat("0", 64)
+	if wrong == observed.Value.SnapshotFingerprint {
+		wrong = "sha256:" + strings.Repeat("f", 64)
+	}
+	result := selected.InspectSubjectAtSnapshot("workspace-1", subject.Kind, subject.ID, wrong)
+	if result.OK || result.Value != nil || result.Failure == nil ||
+		result.Failure.Code != "STALE_SNAPSHOT" ||
+		result.Failure.Kind != "business_rejection" ||
+		result.Failure.Retryable != "not_retryable" ||
+		result.Failure.EffectUnknown || calls != 1 {
+		t.Fatalf("selected Provider returned the wrong version as current: %+v calls=%d", result, calls)
 	}
 }
