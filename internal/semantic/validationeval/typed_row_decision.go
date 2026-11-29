@@ -39,11 +39,25 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 
 	for index, input := range inputs {
 		attribute := rule.Attribute
-		// The declaration's mapping is a name the rule MAY ask for; for the
-		// subject, which the rule never assigns, the declaration is where it is
-		// stated. A named input reads the mapping the rule assigned, and the
-		// declaration's when the rule states none (sections 5 and 8.7).
-		mapping := input.AbsentAs
+		// A declaration's `absent as <name>` is a name the rule MAY ask for,
+		// not a mapping every rule of that operator reads by default (decision
+		// section 8.1: "value is absent, the rule names nothing -> undecided").
+		// The one-record path and the numeric row path both read only the
+		// mapping the rule named for a named input, so this path must not read
+		// the declaration's mapping for an input the rule left unnamed.
+		// Measured before this fix: a row-scoped text rule whose declaration
+		// offered `empty` answered satisfied for an absent column although the
+		// rule never named the mapping, while the same shape read one record
+		// (and the same shape over numbers) as undecided (#4359).
+		//
+		// The subject is the one exception the design keeps for compatibility:
+		// the rule supplies it from the attribute it constrains and never
+		// assigns it by name, so the declaration is where its mapping is
+		// stated (#5905, #5937).
+		mapping := ""
+		if index == 0 {
+			mapping = input.AbsentAs
+		}
 		if index > 0 {
 			assignment := findInputAssignment(rule, input.Name)
 			if assignment == nil {

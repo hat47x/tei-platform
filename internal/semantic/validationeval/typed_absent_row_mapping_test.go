@@ -41,8 +41,11 @@ func TestARowScopedTypedInputReadsItsAbsentMappingPerRow(t *testing.T) {
 	contract := everyNotBeforeContract(true)
 	contract.Inputs[1].AbsentAs = "open"
 	rule := everyNotBeforeRule
+	// The rule names the mapping the declaration offers. A declaration alone is
+	// a name the rule MAY ask for, not a mapping every rule reads (decision
+	// section 8.1's table); the rule naming it is what makes it effective.
 	rule.Inputs = []semantic.ValidationInputAssignment{
-		{Name: "deadline", Value: string(deadlineOn)},
+		{Name: "deadline", Value: string(deadlineOn), AbsentAs: "open"},
 	}
 	source := &dayRowsSource{
 		coverage: validationeval.CoverageComplete,
