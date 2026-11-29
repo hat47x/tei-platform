@@ -39,6 +39,11 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 
 	for index, input := range inputs {
 		attribute := rule.Attribute
+		// The declaration's mapping is a name the rule MAY ask for; for the
+		// subject, which the rule never assigns, the declaration is where it is
+		// stated. A named input reads the mapping the rule assigned, and the
+		// declaration's when the rule states none (sections 5 and 8.7).
+		mapping := input.AbsentAs
 		if index > 0 {
 			assignment := findInputAssignment(rule, input.Name)
 			if assignment == nil {
@@ -56,6 +61,9 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 				continue
 			}
 			attribute = core.CanonicalID(assignment.Value)
+			if assignment.AbsentAs != "" {
+				mapping = assignment.AbsentAs
+			}
 		}
 		reading, readErr := readTypedRows(rule, input, source, core.CanonicalID(rule.Relation), attribute)
 		if readErr != nil {
@@ -80,6 +88,7 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 			}
 			continue
 		}
+		column = applyTypedRowMapping(column, input, mapping, implementation.AbsentValue)
 		rows[input.Name] = column
 		if index == 0 {
 			width = column
@@ -150,4 +159,29 @@ func firstTypedRowReason(attribute core.CanonicalID, rows []RowValueReading) *Un
 		}
 	}
 	return nil
+}
+
+// applyTypedRowMapping reads the rows that hold no value under the mapping that
+// applies to this input (decision section 8.7). A row nobody read keeps its own
+// state: a mapping applies only to a value certainly not held.
+//
+// The mapped value is the implementation's answer for the name it declared, so a
+// day is a day and a text is a text; a row without a value is not filled with a
+// value of another type.
+func applyTypedRowMapping(rows []RowValueReading, input semantic.OperatorInputDeclaration, mapping string, absentValue func(string) (*semantic.OperatorValue, bool)) []RowValueReading {
+	if mapping == "" || absentValue == nil {
+		return rows
+	}
+	mapped, ok := absentValue(mapping)
+	if !ok || mapped == nil {
+		return rows
+	}
+	for index, row := range rows {
+		if row.State != ValueNull {
+			continue
+		}
+		held := *mapped
+		rows[index] = RowValueReading{State: ValuePresent, Value: held}
+	}
+	return rows
 }

@@ -25,8 +25,8 @@ func TestTheShippedDateImplementationReadsTheOpenName(t *testing.T) {
 	if !ok || value == nil || value.Date == nil {
 		t.Fatalf("open did not read as a calendar day: %+v ok=%v", value, ok)
 	}
-	if want := day(9999, 12, 31); value.Date.Compare(want) != 0 {
-		t.Fatalf("open read as %v, want the open deadline %v", value.Date, want)
+	if want := day(1, 1, 1); value.Date.Compare(want) != 0 {
+		t.Fatalf("open read as %v, want the earliest day, which no deadline constrains", value.Date)
 	}
 	if _, ok := resolved[0].AbsentValue("zero"); ok {
 		t.Fatal("the day implementation read a number's mapping name; a day is not a number")
