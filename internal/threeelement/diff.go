@@ -1,9 +1,9 @@
 package threeelement
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // DiffEntry is one change between two models.
@@ -111,7 +111,12 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		case b.ID != "" && a.ID == "":
 			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "data", ID: b.ID, Name: b.Name, Detail: "data element"})
 		case !equalData(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "data", ID: b.ID, Name: b.Name, Before: summarize(b), After: summarize(a)})
+			// The fields that differ are named, and Before/After carry them.
+			// A truncated JSON blob used to be the only evidence, and a change
+			// late in the blob fell outside the cut, so the reader saw two
+			// identical-looking prefixes for a real difference (#6173).
+			detail := dataChangeDetail(b, a)
+			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "data", ID: b.ID, Name: b.Name, Detail: detail})
 		}
 	}
 
@@ -123,7 +128,8 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		case b.ID != "" && a.ID == "":
 			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "function", ID: b.ID, Name: b.Name, Detail: "function element"})
 		case !equalFunction(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "function", ID: b.ID, Name: b.Name, Before: summarize(b), After: summarize(a)})
+			detail := functionChangeDetail(b, a)
+			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "function", ID: b.ID, Name: b.Name, Detail: detail})
 		}
 	}
 
@@ -135,7 +141,8 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		case b.ID != "" && a.ID == "":
 			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "business", ID: b.ID, Name: b.Name, Detail: "business element"})
 		case !equalBusiness(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "business", ID: b.ID, Name: b.Name, Before: summarize(b), After: summarize(a)})
+			detail := businessChangeDetail(b, a)
+			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "business", ID: b.ID, Name: b.Name, Detail: detail})
 		}
 	}
 
@@ -236,8 +243,20 @@ func sortedKeys(m map[string]struct{}) []string {
 	return keys
 }
 
+// equalData compares every field a Data element declares, including the
+// contents of its attributes and relations.
+//
+// It used to compare only the attribute and relation counts and return true
+// otherwise, with a comment claiming the JSON summary would surface content
+// changes as `changed`. That claim was wrong: a Changed entry is built only
+// when this function returns false, so summarize was never reached. An edit to
+// an attribute's nullability, an attribute id, or a relation's kind produced an
+// empty diff (#6173).
 func equalData(a, b DataElement) bool {
-	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || len(a.CompositeKey) != len(b.CompositeKey) {
+	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description ||
+		len(a.CompositeKey) != len(b.CompositeKey) ||
+		len(a.Attributes) != len(b.Attributes) || len(a.Relations) != len(b.Relations) ||
+		len(a.AuthorityLimits) != len(b.AuthorityLimits) {
 		return false
 	}
 	for i := range a.CompositeKey {
@@ -245,14 +264,46 @@ func equalData(a, b DataElement) bool {
 			return false
 		}
 	}
-	if len(a.Attributes) != len(b.Attributes) || len(a.Relations) != len(b.Relations) {
-		return false
+	for i := range a.AuthorityLimits {
+		if a.AuthorityLimits[i] != b.AuthorityLimits[i] {
+			return false
+		}
 	}
-	return true // conservative: treat attribute/relation content changes as changed via JSON summary
+	for i := range a.Attributes {
+		if !equalAttribute(a.Attributes[i], b.Attributes[i]) {
+			return false
+		}
+	}
+	for i := range a.Relations {
+		if !equalRelation(a.Relations[i], b.Relations[i]) {
+			return false
+		}
+	}
+	return true
 }
 
+// equalAttribute compares one attribute's declaration. The order inside a
+// Data element is the declaration order, so two elements that declare the same
+// attributes in a different order are different documents: the positional
+// comparison above would otherwise hide the reordering.
+func equalAttribute(a, b DataAttribute) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.Type == b.Type &&
+		a.Nullable == b.Nullable && a.Key == b.Key
+}
+
+// equalRelation compares one relation's declaration, including its kind: the
+// kind decides how the relation is read, so a kind change is a change.
+func equalRelation(a, b DataRelation) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.TargetID == b.TargetID &&
+		a.Kind == b.Kind && a.Directed == b.Directed && a.Role == b.Role
+}
+
+// equalFunction compares every field a Function element declares, including
+// the contents of its operations and invokes.
 func equalFunction(a, b FunctionElement) bool {
-	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || a.Type != b.Type || len(a.Invokes) != len(b.Invokes) || len(a.Operations) != len(b.Operations) {
+	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || a.Type != b.Type ||
+		len(a.Invokes) != len(b.Invokes) || len(a.Operations) != len(b.Operations) ||
+		len(a.AuthorityLimits) != len(b.AuthorityLimits) {
 		return false
 	}
 	for i := range a.Invokes {
@@ -260,30 +311,246 @@ func equalFunction(a, b FunctionElement) bool {
 			return false
 		}
 	}
+	for i := range a.AuthorityLimits {
+		if a.AuthorityLimits[i] != b.AuthorityLimits[i] {
+			return false
+		}
+	}
+	for i := range a.Operations {
+		if a.Operations[i] != b.Operations[i] {
+			return false
+		}
+	}
 	return true
 }
 
+// equalBusiness compares every field a Business element declares, including
+// the contents of its activities.
 func equalBusiness(a, b BusinessElement) bool {
-	if a.ID != b.ID || a.Name != b.Name || a.Role != b.Role || len(a.Activities) != len(b.Activities) {
+	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || a.Role != b.Role ||
+		len(a.Activities) != len(b.Activities) || len(a.AuthorityLimits) != len(b.AuthorityLimits) {
 		return false
+	}
+	for i := range a.AuthorityLimits {
+		if a.AuthorityLimits[i] != b.AuthorityLimits[i] {
+			return false
+		}
+	}
+	for i := range a.Activities {
+		if !equalActivity(a.Activities[i], b.Activities[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// equalActivity compares one activity's declaration, including the functions it
+// names and whether it is declared manual. FunctionIDs is a slice, so the
+// declaration order is compared as written rather than as a set: reordering it
+// is a different document, and comparing as a set would hide that.
+func equalActivity(a, b BusinessActivity) bool {
+	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || a.Manual != b.Manual ||
+		len(a.FunctionIDs) != len(b.FunctionIDs) {
+		return false
+	}
+	for i := range a.FunctionIDs {
+		if a.FunctionIDs[i] != b.FunctionIDs[i] {
+			return false
+		}
 	}
 	return true
 }
 
 func equalCrossRef(a, b CrossReference) bool {
-	return a.Kind == b.Kind && a.FromID == b.FromID && a.FromKind == b.FromKind && a.ToID == b.ToID && a.ToKind == b.ToKind && a.Directed == b.Directed
+	return a.Kind == b.Kind && a.FromID == b.FromID && a.FromKind == b.FromKind &&
+		a.ToID == b.ToID && a.ToKind == b.ToKind && a.Directed == b.Directed && a.Role == b.Role
 }
 
 func equalCRUD(a, b CRUDDefinition) bool {
-	return a.FunctionID == b.FunctionID && a.DataID == b.DataID && a.Create == b.Create && a.Read == b.Read && a.Update == b.Update && a.Delete == b.Delete && a.Source == b.Source
+	return a.FunctionID == b.FunctionID && a.DataID == b.DataID && a.Create == b.Create &&
+		a.Read == b.Read && a.Update == b.Update && a.Delete == b.Delete && a.Source == b.Source
 }
 
-func summarize(v any) string {
-	b, _ := json.Marshal(v)
-	if len(b) > 120 {
-		b = append(b[:120], []byte("...")...)
+// dataChangeDetail names the fields of one Data element that differ, in a
+// stable order. The value is a short sentence rather than a JSON blob because a
+// truncated blob hides the difference it was meant to show (#6173).
+func dataChangeDetail(b, a DataElement) string {
+	var parts []string
+	if b.Name != a.Name {
+		parts = append(parts, fmt.Sprintf("name %q -> %q", b.Name, a.Name))
 	}
-	return string(b)
+	if b.Description != a.Description {
+		parts = append(parts, "description")
+	}
+	if !equalStringSlice(b.CompositeKey, a.CompositeKey) {
+		parts = append(parts, fmt.Sprintf("compositeKey %v -> %v", b.CompositeKey, a.CompositeKey))
+	}
+	if len(b.Attributes) != len(a.Attributes) {
+		parts = append(parts, fmt.Sprintf("attributes %d -> %d", len(b.Attributes), len(a.Attributes)))
+	} else {
+		for i := range b.Attributes {
+			if !equalAttribute(b.Attributes[i], a.Attributes[i]) {
+				parts = append(parts, fmt.Sprintf("attributes[%d] %s", i, attributeChange(b.Attributes[i], a.Attributes[i])))
+			}
+		}
+	}
+	if len(b.Relations) != len(a.Relations) {
+		parts = append(parts, fmt.Sprintf("relations %d -> %d", len(b.Relations), len(a.Relations)))
+	} else {
+		for i := range b.Relations {
+			if !equalRelation(b.Relations[i], a.Relations[i]) {
+				parts = append(parts, fmt.Sprintf("relations[%d] %s", i, relationChange(b.Relations[i], a.Relations[i])))
+			}
+		}
+	}
+	if !equalStringSlice(b.AuthorityLimits, a.AuthorityLimits) {
+		parts = append(parts, "authorityLimits")
+	}
+	if len(parts) == 0 {
+		return "data element"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// attributeChange names the fields of one attribute that differ.
+func attributeChange(b, a DataAttribute) string {
+	var parts []string
+	if b.ID != a.ID {
+		parts = append(parts, fmt.Sprintf("id %q -> %q", b.ID, a.ID))
+	}
+	if b.Name != a.Name {
+		parts = append(parts, fmt.Sprintf("name %q -> %q", b.Name, a.Name))
+	}
+	if b.Type != a.Type {
+		parts = append(parts, fmt.Sprintf("type %q -> %q", b.Type, a.Type))
+	}
+	if b.Nullable != a.Nullable {
+		parts = append(parts, fmt.Sprintf("nullable %t -> %t", b.Nullable, a.Nullable))
+	}
+	if b.Key != a.Key {
+		parts = append(parts, fmt.Sprintf("key %t -> %t", b.Key, a.Key))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// relationChange names the fields of one relation that differ. The kind is one
+// of them: it decides how the relation is read (section 33.6 SDM-01).
+func relationChange(b, a DataRelation) string {
+	var parts []string
+	if b.ID != a.ID {
+		parts = append(parts, fmt.Sprintf("id %q -> %q", b.ID, a.ID))
+	}
+	if b.Name != a.Name {
+		parts = append(parts, fmt.Sprintf("name %q -> %q", b.Name, a.Name))
+	}
+	if b.TargetID != a.TargetID {
+		parts = append(parts, fmt.Sprintf("targetId %q -> %q", b.TargetID, a.TargetID))
+	}
+	if b.Kind != a.Kind {
+		parts = append(parts, fmt.Sprintf("kind %q -> %q", b.Kind, a.Kind))
+	}
+	if b.Directed != a.Directed {
+		parts = append(parts, fmt.Sprintf("directed %t -> %t", b.Directed, a.Directed))
+	}
+	if b.Role != a.Role {
+		parts = append(parts, fmt.Sprintf("role %q -> %q", b.Role, a.Role))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// functionChangeDetail names the fields of one Function element that differ.
+func functionChangeDetail(b, a FunctionElement) string {
+	var parts []string
+	if b.Name != a.Name {
+		parts = append(parts, fmt.Sprintf("name %q -> %q", b.Name, a.Name))
+	}
+	if b.Description != a.Description {
+		parts = append(parts, "description")
+	}
+	if b.Type != a.Type {
+		parts = append(parts, fmt.Sprintf("type %q -> %q", b.Type, a.Type))
+	}
+	if len(b.Operations) != len(a.Operations) {
+		parts = append(parts, fmt.Sprintf("operations %d -> %d", len(b.Operations), len(a.Operations)))
+	} else {
+		for i := range b.Operations {
+			if b.Operations[i] != a.Operations[i] {
+				parts = append(parts, fmt.Sprintf("operations[%d] %s -> %s", i, b.Operations[i].Operations, a.Operations[i].Operations))
+			}
+		}
+	}
+	if !equalStringSlice(b.Invokes, a.Invokes) {
+		parts = append(parts, fmt.Sprintf("invokes %v -> %v", b.Invokes, a.Invokes))
+	}
+	if !equalStringSlice(b.AuthorityLimits, a.AuthorityLimits) {
+		parts = append(parts, "authorityLimits")
+	}
+	if len(parts) == 0 {
+		return "function element"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// businessChangeDetail names the fields of one Business element that differ.
+func businessChangeDetail(b, a BusinessElement) string {
+	var parts []string
+	if b.Name != a.Name {
+		parts = append(parts, fmt.Sprintf("name %q -> %q", b.Name, a.Name))
+	}
+	if b.Description != a.Description {
+		parts = append(parts, "description")
+	}
+	if b.Role != a.Role {
+		parts = append(parts, fmt.Sprintf("role %q -> %q", b.Role, a.Role))
+	}
+	if len(b.Activities) != len(a.Activities) {
+		parts = append(parts, fmt.Sprintf("activities %d -> %d", len(b.Activities), len(a.Activities)))
+	} else {
+		for i := range b.Activities {
+			if !equalActivity(b.Activities[i], a.Activities[i]) {
+				parts = append(parts, fmt.Sprintf("activities[%d] %s", i, activityChange(b.Activities[i], a.Activities[i])))
+			}
+		}
+	}
+	if !equalStringSlice(b.AuthorityLimits, a.AuthorityLimits) {
+		parts = append(parts, "authorityLimits")
+	}
+	if len(parts) == 0 {
+		return "business element"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// activityChange names the fields of one activity that differ.
+func activityChange(b, a BusinessActivity) string {
+	var parts []string
+	if b.Name != a.Name {
+		parts = append(parts, fmt.Sprintf("name %q -> %q", b.Name, a.Name))
+	}
+	if b.Description != a.Description {
+		parts = append(parts, "description")
+	}
+	if b.Manual != a.Manual {
+		parts = append(parts, fmt.Sprintf("manual %t -> %t", b.Manual, a.Manual))
+	}
+	if !equalStringSlice(b.FunctionIDs, a.FunctionIDs) {
+		parts = append(parts, fmt.Sprintf("functionIds %v -> %v", b.FunctionIDs, a.FunctionIDs))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// equalStringSlice compares two string slices position by position. Declaration
+// order is part of the document, so a reordering is a difference.
+func equalStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func crudSummary(c CRUDDefinition) string {
