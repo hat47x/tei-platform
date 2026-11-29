@@ -321,10 +321,22 @@ export function collectSession(logText, options = {}) {
   }
 
   // The session header carries id/cwd/createdAt at the top level, unlike the
-  // data-wrapped domain events.
+  // data-wrapped domain events. A Session started as a subagent is not the
+  // same unit of work as the Session that spawned it: comparing a parent's
+  // 127 tool calls with a child's 40 as if both were "one Session" would
+  // double-count the parent's own calls and read the child's work as the
+  // parent's. The lineage fields are recorded so a reader can tell them apart
+  // instead of guessing from the id.
   const sessionHeader = events.find((e) => e.type === "session") ?? null;
   const session = sessionHeader
-    ? { id: sessionHeader.id, cwd: sessionHeader.cwd, createdAt: sessionHeader.createdAt }
+    ? {
+      id: sessionHeader.id, cwd: sessionHeader.cwd, createdAt: sessionHeader.createdAt,
+      parentSessionId: sessionHeader.parentSession ?? null,
+      origin: sessionHeader.origin ?? null,
+      delegationDepth: sessionHeader.delegationDepth ?? null,
+      agentPreset: sessionHeader.agentPreset ?? null,
+      isSeeded: sessionHeader.isSeeded === true,
+    }
     : null;
   const presets = events.filter((e) => e.type === "permission/preset").map((e) => ({ seq: e.seq, ...e.data }));
   const sandboxModes = events.filter((e) => e.type === "sandbox/mode").map((e) => ({ seq: e.seq, ...e.data }));
@@ -515,6 +527,15 @@ export function collectSession(logText, options = {}) {
     sessionId: session?.id ?? null,
     cwd: session?.cwd ?? null,
     createdAt: session?.createdAt ?? null,
+    // Lineage: a subagent's Session is a different unit of work from the one
+    // that spawned it. `delegationDepth` 0 with no parent is a top-level
+    // Session; a non-zero depth means its calls belong to a delegated task,
+    // not to the parent's own count.
+    parentSessionId: session?.parentSessionId ?? null,
+    origin: session?.origin ?? null,
+    delegationDepth: session?.delegationDepth ?? null,
+    agentPreset: session?.agentPreset ?? null,
+    isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
