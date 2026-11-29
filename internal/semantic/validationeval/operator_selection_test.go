@@ -223,6 +223,18 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		want    bool
 		wantErr bool
 	}{
+		// tei.number.at-most asks of one record the question tei.number.every-at-most
+		// asks of every row: is the value at most its limit? Its expectations are
+		// the two values and the answer the contract states for them.
+		"tei.number.at-most": {
+			{name: "value below its limit", values: map[string]*big.Rat{"value": big.NewRat(1, 1), "limit": big.NewRat(10, 1)}, want: true},
+			{name: "value on its limit", values: map[string]*big.Rat{"value": big.NewRat(10, 1), "limit": big.NewRat(10, 1)}, want: true},
+			{name: "value above its limit", values: map[string]*big.Rat{"value": big.NewRat(11, 1), "limit": big.NewRat(10, 1)}, want: false},
+			{name: "a negative limit", values: map[string]*big.Rat{"value": big.NewRat(-2, 1), "limit": big.NewRat(-1, 1)}, want: true},
+			{name: "no value input", values: map[string]*big.Rat{"limit": big.NewRat(10, 1)}, wantErr: true},
+			{name: "no limit input", values: map[string]*big.Rat{"value": big.NewRat(1, 1)}, wantErr: true},
+		},
+
 		"tei.number.within": {
 			{name: "in-range", values: map[string]*big.Rat{"value": big.NewRat(0, 1), "low": big.NewRat(0, 1), "high": big.NewRat(100, 1)}, want: true},
 			{name: "at-low", values: map[string]*big.Rat{"value": big.NewRat(0, 1), "low": big.NewRat(0, 1), "high": big.NewRat(100, 1)}, want: true},
