@@ -270,6 +270,29 @@ test("a TEI command that a print-only command mentions is not a process", () => 
   assert.equal(classifyTeiInvocations(tokenizeCommand("echo hi; tei.exe version")).length, 1);
 });
 
+test("a `;` inside either kind of quote is an argument, not a command boundary", () => {
+  // Only `"` used to make content literal, so a single-quoted message was cut
+  // in two and the tail was counted as a second CLI command.
+  const singleQuoted = "go run ./cmd/tei commit -m 'chore ; tei sync'";
+  const doubleQuoted = 'go run ./cmd/tei commit -m "chore ; tei sync"';
+  for (const command of [singleQuoted, doubleQuoted]) {
+    const out = collectSession(SESSION_HEADER
+      + toolCallEvent(10, 1, 1, "call_q", "pwsh", JSON.stringify({ command }))
+      + toolResultEvent(11, 1, 1, "call_q", "{}"));
+    assert.equal(out.counts.teiInvocations, 1, command);
+    assert.deepEqual(out.teiInvocations[0].argv, ["go", "run", "./cmd/tei", "commit", "-m", "chore ; tei sync"]);
+  }
+
+  // An unquoted `;` is still a boundary, so the second command is counted and
+  // its argv does not leak into the first.
+  const chained = collectSession(SESSION_HEADER
+    + toolCallEvent(12, 1, 1, "call_semi", "pwsh", JSON.stringify({ command: "go run ./cmd/tei inspect; go run ./cmd/tei validate" }))
+    + toolResultEvent(13, 1, 1, "call_semi", "{}"));
+  assert.equal(chained.counts.teiInvocations, 2);
+  assert.deepEqual(chained.teiInvocations.map((t) => t.argv),
+    [["go", "run", "./cmd/tei", "inspect"], ["go", "run", "./cmd/tei", "validate"]]);
+});
+
 test("the tokenizer keeps `;` so chained commands stay separable", () => {
   // Dropping the separator made `git status; go run ./cmd/tei …` and
   // `echo go run ./cmd/tei …` the same argv, so neither the second command
