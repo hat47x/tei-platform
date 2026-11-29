@@ -68,6 +68,7 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   だけを数えると、Goツールチェーン経由の実行が`not-tei`になり実利用が消える（#2509）
 - **CLI実行の数え方**: `;`は**トークンとして残す**（落とすと`git status; go run ./cmd/tei …`と
   `echo go run ./cmd/tei …`が同じargvになり、2件目と「印刷だけの命令」を見分けられない）。
+  `;`が**引用符（`"`と`'`の両方）の中**にあるときは引数の一部であり、区切りにしない。
   `echo`・`Write-Host`等の**印刷だけの命令の後ろ**に現れるTEIは、起動ではないので数えない。
   `counts.teiInvocations`は**CLIコマンド数**（1呼出しに2コマンドなら2）、
   `counts.teiInvokingToolCalls`は**TEIを1件以上含む`pwsh`呼出し数**で、意味を分けて持つ
