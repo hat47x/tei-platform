@@ -96,8 +96,10 @@ export function resolvePowerShellVars(command) {
   return out;
 }
 
-/** Tokenize a shell command into argv. Handles double quotes the way the
- *  PowerShell tool calls in this experiment write them.
+/** Tokenize a shell command into argv. Handles the quoting the PowerShell
+ *  tool calls in this experiment write with: `"` and `'` both make their
+ *  content literal, so a `;` inside either is part of an argument and not a
+ *  command boundary.
  *
  *  The `;` that ends a command also ends a token, but the separator itself is
  *  kept as a token: dropping it loses the only signal that a following
@@ -116,7 +118,7 @@ export function tokenizeCommand(command) {
       current += c;
       continue;
     }
-    if (c === '"') { quote = c; has = true; continue; }
+    if (c === '"' || c === "'") { quote = c; has = true; continue; }
     if (c === ";") {
       if (has || current) { tokens.push(current); current = ""; has = false; }
       tokens.push(";");
@@ -172,7 +174,16 @@ export function unwrapCmd(argv) {
       /^cmd(\.exe)?$/i.test(String(argv[0])) &&
       /^\/[cC]$/.test(String(argv[1]))) {
     const rest = argv.slice(2);
-    if (rest.length === 1 && /\s/.test(rest[0])) return tokenizeCommand(rest[0]);
+    // cmd's first argument is its command string; the shell re-parses it, so
+    // a payload that still holds whitespace is tokenized again even when the
+    // caller also wrote trailing pipes or redirections after it.
+    if (rest.length >= 1 && /\s/.test(String(rest[0]))) {
+      let payload = String(rest[0]);
+      const quoted = (payload.startsWith("'") && payload.endsWith("'")) ||
+        (payload.startsWith('"') && payload.endsWith('"'));
+      const bare = quoted ? payload.slice(1, -1) : payload;
+      return [...tokenizeCommand(bare), ...rest.slice(1)];
+    }
     return rest;
   }
   return argv;
