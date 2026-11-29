@@ -121,6 +121,23 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 			// rule name a mapping the presence path silently ignores, which is
 			// the same mistake the value path refuses for an operator with no
 			// mapping (#4359).
+			// A value-absent mapping is read by an implementation that decides
+			// the input's value. The evaluator has such a reader for `number`
+			// only: the number path asks the selected implementation for the
+			// mapped value (`OperatorImplementation.Absent`), and the typed
+			// paths (date, text, truth, any) have no equivalent, so a mapping
+			// declared on one of those inputs would be accepted and then
+			// silently ignored — the rule would stay undecided where the
+			// declaration promised a value. Refusing it keeps the Source honest
+			// until the typed paths read it (#4359).
+			if inputType != semantic.OperatorInputNumber && inputType != semantic.OperatorInputPresence && inp.AbsentAs != "" {
+				issues = append(issues, RuleConversionIssue{
+					RuleID: operator.ID, Span: inp.AbsentAsSpan,
+					Msg: "operator " + string(operator.ID) + " declares value-absent mapping " + inp.AbsentAs +
+						" on the " + string(inp.Word) + " input " + inp.Name + "; only a number input reads an absent value through a mapping today, so this mapping would be declared and never read",
+				})
+				continue
+			}
 			if inputType == semantic.OperatorInputPresence && inp.AbsentAs != "" {
 				issues = append(issues, RuleConversionIssue{
 					RuleID: operator.ID, Span: inp.AbsentAsSpan,
