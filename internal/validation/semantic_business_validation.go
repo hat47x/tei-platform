@@ -461,6 +461,37 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					}
 				}
 			}
+			// Section 8 adds one check for the examples: an example that states
+			// it holds or does not hold while a cell was not read must agree with
+			// the example that fills that cell in, when the table states one.
+			// The row form states a whole relation, so the comparison is of one
+			// row example against another whose cells are all stated (section
+			// 8.1's two forms carry the same contract).
+			for index, example := range operator.RowCases {
+				filled, unfilled := rowExampleUnfilledCells(example)
+				if len(unfilled) == 0 || example.Answer == semantic.OperatorRowUndecided {
+					continue
+				}
+				for otherIndex, other := range operator.RowCases {
+					if index == otherIndex {
+						continue
+					}
+					otherFilled, otherUnfilled := rowExampleUnfilledCells(other)
+					if len(otherUnfilled) != 0 || !sameRowExampleWhenFilled(filled, unfilled, otherFilled) {
+						continue
+					}
+					if other.Answer == example.Answer {
+						continue
+					}
+					out = append(out, errFor(
+						operatorSubject,
+						"SEMANTIC_OPERATOR_ROW_CASE_NOT_READ_DISAGREES",
+						"semantic operator %s states that a row example with %s not read is %s, but the example that fills that in is %s; the same rows cannot answer two ways",
+						operator.ID, strings.Join(unfilled, ", "), example.Answer, other.Answer,
+					))
+					break
+				}
+			}
 			if !operator.Input.Valid() {
 				out = append(out, errFor(
 					operatorSubject,
@@ -1259,6 +1290,53 @@ func operatorCaseMatchesWhenFilled(stated map[string]string, unfilled []string, 
 	for _, name := range unfilled {
 		if _, present := other[name]; !present {
 			return false
+		}
+	}
+	return true
+}
+
+// rowExampleUnfilledCells returns every stated cell of a row example, keyed by
+// row index and input name, and the input names whose cells state that the value
+// was not read. A cell that holds no value is a stated state, not an unread one,
+// so it is not returned as unfilled.
+func rowExampleUnfilledCells(example semantic.OperatorRowCase) (map[int]map[string]string, []string) {
+	filled := make(map[int]map[string]string, len(example.Rows))
+	var unfilled []string
+	for rowIndex, row := range example.Rows {
+		values := make(map[string]string, len(row))
+		for name, text := range row {
+			if semantic.IsOperatorCaseNotFetchedWord(text) {
+				unfilled = append(unfilled, name)
+				continue
+			}
+			values[name] = text
+		}
+		filled[rowIndex] = values
+	}
+	sort.Strings(unfilled)
+	return filled, unfilled
+}
+
+// sameRowExampleWhenFilled reports whether one row example's stated cells are
+// exactly another's, row by row.
+func sameRowExampleWhenFilled(filled map[int]map[string]string, unfilled []string, other map[int]map[string]string) bool {
+	if len(other) != len(filled) {
+		return false
+	}
+	for rowIndex, values := range filled {
+		otherValues, present := other[rowIndex]
+		if !present || len(otherValues) != len(values)+len(unfilled) {
+			return false
+		}
+		for name, text := range values {
+			if otherValues[name] != text {
+				return false
+			}
+		}
+		for _, name := range unfilled {
+			if _, present := otherValues[name]; !present {
+				return false
+			}
 		}
 	}
 	return true
