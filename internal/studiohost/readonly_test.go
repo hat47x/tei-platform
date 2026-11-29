@@ -270,6 +270,7 @@ func TestHostReinspectAfterSameByteSourceMove(t *testing.T) {
 		"workspace-1", subjectKind, subjectID, after.Value.SnapshotFingerprint)
 	if !selectedFresh.OK || selectedFresh.Value == nil ||
 		selectedFresh.Value.SnapshotFingerprint != after.Value.SnapshotFingerprint ||
+		len(selectedFresh.Value.Sources.References) != 1 ||
 		selectedFresh.Value.Sources.References[0].ArtifactPath != after.Value.Sources.References[0].ArtifactPath ||
 		selectedCalls != 3 {
 		t.Fatalf("selected Inspector did not re-read new Source: %+v calls=%d", selectedFresh, selectedCalls)
