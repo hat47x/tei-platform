@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -78,25 +79,20 @@ func ParseOperatorRowCellValue(text string) (OperatorValue, error) {
 		}
 		return OperatorValue{Text: &value}, nil
 	}
-	if _, err := ParseOperatorTruthValue(text); err == nil {
-		value, err := ParseOperatorTruthValue(text)
-		if err != nil {
-			return OperatorValue{}, err
-		}
+	if value, err := ParseOperatorTruthValue(text); err == nil {
 		return OperatorValue{Truth: &value}, nil
 	}
-	if _, err := ParseCalendarDate(text); err == nil {
-		date, err := ParseCalendarDate(text)
-		if err != nil {
-			return OperatorValue{}, err
-		}
+	if date, err := ParseCalendarDate(text); err == nil {
 		return OperatorValue{Date: &date}, nil
 	}
-	number, err := ParseOperatorCaseValue(text)
-	if err != nil {
-		return OperatorValue{}, err
+	if number, err := ParseOperatorCaseValue(text); err == nil {
+		return OperatorValue{Number: number}, nil
 	}
-	return OperatorValue{Number: number}, nil
+	// None of the type's writings reads this text. The refusal names the
+	// writings that exist rather than only the last one tried (a decimal), so
+	// a cell close to a date or a truth is answered with the shape it was
+	// reaching for.
+	return OperatorValue{}, fmt.Errorf("%q is not a value any type here writes: a date is YYYY-MM-DD (for example 2026-04-01), a text is in double quotes (for example \"A-100\"), a truth is the word true or false, and a number is decimal digits (for example 100)", text)
 }
 
 // Valid reports whether this is an answer an example may state.
