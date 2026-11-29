@@ -140,6 +140,42 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.number.at-most decides "the value is at most its limit" for one
+			// record. It is the one-record form of tei.number.every-at-most, which
+			// already ships for a relation's rows; without it an operator declared
+			// with two single-value inputs had no shipped implementation whose
+			// meaning was a comparison, and the relation form was the only place
+			// that comparison could be stated.
+			//
+			// The comparison is the same one every-at-most makes per row: the
+			// value is at most its own limit. A missing input is reported rather
+			// than read as zero.
+			ID:    "tei.number.at-most",
+			Input: semantic.OperatorInputNumber,
+			Numbers: func(values map[string]*big.Rat) (bool, error) {
+				value, ok := values["value"]
+				if !ok {
+					return false, fmt.Errorf("at-most reads an input named \"value\"; the rule supplied no value input")
+				}
+				limit, ok := values["limit"]
+				if !ok {
+					return false, fmt.Errorf("at-most reads an input named \"limit\"; the rule supplied no limit input")
+				}
+				return value.Cmp(limit) <= 0, nil
+			},
+			// A limit that holds no value is read as zero only when the
+			// declaration states `absent as zero` and the rule names it, exactly
+			// as tei.number.within reads its bounds. Any other mapping is refused,
+			// so an absence keeps its own reason rather than being read as a value
+			// this implementation invented.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
 			// tei.number.every-within decides "every row's value is within its
 			// own range". It is the row form of tei.number.within, and it reads
 			// the same three input names: value, low and high. A constant bound
