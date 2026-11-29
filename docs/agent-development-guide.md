@@ -28,6 +28,29 @@ python3 -B tools/check-public-boundary/check.py --root .
 
 `PKG`は実際の変更対象Go package pathへ変更する。Studioの`cmd/tei-studio`は別Go moduleなので、必要な検査はそのmodule内で行う。**WebのLint／実WebView試験はまだWorkbenchのpackage scriptsに揃っていないため、存在しない`npm run lint`等を実行済みと記載しない。** 実施する検査は変更範囲に応じて選び、詳細は[CONTRIBUTING.md](../CONTRIBUTING.md)で確認する。
 
+### 全体の健全性確認（`tools/repository-health-check.sh`）
+
+`main`へのpushごとにCIが実行する必須経路です。ローカルでも同じものを実行できます（WindowsではWSLの`bash`を使う）。
+
+```bash
+bash tools/repository-health-check.sh          # すべての段を実行
+bash tools/repository-health-check.sh --fast    # go test を除いて実行
+```
+
+各段が確かめることは次です。**段の意味を知らずに落ちた段だけを見ると、原因を誤って読みます。**
+
+| 段 | 確かめること |
+| --- | --- |
+| `gofmt -l . is empty` | 全Goファイルが`gofmt`の書式から漂移していない |
+| `go vet ./...` | root module全体で`go vet`が通る |
+| `go test -count=1 -timeout 60m ./...` | root module全体の試験が通る |
+| `nested Go modules are declared and verified` | `plugins/`・`cmd/`等の入れ子Go moduleが宣言され、それぞれの試験も通る。未宣言のmoduleはここで落ちる |
+| `tei validate -workspace reference/workspace` | 出荷する参照Workspaceが`tei validate`で`ok`になる |
+| `claim requalification synthetic fixture (R01-R17)` | 業務完了の主張の再資格付けを確かめる合成フィクスチャ（`plan/fixtures/business-completion-claims/`） |
+| `ADR index matches plan/adr/0*.md` | `plan/adr/README.md`の索引と`plan/adr/0*.md`の実ファイルが一致する |
+
+**この検査を落としたまま他の変更を統合しないでください。** 落ちた段の名前を添えて、担当の課題へ知らせます（[plan/NOW.md](../plan/NOW.md) の「変更の決まり」5）。
+
 1. `git status`、現在のbranchとHEAD、最新の`main`、対象Issue/PR、変更予定のpathを確認し、ほかの作業の差分を上書きしない。
 2. ルートの[README.md](../README.md)と対象ディレクトリのREADME、必要な場合だけ[現行アーキテクチャ](../docs/architecture.md)・[実装状況](../docs/status.md)を読む。
 3. **着手の前に[いま進めること](../plan/NOW.md)を読み、到達点、担当範囲、依存関係を確認する。** 実装は現在の優先事項へ結び付ける。仕様発掘・実装からの仕様改善・TEI自身の三要素分析は並行して進め、得られた課題を計画へ戻す。仕様を変える場合は[要求](../requirements/TEI_PRODUCT_REQUIREMENTS.md)、関連Issue、採用済み[ADR](../plan/adr/README.md)と受入条件を確認する。[全体計画](../plan/MASTER_PLAN.md)は経緯の記録であり、優先順位の判断には使わず、追記もしない。**設計案と実装済みの事実、旧PRと現行mainを混同しない。**
