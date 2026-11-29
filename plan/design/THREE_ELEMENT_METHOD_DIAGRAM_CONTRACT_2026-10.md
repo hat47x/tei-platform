@@ -1453,3 +1453,52 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 既存§19のMAP、§27のMapping、§29の参照、#1131のExample、#2514の独立Expectedへ対応させ、テスト正本・Graph Store・認可Engine・Runnerを重複作成しない。実装ではまずSDM-01/02/03/06のread-only CLIを固定し、次にSDM-04/05/11のSource編集、最後にSDM-09/10の正式Build/Driverへ接続する。実Windows StudioのS0→S2、通常CLI実Provider Read、TEI生成→実Builderの主P0は**並行**して進め、本Method全完成を新たなHard Gateにはしない。
 
 **今回の受入上限**：既存の要件・設計へ本ベンチマークを統合したdocs-only変更。SDM-01〜12の独立試験、実XeadModeler/Driver操作、実Studio GUI、Go/Provider/DB実行、Sourceの意味受理、セルフビルドの新しい成功はすべて**NOT RUN / NOT ACCEPTED**。採否と不足は#1124（Modeler）・#1131（Instance）・#2514（Expected）・#2831（Self-build）の既存Ownerへ返す。
+## 34. notCovered と §29.1 の閉包の対応（2026-11-30、実装から設計への還元）
+
+§33.6 の独立Expectedへ渡す前に、**`tei three-element validate` が実際に返す `notCovered`（4値）が、§29.1 の「参照0件 ≠ 未使用」の閉包と同じことを言っているか**を確認した。結論は**1対1対応ではない**。2つは「参照0件は未使用ではない」という一点で一致するが、`notCovered` は**モデル文書が判定しない次元**の一覧であり、§29.1 は**問いごとに必要な資格の階層**である。
+
+### 34.1 対応は交差表でなければならない
+
+| §29.1 の行（問い） | `notCovered` の値 | 対応の強さ | 根拠 |
+| --- | --- | --- | --- |
+| 範囲内で参照N件を観測 | `runtime-use` の**判定済みの半分** | 弱い版 | `UnusedData`/`UnreferencedFunctions` が**モデル文書内**の宣言参照を数える。Workspace/Source Index の版・Scope・Reader Attempt は無い |
+| 限定Scopeで参照なし | `runtime-use` + `disclosure-scope` | 部分対応 | 宣言参照の欠如は出せるが、探索対象の閉包・欠落Source・未索引・Current Disclosure を評価しない。**NAV-04 の「未確認あり」を出せない** |
+| 変更しても影響しない | **対応なし** | — | 暗黙列集合・Script/Trigger/Entry・Artifact・Provider・外部Consumer の照合を行わない。CRUD矛盾検出はこの行の代理にならない |
+| 安全に削除・改名できる | **対応なし** | — | 逆写像・現在Write Grant・意味確認を提供しない。`AuthorityLimits` は載荷のみで評価しない |
+| 実業務で使われていない | `runtime-use` の**未判定の半分** | 部分対応 | Runtime/DB/実Provider/外部Effect の観測を提供しない |
+
+`runtime-use` が3行にまたがり、`disclosure-scope` が2行にまたがるため、**1対1の表にすると必ず誤りになる**。
+
+### 34.2 `value-presence` と `source-position` は §29.1 の表に対応する行が無い
+
+- `value-presence` は SDM-02（NULL／欠損／空集合／未取得を同じ表示場所に置く）に対応する。§29.1 の5行は値の在り方を問わない。
+- `source-position` は §29.2-1「Source位置はjump先であってidentityではない」と §33.5 XM-0「Source位置のLoss/Unknownを保存」に対応する。**§29.1 の表の5行のどれもSource位置を問わない**ので、そこへ結びつけるのは誤り。
+
+### 34.3 §29.1 の語彙に無い区別を、ここで導入する
+
+§29.1 の語彙は「観測／partial／unknown／判定不能」で、**すべて探索・観測の未実施側**にある。実装はこれに加えて
+
+- `not-representable`: モデル文書にその概念の欄が無いので、**誰も書けず、検査を足しても読めない**（`value-presence`・`source-position` が属する）
+- `not-judged`: 欄はあるが、この報告は評価しない（`disclosure-scope` が属する）
+- `partially-judged`: 一方の半分だけを評価する（`runtime-use` が属する。宣言参照は `unusedData`、実行時使用は未観測）
+
+を区別する（`internal/threeelement/validate.go` の `NotCoveredReason*`）。**`not-representable` に対応する語は §29.1 に存在しない**。これは §29.1 側の語彙の欠落であり、対応表で平坦化して消してはならない。限定Scopeの行（2行目）は「宣言できるが非開示参照の件数は形式に無い」という2種類の限界を1行に混在させているため、**その行だけは `not-judged` と `not-representable` に分けて読む**。
+
+### 34.4 §33.6 の SDM との関係
+
+| SDM | `notCovered` で防げるか |
+| --- | --- |
+| SDM-02（NULL／欠損／空／未取得の混同） | 防げる（`value-presence`） |
+| SDM-05（A→B→A で資格自動復活） | 一部（`source-position` が「revision 欄が無い」ことを言う。資格の復活自体は防がない） |
+| SDM-06（Dataのみcomplete、他はunsupported を全件確認済みと表示） | 一部（`runtime-use`/`disclosure-scope` が「全件確認済みではない」と言う。**未索引・未導出の件数**は言えない） |
+| SDM-08（自由Instance Text からの型付き値捏造） | 防げる（`value-presence`） |
+| SDM-11（参照検索0件だけで安全削除） | 防げない（安全削除の資格は §29.1 の4行目で、`notCovered` は対応なし） |
+| SDM-04（逆写像候補2件） | 防げない |
+| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない） |
+| SDM-09/10（Build/Driver の実行証明） | 防げない（実行の話であり、モデル文書の限界ではない） |
+| SDM-12（表示Profile差し替えで意味変更） | 防げない（投影の話であり、モデル文書の限界ではない） |
+| SDM-01/03（同一化・Identity化） | 防げないが、**正診断**（`DUPLICATE_*_ID`・`SameNameConflicts`）が扱う |
+
+### 34.5 実装の受入上限
+
+`notCovered` の4値・`notCoveredReasons` の3理由は `main` に統合済み（#6172・#6233）。ただし**この節は対応関係の記述であって、§29.1 の資格（Source Index 版・閉包・Current Disclosure・Runtime観測）を実装したことを意味しない**。`validate` の `okScope` は `structural-diagnostics-only` のままであり、NAV-04 の「観測0件・未確認あり」は**未実装 / NOT RUN**。SDM-01〜12 の独立試験、実 Studio、実DB は引き続き **NOT RUN / NOT ACCEPTED**。
