@@ -342,6 +342,14 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 	inputs := contractInputs(contract)
 	multi := len(inputs) > 1
 	for _, example := range contract.Cases {
+		// An example may state that the rule is undecided (section 8: an
+		// example states satisfied, not satisfied, or undecided). An
+		// implementation is not asked about it: the example's inputs are not a
+		// set the implementation could answer, which is a different statement
+		// from an implementation that answers differently.
+		if example.Answer() == semantic.OperatorExpectUndecided {
+			continue
+		}
 		// An example states either one value or one value per declared input.
 		// Which form it uses must match the signature: a multi-input example
 		// read as a single value would leave the other inputs unstated, and a
@@ -355,7 +363,7 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 				// name, not a multi-input example.
 				if len(example.Inputs) == 1 {
 					if value, ok := example.Inputs[inputs[0].Name]; ok {
-						example = semantic.OperatorCase{Value: value, Satisfied: example.Satisfied}
+						example = semantic.OperatorCase{Value: value, Satisfied: example.Satisfied, Expected: example.Expected}
 					} else {
 						return fmt.Errorf("TEI_OPERATOR_EXAMPLE_SHAPE_MISMATCH: operator %s declares the input %q, but an example states %s",
 							contract.ID, inputs[0].Name, operatorExampleNames(example.Inputs))
@@ -420,9 +428,9 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 			if err != nil {
 				return fmt.Errorf("the implementation of operator %s could not decide the contract's example %s: %w", contract.ID, operatorExampleText(example), err)
 			}
-			if got != example.Satisfied {
+			if got != (example.Answer() == semantic.OperatorExpectSatisfied) {
 				return fmt.Errorf("TEI_OPERATOR_IMPLEMENTATION_MISMATCH: the contract of operator %s states that %s is %s, but the selected implementation answers %s",
-					contract.ID, operatorExampleText(example), operatorCaseWord(example.Satisfied), operatorCaseWord(got))
+					contract.ID, operatorExampleText(example), string(example.Answer()), operatorCaseWord(got))
 			}
 			continue
 		}
@@ -474,9 +482,9 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 		if err != nil {
 			return fmt.Errorf("the implementation of operator %s could not decide the contract's example %s: %w", contract.ID, operatorExampleText(example), err)
 		}
-		if got != example.Satisfied {
+		if got != (example.Answer() == semantic.OperatorExpectSatisfied) {
 			return fmt.Errorf("TEI_OPERATOR_IMPLEMENTATION_MISMATCH: the contract of operator %s states that %s is %s, but the selected implementation answers %s",
-				contract.ID, operatorExampleText(example), operatorCaseWord(example.Satisfied), operatorCaseWord(got))
+				contract.ID, operatorExampleText(example), string(example.Answer()), operatorCaseWord(got))
 		}
 	}
 	return nil
