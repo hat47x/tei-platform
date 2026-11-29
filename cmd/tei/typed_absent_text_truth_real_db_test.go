@@ -30,11 +30,10 @@ import (
 //	row 3: code A-100, note NULL,    flag false
 //
 // `code_same` compares the row's code with its note and reads a note that holds
-// nothing as `empty`: row 1 is satisfied (equal texts), row 2 is not (A-100 is
-// not the empty text), row 3 is satisfied (A-100 equals the empty text? no --
-// so it is not satisfied; the note holds nothing and the code is A-100).
-// `flag_holds` reads the flag and reads a flag that holds nothing as `false`:
-// row 1 is satisfied, row 2 is not (it reads false), row 3 is not (false).
+// nothing as `empty`: row 1 is satisfied (the two texts are equal), and rows 2
+// and 3 are not satisfied because their code is not the empty text.
+// `flag_holds` reads the flag, and its operator declares `absent as false`, so a
+// flag that holds nothing is read as `false`: row 1 is satisfied, row 2 is not
 const typedAbsentTextTruthDatabase = "tei_destination_order_e2e"
 
 const typedAbsentTextTruthOperatorDocument = "```tei\n" +
@@ -45,7 +44,7 @@ const typedAbsentTextTruthOperatorDocument = "```tei\n" +
 	"  takes other: text absent as empty\n" +
 	"\n" +
 	"operator sales.holds_truth:\n" +
-	"  takes value: truth\n" +
+	"  takes value: truth absent as false\n" +
 	"```\n"
 
 const typedAbsentTextTruthRuleDocument = "```tei\n" +
