@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -76,6 +78,71 @@ func TestDesiredSchemaStillAcceptsJSONAndSQL(t *testing.T) {
 	}
 	if !strings.Contains(string(sqlOut), "CREATE TABLE") {
 		t.Fatalf("-format sql did not print statements: %s", sqlOut)
+	}
+}
+
+// #5511 option A: the JSON document carries mappingCount so a database with no
+// Persistence Mapping is distinguishable from one whose mappings yield no
+// table. Both used to render as {"database": ...} because `tables` is omitempty.
+func TestDesiredSchemaJSONCarriesMappingCount(t *testing.T) {
+	binary := buildCLIForFormatTest(t)
+	root := filepath.Join("..", "..", "reference", "workspace")
+
+	out, err := exec.Command(binary, "desired-schema", "-workspace", root,
+		"-database", "sales_core", "-provider", "postgres", "-format", "json").Output()
+	if err != nil {
+		t.Fatalf("desired-schema failed for sales_core: %v\n%s", err, out)
+	}
+	var populated struct {
+		MappingCount *int       `json:"mappingCount"`
+		Tables       []struct{} `json:"tables"`
+	}
+	if err := json.Unmarshal(out, &populated); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, out)
+	}
+	if populated.MappingCount == nil {
+		t.Fatalf("mappingCount is absent for a database that declares mappings: %s", out)
+	}
+	if *populated.MappingCount != 2 {
+		t.Errorf("mappingCount is %d, want the two sales_core mappings", *populated.MappingCount)
+	}
+	if len(populated.Tables) == 0 {
+		t.Errorf("the populated case lost its tables: %s", out)
+	}
+
+	// A database with no mapping at all: the field must say zero, not stay silent.
+	emptyRoot := t.TempDir()
+	if err := os.CopyFS(emptyRoot, os.DirFS(root)); err != nil {
+		t.Fatalf("copy reference workspace: %v", err)
+	}
+	dir := filepath.Join(emptyRoot, "databases", "equip-core")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "database.tei"),
+		[]byte("database equip_core {\n    kind relational\n    ownership managed-here\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = exec.Command(binary, "desired-schema", "-workspace", emptyRoot,
+		"-database", "equip_core", "-provider", "postgres", "-format", "json").Output()
+	if err != nil {
+		t.Fatalf("desired-schema failed for equip_core: %v\n%s", err, out)
+	}
+	var empty struct {
+		MappingCount *int       `json:"mappingCount"`
+		Tables       []struct{} `json:"tables"`
+	}
+	if err := json.Unmarshal(out, &empty); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, out)
+	}
+	if empty.MappingCount == nil {
+		t.Fatalf("a database with no mapping does not report mappingCount at all: %s", out)
+	}
+	if *empty.MappingCount != 0 {
+		t.Errorf("mappingCount is %d for a database with no mapping, want 0", *empty.MappingCount)
+	}
+	if len(empty.Tables) != 0 {
+		t.Errorf("a database with no mapping should not list tables: %s", out)
 	}
 }
 
