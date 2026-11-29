@@ -18,7 +18,7 @@
 | 場所 | 役割 |
 | --- | --- |
 | [`internal/`](internal/) | 複数のツールから使う共通処理 |
-| [`repository-architecture-check/`](repository-architecture-check/) | パッケージ構成と依存境界の検査。追跡されるビルド成果物、リポジトリ直下の追跡パス（宣言した一覧だけを許す）、workflowと`repository-health-check.sh`が名前で指す`plan/fixtures/`のファイルの存在も検査する |
+| [`repository-architecture-check/`](repository-architecture-check/) | パッケージ構成と依存境界の検査。追跡されるビルド成果物、リポジトリ直下の追跡パス（宣言した一覧だけを許す）、workflowと`repository-health-check.sh`が名前で指す`plan/fixtures/`のファイルの存在、workflowの`paths:`フィルタが1件以上の追跡ファイルに一致することも検査する |
 | [`repository-dependency-report/`](repository-dependency-report/) | Goの直接依存関係の一覧作成 |
 | [`repository-module-scope/`](repository-module-scope/) | 入れ子Go moduleの検出と検査対象の明示。`go test ./...`が入れ子moduleへ届かないため、宣言の無いmoduleと宣言だけ残った古いmoduleを落とし、宣言されたmoduleを実際に検証する。除外には理由を要求し、既知の失敗は試験名と理由を要求する（#4612） |
 | [`repository-plan-check/`](repository-plan-check/) | ADR・Issueの番号や要求と検証表の対応確認、ADR索引とADRファイルの一致・状態の確認（#2343） |
