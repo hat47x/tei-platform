@@ -60,7 +60,11 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   `trace`／`validate`）外（`source-index`・`dbcheck`等）を`outside-initial-readonly-profile`
   として記録。Workspace targetsの混在も記録する。PowerShellの
   `$exe = ...; & $exe <cmd>` 形式を解決し、`go run ./cmd/tei <cmd>` で起動した
-  実行も同じ1件として数える（`viaGoRun`で区別する）。ビルド済み `tei`／`tei.exe`
+  実行も同じ1件として数える（`viaGoRun`で区別する）。**1回の`pwsh`呼出しに
+  複数のCLI実行が入る**（`… -h | Select-Object …; go run ./cmd/tei validate …`
+  のような連結や、`2>&1 | Out-File …` のパイプ）ときは、区切りごとに1件ずつ
+  数え、記録するargvはその区間だけに切る。最初の1件だけを数えると実行回数が
+  少なくなり、2件目のトークンが1件目の引数として記録される。ビルド済み `tei`／`tei.exe`
   だけを数えると、Goツールチェーン経由の実行が`not-tei`になり実利用が消える（#2509）
 - **Root構築/slot sync**: pin不一致時のbuild拒否、再構築時の腕残留消去、
   tree digestの決定性、改変の検出性
