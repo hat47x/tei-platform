@@ -112,10 +112,16 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 
 	for _, row := range table.Rows {
 		expectCell := row[expectIndex]
-		satisfied, expectErr := caseExpectation(expectCell)
+		expect, expectErr := caseExpectation(expectCell)
 		if expectErr != nil {
 			return out, expectErr
 		}
+		// A satisfied or not-satisfied example keeps stating itself through
+		// Satisfied, so its JSON form and every reader of that field are
+		// unchanged. Only an undecided example uses Expected: a false
+		// Satisfied cannot say "undecided" and would be read as
+		// not-satisfied (section 8).
+		satisfied, expected := caseAnswer(expect)
 		var example semantic.OperatorCase
 		var valueSpan Anchor
 		inputSpans := map[string]Anchor{}
@@ -131,7 +137,7 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 			// against the input's type at the Workspace, where the signature is
 			// known.
 			if semantic.IsOperatorCasePresenceWord(valueCell.Text) {
-				example = semantic.OperatorCase{Inputs: map[string]string{"value": valueCell.Text}, Satisfied: satisfied}
+				example = semantic.OperatorCase{Inputs: map[string]string{"value": valueCell.Text}, Satisfied: satisfied, Expected: expected}
 				inputSpans["value"] = valueCell.Anchor
 				// The repeated example is reported at the cell the author wrote,
 				// so the span is carried here as it is for the multi-input form.
@@ -141,7 +147,7 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 				// input's type, so a cell of this form may write the same word
 				// the row-set form writes. It is not a decimal, so it is carried
 				// as written and read against the input's type at the Workspace.
-				example = semantic.OperatorCase{Inputs: map[string]string{"value": valueCell.Text}, Satisfied: satisfied}
+				example = semantic.OperatorCase{Inputs: map[string]string{"value": valueCell.Text}, Satisfied: satisfied, Expected: expected}
 				inputSpans["value"] = valueCell.Anchor
 				repeatedAt = valueCell.Anchor
 			} else {
@@ -153,12 +159,12 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 				if _, err := semantic.ParseOperatorRowCellValue(valueCell.Text); err != nil {
 					return out, cellError(valueCell, err.Error())
 				}
-				example = semantic.OperatorCase{Value: valueCell.Text, Satisfied: satisfied}
+				example = semantic.OperatorCase{Value: valueCell.Text, Satisfied: satisfied, Expected: expected}
 				valueSpan = valueCell.Anchor
 				repeatedAt = valueCell.Anchor
 			}
 		} else {
-			example = semantic.OperatorCase{Inputs: map[string]string{}, Satisfied: satisfied}
+			example = semantic.OperatorCase{Inputs: map[string]string{}, Satisfied: satisfied, Expected: expected}
 			names := make([]string, 0, len(columns))
 			for name := range columns {
 				names = append(names, name)
@@ -235,17 +241,37 @@ func columnIndex(header []MarkdownCell, text string) (int, bool) {
 }
 
 // caseExpectation reads the expected result of one row.
-func caseExpectation(cell MarkdownCell) (bool, error) {
+//
+// Section 8 says an example may state that the rule holds, that it does not, or
+// that it cannot be told. The row-set form already reads `undecided`; this form
+// refused it as "expect is written satisfied or not-satisfied", so the same
+// contract was read two ways. The third answer is read here and carried into the
+// meaning, where the implementation check treats it as "not asked".
+func caseExpectation(cell MarkdownCell) (semantic.OperatorExpect, error) {
 	switch cell.Text {
-	case "satisfied":
-		return true, nil
-	case "not-satisfied":
-		return false, nil
+	case string(semantic.OperatorExpectSatisfied):
+		return semantic.OperatorExpectSatisfied, nil
+	case string(semantic.OperatorExpectNotSatisfied):
+		return semantic.OperatorExpectNotSatisfied, nil
+	case string(semantic.OperatorExpectUndecided):
+		return semantic.OperatorExpectUndecided, nil
 	case "":
-		return false, cellError(cell, "the example has no expected result; write satisfied or not-satisfied")
+		return "", cellError(cell, "the example has no expected result; write satisfied or not-satisfied (or undecided)")
 	default:
-		return false, cellError(cell, fmt.Sprintf("expect is written satisfied or not-satisfied, not %q", cell.Text))
+		return "", cellError(cell, fmt.Sprintf("expect is written satisfied or not-satisfied (or undecided), not %q", cell.Text))
 	}
+}
+
+// caseAnswer splits an example's stated answer into the two-value JSON form and
+// the field that can say "undecided" (section 8).
+func caseAnswer(expect semantic.OperatorExpect) (bool, semantic.OperatorExpect) {
+	switch expect {
+	case semantic.OperatorExpectSatisfied:
+		return true, ""
+	case semantic.OperatorExpectNotSatisfied:
+		return false, ""
+	}
+	return false, semantic.OperatorExpectUndecided
 }
 
 // sortStrings orders names so a diagnostic lists them the same way every time.
