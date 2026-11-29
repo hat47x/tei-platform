@@ -1,0 +1,5 @@
+  equip_core (0 mappings) -> {"database":"equip_core","mappingCount":0}
+  sales_core (2 mappings) -> {"database":"sales_core","tables":[...],"mappingCount":2}
+  -format sql            -> unchanged (no mappingCount in SQL)
+
+  exit code 0 in the zero-mapping case, same as before.

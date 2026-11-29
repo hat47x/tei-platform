@@ -3930,3 +3930,150 @@ PERSISTENCE_UNDECLARED_SEMANTIC_DEPENDENCY  ... does not declare uses semantic e
 ### 位置付け
 
 **「設計者が次に書くべきものを答えられるか」を問うた回**で、答えは**「半分」**だった。**直前の2エラーは直し方を名指ししていた**のに、**0件のときだけ何も言わない**という非対称を見つけた。
+
+## 107. 第106ラウンド（2026-11-29）: `desired-schema` に `mappingCount` を足し、#5511 の案Aを実装した
+
+前ラウンドが起票した [#5511](https://github.com/hat47x/tei-platform/issues/5511) の**案Aを実装**した。生出力は[第106ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND106_DESIRED_SCHEMA_MAPPING_COUNT_2026-11-29/README.md)にある。
+
+### 委任と差し戻し（この回の要点）
+
+`step-cc` シム経由で **Step 3.7 Flash に実装を委任**し、**Step 5 Preview に独立レビューを委任**した。Step 3.7 は3ファイルの差分を返したが、**そのままでは統合できなかった**。
+
+| # | 委任先の誤り | 判定 |
+| --- | --- | --- |
+| 1 | `MappingCount = len(snapshot.Tables)` | **表の数を「マッピング数」として出した**。`realizeDesiredTables` は1 mapping につき1 table を append するので**今日は偶然一致するが、意味は「表の数」**。将来 mapping が複数表を生む変更で**静かに嘘になる** |
+| 2 | `physical.SchemaSnapshot` に欄を足した | **観測スキーマの生産者と型を共有**（`internal/artifact/ddlcheck.go:115`、`internal/index/observed.go`）。観測スナップショットに mapping は無く、**そこに 0 が出るのは偽の陳述** |
+
+**私は委任先の差分を破棄し、自分で書き直した。** `cmd/tei/main.go` の**このコマンドの出力にだけ**応答型を挟む:
+
+```go
+type desiredSchemaResponse struct {
+    physical.SchemaSnapshot
+    MappingCount int `json:"mappingCount"`
+}
+```
+
+`countDatabaseMappings` は**`realizeDesiredTables` と同じフィルタ**（`m.Database == databaseID`）で数える。**型を共有しないので観測経路は一切変わらない。**
+
+### 実測
+
+| ケース | 出力 |
+| --- | --- |
+| `equip_core`（0件） | `{"database":"equip_core","mappingCount":0}` |
+| `sales_core`（2件） | `{"database":"sales_core","tables":[...],"mappingCount":2}` |
+| `-format sql` | **変化なし** |
+
+### 変異試験（片方は通ってしまう）
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | `MappingCount` フィールドを削る | **build failed** — *壊れた変異は証拠にならない* |
+| M2 | `len(snap.Tables)` に戻す（委任先の誤り） | **PASS** |
+
+**M2 が落ちないことを記録する。** この経路では両者が同値であり、**テストで区別できない**。区別できるのは**観測経路に欄が出ないこと**で、それは**型を共有しない設計**で担保している（テストでは観測できない）。
+
+### NOT RUN
+
+- 実 PostgreSQL への DDL 適用。
+- **Step 5 Preview のレビューは2回とも途中で打ち切られ、結果を得られていない。本ラウンドの判定は私自身の測定であり、独立レビューではない。**
+
+### 位置付け
+
+**委任した成果物を、そのまま採らなかった回**である。Step 3.7 の差分は**動いていた**（テストも通った）が、**名前と実体、型の共有という2点で誤っていた**。**「動く」と「正しい」は別**であり、**委任先の出力は私が読んで判定する対象であって、事実ではなかった**。
+
+## 108. 第107ラウンド（2026-11-29）: 三要素モデルの列挙値が検査されず、片方は素通りし片方は黙って消える
+
+目的文の「CLI利用主体で自律的に計画～検証」を、**未使用の面 `tei three-element`** で実行した。既存 [#6113](https://github.com/hat47x/tei-platform/issues/6113)（私が起票し OPEN）の主張を**本文を信じず実CLIで測り直した**。生出力は[第107ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND107_THREE_ELEMENT_VALUE_RANGE_2026-11-29/README.md)にある。
+
+### 前提: 正しいモデルは受理され、未知の「フィールド」は拒否される
+
+`schemaVersion` は `tei.three-element.model/v0`（`internal/threeelement/model.go:12`）。フィールド名を推測すると `DisallowUnknownFields`（`decode.go:37`）で落ちる。**この厳格さは正しい。だが「既知のフィールドの未知の値」は拒否もされない。**
+
+### 実測: 値域を検査しているのは1つだけ
+
+| フィールド（型コメントの列挙） | 実測 |
+| --- | --- |
+| `DataRelation.Kind` | `"frobnicate"` → **ok / 0 error / 0 warning** |
+| `DataAttribute.Type` | `"frobnicate"` → **ok / 0 error / 0 warning** |
+| `ThreeElementModel.Effect` | `"write-allowed"` → **ok / 0 error / 0 warning** |
+| `BusinessElement.Role` | `"frobnicate"` → **ok / 0 error / 0 warning** |
+| `CrossReference.Kind` | `"frobnicate"` → **ok / 0 error** |
+| `FunctionOperation.Operations` | `"Z"` → **`UNKNOWN_OPERATION_LETTER`（error）** |
+
+**#6113 の主張は正しい。** 検査は `Operations` の1箇所だけ。
+
+### 新しい発見: 素通りと黙って消えるの非対称
+
+`validate` が ok なだけでは下流が分からない。2つの投影を測った。
+
+**(a) CRUD の `source` は下流へそのまま流れる**:
+
+```json
+{"dataId":"sales.order","functionId":"sales.order.submit","create":true,"source":"frobnicate"}
+```
+
+消費者は `source` を `declared|derived|inferred` として読む前提なので、**未知の値が分類として流通する**。
+
+**(b) 一方 `CrossReference.Kind` の未知値は黙って消える**。`three-element cross-reference` の出力は `businessFunction:null, businessData:null, dataData:null` で、**その cross-reference はどの束にも入らず、診断も出ない。** `"frobnicate"` は出力に**現れない**。
+
+**同じ「未知の列挙値」が、片方は偽の分類として流れ、片方は痕跡無く消える。どちらも `validate` は ok と言う。**
+
+### 起票の扱い
+
+**新規起票はしない。** #6113 が既にこの語彙・値域・Presence を所有しており、**重複起票は分割を招く**。**#6113 へ上記の実測をコメントとして追加**し、とくに非対称を**受入条件の材料**として渡した。
+
+### NOT RUN
+
+- 修正・正負試験（**実装を変更していない**。#6113 は既存Ownerへの引き渡しが目的）。
+- 他サブコマンド（`diff`・`crud-cell`・`crud-snapshot`・`rea-*`）。
+- **Step 3.7 Flash への委任は1回投入したが `plan/NOW.md` 等の読み込みで打ち切られ、表を得られていない。本ラウンドの測定は私自身の実行による。**
+
+### 位置付け
+
+`validate` の `ok` は `okScope: structural-diagnostics-only` と自分で限定しており**嘘は言っていない**。問題は**その限定の外側で未知の値が静かに流れるか消えるか**であり、**そこは誰も表明していない**。
+
+## 109. 第108ラウンド（2026-11-29）: `three-element diff` は属性の中身も関係の種も見ておらず、コメントが「見ている」と嘘をついている
+
+前ラウンドの測定を現main（`daebbf996`）で測り直した。生出力は[第108ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND108_DIFF_MISSES_ATTRIBUTE_CONTENT_2026-11-29/README.md)にある。
+
+### 前ラウンドの指摘は、一部が既に解消していた
+
+`0224e55c9`（**PR #6162**、#6113 の TE-MS-01）が `DataRelation.Kind` と `CrossReference.Kind` の語彙検査を足していた。**私の前ラウンドのコメントを起点に別の作業が進んだ。**
+
+| フィールド | 前ラウンド | 現main |
+| --- | --- | --- |
+| `DataRelation.Kind` | ok / 0 error | **`UNKNOWN_RELATION_KIND`（warning）** |
+| `CrossReference.Kind` | ok / 0 error | **`UNKNOWN_CROSS_REF_KIND`（error）** |
+| `DataAttribute.Type` / `Role` / `Effect` | ok / 0 error | ok / 0 error（**#6162 が「表示専用」として閉じた**） |
+
+**その「表示専用」という主張を測った**: 未知値は three-element の**どの出力にも現れない**ので、`Type`/`Role` については正しい。**ただし `Effect` は誰も読んでおらず、`effect:"write-allowed"` と書いても report にすら出ない**（別途記録）。
+
+### 本ラウンドの欠陥: `diff` の盲点と、偽のコメント
+
+`internal/threeelement/diff.go:239` の `equalData` は「属性・関係の中身の変更は JSON summary 経由で changed として扱う（conservative）」と書いている。**実測**:
+
+| 編集 | 検出 |
+| --- | --- |
+| **属性の中身**（`nullable` false→true） | **0件** |
+| **属性の名前**（`id`→`order_id`） | **0件** |
+| 属性の**個数** | 1件 |
+| **関係の種**（`one-to-many`→`many-to-one`） | **0件** |
+| 関係の**個数** | 1件 |
+| データ要素の**名前** | 1件 |
+
+**`summarize()` は `Changed` を組み立てるときだけ呼ばれる**（`diff.go:281`）。`equalData` が `true` を返せば `Changed` は作られず、**`summarize` は決して呼ばれない**。つまり**コメントの主張は偽**で、**個数だけ見て中身は一切見ていない**。
+
+**モデルを変えたのに `changed: null` が返る**ため、著者は**自分の変更が比較結果に出ないことを知らない**。`authorityLimits` の `identical-fingerprints-are-not-guaranteed-by-empty-diff` は「空の diff は同一の証明ではない」と正しく述べているが、**その注意書きが守るべき「差分は出る」という前提が崩れている**。
+
+### 起票
+
+[#6173](https://github.com/hat47x/tei-platform/issues/6173) を起票した。**修正は次ラウンド以降**（`equalData` を中身まで比較するのは**挙動の変更**であり、空 diff の意味を先に決める必要がある）。
+
+### NOT RUN
+
+- 修正・正負試験。`crud-cell`・`rea-*`。
+- **Step 3.7 Flash / Step 5 Preview への委任は、前ラウンドで `--no-tools` を渡したために子がファイルを読めず打ち切られていた。今回その誤りを特定したが、委任は本ラウンドでは実行していない。**
+
+### 位置付け
+
+**「前ラウンドの指摘が既に解消されていたことを確認し、その先へ進んだ」回**である。`#6162` は**私のコメントを起点にしている**が残り3つを閉じた。私は**その主張を測って妥当性を確認し、より大きな穴（diff が見ていない）**を見つけた。**コメントが実装について嘘をついている**という、これまでと同じ類型である。
