@@ -262,6 +262,34 @@ test("two commands chained in one pwsh call are two invocations", () => {
   assert.deepEqual(piped.teiInvocations[0].argv, ["go", "run", "./cmd/tei", "validate", "-workspace", "w"]);
 });
 
+test("a TEI command that a print-only command mentions is not a process", () => {
+  // `Write-Host 'go run ./cmd/tei validate …'` writes text; it started no CLI.
+  // Counting it would inflate the Session's CLI use from prose.
+  assert.equal(classifyTeiInvocations(tokenizeCommand("echo go run ./cmd/tei version")).length, 0);
+  assert.equal(classifyTeiInvocations(tokenizeCommand("Write-Host 'go run ./cmd/tei validate'")).length, 0);
+  assert.equal(classifyTeiInvocations(tokenizeCommand("echo hi; tei.exe version")).length, 1);
+});
+
+test("the tokenizer keeps `;` so chained commands stay separable", () => {
+  // Dropping the separator made `git status; go run ./cmd/tei …` and
+  // `echo go run ./cmd/tei …` the same argv, so neither the second command
+  // nor the print-only guard could be seen.
+  assert.deepEqual(tokenizeCommand("git status; go run ./cmd/tei version"),
+    ["git", "status", ";", "go", "run", "./cmd/tei", "version"]);
+});
+
+test("the summary counts commands, and tool calls are counted separately", () => {
+  const command = "go run ./cmd/tei operations -h; go run ./cmd/tei validate -workspace w";
+  const log = SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_two", "pwsh", JSON.stringify({ command }))
+    + toolResultEvent(11, 1, 1, "call_two", "{}")
+    + toolCallEvent(12, 1, 2, "call_one", "pwsh", JSON.stringify({ command: "go run ./cmd/tei version" }))
+    + toolResultEvent(13, 1, 2, "call_one", "{}");
+  const out = collectSession(log);
+  assert.equal(out.counts.teiInvocations, 3);
+  assert.equal(out.counts.teiInvokingToolCalls, 2);
+});
+
 test("classifyTeiInvocations returns every start in one argv", () => {
   const argv = ["go", "run", "./cmd/tei", "operations", "-h", ";", "tei.exe", "inspect", "-workspace", "ws"];
   const found = classifyTeiInvocations(argv);
