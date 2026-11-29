@@ -332,13 +332,16 @@ func TestARowThatHoldsNoValueIsAReadingNotAnUnknown(t *testing.T) {
 	}
 }
 
-// TestAnUnreadRowIsNotAskedOfTheImplementation pins section 8.6's table: a row
-// nobody read leaves the rule undecided **before the implementation is asked**,
-// even when another row holds no value. Nothing is known about the unread row, so
-// telling the implementation that nothing is there would answer a question
-// nobody asked. The rule that made this fail first: a reader that reports
-// [not-fetched, null] was answered not-satisfied from the null row.
-func TestAnUnreadRowIsNotAskedOfTheImplementation(t *testing.T) {
+// Section 8.6 orders the three steps: collect the reason, ask the
+// implementation, then compose. It does not stop at the unread row, because the
+// composition already settles a counterexample that was seen whatever else is
+// unknown (section 6). Measured before this fix: a reader that reports
+// [not-fetched, null] answered undecided without asking the implementation, so
+// the ValueNull row that refutes the rule was thrown away.
+//
+// A witnessed counterexample therefore decides the rule even though a row was
+// never read.
+func TestACounterexampleSettlesTheRuleThoughAnotherRowWasNotRead(t *testing.T) {
 	rule, operators := rowPresenceRule(true)
 	called := 0
 	operators.Implementations = []validationeval.OperatorImplementation{{
@@ -358,8 +361,26 @@ func TestAnUnreadRowIsNotAskedOfTheImplementation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the rule was refused: %v", err)
 	}
-	if called != 0 {
-		t.Fatalf("the implementation was asked %d times while a row nobody read was still unknown", called)
+	if called != 1 {
+		t.Fatalf("the implementation was asked %d times, want 1: the rows are why it is asked", called)
+	}
+	if decision.Result != validationeval.ResultNotSatisfied {
+		t.Fatalf("result=%q, want %q: the null row is a counterexample that was seen", decision.Result, validationeval.ResultNotSatisfied)
+	}
+}
+
+// Without a counterexample, a row nobody read still leaves the rule undecided,
+// and the reason is that row's own reason rather than "no value".
+func TestAnUnreadRowWithNoCounterexampleIsUndecided(t *testing.T) {
+	rule, operators := rowPresenceRule(true)
+	decision, err := validationeval.Decide(rule, presenceRowSource{
+		column: []validationeval.PresenceReading{
+			{State: validationeval.ValueNotFetched}, {State: validationeval.ValuePresent},
+		},
+		coverage: validationeval.CoverageComplete,
+	}, operators)
+	if err != nil {
+		t.Fatalf("the rule was refused: %v", err)
 	}
 	if decision.Result != "" {
 		t.Fatalf("result=%q, want no result", decision.Result)
