@@ -1,0 +1,15 @@
+document-draft -> save -> edit the model -> document-reconcile:
+
+  draft element-explanation for sales.order   ok:true, draftId, authorityLimits
+  reconcile against that draft               ok:true, modelReference.status = current
+  edit one attribute, reconcile again        modelReference.status = STALE
+                                              diffs = [modelRevision, sourceIndexFingerprint, worldFingerprint]
+                                              occurrences = 3, statuses
+                                                generation-conditions-changed
+                                                content-changed
+                                                generation-conditions-changed
+
+So the "read, save, ask again when the model moved" loop works.
+
+crud-cell with a matching -expected-fingerprint -> ok
+crud-cell after the model changed               -> STALE_SNAPSHOT
