@@ -6,9 +6,9 @@ import (
 )
 
 // OperatorCase is one example of an operator contract: for this value the
-// operator answers satisfied or not satisfied. Examples are stated by the
-// author of the contract. They are not produced by an implementation, so an
-// implementation can be checked against them.
+// operator answers satisfied, not satisfied, or that it cannot tell.
+// Examples are stated by the author of the contract. They are not produced by
+// an implementation, so an implementation can be checked against them.
 type OperatorCase struct {
 	// Value is a decimal number exactly as written, such as "300", "0", or
 	// "-0.01". It is kept as text so no precision is lost or invented.
@@ -17,13 +17,62 @@ type OperatorCase struct {
 	// lists more than one input states its example as one value per input name
 	// in Inputs instead, because one value cannot say what the other inputs
 	// held.
-	Value     string `json:"value"`
-	Satisfied bool   `json:"satisfied"`
+	Value string `json:"value"`
+	// Satisfied is the answer of a two-value example. It is read only when
+	// Expected is empty; an example that states undecided has no
+	// satisfied/not-satisfied answer, so the field keeps the zero value false
+	// and is never read as not-satisfied (section 8).
+	Satisfied bool `json:"satisfied"`
+	// Expected is the answer an example states when it may be undecided
+	// (section 8: "期待には、成立、不成立、判定できないを書ける"). It is empty
+	// for the two-value JSON form, whose answer is Satisfied, so that JSON is
+	// unchanged.
+	Expected OperatorExpect `json:"expected,omitempty"`
 	// Inputs holds one decimal text per declared input name, in the spelling
 	// the declaration gave. It is set only for a multi-input example; a
 	// single-input example leaves it empty and uses Value, so its JSON is
 	// unchanged.
 	Inputs map[string]string `json:"inputs,omitempty"`
+}
+
+// OperatorExpect is the answer an example states. Section 8 lets an example
+// state that a rule holds, that it does not, or that the example's inputs leave
+// it undecided.
+//
+// A field of its own is used rather than a bool: "states not satisfied" and "states
+// undecided" are different answers, and one bool cannot tell them apart. Reading
+// an undecided example as not-satisfied would demand an answer the example did
+// not state.
+type OperatorExpect string
+
+const (
+	OperatorExpectSatisfied    OperatorExpect = "satisfied"
+	OperatorExpectNotSatisfied OperatorExpect = "not-satisfied"
+	// OperatorExpectUndecided is the answer of an example whose inputs leave
+	// the rule undecided (an input nobody read, for instance). The
+	// implementation is not asked about it.
+	OperatorExpectUndecided OperatorExpect = "undecided"
+)
+
+// Valid reports whether this is an answer an example may state.
+func (e OperatorExpect) Valid() bool {
+	switch e {
+	case OperatorExpectSatisfied, OperatorExpectNotSatisfied, OperatorExpectUndecided:
+		return true
+	}
+	return false
+}
+
+// Answer returns the answer this example states, reading the two-value JSON
+// form (Satisfied, no Expected) as satisfied or not satisfied.
+func (c OperatorCase) Answer() OperatorExpect {
+	if c.Expected != "" {
+		return c.Expected
+	}
+	if c.Satisfied {
+		return OperatorExpectSatisfied
+	}
+	return OperatorExpectNotSatisfied
 }
 
 // SameOperatorCaseStates reports whether two examples state the same values,
