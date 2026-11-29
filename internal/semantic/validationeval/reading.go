@@ -698,7 +698,7 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 				origins = append(origins, constantOrigin(input.Name))
 			}
 			if input.Type != semantic.OperatorInputNumber {
-				value, stopped, readErr := readAssignedTypedInput(rule, input, source)
+				value, stopped, readErr := readAssignedTypedInput(rule, input, source, implementation.AbsentValue)
 				if readErr != nil {
 					return Decision{}, readErr
 				}

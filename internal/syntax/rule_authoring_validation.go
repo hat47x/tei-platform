@@ -130,11 +130,32 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 			// silently ignored — the rule would stay undecided where the
 			// declaration promised a value. Refusing it keeps the Source honest
 			// until the typed paths read it (#4359).
-			if inputType != semantic.OperatorInputNumber && inputType != semantic.OperatorInputPresence && inp.AbsentAs != "" {
+			// Decision section 8.7: a typed input may carry a mapping only when
+			// a shipped implementation states the name it reads. The evaluator
+			// asks the implementation, and an unnamed mapping leaves the
+			// record's own reason, so a type whose implementations state no
+			// name would accept the declaration and never read it -- the same
+			// mistake the number-only refusal was there to prevent.
+			//
+			// `text` and `truth` have such an implementation (`empty` and
+			// `false`). `date` does not: a calendar day has no value that means
+			// "no bound", so no day implementation can state `open` as a day.
+			// `any` states no type at all, so the name has no value to mean,
+			// and `presence` asks whether a value is there, so it reads no
+			// absent value. Each is refused with its own reason.
+			switch {
+			case inputType == semantic.OperatorInputDate && inp.AbsentAs != "":
 				issues = append(issues, RuleConversionIssue{
 					RuleID: operator.ID, Span: inp.AbsentAsSpan,
 					Msg: "operator " + string(operator.ID) + " declares value-absent mapping " + inp.AbsentAs +
-						" on the " + string(inp.Word) + " input " + inp.Name + "; only a number input reads an absent value through a mapping today, so this mapping would be declared and never read",
+						" on the date input " + inp.Name + "; a calendar day has no value that means an absent day, so no shipped day implementation states a mapping and the declaration would never be read",
+				})
+				continue
+			case inputType == semantic.OperatorInputAny && inp.AbsentAs != "":
+				issues = append(issues, RuleConversionIssue{
+					RuleID: operator.ID, Span: inp.AbsentAsSpan,
+					Msg: "operator " + string(operator.ID) + " declares value-absent mapping " + inp.AbsentAs +
+						" on the any input " + inp.Name + "; an any input states no type, so a mapping has no value to name",
 				})
 				continue
 			}

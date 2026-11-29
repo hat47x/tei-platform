@@ -66,6 +66,10 @@ type NamedImplementation struct {
 	// reports that this implementation cannot read that mapping. A shipped
 	// implementation that states none leaves every absence undecided.
 	Absent func(mapping string) (*big.Rat, bool)
+	// AbsentValue reads an absent typed value under the mapping the rule named
+	// (decision section 8.7). It is the typed counterpart of Absent: the
+	// mapping decides both the value and its type.
+	AbsentValue func(mapping string) (*semantic.OperatorValue, bool)
 }
 
 // ImplementationSelection is one choice of a composition: this operator is
@@ -716,6 +720,18 @@ func BuiltinImplementations() []NamedImplementation {
 				}
 				return *value.Text == *other.Text, nil
 			},
+			// A text input may declare `absent as empty`, and a rule may name
+			// it. An absent text is then the empty text, which is a text of
+			// length zero and not the same as no value (decision section 8.3).
+			// The name is stated here because this implementation is the only
+			// place that knows `empty` means a text.
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "empty" {
+					return nil, false
+				}
+				empty := ""
+				return &semantic.OperatorValue{Text: &empty}, true
+			},
 		},
 		{
 			// tei.truth.is-true decides "the truth holds". A truth is read as a
@@ -733,6 +749,18 @@ func BuiltinImplementations() []NamedImplementation {
 					return false, fmt.Errorf("is-true reads a truth; its input was not read as a truth")
 				}
 				return *value.Truth, nil
+			},
+			// A truth input may declare `absent as false`, and a rule may name
+			// it. An absent truth is then `false`, which is one of the two
+			// truths rather than a third state. The name is stated here because
+			// this implementation is the only place that knows it means a
+			// truth.
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "false" {
+					return nil, false
+				}
+				notHeld := false
+				return &semantic.OperatorValue{Truth: &notHeld}, true
 			},
 		},
 		{
@@ -926,6 +954,7 @@ func ResolveImplementations(selected []ImplementationSelection, available []Name
 		// one named mapping; the rule names which mapping it wants, so the
 		// reader is carried as it is.
 		implementation.Absent = match.Absent
+		implementation.AbsentValue = match.AbsentValue
 		out = append(out, implementation)
 	}
 	return out, nil
