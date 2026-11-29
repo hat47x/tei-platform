@@ -344,14 +344,36 @@ func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID
 	column, written := s.column(attribute)
 	reading := validationeval.PresenceRowsReading{Coverage: validationeval.CoverageComplete}
 	for _, row := range s.example.Rows {
-		switch {
-		case !written:
+		if !written {
+			// The example has no column for this item, so nobody wrote it and
+			// nobody read it. It is not the same as a row that holds no value.
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
-		case row[column].Text == "":
+			continue
+		}
+		// Section 8.3 fixes the two words a presence cell states: `present`
+		// means the row holds a value, and `absent` means it holds none. The
+		// words have to be read before the fallback below, or `absent` would be
+		// answered as a value that is there, which states the opposite of what
+		// the author wrote. The one-record reader was fixed for the same gap
+		// (#6133); this is the row form of it.
+		cell := row[column]
+		switch {
+		case cell.Text == semantic.OperatorCasePresencePresent:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+		case cell.Text == semantic.OperatorCasePresenceAbsent:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
-		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
+		case cell.Text == "":
+			// An empty cell is the record holding no value, which every input's
+			// cell writes the same way (section 8.3).
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
+		case semantic.IsOperatorCaseNotFetchedWord(cell.Text):
+			// The word for "not read" does not depend on the input's type, so
+			// this row was not looked at rather than found empty.
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
 		default:
+			// A row-set example states records, so any other written cell is a
+			// value the record holds: it is how the author says the item is
+			// there.
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
 		}
 	}
