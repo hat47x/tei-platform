@@ -1,0 +1,117 @@
+package main
+
+import (
+	"flag"
+	"io"
+)
+
+// Each `tei three-element` subcommand parses its own FlagSet. These builders are
+// the single definition of those grammars: the subcommand parses through them,
+// its `-h` listing is printed from them, and the discovery table is checked
+// against them (cli_three_element_discovery_test.go). Keeping the listing next
+// to the parsing is what the help dispatch already promised for rea-intake
+// (#2332); before this file, every other subcommand's `-h` printed a hand-written
+// `-model` line even when the command required four flags (#6113).
+
+// threeElementCRUDCellArgs is the grammar of `tei three-element crud-cell`.
+type threeElementCRUDCellArgs struct {
+	model               string
+	expectedFingerprint string
+	functionID          string
+	dataID              string
+}
+
+// threeElementDiffArgs is the grammar of `tei three-element diff`.
+type threeElementDiffArgs struct {
+	before string
+	after  string
+}
+
+// threeElementREACandidatesArgs is the grammar of `tei three-element rea-candidates`.
+type threeElementREACandidatesArgs struct {
+	evidence   string
+	output     string
+	relationID string
+}
+
+// threeElementREACompareArgs is the grammar of `tei three-element rea-compare`.
+type threeElementREACompareArgs struct {
+	before string
+	after  string
+}
+
+// threeElementModelFlagSet is the grammar of the subcommands whose only input is
+// one model file.
+func threeElementModelFlagSet(command string, modelPath *string) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(modelPath, "model", "", "path to three-element model JSON")
+	return fs
+}
+
+// threeElementCRUDCellFlagSet binds the four inputs a cell inspection needs.
+func threeElementCRUDCellFlagSet(command string, a *threeElementCRUDCellArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.expectedFingerprint, "expected-fingerprint", "", "fingerprint from the previous CRUD snapshot")
+	fs.StringVar(&a.functionID, "function", "", "exact Function ID")
+	fs.StringVar(&a.dataID, "data", "", "exact Data ID")
+	return fs
+}
+
+// threeElementDiffFlagSet binds the two models a diff compares.
+func threeElementDiffFlagSet(command string, a *threeElementDiffArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.before, "before", "", "path to before model JSON")
+	fs.StringVar(&a.after, "after", "", "path to after model JSON")
+	return fs
+}
+
+// threeElementREACandidatesFlagSet binds the saved-evidence reader.
+func threeElementREACandidatesFlagSet(command string, a *threeElementREACandidatesArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.evidence, "evidence", "", "saved external REA JSON analysis document")
+	fs.StringVar(&a.output, "output", "", "new path for typed CandidateSet/v0 JSON (never overwrites)")
+	fs.StringVar(&a.relationID, "relation-id", "", "producer edge occurrence ID for one read-only relation question (does not infer a Function)")
+	return fs
+}
+
+// threeElementREACompareFlagSet binds the two typed candidate sets a comparison
+// reads.
+func threeElementREACompareFlagSet(command string, a *threeElementREACompareArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.before, "before", "", "previous typed REA CandidateSet/v0 JSON")
+	fs.StringVar(&a.after, "after", "", "current typed REA CandidateSet/v0 JSON")
+	return fs
+}
+
+// threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
+// caller that needs the grammar (help, discovery) reads the same declaration
+// the command reads. It returns nil for a name that is not a subcommand.
+func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
+	switch subcommand {
+	case "validate", "crud", "crud-snapshot", "cross-reference":
+		var modelPath string
+		return threeElementModelFlagSet("three-element "+subcommand, &modelPath)
+	case "crud-cell":
+		var args threeElementCRUDCellArgs
+		return threeElementCRUDCellFlagSet("three-element crud-cell", &args)
+	case "diff":
+		var args threeElementDiffArgs
+		return threeElementDiffFlagSet("three-element diff", &args)
+	case "rea-intake":
+		var args reaIntakeArgs
+		return reaIntakeFlagSet(&args)
+	case "rea-candidates":
+		var args threeElementREACandidatesArgs
+		return threeElementREACandidatesFlagSet("three-element rea-candidates", &args)
+	case "rea-compare":
+		var args threeElementREACompareArgs
+		return threeElementREACompareFlagSet("three-element rea-compare", &args)
+	}
+	return nil
+}
