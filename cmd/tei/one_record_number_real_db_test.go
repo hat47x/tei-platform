@@ -25,13 +25,12 @@ import (
 //	order 1001: quantity 2, 0, 5   and unit_price 100, 250, 0
 //	order 1002: quantity 3, 12     and unit_price 100, 250
 //
-//	non-negative (value.Sign() >= 0): every quantity is >= 0, so both orders
-//	  are satisfied on every row.
-//	non-zero (value.Sign() != 0): the quantity 0 of order 1001 row 2 refutes
-//	  that order; order 1002 has no zero, so it is satisfied.
-//	at-most (value <= limit, limit assigned from unit_price): order 1001 row 3
-//	  has quantity 5 above its price 0 and refutes that order; order 1002 has
-//	  every quantity at or below its own price.
+//	non-negative (value.Sign() >= 0): every quantity is >= 0, so every row of
+//	  both orders is satisfied.
+//	non-zero (value.Sign() != 0): only order 1001 row 2 holds 0, so only that
+//	  row is not satisfied.
+//	at-most (value <= limit, limit assigned from unit_price): only order 1001
+//	  row 3 has quantity 5 above its price 0, so only that row is not satisfied.
 func TestThreeOneRecordNumberImplementationsDecideRealPostgresRows(t *testing.T) {
 	const databaseName = "tei_destination_order_e2e"
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
@@ -124,31 +123,48 @@ func TestThreeOneRecordNumberImplementationsDecideRealPostgresRows(t *testing.T)
 	}
 	t.Setenv("TEI_VIEW_PG_DSN", dsn)
 
+	// The keys are the rows' order_line_id, the same keys the closure reports
+	// for every row a read returned. Each one-record rule answers for the row
+	// it read, so the expectation is written per row, from the seed:
+	//
+	//	order 1001: id 1 quantity 2 unit_price 100; id 2 quantity 0 unit_price 250;
+	//	            id 3 quantity 5 unit_price 0.
+	//	order 1002: id 4 quantity 3 unit_price 100; id 5 quantity 12 unit_price 250.
 	for _, tc := range []struct {
 		name    string
 		order   string
-		answers map[string]string
+		answers map[string]map[string]string
 	}{
 		{
-			// Order 1001 quantities 2, 0, 5: nothing negative, the 0 refutes
-			// non-zero, and 5 above its price 0 refutes at-most.
 			name:  "order 1001",
 			order: "1001",
-			answers: map[string]string{
-				"sales.order_line.quantity_not_negative":  "satisfied",
-				"sales.order_line.quantity_not_zero":      "not-satisfied",
-				"sales.order_line.quantity_at_most_price": "not-satisfied",
+			answers: map[string]map[string]string{
+				// 2 >= 0, 0 >= 0, 5 >= 0: nothing is negative.
+				"1": {"sales.order_line.quantity_not_negative": "satisfied",
+					"sales.order_line.quantity_not_zero":      "satisfied",
+					"sales.order_line.quantity_at_most_price": "satisfied"},
+				// 0 is not non-zero; 0 is at most 250.
+				"2": {"sales.order_line.quantity_not_negative": "satisfied",
+					"sales.order_line.quantity_not_zero":      "not-satisfied",
+					"sales.order_line.quantity_at_most_price": "satisfied"},
+				// 5 is non-zero but above its price 0.
+				"3": {"sales.order_line.quantity_not_negative": "satisfied",
+					"sales.order_line.quantity_not_zero":      "satisfied",
+					"sales.order_line.quantity_at_most_price": "not-satisfied"},
 			},
 		},
 		{
-			// Order 1002 quantities 3 and 12, both negative-free and non-zero,
-			// and each at or below its own price.
 			name:  "order 1002",
 			order: "1002",
-			answers: map[string]string{
-				"sales.order_line.quantity_not_negative":  "satisfied",
-				"sales.order_line.quantity_not_zero":      "satisfied",
-				"sales.order_line.quantity_at_most_price": "satisfied",
+			answers: map[string]map[string]string{
+				// 3 >= 0 and 3 != 0 and 3 <= 100.
+				"4": {"sales.order_line.quantity_not_negative": "satisfied",
+					"sales.order_line.quantity_not_zero":      "satisfied",
+					"sales.order_line.quantity_at_most_price": "satisfied"},
+				// 12 >= 0 and 12 != 0 and 12 <= 250.
+				"5": {"sales.order_line.quantity_not_negative": "satisfied",
+					"sales.order_line.quantity_not_zero":      "satisfied",
+					"sales.order_line.quantity_at_most_price": "satisfied"},
 			},
 		},
 	} {
@@ -170,13 +186,16 @@ func TestThreeOneRecordNumberImplementationsDecideRealPostgresRows(t *testing.T)
 			if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
 				t.Fatalf("cannot read the report: %v\n%s", err, got.stdout)
 			}
-			if len(report.Result.PerRow) == 0 {
-				t.Fatalf("no rows were answered: %s", got.stdout)
+			if len(report.Result.PerRow) != len(tc.answers) {
+				t.Fatalf("order %s answered %d rows, want %d: %+v",
+					tc.order, len(report.Result.PerRow), len(tc.answers), report.Result.PerRow)
 			}
-			// The row-scoped rules decide a relation; the one-record rules decide
-			// each row of it. Both answers must be present for every row.
-			for key, rows := range report.Result.PerRow {
-				for ruleID, want := range tc.answers {
+			for key, rules := range tc.answers {
+				rows, ok := report.Result.PerRow[key]
+				if !ok {
+					t.Fatalf("order %s has no row %s: %+v", tc.order, key, report.Result.PerRow)
+				}
+				for ruleID, want := range rules {
 					if gotAnswer := rows[ruleID]; gotAnswer != want {
 						t.Fatalf("order %s row %s rule %s=%q, independently expected %q",
 							tc.order, key, ruleID, gotAnswer, want)
