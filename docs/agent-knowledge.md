@@ -52,6 +52,8 @@
 | 公開文書・規約・計画を変更する | 変更の前に`python3 -B tools/check-public-boundary/check.py --root .`を実行する。CIの`repository-health`は`repository-health-check.sh`より前にこの検査を走らせるため、ローカルで先に落とすと手戻りが小さい。非公開資料の書き方は[文書品質 §11.1](documentation-quality.md#111-非公開資料を指すときの書き方)。[作業ガイド §1](agent-development-guide.md#まず使う検査コマンド) |
 | 証拠に基づく自律統合 | [ADR-0035](../plan/adr/0035-autonomy-levels-and-verification-packets.md)と[CONTRIBUTING](../CONTRIBUTING.md)。対象head、許可範囲、必要な検証を照合する |
 | DSHセッションの活動を機械で読む | `tools/dsh-session-evidence/collect-session.mjs` は永続Session Log（`session.v4.jsonl.zstd`）の**全zstd frame**を展開し、Tool call↔result相関・TEI argv分類・Skill記録を出す。単一frame復号は先頭だけを返す偽陰性になる。CLI呼出は `tei.exe` だけでなく `go run ./cmd/tei` も数える（`viaGoRun`）。収集は観測であり、正答・意味受理・権限の証明ではない（[#2509](https://github.com/hat47x/tei-platform/issues/2509)）。回帰テストは `tools/repository-node-tests` が `go test ./...` の一部として実行する |
+| 未参照のNode試験を`go test`へ接続する | 接続すると、ローカル（Windows）で通っていた試験がLinux CIで落ちる。2026-11-29に、`dsh-session-evidence` の3ファイルを接続したところ、launcher探索がWindows専用（`dsh.cmd`と`C:\Users\...`のインストール先）で2件、`zlib.zstdCompressSync` 非対応のNodeでは2件が落ちた。接続前に (1) `process.platform` 依存をskip条件へ、(2) `path.delimiter`で区切りを組む、(3) 使うNode APIの下限をREADMEへ書く、を確認する。CIは`repository-health`の`go test ./...`で拾う（[PR #6137](https://github.com/hat47x/tei-platform/pull/6137)） |
+| 語を列挙する一覧を書き換える | ヒント文と受入判定が**同じ一覧**を読む設計では、一覧の重複は利用者に見える案内の誤りになる。`internal/syntax/rule_authoring.go` の `acceptedOperatorInputWords` は typed 語の追加時に同じ4語を2度並べ、型の書き違えに対するヒントが `…, any, presence, date, text, truth, any` と読まれていた。一覧が同じ語を2度持たないことを固定する独立Expectedを持つ（[PR #6153](https://github.com/hat47x/tei-platform/pull/6153)） |
 
 ## 5. 運用の改善
 
