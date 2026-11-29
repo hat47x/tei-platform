@@ -28,6 +28,7 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 				{ID: "dup_attr", Name: "B", Type: "text"},
 			},
 			Relations: []DataRelation{
+				{ID: "r_kind", TargetID: "missing", Kind: "not-a-kind"},
 				{ID: "r_empty", TargetID: ""},
 				{ID: "r_unknown", TargetID: "missing"},
 				{ID: "", TargetID: "missing"},
@@ -61,6 +62,7 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	// A cross reference with no id, one whose ends do not resolve, and a
 	// duplicated cross reference id.
 	model.CrossReferences = []CrossReference{
+		{ID: "bad_kind", Kind: "not-a-kind", FromKind: "data", FromID: "missing", ToKind: "data", ToID: "missing"},
 		{ID: "", Kind: "data-to-data", FromKind: "data", FromID: "missing", ToKind: "data", ToID: "missing"},
 		{ID: "dup_x", Kind: "data-to-data", FromKind: "data", FromID: "missing", ToKind: "data", ToID: "missing"},
 		{ID: "dup_x", Kind: "data-to-data", FromKind: "data", FromID: "missing", ToKind: "data", ToID: "missing"},
@@ -97,6 +99,9 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 		"UNKNOWN_CRUD_FUNCTION":           false,
 		"UNKNOWN_CRUD_DATA":               false,
 		"EMPTY_CRUD_DEFINITION":           false,
+		"UNKNOWN_RELATION_KIND":           false,
+		"MISSING_RELATION_KIND":           false,
+		"UNKNOWN_CROSS_REF_KIND":          false,
 		"DUPLICATE_ATTRIBUTE_ID":          false,
 		"DUPLICATE_RELATION_ID":           false,
 		"EMPTY_RELATION_ID":               false,
@@ -126,6 +131,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"EMPTY_BUSINESS_ID", "EMPTY_BUSINESS_NAME", "EMPTY_ACTIVITY_ID", "UNKNOWN_ACTIVITY_FUNCTION",
 		"EMPTY_CROSS_REF_ID", "UNKNOWN_CROSS_REF_FROM", "UNKNOWN_CROSS_REF_TO",
 		"UNKNOWN_CRUD_FUNCTION", "UNKNOWN_CRUD_DATA", "EMPTY_CRUD_DEFINITION",
+		"UNKNOWN_RELATION_KIND", "MISSING_RELATION_KIND", "UNKNOWN_CROSS_REF_KIND",
 		"DUPLICATE_ATTRIBUTE_ID", "DUPLICATE_RELATION_ID", "EMPTY_RELATION_ID",
 		"DUPLICATE_CROSS_REF_ID", "DUPLICATE_CRUD_ID",
 	}
@@ -136,7 +142,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 26 {
+	if len(covered) != 29 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }
