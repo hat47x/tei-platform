@@ -242,6 +242,10 @@ func (h *LocalInspectorHost) Bind(trustedRoot string) (*Selected, error) {
 			return value, err
 		},
 		CanonicalMessages: entry.CanonicalMessages,
+		// The named canonical Operation is already checked against the
+		// function pointer in newLocalInspectorHost. Unlike a wrapper with
+		// identical output, operations.InspectSubject re-loads current Source.
+		CurrentSourceInspect: entry.Entry == "tei/internal/operations.InspectSubject",
 	}
 	// This guard enforces the Host's immutable registration binding.
 	// It deliberately claims no user/tenant privilege or OS resource grant.

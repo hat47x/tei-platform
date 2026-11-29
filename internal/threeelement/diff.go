@@ -125,7 +125,8 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		case b.ID != "" && a.ID == "":
 			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "function", ID: b.ID, Name: b.Name, Detail: "function element"})
 		case !equalFunction(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "function", ID: b.ID, Name: b.Name, Before: summarize(b), After: summarize(a)})
+			before, after := functionChangeSummary(b, a)
+			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "function", ID: b.ID, Name: b.Name, Before: before, After: after})
 		}
 	}
 
@@ -137,7 +138,8 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		case b.ID != "" && a.ID == "":
 			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "business", ID: b.ID, Name: b.Name, Detail: "business element"})
 		case !equalBusiness(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "business", ID: b.ID, Name: b.Name, Before: summarize(b), After: summarize(a)})
+			before, after := businessChangeSummary(b, a)
+			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "business", ID: b.ID, Name: b.Name, Before: before, After: after})
 		}
 	}
 
@@ -302,18 +304,31 @@ func equalFunction(a, b FunctionElement) bool {
 			return false
 		}
 	}
-	return true
+	// The operations carry the CRUD intent for each Data target, so their
+	// contents are a declaration, not just a count. Comparing only the count
+	// left a change from R to D invisible (#6173).
+	if !equalJSON(a.Operations, b.Operations) {
+		return false
+	}
+	return equalJSON(a.AuthorityLimits, b.AuthorityLimits)
 }
 
 func equalBusiness(a, b BusinessElement) bool {
-	if a.ID != b.ID || a.Name != b.Name || a.Role != b.Role || len(a.Activities) != len(b.Activities) {
+	if a.ID != b.ID || a.Name != b.Name || a.Description != b.Description || a.Role != b.Role || len(a.Activities) != len(b.Activities) {
 		return false
 	}
-	return true
+	// An activity names the functions it uses and whether it is manual; those
+	// are declarations, so a content change is a change (#6173).
+	if !equalJSON(a.Activities, b.Activities) {
+		return false
+	}
+	return equalJSON(a.AuthorityLimits, b.AuthorityLimits)
 }
 
 func equalCrossRef(a, b CrossReference) bool {
-	return a.Kind == b.Kind && a.FromID == b.FromID && a.FromKind == b.FromKind && a.ToID == b.ToID && a.ToKind == b.ToKind && a.Directed == b.Directed
+	// Role is part of the reference's declaration, so it is compared like the
+	// endpoints and the kind (#6173).
+	return a.Kind == b.Kind && a.FromID == b.FromID && a.FromKind == b.FromKind && a.ToID == b.ToID && a.ToKind == b.ToKind && a.Directed == b.Directed && a.Role == b.Role
 }
 
 func equalCRUD(a, b CRUDDefinition) bool {
@@ -326,6 +341,44 @@ func summarize(v any) string {
 		b = append(b[:120], []byte("...")...)
 	}
 	return string(b)
+}
+
+// functionChangeSummary names the parts of two Function elements that differ,
+// then summarizes only those parts. The same reasoning as dataChangeSummary
+// applies: summarize truncates at 120 bytes, so encoding the whole element put
+// the operations outside the cut and an operation change produced identical
+// Before/After text (#6173).
+func functionChangeSummary(before, after FunctionElement) (string, string) {
+	switch {
+	case before.Name != after.Name:
+		return "name=" + before.Name, "name=" + after.Name
+	case before.Type != after.Type:
+		return "type=" + before.Type, "type=" + after.Type
+	case before.Description != after.Description:
+		return "description=" + before.Description, "description=" + after.Description
+	case !equalJSON(before.Operations, after.Operations):
+		return "operations=" + summarize(before.Operations), "operations=" + summarize(after.Operations)
+	case !equalJSON(before.Invokes, after.Invokes):
+		return "invokes=" + summarize(before.Invokes), "invokes=" + summarize(after.Invokes)
+	default:
+		return "authorityLimits=" + summarize(before.AuthorityLimits), "authorityLimits=" + summarize(after.AuthorityLimits)
+	}
+}
+
+// businessChangeSummary names the parts of two Business elements that differ.
+func businessChangeSummary(before, after BusinessElement) (string, string) {
+	switch {
+	case before.Name != after.Name:
+		return "name=" + before.Name, "name=" + after.Name
+	case before.Role != after.Role:
+		return "role=" + before.Role, "role=" + after.Role
+	case before.Description != after.Description:
+		return "description=" + before.Description, "description=" + after.Description
+	case !equalJSON(before.Activities, after.Activities):
+		return "activities=" + summarize(before.Activities), "activities=" + summarize(after.Activities)
+	default:
+		return "authorityLimits=" + summarize(before.AuthorityLimits), "authorityLimits=" + summarize(after.AuthorityLimits)
+	}
 }
 
 func crudSummary(c CRUDDefinition) string {
