@@ -13,7 +13,7 @@
     {
       "id": "threeElementModel",
       "name": "Three-element model document",
-      "description": "ThreeElementModel: schemaVersion, effect, modelId, name, dataElements, functionElements, businessElements, crossReferences, crudDefinitions. The one document every subcommand reads.",
+      "description": "ThreeElementModel: schemaVersion, effect, modelId, name, dataElements, functionElements, businessElements, crossReferences, crudDefinitions. The document the model-reading subcommands read; the REA subcommands decode external evidence instead.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -46,8 +46,7 @@
         {
           "id": "modelFingerprint",
           "name": "Model fingerprint",
-          "type": "text",
-          "nullable": true
+          "type": "text"
         },
         {
           "id": "authorityLimits",
@@ -556,6 +555,21 @@
           "id": "notCoveredReasons",
           "name": "Not covered reasons",
           "type": "list"
+        },
+        {
+          "id": "crudConflictStatus",
+          "name": "crudConflictStatus",
+          "type": "text"
+        },
+        {
+          "id": "unusedData",
+          "name": "unusedData",
+          "type": "list"
+        },
+        {
+          "id": "opposingCrudPairs",
+          "name": "opposingCrudPairs",
+          "type": "list"
         }
       ],
       "compositeKey": [
@@ -574,7 +588,7 @@
     {
       "id": "crudTableRow",
       "name": "CRUD table row",
-      "description": "CRUDTable: one derived Function/Data pair with the four operations, source and derivedOperations.",
+      "description": "CRUDTable: one Function/Data pair, derived from Function.Operations or stated by a CRUDDefinition; source says which.",
       "attributes": [
         {
           "id": "functionId",
@@ -619,6 +633,11 @@
           "name": "Derived operations",
           "type": "text",
           "nullable": true
+        },
+        {
+          "id": "conflictingDeclarations",
+          "name": "Conflicting declarations",
+          "type": "boolean"
         }
       ],
       "compositeKey": [
@@ -692,23 +711,28 @@
         {
           "id": "provider",
           "name": "Provider",
-          "type": "text"
+          "type": "object"
         },
         {
           "id": "subject",
           "name": "Subject",
-          "type": "text"
+          "type": "object"
         },
         {
           "id": "normalizedResult",
           "name": "Normalized result",
-          "type": "text"
+          "type": "object"
         },
         {
           "id": "limitations",
           "name": "Limitations",
           "type": "list",
           "nullable": true
+        },
+        {
+          "id": "rootDigestAgreement",
+          "name": "Root digest agreement",
+          "type": "boolean"
         }
       ],
       "compositeKey": [
@@ -751,6 +775,16 @@
           "id": "authorityLimits",
           "name": "Authority limits",
           "type": "list"
+        },
+        {
+          "id": "effect",
+          "name": "Effect",
+          "type": "text"
+        },
+        {
+          "id": "attempt",
+          "name": "Attempt",
+          "type": "object"
         }
       ],
       "compositeKey": [
@@ -859,14 +893,10 @@
       "id": "reaIntake",
       "name": "three-element rea-intake",
       "type": "cli-subcommand",
-      "description": "Reads external REA evidence and writes a candidate packet.",
+      "description": "Reads external REA evidence and writes a candidate packet. It reads the three-element model only when -model is supplied.",
       "operations": [
         {
           "dataId": "attemptEvidence",
-          "operations": "R"
-        },
-        {
-          "dataId": "candidateSet",
           "operations": "R"
         },
         {
@@ -879,14 +909,10 @@
       "id": "reaCandidates",
       "name": "three-element rea-candidates",
       "type": "cli-subcommand",
-      "description": "Lists candidate relations from a REA intake packet. It does not read the three-element model.",
+      "description": "Reads external REA evidence and writes a candidate set. It does not read the three-element model or a candidate set.",
       "operations": [
         {
           "dataId": "attemptEvidence",
-          "operations": "R"
-        },
-        {
-          "dataId": "candidateSet",
           "operations": "R"
         }
       ]
