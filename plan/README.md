@@ -28,6 +28,10 @@
 | 要求、受入条件、検証根拠 | [`evidence/README.md`](evidence/README.md) |
 | 技術調査や採用前の設計評価 | [`research/README.md`](research/README.md) |
 | 複数作業にまたがる計画・移行 | [`workstreams/README.md`](workstreams/README.md) |
+| 開発者向け受け入れの評価記録 | [`evaluations/`](evaluations/) |
+| 検証に使う実行フィクスチャと検証器 | [`fixtures/`](fixtures/) |
+| ローカルのOwner受入項目一覧 | [`issues/`](issues/) |
+| 過去のローカルIssue文書 | [`issue/`](issue/) |
 | 特定時点の監査結果 | 公開ツリーには個別の監査・検討記録を含めません |
 | 現在の実装・実証状況 | [`../docs/status.md`](../docs/status.md) |
 

@@ -48,6 +48,7 @@ python3 -B tools/check-public-boundary/check.py --root .
 | `plan/adr/` | 採用した設計判断と採否。衝突は差分を整理して解決する |
 | `plan/design/` | 複数Ownerにまたがる設計と未採用案。現行実装の説明と区別 |
 | `plan/workstreams/`, `plan/gate/`, `plan/evidence/`, `plan/research/` | 横断作業、判定・Evidence、技術調査。作業に必要なものだけ参照 |
+| `plan/evaluations/`, `plan/fixtures/`, `plan/issues/`, `plan/issue/` | 受け入れ評価、CI・health-checkが参照する実行フィクスチャ、ローカルOwner受入項目、過去のローカルIssue。役割は[plan/README.md](../plan/README.md) |
 | `docs/` | 現行構成・開発者／利用者向けの説明。実装の事実は`docs/status.md`で確認 |
 | `cmd/` | 製品CLI・Studio等の起動入口。Studioには独立したGo moduleもある |
 | `internal/` | Goの製品内部実装。意味・実行・Provider等の既存境界を維持 |
