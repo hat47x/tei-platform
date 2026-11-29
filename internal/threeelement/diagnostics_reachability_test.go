@@ -1,6 +1,10 @@
 package threeelement
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"testing"
 )
 
@@ -219,6 +223,44 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 			}
 			return m
 		}},
+		// The following six codes were emitted by Validate but missing from this
+		// table. Three came from the duplicated top-level identity work, and three
+		// from the effect and attribute-declaration work (#6217, #6223) whose
+		// commits said the case was added here but the file was not touched.
+		// The table called itself the reachability list while silently omitting
+		// them, and every test still passed (#6241).
+		{"DUPLICATE_DATA_ID", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "A"}, {ID: "d1", Name: "B"}}
+			return m
+		}},
+		{"DUPLICATE_FUNCTION_ID", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.FunctionElements = []FunctionElement{{ID: "f1", Name: "A"}, {ID: "f1", Name: "B"}}
+			return m
+		}},
+		{"DUPLICATE_BUSINESS_ID", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.BusinessElements = []BusinessElement{{ID: "b1", Name: "A"}, {ID: "b1", Name: "B"}}
+			return m
+		}},
+		{"UNKNOWN_MODEL_EFFECT", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.Effect = "not-a-read-only-effect"
+			return m
+		}},
+		{"EMPTY_ATTRIBUTE_TYPE", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1",
+				Attributes: []DataAttribute{{ID: "a1", Name: "A"}}}}
+			return m
+		}},
+		{"NULLABLE_KEY_ATTRIBUTE", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1",
+				Attributes: []DataAttribute{{ID: "a1", Name: "A", Type: "text", Key: true, Nullable: true}}}}
+			return m
+		}},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
@@ -248,4 +290,64 @@ func TestSchemaVersionsAreStable(t *testing.T) {
 	if diff := DiffModels(NewThreeElementModel("a", "A"), NewThreeElementModel("b", "B")); diff.SchemaVersion != "tei.three-element.diff/v0" {
 		t.Fatalf("diff schemaVersion = %q", diff.SchemaVersion)
 	}
+}
+
+// The table above must name EVERY code Validate can emit. Before this guard
+// existed, six codes were emitted and absent from the table; some had a test
+// elsewhere so the repository check passed, and the table still called itself
+// the reachability list (#6241). The source of truth is the literal Code
+// strings in model.go, read here so a new code cannot be added without a case.
+func TestDiagnosticReachabilityTableCoversEveryEmittedCode(t *testing.T) {
+	emitted := emittedDiagnosticCodes(t)
+	listed := reachabilityCaseCodes(t)
+	for code := range emitted {
+		if !listed[code] {
+			t.Errorf("%s is emitted by Validate but has no reachability case", code)
+		}
+	}
+	if len(emitted) == 0 {
+		t.Fatalf("no diagnostic codes were read from model.go; the guard is looking at the wrong file")
+	}
+}
+
+// emittedDiagnosticCodes reads the literal Code strings a Diagnostic is built
+// with. Codes are literals on purpose (model.go says so), which is what lets a
+// test read them without a registry that could drift.
+func emittedDiagnosticCodes(t *testing.T) map[string]bool {
+	t.Helper()
+	source := readPackageFile(t, "model.go")
+	codes := map[string]bool{}
+	for _, match := range emittedDiagnosticCode.FindAllStringSubmatch(source, -1) {
+		codes[match[1]] = true
+	}
+	return codes
+}
+
+var emittedDiagnosticCode = regexp.MustCompile(`Code:\s+"([A-Z][A-Z_0-9]*)"`)
+
+// reachabilityCaseCodes returns the codes the reachability table names.
+func reachabilityCaseCodes(t *testing.T) map[string]bool {
+	t.Helper()
+	source := readPackageFile(t, "diagnostics_reachability_test.go")
+	codes := map[string]bool{}
+	for _, match := range reachabilityCaseCode.FindAllStringSubmatch(source, -1) {
+		codes[match[1]] = true
+	}
+	return codes
+}
+
+var reachabilityCaseCode = regexp.MustCompile(`\{"([A-Z][A-Z_0-9]*)"`)
+
+// readPackageFile reads a file next to this test.
+func readPackageFile(t *testing.T, name string) string {
+	t.Helper()
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatalf("cannot locate the test file")
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), name))
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	return string(raw)
 }
