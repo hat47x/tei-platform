@@ -72,11 +72,18 @@ type BusinessElement struct {
 }
 
 // BusinessActivity describes one business activity and the functions it uses.
+//
+// Manual marks an activity a person performs without the system, which is a
+// legitimate element of the business model (the method contract keeps a
+// Function-less TaskAction). Before this field existed, every such activity was
+// reported as a missing Function mapping, so the same state the contract calls
+// legitimate was called a gap (#6113).
 type BusinessActivity struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	FunctionIDs []string `json:"functionIds,omitempty"`
+	Manual      bool     `json:"manual,omitempty"`
 }
 
 // CrossReference is a typed, directed or undirected relation between elements.
@@ -91,7 +98,7 @@ type CrossReference struct {
 	Directed bool   `json:"directed,omitempty"`
 }
 
-// CRUDDefinition records one Function→Data CRUD mapping.
+// CRUDDefinition records one Function竊奪ata CRUD mapping.
 type CRUDDefinition struct {
 	ID         string `json:"id"`
 	FunctionID string `json:"functionId"`
@@ -495,7 +502,20 @@ func (m ThreeElementModel) CopyDiagnostics(diags []Diagnostic) ThreeElementModel
 	return m
 }
 
-// UnusedData returns data IDs that have no CRUD references from any function.
+// UnusedData returns data IDs that no Function reaches.
+//
+// "Reaches" is every declared reference this package can see: a
+// Function.Operations entry, an explicit CRUDDefinition whose Function
+// resolves, a DataRelation to the element, or a CrossReference ending at it.
+// Reporting only the Function and CRUD paths made one model answer two ways:
+// a Data element that a DataRelation points at was "unused" here while
+// AnalyzeImpact listed the same relation as a dependency (#6113).
+//
+// This is a statement about the model document, not about the application:
+// the method contract's section 29.1 separates "no reference observed" from
+// "not used", and a model file cannot close the sources, runtime, or
+// disclosure a "not used" claim would need. A Consumer must not promote this
+// list to a deletion or a runtime-freedom conclusion.
 func (m ThreeElementModel) UnusedData() []string {
 	_, fnByID, _ := m.Index()
 	used := map[string]bool{}
@@ -504,12 +524,31 @@ func (m ThreeElementModel) UnusedData() []string {
 			used[op.DataID] = true
 		}
 	}
-	// An explicit-only CRUD mapping is still a Function→Data reference.
+	// An explicit-only CRUD mapping is still a Function竊奪ata reference.
 	// Only a uniquely resolved Function proves usage; unknown/ambiguous
 	// Function IDs must not hide an otherwise unused Data element.
 	for _, crud := range m.CRUDDefinitions {
 		if _, ok := fnByID[crud.FunctionID]; ok {
 			used[crud.DataID] = true
+		}
+	}
+	// A relation is a declared reference to the target. Counting only the
+	// Function and CRUD paths made the same Data element unused in this
+	// projection and a dependency in AnalyzeImpact.
+	for _, d := range m.DataElements {
+		for _, rel := range d.Relations {
+			if rel.TargetID != "" {
+				used[rel.TargetID] = true
+			}
+		}
+	}
+	for _, ref := range m.CrossReferences {
+		// Only a reference that names Data as its target is a Data reference.
+		// Counting by ToID alone would let two elements of different kinds
+		// share an id and mark the Data one used by a reference that points at
+		// the other kind (#6113).
+		if ref.ToKind == "data" && ref.ToID != "" {
+			used[ref.ToID] = true
 		}
 	}
 	var out []string
@@ -543,13 +582,20 @@ func (m ThreeElementModel) UnreferencedFunctions() []string {
 	return out
 }
 
-// MissingBusinessFunctionMapping returns business activities with empty function lists.
+// MissingBusinessFunctionMapping returns business activities that declare no
+// Function and are not marked manual.
+//
+// An activity with no Function can be a manual step, which the method contract
+// keeps as a legitimate element. Reporting every such activity as a missing
+// mapping told a Consumer that a correct business model had a gap, so an
+// activity is reported here only when it is neither linked to a Function nor
+// declared manual (#6113).
 func (m ThreeElementModel) MissingBusinessFunctionMapping() []string {
 	_, _, busByID := m.Index()
 	var out []string
 	for _, bus := range busByID {
 		for _, act := range bus.Activities {
-			if len(act.FunctionIDs) == 0 {
+			if len(act.FunctionIDs) == 0 && !act.Manual {
 				out = append(out, act.ID)
 			}
 		}
