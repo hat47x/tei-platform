@@ -454,10 +454,12 @@ func selectedInspectionFailure(err error) *Failure {
 		if inspection.Code == operations.InspectionStaleSnapshot {
 			return businessRejection(inspection.Code, "inspection Source/World snapshot changed")
 		}
+		if inspection.Code == operations.InspectionSnapshotUnsupported {
+			return businessRejection(inspection.Code, "selected inspector has no current-snapshot read operation")
+		}
 		switch inspection.Code {
 		case operations.InspectionInvalidSubject,
 			operations.InspectionUnsupportedKind,
-			operations.InspectionSnapshotUnsupported,
 			operations.InspectionNotFound,
 			operations.InspectionAmbiguous:
 			return businessRejection(inspection.Code, "inspector could not resolve the requested subject")
