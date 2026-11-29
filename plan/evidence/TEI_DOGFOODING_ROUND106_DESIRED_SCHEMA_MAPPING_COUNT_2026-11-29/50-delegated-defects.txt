@@ -1,0 +1,19 @@
+Delegated patch (Step 3.7 Flash) had two defects:
+
+  1 MappingCount = len(snapshot.Tables)
+      realizeDesiredTables appends exactly one table per mapping, so the two
+      numbers coincide TODAY. The field is named mappingCount while holding
+      a table count -- the next change that lets one mapping yield several
+      tables makes the field silently wrong.
+
+  2 the field was added to physical.SchemaSnapshot
+      that type is shared with observed-schema producers:
+        internal/artifact/ddlcheck.go:115
+        internal/index/observed.go
+      an observed snapshot has no mappings at all, so printing mappingCount:0
+      there is a false statement about a schema that was never derived from
+      mappings.
+
+Fix applied instead: a command-local response type in cmd/tei/main.go
+(desiredSchemaResponse embedding SchemaSnapshot + MappingCount), and
+countDatabaseMappings applying the same filter realizeDesiredTables uses.
