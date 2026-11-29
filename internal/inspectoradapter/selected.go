@@ -110,15 +110,15 @@ func (s *Selected) Inspect(subject sourceindex.Subject) (operations.SubjectInspe
 }
 
 // InspectAtSnapshot is available only when the composing Host verified a
- // linked Inspector that resolves the current Source on each invocation.
- // This is a read-only precondition, never a Source Writer qualification.
+// linked Inspector that resolves the current Source on each invocation.
+// This is a read-only precondition, never a Source Writer qualification.
 func (s *Selected) InspectAtSnapshot(subject sourceindex.Subject, expectedSnapshot string) (operations.SubjectInspection, error) {
 	if s == nil || s.coordinator == nil {
 		return operations.SubjectInspection{}, errors.New("inspector selected service unavailable")
 	}
 	if !s.registration.CurrentSourceInspect {
 		return operations.SubjectInspection{}, &operations.InspectionError{
-			Code: operations.InspectionSnapshotUnsupported,
+			Code:    operations.InspectionSnapshotUnsupported,
 			Message: "selected Inspector does not support current Source snapshot inspection",
 		}
 	}
