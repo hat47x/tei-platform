@@ -32,6 +32,82 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		// tei.number.every-non-negative asks the same question of every row that
 		// tei.number.non-negative asks of one record. Its expectations are the
 		// rows and the answer the contract states for them.
+		// tei.number.every-within asks the same question of every row that
+		// tei.number.within asks of one record: low <= value <= high, read by
+		// the three input names. Its expectations are the rows and the answer the
+		// contract states for them.
+		"tei.number.every-within": {
+			{name: "every value within its range", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "5"),
+				"low":   presentRows("0", "5"),
+				"high":  presentRows("1", "10"),
+			}, want: validationeval.TriYes},
+			// A value equal to either bound is inside: the bounds are inclusive.
+			{name: "a value on each bound", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0", "10"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			{name: "one value below its low", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-1"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "one value above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "11"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			// The comparison is row against row: a later, wider range does not
+			// hide the earlier row that left its own range.
+			{name: "a later range hides an earlier one", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("11", "5"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "100"),
+			}, want: validationeval.TriNo},
+			{name: "a row outside its range and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(11, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+				"low":  presentRows("0", "0"),
+				"high": presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+				"low":   presentRows("0"),
+				"high":  presentRows("10"),
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+				"low":   presentRows("0"),
+				"high":  presentRows("10"),
+			}, want: validationeval.TriMaybe},
+			// A range whose low is above its high is a wrong specification, not
+			// an out-of-range row, so it is reported rather than answered.
+			{name: "a low above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("5"),
+				"low":   presentRows("10"),
+				"high":  presentRows("0"),
+			}, wantErr: true},
+			{name: "columns of different lengths", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2"),
+				"low":   presentRows("0"),
+				"high":  presentRows("10"),
+			}, wantErr: true},
+			{name: "no low input", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1"),
+				"high":  presentRows("10"),
+			}, wantErr: true},
+			{name: "no high input", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1"),
+				"low":   presentRows("0"),
+			}, wantErr: true},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "low": {}, "high": {},
+			}, want: validationeval.TriYes},
+		},
+
 		"tei.number.every-non-negative": {
 			{name: "every value not negative", rows: map[string][]validationeval.NumberReading{
 				"value": presentRows("1", "0", "0.5"),
