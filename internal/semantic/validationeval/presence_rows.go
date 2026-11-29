@@ -72,9 +72,11 @@ func readPresenceRows(rule semantic.Validation, input semantic.OperatorInputDecl
 // A row that holds no value is a reading of that row, so it is handed to the
 // implementation as ValueNull and the operator's own statement decides what a
 // counterexample is worth (section 15.2). A row nobody read is not a reading:
-// nothing is known about it, including whether a value is there, so the rule is
-// undecided with that row's reason **before the implementation is asked**
-// (section 8.6's table and section 5).
+// nothing is known about it, including whether a value is there, so that row's
+// reason is carried to the composition rather than turned into "no value". The
+// implementation is asked first and the single composition (decideRowScoped)
+// decides, because a counterexample seen in another row settles the rule
+// whatever else is unknown (sections 6 and 8.6).
 //
 // Every input's column must come from one Read of one relation: the origin of
 // each attribute input is collected and compared before the implementation is
@@ -126,9 +128,6 @@ func decidePresenceRowScopedOperator(rule semantic.Validation, contract semantic
 		coverage = reading.Coverage
 		rows[input.Name] = reading.Rows
 	}
-	// A column nobody read leaves the rule undecided before the implementation
-	// is asked: what is unknown could be a value or no value, and telling the
-	// implementation that nothing is there would answer a question nobody asked.
 	unknown, err := requireSameAttempt(rule, origins)
 	if err != nil {
 		return Decision{}, err
@@ -136,15 +135,20 @@ func decidePresenceRowScopedOperator(rule semantic.Validation, contract semantic
 	if unknown != nil {
 		return Decision{Undecided: unknown}, nil
 	}
-	if reason := firstNotFetchedPresenceRow(rows, inputs, attributes); reason != nil {
-		return Decision{Undecided: reason}, nil
-	}
 
+	// A row nobody read is a reason, not a verdict: section 8.6 orders the three
+	// steps as collect the reason, ask the implementation, then compose. The
+	// composition is the one place that decides a row-scoped answer
+	// (decideRowScoped), and it settles a counterexample that was seen whatever
+	// else is unknown (section 6). Returning here instead would throw away a
+	// ValueNull row that refutes the rule, which is the answer a rule about
+	// every row can most cheaply settle.
+	reason := firstNotFetchedPresenceRow(rows, inputs, attributes)
 	answer, err := implementation.PresenceRows(rows)
 	if err != nil {
 		return Decision{}, fmt.Errorf("operator %s could not decide semantic validation %s: %w", rule.Operator, rule.ID, err)
 	}
-	return decideRowScoped(rule, coverage, contract.RefutesOnSomeRows, answer, nil)
+	return decideRowScoped(rule, coverage, contract.RefutesOnSomeRows, answer, reason)
 }
 
 // firstNotFetchedPresenceRow reports the first row nobody read, in signature
