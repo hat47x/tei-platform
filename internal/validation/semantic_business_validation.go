@@ -467,6 +467,65 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						attribute.TypeRef,
 					))
 				}
+				// The assignment of operator inputs is checked against the
+				// declaration here rather than where the rule is read: the rule
+				// and the operator may be written in different sources, and the
+				// authoring surface sees one source at a time. This is the first
+				// place that holds both, so it is where an assignment naming an
+				// input the operator does not take, a declared input left
+				// unassigned, and a second binding of the subject are refused.
+				if len(operator.Inputs) > 0 {
+					declaredInputNames := make(map[string]bool, len(operator.Inputs))
+					for _, input := range operator.Inputs {
+						name := input.Name
+						if name == "" {
+							name = "value"
+						}
+						declaredInputNames[name] = true
+					}
+					assignedInputs := make(map[string]bool, len(rule.Inputs))
+					for _, assignment := range rule.Inputs {
+						if !declaredInputNames[assignment.Name] {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_UNDECLARED",
+								"operator semantic validation %s assigns input %q, which operator %s does not take",
+								rule.ID, assignment.Name, rule.Operator,
+							))
+							continue
+						}
+						if assignment.Name == ruleSubjectInputName(operator) {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_DOUBLE_BOUND",
+								"operator semantic validation %s assigns operator %s input %q, which the rule subject already supplies",
+								rule.ID, rule.Operator, assignment.Name,
+							))
+							continue
+						}
+						assignedInputs[assignment.Name] = true
+					}
+					// Every declared input except the first, which the subject
+					// supplies, has to be assigned: an input nobody assigned is
+					// an input the rule would read from nowhere.
+					for index, input := range operator.Inputs {
+						if index == 0 {
+							continue
+						}
+						name := input.Name
+						if name == "" {
+							name = "value"
+						}
+						if !assignedInputs[name] {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_UNASSIGNED",
+								"operator semantic validation %s leaves operator %s input %q unassigned; every input except the first must be assigned",
+								rule.ID, rule.Operator, name,
+							))
+						}
+					}
+				}
 				// A rule that reads the rows of a relation reads the columns of
 				// those rows. Every assigned input must be a column of the
 				// relation's target Data; a column of another Data is not there
@@ -789,4 +848,17 @@ func operatorReadsEachRow(operator semantic.Operator) bool {
 		}
 	}
 	return false
+}
+
+// ruleSubjectInputName returns the name of the input the rule subject supplies:
+// the first declared input, under the fixed column name when it has none. It
+// mirrors contractInputs' first entry, which the evaluator reads as the subject.
+func ruleSubjectInputName(operator semantic.Operator) string {
+	if len(operator.Inputs) == 0 {
+		return "value"
+	}
+	if operator.Inputs[0].Name == "" {
+		return "value"
+	}
+	return operator.Inputs[0].Name
 }
