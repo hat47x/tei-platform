@@ -333,10 +333,13 @@ func (s exampleSource) ReadTypedRows(input semantic.OperatorInputDeclaration, re
 // A rule about one record cannot ask this: its operator reads one record, and
 // the example says which row that is.
 // ReadRelationPresence reads whether one item holds a value in every row of the
-// example table. A row-set example states records, so its cell states the item's
-// own value: a written cell is a value the record holds, an empty cell is a
-// record that holds none, and the word for "not read" is that state (section
-// 8.3). The rows of the example are the rows of the relation the mark names.
+// example table. A row-set example states records, so its cell states whether
+// that row's item holds a value: `present` and `absent` are the two words
+// section 8.3 fixes, an empty cell is a record that holds none, and the word for
+// "not read" is that state. A cell that is none of those is refused rather than
+// read as a value that is there, which would state the opposite of what the
+// author wrote. The rows of the example are the rows of the relation the mark
+// names.
 func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID) (validationeval.PresenceRowsReading, error) {
 	if s.row >= 0 {
 		return validationeval.PresenceRowsReading{}, fmt.Errorf("a rule about one record asked for the rows of relation %s", relation)
@@ -344,15 +347,26 @@ func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID
 	column, written := s.column(attribute)
 	reading := validationeval.PresenceRowsReading{Coverage: validationeval.CoverageComplete}
 	for _, row := range s.example.Rows {
+		// Section 8.3 fixes the two words a presence cell states: `present`
+		// means the row holds a value and `absent` means it holds none. The
+		// words have to be read before the fallback below, or `absent` would
+		// be answered as a value that is there, which states the opposite of
+		// what the author wrote (#4359).
+		cell := row[column].Text
 		switch {
 		case !written:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
-		case row[column].Text == "":
+		case cell == semantic.OperatorCasePresencePresent:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+		case cell == semantic.OperatorCasePresenceAbsent:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
-		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
+		case cell == "":
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
+		case semantic.IsOperatorCaseNotFetchedWord(cell):
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
 		default:
-			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+			return validationeval.PresenceRowsReading{}, fmt.Errorf("the example writes %q for the presence item %s of row %d; a presence cell writes %s or %s, or states that the row was not read",
+				cell, attribute, len(reading.Rows)+1, semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent)
 		}
 	}
 	return reading, nil
