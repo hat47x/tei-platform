@@ -4031,3 +4031,49 @@ type desiredSchemaResponse struct {
 ### 位置付け
 
 `validate` の `ok` は `okScope: structural-diagnostics-only` と自分で限定しており**嘘は言っていない**。問題は**その限定の外側で未知の値が静かに流れるか消えるか**であり、**そこは誰も表明していない**。
+
+## 109. 第108ラウンド（2026-11-29）: `three-element diff` は属性の中身も関係の種も見ておらず、コメントが「見ている」と嘘をついている
+
+前ラウンドの測定を現main（`daebbf996`）で測り直した。生出力は[第108ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND108_DIFF_MISSES_ATTRIBUTE_CONTENT_2026-11-29/README.md)にある。
+
+### 前ラウンドの指摘は、一部が既に解消していた
+
+`0224e55c9`（**PR #6162**、#6113 の TE-MS-01）が `DataRelation.Kind` と `CrossReference.Kind` の語彙検査を足していた。**私の前ラウンドのコメントを起点に別の作業が進んだ。**
+
+| フィールド | 前ラウンド | 現main |
+| --- | --- | --- |
+| `DataRelation.Kind` | ok / 0 error | **`UNKNOWN_RELATION_KIND`（warning）** |
+| `CrossReference.Kind` | ok / 0 error | **`UNKNOWN_CROSS_REF_KIND`（error）** |
+| `DataAttribute.Type` / `Role` / `Effect` | ok / 0 error | ok / 0 error（**#6162 が「表示専用」として閉じた**） |
+
+**その「表示専用」という主張を測った**: 未知値は three-element の**どの出力にも現れない**ので、`Type`/`Role` については正しい。**ただし `Effect` は誰も読んでおらず、`effect:"write-allowed"` と書いても report にすら出ない**（別途記録）。
+
+### 本ラウンドの欠陥: `diff` の盲点と、偽のコメント
+
+`internal/threeelement/diff.go:239` の `equalData` は「属性・関係の中身の変更は JSON summary 経由で changed として扱う（conservative）」と書いている。**実測**:
+
+| 編集 | 検出 |
+| --- | --- |
+| **属性の中身**（`nullable` false→true） | **0件** |
+| **属性の名前**（`id`→`order_id`） | **0件** |
+| 属性の**個数** | 1件 |
+| **関係の種**（`one-to-many`→`many-to-one`） | **0件** |
+| 関係の**個数** | 1件 |
+| データ要素の**名前** | 1件 |
+
+**`summarize()` は `Changed` を組み立てるときだけ呼ばれる**（`diff.go:281`）。`equalData` が `true` を返せば `Changed` は作られず、**`summarize` は決して呼ばれない**。つまり**コメントの主張は偽**で、**個数だけ見て中身は一切見ていない**。
+
+**モデルを変えたのに `changed: null` が返る**ため、著者は**自分の変更が比較結果に出ないことを知らない**。`authorityLimits` の `identical-fingerprints-are-not-guaranteed-by-empty-diff` は「空の diff は同一の証明ではない」と正しく述べているが、**その注意書きが守るべき「差分は出る」という前提が崩れている**。
+
+### 起票
+
+[#6173](https://github.com/hat47x/tei-platform/issues/6173) を起票した。**修正は次ラウンド以降**（`equalData` を中身まで比較するのは**挙動の変更**であり、空 diff の意味を先に決める必要がある）。
+
+### NOT RUN
+
+- 修正・正負試験。`crud-cell`・`rea-*`。
+- **Step 3.7 Flash / Step 5 Preview への委任は、前ラウンドで `--no-tools` を渡したために子がファイルを読めず打ち切られていた。今回その誤りを特定したが、委任は本ラウンドでは実行していない。**
+
+### 位置付け
+
+**「前ラウンドの指摘が既に解消されていたことを確認し、その先へ進んだ」回**である。`#6162` は**私のコメントを起点にしている**が残り3つを閉じた。私は**その主張を測って妥当性を確認し、より大きな穴（diff が見ていない）**を見つけた。**コメントが実装について嘘をついている**という、これまでと同じ類型である。
