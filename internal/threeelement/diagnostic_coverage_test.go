@@ -27,6 +27,8 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 				{ID: "", Name: "Order ID", Type: "text"},
 				{ID: "dup_attr", Name: "A", Type: "text"},
 				{ID: "dup_attr", Name: "B", Type: "text"},
+				{ID: "no_type", Name: "No type"},
+				{ID: "nullable_key", Name: "Nullable key", Type: "text", Key: true, Nullable: true},
 			},
 			Relations: []DataRelation{
 				{ID: "r_kind", TargetID: "missing", Kind: "not-a-kind"},
@@ -102,6 +104,8 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 		"EMPTY_CRUD_DEFINITION":           false,
 		"UNKNOWN_RELATION_KIND":           false,
 		"MISSING_RELATION_KIND":           false,
+		"EMPTY_ATTRIBUTE_TYPE":            false,
+		"NULLABLE_KEY_ATTRIBUTE":          false,
 		"UNKNOWN_CROSS_REF_KIND":          false,
 		"UNKNOWN_MODEL_EFFECT":            false,
 		"DUPLICATE_ATTRIBUTE_ID":          false,
@@ -134,6 +138,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"EMPTY_CROSS_REF_ID", "UNKNOWN_CROSS_REF_FROM", "UNKNOWN_CROSS_REF_TO",
 		"UNKNOWN_CRUD_FUNCTION", "UNKNOWN_CRUD_DATA", "EMPTY_CRUD_DEFINITION",
 		"UNKNOWN_RELATION_KIND", "MISSING_RELATION_KIND", "UNKNOWN_CROSS_REF_KIND",
+		"EMPTY_ATTRIBUTE_TYPE", "NULLABLE_KEY_ATTRIBUTE",
 		"UNKNOWN_MODEL_EFFECT",
 		"DUPLICATE_ATTRIBUTE_ID", "DUPLICATE_RELATION_ID", "EMPTY_RELATION_ID",
 		"DUPLICATE_CROSS_REF_ID", "DUPLICATE_CRUD_ID",
@@ -145,7 +150,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 30 {
+	if len(covered) != 32 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }
