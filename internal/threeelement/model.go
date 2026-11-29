@@ -355,6 +355,17 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			if attr.ID == "" {
 				diags = append(diags, Diagnostic{Code: "EMPTY_ATTRIBUTE_ID", Severity: "error", Message: fmt.Sprintf("data %q has attribute with empty id", e.ID), SubjectIDs: []string{e.ID}})
 			}
+			// The type and the key flags are declarations a reader needs, and
+			// nothing in this package reads them today: a missing type, or an
+			// attribute that is both a primary key and nullable, was accepted
+			// silently (#6219). Report them so the document cannot claim a
+			// shape the reader would have to guess.
+			if strings.TrimSpace(attr.Type) == "" {
+				diags = append(diags, Diagnostic{Code: "EMPTY_ATTRIBUTE_TYPE", Severity: "warning", Message: fmt.Sprintf("data %q attribute %q declares no type", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
+			}
+			if attr.Key && attr.Nullable {
+				diags = append(diags, Diagnostic{Code: "NULLABLE_KEY_ATTRIBUTE", Severity: "warning", Message: fmt.Sprintf("data %q attribute %q is declared both a key and nullable", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
+			}
 		}
 		// A duplicated nested identity is ambiguous the same way a duplicated
 		// top-level identity is: two declarations claim one name, and a
