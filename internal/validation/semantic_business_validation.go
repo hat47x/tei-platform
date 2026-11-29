@@ -327,6 +327,42 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					}
 				}
 			}
+			// Section 8 fixes one check for the examples: an example that states
+			// it holds or does not hold while one of its inputs was not read must
+			// agree with the example that fills that input in, when the table
+			// states one. They state the same values, so they are the same
+			// statement about the operator, and two different answers mean one of
+			// them is wrong. The author can read the filled example and correct
+			// the other.
+			for i, example := range operator.Cases {
+				stated, unfilled := operatorCaseExampleValues(example)
+				if len(unfilled) == 0 || example.Answer() == semantic.OperatorExpectUndecided {
+					continue
+				}
+				for j, other := range operator.Cases {
+					if i == j {
+						continue
+					}
+					otherStated, otherUnfilled := operatorCaseExampleValues(other)
+					if len(otherUnfilled) != 0 || !operatorCaseMatchesWhenFilled(stated, unfilled, otherStated) {
+						continue
+					}
+					if other.Answer() == example.Answer() {
+						continue
+					}
+					out = append(out, errFor(
+						operatorSubject,
+						"SEMANTIC_OPERATOR_CASE_NOT_READ_DISAGREES",
+						"semantic operator %s states that an example with %s not read is %s, but the example that fills %s in is %s; the same inputs cannot answer two ways",
+						operator.ID,
+						strings.Join(unfilled, ", "),
+						example.Answer(),
+						strings.Join(unfilled, ", "),
+						other.Answer(),
+					))
+					break
+				}
+			}
 			if !operator.Input.Valid() {
 				out = append(out, errFor(
 					operatorSubject,
@@ -1084,4 +1120,48 @@ func isWrittenInTheDeclaredType(declared semantic.OperatorInputDeclaration, valu
 	}
 	_, err := semantic.ParseOperatorInputValue(declared.Type, value)
 	return err == nil
+}
+
+// operatorCaseExampleValues returns the values an example states, keyed by input
+// name, and the names whose cell states that the value was not read.
+//
+// The single-value form states its one cell under the fixed name "value", so
+// both forms are read the same way here.
+func operatorCaseExampleValues(example semantic.OperatorCase) (map[string]string, []string) {
+	stated := make(map[string]string, len(example.Inputs)+1)
+	var unfilled []string
+	if len(example.Inputs) == 0 {
+		if example.Value != "" {
+			stated["value"] = example.Value
+		}
+		return stated, nil
+	}
+	for name, value := range example.Inputs {
+		if semantic.IsOperatorCaseNotFetchedWord(value) {
+			unfilled = append(unfilled, name)
+			continue
+		}
+		stated[name] = value
+	}
+	sort.Strings(unfilled)
+	return stated, unfilled
+}
+
+// operatorCaseMatchesWhenFilled reports whether the values one example states,
+// apart from its not-read cells, are exactly the values another example states.
+func operatorCaseMatchesWhenFilled(stated map[string]string, unfilled []string, other map[string]string) bool {
+	if len(other) != len(stated)+len(unfilled) {
+		return false
+	}
+	for name, value := range stated {
+		if other[name] != value {
+			return false
+		}
+	}
+	for _, name := range unfilled {
+		if _, present := other[name]; !present {
+			return false
+		}
+	}
+	return true
 }
