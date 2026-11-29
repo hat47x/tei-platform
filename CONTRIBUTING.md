@@ -134,3 +134,28 @@ fatal: Invalid path '/mnt': No such file or directory
 ### 到達できない値を宣言したとき
 
 値を消すか残すかを決める前に、**到達できないことを実測で確かめ、コードとテストの両方に残してください**。例: `internal/studiohost` の `COMMAND_FAILED` は、`runHooks` が report なしでエラーを返す経路が無いため発生しません（`TestCommandFailedHasNoKnownTrigger`）。コメントに埋めるだけでは検査から見えないため、テスト内でコード名を文字列として明示します。
+
+### 新しい診断コードの命名と置き場所
+
+中央の登録簿はありません。コードは**発生させるpackageの中で**、次の二つの形のどちらかで書きます。
+
+| 形 | 例 |
+| --- | --- |
+| `errFor(subject, "CODE_NAME", format, args...)` | `internal/validation/semantic_business_validation.go` の各拒否 |
+| `Diagnostic{Code: "CODE_NAME", ...}` | `Diagnostic` を直接組立てる経路 |
+
+- 命名は**大文字のスネークケース**で、どの層の検査が出したかが読み取れる接頭辞を付けます（例: `SEMANTIC_VALIDATION_OPERATOR_INPUT_UNASSIGNED`・`TEI_OPERATOR_IMPLEMENTATION_MISMATCH`）。既存の接頭辞と衝突する名前を作らないため、追加前に同じpackageの既存コードを `errFor(` と `Code:` で検索してください。
+- 文言は**何が・どこで・どう直すか**を名指しします。対象のID（規則・演算子・入力名・Source位置）を必ず含め、利用者が宣言や別の文書へではなく問題の箇所へ戻れるようにします。
+
+### 検査が落ちたとき（ラチェット）
+
+新しいコードを追加した変更で `internal/validation` の試験が落ちるのは、ほぼ常にこの二つの検査です。
+
+| 落ちた検査 | 原因 | 対処 |
+| --- | --- | --- |
+| `TestDiagnosticCodeCoverageOnlyImproves`（`internal/validation/code_coverage_ratchet_test.go`） | そのコードを言及する試験が無い | **そのコードを実際に発生させる試験を足す**。`maxUncoveredDiagnosticCodes`（現在0）は**上げない** |
+| 同上（`only N ... lower ...`） | コードが試験を得て、未試験の数が減った | 同じ変更で `maxUncoveredDiagnosticCodes` を減らす（#4032） |
+| `TestEveryDiagnosticCodeIsMentionedByATest`（`tools/repository-plan-check`） | `internal/**` の `Code:` 値に試験の言及が無い | 試験へコード名を文字列で書く |
+| `TestTheUncoveredCodeAllowlistDoesNotGrow` | 許容リストに項目を足した | 増やさず、試験を足す |
+
+**「許可リストへ入れる」ことは検査をごまかす対処ではありません。** どうしても発生できないコードは、上記の「到達できない値を宣言したとき」の手順で、到達できない理由を実測してテストへ残します。
