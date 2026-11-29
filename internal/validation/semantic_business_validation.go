@@ -569,6 +569,29 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 								))
 							}
 						}
+						// An attribute reference names a column, and the input
+						// reads that column in the type its declaration gives. A
+						// column of another type is refused here rather than at
+						// the first read, which fails the whole read instead of
+						// naming the declaration (#4359). The rule for the type
+						// is the subject's own rule, so one place decides which
+						// column types an input reads.
+						if declared != nil && isCanonicalReference(assignment.Value) {
+							if column, err := core.ParseCanonicalID(assignment.Value); err == nil {
+								if columnAttribute, present := attributes[column]; present {
+									if refusal := subjectAttributeTypeIssue(declared.Type, columnAttribute.TypeRef,
+										types, isDateType); refusal != "" {
+										out = append(out, errFor(
+											ruleSubject,
+											"SEMANTIC_VALIDATION_OPERATOR_INPUT_TYPE_MISMATCH",
+											"operator semantic validation %s reads operator %s input %q, declared as %s, from %s of type %s: %s",
+											rule.ID, rule.Operator, assignment.Name, declared.Type,
+											column, columnAttribute.TypeRef, refusal,
+										))
+									}
+								}
+							}
+						}
 						// A rule may read an absent value only the way the
 						// declaration stated for that input. A mapping the
 						// declaration never gave for this input is refused here
