@@ -139,6 +139,39 @@ func TestMarkedCasesBlankLineInsideIsRefused(t *testing.T) {
 	requireRefused(t, src, "5 | satisfied", "separated from its marked table by a blank line")
 }
 
+// 3c. The row that follows the blank line can also start with characters the
+// table reader treats as a block start. `-1 | violated | |` is a row whose
+// first cell is a negative number, not a list item, and a row holding an
+// escaped pipe is one row with a pipe inside a cell. Both used to be dropped
+// without a diagnostic because only the leading-pipe form was checked.
+func TestMarkedTableRefusalsCoverTheOtherRowSpellings(t *testing.T) {
+	prefix := "<!-- tei: cases of organization.non_negative -->\n" +
+		"| value | expect | note |\n" +
+		"| --- | --- | --- |\n" +
+		"| 1 | satisfied | |\n\n"
+	for _, line := range []string{
+		"-1 | violated | |\n",
+		"| 2 | satisfied | A \\| B |\n",
+	} {
+		requireRefused(t, prefix+line, strings.Split(line, " | ")[0], "separated from its marked table by a blank line")
+	}
+}
+
+// 3d. A numbered list item after the blank line is documentation: `1. Choose A
+// | B | C` has the column count of the table but starts a list, so refusing it
+// would make a correct document fail. The list marker is the same one the
+// region scanner strips.
+func TestMarkedTableMayBeFollowedByAListItem(t *testing.T) {
+	src := "<!-- tei: cases of organization.non_negative -->\n" +
+		"| value | expect | note |\n" +
+		"| --- | --- | --- |\n" +
+		"| 1 | satisfied | |\n\n" +
+		"1. Choose A | B | C\n"
+	if _, err := syntax.ScanTEIMarkdownDocument(src); err != nil {
+		t.Fatalf("a numbered list after the table was refused: %v", err)
+	}
+}
+
 func TestMarkedTableMayBeFollowedByDocumentation(t *testing.T) {
 	prefix := "<!-- tei: data Ghost in organization -->\n" +
 		"| attribute | type | required | display | description |\n" +
