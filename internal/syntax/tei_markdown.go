@@ -172,12 +172,17 @@ func scanTEIMarkdown(src string, readTables bool) (MarkdownDocument, error) {
 			// A blank line ends a Markdown table. A following row of the same
 			// shape is easily mistaken for another definition or test case.
 			// Do not turn it into a definition implicitly or drop it silently.
-			cells, isRow, err := markdownTableRow(text, at)
-			if !isRow {
-				cells, isRow, err = markdownTableRowDetached(text, at, endedTableColumns)
-			}
-			if isRow && err == nil && len(cells) == endedTableColumns &&
-				!startsDocumentationTable(src, next, len(cells)) {
+			//
+			// A line that starts a block is documentation, not a lost row: a
+			// list item (numbered ones included), a heading, a quotation, a
+			// fence, an HTML block, or a separate documentation table
+			// (a header followed by its delimiter row). Only the remaining
+			// lines that still have the row's shape and column count are
+			// reported. An escaped pipe is counted as one cell's text, so a
+			// row written `| 2 | x | A \| B |` is reported rather than read
+			// as an empty one.
+			if columns, isRow := markdownOrphanRowCells(text); isRow &&
+				columns == endedTableColumns && !startsDocumentationTable(src, next, columns) {
 				return MarkdownDocument{}, &ParseError{Pos: lineSpan.Start, End: lineSpan.End,
 					Msg: "a row is separated from its marked table by a blank line; remove the blank line or start a separate table"}
 			}
@@ -559,6 +564,46 @@ func stripMarkdownListMarker(body string) (rest string, consumed int, ok bool) {
 		return body, 0, false
 	}
 	return body[digits+2:], digits + 2, true
+}
+
+// markdownOrphanRowCells reports whether text still reads as a row of the
+// marked table that a blank line ended, and how many cells it has.
+//
+// It is used only across that blank line, so it is stricter than the table
+// reader: a line that starts any block is documentation, not a lost row. A
+// CommonMark list marker is checked with the same function the region scanner
+// uses, because `1. Choose A | B | C` is a list item and not a row, and
+// `-1 | violated | |` is a row whose first cell starts with a minus sign
+// rather than a list marker.
+//
+// An escaped pipe (`\|`) is one cell's text, so it is counted as content: a
+// row `| 2 | x | A \| B |` has three cells and is reported, not read as an
+// empty fourth one.
+func markdownOrphanRowCells(text string) (int, bool) {
+	indent, body := markdownIndent(text)
+	trimmed := strings.TrimRight(body, " \t")
+	if indent > 3 || trimmed == "" {
+		return 0, false
+	}
+	if _, _, isListItem := stripMarkdownListMarker(trimmed); isListItem {
+		return 0, false
+	}
+	switch trimmed[0] {
+	case '#', '<', '`', '~', '>':
+		return 0, false
+	}
+	if !strings.HasSuffix(trimmed, "|") {
+		return 0, false
+	}
+	// Count the separators, keeping `\|` as cell text: the trailing pipe is
+	// the last cell's end, so the number of cells is the separators that
+	// follow a cell, minus a leading pipe that opens the first cell.
+	separators := strings.Count(strings.ReplaceAll(trimmed, `\|`, "\x00"), "|")
+	leading := 0
+	if strings.HasPrefix(trimmed, "|") {
+		leading = 1
+	}
+	return separators - leading, true
 }
 
 // markdownRendersAsRow reports whether CommonMark would render text as a row of
