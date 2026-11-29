@@ -343,6 +343,25 @@ func readSubjectInput(rule semantic.Validation, input semantic.OperatorInputDecl
 	return nil, stopped, nil
 }
 
+// mappedTypedAbsence reads a record with no value under the mapping the
+// declaration stated for that input (decision section 8.7). It answers ok=false
+// when the input states no mapping, when the implementation states none, or when
+// the implementation cannot read that name as a value of the input's type: the
+// absence then keeps its own reason rather than becoming a value nobody stated.
+//
+// Only "holds no value" is read this way. A value nobody fetched is unknown,
+// not absent, so a mapping does not apply to it (decision section 5).
+func mappedTypedAbsence(input semantic.OperatorInputDeclaration, stopped *Undecided, absentValue func(string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, bool) {
+	if stopped == nil || stopped.Reason != UndecidedValueNull || input.AbsentAs == "" || absentValue == nil {
+		return semantic.OperatorValue{}, false
+	}
+	mapped, ok := absentValue(input.AbsentAs)
+	if !ok || mapped == nil {
+		return semantic.OperatorValue{}, false
+	}
+	return *mapped, true
+}
+
 // readTextSubject reads the subject attribute as a text value, in the type the
 // input declaration states (section 8.4). The state is carried next to the
 // value, so "the record holds no text" and "nobody read the attribute" stay
@@ -638,7 +657,15 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 				return Decision{}, err
 			}
 			if undecided != nil {
-				return Decision{Undecided: undecided}, nil
+				// The subject never carries an assignment, so its mapping is
+				// the declaration's (decision sections 5 and 8.7). A mapping
+				// applies only to a value certainly not held, never to one
+				// nobody read.
+				mapped, ok := mappedTypedAbsence(inputs[0], undecided, implementation.AbsentValue)
+				if !ok {
+					return Decision{Undecided: undecided}, nil
+				}
+				value = mapped
 			}
 			typedSubject = value
 		case semantic.OperatorInputTruth:
@@ -647,7 +674,11 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 				return Decision{}, err
 			}
 			if undecided != nil {
-				return Decision{Undecided: undecided}, nil
+				mapped, ok := mappedTypedAbsence(inputs[0], undecided, implementation.AbsentValue)
+				if !ok {
+					return Decision{Undecided: undecided}, nil
+				}
+				value = mapped
 			}
 			typedSubject = value
 		case semantic.OperatorInputAny:
@@ -656,7 +687,11 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 				return Decision{}, err
 			}
 			if undecided != nil {
-				return Decision{Undecided: undecided}, nil
+				mapped, ok := mappedTypedAbsence(inputs[0], undecided, implementation.AbsentValue)
+				if !ok {
+					return Decision{Undecided: undecided}, nil
+				}
+				value = mapped
 			}
 			typedSubject = value
 		default:
@@ -698,7 +733,7 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 				origins = append(origins, constantOrigin(input.Name))
 			}
 			if input.Type != semantic.OperatorInputNumber {
-				value, stopped, readErr := readAssignedTypedInput(rule, input, source)
+				value, stopped, readErr := readAssignedTypedInputWithMapping(rule, input, source, implementation.AbsentValue)
 				if readErr != nil {
 					return Decision{}, readErr
 				}

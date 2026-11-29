@@ -50,6 +50,14 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 	values := make(map[string]semantic.OperatorValue, len(inputs))
 	for index, input := range inputs {
 		attribute := rule.Attribute
+		// The subject never carries an assignment, so its mapping is the
+		// declaration's; a named input's mapping is the one the rule assigned,
+		// or the declaration's when the rule states none (decision sections 5
+		// and 8.7).
+		mapping := ""
+		if index == 0 {
+			mapping = input.AbsentAs
+		}
 		if index > 0 {
 			assignment := findInputAssignment(rule, input.Name)
 			if assignment == nil {
@@ -73,6 +81,9 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 					rule.ID, rule.Operator, input.Name, assignment.Value)
 			}
 			attribute = named
+			if assignment.AbsentAs != "" {
+				mapping = assignment.AbsentAs
+			}
 		}
 		reading, err := readDate(rule, dates, attribute)
 		if err != nil {
@@ -83,9 +94,19 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			day := reading.Value
 			values[input.Name] = semantic.OperatorValue{Date: &day}
 		case ValueNull:
-			// A record that holds no day for this attribute has no value to
-			// ask the operator about. The decision is undecided, and the reason
-			// is the record's own.
+			// A record that holds no day for this attribute has no value to ask
+			// the operator about, unless the declaration stated a mapping for
+			// this input and the implementation reads that name as a day
+			// (decision section 8.7). The mapping is the declaration's for the
+			// subject, which the rule never assigns, and the assignment's for a
+			// named input; both were resolved into `mapping` above.
+			//
+			// A day nobody read is unknown, not absent, so the mapping is never
+			// applied to it.
+			if mapped, ok := mappedTypedAbsenceFor(input, mapping, implementation.AbsentValue); ok {
+				values[input.Name] = mapped
+				continue
+			}
 			return Decision{Undecided: &Undecided{Reason: UndecidedValueNull, Attribute: attribute}}, nil
 		case ValueNotFetched:
 			return Decision{Undecided: &Undecided{Reason: UndecidedValueNotFetched, Attribute: attribute}}, nil
@@ -111,4 +132,19 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 		return Decision{Result: ResultSatisfied}, nil
 	}
 	return Decision{Result: ResultNotSatisfied}, nil
+}
+
+// mappedTypedAbsenceFor reads a record with no value under the mapping that
+// applies to this input (decision section 8.7). It answers ok=false when no
+// mapping applies or when the implementation cannot read that name as a value of
+// the input's type; the absence then keeps its own reason.
+func mappedTypedAbsenceFor(input semantic.OperatorInputDeclaration, mapping string, absentValue func(string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, bool) {
+	if mapping == "" || absentValue == nil {
+		return semantic.OperatorValue{}, false
+	}
+	mapped, ok := absentValue(mapping)
+	if !ok || mapped == nil {
+		return semantic.OperatorValue{}, false
+	}
+	return *mapped, true
 }

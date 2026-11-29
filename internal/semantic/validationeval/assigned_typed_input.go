@@ -23,6 +23,12 @@ import (
 //
 // The second and third results are the value and the reason there is none.
 func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource) (semantic.OperatorValue, *Undecided, error) {
+	return readAssignedTypedInputWithMapping(rule, input, source, nil)
+}
+
+// readAssignedTypedInputWithMapping is readAssignedTypedInput with the
+// implementation's typed absence reader (decision section 8.7).
+func readAssignedTypedInputWithMapping(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, absentValue func(string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, *Undecided, error) {
 	assignment := findInputAssignment(rule, input.Name)
 	if assignment == nil {
 		return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s does not assign operator %s input %q; every input after the first must be assigned", rule.ID, rule.Operator, input.Name)
@@ -39,7 +45,25 @@ func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInp
 		return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s assigns operator %s input %q an unreadable attribute %q",
 			rule.ID, rule.Operator, input.Name, assignment.Value)
 	}
-	return readAssignedTypedValue(rule, input, source, attribute)
+	return readAssignedTypedValueWithMapping(rule, input, source, attribute, assignment.AbsentAs, absentValue)
+}
+
+// readAssignedTypedValueWithMapping reads a named input from its attribute and
+// applies the rule's mapping when the record holds no value. A value nobody read
+// keeps its own reason: a mapping applies only to a value that is certainly not
+// there (decision section 5).
+func readAssignedTypedValueWithMapping(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, attribute core.CanonicalID, mapping string, absentValue func(string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, *Undecided, error) {
+	value, stopped, err := readAssignedTypedValue(rule, input, source, attribute)
+	if err != nil || stopped == nil {
+		return value, stopped, err
+	}
+	if stopped.Reason != UndecidedValueNull || mapping == "" || absentValue == nil {
+		return value, stopped, err
+	}
+	if mapped, ok := absentValue(mapping); ok && mapped != nil {
+		return *mapped, nil, nil
+	}
+	return value, stopped, err
 }
 
 // readTypedConstant reads one input's constant in the spelling its declared type
