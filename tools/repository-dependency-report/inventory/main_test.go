@@ -32,7 +32,7 @@ func fixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	runGit(t, root, "init", "-q")
-	put(t, root, "tools/README.md", "| [" + "\x60" + "alpha/" + "\x60" + "](alpha/) | sample |\n| [" + "\x60" + "missing/" + "\x60" + "](missing/) | stale |\n")
+	put(t, root, "tools/README.md", "| ["+"\x60"+"alpha/"+"\x60"+"](alpha/) | sample |\n| ["+"\x60"+"missing/"+"\x60"+"](missing/) | stale |\n")
 	put(t, root, "tools/alpha/main.go", "package main\n")
 	put(t, root, "tools/alpha/testdata/input.txt", "input\n")
 	put(t, root, "tools/check.sh", "exit 0\n")

@@ -14,27 +14,27 @@ import (
 )
 
 type asset struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-	TrackedEntries int `json:"trackedEntries"`
+	Path           string `json:"path"`
+	Kind           string `json:"kind"`
+	TrackedEntries int    `json:"trackedEntries"`
 }
 
 type reference struct {
-	From string `json:"from"`
-	Line int `json:"line"`
-	To string `json:"to"`
-	Kind string `json:"kind"`
+	From       string `json:"from"`
+	Line       int    `json:"line"`
+	To         string `json:"to"`
+	Kind       string `json:"kind"`
 	Resolution string `json:"resolution"`
 }
 
 type inventory struct {
-	Schema string `json:"schema"`
-	Commit string `json:"commit"`
-	Scope string `json:"scope"`
-	NotObserved []string `json:"notObserved"`
-	WorkflowFiles int `json:"workflowFiles"`
-	Assets []asset `json:"assets"`
-	References []reference `json:"references"`
+	Schema        string      `json:"schema"`
+	Commit        string      `json:"commit"`
+	Scope         string      `json:"scope"`
+	NotObserved   []string    `json:"notObserved"`
+	WorkflowFiles int         `json:"workflowFiles"`
+	Assets        []asset     `json:"assets"`
+	References    []reference `json:"references"`
 }
 
 func git(root string, args ...string) (string, error) {
@@ -73,12 +73,12 @@ func collect(root string) (inventory, error) {
 		return inventory{}, err
 	}
 	r := inventory{
-		Schema: "tei.repository.tool-inventory/v1",
-		Commit: head,
-		Scope: "committed Git tree; tools top-level entries; README table-link targets; workflow literal path candidates",
+		Schema:      "tei.repository.tool-inventory/v1",
+		Commit:      head,
+		Scope:       "committed Git tree; tools top-level entries; README table-link targets; workflow literal path candidates",
 		NotObserved: []string{"runtime invocation", "workflow execution and path-filter semantics", "Go import and module selection", "dynamic or external consumers", "product maturity and lifecycle decisions"},
-		Assets: []asset{},
-		References: []reference{},
+		Assets:      []asset{},
+		References:  []reference{},
 	}
 	assets := map[string]asset{}
 	workflows := []string{}
