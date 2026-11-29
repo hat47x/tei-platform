@@ -1,0 +1,9 @@
+M1 equalData back to count-only comparison (the original defect)
+   -> FAIL: attribute nullability / attribute name / relation kind each produced
+      0 changed entries, want 1
+
+M2 keep content comparison but summarise the whole element
+   -> FAIL: "summary does not name the changed part" and
+      "relation kind reported the same text on both sides"
+      The whole-element encoding is truncated at 120 bytes (diff.go:281), which
+      sits before the relations of a realistic element.
