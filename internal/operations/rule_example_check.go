@@ -344,6 +344,20 @@ func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID
 	column, written := s.column(attribute)
 	reading := validationeval.PresenceRowsReading{Coverage: validationeval.CoverageComplete}
 	for _, row := range s.example.Rows {
+		// Section 8.3 fixes the two words a presence cell states: `present`
+		// means the row holds a value, and `absent` means it holds none. The
+		// word has to be read before the fallback below, or `absent` would be
+		// answered as a value that is there, which states the opposite of what
+		// the author wrote. The one-record reader reads the two words the same
+		// way (#6133); this is the row-set reader of the same table.
+		switch row[column].Text {
+		case semantic.OperatorCasePresencePresent:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+			continue
+		case semantic.OperatorCasePresenceAbsent:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
+			continue
+		}
 		switch {
 		case !written:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})

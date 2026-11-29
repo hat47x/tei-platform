@@ -102,3 +102,101 @@ func TestAPresenceRuleDoesNotReadTheNotReadWordAsAValue(t *testing.T) {
 		t.Fatal("a row nobody read was read as a value the record holds")
 	}
 }
+
+// A rule whose operator asks, of every row of a relation, whether that row holds
+// a value. The row-set example states the rows as columns of one Data, so a
+// presence cell states whether that record holds a value.
+func presenceRowItemWorld() workspace.Result {
+	namespace := semantic.Namespace{
+		ID: "sales",
+		Validations: []semantic.Validation{
+			{
+				ID:        "sales.order_line.code_present_every_row",
+				Kind:      semantic.ValidationOperator,
+				Attribute: "sales.order_line.item_code",
+				Operator:  "sales.all_hold",
+				Relation:  "sales.order.lines",
+			},
+		},
+		Operators: []semantic.Operator{
+			{
+				ID:        "sales.all_hold",
+				Symbol:    "all_hold",
+				Input:     semantic.OperatorInputPresence,
+				InputName: "value",
+				Inputs: []semantic.OperatorInputDeclaration{
+					{Name: "value", Type: semantic.OperatorInputPresence, OfEachRow: true},
+				},
+				RefutesOnSomeRows: true,
+			},
+		},
+	}
+	return workspace.Result{
+		World: ir.World{Semantics: []semantic.Namespace{namespace}},
+		OperatorImplementations: []workspace.OperatorImplementationSelection{
+			{Operator: "sales.all_hold", Implementation: "tei.presence.every-present"},
+		},
+	}
+}
+
+func presenceRowItemExample(expect syntax.RuleExampleExpect, cells ...string) workspace.RuleExample {
+	example := workspace.RuleExample{
+		File: "semantic/sales/examples.tei.md",
+		Data: "sales.order_line",
+		Items: []workspace.RuleExampleItem{
+			{Attribute: "sales.order_line.item_code", Symbol: "itemCode", Text: true},
+		},
+		Expectations: []workspace.RuleExampleExpectation{
+			{
+				Rule:   "sales.order_line.code_present_every_row",
+				Row:    -1,
+				Expect: expect,
+			},
+		},
+	}
+	for _, cell := range cells {
+		example.Rows = append(example.Rows, []workspace.RuleExampleCell{{Text: cell}})
+	}
+	return example
+}
+
+// A row-set rule example whose presence cell says `absent` states that the row
+// holds no value, so the presence question about that row is answered "no".
+// Reading the word as a value that is there would answer the opposite of what
+// the author wrote (decision section 8.3 fixes the two words; section 8.6 fixes
+// their use in a row-set example).
+//
+// The expectation is drawn from that: one row holds a value and one holds none,
+// so "every row holds a value" does not hold.
+func TestAPresenceRowRuleReadsTheAbsentWordAsNoValue(t *testing.T) {
+	loaded := presenceRowItemWorld()
+	loaded.RuleExamples = []workspace.RuleExample{
+		presenceRowItemExample(syntax.RuleExampleNotSatisfied, semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent),
+	}
+	for _, diagnostic := range CheckRuleExamples(loaded, shippedImplementations()) {
+		if diagnostic.Diagnostic.Code == RuleExampleNotCheckedCode {
+			t.Fatalf("the rule was not asked about the rows: %s", diagnostic.Diagnostic.Message)
+		}
+		if diagnostic.Diagnostic.Code == RuleExampleMismatchCode {
+			t.Fatalf("the absent word was not read as no value: %s", diagnostic.Diagnostic.Message)
+		}
+	}
+}
+
+// The same rows with the expectation flipped must be refused: the word `absent`
+// cannot answer "every row holds a value".
+func TestAPresenceRowRuleRefusesSatisfiedWithAnAbsentRow(t *testing.T) {
+	loaded := presenceRowItemWorld()
+	loaded.RuleExamples = []workspace.RuleExample{
+		presenceRowItemExample(syntax.RuleExampleSatisfied, semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent),
+	}
+	found := false
+	for _, diagnostic := range CheckRuleExamples(loaded, shippedImplementations()) {
+		if diagnostic.Diagnostic.Code == RuleExampleMismatchCode {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("a row example that says a row holds no value was accepted as satisfied")
+	}
+}
