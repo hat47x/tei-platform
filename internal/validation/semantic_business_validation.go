@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -47,6 +48,41 @@ func isCanonicalReference(value string) bool {
 // validateSemanticBusinessValidationsは、Semanticに置かれた業務Validationが
 // 既存のData / Attribute / Relationと矛盾していないかを検査する。
 // 業務ruleの評価そのものはここでは行わず、authoringされた意味の参照整合性だけを扱う。
+
+// exampleCellIsWrittenInTheType reports whether the cell an example states for
+// one input is written in the spelling section 8.3 fixes for that input's type:
+// a decimal for `number`, YYYY-MM-DD for `date`, the text in quotes for `text`,
+// the word true or false for `truth`, a value of any of those kinds for `any`,
+// and one of the two words for `presence`.
+//
+// The row-set form already reads its cells by the input's declared type
+// (internal/operations/rule_example_check.go); the one-record form read only a
+// decimal, so a date, a text, a truth and an `any` value of those kinds were
+// refused as "not a decimal number" even though section 8.3 says how to write
+// them. A cell that spells a value of the wrong kind is still refused, and the
+// refusal names the kind it read as well as the kind the input declares.
+func exampleCellIsWrittenInTheType(input semantic.OperatorInput, cell string) (bool, string) {
+	if semantic.IsOperatorCaseNotFetchedWord(cell) {
+		return true, ""
+	}
+	if input == semantic.OperatorInputPresence {
+		if semantic.IsOperatorCasePresenceWord(cell) {
+			return true, ""
+		}
+		return false, fmt.Sprintf("is neither %s nor %s, the two words a presence cell states",
+			semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent)
+	}
+	if _, err := semantic.ParseOperatorInputValue(input, cell); err == nil {
+		return true, ""
+	}
+	if input == semantic.OperatorInputAny {
+		// An `any` cell states the kind with its spelling, so a quoted text is
+		// a text and a bare word is the first kind that reads it.
+		return false, "is not a number, a date, a quoted text, or the word true or false"
+	}
+	return false, fmt.Sprintf("is not written as %s; section 8.3 fixes the spelling of each type", input)
+}
+
 func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 	var out []Diagnostic
 
@@ -174,47 +210,24 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 			}
 			for i, example := range operator.Cases {
 				// An example states either one value or one value per declared
-				// input. Each stated value is checked the same way: it must be a
-				// decimal number, and no two examples may state the same values.
+				// input. Each stated cell is read in the spelling section 8.3
+				// fixes for the type the declaration gives that input, so a
+				// date, a text, a truth and an `any` value are cells this reader
+				// accepts: before this the one-record form read a decimal only,
+				// and refused every other type as "not a decimal number" even
+				// though the row-set form already read them. No two examples may
+				// state the same values.
 				stated := []string{example.Value}
 				if example.Inputs != nil {
 					stated = stated[:0]
 					for name, value := range example.Inputs {
-						// Section 8.3: the writing for "not read" does not depend
-						// on the input's type, so the word is a value of any type's
-						// cell, including a presence input's. It is checked first
-						// so a presence input does not refuse the one writing
-						// every type shares.
-						if semantic.IsOperatorCaseNotFetchedWord(value) {
-							stated = append(stated, value)
-							continue
-						}
-						// A presence input reads whether the attribute holds a
-						// value, so its cell states one of two words instead of a
-						// decimal. A word in a cell of another type is refused
-						// here, where the signature is known, rather than read as
-						// a decimal it never was.
-						if inputTypes[name] == semantic.OperatorInputPresence {
-							if !semantic.IsOperatorCasePresenceWord(value) {
-								out = append(out, errFor(
-									operatorSubject,
-									"INVALID_SEMANTIC_OPERATOR_CASE",
-									"semantic operator %s has an example whose value for the presence input %q, %q, is neither %s nor %s",
-									operator.ID, name, value,
-									semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent,
-								))
-								stated = nil
-								break
-							}
-							stated = append(stated, value)
-							continue
-						}
-						if _, err := semantic.ParseOperatorCaseValue(value); err != nil {
+						ok, reason := exampleCellIsWrittenInTheType(inputTypes[name], value)
+						if !ok {
 							out = append(out, errFor(
 								operatorSubject,
 								"INVALID_SEMANTIC_OPERATOR_CASE",
-								"semantic operator %s has an example whose value for input %q, %q, is not a decimal number",
-								operator.ID, name, value,
+								"semantic operator %s has an example whose value for input %q, %q, %s",
+								operator.ID, name, value, reason,
 							))
 							stated = nil
 							break
@@ -225,39 +238,14 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						continue
 					}
 					sort.Strings(stated)
-				} else if example.Value == "" && example.Inputs != nil {
-					// The single-value form carries a presence cell under the
-					// input's own name, so the cell was checked by the input's
-					// type above and nothing is left to read here.
-					continue
-				} else if inputTypes["value"] == semantic.OperatorInputPresence {
-					// Section 8.3: the writing for "not read" does not depend on
-					// the input's type, so a single-value cell may state it even
-					// when the one input reads presence. It is checked first for
-					// the same reason as the multi-input form.
-					if semantic.IsOperatorCaseNotFetchedWord(example.Value) {
-						continue
-					}
-					// The operator's one input reads whether the attribute holds
-					// a value, so its cell states one of two words. A decimal is
-					// refused the way a word is in a number cell.
-					if !semantic.IsOperatorCasePresenceWord(example.Value) {
-						out = append(out, errFor(
-							operatorSubject,
-							"INVALID_SEMANTIC_OPERATOR_CASE",
-							"semantic operator %s has an example whose value for the presence input %q, %q, is neither %s nor %s",
-							operator.ID, "value", example.Value,
-							semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent,
-						))
-						continue
-					}
-				} else if _, err := semantic.ParseOperatorCaseValue(example.Value); err != nil {
+				} else if ok, reason := exampleCellIsWrittenInTheType(inputTypes["value"], example.Value); !ok {
+					// The single-value form states the one input's cell, so it
+					// is read by that input's type exactly as a named column is.
 					out = append(out, errFor(
 						operatorSubject,
 						"INVALID_SEMANTIC_OPERATOR_CASE",
-						"semantic operator %s has an example whose value %q is not a decimal number",
-						operator.ID,
-						example.Value,
+						"semantic operator %s has an example whose value %q %s",
+						operator.ID, example.Value, reason,
 					))
 					continue
 				}
