@@ -4077,3 +4077,55 @@ type desiredSchemaResponse struct {
 ### 位置付け
 
 **「前ラウンドの指摘が既に解消されていたことを確認し、その先へ進んだ」回**である。`#6162` は**私のコメントを起点にしている**が残り3つを閉じた。私は**その主張を測って妥当性を確認し、より大きな穴（diff が見ていない）**を見つけた。**コメントが実装について嘘をついている**という、これまでと同じ類型である。
+
+## 110. 第109ラウンド（2026-11-29）: `three-element diff` が属性の中身と関係の種を検出するようになった
+
+前ラウンドが起票した [#6173](https://github.com/hat47x/tei-platform/issues/6173) を**実装して解消**した。生出力は[第109ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND109_DIFF_CONTENT_FIXED_2026-11-29/README.md)にある。
+
+### 修正1: 中身を比較する
+
+`equalData` の末尾を **`equalJSON(a.Attributes, b.Attributes) && equalJSON(a.Relations, b.Relations)`** にした。`equalJSON` は `json.Marshal` のバイト列を比較する。**フィールドを列挙しないので、`DataAttribute`/`DataRelation` に将来フィールドが増えても比較から漏れない。**
+
+### 修正1だけで足りなかった: 検出するが中身が見えない
+
+最初の実装でテストを走らせると、**変化は検出される（`changed` 1件）のに `Before` と `After` が同じ文字列**だった。
+
+理由: **`summarize()` は 120 バイトで切り詰める**（`diff.go:281`）。データ要素全体を符号化すると、**`relations` は 120 バイトの外**に落ちる。つまり**関係の種を変えたのに前後が同じに見える**。
+
+**私は最初、テストの期待値が違うのだと思った。実際は実装が半分しか直っていなかった。**
+
+### 修正2: 変わった部分だけを名指しする
+
+`dataChangeSummary` を足し、**どの部分が違うかを特定してから**その部分だけを `summarize` する。前後の文字列が「どこが違うか」を名指しするので、**120 バイトの制約に影響されない。**
+
+### 実測（修正後）
+
+| 編集 | 検出 | `Before` / `After` |
+| --- | --- | --- |
+| 属性の `nullable` | 1件 | `attributes=[...key:true]` / `...nullable:true...` |
+| 属性の名前 | 1件 | `...name:"id"...` / `...name:"order_id"...` |
+| 関係の種 | 1件 | `relations=[...]` / `relations=[...]` |
+| **同一モデル同士** | **0件** | — |
+
+**同一モデル同士が 0 件であることが重要** — 検出を足したことで**偽陽性が出ていない**。
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | `equalData` を**個数だけの比較に戻す**（元の欠陥） | **FAIL** `0 changed entries, want 1`（3ケースすべて） |
+| M2 | 中身の比較は保ち、`summarize` を**要素全体**に戻す | **FAIL** `summary does not name the changed part` + `same text on both sides` |
+
+**M2 が落ちるのは正しい** — 中身の比較だけでは**読者に何が変わったか伝わらない**。
+
+### 回帰確認
+
+`./internal/threeelement`、**diff を間接的に使う** `./internal/documentdraft`・`./internal/reacandidate`・`./tools/reference-subsystem-partition`、`./cmd/tei -run ThreeElement` がすべて ok。**CI gate 6ステップ PASS。**
+
+### NOT RUN
+
+**Step 3.7 Flash / Step 5 Preview への委任は実行していない**（前ラウンドで `--no-tools` を渡した誤りを特定したが、修正が小さく自分の測定で足りると判断した）。`crud-cell`・`rea-*`。
+
+### 位置付け
+
+**「偽のコメントを、実装で真にした」回**である。**最初の修正は半分で、テストがそれを教えた**。私はテストの期待値を疑ったが、**実装の側が不完全だった**。**「検出する」と「読者に伝わる」は別**であり、両方を直して初めて `#6173` が閉じる。
