@@ -209,12 +209,17 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							stated = append(stated, value)
 							continue
 						}
-						if _, err := semantic.ParseOperatorCaseValue(value); err != nil {
+						// Section 8.3 fixes how each type's cell is written, so the
+						// cell is read in the type the input declares. Reading
+						// every cell as a decimal refused `2026-04-01`, a quoted
+						// text and `true` before this, which are the writings
+						// sections 8.3 gives those types.
+						if _, err := semantic.ParseOperatorInputValue(inputTypes[name], value); err != nil {
 							out = append(out, errFor(
 								operatorSubject,
 								"INVALID_SEMANTIC_OPERATOR_CASE",
-								"semantic operator %s has an example whose value for input %q, %q, is not a decimal number",
-								operator.ID, name, value,
+								"semantic operator %s has an example whose value for input %q, %q, is not a value of the %s type: %v",
+								operator.ID, name, value, inputTypes[name], err,
 							))
 							stated = nil
 							break
@@ -251,13 +256,15 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						))
 						continue
 					}
-				} else if _, err := semantic.ParseOperatorCaseValue(example.Value); err != nil {
+				} else if _, err := semantic.ParseOperatorInputValue(inputTypes["value"], example.Value); err != nil {
 					out = append(out, errFor(
 						operatorSubject,
 						"INVALID_SEMANTIC_OPERATOR_CASE",
-						"semantic operator %s has an example whose value %q is not a decimal number",
+						"semantic operator %s has an example whose value %q is not a value of the %s type: %v",
 						operator.ID,
 						example.Value,
+						inputTypes["value"],
+						err,
 					))
 					continue
 				}
