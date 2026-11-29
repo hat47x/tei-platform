@@ -45,7 +45,7 @@
 
 | 適用場面 | 教訓・参照先 |
 | --- | --- |
-| 複数担当で同じ変更を進めている | 実DB試験の[PR #6100](https://github.com/hat47x/tei-platform/pull/6100)と[PR #6101](https://github.com/hat47x/tei-platform/pull/6101)、presence 読者の[PR #6108](https://github.com/hat47x/tei-platform/pull/6108)と[PR #6109](https://github.com/hat47x/tei-platform/pull/6109)が、それぞれ同じファイル・目的で併存した。着手時だけでなく次の作業選定時にも関連セッション・開いているPR・実効leaseを照合し、既存PRへ追記するか新規PRかを決める。重複したら片方を閉じ、残す側の検証を記録する。長く開いた機能PRは、関連する別PRが統合された時点で差分の意味が変わるため、統合前に最新mainで再検収する。 |
+| 複数担当で同じ変更を進めている | 実DB試験の[PR #6100](https://github.com/hat47x/tei-platform/pull/6100)と[PR #6101](https://github.com/hat47x/tei-platform/pull/6101)、presence 読者の[PR #6108](https://github.com/hat47x/tei-platform/pull/6108)と[PR #6109](https://github.com/hat47x/tei-platform/pull/6109)、行集合 presence の[PR #6123](https://github.com/hat47x/tei-platform/pull/6123)と[PR #6125](https://github.com/hat47x/tei-platform/pull/6125)、行集合の例のセルの[PR #6129](https://github.com/hat47x/tei-platform/pull/6129)・[PR #6130](https://github.com/hat47x/tei-platform/pull/6130)・[PR #6131](https://github.com/hat47x/tei-platform/pull/6131)が、それぞれ同じファイル・目的で併存した。着手時だけでなくPRを作る直前と次の作業選定時にも、関連セッション・開いているPR・実効leaseを照合し、既存PRへpushして使い回すか新規PRかを決める。重複したら片方を閉じ、残す側の検証を記録する。長く開いた機能PRは、関連する別PRが統合された時点で差分の意味が変わるため、統合前に最新mainで再検収する。[作業ガイド §6](agent-development-guide.md#6-ai協業と作業別ガイド) |
 | 実DBの読みと更新の検証 | [NOW](../plan/NOW.md)の第一Web到達点。実DB読取り、画面表示、業務更新・Commit・Receiptを混同せず、実際の操作経路と独立Expectedで確かめる |
 | Source移動・保存競合 | [#4583](https://github.com/hat47x/tei-platform/issues/4583)と[NOW](../plan/NOW.md)のStudio到達点。原byteの一致と書込資格・現在位置・履歴の検出を区別する |
 | 実装からの設計改善 | [作業ガイド §6](agent-development-guide.md#6-ai協業と作業別ガイド)。仕様発掘・実装フィードバック・三要素分析に返す |
