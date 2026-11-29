@@ -359,11 +359,18 @@ func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
 		case semantic.IsOperatorCaseNotFetchedWord(cell):
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
-		default:
-			// `present` and any other written cell state that the record holds
-			// a value: the table writes a cell per item, so a cell the author
-			// wrote is their way of saying the item is there.
+		case cell == semantic.OperatorCasePresencePresent:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+		default:
+			// Section 8.6 closes the words a presence cell states: `present`,
+			// `absent`, and the word for "not read". A cell that writes anything
+			// else is refused rather than read as a value that is there: a typo
+			// of `present` would otherwise answer the presence question yes for
+			// a row whose cell the author got wrong, and an example stating the
+			// opposite would be accepted.
+			return validationeval.PresenceRowsReading{}, fmt.Errorf(
+				"the example cell %q for %s is not a presence cell; write %s, %s or %s (section 8.6)",
+				cell, attribute, semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent, semantic.RowCellNotFetched)
 		}
 	}
 	return reading, nil
