@@ -1,0 +1,9 @@
+workspace: model_driven_pattern
+formatVersion: 1
+sources:
+  - plugins
+  - bundles
+  - semantic
+  - applications
+  - databases
+  - environments

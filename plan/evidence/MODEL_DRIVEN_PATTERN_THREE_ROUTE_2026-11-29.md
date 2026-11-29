@@ -1,0 +1,112 @@
+# モデル駆動パターン三経路の検収記録（2026-11-29）
+
+- 状態: **実行による観測の記録**。設計候補や仮説ではなく、この日に実行したコマンドと生の出力だけを置く。
+- 対応: [#1127](https://github.com/hat47x/tei-platform/issues/1127)。保証境界は[モデル駆動パターンの保証境界](../design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)、参照実装は[reference/model-driven-pattern](../../reference/model-driven-pattern/README.md)。
+- 環境（秘匿情報を除く）: Windows、Go 1.26.11、PostgreSQL 17.12。リポジトリ外の一時クラスタを`initdb -A trust`で作り、専用ポートで起動した。DSNは環境変数だけで渡し、作業領域・記録へ接続文字列を書いていない。
+- 実行主体: 実装と検収の実行は本セッション。設計レビューは Step Code（要求ロール: 設計レビュー、実モデル: step-5-preview、CLI: `step --no-tools`）へ依頼し、その指摘のうち根拠を確認できた項目だけを反映した。実装・検証の補助は同CLIの step-3.7-flash を使った（§5）。
+
+## 1. 検証だけの経路（DBを使わない）
+
+```text
+$ go run ./cmd/tei validate -workspace reference/model-driven-pattern/workspace
+ok
+
+$ go run ./cmd/tei operations -workspace reference/model-driven-pattern/workspace -application roster
+（抜粋）
+"summary": {"operations": 12, "derived": 12, "declared": 0, "unattended": 6, "gaps": 1}
+"gaps": [{"target": "school.student", "kind": "retire", "reason": "missing-input",
+          "detail": "no lifecycle or state declaration exists for this data"}]
+```
+
+導出12件の内訳は **`list`/`read`/`create`/`update` × `school.class`・`school.notification`・`school.student` の直積**である。`binding`（create=`school.student.register`、update=`school.student.save`）と`preconditions`（create=`school.student.score_positive`）、未解決1件はこの12件とは別勘定である。`school.notification`のcreate/updateにはbindingがない（対応する能力が宣言されていない）。
+
+## 2. 実PostgreSQLの三経路検収（すべて実行、SKIPなし）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -count=1 -v
+=== RUN   TestStandardMasterMaintenance
+    case1_standard_test.go:177: case 1 unsupported: derived update carries no writable-attribute scope; it comes from the Contract declaration (mapping=school_core.student)
+--- PASS: TestStandardMasterMaintenance (0.42s)
+=== RUN   TestRankingNativeSQLThenStandardUpdate
+    case2_native_sql_test.go:120: case 2 unsupported: relation coverage is partial (): persistence mapping school_core.student does not say how school.class.students is stored
+--- PASS: TestRankingNativeSQLThenStandardUpdate (0.40s)
+=== RUN   TestHandwrittenNotifyCommitAnswerLossIsNotSuccess
+    case3_commit_uncertain_test.go:90: case 3 limit: after a lost commit answer the outcome is unknown, not a refusal; recovery is Lookup with the same OperationID, which observes the receipt but does not prove the external effect was observed by its receiver
+--- PASS: TestHandwrittenNotifyCommitAnswerLossIsNotSuccess (0.62s)
+=== RUN   TestHandwrittenNotifyWithIndependentRead
+--- PASS: TestHandwrittenNotifyWithIndependentRead (0.62s)
+=== RUN   TestHandwrittenNotifyPartialFailureRollsBack
+--- PASS: TestHandwrittenNotifyPartialFailureRollsBack (0.71s)
+=== RUN   TestStandardUpdateTwoConcurrentWritersOnlyOneApplies
+--- PASS: TestStandardUpdateTwoConcurrentWritersOnlyOneApplies (0.48s)
+PASS
+ok  	tei/reference/model-driven-pattern/verification	3.682s
+```
+
+**注意して読む点**: `ok`は6件すべてが実行されたことを意味する。`t.Skip`が起きた場合も`ok`になり得るため、`-v`の各`--- PASS`行を一緒に読む。SKIPが証拠にならない規律は、この記録でも同じである。
+
+`replayed`は**二つの別の状況**で観測されている。混同しない。
+
+| 状況 | 試験 | 観測 |
+| --- | --- | --- |
+| 通常の再送（同じOperationID・同じ内容） | `TestHandwrittenNotifyWithIndependentRead` | 2回目の呼出しが`not_sent`、行・外部効果行・確定記録が増えない。`Lookup`は`replayed` |
+| 応答喪失後の復旧 | `TestHandwrittenNotifyCommitAnswerLossIsNotSuccess` | 1回目のCommitは成功したが回答を失い、呼出しは実行エラー（`COMMIT_UNCERTAIN`）。独立再読取で効果と確定記録が実在。別の`Runner`による`Lookup`が`replayed` |
+
+追加の二試験は、上の三経路が残した二つの問いに答える。
+
+| 試験 | 問い | 観測 |
+| --- | --- | --- |
+| `TestHandwrittenNotifyPartialFailureRollsBack` | 同一トランザクションの一部が失敗したとき、効果が残らないか | 確定記録の書込みをトリガで拒否すると、呼出しは実行エラー。別接続で通知行0・外部効果行0・確定記録0。原因を除いた同一OperationIDの再試行は新規の試行として`notified`になり1件だけ残る |
+| `TestStandardUpdateTwoConcurrentWritersOnlyOneApplies` | 二つの接続が同じ期待状態を持ったとき、片方だけが適用されるか | 同じ期待状態で同時に更新すると`saved`1件・`conflict`1件、行は1回だけ変わる。**逐次再送の拒否（前掲）とは別の、実同時実行の観測** |
+
+後者は「効果があることを確認した」ではなく「**同じOperationIDの確定記録があることを確認した**」である。受信側が効果を観測したことの証明ではない。
+
+## 3. 製品CLIの同じ経路（手動実行、生の出力）
+
+```text
+$ TEI_VIEW_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
+    -application roster -pattern roster.class_roster -environment development \
+    -input class_id=1 -format json
+{"schemaVersion":"tei.cli.view/v0","ok":true,
+ "result":{"application":"roster","pattern":"roster.class_roster","environment":"development",
+  "relation":"school.class.students","keyAttributes":["school.student.student_id"],
+  "coverage":"partial",
+  "coverageDeclared":"school.class.students",
+  "coverageReason":"persistence mapping school_core.student does not say how school.class.students is stored",
+  "declaration":{"coversRelation":"school.class.students","checked":false},
+  "rows":[102 rank 1, 103 rank 2, 101 rank 3, 104 rank 4],
+  "perRow":{"101":{"school.student.score_positive":"satisfied"}, …103/104/101同様},
+  "perRelation":{}}}
+```
+
+`coverage: partial` と `coverageReason` は、行が4件返ったことやSQLに`LIMIT`が無いこととは独立した判定である。**行数もSQLの形も全件性の証明ではない**（U2）。
+
+`-format html` も同じ実行で成功し、`roster.class_roster`の見出し・4行の表・行ごとの規則（`satisfied`）・`partial`の表示を出した。これは**既存の汎用描画の出力**であり、宣言から生成した画面ではない（U8）。出力はリポジトリ外の一時ディレクトリへ置き、記録には含めない。
+
+## 4. 同じ日に確認した周辺の事実
+
+- 既存の実PostgreSQL往復試験`TestStandardCRUDUpdateAgainstIsolatedPostgres`（`internal/driver`）も同じクラスタで**PASS**した。これは三経路の外にある既存証跡として区別する。
+- `desired-schema -provider sqlite` は `physical realization policy is not implemented for provider "sqlite"` で終了コード2。**同一宣言から別方言のDDLは出せない**（U3）。
+- 空の`tei_mdp_sqlite_probe`データベースに対する`tei view -environment`は`VIEW_EXECUTION_FAILED`（`Contract Query execution failed; check the environment binding and database`）で失敗した。**物理表が無い場合に成功へ丸めない**ことの観測。
+- `relation-storage`は宣言していない。宣言した版は`INVALID_PERSISTENCE_RELATION_STORAGE`（物理列`class_id`がSemantic属性列と別Relation Storageで重複）で拒否された。**除外ではなく未実施**であり、これがU2の被覆partialの直接の理由である。
+
+## 5. 設計レビューと実装補助の使用（要求ロール／実モデル／CLI／選択理由）
+
+| 用途 | 要求ロール | 実モデル | CLI | 選択理由 | 結果 |
+| --- | --- | --- | --- | --- | --- |
+| 設計レビュー | 高難度調査・専門的レビュー | `step-5-preview` | `step --no-tools -p`（`step-cc`シム経由でキーを読む） | 設計候補文書の誇張・未実測の混同を独立に点検する | 指摘のうち、(a) 実行/SKIPの別を記録する、(b) 二つの`replayed`を分離する、(c) relation-storage未宣言の理由を明示する、(d) 12件の数え方を明示する、の4点を本記録と仕様へ反映した。それ以外の指摘は材料外の前提（本レビューに入力していない観点一覧）に基づくため採用しなかった |
+| 実装・検証の補助 | 標準実装・反復作業 | `step-3.7-flash` | `step --no-tools -p` | 検証項目の抜けの一次点検 | 3件の指摘（並行競合の未検証、部分失敗時のロールバック未検証、応答喪失後の再送と`Lookup`の混同）。うち(1)(2)は本記録§2の追加試験として実行しPASSした。(3)は§2の表で二つの`replayed`を分離して記述し、再送と復旧を混同しない形にした |
+
+レビューの限界: Step 5 Preview へはファイル読取りを許していない（`--no-tools`）。したがってレビューは提示した材料の範囲の評価であり、**コードの行単位の照合は本セッションの実行結果（§1〜§4）が正本**である。
+
+## 6. この記録が証拠にしないもの
+
+- SKIP・未実行・未設定の工程。§2のテストは4件とも実行済みだが、**他環境・他DB・CIでの再現は未確認**。
+- 同時実行の競合（2接続同時）・分離水準（U4）。
+- 実運用の権限正本・Grant発行・監査（U7）。§2のGrantは合成。
+- 外部作用の受信観測、通知の再送規約、宛先の到達（U5・U6）。
+- 画面生成（U8）。
+- 旧製品の実行そのもの。参照したのは非公開の資料庫にある実装形で、その動作をTEIで再現したとは主張しない。
