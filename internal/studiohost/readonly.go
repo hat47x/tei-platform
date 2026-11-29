@@ -457,6 +457,7 @@ func selectedInspectionFailure(err error) *Failure {
 		switch inspection.Code {
 		case operations.InspectionInvalidSubject,
 			operations.InspectionUnsupportedKind,
+			operations.InspectionSnapshotUnsupported,
 			operations.InspectionNotFound,
 			operations.InspectionAmbiguous:
 			return businessRejection(inspection.Code, "inspector could not resolve the requested subject")
