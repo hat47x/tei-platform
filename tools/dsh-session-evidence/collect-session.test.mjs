@@ -262,6 +262,23 @@ test("two commands chained in one pwsh call are two invocations", () => {
   assert.deepEqual(piped.teiInvocations[0].argv, ["go", "run", "./cmd/tei", "validate", "-workspace", "w"]);
 });
 
+test("collectSession separates bare semicolons but preserves quoted arguments", () => {
+  for (const quote of ["'", '"']) {
+    const command = `go run ./cmd/tei inspect -workspace ${quote};${quote} -subject-id ${quote}a;b${quote};go run ./cmd/tei validate;tei.exe version`;
+    const out = collectSession(SESSION_HEADER
+      + toolCallEvent(10, 1, 1, "call_semicolon", "pwsh", JSON.stringify({ command }))
+      + toolResultEvent(11, 1, 1, "call_semicolon", "{}"));
+    assert.equal(out.counts.teiInvocations, 3);
+    assert.deepEqual(out.teiInvocations.map((t) => t.command), ["inspect", "validate", "version"]);
+    assert.deepEqual(out.teiInvocations.map((t) => t.argv), [
+      ["go", "run", "./cmd/tei", "inspect", "-workspace", ";", "-subject-id", "a;b"],
+      ["go", "run", "./cmd/tei", "validate"],
+      ["tei.exe", "version"],
+    ]);
+    assert.equal(out.teiInvocations[0].workspace, ";");
+  }
+});
+
 test("classifyTeiInvocations returns every start in one argv", () => {
   const argv = ["go", "run", "./cmd/tei", "operations", "-h", ";", "tei.exe", "inspect", "-workspace", "ws"];
   const found = classifyTeiInvocations(argv);
@@ -349,6 +366,17 @@ test("a cmd /c wrapped invocation is unwrapped before classification", () => {
   assert.equal(cls.tei, true);
   assert.equal(cls.family, "allowed-family");
   assert.equal(cls.command, "version");
+});
+
+test("a cmd /c quoted payload retains the following PowerShell command", () => {
+  const command = `cmd /c 'bin\\tei.exe version -json' 2>&1 | Out-String; tei.exe validate -workspace ';'`;
+  const out = collectSession(SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_cmd_chain", "pwsh", JSON.stringify({ command }))
+    + toolResultEvent(11, 1, 1, "call_cmd_chain", "{}"));
+  assert.deepEqual(out.teiInvocations.map((t) => t.argv), [
+    ["bin\\tei.exe", "version", "-json"],
+    ["tei.exe", "validate", "-workspace", ";"],
+  ]);
 });
 
 test("a cmd /c wrapped out-of-family command is still surfaced", () => {

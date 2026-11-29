@@ -96,13 +96,24 @@ export function resolvePowerShellVars(command) {
   return out;
 }
 
-/** Tokenize a shell command into argv. Handles double quotes the way the
- *  PowerShell tool calls in this experiment write them. */
+// Keep quote provenance separately so returned and recorded argv stay strings.
+const literalSeparators = new WeakMap();
+
+/** Tokenize the simple quoted arguments and separators used by these shell calls. */
 export function tokenizeCommand(command) {
   const tokens = [];
+  const literals = new Set();
   let current = "";
   let quote = null;
   let has = false;
+  let quoted = false;
+  function flush() {
+    if (!has) return;
+    if (quoted && SEPARATORS.has(current)) literals.add(tokens.length);
+    tokens.push(current);
+    current = "";
+    has = quoted = false;
+  }
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
     if (quote) {
@@ -110,16 +121,22 @@ export function tokenizeCommand(command) {
       current += c;
       continue;
     }
-    if (c === '"') { quote = c; has = true; continue; }
+    if (c === '"' || c === "'") { quote = c; has = quoted = true; continue; }
     if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === ";") {
-      if (has || current) { tokens.push(current); current = ""; has = false; }
+      flush();
+      if (c === ";") tokens.push(c);
       continue;
     }
     current += c;
     has = true;
   }
-  if (has || current) tokens.push(current);
+  flush();
+  if (literals.size) literalSeparators.set(tokens, literals);
   return tokens;
+}
+
+function isShellSeparator(argv, index) {
+  return SEPARATORS.has(argv[index]) && !literalSeparators.get(argv)?.has(index);
 }
 
 const ALLOWED_FAMILY = new Set(["version", "commands", "inspect", "trace", "validate"]);
@@ -160,8 +177,14 @@ export function unwrapCmd(argv) {
   if (Array.isArray(argv) && argv.length >= 3 &&
       /^cmd(\.exe)?$/i.test(String(argv[0])) &&
       /^\/[cC]$/.test(String(argv[1]))) {
-    const rest = argv.slice(2);
-    if (rest.length === 1 && /\s/.test(rest[0])) return tokenizeCommand(rest[0]);
+    const singlePayload = (argv.length === 3 || isShellSeparator(argv, 3)) && /\s/.test(argv[2]);
+    const rest = singlePayload ? tokenizeCommand(argv[2]) : [];
+    const literals = new Set(literalSeparators.get(rest));
+    for (let i = singlePayload ? 3 : 2; i < argv.length; i++) {
+      if (literalSeparators.get(argv)?.has(i)) literals.add(rest.length);
+      rest.push(argv[i]);
+    }
+    if (literals.size) literalSeparators.set(rest, literals);
     return rest;
   }
   return argv;
@@ -198,18 +221,16 @@ function findTeiInvocationStarts(argv) {
   let i = 0;
   while (i < argv.length) {
     const t = argv[i];
-    if (typeof t !== "string" || t.length === 0) break;
-    const afterSeparator = i === 0 || ["&", ";", "|", "&&", "||"].includes(argv[i - 1]);
+    if (typeof t !== "string") break;
+    const afterSeparator = i === 0 || (isShellSeparator(argv, i - 1) && ["&", ";", "|", "&&", "||"].includes(argv[i - 1]));
     if (isTeiToken(t) && afterSeparator) {
       starts.push({ argvStart: i, start: i, viaGoRun: false });
       i = invocationEnd(argv, i + 1) + 1;
       continue;
     }
     // `go run <.../cmd/tei>` is unambiguous: the three-token shape names the
-    // TEI CLI entry package, and the tokens before it are shell setup
-    // (`cd ...`, `$env:X=...`). Tokenization drops `;`, so requiring a
-    // preceding separator would miss a command written as
-    // `cd repo; $env:GOFLAGS=...; go run ./cmd/tei ...`.
+    // TEI CLI entry package. Keep recognizing this existing shape even
+    // when preceding shell setup is not tokenized as a separator.
     if (isGoRunTeiAt(argv, i)) {
       starts.push({ argvStart: i, start: i + 2, viaGoRun: true });
       i = invocationEnd(argv, i + 3) + 1;
@@ -223,20 +244,19 @@ function findTeiInvocationStarts(argv) {
 /** Index of the first separator token at or after `from`, or argv.length. */
 function invocationEnd(argv, from) {
   for (let i = from; i < argv.length; i++) {
-    if (SEPARATORS.has(argv[i])) return i;
+    if (isShellSeparator(argv, i)) return i;
   }
   return argv.length;
 }
 
 function classifyFromStart(argv, { argvStart, start, viaGoRun }) {
-  const rest = argv.slice(start + 1);
+  const end = invocationEnd(argv, start + 1);
+  const rest = argv.slice(start + 1, end);
   let cmd = null;
   let workspace = null;
   const args = [];
-  const end = invocationEnd(argv, start + 1);
   for (let i = 0; i < rest.length; i++) {
     const t = rest[i];
-    if (SEPARATORS.has(t)) break;
     if (VALUE_FLAGS.has(t)) {
       const value = rest[i + 1] ?? null;
       if (t === "-workspace" || t === "--workspace") workspace = value;
