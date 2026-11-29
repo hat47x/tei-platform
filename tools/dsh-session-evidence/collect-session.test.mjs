@@ -389,6 +389,30 @@ test("a variable-driven out-of-family command is still surfaced", () => {
   assert.equal(cls.command, "source-index");
 });
 
+test("a subagent Session records its parent, origin and depth", () => {
+  // A Session spawned as a subagent is a different unit of work from the one
+  // that spawned it. Before this, the collector reported the same output for
+  // both and a reader could only guess the relationship from the id.
+  const childHeader = ev({
+    type: "session", version: 4, id: "session-child-0001", createdAt: 1794000000000,
+    cwd: "D:\\exp\\slot", parentSession: "session-parent-0001",
+    isSeeded: false, origin: "subagent", delegationDepth: 1, agentPreset: "standard",
+  });
+  const out = collectSession(childHeader);
+  assert.equal(out.sessionId, "session-child-0001");
+  assert.equal(out.parentSessionId, "session-parent-0001");
+  assert.equal(out.origin, "subagent");
+  assert.equal(out.delegationDepth, 1);
+  assert.equal(out.isSeeded, false);
+
+  // A top-level Session has no parent and a depth of 0; the fields are
+  // absent-or-null rather than guessed.
+  const top = collectSession(SESSION_HEADER);
+  assert.equal(top.parentSessionId, null);
+  assert.equal(top.origin, null);
+  assert.equal(top.delegationDepth, 0);
+});
+
 test("commands without variables are unchanged by the resolver", () => {
   const command = ".\\bin\\tei.exe version -json 2>&1 | Out-String";
   assert.equal(resolvePowerShellVars(command), command);
