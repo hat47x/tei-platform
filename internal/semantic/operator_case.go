@@ -132,10 +132,24 @@ func ParseOperatorCaseValue(text string) (*big.Rat, error) {
 	return value, nil
 }
 
-// SameOperatorCaseValue reports whether two example values are the same
-// number, however they are written ("0" and "0.0").
+// SameOperatorCaseValue reports whether two example cells state the same
+// value, however they are written.
+//
+// Two decimals are the same number ("0" and "0.0"). A cell of another type has
+// one writing per type (section 8.3: a date is YYYY-MM-DD, a text is in
+// double quotes, a truth is the word true or false), so it is the same value
+// only when the two cells are written the same. A decimal and a cell of
+// another type are never the same value: `100` and `"100"` state a number and a
+// text, which section 8.4 keeps apart, and a date is not the decimal its digits
+// happen to spell.
 func SameOperatorCaseValue(left, right string) bool {
 	a, errA := ParseOperatorCaseValue(left)
 	b, errB := ParseOperatorCaseValue(right)
-	return errA == nil && errB == nil && a.Cmp(b) == 0
+	if errA == nil && errB == nil {
+		return a.Cmp(b) == 0
+	}
+	// Neither is a decimal (or only one is): the writing decides. Two cells of
+	// the same non-decimal value are written identically, so equal text is the
+	// same value and different text is a different value.
+	return left == right
 }

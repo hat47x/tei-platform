@@ -119,7 +119,15 @@ func SameOperatorRowValue(left, right string) bool {
 	case left == RowCellNoValue || right == RowCellNoValue:
 		return left == RowCellNoValue && right == RowCellNoValue
 	}
-	return SameOperatorCaseValue(left, right)
+	// A row cell is not always a number now: a presence cell writes
+	// present/bsent, a text is quoted, a day is YYYY-MM-DD, and a truth is
+	// true or false (section 8.3). Those words have one spelling each, so the
+	// same characters are the same value and different characters are not. A
+	// number keeps its own equality, because 2 and 2.0 are one value.
+	if SameOperatorCaseValue(left, right) {
+		return true
+	}
+	return left == right
 }
 
 // SameOperatorRowCaseStates reports whether two row examples state the same
