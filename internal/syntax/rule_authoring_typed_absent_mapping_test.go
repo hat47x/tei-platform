@@ -8,20 +8,20 @@ import (
 )
 
 // A value-absent mapping (`absent as <name>`) is read by an implementation that
-// decides the input's value. The evaluator has that reader for `number` only, so
-// declaring a mapping on a `date`, `text`, `truth` or `any` input would promise a
-// value the rule never gets: the read stays undecided. Refusing the declaration
-// keeps the Source honest until those paths read it.
+// decides the input's value. An `any` input declares no type, so a mapped value
+// would have no type to be read as, and declaring a mapping there would promise
+// a value the rule never gets. Refusing that declaration keeps the Source honest
+// (decision section 8.7).
 //
-// The expectations come from that asymmetry, not from the code.
-func TestAValueAbsentMappingIsRefusedOnATypedInput(t *testing.T) {
+// The typed kinds that do declare a type are accepted once a shipped
+// implementation reads the name it states; the test beside this one covers that.
+//
+// The expectations come from that rule, not from the code.
+func TestAValueAbsentMappingIsRefusedOnAnAnyInput(t *testing.T) {
 	declarations := []struct {
 		name string
 		kind string
 	}{
-		{name: "a calendar day", kind: "date"},
-		{name: "a text", kind: "text"},
-		{name: "a truth", kind: "truth"},
 		{name: "an any value", kind: "any"},
 	}
 	for _, tc := range declarations {
@@ -39,7 +39,7 @@ func TestAValueAbsentMappingIsRefusedOnATypedInput(t *testing.T) {
 		}
 		var found bool
 		for _, issue := range issues {
-			if !strings.Contains(issue.Msg, "only a number input reads an absent value through a mapping") {
+			if !strings.Contains(issue.Msg, "declares no type") {
 				continue
 			}
 			found = true
@@ -69,5 +69,24 @@ func TestAValueAbsentMappingIsStillAcceptedOnANumberInput(t *testing.T) {
 	}
 	if _, issues := syntax.RuleNamespace(parsed.File); len(issues) != 0 {
 		t.Fatalf("a mapping on a number input was refused: %v", issues)
+	}
+}
+
+// The typed kinds that declare a type keep their mapping now that a shipped
+// implementation reads it: `tei.day.not-before` reads `open`, `tei.text.same-as`
+// reads `empty`, and `tei.truth.is-true` reads `false` (decision section 8.7).
+func TestAValueAbsentMappingIsAcceptedOnATypedInputThatDeclaresAType(t *testing.T) {
+	for _, kind := range []string{"date", "text", "truth"} {
+		src := "namespace sales\n\n" +
+			"operator sales.op_" + kind + ":\n" +
+			"  takes value: " + kind + "\n" +
+			"  takes other: " + kind + " absent as open\n"
+		parsed, err := syntax.ParseRuleAuthoringAnchored(src)
+		if err != nil {
+			t.Fatalf("%s: the declaration did not parse: %v", kind, err)
+		}
+		if _, issues := syntax.RuleNamespace(parsed.File); len(issues) != 0 {
+			t.Fatalf("a mapping on a %s input was refused: %v", kind, issues)
+		}
 	}
 }
