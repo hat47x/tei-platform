@@ -60,7 +60,8 @@ TEIでは、説明、要求、設計判断、計画、検証根拠を一つの�
 | `docs/status.md` | 現在の実装と検証根拠の状態を示す | 更新される現状記録 |
 | `reference/` / `tools/` | 設計上の仮説を実例と確認用のツールで検証する | 参照実装と実行可能な検証根拠 |
 | [`docs/conformance/README.md`](conformance/README.md) | 実装に結び付いた準拠条件の確認 | 特定の実装版・検査範囲について、コードと検査への対応を説明 |
-| `docs/audits/` | 特定時点の監査結果を保管する | 監査記録。全体構成の正本ではない |
+
+監査結果は、`docs/` に個別の監査・検討記録を置かず、`plan/` 配下の該当文書（[`plan/evidence/`](../plan/evidence/README.md)・[`plan/evaluations/`](../plan/evaluations/README.md)）で管理します。
 
 `architecture-reading-guide.md`、`business-system-design-reading-guide.md`、`design-synthesis-reading-guide.md`、`requirements/README.md`は、正本の代わりとなるものではありません。背景や失敗例、要求同士のつながりを理解するための案内です。
 
