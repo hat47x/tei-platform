@@ -238,6 +238,62 @@ func attachOperatorCases(r *Result) error {
 							Msg: fmt.Sprintf("operator %s declares input %q, but this example states no value for it", operator.ID, input),
 						})
 					}
+					// A cell is written the way section 8.3 fixes for the input's
+					// declared type. The table reader accepted every writing a
+					// type can state, because the signature was not known there;
+					// the declaration is in hand here, so a cell of the wrong
+					// type is refused at the cell. The validator refuses the
+					// same statement, but its Subject is the operator, so the
+					// author would land on the declaration instead of the cell
+					// to fix (#4359).
+					inputTypes := operatorInputTypes(*operator)
+					for name, value := range example.Value.Inputs {
+						if semantic.IsOperatorCaseNotFetchedWord(value) {
+							// Every type's cell may state that nobody read it.
+							continue
+						}
+						span := example.InputSpans[name]
+						if span == (syntax.Anchor{}) {
+							span = example.ValueSpan
+						}
+						inputType := inputTypes[name]
+						if inputType == semantic.OperatorInputPresence {
+							if !semantic.IsOperatorCasePresenceWord(value) {
+								return r.collectSourceError(pending.filename, &syntax.ParseError{
+									Pos: span.Start, End: span.End,
+									Msg: fmt.Sprintf("operator %s reads input %q as presence, so its example cell %q must be %s or %s",
+										operator.ID, name, value,
+										semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent),
+								})
+							}
+							continue
+						}
+						if _, err := semantic.ParseOperatorInputValue(inputType, value); err != nil {
+							return r.collectSourceError(pending.filename, &syntax.ParseError{
+								Pos: span.Start, End: span.End,
+								Msg: fmt.Sprintf("operator %s reads input %q as %s, so its example cell %q is not a value of that type: %v",
+									operator.ID, name, inputType, value, err),
+							})
+						}
+					}
+					if example.Value.Inputs == nil && len(operator.Inputs) <= 1 {
+						// The single-value form states its cell in Value, and the
+						// one input's type decides how it is written.
+						cell := example.Value.Value
+						if !semantic.IsOperatorCaseNotFetchedWord(cell) {
+							if _, err := semantic.ParseOperatorInputValue(inputTypes["value"], cell); err != nil {
+								span := example.ValueSpan
+								if span == (syntax.Anchor{}) {
+									span = example.ExpectSpan
+								}
+								return r.collectSourceError(pending.filename, &syntax.ParseError{
+									Pos: span.Start, End: span.End,
+									Msg: fmt.Sprintf("operator %s reads input %q as %s, so its example cell %q is not a value of that type: %v",
+										operator.ID, "value", inputTypes["value"], cell, err),
+								})
+							}
+						}
+					}
 					operator.Cases = append(operator.Cases, example.Value)
 				}
 			}
@@ -555,4 +611,21 @@ func operatorInputNamesInOrder(operator semantic.Operator) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// operatorInputTypes maps each input name an operator declares to the type its
+// declaration gives, with the fixed "value" name for an unnamed single input.
+func operatorInputTypes(operator semantic.Operator) map[string]semantic.OperatorInput {
+	inputTypes := map[string]semantic.OperatorInput{}
+	for _, input := range operator.Inputs {
+		name := input.Name
+		if name == "" {
+			name = "value"
+		}
+		inputTypes[name] = input.Type
+	}
+	if _, named := inputTypes["value"]; !named {
+		inputTypes["value"] = operator.Input
+	}
+	return inputTypes
 }
