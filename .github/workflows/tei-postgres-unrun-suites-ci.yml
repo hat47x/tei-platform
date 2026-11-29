@@ -1,4 +1,4 @@
-name: TEI 実PostgreSQL未実行スイートの検証
+﻿name: TEI 実PostgreSQL未実行スイートの検証
 
 # #3681: 実PostgreSQLを前提にしながら、どのworkflowからも環境変数を設定されて
 # いなかった4系統を、使い捨てのservice containerで実行する。
@@ -37,6 +37,13 @@ on:
       - 'cmd/tei/row_scoped_pg_test.go'
       - 'cmd/tei/each_row_cli_pg_test.go'
       - 'cmd/tei/within_operator_pg_test.go'
+      - 'cmd/tei/typed_row_rule_real_db_test.go'
+      - 'cmd/tei/presence_rule_real_db_test.go'
+      - 'cmd/tei/presence_row_rule_real_db_test.go'
+      - 'cmd/tei/every_non_negative_real_db_test.go'
+      - 'cmd/tei/every_non_zero_real_db_test.go'
+      - 'cmd/tei/every_within_real_db_test.go'
+      - 'cmd/tei/typed_row_empty_relation_pg_test.go'
       - 'testdata/destination-order-change/**'
       - 'tools/reference-expected-state-update/**'
       - 'reference/web-api-contract/**'
@@ -81,6 +88,13 @@ on:
       - 'cmd/tei/row_scoped_pg_test.go'
       - 'cmd/tei/each_row_cli_pg_test.go'
       - 'cmd/tei/within_operator_pg_test.go'
+      - 'cmd/tei/typed_row_rule_real_db_test.go'
+      - 'cmd/tei/presence_rule_real_db_test.go'
+      - 'cmd/tei/presence_row_rule_real_db_test.go'
+      - 'cmd/tei/every_non_negative_real_db_test.go'
+      - 'cmd/tei/every_non_zero_real_db_test.go'
+      - 'cmd/tei/every_within_real_db_test.go'
+      - 'cmd/tei/typed_row_empty_relation_pg_test.go'
       - 'testdata/destination-order-change/**'
       - 'tools/reference-expected-state-update/**'
       - 'reference/web-api-contract/**'
@@ -184,6 +198,8 @@ jobs:
             cmd/tei/cli_view_environment_test.go cmd/tei/destination_order_runtime_pg_test.go \
             cmd/tei/operator_multi_input_pg_test.go \
             cmd/tei/row_scoped_operator_pg_test.go \
+            cmd/tei/presence_row_rule_real_db_test.go \
+            cmd/tei/typed_row_rule_real_db_test.go \
             cmd/tei/row_scoped_foreign_input_pg_test.go \
             cmd/tei/destination_data_form_independent_pg_test.go \
             tools/reference-first-web-target/read_scenario_postgres.go \
@@ -270,7 +286,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/go-test.log"
-          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$' ./cmd/tei | tee -a "$log"
+          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$' ./cmd/tei | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
@@ -359,6 +375,31 @@ jobs:
             'TestAbsentPriceIsReadAsZeroOnTheProductPath/sales.order_line.quantity_at_most_price_mapped'
             'TestAbsentPriceIsReadAsZeroOnTheProductPath/sales.order_line.quantity_at_most_price_unmapped'
             'TestARowScopedRuleOverAnEmptyRelationIsSatisfied'
+            'TestATypedRuleDecidesRealPostgresRows'
+            'TestADayRuleDecidesRealPostgresRows'
+            'TestARowScopedTypedTextRuleDecidesRealPostgresRows'
+            'TestATypedRowRuleIsAnsweredPerRelationFromPostgres'
+            'TestATypedRowRuleIsAnsweredPerRelationFromPostgres/order_1001'
+            'TestATypedRowRuleIsAnsweredPerRelationFromPostgres/order_1002'
+            'TestATypedRowRuleOverAnEmptyOrAbsentRelation/order_1003'
+            'TestATypedRowRuleOverAnEmptyOrAbsentRelation/order_1004'
+            'TestAPresenceRuleIsAnsweredPerRowFromPostgres'
+            'TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_1'
+            'TestAPresenceRuleIsAnsweredPerRowFromPostgres/row_2'
+            'TestARowScopedPresenceRuleDecidesRealPostgresRows'
+            'TestARowScopedPresenceRuleDecidesRealPostgresRows/order_1031'
+            'TestARowScopedPresenceRuleDecidesRealPostgresRows/order_1032'
+            'TestARowScopedPresenceRuleDecidesRealPostgresRows/order_1033'
+            'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres'
+            'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres/order_1050'
+            'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres/order_1051'
+            'TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres'
+            'TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres/order_1060'
+            'TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres/order_1061'
+            'TestAnEveryWithinRowRuleIsAnsweredFromPostgres'
+            'TestAnEveryWithinRowRuleIsAnsweredFromPostgres/order_1070'
+            'TestAnEveryWithinRowRuleIsAnsweredFromPostgres/order_1071'
+            'TestARowScopedTruthRuleDecidesRealPostgresRows'
             'TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead'
             'TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows/1001'
             'TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows/1002'

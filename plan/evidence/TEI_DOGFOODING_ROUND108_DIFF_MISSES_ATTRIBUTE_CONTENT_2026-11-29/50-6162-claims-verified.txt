@@ -1,0 +1,13 @@
+#6162's commit message says the remaining fields stay free text because they are
+"display only" (表示にしか使われず、閉じると移行を壊す). I measured that claim.
+
+Unlisted value for each field, then check every three-element output for it:
+
+  DataAttribute.Type      "frobnicate" -> not present in validate / crud / crud-snapshot / cross-reference
+  BusinessElement.Role    "frobnicate" -> not present in validate / crud / cross-reference
+  ThreeElementModel.Effect "write-allowed" -> validate returns ok, and the report
+                                             does not carry the field at all
+
+So "display only" holds for Type and Role in these projections. For Effect it is
+worse: nothing reads it (grep finds only the const and the constructor), so an
+author can declare effect:"write-allowed" and no output ever mentions it.

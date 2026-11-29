@@ -485,6 +485,36 @@ func (d *Detail) ReadRelationKeys(relation, attribute core.CanonicalID) (validat
 	return reading, nil
 }
 
+// ReadRelationPresence answers, for every row of the relation, whether the row
+// holds a value for attribute, together with whether those rows are all the
+// rows. It is the row reader of a presence input (decision sections 3 and
+// 15.1): a rule that asks "does every row hold a value" is decided from the
+// states of the rows, not from one record's answer.
+//
+// The value is not parsed: SQL NULL is "no value" and an empty text or a zero
+// is a value, exactly as the one-record reader (Row.ReadPresence) reads it.
+func (d *Detail) ReadRelationPresence(relation, attribute core.CanonicalID) (validationeval.PresenceRowsReading, error) {
+	if err := d.checkRelation(relation); err != nil {
+		return validationeval.PresenceRowsReading{}, err
+	}
+	reading := validationeval.PresenceRowsReading{
+		Coverage: d.coverage,
+		Rows:     make([]validationeval.PresenceReading, 0, len(d.rows)),
+	}
+	for index := range d.rows {
+		presence, err := d.readPresence(index, attribute)
+		if err != nil {
+			// A row this reader cannot turn into a reading is the reader's
+			// error, not a value that was absent: it is returned rather than
+			// recorded as "no value", which would answer a question about the
+			// data with a statement about the read.
+			return validationeval.PresenceRowsReading{}, err
+		}
+		reading.Rows = append(reading.Rows, presence)
+	}
+	return reading, nil
+}
+
 // ReadRelationNumbers reads one numeric attribute in every row of the relation,
 // in the order the rows were read, together with whether those rows are all the
 // rows. It is the row-scoped reader decision section 15.1 fixes: one call is one
@@ -509,6 +539,110 @@ func (d *Detail) ReadRelationNumbers(relation, attribute core.CanonicalID) (vali
 		reading.Rows = append(reading.Rows, row)
 	}
 	return reading, nil
+}
+
+// ReadRelationValues reads one input's column over every row of the relation
+// in the type the declaration states, in the order the rows were read,
+// together with whether those rows are all the rows. It is the reader of
+// decision section 8.4: a day is read as a day and a text as a text, so an
+// implementation never receives a number the column was never read as.
+//
+// The state of every row is carried beside its value, and the value is set
+// only for a row that holds one: a row that holds no value and a row nobody
+// read stay apart rather than both becoming the zero of the type.
+func (d *Detail) ReadRelationValues(relation core.CanonicalID, attribute core.CanonicalID, input semantic.OperatorInputDeclaration) (validationeval.TypedRowReading, error) {
+	if err := d.checkRelation(relation); err != nil {
+		return validationeval.TypedRowReading{}, err
+	}
+	reading := validationeval.TypedRowReading{
+		Coverage: d.coverage,
+		State:    validationeval.ValuePresent,
+		Values:   make([]validationeval.RowValueReading, 0, len(d.rows)),
+	}
+	for index := range d.rows {
+		value, err := d.readRowValue(index, attribute, input.Type)
+		if err != nil {
+			// A row this reader cannot turn into a reading is the reader's
+			// error, not a value that was absent: it is returned rather than
+			// recorded as "no value", which would answer a question about the
+			// data with a statement about the read.
+			return validationeval.TypedRowReading{}, err
+		}
+		reading.Values = append(reading.Values, value)
+	}
+	return reading, nil
+}
+
+// ReadTypedRows is the capability the evaluator asks a reader for. It is the
+// same reading ReadRelationValues makes, in the order the capability takes its
+// arguments.
+func (d *Detail) ReadTypedRows(input semantic.OperatorInputDeclaration, relation, attribute core.CanonicalID) (validationeval.TypedRowReading, error) {
+	return d.ReadRelationValues(relation, attribute, input)
+}
+
+// readRowValue reads one row's value of attribute in the type the declaration
+// states. Each read is the one the per-record path makes for the same type, so
+// the kind check comes with it: an attribute declared as a calendar date is not
+// read as a text, because the two ask different questions of the same column
+// (section 7).
+func (d *Detail) readRowValue(index int, attribute core.CanonicalID, input semantic.OperatorInput) (validationeval.RowValueReading, error) {
+	switch input {
+	case semantic.OperatorInputNumber:
+		reading, err := d.readNumber(index, attribute)
+		if err != nil {
+			return validationeval.RowValueReading{}, err
+		}
+		value := semantic.OperatorValue{}
+		if reading.State == validationeval.ValuePresent {
+			value.Number = reading.Value
+		}
+		return validationeval.RowValueReading{State: reading.State, Value: value}, nil
+	case semantic.OperatorInputDate:
+		reading, err := d.readDate(index, attribute)
+		if err != nil {
+			return validationeval.RowValueReading{}, err
+		}
+		value := semantic.OperatorValue{}
+		if reading.State == validationeval.ValuePresent {
+			day := reading.Value
+			value.Date = &day
+		}
+		return validationeval.RowValueReading{State: reading.State, Value: value}, nil
+	case semantic.OperatorInputText:
+		reading, err := d.readText(index, attribute)
+		if err != nil {
+			return validationeval.RowValueReading{}, err
+		}
+		value := semantic.OperatorValue{}
+		if reading.State == validationeval.ValuePresent {
+			spelled := reading.Value
+			value.Text = &spelled
+		}
+		return validationeval.RowValueReading{State: reading.State, Value: value}, nil
+	case semantic.OperatorInputTruth:
+		reading, err := d.readTruth(index, attribute)
+		if err != nil {
+			return validationeval.RowValueReading{}, err
+		}
+		value := semantic.OperatorValue{}
+		if reading.State == validationeval.ValuePresent {
+			held := reading.Value
+			value.Truth = &held
+		}
+		return validationeval.RowValueReading{State: reading.State, Value: value}, nil
+	case semantic.OperatorInputAny:
+		reading, err := d.readAny(index, attribute)
+		if err != nil {
+			return validationeval.RowValueReading{}, err
+		}
+		value := semantic.OperatorValue{}
+		if reading.State == validationeval.ValuePresent {
+			any := reading.Value
+			value.Any = &any
+		}
+		return validationeval.RowValueReading{State: reading.State, Value: value}, nil
+	}
+	return validationeval.RowValueReading{}, fmt.Errorf("%s is read as %s, which this program does not read a value of a row as", attribute, input)
 }
 
 // ReadRelationPeriods reads the period of every row and, when group is not
@@ -560,6 +694,13 @@ func (r Row) ReadDate(attribute core.CanonicalID) (validationeval.DateReading, e
 // ReadRelationNumbers refuses for the same reason as ReadRelationKeys.
 func (r Row) ReadRelationNumbers(relation, attribute core.CanonicalID) (validationeval.NumberRowsReading, error) {
 	return validationeval.NumberRowsReading{}, fmt.Errorf(
+		"one row is not the rows of relation %s; a row-scoped input needs the reader of the whole relation", relation)
+}
+
+// ReadRelationValues refuses for the same reason as ReadRelationNumbers: the
+// values of a column are the values of the rows, and one row is not the rows.
+func (r Row) ReadRelationValues(relation, attribute core.CanonicalID, input semantic.OperatorInputDeclaration) (validationeval.TypedRowReading, error) {
+	return validationeval.TypedRowReading{}, fmt.Errorf(
 		"one row is not the rows of relation %s; a row-scoped input needs the reader of the whole relation", relation)
 }
 

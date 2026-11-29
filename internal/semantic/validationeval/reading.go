@@ -323,34 +323,6 @@ func readAnySubject(rule semantic.Validation, source StatefulSource) (semantic.O
 // the rule names, and if that attribute certainly holds no value the
 // declaration's `absent as <name>` decides how the absence reads.
 //
-// refuseNonNumberInputs refuses a rule whose operator declares an input this
-// evaluator cannot read on the operator path. The operator path reads every
-// number input through ReadNumber and every calendar-day input through
-// ReadDate, so a contract that declares `presence` would be handed the
-// attribute's number: `takes value: presence` was answered satisfied from the
-// value 7, which is a different question answered by accident (#4359).
-//
-// The refusal is at the rule, not at the declaration: the surface reads the
-// word `presence` and carries it in the contract, and the evaluator's one
-// operator path has no presence reader yet. A rule that needs it is refused
-// rather than answered from a number.
-//
-// A value of any type is read as that type (section 8.4), so the four typed
-// words are no longer refused: the value the reader hands the implementation
-// carries the type, and the reader decides which one from the declaration.
-// Only presence, which asks whether a value is there rather than what it is,
-// stays refused on this path.
-func refuseNonNumberInputs(rule semantic.Validation, inputs []semantic.OperatorInputDeclaration) error {
-	for _, input := range inputs {
-		if input.Type != semantic.OperatorInputPresence {
-			continue
-		}
-		return fmt.Errorf("semantic validation %s reads operator %s input %q as %s, but this evaluator reads operator inputs as values; the presence input has no reader on this path yet",
-			rule.ID, rule.Operator, input.Name, input.Type)
-	}
-	return nil
-}
-
 // A subject attribute that was not read stays undecided, and in the legacy
 // reader a nil number stays the error it has always been: a reader that did not
 // ask, or cannot say, knows nothing about the value, so no mapping applies. The
@@ -603,28 +575,34 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 		}
 		contract := declared[0]
 		inputs := contractInputs(contract)
-		// A presence input is read as presence and never as a number. Before
-		// this the evaluator read every input through ReadNumber, so a contract
-		// that declared `takes value: presence` was handed the attribute's
-		// number: measured, a presence contract was answered satisfied from the
-		// value 7. The two reads ask different questions (#4359).
-		if refusal := refuseNonNumberInputs(rule, inputs); refusal != nil {
-			return Decision{}, refusal
+		// A rule whose operator declares an input read over every row of a
+		// relation is asked of those rows, not of one record (decision section
+		// 15.1). Every such input of this rule is read in one call, so one
+		// answer never mixes two reads (section 14.2 B-10).
+		//
+		// This comes before every one-record path: a column of rows is not one
+		// record's value, whatever type the input declares, and asking the
+		// one-record question would answer a question about the relation from
+		// one row of it.
+		for _, input := range inputs {
+			if input.OfEachRow {
+				return decideRowScopedOperator(rule, contract, inputs, implementation, source)
+			}
+		}
+		// A presence input asks whether an attribute holds a value, and not
+		// which value it holds. It is decided by its own path, before the
+		// value paths: reading it through ReadNumber was the mistake #4359
+		// measured (a presence contract answered satisfied from the value 7),
+		// and reading it as a value of any type would answer the same
+		// question by accident.
+		if declaresPresenceInput(inputs) {
+			return decidePresenceOperator(rule, contract, inputs, implementation, source)
 		}
 		// A contract may declare a calendar-day input. A day is read as a day,
 		// never as a number: `2026-04-01` read as a decimal is not a value
 		// anyone wrote, and the two reads ask different questions.
 		if declaresDateInput(inputs) {
 			return decideDateOperator(rule, contract, inputs, implementation, source)
-		}
-		// A rule whose operator declares an input read over every row of a
-		// relation is asked of those rows, not of one record (decision section
-		// 15.1). Every such input of this rule is read in one call, so one
-		// answer never mixes two reads (section 14.2 B-10).
-		for _, input := range inputs {
-			if input.OfEachRow {
-				return decideRowScopedOperator(rule, contract, inputs, implementation, source)
-			}
 		}
 		// The rule subject supplies the first input, and only it. A rule that
 		// also assigns that input by name binds it twice, so the instruction
@@ -703,6 +681,10 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 		// collected while the values are, and compared before the operator is
 		// asked.
 		origins := []inputOrigin{dataOrigin(inputs[0].Name, string(rule.Attribute), source)}
+		// A named input of a type other than number is read in that type here,
+		// before the numeric read: reading it as a number first would report the
+		// record as holding no value for a text nobody asked a number about.
+		typedAssigned := make(map[string]semantic.OperatorValue, len(inputs))
 		for _, input := range inputs[1:] {
 			// Every input after the first must be assigned by name; one that
 			// is not is not silently read as the subject's value or as zero.
@@ -714,6 +696,17 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 				origins = append(origins, dataOrigin(input.Name, assignment.Value, source))
 			} else {
 				origins = append(origins, constantOrigin(input.Name))
+			}
+			if input.Type != semantic.OperatorInputNumber {
+				value, stopped, readErr := readAssignedTypedInput(rule, input, source)
+				if readErr != nil {
+					return Decision{}, readErr
+				}
+				if stopped != nil {
+					return Decision{Undecided: stopped}, nil
+				}
+				typedAssigned[input.Name] = value
+				continue
 			}
 			got, rerr := readAssignedInput(rule, input, values, source, implementation.Absent)
 			if rerr != nil {
@@ -740,17 +733,24 @@ func decide(rule semantic.Validation, source StatefulSource, operators Operators
 			typed := make(map[string]semantic.OperatorValue, len(inputs))
 			for index, input := range inputs {
 				// The subject was read in the type its declaration states, so
-				// it is carried as that type. Every later input is a constant
-				// or an attribute read as a number on this path, and a type
-				// with no reader here is refused by name rather than answered
-				// from a number it was never read as (section 8.4).
+				// The subject was read in the type its declaration states, so
+				// it is carried as that type. A named input is read the same
+				// way: a text bound is a text, and a truth bound is a truth.
+				// Reading one as a number would answer a question about a value
+				// it never held (decision section 8.4).
 				if index == 0 {
 					typed[input.Name] = typedSubject
 					continue
 				}
+				// A named input was read in the type its declaration states before
+				// the numeric read, so the value read then is carried here. Reading
+				// it as a number first would report the record as holding no value
+				// for a text nobody asked a number about.
 				if input.Type != semantic.OperatorInputNumber {
-					return Decision{}, fmt.Errorf("semantic validation %s reads operator %s input %q as %s, but this reader reads an assigned attribute as a number; the %s input has no reader on this path yet",
-						rule.ID, rule.Operator, input.Name, input.Type, input.Type)
+					if value, read := typedAssigned[input.Name]; read {
+						typed[input.Name] = value
+						continue
+					}
 				}
 				typed[input.Name] = semantic.OperatorValue{Number: new(big.Rat).Set(values[input.Name])}
 			}
@@ -789,16 +789,29 @@ func decideRowScopedOperator(rule semantic.Validation, contract semantic.Operato
 			"semantic validation %s uses operator %s, which reads every row, but the rule names no relation; write \"per <relation>\"",
 			rule.ID, rule.Operator)
 	}
+	if implementation.NumberRows == nil && implementation.ValueRows == nil && implementation.PresenceRows == nil {
+		return Decision{}, fmt.Errorf(
+			"operator %s reads every row of a relation, but its selected implementation does not decide over rows",
+			rule.Operator)
+	}
+	// A rule whose input asks, of every row, whether it holds a value is decided
+	// by the presence-row path: a value of one record is not the answer to that
+	// question (sections 3 and 15.1).
+	if implementation.PresenceRows != nil {
+		return decidePresenceRowScopedOperator(rule, contract, inputs, implementation, source)
+	}
+	// A row-scoped operator whose inputs are of a type other than number is read
+	// by the reader that understands that type over rows, not by the row number
+	// reader (decision section 8.4). Reading the column as numbers would answer
+	// a question about a value nobody read.
+	if implementation.ValueRows != nil {
+		return decideTypedRowScopedOperator(rule, contract, inputs, implementation, source)
+	}
 	reader, ok := source.(StatefulRowNumberSource)
 	if !ok {
 		return Decision{}, fmt.Errorf(
 			"semantic validation %s reads every row of relation %s, but this reader cannot read the rows of a relation",
 			rule.ID, rule.Relation)
-	}
-	if implementation.NumberRows == nil {
-		return Decision{}, fmt.Errorf(
-			"operator %s reads every row of a relation, but its selected implementation does not decide over rows",
-			rule.Operator)
 	}
 
 	rows := make(map[string][]NumberReading, len(inputs))

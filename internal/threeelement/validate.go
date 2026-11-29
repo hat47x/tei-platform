@@ -28,7 +28,46 @@ type ValidationReport struct {
 	OpposingCRUDPairs   [][2]string         `json:"opposingCrudPairs,omitempty"`
 	UnknownDependencies [][2]string         `json:"unknownDependencies,omitempty"`
 	SameNameConflicts   map[string][]string `json:"sameNameConflicts,omitempty"`
-	AuthorityLimits     []string            `json:"authorityLimits,omitempty"`
+	// NotCovered names, in machine-readable form, the things this report does
+	// not judge. It exists because `ok` and `okScope` say what was checked, and
+	// absence of a finding was being read as a finding: a model file cannot
+	// judge value presence, Source position, runtime use, or disclosure, and
+	// saying so only in prose left a Consumer free to infer the opposite
+	// (#6113). The values are a closed set, so a caller can branch on them
+	// without parsing a sentence.
+	NotCovered      []string `json:"notCovered"`
+	AuthorityLimits []string `json:"authorityLimits,omitempty"`
+}
+
+// The closed set of things a three-element model validation does not judge.
+//
+// Each value answers "what would a reader wrongly conclude from an empty list
+// here?" rather than describing the implementation. They are statements about
+// the model document, not about any application built from it.
+const (
+	// NotCoveredValuePresence: the model declares fields, not whether a record
+	// holds a value. Null, absent, empty, and not-fetched are not
+	// distinguishable here; presence belongs to typed instances and reads
+	// (method contract section 33.2, and validationeval's own presence states).
+	NotCoveredValuePresence = "value-presence"
+	// NotCoveredSourcePosition: the model carries no path, span, or revision.
+	// A projection can name an element, not the bytes it came from.
+	NotCoveredSourcePosition = "source-position"
+	// NotCoveredRuntimeUse: an empty `unusedData` says no declared reference in
+	// the document reaches the element; it does not say the application does
+	// not use it (method contract section 29.1).
+	NotCoveredRuntimeUse = "runtime-use"
+	// NotCoveredDisclosure: no AuthorityLimits or disclosure scope is evaluated
+	// here, so a finding can be complete and still not be publishable.
+	NotCoveredDisclosure = "disclosure-scope"
+)
+
+// notCoveredAlways is the set every report states, in report order.
+var notCoveredAlways = []string{
+	NotCoveredValuePresence,
+	NotCoveredSourcePosition,
+	NotCoveredRuntimeUse,
+	NotCoveredDisclosure,
 }
 
 // ValidateModel builds a full validation report.
@@ -66,6 +105,10 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 	}
 	report.UnknownDependencies = model.UnknownDependencies()
 	report.SameNameConflicts = model.SameNameConflicts()
+	// Every report states the same not-covered set: the limits belong to the
+	// model document kind, not to a particular model, so a caller can read
+	// them without first knowing what the model happens to declare.
+	report.NotCovered = append([]string(nil), notCoveredAlways...)
 	return report
 }
 
