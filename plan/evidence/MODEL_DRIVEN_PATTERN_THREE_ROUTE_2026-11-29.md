@@ -28,21 +28,21 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
   go test ./reference/model-driven-pattern/verification -count=1 -v
 === RUN   TestStandardMasterMaintenance
     case1_standard_test.go:177: case 1 unsupported: derived update carries no writable-attribute scope; it comes from the Contract declaration (mapping=school_core.student)
---- PASS: TestStandardMasterMaintenance (0.42s)
+--- PASS: TestStandardMasterMaintenance (0.95s)
 === RUN   TestRankingNativeSQLThenStandardUpdate
     case2_native_sql_test.go:120: case 2 unsupported: relation coverage is partial (): persistence mapping school_core.student does not say how school.class.students is stored
 --- PASS: TestRankingNativeSQLThenStandardUpdate (0.40s)
 === RUN   TestHandwrittenNotifyCommitAnswerLossIsNotSuccess
     case3_commit_uncertain_test.go:90: case 3 limit: after a lost commit answer the outcome is unknown, not a refusal; recovery is Lookup with the same OperationID, which observes the receipt but does not prove the external effect was observed by its receiver
---- PASS: TestHandwrittenNotifyCommitAnswerLossIsNotSuccess (0.62s)
+--- PASS: TestHandwrittenNotifyCommitAnswerLossIsNotSuccess (0.66s)
 === RUN   TestHandwrittenNotifyWithIndependentRead
---- PASS: TestHandwrittenNotifyWithIndependentRead (0.62s)
+--- PASS: TestHandwrittenNotifyWithIndependentRead (0.88s)
 === RUN   TestHandwrittenNotifyPartialFailureRollsBack
---- PASS: TestHandwrittenNotifyPartialFailureRollsBack (0.71s)
+--- PASS: TestHandwrittenNotifyPartialFailureRollsBack (1.32s)
 === RUN   TestStandardUpdateTwoConcurrentWritersOnlyOneApplies
---- PASS: TestStandardUpdateTwoConcurrentWritersOnlyOneApplies (0.48s)
+--- PASS: TestStandardUpdateTwoConcurrentWritersOnlyOneApplies (0.45s)
 PASS
-ok  	tei/reference/model-driven-pattern/verification	3.682s
+ok  	tei/reference/model-driven-pattern/verification	5.599s
 ```
 
 **注意して読む点**: `ok`は6件すべてが実行されたことを意味する。`t.Skip`が起きた場合も`ok`になり得るため、`-v`の各`--- PASS`行を一緒に読む。SKIPが証拠にならない規律は、この記録でも同じである。
