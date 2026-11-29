@@ -173,7 +173,7 @@ func buildDiagramTitle(requested string, model threeelement.ThreeElementModel) s
 	if name == "" {
 		name = model.ModelID
 	}
-	return "闕ｳ闃ｽ・ｦ竏ｫ・ｴ・ｰ陋ｻ繝ｻ譴ｵ陜暦ｽｳ: " + name
+	return "三要素分析図: " + name
 }
 
 // projectThreeElementDiagram fills one draft with the nodes and edges of the
