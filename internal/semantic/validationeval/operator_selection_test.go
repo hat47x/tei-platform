@@ -63,6 +63,41 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no value input", rows: map[string][]validationeval.NumberReading{},
 				wantErr: true},
 		},
+		// tei.number.every-non-zero asks the same question of every row that
+		// tei.number.non-zero asks of one record. Its expectations are the rows
+		// and the answer the contract states for them.
+		"tei.number.every-non-zero": {
+			{name: "every value not zero", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-0.5", "2"),
+			}, want: validationeval.TriYes},
+			{name: "one zero value", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0"),
+			}, want: validationeval.TriNo},
+			// Zero and one spelling of zero are the same value, so "0.0" is a
+			// counterexample too.
+			{name: "zero written with a fraction", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0.0"),
+			}, want: validationeval.TriNo},
+			{name: "a zero row and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(0, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+			}, want: validationeval.TriNo},
+			// A row that holds no value is neither zero nor a value, so it
+			// leaves the answer open rather than refuting it.
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {},
+			}, want: validationeval.TriYes},
+			{name: "no value input", rows: map[string][]validationeval.NumberReading{},
+				wantErr: true},
+		},
 		"tei.number.every-at-most": {
 			{name: "every value at most its limit", rows: map[string][]validationeval.NumberReading{
 				"value": presentRows("1", "0.5", "0"),

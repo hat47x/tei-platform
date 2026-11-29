@@ -196,6 +196,51 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.number.every-non-zero decides "every row's value is not zero".
+			// It is the row form of tei.number.non-zero, which already ships for
+			// one record; without it a rule about a column of amounts could not
+			// ask the question every one-record form already answers.
+			//
+			// A row that holds no value and a row nobody read are not zero and
+			// not a value either: they leave the answer to the composition
+			// (TriMaybe), so the row's own reason is reported (section 5). A
+			// zero row that was seen refutes the contract however many other
+			// rows are unknown.
+			ID:    "tei.number.every-non-zero",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-non-zero reads an input named \"value\"; the rule supplied no value input")
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-non-zero reads row %d as present without a value", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					row := values[index]
+					if row.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if row.Value.Sign() == 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// An absent value is not zero and is not a value: reading it as zero
+			// would refute the rule from a value the author never wrote, and
+			// reading it as anything else would invent one. This implementation
+			// therefore reads no mapping and leaves the row's own reason.
+			Absent: func(string) (*big.Rat, bool) { return nil, false },
+		},
+		{
 			// tei.number.every-at-most decides "every row's value is at most
 			// its limit". Both inputs are columns of the relation's rows: a
 			// row-scoped input reads a column, never one constant, so the
