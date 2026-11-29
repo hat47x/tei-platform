@@ -190,6 +190,35 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 			}
 			return m
 		}},
+		// A stated kind outside the closed vocabulary, and a relation that
+		// states none: the model cannot interpret what it declares (#6113).
+		{"UNKNOWN_RELATION_KIND", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{
+				{ID: "d1", Name: "D1",
+					Relations: []DataRelation{{ID: "r1", TargetID: "d2", Kind: "not-a-multiplicity"}}},
+				{ID: "d2", Name: "D2"},
+			}
+			return m
+		}},
+		{"MISSING_RELATION_KIND", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{
+				{ID: "d1", Name: "D1",
+					Relations: []DataRelation{{ID: "r1", TargetID: "d2"}}},
+				{ID: "d2", Name: "D2"},
+			}
+			return m
+		}},
+		{"UNKNOWN_CROSS_REF_KIND", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1"}}
+			m.FunctionElements = []FunctionElement{{ID: "f1", Name: "F1"}}
+			m.CrossReferences = []CrossReference{
+				{ID: "x1", Kind: "not-a-reference-kind", FromKind: "function", FromID: "f1", ToKind: "data", ToID: "d1"},
+			}
+			return m
+		}},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
