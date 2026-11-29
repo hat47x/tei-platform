@@ -17,7 +17,7 @@ import (
 // outcomes with the same payload and one input referencing that payload.
 func TestContextRetainsSamePayloadOutcomeOccurrences(t *testing.T) {
 	world := ir.World{Semantics: []semantic.Namespace{{
-		ID: "equip",
+		ID:   "equip",
 		Data: []semantic.Data{{ID: "equip.loan", Symbol: "Loan"}},
 		Capabilities: []semantic.Capability{{
 			ID: "equip.loan_register", Symbol: "register",
