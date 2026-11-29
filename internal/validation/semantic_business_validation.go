@@ -559,6 +559,34 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						// attribute reference names a column, and the column's
 						// type is the read's business outside the rule (#4359).
 						declared := operatorInputByName(operator, assignment.Name)
+						// An attribute reference names a column, and the column
+						// has to hold a value the input reads. A text column
+						// assigned to a number input is not a number: the read
+						// refuses it with "is not a decimal number", but only
+						// when an example or a screen asks the rule. Validate
+						// refuses it for the same reason it checks the subject's
+						// own type above (#4359).
+						if declared != nil && isCanonicalReference(assignment.Value) {
+							if column, err := core.ParseCanonicalID(assignment.Value); err == nil {
+								if attribute, present := attributes[column]; present {
+									if issue := subjectAttributeTypeIssue(declared.Type, attribute.TypeRef, types, isDateType); issue != "" {
+										out = append(out, errFor(
+											ruleSubject,
+											"SEMANTIC_VALIDATION_OPERATOR_INPUT_ATTRIBUTE_TYPE_MISMATCH",
+											"operator semantic validation %s reads input %q from %s, which is read as %s, but %s has type %s: %s",
+											rule.ID, assignment.Name, column, declared.Type, column, attribute.TypeRef, issue,
+										))
+									} else if declared.Type == semantic.OperatorInputNumber && !isNumericType(attribute.TypeRef) {
+										out = append(out, errFor(
+											ruleSubject,
+											"SEMANTIC_VALIDATION_OPERATOR_INPUT_ATTRIBUTE_TYPE_MISMATCH",
+											"operator semantic validation %s reads input %q from %s, which is read as number, but %s has type %s: declare the input as another type, or read another column",
+											rule.ID, assignment.Name, column, column, attribute.TypeRef,
+										))
+									}
+								}
+							}
+						}
 						if declared != nil && !isCanonicalReference(assignment.Value) {
 							if !isWrittenInTheDeclaredType(*declared, assignment.Value) {
 								out = append(out, errFor(
