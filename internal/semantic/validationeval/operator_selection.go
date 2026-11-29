@@ -140,6 +140,93 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.number.every-within decides "every row's value is within its
+			// own range". It is the row form of tei.number.within, and it reads
+			// the same three input names: value, low and high. A constant bound
+			// is one value for the whole relation (the evaluator writes it into
+			// every row), so a rule states either a bound column or a limit, and
+			// the comparison is always row against row.
+			//
+			// A range whose low is above its high is a wrong specification, not
+			// an out-of-range row: it is reported and never answered as
+			// not-satisfied. A row whose value or bound was not read leaves the
+			// answer to the composition, so that row's own reason is reported. A
+			// row outside its own range is the counterexample the declaration's
+			// `refutes on some rows` is about, and it is found even when another
+			// row was not read (decision section 8).
+			ID:    "tei.number.every-within",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-within reads an input named \"value\"; the rule supplied no value input")
+				}
+				lows, ok := rows["low"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-within reads an input named \"low\"; the rule supplied no low input")
+				}
+				highs, ok := rows["high"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-within reads an input named \"high\"; the rule supplied no high input")
+				}
+				if len(values) != len(lows) || len(values) != len(highs) {
+					// The three inputs are columns of the same rows, so they must
+					// be the same length. Comparing rows that do not belong
+					// together would answer a question about other records.
+					return TriMaybe, fmt.Errorf("every-within reads %d value rows, %d low rows and %d high rows; all are columns of the same rows",
+						len(values), len(lows), len(highs))
+				}
+				// A row the reader reports as present without a value is a
+				// contract violation, not a row that holds none. It is checked for
+				// every row before any row is compared, so a known counterexample
+				// cannot hide it (decision section 8.1).
+				for index := range values {
+					for name, column := range map[string][]NumberReading{"value": values, "low": lows, "high": highs} {
+						if column[index].State == ValuePresent && column[index].Value == nil {
+							return TriMaybe, fmt.Errorf("every-within reads row %d as present without a %s", index, name)
+						}
+					}
+				}
+				// A low above its high is the same wrong specification on every
+				// row it is stated for, so it is reported before any row is
+				// compared rather than turned into a decided answer.
+				for index := range values {
+					if lows[index].State != ValuePresent || highs[index].State != ValuePresent {
+						continue
+					}
+					if lows[index].Value.Cmp(highs[index].Value) > 0 {
+						return TriMaybe, fmt.Errorf("every-within: row %d states low (%s) above high (%s); the range specification is wrong",
+							index, lows[index].Value.RatString(), highs[index].Value.RatString())
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, low, high := values[index], lows[index], highs[index]
+					if value.State != ValuePresent || low.State != ValuePresent || high.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if value.Value.Cmp(low.Value) < 0 || value.Value.Cmp(high.Value) > 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// A bound that holds no value is read as zero only when the
+			// declaration states `absent as zero` and the rule names it, exactly
+			// as tei.number.within reads it. Any other mapping is refused, so an
+			// absence keeps its own reason.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
 			// tei.number.every-non-negative decides "every row's value is not
 			// negative". It is the row form of tei.number.non-negative, which
 			// already ships for one record; a rule about a column of amounts asks
