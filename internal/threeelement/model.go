@@ -139,7 +139,7 @@ type CrossReference struct {
 	Directed bool   `json:"directed,omitempty"`
 }
 
-// CRUDDefinition records one Function遶雁･ｪata CRUD mapping.
+// CRUDDefinition records one Function→Data CRUD mapping.
 type CRUDDefinition struct {
 	ID         string `json:"id"`
 	FunctionID string `json:"functionId"`
@@ -580,7 +580,7 @@ func (m ThreeElementModel) UnusedData() []string {
 			used[op.DataID] = true
 		}
 	}
-	// An explicit-only CRUD mapping is still a Function遶雁･ｪata reference.
+	// An explicit-only CRUD mapping is still a Function→Data reference.
 	// Only a uniquely resolved Function proves usage; unknown/ambiguous
 	// Function IDs must not hide an otherwise unused Data element.
 	for _, crud := range m.CRUDDefinitions {
