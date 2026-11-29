@@ -529,6 +529,18 @@ func Validate(w ir.World) []Diagnostic {
 				c.Storage == persistence.StorageDateTimeTZ && semantic.IsCalendarDateType(semanticTypes, attribute.TypeRef) {
 				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT", "persistence mapping %s stores attribute %s, a calendar date, as %s, a moment in time; which day a moment falls on depends on a time zone the record does not hold. Store it as %s or %s in the form YYYY-MM-DD, or declare the attribute as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageVarchar, persistence.StorageText))
 			}
+			// A calendar date stored as a number has no day either: 20260401
+			// and 2026-04-01 are the same date only in a convention this column
+			// does not state, and the reader of the column cannot tell which
+			// convention the record was written in. Measured before this check:
+			// a Workspace that stored a date attribute as `decimal` validated, and
+			// the read then failed with VIEW_EXECUTION_FAILED instead of naming
+			// the declaration at its own position (#4359).
+			if attribute, known := semanticAttributeByID[c.Attribute]; known &&
+				(c.Storage == persistence.StorageInt64 || c.Storage == persistence.StorageDecimal || c.Storage == persistence.StorageJSON) &&
+				semantic.IsCalendarDateType(semanticTypes, attribute.TypeRef) {
+				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER", "persistence mapping %s stores attribute %s, a calendar date, as %s, which is a number and not a day; a calendar date is stored as %s or %s in the form YYYY-MM-DD, or the attribute is declared as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageVarchar, persistence.StorageText))
+			}
 			if !c.Storage.Valid() {
 				out = append(out, errd("INVALID_PERSISTENCE_STORAGE_TYPE", "persistence mapping %s attribute %s has invalid storage type %q; valid values are %s", m.ID, c.Attribute, c.Storage, validValues(persistence.StorageTypes)))
 			}
