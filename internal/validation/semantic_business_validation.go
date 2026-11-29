@@ -44,6 +44,42 @@ func isCanonicalReference(value string) bool {
 	return err == nil
 }
 
+// subjectAttributeTypeIssue reports why an attribute of attrType is not a value
+// the given input reads, or the empty text when it is one.
+//
+// A value input reads a value of its declared type, so a declaration that reads
+// a truth, a date or a text is written over an attribute of that type. The
+// number input keeps its own existing diagnostic, and presence asks whether a
+// value is there rather than which value it is, so neither is checked here. An
+// `any` input reads a value of any type and is never a mismatch.
+//
+// The check reads the declared type of the attribute, never the value the
+// reader hands back: a column's type is what the Workspace states, and whether
+// one row happens to look like the input's kind is not a declaration.
+func subjectAttributeTypeIssue(input semantic.OperatorInput, attrType core.CanonicalID,
+	types map[core.CanonicalID]semantic.Type,
+	isDateType func(core.CanonicalID) bool) string {
+	switch input {
+	case semantic.OperatorInputDate:
+		// The reader reads a day only from an attribute declared as a calendar
+		// date; any other type is refused with "is not declared as a calendar
+		// date".
+		if isDateType(attrType) {
+			return ""
+		}
+		return "declare the input as a number, a truth, a text or any, or write the rule over a calendar date"
+	case semantic.OperatorInputTruth, semantic.OperatorInputText, semantic.OperatorInputAny:
+		// The reader reads a truth, a text and a value of any type from any
+		// attribute that is not a calendar date: a day is the one value those
+		// readers refuse, because which day it is needs a time zone to say.
+		if isDateType(attrType) {
+			return "a calendar date is read as a day, not as this input; declare the input as a date, or write the rule over another attribute"
+		}
+		return ""
+	}
+	return ""
+}
+
 // validateSemanticBusinessValidationsは、Semanticに置かれた業務Validationが
 // 既存のData / Attribute / Relationと矛盾していないかを検査する。
 // 業務ruleの評価そのものはここでは行わず、authoringされた意味の参照整合性だけを扱う。
@@ -119,6 +155,16 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 			id = typ.Underlying
 		}
 		return false
+	}
+
+	// subjectInputType is the type of the input the rule subject fills: the
+	// declaration's first declared input when it names one `value`, or its
+	// single Input otherwise.
+	subjectInputType := func(operator semantic.Operator) semantic.OperatorInput {
+		if len(operator.Inputs) > 0 && operator.Inputs[0].Name == "value" {
+			return operator.Inputs[0].Type
+		}
+		return operator.Input
 	}
 
 	// Operator contracts are data. A rule may refer only to a declared one, and
@@ -466,6 +512,30 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						rule.Attribute,
 						attribute.TypeRef,
 					))
+				}
+				// The subject supplies the operator's first input, so the
+				// attribute it names has to be a value that input reads. The
+				// number case keeps its own diagnostic above; the other kinds had
+				// no check at all. Measured: a `truth` operator written over a
+				// decimal attribute passed validate and then failed the whole
+				// read with VIEW_EXECUTION_FAILED (`"2.00" is not written true or
+				// false`), which sends the author looking at the read instead of
+				// at the declaration (#4359).
+				if attributeExists {
+					if refusal := subjectAttributeTypeIssue(subjectInputType(operator), attribute.TypeRef,
+						types, isDateType); refusal != "" {
+						out = append(out, errFor(
+							ruleSubject,
+							"SEMANTIC_VALIDATION_OPERATOR_INPUT_TYPE_MISMATCH",
+							"semantic validation %s uses operator %s, whose first input reads %s, but %s has type %s: %s",
+							rule.ID,
+							rule.Operator,
+							subjectInputType(operator),
+							rule.Attribute,
+							attribute.TypeRef,
+							refusal,
+						))
+					}
 				}
 				// A rule that reads the rows of a relation reads the columns of
 				// those rows. Every assigned input must be a column of the
