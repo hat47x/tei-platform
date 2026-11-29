@@ -1,0 +1,246 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"tei/internal/threeelement"
+)
+
+// The self-description fixture (testdata/three-element/tei-self-model/model.json)
+// describes the three-element subsystem with the three-element method. These
+// expectations are written from the implementation's own contracts, not from the
+// fixture's contents, so the fixture cannot drift into claiming something the
+// code does not hold (method contract §33.4: expected values are made by hand,
+// not generated from the thing under test).
+
+const selfModelPath = "../../testdata/three-element/tei-self-model/model.json"
+
+func loadSelfModel(t *testing.T) threeelement.ThreeElementModel {
+	t.Helper()
+	raw, err := os.ReadFile(selfModelPath)
+	if err != nil {
+		t.Fatalf("read self model: %v", err)
+	}
+	model, err := threeelement.DecodeModel(raw)
+	if err != nil {
+		t.Fatalf("self model is not admissible: %v", err)
+	}
+	return model
+}
+
+// subcommandID turns a subcommand name into the element id the fixture uses:
+// the first word as written, later words capitalised, hyphens removed.
+func subcommandID(name string) string {
+	parts := strings.Split(name, "-")
+	out := parts[0]
+	for _, part := range parts[1:] {
+		if part == "" {
+			continue
+		}
+		out += strings.ToUpper(part[:1]) + part[1:]
+	}
+	return out
+}
+
+// Every Function element must name a real subcommand, and every real subcommand
+// must be described. The fixture may neither invent a command nor describe only
+// the commands it happens to exercise: the subcommand table is the published
+// surface of the subsystem.
+func TestSelfModelFunctionsAreTheRealSubcommands(t *testing.T) {
+	model := loadSelfModel(t)
+	names := threeElementSubcommandNames()
+	if len(names) == 0 {
+		t.Fatalf("no subcommands were read from the dispatch table")
+	}
+
+	declared := map[string]bool{}
+	for _, fn := range model.FunctionElements {
+		declared[fn.ID] = true
+	}
+	wanted := map[string]bool{}
+	for _, name := range names {
+		wanted[subcommandID(name)] = true
+	}
+	for id := range wanted {
+		if !declared[id] {
+			t.Errorf("a subcommand has no Function element with id %q", id)
+		}
+	}
+	for id := range declared {
+		if !wanted[id] {
+			t.Errorf("Function element %q is not a subcommand: invented command, or an internal function treated as a product surface", id)
+		}
+	}
+}
+
+// The fixture lists every subcommand as a Function an activity uses, so the
+// report does not call the public surface unreferenced.
+func TestSelfModelLeavesNoSubcommandUnreferenced(t *testing.T) {
+	model := loadSelfModel(t)
+	report := threeelement.ValidateModel(model)
+	if len(report.UnreferencedFunctions) > 0 {
+		t.Fatalf("subcommands are unreferenced: %v", report.UnreferencedFunctions)
+	}
+}
+
+// A manual activity is legitimate, and the fixture uses it for the work a person
+// does without the system. It must not be turned into a Function, and the report
+// must not call it a missing mapping.
+func TestSelfModelManualActivitiesAreNotReportedAsGaps(t *testing.T) {
+	model := loadSelfModel(t)
+	manual := 0
+	for _, bus := range model.BusinessElements {
+		for _, act := range bus.Activities {
+			if !act.Manual {
+				continue
+			}
+			manual++
+			if len(act.FunctionIDs) > 0 {
+				t.Errorf("activity %q is manual and also lists functions", act.ID)
+			}
+		}
+	}
+	if manual == 0 {
+		t.Fatalf("the fixture declares no manual activity; the contract keeps manual steps as legitimate elements")
+	}
+	report := threeelement.ValidateModel(model)
+	if len(report.MissingBusinessMapping) > 0 {
+		t.Fatalf("manual activities were reported as missing function mappings: %v", report.MissingBusinessMapping)
+	}
+}
+
+// The self-description asserts that Owner acceptance did not happen: no field or
+// subcommand reports it. A fixture that claimed acceptance would be inventing a
+// qualification, so neither the document nor its report may contain such a claim,
+// and the field the model has for stating limits must say so.
+func TestSelfModelDoesNotClaimOwnerAcceptance(t *testing.T) {
+	model := loadSelfModel(t)
+	raw, err := os.ReadFile(selfModelPath)
+	if err != nil {
+		t.Fatalf("read self model: %v", err)
+	}
+	lower := strings.ToLower(string(raw))
+	for _, claim := range []string{"owner-accepted", "accepted-by-owner"} {
+		if strings.Contains(lower, claim) {
+			t.Fatalf("the fixture claims %q, which no field or subcommand can report", claim)
+		}
+	}
+	found := false
+	for _, limit := range model.AuthorityLimits {
+		if strings.Contains(limit, "does-not-assert-owner-acceptance") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the fixture does not state that it asserts no acceptance: %v", model.AuthorityLimits)
+	}
+	// No Data attribute may name an acceptance: the implementation has no field
+	// or subcommand that reports one, so a column for it would be invented.
+	// Matching on the attribute ids and names (not the whole document) keeps
+	// AuthorityLimits free to state the limit itself.
+	for _, data := range model.DataElements {
+		for _, attr := range data.Attributes {
+			for _, field := range []string{attr.ID, attr.Name} {
+				if strings.Contains(strings.ToLower(field), "accept") {
+					t.Fatalf("data %q declares attribute %q, but acceptance is not a value any field or subcommand reports",
+						data.ID, attr.ID)
+				}
+			}
+		}
+	}
+}
+
+// The fixture is a real model the CLI accepts, and it produces no finding: a
+// self-description with a diagnostic would be describing itself wrongly.
+func TestSelfModelValidatesWithoutFindings(t *testing.T) {
+	model := loadSelfModel(t)
+	report := threeelement.ValidateModel(model)
+	if !report.OK || report.ErrorCount != 0 || report.WarningCount != 0 {
+		t.Fatalf("self model report: ok=%v errors=%d warnings=%d %+v",
+			report.OK, report.ErrorCount, report.WarningCount, report.Diagnostics)
+	}
+}
+
+// The CRUD table derives from declared operations and CRUD definitions. Every row
+// must name a declared Function and a declared Data element, and no row may claim
+// a write: the subsystem is read-only, so a C, U or D row would be an invention.
+func TestSelfModelCRUDTableIsReadOnlyAndResolves(t *testing.T) {
+	model := loadSelfModel(t)
+	dataByID, fnByID, _ := model.Index()
+
+	table := threeelement.GenerateCRUDTable(model)
+	if len(table) == 0 {
+		t.Fatalf("no CRUD rows were derived")
+	}
+	for _, row := range table {
+		if _, ok := fnByID[row.FunctionID]; !ok {
+			t.Errorf("row names undeclared function %q", row.FunctionID)
+		}
+		if _, ok := dataByID[row.DataID]; !ok {
+			t.Errorf("row names undeclared data %q", row.DataID)
+		}
+		if row.Create || row.Update || row.Delete {
+			t.Errorf("row %s/%s claims a write operation in a read-only subsystem", row.FunctionID, row.DataID)
+		}
+	}
+}
+
+// The fixture stays inside the closed vocabularies and produces no unknown-kind
+// diagnostic.
+func TestSelfModelUsesTheClosedVocabularies(t *testing.T) {
+	model := loadSelfModel(t)
+	report := threeelement.ValidateModel(model)
+	for _, diagnostic := range report.Diagnostics {
+		switch diagnostic.Code {
+		case "UNKNOWN_RELATION_KIND", "MISSING_RELATION_KIND", "UNKNOWN_CROSS_REF_KIND", "UNKNOWN_MODEL_EFFECT":
+			t.Fatalf("the fixture is outside the closed vocabulary: %+v", diagnostic)
+		}
+	}
+}
+
+// Every cross reference end and every activity function must resolve, so the
+// fixture cannot describe a reference the implementation's own index drops.
+func TestSelfModelReferencesResolve(t *testing.T) {
+	model := loadSelfModel(t)
+	dataByID, fnByID, busByID := model.Index()
+	kinds := map[string]map[string]bool{
+		"data":     keysToSet(sortedKeysOf(dataByID)),
+		"function": keysToSet(sortedKeysOf(fnByID)),
+		"business": keysToSet(sortedKeysOf(busByID)),
+	}
+	for _, xref := range model.CrossReferences {
+		if !kinds[xref.FromKind][xref.FromID] {
+			t.Errorf("cross reference %q: from %s:%s does not resolve", xref.ID, xref.FromKind, xref.FromID)
+		}
+		if !kinds[xref.ToKind][xref.ToID] {
+			t.Errorf("cross reference %q: to %s:%s does not resolve", xref.ID, xref.ToKind, xref.ToID)
+		}
+	}
+	for _, bus := range model.BusinessElements {
+		for _, act := range bus.Activities {
+			for _, fid := range act.FunctionIDs {
+				if _, ok := fnByID[fid]; !ok {
+					t.Errorf("activity %q names undeclared function %q", act.ID, fid)
+				}
+			}
+		}
+	}
+}
+
+func sortedKeysOf[V any](items map[string]V) []string {
+	out := make([]string, 0, len(items))
+	for k := range items {
+		out = append(out, k)
+	}
+	return out
+}
+
+func keysToSet(keys []string) map[string]bool {
+	out := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		out[k] = true
+	}
+	return out
+}
