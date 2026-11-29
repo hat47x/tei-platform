@@ -11,6 +11,32 @@ import (
 
 const schemaVersion = "tei.three-element.model/v0"
 
+// The closed vocabularies the model declares. They are package values, not
+// prose in a comment, so Validate can compare a document against them and a
+// test can pin the set: a comment cannot notice a value outside it (#6113).
+var (
+	// dataRelationKinds is the multiplicity of a data relation. one-to-many
+	// and many-to-one are the same edge read from each end, so the direction
+	// is Directed and both spellings are accepted.
+	dataRelationKindList = []string{"one-to-many", "many-to-one", "many-to-many", "one-to-one", "lookup"}
+	dataRelationKinds    = sliceToSet(dataRelationKindList)
+
+	// crossReferenceKinds is the typed reference between elements. It decides
+	// behaviour in GenerateCRUDGaps, so it is closed for the same reason.
+	crossReferenceKindList = []string{"business-to-function", "function-to-data", "data-to-data", "business-to-data"}
+	crossReferenceKinds    = sliceToSet(crossReferenceKindList)
+)
+
+// sliceToSet turns a vocabulary into a lookup set without a second list to keep
+// in step with the first.
+func sliceToSet(values []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		set[value] = struct{}{}
+	}
+	return set
+}
+
 // EffectReadOnly marks a projection that does not authorize source writes.
 const EffectReadOnly = "read-only"
 
@@ -35,11 +61,18 @@ type DataAttribute struct {
 }
 
 // DataRelation describes a directed or undirected relation between data entities.
+//
+// Kind is a closed vocabulary: one-to-many, many-to-one, many-to-many,
+// one-to-one, lookup. The first two are the same edge read from each end, which
+// is why the direction lives in Directed and why the earlier comment listing only
+// one-to-many was wrong: the shipped order-system fixture already writes
+// many-to-one (#6113). A value outside the set is reported by Validate as
+// UNKNOWN_RELATION_KIND.
 type DataRelation struct {
 	ID       string `json:"id"`
 	Name     string `json:"name,omitempty"`
 	TargetID string `json:"targetId"`
-	Kind     string `json:"kind"` // one-to-many | many-to-many | one-to-one | lookup
+	Kind     string `json:"kind"`
 	Directed bool   `json:"directed,omitempty"`
 	Role     string `json:"role,omitempty"`
 }
@@ -87,18 +120,26 @@ type BusinessActivity struct {
 }
 
 // CrossReference is a typed, directed or undirected relation between elements.
+//
+// Kind is a closed vocabulary: business-to-function, function-to-data,
+// data-to-data, business-to-data. GenerateCRUDGaps reads only
+// function-to-data, so the kind decides behaviour, not just how a row is
+// labelled; a value outside the set is reported by Validate as
+// UNKNOWN_CROSS_REF_KIND. FromKind and ToKind are the closed element kinds
+// business, function, data, reported as UNKNOWN_CROSS_REF_FROM/TO when they do
+// not resolve.
 type CrossReference struct {
 	ID       string `json:"id"`
-	Kind     string `json:"kind"` // business-to-function | function-to-data | data-to-data | business-to-data
+	Kind     string `json:"kind"`
 	FromID   string `json:"fromId"`
-	FromKind string `json:"fromKind"` // business | function | data
+	FromKind string `json:"fromKind"`
 	ToID     string `json:"toId"`
-	ToKind   string `json:"toKind"` // business | function | data
+	ToKind   string `json:"toKind"`
 	Role     string `json:"role,omitempty"`
 	Directed bool   `json:"directed,omitempty"`
 }
 
-// CRUDDefinition records one Function竊奪ata CRUD mapping.
+// CRUDDefinition records one Function遶雁･ｪata CRUD mapping.
 type CRUDDefinition struct {
 	ID         string `json:"id"`
 	FunctionID string `json:"functionId"`
@@ -344,6 +385,16 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			} else if _, ok := dataByID[rel.TargetID]; !ok {
 				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_TARGET", Severity: "warning", Message: fmt.Sprintf("data relation %q targets unknown data %q", rel.ID, rel.TargetID), SubjectIDs: []string{e.ID, rel.TargetID}})
 			}
+			// Kind decides how a relation is read, and the comment on the type
+			// states a closed set. An absent kind is an unknown multiplicity
+			// (a loss to report, not a claim outside the vocabulary), while a
+			// stated value outside the set is a declaration the model cannot
+			// interpret (#6113).
+			if rel.Kind == "" {
+				diags = append(diags, Diagnostic{Code: "MISSING_RELATION_KIND", Severity: "warning", Message: fmt.Sprintf("data relation %q on data %q states no kind, so its multiplicity is unknown", rel.ID, e.ID), SubjectIDs: []string{e.ID, rel.ID}})
+			} else if _, ok := dataRelationKinds[rel.Kind]; !ok {
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_KIND", Severity: "warning", Message: fmt.Sprintf("data relation %q on data %q has kind %q, which is not one of %s", rel.ID, e.ID, rel.Kind, strings.Join(dataRelationKindList, ", ")), SubjectIDs: []string{e.ID, rel.ID}})
+			}
 		}
 		if len(e.CompositeKey) > 0 {
 			for _, k := range e.CompositeKey {
@@ -407,6 +458,11 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 	for _, ref := range m.CrossReferences {
 		if ref.ID == "" {
 			diags = append(diags, Diagnostic{Code: "EMPTY_CROSS_REF_ID", Severity: "error", Message: "cross-reference has empty id"})
+		}
+		// Kind selects behaviour in GenerateCRUDGaps, so an unknown value would
+		// make a reference silently ineligible for a rule that reads kinds.
+		if _, ok := crossReferenceKinds[ref.Kind]; !ok {
+			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_KIND", Severity: "error", Message: fmt.Sprintf("cross-reference %q has kind %q, which is not one of %s", ref.ID, ref.Kind, strings.Join(crossReferenceKindList, ", ")), SubjectIDs: []string{ref.ID}})
 		}
 		if _, ok := resolveSubject(ref.FromKind, ref.FromID, dataByID, fnByID, busByID); !ok {
 			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_FROM", Severity: "warning", Message: fmt.Sprintf("cross-reference %q from unknown %s/%s", ref.ID, ref.FromKind, ref.FromID), SubjectIDs: []string{ref.ID, ref.FromID}})
@@ -524,7 +580,7 @@ func (m ThreeElementModel) UnusedData() []string {
 			used[op.DataID] = true
 		}
 	}
-	// An explicit-only CRUD mapping is still a Function竊奪ata reference.
+	// An explicit-only CRUD mapping is still a Function遶雁･ｪata reference.
 	// Only a uniquely resolved Function proves usage; unknown/ambiguous
 	// Function IDs must not hide an otherwise unused Data element.
 	for _, crud := range m.CRUDDefinitions {
