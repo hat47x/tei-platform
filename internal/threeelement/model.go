@@ -33,6 +33,25 @@ var (
 	// accepting it silently (#6212).
 	modelEffectList = []string{EffectReadOnly}
 	modelEffects    = sliceToSet(modelEffectList)
+
+	// crudDefinitionSources is the closed vocabulary of a CRUD definition's
+	// source. It decides what the row's source label means, so a value outside
+	// the set is reported rather than carried (#6113).
+	crudDefinitionSourceList = []string{"declared", "derived", "inferred"}
+	crudDefinitionSources    = sliceToSet(crudDefinitionSourceList)
+
+	// businessElementRoles is the closed vocabulary of a business element's
+	// Role. It is a declaration a reader uses to tell an actor from an
+	// organisation, and nothing validated it before (#6113).
+	businessElementRoleList = []string{"actor", "role", "organization"}
+	businessElementRoles    = sliceToSet(businessElementRoleList)
+
+	// dataAttributeTypes is the closed vocabulary of an attribute's Type. The
+	// implementation never interprets the type, so the vocabulary records the
+	// spellings the model may state; a value outside it is reported so a
+	// document cannot claim a type the reader would have to guess (#6113).
+	dataAttributeTypeList = []string{"text", "number", "boolean", "date", "list", "identifier", "decimal"}
+	dataAttributeTypes    = sliceToSet(dataAttributeTypeList)
 )
 
 // sliceToSet turns a vocabulary into a lookup set without a second list to keep
@@ -366,6 +385,14 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			if attr.Key && attr.Nullable {
 				diags = append(diags, Diagnostic{Code: "NULLABLE_KEY_ATTRIBUTE", Severity: "warning", Message: fmt.Sprintf("data %q attribute %q is declared both a key and nullable", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
 			}
+			// A non-empty type outside the vocabulary is reported: it is a
+			// declaration the model states and the implementation has no meaning
+			// for, so a reader would have to guess it (#6113).
+			if declaredType := strings.TrimSpace(attr.Type); declaredType != "" {
+				if _, ok := dataAttributeTypes[declaredType]; !ok {
+					diags = append(diags, Diagnostic{Code: "UNKNOWN_ATTRIBUTE_TYPE", Severity: "warning", Message: fmt.Sprintf("data %q attribute %q declares type %q, which is not one of %s", e.ID, attr.ID, declaredType, strings.Join(dataAttributeTypeList, ", ")), SubjectIDs: []string{e.ID, attr.ID}})
+				}
+			}
 		}
 		// A duplicated nested identity is ambiguous the same way a duplicated
 		// top-level identity is: two declarations claim one name, and a
@@ -477,6 +504,13 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if e.Name == "" {
 			diags = append(diags, Diagnostic{Code: "EMPTY_BUSINESS_NAME", Severity: "warning", Message: fmt.Sprintf("business element %q has empty name", e.ID)})
 		}
+		// An empty role means the declaration is absent; a non-empty one outside
+		// the vocabulary is a claim the reader cannot place (#6113).
+		if declaredRole := strings.TrimSpace(e.Role); declaredRole != "" {
+			if _, ok := businessElementRoles[declaredRole]; !ok {
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_BUSINESS_ROLE", Severity: "warning", Message: fmt.Sprintf("business element %q declares role %q, which is not one of %s", e.ID, declaredRole, strings.Join(businessElementRoleList, ", ")), SubjectIDs: []string{e.ID}})
+			}
+		}
 		for _, act := range e.Activities {
 			if act.ID == "" {
 				diags = append(diags, Diagnostic{Code: "EMPTY_ACTIVITY_ID", Severity: "error", Message: fmt.Sprintf("business element %q has activity with empty id", e.ID), SubjectIDs: []string{e.ID}})
@@ -531,6 +565,14 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		}
 		if !crud.Create && !crud.Read && !crud.Update && !crud.Delete {
 			diags = append(diags, Diagnostic{Code: "EMPTY_CRUD_DEFINITION", Severity: "warning", Message: fmt.Sprintf("CRUD %q has no operations", crud.ID), SubjectIDs: []string{crud.ID}})
+		}
+		// The source decides what the row's label means, so it is closed. An
+		// absent source keeps the historical default; a stated one outside the
+		// vocabulary is reported (#6113).
+		if declaredSource := strings.TrimSpace(crud.Source); declaredSource != "" {
+			if _, ok := crudDefinitionSources[declaredSource]; !ok {
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_CRUD_SOURCE", Severity: "warning", Message: fmt.Sprintf("CRUD %q declares source %q, which is not one of %s", crud.ID, declaredSource, strings.Join(crudDefinitionSourceList, ", ")), SubjectIDs: []string{crud.ID}})
+			}
 		}
 	}
 	crudPositions := map[string]int{}
