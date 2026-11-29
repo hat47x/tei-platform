@@ -44,6 +44,42 @@ func isCanonicalReference(value string) bool {
 	return err == nil
 }
 
+// subjectAttributeTypeIssue reports why an attribute of attrType is not a value
+// the given input reads, or the empty text when it is one.
+//
+// A value input reads a value of its declared type, so a declaration that reads
+// a truth, a date or a text is written over an attribute of that type. The
+// number input keeps its own existing diagnostic, and presence asks whether a
+// value is there rather than which value it is, so neither is checked here. An
+// `any` input reads a value of any type and is never a mismatch.
+//
+// The check reads the declared type of the attribute, never the value the
+// reader hands back: a column's type is what the Workspace states, and whether
+// one row happens to look like the input's kind is not a declaration.
+func subjectAttributeTypeIssue(input semantic.OperatorInput, attrType core.CanonicalID,
+	types map[core.CanonicalID]semantic.Type,
+	isDateType func(core.CanonicalID) bool) string {
+	switch input {
+	case semantic.OperatorInputDate:
+		// The reader reads a day only from an attribute declared as a calendar
+		// date; any other type is refused with "is not declared as a calendar
+		// date".
+		if isDateType(attrType) {
+			return ""
+		}
+		return "declare the input as a number, a truth, a text or any, or write the rule over a calendar date"
+	case semantic.OperatorInputTruth, semantic.OperatorInputText, semantic.OperatorInputAny:
+		// The reader reads a truth, a text and a value of any type from any
+		// attribute that is not a calendar date: a day is the one value those
+		// readers refuse, because which day it is needs a time zone to say.
+		if isDateType(attrType) {
+			return "a calendar date is read as a day, not as this input; declare the input as a date, or write the rule over another attribute"
+		}
+		return ""
+	}
+	return ""
+}
+
 // validateSemanticBusinessValidationsは、Semanticに置かれた業務Validationが
 // 既存のData / Attribute / Relationと矛盾していないかを検査する。
 // 業務ruleの評価そのものはここでは行わず、authoringされた意味の参照整合性だけを扱う。
@@ -121,6 +157,16 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 		return false
 	}
 
+	// subjectInputType is the type of the input the rule subject fills: the
+	// declaration's first declared input when it names one `value`, or its
+	// single Input otherwise.
+	subjectInputType := func(operator semantic.Operator) semantic.OperatorInput {
+		if len(operator.Inputs) > 0 && operator.Inputs[0].Name == "value" {
+			return operator.Inputs[0].Type
+		}
+		return operator.Input
+	}
+
 	// Operator contracts are data. A rule may refer only to a declared one, and
 	// a declaration decides what the rule reads.
 	operators := map[core.CanonicalID]semantic.Operator{}
@@ -180,6 +226,15 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 				if example.Inputs != nil {
 					stated = stated[:0]
 					for name, value := range example.Inputs {
+						// Section 8.3: the writing for "not read" does not depend
+						// on the input's type, so the word is a value of any type's
+						// cell, including a presence input's. It is checked first
+						// so a presence input does not refuse the one writing
+						// every type shares.
+						if semantic.IsOperatorCaseNotFetchedWord(value) {
+							stated = append(stated, value)
+							continue
+						}
 						// A presence input reads whether the attribute holds a
 						// value, so its cell states one of two words instead of a
 						// decimal. A word in a cell of another type is refused
@@ -200,12 +255,17 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							stated = append(stated, value)
 							continue
 						}
-						if _, err := semantic.ParseOperatorCaseValue(value); err != nil {
+						// Section 8.3 fixes how each type's cell is written, so the
+						// cell is read in the type the input declares. Reading
+						// every cell as a decimal refused `2026-04-01`, a quoted
+						// text and `true` before this, which are the writings
+						// sections 8.3 gives those types.
+						if _, err := semantic.ParseOperatorInputValue(inputTypes[name], value); err != nil {
 							out = append(out, errFor(
 								operatorSubject,
 								"INVALID_SEMANTIC_OPERATOR_CASE",
-								"semantic operator %s has an example whose value for input %q, %q, is not a decimal number",
-								operator.ID, name, value,
+								"semantic operator %s has an example whose value for input %q, %q, is not a value of the %s type: %v",
+								operator.ID, name, value, inputTypes[name], err,
 							))
 							stated = nil
 							break
@@ -222,6 +282,13 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					// type above and nothing is left to read here.
 					continue
 				} else if inputTypes["value"] == semantic.OperatorInputPresence {
+					// Section 8.3: the writing for "not read" does not depend on
+					// the input's type, so a single-value cell may state it even
+					// when the one input reads presence. It is checked first for
+					// the same reason as the multi-input form.
+					if semantic.IsOperatorCaseNotFetchedWord(example.Value) {
+						continue
+					}
 					// The operator's one input reads whether the attribute holds
 					// a value, so its cell states one of two words. A decimal is
 					// refused the way a word is in a number cell.
@@ -235,13 +302,15 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						))
 						continue
 					}
-				} else if _, err := semantic.ParseOperatorCaseValue(example.Value); err != nil {
+				} else if _, err := semantic.ParseOperatorInputValue(inputTypes["value"], example.Value); err != nil {
 					out = append(out, errFor(
 						operatorSubject,
 						"INVALID_SEMANTIC_OPERATOR_CASE",
-						"semantic operator %s has an example whose value %q is not a decimal number",
+						"semantic operator %s has an example whose value %q is not a value of the %s type: %v",
 						operator.ID,
 						example.Value,
+						inputTypes["value"],
+						err,
 					))
 					continue
 				}
@@ -443,6 +512,90 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						rule.Attribute,
 						attribute.TypeRef,
 					))
+				}
+				// The assignment of operator inputs is checked against the
+				// declaration here rather than where the rule is read: the rule
+				// and the operator may be written in different sources, and the
+				// authoring surface sees one source at a time. This is the first
+				// place that holds both, so it is where an assignment naming an
+				// input the operator does not take, a declared input left
+				// unassigned, and a second binding of the subject are refused.
+				if len(operator.Inputs) > 0 {
+					declaredInputNames := make(map[string]bool, len(operator.Inputs))
+					for _, input := range operator.Inputs {
+						name := input.Name
+						if name == "" {
+							name = "value"
+						}
+						declaredInputNames[name] = true
+					}
+					assignedInputs := make(map[string]bool, len(rule.Inputs))
+					for _, assignment := range rule.Inputs {
+						if !declaredInputNames[assignment.Name] {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_UNDECLARED",
+								"operator semantic validation %s assigns input %q, which operator %s does not take",
+								rule.ID, assignment.Name, rule.Operator,
+							))
+							continue
+						}
+						if assignment.Name == ruleSubjectInputName(operator) {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_DOUBLE_BOUND",
+								"operator semantic validation %s assigns operator %s input %q, which the rule subject already supplies",
+								rule.ID, rule.Operator, assignment.Name,
+							))
+							continue
+						}
+						assignedInputs[assignment.Name] = true
+					}
+					// Every declared input except the first, which the subject
+					// supplies, has to be assigned: an input nobody assigned is
+					// an input the rule would read from nowhere.
+					for index, input := range operator.Inputs {
+						if index == 0 {
+							continue
+						}
+						name := input.Name
+						if name == "" {
+							name = "value"
+						}
+						if !assignedInputs[name] {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_UNASSIGNED",
+								"operator semantic validation %s leaves operator %s input %q unassigned; every input except the first must be assigned",
+								rule.ID, rule.Operator, name,
+							))
+						}
+					}
+				}
+				// The subject supplies the operator's first input, so the
+				// attribute it names has to be a value that input reads. The
+				// number case keeps its own diagnostic above; the other kinds had
+				// no check at all. Measured: a `truth` operator written over a
+				// decimal attribute passed validate and then failed the whole
+				// read with VIEW_EXECUTION_FAILED (`"2.00" is not written true or
+				// false`), which sends the author looking at the read instead of
+				// at the declaration (#4359).
+				if attributeExists {
+					if refusal := subjectAttributeTypeIssue(subjectInputType(operator), attribute.TypeRef,
+						types, isDateType); refusal != "" {
+						out = append(out, errFor(
+							ruleSubject,
+							"SEMANTIC_VALIDATION_OPERATOR_INPUT_TYPE_MISMATCH",
+							"semantic validation %s uses operator %s, whose first input reads %s, but %s has type %s: %s",
+							rule.ID,
+							rule.Operator,
+							subjectInputType(operator),
+							rule.Attribute,
+							attribute.TypeRef,
+							refusal,
+						))
+
+					}
 				}
 				// A rule that reads the rows of a relation reads the columns of
 				// those rows. Every assigned input must be a column of the
@@ -766,4 +919,17 @@ func operatorReadsEachRow(operator semantic.Operator) bool {
 		}
 	}
 	return false
+}
+
+// ruleSubjectInputName returns the name of the input the rule subject supplies:
+// the first declared input, under the fixed column name when it has none. It
+// mirrors contractInputs' first entry, which the evaluator reads as the subject.
+func ruleSubjectInputName(operator semantic.Operator) string {
+	if len(operator.Inputs) == 0 {
+		return "value"
+	}
+	if operator.Inputs[0].Name == "" {
+		return "value"
+	}
+	return operator.Inputs[0].Name
 }

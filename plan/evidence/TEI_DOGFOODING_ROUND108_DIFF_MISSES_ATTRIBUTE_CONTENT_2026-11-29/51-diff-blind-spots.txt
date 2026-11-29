@@ -1,0 +1,19 @@
+diff.go:239 equalData:
+
+  if len(a.Attributes) != len(b.Attributes) || len(a.Relations) != len(b.Relations) {
+      return false
+  }
+  return true // conservative: treat attribute/relation content changes as changed via JSON summary
+
+Measured with the CLI, six edit classes:
+
+  attribute content (nullable false->true)   0 entries   NOT DETECTED
+  attribute name (id -> order_id)            0 entries   NOT DETECTED
+  attribute count                            1 entry
+  relation kind (one-to-many -> many-to-one) 0 entries   NOT DETECTED
+  relation count                             1 entry
+  data element name                          1 entry
+
+summarize() (diff.go:281) is only called when Changed is built. equalData returning
+true means Changed is never built, so summarize never runs. The comment's claim is
+false: attribute and relation CONTENT changes do not appear in the diff at all.

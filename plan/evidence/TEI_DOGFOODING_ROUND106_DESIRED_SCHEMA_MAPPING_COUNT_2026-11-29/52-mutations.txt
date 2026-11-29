@@ -1,0 +1,9 @@
+M1 delete the MappingCount field
+   -> build failed (unknown field MappingCount in struct literal)
+      A mutation that does not build is not evidence; recorded as such.
+
+M2 MappingCount = len(snap.Tables)   (the delegated defect)
+   -> PASS. The numbers coincide on this path because realizeDesiredTables
+      appends one table per mapping. The test cannot separate them.
+      What separates the two designs is that the observed-schema path must
+      not gain the field -- guaranteed by NOT sharing the type, not by a test.

@@ -10,6 +10,9 @@ import (
 	"tei/internal/semantic/validationeval"
 )
 
+func textValue(text string) *string { return &text }
+func truthValue(truth bool) *bool   { return &truth }
+
 func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 	// Expected values are the definitions written out for five numbers.
 	singleInputWant := map[string]map[string]bool{
@@ -26,6 +29,151 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		want    validationeval.Tri
 		wantErr bool
 	}{
+		// tei.number.every-non-negative asks the same question of every row that
+		// tei.number.non-negative asks of one record. Its expectations are the
+		// rows and the answer the contract states for them.
+		// tei.number.every-within asks the same question of every row that
+		// tei.number.within asks of one record: low <= value <= high, read by
+		// the three input names. Its expectations are the rows and the answer the
+		// contract states for them.
+		"tei.number.every-within": {
+			{name: "every value within its range", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "5"),
+				"low":   presentRows("0", "5"),
+				"high":  presentRows("1", "10"),
+			}, want: validationeval.TriYes},
+			// A value equal to either bound is inside: the bounds are inclusive.
+			{name: "a value on each bound", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0", "10"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			{name: "one value below its low", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-1"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "one value above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "11"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			// The comparison is row against row: a later, wider range does not
+			// hide the earlier row that left its own range.
+			{name: "a later range hides an earlier one", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("11", "5"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "100"),
+			}, want: validationeval.TriNo},
+			{name: "a row outside its range and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(11, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+				"low":  presentRows("0", "0"),
+				"high": presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+				"low":   presentRows("0"),
+				"high":  presentRows("10"),
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+				"low":   presentRows("0"),
+				"high":  presentRows("10"),
+			}, want: validationeval.TriMaybe},
+			// A range whose low is above its high is a wrong specification, not
+			// an out-of-range row, so it is reported rather than answered.
+			{name: "a low above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("5"),
+				"low":   presentRows("10"),
+				"high":  presentRows("0"),
+			}, wantErr: true},
+			{name: "columns of different lengths", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2"),
+				"low":   presentRows("0"),
+				"high":  presentRows("10"),
+			}, wantErr: true},
+			{name: "no low input", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1"),
+				"high":  presentRows("10"),
+			}, wantErr: true},
+			{name: "no high input", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1"),
+				"low":   presentRows("0"),
+			}, wantErr: true},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "low": {}, "high": {},
+			}, want: validationeval.TriYes},
+		},
+
+		"tei.number.every-non-negative": {
+			{name: "every value not negative", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0", "0.5"),
+			}, want: validationeval.TriYes},
+			{name: "one negative value", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-0.01"),
+			}, want: validationeval.TriNo},
+			// A negative row among unread rows is still a counterexample that
+			// was seen, so the certainty is reported (section 8).
+			{name: "a negative row and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(1, 1)},
+					{State: validationeval.ValuePresent, Value: big.NewRat(-1, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+			}, want: validationeval.TriNo},
+			// A row that holds no value is not zero, so it leaves the answer
+			// open rather than passing as a value the author never wrote.
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// Section 8.1: an empty relation satisfies a rule no row refutes.
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {},
+			}, want: validationeval.TriYes},
+			{name: "no value input", rows: map[string][]validationeval.NumberReading{},
+				wantErr: true},
+		},
+		// tei.number.every-non-zero asks the same question of every row that
+		// tei.number.non-zero asks of one record. Its expectations are the rows
+		// and the answer the contract states for them.
+		"tei.number.every-non-zero": {
+			{name: "every value not zero", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-0.5", "2"),
+			}, want: validationeval.TriYes},
+			{name: "one zero value", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0"),
+			}, want: validationeval.TriNo},
+			// Zero and one spelling of zero are the same value, so "0.0" is a
+			// counterexample too.
+			{name: "zero written with a fraction", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0.0"),
+			}, want: validationeval.TriNo},
+			{name: "a zero row and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(0, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+			}, want: validationeval.TriNo},
+			// A row that holds no value is neither zero nor a value, so it
+			// leaves the answer open rather than refuting it.
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {},
+			}, want: validationeval.TriYes},
+			{name: "no value input", rows: map[string][]validationeval.NumberReading{},
+				wantErr: true},
+		},
 		"tei.number.every-at-most": {
 			{name: "every value at most its limit", rows: map[string][]validationeval.NumberReading{
 				"value": presentRows("1", "0.5", "0"),
@@ -103,6 +251,199 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no value input", values: dayValues("", "2026-04-01"), wantErr: true},
 			{name: "no deadline input", values: dayValues("2026-04-01", ""), wantErr: true},
 		},
+		"tei.text.same-as": {
+			{name: "the same text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}, "other": {Text: textValue("A-100")}}, want: true},
+			{name: "a different text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}, "other": {Text: textValue("B-200")}}, want: false},
+			// The empty text is a value of length zero, so two of them are the
+			// same text.
+			{name: "the empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}, "other": {Text: textValue("")}}, want: true},
+			{name: "a text against an empty one", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}, "other": {Text: textValue("")}}, want: false},
+			{name: "no value input", values: map[string]semantic.OperatorValue{"other": {Text: textValue("A-100")}}, wantErr: true},
+			{name: "no other input", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}}, wantErr: true},
+			// A value that was not read as a text is not one, and this
+			// implementation says so rather than reading it as the nearest text.
+			{name: "a value read as a number", values: map[string]semantic.OperatorValue{"value": {Number: big.NewRat(7, 1)}, "other": {Text: textValue("7")}}, wantErr: true},
+		},
+		"tei.any.same-as": {
+			{name: "the same number", values: anyPair(anyValueOf(big.NewRat(100, 1)), anyValueOf(big.NewRat(100, 1))), want: true},
+			{name: "a different number", values: anyPair(anyValueOf(big.NewRat(100, 1)), anyValueOf(big.NewRat(200, 1))), want: false},
+			{name: "the same text", values: anyPair(anyValueOf("100"), anyValueOf("100")), want: true},
+			{name: "a different text", values: anyPair(anyValueOf("100"), anyValueOf("200")), want: false},
+			{name: "the same truth", values: anyPair(anyValueOf(true), anyValueOf(true)), want: true},
+			{name: "a different truth", values: anyPair(anyValueOf(true), anyValueOf(false)), want: false},
+			// A number and a text that spell the same characters are two values,
+			// which is the distinction section 8.3 makes in an example table and
+			// section 8.4 carries into the value an implementation receives.
+			{name: "a number against the text of the same characters", values: anyPair(anyValueOf(big.NewRat(100, 1)), anyValueOf("100")), want: false},
+			{name: "no value input", values: map[string]semantic.OperatorValue{"other": anyValueOf("A-100")}, wantErr: true},
+			{name: "no other input", values: map[string]semantic.OperatorValue{"value": anyValueOf("A-100")}, wantErr: true},
+			// A value that was not read as a value of any type is not one, and
+			// this implementation says so rather than comparing it as the
+			// nearest type.
+			{name: "a value read as a number", values: map[string]semantic.OperatorValue{"value": {Number: big.NewRat(7, 1)}, "other": anyValueOf("7")}, wantErr: true},
+		},
+		"tei.truth.is-true": {
+			{name: "true", values: map[string]semantic.OperatorValue{"value": {Truth: truthValue(true)}}, want: true},
+			{name: "false", values: map[string]semantic.OperatorValue{"value": {Truth: truthValue(false)}}, want: false},
+			{name: "no value input", values: map[string]semantic.OperatorValue{}, wantErr: true},
+			// A value read as a number is not a truth, and this implementation
+			// says so rather than reading 1 as true.
+			{name: "a value read as a number", values: map[string]semantic.OperatorValue{"value": {Number: big.NewRat(1, 1)}}, wantErr: true},
+		},
+	}
+	// tei.presence.is-present answers whether a record holds a value. The
+	// expectations are read from that definition: a record that holds a value
+	// satisfies "the value is present", and a record that holds none refutes
+	// it. An input the rule did not supply cannot be answered, so it is an
+	// error rather than a "no value".
+	presentInputWant := map[string][]struct {
+		name    string
+		present map[string]bool
+		want    bool
+		wantErr bool
+	}{
+		"tei.presence.is-present": {
+			{name: "the record holds a value", present: map[string]bool{"value": true}, want: true},
+			{name: "the record holds no value", present: map[string]bool{"value": false}, want: false},
+			{name: "no value input", present: map[string]bool{}, wantErr: true},
+		},
+	}
+	// tei.presence.every-present decides, over the rows of a relation, whether
+	// every row holds a value. Its expectations are the row states a reader
+	// reports: a row that holds a value, a row that holds none, and a row
+	// nobody read.
+	presentRowInputWant := map[string][]struct {
+		name string
+		rows map[string][]validationeval.PresenceReading
+		want validationeval.Tri
+	}{
+		"tei.presence.every-present": {
+			{name: "every row holds a value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValuePresent}},
+			}, want: validationeval.TriYes},
+			{name: "one row holds no value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValueNull}},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A counterexample that was seen is a counterexample however many
+			// rows around it were not read: section 8's rule about a witnessed
+			// refutation is the operator's own statement, and this implementation
+			// reports the certain answer it found.
+			{name: "a row that holds no value and a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValueNull}, {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriNo},
+			// Section 8.1: the empty relation is one example, and every row
+			// holding a value is true of no rows.
+			{name: "no rows", rows: map[string][]validationeval.PresenceReading{
+				"value": {},
+			}, want: validationeval.TriYes},
+		},
+	}
+	// tei.day.every-not-before decides days through the one value shape section
+	// 8.4 fixes, over the rows of a relation. Its expectations are the rows as
+	// the reader hands them over, each value carrying the type it was read as,
+	// and the answer the contract states for them.
+	typedRowInputWant := map[string][]struct {
+		name    string
+		rows    map[string][]validationeval.RowValueReading
+		want    validationeval.Tri
+		wantErr bool
+	}{
+		"tei.day.every-not-before": {
+			{name: "every day not before its deadline", rows: dayColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriYes},
+			{name: "one day before its own deadline", rows: dayColumns(
+				[2]string{"2026-04-01", "2026-04-05"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriNo},
+			{name: "a later deadline hides an earlier one", rows: dayColumns(
+				// The per-row comparison is what makes this TriNo: comparing the
+				// second day against the first deadline would also say TriNo, but
+				// comparing it against the last one would not.
+				[2]string{"2026-04-01", "2026-05-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: dayColumns(
+				[2]string{semantic.RowCellNoValue, "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: dayColumns(
+				[2]string{semantic.RowCellNotFetched, "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			// Section 8.1: the empty relation is one example. No row is before
+			// its deadline, so the answer is the operator's own.
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": {}, "deadline": {},
+			}, want: validationeval.TriYes},
+			{name: "columns of different lengths", rows: map[string][]validationeval.RowValueReading{
+				"value":    {dayCell("2026-04-01"), dayCell("2026-04-02")},
+				"deadline": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{
+				"deadline": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "no deadline input", rows: map[string][]validationeval.RowValueReading{
+				"value": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "a day nobody read is not a day", rows: map[string][]validationeval.RowValueReading{
+				"value":    {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Number: big.NewRat(20260401, 1)}}},
+				"deadline": {dayCell("2026-04-01")},
+			}, wantErr: true},
+		},
+		// The row forms of the text, truth and any implementations compare the
+		// rows the reader hands over. The expected answers are read from their
+		// definitions: the row form answers about the rows as the one-record form
+		// answers about one record, so the same counterexample settles it.
+		"tei.text.every-same-as": {
+			{name: "every row's texts are the same", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-2\""},
+			), want: validationeval.TriYes},
+			{name: "one row's texts differ", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-3\""},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{semantic.RowCellNotFetched, "\"B-2\""},
+			), want: validationeval.TriMaybe},
+			{name: "columns of different lengths", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), textCell("\"B-2\"")},
+				"other": {textCell("\"A-100\"")},
+			}, wantErr: true},
+			{name: "no other input", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\"")},
+			}, wantErr: true},
+		},
+		"tei.truth.every-is-true": {
+			{name: "every row holds true", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), truthCell("true")},
+			}, want: validationeval.TriYes},
+			{name: "one row holds false", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), truthCell("false")},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{}, wantErr: true},
+			{name: "a number is not a truth", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Number: big.NewRat(1, 1)}}},
+			}, wantErr: true},
+		},
+		"tei.any.every-same-as": {
+			{name: "every row's values are the same", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"\"100\"", "\"100\""},
+			), want: validationeval.TriYes},
+			{name: "a number and a text are not the same", rows: anyColumns(
+				[2]string{"100", "\"100\""},
+			), want: validationeval.TriNo},
+			{name: "one row's values differ", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"200", "100"},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{semantic.RowCellNotFetched, "100"},
+			), want: validationeval.TriMaybe},
+			{name: "no other input", rows: map[string][]validationeval.RowValueReading{
+				"value": {anyCell("100")},
+			}, wantErr: true},
+		},
 	}
 	seen := map[string]bool{}
 	for _, implementation := range validationeval.BuiltinImplementations() {
@@ -165,6 +506,26 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 					t.Fatalf("%s(%s)=%d, want %d", implementation.ID, tc.name, int(got), int(tc.want))
 				}
 			}
+		} else if implementation.ValueRows != nil {
+			cases, known := typedRowInputWant[implementation.ID]
+			if !known {
+				t.Fatalf("built-in implementation %s has no expected values in this test", implementation.ID)
+			}
+			for _, tc := range cases {
+				got, err := implementation.ValueRows(tc.rows)
+				if tc.wantErr {
+					if err == nil {
+						t.Fatalf("%s(%s)=%d err=nil, want an error", implementation.ID, tc.name, int(got))
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("%s(%s)=%d err=%v, want %d", implementation.ID, tc.name, int(got), err, int(tc.want))
+				}
+				if got != tc.want {
+					t.Fatalf("%s(%s)=%d, want %d", implementation.ID, tc.name, int(got), int(tc.want))
+				}
+			}
 		} else if implementation.Values != nil {
 			cases, known := typedInputWant[implementation.ID]
 			if !known {
@@ -185,13 +546,141 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 					t.Fatalf("%s(%s)=%v, want %v", implementation.ID, tc.name, got, tc.want)
 				}
 			}
+		} else if implementation.Presence != nil {
+			cases, known := presentInputWant[implementation.ID]
+			if !known {
+				t.Fatalf("built-in implementation %s has no expected values in this test", implementation.ID)
+			}
+			for _, tc := range cases {
+				got, err := implementation.Presence(tc.present)
+				if tc.wantErr {
+					if err == nil {
+						t.Fatalf("%s(%s)=%v err=nil, want an error", implementation.ID, tc.name, got)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("%s(%s)=%v err=%v, want %v", implementation.ID, tc.name, got, err, tc.want)
+				}
+				if got != tc.want {
+					t.Fatalf("%s(%s)=%v, want %v", implementation.ID, tc.name, got, tc.want)
+				}
+			}
+		} else if implementation.PresenceRows != nil {
+			cases, known := presentRowInputWant[implementation.ID]
+			if !known {
+				t.Fatalf("built-in implementation %s has no expected values in this test", implementation.ID)
+			}
+			for _, tc := range cases {
+				got, err := implementation.PresenceRows(tc.rows)
+				if err != nil {
+					t.Fatalf("%s(%s)=%d err=%v, want %d", implementation.ID, tc.name, int(got), err, int(tc.want))
+				}
+				if got != tc.want {
+					t.Fatalf("%s(%s)=%d, want %d", implementation.ID, tc.name, int(got), int(tc.want))
+				}
+			}
 		} else {
 			t.Fatalf("built-in implementation %s has no decision function", implementation.ID)
 		}
 	}
-	if len(seen) != len(singleInputWant)+len(multiInputWant)+len(rowInputWant)+len(typedInputWant) {
-		t.Fatalf("built-in implementations=%v, want exactly %d", seen, len(singleInputWant)+len(multiInputWant)+len(rowInputWant)+len(typedInputWant))
+	if len(seen) != len(singleInputWant)+len(multiInputWant)+len(rowInputWant)+len(typedInputWant)+len(typedRowInputWant)+len(presentInputWant)+len(presentRowInputWant) {
+		t.Fatalf("built-in implementations=%v, want exactly %d", seen, len(singleInputWant)+len(multiInputWant)+len(rowInputWant)+len(typedInputWant)+len(typedRowInputWant)+len(presentInputWant)+len(presentRowInputWant))
 	}
+}
+
+// textColumns builds the two text columns a rule hands to an implementation:
+// one row per pair, in the order written.
+func textColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading {
+	rows := map[string][]validationeval.RowValueReading{}
+	for _, pair := range pairs {
+		rows["value"] = append(rows["value"], textCell(pair[0]))
+		rows["other"] = append(rows["other"], textCell(pair[1]))
+	}
+	return rows
+}
+
+// anyColumns builds the two columns of an `any` input, one row per pair.
+func anyColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading {
+	rows := map[string][]validationeval.RowValueReading{}
+	for _, pair := range pairs {
+		rows["value"] = append(rows["value"], anyCell(pair[0]))
+		rows["other"] = append(rows["other"], anyCell(pair[1]))
+	}
+	return rows
+}
+
+// textCell reads one cell of a text column, in the writing section 8.3 fixes:
+// quotes around the text, and the two words for "no value" and "not read".
+func textCell(text string) validationeval.RowValueReading {
+	switch text {
+	case semantic.RowCellNoValue:
+		return validationeval.RowValueReading{State: validationeval.ValueNull}
+	case semantic.RowCellNotFetched:
+		return validationeval.RowValueReading{State: validationeval.ValueNotFetched}
+	}
+	value, err := semantic.ParseOperatorTextValue(text)
+	if err != nil {
+		panic(err)
+	}
+	return validationeval.RowValueReading{
+		State: validationeval.ValuePresent,
+		Value: semantic.OperatorValue{Text: &value},
+	}
+}
+
+// truthCell reads one cell of a truth column: the words true and false.
+func truthCell(text string) validationeval.RowValueReading {
+	value, err := semantic.ParseOperatorTruthValue(text)
+	if err != nil {
+		panic(err)
+	}
+	return validationeval.RowValueReading{
+		State: validationeval.ValuePresent,
+		Value: semantic.OperatorValue{Truth: &value},
+	}
+}
+
+// anyCell reads one cell of an `any` column, where the quoting decides the type.
+func anyCell(text string) validationeval.RowValueReading {
+	switch text {
+	case semantic.RowCellNoValue:
+		return validationeval.RowValueReading{State: validationeval.ValueNull}
+	case semantic.RowCellNotFetched:
+		return validationeval.RowValueReading{State: validationeval.ValueNotFetched}
+	}
+	value, err := semantic.ParseOperatorInputValue(semantic.OperatorInputAny, text)
+	if err != nil {
+		panic(err)
+	}
+	return validationeval.RowValueReading{State: validationeval.ValuePresent, Value: value}
+}
+
+// dayColumns builds the two columns a rule about days hands to an
+// implementation: one row per pair, in the order written.
+func dayColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading {
+	rows := map[string][]validationeval.RowValueReading{}
+	for _, pair := range pairs {
+		rows["value"] = append(rows["value"], dayCell(pair[0]))
+		rows["deadline"] = append(rows["deadline"], dayCell(pair[1]))
+	}
+	return rows
+}
+
+// dayCell reads one cell the way a reader hands it over: a day, a row that
+// holds no value, or a row nobody read.
+func dayCell(text string) validationeval.RowValueReading {
+	switch text {
+	case semantic.RowCellNoValue:
+		return validationeval.RowValueReading{State: validationeval.ValueNull}
+	case semantic.RowCellNotFetched:
+		return validationeval.RowValueReading{State: validationeval.ValueNotFetched}
+	}
+	day, err := semantic.ParseCalendarDate(text)
+	if err != nil {
+		panic(err)
+	}
+	return validationeval.RowValueReading{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Date: &day}}
 }
 
 // dayValues builds the values a rule about two days hands to an implementation.
@@ -366,4 +855,9 @@ func TestEveryAtMostReadsAbsentValuesUnderTheMappingItKnows(t *testing.T) {
 			t.Fatalf("an absent row answered %d; it must not be read as a value the implementation never received", int(got))
 		}
 	}
+}
+
+// anyPair builds the two inputs the shipped `tei.any.same-as` reads.
+func anyPair(value, other semantic.OperatorValue) map[string]semantic.OperatorValue {
+	return map[string]semantic.OperatorValue{"value": value, "other": other}
 }

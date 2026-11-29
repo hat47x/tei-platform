@@ -42,11 +42,12 @@ func SameOperatorCaseStates(left, right OperatorCase) bool {
 		if !present {
 			return false
 		}
-		// A presence input's cell states one of two words, which is not a
-		// decimal, so two cells state the same example when they are the same
-		// word. A decimal keeps the number comparison, which reads "5" and
-		// "5.0" as one number and never reads a word as one.
-		if IsOperatorCasePresenceWord(value) {
+		// A presence input's cell states one of two words, and a cell nobody
+		// read states the word for that, and neither is a decimal. Two such
+		// cells state the same example when they are the same word. A decimal
+		// keeps the number comparison, which reads "5" and "5.0" as one number
+		// and never reads a word as one.
+		if IsOperatorCasePresenceWord(value) || IsOperatorCaseNotFetchedWord(value) {
 			if value != other {
 				return false
 			}
@@ -81,6 +82,18 @@ func IsOperatorCasePresenceWord(text string) bool {
 		return true
 	}
 	return false
+}
+
+// IsOperatorCaseNotFetchedWord reports whether the text is the word a cell
+// writes when its value was not read.
+//
+// It is the same word the row-set example's reader carries
+// (`RowCellNotFetched`), and section 8.3 says the writing for "not read" does
+// not depend on the input's type, so a one-record example's cell may write it
+// too. It is not a decimal, so the one-record reader keeps it as written and
+// the Workspace reads it against the input's type.
+func IsOperatorCaseNotFetchedWord(text string) bool {
+	return text == RowCellNotFetched
 }
 
 // ParseOperatorCaseValue reads the decimal text of an example. It accepts an
@@ -119,10 +132,24 @@ func ParseOperatorCaseValue(text string) (*big.Rat, error) {
 	return value, nil
 }
 
-// SameOperatorCaseValue reports whether two example values are the same
-// number, however they are written ("0" and "0.0").
+// SameOperatorCaseValue reports whether two example cells state the same
+// value, however they are written.
+//
+// Two decimals are the same number ("0" and "0.0"). A cell of another type has
+// one writing per type (section 8.3: a date is YYYY-MM-DD, a text is in
+// double quotes, a truth is the word true or false), so it is the same value
+// only when the two cells are written the same. A decimal and a cell of
+// another type are never the same value: `100` and `"100"` state a number and a
+// text, which section 8.4 keeps apart, and a date is not the decimal its digits
+// happen to spell.
 func SameOperatorCaseValue(left, right string) bool {
 	a, errA := ParseOperatorCaseValue(left)
 	b, errB := ParseOperatorCaseValue(right)
-	return errA == nil && errB == nil && a.Cmp(b) == 0
+	if errA == nil && errB == nil {
+		return a.Cmp(b) == 0
+	}
+	// Neither is a decimal (or only one is): the writing decides. Two cells of
+	// the same non-decimal value are written identically, so equal text is the
+	// same value and different text is a different value.
+	return left == right
 }

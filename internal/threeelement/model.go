@@ -11,6 +11,32 @@ import (
 
 const schemaVersion = "tei.three-element.model/v0"
 
+// The closed vocabularies the model declares. They are package values, not
+// prose in a comment, so Validate can compare a document against them and a
+// test can pin the set: a comment cannot notice a value outside it (#6113).
+var (
+	// dataRelationKinds is the multiplicity of a data relation. one-to-many
+	// and many-to-one are the same edge read from each end, so the direction
+	// is Directed and both spellings are accepted.
+	dataRelationKindList = []string{"one-to-many", "many-to-one", "many-to-many", "one-to-one", "lookup"}
+	dataRelationKinds    = sliceToSet(dataRelationKindList)
+
+	// crossReferenceKinds is the typed reference between elements. It decides
+	// behaviour in GenerateCRUDGaps, so it is closed for the same reason.
+	crossReferenceKindList = []string{"business-to-function", "function-to-data", "data-to-data", "business-to-data"}
+	crossReferenceKinds    = sliceToSet(crossReferenceKindList)
+)
+
+// sliceToSet turns a vocabulary into a lookup set without a second list to keep
+// in step with the first.
+func sliceToSet(values []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		set[value] = struct{}{}
+	}
+	return set
+}
+
 // EffectReadOnly marks a projection that does not authorize source writes.
 const EffectReadOnly = "read-only"
 
@@ -35,11 +61,18 @@ type DataAttribute struct {
 }
 
 // DataRelation describes a directed or undirected relation between data entities.
+//
+// Kind is a closed vocabulary: one-to-many, many-to-one, many-to-many,
+// one-to-one, lookup. The first two are the same edge read from each end, which
+// is why the direction lives in Directed and why the earlier comment listing only
+// one-to-many was wrong: the shipped order-system fixture already writes
+// many-to-one (#6113). A value outside the set is reported by Validate as
+// UNKNOWN_RELATION_KIND.
 type DataRelation struct {
 	ID       string `json:"id"`
 	Name     string `json:"name,omitempty"`
 	TargetID string `json:"targetId"`
-	Kind     string `json:"kind"` // one-to-many | many-to-many | one-to-one | lookup
+	Kind     string `json:"kind"`
 	Directed bool   `json:"directed,omitempty"`
 	Role     string `json:"role,omitempty"`
 }
@@ -72,26 +105,41 @@ type BusinessElement struct {
 }
 
 // BusinessActivity describes one business activity and the functions it uses.
+//
+// Manual marks an activity a person performs without the system, which is a
+// legitimate element of the business model (the method contract keeps a
+// Function-less TaskAction). Before this field existed, every such activity was
+// reported as a missing Function mapping, so the same state the contract calls
+// legitimate was called a gap (#6113).
 type BusinessActivity struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	FunctionIDs []string `json:"functionIds,omitempty"`
+	Manual      bool     `json:"manual,omitempty"`
 }
 
 // CrossReference is a typed, directed or undirected relation between elements.
+//
+// Kind is a closed vocabulary: business-to-function, function-to-data,
+// data-to-data, business-to-data. GenerateCRUDGaps reads only
+// function-to-data, so the kind decides behaviour, not just how a row is
+// labelled; a value outside the set is reported by Validate as
+// UNKNOWN_CROSS_REF_KIND. FromKind and ToKind are the closed element kinds
+// business, function, data, reported as UNKNOWN_CROSS_REF_FROM/TO when they do
+// not resolve.
 type CrossReference struct {
 	ID       string `json:"id"`
-	Kind     string `json:"kind"` // business-to-function | function-to-data | data-to-data | business-to-data
+	Kind     string `json:"kind"`
 	FromID   string `json:"fromId"`
-	FromKind string `json:"fromKind"` // business | function | data
+	FromKind string `json:"fromKind"`
 	ToID     string `json:"toId"`
-	ToKind   string `json:"toKind"` // business | function | data
+	ToKind   string `json:"toKind"`
 	Role     string `json:"role,omitempty"`
 	Directed bool   `json:"directed,omitempty"`
 }
 
-// CRUDDefinition records one Function→Data CRUD mapping.
+// CRUDDefinition records one Function遶雁･ｪata CRUD mapping.
 type CRUDDefinition struct {
 	ID         string `json:"id"`
 	FunctionID string `json:"functionId"`
@@ -285,11 +333,67 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 				diags = append(diags, Diagnostic{Code: "EMPTY_ATTRIBUTE_ID", Severity: "error", Message: fmt.Sprintf("data %q has attribute with empty id", e.ID), SubjectIDs: []string{e.ID}})
 			}
 		}
+		// A duplicated nested identity is ambiguous the same way a duplicated
+		// top-level identity is: two declarations claim one name, and a
+		// projection that keeps either one answers for a declaration it did
+		// not choose (#6113). Empty ids are reported as empty, not as
+		// duplicates of each other.
+		attributePositions := map[string]int{}
+		for i, attr := range e.Attributes {
+			if attr.ID == "" {
+				continue
+			}
+			if first, exists := attributePositions[attr.ID]; exists {
+				diags = append(diags, Diagnostic{
+					Code:       "DUPLICATE_ATTRIBUTE_ID",
+					Severity:   "error",
+					Message:    fmt.Sprintf("data %q declares attribute id %q at positions %d and %d", e.ID, attr.ID, first, i+1),
+					SubjectIDs: []string{e.ID, attr.ID},
+				})
+			} else {
+				attributePositions[attr.ID] = i + 1
+			}
+		}
+		relationPositions := map[string]int{}
+		for i, rel := range e.Relations {
+			// A relation is the projection's identity now that DataDataCrossReference
+			// carries RelationID (#6118): an empty id leaves a row that names no
+			// declaration, so it is reported rather than silently projected.
+			if rel.ID == "" {
+				diags = append(diags, Diagnostic{
+					Code:       "EMPTY_RELATION_ID",
+					Severity:   "error",
+					Message:    fmt.Sprintf("data %q has relation with empty id at position %d", e.ID, i+1),
+					SubjectIDs: []string{e.ID},
+				})
+				continue
+			}
+			if first, exists := relationPositions[rel.ID]; exists {
+				diags = append(diags, Diagnostic{
+					Code:       "DUPLICATE_RELATION_ID",
+					Severity:   "error",
+					Message:    fmt.Sprintf("data %q declares relation id %q at positions %d and %d", e.ID, rel.ID, first, i+1),
+					SubjectIDs: []string{e.ID, rel.ID},
+				})
+			} else {
+				relationPositions[rel.ID] = i + 1
+			}
+		}
 		for _, rel := range e.Relations {
 			if rel.TargetID == "" {
 				diags = append(diags, Diagnostic{Code: "EMPTY_RELATION_TARGET", Severity: "error", Message: fmt.Sprintf("data relation %q has empty target", rel.ID), SubjectIDs: []string{e.ID, rel.ID}})
 			} else if _, ok := dataByID[rel.TargetID]; !ok {
 				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_TARGET", Severity: "warning", Message: fmt.Sprintf("data relation %q targets unknown data %q", rel.ID, rel.TargetID), SubjectIDs: []string{e.ID, rel.TargetID}})
+			}
+			// Kind decides how a relation is read, and the comment on the type
+			// states a closed set. An absent kind is an unknown multiplicity
+			// (a loss to report, not a claim outside the vocabulary), while a
+			// stated value outside the set is a declaration the model cannot
+			// interpret (#6113).
+			if rel.Kind == "" {
+				diags = append(diags, Diagnostic{Code: "MISSING_RELATION_KIND", Severity: "warning", Message: fmt.Sprintf("data relation %q on data %q states no kind, so its multiplicity is unknown", rel.ID, e.ID), SubjectIDs: []string{e.ID, rel.ID}})
+			} else if _, ok := dataRelationKinds[rel.Kind]; !ok {
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_KIND", Severity: "warning", Message: fmt.Sprintf("data relation %q on data %q has kind %q, which is not one of %s", rel.ID, e.ID, rel.Kind, strings.Join(dataRelationKindList, ", ")), SubjectIDs: []string{e.ID, rel.ID}})
 			}
 		}
 		if len(e.CompositeKey) > 0 {
@@ -355,11 +459,32 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if ref.ID == "" {
 			diags = append(diags, Diagnostic{Code: "EMPTY_CROSS_REF_ID", Severity: "error", Message: "cross-reference has empty id"})
 		}
+		// Kind selects behaviour in GenerateCRUDGaps, so an unknown value would
+		// make a reference silently ineligible for a rule that reads kinds.
+		if _, ok := crossReferenceKinds[ref.Kind]; !ok {
+			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_KIND", Severity: "error", Message: fmt.Sprintf("cross-reference %q has kind %q, which is not one of %s", ref.ID, ref.Kind, strings.Join(crossReferenceKindList, ", ")), SubjectIDs: []string{ref.ID}})
+		}
 		if _, ok := resolveSubject(ref.FromKind, ref.FromID, dataByID, fnByID, busByID); !ok {
 			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_FROM", Severity: "warning", Message: fmt.Sprintf("cross-reference %q from unknown %s/%s", ref.ID, ref.FromKind, ref.FromID), SubjectIDs: []string{ref.ID, ref.FromID}})
 		}
 		if _, ok := resolveSubject(ref.ToKind, ref.ToID, dataByID, fnByID, busByID); !ok {
 			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_TO", Severity: "warning", Message: fmt.Sprintf("cross-reference %q to unknown %s/%s", ref.ID, ref.ToKind, ref.ToID), SubjectIDs: []string{ref.ID, ref.ToID}})
+		}
+	}
+	crossRefPositions := map[string]int{}
+	for i, ref := range m.CrossReferences {
+		if ref.ID == "" {
+			continue
+		}
+		if first, exists := crossRefPositions[ref.ID]; exists {
+			diags = append(diags, Diagnostic{
+				Code:       "DUPLICATE_CROSS_REF_ID",
+				Severity:   "error",
+				Message:    fmt.Sprintf("cross-reference id %q is declared at positions %d and %d", ref.ID, first, i+1),
+				SubjectIDs: []string{ref.ID},
+			})
+		} else {
+			crossRefPositions[ref.ID] = i + 1
 		}
 	}
 
@@ -372,6 +497,22 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		}
 		if !crud.Create && !crud.Read && !crud.Update && !crud.Delete {
 			diags = append(diags, Diagnostic{Code: "EMPTY_CRUD_DEFINITION", Severity: "warning", Message: fmt.Sprintf("CRUD %q has no operations", crud.ID), SubjectIDs: []string{crud.ID}})
+		}
+	}
+	crudPositions := map[string]int{}
+	for i, crud := range m.CRUDDefinitions {
+		if crud.ID == "" {
+			continue
+		}
+		if first, exists := crudPositions[crud.ID]; exists {
+			diags = append(diags, Diagnostic{
+				Code:       "DUPLICATE_CRUD_ID",
+				Severity:   "error",
+				Message:    fmt.Sprintf("CRUD definition id %q is declared at positions %d and %d", crud.ID, first, i+1),
+				SubjectIDs: []string{crud.ID},
+			})
+		} else {
+			crudPositions[crud.ID] = i + 1
 		}
 	}
 
@@ -417,7 +558,20 @@ func (m ThreeElementModel) CopyDiagnostics(diags []Diagnostic) ThreeElementModel
 	return m
 }
 
-// UnusedData returns data IDs that have no CRUD references from any function.
+// UnusedData returns data IDs that no Function reaches.
+//
+// "Reaches" is every declared reference this package can see: a
+// Function.Operations entry, an explicit CRUDDefinition whose Function
+// resolves, a DataRelation to the element, or a CrossReference ending at it.
+// Reporting only the Function and CRUD paths made one model answer two ways:
+// a Data element that a DataRelation points at was "unused" here while
+// AnalyzeImpact listed the same relation as a dependency (#6113).
+//
+// This is a statement about the model document, not about the application:
+// the method contract's section 29.1 separates "no reference observed" from
+// "not used", and a model file cannot close the sources, runtime, or
+// disclosure a "not used" claim would need. A Consumer must not promote this
+// list to a deletion or a runtime-freedom conclusion.
 func (m ThreeElementModel) UnusedData() []string {
 	_, fnByID, _ := m.Index()
 	used := map[string]bool{}
@@ -426,12 +580,31 @@ func (m ThreeElementModel) UnusedData() []string {
 			used[op.DataID] = true
 		}
 	}
-	// An explicit-only CRUD mapping is still a Function→Data reference.
+	// An explicit-only CRUD mapping is still a Function遶雁･ｪata reference.
 	// Only a uniquely resolved Function proves usage; unknown/ambiguous
 	// Function IDs must not hide an otherwise unused Data element.
 	for _, crud := range m.CRUDDefinitions {
 		if _, ok := fnByID[crud.FunctionID]; ok {
 			used[crud.DataID] = true
+		}
+	}
+	// A relation is a declared reference to the target. Counting only the
+	// Function and CRUD paths made the same Data element unused in this
+	// projection and a dependency in AnalyzeImpact.
+	for _, d := range m.DataElements {
+		for _, rel := range d.Relations {
+			if rel.TargetID != "" {
+				used[rel.TargetID] = true
+			}
+		}
+	}
+	for _, ref := range m.CrossReferences {
+		// Only a reference that names Data as its target is a Data reference.
+		// Counting by ToID alone would let two elements of different kinds
+		// share an id and mark the Data one used by a reference that points at
+		// the other kind (#6113).
+		if ref.ToKind == "data" && ref.ToID != "" {
+			used[ref.ToID] = true
 		}
 	}
 	var out []string
@@ -465,13 +638,20 @@ func (m ThreeElementModel) UnreferencedFunctions() []string {
 	return out
 }
 
-// MissingBusinessFunctionMapping returns business activities with empty function lists.
+// MissingBusinessFunctionMapping returns business activities that declare no
+// Function and are not marked manual.
+//
+// An activity with no Function can be a manual step, which the method contract
+// keeps as a legitimate element. Reporting every such activity as a missing
+// mapping told a Consumer that a correct business model had a gap, so an
+// activity is reported here only when it is neither linked to a Function nor
+// declared manual (#6113).
 func (m ThreeElementModel) MissingBusinessFunctionMapping() []string {
 	_, _, busByID := m.Index()
 	var out []string
 	for _, bus := range busByID {
 		for _, act := range bus.Activities {
-			if len(act.FunctionIDs) == 0 {
+			if len(act.FunctionIDs) == 0 && !act.Manual {
 				out = append(out, act.ID)
 			}
 		}
