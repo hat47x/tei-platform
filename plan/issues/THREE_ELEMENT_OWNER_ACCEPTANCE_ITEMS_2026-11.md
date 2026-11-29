@@ -53,6 +53,18 @@
    - GenerateCRUDTableは宣言されたFunction-Data関係からCRUD表を生成するが、「全ての必要なCRUDが宣言されている」ことを保証するのは静的解析の限界である。
    - 不足検出（CRUDGap）はCrossReferenceとの比較による候補提示に留まる。
 
+6. **読まれない宣言（2026-11-30追記、#6212・#6217・#6222）**
+   - モデル文書に書けるのに、このパッケージの非テストコードから読まれず、応答にも出ない欄がある。**宣言が黙って無視される**と、著者は「書いたのに反映されていない」ことを知らない。
+   - **既に対処した欄**:
+     - `Effect`: 語彙外の値で `UNKNOWN_MODEL_EFFECT`（warning）。語彙は `read-only` だけ（write 効果を評価する読者が居ないため）。
+     - `DataAttribute.Type` が空: `EMPTY_ATTRIBUTE_TYPE`（warning）。
+     - `DataAttribute.Key` と `Nullable` の同時真: `NULLABLE_KEY_ATTRIBUTE`（warning）。
+   - **未対処で残る欄**: `DataAttribute.Name`、`DataRelation.Name`、`BusinessActivity.Description`、`ThreeElementModel.Description`、`ThreeElementModel.Diagnostics`。いずれも表示専用または保存専用で、`Key`/`Nullable` のような**組み合わせで意味が変わる組を持たない**ため、優先度を低く見て別Issueへ送る。`Diagnostics` は**保存値を写さず毎回計算する**方針（`internal/documentdraft/diagram.go` のコメント）であり、保存欄を読まないことは欠陥ではない。
+   - **判断が要る点**:
+     - `type` の語彙（閉集合か自由記述か）は #1126 の担当。
+     - `type` 未宣言を warning にしたため、repo 外の型を書いていないモデルに警告が付く。三要素モデルの型宣言を必須とするかは仕様に明記されていない。
+     - 語彙外の `Effect` を warning にしたため、`warningCount == 0` を前提にする Consumer があると影響を受ける。
+
 ## 次のステップ
 
 - [ ] Ownerによる上記事項の受理
