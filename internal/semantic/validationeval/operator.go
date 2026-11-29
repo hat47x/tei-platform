@@ -389,6 +389,15 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 				if example.Inputs != nil {
 					text = example.Inputs[input.Name]
 				}
+				// Section 8.3: the writing for "not read" does not depend on the
+				// input's type, so a cell that states it says nobody read this
+				// input rather than stating a value the type's parser should read.
+				// An example that leaves an input unread cannot be checked against
+				// an implementation, so the check stops here with that reason
+				// instead of inventing a value the author never wrote.
+				if semantic.IsOperatorCaseNotFetchedWord(text) {
+					return fmt.Errorf("operator %s has an example whose input %q was not read; an implementation is not asked about a value nobody read", contract.ID, input.Name)
+				}
 				value, err := semantic.ParseOperatorInputValue(input.Type, text)
 				if err != nil {
 					return fmt.Errorf("operator %s has an unreadable example for input %q, which is read as %s: %w", contract.ID, input.Name, input.Type, err)
