@@ -186,6 +186,23 @@ func TestHostReinspectAfterSameByteSourceMove(t *testing.T) {
 		len(before.Value.Sources.References) != 1 || len(before.Value.Sources.Artifacts) != 1 {
 		t.Fatalf("first Host Inspect: %+v", before)
 	}
+	// The selected service opts in to a fresh Source read. A fixed cached
+	// projection cannot satisfy this conditional operation (separate test).
+	selectedCalls := 0
+	selected, err := NewReadOnlyWithFactory([]string{root}, func(trustedRoot string) (RootServices, error) {
+		return RootServices{Inspection: sourceResolvingInspectionService{
+			root: trustedRoot, calls: &selectedCalls,
+		}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selectedBeforeMove := selected.InspectSubjectAtSnapshot(
+		"workspace-1", subjectKind, subjectID, before.Value.SnapshotFingerprint)
+	if !selectedBeforeMove.OK || selectedBeforeMove.Value == nil ||
+		selectedBeforeMove.Value.SnapshotFingerprint != before.Value.SnapshotFingerprint {
+		t.Fatalf("selected current-source Inspector rejected original snapshot: %+v", selectedBeforeMove)
+	}
 	// A previously observed Source/World snapshot is usable before relocation.
 	currentBeforeMove := host.InspectSubjectAtSnapshot(
 		"workspace-1", subjectKind, subjectID, before.Value.SnapshotFingerprint)
@@ -237,6 +254,25 @@ func TestHostReinspectAfterSameByteSourceMove(t *testing.T) {
 		stale.Failure.Kind != "business_rejection" ||
 		stale.Failure.Retryable != "not_retryable" || stale.Failure.EffectUnknown {
 		t.Fatalf("Host reused the stale Source/World snapshot: %+v", stale)
+	}
+	// The Host-selected Inspector must exercise its source-reading contract.
+	// Comparing only the selected Provider's cached fingerprints would have
+	// accepted the old token after a same-byte Source relocation.
+	selectedStale := selected.InspectSubjectAtSnapshot(
+		"workspace-1", subjectKind, subjectID, before.Value.SnapshotFingerprint)
+	if selectedStale.OK || selectedStale.Value != nil || selectedStale.Failure == nil ||
+		selectedStale.Failure.Code != "STALE_SNAPSHOT" ||
+		selectedStale.Failure.Kind != "business_rejection" ||
+		selectedStale.Failure.Retryable != "not_retryable" || selectedStale.Failure.EffectUnknown {
+		t.Fatalf("selected Inspector reused stale Source after move: %+v", selectedStale)
+	}
+	selectedFresh := selected.InspectSubjectAtSnapshot(
+		"workspace-1", subjectKind, subjectID, after.Value.SnapshotFingerprint)
+	if !selectedFresh.OK || selectedFresh.Value == nil ||
+		selectedFresh.Value.SnapshotFingerprint != after.Value.SnapshotFingerprint ||
+		selectedFresh.Value.Sources.References[0].ArtifactPath != after.Value.Sources.References[0].ArtifactPath ||
+		selectedCalls != 3 {
+		t.Fatalf("selected Inspector did not re-read new Source: %+v calls=%d", selectedFresh, selectedCalls)
 	}
 	currentAfterMove := host.InspectSubjectAtSnapshot(
 		"workspace-1", subjectKind, subjectID, after.Value.SnapshotFingerprint)
