@@ -39,6 +39,10 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 
 	for index, input := range inputs {
 		attribute := rule.Attribute
+		mapping := ""
+		if index == 0 {
+			mapping = input.AbsentAs
+		}
 		if index > 0 {
 			assignment := findInputAssignment(rule, input.Name)
 			if assignment == nil {
@@ -56,6 +60,12 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 				continue
 			}
 			attribute = core.CanonicalID(assignment.Value)
+			// The rule's assignment names the mapping it read the input
+			// under; the declaration's own mapping applies only where the
+			// rule states none for this input.
+			if assignment.AbsentAs != "" {
+				mapping = assignment.AbsentAs
+			}
 		}
 		reading, readErr := readTypedRows(rule, input, source, core.CanonicalID(rule.Relation), attribute)
 		if readErr != nil {
@@ -79,6 +89,13 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 				reason = stopped
 			}
 			continue
+		}
+		// A row that certainly holds no value is read under the mapping the
+		// declaration offers and the rule names, when the implementation that
+		// decides this operator states that name (decision section 8.7). A row
+		// nobody read is not absent, so the mapping is never applied to it.
+		if mapped := withTypedAbsentMapping(column, mapping, implementation.AbsentValue); mapped != nil {
+			column = mapped
 		}
 		rows[input.Name] = column
 		if index == 0 {
@@ -150,4 +167,40 @@ func firstTypedRowReason(attribute core.CanonicalID, rows []RowValueReading) *Un
 		}
 	}
 	return nil
+}
+
+// withTypedAbsentMapping rewrites the rows that certainly hold no value under the
+// mapping the rule named, when the selected implementation states that name
+// (decision section 8.7). A row whose value is replaced becomes present with the
+// mapped value, so the operator sees a value instead of an absence; a mapping
+// this implementation cannot read leaves the row as it was, so the absence keeps
+// its own reason. A row nobody read is not absent, so it is never rewritten.
+//
+// It returns nil when there is nothing to rewrite, which keeps the caller from
+// copying a column for no reason.
+func withTypedAbsentMapping(rows []RowValueReading, mapping string, absentValue func(string) (*semantic.OperatorValue, bool)) []RowValueReading {
+	if mapping == "" || absentValue == nil {
+		return nil
+	}
+	mapped, ok := absentValue(mapping)
+	if !ok || mapped == nil {
+		return nil
+	}
+	held := *mapped
+	if held.Number != nil {
+		held.Number = new(big.Rat).Set(held.Number)
+	}
+	var out []RowValueReading
+	for index, row := range rows {
+		if row.State != ValueNull {
+			continue
+		}
+		if out == nil {
+			out = make([]RowValueReading, len(rows))
+			copy(out, rows)
+		}
+		out[index] = RowValueReading{State: ValuePresent, Value: held}
+	}
+	return out
+
 }

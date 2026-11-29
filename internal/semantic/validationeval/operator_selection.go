@@ -616,6 +616,18 @@ func BuiltinImplementations() []NamedImplementation {
 				}
 				return TriYes, nil
 			},
+			// A row that holds no text is read as `empty` -- the text of length
+			// zero -- only when the declaration (or the rule) states that name.
+			// It is the same name tei.text.same-as states, because the two
+			// implementations answer the same question about one record and
+			// about every row (decision section 8.7).
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "empty" {
+					return nil, false
+				}
+				empty := ""
+				return &semantic.OperatorValue{Text: &empty}, true
+			},
 		},
 		{
 			// tei.truth.every-is-true decides "every row's truth holds". It is
@@ -654,6 +666,18 @@ func BuiltinImplementations() []NamedImplementation {
 					return TriMaybe, nil
 				}
 				return TriYes, nil
+			},
+			// A row that holds no truth is read as `false` only when the
+			// declaration (or the rule) states that name. It is the same name
+			// tei.truth.is-true states, because the two implementations answer
+			// the same question about one record and about every row (decision
+			// section 8.7).
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "false" {
+					return nil, false
+				}
+				notHeld := false
+				return &semantic.OperatorValue{Truth: &notHeld}, true
 			},
 		},
 		{
