@@ -66,6 +66,11 @@ type NamedImplementation struct {
 	// reports that this implementation cannot read that mapping. A shipped
 	// implementation that states none leaves every absence undecided.
 	Absent func(mapping string) (*big.Rat, bool)
+	// AbsentValue reads an absent value of a typed input under the mapping the
+	// rule named, and states the type it was read as (decision section 8.7).
+	// A shipped implementation that states none leaves a typed absence
+	// undecided.
+	AbsentValue func(mapping string) (*semantic.OperatorValue, bool)
 }
 
 // ImplementationSelection is one choice of a composition: this operator is
@@ -700,8 +705,21 @@ func BuiltinImplementations() []NamedImplementation {
 			// of length zero, so a record that holds it and a record that holds
 			// no text are different states and only the first is asked about
 			// here (decision section 8.3).
+			//
+			// A text input may declare `absent as empty`: the empty text is a
+			// value of length zero, and it is what "the record holds no text"
+			// is read as when the rule names that mapping (decision section
+			// 8.7). It is not the same as a record that holds no value, which
+			// stays undecided unless the rule names the mapping.
 			ID:    "tei.text.same-as",
 			Input: semantic.OperatorInputText,
+			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
+				if mapping != "empty" {
+					return nil, false
+				}
+				text := ""
+				return &semantic.OperatorValue{Text: &text}, true
+			},
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				value, ok := values["value"]
 				if !ok {
@@ -926,6 +944,7 @@ func ResolveImplementations(selected []ImplementationSelection, available []Name
 		// one named mapping; the rule names which mapping it wants, so the
 		// reader is carried as it is.
 		implementation.Absent = match.Absent
+		implementation.AbsentValue = match.AbsentValue
 		out = append(out, implementation)
 	}
 	return out, nil

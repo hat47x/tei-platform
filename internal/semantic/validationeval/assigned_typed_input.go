@@ -1,6 +1,7 @@
 package validationeval
 
 import (
+	"errors"
 	"fmt"
 
 	"tei/internal/core"
@@ -22,7 +23,7 @@ import (
 // the reader is not asked about it.
 //
 // The second and third results are the value and the reason there is none.
-func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource) (semantic.OperatorValue, *Undecided, error) {
+func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, absent func(string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, *Undecided, error) {
 	assignment := findInputAssignment(rule, input.Name)
 	if assignment == nil {
 		return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s does not assign operator %s input %q; every input after the first must be assigned", rule.ID, rule.Operator, input.Name)
@@ -39,7 +40,7 @@ func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInp
 		return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s assigns operator %s input %q an unreadable attribute %q",
 			rule.ID, rule.Operator, input.Name, assignment.Value)
 	}
-	return readAssignedTypedValue(rule, input, source, attribute)
+	return readAssignedTypedValue(rule, input, source, attribute, absent)
 }
 
 // readTypedConstant reads one input's constant in the spelling its declared type
@@ -132,7 +133,7 @@ func anyValueOf(spelled semantic.SpelledValue) (semantic.OperatorValue, error) {
 //
 // A reader that cannot read the declared type is an error, so a rule is refused
 // rather than answered from a value it never held.
-func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, attribute core.CanonicalID) (semantic.OperatorValue, *Undecided, error) {
+func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, attribute core.CanonicalID, absent func(string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, *Undecided, error) {
 	switch input.Type {
 	case semantic.OperatorInputText:
 		reader, ok := source.(StatefulTextSource)
@@ -144,7 +145,7 @@ func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInp
 		if err != nil {
 			return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s cannot evaluate attribute %s: %w", rule.ID, attribute, err)
 		}
-		return presentTypedReading(rule, attribute, reading.State, func() semantic.OperatorValue {
+		return typedReadingOrAbsent(rule, input, attribute, reading.State, absent, func() semantic.OperatorValue {
 			text := reading.Value
 			return semantic.OperatorValue{Text: &text}
 		})
@@ -158,7 +159,7 @@ func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInp
 		if err != nil {
 			return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s cannot evaluate attribute %s: %w", rule.ID, attribute, err)
 		}
-		return presentTypedReading(rule, attribute, reading.State, func() semantic.OperatorValue {
+		return typedReadingOrAbsent(rule, input, attribute, reading.State, absent, func() semantic.OperatorValue {
 			truth := reading.Value
 			return semantic.OperatorValue{Truth: &truth}
 		})
@@ -179,7 +180,7 @@ func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInp
 			// reader that produced it is named here instead.
 			return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s: the reader reports attribute %s as holding a value no type reads; a value of an `any` input says its type", rule.ID, attribute)
 		}
-		return presentTypedReading(rule, attribute, reading.State, func() semantic.OperatorValue {
+		return typedReadingOrAbsent(rule, input, attribute, reading.State, absent, func() semantic.OperatorValue {
 			value := reading.Value
 			return semantic.OperatorValue{Any: &value}
 		})
@@ -203,3 +204,64 @@ func presentTypedReading(rule semantic.Validation, attribute core.CanonicalID, s
 		return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s: the reader reports attribute %s in the unknown state %q", rule.ID, attribute, state)
 	}
 }
+
+// typedReadingOrAbsent turns a typed reading into the value, the absent value
+// the rule named, or the reason there is neither.
+//
+// A record that certainly holds no value is the one case a mapping applies to
+// (section 5 and 8.7): a value nobody read is unknown, so no mapping rewrites
+// it. When the rule named a mapping the implementation cannot read, the absence
+// keeps its own reason instead of becoming a value nobody wrote.
+func typedReadingOrAbsent(rule semantic.Validation, input semantic.OperatorInputDeclaration, attribute core.CanonicalID, state ValueState, absent func(string) (*semantic.OperatorValue, bool), value func() semantic.OperatorValue) (semantic.OperatorValue, *Undecided, error) {
+	if state != ValueNull || input.AbsentAs == "" || absent == nil {
+		return presentTypedReading(rule, attribute, state, value)
+	}
+	mapped, err := readTypedAbsent(rule, input, input.AbsentAs, absent)
+	if errors.Is(err, errNoTypedAbsent) {
+		// The implementation cannot read this name, so the absence keeps the
+		// record's own reason rather than being read as a value it never held.
+		return presentTypedReading(rule, attribute, state, value)
+	}
+	if err != nil {
+		return semantic.OperatorValue{}, nil, err
+	}
+	return mapped, nil, nil
+}
+
+// readTypedAbsent reads an absent value of a typed input under the mapping the
+// rule named (decision section 8.7).
+//
+// It is asked only when the record certainly holds no value: a value nobody read
+// stays unknown, and a mapping that rewrote it would decide a rule from a value
+// that was never read (section 5). The mapping states the type as well as the
+// value, so an implementation that names a type other than the input's
+// declaration is refused rather than read as the input's type.
+//
+// The second result is nil when no mapping applies, or when the implementation
+// cannot read that name; the caller then keeps the absence's own reason.
+func readTypedAbsent(rule semantic.Validation, input semantic.OperatorInputDeclaration, mapping string, absent func(string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, error) {
+	if mapping == "" || absent == nil {
+		return semantic.OperatorValue{}, errNoTypedAbsent
+	}
+	value, ok := absent(mapping)
+	if !ok || value == nil {
+		return semantic.OperatorValue{}, errNoTypedAbsent
+	}
+	if !value.Valid() {
+		return semantic.OperatorValue{}, fmt.Errorf("semantic validation %s reads operator %s input %q as the absent value %q, which carries no value of one type",
+			rule.ID, rule.Operator, input.Name, mapping)
+	}
+	if value.Kind() != input.Type {
+		// The mapping names the type the absent value is read as, and an input
+		// declared as one type is never handed a value of another: an `empty`
+		// text is not a day, and reading it as one would answer a question
+		// about a value the record never held.
+		return semantic.OperatorValue{}, fmt.Errorf("semantic validation %s reads operator %s input %q as the absent value %q, which is read as %s, but the input is declared as %s",
+			rule.ID, rule.Operator, input.Name, mapping, value.Kind(), input.Type)
+	}
+	return *value, nil
+}
+
+// errNoTypedAbsent is the sentinel a caller tests to mean "no mapping applies
+// here": the rule named none, or the implementation cannot read that name.
+var errNoTypedAbsent = errors.New("no typed absent value under this mapping")

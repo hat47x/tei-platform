@@ -13,14 +13,16 @@ import (
 // value the rule never gets: the read stays undecided. Refusing the declaration
 // keeps the Source honest until those paths read it.
 //
-// The expectations come from that asymmetry, not from the code.
+// The expectations come from that asymmetry, not from the code. A text input is
+// the one typed kind whose mapping the shipped reader now reads, so it is
+// accepted and pinned by its own test.
 func TestAValueAbsentMappingIsRefusedOnATypedInput(t *testing.T) {
 	declarations := []struct {
 		name string
 		kind string
 	}{
 		{name: "a calendar day", kind: "date"},
-		{name: "a text", kind: "text"},
+
 		{name: "a truth", kind: "truth"},
 		{name: "an any value", kind: "any"},
 	}
@@ -39,7 +41,7 @@ func TestAValueAbsentMappingIsRefusedOnATypedInput(t *testing.T) {
 		}
 		var found bool
 		for _, issue := range issues {
-			if !strings.Contains(issue.Msg, "only a number input reads an absent value through a mapping") {
+			if !strings.Contains(issue.Msg, "no shipped implementation reads an absent value of that type through a mapping") {
 				continue
 			}
 			found = true
@@ -69,5 +71,21 @@ func TestAValueAbsentMappingIsStillAcceptedOnANumberInput(t *testing.T) {
 	}
 	if _, issues := syntax.RuleNamespace(parsed.File); len(issues) != 0 {
 		t.Fatalf("a mapping on a number input was refused: %v", issues)
+	}
+}
+
+// A text input states the `empty` mapping and the shipped `tei.text.same-as`
+// reads it as the empty text, so the declaration is accepted here.
+func TestAValueAbsentMappingIsAcceptedOnATextInput(t *testing.T) {
+	src := "namespace sales\n\n" +
+		"operator sales.op_text:\n" +
+		"  takes value: text\n" +
+		"  takes other: text absent as empty\n"
+	parsed, err := syntax.ParseRuleAuthoringAnchored(src)
+	if err != nil {
+		t.Fatalf("the declaration did not parse: %v", err)
+	}
+	if _, issues := syntax.RuleNamespace(parsed.File); len(issues) != 0 {
+		t.Fatalf("the empty mapping on a text input was refused: %v", issues)
 	}
 }

@@ -130,11 +130,19 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 			// silently ignored — the rule would stay undecided where the
 			// declaration promised a value. Refusing it keeps the Source honest
 			// until the typed paths read it (#4359).
-			if inputType != semantic.OperatorInputNumber && inputType != semantic.OperatorInputPresence && inp.AbsentAs != "" {
+			//
+			// A text input is the one typed kind that now reads a mapping: the
+			// shipped `tei.text.same-as` states the name `empty` and reads it
+			// as the empty text (decision section 8.7). The declaration is
+			// accepted here; a name the selected implementation does not state
+			// leaves the absence undecided at evaluation rather than being
+			// read as a value nobody wrote.
+			if inputType != semantic.OperatorInputNumber && inputType != semantic.OperatorInputPresence &&
+				inputType != semantic.OperatorInputText && inp.AbsentAs != "" {
 				issues = append(issues, RuleConversionIssue{
 					RuleID: operator.ID, Span: inp.AbsentAsSpan,
 					Msg: "operator " + string(operator.ID) + " declares value-absent mapping " + inp.AbsentAs +
-						" on the " + string(inp.Word) + " input " + inp.Name + "; only a number input reads an absent value through a mapping today, so this mapping would be declared and never read",
+						" on the " + string(inp.Word) + " input " + inp.Name + "; no shipped implementation reads an absent value of that type through a mapping today, so this mapping would be declared and never read",
 				})
 				continue
 			}

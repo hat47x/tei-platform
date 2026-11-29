@@ -1,6 +1,7 @@
 package validationeval
 
 import (
+	"errors"
 	"fmt"
 
 	"tei/internal/core"
@@ -84,8 +85,21 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			values[input.Name] = semantic.OperatorValue{Date: &day}
 		case ValueNull:
 			// A record that holds no day for this attribute has no value to
-			// ask the operator about. The decision is undecided, and the reason
-			// is the record's own.
+			// ask the operator about unless the rule named a mapping the
+			// implementation reads (decision section 8.7). A mapping that the
+			// implementation does not read leaves the record's own reason rather
+			// than inventing a day, and a value nobody read is never rewritten
+			// (section 5).
+			if input.AbsentAs != "" && implementation.AbsentValue != nil {
+				mapped, absentErr := readTypedAbsent(rule, input, input.AbsentAs, implementation.AbsentValue)
+				if absentErr == nil {
+					values[input.Name] = mapped
+					continue
+				}
+				if !errors.Is(absentErr, errNoTypedAbsent) {
+					return Decision{}, absentErr
+				}
+			}
 			return Decision{Undecided: &Undecided{Reason: UndecidedValueNull, Attribute: attribute}}, nil
 		case ValueNotFetched:
 			return Decision{Undecided: &Undecided{Reason: UndecidedValueNotFetched, Attribute: attribute}}, nil
