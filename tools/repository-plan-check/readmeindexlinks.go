@@ -13,6 +13,7 @@ package plancheck
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -69,4 +70,48 @@ func isRelativeRepositoryLink(target string) bool {
 		}
 	}
 	return !filepath.IsAbs(filepath.FromSlash(target))
+}
+
+// CheckEveryReadmeLinksResolve walks root and runs CheckReadmeLinksResolve on
+// every README.md it finds, so a directory added later is covered without
+// editing a list.
+//
+// The walk skips .git and node_modules: the first is not documentation, and the
+// second is installed dependency content whose internal links are not this
+// repository's to keep. Everything else is fair game, including a nested Go
+// module's README, because a link that does not resolve misleads a reader
+// wherever it sits.
+func CheckEveryReadmeLinksResolve(root string) ([]string, error) {
+	var problems []string
+	count := 0
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if name == ".git" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.Name() != "README.md" {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		found, readErr := CheckReadmeLinksResolve(dir)
+		if readErr != nil {
+			return readErr
+		}
+		count++
+		for _, problem := range found {
+			problems = append(problems, filepath.ToSlash(dir)+"/"+problem)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(problems)
+	return problems, nil
 }
