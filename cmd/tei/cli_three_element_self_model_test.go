@@ -282,3 +282,84 @@ func TestSelfModelREAFunctionsReadEvidenceNotTheModel(t *testing.T) {
 		}
 	}
 }
+
+// Only rea-compare reads a CandidateSet; rea-intake and rea-candidates WRITE one.
+// The fixture claimed both of them read it, which is the same class of error as
+// claiming a read that never happens (PR #6273). The distinction matters because
+// a reader would take "R" as "this command consumes the artefact".
+func TestSelfModelREAFunctionsDoNotClaimToReadTheCandidateSet(t *testing.T) {
+	model := loadSelfModel(t)
+	_, fnByID, _ := model.Index()
+
+	for _, id := range []string{"reaIntake", "reaCandidates"} {
+		fn, ok := fnByID[id]
+		if !ok {
+			t.Fatalf("Function element %q missing", id)
+		}
+		for _, op := range fn.Operations {
+			if op.DataID == "candidateSet" {
+				t.Errorf("%s claims to read a CandidateSet, but it writes one", id)
+			}
+		}
+	}
+	// rea-compare is the consumer of the two sets, so it must still say so.
+	compare, ok := fnByID["reaCompare"]
+	if !ok {
+		t.Fatalf("Function element reaCompare missing")
+	}
+	readsSet := false
+	for _, op := range compare.Operations {
+		if op.DataID == "candidateSet" && strings.Contains(op.Operations, "R") {
+			readsSet = true
+		}
+	}
+	if !readsSet {
+		t.Fatalf("reaCompare does not declare that it reads a CandidateSet")
+	}
+}
+
+// No Data description may claim that "every subcommand" reads it: the REA
+// subcommands decode external evidence, and rea-compare reads no model at all.
+func TestSelfModelDoesNotClaimEverySubcommandReadsTheModel(t *testing.T) {
+	model := loadSelfModel(t)
+	for _, data := range model.DataElements {
+		if strings.Contains(strings.ToLower(data.Description), "every subcommand") {
+			t.Fatalf("data %q claims every subcommand reads it: %q", data.ID, data.Description)
+		}
+	}
+	// Positive half: the description must still say which commands do read it,
+	// so the field is not simply emptied.
+	for _, data := range model.DataElements {
+		if data.ID != "threeElementModel" {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(data.Description), "model-reading") {
+			t.Fatalf("threeElementModel no longer says who reads it: %q", data.Description)
+		}
+	}
+}
+
+// The evidence attributes are nested objects, not text. Declaring them text
+// would tell a reader that a provider is a string.
+func TestSelfModelEvidenceAttributesAreDeclaredAsObjects(t *testing.T) {
+	model := loadSelfModel(t)
+	for _, data := range model.DataElements {
+		if data.ID != "attemptEvidence" {
+			continue
+		}
+		types := map[string]string{}
+		for _, attr := range data.Attributes {
+			types[attr.ID] = attr.Type
+		}
+		for _, field := range []string{"provider", "subject", "normalizedResult"} {
+			if types[field] != "object" {
+				t.Fatalf("attemptEvidence.%s type = %q, want object", field, types[field])
+			}
+		}
+		// rootDigestAgreement is emitted on every attempt (no omitempty), so the
+		// description must not leave it out.
+		if _, ok := types["rootDigestAgreement"]; !ok {
+			t.Fatalf("attemptEvidence does not declare rootDigestAgreement, which is always emitted")
+		}
+	}
+}

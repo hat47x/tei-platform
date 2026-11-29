@@ -50,7 +50,7 @@ var (
 	// implementation never interprets the type, so the vocabulary records the
 	// spellings the model may state; a value outside it is reported so a
 	// document cannot claim a type the reader would have to guess (#6113).
-	dataAttributeTypeList = []string{"text", "number", "boolean", "date", "list", "identifier", "decimal"}
+	dataAttributeTypeList = []string{"text", "number", "boolean", "date", "list", "identifier", "decimal", "object"}
 	dataAttributeTypes    = sliceToSet(dataAttributeTypeList)
 )
 
