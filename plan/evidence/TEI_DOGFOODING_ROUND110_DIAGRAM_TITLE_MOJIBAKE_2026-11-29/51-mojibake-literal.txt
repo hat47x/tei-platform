@@ -1,0 +1,18 @@
+  $ tei model document-draft -workspace W -document-kind three-element-diagram -model m.json
+  {"ok":true,"result":{"documentKind":"three-element-diagram",
+   "title":"闕ｳ闃ｽ・ｦ竏ｫ・ｴ・ｰ陋ｻ繝ｻ譴ｵ陜暦ｽｳ: sales", ...}}
+
+The literal in internal/documentdraft/diagram.go:
+  return "闕ｳ闃ｽ・ｦ竏ｫ・ｴ・ｰ陋ｻ繝ｻ譴ｵ陜暦ｽｳ: " + name
+
+Other Japanese literals in the same package are correct:
+  "仕様書（" + itoa(len(sections)) + "章）"
+  string(subject.ID) + " — 要素説明"
+
+History: git log -S on the garbled text finds 03dabdf79 (PR #6126) rewriting the line.
+The version BEFORE it was also unreadable (different bytes). So no correct Japanese
+version exists in history, and cp932/shift_jis/euc_jp round trips all fail:
+the original words are unknown, so I do not guess them.
+
+Tests: grep -rn 'buildDiagramTitle' --include='*_test.go' -> 0 hits.
+       no test asserts the three-element-diagram title.
