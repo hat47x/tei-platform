@@ -355,9 +355,25 @@ func ruleToValidationWithInputs(
 	}
 	declared, known := declaredInputs[core.CanonicalID(rule.Operator.Text)]
 	if !known {
-		// The operator is not declared in this source, so its input names are
-		// unknown here; only the value check applies.
-		return refuseAssignedInputs(rule)
+		// The operator is declared in another source, so its input names are
+		// unknown here. The assignment is carried into the semantic validation
+		// anyway: that model has a place for it (semantic.Validation.Inputs),
+		// and the Workspace, which sees every source, checks the names against
+		// the declaration it found. Refusing here would say the meaning has no
+		// place for an input value, which is not true.
+		validation, issue := ruleToValidationScoped(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)])
+		if issue != nil {
+			return validation, issue
+		}
+		validation.Inputs = make([]semantic.ValidationInputAssignment, len(rule.Inputs))
+		for i, assignment := range rule.Inputs {
+			validation.Inputs[i] = semantic.ValidationInputAssignment{
+				Name:     assignment.Name,
+				Value:    assignment.Value,
+				AbsentAs: assignment.AbsentAs,
+			}
+		}
+		return validation, nil
 	}
 	for _, assignment := range rule.Inputs {
 		input, declaredInput := declaredInputFor(declared, assignment.Name)
@@ -429,19 +445,6 @@ func ruleToValidationWithInputs(
 		}
 	}
 	return validation, nil
-}
-
-// refuseAssignedInputs refuses a rule that assigns an operator input. The
-// meaning has no field for the value yet, so converting would drop it.
-func refuseAssignedInputs(rule RuleAuthoring) (semantic.Validation, *RuleConversionIssue) {
-	if len(rule.Inputs) == 0 {
-		return ruleToValidation(rule)
-	}
-	return semantic.Validation{}, &RuleConversionIssue{
-		RuleID: rule.ID, Span: rule.Inputs[0].NameSpan,
-		Msg: "the meaning has no place for an operator input value yet; " +
-			"a rule that assigns an input cannot be converted until the normalization carries it",
-	}
 }
 
 // assignmentValueTypeIssue refuses a value whose spelling is not the one the
