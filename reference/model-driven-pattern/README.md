@@ -96,6 +96,15 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |
 | U8 | 画面生成 | `-format html`は既存の汎用描画。宣言から生成した画面ではない | 画面生成の接続は別段階 |
 
+## CI と文書制約（2026-11-30 追記）
+
+`repository-health` は初回 failure、修正後 pass（15分16秒）。失敗は `plan/NOW.md` の行数制限（`TestNowStaysUnderOneHundredLines`）で、この参照実装の結び付けを追加したことで100行を超えたためである。対処は一行の参照へ縮めること。
+
+- **制限のある文書を編集するときは、その検査を先に確認する。** 制限は散文ではなく検査である。
+- **ローカルの`ok`はCIの結論ではない。** plan-checkはローカルで通った後にCIで失敗した。
+
+検証: `gh pr checks 6257` 6件すべてpass。検収6試験はPASSのまま。
+
 ## 非目標と限界
 
 - この参照は製品Runtimeでも標準画面生成器でもありません。`verification/`のGoはHost側の合成であり、`custom go` adapterの一例です。
