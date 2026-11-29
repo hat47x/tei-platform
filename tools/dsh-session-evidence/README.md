@@ -22,6 +22,11 @@ H2（Tool-only）／H3（Product Skill付き）比較試験の**証拠を取得�
 ```bash
 # 0. 回帰テスト（合成のみ）
 node --test "tools/dsh-session-evidence/*.test.mjs"
+#    CIでは tools/repository-node-tests が同じ3ファイルを実行する（#6110）
+#   collect-session.test.mjs は zlib.zstdCompressSync で合成ログを作るため、
+#   zstd を提供する Node（24系で確認）が必要。Node 20.20.2 では
+#   この関数が無く2件が失敗する（実測、2026-11-29）。試験対象のコードは
+#   zstd 非対応の Node でも動くが、この回帰テストは動かない。
 
 # 1. 腕ごとのステージングRootを組む（H2: Skill無し / H3: Skill付き）
 node tools/dsh-session-evidence/build-participant-root.mjs \
