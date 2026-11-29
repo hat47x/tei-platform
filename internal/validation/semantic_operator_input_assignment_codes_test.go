@@ -76,6 +76,15 @@ func TestSemanticOperatorInputAssignmentCodesAreProduced(t *testing.T) {
 				{Name: "high", Value: "100"},
 			}
 		}, "SEMANTIC_VALIDATION_OPERATOR_INPUT_DOUBLE_BOUND", "sales.order_line.within_range"},
+		// A constant is written in the spelling its input's type takes. The
+		// authoring surface checks this only when the declaration is in the
+		// same source, so the World is where a cross-source constant is read.
+		{"a rule assigns a constant that is not written as the input's type", func(w *ir.World) {
+			w.Semantics[0].Validations[0].Inputs = []semantic.ValidationInputAssignment{
+				{Name: "low", Value: "not-a-number"},
+				{Name: "high", Value: "100"},
+			}
+		}, "SEMANTIC_VALIDATION_OPERATOR_INPUT_VALUE_TYPE_MISMATCH", "sales.order_line.within_range"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

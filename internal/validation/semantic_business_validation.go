@@ -549,6 +549,35 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							))
 							continue
 						}
+						// A constant is written in the spelling its input's
+						// type takes (section 8.3). The authoring surface checks
+						// it when the declaration is in the same source; when
+						// the declaration is elsewhere it cannot, because it does
+						// not know the input's type. This is the first place that
+						// knows both, so a constant that is not written as the
+						// input's type is refused here instead of reaching the
+						// reader, which would refuse it with a message about the
+						// read rather than about the cell.
+						if !isCanonicalReference(assignment.Value) &&
+							!semantic.IsOperatorCasePresenceWord(assignment.Value) &&
+							!semantic.IsOperatorCaseNotFetchedWord(assignment.Value) {
+							inputType := declaredInputType(operator, assignment.Name)
+							if inputType != "" {
+								if _, err := semantic.ParseOperatorInputValue(inputType, assignment.Value); err != nil {
+									out = append(out, errFor(
+										ruleSubject,
+										"SEMANTIC_VALIDATION_OPERATOR_INPUT_VALUE_TYPE_MISMATCH",
+										"operator semantic validation %s assigns input %q of operator %s the value %q, which is not written as %s: %v",
+										rule.ID, assignment.Name, rule.Operator, assignment.Value, inputType, err,
+									))
+									// The input was assigned, so it is not also
+									// reported as unassigned: the author has one
+									// thing to fix, not two.
+									assignedInputs[assignment.Name] = true
+									continue
+								}
+							}
+						}
 						assignedInputs[assignment.Name] = true
 					}
 					// Every declared input except the first, which the subject
