@@ -25,6 +25,10 @@ type Registration struct {
 	// for an implementation the Host did not verify to do that, so its text stays
 	// hidden.
 	CanonicalMessages bool
+	// CurrentSourceInspect is set only by a trusted Host that verified the
+	// linked Inspector function reads the current authoritative Workspace.
+	// A Provider ID, matching response or cached snapshot is insufficient.
+	CurrentSourceInspect bool
 }
 
 // Selected is the typed authoring-side Inspector invoked after existing
@@ -100,6 +104,31 @@ func (s *Selected) Inspect(subject sourceindex.Subject) (operations.SubjectInspe
 		return operations.SubjectInspection{}, err
 	}
 	if err := operations.ValidateInspectionProjection(subject, value); err != nil {
+		return operations.SubjectInspection{}, err
+	}
+	return value, nil
+}
+
+// InspectAtSnapshot is available only when the composing Host verified a
+// linked Inspector that resolves the current Source on each invocation.
+// This is a read-only precondition, never a Source Writer qualification.
+func (s *Selected) InspectAtSnapshot(subject sourceindex.Subject, expectedSnapshot string) (operations.SubjectInspection, error) {
+	if s == nil || s.coordinator == nil {
+		return operations.SubjectInspection{}, errors.New("inspector selected service unavailable")
+	}
+	if !s.registration.CurrentSourceInspect {
+		return operations.SubjectInspection{}, &operations.InspectionError{
+			Code:    operations.InspectionSnapshotUnsupported,
+			Message: "selected Inspector does not support current Source snapshot inspection",
+		}
+	}
+	// Inspect retains selection, binding, Host guard, workspace origin and
+	// projection checks. For this explicitly pinned reader it loads Source anew.
+	value, err := s.Inspect(subject)
+	if err != nil {
+		return operations.SubjectInspection{}, err
+	}
+	if err := operations.CheckInspectionSnapshot(value.WorldFingerprint, value.SourceIndexFingerprint, expectedSnapshot); err != nil {
 		return operations.SubjectInspection{}, err
 	}
 	return value, nil
