@@ -12,7 +12,7 @@ H2（Tool-only）／H3（Product Skill付き）比較試験の**証拠を取得�
 | `build-participant-root.mjs` | 参加者Sessionに見せる**唯一の内容**（固定バイナリ・公開Workspace byteコピー・固定Task・H3はProduct Skill）を組み、digestのmanifestを書く。pin不一致は**build拒否** |
 | `sync-participant-slot.mjs` | 各Session前に、固定slotパスへステージング内容を**検証済みコピー**（byte digest・件数の全件照合。腕残留は拒否） |
 | `run-dsh-session.mjs` | 独立したDSH Sessionを1本起動し、CLI・起動引数・cwd・exit code・stdout/stderr（byte digest）・Session ID・usage・最終回答・永続Session Logを1件のrun記録に束縛する。`--collect-only`で保存済み証拠から再構成できる |
-| `collect-session.mjs` | 永続Session Log（`session.v4.jsonl.zstd`）の**全zstd frame**を展開し、Tool call↔resultのcallId相関、TEI argv分類（PowerShell変数・call operator対応）、Skill Tool呼出し、切詰め・混在stderr・exit suffixの判別、model identity（provider解決後model）を抽出する |
+| `collect-session.mjs` | 永続Session Log（`session.v4.jsonl.zstd`）の**全zstd frame**を展開し、Tool call↔resultのcallId相関、TEI argv分類（PowerShell変数・call operator対応）、Skill Tool呼出し、切詰め・混在stderr・exit suffixの判別、model identity（provider解決後model）、Session系譜（`parentSessionId`・`origin`・`delegationDepth`・`agentPreset`・`isSeeded`）を抽出する |
 | `build-trial-group.mjs` | run記録からSK-02 Checker投入用のtrial-group JSONを組み立てる（観測値を隠さず・書き換えない） |
 | `score-answers.mjs` | 最終回答に対するExpected必須項目の機械事前点検（Reviewer採点の補助） |
 | `collect-session.test.mjs` 等 | 上記の**独立回帰テスト**（合成fixtureのみ。実Session・実Provider・実Product応答は使わない） |
@@ -52,6 +52,11 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
 
 - **全frame展開**: 連結zstd frameのうち先頭だけを展開する単一frame復号は
   後続frameを落とす偽陰性になる（TEI #2515 H6-E6の観測）。全frame展開を検証する
+- **Session系譜**: 子agentとして起動したSessionは、起動元と**別の作業単位**である。
+  親の`toolCalls`と子の`toolCalls`を「1 Sessionの件数」として足すと二重計数になるため、
+  ヘッダの`parentSession`・`origin`・`delegationDepth`・`agentPreset`・`isSeeded`を
+  `parentSessionId`・`origin`・`delegationDepth`・`agentPreset`・`isSeeded`として記録し、
+  親子をidから推測させない。`delegationDepth`が0で親が無いものが最上位Session
 - **call/result相関**: 件数が一致してもcallId対応しないものをunpairedとして記録
   （過去の「Tool call 56／result 55」を型として保持）
 - **切詰め**: pruner閾値（8,192文字）ちょうどのstdout、またはJSONがparseできない
