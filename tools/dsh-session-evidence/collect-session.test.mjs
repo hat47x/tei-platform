@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, sha256hex } from "./collect-session.mjs";
+import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex } from "./collect-session.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -235,6 +235,42 @@ test("a go run invocation is counted once in the Session summary", () => {
   assert.equal(out.counts.teiInvocations, 1);
   assert.equal(out.teiInvocations[0].command, "version");
   assert.equal(out.teiInvocations[0].viaGoRun, true);
+});
+
+test("two commands chained in one pwsh call are two invocations", () => {
+  // The same shape a Session writes when it prints a help page and then
+  // validates: `go run ./cmd/tei operations -h ...; ...; go run ./cmd/tei
+  // validate ...`. Counting only the first undercounted the CLI use, and the
+  // recorded argv carried the second command's tokens as the first's
+  // arguments (observed in a real Session log before this test).
+  const command = "go run ./cmd/tei operations -h 2>&1 | Select-Object -First 40; echo '==='; go run ./cmd/tei validate -workspace reference/standard-crud/workspace";
+  const log = SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_two", "pwsh", JSON.stringify({ command }))
+    + toolResultEvent(11, 1, 1, "call_two", "{}");
+  const out = collectSession(log);
+  assert.equal(out.counts.teiInvocations, 2);
+  assert.deepEqual(out.teiInvocations.map((t) => t.command), ["operations", "validate"]);
+  assert.deepEqual(out.teiInvocations[0].argv, ["go", "run", "./cmd/tei", "operations", "-h"]);
+  assert.equal(out.teiInvocations[1].workspace, "reference/standard-crud/workspace");
+
+  // One invocation may be a pipe (`2>&1 | Out-File ...`); the tokens after the
+  // pipe are the shell's, not the CLI's.
+  const piped = collectSession(SESSION_HEADER
+    + toolCallEvent(12, 1, 1, "call_pipe", "pwsh", JSON.stringify({ command: "go run ./cmd/tei validate -workspace w 2>&1 | Out-File -Encoding utf8 out.json" }))
+    + toolResultEvent(13, 1, 1, "call_pipe", "{}"));
+  assert.equal(piped.counts.teiInvocations, 1);
+  assert.deepEqual(piped.teiInvocations[0].argv, ["go", "run", "./cmd/tei", "validate", "-workspace", "w"]);
+});
+
+test("classifyTeiInvocations returns every start in one argv", () => {
+  const argv = ["go", "run", "./cmd/tei", "operations", "-h", ";", "tei.exe", "inspect", "-workspace", "ws"];
+  const found = classifyTeiInvocations(argv);
+  assert.equal(found.length, 2);
+  assert.equal(found[0].command, "operations");
+  assert.equal(found[0].viaGoRun, true);
+  assert.equal(found[1].command, "inspect");
+  assert.equal(found[1].workspace, "ws");
+  assert.equal(found[1].viaGoRun, false);
 });
 
 test("out-of-family TEI invocation and mixed workspace targets are surfaced", () => {

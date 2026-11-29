@@ -550,6 +550,37 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							continue
 						}
 						assignedInputs[assignment.Name] = true
+						// The value an assignment states is read in the type its
+						// declaration gives (section 8.3). The authoring surface
+						// checks this when the operator is declared in the same
+						// source; here the declaration is in hand whichever
+						// source wrote it, so a constant of the wrong type is
+						// refused rather than read as one it never was. An
+						// attribute reference names a column, and the column's
+						// type is the read's business outside the rule (#4359).
+						declared := operatorInputByName(operator, assignment.Name)
+						if declared != nil && !isCanonicalReference(assignment.Value) {
+							if !isWrittenInTheDeclaredType(*declared, assignment.Value) {
+								out = append(out, errFor(
+									ruleSubject,
+									"SEMANTIC_VALIDATION_OPERATOR_INPUT_VALUE_TYPE",
+									"operator semantic validation %s assigns operator %s input %q the value %q, which is not written as %s",
+									rule.ID, rule.Operator, assignment.Name, assignment.Value, declared.Type,
+								))
+							}
+						}
+						// A rule may read an absent value only the way the
+						// declaration stated for that input. A mapping the
+						// declaration never gave for this input is refused here
+						// rather than silently unused (#4359).
+						if declared != nil && assignment.AbsentAs != "" && assignment.AbsentAs != declared.AbsentAs {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_MAPPING_UNDECLARED",
+								"operator semantic validation %s reads the absent value of operator %s input %q as %q, which that input does not declare",
+								rule.ID, rule.Operator, assignment.Name, assignment.AbsentAs,
+							))
+						}
 					}
 					// Every declared input except the first, which the subject
 					// supplies, has to be assigned: an input nobody assigned is
@@ -932,4 +963,42 @@ func ruleSubjectInputName(operator semantic.Operator) string {
 		return "value"
 	}
 	return operator.Inputs[0].Name
+}
+
+// operatorInputByName returns the declaration of one named input, or nil when the
+// operator declares no input of that name. An unnamed single input answers to
+// "value", which is the name a rule writes for it.
+func operatorInputByName(operator semantic.Operator, name string) *semantic.OperatorInputDeclaration {
+	for index := range operator.Inputs {
+		input := &operator.Inputs[index]
+		declaredName := input.Name
+		if declaredName == "" {
+			declaredName = "value"
+		}
+		if declaredName == name {
+			return input
+		}
+	}
+	if len(operator.Inputs) == 0 && name == "value" {
+		return &semantic.OperatorInputDeclaration{Name: "value", Type: operator.Input}
+	}
+	return nil
+}
+
+// isWrittenInTheDeclaredType reports whether the constant an assignment states is
+// written the way section 8.3 fixes for the input's type.
+//
+// The word for "not read" is a cell of every type, so a value assignment that
+// states it is accepted rather than read as a value of that type. A presence
+// input's constant is one of its two words (section 8.3); a presence input reads
+// whether a value is there, so a decimal is not one of them.
+func isWrittenInTheDeclaredType(declared semantic.OperatorInputDeclaration, value string) bool {
+	if semantic.IsOperatorCaseNotFetchedWord(value) {
+		return true
+	}
+	if declared.Type == semantic.OperatorInputPresence {
+		return semantic.IsOperatorCasePresenceWord(value)
+	}
+	_, err := semantic.ParseOperatorInputValue(declared.Type, value)
+	return err == nil
 }

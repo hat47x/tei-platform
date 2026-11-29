@@ -174,16 +174,36 @@ export function unwrapCmd(argv) {
  *  merely mentions tei as an argument is not treated as an invocation. */
 export function classifyTeiArgv(argv) {
   if (!Array.isArray(argv) || argv.length === 0) return { family: "unobserved", tei: false, workspace: null };
-  let start = -1;
-  let argvStart = -1;
-  let viaGoRun = false;
-  for (let i = 0; i < argv.length; i++) {
+  const found = findTeiInvocationStarts(argv);
+  if (found.length === 0) return { family: "not-tei", tei: false, workspace: null, argvStart: -1 };
+  return classifyFromStart(argv, found[0]);
+}
+
+/** All TEI invocations inside one shell command line.
+ *
+ *  One PowerShell tool call can run more than one process: a model pipes the
+ *  CLI through `2>&1 | Out-File ...`, and it also chains two commands with
+ *  `;`. Recording only the first one undercounts (a Session that ran
+ *  `go run ./cmd/tei operations -h; ...; go run ./cmd/tei validate ...` is two
+ *  invocations, not one) and stores the second command's tokens as arguments
+ *  of the first. */
+export function classifyTeiInvocations(argv) {
+  if (!Array.isArray(argv) || argv.length === 0) return [];
+  return findTeiInvocationStarts(argv).map((start) => classifyFromStart(argv, start));
+}
+
+/** Find every place in argv where a TEI invocation begins. */
+function findTeiInvocationStarts(argv) {
+  const starts = [];
+  let i = 0;
+  while (i < argv.length) {
     const t = argv[i];
-    if (typeof t !== "string" || t.length === 0) return { family: "unobserved", tei: false, workspace: null };
-    if (isTeiToken(t) && (i === 0 || ["&", ";", "|", "&&", "||"].includes(argv[i - 1]))) {
-      start = i;
-      argvStart = i;
-      break;
+    if (typeof t !== "string" || t.length === 0) break;
+    const afterSeparator = i === 0 || ["&", ";", "|", "&&", "||"].includes(argv[i - 1]);
+    if (isTeiToken(t) && afterSeparator) {
+      starts.push({ argvStart: i, start: i, viaGoRun: false });
+      i = invocationEnd(argv, i + 1) + 1;
+      continue;
     }
     // `go run <.../cmd/tei>` is unambiguous: the three-token shape names the
     // TEI CLI entry package, and the tokens before it are shell setup
@@ -191,17 +211,29 @@ export function classifyTeiArgv(argv) {
     // preceding separator would miss a command written as
     // `cd repo; $env:GOFLAGS=...; go run ./cmd/tei ...`.
     if (isGoRunTeiAt(argv, i)) {
-      start = i + 2;
-      argvStart = i;
-      viaGoRun = true;
-      break;
+      starts.push({ argvStart: i, start: i + 2, viaGoRun: true });
+      i = invocationEnd(argv, i + 3) + 1;
+      continue;
     }
+    i += 1;
   }
-  if (start < 0) return { family: "not-tei", tei: false, workspace: null, argvStart: -1 };
+  return starts;
+}
+
+/** Index of the first separator token at or after `from`, or argv.length. */
+function invocationEnd(argv, from) {
+  for (let i = from; i < argv.length; i++) {
+    if (SEPARATORS.has(argv[i])) return i;
+  }
+  return argv.length;
+}
+
+function classifyFromStart(argv, { argvStart, start, viaGoRun }) {
   const rest = argv.slice(start + 1);
   let cmd = null;
   let workspace = null;
   const args = [];
+  const end = invocationEnd(argv, start + 1);
   for (let i = 0; i < rest.length; i++) {
     const t = rest[i];
     if (SEPARATORS.has(t)) break;
@@ -226,7 +258,7 @@ export function classifyTeiArgv(argv) {
   else if (cmd && ALLOWED_FAMILY.has(cmd)) family = "allowed-family";
   else if (cmd === null) family = "no-command";
   else family = "outside-initial-readonly-profile";
-  return { family, tei: true, workspace, command: cmd, argvStart, viaGoRun };
+  return { family, tei: true, workspace, command: cmd, argvStart, argvEnd: end, viaGoRun };
 }
 
 function safeJsonParse(s) {
@@ -317,16 +349,19 @@ export function collectSession(logText, options = {}) {
     };
     if (c.tool === "pwsh" && c.arguments && typeof c.arguments.command === "string") {
       const argv = unwrapCmd(tokenizeCommand(resolvePowerShellVars(c.arguments.command)));
-      const cls = classifyTeiArgv(argv);
-      if (cls.tei) {
-        // record the invocation from the executable (or `go run`) onward, so
+      const invocations = classifyTeiInvocations(argv);
+      if (invocations.length > 0) {
+        // record each invocation from the executable (or `go run`) onward, so
         // the stored argv is the command line that actually ran (assignments
-        // and operators dropped)
-        const invocationArgv = cls.argvStart >= 0 ? argv.slice(cls.argvStart) : argv;
-        row.teiInvocation = {
-          argv: invocationArgv, family: cls.family, command: cls.command ?? null,
+        // and operators dropped). One tool call can hold more than one.
+        row.teiInvocations = invocations.map((cls) => ({
+          argv: cls.argvStart >= 0 ? argv.slice(cls.argvStart, cls.argvEnd) : argv,
+          family: cls.family, command: cls.command ?? null,
           workspace: cls.workspace, viaGoRun: cls.viaGoRun === true,
-        };
+        }));
+        // The first invocation keeps the single-invocation field so existing
+        // summaries (and callers that read one argv) stay meaningful.
+        row.teiInvocation = row.teiInvocations[0];
       }
     }
     if (c.tool === "skill" && c.arguments && typeof c.arguments.name === "string") {
@@ -389,12 +424,14 @@ export function collectSession(logText, options = {}) {
   calls.push(...callsOut);
 
   // --- TEI invocation summary --------------------------------------------
-  const teiInvocations = calls.filter((c) => c.teiInvocation).map((c) => ({
-    callId: c.callId, argv: c.teiInvocation.argv, family: c.teiInvocation.family,
-    command: c.teiInvocation.command, workspace: c.teiInvocation.workspace,
-    viaGoRun: c.teiInvocation.viaGoRun === true,
+  // One tool call can run more than one CLI command, so the summary flattens
+  // per-invocation rows and counts each command once.
+  const teiInvocations = calls.flatMap((c) => (c.teiInvocations ?? []).map((inv) => ({
+    callId: c.callId, argv: inv.argv, family: inv.family,
+    command: inv.command, workspace: inv.workspace,
+    viaGoRun: inv.viaGoRun === true,
     resultReceived: c.resultReceived, resultBytes: c.resultBytes,
-  }));
+  })));
   const outsideFamily = teiInvocations.filter((t) => t.family !== "allowed-family");
   const workspaces = [...new Set(teiInvocations.map((t) => t.workspace).filter((w) => typeof w === "string" && w.length > 0))];
 
