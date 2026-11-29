@@ -3930,3 +3930,53 @@ PERSISTENCE_UNDECLARED_SEMANTIC_DEPENDENCY  ... does not declare uses semantic e
 ### 位置付け
 
 **「設計者が次に書くべきものを答えられるか」を問うた回**で、答えは**「半分」**だった。**直前の2エラーは直し方を名指ししていた**のに、**0件のときだけ何も言わない**という非対称を見つけた。
+
+## 107. 第106ラウンド（2026-11-29）: `desired-schema` に `mappingCount` を足し、#5511 の案Aを実装した
+
+前ラウンドが起票した [#5511](https://github.com/hat47x/tei-platform/issues/5511) の**案Aを実装**した。生出力は[第106ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND106_DESIRED_SCHEMA_MAPPING_COUNT_2026-11-29/README.md)にある。
+
+### 委任と差し戻し（この回の要点）
+
+`step-cc` シム経由で **Step 3.7 Flash に実装を委任**し、**Step 5 Preview に独立レビューを委任**した。Step 3.7 は3ファイルの差分を返したが、**そのままでは統合できなかった**。
+
+| # | 委任先の誤り | 判定 |
+| --- | --- | --- |
+| 1 | `MappingCount = len(snapshot.Tables)` | **表の数を「マッピング数」として出した**。`realizeDesiredTables` は1 mapping につき1 table を append するので**今日は偶然一致するが、意味は「表の数」**。将来 mapping が複数表を生む変更で**静かに嘘になる** |
+| 2 | `physical.SchemaSnapshot` に欄を足した | **観測スキーマの生産者と型を共有**（`internal/artifact/ddlcheck.go:115`、`internal/index/observed.go`）。観測スナップショットに mapping は無く、**そこに 0 が出るのは偽の陳述** |
+
+**私は委任先の差分を破棄し、自分で書き直した。** `cmd/tei/main.go` の**このコマンドの出力にだけ**応答型を挟む:
+
+```go
+type desiredSchemaResponse struct {
+    physical.SchemaSnapshot
+    MappingCount int `json:"mappingCount"`
+}
+```
+
+`countDatabaseMappings` は**`realizeDesiredTables` と同じフィルタ**（`m.Database == databaseID`）で数える。**型を共有しないので観測経路は一切変わらない。**
+
+### 実測
+
+| ケース | 出力 |
+| --- | --- |
+| `equip_core`（0件） | `{"database":"equip_core","mappingCount":0}` |
+| `sales_core`（2件） | `{"database":"sales_core","tables":[...],"mappingCount":2}` |
+| `-format sql` | **変化なし** |
+
+### 変異試験（片方は通ってしまう）
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | `MappingCount` フィールドを削る | **build failed** — *壊れた変異は証拠にならない* |
+| M2 | `len(snap.Tables)` に戻す（委任先の誤り） | **PASS** |
+
+**M2 が落ちないことを記録する。** この経路では両者が同値であり、**テストで区別できない**。区別できるのは**観測経路に欄が出ないこと**で、それは**型を共有しない設計**で担保している（テストでは観測できない）。
+
+### NOT RUN
+
+- 実 PostgreSQL への DDL 適用。
+- **Step 5 Preview のレビューは2回とも途中で打ち切られ、結果を得られていない。本ラウンドの判定は私自身の測定であり、独立レビューではない。**
+
+### 位置付け
+
+**委任した成果物を、そのまま採らなかった回**である。Step 3.7 の差分は**動いていた**（テストも通った）が、**名前と実体、型の共有という2点で誤っていた**。**「動く」と「正しい」は別**であり、**委任先の出力は私が読んで判定する対象であって、事実ではなかった**。
