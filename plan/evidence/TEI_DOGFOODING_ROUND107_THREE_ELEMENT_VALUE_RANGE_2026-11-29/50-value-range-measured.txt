@@ -1,0 +1,12 @@
+# Values checked by Validate() (internal/threeelement/model.go), measured via CLI:
+
+  DataRelation.Kind        "frobnicate" -> ok, 0 errors, 0 warnings
+  DataAttribute.Type       "frobnicate" -> ok, 0 errors, 0 warnings
+  ThreeElementModel.Effect "write-allowed" -> ok, 0 errors, 0 warnings
+  BusinessElement.Role     "frobnicate" -> ok, 0 errors, 0 warnings
+  CrossReference.Kind      "frobnicate" -> ok, 0 errors (UNKNOWN_CROSS_REF_TO is about the target id)
+  FunctionOperation.Operations "Z" -> UNKNOWN_OPERATION_LETTER (error)   <- the only range check
+
+Baseline: a well-formed model on tei.three-element.model/v0 is accepted;
+an unknown FIELD is refused by DisallowUnknownFields (decode.go:37).
+So unknown fields are refused and unknown VALUES are accepted.
