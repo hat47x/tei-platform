@@ -347,6 +347,14 @@ func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID
 		switch {
 		case !written:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
+		// Section 8.3 fixes the two words a presence cell states: `present` means
+		// the row holds a value and `absent` means it holds none. The word is
+		// read before the fallback below, or `absent` would be answered as a
+		// value that is there, which states the opposite of what the author
+		// wrote. The one-record reader was corrected for this in #6133 and the
+		// row-set reader was not.
+		case row[column].Text == semantic.OperatorCasePresenceAbsent:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
 		case row[column].Text == "":
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
 		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
