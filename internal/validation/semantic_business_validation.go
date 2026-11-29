@@ -684,6 +684,51 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					}
 				}
 
+				// The same question for a rule about one record. Its named inputs
+				// read columns of the record, and an input of a kind the column
+				// cannot supply fails the whole read the same way. Measured: a
+				// `truth` input assigned a `std.date` column, and a `number` input
+				// assigned a `std.code` column, both passed validate and then
+				// failed the read with VIEW_EXECUTION_FAILED (#4359).
+				//
+				// The row-scoped case above refuses what it can see, so this
+				// block covers the one-record shape and leaves that one alone
+				// rather than reporting one assignment twice.
+				if (rule.Relation == "" || !operatorReadsEachRow(operator)) && len(rule.Inputs) > 0 {
+					for _, assignment := range rule.Inputs {
+						if !isCanonicalReference(assignment.Value) {
+							continue
+						}
+						column, err := core.ParseCanonicalID(assignment.Value)
+						if err != nil {
+							continue
+						}
+						columnAttribute, present := attributes[column]
+						if !present {
+							continue // an unknown column is reported elsewhere
+						}
+						inputType := declaredInputType(operator, assignment.Name)
+						if inputType == semantic.OperatorInputNumber && !isNumericType(columnAttribute.TypeRef) {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_REQUIRES_NUMERIC_ATTRIBUTE",
+								"operator semantic validation %s reads input %q from %s, which takes a number, but has type %s",
+								rule.ID, assignment.Name, column, columnAttribute.TypeRef,
+							))
+							continue
+						}
+						if refusal := subjectAttributeTypeIssue(inputType, columnAttribute.TypeRef,
+							types, isDateType); refusal != "" {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_TYPE_MISMATCH",
+								"operator semantic validation %s reads input %q from %s, which reads %s, but has type %s: %s",
+								rule.ID, assignment.Name, column, inputType, columnAttribute.TypeRef, refusal,
+							))
+						}
+					}
+				}
+
 			case semantic.ValidationPositive:
 				if rule.Relation != "" {
 					out = append(out, errFor(ruleSubject, "SEMANTIC_VALIDATION_RELATION_NOT_ALLOWED", "positive semantic validation %s does not accept a relation", rule.ID))
