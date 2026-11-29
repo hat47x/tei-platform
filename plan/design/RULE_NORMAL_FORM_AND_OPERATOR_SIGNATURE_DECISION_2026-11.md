@@ -459,6 +459,22 @@ type OperatorValue struct {
 
 **次のコード変更は、`internal/semantic/validationeval` に `StatefulPresenceRowSource`・`PresenceRowsReading` を足し、`OperatorImplementation.PresenceRows` を足し、形の検査の「no reader reads yet」を外して `PresenceRows` を一つの形として数え、評価器の行集合経路で `ReadRelationPresence` を呼んで上の表どおりに判定し、`presence` の行集合の例を照合へ通し、出荷実装を一つ足すことである。** 期待は六つ——`of each row` を付けた `presence` の演算子の規則が実 PostgreSQL の行で `satisfied`／`not-satisfied` を返し、`ValueNull` の行が値なしとして実装へ届き、`ValueNotFetched` の行があるときも実装を呼び、見た反例があれば `not-satisfied`、無ければ判定不能になり、部分的に読んだ関係で反例が無いことが `satisfied` にならず、`present`/`absent`/`not-fetched` の行集合の例が実装と照合され、**既存の行集合の型ごとの実装とその試験が変更なく通る**。
 
+### 8.7 型付きの入力に宣言された `absent as` を、実装へどう渡すか（2026年11月30日、決定）
+
+§8.1 の表は「**値がない、規則が読み替えを指定 → 読み替えた値を実装へ渡す**」と定めている。`number` の入力ではこれが動いている: `OperatorImplementation.Absent` が `absent as <名前>` の名前を数値として読み、評価器がその値を実装へ渡す。**`date`・`text`・`truth`・`any` の入力には同じ口が無く、宣言は受理されるが読まれない**——実測では、`date` に `absent as open` を宣言した規則が、期限の列が空の行で `undecided (value-null)` のままだった（#6220 がこの不一致を黙って受理しないために、これら4型での宣言を Source 位置付きで拒否している）。
+
+**実装へ渡す欄を、型ごとの値として一つ足す。** `OperatorImplementation` に `AbsentValue func(mapping string) (*semantic.OperatorValue, bool)` を足す。**`number` の `Absent` と同じ形ではなく、`OperatorValue` を返す**——読み替えは「どの型の値として読むか」も決める必要があり、`date` の読み替えは日であり、`text` の読み替えは文字であり、互いに置き換えられない。**名前がどの型を意味するかを知っているのは、その名前を宣言した実装だけ**である。
+
+**`any` は本節の対象にしない。** `any` の入力は型を宣言していないので、「値がないとき何の型の値として読むか」を決める材料が無い。`zero` は数値を指すが、`any` には指す型が無い。**`any` に `absent as` を宣言した Source は、§8.7 の変更後も拒否する。**
+
+**「読んでいない」には読み替えを適用しない。** §5 の表のとおり、読み替えは「確実に値がない」場合にだけ効く。読んでいない値から値を作らない。
+
+**出荷実装が欄を述べるまで、宣言の受理は外さない。** 評価器が `AbsentValue` を呼ぶ形を先に用意しても、**出荷実装がどれも欄を述べなければ製品のコマンド結果は変わらない**（利用者が選べるのは出荷実装だけである）。**先に「出荷実装が読む名前」を決め、その実装が欄を述べてから、その型の宣言の拒否を外す**という順序にする。**そうしないと「宣言したのに読まれない」状態が再発し、#6220 が直したのと同じ誤りを繰り返す。**
+
+**この節が変えないもの。** §8.1 の「値がない＋指定なし→判定できない」、§8.5 の `presence`（読み替えを受けない。`absent as` は値がないことを問う入力には不要である）、§8.6 の行集合の `presence` はそのままである。**`number` の `Absent` もそのままである。**
+
+**次のコード変更は、`internal/semantic/validationeval` に `AbsentValue` の欄を足し、評価器の型付きの経路（`readAssignedTypedInput` と日付の経路）で、値がないと分かった入力にだけその名前を問い、返った値を実装へ渡すことである。あわせて、出荷実装（`tei.day.not-before` など）が述べる名前を一つ決め、その型の宣言の拒否を外す。**
+
 ## 9. 判断：式の入れ子は入れない
 
 規則の入力は項目か定数に限る。`a + b > c`のような入れ子、`let`、`it`、パイプは入れない。
