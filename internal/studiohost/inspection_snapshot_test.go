@@ -127,3 +127,52 @@ func (s sourceResolvingInspectionService) InspectAtSnapshot(subject sourceindex.
 	return operations.InspectSubjectWithOptions(s.root, subject,
 		operations.InspectOptions{ExpectedFingerprint: expectedSnapshot})
 }
+
+type staleProjectionSnapshotService struct {
+	snapshotInspectionService
+}
+
+func (s staleProjectionSnapshotService) InspectAtSnapshot(_ sourceindex.Subject, _ string) (operations.SubjectInspection, error) {
+	(*s.calls)++
+	return s.result, nil
+}
+
+// An opt-in interface alone does not authorize a Provider to return a
+// projection for a different token. The Host still checks its result.
+func TestSelectedSnapshotAwareInspectorRejectsWrongReturnedVersion(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	baseline, err := NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := baseline.CatalogWorkspace("workspace-1", "")
+	if !catalog.OK || catalog.Value == nil || len(catalog.Value.Entries) == 0 {
+		t.Fatalf("missing fixture subjects: %+v", catalog)
+	}
+	subject := catalog.Value.Entries[0].Subject
+	observed := baseline.InspectSubject("workspace-1", subject.Kind, subject.ID)
+	if !observed.OK || observed.Value == nil {
+		t.Fatalf("missing fixture inspection: %+v", observed)
+	}
+	calls := 0
+	selected, err := NewReadOnlyWithFactory([]string{root}, func(string) (RootServices, error) {
+		return RootServices{Inspection: staleProjectionSnapshotService{
+			snapshotInspectionService{result: *observed.Value, calls: &calls},
+		}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := "sha256:" + strings.Repeat("0", 64)
+	if wrong == observed.Value.SnapshotFingerprint {
+		wrong = "sha256:" + strings.Repeat("f", 64)
+	}
+	result := selected.InspectSubjectAtSnapshot("workspace-1", subject.Kind, subject.ID, wrong)
+	if result.OK || result.Value != nil || result.Failure == nil ||
+		result.Failure.Code != "STALE_SNAPSHOT" ||
+		result.Failure.Kind != "business_rejection" ||
+		result.Failure.Retryable != "not_retryable" ||
+		result.Failure.EffectUnknown || calls != 1 {
+		t.Fatalf("selected Provider returned the wrong version as current: %+v calls=%d", result, calls)
+	}
+}
