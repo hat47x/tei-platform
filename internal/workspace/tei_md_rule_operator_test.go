@@ -50,6 +50,12 @@ func operatorsOf(result Result) []semantic.Operator {
 	return out
 }
 
+// loadedValidationFindings returns the validation findings themselves, so a test
+// can assert the code and the message a reader sees.
+func loadedValidationFindings(result Result) []validation.Diagnostic {
+	return validation.Validate(result.World)
+}
+
 func diagnosticCodes(result Result) []string {
 	var codes []string
 	for _, diagnostic := range validation.Validate(result.World) {

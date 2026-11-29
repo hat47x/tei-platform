@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -82,6 +83,45 @@ func subjectAttributeTypeIssue(input semantic.OperatorInput, attrType core.Canon
 
 // validateSemanticBusinessValidationsは、Semanticに置かれた業務Validationが
 // 既存のData / Attribute / Relationと矛盾していないかを検査する。
+// operatorInputNames lists the names a rule may write for an operator's declared
+// inputs, in signature order, so a refusal can show what the declaration does
+// take. The unnamed single-input form answers to "value".
+func operatorInputNames(operator semantic.Operator) string {
+	if len(operator.Inputs) == 0 {
+		return "value"
+	}
+	names := make([]string, 0, len(operator.Inputs))
+	for _, input := range operator.Inputs {
+		name := input.Name
+		if name == "" {
+			name = "value"
+		}
+		names = append(names, name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// assignmentConstantTypeIssue refuses a constant whose spelling is not the one
+// the declared input's type takes.
+//
+// A presence input reads whether a value is there, so its constant is one of
+// the two words an example cell states; every other type's constant is read by
+// the same reader the evaluator and the example table use (section 8.3). An
+// attribute id is not checked here: it names the item whose value is read, and
+// the declaration decides that value's type.
+func assignmentConstantTypeIssue(input semantic.OperatorInput, value string) string {
+	if input == semantic.OperatorInputPresence {
+		if semantic.IsOperatorCasePresenceWord(value) {
+			return ""
+		}
+		return fmt.Sprintf("write %s or %s", semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent)
+	}
+	if _, err := semantic.ParseOperatorInputValue(input, value); err == nil {
+		return ""
+	}
+	return "write a value in the spelling section 8.3 fixes for that type"
+}
+
 // 業務ruleの評価そのものはここでは行わず、authoringされた意味の参照整合性だけを扱う。
 func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 	var out []Diagnostic
@@ -535,6 +575,41 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							attribute.TypeRef,
 							refusal,
 						))
+					}
+				}
+				// An assignment names one of the operator's declared inputs and
+				// supplies the value that input reads: an attribute of the record
+				// or a constant written in the input's type spelling. A name the
+				// declaration does not give, or a value of another type, is
+				// refused here, where the declaration is in hand.
+				//
+				// This is the Workspace-wide half of the check. A rule may be
+				// written in a document that does not declare the operator it
+				// names, so the surface cannot compare the assignment with the
+				// declaration; it carries the assignment and this check decides
+				// it, wherever the declaration lives (#4359).
+				if declared {
+					for _, assignment := range rule.Inputs {
+						inputType := declaredInputType(operator, assignment.Name)
+						if inputType == "" {
+							out = append(out, errFor(
+								ruleSubject,
+								"SEMANTIC_VALIDATION_OPERATOR_INPUT_NAME_UNKNOWN",
+								"semantic validation %s assigns input %q to operator %s, which declares no input of that name (%s)",
+								rule.ID, assignment.Name, rule.Operator, operatorInputNames(operator),
+							))
+							continue
+						}
+						if !isCanonicalReference(assignment.Value) {
+							if refusal := assignmentConstantTypeIssue(inputType, assignment.Value); refusal != "" {
+								out = append(out, errFor(
+									ruleSubject,
+									"SEMANTIC_VALIDATION_OPERATOR_INPUT_VALUE_TYPE_MISMATCH",
+									"semantic validation %s assigns input %q of operator %s the value %q, which is not a value of the %s type: %s",
+									rule.ID, assignment.Name, rule.Operator, assignment.Value, inputType, refusal,
+								))
+							}
+						}
 					}
 				}
 				// A rule that reads the rows of a relation reads the columns of

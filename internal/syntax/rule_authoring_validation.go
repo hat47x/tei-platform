@@ -355,9 +355,17 @@ func ruleToValidationWithInputs(
 	}
 	declared, known := declaredInputs[core.CanonicalID(rule.Operator.Text)]
 	if !known {
-		// The operator is not declared in this source, so its input names are
-		// unknown here; only the value check applies.
-		return refuseAssignedInputs(rule)
+		// The operator is not declared in this source, so its input names and
+		// types are unknown here. The assignment is carried the same way a
+		// co-located one is, and the Workspace-wide validation checks it
+		// against the declaration, wherever that declaration lives.
+		//
+		// Refusing here would read "this source cannot see the declaration" as
+		// "the meaning has no place for the value", which is not the same fact:
+		// semantic.Validation carries the assignment, and a rule whose
+		// declaration is in another document states the same meaning as one
+		// whose declaration is beside it.
+		return ruleToValidationWithAssignments(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)])
 	}
 	for _, assignment := range rule.Inputs {
 		input, declaredInput := declaredInputFor(declared, assignment.Name)
@@ -416,9 +424,25 @@ func ruleToValidationWithInputs(
 	}
 	// Other assigned inputs are carried into the semantic validation. The
 	// evaluator decides what to do with them.
-	validation, issue := ruleToValidationScoped(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)])
+	return ruleToValidationWithAssignments(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)])
+}
+
+// ruleToValidationWithAssignments converts a rule whose operator takes inputs
+// and whose own source does not declare it, carrying the authored assignments
+// into the meaning unchanged.
+//
+// It exists so one function builds the carried assignment whether the
+// declaration is in this source or another: the two cases state the same
+// meaning, and only this source's knowledge of the declaration's names and
+// types differs. The names and types are checked Workspace-wide, where the
+// declaration is in hand.
+func ruleToValidationWithAssignments(rule RuleAuthoring, rowScoped bool) (semantic.Validation, *RuleConversionIssue) {
+	validation, issue := ruleToValidationScoped(rule, rowScoped)
 	if issue != nil {
 		return validation, issue
+	}
+	if len(rule.Inputs) == 0 {
+		return validation, nil
 	}
 	validation.Inputs = make([]semantic.ValidationInputAssignment, len(rule.Inputs))
 	for i, assignment := range rule.Inputs {
@@ -429,19 +453,6 @@ func ruleToValidationWithInputs(
 		}
 	}
 	return validation, nil
-}
-
-// refuseAssignedInputs refuses a rule that assigns an operator input. The
-// meaning has no field for the value yet, so converting would drop it.
-func refuseAssignedInputs(rule RuleAuthoring) (semantic.Validation, *RuleConversionIssue) {
-	if len(rule.Inputs) == 0 {
-		return ruleToValidation(rule)
-	}
-	return semantic.Validation{}, &RuleConversionIssue{
-		RuleID: rule.ID, Span: rule.Inputs[0].NameSpan,
-		Msg: "the meaning has no place for an operator input value yet; " +
-			"a rule that assigns an input cannot be converted until the normalization carries it",
-	}
 }
 
 // assignmentValueTypeIssue refuses a value whose spelling is not the one the

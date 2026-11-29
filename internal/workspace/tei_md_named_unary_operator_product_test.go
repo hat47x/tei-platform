@@ -154,11 +154,14 @@ func TestNamedUnaryOperatorPreservesSubjectMeaningAndSourceRevision(t *testing.T
 	}
 }
 
-// A rule in a different authoring document has no local declaration input
-// index. It must fail closed on any assigned input value rather than promise
-// the more specific subject-rebinding diagnostic that a co-located
-// declaration can provide.
-func TestNamedUnaryOperatorRefusesCrossDocumentValueAtProductLoad(t *testing.T) {
+// A rule's assigned input value states the same meaning whether the operator
+// that takes it is declared in this document or another one. The value used to
+// be refused at the surface because that document could not see the declaration,
+// which read "this source cannot see it" as "the meaning has no place for it".
+//
+// The Workspace-wide validation checks the name and the type against the
+// declaration it resolves, wherever that declaration lives (#4359).
+func TestNamedUnaryOperatorAcceptsCrossDocumentValueAtProductLoad(t *testing.T) {
 	const operatorPath = "semantic/sales/zz-operators.tei.md"
 	const rulePath = "semantic/sales/discount-rules.tei.md"
 	root := teiMDOperatorWorkspace(t)
@@ -168,11 +171,70 @@ func TestNamedUnaryOperatorRefusesCrossDocumentValueAtProductLoad(t *testing.T) 
 	rewriteTEIMDTestFile(t, root, rulePath,
 		"sales.order_line.discount is sales.non_negative",
 		"sales.order_line.discount is sales.non_negative amount: 0")
-	_, err := Load(root)
-	if err == nil || !strings.Contains(err.Error(), "the meaning has no place for an operator input value yet") ||
-		!strings.Contains(err.Error(), "sales.order_line.discount_non_negative") ||
-		!strings.Contains(err.Error(), "discount-rules.tei.md:") {
-		t.Fatalf("a cross-document input value escaped product fail-closed diagnostics: %v", err)
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatalf("a cross-document input value was refused at product load: %v", err)
+	}
+	rule := loadedValidation(t, loaded, "sales.order_line.discount_non_negative")
+	if len(rule.Inputs) != 1 || rule.Inputs[0].Name != "amount" || rule.Inputs[0].Value != "0" {
+		t.Fatalf("the cross-document assignment was not carried into the meaning: %+v", rule.Inputs)
+	}
+	if codes := diagnosticCodes(loaded); len(codes) != 0 {
+		t.Fatalf("a matching cross-document assignment failed semantic validation: %v", codes)
+	}
+}
+
+// The names and types are checked where the declaration is in hand: an assignment
+// to an input the operator does not declare, and a constant that is not a value
+// of the input's type, are both refused at product load.
+func TestNamedUnaryOperatorRefusesCrossDocumentValueTheDeclarationDoesNotTake(t *testing.T) {
+	const operatorPath = "semantic/sales/zz-operators.tei.md"
+	const rulePath = "semantic/sales/discount-rules.tei.md"
+	for _, tc := range []struct {
+		name       string
+		assignment string
+		wantCode   string
+		wantText   string
+	}{
+		{
+			name:       "a name the operator does not take",
+			assignment: "amount_typo: 0",
+			wantCode:   "SEMANTIC_VALIDATION_OPERATOR_INPUT_NAME_UNKNOWN",
+			wantText:   `"amount_typo"`,
+		},
+		{
+			name:       "a constant that is not a decimal",
+			assignment: `amount: "0"`,
+			wantCode:   "SEMANTIC_VALIDATION_OPERATOR_INPUT_VALUE_TYPE_MISMATCH",
+			wantText:   `\"0\"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := teiMDOperatorWorkspace(t)
+			rewriteTEIMDTestFile(t, root, operatorPath,
+				"operator sales.non_negative: takes number",
+				"operator sales.non_negative: takes amount: number")
+			rewriteTEIMDTestFile(t, root, rulePath,
+				"sales.order_line.discount is sales.non_negative",
+				"sales.order_line.discount is sales.non_negative "+tc.assignment)
+			loaded, err := Load(root)
+			if err != nil {
+				t.Fatalf("the Workspace did not load: %v", err)
+			}
+			found := false
+			for _, diagnostic := range loadedValidationFindings(loaded) {
+				if diagnostic.Code != tc.wantCode {
+					continue
+				}
+				found = true
+				if !strings.Contains(diagnostic.Message, tc.wantText) {
+					t.Fatalf("the finding does not name %s: %s", tc.wantText, diagnostic.Message)
+				}
+			}
+			if !found {
+				t.Fatalf("a cross-document assignment the declaration cannot take passed validation: %v", diagnosticCodes(loaded))
+			}
+		})
 	}
 }
 
