@@ -112,6 +112,23 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 				})
 				continue
 			}
+			// A presence input reads whether a value is there rather than which
+			// value it holds, and an absent reading already states that no value
+			// is there. `absent as <name>` says how an absent value is read as
+			// another value, which a presence input cannot carry: the reader
+			// reports absent, and the evaluator answers the presence question
+			// from that. Carrying the mapping into the declaration would let a
+			// rule name a mapping the presence path silently ignores, which is
+			// the same mistake the value path refuses for an operator with no
+			// mapping (#4359).
+			if inputType == semantic.OperatorInputPresence && inp.AbsentAs != "" {
+				issues = append(issues, RuleConversionIssue{
+					RuleID: operator.ID, Span: inp.AbsentAsSpan,
+					Msg: "operator " + string(operator.ID) + " declares value-absent mapping " + inp.AbsentAs +
+						" on the presence input " + inp.Name + "; a presence input reads whether a value is there, so it reads no absent value and takes no mapping",
+				})
+				continue
+			}
 			// The same statement on a later input is refused for the same
 			// reason: it says the rule is asked once per scope key rather than
 			// once per row, and the meaning has no place for that yet. Carrying
