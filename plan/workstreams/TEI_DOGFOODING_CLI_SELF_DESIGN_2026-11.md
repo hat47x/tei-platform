@@ -3980,3 +3980,54 @@ type desiredSchemaResponse struct {
 ### 位置付け
 
 **委任した成果物を、そのまま採らなかった回**である。Step 3.7 の差分は**動いていた**（テストも通った）が、**名前と実体、型の共有という2点で誤っていた**。**「動く」と「正しい」は別**であり、**委任先の出力は私が読んで判定する対象であって、事実ではなかった**。
+
+## 108. 第107ラウンド（2026-11-29）: 三要素モデルの列挙値が検査されず、片方は素通りし片方は黙って消える
+
+目的文の「CLI利用主体で自律的に計画～検証」を、**未使用の面 `tei three-element`** で実行した。既存 [#6113](https://github.com/hat47x/tei-platform/issues/6113)（私が起票し OPEN）の主張を**本文を信じず実CLIで測り直した**。生出力は[第107ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND107_THREE_ELEMENT_VALUE_RANGE_2026-11-29/README.md)にある。
+
+### 前提: 正しいモデルは受理され、未知の「フィールド」は拒否される
+
+`schemaVersion` は `tei.three-element.model/v0`（`internal/threeelement/model.go:12`）。フィールド名を推測すると `DisallowUnknownFields`（`decode.go:37`）で落ちる。**この厳格さは正しい。だが「既知のフィールドの未知の値」は拒否もされない。**
+
+### 実測: 値域を検査しているのは1つだけ
+
+| フィールド（型コメントの列挙） | 実測 |
+| --- | --- |
+| `DataRelation.Kind` | `"frobnicate"` → **ok / 0 error / 0 warning** |
+| `DataAttribute.Type` | `"frobnicate"` → **ok / 0 error / 0 warning** |
+| `ThreeElementModel.Effect` | `"write-allowed"` → **ok / 0 error / 0 warning** |
+| `BusinessElement.Role` | `"frobnicate"` → **ok / 0 error / 0 warning** |
+| `CrossReference.Kind` | `"frobnicate"` → **ok / 0 error** |
+| `FunctionOperation.Operations` | `"Z"` → **`UNKNOWN_OPERATION_LETTER`（error）** |
+
+**#6113 の主張は正しい。** 検査は `Operations` の1箇所だけ。
+
+### 新しい発見: 素通りと黙って消えるの非対称
+
+`validate` が ok なだけでは下流が分からない。2つの投影を測った。
+
+**(a) CRUD の `source` は下流へそのまま流れる**:
+
+```json
+{"dataId":"sales.order","functionId":"sales.order.submit","create":true,"source":"frobnicate"}
+```
+
+消費者は `source` を `declared|derived|inferred` として読む前提なので、**未知の値が分類として流通する**。
+
+**(b) 一方 `CrossReference.Kind` の未知値は黙って消える**。`three-element cross-reference` の出力は `businessFunction:null, businessData:null, dataData:null` で、**その cross-reference はどの束にも入らず、診断も出ない。** `"frobnicate"` は出力に**現れない**。
+
+**同じ「未知の列挙値」が、片方は偽の分類として流れ、片方は痕跡無く消える。どちらも `validate` は ok と言う。**
+
+### 起票の扱い
+
+**新規起票はしない。** #6113 が既にこの語彙・値域・Presence を所有しており、**重複起票は分割を招く**。**#6113 へ上記の実測をコメントとして追加**し、とくに非対称を**受入条件の材料**として渡した。
+
+### NOT RUN
+
+- 修正・正負試験（**実装を変更していない**。#6113 は既存Ownerへの引き渡しが目的）。
+- 他サブコマンド（`diff`・`crud-cell`・`crud-snapshot`・`rea-*`）。
+- **Step 3.7 Flash への委任は1回投入したが `plan/NOW.md` 等の読み込みで打ち切られ、表を得られていない。本ラウンドの測定は私自身の実行による。**
+
+### 位置付け
+
+`validate` の `ok` は `okScope: structural-diagnostics-only` と自分で限定しており**嘘は言っていない**。問題は**その限定の外側で未知の値が静かに流れるか消えるか**であり、**そこは誰も表明していない**。

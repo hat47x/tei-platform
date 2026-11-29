@@ -140,6 +140,62 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.number.every-non-negative decides "every row's value is not
+			// negative". It is the row form of tei.number.non-negative, which
+			// already ships for one record; a rule about a column of amounts asks
+			// the same question of every row, and before this the only row form
+			// of a number was a comparison against another column.
+			//
+			// A row that holds no value is not zero: it is a row the operator
+			// was not given a value for, so it answers TriMaybe and the
+			// evaluator reports that row's own reason (section 5). A row that
+			// was not read is the same. A witnessed negative row refutes the
+			// contract however many other rows are unknown, which is the same
+			// rule tei.number.every-at-most follows.
+			ID:    "tei.number.every-non-negative",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-non-negative reads an input named \"value\"; the rule supplied no value input")
+				}
+				// A row the reader reports as present without a value is a
+				// contract violation, not a row that holds none. It is reported
+				// before any row is compared, so a known counterexample cannot
+				// hide it.
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-non-negative reads row %d as present without a value", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					row := values[index]
+					if row.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if row.Value.Sign() < 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// A declaration may state how an absent value is read. This
+			// implementation reads no mapping: "absent is zero" would answer
+			// the question with a value the author never wrote, and zero is
+			// only non-negative by construction.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
 			// tei.number.every-at-most decides "every row's value is at most
 			// its limit". Both inputs are columns of the relation's rows: a
 			// row-scoped input reads a column, never one constant, so the

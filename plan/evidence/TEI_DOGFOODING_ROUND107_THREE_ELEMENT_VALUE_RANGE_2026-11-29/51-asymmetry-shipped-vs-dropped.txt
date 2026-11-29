@@ -1,0 +1,17 @@
+Same defect, two different downstream outcomes:
+
+(a) CRUD source flows through verbatim
+    three-element crud row:
+      {"dataId":"sales.order","functionId":"sales.order.submit",
+       "create":true,"source":"frobnicate"}
+    A consumer reads `source` as one of declared|derived|inferred. An unlisted
+    value is shipped as if it were a classification.
+
+(b) CrossReference.Kind disappears without a trace
+    three-element cross-reference output:
+      {"businessFunction":null,"functionData":[...],"businessData":null,"dataData":null}
+    The reference with the unknown Kind appears in no bucket, and no diagnostic
+    is emitted. The author cannot tell that the relation was dropped.
+
+validate returns ok in both cases. okScope is "structural-diagnostics-only",
+so the command is not lying -- but nobody states what happens outside that scope.
