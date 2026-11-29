@@ -465,16 +465,7 @@ func BuiltinImplementations() []NamedImplementation {
 			// rule holds. Any other name is refused, so an absence keeps its
 			// own reason rather than becoming a day this implementation
 			// invented (decision section 8.7).
-			AbsentValue: func(mapping string) (*semantic.OperatorValue, bool) {
-				if mapping != "open" {
-					return nil, false
-				}
-				day, err := semantic.ParseCalendarDate("9999-12-31")
-				if err != nil {
-					return nil, false
-				}
-				return &semantic.OperatorValue{Date: &day}, true
-			},
+			AbsentValue: absentOpenDeadline,
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				value, ok := values["value"]
 				if !ok || value.Date == nil {
@@ -510,6 +501,9 @@ func BuiltinImplementations() []NamedImplementation {
 			// rows around it were not read (decision section 8).
 			ID:    "tei.day.every-not-before",
 			Input: semantic.OperatorInputDate,
+			// The row form reads the same `open` name as the one-record form: a
+			// row that holds no deadline has none set (decision section 8.7).
+			AbsentValue: absentOpenDeadline,
 			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
 				values, ok := rows["value"]
 				if !ok {
@@ -993,4 +987,21 @@ func availableImplementationNames(available []NamedImplementation) string {
 	}
 	sort.Strings(names)
 	return strings.Join(names, ", ")
+}
+
+// absentOpenDeadline reads the name `open` as the open deadline: no deadline was
+// set. It answers the earliest day, so a rule "the day is not before its
+// deadline" holds for every day when the deadline is open -- an open deadline
+// constrains nothing. A name the day implementations do not state is refused,
+// so an absence keeps its own reason instead of becoming a day nobody declared
+// (decision section 8.7).
+func absentOpenDeadline(mapping string) (*semantic.OperatorValue, bool) {
+	if mapping != "open" {
+		return nil, false
+	}
+	day, err := semantic.ParseCalendarDate("0001-01-01")
+	if err != nil {
+		return nil, false
+	}
+	return &semantic.OperatorValue{Date: &day}, true
 }
