@@ -343,15 +343,25 @@ func (s exampleSource) ReadRelationPresence(relation, attribute core.CanonicalID
 	}
 	column, written := s.column(attribute)
 	reading := validationeval.PresenceRowsReading{Coverage: validationeval.CoverageComplete}
+	if !written {
+		for range s.example.Rows {
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
+		}
+		return reading, nil
+	}
 	for _, row := range s.example.Rows {
-		switch {
-		case !written:
-			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
-		case row[column].Text == "":
+		switch row[column].Text {
+		case semantic.OperatorCasePresencePresent:
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
+		case semantic.OperatorCasePresenceAbsent:
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
-		case semantic.IsOperatorCaseNotFetchedWord(row[column].Text):
-			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
+		case "":
+			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNull})
 		default:
+			if semantic.IsOperatorCaseNotFetchedWord(row[column].Text) {
+				reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValueNotFetched})
+				continue
+			}
 			reading.Rows = append(reading.Rows, validationeval.PresenceReading{State: validationeval.ValuePresent})
 		}
 	}
