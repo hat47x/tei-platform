@@ -363,6 +363,104 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					break
 				}
 			}
+			// Row examples are the operator's other statement form (section 8.1).
+			// The table reader refuses a second example that states the same rows
+			// and a row example beside a one-record one, but the meaning can also
+			// arrive as JSON, where no table reader ran. The checks a statement
+			// needs are here, where the declaration and every example are in hand:
+			// an answer is stated, the rows agree with the signature, each cell is
+			// written as its input's type, and no two examples state the same rows.
+			rowScoped := operatorReadsEachRow(operator)
+			for index, example := range operator.RowCases {
+				if !example.Answer.Valid() {
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+						"semantic operator %s states a row example whose answer %q is not one of satisfied, not-satisfied or undecided",
+						operator.ID, example.Answer,
+					))
+					continue
+				}
+				if !rowScoped {
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+						"semantic operator %s declares no input read over all rows, so it has no row example form",
+						operator.ID,
+					))
+					break
+				}
+				if len(operator.Cases) > 0 {
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+						"semantic operator %s states a row example beside a one-record example; one operator states one form",
+						operator.ID,
+					))
+					break
+				}
+				if len(example.Rows) == 0 {
+					// Section 8.2: the empty relation is stated by the mark's
+					// `over no rows` clause, which the table reader records as
+					// an empty Rows. A row example that arrived without the
+					// clause cannot be told apart from a table nobody wrote, so
+					// the meaning alone cannot accept it; the reader is the
+					// place that knows the clause was written.
+					continue
+				}
+				for rowIndex, row := range example.Rows {
+					for _, input := range operator.Inputs {
+						name := input.Name
+						if name == "" {
+							name = "value"
+						}
+						text, stated := row[name]
+						if !stated {
+							out = append(out, errFor(
+								operatorSubject,
+								"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+								"semantic operator %s states no value for input %q in row %d of a row example",
+								operator.ID, name, rowIndex+1,
+							))
+							continue
+						}
+						if text == semantic.RowCellNoValue || semantic.IsOperatorCaseNotFetchedWord(text) {
+							continue
+						}
+						if input.Type == semantic.OperatorInputPresence {
+							if !semantic.IsOperatorCasePresenceWord(text) {
+								out = append(out, errFor(
+									operatorSubject,
+									"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+									"semantic operator %s reads input %q as presence, so its row %d cell %q must be %s or %s",
+									operator.ID, name, rowIndex+1, text,
+									semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent,
+								))
+							}
+							continue
+						}
+						if _, err := semantic.ParseOperatorInputValue(input.Type, text); err != nil {
+							out = append(out, errFor(
+								operatorSubject,
+								"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+								"semantic operator %s reads input %q as %s, so its row %d cell %q is not a value of that type: %v",
+								operator.ID, name, input.Type, rowIndex+1, text, err,
+							))
+						}
+					}
+				}
+				for _, prior := range operator.RowCases[:index] {
+					if semantic.SameOperatorRowCaseStates(prior, example) {
+						out = append(out, errFor(
+							operatorSubject,
+							"DUPLICATE_SEMANTIC_OPERATOR_ROW_CASE",
+							"semantic operator %s states the same row example more than once",
+							operator.ID,
+						))
+						break
+					}
+				}
+			}
 			if !operator.Input.Valid() {
 				out = append(out, errFor(
 					operatorSubject,
