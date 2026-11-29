@@ -672,6 +672,90 @@
         "beforeId",
         "afterId"
       ]
+    },
+    {
+      "id": "attemptEvidence",
+      "name": "Attempt evidence",
+      "description": "reacandidate.AttemptEvidence: evidenceId, operation, provider, subject, normalizedResult, limitations. The external contract boundary the REA subcommands decode.",
+      "attributes": [
+        {
+          "id": "evidenceId",
+          "name": "Evidence id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "operation",
+          "name": "Operation",
+          "type": "text"
+        },
+        {
+          "id": "provider",
+          "name": "Provider",
+          "type": "text"
+        },
+        {
+          "id": "subject",
+          "name": "Subject",
+          "type": "text"
+        },
+        {
+          "id": "normalizedResult",
+          "name": "Normalized result",
+          "type": "text"
+        },
+        {
+          "id": "limitations",
+          "name": "Limitations",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "evidenceId"
+      ]
+    },
+    {
+      "id": "candidateSet",
+      "name": "Candidate set",
+      "description": "reacandidate.CandidateSet: schemaVersion, effect, attempt, candidates, unknowns, qualification, authorityLimits, fingerprint. A read-only projection that grants no acceptance.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "candidates",
+          "name": "Candidates",
+          "type": "list"
+        },
+        {
+          "id": "unknowns",
+          "name": "Unknowns",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "qualification",
+          "name": "Qualification",
+          "type": "text"
+        },
+        {
+          "id": "fingerprint",
+          "name": "Fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
     }
   ],
   "functionElements": [
@@ -778,7 +862,11 @@
       "description": "Reads external REA evidence and writes a candidate packet.",
       "operations": [
         {
-          "dataId": "crossReferenceDeclaration",
+          "dataId": "attemptEvidence",
+          "operations": "R"
+        },
+        {
+          "dataId": "candidateSet",
           "operations": "R"
         },
         {
@@ -791,14 +879,14 @@
       "id": "reaCandidates",
       "name": "three-element rea-candidates",
       "type": "cli-subcommand",
-      "description": "Lists candidate relations from a REA intake packet.",
+      "description": "Lists candidate relations from a REA intake packet. It does not read the three-element model.",
       "operations": [
         {
-          "dataId": "crossReferenceDeclaration",
+          "dataId": "attemptEvidence",
           "operations": "R"
         },
         {
-          "dataId": "threeElementModel",
+          "dataId": "candidateSet",
           "operations": "R"
         }
       ]
@@ -807,14 +895,10 @@
       "id": "reaCompare",
       "name": "three-element rea-compare",
       "type": "cli-subcommand",
-      "description": "Compares two REA candidate sets.",
+      "description": "Compares two REA candidate sets. It does not read the three-element model.",
       "operations": [
         {
-          "dataId": "crossReferenceDeclaration",
-          "operations": "R"
-        },
-        {
-          "dataId": "threeElementModel",
+          "dataId": "candidateSet",
           "operations": "R"
         }
       ]
@@ -925,6 +1009,33 @@
       "toKind": "function",
       "toId": "validate",
       "directed": true
+    },
+    {
+      "id": "xref-rea-intake-evidence",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "reaIntake",
+      "toKind": "data",
+      "toId": "attemptEvidence",
+      "directed": true
+    },
+    {
+      "id": "xref-rea-candidates-evidence",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "reaCandidates",
+      "toKind": "data",
+      "toId": "attemptEvidence",
+      "directed": true
+    },
+    {
+      "id": "xref-rea-compare-set",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "reaCompare",
+      "toKind": "data",
+      "toId": "candidateSet",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -946,6 +1057,27 @@
       "id": "crud-diff-result",
       "functionId": "diff",
       "dataId": "diffResult",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-rea-intake-evidence",
+      "functionId": "reaIntake",
+      "dataId": "attemptEvidence",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-rea-candidates-evidence",
+      "functionId": "reaCandidates",
+      "dataId": "attemptEvidence",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-rea-compare-set",
+      "functionId": "reaCompare",
+      "dataId": "candidateSet",
       "read": true,
       "source": "declared"
     }

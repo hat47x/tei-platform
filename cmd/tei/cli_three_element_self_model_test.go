@@ -244,3 +244,41 @@ func keysToSet(keys []string) map[string]bool {
 	}
 	return out
 }
+
+// The REA subcommands decode external evidence; only rea-intake can optionally
+// read a model. The fixture used to have all three REA functions reading the
+// three-element model, which the implementation does not do: a self-description
+// that claims a read the code never performs is the same class of error as an
+// unread declaration (#6113).
+func TestSelfModelREAFunctionsReadEvidenceNotTheModel(t *testing.T) {
+	model := loadSelfModel(t)
+	dataByID, fnByID, _ := model.Index()
+
+	for _, id := range []string{"reaCandidates", "reaCompare"} {
+		fn, ok := fnByID[id]
+		if !ok {
+			t.Fatalf("Function element %q missing", id)
+		}
+		for _, op := range fn.Operations {
+			if op.DataID == "threeElementModel" {
+				t.Errorf("%s claims to read the model document, but the subcommand decodes evidence only", id)
+			}
+		}
+	}
+	// Each of them must read at least one declared Data, so the claim is not
+	// empty in the other direction.
+	for _, id := range []string{"reaIntake", "reaCandidates", "reaCompare"} {
+		fn, ok := fnByID[id]
+		if !ok {
+			t.Fatalf("Function element %q missing", id)
+		}
+		if len(fn.Operations) == 0 {
+			t.Errorf("%s reads nothing; the subcommand decodes evidence", id)
+		}
+		for _, op := range fn.Operations {
+			if _, ok := dataByID[op.DataID]; !ok {
+				t.Errorf("%s reads undeclared data %q", id, op.DataID)
+			}
+		}
+	}
+}
