@@ -22,7 +22,12 @@ import (
 // the reader is not asked about it.
 //
 // The second and third results are the value and the reason there is none.
-func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource) (semantic.OperatorValue, *Undecided, error) {
+//
+// The typed absent reader (decision section 8.7) is asked only for an input the
+// record certainly holds no value for, and only when the declaration or the rule
+// named a mapping. A reader that cannot read that mapping leaves the rule
+// undecided rather than reading the absence as the zero of the type.
+func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, absentValue func(mapping string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, *Undecided, error) {
 	assignment := findInputAssignment(rule, input.Name)
 	if assignment == nil {
 		return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s does not assign operator %s input %q; every input after the first must be assigned", rule.ID, rule.Operator, input.Name)
@@ -39,7 +44,7 @@ func readAssignedTypedInput(rule semantic.Validation, input semantic.OperatorInp
 		return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s assigns operator %s input %q an unreadable attribute %q",
 			rule.ID, rule.Operator, input.Name, assignment.Value)
 	}
-	return readAssignedTypedValue(rule, input, source, attribute)
+	return readAssignedTypedValue(rule, input, source, attribute, absentValue)
 }
 
 // readTypedConstant reads one input's constant in the spelling its declared type
@@ -132,7 +137,11 @@ func anyValueOf(spelled semantic.SpelledValue) (semantic.OperatorValue, error) {
 //
 // A reader that cannot read the declared type is an error, so a rule is refused
 // rather than answered from a value it never held.
-func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, attribute core.CanonicalID) (semantic.OperatorValue, *Undecided, error) {
+func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInputDeclaration, source StatefulSource, attribute core.CanonicalID, absentValue func(mapping string) (*semantic.OperatorValue, bool)) (semantic.OperatorValue, *Undecided, error) {
+	mapping := input.AbsentAs
+	if assignment := findInputAssignment(rule, input.Name); assignment != nil && assignment.AbsentAs != "" {
+		mapping = assignment.AbsentAs
+	}
 	switch input.Type {
 	case semantic.OperatorInputText:
 		reader, ok := source.(StatefulTextSource)
@@ -144,7 +153,7 @@ func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInp
 		if err != nil {
 			return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s cannot evaluate attribute %s: %w", rule.ID, attribute, err)
 		}
-		return presentTypedReading(rule, attribute, reading.State, func() semantic.OperatorValue {
+		return presentTypedReadingWith(rule, attribute, reading.State, mapping, absentValue, func() semantic.OperatorValue {
 			text := reading.Value
 			return semantic.OperatorValue{Text: &text}
 		})
@@ -158,7 +167,7 @@ func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInp
 		if err != nil {
 			return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s cannot evaluate attribute %s: %w", rule.ID, attribute, err)
 		}
-		return presentTypedReading(rule, attribute, reading.State, func() semantic.OperatorValue {
+		return presentTypedReadingWith(rule, attribute, reading.State, mapping, absentValue, func() semantic.OperatorValue {
 			truth := reading.Value
 			return semantic.OperatorValue{Truth: &truth}
 		})
@@ -179,7 +188,7 @@ func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInp
 			// reader that produced it is named here instead.
 			return semantic.OperatorValue{}, nil, fmt.Errorf("semantic validation %s: the reader reports attribute %s as holding a value no type reads; a value of an `any` input says its type", rule.ID, attribute)
 		}
-		return presentTypedReading(rule, attribute, reading.State, func() semantic.OperatorValue {
+		return presentTypedReadingWith(rule, attribute, reading.State, mapping, absentValue, func() semantic.OperatorValue {
 			value := reading.Value
 			return semantic.OperatorValue{Any: &value}
 		})
@@ -192,10 +201,25 @@ func readAssignedTypedValue(rule semantic.Validation, input semantic.OperatorInp
 // read or the reason there is none. Exactly one of the first two results is set
 // when err is nil.
 func presentTypedReading(rule semantic.Validation, attribute core.CanonicalID, state ValueState, value func() semantic.OperatorValue) (semantic.OperatorValue, *Undecided, error) {
+	return presentTypedReadingWith(rule, attribute, state, "", nil, value)
+}
+
+// presentTypedReadingWith is presentTypedReading with the typed absent reader of
+// decision section 8.7. A reading that certainly holds no value is read under the
+// mapping the declaration or the rule named, when one was named and this reader
+// can read it. A reading nobody fetched is never read that way: section 5 keeps
+// "no value" and "not read" apart, and a mapping makes a value only out of the
+// first.
+func presentTypedReadingWith(rule semantic.Validation, attribute core.CanonicalID, state ValueState, mapping string, absentValue func(string) (*semantic.OperatorValue, bool), value func() semantic.OperatorValue) (semantic.OperatorValue, *Undecided, error) {
 	switch state {
 	case ValuePresent:
 		return value(), nil, nil
 	case ValueNull:
+		if mapping != "" && absentValue != nil {
+			if mapped, ok := absentValue(mapping); ok && mapped != nil {
+				return *mapped, nil, nil
+			}
+		}
 		return semantic.OperatorValue{}, &Undecided{Reason: UndecidedValueNull, Attribute: attribute}, nil
 	case ValueNotFetched:
 		return semantic.OperatorValue{}, &Undecided{Reason: UndecidedValueNotFetched, Attribute: attribute}, nil

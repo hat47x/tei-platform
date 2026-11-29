@@ -1,0 +1,55 @@
+feat(eval): 型付きの入力に宣言された absent as を、AbsentValue として実装へ渡す（§8.7 第1・2段階）
+
+`plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md` の §8.7 は、
+型付きの入力（date・text・truth）に宣言された `absent as` を実装へ渡す形を決めている。
+§8.7 は三つの段階を、この順で行うよう定めている。
+
+  1. `OperatorImplementation.AbsentValue` の欄を足す
+  2. 評価器の型付きの経路で、値がないと分かった入力にだけその名前を問い、
+     返った値を実装へ渡す
+  3. 出荷実装が読む名前を一つ決め、その実装が欄を述べてから、その型の宣言の
+     受理の拒否を外す
+
+この PR は 1 と 2 だけを行う。**3 は行わない**（出荷実装はまだ欄を述べておらず、
+§8.7 の「先に実装、後に受理」の順序を守る）。したがって **`date`・`text`・`truth`
+の `absent as` を拒否する #6220 の検査はそのまま残る**（製品のコマンド結果は変わらない）。
+
+## 変更
+
+- `internal/semantic/validationeval/operator.go`:
+  `AbsentValue func(mapping string) (*semantic.OperatorValue, bool)` を足した。
+  `Absent`（数値専用、`*big.Rat`）はそのまま。読み替えは「どの型の値として読むか」も
+  決める必要があるので、型を運ぶ `OperatorValue` を返す（§8.7）。
+- `internal/semantic/validationeval/assigned_typed_input.go`:
+  `readAssignedTypedInput` / `readAssignedTypedValue` に `AbsentValue` を渡し、
+  `presentTypedReadingWith` を足した。読み替えの名前は宣言の `AbsentAs`、無ければ
+  規則の割当ての `AbsentAs`。**`ValueNull` のときだけ**問い、
+  **`ValueNotFetched` では問わない**（§5 の「値がない」と「読んでいない」を混ぜない）。
+- `internal/semantic/validationeval/date_operator.go`:
+  日付の経路の `ValueNull` でも同じく問い、返った日をその入力の値にする。
+- `internal/semantic/validationeval/reading.go`: 呼び出し元から `AbsentValue` を渡す。
+
+## 試験（internal/semantic/validationeval/absent_value_test.go）
+
+| 試験 | 何を固定するか |
+| --- | --- |
+| `TestATypedAbsentValueIsReadUnderTheMapping` | `text` の入力が値なしで、宣言が `absent as unknown` を述べ、実装がその名前を読む → 読み替えた文字で `satisfied` |
+| `TestATypedAbsentMappingNobodyReadsStaysUndecided` | 実装がその名前を読めない → `value-null` のまま判定不能 |
+| `TestATypedAbsentValueIsNotAppliedToAValueNobodyRead` | `not-fetched` では読み替えを適用しない → `value-not-fetched` のまま |
+
+## 確認
+
+```
+gofmt -l internal/                                                   無出力
+go test ./internal/semantic/... ./internal/validation ./internal/syntax
+         ./internal/operations ./internal/workspace
+         ./internal/applicationview -count=1                          全 ok
+mutation: presentTypedReadingWith の読み替え分岐を無効化            4件 FAIL
+```
+
+## 未確認
+
+- **第3段階（出荷実装の名前と拒否の解除）は未着手**。§8.7 の順序により、
+  この PR だけでは製品のコマンド結果は変わらない。
+- `any` は §8.7 の対象外（型を宣言していないため）なので、`any` の経路は変えていない。
+- 実 PostgreSQL / 実 Chrome: 手元に DSN が無いため CI 依存。

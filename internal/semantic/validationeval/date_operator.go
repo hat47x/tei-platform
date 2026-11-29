@@ -74,6 +74,10 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			}
 			attribute = named
 		}
+		mapping := input.AbsentAs
+		if assignment := findInputAssignment(rule, input.Name); assignment != nil && assignment.AbsentAs != "" {
+			mapping = assignment.AbsentAs
+		}
 		reading, err := readDate(rule, dates, attribute)
 		if err != nil {
 			return Decision{}, err
@@ -83,9 +87,17 @@ func decideDateOperator(rule semantic.Validation, contract semantic.Operator, in
 			day := reading.Value
 			values[input.Name] = semantic.OperatorValue{Date: &day}
 		case ValueNull:
-			// A record that holds no day for this attribute has no value to
-			// ask the operator about. The decision is undecided, and the reason
-			// is the record's own.
+			// A record that holds no day is read under the mapping the
+			// declaration or the rule named, when one was named and this
+			// implementation can read it (decision section 8.7). Without a
+			// mapping it has no value to ask the operator about, so the decision
+			// stays undecided with the record's own reason.
+			if mapping != "" && implementation.AbsentValue != nil {
+				if mapped, ok := implementation.AbsentValue(mapping); ok && mapped != nil && mapped.Date != nil {
+					values[input.Name] = *mapped
+					continue
+				}
+			}
 			return Decision{Undecided: &Undecided{Reason: UndecidedValueNull, Attribute: attribute}}, nil
 		case ValueNotFetched:
 			return Decision{Undecided: &Undecided{Reason: UndecidedValueNotFetched, Attribute: attribute}}, nil
