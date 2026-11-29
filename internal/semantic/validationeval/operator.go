@@ -36,6 +36,47 @@ type OperatorImplementation struct {
 	// the order they were read, and answers TriYes, TriNo or TriMaybe. It sees
 	// no Source, so what a rule reads stays decided by the declaration.
 	NumberRows func(rows map[string][]NumberReading) (Tri, error)
+	// Values decides a rule for an operator whose inputs are of any type. It
+	// receives one value per input name, each carrying the type it was read as
+	// (decision section 8.4). A value is present only for an input the reader
+	// read, so an implementation never has to tell a value nobody holds from
+	// one nobody read.
+	//
+	// An implementation provides either this field or one of the numeric ones,
+	// never both: providing both would leave which value it answers from
+	// ambiguous.
+	Values func(values map[string]semantic.OperatorValue) (bool, error)
+	// ValueRows decides a rule whose operator reads every row of a relation in
+	// any type. It receives, per input name, the rows that were read in the
+	// order they were read, each value carrying the type it was read as
+	// (decision section 8.4).
+	//
+	// An implementation provides either this field or one of the others, never
+	// both: providing both would leave which value it answers from ambiguous.
+	ValueRows func(rows map[string][]RowValueReading) (Tri, error)
+	// Presence decides a rule whose operator declares an input that reads
+	// whether an attribute holds a value rather than which value it holds
+	// (decision section 3: "presence reads whether, not what"). It receives,
+	// per input name, whether the attribute held a value: true when the record
+	// holds one, false when the record holds none. A value nobody read is not
+	// passed at all, so an implementation never has to tell "no value" from
+	// "not read".
+	//
+	// A presence value is not a value of any type, so it does not travel in
+	// OperatorValue: a truth is what a column says, and presence is whether
+	// the column says anything. Giving presence a field there would let an
+	// implementation answer a question about a value from a record that holds
+	// none.
+	Presence func(present map[string]bool) (bool, error)
+	// PresenceRows decides a rule whose operator reads whether every row of a
+	// relation holds a value (decision section 15.1). It receives, per input
+	// name, the state of every row in the order the rows were read and answers
+	// TriYes, TriNo or TriMaybe. It sees no Source, so what a rule reads stays
+	// decided by the declaration.
+	//
+	// An implementation provides either this field or one of the others, never
+	// both: providing both would leave which value it answers from ambiguous.
+	PresenceRows func(rows map[string][]PresenceReading) (Tri, error)
 	// Absent reads an absent value under the mapping the rule named. A rule may
 	// write `or <name>` after an input, and the declaration may state
 	// `absent as <name>`; the mapping says how an absent value is to be read.
@@ -45,15 +86,6 @@ type OperatorImplementation struct {
 	// implementation cannot read the absence that way, and the decision stays
 	// undecided instead of reading the absence as zero or as present.
 	Absent func(mapping string) (*big.Rat, bool)
-	// Values decides a rule for an operator whose inputs are of any type.
-	// It receives one value per input name, each carrying the type it was
-	// read as (section 8.4). A value is present only for an input the reader
-	// read, so an implementation never has to tell a value nobody holds from
-	// one nobody read.
-	//
-	// An implementation provides either this field or the numeric ones, never
-	// both: providing both would leave which value it answers from ambiguous.
-	Values func(values map[string]semantic.OperatorValue) (bool, error)
 }
 
 // Operators is what an evaluation knows about declared operators: the
@@ -157,8 +189,11 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 	hasMulti := implementation.Numbers != nil
 	hasSingle := implementation.Number != nil
 	hasTyped := implementation.Values != nil
+	hasTypedRows := implementation.ValueRows != nil
+	hasPresence := implementation.Presence != nil
+	hasPresenceRows := implementation.PresenceRows != nil
 	shapes := 0
-	for _, present := range []bool{hasRows, hasMulti, hasSingle, hasTyped} {
+	for _, present := range []bool{hasRows, hasMulti, hasSingle, hasTyped, hasTypedRows, hasPresence, hasPresenceRows} {
 		if present {
 			shapes++
 		}
@@ -172,18 +207,87 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 		// rule from whichever the evaluator happened to fill.
 		return fmt.Errorf("the implementation of operator %s provides more than one kind of decision function", contract.ID)
 	}
-	if rowScoped && !hasRows {
+	// A presence input asks whether an attribute holds a value, and a value
+	// input asks which value it holds. An implementation of one kind cannot
+	// answer the other: an implementation deciding values would be handed the
+	// number a presence rule never asked about, which is the mistake #4359
+	// measured (a presence contract answered satisfied from the value 7).
+	//
+	// A presence input over the rows of a relation is decided by the row-scoped
+	// presence field, not by the one-record presence field: a column of rows is
+	// not one record's answer (sections 3 and 15.1).
+	//
+	// A presence input over the rows of a relation is read by the row-scoped
+	// presence path. Its example cells state whether a row holds a value, in the
+	// three words section 8.6 fixes (`present`, `absent` and the shared word for
+	// "not read"), so the table is checked against the implementation the same
+	// way a numeric or typed row table is.
+	if rowScoped && declaresPresenceInput(inputs) {
+		if !hasPresenceRows {
+			return fmt.Errorf("operator %s reads whether every row of a relation holds a value, but its implementation does not decide over rows", contract.ID)
+		}
+		if len(contract.Cases) > 0 {
+			return fmt.Errorf("TEI_OPERATOR_EXAMPLE_SHAPE_MISMATCH: operator %s reads every row of a relation, so its meaning is stated by a table of rows; a one-record example is not checked against it", contract.ID)
+		}
+		return checkOperatorRowCases(contract, implementation)
+	}
+	if declaresPresenceInput(inputs) && !hasPresence {
+		return fmt.Errorf("operator %s declares the presence input %q, but its implementation decides values; presence asks whether a value is there, not which value it is",
+			contract.ID, presenceInputName(inputs))
+	}
+	if !declaresPresenceInput(inputs) && hasPresence {
+		return fmt.Errorf("operator %s declares no presence input, but its implementation decides whether a value is there", contract.ID)
+	}
+	// A presence implementation answers every input with "does this record
+	// hold a value?", so a contract that also declares a value input would have
+	// that input answered the same way, its value never read. The two
+	// questions cannot be asked in one signature on this path, so it is
+	// refused rather than answered from a value nobody read (#4359).
+	//
+	// The same holds over a relation's rows: the row implementation answers
+	// every input with "does every row hold a value?", so a value input beside
+	// a row-presence input is refused too. It is checked here, before either
+	// path decides a rule.
+	if declaresPresenceInput(inputs) {
+		for _, input := range inputs {
+			if input.Type != semantic.OperatorInputPresence {
+				return fmt.Errorf("operator %s declares the %s input %q beside a presence input; a presence implementation answers whether a value is there for every input, so the two cannot share one signature",
+					contract.ID, input.Type, input.Name)
+			}
+		}
+	}
+	// A row implementation with no presence input beside it is the other
+	// mismatch: it answers a question the declaration never asked.
+	if !declaresPresenceInput(inputs) && hasPresenceRows {
+		return fmt.Errorf("operator %s declares no presence input, but its implementation decides whether every row of a relation holds a value", contract.ID)
+	}
+	if rowScoped && !hasRows && !hasTypedRows {
 		return fmt.Errorf("operator %s reads every row of a relation but its implementation decides from the values of one record", contract.ID)
 	}
 	if !rowScoped && hasRows {
 		return fmt.Errorf("operator %s reads no rows of a relation but its implementation decides over rows", contract.ID)
+	}
+	if !rowScoped && hasTypedRows {
+		return fmt.Errorf("operator %s reads no rows of a relation but its implementation decides over rows of any type", contract.ID)
 	}
 	// An implementation that reads values of any type (section 8.4) decides
 	// both a single-input and a multi-input contract: the declaration's types
 	// are what decide which value each input gets, not how many inputs there
 	// are. A contract that declares a calendar day is one of those, so it is
 	// decided by the typed field and never by a number one.
-	if !rowScoped && !hasTyped {
+	//
+	// The reverse also holds: a contract that declares an input of a type other
+	// than `number` needs the typed field, whatever the first input's type is.
+	// A numeric field would be handed only decimals, so the day, text, truth or
+	// `any` value the declaration names would arrive as a number or not at
+	// all (section 8.4). The first input's type does not stand for the rest of
+	// the signature.
+	typedInputs := declaresTypedInput(inputs)
+	if !rowScoped && typedInputs && !hasTyped {
+		return fmt.Errorf("operator %s declares a non-number input, but its implementation decides values as decimals; the %s value an input names is not read from one",
+			contract.ID, typedInputName(inputs))
+	}
+	if !rowScoped && !hasTyped && !hasPresence {
 		multiInput := len(inputs) > 1
 		if multiInput && !hasMulti {
 			return fmt.Errorf("operator %s declares %d inputs but its implementation takes a single value", contract.ID, len(inputs))
@@ -214,6 +318,13 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 	// The contract's own examples come first. An implementation that
 	// answers one of them differently is not an implementation of this
 	// operator, so it is not asked about real data.
+	//
+	// A presence implementation is asked about the two words an example
+	// states, not about a decimal it never reads: whether a record holds a
+	// value is a different question from which value it holds.
+	if hasPresence {
+		return checkPresenceOperatorCases(contract, implementation, inputs)
+	}
 	if err := checkOperatorCases(contract, implementation); err != nil {
 		return err
 	}
@@ -290,6 +401,15 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 				if example.Inputs != nil {
 					text = example.Inputs[input.Name]
 				}
+				// Section 8.3: the writing for "not read" does not depend on the
+				// input's type, so a cell that states it says nobody read this
+				// input rather than stating a value the type's parser should read.
+				// An example that leaves an input unread cannot be checked against
+				// an implementation, so the check stops here with that reason
+				// instead of inventing a value the author never wrote.
+				if semantic.IsOperatorCaseNotFetchedWord(text) {
+					return fmt.Errorf("operator %s has an example whose input %q was not read; an implementation is not asked about a value nobody read", contract.ID, input.Name)
+				}
 				value, err := semantic.ParseOperatorInputValue(input.Type, text)
 				if err != nil {
 					return fmt.Errorf("operator %s has an unreadable example for input %q, which is read as %s: %w", contract.ID, input.Name, input.Type, err)
@@ -310,6 +430,16 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 		values := map[string]*big.Rat{}
 		if example.Inputs != nil {
 			for name, text := range example.Inputs {
+				// Section 8.3: the writing for "not read" does not depend on the
+				// input's type, so a cell that states it says nobody read this
+				// input rather than a decimal the author never wrote. An
+				// implementation is not asked about a value nobody read (section
+				// 5), so the check stops here with that reason. The typed values
+				// path says the same thing (measured: a text input said
+				// "not-fetched is not a text" before it was fixed).
+				if semantic.IsOperatorCaseNotFetchedWord(text) {
+					return fmt.Errorf("operator %s has an example whose input %q was not read; an implementation is not asked about a value nobody read", contract.ID, name)
+				}
 				value, err := semantic.ParseOperatorCaseValue(text)
 				if err != nil {
 					return fmt.Errorf("operator %s has an unreadable example (%s): %w", contract.ID, name, err)
@@ -317,6 +447,11 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 				values[name] = value
 			}
 		} else {
+			// The single-value form writes the same word for the same state, so
+			// it is answered the same way rather than read as a decimal.
+			if semantic.IsOperatorCaseNotFetchedWord(example.Value) {
+				return fmt.Errorf("operator %s has an example whose value was not read; an implementation is not asked about a value nobody read", contract.ID)
+			}
 			value, err := semantic.ParseOperatorCaseValue(example.Value)
 			if err != nil {
 				return fmt.Errorf("operator %s has an unreadable example: %w", contract.ID, err)
@@ -394,62 +529,39 @@ func operatorInputNames(inputs []semantic.OperatorInputDeclaration) string {
 // and real data is not read for it).
 //
 // The example's rows are the values as they would have been read, so the
-// implementation is asked exactly the map the rule path would hand it.
+// implementation is asked exactly the map the rule path would hand it: an
+// implementation that decides numbers is asked the numeric columns, and one
+// that reads values of any type is asked the columns in the type each input
+// declares (section 8.3, 8.4).
 func checkOperatorRowCases(contract semantic.Operator, implementation OperatorImplementation) error {
 	if len(contract.RowCases) == 0 {
 		return nil
 	}
-	if implementation.NumberRows == nil {
+	if implementation.NumberRows == nil && implementation.ValueRows == nil && implementation.PresenceRows == nil {
 		return fmt.Errorf("operator %s states row examples, but its selected implementation does not decide over rows", contract.ID)
 	}
 	inputs := contractInputs(contract)
 	for _, example := range contract.RowCases {
-		// Section 8.1: an example may state the empty relation. Every column
-		// is then empty, and the implementation is asked about no rows rather
-		// than skipped: whether the empty relation satisfies the operator is
-		// the operator's own answer, and it must not depend on the
-		// declaration's `refutes on some rows`.
-		rows := make(map[string][]NumberReading, len(inputs))
-		for _, input := range inputs {
-			name := input.Name
-			if name == "" {
-				name = "value"
+		var (
+			answer Tri
+			err    error
+		)
+		if implementation.PresenceRows != nil {
+			var rows map[string][]PresenceReading
+			if rows, err = rowExamplePresenceColumns(contract, inputs, example); err == nil {
+				answer, err = implementation.PresenceRows(rows)
 			}
-			column := make([]NumberReading, 0, len(example.Rows))
-			for index, row := range example.Rows {
-				text, stated := row[name]
-				if !stated {
-					return fmt.Errorf("operator %s row example states no value for input %q on row %d", contract.ID, name, index+1)
-				}
-				// The three states a read row can hold are written in the
-				// table: a value of the input's type, the empty text (no
-				// value), and the word `not-fetched` (not read). They are
-				// handed to the implementation as they are, so the example
-				// asks it exactly the question a rule read would.
-				switch text {
-				case semantic.RowCellNoValue:
-					column = append(column, NumberReading{State: ValueNull})
-				case semantic.RowCellNotFetched:
-					column = append(column, NumberReading{State: ValueNotFetched})
-				default:
-					// A value is read in the type the declaration gave, so a
-					// date is a date and a text is a text (section 8.3). The
-					// numeric column is the one this path reads, so an input
-					// of another type is refused rather than read as a number.
-					if input.Type != semantic.OperatorInputNumber {
-						return fmt.Errorf("operator %s row example states a value for input %q, which is read as %s, but this path reads rows as numbers; the %s input has no reader on this path yet",
-							contract.ID, name, input.Type, input.Type)
-					}
-					value, err := semantic.ParseOperatorCaseValue(text)
-					if err != nil {
-						return fmt.Errorf("operator %s has an unreadable row example (%s, row %d): %w", contract.ID, name, index+1, err)
-					}
-					column = append(column, NumberReading{State: ValuePresent, Value: value})
-				}
+		} else if implementation.ValueRows != nil {
+			var rows map[string][]RowValueReading
+			if rows, err = rowExampleValueColumns(contract, inputs, example); err == nil {
+				answer, err = implementation.ValueRows(rows)
 			}
-			rows[name] = column
+		} else {
+			var rows map[string][]NumberReading
+			if rows, err = rowExampleNumberColumns(contract, inputs, example); err == nil {
+				answer, err = implementation.NumberRows(rows)
+			}
 		}
-		answer, err := implementation.NumberRows(rows)
 		if err != nil {
 			return fmt.Errorf("the implementation of operator %s could not decide a row example: %w", contract.ID, err)
 		}
@@ -463,6 +575,131 @@ func checkOperatorRowCases(contract semantic.Operator, implementation OperatorIm
 		}
 	}
 	return nil
+}
+
+// rowExampleNumberColumns reads one example's rows as the numeric columns an
+// implementation that decides numbers is asked about.
+func rowExampleNumberColumns(contract semantic.Operator, inputs []semantic.OperatorInputDeclaration, example semantic.OperatorRowCase) (map[string][]NumberReading, error) {
+	// Section 8.1: an example may state the empty relation. Every column is
+	// then empty, and the implementation is asked about no rows rather than
+	// skipped: whether the empty relation satisfies the operator is the
+	// operator's own answer, and it must not depend on the declaration's
+	// `refutes on some rows`.
+	rows := make(map[string][]NumberReading, len(inputs))
+	for _, input := range inputs {
+		name := input.Name
+		if name == "" {
+			name = "value"
+		}
+		column := make([]NumberReading, 0, len(example.Rows))
+		for index, row := range example.Rows {
+			text, stated := row[name]
+			if !stated {
+				return nil, fmt.Errorf("operator %s row example states no value for input %q on row %d", contract.ID, name, index+1)
+			}
+			// The three states a read row can hold are written in the table: a
+			// value of the input's type, the empty text (no value), and the word
+			// `not-fetched` (not read). They are handed to the implementation as
+			// they are, so the example asks it exactly the question a rule read
+			// would.
+			switch text {
+			case semantic.RowCellNoValue:
+				column = append(column, NumberReading{State: ValueNull})
+			case semantic.RowCellNotFetched:
+				column = append(column, NumberReading{State: ValueNotFetched})
+			default:
+				// A value is read in the type the declaration gave, so a date is
+				// a date and a text is a text (section 8.3). The numeric column is
+				// the one this path reads, so an input of another type is refused
+				// rather than read as a number.
+				if input.Type != semantic.OperatorInputNumber {
+					return nil, fmt.Errorf("operator %s row example states a value for input %q, which is read as %s, but this path reads rows as numbers; the %s input has no reader on this path yet",
+						contract.ID, name, input.Type, input.Type)
+				}
+				value, err := semantic.ParseOperatorCaseValue(text)
+				if err != nil {
+					return nil, fmt.Errorf("operator %s has an unreadable row example (%s, row %d): %w", contract.ID, name, index+1, err)
+				}
+				column = append(column, NumberReading{State: ValuePresent, Value: value})
+			}
+		}
+		rows[name] = column
+	}
+	return rows, nil
+}
+
+// rowExampleValueColumns reads one example's rows as the columns of typed values
+// an implementation that reads values of any type is asked about. Each cell is
+// read in the type its input declares, which is the same reading the rule path
+// makes, so the example asks the implementation exactly the question a rule
+// read would (section 8.3, 8.4).
+// rowExamplePresenceColumns reads one example's rows as the presence column an
+// implementation that decides presence over rows is asked about. The cells state
+// one of the three things a row can say: it holds a value (`present`), it holds
+// none (`absent`), or nobody read it (`not-fetched`).
+func rowExamplePresenceColumns(contract semantic.Operator, inputs []semantic.OperatorInputDeclaration, example semantic.OperatorRowCase) (map[string][]PresenceReading, error) {
+	rows := make(map[string][]PresenceReading, len(inputs))
+	for _, input := range inputs {
+		name := input.Name
+		if name == "" {
+			name = "value"
+		}
+		column := make([]PresenceReading, 0, len(example.Rows))
+		for index, row := range example.Rows {
+			text, stated := row[name]
+			if !stated {
+				return nil, fmt.Errorf("operator %s row example states no value for input %q on row %d", contract.ID, name, index+1)
+			}
+			switch text {
+			case semantic.OperatorCasePresencePresent:
+				column = append(column, PresenceReading{State: ValuePresent})
+			case semantic.OperatorCasePresenceAbsent:
+				column = append(column, PresenceReading{State: ValueNull})
+			case semantic.RowCellNotFetched:
+				column = append(column, PresenceReading{State: ValueNotFetched})
+			default:
+				return nil, fmt.Errorf("operator %s has an unreadable row example (%s, row %d): %q is not a cell of a presence row example; write %s, %s or %s",
+					contract.ID, name, index+1, text,
+					semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent, semantic.RowCellNotFetched)
+			}
+		}
+		rows[name] = column
+	}
+	return rows, nil
+}
+
+func rowExampleValueColumns(contract semantic.Operator, inputs []semantic.OperatorInputDeclaration, example semantic.OperatorRowCase) (map[string][]RowValueReading, error) {
+	rows := make(map[string][]RowValueReading, len(inputs))
+	for _, input := range inputs {
+		name := input.Name
+		if name == "" {
+			name = "value"
+		}
+		column := make([]RowValueReading, 0, len(example.Rows))
+		for index, row := range example.Rows {
+			text, stated := row[name]
+			if !stated {
+				return nil, fmt.Errorf("operator %s row example states no value for input %q on row %d", contract.ID, name, index+1)
+			}
+			// A row that holds no value and a row nobody read keep their own
+			// state, and the value is carried only for a row that holds one
+			// (section 8.4).
+			switch text {
+			case semantic.RowCellNoValue:
+				column = append(column, RowValueReading{State: ValueNull})
+			case semantic.RowCellNotFetched:
+				column = append(column, RowValueReading{State: ValueNotFetched})
+			default:
+				value, err := semantic.ParseOperatorInputValue(input.Type, text)
+				if err != nil {
+					return nil, fmt.Errorf("operator %s has an unreadable row example (%s, row %d): %w", contract.ID, name, index+1, err)
+				}
+				column = append(column, RowValueReading{State: ValuePresent, Value: value})
+			}
+		}
+		rows[name] = column
+	}
+	return rows, nil
 }
 
 // operatorRowExpectTri maps the answer an example states onto the answer an
@@ -487,4 +724,36 @@ func operatorRowTriWord(answer Tri) string {
 		return string(semantic.OperatorRowNotSatisfied)
 	}
 	return "undecided"
+}
+
+// declaresTypedInput reports whether any declared input reads a type other than
+// a number: a calendar day, a text, a truth, or a value of any type. A presence
+// input is not one of them; it reads whether a value is there rather than which
+// value it holds (sections 3 and 8.5).
+func declaresTypedInput(inputs []semantic.OperatorInputDeclaration) bool {
+	for _, input := range inputs {
+		switch input.Type {
+		case semantic.OperatorInputDate, semantic.OperatorInputText,
+			semantic.OperatorInputTruth, semantic.OperatorInputAny:
+			return true
+		}
+	}
+	return false
+}
+
+// typedInputName returns the name and type of the first input of a type other
+// than a number, so a refusal can name the declaration the author has to
+// change.
+func typedInputName(inputs []semantic.OperatorInputDeclaration) string {
+	for _, input := range inputs {
+		switch input.Type {
+		case semantic.OperatorInputDate, semantic.OperatorInputText,
+			semantic.OperatorInputTruth, semantic.OperatorInputAny:
+			if input.Name == "" {
+				return "value (" + string(input.Type) + ")"
+			}
+			return input.Name + " (" + string(input.Type) + ")"
+		}
+	}
+	return ""
 }

@@ -136,8 +136,21 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 				// The repeated example is reported at the cell the author wrote,
 				// so the span is carried here as it is for the multi-input form.
 				repeatedAt = valueCell.Anchor
+			} else if semantic.IsOperatorCaseNotFetchedWord(valueCell.Text) {
+				// Section 8.3: the writing for "not read" does not depend on the
+				// input's type, so a cell of this form may write the same word
+				// the row-set form writes. It is not a decimal, so it is carried
+				// as written and read against the input's type at the Workspace.
+				example = semantic.OperatorCase{Inputs: map[string]string{"value": valueCell.Text}, Satisfied: satisfied}
+				inputSpans["value"] = valueCell.Anchor
+				repeatedAt = valueCell.Anchor
 			} else {
-				if _, err := semantic.ParseOperatorCaseValue(valueCell.Text); err != nil {
+				// Section 8.3 fixes how each type's cell is written, and this
+				// file does not read the declaration, so a cell any type can
+				// write is carried as written and read against the input's type
+				// at the Workspace. A decimal-only check here refused a date, a
+				// quoted text and a truth before the signature was known.
+				if _, err := semantic.ParseOperatorRowCellValue(valueCell.Text); err != nil {
 					return out, cellError(valueCell, err.Error())
 				}
 				example = semantic.OperatorCase{Value: valueCell.Text, Satisfied: satisfied}
@@ -166,7 +179,23 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 					inputSpans[name] = cell.Anchor
 					continue
 				}
-				if _, err := semantic.ParseOperatorCaseValue(cell.Text); err != nil {
+				// Section 8.3: the writing for "not read" does not depend on the
+				// input's type, so a cell of this form may write the same word
+				// the row-set form writes. It is not a decimal, so it is carried
+				// as written and read against the input's type at the Workspace.
+				if semantic.IsOperatorCaseNotFetchedWord(cell.Text) {
+					example.Inputs[name] = cell.Text
+					inputSpans[name] = cell.Anchor
+					continue
+				}
+				// Section 8.3 fixes how each type's cell is written: a number
+				// as decimal digits, a date as YYYY-MM-DD, a text in quotes, a
+				// truth as the word true or false. This file does not read the
+				// declaration, so a cell that any of those types can write is
+				// carried as written and read against the input's type at the
+				// Workspace. Reading it as a decimal here refused a date, a
+				// quoted text and a truth before the signature was known.
+				if _, err := semantic.ParseOperatorRowCellValue(cell.Text); err != nil {
 					return out, cellError(cell, err.Error())
 				}
 				example.Inputs[name] = cell.Text

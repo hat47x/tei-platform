@@ -40,6 +40,7 @@
 
 2. **時点・版の管理**
    - ThreeElementModelは特定の時点や版を識別するフィールドを持たない。版管理はtei-platform全体のWorkspace/World/Source Indexの責任範囲とする。
+   - **2026-11-29追記（#6113）**：この限界を散文だけで書かず、`ValidationReport.notCovered` として機械可読に返す。値は閉集合で `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4つ。**「報告に無い」ことを「判定した結果、問題が無い」と読ませないため**であり、`ok`／`okScope` が「何を検査したか」を言うのに対し、`notCovered` が「何を検査していないか」を言う。Presence（NULL／欠損／空集合／未取得）とSource位置・版は、この4つのうち前者2つに属し、**三要素モデルへ欄を足すのではなく、型付きインスタンス／読取の層（`internal/semantic/validationeval` の `PresenceReading`／`ValueState` と #1131 の型付きインスタンス）へ属する**ものとして扱う。三重表現の第二正本を作らない。
 
 3. **認可・ロール**
    - BusinessElementの`role`フィールドは文字列として保持するが、認可（Grant）やロール解決（Role Provider）とは独立している。

@@ -15,6 +15,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/migration"
+	"tei/internal/database/persistence"
 	"tei/internal/database/physical"
 	"tei/internal/database/plan"
 	"tei/internal/database/providers/postgres"
@@ -844,7 +845,15 @@ func main() {
 			}
 			return
 		}
-		writeJSON(snap)
+		// A snapshot alone cannot say whether the database has no persistence
+		// mapping yet or has mappings that yield no table: `tables` is
+		// omitempty, so both render as {"database": ...} (#5511). The count
+		// belongs to this projection, not to the physical snapshot type, which
+		// observed-schema producers also build.
+		writeJSON(desiredSchemaResponse{
+			SchemaSnapshot: snap,
+			MappingCount:   countDatabaseMappings(w.Persistence, *databaseID),
+		})
 	case "plan-migration":
 		validateOrExit(w)
 		if *databaseID == "" || *providerName == "" || *actualPath == "" || *migrationVersion == "" {
@@ -1507,6 +1516,31 @@ func writeJSON(v any) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+}
+
+// desiredSchemaResponse is the JSON rendering of a desired schema: the
+// physical snapshot plus the number of Persistence Mappings this database
+// declares. The field is additive and specific to this command, so an
+// observed-schema snapshot never carries a count it cannot know (#5511).
+type desiredSchemaResponse struct {
+	physical.SchemaSnapshot
+	// MappingCount is the number of Persistence Mappings whose Database is the
+	// requested database. Zero means none was declared yet, which is a
+	// different answer from "the mappings produced no table".
+	MappingCount int `json:"mappingCount"`
+}
+
+// countDatabaseMappings counts the Persistence Mappings that realize this
+// database, the same filter realizeDesiredTables applies when it skips a
+// mapping whose Database is another one.
+func countDatabaseMappings(mappings []persistence.Mapping, databaseID string) int {
+	count := 0
+	for _, m := range mappings {
+		if string(m.Database) == databaseID {
+			count++
+		}
+	}
+	return count
 }
 
 func decodeJSONFile(path string, dst any) error {

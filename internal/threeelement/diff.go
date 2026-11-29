@@ -1,6 +1,7 @@
 package threeelement
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -17,15 +18,32 @@ type DiffEntry struct {
 	After    string `json:"after,omitempty"`
 }
 
+// AmbiguousIdentity names an identity that one side of the comparison declares
+// more than once.
+//
+// A diff works by identity, so two declarations that share one name can only be
+// compared as one. That reduction is invisible unless it is reported: the same
+// model then projects two rows in a cross-reference and one entry in a diff,
+// and a reader cannot tell which declaration the entry stands for (#6113).
+// The entry states what the diff had to reduce; it does not choose a winner.
+type AmbiguousIdentity struct {
+	// Side is "before" or "after": the model that declares the duplicate.
+	Side     string `json:"side"`
+	Category string `json:"category"` // data | function | business | cross-reference | crud
+	ID       string `json:"id"`
+	Count    int    `json:"count"`
+}
+
 // DiffResult is the full diff between two models.
 type DiffResult struct {
-	SchemaVersion   string      `json:"schemaVersion"`
-	BeforeID        string      `json:"beforeId"`
-	AfterID         string      `json:"afterId"`
-	Added           []DiffEntry `json:"added"`
-	Removed         []DiffEntry `json:"removed"`
-	Changed         []DiffEntry `json:"changed"`
-	AuthorityLimits []string    `json:"authorityLimits,omitempty"`
+	SchemaVersion       string              `json:"schemaVersion"`
+	BeforeID            string              `json:"beforeId"`
+	AfterID             string              `json:"afterId"`
+	Added               []DiffEntry         `json:"added"`
+	Removed             []DiffEntry         `json:"removed"`
+	Changed             []DiffEntry         `json:"changed"`
+	AmbiguousIdentities []AmbiguousIdentity `json:"ambiguousIdentities,omitempty"`
+	AuthorityLimits     []string            `json:"authorityLimits,omitempty"`
 }
 
 // DiffModels computes a deterministic diff between two models.
@@ -51,6 +69,35 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 	beforeCRUD := byID(before.CRUDDefinitions)
 	afterCRUD := byID(after.CRUDDefinitions)
 
+	res.AmbiguousIdentities = append(ambiguousIdentities("before", "data", before.DataElements),
+		ambiguousIdentities("before", "function", before.FunctionElements)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("before", "business", before.BusinessElements)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("before", "cross-reference", before.CrossReferences)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("before", "crud", before.CRUDDefinitions)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("after", "data", after.DataElements)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("after", "function", after.FunctionElements)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("after", "business", after.BusinessElements)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("after", "cross-reference", after.CrossReferences)...)
+	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
+		ambiguousIdentities("after", "crud", after.CRUDDefinitions)...)
+	sort.Slice(res.AmbiguousIdentities, func(i, j int) bool {
+		a, b := res.AmbiguousIdentities[i], res.AmbiguousIdentities[j]
+		if a.Side != b.Side {
+			return a.Side < b.Side
+		}
+		if a.Category != b.Category {
+			return a.Category < b.Category
+		}
+		return a.ID < b.ID
+	})
+
 	allData := stringKeys(beforeData, afterData)
 	allFn := stringKeys(beforeFn, afterFn)
 	allBus := stringKeys(beforeBus, afterBus)
@@ -65,7 +112,8 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		case b.ID != "" && a.ID == "":
 			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "data", ID: b.ID, Name: b.Name, Detail: "data element"})
 		case !equalData(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "data", ID: b.ID, Name: b.Name, Before: summarize(b), After: summarize(a)})
+			before, after := dataChangeSummary(b, a)
+			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "data", ID: b.ID, Name: b.Name, Before: before, After: after})
 		}
 	}
 
@@ -135,6 +183,25 @@ func byID[T any](items []T) map[string]T {
 	return out
 }
 
+// ambiguousIdentities names every id a side declares more than once, so the
+// reduction byID performs is reported instead of hidden.
+func ambiguousIdentities[T any](side, category string, items []T) []AmbiguousIdentity {
+	counts := map[string]int{}
+	for _, item := range items {
+		if id := idOf(item); id != "" {
+			counts[id]++
+		}
+	}
+	var out []AmbiguousIdentity
+	for id, count := range counts {
+		if count > 1 {
+			out = append(out, AmbiguousIdentity{Side: side, Category: category, ID: id, Count: count})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
 func idOf(item any) string {
 	switch v := item.(type) {
 	case DataElement:
@@ -183,7 +250,47 @@ func equalData(a, b DataElement) bool {
 	if len(a.Attributes) != len(b.Attributes) || len(a.Relations) != len(b.Relations) {
 		return false
 	}
-	return true // conservative: treat attribute/relation content changes as changed via JSON summary
+	// Compare the content, not only the counts. The previous comment claimed
+	// content changes reached the summary, but summarize() only runs when this
+	// function returns false, so an attribute edit produced an empty diff (#6173).
+	// Encoding both sides and comparing the bytes keeps this honest for every
+	// field of the structs without listing each one here, which is what the
+	// removed comment promised.
+	return equalJSON(a.Attributes, b.Attributes) && equalJSON(a.Relations, b.Relations)
+}
+
+// dataChangeSummary names the parts of two data elements that differ, rather
+// than encoding the whole element. summarize() truncates at 120 bytes, which
+// sits before the relations of a realistic element, so a relation-only edit
+// produced identical Before/After text even after the change was detected
+// (#6173).
+func dataChangeSummary(before, after DataElement) (string, string) {
+	switch {
+	case before.Name != after.Name:
+		return "name=" + before.Name, "name=" + after.Name
+	case before.Description != after.Description:
+		return "description=" + before.Description, "description=" + after.Description
+	case !equalJSON(before.CompositeKey, after.CompositeKey):
+		return "compositeKey=" + summarize(before.CompositeKey), "compositeKey=" + summarize(after.CompositeKey)
+	case !equalJSON(before.Attributes, after.Attributes):
+		return "attributes=" + summarize(before.Attributes), "attributes=" + summarize(after.Attributes)
+	default:
+		return "relations=" + summarize(before.Relations), "relations=" + summarize(after.Relations)
+	}
+}
+
+// equalJSON reports whether two values encode to the same JSON. It is used to
+// compare structure content field-by-field without a hand-written field list
+// that could drift from the struct.
+func equalJSON(a, b any) bool {
+	left, leftErr := json.Marshal(a)
+	right, rightErr := json.Marshal(b)
+	if leftErr != nil || rightErr != nil {
+		// An unencodable value cannot be shown equal; the models this package
+		// holds are plain data, so this is unreachable in practice.
+		return false
+	}
+	return bytes.Equal(left, right)
 }
 
 func equalFunction(a, b FunctionElement) bool {
