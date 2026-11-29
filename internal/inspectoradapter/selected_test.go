@@ -79,6 +79,32 @@ func TestBindSelectedInvokesExactlyTheHostRegisteredProvider(t *testing.T) {
 	}
 }
 
+// An exact selected Provider ID and a plausible cached Inspector reply do not
+// establish that the linked function re-reads current Workspace Source.
+func TestSelectedInspectorCannotClaimSnapshotFromOrdinaryRegistration(t *testing.T) {
+	registry, selection, binding := referenceInspectorRegistry(t)
+	calls := 0
+	selected, err := Bind(registry, selection, binding, testInspectorContract,
+		Registration{
+			ProviderID:     "inspector-B",
+			ArtifactDigest: inspectorArtifact,
+			Inspect: func(subject sourceindex.Subject) (operations.SubjectInspection, error) {
+				calls++
+				return inspectorResponse(subject), nil
+			},
+		}, func(composition.Binding) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = selected.InspectAtSnapshot(
+		sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"},
+		"sha256:"+strings.Repeat("f", 64))
+	var inspection *operations.InspectionError
+	if !errors.As(err, &inspection) || inspection.Code != operations.InspectionSnapshotUnsupported || calls != 0 {
+		t.Fatalf("uncertified Provider was invoked for Snapshot: %v calls=%d", err, calls)
+	}
+}
+
 func TestBindRejectsSelectedBRegisteredAWithIdenticalOutput(t *testing.T) {
 	registry, selection, binding := referenceInspectorRegistry(t)
 	calls := 0
