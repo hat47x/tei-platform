@@ -51,6 +51,14 @@ func TestStudioSelectedInspectorDoesNotCrossAllowlistedWorkspaces(t *testing.T) 
 		bytes.Equal(a.Value.Canonical, b.Value.Canonical) {
 		t.Fatalf("Inspector crossed Workspace identity: A=%+v B=%+v", a, b)
 	}
+	// The real StudioBridge must exercise its selected Inspector's
+	// conditional live read before any Source relocation.
+	currentA := bridge.InspectSubjectAtSnapshot("workspace-1", "semantic-data",
+		"sales.order", a.Value.SnapshotFingerprint)
+	if !currentA.OK || currentA.Value == nil ||
+		currentA.Value.SnapshotFingerprint != a.Value.SnapshotFingerprint {
+		t.Fatalf("selected StudioBridge could not re-inspect current A: %+v", currentA)
+	}
 	// The unchanged second root must not acquire the first root's Source
 	// revision or normalization when the first root is modified.
 	beforeB := b.Value.SourceIndexFingerprint
@@ -65,5 +73,23 @@ func TestStudioSelectedInspectorDoesNotCrossAllowlistedWorkspaces(t *testing.T) 
 		a2.Value.SourceIndexFingerprint == a.Value.SourceIndexFingerprint ||
 		b2.Value.SourceIndexFingerprint != beforeB {
 		t.Fatalf("Source move leaked between Studio Workspaces: A=%+v A2=%+v B=%+v B2=%+v", a, a2, b, b2)
+	}
+	oldA := bridge.InspectSubjectAtSnapshot("workspace-1", "semantic-data",
+		"sales.order", a.Value.SnapshotFingerprint)
+	if oldA.OK || oldA.Value != nil || oldA.Failure == nil ||
+		oldA.Failure.Code != "STALE_SNAPSHOT" ||
+		oldA.Failure.Kind != "business_rejection" ||
+		oldA.Failure.Retryable != "not_retryable" || oldA.Failure.EffectUnknown {
+		t.Fatalf("real StudioBridge accepted an old Source location: %+v", oldA)
+	}
+	newA := bridge.InspectSubjectAtSnapshot("workspace-1", "semantic-data",
+		"sales.order", a2.Value.SnapshotFingerprint)
+	unchangedB := bridge.InspectSubjectAtSnapshot("workspace-2", "semantic-data",
+		"sales.order", b.Value.SnapshotFingerprint)
+	if !newA.OK || newA.Value == nil ||
+		newA.Value.SnapshotFingerprint != a2.Value.SnapshotFingerprint ||
+		!unchangedB.OK || unchangedB.Value == nil ||
+		unchangedB.Value.SnapshotFingerprint != b.Value.SnapshotFingerprint {
+		t.Fatalf("selected StudioBridge did not isolate Source revisions: A=%+v B=%+v", newA, unchangedB)
 	}
 }

@@ -185,6 +185,16 @@ type ValidationService interface {
 type InspectionService interface {
 	Inspect(subject sourceindex.Subject) (operations.SubjectInspection, error)
 }
+
+// SnapshotInspectionService is optional for a selected read-only Inspector.
+// Unlike a cached Inspect projection, this operation must compare the requested
+// token with a freshly resolved Source/World snapshot. The Host can check the
+// reply's fingerprint, but cannot infer the provider's actual read provenance.
+type SnapshotInspectionService interface {
+	InspectionService
+	InspectAtSnapshot(subject sourceindex.Subject, expectedSnapshot string) (operations.SubjectInspection, error)
+}
+
 type RootServices struct {
 	Catalog    CatalogService
 	Validation ValidationService
@@ -397,12 +407,28 @@ func (h *ReadOnly) inspectSubject(id, kind, subjectID, expectedSnapshot string, 
 			err = errors.New("inspection service is missing")
 		}
 		if err == nil {
-			value, err = services.Inspection.Inspect(subject)
+			if required {
+				// A selected provider's ordinary Inspect can return a cached
+				// projection. Comparing that projection to its own previous
+				// fingerprint would not establish current Source identity.
+				snapshotService, supportsCurrentRead := services.Inspection.(SnapshotInspectionService)
+				if !supportsCurrentRead {
+					return InspectionResponse{Failure: businessRejection(
+						"SNAPSHOT_UNSUPPORTED",
+						"selected inspector has no current-snapshot read operation",
+					)}
+				}
+				value, err = snapshotService.InspectAtSnapshot(subject, expectedSnapshot)
+			} else {
+				value, err = services.Inspection.Inspect(subject)
+			}
 		}
 		if err == nil {
 			err = operations.ValidateInspectionProjection(subject, value)
 		}
 		if err == nil && required {
+			// Validate the returned values as well: even a snapshot-aware
+			// provider must not silently answer with another revision.
 			err = operations.CheckInspectionSnapshot(
 				value.WorldFingerprint, value.SourceIndexFingerprint, expectedSnapshot)
 		}
@@ -427,6 +453,9 @@ func selectedInspectionFailure(err error) *Failure {
 	if errors.As(err, &inspection) {
 		if inspection.Code == operations.InspectionStaleSnapshot {
 			return businessRejection(inspection.Code, "inspection Source/World snapshot changed")
+		}
+		if inspection.Code == operations.InspectionSnapshotUnsupported {
+			return businessRejection(inspection.Code, "selected inspector has no current-snapshot read operation")
 		}
 		switch inspection.Code {
 		case operations.InspectionInvalidSubject,
