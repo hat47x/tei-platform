@@ -349,9 +349,12 @@ func ruleToValidationWithInputs(
 		return ruleToValidation(rule)
 	}
 	if len(rule.Inputs) == 0 {
-		// No input is assigned, but the operator may still read every row:
-		// the scope requirement is the declaration's, not the assignment's.
-		return ruleToValidationScoped(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)])
+		// No input is assigned, but the operator may still read every row: the
+		// scope requirement is the declaration's, not the assignment's. When the
+		// declaration is in another source its scope behaviour is unknown here,
+		// so the rule carries its scope and the World decides.
+		rows, rowsKnown := declaredRowScoped[core.CanonicalID(rule.Operator.Text)]
+		return ruleToValidationScoped(rule, rows, rowsKnown)
 	}
 	declared, known := declaredInputs[core.CanonicalID(rule.Operator.Text)]
 	if !known {
@@ -361,7 +364,8 @@ func ruleToValidationWithInputs(
 		// and the Workspace, which sees every source, checks the names against
 		// the declaration it found. Refusing here would say the meaning has no
 		// place for an input value, which is not true.
-		validation, issue := ruleToValidationScoped(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)])
+		rows, rowsKnown := declaredRowScoped[core.CanonicalID(rule.Operator.Text)]
+		validation, issue := ruleToValidationScoped(rule, rows, rowsKnown)
 		if issue != nil {
 			return validation, issue
 		}
@@ -432,7 +436,7 @@ func ruleToValidationWithInputs(
 	}
 	// Other assigned inputs are carried into the semantic validation. The
 	// evaluator decides what to do with them.
-	validation, issue := ruleToValidationScoped(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)])
+	validation, issue := ruleToValidationScoped(rule, declaredRowScoped[core.CanonicalID(rule.Operator.Text)], true)
 	if issue != nil {
 		return validation, issue
 	}
@@ -556,13 +560,19 @@ func inputNameDeclared(names []string, name string) bool {
 }
 
 func ruleToValidation(rule RuleAuthoring) (semantic.Validation, *RuleConversionIssue) {
-	return ruleToValidationScoped(rule, false)
+	return ruleToValidationScoped(rule, false, true)
 }
 
 // ruleToValidationScoped converts a rule whose operator may read every row.
 // needsScopeForOperator is true when it does, because such a rule is asked of
 // the rows of a relation and has to name which relation.
-func ruleToValidationScoped(rule RuleAuthoring, needsScopeForOperator bool) (semantic.Validation, *RuleConversionIssue) {
+//
+// scopeDecided is false when the operator is declared in another source, so
+// whether it reads every row is unknown here. The rule then carries the scope
+// it wrote (or none) and the Workspace, which holds the declaration, decides
+// whether a scope is required or refused. Refusing an authored scope here would
+// report "operator accepts no scope" for an operator nobody in this source read.
+func ruleToValidationScoped(rule RuleAuthoring, needsScopeForOperator bool, scopeDecided bool) (semantic.Validation, *RuleConversionIssue) {
 	kind, ok := RuleValidationKind(rule.Predicate)
 	if !ok {
 		return semantic.Validation{}, &RuleConversionIssue{
@@ -658,7 +668,18 @@ func ruleToValidationScoped(rule RuleAuthoring, needsScopeForOperator bool) (sem
 			Msg: fmt.Sprintf("%s accepts no period and no grouping", kind),
 		}
 	}
-	if kind == semantic.ValidationRelationUnique || kind == semantic.ValidationNoOverlap || needsScopeForOperator {
+	scopeRequired := kind == semantic.ValidationRelationUnique || kind == semantic.ValidationNoOverlap || needsScopeForOperator
+	if !scopeDecided {
+		// The declaration is in another source, so the scope is carried as
+		// written and the World decides whether it is required or refused.
+		if rule.Scope != nil {
+			relation, issue := ruleCanonicalReference(rule, *rule.Scope, "scope")
+			if issue != nil {
+				return semantic.Validation{}, issue
+			}
+			validation.Relation = relation
+		}
+	} else if scopeRequired {
 		if rule.Scope == nil {
 			return semantic.Validation{}, &RuleConversionIssue{
 				RuleID: rule.ID, Span: rule.PredicateSpan,
