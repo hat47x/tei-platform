@@ -1,6 +1,6 @@
 # 開発知識の蓄積と自律開発
 
-[AGENTS.md](../AGENTS.md)から参照する。開発の途中で得た知見を、次の担当が再利用できる形に育てるための規約と索引である。個々の作業の履歴や製品仕様の第二の正本は作らない。
+[AGENTS.md](../AGENTS.md)から参照する。開発の途中で得た知見を、次の担当が再利用できる形に育てるための規約と索引である。個々の作業の履歴や製品仕様の第二の正本は作らない。文書の書き方・構成は[文書品質](documentation-quality.md)と[命名規則](naming.md)、作業の進め方は[作業ガイド](agent-development-guide.md)に従う。
 
 ## 1. 知見を残す責務
 
@@ -45,6 +45,7 @@
 
 | 適用場面 | 教訓・参照先 |
 | --- | --- |
+| 文書の置き場所・構成を決めるとき | 優先順位は[plan/NOW.md](../plan/NOW.md)、構成と導線は[plan/README.md](../plan/README.md)と[作業ガイド](agent-development-guide.md)、書き方は[文書品質](documentation-quality.md)。入口文書（`README.md`・`AGENTS.md`・`plan/NOW.md`・各ガイド）は相互にリンクして到達できる状態を保つ |
 | 複数担当で同じ変更を進めている | 実DB試験の[PR #6100](https://github.com/hat47x/tei-platform/pull/6100)と[PR #6101](https://github.com/hat47x/tei-platform/pull/6101)、presence 読者の[PR #6108](https://github.com/hat47x/tei-platform/pull/6108)と[PR #6109](https://github.com/hat47x/tei-platform/pull/6109)、行集合 presence の[PR #6123](https://github.com/hat47x/tei-platform/pull/6123)と[PR #6125](https://github.com/hat47x/tei-platform/pull/6125)、行集合の例のセルの[PR #6129](https://github.com/hat47x/tei-platform/pull/6129)・[PR #6130](https://github.com/hat47x/tei-platform/pull/6130)・[PR #6131](https://github.com/hat47x/tei-platform/pull/6131)が、それぞれ同じファイル・目的で併存した。着手時だけでなくPRを作る直前と次の作業選定時にも、関連セッション・開いているPR・実効leaseを照合し、既存PRへpushして使い回すか新規PRかを決める。重複したら片方を閉じ、残す側の検証を記録する。長く開いた機能PRは、関連する別PRが統合された時点で差分の意味が変わるため、統合前に最新mainで再検収する。[作業ガイド §6](agent-development-guide.md#6-ai協業と作業別ガイド) |
 | 実DBの読みと更新の検証 | [NOW](../plan/NOW.md)の第一Web到達点。実DB読取り、画面表示、業務更新・Commit・Receiptを混同せず、実際の操作経路と独立Expectedで確かめる |
 | Source移動・保存競合 | [#4583](https://github.com/hat47x/tei-platform/issues/4583)と[NOW](../plan/NOW.md)のStudio到達点。原byteの一致と書込資格・現在位置・履歴の検出を区別する |

@@ -27,6 +27,15 @@ TEIでは、案件固有のデータモデルを含む分野固有の知識（�
 - [いま進めること](plan/NOW.md)
 - [開発全体の計画（経緯の記録）](plan/MASTER_PLAN.md)
 
+## 開発に参加する
+
+- [開発エージェント共通規約](AGENTS.md)
+- [エージェント作業ガイド](docs/agent-development-guide.md)
+- [開発参加とGit運用の手引き](CONTRIBUTING.md)
+- [plan/ 配下の索引と役割](plan/README.md)
+- [開発知識の蓄積と自律開発](docs/agent-knowledge.md)
+- [文書品質](docs/documentation-quality.md)・[命名規則](docs/naming.md)
+
 ## ソース構成と開発
 
 コアとプラグインを段階的に独立したサブプロジェクトへ整理します。現在の実装と、これからの管理方針を区別して参照してください。
