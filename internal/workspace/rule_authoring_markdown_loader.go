@@ -367,6 +367,46 @@ func attachOperatorRowCases(r *Result) error {
 				if err := requireRowCaseNamesMatchSignature(*operator, table, fail); err != nil {
 					return err
 				}
+				// A cell is written the way section 8.3 fixes for its input's
+				// declared type. The table reader kept every writing a type can
+				// state, because the signature was not known there; the
+				// declaration is in hand here, so a cell of the wrong type is
+				// refused at the cell. The evaluator refuses the same statement
+				// when it selects an implementation, which is too late for
+				// `tei validate` to be useful: the Workspace passes and then the
+				// first read fails (#4359).
+				inputTypes := operatorInputTypes(*operator)
+				for rowIndex, row := range table.Case.Rows {
+					for name, text := range row {
+						if text == semantic.RowCellNoValue || semantic.IsOperatorCaseNotFetchedWord(text) {
+							// Every type's cell may hold no value or say that
+							// nobody read it (sections 8.3 and 8.1).
+							continue
+						}
+						span, ok := table.CellSpans[rowIndex][name]
+						if !ok {
+							span = table.OperatorSpan
+						}
+						inputType := inputTypes[name]
+						if inputType == semantic.OperatorInputPresence {
+							// A presence cell states one of two words; the row
+							// reader already accepts those two, and any other
+							// cell of the column is refused here (section 8.6).
+							if !semantic.IsOperatorCasePresenceWord(text) {
+								return fail(span, fmt.Sprintf(
+									"operator %s reads input %q as presence, so its row %d cell %q must be %s or %s",
+									operator.ID, name, rowIndex+1, text,
+									semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent))
+							}
+							continue
+						}
+						if _, err := semantic.ParseOperatorInputValue(inputType, text); err != nil {
+							return fail(span, fmt.Sprintf(
+								"operator %s reads input %q as %s, so its row %d cell %q is not a value of that type: %v",
+								operator.ID, name, inputType, rowIndex+1, text, err))
+						}
+					}
+				}
 				operator.RowCases = append(operator.RowCases, table.Case)
 			}
 		}
