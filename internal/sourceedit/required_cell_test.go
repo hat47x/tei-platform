@@ -86,6 +86,6 @@ func TestRequiredCellPlanRejectsMissingOrAmbiguousTarget(t *testing.T) {
 		})
 	}
 	if _, err := PlanRequiredCell(base, "studio.inspection_response", "studio.inspection_response.schema_version", true); err == nil {
-		t.Fatal("missing attribute produced a plan")
+		t.Fatal("an unchanged required cell produced a redundant plan")
 	}
 }
