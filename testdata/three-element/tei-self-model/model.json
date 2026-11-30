@@ -794,7 +794,7 @@
     {
       "id": "crudSnapshotProjection",
       "name": "CRUD snapshot projection",
-      "description": "CRUDSnapshotProjection: modelFingerprint, rows and origins, all derived from the same input snapshot. Consumers must not join a cell from one snapshot to origins from another.",
+      "description": "CRUDSnapshotProjection plus the wrapper the CLI adds: schemaVersion, structuralOk and crudConflictStatus come from the envelope and the same model snapshot, not from the projection type. Consumers must not join a cell from one snapshot to origins from another.",
       "attributes": [
         {
           "id": "modelFingerprint",
@@ -811,6 +811,23 @@
           "id": "origins",
           "name": "Origins",
           "type": "list"
+        },
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        },
+        {
+          "id": "crudConflictStatus",
+          "name": "CRUD conflict status",
+          "type": "text",
+          "nullable": true
         }
       ],
       "compositeKey": [
