@@ -129,7 +129,16 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 		if singleValue {
 			valueCell := row[valueIndex]
 			if valueCell.Text == "" {
-				return out, cellError(valueCell, "the value cell is empty; an example without a value is not read as zero or as \"no value\"")
+				// Section 8.3: an empty cell is a record that holds no value, and
+				// it is written the same way for every type. It is carried as its
+				// own state rather than read as zero or as a value nobody wrote.
+				// A text input keeps the two apart: an empty cell is no value,
+				// and `""` is a text of length zero.
+				example = semantic.OperatorCase{ValueNoValue: true, Satisfied: satisfied, Expected: expected}
+				out.Cases = append(out.Cases, OperatorCaseAuthoring{
+					Value: example, ValueSpan: valueCell.Anchor, ExpectSpan: expectCell.Anchor, InputSpans: inputSpans,
+				})
+				continue
 			}
 			// The single-value form names the one input by its own name, and
 			// that input may be a presence input, whose cell states one of two

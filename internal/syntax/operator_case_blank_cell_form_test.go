@@ -8,26 +8,21 @@ import (
 )
 
 // Section 8.3 fixes one writing for "holds no value" (the empty cell) and one
-// for "nobody read it" (`not-fetched`), for every type. The row-set form reads
-// an empty cell as a row that holds no value. The one-record form is explicit
-// about stopping instead: it refuses a blank cell at the cell, because an
-// example that leaves an input unstated cannot be checked against an
-// implementation, and it must not read the blank as zero or as "no value".
+// for "nobody read it" (`not-fetched`), for every type. The one-record form now
+// reads an empty cell as a record that holds no value, the same writing the
+// row-set form reads. What must NOT happen is reading the blank as zero or as a
+// value nobody wrote: the cell is carried as its own state and the example is
+// never handed to a type's parser as a value.
 //
-// These expectations are drawn from section 8.3 and from that explicit stop,
-// not from the code.
-func TestCaseTableRefusesABlankCellInTheOneRecordForm(t *testing.T) {
+// A multi-input table still refuses a blank cell: the table names the inputs it
+// states, so a blank there is an input left unstated rather than a record that
+// holds no value.
+func TestCaseTableRefusesABlankCellInTheMultiInputForm(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		src  string
 		want string
 	}{
-		{
-			name: "single-value form",
-			src: "<!-- tei: cases of sales.non_negative -->\n" +
-				"| value | expect |\n| --- | --- |\n|  | satisfied |\n",
-			want: "value cell is empty",
-		},
 		{
 			name: "multi-input form",
 			src: "<!-- tei: cases of sales.mixed -->\n" +
@@ -51,6 +46,42 @@ func TestCaseTableRefusesABlankCellInTheOneRecordForm(t *testing.T) {
 			// that has to change.
 			if !strings.Contains(err.Error(), "limit") && !strings.Contains(err.Error(), "value") {
 				t.Fatalf("the refusal does not name the cell's input: %v", err)
+			}
+		})
+	}
+}
+
+// The one-record form reads the empty cell as the state section 8.3 fixes: the
+// example is carried with the state, and its value is not a text the type's
+// parser reads. The state is kept apart from a text of length zero.
+func TestCaseTableReadsABlankCellAsNoValueInTheOneRecordForm(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "single-value form",
+			src: "<!-- tei: cases of sales.non_negative -->\n" +
+				"| value | expect |\n| --- | --- |\n|  | undecided |\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document, err := syntax.ScanTEIMarkdownDocument(tc.src)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			parsed, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+			if err != nil {
+				t.Fatalf("an empty cell was refused: %v", err)
+			}
+			if len(parsed.Cases) != 1 {
+				t.Fatalf("cases=%d, want the one empty example", len(parsed.Cases))
+			}
+			if !parsed.Cases[0].Value.ValueNoValue {
+				t.Fatalf("the empty cell was not carried as no value: %+v", parsed.Cases[0].Value)
+			}
+			if parsed.Cases[0].Value.Value != "" {
+				t.Fatalf("the empty cell was read as the value %q", parsed.Cases[0].Value.Value)
 			}
 		})
 	}

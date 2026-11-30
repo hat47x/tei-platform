@@ -222,6 +222,26 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 				// An example states either one value or one value per declared
 				// input. Each stated value is checked the same way: it must be a
 				// decimal number, and no two examples may state the same values.
+				//
+				// Section 8.3's empty cell states that the record holds no value,
+				// which is no value to read: there is nothing to hand to a type's
+				// parser, and the example is not a decimal the author failed to
+				// write. The state is compared by SameOperatorCaseStates below.
+				if example.ValueNoValue {
+					for _, prior := range operator.Cases[:i] {
+						if semantic.SameOperatorCaseStates(prior, example) {
+							out = append(out, errFor(
+								operatorSubject,
+								"DUPLICATE_SEMANTIC_OPERATOR_CASE",
+								"semantic operator %s states the same example more than once (%s)",
+								operator.ID,
+								"no value",
+							))
+							break
+						}
+					}
+					continue
+				}
 				stated := []string{example.Value}
 				if example.Inputs != nil {
 					stated = stated[:0]
