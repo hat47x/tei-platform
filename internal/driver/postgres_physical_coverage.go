@@ -3,8 +3,10 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 
+	"tei/internal/database/persistence"
 	"tei/internal/ir"
 )
 
@@ -59,5 +61,63 @@ func PostgresPhysicalReadAllowsComplete(
 	if rlsEnabled || rlsForced {
 		return false, "the PostgreSQL table enables row-level security and may hide relation rows"
 	}
+	// The table's columns must be the ones the persistence mapping declares.
+	// A statement that reads `column = :parameter` proves which rows it asks
+	// for only if those columns are the ones the mapping stores the attributes
+	// in; a same-named table with different columns is a different relation
+	// (decision section 6, "表の中身が永続化の定義どおりであること").
+	physicalColumns, err := postgresTableColumns(ctx, tx, schema, name)
+	if err != nil {
+		return false, "the physical PostgreSQL table columns could not be verified"
+	}
+	var declared persistence.Mapping
+	for _, mapping := range world.Persistence {
+		if mapping.Database == resolution.Binding.Target.Database &&
+			mapping.SemanticData == resolution.Relation.Target.ID {
+			declared = mapping
+		}
+	}
+	if missing := missingDeclaredColumns(declared, physicalColumns); len(missing) != 0 {
+		return false, fmt.Sprintf("the PostgreSQL table does not hold the declared column(s) %s", strings.Join(missing, ", "))
+	}
 	return true, ""
+}
+
+// postgresTableColumns lists a table's columns in catalog order.
+func postgresTableColumns(ctx context.Context, tx *sql.Tx, schema, name string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT a.attname::text
+		FROM pg_catalog.pg_attribute AS a
+		JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
+		JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
+		ORDER BY a.attnum`, schema, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := map[string]bool{}
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return nil, err
+		}
+		columns[column] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return columns, nil
+}
+
+// missingDeclaredColumns names the columns the persistence mapping declares that
+// the physical table does not hold, in declaration order.
+func missingDeclaredColumns(mapping persistence.Mapping, physical map[string]bool) []string {
+	var missing []string
+	for _, column := range mapping.Columns {
+		if column.Column == "" || physical[column.Column] {
+			continue
+		}
+		missing = append(missing, column.Column)
+	}
+	return missing
 }
