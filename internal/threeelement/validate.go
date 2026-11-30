@@ -126,13 +126,15 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 		AuthorityLimits:  model.AuthorityLimits,
 		OKScope:          "structural-diagnostics-only",
 	}
+	// Counts are derived from the published severity set, so a severity added to
+	// the vocabulary without a count cannot pass unnoticed.
 	for _, d := range diags {
 		switch d.Severity {
-		case "error":
+		case SeverityError:
 			report.ErrorCount++
-		case "warning":
+		case SeverityWarning:
 			report.WarningCount++
-		case "info":
+		case SeverityInfo:
 			report.InfoCount++
 		}
 	}
