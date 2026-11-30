@@ -1404,6 +1404,10 @@
         {
           "dataId": "notCoveredReason",
           "operations": "R"
+        },
+        {
+          "dataId": "diagnosticDeclaration",
+          "operations": "R"
         }
       ]
     },
@@ -1444,6 +1448,10 @@
         {
           "dataId": "crudCellOrigin",
           "operations": "R"
+        },
+        {
+          "dataId": "crudFactOccurrence",
+          "operations": "R"
         }
       ]
     },
@@ -1467,6 +1475,10 @@
         },
         {
           "dataId": "crudFactOccurrence",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudTableRow",
           "operations": "R"
         }
       ]
