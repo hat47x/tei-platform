@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -75,24 +74,13 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	}
 	// The seeded values are the source of the expectations, so a change to them
 	// shows up as a wrong expectation rather than as a silently different read.
-	var shipped []string
-	rows, err := db.Query("select shipped_on from public.order_lines where order_id = 1001 order by order_line_id")
-	if err != nil {
-		t.Fatal(err)
+	shipped := readOrderLinesShippedOn(t, db, 1001)
+	wantDays := []string{"2026-03-31", "2026-04-01", "2026-05-01"}
+	if len(shipped) != len(wantDays) {
+		t.Fatalf("the seeded column has %d rows, want %d", len(shipped), len(wantDays))
 	}
-	for rows.Next() {
-		var day time.Time
-		if err := rows.Scan(&day); err != nil {
-			t.Fatal(err)
-		}
-		shipped = append(shipped, day.Format("2006-01-02"))
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	_ = rows.Close()
-	if len(shipped) != 3 || shipped[0] != "2026-03-31" || shipped[1] != "2026-04-01" || shipped[2] != "2026-05-01" {
-		t.Fatalf("the seeded column reads %v, not the three days this test expects", shipped)
+	for i, want := range wantDays {
+		requireOrderLineShippedOn(t, i+1, shipped[i], want)
 	}
 
 	binary := buildCLIForLifecycle(t)
@@ -132,7 +120,7 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 		}
 		if answer != want {
 			t.Fatalf("%s on row %s=%q, want %q: the column holds %s",
-				ruleID, row, answer, want, shipped[index])
+				ruleID, row, answer, want, wantDays[index])
 		}
 	}
 }

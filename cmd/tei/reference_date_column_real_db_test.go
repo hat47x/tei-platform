@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -99,20 +98,10 @@ func referenceDateColumnFixture(t *testing.T) (binary, dsn string) {
 	}
 	// The seeded values are the source of the expectations, so a change to them
 	// shows up as a wrong expectation rather than as a silently different read.
-	want := []sql.NullTime{
-		{Time: time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC), Valid: true},
-		{Time: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), Valid: true},
-		{},
-	}
+	want := []string{"2026-03-31", "2026-04-01", ""}
 	for i := range want {
-		var day sql.NullTime
-		if err := db.QueryRow(`select shipped_on from public.order_lines
-			where order_line_id = $1`, i+1).Scan(&day); err != nil {
-			t.Fatal(err)
-		}
-		if day != want[i] {
-			t.Fatalf("row %d reads %v, want %v", i+1, day, want[i])
-		}
+		day := readOrderLineShippedOn(t, db, int64(i+1))
+		requireOrderLineShippedOn(t, i+1, day, want[i])
 	}
 	return buildCLIForLifecycle(t), dsn
 }

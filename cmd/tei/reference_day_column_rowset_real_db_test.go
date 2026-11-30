@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -108,23 +107,17 @@ func referenceDayRowSetFixture(t *testing.T) (binary, dsn string) {
 	// shows up as a wrong expectation rather than as a silently different read.
 	for _, want := range []struct {
 		orderLine int
-		day       sql.NullTime
+		day       string
 	}{
-		{1, sql.NullTime{Time: time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC), Valid: true}},
-		{2, sql.NullTime{Time: time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC), Valid: true}},
-		{3, sql.NullTime{}},
-		{4, sql.NullTime{}},
-		{5, sql.NullTime{Time: time.Date(2026, 4, 5, 0, 0, 0, 0, time.UTC), Valid: true}},
-		{6, sql.NullTime{Time: time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), Valid: true}},
+		{1, "2026-03-31"},
+		{2, "2026-04-02"},
+		{3, ""},
+		{4, ""},
+		{5, "2026-04-05"},
+		{6, "2026-04-10"},
 	} {
-		var day sql.NullTime
-		if err := db.QueryRow(`select shipped_on from public.order_lines
-			where order_line_id = $1`, want.orderLine).Scan(&day); err != nil {
-			t.Fatal(err)
-		}
-		if day != want.day {
-			t.Fatalf("row %d reads %v, want %v", want.orderLine, day, want.day)
-		}
+		day := readOrderLineShippedOn(t, db, int64(want.orderLine))
+		requireOrderLineShippedOn(t, want.orderLine, day, want.day)
 	}
 	return buildCLIForLifecycle(t), dsn
 }
