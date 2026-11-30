@@ -189,3 +189,58 @@ func TestCollectionOperationNeedsAHeaderKey(t *testing.T) {
 		t.Fatalf("gap reason=%q", gap.Reason)
 	}
 }
+
+// TestCollectionContractCarriesTheDetailSetAndItsStatedGaps fixes the contract
+// side of U9: the derived save_collection contract names the detail relation, the
+// rules that govern its rows, and states plainly that neither a detail-set guard
+// nor a confirmed-result record is derived. An empty guard must not read like
+// "last write wins is acceptable".
+func TestCollectionContractCarriesTheDetailSetAndItsStatedGaps(t *testing.T) {
+	contract, err := BuildOperationContract(collectionTestWorld(true), "order_entry", "order_entry.save_collection.sales.order")
+	if err != nil {
+		t.Fatalf("build the collection contract: %v", err)
+	}
+	if contract.DetailSet == nil {
+		t.Fatalf("a save_collection contract carries no detailSet: %+v", contract)
+	}
+	if contract.DetailSet.Relation != "sales.order.lines" {
+		t.Fatalf("detailSet relation=%q", contract.DetailSet.Relation)
+	}
+	if contract.DetailSet.Target != "sales.order_line" {
+		t.Fatalf("detailSet target=%q", contract.DetailSet.Target)
+	}
+	if contract.DetailSet.Guard != "not-derived" {
+		t.Fatalf("detailSet guard=%q; an absent guard must be stated, not omitted", contract.DetailSet.Guard)
+	}
+	if contract.DetailSet.GuardReason == "" {
+		t.Fatalf("a not-derived guard carries no reason")
+	}
+	if contract.DetailSet.Receipt {
+		t.Fatalf("the derived operation claims a confirmed-result record it does not have")
+	}
+	if contract.DetailSet.ReceiptReason == "" {
+		t.Fatalf("a missing receipt carries no reason")
+	}
+	// The operation remains honest about its own authority.
+	found := false
+	for _, limit := range contract.AuthorityLimits {
+		if limit == "contract-is-not-execution-authority" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the collection contract dropped the execution-authority limit: %v", contract.AuthorityLimits)
+	}
+}
+
+// TestSingleDataContractCarriesNoDetailSet fixes the other side: a contract for one
+// Data must not grow an empty detail-set section that reads like a declaration.
+func TestSingleDataContractCarriesNoDetailSet(t *testing.T) {
+	contract, err := BuildOperationContract(collectionTestWorld(true), "order_entry", "order_entry.update.sales.order")
+	if err != nil {
+		t.Fatalf("update contract unavailable: %v", err)
+	}
+	if contract.DetailSet != nil {
+		t.Fatalf("a single-Data operation carries a detailSet: %+v", contract.DetailSet)
+	}
+}
