@@ -28,7 +28,7 @@ type orderLinesTableSpec struct {
 	QuantityNullable  bool
 	UnitPriceNullable bool
 	// Extra lists further columns as full definitions, in declaration order:
-	// `"shipped_on date"`, `"settled boolean"`, `"deadline_on varchar(10)"`.
+	// `"settled boolean"`, `"deadline_on varchar(10)"`.
 	Extra []string
 }
 
@@ -52,7 +52,7 @@ func createOrderLinesTable(t *testing.T, db *sql.DB, spec orderLinesTableSpec) {
 		"item_code varchar not null",
 		"quantity " + quantity,
 		"unit_price " + unitPrice,
-		"shipped_on varchar",
+		"shipped_on date",
 	}
 	columns = append(columns, spec.Extra...)
 	statement := "create table public.order_lines (\n\t\t" + strings.Join(columns, ",\n\t\t") + "\n\t)"

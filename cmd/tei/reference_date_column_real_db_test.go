@@ -79,8 +79,8 @@ func referenceDateColumnFixture(t *testing.T) (binary, dsn string) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	// The reference Workspace stores the calendar day as varchar, so the
-	// physical column is varchar and a day is written as YYYY-MM-DD.
+	// The reference Workspace stores the calendar day as date, so the physical
+	// column is date and a day is written as YYYY-MM-DD.
 	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() {
 		if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
@@ -106,7 +106,7 @@ func referenceDateColumnFixture(t *testing.T) (binary, dsn string) {
 	}
 	for i := range want {
 		var day sql.NullString
-		if err := db.QueryRow(`select shipped_on from public.order_lines
+		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
 			where order_line_id = $1`, i+1).Scan(&day); err != nil {
 			t.Fatal(err)
 		}
