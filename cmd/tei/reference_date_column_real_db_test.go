@@ -21,7 +21,7 @@ import (
 //
 // This test reads the reference column itself. The Query and the persistence
 // mapping that carry the column are this test's own edits, because the
-// reference Query does not return it — the reference Workspace only declares the
+// reference Query does not return it 窶・the reference Workspace only declares the
 // attribute. That is the shape the existing typed tests use for `code_text` and
 // `settled`.
 //
@@ -79,8 +79,8 @@ func referenceDateColumnFixture(t *testing.T) (binary, dsn string) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	// The reference Workspace stores the calendar day as varchar, so the
-	// physical column is varchar and a day is written as YYYY-MM-DD.
+	// The shared table mirrors the reference persistence: the calendar day is
+	// stored as a nullable date and a day is written as YYYY-MM-DD.
 	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() {
 		if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
