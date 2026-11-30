@@ -352,7 +352,9 @@ func reachableNodes(nodes []Node, root string) []Node {
 		n := nodes[i]
 		switch v := n.(type) {
 		case *Scan:
-			// no node refs
+			if v.SourceKind == "subquery" {
+				walk(v.SubqueryID)
+			}
 		case *Join:
 			walk(v.Left)
 			walk(v.Right)
@@ -373,28 +375,11 @@ func reachableNodes(nodes []Node, root string) []Node {
 			walk(v.Right)
 		case *Values:
 			walk(v.Input)
-		case *Subquery:
-			if v.Query != nil {
-				for _, cn := range v.Query.Nodes {
-					if sn, ok := cn.(*Scan); ok {
-						walk(sn.ID)
-					} else if jn, ok := cn.(*Join); ok {
-						walk(jn.NodeID)
-					}
-				}
-			}
 		case *SubqueryScan:
-			// subquery handled elsewhere
-		case *CTE:
-			if v.Query != nil {
-				for _, cn := range v.Query.Nodes {
-					if sn, ok := cn.(*Scan); ok {
-						walk(sn.ID)
-					} else if jn, ok := cn.(*Join); ok {
-						walk(jn.NodeID)
-					}
-				}
-			}
+			walk(v.SubqueryID)
+		case *Subquery, *CTE:
+			// The nested query owns its node IDs. Its definition is kept
+			// as a whole; do not resolve inner IDs in the outer graph.
 		}
 	}
 	walk(root)
