@@ -54,16 +54,7 @@ func TestAbsentPriceIsReadAsZeroOnTheProductPath(t *testing.T) {
 	}
 	// unit_price is nullable here: the point of the test is a row that holds no
 	// price at all.
-	if _, err := db.Exec(`create table public.order_lines (
-		order_line_id bigint primary key,
-		order_id bigint not null,
-		line_number bigint not null,
-		item_code varchar not null,
-		quantity numeric(12,3),
-		unit_price numeric(12,2)
-	)`); err != nil {
-		t.Fatal(err)
-	}
+	createOrderLinesTable(t, db, orderLinesTableSpec{QuantityNullable: true, UnitPriceNullable: true})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, order_id, line_number, item_code, quantity, unit_price) values
