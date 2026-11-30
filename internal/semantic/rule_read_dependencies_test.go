@@ -74,10 +74,10 @@ func TestProjectRuleDirectReadsFailsClosedOnIncompleteOrAmbiguousSignature(t *te
 	base := Validation{ID: "sales.quantity_inside", Kind: ValidationOperator,
 		Attribute: "sales.line.quantity", Operator: op.ID}
 	cases := []struct {
-		name string
-		rule Validation
+		name      string
+		rule      Validation
 		operators []Operator
-		want string
+		want      string
 	}{
 		{"missing contract", base, nil, "undeclared operator"},
 		{"duplicate contract", base, []Operator{op, op}, "duplicate declarations"},
@@ -109,7 +109,9 @@ func TestProjectRuleDirectReadsPrefersTypedTruthLiteral(t *testing.T) {
 		Attribute: "sales.line.active", Operator: operator.ID,
 		Inputs: []ValidationInputAssignment{{Name: "expected", Value: "true"}}}
 	got, err := ProjectRuleDirectReads(rule, []Operator{operator})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got.Inputs) != 2 || !got.Inputs[1].IsLiteral ||
 		got.Inputs[1].Literal != "true" || got.Inputs[1].Attribute != "" {
 		t.Fatalf("truth literal was mistaken for an attribute: %+v", got.Inputs)
