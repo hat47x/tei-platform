@@ -24,6 +24,7 @@ func TestReferenceOrderLineKeepsSemanticRelationSeparateFromPersistence(t *testi
 		"sales.order_line.item_code":     "std.code",
 		"sales.order_line.quantity":      "std.decimal",
 		"sales.order_line.unit_price":    "std.money",
+		"sales.order_line.shipped_on":    "std.date",
 	}
 	if len(orderLine.Attributes) != len(wantAttributes) {
 		t.Fatalf("OrderLine attributes=%#v", orderLine.Attributes)
