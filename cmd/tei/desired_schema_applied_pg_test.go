@@ -104,6 +104,12 @@ func TestDesiredSchemaSQLCreatesTheTableTheReadNeeds(t *testing.T) {
 		{"item_code", "character varying", "NO"},
 		{"quantity", "numeric", "NO"},
 		{"unit_price", "numeric", "NO"},
+		// The reference Workspace stores the calendar day `sales.order_line.shipped_on`
+		// (std.date) as a varchar column: the design section on calendar-day storage
+		// accepts a day saved as text, and refuses only a moment. The printed
+		// statements therefore have to create this column, nullable because the
+		// mapping says optional.
+		{"shipped_on", "character varying", "YES"},
 		{"order_id", "bigint", "NO"},
 	}
 	rows, err := db.Query(`select column_name, data_type, is_nullable

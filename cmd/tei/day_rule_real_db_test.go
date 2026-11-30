@@ -97,9 +97,10 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
-	installOrderLinePersistenceColumns(t, root,
-		[2]string{"shipped_on", "sales.order_line.shipped_on"},
-	)
+	// The reference Workspace stores `sales.order_line.shipped_on` itself, so this
+	// test does not add the persistence column: if the declaration were removed,
+	// the read would have no column to take the day from. installDayRule only
+	// makes the Query return the column and states the rule over it.
 	installDayRule(t, root)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying the day rule did not validate: %s%s",
