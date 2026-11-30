@@ -268,7 +268,7 @@ operator sales.every_line_at_most:
 
 この一件が通った後、§8の三値の例へ広げる。空欄は `ValueNull`、明示語 `not-fetched` は `ValueNotFetched` として扱う案とし、欠けた列を未読の代用にしない。数値のある行、NULLのある行、未読のある行を同じ表に置けるようにする。Operator契約の例ではRule固有の読み替えを暗黙に実施しない。読み替え自体はRuleの例および製品読取経路で確かめる。
 
-特に `every-at-most` では、比較可能な一行に反例があれば、他の行がNULLや未読でも反証は成立する。反例と未読行の順序を入れ替えた二例で同じ期待を固定する。現行mainの `operator_selection.go` は行走査中に最初のNULL・未読で `TriMaybe` を返すため、後の行に反例があると判定が順序に依存し得る（静読による指摘、未実行）。これは一般のOperatorすべてに可換性を要求するものではなく、当該Operatorの意味の検査である。不正なpresent-without-value等の入力契約違反は、既知の反例で隠さない。
+特に `every-at-most` では、比較可能な一行に反例があれば、他の行がNULLや未読でも反証は成立する。反例と未読行の順序を入れ替えた二例で同じ期待を固定する。**この順序依存は実装で解消済み**で、`every-at-most` の行実装は全行を見てから答える（`TestARowSetExampleDoesNotDependOnTheRowOrder`・`TestARowSetExampleOfOnlyCounterexamplesDoesNotDependOnTheRowOrder`・`every_at_most_order_test.go` の反例×NULL×未読の並べ替えが PASS）。これは一般のOperatorすべてに可換性を要求するものではなく、当該Operatorの意味の検査である。不正なpresent-without-value等の入力契約違反は、既知の反例で隠さない。
 
 #### 三値の例へ広げる際に先に揃える契約
 
