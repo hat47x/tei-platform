@@ -790,6 +790,375 @@
       "compositeKey": [
         "schemaVersion"
       ]
+    },
+    {
+      "id": "crudSnapshotProjection",
+      "name": "CRUD snapshot projection",
+      "description": "CRUDSnapshotProjection: modelFingerprint, rows and origins, all derived from the same input snapshot. Consumers must not join a cell from one snapshot to origins from another.",
+      "attributes": [
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "rows",
+          "name": "Rows",
+          "type": "list"
+        },
+        {
+          "id": "origins",
+          "name": "Origins",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint"
+      ]
+    },
+    {
+      "id": "crudCellInspection",
+      "name": "CRUD cell inspection",
+      "description": "CRUDCellInspection: the row for one Function/Data pair plus the declarations behind it. The fingerprint must be the one the caller displayed, so pair ids alone cannot qualify a prior snapshot.",
+      "attributes": [
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "row",
+          "name": "Row",
+          "type": "object"
+        },
+        {
+          "id": "facts",
+          "name": "Facts",
+          "type": "list"
+        },
+        {
+          "id": "sourceQualification",
+          "name": "Source qualification",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint",
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "crudFactOccurrence",
+      "name": "CRUD fact occurrence",
+      "description": "CRUDFactOccurrence: one declaration behind a CRUD cell. Positions are valid only against the input model revision and are not durable subject ids or Source locators.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionPosition",
+          "name": "Function position",
+          "type": "number",
+          "nullable": true
+        },
+        {
+          "id": "operationPosition",
+          "name": "Operation position",
+          "type": "number",
+          "nullable": true
+        },
+        {
+          "id": "definitionPosition",
+          "name": "Definition position",
+          "type": "number",
+          "nullable": true
+        },
+        {
+          "id": "definitionId",
+          "name": "Definition id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "text"
+        },
+        {
+          "id": "sourceLabel",
+          "name": "Source label",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind"
+      ]
+    },
+    {
+      "id": "crudCellOrigin",
+      "name": "CRUD cell origin",
+      "description": "CRUDCellOrigin: the original declarations underlying one Function/Data cell. It never normalizes, drops, or resolves conflicting declarations.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "facts",
+          "name": "Facts",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "businessFunctionCrossReference",
+      "name": "Business to function cross reference",
+      "description": "BusinessFunctionCrossReference: the Business activity and the Function it names, with both names resolved.",
+      "attributes": [
+        {
+          "id": "businessId",
+          "name": "Business id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "businessName",
+          "name": "Business name",
+          "type": "text"
+        },
+        {
+          "id": "activityId",
+          "name": "Activity id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "activityName",
+          "name": "Activity name",
+          "type": "text"
+        },
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "businessId",
+        "activityId",
+        "functionId"
+      ]
+    },
+    {
+      "id": "functionDataCrossReference",
+      "name": "Function to data cross reference",
+      "description": "FunctionDataCrossReference: one Function/Data pair with the four operations, the source that decided them, and the derived intent when an explicit declaration replaced it.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "text"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "conflictingDeclarations",
+          "name": "Conflicting declarations",
+          "type": "boolean"
+        },
+        {
+          "id": "derivedOperations",
+          "name": "Derived operations",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "businessDataCrossReference",
+      "name": "Business to data cross reference",
+      "description": "BusinessDataCrossReference: the Business→Data mapping derived through a Function chain, with the Function that carries it.",
+      "attributes": [
+        {
+          "id": "businessId",
+          "name": "Business id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "businessName",
+          "name": "Business name",
+          "type": "text"
+        },
+        {
+          "id": "activityId",
+          "name": "Activity id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "activityName",
+          "name": "Activity name",
+          "type": "text"
+        },
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "businessId",
+        "activityId",
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "dataDataCrossReference",
+      "name": "Data to data cross reference",
+      "description": "DataDataCrossReference: one Data→Data relation with its relationId, so parallel relations that agree on endpoints stay distinguishable. The projection's order is total: source, target, then relation identity.",
+      "attributes": [
+        {
+          "id": "sourceId",
+          "name": "Source id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "sourceName",
+          "name": "Source name",
+          "type": "text"
+        },
+        {
+          "id": "relationId",
+          "name": "Relation id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "targetId",
+          "name": "Target id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "targetName",
+          "name": "Target name",
+          "type": "text"
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "directed",
+          "name": "Directed",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "sourceId",
+        "relationId",
+        "targetId"
+      ]
     }
   ],
   "functionElements": [
@@ -838,6 +1207,14 @@
         {
           "dataId": "threeElementModel",
           "operations": "R"
+        },
+        {
+          "dataId": "crudSnapshotProjection",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudCellOrigin",
+          "operations": "R"
         }
       ]
     },
@@ -854,6 +1231,14 @@
         {
           "dataId": "threeElementModel",
           "operations": "R"
+        },
+        {
+          "dataId": "crudCellInspection",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudFactOccurrence",
+          "operations": "R"
         }
       ]
     },
@@ -869,6 +1254,22 @@
         },
         {
           "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "businessFunctionCrossReference",
+          "operations": "R"
+        },
+        {
+          "dataId": "functionDataCrossReference",
+          "operations": "R"
+        },
+        {
+          "dataId": "businessDataCrossReference",
+          "operations": "R"
+        },
+        {
+          "dataId": "dataDataCrossReference",
           "operations": "R"
         }
       ]
