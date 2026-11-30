@@ -19,6 +19,16 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 			Severity: SeverityUnsupported,
 		}}
 	}
+	// Nested expression and FROM emitters do not propagate child diagnostics.
+	// Reject a set tail that cannot be regenerated anywhere in the query first.
+	if queryContains(q, map[*StandardQuery]bool{}, hasUnsupportedSetTail) {
+		return "", []Diagnostic{{Code: "UNSUPPORTED_SET_TAIL", Message: "cannot safely regenerate the operations above the set expression", Severity: SeverityUnsupported}}
+	}
+	// A flat SQL set expression cannot represent every grouping of the IR.
+	// Check nested scopes too, since expression emitters discard diagnostics.
+	if queryContains(q, map[*StandardQuery]bool{}, hasUnsupportedSetComposition) {
+		return "", []Diagnostic{{Code: "UNSUPPORTED_SET_COMPOSITION", Message: "cannot safely flatten the set expression or its operand-local tail", Severity: SeverityUnsupported}}
+	}
 	var diags []Diagnostic
 	var sb strings.Builder
 
@@ -41,6 +51,8 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 		}
 		sb.WriteString(" ")
 	}
+
+	ctePrefix := sb.String()
 
 	var scans []*Scan
 	var joins []*Join
@@ -169,6 +181,138 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 		sb.WriteString(exprSQL(having.Condition, subqueries))
 	}
 
+	writeQueryTail(&sb, sort, limit, subqueries)
+
+	mainSQL := sb.String()
+
+	if union != nil {
+		subqueries := make(map[string]*Subquery)
+		for _, n := range q.Nodes {
+			if s, ok := n.(*Subquery); ok {
+				subqueries[s.ID] = s
+			}
+		}
+		leftNodes := reachableNodes(q.Nodes, union.Left)
+		rightNodes := reachableNodes(q.Nodes, union.Right)
+		outerSort, outerLimit, ok := setOuterTail(q, union, leftNodes, rightNodes)
+		if !ok {
+			return "", append(diags, Diagnostic{Code: "UNSUPPORTED_SET_TAIL", Message: "cannot safely regenerate the operations above the set expression", Severity: SeverityUnsupported})
+		}
+		leftSQL, d := StandardToSQL(&StandardQuery{Dialect: q.Dialect, Nodes: leftNodes})
+		diags = append(diags, d...)
+		rightSQL, d := StandardToSQL(&StandardQuery{Dialect: q.Dialect, Nodes: rightNodes})
+		diags = append(diags, d...)
+		op := "UNION"
+		switch strings.ToLower(union.Kind) {
+		case "intersect":
+			op = "INTERSECT"
+		case "except":
+			op = "EXCEPT"
+		}
+		if union.All {
+			op += " ALL"
+		}
+		var compound strings.Builder
+		// The WITH clause belongs to the compound query scope, not its operands.
+		compound.WriteString(ctePrefix)
+		compound.WriteString(leftSQL + " " + op + " " + rightSQL)
+		writeQueryTail(&compound, outerSort, outerLimit, subqueries)
+		return compound.String(), diags
+	}
+
+	return mainSQL, diags
+}
+
+// hasUnsupportedSetComposition limits flat emission to a left-associated
+// chain of the same set operator. Mixed operators have dialect-dependent
+// precedence; right-nested operands and operand-local tails require explicit
+// SQL scopes that this emitter does not yet construct.
+func hasUnsupportedSetComposition(q *StandardQuery) bool {
+	kind := func(u *Union) string {
+		if u.Kind == "" {
+			return "union"
+		}
+		return strings.ToLower(u.Kind)
+	}
+	for _, n := range q.Nodes {
+		u, ok := n.(*Union)
+		if !ok {
+			continue
+		}
+		k := kind(u)
+		if k != "union" && k != "intersect" && k != "except" {
+			return true
+		}
+		for side, root := range []string{u.Left, u.Right} {
+			for _, operand := range reachableNodes(q.Nodes, root) {
+				switch v := operand.(type) {
+				case *Union:
+					if side == 1 || kind(v) != k {
+						return true
+					}
+				case *Sort, *Limit:
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasUnsupportedSetTail(q *StandardQuery) bool {
+	var union *Union
+	for _, n := range q.Nodes {
+		if v, ok := n.(*Union); ok {
+			union = v
+		}
+	}
+	if union == nil || q.Root == "" || q.Root == union.NodeID {
+		return false
+	}
+	_, _, ok := setOuterTail(q, union, reachableNodes(q.Nodes, union.Left), reachableNodes(q.Nodes, union.Right))
+	return !ok
+}
+
+// setOuterTail recognizes only a Limit and/or Sort explicitly connected above
+// the set operation. Do not reuse the last Sort or Limit found in a branch.
+func setOuterTail(q *StandardQuery, union *Union, leftNodes, rightNodes []Node) (*Sort, *Limit, bool) {
+	if q.Root == "" || q.Root == union.NodeID {
+		return nil, nil, true
+	}
+	root := q.Root
+	var sort *Sort
+	var limit *Limit
+	for _, n := range q.Nodes {
+		if v, ok := n.(*Limit); ok && v.NodeID == root {
+			limit = v
+			root = v.Input
+			break
+		}
+	}
+	for _, n := range q.Nodes {
+		if v, ok := n.(*Sort); ok && v.NodeID == root {
+			sort = v
+			root = v.Input
+			break
+		}
+	}
+	if root != union.NodeID || (sort == nil && limit == nil) {
+		return nil, nil, false
+	}
+	// Branch-local tails and nested set operations need their own SQL scope.
+	// Until that scope is represented, refuse rather than flatten the tails.
+	for _, branch := range [][]Node{leftNodes, rightNodes} {
+		for _, n := range branch {
+			switch n.(type) {
+			case *Sort, *Limit, *Union:
+				return nil, nil, false
+			}
+		}
+	}
+	return sort, limit, true
+}
+
+func writeQueryTail(sb *strings.Builder, sort *Sort, limit *Limit, subqueries map[string]*Subquery) {
 	if sort != nil && len(sort.Keys) > 0 {
 		sb.WriteString(" ORDER BY ")
 		for i, k := range sort.Keys {
@@ -199,89 +343,59 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 			sb.WriteString(limit.Offset)
 		}
 	}
-
-	mainSQL := sb.String()
-
-	if union != nil {
-		subqueries := make(map[string]*Subquery)
-		for _, n := range q.Nodes {
-			if s, ok := n.(*Subquery); ok {
-				subqueries[s.ID] = s
-			}
-		}
-		leftNodes := reachableNodes(q.Nodes, union.Left)
-		rightNodes := reachableNodes(q.Nodes, union.Right)
-		leftSQL, d := StandardToSQL(&StandardQuery{Nodes: leftNodes, CTEs: q.CTEs})
-		diags = append(diags, d...)
-		rightSQL, d := StandardToSQL(&StandardQuery{Nodes: rightNodes, CTEs: q.CTEs})
-		diags = append(diags, d...)
-		op := "UNION"
-		switch strings.ToLower(union.Kind) {
-		case "intersect":
-			op = "INTERSECT"
-		case "except":
-			op = "EXCEPT"
-		}
-		if union.All {
-			op += " ALL"
-		}
-		return leftSQL + " " + op + " " + rightSQL, diags
-	}
-
-	return mainSQL, diags
 }
 
 func reachableNodes(nodes []Node, root string) []Node {
 	if root == "" {
 		return nil
 	}
-	byID := make(map[string]Node, len(nodes))
-	for _, n := range nodes {
+	byID := make(map[string]int, len(nodes))
+	for i, n := range nodes {
 		if s, ok := n.(*Scan); ok {
-			byID[s.ID] = n
+			byID[s.ID] = i
 		} else if j, ok := n.(*Join); ok {
-			byID[j.NodeID] = n
+			byID[j.NodeID] = i
 		} else if f, ok := n.(*Filter); ok {
-			byID[f.NodeID] = n
+			byID[f.NodeID] = i
 		} else if p, ok := n.(*Project); ok {
-			byID[p.NodeID] = n
+			byID[p.NodeID] = i
 		} else if a, ok := n.(*Aggregate); ok {
-			byID[a.NodeID] = n
+			byID[a.NodeID] = i
 		} else if s, ok := n.(*Sort); ok {
-			byID[s.NodeID] = n
+			byID[s.NodeID] = i
 		} else if l, ok := n.(*Limit); ok {
-			byID[l.NodeID] = n
+			byID[l.NodeID] = i
 		} else if d, ok := n.(*Distinct); ok {
-			byID[d.NodeID] = n
+			byID[d.NodeID] = i
 		} else if u, ok := n.(*Union); ok {
-			byID[u.NodeID] = n
+			byID[u.NodeID] = i
 		} else if v, ok := n.(*Values); ok {
-			byID[v.NodeID] = n
+			byID[v.NodeID] = i
 		} else if s, ok := n.(*Subquery); ok {
-			byID[s.ID] = n
+			byID[s.ID] = i
 		} else if s, ok := n.(*SubqueryScan); ok {
-			byID[s.NodeID] = n
+			byID[s.NodeID] = i
 		} else if o, ok := n.(*Opaque); ok {
-			byID[o.NodeID] = n
+			byID[o.NodeID] = i
 		} else if c, ok := n.(*CTE); ok {
-			byID[c.ID] = n
+			byID[c.ID] = i
 		}
 	}
 
-	reachable := make(map[string]Node)
+	reachable := make(map[int]bool)
 	var walk func(id string)
 	walk = func(id string) {
-		if _, ok := reachable[id]; ok {
+		i, ok := byID[id]
+		if !ok || reachable[i] {
 			return
 		}
-		n, ok := byID[id]
-		if !ok {
-			return
-		}
-		reachable[id] = n
+		reachable[i] = true
+		n := nodes[i]
 		switch v := n.(type) {
 		case *Scan:
-			// no node refs
+			if v.SourceKind == "subquery" {
+				walk(v.SubqueryID)
+			}
 		case *Join:
 			walk(v.Left)
 			walk(v.Right)
@@ -302,35 +416,22 @@ func reachableNodes(nodes []Node, root string) []Node {
 			walk(v.Right)
 		case *Values:
 			walk(v.Input)
-		case *Subquery:
-			if v.Query != nil {
-				for _, cn := range v.Query.Nodes {
-					if sn, ok := cn.(*Scan); ok {
-						walk(sn.ID)
-					} else if jn, ok := cn.(*Join); ok {
-						walk(jn.NodeID)
-					}
-				}
-			}
 		case *SubqueryScan:
-			// subquery handled elsewhere
-		case *CTE:
-			if v.Query != nil {
-				for _, cn := range v.Query.Nodes {
-					if sn, ok := cn.(*Scan); ok {
-						walk(sn.ID)
-					} else if jn, ok := cn.(*Join); ok {
-						walk(jn.NodeID)
-					}
-				}
-			}
+			walk(v.SubqueryID)
+		case *Subquery, *CTE:
+			// The nested query owns its node IDs. Its definition is kept
+			// as a whole; do not resolve inner IDs in the outer graph.
 		}
 	}
 	walk(root)
 
 	out := make([]Node, 0, len(reachable))
-	for _, n := range reachable {
-		out = append(out, n)
+	// StandardToSQL uses source order for the FROM scan and JOIN sequence.
+	// Preserve it when extracting a branch; map iteration is not ordered.
+	for i, n := range nodes {
+		if reachable[i] {
+			out = append(out, n)
+		}
 	}
 	return out
 }
@@ -463,62 +564,73 @@ func exprSQL(e Expr, subqueries map[string]*Subquery) string {
 }
 
 func queryContainsOpaque(q *StandardQuery, seen map[*StandardQuery]bool) bool {
+	return queryContains(q, seen, nil)
+}
+
+// A nil check retains the existing Opaque-node check; a non-nil check
+// inspects each query in the same nested-query traversal.
+func queryContains(q *StandardQuery, seen map[*StandardQuery]bool, check func(*StandardQuery) bool) bool {
 	if q == nil || seen[q] {
 		return false
 	}
 	seen[q] = true
+	if check != nil && check(q) {
+		return true
+	}
 	for _, cte := range q.CTEs {
-		if queryContainsOpaque(cte.Query, seen) {
+		if queryContains(cte.Query, seen, check) {
 			return true
 		}
 	}
 	for _, n := range q.Nodes {
 		switch v := n.(type) {
 		case *Opaque:
-			return true
+			if check == nil {
+				return true
+			}
 		case *Subquery:
-			if queryContainsOpaque(v.Query, seen) {
+			if queryContains(v.Query, seen, check) {
 				return true
 			}
 		case *CTE:
-			if queryContainsOpaque(v.Query, seen) {
+			if queryContains(v.Query, seen, check) {
 				return true
 			}
 		case *Filter:
-			if exprContainsOpaque(v.Condition, seen) {
+			if exprContains(v.Condition, seen, check) {
 				return true
 			}
 		case *Join:
-			if exprContainsOpaque(v.Condition, seen) {
+			if exprContains(v.Condition, seen, check) {
 				return true
 			}
 		case *Project:
 			for _, item := range v.Items {
-				if exprContainsOpaque(item.Expr, seen) {
+				if exprContains(item.Expr, seen, check) {
 					return true
 				}
 			}
 		case *Aggregate:
 			for _, group := range v.Grouping {
-				if exprContainsOpaque(group, seen) {
+				if exprContains(group, seen, check) {
 					return true
 				}
 			}
 			for _, item := range v.Items {
-				if exprContainsOpaque(item.Expr, seen) {
+				if exprContains(item.Expr, seen, check) {
 					return true
 				}
 			}
 		case *Sort:
 			for _, key := range v.Keys {
-				if exprContainsOpaque(key.Expr, seen) {
+				if exprContains(key.Expr, seen, check) {
 					return true
 				}
 			}
 		case *Values:
 			for _, row := range v.Rows {
 				for _, expr := range row {
-					if exprContainsOpaque(expr, seen) {
+					if exprContains(expr, seen, check) {
 						return true
 					}
 				}
@@ -529,46 +641,50 @@ func queryContainsOpaque(q *StandardQuery, seen map[*StandardQuery]bool) bool {
 }
 
 func exprContainsOpaque(e Expr, seen map[*StandardQuery]bool) bool {
+	return exprContains(e, seen, nil)
+}
+
+func exprContains(e Expr, seen map[*StandardQuery]bool, check func(*StandardQuery) bool) bool {
 	switch v := e.(type) {
 	case *BinaryOp:
-		return exprContainsOpaque(v.Left, seen) || exprContainsOpaque(v.Right, seen)
+		return exprContains(v.Left, seen, check) || exprContains(v.Right, seen, check)
 	case *UnaryOp:
-		return exprContainsOpaque(v.Operand, seen)
+		return exprContains(v.Operand, seen, check)
 	case *FunctionCall:
 		for _, arg := range v.Args {
-			if exprContainsOpaque(arg, seen) {
+			if exprContains(arg, seen, check) {
 				return true
 			}
 		}
 	case *IsNull:
-		return exprContainsOpaque(v.Expr, seen)
+		return exprContains(v.Expr, seen, check)
 	case *InList:
-		if queryContainsOpaque(v.Subquery, seen) || exprContainsOpaque(v.Expr, seen) {
+		if queryContains(v.Subquery, seen, check) || exprContains(v.Expr, seen, check) {
 			return true
 		}
 		for _, item := range v.List {
-			if exprContainsOpaque(item, seen) {
+			if exprContains(item, seen, check) {
 				return true
 			}
 		}
 	case *Between:
-		return exprContainsOpaque(v.Expr, seen) ||
-			exprContainsOpaque(v.Low, seen) || exprContainsOpaque(v.High, seen)
+		return exprContains(v.Expr, seen, check) ||
+			exprContains(v.Low, seen, check) || exprContains(v.High, seen, check)
 	case *Exists:
-		return queryContainsOpaque(v.Query, seen)
+		return queryContains(v.Query, seen, check)
 	case *Cast:
-		return exprContainsOpaque(v.Expr, seen)
+		return exprContains(v.Expr, seen, check)
 	case *Case:
-		if exprContainsOpaque(v.Value, seen) || exprContainsOpaque(v.Else, seen) {
+		if exprContains(v.Value, seen, check) || exprContains(v.Else, seen, check) {
 			return true
 		}
 		for _, when := range v.Whens {
-			if exprContainsOpaque(when.Cond, seen) || exprContainsOpaque(when.Then, seen) {
+			if exprContains(when.Cond, seen, check) || exprContains(when.Then, seen, check) {
 				return true
 			}
 		}
 	case *SubqueryExpr:
-		return queryContainsOpaque(v.Query, seen)
+		return queryContains(v.Query, seen, check)
 	}
 	return false
 }

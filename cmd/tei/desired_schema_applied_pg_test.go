@@ -104,7 +104,11 @@ func TestDesiredSchemaSQLCreatesTheTableTheReadNeeds(t *testing.T) {
 		{"item_code", "character varying", "NO"},
 		{"quantity", "numeric", "NO"},
 		{"unit_price", "numeric", "NO"},
-		{"shipped_on", "character varying", "YES"},
+		// The reference Workspace stores the calendar day `sales.order_line.shipped_on`
+		// (std.date) as a `date` column, so the reader takes the day from the
+		// database's own day type instead of parsing text (decision section 7).
+		// Nullable, because the persistence mapping says optional.
+		{"shipped_on", "date", "YES"},
 		{"order_id", "bigint", "NO"},
 	}
 	rows, err := db.Query(`select column_name, data_type, is_nullable
