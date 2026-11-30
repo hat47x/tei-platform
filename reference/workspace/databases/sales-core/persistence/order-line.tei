@@ -8,7 +8,7 @@ persist sales_core.order_line {
     column sales.order_line.item_code -> item_code storage varchar required
     column sales.order_line.quantity -> quantity storage decimal required
     column sales.order_line.unit_price -> unit_price storage decimal required
-    column sales.order_line.shipped_on -> shipped_on storage date optional
+    column sales.order_line.shipped_on -> shipped_on storage varchar optional
 
     primary-key sales.order_line.order_line_id
 }
