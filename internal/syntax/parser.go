@@ -2319,6 +2319,20 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 				return c, p.errAt(payloadTok, err.Error())
 			}
 			c.Outcomes = append(c.Outcomes, semantic.Outcome{Name: name, Payload: payload})
+		case "detailGuard":
+			if c.DetailGuard != "" {
+				return c, p.errAt(t, "capability detailGuard is declared more than once")
+			}
+			_, _ = p.next()
+			valueTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return c, err
+			}
+			guard := semantic.DetailGuardKind(valueTok.Text)
+			if !guard.Valid() {
+				return c, p.errAt(valueTok, fmt.Sprintf("unsupported detailGuard %q (allowed: digest)", valueTok.Text))
+			}
+			c.DetailGuard = guard
 		case "emptyPolicy":
 			if c.EmptyPolicy != "" {
 				return c, p.errAt(t, "capability emptyPolicy is declared more than once")
@@ -2334,7 +2348,7 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 			}
 			c.EmptyPolicy = policy
 		default:
-			return c, p.errAt(t, "expected input, output, outcome, effect, or emptyPolicy")
+			return c, p.errAt(t, "expected input, output, outcome, effect, detailGuard, or emptyPolicy")
 		}
 	}
 	return c, nil
