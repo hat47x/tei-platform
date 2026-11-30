@@ -481,6 +481,7 @@ jobs:
             'TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows'
             'TestARowScopedDateAbsentMappingDecidesRealPostgresRows'
             'TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn'
+            'TestACalendarDayIsAContractQueryInputOfARealPostgresRead'
             'TestThreeOneRecordNumberImplementationsDecideRealPostgresRows'
             'TestARowScopedTruthRuleDecidesRealPostgresRows'
             'TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead'
