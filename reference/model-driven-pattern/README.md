@@ -83,6 +83,7 @@ go test ./reference/model-driven-pattern/verification -count=1 -v
 | 例6 明細集合のダイジェスト | `TestDetailSetDigestDetectsAConcurrentDetailOnlyChange` | 古いダイジェストでの保存は`conflict`で明細を変えない。読み直したダイジェストでは保存できる。ダイジェストは同一トランザクション内でDBが計算する |
 | 例7 関連の全件性 | `TestRelationOwnedParentKeyGetsCompleteCoverage` | 関係専用の親キー列＋単表等値読み＋`covers`宣言で`coverage: complete`。窓関数・LIMIT・VIEW・RLSは`partial`のまま |
 | 例8 外部作用の受信確認 | `TestExternalAcknowledgementIsSeparateFromTheLocalEffect` | ローカル確定＋受信確認ありは`notified`。受信確認が欠けると`not_sent`で、ローカル行は実在したまま`receiverAck=missing`。`Lookup`はローカルにしか答えない |
+| 例9 分離水準の比較 | `TestExpectedStateUpdateUnderOtherIsolationLevels` / `TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation` | 期待状態の比較は4水準で同じ業務結果。比較を持たない更新は低い水準で後勝ち、高い水準で`40001` |
 | 例5 一括保存の操作同一性 | `TestAggregateSaveCarriesIdentityAndSurvivesRetry` | 初回は`saved`でヘッダ・明細2行・確定記録1件を別接続で確認。同じ内容の再送は`replayed`で明細2行・確定記録1件のまま。`Lookup`は書込みなしで答える。古い期待値は`conflict`でヘッダ不変 |
 | 例4 ヘッダ＋明細の一括保存 | `TestCollectionSaveIsOneTransaction` | ヘッダの改名・明細3行の差し替え・明細1行への差し替え・重複学生での規則違反（全ロールバック）・古いヘッダ期待値での拒否・明細0行。すべて別接続で再読取 |
 
@@ -106,7 +107,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態だけを持つ。`operation-contract`はDatabase Contractの`write <attribute>`宣言から`updateScope`を導出し（`derived: true`）、宣言が無ければ`derived: false`と理由を返す（推測で埋めない）。`operation-form`は導出した属性だけを編集可能にする | 対象Dataの書換え属性を宣言するContractを必須にするか、無い場合を許すかを決める |
 | U2 | 関連の全件性（被覆） | 窓関数SQLや親キーが属性列と重複するモデルは`coverage: partial`（理由つき）。**関係の親キーをRelation Storageで保存し、単表の等値読みにすると`coverage: complete`**（例7）。VIEW差し替え・RLS有効も物理的に行が隠れ得るため`partial` | 全件性は、宣言・SQL形・物理状態が一致したときだけ成立する。`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは主張しない |
 | U3 | 方言差 | `tei provider-capabilities` が能力×プロバイダの対応表を返す（`TestProviderCapabilitiesMatchWhatTheCompositionImplements`）。`desired-schema -provider sqlite`は未対応の理由つき、Contract QueryはPostgreSQL/Oracle、SQLiteは関係クエリとカタログ読取り | 未対応は**答え**であって失敗ではない。`supported`行は特定DBでの観測を意味しない |
-| U4 | 同時更新の競合 | 期待状態の不一致（順次の再送）は`conflict`で拒否。**2接続同時の競合・分離水準の差は未実測** | 逐次検収のみ。並行性の保証は未確立 |
+| U4 | 同時更新の競合と分離水準 | 期待状態の比較を持つ更新は、default・read-committed・repeatable-read・serializable の4水準すべてで`saved`1件・`conflict`1件と同じ業務結果（例9）。比較を持たない更新は水準で変わる（read-committedは後勝ち、repeatable-read/serializableは`40001`、分割はスケジュール依存） | 比較が単一文の`WHERE`にあるため。複数文にまたがる判断には及ばない |
 | U5 | 外部作用の応答喪失／受信観測 | 応答喪失は`COMMIT_UNCERTAIN`で業務成功に丸めない（例3）。**外部の受信確認は別記録**で、欠けたときは`not_sent`＋`localEffect=committed`＋`receiverAck=missing`で報告する（例8）。`Lookup`はローカルの確定記録にしか答えない | ローカルの確定と、外部が受け取ったことは別の問い。「確定した」を「届いた」と読み替えない |
 | U6 | 確定結果の対応付け | `replayed`を「送信済み」ではなく`not_sent`とするのはこの参照の読み | 製品の処分対応は未承認 |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |

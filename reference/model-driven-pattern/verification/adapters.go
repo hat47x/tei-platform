@@ -61,6 +61,11 @@ var postgresSQL = postgresdialect.NewDialect()
 type standardAdapter struct {
 	world  ir.World
 	writer *sql.DB
+	// Isolation is the transaction isolation the adapter asks for. The zero
+	// value means "provider default", which is what case 4 measured first. A
+	// non-default level is how case 10 measures what a lower or higher level
+	// changes about the same operation contract.
+	Isolation sql.IsolationLevel
 }
 
 func newStandardAdapter(world ir.World, writer *sql.DB) *standardAdapter {
@@ -204,7 +209,7 @@ func (a *standardAdapter) insertStudent(ctx context.Context, capability core.Can
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
-	tx, err := a.writer.BeginTx(ctx, nil)
+	tx, err := a.writer.BeginTx(ctx, a.txOptions())
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
@@ -387,4 +392,14 @@ type adapterFunc func(context.Context, core.CanonicalID, any) (capabilityinvoke.
 
 func (f adapterFunc) Invoke(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
 	return f(ctx, capability, input)
+}
+
+// txOptions turns the adapter's declared isolation into sql.TxOptions. The
+// zero value leaves the provider default, which is what the first concurrency
+// measurement used.
+func (a *standardAdapter) txOptions() *sql.TxOptions {
+	if a.Isolation == 0 {
+		return nil
+	}
+	return &sql.TxOptions{Isolation: a.Isolation}
 }

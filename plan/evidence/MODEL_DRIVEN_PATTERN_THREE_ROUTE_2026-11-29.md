@@ -291,6 +291,32 @@ sqlite/migration-rendering	unsupported: migration SQL rendering is not implement
 
 **対応表は「このバイナリが構成しているもの」を答える。** ポリシーは各プロバイダにあっても、CLIの分岐・実行系の構成が無ければ未対応である。未対応の行は理由つきで返し、呼出し側は**失敗の再試行ではなく答えとして読む**。表は`effect: read-only`で、`supported`行は特定DBでの観測を意味しない旨を`authorityLimits`に明記する。
 
+### 7.9 期待状態の比較を、他の分離水準でも測る（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run 'TestExpectedStateUpdateUnderOtherIsolationLevels|TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation' -count=1 -v
+level default:         saved=1 conflict=1 execution-failure=0 final status="suspended"
+level read-committed:  saved=1 conflict=1 execution-failure=0 final status="suspended"
+level repeatable-read: saved=1 conflict=1 execution-failure=0 final status="suspended"
+level serializable:    saved=1 conflict=1 execution-failure=0 final status="suspended"
+```
+
+**期待状態の比較を持つ更新は、測った4水準すべてで同じ業務結果になった。** `saved`1件・`conflict`1件で、行は片方の状態になる。分離水準はこの操作の**業務結果**を変えない。
+
+反対側（期待状態の比較を**持たない**更新）は水準で変わる。
+
+| 水準 | 結果 | 行 |
+| --- | --- | --- |
+| read-committed | 2件ともcommit（後勝ち） | `suspended` |
+| repeatable-read | 1件commit・1件が`40001`（`could not serialize access due to concurrent update`） | `suspended` |
+| serializable | 実行のたびに「両方commit」または「1件が`40001`」に分かれる | `suspended` |
+
+**ここから言えること。** 期待状態の比較は、分離水準に依存しない業務結果を与える。比較を持たない更新は、低い水準では**失われた更新**になり、高い水準では**呼出し側が再試行すべき実行時失敗**になる。後者の分割はスケジュール依存なので、分離水準を上げるだけでは安定した業務結果にならない。
+
+**言えないこと。** これは既定の`concurrency: expected-state`の適用限界を示すものであり、他の分離水準で新しい保証が増えたわけではない。`read-committed`でも期待状態の比較が効くのは、比較が単一文の`WHERE`にあるためであり、複数文にまたがる判断は同じようには守られない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
