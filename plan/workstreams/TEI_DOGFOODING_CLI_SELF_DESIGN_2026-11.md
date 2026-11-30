@@ -4227,3 +4227,53 @@ type desiredSchemaResponse struct {
 ### 位置付け
 
 **「issue が OPEN でも、現mainでは既に直っている」ことを実測で判定した回**である。**本文を信じて未解決扱いを続けるのではなく、受入条件を1件ずつCLIで確かめた。** 再現手順を2回間違えたことも、**言語選択と operator 構文の置き場所を学ぶための実測**として記録した。
+
+## 113. 第112ラウンド（2026-12-01）: `knowledge-review-handoff` の stdout を `knowledge-review-disclose` がそのまま読めるようになった
+
+未使用の面 `knowledge-qualify` / `knowledge-review-*` を使い、**適用条件の確認から開示までのCLI経路**を検証した。[#6392](https://github.com/hat47x/tei-platform/issues/6392) を**同ラウンドで起票して実装解消**した。生出力は[第112ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND112_HANDOFF_ENVELOPE_INPUT_2026-12-01/README.md)にある。
+
+### 再現
+
+```text
+$ tei knowledge-review-handoff ... > handoff.json
+# ok:true, mode:handoff, result:{...}
+
+$ tei knowledge-review-disclose ... -review-handoff handoff.json
+INVALID_ARGUMENT: json: unknown field "schemaVersion"
+```
+
+**producer は envelope を出し、consumer は inner `BuilderReviewHandoff` だけを strict decode していた。** 既存テストは inner JSON を直接 marshal するため、実CLIの組合せを捕捉できていなかった。
+
+### 修正
+
+`decodeBuilderReviewHandoffFile` を足し、**bare handoff（後方互換）と成功 envelope の両方**を受理する。envelope は `schemaVersion == tei.cli.knowledge-review-handoff/v0`・`ok == true`・`mode == handoff`・`error` 無し・`result` 有りを検証してから展開する。
+
+**envelope のメタデータは authority にならない。** inner handoff は従来どおり subject・fingerprint・status を検証する。strict decoder は bytes ベースの共通関数に切り出し、**未知欄・trailing JSON の拒否を弱めていない。**
+
+### 実測
+
+| ケース | 結果 |
+| --- | --- |
+| bare handoff | 従来どおり成功 |
+| **handoff の raw stdout をそのまま disclose へ** | **成功** |
+| wrong schema / failed envelope / wrong mode | `INVALID_ARGUMENT` |
+| missing/null result / error present | `INVALID_ARGUMENT` |
+| envelope の未知欄 / inner の未知欄 / trailing JSON | `INVALID_ARGUMENT` |
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | envelope 分岐を無効化し常に bare として読む | **FAIL** `unknown field "schemaVersion"` |
+| M2 | 成功 envelope の検査を無効化 | **FAIL** failed envelope / error present を受理 |
+
+**M1 は最初 build failed にしたため、`enveloped || !enveloped` の動く変異に作り直している。**
+
+### 委任
+
+- **Step 3.7 Flash** に `knowledge-qualify` の形状・診断・最小fixtureを調査。
+- **Step 5 Preview** に envelope 受理案の独立レビューを依頼し、**「producer の envelope を受理する方向が正しい」「metadata は authority ではない」「raw stdout を渡す回帰テストが必要」** を反映。
+
+### 位置付け
+
+**「コマンド単体ではなく、コマンドの出力を次のコマンドへ渡す経路」を測った回**である。既存テストは inner 型を直接 marshal していたため、**producer の実際の stdout を consumer が読めない**という欠陥を見落としていた。**CLIの組合せ試験を raw stdout で行う**ことがこの種の欠陥を防ぐ。
