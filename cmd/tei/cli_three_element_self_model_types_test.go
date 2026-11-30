@@ -64,6 +64,7 @@ var selfModelTypes = map[string]any{
 	"DiffEntry":                      threeelement.DiffEntry{},
 	"AmbiguousIdentity":              threeelement.AmbiguousIdentity{},
 	"NotCoveredReason":               threeelement.NotCoveredReason{},
+	"DiffInputProblem":               threeelement.DiffInputProblem{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
 	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
 	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},
