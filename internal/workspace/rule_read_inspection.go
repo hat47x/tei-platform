@@ -14,7 +14,7 @@ import (
 // declaration's range, not the exact span of any particular operator input.
 type RuleReadInspection struct {
 	Reads       semantic.RuleDirectReads `json:"reads"`
-	Declaration sourceindex.Reference   `json:"declaration"`
+	Declaration sourceindex.Reference    `json:"declaration"`
 }
 
 // InspectRuleDirectReads is a read-only projection of an already selected
