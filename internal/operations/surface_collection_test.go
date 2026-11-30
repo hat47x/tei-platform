@@ -233,6 +233,30 @@ func TestCollectionContractCarriesTheDetailSetAndItsStatedGaps(t *testing.T) {
 	}
 }
 
+// TestCollectionContractReadsADeclaredDetailGuard fixes the difference between
+// no guard and a declared guard: the contract reports the capability's digest
+// requirement, while keeping clear that a declaration is not proof the binding
+// compares the digest.
+func TestCollectionContractReadsADeclaredDetailGuard(t *testing.T) {
+	world := collectionTestWorld(true)
+	world.Semantics[0].Capabilities[0].DetailGuard = semantic.DetailGuardDigest
+	contract, err := BuildOperationContract(world, "order_entry", "order_entry.save_collection.sales.order")
+	if err != nil {
+		t.Fatalf("build the collection contract: %v", err)
+	}
+	if contract.DetailSet == nil || contract.DetailSet.Guard != "digest" {
+		t.Fatalf("declared detailGuard was not read: %+v", contract.DetailSet)
+	}
+	if contract.DetailSet.GuardReason == "" {
+		t.Fatalf("the declared guard carries no qualification")
+	}
+	// The receipt is still absent: declaring a guard does not invent an
+	// OperationID or a confirmed-result record.
+	if contract.DetailSet.Receipt {
+		t.Fatalf("declaring a digest guard also invented a receipt")
+	}
+}
+
 // TestSingleDataContractCarriesNoDetailSet fixes the other side: a contract for one
 // Data must not grow an empty detail-set section that reads like a declaration.
 func TestSingleDataContractCarriesNoDetailSet(t *testing.T) {

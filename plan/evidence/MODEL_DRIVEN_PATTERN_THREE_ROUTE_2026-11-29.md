@@ -406,6 +406,25 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 **OperationIDはリクエストの識別子であり、保存対象の識別子ではない。** 内容が変わった再送は新しいOperationIDを要する。同じIDで別内容を適用する経路は無く、拒否しても元の確定記録は変わらない。
 
+### 7.14 明細の防具を能力の宣言として読む（2026-12-01 追加）
+
+```text
+capability school.enrollment.save_all {
+    input enrollment school.enrollment
+    outcome saved school.course
+    outcome conflict school.course
+    effect update school.course
+    detailGuard digest
+}
+```
+
+| 能力の宣言 | 契約の`detailSet.guard` | 意味 |
+| --- | --- | --- |
+| 無し | `not-derived`＋理由 | 防具を推測しない |
+| `detailGuard digest` | `digest`＋理由 | 呼出し側が明細集合のダイジェストを提示することを要求する |
+
+**宣言と実装証拠を分離する。** `guard: digest`は「bindingがダイジェストを比較する」という証明ではない。契約はその旨を`guardReason`に書き、確定記録は`receipt: false`のままにする。`TestCapabilityDetailGuardDeclaration` が受理・未知値拒否・重複拒否・省略時の空を、`TestCollectionContractReadsADeclaredDetailGuard` が契約への反映を固定した。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
