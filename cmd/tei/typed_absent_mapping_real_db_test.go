@@ -57,6 +57,8 @@ func typedAbsentWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
+	// The deadline is this test's own attribute: the reference Workspace
+	// declares a calendar day but not a second one for the deadline.
 	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
 	data, err := os.ReadFile(dataPath)
 	if err != nil {
@@ -64,13 +66,13 @@ func typedAbsentWorkspace(t *testing.T) string {
 	}
 	const attributes = "    attribute unitPrice type std.money\n"
 	edited := replaceOnce(t, string(data), attributes,
-		attributes+
-			"    attribute shippedOn type std.date\n"+
-			"    attribute deadlineOn type std.date\n")
+		attributes+"    attribute deadlineOn type std.date\n")
 	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
+	// this rule reads (`sales.order_line.shippedOn`), so this copy needs none.
+	// The Query and the persistence mapping below are this test's own: the
+	// reference Query does not return it and the mapping does not store it.
 	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
 	sqlText, err := os.ReadFile(sqlPath)
 	if err != nil {
@@ -94,6 +96,10 @@ func typedAbsentWorkspace(t *testing.T) string {
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+		[2]string{"deadline_on", "sales.order_line.deadline_on"},
+	)
 
 	manifest := filepath.Join(root, "tei.workspace.yaml")
 	content, err := os.ReadFile(manifest)

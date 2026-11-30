@@ -70,18 +70,10 @@ func crossSourceTypedWorkspace(t *testing.T) string {
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
 	// The two days the seed holds, declared as calendar days.
-	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	data, err := os.ReadFile(dataPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const attributes = "    attribute unitPrice type std.money\n"
-	edited := replaceOnce(t, string(data), attributes,
-		attributes+"    attribute shippedOn type std.date\n")
-	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
+	// The reference Workspace already declares the calendar-day attribute
+	// this rule reads (`sales.order_line.shippedOn`), so this copy needs none.
+	// The Query and the persistence mapping below are this test's own: the
+	// reference Query does not return it and the mapping does not store it.
 	// The Query has to return both columns: without them the reader would report
 	// the attributes as not read, which is a different state from "no value".
 	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
@@ -106,6 +98,9 @@ func crossSourceTypedWorkspace(t *testing.T) string {
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 
 	manifest := filepath.Join(root, "tei.workspace.yaml")
 	content, err := os.ReadFile(manifest)

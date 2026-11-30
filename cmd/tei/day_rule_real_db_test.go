@@ -163,19 +163,10 @@ func readDayRows(t *testing.T, binary, root, order string) (dayRowRead, error) {
 // shipped `tei.day.not-before`.
 func installDayRule(t *testing.T, root string) {
 	t.Helper()
-	// 1. The attribute, declared as a calendar day rather than as a moment.
-	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	data, err := os.ReadFile(dataPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const attributes = "    attribute unitPrice type std.money\n"
-	edited := replaceOnce(t, string(data), attributes,
-		attributes+"    attribute shippedOn type std.date\n")
-	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
+	// The reference Workspace already declares the calendar-day attribute
+	// this rule reads (`sales.order_line.shippedOn`), so this copy needs none.
+	// The Query and the persistence mapping below are this test's own: the
+	// reference Query does not return it and the mapping does not store it.
 	// 2. The Query returns the column. Without this the reader would report the
 	// attribute as not read, which is a different state from a day.
 	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
@@ -201,6 +192,9 @@ func installDayRule(t *testing.T, root string) {
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 
 	// 4. The operator and the rule.
 	document := "# 明細の発送日\n\n" +

@@ -92,7 +92,7 @@ func textTruthRowAbsentFixture(t *testing.T) (binary, dsn string) {
 		quantity numeric(12,3) not null,
 		unit_price numeric(12,2) not null,
 		code_text varchar,
-		settled boolean
+		settled varchar
 	)`); err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +186,10 @@ func textTruthRowAbsentWorkspace(t *testing.T) string {
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"code_text", "sales.order_line.code_text"},
+		[2]string{"settled", "sales.order_line.settled"},
+	)
 
 	manifest := filepath.Join(root, "tei.workspace.yaml")
 	content, err := os.ReadFile(manifest)
