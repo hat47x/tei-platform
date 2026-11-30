@@ -8,15 +8,60 @@ import (
 )
 
 // DiffEntry is one change between two models.
+//
+// Category is a closed vocabulary published as diffCategoryList: the five element
+// kinds, plus "model" for a header change. The comment used to list only the five
+// element kinds, and adding "model" (#6298) left the comment describing a set the
+// code no longer emitted. A prose list cannot notice that, so the set is a
+// package value and a test pins it (#6298).
 type DiffEntry struct {
-	Kind     string `json:"kind"`     // added | removed | changed
-	Category string `json:"category"` // data | function | business | cross-reference | crud
+	Kind     string `json:"kind"`     // one of diffKindList
+	Category string `json:"category"` // one of diffCategoryList
 	ID       string `json:"id"`
 	Name     string `json:"name,omitempty"`
 	Detail   string `json:"detail,omitempty"`
 	Before   string `json:"before,omitempty"`
 	After    string `json:"after,omitempty"`
 }
+
+// The closed vocabulary of a diff entry's Category. It names what a change is
+// about: one element kind, or the model's own header. "model" was added when the
+// header comparison landed (#6298) and is listed here so a consumer can branch on
+// the set instead of the comment.
+const (
+	DiffCategoryData           = "data"
+	DiffCategoryFunction       = "function"
+	DiffCategoryBusiness       = "business"
+	DiffCategoryCrossReference = "cross-reference"
+	DiffCategoryCRUD           = "crud"
+	DiffCategoryModel          = "model"
+)
+
+var (
+	diffCategoryList = []string{
+		DiffCategoryData,
+		DiffCategoryFunction,
+		DiffCategoryBusiness,
+		DiffCategoryCrossReference,
+		DiffCategoryCRUD,
+		DiffCategoryModel,
+	}
+	diffCategories = sliceToSet(diffCategoryList)
+)
+
+// The closed vocabulary of a diff entry's Kind. The comment used to list the three
+// values as prose, which cannot notice when the code stops emitting one (#6303 is
+// the same problem for Category).
+const (
+	DiffKindAdded   = "added"
+	DiffKindRemoved = "removed"
+	DiffKindChanged = "changed"
+)
+
+var (
+	diffKindList = []string{DiffKindAdded, DiffKindRemoved, DiffKindChanged}
+	diffKinds    = sliceToSet(diffKindList)
+)
 
 // AmbiguousIdentity names an identity that one side of the comparison declares
 // more than once.
@@ -29,7 +74,7 @@ type DiffEntry struct {
 type AmbiguousIdentity struct {
 	// Side is "before" or "after": the model that declares the duplicate.
 	Side     string `json:"side"`
-	Category string `json:"category"` // data | function | business | cross-reference | crud
+	Category string `json:"category"` // one of diffCategoryList
 	ID       string `json:"id"`
 	Count    int    `json:"count"`
 }
@@ -69,24 +114,24 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 	beforeCRUD := byID(before.CRUDDefinitions)
 	afterCRUD := byID(after.CRUDDefinitions)
 
-	res.AmbiguousIdentities = append(ambiguousIdentities("before", "data", before.DataElements),
-		ambiguousIdentities("before", "function", before.FunctionElements)...)
+	res.AmbiguousIdentities = append(ambiguousIdentities("before", DiffCategoryData, before.DataElements),
+		ambiguousIdentities("before", DiffCategoryFunction, before.FunctionElements)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("before", "business", before.BusinessElements)...)
+		ambiguousIdentities("before", DiffCategoryBusiness, before.BusinessElements)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("before", "cross-reference", before.CrossReferences)...)
+		ambiguousIdentities("before", DiffCategoryCrossReference, before.CrossReferences)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("before", "crud", before.CRUDDefinitions)...)
+		ambiguousIdentities("before", DiffCategoryCRUD, before.CRUDDefinitions)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("after", "data", after.DataElements)...)
+		ambiguousIdentities("after", DiffCategoryData, after.DataElements)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("after", "function", after.FunctionElements)...)
+		ambiguousIdentities("after", DiffCategoryFunction, after.FunctionElements)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("after", "business", after.BusinessElements)...)
+		ambiguousIdentities("after", DiffCategoryBusiness, after.BusinessElements)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("after", "cross-reference", after.CrossReferences)...)
+		ambiguousIdentities("after", DiffCategoryCrossReference, after.CrossReferences)...)
 	res.AmbiguousIdentities = append(res.AmbiguousIdentities,
-		ambiguousIdentities("after", "crud", after.CRUDDefinitions)...)
+		ambiguousIdentities("after", DiffCategoryCRUD, after.CRUDDefinitions)...)
 	sort.Slice(res.AmbiguousIdentities, func(i, j int) bool {
 		a, b := res.AmbiguousIdentities[i], res.AmbiguousIdentities[j]
 		if a.Side != b.Side {
@@ -108,12 +153,12 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		b, a := beforeData[id], afterData[id]
 		switch {
 		case b.ID == "" && a.ID != "":
-			res.Added = append(res.Added, DiffEntry{Kind: "added", Category: "data", ID: a.ID, Name: a.Name, Detail: "data element"})
+			res.Added = append(res.Added, DiffEntry{Kind: DiffKindAdded, Category: DiffCategoryData, ID: a.ID, Name: a.Name, Detail: "data element"})
 		case b.ID != "" && a.ID == "":
-			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "data", ID: b.ID, Name: b.Name, Detail: "data element"})
+			res.Removed = append(res.Removed, DiffEntry{Kind: DiffKindRemoved, Category: DiffCategoryData, ID: b.ID, Name: b.Name, Detail: "data element"})
 		case !equalData(b, a):
 			before, after := dataChangeSummary(b, a)
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "data", ID: b.ID, Name: b.Name, Before: before, After: after})
+			res.Changed = append(res.Changed, DiffEntry{Kind: DiffKindChanged, Category: DiffCategoryData, ID: b.ID, Name: b.Name, Before: before, After: after})
 		}
 	}
 
@@ -121,12 +166,12 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		b, a := beforeFn[id], afterFn[id]
 		switch {
 		case b.ID == "" && a.ID != "":
-			res.Added = append(res.Added, DiffEntry{Kind: "added", Category: "function", ID: a.ID, Name: a.Name, Detail: "function element"})
+			res.Added = append(res.Added, DiffEntry{Kind: DiffKindAdded, Category: DiffCategoryFunction, ID: a.ID, Name: a.Name, Detail: "function element"})
 		case b.ID != "" && a.ID == "":
-			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "function", ID: b.ID, Name: b.Name, Detail: "function element"})
+			res.Removed = append(res.Removed, DiffEntry{Kind: DiffKindRemoved, Category: DiffCategoryFunction, ID: b.ID, Name: b.Name, Detail: "function element"})
 		case !equalFunction(b, a):
 			before, after := functionChangeSummary(b, a)
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "function", ID: b.ID, Name: b.Name, Before: before, After: after})
+			res.Changed = append(res.Changed, DiffEntry{Kind: DiffKindChanged, Category: DiffCategoryFunction, ID: b.ID, Name: b.Name, Before: before, After: after})
 		}
 	}
 
@@ -134,12 +179,12 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		b, a := beforeBus[id], afterBus[id]
 		switch {
 		case b.ID == "" && a.ID != "":
-			res.Added = append(res.Added, DiffEntry{Kind: "added", Category: "business", ID: a.ID, Name: a.Name, Detail: "business element"})
+			res.Added = append(res.Added, DiffEntry{Kind: DiffKindAdded, Category: DiffCategoryBusiness, ID: a.ID, Name: a.Name, Detail: "business element"})
 		case b.ID != "" && a.ID == "":
-			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "business", ID: b.ID, Name: b.Name, Detail: "business element"})
+			res.Removed = append(res.Removed, DiffEntry{Kind: DiffKindRemoved, Category: DiffCategoryBusiness, ID: b.ID, Name: b.Name, Detail: "business element"})
 		case !equalBusiness(b, a):
 			before, after := businessChangeSummary(b, a)
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "business", ID: b.ID, Name: b.Name, Before: before, After: after})
+			res.Changed = append(res.Changed, DiffEntry{Kind: DiffKindChanged, Category: DiffCategoryBusiness, ID: b.ID, Name: b.Name, Before: before, After: after})
 		}
 	}
 
@@ -147,11 +192,11 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		b, a := beforeCrossRef[id], afterCrossRef[id]
 		switch {
 		case b.ID == "" && a.ID != "":
-			res.Added = append(res.Added, DiffEntry{Kind: "added", Category: "cross-reference", ID: a.ID, Detail: fmt.Sprintf("%s:%s->%s:%s", a.FromKind, a.FromID, a.ToKind, a.ToID)})
+			res.Added = append(res.Added, DiffEntry{Kind: DiffKindAdded, Category: DiffCategoryCrossReference, ID: a.ID, Detail: fmt.Sprintf("%s:%s->%s:%s", a.FromKind, a.FromID, a.ToKind, a.ToID)})
 		case b.ID != "" && a.ID == "":
-			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "cross-reference", ID: b.ID, Detail: fmt.Sprintf("%s:%s->%s:%s", b.FromKind, b.FromID, b.ToKind, b.ToID)})
+			res.Removed = append(res.Removed, DiffEntry{Kind: DiffKindRemoved, Category: DiffCategoryCrossReference, ID: b.ID, Detail: fmt.Sprintf("%s:%s->%s:%s", b.FromKind, b.FromID, b.ToKind, b.ToID)})
 		case !equalCrossRef(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "cross-reference", ID: b.ID, Before: fmt.Sprintf("%s:%s->%s:%s", b.FromKind, b.FromID, b.ToKind, b.ToID), After: fmt.Sprintf("%s:%s->%s:%s", a.FromKind, a.FromID, a.ToKind, a.ToID)})
+			res.Changed = append(res.Changed, DiffEntry{Kind: DiffKindChanged, Category: DiffCategoryCrossReference, ID: b.ID, Before: fmt.Sprintf("%s:%s->%s:%s", b.FromKind, b.FromID, b.ToKind, b.ToID), After: fmt.Sprintf("%s:%s->%s:%s", a.FromKind, a.FromID, a.ToKind, a.ToID)})
 		}
 	}
 
@@ -159,11 +204,11 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		b, a := beforeCRUD[id], afterCRUD[id]
 		switch {
 		case b.ID == "" && a.ID != "":
-			res.Added = append(res.Added, DiffEntry{Kind: "added", Category: "crud", ID: a.ID, Detail: fmt.Sprintf("function %s -> data %s", a.FunctionID, a.DataID)})
+			res.Added = append(res.Added, DiffEntry{Kind: DiffKindAdded, Category: DiffCategoryCRUD, ID: a.ID, Detail: fmt.Sprintf("function %s -> data %s", a.FunctionID, a.DataID)})
 		case b.ID != "" && a.ID == "":
-			res.Removed = append(res.Removed, DiffEntry{Kind: "removed", Category: "crud", ID: b.ID, Detail: fmt.Sprintf("function %s -> data %s", b.FunctionID, b.DataID)})
+			res.Removed = append(res.Removed, DiffEntry{Kind: DiffKindRemoved, Category: DiffCategoryCRUD, ID: b.ID, Detail: fmt.Sprintf("function %s -> data %s", b.FunctionID, b.DataID)})
 		case !equalCRUD(b, a):
-			res.Changed = append(res.Changed, DiffEntry{Kind: "changed", Category: "crud", ID: b.ID, Before: crudSummary(b), After: crudSummary(a)})
+			res.Changed = append(res.Changed, DiffEntry{Kind: DiffKindChanged, Category: DiffCategoryCRUD, ID: b.ID, Before: crudSummary(b), After: crudSummary(a)})
 		}
 	}
 
@@ -182,8 +227,8 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 	// admits one version only, and ModelID is the diff's own beforeId/afterId.
 	for _, change := range modelLevelChanges(before, after) {
 		res.Changed = append(res.Changed, DiffEntry{
-			Kind:     "changed",
-			Category: "model",
+			Kind:     DiffKindChanged,
+			Category: DiffCategoryModel,
 			ID:       change.field,
 			Name:     change.field,
 			Detail:   change.detail,

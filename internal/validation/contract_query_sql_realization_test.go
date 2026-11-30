@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/core"
 	"tei/internal/database/persistence"
 
 	"tei/internal/database"
@@ -96,40 +95,56 @@ func persistedContractQueryWorld() ir.World {
 }
 
 func TestARealizationColumnTheSchemaDoesNotCreateIsRefused(t *testing.T) {
+	// A column the persistence mapping does not store is a warning: the
+	// attribute arrives as not read, which a Workspace is allowed to do. A
+	// column the persistence mapping stores under another name is an error: the
+	// read names a column the Desired Schema does not create.
+	missing := persistedContractQueryWorld()
+	missing.Semantics[0].Data[0].Attributes = append(missing.Semantics[0].Data[0].Attributes,
+		semantic.Attribute{ID: "customer.customer.note", Symbol: "note", TypeRef: "std.text"})
+	missing.ContractQuerySQLRealizations[0].ResultColumns = append(
+		missing.ContractQuerySQLRealizations[0].ResultColumns,
+		query.ResultColumnMapping{Column: "NOTE", Attribute: "customer.customer.note"})
+
 	cases := []struct {
-		name      string
-		attribute core.CanonicalID
-		read      string
-		refused   bool
+		name     string
+		world    ir.World
+		wanted   bool
+		severity Severity
 	}{
-		{"the read names the stored columns", "", "", false},
-		{"the read names a column nothing stores", "customer.customer.name", "NAME_TEXT", true},
-		{"the read names a column the schema stores elsewhere", "customer.customer.name", "customer_id", true},
+		{"the read names the stored columns", persistedContractQueryWorld(), false, ""},
+		{"a column the mapping does not store", missing, true, Warning},
+		{"a column the mapping stores elsewhere", renamedColumnWorld(), true, Error},
 	}
 	for _, c := range cases {
-		world := persistedContractQueryWorld()
-		if c.attribute != "" {
-			for i, mapping := range world.ContractQuerySQLRealizations[0].ResultColumns {
-				if mapping.Attribute == c.attribute {
-					world.ContractQuerySQLRealizations[0].ResultColumns[i].Column = c.read
-				}
-			}
-		}
-		diagnostics := ValidateContractQuerySQLRealizations(world)
+		diagnostics := ValidateContractQuerySQLRealizations(c.world)
 		count := 0
+		severity := Severity("")
 		for _, d := range diagnostics {
 			if d.Code == "CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED" {
 				count++
+				severity = d.Severity
 			}
 		}
 		want := 0
-		if c.refused {
+		if c.wanted {
 			want = 1
 		}
 		if count != want {
 			t.Errorf("%s: reported %d times, want %d; all: %#v", c.name, count, want, diagnostics)
 		}
+		if count == 1 && severity != c.severity {
+			t.Errorf("%s: severity=%q, want %q", c.name, severity, c.severity)
+		}
 	}
+}
+
+// renamedColumnWorld is the consistent world with the name column read under a
+// name the persistence mapping does not store.
+func renamedColumnWorld() ir.World {
+	world := persistedContractQueryWorld()
+	world.ContractQuerySQLRealizations[0].ResultColumns[1].Column = "NAME_TEXT"
+	return world
 }
 
 // A Data the database stores nowhere is the persistence validator's subject, so
