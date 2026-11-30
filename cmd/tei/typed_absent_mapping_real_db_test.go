@@ -163,18 +163,22 @@ func TestATypedAbsentMappingDecidesRealPostgresRows(t *testing.T) {
 		{3, nil},
 	}
 	for _, want := range wantDays {
-		var day sql.NullString
-		if err := db.QueryRow(`select to_char(deadline_on, 'YYYY-MM-DD') from public.order_lines
+		// The day is read the way every other day column here is read: the
+		// column is a `date`, so the driver hands a time back and the row
+		// holds no day when that time is null. One reading for one column
+		// keeps the four nullable-day tests from drifting apart.
+		var day sql.NullTime
+		if err := db.QueryRow(`select deadline_on from public.order_lines
 			where order_line_id = $1`, want.orderLine).Scan(&day); err != nil {
 			t.Fatal(err)
 		}
 		if want.day == nil {
 			if day.Valid {
-				t.Fatalf("row %d holds the deadline %q; this test needs a row with no deadline", want.orderLine, day.String)
+				t.Fatalf("row %d holds the deadline %s; this test needs a row with no deadline", want.orderLine, day.Time.Format("2006-01-02"))
 			}
 			continue
 		}
-		if !day.Valid || day.String != *want.day {
+		if !day.Valid || day.Time.Format("2006-01-02") != *want.day {
 			t.Fatalf("row %d deadline_on=%v, want %q", want.orderLine, day, *want.day)
 		}
 	}
