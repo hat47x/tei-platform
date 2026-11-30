@@ -95,9 +95,9 @@ Issue起票者から「オーナー判断は代行して構わない」の授権
 - 結果は外部ID・Source位置（digest＋kind:path＋line/column span）・evidence context（state/confidence/authority/extractor）・coverage（family別）・unknowns（object配列）・limitations・Producer/Attempt・**未選択件数**を運ぶ。
 - 失敗は型付きerrorで、`INVALID_REQUEST`（引数）・`READ_FAILED`・`UNUSABLE`（mismatch/missing）・`INCOMPLETE`（partial）・`FAILED`（工具の失敗）・`NOT_FOUND`（選択IDがEvidenceに無い）を区別する。
 
-### D2 — 入口はAdapter。CLI入口は既存の `tei rea-evidence` を延長する
+### D2 — 入口はAdapter。CLI入口は `tei external-candidates`（実装帰納）
 
-`tei rea-evidence -observation-id … -relation-id … -provider-version …` がCandidate投影のmodeになる（`mode=candidate`）。HTTP/MCP/Studio入口は**このPRでは作らない**（未実装の入口を成功としない）。MCP read-only Adapterへの追加は別Issueとする。
+当初案は `tei rea-evidence` のCandidate投影modeだったが、実装は `tei external-candidates -evidence-path … -tool-version … -observation-id … -relation-id …` を別のread-only Adapterとして追加した。`rea-evidence` は原本Receiptと派生Request/Viewの検査を担い、`-observation-id` / `-relation-id` / `mode=candidate` は持たない。HTTP/MCP/Studio入口は**このPRでは作らない**（未実装の入口を成功としない）。MCP read-only Adapterへの追加は別Issueとする。
 
 ### D3 — 工具の存在観測はentryの責務
 
