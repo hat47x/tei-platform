@@ -57,3 +57,19 @@ func TestStatusNamesTheActualREACandidateAdapter(t *testing.T) {
 		t.Fatal("docs/status.md does not name the external-candidates adapter")
 	}
 }
+
+// The T1-A work ticket is historical, but its current-tense adapter claim must
+// not send readers to a mode that was never implemented.
+func TestREAT1AD2NamesTheActualCandidateAdapter(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "plan", "design", "REA_T1A_EXTERNAL_OBSERVATION_ADMISSION_2026-11.md"))
+	if err != nil {
+		t.Fatalf("read T1-A work ticket: %v", err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "rea-evidence -observation-id") {
+		t.Fatal("T1-A D2 still names the nonexistent rea-evidence candidate mode")
+	}
+	if !strings.Contains(text, "tei external-candidates -evidence-path") {
+		t.Fatal("T1-A D2 does not name the external-candidates adapter")
+	}
+}

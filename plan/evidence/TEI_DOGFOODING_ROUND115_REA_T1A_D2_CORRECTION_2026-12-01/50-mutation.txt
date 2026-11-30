@@ -1,0 +1,5 @@
+Restore the stale T1-A D2 command claim
+  -> FAIL: TestREAT1AD2NamesTheActualCandidateAdapter
+     T1-A D2 still names the nonexistent rea-evidence candidate mode
+
+Restored documentation -> PASS
