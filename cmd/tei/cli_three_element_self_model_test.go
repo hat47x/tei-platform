@@ -441,3 +441,55 @@ func TestSelfModelDataDataCrossReferenceNamesTheRelationID(t *testing.T) {
 	}
 	t.Fatalf("dataDataCrossReference is not described")
 }
+
+// The CLI adds fields around the projection structs: crud-cell's result embeds
+// CRUDCellInspection and adds structuralOk and crudConflictStatus, and
+// crud-snapshot repeats the schema version beside rows and origins. A
+// self-description that names only the struct describes the internal type, not
+// what the command answers with (#6113).
+func TestSelfModelDescribesTheCLICellWrapper(t *testing.T) {
+	model := loadSelfModel(t)
+	for _, data := range model.DataElements {
+		if data.ID != "crudCellInspection" {
+			continue
+		}
+		ids := map[string]bool{}
+		for _, attr := range data.Attributes {
+			ids[attr.ID] = true
+		}
+		// The two wrapper fields come from ValidateModel on the same snapshot.
+		for _, want := range []string{"structuralOk", "crudConflictStatus"} {
+			if !ids[want] {
+				t.Fatalf("crudCellInspection does not describe the CLI wrapper field %q", want)
+			}
+		}
+		// The embedded struct's own fields must still be there: the wrapper is an
+		// addition, not a replacement.
+		for _, want := range []string{"modelFingerprint", "functionId", "dataId", "row", "facts", "sourceQualification"} {
+			if !ids[want] {
+				t.Fatalf("crudCellInspection lost the embedded field %q", want)
+			}
+		}
+		return
+	}
+	t.Fatalf("crudCellInspection is not described")
+}
+
+// crud-snapshot's result repeats the schema version beside the projection. The
+// snapshot projection type carries no schemaVersion field, so the description
+// must say where the version sits: on the envelope, not on the projection.
+func TestSelfModelSnapshotsVersionIsNotClaimedOnTheProjection(t *testing.T) {
+	model := loadSelfModel(t)
+	for _, data := range model.DataElements {
+		if data.ID != "crudSnapshotProjection" {
+			continue
+		}
+		for _, attr := range data.Attributes {
+			if attr.ID == "schemaVersion" {
+				t.Fatalf("crudSnapshotProjection declares schemaVersion, but the type has no such field; the version sits on the CLI envelope")
+			}
+		}
+		return
+	}
+	t.Fatalf("crudSnapshotProjection is not described")
+}
