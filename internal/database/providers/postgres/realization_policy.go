@@ -25,6 +25,8 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 		return "pg_catalog.text", nil
 	case persistence.StorageDateTimeTZ:
 		return "pg_catalog.timestamptz", nil
+	case persistence.StorageDate:
+		return "pg_catalog.date", nil
 	case persistence.StorageDecimal:
 		return "pg_catalog.numeric", nil
 	case persistence.StorageJSON:

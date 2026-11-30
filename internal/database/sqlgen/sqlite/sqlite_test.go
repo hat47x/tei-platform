@@ -19,6 +19,7 @@ func TestSQLitePhysicalType(t *testing.T) {
 		{sqlgen.StorageVarchar, "TEXT"},
 		{sqlgen.StorageText, "TEXT"},
 		{sqlgen.StorageDateTimeTZ, "TEXT"},
+		{sqlgen.StorageDate, "TEXT"},
 		{sqlgen.StorageDecimal, "TEXT"},
 		{sqlgen.StorageJSON, "TEXT"},
 	}

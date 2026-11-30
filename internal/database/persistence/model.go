@@ -13,15 +13,20 @@ const (
 	StorageVarchar    StorageType = "varchar"
 	StorageText       StorageType = "text"
 	StorageDateTimeTZ StorageType = "datetime-tz"
-	StorageDecimal    StorageType = "decimal"
-	StorageJSON       StorageType = "json"
+	// StorageDate is a calendar day without a time of day: a day the record holds,
+	// not a moment. Its physical type is the database's own date type, so the
+	// reader takes a day from a day column instead of parsing text (decision
+	// section 7).
+	StorageDate    StorageType = "date"
+	StorageDecimal StorageType = "decimal"
+	StorageJSON    StorageType = "json"
 )
 
 // StorageTypes lists every accepted storage type in report order. Valid and the
 // validation diagnostics read this list, so what is accepted and what a message
 // names cannot drift (#2094 round 54).
 var StorageTypes = []StorageType{
-	StorageInt64, StorageVarchar, StorageText, StorageDateTimeTZ, StorageDecimal, StorageJSON,
+	StorageInt64, StorageVarchar, StorageText, StorageDateTimeTZ, StorageDate, StorageDecimal, StorageJSON,
 }
 
 func (s StorageType) Valid() bool {

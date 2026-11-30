@@ -28,6 +28,9 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 		return "TEXT", nil
 	case sqlgen.StorageDateTimeTZ:
 		return "DATETIME(6)", nil
+	case sqlgen.StorageDate:
+		// A calendar day has no time of day, so MySQL's DATE keeps it exact.
+		return "DATE", nil
 	case sqlgen.StorageDecimal:
 		return "DECIMAL(18,2)", nil
 	case sqlgen.StorageJSON:
@@ -41,7 +44,7 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	switch storage {
 	case sqlgen.StorageInt64, sqlgen.StorageVarchar, sqlgen.StorageText,
-		sqlgen.StorageDateTimeTZ, sqlgen.StorageDecimal, sqlgen.StorageJSON:
+		sqlgen.StorageDateTimeTZ, sqlgen.StorageDate, sqlgen.StorageDecimal, sqlgen.StorageJSON:
 		return true
 	default:
 		return false
