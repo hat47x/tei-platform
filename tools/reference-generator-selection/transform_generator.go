@@ -100,6 +100,7 @@ type TransformGeneratorOptions struct {
 	ContractPath        string
 	GeneratorSourcePath string
 	OutDir              string
+	LockedGenerator     *LockedTransformGenerator
 }
 
 // evaluateValidationGenerator runs the executing generator on one Generator
@@ -165,7 +166,9 @@ func loadValidationContract(workspaceDir, contractPath string) (Contract, []byte
 
 // GenerateFromTransformSource evaluates a Generator Source on the accepted
 // Validation and writes the Target artifact as a candidate (main.go plus
-// candidate.json). Nothing is written when any step fails.
+// candidate.json). When LockedGenerator is set, the selected Source must
+// match the lock before evaluation. Its input record and output manifest
+// accompany the candidate.
 //
 // The Generator Source digest goes into the existing Generation provenance
 // (promptDigest, with the Source copied to generator.transform.json), because
@@ -185,13 +188,15 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 	if err != nil {
 		return CandidateManifest{}, err
 	}
+	var lockedInput transformInputRecord
+	if opts.LockedGenerator != nil {
+		lockedInput, err = resolveTransformGenerator(*opts.LockedGenerator, sourceRaw)
+		if err != nil {
+			return CandidateManifest{}, err
+		}
+	}
 	target, input, err := evaluateValidationGenerator(sourceRaw, validation, contract.Validation.Input)
 	if err != nil {
-		return CandidateManifest{}, err
-	}
-	if _, err := os.Lstat(opts.OutDir); err == nil {
-		return CandidateManifest{}, fmt.Errorf("output directory already exists: %s", opts.OutDir)
-	} else if !os.IsNotExist(err) {
 		return CandidateManifest{}, err
 	}
 	manifest := CandidateManifest{
@@ -208,17 +213,31 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 	if err != nil {
 		return CandidateManifest{}, err
 	}
-	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
-		return CandidateManifest{}, err
-	}
-	writes := []struct {
+	type outputFile struct {
 		name    string
 		content []byte
-	}{
+	}
+	writes := []outputFile{
 		{"main.go", target},
 		{transformSourceFile, sourceRaw},
 		{transformInputFile, input},
-		{"candidate.json", append(manifestRaw, '\n')},
+	}
+	if opts.LockedGenerator != nil {
+		inputRecord, codegenManifest, err := lockedInput.records(contractRaw, input, target)
+		if err != nil {
+			return CandidateManifest{}, err
+		}
+		writes = append(writes, outputFile{"input-record.json", inputRecord}, outputFile{"codegen-manifest.json", codegenManifest})
+	}
+	writes = append(writes, outputFile{"candidate.json", append(manifestRaw, '\n')})
+	if err := os.MkdirAll(filepath.Dir(opts.OutDir), 0o755); err != nil {
+		return CandidateManifest{}, err
+	}
+	if err := os.Mkdir(opts.OutDir, 0o755); err != nil {
+		if os.IsExist(err) {
+			return CandidateManifest{}, fmt.Errorf("output directory already exists: %s", opts.OutDir)
+		}
+		return CandidateManifest{}, err
 	}
 	for _, write := range writes {
 		if err := os.WriteFile(filepath.Join(opts.OutDir, write.name), write.content, 0o644); err != nil {

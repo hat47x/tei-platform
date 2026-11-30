@@ -1,0 +1,128 @@
+package generatorselection
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tei/internal/codegen/record"
+	"tei/internal/plugin"
+)
+
+func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
+	paths := validationTestPaths(t)
+	root := t.TempDir()
+	read := func(path string) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	write := func(name string, raw []byte) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	sourceA := read(filepath.Join(paths.generators, generatorSources["go-positive"]))
+	sourceB := append(bytes.Clone(sourceA), '\n')
+	sourcePathA := write("a.json", sourceA)
+	sourcePathB := write("b.json", sourceB)
+	const id = "sample.positive"
+	lock := func(name, version string, source []byte) []byte {
+		t.Helper()
+		raw := []byte(fmt.Sprintf(
+			`{"formatVersion":1,"generator":{"id":%q,"version":%q,"sourceDigest":"sha256:%x"}}`,
+			id, version, sha256.Sum256(source)))
+		write(name, raw)
+		return raw
+	}
+	lockA := lock("lock-a.json", "1", sourceA)
+	lockB := lock("lock-b.json", "2", sourceB)
+	run := func(name, version, lockName, sourcePath string) (CandidateManifest, string, error) {
+		t.Helper()
+		out := filepath.Join(root, name)
+		candidate, err := GenerateFromTransformSource(TransformGeneratorOptions{
+			ID: name, WorkspaceDir: paths.workspace, ContractPath: paths.contract,
+			GeneratorSourcePath: sourcePath, OutDir: out,
+			LockedGenerator: &LockedTransformGenerator{
+				Identity: plugin.Identity{ID: id, Version: version},
+				LockPath: filepath.Join(root, lockName),
+			},
+		})
+		return candidate, out, err
+	}
+	for _, test := range []struct {
+		name, version, source, wantError string
+	}{
+		{"wrong-version", "2", sourcePathA, "not in the lock"},
+		{"changed-source", "1", sourcePathB, "digest differs from the lock"},
+		{"unparseable-source", "1", write("invalid.json", []byte("not a transform")), "digest differs from the lock"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, out, err := run(test.name, test.version, "lock-a.json", test.source)
+			if err == nil || !strings.Contains(err.Error(), test.wantError) {
+				t.Fatalf("got %v, want %q", err, test.wantError)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("rejected generation left a candidate directory: %v", err)
+			}
+		})
+	}
+
+	check := func(name, version, lockName, path string, source, lockRaw []byte) (record.Manifest, []byte) {
+		t.Helper()
+		candidate, out, err := run(name, version, lockName, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifyTransformCandidate(out, paths.workspace, paths.contract); err != nil {
+			t.Fatalf("candidate does not re-evaluate: %v", err)
+		}
+		input := read(filepath.Join(out, "input-record.json"))
+		var saved transformInputRecord
+		if err := json.Unmarshal(input, &saved); err != nil {
+			t.Fatal(err)
+		}
+		sourceDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(source))
+		if saved.Generator.Identity != (plugin.Identity{ID: id, Version: version}) ||
+			saved.Generator.SourceDigest != sourceDigest ||
+			saved.LockDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(lockRaw)) ||
+			saved.ContractDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(read(paths.contract))) ||
+			saved.InputDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(read(filepath.Join(out, transformInputFile)))) ||
+			candidate.Generation == nil || candidate.Generation.PromptDigest != sourceDigest {
+			t.Fatalf("input record does not identify the evaluated bytes and selected version: %+v", saved)
+		}
+		target := read(filepath.Join(out, "main.go"))
+		var manifest record.Manifest
+		if err := json.Unmarshal(read(filepath.Join(out, "codegen-manifest.json")), &manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := manifest.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		want := record.ManifestFile{Path: "main.go", SHA256: fmt.Sprintf("%x", sha256.Sum256(target)), Writer: id + "@" + version}
+		if manifest.Input != fmt.Sprintf("%x", sha256.Sum256(input)) ||
+			len(manifest.Files) != 1 || manifest.Files[0] != want {
+			t.Fatalf("manifest does not match the input record and generated file: %+v", manifest)
+		}
+		return manifest, target
+	}
+	first, firstGo := check("version-one", "1", "lock-a.json", sourcePathA, sourceA, lockA)
+	second, secondGo := check("version-two", "2", "lock-b.json", sourcePathB, sourceB, lockB)
+	if !bytes.Equal(firstGo, secondGo) || first.Files[0].SHA256 != second.Files[0].SHA256 {
+		t.Fatal("formatting-only Generator Source change altered the generated Go")
+	}
+	if first.Input == second.Input {
+		t.Fatal("different locked generator versions produced the same input record digest")
+	}
+}
