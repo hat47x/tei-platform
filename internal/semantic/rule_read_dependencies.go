@@ -34,7 +34,11 @@ type RuleDirectReads struct {
 	Kind      ValidationKind   `json:"kind"`
 	Attribute core.CanonicalID `json:"attribute"`
 	Compared  core.CanonicalID `json:"compared,omitempty"`
+	// IfPresent and OpenEnded retain the rule's declared absent-value semantics.
+	// They do not qualify whether the input data was read completely.
+	IfPresent bool             `json:"ifPresent,omitempty"`
 	GroupBy   core.CanonicalID `json:"groupBy,omitempty"`
+	OpenEnded bool             `json:"openEnded,omitempty"`
 	Relation  core.CanonicalID `json:"relation,omitempty"`
 	Operator  core.CanonicalID `json:"operator,omitempty"`
 	// RefutesOnSomeRows is the operator's declared partial-read witness policy,
@@ -59,7 +63,8 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 	}
 	out := RuleDirectReads{
 		Rule: rule.ID, Kind: rule.Kind, Attribute: rule.Attribute,
-		Compared: rule.Compared, GroupBy: rule.GroupBy,
+		Compared: rule.Compared, IfPresent: rule.IfPresent,
+		GroupBy: rule.GroupBy, OpenEnded: rule.OpenEnded,
 		Relation: rule.Relation, Operator: rule.Operator,
 	}
 	if rule.Kind != ValidationOperator {
