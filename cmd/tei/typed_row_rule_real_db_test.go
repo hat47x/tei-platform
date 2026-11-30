@@ -200,12 +200,12 @@ func typedRowWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const selectAnchor = "    unit_price\n"
+	const selectAnchor = "    unit_price,\n    shipped_on\n"
 	if strings.Count(string(content), selectAnchor) != 1 {
 		t.Fatalf("the query does not select %q exactly once", selectAnchor)
 	}
 	editedSQL := strings.Replace(string(content), selectAnchor,
-		"    unit_price,\n    promised_on,\n    deadline_on\n", 1)
+		"    unit_price,\n    promised_on,\n    deadline_on,\n    shipped_on\n", 1)
 	if err := os.WriteFile(sqlFile, []byte(editedSQL), 0o644); err != nil {
 		t.Fatal(err)
 	}
