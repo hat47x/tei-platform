@@ -32,6 +32,14 @@ var selfModelWrapperFields = map[string]map[string]string{
 		"structuralOk":       "the CLI wrapper's structural verdict from the same snapshot",
 		"crudConflictStatus": "the CLI wrapper's CRUD conflict verdict from the same snapshot",
 	},
+	// crud-snapshot wraps its projection the same way: the result carries the CLI
+	// schema version beside the projection, plus the same two verdicts. The
+	// earlier round described only crud-cell's wrapper and missed this one.
+	"CRUDSnapshotProjection": {
+		"schemaVersion":      "the CLI envelope's schema version, repeated inside the result",
+		"structuralOk":       "the CLI wrapper's structural verdict from the same snapshot",
+		"crudConflictStatus": "the CLI wrapper's CRUD conflict verdict from the same snapshot",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
