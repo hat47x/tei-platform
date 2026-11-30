@@ -35,6 +35,7 @@ func TestACalendarDateIsNotStoredAsANumber(t *testing.T) {
 		{"a date as json", "std.date", persistence.StorageJSON, true},
 		{"an alias of a date as a decimal", "organization.business_day", persistence.StorageDecimal, true},
 		{"an alias of an alias of a date as an integer", "organization.closing_day", persistence.StorageInt64, true},
+		{"a date as a day", "std.date", persistence.StorageDate, false},
 		{"a date as varchar", "std.date", persistence.StorageVarchar, false},
 		{"a date as a date column", "std.date", persistence.StorageDate, false},
 		{"a date as text", "std.date", persistence.StorageText, false},
@@ -74,7 +75,7 @@ func TestTheCalendarDateNumberMessageSaysWhatToWriteInstead(t *testing.T) {
 	}
 	for _, part := range []string{
 		"org_store.membership", "organization.membership.starts_on", "decimal",
-		"varchar", "text", "YYYY-MM-DD", "std.datetime",
+		"date", "varchar", "text", "YYYY-MM-DD", "std.datetime",
 	} {
 		if !strings.Contains(message, part) {
 			t.Errorf("the message does not name %q: %s", part, message)
