@@ -197,7 +197,7 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
 	}
 	if operation.Kind == "save_collection" {
-		out.DetailSet = detailSetFor(world, data, operation.Inputs)
+		out.DetailSet = detailSetFor(world, data, operation.Inputs, operation.Binding)
 	}
 	if operation.Binding != "" {
 		if capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding)); ok {
@@ -426,7 +426,7 @@ func relationOf(data semantic.Data, id core.CanonicalID) (semantic.Relation, boo
 // pessimism: the measured handwritten route needs a caller-stated digest for the
 // guard and an OperationID for the receipt, and neither is declared anywhere the
 // derivation can read.
-func detailSetFor(world ir.World, header semantic.Data, inputs []string) *DetailSetContract {
+func detailSetFor(world ir.World, header semantic.Data, inputs []string, bindingID string) *DetailSetContract {
 	for _, input := range inputs {
 		relation, ok := relationOf(header, core.CanonicalID(input))
 		if !ok {
@@ -439,6 +439,16 @@ func detailSetFor(world ir.World, header semantic.Data, inputs []string) *Detail
 			GuardReason:   detailSetGuardDerivationGap,
 			Receipt:       false,
 			ReceiptReason: detailSetReceiptNotDerived,
+		}
+		// A capability can explicitly require a detail-set digest. That is a
+		// declaration about the binding's input contract, not evidence that the
+		// binding compares the digest: the guard is "declared" rather than
+		// "derived", and the reason keeps that distinction visible.
+		if bindingID != "" {
+			if capability, ok := capabilityFor(world, core.CanonicalID(bindingID)); ok && capability.DetailGuard == semantic.DetailGuardDigest {
+				out.Guard = "digest"
+				out.GuardReason = "the bound capability declares detailGuard digest; the declaration requires the caller to state the detail-set digest and is not proof that the binding compares it"
+			}
 		}
 		// Rules about all the rows of this relation are the detail set's rules.
 		for _, namespace := range world.Semantics {
