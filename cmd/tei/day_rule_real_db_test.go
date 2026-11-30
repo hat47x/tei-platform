@@ -50,7 +50,7 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 	// The column is `date`, not `timestamp`: decision section 7 says a moment in
 	// time is not a day until the reader is told which zone to read it in, so a
 	// timestamp column would be refused rather than read as a day.
-	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date not null"}})
+	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	if _, err := db.Exec(`
 		insert into public.order_lines
@@ -62,7 +62,7 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 		t.Fatalf("cannot seed the day column: %v", err)
 	}
 	var shipped []string
-	rows, err := db.Query("select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines where order_id = 1001 order by order_line_id")
+	rows, err := db.Query("select shipped_on from public.order_lines where order_id = 1001 order by order_line_id")
 	if err != nil {
 		t.Fatal(err)
 	}
