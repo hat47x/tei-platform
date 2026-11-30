@@ -163,29 +163,9 @@ func installDayRule(t *testing.T, root string) {
 
 	// 2. The Query returns the column. Without this the reader would report the
 	// attribute as not read, which is a different state from a day.
-	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
-	sqlText, err := os.ReadFile(sqlPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const column = "    unit_price\n"
-	editedSQL := replaceOnce(t, string(sqlText), column, "    unit_price,\n    shipped_on\n")
-	if err := os.WriteFile(sqlPath, []byte(editedSQL), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 3. The mapping, so the column reaches the attribute.
-	realizationPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.tei")
-	realization, err := os.ReadFile(realizationPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const mapping = "        column unit_price -> sales.order_line.unit_price\n"
-	editedRealization := replaceOnce(t, string(realization), mapping,
-		mapping+"        column shipped_on -> sales.order_line.shipped_on\n")
-	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	installOrderLineResultColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 
 	// 4. The operator and the rule.
 	document := "# 明細の発送日\n\n" +
