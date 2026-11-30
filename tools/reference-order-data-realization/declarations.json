@@ -45,7 +45,8 @@
       "varchar": "TEXT",
       "text": "TEXT",
       "decimal": "TEXT",
-      "datetime-tz": "TEXT"
+      "datetime-tz": "TEXT",
+      "date": "TEXT"
     },
     "encoding": {
       "decimal": "PostgreSQLのnumericの文字列表現をそのまま保存する(位取りを保つ)",
@@ -63,7 +64,8 @@
       "varchar": "NUMERIC",
       "text": "TEXT",
       "decimal": "NUMERIC",
-      "datetime-tz": "TEXT"
+      "datetime-tz": "TEXT",
+      "date": "TEXT"
     }
   }
 }

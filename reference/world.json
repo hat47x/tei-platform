@@ -978,7 +978,7 @@
         {
           "attribute": "sales.order_line.shipped_on",
           "column": "shipped_on",
-          "storage": "date",
+          "storage": "varchar",
           "nullability": "optional"
         }
       ],

@@ -73,7 +73,7 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // Workspace can read the day from the reference Query itself. Previous digest
 // aec773c7... is historical; the new one was measured by this test with only
 // those two files changed and the reference golden regenerated.
-const referenceLoadFingerprintOnOriginMain = "22dd433dc404c9c5ba8143d6c792f55a1b9e1a69a3aabc2c1e55d84239d27ca3"
+const referenceLoadFingerprintOnOriginMain = "9306b96a1499b87035a945574f65f06c23c574d6cdc1a8ca79f40cab98e5bb87"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)
