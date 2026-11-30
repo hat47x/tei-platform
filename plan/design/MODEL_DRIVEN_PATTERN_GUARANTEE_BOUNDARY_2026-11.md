@@ -85,7 +85,7 @@
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用は`security.authorize`の成功結果のみ | 失効時の拒否とeffect無しは観測。失効とcommitの線形化は未実測 | 権限正本と効果が同一DBにあることの適合試験 |
 | U8 | 画面生成 | 既存の`-format html`は汎用描画。`tei operation-form`は操作契約から**項目標示・入力種別・必須・業務キー・確定結果・規則**を導いて表示するが、配置・画面遷移・一覧と単票の合成は持たない | 項目単位の画面材料は契約から導ける。**画面そのものの生成（配置・遷移・複数操作の合成）は未接続** | 画面生成を同じ契約へ接続する設計。どの単位（操作・パターン・Application）で画面を導くかを決める |
 | U9 | 複数階層の一括保存の導出 | ヘッダに many 関係があり、`effect update <ヘッダ>`で明細Dataを受け取る能力が宣言されていれば、`save_collection`を導出する（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`）。契約は`detailSet`で関係・対象・規則を返し、**`guard: not-derived`と`receipt: false`を理由つきで明記する**（`TestCollectionContractCarriesTheDetailSetAndItsStatedGaps`）。`operation-form`は明細を`detail-set`として描き、防具と確定記録の欠落を画面材料に載せる | 2階層のみ。再帰はしない。手書き経路の保証（§7.3・§7.4）は未接続 | 明細の期待状態・ダイジェスト・確定記録を導出操作へ接続するか、手書き能力のまま保証を積むか |
-| U10 | 規則の物理的な強制 | 規則の宣言だけではDBが拒否せず、業務結果の`conflict`が起きない。`unique-index`を足して初めて`conflict`になり、索引を外すと同じ入力が`saved`になった（`TestRuleIsNotEnforcedWithoutPhysicalConstraint`）。**`tei validate` が`RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`を警告として出す**（`TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced`） | 宣言と物理制約の**両方**が要る。宣言だけでは「規則がある」と言えない。警告は、制約が無いことを**実行前に**示す | 宣言から物理制約を導出するか、宣言と制約の対応を必須にするか。超集合の一意索引を強制とみなさない扱いを維持する |
+| U10 | 規則の物理的な強制 | 規則の宣言だけではDBが拒否せず、業務結果の`conflict`が起きない。`unique-index`を足して初めて`conflict`になり、索引を外すと同じ入力が`saved`になった（`TestRuleIsNotEnforcedWithoutPhysicalConstraint`）。**`tei validate` が`RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`を警告として出し、`tei rule-constraint-plan` が`enforced`／`proposed`／`blocked`を読み取り専用で返す**（`TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked`） | 宣言と物理制約の**両方**が要る。計画は提案であり、適用証拠ではない。optional列や複数Mappingは安全な提案を止める | 宣言からDDLを生成するか、対応を必須にするか。超集合の一意索引を強制とみなさない扱いを維持する |
 | U11 | 明細の同時変更の検出 | ヘッダの期待状態だけでは、ヘッダ値を変えない並行の明細変更を検出できない（`TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange`）。**呼出し側が明細集合のダイジェストを提示すれば検出できる**（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算する | ダイジェストは版番号ではないので、変更の前後関係や順序は分からない。提示しない呼出しはヘッダだけの比較に戻る | ダイジェストを必須にするか、明細の行版を持たせるか |
 
 **これらを「未実装」と混同しない。** U2・U3・U5 は、正しい実装を足しても宣言・契約の意味が変わらない限り保証へ進めない。
@@ -126,7 +126,7 @@
 5. **U5**: 外部作用の受信確認を確定記録と結ぶ設計を評価した。受信確認を別記録にし、欠けたときに`not_sent`＋`receiverAck=missing`で報告する形を観測済み。**残るのは、受信確認を確定記録へ結ぶか、結ばないまま「外部の受信は未保証」と契約に書くかの判断である。**
 6. **U8**: 画面生成を同じ操作契約へ接続する（この文書の後に）。
 7. **U9**: 明細集合の差し替えを導出へ載せるかを決める。載せないなら、手書き能力の宣言形式（入力の形・結末語彙・同時更新の対象）を標準化する。
-8. **U10**: 規則の宣言から物理制約を導出できる範囲を、反例つきで測る（宣言だけ／制約だけ／両方の3通り）。宣言だけ／制約なしの反例は観測済みで、`tei validate` が警告を出すようになった。残るのは、宣言から制約を**生成**するか、対応を必須にするかの判断である。
+8. **U10**: 規則の宣言から物理制約を導出できる範囲を、反例つきで測る（宣言だけ／制約だけ／両方の3通り）。宣言だけ／制約なしの反例は観測済みで、`tei validate` が警告を出す。**`tei rule-constraint-plan` が、正確な制約がある`enforced`、required列だけからなる`proposed`、optional列・未保存属性・複数Mappingの`blocked`を返す。残るのは、宣言からDDLを生成するか、対応を必須にするかの判断である。**
 9. **U11**: 明細の行版または集合ダイジェストを期待状態に含める案を、今回の反例（明細だけの並行変更）で評価する。
 10. **U12**: 差し替えの冪等性。経路3のOperationID・確定記録・Lookupを多階層の一括保存へ接続し、同一内容の再送が`replayed`で二重適用にならないことを観測した（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**残るのは、内容が変わった再送を新操作として扱う規約と、明細の版を期待状態に含めるか（U11）である。**
 

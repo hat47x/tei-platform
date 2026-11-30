@@ -55,6 +55,7 @@ var acceptedCommands = []string{
 	"operation-contract",
 	"operation-form",
 	"operations",
+	"rule-constraint-plan",
 	"periods",
 	"plan-migration",
 	"provider-capabilities",
