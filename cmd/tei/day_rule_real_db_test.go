@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -67,11 +68,11 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rows.Next() {
-		var day string
+		var day time.Time
 		if err := rows.Scan(&day); err != nil {
 			t.Fatal(err)
 		}
-		shipped = append(shipped, day)
+		shipped = append(shipped, day.Format("2006-01-02"))
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)

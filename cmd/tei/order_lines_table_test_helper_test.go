@@ -28,7 +28,7 @@ type orderLinesTableSpec struct {
 	QuantityNullable  bool
 	UnitPriceNullable bool
 	// Extra lists further columns as full definitions, in declaration order:
-	// `"shipped_on date"`, `"settled boolean"`, `"deadline_on varchar(10)"`.
+	// `"settled boolean"`, `"deadline_on date"`.
 	Extra []string
 }
 
