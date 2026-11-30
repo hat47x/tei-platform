@@ -60,17 +60,7 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	// `shipped_on` is `date`, not `timestamp`: a moment in time is not a day
 	// until the reader is told which zone to read it in, so a timestamp column
 	// would be refused rather than read as a day.
-	if _, err := db.Exec(`create table public.order_lines (
-		order_line_id bigint primary key,
-		order_id bigint not null,
-		line_number bigint not null,
-		item_code varchar not null,
-		quantity numeric(12,3) not null,
-		unit_price numeric(12,2) not null,
-		shipped_on date not null
-	)`); err != nil {
-		t.Fatal(err)
-	}
+	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date not null"}})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	// Three rows of one order: one day before the bound, one on it, one after
 	// it. The third row is what this test adds over a two-row seed: a day later

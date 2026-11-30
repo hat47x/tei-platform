@@ -54,19 +54,10 @@ func TestWithinOperatorDecidesRealPostgresRows(t *testing.T) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`create table public.order_lines (
-		order_line_id bigint primary key,
-		order_id bigint not null,
-		line_number bigint not null,
-		item_code varchar not null,
-		-- quantity is nullable so a row that holds no value can be read: a value
-		-- the row does not hold is
-		-- decided differently from a value outside the range.
-		quantity numeric(12,3),
-		unit_price numeric(12,2) not null
-	)`); err != nil {
-		t.Fatal(err)
-	}
+	// `quantity` is nullable so a row that holds no value can be read: a value
+	// the row does not hold is decided differently from a value outside the
+	// range, and the helper states that by the spec rather than in SQL.
+	createOrderLinesTable(t, db, orderLinesTableSpec{QuantityNullable: true})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	seed, err := os.ReadFile(filepath.Join("..", "..", "testdata", "destination-order-change", "seed.sql"))
 	if err != nil {
