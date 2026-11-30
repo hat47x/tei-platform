@@ -242,6 +242,14 @@ func main() {
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
 	applicationID := fs.String("application", "", "application canonical ID")
+	// The per-operation contract needs one derived operation, not a whole surface:
+	// an empty operation ID would print a contract that reads like "nothing is
+	// declared", so it is a required argument of that command (#1127).
+	operationFlag := fs.String("operation", "", "operation-contract/operation-form: derived operation ID")
+	// The form's output format is its own flag: the CLI already uses -format for
+	// desired-schema's SQL rendering, and one flag for two commands would make
+	// `desired-schema -format html` silently accepted.
+	operationFormFormat := desiredSchemaFormat
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
 	artifactCheck := fs.Bool("check", false, "artifacts: fail when the set is inconsistent")
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
@@ -713,6 +721,13 @@ func main() {
 		writeJSON(d)
 		return
 	}
+	if command == "provider-capabilities" {
+		if err := runProviderCapabilitiesCommand(*artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
@@ -744,6 +759,18 @@ func main() {
 	switch command {
 	case "operations":
 		if err := runOperationsCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-contract":
+		if err := runOperationContractCommand(*workspacePath, *applicationID, *operationFlag, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-form":
+		if err := runOperationFormCommand(*workspacePath, *applicationID, *operationFlag, *operationFormFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

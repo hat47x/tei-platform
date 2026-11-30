@@ -1,0 +1,4 @@
+pattern roster.ranked_students browse {
+    data school.student
+    query roster.ranked_by_class
+}
