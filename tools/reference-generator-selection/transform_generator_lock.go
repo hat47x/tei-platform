@@ -21,19 +21,22 @@ type LockedTransformGenerator struct {
 }
 
 type transformInputRecord struct {
-	Schema         string                     `json:"schema"`
-	Generator      plugin.LockedGenerator     `json:"generator"`
-	LockDigest     string                     `json:"lockDigest"`
-	ContractDigest string                     `json:"contractDigest"`
-	InputDigest    string                     `json:"inputDigest"`
-	Workspace      workspace.ManifestIdentity `json:"workspace"`
-	SourceRevision string                     `json:"sourceRevision"`
-	Rule           sourceindex.Reference      `json:"rule"`
-	RuleDigest     string                     `json:"ruleDigest"`
-	Profile        string                     `json:"profile"`
+	Schema         string                             `json:"schema"`
+	Generator      plugin.LockedGenerator             `json:"generator"`
+	LockDigest     string                             `json:"lockDigest"`
+	TargetContract plugin.LockedGenerationInput       `json:"targetContract"`
+	Authoring      workspace.AuthoringLanguageBinding `json:"authoring"`
+	AuthoringPin   plugin.LockedGenerationInput       `json:"authoringPin"`
+	InputDigest    string                             `json:"inputDigest"`
+	Workspace      workspace.ManifestIdentity         `json:"workspace"`
+	SourceRevision string                             `json:"sourceRevision"`
+	Rule           sourceindex.Reference              `json:"rule"`
+	RuleDigest     string                             `json:"ruleDigest"`
+	Profile        string                             `json:"profile"`
 }
 
-func resolveTransformGenerator(selection LockedTransformGenerator, source []byte) (transformInputRecord, error) {
+func resolveTransformGenerator(opts TransformGeneratorOptions, loaded workspace.Result, contract Contract, contractRaw, source []byte) (transformInputRecord, error) {
+	selection := opts.LockedGenerator
 	if selection.LockPath == "" || strings.TrimSpace(string(selection.Identity.ID)) == "" ||
 		strings.TrimSpace(selection.Identity.Version) == "" {
 		return transformInputRecord{}, fmt.Errorf("locked generation requires a lock path, generator ID, and version")
@@ -50,14 +53,23 @@ func resolveTransformGenerator(selection LockedTransformGenerator, source []byte
 	if err != nil {
 		return transformInputRecord{}, err
 	}
-	return transformInputRecord{
-		Schema: "tei.reference.transform-input/v1", Generator: pin,
-		LockDigest: digest(raw), Profile: transform.ProfileV1,
-	}, nil
+	target, err := plugin.ResolveLockedGenerationInput(lock, plugin.GenerationInputTargetContract,
+		contract.ID, contract.Version, contractRaw)
+	if err != nil {
+		return transformInputRecord{}, err
+	}
+	in := transformInputRecord{
+		Schema: "tei.reference.transform-input/v2", Generator: pin,
+		LockDigest: digest(raw), Profile: transform.ProfileV1, TargetContract: target,
+	}
+	if err := in.bindRule(opts.WorkspaceDir, loaded, lock, contract.Validation.ID); err != nil {
+		return transformInputRecord{}, err
+	}
+	return in, nil
 }
 
 // bindRule uses the same Load as the Validation passed to the evaluator.
-func (in *transformInputRecord) bindRule(root string, loaded workspace.Result, id string) error {
+func (in *transformInputRecord) bindRule(root string, loaded workspace.Result, lock plugin.Lock, id string) error {
 	if len(loaded.Imports) != 0 {
 		return fmt.Errorf("locked generation does not record imported Workspace inputs")
 	}
@@ -78,14 +90,34 @@ func (in *transformInputRecord) bindRule(root string, loaded workspace.Result, i
 	if start < 0 || end > len(raw) || start >= end || string(raw[start:end]) != id {
 		return fmt.Errorf("indexed Source range does not identify rule %s", id)
 	}
+	var authoring workspace.AuthoringLanguageBinding
+	for _, read := range loaded.AuthoringSources {
+		if read.Path == ref.ArtifactPath {
+			authoring = read.Language
+			break
+		}
+	}
+	if authoring.ImplementationID == "" {
+		return fmt.Errorf("locked generation has no authoring binding for %s", ref.ArtifactPath)
+	}
+	binding, err := json.Marshal(authoring)
+	if err != nil {
+		return err
+	}
+	authoringPin, err := plugin.ResolveLockedGenerationInput(lock, plugin.GenerationInputAuthoring,
+		authoring.LanguageID, authoring.ContractVersion, binding)
+	if err != nil {
+		return err
+	}
+	in.Authoring, in.AuthoringPin = authoring, authoringPin
 	in.Workspace = loaded.ManifestIdentity()
 	in.SourceRevision = sourceindex.ModelRevision(index)
 	in.Rule, in.RuleDigest = ref, digest(raw)
 	return nil
 }
 
-func (in transformInputRecord) records(contract, input, target []byte) (inputJSON, manifestJSON []byte, err error) {
-	in.ContractDigest, in.InputDigest = digest(contract), digest(input)
+func (in transformInputRecord) records(input, target []byte) (inputJSON, manifestJSON []byte, err error) {
+	in.InputDigest = digest(input)
 	inputJSON, err = json.Marshal(in)
 	if err != nil {
 		return nil, nil, err
