@@ -192,7 +192,8 @@ Operatorの宣言は、入力ごとに次の四つを述べる。結果は当面
 - **`datetime-tz` に保存すると `PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` で拒否される。** この検査は `date` を足した後も残している（`date` は瞬間ではないため）。
 - **`date` 型を持たないDBでも、暦日は読める。** 読み手が暦日かどうかを決めるのは属性の**意味の型**（`std.date`）であり、`persistence` の storage は見ない（`internal/driver/validationread/detail.go` の `IsCalendarDateType`）。**したがって `date` 列からも `varchar` 列からも、暦日として同じように読まれる。**
 - **`date` 列の値を読むと、ドライバーは `time.Time`（0時のUTC）で返す。** 読み手はそれを `YYYY-MM-DD` の暦日に直す。**実DBの試験の seed 検証のように、テストが直接SQLで列を読んで文字列として比べる箇所は `to_char(shipped_on, 'YYYY-MM-DD')` を使う**（そのままだと `2026-03-31T00:00:00Z` が返り、文字列の期待と一致しない。私はこれを実測した）。
-- **保存時の書式検査は無い。** `date` 型の列はDBが不正な日付を拒否するが、`varchar`／`text` に保存した場合は `2026-4-1` や `2026-02-30` が**読取の時に初めて誤りになる**。
+
+- **暦日の列が本当に `date` であることは、実DBの試験が固定している（変異で確かめた）。** 試験が `shipped_on` を `time.Time` へ scan するので、共通表の宣言を `date` から `varchar` へ変えると `unsupported Scan, storing driver.Value type string into type *time.Time` で落ちる（`TestADayRuleDecidesRealPostgresRows`・`TestAReferenceCalendarDayColumnDecidesRealPostgresRows` の両方で実測）。**値の比較ではなく scan の型で固定している**ので、列を `text` に戻す変更は試験が止める。- **保存時の書式検査は無い。** `date` 型の列はDBが不正な日付を拒否するが、`varchar`／`text` に保存した場合は `2026-4-1` や `2026-02-30` が**読取の時に初めて誤りになる**。
 - **日時から暦日を得ることは、時間帯を入力に取るOperatorとして明示する。** 暗黙には行わない。
 
 **保存の型を決めるときに動く層（2026年11月30日の実測、6つ）**
