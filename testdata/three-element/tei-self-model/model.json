@@ -700,7 +700,7 @@
     {
       "id": "diffResult",
       "name": "Diff result",
-      "description": "DiffResult: added, removed, changed entries and ambiguousIdentities.",
+      "description": "DiffResult: added, removed, changed entries, ambiguousIdentities, and inputProblems naming a side whose model fails Validate. A header change appears as category model.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -735,6 +735,18 @@
         {
           "id": "ambiguousIdentities",
           "name": "Ambiguous identities",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "inputProblems",
+          "name": "Input problems",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
           "type": "list",
           "nullable": true
         }

@@ -250,9 +250,12 @@ func runThreeElementDiff(args []string, out io.Writer) (int, error) {
 		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
 	}
 	diff := threeelement.DiffModels(beforeModel, afterModel)
+	// ok says the comparison was produced, not that its inputs are sound: an
+	// invalid model still compares, and result.inputProblems names it (#6369).
 	response := threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.diff/v0",
 		OK:            true,
+		OKScope:       "comparison-produced-only",
 		Result:        diff,
 	}
 	return writeThreeElementResponse(out, response, 0)
