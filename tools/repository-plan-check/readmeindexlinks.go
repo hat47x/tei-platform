@@ -76,11 +76,14 @@ func isRelativeRepositoryLink(target string) bool {
 // every README.md it finds, so a directory added later is covered without
 // editing a list.
 //
-// The walk skips .git and node_modules: the first is not documentation, and the
-// second is installed dependency content whose internal links are not this
-// repository's to keep. Everything else is fair game, including a nested Go
-// module's README, because a link that does not resolve misleads a reader
-// wherever it sits.
+// The walk skips .git, node_modules and .local, matching walkMarkdown's scope.
+// .local is git-ignored local state (see .gitignore): archived checkouts under
+// it carry their own links, whose targets are not in this repository, so
+// including them makes the result depend on which archives a given machine
+// happens to hold. Measured: walking .local reported 29 dead links from an
+// archived tei-platform checkout, none of which this repository can fix. A
+// nested Go module's README is fair game, because a link that does not resolve
+// misleads a reader wherever it sits.
 func CheckEveryReadmeLinksResolve(root string) ([]string, error) {
 	var problems []string
 	count := 0
@@ -89,8 +92,13 @@ func CheckEveryReadmeLinksResolve(root string) ([]string, error) {
 			return err
 		}
 		if entry.IsDir() {
-			name := entry.Name()
-			if name == ".git" || name == "node_modules" {
+			rel, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				return relErr
+			}
+			switch {
+			case entry.Name() == ".git", entry.Name() == "node_modules",
+				filepath.ToSlash(rel) == ".local":
 				return filepath.SkipDir
 			}
 			return nil
