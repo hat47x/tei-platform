@@ -114,7 +114,12 @@ func workflowPathCovered(paths []string, target workflowPathTarget) bool {
 // repository. Comments are skipped, the inline `[a, b]` form is accepted, and
 // the `&anchor` / `*alias` pair used by one workflow is resolved.
 func parseWorkflowTriggers(text string) ([]workflowTrigger, error) {
-	lines := strings.Split(text, "\n")
+	// Normalize the line endings here rather than at each caller: this parser
+	// matches `on:` and the indentation by exact text, so a CRLF checkout made
+	// every `paths` check read "no on: block" and skip the workflow without
+	// failing. The two newer checks each did their own normalization before
+	// this fix; the source is now the parser.
+	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
 	start := -1
 	for i, line := range lines {
 		if line == "on:" {

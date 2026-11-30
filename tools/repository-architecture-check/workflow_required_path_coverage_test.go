@@ -134,11 +134,7 @@ func requiredNamesNotStartedByPaths(root string) ([]requiredCoverageGap, error) 
 		if err != nil {
 			return nil, err
 		}
-		// parseWorkflowTriggers matches lines by exact text (`on:` with no
-		// trailing carriage return), so a CRLF checkout would parse as "no on:
-		// block" and this check would silently skip the workflow. Normalize the
-		// line endings before parsing.
-		text := strings.ReplaceAll(string(raw), "\r", "")
+		text := string(raw)
 		names := requiredNamesOf(text)
 		if len(names) == 0 {
 			continue
