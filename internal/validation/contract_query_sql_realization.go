@@ -19,6 +19,17 @@ func ValidateContractQuerySQLRealizations(w ir.World) []Diagnostic {
 			dataByID[data.ID] = data
 		}
 	}
+	// persistedColumns is what the Desired Schema creates, keyed by database and
+	// semantic data: the attributes a persistence mapping stores, and the raw
+	// column each of them is stored in.
+	persistedColumns := map[core.CanonicalID]map[core.CanonicalID]string{}
+	for _, mapping := range w.Persistence {
+		byAttribute := make(map[core.CanonicalID]string, len(mapping.Columns))
+		for _, column := range mapping.Columns {
+			byAttribute[column.Attribute] = column.Column
+		}
+		persistedColumns[mapping.ID] = byAttribute
+	}
 
 	seen := map[string]struct{}{}
 	var out []Diagnostic
@@ -141,6 +152,43 @@ func ValidateContractQuerySQLRealizations(w ir.World) []Diagnostic {
 				mapping.Attribute,
 			))
 		}
+		// A raw column the realization returns has to be a column the Desired
+		// Schema creates. A Query that returns a column no persistence mapping
+		// declares reads a column the database does not have: measured before
+		// this check, such a Workspace validated and the read then failed with
+		// VIEW_EXECUTION_FAILED, which names neither the column nor the Source
+		// (#4359).
+		persistedFor := persistedColumnsFor(w, db.ID, queryContract.Result)
+		if persistedFor == nil {
+			continue
+		}
+		for _, mapping := range realizationDef.ResultColumns {
+			column, stored := persistedFor[mapping.Attribute]
+			if !stored {
+				out = append(out, errFor(
+					realizationSubject,
+					"CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED",
+					"Contract Query SQL realization %s returns raw column %q as Semantic attribute %s, which the persistence mapping of %s does not store; a column the Desired Schema does not create cannot be read",
+					identity,
+					mapping.Column,
+					mapping.Attribute,
+					queryContract.Result,
+				))
+				continue
+			}
+			if column != mapping.Column {
+				out = append(out, errFor(
+					realizationSubject,
+					"CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED",
+					"Contract Query SQL realization %s returns raw column %q as Semantic attribute %s, which the persistence mapping of %s stores in column %q; the read names a column the Desired Schema does not create",
+					identity,
+					mapping.Column,
+					mapping.Attribute,
+					queryContract.Result,
+					column,
+				))
+			}
+		}
 	}
 	return out
 }
@@ -179,4 +227,23 @@ func queryForSQLRealization(contract database.Contract, name core.LocalName) (da
 		}
 	}
 	return found, count == 1, count > 1
+}
+
+// persistedColumnsFor reports which raw column the persistence mapping of one
+// database and one semantic data stores each attribute in, or nil when the
+// database stores that Data nowhere. A Data with no persistence mapping has no
+// columns the Desired Schema creates, and that is the persistence validator's
+// own subject, so this check stays silent about it.
+func persistedColumnsFor(w ir.World, databaseID, dataID core.CanonicalID) map[core.CanonicalID]string {
+	for _, mapping := range w.Persistence {
+		if mapping.Database != databaseID || mapping.SemanticData != dataID {
+			continue
+		}
+		byAttribute := make(map[core.CanonicalID]string, len(mapping.Columns))
+		for _, column := range mapping.Columns {
+			byAttribute[column.Attribute] = column.Column
+		}
+		return byAttribute
+	}
+	return nil
 }
