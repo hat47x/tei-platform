@@ -65,8 +65,11 @@ func typedAbsentWorkspace(t *testing.T) string {
 	const attributes = "    attribute unitPrice type std.money\n"
 	edited := replaceOnce(t, string(data), attributes,
 		attributes+
-			"    attribute shippedOn type std.date\n"+
 			"    attribute deadlineOn type std.date\n")
+	// #6290 declared shippedOn on the reference Workspace's OrderLine, so the
+	// copy already carries it; adding it again is a DUPLICATE_SEMANTIC_ELEMENT.
+	// Only deadlineOn is added here, because the reference Workspace has no such
+	// attribute.
 	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}

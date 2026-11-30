@@ -164,17 +164,9 @@ func readDayRows(t *testing.T, binary, root, order string) (dayRowRead, error) {
 func installDayRule(t *testing.T, root string) {
 	t.Helper()
 	// 1. The attribute, declared as a calendar day rather than as a moment.
-	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	data, err := os.ReadFile(dataPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const attributes = "    attribute unitPrice type std.money\n"
-	edited := replaceOnce(t, string(data), attributes,
-		attributes+"    attribute shippedOn type std.date\n")
-	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// #6290 declared shippedOn on the reference Workspace's OrderLine, so the
+	// copy already carries it; adding it again is a DUPLICATE_SEMANTIC_ELEMENT.
+	// The test adds no attribute here: it reads the reference Workspace as it is.
 
 	// 2. The Query returns the column. Without this the reader would report the
 	// attribute as not read, which is a different state from a day.
