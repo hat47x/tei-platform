@@ -218,6 +218,31 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(frozenTree, bindingPath), oldBinding, 0o644); err != nil {
 		t.Fatalf("restore pinned pre-covers binding in frozen worktree: %v", err)
 	}
+	// The historic runner's persistence vocabulary predates the calendar-day
+	// storage type, so the frozen comparison must store the day as text again.
+	// Restoring it here keeps the live Workspace on the day type; the frozen
+	// comparison is a historical runner, not an acceptance of the current
+	// storage vocabulary (#1920, decision section 7).
+	const preDateStorageRevision = "18b5f4b2414"
+	persistencePath := filepath.Join("reference", "workspace", "databases", "sales-core", "persistence", "order-line.tei")
+	oldPersistenceCommand := exec.Command("git", "-C", repo, "show", preDateStorageRevision+":"+filepath.ToSlash(persistencePath))
+	oldPersistence, err := oldPersistenceCommand.Output()
+	if err != nil {
+		t.Fatalf("read pinned pre-day-storage persistence: %v", err)
+	}
+	currentPersistence, err := os.ReadFile(filepath.Join(currentTree, persistencePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dayStorageLine = "storage date optional"
+	const textStorageLine = "storage varchar optional"
+	if !bytes.Contains(currentPersistence, []byte(dayStorageLine)) ||
+		!bytes.Equal(bytes.Replace(currentPersistence, []byte(dayStorageLine), []byte(textStorageLine), 1), oldPersistence) {
+		t.Fatal("the current persistence differs from the pre-day-storage source by more than the day's storage type")
+	}
+	if err := os.WriteFile(filepath.Join(frozenTree, persistencePath), oldPersistence, 0o644); err != nil {
+		t.Fatalf("restore pinned pre-day-storage persistence in frozen worktree: %v", err)
+	}
 	commit := exec.Command("git", "-C", frozenTree,
 		"-c", "user.name=tei-frozen-workspace",
 		"-c", "user.email=tei-frozen-workspace@example.invalid",
@@ -237,6 +262,7 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 		"reference/plugin-self-build/workspace/tei.workspace.yaml",
 		"reference/workspace/applications/order-entry/queries/recent_orders.tei",
 		"reference/workspace/applications/order-entry/realizations/header-detail/order-lines.tei",
+		"reference/workspace/databases/sales-core/persistence/order-line.tei",
 		"reference/workspace/tei.workspace.yaml",
 	}
 	if !reflect.DeepEqual(changedPaths, wantChanged) {
