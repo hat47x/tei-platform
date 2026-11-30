@@ -88,7 +88,23 @@ type DiffResult struct {
 	Removed             []DiffEntry         `json:"removed"`
 	Changed             []DiffEntry         `json:"changed"`
 	AmbiguousIdentities []AmbiguousIdentity `json:"ambiguousIdentities,omitempty"`
-	AuthorityLimits     []string            `json:"authorityLimits,omitempty"`
+	// InputProblems names each side whose model does not pass Validate, so the
+	// comparison is a comparison of documents that are already structurally
+	// invalid. Before this field, such a pair still produced ok:true and a
+	// changed entry, and a consumer that read only `changed` took it as a change
+	// between two sound models (#6369).
+	InputProblems   []DiffInputProblem `json:"inputProblems,omitempty"`
+	AuthorityLimits []string           `json:"authorityLimits,omitempty"`
+}
+
+// DiffInputProblem names one side of a comparison that does not pass Validate,
+// together with the codes that failed. It states the fact; it does not stop the
+// comparison, because a reader may need to see what a broken document would
+// change.
+type DiffInputProblem struct {
+	Side  string   `json:"side"` // before | after
+	Model string   `json:"modelId"`
+	Codes []string `json:"codes"`
 }
 
 // DiffModels computes a deterministic diff between two models.
@@ -100,8 +116,12 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		AuthorityLimits: []string{
 			"diff-is-read-only-comparison",
 			"identical-fingerprints-are-not-guaranteed-by-empty-diff",
+			"input-problems-are-named-not-repaired",
 		},
 	}
+
+	res.InputProblems = append(res.InputProblems, diffInputProblems(before, "before")...)
+	res.InputProblems = append(res.InputProblems, diffInputProblems(after, "after")...)
 
 	beforeData := byID(before.DataElements)
 	afterData := byID(after.DataElements)
@@ -620,4 +640,26 @@ func AnalyzeImpact(model ThreeElementModel, subjectID, subjectKind string) []Mod
 		return impacts[i].SubjectID < impacts[j].SubjectID
 	})
 	return impacts
+}
+
+// diffInputProblems returns one entry when the model does not pass Validate, with
+// the failing codes. A model that passes yields nothing.
+func diffInputProblems(model ThreeElementModel, side string) []DiffInputProblem {
+	report := ValidateModel(model)
+	if report.OK {
+		return nil
+	}
+	codes := make([]string, 0, len(report.Diagnostics))
+	for _, diagnostic := range report.Diagnostics {
+		if diagnostic.Severity != SeverityError {
+			continue
+		}
+		codes = append(codes, diagnostic.Code)
+	}
+	sort.Strings(codes)
+	return []DiffInputProblem{{
+		Side:  side,
+		Model: model.ModelID,
+		Codes: codes,
+	}}
 }
