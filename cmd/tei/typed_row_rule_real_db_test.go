@@ -90,7 +90,10 @@ func typedRowFixture(t *testing.T) (binary, dsn string) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	createOrderLinesTable(t, db, orderLinesTableSpec{})
+	// The two day columns this fixture writes below: the rule reads them.
+	createOrderLinesTable(t, db, orderLinesTableSpec{
+		Extra: []string{"promised_on varchar(10)", "deadline_on varchar(10)"},
+	})
 	t.Cleanup(func() {
 		if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 			t.Errorf("cannot clean up disposable order lines: %v", err)
