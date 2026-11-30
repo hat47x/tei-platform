@@ -48,6 +48,7 @@ on:
       - 'cmd/tei/crosssource_typed_real_db_test.go'
       - 'cmd/tei/typed_absent_mapping_real_db_test.go'
       - 'cmd/tei/reference_day_column_real_db_test.go'
+      - 'cmd/tei/reference_day_column_rowset_real_db_test.go'
       - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
@@ -126,6 +127,7 @@ on:
       - 'cmd/tei/crosssource_typed_real_db_test.go'
       - 'cmd/tei/typed_absent_mapping_real_db_test.go'
       - 'cmd/tei/reference_day_column_real_db_test.go'
+      - 'cmd/tei/reference_day_column_rowset_real_db_test.go'
       - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
@@ -254,6 +256,7 @@ jobs:
             cmd/tei/row_scoped_operator_pg_test.go \
             cmd/tei/typed_absent_mapping_real_db_test.go \
             cmd/tei/reference_day_column_real_db_test.go \
+            cmd/tei/reference_day_column_rowset_real_db_test.go \
             cmd/tei/rowset_date_absent_mapping_real_db_test.go \
             cmd/tei/reference_date_column_real_db_test.go \
             cmd/tei/text_truth_row_absent_mapping_real_db_test.go \
@@ -467,6 +470,7 @@ jobs:
             'TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows'
             'TestATypedAbsentMappingDecidesRealPostgresRows'
             'TestAReferenceCalendarDayColumnDecidesRealPostgresRows'
+            'TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm'
             'TestARowScopedTypedAbsentMappingDecidesRealPostgresRows'
             'TestATextAndTruthAbsentMappingDecidesRealPostgresRows'
             'TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows'
