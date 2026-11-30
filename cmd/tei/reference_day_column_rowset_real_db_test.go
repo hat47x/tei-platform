@@ -116,13 +116,9 @@ func referenceDayRowSetFixture(t *testing.T) (binary, dsn string) {
 		{5, sql.NullString{String: "2026-04-05", Valid: true}},
 		{6, sql.NullString{String: "2026-04-10", Valid: true}},
 	} {
-		var day sql.NullString
-		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
-			where order_line_id = $1`, want.orderLine).Scan(&day); err != nil {
-			t.Fatal(err)
-		}
-		if day != want.day {
-			t.Fatalf("row %d reads %v, want %v", want.orderLine, day, want.day)
+		seeded := readOrderLineDay(t, db, int64(want.orderLine))
+		if seeded != want.day {
+			t.Fatalf("row %d reads %v, want %v", want.orderLine, seeded, want.day)
 		}
 	}
 	return buildCLIForLifecycle(t), dsn

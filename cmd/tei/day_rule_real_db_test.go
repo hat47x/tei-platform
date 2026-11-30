@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -62,22 +61,17 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("cannot seed the day column: %v", err)
 	}
-	var shipped []string
-	rows, err := db.Query("select shipped_on from public.order_lines where order_id = 1001 order by order_line_id")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var day time.Time
-		if err := rows.Scan(&day); err != nil {
-			t.Fatal(err)
+	// The seeded days are read through the one shared reading of the column, so
+	// a change to how a day is read reaches every test at once.
+	seeded := readOrderLineDays(t, db, []int64{1, 2})
+	shipped := make([]string, 0, len(seeded))
+	for _, day := range seeded {
+		if !day.Valid {
+			shipped = append(shipped, "")
+			continue
 		}
-		shipped = append(shipped, day.Format("2006-01-02"))
+		shipped = append(shipped, day.String)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	_ = rows.Close()
 	// The expectation below is stated from these two days: the first is before
 	// 2026-04-01, the second is on it.
 	if len(shipped) != 2 || shipped[0] != "2026-03-31" || shipped[1] != "2026-04-01" {

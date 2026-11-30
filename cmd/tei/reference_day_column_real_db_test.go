@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -75,22 +74,17 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	}
 	// The seeded values are the source of the expectations, so a change to them
 	// shows up as a wrong expectation rather than as a silently different read.
-	var shipped []string
-	rows, err := db.Query("select shipped_on from public.order_lines where order_id = 1001 order by order_line_id")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var day time.Time
-		if err := rows.Scan(&day); err != nil {
-			t.Fatal(err)
+	// The seeded days are read through the one shared reading of the column, so
+	// a change to how a day is read reaches every test at once.
+	seeded := readOrderLineDays(t, db, []int64{1, 2, 3})
+	shipped := make([]string, 0, len(seeded))
+	for _, day := range seeded {
+		if !day.Valid {
+			shipped = append(shipped, "")
+			continue
 		}
-		shipped = append(shipped, day.Format("2006-01-02"))
+		shipped = append(shipped, day.String)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	_ = rows.Close()
 	if len(shipped) != 3 || shipped[0] != "2026-03-31" || shipped[1] != "2026-04-01" || shipped[2] != "2026-05-01" {
 		t.Fatalf("the seeded column reads %v, not the three days this test expects", shipped)
 	}

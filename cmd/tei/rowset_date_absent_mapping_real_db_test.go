@@ -106,13 +106,9 @@ func rowSetDateAbsentFixture(t *testing.T) (binary, dsn string) {
 		{6, sql.NullString{String: "2026-04-10", Valid: true}},
 	}
 	for _, w := range want {
-		var day sql.NullString
-		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
-			where order_line_id = $1`, w.orderLine).Scan(&day); err != nil {
-			t.Fatal(err)
-		}
-		if day != w.day {
-			t.Fatalf("row %d reads %v, want %v", w.orderLine, day, w.day)
+		seeded := readOrderLineDay(t, db, int64(w.orderLine))
+		if seeded != w.day {
+			t.Fatalf("row %d reads %v, want %v", w.orderLine, seeded, w.day)
 		}
 	}
 	return buildCLIForLifecycle(t), dsn

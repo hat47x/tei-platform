@@ -103,14 +103,10 @@ func referenceDateColumnFixture(t *testing.T) (binary, dsn string) {
 		{String: "2026-04-01", Valid: true},
 		{},
 	}
+	seeded := readOrderLineDays(t, db, []int64{1, 2, 3})
 	for i := range want {
-		var day sql.NullString
-		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
-			where order_line_id = $1`, i+1).Scan(&day); err != nil {
-			t.Fatal(err)
-		}
-		if day != want[i] {
-			t.Fatalf("row %d reads %v, want %v", i+1, day, want[i])
+		if seeded[i] != want[i] {
+			t.Fatalf("row %d reads %v, want %v", i+1, seeded[i], want[i])
 		}
 	}
 	return buildCLIForLifecycle(t), dsn
