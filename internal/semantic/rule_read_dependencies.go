@@ -138,16 +138,25 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 				return RuleDirectReads{}, fmt.Errorf("rule %s has no assignment for operator input %q", rule.ID, name)
 			}
 			reading.AbsentAs = assignment.AbsentAs
-			// Bare words such as "true" are literals, not attribute
-			// references; semantic validation requires a qualified ID.
+			// The authoring and World validators treat only qualified
+			// CanonicalIDs as attribute references. A decimal literal may
+			// contain a dot, and the word "true" is also a valid bare ID;
+			// neither fact may change the read dependency.
 			if strings.Contains(assignment.Value, ".") {
 				if attribute, err := core.ParseCanonicalID(assignment.Value); err == nil {
 					reading.Attribute = attribute
-				} else {
-					reading.Literal = assignment.Value
-					reading.IsLiteral = true
 				}
-			} else {
+			}
+			if reading.Attribute == "" {
+				if input.Type == OperatorInputPresence {
+					// Presence has its own two literal words: its value
+					// parser intentionally rejects both.
+					if !IsOperatorCasePresenceWord(assignment.Value) {
+						return RuleDirectReads{}, fmt.Errorf("rule %s input %q is not a presence literal or qualified attribute: %q", rule.ID, name, assignment.Value)
+					}
+				} else if _, err := ParseOperatorInputValue(input.Type, assignment.Value); err != nil {
+					return RuleDirectReads{}, fmt.Errorf("rule %s input %q is not a valid %s literal or qualified attribute: %q: %w", rule.ID, name, input.Type, assignment.Value, err)
+				}
 				reading.Literal = assignment.Value
 				reading.IsLiteral = true
 			}
