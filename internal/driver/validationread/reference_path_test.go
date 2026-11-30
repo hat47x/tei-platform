@@ -71,7 +71,7 @@ func (r *rowsRunner) ExecuteSQL(_ context.Context, source string, parameters map
 	return sqlquery.RawExecution{Result: queryresult.RawResult{Columns: r.columns, Rows: r.rows}}, nil
 }
 
-var orderLineColumns = []string{"order_line_id", "line_number", "item_code", "quantity", "unit_price"}
+var orderLineColumns = []string{"order_line_id", "line_number", "item_code", "quantity", "unit_price", "shipped_on"}
 
 // readOrderLines runs the reference header-detail Pattern in the development
 // Environment and reads its rows as the lines of the order.
@@ -153,9 +153,9 @@ func TestOrderLinesOfTheReferenceWorkspaceAreReadThroughTheProductPath(t *testin
 	// Three lines of order 1001. The third has quantity 0. Numbers arrive as
 	// a PostgreSQL driver hands them over: bigint as int64, numeric as text.
 	runner := &rowsRunner{columns: orderLineColumns, rows: [][]any{
-		{int64(11), int64(1), "ITEM-A", "2.500", "1000.00"},
-		{int64(12), int64(2), "ITEM-B", "1.000", "500.50"},
-		{int64(13), int64(3), "ITEM-C", "0.000", "10.00"},
+		{int64(11), int64(1), "ITEM-A", "2.500", "1000.00", "2026-04-01"},
+		{int64(12), int64(2), "ITEM-B", "1.000", "500.50", "2026-04-01"},
+		{int64(13), int64(3), "ITEM-C", "0.000", "10.00", "2026-04-01"},
 	}}
 	detail := readOrderLines(t, world, runner, 1001, validationeval.CoverageComplete)
 
@@ -183,9 +183,9 @@ func TestOrderLinesOfTheReferenceWorkspaceAreReadThroughTheProductPath(t *testin
 func TestOrderLinesWithARepeatedLineNumber(t *testing.T) {
 	world := referenceWorld(t)
 	rows := [][]any{
-		{int64(21), int64(1), "ITEM-A", "1", "100"},
-		{int64(22), int64(1), "ITEM-B", "2", "100"},
-		{int64(23), int64(0), "ITEM-C", "3", "100"},
+		{int64(21), int64(1), "ITEM-A", "1", "100", "2026-04-01"},
+		{int64(22), int64(1), "ITEM-B", "2", "100", "2026-04-01"},
+		{int64(23), int64(0), "ITEM-C", "3", "100", "2026-04-01"},
 	}
 	want := []string{
 		"sales.order_line.quantity_positive: rows satisfied, satisfied, satisfied",
@@ -203,8 +203,8 @@ func TestOrderLinesWithARepeatedLineNumber(t *testing.T) {
 func TestOrderLinesReadInPart(t *testing.T) {
 	world := referenceWorld(t)
 	rows := [][]any{
-		{int64(31), int64(1), "ITEM-A", "1", "100"},
-		{int64(32), int64(2), "ITEM-B", "2", "100"},
+		{int64(31), int64(1), "ITEM-A", "1", "100", "2026-04-01"},
+		{int64(32), int64(2), "ITEM-B", "2", "100", "2026-04-01"},
 	}
 	// The rules about one line answer for the lines that were read. The rule
 	// about all the lines cannot: a line that was not read may repeat a
@@ -251,8 +251,8 @@ func TestAnOrderWithoutLines(t *testing.T) {
 func TestAQuantityHandedOverAsFloatingPointIsRefused(t *testing.T) {
 	world := referenceWorld(t)
 	detail := readOrderLines(t, world, &rowsRunner{columns: orderLineColumns, rows: [][]any{
-		{int64(41), int64(1), "ITEM-A", "1", "100"},
-		{int64(42), int64(2), "ITEM-B", float64(0.5), "100"},
+		{int64(41), int64(1), "ITEM-A", "1", "100", "2026-04-01"},
+		{int64(42), int64(2), "ITEM-B", float64(0.5), "100", "2026-04-01"},
 	}}, 1005, validationeval.CoverageComplete)
 	rules := orderEntryRules(t, world)
 	decisions, err := detail.Decide(rules[0], validationeval.Operators{})
@@ -290,8 +290,8 @@ func TestARealizationThatDoesNotReturnTheQuantity(t *testing.T) {
 		t.Fatal("the reference realization no longer maps the quantity")
 	}
 	detail := readOrderLines(t, world, &rowsRunner{
-		columns: []string{"order_line_id", "line_number", "item_code", "unit_price"},
-		rows:    [][]any{{int64(51), int64(1), "ITEM-A", "100"}},
+		columns: []string{"order_line_id", "line_number", "item_code", "unit_price", "shipped_on"},
+		rows:    [][]any{{int64(51), int64(1), "ITEM-A", "100", "2026-04-01"}},
 	}, 1006, validationeval.CoverageComplete)
 	sameAnswers(t, "order 1006 without the quantity", answers(t, world, detail), []string{
 		"sales.order_line.quantity_positive: rows undecided: value-not-fetched sales.order_line.quantity",
@@ -303,7 +303,7 @@ func TestARealizationThatDoesNotReturnTheQuantity(t *testing.T) {
 func TestARuleTheRowsCannotAnswerIsRefused(t *testing.T) {
 	world := referenceWorld(t)
 	detail := readOrderLines(t, world, &rowsRunner{columns: orderLineColumns, rows: [][]any{
-		{int64(61), int64(1), "ITEM-A", "1", "100"},
+		{int64(61), int64(1), "ITEM-A", "1", "100", "2026-04-01"},
 	}}, 1007, validationeval.CoverageComplete)
 
 	for name, tc := range map[string]struct {
