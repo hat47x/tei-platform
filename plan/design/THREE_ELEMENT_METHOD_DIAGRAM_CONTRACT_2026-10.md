@@ -1560,6 +1560,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **「read-only」の範囲**。モデルの `effect` は `read-only` で、Function の `Operations` も R だけを宣言する。しかし `rea-intake` と `rea-candidates` は `-output` を渡されたときだけ**ファイルを書く**（review packet と candidate set。実装は `os.WriteFile` と create-only の拒否）。`FunctionOperation` は C/R/U/D の4文字しか表せないので、ファイル出力を C として書くと**モデルデータの作成**と取り違えられる。限界として記録し、モデル直下の `authorityLimits` と説明文に「read-only はこの2経路の出力を除く」と書いた（PR #6431）。
 
 
+- **CLI から到達しない公開関数は、到達しないまま記録する。** 型だけでなく**関数**も同じ問題を持つ。`SortedDiagnostics` と `CopyDiagnostics` はこのパッケージ・`cmd/`・`tools/` のどこからも呼ばれない（テストからも呼ばれない）。`GenerateCRUDGaps` はテストだけが呼び、`AnalyzeImpact` は誰も呼ばない。`OKScopes()` は CLI のテストだけが呼ぶ。**これらは tests か table に載っていなければならない**（`export_reach_test.go`）。新しい export を到達不能のまま足すと落ちる。表は縮む一方で、呼び手を得た export は表から外す必要がある。
+
 - **CLI から到達しない型は記述しない。** `CRUDGap`（`GenerateCRUDGaps`）と `ModelChangeImpact`（`AnalyzeImpact`）は `internal/threeelement` の公開型だが、**非テストコードから呼ばれておらず、9サブコマンドのどれもそれらを出さない**。到達しない型を自己記述に足すと、製品の面を偽って広げることになる。到達させる変更（サブコマンド・投影）が入ったときに、型照合テストが登録を要求する。
 
 ### 35.4 自己記述が実装へ返した不足（すべて main に統合済み）
