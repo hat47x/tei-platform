@@ -7,26 +7,6 @@ import (
 	"testing"
 )
 
-// The indexes and entry documents whose relative links are checked in both
-// directions. TestPlanReadmesMentionEveryEntry keeps an index from forgetting a
-// document; this keeps it from naming one that is gone.
-var readmeLinkCheckedDirs = []string{
-	"../../plan/design",
-	"../../plan/evidence",
-	"../../plan/research",
-	"../../plan/workstreams",
-	"../../plan/adr",
-	"../../plan/gate",
-	"../../plan/evaluations",
-	"../../plan/fixtures",
-	"../../plan/issues",
-	"../../tools",
-	"../../docs",
-	"../../product",
-	"../../requirements",
-	"../..",
-}
-
 // TestReadmeLinksResolveToSomethingThatExists keeps a directory README or an
 // entry document from naming a target that is not there.
 //
@@ -38,23 +18,17 @@ var readmeLinkCheckedDirs = []string{
 // looking for a directory that never existed. #6231 removed the row by hand;
 // nothing would have caught the next one.
 //
-// The expectation is "every link resolves", so a new dead link fails here
-// rather than surviving as prose.
+// The check covers every README.md in the repository rather than a named list,
+// so a directory added later is covered without editing this test. The
+// expectation is "every link resolves", so a new dead link fails here rather
+// than surviving as prose.
 func TestReadmeLinksResolveToSomethingThatExists(t *testing.T) {
-	for _, dir := range readmeLinkCheckedDirs {
-		problems, err := CheckReadmeLinksResolve(dir)
-		if err != nil {
-			// A directory without a README has no index to check. The entry
-			// documents are named explicitly, so a missing one is a real gap.
-			if os.IsNotExist(err) {
-				t.Errorf("%s has no README.md to check: %v", dir, err)
-				continue
-			}
-			t.Fatal(err)
-		}
-		if len(problems) > 0 {
-			t.Errorf("%s/README.md にリンク先が存在しない行がある:\n%s", dir, strings.Join(problems, "\n"))
-		}
+	problems, err := CheckEveryReadmeLinksResolve(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) > 0 {
+		t.Errorf("README.md にリンク先が存在しない行がある:\n%s", strings.Join(problems, "\n"))
 	}
 }
 
@@ -108,5 +82,50 @@ func TestReadmeLinkCheckResolvesAgainstTheReadmeDirectory(t *testing.T) {
 	}
 	if len(problems) != 0 {
 		t.Fatalf("a link that resolves outside the directory was reported dead: %v", problems)
+	}
+}
+
+// TestEveryReadmeCheckCoversADirectoryAddedLater is the reason the check walks
+// instead of naming directories: a new README with a dead link must fail without
+// anyone editing a list.
+func TestEveryReadmeCheckCoversADirectoryAddedLater(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "brand", "new")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# 新しい\n\n- [消えた](gone.md)\n"
+	if err := os.WriteFile(filepath.Join(nested, "README.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckEveryReadmeLinksResolve(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "gone.md") {
+		t.Fatalf("a dead link in a directory nobody listed was not reported: %v", problems)
+	}
+}
+
+// TestEveryReadmeCheckSkipsInstalledAndGitContent keeps the walk from reading
+// node_modules or .git, whose contents are not this repository's documentation.
+func TestEveryReadmeCheckSkipsInstalledAndGitContent(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"node_modules/pkg", ".git"} {
+		full := filepath.Join(root, filepath.FromSlash(dir))
+		if err := os.MkdirAll(full, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := "# 入れ物\n\n- [消えた](gone.md)\n"
+		if err := os.WriteFile(filepath.Join(full, "README.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	problems, err := CheckEveryReadmeLinksResolve(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("installed or git content was checked: %v", problems)
 	}
 }
