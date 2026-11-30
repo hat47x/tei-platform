@@ -84,7 +84,7 @@ func referenceDayRowSetFixture(t *testing.T) (binary, dsn string) {
 	// until the reader is told which zone to read it in (decision section 7), so
 	// a timestamp column would be refused rather than read as a day. The column
 	// is nullable because the reference persistence maps it as optional.
-	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date"}})
+	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() {
 		if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 			t.Errorf("cannot clean up the disposable order lines: %v", err)

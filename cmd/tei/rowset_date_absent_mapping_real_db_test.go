@@ -73,7 +73,7 @@ func rowSetDateAbsentFixture(t *testing.T) (binary, dsn string) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date"}})
+	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() {
 		if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 			t.Errorf("cannot clean up disposable order lines: %v", err)
