@@ -69,18 +69,12 @@ func crossSourceTypedWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
-	// The two days the seed holds, declared as calendar days.
-	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	data, err := os.ReadFile(dataPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const attributes = "    attribute unitPrice type std.money\n"
-	edited := replaceOnce(t, string(data), attributes,
-		attributes+"    attribute shippedOn type std.date\n")
-	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
+
+	// The attribute is already declared: the reference Workspace states
+	// `sales.order_line.shippedOn` of type std.date.
 
 	// The Query has to return both columns: without them the reader would report
 	// the attributes as not read, which is a different state from "no value".
