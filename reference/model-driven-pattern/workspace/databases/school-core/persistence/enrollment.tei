@@ -1,0 +1,14 @@
+persist school_core.enrollment {
+    database school_core
+    semantic school.enrollment
+    table public.school_enrollments
+
+    column school.enrollment.enrollment_id -> enrollment_id storage int64 required
+    column school.enrollment.course_id -> course_id storage int64 required
+    column school.enrollment.student_id -> student_id storage int64 required
+    column school.enrollment.grade -> grade storage decimal required
+    column school.enrollment.status -> status storage varchar required
+
+    primary-key school.enrollment.enrollment_id
+    unique-index enrollment_student_unique on school.enrollment.student_id
+}

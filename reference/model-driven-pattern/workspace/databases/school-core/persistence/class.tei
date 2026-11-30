@@ -1,0 +1,10 @@
+persist school_core.class {
+    database school_core
+    semantic school.class
+    table public.school_classes
+
+    column school.class.class_id -> class_id storage int64 required
+    column school.class.class_name -> class_name storage varchar required
+
+    primary-key school.class.class_id
+}

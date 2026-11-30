@@ -1,0 +1,13 @@
+contract-query-sql-realization {
+    database school_core
+    contract school_core.course
+    query roster_of
+    sql postgres file "course-roster-lines.sql"
+    input course_id -> course_id
+    result {
+        column roster_line_id -> school.roster_line.roster_line_id
+        column student_id -> school.roster_line.student_id
+        column grade -> school.roster_line.grade
+        column status -> school.roster_line.status
+    }
+}

@@ -1,0 +1,10 @@
+header-detail-contract-query-binding {
+    application roster
+    pattern roster.class_roster
+    datasource school
+    database school_core
+    contract school_core.student
+    query ranked_by_class
+    input school.class.class_id to class_id
+    covers school.class.students
+}

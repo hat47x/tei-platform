@@ -166,6 +166,9 @@ func DeriveOperationSurface(world ir.World, applicationFilter string) OperationS
 			continue
 		}
 		ops, appGaps := deriveApplicationOperations(world, app, index)
+		collectionOps, collectionGaps := deriveCollectionOperations(world, app, index)
+		ops = append(ops, collectionOps...)
+		appGaps = append(appGaps, collectionGaps...)
 		out.Operations = append(out.Operations, ops...)
 		gaps = append(gaps, appGaps...)
 	}
@@ -189,6 +192,9 @@ type surfaceIndex struct {
 	periods map[core.CanonicalID]semantic.Period
 	// effectRules maps a capability to the effect rules that run around it.
 	effectRules map[core.CanonicalID][]string
+	// capabilities maps a declared capability to its declaration, so a
+	// multi-level save can be recognised without re-scanning the World.
+	capabilities map[core.CanonicalID]semantic.Capability
 }
 
 func newSurfaceIndex(world ir.World) surfaceIndex {
@@ -199,6 +205,7 @@ func newSurfaceIndex(world ir.World) surfaceIndex {
 		binding:      map[string]string{},
 		periods:      map[core.CanonicalID]semantic.Period{},
 		effectRules:  map[core.CanonicalID][]string{},
+		capabilities: map[core.CanonicalID]semantic.Capability{},
 	}
 	for _, namespace := range world.Semantics {
 		for _, validation := range namespace.Validations {
@@ -215,6 +222,9 @@ func newSurfaceIndex(world ir.World) surfaceIndex {
 			index.effectRules[rule.OnCapability] = append(index.effectRules[rule.OnCapability], string(rule.ID))
 		}
 		for _, capability := range namespace.Capabilities {
+			if _, exists := index.capabilities[capability.ID]; !exists {
+				index.capabilities[capability.ID] = capability
+			}
 			if capability.Effect == nil {
 				continue
 			}

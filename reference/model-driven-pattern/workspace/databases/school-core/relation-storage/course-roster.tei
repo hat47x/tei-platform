@@ -1,0 +1,4 @@
+relation-storage school_core.roster_line {
+    relation school.course.roster
+    component school.course.course_id -> course_id storage int64 required
+}
