@@ -419,6 +419,11 @@
               "type": "std.decimal"
             },
             {
+              "id": "sales.order_line.shipped_on",
+              "symbol": "shippedOn",
+              "type": "std.date"
+            },
+            {
               "id": "sales.order_line.unit_price",
               "symbol": "unitPrice",
               "type": "std.money"
@@ -969,6 +974,12 @@
           "column": "unit_price",
           "storage": "decimal",
           "nullability": "required"
+        },
+        {
+          "attribute": "sales.order_line.shipped_on",
+          "column": "shipped_on",
+          "storage": "varchar",
+          "nullability": "optional"
         }
       ],
       "relationStorage": [

@@ -40,9 +40,16 @@ type DiagramNode struct {
 // DiagramEdge is one declared relation between two nodes. Resolution reports
 // whether both endpoints are declared in the same model; an unresolved edge is
 // kept and named, never dropped.
+//
+// Kind carries two different vocabularies: a cross-reference's kind
+// (business-to-function, function-to-data, data-to-data, business-to-data) and a
+// data relation's kind (one-to-many, many-to-one, many-to-many, one-to-one,
+// lookup). Source names which of the two declarations the edge came from, so a
+// reader can select the right vocabulary instead of guessing from the value.
 type DiagramEdge struct {
 	ID         string `json:"id"`
 	Kind       string `json:"kind"`
+	Source     string `json:"source"`
 	FromID     string `json:"fromId"`
 	FromLayer  string `json:"fromLayer"`
 	ToID       string `json:"toId"`
@@ -51,6 +58,17 @@ type DiagramEdge struct {
 	Role       string `json:"role,omitempty"`
 	Directed   bool   `json:"directed,omitempty"`
 }
+
+// The closed set of declarations an edge can come from.
+const (
+	// DiagramEdgeSourceCrossReference: the edge is a CrossReference declaration.
+	DiagramEdgeSourceCrossReference = "cross-reference"
+	// DiagramEdgeSourceDataRelation: the edge is a DataRelation declared inside
+	// a Data element. Before it was projected, the diagram silently omitted every
+	// declared relation between data elements, so a reader saw a complete-looking
+	// diagram of an incomplete model (#6262).
+	DiagramEdgeSourceDataRelation = "data-relation"
+)
 
 // DiagramContent is the generated diagram: nodes, edges and the CRUD definitions
 // the model declares. It carries no image: a rendered picture would be a second
@@ -308,11 +326,14 @@ func diagramNodeLess(a, b DiagramNode) bool {
 	return a.ID < b.ID
 }
 
-// diagramEdges lists every declared cross-reference and resolves its endpoints
-// against the same model.
+// diagramEdges lists every declared relation and resolves its endpoints against
+// the same model. Two declarations make an edge: a top-level CrossReference, and
+// a DataRelation inside a Data element. Only the first was projected before, so
+// a model that declared its data relations saw them vanish from the diagram while
+// `tei three-element cross-reference` reported them (#6262).
 func diagramEdges(model threeelement.ThreeElementModel) []DiagramEdge {
 	data, functions, business := model.Index()
-	edges := make([]DiagramEdge, 0, len(model.CrossReferences))
+	edges := make([]DiagramEdge, 0, len(model.CrossReferences)+len(model.DataElements))
 	for _, reference := range model.CrossReferences {
 		fromLayer, fromFound := layerOf(reference.FromID, data, functions, business)
 		toLayer, toFound := layerOf(reference.ToID, data, functions, business)
@@ -321,11 +342,33 @@ func diagramEdges(model threeelement.ThreeElementModel) []DiagramEdge {
 			resolution = ResolutionUnresolved
 		}
 		edges = append(edges, DiagramEdge{
-			ID: reference.ID, Kind: reference.Kind,
+			ID: reference.ID, Kind: reference.Kind, Source: DiagramEdgeSourceCrossReference,
 			FromID: reference.FromID, FromLayer: fromLayer,
 			ToID: reference.ToID, ToLayer: toLayer,
 			Resolution: resolution, Role: reference.Role, Directed: reference.Directed,
 		})
+	}
+	// A DataRelation belongs to the Data element that declares it, so the from
+	// end is that element's id. The relation id is nested inside that element and
+	// can repeat across elements, so the edge id is qualified with the owner: two
+	// data elements that both name a relation "customer" are two edges, not one.
+	for _, element := range model.DataElements {
+		for _, relation := range element.Relations {
+			fromLayer, fromFound := layerOf(element.ID, data, functions, business)
+			toLayer, toFound := layerOf(relation.TargetID, data, functions, business)
+			resolution := ResolutionResolved
+			if !fromFound || !toFound {
+				resolution = ResolutionUnresolved
+			}
+			edges = append(edges, DiagramEdge{
+				ID:     element.ID + "." + relation.ID,
+				Kind:   relation.Kind,
+				Source: DiagramEdgeSourceDataRelation,
+				FromID: element.ID, FromLayer: fromLayer,
+				ToID: relation.TargetID, ToLayer: toLayer,
+				Resolution: resolution, Role: relation.Role, Directed: relation.Directed,
+			})
+		}
 	}
 	sort.SliceStable(edges, func(i, j int) bool { return edges[i].ID < edges[j].ID })
 	return edges

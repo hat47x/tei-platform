@@ -104,6 +104,7 @@ func TestDesiredSchemaSQLCreatesTheTableTheReadNeeds(t *testing.T) {
 		{"item_code", "character varying", "NO"},
 		{"quantity", "numeric", "NO"},
 		{"unit_price", "numeric", "NO"},
+		{"shipped_on", "character varying", "YES"},
 		{"order_id", "bigint", "NO"},
 	}
 	rows, err := db.Query(`select column_name, data_type, is_nullable

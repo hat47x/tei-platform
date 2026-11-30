@@ -33,6 +33,30 @@ var (
 	// accepting it silently (#6212).
 	modelEffectList = []string{EffectReadOnly}
 	modelEffects    = sliceToSet(modelEffectList)
+
+	// crudDefinitionSources is the closed vocabulary of a CRUD definition's
+	// source. It decides what the row's source label means, so a value outside
+	// the set is reported rather than carried (#6113). The values are constants
+	// because GenerateCRUDTable writes "derived" itself: a list of literals with
+	// the writer using its own literal is the drift the other vocabularies
+	// already removed (#6309).
+	crudDefinitionSourceList = []string{
+		CRUDSourceDeclared, CRUDSourceDerived, CRUDSourceInferred,
+	}
+	crudDefinitionSources = sliceToSet(crudDefinitionSourceList)
+
+	// businessElementRoles is the closed vocabulary of a business element's
+	// Role. It is a declaration a reader uses to tell an actor from an
+	// organisation, and nothing validated it before (#6113).
+	businessElementRoleList = []string{"actor", "role", "organization"}
+	businessElementRoles    = sliceToSet(businessElementRoleList)
+
+	// dataAttributeTypes is the closed vocabulary of an attribute's Type. The
+	// implementation never interprets the type, so the vocabulary records the
+	// spellings the model may state; a value outside it is reported so a
+	// document cannot claim a type the reader would have to guess (#6113).
+	dataAttributeTypeList = []string{"text", "number", "boolean", "date", "list", "identifier", "decimal", "object"}
+	dataAttributeTypes    = sliceToSet(dataAttributeTypeList)
 )
 
 // sliceToSet turns a vocabulary into a lookup set without a second list to keep
@@ -156,15 +180,58 @@ type CRUDDefinition struct {
 	Read       bool   `json:"read,omitempty"`
 	Update     bool   `json:"update,omitempty"`
 	Delete     bool   `json:"delete,omitempty"`
-	Source     string `json:"source,omitempty"` // declared | derived | inferred
+	Source     string `json:"source,omitempty"` // one of crudDefinitionSourceList
 }
 
 // Diagnostic is a finding from validation or derivation.
+//
+// Severity is a closed vocabulary published as diagnosticSeverityList. The
+// comment used to list "error | warning | info" as prose, which cannot notice
+// when the code stops emitting one of them; the value is a package value so a
+// test can pin the set and the counts in ValidationReport can be derived from it
+// (#6212, #6244).
 type Diagnostic struct {
 	Code       string   `json:"code"`
-	Severity   string   `json:"severity"` // error | warning | info
+	Severity   string   `json:"severity"` // one of diagnosticSeverityList
 	Message    string   `json:"message"`
 	SubjectIDs []string `json:"subjectIds,omitempty"`
+}
+
+// The closed vocabulary of a Diagnostic's Severity. Validate emits error and
+// warning today; info is kept because ValidationReport counts it and a Consumer
+// may branch on it, and dropping a value a caller branches on is a contract
+// change rather than a cleanup.
+// The closed vocabulary of a CRUDDefinition's Source. GenerateCRUDTable writes
+// CRUDSourceDerived for a pair it derived from Function.Operations, and a
+// CRUDDefinition states its own source; a reader branches on the value to tell a
+// stated declaration from a derived one.
+const (
+	CRUDSourceDeclared = "declared"
+	CRUDSourceDerived  = "derived"
+	CRUDSourceInferred = "inferred"
+)
+
+const (
+	SeverityError   = "error"
+	SeverityWarning = "warning"
+	SeverityInfo    = "info"
+)
+
+var (
+	diagnosticSeverityList = []string{SeverityError, SeverityWarning, SeverityInfo}
+	diagnosticSeverities   = sliceToSet(diagnosticSeverityList)
+)
+
+func severityRank(s string) int {
+	for i, severity := range diagnosticSeverityList {
+		if s == severity {
+			return i
+		}
+	}
+	// A severity outside the vocabulary sorts last. Validate does not produce one,
+	// and a stored diagnostic is not echoed, so this only affects a hand-built
+	// model's own copy.
+	return len(diagnosticSeverityList)
 }
 
 // ModelFingerprint returns a stable digest for the model content without
@@ -285,7 +352,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if _, ok := modelEffects[m.Effect]; !ok {
 			diags = append(diags, Diagnostic{
 				Code:       "UNKNOWN_MODEL_EFFECT",
-				Severity:   "warning",
+				Severity:   SeverityWarning,
 				Message:    fmt.Sprintf("model effect %q is not one of %s; no reader in this package grants a write effect, so the declaration is carried and not acted on", m.Effect, strings.Join(modelEffectList, ", ")),
 				SubjectIDs: []string{m.ModelID},
 			})
@@ -302,7 +369,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if first, exists := dataPositions[e.ID]; exists {
 			diags = append(diags, Diagnostic{
 				Code:       "DUPLICATE_DATA_ID",
-				Severity:   "error",
+				Severity:   SeverityError,
 				Message:    fmt.Sprintf("data id %q is duplicated at positions %d and %d", e.ID, first, i+1),
 				SubjectIDs: []string{e.ID},
 			})
@@ -318,7 +385,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if first, exists := functionPositions[e.ID]; exists {
 			diags = append(diags, Diagnostic{
 				Code:       "DUPLICATE_FUNCTION_ID",
-				Severity:   "error",
+				Severity:   SeverityError,
 				Message:    fmt.Sprintf("function id %q is duplicated at positions %d and %d", e.ID, first, i+1),
 				SubjectIDs: []string{e.ID},
 			})
@@ -334,7 +401,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if first, exists := businessPositions[e.ID]; exists {
 			diags = append(diags, Diagnostic{
 				Code:       "DUPLICATE_BUSINESS_ID",
-				Severity:   "error",
+				Severity:   SeverityError,
 				Message:    fmt.Sprintf("business id %q is duplicated at positions %d and %d", e.ID, first, i+1),
 				SubjectIDs: []string{e.ID},
 			})
@@ -346,14 +413,14 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 
 	for _, e := range m.DataElements {
 		if e.ID == "" {
-			diags = append(diags, Diagnostic{Code: "EMPTY_DATA_ID", Severity: "error", Message: "data element has empty id"})
+			diags = append(diags, Diagnostic{Code: "EMPTY_DATA_ID", Severity: SeverityError, Message: "data element has empty id"})
 		}
 		if e.Name == "" {
-			diags = append(diags, Diagnostic{Code: "EMPTY_DATA_NAME", Severity: "warning", Message: fmt.Sprintf("data element %q has empty name", e.ID)})
+			diags = append(diags, Diagnostic{Code: "EMPTY_DATA_NAME", Severity: SeverityWarning, Message: fmt.Sprintf("data element %q has empty name", e.ID)})
 		}
 		for _, attr := range e.Attributes {
 			if attr.ID == "" {
-				diags = append(diags, Diagnostic{Code: "EMPTY_ATTRIBUTE_ID", Severity: "error", Message: fmt.Sprintf("data %q has attribute with empty id", e.ID), SubjectIDs: []string{e.ID}})
+				diags = append(diags, Diagnostic{Code: "EMPTY_ATTRIBUTE_ID", Severity: SeverityError, Message: fmt.Sprintf("data %q has attribute with empty id", e.ID), SubjectIDs: []string{e.ID}})
 			}
 			// The type and the key flags are declarations a reader needs, and
 			// nothing in this package reads them today: a missing type, or an
@@ -361,10 +428,18 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			// silently (#6219). Report them so the document cannot claim a
 			// shape the reader would have to guess.
 			if strings.TrimSpace(attr.Type) == "" {
-				diags = append(diags, Diagnostic{Code: "EMPTY_ATTRIBUTE_TYPE", Severity: "warning", Message: fmt.Sprintf("data %q attribute %q declares no type", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
+				diags = append(diags, Diagnostic{Code: "EMPTY_ATTRIBUTE_TYPE", Severity: SeverityWarning, Message: fmt.Sprintf("data %q attribute %q declares no type", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
 			}
 			if attr.Key && attr.Nullable {
-				diags = append(diags, Diagnostic{Code: "NULLABLE_KEY_ATTRIBUTE", Severity: "warning", Message: fmt.Sprintf("data %q attribute %q is declared both a key and nullable", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
+				diags = append(diags, Diagnostic{Code: "NULLABLE_KEY_ATTRIBUTE", Severity: SeverityWarning, Message: fmt.Sprintf("data %q attribute %q is declared both a key and nullable", e.ID, attr.ID), SubjectIDs: []string{e.ID, attr.ID}})
+			}
+			// A non-empty type outside the vocabulary is reported: it is a
+			// declaration the model states and the implementation has no meaning
+			// for, so a reader would have to guess it (#6113).
+			if declaredType := strings.TrimSpace(attr.Type); declaredType != "" {
+				if _, ok := dataAttributeTypes[declaredType]; !ok {
+					diags = append(diags, Diagnostic{Code: "UNKNOWN_ATTRIBUTE_TYPE", Severity: SeverityWarning, Message: fmt.Sprintf("data %q attribute %q declares type %q, which is not one of %s", e.ID, attr.ID, declaredType, strings.Join(dataAttributeTypeList, ", ")), SubjectIDs: []string{e.ID, attr.ID}})
+				}
 			}
 		}
 		// A duplicated nested identity is ambiguous the same way a duplicated
@@ -380,7 +455,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			if first, exists := attributePositions[attr.ID]; exists {
 				diags = append(diags, Diagnostic{
 					Code:       "DUPLICATE_ATTRIBUTE_ID",
-					Severity:   "error",
+					Severity:   SeverityError,
 					Message:    fmt.Sprintf("data %q declares attribute id %q at positions %d and %d", e.ID, attr.ID, first, i+1),
 					SubjectIDs: []string{e.ID, attr.ID},
 				})
@@ -396,7 +471,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			if rel.ID == "" {
 				diags = append(diags, Diagnostic{
 					Code:       "EMPTY_RELATION_ID",
-					Severity:   "error",
+					Severity:   SeverityError,
 					Message:    fmt.Sprintf("data %q has relation with empty id at position %d", e.ID, i+1),
 					SubjectIDs: []string{e.ID},
 				})
@@ -405,7 +480,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			if first, exists := relationPositions[rel.ID]; exists {
 				diags = append(diags, Diagnostic{
 					Code:       "DUPLICATE_RELATION_ID",
-					Severity:   "error",
+					Severity:   SeverityError,
 					Message:    fmt.Sprintf("data %q declares relation id %q at positions %d and %d", e.ID, rel.ID, first, i+1),
 					SubjectIDs: []string{e.ID, rel.ID},
 				})
@@ -415,9 +490,9 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		}
 		for _, rel := range e.Relations {
 			if rel.TargetID == "" {
-				diags = append(diags, Diagnostic{Code: "EMPTY_RELATION_TARGET", Severity: "error", Message: fmt.Sprintf("data relation %q has empty target", rel.ID), SubjectIDs: []string{e.ID, rel.ID}})
+				diags = append(diags, Diagnostic{Code: "EMPTY_RELATION_TARGET", Severity: SeverityError, Message: fmt.Sprintf("data relation %q has empty target", rel.ID), SubjectIDs: []string{e.ID, rel.ID}})
 			} else if _, ok := dataByID[rel.TargetID]; !ok {
-				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_TARGET", Severity: "warning", Message: fmt.Sprintf("data relation %q targets unknown data %q", rel.ID, rel.TargetID), SubjectIDs: []string{e.ID, rel.TargetID}})
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_TARGET", Severity: SeverityWarning, Message: fmt.Sprintf("data relation %q targets unknown data %q", rel.ID, rel.TargetID), SubjectIDs: []string{e.ID, rel.TargetID}})
 			}
 			// Kind decides how a relation is read, and the comment on the type
 			// states a closed set. An absent kind is an unknown multiplicity
@@ -425,9 +500,9 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			// stated value outside the set is a declaration the model cannot
 			// interpret (#6113).
 			if rel.Kind == "" {
-				diags = append(diags, Diagnostic{Code: "MISSING_RELATION_KIND", Severity: "warning", Message: fmt.Sprintf("data relation %q on data %q states no kind, so its multiplicity is unknown", rel.ID, e.ID), SubjectIDs: []string{e.ID, rel.ID}})
+				diags = append(diags, Diagnostic{Code: "MISSING_RELATION_KIND", Severity: SeverityWarning, Message: fmt.Sprintf("data relation %q on data %q states no kind, so its multiplicity is unknown", rel.ID, e.ID), SubjectIDs: []string{e.ID, rel.ID}})
 			} else if _, ok := dataRelationKinds[rel.Kind]; !ok {
-				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_KIND", Severity: "warning", Message: fmt.Sprintf("data relation %q on data %q has kind %q, which is not one of %s", rel.ID, e.ID, rel.Kind, strings.Join(dataRelationKindList, ", ")), SubjectIDs: []string{e.ID, rel.ID}})
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_RELATION_KIND", Severity: SeverityWarning, Message: fmt.Sprintf("data relation %q on data %q has kind %q, which is not one of %s", rel.ID, e.ID, rel.Kind, strings.Join(dataRelationKindList, ", ")), SubjectIDs: []string{e.ID, rel.ID}})
 			}
 		}
 		if len(e.CompositeKey) > 0 {
@@ -440,7 +515,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 					}
 				}
 				if !found {
-					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_MISSING_ATTRIBUTE", Severity: "error", Message: fmt.Sprintf("composite key %q on data %q does not match any attribute", k, e.ID), SubjectIDs: []string{e.ID}})
+					diags = append(diags, Diagnostic{Code: "COMPOSITE_KEY_MISSING_ATTRIBUTE", Severity: SeverityError, Message: fmt.Sprintf("composite key %q on data %q does not match any attribute", k, e.ID), SubjectIDs: []string{e.ID}})
 				}
 			}
 		}
@@ -448,42 +523,49 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 
 	for _, e := range m.FunctionElements {
 		if e.ID == "" {
-			diags = append(diags, Diagnostic{Code: "EMPTY_FUNCTION_ID", Severity: "error", Message: "function element has empty id"})
+			diags = append(diags, Diagnostic{Code: "EMPTY_FUNCTION_ID", Severity: SeverityError, Message: "function element has empty id"})
 		}
 		if e.Name == "" {
-			diags = append(diags, Diagnostic{Code: "EMPTY_FUNCTION_NAME", Severity: "warning", Message: fmt.Sprintf("function element %q has empty name", e.ID)})
+			diags = append(diags, Diagnostic{Code: "EMPTY_FUNCTION_NAME", Severity: SeverityWarning, Message: fmt.Sprintf("function element %q has empty name", e.ID)})
 		}
 		for _, op := range e.Operations {
 			if _, ok := dataByID[op.DataID]; !ok {
-				diags = append(diags, Diagnostic{Code: "UNKNOWN_OPERATION_TARGET", Severity: "error", Message: fmt.Sprintf("function %q operates on unknown data %q", e.ID, op.DataID), SubjectIDs: []string{e.ID, op.DataID}})
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_OPERATION_TARGET", Severity: SeverityError, Message: fmt.Sprintf("function %q operates on unknown data %q", e.ID, op.DataID), SubjectIDs: []string{e.ID, op.DataID}})
 			}
 			for _, ch := range op.Operations {
 				if !strings.Contains("CRUD", strings.ToUpper(string(ch))) {
-					diags = append(diags, Diagnostic{Code: "UNKNOWN_OPERATION_LETTER", Severity: "error", Message: fmt.Sprintf("function %q has unknown operation %q on data %q", e.ID, string(ch), op.DataID), SubjectIDs: []string{e.ID, op.DataID}})
+					diags = append(diags, Diagnostic{Code: "UNKNOWN_OPERATION_LETTER", Severity: SeverityError, Message: fmt.Sprintf("function %q has unknown operation %q on data %q", e.ID, string(ch), op.DataID), SubjectIDs: []string{e.ID, op.DataID}})
 				}
 			}
 		}
 		for _, inv := range e.Invokes {
 			if _, ok := fnByID[inv]; !ok {
-				diags = append(diags, Diagnostic{Code: "UNKNOWN_INVOKE_TARGET", Severity: "warning", Message: fmt.Sprintf("function %q invokes unknown function %q", e.ID, inv), SubjectIDs: []string{e.ID, inv}})
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_INVOKE_TARGET", Severity: SeverityWarning, Message: fmt.Sprintf("function %q invokes unknown function %q", e.ID, inv), SubjectIDs: []string{e.ID, inv}})
 			}
 		}
 	}
 
 	for _, e := range m.BusinessElements {
 		if e.ID == "" {
-			diags = append(diags, Diagnostic{Code: "EMPTY_BUSINESS_ID", Severity: "error", Message: "business element has empty id"})
+			diags = append(diags, Diagnostic{Code: "EMPTY_BUSINESS_ID", Severity: SeverityError, Message: "business element has empty id"})
 		}
 		if e.Name == "" {
-			diags = append(diags, Diagnostic{Code: "EMPTY_BUSINESS_NAME", Severity: "warning", Message: fmt.Sprintf("business element %q has empty name", e.ID)})
+			diags = append(diags, Diagnostic{Code: "EMPTY_BUSINESS_NAME", Severity: SeverityWarning, Message: fmt.Sprintf("business element %q has empty name", e.ID)})
+		}
+		// An empty role means the declaration is absent; a non-empty one outside
+		// the vocabulary is a claim the reader cannot place (#6113).
+		if declaredRole := strings.TrimSpace(e.Role); declaredRole != "" {
+			if _, ok := businessElementRoles[declaredRole]; !ok {
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_BUSINESS_ROLE", Severity: SeverityWarning, Message: fmt.Sprintf("business element %q declares role %q, which is not one of %s", e.ID, declaredRole, strings.Join(businessElementRoleList, ", ")), SubjectIDs: []string{e.ID}})
+			}
 		}
 		for _, act := range e.Activities {
 			if act.ID == "" {
-				diags = append(diags, Diagnostic{Code: "EMPTY_ACTIVITY_ID", Severity: "error", Message: fmt.Sprintf("business element %q has activity with empty id", e.ID), SubjectIDs: []string{e.ID}})
+				diags = append(diags, Diagnostic{Code: "EMPTY_ACTIVITY_ID", Severity: SeverityError, Message: fmt.Sprintf("business element %q has activity with empty id", e.ID), SubjectIDs: []string{e.ID}})
 			}
 			for _, fid := range act.FunctionIDs {
 				if _, ok := fnByID[fid]; !ok {
-					diags = append(diags, Diagnostic{Code: "UNKNOWN_ACTIVITY_FUNCTION", Severity: "warning", Message: fmt.Sprintf("business activity %q references unknown function %q", act.ID, fid), SubjectIDs: []string{e.ID, act.ID, fid}})
+					diags = append(diags, Diagnostic{Code: "UNKNOWN_ACTIVITY_FUNCTION", Severity: SeverityWarning, Message: fmt.Sprintf("business activity %q references unknown function %q", act.ID, fid), SubjectIDs: []string{e.ID, act.ID, fid}})
 				}
 			}
 		}
@@ -491,18 +573,18 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 
 	for _, ref := range m.CrossReferences {
 		if ref.ID == "" {
-			diags = append(diags, Diagnostic{Code: "EMPTY_CROSS_REF_ID", Severity: "error", Message: "cross-reference has empty id"})
+			diags = append(diags, Diagnostic{Code: "EMPTY_CROSS_REF_ID", Severity: SeverityError, Message: "cross-reference has empty id"})
 		}
 		// Kind selects behaviour in GenerateCRUDGaps, so an unknown value would
 		// make a reference silently ineligible for a rule that reads kinds.
 		if _, ok := crossReferenceKinds[ref.Kind]; !ok {
-			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_KIND", Severity: "error", Message: fmt.Sprintf("cross-reference %q has kind %q, which is not one of %s", ref.ID, ref.Kind, strings.Join(crossReferenceKindList, ", ")), SubjectIDs: []string{ref.ID}})
+			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_KIND", Severity: SeverityError, Message: fmt.Sprintf("cross-reference %q has kind %q, which is not one of %s", ref.ID, ref.Kind, strings.Join(crossReferenceKindList, ", ")), SubjectIDs: []string{ref.ID}})
 		}
 		if _, ok := resolveSubject(ref.FromKind, ref.FromID, dataByID, fnByID, busByID); !ok {
-			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_FROM", Severity: "warning", Message: fmt.Sprintf("cross-reference %q from unknown %s/%s", ref.ID, ref.FromKind, ref.FromID), SubjectIDs: []string{ref.ID, ref.FromID}})
+			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_FROM", Severity: SeverityWarning, Message: fmt.Sprintf("cross-reference %q from unknown %s/%s", ref.ID, ref.FromKind, ref.FromID), SubjectIDs: []string{ref.ID, ref.FromID}})
 		}
 		if _, ok := resolveSubject(ref.ToKind, ref.ToID, dataByID, fnByID, busByID); !ok {
-			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_TO", Severity: "warning", Message: fmt.Sprintf("cross-reference %q to unknown %s/%s", ref.ID, ref.ToKind, ref.ToID), SubjectIDs: []string{ref.ID, ref.ToID}})
+			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_TO", Severity: SeverityWarning, Message: fmt.Sprintf("cross-reference %q to unknown %s/%s", ref.ID, ref.ToKind, ref.ToID), SubjectIDs: []string{ref.ID, ref.ToID}})
 		}
 	}
 	crossRefPositions := map[string]int{}
@@ -513,7 +595,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if first, exists := crossRefPositions[ref.ID]; exists {
 			diags = append(diags, Diagnostic{
 				Code:       "DUPLICATE_CROSS_REF_ID",
-				Severity:   "error",
+				Severity:   SeverityError,
 				Message:    fmt.Sprintf("cross-reference id %q is declared at positions %d and %d", ref.ID, first, i+1),
 				SubjectIDs: []string{ref.ID},
 			})
@@ -524,13 +606,21 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 
 	for _, crud := range m.CRUDDefinitions {
 		if _, ok := fnByID[crud.FunctionID]; !ok {
-			diags = append(diags, Diagnostic{Code: "UNKNOWN_CRUD_FUNCTION", Severity: "error", Message: fmt.Sprintf("CRUD %q references unknown function %q", crud.ID, crud.FunctionID), SubjectIDs: []string{crud.ID, crud.FunctionID}})
+			diags = append(diags, Diagnostic{Code: "UNKNOWN_CRUD_FUNCTION", Severity: SeverityError, Message: fmt.Sprintf("CRUD %q references unknown function %q", crud.ID, crud.FunctionID), SubjectIDs: []string{crud.ID, crud.FunctionID}})
 		}
 		if _, ok := dataByID[crud.DataID]; !ok {
-			diags = append(diags, Diagnostic{Code: "UNKNOWN_CRUD_DATA", Severity: "error", Message: fmt.Sprintf("CRUD %q references unknown data %q", crud.ID, crud.DataID), SubjectIDs: []string{crud.ID, crud.DataID}})
+			diags = append(diags, Diagnostic{Code: "UNKNOWN_CRUD_DATA", Severity: SeverityError, Message: fmt.Sprintf("CRUD %q references unknown data %q", crud.ID, crud.DataID), SubjectIDs: []string{crud.ID, crud.DataID}})
 		}
 		if !crud.Create && !crud.Read && !crud.Update && !crud.Delete {
-			diags = append(diags, Diagnostic{Code: "EMPTY_CRUD_DEFINITION", Severity: "warning", Message: fmt.Sprintf("CRUD %q has no operations", crud.ID), SubjectIDs: []string{crud.ID}})
+			diags = append(diags, Diagnostic{Code: "EMPTY_CRUD_DEFINITION", Severity: SeverityWarning, Message: fmt.Sprintf("CRUD %q has no operations", crud.ID), SubjectIDs: []string{crud.ID}})
+		}
+		// The source decides what the row's label means, so it is closed. An
+		// absent source keeps the historical default; a stated one outside the
+		// vocabulary is reported (#6113).
+		if declaredSource := strings.TrimSpace(crud.Source); declaredSource != "" {
+			if _, ok := crudDefinitionSources[declaredSource]; !ok {
+				diags = append(diags, Diagnostic{Code: "UNKNOWN_CRUD_SOURCE", Severity: SeverityWarning, Message: fmt.Sprintf("CRUD %q declares source %q, which is not one of %s", crud.ID, declaredSource, strings.Join(crudDefinitionSourceList, ", ")), SubjectIDs: []string{crud.ID}})
+			}
 		}
 	}
 	crudPositions := map[string]int{}
@@ -541,7 +631,7 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if first, exists := crudPositions[crud.ID]; exists {
 			diags = append(diags, Diagnostic{
 				Code:       "DUPLICATE_CRUD_ID",
-				Severity:   "error",
+				Severity:   SeverityError,
 				Message:    fmt.Sprintf("CRUD definition id %q is declared at positions %d and %d", crud.ID, first, i+1),
 				SubjectIDs: []string{crud.ID},
 			})
@@ -557,18 +647,6 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		return diags[i].Code < diags[j].Code
 	})
 	return diags
-}
-
-func severityRank(s string) int {
-	switch s {
-	case "error":
-		return 0
-	case "warning":
-		return 1
-	case "info":
-		return 2
-	}
-	return 3
 }
 
 func resolveSubject(kind, id string, data map[string]DataElement, fn map[string]FunctionElement, bus map[string]BusinessElement) (string, bool) {

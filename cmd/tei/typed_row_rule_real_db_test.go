@@ -90,19 +90,11 @@ func typedRowFixture(t *testing.T) (binary, dsn string) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`create table public.order_lines (
-		order_line_id bigint primary key,
-		order_id bigint not null,
-		line_number bigint not null,
-		item_code varchar not null,
-		quantity numeric(12,3) not null,
-		unit_price numeric(12,2) not null,
-		promised_on varchar(10),
-		deadline_on varchar(10)
-	)`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The two days are stored as text: they are read back as calendar days by
+	// the reader's own parser, and the test seeds them with `YYYY-MM-DD`.
+	createOrderLinesTable(t, db, orderLinesTableSpec{
+		Extra: []string{"promised_on varchar(10)", "deadline_on varchar(10)"},
+	})
 	t.Cleanup(func() {
 		if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 			t.Errorf("cannot clean up disposable order lines: %v", err)
@@ -194,36 +186,10 @@ func typedRowWorkspace(t *testing.T) string {
 	// The reader reads the two days from the Contract Query's result, so the
 	// query has to return them: the columns are added to the SQL and to the
 	// result block that names which attribute each column is.
-	sqlFile := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
-	content, err = os.ReadFile(sqlFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const selectAnchor = "    unit_price\n"
-	if strings.Count(string(content), selectAnchor) != 1 {
-		t.Fatalf("the query does not select %q exactly once", selectAnchor)
-	}
-	editedSQL := strings.Replace(string(content), selectAnchor,
-		"    unit_price,\n    promised_on,\n    deadline_on\n", 1)
-	if err := os.WriteFile(sqlFile, []byte(editedSQL), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	realization := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.tei")
-	content, err = os.ReadFile(realization)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const resultAnchor = "        column unit_price -> sales.order_line.unit_price\n"
-	if strings.Count(string(content), resultAnchor) != 1 {
-		t.Fatalf("the query realization does not name %q exactly once", resultAnchor)
-	}
-	editedRealization := strings.Replace(string(content), resultAnchor,
-		resultAnchor+
-			"        column promised_on -> sales.order_line.promised_on\n"+
-			"        column deadline_on -> sales.order_line.deadline_on\n", 1)
-	if err := os.WriteFile(realization, []byte(editedRealization), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	installOrderLineResultColumns(t, root,
+		[2]string{"promised_on", "sales.order_line.promised_on"},
+		[2]string{"deadline_on", "sales.order_line.deadline_on"},
+	)
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
 	content, err = os.ReadFile(application)
 	if err != nil {

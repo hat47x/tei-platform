@@ -1,4 +1,4 @@
-﻿name: TEI 実PostgreSQL未実行スイートの検証
+name: TEI 実PostgreSQL未実行スイートの検証
 
 # #3681: 実PostgreSQLを前提にしながら、どのworkflowからも環境変数を設定されて
 # いなかった4系統を、使い捨てのservice containerで実行する。
@@ -47,12 +47,35 @@ on:
       - 'cmd/tei/cross_source_assignment_pg_test.go'
       - 'cmd/tei/crosssource_typed_real_db_test.go'
       - 'cmd/tei/typed_absent_mapping_real_db_test.go'
+      - 'cmd/tei/reference_day_column_real_db_test.go'
+      - 'cmd/tei/reference_day_column_rowset_real_db_test.go'
+      - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
+      - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
+      - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
+      - 'cmd/tei/rowset_date_absent_mapping_real_db_test.go'
+      - 'cmd/tei/reference_date_column_real_db_test.go'
+      - 'cmd/tei/one_record_number_real_db_test.go'
       - 'cmd/tei/crosssource_truth_any_real_db_test.go'
       - 'cmd/tei/typed_row_empty_relation_pg_test.go'
+      - 'cmd/tei/day_rule_real_db_test.go'
+      - 'cmd/tei/typed_rule_real_db_test.go'
+      - 'cmd/tei/typed_row_same_as_real_db_test.go'
+      - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'cmd/tei/declared_decimal_precision_pg_test.go'
+      - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
+      - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
+      - 'cmd/tei/day_rule_real_db_test.go'
+      - 'cmd/tei/typed_rule_real_db_test.go'
+      - 'cmd/tei/typed_row_same_as_real_db_test.go'
+      - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'cmd/tei/declared_decimal_precision_pg_test.go'
+      - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
+      - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
       - 'testdata/destination-order-change/**'
       - 'tools/reference-expected-state-update/**'
       - 'reference/web-api-contract/**'
       - 'reference/org-staged-axis/**'
+      - 'reference/workspace/**'
       - 'internal/operations/org_axis_asof_physical_test.go'
       - 'internal/operations/org_axis_asof_postgres_integration_test.go'
       - 'internal/operations/org_axis_bitemporal_rectangle_candidate_test.go'
@@ -103,12 +126,35 @@ on:
       - 'cmd/tei/cross_source_assignment_pg_test.go'
       - 'cmd/tei/crosssource_typed_real_db_test.go'
       - 'cmd/tei/typed_absent_mapping_real_db_test.go'
+      - 'cmd/tei/reference_day_column_real_db_test.go'
+      - 'cmd/tei/reference_day_column_rowset_real_db_test.go'
+      - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
+      - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
+      - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
+      - 'cmd/tei/rowset_date_absent_mapping_real_db_test.go'
+      - 'cmd/tei/reference_date_column_real_db_test.go'
+      - 'cmd/tei/one_record_number_real_db_test.go'
       - 'cmd/tei/crosssource_truth_any_real_db_test.go'
       - 'cmd/tei/typed_row_empty_relation_pg_test.go'
+      - 'cmd/tei/day_rule_real_db_test.go'
+      - 'cmd/tei/typed_rule_real_db_test.go'
+      - 'cmd/tei/typed_row_same_as_real_db_test.go'
+      - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'cmd/tei/declared_decimal_precision_pg_test.go'
+      - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
+      - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
+      - 'cmd/tei/day_rule_real_db_test.go'
+      - 'cmd/tei/typed_rule_real_db_test.go'
+      - 'cmd/tei/typed_row_same_as_real_db_test.go'
+      - 'cmd/tei/typed_row_truth_real_db_test.go'
+      - 'cmd/tei/declared_decimal_precision_pg_test.go'
+      - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
+      - 'tools/reference-first-web-target/read_env_dsn_refusal_test.go'
       - 'testdata/destination-order-change/**'
       - 'tools/reference-expected-state-update/**'
       - 'reference/web-api-contract/**'
       - 'reference/org-staged-axis/**'
+      - 'reference/workspace/**'
       - 'internal/operations/org_axis_asof_physical_test.go'
       - 'internal/operations/org_axis_asof_postgres_integration_test.go'
       - 'internal/operations/org_axis_bitemporal_rectangle_candidate_test.go'
@@ -209,6 +255,11 @@ jobs:
             cmd/tei/operator_multi_input_pg_test.go \
             cmd/tei/row_scoped_operator_pg_test.go \
             cmd/tei/typed_absent_mapping_real_db_test.go \
+            cmd/tei/reference_day_column_real_db_test.go \
+            cmd/tei/reference_day_column_rowset_real_db_test.go \
+            cmd/tei/rowset_date_absent_mapping_real_db_test.go \
+            cmd/tei/reference_date_column_real_db_test.go \
+            cmd/tei/text_truth_row_absent_mapping_real_db_test.go \
             cmd/tei/crosssource_operator_real_db_test.go \
             cmd/tei/presence_row_rule_real_db_test.go \
             cmd/tei/typed_row_rule_real_db_test.go \
@@ -298,7 +349,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/go-test.log"
-          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$' ./cmd/tei | tee -a "$log"
+          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$' ./cmd/tei | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
@@ -418,6 +469,14 @@ jobs:
             'TestATypedCrossSourceAssignmentIsReadByTheEvaluator'
             'TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows'
             'TestATypedAbsentMappingDecidesRealPostgresRows'
+            'TestAReferenceCalendarDayColumnDecidesRealPostgresRows'
+            'TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm'
+            'TestARowScopedTypedAbsentMappingDecidesRealPostgresRows'
+            'TestATextAndTruthAbsentMappingDecidesRealPostgresRows'
+            'TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows'
+            'TestARowScopedDateAbsentMappingDecidesRealPostgresRows'
+            'TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn'
+            'TestThreeOneRecordNumberImplementationsDecideRealPostgresRows'
             'TestARowScopedTruthRuleDecidesRealPostgresRows'
             'TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead'
             'TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows/1001'

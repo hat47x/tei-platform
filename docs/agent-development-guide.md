@@ -94,8 +94,46 @@ bash tools/repository-health-check.sh --fast    # go test を除いて実行
 - 業務DSLは専門家の可読性を優先し、Goの`struct`/`func`等を露出しない。Markdown・図・数式・関数チェーン等の元記述は安易に再整形せず、Sourceと編集位置を保持する。
 - Source、候補、Ownerが受理したMeaning、World/Model/Artifactの版、Build Evidence、実Providerの呼出し・Effect・Receipt、Consumerの観測と現在Grant/Disclosureを別資格で管理する。byte一致・テスト成功・UI表示から上位の資格を推測しない。
 - 新しい診断コード、契約値、Result分類には**その値を実際に発生させる独立Expected/負例**を付ける。合成・Mock・参照MemoryStoreと、実CLI/DB/Windows WebView2での製品動作を区別する。
+- 出荷するOperator実装を一つ足すときは、宣言・`BuiltinImplementations()` への登録・例の表・試験・CI の4か所（`paths:`・整形・実行・`required=`）・状態の言葉の更新を一続きで行います。手順は[Operator実装の追加手順](adding-an-operator.md)にあります。
 - 現行`reference/workspace`とGate B/Cの固定版（R=`e5231839a5dcc62cce1181a2731fcb7c70d16736`、T=`0ba87a4e0a96f70a198b03ff7652fb00e3826abe`）を混同しない。固定版は履歴から参照。現行Workspaceを変更する場合はIssue・理由を記録し、必要な`reference-shared-acceptance`経路を使う。受理対象の`.tei`は直接手編集せず、`.tei/decisions/*.json`のDecisionを確認する。
 - 変更の目的、反証可能なExpected、撤回条件を明確にする。PoCでは狭い実験を進めてよいが、未確認の意味や外部効果を「成功」としない。
+
+### 独立Expectedの書き方
+
+**独立Expectedとは、検査対象の実装が動く前に確定し、その実装から読み返さない期待結果です。** 実装を動かした後に出力を期待にコピーすると、実装の誤りが期待へ伝播して検査が無意味になります。用語の定義は[命名規則](naming.md)にあります。
+
+置き場所と形は、何を検査するかで選びます。
+
+| 検査するもの | 置き場所と形 | 例 |
+| --- | --- | --- |
+| 実DBの行に対する判定 | `testdata/<機能>/` の Seed と、手で決めた期待。テストは実行より先にファイルを読む | `cmd/tei/crosssource_operator_real_db_test.go`（`testdata/destination-order-change/seed.sql` の既知の行と、`low <= value <= high` という契約から期待を導く。実行結果は読み返さない） |
+| Source・byte・版の同一性 | 生ファイルのハッシュや構造的等価を期待に使う | `internal/workspace/import_source_context_revision_test.go`（生byteの`sha256`を期待にする） |
+| 意味の構造そのもの | テストファイル内で`ir.World` を組み立て、World の定義と期待を同じファイルに置く | `internal/validation/operator_absent_mapping_type_test.go`（世界定義と期待結果が同一ファイルにあり、実装を参照しない） |
+
+**モックとは違います。** モックは実装が内部で呼ぶ差し替え可能な対象で、実装と同じ知識で答えます。独立Expectedは実装が返す前に確定した外部資料（Seedの行・生byte・設計文書の例の表）であり、実装の誤りを検出できます。モックは実装の「周囲」を制御する手段、独立Expectedは実装の「答え」を定義する手段です。両方は必要に応じて併用しますが、**モックの応答を期待として使わない**でください。
+
+合成・Mock・参照MemoryStoreで確かめたことと、実CLI／実DB／実Windows WebView2での製品動作は、[状態の語](../plan/NOW.md)（「動く」「試験だけ」「未実装」）で区別して書きます。
+
+### 検査自身が空振りしないことを固定する
+
+**検査は、対象を読めなかったときに落ちるか飛ばすかを決めておかなければならない。** 飛ばす側に倒すと、対象の書き方が変わった瞬間に検査は「対象0件で成功」になり、ルールだけが破られます。CIは緑のままなので、気づくのは利用者が壊れた後です。
+
+実際に起きた形と、塞いだ検査です。
+
+| 起きた形 | 塞いだ検査 |
+| --- | --- |
+| workflow を読む4つの検査が、`on:` を解析できない workflow を `continue` で飛ばしていた（解析できた件数を誰も数えていなかった） | `TestEveryWorkflowIsParsedOrRegistered`（読めない workflow は理由つきで登録、解析できた件数に下限） |
+| `parseWorkflowTriggers` が `on:` を行の完全一致で探すため、**CRLF の checkout では全 workflow が「`on:` が無い」と解釈されて検査が素通り**した（Windows の手元だけ緑、LF の CI では出ない差） | `TestWorkflowTriggersParseTheSameWithCRLF`（解析側で正規化し、LF と CRLF が同じ結果になることを固定） |
+| 解析が `paths-ignore:`・`branches-ignore:`・`tags-ignore:` を黙って捨てていた（`paths-ignore` は `paths:` が無いとき単独でトリガを狭める） | `TestUnreadTriggerKeysAreRegistered`（読まないキーを使う workflow は理由つきで登録） |
+| 入口文書がコードスパンで名指すパスを誰も解決していなかった（リンクは見るが、`` `docs/status.md` `` のようなコードスパンは見ない） | `TestEntryDocumentsNameExistingPaths`（文書のディレクトリ基準とリポジトリroot基準の両方で解決） |
+| required の試験のファイル・読む共有fixtureが `paths:` に無く、その変更で job が起動しなかった（#6290 の参照Workspace変更で実DB試験8件が main で壊れた） | `TestWorkflowRequiredNamesAreStartedByTheirPaths` と `TestWorkflowRequiredTestsReadCoveredFixtures` |
+
+検査を足すときの決まりです。
+
+1. **対象を読めなかった場合に落ちることを、独立Expectedで固定する。** 「対象が0件だから成功」を通さない。空振りガード（`len(violations)==0` で失敗）だけでは、対象の一部だけ読めない場合を捕まえられない。**読めない対象の登録制**か**解析できた件数の下限**を持つ。
+2. **入力の表記差は解析側で正規化する。** 改行コード・引用符・別の書き方を行の完全一致で読むと、環境によって検査結果が変わる。正規化を呼び出し側へ散らすと、次に足す検査が同じ穴を開ける。
+3. **逆例を実際に動かして確認する。** 対象を1件壊す（ファイルを改名する、許可リストを空にする、読めない形式の workflow を置く）とFAILし、戻すとPASSになることを記録する。合成fixtureだけの逆例は、実リポジトリで同じ形が起きることを示さない。
+4. **限界を検査のコメントとPRに書く。** 「リテラルだけを読む」「ディレクトリ単位」「ファイルの依存だけを見て実行結果は見ない」等、見ていない範囲を書く。書かないと、次の担当が「この検査が守っている」と誤解する。
 
 ## 4. Web／Studio／CSSの実装規約
 

@@ -50,17 +50,7 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 	// The column is `date`, not `timestamp`: decision section 7 says a moment in
 	// time is not a day until the reader is told which zone to read it in, so a
 	// timestamp column would be refused rather than read as a day.
-	if _, err := db.Exec(`create table public.order_lines (
-		order_line_id bigint primary key,
-		order_id bigint not null,
-		line_number bigint not null,
-		item_code varchar not null,
-		quantity numeric(12,3) not null,
-		unit_price numeric(12,2) not null,
-		shipped_on date not null
-	)`); err != nil {
-		t.Fatal(err)
-	}
+	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date not null"}})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	if _, err := db.Exec(`
 		insert into public.order_lines
@@ -96,6 +86,10 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 	installDayRule(t, root)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying the day rule did not validate: %s%s",
@@ -163,44 +157,15 @@ func readDayRows(t *testing.T, binary, root, order string) (dayRowRead, error) {
 // shipped `tei.day.not-before`.
 func installDayRule(t *testing.T, root string) {
 	t.Helper()
-	// 1. The attribute, declared as a calendar day rather than as a moment.
-	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	data, err := os.ReadFile(dataPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const attributes = "    attribute unitPrice type std.money\n"
-	edited := replaceOnce(t, string(data), attributes,
-		attributes+"    attribute shippedOn type std.date\n")
-	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// 1. The attribute is already declared: the reference Workspace states
+	// `sales.order_line.shippedOn` of type std.date, so this installer only
+	// makes the Query return it.
 
 	// 2. The Query returns the column. Without this the reader would report the
 	// attribute as not read, which is a different state from a day.
-	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
-	sqlText, err := os.ReadFile(sqlPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const column = "    unit_price\n"
-	editedSQL := replaceOnce(t, string(sqlText), column, "    unit_price,\n    shipped_on\n")
-	if err := os.WriteFile(sqlPath, []byte(editedSQL), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 3. The mapping, so the column reaches the attribute.
-	realizationPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.tei")
-	realization, err := os.ReadFile(realizationPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const mapping = "        column unit_price -> sales.order_line.unit_price\n"
-	editedRealization := replaceOnce(t, string(realization), mapping,
-		mapping+"        column shipped_on -> sales.order_line.shipped_on\n")
-	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	installOrderLineResultColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 
 	// 4. The operator and the rule.
 	document := "# 明細の発送日\n\n" +

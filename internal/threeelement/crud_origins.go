@@ -2,11 +2,25 @@ package threeelement
 
 import "sort"
 
+// The closed vocabulary of a CRUDFactOccurrence's Kind. A reader branches on it to
+// tell a Function.Operations entry from a CRUDDefinition, so the two values are
+// published rather than left to a prose comment (#6303 is the same problem for
+// the diff vocabularies).
+const (
+	CRUDFactKindFunctionOperation = "function-operation"
+	CRUDFactKindCRUDDefinition    = "crud-definition"
+)
+
+var (
+	crudFactKindList = []string{CRUDFactKindFunctionOperation, CRUDFactKindCRUDDefinition}
+	crudFactKinds    = sliceToSet(crudFactKindList)
+)
+
 // CRUDFactOccurrence identifies one declaration inside a particular
 // ThreeElementModel snapshot. Positions are 1-based, model-local coordinates,
 // not durable subject IDs, Source locators, or proof of accepted meaning.
 type CRUDFactOccurrence struct {
-	Kind               string `json:"kind"` // function-operation | crud-definition
+	Kind               string `json:"kind"` // one of crudFactKindList
 	FunctionPosition   int    `json:"functionPosition,omitempty"`
 	OperationPosition  int    `json:"operationPosition,omitempty"`
 	DefinitionPosition int    `json:"definitionPosition,omitempty"`
@@ -35,7 +49,7 @@ func GenerateCRUDCellOrigins(model ThreeElementModel) []CRUDCellOrigin {
 		for oi, op := range fn.Operations {
 			key := pair{fn.ID, op.DataID}
 			byPair[key] = append(byPair[key], CRUDFactOccurrence{
-				Kind:              "function-operation",
+				Kind:              CRUDFactKindFunctionOperation,
 				FunctionPosition:  fi + 1,
 				OperationPosition: oi + 1,
 				Operations:        op.Operations,
@@ -45,7 +59,7 @@ func GenerateCRUDCellOrigins(model ThreeElementModel) []CRUDCellOrigin {
 	for di, crud := range model.CRUDDefinitions {
 		key := pair{crud.FunctionID, crud.DataID}
 		byPair[key] = append(byPair[key], CRUDFactOccurrence{
-			Kind:               "crud-definition",
+			Kind:               CRUDFactKindCRUDDefinition,
 			DefinitionPosition: di + 1,
 			DefinitionID:       crud.ID,
 			Operations:         operationsForCRUD(crud),

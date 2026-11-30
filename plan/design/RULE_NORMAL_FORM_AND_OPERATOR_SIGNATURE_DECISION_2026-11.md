@@ -185,6 +185,13 @@ Operatorの宣言は、入力ごとに次の四つを述べる。結果は当面
 - **読み手が暦日として受け取るのは、`YYYY-MM-DD`の文字だけにする。** 「0時ちょうどの日時をその日として読む」受け方はやめる。機械によって答えが変わると確かめた受け方を、既定に残さない。
 - **変換は、列の型が分かる場所で行う。** DBの実行を担う側は、結果の列の型をドライバーから得られる。暦日の列は`YYYY-MM-DD`の文字にして行へ入れる。日時の列が暦日の項目へ返ってきたら、変換せずに誤りにする。SQL realizationが列の型を書かなくても、実行のたびにこの検査が及ぶ。
 - **保存の型に暦日を足す。** Providerごとの対応（暦日の型を持つDBではその型、持たないDBでは書式を検査した文字）とDDLの生成は、DBの担当が決める。それまでは、暦日の項目を文字で保存する今の扱いを続ける。
+
+**この節の状態（2026年11月30日の実測）**
+
+- **暦日の項目を `varchar`／`text` に保存する今の扱いは、受理される。** `persistence` が `storage varchar optional` を述べ、DDL は `varchar(255)` を作る（`tei desired-schema -database sales_core -provider postgres -format sql` の出力で確認）。**`datetime-tz` に保存すると `PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` で拒否される。**
+- **状態の語彙（`int64`・`varchar`・`text`・`datetime-tz`・`decimal`・`json`）に、暦日の専用型はまだ無い。** `storage date` は `INVALID_PERSISTENCE_STORAGE_TYPE` で拒否される。**「Providerごとの対応とDDLの生成」はまだ実装していない**（本節の「DBの担当が決める」は未着手）。
+- **`varchar` に保存された暦日の列は、読取で暦日として読まれる。** 読み手は属性の**意味の型**（`std.date`）で暦日と判定し、`persistence` の storage は見ない（`internal/driver/validationread/detail.go` の `IsCalendarDateType`）。実DBの試験 `TestAReferenceCalendarDayColumnDecidesRealPostgresRows`・`TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn` が、`shipped_on varchar` の列を `YYYY-MM-DD` の文字として暦日で判定することを固定している。
+- **したがって、今は「保存の型が暦日であること」と「読取が暦日として扱うこと」が一致していない。** 読取は意味の型だけで決まるので、`varchar` に `2026-04-01` と書かれた列は暦日として読まれ、`2026-4-1` や `2026-02-30` のような**書式の誤りは読取の時に初めて誤りになる**（保存時の書式検査は無い）。
 - **日時から暦日を得ることは、時間帯を入力に取るOperatorとして明示する。** 暗黙には行わない。
 
 ## 8. 判断：例の表で意味を述べる
@@ -268,7 +275,7 @@ operator sales.every_line_at_most:
 
 この一件が通った後、§8の三値の例へ広げる。空欄は `ValueNull`、明示語 `not-fetched` は `ValueNotFetched` として扱う案とし、欠けた列を未読の代用にしない。数値のある行、NULLのある行、未読のある行を同じ表に置けるようにする。Operator契約の例ではRule固有の読み替えを暗黙に実施しない。読み替え自体はRuleの例および製品読取経路で確かめる。
 
-特に `every-at-most` では、比較可能な一行に反例があれば、他の行がNULLや未読でも反証は成立する。反例と未読行の順序を入れ替えた二例で同じ期待を固定する。現行mainの `operator_selection.go` は行走査中に最初のNULL・未読で `TriMaybe` を返すため、後の行に反例があると判定が順序に依存し得る（静読による指摘、未実行）。これは一般のOperatorすべてに可換性を要求するものではなく、当該Operatorの意味の検査である。不正なpresent-without-value等の入力契約違反は、既知の反例で隠さない。
+特に `every-at-most` では、比較可能な一行に反例があれば、他の行がNULLや未読でも反証は成立する。反例と未読行の順序を入れ替えた二例で同じ期待を固定する。**この順序依存は実装で解消済み**で、`every-at-most` の行実装は全行を見てから答える（`TestARowSetExampleDoesNotDependOnTheRowOrder`・`TestARowSetExampleOfOnlyCounterexamplesDoesNotDependOnTheRowOrder`・`every_at_most_order_test.go` の反例×NULL×未読の並べ替えが PASS）。これは一般のOperatorすべてに可換性を要求するものではなく、当該Operatorの意味の検査である。不正なpresent-without-value等の入力契約違反は、既知の反例で隠さない。
 
 #### 三値の例へ広げる際に先に揃える契約
 
@@ -288,6 +295,12 @@ operator sales.every_line_at_most:
 この期待は当該Operatorに固有のものである。未知の行があっても不成立と断定できるのは、比較可能な行の反例が未知の値をどう補っても消えないためである。比較の順序で答えを変えない。反例を含む行が読めなくなった場合、見えた行だけの関数の答えは変わり得るが、評価器は部分読取から規則全体の成立を導かない。逆に、正負を含む数値の合計が上限を超えないことを問うOperatorには、途中の合計を根拠に同じ判断を適用できない。一般のOperatorの実装適合を有限個の例だけで証明したとは扱わない。
 
 **読み替えは例の表とは別に、入力束縛の契約として確定する必要がある。** §3〜§5では宣言が読み替えの候補を述べ、Ruleがそれを選ぶ。ただし現行mainの `readSubjectInput` は主語の宣言から直接読み替え、`readAssignedInput` は名前付き割当ての `or` を見る。さらに行集合側は後続入力にも宣言の読み替えを既定で適用する。このため同じ名前付き入力でも一件の規則と行集合の規則で、`or` を省いたときの意味が異なる可能性がある。また、一件側の `readAssignedInput` は読み取れなかった理由を検査せずに読み替えを呼ぶ箇所が残る。いずれもコードの静読による指摘であり実行結果ではない。
+
+**この二つの指摘は、どちらも実行結果で解消した（2026年11月30日）。**
+
+- **行集合側は、宣言の読み替えを既定で適用しない。** 名前付き入力の行集合の経路は、規則が名指した写像だけを読む（[#6248](https://github.com/hat47x/tei-platform/pull/6248)）。試験 `TestARowNamedInputReadsOnlyTheMappingTheRuleNames` が、宣言が `absent as zero` を述べていても規則が名指さなければ値なしの行を `undecided` にすることを固定している。**主語だけは例外**で、規則が主語を名指しで割り当てないため宣言の写像を読む（§5 の表の「一件では判定不能」と両立させるため）。
+- **一件側の `readAssignedInput` は、読み取れなかった理由を検査する。** 値がない（`ValueNull`）と分かった場合だけ写像を問い、読んでいない（`ValueNotFetched`）には問わない。試験 `TestAPerRecordMappingIsAppliedOnlyToAValueTheRecordDoesNotHold` が固定している。行集合の経路も同じ判断をするので、**同じ規則が一件と行集合で違う答えを返さない**。
+
 
 次の判断案では、主語については現行の明示的な宣言による読み替えを互換上維持し、後続の名前付き入力はRuleで選んだ読み替えだけを有効にする。どの入力であっても、確実に値がない場合に限り読み替える。未読・非開示・reader失敗から値を作らない。主語もRuleごとに選択するよう統一する案は、現在のSourceで意味が変わる範囲と移行方法を確認してから別途判断する。既存の `absent as` によって成立している規則を無告知で変えない。
 
@@ -379,7 +392,13 @@ type OperatorValue struct {
 | `truth` | 語 `true` または `false` | `true` |
 | `any` | 上のどれか。引用符の有無で `text` と他の型を区別する | `100`、`true`、`"100"` |
 
-**値がないことと読んでいないことは、型によらず同じ書き方を使う。** 空のセルは値がない行、語 `not-fetched` は読んでいない行である（§8.1）。**`text` の入力では、空のセルと `""`（空の文字列）は別のもの**である。前者は値がないことであり、後者は長さ0の文字列という値である。
+**値がないことと読んでいないことは、型によらず同じ書き方を使う。** 空のセルは値がない行、語 `not-fetched` は読んでいない行である（§8.1）。**ただし一件の形では、空のセルはまだ読まない**（実測、2026年11月30日）。
+
+- **一件の形**（`<!-- tei: cases of <operator> -->` に `expect` 列を付けた表）は、空のセルを**Source 位置付きで明示的に拒否する**。多入力の表では `the cell for input "<名前>" is empty; every input the table names states a value, an unread value is not written as blank`、単入力の値セルでは `the value cell is empty; an example without a value is not read as zero or as "no value"`。§8.1 の「空欄…を扱えると装って受理しない」に沿った**明示的な停止**であり、`0` や「値なし」で補わない。
+- **行集合の形**（`cases of <operator> expecting <答え>`）は空のセルを**値がない行として読む**（`ValueNull`）。`not-fetched` は `ValueNotFetched`。
+- **語 `not-fetched` は一件の形でも受理する**（単入力・多入力とも）。型の parser に渡さず「読んでいない」として扱い、実装には問わない。
+
+**一件の形で空のセルを値がない行として読めるようにすることは、まだ実装していない。** 実装するときは、§8.1 の「欠けた列を未読の代用にしない」と、`text` の空セルと `""` の区別を同時に守る必要がある。**`text` の入力では、空のセルと `""`（空の文字列）は別のもの**である。前者は値がないことであり、後者は長さ0の文字列という値である。
 
 **引用符を必須にする理由は、`text` と `any` の区別である。** `any` は型を問わない入力なので、`100` と `"100"` が同じ表に現れうる。**引用符の有無が型を決めれば、表の見た目だけでどちらかが分かる。** 引用符を省ける案は、`any` の2つの値を区別できない。
 
@@ -474,6 +493,30 @@ type OperatorValue struct {
 **この節が変えないもの。** §8.1 の「値がない＋指定なし→判定できない」、§8.5 の `presence`（読み替えを受けない。`absent as` は値がないことを問う入力には不要である）、§8.6 の行集合の `presence` はそのままである。**`number` の `Absent` もそのままである。**
 
 **次のコード変更は、`internal/semantic/validationeval` に `AbsentValue` の欄を足し、評価器の型付きの経路（`readAssignedTypedInput` と日付の経路）で、値がないと分かった入力にだけその名前を問い、返った値を実装へ渡すことである。あわせて、出荷実装（`tei.day.not-before` など）が述べる名前を一つ決め、その型の宣言の拒否を外す。**
+
+#### 実装した結果（2026年11月30日）
+
+**この節が定めた順序で実装した。** 出荷実装が述べる名前を先に決め、その実装が欄を述べてから、その型の宣言の拒否を外した。
+
+| 型 | 出荷実装が述べる名前 | 名指す値 | 欄を述べる実装 |
+| --- | --- | --- | --- |
+| `date` | `open` | 期限なし。どの日もこれより後なので、期限を課さない | `tei.day.not-before`・`tei.day.every-not-before` |
+| `text` | `empty` | 長さ0の文字 | `tei.text.same-as`・`tei.text.every-same-as` |
+| `truth` | `false` | 成り立たない真偽 | `tei.truth.is-true`・`tei.truth.every-is-true` |
+| `number` | `zero` | 十進の0（従来の `Absent`） | 数値の出荷実装 |
+| `any` | なし（対象外） | — | — |
+
+**評価器が欄を問う場所は三つ**（一件の主語・一件の名前付き入力・行集合の列）。**どれも「値がない（`ValueNull`）」と分かった入力だけに問い、「読んでいない（`ValueNotFetched`）」には問わない。** 行集合では値がない行だけを置き換え、読んでいない行はその状態を保つ。
+
+**宣言の受理を外した型と、外していない型。** `date`・`text`・`truth` の宣言は受理し、`any` の宣言は §8.7 の決定どおり拒否する（`any` は型を宣言しないので、名前が指す型を決める材料が無い）。
+
+**実 PostgresSQL の NULL の行で確かめたこと。** `date` の `open`（受注1001の3行のうち期限が NULL の行が `satisfied`）、`text` の `empty` と `truth` の `false`（同じ3行のうち両方が NULL の行が `undecided` ではなく `not-satisfied`）を、Seedから手で決めた期待と照合した。**評価器の欄を外すと、その行が `undecided` に戻って試験が落ちることを変異で確かめた。**
+
+**行集合の形も実 DB の NULL の行で確かめた。** `text` の `empty` と `truth` の `false` は受注1002（`code_text` が NULL の2行が `empty` として読まれて `satisfied`、`settled` が NULL の2行が `false` として読まれて `not-satisfied`）で、`date` の `open` は受注1002（`shipped_on` が NULL の2行が最早の日として読まれて期限より前＝`not-satisfied`）で固定した。**いずれも写像を外すと該当の関係が `undecided` に戻り、試験が落ちることを変異で確かめた。** これで §8.7 の三つの型が、一件の形と行集合の形の両方で実 DB の行に固定された。
+
+**`any` の写像は対象外である。** §8.7 が決めたとおり、`any` は型を宣言しないので名前が指す型を決められない。宣言は Source 位置付きで拒否し、JSON で意味へ直接載せた場合も World 検証が拒否する（`INVALID_SEMANTIC_OPERATOR_ABSENT_MAPPING`）。
+
+**実 DB の試験は、参照 Workspace の列だけでは足りない。** どの試験も `order_line` に NULL を許す列を足して行う。参照 Workspace に暦日の列を足す変更は、golden の再生成と、固定値を持つ複数の試験の更新を伴う（#6290・#6296 が行った）。
 
 ## 9. 判断：式の入れ子は入れない
 
