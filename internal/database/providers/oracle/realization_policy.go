@@ -24,6 +24,10 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 		return "CLOB", nil
 	case persistence.StorageDateTimeTZ:
 		return "TIMESTAMP WITH TIME ZONE", nil
+	case persistence.StorageDate:
+		// Oracle has no day type: a calendar day is stored as text in the form
+		// YYYY-MM-DD, the convention decision section 7 states.
+		return "VARCHAR2(10)", nil
 	case persistence.StorageDecimal:
 		return "NUMBER", nil
 	case persistence.StorageJSON:

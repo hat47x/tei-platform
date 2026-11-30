@@ -28,6 +28,10 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 		return "TEXT", nil
 	case sqlgen.StorageDateTimeTZ:
 		return "TEXT", nil
+	case sqlgen.StorageDate:
+		// SQLite has no day type: a calendar day is stored as text in the form
+		// YYYY-MM-DD, the convention decision section 7 states.
+		return "TEXT", nil
 	case sqlgen.StorageDecimal:
 		return "TEXT", nil
 	case sqlgen.StorageJSON:
@@ -41,7 +45,7 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	switch storage {
 	case sqlgen.StorageInt64, sqlgen.StorageVarchar, sqlgen.StorageText,
-		sqlgen.StorageDateTimeTZ, sqlgen.StorageDecimal, sqlgen.StorageJSON:
+		sqlgen.StorageDateTimeTZ, sqlgen.StorageDate, sqlgen.StorageDecimal, sqlgen.StorageJSON:
 		return true
 	default:
 		return false
