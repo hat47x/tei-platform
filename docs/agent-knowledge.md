@@ -1,6 +1,6 @@
 # 開発知識の蓄積と自律開発
 
-[AGENTS.md](../AGENTS.md)から参照する。開発の途中で得た知見を、次の担当が再利用できる形に育てるための規約と索引である。個々の作業の履歴や製品仕様の第二の正本は作らない。
+[AGENTS.md](../AGENTS.md)から参照する。開発の途中で得た知見を、次の担当が再利用できる形に育てるための規約と索引である。個々の作業の履歴や製品仕様の第二の正本は作らない。文書の書き方・構成は[文書品質](documentation-quality.md)と[命名規則](naming.md)、作業の進め方は[作業ガイド](agent-development-guide.md)に従う。
 
 ## 1. 知見を残す責務
 
@@ -45,6 +45,7 @@
 
 | 適用場面 | 教訓・参照先 |
 | --- | --- |
+| 文書の置き場所・構成を決めるとき | 優先順位は[plan/NOW.md](../plan/NOW.md)、構成と導線は[plan/README.md](../plan/README.md)と[作業ガイド](agent-development-guide.md)、書き方は[文書品質](documentation-quality.md)。入口文書（`README.md`・`AGENTS.md`・`plan/NOW.md`・各ガイド）は相互にリンクして到達できる状態を保つ |
 | 複数担当で同じ変更を進めている | 実DB試験の[PR #6100](https://github.com/hat47x/tei-platform/pull/6100)と[PR #6101](https://github.com/hat47x/tei-platform/pull/6101)、presence 読者の[PR #6108](https://github.com/hat47x/tei-platform/pull/6108)と[PR #6109](https://github.com/hat47x/tei-platform/pull/6109)、行集合 presence の[PR #6123](https://github.com/hat47x/tei-platform/pull/6123)と[PR #6125](https://github.com/hat47x/tei-platform/pull/6125)、行集合の例のセルの[PR #6129](https://github.com/hat47x/tei-platform/pull/6129)・[PR #6130](https://github.com/hat47x/tei-platform/pull/6130)・[PR #6131](https://github.com/hat47x/tei-platform/pull/6131)が、それぞれ同じファイル・目的で併存した。着手時だけでなくPRを作る直前と次の作業選定時にも、関連セッション・開いているPR・実効leaseを照合し、既存PRへpushして使い回すか新規PRかを決める。重複したら片方を閉じ、残す側の検証を記録する。長く開いた機能PRは、関連する別PRが統合された時点で差分の意味が変わるため、統合前に最新mainで再検収する。[作業ガイド §6](agent-development-guide.md#6-ai協業と作業別ガイド) |
 | 実DBの読みと更新の検証 | [NOW](../plan/NOW.md)の第一Web到達点。実DB読取り、画面表示、業務更新・Commit・Receiptを混同せず、実際の操作経路と独立Expectedで確かめる |
 | Source移動・保存競合 | [#4583](https://github.com/hat47x/tei-platform/issues/4583)と[NOW](../plan/NOW.md)のStudio到達点。原byteの一致と書込資格・現在位置・履歴の検出を区別する |
@@ -54,6 +55,11 @@
 | DSHセッションの活動を機械で読む | `tools/dsh-session-evidence/collect-session.mjs` は永続Session Log（`session.v4.jsonl.zstd`）の**全zstd frame**を展開し、Tool call↔result相関・TEI argv分類・Skill記録を出す。単一frame復号は先頭だけを返す偽陰性になる。CLI呼出は `tei.exe` だけでなく `go run ./cmd/tei` も数える（`viaGoRun`）。収集は観測であり、正答・意味受理・権限の証明ではない（[#2509](https://github.com/hat47x/tei-platform/issues/2509)）。回帰テストは `tools/repository-node-tests` が `go test ./...` の一部として実行する |
 | 未参照のNode試験を`go test`へ接続する | 接続すると、ローカル（Windows）で通っていた試験がLinux CIで落ちる。2026-11-29に、`dsh-session-evidence` の3ファイルを接続したところ、launcher探索がWindows専用（`dsh.cmd`と`C:\Users\...`のインストール先）で2件、`zlib.zstdCompressSync` 非対応のNodeでは2件が落ちた。接続前に (1) `process.platform` 依存をskip条件へ、(2) `path.delimiter`で区切りを組む、(3) 使うNode APIの下限をREADMEへ書く、を確認する。CIは`repository-health`の`go test ./...`で拾う（[PR #6137](https://github.com/hat47x/tei-platform/pull/6137)） |
 | 語を列挙する一覧を書き換える | ヒント文と受入判定が**同じ一覧**を読む設計では、一覧の重複は利用者に見える案内の誤りになる。`internal/syntax/rule_authoring.go` の `acceptedOperatorInputWords` は typed 語の追加時に同じ4語を2度並べ、型の書き違えに対するヒントが `…, any, presence, date, text, truth, any` と読まれていた。一覧が同じ語を2度持たないことを固定する独立Expectedを持つ（[PR #6153](https://github.com/hat47x/tei-platform/pull/6153)） |
+| 検査が対象を黙って飛ばす形 | 検査は、対象を読めなかったときに**落ちる**か**飛ばす**かを決めておく必要がある。`.github/workflows/*.yml` を読む4つの検査（`paths` が追跡ファイルに一致するか・package の被覆・required 名のファイル被覆・required 名の共有fixture被覆）は、`parseWorkflowTriggers` が読めない workflow を `continue` で飛ばしていた。さらに `parseWorkflowTriggers` は `on:` を行の完全一致で探すため、**CRLF の checkout では全 workflow が『on: が無い』と解釈されて検査が素通り**した（Windows の手元だけ緑、LF の CI では出ない差）。#6311 が正規化を解析側へ移し、#6320 が『読めない workflow は理由つきで登録』＋『解析できた件数の下限』を固定し、#6329 が解析が読まないトリガのキー（`paths-ignore` 等）も登録制にした。**検査を足すときは、対象を読めなかった場合に落ちることを独立Expectedで固定する**（空振りガードだけでなく、『対象件数の下限』か『読めない対象の登録制』を持つ）。入力の表記（改行・引用符・別形式）は、解析側で正規化する |
+| 文書が自分に課した規則（行数上限・一覧の完全性） | 散文だけの規則は破られても誰も落ちない。`plan/NOW.md` の「100行以内に保つ」は長く散文だけで、超えてもCIは緑だった（[PR #6231](https://github.com/hat47x/tei-platform/pull/6231) が独立Expectedを追加）。同じ形として、`tools/README.md` の「全ディレクトリを載せる」は2度破れたので `tools/repository-plan-check` が検査する（#2333・#3683）。**文書に「〜以内」「全件」と書いたら、その文書自身を対象にする検査があるかを確かめる**。単位・対象（行数か文字数か、git追跡か作業ディレクトリか）を検査側で決め、上限そのものをExpectedにする（今日の値ではない） |
+| 追跡される作業用ファイル | セッションがリポジトリ直下へ作業用のファイル（コミットメッセージの下書き等）を置いたまま PR を作る例が観測された（未マージ PR の差分に `msg223.txt`）。直下の追跡パスを宣言一覧と照合する検査を `tools/repository-architecture-check` に足した（未宣言はFAIL、一覧にあるのに追跡されていないパスもFAIL）。**スクラッチは一時ディレクトリか既存ディレクトリへ置き、直下へ足すときは理由を書いて一覧へ入れる**（[PR #6237](https://github.com/hat47x/tei-platform/pull/6237)） |
+| 共有fixtureを読む試験と `paths:` | 試験が読むfixture（`reference/workspace` など）が workflow の `paths:` に無いと、fixture の変更で job が起動せず、その fixture を写して読む試験が**静かに壊れたまま統合される**。2026-11-30 に #6290 が `reference/workspace` へ暦日の属性を宣言したとき、postgres スイートの `paths:` に `reference/workspace` が1件も無く、実DB試験8件が main で FAIL したまま次の変更へ進んだ（修正は後追いの複数PR）。`tools/repository-architecture-check` が、required の試験の `filepath.Join` リテラルからfixtureディレクトリを解決し、その workflow の `paths:` が覆うことを検査する（[PR #6301](https://github.com/hat47x/tei-platform/pull/6301)）。**共有fixtureを読む試験を required にするときは、fixture も `paths:` に入れる**。限界は変数経由で渡したルート配下のfixture（リテラルでない `filepath.Join` は読まない） |
+| 管理文書の整理は段階的に、パスを変えずに行う | `plan/` は27.6MB・892 markdown・`plan/evidence/` だけで2,027ファイルある。Step 5 Preview の委任調査で、**ファイルの移動・改名は他作業を止めてでも実施すべきでない**と結論された。CIの`paths:`フィルタ・`git rev-parse HEAD:plan/...`・`python3 -B plan/fixtures/...`・Go試験の`os.ReadFile`が合計134箇所で実ファイルパスを指名しており、移動すると**どのワークフローも失敗せず黙って発火しなくなる**（PRは緑のまま通り、統合後に欠落に気づく）。さらに `plan/README.md` の方針は「案内を削除するときは参照元をすべて確認する。未確認の参照元がある間は案内を削除しない」なので、移動しても旧パスのスタブが残り導線は増えるだけになる。**得られる価値（導線・重複・staleness）の大半はパス不変で達成できる**。実施済み: 入口文書の相互リンク（#6231）、未案内ディレクトリのREADME新設と導線（#6231）、`docs/README.md` から、実在しない監査ディレクトリの案内行を外す（#6231）、`plan/NOW.md` の100行上限を機械検査にする（#6231）、健全性確認の各段の意味と診断コードの命名・ラチェット対処（#6247） |
 
 ## 5. 運用の改善
 

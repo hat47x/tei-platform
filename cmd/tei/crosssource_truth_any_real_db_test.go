@@ -1,0 +1,231 @@
+//go:build !tei_order_only && !tei_repair_only
+
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// `plan/NOW.md` road item 5's next product change, after #6196 and #6206: the
+// remaining two kinds of typed input are `truth` and `any`. This test puts their
+// operator declarations in one `*.tei.md` and the rules that name them in
+// another, and asks the shipped CLI for the answers on rows PostgreSQL returned.
+//
+// The expectations are written from the seed and the contract, not read back
+// from the run:
+//
+//	row 1: settled true,  item_code A-100
+//	row 2: settled false, item_code B-200
+//	row 3: settled null,  item_code C-300
+//
+// `is_settled` takes one truth input, so row 1 is satisfied, row 2 is not, and
+// row 3 holds no value and is undecided (its reason names the attribute).
+//
+// `any_equals` compares the row's `item_code` with the quoted text "A-100": row
+// 1 is satisfied, row 2 is not, and row 3's code is the text "C-300", which is not
+// equal to "A-100".
+const truthAnyDatabase = "tei_destination_order_e2e"
+
+const truthAnyOperatorDocument = "```tei\n" +
+	"namespace sales\n" +
+	"\n" +
+	"operator sales.is_settled:\n" +
+	"  takes value: truth\n" +
+	"\n" +
+	"operator sales.any_equals:\n" +
+	"  takes value: any\n" +
+	"  takes other: any\n" +
+	"```\n"
+
+const truthAnyRuleDocument = "```tei\n" +
+	"namespace sales\n" +
+	"\n" +
+	"rule sales.order_line.settled_ok:\n" +
+	"  sales.order_line.settled is sales.is_settled\n" +
+	"\n" +
+	"rule sales.order_line.code_is_a100_as_any:\n" +
+	"  sales.order_line.item_code is sales.any_equals other: \"A-100\"\n" +
+	"```\n"
+
+// truthAnyWorkspace copies the reference Workspace, adds the boolean column, and
+// writes the operator declarations and the rules into two different documents.
+func truthAnyWorkspace(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"settled", "sales.order_line.settled"},
+	)
+
+	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
+	data, err := os.ReadFile(dataPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const attributes = "    attribute unitPrice type std.money\n"
+	edited := replaceOnce(t, string(data), attributes,
+		attributes+"    attribute settled type std.boolean\n")
+	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The Query has to return the column; without it the reader would report the
+	// attribute as not read, which is a different state from "no value".
+	installOrderLineResultColumns(t, root,
+		[2]string{"settled", "sales.order_line.settled"},
+	)
+
+	manifest := filepath.Join(root, "tei.workspace.yaml")
+	content, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsBytes(content, "languages:") {
+		t.Fatal("the reference Workspace already selects a language")
+	}
+	additions := "languages:\n  - tei.authoring/v1\n" +
+		"implementations:\n" +
+		"  - operator: sales.is_settled\n    use: tei.truth.is-true\n" +
+		"  - operator: sales.any_equals\n    use: tei.any.same-as\n"
+	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-truthany-operator.tei.md"),
+		[]byte(truthAnyOperatorDocument), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-truthany-rules.tei.md"),
+		[]byte(truthAnyRuleDocument), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application := filepath.Join(root, "applications", "order-entry", "application.tei")
+	appContent, err := os.ReadFile(application)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = "    uses validation sales.order_line.quantity_positive\n"
+	editedApp := replaceOnce(t, string(appContent), anchor,
+		anchor+
+			"    uses validation sales.order_line.settled_ok\n"+
+			"    uses validation sales.order_line.code_is_a100_as_any\n")
+	if err := os.WriteFile(application, []byte(editedApp), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// A truth input and an `any` input, both declared in another document than the
+// rules and both read from the row's own columns, are answered per row for rows
+// PostgreSQL returned.
+func TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows(t *testing.T) {
+	const databaseName = truthAnyDatabase
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; real PostgreSQL read not run")
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to modify the database without the disposable-database confirmation %q", databaseName)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot open the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actual string
+	if err := db.QueryRow("select current_database()").Scan(&actual); err != nil || actual != databaseName {
+		t.Fatalf("expected %q, got %q: %v", databaseName, actual, err)
+	}
+	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
+		t.Fatal(err)
+	}
+	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"settled boolean"}})
+	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
+	if _, err := db.Exec(`
+		insert into public.order_lines
+			(order_line_id, order_id, line_number, item_code, quantity, unit_price, settled)
+		values
+			(1, 1001, 1, 'A-100', 2, 100, true),
+			(2, 1001, 2, 'B-200', 0, 250, false),
+			(3, 1001, 3, 'C-300', 5, 0,   null)
+	`); err != nil {
+		t.Fatalf("cannot seed the truth and any columns: %v", err)
+	}
+	// The seeded values are the source of the expectations, so a change to them
+	// shows up as a wrong expectation rather than as a silently different read.
+	for i, want := range []struct {
+		code    string
+		settled sql.NullBool
+	}{
+		{code: "A-100", settled: sql.NullBool{Bool: true, Valid: true}},
+		{code: "B-200", settled: sql.NullBool{Bool: false, Valid: true}},
+		{code: "C-300", settled: sql.NullBool{}},
+	} {
+		var code string
+		var settled sql.NullBool
+		if err := db.QueryRow(`select item_code, settled from public.order_lines where order_line_id = $1`,
+			i+1).Scan(&code, &settled); err != nil {
+			t.Fatal(err)
+		}
+		if code != want.code || settled != want.settled {
+			t.Fatalf("row %d read (%q, %v), want (%q, %v)", i+1, code, settled, want.code, want.settled)
+		}
+	}
+
+	root := truthAnyWorkspace(t)
+	binary := buildCLIForLifecycle(t)
+	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
+		t.Fatalf("the Workspace whose rules name operators from another source did not validate: %s%s",
+			validated.stdout, validated.stderr)
+	}
+	t.Setenv("TEI_VIEW_PG_DSN", dsn)
+	got := runCLIProcessWithStreams(t, binary,
+		"view", "-workspace", root, "-application", "order_entry",
+		"-pattern", "order_entry.order_lines", "-environment", "development",
+		"-input", "order_id=1001", "-format", "json",
+	)
+	if got.code != 0 {
+		t.Fatalf("the read failed: %s%s", got.stdout, got.stderr)
+	}
+	if containsBytes([]byte(got.stdout), dsn) {
+		t.Fatal("the database connection string appeared in the JSON output")
+	}
+	var report struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Coverage string                       `json:"coverage"`
+			PerRow   map[string]map[string]string `json:"perRow"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
+		t.Fatalf("cannot read the report: %v\n%s", err, got.stdout)
+	}
+	if !report.OK {
+		t.Fatalf("the read did not succeed: %s", got.stdout)
+	}
+	if report.Result.Coverage != "complete" {
+		t.Fatalf("coverage=%q, want complete", report.Result.Coverage)
+	}
+
+	for key, want := range map[string]map[string]string{
+		"1": {"sales.order_line.settled_ok": "satisfied", "sales.order_line.code_is_a100_as_any": "satisfied"},
+		"2": {"sales.order_line.settled_ok": "not-satisfied", "sales.order_line.code_is_a100_as_any": "not-satisfied"},
+		"3": {"sales.order_line.settled_ok": "undecided", "sales.order_line.code_is_a100_as_any": "not-satisfied"},
+	} {
+		answers, present := report.Result.PerRow[key]
+		if !present {
+			t.Fatalf("row %s has no answers: %+v", key, report.Result.PerRow)
+		}
+		for ruleID, expected := range want {
+			if answers[ruleID] != expected {
+				t.Fatalf("row %s %s=%q, independently expected %q", key, ruleID, answers[ruleID], expected)
+			}
+		}
+	}
+}

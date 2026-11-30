@@ -62,7 +62,13 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // order_entry.order_lines now states `covers sales.order.lines`. Previous
 // digest 435b687ed763cd9680901b0c76e198f70c2058a408162527ec809b3e54fb3091 is
 // historical; the new one was measured by this test with only that line added.
-const referenceLoadFingerprintOnOriginMain = "528b511b50b9e5e0f3687f5641045ca3eb1149c255e097070d86b64c11654268"
+// Recompute for NOW.md road 5: the reference Workspace declares
+// `sales.order_line.shippedOn` of type std.date, so a `date` operator can be
+// decided from the reference data. Previous digest
+// 528b511b50b9e5e0f3687f5641045ca3eb1149c255e097070d86b64c11654268 is
+// historical; the new one was measured by this test with only that attribute
+// added and the reference golden regenerated.
+const referenceLoadFingerprintOnOriginMain = "aec773c7cc7896d1519ca9b9df404b151eb70805b02f12773c468d698586a171"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

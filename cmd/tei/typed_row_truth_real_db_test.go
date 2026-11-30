@@ -53,17 +53,7 @@ func TestARowScopedTruthRuleDecidesRealPostgresRows(t *testing.T) {
 	// `flag_note` is a `boolean` column, so the driver hands back a bool and not
 	// a number. NULL is left out of the seed on purpose: a row that holds no
 	// value is a different case, pinned below in its own order.
-	if _, err := db.Exec(`create table public.order_lines (
-		order_line_id bigint primary key,
-		order_id bigint not null,
-		line_number bigint not null,
-		item_code varchar not null,
-		quantity numeric(12,3) not null,
-		unit_price numeric(12,2) not null,
-		flag_note boolean not null
-	)`); err != nil {
-		t.Fatal(err)
-	}
+	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"flag_note boolean not null"}})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	if _, err := db.Exec(`
 		insert into public.order_lines
@@ -114,6 +104,10 @@ func TestARowScopedTruthRuleDecidesRealPostgresRows(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"flag_note", "sales.order_line.flag_note"},
+	)
 	installRowTruthRule(t, root)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying the row truth rule did not validate: %s%s",
@@ -168,29 +162,9 @@ func installRowTruthRule(t *testing.T, root string) {
 
 	// 2. The Query returns the column. Without this the reader reports the
 	// attribute as not read, which is a different state from a truth.
-	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
-	sqlText, err := os.ReadFile(sqlPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const column = "    unit_price\n"
-	editedSQL := replaceOnce(t, string(sqlText), column, "    unit_price,\n    flag_note\n")
-	if err := os.WriteFile(sqlPath, []byte(editedSQL), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 3. The mapping, so the column reaches the attribute.
-	realizationPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.tei")
-	realization, err := os.ReadFile(realizationPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const mapping = "        column unit_price -> sales.order_line.unit_price\n"
-	editedRealization := replaceOnce(t, string(realization), mapping,
-		mapping+"        column flag_note -> sales.order_line.flag_note\n")
-	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	installOrderLineResultColumns(t, root,
+		[2]string{"flag_note", "sales.order_line.flag_note"},
+	)
 
 	// 4. The operator and the rule.
 	document := "# 明細すべての印\n\n" +

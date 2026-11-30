@@ -14,6 +14,7 @@ import "testing"
 // projected as if only one declaration existed.
 func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	model := NewThreeElementModel("probe", "Probe")
+	model.Effect = "not-a-read-only-effect"
 
 	// One data element breaks the data rules: no id, no name, an attribute with
 	// no id and a duplicated attribute id, a relation with no target, a relation
@@ -26,6 +27,9 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 				{ID: "", Name: "Order ID", Type: "text"},
 				{ID: "dup_attr", Name: "A", Type: "text"},
 				{ID: "dup_attr", Name: "B", Type: "text"},
+				{ID: "no_type", Name: "No type"},
+				{ID: "nullable_key", Name: "Nullable key", Type: "text", Key: true, Nullable: true},
+				{ID: "bad_type", Name: "Bad type", Type: "not-a-declared-type"},
 			},
 			Relations: []DataRelation{
 				{ID: "r_kind", TargetID: "missing", Kind: "not-a-kind"},
@@ -37,6 +41,11 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 			},
 			CompositeKey: []string{"absent"},
 		},
+		// A duplicated top-level id in each kind. These three codes were emitted
+		// but absent from this closed set, so the set said "32" while Validate
+		// emitted 35 (#6241).
+		{ID: "dup_top", Name: "second data with dup_top"},
+		{ID: "dup_top", Name: "third data with dup_top"},
 	}
 
 	// One function breaks the function rules: no id, no name, an operation on
@@ -48,15 +57,19 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 			Operations: []FunctionOperation{{DataID: "missing", Operations: "X"}},
 			Invokes:    []string{"missing"},
 		},
+		{ID: "dup_fn", Name: "A"},
+		{ID: "dup_fn", Name: "B"},
 	}
 
 	// One business element breaks the business rules: no id, no name, an
 	// activity with no id, and an activity referencing a missing function.
 	model.BusinessElements = []BusinessElement{
 		{
-			ID: "", Name: "",
+			ID: "", Name: "", Role: "not-a-declared-role",
 			Activities: []BusinessActivity{{ID: "", FunctionIDs: []string{"missing"}}},
 		},
+		{ID: "dup_bus", Name: "A"},
+		{ID: "dup_bus", Name: "B"},
 	}
 
 	// A cross reference with no id, one whose ends do not resolve, and a
@@ -73,6 +86,7 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	model.CRUDDefinitions = []CRUDDefinition{
 		{ID: "crud_unknown", FunctionID: "missing", DataID: "missing"},
 		{ID: "crud_empty", FunctionID: "missing", DataID: "missing"},
+		{ID: "bad_source", FunctionID: "missing", DataID: "missing", Read: true, Source: "not-a-declared-source"},
 		{ID: "dup_crud", FunctionID: "missing", DataID: "missing"},
 		{ID: "dup_crud", FunctionID: "missing", DataID: "missing"},
 	}
@@ -101,12 +115,21 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 		"EMPTY_CRUD_DEFINITION":           false,
 		"UNKNOWN_RELATION_KIND":           false,
 		"MISSING_RELATION_KIND":           false,
+		"EMPTY_ATTRIBUTE_TYPE":            false,
+		"NULLABLE_KEY_ATTRIBUTE":          false,
 		"UNKNOWN_CROSS_REF_KIND":          false,
+		"UNKNOWN_MODEL_EFFECT":            false,
 		"DUPLICATE_ATTRIBUTE_ID":          false,
 		"DUPLICATE_RELATION_ID":           false,
 		"EMPTY_RELATION_ID":               false,
 		"DUPLICATE_CROSS_REF_ID":          false,
 		"DUPLICATE_CRUD_ID":               false,
+		"DUPLICATE_DATA_ID":               false,
+		"DUPLICATE_FUNCTION_ID":           false,
+		"DUPLICATE_BUSINESS_ID":           false,
+		"UNKNOWN_ATTRIBUTE_TYPE":          false,
+		"UNKNOWN_BUSINESS_ROLE":           false,
+		"UNKNOWN_CRUD_SOURCE":             false,
 	}
 	for _, diagnostic := range model.Validate() {
 		if _, tracked := want[diagnostic.Code]; tracked {
@@ -132,8 +155,12 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"EMPTY_CROSS_REF_ID", "UNKNOWN_CROSS_REF_FROM", "UNKNOWN_CROSS_REF_TO",
 		"UNKNOWN_CRUD_FUNCTION", "UNKNOWN_CRUD_DATA", "EMPTY_CRUD_DEFINITION",
 		"UNKNOWN_RELATION_KIND", "MISSING_RELATION_KIND", "UNKNOWN_CROSS_REF_KIND",
+		"EMPTY_ATTRIBUTE_TYPE", "NULLABLE_KEY_ATTRIBUTE",
+		"UNKNOWN_MODEL_EFFECT",
 		"DUPLICATE_ATTRIBUTE_ID", "DUPLICATE_RELATION_ID", "EMPTY_RELATION_ID",
 		"DUPLICATE_CROSS_REF_ID", "DUPLICATE_CRUD_ID",
+		"DUPLICATE_DATA_ID", "DUPLICATE_FUNCTION_ID", "DUPLICATE_BUSINESS_ID",
+		"UNKNOWN_ATTRIBUTE_TYPE", "UNKNOWN_BUSINESS_ROLE", "UNKNOWN_CRUD_SOURCE",
 	}
 	covered := map[string]bool{}
 	for _, code := range declared {
@@ -142,7 +169,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 29 {
+	if len(covered) != 38 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }

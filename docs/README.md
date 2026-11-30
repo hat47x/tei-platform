@@ -22,6 +22,7 @@
 | 現在どこまで動くか | [現在の実装状況](status.md) | [TEIの計画](../plan/README.md) |
 | 実際に動かす | [TEIを動かす](getting-started.md) | [現在の実装状況](status.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |
+| 出荷する Operator の実装を一つ足す | [Operator 実装の追加手順](adding-an-operator.md) | [規則の正規形とOperator署名](../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) |
 | 安全性と権限の境界 | [安全性](security.md) | [全体構成の読み方](architecture-reading-guide.md) |
 | 用語と命名 | [TEIの名称と共通用語](naming.md) | [TEIの考え方](overview.md) |
 | 文書の執筆と確認 | [TEI文書品質ガイド](documentation-quality.md) | [`AGENTS.md`](../AGENTS.md) |
@@ -60,7 +61,8 @@ TEIでは、説明、要求、設計判断、計画、検証根拠を一つの�
 | `docs/status.md` | 現在の実装と検証根拠の状態を示す | 更新される現状記録 |
 | `reference/` / `tools/` | 設計上の仮説を実例と確認用のツールで検証する | 参照実装と実行可能な検証根拠 |
 | [`docs/conformance/README.md`](conformance/README.md) | 実装に結び付いた準拠条件の確認 | 特定の実装版・検査範囲について、コードと検査への対応を説明 |
-| `docs/audits/` | 特定時点の監査結果を保管する | 監査記録。全体構成の正本ではない |
+
+監査結果は、`docs/` に個別の監査・検討記録を置かず、`plan/` 配下の該当文書（[`plan/evidence/`](../plan/evidence/README.md)・[`plan/evaluations/`](../plan/evaluations/README.md)）で管理します。
 
 `architecture-reading-guide.md`、`business-system-design-reading-guide.md`、`design-synthesis-reading-guide.md`、`requirements/README.md`は、正本の代わりとなるものではありません。背景や失敗例、要求同士のつながりを理解するための案内です。
 

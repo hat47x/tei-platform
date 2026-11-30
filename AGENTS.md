@@ -23,9 +23,11 @@ Codex・Claude Code・DSH・Step Codeなど、すべての開発エージェン�
 
 | 作業 | 参照先 |
 | --- | --- |
-| リポジトリの構成、参照Workspace、開発・検証コマンド、非公開資料の扱い | [エージェント作業ガイド](docs/agent-development-guide.md) §§1–3 |
+| リポジトリの構成、参照Workspace、開発・検証コマンド、非公開資料の扱い | [エージェント作業ガイド](docs/agent-development-guide.md) §§1–3、[plan/README.md](plan/README.md)（plan/ 配下の索引と役割） |
 | Git、PR、CI、統合 | [CONTRIBUTING.md](CONTRIBUTING.md)、[作業ガイド §5](docs/agent-development-guide.md#5-変更検証統合の規約) |
 | 製品の構成と実装状況 | [アーキテクチャ](docs/architecture.md)、[実装状況](docs/status.md) |
+| 実装と設計の原則 | [作業ガイド](docs/agent-development-guide.md) §3 |
+| 出荷する Operator 実装を一つ足す | [追加手順](docs/adding-an-operator.md)（宣言・登録・例・試験・CI・状態の更新） |
 | Web・Studio・CSS・Wails | [作業ガイド §4](docs/agent-development-guide.md#4-webstudiocssの実装規約)、[Web標準UI設計](plan/design/WEB_STANDARD_COMPONENT_AND_AGENT_HARNESS_2026-11.md) |
 | DSH・他セッション参照・仕様循環・三要素分析 | [作業ガイド §6](docs/agent-development-guide.md#6-ai協業と作業別ガイド) |
 | AI委任・レビュー・エスカレーション・Step Code | [ロール委任運用ガイド](tools/reference-external-role-dispatcher/AGENT_ROLE_AND_STEP_CODE_OPERATIONS.md) |

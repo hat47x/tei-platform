@@ -22,6 +22,7 @@ data OrderLine {
     attribute itemCode type std.code
     attribute quantity type std.decimal
     attribute unitPrice type std.money
+    attribute shippedOn type std.date
 }
 
 capability sales.order.submit {

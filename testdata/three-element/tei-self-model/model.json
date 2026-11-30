@@ -1,0 +1,1657 @@
+{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "tei-three-element-subsystem",
+  "name": "TEI three-element subsystem (self-description)",
+  "description": "The `tei three-element` read-only CLI and internal/threeelement described with the three-element method. Every declaration here is backed by a Go type or a CLI subcommand in this repository; nothing is added that the implementation does not hold.",
+  "authorityLimits": [
+    "self-description-is-a-read-only-projection-of-the-implementation",
+    "declaring-an-element-does-not-authorize-a-write",
+    "this-model-does-not-assert-owner-acceptance"
+  ],
+  "dataElements": [
+    {
+      "id": "threeElementModel",
+      "name": "Three-element model document",
+      "description": "ThreeElementModel: schemaVersion, effect, modelId, name, dataElements, functionElements, businessElements, crossReferences, crudDefinitions. The document the model-reading subcommands read; the REA subcommands decode external evidence instead.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "effect",
+          "name": "Effect",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "name",
+          "name": "Model name",
+          "type": "text"
+        },
+        {
+          "id": "description",
+          "name": "Description",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
+    },
+    {
+      "id": "dataElementDeclaration",
+      "name": "Data element declaration",
+      "description": "DataElement: the Data model's identity, attributes, relations and composite key.",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text"
+        },
+        {
+          "id": "description",
+          "name": "Description",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "compositeKey",
+          "name": "Composite key",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ],
+      "relations": [
+        {
+          "id": "data-has-attribute",
+          "name": "declares",
+          "targetId": "dataAttributeDeclaration",
+          "kind": "one-to-many",
+          "directed": true
+        },
+        {
+          "id": "data-has-relation",
+          "name": "declares",
+          "targetId": "dataRelationDeclaration",
+          "kind": "one-to-many",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "dataAttributeDeclaration",
+      "name": "Data attribute declaration",
+      "description": "DataAttribute: id, name, type, nullable, key. Type and key/nullable consistency are judged by Validate.",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text"
+        },
+        {
+          "id": "type",
+          "name": "Type",
+          "type": "text"
+        },
+        {
+          "id": "nullable",
+          "name": "Nullable",
+          "type": "boolean"
+        },
+        {
+          "id": "key",
+          "name": "Key",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ]
+    },
+    {
+      "id": "dataRelationDeclaration",
+      "name": "Data relation declaration",
+      "description": "DataRelation: targetId, kind (closed vocabulary), directed, role.",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "targetId",
+          "name": "Target id",
+          "type": "text"
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "directed",
+          "name": "Directed",
+          "type": "boolean"
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ],
+      "relations": [
+        {
+          "id": "relation-to-data",
+          "name": "targets",
+          "targetId": "dataElementDeclaration",
+          "kind": "many-to-one",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "functionElementDeclaration",
+      "name": "Function element declaration",
+      "description": "FunctionElement: the Function model's identity, operations and invokes.",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text"
+        },
+        {
+          "id": "type",
+          "name": "Type",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "invokes",
+          "name": "Invokes",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ],
+      "relations": [
+        {
+          "id": "function-has-operation",
+          "name": "declares",
+          "targetId": "functionOperationDeclaration",
+          "kind": "one-to-many",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "functionOperationDeclaration",
+      "name": "Function operation declaration",
+      "description": "FunctionOperation: dataId and an operations letter subset of C,R,U,D.",
+      "attributes": [
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "dataId"
+      ],
+      "relations": [
+        {
+          "id": "operation-to-data",
+          "name": "targets",
+          "targetId": "dataElementDeclaration",
+          "kind": "many-to-one",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "businessElementDeclaration",
+      "name": "Business element declaration",
+      "description": "BusinessElement: the Business model's identity, role and activities.",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text"
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "activities",
+          "name": "Activities",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ],
+      "relations": [
+        {
+          "id": "business-has-activity",
+          "name": "declares",
+          "targetId": "businessActivityDeclaration",
+          "kind": "one-to-many",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "businessActivityDeclaration",
+      "name": "Business activity declaration",
+      "description": "BusinessActivity: id, name, functionIds and manual. Manual marks an activity a person performs without the system, which the contract keeps as a legitimate Function-less activity.",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text"
+        },
+        {
+          "id": "functionIds",
+          "name": "Function ids",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "manual",
+          "name": "Manual",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ],
+      "relations": [
+        {
+          "id": "activity-uses-function",
+          "name": "uses",
+          "targetId": "functionElementDeclaration",
+          "kind": "many-to-many",
+          "directed": true
+        },
+        {
+          "id": "activity-of-business",
+          "name": "belongs to",
+          "targetId": "businessElementDeclaration",
+          "kind": "many-to-one",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "crossReferenceDeclaration",
+      "name": "Cross reference declaration",
+      "description": "CrossReference: kind (closed vocabulary), from/to kind and id, role, directed.",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "fromKind",
+          "name": "From kind",
+          "type": "text"
+        },
+        {
+          "id": "fromId",
+          "name": "From id",
+          "type": "text"
+        },
+        {
+          "id": "toKind",
+          "name": "To kind",
+          "type": "text"
+        },
+        {
+          "id": "toId",
+          "name": "To id",
+          "type": "text"
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "directed",
+          "name": "Directed",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ]
+    },
+    {
+      "id": "crudDefinitionDeclaration",
+      "name": "CRUD definition declaration",
+      "description": "CRUDDefinition: one Function to Data mapping with create/read/update/delete and a source (declared, derived, inferred).",
+      "attributes": [
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text"
+        },
+        {
+          "id": "create",
+          "name": "Create",
+          "type": "boolean"
+        },
+        {
+          "id": "read",
+          "name": "Read",
+          "type": "boolean"
+        },
+        {
+          "id": "update",
+          "name": "Update",
+          "type": "boolean"
+        },
+        {
+          "id": "delete",
+          "name": "Delete",
+          "type": "boolean"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "id"
+      ],
+      "relations": [
+        {
+          "id": "crud-to-function",
+          "name": "names",
+          "targetId": "functionElementDeclaration",
+          "kind": "many-to-one",
+          "directed": true
+        },
+        {
+          "id": "crud-to-data",
+          "name": "names",
+          "targetId": "dataElementDeclaration",
+          "kind": "many-to-one",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "diagnosticDeclaration",
+      "name": "Diagnostic",
+      "description": "Diagnostic: code, severity (error, warning, info), message, subjectIds. Validate computes them from the model; a stored diagnostics field is not echoed.",
+      "attributes": [
+        {
+          "id": "code",
+          "name": "Code",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "severity",
+          "name": "Severity",
+          "type": "text"
+        },
+        {
+          "id": "message",
+          "name": "Message",
+          "type": "text"
+        },
+        {
+          "id": "subjectIds",
+          "name": "Subject ids",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "code"
+      ]
+    },
+    {
+      "id": "validationReport",
+      "name": "Validation report",
+      "description": "ValidationReport: ok, okScope (structural-diagnostics-only), counts, diagnostics, unusedData, notCovered and notCoveredReasons.",
+      "attributes": [
+        {
+          "id": "ok",
+          "name": "Ok",
+          "type": "boolean"
+        },
+        {
+          "id": "okScope",
+          "name": "Ok scope",
+          "type": "text"
+        },
+        {
+          "id": "errorCount",
+          "name": "Error count",
+          "type": "number"
+        },
+        {
+          "id": "warningCount",
+          "name": "Warning count",
+          "type": "number"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "notCoveredReasons",
+          "name": "Not covered reasons",
+          "type": "list"
+        },
+        {
+          "id": "crudConflictStatus",
+          "name": "crudConflictStatus",
+          "type": "text"
+        },
+        {
+          "id": "unusedData",
+          "name": "unusedData",
+          "type": "list"
+        },
+        {
+          "id": "opposingCrudPairs",
+          "name": "opposingCrudPairs",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "ok"
+      ],
+      "relations": [
+        {
+          "id": "report-has-diagnostic",
+          "name": "reports",
+          "targetId": "diagnosticDeclaration",
+          "kind": "one-to-many",
+          "directed": true
+        }
+      ]
+    },
+    {
+      "id": "crudTableRow",
+      "name": "CRUD table row",
+      "description": "CRUDTable: one Function/Data pair, derived from Function.Operations or stated by a CRUDDefinition; source says which.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "create",
+          "name": "Create",
+          "type": "boolean"
+        },
+        {
+          "id": "read",
+          "name": "Read",
+          "type": "boolean"
+        },
+        {
+          "id": "update",
+          "name": "Update",
+          "type": "boolean"
+        },
+        {
+          "id": "delete",
+          "name": "Delete",
+          "type": "boolean"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "derivedOperations",
+          "name": "Derived operations",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "conflictingDeclarations",
+          "name": "Conflicting declarations",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "diffResult",
+      "name": "Diff result",
+      "description": "DiffResult: added, removed, changed entries and ambiguousIdentities.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "beforeId",
+          "name": "Before id",
+          "type": "text"
+        },
+        {
+          "id": "afterId",
+          "name": "After id",
+          "type": "text"
+        },
+        {
+          "id": "added",
+          "name": "Added",
+          "type": "list"
+        },
+        {
+          "id": "removed",
+          "name": "Removed",
+          "type": "list"
+        },
+        {
+          "id": "changed",
+          "name": "Changed",
+          "type": "list"
+        },
+        {
+          "id": "ambiguousIdentities",
+          "name": "Ambiguous identities",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "beforeId",
+        "afterId"
+      ]
+    },
+    {
+      "id": "attemptEvidence",
+      "name": "Attempt evidence",
+      "description": "reacandidate.AttemptEvidence: evidenceId, operation, provider, subject, normalizedResult, limitations. The external contract boundary the REA subcommands decode.",
+      "attributes": [
+        {
+          "id": "evidenceId",
+          "name": "Evidence id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "operation",
+          "name": "Operation",
+          "type": "text"
+        },
+        {
+          "id": "provider",
+          "name": "Provider",
+          "type": "object"
+        },
+        {
+          "id": "subject",
+          "name": "Subject",
+          "type": "object"
+        },
+        {
+          "id": "normalizedResult",
+          "name": "Normalized result",
+          "type": "object"
+        },
+        {
+          "id": "limitations",
+          "name": "Limitations",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "rootDigestAgreement",
+          "name": "Root digest agreement",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "evidenceId"
+      ]
+    },
+    {
+      "id": "candidateSet",
+      "name": "Candidate set",
+      "description": "reacandidate.CandidateSet: schemaVersion, effect, attempt, candidates, unknowns, qualification, authorityLimits, fingerprint. A read-only projection that grants no acceptance.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "candidates",
+          "name": "Candidates",
+          "type": "list"
+        },
+        {
+          "id": "unknowns",
+          "name": "Unknowns",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "qualification",
+          "name": "Qualification",
+          "type": "text"
+        },
+        {
+          "id": "fingerprint",
+          "name": "Fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "effect",
+          "name": "Effect",
+          "type": "text"
+        },
+        {
+          "id": "attempt",
+          "name": "Attempt",
+          "type": "object"
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "crudSnapshotProjection",
+      "name": "CRUD snapshot projection",
+      "description": "CRUDSnapshotProjection plus the wrapper the CLI adds: schemaVersion, structuralOk and crudConflictStatus come from the envelope and the same model snapshot, not from the projection type. Consumers must not join a cell from one snapshot to origins from another.",
+      "attributes": [
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "rows",
+          "name": "Rows",
+          "type": "list"
+        },
+        {
+          "id": "origins",
+          "name": "Origins",
+          "type": "list"
+        },
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        },
+        {
+          "id": "crudConflictStatus",
+          "name": "CRUD conflict status",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint"
+      ]
+    },
+    {
+      "id": "crudCellInspection",
+      "name": "CRUD cell inspection",
+      "description": "CRUDCellInspection plus the wrapper the CLI adds: structuralOk and crudConflictStatus come from the same model snapshot as the cell.",
+      "attributes": [
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "row",
+          "name": "Row",
+          "type": "object"
+        },
+        {
+          "id": "facts",
+          "name": "Facts",
+          "type": "list"
+        },
+        {
+          "id": "sourceQualification",
+          "name": "Source qualification",
+          "type": "text"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        },
+        {
+          "id": "crudConflictStatus",
+          "name": "CRUD conflict status",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint",
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "crudFactOccurrence",
+      "name": "CRUD fact occurrence",
+      "description": "CRUDFactOccurrence: one declaration behind a CRUD cell. Positions are valid only against the input model revision and are not durable subject ids or Source locators.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionPosition",
+          "name": "Function position",
+          "type": "number",
+          "nullable": true
+        },
+        {
+          "id": "operationPosition",
+          "name": "Operation position",
+          "type": "number",
+          "nullable": true
+        },
+        {
+          "id": "definitionPosition",
+          "name": "Definition position",
+          "type": "number",
+          "nullable": true
+        },
+        {
+          "id": "definitionId",
+          "name": "Definition id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "text"
+        },
+        {
+          "id": "sourceLabel",
+          "name": "Source label",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind"
+      ]
+    },
+    {
+      "id": "crudCellOrigin",
+      "name": "CRUD cell origin",
+      "description": "CRUDCellOrigin: the original declarations underlying one Function/Data cell. It never normalizes, drops, or resolves conflicting declarations.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "facts",
+          "name": "Facts",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "businessFunctionCrossReference",
+      "name": "Business to function cross reference",
+      "description": "BusinessFunctionCrossReference: the Business activity and the Function it names, with both names resolved.",
+      "attributes": [
+        {
+          "id": "businessId",
+          "name": "Business id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "businessName",
+          "name": "Business name",
+          "type": "text"
+        },
+        {
+          "id": "activityId",
+          "name": "Activity id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "activityName",
+          "name": "Activity name",
+          "type": "text"
+        },
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "businessId",
+        "activityId",
+        "functionId"
+      ]
+    },
+    {
+      "id": "functionDataCrossReference",
+      "name": "Function to data cross reference",
+      "description": "FunctionDataCrossReference: one Function/Data pair with the four operations, the source that decided them, and the derived intent when an explicit declaration replaced it.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "text"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "conflictingDeclarations",
+          "name": "Conflicting declarations",
+          "type": "boolean"
+        },
+        {
+          "id": "derivedOperations",
+          "name": "Derived operations",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "businessDataCrossReference",
+      "name": "Business to data cross reference",
+      "description": "BusinessDataCrossReference: the Business→Data mapping derived through a Function chain, with the Function that carries it.",
+      "attributes": [
+        {
+          "id": "businessId",
+          "name": "Business id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "businessName",
+          "name": "Business name",
+          "type": "text"
+        },
+        {
+          "id": "activityId",
+          "name": "Activity id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "activityName",
+          "name": "Activity name",
+          "type": "text"
+        },
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
+        },
+        {
+          "id": "operations",
+          "name": "Operations",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "businessId",
+        "activityId",
+        "functionId",
+        "dataId"
+      ]
+    },
+    {
+      "id": "dataDataCrossReference",
+      "name": "Data to data cross reference",
+      "description": "DataDataCrossReference: one Data→Data relation with its relationId, so parallel relations that agree on endpoints stay distinguishable. The projection's order is total: source, target, then relation identity.",
+      "attributes": [
+        {
+          "id": "sourceId",
+          "name": "Source id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "sourceName",
+          "name": "Source name",
+          "type": "text"
+        },
+        {
+          "id": "relationId",
+          "name": "Relation id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "targetId",
+          "name": "Target id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "targetName",
+          "name": "Target name",
+          "type": "text"
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "directed",
+          "name": "Directed",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "sourceId",
+        "relationId",
+        "targetId"
+      ]
+    },
+    {
+      "id": "diffEntry",
+      "name": "Diff entry",
+      "description": "DiffEntry: one change between two models. Kind names whether it was added, removed or changed, and Category names what it is about (five element kinds or the model header).",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "before",
+          "name": "Before",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "after",
+          "name": "After",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "ambiguousIdentity",
+      "name": "Ambiguous identity",
+      "description": "AmbiguousIdentity: an identity one side of the comparison declares more than once. It states what the diff had to reduce and never chooses a winner.",
+      "attributes": [
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "id": "count",
+          "name": "Count",
+          "type": "number"
+        }
+      ],
+      "compositeKey": [
+        "side",
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "notCoveredReason",
+      "name": "Not covered reason",
+      "description": "NotCoveredReason: the reason one notCovered value is not judged. Reason is one of not-representable, not-judged or partially-judged, so a reader can tell 'no field can state it' from 'this report does not evaluate it'.",
+      "attributes": [
+        {
+          "id": "value",
+          "name": "Value",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "reason",
+          "name": "Reason",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "value"
+      ]
+    }
+  ],
+  "functionElements": [
+    {
+      "id": "validate",
+      "name": "three-element validate",
+      "type": "cli-subcommand",
+      "description": "Validation: structural diagnostics, unusedData, notCovered and notCoveredReasons.",
+      "operations": [
+        {
+          "dataId": "validationReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "notCoveredReason",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crud",
+      "name": "three-element crud",
+      "type": "cli-subcommand",
+      "description": "Derives the CRUD table from declared operations and CRUD definitions.",
+      "operations": [
+        {
+          "dataId": "crudTableRow",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crudSnapshot",
+      "name": "three-element crud-snapshot",
+      "type": "cli-subcommand",
+      "description": "Projects the CRUD table as a snapshot with a fingerprint.",
+      "operations": [
+        {
+          "dataId": "crudTableRow",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudSnapshotProjection",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudCellOrigin",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crudCell",
+      "name": "three-element crud-cell",
+      "type": "cli-subcommand",
+      "description": "Inspects one CRUD cell for a Function/Data pair, with an expected fingerprint.",
+      "operations": [
+        {
+          "dataId": "crudDefinitionDeclaration",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudCellInspection",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudFactOccurrence",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crossReference",
+      "name": "three-element cross-reference",
+      "type": "cli-subcommand",
+      "description": "Projects typed cross references resolved against the model.",
+      "operations": [
+        {
+          "dataId": "crossReferenceDeclaration",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "businessFunctionCrossReference",
+          "operations": "R"
+        },
+        {
+          "dataId": "functionDataCrossReference",
+          "operations": "R"
+        },
+        {
+          "dataId": "businessDataCrossReference",
+          "operations": "R"
+        },
+        {
+          "dataId": "dataDataCrossReference",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "diff",
+      "name": "three-element diff",
+      "type": "cli-subcommand",
+      "description": "Compares two model documents by identity and names the differing declaration fields.",
+      "operations": [
+        {
+          "dataId": "diffResult",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "diffEntry",
+          "operations": "R"
+        },
+        {
+          "dataId": "ambiguousIdentity",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "reaIntake",
+      "name": "three-element rea-intake",
+      "type": "cli-subcommand",
+      "description": "Reads external REA evidence and writes a candidate packet. It reads the three-element model only when -model is supplied.",
+      "operations": [
+        {
+          "dataId": "attemptEvidence",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "reaCandidates",
+      "name": "three-element rea-candidates",
+      "type": "cli-subcommand",
+      "description": "Reads external REA evidence and writes a candidate set. It does not read the three-element model or a candidate set.",
+      "operations": [
+        {
+          "dataId": "attemptEvidence",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "reaCompare",
+      "name": "three-element rea-compare",
+      "type": "cli-subcommand",
+      "description": "Compares two REA candidate sets. It does not read the three-element model.",
+      "operations": [
+        {
+          "dataId": "candidateSet",
+          "operations": "R"
+        }
+      ]
+    }
+  ],
+  "businessElements": [
+    {
+      "id": "modelAuthor",
+      "name": "Model author",
+      "role": "role",
+      "activities": [
+        {
+          "id": "writeModelDocument",
+          "name": "Write the model document",
+          "manual": true
+        },
+        {
+          "id": "runSubcommands",
+          "name": "Run the read-only subcommands",
+          "functionIds": [
+            "validate",
+            "crud",
+            "crudSnapshot",
+            "crudCell",
+            "crossReference",
+            "diff",
+            "reaIntake",
+            "reaCandidates",
+            "reaCompare"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "independentExpectedHolder",
+      "name": "Independent expected holder",
+      "role": "role",
+      "description": "The person who writes the expected values from the meaning of each rule, not from the implementation's output (method contract 33.4).",
+      "activities": [
+        {
+          "id": "writeNegativeCase",
+          "name": "Write a negative case by hand",
+          "manual": true
+        },
+        {
+          "id": "judgeFinding",
+          "name": "Judge whether a finding is correct",
+          "manual": true
+        }
+      ]
+    },
+    {
+      "id": "owner",
+      "name": "Owner",
+      "role": "role",
+      "description": "The role that accepts meaning. This model does not assert that acceptance happened; no field or subcommand reports it.",
+      "activities": [
+        {
+          "id": "decideVocabulary",
+          "name": "Decide a vocabulary or contract question",
+          "manual": true
+        }
+      ]
+    }
+  ],
+  "crossReferences": [
+    {
+      "id": "xref-report-diagnostics",
+      "kind": "data-to-data",
+      "fromKind": "data",
+      "fromId": "validationReport",
+      "toKind": "data",
+      "toId": "diagnosticDeclaration",
+      "directed": true
+    },
+    {
+      "id": "xref-validate-report",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "validate",
+      "toKind": "data",
+      "toId": "validationReport",
+      "directed": true
+    },
+    {
+      "id": "xref-crud-row",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "crud",
+      "toKind": "data",
+      "toId": "crudTableRow",
+      "directed": true
+    },
+    {
+      "id": "xref-diff-result",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "diff",
+      "toKind": "data",
+      "toId": "diffResult",
+      "directed": true
+    },
+    {
+      "id": "xref-author-validate",
+      "kind": "business-to-function",
+      "fromKind": "business",
+      "fromId": "modelAuthor",
+      "toKind": "function",
+      "toId": "validate",
+      "directed": true
+    },
+    {
+      "id": "xref-rea-intake-evidence",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "reaIntake",
+      "toKind": "data",
+      "toId": "attemptEvidence",
+      "directed": true
+    },
+    {
+      "id": "xref-rea-candidates-evidence",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "reaCandidates",
+      "toKind": "data",
+      "toId": "attemptEvidence",
+      "directed": true
+    },
+    {
+      "id": "xref-rea-compare-set",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "reaCompare",
+      "toKind": "data",
+      "toId": "candidateSet",
+      "directed": true
+    }
+  ],
+  "crudDefinitions": [
+    {
+      "id": "crud-validate-report",
+      "functionId": "validate",
+      "dataId": "validationReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-crud-rows",
+      "functionId": "crud",
+      "dataId": "crudTableRow",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-diff-result",
+      "functionId": "diff",
+      "dataId": "diffResult",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-rea-intake-evidence",
+      "functionId": "reaIntake",
+      "dataId": "attemptEvidence",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-rea-candidates-evidence",
+      "functionId": "reaCandidates",
+      "dataId": "attemptEvidence",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-rea-compare-set",
+      "functionId": "reaCompare",
+      "dataId": "candidateSet",
+      "read": true,
+      "source": "declared"
+    }
+  ]
+}

@@ -96,8 +96,16 @@ export function resolvePowerShellVars(command) {
   return out;
 }
 
-/** Tokenize a shell command into argv. Handles double quotes the way the
- *  PowerShell tool calls in this experiment write them. */
+/** Tokenize a shell command into argv. Handles the quoting the PowerShell
+ *  tool calls in this experiment write with: `"` and `'` both make their
+ *  content literal, so a `;` inside either is part of an argument and not a
+ *  command boundary.
+ *
+ *  The `;` that ends a command also ends a token, but the separator itself is
+ *  kept as a token: dropping it loses the only signal that a following
+ *  `go run ./cmd/tei` is a second command rather than an argument of the first
+ *  (`echo go run ./cmd/tei` and `git status; go run ./cmd/tei` tokenize to the
+ *  same argv without it). */
 export function tokenizeCommand(command) {
   const tokens = [];
   let current = "";
@@ -110,8 +118,13 @@ export function tokenizeCommand(command) {
       current += c;
       continue;
     }
-    if (c === '"') { quote = c; has = true; continue; }
-    if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === ";") {
+    if (c === '"' || c === "'") { quote = c; has = true; continue; }
+    if (c === ";") {
+      if (has || current) { tokens.push(current); current = ""; has = false; }
+      tokens.push(";");
+      continue;
+    }
+    if (c === " " || c === "\t" || c === "\r" || c === "\n") {
       if (has || current) { tokens.push(current); current = ""; has = false; }
       continue;
     }
@@ -161,7 +174,16 @@ export function unwrapCmd(argv) {
       /^cmd(\.exe)?$/i.test(String(argv[0])) &&
       /^\/[cC]$/.test(String(argv[1]))) {
     const rest = argv.slice(2);
-    if (rest.length === 1 && /\s/.test(rest[0])) return tokenizeCommand(rest[0]);
+    // cmd's first argument is its command string; the shell re-parses it, so
+    // a payload that still holds whitespace is tokenized again even when the
+    // caller also wrote trailing pipes or redirections after it.
+    if (rest.length >= 1 && /\s/.test(String(rest[0]))) {
+      let payload = String(rest[0]);
+      const quoted = (payload.startsWith("'") && payload.endsWith("'")) ||
+        (payload.startsWith('"') && payload.endsWith('"'));
+      const bare = quoted ? payload.slice(1, -1) : payload;
+      return [...tokenizeCommand(bare), ...rest.slice(1)];
+    }
     return rest;
   }
   return argv;
@@ -192,6 +214,23 @@ export function classifyTeiInvocations(argv) {
   return findTeiInvocationStarts(argv).map((start) => classifyFromStart(argv, start));
 }
 
+/** Shell words that only print their arguments. A TEI command mentioned after
+ *  one of these is text the Session wrote, not a process it started
+ *  (`Write-Host 'go run ./cmd/tei validate'` ran no CLI). */
+const PRINTS_ONLY = new Set(["echo", "write-host", "write-output", "write-warning", "write-error", "print"]);
+
+function startsSegment(argv, index) {
+  return index === 0 || ["&", ";", "|", "&&", "||"].includes(argv[index - 1]);
+}
+
+/** Index just past the segment that begins at `from`, or argv.length. */
+function segmentEnd(argv, from) {
+  for (let i = from; i < argv.length; i++) {
+    if (SEPARATORS.has(argv[i])) return i;
+  }
+  return argv.length;
+}
+
 /** Find every place in argv where a TEI invocation begins. */
 function findTeiInvocationStarts(argv) {
   const starts = [];
@@ -199,7 +238,12 @@ function findTeiInvocationStarts(argv) {
   while (i < argv.length) {
     const t = argv[i];
     if (typeof t !== "string" || t.length === 0) break;
-    const afterSeparator = i === 0 || ["&", ";", "|", "&&", "||"].includes(argv[i - 1]);
+    const word = String(t).replace(/\\/g, "/").split("/").pop().toLowerCase();
+    if (startsSegment(argv, i) && PRINTS_ONLY.has(word)) {
+      i = segmentEnd(argv, i) + 1;
+      continue;
+    }
+    const afterSeparator = startsSegment(argv, i);
     if (isTeiToken(t) && afterSeparator) {
       starts.push({ argvStart: i, start: i, viaGoRun: false });
       i = invocationEnd(argv, i + 1) + 1;
@@ -277,10 +321,22 @@ export function collectSession(logText, options = {}) {
   }
 
   // The session header carries id/cwd/createdAt at the top level, unlike the
-  // data-wrapped domain events.
+  // data-wrapped domain events. A Session started as a subagent is not the
+  // same unit of work as the Session that spawned it: comparing a parent's
+  // 127 tool calls with a child's 40 as if both were "one Session" would
+  // double-count the parent's own calls and read the child's work as the
+  // parent's. The lineage fields are recorded so a reader can tell them apart
+  // instead of guessing from the id.
   const sessionHeader = events.find((e) => e.type === "session") ?? null;
   const session = sessionHeader
-    ? { id: sessionHeader.id, cwd: sessionHeader.cwd, createdAt: sessionHeader.createdAt }
+    ? {
+      id: sessionHeader.id, cwd: sessionHeader.cwd, createdAt: sessionHeader.createdAt,
+      parentSessionId: sessionHeader.parentSession ?? null,
+      origin: sessionHeader.origin ?? null,
+      delegationDepth: sessionHeader.delegationDepth ?? null,
+      agentPreset: sessionHeader.agentPreset ?? null,
+      isSeeded: sessionHeader.isSeeded === true,
+    }
     : null;
   const presets = events.filter((e) => e.type === "permission/preset").map((e) => ({ seq: e.seq, ...e.data }));
   const sandboxModes = events.filter((e) => e.type === "sandbox/mode").map((e) => ({ seq: e.seq, ...e.data }));
@@ -471,6 +527,15 @@ export function collectSession(logText, options = {}) {
     sessionId: session?.id ?? null,
     cwd: session?.cwd ?? null,
     createdAt: session?.createdAt ?? null,
+    // Lineage: a subagent's Session is a different unit of work from the one
+    // that spawned it. `delegationDepth` 0 with no parent is a top-level
+    // Session; a non-zero depth means its calls belong to a delegated task,
+    // not to the parent's own count.
+    parentSessionId: session?.parentSessionId ?? null,
+    origin: session?.origin ?? null,
+    delegationDepth: session?.delegationDepth ?? null,
+    agentPreset: session?.agentPreset ?? null,
+    isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
@@ -479,7 +544,12 @@ export function collectSession(logText, options = {}) {
       unparseableLines,
       toolCalls: toolCalls.length,
       toolResults: toolResults.length,
+      // `teiInvocations` counts CLI *commands*, not tool calls: one `pwsh`
+      // call that chains two `tei …` commands gives 2. The number of tool
+      // calls that held at least one CLI command is separate, so a reader
+      // cannot mistake one meaning for the other.
       teiInvocations: teiInvocations.length,
+      teiInvokingToolCalls: calls.filter((c) => (c.teiInvocations ?? []).length > 0).length,
       skillInvocations: skillCalls.length,
       steps: steps.length,
     },

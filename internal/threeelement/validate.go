@@ -35,9 +35,37 @@ type ValidationReport struct {
 	// saying so only in prose left a Consumer free to infer the opposite
 	// (#6113). The values are a closed set, so a caller can branch on them
 	// without parsing a sentence.
-	NotCovered      []string `json:"notCovered"`
-	AuthorityLimits []string `json:"authorityLimits,omitempty"`
+	NotCovered []string `json:"notCovered"`
+	// NotCoveredReasons says, for each value in NotCovered, WHY it is not
+	// covered. The four values are not one kind of limit: two name concepts the
+	// model document cannot express at all, one names a check that is not
+	// performed, and one names a check that is only partly performed. Flattening
+	// them into one list let a reader take all four as equally weak claims
+	// (#6228). It is a separate field so `notCovered` keeps its meaning and
+	// existing callers keep working.
+	NotCoveredReasons []NotCoveredReason `json:"notCoveredReasons"`
+	AuthorityLimits   []string           `json:"authorityLimits,omitempty"`
 }
+
+// NotCoveredReason pairs one notCovered value with the kind of limit it is.
+type NotCoveredReason struct {
+	Value  string `json:"value"`
+	Reason string `json:"reason"`
+}
+
+// The closed set of reasons a thing is not covered.
+const (
+	// NotCoveredReasonNotRepresentable: the model document has no field for the
+	// concept, so no model can state it and no check could read it.
+	NotCoveredReasonNotRepresentable = "not-representable"
+	// NotCoveredReasonNotJudged: the document can state the concept, and this
+	// report does not evaluate it.
+	NotCoveredReasonNotJudged = "not-judged"
+	// NotCoveredReasonPartiallyJudged: the report evaluates one part of the
+	// concept and not the other, so the value must not be read as an answer to
+	// the whole.
+	NotCoveredReasonPartiallyJudged = "partially-judged"
+)
 
 // The closed set of things a three-element model validation does not judge.
 //
@@ -70,6 +98,23 @@ var notCoveredAlways = []string{
 	NotCoveredDisclosure,
 }
 
+// notCoveredReasonsAlways gives each value above its reason, in the same order.
+// The reasons were measured, not assumed: a probe model was written for each
+// concept and validated with the real CLI, and the model struct was checked for
+// a field that could carry it (#6228).
+var notCoveredReasonsAlways = []NotCoveredReason{
+	// No field holds a value or its presence: nullable on an attribute is a
+	// schema flag, not a statement that a record has a value.
+	{Value: NotCoveredValuePresence, Reason: NotCoveredReasonNotRepresentable},
+	// No field holds a path, span, or revision; a model names elements only.
+	{Value: NotCoveredSourcePosition, Reason: NotCoveredReasonNotRepresentable},
+	// unusedData reports declared references in the document, so one part is
+	// judged; whether the application uses the element at runtime is not.
+	{Value: NotCoveredRuntimeUse, Reason: NotCoveredReasonPartiallyJudged},
+	// AuthorityLimits can be declared, and this report does not evaluate them.
+	{Value: NotCoveredDisclosure, Reason: NotCoveredReasonNotJudged},
+}
+
 // ValidateModel builds a full validation report.
 func ValidateModel(model ThreeElementModel) ValidationReport {
 	diags := model.Validate()
@@ -81,13 +126,15 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 		AuthorityLimits:  model.AuthorityLimits,
 		OKScope:          "structural-diagnostics-only",
 	}
+	// Counts are derived from the published severity set, so a severity added to
+	// the vocabulary without a count cannot pass unnoticed.
 	for _, d := range diags {
 		switch d.Severity {
-		case "error":
+		case SeverityError:
 			report.ErrorCount++
-		case "warning":
+		case SeverityWarning:
 			report.WarningCount++
-		case "info":
+		case SeverityInfo:
 			report.InfoCount++
 		}
 	}
@@ -109,6 +156,7 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 	// model document kind, not to a particular model, so a caller can read
 	// them without first knowing what the model happens to declare.
 	report.NotCovered = append([]string(nil), notCoveredAlways...)
+	report.NotCoveredReasons = append([]NotCoveredReason(nil), notCoveredReasonsAlways...)
 	return report
 }
 

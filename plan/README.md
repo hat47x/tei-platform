@@ -28,10 +28,14 @@
 | 要求、受入条件、検証根拠 | [`evidence/README.md`](evidence/README.md) |
 | 技術調査や採用前の設計評価 | [`research/README.md`](research/README.md) |
 | 複数作業にまたがる計画・移行 | [`workstreams/README.md`](workstreams/README.md) |
-| 特定時点の監査結果 | 公開ツリーには個別の監査・検討記録を含めません |
+| 開発者向け受け入れの評価記録 | [`evaluations/`](evaluations/) |
+| 検証に使う実行フィクスチャと検証器 | [`fixtures/`](fixtures/) |
+| ローカルのOwner受入項目一覧 | [`issues/`](issues/) |
+| 過去のローカルIssue文書 | [`issue/`](issue/) |
+| 特定時点の監査結果 | [`evidence/`](evidence/)（個別ラウンドの検証ログ。`docs/` には置きません） |
 | 現在の実装・実証状況 | [`../docs/status.md`](../docs/status.md) |
 
-詳細な調査・検討記録は公開リポジトリには含めません。採用した設計判断は設計判断記録、現行の要求は要求文書、作業条件はGitHubの課題で管理します。
+個別の監査・検討記録は `docs/` には置かず、技術調査や採用前の設計評価は [`research/`](research/README.md)、開発者向け受け入れの評価は [`evaluations/`](evaluations/)、個別ラウンドの検証ログは [`evidence/`](evidence/README.md) に置きます。これらは優先順位の判断には使わず、採用した設計判断は設計判断記録、現行の要求は要求文書、作業条件はGitHubの課題で管理します。
 
 ## 最初に読む文書
 

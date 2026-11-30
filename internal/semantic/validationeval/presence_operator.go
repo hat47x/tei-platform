@@ -160,6 +160,11 @@ func decidePresenceOperator(rule semantic.Validation, contract semantic.Operator
 // (section 8.1).
 func checkPresenceOperatorCases(contract semantic.Operator, implementation OperatorImplementation, inputs []semantic.OperatorInputDeclaration) error {
 	for _, example := range contract.Cases {
+		// An example may state that the rule is undecided (section 8). A
+		// presence implementation is not asked about it.
+		if example.Answer() == semantic.OperatorExpectUndecided {
+			continue
+		}
 		// An example states either one value or one value per declared input.
 		// A multi-input example that leaves one unstated would ask the
 		// implementation about a record nobody wrote, so it is refused.
@@ -198,9 +203,9 @@ func checkPresenceOperatorCases(contract semantic.Operator, implementation Opera
 			return fmt.Errorf("the implementation of operator %s could not decide the contract's example %s: %w",
 				contract.ID, operatorExampleText(example), err)
 		}
-		if got != example.Satisfied {
+		if got != (example.Answer() == semantic.OperatorExpectSatisfied) {
 			return fmt.Errorf("TEI_OPERATOR_IMPLEMENTATION_MISMATCH: the contract of operator %s states that %s is %s, but the selected implementation answers %s",
-				contract.ID, operatorExampleText(example), operatorCaseWord(example.Satisfied), operatorCaseWord(got))
+				contract.ID, operatorExampleText(example), string(example.Answer()), operatorCaseWord(got))
 		}
 	}
 	return nil

@@ -1453,3 +1453,129 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 既存§19のMAP、§27のMapping、§29の参照、#1131のExample、#2514の独立Expectedへ対応させ、テスト正本・Graph Store・認可Engine・Runnerを重複作成しない。実装ではまずSDM-01/02/03/06のread-only CLIを固定し、次にSDM-04/05/11のSource編集、最後にSDM-09/10の正式Build/Driverへ接続する。実Windows StudioのS0→S2、通常CLI実Provider Read、TEI生成→実Builderの主P0は**並行**して進め、本Method全完成を新たなHard Gateにはしない。
 
 **今回の受入上限**：既存の要件・設計へ本ベンチマークを統合したdocs-only変更。SDM-01〜12の独立試験、実XeadModeler/Driver操作、実Studio GUI、Go/Provider/DB実行、Sourceの意味受理、セルフビルドの新しい成功はすべて**NOT RUN / NOT ACCEPTED**。採否と不足は#1124（Modeler）・#1131（Instance）・#2514（Expected）・#2831（Self-build）の既存Ownerへ返す。
+## 34. notCovered と §29.1 の閉包の対応（2026-11-30、実装から設計への還元）
+
+§33.6 の独立Expectedへ渡す前に、**`tei three-element validate` が実際に返す `notCovered`（4値）が、§29.1 の「参照0件 ≠ 未使用」の閉包と同じことを言っているか**を確認した。結論は**1対1対応ではない**。2つは「参照0件は未使用ではない」という一点で一致するが、`notCovered` は**モデル文書が判定しない次元**の一覧であり、§29.1 は**問いごとに必要な資格の階層**である。
+
+### 34.1 対応は交差表でなければならない
+
+| §29.1 の行（問い） | `notCovered` の値 | 対応の強さ | 根拠 |
+| --- | --- | --- | --- |
+| 範囲内で参照N件を観測 | `runtime-use` の**判定済みの半分** | 弱い版 | `UnusedData`/`UnreferencedFunctions` が**モデル文書内**の宣言参照を数える。Workspace/Source Index の版・Scope・Reader Attempt は無い |
+| 限定Scopeで参照なし | `runtime-use` + `disclosure-scope` | 部分対応 | 宣言参照の欠如は出せるが、探索対象の閉包・欠落Source・未索引・Current Disclosure を評価しない。**NAV-04 の「未確認あり」を出せない** |
+| 変更しても影響しない | **対応なし** | — | 暗黙列集合・Script/Trigger/Entry・Artifact・Provider・外部Consumer の照合を行わない。CRUD矛盾検出はこの行の代理にならない |
+| 安全に削除・改名できる | **対応なし** | — | 逆写像・現在Write Grant・意味確認を提供しない。`AuthorityLimits` は載荷のみで評価しない |
+| 実業務で使われていない | `runtime-use` の**未判定の半分** | 部分対応 | Runtime/DB/実Provider/外部Effect の観測を提供しない |
+
+`runtime-use` が3行にまたがり、`disclosure-scope` が2行にまたがるため、**1対1の表にすると必ず誤りになる**。
+
+### 34.2 `value-presence` と `source-position` は §29.1 の表に対応する行が無い
+
+- `value-presence` は SDM-02（NULL／欠損／空集合／未取得を同じ表示場所に置く）に対応する。§29.1 の5行は値の在り方を問わない。
+- `source-position` は §29.2-1「Source位置はjump先であってidentityではない」と §33.5 XM-0「Source位置のLoss/Unknownを保存」に対応する。**§29.1 の表の5行のどれもSource位置を問わない**ので、そこへ結びつけるのは誤り。
+
+### 34.3 §29.1 の語彙に無い区別を、ここで導入する
+
+§29.1 の語彙は「観測／partial／unknown／判定不能」で、**すべて探索・観測の未実施側**にある。実装はこれに加えて
+
+- `not-representable`: モデル文書にその概念の欄が無いので、**誰も書けず、検査を足しても読めない**（`value-presence`・`source-position` が属する）
+- `not-judged`: 欄はあるが、この報告は評価しない（`disclosure-scope` が属する）
+- `partially-judged`: 一方の半分だけを評価する（`runtime-use` が属する。宣言参照は `unusedData`、実行時使用は未観測）
+
+を区別する（`internal/threeelement/validate.go` の `NotCoveredReason*`）。**`not-representable` に対応する語は §29.1 に存在しない**。これは §29.1 側の語彙の欠落であり、対応表で平坦化して消してはならない。限定Scopeの行（2行目）は「宣言できるが非開示参照の件数は形式に無い」という2種類の限界を1行に混在させているため、**その行だけは `not-judged` と `not-representable` に分けて読む**。
+
+### 34.4 §33.6 の SDM との関係
+
+| SDM | `notCovered` で防げるか |
+| --- | --- |
+| SDM-02（NULL／欠損／空／未取得の混同） | 防げる（`value-presence`） |
+| SDM-05（A→B→A で資格自動復活） | 一部（`source-position` が「revision 欄が無い」ことを言う。資格の復活自体は防がない） |
+| SDM-06（Dataのみcomplete、他はunsupported を全件確認済みと表示） | 一部（`runtime-use`/`disclosure-scope` が「全件確認済みではない」と言う。**未索引・未導出の件数**は言えない） |
+| SDM-08（自由Instance Text からの型付き値捏造） | 防げる（`value-presence`） |
+| SDM-11（参照検索0件だけで安全削除） | 防げない（安全削除の資格は §29.1 の4行目で、`notCovered` は対応なし） |
+| SDM-04（逆写像候補2件） | 防げない |
+| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない） |
+| SDM-09/10（Build/Driver の実行証明） | 防げない（実行の話であり、モデル文書の限界ではない） |
+| SDM-12（表示Profile差し替えで意味変更） | 防げない（投影の話であり、モデル文書の限界ではない） |
+| SDM-01/03（同一化・Identity化） | 防げないが、**正診断**（`DUPLICATE_*_ID`・`SameNameConflicts`）が扱う |
+
+### 34.5 実装の受入上限
+
+`notCovered` の4値・`notCoveredReasons` の3理由は `main` に統合済み（#6172・#6233）。ただし**この節は対応関係の記述であって、§29.1 の資格（Source Index 版・閉包・Current Disclosure・Runtime観測）を実装したことを意味しない**。`validate` の `okScope` は `structural-diagnostics-only` のままであり、NAV-04 の「観測0件・未確認あり」は**未実装 / NOT RUN**。SDM-01〜12 の独立試験、実 Studio、実DB は引き続き **NOT RUN / NOT ACCEPTED**。
+## 35. 自己記述コーパスの最初の実物と、それが実装へ返した不足（2026-11-30）
+
+§33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
+
+### 35.1 コーパスの構成
+
+| 層 | 件数 | 内容 |
+| --- | --- | --- |
+| Data | 27 | モデル文書の型（`ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`/`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
+| Function | 9 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
+| Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
+
+実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **39 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:3198f345649cdd6c3b4cd962948b655d89ced1fbf94e82c78802ff50f1057a75`。
+
+> **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
+
+### 35.2 コーパスが主張し、テストが拒否するもの
+
+期待値はコーパスの出力から作らず、**実装の契約から手で書いた**（§33.4）。`cmd/tei/cli_three_element_self_model_test.go`（16件）と `cli_three_element_self_model_types_test.go`（5件）、`getting_started_three_element_test.go`（3件）の**24件**が次を固定する。
+
+> **件数は追記のたびに確かめる。** この節を書いた時点では9件だった。その後、REA の読取り（PR #6273）、CLI wrapper（PR #6291）、投影出力型（PR #6286）、属性と Go 型の機械照合（PR #6317）、利用者向け文書と実装の照合（PR #6328）を足して24件になった。**古い件数を残すと、文書が「何が検査されているか」について嘘をつく**（§35.1 と同じ理由）。
+
+| 主張 | 何を拒否するか |
+| --- | --- |
+| Function の集合 = 実サブコマンド表 | **架空のコマンド**（`teleport` 等）、**内部関数を製品面へ昇格**させること |
+| 全サブコマンドが活動から参照される | 公開面を書いたのに未参照として報告されること |
+| `manual` 活動は `missingBusinessMapping` に出ない | 人手の正しい活動を不足と呼ぶこと |
+| 受理を示す属性を持たない／`authorityLimits` で非主張を宣言 | **実装が報告しない資格（Owner受理）の捏造** |
+| `ok` / error 0 / warning 0 | 自己記述が自分を誤って診断すること |
+| CRUD 表の各行が宣言済み subject を名指し、C/U/D を主張しない | read-only サブシステムへの**書込みの捏造** |
+| 閉集合語彙の内側 | 語彙外の種別で検査を通すこと |
+| 全 CrossReference と `functionIds` が解決する | index が落とす参照を書くこと |
+| REA 3関数が model 文書を Read と宣言しない | **実装がしない読取りの宣言**（§35.4 の 2 件目） |
+| REA 2関数が `CandidateSet` を Read と宣言しない | **書き出すものを読むと宣言**すること（PR #6282） |
+| Data の説明文が「全サブコマンドが読む」と主張しない | 実装より広い読取りの主張（PR #6282） |
+| `attemptEvidence` の入れ子属性が `object` | 構造体を `text` と書くこと（PR #6282） |
+| 投影サブコマンドが自分の出力型を Read と宣言する | 入力だけ書いて出力を書かないこと（PR #6286） |
+| `dataDataCrossReference` が `relationId` を持つ | 端点が同じ平行 relation を区別できないこと（PR #6286） |
+| `crudCellInspection` が CLI wrapper の2欄を持つ | 応答に載る欄を書かないこと（PR #6291） |
+| `crudSnapshotProjection` が `schemaVersion` を持たない | **型に無い欄を書く**こと（版は envelope 側） |
+| Data の説明文が既知の Go 型を名乗る／属性がその型の JSON 欄と一致する | **捏造した属性**と**記述漏れ**の両方向（PR #6317） |
+| 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
+| 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
+
+### 35.3 コーパスが表現できないこと（欄を足して解決しない）
+
+- **条件付き読取り**。`rea-intake` の `-model` は任意だが、`FunctionOperation` は「読む／読まない」の二値しか表せない。`Operations` に「任意」を足すと第二正本になるため、**限界として記録し、欄は足していない**。
+- **Presence と出典位置**。§34.3 と同じく `notRepresentable`。型付きインスタンスの層（#1131）へ属する。
+- **Owner 受理**。`authorityLimits` で「主張しない」と書くことはできるが、**受理された事実を書く欄は無い**。コーパスは「受理されていない」と宣言する。
+- **図のレイアウト**。§未対応の表現1と同じく、意味構造のみを保持する。
+
+### 35.4 自己記述が実装へ返した不足（すべて main に統合済み）
+
+| 発見 | 内容 | 還元先 |
+| --- | --- | --- |
+| **図が `DataRelation` を投影しない** | 図の辺は `crossReferences` だけだった。同じモデルで `cross-reference` は `dataData` を出すので、**2つの投影が違う辺の集合を持つ**。order-system は 3→5 辺、自己記述は 5→19 辺 | #6262 → PR #6263 |
+| **語彙が3つ開いていた** | `DataAttribute.Type`（空のみ検査）、`BusinessElement.Role`、`CRUDDefinition.Source`。語彙外の値が `ok=true` のまま派生表へ流れた | #6113 TE-MS-01 → PR #6268 |
+| **診断コードの閉集合が実装より少ない** | `model.go` の `Code:` リテラルは当時35件（現在38件）、到達性表は29件、閉集合宣言は32件。**テストは通っていた**（他テストの文字列言及で repository check が満たされるため） | #6244 → PR #6246 |
+| **自己記述自身が、行われない読取りを宣言** | REA 3関数が `threeElementModel` を Read と書いていたが、実装は `rea-candidates`/`rea-compare` で model を読まない | PR #6273 |
+
+**教訓**: 「読まれない宣言」を直す作業（#6212・#6217・#6222・#6268）の延長で自己記述を作ったところ、**逆向きの誤り（行われない行為の宣言）** と、**投影の欠落**、**閉集合の数え違い**が出た。自己記述は、実装を読むだけでは見つからない齟齬を見つける装置として機能した。
+
+### 35.5 受入上限
+
+これは**合成コーパス**であり、X-TEA 実原典・実 Windows Studio・実DB・実 Provider の資格へ外挿しない（§33.4）。**Owner 受理は行っていない**。SDM-01〜12 の独立試験、`notCovered` が言う Runtime/Disclosure の観測、NAV-04 の「観測0件・未確認あり」は引き続き **未実装 / NOT RUN**。
+
+### 35.6 図の投影型を、このコーパスには記述しない（2026-11-30、判断の記録）
+
+自己記述の次の拡張候補として、`internal/documentdraft` の図の投影型（`DiagramContent`・`DiagramNode`・`DiagramEdge`・`DiagramCRUD`）を Data として足す案を独立に監査した（Step 5 Preview）。**結論は「このコーパスには記述しない」**。
+
+理由は3つで、いずれも自己記述の信頼性に関わる。
+
+1. **図を生成するのは `three-element` のサブコマンドではない。** 生成するのは `tei model document-draft -document-kind three-element-diagram` であり、`three-element` のサブコマンド表に diagram は無い。図の型を Data にして `three-element` の Function に読ませると、**サブコマンド表に無い Function を足す**か、**どの Function も読まない Data を4件宣言する**かのどちらかになり、どちらも虚偽になる（PR #6273・§35.4 と同じ種類の誤り）。
+2. **入れ子の位置関係を表現できない。** 図は `Draft → Occurrence → OccurrenceContent → Diagram` の入れ子にあり、`OccurrenceContent` は Text/Relation/Table/Diagram/Citation の**和型**である。Data 要素を4件足しても和型と入れ子は表現できず、`unusedData` が増えるだけになる。既存コーパスの規約（`crudCellInspection` は CLI wrapper を説明文で記録し、`crudSnapshotProjection` は版が envelope 側にあると説明文で書く）に合わせ、**限界として説明文に書く**のが正しい。
+3. **書いてはいけない欄が複数ある。** `DiagramAuthorityLimits` の5固定文言は Go 定数であり、モデルが宣言したように書くと第二正本になる。`draftId`/`occurrenceId`/`contentDigest` は read ごとの算出値で、**安定 identity ではない**（`occurrence-id-is-snapshot-local-not-a-persistent-document-id`）。格納 diagnostics 欄は存在しない（投影が毎回計算する）。`edge.kind` は `source` により **2つの異なる語彙**（CrossReference 系と DataRelation 系）に分かれるので、単一の閉集合として書けない。
+
+図の投影を記述したくなったら、`internal/documentdraft` のスコープを**独立した別モデル**で記述する（`three-element` の自己記述に混ぜない）。この判断は §35.3 の「表現できないことを限界として記録し、欄を足さない」と同じ扱いである。

@@ -262,6 +262,57 @@ test("two commands chained in one pwsh call are two invocations", () => {
   assert.deepEqual(piped.teiInvocations[0].argv, ["go", "run", "./cmd/tei", "validate", "-workspace", "w"]);
 });
 
+test("a TEI command that a print-only command mentions is not a process", () => {
+  // `Write-Host 'go run ./cmd/tei validate …'` writes text; it started no CLI.
+  // Counting it would inflate the Session's CLI use from prose.
+  assert.equal(classifyTeiInvocations(tokenizeCommand("echo go run ./cmd/tei version")).length, 0);
+  assert.equal(classifyTeiInvocations(tokenizeCommand("Write-Host 'go run ./cmd/tei validate'")).length, 0);
+  assert.equal(classifyTeiInvocations(tokenizeCommand("echo hi; tei.exe version")).length, 1);
+});
+
+test("a `;` inside either kind of quote is an argument, not a command boundary", () => {
+  // Only `"` used to make content literal, so a single-quoted message was cut
+  // in two and the tail was counted as a second CLI command.
+  const singleQuoted = "go run ./cmd/tei commit -m 'chore ; tei sync'";
+  const doubleQuoted = 'go run ./cmd/tei commit -m "chore ; tei sync"';
+  for (const command of [singleQuoted, doubleQuoted]) {
+    const out = collectSession(SESSION_HEADER
+      + toolCallEvent(10, 1, 1, "call_q", "pwsh", JSON.stringify({ command }))
+      + toolResultEvent(11, 1, 1, "call_q", "{}"));
+    assert.equal(out.counts.teiInvocations, 1, command);
+    assert.deepEqual(out.teiInvocations[0].argv, ["go", "run", "./cmd/tei", "commit", "-m", "chore ; tei sync"]);
+  }
+
+  // An unquoted `;` is still a boundary, so the second command is counted and
+  // its argv does not leak into the first.
+  const chained = collectSession(SESSION_HEADER
+    + toolCallEvent(12, 1, 1, "call_semi", "pwsh", JSON.stringify({ command: "go run ./cmd/tei inspect; go run ./cmd/tei validate" }))
+    + toolResultEvent(13, 1, 1, "call_semi", "{}"));
+  assert.equal(chained.counts.teiInvocations, 2);
+  assert.deepEqual(chained.teiInvocations.map((t) => t.argv),
+    [["go", "run", "./cmd/tei", "inspect"], ["go", "run", "./cmd/tei", "validate"]]);
+});
+
+test("the tokenizer keeps `;` so chained commands stay separable", () => {
+  // Dropping the separator made `git status; go run ./cmd/tei …` and
+  // `echo go run ./cmd/tei …` the same argv, so neither the second command
+  // nor the print-only guard could be seen.
+  assert.deepEqual(tokenizeCommand("git status; go run ./cmd/tei version"),
+    ["git", "status", ";", "go", "run", "./cmd/tei", "version"]);
+});
+
+test("the summary counts commands, and tool calls are counted separately", () => {
+  const command = "go run ./cmd/tei operations -h; go run ./cmd/tei validate -workspace w";
+  const log = SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_two", "pwsh", JSON.stringify({ command }))
+    + toolResultEvent(11, 1, 1, "call_two", "{}")
+    + toolCallEvent(12, 1, 2, "call_one", "pwsh", JSON.stringify({ command: "go run ./cmd/tei version" }))
+    + toolResultEvent(13, 1, 2, "call_one", "{}");
+  const out = collectSession(log);
+  assert.equal(out.counts.teiInvocations, 3);
+  assert.equal(out.counts.teiInvokingToolCalls, 2);
+});
+
 test("classifyTeiInvocations returns every start in one argv", () => {
   const argv = ["go", "run", "./cmd/tei", "operations", "-h", ";", "tei.exe", "inspect", "-workspace", "ws"];
   const found = classifyTeiInvocations(argv);
@@ -336,6 +387,30 @@ test("a variable-driven out-of-family command is still surfaced", () => {
   const cls = classifyTeiArgv(tokenizeCommand(resolvePowerShellVars(command)));
   assert.equal(cls.family, "outside-initial-readonly-profile");
   assert.equal(cls.command, "source-index");
+});
+
+test("a subagent Session records its parent, origin and depth", () => {
+  // A Session spawned as a subagent is a different unit of work from the one
+  // that spawned it. Before this, the collector reported the same output for
+  // both and a reader could only guess the relationship from the id.
+  const childHeader = ev({
+    type: "session", version: 4, id: "session-child-0001", createdAt: 1794000000000,
+    cwd: "D:\\exp\\slot", parentSession: "session-parent-0001",
+    isSeeded: false, origin: "subagent", delegationDepth: 1, agentPreset: "standard",
+  });
+  const out = collectSession(childHeader);
+  assert.equal(out.sessionId, "session-child-0001");
+  assert.equal(out.parentSessionId, "session-parent-0001");
+  assert.equal(out.origin, "subagent");
+  assert.equal(out.delegationDepth, 1);
+  assert.equal(out.isSeeded, false);
+
+  // A top-level Session has no parent and a depth of 0; the fields are
+  // absent-or-null rather than guessed.
+  const top = collectSession(SESSION_HEADER);
+  assert.equal(top.parentSessionId, null);
+  assert.equal(top.origin, null);
+  assert.equal(top.delegationDepth, 0);
 });
 
 test("commands without variables are unchanged by the resolver", () => {

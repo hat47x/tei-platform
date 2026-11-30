@@ -12,7 +12,7 @@ H2（Tool-only）／H3（Product Skill付き）比較試験の**証拠を取得�
 | `build-participant-root.mjs` | 参加者Sessionに見せる**唯一の内容**（固定バイナリ・公開Workspace byteコピー・固定Task・H3はProduct Skill）を組み、digestのmanifestを書く。pin不一致は**build拒否** |
 | `sync-participant-slot.mjs` | 各Session前に、固定slotパスへステージング内容を**検証済みコピー**（byte digest・件数の全件照合。腕残留は拒否） |
 | `run-dsh-session.mjs` | 独立したDSH Sessionを1本起動し、CLI・起動引数・cwd・exit code・stdout/stderr（byte digest）・Session ID・usage・最終回答・永続Session Logを1件のrun記録に束縛する。`--collect-only`で保存済み証拠から再構成できる |
-| `collect-session.mjs` | 永続Session Log（`session.v4.jsonl.zstd`）の**全zstd frame**を展開し、Tool call↔resultのcallId相関、TEI argv分類（PowerShell変数・call operator対応）、Skill Tool呼出し、切詰め・混在stderr・exit suffixの判別、model identity（provider解決後model）を抽出する |
+| `collect-session.mjs` | 永続Session Log（`session.v4.jsonl.zstd`）の**全zstd frame**を展開し、Tool call↔resultのcallId相関、TEI argv分類（PowerShell変数・call operator対応）、Skill Tool呼出し、切詰め・混在stderr・exit suffixの判別、model identity（provider解決後model）、Session系譜（`parentSessionId`・`origin`・`delegationDepth`・`agentPreset`・`isSeeded`）を抽出する |
 | `build-trial-group.mjs` | run記録からSK-02 Checker投入用のtrial-group JSONを組み立てる（観測値を隠さず・書き換えない） |
 | `score-answers.mjs` | 最終回答に対するExpected必須項目の機械事前点検（Reviewer採点の補助） |
 | `collect-session.test.mjs` 等 | 上記の**独立回帰テスト**（合成fixtureのみ。実Session・実Provider・実Product応答は使わない） |
@@ -52,6 +52,11 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
 
 - **全frame展開**: 連結zstd frameのうち先頭だけを展開する単一frame復号は
   後続frameを落とす偽陰性になる（TEI #2515 H6-E6の観測）。全frame展開を検証する
+- **Session系譜**: 子agentとして起動したSessionは、起動元と**別の作業単位**である。
+  親の`toolCalls`と子の`toolCalls`を「1 Sessionの件数」として足すと二重計数になるため、
+  ヘッダの`parentSession`・`origin`・`delegationDepth`・`agentPreset`・`isSeeded`を
+  `parentSessionId`・`origin`・`delegationDepth`・`agentPreset`・`isSeeded`として記録し、
+  親子をidから推測させない。`delegationDepth`が0で親が無いものが最上位Session
 - **call/result相関**: 件数が一致してもcallId対応しないものをunpairedとして記録
   （過去の「Tool call 56／result 55」を型として保持）
 - **切詰め**: pruner閾値（8,192文字）ちょうどのstdout、またはJSONがparseできない
@@ -66,6 +71,12 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   数え、記録するargvはその区間だけに切る。最初の1件だけを数えると実行回数が
   少なくなり、2件目のトークンが1件目の引数として記録される。ビルド済み `tei`／`tei.exe`
   だけを数えると、Goツールチェーン経由の実行が`not-tei`になり実利用が消える（#2509）
+- **CLI実行の数え方**: `;`は**トークンとして残す**（落とすと`git status; go run ./cmd/tei …`と
+  `echo go run ./cmd/tei …`が同じargvになり、2件目と「印刷だけの命令」を見分けられない）。
+  `;`が**引用符（`"`と`'`の両方）の中**にあるときは引数の一部であり、区切りにしない。
+  `echo`・`Write-Host`等の**印刷だけの命令の後ろ**に現れるTEIは、起動ではないので数えない。
+  `counts.teiInvocations`は**CLIコマンド数**（1呼出しに2コマンドなら2）、
+  `counts.teiInvokingToolCalls`は**TEIを1件以上含む`pwsh`呼出し数**で、意味を分けて持つ
 - **Root構築/slot sync**: pin不一致時のbuild拒否、再構築時の腕残留消去、
   tree digestの決定性、改変の検出性
 
@@ -77,3 +88,7 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
 - 正答・Skill効果・Owner意味受理・OS/Network強制・Network egressは**評価しない**
   （SK-02 Checkerの`eligible-to-score`は比較資格の入口に過ぎない）
 - OS隔離の検証は実行環境の強制機構（例: Windows NTFS ACL）に依存する
+- **CLI実行数の数え方はシェルの意味を単純化している**。`;`で連ねた実行は区切りごとに数えるが、
+  `&&`・`||`の右側は左の成否で実行されない（実行されなかった場合も1件と数える）、
+  `|`の両側で別のCLIを起動する形も2件と数える。引用符の中のTEI（引数の文字列）は
+  トークン化で区切りにならないため、`echo`等の印刷命令以外の引数に現れる形は未対応

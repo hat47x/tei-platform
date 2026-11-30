@@ -327,6 +327,205 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					}
 				}
 			}
+			// Section 8 fixes one check for the examples: an example that states
+			// it holds or does not hold while one of its inputs was not read must
+			// agree with the example that fills that input in, when the table
+			// states one. They state the same values, so they are the same
+			// statement about the operator, and two different answers mean one of
+			// them is wrong. The author can read the filled example and correct
+			// the other.
+			for i, example := range operator.Cases {
+				stated, unfilled := operatorCaseExampleValues(example)
+				if len(unfilled) == 0 || example.Answer() == semantic.OperatorExpectUndecided {
+					continue
+				}
+				for j, other := range operator.Cases {
+					if i == j {
+						continue
+					}
+					otherStated, otherUnfilled := operatorCaseExampleValues(other)
+					if len(otherUnfilled) != 0 || !operatorCaseMatchesWhenFilled(stated, unfilled, otherStated) {
+						continue
+					}
+					if other.Answer() == example.Answer() {
+						continue
+					}
+					out = append(out, errFor(
+						operatorSubject,
+						"SEMANTIC_OPERATOR_CASE_NOT_READ_DISAGREES",
+						"semantic operator %s states that an example with %s not read is %s, but the example that fills %s in is %s; the same inputs cannot answer two ways",
+						operator.ID,
+						strings.Join(unfilled, ", "),
+						example.Answer(),
+						strings.Join(unfilled, ", "),
+						other.Answer(),
+					))
+					break
+				}
+			}
+			// Row examples are the operator's other statement form (section 8.1).
+			// The table reader refuses a second example that states the same rows
+			// and a row example beside a one-record one, but the meaning can also
+			// arrive as JSON, where no table reader ran. The checks a statement
+			// needs are here, where the declaration and every example are in hand:
+			// an answer is stated, the rows agree with the signature, each cell is
+			// written as its input's type, and no two examples state the same rows.
+			rowScoped := operatorReadsEachRow(operator)
+			for index, example := range operator.RowCases {
+				if !example.Answer.Valid() {
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+						"semantic operator %s states a row example whose answer %q is not one of satisfied, not-satisfied or undecided",
+						operator.ID, example.Answer,
+					))
+					continue
+				}
+				if !rowScoped {
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+						"semantic operator %s declares no input read over all rows, so it has no row example form",
+						operator.ID,
+					))
+					break
+				}
+				if len(operator.Cases) > 0 {
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+						"semantic operator %s states a row example beside a one-record example; one operator states one form",
+						operator.ID,
+					))
+					break
+				}
+				if len(example.Rows) == 0 {
+					// Section 8.2: the empty relation is stated by the mark's
+					// `over no rows` clause, which the table reader records as
+					// an empty Rows. A row example that arrived without the
+					// clause cannot be told apart from a table nobody wrote, so
+					// the meaning alone cannot accept it; the reader is the
+					// place that knows the clause was written.
+					continue
+				}
+				for rowIndex, row := range example.Rows {
+					for _, input := range operator.Inputs {
+						name := input.Name
+						if name == "" {
+							name = "value"
+						}
+						text, stated := row[name]
+						if !stated {
+							out = append(out, errFor(
+								operatorSubject,
+								"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+								"semantic operator %s states no value for input %q in row %d of a row example",
+								operator.ID, name, rowIndex+1,
+							))
+							continue
+						}
+						if text == semantic.RowCellNoValue || semantic.IsOperatorCaseNotFetchedWord(text) {
+							continue
+						}
+						if input.Type == semantic.OperatorInputPresence {
+							if !semantic.IsOperatorCasePresenceWord(text) {
+								out = append(out, errFor(
+									operatorSubject,
+									"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+									"semantic operator %s reads input %q as presence, so its row %d cell %q must be %s or %s",
+									operator.ID, name, rowIndex+1, text,
+									semantic.OperatorCasePresencePresent, semantic.OperatorCasePresenceAbsent,
+								))
+							}
+							continue
+						}
+						if _, err := semantic.ParseOperatorInputValue(input.Type, text); err != nil {
+							out = append(out, errFor(
+								operatorSubject,
+								"INVALID_SEMANTIC_OPERATOR_ROW_CASE",
+								"semantic operator %s reads input %q as %s, so its row %d cell %q is not a value of that type: %v",
+								operator.ID, name, input.Type, rowIndex+1, text, err,
+							))
+						}
+					}
+				}
+				for _, prior := range operator.RowCases[:index] {
+					if semantic.SameOperatorRowCaseStates(prior, example) {
+						out = append(out, errFor(
+							operatorSubject,
+							"DUPLICATE_SEMANTIC_OPERATOR_ROW_CASE",
+							"semantic operator %s states the same row example more than once",
+							operator.ID,
+						))
+						break
+					}
+				}
+			}
+			// Section 8 adds one check for the examples: an example that states
+			// it holds or does not hold while a cell was not read must agree with
+			// the example that fills that cell in, when the table states one.
+			// The row form states a whole relation, so the comparison is of one
+			// row example against another whose cells are all stated (section
+			// 8.1's two forms carry the same contract).
+			for index, example := range operator.RowCases {
+				filled, unfilled := rowExampleUnfilledCells(example)
+				if len(unfilled) == 0 || example.Answer == semantic.OperatorRowUndecided {
+					continue
+				}
+				for otherIndex, other := range operator.RowCases {
+					if index == otherIndex {
+						continue
+					}
+					otherFilled, otherUnfilled := rowExampleUnfilledCells(other)
+					if len(otherUnfilled) != 0 || !sameRowExampleWhenFilled(filled, unfilled, otherFilled) {
+						continue
+					}
+					if other.Answer == example.Answer {
+						continue
+					}
+					out = append(out, errFor(
+						operatorSubject,
+						"SEMANTIC_OPERATOR_ROW_CASE_NOT_READ_DISAGREES",
+						"semantic operator %s states that a row example with %s not read is %s, but the example that fills that in is %s; the same rows cannot answer two ways",
+						operator.ID, strings.Join(unfilled, ", "), example.Answer, other.Answer,
+					))
+					break
+				}
+			}
+			// A value-absent mapping is read by an implementation that decides
+			// the input's value, in the type the declaration gave (section 8.7).
+			// The authoring surface refuses a mapping on an input that cannot
+			// carry one, but the meaning can also arrive as JSON, where that
+			// refusal did not run. The checks a statement needs are made here,
+			// where every declaration is in hand:
+			//
+			//   - a presence input reads whether a value is there, so it has no
+			//     absent value to read under a name (section 8.5);
+			//   - an `any` input declares no type, so it has no type to read the
+			//     mapped value as (section 8.7).
+			//
+			// A name that the input's type has no writer for is refused by the
+			// evaluation, which asks the selected implementation and keeps the
+			// absence undecided when it cannot read that name; that is a property
+			// of the binary's implementations, not of the Source.
+			for _, input := range operator.Inputs {
+				if input.AbsentAs == "" {
+					continue
+				}
+				name := input.Name
+				if name == "" {
+					name = "value"
+				}
+				switch input.Type {
+				case semantic.OperatorInputPresence, semantic.OperatorInputAny:
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ABSENT_MAPPING",
+						"semantic operator %s declares the value-absent mapping %q on input %q, whose type %s cannot read an absent value under a name",
+						operator.ID, input.AbsentAs, name, input.Type,
+					))
+				}
+			}
 			if !operator.Input.Valid() {
 				out = append(out, errFor(
 					operatorSubject,
@@ -1084,4 +1283,95 @@ func isWrittenInTheDeclaredType(declared semantic.OperatorInputDeclaration, valu
 	}
 	_, err := semantic.ParseOperatorInputValue(declared.Type, value)
 	return err == nil
+}
+
+// operatorCaseExampleValues returns the values an example states, keyed by input
+// name, and the names whose cell states that the value was not read.
+//
+// The single-value form states its one cell under the fixed name "value", so
+// both forms are read the same way here.
+func operatorCaseExampleValues(example semantic.OperatorCase) (map[string]string, []string) {
+	stated := make(map[string]string, len(example.Inputs)+1)
+	var unfilled []string
+	if len(example.Inputs) == 0 {
+		if example.Value != "" {
+			stated["value"] = example.Value
+		}
+		return stated, nil
+	}
+	for name, value := range example.Inputs {
+		if semantic.IsOperatorCaseNotFetchedWord(value) {
+			unfilled = append(unfilled, name)
+			continue
+		}
+		stated[name] = value
+	}
+	sort.Strings(unfilled)
+	return stated, unfilled
+}
+
+// operatorCaseMatchesWhenFilled reports whether the values one example states,
+// apart from its not-read cells, are exactly the values another example states.
+func operatorCaseMatchesWhenFilled(stated map[string]string, unfilled []string, other map[string]string) bool {
+	if len(other) != len(stated)+len(unfilled) {
+		return false
+	}
+	for name, value := range stated {
+		if other[name] != value {
+			return false
+		}
+	}
+	for _, name := range unfilled {
+		if _, present := other[name]; !present {
+			return false
+		}
+	}
+	return true
+}
+
+// rowExampleUnfilledCells returns every stated cell of a row example, keyed by
+// row index and input name, and the input names whose cells state that the value
+// was not read. A cell that holds no value is a stated state, not an unread one,
+// so it is not returned as unfilled.
+func rowExampleUnfilledCells(example semantic.OperatorRowCase) (map[int]map[string]string, []string) {
+	filled := make(map[int]map[string]string, len(example.Rows))
+	var unfilled []string
+	for rowIndex, row := range example.Rows {
+		values := make(map[string]string, len(row))
+		for name, text := range row {
+			if semantic.IsOperatorCaseNotFetchedWord(text) {
+				unfilled = append(unfilled, name)
+				continue
+			}
+			values[name] = text
+		}
+		filled[rowIndex] = values
+	}
+	sort.Strings(unfilled)
+	return filled, unfilled
+}
+
+// sameRowExampleWhenFilled reports whether one row example's stated cells are
+// exactly another's, row by row.
+func sameRowExampleWhenFilled(filled map[int]map[string]string, unfilled []string, other map[int]map[string]string) bool {
+	if len(other) != len(filled) {
+		return false
+	}
+	for rowIndex, values := range filled {
+		otherValues, present := other[rowIndex]
+		if !present || len(otherValues) != len(values)+len(unfilled) {
+			return false
+		}
+		for name, text := range values {
+			if otherValues[name] != text {
+				return false
+			}
+		}
+		for _, name := range unfilled {
+			if _, present := otherValues[name]; !present {
+				return false
+			}
+		}
+	}
+	return true
 }
