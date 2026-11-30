@@ -65,6 +65,7 @@
 13. **明細集合のダイジェストを提示すれば、明細だけの同時変更を検出できる。** 古いダイジェストでの保存は`conflict`で明細を変えず、読み直したダイジェストでは保存できる（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算し、**Go側で独自の正規化を発明しない**。ただし版番号ではないので順序・回数は分からない。
 14. **関係の全件性は、宣言・SQL形・物理状態が一致したときだけ`complete`になる。** 親キーをRelation Storageで保存し、単表の等値読みにし、`covers`を宣言すると`coverage: complete`と根拠が返る。VIEW差し替えやRLS有効は物理的に行が隠れ得るため`partial`になり、理由を返す（`TestRelationOwnedParentKeyGetsCompleteCoverage`と、同じ環境で観測したVIEW・RLSの`coverageReason`）。**行数やSQLの形だけでは全件性を証明しない。**
 15. **規則の宣言と物理制約の対応を、実行前に警告で読める。** `tei validate` は、関係一意の規則に対してその属性をちょうど覆う一意制約／一意索引が無ければ`RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`を**警告**として出す。索引が別属性・超集合では強制とみなさない（`TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced`）。宣言だけを「DBが拒否する」と読ませない。
+16. **外部作用の受信確認は、ローカルの確定記録と分けて観測できる。** 受信確認は受信側の記録に書き、Runnerのトランザクションに含めない。受信確認が欠けた場合、ローカル効果は残ったまま`not_sent`と報告し、`localEffect=committed`と`receiverAck=missing`を同時に示す。`Lookup`はローカルの確定記録にしか答えない（`TestExternalAcknowledgementIsSeparateFromTheLocalEffect`）。**「ローカルで確定した」を「外部が受け取った」と読み替えない。**
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -76,7 +77,7 @@
 | U2 | 関係の全件性 | 受理されるSQL形が等値条件＋`ORDER BY`に限られ、窓関数・`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは被覆`partial`。**関係の親キーをRelation Storageで保存し、単表の等値読みにすると`coverage: complete`**（`TestRelationOwnedParentKeyGetsCompleteCoverage`）。VIEW差し替え・RLS有効は物理的に行が隠れ得るため`partial` | 行の正しさと**全件性**は別。宣言・SQL形・物理状態の3つが一致したときだけ`complete` | 親キーが属性列と重複するモデル（既存`reference/workspace`）でも全件性を宣言できる形にするか |
 | U3 | 方言差 | Contract Queryの実行系はPostgreSQLとOracleのみ。`desired-schema -provider sqlite`は`physical realization policy is not implemented` | DDL生成は方言ごとに未実装があり、**同一宣言から別方言のDDLはまだ出せない** | 方言プラグインの適用範囲と、生成物の適合試験 |
 | U4 | 並行変更 | 2接続同時の競合は観測した（`saved`1・`conflict`1、行は1回だけ変化）。**未実測**: 他の分離水準、トランザクション途中の切断、3接続以上、再読とのスナップショット整合 | 同一期待状態の同時更新で片方だけが適用されることは保証（既定の分離水準で）。**線形化可能性の一般証明ではない** | 期待状態の比較をどの分離水準で成立させるか |
-| U5 | 外部作用の応答喪失 | Commit成功後の回答喪失は`unsettled`（effect unknown）。復旧は同一OperationIDの`Lookup` | 効果の有無は不明のまま。**受信側が効果を観測したことは証明しない** | 外部作用の受信確認を確定記録へどう結ぶか |
+| U5 | 外部作用の受信観測 | ローカル効果と受信確認は**別の記録**。ローカル確定＋受信確認なしは`not_sent`（`localEffect=committed`、`receiverAck=missing`）で報告し、届いたと読み替えない（`TestExternalAcknowledgementIsSeparateFromTheLocalEffect`）。`Lookup`はローカルの確定記録にしか答えない | ローカルの確定と、外部が受け取ったことは別の問い。応答喪失（`COMMIT_UNCERTAIN`）とも別 | 受信確認を確定記録へ結ぶか、結ばないなら「外部の受信は未保証」と明記するか |
 | U6 | 確定結果の対応付け | `replayed`を`not_sent`とするのは参照実装の読みで、製品の処分対応は未承認 | 再送が新しい送信でないことは区別できる | 結末語彙と処分の承認（A2） |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用は`security.authorize`の成功結果のみ | 失効時の拒否とeffect無しは観測。失効とcommitの線形化は未実測 | 権限正本と効果が同一DBにあることの適合試験 |
 | U8 | 画面生成 | 既存の`-format html`は汎用描画。`tei operation-form`は操作契約から**項目標示・入力種別・必須・業務キー・確定結果・規則**を導いて表示するが、配置・画面遷移・一覧と単票の合成は持たない | 項目単位の画面材料は契約から導ける。**画面そのものの生成（配置・遷移・複数操作の合成）は未接続** | 画面生成を同じ契約へ接続する設計。どの単位（操作・パターン・Application）で画面を導くかを決める |
@@ -119,7 +120,7 @@
 2. **U2**: 被覆の`partial`を既定として維持しつつ、全件性を宣言で表す案（Relation Storageの完全宣言など）を、実DBの反例つきで評価する。
 3. **U3**: 方言ごとの物理実現ポリシーとSQL Runnerの対応表を作り、未実装の方言を`unsupported`として明示する。
 4. **U4**: 2接続同時の観測は得た。次は他の分離水準・切断・3接続以上・読取りスナップショット整合を反例つきに測る（既存の`tools/reference-expected-state-concurrency`を拡張する）。
-5. **U5**: 外部作用の受信確認を確定記録と結ぶ設計を、effectが外部系の場合の反例で評価する。
+5. **U5**: 外部作用の受信確認を確定記録と結ぶ設計を評価した。受信確認を別記録にし、欠けたときに`not_sent`＋`receiverAck=missing`で報告する形を観測済み。**残るのは、受信確認を確定記録へ結ぶか、結ばないまま「外部の受信は未保証」と契約に書くかの判断である。**
 6. **U8**: 画面生成を同じ操作契約へ接続する（この文書の後に）。
 7. **U9**: 明細集合の差し替えを導出へ載せるかを決める。載せないなら、手書き能力の宣言形式（入力の形・結末語彙・同時更新の対象）を標準化する。
 8. **U10**: 規則の宣言から物理制約を導出できる範囲を、反例つきで測る（宣言だけ／制約だけ／両方の3通り）。宣言だけ／制約なしの反例は観測済みで、`tei validate` が警告を出すようになった。残るのは、宣言から制約を**生成**するか、対応を必須にするかの判断である。

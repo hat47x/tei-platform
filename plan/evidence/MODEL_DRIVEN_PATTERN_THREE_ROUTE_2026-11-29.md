@@ -245,6 +245,27 @@ ok
 
 `TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced` が5ケースを固定し、既存の診断コード被覆のラチェットも満たす。
 
+### 7.7 外部作用の受信確認を、確定記録と分けて観測する（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestExternalAcknowledgementIsSeparateFromTheLocalEffect -count=1 -v
+=== RUN   TestExternalAcknowledgementIsSeparateFromTheLocalEffect
+    case9_external_ack_test.go:105: U5 observed: the local effect and the receiver's acknowledgement are separate records; a committed local effect without an acknowledgement reports localEffect=committed, receiverAck=missing, and the local Lookup cannot prove the receiver observed anything
+--- PASS: TestExternalAcknowledgementIsSeparateFromTheLocalEffect (0.85s)
+```
+
+| 状況 | ローカル効果 | 受信確認 | 操作の結末 |
+| --- | --- | --- | --- |
+| ローカル確定＋受信確認あり | `committed` | `observed` | `notified` |
+| **ローカル確定＋受信確認なし** | `committed`（行は実在） | `missing` | **`not_sent`**（`localEffect=committed`、`receiverAck=missing`） |
+| ローカル未確定（`denied`/`conflict`） | `not-committed` | 記録なし | `not_sent` |
+
+**ローカル効果と受信確認は別の記録である。** 受信確認は受信側の接続・受信側のテーブルに書き、Runnerのトランザクションには含めない。受信確認が欠けた場合、ローカル効果は残ったまま`not_sent`と報告し、**「届いた」と読み替えない**。`Lookup`はローカルの確定記録にしか答えるので、受信側が観測したことは証明しない。
+
+この分離は、外部作用の応答喪失（§7.4の`COMMIT_UNCERTAIN`）とは別の問いである。前者は「ローカルの確定が不明」、後者は「ローカルは確定したが、外部が受け取ったか不明」。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
