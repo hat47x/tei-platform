@@ -351,7 +351,11 @@ func TestPracticalBScratchFixtureLineEndings(t *testing.T) {
 // revisionがbaselineへ戻ったことを確かめてから、候補を受理するscratch copyとして使う。
 // 受理記録もscratch copyから外す。外さないと、同じ内容の記録が既にあるため「追加された記録」が空になる。
 const (
-	practicalBBaseModelRevision = "sha256:f850cae8f8d3ff3a520dd60ecbf6de5f3776c4fa3d5795c8e4240c0c45d285cf"
+	// The reference model revision before the acceptance. It follows the
+	// reference Workspace: the calendar-day column `sales.order_line.shippedOn`
+	// is now stored and returned by the reference Query, which changes the
+	// model revision the baseline is measured from.
+	practicalBBaseModelRevision = "sha256:02ab0a51ae6b2e2c9ac8444e4f29365d9c59ccbc6f73f26109b2e07d17c7f8ca"
 	practicalBApplicationSource = "applications/order-entry/application.tei"
 	practicalBValidationSource  = "semantic/sales/validation.tei"
 	practicalBQuerySource       = "applications/order-entry/queries/recent_orders.tei"

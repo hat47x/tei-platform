@@ -29,7 +29,10 @@ func TestReferenceKeylessOrderLinesStorageReachesPhysicalQueryWithoutSyntheticSe
 	if !found {
 		t.Fatal("sales_core.order_line Persistence Mappingがありません")
 	}
-	if len(orderLine.Columns) != 5 {
+	// Five attributes plus the calendar-day column the reference Workspace now
+	// declares (`sales.order_line.shipped_on`): the count is the table's own, and
+	// the relation-owned `order_id` is checked separately below.
+	if len(orderLine.Columns) != 6 {
 		t.Fatalf("OrderLineのSemantic attribute列数が想定外です: %#v", orderLine.Columns)
 	}
 	for _, column := range orderLine.Columns {
@@ -62,7 +65,10 @@ func TestReferenceKeylessOrderLinesStorageReachesPhysicalQueryWithoutSyntheticSe
 			continue
 		}
 		physicalFound = true
-		if len(table.Columns) != 6 || table.Columns[5].Name != "order_id" {
+		// The semantic columns first (six, including the calendar-day column the
+		// reference Workspace declares), then the Relation-owned support column.
+		last := table.Columns[len(table.Columns)-1]
+		if len(table.Columns) != 7 || last.Name != "order_id" {
 			t.Fatalf("Relation-owned support columnがDesired Schemaへ正しく投影されていません: %#v", table.Columns)
 		}
 		if len(table.ForeignKeys) != 0 {

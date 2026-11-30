@@ -974,6 +974,12 @@
           "column": "unit_price",
           "storage": "decimal",
           "nullability": "required"
+        },
+        {
+          "attribute": "sales.order_line.shipped_on",
+          "column": "shipped_on",
+          "storage": "varchar",
+          "nullability": "optional"
         }
       ],
       "relationStorage": [
@@ -1634,7 +1640,7 @@
         "query": "find_by_order"
       },
       "provider": "postgres",
-      "source": "SELECT\n    order_line_id,\n    line_number,\n    item_code,\n    quantity,\n    unit_price\nFROM public.order_lines\nWHERE order_id = :order_id\nORDER BY line_number, order_line_id;",
+      "source": "SELECT\n    order_line_id,\n    line_number,\n    item_code,\n    quantity,\n    unit_price,\n    shipped_on\nFROM public.order_lines\nWHERE order_id = :order_id\nORDER BY line_number, order_line_id;",
       "inputs": [
         {
           "input": "order_id",
@@ -1661,6 +1667,10 @@
         {
           "column": "unit_price",
           "attribute": "sales.order_line.unit_price"
+        },
+        {
+          "column": "shipped_on",
+          "attribute": "sales.order_line.shipped_on"
         }
       ]
     }

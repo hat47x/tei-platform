@@ -16,12 +16,16 @@ import (
 // as parameter order_id. The cases below change one of those facts at a time
 // and say by hand whether the Query still reads every line of the order.
 
+// The reference Query also returns the calendar-day column the reference
+// Workspace declares (`shipped_on`). The cases below are written from this text,
+// so the constant is the SQL the reference Workspace actually states.
 const referenceOrderLinesSQL = `SELECT
     order_line_id,
     line_number,
     item_code,
     quantity,
-    unit_price
+    unit_price,
+    shipped_on
 FROM public.order_lines
 WHERE order_id = :order_id
 ORDER BY line_number, order_line_id;

@@ -68,7 +68,13 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // 528b511b50b9e5e0f3687f5641045ca3eb1149c255e097070d86b64c11654268 is
 // historical; the new one was measured by this test with only that attribute
 // added and the reference golden regenerated.
-const referenceLoadFingerprintOnOriginMain = "fcc4df1d96123ca512609cbb095d2823ad883273d72ac8df467edbbf08942dcc"
+// Recompute for NOW.md road 5: the reference Query `find_by_order` now returns
+// `shipped_on` and the persistence of `sales.order_line` stores it, so the
+// calendar-day column can be read from the reference data. Previous digest
+// fcc4df1d96123ca512609cbb095d2823ad883273d72ac8df467edbbf08942dcc is
+// historical; the new one was measured by this test with only that column
+// reaching the Query and the mapping, and the reference golden regenerated.
+const referenceLoadFingerprintOnOriginMain = "9306b96a1499b87035a945574f65f06c23c574d6cdc1a8ca79f40cab98e5bb87"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

@@ -82,16 +82,19 @@ create table public.order_lines (
   line_number   bigint not null,
   item_code     varchar not null,
   quantity      numeric(12,3) not null,
-  unit_price    numeric(12,2) not null
+  unit_price    numeric(12,2) not null,
+  -- The reference Workspace declares shippedOn of type std.date and stores it
+  -- as varchar, so the Query can return it. NULL is a row that holds no day.
+  shipped_on    varchar
 );
 insert into public.order_lines values
-  (11, 1001, 1, 'ITEM-A', 2.5, 1000),
-  (12, 1001, 2, 'ITEM-B', 1,   500.5),
-  (13, 1001, 3, 'ITEM-C', 0,   10),
-  (21, 1002, 1, 'ITEM-A', 1,   100),
-  (22, 1002, 1, 'ITEM-B', 2,   100),
-  (23, 1002, 0, 'ITEM-C', 3,   100),
-  (31, 1003, 7, 'ITEM-A', 0.001, 100);
+  (11, 1001, 1, 'ITEM-A', 2.5, 1000, '2026-04-01'),
+  (12, 1001, 2, 'ITEM-B', 1,   500.5, NULL),
+  (13, 1001, 3, 'ITEM-C', 0,   10,    '2026-03-31'),
+  (21, 1002, 1, 'ITEM-A', 1,   100,   NULL),
+  (22, 1002, 1, 'ITEM-B', 2,   100,   NULL),
+  (23, 1002, 0, 'ITEM-C', 3,   100,   NULL),
+  (31, 1003, 7, 'ITEM-A', 0.001, 100, NULL);
 `
 
 func TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL(t *testing.T) {

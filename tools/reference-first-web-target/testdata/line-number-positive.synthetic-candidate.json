@@ -1,7 +1,7 @@
 {
   "schema": "tei.reference.change-candidate/v0",
   "id": "synthetic-line-number-positive",
-  "baseModelRevision": "sha256:f850cae8f8d3ff3a520dd60ecbf6de5f3776c4fa3d5795c8e4240c0c45d285cf",
+  "baseModelRevision": "sha256:02ab0a51ae6b2e2c9ac8444e4f29365d9c59ccbc6f73f26109b2e07d17c7f8ca",
   "origin": {
     "kind": "file",
     "actor": "synthetic-test"
