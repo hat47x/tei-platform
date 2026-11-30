@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"tei/internal/reacandidate"
+	"tei/internal/threeelement"
 
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
@@ -29,10 +30,14 @@ type reaIntakeArgs struct {
 
 // reaIntakeResponse is the envelope `three-element rea-intake` writes.
 type reaIntakeResponse struct {
-	SchemaVersion string                `json:"schemaVersion"`
-	OK            bool                  `json:"ok"`
-	Result        interface{}           `json:"result,omitempty"`
-	Error         *cliInspectionFailure `json:"error,omitempty"`
+	SchemaVersion string `json:"schemaVersion"`
+	OK            bool   `json:"ok"`
+	// OKScope qualifies the ok boolean. The rea subcommands only build a review
+	// packet; ok never means the evidence was accepted as meaning, and never means
+	// an Owner decided. Diff had the same gap and got the qualifier in #6369.
+	OKScope string                `json:"okScope,omitempty"`
+	Result  interface{}           `json:"result,omitempty"`
+	Error   *cliInspectionFailure `json:"error,omitempty"`
 }
 
 // reaIntakeFlagSet builds the FlagSet for the subcommand.
@@ -244,6 +249,7 @@ func runThreeElementReaIntake(args []string, out io.Writer) (int, error) {
 
 	response := reaIntakeResponse{
 		SchemaVersion: "tei.cli.three-element.rea-intake/v0",
+		OKScope:       threeelement.OKScopeProjectionProducedOnly,
 		OK:            true,
 		Result:        packet,
 	}
