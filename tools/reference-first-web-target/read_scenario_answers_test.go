@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -85,16 +86,8 @@ func TestReadScenarioAnswersEveryDeclaredRulePerLine(t *testing.T) {
 		if row.RowIndex != index {
 			t.Fatalf("row %d is labelled %d", index, row.RowIndex)
 		}
-		if len(row.Answers) != len(want) {
-			t.Fatalf("row %d answers=%+v; the Application declares 2 row rules", index, row.Answers)
-		}
-		for _, answer := range row.Answers {
-			if expected, ok := want[answer.Rule]; ok && answer.Result != expected {
-				t.Fatalf("row %d rule %s: got %q want %q", index, answer.Rule, answer.Result, expected)
-			}
-			if answer.Reason != "" {
-				t.Fatalf("row %d rule %s is decided but carries a reason %q", index, answer.Rule, answer.Reason)
-			}
+		if err := checkDecidedRowAnswers(row.Answers, want); err != nil {
+			t.Fatalf("row %d: %v", index, err)
 		}
 	}
 
@@ -107,5 +100,58 @@ func TestReadScenarioAnswersEveryDeclaredRulePerLine(t *testing.T) {
 	if !strings.Contains(line, "sales.order.lines.line_number_unique") ||
 		!strings.Contains(line, "undecided") {
 		t.Fatalf("relation answer=%q", line)
+	}
+}
+
+// checkDecidedRowAnswers checks the exact rule ID set, not just its size.
+// It is a test helper for fixtures with decided answers and no reason.
+func checkDecidedRowAnswers(answers []ruleAnswerProjection, want map[string]string) error {
+	if len(answers) != len(want) {
+		return fmt.Errorf("got %d answers, want %d", len(answers), len(want))
+	}
+	seen := make(map[string]bool, len(want))
+	for _, answer := range answers {
+		expected, ok := want[answer.Rule]
+		if !ok {
+			return fmt.Errorf("unexpected rule %q", answer.Rule)
+		}
+		if seen[answer.Rule] {
+			return fmt.Errorf("duplicate rule %q", answer.Rule)
+		}
+		seen[answer.Rule] = true
+		if answer.Result != expected {
+			return fmt.Errorf("rule %s: got %q want %q", answer.Rule, answer.Result, expected)
+		}
+		if answer.Reason != "" {
+			return fmt.Errorf("decided rule %s carries a reason %q", answer.Rule, answer.Reason)
+		}
+	}
+	return nil
+}
+
+func TestCheckDecidedRowAnswers(t *testing.T) {
+	want := map[string]string{"quantity": "satisfied", "price": "not-satisfied"}
+	quantity := ruleAnswerProjection{Rule: "quantity", Result: "satisfied"}
+	price := ruleAnswerProjection{Rule: "price", Result: "not-satisfied"}
+	for _, tc := range []struct {
+		name    string
+		answers []ruleAnswerProjection
+		valid   bool
+	}{
+		{"aligned", []ruleAnswerProjection{quantity, price}, true},
+		{"reordered", []ruleAnswerProjection{price, quantity}, true},
+		{"missing", []ruleAnswerProjection{quantity}, false},
+		{"duplicate replaces missing", []ruleAnswerProjection{quantity, quantity}, false},
+		{"unknown replaces missing", []ruleAnswerProjection{quantity, {Rule: "other", Result: "satisfied"}}, false},
+		{"wrong result", []ruleAnswerProjection{quantity, {Rule: "price", Result: "satisfied"}}, false},
+		{"unexpected reason", []ruleAnswerProjection{quantity, {Rule: "price", Result: "not-satisfied", Reason: "unexpected"}}, false},
+		{"extra", []ruleAnswerProjection{quantity, price, price}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkDecidedRowAnswers(tc.answers, want)
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, err=%v", tc.valid, err)
+			}
+		})
 	}
 }
