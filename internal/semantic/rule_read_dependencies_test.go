@@ -96,14 +96,39 @@ func TestProjectRuleDirectReadsKeepsMixedInputTypesAndWitnessPolicy(t *testing.T
 
 func TestProjectRuleDirectReadsKeepsNonOperatorComparisons(t *testing.T) {
 	rule := Validation{ID: "sales.periods", Kind: ValidationNoOverlap,
-		Attribute: "sales.line.start", Compared: "sales.line.end", GroupBy: "sales.line.team", Relation: "sales.order.lines"}
+		Attribute: "sales.line.start", Compared: "sales.line.end", GroupBy: "sales.line.team",
+		Relation: "sales.order.lines", OpenEnded: true}
 	got, err := ProjectRuleDirectReads(rule, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Attribute != rule.Attribute || got.Compared != rule.Compared || got.GroupBy != rule.GroupBy ||
-		got.Relation != rule.Relation || len(got.Inputs) != 0 {
+		got.Relation != rule.Relation || !got.OpenEnded || got.IfPresent || len(got.Inputs) != 0 {
 		t.Fatalf("non-operator dependencies were dropped: %+v", got)
+	}
+}
+
+// The rule declaration decides how absent values are interpreted. A
+// projection that keeps Compared but drops IfPresent changes the rule even
+// without changing its directly referenced attributes.
+func TestProjectRuleDirectReadsPreservesIfPresentPolicy(t *testing.T) {
+	rule := Validation{ID: "sales.shipped_after_ordered", Kind: ValidationNotAfter,
+		Attribute: "sales.order.ordered_on", Compared: "sales.order.shipped_on", IfPresent: true}
+	got, err := ProjectRuleDirectReads(rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Attribute != rule.Attribute || got.Compared != rule.Compared ||
+		!got.IfPresent || got.OpenEnded || len(got.Inputs) != 0 {
+		t.Fatalf("not-after's absent-value policy or references changed: %+v", got)
+	}
+	rule.IfPresent = false
+	without, err := ProjectRuleDirectReads(rule, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if without.IfPresent {
+		t.Fatalf("if-present policy was invented: %+v", without)
 	}
 }
 
