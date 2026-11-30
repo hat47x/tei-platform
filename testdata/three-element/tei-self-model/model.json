@@ -3,11 +3,12 @@
   "effect": "read-only",
   "modelId": "tei-three-element-subsystem",
   "name": "TEI three-element subsystem (self-description)",
-  "description": "The `tei three-element` read-only CLI and internal/threeelement described with the three-element method. Every declaration here is backed by a Go type or a CLI subcommand in this repository; nothing is added that the implementation does not hold.",
+  "description": "The `tei three-element` read-only CLI and internal/threeelement described with the three-element method. Every declaration here is backed by a Go type or a CLI subcommand in this repository; nothing is added that the implementation does not hold. Two rea subcommands write a file when -output is given (rea-intake the review packet, rea-candidates the candidate set); nothing else writes.",
   "authorityLimits": [
     "self-description-is-a-read-only-projection-of-the-implementation",
     "declaring-an-element-does-not-authorize-a-write",
-    "this-model-does-not-assert-owner-acceptance"
+    "this-model-does-not-assert-owner-acceptance",
+    "read-only-describes-the-model-and-the-non-output-paths-the-rea-subcommands-write-only-when-output-is-given"
   ],
   "dataElements": [
     {
