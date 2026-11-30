@@ -29,9 +29,9 @@ func TestProjectRuleDirectReadsKeepsSignatureAndDeclaredReferences(t *testing.T)
 		Rule: "sales.quantity_inside", Kind: ValidationOperator,
 		Attribute: "sales.line.quantity", Operator: "sales.inside",
 		Inputs: []RuleInputRead{
-			{Name: "value", Attribute: "sales.line.quantity"},
-			{Name: "low", Literal: "0", IsLiteral: true},
-			{Name: "high", Attribute: "sales.line.unit_price"},
+			{Name: "value", Type: OperatorInputNumber, Attribute: "sales.line.quantity"},
+			{Name: "low", Type: OperatorInputNumber, Literal: "0", IsLiteral: true},
+			{Name: "high", Type: OperatorInputNumber, Attribute: "sales.line.unit_price"},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -40,7 +40,7 @@ func TestProjectRuleDirectReadsKeepsSignatureAndDeclaredReferences(t *testing.T)
 }
 
 func TestProjectRuleDirectReadsKeepsRelationMembershipAndRowInput(t *testing.T) {
-	op := Operator{ID: "sales.every_positive", Input: OperatorInputNumber,
+	op := Operator{ID: "sales.every_positive", Input: OperatorInputNumber, RefutesOnSomeRows: true,
 		Inputs: []OperatorInputDeclaration{{Name: "value", Type: OperatorInputNumber, OfEachRow: true}}}
 	rule := Validation{ID: "sales.all_positive", Kind: ValidationOperator,
 		Attribute: "sales.line.quantity", Relation: "sales.order.lines", Operator: op.ID}
@@ -49,8 +49,48 @@ func TestProjectRuleDirectReadsKeepsRelationMembershipAndRowInput(t *testing.T) 
 		t.Fatal(err)
 	}
 	if got.Relation != "sales.order.lines" || len(got.Inputs) != 1 ||
-		!got.Inputs[0].OfEachRow || got.Inputs[0].Attribute != rule.Attribute {
+		!got.Inputs[0].OfEachRow || got.Inputs[0].Attribute != rule.Attribute ||
+		got.Inputs[0].Type != OperatorInputNumber || !got.RefutesOnSomeRows {
 		t.Fatalf("row or relation dependency was lost: %+v", got)
+	}
+}
+
+// A declaration of direct reads must retain each input's type and the
+// operator's witness policy. Neither field proves an actual Provider read or
+// that a partial rowset contains a counterexample.
+func TestProjectRuleDirectReadsKeepsMixedInputTypesAndWitnessPolicy(t *testing.T) {
+	op := Operator{ID: "sales.check_lines", Input: OperatorInputNumber, RefutesOnSomeRows: true,
+		Inputs: []OperatorInputDeclaration{
+			{Name: "value", Type: OperatorInputNumber, OfEachRow: true},
+			{Name: "gate", Type: OperatorInputPresence, OfEachRow: true},
+			{Name: "limit", Type: OperatorInputNumber},
+		}}
+	rule := Validation{ID: "sales.check_lines", Kind: ValidationOperator,
+		Attribute: "sales.line.quantity", Relation: "sales.order.lines", Operator: op.ID,
+		Inputs: []ValidationInputAssignment{
+			{Name: "limit", Value: "10"},
+			{Name: "gate", Value: "sales.line.approved"},
+		}}
+	got, err := ProjectRuleDirectReads(rule, []Operator{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []RuleInputRead{
+		{Name: "value", Type: OperatorInputNumber, Attribute: "sales.line.quantity", OfEachRow: true},
+		{Name: "gate", Type: OperatorInputPresence, Attribute: "sales.line.approved", OfEachRow: true},
+		{Name: "limit", Type: OperatorInputNumber, Literal: "10", IsLiteral: true},
+	}
+	if !reflect.DeepEqual(got.Inputs, want) || !got.RefutesOnSomeRows {
+		t.Fatalf("typed reads or partial-read witness policy changed: got=%+v, want=%+v", got, want)
+	}
+
+	op.RefutesOnSomeRows = false
+	without, err := ProjectRuleDirectReads(rule, []Operator{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if without.RefutesOnSomeRows {
+		t.Fatalf("a partial-read witness policy was invented: %+v", without)
 	}
 }
 
