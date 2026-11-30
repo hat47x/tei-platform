@@ -115,6 +115,9 @@ func Validate(w ir.World) []Diagnostic {
 	out = append(out, validateSemanticEffectRules(w)...)
 	out = append(out, validateSemanticRunPlans(w)...)
 	out = append(out, validateBusinessValidationReferences(w)...)
+	// A declared rule that no physical constraint enforces is a warning: the
+	// declaration is valid meaning, but the database does not reject a violation.
+	out = append(out, ValidateRulePhysicalEnforcement(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}

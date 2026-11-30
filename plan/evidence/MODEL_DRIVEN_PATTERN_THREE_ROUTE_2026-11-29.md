@@ -223,6 +223,28 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 物理側（VIEWの差し替えとRLS）も同じ環境で確かめた。**VIEWに差し替えると`coverageReason`は「the physical PostgreSQL source is not a plain table …」**になり、**RLSを有効にすると「the PostgreSQL table enables row-level security and may hide relation rows」**になる。どちらも行が実際に隠れた状態で`partial`を返した。
 
+### 7.6 規則の宣言と物理制約の対応を実行前に警告する（2026-11-30 追加）
+
+U10 で「宣言だけでは規則が強制されない」ことを反例で観測した。その欠落を、実行時ではなく**検証時**に読めるようにした。
+
+```text
+$ go run ./cmd/tei validate -workspace reference/workspace
+semantic/sales/validation.tei:7:12  warning  RULE_PHYSICAL_ENFORCEMENT_UNDECLARED  relation-unique semantic validation sales.order.lines.line_number_unique is declared, but no persistence mapping of sales.order_line declares a physical unique constraint over sales.order_line.line_number; ...
+ok
+```
+
+**警告にした理由。** 既存の参照Workspaceは関係一意の規則を宣言しているが物理一意制約を持たない。ここを`error`にすると、固定Gate `reference/workspace` の`validate`が失敗し、この変更が既存の受入定義を無断で書き換えることになる。**宣言は正しい意味であり、欠けているのは強制**なので、警告として読ませる。
+
+| 宣言の状態 | 結果 |
+| --- | --- |
+| 関係一意の規則だけ（物理制約なし） | `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`（警告） |
+| 規則属性をちょうど覆う一意索引 | 警告なし |
+| 規則属性をちょうど覆う一意制約 | 警告なし |
+| 別属性の一意索引 | 警告（強制とみなさない） |
+| 規則属性を含む超集合の一意索引 | 警告（2行が規則属性を共有しつつ別列で異なり得る） |
+
+`TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced` が5ケースを固定し、既存の診断コード被覆のラチェットも満たす。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
