@@ -36,6 +36,7 @@ func TestACalendarDateIsNotStoredAsANumber(t *testing.T) {
 		{"an alias of a date as a decimal", "organization.business_day", persistence.StorageDecimal, true},
 		{"an alias of an alias of a date as an integer", "organization.closing_day", persistence.StorageInt64, true},
 		{"a date as varchar", "std.date", persistence.StorageVarchar, false},
+		{"a date as a date column", "std.date", persistence.StorageDate, false},
 		{"a date as text", "std.date", persistence.StorageText, false},
 		{"a moment as a moment", "std.datetime", persistence.StorageDateTimeTZ, false},
 		{"a moment as a decimal", "std.datetime", persistence.StorageDecimal, false},

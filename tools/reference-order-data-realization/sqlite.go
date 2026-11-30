@@ -221,13 +221,24 @@ func pgValueToSQLite(v any, st persistence.StorageType) (any, error) {
 		return nil, nil
 	}
 	switch st {
-	case persistence.StorageDateTimeTZ:
+	case persistence.StorageDateTimeTZ, persistence.StorageDate:
 		t, ok := v.(time.Time)
 		if !ok {
 			return nil, fmt.Errorf("datetime-tz value of type %T", v)
 		}
 		return t.UTC().Format(sqliteTimeLayout), nil
 	case persistence.StorageDecimal, persistence.StorageVarchar, persistence.StorageText:
+		// A calendar day is a day without a time of day; its SQLite form is the
+		// day spelled as YYYY-MM-DD, the same spelling the reader parses.
+		if st == persistence.StorageDate {
+			switch x := v.(type) {
+			case time.Time:
+				if x.Hour() != 0 || x.Minute() != 0 || x.Second() != 0 || x.Nanosecond() != 0 {
+					return nil, fmt.Errorf("date value %s has a time of day; a calendar date has none", x.Format(time.RFC3339Nano))
+				}
+				return x.Format("2006-01-02"), nil
+			}
+		}
 		switch x := v.(type) {
 		case string:
 			return x, nil
@@ -254,7 +265,7 @@ func semanticValue(v any, st persistence.StorageType) string {
 		return "<null>"
 	}
 	switch st {
-	case persistence.StorageDateTimeTZ:
+	case persistence.StorageDateTimeTZ, persistence.StorageDate:
 		if t, ok := v.(time.Time); ok {
 			return "t:" + t.UTC().Format(sqliteTimeLayout)
 		}
@@ -279,7 +290,7 @@ func sqliteSemanticValue(v any, st persistence.StorageType) string {
 	switch x := v.(type) {
 	case string:
 		switch st {
-		case persistence.StorageDateTimeTZ:
+		case persistence.StorageDateTimeTZ, persistence.StorageDate:
 			t, err := time.Parse(sqliteTimeLayout, x)
 			if err != nil {
 				return "bad-time:" + x
