@@ -18,10 +18,10 @@ import (
 // `unit_price` may hold no value, and any further column as a full definition
 // (`"shipped_on date"`).
 //
-// The five columns are the ones the reference persistence declares, with the
-// widths the seed uses. They are NOT NULL by default because the persistence
-// mapping declares them required; a test that needs a row holding no value says
-// so in the spec.
+// The columns are the ones the reference persistence declares, with the widths
+// the seed uses. The required ones are NOT NULL; `shipped_on` is nullable
+// because the persistence mapping declares it optional. A test that needs a row
+// holding no value says so in the spec.
 type orderLinesTableSpec struct {
 	// QuantityNullable and UnitPriceNullable drop the NOT NULL constraint from
 	// those columns, so a row can hold no value there.
@@ -52,9 +52,10 @@ func createOrderLinesTable(t *testing.T, db *sql.DB, spec orderLinesTableSpec) {
 		"item_code varchar not null",
 		"quantity " + quantity,
 		"unit_price " + unitPrice,
+		"shipped_on varchar",
 	}
-	columns = append(columns, spec.Extra...)
-	statement := "create table public.order_lines (\n\t\t" + strings.Join(columns, ",\n\t\t") + "\n\t)"
+	statement := "create table public.order_lines (\n\t\t" +
+		strings.Join(mergeOrderLinesColumns(columns, spec.Extra), ",\n\t\t") + "\n\t)"
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatalf("cannot clear the disposable order lines table: %v", err)
 	}
@@ -66,4 +67,28 @@ func createOrderLinesTable(t *testing.T, db *sql.DB, spec orderLinesTableSpec) {
 			t.Errorf("cannot clean up the disposable order lines table: %v", err)
 		}
 	})
+}
+
+// mergeOrderLinesColumns gives an Extra entry the place of the baseline column
+// with the same name, so a test can say `shipped_on date` (the reference
+// persistence says optional `varchar`) without the statement declaring the
+// column twice.
+func mergeOrderLinesColumns(baseline, extra []string) []string {
+	merged := make([]string, 0, len(baseline)+len(extra))
+	merged = append(merged, baseline...)
+	for _, statement := range extra {
+		name := strings.Fields(statement)[0]
+		replaced := false
+		for i, existing := range merged {
+			if strings.Fields(existing)[0] == name {
+				merged[i] = statement
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			merged = append(merged, statement)
+		}
+	}
+	return merged
 }
