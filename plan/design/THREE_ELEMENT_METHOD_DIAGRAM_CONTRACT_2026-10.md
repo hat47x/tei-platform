@@ -1514,7 +1514,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | Function | 9 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
-実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **40 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:7681ddddf13a252c9ba532341bfdf1ded15341c5b00bd6fff156e030dd7d1439`。
+実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **40 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:280c9b4f95104bfc8a529ac70ffc7da70590be8d9f168196cd32cd711b5a2e3d`。
 
 > **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes、diff の入力問題型（PR #6371 の欄を記述）で Data 28・40 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
 
@@ -1553,6 +1553,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **Presence と出典位置**。§34.3 と同じく `notRepresentable`。型付きインスタンスの層（#1131）へ属する。
 - **Owner 受理**。`authorityLimits` で「主張しない」と書くことはできるが、**受理された事実を書く欄は無い**。コーパスは「受理されていない」と宣言する。
 - **図のレイアウト**。§未対応の表現1と同じく、意味構造のみを保持する。
+- **「read-only」の範囲**。モデルの `effect` は `read-only` で、Function の `Operations` も R だけを宣言する。しかし `rea-intake` と `rea-candidates` は `-output` を渡されたときだけ**ファイルを書く**（review packet と candidate set。実装は `os.WriteFile` と create-only の拒否）。`FunctionOperation` は C/R/U/D の4文字しか表せないので、ファイル出力を C として書くと**モデルデータの作成**と取り違えられる。限界として記録し、モデル直下の `authorityLimits` と説明文に「read-only はこの2経路の出力を除く」と書いた（PR #6431）。
+
 
 - **CLI から到達しない型は記述しない。** `CRUDGap`（`GenerateCRUDGaps`）と `ModelChangeImpact`（`AnalyzeImpact`）は `internal/threeelement` の公開型だが、**非テストコードから呼ばれておらず、9サブコマンドのどれもそれらを出さない**。到達しない型を自己記述に足すと、製品の面を偽って広げることになる。到達させる変更（サブコマンド・投影）が入ったときに、型照合テストが登録を要求する。
 
