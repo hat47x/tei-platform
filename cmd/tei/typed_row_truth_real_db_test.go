@@ -114,6 +114,10 @@ func TestARowScopedTruthRuleDecidesRealPostgresRows(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"flag_note", "sales.order_line.flag_note"},
+	)
 	installRowTruthRule(t, root)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying the row truth rule did not validate: %s%s",

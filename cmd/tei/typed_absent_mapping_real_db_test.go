@@ -57,6 +57,11 @@ func typedAbsentWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+		[2]string{"deadline_on", "sales.order_line.deadline_on"},
+	)
+
 	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
 	data, err := os.ReadFile(dataPath)
 	if err != nil {

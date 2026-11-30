@@ -96,6 +96,10 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 	installDayRule(t, root)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying the day rule did not validate: %s%s",

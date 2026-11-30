@@ -69,6 +69,10 @@ func crossSourceTypedWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
+
 	// The attribute is already declared: the reference Workspace states
 	// `sales.order_line.shippedOn` of type std.date.
 
