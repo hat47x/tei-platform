@@ -141,27 +141,27 @@ func evaluateValidationGenerator(sourceRaw []byte, validation semantic.Validatio
 
 // loadValidationContract loads the accepted Workspace and the contract, and
 // returns the accepted Validation the contract names.
-func loadValidationContract(workspaceDir, contractPath string) (Contract, []byte, semantic.Validation, error) {
+func loadValidationContract(workspaceDir, contractPath string) (Contract, []byte, semantic.Validation, workspace.Result, error) {
 	loaded, err := workspace.Load(workspaceDir)
 	if err != nil {
-		return Contract{}, nil, semantic.Validation{}, fmt.Errorf("load Workspace: %w", err)
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, fmt.Errorf("load Workspace: %w", err)
 	}
 	var contract Contract
 	contractRaw, err := readJSON(contractPath, &contract)
 	if err != nil {
-		return Contract{}, nil, semantic.Validation{}, err
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, err
 	}
 	if err := validateContract(contract); err != nil {
-		return Contract{}, nil, semantic.Validation{}, err
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, err
 	}
 	if contract.Validation == nil {
-		return Contract{}, nil, semantic.Validation{}, fmt.Errorf("contract %s has no validation", contract.ID)
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, fmt.Errorf("contract %s has no validation", contract.ID)
 	}
 	if err := validateAgainstWorkspace(contract, loaded.World); err != nil {
-		return Contract{}, nil, semantic.Validation{}, err
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, err
 	}
 	validation, _ := findValidation(loaded.World, contract.Validation.ID)
-	return contract, contractRaw, validation, nil
+	return contract, contractRaw, validation, loaded, nil
 }
 
 // GenerateFromTransformSource evaluates a Generator Source on the accepted
@@ -180,7 +180,7 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 		strings.TrimSpace(opts.GeneratorSourcePath) == "" {
 		return CandidateManifest{}, fmt.Errorf("id, workspace, contract, generator source, and out are required")
 	}
-	contract, contractRaw, validation, err := loadValidationContract(opts.WorkspaceDir, opts.ContractPath)
+	contract, contractRaw, validation, loaded, err := loadValidationContract(opts.WorkspaceDir, opts.ContractPath)
 	if err != nil {
 		return CandidateManifest{}, err
 	}
@@ -192,6 +192,9 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 	if opts.LockedGenerator != nil {
 		lockedInput, err = resolveTransformGenerator(*opts.LockedGenerator, sourceRaw)
 		if err != nil {
+			return CandidateManifest{}, err
+		}
+		if err := lockedInput.bindRule(opts.WorkspaceDir, loaded, string(validation.ID)); err != nil {
 			return CandidateManifest{}, err
 		}
 	}
@@ -253,7 +256,7 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 // artifact to be byte-identical. Select does not call it: Select only checks
 // the stored Source by digest.
 func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
-	contract, _, validation, err := loadValidationContract(workspaceDir, contractPath)
+	contract, _, validation, _, err := loadValidationContract(workspaceDir, contractPath)
 	if err != nil {
 		return err
 	}

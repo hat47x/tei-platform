@@ -9,32 +9,28 @@ import (
 	"tei/internal/codegen/record"
 	"tei/internal/plugin"
 	"tei/internal/plugin/transform"
+	"tei/internal/sourceindex"
+	"tei/internal/workspace"
 )
 
 // LockedTransformGenerator selects one pinned Generator Source in the
-// reference path. It uses a reference lock, separate from Runtime Plugin Lock.
+// reference path using the generation pins in a Plugin Lock.
 type LockedTransformGenerator struct {
 	Identity plugin.Identity
 	LockPath string
 }
 
-type transformGeneratorPin struct {
-	plugin.Identity
-	SourceDigest string `json:"sourceDigest"`
-}
-
-type transformGeneratorLock struct {
-	FormatVersion int                   `json:"formatVersion"`
-	Generator     transformGeneratorPin `json:"generator"`
-}
-
 type transformInputRecord struct {
-	Schema         string                `json:"schema"`
-	Generator      transformGeneratorPin `json:"generator"`
-	LockDigest     string                `json:"lockDigest"`
-	ContractDigest string                `json:"contractDigest"`
-	InputDigest    string                `json:"inputDigest"`
-	Profile        string                `json:"profile"`
+	Schema         string                     `json:"schema"`
+	Generator      plugin.LockedGenerator     `json:"generator"`
+	LockDigest     string                     `json:"lockDigest"`
+	ContractDigest string                     `json:"contractDigest"`
+	InputDigest    string                     `json:"inputDigest"`
+	Workspace      workspace.ManifestIdentity `json:"workspace"`
+	SourceRevision string                     `json:"sourceRevision"`
+	Rule           sourceindex.Reference      `json:"rule"`
+	RuleDigest     string                     `json:"ruleDigest"`
+	Profile        string                     `json:"profile"`
 }
 
 func resolveTransformGenerator(selection LockedTransformGenerator, source []byte) (transformInputRecord, error) {
@@ -46,23 +42,46 @@ func resolveTransformGenerator(selection LockedTransformGenerator, source []byte
 	if err != nil {
 		return transformInputRecord{}, fmt.Errorf("read Generator Source lock: %w", err)
 	}
-	var lock transformGeneratorLock
+	var lock plugin.Lock
 	if err := json.Unmarshal(raw, &lock); err != nil {
 		return transformInputRecord{}, fmt.Errorf("read Generator Source lock: %w", err)
 	}
-	if lock.FormatVersion != 1 || !digestPattern.MatchString(lock.Generator.SourceDigest) {
-		return transformInputRecord{}, fmt.Errorf("invalid Generator Source lock format or digest")
-	}
-	if lock.Generator.Identity != selection.Identity {
-		return transformInputRecord{}, fmt.Errorf("generator %s@%s is not in the lock", selection.Identity.ID, selection.Identity.Version)
-	}
-	if digest(source) != lock.Generator.SourceDigest {
-		return transformInputRecord{}, fmt.Errorf("Generator Source digest differs from the lock for %s@%s", selection.Identity.ID, selection.Identity.Version)
+	pin, err := plugin.ResolveLockedGenerator(lock, selection.Identity, source)
+	if err != nil {
+		return transformInputRecord{}, err
 	}
 	return transformInputRecord{
-		Schema: "tei.reference.transform-input/v1", Generator: lock.Generator,
+		Schema: "tei.reference.transform-input/v1", Generator: pin,
 		LockDigest: digest(raw), Profile: transform.ProfileV1,
 	}, nil
+}
+
+// bindRule uses the same Load as the Validation passed to the evaluator.
+func (in *transformInputRecord) bindRule(root string, loaded workspace.Result, id string) error {
+	if len(loaded.Imports) != 0 {
+		return fmt.Errorf("locked generation does not record imported Workspace inputs")
+	}
+	index, read, err := workspace.IndexedLoadedSnapshot(root, loaded)
+	if err != nil {
+		return fmt.Errorf("index Workspace for locked generation: %w", err)
+	}
+	refs := index.ReferencesFor(sourceindex.Subject{Kind: "semantic-validation", ID: id})
+	if len(refs) != 1 || refs[0].Role != sourceindex.RoleDefinition {
+		return fmt.Errorf("locked generation requires one Source definition for %s", id)
+	}
+	ref := refs[0]
+	raw, err := read(ref.ArtifactPath)
+	if err != nil {
+		return err
+	}
+	start, end := ref.Range.Start.Offset, ref.Range.End.Offset
+	if start < 0 || end > len(raw) || start >= end || string(raw[start:end]) != id {
+		return fmt.Errorf("indexed Source range does not identify rule %s", id)
+	}
+	in.Workspace = loaded.ManifestIdentity()
+	in.SourceRevision = sourceindex.ModelRevision(index)
+	in.Rule, in.RuleDigest = ref, digest(raw)
+	return nil
 }
 
 func (in transformInputRecord) records(contract, input, target []byte) (inputJSON, manifestJSON []byte, err error) {

@@ -21,6 +21,8 @@ const (
 	// inputs. A lock is upgraded to this format only when build provenance is
 	// explicitly bound.
 	BuildTraceLockFormatVersion = 3
+	// CodegenLockFormatVersion adds generation-time Source pins.
+	CodegenLockFormatVersion = 4
 )
 
 type LockedPlugin struct {
@@ -39,6 +41,8 @@ type EnvironmentLock struct {
 type Lock struct {
 	FormatVersion int               `json:"formatVersion"`
 	Environments  []EnvironmentLock `json:"environments"`
+	Generators    []LockedGenerator `json:"generators,omitempty"`
+	extensions    map[string]json.RawMessage
 }
 
 func DefinitionFingerprint(d Definition) string {
@@ -79,7 +83,7 @@ func exactDefinition(defs []Definition, id Identity) (Definition, bool) {
 }
 
 func supportedLockFormatVersion(version int) bool {
-	return version == LockFormatVersion || version == BuildTraceLockFormatVersion
+	return version == LockFormatVersion || version == BuildTraceLockFormatVersion || version == CodegenLockFormatVersion
 }
 
 // InvalidLockError marks a Plugin Lock that cannot be used at all, as distinct
@@ -135,7 +139,7 @@ func validateLockBuildTrace(lock Lock) error {
 			if locked.BuildPlanFingerprint == "" {
 				continue
 			}
-			if lock.FormatVersion != BuildTraceLockFormatVersion {
+			if lock.FormatVersion == LockFormatVersion {
 				return fmt.Errorf(
 					"plugin lock format %d cannot contain build plan fingerprint for %s@%s",
 					lock.FormatVersion, locked.ID, locked.Version,
@@ -158,6 +162,19 @@ func validateLockBuildTrace(lock Lock) error {
 	return nil
 }
 
+func validatePluginLock(lock Lock) error {
+	if !supportedLockFormatVersion(lock.FormatVersion) {
+		return invalidLock("unsupported plugin lock format %d", lock.FormatVersion)
+	}
+	if err := validateLockBuildTrace(lock); err != nil {
+		return invalidLock("%s", err)
+	}
+	if err := validateGeneratorPins(lock); err != nil {
+		return invalidLock("%s", err)
+	}
+	return nil
+}
+
 func (l Lock) environment(id core.CanonicalID) (EnvironmentLock, bool) {
 	for _, e := range l.Environments {
 		if e.Environment == id {
@@ -171,11 +188,8 @@ func (l Lock) environment(id core.CanonicalID) (EnvironmentLock, bool) {
 // identities and descriptor fingerprints pinned for one environment. Durable
 // execution artifacts bind to this value rather than to a mutable catalog.
 func EnvironmentLockFingerprint(l Lock, environmentID core.CanonicalID) (string, error) {
-	if !supportedLockFormatVersion(l.FormatVersion) {
-		return "", invalidLock("unsupported plugin lock format %d", l.FormatVersion)
-	}
-	if err := validateLockBuildTrace(l); err != nil {
-		return "", invalidLock("%s", err.Error())
+	if err := validatePluginLock(l); err != nil {
+		return "", err
 	}
 	el, ok := l.environment(environmentID)
 	if !ok {
@@ -194,11 +208,8 @@ func EnvironmentLockFingerprint(l Lock, environmentID core.CanonicalID) (string,
 }
 
 func (c Catalog) ResolveEnvironmentWithLock(env environment.Environment, lock Lock) (ResolvedSet, error) {
-	if !supportedLockFormatVersion(lock.FormatVersion) {
-		return ResolvedSet{}, invalidLock("unsupported plugin lock format %d", lock.FormatVersion)
-	}
-	if err := validateLockBuildTrace(lock); err != nil {
-		return ResolvedSet{}, invalidLock("%s", err.Error())
+	if err := validatePluginLock(lock); err != nil {
+		return ResolvedSet{}, err
 	}
 	el, ok := lock.environment(env.ID)
 	if !ok {
