@@ -820,7 +820,7 @@
     {
       "id": "crudCellInspection",
       "name": "CRUD cell inspection",
-      "description": "CRUDCellInspection: the row for one Function/Data pair plus the declarations behind it. The fingerprint must be the one the caller displayed, so pair ids alone cannot qualify a prior snapshot.",
+      "description": "CRUDCellInspection plus the wrapper the CLI adds: structuralOk and crudConflictStatus come from the same model snapshot as the cell.",
       "attributes": [
         {
           "id": "modelFingerprint",
@@ -853,6 +853,16 @@
         {
           "id": "sourceQualification",
           "name": "Source qualification",
+          "type": "text"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        },
+        {
+          "id": "crudConflictStatus",
+          "name": "CRUD conflict status",
           "type": "text"
         }
       ],
