@@ -132,7 +132,7 @@ func decodeDeclarations(raw []byte) (Declarations, string, error) {
 	if len(d.Migration.Stages) == 0 || d.Migration.LockTimeoutMillis <= 0 {
 		return Declarations{}, "", fmt.Errorf("declarations: migration stages and lock timeout are required")
 	}
-	for _, s := range []string{"int64", "varchar", "decimal", "datetime-tz"} {
+	for _, s := range []string{"int64", "varchar", "decimal", "datetime-tz", "date"} {
 		if d.SQLite.Storage[s] == "" || d.SQLiteNaive.Storage[s] == "" {
 			return Declarations{}, "", fmt.Errorf("declarations: SQLite storage %s is not declared", s)
 		}

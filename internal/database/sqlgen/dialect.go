@@ -42,6 +42,8 @@ const (
 	StorageText StorageType = "text"
 	// StorageDateTimeTZ represents a timestamp with timezone.
 	StorageDateTimeTZ StorageType = "datetime-tz"
+	// StorageDate represents a calendar day without a time of day.
+	StorageDate StorageType = "date"
 	// StorageDecimal represents a decimal number.
 	StorageDecimal StorageType = "decimal"
 	// StorageJSON represents JSON data.
