@@ -98,3 +98,22 @@ func TestProjectRuleDirectReadsFailsClosedOnIncompleteOrAmbiguousSignature(t *te
 		})
 	}
 }
+
+func TestProjectRuleDirectReadsTreatsBareWordsAsLiterals(t *testing.T) {
+	// Canonical IDs may be single words, but a rule input is a reference
+	// only when it uses the qualified attribute spelling. This matches
+	// semantic validation's isCanonicalReference behaviour.
+	op := Operator{ID: "sales.is_enabled", Input: OperatorInputTruth, Inputs: []OperatorInputDeclaration{
+		{Name: "value", Type: OperatorInputTruth}, {Name: "expected", Type: OperatorInputTruth},
+	}}
+	rule := Validation{ID: "sales.enabled", Kind: ValidationOperator,
+		Attribute: "sales.order.enabled", Operator: op.ID,
+		Inputs: []ValidationInputAssignment{{Name: "expected", Value: "true"}}}
+	got, err := ProjectRuleDirectReads(rule, []Operator{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Inputs) != 2 || !got.Inputs[1].IsLiteral || got.Inputs[1].Literal != "true" || got.Inputs[1].Attribute != "" {
+		t.Fatalf("bare truth literal was mistaken for an attribute: %+v", got.Inputs)
+	}
+}
