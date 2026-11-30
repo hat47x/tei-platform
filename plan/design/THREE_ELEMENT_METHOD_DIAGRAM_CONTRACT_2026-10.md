@@ -1510,7 +1510,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 | 層 | 件数 | 内容 |
 | --- | --- | --- |
-| Data | 24 | モデル文書の型（`ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`/`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`）。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（text/number/boolean/list/object）に合わせた |
+| Data | 24 | モデル文書の型（`ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`/`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`）。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
 | Function | 9 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
@@ -1558,7 +1558,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | --- | --- | --- |
 | **図が `DataRelation` を投影しない** | 図の辺は `crossReferences` だけだった。同じモデルで `cross-reference` は `dataData` を出すので、**2つの投影が違う辺の集合を持つ**。order-system は 3→5 辺、自己記述は 5→19 辺 | #6262 → PR #6263 |
 | **語彙が3つ開いていた** | `DataAttribute.Type`（空のみ検査）、`BusinessElement.Role`、`CRUDDefinition.Source`。語彙外の値が `ok=true` のまま派生表へ流れた | #6113 TE-MS-01 → PR #6268 |
-| **診断コードの閉集合が実装より少ない** | `model.go` の `Code:` リテラルは35件、到達性表は29件、閉集合宣言は32件。**テストは通っていた**（他テストの文字列言及で repository check が満たされるため） | #6244 → PR #6246 |
+| **診断コードの閉集合が実装より少ない** | `model.go` の `Code:` リテラルは当時35件（現在38件）、到達性表は29件、閉集合宣言は32件。**テストは通っていた**（他テストの文字列言及で repository check が満たされるため） | #6244 → PR #6246 |
 | **自己記述自身が、行われない読取りを宣言** | REA 3関数が `threeElementModel` を Read と書いていたが、実装は `rea-candidates`/`rea-compare` で model を読まない | PR #6273 |
 
 **教訓**: 「読まれない宣言」を直す作業（#6212・#6217・#6222・#6268）の延長で自己記述を作ったところ、**逆向きの誤り（行われない行為の宣言）** と、**投影の欠落**、**閉集合の数え違い**が出た。自己記述は、実装を読むだけでは見つからない齟齬を見つける装置として機能した。
