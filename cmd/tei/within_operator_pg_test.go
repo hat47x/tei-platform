@@ -63,7 +63,8 @@ func TestWithinOperatorDecidesRealPostgresRows(t *testing.T) {
 		-- the row does not hold is
 		-- decided differently from a value outside the range.
 		quantity numeric(12,3),
-		unit_price numeric(12,2) not null
+		unit_price numeric(12,2) not null,
+		shipped_on varchar
 	)`); err != nil {
 		t.Fatal(err)
 	}

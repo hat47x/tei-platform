@@ -44,7 +44,8 @@ func TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead(t *tes
 		line_number bigint not null,
 		item_code varchar not null,
 		quantity numeric(12,3),
-		unit_price numeric(12,2) not null
+		unit_price numeric(12,2) not null,
+		shipped_on varchar
 	)`); err != nil {
 		t.Fatal(err)
 	}

@@ -127,7 +127,8 @@ func TestAnEveryWithinRowRuleIsAnsweredFromPostgres(t *testing.T) {
 		line_number bigint not null,
 		item_code varchar not null,
 		quantity numeric(12,3) not null,
-		unit_price numeric(12,2)
+		unit_price numeric(12,2),
+		shipped_on varchar
 	)`); err != nil {
 		t.Fatalf("cannot create the quantity table: %v", err)
 	}

@@ -126,7 +126,8 @@ func operatorMultiInputFixture(t *testing.T) (binary, fixtures string) {
 		line_number bigint not null,
 		item_code varchar not null,
 		quantity numeric(12,3) not null,
-		unit_price numeric(12,2) not null
+		unit_price numeric(12,2) not null,
+		shipped_on varchar
 	)`)
 	if err != nil {
 		t.Fatal(err)
