@@ -147,7 +147,20 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 生成器をPluginとして配る場合は、#951のbuild-tool Capabilityと#3267の検証済み組合せに載せる。本書の範囲では、生成器専用のCapability種別、Registry、Hostを作らない。
 
-## 10. 未解決
+## 10. 現行の生成計画への接続
+
+公開main `e1e86e5a3` で照合した。第8節のTransform Sourceによる候補選抜と、通常のGoを出す製品側の小さな生成器は、同じ正値規則を扱う。比較では、Referenceが扱うJSONの欠落・NULL・型不適合と、型付きGoの入口が返す結果を、各入口の契約に従って対応付ける。対象を広げる前に、受注明細一規則について、次の証拠を既存の入口から順につなぐ。製品の着手順は [NOW](../NOW.md) に従う。
+
+| 順 | 既存の経路とその状態 | 次に確かめる差 |
+| --- | --- | --- |
+| 1. 候補の意味を確認する | 第8節のReferenceは、Transform Sourceから作った候補を既存の選抜に通す。方式比較と停止条件は [#4553](https://github.com/hat47x/tei-platform/issues/4553)、自己記述・標準部品からの候補構成と独立Conformanceは [#4544](https://github.com/hat47x/tei-platform/issues/4544) が扱う | 同じ独立Expectedを共有し、実行前に確定した意味・Targetを使う。標準部品で実現できる範囲を確認してから候補を補う |
+| 2. 生成入力と生成物を結ぶ | [#5787](https://github.com/hat47x/tei-platform/pull/5787) の正値Goは別Goモジュールで動く。[#5790](https://github.com/hat47x/tei-platform/pull/5790) は診断、Trace、Manifestのdraft.1を提供する。試験ブランチ `9ca8d20a1` は一つのSourceから生成Goの行と、別モジュールに置いたファイルの指紋を照合した | [#5774](https://github.com/hat47x/tei-platform/issues/5774) でロックと入力記録を用意する。ロックにない版・指紋の不一致で生成が始まらないこと、生成結果が同じでも採用した生成器版を区別できることを、この一規則で確かめる |
+| 3. 記録と実際の消費を照合する | 入力記録は選択した入力を示す。確定したSourceを評価器が読んだかどうかは、実行経路で確かめる。[#2595](https://github.com/hat47x/tei-platform/issues/2595) が実評価Sourceの束縛を扱う | 宣言・実行側の申告・独立観測を区別する。実際に使った入力や実行した版を確認できない場合は、その範囲を未確認とする。同じ出力指紋だけを根拠に、別の生成器版の選抜結果を流用しない |
+| 4. セルフビルドへ渡す | [#5786](https://github.com/hat47x/tei-platform/pull/5786) と [#5794](https://github.com/hat47x/tei-platform/pull/5794) でCLIのBuild Plan引渡しと実全鎖試験が統合された。[旧 #5291](https://github.com/hat47x/tei-platform/pull/5291) の別枝には、EntryとBuilderの申告だけでは見えない依存を外部観測で区別したGo三コマンドの実測がある | [#2831](https://github.com/hat47x/tei-platform/issues/2831) の既存経路で扱う。旧実測からは観測の考え方を引き継ぎ、Studioの正式な一セル保存と実Windows Stage2の受領は [#4583](https://github.com/hat47x/tei-platform/issues/4583) の条件で検収する |
+
+最初の実装単位は表の2の一規則とする。入力記録に入れる生成器の識別子・版・指紋は、既存のPlugin版・成果物の識別を利用できるか先に確認する。ロックファイルの版、旧版の読み方、未知の任意欄の保持を試験し、実際に消費した入力の確認は表の3の担当へつなぐ。
+
+## 11. 未解決
 
 - decimalをJSON数値で受け取る場合の扱い。指数表記、分数表記、先頭の`+`も独立Expectedで固定していない。
 - Generator Sourceのdigestを載せる欄の整理（`Lineage`と`GenerationProvenance`のどちらへ寄せるか）。
