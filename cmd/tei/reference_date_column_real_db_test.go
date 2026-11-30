@@ -19,12 +19,11 @@ import (
 // no test had yet decided an operator over it: the earlier date tests declared a
 // calendar-day attribute of their own and added a column for it.
 //
-// This test reads the reference column itself. The Query and the persistence
-// mapping that carry the column are this test's own edits, because the
-// reference Query does not return it 窶・the reference Workspace only declares the
-// attribute. That is the shape the existing typed tests use for `code_text` and
-// `settled`.
-//
+// This test reads the reference column itself. The reference Query and its
+// persistence mapping already carry the column; the helpers below keep those
+// mappings when they add further result columns. The test does not declare a
+// calendar-day attribute of its own.
+
 // The expectations are written from the seed and the operator's meaning, not
 // read back from the run:
 //
