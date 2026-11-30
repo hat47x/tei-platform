@@ -194,6 +194,25 @@ Operatorの宣言は、入力ごとに次の四つを述べる。結果は当面
 - **したがって、今は「保存の型が暦日であること」と「読取が暦日として扱うこと」が一致していない。** 読取は意味の型だけで決まるので、`varchar` に `2026-04-01` と書かれた列は暦日として読まれ、`2026-4-1` や `2026-02-30` のような**書式の誤りは読取の時に初めて誤りになる**（保存時の書式検査は無い）。
 - **日時から暦日を得ることは、時間帯を入力に取るOperatorとして明示する。** 暗黙には行わない。
 
+**保存の型を決めるときに動く層（2026年11月30日の実測、6つ）**
+
+1. `internal/database/persistence/model.go` — `StorageDate` 定数と `StorageTypes` への追加（`Valid()` は一覧を読むので自動で追随する）
+2. `internal/database/sqlgen/dialect.go` — `StorageDate` 定数
+3. `internal/database/sqlgen/postgres/postgres.go` — `PhysicalType` に `date`、`CanStore` に追加
+4. `internal/database/sqlgen/mysql/mysql.go` — 同上
+5. `internal/database/sqlgen/sqlite/sqlite.go` — 同上（型が緩いので、書式を検査した文字にする形が要る）
+6. `internal/database/providers/oracle/realization_policy.go` — 同上
+
+**あわせて動くもの。** 検査（`internal/validation/validation.go` の `PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT`）との整合、参照データ（`reference/workspace/databases/sales-core/persistence/order-line.tei` の `storage varchar optional` を `storage date optional` へ）、固定値（`reference/world.json`・`practicalBBaseModelRevision`・`independent-expected.candidate.json`）、そして**暦日の列を `varchar` で作っている既存の実DB試験**（[#6353](https://github.com/hat47x/tei-platform/pull/6353) が `shipped_on varchar` の方向へ変えた）を `date` へ戻す作業である。
+
+**決めるべき3点（本節は決めない）。**
+
+- **状態の語彙に `date` を足すか、`varchar` のままで書式を検査するか。**
+- **`date` 型を持たない（または緩い）DB でどう表現するか**（本節冒頭の「暦日の型を持つDBではその型、持たないDBでは書式を検査した文字」がこれにあたる）。
+- **`PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` の検査を、`date` に対しても残すか。**
+
+**決定なしに6つの層を同時に変えない。** 一つの判断が六つの層へ伝わる形になるので、**どの層が正本か分からなくなる**（[#6236](https://github.com/hat47x/tei-platform/pull/6236) で「読者が2箇所に分かれ、片方だけ直すと他方が古いまま残る」問題を経験している）。**まず本節の3点を決め、そのうえで実装する。**
+
 ## 8. 判断：例の表で意味を述べる
 
 Operatorの意味は、宣言の近くに書いた例で述べる。今の例の表（入力は数値一つ）を、署名に合わせて広げる。
