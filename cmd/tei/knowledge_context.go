@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -154,8 +155,8 @@ func buildBuilderReviewDisclosureFromFile(
 			newArgumentError("knowledge-review-disclose requires -review-handoff")
 	}
 
-	var handoff knowledgecontext.BuilderReviewHandoff
-	if err := decodeStrictKnowledgeJSONFile("-review-handoff", handoffPath, &handoff); err != nil {
+	handoff, err := decodeBuilderReviewHandoffFile("-review-handoff", handoffPath)
+	if err != nil {
 		return knowledgecontext.DisclosureProjection{},
 			knowledgecontext.BuilderReviewHandoff{},
 			err
@@ -333,6 +334,66 @@ func buildKnowledgeQualificationFromFile(root, subjectKind, subjectID, requireme
 	return buildKnowledgeQualification(root, subjectKind, subjectID, requirements)
 }
 
+// decodeBuilderReviewHandoffFile accepts the two documents the CLI actually
+// produces and consumes: the original bare BuilderReviewHandoff, and the
+// successful knowledge-review-handoff envelope. The producer emits the latter
+// at cli_result.go:570, so requiring only the inner document made the documented
+// "handoff then disclose" pipeline fail on its own stdout (#6392).
+//
+// The envelope is validated before it is unwrapped. A failed, wrong-mode or
+// wrong-version envelope is not a handoff and must not be treated as one.
+func decodeBuilderReviewHandoffFile(flag, path string) (knowledgecontext.BuilderReviewHandoff, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return knowledgecontext.BuilderReviewHandoff{}, newArgumentError(flag + " must name a readable JSON file: " + err.Error())
+	}
+
+	var top map[string]json.RawMessage
+	if err := decodeStrictKnowledgeJSON(flag, raw, &top); err != nil {
+		return knowledgecontext.BuilderReviewHandoff{}, err
+	}
+	if _, enveloped := top["schemaVersion"]; !enveloped {
+		var handoff knowledgecontext.BuilderReviewHandoff
+		if err := decodeStrictKnowledgeJSON(flag, raw, &handoff); err != nil {
+			return knowledgecontext.BuilderReviewHandoff{}, err
+		}
+		return handoff, nil
+	}
+
+	var envelope struct {
+		SchemaVersion string          `json:"schemaVersion"`
+		OK            bool            `json:"ok"`
+		Mode          string          `json:"mode"`
+		Result        json.RawMessage `json:"result"`
+		Error         *cliFailure     `json:"error,omitempty"`
+		Workspace     json.RawMessage `json:"workspace,omitempty"`
+	}
+	if err := decodeStrictKnowledgeJSON(flag, raw, &envelope); err != nil {
+		return knowledgecontext.BuilderReviewHandoff{}, err
+	}
+	if envelope.SchemaVersion != resultSchemaVersion("knowledge-review-handoff") {
+		return knowledgecontext.BuilderReviewHandoff{}, newArgumentError(
+			flag + " envelope schemaVersion must be " + resultSchemaVersion("knowledge-review-handoff"))
+	}
+	if !envelope.OK || envelope.Error != nil {
+		return knowledgecontext.BuilderReviewHandoff{}, newArgumentError(
+			flag + " must contain a successful knowledge-review-handoff envelope")
+	}
+	if envelope.Mode != resultModeHandoff {
+		return knowledgecontext.BuilderReviewHandoff{}, newArgumentError(
+			flag + " envelope mode must be " + resultModeHandoff)
+	}
+	if len(envelope.Result) == 0 || bytes.Equal(bytes.TrimSpace(envelope.Result), []byte("null")) {
+		return knowledgecontext.BuilderReviewHandoff{}, newArgumentError(
+			flag + " envelope must contain a handoff result")
+	}
+	var handoff knowledgecontext.BuilderReviewHandoff
+	if err := decodeStrictKnowledgeJSON(flag, envelope.Result, &handoff); err != nil {
+		return knowledgecontext.BuilderReviewHandoff{}, err
+	}
+	return handoff, nil
+}
+
 // decodeStrictKnowledgeJSONFile decodes one JSON document from a path the
 // caller named. A path that cannot be opened, or that holds something other
 // than the expected document, is an argument problem: the caller passed the
@@ -344,13 +405,18 @@ func buildKnowledgeQualificationFromFile(root, subjectKind, subjectID, requireme
 // options — `-qualification-requirements` and `-review-handoff` — so naming one
 // of them inside the message pointed the caller at a flag they had not used.
 func decodeStrictKnowledgeJSONFile(flag, path string, dst any) error {
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return newArgumentError(flag + " must name a readable JSON file: " + err.Error())
 	}
-	defer f.Close()
+	return decodeStrictKnowledgeJSON(flag, raw, dst)
+}
 
-	decoder := json.NewDecoder(f)
+// decodeStrictKnowledgeJSON decodes exactly one JSON document and refuses
+// unknown fields. It is shared by the bare-document and envelope paths so the
+// handoff compatibility change cannot weaken the existing strictness rules.
+func decodeStrictKnowledgeJSON(flag string, raw []byte, dst any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
 		return newArgumentError(flag + " is not the expected JSON document: " + err.Error())
@@ -361,12 +427,12 @@ func decodeStrictKnowledgeJSONFile(flag, path string, dst any) error {
 	// rather than pick the first. Leaving this path on a plain error answered
 	// KNOWLEDGE_BUILD_FAILED, which read as a defect in TEI (#3943).
 	var trailing any
-	err = decoder.Decode(&trailing)
+	err := decoder.Decode(&trailing)
 	if err == io.EOF {
 		return nil
 	}
 	if err == nil {
-		return newArgumentError(flag + " must hold one JSON document: " + path + " contains trailing JSON value")
+		return newArgumentError(flag + " must hold one JSON document: contains trailing JSON value")
 	}
 	return newArgumentError(flag + " is not the expected JSON document: " + err.Error())
 }
