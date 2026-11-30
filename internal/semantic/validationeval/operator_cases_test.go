@@ -3,6 +3,7 @@ package validationeval_test
 import (
 	"errors"
 	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -124,5 +125,79 @@ func TestOperatorCaseValuesAreReadExactly(t *testing.T) {
 		if got, err := semantic.ParseOperatorCaseValue(text); err == nil {
 			t.Fatalf("%q was read as %s", text, got.RatString())
 		}
+	}
+}
+
+// RI-03: the declared direct read projection is not a fingerprint of the
+// contract's examples or the selected implementation. Exercise the same
+// evaluator and implementation selection, with independent expectations.
+func TestEqualDirectReadsDoNotQualifyChangedOperatorExamplesOrSelection(t *testing.T) {
+	before := nonNegativeContract
+	after := before
+	after.Cases = []semantic.OperatorCase{{Value: "0", Satisfied: true}}
+
+	first, err := semantic.ProjectRuleDirectReads(discountRule, []semantic.Operator{before})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := semantic.ProjectRuleDirectReads(discountRule, []semantic.Operator{after})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := semantic.RuleDirectReads{
+		Rule: discountRule.ID, Kind: semantic.ValidationOperator,
+		Attribute: discountRule.Attribute, Operator: nonNegative,
+		Inputs: []semantic.RuleInputRead{
+			{Name: "value", Type: semantic.OperatorInputNumber, Attribute: discountRule.Attribute},
+		},
+	}
+	if !reflect.DeepEqual(first, want) || !reflect.DeepEqual(second, want) {
+		t.Fatalf("examples must not be confused with declared reads: before=%+v after=%+v want=%+v", first, second, want)
+	}
+	cases := []struct {
+		name           string
+		contract       semantic.Operator
+		implementation string
+		want           validationeval.Result
+		wantError      string
+		wantReads      []string
+		wantCalls      int
+	}{
+		{"before example", before, "tei.number.non-zero", validationeval.ResultSatisfied, "", []string{"Number(sales.order_line.discount)"}, 1},
+		{"after example", after, "tei.number.non-zero", "", "TEI_OPERATOR_IMPLEMENTATION_MISMATCH", nil, 1},
+		{"new selection", after, "tei.number.non-negative", validationeval.ResultSatisfied, "", []string{"Number(sales.order_line.discount)"}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var called []validationeval.ImplementationCall
+			impl, err := validationeval.ResolveImplementations(
+				[]validationeval.ImplementationSelection{{Operator: nonNegative, Implementation: tc.implementation}},
+				validationeval.BuiltinImplementations(),
+				func(call validationeval.ImplementationCall) { called = append(called, call) },
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(called) != 0 {
+				t.Fatalf("selection was confused with invocation: %+v", called)
+			}
+			source := &operatorSource{value: big.NewRat(5, 1)}
+			got, err := validationeval.EvaluateWithOperators(discountRule, source, validationeval.Operators{
+				Declared:        []semantic.Operator{tc.contract},
+				Implementations: impl,
+			})
+			if got != tc.want || (tc.wantError == "" && err != nil) ||
+				(tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError))) {
+				t.Fatalf("result=%q err=%v, want %q error %q", got, err, tc.want, tc.wantError)
+			}
+			if !reflect.DeepEqual(source.calls, tc.wantReads) || len(called) != tc.wantCalls {
+				t.Fatalf("source calls=%v implementation calls=%+v", source.calls, called)
+			}
+			for _, call := range called {
+				if call.Operator != nonNegative || call.Implementation != tc.implementation {
+					t.Fatalf("call was attributed to a different selection: %+v", call)
+				}
+			}
+		})
 	}
 }
