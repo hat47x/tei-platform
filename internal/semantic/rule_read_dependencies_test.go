@@ -132,6 +132,31 @@ func TestProjectRuleDirectReadsPreservesIfPresentPolicy(t *testing.T) {
 	}
 }
 
+// An absence mapping is a declared, named interpretation of a missing
+// value, not evidence that the corresponding attribute has been read.
+func TestProjectRuleDirectReadsKeepsNamedAbsenceMappings(t *testing.T) {
+	op := Operator{ID: "sales.compare", Input: OperatorInputNumber,
+		Inputs: []OperatorInputDeclaration{
+			{Name: "value", Type: OperatorInputNumber, AbsentAs: "zero"},
+			{Name: "baseline", Type: OperatorInputNumber, AbsentAs: "unavailable"},
+		}}
+	rule := Validation{ID: "sales.compare_values", Kind: ValidationOperator,
+		Attribute: "sales.line.quantity", Operator: op.ID,
+		Inputs: []ValidationInputAssignment{
+			{Name: "baseline", Value: "sales.line.min_quantity", AbsentAs: "unavailable"},
+		}}
+	got, err := ProjectRuleDirectReads(rule, []Operator{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Inputs) != 2 || got.Inputs[0].AbsentAs != "zero" ||
+		got.Inputs[1].AbsentAs != "unavailable" ||
+		got.Inputs[1].Attribute != "sales.line.min_quantity" ||
+		got.Inputs[1].IsLiteral {
+		t.Fatalf("declared absence mapping or source reference lost: %+v", got.Inputs)
+	}
+}
+
 func TestProjectRuleDirectReadsFailsClosedOnIncompleteOrAmbiguousSignature(t *testing.T) {
 	op := Operator{ID: "sales.inside", Input: OperatorInputNumber, Inputs: []OperatorInputDeclaration{
 		{Name: "value", Type: OperatorInputNumber}, {Name: "high", Type: OperatorInputNumber},
