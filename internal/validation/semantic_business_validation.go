@@ -492,6 +492,40 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					break
 				}
 			}
+			// A value-absent mapping is read by an implementation that decides
+			// the input's value, in the type the declaration gave (section 8.7).
+			// The authoring surface refuses a mapping on an input that cannot
+			// carry one, but the meaning can also arrive as JSON, where that
+			// refusal did not run. The checks a statement needs are made here,
+			// where every declaration is in hand:
+			//
+			//   - a presence input reads whether a value is there, so it has no
+			//     absent value to read under a name (section 8.5);
+			//   - an `any` input declares no type, so it has no type to read the
+			//     mapped value as (section 8.7).
+			//
+			// A name that the input's type has no writer for is refused by the
+			// evaluation, which asks the selected implementation and keeps the
+			// absence undecided when it cannot read that name; that is a property
+			// of the binary's implementations, not of the Source.
+			for _, input := range operator.Inputs {
+				if input.AbsentAs == "" {
+					continue
+				}
+				name := input.Name
+				if name == "" {
+					name = "value"
+				}
+				switch input.Type {
+				case semantic.OperatorInputPresence, semantic.OperatorInputAny:
+					out = append(out, errFor(
+						operatorSubject,
+						"INVALID_SEMANTIC_OPERATOR_ABSENT_MAPPING",
+						"semantic operator %s declares the value-absent mapping %q on input %q, whose type %s cannot read an absent value under a name",
+						operator.ID, input.AbsentAs, name, input.Type,
+					))
+				}
+			}
 			if !operator.Input.Valid() {
 				out = append(out, errFor(
 					operatorSubject,

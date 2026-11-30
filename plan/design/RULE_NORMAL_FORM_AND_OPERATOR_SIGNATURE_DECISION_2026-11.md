@@ -475,6 +475,26 @@ type OperatorValue struct {
 
 **次のコード変更は、`internal/semantic/validationeval` に `AbsentValue` の欄を足し、評価器の型付きの経路（`readAssignedTypedInput` と日付の経路）で、値がないと分かった入力にだけその名前を問い、返った値を実装へ渡すことである。あわせて、出荷実装（`tei.day.not-before` など）が述べる名前を一つ決め、その型の宣言の拒否を外す。**
 
+#### 実装した結果（2026年11月30日）
+
+**この節が定めた順序で実装した。** 出荷実装が述べる名前を先に決め、その実装が欄を述べてから、その型の宣言の拒否を外した。
+
+| 型 | 出荷実装が述べる名前 | 名指す値 | 欄を述べる実装 |
+| --- | --- | --- | --- |
+| `date` | `open` | 期限なし。どの日もこれより後なので、期限を課さない | `tei.day.not-before`・`tei.day.every-not-before` |
+| `text` | `empty` | 長さ0の文字 | `tei.text.same-as`・`tei.text.every-same-as` |
+| `truth` | `false` | 成り立たない真偽 | `tei.truth.is-true`・`tei.truth.every-is-true` |
+| `number` | `zero` | 十進の0（従来の `Absent`） | 数値の出荷実装 |
+| `any` | なし（対象外） | — | — |
+
+**評価器が欄を問う場所は三つ**（一件の主語・一件の名前付き入力・行集合の列）。**どれも「値がない（`ValueNull`）」と分かった入力だけに問い、「読んでいない（`ValueNotFetched`）」には問わない。** 行集合では値がない行だけを置き換え、読んでいない行はその状態を保つ。
+
+**宣言の受理を外した型と、外していない型。** `date`・`text`・`truth` の宣言は受理し、`any` の宣言は §8.7 の決定どおり拒否する（`any` は型を宣言しないので、名前が指す型を決める材料が無い）。
+
+**実 PostgresSQL の NULL の行で確かめたこと。** `date` の `open`（受注1001の3行のうち期限が NULL の行が `satisfied`）、`text` の `empty` と `truth` の `false`（同じ3行のうち両方が NULL の行が `undecided` ではなく `not-satisfied`）を、Seedから手で決めた期待と照合した。**評価器の欄を外すと、その行が `undecided` に戻って試験が落ちることを変異で確かめた。**
+
+**まだ確かめていないこと。** 行集合の形（`tei.text.every-same-as`・`tei.truth.every-is-true`・`tei.day.every-not-before`）の実DB判定は、一件形の試験とは別に確かめていない。`any` の写像は §8.7 が対象外と決めているので、実装する予定は無い。
+
 ## 9. 判断：式の入れ子は入れない
 
 規則の入力は項目か定数に限る。`a + b > c`のような入れ子、`let`、`it`、パイプは入れない。
