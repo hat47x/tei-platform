@@ -4387,3 +4387,31 @@ REA Graph fixture の後ろに ` {}` を追加したところ:
 ### 位置付け
 
 **「公開文書が実在しないCLI入口を案内する」問題を見た回**である。実CLIで最初の一回が失敗するため、ドッグフーディングの妨げになる。文書を直すだけでなく、**stale claim を戻すと失敗する回帰テスト**を足した。
+
+## 116. 第115ラウンド（2026-12-01）: T1-A D2 に残った stale candidate mode を直し、#6427 を完全解消した
+
+PR #6430 の follow-up。生出力は[第115ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND115_REA_T1A_D2_CORRECTION_2026-12-01/README.md)にある。
+
+### なぜ follow-up が必要だったか
+
+PR #6430 は `docs/status.md` と T1-A §2 を直したが、**§5 D2 の見出しと本文の stale claim は置換されずに残っていた**。統合後に `git grep 'rea-evidence -observation-id\|mode=candidate'` を実行し、T1-A D2 に2件残っていることを確認した。
+
+**「対象ファイルを1箇所直した」では不十分で、同じ主張の全出現を検索する必要があった。**
+
+### 修正
+
+`plan/design/REA_T1A_EXTERNAL_OBSERVATION_ADMISSION_2026-11.md` §5 D2 を、実装帰納として次の内容に修正:
+
+- 当初案は `rea-evidence` のCandidate投影mode
+- 実装は `tei external-candidates -evidence-path … -tool-version … -observation-id … -relation-id …`
+- `rea-evidence` は原本Receiptと派生Request/Viewの検査を担い、候補選択modeを持たない
+
+歴史文書の当初案自体は消さず、**実装との差を明記**した。
+
+### 回帰試験と変異
+
+`cmd/tei/cli_contract_rea_scope_test.go` に `TestREAT1AD2NamesTheActualCandidateAdapter` を追加した。T1-A D2 を stale claim に戻すと FAIL、復元後は PASS。
+
+### 位置付け
+
+**「直したつもりの文書に、別節の同じ主張が残っていた」ことを検索で見つけた回**である。status.md 用の回帰試験だけでは T1-A D2 を守れないため、**文書ごとのガードを追加した**。
