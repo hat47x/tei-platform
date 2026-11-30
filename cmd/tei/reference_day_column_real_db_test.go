@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -81,11 +80,13 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rows.Next() {
-		var day time.Time
+		// to_char returns the day as text in YYYY-MM-DD, the form the
+		// expectation states, so the column is scanned as that text.
+		var day string
 		if err := rows.Scan(&day); err != nil {
 			t.Fatal(err)
 		}
-		shipped = append(shipped, day.Format("2006-01-02"))
+		shipped = append(shipped, day)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
