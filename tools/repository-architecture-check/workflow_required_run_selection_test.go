@@ -96,19 +96,35 @@ var workflowRunsWholePackages = map[string]string{
 // workflowHasAWholePackageRun reports whether some `go test` line names no
 // -run, which runs its packages whole.
 func workflowHasAWholePackageRun(text string) bool {
-	for _, line := range strings.Split(text, "\n") {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "go test ") {
+		at := strings.Index(trimmed, "go test ")
+		if at < 0 {
 			continue
 		}
-		if runRegexRe.MatchString(trimmed) {
+		// A workflow may put the packages and the -run on continuation lines
+		// (a trailing backslash), so the statement is read to its end before
+		// deciding: eight workflows write `go test -count=1 \` and `-run ...`
+		// on the next line. Reading only the first line would call those whole-package
+		// runs, and then the staleness check below could never fire for them.
+		statement := trimmed[at:]
+		for statementHasContinuation(statement) && i+1 < len(lines) {
+			i++
+			statement += " " + strings.TrimSpace(lines[i])
+		}
+		if strings.Contains(statement, "-run ") {
 			continue
 		}
-		// A line whose -run is on the next line still has one; the workflow
-		// continuation is read together with the line before it.
 		return true
 	}
 	return false
+}
+
+// statementHasContinuation reports whether a shell statement continues on the
+// next line, which the workflow writes as a trailing backslash.
+func statementHasContinuation(statement string) bool {
+	return strings.HasSuffix(strings.TrimRight(statement, " \t"), "\\")
 }
 
 // anyExpressionSelects reports whether one of the expressions matches the test
