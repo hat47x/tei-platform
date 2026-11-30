@@ -41,7 +41,7 @@
         ],
         "definition": {
           "artifactPath": "semantic/sales/order.tei",
-          "artifactFingerprint": "sha256:f2063418b893a60a9f948edbb2b23ec821f7a15ed8e5863c36e1b72abade1e33",
+          "artifactFingerprint": "sha256:fb4b7745418291c17eb3b764fd1bb8461d831ec96e8717d5c24e09a87db93bb3",
           "role": "definition",
           "startOffset": 124
         }
@@ -52,7 +52,7 @@
         "symbol": "customerId",
         "definition": {
           "artifactPath": "semantic/sales/order.tei",
-          "artifactFingerprint": "sha256:f2063418b893a60a9f948edbb2b23ec821f7a15ed8e5863c36e1b72abade1e33",
+          "artifactFingerprint": "sha256:fb4b7745418291c17eb3b764fd1bb8461d831ec96e8717d5c24e09a87db93bb3",
           "role": "definition",
           "startOffset": 188
         }
