@@ -40,11 +40,11 @@ func readInspectionFixture() (ir.World, sourceindex.Index, core.CanonicalID) {
 			Path: sourcePath, Fingerprint: sourceindex.Fingerprint([]byte("fixture")),
 		}},
 		References: []sourceindex.Reference{{
-			Subject: sourceindex.Subject{Kind: "semantic-validation", ID: string(ruleID)},
+			Subject:      sourceindex.Subject{Kind: "semantic-validation", ID: string(ruleID)},
 			ArtifactPath: sourcePath,
 			Range: sourceindex.Range{
 				Start: sourceindex.Position{Offset: 120, Line: 8, Column: 4},
-				End: sourceindex.Position{Offset: 140, Line: 8, Column: 24},
+				End:   sourceindex.Position{Offset: 140, Line: 8, Column: 24},
 			},
 			Role: sourceindex.RoleDefinition,
 		}},
@@ -109,7 +109,6 @@ func TestInspectRuleDirectReadsRefusesMissingOrAmbiguousSource(t *testing.T) {
 		})
 	}
 }
-
 
 func TestInspectRuleDirectReadsInReferenceWorkspace(t *testing.T) {
 	// This checks a real Workspace.Load and a Source Index built from its
