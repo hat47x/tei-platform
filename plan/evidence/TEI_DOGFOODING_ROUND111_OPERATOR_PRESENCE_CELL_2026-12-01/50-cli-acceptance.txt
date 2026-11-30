@@ -1,0 +1,17 @@
+Measured on main 6d94f8cb0, CLI sha256:2fd3918dc4b7...
+
+Fixture: tei.authoring/v1, operator declaration in operator.tei.md (tei fence),
+row-example table in operator-cases.tei.md (separate source).
+
+  present / absent / not-fetched / present       -> ok
+  first body cell = true                         -> PARSE_ERROR at 6:3,
+                                                    "must be present or absent"
+  first body cell = "absent"                     -> PARSE_ERROR at 6:3,
+                                                    "must be present or absent"
+  first body cell empty                          -> ok
+  mark says "over no rows", header only          -> ok
+  declaration and table in separate sources      -> same 6:3
+  result mismatch                                -> TEI_OPERATOR_IMPLEMENTATION_MISMATCH
+                                                    (not PARSE_ERROR)
+
+The implementing commit is 883fea73c (#6221), already on main.
