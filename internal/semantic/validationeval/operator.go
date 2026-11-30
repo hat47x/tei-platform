@@ -446,6 +446,14 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 			continue
 		}
 
+		// Section 8.3: an empty cell states that the record holds no value. It
+		// is not a decimal the author failed to write, and an implementation is
+		// not asked about a record that holds no value: the evaluator decides
+		// that state once, for every operator (section 5). The check stops here
+		// with that reason rather than inventing a value.
+		if example.ValueNoValue {
+			return fmt.Errorf("operator %s has an example whose value the record does not hold; an implementation is asked about the values a record holds, not about a record that holds none", contract.ID)
+		}
 		values := map[string]*big.Rat{}
 		if example.Inputs != nil {
 			for name, text := range example.Inputs {
