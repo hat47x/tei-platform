@@ -268,7 +268,7 @@ operator sales.every_line_at_most:
 
 この一件が通った後、§8の三値の例へ広げる。空欄は `ValueNull`、明示語 `not-fetched` は `ValueNotFetched` として扱う案とし、欠けた列を未読の代用にしない。数値のある行、NULLのある行、未読のある行を同じ表に置けるようにする。Operator契約の例ではRule固有の読み替えを暗黙に実施しない。読み替え自体はRuleの例および製品読取経路で確かめる。
 
-特に `every-at-most` では、比較可能な一行に反例があれば、他の行がNULLや未読でも反証は成立する。反例と未読行の順序を入れ替えた二例で同じ期待を固定する。現行mainの `operator_selection.go` は行走査中に最初のNULL・未読で `TriMaybe` を返すため、後の行に反例があると判定が順序に依存し得る（静読による指摘、未実行）。これは一般のOperatorすべてに可換性を要求するものではなく、当該Operatorの意味の検査である。不正なpresent-without-value等の入力契約違反は、既知の反例で隠さない。
+特に `every-at-most` では、比較可能な一行に反例があれば、他の行がNULLや未読でも反証は成立する。反例と未読行の順序を入れ替えた二例で同じ期待を固定する。**この順序依存は実装で解消済み**で、`every-at-most` の行実装は全行を見てから答える（`TestARowSetExampleDoesNotDependOnTheRowOrder`・`TestARowSetExampleOfOnlyCounterexamplesDoesNotDependOnTheRowOrder`・`every_at_most_order_test.go` の反例×NULL×未読の並べ替えが PASS）。これは一般のOperatorすべてに可換性を要求するものではなく、当該Operatorの意味の検査である。不正なpresent-without-value等の入力契約違反は、既知の反例で隠さない。
 
 #### 三値の例へ広げる際に先に揃える契約
 
@@ -385,7 +385,13 @@ type OperatorValue struct {
 | `truth` | 語 `true` または `false` | `true` |
 | `any` | 上のどれか。引用符の有無で `text` と他の型を区別する | `100`、`true`、`"100"` |
 
-**値がないことと読んでいないことは、型によらず同じ書き方を使う。** 空のセルは値がない行、語 `not-fetched` は読んでいない行である（§8.1）。**`text` の入力では、空のセルと `""`（空の文字列）は別のもの**である。前者は値がないことであり、後者は長さ0の文字列という値である。
+**値がないことと読んでいないことは、型によらず同じ書き方を使う。** 空のセルは値がない行、語 `not-fetched` は読んでいない行である（§8.1）。**ただし一件の形では、空のセルはまだ読まない**（実測、2026年11月30日）。
+
+- **一件の形**（`<!-- tei: cases of <operator> -->` に `expect` 列を付けた表）は、空のセルを**Source 位置付きで明示的に拒否する**。多入力の表では `the cell for input "<名前>" is empty; every input the table names states a value, an unread value is not written as blank`、単入力の値セルでは `the value cell is empty; an example without a value is not read as zero or as "no value"`。§8.1 の「空欄…を扱えると装って受理しない」に沿った**明示的な停止**であり、`0` や「値なし」で補わない。
+- **行集合の形**（`cases of <operator> expecting <答え>`）は空のセルを**値がない行として読む**（`ValueNull`）。`not-fetched` は `ValueNotFetched`。
+- **語 `not-fetched` は一件の形でも受理する**（単入力・多入力とも）。型の parser に渡さず「読んでいない」として扱い、実装には問わない。
+
+**一件の形で空のセルを値がない行として読めるようにすることは、まだ実装していない。** 実装するときは、§8.1 の「欠けた列を未読の代用にしない」と、`text` の空セルと `""` の区別を同時に守る必要がある。**`text` の入力では、空のセルと `""`（空の文字列）は別のもの**である。前者は値がないことであり、後者は長さ0の文字列という値である。
 
 **引用符を必須にする理由は、`text` と `any` の区別である。** `any` は型を問わない入力なので、`100` と `"100"` が同じ表に現れうる。**引用符の有無が型を決めれば、表の見た目だけでどちらかが分かる。** 引用符を省ける案は、`any` の2つの値を区別できない。
 
