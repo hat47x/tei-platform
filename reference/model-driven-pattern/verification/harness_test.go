@@ -117,6 +117,7 @@ func ensureTables(t *testing.T, db *sql.DB, world ir.World) {
 	t.Helper()
 	ctx := context.Background()
 	for _, statement := range []string{
+		`DROP TABLE IF EXISTS public.school_roster_lines CASCADE`,
 		`DROP TABLE IF EXISTS public.school_enrollments CASCADE`,
 		`DROP TABLE IF EXISTS public.school_courses CASCADE`,
 		`DROP TABLE IF EXISTS public.notify_outbox CASCADE`,

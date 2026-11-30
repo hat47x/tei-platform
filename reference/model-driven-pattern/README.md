@@ -81,6 +81,7 @@ go test ./reference/model-driven-pattern/verification -count=1 -v
 | 例4（限界1）明細同時変更 | `TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange` | ヘッダ値を変えない2つの保存が両方 `saved`、明細は1組だけ残る（限界の観測であって保証ではない） |
 | 例4（限界2）規則の物理強制 | `TestRuleIsNotEnforcedWithoutPhysicalConstraint` | 物理一意索引ありで `conflict`、索引なしで同じ入力が `saved`（2行） |
 | 例6 明細集合のダイジェスト | `TestDetailSetDigestDetectsAConcurrentDetailOnlyChange` | 古いダイジェストでの保存は`conflict`で明細を変えない。読み直したダイジェストでは保存できる。ダイジェストは同一トランザクション内でDBが計算する |
+| 例7 関連の全件性 | `TestRelationOwnedParentKeyGetsCompleteCoverage` | 関係専用の親キー列＋単表等値読み＋`covers`宣言で`coverage: complete`。窓関数・LIMIT・VIEW・RLSは`partial`のまま |
 | 例5 一括保存の操作同一性 | `TestAggregateSaveCarriesIdentityAndSurvivesRetry` | 初回は`saved`でヘッダ・明細2行・確定記録1件を別接続で確認。同じ内容の再送は`replayed`で明細2行・確定記録1件のまま。`Lookup`は書込みなしで答える。古い期待値は`conflict`でヘッダ不変 |
 | 例4 ヘッダ＋明細の一括保存 | `TestCollectionSaveIsOneTransaction` | ヘッダの改名・明細3行の差し替え・明細1行への差し替え・重複学生での規則違反（全ロールバック）・古いヘッダ期待値での拒否・明細0行。すべて別接続で再読取 |
 
@@ -102,7 +103,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | # | 条件 | 観測 | 扱い |
 | --- | --- | --- | --- |
 | U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態だけを持つ。`operation-contract`はDatabase Contractの`write <attribute>`宣言から`updateScope`を導出し（`derived: true`）、宣言が無ければ`derived: false`と理由を返す（推測で埋めない）。`operation-form`は導出した属性だけを編集可能にする | 対象Dataの書換え属性を宣言するContractを必須にするか、無い場合を許すかを決める |
-| U2 | 関連の全件性（被覆） | 窓関数SQLは被覆判定の受理形ではないため`coverage: partial`、理由は`persistence mapping … does not say how school.class.students is stored` | 全件性を主張しない。`LIMIT`・`DISTINCT`・`GROUP BY`・JOINも同様 |
+| U2 | 関連の全件性（被覆） | 窓関数SQLや親キーが属性列と重複するモデルは`coverage: partial`（理由つき）。**関係の親キーをRelation Storageで保存し、単表の等値読みにすると`coverage: complete`**（例7）。VIEW差し替え・RLS有効も物理的に行が隠れ得るため`partial` | 全件性は、宣言・SQL形・物理状態が一致したときだけ成立する。`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは主張しない |
 | U3 | 方言差 | `desired-schema -provider sqlite`は`physical realization policy is not implemented`で停止。Contract QueryのSQL RunnerはPostgreSQLとOracleだけで、SQLiteはRelation Queryのみ | 生成SQLの方言差は未実証。**同一宣言から別方言のDDLはまだ出せない** |
 | U4 | 同時更新の競合 | 期待状態の不一致（順次の再送）は`conflict`で拒否。**2接続同時の競合・分離水準の差は未実測** | 逐次検収のみ。並行性の保証は未確立 |
 | U5 | 外部作用の応答喪失 | Commit成功後に回答喪失→`COMMIT_UNCERTAIN`で実行エラー、`Lookup`で`replayed`を観測 | 効果の有無は不明のまま。**受信側が効果を観測したことは証明しない** |

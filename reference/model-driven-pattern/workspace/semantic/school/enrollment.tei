@@ -10,6 +10,9 @@ data Course {
     attribute courseId type school.course_id
     attribute courseName type std.text
     relation enrollments to school.enrollment many
+    // The roster relation keeps its parent key relation-owned, which is
+    // the shape a plain relation read can be declared and qualified against.
+    relation roster to school.roster_line many
 }
 
 data Enrollment {

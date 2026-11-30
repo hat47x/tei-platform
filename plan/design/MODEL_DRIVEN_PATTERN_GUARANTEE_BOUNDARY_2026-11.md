@@ -63,6 +63,7 @@
 11. **更新してよい属性の範囲は、宣言された`write <attribute>`から導出できる。** Database Contractが書換え属性を宣言していれば、`operation-contract`の`updateScope`が`derived=true`と属性集合を返し、`operation-form`はその属性だけを編集可能にする（`TestOperationFormEditFieldsFollowTheDerivedUpdateScope`）。宣言が無い・保存列に無い・対象Dataに属さない場合は`derived=false`と理由を返す。**範囲を推測で埋めない。**
 12. **複数階層の保存にも操作同一性を持たせられる。** ヘッダ＋明細の保存を`effectcommit.Runner`に接続すると、OperationID・確定記録・権限検査・確定順序が同じ操作契約で扱える。同じ内容の再送は`replayed`になり明細は2行のまま、確定記録も1件のまま、`Lookup`は書込みなしで答える（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**手書きのままなのはSQLであり、同一性と確定結果は宣言された経路に乗る。**
 13. **明細集合のダイジェストを提示すれば、明細だけの同時変更を検出できる。** 古いダイジェストでの保存は`conflict`で明細を変えず、読み直したダイジェストでは保存できる（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算し、**Go側で独自の正規化を発明しない**。ただし版番号ではないので順序・回数は分からない。
+14. **関係の全件性は、宣言・SQL形・物理状態が一致したときだけ`complete`になる。** 親キーをRelation Storageで保存し、単表の等値読みにし、`covers`を宣言すると`coverage: complete`と根拠が返る。VIEW差し替えやRLS有効は物理的に行が隠れ得るため`partial`になり、理由を返す（`TestRelationOwnedParentKeyGetsCompleteCoverage`と、同じ環境で観測したVIEW・RLSの`coverageReason`）。**行数やSQLの形だけでは全件性を証明しない。**
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -71,7 +72,7 @@
 | ID | 条件 | 何が足りないか | いま言えること | 次に要る判断 |
 | --- | --- | --- | --- | --- |
 | U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態のみを持つが、Database Contractの`write <attribute>`宣言から`operation-contract`が`updateScope`を導出できる（`TestOperationContractDerivesUpdateScopeFromTheDeclaredWriteContract`）。**導出できない場合は`derived=false`と理由を返し、読み手は欠落を欠落として読める** | 更新範囲はContractの宣言を正本とする。導出`update`自体は範囲を持たない | 対象Dataに書換え属性を宣言するContractを必須にするか、無い場合をどう扱うか |
-| U2 | 関連の全件性 | 受理されるSQL形が等値条件＋`ORDER BY`に限られ、窓関数・`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは被覆`partial` | 読みの正しさと**全件性**は別。行数やSQLの形だけでは全件を証明しない | 被覆を宣言で表現するか、`partial`を正しい既定とするか |
+| U2 | 関係の全件性 | 受理されるSQL形が等値条件＋`ORDER BY`に限られ、窓関数・`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは被覆`partial`。**関係の親キーをRelation Storageで保存し、単表の等値読みにすると`coverage: complete`**（`TestRelationOwnedParentKeyGetsCompleteCoverage`）。VIEW差し替え・RLS有効は物理的に行が隠れ得るため`partial` | 行の正しさと**全件性**は別。宣言・SQL形・物理状態の3つが一致したときだけ`complete` | 親キーが属性列と重複するモデル（既存`reference/workspace`）でも全件性を宣言できる形にするか |
 | U3 | 方言差 | Contract Queryの実行系はPostgreSQLとOracleのみ。`desired-schema -provider sqlite`は`physical realization policy is not implemented` | DDL生成は方言ごとに未実装があり、**同一宣言から別方言のDDLはまだ出せない** | 方言プラグインの適用範囲と、生成物の適合試験 |
 | U4 | 並行変更 | 2接続同時の競合は観測した（`saved`1・`conflict`1、行は1回だけ変化）。**未実測**: 他の分離水準、トランザクション途中の切断、3接続以上、再読とのスナップショット整合 | 同一期待状態の同時更新で片方だけが適用されることは保証（既定の分離水準で）。**線形化可能性の一般証明ではない** | 期待状態の比較をどの分離水準で成立させるか |
 | U5 | 外部作用の応答喪失 | Commit成功後の回答喪失は`unsettled`（effect unknown）。復旧は同一OperationIDの`Lookup` | 効果の有無は不明のまま。**受信側が効果を観測したことは証明しない** | 外部作用の受信確認を確定記録へどう結ぶか |

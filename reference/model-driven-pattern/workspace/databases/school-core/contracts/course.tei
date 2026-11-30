@@ -9,4 +9,8 @@ contract school_core.course v1.0 {
         input course_id type school.course_id
         result school.enrollment many
     }
+    query roster_of {
+        input course_id type school.course_id
+        result school.roster_line many
+    }
 }

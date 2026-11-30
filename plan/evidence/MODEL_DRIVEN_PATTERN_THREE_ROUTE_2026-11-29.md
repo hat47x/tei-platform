@@ -201,6 +201,28 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 **ダイジェストはDBが計算する。** `md5(string_agg(... ORDER BY student_id, enrollment_id))` を同じトランザクション内で読み、Go側で独自の正規化を発明しない。ヘッダだけの比較では検出できない明細だけの変更（§7.1の反例）を、集合の版として比較できるようになった。ただし**ダイジェストは版番号ではない**ので、変更の前後関係や何度目の変更かは分からない。
 
+### 7.5 関係の全件性を宣言で表す（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestRelationOwnedParentKeyGetsCompleteCoverage -count=1 -v
+=== RUN   TestRelationOwnedParentKeyGetsCompleteCoverage
+    case8_relation_coverage_test.go:102: U2 observed (relation-owned key): coverage complete with basis "…reads public.school_roster_lines where course_id = school.course.course_id, as persistence mapping school_core.roster_line stores school.course.roster, with no other condition or limit"; a window function, LIMIT, or a parent key that duplicates an attribute column stays partial
+--- PASS: TestRelationOwnedParentKeyGetsCompleteCoverage (1.39s)
+```
+
+`coverage: partial` の理由は「Persistence Mapping が関係の保存方法を言っていない」だった。**関係の親キーを関係自身が保存する（Relation Storage）**ように宣言すると、被覆は`complete`になる。
+
+| 形 | 被覆 | 理由 |
+| --- | --- | --- |
+| 親キーをSemantic属性の列と共有（重複列になる） | `partial` | Relation Storageを宣言できない（`INVALID_PERSISTENCE_RELATION_STORAGE`） |
+| 親キーを関係専用の列に保存＋等値条件＋`ORDER BY` | **`complete`** | SQLの形・保存先・`covers`宣言が一致 |
+| 窓関数・`LIMIT`・`VIEW`・RLS | `partial` | 受理されるSQL形ではない／物理的に行が隠れ得る |
+| 親キーが属性と重複（既存データモデル） | `partial` | 全件性を宣言できない |
+
+物理側（VIEWの差し替えとRLS）も同じ環境で確かめた。**VIEWに差し替えると`coverageReason`は「the physical PostgreSQL source is not a plain table …」**になり、**RLSを有効にすると「the PostgreSQL table enables row-level security and may hide relation rows」**になる。どちらも行が実際に隠れた状態で`partial`を返した。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
