@@ -24,6 +24,11 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 	if queryContains(q, map[*StandardQuery]bool{}, hasUnsupportedSetTail) {
 		return "", []Diagnostic{{Code: "UNSUPPORTED_SET_TAIL", Message: "cannot safely regenerate the operations above the set expression", Severity: SeverityUnsupported}}
 	}
+	// A flat SQL set expression cannot represent every grouping of the IR.
+	// Check nested scopes too, since expression emitters discard diagnostics.
+	if queryContains(q, map[*StandardQuery]bool{}, hasUnsupportedSetComposition) {
+		return "", []Diagnostic{{Code: "UNSUPPORTED_SET_COMPOSITION", Message: "cannot safely flatten the set expression or its operand-local tail", Severity: SeverityUnsupported}}
+	}
 	var diags []Diagnostic
 	var sb strings.Builder
 
@@ -216,6 +221,42 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 	}
 
 	return mainSQL, diags
+}
+
+// hasUnsupportedSetComposition limits flat emission to a left-associated
+// chain of the same set operator. Mixed operators have dialect-dependent
+// precedence; right-nested operands and operand-local tails require explicit
+// SQL scopes that this emitter does not yet construct.
+func hasUnsupportedSetComposition(q *StandardQuery) bool {
+	kind := func(u *Union) string {
+		if u.Kind == "" {
+			return "union"
+		}
+		return strings.ToLower(u.Kind)
+	}
+	for _, n := range q.Nodes {
+		u, ok := n.(*Union)
+		if !ok {
+			continue
+		}
+		k := kind(u)
+		if k != "union" && k != "intersect" && k != "except" {
+			return true
+		}
+		for side, root := range []string{u.Left, u.Right} {
+			for _, operand := range reachableNodes(q.Nodes, root) {
+				switch v := operand.(type) {
+				case *Union:
+					if side == 1 || kind(v) != k {
+						return true
+					}
+				case *Sort, *Limit:
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func hasUnsupportedSetTail(q *StandardQuery) bool {

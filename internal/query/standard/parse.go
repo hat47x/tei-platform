@@ -69,6 +69,9 @@ func ParseSQLToStandard(src string, dialect string) (*StandardQuery, []Diagnosti
 			err = p.error("unconsumed SQL: feature not represented in StandardQuery")
 		}
 	}
+	if err == nil && queryContains(q, map[*StandardQuery]bool{}, hasUnsupportedSetComposition) {
+		err = p.error("set composition requires explicit grouping or dialect-specific lowering")
+	}
 	if err != nil {
 		pos := p.peek().pos
 		if pos == 0 && len(p.tokens) > 0 {
