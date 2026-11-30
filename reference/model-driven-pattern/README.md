@@ -72,6 +72,8 @@ go test ./reference/model-driven-pattern/verification -count=1 -v
 | 例2 順位計算＋標準更新 | `TestRankingNativeSQLThenStandardUpdate` | 窓関数RANKの結果（手書き順位と一致）、同じ順位を別接続の手書きSQLで再計算、その後標準更新の保存結果 |
 | 例3 手書き処理の接続 | `TestHandwrittenNotifyWithIndependentRead` / `TestHandwrittenNotifyCommitAnswerLossIsNotSuccess` / `TestHandwrittenNotifyPartialFailureRollsBack` | 通知行・外部効果の代替表・確定記録、再送で増えないこと、権限失効時の拒否、応答喪失後の`Lookup`、確定記録の失敗で効果が残らないこと |
 | 例1・2（並行変更） | `TestStandardUpdateTwoConcurrentWritersOnlyOneApplies` | 二つの接続が同じ期待状態で同時に更新すると片方だけが適用され、`conflict`側は行を変えないこと |
+| 例4（限界1）明細同時変更 | `TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange` | ヘッダ値を変えない2つの保存が両方 `saved`、明細は1組だけ残る（限界の観測であって保証ではない） |
+| 例4（限界2）規則の物理強制 | `TestRuleIsNotEnforcedWithoutPhysicalConstraint` | 物理一意索引ありで `conflict`、索引なしで同じ入力が `saved`（2行） |
 | 例4 ヘッダ＋明細の一括保存 | `TestCollectionSaveIsOneTransaction` | ヘッダの改名・明細3行の差し替え・明細1行への差し替え・重複学生での規則違反（全ロールバック）・古いヘッダ期待値での拒否・明細0行。すべて別接続で再読取 |
 
 製品CLIの同じ経路（`tei view -environment`）でも順位の読みを確認できます。
@@ -100,7 +102,8 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |
 | U8 | 画面生成 | `-format html`は既存の汎用描画。宣言から生成した画面ではない | 画面生成の接続は別段階 |
 | U9 | 複数階層の一括保存 | 導出は Data ごとの `create`/`update` しか作らず、「明細集合の差し替え」を導出しない | 手書き能力 `school.enrollment.save_all` として宣言し、ヘッダの期待状態だけを同時更新の防具にする。**明細の版管理は無い** |
-| U10 | 規則の物理的な強制 | 明細の重複学生は `unique-index` が無ければDBが拒否せず、業務結果 `conflict` が起きない | 規則の宣言と物理制約の両方が要る。宣言だけでは強制されない |
+| U10 | 規則の物理的な強制 | 明細の重複学生は `unique-index` が無ければDBが拒否せず、業務結果 `conflict` が起きない。索引を外すと同一入力が `saved` で2行保存された | 規則の宣言と物理制約の両方が要る。宣言だけでは強制されない |
+| U11 | 明細の同時変更の検出 | ヘッダ値を変えない2つの並行保存が両方 `saved` を報告し、明細は後勝ちで片方だけが残った | ヘッダの期待状態は明細の鮮度を保証しない |
 
 ## CI と文書制約（2026-11-30 追記）
 

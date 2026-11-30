@@ -142,6 +142,36 @@ PASS
 
 この2点（複数階層の導出と規則の物理強制）を、保証境界の U9・U10 として記録した。
 
+### 7.1 限界を反例として固定する2試験（2026-11-30 追加）
+
+「守られている」と書くだけでは、守りが外れたときに気づけない。次の2試験は**限界が観測されることを期待**しており、守りが壊れて限界が消えると赤になる。
+
+```text
+$ go test ./reference/model-driven-pattern/verification -run 'TestCollectionSaveHeaderOnlyGuard|TestRuleIsNotEnforcedWithoutPhysicalConstraint' -count=1 -v
+=== RUN   TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange
+    case5_limits_test.go:116: U11 observed: the header expected-state cannot detect a detail-only concurrent change; one writer reported saved and its rows were replaced (survivor student=102)
+--- PASS: TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange (0.62s)
+=== RUN   TestRuleIsNotEnforcedWithoutPhysicalConstraint
+--- PASS: TestRuleIsNotEnforcedWithoutPhysicalConstraint (0.41s)
+```
+
+| 観測 | 入力 | 観測された結果 | 何の限界か |
+| --- | --- | --- | --- |
+| 明細だけの並行変更 | ヘッダ値を変えない2つの保存（学生101 / 学生102） | **両方が`saved`を報告**し、明細は後勝ちで1組だけ残る | ヘッダの期待状態は明細の鮮度を被覆しない（U11） |
+| 物理制約の有無 | 同じ学生を2行含む保存 | 索引あり=`conflict`（全ロールバック）、索引なし=`saved`で2行保存 | 宣言だけでは規則が強制されない（U10） |
+
+**この2試験の`PASS`は成功の主張ではない。** 期待しているのは安全でない結果であり、それが観測できたことを示す。合否を反転させるには守りを実装する必要があり、それはU10・U11の作業として残る。
+
+### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
+
+独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
+
+- **U11（明細の同時変更）を追加**。ヘッダだけを防具にする設計の反例を、レビューが最初に指摘し、実試験で確認した。
+- **U12（差し替えの冪等性）を次の作業へ**。経路4はOperationID・確定記録を持たないため、応答喪失後の再送で再適用され得る。経路3の機構を多階層へ広げるかを決める。
+- **U10の仕様文を誇張しない**。「宣言と物理制約の両方が要る」と書き、規則の宣言だけを保証として引用しない。
+- **旧製品から取り入れない設計の言語化**: 位置依存のSET/WHERE分割、文字列連結の値埋め込み（空とNULLの同一視）、DBごとの個別COMMIT、業務拒否をERROR一色にする方式、divmodの分割実行を、いずれも「取り入れない」と決めた（[旧ローコード製品のバックエンド構造の受容と拒否](../design/LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)）。
+
+
 ## 8. この記録が証拠にしないもの
 
 - SKIP・未実行・未設定の工程。§2のテストは6件、§7のテストは1件とも実行済みで、CIの`repository-health`もpassしたが、**他環境・他DB・他プロバイダでの再現は未確認**。
