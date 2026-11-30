@@ -97,6 +97,22 @@ bash tools/repository-health-check.sh --fast    # go test を除いて実行
 - 現行`reference/workspace`とGate B/Cの固定版（R=`e5231839a5dcc62cce1181a2731fcb7c70d16736`、T=`0ba87a4e0a96f70a198b03ff7652fb00e3826abe`）を混同しない。固定版は履歴から参照。現行Workspaceを変更する場合はIssue・理由を記録し、必要な`reference-shared-acceptance`経路を使う。受理対象の`.tei`は直接手編集せず、`.tei/decisions/*.json`のDecisionを確認する。
 - 変更の目的、反証可能なExpected、撤回条件を明確にする。PoCでは狭い実験を進めてよいが、未確認の意味や外部効果を「成功」としない。
 
+### 独立Expectedの書き方
+
+**独立Expectedとは、検査対象の実装が動く前に確定し、その実装から読み返さない期待結果です。** 実装を動かした後に出力を期待にコピーすると、実装の誤りが期待へ伝播して検査が無意味になります。用語の定義は[命名規則](naming.md)にあります。
+
+置き場所と形は、何を検査するかで選びます。
+
+| 検査するもの | 置き場所と形 | 例 |
+| --- | --- | --- |
+| 実DBの行に対する判定 | `testdata/<機能>/` の Seed と、手で決めた期待。テストは実行より先にファイルを読む | `cmd/tei/crosssource_operator_real_db_test.go`（`testdata/destination-order-change/seed.sql` の既知の行と、`low <= value <= high` という契約から期待を導く。実行結果は読み返さない） |
+| Source・byte・版の同一性 | 生ファイルのハッシュや構造的等価を期待に使う | `internal/workspace/import_source_context_revision_test.go`（生byteの`sha256`を期待にする） |
+| 意味の構造そのもの | テストファイル内で`ir.World` を組み立て、World の定義と期待を同じファイルに置く | `internal/validation/operator_absent_mapping_type_test.go`（世界定義と期待結果が同一ファイルにあり、実装を参照しない） |
+
+**モックとは違います。** モックは実装が内部で呼ぶ差し替え可能な対象で、実装と同じ知識で答えます。独立Expectedは実装が返す前に確定した外部資料（Seedの行・生byte・設計文書の例の表）であり、実装の誤りを検出できます。モックは実装の「周囲」を制御する手段、独立Expectedは実装の「答え」を定義する手段です。両方は必要に応じて併用しますが、**モックの応答を期待として使わない**でください。
+
+合成・Mock・参照MemoryStoreで確かめたことと、実CLI／実DB／実Windows WebView2での製品動作は、[状態の語](../plan/NOW.md)（「動く」「試験だけ」「未実装」）で区別して書きます。
+
 ## 4. Web／Studio／CSSの実装規約
 
 - **標準HTML・CSS・DOM・Web Componentsを優先**し、独自レイアウトのJavaScriptや特定Frameworkへの過剰な依存を避ける。既存React Starter、CodeMirror、SUI Canvasは適切な用途で維持する。Lit+TypeScriptは比較候補であって採用済みの唯一方式ではない。
