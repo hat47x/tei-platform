@@ -1510,11 +1510,13 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 | 層 | 件数 | 内容 |
 | --- | --- | --- |
-| Data | 14 | `ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（text/number/boolean/list）に合わせた |
+| Data | 24 | モデル文書の型（`ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`/`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`）。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（text/number/boolean/list/object）に合わせた |
 | Function | 9 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
-実測（`origin/main` `60e1d6cf8`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **28 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:2a391ec3d0d492bdfb12fc3c27dd29f92e160067c754205707f816d7cfeda4e8`。
+実測（`origin/main` `9a9b7dbd78`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **36 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:8239cc33054a24eb3186f599e04ead64fbab756da9385e1a8846abed97640129`。
+
+> **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）を足したので Data 24・36 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
@@ -1553,3 +1555,15 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 ### 35.5 受入上限
 
 これは**合成コーパス**であり、X-TEA 実原典・実 Windows Studio・実DB・実 Provider の資格へ外挿しない（§33.4）。**Owner 受理は行っていない**。SDM-01〜12 の独立試験、`notCovered` が言う Runtime/Disclosure の観測、NAV-04 の「観測0件・未確認あり」は引き続き **未実装 / NOT RUN**。
+
+### 35.6 図の投影型を、このコーパスには記述しない（2026-11-30、判断の記録）
+
+自己記述の次の拡張候補として、`internal/documentdraft` の図の投影型（`DiagramContent`・`DiagramNode`・`DiagramEdge`・`DiagramCRUD`）を Data として足す案を独立に監査した（Step 5 Preview）。**結論は「このコーパスには記述しない」**。
+
+理由は3つで、いずれも自己記述の信頼性に関わる。
+
+1. **図を生成するのは `three-element` のサブコマンドではない。** 生成するのは `tei model document-draft -document-kind three-element-diagram` であり、`three-element` のサブコマンド表に diagram は無い。図の型を Data にして `three-element` の Function に読ませると、**サブコマンド表に無い Function を足す**か、**どの Function も読まない Data を4件宣言する**かのどちらかになり、どちらも虚偽になる（PR #6273・§35.4 と同じ種類の誤り）。
+2. **入れ子の位置関係を表現できない。** 図は `Draft → Occurrence → OccurrenceContent → Diagram` の入れ子にあり、`OccurrenceContent` は Text/Relation/Table/Diagram/Citation の**和型**である。Data 要素を4件足しても和型と入れ子は表現できず、`unusedData` が増えるだけになる。既存コーパスの規約（`crudCellInspection` は CLI wrapper を説明文で記録し、`crudSnapshotProjection` は版が envelope 側にあると説明文で書く）に合わせ、**限界として説明文に書く**のが正しい。
+3. **書いてはいけない欄が複数ある。** `DiagramAuthorityLimits` の5固定文言は Go 定数であり、モデルが宣言したように書くと第二正本になる。`draftId`/`occurrenceId`/`contentDigest` は read ごとの算出値で、**安定 identity ではない**（`occurrence-id-is-snapshot-local-not-a-persistent-document-id`）。格納 diagnostics 欄は存在しない（投影が毎回計算する）。`edge.kind` は `source` により **2つの異なる語彙**（CrossReference 系と DataRelation 系）に分かれるので、単一の閉集合として書けない。
+
+図の投影を記述したくなったら、`internal/documentdraft` のスコープを**独立した別モデル**で記述する（`three-element` の自己記述に混ぜない）。この判断は §35.3 の「表現できないことを限界として記録し、欄を足さない」と同じ扱いである。
