@@ -66,6 +66,15 @@
      - `type` 未宣言を warning にしたため、repo 外の型を書いていないモデルに警告が付く。三要素モデルの型宣言を必須とするかは仕様に明記されていない。
      - 語彙外の `Effect` を warning にしたため、`warningCount == 0` を前提にする Consumer があると影響を受ける。
 
+7. **自己記述コーパスが返した不足（2026-12-01追記）**
+   - `testdata/three-element/tei-self-model/` の自己記述（Data 28 / Function 9 / Business 3）を実装と相互検証した結果、**実装・自己記述・文書の側に次の不足が見つかり、すべて還元済み**。
+   - **語彙が散文だった**: `okScope` の4値を5箇所に文字列で書き分けていた。package 定数と `OKScopes()` にし、**全値が実際にサブコマンドから出る**ことを検査する（PR #6400）。
+   - **意味の限定が欠けていた**: `diff` に `okScope` が無く、`ok:true` が「入力が健全」と読めた。`comparison-produced-only` と `inputProblems` を足した（PR #6371）。`rea` の3サブコマンドも同様に限定した（PR #6415）。
+   - **応答に載る型を宣言していなかった**: `validate` は `diagnosticDeclaration` を、`crud-snapshot` は `crudFactOccurrence` を、`crud-cell` は `crudTableRow` を Read と宣言していなかった（PR #6456）。応答の要素型まで実行照合で突き合わせる検査を足した（PR #6451）。
+   - **「read-only」の範囲が無限定だった**: `rea-intake`・`rea-candidates` は `-output` でファイルを書く。モデルの `authorityLimits` と説明文に範囲を記した（PR #6434）。
+   - **公開文書が実装より古かった**: 属性型5値→8値、診断コード35→38、`MODEL_INVALID` と終了コード1（実装に無い）、`crudSnapshotProjection` の `schemaVersion`（実装は持つ）。終了コードは0と2だけであることを契約と利用者手順の両方に記した（PR #6324・#6337・#6442・#6445）。
+   - **Owner が判断すべき残り**: これらはいずれも「実装と記述の一致」であり、**業務意味の受理ではない**。`ok`／`notCovered`／`inputProblems` の読み方が業務上それで足りるかは、下の「次のステップ」で Owner が受理する。
+
 ## 次のステップ
 
 - [ ] Ownerによる上記事項の受理
@@ -73,3 +82,5 @@
 - [ ] #1124（統合モデラー）との編集経路統合
 - [ ] #1125（業務手順）とのfunction mapping粒度調整
 - [ ] #1126（Data/Relation）との複合キー・FD統合
+- [ ] 自己記述の読み方（`ok`／`okScope`／`notCovered`／`inputProblems`）が業務上十分か
+- [ ] CLI から到達しない公開型（`CRUDGap`・`ModelChangeImpact`）を製品面へ出すか、実装から外すか
