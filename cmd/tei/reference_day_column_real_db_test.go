@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -15,13 +16,10 @@ import (
 // operator is decided from the product's own reference data.
 //
 // The reference Workspace already declares `sales.order_line.shippedOn` of type
-// `std.date`, so this test declares no attribute. It states how the column is
-// stored (`installOrderLinePersistenceColumns`, because the reference
-// persistence does not map `shipped_on` and the read is refused with
-// CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED otherwise), writes the
-// operator, the rule over that declared attribute, and the implementation
-// selection (`installDayRule`), and then reads order 1001 from a table this
-// test creates itself.
+// `std.date` and maps `shipped_on` as a nullable `date`, so this test declares no
+// attribute and changes no persistence. It writes the operator, the rule over
+// that declared attribute, and the implementation selection (`installDayRule`),
+// and then reads order 1001 from a table this test creates itself.
 //
 // The table is created by hand rather than by `tei desired-schema`, so this
 // test can seed the rows it needs. Its `shipped_on` is a `date`, the type the
@@ -83,11 +81,11 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rows.Next() {
-		var day string
+		var day time.Time
 		if err := rows.Scan(&day); err != nil {
 			t.Fatal(err)
 		}
-		shipped = append(shipped, day)
+		shipped = append(shipped, day.Format("2006-01-02"))
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -101,8 +99,8 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
-	// The reference persistence does not store `shipped_on`, so the column the
-	// Query returns would be refused as not persisted.
+	// The reference persistence already maps this column as a nullable date;
+	// the idempotent installer leaves that existing mapping unchanged.
 	installOrderLinePersistenceColumns(t, root,
 		[2]string{"shipped_on", "sales.order_line.shipped_on"},
 	)
