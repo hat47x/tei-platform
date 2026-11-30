@@ -19,7 +19,7 @@ Issue #3394の「次の唯一のProduct Exit」は、**同一REA実Attemptの外
 - `WithView` — 版別JSONL framing照合（終端有無・counts・親リンク・coverage・重複identity）。
 - `ReadCandidates` — Evidence本体のsemantic graphから、**Observations（7件）・Relations（2件）・Unknowns（1件）・Coverage（family別）・Limitations** を読む。`node_id`/`relation_id`/`unknown_id`・artifact sha256・line/column span・evidence context（state/confidence/authority/extractor/limitations）・resolutionを保持する。Producerがrelation_idを言う版ではそれを読み、言わない場合だけTEI導出のhandleを使い`derived`を付ける。
 - 試験: `candidate_test.go`・`external_candidates_test.go` が実捕捉（REA 6.8.0）に対して上記を1フィールドずつ固定する。
-- `operations.ExternalCandidates` — 上記を共通read-only操作として投影する型付き操作（§5のD1決定にもとづく）。`tei rea-evidence -observation-id … -relation-id …` がそのCLI Adapter。
+- `operations.ExternalCandidates` — 上記を共通read-only操作として投影する型付き操作（§5のD1決定にもとづく）。CLI Adapterは `tei external-candidates -evidence-path … -tool-version … -observation-id … -relation-id …`（§5 D2の実装帰納）。
 
 したがってT1-Aの**入力側・投影側**は出ている。§5の代行決定で「どの操作が運べるか」に答えた。
 

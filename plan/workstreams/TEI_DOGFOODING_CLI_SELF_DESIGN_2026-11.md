@@ -4336,3 +4336,54 @@ bare lock の後方互換を保ちながら、envelope を次で検証してか�
 ### 位置付け
 
 **「成功時の組合せ試験はあっても、失敗時の transport metadata を検証していない」問題を見た回**である。#6392 は consumer が producer の成功 envelope を読めない問題だったが、本件は consumer が**失敗 envelope まで成功として読む**問題だった。同じ形の往復でも、**成功と失敗の両方向を測る**必要がある。
+
+## 115. 第114ラウンド（2026-12-01）: status.md が存在しない rea-evidence の candidate mode を案内していた
+
+未使用の面 `rea-evidence` / `external-candidates` を使い、REA Evidence の受領から外部候補投影までのCLI経路を検証した。[#6427](https://github.com/hat47x/tei-platform/issues/6427) を**同ラウンドで起票して docs 修正**した。生出力は[第114ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND114_REA_CANDIDATE_DOCS_2026-12-01/README.md)にある。
+
+### 見つけた文書欠陥
+
+`docs/status.md:16` が `tei rea-evidence -observation-id … -relation-id …`（`mode=candidate`）を外部候補投影のCLI Adapterとして案内していた。
+
+**実CLIではその引数は拒否され、実際の経路は `external-candidates`。**
+
+```text
+rea-evidence -analysis-output <graph.json> -observation-id ... -relation-id ...
+  -> INVALID_ARGUMENT: rea-evidence does not accept positional arguments
+
+external-candidates -evidence-path <graph.json> -tool-version 6.8.0 \
+    -observation-id ... -relation-id ...
+  -> ok:true
+```
+
+**同じ stale claim が `plan/design/REA_T1A_EXTERNAL_OBSERVATION_ADMISSION_2026-11.md` の §2 と §5 D2 にもあった。** `plan/MASTER_PLAN.md` と `REA_ONE_FUNCTION...md` の該当箇所は**旧CIスクリプトの誤りを記録した歴史文書**なので、そのままにした。
+
+### 修正
+
+- `docs/status.md`: Adapter を `tei external-candidates -evidence-path … -tool-version … -observation-id … -relation-id …` に修正し、`rea-evidence` は原本Receiptと派生Request/Viewの検査を担い、候補選択modeを持たないと明記
+- `plan/design/REA_T1A...md`: §2 と §5 D2 を実装帰納として修正。当初案と実装の違いを履歴として残した
+- `cmd/tei/cli_contract_rea_scope_test.go`: `docs/status.md` に stale claim が無く、実際の Adapter 名があることを検査する回帰テストを追加
+
+### 変異試験
+
+stale claim を status.md に戻すと `TestStatusNamesTheActualREACandidateAdapter` が FAIL。復元後は PASS。
+
+### 追加発見: trailing JSON の受入差（#6429）
+
+REA Graph fixture の後ろに ` {}` を追加したところ:
+
+| コマンド | 結果 |
+| --- | --- |
+| `rea-evidence` | `mismatch`、`invalid character '{' after top-level value` |
+| `external-candidates` | **ok:true** |
+
+**same bytes の受入がコマンド間で揃っていない。** [#6429](https://github.com/hat47x/tei-platform/issues/6429) として起票し、本PRの対象外とした。
+
+### 委任
+
+- **Step 3.7 Flash** に REA producer/consumer の形状・strict validation・raw stdout 組合せを調査させた。**#6392/#6413 と同種の envelope 誤消費は無い**という結論と、`rea-evidence` stdout を `external-candidates` へ渡すと拒否されることを確認。
+- **Step 5 Preview** に `rea-evidence` の request/response validation と diagnostics を調査させた。**反復可能でない単値フラグ（例: `-analysis-output` の重複）が受理される**ことと、unknown provider version が受入版を列挙しないことを指摘。**trailing JSON に関する同エージェントの「rea-evidence は無視する」という記述は実測と食い違い、後段の json.Unmarshal が拒否したため、その記述は採用しなかった。**
+
+### 位置付け
+
+**「公開文書が実在しないCLI入口を案内する」問題を見た回**である。実CLIで最初の一回が失敗するため、ドッグフーディングの妨げになる。文書を直すだけでなく、**stale claim を戻すと失敗する回帰テスト**を足した。
