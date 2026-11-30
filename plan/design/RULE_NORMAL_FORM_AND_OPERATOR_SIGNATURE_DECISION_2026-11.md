@@ -186,12 +186,13 @@ Operatorの宣言は、入力ごとに次の四つを述べる。結果は当面
 - **変換は、列の型が分かる場所で行う。** DBの実行を担う側は、結果の列の型をドライバーから得られる。暦日の列は`YYYY-MM-DD`の文字にして行へ入れる。日時の列が暦日の項目へ返ってきたら、変換せずに誤りにする。SQL realizationが列の型を書かなくても、実行のたびにこの検査が及ぶ。
 - **保存の型に暦日を足す。** Providerごとの対応（暦日の型を持つDBではその型、持たないDBでは書式を検査した文字）とDDLの生成は、DBの担当が決める。それまでは、暦日の項目を文字で保存する今の扱いを続ける。
 
-**この節の状態（2026年11月30日の実測）**
+**この節の状態（2026年11月30日の実測、2026年11月30日に保存の型を実装して更新）**
 
-- **暦日の項目を `varchar`／`text` に保存する今の扱いは、受理される。** `persistence` が `storage varchar optional` を述べ、DDL は `varchar(255)` を作る（`tei desired-schema -database sales_core -provider postgres -format sql` の出力で確認）。**`datetime-tz` に保存すると `PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` で拒否される。**
-- **状態の語彙（`int64`・`varchar`・`text`・`datetime-tz`・`decimal`・`json`）に、暦日の専用型はまだ無い。** `storage date` は `INVALID_PERSISTENCE_STORAGE_TYPE` で拒否される。**「Providerごとの対応とDDLの生成」はまだ実装していない**（本節の「DBの担当が決める」は未着手）。
-- **`varchar` に保存された暦日の列は、読取で暦日として読まれる。** 読み手は属性の**意味の型**（`std.date`）で暦日と判定し、`persistence` の storage は見ない（`internal/driver/validationread/detail.go` の `IsCalendarDateType`）。実DBの試験 `TestAReferenceCalendarDayColumnDecidesRealPostgresRows`・`TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn` が、`shipped_on varchar` の列を `YYYY-MM-DD` の文字として暦日で判定することを固定している。
-- **したがって、今は「保存の型が暦日であること」と「読取が暦日として扱うこと」が一致していない。** 読取は意味の型だけで決まるので、`varchar` に `2026-04-01` と書かれた列は暦日として読まれ、`2026-4-1` や `2026-02-30` のような**書式の誤りは読取の時に初めて誤りになる**（保存時の書式検査は無い）。
+- **暦日の保存の型 `date` を語彙に足した。** `persistence` の `StorageTypes` に `date` があり、`Valid()` は一覧を読むので自動で追随する。PostgreSQL は `pg_catalog.date`、MySQL は `DATE`、SQLite は `TEXT`（緩い型なので書式を検査した文字）へ対応する。**参照Workspaceは `shipped_on` を `storage date optional` と宣言し、`tei desired-schema -database sales_core -provider postgres -format sql` は `ALTER TABLE ... ADD COLUMN "shipped_on" pg_catalog.date` を出す**（実測）。
+- **`datetime-tz` に保存すると `PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` で拒否される。** この検査は `date` を足した後も残している（`date` は瞬間ではないため）。
+- **`date` 型を持たないDBでも、暦日は読める。** 読み手が暦日かどうかを決めるのは属性の**意味の型**（`std.date`）であり、`persistence` の storage は見ない（`internal/driver/validationread/detail.go` の `IsCalendarDateType`）。**したがって `date` 列からも `varchar` 列からも、暦日として同じように読まれる。**
+- **`date` 列の値を読むと、ドライバーは `time.Time`（0時のUTC）で返す。** 読み手はそれを `YYYY-MM-DD` の暦日に直す。**実DBの試験の seed 検証のように、テストが直接SQLで列を読んで文字列として比べる箇所は `to_char(shipped_on, 'YYYY-MM-DD')` を使う**（そのままだと `2026-03-31T00:00:00Z` が返り、文字列の期待と一致しない。私はこれを実測した）。
+- **保存時の書式検査は無い。** `date` 型の列はDBが不正な日付を拒否するが、`varchar`／`text` に保存した場合は `2026-4-1` や `2026-02-30` が**読取の時に初めて誤りになる**。
 - **日時から暦日を得ることは、時間帯を入力に取るOperatorとして明示する。** 暗黙には行わない。
 
 **保存の型を決めるときに動く層（2026年11月30日の実測、6つ）**
@@ -205,11 +206,11 @@ Operatorの宣言は、入力ごとに次の四つを述べる。結果は当面
 
 **あわせて動くもの。** 検査（`internal/validation/validation.go` の `PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT`）との整合、参照データ（`reference/workspace/databases/sales-core/persistence/order-line.tei` の `storage varchar optional` を `storage date optional` へ）、固定値（`reference/world.json`・`practicalBBaseModelRevision`・`independent-expected.candidate.json`）、そして**暦日の列を `varchar` で作っている既存の実DB試験**（[#6353](https://github.com/hat47x/tei-platform/pull/6353) が `shipped_on varchar` の方向へ変えた）を `date` へ戻す作業である。
 
-**決めるべき3点（本節は決めない）。**
+**決めるべき3点のうち、二つは決まった（2026年11月30日）。**
 
-- **状態の語彙に `date` を足すか、`varchar` のままで書式を検査するか。**
-- **`date` 型を持たない（または緩い）DB でどう表現するか**（本節冒頭の「暦日の型を持つDBではその型、持たないDBでは書式を検査した文字」がこれにあたる）。
-- **`PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` の検査を、`date` に対しても残すか。**
+- **状態の語彙に `date` を足した**（`varchar` のままで書式を検査する案は採らない）。実装は #6366。
+- **`date` 型を持たない（または緩い）DB は、書式を検査した文字で表す**（SQLite は `TEXT`）。本節冒頭の「暦日の型を持つDBではその型、持たないDBでは書式を検査した文字」をそのまま実装した。
+- **未決：`PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` の検査を `date` に対しても残すか。** 現状は残しており、`date` は瞬間ではないので拒否しない（`datetime-tz` だけを拒む）。
 
 **決定なしに6つの層を同時に変えない。** 一つの判断が六つの層へ伝わる形になるので、**どの層が正本か分からなくなる**（[#6236](https://github.com/hat47x/tei-platform/pull/6236) で「読者が2箇所に分かれ、片方だけ直すと他方が古いまま残る」問題を経験している）。**まず本節の3点を決め、そのうえで実装する。**
 
