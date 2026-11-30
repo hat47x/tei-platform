@@ -18,7 +18,8 @@ CREATE TABLE public.order_lines (
     line_number bigint NOT NULL,
     item_code varchar(64) NOT NULL,
     quantity numeric(12, 2) NOT NULL,
-    unit_price numeric(12, 2) NOT NULL
+    unit_price numeric(12, 2) NOT NULL,
+    shipped_on date
 );
 `
 
