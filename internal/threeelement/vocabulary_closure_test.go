@@ -159,3 +159,39 @@ func TestShippedModelsStayInsideTheNewVocabularies(t *testing.T) {
 		}
 	}
 }
+
+// The CRUD source values are constants so the writer and the vocabulary cannot
+// drift: GenerateCRUDTable writes CRUDSourceDerived for a pair it derived, and a
+// CRUDDefinition states its own source from the same set (#6309).
+func TestCRUDSourceConstantsNameThePublishedValues(t *testing.T) {
+	if CRUDSourceDeclared != "declared" || CRUDSourceDerived != "derived" || CRUDSourceInferred != "inferred" {
+		t.Fatalf("a CRUD source constant does not name its documented value")
+	}
+	for _, constant := range []string{CRUDSourceDeclared, CRUDSourceDerived, CRUDSourceInferred} {
+		if _, ok := crudDefinitionSources[constant]; !ok {
+			t.Fatalf("the set is out of step with the constants at %q", constant)
+		}
+	}
+	if len(crudDefinitionSourceList) != 3 {
+		t.Fatalf("crudDefinitionSourceList has %d values, want 3", len(crudDefinitionSourceList))
+	}
+}
+
+// The derived rows GenerateCRUDTable writes use the published constant, so the
+// emitted string and the vocabulary are the same value.
+func TestDerivedCRUDRowsUseThePublishedConstant(t *testing.T) {
+	model := NewThreeElementModel("m", "Same")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit",
+		Operations: []FunctionOperation{{DataID: "order", Operations: "C"}}}}
+
+	table := GenerateCRUDTable(model)
+	if len(table) == 0 {
+		t.Fatalf("no rows were derived")
+	}
+	for _, row := range table {
+		if row.Source != CRUDSourceDerived {
+			t.Fatalf("derived row source = %q, want %q", row.Source, CRUDSourceDerived)
+		}
+	}
+}

@@ -36,9 +36,14 @@ var (
 
 	// crudDefinitionSources is the closed vocabulary of a CRUD definition's
 	// source. It decides what the row's source label means, so a value outside
-	// the set is reported rather than carried (#6113).
-	crudDefinitionSourceList = []string{"declared", "derived", "inferred"}
-	crudDefinitionSources    = sliceToSet(crudDefinitionSourceList)
+	// the set is reported rather than carried (#6113). The values are constants
+	// because GenerateCRUDTable writes "derived" itself: a list of literals with
+	// the writer using its own literal is the drift the other vocabularies
+	// already removed (#6309).
+	crudDefinitionSourceList = []string{
+		CRUDSourceDeclared, CRUDSourceDerived, CRUDSourceInferred,
+	}
+	crudDefinitionSources = sliceToSet(crudDefinitionSourceList)
 
 	// businessElementRoles is the closed vocabulary of a business element's
 	// Role. It is a declaration a reader uses to tell an actor from an
@@ -175,7 +180,7 @@ type CRUDDefinition struct {
 	Read       bool   `json:"read,omitempty"`
 	Update     bool   `json:"update,omitempty"`
 	Delete     bool   `json:"delete,omitempty"`
-	Source     string `json:"source,omitempty"` // declared | derived | inferred
+	Source     string `json:"source,omitempty"` // one of crudDefinitionSourceList
 }
 
 // Diagnostic is a finding from validation or derivation.
@@ -196,6 +201,16 @@ type Diagnostic struct {
 // warning today; info is kept because ValidationReport counts it and a Consumer
 // may branch on it, and dropping a value a caller branches on is a contract
 // change rather than a cleanup.
+// The closed vocabulary of a CRUDDefinition's Source. GenerateCRUDTable writes
+// CRUDSourceDerived for a pair it derived from Function.Operations, and a
+// CRUDDefinition states its own source; a reader branches on the value to tell a
+// stated declaration from a derived one.
+const (
+	CRUDSourceDeclared = "declared"
+	CRUDSourceDerived  = "derived"
+	CRUDSourceInferred = "inferred"
+)
+
 const (
 	SeverityError   = "error"
 	SeverityWarning = "warning"

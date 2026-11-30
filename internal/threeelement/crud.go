@@ -55,7 +55,7 @@ func GenerateCRUDTable(model ThreeElementModel) []CRUDTable {
 				FunctionName:            fn.Name,
 				DataID:                  op.DataID,
 				DataName:                dataByID[op.DataID].Name,
-				Source:                  "derived",
+				Source:                  CRUDSourceDerived,
 				ConflictingDeclarations: conflicting[[2]string{fn.ID, op.DataID}],
 			}
 			if crud, ok := explicit[key]; ok {
@@ -211,7 +211,7 @@ func GenerateFunctionDataCrossReference(model ThreeElementModel) []FunctionDataC
 				DataID:                  op.DataID,
 				DataName:                dataByID[op.DataID].Name,
 				Operations:              derived[[2]string{fn.ID, op.DataID}],
-				Source:                  "derived",
+				Source:                  CRUDSourceDerived,
 				ConflictingDeclarations: conflicting[[2]string{fn.ID, op.DataID}],
 			}
 			if crud, ok := explicit[key]; ok {
