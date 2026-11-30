@@ -365,7 +365,7 @@ available
 
 引き継ぎ自体は開示ではありません。引き継ぎの照合値も開示内容の最新性を証明しないため、開示した知識を再利用するときは、開示内容側の照合値を使います。
 
-適用条件を確認した引き継ぎから現在の知識を開示するときは、引き継ぎのJSONを入力として`knowledge-review-disclose`を使います。
+適用条件を確認した引き継ぎから現在の知識を開示するときは、引き継ぎのJSONを入力として`knowledge-review-disclose`を使います。`knowledge-review-handoff`の標準出力（`schemaVersion: tei.cli.knowledge-review-handoff/v0` の成功envelope）をそのままファイルへ保存して渡せます。従来どおり、envelopeの`result`だけを保存したbareの`BuilderReviewHandoff`も受理します。
 
 ```text
 tei knowledge-review-disclose
@@ -881,7 +881,7 @@ available
 
 引き継ぎ自体は開示ではありません。引き継ぎの照合値も開示内容の最新性を証明しないため、開示した知識を再利用するときは、開示内容側の照合値を使います。
 
-適用条件を確認した引き継ぎから現在の知識を開示するときは、引き継ぎのJSONを入力として`knowledge-review-disclose`を使います。
+適用条件を確認した引き継ぎから現在の知識を開示するときは、引き継ぎのJSONを入力として`knowledge-review-disclose`を使います。`knowledge-review-handoff`の標準出力（`schemaVersion: tei.cli.knowledge-review-handoff/v0` の成功envelope）をそのままファイルへ保存して渡せます。従来どおり、envelopeの`result`だけを保存したbareの`BuilderReviewHandoff`も受理します。
 
 ```text
 tei knowledge-review-disclose

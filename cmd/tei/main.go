@@ -221,7 +221,7 @@ func main() {
 	expectedDataDesignCandidateReviewFingerprint := fs.String("expected-data-design-candidate-review-fingerprint", "", "expected current Data Design candidate review packet fingerprint")
 	expectedReviewPlanFingerprint := fs.String("expected-review-plan-fingerprint", "", "expected Builder Review Plan fingerprint; knowledge-review-plan fails on mismatch")
 	expectedReviewHandoffFingerprint := fs.String("expected-review-handoff-fingerprint", "", "expected Builder Review Handoff fingerprint; review handoff commands fail on mismatch")
-	reviewHandoffPath := fs.String("review-handoff", "", "Builder Review Handoff JSON")
+	reviewHandoffPath := fs.String("review-handoff", "", "Builder Review Handoff JSON, either the bare handoff or the successful knowledge-review-handoff CLI envelope")
 	knowledgeDisclosure := fs.String("disclose", "", "comma-separated Knowledge sections to disclose: source,definition,dependencies,data-design")
 	expectedDisclosureFingerprint := fs.String("expected-disclosure-fingerprint", "", "expected selective Knowledge Disclosure fingerprint; valid for disclosure-producing commands")
 	qualificationRequirementsPath := fs.String("qualification-requirements", "", "path to a file holding the knowledge qualification requirements JSON")

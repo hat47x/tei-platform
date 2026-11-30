@@ -1,0 +1,14 @@
+Before the fix:
+
+  knowledge-review-handoff -> envelope {schemaVersion, ok, mode, result}
+  knowledge-review-disclose -review-handoff <stdout file>
+    -> INVALID_ARGUMENT: json: unknown field "schemaVersion"
+
+After the fix:
+
+  bare BuilderReviewHandoff                 -> accepted
+  successful handoff CLI envelope           -> accepted
+  wrong schema / ok:false / wrong mode      -> INVALID_ARGUMENT
+  missing or null result / error present    -> INVALID_ARGUMENT
+  unknown envelope or inner field           -> INVALID_ARGUMENT
+  trailing second JSON document             -> INVALID_ARGUMENT
