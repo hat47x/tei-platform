@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +17,10 @@ import (
 
 func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 	paths := validationTestPaths(t)
+	workspaceRoot, ruleRaw := copySelectedRuleWorkspace(t, "quantity")
+	paths.workspace = workspaceRoot
+	paths.contract = selectedRuleContract(t, workspaceRoot, "quantity")
+	rulePath := "semantic/sales/order-line-rules.tei.md"
 	root := t.TempDir()
 	read := func(path string) []byte {
 		t.Helper()
@@ -41,13 +46,13 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 	lock := func(name, version string, source []byte) []byte {
 		t.Helper()
 		raw := []byte(fmt.Sprintf(
-			`{"formatVersion":1,"generator":{"id":%q,"version":%q,"sourceDigest":"sha256:%x"}}`,
+			`{"formatVersion":4,"environments":[],"generators":[{"id":%q,"version":%q,"sourceDigest":"sha256:%x"}]}`,
 			id, version, sha256.Sum256(source)))
 		write(name, raw)
 		return raw
 	}
-	lockA := lock("lock-a.json", "1", sourceA)
-	lockB := lock("lock-b.json", "2", sourceB)
+	lockA := lock("lock-a.json", "1.0.0", sourceA)
+	lockB := lock("lock-b.json", "2.0.0", sourceB)
 	run := func(name, version, lockName, sourcePath string) (CandidateManifest, string, error) {
 		t.Helper()
 		out := filepath.Join(root, name)
@@ -64,9 +69,9 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 	for _, test := range []struct {
 		name, version, source, wantError string
 	}{
-		{"wrong-version", "2", sourcePathA, "not in the lock"},
-		{"changed-source", "1", sourcePathB, "digest differs from the lock"},
-		{"unparseable-source", "1", write("invalid.json", []byte("not a transform")), "digest differs from the lock"},
+		{"wrong-version", "2.0.0", sourcePathA, "not in the lock"},
+		{"changed-source", "1.0.0", sourcePathB, "digest differs from the lock"},
+		{"unparseable-source", "1.0.0", write("invalid.json", []byte("not a transform")), "digest differs from the lock"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, out, err := run(test.name, test.version, "lock-a.json", test.source)
@@ -93,6 +98,12 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		if err := json.Unmarshal(input, &saved); err != nil {
 			t.Fatal(err)
 		}
+		start, end := saved.Rule.Range.Start.Offset, saved.Rule.Range.End.Offset
+		if saved.Rule.ArtifactPath != rulePath || saved.Rule.Subject.ID != validationPositiveID ||
+			start < 0 || end > len(ruleRaw) || start >= end || string(ruleRaw[start:end]) != validationPositiveID ||
+			saved.RuleDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(ruleRaw)) {
+			t.Fatalf("input record does not identify the selected rule in the original Markdown: %+v", saved.Rule)
+		}
 		sourceDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(source))
 		if saved.Generator.Identity != (plugin.Identity{ID: id, Version: version}) ||
 			saved.Generator.SourceDigest != sourceDigest ||
@@ -117,12 +128,29 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		}
 		return manifest, target
 	}
-	first, firstGo := check("version-one", "1", "lock-a.json", sourcePathA, sourceA, lockA)
-	second, secondGo := check("version-two", "2", "lock-b.json", sourcePathB, sourceB, lockB)
+	first, firstGo := check("version-one", "1.0.0", "lock-a.json", sourcePathA, sourceA, lockA)
+	second, secondGo := check("version-two", "2.0.0", "lock-b.json", sourcePathB, sourceB, lockB)
 	if !bytes.Equal(firstGo, secondGo) || first.Files[0].SHA256 != second.Files[0].SHA256 {
 		t.Fatal("formatting-only Generator Source change altered the generated Go")
 	}
 	if first.Input == second.Input {
 		t.Fatal("different locked generator versions produced the same input record digest")
 	}
+	movedPath := "semantic/sales/moved-rules.tei.md"
+	if err := os.Rename(filepath.Join(workspaceRoot, rulePath), filepath.Join(workspaceRoot, movedPath)); err != nil {
+		t.Fatal(err)
+	}
+	rulePath = movedPath
+	moved, movedGo := check("moved-rule", "2.0.0", "lock-b.json", sourcePathB, sourceB, lockB)
+	if !bytes.Equal(secondGo, movedGo) || second.Files[0] != moved.Files[0] || second.Input == moved.Input {
+		t.Fatal("moving identical Markdown must change the input digest and preserve the generated Go")
+	}
+
+	binary := filepath.Join(root, "locked-rule")
+	cmd := exec.Command("go", "build", "-trimpath", "-o", binary, filepath.Join(root, "moved-rule", "main.go"))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build locked candidate: %v\n%s", err, output)
+	}
+	selectedRuleRun(t, binary, map[string]any{"quantity": "1"}, "satisfied", "")
+	selectedRuleRun(t, binary, map[string]any{"quantity": "0"}, "not-satisfied", "")
 }

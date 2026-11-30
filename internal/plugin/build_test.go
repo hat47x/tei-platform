@@ -539,6 +539,23 @@ func TestBindRuntimeBuildUpgradesLegacyLockAndChangesEnvironmentFingerprint(t *t
 	if before == after {
 		t.Fatal("build-plan binding did not change environment lock fingerprint")
 	}
+
+	withGenerator := legacy
+	withGenerator.FormatVersion = plugin.CodegenLockFormatVersion
+	withGenerator.Generators = []plugin.LockedGenerator{{
+		Identity: plan.Plugin, SourceDigest: buildDigestB,
+	}}
+	rebound, err := plugin.BindRuntimeBuild(withGenerator, "reference", build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rebound.FormatVersion != plugin.CodegenLockFormatVersion || len(rebound.Generators) != 1 ||
+		rebound.Generators[0] != withGenerator.Generators[0] {
+		t.Fatalf("binding a Runtime build lost generator pins: %+v", rebound)
+	}
+	if _, err := plugin.EnvironmentLockFingerprint(rebound, "reference"); err != nil {
+		t.Fatalf("runtime readers could not read the rebound lock: %v", err)
+	}
 }
 
 func TestBindRuntimeBuildFailsClosed(t *testing.T) {

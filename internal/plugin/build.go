@@ -458,6 +458,9 @@ func BindRuntimeBuild(lock Lock, environmentID core.CanonicalID, build LockedBui
 	if !supportedLockFormatVersion(lock.FormatVersion) {
 		return Lock{}, fmt.Errorf("unsupported plugin lock format %d", lock.FormatVersion)
 	}
+	if err := validateGeneratorPins(lock); err != nil {
+		return Lock{}, err
+	}
 	if err := (BuildArtifactLock{
 		FormatVersion: BuildArtifactLockFormatVersion,
 		Builds:        []LockedBuild{build},
@@ -515,7 +518,9 @@ func BindRuntimeBuild(lock Lock, environmentID core.CanonicalID, build LockedBui
 			environmentID, build.Plugin.ID, build.Plugin.Version,
 		)
 	}
-	out.FormatVersion = BuildTraceLockFormatVersion
+	if out.FormatVersion == LockFormatVersion {
+		out.FormatVersion = BuildTraceLockFormatVersion
+	}
 	return out, nil
 }
 

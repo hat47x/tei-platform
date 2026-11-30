@@ -352,9 +352,9 @@ reconcileは候補をビルド・実行・選抜しません。再生成した�
 
 Generator Sourceのdigestは、`Lineage`ではなく`Generation`の`promptDigest`（Sourceを`generator.transform.json`として同梱）に記録します。`Lineage`の検証はGo製の生成器を再実行する作りで、Transform Sourceを受け入れられないためです。`Select`は同梱ファイルをdigestで確認します。Sourceから`main.go`が再現できるかは`VerifyTransformCandidate`が再評価して確認しますが、`Select`は呼びません。
 
-**ロック付き生成の実証。** `TransformGeneratorOptions.LockedGenerator` に生成器のID・版とロックファイルのパスを渡す。ロックは `formatVersion: 1` と一件の `generator`（`id`、`version`、`sourceDigest`）を持つ。`sourceDigest` は `sha256:` と小文字64桁の16進数で表す。照合した同じSourceバイトを評価器へ渡し、ID・版・指紋が一致しなければ評価前に拒否する。
+**ロック付き生成の実証。** `TransformGeneratorOptions.LockedGenerator` に生成器のID・版とロックファイルのパスを渡す。`formatVersion: 4` のPlugin Lockが `generators` に生成器の `id`、`version`、`sourceDigest` を持つ。`sourceDigest` は `sha256:` と小文字64桁の16進数で表す。照合した同じSourceバイトを評価器へ渡し、ID・版・指紋が一致しなければ評価前に拒否する。
 
-候補ディレクトリの `input-record.json` に生成器の指定、ロック・契約・評価入力の指紋、評価Profileを記録する。`codegen-manifest.json` は入力記録のバイトと生成した `main.go` を既存のManifest形式で結ぶ。これらはReferenceの付随記録で、製品のPlugin Lockや選抜結果とは独立している。ロック指定のない既存呼出しは従来どおり動く。確認には `go test -run ^TestLockedTransform ./tools/reference-generator-selection` を使う。
+候補ディレクトリの `input-record.json` に生成器の指定、ロック・契約・評価入力の指紋、評価Profile、同じWorkspace読取りで得た規則の原文位置と指紋を記録する。`codegen-manifest.json` は入力記録のバイトと生成した `main.go` を既存のManifest形式で結ぶ。生成器の固定にはPlugin Lockを使い、入力と出力のJSONはReferenceの付随記録として書く。ロック指定のない既存呼出しは従来どおり動く。確認には `go test -run ^TestLockedTransform ./tools/reference-generator-selection` を使う。
 
 証明していないこと:
 
