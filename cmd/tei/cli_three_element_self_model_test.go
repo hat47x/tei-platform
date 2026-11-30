@@ -475,18 +475,30 @@ func TestSelfModelDescribesTheCLICellWrapper(t *testing.T) {
 	t.Fatalf("crudCellInspection is not described")
 }
 
-// crud-snapshot's result repeats the schema version beside the projection. The
-// snapshot projection type carries no schemaVersion field, so the description
-// must say where the version sits: on the envelope, not on the projection.
-func TestSelfModelSnapshotsVersionIsNotClaimedOnTheProjection(t *testing.T) {
+// crud-snapshot's result repeats the schema version beside the projection, and it
+// also carries the same two verdicts crud-cell does. An earlier round asserted the
+// opposite from reading the projection type alone, without running the command;
+// the measured response has all three fields at the result level.
+func TestSelfModelDescribesTheSnapshotWrapper(t *testing.T) {
 	model := loadSelfModel(t)
 	for _, data := range model.DataElements {
 		if data.ID != "crudSnapshotProjection" {
 			continue
 		}
+		ids := map[string]bool{}
 		for _, attr := range data.Attributes {
-			if attr.ID == "schemaVersion" {
-				t.Fatalf("crudSnapshotProjection declares schemaVersion, but the type has no such field; the version sits on the CLI envelope")
+			ids[attr.ID] = true
+		}
+		for _, want := range []string{"schemaVersion", "structuralOk", "crudConflictStatus"} {
+			if !ids[want] {
+				t.Fatalf("crudSnapshotProjection does not describe the CLI wrapper field %q", want)
+			}
+		}
+		// The projection's own fields must still be there: the wrapper adds, it does
+		// not replace.
+		for _, want := range []string{"modelFingerprint", "rows", "origins"} {
+			if !ids[want] {
+				t.Fatalf("crudSnapshotProjection lost the embedded field %q", want)
 			}
 		}
 		return
