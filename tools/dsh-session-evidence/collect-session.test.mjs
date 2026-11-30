@@ -178,6 +178,28 @@ test("jsonPrefixParses accepts a closed document and rejects an unclosed one", (
   assert.equal(jsonPrefixParses("[feat/branch-xyz 4c7a6be5f] test(cli)"), false);
 });
 
+test("a mistyped tool name is counted by name", () => {
+  // The harness answers a call to a nonexistent tool with
+  // `Error: unknown tool "X"`. Measured over 295 recent sessions: 1,255 such
+  // replies, mostly `pwctl` and `pwash` for `pwsh`. Counting them by name is
+  // what makes the repetition visible; a bare error count would not.
+  const log = SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_typo", "pwash", JSON.stringify({ command: "git status" }))
+    + toolResultEvent(11, 1, 1, "call_typo", 'Error: unknown tool "pwash"')
+    + toolCallEvent(12, 1, 1, "call_typo2", "pwctl", JSON.stringify({ command: "git log -1" }))
+    + toolResultEvent(13, 1, 1, "call_typo2", 'Error: unknown tool "pwctl"');
+  const out = collectSession(log);
+  assert.deepEqual(out.unknownToolNames, { pwash: 1, pwctl: 1 });
+});
+
+test("a normal error reply is not counted as a mistyped tool name", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_err", "pwsh", JSON.stringify({ command: "exit 1" }))
+    + toolResultEvent(11, 1, 1, "call_err", "[exit code: 1]");
+  const out = collectSession(log);
+  assert.deepEqual(out.unknownToolNames, {});
+});
+
 test("a complete short JSON result is not flagged", () => {
   const log = SESSION_HEADER
     + toolCallEvent(10, 1, 1, "call_ok", "pwsh", JSON.stringify({ command: "tei version -json" }))

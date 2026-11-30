@@ -62,6 +62,14 @@ func (r Runner) ExecuteSQL(
 	if err != nil {
 		return sqlquery.RawExecution{}, fmt.Errorf("PostgreSQL Contract Queryのraw result列を取得できません: %w", err)
 	}
+	// The column types are asked for here, where the read runs: a `date` column
+	// reaches the read as a moment, and the reader of a calendar day takes
+	// YYYY-MM-DD text (decision section 7).
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		return sqlquery.RawExecution{}, fmt.Errorf("PostgreSQL Contract Queryのraw result列の型を取得できません: %w", err)
+	}
+	isCalendarDay := calendarDayColumns(columnTypes)
 
 	rawRows := make([][]any, 0)
 	for rows.Next() {
@@ -76,6 +84,7 @@ func (r Runner) ExecuteSQL(
 		for i, value := range values {
 			values[i] = stabilizeRawValue(value)
 		}
+		calendarDayValues(values, isCalendarDay)
 		rawRows = append(rawRows, values)
 	}
 	if err := rows.Err(); err != nil {
