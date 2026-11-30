@@ -43,11 +43,13 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 	sourcePathA := write("a.json", sourceA)
 	sourcePathB := write("b.json", sourceB)
 	const id = "sample.positive"
+	contractRaw := read(paths.contract)
+	const authoringBinding = `{"languageId":"tei.rule-authoring","contractVersion":"v0","implementationId":"tei.builtin.rule-authoring-markdown"}`
 	lock := func(name, version string, source []byte) []byte {
 		t.Helper()
 		raw := []byte(fmt.Sprintf(
-			`{"formatVersion":4,"environments":[],"generators":[{"id":%q,"version":%q,"sourceDigest":"sha256:%x"}]}`,
-			id, version, sha256.Sum256(source)))
+			`{"formatVersion":4,"environments":[],"generators":[{"id":%q,"version":%q,"sourceDigest":"sha256:%x"}],"generationInputs":[{"kind":"authoring","id":"tei.rule-authoring","version":"v0","digest":"sha256:%x"},{"kind":"target-contract","id":"sales.order_line.quantity_positive","version":"1","digest":"sha256:%x"}]}`,
+			id, version, sha256.Sum256(source), sha256.Sum256([]byte(authoringBinding)), sha256.Sum256(contractRaw)))
 		write(name, raw)
 		return raw
 	}
@@ -84,6 +86,39 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		})
 	}
 
+	for _, test := range []struct {
+		name, path, replacement, wantError string
+	}{
+		{"changed-contract", paths.contract, string(contractRaw) + "\n", "target-contract input"},
+		{"changed-authoring", filepath.Join(workspaceRoot, "tei.workspace.yaml"), "", "authoring input"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			original := read(test.path)
+			replacement := test.replacement
+			if replacement == "" {
+				replacement = strings.Replace(string(original), "tei.rule-authoring/v0", "tei.authoring/v1", 1)
+				if string(original) == replacement {
+					t.Fatal("authoring selection fixture did not change")
+				}
+			}
+			if err := os.WriteFile(test.path, []byte(replacement), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.WriteFile(test.path, original, 0600); err != nil {
+					t.Error(err)
+				}
+			})
+			_, out, err := run(test.name, "1.0.0", "lock-a.json", sourcePathA)
+			if !plugin.IsLockMismatch(err) || !strings.Contains(err.Error(), test.wantError) {
+				t.Fatalf("got %v, want a lock mismatch for %q", err, test.wantError)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("rejected generation left a candidate directory: %v", err)
+			}
+		})
+	}
+
 	check := func(name, version, lockName, path string, source, lockRaw []byte) (record.Manifest, []byte) {
 		t.Helper()
 		candidate, out, err := run(name, version, lockName, path)
@@ -108,7 +143,11 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		if saved.Generator.Identity != (plugin.Identity{ID: id, Version: version}) ||
 			saved.Generator.SourceDigest != sourceDigest ||
 			saved.LockDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(lockRaw)) ||
-			saved.ContractDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(read(paths.contract))) ||
+			saved.TargetContract.Kind != plugin.GenerationInputTargetContract ||
+			saved.TargetContract.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(contractRaw)) ||
+			saved.AuthoringPin.Kind != plugin.GenerationInputAuthoring ||
+			saved.AuthoringPin.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(authoringBinding))) ||
+			saved.Authoring.ImplementationID != "tei.builtin.rule-authoring-markdown" ||
 			saved.InputDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(read(filepath.Join(out, transformInputFile)))) ||
 			candidate.Generation == nil || candidate.Generation.PromptDigest != sourceDigest {
 			t.Fatalf("input record does not identify the evaluated bytes and selected version: %+v", saved)

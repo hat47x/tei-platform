@@ -39,10 +39,11 @@ type EnvironmentLock struct {
 }
 
 type Lock struct {
-	FormatVersion int               `json:"formatVersion"`
-	Environments  []EnvironmentLock `json:"environments"`
-	Generators    []LockedGenerator `json:"generators,omitempty"`
-	extensions    map[string]json.RawMessage
+	FormatVersion    int                     `json:"formatVersion"`
+	Environments     []EnvironmentLock       `json:"environments"`
+	Generators       []LockedGenerator       `json:"generators,omitempty"`
+	GenerationInputs []LockedGenerationInput `json:"generationInputs,omitempty"`
+	extensions       map[string]json.RawMessage
 }
 
 func DefinitionFingerprint(d Definition) string {
@@ -169,7 +170,7 @@ func validatePluginLock(lock Lock) error {
 	if err := validateLockBuildTrace(lock); err != nil {
 		return invalidLock("%s", err)
 	}
-	if err := validateGeneratorPins(lock); err != nil {
+	if err := validateCodegenPins(lock); err != nil {
 		return invalidLock("%s", err)
 	}
 	return nil

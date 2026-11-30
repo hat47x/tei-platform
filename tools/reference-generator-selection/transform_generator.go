@@ -190,11 +190,8 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 	}
 	var lockedInput transformInputRecord
 	if opts.LockedGenerator != nil {
-		lockedInput, err = resolveTransformGenerator(*opts.LockedGenerator, sourceRaw)
+		lockedInput, err = resolveTransformGenerator(opts, loaded, contract, contractRaw, sourceRaw)
 		if err != nil {
-			return CandidateManifest{}, err
-		}
-		if err := lockedInput.bindRule(opts.WorkspaceDir, loaded, string(validation.ID)); err != nil {
 			return CandidateManifest{}, err
 		}
 	}
@@ -226,7 +223,7 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 		{transformInputFile, input},
 	}
 	if opts.LockedGenerator != nil {
-		inputRecord, codegenManifest, err := lockedInput.records(contractRaw, input, target)
+		inputRecord, codegenManifest, err := lockedInput.records(input, target)
 		if err != nil {
 			return CandidateManifest{}, err
 		}

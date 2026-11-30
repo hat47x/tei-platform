@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TEI reference locked Transform input record, version 2",
+  "description": "Records the sources and bindings observed by one reference generation. The authoring pin identifies the selected language binding, not the reader's executable bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "generator", "lockDigest", "targetContract", "authoring",
+    "authoringPin", "inputDigest", "workspace", "sourceRevision", "rule",
+    "ruleDigest", "profile"
+  ],
+  "properties": {
+    "schema": { "const": "tei.reference.transform-input/v2" },
+    "generator": { "$ref": "#/$defs/generator" },
+    "lockDigest": { "$ref": "#/$defs/digest" },
+    "targetContract": {
+      "$ref": "#/$defs/pin",
+      "properties": { "kind": { "const": "target-contract" } }
+    },
+    "authoring": { "$ref": "#/$defs/authoring" },
+    "authoringPin": {
+      "$ref": "#/$defs/pin",
+      "properties": { "kind": { "const": "authoring" } }
+    },
+    "inputDigest": { "$ref": "#/$defs/digest" },
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "sourceRevision": { "$ref": "#/$defs/digest" },
+    "rule": { "$ref": "#/$defs/rule" },
+    "ruleDigest": { "$ref": "#/$defs/digest" },
+    "profile": { "const": "deterministic-transform-v1" }
+  },
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "name": { "type": "string", "minLength": 1 },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "sourceDigest"],
+      "properties": {
+        "id": { "$ref": "#/$defs/name" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "sourceDigest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "version", "digest"],
+      "properties": {
+        "kind": { "enum": ["authoring", "target-contract"] },
+        "id": { "$ref": "#/$defs/name" },
+        "version": { "$ref": "#/$defs/name" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "authoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["languageId", "contractVersion", "implementationId"],
+      "properties": {
+        "languageId": { "$ref": "#/$defs/name" },
+        "contractVersion": { "$ref": "#/$defs/name" },
+        "implementationId": { "$ref": "#/$defs/name" }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "$ref": "#/$defs/name" },
+        "sha256": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "artifactPath", "range", "role"],
+      "properties": {
+        "subject": { "$ref": "#/$defs/subject" },
+        "artifactPath": { "$ref": "#/$defs/name" },
+        "range": { "$ref": "#/$defs/range" },
+        "role": { "const": "definition" }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "const": "semantic-validation" },
+        "id": { "$ref": "#/$defs/name" }
+      }
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/position" },
+        "end": { "$ref": "#/$defs/position" }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offset", "line", "column"],
+      "properties": {
+        "offset": { "type": "integer", "minimum": 0 },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

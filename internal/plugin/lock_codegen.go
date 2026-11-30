@@ -33,12 +33,12 @@ func ResolveLockedGenerator(lock Lock, identity Identity, source []byte) (Locked
 	return LockedGenerator{}, lockMismatch("generator %s@%s is not in the lock", identity.ID, identity.Version)
 }
 
-func validateGeneratorPins(lock Lock) error {
-	if len(lock.Generators) == 0 {
+func validateCodegenPins(lock Lock) error {
+	if len(lock.Generators) == 0 && len(lock.GenerationInputs) == 0 {
 		return nil
 	}
 	if lock.FormatVersion != CodegenLockFormatVersion {
-		return fmt.Errorf("plugin lock format %d cannot contain generator pins", lock.FormatVersion)
+		return fmt.Errorf("plugin lock format %d cannot contain generation pins", lock.FormatVersion)
 	}
 	seen := make(map[Identity]bool, len(lock.Generators))
 	for _, pin := range lock.Generators {
@@ -56,7 +56,69 @@ func validateGeneratorPins(lock Lock) error {
 		}
 		seen[pin.Identity] = true
 	}
+	return validateGenerationInputs(lock.GenerationInputs)
+}
+
+type GenerationInputKind string
+
+const (
+	GenerationInputAuthoring      GenerationInputKind = "authoring"
+	GenerationInputTargetContract GenerationInputKind = "target-contract"
+)
+
+// LockedGenerationInput identifies one input alongside the generator. Digest
+// covers the selected binding or contract, according to Kind.
+type LockedGenerationInput struct {
+	Kind    GenerationInputKind `json:"kind"`
+	ID      string              `json:"id"`
+	Version string              `json:"version"`
+	Digest  string              `json:"digest"`
+}
+
+func validateGenerationInputs(inputs []LockedGenerationInput) error {
+	seen := make(map[struct {
+		kind        GenerationInputKind
+		id, version string
+	}]bool, len(inputs))
+	for _, input := range inputs {
+		switch input.Kind {
+		case GenerationInputAuthoring, GenerationInputTargetContract:
+		default:
+			return fmt.Errorf("unsupported generation input kind %q", input.Kind)
+		}
+		if strings.TrimSpace(input.ID) == "" || strings.TrimSpace(input.Version) == "" {
+			return fmt.Errorf("locked %s input must have an ID and version", input.Kind)
+		}
+		if err := validateBuildDigest("locked "+string(input.Kind)+" digest", input.Digest); err != nil {
+			return err
+		}
+		key := struct {
+			kind        GenerationInputKind
+			id, version string
+		}{input.Kind, input.ID, input.Version}
+		if seen[key] {
+			return fmt.Errorf("locked %s input %s@%s is declared more than once", input.Kind, input.ID, input.Version)
+		}
+		seen[key] = true
+	}
 	return nil
+}
+
+// ResolveLockedGenerationInput verifies the actual selected input bytes.
+func ResolveLockedGenerationInput(lock Lock, kind GenerationInputKind, id, version string, content []byte) (LockedGenerationInput, error) {
+	if err := validatePluginLock(lock); err != nil {
+		return LockedGenerationInput{}, err
+	}
+	for _, pin := range lock.GenerationInputs {
+		if pin.Kind != kind || pin.ID != id || pin.Version != version {
+			continue
+		}
+		if pin.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(content)) {
+			return LockedGenerationInput{}, lockMismatch("%s input %s@%s digest differs from the lock", kind, pin.ID, pin.Version)
+		}
+		return pin, nil
+	}
+	return LockedGenerationInput{}, lockMismatch("%s input %s@%s is not in the lock", kind, id, version)
 }
 
 type lockJSON Lock
@@ -73,7 +135,7 @@ func (lock *Lock) UnmarshalJSON(raw []byte) error {
 	}
 	for name := range fields {
 		switch strings.ToLower(name) {
-		case "formatversion", "environments", "generators":
+		case "formatversion", "environments", "generators", "generationinputs":
 			delete(fields, name)
 		}
 	}
