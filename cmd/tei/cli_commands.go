@@ -57,6 +57,7 @@ var acceptedCommands = []string{
 	"operations",
 	"periods",
 	"plan-migration",
+	"provider-capabilities",
 	"rea-evidence",
 	"release-graph",
 	"scenario",

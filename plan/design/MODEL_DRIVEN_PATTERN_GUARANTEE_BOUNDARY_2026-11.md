@@ -66,6 +66,7 @@
 14. **関係の全件性は、宣言・SQL形・物理状態が一致したときだけ`complete`になる。** 親キーをRelation Storageで保存し、単表の等値読みにし、`covers`を宣言すると`coverage: complete`と根拠が返る。VIEW差し替えやRLS有効は物理的に行が隠れ得るため`partial`になり、理由を返す（`TestRelationOwnedParentKeyGetsCompleteCoverage`と、同じ環境で観測したVIEW・RLSの`coverageReason`）。**行数やSQLの形だけでは全件性を証明しない。**
 15. **規則の宣言と物理制約の対応を、実行前に警告で読める。** `tei validate` は、関係一意の規則に対してその属性をちょうど覆う一意制約／一意索引が無ければ`RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`を**警告**として出す。索引が別属性・超集合では強制とみなさない（`TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced`）。宣言だけを「DBが拒否する」と読ませない。
 16. **外部作用の受信確認は、ローカルの確定記録と分けて観測できる。** 受信確認は受信側の記録に書き、Runnerのトランザクションに含めない。受信確認が欠けた場合、ローカル効果は残ったまま`not_sent`と報告し、`localEffect=committed`と`receiverAck=missing`を同時に示す。`Lookup`はローカルの確定記録にしか答えない（`TestExternalAcknowledgementIsSeparateFromTheLocalEffect`）。**「ローカルで確定した」を「外部が受け取った」と読み替えない。**
+17. **方言差を、能力×プロバイダの対応表として読める。** `tei provider-capabilities` が、このバイナリが構成している能力（Desired Physical生成・Migration生成・Contract Query実行・関係クエリ実行・カタログ読取り）を postgres/oracle/sqlite ごとに返す。未対応の行は理由つきで返し、呼出し側は**失敗の再試行ではなく答えとして読む**（`TestProviderCapabilitiesMatchWhatTheCompositionImplements`）。**表は「構成しているもの」であり、`supported`行は特定DBでの観測を意味しない。**
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -75,7 +76,7 @@
 | --- | --- | --- | --- | --- |
 | U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態のみを持つが、Database Contractの`write <attribute>`宣言から`operation-contract`が`updateScope`を導出できる（`TestOperationContractDerivesUpdateScopeFromTheDeclaredWriteContract`）。**導出できない場合は`derived=false`と理由を返し、読み手は欠落を欠落として読める** | 更新範囲はContractの宣言を正本とする。導出`update`自体は範囲を持たない | 対象Dataに書換え属性を宣言するContractを必須にするか、無い場合をどう扱うか |
 | U2 | 関係の全件性 | 受理されるSQL形が等値条件＋`ORDER BY`に限られ、窓関数・`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは被覆`partial`。**関係の親キーをRelation Storageで保存し、単表の等値読みにすると`coverage: complete`**（`TestRelationOwnedParentKeyGetsCompleteCoverage`）。VIEW差し替え・RLS有効は物理的に行が隠れ得るため`partial` | 行の正しさと**全件性**は別。宣言・SQL形・物理状態の3つが一致したときだけ`complete` | 親キーが属性列と重複するモデル（既存`reference/workspace`）でも全件性を宣言できる形にするか |
-| U3 | 方言差 | Contract Queryの実行系はPostgreSQLとOracleのみ。`desired-schema -provider sqlite`は`physical realization policy is not implemented` | DDL生成は方言ごとに未実装があり、**同一宣言から別方言のDDLはまだ出せない** | 方言プラグインの適用範囲と、生成物の適合試験 |
+| U3 | 方言差 | `tei provider-capabilities` が、このバイナリの構成を能力×プロバイダの表として返す（`TestProviderCapabilitiesMatchWhatTheCompositionImplements`）。desired-schema と Contract Query は postgres/oracle、関係クエリとカタログ読取りは postgres/sqlite。**未対応の行は理由つきで返り、失敗の再試行ではなく答えとして読む** | 表は「構成しているもの」であって「プロバイダが原理的にできること」ではない。`supported`行は特定DBでの観測を意味しない | SQLite の物理実現ポリシーと Migration 生成を実装するか、未対応のまま契約に書くか |
 | U4 | 並行変更 | 2接続同時の競合は観測した（`saved`1・`conflict`1、行は1回だけ変化）。**未実測**: 他の分離水準、トランザクション途中の切断、3接続以上、再読とのスナップショット整合 | 同一期待状態の同時更新で片方だけが適用されることは保証（既定の分離水準で）。**線形化可能性の一般証明ではない** | 期待状態の比較をどの分離水準で成立させるか |
 | U5 | 外部作用の受信観測 | ローカル効果と受信確認は**別の記録**。ローカル確定＋受信確認なしは`not_sent`（`localEffect=committed`、`receiverAck=missing`）で報告し、届いたと読み替えない（`TestExternalAcknowledgementIsSeparateFromTheLocalEffect`）。`Lookup`はローカルの確定記録にしか答えない | ローカルの確定と、外部が受け取ったことは別の問い。応答喪失（`COMMIT_UNCERTAIN`）とも別 | 受信確認を確定記録へ結ぶか、結ばないなら「外部の受信は未保証」と明記するか |
 | U6 | 確定結果の対応付け | `replayed`を`not_sent`とするのは参照実装の読みで、製品の処分対応は未承認 | 再送が新しい送信でないことは区別できる | 結末語彙と処分の承認（A2） |

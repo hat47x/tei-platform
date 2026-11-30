@@ -721,6 +721,13 @@ func main() {
 		writeJSON(d)
 		return
 	}
+	if command == "provider-capabilities" {
+		if err := runProviderCapabilitiesCommand(*artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)

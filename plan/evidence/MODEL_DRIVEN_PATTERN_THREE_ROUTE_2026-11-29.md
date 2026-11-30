@@ -266,6 +266,31 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 この分離は、外部作用の応答喪失（§7.4の`COMMIT_UNCERTAIN`）とは別の問いである。前者は「ローカルの確定が不明」、後者は「ローカルは確定したが、外部が受け取ったか不明」。
 
+### 7.8 方言差を「未検証」ではなく「対応表」で読む（2026-11-30 追加）
+
+```text
+$ go run ./cmd/tei provider-capabilities
+oracle/contract-query-execution	supported
+oracle/desired-schema	supported
+oracle/introspection	unsupported: tei db-introspect implements postgres and sqlite only
+oracle/migration-rendering	unsupported: the migration renderer switches on the provider and has no oracle branch
+oracle/relation-query-execution	unsupported: no oracle relation-query executor is composed
+sqlite/contract-query-execution	unsupported: the Contract Query SQL executor is composed for postgres and oracle only; sqlite composes the relation-query executor
+sqlite/desired-schema	unsupported: physical realization policy is not implemented for sqlite
+sqlite/migration-rendering	unsupported: migration SQL rendering is not implemented for sqlite
+…
+```
+
+| 能力 | postgres | oracle | sqlite |
+| --- | --- | --- | --- |
+| Desired Physical の生成 | 対応 | 対応 | **未対応**（物理実現ポリシーが無い） |
+| Migration SQL の生成 | 対応 | **未対応**（分岐が無い） | **未対応** |
+| Contract Query の実行 | 対応 | 対応 | **未対応**（関係クエリのみ） |
+| 関係クエリの実行 | 対応 | **未対応** | 対応 |
+| 物理カタログの読取り | 対応 | **未対応** | 対応 |
+
+**対応表は「このバイナリが構成しているもの」を答える。** ポリシーは各プロバイダにあっても、CLIの分岐・実行系の構成が無ければ未対応である。未対応の行は理由つきで返し、呼出し側は**失敗の再試行ではなく答えとして読む**。表は`effect: read-only`で、`supported`行は特定DBでの観測を意味しない旨を`authorityLimits`に明記する。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

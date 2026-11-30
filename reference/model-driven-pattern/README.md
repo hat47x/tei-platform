@@ -105,7 +105,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | --- | --- | --- | --- |
 | U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態だけを持つ。`operation-contract`はDatabase Contractの`write <attribute>`宣言から`updateScope`を導出し（`derived: true`）、宣言が無ければ`derived: false`と理由を返す（推測で埋めない）。`operation-form`は導出した属性だけを編集可能にする | 対象Dataの書換え属性を宣言するContractを必須にするか、無い場合を許すかを決める |
 | U2 | 関連の全件性（被覆） | 窓関数SQLや親キーが属性列と重複するモデルは`coverage: partial`（理由つき）。**関係の親キーをRelation Storageで保存し、単表の等値読みにすると`coverage: complete`**（例7）。VIEW差し替え・RLS有効も物理的に行が隠れ得るため`partial` | 全件性は、宣言・SQL形・物理状態が一致したときだけ成立する。`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは主張しない |
-| U3 | 方言差 | `desired-schema -provider sqlite`は`physical realization policy is not implemented`で停止。Contract QueryのSQL RunnerはPostgreSQLとOracleだけで、SQLiteはRelation Queryのみ | 生成SQLの方言差は未実証。**同一宣言から別方言のDDLはまだ出せない** |
+| U3 | 方言差 | `tei provider-capabilities` が能力×プロバイダの対応表を返す（`TestProviderCapabilitiesMatchWhatTheCompositionImplements`）。`desired-schema -provider sqlite`は未対応の理由つき、Contract QueryはPostgreSQL/Oracle、SQLiteは関係クエリとカタログ読取り | 未対応は**答え**であって失敗ではない。`supported`行は特定DBでの観測を意味しない |
 | U4 | 同時更新の競合 | 期待状態の不一致（順次の再送）は`conflict`で拒否。**2接続同時の競合・分離水準の差は未実測** | 逐次検収のみ。並行性の保証は未確立 |
 | U5 | 外部作用の応答喪失／受信観測 | 応答喪失は`COMMIT_UNCERTAIN`で業務成功に丸めない（例3）。**外部の受信確認は別記録**で、欠けたときは`not_sent`＋`localEffect=committed`＋`receiverAck=missing`で報告する（例8）。`Lookup`はローカルの確定記録にしか答えない | ローカルの確定と、外部が受け取ったことは別の問い。「確定した」を「届いた」と読み替えない |
 | U6 | 確定結果の対応付け | `replayed`を「送信済み」ではなく`not_sent`とするのはこの参照の読み | 製品の処分対応は未承認 |
