@@ -40,7 +40,7 @@ reference/model-driven-pattern/workspace/
 ├─ databases/school-core/
 │  ├─ contracts/student.tei           # read/write/query ranked_by_class（one・zero-or-one・many）
 │  ├─ persistence/{student,class,notification}.tei
-│  └─ query-realizations/student-ranked-by-class.tei(.sql)  # 窓関数RANK
+│  └─ query-realizations/student-ranked-by-class.tei(.sql)  # 窓関数RANKをORDER BYに使い、結果は保存列だけを返す
 └─ environments/development/          # database-instance school_core.dev、executor binding
 ```
 
@@ -69,7 +69,7 @@ go test ./reference/model-driven-pattern/verification -count=1 -v
 | 検収 | 試験 | 独立再読取で確かめたこと |
 | --- | --- | --- |
 | 例1 標準マスター保守 | `TestStandardMasterMaintenance` | 生成SELECTの一覧（手書きSeedと一致）、生成INSERT後の行、生成CAS後の`status`、拒否された更新で行が変わらないこと |
-| 例2 順位計算＋標準更新 | `TestRankingNativeSQLThenStandardUpdate` | 窓関数RANKの結果（手書き順位と一致）、同じ順位を別接続の手書きSQLで再計算、その後標準更新の保存結果 |
+| 例2 順位計算＋標準更新 | `TestRankingNativeSQLThenStandardUpdate` | 窓関数`RANK()`による**並び順**が手書き順序（102,103,101,104）と一致、同じ並びを別接続の手書きSQLで再計算、その後標準更新の保存結果 |
 | 例3 手書き処理の接続 | `TestHandwrittenNotifyWithIndependentRead` / `TestHandwrittenNotifyCommitAnswerLossIsNotSuccess` / `TestHandwrittenNotifyPartialFailureRollsBack` | 通知行・外部効果の代替表・確定記録、再送で増えないこと、権限失効時の拒否、応答喪失後の`Lookup`、確定記録の失敗で効果が残らないこと |
 | 例1・2（並行変更） | `TestStandardUpdateTwoConcurrentWritersOnlyOneApplies` | 二つの接続が同じ期待状態で同時に更新すると片方だけが適用され、`conflict`側は行を変えないこと |
 | 例4（限界1）明細同時変更 | `TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange` | ヘッダ値を変えない2つの保存が両方 `saved`、明細は1組だけ残る（限界の観測であって保証ではない） |

@@ -77,7 +77,7 @@ $ TEI_VIEW_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
   "coverageDeclared":"school.class.students",
   "coverageReason":"persistence mapping school_core.student does not say how school.class.students is stored",
   "declaration":{"coversRelation":"school.class.students","checked":false},
-  "rows":[102 rank 1, 103 rank 2, 101 rank 3, 104 rank 4],
+  "rows":[order 102, 103, 101, 104 by the SQL ORDER BY over RANK()],
   "perRow":{"101":{"school.student.score_positive":"satisfied"}, …103/104/101同様},
   "perRelation":{}}}
 ```

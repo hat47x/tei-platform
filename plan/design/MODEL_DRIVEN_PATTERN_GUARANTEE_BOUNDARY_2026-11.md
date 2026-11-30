@@ -28,7 +28,7 @@
 | # | 経路 | 参照実装の試験 | 状態 | 何を観測したか |
 | --- | --- | --- | --- | --- |
 | 1 | 標準定義からの生成 | `TestStandardMasterMaintenance` | **PASS** | 導出`list`/`read`/`create`/`update`の存在、`update`の`concurrency=expected-state`、createの規則前提、生成SELECTの一覧が手書きSeedと一致、生成INSERTの行を別接続で再読取、重複キーが`duplicate`（実行エラーでない）、生成CASの`status`反映、消費済み期待状態が`conflict`で行を変えないこと |
-| 2 | Native SQL | `TestRankingNativeSQLThenStandardUpdate` | **PASS** | 窓関数`RANK()`による順位が手書き順位（102,103,101,104）と一致、順位は保存列に無い計算値、別接続の手書きSQL再計算と一致、被覆は`partial`（理由付き）、その後の標準更新が保存され別接続で読める、同経路の期待状態`conflict` |
+| 2 | Native SQL | `TestRankingNativeSQLThenStandardUpdate` | **PASS** | 窓関数`RANK()`による**並び順**が手書き順序（102,103,101,104）と一致、`rank`は保存列に無いため結果は保存列だけを返し並び順だけをSQLが決める、別接続の手書きSQL再計算と一致、被覆は`partial`（理由付き）、その後の標準更新が保存され別接続で読める、同経路の期待状態`conflict` |
 | 3 | 手書きコード | `TestHandwrittenNotifyWithIndependentRead` | **PASS** | 能力のbinding解決、`effectcommit.Runner`経由の通知行・外部効果代替行・確定記録の同時確定、別接続での再読取、同一OperationIDの再送が`not_sent`で行を増やさない、異内容同一IDが`conflict`、権限失効が業務拒否（effect無し）、`Lookup`が`replayed` |
 | 3' | 手書きコード（応答喪失） | `TestHandwrittenNotifyCommitAnswerLossIsNotSuccess` | **PASS** | Commit成功後に回答を失わせると実行エラー（`COMMIT_UNCERTAIN`）であり業務成功へ丸まらない、独立再読取では効果と確定記録が実際に残る、同一OperationIDの`Lookup`が`replayed` |
 | 4a | 明細同時変更の未検出（限界の観測） | `TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange` | **PASS（限界の観測）** | ヘッダ値を変えない2つの保存が両方`saved`を報告し、明細は後勝ちで片方だけが残る。ヘッダ期待状態が明細を被覆しないことの反例 |

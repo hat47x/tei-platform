@@ -74,19 +74,25 @@ func TestRankingNativeSQLThenStandardUpdate(t *testing.T) {
 	}
 
 	// The handwritten oracle: class 1 scores are 92.0, 92.0, 80.5, 55.0. A tie
-	// is broken by student id, so the rank order must be 102, 103, 101, 104.
-	wantRanks := map[int64]int64{102: 1, 103: 2, 101: 3, 104: 4}
-	for _, row := range executed.Execution.Result.Rows {
+	// is broken by student id, so the returned order must be 102, 103, 101, 104.
+	//
+	// The rank itself is NOT a returned attribute. Since a read may only return
+	// columns the Desired Schema creates (#4359), the ranking is carried by the
+	// SQL's ORDER BY over the window expression, and the typed result stays the
+	// stored columns. The ordering is what this case proves.
+	wantOrder := []int64{102, 103, 101, 104}
+	if len(executed.Execution.Result.Rows) != len(wantOrder) {
+		t.Fatalf("ranked rows=%d, want %d", len(executed.Execution.Result.Rows), len(wantOrder))
+	}
+	for i, row := range executed.Execution.Result.Rows {
 		studentID := attributeInt64(t, row.Attributes, "school.student.student_id")
-		rank := attributeInt64(t, row.Attributes, "school.student.rank")
-		if wantRanks[studentID] != rank {
-			t.Fatalf("student %d rank=%d, want %d", studentID, rank, wantRanks[studentID])
+		if studentID != wantOrder[i] {
+			t.Fatalf("row %d student=%d, want %d (order comes from the window expression)", i, studentID, wantOrder[i])
 		}
 	}
-	// The computed rank is a typed result of the Contract Query: it never came
-	// from a stored column (the persistence mapping has no rank column).
+	// The rank column is not stored, so the ordering cannot have come from stored data.
 	if _, ok := columnOrEmpty(world, "school_core.student", "school.student.rank"); ok {
-		t.Fatal("the persistence mapping stores school.student.rank, so this case would not prove a computed value")
+		t.Fatal("the persistence mapping stores school.student.rank, so the ordering could come from stored data")
 	}
 
 	// Independent read: the same ranking recomputed by a separate handwritten

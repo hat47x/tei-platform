@@ -10,6 +10,5 @@ contract-query-sql-realization {
         column full_name -> school.student.full_name
         column score -> school.student.score
         column status -> school.student.status
-        column rank -> school.student.rank
     }
 }

@@ -8,6 +8,5 @@ query roster.ranked_by_class {
         column full_name -> school.student.full_name
         column score -> school.student.score
         column status -> school.student.status
-        column rank -> school.student.rank
     }
 }
