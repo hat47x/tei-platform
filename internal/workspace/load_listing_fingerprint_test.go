@@ -78,7 +78,16 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // changed and the reference golden regenerated. It was then remeasured after
 // the reference Query started returning the column (road 5's earlier change),
 // so the digest 544eb87d5034... from the storage-only change is historical too.
-const referenceLoadFingerprintOnOriginMain = "22dd433dc404c9c5ba8143d6c792f55a1b9e1a69a3aabc2c1e55d84239d27ca3"
+//
+// Recompute for NOW.md road 5 again: the reference Workspace now declares the
+// header's own calendar day (`sales.order.orderedOn`, a `date` column) and
+// carries `find_by_order_from_day` with its SQL realization, the
+// `order_entry.order_lines_from_day` pattern, the header-detail binding and the
+// executor binding, so a calendar day reaches a Query input from the reference
+// data itself. Previous digest 22dd433dc404... is historical; the new one was
+// measured by this test with only those declarations added and the reference
+// golden regenerated.
+const referenceLoadFingerprintOnOriginMain = "c42500df95b9204a18690176efea3c554bdae424bb76b09003143b7641e4f4da"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)
