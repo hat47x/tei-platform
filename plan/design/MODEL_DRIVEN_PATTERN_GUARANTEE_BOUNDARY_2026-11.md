@@ -60,6 +60,7 @@
 8. **宣言済みの手書き能力により、同一データソース内でヘッダと明細を1トランザクションで確定できる。** ヘッダ改名と明細3行の差し替え、明細1行への差し替え、明細0行を観測し、いずれも別接続で保存結果を確認した。**古いヘッダ期待値と、物理一意制約が有効な状態での重複学生では、ヘッダも明細も変わらない**（全ロールバック）。
 9. **操作一件の契約を、同じWorldから導出して読める。** `tei operation-contract` が、型付き入力（属性・型・保存列）、業務キー、規則（種類つき）、更新範囲、同時更新の方法、確定結果の語彙、bindingを返す（`TestOperationContractBindsTypedIOKeyRulesScopeAndOutcomes`・`TestOperationContractUpdateStatesNoScopeAndTheExpectedState`）。契約は`contract-is-not-execution-authority`を必ず含み、**導出していない更新範囲を推測で埋めない**（`updateScope.derived=false`と理由を返す）。導出されていない操作IDは空の契約ではなくエラーで拒否する（`TestOperationContractUnknownOperationIsAnError`）。
 10. **操作一件の画面材料も、同じ契約から導出して読める。** `tei operation-form` が、表示名・入力種別・必須・業務キー・確定結果・規則を操作契約から導き、更新範囲が導出されていない`update`では入力を読み取り専用にする（`TestOperationFormIsAConsumerOfTheContract`・`TestOperationFormDoesNotOfferAnEditScopeTheContractLacks`）。**画面は契約の消費者であり、実行権限を持たない。**
+11. **更新してよい属性の範囲は、宣言された`write <attribute>`から導出できる。** Database Contractが書換え属性を宣言していれば、`operation-contract`の`updateScope`が`derived=true`と属性集合を返し、`operation-form`はその属性だけを編集可能にする（`TestOperationFormEditFieldsFollowTheDerivedUpdateScope`）。宣言が無い・保存列に無い・対象Dataに属さない場合は`derived=false`と理由を返す。**範囲を推測で埋めない。**
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -67,7 +68,7 @@
 
 | ID | 条件 | 何が足りないか | いま言えること | 次に要る判断 |
 | --- | --- | --- | --- | --- |
-| U1 | 更新してよい属性の範囲 | 導出`update`は業務キーと期待状態のみで、書換え可能属性を持たない。`operation-contract`は`updateScope.derived=false`と理由を返すので、読み手は欠落を欠落として読める | adapterがContractの`write <attribute>`を読んで絞る。導出側の契約ではない | 導出`update`に更新範囲を持たせるか、Contractの宣言を正本にするか |
+| U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態のみを持つが、Database Contractの`write <attribute>`宣言から`operation-contract`が`updateScope`を導出できる（`TestOperationContractDerivesUpdateScopeFromTheDeclaredWriteContract`）。**導出できない場合は`derived=false`と理由を返し、読み手は欠落を欠落として読める** | 更新範囲はContractの宣言を正本とする。導出`update`自体は範囲を持たない | 対象Dataに書換え属性を宣言するContractを必須にするか、無い場合をどう扱うか |
 | U2 | 関連の全件性 | 受理されるSQL形が等値条件＋`ORDER BY`に限られ、窓関数・`LIMIT`・`DISTINCT`・`GROUP BY`・JOINは被覆`partial` | 読みの正しさと**全件性**は別。行数やSQLの形だけでは全件を証明しない | 被覆を宣言で表現するか、`partial`を正しい既定とするか |
 | U3 | 方言差 | Contract Queryの実行系はPostgreSQLとOracleのみ。`desired-schema -provider sqlite`は`physical realization policy is not implemented` | DDL生成は方言ごとに未実装があり、**同一宣言から別方言のDDLはまだ出せない** | 方言プラグインの適用範囲と、生成物の適合試験 |
 | U4 | 並行変更 | 2接続同時の競合は観測した（`saved`1・`conflict`1、行は1回だけ変化）。**未実測**: 他の分離水準、トランザクション途中の切断、3接続以上、再読とのスナップショット整合 | 同一期待状態の同時更新で片方だけが適用されることは保証（既定の分離水準で）。**線形化可能性の一般証明ではない** | 期待状態の比較をどの分離水準で成立させるか |

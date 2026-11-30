@@ -69,7 +69,7 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	if err != nil {
 		return OperationForm{}, err
 	}
-	labels, values := attributeLabelsAndValues(world)
+	labels, values, types := attributeLabelsAndValues(world)
 	keyNames := namesFor(contract.BusinessKey)
 
 	out := OperationForm{
@@ -92,6 +92,14 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	for _, field := range contract.BusinessKey {
 		keyed[field.Attribute] = true
 	}
+	emit := func(field FormField) {
+		for _, existing := range out.Fields {
+			if existing.Name == field.Name {
+				return
+			}
+		}
+		out.Fields = append(out.Fields, field)
+	}
 	for _, input := range contract.Inputs {
 		name, ok := localNameFor(input.Attribute)
 		if !ok {
@@ -106,15 +114,34 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 			Key:      keyed[input.Attribute],
 			Values:   values[input.Type],
 		}
-		// An update shows its business key read-only and offers no other
-		// editable control, because the contract derives no scope.
-		if contract.Kind == "update" && contract.UpdateScope != nil && !contract.UpdateScope.Derived {
+		// An update whose writable scope the contract did not derive shows its
+		// business key read-only; a derived scope is carried by the scope fields
+		// below instead, so the key stays an identifier rather than an edit.
+		if contract.Kind == "update" {
 			field.ReadOnly = true
 		}
 		if input.Immutable {
 			field.ReadOnly = true
 		}
-		out.Fields = append(out.Fields, field)
+		emit(field)
+	}
+	// An update that does derive a scope offers exactly those attributes as
+	// editable fields. The key is not among them: the contract separates what
+	// identifies the row from what may change.
+	if contract.Kind == "update" && contract.UpdateScope != nil && contract.UpdateScope.Derived {
+		for _, attributeID := range contract.UpdateScope.Attributes {
+			name, ok := localNameFor(attributeID)
+			if !ok || keyed[attributeID] {
+				continue
+			}
+			field := FormField{
+				Name:    name,
+				Label:   labels[attributeID],
+				Control: controlFor(attributeTypeOf(types, attributeID)),
+				Values:  values[attributeTypeOf(types, attributeID)],
+			}
+			emit(field)
+		}
 	}
 
 	for _, outcome := range contract.Outcomes {
@@ -199,14 +226,16 @@ func controlFor(typeRef core.CanonicalID) string {
 
 // attributeLabelsAndValues reads the display labels and the declared value
 // vocabulary once per World.
-func attributeLabelsAndValues(world ir.World) (map[core.CanonicalID]string, map[core.CanonicalID][]string) {
+func attributeLabelsAndValues(world ir.World) (map[core.CanonicalID]string, map[core.CanonicalID][]string, map[core.CanonicalID]core.CanonicalID) {
 	labels := map[core.CanonicalID]string{}
 	values := map[core.CanonicalID][]string{}
+	types := map[core.CanonicalID]core.CanonicalID{}
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
 			labels[data.ID] = labelForData(data)
 			for _, attribute := range data.Attributes {
 				labels[attribute.ID] = labelOf(attribute)
+				types[attribute.ID] = attribute.TypeRef
 			}
 		}
 		for _, typeDef := range namespace.Types {
@@ -216,7 +245,13 @@ func attributeLabelsAndValues(world ir.World) (map[core.CanonicalID]string, map[
 			values[typeDef.ID] = append([]string(nil), typeDef.Values...)
 		}
 	}
-	return labels, values
+	return labels, values, types
+}
+
+// attributeType is the declared type of one attribute, or empty when the
+// attribute is not declared in this World.
+func attributeTypeOf(types map[core.CanonicalID]core.CanonicalID, attributeID core.CanonicalID) core.CanonicalID {
+	return types[attributeID]
 }
 
 func labelForData(data semantic.Data) string {

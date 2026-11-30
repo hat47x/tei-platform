@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"sort"
 
+	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -86,7 +88,7 @@ func BuildOperationContract(world ir.World, applicationID, operationID core.Cano
 	surface := DeriveOperationSurface(world, string(applicationID))
 	for i := range surface.Operations {
 		if surface.Operations[i].ID == string(operationID) {
-			return contractForOperation(world, surface.Operations[i])
+			return contractForOperation(world, applicationID, surface.Operations[i])
 		}
 	}
 	// The operation may belong to an application the filter excluded, so try
@@ -95,7 +97,7 @@ func BuildOperationContract(world ir.World, applicationID, operationID core.Cano
 		candidate := DeriveOperationSurface(world, string(app.ID))
 		for i := range candidate.Operations {
 			if candidate.Operations[i].ID == string(operationID) {
-				return contractForOperation(world, candidate.Operations[i])
+				return contractForOperation(world, app.ID, candidate.Operations[i])
 			}
 		}
 	}
@@ -105,7 +107,7 @@ func BuildOperationContract(world ir.World, applicationID, operationID core.Cano
 	}
 }
 
-func contractForOperation(world ir.World, operation Operation) (OperationContract, error) {
+func contractForOperation(world ir.World, applicationID core.CanonicalID, operation Operation) (OperationContract, error) {
 	out := OperationContract{
 		SchemaVersion: OperationContractSchemaVersion,
 		Effect:        "read-only",
@@ -149,10 +151,7 @@ func contractForOperation(world ir.World, operation Operation) (OperationContrac
 		}
 	}
 	if operation.Kind == "update" {
-		out.UpdateScope = &UpdateScope{
-			Derived: false,
-			Reason:  "the operation surface names the business key and the expected-state comparison, not the attributes an update may change",
-		}
+		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
 	}
 	if operation.Binding != "" {
 		if capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding)); ok {
@@ -266,4 +265,98 @@ func surfaceKeyIDs(data semantic.Data, mapping persistence.Mapping) []core.Canon
 		return append([]core.CanonicalID(nil), keys[0].Attributes...)
 	}
 	return append([]core.CanonicalID(nil), mapping.PrimaryKey...)
+}
+
+// updateScopeFor reads which attributes an update may change from the Database
+// Contract the application requires. The Database Contract already declares them
+// (`write <attribute>`); the surface does not carry them, so the contract and the
+// form read the declaration instead of guessing.
+//
+// The result is derived only when a required Contract of the target Datasource
+// declares writes for this Data's attributes. A write for another Data, a
+// missing Contract requirement, or a write attribute the mapping does not store
+// leaves the scope underived with a reason rather than a silent empty scope.
+func updateScopeFor(world ir.World, applicationID core.CanonicalID, data semantic.Data, mapping persistence.Mapping) *UpdateScope {
+	app, ok := applicationFor(world, applicationID)
+	if !ok {
+		return &UpdateScope{Derived: false, Reason: "the application is not declared, so no Contract requirement can be read"}
+	}
+	// The datasource must point at the Database that stores this Data.
+	var datasource *application.DatabaseRequirement
+	for i := range app.Databases {
+		if app.Databases[i].TargetDatabase == mapping.Database {
+			datasource = &app.Databases[i]
+			break
+		}
+	}
+	if datasource == nil {
+		return &UpdateScope{Derived: false, Reason: "the application has no datasource for the Database that stores this Data"}
+	}
+	var writes []core.CanonicalID
+	for _, requirement := range datasource.RequiredContracts {
+		contract, found := contractFor(world, requirement.ContractID)
+		if !found {
+			continue
+		}
+		for _, attribute := range contract.Writes {
+			if !attributeBelongsTo(data, attribute) {
+				continue
+			}
+			if _, _, stored := columnAndStorage(mapping, attribute); !stored {
+				continue
+			}
+			writes = append(writes, attribute)
+		}
+	}
+	writes = dedupeIDs(writes)
+	if len(writes) == 0 {
+		return &UpdateScope{
+			Derived: false,
+			Reason:  "no required Contract of the target Datasource declares a writable attribute of this Data that the persistence mapping stores",
+		}
+	}
+	return &UpdateScope{Derived: true, Attributes: writes}
+}
+
+func applicationFor(world ir.World, applicationID core.CanonicalID) (application.Application, bool) {
+	for _, app := range world.Applications {
+		if app.ID == applicationID {
+			return app, true
+		}
+	}
+	return application.Application{}, false
+}
+
+func contractFor(world ir.World, contractID core.CanonicalID) (database.Contract, bool) {
+	for _, db := range world.Databases {
+		for _, contract := range db.Contracts {
+			if contract.ID == contractID {
+				return contract, true
+			}
+		}
+	}
+	return database.Contract{}, false
+}
+
+func attributeBelongsTo(data semantic.Data, attribute core.CanonicalID) bool {
+	for _, declared := range data.Attributes {
+		if declared.ID == attribute {
+			return true
+		}
+	}
+	return false
+}
+
+func dedupeIDs(ids []core.CanonicalID) []core.CanonicalID {
+	seen := map[core.CanonicalID]bool{}
+	out := make([]core.CanonicalID, 0, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }

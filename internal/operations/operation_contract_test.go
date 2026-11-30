@@ -83,6 +83,80 @@ func contractWorld() ir.World {
 	}
 }
 
+// writeContractWorld is contractWorld plus a Database Contract that declares a
+// writable attribute. The update scope must come from that declaration, not from
+// the contract's guesses: the Database Contract is the existing place where a
+// write's attribute set is declared.
+func writeContractWorld() ir.World {
+	w := contractWorld()
+	w.Databases = []database.Database{{
+		ID:        "sales_core",
+		Kind:      "relational",
+		Ownership: database.OwnershipManagedHere,
+		Contracts: []database.Contract{{
+			ID:      "sales_core.customer",
+			Version: database.ContractVersion{Major: 1, Minor: 0},
+			Reads:   []core.CanonicalID{"sales.customer"},
+			Writes:  []core.CanonicalID{"sales.customer.name"},
+		}},
+	}}
+	w.Applications[0].Databases[0].RequiredContracts = []database.ContractRequirement{
+		{ContractID: "sales_core.customer", CompatibleMajor: 1},
+	}
+	return w
+}
+
+// TestOperationContractDerivesUpdateScopeFromTheDeclaredWriteContract fixes U1:
+// the writable attribute set is read from the Database Contract's `write`
+// declaration, and only attributes the persistence mapping stores are offered.
+func TestOperationContractDerivesUpdateScopeFromTheDeclaredWriteContract(t *testing.T) {
+	contract, err := BuildOperationContract(writeContractWorld(), "app", "app.update.sales.customer")
+	if err != nil {
+		t.Fatalf("build the update contract: %v", err)
+	}
+	if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+		t.Fatalf("update scope was not derived from the write contract: %+v", contract.UpdateScope)
+	}
+	if len(contract.UpdateScope.Attributes) != 1 ||
+		contract.UpdateScope.Attributes[0] != "sales.customer.name" {
+		t.Fatalf("update scope attributes=%+v", contract.UpdateScope.Attributes)
+	}
+	// Inputs stay the business key: what identifies a row is not what may change.
+	if len(contract.Inputs) != 1 || contract.Inputs[0].Attribute != "sales.customer.customer_id" {
+		t.Fatalf("update inputs=%+v", contract.Inputs)
+	}
+}
+
+// TestOperationFormEditFieldsFollowTheDerivedUpdateScope fixes the form side of
+// U1: when the scope is derived the writable attributes become editable fields
+// and the key stays read-only.
+func TestOperationFormEditFieldsFollowTheDerivedUpdateScope(t *testing.T) {
+	form, err := BuildOperationForm(writeContractWorld(), "app", "app.update.sales.customer")
+	if err != nil {
+		t.Fatalf("build the update form: %v", err)
+	}
+	if form.UpdateScope == nil || !form.UpdateScope.Derived {
+		t.Fatalf("form update scope=%+v", form.UpdateScope)
+	}
+	editable := 0
+	for _, field := range form.Fields {
+		switch field.Name {
+		case "name":
+			if field.ReadOnly {
+				t.Fatalf("derived writable attribute %s is read-only in the form", field.Name)
+			}
+			editable++
+		case "customer_id":
+			if !field.ReadOnly {
+				t.Fatalf("business key %s is editable although the scope does not include it", field.Name)
+			}
+		}
+	}
+	if editable != 1 {
+		t.Fatalf("editable fields=%d, want 1 (only the derived writable attribute)", editable)
+	}
+}
+
 // TestOperationContractBindsTypedIOKeyRulesScopeAndOutcomes fixes the contract
 // that a screen generator, a CLI consumer or an adapter reads instead of
 // re-deriving meaning. Each assertion names one of the six elements the

@@ -56,7 +56,7 @@ go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/wo
 go run ./cmd/tei desired-schema -workspace reference/model-driven-pattern/workspace -database school_core -provider postgres -format sql
 ```
 
-`operation-form` は**操作一件の画面の材料**を返します（`-format json` または `html`）。項目の表示名・入力種別・必須・業務キー・確定結果・規則を操作契約から導き、更新範囲が導出されていない `update` では入力を読み取り専用にします。**画面は操作契約の消費者であり、実行権限を持ちません。**
+`operation-form` は**操作一件の画面の材料**を返します（`-format json` または `html`）。項目の表示名・入力種別・必須・業務キー・確定結果・規則を操作契約から導き、Database Contractが書換え属性を宣言していればその属性だけを編集可能にします。宣言が無い `update` では入力を読み取り専用にします（編集可能な項目を発明しない）。**画面は操作契約の消費者であり、実行権限を持ちません。**
 
 `operation-contract` は**操作一件の契約**を返します。型付き入力（属性・型・保存列）、業務キー、規則（種類つき）、更新範囲（導出できなければ`derived: false`と理由）、同時更新の方法、確定結果の語彙、bindingを、操作面と同じWorldから導出します。`authorityLimits`に`contract-is-not-execution-authority`を必ず含み、**この契約は実行権限ではありません**。導出されていない操作IDは空の契約ではなくエラーで拒否します（`operation <id> is not derived for application <app>`）。
 
@@ -99,7 +99,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 
 | # | 条件 | 観測 | 扱い |
 | --- | --- | --- | --- |
-| U1 | 更新してよい属性の範囲 | 導出`update`は業務キーと期待状態だけを持ち、書換え可能属性を持たない。`operation-contract`は`updateScope.derived=false`と理由を返す（推測で埋めない） | Contractの`write <attribute>`をadapterが解釈する。導出側の拡張が要る |
+| U1 | 更新してよい属性の範囲 | 操作面の`update`は業務キーと期待状態だけを持つ。`operation-contract`はDatabase Contractの`write <attribute>`宣言から`updateScope`を導出し（`derived: true`）、宣言が無ければ`derived: false`と理由を返す（推測で埋めない）。`operation-form`は導出した属性だけを編集可能にする | 対象Dataの書換え属性を宣言するContractを必須にするか、無い場合を許すかを決める |
 | U2 | 関連の全件性（被覆） | 窓関数SQLは被覆判定の受理形ではないため`coverage: partial`、理由は`persistence mapping … does not say how school.class.students is stored` | 全件性を主張しない。`LIMIT`・`DISTINCT`・`GROUP BY`・JOINも同様 |
 | U3 | 方言差 | `desired-schema -provider sqlite`は`physical realization policy is not implemented`で停止。Contract QueryのSQL RunnerはPostgreSQLとOracleだけで、SQLiteはRelation Queryのみ | 生成SQLの方言差は未実証。**同一宣言から別方言のDDLはまだ出せない** |
 | U4 | 同時更新の競合 | 期待状態の不一致（順次の再送）は`conflict`で拒否。**2接続同時の競合・分離水準の差は未実測** | 逐次検収のみ。並行性の保証は未確立 |
