@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"tei/internal/reacandidate"
+	"tei/internal/threeelement"
 )
 
 const reaCompareEnvelopeVersion = "tei.cli.three-element.rea-compare/v0"
@@ -116,6 +117,8 @@ func runThreeElementREACompare(args []string, out io.Writer) (int, error) {
 	return writeReaIntakeResponse(out, reaIntakeResponse{
 		SchemaVersion: reaCompareEnvelopeVersion,
 		OK:            true,
+		OKScope:       threeelement.OKScopeProjectionProducedOnly,
+
 		Result: reaCompareResult{
 			ReviewPacket: packet,
 			Summary:      packet.Summary(),
