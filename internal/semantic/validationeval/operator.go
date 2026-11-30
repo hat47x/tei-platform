@@ -454,6 +454,12 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 		if example.ValueNoValue {
 			return fmt.Errorf("operator %s has an example whose value the record does not hold; an implementation is asked about the values a record holds, not about a record that holds none", contract.ID)
 		}
+		// Section 8.3: a multi-input example's empty cell says the record holds
+		// no value for that input. An implementation is not asked about it, for
+		// the same reason the single-value form is not.
+		for name := range example.NoValueInputs {
+			return fmt.Errorf("operator %s has an example whose input %q the record does not hold; an implementation is asked about the values a record holds, not about a record that holds none", contract.ID, name)
+		}
 		values := map[string]*big.Rat{}
 		if example.Inputs != nil {
 			for name, text := range example.Inputs {

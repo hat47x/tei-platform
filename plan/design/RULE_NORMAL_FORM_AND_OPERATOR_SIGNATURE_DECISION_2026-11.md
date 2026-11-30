@@ -415,13 +415,15 @@ type OperatorValue struct {
 | `truth` | 語 `true` または `false` | `true` |
 | `any` | 上のどれか。引用符の有無で `text` と他の型を区別する | `100`、`true`、`"100"` |
 
-**値がないことと読んでいないことは、型によらず同じ書き方を使う。** 空のセルは値がない行、語 `not-fetched` は読んでいない行である（§8.1）。**ただし一件の形では、空のセルはまだ読まない**（実測、2026年11月30日）。
+**値がないことと読んでいないことは、型によらず同じ書き方を使う。** 空のセルは値がない行、語 `not-fetched` は読んでいない行である（§8.1）。**一件の形も、空のセルを値がないとして読む（2026年12月1日に実装）。**
 
-- **一件の形**（`<!-- tei: cases of <operator> -->` に `expect` 列を付けた表）は、空のセルを**Source 位置付きで明示的に拒否する**。多入力の表では `the cell for input "<名前>" is empty; every input the table names states a value, an unread value is not written as blank`、単入力の値セルでは `the value cell is empty; an example without a value is not read as zero or as "no value"`。§8.1 の「空欄…を扱えると装って受理しない」に沿った**明示的な停止**であり、`0` や「値なし」で補わない。
+- **一件の形**（`<!-- tei: cases of <operator> -->` に `expect` 列を付けた表）は、空のセルを**値がないとして読む**。単入力の値セルは `ValueNoValue`、多入力の表は**空だった入力名の集合**（`NoValueInputs`）として持ち、`Inputs` には入れない。**空のセルは「その入力を書かなかった」ではなく「その入力は値を一つも持たない」**であり、§8.1 の「欠けた列を未読の代用にしない」と両立する。
 - **行集合の形**（`cases of <operator> expecting <答え>`）は空のセルを**値がない行として読む**（`ValueNull`）。`not-fetched` は `ValueNotFetched`。
 - **語 `not-fetched` は一件の形でも受理する**（単入力・多入力とも）。型の parser に渡さず「読んでいない」として扱い、実装には問わない。
 
-**一件の形で空のセルを値がない行として読むことは、動く（[#6448](https://github.com/hat47x/tei-platform/pull/6448)）。** 実装するときは、§8.1 の「欠けた列を未読の代用にしない」と、`text` の空セルと `""` の区別を同時に守る必要がある。**`text` の入力では、空のセルと `""`（空の文字列）は別のもの**である。前者は値がないことであり、後者は長さ0の文字列という値である。
+**一件の形で空のセルを値がない行として読むことは、動く（[#6448](https://github.com/hat47x/tei-platform/pull/6448) が単入力、私が多入力）。** 空のセルは単入力では `ValueNoValue`、多入力では**空だった入力名の集合**（`NoValueInputs`）として持ち、`Inputs` には入れない。**空のセルは「その入力を書かなかった」ではなく「その入力は値を一つも持たない」**であり、§8.1 の「欠けた列を未読の代用にしない」と両立する。
+
+**`text` の入力では、空のセルと `""`（空の文字列）は別のもの**である。前者は値がないことであり、後者は長さ0の文字列という値である。**両方を同じ欄に入れない**ので、`text` の入力は「値がない」と「空文字列」を区別できる。**実装の根拠:** `internal/semantic/operator_case.go` の `ValueNoValue`・`NoValueInputs`、`internal/syntax/operator_cases_authoring.go` のセル読取り、`internal/validation/semantic_business_validation.go` と `internal/semantic/validationeval/operator.go` の扱い（実装には問わない）。
 
 **引用符を必須にする理由は、`text` と `any` の区別である。** `any` は型を問わない入力なので、`100` と `"100"` が同じ表に現れうる。**引用符の有無が型を決めれば、表の見た目だけでどちらかが分かる。** 引用符を省ける案は、`any` の2つの値を区別できない。
 

@@ -242,6 +242,24 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					}
 					continue
 				}
+				// A multi-input example's empty cell is a stated input that
+				// holds no value. It is not a missing input, so the comparison
+				// below keeps it as the state it is rather than dropping it.
+				if len(example.NoValueInputs) != 0 {
+					for _, prior := range operator.Cases[:i] {
+						if semantic.SameOperatorCaseStates(prior, example) {
+							out = append(out, errFor(
+								operatorSubject,
+								"DUPLICATE_SEMANTIC_OPERATOR_CASE",
+								"semantic operator %s states the same example more than once (%s)",
+								operator.ID,
+								operatorExampleStateText(example),
+							))
+							break
+						}
+					}
+					continue
+				}
 				stated := []string{example.Value}
 				if example.Inputs != nil {
 					stated = stated[:0]
@@ -1394,4 +1412,20 @@ func sameRowExampleWhenFilled(filled map[int]map[string]string, unfilled []strin
 		}
 	}
 	return true
+}
+
+// operatorExampleStateText names a multi-input example's inputs that hold no
+// value, in a stable order, so a duplicate diagnostic says which example it
+// found twice.
+func operatorExampleStateText(example semantic.OperatorCase) string {
+	var names []string
+	for name := range example.NoValueInputs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, name+" = no value")
+	}
+	return strings.Join(parts, ", ")
 }
