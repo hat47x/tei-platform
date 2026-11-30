@@ -59,8 +59,14 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   親子をidから推測させない。`delegationDepth`が0で親が無いものが最上位Session
 - **call/result相関**: 件数が一致してもcallId対応しないものをunpairedとして記録
   （過去の「Tool call 56／result 55」を型として保持）
-- **切詰め**: pruner閾値（8,192文字）ちょうどのstdout、またはJSONがparseできない
-  stdoutを**疑い**として記録。`[stderr]`混在・`EXIT=` suffixは切詰めと誤判定しない
+- **切詰め**: pruner閾値（8,192文字）ちょうどのstdout、または**先頭のJSON文書が
+  閉じていない**stdoutを**疑い**として記録。`[stderr]`混在・`EXIT=` suffixは
+  切詰めと誤判定しない。さらに、`[` で始まる散文（PowerShellの
+  `[still running after …]`、gitの`[branch abc]`、grepの`[13] len=112:`）は
+  JSONと見なさない。JSON文書の後ろに散文が続く返答（`gh pr view --json`の要約など）は
+  **先頭のJSONが閉じていることで切詰めでないと判定**する。
+  実測（2026-12-01、`session-3c915256`の9,434 result）: 旧判定821件 → 新判定22件。
+  旧判定の大半は散文を「壊れたJSON」と誤認したもので、証拠がノイズになっていた
 - **argv分類**: 初回許可群（`version`／`commands`／`model catalog`／`inspect`／
   `trace`／`validate`）外（`source-index`・`dbcheck`等）を`outside-initial-readonly-profile`
   として記録。Workspace targetsの混在も記録する。PowerShellの

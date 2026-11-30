@@ -4,6 +4,39 @@ import (
 	"sort"
 )
 
+// The closed set of okScope values. okScope says WHAT an `ok` boolean claims; a
+// consumer must branch on the value instead of reading `ok` alone. The values
+// were four prose string literals written in five places (here and in cmd/tei)
+// before they became package constants (#6113's vocabulary discipline).
+const (
+	// OKScopeStructuralDiagnosticsOnly: ok is the absence of structural
+	// diagnostic errors. It is not approval of contradictory or incomplete CRUD.
+	OKScopeStructuralDiagnosticsOnly = "structural-diagnostics-only"
+	// OKScopeProjectionProducedOnly: ok says a read-only projection was built. It
+	// does not attest CRUD consistency or Owner meaning acceptance.
+	OKScopeProjectionProducedOnly = "projection-produced-only"
+	// OKScopeModelSnapshotCellInspectedOnly: ok says one cell was inspected in the
+	// named model snapshot. The cell's origin is not a claim about the wider graph.
+	OKScopeModelSnapshotCellInspectedOnly = "model-snapshot-cell-inspected-only"
+	// OKScopeComparisonProducedOnly: ok says a diff was computed. It does not say
+	// the compared inputs are structurally sound; result.inputProblems names a side
+	// that is not.
+	OKScopeComparisonProducedOnly = "comparison-produced-only"
+)
+
+var (
+	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly}
+	okScopes    = sliceToSet(okScopeList)
+)
+
+// OKScopes returns the closed set of okScope values, so a consumer can branch on
+// the vocabulary instead of the prose comment.
+func OKScopes() []string {
+	out := make([]string, len(okScopeList))
+	copy(out, okScopeList)
+	return out
+}
+
 // ValidationReport collects derived diagnostics for a model.
 type ValidationReport struct {
 	SchemaVersion    string `json:"schemaVersion"`
@@ -124,7 +157,7 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 		ModelFingerprint: model.ModelFingerprint,
 		Diagnostics:      diags,
 		AuthorityLimits:  model.AuthorityLimits,
-		OKScope:          "structural-diagnostics-only",
+		OKScope:          OKScopeStructuralDiagnosticsOnly,
 	}
 	// Counts are derived from the published severity set, so a severity added to
 	// the vocabulary without a count cannot pass unnoticed.

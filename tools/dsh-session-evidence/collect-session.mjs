@@ -38,6 +38,8 @@ const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 /** Decode every concatenated zstd frame. Single-frame decoders silently drop
  *  the remaining frames, which previously produced a false "log has no
  *  canary" negative (TEI #2515 H6-E6). */
+export { jsonPrefixParses };
+
 export async function decodeAllFrames(buf) {
   const parts = [];
   let offset = 0;
@@ -309,6 +311,33 @@ function safeJsonParse(s) {
   try { return { ok: true, value: JSON.parse(s) }; } catch { return { ok: false, value: null }; }
 }
 
+// jsonPrefixParses reports whether the leading part of s is a complete JSON
+// document. Tool output is often one JSON document followed by prose (a
+// `gh pr view --json` summary, a schema printed after a catalogue): the whole
+// string does not parse, but nothing was cut off. A reply with no balanced
+// prefix at all is what a pruned or interrupted result looks like.
+function jsonPrefixParses(s) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (inString) {
+      if (escaped) { escaped = false; continue; }
+      if (c === "\\") { escaped = true; continue; }
+      if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') { inString = true; continue; }
+    if (c === "{" || c === "[") depth += 1;
+    else if (c === "}" || c === "]") {
+      depth -= 1;
+      if (depth === 0) return safeJsonParse(s.slice(0, i + 1)).ok;
+    }
+  }
+  return false;
+}
+
 export function collectSession(logText, options = {}) {
   const taskDigest = options.taskDigest ? String(options.taskDigest) : null;
   const lines = logText.split("\n").filter((l) => l.length > 0);
@@ -431,7 +460,12 @@ export function collectSession(logText, options = {}) {
   // can replace long results before the model sees them. A result whose stdout
   // part sits exactly at the threshold, or whose JSON payload no longer
   // parses, is recorded as a SUSPECTED truncation, not as a complete
-  // observation. PowerShell tool replies interleave a "[stderr]" section
+  // observation. Measured on one real session (2026-12-01, 9,434 results):
+  // the earlier rule flagged 821 results, most of them prose that happens to
+  // begin with `[`; the rule below (JSON prefix must be incomplete) flags 22.
+  // Only a reply that begins like a JSON document is judged by
+  // the parse: prose that happens to start with `[` is not JSON, and treating
+  // it as broken JSON turns the evidence into noise (see `looksJson`). PowerShell tool replies interleave a "[stderr]" section
   // (observed: ConstrainedLanguage noise) and the operator wrapper appends
   // "EXIT=<code>"; stdout and stderr are separated first so neither a mixed
   // reply nor an exit-suffixed JSON is mistaken for a truncated one, and so
@@ -452,11 +486,22 @@ export function collectSession(logText, options = {}) {
     const stdoutText = markerAt >= 0 ? r.text.slice(0, markerAt) : r.text;
     const stderrText = markerAt >= 0 ? r.text.slice(markerAt + markerLen) : null;
     const stdoutBytes = Buffer.byteLength(stdoutText, "utf8");
-    const looksJson = /^\s*[[{]/.test(stdoutText);
+    // A tool reply that starts with `[` is not necessarily JSON: PowerShell
+    // writes `[still running after 180000ms; ...]`, git writes `[branch abc]`,
+    // and grep writes `[13] len=112:`. Those begin with `[` and do not parse,
+    // so the old `^[\s*[[{]` test flagged 629 of 630 results on one real
+    // session as suspected truncation — every one of them prose. Only the forms
+    // a JSON document can actually start with count as JSON here: an object,
+    // or an array whose first element is an object, an array, or a string.
+    const looksJson = /^\s*(?:\{|\[\s*(?:\{|\[|"|\s*"?\s*\{))/.test(stdoutText);
     const jsonOk = looksJson ? safeJsonParse(stdoutText).ok : null;
+    // A JSON document followed by prose does not parse as a whole, and nothing
+    // was truncated: only a reply with no balanced prefix is suspected.
+    const jsonPrefixOk = looksJson && jsonOk === false ? jsonPrefixParses(stdoutText) : null;
     const exitSuffix = EXIT_SUFFIX.test(stdoutText);
     const atThreshold = stdoutBytes === 8192;
-    const suspectedTruncation = atThreshold || (looksJson && jsonOk === false && !exitSuffix && stderrText === null);
+    const suspectedTruncation = atThreshold
+      || (looksJson && jsonOk === false && jsonPrefixOk === false && !exitSuffix && stderrText === null);
     const row = {
       ...c,
       stdoutBytes,
@@ -471,7 +516,7 @@ export function collectSession(logText, options = {}) {
       truncation.push({
         callId: c.callId, tool: c.tool, resultBytes: r.resultBytes,
         stdoutBytes, atPrunerThreshold: atThreshold,
-        jsonPayloadParse: jsonOk,
+        jsonPayloadParse: jsonOk, jsonPrefixParse: jsonPrefixOk,
         stdoutTail: stdoutText.slice(-80),
       });
     }

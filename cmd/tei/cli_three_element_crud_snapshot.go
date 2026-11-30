@@ -27,7 +27,7 @@ func runThreeElementCRUDSnapshot(args []string, out io.Writer) (int, error) {
 	return writeThreeElementResponse(out, threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.crud-snapshot/v0",
 		OK:            true,
-		OKScope:       "projection-produced-only",
+		OKScope:       threeelement.OKScopeProjectionProducedOnly,
 		Result: struct {
 			SchemaVersion string `json:"schemaVersion"`
 			threeelement.CRUDSnapshotProjection
