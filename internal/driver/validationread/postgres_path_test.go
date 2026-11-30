@@ -75,6 +75,7 @@ func createTables(t *testing.T, db *sql.DB, statements string, tables string) {
 
 // The table follows the persistence mapping of the reference Workspace:
 // int64 columns are bigint, decimal columns are numeric, all required.
+// shipped_on is an optional date.
 const orderLinesSchema = `
 create table public.order_lines (
   order_line_id bigint primary key,
@@ -82,16 +83,17 @@ create table public.order_lines (
   line_number   bigint not null,
   item_code     varchar not null,
   quantity      numeric(12,3) not null,
-  unit_price    numeric(12,2) not null
+  unit_price    numeric(12,2) not null,
+  shipped_on    date
 );
 insert into public.order_lines values
-  (11, 1001, 1, 'ITEM-A', 2.5, 1000),
-  (12, 1001, 2, 'ITEM-B', 1,   500.5),
-  (13, 1001, 3, 'ITEM-C', 0,   10),
-  (21, 1002, 1, 'ITEM-A', 1,   100),
-  (22, 1002, 1, 'ITEM-B', 2,   100),
-  (23, 1002, 0, 'ITEM-C', 3,   100),
-  (31, 1003, 7, 'ITEM-A', 0.001, 100);
+  (11, 1001, 1, 'ITEM-A', 2.5, 1000, '2026-04-01'),
+  (12, 1001, 2, 'ITEM-B', 1,   500.5, null),
+  (13, 1001, 3, 'ITEM-C', 0,   10,   '2026-04-03'),
+  (21, 1002, 1, 'ITEM-A', 1,   100,  null),
+  (22, 1002, 1, 'ITEM-B', 2,   100,  null),
+  (23, 1002, 0, 'ITEM-C', 3,   100,  null),
+  (31, 1003, 7, 'ITEM-A', 0.001, 100, null);
 `
 
 func TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL(t *testing.T) {
@@ -116,6 +118,20 @@ func TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL(t *testing.T) {
 	}
 	if text := observed[0].Attributes["sales.order_line.quantity"]; text != "2.500" {
 		t.Fatalf("numeric(12,3) 2.5 arrived as %q", text)
+	}
+	expectedDates := []string{"2026-04-01T00:00:00Z", "", "2026-04-03T00:00:00Z"}
+	for i, want := range expectedDates {
+		value, held := observed[i].Attributes["sales.order_line.shipped_on"]
+		if want == "" {
+			if !held || value != nil {
+				t.Fatalf("row %d shipped_on=%#v, want SQL NULL", i, value)
+			}
+			continue
+		}
+		day, ok := value.(time.Time)
+		if !held || !ok || day.Format(time.RFC3339) != want {
+			t.Fatalf("row %d shipped_on=%#v, want %s", i, value, want)
+		}
 	}
 
 	sameAnswers(t, "order 1001", answers(t, world, readOrderLines(t, world, runner, 1001, validationeval.CoverageComplete)), []string{
@@ -143,10 +159,9 @@ func TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL(t *testing.T) {
 	})
 }
 
-// The reference Workspace has no date and no empty value in its order lines.
-// The membership rows of sqlite_path_test.go are read from PostgreSQL here,
-// with the column types a PostgreSQL schema would use: date, numeric, double
-// precision.
+// The membership rows of sqlite_path_test.go include dates and empty values.
+// They are read from PostgreSQL here, with the column types a PostgreSQL schema
+// would use: date, numeric, double precision.
 const membershipPostgresSchema = `
 create table public.membership (
   department_id text not null,
