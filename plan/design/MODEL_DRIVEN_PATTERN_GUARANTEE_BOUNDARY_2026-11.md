@@ -87,6 +87,7 @@
 | U9 | 複数階層の一括保存の導出 | ヘッダに many 関係があり、`effect update <ヘッダ>`で明細Dataを受け取る能力が宣言されていれば、`save_collection`を導出する（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`）。契約は`detailSet`で関係・対象・規則を返し、**`guard: not-derived`と`receipt: false`を理由つきで明記する**（`TestCollectionContractCarriesTheDetailSetAndItsStatedGaps`）。`operation-form`は明細を`detail-set`として描き、防具と確定記録の欠落を画面材料に載せる | 2階層のみ。再帰はしない。手書き経路の保証（§7.3・§7.4）は未接続 | 明細の期待状態・ダイジェスト・確定記録を導出操作へ接続するか、手書き能力のまま保証を積むか |
 | U10 | 規則の物理的な強制 | 規則の宣言だけではDBが拒否せず、業務結果の`conflict`が起きない。`unique-index`を足して初めて`conflict`になり、索引を外すと同じ入力が`saved`になった（`TestRuleIsNotEnforcedWithoutPhysicalConstraint`）。**`tei validate` が`RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`を警告として出し、`tei rule-constraint-plan` が`enforced`／`proposed`／`blocked`を読み取り専用で返す**（`TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked`） | 宣言と物理制約の**両方**が要る。計画は提案であり、適用証拠ではない。optional列や複数Mappingは安全な提案を止める | 宣言からDDLを生成するか、対応を必須にするか。超集合の一意索引を強制とみなさない扱いを維持する |
 | U11 | 明細の同時変更の検出 | ヘッダの期待状態だけでは、ヘッダ値を変えない並行の明細変更を検出できない（`TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange`）。**呼出し側が明細集合のダイジェストを提示すれば検出できる**（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算する | ダイジェストは版番号ではないので、変更の前後関係や順序は分からない。提示しない呼出しはヘッダだけの比較に戻る | ダイジェストを必須にするか、明細の行版を持たせるか |
+| U12 | 内容が変わった再送 | OperationIDは**一つのリクエスト**を識別する。同じIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらない。元の内容は引き続き`replayed`になる（`TestAggregateOperationIDCannotBeReusedForChangedContent`） | 内容が変わった再送は**新しいOperationID**を要する。IDを再利用して別内容を適用する経路は無い | 内容由来のID生成を参照実装から標準の規約へ昇格するか |
 
 **これらを「未実装」と混同しない。** U2・U3・U5 は、正しい実装を足しても宣言・契約の意味が変わらない限り保証へ進めない。
 
@@ -128,6 +129,6 @@
 7. **U9**: 明細集合の差し替えを導出へ載せるかを決める。載せないなら、手書き能力の宣言形式（入力の形・結末語彙・同時更新の対象）を標準化する。
 8. **U10**: 規則の宣言から物理制約を導出できる範囲を、反例つきで測る（宣言だけ／制約だけ／両方の3通り）。宣言だけ／制約なしの反例は観測済みで、`tei validate` が警告を出す。**`tei rule-constraint-plan` が、正確な制約がある`enforced`、required列だけからなる`proposed`、optional列・未保存属性・複数Mappingの`blocked`を返す。残るのは、宣言からDDLを生成するか、対応を必須にするかの判断である。**
 9. **U11**: 明細の行版または集合ダイジェストを期待状態に含める案を、今回の反例（明細だけの並行変更）で評価する。
-10. **U12**: 差し替えの冪等性。経路3のOperationID・確定記録・Lookupを多階層の一括保存へ接続し、同一内容の再送が`replayed`で二重適用にならないことを観測した（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**残るのは、内容が変わった再送を新操作として扱う規約と、明細の版を期待状態に含めるか（U11）である。**
+10. **U12**: 差し替えの冪等性。同一内容の再送は`replayed`で二重適用にならない（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**同じOperationIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらず、元の内容は引き続き`replayed`になる**（`TestAggregateOperationIDCannotBeReusedForChangedContent`）。内容が変わった再送は新しいOperationIDを要する。残るのは、この規約を標準へ昇格するかと、明細の版を期待状態に含めるか（U11）である。
 
 補足（2026-11-29の追加観測）: U4の既定分離水準での同時更新、および同一トランザクション内の確定記録失敗による全ロールバックは観測済みである（§2の6・7）。**未実測のまま残るのは、他の分離水準、途中切断、3接続以上、読取りスナップショットとの整合**である。
