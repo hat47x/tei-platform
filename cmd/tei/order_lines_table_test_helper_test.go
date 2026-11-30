@@ -14,14 +14,14 @@ import (
 // statements at once.
 //
 // This helper owns the statement and its cleanup. A test states only what it
-// needs beyond the five columns every test uses: whether `quantity` or
-// `unit_price` may hold no value, and any further column as a full definition
-// (`"shipped_on date"`).
+// needs beyond the columns every test uses: whether `quantity` or `unit_price`
+// may hold no value, and any further column as a full definition
+// (`"settled boolean"`).
 //
-// The five columns are the ones the reference persistence declares, with the
-// widths the seed uses. They are NOT NULL by default because the persistence
-// mapping declares them required; a test that needs a row holding no value says
-// so in the spec.
+// The columns are the ones the reference persistence declares, with the widths
+// the seed uses. The required ones are NOT NULL; `shipped_on` is nullable
+// because the persistence mapping says optional. A test that needs a row
+// holding no value says so in the spec.
 type orderLinesTableSpec struct {
 	// QuantityNullable and UnitPriceNullable drop the NOT NULL constraint from
 	// those columns, so a row can hold no value there.
@@ -52,6 +52,7 @@ func createOrderLinesTable(t *testing.T, db *sql.DB, spec orderLinesTableSpec) {
 		"item_code varchar not null",
 		"quantity " + quantity,
 		"unit_price " + unitPrice,
+		"shipped_on varchar",
 	}
 	columns = append(columns, spec.Extra...)
 	statement := "create table public.order_lines (\n\t\t" + strings.Join(columns, ",\n\t\t") + "\n\t)"
