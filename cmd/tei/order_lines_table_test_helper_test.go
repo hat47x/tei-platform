@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The real-PostgreSQL tests of `cmd/tei` each read the same table the reference
@@ -67,4 +68,61 @@ func createOrderLinesTable(t *testing.T, db *sql.DB, spec orderLinesTableSpec) {
 			t.Errorf("cannot clean up the disposable order lines table: %v", err)
 		}
 	})
+}
+
+// readOrderLineShippedOn reads one nullable calendar day without formatting it
+// in SQL. sql.NullTime keeps a missing day distinct from every real day.
+func readOrderLineShippedOn(t *testing.T, db *sql.DB, orderLineID int64) sql.NullTime {
+	t.Helper()
+	var shippedOn sql.NullTime
+	if err := db.QueryRow(`select shipped_on from public.order_lines where order_line_id = $1`, orderLineID).Scan(&shippedOn); err != nil {
+		t.Fatal(err)
+	}
+	return shippedOn
+}
+
+// readOrderLinesShippedOn reads every shipped_on value for an order in line
+// order, including rows whose day is NULL.
+func readOrderLinesShippedOn(t *testing.T, db *sql.DB, orderID int64) []sql.NullTime {
+	t.Helper()
+	rows, err := db.Query(`select shipped_on from public.order_lines where order_id = $1 order by order_line_id`, orderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var shipped []sql.NullTime
+	for rows.Next() {
+		var day sql.NullTime
+		if err := rows.Scan(&day); err != nil {
+			t.Fatal(err)
+		}
+		shipped = append(shipped, day)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return shipped
+}
+
+// requireOrderLineShippedOn compares the calendar fields of a nullable date.
+// An empty want is the independently stated NULL expectation.
+func requireOrderLineShippedOn(t *testing.T, orderLine int, got sql.NullTime, want string) {
+	t.Helper()
+	if want == "" {
+		if got.Valid {
+			t.Fatalf("row %d shipped_on=%s, want NULL", orderLine, got.Time.Format("2006-01-02"))
+		}
+		return
+	}
+	wantDay, err := time.Parse("2006-01-02", want)
+	if err != nil {
+		t.Fatalf("invalid expected shipped_on day %q: %v", want, err)
+	}
+	if !got.Valid {
+		t.Fatalf("row %d shipped_on=NULL, want %s", orderLine, want)
+	}
+	year, month, day := got.Time.Date()
+	if year != wantDay.Year() || month != wantDay.Month() || day != wantDay.Day() {
+		t.Fatalf("row %d shipped_on=%s, want %s", orderLine, got.Time.Format("2006-01-02"), want)
+	}
 }
