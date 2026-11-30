@@ -9,10 +9,10 @@ go run ./tools/repository-dependency-report/inventory -root . > /tmp/tei-tool-in
 go test -count=1 ./tools/repository-dependency-report/inventory
 ```
 
-現在のHEADを一度確定し、そのGit treeと同じ版のファイルだけを読みます。作業ツリー、index、未追跡ファイルを混ぜません。出力は決定的なJSONで、直下項目と追跡entry数、READMEの限定された表リンク、各Workflowの文字列としてのtoolsパス候補を示します。履歴やコードを書き換えません。
+現在のHEADを一度確定し、Gitの置換オブジェクト（`refs/replace/`）を無効にして、そのコミットのツリーとファイルを読みます。作業ツリー、index、未追跡ファイルは対象外です。出力は決定的なJSONで、`tools/` の直下項目と追跡entry数、READMEの表リンク、Workflowに現れる `tools/` パスの候補を示します。
 
-- README表の対象は先頭セルがバッククォート付きリンクである行です。本文やリンク末端の存在は検査しません。
-- Workflowの文字列はコメント、path filter、run等をまだ区別しません。呼出しの確定ではありません。
+- `tools/README.md` の表では、先頭セルがバッククォート付きリンクで、リンク先が `tools/` 配下を指す相対パスである行を対象にします。フラグメントを除いて直下項目を照合するため、`alpha#usage` は `tools/alpha` を指し、`#usage` のようなフラグメントだけのリンクは対象外です。
+- Workflowの走査対象は、`.github/workflows/` 直下の追跡済み `.yml` と `.yaml` です。文字列候補の先頭のパス要素では `+` も名前の一部として扱います。コメント、path filter、run等に現れる文字列を同じように候補として記録します。
 - 解決結果は直下項目の存在のみを表します。末端pathやワイルドカード、変数展開、実行条件は対象外です。
 - Go import・モジュールやbuild tag、実行履歴、外部利用、実装完成度・保守判断は未観測です。候補のない資産を未使用とはみなしません。
 
