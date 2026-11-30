@@ -367,6 +367,26 @@ $ go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/
 
 **言えること。** 導出した一括保存は、明細が何行の集合か・どの規則が効くかを宣言から読める。**言えないこと。** 明細の同時変更を検出する防具と、確定結果の記録は、まだ導出操作に接続していない。
 
+### 7.12 規則から物理制約の計画を読み取り専用で返す（2026-12-01 追加）
+
+```text
+$ go run ./cmd/tei rule-constraint-plan -workspace reference/workspace
+"rule": "sales.order.lines.line_number_unique",
+"mapping": "sales_core.order_line",
+"table": "public.order_lines",
+"columns": ["line_number"],
+"status": "proposed",
+"suggestedName": "uq_order_lines_line_number"
+```
+
+| 状態 | 計画 | 意味 |
+| --- | --- | --- |
+| 規則属性をちょうど覆う一意制約／索引がある | `enforced` | 宣言に対応する物理制約がすでにある |
+| 全属性がrequired列として保存され、制約が無い | `proposed` | DB所有者が追加できる一意制約を提案する |
+| optional列・未保存属性・複数Mapping | `blocked` | 安全な提案を作らず理由を返す |
+
+**DDLは生成しない。WorldもDBも変更しない。** `suggestedName`は物理表・列から決める提案で、Semantic規則名を物理名にしない。optional列は通常のNULL意味論では一意性を強制しないため、提案を止める。`TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked` が4状態を固定した。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
