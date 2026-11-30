@@ -170,7 +170,7 @@ func TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows(t *testing.T) {
 		item_code varchar not null,
 		quantity numeric(12,3) not null,
 		unit_price numeric(12,2) not null,
-		shipped_on varchar
+		shipped_on varchar,
 		settled boolean
 	)`); err != nil {
 		t.Fatal(err)
