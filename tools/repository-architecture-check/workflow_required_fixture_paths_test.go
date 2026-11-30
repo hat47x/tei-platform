@@ -151,9 +151,7 @@ func requiredFixturesNotStartedByPaths(root string) ([]sharedFixtureGap, error) 
 		if err != nil {
 			return nil, err
 		}
-		// parseWorkflowTriggers matches `on:` by exact line text, so a CRLF
-		// checkout would parse as "no on: block" and the paths would be empty.
-		text := strings.ReplaceAll(string(raw), "\r", "")
+		text := string(raw)
 		names := requiredNamesOf(text)
 		if len(names) == 0 {
 			continue
