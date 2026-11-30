@@ -757,6 +757,12 @@ func main() {
 	}
 
 	switch command {
+	case "rule-constraint-plan":
+		if err := runRuleConstraintPlanCommand(*workspacePath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "operations":
 		if err := runOperationsCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
