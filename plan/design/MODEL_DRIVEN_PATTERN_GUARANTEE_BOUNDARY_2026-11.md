@@ -59,6 +59,7 @@
 7. **同じ期待状態を持つ二つの接続が同時に更新すると、片方だけが適用される。** 既定の分離水準で`saved`1件・`conflict`1件を観測し、行は1回だけ変化した。
 8. **宣言済みの手書き能力により、同一データソース内でヘッダと明細を1トランザクションで確定できる。** ヘッダ改名と明細3行の差し替え、明細1行への差し替え、明細0行を観測し、いずれも別接続で保存結果を確認した。**古いヘッダ期待値と、物理一意制約が有効な状態での重複学生では、ヘッダも明細も変わらない**（全ロールバック）。
 9. **操作一件の契約を、同じWorldから導出して読める。** `tei operation-contract` が、型付き入力（属性・型・保存列）、業務キー、規則（種類つき）、更新範囲、同時更新の方法、確定結果の語彙、bindingを返す（`TestOperationContractBindsTypedIOKeyRulesScopeAndOutcomes`・`TestOperationContractUpdateStatesNoScopeAndTheExpectedState`）。契約は`contract-is-not-execution-authority`を必ず含み、**導出していない更新範囲を推測で埋めない**（`updateScope.derived=false`と理由を返す）。導出されていない操作IDは空の契約ではなくエラーで拒否する（`TestOperationContractUnknownOperationIsAnError`）。
+10. **操作一件の画面材料も、同じ契約から導出して読める。** `tei operation-form` が、表示名・入力種別・必須・業務キー・確定結果・規則を操作契約から導き、更新範囲が導出されていない`update`では入力を読み取り専用にする（`TestOperationFormIsAConsumerOfTheContract`・`TestOperationFormDoesNotOfferAnEditScopeTheContractLacks`）。**画面は契約の消費者であり、実行権限を持たない。**
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -73,7 +74,7 @@
 | U5 | 外部作用の応答喪失 | Commit成功後の回答喪失は`unsettled`（effect unknown）。復旧は同一OperationIDの`Lookup` | 効果の有無は不明のまま。**受信側が効果を観測したことは証明しない** | 外部作用の受信確認を確定記録へどう結ぶか |
 | U6 | 確定結果の対応付け | `replayed`を`not_sent`とするのは参照実装の読みで、製品の処分対応は未承認 | 再送が新しい送信でないことは区別できる | 結末語彙と処分の承認（A2） |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用は`security.authorize`の成功結果のみ | 失効時の拒否とeffect無しは観測。失効とcommitの線形化は未実測 | 権限正本と効果が同一DBにあることの適合試験 |
-| U8 | 画面生成 | `-format html`は既存の汎用描画 | 契約からの表示はでき、**宣言からの画面生成ではない** | 画面生成を同じ契約へ接続する設計 |
+| U8 | 画面生成 | 既存の`-format html`は汎用描画。`tei operation-form`は操作契約から**項目標示・入力種別・必須・業務キー・確定結果・規則**を導いて表示するが、配置・画面遷移・一覧と単票の合成は持たない | 項目単位の画面材料は契約から導ける。**画面そのものの生成（配置・遷移・複数操作の合成）は未接続** | 画面生成を同じ契約へ接続する設計。どの単位（操作・パターン・Application）で画面を導くかを決める |
 | U9 | 複数階層の一括保存 | 導出は Data ごとの`create`/`update`しか作らず、明細集合の差し替えを導出しない | 手書き能力`school.enrollment.save_all`として宣言すれば、ヘッダ＋明細を1トランザクションで保存できる（観測済み）。**同時更新の防具はヘッダの期待状態だけで、明細の版は持たない** | 明細の差し替えを導出へ載せるか、能力宣言のままにするか。明細の同時更新をどう検出するか |
 | U10 | 規則の物理的な強制 | 規則の宣言だけではDBが拒否せず、業務結果の`conflict`が起きない。`unique-index`を足して初めて`conflict`になり、索引を外すと同じ入力が`saved`になった（`TestRuleIsNotEnforcedWithoutPhysicalConstraint`） | **宣言と物理制約の両方**が要る。宣言だけでは「規則がある」と言えない | 宣言から物理制約を導出するか、宣言と制約の対応を検収するか |
 | U11 | 明細の同時変更の検出 | ヘッダの期待状態だけでは、ヘッダ値を変えない並行の明細変更を検出できない。両者が`saved`を報告し、片方の明細が後勝ちで置き換わった（`TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange`） | ヘッダCASは「呼出しの書込み集合が全部か0か」を保証するだけで、明細の直列化や鮮度は保証しない | 明細の行版または集合ダイジェストを期待状態に含めるか、ヘッダ排他を全能力の前提にするか |

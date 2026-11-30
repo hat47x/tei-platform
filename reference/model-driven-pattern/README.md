@@ -56,6 +56,8 @@ go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/wo
 go run ./cmd/tei desired-schema -workspace reference/model-driven-pattern/workspace -database school_core -provider postgres -format sql
 ```
 
+`operation-form` は**操作一件の画面の材料**を返します（`-format json` または `html`）。項目の表示名・入力種別・必須・業務キー・確定結果・規則を操作契約から導き、更新範囲が導出されていない `update` では入力を読み取り専用にします。**画面は操作契約の消費者であり、実行権限を持ちません。**
+
 `operation-contract` は**操作一件の契約**を返します。型付き入力（属性・型・保存列）、業務キー、規則（種類つき）、更新範囲（導出できなければ`derived: false`と理由）、同時更新の方法、確定結果の語彙、bindingを、操作面と同じWorldから導出します。`authorityLimits`に`contract-is-not-execution-authority`を必ず含み、**この契約は実行権限ではありません**。導出されていない操作IDは空の契約ではなくエラーで拒否します（`operation <id> is not derived for application <app>`）。
 
 導出される操作面（2026-11-29 時点）は12件（`list`・`read`・`create`・`update`×3 Data）、未解決1件（`school.student/retire/missing-input`）です。`school.student.create/update`には`school.student.register`/`school.student.save`のbindingが付きます。
