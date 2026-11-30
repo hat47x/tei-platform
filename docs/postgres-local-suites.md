@@ -1,0 +1,188 @@
+# 実PostgreSQLスイートをローカルで実行する
+
+[`tei-postgres-unrun-suites-ci.yml`](../.github/workflows/tei-postgres-unrun-suites-ci.yml) がCIで実行する実PostgreSQLの試験を、手元でも同じ条件で再現するための手順です。単一DBの利用者向け手順は[はじめての一変更](first-change.md)にあります。
+
+## 安全に使う前提
+
+**この手順が対象にするのは、使い捨てのローカルPostgreSQLだけです。** 試験は表を作成・削除し、スキーマを変更します。本番DBや共有DBには接続しないでください。
+
+- PostgreSQL（`psql`を含む）が `localhost` で動いていること
+- 7つの**空のデータベース**を作成できる権限があること
+- `go`・`git`・`awk` が実行するシェルから呼び出せること
+- WindowsではWSLなどのPOSIXシェルを使うこと（PowerShellでの実行は未確認）
+
+CIのworkflowは service container を使いますが、ローカルでは同じDB名を作れば同じ試験が動きます。**DB名は契約です**（workflow `:199-200` のコメント）。各スイートは、接続先DB名が期待する名前と一致しない限りDDLを拒否します。
+
+## 1. 7つの空のデータベースを作る
+
+```bash
+export PGHOST=localhost
+export PGPORT=5432
+export PGUSER='<利用者>'
+export PGPASSWORD='<パスワード>'   # リポジトリへ書かない
+
+for name in \
+  tei_command_e2e \
+  tei_standard_crud_e2e \
+  tei_expected_state_e2e \
+  tei_web_scoped_e2e \
+  tei_org_axis_e2e \
+  tei_destination_order_e2e \
+  tei_fixture
+do
+  createdb "$name"
+done
+```
+
+`createdb` が無い場合は `psql -d postgres -c 'CREATE DATABASE <name>'` でも作れます。**既に存在するDBを再利用しないでください。** 前回の試験の表やデータが残っていると、期待しない結果になります。
+
+## 2. 環境変数を設定する
+
+workflow の `env:`（`:194` 付近）と同じ変数を設定します。`PGUSER`・`PGPASSWORD` は前の手順で設定した値を使います。
+
+```bash
+export TEI_COMMAND_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_command_e2e?sslmode=disable"
+export TEI_STANDARD_CRUD_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_standard_crud_e2e?sslmode=disable"
+export TEI_STANDARD_CRUD_PG_CONFIRM_ISOLATED=tei_standard_crud_e2e
+export TEI_EXPECTED_STATE_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_expected_state_e2e?sslmode=disable"
+export TEI_EXPECTED_STATE_PG_CONFIRM_ISOLATED=tei_expected_state_e2e
+export TEI_WEB_SCOPED_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_web_scoped_e2e?sslmode=disable"
+export TEI_WEB_SCOPED_PG_CONFIRM_ISOLATED=tei_web_scoped_e2e
+export TEI_ORG_AXIS_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_org_axis_e2e?sslmode=disable"
+export TEI_ORG_AXIS_PG_CONFIRM_ISOLATED=tei_org_axis_e2e
+export TEI_VIEW_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_destination_order_e2e?sslmode=disable"
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_destination_order_e2e
+export TEI_WEB_READ_PG_DSN="$TEI_VIEW_PG_DSN"
+export TEI_WEB_READ_PG_CONFIRM_ISOLATED=tei_destination_order_e2e
+export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_fixture?sslmode=disable"
+```
+
+`TEI_WEB_READ_PG_DSN` は `TEI_VIEW_PG_DSN` と同じDBを共有します（workflow `:211-214` のコメント）。`TEI_TEST_POSTGRES_DSN` も `tei_fixture` を共有します（`:215-217`）。**別DBを作っても分離は増えません。**
+
+## 3. スイートとDBの対応
+
+| スイート | DSN | 主な試験 |
+| --- | --- | --- |
+| コマンドのライフサイクル | `TEI_COMMAND_PG_DSN` | `internal/command/lifecyclepg` |
+| 標準CRUD | `TEI_STANDARD_CRUD_PG_DSN` | `internal/driver/standard_crud_pg_roundtrip_test.go` |
+| 期待状態の更新 | `TEI_EXPECTED_STATE_PG_DSN` | `tools/reference-expected-state-update` |
+| Webのスコープ | `TEI_WEB_SCOPED_PG_DSN` | `reference/web-api-contract` |
+| 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |
+| 番号ストア | `TEI_TEST_POSTGRES_DSN` | `internal/numberingpostgres`（`TEI_NUMBERING_POSTGRES_DSN` があればそちらを優先） |
+| 到達点のCLI・Operator | `TEI_VIEW_PG_DSN` | `cmd/tei/*_pg_test.go`・`*_real_db_test.go` |
+| Web Read | `TEI_WEB_READ_PG_DSN` | `tools/reference-first-web-target/read_scenario_*` |
+
+## 4. 試験を実行する
+
+### 4.1 DSNが空なら止める
+
+DSNが空の試験はSKIPで、SKIPは終了コード0で成功と同じです。**実行前に全変数が設定されていることを確かめてください。**
+
+```bash
+for key in \
+  TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_EXPECTED_STATE_PG_DSN \
+  TEI_WEB_SCOPED_PG_DSN TEI_ORG_AXIS_PG_DSN TEI_VIEW_PG_DSN \
+  TEI_WEB_READ_PG_DSN TEI_TEST_POSTGRES_DSN
+do
+  test -n "${!key:-}" || { echo "$key is empty; the suites would skip" >&2; exit 1; }
+done
+```
+
+### 4.2 基本スイート
+
+workflow の「実PostgreSQLの試験を実行」ステップ（`:297` 付近）と同じコマンドです。
+
+```bash
+go test -count=1 -v -timeout 25m \
+  -run 'TestStorePersistsStagesAcrossReconnect|TestRowLockBlocksASecondWriter|TestTwoProcessesCannotBothDispatch|TestTwoProcessesCannotBothTakeOver' \
+  ./internal/command/lifecyclepg
+
+go test -count=1 -v -timeout 10m \
+  -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres' ./internal/driver
+
+go test -count=1 -v -timeout 10m -run '^TestPG' \
+  ./tools/reference-expected-state-update
+
+go test -count=1 -v -timeout 10m -run 'TestScopedPostgres|TestScopedTenantPostgres' \
+  ./reference/web-api-contract
+
+go test -count=1 -v -timeout 10m \
+  -run '^(TestOrgAxisAsOf(ActualPostgres|RevisionKeyCandidate|BitemporalRectangleCandidate|ExclusionConstraintCandidate|TwoWriterExclusionCandidate)OptIn|TestOrgC1AbstractUnitReadPathUsesStableSemanticIDs)$' \
+  ./internal/operations
+
+go test -count=1 -v -timeout 10m -run '^TestPostgres' ./internal/numberingpostgres
+```
+
+### 4.3 到達点のCLI・Operator
+
+`cmd/tei` の試験名は増えているため、**workflow の「到達点『受注の一変更』の実PostgreSQLから製品CLIまでを検証」ステップ（`:347` 付近）にある `go test -run` が正本**です。手元では、その `-run` 式をコピーして実行してください。個別の試験だけを回す場合は、たとえば:
+
+```bash
+go test -count=1 -v -timeout 10m \
+  -run '^TestACrossSourceAssignmentIsReadByTheEvaluator$' ./cmd/tei
+```
+
+**試験名を省略して `go test ./cmd/tei` を実行しないでください。** DSN未設定の別の試験がSKIPし、SKIPが成功と同じ終了コードになるため、「何も実行していないのに緑」になることがあります。
+
+### 4.4 Web画面（Chromeが必要）
+
+workflow は `TEI_VIEW_BROWSER_BINARY`（`:219`）でChromeを指定し、`playwright-core@1.56.1` を一時ディレクトリへインストールします（`:335` 付近）。手元でも:
+
+```bash
+export TEI_VIEW_BROWSER_BINARY=google-chrome   # または Chrome / Edge の実行ファイル
+"$TEI_VIEW_BROWSER_BINARY" --version
+
+npm install --prefix /tmp/tei-guide-playwright \
+  --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
+  playwright-core@1.56.1
+export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
+```
+
+その上で、workflow の `tools/reference-first-web-target` に対する `go test -run` を実行してください。
+
+## 5. SKIPとFAILを確認する
+
+`go test -v` の出力を保存し、DSNを設定したのにSKIPしていないか、FAILしていないかを確認します。workflow は `:372` 付近で同じ検査をしています。
+
+```bash
+log="$(mktemp)"
+# 各 go test の出力を `tee -a "$log"` で保存する
+
+if grep -Eq -- '^[[:space:]]*--- SKIP: .*(PostgreSQL|PG_DSN|tenant PostgreSQL)' "$log"; then
+  echo "DSNを設定したのにSKIPした試験があります" >&2
+  grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+  exit 1
+fi
+if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+  echo "FAILがあります" >&2
+  grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+  exit 1
+fi
+```
+
+**SKIPは証拠ではありません。** 特に `cmd/tei` はDSNを使わない試験も多く含むため、`-run` で対象を絞り、SKIPの理由を読んでください。
+
+## 6. 片付ける
+
+試験が終わったら、作った7つのDBを削除します。**削除対象は `tei_*_e2e` と `tei_fixture` だけに限定してください。**
+
+```bash
+for name in \
+  tei_command_e2e tei_standard_crud_e2e tei_expected_state_e2e \
+  tei_web_scoped_e2e tei_org_axis_e2e tei_destination_order_e2e tei_fixture
+do
+  dropdb "$name"
+done
+unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_ISOLATED \
+  TEI_EXPECTED_STATE_PG_DSN TEI_EXPECTED_STATE_PG_CONFIRM_ISOLATED \
+  TEI_WEB_SCOPED_PG_DSN TEI_WEB_SCOPED_PG_CONFIRM_ISOLATED \
+  TEI_ORG_AXIS_PG_DSN TEI_ORG_AXIS_PG_CONFIRM_ISOLATED \
+  TEI_VIEW_PG_DSN TEI_VIEW_PG_CONFIRM_ISOLATED \
+  TEI_WEB_READ_PG_DSN TEI_WEB_READ_PG_CONFIRM_ISOLATED TEI_TEST_POSTGRES_DSN
+```
+
+## 未確認
+
+- この手順を**WindowsのWSLで最後まで実行したことはありません**。PostgreSQLはCIと同じ **16系**（workflow `:182` の `postgres:16`）を使ってください。
+- Chromeの実行ファイル名は環境によって異なります（`google-chrome`／`chromium`／Edge）。`TEI_VIEW_BROWSER_BINARY` で指定してください。
+- ここに書いた試験名はworkflowの内容を参照していますが、**試験の追加・改名時はworkflow側も更新してください**。正本はあくまでCIのworkflowです。
