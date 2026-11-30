@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -161,8 +162,9 @@ func TestATypedCrossSourceAssignmentIsReadByTheEvaluator(t *testing.T) {
 	// shows up as a wrong expectation rather than as a silently different read.
 	codes := []string{"A-100", "B-200", "C-300"}
 	for i, want := range codes {
-		var code, shippedOn string
-		if err := db.QueryRow(`select item_code, to_char(shipped_on, 'YYYY-MM-DD')
+		var code string
+		var shippedOn time.Time
+		if err := db.QueryRow(`select item_code, shipped_on
 			from public.order_lines where order_line_id = $1`, i+1).Scan(&code, &shippedOn); err != nil {
 			t.Fatal(err)
 		}
@@ -170,8 +172,8 @@ func TestATypedCrossSourceAssignmentIsReadByTheEvaluator(t *testing.T) {
 			t.Fatalf("row %d item_code=%q, want %q", i+1, code, want)
 		}
 		wantDay := []string{"2026-03-31", "2026-04-01", "2026-03-01"}[i]
-		if shippedOn != wantDay {
-			t.Fatalf("row %d shipped_on=%q, want %q", i+1, shippedOn, wantDay)
+		if got := shippedOn.Format("2006-01-02"); got != wantDay {
+			t.Fatalf("row %d shipped_on=%q, want %q", i+1, got, wantDay)
 		}
 	}
 
