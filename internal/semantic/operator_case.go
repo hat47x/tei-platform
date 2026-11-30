@@ -33,6 +33,13 @@ type OperatorCase struct {
 	// single-input example leaves it empty and uses Value, so its JSON is
 	// unchanged.
 	Inputs map[string]string `json:"inputs,omitempty"`
+	// ValueNoValue states that the single-value form's cell was written and
+	// holds no value (section 8.3: the empty cell is a record that holds no
+	// value, which is not the same as a cell nobody wrote). It is not the same
+	// as Value being empty: an empty Value is the zero value, which says no
+	// cell was stated at all. A text input keeps the two apart, because an
+	// empty cell is no value and `""` is a text of length zero.
+	ValueNoValue bool `json:"valueNoValue,omitempty"`
 }
 
 // OperatorExpect is the answer an example states. Section 8 lets an example
@@ -80,10 +87,16 @@ func (c OperatorCase) Answer() OperatorExpect {
 // single-input example compares its one value; a multi-input example compares
 // every input it states and requires the same input names.
 func SameOperatorCaseStates(left, right OperatorCase) bool {
+	if left.ValueNoValue != right.ValueNoValue {
+		return false
+	}
 	if len(left.Inputs) != len(right.Inputs) {
 		return false
 	}
 	if len(left.Inputs) == 0 {
+		if left.ValueNoValue {
+			return true
+		}
 		return SameOperatorCaseValue(left.Value, right.Value)
 	}
 	for name, value := range left.Inputs {

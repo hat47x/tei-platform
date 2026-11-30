@@ -276,6 +276,13 @@ func attachOperatorCases(r *Result) error {
 							})
 						}
 					}
+					if example.Value.ValueNoValue {
+						// Section 8.3: the empty cell states that the record holds
+						// no value. There is no text to read as the input's type,
+						// so the cell is carried as that state and not parsed.
+						operator.Cases = append(operator.Cases, example.Value)
+						continue
+					}
 					if example.Value.Inputs == nil && len(operator.Inputs) <= 1 {
 						// The single-value form states its cell in Value, and the
 						// one input's type decides how it is written.

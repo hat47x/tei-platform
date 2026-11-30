@@ -79,7 +79,6 @@ func TestOperatorCasesTableRefusals(t *testing.T) {
 		{"operator without a namespace", table("<!-- tei: cases of op -->", header, "| 1 | satisfied |"), "op -->", "not a qualified canonical id"},
 		{"no expect column", table(mark, "| value | note |", "| 1 | x |"), "<!-- tei:", "needs the column \"expect\""},
 		{"column written twice", table(mark, "| value | value | expect |", "| 1 | 1 | satisfied |"), "value | value |", "more than once"},
-		{"empty value", table(mark, header, "|  | satisfied |"), "|  | satisfied", "value cell is empty"},
 		{"empty expectation", table(mark, header, "| 1 |  |"), "| 1 |  |", "no expected result"},
 		{"expectation in other words", table(mark, header, "| 1 | ok |"), "ok |", "satisfied or not-satisfied"},
 		{"expectation with a space", table(mark, header, "| 1 | not satisfied |"), "not satisfied", "satisfied or not-satisfied"},
