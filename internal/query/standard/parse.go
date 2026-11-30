@@ -69,6 +69,9 @@ func ParseSQLToStandard(src string, dialect string) (*StandardQuery, []Diagnosti
 			err = p.error("unconsumed SQL: feature not represented in StandardQuery")
 		}
 	}
+	if err == nil && queryContains(q, map[*StandardQuery]bool{}, hasUnsupportedSetComposition) {
+		err = p.error("set composition requires explicit grouping or dialect-specific lowering")
+	}
 	if err != nil {
 		pos := p.peek().pos
 		if pos == 0 && len(p.tokens) > 0 {
@@ -459,7 +462,24 @@ func (p *parser) parseQuery() (*StandardQuery, error) {
 		b.nodes = append(b.nodes, union)
 		root = union
 	}
-	q := &StandardQuery{Root: nodeID(root), Nodes: b.nodes, CTEs: ctes}
+	// An unparenthesized trailing ORDER BY/LIMIT belongs to the entire
+	// query expression, not to the final set operand.
+	b.cur = nodeID(root)
+	sortNode, err := p.parseOrderBy()
+	if err != nil {
+		return nil, err
+	}
+	if sortNode != nil {
+		b.add(sortNode)
+	}
+	limitNode, err := p.parseLimit()
+	if err != nil {
+		return nil, err
+	}
+	if limitNode != nil {
+		b.add(limitNode)
+	}
+	q := &StandardQuery{Root: b.cur, Nodes: b.nodes, CTEs: ctes}
 	if len(p.diags) > 0 {
 		q.Diagnostics = append(q.Diagnostics, p.diags...)
 	}
@@ -532,20 +552,6 @@ func (p *parser) parseQueryBody(b *queryBuilder) (Node, error) {
 	}
 	if havingNode != nil {
 		b.add(havingNode)
-	}
-	sortNode, err := p.parseOrderBy()
-	if err != nil {
-		return nil, err
-	}
-	if sortNode != nil {
-		b.add(sortNode)
-	}
-	limitNode, err := p.parseLimit()
-	if err != nil {
-		return nil, err
-	}
-	if limitNode != nil {
-		b.add(limitNode)
 	}
 	return b.nodes[len(b.nodes)-1], nil
 }
@@ -738,6 +744,7 @@ var reserved = map[string]bool{
 	"not": true, "null": true, "true": true, "false": true,
 	"in": true, "like": true, "between": true, "exists": true,
 	"is": true, "asc": true, "desc": true,
+	"union": true, "intersect": true, "except": true,
 }
 
 func isReservedWord(s string) bool {
@@ -1286,7 +1293,7 @@ func (p *parser) parseOrderBy() (Node, error) {
 		return nil, nil
 	}
 	if !p.matchKeyword("by") {
-		return nil, nil
+		return nil, p.error("expected BY after ORDER")
 	}
 	start := p.peek().pos
 	var keys []SortKey
@@ -1344,6 +1351,8 @@ func (p *parser) parseLimit() (Node, error) {
 			p.next()
 		} else if p.match(tokQuestion) {
 			offsetVal = "?"
+		} else {
+			return nil, p.error("expected OFFSET value")
 		}
 	}
 	return &Limit{NodeID: p.nextNodeID(), Limit: limitVal, Offset: offsetVal, Span: p.span(start)}, nil
