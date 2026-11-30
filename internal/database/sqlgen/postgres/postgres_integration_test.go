@@ -210,6 +210,7 @@ func TestPostgresTypeMapping(t *testing.T) {
 		{sqlgen.StorageVarchar, "varchar(255)"},
 		{sqlgen.StorageText, "text"},
 		{sqlgen.StorageDateTimeTZ, "timestamptz"},
+		{sqlgen.StorageDate, "date"},
 		{sqlgen.StorageDecimal, "numeric(18,2)"},
 		{sqlgen.StorageJSON, "jsonb"},
 	}
