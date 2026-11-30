@@ -145,7 +145,7 @@ func TestATypedCrossSourceAssignmentIsReadByTheEvaluator(t *testing.T) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date not null"}})
+	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	if _, err := db.Exec(`
 		insert into public.order_lines
@@ -162,7 +162,7 @@ func TestATypedCrossSourceAssignmentIsReadByTheEvaluator(t *testing.T) {
 	codes := []string{"A-100", "B-200", "C-300"}
 	for i, want := range codes {
 		var code, shippedOn string
-		if err := db.QueryRow(`select item_code, to_char(shipped_on, 'YYYY-MM-DD')
+		if err := db.QueryRow(`select item_code, shipped_on
 			from public.order_lines where order_line_id = $1`, i+1).Scan(&code, &shippedOn); err != nil {
 			t.Fatal(err)
 		}

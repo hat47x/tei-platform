@@ -452,7 +452,8 @@ func seedReadFixture(t *testing.T, db *sql.DB) error {
 		line_number bigint not null,
 		item_code varchar not null,
 		quantity numeric(12,3) not null,
-		unit_price numeric(12,2) not null
+		unit_price numeric(12,2) not null,
+		shipped_on varchar
 	)`); err != nil {
 		return err
 	}
