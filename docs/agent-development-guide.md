@@ -113,6 +113,27 @@ bash tools/repository-health-check.sh --fast    # go test を除いて実行
 
 合成・Mock・参照MemoryStoreで確かめたことと、実CLI／実DB／実Windows WebView2での製品動作は、[状態の語](../plan/NOW.md)（「動く」「試験だけ」「未実装」）で区別して書きます。
 
+### 検査自身が空振りしないことを固定する
+
+**検査は、対象を読めなかったときに落ちるか飛ばすかを決めておかなければならない。** 飛ばす側に倒すと、対象の書き方が変わった瞬間に検査は「対象0件で成功」になり、ルールだけが破られます。CIは緑のままなので、気づくのは利用者が壊れた後です。
+
+実際に起きた形と、塞いだ検査です。
+
+| 起きた形 | 塞いだ検査 |
+| --- | --- |
+| workflow を読む4つの検査が、`on:` を解析できない workflow を `continue` で飛ばしていた（解析できた件数を誰も数えていなかった） | `TestEveryWorkflowIsParsedOrRegistered`（読めない workflow は理由つきで登録、解析できた件数に下限） |
+| `parseWorkflowTriggers` が `on:` を行の完全一致で探すため、**CRLF の checkout では全 workflow が「`on:` が無い」と解釈されて検査が素通り**した（Windows の手元だけ緑、LF の CI では出ない差） | `TestWorkflowTriggersParseTheSameWithCRLF`（解析側で正規化し、LF と CRLF が同じ結果になることを固定） |
+| 解析が `paths-ignore:`・`branches-ignore:`・`tags-ignore:` を黙って捨てていた（`paths-ignore` は `paths:` が無いとき単独でトリガを狭める） | `TestUnreadTriggerKeysAreRegistered`（読まないキーを使う workflow は理由つきで登録） |
+| 入口文書がコードスパンで名指すパスを誰も解決していなかった（リンクは見るが、`` `docs/status.md` `` のようなコードスパンは見ない） | `TestEntryDocumentsNameExistingPaths`（文書のディレクトリ基準とリポジトリroot基準の両方で解決） |
+| required の試験のファイル・読む共有fixtureが `paths:` に無く、その変更で job が起動しなかった（#6290 の参照Workspace変更で実DB試験8件が main で壊れた） | `TestWorkflowRequiredNamesAreStartedByTheirPaths` と `TestWorkflowRequiredTestsReadCoveredFixtures` |
+
+検査を足すときの決まりです。
+
+1. **対象を読めなかった場合に落ちることを、独立Expectedで固定する。** 「対象が0件だから成功」を通さない。空振りガード（`len(violations)==0` で失敗）だけでは、対象の一部だけ読めない場合を捕まえられない。**読めない対象の登録制**か**解析できた件数の下限**を持つ。
+2. **入力の表記差は解析側で正規化する。** 改行コード・引用符・別の書き方を行の完全一致で読むと、環境によって検査結果が変わる。正規化を呼び出し側へ散らすと、次に足す検査が同じ穴を開ける。
+3. **逆例を実際に動かして確認する。** 対象を1件壊す（ファイルを改名する、許可リストを空にする、読めない形式の workflow を置く）とFAILし、戻すとPASSになることを記録する。合成fixtureだけの逆例は、実リポジトリで同じ形が起きることを示さない。
+4. **限界を検査のコメントとPRに書く。** 「リテラルだけを読む」「ディレクトリ単位」「ファイルの依存だけを見て実行結果は見ない」等、見ていない範囲を書く。書かないと、次の担当が「この検査が守っている」と誤解する。
+
 ## 4. Web／Studio／CSSの実装規約
 
 - **標準HTML・CSS・DOM・Web Componentsを優先**し、独自レイアウトのJavaScriptや特定Frameworkへの過剰な依存を避ける。既存React Starter、CodeMirror、SUI Canvasは適切な用途で維持する。Lit+TypeScriptは比較候補であって採用済みの唯一方式ではない。
