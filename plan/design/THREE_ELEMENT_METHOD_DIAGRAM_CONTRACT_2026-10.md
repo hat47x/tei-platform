@@ -1510,19 +1510,19 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 | 層 | 件数 | 内容 |
 | --- | --- | --- |
-| Data | 24 | モデル文書の型（`ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`/`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`）。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
+| Data | 27 | モデル文書の型（`ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`/`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
 | Function | 9 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
-実測（`origin/main` `9a9b7dbd78`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **36 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:8239cc33054a24eb3186f599e04ead64fbab756da9385e1a8846abed97640129`。
+実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **39 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:3d033a4a2da13b3b3dc34ca3b0b6317cf7f49db1f4c120e08f8b4b08c0a48e24`。
 
-> **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）を足したので Data 24・36 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
+> **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
-期待値はコーパスの出力から作らず、**実装の契約から手で書いた**（§33.4）。`cmd/tei/cli_three_element_self_model_test.go` と `cli_three_element_self_model_types_test.go` の**21件**が次を固定する。
+期待値はコーパスの出力から作らず、**実装の契約から手で書いた**（§33.4）。`cmd/tei/cli_three_element_self_model_test.go`（16件）と `cli_three_element_self_model_types_test.go`（5件）、`getting_started_three_element_test.go`（3件）の**24件**が次を固定する。
 
-> **件数は追記のたびに確かめる。** この節を書いた時点では9件だった。その後、REA の読取り（PR #6273）、CLI wrapper（PR #6291）、投影出力型（PR #6286）、属性と Go 型の機械照合（PR #6317）を足して21件になった。**古い件数を残すと、文書が「何が検査されているか」について嘘をつく**（§35.1 と同じ理由）。
+> **件数は追記のたびに確かめる。** この節を書いた時点では9件だった。その後、REA の読取り（PR #6273）、CLI wrapper（PR #6291）、投影出力型（PR #6286）、属性と Go 型の機械照合（PR #6317）、利用者向け文書と実装の照合（PR #6328）を足して24件になった。**古い件数を残すと、文書が「何が検査されているか」について嘘をつく**（§35.1 と同じ理由）。
 
 | 主張 | 何を拒否するか |
 | --- | --- |
@@ -1544,6 +1544,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | `crudSnapshotProjection` が `schemaVersion` を持たない | **型に無い欄を書く**こと（版は envelope 側） |
 | Data の説明文が既知の Go 型を名乗る／属性がその型の JSON 欄と一致する | **捏造した属性**と**記述漏れ**の両方向（PR #6317） |
 | 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
+| 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
 
 ### 35.3 コーパスが表現できないこと（欄を足して解決しない）
 
