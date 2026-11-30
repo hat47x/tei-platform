@@ -1,0 +1,13 @@
+application roster {
+    uses semantic school
+    uses validation school.student.score_positive
+
+    database school {
+        target school_core
+        access read-write
+        requires {
+            contract school_core.student ^1
+            contract school_core.course ^1
+        }
+    }
+}

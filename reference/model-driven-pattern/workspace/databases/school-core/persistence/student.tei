@@ -1,0 +1,14 @@
+persist school_core.student {
+    database school_core
+    semantic school.student
+    table public.school_students
+
+    column school.student.student_id -> student_id storage int64 required
+    column school.student.class_id -> class_id storage int64 required
+    column school.student.full_name -> full_name storage varchar required
+    column school.student.score -> score storage decimal required
+    column school.student.status -> status storage varchar required
+
+    primary-key school.student.student_id
+    index school_students_class_idx on school.student.class_id
+}

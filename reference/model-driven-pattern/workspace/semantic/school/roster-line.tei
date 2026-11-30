@@ -1,0 +1,17 @@
+namespace school
+
+type RosterLineId from std.identifier
+
+data RosterLine {
+    candidate-key RosterLineKey {
+        field school.roster_line.roster_line_id
+    }
+    attribute rosterLineId type school.roster_line_id
+    attribute studentId type school.student_id
+    attribute grade type std.decimal
+    attribute status type std.code
+}
+
+validation school.roster_line.grade_positive positive {
+    attribute school.roster_line.grade
+}

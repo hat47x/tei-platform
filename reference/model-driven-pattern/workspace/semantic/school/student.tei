@@ -1,0 +1,60 @@
+namespace school
+
+type ClassId from std.identifier
+type StudentId from std.identifier
+
+data Class {
+    candidate-key ClassKey {
+        field school.class.class_id
+    }
+    attribute classId type school.class_id
+    attribute className type std.text
+    relation students to school.student many
+}
+
+data Student {
+    candidate-key StudentKey {
+        field school.student.student_id
+    }
+    attribute studentId type school.student_id
+    attribute classId type school.class_id
+    attribute fullName type std.text
+    attribute score type std.decimal
+    attribute status type std.code
+    // rank is computed by the ranking Contract Query, never stored.
+    attribute rank type std.integer
+}
+
+data Notification {
+    candidate-key NotificationKey {
+        field school.notification.notification_id
+    }
+    attribute notificationId type std.identifier
+    attribute studentId type school.student_id
+    attribute channel type std.code
+}
+
+validation school.student.score_positive positive {
+    attribute school.student.score
+}
+
+capability school.student.register {
+    input student school.student
+    outcome created school.student
+    outcome duplicate school.student
+    effect create school.student
+}
+
+capability school.student.save {
+    input student school.student
+    outcome saved school.student
+    outcome conflict school.student
+    effect update school.student
+}
+
+capability school.student.notify {
+    input student school.student
+    outcome notified school.notification
+    outcome not_sent school.notification
+    effect create school.notification
+}

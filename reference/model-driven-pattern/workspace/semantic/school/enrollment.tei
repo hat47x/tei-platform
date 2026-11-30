@@ -1,0 +1,45 @@
+namespace school
+
+type EnrollmentId from std.identifier
+type CourseId from std.identifier
+
+data Course {
+    candidate-key CourseKey {
+        field school.course.course_id
+    }
+    attribute courseId type school.course_id
+    attribute courseName type std.text
+    relation enrollments to school.enrollment many
+    // The roster relation keeps its parent key relation-owned, which is
+    // the shape a plain relation read can be declared and qualified against.
+    relation roster to school.roster_line many
+}
+
+data Enrollment {
+    candidate-key EnrollmentKey {
+        field school.enrollment.enrollment_id
+    }
+    attribute enrollmentId type school.enrollment_id
+    attribute courseId type school.course_id
+    attribute studentId type school.student_id
+    attribute grade type std.decimal
+    attribute status type std.code
+    relation course to school.course one
+        key school.enrollment.course_id -> school.course.course_id
+}
+
+validation school.enrollment.grade_positive positive {
+    attribute school.enrollment.grade
+}
+
+validation school.enrollment.grades.unique relation-unique {
+    relation school.course.enrollments
+    attribute school.enrollment.student_id
+}
+
+capability school.enrollment.save_all {
+    input enrollment school.enrollment
+    outcome saved school.course
+    outcome conflict school.course
+    effect update school.course
+}

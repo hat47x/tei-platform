@@ -1,0 +1,12 @@
+application courses {
+    uses semantic school
+    uses validation school.roster_line.grade_positive
+
+    database school {
+        target school_core
+        access read-write
+        requires {
+            contract school_core.course ^1
+        }
+    }
+}

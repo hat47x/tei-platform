@@ -1,0 +1,191 @@
+package operations
+
+import (
+	"testing"
+
+	"tei/internal/application"
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/ir"
+	"tei/internal/semantic"
+)
+
+// collectionTestWorld is a header Data, a detail Data with a many relation, and a
+// declared capability that updates the header and accepts the detail.
+func collectionTestWorld(declareCapability bool) ir.World {
+	header := semantic.Data{
+		ID: "sales.order",
+		Attributes: []semantic.Attribute{
+			{ID: "sales.order.order_id", Symbol: "orderId", TypeRef: "std.identifier", Required: true},
+			{ID: "sales.order.status", Symbol: "status", TypeRef: "std.code"},
+		},
+		CandidateKeys: []semantic.CandidateKey{{
+			ID:         "sales.order.business_key",
+			Symbol:     "businessKey",
+			Attributes: []core.CanonicalID{"sales.order.order_id"},
+		}},
+		Relations: []semantic.Relation{{
+			ID:          "sales.order.lines",
+			Target:      "sales.order_line",
+			Cardinality: semantic.CardinalityMany,
+		}},
+	}
+	detail := semantic.Data{
+		ID: "sales.order_line",
+		Attributes: []semantic.Attribute{
+			{ID: "sales.order_line.order_line_id", Symbol: "orderLineId", TypeRef: "std.identifier", Required: true},
+			{ID: "sales.order_line.line_number", Symbol: "lineNumber", TypeRef: "std.integer", Required: true},
+		},
+		CandidateKeys: []semantic.CandidateKey{{
+			ID:         "sales.order_line.business_key",
+			Symbol:     "businessKey",
+			Attributes: []core.CanonicalID{"sales.order_line.order_line_id"},
+		}},
+	}
+	namespace := semantic.Namespace{
+		ID:   "sales",
+		Data: []semantic.Data{header, detail},
+	}
+	if declareCapability {
+		namespace.Capabilities = []semantic.Capability{{
+			ID: "sales.order.save_all",
+			Inputs: []semantic.Parameter{
+				{Name: "header", Type: "sales.order"},
+				{Name: "lines", Type: "sales.order_line"},
+			},
+			Outcomes: []semantic.Outcome{
+				{Name: "saved"},
+			},
+			Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"},
+		}}
+	}
+	return ir.World{
+		Semantics: []semantic.Namespace{namespace},
+		Applications: []application.Application{{
+			ID: "order_entry",
+			Databases: []application.DatabaseRequirement{{
+				Alias:          "sales",
+				TargetDatabase: "sales_core",
+				Access:         "read-write",
+			}},
+		}},
+		Persistence: []persistence.Mapping{
+			{
+				ID:           "sales_core.order",
+				Database:     "sales_core",
+				SemanticData: "sales.order",
+				Table:        "orders",
+				PrimaryKey:   []core.CanonicalID{"sales.order.order_id"},
+				Columns: []persistence.ColumnMapping{
+					{Attribute: "sales.order.order_id", Column: "order_id", Storage: persistence.StorageInt64, Nullability: persistence.Required},
+					{Attribute: "sales.order.status", Column: "status", Storage: persistence.StorageVarchar, Nullability: persistence.Required},
+				},
+			},
+			{
+				ID:           "sales_core.order_line",
+				Database:     "sales_core",
+				SemanticData: "sales.order_line",
+				Table:        "order_lines",
+				PrimaryKey:   []core.CanonicalID{"sales.order_line.order_line_id"},
+				Columns: []persistence.ColumnMapping{
+					{Attribute: "sales.order_line.order_line_id", Column: "order_line_id", Storage: persistence.StorageInt64, Nullability: persistence.Required},
+					{Attribute: "sales.order_line.line_number", Column: "line_number", Storage: persistence.StorageInt64, Nullability: persistence.Required},
+				},
+			},
+		},
+	}
+}
+
+// TestCollectionOperationIsDerivedFromOneDeclaredCapability fixes U9: the surface
+// derives a save-collection operation when a declared capability can save a header
+// and its detail set. The operation names the header key, the detail Data, the
+// expected-state comparison and the capability, and it carries the stated limit
+// that the detail-set guard, the digest and the receipt are not derived.
+func TestCollectionOperationIsDerivedFromOneDeclaredCapability(t *testing.T) {
+	surface := DeriveOperationSurface(collectionTestWorld(true), "")
+
+	var collection Operation
+	found := false
+	for _, operation := range surface.Operations {
+		if operation.Kind == "save_collection" {
+			collection = operation
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no save-collection operation was derived: %+v", surface.Operations)
+	}
+	if collection.ID != "order_entry.save_collection.sales.order" {
+		t.Fatalf("id=%q", collection.ID)
+	}
+	if collection.Origin != "derived" {
+		t.Fatalf("origin=%q", collection.Origin)
+	}
+	if collection.Binding != "sales.order.save_all" {
+		t.Fatalf("binding=%q", collection.Binding)
+	}
+	if collection.Concurrency != "expected-state" {
+		t.Fatalf("concurrency=%q", collection.Concurrency)
+	}
+	if collection.Autonomy != "attended" {
+		t.Fatalf("autonomy=%q; a multi-level save is attended", collection.Autonomy)
+	}
+	// The header key and the detail Data are the inputs.
+	if len(collection.Inputs) != 2 ||
+		collection.Inputs[0] != "sales.order.order_id" ||
+		collection.Inputs[1] != "sales.order.lines" {
+		t.Fatalf("inputs=%+v", collection.Inputs)
+	}
+	// The effects name what is written: the header is updated, the detail set is
+	// replaced. This is the distinction a per-Data update cannot express.
+	if len(collection.Effects) != 2 ||
+		collection.Effects[0] != "update:sales.order" ||
+		collection.Effects[1] != "replace:sales.order.lines" {
+		t.Fatalf("effects=%+v", collection.Effects)
+	}
+	// The per-Data operations are still derived: the collection operation adds to
+	// the surface, it does not replace the header's own create/update.
+	if _, ok := findOperation(surface, "order_entry.create.sales.order"); !ok {
+		t.Fatalf("the header's own create operation is missing")
+	}
+	if _, ok := findOperation(surface, "order_entry.update.sales.order"); !ok {
+		t.Fatalf("the header's own update operation is missing")
+	}
+}
+
+// TestNoCollectionOperationWithoutADeclaredCapability fixes the fail-closed side:
+// a many relation alone does not produce a save-collection operation, because the
+// derivation does not invent a way to replace the detail set.
+func TestNoCollectionOperationWithoutADeclaredCapability(t *testing.T) {
+	surface := DeriveOperationSurface(collectionTestWorld(false), "")
+	for _, operation := range surface.Operations {
+		if operation.Kind == "save_collection" {
+			t.Fatalf("a save-collection operation was derived without a declared capability: %+v", operation)
+		}
+	}
+}
+
+// TestCollectionOperationNeedsAHeaderKey fixes the missing-semantics gap.
+func TestCollectionOperationNeedsAHeaderKey(t *testing.T) {
+	world := collectionTestWorld(true)
+	// Remove the header's candidate key and primary key: no identity to save under.
+	world.Semantics[0].Data[0].CandidateKeys = nil
+	for i := range world.Persistence {
+		if world.Persistence[i].SemanticData == "sales.order" {
+			world.Persistence[i].PrimaryKey = nil
+		}
+	}
+	surface := DeriveOperationSurface(world, "")
+	for _, operation := range surface.Operations {
+		if operation.Kind == "save_collection" {
+			t.Fatalf("a save-collection operation was derived without a header key: %+v", operation)
+		}
+	}
+	gap, ok := findGap(surface, "sales.order", "save_collection")
+	if !ok {
+		t.Fatalf("no gap was reported for a header without a key: %+v", surface.Gaps)
+	}
+	if gap.Reason != "missing-semantics" {
+		t.Fatalf("gap reason=%q", gap.Reason)
+	}
+}

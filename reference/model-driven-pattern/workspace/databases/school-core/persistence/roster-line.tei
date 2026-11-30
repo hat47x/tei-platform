@@ -1,0 +1,12 @@
+persist school_core.roster_line {
+    database school_core
+    semantic school.roster_line
+    table public.school_roster_lines
+
+    column school.roster_line.roster_line_id -> roster_line_id storage int64 required
+    column school.roster_line.student_id -> student_id storage int64 required
+    column school.roster_line.grade -> grade storage decimal required
+    column school.roster_line.status -> status storage varchar required
+
+    primary-key school.roster_line.roster_line_id
+}

@@ -1,0 +1,8 @@
+contract school_core.student v1.0 {
+    read school.student
+    write school.student.status
+    query ranked_by_class {
+        input class_id type school.class_id
+        result school.student many
+    }
+}
