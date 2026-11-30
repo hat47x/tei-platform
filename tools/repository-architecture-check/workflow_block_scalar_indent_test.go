@@ -188,3 +188,23 @@ func TestTheBlockScalarCheckAcceptsAnIndentedCommand(t *testing.T) {
 		t.Fatalf("an indented command was reported: %v", bad)
 	}
 }
+
+// A command dedented only part way (to the block opener's own indent) also
+// leaves the scalar, so the file is refused even though no line reaches column
+// zero. The repository's other workflow shape check
+// (workflow_structure_test.go) reads column zero only, so this sample is the
+// case only this check catches.
+func TestTheBlockScalarCheckDetectsAPartlyDedentedCommand(t *testing.T) {
+	const broken = `jobs:
+	  build:
+	    steps:
+	      - name: run
+	        run: |
+	          go test ./a \
+	        go test ./b
+	`
+	bad := dedentedBlockScalarLines(broken)
+	if len(bad) != 1 || bad[0] != 7 {
+		t.Fatalf("lines=%v, want exactly the command at the opener's indent (line 7)", bad)
+	}
+}
