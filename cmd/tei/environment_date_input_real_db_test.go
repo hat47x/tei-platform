@@ -75,9 +75,13 @@ func environmentDateWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The reference Workspace declares two Queries whose input is the order key
+	// (the detail read, and the read filtered by the order's calendar day), so
+	// the anchor is the block of the Query this test extends rather than its
+	// one input line, which occurs twice now.
 	contract = []byte(replaceOnce(t, string(contract),
-		"        input order_id type sales.order_id\n",
-		"        input order_id type sales.order_id\n        input ordered_on type std.date\n"))
+		"    query find_by_order {\n        input order_id type sales.order_id\n        result sales.order_line many\n    }\n",
+		"    query find_by_order {\n        input order_id type sales.order_id\n        input ordered_on type std.date\n        result sales.order_line many\n    }\n"))
 	if err := os.WriteFile(contractPath, contract, 0o644); err != nil {
 		t.Fatal(err)
 	}

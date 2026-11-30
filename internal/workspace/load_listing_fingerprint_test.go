@@ -78,7 +78,7 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // changed and the reference golden regenerated. It was then remeasured after
 // the reference Query started returning the column (road 5's earlier change),
 // so the digest 544eb87d5034... from the storage-only change is historical too.
-const referenceLoadFingerprintOnOriginMain = "22dd433dc404c9c5ba8143d6c792f55a1b9e1a69a3aabc2c1e55d84239d27ca3"
+const referenceLoadFingerprintOnOriginMain = "b53d64097ed75606e26e61cb7410eb98add683c1a01428a0bd9317e092edcae3"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

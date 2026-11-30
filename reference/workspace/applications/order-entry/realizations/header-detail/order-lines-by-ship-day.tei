@@ -1,0 +1,11 @@
+header-detail-contract-query-binding {
+    application order_entry
+    pattern order_entry.order_lines_by_ship_day
+    datasource sales
+    database sales_core
+    contract sales_core.order_line
+    query find_by_ship_day
+    input sales.order.order_id to order_id
+    input sales.order.shipped_from to shipped_from
+    covers sales.order.lines
+}

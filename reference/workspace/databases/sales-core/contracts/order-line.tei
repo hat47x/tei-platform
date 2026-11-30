@@ -4,4 +4,9 @@ contract sales_core.order_line v1.0 {
         input order_id type sales.order_id
         result sales.order_line many
     }
+    query find_by_ship_day {
+        input order_id type sales.order_id
+        input shipped_from type std.date
+        result sales.order_line many
+    }
 }

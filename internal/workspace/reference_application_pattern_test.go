@@ -24,8 +24,11 @@ func TestReferenceBrowsePatternReusesExistingQueryDatasource(t *testing.T) {
 	const patternPath = "applications/order-entry/patterns/recent-orders.tei"
 
 	app := referenceApplicationByID(t, result.World.Applications, "order_entry")
-	if len(app.Patterns) != 5 {
-		t.Fatalf("browse、record、reference、command、header-detailが共存していません: %#v", app.Patterns)
+	// The reference Workspace declares two header-detail Patterns: the detail
+	// read by order, and the detail read filtered by the order's calendar day
+	// (the day a Query input carries, decision section 7).
+	if len(app.Patterns) != 6 {
+		t.Fatalf("browse、record、reference、command、header-detailの二形が共存していません: %#v", app.Patterns)
 	}
 	pattern := applicationPatternByID(t, app.Patterns, patternID)
 	if pattern.Kind != application.PatternBrowse || pattern.Data != "sales.order" || pattern.Query != patternID {

@@ -433,7 +433,8 @@ func seedReadFixture(t *testing.T, db *sql.DB) error {
 		ordered_at timestamptz not null,
 		status varchar not null,
 		total_amount numeric not null,
-		external_id varchar
+		external_id varchar,
+		shipped_from date
 	)`); err != nil {
 		return err
 	}

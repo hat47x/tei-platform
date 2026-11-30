@@ -16,7 +16,10 @@ func TestReferenceWorkspaceLoadsContractQueryExecutorBindingFromAuthoringSource(
 		t.Fatalf("Reference Workspaceの読み込みに失敗しました: %v", err)
 	}
 
-	if len(result.World.ContractQueryExecutorBindings) != 2 {
+	// The reference Workspace binds two PostgreSQL detail Queries and one Oracle
+	// lookup: the day-filtered detail Query is bound to the same executor as the
+	// detail Query it sits beside.
+	if len(result.World.ContractQueryExecutorBindings) != 3 {
 		t.Fatalf("Contract Query executor Binding数が期待値と異なります: %#v", result.World.ContractQueryExecutorBindings)
 	}
 	const oracleIdentity = "development/master_data.dev/master_data/master_data.customer/find_by_id"
