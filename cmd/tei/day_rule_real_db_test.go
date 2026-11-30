@@ -178,8 +178,8 @@ func installDayRule(t *testing.T, root string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const column = "    unit_price\n"
-	editedSQL := replaceOnce(t, string(sqlText), column, "    unit_price,\n    shipped_on\n")
+	const column = "    unit_price,\n    shipped_on\n"
+	editedSQL := string(sqlText)
 	if err := os.WriteFile(sqlPath, []byte(editedSQL), 0o644); err != nil {
 		t.Fatal(err)
 	}

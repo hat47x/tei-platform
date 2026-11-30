@@ -149,8 +149,8 @@ func referenceDateColumnWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const sqlColumn = "    unit_price\n"
-	editedSQL := replaceOnce(t, string(sqlText), sqlColumn, "    unit_price,\n    shipped_on\n")
+	const sqlColumn = "    unit_price,\n    shipped_on\n"
+	editedSQL := string(sqlText)
 	if err := os.WriteFile(sqlPath, []byte(editedSQL), 0o644); err != nil {
 		t.Fatal(err)
 	}
