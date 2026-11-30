@@ -179,10 +179,17 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 				names = append(names, name)
 			}
 			sortStrings(names)
+			noValue := map[string]bool{}
 			for _, name := range names {
 				cell := row[columns[name]]
 				if cell.Text == "" {
-					return out, cellError(cell, fmt.Sprintf("the cell for input %q is empty; every input the table names states a value, and an unread value is not written as blank", name))
+					// Section 8.3: the empty cell states that the record holds
+					// no value, for every type, and the row-set form already
+					// reads it that way. It is carried as that state instead of
+					// a text to parse, so `""` stays a text of length zero.
+					noValue[name] = true
+					inputSpans[name] = cell.Anchor
+					continue
 				}
 				// A presence input reads whether the attribute holds a value,
 				// not the value itself, so its cell states one of two words
@@ -215,6 +222,9 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 				}
 				example.Inputs[name] = cell.Text
 				inputSpans[name] = cell.Anchor
+			}
+			if len(noValue) != 0 {
+				example.NoValueInputs = noValue
 			}
 		}
 		if !singleValue {

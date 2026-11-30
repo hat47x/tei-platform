@@ -180,8 +180,10 @@ func TestOperatorCasesTableRefusesTheSamePerInputExampleTwice(t *testing.T) {
 	}
 }
 
-// A blank cell states nothing. It must not be read as zero.
-func TestOperatorCasesTableRefusesABlankInputCell(t *testing.T) {
+// A blank cell states that the record holds no value for that input. It must
+// not be read as zero, and it must not be carried as an empty text (that is
+// what a `""` cell writes).
+func TestOperatorCasesTableReadsABlankInputCellAsNoValue(t *testing.T) {
 	src := "<!-- tei: cases of sales.within -->\n" +
 		"| value | low | high | expect |\n" +
 		"| --- | --- | --- | --- |\n" +
@@ -190,12 +192,21 @@ func TestOperatorCasesTableRefusesABlankInputCell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	_, err = syntax.ParseOperatorCasesTable(document.Tables[0])
-	var parseErr *syntax.ParseError
-	if !errors.As(err, &parseErr) {
-		t.Fatalf("a blank input cell was accepted or unlocated: %v", err)
+	parsed, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+	if err != nil {
+		t.Fatalf("a blank input cell was refused: %v", err)
 	}
-	if !strings.Contains(parseErr.Msg, "is empty") {
-		t.Fatalf("message=%q, want the empty-cell refusal", parseErr.Msg)
+	if len(parsed.Cases) != 1 {
+		t.Fatalf("cases=%d, want one", len(parsed.Cases))
+	}
+	caseValue := parsed.Cases[0].Value
+	if !caseValue.NoValueInputs["low"] {
+		t.Fatalf("the blank cell's input is not named as holding no value: %+v", caseValue)
+	}
+	if _, carried := caseValue.Inputs["low"]; carried {
+		t.Fatalf("the blank cell was carried as a value: %+v", caseValue)
+	}
+	if caseValue.Inputs["value"] != "3" || caseValue.Inputs["high"] != "5" {
+		t.Fatalf("the stated inputs are %+v", caseValue.Inputs)
 	}
 }

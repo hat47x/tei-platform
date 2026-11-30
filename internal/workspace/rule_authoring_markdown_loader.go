@@ -228,6 +228,12 @@ func attachOperatorCases(r *Result) error {
 						if _, stated := example.Value.Inputs[input]; stated {
 							continue
 						}
+						if example.Value.NoValueInputs[input] {
+							// Section 8.3: an empty cell states that the record
+							// holds no value. That is a stated input, not a
+							// missing one, so it is not refused here.
+							continue
+						}
 						if input == "value" && len(operator.Inputs) <= 1 {
 							// The unnamed single-input form states its value in
 							// the value cell, not in Inputs.

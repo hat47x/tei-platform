@@ -40,6 +40,15 @@ type OperatorCase struct {
 	// cell was stated at all. A text input keeps the two apart, because an
 	// empty cell is no value and `""` is a text of length zero.
 	ValueNoValue bool `json:"valueNoValue,omitempty"`
+	// NoValueInputs names the inputs whose cell in a multi-input example was
+	// written and holds no value (section 8.3). The empty cell states "the
+	// record holds no value" for every type, and the row-set form already reads
+	// it that way (RowCellNoValue); this carries the same state for the
+	// one-record form's per-input columns. It is a set rather than an empty
+	// text in Inputs, because an empty text is a value some other input might
+	// legitimately state and because a text input keeps the empty cell apart
+	// from `""`.
+	NoValueInputs map[string]bool `json:"noValueInputs,omitempty"`
 }
 
 // OperatorExpect is the answer an example states. Section 8 lets an example
@@ -89,6 +98,14 @@ func (c OperatorCase) Answer() OperatorExpect {
 func SameOperatorCaseStates(left, right OperatorCase) bool {
 	if left.ValueNoValue != right.ValueNoValue {
 		return false
+	}
+	if len(left.NoValueInputs) != len(right.NoValueInputs) {
+		return false
+	}
+	for name := range left.NoValueInputs {
+		if !right.NoValueInputs[name] {
+			return false
+		}
 	}
 	if len(left.Inputs) != len(right.Inputs) {
 		return false

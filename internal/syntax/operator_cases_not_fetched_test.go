@@ -53,16 +53,24 @@ func TestCaseTableMultiInputFormCarriesANotFetchedCell(t *testing.T) {
 	}
 }
 
-// An empty cell is still refused: section 8.3 writes "not read" with the word,
-// and a cell nobody wrote is not a value anybody stated.
-func TestCaseTableStillRefusesAnEmptyCell(t *testing.T) {
+// An empty cell states "holds no value", which is not the word for "not read":
+// section 8.3 writes them differently and the reader keeps them apart.
+func TestCaseTableKeepsAnEmptyCellApartFromNotFetched(t *testing.T) {
 	const src = "<!-- tei: cases of sales.mixed -->\n" +
 		"| value | limit | expect |\n| --- | --- | --- |\n| 5 |  | undecided |\n"
 	document, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if _, err := syntax.ParseOperatorCasesTable(document.Tables[0]); err == nil {
-		t.Fatal("an empty cell was accepted")
+	parsed, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+	if err != nil {
+		t.Fatalf("an empty cell was refused: %v", err)
+	}
+	caseValue := parsed.Cases[0].Value
+	if !caseValue.NoValueInputs["limit"] {
+		t.Fatalf("the empty cell is not the no-value state: %+v", caseValue)
+	}
+	if caseValue.Inputs["limit"] == semantic.RowCellNotFetched {
+		t.Fatalf("the empty cell was read as the not-read word: %+v", caseValue.Inputs)
 	}
 }
