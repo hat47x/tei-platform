@@ -1,0 +1,5 @@
+Restore "tei rea-evidence -observation-id ... -relation-id ..." in docs/status.md
+  -> FAIL: TestStatusNamesTheActualREACandidateAdapter
+     docs/status.md still names the nonexistent rea-evidence candidate mode
+
+Restored documentation -> PASS

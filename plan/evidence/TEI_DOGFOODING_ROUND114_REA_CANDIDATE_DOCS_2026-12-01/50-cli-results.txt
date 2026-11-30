@@ -1,0 +1,13 @@
+Documented but nonexistent:
+  tei rea-evidence -analysis-output graph.json -observation-id n -relation-id r
+    -> INVALID_ARGUMENT: rea-evidence does not accept positional arguments
+
+Actual adapter:
+  tei external-candidates -evidence-path graph.json -tool-version 6.8.0 \
+      -observation-id n -relation-id r
+    -> ok:true
+
+Additional finding (#6429):
+  evidence JSON + trailing " {}"
+    rea-evidence         -> mismatch, invalid character '{' after top-level value
+    external-candidates  -> ok:true
