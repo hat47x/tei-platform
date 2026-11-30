@@ -182,6 +182,25 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 **手書きのままなのはSQLだけ。** 操作の同一性（OperationID）、確定記録、権限検査、確定順序は既存の`effectcommit.Runner`が供給し、業務本体だけがDB所有者のルーチンにある。これにより、応答喪失後の再送が二重適用にならないことを同じ操作契約で扱える。
 
+### 7.4 明細集合のダイジェストで同時変更を検出する（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestDetailSetDigestDetectsAConcurrentDetailOnlyChange -count=1 -v
+=== RUN   TestDetailSetDigestDetectsAConcurrentDetailOnlyChange
+    case7_detail_digest_test.go:134: U11 observed (digest route): a stale detail digest is a conflict and changes nothing; a re-read digest saves. The header-only route cannot detect this change.
+--- PASS: TestDetailSetDigestDetectsAConcurrentDetailOnlyChange (0.55s)
+```
+
+| 状況 | 入力 | 結果 | 独立再読取 |
+| --- | --- | --- | --- |
+| 初回 | ヘッダ不変＋ダイジェスト一致 | `saved` | 明細1行（学生101） |
+| 古いダイジェストで保存 | ヘッダは同じ値、ダイジェストは読んだ時点のもの | `conflict`（`reason=detail-set-changed`） | 明細1行のまま、学生101が残る |
+| 読み直したダイジェストで保存 | 現在のダイジェスト | `saved` | 明細1行（学生103） |
+
+**ダイジェストはDBが計算する。** `md5(string_agg(... ORDER BY student_id, enrollment_id))` を同じトランザクション内で読み、Go側で独自の正規化を発明しない。ヘッダだけの比較では検出できない明細だけの変更（§7.1の反例）を、集合の版として比較できるようになった。ただし**ダイジェストは版番号ではない**ので、変更の前後関係や何度目の変更かは分からない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

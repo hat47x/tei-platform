@@ -39,6 +39,10 @@ type saveEnrollmentsRequest struct {
 	NewName         string
 	Enrollments     []enrollmentRow
 	OperationSuffix string
+	// ExpectedDetailDigest is the digest of the detail set the caller read. An
+	// empty value means the caller did not state one; the save then compares only
+	// the header, which is what the limits test observes as insufficient.
+	ExpectedDetailDigest string
 }
 
 // saveEnrollmentsResult reports what the operation did, as the declared outcome.
@@ -88,12 +92,14 @@ func (a *collectionAdapter) mapping(data core.CanonicalID) (persistence.Mapping,
 
 // save replaces the detail set for one course inside a single transaction:
 //
-//  1. compare the header's stored value with the expected one (a stale caller
-//     conflicts and nothing is written),
+//  1. compare the header's stored value AND the detail set digest with the
+//     values the caller states (a stale caller conflicts and nothing is written).
+//     The digest covers the whole aggregate: a header-only comparison cannot see
+//     a detail-only change, which case5_limits_test observes.
 //  2. delete the course's current detail rows,
 //  3. insert the supplied rows,
 //  4. records nothing else. (The receipt path of effectcommit is exercised in
-//     case 3; this case keeps the focus on the multi-level transaction.)
+//     case 3 and case 6; this case keeps the focus on the multi-level transaction.)
 func (a *collectionAdapter) save(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
 	request, ok := input.(saveEnrollmentsRequest)
 	if !ok {
@@ -179,6 +185,30 @@ func (a *collectionAdapter) save(ctx context.Context, capability core.CanonicalI
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("header expected-state update touched %d rows", affected)
 	}
 
+	// 1b. Compare the detail set digest when the caller stated one. The digest is
+	// computed inside the same transaction, so it sees the set the save is about
+	// to replace.
+	if request.ExpectedDetailDigest != "" {
+		stored, err := detailDigest(ctx, tx, enrollment.Table, courseIDColumn, request.CourseID)
+		if err != nil {
+			return capabilityinvoke.BusinessResult{}, err
+		}
+		if stored != request.ExpectedDetailDigest {
+			// The detail set moved since the caller read it. Nothing is written.
+			return capabilityinvoke.BusinessResult{
+				Capability: capability,
+				Mode:       capabilityinvoke.ResultOutcome,
+				Outcome:    "conflict",
+				Payload: map[string]any{
+					"courseId":       request.CourseID,
+					"reason":         "detail-set-changed",
+					"expectedDigest": request.ExpectedDetailDigest,
+					"actualDigest":   stored,
+				},
+			}, nil
+		}
+	}
+
 	// 2. Replace the detail set. The delete is scoped to the same header.
 	deleteSQL, err := pgDialect.Delete(ctx, sqlgen.DeleteOptions{
 		Table: enrollment.Table,
@@ -247,4 +277,34 @@ func (c collectionBindings) ResolveAdapter(_ context.Context, binding realizatio
 	return adapterFunc(func(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
 		return c.adapter.save(ctx, capability, input)
 	}), nil
+}
+
+// queryRower is the part of a transaction the digest read needs. A *sql.Tx
+// satisfies it; the adapter never reaches outside its own transaction.
+type queryRower interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// detailDigest returns a digest of the detail set for one header. The database
+// computes it (md5 over the ordered rows), so the Go side does not invent a
+// canonical serialisation that a different provider could spell differently.
+//
+// The function is part of the reference adapter, not of TEI core: a deployment
+// that needs a set digest supplies its own SQL for its provider.
+func detailDigest(ctx context.Context, tx queryRower, table, courseColumn string, courseID int64) (string, error) {
+	statement := fmt.Sprintf(
+		`SELECT COALESCE(md5(string_agg(t.row_text, '|' ORDER BY t.student_id, t.enrollment_id)), 'empty')
+		   FROM (
+		     SELECT enrollment_id, student_id,
+		            enrollment_id::text || ':' || student_id::text || ':' || grade::text || ':' || status AS row_text
+		       FROM %s
+		      WHERE %s = $1
+		   ) AS t`,
+		table, courseColumn,
+	)
+	var digest string
+	if err := tx.QueryRowContext(ctx, statement, courseID).Scan(&digest); err != nil {
+		return "", fmt.Errorf("read the detail set digest: %w", err)
+	}
+	return digest, nil
 }

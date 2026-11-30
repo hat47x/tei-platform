@@ -62,6 +62,7 @@
 10. **操作一件の画面材料も、同じ契約から導出して読める。** `tei operation-form` が、表示名・入力種別・必須・業務キー・確定結果・規則を操作契約から導き、更新範囲が導出されていない`update`では入力を読み取り専用にする（`TestOperationFormIsAConsumerOfTheContract`・`TestOperationFormDoesNotOfferAnEditScopeTheContractLacks`）。**画面は契約の消費者であり、実行権限を持たない。**
 11. **更新してよい属性の範囲は、宣言された`write <attribute>`から導出できる。** Database Contractが書換え属性を宣言していれば、`operation-contract`の`updateScope`が`derived=true`と属性集合を返し、`operation-form`はその属性だけを編集可能にする（`TestOperationFormEditFieldsFollowTheDerivedUpdateScope`）。宣言が無い・保存列に無い・対象Dataに属さない場合は`derived=false`と理由を返す。**範囲を推測で埋めない。**
 12. **複数階層の保存にも操作同一性を持たせられる。** ヘッダ＋明細の保存を`effectcommit.Runner`に接続すると、OperationID・確定記録・権限検査・確定順序が同じ操作契約で扱える。同じ内容の再送は`replayed`になり明細は2行のまま、確定記録も1件のまま、`Lookup`は書込みなしで答える（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**手書きのままなのはSQLであり、同一性と確定結果は宣言された経路に乗る。**
+13. **明細集合のダイジェストを提示すれば、明細だけの同時変更を検出できる。** 古いダイジェストでの保存は`conflict`で明細を変えず、読み直したダイジェストでは保存できる（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算し、**Go側で独自の正規化を発明しない**。ただし版番号ではないので順序・回数は分からない。
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -79,7 +80,7 @@
 | U8 | 画面生成 | 既存の`-format html`は汎用描画。`tei operation-form`は操作契約から**項目標示・入力種別・必須・業務キー・確定結果・規則**を導いて表示するが、配置・画面遷移・一覧と単票の合成は持たない | 項目単位の画面材料は契約から導ける。**画面そのものの生成（配置・遷移・複数操作の合成）は未接続** | 画面生成を同じ契約へ接続する設計。どの単位（操作・パターン・Application）で画面を導くかを決める |
 | U9 | 複数階層の一括保存 | 導出は Data ごとの`create`/`update`しか作らず、明細集合の差し替えを導出しない | 手書き能力`school.enrollment.save_all`として宣言すれば、ヘッダ＋明細を1トランザクションで保存できる（観測済み）。**同時更新の防具はヘッダの期待状態だけで、明細の版は持たない** | 明細の差し替えを導出へ載せるか、能力宣言のままにするか。明細の同時更新をどう検出するか |
 | U10 | 規則の物理的な強制 | 規則の宣言だけではDBが拒否せず、業務結果の`conflict`が起きない。`unique-index`を足して初めて`conflict`になり、索引を外すと同じ入力が`saved`になった（`TestRuleIsNotEnforcedWithoutPhysicalConstraint`） | **宣言と物理制約の両方**が要る。宣言だけでは「規則がある」と言えない | 宣言から物理制約を導出するか、宣言と制約の対応を検収するか |
-| U11 | 明細の同時変更の検出 | ヘッダの期待状態だけでは、ヘッダ値を変えない並行の明細変更を検出できない。両者が`saved`を報告し、片方の明細が後勝ちで置き換わった（`TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange`） | ヘッダCASは「呼出しの書込み集合が全部か0か」を保証するだけで、明細の直列化や鮮度は保証しない | 明細の行版または集合ダイジェストを期待状態に含めるか、ヘッダ排他を全能力の前提にするか |
+| U11 | 明細の同時変更の検出 | ヘッダの期待状態だけでは、ヘッダ値を変えない並行の明細変更を検出できない（`TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange`）。**呼出し側が明細集合のダイジェストを提示すれば検出できる**（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算する | ダイジェストは版番号ではないので、変更の前後関係や順序は分からない。提示しない呼出しはヘッダだけの比較に戻る | ダイジェストを必須にするか、明細の行版を持たせるか |
 
 **これらを「未実装」と混同しない。** U2・U3・U5 は、正しい実装を足しても宣言・契約の意味が変わらない限り保証へ進めない。
 
