@@ -65,7 +65,7 @@ func typedAbsentWorkspace(t *testing.T) string {
 	const attributes = "    attribute unitPrice type std.money\n"
 	edited := replaceOnce(t, string(data), attributes,
 		attributes+
-			"    attribute shippedOn type std.date\n"+
+
 			"    attribute deadlineOn type std.date\n")
 	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
