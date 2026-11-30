@@ -96,7 +96,7 @@ func typedRowFixture(t *testing.T) (binary, dsn string) {
 		line_number bigint not null,
 		item_code varchar not null,
 		quantity numeric(12,3) not null,
-		unit_price numeric(12,2) not null,,
+		unit_price numeric(12,2) not null,
 		shipped_on varchar
 		promised_on varchar(10),
 		deadline_on varchar(10)
