@@ -221,6 +221,7 @@ func TestMySQLTypeMapping(t *testing.T) {
 		{sqlgen.StorageVarchar, "VARCHAR(255)"},
 		{sqlgen.StorageText, "TEXT"},
 		{sqlgen.StorageDateTimeTZ, "DATETIME(6)"},
+		{sqlgen.StorageDate, "DATE"},
 		{sqlgen.StorageDecimal, "DECIMAL(18,2)"},
 		{sqlgen.StorageJSON, "JSON"},
 	}

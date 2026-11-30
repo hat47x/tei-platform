@@ -24,6 +24,8 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 		return "CLOB", nil
 	case persistence.StorageDateTimeTZ:
 		return "TIMESTAMP WITH TIME ZONE", nil
+	case persistence.StorageDate:
+		return "DATE", nil
 	case persistence.StorageDecimal:
 		return "NUMBER", nil
 	case persistence.StorageJSON:

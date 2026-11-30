@@ -29,6 +29,8 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 		return "text", nil
 	case sqlgen.StorageDateTimeTZ:
 		return "timestamptz", nil
+	case sqlgen.StorageDate:
+		return "date", nil
 	case sqlgen.StorageDecimal:
 		return "numeric(18,2)", nil
 	case sqlgen.StorageJSON:
@@ -42,7 +44,7 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	switch storage {
 	case sqlgen.StorageInt64, sqlgen.StorageVarchar, sqlgen.StorageText,
-		sqlgen.StorageDateTimeTZ, sqlgen.StorageDecimal, sqlgen.StorageJSON:
+		sqlgen.StorageDateTimeTZ, sqlgen.StorageDate, sqlgen.StorageDecimal, sqlgen.StorageJSON:
 		return true
 	default:
 		return false
