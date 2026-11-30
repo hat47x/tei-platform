@@ -163,8 +163,8 @@ func TestProjectRuleDirectReadsRecognizesPresenceLiteral(t *testing.T) {
 
 func TestProjectRuleDirectReadsRejectsInvalidTypedLiteral(t *testing.T) {
 	type testCase struct {
-		name string
-		typ OperatorInput
+		name  string
+		typ   OperatorInput
 		value string
 	}
 	for _, tc := range []testCase{
