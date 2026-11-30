@@ -238,7 +238,7 @@ func TestCollectionContractCarriesTheDetailSetAndItsStatedGaps(t *testing.T) {
 func TestSingleDataContractCarriesNoDetailSet(t *testing.T) {
 	contract, err := BuildOperationContract(collectionTestWorld(true), "order_entry", "order_entry.update.sales.order")
 	if err != nil {
-		t.Skipf("update contract unavailable: %v", err)
+		t.Fatalf("update contract unavailable: %v", err)
 	}
 	if contract.DetailSet != nil {
 		t.Fatalf("a single-Data operation carries a detailSet: %+v", contract.DetailSet)
