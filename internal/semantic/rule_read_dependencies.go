@@ -9,9 +9,11 @@ import (
 
 // RuleInputRead describes one input of a rule's declared operator, in
 // signature order. An input reads Attribute or supplies Literal, never both.
-// OfEachRow describes the declared read demand, not a completed Read.
+// Type is taken from the resolved Operator declaration. OfEachRow describes
+// the declared read demand, not a completed Read.
 type RuleInputRead struct {
 	Name      string           `json:"name"`
+	Type      OperatorInput    `json:"type"`
 	Attribute core.CanonicalID `json:"attribute,omitempty"`
 	Literal   string           `json:"literal,omitempty"`
 	IsLiteral bool             `json:"isLiteral,omitempty"`
@@ -35,6 +37,9 @@ type RuleDirectReads struct {
 	GroupBy   core.CanonicalID `json:"groupBy,omitempty"`
 	Relation  core.CanonicalID `json:"relation,omitempty"`
 	Operator  core.CanonicalID `json:"operator,omitempty"`
+	// RefutesOnSomeRows is the operator's declared partial-read witness policy,
+	// not evidence that any counterexample was actually observed.
+	RefutesOnSomeRows bool `json:"refutesOnSomeRows,omitempty"`
 	Inputs    []RuleInputRead  `json:"inputs,omitempty"`
 }
 
@@ -79,6 +84,7 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 	if contract == nil {
 		return RuleDirectReads{}, fmt.Errorf("operator rule %s uses undeclared operator %s", rule.ID, rule.Operator)
 	}
+	out.RefutesOnSomeRows = contract.RefutesOnSomeRows
 	inputs := contract.Inputs
 	if len(inputs) == 0 {
 		// Legacy one-input contracts have the same implicit input name as
@@ -125,7 +131,7 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 		if !input.Type.Valid() {
 			return RuleDirectReads{}, fmt.Errorf("operator %s input %q has unknown type %q", contract.ID, name, input.Type)
 		}
-		reading := RuleInputRead{Name: name, OfEachRow: input.OfEachRow}
+		reading := RuleInputRead{Name: name, Type: input.Type, OfEachRow: input.OfEachRow}
 		if i == 0 {
 			if _, duplicate := assignments[name]; duplicate {
 				return RuleDirectReads{}, fmt.Errorf("rule %s assigns the subject input %q a second time", rule.ID, name)
