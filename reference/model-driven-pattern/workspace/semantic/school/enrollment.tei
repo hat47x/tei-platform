@@ -42,4 +42,5 @@ capability school.enrollment.save_all {
     outcome saved school.course
     outcome conflict school.course
     effect update school.course
+    detailGuard digest
 }

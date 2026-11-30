@@ -403,11 +403,27 @@ type Capability struct {
 	Output   core.CanonicalID `json:"output,omitempty"`
 	Outcomes []Outcome        `json:"outcomes,omitempty"`
 	Effect   *DataEffect      `json:"effect,omitempty"`
+	// DetailGuard states how a multi-level save detects a concurrent change to
+	// its detail set. Empty means no guard is declared; it does not mean last
+	// write wins is acceptable. The declaration is a requirement on the binding,
+	// not proof that the binding implements it.
+	DetailGuard DetailGuardKind `json:"detailGuard,omitempty"`
 	// EmptyPolicy is the Owner-declared handling of an empty target set for
 	// this business action. Empty means "not declared; use the business-type
 	// default" (see EffectiveEmptyPolicy).
 	EmptyPolicy EmptyPolicy `json:"emptyPolicy,omitempty"`
 }
+
+// DetailGuardKind names a declared guard for a collection save's detail set.
+type DetailGuardKind string
+
+const (
+	// DetailGuardDigest requires the caller to state the digest of the detail
+	// set it read; the save applies only while that set is unchanged.
+	DetailGuardDigest DetailGuardKind = "digest"
+)
+
+func (k DetailGuardKind) Valid() bool { return k == DetailGuardDigest }
 
 // EffectRule declares a side effect that runs around a capability, and where it
 // runs. It does not change what the capability returns.
