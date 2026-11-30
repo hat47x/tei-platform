@@ -96,6 +96,10 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
+
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 	installDayRule(t, root)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying the day rule did not validate: %s%s",
@@ -163,18 +167,9 @@ func readDayRows(t *testing.T, binary, root, order string) (dayRowRead, error) {
 // shipped `tei.day.not-before`.
 func installDayRule(t *testing.T, root string) {
 	t.Helper()
-	// 1. The attribute, declared as a calendar day rather than as a moment.
-	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	data, err := os.ReadFile(dataPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const attributes = "    attribute unitPrice type std.money\n"
-	edited := replaceOnce(t, string(data), attributes,
-		attributes+"    attribute shippedOn type std.date\n")
-	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// 1. The attribute is already declared: the reference Workspace states
+	// `sales.order_line.shippedOn` of type std.date, so this installer only
+	// makes the Query return it.
 
 	// 2. The Query returns the column. Without this the reader would report the
 	// attribute as not read, which is a different state from a day.

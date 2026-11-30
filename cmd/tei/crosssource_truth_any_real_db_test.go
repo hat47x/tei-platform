@@ -60,6 +60,10 @@ func truthAnyWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"settled", "sales.order_line.settled"},
+	)
+
 	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
 	data, err := os.ReadFile(dataPath)
 	if err != nil {

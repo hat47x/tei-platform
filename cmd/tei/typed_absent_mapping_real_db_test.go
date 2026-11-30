@@ -57,6 +57,11 @@ func typedAbsentWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+		[2]string{"deadline_on", "sales.order_line.deadline_on"},
+	)
+
 	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
 	data, err := os.ReadFile(dataPath)
 	if err != nil {
@@ -65,7 +70,7 @@ func typedAbsentWorkspace(t *testing.T) string {
 	const attributes = "    attribute unitPrice type std.money\n"
 	edited := replaceOnce(t, string(data), attributes,
 		attributes+
-			"    attribute shippedOn type std.date\n"+
+
 			"    attribute deadlineOn type std.date\n")
 	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
