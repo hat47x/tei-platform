@@ -110,16 +110,7 @@ func TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres(t *testing.T) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`create table public.order_lines (
-		order_line_id bigint primary key,
-		order_id bigint not null,
-		line_number bigint not null,
-		item_code varchar not null,
-		quantity numeric(12,3) not null,
-		unit_price numeric(12,2)
-	)`); err != nil {
-		t.Fatalf("cannot create the amount table: %v", err)
-	}
+	createOrderLinesTable(t, db, orderLinesTableOptions{UnitPriceNullable: true})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	if _, err := db.Exec(`insert into public.order_lines
 		(order_line_id, order_id, line_number, item_code, quantity, unit_price) values
