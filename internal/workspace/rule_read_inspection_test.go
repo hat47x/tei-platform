@@ -10,6 +10,7 @@ import (
 	"tei/internal/ir"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -185,5 +186,73 @@ func TestInspectRelationUniqueRulePreservesMembershipDemand(t *testing.T) {
 	if perRow.Reads.Attribute != want.Attribute || perRow.Reads.Relation != "" ||
 		perRow.Reads.Kind != semantic.ValidationPositive {
 		t.Fatalf("per-row rule was confused with the relation rule: %+v", perRow.Reads)
+	}
+}
+
+// Exercise the existing Markdown authoring and Source Index path, not a
+// constructed World. The rule and its operator are distinct Source files.
+func TestInspectCrossSourceMarkdownRuleDirectReads(t *testing.T) {
+	root, _, _ := copyRuleMarkdownFixture(t)
+	writeSource(t, root, "tei.workspace.yaml", []byte(
+		"workspace: tei_md_rule\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\n"))
+	writeSource(t, root, "semantic/sales/aa-operator.tei.md", []byte(
+		"# 演算子\n\n```tei\nnamespace sales\n\noperator sales.every_at_most:\n"+
+			"  takes value: number of each row\n  takes limit: number\n```\n"))
+	const path = "semantic/sales/zz-rule.tei.md"
+	const ruleID = "sales.order.lines.quantity_at_most_5"
+	before := "# 規則\n\n```tei\nnamespace sales\n\nrule " + ruleID + ":\n" +
+		"  sales.order_line.quantity is sales.every_at_most limit: 5 per sales.order.lines\n```\n"
+	writeSource(t, root, path, []byte(before))
+
+	inspect := func(source, literal string) workspace.RuleReadInspection {
+		t.Helper()
+		loaded, err := workspace.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ds := validation.Validate(loaded.World); validation.HasErrors(ds) {
+			t.Fatalf("authored rule is not valid: %+v", ds)
+		}
+		index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := workspace.InspectRuleDirectReads(loaded.World, index, core.CanonicalID(ruleID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := semantic.RuleDirectReads{
+			Rule: ruleID, Kind: semantic.ValidationOperator,
+			Attribute: "sales.order_line.quantity", Relation: "sales.order.lines",
+			Operator: "sales.every_at_most",
+			Inputs: []semantic.RuleInputRead{
+				{Name: "value", Type: semantic.OperatorInputNumber, Attribute: "sales.order_line.quantity", OfEachRow: true},
+				{Name: "limit", Type: semantic.OperatorInputNumber, Literal: literal, IsLiteral: true},
+			},
+		}
+		if !reflect.DeepEqual(got.Reads, want) {
+			t.Fatalf("cross-source direct reads changed: got=%+v want=%+v", got.Reads, want)
+		}
+		rng := got.Declaration.Range
+		if got.Declaration.ArtifactPath != path || got.Declaration.Role != sourceindex.RoleDefinition ||
+			rng.Start.Offset < 0 || rng.End.Offset > len(source) || rng.Start.Offset >= rng.End.Offset ||
+			source[rng.Start.Offset:rng.End.Offset] != ruleID {
+			t.Fatalf("definition must point to the rule's original identifier bytes: %+v", got.Declaration)
+		}
+		return got
+	}
+	first := inspect(before, "5")
+	// Edit both prose and the authored constant in the user's independent
+	// Workspace. Reload; the identity survives, but neither the old location
+	// nor the old input binding is a substitute for the new observation.
+	after := strings.Replace(before, "# 規則\n", "# 規則\n\n上限の説明を追記。\n", 1)
+	after = strings.Replace(after, "limit: 5", "limit: 6", 1)
+	writeSource(t, root, path, []byte(after))
+	second := inspect(after, "6")
+	if first.Declaration.Range.Start.Offset == second.Declaration.Range.Start.Offset {
+		t.Fatal("source edit did not move the definition anchor")
+	}
+	if first.Reads.Inputs[1].Literal != "5" {
+		t.Fatal("a prior inspection was mutated by a new Load")
 	}
 }
