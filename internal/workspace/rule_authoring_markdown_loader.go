@@ -280,7 +280,12 @@ func attachOperatorCases(r *Result) error {
 						// The single-value form states its cell in Value, and the
 						// one input's type decides how it is written.
 						cell := example.Value.Value
-						if !semantic.IsOperatorCaseNotFetchedWord(cell) {
+						// Section 8.3: a blank cell states that the input holds
+						// no value rather than a value of the declared type, so
+						// the type's parser is not asked. The word for "not
+						// read" has its own spelling and is skipped for the same
+						// reason.
+						if !example.Value.ValueHoldsNoValue && !semantic.IsOperatorCaseNotFetchedWord(cell) {
 							if _, err := semantic.ParseOperatorInputValue(inputTypes["value"], cell); err != nil {
 								span := example.ValueSpan
 								if span == (syntax.Anchor{}) {

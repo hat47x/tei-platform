@@ -32,7 +32,35 @@ type OperatorCase struct {
 	// the declaration gave. It is set only for a multi-input example; a
 	// single-input example leaves it empty and uses Value, so its JSON is
 	// unchanged.
+	//
+	// An input whose cell was empty is stated here with RowCellNoValue (the
+	// empty text): the input is named, so it is not a missing column, and it
+	// holds no value rather than a value the type's parser should read
+	// (section 8.3). The map's key says the input was stated; the text says
+	// what it stated.
 	Inputs map[string]string `json:"inputs,omitempty"`
+	// ValueHoldsNoValue says the single-value form's value cell was empty, so
+	// the one input holds no value (section 8.3). It is a field of its own
+	// because an empty Value cannot be told apart from a Value nobody set, and
+	// the two say different things: a blank cell is "holds no value", not
+	// "unset".
+	ValueHoldsNoValue bool `json:"valueHoldsNoValue,omitempty"`
+}
+
+// HoldsNoValueInputs returns the names of the inputs this example says hold no
+// value (section 8.3). A single-value example names its one input "value",
+// which is the name the table's single-value form gives it.
+func (c OperatorCase) HoldsNoValueInputs() []string {
+	var names []string
+	if c.ValueHoldsNoValue {
+		names = append(names, "value")
+	}
+	for name, text := range c.Inputs {
+		if text == RowCellNoValue {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // OperatorExpect is the answer an example states. Section 8 lets an example

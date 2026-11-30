@@ -79,7 +79,9 @@ func TestOperatorCasesTableRefusals(t *testing.T) {
 		{"operator without a namespace", table("<!-- tei: cases of op -->", header, "| 1 | satisfied |"), "op -->", "not a qualified canonical id"},
 		{"no expect column", table(mark, "| value | note |", "| 1 | x |"), "<!-- tei:", "needs the column \"expect\""},
 		{"column written twice", table(mark, "| value | value | expect |", "| 1 | 1 | satisfied |"), "value | value |", "more than once"},
-		{"empty value", table(mark, header, "|  | satisfied |"), "|  | satisfied", "value cell is empty"},
+		// (an empty value cell is no longer refused here: section 8.3 reads it
+		// as "holds no value", and whether that answer can be checked is
+		// decided where the signature is known)
 		{"empty expectation", table(mark, header, "| 1 |  |"), "| 1 |  |", "no expected result"},
 		{"expectation in other words", table(mark, header, "| 1 | ok |"), "ok |", "satisfied or not-satisfied"},
 		{"expectation with a space", table(mark, header, "| 1 | not satisfied |"), "not satisfied", "satisfied or not-satisfied"},
@@ -182,21 +184,31 @@ func TestOperatorCasesTableRefusesTheSamePerInputExampleTwice(t *testing.T) {
 }
 
 // A blank cell states nothing. It must not be read as zero.
-func TestOperatorCasesTableRefusesABlankInputCell(t *testing.T) {
+func TestOperatorCasesTableCarriesABlankInputCell(t *testing.T) {
+	// Section 8.3: a blank cell says the named input holds no value. The table
+	// is read, and the input is carried with the no-value text; the answer the
+	// example states is checked later, where the signature says whether an
+	// absent value can be answered at all.
 	src := "<!-- tei: cases of sales.within -->\n" +
 		"| value | low | high | expect |\n" +
 		"| --- | --- | --- | --- |\n" +
-		"| 3 |  | 5 | satisfied |\n"
+		"| 3 |  | 5 | undecided |\n"
 	document, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	_, err = syntax.ParseOperatorCasesTable(document.Tables[0])
-	var parseErr *syntax.ParseError
-	if !errors.As(err, &parseErr) {
-		t.Fatalf("a blank input cell was accepted or unlocated: %v", err)
+	cases, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+	if err != nil {
+		t.Fatalf("a blank input cell was refused: %v", err)
 	}
-	if !strings.Contains(parseErr.Msg, "is empty") {
-		t.Fatalf("message=%q, want the empty-cell refusal", parseErr.Msg)
+	if len(cases.Cases) != 1 {
+		t.Fatalf("got %d examples, want 1", len(cases.Cases))
+	}
+	names := cases.Cases[0].Value.HoldsNoValueInputs()
+	if len(names) != 1 || names[0] != "low" {
+		t.Fatalf("the blank cell is carried as %v, want the input %q", names, "low")
+	}
+	if got := cases.Cases[0].Value.Inputs["high"]; got != "5" {
+		t.Fatalf("the stated input was not kept: %q", got)
 	}
 }

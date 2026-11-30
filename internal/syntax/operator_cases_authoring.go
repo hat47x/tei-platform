@@ -128,15 +128,20 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 		repeatedAt := valueSpan
 		if singleValue {
 			valueCell := row[valueIndex]
-			if valueCell.Text == "" {
-				return out, cellError(valueCell, "the value cell is empty; an example without a value is not read as zero or as \"no value\"")
-			}
 			// The single-value form names the one input by its own name, and
 			// that input may be a presence input, whose cell states one of two
 			// words rather than a decimal. The word is carried here and read
 			// against the input's type at the Workspace, where the signature is
 			// known.
-			if semantic.IsOperatorCasePresenceWord(valueCell.Text) {
+			if valueCell.Text == "" {
+				// Section 8.3: an empty cell states that the input holds no
+				// value. It is not zero and not "not read"; whether that answer
+				// can be checked against an implementation is decided where the
+				// signature is known, not here.
+				example = semantic.OperatorCase{ValueHoldsNoValue: true, Satisfied: satisfied, Expected: expected}
+				valueSpan = valueCell.Anchor
+				repeatedAt = valueCell.Anchor
+			} else if semantic.IsOperatorCasePresenceWord(valueCell.Text) {
 				example = semantic.OperatorCase{Inputs: map[string]string{"value": valueCell.Text}, Satisfied: satisfied, Expected: expected}
 				inputSpans["value"] = valueCell.Anchor
 				// The repeated example is reported at the cell the author wrote,
@@ -173,7 +178,12 @@ func ParseOperatorCasesTable(table MarkdownTable) (OperatorCasesAuthoring, error
 			for _, name := range names {
 				cell := row[columns[name]]
 				if cell.Text == "" {
-					return out, cellError(cell, fmt.Sprintf("the cell for input %q is empty; every input the table names states a value, and an unread value is not written as blank", name))
+					// Section 8.3: the column is named, so the input is stated;
+					// the empty text says it holds no value. A missing column
+					// would be a different thing and is already refused.
+					example.Inputs[name] = semantic.RowCellNoValue
+					inputSpans[name] = cell.Anchor
+					continue
 				}
 				// A presence input reads whether the attribute holds a value,
 				// not the value itself, so its cell states one of two words

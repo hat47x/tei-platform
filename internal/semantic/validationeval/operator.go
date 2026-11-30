@@ -342,6 +342,12 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 	return nil
 }
 
+// ErrOperatorExampleHoldsNoValue marks an example that states an answer for an
+// input the table leaves blank. Section 8.3 reads a blank cell as "holds no
+// value", and section 5 says an implementation is asked only about the values
+// it is given, so such an example cannot be checked against one.
+var ErrOperatorExampleHoldsNoValue = fmt.Errorf("the example states an answer for an absent value")
+
 // checkOperatorCases asks the implementation about every example the contract
 // states and refuses the implementation at the first different answer.
 //
@@ -361,6 +367,17 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 		if example.Answer() == semantic.OperatorExpectUndecided {
 			continue
 		}
+		// Section 8.3 and section 5: a blank cell says the input holds no
+		// value. What an absent value answers depends on the reader's rule (a
+		// declared reading, or "undecided"), and an implementation is asked
+		// only about the values it is given. So an example that states
+		// satisfied or not-satisfied for an absent input states an answer this
+		// check cannot ask for, and is refused with that reason rather than
+		// parsed as a value of the input's type.
+		for _, name := range example.HoldsNoValueInputs() {
+			return fmt.Errorf("operator %s has an example whose input %q holds no value; an implementation is asked only about the values it is given, so an example that states %s for an absent value cannot be checked against it: %w",
+				contract.ID, name, string(example.Answer()), ErrOperatorExampleHoldsNoValue)
+		}
 		// An example states either one value or one value per declared input.
 		// Which form it uses must match the signature: a multi-input example
 		// read as a single value would leave the other inputs unstated, and a
@@ -374,7 +391,8 @@ func checkOperatorCases(contract semantic.Operator, implementation OperatorImple
 				// name, not a multi-input example.
 				if len(example.Inputs) == 1 {
 					if value, ok := example.Inputs[inputs[0].Name]; ok {
-						example = semantic.OperatorCase{Value: value, Satisfied: example.Satisfied, Expected: example.Expected}
+						example = semantic.OperatorCase{Value: value, Satisfied: example.Satisfied, Expected: example.Expected,
+							ValueHoldsNoValue: value == semantic.RowCellNoValue}
 					} else {
 						return fmt.Errorf("TEI_OPERATOR_EXAMPLE_SHAPE_MISMATCH: operator %s declares the input %q, but an example states %s",
 							contract.ID, inputs[0].Name, operatorExampleNames(example.Inputs))

@@ -1,9 +1,9 @@
 package syntax_test
 
 import (
-	"strings"
 	"testing"
 
+	"tei/internal/semantic"
 	"tei/internal/syntax"
 )
 
@@ -16,23 +16,28 @@ import (
 //
 // These expectations are drawn from section 8.3 and from that explicit stop,
 // not from the code.
-func TestCaseTableRefusesABlankCellInTheOneRecordForm(t *testing.T) {
+func TestCaseTableCarriesABlankCellInTheOneRecordForm(t *testing.T) {
+	// Section 8.3: an empty cell states that the input holds no value, in the
+	// one-record form as well as the row-set form. The cell is still refused
+	// when the example states an answer an implementation would have to
+	// decide from that absent value; that refusal is about the answer, not
+	// about the blank itself, so it is stated where the signature is known.
 	for _, tc := range []struct {
-		name string
-		src  string
-		want string
+		name    string
+		src     string
+		wantKey string
 	}{
 		{
 			name: "single-value form",
 			src: "<!-- tei: cases of sales.non_negative -->\n" +
-				"| value | expect |\n| --- | --- |\n|  | satisfied |\n",
-			want: "value cell is empty",
+				"| value | expect |\n| --- | --- |\n|  | undecided |\n",
+			wantKey: "value",
 		},
 		{
 			name: "multi-input form",
 			src: "<!-- tei: cases of sales.mixed -->\n" +
-				"| value | limit | expect |\n| --- | --- | --- |\n| 5 |  | satisfied |\n",
-			want: `the cell for input "limit" is empty`,
+				"| value | limit | expect |\n| --- | --- | --- |\n| 5 |  | undecided |\n",
+			wantKey: "limit",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,25 +45,63 @@ func TestCaseTableRefusesABlankCellInTheOneRecordForm(t *testing.T) {
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
-			_, err = syntax.ParseOperatorCasesTable(document.Tables[0])
-			if err == nil {
-				t.Fatal("a blank cell was accepted")
+			cases, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+			if err != nil {
+				t.Fatalf("a blank cell was refused: %v", err)
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("the refusal does not say %q: %v", tc.want, err)
+			if len(cases.Cases) != 1 {
+				t.Fatalf("got %d examples, want 1", len(cases.Cases))
 			}
-			// The refusal names the cell, so the author is sent to the place
-			// that has to change.
-			if !strings.Contains(err.Error(), "limit") && !strings.Contains(err.Error(), "value") {
-				t.Fatalf("the refusal does not name the cell's input: %v", err)
+			names := cases.Cases[0].Value.HoldsNoValueInputs()
+			if len(names) != 1 || names[0] != tc.wantKey {
+				t.Fatalf("the blank cell is carried as %v, want the input %q", names, tc.wantKey)
+			}
+			// The blank is "holds no value", not "not read": the word has its
+			// own spelling and the two must stay apart (section 8.3).
+			if cases.Cases[0].Value.Inputs != nil {
+				if got := cases.Cases[0].Value.Inputs[tc.wantKey]; got != semantic.RowCellNoValue {
+					t.Fatalf("the blank cell is carried as %q, not as the no-value text", got)
+				}
 			}
 		})
 	}
 }
 
-// The row-set form states the same writing as a row that holds no value: the
-// empty cell is accepted and carried as the empty text, which the Workspace
-// reads as "no value" rather than as zero.
+// A text input tells a blank cell from "" (a zero-length text): the first
+// holds no value, the second is a value. Section 8.3 keeps the two apart, so
+// the writing has to differ.
+func TestABlankCellAndAnEmptyTextAreDifferentStates(t *testing.T) {
+	for _, tc := range []struct {
+		name, cell string
+		noValue    bool
+	}{
+		{"a blank cell", "", true},
+		{"an empty text", `""`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "<!-- tei: cases of sales.text_operator -->\n" +
+				"| value | expect |\n| --- | --- |\n| " + tc.cell + " | undecided |\n"
+			document, err := syntax.ScanTEIMarkdownDocument(src)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			cases, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+			if err != nil {
+				t.Fatalf("example refused: %v", err)
+			}
+			names := cases.Cases[0].Value.HoldsNoValueInputs()
+			if got := len(names) == 1; got != tc.noValue {
+				t.Fatalf("HoldsNoValueInputs()=%v, want a no-value input: %t", names, tc.noValue)
+			}
+			if !tc.noValue {
+				if got := cases.Cases[0].Value.Value; got != `""` {
+					t.Fatalf("the empty text was not kept as written: %q", got)
+				}
+			}
+		})
+	}
+}
+
 func TestCaseTableAcceptsABlankCellInTheRowSetForm(t *testing.T) {
 	const src = "<!-- tei: cases of sales.every_at_most expecting satisfied -->\n" +
 		"| value | limit |\n| --- | --- |\n| 2 |  |\n"

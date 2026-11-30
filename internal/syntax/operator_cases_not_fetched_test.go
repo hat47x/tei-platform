@@ -55,14 +55,29 @@ func TestCaseTableMultiInputFormCarriesANotFetchedCell(t *testing.T) {
 
 // An empty cell is still refused: section 8.3 writes "not read" with the word,
 // and a cell nobody wrote is not a value anybody stated.
-func TestCaseTableStillRefusesAnEmptyCell(t *testing.T) {
+func TestCaseTableCarriesAnEmptyCellAsNoValue(t *testing.T) {
+	// Section 8.3: an empty cell states that the input holds no value. The
+	// multi-input table names the column, so the input is stated; the empty
+	// text says what it stated. It is not a missing column (that is refused
+	// elsewhere) and not the word for "not read".
 	const src = "<!-- tei: cases of sales.mixed -->\n" +
 		"| value | limit | expect |\n| --- | --- | --- |\n| 5 |  | undecided |\n"
 	document, err := syntax.ScanTEIMarkdownDocument(src)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	if _, err := syntax.ParseOperatorCasesTable(document.Tables[0]); err == nil {
-		t.Fatal("an empty cell was accepted")
+	cases, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+	if err != nil {
+		t.Fatalf("an empty cell was refused: %v", err)
+	}
+	if len(cases.Cases) != 1 {
+		t.Fatalf("got %d examples, want 1", len(cases.Cases))
+	}
+	names := cases.Cases[0].Value.HoldsNoValueInputs()
+	if len(names) != 1 || names[0] != "limit" {
+		t.Fatalf("the empty cell is not carried as a no-value input: %v", names)
+	}
+	if got := cases.Cases[0].Value.Inputs["value"]; got != "5" {
+		t.Fatalf("the stated value was not kept: %q", got)
 	}
 }

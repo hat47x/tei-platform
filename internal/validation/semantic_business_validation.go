@@ -235,6 +235,14 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 							stated = append(stated, value)
 							continue
 						}
+						if value == semantic.RowCellNoValue {
+							// Section 8.3: a blank cell states that the input
+							// holds no value. It is not written as a value of
+							// any type, so the type's parser is not asked; it
+							// is carried as the state it states.
+							stated = append(stated, value)
+							continue
+						}
 						// A presence input reads whether the attribute holds a
 						// value, so its cell states one of two words instead of a
 						// decimal. A word in a cell of another type is refused
@@ -302,6 +310,11 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 						))
 						continue
 					}
+				} else if example.ValueHoldsNoValue {
+					// Section 8.3: the single value cell is blank, which states
+					// that the input holds no value rather than a value of the
+					// declared type, so the type's parser is not asked.
+					stated = append(stated, example.Value)
 				} else if _, err := semantic.ParseOperatorInputValue(inputTypes["value"], example.Value); err != nil {
 					out = append(out, errFor(
 						operatorSubject,
