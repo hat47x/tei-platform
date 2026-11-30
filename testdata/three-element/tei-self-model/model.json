@@ -1356,6 +1356,33 @@
       "compositeKey": [
         "value"
       ]
+    },
+    {
+      "id": "diffInputProblem",
+      "name": "Diff input problem",
+      "description": "DiffInputProblem: one side of a comparison whose model does not pass validate. Side names before or after, ModelId names the document, and Codes are the failing error codes. The comparison still runs; this only says the input is not sound.",
+      "attributes": [
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text"
+        },
+        {
+          "id": "codes",
+          "name": "Codes",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "side",
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -1495,6 +1522,10 @@
         },
         {
           "dataId": "ambiguousIdentity",
+          "operations": "R"
+        },
+        {
+          "dataId": "diffInputProblem",
           "operations": "R"
         }
       ]

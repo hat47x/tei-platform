@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"tei/internal/reacandidate"
+	"tei/internal/threeelement"
 )
 
 const reaCandidatesEnvelopeVersion = "tei.cli.three-element.rea-candidates/v0"
@@ -132,6 +133,7 @@ func runThreeElementREACandidates(args []string, out io.Writer) (int, error) {
 	return writeReaIntakeResponse(out, reaIntakeResponse{
 		SchemaVersion: reaCandidatesEnvelopeVersion,
 		OK:            true,
+		OKScope:       threeelement.OKScopeProjectionProducedOnly,
 		Result: reaCandidatesResult{
 			RawEvidenceFingerprint: fmt.Sprintf("sha256:%x", sha256.Sum256(raw)),
 			CandidateSet:           set,
