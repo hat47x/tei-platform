@@ -100,12 +100,12 @@ func PlanRequiredCell(content []byte, dataID, attributeID string, required bool)
 	after = append(after, newValue...)
 	after = append(after, content[end:]...)
 	return RequiredCellPlan{
-		Start: start,
-		End: end,
-		Before: cell.Text,
-		After: newValue,
+		Start:             start,
+		End:               end,
+		Before:            cell.Text,
+		After:             newValue,
 		BeforeFingerprint: sourceindex.Fingerprint(content),
-		AfterFingerprint: sourceindex.Fingerprint(after),
-		afterBytes: after,
+		AfterFingerprint:  sourceindex.Fingerprint(after),
+		afterBytes:        after,
 	}, nil
 }

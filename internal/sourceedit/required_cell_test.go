@@ -69,7 +69,7 @@ func TestRequiredCellPlanRejectsMissingOrAmbiguousTarget(t *testing.T) {
 	base := []byte(testRequiredDataTable)
 	for _, tc := range []struct {
 		name, data, attr string
-		source []byte
+		source           []byte
 	}{
 		{name: "wrong-data", data: "studio.other", attr: "studio.inspection_response.snapshot_fingerprint", source: base},
 		{name: "wrong-attribute", data: "studio.inspection_response", attr: "studio.inspection_response.unknown", source: base},
