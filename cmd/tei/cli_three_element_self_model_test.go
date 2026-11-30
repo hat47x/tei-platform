@@ -363,3 +363,81 @@ func TestSelfModelEvidenceAttributesAreDeclaredAsObjects(t *testing.T) {
 		}
 	}
 }
+
+// The three read-only subcommands that project their own output types must
+// describe those types too. Before this, the self-description stopped at the
+// model document: it described the input of crud-snapshot, crud-cell and
+// cross-reference but not what those commands answer with (#6113).
+func TestSelfModelDescribesTheProjectedOutputTypes(t *testing.T) {
+	model := loadSelfModel(t)
+	dataByID, fnByID, _ := model.Index()
+
+	// Every Function must read at least one Data beyond the model document, so
+	// the description is not "reads the model" repeated nine times.
+	for _, fn := range model.FunctionElements {
+		projected := 0
+		for _, op := range fn.Operations {
+			if op.DataID == "threeElementModel" {
+				continue
+			}
+			if _, ok := dataByID[op.DataID]; !ok {
+				t.Errorf("%s reads undeclared data %q", fn.ID, op.DataID)
+			}
+			projected++
+		}
+		if projected == 0 {
+			t.Errorf("%s describes no projected output type", fn.ID)
+		}
+	}
+
+	// The three projection-heavy commands must name their own types.
+	for _, tc := range []struct {
+		command string
+		types   []string
+	}{
+		{"crudSnapshot", []string{"crudSnapshotProjection", "crudTableRow", "crudCellOrigin"}},
+		{"crudCell", []string{"crudCellInspection", "crudFactOccurrence"}},
+		{"crossReference", []string{
+			"businessFunctionCrossReference", "functionDataCrossReference",
+			"businessDataCrossReference", "dataDataCrossReference"}},
+	} {
+		fn, ok := fnByID[tc.command]
+		if !ok {
+			t.Fatalf("Function element %q missing", tc.command)
+		}
+		reads := map[string]bool{}
+		for _, op := range fn.Operations {
+			reads[op.DataID] = true
+		}
+		for _, want := range tc.types {
+			if !reads[want] {
+				t.Errorf("%s does not describe its output type %q", tc.command, want)
+			}
+		}
+	}
+}
+
+// The parallel-relation guarantee must survive in the description: the relation
+// id is what keeps two relations that agree on endpoints apart.
+func TestSelfModelDataDataCrossReferenceNamesTheRelationID(t *testing.T) {
+	model := loadSelfModel(t)
+	for _, data := range model.DataElements {
+		if data.ID != "dataDataCrossReference" {
+			continue
+		}
+		ids := map[string]bool{}
+		for _, attr := range data.Attributes {
+			ids[attr.ID] = true
+		}
+		for _, want := range []string{"sourceId", "relationId", "targetId"} {
+			if !ids[want] {
+				t.Fatalf("dataDataCrossReference does not declare %q, so parallel relations cannot be told apart", want)
+			}
+		}
+		if !strings.Contains(strings.ToLower(data.Description), "relationid") {
+			t.Fatalf("the description does not explain the relation id")
+		}
+		return
+	}
+	t.Fatalf("dataDataCrossReference is not described")
+}
