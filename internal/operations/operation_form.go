@@ -45,6 +45,10 @@ type FormField struct {
 	ReadOnly bool             `json:"readOnly,omitempty"`
 	Key      bool             `json:"key,omitempty"`
 	Values   []string         `json:"values,omitempty"`
+	// Role carries the contract's role when it is not a plain attribute. A
+	// detail-set field is a set of rows, so a screen must not render it as a
+	// scalar control.
+	Role string `json:"role,omitempty"`
 }
 
 // FormAction is one confirmed outcome a screen may show as a result.
@@ -113,6 +117,16 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 			Required: input.Required,
 			Key:      keyed[input.Attribute],
 			Values:   values[input.Type],
+		}
+		// A detail set is a set of rows, not a scalar. Its control says so, and
+		// its label falls back to the reader-facing name of the relation so the
+		// form does not show a blank control.
+		if input.Role == "detail-set" {
+			field.Control = "detail-set"
+			field.Role = "detail-set"
+			if field.Label == "" {
+				field.Label = fallbackLabel(input.Attribute)
+			}
 		}
 		// An update whose writable scope the contract did not derive shows its
 		// business key read-only; a derived scope is carried by the scope fields
@@ -269,4 +283,16 @@ func labelOf(attribute semantic.Attribute) string {
 		return attribute.Symbol
 	}
 	return string(attribute.ID)
+}
+
+// fallbackLabel is the last dot-separated segment of an ID, used when the World
+// declares no display name. It is a label of last resort, not a translation.
+func fallbackLabel(id core.CanonicalID) string {
+	raw := string(id)
+	for i := len(raw) - 1; i >= 0; i-- {
+		if raw[i] == '.' {
+			return raw[i+1:]
+		}
+	}
+	return raw
 }

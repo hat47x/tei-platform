@@ -317,6 +317,30 @@ level serializable:    saved=1 conflict=1 execution-failure=0 final status="susp
 
 **言えないこと。** これは既定の`concurrency: expected-state`の適用限界を示すものであり、他の分離水準で新しい保証が増えたわけではない。`read-committed`でも期待状態の比較が効くのは、比較が単一文の`WHERE`にあるためであり、複数文にまたがる判断は同じようには守られない。
 
+### 7.10 複数階層の保存を導出へ載せる（2026-11-30 追加）
+
+これまでヘッダ＋明細の保存は**手書き能力**としてしか存在せず、標準の操作面は明細集合の差し替えを導出していなかった。宣言から導出できる条件を絞って測った。
+
+```text
+$ go run ./cmd/tei operations -workspace reference/model-driven-pattern/workspace
+"id": "roster.save_collection.school.course",
+"kind": "save_collection",
+"binding": "school.enrollment.save_all",
+"concurrency": "expected-state",
+"inputs": ["school.course.course_id", "school.course.enrollments"],
+"effects": ["update:school.course", "replace:school.course.enrollments"]
+```
+
+| 宣言の状態 | 導出 |
+| --- | --- |
+| ヘッダに many 関係があり、`effect update <ヘッダ>` かつ明細Dataを受け取る能力がある | **`save_collection`を導出**（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`） |
+| many 関係はあるが、その能力が宣言されていない | 導出しない（`TestNoCollectionOperationWithoutADeclaredCapability`）。**明細の差し替え方法を発明しない** |
+| 能力はあるがヘッダにキーがない | 導出せず`missing-semantics`の欠落を返す（`TestCollectionOperationNeedsAHeaderKey`） |
+
+**導出が言うこと。** 1つの宣言済み能力がヘッダと明細集合を保存する、という事実だけ。**導出が言わないこと**は`basis`に書く——明細の期待状態、ダイジェスト、確定記録は導出していない。それらは§7.3・§7.4で手書き経路として観測済みだが、導出された`save_collection`にはまだ接続していない。
+
+`operation-contract`は明細集合を`role: detail-set`で返し、`operation-form`はスカラー入力ではなく集合の入力として描く（`textarea`＋型）。**明細を1個のテキスト欄として描かない**。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

@@ -84,6 +84,7 @@ go test ./reference/model-driven-pattern/verification -count=1 -v
 | 例7 関連の全件性 | `TestRelationOwnedParentKeyGetsCompleteCoverage` | 関係専用の親キー列＋単表等値読み＋`covers`宣言で`coverage: complete`。窓関数・LIMIT・VIEW・RLSは`partial`のまま |
 | 例8 外部作用の受信確認 | `TestExternalAcknowledgementIsSeparateFromTheLocalEffect` | ローカル確定＋受信確認ありは`notified`。受信確認が欠けると`not_sent`で、ローカル行は実在したまま`receiverAck=missing`。`Lookup`はローカルにしか答えない |
 | 例9 分離水準の比較 | `TestExpectedStateUpdateUnderOtherIsolationLevels` / `TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation` | 期待状態の比較は4水準で同じ業務結果。比較を持たない更新は低い水準で後勝ち、高い水準で`40001` |
+| 例10 複数階層の導出 | `TestCollectionOperationIsDerivedFromOneDeclaredCapability` | ヘッダの many 関係＋`effect update`＋明細を受け取る能力で `save_collection` を導出。能力が無ければ導出しない。契約は明細集合を `role: detail-set` で返す |
 | 例5 一括保存の操作同一性 | `TestAggregateSaveCarriesIdentityAndSurvivesRetry` | 初回は`saved`でヘッダ・明細2行・確定記録1件を別接続で確認。同じ内容の再送は`replayed`で明細2行・確定記録1件のまま。`Lookup`は書込みなしで答える。古い期待値は`conflict`でヘッダ不変 |
 | 例4 ヘッダ＋明細の一括保存 | `TestCollectionSaveIsOneTransaction` | ヘッダの改名・明細3行の差し替え・明細1行への差し替え・重複学生での規則違反（全ロールバック）・古いヘッダ期待値での拒否・明細0行。すべて別接続で再読取 |
 
@@ -112,7 +113,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U6 | 確定結果の対応付け | `replayed`を「送信済み」ではなく`not_sent`とするのはこの参照の読み | 製品の処分対応は未承認 |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |
 | U8 | 画面生成 | `-format html`は既存の汎用描画。宣言から生成した画面ではない | 画面生成の接続は別段階 |
-| U9 | 複数階層の一括保存 | 導出は Data ごとの `create`/`update` しか作らず、「明細集合の差し替え」を導出しない | 手書き能力 `school.enrollment.save_all` として宣言し、ヘッダの期待状態だけを同時更新の防具にする。**明細の版管理は無い** |
+| U9 | 複数階層の一括保存 | ヘッダに many 関係があり、`effect update <ヘッダ>`で明細Dataを受け取る能力が宣言されていれば `save_collection` を導出する（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`）。能力が無ければ導出しない。**導出は「1つの能力がヘッダと明細を保存する」ことだけで、明細の期待状態・ダイジェスト・確定記録は導出していない** | 2階層のみ。手書き経路の保証（例4〜例8）は導出操作にまだ接続していない |
 | U10 | 規則の物理的な強制 | 明細の重複学生は `unique-index` が無ければDBが拒否せず、業務結果 `conflict` が起きない。索引を外すと同一入力が `saved` で2行保存された | 規則の宣言と物理制約の両方が要る。宣言だけでは強制されない |
 | U11 | 明細の同時変更の検出 | ヘッダ値を変えない2つの並行保存が両方 `saved` を報告し、明細は後勝ちで片方だけが残る（ヘッダだけの比較）。**呼出し側が明細集合のダイジェストを提示すれば`conflict`で検出できる**（例6） | ヘッダだけの期待状態は明細の鮮度を保証しない。ダイジェストは検出できるが版番号ではない |
 | U12 | 差し替えの冪等性 | 多階層の一括保存に`effectcommit.Runner`を接続すると、同一内容の再送は`replayed`で二重適用にならない（観測済み）。**内容が変わった再送を新操作とする規約と、明細の版を期待状態に含めるかは未決** | 手書きのままなのはSQLだけ。同一性と確定結果は宣言された経路に乗る |

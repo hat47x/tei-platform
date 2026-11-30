@@ -68,6 +68,7 @@
 16. **外部作用の受信確認は、ローカルの確定記録と分けて観測できる。** 受信確認は受信側の記録に書き、Runnerのトランザクションに含めない。受信確認が欠けた場合、ローカル効果は残ったまま`not_sent`と報告し、`localEffect=committed`と`receiverAck=missing`を同時に示す。`Lookup`はローカルの確定記録にしか答えない（`TestExternalAcknowledgementIsSeparateFromTheLocalEffect`）。**「ローカルで確定した」を「外部が受け取った」と読み替えない。**
 17. **方言差を、能力×プロバイダの対応表として読める。** `tei provider-capabilities` が、このバイナリが構成している能力（Desired Physical生成・Migration生成・Contract Query実行・関係クエリ実行・カタログ読取り）を postgres/oracle/sqlite ごとに返す。未対応の行は理由つきで返し、呼出し側は**失敗の再試行ではなく答えとして読む**（`TestProviderCapabilitiesMatchWhatTheCompositionImplements`）。**表は「構成しているもの」であり、`supported`行は特定DBでの観測を意味しない。**
 18. **期待状態の比較による更新は、測った4つの分離水準すべてで同じ業務結果になる。** default・read-committed・repeatable-read・serializable のいずれでも`saved`1件・`conflict`1件で、行は片方の状態になる。**比較を持たない更新は水準で変わる**（後勝ち、または`40001`の実行時失敗で、分割はスケジュール依存）。これは比較が**単一文の`WHERE`**にあるためであり、複数文にまたがる判断には及ばない（`TestExpectedStateUpdateUnderOtherIsolationLevels`・`TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation`）。
+19. **複数階層の保存も、宣言から操作として導出できる。** ヘッダに many 関係があり、`effect update <ヘッダ>`で明細Dataを受け取る能力が宣言されていれば、`save_collection`が入力（ヘッダのキー＋明細集合）・効果（ヘッダの更新＋明細集合の差し替え）・`concurrency: expected-state`・bindingを伴って導出される。能力が無ければ導出しない（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`・`TestNoCollectionOperationWithoutADeclaredCapability`・`TestCollectionOperationNeedsAHeaderKey`）。**導出が言うのは「1つの宣言済み能力がヘッダと明細を保存する」ことだけであり、明細の期待状態・ダイジェスト・確定記録は導出していない。**
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -83,7 +84,7 @@
 | U6 | 確定結果の対応付け | `replayed`を`not_sent`とするのは参照実装の読みで、製品の処分対応は未承認 | 再送が新しい送信でないことは区別できる | 結末語彙と処分の承認（A2） |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用は`security.authorize`の成功結果のみ | 失効時の拒否とeffect無しは観測。失効とcommitの線形化は未実測 | 権限正本と効果が同一DBにあることの適合試験 |
 | U8 | 画面生成 | 既存の`-format html`は汎用描画。`tei operation-form`は操作契約から**項目標示・入力種別・必須・業務キー・確定結果・規則**を導いて表示するが、配置・画面遷移・一覧と単票の合成は持たない | 項目単位の画面材料は契約から導ける。**画面そのものの生成（配置・遷移・複数操作の合成）は未接続** | 画面生成を同じ契約へ接続する設計。どの単位（操作・パターン・Application）で画面を導くかを決める |
-| U9 | 複数階層の一括保存 | 導出は Data ごとの`create`/`update`しか作らず、明細集合の差し替えを導出しない | 手書き能力`school.enrollment.save_all`として宣言すれば、ヘッダ＋明細を1トランザクションで保存できる（観測済み）。**同時更新の防具はヘッダの期待状態だけで、明細の版は持たない** | 明細の差し替えを導出へ載せるか、能力宣言のままにするか。明細の同時更新をどう検出するか |
+| U9 | 複数階層の一括保存の導出 | ヘッダに many 関係があり、`effect update <ヘッダ>`で明細Dataを受け取る能力が宣言されていれば、`save_collection`を導出する（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`）。能力が無ければ導出しない・キーが無ければ`missing-semantics`を返す。**導出は「1つの宣言済み能力がヘッダと明細を保存する」ことだけを言い、明細の期待状態・ダイジェスト・確定記録は導出していない**（`basis`に明記） | 2階層のみ。再帰はしない。手書き経路の保証（§7.3・§7.4）は導出操作にまだ接続していない | 明細の期待状態・ダイジェスト・確定記録を導出操作へ接続するか、手書き能力のまま保証を積むか |
 | U10 | 規則の物理的な強制 | 規則の宣言だけではDBが拒否せず、業務結果の`conflict`が起きない。`unique-index`を足して初めて`conflict`になり、索引を外すと同じ入力が`saved`になった（`TestRuleIsNotEnforcedWithoutPhysicalConstraint`）。**`tei validate` が`RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`を警告として出す**（`TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced`） | 宣言と物理制約の**両方**が要る。宣言だけでは「規則がある」と言えない。警告は、制約が無いことを**実行前に**示す | 宣言から物理制約を導出するか、宣言と制約の対応を必須にするか。超集合の一意索引を強制とみなさない扱いを維持する |
 | U11 | 明細の同時変更の検出 | ヘッダの期待状態だけでは、ヘッダ値を変えない並行の明細変更を検出できない（`TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange`）。**呼出し側が明細集合のダイジェストを提示すれば検出できる**（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算する | ダイジェストは版番号ではないので、変更の前後関係や順序は分からない。提示しない呼出しはヘッダだけの比較に戻る | ダイジェストを必須にするか、明細の行版を持たせるか |
 

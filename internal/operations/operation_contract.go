@@ -132,6 +132,19 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 
 	for _, attributeID := range operation.Inputs {
+		// An input can be an attribute or the detail set of a many relation. A
+		// detail set is named by the relation, carries no column of its own, and
+		// its type is the target Data: saying that here keeps a consumer from
+		// reading the relation as a scalar attribute.
+		if relation, ok := relationOf(data, core.CanonicalID(attributeID)); ok {
+			out.Inputs = append(out.Inputs, ContractField{
+				Attribute: relation.ID,
+				Type:      relation.Target,
+				Required:  true,
+				Role:      "detail-set",
+			})
+			continue
+		}
 		out.Inputs = append(out.Inputs, fieldFor(data, mapping, core.CanonicalID(attributeID), true))
 	}
 	// Outputs are the target Data's attributes that the mapping stores. A read
@@ -359,4 +372,16 @@ func dedupeIDs(ids []core.CanonicalID) []core.CanonicalID {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
+}
+
+// relationOf returns the relation a Data declares with the given ID. A relation
+// ID (not an attribute ID) names a set of rows, which is how a multi-level save
+// takes its detail set.
+func relationOf(data semantic.Data, id core.CanonicalID) (semantic.Relation, bool) {
+	for _, relation := range data.Relations {
+		if relation.ID == id {
+			return relation, true
+		}
+	}
+	return semantic.Relation{}, false
 }
