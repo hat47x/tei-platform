@@ -51,8 +51,12 @@ reference/model-driven-pattern/workspace/
 ```sh
 go run ./cmd/tei validate -workspace reference/model-driven-pattern/workspace
 go run ./cmd/tei operations -workspace reference/model-driven-pattern/workspace -application roster
+go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/workspace \
+  -application roster -operation roster.update.school.student
 go run ./cmd/tei desired-schema -workspace reference/model-driven-pattern/workspace -database school_core -provider postgres -format sql
 ```
+
+`operation-contract` は**操作一件の契約**を返します。型付き入力（属性・型・保存列）、業務キー、規則（種類つき）、更新範囲（導出できなければ`derived: false`と理由）、同時更新の方法、確定結果の語彙、bindingを、操作面と同じWorldから導出します。`authorityLimits`に`contract-is-not-execution-authority`を必ず含み、**この契約は実行権限ではありません**。導出されていない操作IDは空の契約ではなくエラーで拒否します（`operation <id> is not derived for application <app>`）。
 
 導出される操作面（2026-11-29 時点）は12件（`list`・`read`・`create`・`update`×3 Data）、未解決1件（`school.student/retire/missing-input`）です。`school.student.create/update`には`school.student.register`/`school.student.save`のbindingが付きます。
 
@@ -93,7 +97,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 
 | # | 条件 | 観測 | 扱い |
 | --- | --- | --- | --- |
-| U1 | 更新してよい属性の範囲 | 導出`update`は業務キーと期待状態だけを持ち、書換え可能属性を持たない | Contractの`write <attribute>`をadapterが解釈する。導出側の拡張が要る |
+| U1 | 更新してよい属性の範囲 | 導出`update`は業務キーと期待状態だけを持ち、書換え可能属性を持たない。`operation-contract`は`updateScope.derived=false`と理由を返す（推測で埋めない） | Contractの`write <attribute>`をadapterが解釈する。導出側の拡張が要る |
 | U2 | 関連の全件性（被覆） | 窓関数SQLは被覆判定の受理形ではないため`coverage: partial`、理由は`persistence mapping … does not say how school.class.students is stored` | 全件性を主張しない。`LIMIT`・`DISTINCT`・`GROUP BY`・JOINも同様 |
 | U3 | 方言差 | `desired-schema -provider sqlite`は`physical realization policy is not implemented`で停止。Contract QueryのSQL RunnerはPostgreSQLとOracleだけで、SQLiteはRelation Queryのみ | 生成SQLの方言差は未実証。**同一宣言から別方言のDDLはまだ出せない** |
 | U4 | 同時更新の競合 | 期待状態の不一致（順次の再送）は`conflict`で拒否。**2接続同時の競合・分離水準の差は未実測** | 逐次検収のみ。並行性の保証は未確立 |
