@@ -567,9 +567,51 @@
           "type": "list"
         },
         {
-          "id": "opposingCrudPairs",
-          "name": "opposingCrudPairs",
-          "type": "list"
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "infoCount",
+          "name": "Info count",
+          "type": "number"
+        },
+        {
+          "id": "diagnostics",
+          "name": "Diagnostics",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "unreferencedFunctions",
+          "name": "Unreferenced functions",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "missingBusinessMapping",
+          "name": "Missing business mapping",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -638,6 +680,16 @@
           "id": "conflictingDeclarations",
           "name": "Conflicting declarations",
           "type": "boolean"
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
         }
       ],
       "compositeKey": [
@@ -794,7 +846,7 @@
     {
       "id": "crudSnapshotProjection",
       "name": "CRUD snapshot projection",
-      "description": "CRUDSnapshotProjection: modelFingerprint, rows and origins, all derived from the same input snapshot. Consumers must not join a cell from one snapshot to origins from another.",
+      "description": "CRUDSnapshotProjection plus the wrapper the CLI adds: schemaVersion, structuralOk and crudConflictStatus come from the envelope and the same model snapshot, not from the projection type. Consumers must not join a cell from one snapshot to origins from another.",
       "attributes": [
         {
           "id": "modelFingerprint",
@@ -811,6 +863,23 @@
           "id": "origins",
           "name": "Origins",
           "type": "list"
+        },
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        },
+        {
+          "id": "crudConflictStatus",
+          "name": "CRUD conflict status",
+          "type": "text",
+          "nullable": true
         }
       ],
       "compositeKey": [

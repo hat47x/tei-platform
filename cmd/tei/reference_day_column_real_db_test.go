@@ -57,10 +57,10 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	// `shipped_on` is `date`, not `timestamp`: a moment in time is not a day
-	// until the reader is told which zone to read it in, so a timestamp column
-	// would be refused rather than read as a day.
-	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date not null"}})
+	// `shipped_on` is `varchar` in the reference persistence, so the day is
+	// stored as YYYY-MM-DD text rather than as a moment in time: which day a
+	// moment falls on depends on a zone the record does not hold.
+	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	// Three rows of one order: one day before the bound, one on it, one after
 	// it. The third row is what this test adds over a two-row seed: a day later
@@ -78,7 +78,7 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	// The seeded values are the source of the expectations, so a change to them
 	// shows up as a wrong expectation rather than as a silently different read.
 	var shipped []string
-	rows, err := db.Query("select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines where order_id = 1001 order by order_line_id")
+	rows, err := db.Query("select shipped_on from public.order_lines where order_id = 1001 order by order_line_id")
 	if err != nil {
 		t.Fatal(err)
 	}

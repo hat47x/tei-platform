@@ -7,6 +7,7 @@ CREATE TABLE public.inventory_entries (
     sku varchar NOT NULL,
     units numeric(12,3) NOT NULL,
     cost numeric(12,2) NOT NULL,
+    shipped_on varchar,
     PRIMARY KEY (entry_id, slot)
 );
 INSERT INTO public.inventory_entries (entry_id, batch_key, slot, sku, units, cost) VALUES

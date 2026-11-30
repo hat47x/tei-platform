@@ -351,7 +351,7 @@ func TestPracticalBScratchFixtureLineEndings(t *testing.T) {
 // revisionがbaselineへ戻ったことを確かめてから、候補を受理するscratch copyとして使う。
 // 受理記録もscratch copyから外す。外さないと、同じ内容の記録が既にあるため「追加された記録」が空になる。
 const (
-	practicalBBaseModelRevision = "sha256:b24cd8eb3390c8548aa9367cb558eafe2bd308ef7daec82799f76826a92949f2"
+	practicalBBaseModelRevision = "sha256:f86cf5f349e02ed7b999636aeed93be54b12f656a9686b81625d46e03d84f711"
 	practicalBApplicationSource = "applications/order-entry/application.tei"
 	practicalBValidationSource  = "semantic/sales/validation.tei"
 	practicalBQuerySource       = "applications/order-entry/queries/recent_orders.tei"
