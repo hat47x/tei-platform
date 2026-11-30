@@ -68,7 +68,12 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // 528b511b50b9e5e0f3687f5641045ca3eb1149c255e097070d86b64c11654268 is
 // historical; the new one was measured by this test with only that attribute
 // added and the reference golden regenerated.
-const referenceLoadFingerprintOnOriginMain = "aec773c7cc7896d1519ca9b9df404b151eb70805b02f12773c468d698586a171"
+// Recompute for NOW.md road 5: the reference Query now returns the calendar-day
+// column `shipped_on` and the realization maps it, so a rule over the reference
+// Workspace can read the day from the reference Query itself. Previous digest
+// aec773c7... is historical; the new one was measured by this test with only
+// those two files changed and the reference golden regenerated.
+const referenceLoadFingerprintOnOriginMain = "9306b96a1499b87035a945574f65f06c23c574d6cdc1a8ca79f40cab98e5bb87"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

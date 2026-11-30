@@ -140,7 +140,7 @@ func TestATypedAbsentMappingDecidesRealPostgresRows(t *testing.T) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on date not null", "deadline_on date"}})
+	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"deadline_on date"}})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	if _, err := db.Exec(`
 		insert into public.order_lines
