@@ -23,9 +23,9 @@ import (
 // selection (`installDayRule`), and then reads order 1001 from a table this
 // test creates itself.
 //
-// The table is created by hand rather than by `tei desired-schema`, because the
-// generated DDL types `shipped_on` as `varchar`; a day is only read as a day
-// from a `date` column.
+// The table is created by hand rather than by `tei desired-schema`, so this
+// test can seed the rows it needs. Its `shipped_on` is a `date`, the type the
+// reference persistence declares and `tei desired-schema` creates.
 //
 // What this test fixes, on rows whose day comes from a real `date` column:
 //
@@ -57,9 +57,9 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 		t.Fatal(err)
 	}
-	// `shipped_on` is `varchar` in the reference persistence, so the day is
-	// stored as YYYY-MM-DD text rather than as a moment in time: which day a
-	// moment falls on depends on a zone the record does not hold.
+	// `shipped_on` is a `date` in the reference persistence, not a moment: which
+	// day a moment falls on depends on a zone the record does not hold, so a
+	// `timestamptz` column would be refused rather than read as a day.
 	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public.order_lines") })
 	// Three rows of one order: one day before the bound, one on it, one after
@@ -78,7 +78,7 @@ func TestAReferenceCalendarDayColumnDecidesRealPostgresRows(t *testing.T) {
 	// The seeded values are the source of the expectations, so a change to them
 	// shows up as a wrong expectation rather than as a silently different read.
 	var shipped []string
-	rows, err := db.Query("select shipped_on from public.order_lines where order_id = 1001 order by order_line_id")
+	rows, err := db.Query("select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines where order_id = 1001 order by order_line_id")
 	if err != nil {
 		t.Fatal(err)
 	}
