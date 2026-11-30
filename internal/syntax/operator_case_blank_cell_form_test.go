@@ -1,7 +1,6 @@
 package syntax_test
 
 import (
-	"strings"
 	"testing"
 
 	"tei/internal/syntax"
@@ -14,10 +13,13 @@ import (
 // value nobody wrote: the cell is carried as its own state and the example is
 // never handed to a type's parser as a value.
 //
-// A multi-input table still refuses a blank cell: the table names the inputs it
-// states, so a blank there is an input left unstated rather than a record that
-// holds no value.
-func TestCaseTableRefusesABlankCellInTheMultiInputForm(t *testing.T) {
+//
+
+// A multi-input table now reads a blank cell the same way: the cell states that
+// the record holds no value for that input, and the input is named in
+// NoValueInputs rather than left unstated. A blank is never carried as an empty
+// text in Inputs, so a text input keeps "no value" apart from `""`.
+func TestCaseTableReadsABlankCellAsNoValueInTheMultiInputForm(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		src  string
@@ -27,7 +29,6 @@ func TestCaseTableRefusesABlankCellInTheMultiInputForm(t *testing.T) {
 			name: "multi-input form",
 			src: "<!-- tei: cases of sales.mixed -->\n" +
 				"| value | limit | expect |\n| --- | --- | --- |\n| 5 |  | satisfied |\n",
-			want: `the cell for input "limit" is empty`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,17 +36,24 @@ func TestCaseTableRefusesABlankCellInTheMultiInputForm(t *testing.T) {
 			if err != nil {
 				t.Fatalf("scan: %v", err)
 			}
-			_, err = syntax.ParseOperatorCasesTable(document.Tables[0])
-			if err == nil {
-				t.Fatal("a blank cell was accepted")
+			parsed, err := syntax.ParseOperatorCasesTable(document.Tables[0])
+			if err != nil {
+				t.Fatalf("a blank cell was refused: %v", err)
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("the refusal does not say %q: %v", tc.want, err)
+			if len(parsed.Cases) != 1 {
+				t.Fatalf("cases=%d, want one", len(parsed.Cases))
 			}
-			// The refusal names the cell, so the author is sent to the place
-			// that has to change.
-			if !strings.Contains(err.Error(), "limit") && !strings.Contains(err.Error(), "value") {
-				t.Fatalf("the refusal does not name the cell's input: %v", err)
+			caseValue := parsed.Cases[0].Value
+			if !caseValue.NoValueInputs["limit"] {
+				t.Fatalf("the blank cell's input is not named as holding no value: %+v", caseValue)
+			}
+			// The blank must not be carried as an empty text in Inputs: that is
+			// the value a `""` cell writes, and section 8.3 keeps them apart.
+			if _, carried := caseValue.Inputs["limit"]; carried {
+				t.Fatalf("the blank cell was carried as an input value: %+v", caseValue)
+			}
+			if caseValue.Inputs["value"] != "5" {
+				t.Fatalf("the stated input is %+v", caseValue.Inputs)
 			}
 		})
 	}
