@@ -399,6 +399,10 @@ export function collectSession(logText, options = {}) {
     const msg = e.data?.message ?? {};
     const text = (msg.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
     const buf = Buffer.from(text, "utf8");
+    // A reply that says `Error: unknown tool "pwash"` is how a mistyped tool
+    // name surfaces. The name appears only in the result text, so it is pulled
+    // out here rather than left for the reader to scan for.
+    const unknownToolMatch = /unknown tool "([^"]+)"/i.exec(text);
     toolResults.push({
       seq: e.seq,
       callId: msg.toolCallId ?? msg.source?.callId ?? null,
@@ -407,6 +411,7 @@ export function collectSession(logText, options = {}) {
       resultBytes: buf.length,
       resultSha256: sha256hex(buf),
       cwd: e.data?.meta?.cwd ?? null,
+      unknownTool: unknownToolMatch ? unknownToolMatch[1] : null,
       text,
     });
   }
@@ -524,6 +529,19 @@ export function collectSession(logText, options = {}) {
   calls.length = 0;
   calls.push(...callsOut);
 
+  // --- mistyped tool names -------------------------------------------------
+  // A call to a tool that does not exist returns `Error: unknown tool "X"` and
+  // costs a full round trip. Measured over 295 recent sessions: 1,253 such
+  // replies, dominated by `pwctl` (843) and `pwash` (193) — both intended as
+  // `pwsh`. The counts are observations about the harness, not a claim about
+  // the work done.
+  const unknownTools = {};
+  for (const row of callsOut) {
+    const tool = resultByCall.get(row.callId)?.unknownTool;
+    if (!tool) continue;
+    unknownTools[tool] = (unknownTools[tool] || 0) + 1;
+  }
+
   // --- TEI invocation summary --------------------------------------------
   // One tool call can run more than one CLI command, so the summary flattens
   // per-invocation rows and counts each command once.
@@ -598,6 +616,7 @@ export function collectSession(logText, options = {}) {
       skillInvocations: skillCalls.length,
       steps: steps.length,
     },
+    unknownToolNames: unknownTools,
     pairing: {
       unpairedCallIds: unpairedCalls,
       orphanResultCallIds: orphanResults,
