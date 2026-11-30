@@ -1,0 +1,14 @@
+contract-query-sql-realization {
+    database school_core
+    contract school_core.course
+    query enrollments_of
+    sql postgres file "course-enrollments.sql"
+    input course_id -> course_id
+    result {
+        column enrollment_id -> school.enrollment.enrollment_id
+        column course_id -> school.enrollment.course_id
+        column student_id -> school.enrollment.student_id
+        column grade -> school.enrollment.grade
+        column status -> school.enrollment.status
+    }
+}

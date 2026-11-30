@@ -15,12 +15,15 @@
 | 1. 標準マスター保守 | 標準定義からの生成 | 一覧・参照・登録・期待状態更新の操作、入力属性、業務キー、規則、SQL（Persistence Mappingから） | なし（adapterは生成SQLを呼ぶだけ） |
 | 2. SQL順位計算＋標準更新 | Native SQL | 順位の読み（Contract Query・SQL realization）、その後の標準更新 | 順位を表す窓関数SQL |
 | 3. 手書き処理の接続 | 手書きコード | 型付き入力、結末語彙、権限・確定記録・確定順序（effectcommit Runner） | 業務本体（DB所有者が設置するルーチン） |
+| 4. ヘッダ＋明細の一括保存 | 手書きコード（複数階層） | 型付き入力（ヘッダ項目＋明細行の配列）、業務キー、規則、ヘッダの期待状態、結末語彙 | 明細の差し替えと同一トランザクションの境界（導出は Data ごとの create/update しか作らない） |
 
 Rmenuとの対応（非公開の旧製品の観測による。名前・所在は書かない）：
 
 - 標準マスター保守: 旧製品では単票・一覧ごとにSQLを生成し、項目検証を宣言から適用する。TEI側は`data`/`persist`/`candidate-key`/`validation`から同じ操作を導出する。
 - 順位計算: 旧製品は総件数と明細の二問い合わせ、`ORDER BY`の文字列、`?`の位置依存置換で組み立てる。TEI側はContract QueryのSQL realizationとして明示し、型付き結果対応を宣言する。**同じSQLでも、被覆の判定は別問題**（下の限界）。
 - 手書き処理: 旧製品はパラメータ行を挿入した後に外部プロセスを起動し、トランザクション境界が無い。TEI側は効果・確定記録・確定順序を`effectcommit.Runner`の同一トランザクションへ置く。
+- 複数階層の保存: 旧製品は入力recordが複数行なら**1行ごとにSQLを1文生成して実行**し、全体のコミット/ロールバックはモデル呼出しの単位で行う。TEI側はヘッダ＋明細を1能力・1トランザクションとして宣言し、明細の差し替えと規則違反時の全ロールバックを観測した（例4）。
+- 値の埋め込み: 旧製品は`?`を文字列連結で置換し、空文字と nil をどちらも `NULL` に落とす。TEI側はtyped値の束縛で区別し、この差は仕様のU項目として残す。
 
 ## 宣言の構成
 
@@ -69,6 +72,7 @@ go test ./reference/model-driven-pattern/verification -count=1 -v
 | 例2 順位計算＋標準更新 | `TestRankingNativeSQLThenStandardUpdate` | 窓関数RANKの結果（手書き順位と一致）、同じ順位を別接続の手書きSQLで再計算、その後標準更新の保存結果 |
 | 例3 手書き処理の接続 | `TestHandwrittenNotifyWithIndependentRead` / `TestHandwrittenNotifyCommitAnswerLossIsNotSuccess` / `TestHandwrittenNotifyPartialFailureRollsBack` | 通知行・外部効果の代替表・確定記録、再送で増えないこと、権限失効時の拒否、応答喪失後の`Lookup`、確定記録の失敗で効果が残らないこと |
 | 例1・2（並行変更） | `TestStandardUpdateTwoConcurrentWritersOnlyOneApplies` | 二つの接続が同じ期待状態で同時に更新すると片方だけが適用され、`conflict`側は行を変えないこと |
+| 例4 ヘッダ＋明細の一括保存 | `TestCollectionSaveIsOneTransaction` | ヘッダの改名・明細3行の差し替え・明細1行への差し替え・重複学生での規則違反（全ロールバック）・古いヘッダ期待値での拒否・明細0行。すべて別接続で再読取 |
 
 製品CLIの同じ経路（`tei view -environment`）でも順位の読みを確認できます。
 
@@ -95,6 +99,8 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U6 | 確定結果の対応付け | `replayed`を「送信済み」ではなく`not_sent`とするのはこの参照の読み | 製品の処分対応は未承認 |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |
 | U8 | 画面生成 | `-format html`は既存の汎用描画。宣言から生成した画面ではない | 画面生成の接続は別段階 |
+| U9 | 複数階層の一括保存 | 導出は Data ごとの `create`/`update` しか作らず、「明細集合の差し替え」を導出しない | 手書き能力 `school.enrollment.save_all` として宣言し、ヘッダの期待状態だけを同時更新の防具にする。**明細の版管理は無い** |
+| U10 | 規則の物理的な強制 | 明細の重複学生は `unique-index` が無ければDBが拒否せず、業務結果 `conflict` が起きない | 規則の宣言と物理制約の両方が要る。宣言だけでは強制されない |
 
 ## CI と文書制約（2026-11-30 追記）
 

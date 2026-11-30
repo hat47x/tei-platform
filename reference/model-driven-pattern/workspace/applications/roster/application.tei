@@ -7,6 +7,7 @@ application roster {
         access read-write
         requires {
             contract school_core.student ^1
+            contract school_core.course ^1
         }
     }
 }

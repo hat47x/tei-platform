@@ -114,9 +114,37 @@ $ TEI_VIEW_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 検証: `gh pr checks 6257` 6件すべてpass（`repository-health` 15分16秒ほか）。検収6試験はPASSのまま。
 
-## 7. この記録が証拠にしないもの
+## 7. 複数階層の一括保存（2026-11-30 追加）
 
-- SKIP・未実行・未設定の工程。§2のテストは6件とも実行済みで、CIの`repository-health`もpassしたが、**他環境・他DB・他プロバイダでの再現は未確認**。
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable'   TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e   go test ./reference/model-driven-pattern/verification -run TestCollectionSaveIsOneTransaction -count=1 -v
+=== RUN   TestCollectionSaveIsOneTransaction
+    case5_collection_test.go:200: case 5 unsupported: the surface derives per-Data create/update only; a header+detail replacement is a handwritten capability (binding=roster/school.enrollment.save_all), and the header's expected state is the only concurrency guard
+--- PASS: TestCollectionSaveIsOneTransaction (0.63s)
+PASS
+```
+
+観測した5つの状況（すべて別接続の再読取で確認）:
+
+| 状況 | 入力 | 結果 | 独立再読取 |
+| --- | --- | --- | --- |
+| 正常保存 | ヘッダ改名＋明細3行 | `saved` | ヘッダが改名され、明細は3行（学生101/102/103） |
+| 明細差し替え | 明細1行だけ | `saved` | 明細は1行（前の3行は消える） |
+| 規則違反 | 同じ学生が2行 | `conflict` | 明細は差し替え前のまま（全ロールバック） |
+| 古い期待値 | ヘッダに無い名前を期待 | `conflict` | ヘッダも明細も不変 |
+| 明細0行 | 明細なし | `saved` | 明細0行（「何もしなかった」とは区別できる） |
+
+**この経路は導出ではない。** 操作面は Data ごとの `create`/`update` しか作らず、「明細集合の差し替え」は手書き能力 `school.enrollment.save_all` として宣言した。したがって:
+
+- 同時更新の防具は**ヘッダの期待状態だけ**で、明細の版管理は無い。
+- 規則（明細の重複学生）は `unique-index` を物理制約として足した後にはじめて `conflict` になった。**宣言だけでは強制されない**。
+- 明細差し替え（delete＋insert）は、同じ内容の再送で同じ状態に戻る（置き換えのため）。ただし**再送の識別はこの経路に無い**ので、応答喪失時の重複防止は effectcommit 側（例3）に依存する。
+
+この2点（複数階層の導出と規則の物理強制）を、保証境界の U9・U10 として記録した。
+
+## 8. この記録が証拠にしないもの
+
+- SKIP・未実行・未設定の工程。§2のテストは6件、§7のテストは1件とも実行済みで、CIの`repository-health`もpassしたが、**他環境・他DB・他プロバイダでの再現は未確認**。
 - 他の分離水準・トランザクション途中の切断・3接続以上・読取りスナップショットとの整合（U4）。2接続同時の観測は§2の追加試験で得ているが、**線形化可能性の一般証明ではない**。
 - 実運用の権限正本・Grant発行・監査（U7）。§2・§3のGrantは合成。
 - 外部作用の受信観測、通知の再送規約、宛先の到達（U5・U6）。
