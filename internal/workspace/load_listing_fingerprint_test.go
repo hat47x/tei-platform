@@ -68,7 +68,7 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // 528b511b50b9e5e0f3687f5641045ca3eb1149c255e097070d86b64c11654268 is
 // historical; the new one was measured by this test with only that attribute
 // added and the reference golden regenerated.
-const referenceLoadFingerprintOnOriginMain = "fcc4df1d96123ca512609cbb095d2823ad883273d72ac8df467edbbf08942dcc"
+const referenceLoadFingerprintOnOriginMain = "aec773c7cc7896d1519ca9b9df404b151eb70805b02f12773c468d698586a171"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)

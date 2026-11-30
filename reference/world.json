@@ -974,6 +974,12 @@
           "column": "unit_price",
           "storage": "decimal",
           "nullability": "required"
+        },
+        {
+          "attribute": "sales.order_line.shipped_on",
+          "column": "shipped_on",
+          "storage": "varchar",
+          "nullability": "optional"
         }
       ],
       "relationStorage": [

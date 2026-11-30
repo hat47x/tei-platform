@@ -29,7 +29,7 @@ func TestReferenceKeylessOrderLinesStorageReachesPhysicalQueryWithoutSyntheticSe
 	if !found {
 		t.Fatal("sales_core.order_line Persistence Mappingがありません")
 	}
-	if len(orderLine.Columns) != 5 {
+	if len(orderLine.Columns) != 6 {
 		t.Fatalf("OrderLineのSemantic attribute列数が想定外です: %#v", orderLine.Columns)
 	}
 	for _, column := range orderLine.Columns {
@@ -62,7 +62,7 @@ func TestReferenceKeylessOrderLinesStorageReachesPhysicalQueryWithoutSyntheticSe
 			continue
 		}
 		physicalFound = true
-		if len(table.Columns) != 6 || table.Columns[5].Name != "order_id" {
+		if len(table.Columns) != 7 || table.Columns[6].Name != "order_id" {
 			t.Fatalf("Relation-owned support columnがDesired Schemaへ正しく投影されていません: %#v", table.Columns)
 		}
 		if len(table.ForeignKeys) != 0 {
