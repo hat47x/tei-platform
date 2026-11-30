@@ -107,23 +107,17 @@ func referenceDayRowSetFixture(t *testing.T) (binary, dsn string) {
 	// shows up as a wrong expectation rather than as a silently different read.
 	for _, want := range []struct {
 		orderLine int
-		day       sql.NullString
+		day       string
 	}{
-		{1, sql.NullString{String: "2026-03-31", Valid: true}},
-		{2, sql.NullString{String: "2026-04-02", Valid: true}},
-		{3, sql.NullString{}},
-		{4, sql.NullString{}},
-		{5, sql.NullString{String: "2026-04-05", Valid: true}},
-		{6, sql.NullString{String: "2026-04-10", Valid: true}},
+		{1, "2026-03-31"},
+		{2, "2026-04-02"},
+		{3, ""},
+		{4, ""},
+		{5, "2026-04-05"},
+		{6, "2026-04-10"},
 	} {
-		var day sql.NullString
-		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
-			where order_line_id = $1`, want.orderLine).Scan(&day); err != nil {
-			t.Fatal(err)
-		}
-		if day != want.day {
-			t.Fatalf("row %d reads %v, want %v", want.orderLine, day, want.day)
-		}
+		day := readOrderLineShippedOn(t, db, int64(want.orderLine))
+		requireOrderLineShippedOn(t, want.orderLine, day, want.day)
 	}
 	return buildCLIForLifecycle(t), dsn
 }
