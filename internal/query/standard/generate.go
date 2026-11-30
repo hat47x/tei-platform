@@ -47,6 +47,8 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 		sb.WriteString(" ")
 	}
 
+	ctePrefix := sb.String()
+
 	var scans []*Scan
 	var joins []*Join
 	var where *Filter
@@ -191,9 +193,9 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 		if !ok {
 			return "", append(diags, Diagnostic{Code: "UNSUPPORTED_SET_TAIL", Message: "cannot safely regenerate the operations above the set expression", Severity: SeverityUnsupported})
 		}
-		leftSQL, d := StandardToSQL(&StandardQuery{Nodes: leftNodes, CTEs: q.CTEs})
+		leftSQL, d := StandardToSQL(&StandardQuery{Dialect: q.Dialect, Nodes: leftNodes})
 		diags = append(diags, d...)
-		rightSQL, d := StandardToSQL(&StandardQuery{Nodes: rightNodes, CTEs: q.CTEs})
+		rightSQL, d := StandardToSQL(&StandardQuery{Dialect: q.Dialect, Nodes: rightNodes})
 		diags = append(diags, d...)
 		op := "UNION"
 		switch strings.ToLower(union.Kind) {
@@ -206,6 +208,8 @@ func StandardToSQL(q *StandardQuery) (string, []Diagnostic) {
 			op += " ALL"
 		}
 		var compound strings.Builder
+		// The WITH clause belongs to the compound query scope, not its operands.
+		compound.WriteString(ctePrefix)
 		compound.WriteString(leftSQL + " " + op + " " + rightSQL)
 		writeQueryTail(&compound, outerSort, outerLimit, subqueries)
 		return compound.String(), diags
@@ -251,7 +255,7 @@ func setOuterTail(q *StandardQuery, union *Union, leftNodes, rightNodes []Node) 
 			break
 		}
 	}
-	if root != union.NodeID || (sort == nil && limit == nil) || len(q.CTEs) > 0 {
+	if root != union.NodeID || (sort == nil && limit == nil) {
 		return nil, nil, false
 	}
 	// Branch-local tails and nested set operations need their own SQL scope.
