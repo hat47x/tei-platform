@@ -9,7 +9,7 @@
 - PostgreSQL（`psql`を含む）が `localhost` で動いていること
 - 7つの**空のデータベース**を作成できる権限があること
 - `go`・`git`・`awk` が実行するシェルから呼び出せること
-- WindowsではWSLなどのPOSIXシェルを使うこと（PowerShellでの実行は未確認）
+- WindowsではWSLなどのPOSIXシェルを使うこと（**WSL 22.04で実行済み**。PowerShellでの実行は未確認）
 
 CIのworkflowは service container を使いますが、ローカルでは同じDB名を作れば同じ試験が動きます。**DB名は契約です**（workflowの「実PostgreSQLの試験を実行」ステップ冒頭のコメント）。各スイートは、接続先DB名が期待する名前と一致しない限りDDLを拒否します。
 
@@ -183,6 +183,6 @@ unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_I
 
 ## 未確認
 
-- この手順を**WindowsのWSLで最後まで実行したことはありません**。PostgreSQLはCIと同じ **16系**（workflow の `services:` が示す `postgres:16`）を使ってください。
+- **WindowsのWSL（Ubuntu 22.04）で、Chromeを使う節を除く手順を実行した（2026-12-01）。** 使ったPostgreSQLはCIと同じ **16.14**（ローカルの `postgres:16-alpine` コンテナ）で、7つのデータベース名は本文のとおりに作成した。実行した範囲と結果: 「コマンドのライフサイクル」ok（2.9秒）、「標準CRUD」`TestStandardCRUDUpdateAgainstIsolatedPostgres` PASS、「番号ストア」6件 PASS、「期待状態の更新」`TestPG*` PASS、「Webのスコープ」`TestScopedPostgres*` PASS、「組織軸の as-of」`TestOrgAxisAsOf*` 5件 PASS、「到達点」`TestACrossSourceAssignmentIsReadByTheEvaluator` PASS（11.8秒）・`TestADayRuleDecidesRealPostgresRows` PASS（4.3秒）。**SKIPは0件**。**Chromeを使う節（4.4）は実行していない**（WSLにChromeが無いため）。
 - Chromeの実行ファイル名は環境によって異なります（`google-chrome`／`chromium`／Edge）。`TEI_VIEW_BROWSER_BINARY` で指定してください。
 - ここに書いた試験名はworkflowの内容を参照していますが、**試験の追加・改名時はworkflow側も更新してください**。正本はあくまでCIのworkflowです。
