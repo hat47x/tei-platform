@@ -167,11 +167,65 @@ func DiffModels(before, after ThreeElementModel) DiffResult {
 		}
 	}
 
+	// The model's own header declarations are compared too. Before this, a
+	// renamed model, a changed description, or a different effect produced an
+	// empty diff: the report said "nothing changed" about a document whose header
+	// had changed (#6295). Element-level changes were compared, the header was
+	// not.
+	//
+	// The set is exactly the header fields ModelFingerprint treats as content.
+	// That function clears ModelFingerprint, Diagnostics and AuthorityLimits
+	// because they describe observation and authority rather than the document, so
+	// those stay out of this comparison too: a diff that reported a model-level
+	// AuthorityLimits change would claim content changed while the fingerprint
+	// stayed the same. SchemaVersion and ModelID are also left out: DecodeModel
+	// admits one version only, and ModelID is the diff's own beforeId/afterId.
+	for _, change := range modelLevelChanges(before, after) {
+		res.Changed = append(res.Changed, DiffEntry{
+			Kind:     "changed",
+			Category: "model",
+			ID:       change.field,
+			Name:     change.field,
+			Detail:   change.detail,
+			Before:   change.before,
+			After:    change.after,
+		})
+	}
+
 	sort.Slice(res.Added, func(i, j int) bool { return entryLess(res.Added[i], res.Added[j]) })
 	sort.Slice(res.Removed, func(i, j int) bool { return entryLess(res.Removed[i], res.Removed[j]) })
 	sort.Slice(res.Changed, func(i, j int) bool { return entryLess(res.Changed[i], res.Changed[j]) })
 
 	return res
+}
+
+// modelLevelChange is one header field that differs between two models.
+type modelLevelChange struct {
+	field  string
+	before string
+	after  string
+	detail string
+}
+
+// modelLevelChanges lists the model's own declarations that differ. SchemaVersion
+// is not compared: DecodeModel only admits one version, so two admitted models
+// always agree on it. ModelID is the identity the diff already reports as
+// beforeId/afterId, so a renamed identity would be two different models rather
+// than a change. Effect and Name and Description are declarations the document
+// states, and AuthorityLimits is the model's own stated limit set (the per-element
+// limit sets are compared with their elements).
+func modelLevelChanges(before, after ThreeElementModel) []modelLevelChange {
+	var changes []modelLevelChange
+	if before.Name != after.Name {
+		changes = append(changes, modelLevelChange{field: "name", before: before.Name, after: after.Name, detail: "name=" + before.Name + " -> " + after.Name})
+	}
+	if before.Description != after.Description {
+		changes = append(changes, modelLevelChange{field: "description", before: before.Description, after: after.Description, detail: "description changed"})
+	}
+	if before.Effect != after.Effect {
+		changes = append(changes, modelLevelChange{field: "effect", before: before.Effect, after: after.Effect, detail: "effect=" + before.Effect + " -> " + after.Effect})
+	}
+	return changes
 }
 
 func byID[T any](items []T) map[string]T {
