@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex } from "./collect-session.mjs";
+import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses } from "./collect-session.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -125,6 +125,57 @@ test("result at the pruner threshold with unparseable JSON is flagged as suspect
   assert.equal(out.truncation[0].callId, "call_c");
   assert.equal(out.truncation[0].atPrunerThreshold, true);
   assert.equal(out.truncation[0].jsonPayloadParse, false);
+});
+
+test("prose that begins with a bracket is not JSON and is not flagged as truncated", () => {
+  // Measured shapes: PowerShell's background-job notice, git's branch line, and
+  // grep's occurrence header all begin with "[" and none of them is JSON.
+  for (const reply of [
+    "[still running after 180000ms; moved to background job pwsh-abc123]",
+    "[feat/branch-xyz 4c7a6be5f] test(cli): add schema",
+    "[13] len=112: x is a complete JSON array, so it is not prose; see the helper test",
+  ]) {
+    const log = SESSION_HEADER
+      + toolCallEvent(10, 1, 1, "call_prose", "pwsh", JSON.stringify({ command: "git status" }))
+      + toolResultEvent(11, 1, 1, "call_prose", reply);
+    const out = collectSession(log);
+    assert.equal(out.truncation.length, 0, `flagged prose as truncation: ${reply}`);
+  }
+});
+
+test("a JSON document followed by prose is complete and is not flagged", () => {
+  // `gh pr view --json ...` prints one JSON document and then a summary table:
+  // the whole reply does not parse, but nothing was cut off.
+  const reply = '{"changedFiles":3,"draft":false,"head":"4c7a6be5f5f1a02ac06f38a624de5d69317e8187"}\n'
+    + "govulncheck\tpass\t12s\thttps://github.com/x/actions/runs/1/job/2";
+  const log = SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_gh", "pwsh", JSON.stringify({ command: "gh pr view 1 --json" }))
+    + toolResultEvent(11, 1, 1, "call_gh", reply);
+  const out = collectSession(log);
+  assert.equal(out.truncation.length, 0);
+});
+
+test("a JSON document with no closing bracket is flagged as suspected truncation", () => {
+  const reply = '{"schemaVersion":"tei.cli.model-catalog/v0","entries":[{"id":"a"},{"id":"b"';
+  const log = SESSION_HEADER
+    + toolCallEvent(10, 1, 1, "call_cut", "pwsh", JSON.stringify({ command: "tei model catalog" }))
+    + toolResultEvent(11, 1, 1, "call_cut", reply);
+  const out = collectSession(log);
+  assert.equal(out.truncation.length, 1);
+  assert.equal(out.truncation[0].jsonPayloadParse, false);
+  assert.equal(out.truncation[0].jsonPrefixParse, false);
+});
+
+test("jsonPrefixParses accepts a closed document and rejects an unclosed one", () => {
+  assert.equal(jsonPrefixParses('{"a":1}\ntrailing prose'), true);
+  assert.equal(jsonPrefixParses('[{"a":1}]\nmore'), true);
+  assert.equal(jsonPrefixParses('{"a":1'), false);
+  // `[13]` is a complete JSON array, so this reply is a document followed by
+  // prose and is not truncated. Prose whose brackets do not hold valid JSON is
+  // what the flag catches.
+  assert.equal(jsonPrefixParses("[13] len=112: x"), true);
+  assert.equal(jsonPrefixParses("[still running after 180000ms]"), false);
+  assert.equal(jsonPrefixParses("[feat/branch-xyz 4c7a6be5f] test(cli)"), false);
 });
 
 test("a complete short JSON result is not flagged", () => {
