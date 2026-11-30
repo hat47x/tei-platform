@@ -36,6 +36,11 @@ type OperationContract struct {
 	// so the field is present with derived=false instead of absent (an absent
 	// field would read like "everything may change").
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// DetailSet is the multi-level part of a save_collection operation. It names
+	// the rows the operation replaces and carries the rules that govern them, and
+	// it states plainly when the detail-set guard was not derived. It is absent
+	// for every operation that saves one Data.
+	DetailSet *DetailSetContract `json:"detailSet,omitempty"`
 	// Concurrency names how a concurrent change is detected; empty means the
 	// contract derived no method, which is a gap rather than "last write wins".
 	Concurrency     string            `json:"concurrency,omitempty"`
@@ -45,6 +50,31 @@ type OperationContract struct {
 	Basis           string            `json:"basis,omitempty"`
 	AuthorityLimits []string          `json:"authorityLimits"`
 }
+
+// DetailSetContract is the multi-level half of a save_collection operation.
+type DetailSetContract struct {
+	Relation core.CanonicalID `json:"relation"`
+	Target   core.CanonicalID `json:"target"`
+	Rules    []ContractRule   `json:"rules,omitempty"`
+	// Guard says how a concurrent change to the detail set is detected. The
+	// derived surface does not declare a detail-set version or digest, so this is
+	// "not-derived" with a reason: an empty guard must not read like "last write
+	// wins is acceptable".
+	Guard       string `json:"guard"`
+	GuardReason string `json:"guardReason,omitempty"`
+	// Receipt says whether the operation carries an operation identity and a
+	// confirmed-result record. The surface derives neither, so it is false with a
+	// reason. The handwritten route measured both (cases 6 and 7); the derived
+	// operation is not yet wired to them.
+	Receipt       bool   `json:"receipt"`
+	ReceiptReason string `json:"receiptReason,omitempty"`
+}
+
+const (
+	detailSetGuardNotDerived    = "not-derived"
+	detailSetReceiptNotDerived  = "the derived operation does not carry an OperationID or a confirmed-result record; the handwritten route measured both, and the derivation is not yet wired to them"
+	detailSetGuardDerivationGap = "no declaration states a detail-set version or digest, so the contract states the gap instead of assuming a guard"
+)
 
 // ContractField is one typed attribute of an input, output or business key.
 type ContractField struct {
@@ -165,6 +195,9 @@ func contractForOperation(world ir.World, applicationID core.CanonicalID, operat
 	}
 	if operation.Kind == "update" {
 		out.UpdateScope = updateScopeFor(world, applicationID, data, mapping)
+	}
+	if operation.Kind == "save_collection" {
+		out.DetailSet = detailSetFor(world, data, operation.Inputs)
 	}
 	if operation.Binding != "" {
 		if capability, ok := capabilityFor(world, core.CanonicalID(operation.Binding)); ok {
@@ -384,4 +417,49 @@ func relationOf(data semantic.Data, id core.CanonicalID) (semantic.Relation, boo
 		}
 	}
 	return semantic.Relation{}, false
+}
+
+// detailSetFor reads the multi-level half of a save_collection operation from the
+// header Data: which relation names the rows, and which rules govern them.
+//
+// The guard and the receipt are stated as not-derived with a reason. That is not
+// pessimism: the measured handwritten route needs a caller-stated digest for the
+// guard and an OperationID for the receipt, and neither is declared anywhere the
+// derivation can read.
+func detailSetFor(world ir.World, header semantic.Data, inputs []string) *DetailSetContract {
+	for _, input := range inputs {
+		relation, ok := relationOf(header, core.CanonicalID(input))
+		if !ok {
+			continue
+		}
+		out := &DetailSetContract{
+			Relation:      relation.ID,
+			Target:        relation.Target,
+			Guard:         detailSetGuardNotDerived,
+			GuardReason:   detailSetGuardDerivationGap,
+			Receipt:       false,
+			ReceiptReason: detailSetReceiptNotDerived,
+		}
+		// Rules about all the rows of this relation are the detail set's rules.
+		for _, namespace := range world.Semantics {
+			for _, rule := range namespace.Validations {
+				if rule.Relation != relation.ID {
+					continue
+				}
+				out.Rules = append(out.Rules, ruleForValidation(rule))
+			}
+		}
+		sort.Slice(out.Rules, func(i, j int) bool { return out.Rules[i].ID < out.Rules[j].ID })
+		return out
+	}
+	return nil
+}
+
+func ruleForValidation(rule semantic.Validation) ContractRule {
+	return ContractRule{
+		ID:        rule.ID,
+		Kind:      string(rule.Kind),
+		Attribute: rule.Attribute,
+		Relation:  rule.Relation,
+	}
 }

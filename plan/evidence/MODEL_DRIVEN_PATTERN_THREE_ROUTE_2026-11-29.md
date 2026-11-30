@@ -341,6 +341,32 @@ $ go run ./cmd/tei operations -workspace reference/model-driven-pattern/workspac
 
 `operation-contract`は明細集合を`role: detail-set`で返し、`operation-form`はスカラー入力ではなく集合の入力として描く（`textarea`＋型）。**明細を1個のテキスト欄として描かない**。
 
+### 7.11 導出した一括保存に、明細の防具と確定記録の欠落を明記する（2026-11-30 追加）
+
+```text
+$ go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/workspace \
+    -application roster -operation roster.save_collection.school.course
+"detailSet": {
+  "relation": "school.course.enrollments",
+  "target": "school.enrollment",
+  "rules": [{ "id": "school.enrollment.grades.unique", "kind": "relation-unique", "attribute": "school.enrollment.student_id", "relation": "school.course.enrollments" }],
+  "guard": "not-derived",
+  "guardReason": "no declaration states a detail-set version or digest, so the contract states the gap instead of assuming a guard",
+  "receipt": false,
+  "receiptReason": "the derived operation does not carry an OperationID or a confirmed-result record; the handwritten route measured both, and the derivation is not yet wired to them"
+}
+```
+
+| 項目 | 値 | 理由 |
+| --- | --- | --- |
+| `guard` | `not-derived` | 明細の版・ダイジェストを宣言する場所が無い。**空の防具を「後勝ちでよい」と読ませない** |
+| `receipt` | `false` | 導出操作はOperationID・確定記録を持たない。手書き経路（§7.3・§7.4）は観測済みだが未接続 |
+| `rules` | 関係の行全体に対する規則 | `relation-unique`など、明細集合に効く規則をここへ集める |
+
+**`operation-form` はこの状態を画面材料にも載せる。** 明細を `detail-set` として描き、「明細の保存」節に防具と確定記録の**未導出**を理由つきで表示する。画面上で「明細が守られている」と誤読させないためである。
+
+**言えること。** 導出した一括保存は、明細が何行の集合か・どの規則が効くかを宣言から読める。**言えないこと。** 明細の同時変更を検出する防具と、確定結果の記録は、まだ導出操作に接続していない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

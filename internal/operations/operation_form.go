@@ -31,8 +31,11 @@ type OperationForm struct {
 	BusinessKey   []core.LocalName `json:"businessKey,omitempty"`
 	// UpdateScope is carried unchanged from the contract so a screen cannot
 	// present an editable form for an update whose scope was never derived.
-	UpdateScope     *UpdateScope `json:"updateScope,omitempty"`
-	AuthorityLimits []string     `json:"authorityLimits"`
+	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
+	// DetailSet is carried unchanged from the contract so a screen cannot present
+	// a multi-level save as detail-guarded when the contract states no guard.
+	DetailSet       *DetailSetContract `json:"detailSet,omitempty"`
+	AuthorityLimits []string           `json:"authorityLimits"`
 }
 
 // FormField is one input control a screen renders.
@@ -85,6 +88,7 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 		Target:        contract.Target,
 		BusinessKey:   keyNames,
 		UpdateScope:   contract.UpdateScope,
+		DetailSet:     contract.DetailSet,
 		AuthorityLimits: []string{
 			"form-is-derived-from-the-operation-contract",
 			"form-is-not-execution-authority",
