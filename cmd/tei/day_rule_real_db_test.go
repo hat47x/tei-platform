@@ -201,6 +201,9 @@ func installDayRule(t *testing.T, root string) {
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 
 	// 4. The operator and the rule.
 	document := "# 明細の発送日\n\n" +

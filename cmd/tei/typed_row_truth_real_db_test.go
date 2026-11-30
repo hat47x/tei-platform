@@ -191,6 +191,9 @@ func installRowTruthRule(t *testing.T, root string) {
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"flag_note", "sales.order_line.flag_note"},
+	)
 
 	// 4. The operator and the rule.
 	document := "# 明細すべての印\n\n" +

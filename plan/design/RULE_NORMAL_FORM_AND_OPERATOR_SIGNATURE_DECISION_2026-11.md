@@ -493,7 +493,11 @@ type OperatorValue struct {
 
 **実 PostgresSQL の NULL の行で確かめたこと。** `date` の `open`（受注1001の3行のうち期限が NULL の行が `satisfied`）、`text` の `empty` と `truth` の `false`（同じ3行のうち両方が NULL の行が `undecided` ではなく `not-satisfied`）を、Seedから手で決めた期待と照合した。**評価器の欄を外すと、その行が `undecided` に戻って試験が落ちることを変異で確かめた。**
 
-**まだ確かめていないこと。** 行集合の形（`tei.text.every-same-as`・`tei.truth.every-is-true`・`tei.day.every-not-before`）の実DB判定は、一件形の試験とは別に確かめていない。`any` の写像は §8.7 が対象外と決めているので、実装する予定は無い。
+**行集合の形も実 DB の NULL の行で確かめた。** `text` の `empty` と `truth` の `false` は受注1002（`code_text` が NULL の2行が `empty` として読まれて `satisfied`、`settled` が NULL の2行が `false` として読まれて `not-satisfied`）で、`date` の `open` は受注1002（`shipped_on` が NULL の2行が最早の日として読まれて期限より前＝`not-satisfied`）で固定した。**いずれも写像を外すと該当の関係が `undecided` に戻り、試験が落ちることを変異で確かめた。** これで §8.7 の三つの型が、一件の形と行集合の形の両方で実 DB の行に固定された。
+
+**実 DB の試験は参照 Workspace の列だけでは足りない。** どの試験も `order_line` に NULL を許す列を足して行っており、`reference/workspace` の受理済み状態を変えていない。参照 Workspace に暦日の列を足す変更は、golden（`reference/world.json`）の再生成と、固定値を持つ複数の試験の更新を伴う（別の変更として扱う）。
+
+**`any` の写像は対象外である。** §8.7 が決めたとおり、`any` は型を宣言しないので名前が指す型を決められない。宣言は Source 位置付きで拒否し、JSON で意味へ直接載せた場合も World 検証が拒否する（`INVALID_SEMANTIC_OPERATOR_ABSENT_MAPPING`）。
 
 ## 9. 判断：式の入れ子は入れない
 

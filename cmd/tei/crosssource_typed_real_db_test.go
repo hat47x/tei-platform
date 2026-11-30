@@ -106,6 +106,9 @@ func crossSourceTypedWorkspace(t *testing.T) string {
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 
 	manifest := filepath.Join(root, "tei.workspace.yaml")
 	content, err := os.ReadFile(manifest)
