@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"fmt"
+	"strings"
 
 	"tei/internal/core"
 )
@@ -137,8 +138,15 @@ func ProjectRuleDirectReads(rule Validation, declared []Operator) (RuleDirectRea
 				return RuleDirectReads{}, fmt.Errorf("rule %s has no assignment for operator input %q", rule.ID, name)
 			}
 			reading.AbsentAs = assignment.AbsentAs
-			if attribute, err := core.ParseCanonicalID(assignment.Value); err == nil {
-				reading.Attribute = attribute
+			// Bare words such as "true" are literals, not attribute
+			// references; semantic validation requires a qualified ID.
+			if strings.Contains(assignment.Value, ".") {
+				if attribute, err := core.ParseCanonicalID(assignment.Value); err == nil {
+					reading.Attribute = attribute
+				} else {
+					reading.Literal = assignment.Value
+					reading.IsLiteral = true
+				}
 			} else {
 				reading.Literal = assignment.Value
 				reading.IsLiteral = true
