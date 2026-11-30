@@ -1,0 +1,7 @@
+M1 remove successful-envelope check
+   -> FAIL: failed and error-present envelopes accepted
+
+M2 first attempt changed only the top-level Decoder.Decode
+   -> PASS: the later json.Unmarshal(raw, &envelope) still rejected trailing JSON
+M2 rebuilt by changing both decode sites to one-value Decoder.Decode
+   -> FAIL: trailing document accepted

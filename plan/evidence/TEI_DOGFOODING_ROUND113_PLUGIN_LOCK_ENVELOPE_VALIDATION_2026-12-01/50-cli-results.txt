@@ -1,0 +1,10 @@
+Before:
+  failed envelope  -> ok=true, resolver.resolved=true
+  wrong schema/mode -> ok=true, resolver.resolved=true
+  trailing document -> ok=true, resolver.resolved=true
+
+After:
+  valid envelope    -> ok=true, lockFormatVersion=2
+  failed envelope   -> INVALID_PLUGIN_LOCK: must be successful
+  wrong schema      -> INVALID_PLUGIN_LOCK: schemaVersion must be tei.cli.plugin-lock/v0
+  trailing document -> INVALID_PLUGIN_LOCK: invalid character '{' after top-level value
