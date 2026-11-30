@@ -4278,3 +4278,61 @@ INVALID_ARGUMENT: json: unknown field "schemaVersion"
 ### 位置付け
 
 **「コマンド単体ではなく、コマンドの出力を次のコマンドへ渡す経路」を測った回**である。既存テストは inner 型を直接 marshal していたため、**producer の実際の stdout を consumer が読めない**という欠陥を見落としていた。**CLIの組合せ試験を raw stdout で行う**ことがこの種の欠陥を防ぐ。
+
+## 114. 第113ラウンド（2026-12-01）: plugin-lock の失敗・別schema・別mode・trailing envelope を lock として受理する問題を直した
+
+未使用の面 `plugin-lock` / `plugin-inventory` / `plugin-runtime-plan` を使い、**lock を生成して次のコマンドへ渡す経路**を検証した。[#6413](https://github.com/hat47x/tei-platform/issues/6413) を**同ラウンドで起票して実装解消**した。生出力は[第113ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND113_PLUGIN_LOCK_ENVELOPE_VALIDATION_2026-12-01/README.md)にある。
+
+### 再現
+
+正しい `plugin-lock -environment development` の stdout を元に、次の3件を作って `plugin-inventory -plugin-lock` へ渡した。
+
+| 入力 | 修正前の結果 |
+| --- | --- |
+| `ok:false` + `error` を付けた envelope | **ok:true**、`resolver.resolved:true` |
+| `schemaVersion` を `tei.cli.other/v0`、`mode` を `wrong` に変更 | **ok:true**、`resolver.resolved:true` |
+| 成功 envelope の後ろに `{}` を追加 | **ok:true**、`resolver.resolved:true` |
+
+**原因は `decodePluginLockFile` が top-level に `result` があるだけで inner lock を展開し、`schemaVersion`・`ok`・`mode`・`error`・trailing document を検証していなかったこと。**
+
+### 修正
+
+bare lock の後方互換を保ちながら、envelope を次で検証してから展開する:
+
+- `schemaVersion == tei.cli.plugin-lock/v0`
+- `ok == true`
+- `mode` は空または `environment`（producer の2形）
+- `error` が無い
+- `result` が存在し、non-null
+- ファイルはちょうど1つのJSON文書
+
+**unknown top-level field は v0 の追加互換のため許可する。** inner lock の形式検証は既存の `plugin` 側に任せる。envelope のメタデータは authority にならない。
+
+### 実測（修正後）
+
+| ケース | 結果 |
+| --- | --- |
+| 成功 envelope | **ok:true**、`lockFormatVersion:2` |
+| bare lock / mode 無し envelope / additive field | 成功 |
+| failed envelope | **INVALID_PLUGIN_LOCK** `must be successful` |
+| wrong schema | **INVALID_PLUGIN_LOCK** `schemaVersion must be ...` |
+| wrong mode / missing result / null result / error present | **INVALID_PLUGIN_LOCK** |
+| trailing JSON | **INVALID_PLUGIN_LOCK** `after top-level value` |
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | 成功 envelope の検査を無効化 | **FAIL** failed / error present を受理 |
+| M2 | top-level と envelope の decode を1値読み取りへ変更 | **FAIL** trailing document を受理 |
+
+**M2 の最初の変異は top-level だけを緩め、後段の `json.Unmarshal(raw, &envelope)` が trailing を拒否したため PASS した。** 検査が二重に効いていたことを記録し、両段を緩めた動く変異で FAIL を確認した。
+
+### 委任
+
+- **Step 3.7 Flash** に plugin JSON composition を調査させ、shared decoder と3 consumer の分類、既存の raw stdout 試験の範囲を確認した。
+- **Step 5 Preview** にも `-diagnose` / `-plugin` の調査を依頼したが、子プロセスの shell 解析拒否により完了しなかった。**事実には使わず、判定は私の実CLI測定による。**
+
+### 位置付け
+
+**「成功時の組合せ試験はあっても、失敗時の transport metadata を検証していない」問題を見た回**である。#6392 は consumer が producer の成功 envelope を読めない問題だったが、本件は consumer が**失敗 envelope まで成功として読む**問題だった。同じ形の往復でも、**成功と失敗の両方向を測る**必要がある。
