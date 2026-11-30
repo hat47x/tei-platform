@@ -162,7 +162,7 @@ func TestATypedCrossSourceAssignmentIsReadByTheEvaluator(t *testing.T) {
 	codes := []string{"A-100", "B-200", "C-300"}
 	for i, want := range codes {
 		var code, shippedOn string
-		if err := db.QueryRow(`select item_code, shipped_on
+		if err := db.QueryRow(`select item_code, to_char(shipped_on, 'YYYY-MM-DD')
 			from public.order_lines where order_line_id = $1`, i+1).Scan(&code, &shippedOn); err != nil {
 			t.Fatal(err)
 		}

@@ -106,7 +106,7 @@ func referenceDateColumnFixture(t *testing.T) (binary, dsn string) {
 	}
 	for i := range want {
 		var day sql.NullString
-		if err := db.QueryRow(`select shipped_on from public.order_lines
+		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
 			where order_line_id = $1`, i+1).Scan(&day); err != nil {
 			t.Fatal(err)
 		}

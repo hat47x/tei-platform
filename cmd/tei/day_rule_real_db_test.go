@@ -62,7 +62,7 @@ func TestADayRuleDecidesRealPostgresRows(t *testing.T) {
 		t.Fatalf("cannot seed the day column: %v", err)
 	}
 	var shipped []string
-	rows, err := db.Query("select shipped_on from public.order_lines where order_id = 1001 order by order_line_id")
+	rows, err := db.Query("select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines where order_id = 1001 order by order_line_id")
 	if err != nil {
 		t.Fatal(err)
 	}
