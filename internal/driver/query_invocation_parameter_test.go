@@ -9,6 +9,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
+	"tei/internal/ir"
 	"tei/internal/query"
 )
 
@@ -149,4 +150,75 @@ func TestBrowseQueryHistoricalNoInputsIsNotTypedQualification(t *testing.T) {
 	if err != nil || calls != 1 || out.Resolution.Query == nil || len(out.Resolution.Query.Inputs) != 0 {
 		t.Fatalf("legacy fixture should replay without claiming typed input: err=%v calls=%d", err, calls)
 	}
+}
+
+// A declared std.date input enters the common Browse path as time.Time, the
+// same typed representation std.datetime uses. The day is not coerced from a
+// string at the provider boundary: a string is not a declared runtime value.
+func TestBrowseQueryPassesOnlyTheDeclaredDateUnchanged(t *testing.T) {
+	day := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	calls := 0
+	executor := browseQueryExecutorFunc(func(_ context.Context, q query.EmbeddedSQL, _ application.DatabaseRequirement, got map[string]any) (driver.BrowseQueryResult, error) {
+		calls++
+		if len(q.Inputs) != 1 || q.Inputs[0].Name != "from" || q.Inputs[0].Type != "std.date" {
+			t.Fatalf("declared Query input changed: %+v", q.Inputs)
+		}
+		v, ok := got["from"].(time.Time)
+		if len(got) != 1 || !ok || !v.Equal(day) || v.Location() != day.Location() {
+			t.Fatalf("runtime day was coerced: %+v", got)
+		}
+		return driver.BrowseQueryResult{
+			Raw: queryresult.RawResult{
+				Columns: []string{"order_id", "customer_id", "ordered_at", "status", "total_amount"},
+				Rows:    [][]any{},
+			},
+		}, nil
+	})
+	_, err := driver.NewResolver(browseDateWorld(t)).ExecuteBrowseQuery(
+		context.Background(), "order_entry", "order_entry.recent_orders", executor, map[string]any{"from": day},
+	)
+	if err != nil || calls != 1 {
+		t.Fatalf("declared day failed to reach executor exactly once: err=%v calls=%d", err, calls)
+	}
+}
+
+// A date input is still typed: text and a typed nil pointer are refused before
+// any executor call, and the diagnostic does not carry the parameter value.
+func TestBrowseQueryRefusesUntypedDateInputs(t *testing.T) {
+	var nilDay *time.Time
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{name: "text", value: "2026-04-01"},
+		{name: "typed nil", value: nilDay},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			executor := browseQueryExecutorFunc(func(context.Context, query.EmbeddedSQL, application.DatabaseRequirement, map[string]any) (driver.BrowseQueryResult, error) {
+				calls++
+				return driver.BrowseQueryResult{}, nil
+			})
+			_, err := driver.NewResolver(browseDateWorld(t)).ExecuteBrowseQuery(
+				context.Background(), "order_entry", "order_entry.recent_orders", executor, map[string]any{"from": tc.value},
+			)
+			if err == nil || !strings.Contains(err.Error(), "requires std.date") || calls != 0 {
+				t.Fatalf("untyped day reached executor or lacked its refusal: err=%v calls=%d", err, calls)
+			}
+			if strings.Contains(err.Error(), "2026-04-01") {
+				t.Fatalf("a parameter value was included in the diagnostic: %s", err)
+			}
+		})
+	}
+}
+
+func browseDateWorld(t *testing.T) ir.World {
+	t.Helper()
+	w := referenceWorld(t)
+	for i := range w.Queries {
+		if w.Queries[i].ID == "order_entry.recent_orders" {
+			w.Queries[i].Inputs = []query.Input{{Name: "from", Type: "std.date"}}
+		}
+	}
+	return w
 }

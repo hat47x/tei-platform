@@ -141,9 +141,12 @@ func validateBrowseQueryParameters(q query.EmbeddedSQL, parameters map[string]an
 			return fmt.Errorf("Query %s input %s is NULL without a nullable declaration", q.ID, name)
 		}
 		switch in.Type {
-		case "std.datetime":
+		case "std.datetime", "std.date":
+			// Both are typed time values at the runtime boundary. A date is a
+			// calendar day supplied as time.Time, not a string the provider has
+			// to guess how to parse; the value is passed through unchanged.
 			if _, ok := value.(time.Time); !ok {
-				return fmt.Errorf("Query %s input %s requires std.datetime (time.Time)", q.ID, name)
+				return fmt.Errorf("Query %s input %s requires %s (time.Time)", q.ID, name, in.Type)
 			}
 		default:
 			return fmt.Errorf("Query %s input %s has unsupported runtime binding for type %s", q.ID, name, in.Type)
