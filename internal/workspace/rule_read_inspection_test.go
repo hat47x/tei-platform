@@ -70,9 +70,9 @@ func TestInspectRuleDirectReadsUsesTheExistingRuleDefinitionLocation(t *testing.
 
 func TestInspectRuleDirectReadsRefusesMissingOrAmbiguousSource(t *testing.T) {
 	cases := []struct {
-		name string
+		name   string
 		change func(*ir.World, *sourceindex.Index, *core.CanonicalID)
-		want string
+		want   string
 	}{
 		{"missing rule", func(_ *ir.World, _ *sourceindex.Index, id *core.CanonicalID) {
 			*id = "sales.missing"
