@@ -81,6 +81,40 @@ go run ./cmd/tei validate -workspace reference/workspace
 
 複数のセッション・エージェントが同じリポジトリで同時に作業するため、**メインworktreeの `.git/config` を書き換える操作はしません**。ここが壊れると、Windows側の `git` が全コマンドで停止し、他の全作業が巻き添えになります（[#3880](https://github.com/hat47x/tei-platform/issues/3880)）。
 
+### 一巡の手順（作る → 使う → 片付ける）
+
+危険の回避だけでは「どう使うか」が分からないため、実際のコマンド列を示します。`<repo>` はメインworktree、`<wt>` は作業用のパスです。
+
+```bash
+# 1. メインworktreeで、最新mainから作業ブランチを切る
+cd <repo>
+git fetch origin
+git checkout -b <feature-branch> origin/main      # 既存branchがあれば再利用する
+
+# 2. worktreeを追加する（Windows側のパスで書く）
+git worktree add ../tei-wt-<name> <feature-branch>
+
+# 3. 以降の編集・ビルド・試験は、すべて追加したworktreeの中で行う
+cd ../tei-wt-<name>
+#    メインworktreeの .git/config は触らない（core.worktree を設定しない）
+
+# 4. 変更をcommitし、PRを作る（検証はworktree内で済ませてから）
+git push -u origin <feature-branch>
+
+# 5. 統合後にworktreeを片付ける
+cd <repo>
+git worktree remove ../tei-wt-<name>
+git worktree prune
+```
+
+**手順2のパスはWindows側で書きます。** WSLから `/mnt/d/...` を渡すと `core.worktree` 事故の原因になります（下記）。
+
+**手順1で `origin/main` から切ります。** 古いmainから切ると、CIで落ちてから気づくことになります。
+
+**手順5を忘れないでください。** 登録済みworktreeが多いと `git worktree prune` と状態確認が遅くなり、取り違えも起きやすくなります（下記「worktreeを増やしすぎない」）。**このリポジトリでは実際に58件のworktreeが登録された状態が観測されています。** 作業が終わったworktreeは消してください。
+
+### `core.worktree` が壊したもの
+
 実際に起きた症状:
 
 ```
