@@ -115,6 +115,9 @@ func Validate(w ir.World) []Diagnostic {
 	out = append(out, validateSemanticEffectRules(w)...)
 	out = append(out, validateSemanticRunPlans(w)...)
 	out = append(out, validateBusinessValidationReferences(w)...)
+	// A declared rule that no physical constraint enforces is a warning: the
+	// declaration is valid meaning, but the database does not reject a violation.
+	out = append(out, ValidateRulePhysicalEnforcement(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
@@ -527,7 +530,7 @@ func Validate(w ir.World) []Diagnostic {
 			// and not on another.
 			if attribute, known := semanticAttributeByID[c.Attribute]; known &&
 				c.Storage == persistence.StorageDateTimeTZ && semantic.IsCalendarDateType(semanticTypes, attribute.TypeRef) {
-				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT", "persistence mapping %s stores attribute %s, a calendar date, as %s, a moment in time; which day a moment falls on depends on a time zone the record does not hold. Store it as %s or %s in the form YYYY-MM-DD, or declare the attribute as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageVarchar, persistence.StorageText))
+				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT", "persistence mapping %s stores attribute %s, a calendar date, as %s, a moment in time; which day a moment falls on depends on a time zone the record does not hold. Store it as %s, or as %s or %s in the form YYYY-MM-DD on a database with no day type, or declare the attribute as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageDate, persistence.StorageVarchar, persistence.StorageText))
 			}
 			// A calendar date stored as a number has no day either: 20260401
 			// and 2026-04-01 are the same date only in a convention this column
@@ -539,7 +542,7 @@ func Validate(w ir.World) []Diagnostic {
 			if attribute, known := semanticAttributeByID[c.Attribute]; known &&
 				(c.Storage == persistence.StorageInt64 || c.Storage == persistence.StorageDecimal || c.Storage == persistence.StorageJSON) &&
 				semantic.IsCalendarDateType(semanticTypes, attribute.TypeRef) {
-				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER", "persistence mapping %s stores attribute %s, a calendar date, as %s, which is a number and not a day; a calendar date is stored as %s or %s in the form YYYY-MM-DD, or the attribute is declared as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageVarchar, persistence.StorageText))
+				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER", "persistence mapping %s stores attribute %s, a calendar date, as %s, which is a number and not a day; a calendar date is stored as %s, or as %s or %s in the form YYYY-MM-DD on a database with no day type, or the attribute is declared as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageDate, persistence.StorageVarchar, persistence.StorageText))
 			}
 			if !c.Storage.Valid() {
 				out = append(out, errd("INVALID_PERSISTENCE_STORAGE_TYPE", "persistence mapping %s attribute %s has invalid storage type %q; valid values are %s", m.ID, c.Attribute, c.Storage, validValues(persistence.StorageTypes)))

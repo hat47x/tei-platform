@@ -44,8 +44,10 @@
       "int64": "INTEGER",
       "varchar": "TEXT",
       "text": "TEXT",
+      "date": "TEXT",
       "decimal": "TEXT",
-      "datetime-tz": "TEXT"
+      "datetime-tz": "TEXT",
+      "date": "TEXT"
     },
     "encoding": {
       "decimal": "PostgreSQLのnumericの文字列表現をそのまま保存する(位取りを保つ)",
@@ -62,8 +64,10 @@
       "int64": "INTEGER",
       "varchar": "NUMERIC",
       "text": "TEXT",
+      "date": "TEXT",
       "decimal": "NUMERIC",
-      "datetime-tz": "TEXT"
+      "datetime-tz": "TEXT",
+      "date": "TEXT"
     }
   }
 }

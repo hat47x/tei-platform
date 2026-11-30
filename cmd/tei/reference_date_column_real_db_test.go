@@ -81,7 +81,7 @@ func referenceDateColumnFixture(t *testing.T) (binary, dsn string) {
 	}
 	// The reference Workspace stores the calendar day as varchar, so the
 	// physical column is varchar and a day is written as YYYY-MM-DD.
-	createOrderLinesTable(t, db, orderLinesTableSpec{Extra: []string{"shipped_on varchar"}})
+	createOrderLinesTable(t, db, orderLinesTableSpec{})
 	t.Cleanup(func() {
 		if _, err := db.Exec("drop table if exists public.order_lines"); err != nil {
 			t.Errorf("cannot clean up disposable order lines: %v", err)

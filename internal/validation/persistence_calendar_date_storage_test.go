@@ -71,8 +71,14 @@ func TestACalendarDateIsNotStoredAsAMoment(t *testing.T) {
 		refused bool
 	}{
 		{"a date as a moment", "std.date", persistence.StorageDateTimeTZ, true},
+		// A day stored as a date column is the one storage that carries the day
+		// itself, so it is accepted and preferred over a spelling of the day.
+		{"a date as a date column", "std.date", persistence.StorageDate, false},
+		{"an alias of a date as a date column", "organization.closing_day", persistence.StorageDate, false},
+		{"a moment as a date column", "std.datetime", persistence.StorageDate, false},
 		{"an alias of a date as a moment", "organization.business_day", persistence.StorageDateTimeTZ, true},
 		{"an alias of an alias of a date as a moment", "organization.closing_day", persistence.StorageDateTimeTZ, true},
+		{"a date as a day", "std.date", persistence.StorageDate, false},
 		{"a date as varchar", "std.date", persistence.StorageVarchar, false},
 		{"a date as text", "std.date", persistence.StorageText, false},
 		{"an alias of a date as text", "organization.closing_day", persistence.StorageText, false},
@@ -122,7 +128,7 @@ func TestTheMessageSaysWhatToWriteInstead(t *testing.T) {
 	message := diagnosticMessage(t, membershipWorld("organization.business_day", persistence.StorageDateTimeTZ), calendarDateStoredAsMoment)
 	for _, part := range []string{
 		"org_store.membership", "organization.membership.starts_on", "datetime-tz",
-		"varchar", "text", "YYYY-MM-DD", "std.datetime",
+		"date", "varchar", "text", "YYYY-MM-DD", "std.datetime",
 	} {
 		if !strings.Contains(message, part) {
 			t.Errorf("the message does not name %q: %s", part, message)

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"tei/internal/sourceedit"
 	"tei/internal/syntax"
 )
 
@@ -33,55 +34,10 @@ func normalizeSetAttributeRequired(op Operation) (Operation, error) {
 	return Operation{Op: opSetAttributeRequired, ID: string(id), Required: &required}, nil
 }
 
-// requiredMarkdownCell resolves an exact attribute in one marked Data table.
-// It does not grep or replace matching strings in prose, examples, or another
-// Data. A missing or duplicate declaration is rejected before Source editing.
+// requiredMarkdownCell delegates the exact authoring byte coordinates to the
+// shared read-only planner. The acceptance and write checks stay here.
 func requiredMarkdownCell(content []byte, dataID, attributeID string) (syntax.MarkdownCell, error) {
-	document, err := syntax.ScanTEIMarkdownDocument(string(content))
-	if err != nil {
-		return syntax.MarkdownCell{}, err
-	}
-	var selected syntax.MarkdownCell
-	matches := 0
-	for _, table := range document.Tables {
-		if len(table.Words) == 0 || table.Words[0].Text != "data" {
-			continue
-		}
-		parsed, err := syntax.ParseDataTable(table)
-		if err != nil {
-			return syntax.MarkdownCell{}, err
-		}
-		if string(parsed.Value.ID) != dataID {
-			continue
-		}
-		column := -1
-		for i, header := range table.Header {
-			if header.Text == "required" {
-				column = i
-			}
-		}
-		if column < 0 {
-			return syntax.MarkdownCell{}, fmt.Errorf("Data %s has no required column", dataID)
-		}
-		for i, attribute := range parsed.Attributes {
-			if string(attribute.Value.ID) != attributeID {
-				continue
-			}
-			if i >= len(table.Rows) || column >= len(table.Rows[i]) {
-				return syntax.MarkdownCell{}, fmt.Errorf("required cell for %s is absent", attributeID)
-			}
-			selected = table.Rows[i][column]
-			matches++
-		}
-	}
-	if matches != 1 {
-		return syntax.MarkdownCell{}, fmt.Errorf("attribute %s has %d exact required cells", attributeID, matches)
-	}
-	start, end := selected.Anchor.Start.Offset, selected.Anchor.End.Offset
-	if start < 0 || end < start || end > len(content) || string(content[start:end]) != selected.Text {
-		return syntax.MarkdownCell{}, fmt.Errorf("required cell %s has a mismatched Source byte range", attributeID)
-	}
-	return selected, nil
+	return sourceedit.RequiredMarkdownCell(content, dataID, attributeID)
 }
 
 func resolveSetAttributeRequired(s snapshot, op Operation) []Diagnostic {
@@ -128,21 +84,9 @@ func replaceAttributeRequiredCell(content []byte, owner string, op Operation) ([
 	if op.Required == nil {
 		return nil, "", fmt.Errorf("required choice is absent")
 	}
-	cell, err := requiredMarkdownCell(content, owner, op.ID)
+	plan, err := sourceedit.PlanRequiredCell(content, owner, op.ID, *op.Required)
 	if err != nil {
 		return nil, "", err
 	}
-	newValue := "no"
-	if *op.Required {
-		newValue = "yes"
-	}
-	if cell.Text == newValue {
-		return nil, "", fmt.Errorf("attribute %s already declares %s", op.ID, newValue)
-	}
-	start, end := cell.Anchor.Start.Offset, cell.Anchor.End.Offset
-	after := make([]byte, 0, len(content)-end+start+len(newValue))
-	after = append(after, content[:start]...)
-	after = append(after, newValue...)
-	after = append(after, content[end:]...)
-	return after, cell.Text, nil
+	return plan.ResultBytes(), plan.Before, nil
 }

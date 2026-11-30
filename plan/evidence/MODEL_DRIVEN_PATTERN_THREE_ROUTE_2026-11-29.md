@@ -1,0 +1,388 @@
+# モデル駆動パターン三経路の検収記録（2026-11-29）
+
+- 状態: **実行による観測の記録**。設計候補や仮説ではなく、この日に実行したコマンドと生の出力だけを置く。
+- 対応: [#1127](https://github.com/hat47x/tei-platform/issues/1127)。保証境界は[モデル駆動パターンの保証境界](../design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)、参照実装は[reference/model-driven-pattern](../../reference/model-driven-pattern/README.md)。
+- 環境（秘匿情報を除く）: Windows、Go 1.26.11、PostgreSQL 17.12。リポジトリ外の一時クラスタを`initdb -A trust`で作り、専用ポートで起動した。DSNは環境変数だけで渡し、作業領域・記録へ接続文字列を書いていない。
+- 実行主体: 実装と検収の実行は本セッション。設計レビューは Step Code（要求ロール: 設計レビュー、実モデル: step-5-preview、CLI: `step --no-tools`）へ依頼し、その指摘のうち根拠を確認できた項目だけを反映した。実装・検証の補助は同CLIの step-3.7-flash を使った（§5）。
+
+## 1. 検証だけの経路（DBを使わない）
+
+```text
+$ go run ./cmd/tei validate -workspace reference/model-driven-pattern/workspace
+ok
+
+$ go run ./cmd/tei operations -workspace reference/model-driven-pattern/workspace -application roster
+（抜粋）
+"summary": {"operations": 12, "derived": 12, "declared": 0, "unattended": 6, "gaps": 1}
+"gaps": [{"target": "school.student", "kind": "retire", "reason": "missing-input",
+          "detail": "no lifecycle or state declaration exists for this data"}]
+```
+
+導出12件の内訳は **`list`/`read`/`create`/`update` × `school.class`・`school.notification`・`school.student` の直積**である。`binding`（create=`school.student.register`、update=`school.student.save`）と`preconditions`（create=`school.student.score_positive`）、未解決1件はこの12件とは別勘定である。`school.notification`のcreate/updateにはbindingがない（対応する能力が宣言されていない）。
+
+## 2. 実PostgreSQLの三経路検収（すべて実行、SKIPなし）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -count=1 -v
+=== RUN   TestStandardMasterMaintenance
+    case1_standard_test.go:177: case 1 unsupported: derived update carries no writable-attribute scope; it comes from the Contract declaration (mapping=school_core.student)
+--- PASS: TestStandardMasterMaintenance (0.95s)
+=== RUN   TestRankingNativeSQLThenStandardUpdate
+    case2_native_sql_test.go:120: case 2 unsupported: relation coverage is partial (): persistence mapping school_core.student does not say how school.class.students is stored
+--- PASS: TestRankingNativeSQLThenStandardUpdate (0.40s)
+=== RUN   TestHandwrittenNotifyCommitAnswerLossIsNotSuccess
+    case3_commit_uncertain_test.go:90: case 3 limit: after a lost commit answer the outcome is unknown, not a refusal; recovery is Lookup with the same OperationID, which observes the receipt but does not prove the external effect was observed by its receiver
+--- PASS: TestHandwrittenNotifyCommitAnswerLossIsNotSuccess (0.66s)
+=== RUN   TestHandwrittenNotifyWithIndependentRead
+--- PASS: TestHandwrittenNotifyWithIndependentRead (0.88s)
+=== RUN   TestHandwrittenNotifyPartialFailureRollsBack
+--- PASS: TestHandwrittenNotifyPartialFailureRollsBack (1.32s)
+=== RUN   TestStandardUpdateTwoConcurrentWritersOnlyOneApplies
+--- PASS: TestStandardUpdateTwoConcurrentWritersOnlyOneApplies (0.45s)
+PASS
+ok  	tei/reference/model-driven-pattern/verification	5.599s
+```
+
+**注意して読む点**: `ok`は6件すべてが実行されたことを意味する。`t.Skip`が起きた場合も`ok`になり得るため、`-v`の各`--- PASS`行を一緒に読む。SKIPが証拠にならない規律は、この記録でも同じである。
+
+`replayed`は**二つの別の状況**で観測されている。混同しない。
+
+| 状況 | 試験 | 観測 |
+| --- | --- | --- |
+| 通常の再送（同じOperationID・同じ内容） | `TestHandwrittenNotifyWithIndependentRead` | 2回目の呼出しが`not_sent`、行・外部効果行・確定記録が増えない。`Lookup`は`replayed` |
+| 応答喪失後の復旧 | `TestHandwrittenNotifyCommitAnswerLossIsNotSuccess` | 1回目のCommitは成功したが回答を失い、呼出しは実行エラー（`COMMIT_UNCERTAIN`）。独立再読取で効果と確定記録が実在。別の`Runner`による`Lookup`が`replayed` |
+
+追加の二試験は、上の三経路が残した二つの問いに答える。
+
+| 試験 | 問い | 観測 |
+| --- | --- | --- |
+| `TestHandwrittenNotifyPartialFailureRollsBack` | 同一トランザクションの一部が失敗したとき、効果が残らないか | 確定記録の書込みをトリガで拒否すると、呼出しは実行エラー。別接続で通知行0・外部効果行0・確定記録0。原因を除いた同一OperationIDの再試行は新規の試行として`notified`になり1件だけ残る |
+| `TestStandardUpdateTwoConcurrentWritersOnlyOneApplies` | 二つの接続が同じ期待状態を持ったとき、片方だけが適用されるか | 同じ期待状態で同時に更新すると`saved`1件・`conflict`1件、行は1回だけ変わる。**逐次再送の拒否（前掲）とは別の、実同時実行の観測** |
+
+後者は「効果があることを確認した」ではなく「**同じOperationIDの確定記録があることを確認した**」である。受信側が効果を観測したことの証明ではない。
+
+## 3. 製品CLIの同じ経路（手動実行、生の出力）
+
+```text
+$ TEI_VIEW_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
+    -application roster -pattern roster.class_roster -environment development \
+    -input class_id=1 -format json
+{"schemaVersion":"tei.cli.view/v0","ok":true,
+ "result":{"application":"roster","pattern":"roster.class_roster","environment":"development",
+  "relation":"school.class.students","keyAttributes":["school.student.student_id"],
+  "coverage":"partial",
+  "coverageDeclared":"school.class.students",
+  "coverageReason":"persistence mapping school_core.student does not say how school.class.students is stored",
+  "declaration":{"coversRelation":"school.class.students","checked":false},
+  "rows":[order 102, 103, 101, 104 by the SQL ORDER BY over RANK()],
+  "perRow":{"101":{"school.student.score_positive":"satisfied"}, …103/104/101同様},
+  "perRelation":{}}}
+```
+
+`coverage: partial` と `coverageReason` は、行が4件返ったことやSQLに`LIMIT`が無いこととは独立した判定である。**行数もSQLの形も全件性の証明ではない**（U2）。
+
+`-format html` も同じ実行で成功し、`roster.class_roster`の見出し・4行の表・行ごとの規則（`satisfied`）・`partial`の表示を出した。これは**既存の汎用描画の出力**であり、宣言から生成した画面ではない（U8）。出力はリポジトリ外の一時ディレクトリへ置き、記録には含めない。
+
+## 4. 同じ日に確認した周辺の事実
+
+- 既存の実PostgreSQL往復試験`TestStandardCRUDUpdateAgainstIsolatedPostgres`（`internal/driver`）も同じクラスタで**PASS**した。これは三経路の外にある既存証跡として区別する。
+- `desired-schema -provider sqlite` は `physical realization policy is not implemented for provider "sqlite"` で終了コード2。**同一宣言から別方言のDDLは出せない**（U3）。
+- 空の`tei_mdp_sqlite_probe`データベースに対する`tei view -environment`は`VIEW_EXECUTION_FAILED`（`Contract Query execution failed; check the environment binding and database`）で失敗した。**物理表が無い場合に成功へ丸めない**ことの観測。
+- `relation-storage`は宣言していない。宣言した版は`INVALID_PERSISTENCE_RELATION_STORAGE`（物理列`class_id`がSemantic属性列と別Relation Storageで重複）で拒否された。**除外ではなく未実施**であり、これがU2の被覆partialの直接の理由である。
+
+## 5. 設計レビューと実装補助の使用（要求ロール／実モデル／CLI／選択理由）
+
+| 用途 | 要求ロール | 実モデル | CLI | 選択理由 | 結果 |
+| --- | --- | --- | --- | --- | --- |
+| 設計レビュー | 高難度調査・専門的レビュー | `step-5-preview` | `step --no-tools -p`（`step-cc`シム経由でキーを読む） | 設計候補文書の誇張・未実測の混同を独立に点検する | 指摘のうち、(a) 実行/SKIPの別を記録する、(b) 二つの`replayed`を分離する、(c) relation-storage未宣言の理由を明示する、(d) 12件の数え方を明示する、の4点を本記録と仕様へ反映した。それ以外の指摘は材料外の前提（本レビューに入力していない観点一覧）に基づくため採用しなかった |
+| 実装・検証の補助 | 標準実装・反復作業 | `step-3.7-flash` | `step --no-tools -p` | 検証項目の抜けの一次点検 | 3件の指摘（並行競合の未検証、部分失敗時のロールバック未検証、応答喪失後の再送と`Lookup`の混同）。うち(1)(2)は本記録§2の追加試験として実行しPASSした。(3)は§2の表で二つの`replayed`を分離して記述し、再送と復旧を混同しない形にした |
+
+レビューの限界: Step 5 Preview へはファイル読取りを許していない（`--no-tools`）。したがってレビューは提示した材料の範囲の評価であり、**コードの行単位の照合は本セッションの実行結果（§1〜§4）が正本**である。
+
+## 6. CI結果と、そこから戻したこと（2026-11-30 追記）
+
+`repository-health` は初回 **failure**、修正後 **pass**（15分16秒）になった。失敗は `TestNowStaysUnderOneHundredLines`（`plan/NOW.md has 101 lines, over the 100 its own 決まり line declares`）で、原因は前回コミットがこの文書へ三経路の例を追記して100行を超えたことである。対処は一行の参照へ縮めること（コミット `2eb534600`）。
+
+この失敗から戻したこと:
+
+- **「決まり」は検査で守られている。** `plan/NOW.md` の100行制限は `tools/repository-plan-check` が実際に読む。制限を持つ文書を編集するときは、その検査を先に確認する。
+- **ローカルPASSをCI合格として引用しない。** plan-checkはローカルで通っていた（当時のNOW.mdは101行）。失敗はCIで判明した。§6の「この記録が証拠にしないもの」と同じ規律で、**ローカルの`ok`はCIの結論ではない**。
+- **CIが実行された時点で「CI未実行」は誤りになる。** PR本文は修正後の pass に更新した。
+
+検証: `gh pr checks 6257` 6件すべてpass（`repository-health` 15分16秒ほか）。検収6試験はPASSのまま。
+
+## 7. 複数階層の一括保存（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable'   TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e   go test ./reference/model-driven-pattern/verification -run TestCollectionSaveIsOneTransaction -count=1 -v
+=== RUN   TestCollectionSaveIsOneTransaction
+    case5_collection_test.go:200: case 5 unsupported: the surface derives per-Data create/update only; a header+detail replacement is a handwritten capability (binding=roster/school.enrollment.save_all), and the header's expected state is the only concurrency guard
+--- PASS: TestCollectionSaveIsOneTransaction (0.63s)
+PASS
+```
+
+観測した5つの状況（すべて別接続の再読取で確認）:
+
+| 状況 | 入力 | 結果 | 独立再読取 |
+| --- | --- | --- | --- |
+| 正常保存 | ヘッダ改名＋明細3行 | `saved` | ヘッダが改名され、明細は3行（学生101/102/103） |
+| 明細差し替え | 明細1行だけ | `saved` | 明細は1行（前の3行は消える） |
+| 規則違反 | 同じ学生が2行 | `conflict` | 明細は差し替え前のまま（全ロールバック） |
+| 古い期待値 | ヘッダに無い名前を期待 | `conflict` | ヘッダも明細も不変 |
+| 明細0行 | 明細なし | `saved` | 明細0行（「何もしなかった」とは区別できる） |
+
+**この経路は導出ではない。** 操作面は Data ごとの `create`/`update` しか作らず、「明細集合の差し替え」は手書き能力 `school.enrollment.save_all` として宣言した。したがって:
+
+- 同時更新の防具は**ヘッダの期待状態だけ**で、明細の版管理は無い。
+- 規則（明細の重複学生）は `unique-index` を物理制約として足した後にはじめて `conflict` になった。**宣言だけでは強制されない**。
+- 明細差し替え（delete＋insert）は、同じ内容の再送で同じ状態に戻る（置き換えのため）。ただし**再送の識別はこの経路に無い**ので、応答喪失時の重複防止は effectcommit 側（例3）に依存する。
+
+この2点（複数階層の導出と規則の物理強制）を、保証境界の U9・U10 として記録した。
+
+### 7.1 限界を反例として固定する2試験（2026-11-30 追加）
+
+「守られている」と書くだけでは、守りが外れたときに気づけない。次の2試験は**限界が観測されることを期待**しており、守りが壊れて限界が消えると赤になる。
+
+```text
+$ go test ./reference/model-driven-pattern/verification -run 'TestCollectionSaveHeaderOnlyGuard|TestRuleIsNotEnforcedWithoutPhysicalConstraint' -count=1 -v
+=== RUN   TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange
+    case5_limits_test.go:116: U11 observed: the header expected-state cannot detect a detail-only concurrent change; one writer reported saved and its rows were replaced (survivor student=102)
+--- PASS: TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange (0.62s)
+=== RUN   TestRuleIsNotEnforcedWithoutPhysicalConstraint
+--- PASS: TestRuleIsNotEnforcedWithoutPhysicalConstraint (0.41s)
+```
+
+| 観測 | 入力 | 観測された結果 | 何の限界か |
+| --- | --- | --- | --- |
+| 明細だけの並行変更 | ヘッダ値を変えない2つの保存（学生101 / 学生102） | **両方が`saved`を報告**し、明細は後勝ちで1組だけ残る | ヘッダの期待状態は明細の鮮度を被覆しない（U11） |
+| 物理制約の有無 | 同じ学生を2行含む保存 | 索引あり=`conflict`（全ロールバック）、索引なし=`saved`で2行保存 | 宣言だけでは規則が強制されない（U10） |
+
+**この2試験の`PASS`は成功の主張ではない。** 期待しているのは安全でない結果であり、それが観測できたことを示す。合否を反転させるには守りを実装する必要があり、それはU10・U11の作業として残る。
+
+### 7.3 複数階層の保存に操作同一性を持たせる（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestAggregateSaveCarriesIdentityAndSurvivesRetry -count=1 -v
+=== RUN   TestAggregateSaveCarriesIdentityAndSurvivesRetry
+    case6_aggregate_identity_test.go:132: case 6 observed: the aggregate save carries an OperationID and a receipt, a retry with the same content replays without a second write, and Lookup answers for the same operation
+--- PASS: TestAggregateSaveCarriesIdentityAndSurvivesRetry (0.93s)
+```
+
+| 状況 | 入力 | 結果 | 独立再読取 |
+| --- | --- | --- | --- |
+| 初回 | ヘッダ改名＋明細2行、OperationID `enrollment-save/1/Algebra I/101:90.0;102:85.0;` | `saved` | ヘッダ改名・明細2行・確定記録1件 |
+| 再送（同じ内容） | 同じ入力 | `saved`（`replayed: true`） | 明細2行のまま、確定記録は1件のまま |
+| 照会 | 同じOperationID | `replayed` | 書込みなし |
+| 古い期待値 | ヘッダに無い名前 | `conflict` | ヘッダは変わらない |
+
+**手書きのままなのはSQLだけ。** 操作の同一性（OperationID）、確定記録、権限検査、確定順序は既存の`effectcommit.Runner`が供給し、業務本体だけがDB所有者のルーチンにある。これにより、応答喪失後の再送が二重適用にならないことを同じ操作契約で扱える。
+
+### 7.4 明細集合のダイジェストで同時変更を検出する（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestDetailSetDigestDetectsAConcurrentDetailOnlyChange -count=1 -v
+=== RUN   TestDetailSetDigestDetectsAConcurrentDetailOnlyChange
+    case7_detail_digest_test.go:134: U11 observed (digest route): a stale detail digest is a conflict and changes nothing; a re-read digest saves. The header-only route cannot detect this change.
+--- PASS: TestDetailSetDigestDetectsAConcurrentDetailOnlyChange (0.55s)
+```
+
+| 状況 | 入力 | 結果 | 独立再読取 |
+| --- | --- | --- | --- |
+| 初回 | ヘッダ不変＋ダイジェスト一致 | `saved` | 明細1行（学生101） |
+| 古いダイジェストで保存 | ヘッダは同じ値、ダイジェストは読んだ時点のもの | `conflict`（`reason=detail-set-changed`） | 明細1行のまま、学生101が残る |
+| 読み直したダイジェストで保存 | 現在のダイジェスト | `saved` | 明細1行（学生103） |
+
+**ダイジェストはDBが計算する。** `md5(string_agg(... ORDER BY student_id, enrollment_id))` を同じトランザクション内で読み、Go側で独自の正規化を発明しない。ヘッダだけの比較では検出できない明細だけの変更（§7.1の反例）を、集合の版として比較できるようになった。ただし**ダイジェストは版番号ではない**ので、変更の前後関係や何度目の変更かは分からない。
+
+### 7.5 関係の全件性を宣言で表す（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestRelationOwnedParentKeyGetsCompleteCoverage -count=1 -v
+=== RUN   TestRelationOwnedParentKeyGetsCompleteCoverage
+    case8_relation_coverage_test.go:102: U2 observed (relation-owned key): coverage complete with basis "…reads public.school_roster_lines where course_id = school.course.course_id, as persistence mapping school_core.roster_line stores school.course.roster, with no other condition or limit"; a window function, LIMIT, or a parent key that duplicates an attribute column stays partial
+--- PASS: TestRelationOwnedParentKeyGetsCompleteCoverage (1.39s)
+```
+
+`coverage: partial` の理由は「Persistence Mapping が関係の保存方法を言っていない」だった。**関係の親キーを関係自身が保存する（Relation Storage）**ように宣言すると、被覆は`complete`になる。
+
+| 形 | 被覆 | 理由 |
+| --- | --- | --- |
+| 親キーをSemantic属性の列と共有（重複列になる） | `partial` | Relation Storageを宣言できない（`INVALID_PERSISTENCE_RELATION_STORAGE`） |
+| 親キーを関係専用の列に保存＋等値条件＋`ORDER BY` | **`complete`** | SQLの形・保存先・`covers`宣言が一致 |
+| 窓関数・`LIMIT`・`VIEW`・RLS | `partial` | 受理されるSQL形ではない／物理的に行が隠れ得る |
+| 親キーが属性と重複（既存データモデル） | `partial` | 全件性を宣言できない |
+
+物理側（VIEWの差し替えとRLS）も同じ環境で確かめた。**VIEWに差し替えると`coverageReason`は「the physical PostgreSQL source is not a plain table …」**になり、**RLSを有効にすると「the PostgreSQL table enables row-level security and may hide relation rows」**になる。どちらも行が実際に隠れた状態で`partial`を返した。
+
+### 7.6 規則の宣言と物理制約の対応を実行前に警告する（2026-11-30 追加）
+
+U10 で「宣言だけでは規則が強制されない」ことを反例で観測した。その欠落を、実行時ではなく**検証時**に読めるようにした。
+
+```text
+$ go run ./cmd/tei validate -workspace reference/workspace
+semantic/sales/validation.tei:7:12  warning  RULE_PHYSICAL_ENFORCEMENT_UNDECLARED  relation-unique semantic validation sales.order.lines.line_number_unique is declared, but no persistence mapping of sales.order_line declares a physical unique constraint over sales.order_line.line_number; ...
+ok
+```
+
+**警告にした理由。** 既存の参照Workspaceは関係一意の規則を宣言しているが物理一意制約を持たない。ここを`error`にすると、固定Gate `reference/workspace` の`validate`が失敗し、この変更が既存の受入定義を無断で書き換えることになる。**宣言は正しい意味であり、欠けているのは強制**なので、警告として読ませる。
+
+| 宣言の状態 | 結果 |
+| --- | --- |
+| 関係一意の規則だけ（物理制約なし） | `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`（警告） |
+| 規則属性をちょうど覆う一意索引 | 警告なし |
+| 規則属性をちょうど覆う一意制約 | 警告なし |
+| 別属性の一意索引 | 警告（強制とみなさない） |
+| 規則属性を含む超集合の一意索引 | 警告（2行が規則属性を共有しつつ別列で異なり得る） |
+
+`TestRulePhysicalEnforcementDistinguishesDeclaredFromEnforced` が5ケースを固定し、既存の診断コード被覆のラチェットも満たす。
+
+### 7.7 外部作用の受信確認を、確定記録と分けて観測する（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestExternalAcknowledgementIsSeparateFromTheLocalEffect -count=1 -v
+=== RUN   TestExternalAcknowledgementIsSeparateFromTheLocalEffect
+    case9_external_ack_test.go:105: U5 observed: the local effect and the receiver's acknowledgement are separate records; a committed local effect without an acknowledgement reports localEffect=committed, receiverAck=missing, and the local Lookup cannot prove the receiver observed anything
+--- PASS: TestExternalAcknowledgementIsSeparateFromTheLocalEffect (0.85s)
+```
+
+| 状況 | ローカル効果 | 受信確認 | 操作の結末 |
+| --- | --- | --- | --- |
+| ローカル確定＋受信確認あり | `committed` | `observed` | `notified` |
+| **ローカル確定＋受信確認なし** | `committed`（行は実在） | `missing` | **`not_sent`**（`localEffect=committed`、`receiverAck=missing`） |
+| ローカル未確定（`denied`/`conflict`） | `not-committed` | 記録なし | `not_sent` |
+
+**ローカル効果と受信確認は別の記録である。** 受信確認は受信側の接続・受信側のテーブルに書き、Runnerのトランザクションには含めない。受信確認が欠けた場合、ローカル効果は残ったまま`not_sent`と報告し、**「届いた」と読み替えない**。`Lookup`はローカルの確定記録にしか答えるので、受信側が観測したことは証明しない。
+
+この分離は、外部作用の応答喪失（§7.4の`COMMIT_UNCERTAIN`）とは別の問いである。前者は「ローカルの確定が不明」、後者は「ローカルは確定したが、外部が受け取ったか不明」。
+
+### 7.8 方言差を「未検証」ではなく「対応表」で読む（2026-11-30 追加）
+
+```text
+$ go run ./cmd/tei provider-capabilities
+oracle/contract-query-execution	supported
+oracle/desired-schema	supported
+oracle/introspection	unsupported: tei db-introspect implements postgres and sqlite only
+oracle/migration-rendering	unsupported: the migration renderer switches on the provider and has no oracle branch
+oracle/relation-query-execution	unsupported: no oracle relation-query executor is composed
+sqlite/contract-query-execution	unsupported: the Contract Query SQL executor is composed for postgres and oracle only; sqlite composes the relation-query executor
+sqlite/desired-schema	unsupported: physical realization policy is not implemented for sqlite
+sqlite/migration-rendering	unsupported: migration SQL rendering is not implemented for sqlite
+…
+```
+
+| 能力 | postgres | oracle | sqlite |
+| --- | --- | --- | --- |
+| Desired Physical の生成 | 対応 | 対応 | **未対応**（物理実現ポリシーが無い） |
+| Migration SQL の生成 | 対応 | **未対応**（分岐が無い） | **未対応** |
+| Contract Query の実行 | 対応 | 対応 | **未対応**（関係クエリのみ） |
+| 関係クエリの実行 | 対応 | **未対応** | 対応 |
+| 物理カタログの読取り | 対応 | **未対応** | 対応 |
+
+**対応表は「このバイナリが構成しているもの」を答える。** ポリシーは各プロバイダにあっても、CLIの分岐・実行系の構成が無ければ未対応である。未対応の行は理由つきで返し、呼出し側は**失敗の再試行ではなく答えとして読む**。表は`effect: read-only`で、`supported`行は特定DBでの観測を意味しない旨を`authorityLimits`に明記する。
+
+### 7.9 期待状態の比較を、他の分離水準でも測る（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run 'TestExpectedStateUpdateUnderOtherIsolationLevels|TestUpdateWithoutTheExpectedStateGuardDependsOnIsolation' -count=1 -v
+level default:         saved=1 conflict=1 execution-failure=0 final status="suspended"
+level read-committed:  saved=1 conflict=1 execution-failure=0 final status="suspended"
+level repeatable-read: saved=1 conflict=1 execution-failure=0 final status="suspended"
+level serializable:    saved=1 conflict=1 execution-failure=0 final status="suspended"
+```
+
+**期待状態の比較を持つ更新は、測った4水準すべてで同じ業務結果になった。** `saved`1件・`conflict`1件で、行は片方の状態になる。分離水準はこの操作の**業務結果**を変えない。
+
+反対側（期待状態の比較を**持たない**更新）は水準で変わる。
+
+| 水準 | 結果 | 行 |
+| --- | --- | --- |
+| read-committed | 2件ともcommit（後勝ち） | `suspended` |
+| repeatable-read | 1件commit・1件が`40001`（`could not serialize access due to concurrent update`） | `suspended` |
+| serializable | 実行のたびに「両方commit」または「1件が`40001`」に分かれる | `suspended` |
+
+**ここから言えること。** 期待状態の比較は、分離水準に依存しない業務結果を与える。比較を持たない更新は、低い水準では**失われた更新**になり、高い水準では**呼出し側が再試行すべき実行時失敗**になる。後者の分割はスケジュール依存なので、分離水準を上げるだけでは安定した業務結果にならない。
+
+**言えないこと。** これは既定の`concurrency: expected-state`の適用限界を示すものであり、他の分離水準で新しい保証が増えたわけではない。`read-committed`でも期待状態の比較が効くのは、比較が単一文の`WHERE`にあるためであり、複数文にまたがる判断は同じようには守られない。
+
+### 7.10 複数階層の保存を導出へ載せる（2026-11-30 追加）
+
+これまでヘッダ＋明細の保存は**手書き能力**としてしか存在せず、標準の操作面は明細集合の差し替えを導出していなかった。宣言から導出できる条件を絞って測った。
+
+```text
+$ go run ./cmd/tei operations -workspace reference/model-driven-pattern/workspace
+"id": "roster.save_collection.school.course",
+"kind": "save_collection",
+"binding": "school.enrollment.save_all",
+"concurrency": "expected-state",
+"inputs": ["school.course.course_id", "school.course.enrollments"],
+"effects": ["update:school.course", "replace:school.course.enrollments"]
+```
+
+| 宣言の状態 | 導出 |
+| --- | --- |
+| ヘッダに many 関係があり、`effect update <ヘッダ>` かつ明細Dataを受け取る能力がある | **`save_collection`を導出**（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`） |
+| many 関係はあるが、その能力が宣言されていない | 導出しない（`TestNoCollectionOperationWithoutADeclaredCapability`）。**明細の差し替え方法を発明しない** |
+| 能力はあるがヘッダにキーがない | 導出せず`missing-semantics`の欠落を返す（`TestCollectionOperationNeedsAHeaderKey`） |
+
+**導出が言うこと。** 1つの宣言済み能力がヘッダと明細集合を保存する、という事実だけ。**導出が言わないこと**は`basis`に書く——明細の期待状態、ダイジェスト、確定記録は導出していない。それらは§7.3・§7.4で手書き経路として観測済みだが、導出された`save_collection`にはまだ接続していない。
+
+`operation-contract`は明細集合を`role: detail-set`で返し、`operation-form`はスカラー入力ではなく集合の入力として描く（`textarea`＋型）。**明細を1個のテキスト欄として描かない**。
+
+### 7.11 導出した一括保存に、明細の防具と確定記録の欠落を明記する（2026-11-30 追加）
+
+```text
+$ go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/workspace \
+    -application roster -operation roster.save_collection.school.course
+"detailSet": {
+  "relation": "school.course.enrollments",
+  "target": "school.enrollment",
+  "rules": [{ "id": "school.enrollment.grades.unique", "kind": "relation-unique", "attribute": "school.enrollment.student_id", "relation": "school.course.enrollments" }],
+  "guard": "not-derived",
+  "guardReason": "no declaration states a detail-set version or digest, so the contract states the gap instead of assuming a guard",
+  "receipt": false,
+  "receiptReason": "the derived operation does not carry an OperationID or a confirmed-result record; the handwritten route measured both, and the derivation is not yet wired to them"
+}
+```
+
+| 項目 | 値 | 理由 |
+| --- | --- | --- |
+| `guard` | `not-derived` | 明細の版・ダイジェストを宣言する場所が無い。**空の防具を「後勝ちでよい」と読ませない** |
+| `receipt` | `false` | 導出操作はOperationID・確定記録を持たない。手書き経路（§7.3・§7.4）は観測済みだが未接続 |
+| `rules` | 関係の行全体に対する規則 | `relation-unique`など、明細集合に効く規則をここへ集める |
+
+**`operation-form` はこの状態を画面材料にも載せる。** 明細を `detail-set` として描き、「明細の保存」節に防具と確定記録の**未導出**を理由つきで表示する。画面上で「明細が守られている」と誤読させないためである。
+
+**言えること。** 導出した一括保存は、明細が何行の集合か・どの規則が効くかを宣言から読める。**言えないこと。** 明細の同時変更を検出する防具と、確定結果の記録は、まだ導出操作に接続していない。
+
+### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
+
+独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
+
+- **U11（明細の同時変更）を追加**。ヘッダだけを防具にする設計の反例を、レビューが最初に指摘し、実試験で確認した。
+- **U12（差し替えの冪等性）を次の作業へ**。経路4はOperationID・確定記録を持たないため、応答喪失後の再送で再適用され得る。経路3の機構を多階層へ広げるかを決める。
+- **U10の仕様文を誇張しない**。「宣言と物理制約の両方が要る」と書き、規則の宣言だけを保証として引用しない。
+- **旧製品から取り入れない設計の言語化**: 位置依存のSET/WHERE分割、文字列連結の値埋め込み（空とNULLの同一視）、DBごとの個別COMMIT、業務拒否をERROR一色にする方式、divmodの分割実行を、いずれも「取り入れない」と決めた（[旧ローコード製品のバックエンド構造の受容と拒否](../design/LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)）。
+
+
+## 8. この記録が証拠にしないもの
+
+- SKIP・未実行・未設定の工程。§2のテストは6件、§7のテストは1件とも実行済みで、CIの`repository-health`もpassしたが、**他環境・他DB・他プロバイダでの再現は未確認**。
+- 他の分離水準・トランザクション途中の切断・3接続以上・読取りスナップショットとの整合（U4）。2接続同時の観測は§2の追加試験で得ているが、**線形化可能性の一般証明ではない**。
+- 実運用の権限正本・Grant発行・監査（U7）。§2・§3のGrantは合成。
+- 外部作用の受信観測、通知の再送規約、宛先の到達（U5・U6）。
+- 画面生成（U8）。
+- 旧製品の実行そのもの。参照したのは非公開の資料庫にある実装形で、その動作をTEIで再現したとは主張しない。
+- ローカルの`ok`をCIの結論として読むこと。§6の失敗はローカルで通った後にCIで判明した。
