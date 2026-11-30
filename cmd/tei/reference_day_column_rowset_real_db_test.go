@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -107,17 +108,17 @@ func referenceDayRowSetFixture(t *testing.T) (binary, dsn string) {
 	// shows up as a wrong expectation rather than as a silently different read.
 	for _, want := range []struct {
 		orderLine int
-		day       sql.NullString
+		day       sql.NullTime
 	}{
-		{1, sql.NullString{String: "2026-03-31", Valid: true}},
-		{2, sql.NullString{String: "2026-04-02", Valid: true}},
-		{3, sql.NullString{}},
-		{4, sql.NullString{}},
-		{5, sql.NullString{String: "2026-04-05", Valid: true}},
-		{6, sql.NullString{String: "2026-04-10", Valid: true}},
+		{1, sql.NullTime{Time: time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC), Valid: true}},
+		{2, sql.NullTime{Time: time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC), Valid: true}},
+		{3, sql.NullTime{}},
+		{4, sql.NullTime{}},
+		{5, sql.NullTime{Time: time.Date(2026, 4, 5, 0, 0, 0, 0, time.UTC), Valid: true}},
+		{6, sql.NullTime{Time: time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), Valid: true}},
 	} {
-		var day sql.NullString
-		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
+		var day sql.NullTime
+		if err := db.QueryRow(`select shipped_on from public.order_lines
 			where order_line_id = $1`, want.orderLine).Scan(&day); err != nil {
 			t.Fatal(err)
 		}
