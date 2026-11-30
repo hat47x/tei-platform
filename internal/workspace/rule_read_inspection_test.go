@@ -142,3 +142,48 @@ func TestInspectRuleDirectReadsInReferenceWorkspace(t *testing.T) {
 		t.Fatalf("rule declaration has no actual Source location: %+v", got.Declaration)
 	}
 }
+
+func TestInspectRelationUniqueRulePreservesMembershipDemand(t *testing.T) {
+	// The expected references are taken from the authored validation.tei,
+	// not from the projected reads or a database result. Reading line_number
+	// alone cannot establish uniqueness over the entire order's lines.
+	root := filepath.Join("..", "..", "reference", "workspace")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ruleID := core.CanonicalID("sales.order.lines.line_number_unique")
+	got, err := workspace.InspectRuleDirectReads(loaded.World, index, ruleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := semantic.RuleDirectReads{
+		Rule:      ruleID,
+		Kind:      "relation-unique",
+		Attribute: "sales.order_line.line_number",
+		Relation:  "sales.order.lines",
+	}
+	if !reflect.DeepEqual(got.Reads, want) {
+		t.Fatalf("relation-wide declared demand changed: got=%+v want=%+v", got.Reads, want)
+	}
+	if got.Declaration.Role != sourceindex.RoleDefinition ||
+		filepath.ToSlash(got.Declaration.ArtifactPath) != "semantic/sales/validation.tei" {
+		t.Fatalf("relation rule declaration is not in its authored file: %+v", got.Declaration)
+	}
+
+	// Contrast the per-row rule for the same attribute. A column-only
+	// dependency projection would lose the difference between these rules.
+	perRow, err := workspace.InspectRuleDirectReads(loaded.World, index, "sales.order_line.line_number_positive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perRow.Reads.Attribute != want.Attribute || perRow.Reads.Relation != "" ||
+		perRow.Reads.Kind != semantic.ValidationPositive {
+		t.Fatalf("per-row rule was confused with the relation rule: %+v", perRow.Reads)
+	}
+}
