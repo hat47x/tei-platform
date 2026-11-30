@@ -59,9 +59,10 @@
      - `Effect`: 語彙外の値で `UNKNOWN_MODEL_EFFECT`（warning）。語彙は `read-only` だけ（write 効果を評価する読者が居ないため）。
      - `DataAttribute.Type` が空: `EMPTY_ATTRIBUTE_TYPE`（warning）。
      - `DataAttribute.Key` と `Nullable` の同時真: `NULLABLE_KEY_ATTRIBUTE`（warning）。
+     - **語彙外の値（PR #6268）**: `DataAttribute.Type`・`BusinessElement.Role`・`CRUDDefinition.Source` を閉集合にし、語彙外で `UNKNOWN_ATTRIBUTE_TYPE`・`UNKNOWN_BUSINESS_ROLE`・`UNKNOWN_CRUD_SOURCE`（いずれも warning）。**この3語彙はかつて「未判定」だったが、いまは閉集合として検査されている**（下の「判断が要る点」から移した）。
    - **未対処で残る欄**: `DataAttribute.Name`、`DataRelation.Name`、`BusinessActivity.Description`、`ThreeElementModel.Description`、`ThreeElementModel.Diagnostics`。いずれも表示専用または保存専用で、`Key`/`Nullable` のような**組み合わせで意味が変わる組を持たない**ため、優先度を低く見て別Issueへ送る。`Diagnostics` は**保存値を写さず毎回計算する**方針（`internal/documentdraft/diagram.go` のコメント）であり、保存欄を読まないことは欠陥ではない。
    - **判断が要る点**:
-     - `type` の語彙（閉集合か自由記述か）は #1126 の担当。
+     - `type` の語彙は**閉集合として実装済み**（`dataAttributeTypeList` の8値、PR #6268）。残る判断は #1126 の担当で、**その値域が正しいか（必須化して error へ上げるか）**である。「閉集合にするか自由記述にするか」はもう決まっている。
      - `type` 未宣言を warning にしたため、repo 外の型を書いていないモデルに警告が付く。三要素モデルの型宣言を必須とするかは仕様に明記されていない。
      - 語彙外の `Effect` を warning にしたため、`warningCount == 0` を前提にする Consumer があると影響を受ける。
 
