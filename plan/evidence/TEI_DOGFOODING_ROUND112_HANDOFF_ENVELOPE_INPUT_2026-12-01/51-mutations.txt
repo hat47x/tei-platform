@@ -1,0 +1,8 @@
+M1 always take the bare-handoff path
+   -> FAIL: disclose rejected producer stdout with unknown field "schemaVersion"
+
+M2 remove the successful-envelope check
+   -> FAIL: failed envelope and error-present envelope were accepted
+
+The first M1 attempt left `enveloped` unused and did not build. It was rebuilt
+as a compiling always-bare mutation before being counted as evidence.
