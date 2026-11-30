@@ -1520,7 +1520,9 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
-期待値はコーパスの出力から作らず、**実装の契約から手で書いた**（§33.4）。`cmd/tei/cli_three_element_self_model_test.go` の9件が次を固定する。
+期待値はコーパスの出力から作らず、**実装の契約から手で書いた**（§33.4）。`cmd/tei/cli_three_element_self_model_test.go` と `cli_three_element_self_model_types_test.go` の**21件**が次を固定する。
+
+> **件数は追記のたびに確かめる。** この節を書いた時点では9件だった。その後、REA の読取り（PR #6273）、CLI wrapper（PR #6291）、投影出力型（PR #6286）、属性と Go 型の機械照合（PR #6317）を足して21件になった。**古い件数を残すと、文書が「何が検査されているか」について嘘をつく**（§35.1 と同じ理由）。
 
 | 主張 | 何を拒否するか |
 | --- | --- |
@@ -1533,6 +1535,15 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | 閉集合語彙の内側 | 語彙外の種別で検査を通すこと |
 | 全 CrossReference と `functionIds` が解決する | index が落とす参照を書くこと |
 | REA 3関数が model 文書を Read と宣言しない | **実装がしない読取りの宣言**（§35.4 の 2 件目） |
+| REA 2関数が `CandidateSet` を Read と宣言しない | **書き出すものを読むと宣言**すること（PR #6282） |
+| Data の説明文が「全サブコマンドが読む」と主張しない | 実装より広い読取りの主張（PR #6282） |
+| `attemptEvidence` の入れ子属性が `object` | 構造体を `text` と書くこと（PR #6282） |
+| 投影サブコマンドが自分の出力型を Read と宣言する | 入力だけ書いて出力を書かないこと（PR #6286） |
+| `dataDataCrossReference` が `relationId` を持つ | 端点が同じ平行 relation を区別できないこと（PR #6286） |
+| `crudCellInspection` が CLI wrapper の2欄を持つ | 応答に載る欄を書かないこと（PR #6291） |
+| `crudSnapshotProjection` が `schemaVersion` を持たない | **型に無い欄を書く**こと（版は envelope 側） |
+| Data の説明文が既知の Go 型を名乗る／属性がその型の JSON 欄と一致する | **捏造した属性**と**記述漏れ**の両方向（PR #6317） |
+| 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
 
 ### 35.3 コーパスが表現できないこと（欄を足して解決しない）
 
