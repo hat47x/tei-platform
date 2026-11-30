@@ -117,3 +117,75 @@ func TestProjectRuleDirectReadsTreatsBareWordsAsLiterals(t *testing.T) {
 		t.Fatalf("bare truth literal was mistaken for an attribute: %+v", got.Inputs)
 	}
 }
+
+func TestProjectRuleDirectReadsPreservesExactDecimalAndQualifiedAttribute(t *testing.T) {
+	op := Operator{ID: "sales.in_range", Input: OperatorInputNumber, Inputs: []OperatorInputDeclaration{
+		{Name: "value", Type: OperatorInputNumber},
+		{Name: "low", Type: OperatorInputNumber},
+		{Name: "high", Type: OperatorInputNumber},
+	}}
+	rule := Validation{ID: "sales.check_quantity", Kind: ValidationOperator,
+		Attribute: "sales.line.quantity", Operator: op.ID,
+		Inputs: []ValidationInputAssignment{
+			{Name: "low", Value: "0.5"},
+			{Name: "high", Value: "sales.line.unit_price"},
+		},
+	}
+	got, err := ProjectRuleDirectReads(rule, []Operator{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Inputs) != 3 || !got.Inputs[1].IsLiteral ||
+		got.Inputs[1].Literal != "0.5" || got.Inputs[1].Attribute != "" ||
+		got.Inputs[2].Attribute != "sales.line.unit_price" || got.Inputs[2].IsLiteral {
+		t.Fatalf("numeric literal/attribute boundary changed: %+v", got.Inputs)
+	}
+}
+
+func TestProjectRuleDirectReadsRecognizesPresenceLiteral(t *testing.T) {
+	op := Operator{ID: "sales.check_presence", Input: OperatorInputPresence,
+		Inputs: []OperatorInputDeclaration{
+			{Name: "value", Type: OperatorInputPresence},
+			{Name: "expected", Type: OperatorInputPresence},
+		}}
+	rule := Validation{ID: "sales.check_present", Kind: ValidationOperator,
+		Attribute: "sales.line.note", Operator: op.ID,
+		Inputs: []ValidationInputAssignment{{Name: "expected", Value: "present"}}}
+	got, err := ProjectRuleDirectReads(rule, []Operator{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Inputs) != 2 || !got.Inputs[1].IsLiteral ||
+		got.Inputs[1].Literal != "present" || got.Inputs[1].Attribute != "" {
+		t.Fatalf("presence literal was treated as a missing attribute: %+v", got.Inputs)
+	}
+}
+
+func TestProjectRuleDirectReadsRejectsInvalidTypedLiteral(t *testing.T) {
+	type testCase struct {
+		name string
+		typ OperatorInput
+		value string
+	}
+	for _, tc := range []testCase{
+		{name: "invalid decimal", typ: OperatorInputNumber, value: "0.5abc"},
+		{name: "invalid truth", typ: OperatorInputTruth, value: "TRUE"},
+		{name: "invalid presence", typ: OperatorInputPresence, value: "unknown"},
+		{name: "unquoted text", typ: OperatorInputText, value: "hello"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := Operator{ID: "sales.check_literal", Input: tc.typ,
+				Inputs: []OperatorInputDeclaration{
+					{Name: "value", Type: tc.typ},
+					{Name: "expected", Type: tc.typ},
+				}}
+			rule := Validation{ID: "sales.check_literal", Kind: ValidationOperator,
+				Attribute: "sales.line.value", Operator: op.ID,
+				Inputs: []ValidationInputAssignment{{Name: "expected", Value: tc.value}}}
+			_, err := ProjectRuleDirectReads(rule, []Operator{op})
+			if err == nil || !strings.Contains(err.Error(), "literal or qualified attribute") {
+				t.Fatalf("invalid literal %q was accepted or reason omitted: %v", tc.value, err)
+			}
+		})
+	}
+}
