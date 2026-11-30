@@ -1,6 +1,8 @@
 package workspace_test
 
 import (
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -105,5 +107,39 @@ func TestInspectRuleDirectReadsRefusesMissingOrAmbiguousSource(t *testing.T) {
 				t.Fatalf("got err %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+
+func TestInspectRuleDirectReadsInReferenceWorkspace(t *testing.T) {
+	// This checks a real Workspace.Load and a Source Index built from its
+	// managed files. It does not evaluate the rule or require a database.
+	root := filepath.Join("..", "..", "reference", "workspace")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleID := core.CanonicalID("sales.order_line.quantity_positive")
+	got, err := workspace.InspectRuleDirectReads(loaded.World, index, ruleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Reads.Rule != ruleID || got.Reads.Kind != semantic.ValidationPositive ||
+		got.Reads.Attribute != "sales.order_line.quantity" || len(got.Reads.Inputs) != 0 {
+		t.Fatalf("existing business Rule's direct read changed: %+v", got.Reads)
+	}
+	refs := index.ReferencesFor(sourceindex.Subject{
+		Kind: "semantic-validation", ID: string(ruleID),
+	})
+	if len(refs) != 1 || !reflect.DeepEqual(got.Declaration, refs[0]) {
+		t.Fatalf("inspected rule uses an invented Source Index location: got=%+v refs=%+v",
+			got.Declaration, refs)
+	}
+	if got.Declaration.Range.Start.Line < 1 || got.Declaration.ArtifactPath == "" {
+		t.Fatalf("rule declaration has no actual Source location: %+v", got.Declaration)
 	}
 }
