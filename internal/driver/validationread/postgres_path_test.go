@@ -159,10 +159,9 @@ func TestOrderLinesOfTheReferenceWorkspaceAreReadFromPostgreSQL(t *testing.T) {
 	})
 }
 
-// The reference Workspace has no date and no empty value in its order lines.
-// The membership rows of sqlite_path_test.go are read from PostgreSQL here,
-// with the column types a PostgreSQL schema would use: date, numeric, double
-// precision.
+// The membership rows of sqlite_path_test.go include dates and empty values.
+// They are read from PostgreSQL here, with the column types a PostgreSQL schema
+// would use: date, numeric, double precision.
 const membershipPostgresSchema = `
 create table public.membership (
   department_id text not null,
