@@ -1541,7 +1541,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | 投影サブコマンドが自分の出力型を Read と宣言する | 入力だけ書いて出力を書かないこと（PR #6286） |
 | `dataDataCrossReference` が `relationId` を持つ | 端点が同じ平行 relation を区別できないこと（PR #6286） |
 | `crudCellInspection` が CLI wrapper の2欄を持つ | 応答に載る欄を書かないこと（PR #6291） |
-| `crudSnapshotProjection` が `schemaVersion` を持たない | **型に無い欄を書く**こと（版は envelope 側） |
+| `crudSnapshotProjection` が CLI wrapper の3欄（`schemaVersion`・`structuralOk`・`crudConflictStatus`）を持つ | **実行した応答に載る欄を書かない**こと（型だけ読むと見落とす。PR #6352） |
 | Data の説明文が既知の Go 型を名乗る／属性がその型の JSON 欄と一致する | **捏造した属性**と**記述漏れ**の両方向（PR #6317） |
 | 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
 | 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
@@ -1552,6 +1552,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **Presence と出典位置**。§34.3 と同じく `notRepresentable`。型付きインスタンスの層（#1131）へ属する。
 - **Owner 受理**。`authorityLimits` で「主張しない」と書くことはできるが、**受理された事実を書く欄は無い**。コーパスは「受理されていない」と宣言する。
 - **図のレイアウト**。§未対応の表現1と同じく、意味構造のみを保持する。
+
+- **CLI から到達しない型は記述しない。** `CRUDGap`（`GenerateCRUDGaps`）と `ModelChangeImpact`（`AnalyzeImpact`）は `internal/threeelement` の公開型だが、**非テストコードから呼ばれておらず、9サブコマンドのどれもそれらを出さない**。到達しない型を自己記述に足すと、製品の面を偽って広げることになる。到達させる変更（サブコマンド・投影）が入ったときに、型照合テストが登録を要求する。
 
 ### 35.4 自己記述が実装へ返した不足（すべて main に統合済み）
 
@@ -1575,7 +1577,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 理由は3つで、いずれも自己記述の信頼性に関わる。
 
 1. **図を生成するのは `three-element` のサブコマンドではない。** 生成するのは `tei model document-draft -document-kind three-element-diagram` であり、`three-element` のサブコマンド表に diagram は無い。図の型を Data にして `three-element` の Function に読ませると、**サブコマンド表に無い Function を足す**か、**どの Function も読まない Data を4件宣言する**かのどちらかになり、どちらも虚偽になる（PR #6273・§35.4 と同じ種類の誤り）。
-2. **入れ子の位置関係を表現できない。** 図は `Draft → Occurrence → OccurrenceContent → Diagram` の入れ子にあり、`OccurrenceContent` は Text/Relation/Table/Diagram/Citation の**和型**である。Data 要素を4件足しても和型と入れ子は表現できず、`unusedData` が増えるだけになる。既存コーパスの規約（`crudCellInspection` は CLI wrapper を説明文で記録し、`crudSnapshotProjection` は版が envelope 側にあると説明文で書く）に合わせ、**限界として説明文に書く**のが正しい。
+2. **入れ子の位置関係を表現できない。** 図は `Draft → Occurrence → OccurrenceContent → Diagram` の入れ子にあり、`OccurrenceContent` は Text/Relation/Table/Diagram/Citation の**和型**である。Data 要素を4件足しても和型と入れ子は表現できず、`unusedData` が増えるだけになる。既存コーパスの規約（`crudCellInspection` と `crudSnapshotProjection` は、型に無い CLI wrapper の欄を説明文で記録する。**型を読むだけでは分からないので、応答を実行して確かめる**）に合わせ、**限界として説明文に書く**のが正しい。
 3. **書いてはいけない欄が複数ある。** `DiagramAuthorityLimits` の5固定文言は Go 定数であり、モデルが宣言したように書くと第二正本になる。`draftId`/`occurrenceId`/`contentDigest` は read ごとの算出値で、**安定 identity ではない**（`occurrence-id-is-snapshot-local-not-a-persistent-document-id`）。格納 diagnostics 欄は存在しない（投影が毎回計算する）。`edge.kind` は `source` により **2つの異なる語彙**（CrossReference 系と DataRelation 系）に分かれるので、単一の閉集合として書けない。
 
 図の投影を記述したくなったら、`internal/documentdraft` のスコープを**独立した別モデル**で記述する（`three-element` の自己記述に混ぜない）。この判断は §35.3 の「表現できないことを限界として記録し、欄を足さない」と同じ扱いである。
