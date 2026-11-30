@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,5 +38,22 @@ func TestGettingStartedNamesTheREAOKScope(t *testing.T) {
 		if !strings.Contains(section, need) {
 			t.Errorf("the getting-started three-element section does not mention %q", need)
 		}
+	}
+}
+
+// The public status table must name the adapter that actually exists. It used
+// to send readers to `rea-evidence -observation-id ... -relation-id ...`, but
+// that command has no candidate mode; `external-candidates` owns that projection.
+func TestStatusNamesTheActualREACandidateAdapter(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "status.md"))
+	if err != nil {
+		t.Fatalf("read docs/status.md: %v", err)
+	}
+	text := string(raw)
+	if strings.Contains(text, "rea-evidence -observation-id") {
+		t.Fatal("docs/status.md still names the nonexistent rea-evidence candidate mode")
+	}
+	if !strings.Contains(text, "tei external-candidates -evidence-path") {
+		t.Fatal("docs/status.md does not name the external-candidates adapter")
 	}
 }
