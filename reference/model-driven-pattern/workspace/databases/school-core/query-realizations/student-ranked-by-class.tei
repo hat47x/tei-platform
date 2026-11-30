@@ -1,0 +1,14 @@
+contract-query-sql-realization {
+    database school_core
+    contract school_core.student
+    query ranked_by_class
+    sql postgres file "student-ranked-by-class.sql"
+    input class_id -> class_id
+    result {
+        column student_id -> school.student.student_id
+        column class_id -> school.student.class_id
+        column full_name -> school.student.full_name
+        column score -> school.student.score
+        column status -> school.student.status
+    }
+}

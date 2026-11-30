@@ -1,0 +1,12 @@
+query roster.ranked_by_class {
+    input class_id school.class_id
+    datasource school
+    sql postgres file "ranked_by_class.sql"
+    result {
+        column student_id -> school.student.student_id
+        column class_id -> school.student.class_id
+        column full_name -> school.student.full_name
+        column score -> school.student.score
+        column status -> school.student.status
+    }
+}

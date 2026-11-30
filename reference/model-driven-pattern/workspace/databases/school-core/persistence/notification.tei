@@ -1,0 +1,11 @@
+persist school_core.notification {
+    database school_core
+    semantic school.notification
+    table public.school_notifications
+
+    column school.notification.notification_id -> notification_id storage varchar required
+    column school.notification.student_id -> student_id storage int64 required
+    column school.notification.channel -> channel storage varchar required
+
+    primary-key school.notification.notification_id
+}
