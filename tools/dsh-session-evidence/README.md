@@ -67,6 +67,13 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   **先頭のJSONが閉じていることで切詰めでないと判定**する。
   実測（2026-12-01、`session-3c915256`の9,434 result）: 旧判定821件 → 新判定22件。
   旧判定の大半は散文を「壊れたJSON」と誤認したもので、証拠がノイズになっていた
+- **誤ったTool名**: 存在しないToolを呼ぶと `Error: unknown tool "X"` が返り、
+  1往復を空費する。結果本文から名前を取り出し、`unknownToolNames` として
+  **名前ごとに数える**（集計だけでは、どの綴りが繰り返されているか分からない）。
+  実測（2026-12-01、**295セッション・207,761 tool call**）: **1,255件**。
+  `pwctl` 843・`pwash` 193・`pash` 69 が上位で、いずれも `pwsh` の綴り違いである。
+  `bash`（14）・`powershell`（2）・`Get-Content`（1）は**別の道具の名前**を使った例。
+  この数はHarness側の観測であり、作業の成否を意味しない
 - **argv分類**: 初回許可群（`version`／`commands`／`model catalog`／`inspect`／
   `trace`／`validate`）外（`source-index`・`dbcheck`等）を`outside-initial-readonly-profile`
   として記録。Workspace targetsの混在も記録する。PowerShellの
