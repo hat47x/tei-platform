@@ -24,6 +24,7 @@ import (
 	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/realization"
+	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 )
 
@@ -496,6 +497,15 @@ func environmentHeaderInputValue(world ir.World, databaseID, dataID, attributeID
 			return nil, fmt.Errorf("source attribute %s needs an int64 value", attributeID)
 		}
 		return number, nil
+	case persistence.StorageDate:
+		// A date input is a calendar day, not an arbitrary string. Section 7
+		// fixes its spelling as YYYY-MM-DD; the provider binds the written text
+		// to the date column, so validation belongs here rather than in a
+		// provider-specific error after the command has started.
+		if _, err := semantic.ParseCalendarDate(raw); err != nil {
+			return nil, fmt.Errorf("source attribute %s needs a calendar date: %w", attributeID, err)
+		}
+		return raw, nil
 	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageDateTimeTZ,
 		persistence.StorageDecimal, persistence.StorageJSON:
 		return raw, nil
