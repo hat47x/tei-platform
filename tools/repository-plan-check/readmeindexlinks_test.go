@@ -129,3 +129,29 @@ func TestEveryReadmeCheckSkipsInstalledAndGitContent(t *testing.T) {
 		t.Fatalf("installed or git content was checked: %v", problems)
 	}
 }
+
+// TestEveryReadmeCheckSkipsLocalState is the scope this check must keep:
+// .local/ holds archived checkouts whose own links point outside this
+// repository, so walking it makes the result depend on which archives a machine
+// happens to hold. Measured on main after #6283: an archived tei-platform
+// checkout's own docs/audits/ links reported 29 dead links that are not this
+// repository's to fix, and `go test ./tools/repository-plan-check` failed on
+// main. walkMarkdown already holds this scope; the link walk has to agree.
+func TestEveryReadmeCheckSkipsLocalState(t *testing.T) {
+	root := t.TempDir()
+	full := filepath.Join(root, ".local", "archives", "old-checkout", "docs", "audits")
+	if err := os.MkdirAll(full, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "# 保管\n\n- [監査](audits/OLD.md)\n"
+	if err := os.WriteFile(filepath.Join(full, "README.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckEveryReadmeLinksResolve(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("git-ignored local state was checked: %v", problems)
+	}
+}
