@@ -135,17 +135,13 @@ func rowSetDateAbsentWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
-	dataPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	data, err := os.ReadFile(dataPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const attributes = "    attribute unitPrice type std.money\n"
-	edited := replaceOnce(t, string(data), attributes,
-		attributes+"    attribute shippedOn type std.date\n")
-	if err := os.WriteFile(dataPath, []byte(edited), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	installOrderLinePersistenceColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
+
+	// The attribute is already declared: the reference Workspace states
+	// `sales.order_line.shippedOn` of type std.date, so this installer only
+	// makes the Query return it.
 
 	// The Query has to return the column; without it the reader would report the
 	// attribute as not read, which is a different state from "no value".
