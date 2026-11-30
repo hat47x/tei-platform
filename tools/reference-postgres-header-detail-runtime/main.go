@@ -166,9 +166,13 @@ func main() {
 	}
 
 	wantIDs := []int64{1101, 1102}
+	wantShippedOn := []string{"2026-03-31", "2026-04-01"}
 	for i, row := range executed.Execution.Result.Rows {
 		if got := rawInt64(row.Attributes["sales.order_line.order_line_id"]); got != wantIDs[i] {
 			panic(fmt.Errorf("OrderLine[%d].order_line_id=%d want=%d", i, got, wantIDs[i]))
+		}
+		if got := rawShippedOn(row.Attributes["sales.order_line.shipped_on"]); got != wantShippedOn[i] {
+			panic(fmt.Errorf("OrderLine[%d].shipped_on=%s want=%s", i, got, wantShippedOn[i]))
 		}
 		if _, exists := row.Attributes["sales.order_line.order_id"]; exists {
 			panic("物理support column order_idをOrderLineのSemantic attributeとして返しています")
@@ -309,26 +313,36 @@ func insertFixtureRows(ctx context.Context, db *sql.DB) error {
 		itemCode    string
 		quantity    string
 		unitPrice   string
+		shippedOn   *time.Time
 	}{
-		{1101, 1001, 1, "SKU-001", "2.00", "1200.00"},
-		{1102, 1001, 2, "SKU-002", "1.00", "800.00"},
-		{2101, 2000, 1, "SKU-003", "3.00", "500.00"},
+		{1101, 1001, 1, "SKU-001", "2.00", "1200.00", fixtureDate("2026-03-31")},
+		{1102, 1001, 2, "SKU-002", "1.00", "800.00", fixtureDate("2026-04-01")},
+		{2101, 2000, 1, "SKU-003", "3.00", "500.00", nil},
 	}
 	for _, row := range rows {
 		if _, err := db.ExecContext(
 			ctx,
-			`INSERT INTO public.order_lines (order_line_id, order_id, line_number, item_code, quantity, unit_price) VALUES ($1, $2, $3, $4, $5, $6)`,
+			`INSERT INTO public.order_lines (order_line_id, order_id, line_number, item_code, quantity, unit_price, shipped_on) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			row.orderLineID,
 			row.orderID,
 			row.lineNumber,
 			row.itemCode,
 			row.quantity,
 			row.unitPrice,
+			row.shippedOn,
 		); err != nil {
 			return fmt.Errorf("header-detail用fixture rowを追加できません: %w", err)
 		}
 	}
 	return nil
+}
+
+func fixtureDate(value string) *time.Time {
+	day, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		panic(err)
+	}
+	return &day
 }
 
 func semanticAttributeIDs(rows []driver.ContractQueryRow) []core.CanonicalID {
@@ -376,4 +390,12 @@ func rawInt64(value any) int64 {
 	default:
 		panic(fmt.Errorf("raw integer valueの型が想定外です: %T (%v)", value, value))
 	}
+}
+
+func rawShippedOn(value any) string {
+	day, ok := value.(time.Time)
+	if !ok {
+		panic(fmt.Errorf("shipped_onの型が想定外です: %T (%v)", value, value))
+	}
+	return day.Format("2006-01-02")
 }
