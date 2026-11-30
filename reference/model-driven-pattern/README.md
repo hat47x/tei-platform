@@ -116,6 +116,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U9 | 複数階層の一括保存 | ヘッダに many 関係があり、`effect update <ヘッダ>`で明細Dataを受け取る能力が宣言されていれば `save_collection` を導出する（`TestCollectionOperationIsDerivedFromOneDeclaredCapability`）。能力が無ければ導出しない。**導出は「1つの能力がヘッダと明細を保存する」ことだけで、明細の期待状態・ダイジェスト・確定記録は導出していない** | 2階層のみ。手書き経路の保証（例4〜例8）は導出操作にまだ接続していない |
 | U10 | 規則の物理的な強制 | 宣言だけではDBが重複を拒否しない。`tei validate`が警告を出し、`tei rule-constraint-plan`が`enforced`／`proposed`／`blocked`を読み取り専用で返す（`TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked`） | 計画は提案であり適用証拠ではない。optional列・未保存属性・複数Mappingは提案を止める |
 | U11 | 明細の同時変更の検出 | ヘッダ値を変えない2つの並行保存が両方 `saved` を報告し、明細は後勝ちで片方だけが残る（ヘッダだけの比較）。**呼出し側が明細集合のダイジェストを提示すれば`conflict`で検出できる**（例6） | ヘッダだけの期待状態は明細の鮮度を保証しない。ダイジェストは検出できるが版番号ではない |
+| U12 | 内容が変わった再送 | 同じOperationIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらない。元の内容は引き続き`replayed`（`TestAggregateOperationIDCannotBeReusedForChangedContent`） | 内容が変わった再送は新しいOperationIDを要する |
 | U12 | 差し替えの冪等性 | 多階層の一括保存に`effectcommit.Runner`を接続すると、同一内容の再送は`replayed`で二重適用にならない（観測済み）。**内容が変わった再送を新操作とする規約と、明細の版を期待状態に含めるかは未決** | 手書きのままなのはSQLだけ。同一性と確定結果は宣言された経路に乗る |
 
 ## CI と文書制約（2026-11-30 追記）

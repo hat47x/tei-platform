@@ -387,6 +387,25 @@ $ go run ./cmd/tei rule-constraint-plan -workspace reference/workspace
 
 **DDLは生成しない。WorldもDBも変更しない。** `suggestedName`は物理表・列から決める提案で、Semantic規則名を物理名にしない。optional列は通常のNULL意味論では一意性を強制しないため、提案を止める。`TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked` が4状態を固定した。
 
+### 7.13 OperationID は一つのリクエストを識別する（2026-12-01 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestAggregateOperationIDCannotBeReusedForChangedContent -count=1 -v
+=== RUN   TestAggregateOperationIDCannotBeReusedForChangedContent
+    case11_operation_id_content_test.go:111: U12 observed: an OperationID identifies one request; changed content under the same ID is a conflict, the header and detail set stay unchanged, and the original content still replays
+--- PASS: TestAggregateOperationIDCannotBeReusedForChangedContent (0.46s)
+```
+
+| 試行 | OperationID | 内容 | 結果 | 独立再読取 |
+| --- | --- | --- | --- | --- |
+| 初回 | ID-A | ヘッダ改名＋明細1行 | `committed` | Algebra I・学生101 |
+| 誤った再利用 | ID-A | 別の改名＋別明細 | **`conflict`** | Algebra I・学生101のまま |
+| 元の再送 | ID-A | 初回と同じ内容 | `replayed` | 書き込みなし |
+
+**OperationIDはリクエストの識別子であり、保存対象の識別子ではない。** 内容が変わった再送は新しいOperationIDを要する。同じIDで別内容を適用する経路は無く、拒否しても元の確定記録は変わらない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
