@@ -1545,6 +1545,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | Data の説明文が既知の Go 型を名乗る／属性がその型の JSON 欄と一致する | **捏造した属性**と**記述漏れ**の両方向（PR #6317） |
 | 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
 | 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
+| `okScope` が4値の閉集合（`okScopes`）で、全値が package 定数 | **散文の文字列を5箇所に書き分ける**こと。`ok` だけを読む Consumer に意味の限定が届かない |
 
 ### 35.3 コーパスが表現できないこと（欄を足して解決しない）
 
@@ -1563,6 +1564,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **語彙が3つ開いていた** | `DataAttribute.Type`（空のみ検査）、`BusinessElement.Role`、`CRUDDefinition.Source`。語彙外の値が `ok=true` のまま派生表へ流れた | #6113 TE-MS-01 → PR #6268 |
 | **診断コードの閉集合が実装より少ない** | `model.go` の `Code:` リテラルは当時35件（現在38件）、到達性表は29件、閉集合宣言は32件。**テストは通っていた**（他テストの文字列言及で repository check が満たされるため） | #6244 → PR #6246 |
 | **自己記述自身が、行われない読取りを宣言** | REA 3関数が `threeElementModel` を Read と書いていたが、実装は `rea-candidates`/`rea-compare` で model を読まない | PR #6273 |
+| **`okScope` が散文の文字列だった** | 4値（`structural-diagnostics-only`・`projection-produced-only`・`model-snapshot-cell-inspected-only`・`comparison-produced-only`）を5箇所に文字列で書き分けていた。改名は手作業で5箇所を探すしかなく、diff だけ値を持たないことも見えなかった。閉集合を package 定数として公開し、`OKScopes()` で読めるようにした。**全値が実際にサブコマンドから発行されること**を独立Expectedで検査する（未発行の値は誰も守らない約束になる） | PR #6388 |
 
 **教訓**: 「読まれない宣言」を直す作業（#6212・#6217・#6222・#6268）の延長で自己記述を作ったところ、**逆向きの誤り（行われない行為の宣言）** と、**投影の欠落**、**閉集合の数え違い**が出た。自己記述は、実装を読むだけでは見つからない齟齬を見つける装置として機能した。
 
