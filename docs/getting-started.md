@@ -415,7 +415,46 @@ go run ./examples/runtime-reattach
 
 重要なのは、実行状態の識別情報が`missing`だった場合に自動再実行しないことです。外部副作用の有無を確定できないため、復旧処理へ送ります。
 
-## 10. コードを読む順番
+## 10. 三要素分析モデルを読み取り専用で検査する
+
+`tei three-element` は、**三要素分析モデル（Data / Function / Business の分析結果）を JSON ファイルとして読み、読み取り専用で検査・投影する**サブコマンド群です。ワークスペースの `.tei.md` を読むのではなく、分析結果の JSON（`tei.three-element.model/v0`）を入力にします。**この CLI はモデルを書き換えません。**書き込み・意味受理・Owner への引渡しは別の手順です。
+
+`tei commands` の `three-element` レコードは、各サブコマンドの `name`・`requiredFlags`・`output` を機械可読に返します（`subcommands`）。`tei three-element <subcommand> -h` がそのサブコマンドの文法です。
+
+| サブコマンド | 必須フラグ | 返すもの |
+| --- | --- | --- |
+| `validate` | `-model` | 構造診断・`unusedData`・`notCovered`・`notCoveredReasons` |
+| `crud` | `-model` | 宣言と派生から導いた CRUD 表 |
+| `crud-snapshot` | `-model` | CRUD 表と、その元宣言を同じスナップショットから |
+| `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
+| `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
+| `diff` | `-before` `-after` | 二つのモデルの差分 |
+| `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
+| `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
+| `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
+
+```bash
+go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
+```
+
+### 読み方で取り違えやすい5点
+
+1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference` の `ok` は `projection-produced-only`（投影を作っただけ）です。
+2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
+3. **空の `unusedData` は「未使用の証明」ではありません。** それは「文書内に宣言された参照が無い」という意味です。実業務での使用は、このモデル文書からは判定しません。
+4. **空の `diff` は「同一の証明」ではありません。** 応答自身が `identical-fingerprints-are-not-guaranteed-by-empty-diff` と表明します。逆に、**モデル自身の `name`・`description`・`effect` の変更は `category: model`** として出ます（要素の変更は `data`・`function`・`business`・`cross-reference`・`crud`）。
+5. **`crud-cell` は古い指紋を拒否します。** `-expected-fingerprint` は表示していたスナップショットのものでなければならず、`functionId`・`dataId` だけでは過去のスナップショットを資格づけられません。古い値は `STALE_SNAPSHOT` で返ります。
+
+### この CLI が示さないこと
+
+上の5点に加えて、次は**この CLI の出力からは判定できません**。設計上の位置づけは[三要素Method §29.1・§34・§35](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
+
+- モデル文書の**値の有無**（NULL・欠損・空集合・未取得の区別）と**出典位置**（Source の path・span・版）は、モデルに欄が無いため判定できません。
+- 実業務での**未使用**、**開示範囲**（AuthorityLimits の評価）は判定していません。
+- `ok:true` は Owner の受理でも、実 DB の状態でもありません。**Owner 受理は行っておらず、実 Studio・実DB での検証でもありません。**
+
+## 11. コードを読む順番
 
 実装を初めて読む場合は、次の順にたどると全体の関係を把握しやすくなります。
 
