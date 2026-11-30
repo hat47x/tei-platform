@@ -145,27 +145,9 @@ func rowSetDateAbsentWorkspace(t *testing.T) string {
 
 	// The Query has to return the column; without it the reader would report the
 	// attribute as not read, which is a different state from "no value".
-	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
-	sqlText, err := os.ReadFile(sqlPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const sqlColumn = "    unit_price\n"
-	editedSQL := replaceOnce(t, string(sqlText), sqlColumn, "    unit_price,\n    shipped_on\n")
-	if err := os.WriteFile(sqlPath, []byte(editedSQL), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	realizationPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.tei")
-	realization, err := os.ReadFile(realizationPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const mapping = "        column unit_price -> sales.order_line.unit_price\n"
-	editedRealization := replaceOnce(t, string(realization), mapping,
-		mapping+"        column shipped_on -> sales.order_line.shipped_on\n")
-	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	installOrderLineResultColumns(t, root,
+		[2]string{"shipped_on", "sales.order_line.shipped_on"},
+	)
 
 	manifest := filepath.Join(root, "tei.workspace.yaml")
 	content, err := os.ReadFile(manifest)
