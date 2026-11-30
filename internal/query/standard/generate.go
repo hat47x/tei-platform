@@ -235,50 +235,48 @@ func reachableNodes(nodes []Node, root string) []Node {
 	if root == "" {
 		return nil
 	}
-	byID := make(map[string]Node, len(nodes))
-	for _, n := range nodes {
+	byID := make(map[string]int, len(nodes))
+	for i, n := range nodes {
 		if s, ok := n.(*Scan); ok {
-			byID[s.ID] = n
+			byID[s.ID] = i
 		} else if j, ok := n.(*Join); ok {
-			byID[j.NodeID] = n
+			byID[j.NodeID] = i
 		} else if f, ok := n.(*Filter); ok {
-			byID[f.NodeID] = n
+			byID[f.NodeID] = i
 		} else if p, ok := n.(*Project); ok {
-			byID[p.NodeID] = n
+			byID[p.NodeID] = i
 		} else if a, ok := n.(*Aggregate); ok {
-			byID[a.NodeID] = n
+			byID[a.NodeID] = i
 		} else if s, ok := n.(*Sort); ok {
-			byID[s.NodeID] = n
+			byID[s.NodeID] = i
 		} else if l, ok := n.(*Limit); ok {
-			byID[l.NodeID] = n
+			byID[l.NodeID] = i
 		} else if d, ok := n.(*Distinct); ok {
-			byID[d.NodeID] = n
+			byID[d.NodeID] = i
 		} else if u, ok := n.(*Union); ok {
-			byID[u.NodeID] = n
+			byID[u.NodeID] = i
 		} else if v, ok := n.(*Values); ok {
-			byID[v.NodeID] = n
+			byID[v.NodeID] = i
 		} else if s, ok := n.(*Subquery); ok {
-			byID[s.ID] = n
+			byID[s.ID] = i
 		} else if s, ok := n.(*SubqueryScan); ok {
-			byID[s.NodeID] = n
+			byID[s.NodeID] = i
 		} else if o, ok := n.(*Opaque); ok {
-			byID[o.NodeID] = n
+			byID[o.NodeID] = i
 		} else if c, ok := n.(*CTE); ok {
-			byID[c.ID] = n
+			byID[c.ID] = i
 		}
 	}
 
-	reachable := make(map[string]Node)
+	reachable := make(map[int]bool)
 	var walk func(id string)
 	walk = func(id string) {
-		if _, ok := reachable[id]; ok {
+		i, ok := byID[id]
+		if !ok || reachable[i] {
 			return
 		}
-		n, ok := byID[id]
-		if !ok {
-			return
-		}
-		reachable[id] = n
+		reachable[i] = true
+		n := nodes[i]
 		switch v := n.(type) {
 		case *Scan:
 			// no node refs
@@ -329,8 +327,12 @@ func reachableNodes(nodes []Node, root string) []Node {
 	walk(root)
 
 	out := make([]Node, 0, len(reachable))
-	for _, n := range reachable {
-		out = append(out, n)
+	// StandardToSQL uses source order for the FROM scan and JOIN sequence.
+	// Preserve it when extracting a branch; map iteration is not ordered.
+	for i, n := range nodes {
+		if reachable[i] {
+			out = append(out, n)
+		}
 	}
 	return out
 }
