@@ -11,7 +11,7 @@
 - `go`・`git`・`awk` が実行するシェルから呼び出せること
 - WindowsではWSLなどのPOSIXシェルを使うこと（PowerShellでの実行は未確認）
 
-CIのworkflowは service container を使いますが、ローカルでは同じDB名を作れば同じ試験が動きます。**DB名は契約です**（workflow `:199-200` のコメント）。各スイートは、接続先DB名が期待する名前と一致しない限りDDLを拒否します。
+CIのworkflowは service container を使いますが、ローカルでは同じDB名を作れば同じ試験が動きます。**DB名は契約です**（workflowの「実PostgreSQLの試験を実行」ステップ冒頭のコメント）。各スイートは、接続先DB名が期待する名前と一致しない限りDDLを拒否します。
 
 ## 1. 7つの空のデータベースを作る
 
@@ -38,7 +38,7 @@ done
 
 ## 2. 環境変数を設定する
 
-workflow の `env:`（`:194` 付近）と同じ変数を設定します。`PGUSER`・`PGPASSWORD` は前の手順で設定した値を使います。
+workflow の `env:` と同じ変数を設定します。`PGUSER`・`PGPASSWORD` は前の手順で設定した値を使います。
 
 ```bash
 export TEI_COMMAND_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_command_e2e?sslmode=disable"
@@ -57,7 +57,7 @@ export TEI_WEB_READ_PG_CONFIRM_ISOLATED=tei_destination_order_e2e
 export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_fixture?sslmode=disable"
 ```
 
-`TEI_WEB_READ_PG_DSN` は `TEI_VIEW_PG_DSN` と同じDBを共有します（workflow `:211-214` のコメント）。`TEI_TEST_POSTGRES_DSN` も `tei_fixture` を共有します（`:215-217`）。**別DBを作っても分離は増えません。**
+`TEI_WEB_READ_PG_DSN` は `TEI_VIEW_PG_DSN` と同じDBを共有します（workflow の `env:` にあるコメント）。`TEI_TEST_POSTGRES_DSN` も `tei_fixture` を共有します（workflow の `env:` にあるコメント）。**別DBを作っても分離は増えません。**
 
 ## 3. スイートとDBの対応
 
@@ -90,7 +90,7 @@ done
 
 ### 4.2 基本スイート
 
-workflow の「実PostgreSQLの試験を実行」ステップ（`:297` 付近）と同じコマンドです。
+workflow の「実PostgreSQLの試験を実行」ステップと同じコマンドです。
 
 ```bash
 go test -count=1 -v -timeout 25m \
@@ -115,7 +115,7 @@ go test -count=1 -v -timeout 10m -run '^TestPostgres' ./internal/numberingpostgr
 
 ### 4.3 到達点のCLI・Operator
 
-`cmd/tei` の試験名は増えているため、**workflow の「到達点『受注の一変更』の実PostgreSQLから製品CLIまでを検証」ステップ（`:347` 付近）にある `go test -run` が正本**です。手元では、その `-run` 式をコピーして実行してください。個別の試験だけを回す場合は、たとえば:
+`cmd/tei` の試験名は増えているため、**workflow の `到達点「受注の一変更」の実PostgreSQLから製品CLIまでを検証` ステップにある `go test -run` が正本**です。手元では、その `-run` 式をコピーして実行してください。個別の試験だけを回す場合は、たとえば:
 
 ```bash
 go test -count=1 -v -timeout 10m \
@@ -126,7 +126,7 @@ go test -count=1 -v -timeout 10m \
 
 ### 4.4 Web画面（Chromeが必要）
 
-workflow は `TEI_VIEW_BROWSER_BINARY`（`:219`）でChromeを指定し、`playwright-core@1.56.1` を一時ディレクトリへインストールします（`:335` 付近）。手元でも:
+workflow は `TEI_VIEW_BROWSER_BINARY`でChromeを指定し、`playwright-core@1.56.1` を一時ディレクトリへインストールします。手元でも:
 
 ```bash
 export TEI_VIEW_BROWSER_BINARY=google-chrome   # または Chrome / Edge の実行ファイル
@@ -142,7 +142,7 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 ## 5. SKIPとFAILを確認する
 
-`go test -v` の出力を保存し、DSNを設定したのにSKIPしていないか、FAILしていないかを確認します。workflow は `:372` 付近で同じ検査をしています。
+`go test -v` の出力を保存し、DSNを設定したのにSKIPしていないか、FAILしていないかを確認します。workflow は「SKIPとFAILの検証」ステップで同じ検査をしています。
 
 ```bash
 log="$(mktemp)"
@@ -183,6 +183,6 @@ unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_I
 
 ## 未確認
 
-- この手順を**WindowsのWSLで最後まで実行したことはありません**。PostgreSQLはCIと同じ **16系**（workflow `:182` の `postgres:16`）を使ってください。
+- この手順を**WindowsのWSLで最後まで実行したことはありません**。PostgreSQLはCIと同じ **16系**（workflow の `services:` が示す `postgres:16`）を使ってください。
 - Chromeの実行ファイル名は環境によって異なります（`google-chrome`／`chromium`／Edge）。`TEI_VIEW_BROWSER_BINARY` で指定してください。
 - ここに書いた試験名はworkflowの内容を参照していますが、**試験の追加・改名時はworkflow側も更新してください**。正本はあくまでCIのworkflowです。
