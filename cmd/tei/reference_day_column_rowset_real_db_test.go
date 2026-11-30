@@ -117,7 +117,7 @@ func referenceDayRowSetFixture(t *testing.T) (binary, dsn string) {
 		{6, sql.NullString{String: "2026-04-10", Valid: true}},
 	} {
 		var day sql.NullString
-		if err := db.QueryRow(`select shipped_on from public.order_lines
+		if err := db.QueryRow(`select to_char(shipped_on, 'YYYY-MM-DD') from public.order_lines
 			where order_line_id = $1`, want.orderLine).Scan(&day); err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +138,7 @@ func referenceDayRowSetWorkspace(t *testing.T) string {
 
 	// The attribute and its persistence column are already declared by the
 	// reference Workspace: `sales.order_line.shippedOn` of type std.date is
-	// stored as `shipped_on` (varchar, optional). Nothing is added here for
+	// stored as `shipped_on` (date, optional). Nothing is added here for
 	// either, so this test reads the reference data, not a copy that re-declares
 	// the same column.
 
