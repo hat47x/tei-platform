@@ -1547,6 +1547,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
 | `okScope` が4値の閉集合（`okScopes`）で、全値が package 定数 | **散文の文字列を5箇所に書き分ける**こと。`ok` だけを読む Consumer に意味の限定が届かない |
 | 各サブコマンドが、**自分の応答に出す要素型を Read と宣言する** | 応答に載る型を宣言しないこと。`validate` は `notCoveredReason` を宣言していたが `diagnosticDeclaration` を宣言していなかった |
+| モデル文書の構成型（7つ）は個別に Read と宣言せず、それ以外の Data は必ず読者を持つ | **読者の無い型の増殖**と、構成型への重複宣言（`threeElementModel` を読むことが構成型を含む） |
 
 ### 35.3 コーパスが表現できないこと（欄を足して解決しない）
 
@@ -1554,6 +1555,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **Presence と出典位置**。§34.3 と同じく `notRepresentable`。型付きインスタンスの層（#1131）へ属する。
 - **Owner 受理**。`authorityLimits` で「主張しない」と書くことはできるが、**受理された事実を書く欄は無い**。コーパスは「受理されていない」と宣言する。
 - **図のレイアウト**。§未対応の表現1と同じく、意味構造のみを保持する。
+- **モデル文書の構成型は、どのサブコマンドも Read と宣言しない。** `DataElement`・`DataAttribute`・`DataRelation`・`FunctionElement`・`FunctionOperation`・`BusinessElement`・`BusinessActivity` の7つは、`ThreeElementModel` 文書の**構成要素**であり、各サブコマンドは `threeElementModel`（文書全体）を Read と宣言する。`ValidationReport` は `Diagnostic` の配列を持つので `diagnosticDeclaration` を、`crudCellInspection` は `CRUDTable` を返すので `crudTableRow` を宣言する（PR #6456）。**構成型まで個別に Read と宣言すると、「文書を読む」と「部品の型を読む」が二重になり、どちらが実装の事実か曖昧になる**。これは限界ではなく、宣言の粒度の決定である（`ThreeElementModel` を読む＝その構成型を含めて読む、と読む）。
+
 - **「read-only」の範囲**。モデルの `effect` は `read-only` で、Function の `Operations` も R だけを宣言する。しかし `rea-intake` と `rea-candidates` は `-output` を渡されたときだけ**ファイルを書く**（review packet と candidate set。実装は `os.WriteFile` と create-only の拒否）。`FunctionOperation` は C/R/U/D の4文字しか表せないので、ファイル出力を C として書くと**モデルデータの作成**と取り違えられる。限界として記録し、モデル直下の `authorityLimits` と説明文に「read-only はこの2経路の出力を除く」と書いた（PR #6431）。
 
 
