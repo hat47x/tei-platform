@@ -1,0 +1,188 @@
+package threeelement
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The package's exported API is part of TEI's own Function model: a function that
+// exists but nothing calls is a declaration the implementation does not honour,
+// just as an unemitted vocabulary value is. Two exports in this package are called
+// by nothing at all (SortedDiagnostics, CopyDiagnostics) and two more only by their
+// own tests or not at all (GenerateCRUDGaps, AnalyzeImpact).
+//
+// This expectation records the current reach of every exported function and fails
+// when a new export is added with no reach, so the table cannot silently grow.
+
+// unreachableExports lists the exports whose reach is below "used by the package or
+// the product", with the reason. It may only shrink: an export that gains a caller
+// must be removed here.
+var unreachableExports = map[string]string{
+	// Not called anywhere, including by tests.
+	"SortedDiagnostics": "no caller in this package, cmd/ or tools; kept for API symmetry with Diagnostic sorting",
+	"CopyDiagnostics":   "no caller in this package, cmd/ or tools; a copy helper nothing asks for",
+	// Called only by their own tests (or by nothing).
+	"GenerateCRUDGaps": "called only by crud_test.go; CRUDGap is not reachable from any subcommand",
+	"AnalyzeImpact":    "no caller; ModelChangeImpact is not reachable from any subcommand",
+	// Published for consumers; the CLI tests call it, no product code does yet.
+	"OKScopes": "a read accessor for the okScope vocabulary; called by the CLI tests only",
+}
+
+// exportedFunctions returns the exported function and method names declared in the
+// package's non-test sources, by file.
+func exportedFunctions(t *testing.T, dir string) map[string][]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	functionPattern := regexp.MustCompile(`(?m)^func ([A-Z][A-Za-z0-9_]*)`)
+	methodPattern := regexp.MustCompile(`(?m)^func \([^)]*\) ([A-Z][A-Za-z0-9_]*)`)
+
+	names := map[string][]string{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		for _, match := range functionPattern.FindAllStringSubmatch(string(raw), -1) {
+			names[match[1]] = append(names[match[1]], name)
+		}
+		for _, match := range methodPattern.FindAllStringSubmatch(string(raw), -1) {
+			names[match[1]] = append(names[match[1]], name)
+		}
+	}
+	return names
+}
+
+// referencesOutsidePackage reports whether the identifier is used in cmd/ or tools/,
+// which is what makes an export part of the product surface.
+func referencesOutsidePackage(t *testing.T, root, ident string) bool {
+	t.Helper()
+	for _, dir := range []string{"cmd", "tools"} {
+		found := walkFor(t, filepath.Join(root, dir), "threeelement."+ident)
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// walkFor reports whether any non-test Go file under dir contains needle.
+func walkFor(t *testing.T, dir, needle string) bool {
+	t.Helper()
+	found := false
+	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		if strings.Contains(string(raw), needle) {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", dir, err)
+	}
+	return found
+}
+
+// referencesInPackage reports whether the identifier appears in the package's
+// non-test sources beyond its own declaration line.
+func referencesInPackage(t *testing.T, dir, ident string, files []string) bool {
+	t.Helper()
+	declaration := regexp.MustCompile(`^func (?:\([^)]*\) )?` + regexp.QuoteMeta(ident) + `\(`)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			trimmed := strings.TrimSpace(line)
+			// A doc comment names the identifier; it is not a call site.
+			if strings.HasPrefix(trimmed, "//") {
+				continue
+			}
+			if declaration.MatchString(line) {
+				continue
+			}
+			if strings.Contains(line, ident) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Every export is either reachable from the package/product, or listed in the
+// table with a reason. A new unreachable export fails here.
+func TestExportedFunctionsHaveReachOrAreRecorded(t *testing.T) {
+	root := filepath.Clean(filepath.Join("..", ".."))
+	dir := filepath.Clean(".")
+	exports := exportedFunctions(t, dir)
+
+	var unexpected []string
+	for ident, files := range exports {
+		if referencesOutsidePackage(t, root, ident) {
+			continue // product surface
+		}
+		if referencesInPackage(t, dir, ident, files) {
+			continue // used inside the package
+		}
+		if _, ok := unreachableExports[ident]; ok {
+			continue // recorded with a reason
+		}
+		unexpected = append(unexpected, ident)
+	}
+	sort.Strings(unexpected)
+	if len(unexpected) > 0 {
+		t.Fatalf("new exported functions with no reach and no recorded reason: %v", unexpected)
+	}
+}
+
+// The table may only shrink: an export that gained a caller must be removed, or the
+// table becomes a place where dead declarations hide.
+func TestUnreachableExportTableHasNoStaleEntry(t *testing.T) {
+	root := filepath.Clean(filepath.Join("..", ".."))
+	dir := filepath.Clean(".")
+	exports := exportedFunctions(t, dir)
+
+	var stale []string
+	for ident := range unreachableExports {
+		if _, declared := exports[ident]; !declared {
+			stale = append(stale, ident+" (no longer declared)")
+			continue
+		}
+		if referencesOutsidePackage(t, root, ident) || referencesInPackage(t, dir, ident, exports[ident]) {
+			stale = append(stale, ident+" (now has a caller)")
+		}
+	}
+	sort.Strings(stale)
+	if len(stale) > 0 {
+		t.Fatalf("remove these entries from unreachableExports: %v", stale)
+	}
+}
