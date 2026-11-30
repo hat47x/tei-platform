@@ -172,8 +172,7 @@ func referenceDayRowSetWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	const mapping = "        column unit_price -> sales.order_line.unit_price\n"
-	editedRealization := replaceOnce(t, string(realization), mapping,
-		mapping+"        column shipped_on -> sales.order_line.shipped_on\n")
+	editedRealization := string(realization)
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -94,7 +94,7 @@ func typedAbsentWorkspace(t *testing.T) string {
 	const mapping = "        column unit_price -> sales.order_line.unit_price\n"
 	editedRealization := replaceOnce(t, string(realization), mapping,
 		mapping+
-			"        column shipped_on -> sales.order_line.shipped_on\n"+
+
 			"        column deadline_on -> sales.order_line.deadline_on\n")
 	if err := os.WriteFile(realizationPath, []byte(editedRealization), 0o644); err != nil {
 		t.Fatal(err)
