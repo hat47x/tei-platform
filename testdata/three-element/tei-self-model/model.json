@@ -1169,6 +1169,112 @@
         "relationId",
         "targetId"
       ]
+    },
+    {
+      "id": "diffEntry",
+      "name": "Diff entry",
+      "description": "DiffEntry: one change between two models. Kind names whether it was added, removed or changed, and Category names what it is about (five element kinds or the model header).",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "id": "name",
+          "name": "Name",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "before",
+          "name": "Before",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "after",
+          "name": "After",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "ambiguousIdentity",
+      "name": "Ambiguous identity",
+      "description": "AmbiguousIdentity: an identity one side of the comparison declares more than once. It states what the diff had to reduce and never chooses a winner.",
+      "attributes": [
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "id": "count",
+          "name": "Count",
+          "type": "number"
+        }
+      ],
+      "compositeKey": [
+        "side",
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "notCoveredReason",
+      "name": "Not covered reason",
+      "description": "NotCoveredReason: the reason one notCovered value is not judged. Reason is one of not-representable, not-judged or partially-judged, so a reader can tell 'no field can state it' from 'this report does not evaluate it'.",
+      "attributes": [
+        {
+          "id": "value",
+          "name": "Value",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "reason",
+          "name": "Reason",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "value"
+      ]
     }
   ],
   "functionElements": [
@@ -1184,6 +1290,10 @@
         },
         {
           "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "notCoveredReason",
           "operations": "R"
         }
       ]
@@ -1296,6 +1406,14 @@
         },
         {
           "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "diffEntry",
+          "operations": "R"
+        },
+        {
+          "dataId": "ambiguousIdentity",
           "operations": "R"
         }
       ]
