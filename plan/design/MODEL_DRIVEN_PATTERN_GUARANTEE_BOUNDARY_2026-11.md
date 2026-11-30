@@ -61,6 +61,7 @@
 9. **操作一件の契約を、同じWorldから導出して読める。** `tei operation-contract` が、型付き入力（属性・型・保存列）、業務キー、規則（種類つき）、更新範囲、同時更新の方法、確定結果の語彙、bindingを返す（`TestOperationContractBindsTypedIOKeyRulesScopeAndOutcomes`・`TestOperationContractUpdateStatesNoScopeAndTheExpectedState`）。契約は`contract-is-not-execution-authority`を必ず含み、**導出していない更新範囲を推測で埋めない**（`updateScope.derived=false`と理由を返す）。導出されていない操作IDは空の契約ではなくエラーで拒否する（`TestOperationContractUnknownOperationIsAnError`）。
 10. **操作一件の画面材料も、同じ契約から導出して読める。** `tei operation-form` が、表示名・入力種別・必須・業務キー・確定結果・規則を操作契約から導き、更新範囲が導出されていない`update`では入力を読み取り専用にする（`TestOperationFormIsAConsumerOfTheContract`・`TestOperationFormDoesNotOfferAnEditScopeTheContractLacks`）。**画面は契約の消費者であり、実行権限を持たない。**
 11. **更新してよい属性の範囲は、宣言された`write <attribute>`から導出できる。** Database Contractが書換え属性を宣言していれば、`operation-contract`の`updateScope`が`derived=true`と属性集合を返し、`operation-form`はその属性だけを編集可能にする（`TestOperationFormEditFieldsFollowTheDerivedUpdateScope`）。宣言が無い・保存列に無い・対象Dataに属さない場合は`derived=false`と理由を返す。**範囲を推測で埋めない。**
+12. **複数階層の保存にも操作同一性を持たせられる。** ヘッダ＋明細の保存を`effectcommit.Runner`に接続すると、OperationID・確定記録・権限検査・確定順序が同じ操作契約で扱える。同じ内容の再送は`replayed`になり明細は2行のまま、確定記録も1件のまま、`Lookup`は書込みなしで答える（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**手書きのままなのはSQLであり、同一性と確定結果は宣言された経路に乗る。**
 
 ## 4. 保証できない範囲（未対応条件）
 
@@ -120,6 +121,6 @@
 7. **U9**: 明細集合の差し替えを導出へ載せるかを決める。載せないなら、手書き能力の宣言形式（入力の形・結末語彙・同時更新の対象）を標準化する。
 8. **U10**: 規則の宣言から物理制約を導出できる範囲を、反例つきで測る（宣言だけ／制約だけ／両方の3通り）。宣言だけ／制約なしの反例は既に観測済み。
 9. **U11**: 明細の行版または集合ダイジェストを期待状態に含める案を、今回の反例（明細だけの並行変更）で評価する。
-10. **U12（候補）**: 差し替えの冪等性。経路3のOperationID・確定記録・Lookupを多階層の一括保存にも拡張するか、拡張しないなら「再送で再適用され得る」と明記する。
+10. **U12**: 差し替えの冪等性。経路3のOperationID・確定記録・Lookupを多階層の一括保存へ接続し、同一内容の再送が`replayed`で二重適用にならないことを観測した（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**残るのは、内容が変わった再送を新操作として扱う規約と、明細の版を期待状態に含めるか（U11）である。**
 
 補足（2026-11-29の追加観測）: U4の既定分離水準での同時更新、および同一トランザクション内の確定記録失敗による全ロールバックは観測済みである（§2の6・7）。**未実測のまま残るのは、他の分離水準、途中切断、3接続以上、読取りスナップショットとの整合**である。

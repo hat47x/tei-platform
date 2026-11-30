@@ -162,6 +162,26 @@ $ go test ./reference/model-driven-pattern/verification -run 'TestCollectionSave
 
 **この2試験の`PASS`は成功の主張ではない。** 期待しているのは安全でない結果であり、それが観測できたことを示す。合否を反転させるには守りを実装する必要があり、それはU10・U11の作業として残る。
 
+### 7.3 複数階層の保存に操作同一性を持たせる（2026-11-30 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestAggregateSaveCarriesIdentityAndSurvivesRetry -count=1 -v
+=== RUN   TestAggregateSaveCarriesIdentityAndSurvivesRetry
+    case6_aggregate_identity_test.go:132: case 6 observed: the aggregate save carries an OperationID and a receipt, a retry with the same content replays without a second write, and Lookup answers for the same operation
+--- PASS: TestAggregateSaveCarriesIdentityAndSurvivesRetry (0.93s)
+```
+
+| 状況 | 入力 | 結果 | 独立再読取 |
+| --- | --- | --- | --- |
+| 初回 | ヘッダ改名＋明細2行、OperationID `enrollment-save/1/Algebra I/101:90.0;102:85.0;` | `saved` | ヘッダ改名・明細2行・確定記録1件 |
+| 再送（同じ内容） | 同じ入力 | `saved`（`replayed: true`） | 明細2行のまま、確定記録は1件のまま |
+| 照会 | 同じOperationID | `replayed` | 書込みなし |
+| 古い期待値 | ヘッダに無い名前 | `conflict` | ヘッダは変わらない |
+
+**手書きのままなのはSQLだけ。** 操作の同一性（OperationID）、確定記録、権限検査、確定順序は既存の`effectcommit.Runner`が供給し、業務本体だけがDB所有者のルーチンにある。これにより、応答喪失後の再送が二重適用にならないことを同じ操作契約で扱える。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
