@@ -51,7 +51,7 @@ func runThreeElementCRUDCell(args []string, out io.Writer) (int, error) {
 	return writeThreeElementResponse(out, threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.crud-cell/v0",
 		OK:            true,
-		OKScope:       "model-snapshot-cell-inspected-only",
+		OKScope:       threeelement.OKScopeModelSnapshotCellInspectedOnly,
 		Result: struct {
 			SchemaVersion string `json:"schemaVersion"`
 			threeelement.CRUDCellInspection

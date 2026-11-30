@@ -164,7 +164,7 @@ func runThreeElementCRUD(args []string, out io.Writer) (int, error) {
 		// This boolean reports completion of the read-only projection.
 		// It does not attest CRUD consistency or Owner meaning acceptance.
 		OK:      true,
-		OKScope: "projection-produced-only",
+		OKScope: threeelement.OKScopeProjectionProducedOnly,
 		Result: struct {
 			SchemaVersion                string                        `json:"schemaVersion"`
 			Rows                         []threeelement.CRUDTable      `json:"rows"`
@@ -206,7 +206,7 @@ func runThreeElementCrossReference(args []string, out io.Writer) (int, error) {
 		// It does not attest that declared and derived CRUD agree, nor that
 		// any cross-reference has been accepted as business meaning.
 		OK:      true,
-		OKScope: "projection-produced-only",
+		OKScope: threeelement.OKScopeProjectionProducedOnly,
 		Result: struct {
 			SchemaVersion      string                                        `json:"schemaVersion"`
 			BusinessFunction   []threeelement.BusinessFunctionCrossReference `json:"businessFunction"`
@@ -255,7 +255,7 @@ func runThreeElementDiff(args []string, out io.Writer) (int, error) {
 	response := threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.diff/v0",
 		OK:            true,
-		OKScope:       "comparison-produced-only",
+		OKScope:       threeelement.OKScopeComparisonProducedOnly,
 		Result:        diff,
 	}
 	return writeThreeElementResponse(out, response, 0)
