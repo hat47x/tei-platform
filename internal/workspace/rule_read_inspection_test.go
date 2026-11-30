@@ -195,16 +195,17 @@ func TestInspectCrossSourceMarkdownRuleDirectReads(t *testing.T) {
 	root, _, _ := copyRuleMarkdownFixture(t)
 	writeSource(t, root, "tei.workspace.yaml", []byte(
 		"workspace: tei_md_rule\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\n"))
-	writeSource(t, root, "semantic/sales/aa-operator.tei.md", []byte(
-		"# 演算子\n\n```tei\nnamespace sales\n\noperator sales.every_at_most:\n"+
-			"  takes value: number of each row\n  takes limit: number\n```\n"))
+	const operatorPath = "semantic/sales/aa-operator.tei.md"
+	const operatorSource = "# 演算子\n\n```tei\nnamespace sales\n\noperator sales.every_at_most:\n" +
+		"  takes value: number of each row\n  takes limit: number\n```\n"
+	writeSource(t, root, operatorPath, []byte(operatorSource))
 	const path = "semantic/sales/zz-rule.tei.md"
 	const ruleID = "sales.order.lines.quantity_at_most_5"
 	before := "# 規則\n\n```tei\nnamespace sales\n\nrule " + ruleID + ":\n" +
 		"  sales.order_line.quantity is sales.every_at_most limit: 5 per sales.order.lines\n```\n"
 	writeSource(t, root, path, []byte(before))
 
-	inspect := func(source, literal string) workspace.RuleReadInspection {
+	inspect := func(source, literal string, refutes bool) workspace.RuleReadInspection {
 		t.Helper()
 		loaded, err := workspace.Load(root)
 		if err != nil {
@@ -224,7 +225,7 @@ func TestInspectCrossSourceMarkdownRuleDirectReads(t *testing.T) {
 		want := semantic.RuleDirectReads{
 			Rule: ruleID, Kind: semantic.ValidationOperator,
 			Attribute: "sales.order_line.quantity", Relation: "sales.order.lines",
-			Operator: "sales.every_at_most",
+			Operator: "sales.every_at_most", RefutesOnSomeRows: refutes,
 			Inputs: []semantic.RuleInputRead{
 				{Name: "value", Type: semantic.OperatorInputNumber, Attribute: "sales.order_line.quantity", OfEachRow: true},
 				{Name: "limit", Type: semantic.OperatorInputNumber, Literal: literal, IsLiteral: true},
@@ -241,18 +242,44 @@ func TestInspectCrossSourceMarkdownRuleDirectReads(t *testing.T) {
 		}
 		return got
 	}
-	first := inspect(before, "5")
-	// Edit both prose and the authored constant in the user's independent
-	// Workspace. Reload; the identity survives, but neither the old location
-	// nor the old input binding is a substitute for the new observation.
-	after := strings.Replace(before, "# 規則\n", "# 規則\n\n上限の説明を追記。\n", 1)
-	after = strings.Replace(after, "limit: 5", "limit: 6", 1)
-	writeSource(t, root, path, []byte(after))
-	second := inspect(after, "6")
+	first := inspect(before, "5", false)
+	// RI-01: a prose-only change moves the source anchor but does not
+	// change the declared direct read demand.
+	prose := strings.Replace(before, "# 規則\n", "# 規則\n\n上限の説明を追記。\n", 1)
+	writeSource(t, root, path, []byte(prose))
+	second := inspect(prose, "5", false)
 	if first.Declaration.Range.Start.Offset == second.Declaration.Range.Start.Offset {
-		t.Fatal("source edit did not move the definition anchor")
+		t.Fatal("prose edit did not move the definition anchor")
 	}
-	if first.Reads.Inputs[1].Literal != "5" {
-		t.Fatal("a prior inspection was mutated by a new Load")
+	if !reflect.DeepEqual(first.Reads, second.Reads) {
+		t.Fatal("prose edit changed the rule's declared direct read demand")
+	}
+
+	// RI-02: a changed literal changes the declared binding, even when
+	// the rule's identity, source anchor and read attributes are unchanged.
+	after := strings.Replace(prose, "limit: 5", "limit: 6", 1)
+	writeSource(t, root, path, []byte(after))
+	third := inspect(after, "6", false)
+	if !reflect.DeepEqual(second.Declaration.Range, third.Declaration.Range) ||
+		second.Reads.Attribute != third.Reads.Attribute ||
+		second.Reads.Relation != third.Reads.Relation ||
+		reflect.DeepEqual(second.Reads, third.Reads) {
+		t.Fatal("literal edit was confused with an anchor or read-scope change")
+	}
+
+	// A separate operator source can change the rule's declared partial-read
+	// policy without any edit of the rule file. A consumer that watches only
+	// the rule's source location would miss that change.
+	changedOperator := strings.Replace(operatorSource, "  takes limit: number\n", "  takes limit: number\n  refutes on some rows\n", 1)
+	writeSource(t, root, operatorPath, []byte(changedOperator))
+	fourth := inspect(after, "6", true)
+	if !reflect.DeepEqual(third.Declaration, fourth.Declaration) ||
+		!reflect.DeepEqual(third.Reads.Inputs, fourth.Reads.Inputs) ||
+		third.Reads.RefutesOnSomeRows || !fourth.Reads.RefutesOnSomeRows {
+		t.Fatal("separate operator edit was confused with a rule-source edit")
+	}
+	if first.Reads.Inputs[1].Literal != "5" || second.Reads.Inputs[1].Literal != "5" ||
+		third.Reads.RefutesOnSomeRows {
+		t.Fatal("a prior inspection was mutated by a later Load")
 	}
 }
