@@ -39,8 +39,8 @@ type RuleDirectReads struct {
 	Operator  core.CanonicalID `json:"operator,omitempty"`
 	// RefutesOnSomeRows is the operator's declared partial-read witness policy,
 	// not evidence that any counterexample was actually observed.
-	RefutesOnSomeRows bool `json:"refutesOnSomeRows,omitempty"`
-	Inputs    []RuleInputRead  `json:"inputs,omitempty"`
+	RefutesOnSomeRows bool            `json:"refutesOnSomeRows,omitempty"`
+	Inputs            []RuleInputRead `json:"inputs,omitempty"`
 }
 
 // ProjectRuleDirectReads projects the direct references of a validated rule.
