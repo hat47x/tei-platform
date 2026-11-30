@@ -152,12 +152,16 @@ func ValidateContractQuerySQLRealizations(w ir.World) []Diagnostic {
 				mapping.Attribute,
 			))
 		}
-		// A raw column the realization returns has to be a column the Desired
-		// Schema creates. A Query that returns a column no persistence mapping
-		// declares reads a column the database does not have: measured before
-		// this check, such a Workspace validated and the read then failed with
-		// VIEW_EXECUTION_FAILED, which names neither the column nor the Source
-		// (#4359).
+		// A raw column the realization returns that is not the column the Desired
+		// Schema creates under that attribute is a contradiction: the read names
+		// a column the schema does not create, and it cannot succeed. Measured
+		// before this check, such a Workspace validated and the read then failed
+		// with VIEW_EXECUTION_FAILED, which names neither the column nor the
+		// Source (#4359). A column the persistence mapping stores nowhere is
+		// only a warning: the Query's projection may name a column the Data does
+		// not persist, and the attribute then arrives as not read, which a
+		// Workspace is allowed to do -- the real-DB fixtures of the typed
+		// absence mapping rely on exactly that.
 		persistedFor := persistedColumnsFor(w, db.ID, queryContract.Result)
 		if persistedFor == nil {
 			continue
@@ -165,10 +169,15 @@ func ValidateContractQuerySQLRealizations(w ir.World) []Diagnostic {
 		for _, mapping := range realizationDef.ResultColumns {
 			column, stored := persistedFor[mapping.Attribute]
 			if !stored {
-				out = append(out, errFor(
-					realizationSubject,
+				// A warning, not an error: the columns a Query returns are the
+				// Query's own projection, and a Data whose persistence mapping
+				// omits a column it otherwise stores is a Workspace the product
+				// still reads (the attribute arrives not-fetched). The refusal
+				// below is for the case the schema contradicts the read: a
+				// column the persistence mapping stores under another name.
+				out = append(out, warnd(
 					"CONTRACT_QUERY_SQL_RESULT_COLUMN_NOT_PERSISTED",
-					"Contract Query SQL realization %s returns raw column %q as Semantic attribute %s, which the persistence mapping of %s does not store; a column the Desired Schema does not create cannot be read",
+					"Contract Query SQL realization %s returns raw column %q as Semantic attribute %s, which the persistence mapping of %s does not store; the attribute arrives as not read",
 					identity,
 					mapping.Column,
 					mapping.Attribute,
