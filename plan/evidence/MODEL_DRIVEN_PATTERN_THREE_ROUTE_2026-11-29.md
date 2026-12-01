@@ -425,6 +425,27 @@ capability school.enrollment.save_all {
 
 **宣言と実装証拠を分離する。** `guard: digest`は「bindingがダイジェストを比較する」という証明ではない。契約はその旨を`guardReason`に書き、確定記録は`receipt: false`のままにする。`TestCapabilityDetailGuardDeclaration` が受理・未知値拒否・重複拒否・省略時の空を、`TestCollectionContractReadsADeclaredDetailGuard` が契約への反映を固定した。
 
+### 7.15 宣言した防具には、満たすべき入力の名前を与える（2026-12-02 追加）
+
+```text
+$ go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/workspace \
+    -application roster -operation roster.save_collection.school.course
+"detailSet": {
+  "relation": "school.course.enrollments",
+  "guard": "digest",
+  "guardReason": "the bound capability declares detailGuard digest; ...",
+  "digestInput": "detail_digest",
+  "receipt": false
+}
+```
+
+| 能力の宣言 | `guard` | `digestInput` |
+| --- | --- | --- |
+| 無し | `not-derived`＋理由 | **空** |
+| `detailGuard digest` | `digest`＋理由 | `detail_digest` |
+
+**満たせない防具は防具ではない。** 宣言だけを返すと、consumerは何を渡せば条件を満たすか分からない。契約は入力の名前を公開し、画面材料も同じ名前で必須項目として描く。名前は一つに固定し、CLI・画面・bindingが同じものを要求する。名前が付いても、**値の比較をbindingが行う証拠にはならない**（`guardReason`がその区別を保つ）。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
