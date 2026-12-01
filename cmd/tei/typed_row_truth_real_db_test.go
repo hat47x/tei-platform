@@ -183,20 +183,9 @@ func installRowTruthRule(t *testing.T, root string) {
 
 	// 5. The selection, and the application naming the rule so the read asks it.
 	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference workspace already selects a language; this test would not describe the change it makes")
-	}
-	content = append(content, []byte(
-		"languages:\n  - tei.authoring/v1\n"+
-			"implementations:\n"+
-			"  - operator: sales.every_flag_holds\n    use: tei.truth.every-is-true\n")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
+		"implementations:\n"+
+		"  - operator: sales.every_flag_holds\n    use: tei.truth.every-is-true\n")
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
 	appContent, err := os.ReadFile(application)
 	if err != nil {
