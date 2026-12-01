@@ -30,7 +30,8 @@ CREATE TABLE tei_mdp_occurrence_move_6091.authority (
   enabled boolean NOT NULL,
   PRIMARY KEY (application, capability, subject, action, resource));
 INSERT INTO tei_mdp_occurrence_move_6091.authority VALUES
-  ('roster','school.edge.move','legacy-editor','execute','school.edge.move','mdp-authority',1,1,1,TRUE);
+  ('roster','school.edge.move','legacy-editor','execute','school.edge.move','mdp-authority',1,1,1,TRUE),
+  ('roster','school.edge.move','scoped-editor','execute','fixture-6091-move-e2-a-b','mdp-authority',1,1,1,TRUE);
 CREATE TABLE tei_mdp_occurrence_move_6091.receipts (
   operation_id text PRIMARY KEY, application text NOT NULL, capability text NOT NULL,
   subject text NOT NULL, action text NOT NULL, resource text NOT NULL,
@@ -70,12 +71,20 @@ DECLARE d jsonb; v_edge text; v_old text; v_new text; v_weight integer; v_versio
 BEGIN
   d := convert_from(p_payload,'UTF8')::jsonb;
   v_edge := d->>'edgeId'; v_old := d->>'oldParent'; v_new := d->>'newParent';
-  IF p_application IS DISTINCT FROM 'roster' OR p_resource IS DISTINCT FROM 'school.edge.move'
+  IF p_application IS DISTINCT FROM 'roster'
+     OR p_resource IS NULL OR p_resource NOT IN ('school.edge.move','fixture-6091-move-e2-a-b')
      OR d->>'graph' IS DISTINCT FROM 'fixture-6091'
      OR v_edge IS NULL OR v_old IS NULL OR v_new IS NULL OR v_old=v_new
      OR v_old NOT IN ('P-A','P-B','P-C') OR v_new NOT IN ('P-A','P-B','P-C')
      OR COALESCE(d->>'oldDigest','')='' OR COALESCE(d->>'newDigest','')=''
   THEN RETURN -2; END IF;
+  -- The second, opaque resource is granted for one explicit tuple only.
+  -- It is a fixed fixture mapping, not a general resource naming scheme.
+  -- The trusted routine compares the checked Scope resource to the payload;
+  -- no subject or allow flag from the payload is trusted.
+  IF p_resource = 'fixture-6091-move-e2-a-b' AND
+     (v_edge IS DISTINCT FROM 'E-2' OR v_old IS DISTINCT FROM 'P-A' OR v_new IS DISTINCT FROM 'P-B')
+  THEN RETURN -1; END IF;
   -- For this isolated fixture only: block writes to the entire edge table,
   -- including insertions that could otherwise invalidate the aggregate read.
   LOCK TABLE tei_mdp_occurrence_move_6091.edges IN SHARE ROW EXCLUSIVE MODE;
@@ -427,4 +436,91 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		t.Fatalf("recovery after replay loss=%+v err=%v", again, err)
 	}
 	assertState(backState, 2)
+
+	// Target-bound authorization reference: a distinct fixture subject has
+	// only the exact opaque resource for E-2, P-A -> P-B. The broad legacy
+	// scope is deliberately not granted to this subject.
+	// This models an already resolved grant, not the evaluation of the
+	// underlying source and destination permissions or real grant issuance.
+	scopedGrant := currentGrant
+	scopedGrant.SubjectID = "scoped-editor"
+	scopedGrant.Resource = "fixture-6091-move-e2-a-b"
+	scoped := occurrenceMovePayload{"fixture-6091", "E-2", "P-A", "P-B", digest("P-A"), digest("P-B")}
+	scopedRequest := func(id string, p occurrenceMovePayload, version uint64, g legacyauthorization.AuthorizationGrant) effectcommit.Request {
+		t.Helper()
+		b, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := submit.RequestFromGrant(spec, g, submit.Intent{OperationID: id, ExpectedVersion: version, Payload: b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	// All substitutions have the same authorized resource. At least the
+	// destination substitution and parallel-edge substitution are valid
+	// moves by the fixture rules, so a generic rule refusal cannot explain
+	// their denial. The current edge version is supplied for each.
+	for _, tc := range []struct {
+		name string
+		p    occurrenceMovePayload
+		v    uint64
+	}{
+		{"different-destination", occurrenceMovePayload{scoped.Graph, scoped.EdgeID, "P-A", "P-C", digest("P-A"), digest("P-C")}, 3},
+		{"parallel-edge", occurrenceMovePayload{scoped.Graph, "E-1", "P-A", "P-B", digest("P-A"), digest("P-B")}, 1},
+		{"different-source", occurrenceMovePayload{scoped.Graph, scoped.EdgeID, "P-C", "P-B", digest("P-C"), digest("P-B")}, 3},
+	} {
+		r := scopedRequest("scope/"+tc.name, tc.p, tc.v, scopedGrant)
+		result, err := runner.Execute(ctx, r, scopedGrant)
+		if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
+			t.Fatalf("scope substitution %s: %+v err=%v", tc.name, result, err)
+		}
+		assertState(backState, 2)
+	}
+	// A claimed broad resource is not an authority row for this subject.
+	broad := scopedGrant
+	broad.Resource = "school.edge.move"
+	broadReq := scopedRequest("scope/broad", scoped, 3, broad)
+	result, err = runner.Execute(ctx, broadReq, broad)
+	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
+		t.Fatalf("broad scope=%+v err=%v", result, err)
+	}
+	assertState(backState, 2)
+	// A missing combined grant fails closed; no inference from a single
+	// parent permission is implemented or asserted here.
+	noGrant := scopedGrant
+	noGrant.SubjectID = "no-combined-grant"
+	noGrantReq := scopedRequest("scope/no-combined", scoped, 3, noGrant)
+	result, err = runner.Execute(ctx, noGrantReq, noGrant)
+	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
+		t.Fatalf("missing combined grant=%+v err=%v", result, err)
+	}
+	assertState(backState, 2)
+
+	exact := scopedRequest("scope/exact", scoped, 3, scopedGrant)
+	result, err = runner.Execute(ctx, exact, scopedGrant)
+	if err != nil || result.Status != effectcommit.StatusCommitted || result.Receipt.ResourceVersion != 4 {
+		t.Fatalf("exact scope=%+v err=%v", result, err)
+	}
+	scopedAfter := []occurrenceMoveRow{
+		{"E-1", "P-A", "C-1", 3, 1}, {"E-2", "P-B", "C-1", 4, 4},
+		{"E-3", "P-B", "C-2", 5, 1}, {"E-4", "P-C", "C-1", 2, 1},
+	}
+	assertState(scopedAfter, 3)
+	result, err = runner.Lookup(ctx, exact, scopedGrant)
+	if err != nil || result.Status != effectcommit.StatusReplayed || result.Receipt.OperationID != "scope/exact" {
+		t.Fatalf("exact scope lookup=%+v err=%v", result, err)
+	}
+	// Revocation removes this subject's current permission to read its old
+	// receipt, without undoing a committed effect or disclosing the record.
+	if _, err := pool.Exec(ctx, `UPDATE tei_mdp_occurrence_move_6091.authority
+		SET enabled=FALSE WHERE subject='scoped-editor' AND resource='fixture-6091-move-e2-a-b'`); err != nil {
+		t.Fatal(err)
+	}
+	result, err = runner.Lookup(ctx, exact, scopedGrant)
+	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
+		t.Fatalf("revoked exact scope lookup=%+v err=%v", result, err)
+	}
+	assertState(scopedAfter, 3)
 }
