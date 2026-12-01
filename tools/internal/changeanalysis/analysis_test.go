@@ -299,6 +299,8 @@ func TestImpactOfAnAddedValidationTracesExactDependencies(t *testing.T) {
 		{"attribute:sales.order_line.unit_price", "data:sales.order_line", "semantic.data.attribute"},
 		{"data:sales.order_line", "relation:sales.order.lines", "semantic.relation.target"},
 		{"relation:sales.order.lines", "application-pattern:order_entry.order_lines", "application.pattern.relation"},
+		// The reference application has a second header-detail pattern over the
+		// same relation: it takes the header's calendar day as a Query input.
 		{"relation:sales.order.lines", "application-pattern:order_entry.order_lines_from_day", "application.pattern.relation"},
 		{"validation:sales.order_line.unit_price_positive", "application:order_entry", "application.uses-semantic-namespace"},
 		{"validation:sales.order_line.unit_price_positive", "attribute:sales.order_line.unit_price", "semantic.validation.attribute"},
