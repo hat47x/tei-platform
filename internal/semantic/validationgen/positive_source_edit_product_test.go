@@ -336,7 +336,6 @@ func init() {
 }
 `
 
-
 // A completed generated module must remain editable with ordinary Go tooling
 // after the TEI generator has left the workflow. This is an E3 reference
 // characterization, not proof that the full product or every Provider can exit.
