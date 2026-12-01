@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 )
@@ -138,3 +139,86 @@ func TestARowSignatureMixingPresenceAndValuesIsRefused(t *testing.T) {
 	}
 }
 
+// A reader that records every attempted access. A malformed signature must
+// be refused before a rule asks about either a value or its Read Attempt.
+type incompatibleRowSignatureSource struct {
+	reads int
+}
+
+func (s *incompatibleRowSignatureSource) ReadNumber(core.CanonicalID) (validationeval.NumberReading, error) {
+	s.reads++
+	return validationeval.NumberReading{}, failureOf("unexpected number read")
+}
+
+func (s *incompatibleRowSignatureSource) ReadRelationKeys(core.CanonicalID, core.CanonicalID) (validationeval.RelationReading, error) {
+	s.reads++
+	return validationeval.RelationReading{}, failureOf("unexpected relation read")
+}
+
+func (s *incompatibleRowSignatureSource) ReadAttempt(core.CanonicalID) (string, bool) {
+	s.reads++
+	return "unexpected-read", true
+}
+
+func (s *incompatibleRowSignatureSource) ReadRelationPresence(core.CanonicalID, core.CanonicalID) (validationeval.PresenceRowsReading, error) {
+	s.reads++
+	return validationeval.PresenceRowsReading{}, failureOf("unexpected presence read")
+}
+
+func (s *incompatibleRowSignatureSource) ReadRelationNumbers(core.CanonicalID, core.CanonicalID) (validationeval.NumberRowsReading, error) {
+	s.reads++
+	return validationeval.NumberRowsReading{}, failureOf("unexpected number rows read")
+}
+
+// The declaration check is also a boundary of Decide, not just validation of
+// examples. No provider read or operator answer is qualified by this signature.
+func TestIncompatibleRowSignaturesDoNotReadBusinessData(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		first  semantic.OperatorInput
+		second semantic.OperatorInput
+		reason string
+	}{
+		{"presence-and-number", semantic.OperatorInputPresence, semantic.OperatorInputNumber, "cannot share one signature"},
+		{"number-and-text", semantic.OperatorInputNumber, semantic.OperatorInputText, "decides rows as decimals"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			contract := semantic.Operator{
+				ID: "sales.incompatible_rows", Symbol: "incompatible_rows", Input: tc.first,
+				Inputs: []semantic.OperatorInputDeclaration{
+					{Name: "value", Type: tc.first, OfEachRow: true},
+					{Name: "other", Type: tc.second, OfEachRow: true},
+				},
+			}
+			rule := semantic.Validation{
+				ID: "sales.order.lines.incompatible", Kind: semantic.ValidationOperator,
+				Attribute: "sales.order_line.unit_price", Operator: contract.ID,
+				Relation: "sales.order.lines",
+				Inputs: []semantic.ValidationInputAssignment{{Name: "other", Value: "sales.order_line.item_code"}},
+			}
+			source := &incompatibleRowSignatureSource{}
+			calls := 0
+			implementation := validationeval.OperatorImplementation{Operator: contract.ID, Input: contract.Input}
+			if tc.first == semantic.OperatorInputPresence {
+				implementation.PresenceRows = func(map[string][]validationeval.PresenceReading) (validationeval.Tri, error) {
+					calls++
+					return validationeval.TriYes, nil
+				}
+			} else {
+				implementation.NumberRows = func(map[string][]validationeval.NumberReading) (validationeval.Tri, error) {
+					calls++
+					return validationeval.TriYes, nil
+				}
+			}
+			decision, err := validationeval.Decide(rule, source, validationeval.Operators{
+				Declared: []semantic.Operator{contract}, Implementations: []validationeval.OperatorImplementation{implementation},
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "other") {
+				t.Fatalf("expected signature refusal for other, got %+v, %v", decision, err)
+			}
+			if decision.Result != "" || decision.Undecided != nil || source.reads != 0 || calls != 0 {
+				t.Fatalf("incompatible signature reached evaluation: decision=%+v reads=%d calls=%d", decision, source.reads, calls)
+			}
+		})
+	}
+}
