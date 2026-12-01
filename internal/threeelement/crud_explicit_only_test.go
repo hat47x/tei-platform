@@ -43,7 +43,7 @@ func TestExplicitOnlyCRUDIsPresentInBothReadOnlyProjections(t *testing.T) {
 		t.Fatalf("explicit-only Data must count as referenced; unused=%v", got)
 	}
 	report := ValidateModel(model)
-	if !report.OK || report.CRUDConflictStatus != "no-conflicts-detected" {
+	if !report.OK || report.CRUDConflictStatus != CRUDConflictNone {
 		t.Fatalf("valid explicit-only model must remain admissible: %+v", report)
 	}
 }
@@ -100,7 +100,7 @@ func TestExplicitOnlyConflictingCRUDIsVisibleAsUnresolved(t *testing.T) {
 		{ID: "read", FunctionID: "submit", DataID: "order", Read: true, Source: "declared"},
 	}
 	report := ValidateModel(model)
-	if !report.OK || report.CRUDConflictStatus != "conflicts-require-review" ||
+	if !report.OK || report.CRUDConflictStatus != CRUDConflictRequiresReview ||
 		len(report.ContradictoryCRUDs) != 1 || report.ContradictoryCRUDs[0].ID != "read" {
 		t.Fatalf("structural OK and CRUD review status must be separate: %+v", report)
 	}
