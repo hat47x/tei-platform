@@ -113,7 +113,7 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U6 | 確定結果の対応付け | `replayed`を「送信済み」ではなく`not_sent`とするのはこの参照の読み | 製品の処分対応は未承認 |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |
 | U8 | 画面生成 | `-format html`は既存の汎用描画。宣言から生成した画面ではない | 画面生成の接続は別段階 |
-| U9 | 複数階層の一括保存 | 3条件で`save_collection`を導出する。`detailGuard digest`の宣言があれば`guard: digest`＋`digestInput: detail_digest`、無ければ`not-derived`＋理由。**宣言した防具は実行経路でも強制**され、ダイジェスト無しは拒否、古いダイジェストは`conflict`（`TestDeclaredDigestInputReachesTheExecutionRoute`） | 確定記録は`receipt: false`のまま。2階層のみ |
+| U9 | 複数階層の一括保存 | 3条件で`save_collection`を導出する。`detailGuard digest`→`guard: digest`＋`digestInput`、`receipt required`→`receipt: true`を独立に読む。宣言した防具は実行経路でも強制（`TestCollectionContractReadsADeclaredReceipt`・`TestDeclaredDigestInputReachesTheExecutionRoute`） | `receipt: true`は要求であり記録の証拠ではない。2階層のみ |
 | U10 | 規則の物理的な強制 | 宣言だけではDBが重複を拒否しない。`tei validate`が警告を出し、`tei rule-constraint-plan`が`enforced`／`proposed`／`blocked`を読み取り専用で返す（`TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked`） | 計画は提案であり適用証拠ではない。optional列・未保存属性・複数Mappingは提案を止める |
 | U11 | 明細の同時変更の検出 | ヘッダ値を変えない2つの並行保存が両方 `saved` を報告し、明細は後勝ちで片方だけが残る（ヘッダだけの比較）。**呼出し側が明細集合のダイジェストを提示すれば`conflict`で検出できる**（例6） | ヘッダだけの期待状態は明細の鮮度を保証しない。ダイジェストは検出できるが版番号ではない |
 | U12 | 内容が変わった再送 | 同じOperationIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらない。元の内容は引き続き`replayed`（`TestAggregateOperationIDCannotBeReusedForChangedContent`） | 内容が変わった再送は新しいOperationIDを要する |
