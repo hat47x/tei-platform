@@ -62,6 +62,10 @@ type DetailSetContract struct {
 	// wins is acceptable".
 	Guard       string `json:"guard"`
 	GuardReason string `json:"guardReason,omitempty"`
+	// DigestInput names the input a caller must state when the guard is digest.
+	// A guard a caller cannot satisfy is not a guard, so the contract names the
+	// required input instead of leaving the reader to invent one.
+	DigestInput core.LocalName `json:"digestInput,omitempty"`
 	// Receipt says whether the operation carries an operation identity and a
 	// confirmed-result record. The surface derives neither, so it is false with a
 	// reason. The handwritten route measured both (cases 6 and 7); the derived
@@ -74,6 +78,10 @@ const (
 	detailSetGuardNotDerived    = "not-derived"
 	detailSetReceiptNotDerived  = "the derived operation does not carry an OperationID or a confirmed-result record; the handwritten route measured both, and the derivation is not yet wired to them"
 	detailSetGuardDerivationGap = "no declaration states a detail-set version or digest, so the contract states the gap instead of assuming a guard"
+	// detailDigestInput is the name a caller uses to carry the detail-set digest.
+	// It is one fixed name so a screen, a CLI and a binding all ask for the same
+	// thing; the value itself is opaque and provider-computed.
+	detailDigestInput core.LocalName = "detail_digest"
 )
 
 // ContractField is one typed attribute of an input, output or business key.
@@ -448,6 +456,11 @@ func detailSetFor(world ir.World, header semantic.Data, inputs []string, binding
 			if capability, ok := capabilityFor(world, core.CanonicalID(bindingID)); ok && capability.DetailGuard == semantic.DetailGuardDigest {
 				out.Guard = "digest"
 				out.GuardReason = "the bound capability declares detailGuard digest; the declaration requires the caller to state the detail-set digest and is not proof that the binding compares it"
+				// The digest is a caller-supplied opaque value, not a semantic
+				// attribute, so it is named here rather than added to Inputs: a
+				// consumer that read it as an attribute would look for a column
+				// that does not exist.
+				out.DigestInput = detailDigestInput
 			}
 		}
 		// Rules about all the rows of this relation are the detail set's rules.
