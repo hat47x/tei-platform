@@ -239,6 +239,8 @@ func TestLocalHostRuleDependenciesUsesSelectedInventoryMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var seen []Invocation
+	host.Observe(func(i Invocation) { seen = append(seen, i) })
 	reader, err := host.BindRuleDependencies(root)
 	if err != nil {
 		t.Fatal(err)
@@ -249,11 +251,22 @@ func TestLocalHostRuleDependenciesUsesSelectedInventoryMember(t *testing.T) {
 		ruleDependencyHostCalls.a != 0 || ruleDependencyHostCalls.b != 1 {
 		t.Fatalf("wrong selected entry: %+v %v calls=%+v", got, err, ruleDependencyHostCalls)
 	}
+	if len(seen) != 1 || seen[0].SelectedProviderID != "inspector-B/rule-dependencies" ||
+		seen[0].RegisteredOfferID != "inspector-B/rule-dependencies" || seen[0].RegisteredProviderID != "inspector-B" ||
+		seen[0].RegisteredEntry != "tei/internal/inspectoradapter.ruleDependencyHostEntryB" ||
+		seen[0].ObservedEntry != seen[0].RegisteredEntry || !seen[0].Invoked || !seen[0].Accepted ||
+		!seen[0].OriginVerified || seen[0].ReturnedWorkspace == nil || seen[0].HostManifest != seen[0].ReturnedWorkspace.Manifest || seen[0].Err != nil {
+		t.Fatalf("Host observation did not distinguish the selected offer and actual entry: %+v", seen)
+	}
 	if _, err := host.registry.Apply(host.registry.Snapshot().Revision, nil, []string{"inspector-B"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := reader.Read(rule, ""); err == nil || ruleDependencyHostCalls.b != 1 {
 		t.Fatalf("revoked parent allowed dependent operation: %v calls=%+v", err, ruleDependencyHostCalls)
+	}
+	if len(seen) != 2 || seen[1].Invoked || seen[1].Accepted || seen[1].ObservedEntry != "" ||
+		seen[1].ReturnedWorkspace != nil || seen[1].Err == nil {
+		t.Fatalf("pre-invocation rejection was not distinguished: %+v", seen)
 	}
 	if _, err := host.registry.Apply(host.registry.Snapshot().Revision, []composition.Provider{
 		{ID: "inspector-B", Scope: "authoring-tool", Offers: testInspectorContract},

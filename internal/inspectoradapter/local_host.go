@@ -70,6 +70,12 @@ type Invocation struct {
 	SelectedProviderID string
 	// RegisteredProviderID is the inventory key the Host bound to that answer.
 	RegisteredProviderID string
+	// Additional operations distinguish the contract offer from its inventory member.
+	RegisteredOfferID string
+	RegisteredEntry   string
+	// Invoked and Accepted distinguish admission failure from response rejection.
+	Invoked  bool
+	Accepted bool
 	// ObservedEntry is the linked symbol of the function the Host entered.
 	ObservedEntry string
 	// HostRoot is the root the Host bound; HostManifest is the Host's own read
@@ -309,7 +315,7 @@ func (h *LocalInspectorHost) BindRuleDependencies(trustedRoot string) (*Selected
 		ContractID: contract.ID, ContractVersion: contract.Version,
 		ProviderID: selection.ProviderID, ArtifactDigest: h.digest, Generation: 1,
 	}
-	return BindRuleDependencies(h.registry, selection, binding, RuleDependencyRegistration{
+	selected, err := BindRuleDependencies(h.registry, selection, binding, RuleDependencyRegistration{
 		ProviderID: selection.ProviderID, ArtifactDigest: h.digest,
 		Entry: entry.RuleDependencyEntry, Read: entry.ReadRuleDependencies,
 	}, trustedRoot, func(current composition.Binding) error {
@@ -318,4 +324,10 @@ func (h *LocalInspectorHost) BindRuleDependencies(trustedRoot string) (*Selected
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	selected.observer = h.observer
+	selected.parentProviderID = entry.ID
+	return selected, nil
 }

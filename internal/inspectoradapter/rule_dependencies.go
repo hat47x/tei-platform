@@ -30,7 +30,9 @@ type RuleDependencyRegistration struct {
 type SelectedRuleDependencies struct {
 	coordinator  *composition.Coordinator
 	registration RuleDependencyRegistration
-	trustedRoot  string
+	trustedRoot      string
+	parentProviderID string
+	observer         func(Invocation)
 }
 
 const canonicalRuleDependencyEntry = "tei/internal/operations.ReadWorkspaceRuleDependencies"
@@ -68,9 +70,24 @@ func BindRuleDependencies(
 // this first bounded adapter qualifies only the linked canonical operation.
 // The Host compares the returned fingerprints independently of the Provider.
 // Manifest equality is not proof of all Source bytes or disclosure authority.
-func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapshot string) (operations.RuleDependencyInspection, error) {
+func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapshot string) (result operations.RuleDependencyInspection, err error) {
 	if s == nil || s.coordinator == nil {
 		return operations.RuleDependencyInspection{}, errors.New("selected rule dependency service unavailable")
+	}
+	seen := Invocation{
+		SelectedProviderID:   s.registration.ProviderID,
+		RegisteredProviderID: s.parentProviderID,
+		RegisteredOfferID:    s.registration.ProviderID,
+		RegisteredEntry:      s.registration.Entry,
+		HostRoot:             s.trustedRoot,
+	}
+	// Observation is Host-internal, never the consumer response. Run the
+	// callback after releasing any acquired lease.
+	if s.observer != nil {
+		defer func() {
+			seen.Err = err
+			s.observer(seen)
+		}()
 	}
 	lease, err := s.coordinator.Acquire()
 	if err != nil {
@@ -88,12 +105,20 @@ func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapsho
 		}
 	}
 	// The Provider does not receive the caller's expected fingerprint.
+	seen.ObservedEntry = observedEntry(s.registration.Read)
+	seen.Invoked = true
 	value, err := s.registration.Read(s.trustedRoot, ruleID, operations.InspectOptions{})
 	if err != nil {
 		return operations.RuleDependencyInspection{}, err
 	}
+	if value.Inspection.Workspace != nil {
+		claim := *value.Inspection.Workspace
+		seen.ReturnedWorkspace = &claim
+	}
 	manifest, err := workspace.ObserveManifestIdentity(s.trustedRoot)
-	if err != nil || value.Inspection.Workspace == nil || value.Inspection.Workspace.Manifest != manifest {
+	seen.HostManifest = manifest
+	seen.OriginVerified = err == nil && seen.ReturnedWorkspace != nil && seen.ReturnedWorkspace.Manifest == manifest
+	if !seen.OriginVerified {
 		return operations.RuleDependencyInspection{}, ErrWorkspaceOriginUnverified
 	}
 	if err := operations.ValidateRuleDependencyProjection(ruleID, value); err != nil {
@@ -102,5 +127,6 @@ func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapsho
 	if err := operations.CheckInspectionSnapshot(value.Inspection.WorldFingerprint, value.Inspection.SourceIndexFingerprint, expectedSnapshot); err != nil {
 		return operations.RuleDependencyInspection{}, err
 	}
+	seen.Accepted = true
 	return value, nil
 }
