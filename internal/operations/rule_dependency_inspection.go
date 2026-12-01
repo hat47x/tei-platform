@@ -113,6 +113,8 @@ func ValidateRuleDependencyProjection(ruleID core.CanonicalID, value RuleDepende
 		if err != nil || !reflect.DeepEqual(want, reads) {
 			return fmt.Errorf("rule dependency service returned inconsistent non-operator reads")
 		}
+	} else if err := validateOperatorReadBindings(rule, reads); err != nil {
+		return err
 	}
 	definition := value.Direct.Declaration
 	if definition.Subject != subject || definition.Role != sourceindex.RoleDefinition ||
@@ -136,6 +138,64 @@ func ValidateRuleDependencyProjection(ruleID core.CanonicalID, value RuleDepende
 	}
 	if definitions != 1 || artifacts != 1 {
 		return fmt.Errorf("rule dependency declaration must have one inspected definition and artifact")
+	}
+	return nil
+}
+
+// validateOperatorReadBindings checks what the canonical Rule itself can
+// establish. Signature order (after the subject), declared types, row scope,
+// and the subject's absent policy still require the actual Operator contract.
+func validateOperatorReadBindings(rule semantic.Validation, reads semantic.RuleDirectReads) error {
+	if rule.Operator == "" || len(reads.Inputs) != len(rule.Inputs)+1 {
+		return fmt.Errorf("rule dependency service returned inconsistent operator input count")
+	}
+	assignments := make(map[string]semantic.ValidationInputAssignment, len(rule.Inputs))
+	for _, assignment := range rule.Inputs {
+		if assignment.Name == "" {
+			return fmt.Errorf("canonical rule contains an unnamed input assignment")
+		}
+		if _, exists := assignments[assignment.Name]; exists {
+			return fmt.Errorf("canonical rule contains duplicate input assignments")
+		}
+		assignments[assignment.Name] = assignment
+	}
+	seen := make(map[string]bool, len(reads.Inputs))
+	for i, input := range reads.Inputs {
+		if input.Name == "" || seen[input.Name] || !input.Type.Valid() ||
+			(input.IsLiteral && input.Attribute != "") ||
+			(!input.IsLiteral && (input.Attribute == "" || input.Literal != "")) {
+			return fmt.Errorf("rule dependency service returned a malformed operator input")
+		}
+		seen[input.Name] = true
+		if i == 0 {
+			if input.IsLiteral || input.Attribute != rule.Attribute {
+				return fmt.Errorf("rule dependency service returned an inconsistent subject input")
+			}
+			if _, exists := assignments[input.Name]; exists {
+				return fmt.Errorf("rule dependency service returned a duplicate subject assignment")
+			}
+			continue
+		}
+		assignment, exists := assignments[input.Name]
+		if !exists || input.AbsentAs != assignment.AbsentAs {
+			return fmt.Errorf("rule dependency service returned an inconsistent named assignment")
+		}
+		// Use the same qualified-ID distinction as ProjectRuleDirectReads.
+		var attribute core.CanonicalID
+		if strings.Contains(assignment.Value, ".") {
+			attribute, _ = core.ParseCanonicalID(assignment.Value)
+		}
+		if attribute != "" {
+			if input.IsLiteral || input.Attribute != attribute {
+				return fmt.Errorf("rule dependency service changed an attribute assignment")
+			}
+		} else if !input.IsLiteral || input.Literal != assignment.Value {
+			return fmt.Errorf("rule dependency service changed a literal assignment")
+		}
+		delete(assignments, input.Name)
+	}
+	if len(assignments) != 0 {
+		return fmt.Errorf("rule dependency service omitted named assignments")
 	}
 	return nil
 }
