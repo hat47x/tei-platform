@@ -96,10 +96,6 @@ cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"
     printf '言語設定の元ファイルを確認できません。新しい作業領域を使ってください。\n' >&2
     exit 1
   fi
-  if grep -Eq '^[[:space:]]*languages[[:space:]]*:' "$settings"; then
-    printf '言語設定が既にあります。新しい作業領域を使ってください。\n' >&2
-    exit 1
-  fi
   if [ -e "$rule" ] || [ -L "$rule" ]; then
     printf '追加する規則ファイルが既に存在します。上書きしません。\n' >&2
     exit 1
@@ -127,8 +123,12 @@ cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"
       exit 1
     }
   }' "$application" > "$next"
-  # 登録先が一意と分かってから、言語・規則・Applicationを変更する
-  printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
+  # 登録先が一意と分かってから、言語・規則・Applicationを変更する。
+  # 参照Workspaceは言語を自分で選ぶので、写しが既に選んでいれば追記しない
+  # （同じ節を二つ書くと読み込みが拒否する）。
+  if ! grep -Eq '^[[:space:]]*languages[[:space:]]*:' "$settings"; then
+    printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
+  fi
   cp testdata/destination-order-change/edit/unit-price.tei.md "$TEI_FIRST_WORKSPACE/semantic/sales/"
   mv "$next" "$application"
 )
