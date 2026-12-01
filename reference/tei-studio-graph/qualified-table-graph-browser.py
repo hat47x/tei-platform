@@ -32,12 +32,15 @@ def main():
               const source={workspaceId:'W',modelRevision:'R1'};
               const tableGuard=api.createQualifiedSelectionGuard();
               const graphGuard=api.createQualifiedSelectionGuard();
-              window.events=[]; window.oldCallbacks=[]; let view=null;
+              window.events=[]; window.oldCallbacks=[]; let view=null; let activeAttempt=null;
               window.read={revision:'B1',coverage:'unestablished',rows:[
                 {id:'E-1',version:'v1',from:'A',to:'B',weight:10,row:'row-a',line:'line-1',y:65},
                 {id:'E-2',version:'v1',from:'A',to:'B',weight:10,row:'row-b',line:'line-2',y:150}]};
               const binding=(r,viewId)=>({viewId,scope:'W',kind:'edge-record',id:r.id,version:r.version});
-              window.install=(read, reverse=false)=>{
+              window.install=(read, reverse=false, probeDuring=false)=>{
+                const attempt={}; activeAttempt=null;
+                document.querySelector('#coverage').textContent='unavailable';
+                try {
                 // Every read replacement retires both views before publishing.
                 // This is a fixture lifecycle, not automatic Context qualification.
                 tableGuard.invalidate(); graphGuard.invalidate();
@@ -45,24 +48,31 @@ def main():
                 const rows=reverse?[...read.rows].reverse():read.rows;
                 const t=tableGuard.stage({...source,bindings:rows.map(r=>binding(r,r.row))});
                 const g=graphGuard.stage({...source,bindings:[],edgeBindings:rows.map(r=>binding(r,r.line))});
-                const emit=(medium,result)=>events.push({medium,read:read.revision,...result});
-                tableGuard.publish(t,()=>{
+                const emit=(medium,resolve)=>events.push({medium,read:read.revision,...(activeAttempt===attempt?resolve():{status:'stale'})});
+                const tableResult=tableGuard.publish(t,()=>{
                   const tbody=document.querySelector('#rows');
                   tbody.replaceChildren(...rows.map(r=>{
                     const tr=document.createElement('tr'), td=document.createElement('td'), button=document.createElement('button');
                     button.dataset.rowId=r.row; button.textContent=String(r.weight);
-                    const cb=()=>emit('table',tableGuard.selectAt(t,r.row));
+                    const cb=()=>emit('table',()=>tableGuard.selectAt(t,r.row));
                     oldCallbacks.push(cb); button.addEventListener('click',cb);
                     td.append(button); tr.append(td); return tr;
                   }));
                 });
                 const input={width:480,height:300,nodes:[{id:'A',label:'同名',x:70,y:150},{id:'B',label:'同名',x:410,y:150}],
                   edges:rows.map(r=>({id:r.line,source:r.from,target:r.to,label:String(r.weight),via:{x:240,y:r.y}}))};
-                graphGuard.publishGraph(g,{update(normalized){
-                  const next=api.mountReadonlyGraph(document.querySelector('#graph'),normalized,{onSelectEdge:handle=>emit('graph',graphGuard.selectEdge(g,handle))});
+                const graphResult=graphGuard.publishGraph(g,{update(normalized){
+                  if(probeDuring) document.querySelector('#rows button').click();
+                  const next=api.mountReadonlyGraph(document.querySelector('#graph'),normalized,{onSelectEdge:handle=>emit('graph',()=>graphGuard.selectEdge(g,handle))});
                   view?.dispose(); view=next;
                 }},input);
+                if(tableResult.status!=='published'||graphResult.status!=='published') throw Error('incomplete_view_publication');
                 document.querySelector('#coverage').textContent=read.coverage;
+                activeAttempt=attempt;
+                } catch(error) {
+                  activeAttempt=null; tableGuard.invalidate(); graphGuard.invalidate();
+                  throw error;
+                }
               };
               install(read);
             }''')
@@ -92,6 +102,24 @@ def main():
             click_edge(240, 65)
             assert page.evaluate('events.slice(-2).map(e=>[e.read,e.ref.subject.id])') == [['B2', 'E-1'], ['B2', 'E-1']]
             print('PASS partial refresh retires E-2 selection; only observed E-1 is selectable, no deletion inferred')
+            # Fail after publishing the table, before replacing the graph.
+            outcome = page.evaluate("""() => {try {install({...read,revision:'B3',rows:[read.rows[0],{...read.rows[1],to:'absent'}]}); return 'unexpected'} catch(e){return e.code}}""")
+            assert outcome == 'missing_endpoint'
+            assert page.locator('#coverage').inner_text() == 'unavailable'
+            assert page.locator('[data-row-id="row-b"]').count() == 1
+            assert page.locator('[data-edge-id="line-2"]').count() == 0
+            page.locator('[data-row-id="row-b"]').click()
+            assert page.evaluate('events.at(-1).status') == 'stale', 'table must not resolve after graph publication failed'
+            click_edge(240, 65)
+            assert page.evaluate('events.at(-1).status') == 'stale'
+            print('PASS split publication failure blocks both visible views')
+            page.evaluate("install({...read,revision:'B4'},false,true)")
+            assert page.evaluate('events.at(-1).status') == 'stale', 'no selection during split publication'
+            page.locator('[data-row-id="row-b"]').click()
+            click_edge(240, 150)
+            assert page.evaluate('events.slice(-2).map(e=>[e.read,e.ref.subject.id])') == [['B4', 'E-2'], ['B4', 'E-2']]
+            assert page.locator('#coverage').inner_text() == 'unestablished'
+            print('PASS selection during publication is stale; fresh read restores both selection paths')
             assert not errors, errors
             print('Chromium', browser.version, 'no page errors')
         finally:
