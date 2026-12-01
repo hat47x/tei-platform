@@ -1,4 +1,4 @@
-# 宣言から読める採番・入力制御・確定フロー（参照製品マニュアルの深読み・2026-11）
+﻿# 宣言から読める採番・入力制御・確定フロー（参照製品マニュアルの深読み・2026-11）
 
 - 状態: **調査記録**。設計案・採用済み仕様・実装済み保証ではありません。採用の判断は設計判断記録と要求の受理を経ます。
 - 役割: 非公開の資料庫にある参照製品の構築マニュアル群を読んで、**宣言に何を書くと何が決まるか**という観点を抽出し、TEIの既存概念（Data・Validation・Capability・Command・Hook・採番・状態・開示）へ写像した候補を残す。
@@ -112,7 +112,7 @@ TEIは、これらを**一つの宣言から複数の投影へ写す**立場な�
 
 参照製品は、構築した設定を**リポジトリ出力**として別環境へ移送し、**ブランチ**（静止点）を作って復元や複製に使います。ブランチは機能単位と全体の両方で作れ、復元は「このブランチで新規作成」と「現機能を上書き」の二択です。設計書出力は、機能ごとの説明・管理者・業務分類を設定として持ち、そこから文書を作ります。
 
-TEIは設定情報を**Source（テキスト）**に置き、版管理をGitに任せます。したがって「出力・移送・静止点」は、Sourceの複製と版で足りますが、参照製品が見つけていた**業務上の単位**（機能ごとの管理者・分類・説明）は、Sourceの注記として持つ必要があります。既存の[#1808](https://github.com/hat47x/tei-platform/issues/1808)（用語・注記の置き場）と[#1935](https://github.com/hat47x/tei-platform/issues/1935)（名称・型の変更とデータ移行）に接続します。
+TEIは設定情報を**Source（テキスト）**に置き、版管理をGitに任せます。したがって「出力・移送・静止点」は、Sourceの複製と版で足りますが、参照製品が見つけていた**業務上の単位**（機能ごとの管理者・分類・説明）は、Sourceの注記として持つ必要があります。既存の[#2482](https://github.com/hat47x/tei-platform/issues/2482)（設計成果物の種別を広げる）と[#2621](https://github.com/hat47x/tei-platform/issues/2621)（Authoring契約と配置Lint）、[#1935](https://github.com/hat47x/tei-platform/issues/1935)（名称・型の変更とデータ移行）に接続します。
 
 写像の候補（**未採用**）:
 
@@ -125,10 +125,10 @@ TEIは設定情報を**Source（テキスト）**に置き、版管理をGitに�
 | --- | --- | --- |
 | 採番の欠番・区切り・日付部分・枯渇の理由コード | [#5798](https://github.com/hat47x/tei-platform/issues/5798) | 完了条件の候補と、試作の独立期待を[#5798](https://github.com/hat47x/tei-platform/issues/5798)へコメント |
 | 確定フローの段の依存と「異常時にも走る段」 | [#1129](https://github.com/hat47x/tei-platform/issues/1129)・[#1127](https://github.com/hat47x/tei-platform/issues/1127) | 位相の宣言に段の性質を足す候補 |
-| 入力許可の投影ごとの違い | [#1127](https://github.com/hat47x/tei-platform/issues/1127)・[#5807](https://github.com/hat47x/tei-platform/issues/5807) | 対話の契約とCommandの受理を分ける候補 |
+| 入力許可の投影ごとの違い | [#1127](https://github.com/hat47x/tei-platform/issues/1127)・[#5817](https://github.com/hat47x/tei-platform/issues/5817) | 対話の契約とCommandの受理を分ける候補 |
 | 実行APIのstatus潰れ | [#5821](https://github.com/hat47x/tei-platform/issues/5821) | CLI/APIの入出力契約の負例 |
-| 機能ごとの管理注記と設計書投影 | [#1808](https://github.com/hat47x/tei-platform/issues/1808)・[#1803](https://github.com/hat47x/tei-platform/issues/1803) | 注記の置き場と投影の候補 |
-| 設定情報の移送・静止点 | [#1920](https://github.com/hat47x/tei-platform/issues/1920)・[#1935](https://github.com/hat47x/tei-platform/issues/1935) | 版とタグで足りる範囲、足りない範囲 |
+| 機能ごとの管理注記と設計書投影 | [#2482](https://github.com/hat47x/tei-platform/issues/2482)・[#2621](https://github.com/hat47x/tei-platform/issues/2621) | 注記の置き場と投影の候補 |
+| 設定情報の移送・静止点 | [#5822](https://github.com/hat47x/tei-platform/issues/5822)・[#1935](https://github.com/hat47x/tei-platform/issues/1935) | 版とタグで足りる範囲、足りない範囲 |
 
 ## 8. 主張しないこと
 
