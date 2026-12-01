@@ -1,7 +1,7 @@
 # status.md が存在しない rea-evidence の candidate mode を案内していた（2026-12-01、第114ラウンド）
 
 - 解消: [#6427](https://github.com/hat47x/tei-platform/issues/6427) を**同ラウンドで起票して docs 修正**
-- 追加起票: [#6429](https://github.com/hat47x/tei-platform/issues/6429)（`external-candidates` の trailing JSON 受入）
+- 追加起票（後に誤りと判明）: [#6429](https://github.com/hat47x/tei-platform/issues/6429)（`external-candidates` の trailing JSON 受入）
 - 前段: [第113ラウンド](../TEI_DOGFOODING_ROUND113_PLUGIN_LOCK_ENVELOPE_VALIDATION_2026-12-01/README.md)
 - 状態: **公開状態文書と T1-A 作業票を実CLIの入口へ合わせた。**
 
@@ -52,16 +52,24 @@ docs/status.md still names the nonexistent rea-evidence candidate mode
 
 復元後は PASS。
 
-## 6. 追加発見: trailing JSON の受入差（#6429）
+## 6. 追加発見（後に誤りと判明）: trailing JSON の受入差（#6429）
 
-REA Graph fixture の後ろに ` {}` を追加したところ:
+REA Graph fixture の後ろに ` {}` を追加したところ、`rea-evidence` は `mismatch`、`external-candidates` は `ok:true` に見えたため [#6429](https://github.com/hat47x/tei-platform/issues/6429) を起票した。
 
-| コマンド | 結果 |
-| --- | --- |
-| `rea-evidence` | `mismatch`、`invalid character '{' after top-level value` |
-| `external-candidates` | **ok:true** |
+**しかし再測定で、これは測定スクリプトの誤りだった。** `external-candidates` 用のファイルを作る処理が、trailing を付けたファイルを clean fixture で上書きしていた。正しく Graph fixture に ` {}` を付けて再実行した結果:
 
-**same bytes の受入がコマンド間で揃っていない。** [#6429](https://github.com/hat47x/tei-platform/issues/6429) として起票し、本PRの対象外とした。
+```text
+external-candidates -> ok:false, EXTERNAL_CANDIDATE_UNUSABLE,
+invalid character '{' after top-level value
+```
+
+`rea-evidence` と同じく trailing document を拒否する。**#6429 は修正コメントを付けて close した。** 同じ bytes の受入差は存在しなかった。
+
+### 同時に足した回帰試験
+
+「REA 入力の trailing document は両経路とも拒否する」を pin する試験を `internal/externalanalysis/receive_trailing_document_test.go` に追加した。**clean と trailing の両方を読み、digest と byte 数が違うことを確認してから成否を比較する**ため、#6429 を生んだ「consumer 用ファイルを上書きして clean を読む」測定ミスは同じ形では通らない。
+
+変異: `parseDocument` の入力を先頭1文書だけに縮めると FAIL（`a second JSON document was read as a whole receipt`）。
 
 ## 7. 委任
 
@@ -78,7 +86,7 @@ REA Graph fixture の後ろに ` {}` を追加したところ:
 
 ## 9. NOT RUN
 
-- #6429 の修正・正負試験（起票のみ）。
+- #6429 は誤報と判明したため close（修正対象なし）。
 - 実REAツール実行、実DB・実Provider・実Host、HTTP・Desktop。
 
 ## 10. 位置付け

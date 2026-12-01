@@ -45,9 +45,13 @@ T1-A D2 still names the nonexistent rea-evidence candidate mode
 
 ## 6. NOT RUN
 
-- #6429 の修正・正負試験（別Issue、本PRの対象外）。
+- #6429 は再測定で誤報と判明し close（trailing は両コマンドとも拒否）。
 - 実REAツール実行、実DB・実Provider・実Host、HTTP・Desktop。
 
 ## 7. 位置付け
 
 **「直したつもりの文書に、別節の同じ主張が残っていた」ことを検索で見つけた回**である。status.md 用の回帰試験だけでは T1-A D2 を守れないため、**文書ごとのガードを追加した**。
+
+## 8. 追加訂正: #6429 は測定スクリプトの誤り
+
+第114ラウンドで `external-candidates` が trailing JSON を受理するように見えた件は、**consumer 用ファイルを clean fixture で上書きしていた**ことが原因だった。正しく trailing を付けて再測定すると `EXTERNAL_CANDIDATE_UNUSABLE` となり、`rea-evidence` と同じ結果だった。#6429 に訂正コメントを付けて close した。
