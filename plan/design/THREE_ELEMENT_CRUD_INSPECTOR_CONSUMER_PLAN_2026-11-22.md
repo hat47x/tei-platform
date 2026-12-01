@@ -40,7 +40,7 @@ Expectedは実装出力から逆算せず、Sourceの固定版と対象範囲を
 
 | 順序 | 既存の担当 | 完了条件 |
 | --- | --- | --- |
-| 1 | #5698／#5783／#1124／#4472 | `crud-snapshot`と`crud-cell`のCLI配線・Goテストは実装済み。実バイナリの独立Consumer試行と従来`crud`出力の互換性を別に確認 |
+| 1 | #5698／#5783／#1124／#4472 | `crud-snapshot`と`crud-cell`のCLI配線・Goテストは実装済み。**従来`crud`出力との互換性は確認済み**（PR #6491: `crud-snapshot` の `rows` が `crud` の `rows` と同じであること、`crud-cell` の `row` が同じスナップショットの行と一致すること、3コマンドの指紋が一致することを出荷Fixture 2件で固定）。実バイナリの独立Consumer試行は引き続き未確認 |
 | 2 | #2514 | E1〜E6を独立Expectedと比較し、失敗・未取得を隠さない |
 | 3 | #3788 | qualified Source解決の正例・曖昧・stale・unavailableを確認 |
 | 4 | #1824／#2831 | 実Wails Inspectorでセル→Originsを操作し、Windows Stage2で再現 |
