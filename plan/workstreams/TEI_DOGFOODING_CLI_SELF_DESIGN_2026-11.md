@@ -4742,3 +4742,45 @@ baseline では報告値と実際の sha が一致し、**source を1件追加�
 ### 位置付け
 
 **「`tei commands` に載る面を全て検証し終えた」回**である。`-subject-kind` に未知の値を渡すと受入値は列挙されないが、これは Workspace 由来の kind で閉じた集合ではないため、列挙できないのが正しい。
+
+## 124. 第123ラウンド（2026-12-02）: rea-compare が候補集合の schema と effect を1文で拒否し、読んだ値も期待値も言わなかった
+
+未使用の面 `three-element rea-candidates` / `rea-compare` を使い、**候補集合を作って比較するCLI経路**を検証した。[#6577](https://github.com/hat47x/tei-platform/issues/6577) を**同ラウンドで起票して実装解消**した。生出力は[第123ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND123_REA_COMPARE_REFUSAL_VALUES_2026-12-02/README.md)にある。
+
+### 先に確認した「成立していた」経路
+
+候補集合を作って `rea-compare` の `-before`/`-after` へ渡す round trip が成立し、**内容の完全性（指紋）・入力の単一性・読めることが全て守られていた**（改竄は `fingerprint does not match its content`、2つ目の文書は `invalid character '{' after top-level value`、存在しないファイルはパスを名指し）。
+
+### 見つけた欠陥
+
+候補集合の `schemaVersion` を v9 にしたものと、`effect` を `read-write` にしたものの**両方**が、同じ1文 `unsupported candidate set schema or effect` で拒否された。**どちらが悪いかも、読んだ値も、期待する値も判らない。**
+
+同じ repository の他の面は両方を言う（`three-element validate` の `GRAPH_SCHEMA_UNSUPPORTED`、`business-procedure` の `PROCEDURE_SCHEMA_UNSUPPORTED`、候補 review の照合値ピン）。**`rea-compare` だけがこの規則から外れていた。**
+
+**なぜ既存試験は通ったか**: `TestThreeElementREACompareRejectsUnqualifiedInputs` は**終了コードとエラーコードしか見ておらず、メッセージの内容は見ていなかった**。
+
+### 修正
+
+1文を2つに分け、それぞれ読んだ値と期待する値を名指しするようにした。schema リテラルは `reaCandidateSetSchemaVersion` として命名した。
+
+### 実測（修正後）
+
+  schemaVersion v9  -> candidate set schemaVersion "tei.rea.candidate-set/v9" is not "tei.rea.candidate-set/v0"
+  effect read-write -> candidate set effect "read-write" is not "read-only"
+  candidates stdout -> schemaVersion "tei.cli.three-element.rea-candidates/v0" is not "tei.rea.candidate-set/v0"
+
+**最後の1件は副産物である。** envelope を渡した利用者に「あなたが渡したのは CLI の envelope で、期待するのは裸の集合」と**読んだ値で判るようになった。**
+
+### 変異試験と併せて足した試験
+
+1文に戻すと、追加した試験が**両方の不満**を挙げて FAIL。試験は schema と effect が別の文になること・1文に戻っていないこと・CLI stdout を渡したとき読んだ schema を名前で判別できることを検査する。
+
+### 委任
+
+- **Step 3.7 Flash**（Step Code）: API キーファイル `D:\GIT\hat47x\STEP_API_KEY.txt` が消失しており `No models available` で未実行。
+- **Step 5 Preview**（Step Code）: 同じ理由で未実行。
+- **Codex CLI**（gpt-6.1-terra、要求ロールを保ったままワーカー差し替え）: `rea-candidates → rea-compare` 経路の調査を実施し、**診断が両値を言わないこと**を指摘した。**ただし Codex は「CLI stdout をそのまま比較入力へ渡せない」を課題として扱っていたのに対し、私の実測ではこれは拒否されて安全だった（#6392/#6413 と違い黙って読まれていない）。差分を検証し、欠陥は「拒否メッセージが値を言わない」であることを确定した。**
+
+### 位置付け
+
+**「同じ repository の他の面が守っている規則に、1面だけ従っていない」非対称を見つけた回**である。指紋・単一性・読めることは全て守られていたが、**「何を期待するか」の伝え方だけが外れていた。** そして、その欠陥は**メッセージを見ない試験**のため見過ごされていた。
