@@ -72,3 +72,37 @@ tei three-element crud-cell -model order-model.json \
 Studioに接続する際は、モデルの`ModelFingerprint`でセルと元宣言を再照合した後、既存の`InspectSubjectAtSnapshot`によって**World＋Source Indexの現在性**を別に確認する。これらが一致しても、qualifiedなSource位置の一意性や書込資格は得られない。#5749／#5764のSource移動後Snapshot失効の負例を参照し、古い位置へ自動的に付け替えない。
 
 CLIの一セル取得はStudioの実Consumerと同一ではない。Studio UI→Host選択→実Invocation→実応答→Windows WebView2／Stage2の検証、および正式Source保存／Review／Accept／結果照会は引き続き未検証の工程とする。既存CLIの一セル取得は#5783の正確なHEADで11/11 CI成功を確認した範囲の実績である。これを、Studioの実ConsumerやWindows Desktop操作の成功に読み替えない。
+
+## 2026-12-01：Studioでの表示・選択・出典の検収条件
+
+#1124 の DT-02B/C を継続する。#6113 の後続成果を踏まえ、Inspector が扱う情報の種類と検証の範囲を明示する。既存の型・標準構造・Source Reader を利用し、Studio 独自の意味正本を設けない。
+
+### 選択と表示の責任範囲
+
+| 情報 | Studioでの扱い | 根拠・担当 |
+| --- | --- | --- |
+| 語彙と診断 | 公開語彙から選択肢を導出する。語彙外の既存値は診断を伴って表示し、自動修正しない。warning と error を区別する | #6268、#1125、#1126 |
+| 値の状態 | `notCovered` / `notCoveredReasons` は検証対象外を示す。NULL・未記載・未取得・空集合のいずれかを推定しない | #6172、#6233、#1131 |
+| 平行辺 | Relation ID を保ったまま Table と Graph の間で選択を引き継ぐ。表示順や端点だけで辺を同定しない | #6118、#6263、SDM-01 |
+| CRUDの根拠 | セルへの寄与宣言と観測された Effect を区別する。モデル内の出現位置から原文の位置を推定しない | #5356、#5783 |
+| 業務活動 | 手作業として宣言された活動を Function 未接続だけで不足と判定しない | #6152、#1125 |
+
+### 宣言された関係と投影された関係
+
+#6472 は、モデルの `crossReferences` が既存の cross-reference 投影に反映されない場合を実CLIで報告している。これは語彙検証や Relation ID 保持とは別の問題であり、投影に現れないことだけを根拠に元宣言が存在しないと判断してはならない。
+
+現段階では、宣言された相互参照と Operation・Activity・Relation から導出した関係を区別する。両者の統合・重複判定・優先関係は #6472 の意味契約が確定するまで留保する。Studio で表示を補うために CRUD 操作、実行依存、更新責任を新たに推定しない。既存の `unusedData` も、参照調査の範囲を超えて未使用を証明するものとして扱わない。
+
+### 既存の独立Expectedへの追加条件
+
+| 既存ケース | 追加確認 |
+| --- | --- |
+| E1 / E4 | 語彙外の値がある場合も診断と元宣言を保持し、警告だけで値を消さない |
+| E2 / E3 | 別モデル・別Source版・別Scopeから得た選択を自動的に付け替えない |
+| E5 | 構造検証が成功しても `notCovered` の内容を確認でき、未取得を空や不存在として表示しない |
+| E6 | manual 活動を正当に扱い、宣言された相互参照から実行済みの Effect を補わない |
+| SDM-01 | 同属性の平行辺を Relation ID で往復選択できる。未投影の明示参照を存在しない関係と扱わない（#6472 の契約確定後に検収） |
+
+構造検証、投影生成、モデルSnapshot再照合、World／Sourceの現在性、Source位置の一意性、編集資格、Owner受理は別々の結果として扱う。CLIの利用者向け説明は #6326 と意味を合わせる。
+
+**実装順と状態**：既存の CLI／Source Reader／Studio Host の契約を確認してから、読み取り専用の Consumer 接続を実装する。製品 Studio の一セル正式保存と Desktop セルフビルドの P0 を優先する。本節は計画更新であり、追加の Go テスト、実Studio操作、Windows Stage2、#6472 の意味決定を実施したものではない。
