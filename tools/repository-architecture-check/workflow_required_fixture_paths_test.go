@@ -156,9 +156,14 @@ func requiredFixturesNotStartedByPaths(root string) ([]sharedFixtureGap, error) 
 		if len(names) == 0 {
 			continue
 		}
-		paths := workflowPathsOf(text)
+		paths, parsed := workflowPathsOf(text)
+		if !parsed {
+			// The on: block is unreadable, so this check cannot judge the
+			// workflow's paths. #6320 registers such a workflow or fails.
+			continue
+		}
 		if len(paths) == 0 {
-			// No paths filter: every change starts the workflow.
+			// A readable workflow with no paths filter starts on every change.
 			continue
 		}
 		seen := make(map[string]bool, len(names))

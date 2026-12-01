@@ -227,8 +227,15 @@ func requiredCaptureGaps(root string) ([]requiredCaptureGap, error) {
 						}
 						continue
 					}
-					if logName == "" && !strings.Contains(command, "tee") {
-						continue
+					if logName == "" {
+						// The assertion's log file could not be named from the
+						// grep, so the only thing this check can still see is
+						// whether the command pipes anywhere. Accepting a tee
+						// here is weaker than the named-log case; the file says
+						// so rather than passing silently.
+						if !strings.Contains(command, "tee") {
+							continue
+						}
 					}
 					captured = true
 					break
