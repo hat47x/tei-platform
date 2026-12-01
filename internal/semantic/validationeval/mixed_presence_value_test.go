@@ -84,6 +84,7 @@ func TestAMixedPresenceAndValueRuleIsNotDecided(t *testing.T) {
 		t.Fatal("the implementation was asked about a signature it cannot answer")
 	}
 }
+
 // A row signature must be checked before the implementation is asked about
 // examples, including an explicitly empty collection. The first input's
 // type is not the type of every input.
