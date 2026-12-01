@@ -587,6 +587,34 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_TO", Severity: SeverityWarning, Message: fmt.Sprintf("cross-reference %q to unknown %s/%s", ref.ID, ref.ToKind, ref.ToID), SubjectIDs: []string{ref.ID, ref.ToID}})
 		}
 	}
+	// A declared cross-reference that the derived projection does not show is a
+	// declaration nothing acts on: cross-reference derives businessFunction,
+	// functionData and dataData from Operations and Activities, so a reference whose
+	// edge is not implied by those never reaches the product surface (#6472). Report
+	// it as a warning rather than dropping it silently, but only when both endpoints
+	// resolve -- otherwise UNKNOWN_CROSS_REF_FROM/TO already names the defect.
+	derivedEdges := derivedCrossReferenceEdges(m)
+	for _, ref := range m.CrossReferences {
+		if _, ok := crossReferenceKinds[ref.Kind]; !ok {
+			continue
+		}
+		if _, ok := resolveSubject(ref.FromKind, ref.FromID, dataByID, fnByID, busByID); !ok {
+			continue
+		}
+		if _, ok := resolveSubject(ref.ToKind, ref.ToID, dataByID, fnByID, busByID); !ok {
+			continue
+		}
+		if derivedEdges[crossReferenceEdge{ref.Kind, ref.FromID, ref.ToID}] {
+			continue
+		}
+		diags = append(diags, Diagnostic{
+			Code:       "DECLARED_CROSS_REF_NOT_PROJECTED",
+			Severity:   SeverityWarning,
+			Message:    fmt.Sprintf("cross-reference %q (%s %s/%s -> %s/%s) is declared but not implied by any Function operation or Data relation, so cross-reference does not show it", ref.ID, ref.Kind, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID),
+			SubjectIDs: []string{ref.ID, ref.FromID, ref.ToID},
+		})
+	}
+
 	crossRefPositions := map[string]int{}
 	for i, ref := range m.CrossReferences {
 		if ref.ID == "" {
@@ -924,4 +952,28 @@ func (m ThreeElementModel) SameNameConflicts() map[string][]string {
 		}
 	}
 	return out
+}
+
+// crossReferenceEdge identifies a derived cross-reference edge.
+type crossReferenceEdge struct {
+	kind, from, to string
+}
+
+// derivedCrossReferenceEdges returns the edges the cross-reference subcommand
+// projects: the business-to-function, function-to-data and data-to-data edges the
+// three generators derive. A declared business-to-data reference is never derived
+// directly (business to data goes through a function chain), so it is absent from
+// this set by construction.
+func derivedCrossReferenceEdges(m ThreeElementModel) map[crossReferenceEdge]bool {
+	edges := map[crossReferenceEdge]bool{}
+	for _, entry := range GenerateBusinessFunctionCrossReference(m) {
+		edges[crossReferenceEdge{"business-to-function", entry.BusinessID, entry.FunctionID}] = true
+	}
+	for _, entry := range GenerateFunctionDataCrossReference(m) {
+		edges[crossReferenceEdge{"function-to-data", entry.FunctionID, entry.DataID}] = true
+	}
+	for _, entry := range GenerateDataDataCrossReference(m) {
+		edges[crossReferenceEdge{"data-to-data", entry.SourceID, entry.TargetID}] = true
+	}
+	return edges
 }
