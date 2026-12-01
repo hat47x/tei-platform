@@ -736,7 +736,6 @@ func TestCoexistence(t *testing.T) {
 	}
 	goemittest.RunGo(t, module, "test", "./...")
 
-
 	// Change the attribute of the managed rule, retaining its semantic ID.
 	// Both its Go file and symbols must now change. The retired rule and
 	// its documentation remain native-owned.
