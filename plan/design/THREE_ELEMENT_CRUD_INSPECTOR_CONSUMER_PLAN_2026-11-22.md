@@ -106,3 +106,25 @@ CLIの一セル取得はStudioの実Consumerと同一ではない。Studio UI→
 構造検証、投影生成、モデルSnapshot再照合、World／Sourceの現在性、Source位置の一意性、編集資格、Owner受理は別々の結果として扱う。CLIの利用者向け説明は #6326 と意味を合わせる。
 
 **実装順と状態**：既存の CLI／Source Reader／Studio Host の契約を確認してから、読み取り専用の Consumer 接続を実装する。製品 Studio の一セル正式保存と Desktop セルフビルドの P0 を優先する。本節は計画更新であり、追加の Go テスト、実Studio操作、Windows Stage2、#6472 の意味決定を実施したものではない。
+
+
+### DT-02D候補：既存Workbenchから現在性を再照合する
+
+現行の `cmd/tei-studio/assets/main.js` は `createPreviewScope` を利用し、Workspace・kind・subject-id の変更時に以前の要求を失効させている。この仕組みを共通Inspectorでも再利用する。新しい選択ID体系やHostは設けない。
+
+Go側の `StudioBridge.InspectSubjectAtSnapshot` は実装済みだが、`assets/client.mjs` には未接続であり、`bridge_parity_test.go` でも意図的なGo専用の例外として扱われている。次の実装は既存Workbenchの再照合操作とJS portを一緒に接続し、利用箇所ができた段階で例外を解消する。
+
+再照合に渡す値は、同じWorkspace・kind・subject-idについて以前のInspector応答が返した `value.snapshotFingerprint` とする。三要素モデルの `ModelFingerprint` やWorld単独の指紋を代用しない。現行 `InspectionSubjectKinds` には三要素CRUDセルが含まれないため、セルをCanonical Subjectとして直接渡すことも行わない。モデル内のセルとSource側の対象を結ぶ型付き対応は別途必要である。
+
+| 独立Expected | 確認する振る舞い |
+| --- | --- |
+| E2a：同じ対象を再照合 | 以前の応答の指紋をそのまま渡し、現在性確認の結果を表示する |
+| E2b：応答が逆順に到着 | 旧要求の成功・失敗とも現在の表示を上書きしない |
+| E3a：別Workspace・別kind・別IDへ変更 | 以前の指紋を新しい対象へ流用しない |
+| E5a：Sourceのみ移動 | `STALE_SNAPSHOT` を表示し、旧参照位置の現在性を失効させる |
+| E5b：Providerが再照合に未対応 | `SNAPSHOT_UNSUPPORTED` を表示し、通常Inspectへ暗黙に切り替えない |
+| E5c：対象が消失・曖昧 | Hostが返した拒否理由を保持し、一律にstaleと読み替えない |
+
+Focus変更で旧要求を無効化しても、利用者が明示的に固定したPinは自動削除しない。Pinの記録と現在性を分け、古いPinを別対象へ付け替えない。再照合成功もSource原文の一致、書込権限、Owner受理の証明ではない。
+
+本節は既存ソースを確認した実装候補であり、JS接続、実embedded bundle、Windows Stage2の操作試験は未実施。#2619の標準構造UI、#1124の既存検収、Desktopセルフビルドの優先順位を維持する。
