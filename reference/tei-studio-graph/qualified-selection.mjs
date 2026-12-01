@@ -205,6 +205,18 @@ export function createQualifiedSelectionGuard() {
       return ref ? {status: "resolved", ref} : {status: "unbound"};
     },
 
+    // Token-aware counterpart of the legacy select(viewId). Generic table
+    // consumers must bind the token to the actual rendered row callbacks.
+    // This does not prove that the generic render produced those rows.
+    selectAt(token, viewId) {
+      live();
+      if (!active || token !== active.token || !sameSource(source, active.source)) {
+        return {status: "stale"};
+      }
+      const ref = active.bindings.get(viewId);
+      return ref ? {status: "resolved", ref} : {status: "unbound"};
+    },
+
     // Capture the stage token in the callback for the actual mounted render.
     // Never look up a mutable latest token when an older callback fires.
     selectEdge(token, viewId) {
