@@ -11,6 +11,7 @@ import (
 	"runtime"
 
 	"tei/internal/composition"
+	"tei/internal/core"
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -55,6 +56,9 @@ type LocalProvider struct {
 	Inspect func(trustedRoot string, subject sourceindex.Subject) (operations.SubjectInspection, error)
 	// CanonicalMessages has the meaning of Registration.CanonicalMessages.
 	CanonicalMessages bool
+	// Additional typed operation, explicitly offered by this same inventory member.
+	RuleDependencyEntry  string
+	ReadRuleDependencies func(string, core.CanonicalID, operations.InspectOptions) (operations.RuleDependencyInspection, error)
 }
 
 // Invocation is what the Host observed about one call. Each field names its
@@ -66,6 +70,12 @@ type Invocation struct {
 	SelectedProviderID string
 	// RegisteredProviderID is the inventory key the Host bound to that answer.
 	RegisteredProviderID string
+	// Additional operations distinguish the contract offer from its inventory member.
+	RegisteredOfferID string
+	RegisteredEntry   string
+	// Invoked and Accepted distinguish admission failure from response rejection.
+	Invoked  bool
+	Accepted bool
 	// ObservedEntry is the linked symbol of the function the Host entered.
 	ObservedEntry string
 	// HostRoot is the root the Host bound; HostManifest is the Host's own read
@@ -86,10 +96,12 @@ type Invocation struct {
 // explicitly compiled reference Inspector, which is the canonical Operation.
 func ReferenceInventory() []LocalProvider {
 	return []LocalProvider{{
-		ID:                LocalInspectorProviderID,
-		Entry:             "tei/internal/operations.InspectSubject",
-		Inspect:           operations.InspectSubject,
-		CanonicalMessages: true,
+		ID:                   LocalInspectorProviderID,
+		Entry:                "tei/internal/operations.InspectSubject",
+		Inspect:              operations.InspectSubject,
+		CanonicalMessages:    true,
+		RuleDependencyEntry:  canonicalRuleDependencyEntry,
+		ReadRuleDependencies: operations.ReadWorkspaceRuleDependencies,
 	}}
 }
 
@@ -161,6 +173,18 @@ func newLocalInspectorHost(digest, providerID string, inventory []LocalProvider)
 		}
 		entries[p.ID] = p
 		offers = append(offers, composition.Provider{ID: p.ID, Scope: "authoring-tool", Offers: contract})
+		if p.RuleDependencyEntry != "" || p.ReadRuleDependencies != nil {
+			if p.ReadRuleDependencies == nil || p.RuleDependencyEntry == "" ||
+				observedEntry(p.ReadRuleDependencies) != p.RuleDependencyEntry {
+				return nil, fmt.Errorf("local Inspector %s has inconsistent rule dependency entry", p.ID)
+			}
+			// Registry permits one offer per ID. Bind this operation's exact
+			// contract as a dependent offer of the same inventory member.
+			offers = append(offers, composition.Provider{
+				ID: ruleDependencyOfferID(p.ID), Scope: "authoring-tool", Offers: RuleDependencyContract(),
+				Requires: []composition.Dependency{{Contract: contract, ProviderID: p.ID}},
+			})
+		}
 	}
 	registry := composition.NewRegistry()
 	if _, err := registry.Apply(0, offers, nil); err != nil {
@@ -256,4 +280,54 @@ func (h *LocalInspectorHost) Bind(trustedRoot string) (*Selected, error) {
 		return nil
 	}
 	return Bind(h.registry, h.selection, binding, h.contract, registration, guard)
+}
+
+// ruleDependencyOfferID identifies the additional contract in the existing
+// Registry; it is not a separate implementation inventory or fallback.
+func ruleDependencyOfferID(providerID string) string {
+	return providerID + "/rule-dependencies"
+}
+
+// BindRuleDependencies uses the same Host-selected inventory member as Bind.
+// An ordinary Inspector with no additional offer fails closed.
+func (h *LocalInspectorHost) BindRuleDependencies(trustedRoot string) (*SelectedRuleDependencies, error) {
+	if h == nil || h.registry == nil || trustedRoot == "" {
+		return nil, errors.New("local Inspector Host or workspace root is missing")
+	}
+	entry, ok := h.inventory[h.selection.ProviderID]
+	if !ok || entry.ReadRuleDependencies == nil {
+		return nil, errors.New("selected local Inspector does not offer rule dependencies")
+	}
+	contract := RuleDependencyContract()
+	selection, err := h.registry.Select(ruleDependencyOfferID(entry.ID), "authoring-tool")
+	if err != nil {
+		return nil, err
+	}
+	// A fresh dependent selection must not revive a Host whose original
+	// parent selection was withdrawn and re-registered under the same ID.
+	if len(selection.Dependencies) != 1 ||
+		selection.Dependencies[0] != (composition.Edge{ContractID: h.contract.ID, ProviderID: h.selection.ProviderID}) ||
+		len(selection.DependencyEpochs) != 1 ||
+		selection.DependencyEpochs[0] != (composition.ProviderEpoch{ProviderID: h.selection.ProviderID, Epoch: h.selection.Epoch}) {
+		return nil, composition.ErrStaleRegistry
+	}
+	binding := composition.Binding{
+		ContractID: contract.ID, ContractVersion: contract.Version,
+		ProviderID: selection.ProviderID, ArtifactDigest: h.digest, Generation: 1,
+	}
+	selected, err := BindRuleDependencies(h.registry, selection, binding, RuleDependencyRegistration{
+		ProviderID: selection.ProviderID, ArtifactDigest: h.digest,
+		Entry: entry.RuleDependencyEntry, Read: entry.ReadRuleDependencies,
+	}, trustedRoot, func(current composition.Binding) error {
+		if current != binding {
+			return errors.New("local rule dependency registration was changed")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	selected.observer = h.observer
+	selected.parentProviderID = entry.ID
+	return selected, nil
 }

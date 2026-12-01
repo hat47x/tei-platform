@@ -8,3 +8,23 @@ sources:
   - databases
   - environments
   - releases
+
+languages:
+  - tei.authoring/v1
+implementations:
+  - operator: sales.code_non_empty
+    use: tei.text.non-empty
+  - operator: sales.code_non_empty_rows
+    use: tei.text.every-non-empty
+  - operator: sales.settled_is_false
+    use: tei.truth.is-false
+  - operator: sales.settled_is_false_rows
+    use: tei.truth.every-is-false
+  - operator: sales.line_is_absent
+    use: tei.presence.is-absent
+  - operator: sales.line_is_absent_rows
+    use: tei.presence.every-absent
+  - operator: sales.code_differs
+    use: tei.any.different-from
+  - operator: sales.code_differs_rows
+    use: tei.any.every-different-from

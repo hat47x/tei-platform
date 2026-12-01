@@ -41,7 +41,7 @@ code{font-size:.85rem}
 <h1>{{.Title}} <small>({{.Operation}})</small></h1>
 <p class="meta">kind: {{.Kind}} / target: {{.Target}} / effect: {{.Effect}}{{if .UpdateScope}}{{if not .UpdateScope.Derived}} / update scope: 未導出（{{.UpdateScope.Reason}}）{{end}}{{end}}</p>
 <form>
-{{range .Fields}}{{if eq .Control "detail-set"}}<div class="entry"><label><span>{{.Label}}</span><textarea name="{{.Name}}" rows="4"{{if .Required}} required{{end}}></textarea></label><small>明細の集合（{{.Type}}）</small></div>{{else}}<label><span>{{.Label}}</span><input name="{{.Name}}" type="{{.Control}}"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}{{if .Key}} title="業務キー"{{end}}></label>{{end}}
+{{range .Fields}}{{if eq .Control "detail-set"}}<div class="entry"><label><span>{{.Label}}</span><textarea name="{{.Name}}" rows="4"{{if .Required}} required{{end}}{{if .ReadOnly}} readonly{{end}}></textarea></label><small>明細の集合（{{.Type}}）</small></div>{{else}}<label><span>{{.Label}}</span>{{if .Values}}<select name="{{.Name}}"{{if .Required}} required{{end}}{{if .ReadOnly}} disabled{{end}}{{if .Key}} title="業務キー"{{end}}><option value="" selected disabled>未選択</option>{{range .Values}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{.Control}}"{{if .Required}} required{{end}}{{if .ReadOnly}}{{if eq .Control "checkbox"}} disabled{{else}} readonly{{end}}{{end}}{{if .Key}} title="業務キー"{{end}}>{{end}}</label>{{end}}
 {{end}}
 </form>
 <div class="note">この画面は操作契約から導出した表示です。保存・権限・確定結果は操作の契約と Provider が決め、画面は実行権限を持ちません。</div>

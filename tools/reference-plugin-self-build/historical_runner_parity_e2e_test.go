@@ -275,6 +275,22 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 			t.Fatalf("restore pre-day-query %s in frozen worktree: %v", edited, err)
 		}
 	}
+	// The historic runner's parser predates the typed-predicate authoring file as
+	// well: a TEI Markdown source with no selected parser is refused rather than
+	// ignored (TEI_MD_PARSER_UNBOUND). The frozen comparison therefore drops the
+	// predicate declarations and restores the manifest that pre-dates them, so
+	// the comparison stays the historical acceptance it is (#1920).
+	const prePredicateRevision = "da6edd89992"
+	predicateAdded := "reference/workspace/semantic/sales/predicates.tei.md"
+	if err := os.Remove(filepath.Join(frozenTree, filepath.FromSlash(predicateAdded))); err != nil {
+		t.Fatalf("remove %s from the frozen worktree: %v", predicateAdded, err)
+	}
+	// The frozen reference manifest is restored from testdata above, which
+	// predates `formatVersion` and selects no parser: leaving it in place is
+	// what makes the removed authoring file the only difference. A manifest read
+	// from git would bring `formatVersion` back and the historic runner refuses
+	// it ("unsupported workspace manifest entry").
+	_ = prePredicateRevision
 	commit := exec.Command("git", "-C", frozenTree,
 		"-c", "user.name=tei-frozen-workspace",
 		"-c", "user.email=tei-frozen-workspace@example.invalid",
@@ -306,6 +322,7 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 		"reference/workspace/databases/sales-core/query-realizations/order-line-find-by-order-from-day.tei",
 		"reference/workspace/environments/development/contract-query-executors/order-line-find-by-order-from-day.tei",
 		"reference/workspace/semantic/sales/order.tei",
+		"reference/workspace/semantic/sales/predicates.tei.md",
 		"reference/workspace/tei.workspace.yaml",
 	}
 	if !reflect.DeepEqual(changedPaths, wantChanged) {
