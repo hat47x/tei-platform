@@ -61,14 +61,8 @@ func nonZeroWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" +
-		"implementations:\n  - operator: sales.every_amount_not_zero\n    use: tei.number.every-non-zero\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
+		"implementations:\n  - operator: sales.every_amount_not_zero\n    use: tei.number.every-non-zero\n")
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-every-non-zero.tei.md"),
 		[]byte(nonZeroDocument+"\n"+nonZeroExamples()), 0o644); err != nil {
 		t.Fatal(err)
