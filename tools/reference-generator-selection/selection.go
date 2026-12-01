@@ -673,7 +673,9 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	}
 	var directories []string
 	for _, entry := range entries {
-		if entry.IsDir() {
+		// A Transform writer stages next to its destination, which may be
+		// inside this directory. Only the final directory enters selection.
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), transformStagingPrefix) {
 			directories = append(directories, entry.Name())
 		}
 	}
