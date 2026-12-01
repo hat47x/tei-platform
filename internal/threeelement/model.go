@@ -616,7 +616,22 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		if _, ok := resolveSubject(ref.ToKind, ref.ToID, dataByID, fnByID, busByID); !ok {
 			continue
 		}
-		if derivedEdges[crossReferenceEdge{ref.Kind, ref.FromID, ref.ToID}] {
+		if derived, ok := derivedEdges[derivedCrossReferenceEdgeKey{ref.Kind, ref.FromID, ref.ToID}]; ok {
+			// The edge is projected, so the declaration is not silently dropped.
+			// Its own attributes are still compared: a declaration that states a
+			// different `directed` or `role` than the derived entry contradicts
+			// the projection, and saying nothing would tell the author their
+			// declaration was honoured when every attribute was discarded
+			// (#6548). The derived entry is the source of truth here; the
+			// projection is unchanged.
+			if conflict := declaredCrossReferenceConflict(ref, derived); conflict != "" {
+				diags = append(diags, Diagnostic{
+					Code:       "DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED",
+					Severity:   SeverityWarning,
+					Message:    fmt.Sprintf("cross-reference %q (%s %s/%s -> %s/%s) declares %s, but the projection derives %s from the DataRelation instead, so the declared role does not reach the projection", ref.ID, ref.Kind, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID, conflict, derivedCrossReferenceAttributes(derived)),
+					SubjectIDs: []string{ref.ID, ref.FromID, ref.ToID},
+				})
+			}
 			continue
 		}
 		diags = append(diags, Diagnostic{
@@ -974,7 +989,23 @@ func (m ThreeElementModel) SameNameConflicts() map[string][]string {
 }
 
 // crossReferenceEdge identifies a derived cross-reference edge.
-type crossReferenceEdge struct {
+// derivedCrossReferenceEdge is one edge the cross-reference subcommand projects,
+// plus the attributes a declared cross-reference can contradict. Endpoints alone
+// cannot tell a declaration that agrees from one that contradicts: a
+// data-to-data declaration may state a `directed` or `role` the derived entry does
+// not, and comparing only the endpoints silently accepted that (#6548).
+type derivedCrossReferenceEdge struct {
+	role string
+	// comparable is true only when the projection for this kind actually states
+	// the attributes this struct carries. A declaration for a kind whose
+	// projection carries none has nothing to contradict, and comparing against a
+	// zero value would turn every such declaration into a false conflict
+	// (#6548).
+	comparable bool
+}
+
+// derivedCrossReferenceEdgeKey is the endpoint identity of a derived edge.
+type derivedCrossReferenceEdgeKey struct {
 	kind, from, to string
 }
 
@@ -982,17 +1013,65 @@ type crossReferenceEdge struct {
 // projects: the business-to-function, function-to-data and data-to-data edges the
 // three generators derive. A declared business-to-data reference is never derived
 // directly (business to data goes through a function chain), so it is absent from
-// this set by construction.
-func derivedCrossReferenceEdges(m ThreeElementModel) map[crossReferenceEdge]bool {
-	edges := map[crossReferenceEdge]bool{}
+// this map by construction.
+//
+// Only data-to-data carries comparable attributes in the projection; the other
+// two kinds have no `directed` or `role` field to contradict, so their derived
+// value is the zero struct.
+// declaredCrossReferenceConflict names the way a declared cross-reference
+// disagrees with the derived entry it matches, or "" when the declaration agrees.
+//
+// Only data-to-data has attributes a declaration can contradict; the other
+// derived kinds have no `directed` or `role` in the projection, so nothing to
+// compare and the empty result means "no conflict".
+func declaredCrossReferenceConflict(ref CrossReference, derived derivedCrossReferenceEdge) string {
+	if !derived.comparable {
+		// The projection for this kind states neither `role` nor `directed`, so
+		// the declaration contradicts nothing.
+		return ""
+	}
+	// Only a role the author actually stated is compared, and only when the
+	// projection derives a different one. Two directions are deliberately not
+	// conflicts:
+	//
+	//   - An empty declared role against a derived role. The author stated no
+	//     role, and the projected role comes from the DataRelation, a different
+	//     declaration. Reporting that would say the author claimed something
+	//     they did not.
+	//   - `directed` at all. `CrossReference.Directed` is
+	//     `json:"directed,omitempty"`, so an author who writes nothing decodes to
+	//     the same `false` as one who writes `directed: false`: the model cannot
+	//     tell them apart, and comparing it would report a contradiction the
+	//     author never stated.
+	if strings.TrimSpace(ref.Role) == "" {
+		return ""
+	}
+	if strings.TrimSpace(ref.Role) != derived.role {
+		return fmt.Sprintf("role=%q", ref.Role)
+	}
+	return ""
+}
+
+// derivedCrossReferenceAttributes states what the projection derives, in the
+// same `name=value` form declaredCrossReferenceConflict uses, so the two halves
+// of the message can be read against each other.
+func derivedCrossReferenceAttributes(derived derivedCrossReferenceEdge) string {
+	return fmt.Sprintf("role=%q", derived.role)
+}
+
+func derivedCrossReferenceEdges(m ThreeElementModel) map[derivedCrossReferenceEdgeKey]derivedCrossReferenceEdge {
+	edges := map[derivedCrossReferenceEdgeKey]derivedCrossReferenceEdge{}
 	for _, entry := range GenerateBusinessFunctionCrossReference(m) {
-		edges[crossReferenceEdge{"business-to-function", entry.BusinessID, entry.FunctionID}] = true
+		edges[derivedCrossReferenceEdgeKey{"business-to-function", entry.BusinessID, entry.FunctionID}] = derivedCrossReferenceEdge{}
 	}
 	for _, entry := range GenerateFunctionDataCrossReference(m) {
-		edges[crossReferenceEdge{"function-to-data", entry.FunctionID, entry.DataID}] = true
+		edges[derivedCrossReferenceEdgeKey{"function-to-data", entry.FunctionID, entry.DataID}] = derivedCrossReferenceEdge{}
 	}
 	for _, entry := range GenerateDataDataCrossReference(m) {
-		edges[crossReferenceEdge{"data-to-data", entry.SourceID, entry.TargetID}] = true
+		edges[derivedCrossReferenceEdgeKey{"data-to-data", entry.SourceID, entry.TargetID}] = derivedCrossReferenceEdge{
+			role:       entry.Role,
+			comparable: true,
+		}
 	}
 	return edges
 }
