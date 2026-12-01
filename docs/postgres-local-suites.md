@@ -143,6 +143,19 @@ export TEI_GUIDE_PLAYWRIGHT_ROOT=/tmp/tei-guide-playwright
 
 その上で、workflow の `tools/reference-first-web-target` に対する `go test -run` を実行してください。
 
+### 4.5 生成した within を行Readerの結果で照合する（オプトイン）
+
+別途、空の使い捨てDB `tei_validation_read_e2e` を用意します。この試験は読取り専用トランザクションで、実際のContract Queryから得た値・SQL NULL・未取得とRead Attemptを、独立した生成Goの実行ファイルへ渡します。
+
+```bash
+createdb tei_validation_read_e2e
+export TEI_VALIDATION_READ_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_validation_read_e2e?sslmode=disable"
+export TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED=tei_validation_read_e2e
+go test -count=1 -v -run '^TestWithinCodegenMatchesAuthoredExpectations$/^generated_executable$/^PostgreSQL_contract_query_reader$' ./internal/semantic/validationgen
+```
+
+上限列を返す `full` と、省く `narrow` の両方が `PASS` になったことを確認します。検収後、この試験用に作成したDBを `dropdb tei_validation_read_e2e` で削除できます。
+
 ## 5. SKIPとFAILを確認する
 
 `go test -v` の出力を保存し、DSNを設定したのにSKIPしていないか、FAILしていないかを確認します。workflow は「SKIPとFAILの検証」ステップで同じ検査をしています。
