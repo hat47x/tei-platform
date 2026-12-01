@@ -91,6 +91,9 @@ func runBusinessProcedureCommand(argv []string, out io.Writer) (int, error) {
 
 	fixture, err := readBusinessProcedureFixture(args.procedure)
 	if err != nil {
+		if errors.Is(err, businessprocedure.ErrUnsupportedFixtureSchema) {
+			return failBusinessProcedure("PROCEDURE_SCHEMA_UNSUPPORTED", err.Error(), 2, out)
+		}
 		return failBusinessProcedure("PROCEDURE_LOAD_FAILED", err.Error(), 2, out)
 	}
 	if fixture.SchemaVersion != businessprocedure.FixtureSchemaVersion {
@@ -140,6 +143,32 @@ func readBusinessProcedureFixture(path string) (businessprocedure.Fixture, error
 		return businessprocedure.Fixture{}, err
 	}
 	defer file.Close()
+
+	// The declared schema is read first, before the strict decode. A foreign
+	// document carries members this schema has no field for, so decoding it
+	// strictly fails on those members first and the answer names an unknown
+	// member rather than the schema the command refuses to read. The shipped
+	// reference-corpus fixtures are exactly that shape, and the refusal they are
+	// documented to produce (PROCEDURE_SCHEMA_UNSUPPORTED) never appeared.
+	var envelope struct {
+		SchemaVersion string `json:"schemaVersion"`
+	}
+	// The shortcut is taken only for a file that holds exactly one JSON
+	// document. A file with a second value is a different defect -- "more than
+	// one document" -- and naming the schema instead would hide it.
+	envelopeDecoder := json.NewDecoder(file)
+	envelopeErr := envelopeDecoder.Decode(&envelope)
+	_, trailingErr := envelopeDecoder.Token()
+	if envelopeErr == nil && trailingErr == io.EOF &&
+		strings.TrimSpace(envelope.SchemaVersion) != "" &&
+		envelope.SchemaVersion != businessprocedure.FixtureSchemaVersion {
+		return businessprocedure.Fixture{}, fmt.Errorf("%w: %q, this command reads %q",
+			businessprocedure.ErrUnsupportedFixtureSchema,
+			envelope.SchemaVersion, businessprocedure.FixtureSchemaVersion)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return businessprocedure.Fixture{}, err
+	}
 
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()

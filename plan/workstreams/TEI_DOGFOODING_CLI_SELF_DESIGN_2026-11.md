@@ -4633,3 +4633,51 @@ tei scenario generate/translate/run/check -h -> すべて同じ                e
 ### 位置付け
 
 **「他のコマンドは help を出すのに、1つだけ出さない」非対称を見つけた回**である。`tei commands` は `selected-read-only-commands` という厳選集合なので `scenario` が載らないことは設計どおりだが、**載らないコマンドほど help が要る**。help が無いと action とフラグの対応は失敗メッセージから逆算するしかなかった。
+
+## 121. 第120ラウンド（2026-12-02）: business-procedure が出荷 fixture を誤ったコードで拒否していた
+
+未使用の面 `business-procedure` を使い、出荷されている procedure fixture を全部読み、主張どおりに拒否するかを検証した。生出力は[第120ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND120_PROCEDURE_SCHEMA_REFUSAL_2026-12-02/README.md)にある。
+
+### 先に確認した「成立していた」経路
+
+| 主張 | 実測 | 判定 |
+| --- | --- | --- |
+| 手作業Stepは actor と instruction を保つ | manualSteps 3件 | **成立** |
+| 承認と差戻しは別分岐 | branches 2件 | **成立** |
+| 契機は自動実行ではない | trigger.invocation false | **成立** |
+| 未解決の参照は推測しない | BUSINESS_REFERENCE_UNRESOLVED、該当 step の function は **null**（類似で埋めない） | **成立** |
+
+### 見つけた欠陥
+
+`reference/business-system-design/` の fixture 4件のうち **2件が `PROCEDURE_LOAD_FAILED` で拒否**された。`json: unknown field "identityStatus"`。
+
+**しかし README (`reference/business-system-design/README.md:172`) と CLI JSON 契約 (`plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md:41`) はどちらも `PROCEDURE_SCHEMA_UNSUPPORTED` を約束していた。**
+
+### 原因
+
+スキーマ検査は**厳密 decode の後**にあった。未知 schema の文書は「この schema にフィールドが無いメンバー」で先に落ちるため、`PROCEDURE_SCHEMA_UNSUPPORTED` に到達しなかった。
+
+**なぜ既存試験は通ったか**: `cli_business_procedure_test.go:217` の "schema" ケースは**未知フィールドを持たない**ため、厳密 decode が成功しスキーマ検査に到達していた。**出荷 fixture は unknown member を持つので、この形では再現しなかった。**
+
+### 修正
+
+1. `internal/businessprocedure` に `ErrUnsupportedFixtureSchema` を追加
+2. `readBusinessProcedureFixture` は**厳密 decode の前に**スキーマだけを容認的に読む。ただし**ファイルがちょうど1つのJSON文書のときだけ**
+3. caller は sentinel を `PROCEDURE_SCHEMA_UNSUPPORTED` にマップ
+
+### 途中で自分の修正が1件の回帰を作った
+
+最初の実装では shortcut を**全ファイル**に適用したため、**2つ目のJSON文書を持つファイルが `PROCEDURE_SCHEMA_UNSUPPORTED` に変わった**（従来は `PROCEDURE_LOAD_FAILED`）。
+
+5つの拒否経路を全部実測する検証を書いていたから見つかった。**shortcut を「ちょうど1文書」に限定**して両方の拒否が生きるようにした。
+
+### 変異試験（2件、どちらも FAIL）
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | shortcut を無効化 | 最初 build failed → **`false &&` 条件にして FAIL** |
+| M2 | caller の sentinel マップを削除 | **FAIL** |
+
+### 位置付け
+
+**「約束したエラーコードが出ていない」問題を見つけた回**である。実装にはコードも試験もあったが、**順序が違っていた**ため、出荷 fixture では現れなかった。**試験のフィクスチャが実物より薄い**（unknown member を持たない）ことが、この種の見落しを生む。

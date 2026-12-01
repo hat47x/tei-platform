@@ -1,0 +1,8 @@
+M1 disable the schema shortcut (restore strict-decode-first)
+   first attempt: build failed (envelope declared and not used)
+   rebuilt as `if false && ...`
+   -> FAIL: code=PROCEDURE_LOAD_FAILED "unknown field identityStatus"
+
+M2 drop the caller's sentinel mapping
+   -> FAIL: code=PROCEDURE_LOAD_FAILED (message still says "unsupported procedure
+      fixture schema", so the code and the message disagree)

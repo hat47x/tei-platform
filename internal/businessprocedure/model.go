@@ -10,6 +10,19 @@
 // create a second source of truth for any identity it names.
 package businessprocedure
 
+import "errors"
+
+// ErrUnsupportedFixtureSchema names a procedure document that declares a schema
+// this package does not read.
+//
+// It exists because the strict decode refuses a foreign document's own members
+// first: a caller that only saw that failure reported PROCEDURE_LOAD_FAILED for a
+// document the command deliberately refuses, instead of the documented
+// PROCEDURE_SCHEMA_UNSUPPORTED. The shipped reference-corpus fixtures declare
+// business-procedure-reference-v0 and carry members this schema has no field
+// for, which is exactly that path (reference/business-system-design/README.md).
+var ErrUnsupportedFixtureSchema = errors.New("unsupported procedure fixture schema")
+
 // FixtureSchemaVersion is the only accepted input schema. A caller that writes
 // a different version is rejected rather than read optimistically.
 const FixtureSchemaVersion = "business-procedure-model-reference-v0"
