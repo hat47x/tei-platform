@@ -1,0 +1,27 @@
+reference/workspace, 60 managed files:
+
+  readByLoader: true 59 / false 1
+  extension: .tei 55, .sql 3, .md 2
+  the only readByLoader=false file: databases/sales-core/README.md
+
+readByLoader is content-based, not extension-based:
+
+  semantic/sales/predicates.tei.md  ext=.md  readByLoader=true
+  databases/sales-core/README.md    ext=.md  readByLoader=false
+
+4 added unreadable files, all listed with readByLoader=false:
+
+  databases/script.sh          .sh
+  environments/ignore.json     .json
+  semantic/notes.txt           .txt
+  databases/sales-core/README.md .md (pre-existing)
+
+a malformed .tei is readByLoader=true, and validate reports it with positions:
+
+  DUPLICATE_SEMANTIC_ELEMENT                semantic/broken.tei:3:6-3:12
+  UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE           semantic/broken.tei:6:15
+
+manifest digest tracks only the manifest:
+
+  baseline                     sha256:aa29381fc7f27...   actual aa29381fc7f2...
+  after adding a source file    sha256:aa29381fc7f27...   actual aa29381fc7f2...
