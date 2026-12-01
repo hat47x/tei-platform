@@ -50,13 +50,7 @@ func applyDestinationEdit(t *testing.T, root, ruleDocument string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the reference workspace already selects a language; edit/README.md step 1 no longer describes the change")
-	}
-	content = append(content, []byte("languages:\n  - tei.authoring/v1\n")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n")
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "unit-price.tei.md"), []byte(ruleDocument), 0o644); err != nil {
 		t.Fatal(err)
 	}
