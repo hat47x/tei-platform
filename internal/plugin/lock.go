@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"tei/internal/core"
@@ -72,6 +73,34 @@ func BuildLock(c Catalog, envs []environment.Environment) (Lock, error) {
 	}
 	sort.Slice(out.Environments, func(i, j int) bool { return out.Environments[i].Environment < out.Environments[j].Environment })
 	return out, nil
+}
+
+// ReissueLock checks that regeneration would select the same Runtime pins
+// before returning the existing lock, including any build or generation
+// evidence. Changed Runtime selections require an explicit lock update.
+func ReissueLock(c Catalog, envs []environment.Environment, previous Lock) (Lock, error) {
+	if err := validatePluginLock(previous); err != nil {
+		return Lock{}, err
+	}
+	rebuilt, err := BuildLock(c, envs)
+	if err != nil {
+		return Lock{}, err
+	}
+	if len(rebuilt.Environments) != len(previous.Environments) {
+		return Lock{}, lockMismatch("regeneration would change the Plugin Lock environment scope")
+	}
+	for _, current := range rebuilt.Environments {
+		prior, ok := previous.environment(current.Environment)
+		if !ok || !slices.EqualFunc(current.Plugins, prior.Plugins, func(want, pinned LockedPlugin) bool {
+			// A Runtime-only rebuild cannot recreate build evidence. It is
+			// retained only if the actual Runtime pins are unchanged.
+			pinned.BuildPlanFingerprint = ""
+			return want == pinned
+		}) {
+			return Lock{}, lockMismatch("regeneration would change Runtime pins for %s", current.Environment)
+		}
+	}
+	return previous, nil
 }
 
 func exactDefinition(defs []Definition, id Identity) (Definition, bool) {

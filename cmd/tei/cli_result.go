@@ -346,7 +346,19 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			environments = append(environments[:0:0], env)
 			mode = "environment"
 		}
-		lock, err := plugin.BuildLock(plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}, environments)
+		catalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
+		if pluginLockPath != "" {
+			previous, err := decodePluginLockFile(pluginLockPath)
+			if err != nil {
+				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
+			}
+			lock, err := plugin.ReissueLock(catalog, environments, previous)
+			if err != nil {
+				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
+			}
+			return emitResult(out, resultEnvelopeWithWorkspace(command, mode, lock, identity), 0)
+		}
+		lock, err := plugin.BuildLock(catalog, environments)
 		if err != nil {
 			return emitResult(out, resultFailure(command, resultCodePluginLockFailed, err), 2)
 		}

@@ -227,3 +227,35 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		t.Fatalf("modified source was not refused: %v", err)
 	}
 }
+
+func TestTransformDirectoryStagesAllFilesBeforePublish(t *testing.T) {
+	parent := t.TempDir()
+	out := filepath.Join(parent, "output")
+	files := []transformOutputFile{{"main.go", []byte("generated source")}, {"candidate.json", []byte("manifest")}}
+	broken := []transformOutputFile{files[0], {"main.go/manifest.json", files[1].content}}
+	if err := writeTransformDirectory(out, broken); err == nil {
+		t.Fatal("second write should fail")
+	}
+	assertEntries := func(dir string, want int) {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != want {
+			t.Fatalf("entries of %s: %v, %v; want %d", dir, entries, err, want)
+		}
+	}
+	assertEntries(parent, 0)
+	if err := writeTransformDirectory(out, files); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTransformDirectory(out, []transformOutputFile{{"main.go", []byte("replacement")}}); err == nil {
+		t.Fatal("existing generation must be preserved")
+	}
+	assertEntries(parent, 1)
+	assertEntries(out, len(files))
+	for _, file := range files {
+		content, err := os.ReadFile(filepath.Join(out, file.name))
+		if err != nil || !bytes.Equal(content, file.content) {
+			t.Fatalf("%s changed: %s, %v", file.name, content, err)
+		}
+	}
+}

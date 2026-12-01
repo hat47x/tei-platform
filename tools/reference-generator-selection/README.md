@@ -356,6 +356,10 @@ Generator Sourceのdigestは、`Lineage`ではなく`Generation`の`promptDigest
 
 候補ディレクトリの `input-record.json` に生成器と解決済みの入力指定、評価Profile、同じWorkspace読取りで得た規則の原文位置と指紋を記録する。[Referenceの入力記録 v2 のJSON Schema](schema/transform-input-v2.schema.json)で形を確認できる。指紋が実際のファイルと一致するかは、生成時の照合とManifestで確認する。`codegen-manifest.json` は入力記録のバイトと生成した `main.go` を既存のManifest形式で結ぶ。生成器の固定にはPlugin Lockを使い、入力と出力のJSONはReferenceの付随記録として書く。ロック指定のない既存呼出しは従来どおり動く。確認には `go test -run ^TestLockedTransform ./tools/reference-generator-selection` を使う。
 
+**既存ロックと生成先の扱い。** `tei plugin-lock -plugin-lock <既存ロック>` は、同じ環境範囲を指定して再解決したRuntimeの固定内容が既存ロックと一致する場合、既存のロックを返す。生成指定、Build Plan指紋、未知の最上位の任意欄を保持する。Runtimeの固定内容や環境範囲が変わる場合はエラーを返す。CLIは結果を標準出力に書くため、結果は入力と異なるパスへ受け取り、終了状態を確認してから利用する。
+
+生成結果は出力先と同じ親ディレクトリに一式を準備し、書込みが完了した時点で未使用のパスへ移す。書込みに失敗したときは出力先を作らず、既存の出力先があるときはそのまま残して終了する。稼働中の生成先を更新する場合は、利用側の参照まで含めた切替手順が必要になる。
+
 **Go Targetのビルド。** `ObserveGoTarget` の結果をGoのJSON形式で符号化し、そのバイトの指紋を `generationInputs` の `go-target`（IDは `go`、版は観測したGo版）に固定する。`BuildLockedTransformTarget` は生成時と同じロック、入力記録、Manifest、`main.go` を照合してから、同じGo実行ファイルと対象OS・アーキテクチャで候補をビルドする。生成済みのGoやロックを変えれば止まる。戻り値はバイナリとその指紋、入力記録・Goソースの指紋、Go Targetの指定を持つ。この照合はGoドライバーとバイナリのビルド情報を対象とする。Goの内部ツールや標準ライブラリまで含む閉包と、配備後の実行は別に確認する。
 
 証明していないこと:

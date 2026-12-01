@@ -3,9 +3,11 @@ package validationgen_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -175,18 +177,24 @@ func TestPositiveGoLoweringTracksSelectedMarkdownSourceEdit(t *testing.T) {
 	// Only the Markdown predicate selects which field the generated Go is
 	// bound to; the harness reads the field the Trace binds to the check
 	// function and reports what it read.
-	inputs := []goemittest.Case{{Name: "fixed", Row: map[string]goemittest.Cell{
-		firstAttribute:  {Text: "0"},
-		secondAttribute: {Text: "2"},
-	}}}
-	runGenerated := func(gen generation, want string) {
+	inputs := []goemittest.Case{
+		{Name: "fixed", Row: map[string]goemittest.Cell{
+			firstAttribute:  {Text: "0"},
+			secondAttribute: {Text: "2"},
+		}},
+		{Name: "missing"},
+		{Name: "null", Row: map[string]goemittest.Cell{
+			firstAttribute:  {Null: true},
+			secondAttribute: {Null: true},
+		}},
+	}
+	runGenerated := func(gen generation, want, attr string) [sha256.Size]byte {
 		t.Helper()
-		module := goemittest.WriteModule(t, goemittest.Program(t, gen.out, inputs))
-		inputFile := filepath.Join(t.TempDir(), "input.json")
-		if err := os.WriteFile(inputFile, gen.input, 0600); err != nil {
-			t.Fatal(err)
-		}
-		storedInput, err := os.ReadFile(inputFile)
+		files := goemittest.Program(t, gen.out, inputs)
+		files["input-record.json"] = gen.input
+		files["input_evidence.go"] = []byte(inputEvidenceProgram)
+		module := goemittest.WriteModule(t, files)
+		storedInput, err := os.ReadFile(filepath.Join(module, "input-record.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -216,16 +224,45 @@ func TestPositiveGoLoweringTracksSelectedMarkdownSourceEdit(t *testing.T) {
 				t.Fatalf("trace does not locate the selected rule in the built module: %+v", trace)
 			}
 		}
-		if got := string(goemittest.RunGo(t, module, "run", ".")); got != want {
-			t.Fatalf("generated Go run output=%q, want=%q", got, want)
+		executable := filepath.Join(t.TempDir(), "positive")
+		if runtime.GOOS == "windows" {
+			executable += ".exe"
 		}
+		goemittest.RunGo(t, module, "build", "-trimpath", "-o", executable, ".")
+		binary, err := os.ReadFile(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := buildinfo.Read(bytes.NewReader(binary))
+		if err != nil {
+			t.Fatal(err)
+		}
+		goVersion := strings.TrimSpace(string(goemittest.RunGo(t, module, "env", "GOVERSION")))
+		if info.Path != goemittest.ModulePath || info.GoVersion != goVersion {
+			t.Fatalf("unexpected binary build info: %s, %s (build Go %s)", info.Path, info.GoVersion, goVersion)
+		}
+		binaryDigest := sha256.Sum256(binary)
+		response, err := exec.CommandContext(t.Context(), executable).CombinedOutput()
+		if err != nil {
+			t.Fatalf("run built artifact: %v\n%s", err, response)
+		}
+		wantResponse := "input:" + gen.manifest.Input + "\n" + want +
+			"missing:undecided:1:" + attr + "\nnull:undecided:1:" + attr + "\n"
+		if string(response) != wantResponse {
+			t.Fatalf("built artifact response=%q, want=%q", response, wantResponse)
+		}
+		retained, err := os.ReadFile(executable)
+		if err != nil || binaryDigest != sha256.Sum256(retained) {
+			t.Fatalf("built artifact changed during observation: %v", err)
+		}
+		return binaryDigest
 	}
 
 	before := loadAndLower(rulePath)
 	if binding(before.out) != (goemittest.Binding{Check: "CheckQuantityIsPositive", Parameter: "quantity", Attribute: firstAttribute}) {
 		t.Fatal("initial generated Go is not bound to the selected quantity Attribute")
 	}
-	runGenerated(before, "fixed:not-satisfied:1:"+firstAttribute+"\n")
+	runGenerated(before, "fixed:not-satisfied:1:"+firstAttribute+"\n", firstAttribute)
 
 	ruleFile := filepath.Join(root, filepath.FromSlash(rulePath))
 	original, err := os.ReadFile(ruleFile)
@@ -261,7 +298,7 @@ func TestPositiveGoLoweringTracksSelectedMarkdownSourceEdit(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("fresh Load Index is invalid: %v", err)
 	}
-	runGenerated(after, "fixed:satisfied:1:"+secondAttribute+"\n")
+	afterBinary := runGenerated(after, "fixed:satisfied:1:"+secondAttribute+"\n", secondAttribute)
 
 	const movedPath = "semantic/sales/moved-rules.tei.md"
 	if err := os.Rename(ruleFile, filepath.Join(root, filepath.FromSlash(movedPath))); err != nil {
@@ -275,5 +312,26 @@ func TestPositiveGoLoweringTracksSelectedMarkdownSourceEdit(t *testing.T) {
 	if after.manifest.Input == moved.manifest.Input {
 		t.Fatal("moving identical Source retained the input digest")
 	}
-	runGenerated(moved, "fixed:satisfied:1:"+secondAttribute+"\n")
+	movedBinary := runGenerated(moved, "fixed:satisfied:1:"+secondAttribute+"\n", secondAttribute)
+	if afterBinary == movedBinary {
+		t.Fatal("binary digest did not change when the embedded input changed")
+	}
 }
+
+// Reporting the digest of embedded bytes avoids injecting an unchecked
+// manifest digest into the response.
+const inputEvidenceProgram = `package main
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"fmt"
+)
+
+//go:embed input-record.json
+var consumedInput []byte
+
+func init() {
+	fmt.Printf("input:%x\n", sha256.Sum256(consumedInput))
+}
+`
