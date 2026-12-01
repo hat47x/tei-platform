@@ -83,3 +83,58 @@ func TestAMixedPresenceAndValueRuleIsNotDecided(t *testing.T) {
 		t.Fatal("the implementation was asked about a signature it cannot answer")
 	}
 }
+// A row signature must be checked before the implementation is asked about
+// examples, including an explicitly empty collection. The first input's
+// type is not the type of every input.
+func TestARowSignatureMixingPresenceAndValuesIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		inputs []semantic.OperatorInputDeclaration
+	}{
+		{"row-and-record", []semantic.OperatorInputDeclaration{
+			{Name: "target", Type: semantic.OperatorInputPresence, OfEachRow: true},
+			{Name: "limit", Type: semantic.OperatorInputNumber},
+		}},
+		{"two-rows", []semantic.OperatorInputDeclaration{
+			{Name: "target", Type: semantic.OperatorInputPresence, OfEachRow: true},
+			{Name: "limit", Type: semantic.OperatorInputNumber, OfEachRow: true},
+		}},
+		{"number-first", []semantic.OperatorInputDeclaration{
+			{Name: "limit", Type: semantic.OperatorInputNumber, OfEachRow: true},
+			{Name: "target", Type: semantic.OperatorInputPresence, OfEachRow: true},
+		}},
+	} {
+		for _, example := range []struct {
+			name string
+			rows []semantic.OperatorRowCase
+		}{
+			{"no-examples", nil},
+			{"empty-collection", []semantic.OperatorRowCase{{Rows: []map[string]string{}, Answer: semantic.OperatorRowSatisfied}}},
+			{"unread", []semantic.OperatorRowCase{{Rows: []map[string]string{{"target": "not-fetched", "limit": "not-fetched"}}, Answer: semantic.OperatorRowSatisfied}}},
+			{"values", []semantic.OperatorRowCase{{Rows: []map[string]string{{"target": "present", "limit": "5"}}, Answer: semantic.OperatorRowSatisfied}}},
+		} {
+			t.Run(tc.name+"/"+example.name, func(t *testing.T) {
+				contract := semantic.Operator{
+					ID: "sales.target_at_least", Symbol: "target_at_least",
+					Input: tc.inputs[0].Type, Inputs: tc.inputs, RowCases: example.rows,
+				}
+				calls := 0
+				implementation := validationeval.OperatorImplementation{
+					Operator: contract.ID, Input: contract.Input,
+					PresenceRows: func(map[string][]validationeval.PresenceReading) (validationeval.Tri, error) {
+						calls++
+						return validationeval.TriYes, nil
+					},
+				}
+				err := validationeval.CheckImplementationMatchesContract(contract, implementation)
+				if err == nil || !strings.Contains(err.Error(), `"limit"`) || !strings.Contains(err.Error(), "number") || !strings.Contains(err.Error(), "presence") {
+					t.Fatalf("expected a mixed signature refusal naming limit/number/presence, got %v", err)
+				}
+				if calls != 0 {
+					t.Fatal("an implementation was asked about an incompatible signature")
+				}
+			})
+		}
+	}
+}
+
