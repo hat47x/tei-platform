@@ -63,7 +63,7 @@ CREATE FUNCTION tei_mdp_occurrence_move_6091.apply_owner_effect(
   p_application text, p_resource text, p_expected bigint, p_payload bytea, p_operation text)
 RETURNS bigint LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $f$
 DECLARE d jsonb; v_edge text; v_old text; v_new text; v_weight integer; v_version bigint;
-DECLARE old_count bigint; old_weight bigint; new_count bigint; new_weight bigint;
+        old_count bigint; old_weight bigint; new_count bigint; new_weight bigint;
 BEGIN
   d := convert_from(p_payload,'UTF8')::jsonb;
   v_edge := d->>'edgeId'; v_old := d->>'oldParent'; v_new := d->>'newParent';
