@@ -297,6 +297,14 @@ func (h *LocalInspectorHost) BindRuleDependencies(trustedRoot string) (*Selected
 	if err != nil {
 		return nil, err
 	}
+	// A fresh dependent selection must not revive a Host whose original
+	// parent selection was withdrawn and re-registered under the same ID.
+	if len(selection.Dependencies) != 1 ||
+		selection.Dependencies[0] != (composition.Edge{ContractID: h.contract.ID, ProviderID: h.selection.ProviderID}) ||
+		len(selection.DependencyEpochs) != 1 ||
+		selection.DependencyEpochs[0] != (composition.ProviderEpoch{ProviderID: h.selection.ProviderID, Epoch: h.selection.Epoch}) {
+		return nil, composition.ErrStaleRegistry
+	}
 	binding := composition.Binding{
 		ContractID: contract.ID, ContractVersion: contract.Version,
 		ProviderID: selection.ProviderID, ArtifactDigest: h.digest, Generation: 1,
