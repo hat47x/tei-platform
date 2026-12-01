@@ -187,6 +187,14 @@ func TestValidateOperatorReadBindings(t *testing.T) {
 			{Name: "low", Value: "0"},
 		},
 	}
+	operator := semantic.Operator{
+		ID: "sales.within",
+		Inputs: []semantic.OperatorInputDeclaration{
+			{Name: "value", Type: semantic.OperatorInputNumber},
+			{Name: "low", Type: semantic.OperatorInputNumber},
+			{Name: "high", Type: semantic.OperatorInputNumber, AbsentAs: "zero"},
+		},
+	}
 	cases := []struct {
 		name   string
 		change func(*semantic.RuleDirectReads)
@@ -205,6 +213,10 @@ func TestValidateOperatorReadBindings(t *testing.T) {
 			v.Inputs[2].IsLiteral = true
 		}},
 		{"lost absent policy", func(v *semantic.RuleDirectReads) { v.Inputs[2].AbsentAs = "" }},
+		{"wrong signature order", func(v *semantic.RuleDirectReads) { v.Inputs[1], v.Inputs[2] = v.Inputs[2], v.Inputs[1] }},
+		{"invented row scope", func(v *semantic.RuleDirectReads) { v.Inputs[0].OfEachRow = true }},
+		{"invented subject absent policy", func(v *semantic.RuleDirectReads) { v.Inputs[0].AbsentAs = "zero" }},
+		{"invented partial witness", func(v *semantic.RuleDirectReads) { v.RefutesOnSomeRows = true }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,13 +228,60 @@ func TestValidateOperatorReadBindings(t *testing.T) {
 					{Name: "high", Type: semantic.OperatorInputNumber, Attribute: "sales.order_line.max_quantity", AbsentAs: "zero"},
 				},
 			}
-			if err := validateOperatorReadBindings(rule, reads); err != nil {
+			if err := validateOperatorReadBindings(rule, reads, &operator); err != nil {
 				t.Fatalf("valid named bindings rejected: %v", err)
 			}
 			tc.change(&reads)
-			if err := validateOperatorReadBindings(rule, reads); err == nil {
+			if err := validateOperatorReadBindings(rule, reads, &operator); err == nil {
 				t.Fatal("inconsistent operator bindings accepted")
 			}
 		})
+	}
+}
+
+func TestReadWorkspaceRuleDependenciesWithOperatorDeclaration(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"tei.workspace.yaml": "workspace: codegen_within\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\nimplementations:\n  - operator: sales.within\n    use: tei.number.within\n",
+		"semantic/order.tei": "namespace sales\n\ndata OrderLine {\n    attribute quantity type std.decimal\n    attribute maxQuantity type std.decimal\n}\n",
+		"semantic/range.tei.md": "# Quantity range\n\n```tei\nnamespace sales\n\noperator sales.within:\n  takes value: number\n  takes low: number\n  takes high: number absent as zero\n\nrule sales.order_line.quantity_within_limit:\n  sales.order_line.quantity is sales.within high: sales.order_line.max_quantity or zero low: 0\n```\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ruleID := core.CanonicalID("sales.order_line.quantity_within_limit")
+	got, err := ReadWorkspaceRuleDependencies(root, ruleID, InspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []semantic.RuleInputRead{
+		{Name: "value", Type: semantic.OperatorInputNumber, Attribute: "sales.order_line.quantity"},
+		{Name: "low", Type: semantic.OperatorInputNumber, Literal: "0", IsLiteral: true},
+		{Name: "high", Type: semantic.OperatorInputNumber, Attribute: "sales.order_line.max_quantity", AbsentAs: "zero"},
+	}
+	if got.OperatorDeclaration == nil || got.OperatorDeclaration.ID != "sales.within" ||
+		!reflect.DeepEqual(got.Direct.Reads.Inputs, want) {
+		t.Fatalf("incorrect declared Operator or input projection: %+v", got)
+	}
+	if err := ValidateRuleDependencyProjection(ruleID, got); err != nil {
+		t.Fatalf("valid projection rejected: %v", err)
+	}
+	withoutOperator := got
+	withoutOperator.OperatorDeclaration = nil
+	if err := ValidateRuleDependencyProjection(ruleID, withoutOperator); err == nil {
+		t.Fatal("missing Operator declaration accepted")
+	}
+	wrongOperator := got
+	other := *got.OperatorDeclaration
+	other.ID = "sales.other"
+	wrongOperator.OperatorDeclaration = &other
+	if err := ValidateRuleDependencyProjection(ruleID, wrongOperator); err == nil {
+		t.Fatal("wrong Operator declaration accepted")
 	}
 }
