@@ -11,6 +11,7 @@ import (
 	postgresdialect "tei/internal/database/sqlgen/postgres"
 	"tei/internal/ir"
 	"tei/internal/realization"
+	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
 
@@ -107,6 +108,15 @@ func (a *collectionAdapter) save(ctx context.Context, capability core.CanonicalI
 	}
 	if capability != core.CanonicalID(collectionSpec.Capability) {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("collection adapter does not implement %s", capability)
+	}
+	// The declared guard is a requirement, not a hint. When the bound capability
+	// says the detail set needs a digest, an empty digest is refused here, before
+	// any transaction opens: proceeding would silently implement a weaker contract
+	// than the one the World declares.
+	if guardDeclared(a.world, collectionSpec.Capability) && request.ExpectedDetailDigest == "" {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+			"capability %s declares detailGuard digest, but the caller stated no detail-set digest",
+			collectionSpec.Capability)
 	}
 	course, err := a.mapping("school.course")
 	if err != nil {
@@ -307,4 +317,18 @@ func detailDigest(ctx context.Context, tx queryRower, table, courseColumn string
 		return "", fmt.Errorf("read the detail set digest: %w", err)
 	}
 	return digest, nil
+}
+
+// guardDeclared reports whether a capability declares the digest guard. The
+// adapter reads this from the World so the requirement and its enforcement come
+// from one place.
+func guardDeclared(world ir.World, capabilityID string) bool {
+	for _, namespace := range world.Semantics {
+		for _, capability := range namespace.Capabilities {
+			if string(capability.ID) == capabilityID {
+				return capability.DetailGuard == semantic.DetailGuardDigest
+			}
+		}
+	}
+	return false
 }
