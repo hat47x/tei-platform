@@ -20,6 +20,7 @@
 package plancheck
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,10 +44,12 @@ func countLanguageGuardTests(root string) (int, error) {
 		return 0, err
 	}
 	count := 0
+	scanned := 0
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
+		scanned++
 		raw, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if readErr != nil {
 			return 0, readErr
@@ -55,7 +58,7 @@ func countLanguageGuardTests(root string) (int, error) {
 			count++
 		}
 	}
-	if count == 0 {
+	if scanned == 0 {
 		return 0, errNoGuardTests
 	}
 	return count, nil
@@ -74,7 +77,7 @@ func statedGuardCount(body string) (int, bool) {
 	return n, true
 }
 
-var errNoGuardTests = errorString("no test carries the language guard message")
+var errNoGuardTests = errorString("no Go test files in cmd/tei")
 
 type errorString string
 
@@ -102,19 +105,30 @@ func TestNowStatesTheRealGuardCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := nowLF(raw)
+	if err := checkGuardClaim(nowLF(raw), actual); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkGuardClaim distinguishes a measured zero from a missing claim.
+// A completed migration must state its zero count; a residual-guard claim
+// still requires a positive count. Removing the claim requires updating
+// the check rather than silently disabling it.
+func checkGuardClaim(body string, actual int) error {
 	stated, ok := statedGuardCount(body)
 	if ok {
 		if stated != actual {
-			t.Errorf("plan/NOW.md は「%s」を持つ試験を **%d本**と書いているが、実測は **%d本**。"+
-				"数は文書に書いた瞬間から陳腐化する", languageGuardMessage, stated, actual)
+			return fmt.Errorf("plan/NOW.md: language guard count is %d, measured %d", stated, actual)
 		}
-		return
+		return nil
 	}
-	// No number: the claim has to still be true in the weaker sense.
-	if strings.Contains(body, "言語を選んでいない前提のガードが今も残っている") && actual == 0 {
-		t.Fatalf("plan/NOW.md はガードが残っていると書いているが、ガードを持つ試験は0件")
+	if strings.Contains(body, "言語を選んでいない前提のガードが今も残っている") {
+		if actual == 0 {
+			return fmt.Errorf("plan/NOW.md: residual language guards claimed, but none found")
+		}
+		return nil
 	}
+	return fmt.Errorf("plan/NOW.md: language guard claim not found; update this check when moving the claim")
 }
 
 // nowLF normalizes line endings so the pattern works on a CRLF checkout.
@@ -157,5 +171,50 @@ func TestGuardCountDetectsAMismatch(t *testing.T) {
 	}
 	if !(stated == 3 && actual == 2) {
 		t.Fatalf("stated=%d actual=%d, want 3 and 2", stated, actual)
+	}
+}
+
+func TestGuardCountClaimTransitions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		claim  string
+		actual int
+		ok     bool
+	}{
+		{"explicit-zero", "言語を選んでいない前提のガードが **0本**", 0, true},
+		{"reintroduced", "言語を選んでいない前提のガードが **0本**", 1, false},
+		{"positive", "言語を選んでいない前提のガードが **3本**", 3, true},
+		{"mismatch", "言語を選んでいない前提のガードが **3本**", 2, false},
+		{"residual-positive", "言語を選んでいない前提のガードが今も残っている", 1, true},
+		{"residual-zero", "言語を選んでいない前提のガードが今も残っている", 0, false},
+		{"missing-zero", "別の変更", 0, false},
+		{"missing-positive", "別の変更", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkGuardClaim(tc.claim, tc.actual)
+			if (err == nil) != tc.ok {
+				t.Fatalf("claim=%q actual=%d: got %v, want success=%t", tc.claim, tc.actual, err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestGuardCountCanMeasureZero(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "cmd", "tei")
+	if _, err := countLanguageGuardTests(root); err == nil {
+		t.Fatal("missing test directory was accepted")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := countLanguageGuardTests(root); err == nil {
+		t.Fatal("empty test directory was accepted")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ordinary_test.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if actual, err := countLanguageGuardTests(root); err != nil || actual != 0 {
+		t.Fatalf("actual=%d err=%v, want measured zero", actual, err)
 	}
 }

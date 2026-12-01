@@ -673,7 +673,9 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	}
 	var directories []string
 	for _, entry := range entries {
-		if entry.IsDir() {
+		// A Transform writer stages next to its destination, which may be
+		// inside this directory. Only the final directory enters selection.
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), transformStagingPrefix) {
 			directories = append(directories, entry.Name())
 		}
 	}
@@ -1110,9 +1112,14 @@ func buildCandidate(ctx context.Context, dir, binaryPath string) error {
 	if err != nil {
 		return err
 	}
+	return buildGoFiles(ctx, "go", nil, dir, binaryPath, files)
+}
+
+func buildGoFiles(ctx context.Context, goCommand string, env []string, dir, binaryPath string, files []string) error {
 	args := append([]string{"build", "-trimpath", "-buildvcs=false", "-o", binaryPath}, files...)
-	build := exec.CommandContext(ctx, "go", args...)
+	build := exec.CommandContext(ctx, goCommand, args...)
 	build.Dir = dir
+	build.Env = env
 	out, err := build.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, out)

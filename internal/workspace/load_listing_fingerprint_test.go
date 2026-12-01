@@ -87,7 +87,15 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // data itself. Previous digest 22dd433dc404... is historical; the new one was
 // measured by this test with only those declarations added and the reference
 // golden regenerated.
-const referenceLoadFingerprintOnOriginMain = "c42500df95b9204a18690176efea3c554bdae424bb76b09003143b7641e4f4da"
+//
+// Recompute for NOW.md road 5 again: the reference Workspace now declares the
+// typed predicates (`non-empty`, `is-false`, `is-absent`, `different-from`, and
+// their row forms) with the example tables that state their meaning, so
+// `tei validate` checks the shipped implementations against the reference data.
+// Previous digest c42500df95b9... is historical; the new one was measured by
+// this test with only those declarations added and the reference golden
+// regenerated.
+const referenceLoadFingerprintOnOriginMain = "860df295a83d2f5d5d565312f3d9562f5a633198d0dbe4e339c022308f5a70e8"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)
