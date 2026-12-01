@@ -356,6 +356,8 @@ Generator Sourceのdigestは、`Lineage`ではなく`Generation`の`promptDigest
 
 候補ディレクトリの `input-record.json` に生成器と解決済みの入力指定、評価Profile、同じWorkspace読取りで得た規則の原文位置と指紋を記録する。[Referenceの入力記録 v2 のJSON Schema](schema/transform-input-v2.schema.json)で形を確認できる。指紋が実際のファイルと一致するかは、生成時の照合とManifestで確認する。`codegen-manifest.json` は入力記録のバイトと生成した `main.go` を既存のManifest形式で結ぶ。生成器の固定にはPlugin Lockを使い、入力と出力のJSONはReferenceの付随記録として書く。ロック指定のない既存呼出しは従来どおり動く。確認には `go test -run ^TestLockedTransform ./tools/reference-generator-selection` を使う。
 
+**Go Targetのビルド。** `ObserveGoTarget` の結果をGoのJSON形式で符号化し、そのバイトの指紋を `generationInputs` の `go-target`（IDは `go`、版は観測したGo版）に固定する。`BuildLockedTransformTarget` は生成時と同じロック、入力記録、Manifest、`main.go` を照合してから、同じGo実行ファイルと対象OS・アーキテクチャで候補をビルドする。生成済みのGoやロックを変えれば止まる。戻り値はバイナリとその指紋、入力記録・Goソースの指紋、Go Targetの指定を持つ。この照合はGoドライバーとバイナリのビルド情報を対象とする。Goの内部ツールや標準ライブラリまで含む閉包と、配備後の実行は別に確認する。
+
 証明していないこと:
 
 - 実Target・実Hostでの実行。`Select`の合格はfixtureの範囲への適合であり、実行の権限を与えません（conformance ≠ execution authority）。

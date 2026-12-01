@@ -64,6 +64,7 @@ type GenerationInputKind string
 const (
 	GenerationInputAuthoring      GenerationInputKind = "authoring"
 	GenerationInputTargetContract GenerationInputKind = "target-contract"
+	GenerationInputGoTarget       GenerationInputKind = "go-target"
 )
 
 // LockedGenerationInput identifies one input alongside the generator. Digest
@@ -82,7 +83,7 @@ func validateGenerationInputs(inputs []LockedGenerationInput) error {
 	}]bool, len(inputs))
 	for _, input := range inputs {
 		switch input.Kind {
-		case GenerationInputAuthoring, GenerationInputTargetContract:
+		case GenerationInputAuthoring, GenerationInputTargetContract, GenerationInputGoTarget:
 		default:
 			return fmt.Errorf("unsupported generation input kind %q", input.Kind)
 		}

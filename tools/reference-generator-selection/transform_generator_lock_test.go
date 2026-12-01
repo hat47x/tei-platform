@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,13 +42,22 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 	sourcePathA := write("a.json", sourceA)
 	sourcePathB := write("b.json", sourceB)
 	const id = "sample.positive"
+	identity, err := ObserveGoTarget(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetJSON, err := json.Marshal(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(targetJSON))
 	contractRaw := read(paths.contract)
 	const authoringBinding = `{"languageId":"tei.rule-authoring","contractVersion":"v0","implementationId":"tei.builtin.rule-authoring-markdown"}`
 	lock := func(name, version string, source []byte) []byte {
 		t.Helper()
 		raw := []byte(fmt.Sprintf(
-			`{"formatVersion":4,"environments":[],"generators":[{"id":%q,"version":%q,"sourceDigest":"sha256:%x"}],"generationInputs":[{"kind":"authoring","id":"tei.rule-authoring","version":"v0","digest":"sha256:%x"},{"kind":"target-contract","id":"sales.order_line.quantity_positive","version":"1","digest":"sha256:%x"}]}`,
-			id, version, sha256.Sum256(source), sha256.Sum256([]byte(authoringBinding)), sha256.Sum256(contractRaw)))
+			`{"formatVersion":4,"environments":[],"generators":[{"id":%q,"version":%q,"sourceDigest":"sha256:%x"}],"generationInputs":[{"kind":"authoring","id":"tei.rule-authoring","version":"v0","digest":"sha256:%x"},{"kind":"target-contract","id":"sales.order_line.quantity_positive","version":"1","digest":"sha256:%x"},{"kind":"go-target","id":"go","version":%q,"digest":%q}]}`,
+			id, version, sha256.Sum256(source), sha256.Sum256([]byte(authoringBinding)), sha256.Sum256(contractRaw), identity.GoVersion, targetDigest))
 		write(name, raw)
 		return raw
 	}
@@ -185,11 +193,37 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		t.Fatal("moving identical Markdown must change the input digest and preserve the generated Go")
 	}
 
-	binary := filepath.Join(root, "locked-rule")
-	cmd := exec.Command("go", "build", "-trimpath", "-o", binary, filepath.Join(root, "moved-rule", "main.go"))
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build locked candidate: %v\n%s", err, output)
+	candidateDir := filepath.Join(root, "moved-rule")
+	locked, err := BuildLockedTransformTarget(t.Context(), candidateDir, filepath.Join(root, "lock-b.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked.InputDigest != "sha256:"+moved.Input || locked.SourceDigest != "sha256:"+moved.Files[0].SHA256 ||
+		locked.Target.Digest != targetDigest || locked.BinaryDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(locked.Binary)) {
+		t.Fatalf("build evidence does not identify the generation and consumed target: %+v", locked.Target)
+	}
+	binary := candidateBinaryPath(filepath.Join(root, "locked-rule"))
+	if err := os.WriteFile(binary, locked.Binary, 0700); err != nil {
+		t.Fatal(err)
 	}
 	selectedRuleRun(t, binary, map[string]any{"quantity": "1"}, "satisfied", "")
 	selectedRuleRun(t, binary, map[string]any{"quantity": "0"}, "not-satisfied", "")
+
+	badLock := bytes.Replace(lockB, []byte(targetDigest), []byte("sha256:"+strings.Repeat("0", 64)), 1)
+	badLockPath := write("different-go.json", badLock)
+	_, wrongTargetDir, err := run("wrong-go-target", "2.0.0", "different-go.json", sourcePathB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected, err := BuildLockedTransformTarget(t.Context(), wrongTargetDir, badLockPath); !plugin.IsLockMismatch(err) || len(rejected.Binary) != 0 {
+		t.Fatalf("unapproved target produced a binary: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(candidateDir, "main.go"), append(bytes.Clone(movedGo), '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rejected, err := BuildLockedTransformTarget(t.Context(), candidateDir, filepath.Join(root, "lock-b.json")); err == nil ||
+		!strings.Contains(err.Error(), "main.go differs") || len(rejected.Binary) != 0 {
+		t.Fatalf("modified source was not refused: %v", err)
+	}
 }

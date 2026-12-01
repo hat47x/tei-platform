@@ -20,6 +20,8 @@ type LockedTransformGenerator struct {
 	LockPath string
 }
 
+const transformInputSchema = "tei.reference.transform-input/v2"
+
 type transformInputRecord struct {
 	Schema         string                             `json:"schema"`
 	Generator      plugin.LockedGenerator             `json:"generator"`
@@ -59,7 +61,7 @@ func resolveTransformGenerator(opts TransformGeneratorOptions, loaded workspace.
 		return transformInputRecord{}, err
 	}
 	in := transformInputRecord{
-		Schema: "tei.reference.transform-input/v2", Generator: pin,
+		Schema: transformInputSchema, Generator: pin,
 		LockDigest: digest(raw), Profile: transform.ProfileV1, TargetContract: target,
 	}
 	if err := in.bindRule(opts.WorkspaceDir, loaded, lock, contract.Validation.ID); err != nil {
