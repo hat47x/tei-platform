@@ -167,14 +167,11 @@ func textTruthRowAbsentWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
 	additions := "languages:\n  - tei.authoring/v1\n" +
 		"implementations:\n" +
 		"  - operator: sales.every_code_is_empty\n    use: tei.text.every-same-as\n" +
 		"  - operator: sales.every_settled\n    use: tei.truth.every-is-true\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
+	if err := os.WriteFile(manifest, append(content, operatorManifestAdditions(t, content, []byte(additions))...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-text-truth-row-absent.tei.md"),

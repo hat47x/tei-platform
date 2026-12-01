@@ -147,14 +147,11 @@ func referenceDayRowSetWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
 	additions := "languages:\n  - tei.authoring/v1\n" +
 		"implementations:\n" +
 		"  - operator: sales.every_not_before_april\n    use: tei.day.every-not-before\n" +
 		"  - operator: sales.every_not_before_april_open\n    use: tei.day.every-not-before\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
+	if err := os.WriteFile(manifest, append(content, operatorManifestAdditions(t, content, []byte(additions))...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-reference-day-rowset.tei.md"),

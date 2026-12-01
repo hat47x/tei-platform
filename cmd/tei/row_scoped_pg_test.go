@@ -248,14 +248,11 @@ func installRowScopedRules(t *testing.T, root string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatal("the reference workspace already selects a language; this test would not describe the change it makes")
-	}
-	content = append(content, []byte(
+	content = append(content, operatorManifestAdditions(t, content, []byte(
 		"languages:\n  - tei.authoring/v1\n"+
 			"implementations:\n"+
 			"  - operator: sales.at_most\n    use: tei.number.every-at-most\n"+
-			"  - operator: sales.at_most_without_statement\n    use: tei.number.every-at-most\n")...)
+			"  - operator: sales.at_most_without_statement\n    use: tei.number.every-at-most\n"))...)
 	if err := os.WriteFile(manifest, content, 0o644); err != nil {
 		t.Fatal(err)
 	}

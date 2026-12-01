@@ -177,13 +177,10 @@ func installDayRule(t *testing.T, root string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference workspace already selects a language; this test would not describe the change it makes")
-	}
-	content = append(content, []byte(
+	content = append(content, operatorManifestAdditions(t, content, []byte(
 		"languages:\n  - tei.authoring/v1\n"+
 			"implementations:\n"+
-			"  - operator: sales.not_before_april\n    use: tei.day.not-before\n")...)
+			"  - operator: sales.not_before_april\n    use: tei.day.not-before\n"))...)
 	if err := os.WriteFile(manifest, content, 0o644); err != nil {
 		t.Fatal(err)
 	}

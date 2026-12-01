@@ -37,10 +37,7 @@ func operatorViewWorkspace(t *testing.T, implementations string) workspace.Resul
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the reference Workspace already selects a language, so this copy would not exercise the edit")
-	}
-	content = append(content, []byte("languages:\n  - tei.authoring/v1\n"+implementations)...)
+	content = append(content, operatorManifestAdditions(t, content, []byte("languages:\n  - tei.authoring/v1\n"+implementations))...)
 	if err := os.WriteFile(manifest, content, 0o644); err != nil {
 		t.Fatal(err)
 	}

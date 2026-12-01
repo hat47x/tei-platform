@@ -64,12 +64,9 @@ func withinWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
 	additions := "languages:\n  - tei.authoring/v1\n" +
 		"implementations:\n  - operator: sales.every_qty_within\n    use: tei.number.every-within\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
+	if err := os.WriteFile(manifest, append(content, operatorManifestAdditions(t, content, []byte(additions))...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-every-within.tei.md"),

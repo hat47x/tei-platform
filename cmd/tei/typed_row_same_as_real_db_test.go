@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -204,14 +203,11 @@ func installRowTypedTextRules(t *testing.T, root string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatal("the reference Workspace already selects a language; this test would not describe the change it makes")
-	}
-	content = append(content, []byte(
+	content = append(content, operatorManifestAdditions(t, content, []byte(
 		"languages:\n  - tei.authoring/v1\n"+
 			"implementations:\n"+
 			"  - operator: sales.every_code_same\n    use: tei.text.every-same-as\n"+
-			"  - operator: sales.every_code_same_as_any\n    use: tei.any.every-same-as\n")...)
+			"  - operator: sales.every_code_same_as_any\n    use: tei.any.every-same-as\n"))...)
 	if err := os.WriteFile(manifest, content, 0o644); err != nil {
 		t.Fatal(err)
 	}

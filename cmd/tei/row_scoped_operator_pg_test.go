@@ -117,12 +117,9 @@ func rowScopedProductWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the reference Workspace already selects a language")
-	}
 	additions := "languages:\n  - tei.authoring/v1\n" +
 		"implementations:\n  - operator: sales.quantity_at_most\n    use: tei.number.every-at-most\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
+	if err := os.WriteFile(manifest, append(content, operatorManifestAdditions(t, content, []byte(additions))...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-quantity-at-most.tei.md"),
