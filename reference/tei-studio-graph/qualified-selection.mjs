@@ -74,7 +74,11 @@ export function createQualifiedSelectionGuard() {
   }
 
   function commitCandidate(candidate, render) {
-    if (typeof render !== "function") throw new TypeError("invalid_render");
+    if (typeof render !== "function") {
+      active = null;
+      generation++;
+      throw new TypeError("invalid_render");
+    }
     if (candidate.generation !== generation ||
         !sameSource(source, candidate.snapshot.source)) {
       return {status: "stale"};
@@ -150,6 +154,7 @@ export function createQualifiedSelectionGuard() {
       }
       if (candidate.snapshot.edgeBindings.size) {
         active = null;
+        generation++;
         throw new Error("edge_binding_requires_graph");
       }
       return commitCandidate(candidate, render);
@@ -165,6 +170,7 @@ export function createQualifiedSelectionGuard() {
       }
       if (!graphView || typeof graphView.update !== "function") {
         active = null;
+        generation++;
         throw new TypeError("invalid_graph_view");
       }
       let normalized;
@@ -184,6 +190,7 @@ export function createQualifiedSelectionGuard() {
         }
       } catch (error) {
         active = null;
+        generation++;
         throw error;
       }
       return commitCandidate(candidate, () => graphView.update(normalized));
