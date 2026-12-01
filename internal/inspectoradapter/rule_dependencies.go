@@ -28,8 +28,8 @@ type RuleDependencyRegistration struct {
 // SelectedRuleDependencies is an internal typed consumer of an existing
 // composition selection. It neither selects a Provider nor creates a registry.
 type SelectedRuleDependencies struct {
-	coordinator  *composition.Coordinator
-	registration RuleDependencyRegistration
+	coordinator      *composition.Coordinator
+	registration     RuleDependencyRegistration
 	trustedRoot      string
 	parentProviderID string
 	observer         func(Invocation)
