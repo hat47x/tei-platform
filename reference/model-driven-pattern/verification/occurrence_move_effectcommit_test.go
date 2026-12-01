@@ -217,6 +217,13 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		}
 		assertState(before, 0)
 	}
+	// Moving the only occurrence of P-C would violate the source rule.
+	sourceRefusal := occurrenceMovePayload{"fixture-6091", "E-4", "P-C", "P-A", digest("P-C"), digest("P-A")}
+	denied, err := runner.Execute(ctx, request("source-rule-refusal", sourceRefusal), grant)
+	if err != nil || denied.Status != effectcommit.StatusDenied {
+		t.Fatalf("source minimum refusal status=%s err=%v", denied.Status, err)
+	}
+	assertState(before, 0)
 	// A related-only change can invalidate the rule without changing E-2.
 	if _, err := pool.Exec(ctx, `UPDATE tei_mdp_occurrence_move_6091.edges
 		SET weight=18,version=2 WHERE id='E-3'`); err != nil {
@@ -234,7 +241,7 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 	fresh := p
 	fresh.NewDigest = digest("P-B")
 	got, err = runner.Execute(ctx, request("rule-refusal", fresh), grant)
-	if err != nil || submit.Classify(got, err).Disposition != submit.NotCommitted {
+	if err != nil || got.Status != effectcommit.StatusDenied {
 		t.Fatalf("capacity refusal status=%s err=%v", got.Status, err)
 	}
 	assertState(changed, 0)
@@ -251,6 +258,14 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		t.Fatalf("move status=%s err=%v", got.Status, err)
 	}
 	assertState(after, 1)
+	var receiptID string
+	var receiptVersion int64
+	if err := reader.QueryRow("SELECT operation_id,resource_version FROM "+occurrenceMoveSchema+".receipts").Scan(&receiptID, &receiptVersion); err != nil {
+		t.Fatal(err)
+	}
+	if receiptID != "move-E-2" || receiptVersion != 2 {
+		t.Fatalf("receipt identity/version=%s/%d", receiptID, receiptVersion)
+	}
 	got, err = runner.Execute(ctx, req, grant)
 	if err != nil || got.Status != effectcommit.StatusReplayed {
 		t.Fatalf("replay status=%s err=%v", got.Status, err)
