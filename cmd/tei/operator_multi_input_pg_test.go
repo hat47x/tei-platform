@@ -161,13 +161,7 @@ func operatorMultiInputWorkspaceWithManifest(t *testing.T, document, addition st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" + addition
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+addition)
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-within.tei.md"), []byte(document), 0o644); err != nil {
 		t.Fatal(err)
 	}

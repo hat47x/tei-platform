@@ -89,19 +89,8 @@ func TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows(t *testing.T) 
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference workspace already selects a language; this test would not describe the change it makes")
-	}
-	content = append(content, []byte(
-		"languages:\n  - tei.authoring/v1\n"+
-			"implementations:\n  - operator: sales.within\n    use: tei.number.within\n")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
+		"implementations:\n  - operator: sales.within\n    use: tei.number.within\n")
 	// The operator is declared in one document...
 	const operatorDocument = "```tei\n" +
 		"namespace sales\n\n" +

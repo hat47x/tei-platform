@@ -74,15 +74,7 @@ func TestWithinOperatorDecidesRealPostgresRows(t *testing.T) {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content = append(content, []byte(
-		"languages:\n  - tei.authoring/v1\nimplementations:\n  - operator: sales.within\n    use: tei.number.within\n")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\nimplementations:\n  - operator: sales.within\n    use: tei.number.within\n")
 	ruleDoc := "```tei\nnamespace sales\n\noperator sales.within:\n" +
 		"  takes value: number\n  takes low: number\n  takes high: number\n\n" +
 		"rule sales.order_line.quantity_within_price:\n" +

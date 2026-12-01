@@ -9,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/ir"
+	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 	"tei/internal/workspace"
 )
@@ -27,6 +30,37 @@ import (
 // a hand-built one would have to re-declare a Pattern and a Contract Query
 // binding, and then this test would be about the fixture rather than about the
 // reader.
+
+// declaredOperatorByID returns the declared operator the resolver reports, or
+// nil when the Workspace does not declare it. The reference Workspace declares
+// operators of its own now, so a test names the one it added.
+func declaredOperatorByID(world ir.World, id core.CanonicalID) *semantic.Operator {
+	for _, operator := range driver.NewResolver(world).Operators() {
+		if operator.ID == id {
+			return &operator
+		}
+	}
+	return nil
+}
+
+// hasImplementationSelection reports whether the loaded list carries the entry
+// for one operator, whatever implementation it names when want is empty.
+func hasImplementationSelection(selections []workspace.OperatorImplementationSelection, operator, want string) bool {
+	for _, selection := range selections {
+		if selection.Operator != operator {
+			continue
+		}
+		if want == "" || selection.Implementation == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ImplementationList is the subset of the resolved implementations one operator
+// got, so a test can name the operator it is about.
+type ImplementationList []validationeval.OperatorImplementation
+
 func operatorViewWorkspace(t *testing.T, implementations string) workspace.Result {
 	t.Helper()
 	root := t.TempDir()
@@ -37,13 +71,7 @@ func operatorViewWorkspace(t *testing.T, implementations string) workspace.Resul
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the reference Workspace already selects a language, so this copy would not exercise the edit")
-	}
-	content = append(content, []byte("languages:\n  - tei.authoring/v1\n"+implementations)...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+implementations)
 
 	// The rule reads an attribute the reference Workspace already declares, so
 	// no semantic model has to be invented for this check.
@@ -82,8 +110,11 @@ func operatorViewWorkspace(t *testing.T, implementations string) workspace.Resul
 func TestEnvironmentRefusesAnUnavailableOperatorImplementationBeforeConnection(t *testing.T) {
 	const unavailable = "implementations:\n  - operator: sales.non_negative\n    use: tei.number.does-not-exist\n"
 	loaded := operatorViewWorkspace(t, unavailable)
-	if len(loaded.OperatorImplementations) != 1 {
-		t.Fatalf("test setup: the Workspace selection did not load: %+v", loaded.OperatorImplementations)
+	// The reference Workspace selects its own typed-predicate implementations;
+	// this copy adds one. What matters here is that the unavailable entry
+	// arrives as a selection, so the reader can refuse it by name.
+	if !hasImplementationSelection(loaded.OperatorImplementations, "sales.non_negative", "tei.number.does-not-exist") {
+		t.Fatalf("test setup: the copy's selection did not load: %+v", loaded.OperatorImplementations)
 	}
 
 	t.Setenv("TEI_VIEW_PG_DSN", "")
@@ -123,13 +154,18 @@ func TestEnvironmentResolvesTheSelectedOperatorImplementation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a resolvable selection was refused: %v", err)
 	}
-	if len(implementations) != 1 {
-		t.Fatalf("got %d implementations, want exactly the selected one: %+v", len(implementations), implementations)
+	// Resolve one selection at a time, as the reader does for the operator a
+	// rule names, so the copy's own selection is what is measured.
+	var forOperator ImplementationList
+	for _, implementation := range implementations {
+		if string(implementation.Operator) == "sales.non_negative" {
+			forOperator = append(forOperator, implementation)
+		}
 	}
-	got := implementations[0]
-	if string(got.Operator) != "sales.non_negative" {
-		t.Fatalf("the implementation is bound to %s, not the operator the Workspace selected", got.Operator)
+	if len(forOperator) != 1 {
+		t.Fatalf("got %d implementations for the copy's operator, want exactly one: %+v", len(forOperator), implementations)
 	}
+	got := forOperator[0]
 	if got.Number == nil || got.Numbers != nil {
 		t.Fatal("the single-input implementation did not arrive as a one-number check")
 	}
@@ -143,9 +179,9 @@ func TestEnvironmentResolvesTheSelectedOperatorImplementation(t *testing.T) {
 
 	// The declaration must arrive too. Without it the evaluator reports the
 	// operator as "not declared" even though the rule's Source declares it.
-	declared := driver.NewResolver(loaded.World).Operators()
-	if len(declared) != 1 || string(declared[0].ID) != "sales.non_negative" {
-		t.Fatalf("the declared operator did not arrive: %+v", declared)
+	declared := declaredOperatorByID(loaded.World, "sales.non_negative")
+	if declared == nil {
+		t.Fatalf("the declared operator did not arrive among %d", len(driver.NewResolver(loaded.World).Operators()))
 	}
 }
 
@@ -155,9 +191,11 @@ func TestEnvironmentResolvesTheSelectedOperatorImplementation(t *testing.T) {
 // Application names.
 func TestEnvironmentKeepsTheDeclarationWhenNothingIsSelected(t *testing.T) {
 	loaded := operatorViewWorkspace(t, "")
-	if len(loaded.OperatorImplementations) != 0 {
-		t.Fatalf("test setup: the unselected Workspace already carries %d selections",
-			len(loaded.OperatorImplementations))
+	// The reference Workspace selects implementations of its own, so "nothing
+	// selected" is about the operator this copy declares and never selected.
+	if hasImplementationSelection(loaded.OperatorImplementations, "sales.non_negative", "") {
+		t.Fatalf("test setup: the copy selected an implementation for its own operator: %+v",
+			loaded.OperatorImplementations)
 	}
 	implementations, err := validationeval.ResolveImplementations(nil, validationeval.BuiltinImplementations(), nil)
 	if err != nil {
@@ -166,8 +204,7 @@ func TestEnvironmentKeepsTheDeclarationWhenNothingIsSelected(t *testing.T) {
 	if len(implementations) != 0 {
 		t.Fatalf("nothing was selected, but %d implementations arrived: %+v", len(implementations), implementations)
 	}
-	declared := driver.NewResolver(loaded.World).Operators()
-	if len(declared) != 1 {
-		t.Fatalf("the declaration was dropped along with the missing implementation: %+v", declared)
+	if declared := declaredOperatorByID(loaded.World, "sales.non_negative"); declared == nil {
+		t.Fatalf("the declaration was dropped along with the missing implementation")
 	}
 }
