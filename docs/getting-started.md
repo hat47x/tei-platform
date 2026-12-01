@@ -211,6 +211,16 @@ go run ./cmd/tei model locate -workspace reference/workspace -subject-kind seman
 go run ./cmd/tei model overview -workspace reference/workspace
 ```
 
+`sectionScope.notCoveredKinds` にある種類は、この一覧に区画がありません。`sectionScope.readableWithoutSection` にも載る種類は、区画がなくても `inspect` で個別に読めます。参照Workspaceのマイグレーションには宣言のIDを、DBリリースにはDBのIDを、ソリューションリリースにはソリューションのIDを渡します。リリースの応答にはそのIDの各版が含まれます。IDに版番号やDB名を連結して指定しません。
+
+```bash
+go run ./cmd/tei inspect -workspace reference/workspace -subject-kind migration -subject-id 20260826_001
+go run ./cmd/tei inspect -workspace reference/workspace -subject-kind database-release -subject-id sales_core
+go run ./cmd/tei inspect -workspace reference/workspace -subject-kind solution-release -subject-id order_rollout
+```
+
+この3種は `trace` の依存グラフにはまだ含まれません。`inspect` で読めるのは宣言であり、マイグレーションを実行したことやリリースを配備したことを示すものではありません。
+
 `result.snapshotFingerprint`は`inspect`・`model locate`と同じWorkspaceなら同じ値を返すので、コマンドをまたいで2回読んだときに`-expected-fingerprint`へ渡せます。渡した値と一致しない場合は`error.code=STALE_SNAPSHOT`・終了コード2で答えます。これは2回の読み取りの間に入力元が変わっていないことを示すだけであり、変更の受理や書込みの許可ではありません。
 
 文字列がモデルのどこに出てくるかを調べるには、`model search`を使います（2026-11-17から）。`model catalog`は全要素を列挙するだけで内容では選べず、`-namespace`は意味名前空間での絞り込みです。そのため呼出し元は、名前の一部が分かっていても全`entries`を取得し、種類を推測しながら対象ごとに`inspect`を呼ぶ必要がありました。`model search`は管理対象Sourceの文字列を検索し、一致した各行について次を返します。
