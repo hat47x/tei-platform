@@ -115,3 +115,55 @@ func TestRequiredCellPreviewRejectsStaleLocationAndBytes(t *testing.T) {
 		})
 	}
 }
+
+func TestRequiredCellPreviewIndependentRoundTrip(t *testing.T) {
+	root, before := requiredPreviewWorkspace(t)
+	subject := sourceindex.Subject{Kind: "semantic-data", ID: requiredPreviewDataID}
+	initial, err := InspectSubject(root, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := PlanRequiredCellAtSnapshot(root, requiredPreviewDataID, requiredPreviewAttrID, initial.SnapshotFingerprint, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Independent byte oracle for the literal Japanese/CRLF fixture.
+	want := bytes.Replace(before, []byte("| snapshotFingerprint | std.text | no | Snapshot |"), []byte("| snapshotFingerprint | std.text | yes | Snapshot |"), 1)
+	if len(before) != 249 || p.Plan.Start != 232 || p.Plan.End != 234 ||
+		!bytes.Equal(p.Plan.ResultBytes(), want) {
+		t.Fatal("unexpected forward edit")
+	}
+	// Only the isolated test workspace is written. This is not Accept.
+	path := filepath.Join(root, filepath.FromSlash(requiredPreviewPath))
+	if err := os.WriteFile(path, want, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := InspectSubject(root, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.WorldFingerprint == initial.WorldFingerprint {
+		t.Fatal("required change did not change the World")
+	}
+	_, err = PlanRequiredCellAtSnapshot(root, requiredPreviewDataID, requiredPreviewAttrID, initial.SnapshotFingerprint, false)
+	inspectionCode(t, err, InspectionStaleSnapshot)
+	reverse, err := PlanRequiredCellAtSnapshot(root, requiredPreviewDataID, requiredPreviewAttrID, changed.SnapshotFingerprint, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reverse.Plan.Start != 232 || reverse.Plan.End != 235 ||
+		reverse.Plan.Before != "yes" || reverse.Plan.After != "no" ||
+		!bytes.Equal(reverse.Plan.ResultBytes(), before) {
+		t.Fatal("unexpected reverse edit")
+	}
+	if err := os.WriteFile(path, reverse.Plan.ResultBytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := InspectSubject(root, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.WorldFingerprint != initial.WorldFingerprint {
+		t.Fatal("restored Source did not restore the World")
+	}
+}
