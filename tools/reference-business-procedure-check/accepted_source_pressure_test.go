@@ -297,7 +297,20 @@ func prepareProcedureAuthoringWorkspace(t *testing.T, repoRoot string) string {
 	if !strings.HasSuffix(string(manifest), "\n") {
 		manifest = append(manifest, '\n')
 	}
-	manifest = append(manifest, []byte("  - procedures\n")...)
+	// The reference manifest now ends with `implementations:` entries, so a
+	// source item appended at the end lands inside that section and the load
+	// refuses it as an unsupported implementation entry. The item extends the
+	// `sources:` list, so it goes directly under `sources:`.
+	const sourceAnchor = "sources:\n"
+	anchor := strings.Index(string(manifest), sourceAnchor)
+	if anchor < 0 {
+		t.Fatal("the copied manifest states no sources")
+	}
+	at := anchor + len(sourceAnchor)
+	withSource := append([]byte{}, manifest[:at]...)
+	withSource = append(withSource, "  - procedures\n"...)
+	withSource = append(withSource, manifest[at:]...)
+	manifest = withSource
 	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
