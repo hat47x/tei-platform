@@ -12,7 +12,7 @@ import (
 	"tei/internal/semantic"
 )
 
-const cliRuleDependencySchema = "tei.cli.inspect.rule-dependencies/v0"
+const cliRuleDependencySchema = "tei.cli.inspect-rule-dependencies/v0"
 const ruleDependencySubjectKind = "semantic-validation"
 
 // This is a local CLI projection, not an authorization decision. Do not serialize the internal Inspector
