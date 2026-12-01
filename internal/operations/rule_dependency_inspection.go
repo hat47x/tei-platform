@@ -2,6 +2,7 @@ package operations
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"tei/internal/core"
@@ -65,4 +66,53 @@ func ReadWorkspaceRuleDependencies(root string, ruleID core.CanonicalID, options
 		DependencyScope:  "declared-direct-only",
 		TransitiveStatus: "unknown",
 	}, nil
+}
+
+// ValidateRuleDependencyProjection checks the internal consistency of a
+// declared-direct response before a transport presents it. It does not
+// establish the Provider's identity, the truth or completeness of its
+// declarations, actual reads, or authority.
+func ValidateRuleDependencyProjection(ruleID core.CanonicalID, value RuleDependencyInspection) error {
+	subject := sourceindex.Subject{Kind: "semantic-validation", ID: string(ruleID)}
+	if ruleID == "" || string(ruleID) != strings.TrimSpace(string(ruleID)) {
+		return fmt.Errorf("invalid requested rule identity")
+	}
+	if err := ValidateInspectionProjection(subject, value.Inspection); err != nil {
+		return err
+	}
+	if value.Direct.Reads.Rule != ruleID ||
+		value.DependencyScope != "declared-direct-only" ||
+		value.TransitiveStatus != "unknown" ||
+		value.ModelRevision == "" ||
+		value.Inspection.SourceStatus != "indexed" ||
+		value.Inspection.Sources.Subject != subject ||
+		value.Inspection.SnapshotFingerprint != InspectionSnapshotFingerprint(
+			value.Inspection.WorldFingerprint, value.Inspection.SourceIndexFingerprint,
+		) {
+		return fmt.Errorf("rule dependency service returned an inconsistent projection")
+	}
+	definition := value.Direct.Declaration
+	if definition.Subject != subject || definition.Role != sourceindex.RoleDefinition ||
+		definition.ArtifactPath == "" || definition.Range.Start.Line < 1 {
+		return fmt.Errorf("rule dependency service returned an inconsistent declaration")
+	}
+	definitions := 0
+	for _, ref := range value.Inspection.Sources.References {
+		if ref.Role == sourceindex.RoleDefinition {
+			if !reflect.DeepEqual(ref, definition) {
+				return fmt.Errorf("rule dependency declaration differs from inspected Source")
+			}
+			definitions++
+		}
+	}
+	artifacts := 0
+	for _, artifact := range value.Inspection.Sources.Artifacts {
+		if artifact.Path == definition.ArtifactPath {
+			artifacts++
+		}
+	}
+	if definitions != 1 || artifacts != 1 {
+		return fmt.Errorf("rule dependency declaration must have one inspected definition and artifact")
+	}
+	return nil
 }
