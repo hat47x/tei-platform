@@ -61,18 +61,20 @@ var initialisms = map[string]string{
 // packageNames are the names every generated package already uses at package
 // level or as an import. A parameter with one of these names would hide it.
 var packageNames = map[string]bool{
-	"big":          true,
-	"fmt":          true,
-	"Result":       true,
-	"Satisfied":    true,
-	"NotSatisfied": true,
-	"Undecided":    true,
-	"ParseDecimal": true,
-	"notDecimal":   true,
+	"big":                true,
+	"fmt":                true,
+	"Result":             true,
+	"Satisfied":          true,
+	"NotSatisfied":       true,
+	"Undecided":          true,
+	"ParseDecimal":       true,
+	"notDecimal":         true,
+	"DecideNumberWithin": true,
+	"WithinReading":      true,
 }
 
-// positiveNames are the Go names of one positive rule.
-type positiveNames struct {
+// ruleNames are the Go names of one rule.
+type ruleNames struct {
 	Decision  string
 	Check     string
 	Parameter string
@@ -153,11 +155,15 @@ func exportedWord(word string) string {
 
 // namePositive derives the names of a positive rule from its attribute. It
 // returns false when the attribute segment does not give a Go identifier.
-func namePositive(attribute string) (positiveNames, bool) {
+func namePositive(attribute string) (ruleNames, bool) {
+	return nameRule(attribute, "IsPositive", "_is_positive.go")
+}
+
+func nameRule(attribute, suffix, fileSuffix string) (ruleNames, bool) {
 	segment := attribute[strings.LastIndex(attribute, ".")+1:]
 	words := splitWords(segment)
 	if len(words) == 0 || !unicode.IsLetter(rune(words[0][0])) {
-		return positiveNames{}, false
+		return ruleNames{}, false
 	}
 	var exported, parameter strings.Builder
 	for i, word := range words {
@@ -168,12 +174,12 @@ func namePositive(attribute string) (positiveNames, bool) {
 			parameter.WriteString(exportedWord(word))
 		}
 	}
-	decision := exported.String() + "IsPositive"
-	return positiveNames{
+	decision := exported.String() + suffix
+	return ruleNames{
 		Decision:  decision,
 		Check:     "Check" + decision,
 		Parameter: parameter.String(),
-		File:      strings.Join(words, "_") + "_is_positive.go",
+		File:      strings.Join(words, "_") + fileSuffix,
 	}, true
 }
 
