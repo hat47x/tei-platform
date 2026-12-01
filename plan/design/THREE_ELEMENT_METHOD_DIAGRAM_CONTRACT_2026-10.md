@@ -1548,6 +1548,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | `okScope` が4値の閉集合（`okScopes`）で、全値が package 定数 | **散文の文字列を5箇所に書き分ける**こと。`ok` だけを読む Consumer に意味の限定が届かない |
 | 各サブコマンドが、**自分の応答に出す要素型を Read と宣言する** | 応答に載る型を宣言しないこと。`validate` は `notCoveredReason` を宣言していたが `diagnosticDeclaration` を宣言していなかった |
 | モデル文書の構成型（7つ）は個別に Read と宣言せず、それ以外の Data は必ず読者を持つ | **読者の無い型の増殖**と、構成型への重複宣言（`threeElementModel` を読むことが構成型を含む） |
+| `crud` と `cross-reference` が同じ Function/Data 対について同じ操作集合と同じ source を返す | 2つの投影が同じ宣言から違う表を作ること（片方だけを直す変更） |
 
 ### 35.3 コーパスが表現できないこと（欄を足して解決しない）
 
