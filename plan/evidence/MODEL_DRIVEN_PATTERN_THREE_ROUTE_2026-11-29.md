@@ -446,6 +446,27 @@ $ go run ./cmd/tei operation-contract -workspace reference/model-driven-pattern/
 
 **満たせない防具は防具ではない。** 宣言だけを返すと、consumerは何を渡せば条件を満たすか分からない。契約は入力の名前を公開し、画面材料も同じ名前で必須項目として描く。名前は一つに固定し、CLI・画面・bindingが同じものを要求する。名前が付いても、**値の比較をbindingが行う証拠にはならない**（`guardReason`がその区別を保つ）。
 
+### 7.16 宣言した防具を実行経路で強制する（2026-12-02 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestDeclaredDigestInputReachesTheExecutionRoute -count=1 -v
+=== RUN   TestDeclaredDigestInputReachesTheExecutionRoute
+    case12_contract_inputs_test.go:121: U9 observed: the contract's digest input name (detail_digest) carries the guard into the adapter; a current digest saves, a stale digest conflicts and changes nothing, and an omitted digest is refused before any write
+--- PASS: TestDeclaredDigestInputReachesTheExecutionRoute (0.81s)
+```
+
+| 呼出し | ダイジェスト | 結果 | 独立再読取 |
+| --- | --- | --- | --- |
+| 契約の入力名を無視 | 無し | **トランザクション開始前に拒否**（実行時エラー） | 変更なし |
+| 契約の入力名で現在値を提示 | 現在 | `saved` | 明細1行（学生101） |
+| 契約の入力名で保存前の値を提示 | 古い | `conflict` | 明細1行のまま、学生101が残る |
+
+**宣言と強制を一箇所から読む。** アダプタはWorldの`detailGuard digest`を読み、ダイジェスト無しの呼出しを拒否する。契約が名前を公開し、実行経路がその名前の入力を要求するので、宣言だけの防具にはならない。
+
+**この変更が既存の限界試験の前提を変えた。** U11の反例（ヘッダだけの比較では明細だけの変更を見落とす）とU10の反例（規則の宣言だけでは重複を止めない）は、**防具を宣言しないWorld**での観測である。参照Workspaceが`detailGuard digest`を宣言したため、両試験は明示的に防具なしのWorldを組んで観測する形へ直した。世界の宣言と、その世界で何が観測できるかは別である。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

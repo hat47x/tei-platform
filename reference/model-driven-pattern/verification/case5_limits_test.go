@@ -40,6 +40,10 @@ func TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange(t *testing.T) {
 	ensureTables(t, writer, world)
 	seedCoursesAndEnrollments(t, writer)
 
+	// This case observes a World that declares no detail guard: a header-only
+	// comparison. The authored workspace now declares detailGuard digest, so the
+	// guard-free World is built here explicitly rather than assumed.
+	world = worldWithoutDetailGuard(world)
 	first := newCollectionAdapter(world, writer)
 	other := newCollectionAdapter(world, second)
 	// Both callers read the same header value, so both expect "Algebra".
@@ -134,6 +138,9 @@ func TestRuleIsNotEnforcedWithoutPhysicalConstraint(t *testing.T) {
 	ensureTables(t, writer, world)
 	seedCoursesAndEnrollments(t, writer)
 
+	// The rule-enforcement observation is about the physical constraint, not the
+	// digest guard, so it runs on a World that declares no guard.
+	world = worldWithoutDetailGuard(world)
 	adapter := newCollectionAdapter(world, writer)
 	duplicate := saveEnrollmentsRequest{
 		CourseID:     2,
