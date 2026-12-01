@@ -236,6 +236,18 @@ func severityRank(s string) int {
 
 // ModelFingerprint returns a stable digest for the model content without
 // changing the caller's model. The derived fingerprint must not hash itself.
+//
+// "Model content" excludes the observation and authority fields, so two models
+// that differ only in them share a fingerprint:
+//   - ThreeElementModel.ModelFingerprint (a stale stamp is not content)
+//   - ThreeElementModel.Diagnostics (Validate computes them; a stored copy is
+//     an observation, not a declaration)
+//   - ThreeElementModel.AuthorityLimits and each DataElement/FunctionElement/
+//     BusinessElement AuthorityLimits (authority, not structure)
+//
+// Every other field IS content: changing a name, an operation, a relation or a
+// CRUD definition moves the digest. The CLI exposes this value as
+// modelFingerprint so a consumer can tell two model revisions apart.
 func ModelFingerprint(model ThreeElementModel) string {
 	// These fields describe observation and authority, not the structural
 	// model content. Clear them only on the local projection being hashed.
