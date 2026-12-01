@@ -298,10 +298,13 @@ func applyUnitPriceRule(t *testing.T, root, ruleDocument string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the Workspace already selects a language; the edit this test performs would be a no-op")
+	// The reference Workspace now selects the authoring language itself, so the
+	// copy may already state it. A second `languages:` key would make the
+	// manifest unreadable, so the step this test performs is the guide's:
+	// select it only when the copy does not already (docs/first-change.md step 3).
+	if !strings.Contains(string(content), "languages:") {
+		content = append(content, []byte("languages:\n  - tei.authoring/v1\n")...)
 	}
-	content = append(content, []byte("languages:\n  - tei.authoring/v1\n")...)
 	if err := os.WriteFile(manifest, content, 0o644); err != nil {
 		t.Fatal(err)
 	}
