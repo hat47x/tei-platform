@@ -25,7 +25,7 @@ def main():
             page = browser.new_page(viewport={"width": 900, "height": 700})
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
-            page.set_content('<p id="coverage"></p><table><tbody id="rows"></tbody></table><main id="graph" style="width:480px"></main>')
+            page.set_content('<p id="publication"></p><p id="coverage"></p><table><tbody id="rows"></tbody></table><main id="graph" style="width:480px"></main>')
             page.add_script_tag(type="module", content=graph + '\n' + guard + '\nwindow.api={mountReadonlyGraph,createQualifiedSelectionGuard};')
             page.wait_for_function("() => !!window.api")
             page.evaluate('''() => {
@@ -39,7 +39,8 @@ def main():
               const binding=(r,viewId)=>({viewId,scope:'W',kind:'edge-record',id:r.id,version:r.version});
               window.install=(read, reverse=false, probeDuring=false)=>{
                 const attempt={}; activeAttempt=null;
-                document.querySelector('#coverage').textContent='unavailable';
+                document.querySelector('#publication').textContent='pending';
+                document.querySelector('#coverage').textContent='';
                 try {
                 // Every read replacement retires both views before publishing.
                 // This is a fixture lifecycle, not automatic Context qualification.
@@ -69,8 +70,11 @@ def main():
                 if(tableResult.status!=='published'||graphResult.status!=='published') throw Error('incomplete_view_publication');
                 document.querySelector('#coverage').textContent=read.coverage;
                 activeAttempt=attempt;
+                document.querySelector('#publication').textContent='published';
                 } catch(error) {
                   activeAttempt=null; tableGuard.invalidate(); graphGuard.invalidate();
+                  document.querySelector('#publication').textContent='unavailable';
+                  document.querySelector('#coverage').textContent='';
                   throw error;
                 }
               };
@@ -105,7 +109,8 @@ def main():
             # Fail after publishing the table, before replacing the graph.
             outcome = page.evaluate("""() => {try {install({...read,revision:'B3',rows:[read.rows[0],{...read.rows[1],to:'absent'}]}); return 'unexpected'} catch(e){return e.code}}""")
             assert outcome == 'missing_endpoint'
-            assert page.locator('#coverage').inner_text() == 'unavailable'
+            assert page.locator('#publication').inner_text() == 'unavailable'
+            assert page.locator('#coverage').inner_text() == ''
             assert page.locator('[data-row-id="row-b"]').count() == 1
             assert page.locator('[data-edge-id="line-2"]').count() == 0
             page.locator('[data-row-id="row-b"]').click()
@@ -119,6 +124,7 @@ def main():
             click_edge(240, 150)
             assert page.evaluate('events.slice(-2).map(e=>[e.read,e.ref.subject.id])') == [['B4', 'E-2'], ['B4', 'E-2']]
             assert page.locator('#coverage').inner_text() == 'unestablished'
+            assert page.locator('#publication').inner_text() == 'published'
             print('PASS selection during publication is stale; fresh read restores both selection paths')
             assert not errors, errors
             print('Chromium', browser.version, 'no page errors')
