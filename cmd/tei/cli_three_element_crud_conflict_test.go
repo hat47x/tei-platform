@@ -61,7 +61,7 @@ func TestThreeElementCLIExposesCRUDConflictReviewSeparatelyFromOK(t *testing.T) 
 			if !ok {
 				t.Fatalf("unexpected CLI result: %#v", envelope.Result)
 			}
-			if got := result["crudConflictStatus"]; got != "conflicts-require-review" {
+			if got := result["crudConflictStatus"]; got != threeelement.CRUDConflictRequiresReview {
 				t.Fatalf("missing conflict status for %s: %v", tc.command, got)
 			}
 			entries, ok := result["contradictoryCrudDefinitions"].([]any)
