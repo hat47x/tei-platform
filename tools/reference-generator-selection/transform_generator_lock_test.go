@@ -199,7 +199,9 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if locked.InputDigest != "sha256:"+moved.Input || locked.SourceDigest != "sha256:"+moved.Files[0].SHA256 ||
-		locked.Target.Digest != targetDigest || locked.BinaryDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(locked.Binary)) {
+		locked.Target.Kind != plugin.GenerationInputGoTarget || locked.Target.ID != "go" ||
+		locked.Target.Version != identity.GoVersion || locked.Target.Digest != targetDigest ||
+		locked.BinaryDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(locked.Binary)) {
 		t.Fatalf("build evidence does not identify the generation and consumed target: %+v", locked.Target)
 	}
 	binary := candidateBinaryPath(filepath.Join(root, "locked-rule"))
