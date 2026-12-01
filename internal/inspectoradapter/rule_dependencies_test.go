@@ -255,6 +255,14 @@ func TestLocalHostRuleDependenciesUsesSelectedInventoryMember(t *testing.T) {
 	if _, err := reader.Read(rule, ""); err == nil || ruleDependencyHostCalls.b != 1 {
 		t.Fatalf("revoked parent allowed dependent operation: %v calls=%+v", err, ruleDependencyHostCalls)
 	}
+	if _, err := host.registry.Apply(host.registry.Snapshot().Revision, []composition.Provider{
+		{ID: "inspector-B", Scope: "authoring-tool", Offers: testInspectorContract},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.BindRuleDependencies(root); !errors.Is(err, composition.ErrStaleRegistry) {
+		t.Fatalf("old Host revived by re-registration: %v", err)
+	}
 }
 
 func TestLocalHostRuleDependenciesDoesNotFallBackToOtherInventoryMember(t *testing.T) {
