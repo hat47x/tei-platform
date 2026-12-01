@@ -1,5 +1,9 @@
 namespace sales
 
+data Order {
+    relation lines to sales.order_line many
+}
+
 data OrderLine {
     attribute quantity type std.decimal
     attribute maxQuantity type std.decimal
