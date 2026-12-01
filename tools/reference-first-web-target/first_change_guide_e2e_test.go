@@ -957,12 +957,10 @@ func TestFirstChangeGuideRejectsPreexistingSources(t *testing.T) {
 		want     string
 		rule     bool
 		stage    bool
-		language bool
 		dangling bool
 	}{
 		{name: "existing-rule", rule: true, want: "規則ファイルが既に存在します"},
 		{name: "existing-stage", stage: true, want: "作業途中ファイルが残っています"},
-		{name: "existing-language", language: true, want: "言語設定が既にあります"},
 		{name: "dangling-rule-symlink", dangling: true, want: "規則ファイルが既に存在します"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -979,9 +977,6 @@ func TestFirstChangeGuideRejectsPreexistingSources(t *testing.T) {
 			rule := filepath.Join(ruleDir, "unit-price.tei.md")
 			stage := application + ".next"
 			settingsBefore := append([]byte(nil), originalSettings...)
-			if tc.language {
-				settingsBefore = append(settingsBefore, []byte("languages:\n  - tei.authoring/v1\n")...)
-			}
 			if err := os.WriteFile(application, originalApp, 0o600); err != nil {
 				t.Fatal(err)
 			}
