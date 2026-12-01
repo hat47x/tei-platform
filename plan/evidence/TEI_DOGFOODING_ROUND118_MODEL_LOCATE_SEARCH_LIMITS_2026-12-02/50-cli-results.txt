@@ -1,0 +1,20 @@
+model locate (reference/workspace, subject-kind=semantic-data subject-id=sales.order):
+
+  limit=1   children total=9 omitted=8 entries=1 | siblings total=8 omitted=7 entries=1
+  limit=2   children total=9 omitted=7 entries=2 | siblings total=8 omitted=6 entries=2
+  limit=500 children total=9 omitted=0 entries=9 | siblings total=8 omitted=0 entries=8
+  default   limit=50, children total=9 omitted=0 entries=9
+  limit=0   -> INVALID_ARGUMENT "model locate: -limit must be between 1 and 500"
+  fingerprint match -> ok
+  sha256:00        -> STALE_SNAPSHOT
+  kind frobnicate  -> SUBJECT_NOT_FOUND
+
+model search (term=order):
+
+  limit=1      total=53 hits=1  subjects=24 omitted=52 truncated=false
+  limit=2      total=53 hits=2  subjects=24 omitted=51 truncated=false
+  default(50)  total=53 hits=50 subjects=24 omitted=3  truncated=false
+  offset=99999 requestedOffset=99999 offset=53 hits=0
+  non-searchable kinds (7): all total=0 hits=0
+  kind semantic-data: total=60 hits=50 subjectCount=8
+  kind frobnicate -> INVALID_ARGUMENT listing every accepted kind
