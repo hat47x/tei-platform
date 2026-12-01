@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 )
 
@@ -137,6 +138,13 @@ func TestValidateRuleDependencyProjectionRejectsInconsistentProviderResponse(t *
 		change func(*RuleDependencyInspection)
 	}{
 		{"other direct rule", func(v *RuleDependencyInspection) { v.Direct.Reads.Rule = "sales.order_line.quantity_positive" }},
+		{"other attribute", func(v *RuleDependencyInspection) { v.Direct.Reads.Attribute = "sales.order_line.quantity" }},
+		{"lost relation", func(v *RuleDependencyInspection) { v.Direct.Reads.Relation = "" }},
+		{"other kind", func(v *RuleDependencyInspection) { v.Direct.Reads.Kind = semantic.ValidationPositive }},
+		{"invented partial witness policy", func(v *RuleDependencyInspection) { v.Direct.Reads.RefutesOnSomeRows = true }},
+		{"invented input", func(v *RuleDependencyInspection) {
+			v.Direct.Reads.Inputs = []semantic.RuleInputRead{{Name: "value", Attribute: "sales.order_line.line_number"}}
+		}},
 		{"unsupported scope", func(v *RuleDependencyInspection) { v.DependencyScope = "transitive" }},
 		{"claimed closure", func(v *RuleDependencyInspection) { v.TransitiveStatus = "complete" }},
 		{"missing revision", func(v *RuleDependencyInspection) { v.ModelRevision = "" }},
