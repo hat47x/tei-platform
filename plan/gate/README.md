@@ -38,3 +38,11 @@
 - [判定記録](GATE_C_READINESS_AUDIT.md)
 - [第二のアプリケーションの事前確認](GATE_C_SECOND_APPLICATION_ENTRY_PREFLIGHT_2026-09.md)
 - [第二のアプリケーションの開始資料](GATE_C_SECOND_APPLICATION_START_PACKET_2026-09.md)
+
+## 個別の判定記録
+
+段階とは別に、特定の作業に対する判定・検証・後始末の記録を置きます。**どれも現在の`main`の状態を示すものではありません。**
+
+- [P0-A 判定記録：旧 .tei 縦断の独立Expected再現](P0A_VERTICAL_LOWERING_EVIDENCE_2026-11.md)
+- [P1-B read-only 受入の機械検証記録](P1B_READ_ONLY_ACCEPTANCE_CHECK_EVIDENCE_2026-11.md)
+- [PR #4306 / #4310 のマージと後始末の記録](PR_MERGE_AND_CLEANUP_EVIDENCE_2026-11.md)
