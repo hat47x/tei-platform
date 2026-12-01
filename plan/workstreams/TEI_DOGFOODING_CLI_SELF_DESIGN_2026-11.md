@@ -4718,3 +4718,27 @@ baseline では報告値と実際の sha が一致し、**source を1件追加�
 ### 位置付け
 
 **「一覧が実体を正しく報じているか」を確認した回**である。この種の別ファイルは `.md` 1種なので、機械的な拡張子判定でも今回の fixture では見分けが付く — それでも実装は内容で判別していた。
+
+## 123. 第122ラウンド（2026-12-02）: knowledge-data-design-candidate-review の閉じた集合・必須フラグ・照合値ピンを実CLIで検証した
+
+`tei commands` の `selected-read-only-commands` に載る面のうち、**私がまだ使っていなかった最後の1つ** `knowledge-data-design-candidate-review` を検証した。**欠陥は見つからなかった。** 生出力は[第122ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND122_DDCANDIDATE_REVIEW_PINS_2026-12-02/README.md)にある。
+
+### 成立した主張
+
+| 主張 | 実測 |
+| --- | --- |
+| 候補 kind の閉じた集合 | `frobnicate` → `INVALID_ARGUMENT`、`business-identity, functional-dependency` を列挙 |
+| 必須フラグの対 | `-data-design-candidate-fingerprint` だけ → 両方を名指し |
+| 照合値ピン3つ | 不一致時 expected と current の両方を報告 |
+| kind と指紋の不一致 | kind と指紋の両方を名指し |
+| 状態の整合 | `promotionStatus: blocked` が `promotionBlockingReasons` 2件・`businessEvidenceStatus: unresolved` と対応 |
+
+`dataDesignEvidenceCoverageStatus: complete` と `businessEvidenceStatus: unresolved` は矛盾しない — 前者は Data Design 文脈の証拠範囲、後者は業務証拠の解決であり、別の問いである。
+
+### 途中で自分の検証が1件誤りを生んだ
+
+`-expected-data-design-fingerprint` に「一致するはずの値」として `knowledge-context` の出力から**先頭50文字だけ**を切り出した値を渡したところ不一致になった。**原因は私が値を途中で切ったこと**であり、ピンの不具合ではない。
+
+### 位置付け
+
+**「`tei commands` に載る面を全て検証し終えた」回**である。`-subject-kind` に未知の値を渡すと受入値は列挙されないが、これは Workspace 由来の kind で閉じた集合ではないため、列挙できないのが正しい。
