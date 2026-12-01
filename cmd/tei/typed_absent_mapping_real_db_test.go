@@ -82,19 +82,9 @@ func typedAbsentWorkspace(t *testing.T) string {
 	)
 
 	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" +
-		"implementations:\n" +
-		"  - operator: sales.not_before_april\n    use: tei.day.not-before\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
+		"implementations:\n"+
+		"  - operator: sales.not_before_april\n    use: tei.day.not-before\n")
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-typed-absent-operator.tei.md"),
 		[]byte(typedAbsentOperatorDocument), 0o644); err != nil {
 		t.Fatal(err)

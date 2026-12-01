@@ -67,19 +67,11 @@ func TestThreeOneRecordNumberImplementationsDecideRealPostgresRows(t *testing.T)
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content = append(content, []byte(
-		"languages:\n  - tei.authoring/v1\n"+
-			"implementations:\n"+
-			"  - operator: sales.not_negative\n    use: tei.number.non-negative\n"+
-			"  - operator: sales.not_zero\n    use: tei.number.non-zero\n"+
-			"  - operator: sales.at_most_price\n    use: tei.number.at-most\n")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
+		"implementations:\n"+
+		"  - operator: sales.not_negative\n    use: tei.number.non-negative\n"+
+		"  - operator: sales.not_zero\n    use: tei.number.non-zero\n"+
+		"  - operator: sales.at_most_price\n    use: tei.number.at-most\n")
 	ruleDoc := "```tei\nnamespace sales\n\n" +
 		"operator sales.not_negative:\n  takes value: number\n\n" +
 		"operator sales.not_zero:\n  takes value: number\n\n" +

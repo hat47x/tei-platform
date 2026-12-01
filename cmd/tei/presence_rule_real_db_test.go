@@ -87,14 +87,8 @@ func presenceWorkspace(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" +
-		"implementations:\n  - operator: sales.has_price\n    use: tei.presence.is-present\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
+		"implementations:\n  - operator: sales.has_price\n    use: tei.presence.is-present\n")
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-price-presence.tei.md"),
 		[]byte(presenceDocument), 0o644); err != nil {
 		t.Fatal(err)

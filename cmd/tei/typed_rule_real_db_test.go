@@ -191,22 +191,11 @@ func installTypedRules(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference workspace already selects a language; this test would not describe the change it makes")
-	}
-	content = append(content, []byte(
-		"languages:\n  - tei.authoring/v1\n"+
-			"implementations:\n"+
-			"  - operator: sales.code_equals\n    use: tei.text.same-as\n"+
-			"  - operator: sales.any_equals\n    use: tei.any.same-as\n"+
-			"")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
+		"implementations:\n"+
+		"  - operator: sales.code_equals\n    use: tei.text.same-as\n"+
+		"  - operator: sales.any_equals\n    use: tei.any.same-as\n"+
+		"")
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
 	appContent, err := os.ReadFile(application)
 	if err != nil {
