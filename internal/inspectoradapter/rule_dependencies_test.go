@@ -214,3 +214,85 @@ func TestSelectedRuleDependenciesRejectsOtherWorkspaceAndSourceDrift(t *testing.
 		t.Fatalf("unmodified Workspace B was affected: %+v, %v", afterB, err)
 	}
 }
+
+var ruleDependencyHostCalls struct{ a, b int }
+
+func ruleDependencyHostEntryA(root string, id core.CanonicalID, opts operations.InspectOptions) (operations.RuleDependencyInspection, error) {
+	ruleDependencyHostCalls.a++
+	return operations.ReadWorkspaceRuleDependencies(root, id, opts)
+}
+
+func ruleDependencyHostEntryB(root string, id core.CanonicalID, opts operations.InspectOptions) (operations.RuleDependencyInspection, error) {
+	ruleDependencyHostCalls.b++
+	return operations.ReadWorkspaceRuleDependencies(root, id, opts)
+}
+
+func TestLocalHostRuleDependenciesUsesSelectedInventoryMember(t *testing.T) {
+	ruleDependencyHostCalls = struct{ a, b int }{}
+	root := filepath.Join("..", "..", "reference", "workspace")
+	inventory := twoProviderInventory()
+	inventory[0].RuleDependencyEntry = "tei/internal/inspectoradapter.ruleDependencyHostEntryA"
+	inventory[0].ReadRuleDependencies = ruleDependencyHostEntryA
+	inventory[1].RuleDependencyEntry = "tei/internal/inspectoradapter.ruleDependencyHostEntryB"
+	inventory[1].ReadRuleDependencies = ruleDependencyHostEntryB
+	host, err := newLocalInspectorHost(inspectorArtifact, "inspector-B", inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := host.BindRuleDependencies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := core.CanonicalID("sales.order.lines.line_number_unique")
+	got, err := reader.Read(rule, "")
+	if err != nil || got.Direct.Reads.Relation != "sales.order.lines" ||
+		ruleDependencyHostCalls.a != 0 || ruleDependencyHostCalls.b != 1 {
+		t.Fatalf("wrong selected entry: %+v %v calls=%+v", got, err, ruleDependencyHostCalls)
+	}
+	if _, err := host.registry.Apply(host.registry.Snapshot().Revision, nil, []string{"inspector-B"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Read(rule, ""); err == nil || ruleDependencyHostCalls.b != 1 {
+		t.Fatalf("revoked parent allowed dependent operation: %v calls=%+v", err, ruleDependencyHostCalls)
+	}
+}
+
+func TestLocalHostRuleDependenciesDoesNotFallBackToOtherInventoryMember(t *testing.T) {
+	ruleDependencyHostCalls = struct{ a, b int }{}
+	root := filepath.Join("..", "..", "reference", "workspace")
+	inventory := twoProviderInventory()
+	inventory[0].RuleDependencyEntry = "tei/internal/inspectoradapter.ruleDependencyHostEntryA"
+	inventory[0].ReadRuleDependencies = ruleDependencyHostEntryA
+	host, err := newLocalInspectorHost(inspectorArtifact, "inspector-B", inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.BindRuleDependencies(root); err == nil || ruleDependencyHostCalls.a != 0 {
+		t.Fatalf("unsupported B fell back to A: %v calls=%+v", err, ruleDependencyHostCalls)
+	}
+	inventory[1].RuleDependencyEntry = "tei/internal/inspectoradapter.ruleDependencyHostEntryB"
+	inventory[1].ReadRuleDependencies = ruleDependencyHostEntryA
+	if _, err := newLocalInspectorHost(inspectorArtifact, "inspector-B", inventory); err == nil {
+		t.Fatal("mismatched additional entry accepted")
+	}
+}
+
+func TestReferenceLocalHostBindsRuleDependencies(t *testing.T) {
+	host, err := newLocalInspectorHostFromObservedDigest(inspectorArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join("..", "..", "reference", "workspace")
+	reader, err := host.BindRuleDependencies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := core.CanonicalID("sales.order_line.quantity_positive")
+	got, err := reader.Read(rule, "")
+	if err != nil || got.Direct.Reads.Attribute != "sales.order_line.quantity" || got.Direct.Reads.Relation != "" {
+		t.Fatalf("wrong reference result: %+v %v", got, err)
+	}
+	if _, err := reader.Read(rule, got.Inspection.SnapshotFingerprint); err != nil {
+		t.Fatal(err)
+	}
+}
