@@ -96,10 +96,6 @@ cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"
     printf '言語設定の元ファイルを確認できません。新しい作業領域を使ってください。\n' >&2
     exit 1
   fi
-  if grep -Eq '^[[:space:]]*languages[[:space:]]*:' "$settings"; then
-    printf '言語設定が既にあります。新しい作業領域を使ってください。\n' >&2
-    exit 1
-  fi
   if [ -e "$rule" ] || [ -L "$rule" ]; then
     printf '追加する規則ファイルが既に存在します。上書きしません。\n' >&2
     exit 1
