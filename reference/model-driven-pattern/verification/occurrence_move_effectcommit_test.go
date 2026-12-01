@@ -1,0 +1,270 @@
+package mdpverify
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"tei/internal/security/effectcommit"
+	effectpostgres "tei/internal/security/effectcommit/postgres"
+	"tei/internal/security/effectcommit/submit"
+	"tei/internal/security/legacyauthorization"
+)
+
+// #6091: a deliberately narrow, opt-in reference experiment. The fixture
+// permits parallel occurrences. It is not a generated operation or a new
+// graph writer. The table lock is deliberately conservative; it is not a
+// proposed production locking strategy.
+const occurrenceMoveSchema = "tei_mdp_occurrence_move_6091"
+
+const occurrenceMoveDDL = `
+CREATE TABLE tei_mdp_occurrence_move_6091.authority (
+  application text NOT NULL, capability text NOT NULL, subject text NOT NULL,
+  action text NOT NULL, resource text NOT NULL, source text NOT NULL,
+  subject_link bigint NOT NULL, membership bigint NOT NULL, policy bigint NOT NULL,
+  enabled boolean NOT NULL,
+  PRIMARY KEY (application, capability, subject, action, resource));
+INSERT INTO tei_mdp_occurrence_move_6091.authority VALUES
+  ('roster','school.edge.move','legacy-editor','execute','school.edge.move','mdp-authority',1,1,1,TRUE);
+CREATE TABLE tei_mdp_occurrence_move_6091.receipts (
+  operation_id text PRIMARY KEY, application text NOT NULL, capability text NOT NULL,
+  subject text NOT NULL, action text NOT NULL, resource text NOT NULL,
+  request_hash text NOT NULL, resource_version bigint NOT NULL);
+CREATE TABLE tei_mdp_occurrence_move_6091.edges (
+  id text PRIMARY KEY, parent_id text NOT NULL CHECK (parent_id IN ('P-A','P-B','P-C')),
+  child_id text NOT NULL, weight integer NOT NULL CHECK (weight >= 0),
+  version bigint NOT NULL CHECK (version > 0));
+INSERT INTO tei_mdp_occurrence_move_6091.edges VALUES
+  ('E-1','P-A','C-1',3,1), ('E-2','P-A','C-1',4,1),
+  ('E-3','P-B','C-2',5,1), ('E-4','P-C','C-1',2,1);
+CREATE FUNCTION tei_mdp_occurrence_move_6091.lock_authority(
+  p_application text, p_capability text, p_subject text, p_action text, p_resource text,
+  p_source text, p_subject_link bigint, p_membership bigint, p_policy bigint)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $f$
+DECLARE v_source text; v_link bigint; v_m bigint; v_p bigint; v_e boolean;
+BEGIN
+  SELECT source, subject_link, membership, policy, enabled INTO v_source, v_link, v_m, v_p, v_e
+  FROM tei_mdp_occurrence_move_6091.authority
+  WHERE application=p_application AND capability=p_capability AND subject=p_subject
+    AND action=p_action AND resource=p_resource FOR UPDATE;
+  IF NOT FOUND THEN RETURN FALSE; END IF;
+  RETURN v_e AND v_source=p_source AND v_link=p_subject_link AND v_m=p_membership AND v_p=p_policy;
+END $f$;
+CREATE FUNCTION tei_mdp_occurrence_move_6091.detail_digest(p_parent text)
+RETURNS text LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $f$
+  SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(id, child_id, weight, version)
+    ORDER BY id)::text, '[]'))
+  FROM tei_mdp_occurrence_move_6091.edges WHERE parent_id=p_parent
+$f$;
+CREATE FUNCTION tei_mdp_occurrence_move_6091.apply_owner_effect(
+  p_application text, p_resource text, p_expected bigint, p_payload bytea, p_operation text)
+RETURNS bigint LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $f$
+DECLARE d jsonb; v_edge text; v_old text; v_new text; v_weight integer; v_version bigint;
+DECLARE old_count bigint; old_weight bigint; new_count bigint; new_weight bigint;
+BEGIN
+  d := convert_from(p_payload,'UTF8')::jsonb;
+  v_edge := d->>'edgeId'; v_old := d->>'oldParent'; v_new := d->>'newParent';
+  IF p_application IS DISTINCT FROM 'roster' OR p_resource IS DISTINCT FROM 'school.edge.move'
+     OR d->>'graph' IS DISTINCT FROM 'fixture-6091'
+     OR v_edge IS NULL OR v_old IS NULL OR v_new IS NULL OR v_old=v_new
+     OR v_old NOT IN ('P-A','P-B','P-C') OR v_new NOT IN ('P-A','P-B','P-C')
+     OR COALESCE(d->>'oldDigest','')='' OR COALESCE(d->>'newDigest','')=''
+  THEN RETURN -2; END IF;
+  -- For this isolated fixture only: block writes to the entire edge table,
+  -- including insertions that could otherwise invalidate the aggregate read.
+  LOCK TABLE tei_mdp_occurrence_move_6091.edges IN SHARE ROW EXCLUSIVE MODE;
+  SELECT weight, version INTO v_weight, v_version FROM tei_mdp_occurrence_move_6091.edges
+  WHERE id=v_edge AND parent_id=v_old;
+  IF NOT FOUND OR v_version<>p_expected THEN RETURN 0; END IF;
+  IF tei_mdp_occurrence_move_6091.detail_digest(v_old) IS DISTINCT FROM d->>'oldDigest'
+     OR tei_mdp_occurrence_move_6091.detail_digest(v_new) IS DISTINCT FROM d->>'newDigest'
+  THEN RETURN 0; END IF;
+  SELECT count(*), COALESCE(sum(weight),0) INTO old_count, old_weight
+    FROM tei_mdp_occurrence_move_6091.edges WHERE parent_id=v_old AND id<>v_edge;
+  SELECT count(*)+1, COALESCE(sum(weight),0)+v_weight INTO new_count, new_weight
+    FROM tei_mdp_occurrence_move_6091.edges WHERE parent_id=v_new;
+  IF old_count<1 OR new_count<1 OR old_weight>20 OR new_weight>20 THEN RETURN -1; END IF;
+  UPDATE tei_mdp_occurrence_move_6091.edges SET parent_id=v_new, version=version+1
+    WHERE id=v_edge AND parent_id=v_old AND version=p_expected;
+  IF NOT FOUND THEN RETURN 0; END IF;
+  RETURN p_expected+1;
+END $f$;
+`
+
+type occurrenceMovePayload struct {
+	Graph     string `json:"graph"`
+	EdgeID    string `json:"edgeId"`
+	OldParent string `json:"oldParent"`
+	NewParent string `json:"newParent"`
+	OldDigest string `json:"oldDigest"`
+	NewDigest string `json:"newDigest"`
+}
+
+type occurrenceMoveRow struct {
+	ID, Parent, Child string
+	Weight            int
+	Version           int64
+}
+
+// First vertical slice: real provider, receipt and both set guards in the
+// same transaction. No claim about generated DSL/Rule/Operation, per-parent
+// authorization, concurrent isolation under production locking, or actual GUI.
+func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
+	dsn := disposableDSN(t)
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	// Do not drop an existing schema on entry. Only clean up our own schema.
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+occurrenceMoveSchema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DROP SCHEMA "+occurrenceMoveSchema+" CASCADE"); err != nil {
+			t.Errorf("cleanup fixture schema: %v", err)
+		}
+	})
+	if _, err := pool.Exec(ctx, occurrenceMoveDDL); err != nil {
+		t.Fatal(err)
+	}
+	reader := independentReader(t, dsn)
+	provider, err := effectpostgres.NewWithTrustedOwnerRoutine(pool, occurrenceMoveSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := effectcommit.Runner{Provider: provider}
+	epochs := legacyauthorization.AuthorityEpochs{Source: "mdp-authority", SubjectLink: 1, Membership: 1, Policy: 1}
+	grant := legacyauthorization.AuthorizationGrant{
+		SubjectID: "legacy-editor", Action: "execute", Resource: "school.edge.move", Epochs: &epochs,
+	}
+	spec := submit.Spec{Application: "roster", Capability: "school.edge.move"}
+	digest := func(parent string) string {
+		t.Helper()
+		var value string
+		// Independent SQL over observed rows, not the owner's routine.
+		err := reader.QueryRow(`SELECT md5(COALESCE(jsonb_agg(jsonb_build_array(id, child_id, weight, version)
+			ORDER BY id)::text, '[]')) FROM tei_mdp_occurrence_move_6091.edges WHERE parent_id=$1`, parent).Scan(&value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	assertState := func(want []occurrenceMoveRow, wantReceipts int) {
+		t.Helper()
+		rows, err := reader.Query(`SELECT id,parent_id,child_id,weight,version
+			FROM tei_mdp_occurrence_move_6091.edges ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []occurrenceMoveRow
+		for rows.Next() {
+			var r occurrenceMoveRow
+			if err := rows.Scan(&r.ID, &r.Parent, &r.Child, &r.Weight, &r.Version); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, r)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("edges: got %+v, want %+v", got, want)
+		}
+		var count int
+		if err := reader.QueryRow("SELECT count(*) FROM "+occurrenceMoveSchema+".receipts").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != wantReceipts {
+			t.Fatalf("receipt count=%d, want %d", count, wantReceipts)
+		}
+	}
+	request := func(id string, p occurrenceMovePayload) effectcommit.Request {
+		t.Helper()
+		b, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := submit.RequestFromGrant(spec, grant, submit.Intent{OperationID: id, ExpectedVersion: 1, Payload: b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	before := []occurrenceMoveRow{
+		{"E-1", "P-A", "C-1", 3, 1}, {"E-2", "P-A", "C-1", 4, 1},
+		{"E-3", "P-B", "C-2", 5, 1}, {"E-4", "P-C", "C-1", 2, 1},
+	}
+	after := []occurrenceMoveRow{
+		{"E-1", "P-A", "C-1", 3, 1}, {"E-2", "P-B", "C-1", 4, 2},
+		{"E-3", "P-B", "C-2", 5, 1}, {"E-4", "P-C", "C-1", 2, 1},
+	}
+	assertState(before, 0)
+	p := occurrenceMovePayload{"fixture-6091", "E-2", "P-A", "P-B", digest("P-A"), digest("P-B")}
+	for _, stale := range []occurrenceMovePayload{
+		{p.Graph, p.EdgeID, p.OldParent, p.NewParent, "stale", p.NewDigest},
+		{p.Graph, p.EdgeID, p.OldParent, p.NewParent, p.OldDigest, "stale"},
+	} {
+		got, err := runner.Execute(ctx, request("stale/"+stale.OldDigest+"/"+stale.NewDigest, stale), grant)
+		if err != nil || got.Status != effectcommit.StatusConflict {
+			t.Fatalf("stale set status=%s err=%v", got.Status, err)
+		}
+		assertState(before, 0)
+	}
+	// A related-only change can invalidate the rule without changing E-2.
+	if _, err := pool.Exec(ctx, `UPDATE tei_mdp_occurrence_move_6091.edges
+		SET weight=18,version=2 WHERE id='E-3'`); err != nil {
+		t.Fatal(err)
+	}
+	changed := []occurrenceMoveRow{
+		{"E-1", "P-A", "C-1", 3, 1}, {"E-2", "P-A", "C-1", 4, 1},
+		{"E-3", "P-B", "C-2", 18, 2}, {"E-4", "P-C", "C-1", 2, 1},
+	}
+	got, err := runner.Execute(ctx, request("related-change", p), grant)
+	if err != nil || got.Status != effectcommit.StatusConflict {
+		t.Fatalf("related-only change status=%s err=%v", got.Status, err)
+	}
+	assertState(changed, 0)
+	fresh := p
+	fresh.NewDigest = digest("P-B")
+	got, err = runner.Execute(ctx, request("rule-refusal", fresh), grant)
+	if err != nil || submit.Classify(got, err).Disposition != submit.NotCommitted {
+		t.Fatalf("capacity refusal status=%s err=%v", got.Status, err)
+	}
+	assertState(changed, 0)
+	// Restore fixture values explicitly, for a separate positive request.
+	// This fixture reset is NOT an assertion that a digest detects ABA.
+	if _, err := pool.Exec(ctx, `UPDATE tei_mdp_occurrence_move_6091.edges
+		SET weight=5,version=1 WHERE id='E-3'`); err != nil {
+		t.Fatal(err)
+	}
+	p.NewDigest = digest("P-B")
+	req := request("move-E-2", p)
+	got, err = runner.Execute(ctx, req, grant)
+	if err != nil || got.Status != effectcommit.StatusCommitted {
+		t.Fatalf("move status=%s err=%v", got.Status, err)
+	}
+	assertState(after, 1)
+	got, err = runner.Execute(ctx, req, grant)
+	if err != nil || got.Status != effectcommit.StatusReplayed {
+		t.Fatalf("replay status=%s err=%v", got.Status, err)
+	}
+	assertState(after, 1)
+	if lookup := submit.ClassifyLookup(runner.Lookup(ctx, req, grant)); lookup.Disposition != submit.Replayed {
+		t.Fatalf("lookup=%+v", lookup)
+	}
+	assertState(after, 1)
+	p.NewParent = "P-C"
+	p.NewDigest = digest("P-C")
+	got, err = runner.Execute(ctx, request("move-E-2", p), grant)
+	if err != nil || got.Status != effectcommit.StatusConflict {
+		t.Fatalf("same ID changed content status=%s err=%v", got.Status, err)
+	}
+	assertState(after, 1)
+}
