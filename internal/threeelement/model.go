@@ -707,6 +707,13 @@ func (m ThreeElementModel) CopyDiagnostics(diags []Diagnostic) ThreeElementModel
 // a Data element that a DataRelation points at was "unused" here while
 // AnalyzeImpact listed the same relation as a dependency (#6113).
 //
+// A declared CrossReference counts as a reach EVEN WHEN the cross-reference
+// projection does not show it: Validate warns about that case as
+// DECLARED_CROSS_REF_NOT_PROJECTED (#6472). So an element can be absent from
+// this list and still be absent from every projection. That is the reverse
+// direction of section 29.1's rule: "no reference observed" is not "not used",
+// and "a reference exists" is not "it is projected".
+//
 // This is a statement about the model document, not about the application:
 // the method contract's section 29.1 separates "no reference observed" from
 // "not used", and a model file cannot close the sources, runtime, or
