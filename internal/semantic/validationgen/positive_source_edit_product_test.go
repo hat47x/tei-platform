@@ -386,17 +386,28 @@ func TestGeneratedPositiveGoCanBeMaintainedWithoutRegeneration(t *testing.T) {
 	// The receiving Go project owns both its new test and its Markdown
 	// description. No TEI-only export command is involved in maintenance.
 	wantAfter := "zero:satisfied:1:" + attribute + "\n"
-	nativeTest := fmt.Sprintf(`package main
-import (
-	"os/exec"
-	"testing"
-)
+	nativeTest := `package main
+import "testing"
+
 func TestHandoffRule(t *testing.T) {
-	output, err := exec.Command("go", "run", ".").CombinedOutput()
-	if err != nil { t.Fatal(err, string(output)) }
-	if string(output) != %q { t.Fatal("unexpected behavior after handoff:", string(output)) }
+	for _, tc := range []struct{ input, want string }{
+		{"-1", "not-satisfied"},
+		{"0", "satisfied"},
+		{"1", "satisfied"},
+	} {
+		value, err := ParseDecimal(tc.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(CheckQuantityIsPositive(value)); got != tc.want {
+			t.Fatalf("input %q: got %q, want %q", tc.input, got, tc.want)
+		}
+	}
+	if got := string(CheckQuantityIsPositive(nil)); got != "undecided" {
+		t.Fatalf("missing value: got %q, want undecided", got)
+	}
 }
-`, wantAfter)
+`
 	if err := os.WriteFile(filepath.Join(module, "handoff_test.go"), []byte(nativeTest), 0600); err != nil {
 		t.Fatal(err)
 	}
