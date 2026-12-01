@@ -138,6 +138,14 @@ func ValidateRuleDependencyProjection(ruleID core.CanonicalID, value RuleDepende
 		definition.ArtifactPath == "" || definition.Range.Start.Line < 1 {
 		return fmt.Errorf("rule dependency service returned an inconsistent declaration")
 	}
+	// The references and artifacts may agree on a forged absolute or
+	// noncanonical path. Require the existing Source Index path grammar
+	// before returning it to a consumer; never normalize a claimed location
+	// into a different location or expose the rejected path in the error.
+	normalizedPath, err := sourceindex.NormalizeWorkspacePath(definition.ArtifactPath)
+	if err != nil || normalizedPath != definition.ArtifactPath {
+		return fmt.Errorf("rule dependency service returned a noncanonical Source path")
+	}
 	definitions := 0
 	for _, ref := range value.Inspection.Sources.References {
 		if ref.Role == sourceindex.RoleDefinition {
