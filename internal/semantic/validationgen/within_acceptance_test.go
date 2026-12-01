@@ -172,24 +172,11 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 				data := withinProcessInput{
 					Rule: string(tc.rule),
 					Attributes: map[string]withinProcessReading{
-						valueID: {State: "present", Number: tc.value, Attempt: "a"},
-						highID:  {State: string(tc.high.State), Number: highText, Attempt: tc.highAttempt},
+						valueID: {State: "present", Number: tc.value, Attempt: "a", AttemptKnown: true},
+						highID:  {State: string(tc.high.State), Number: highText, Attempt: tc.highAttempt, AttemptKnown: tc.highAttempt != ""},
 					},
 				}
-				raw, err := json.Marshal(data)
-				if err != nil {
-					t.Fatal(err)
-				}
-				command := exec.CommandContext(t.Context(), binary)
-				command.Stdin = bytes.NewReader(raw)
-				response, err := command.Output()
-				if err != nil {
-					t.Fatalf("execute generated rule: %v", err)
-				}
-				var got withinProcessResponse
-				if err := json.Unmarshal(response, &got); err != nil {
-					t.Fatalf("decode generated response: %v, %s", err, response)
-				}
+				got := runWithinProcess(t, binary, data)
 				wantResult := string(tc.result)
 				if tc.undecided != "" {
 					wantResult = "undecided"
@@ -201,6 +188,10 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 				}
 			})
 		}
+
+		t.Run("PostgreSQL contract query reader", func(t *testing.T) {
+			testWithinPostgresReader(t, binary, loaded.World.Semantics, rules[mappedID], operators, highID)
+		})
 
 		wrongImplementation, wrongAttribute, missingMapping := *binding, *binding, *binding
 		wrongImplementation.Implementation = "sample.not_within"
@@ -256,11 +247,31 @@ type withinProcessInput struct {
 
 type withinProcessReading struct {
 	State, Number, Attempt string
+	AttemptKnown           bool
 }
 
 type withinProcessResponse struct {
 	Result, Reason, Error string
 	Reads                 []string
+}
+
+func runWithinProcess(t *testing.T, binary string, data withinProcessInput) withinProcessResponse {
+	t.Helper()
+	raw, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(t.Context(), binary)
+	command.Stdin = bytes.NewReader(raw)
+	response, err := command.Output()
+	if err != nil {
+		t.Fatalf("execute generated rule: %v", err)
+	}
+	var got withinProcessResponse
+	if err := json.Unmarshal(response, &got); err != nil {
+		t.Fatalf("decode generated response: %v, %s", err, response)
+	}
+	return got
 }
 
 const withinHarness = `package main
@@ -278,7 +289,7 @@ var rules = map[string]func(func(string) (WithinReading, error)) (Result, string
 func main() {
 	var input struct {
 		Rule string
-		Attributes map[string]struct { State, Number, Attempt string }
+		Attributes map[string]struct { State, Number, Attempt string; AttemptKnown bool }
 	}
 	if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil {
 		panic(err)
@@ -290,7 +301,7 @@ func main() {
 		if !ok {
 			return WithinReading{}, fmt.Errorf("unexpected attribute %%s", id)
 		}
-		r := WithinReading{State: entry.State, Attempt: entry.Attempt, AttemptKnown: entry.Attempt != ""}
+		r := WithinReading{State: entry.State, Attempt: entry.Attempt, AttemptKnown: entry.AttemptKnown}
 		if entry.Number != "" {
 			r.Value, ok = new(big.Rat).SetString(entry.Number)
 			if !ok {
