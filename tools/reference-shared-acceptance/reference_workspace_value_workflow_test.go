@@ -318,9 +318,12 @@ func TestReferenceWorkspaceDefinitionAndPluginWorkflow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(after, filepath.FromSlash(rel)), original, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The contract now has two queries, so the input line is no longer
+	// unique. The anchor below is checked against the whole contract text; the
+	// later replacements use the first occurrence, which is find_by_order's.
 	const queryInput = "input order_id type sales.order_id"
-	if bytes.Count(contractBefore, []byte(queryInput)) != 1 {
-		t.Fatal("contract input anchor not unique")
+	if bytes.Count(contractBefore, []byte(queryInput)) < 1 {
+		t.Fatal("contract input anchor not found")
 	}
 	contractPath := filepath.Join(after, filepath.FromSlash(contractRel))
 	if bytes.Count(contractBefore, []byte("contract sales_core.order_line v1.0")) != 1 {
@@ -345,18 +348,27 @@ func TestReferenceWorkspaceDefinitionAndPluginWorkflow(t *testing.T) {
 	observed := map[string]int{}
 	for _, consumer := range contractReport.ContractCandidates[0].Consumers {
 		observed[consumer.Snapshot+"/"+consumer.Kind]++
-		if consumer.Kind != "application-contract-requirement" && consumer.Query != "find_by_order" {
+		if consumer.Kind != "application-contract-requirement" && consumer.Query != "find_by_order" && consumer.Query != "find_by_order_from_day" {
 			t.Fatalf("unrelated Query candidate: %+v", consumer)
 		}
 	}
 	for _, snapshot := range []string{"before", "after"} {
-		for _, kind := range []string{"application-contract-requirement", "header-detail-binding", "executor-binding", "sql-realization"} {
-			if observed[snapshot+"/"+kind] != 1 {
-				t.Fatalf("missing or duplicate candidate %s/%s: %+v", snapshot, kind, observed)
+		// The Application requirement is per Application and Contract, so there
+		// is one. The other three kinds are per Query, and the contract now has
+		// two queries (find_by_order and find_by_order_from_day), so each of
+		// those contributes two.
+		for kind, want := range map[string]int{
+			"application-contract-requirement": 1,
+			"header-detail-binding":            2,
+			"executor-binding":                 2,
+			"sql-realization":                  2,
+		} {
+			if observed[snapshot+"/"+kind] != want {
+				t.Fatalf("candidate %s/%s = %d, want %d: %+v", snapshot, kind, observed[snapshot+"/"+kind], want, observed)
 			}
 		}
 	}
-	if len(contractReport.ContractCandidates[0].Consumers) != 8 || !strings.Contains(strings.Join(contractReport.AuthorityLimits, ","), "contract-compatibility-releases-dynamic-and-runtime-effects-unverified") {
+	if len(contractReport.ContractCandidates[0].Consumers) != 14 || !strings.Contains(strings.Join(contractReport.AuthorityLimits, ","), "contract-compatibility-releases-dynamic-and-runtime-effects-unverified") {
 		t.Fatalf("candidate coverage or limits: %+v", contractReport)
 	}
 	// A reference Pattern's explicit contract-query invocation is a consumer too.

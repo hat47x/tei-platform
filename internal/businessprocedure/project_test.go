@@ -62,7 +62,7 @@ func declaredTargets() []Declared {
 		{Kind: ReferenceCapability, ID: "sales.order.submit",
 			Subject:  "semantic-capability:sales.order.submit",
 			Artifact: "semantic/sales/order.tei",
-			Line:     28, Column: 12, Role: "definition"},
+			Line:     29, Column: 12, Role: "definition"},
 		{Kind: ReferenceCapability, ID: "security.authorize",
 			Subject:  "semantic-capability:security.authorize",
 			Artifact: "semantic/security/authorization.tei",
