@@ -367,6 +367,45 @@ func TestGeneratedPositiveGoCanBeMaintainedWithoutRegeneration(t *testing.T) {
 		t.Fatalf("baseline result=%q, want=%q", before, wantBefore)
 	}
 
+	// Copy the last successful generated Go project into a second clean
+	// directory, then remove the generation workspace. The recipient must
+	// build and test from retained native sources, not from a live TEI export
+	// directory or a link to its files.
+	handoff := t.TempDir()
+	if err := filepath.Walk(module, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(module, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		destination := filepath.Join(handoff, rel)
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("handoff includes a symlink: %s", path)
+		}
+		if info.IsDir() {
+			return os.MkdirAll(destination, 0700)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("handoff includes an unsupported file: %s", path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(destination, data, 0600)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(module); err != nil {
+		t.Fatal(err)
+	}
+	module = handoff
+
 	// Simulate handoff: edit only the emitted Go file in the standalone
 	// module. Do not reload *.tei.md, call the emitter, or depend on TEI APIs.
 	generated := filepath.Join(module, filepath.FromSlash(out.Trace[0].File))
