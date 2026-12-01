@@ -77,8 +77,8 @@
   "patches": [
     {
       "path": "databases/sales-core/contracts/order-line.tei",
-      "old": "input order_id type sales.order_id",
-      "value": "input batch_key type sales.order_id"
+      "old": "query find_by_order {\n        input order_id type sales.order_id",
+      "value": "query find_by_order {\n        input batch_key type sales.order_id"
     },
     {
       "path": "applications/order-entry/realizations/header-detail/order-lines.tei",
