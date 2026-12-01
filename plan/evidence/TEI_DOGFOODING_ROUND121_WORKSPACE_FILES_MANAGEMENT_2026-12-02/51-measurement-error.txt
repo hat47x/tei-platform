@@ -1,0 +1,9 @@
+Attempted: edit the manifest and check the digest follows.
+
+  edited tei.workspace.yaml and dropped the tei.authoring/v1 language
+  -> WORKSPACE_LOAD_FAILED:
+     predicates.tei.md:39:1 TEI comment marks are not read by this language
+
+The cause was my verification: I changed more than the manifest, removing the
+language semantic/sales/predicates.tei.md needs. Whether the manifest digest
+follows a manifest-only edit is NOT RUN.
