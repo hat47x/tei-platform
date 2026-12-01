@@ -1,0 +1,103 @@
+name: TEI 受注確定の縦の検証（実PostgreSQL・検証専用）
+
+# #5798・#1129・#5821: 受注確定一件で、業務日付の固定、採番の確定単位、
+# 結果の三軸とCLIへの投影を実PostgreSQLで確かめる。生成コード・*.tei.md の宣言・
+# 製品E2は対象外。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-order-confirm-slice-postgres-ci.yml'
+      - 'tools/reference-order-confirm-slice/**'
+      - 'research/tei-numbering-declaration-probe-2026-11/**'
+      - 'internal/numbering/**'
+      - 'internal/failure/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-order-confirm-slice-postgres-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  order-confirm-slice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_fixture
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: tei_order_confirm_slice
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_fixture -d tei_order_confirm_slice"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      TEI_ORDER_CONFIRM_SLICE_PG_DSN: postgres://tei_fixture:local_fixture_only@127.0.0.1:5432/tei_order_confirm_slice?sslmode=disable
+    steps:
+      - name: GitHub仮統合HEADを取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Go版を確定
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: 単体試験と実PostgreSQL試験（SKIPを成功に数えない）
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./tools/reference-order-confirm-slice
+          go test -count=1 -v ./tools/reference-order-confirm-slice | tee "$RUNNER_TEMP/go-test.log"
+          ! grep -q -- '--- SKIP' "$RUNNER_TEMP/go-test.log"
+          for name in TestRealPostgresConfirmUsesTheOneBusinessDate TestRealPostgresYearlyResetFollowsTheBusinessDate \
+                      TestRealPostgresExhaustionIsABusinessRejection TestRealPostgresNotAllowedRollsTheCounterBackWithTheOrder \
+                      TestRealPostgresAllowedLeavesTheDeclaredGap TestRealPostgresConcurrentConfirmsWaitOnTheCounterRow \
+                      TestRealPostgresCLIProjection; do
+            grep -q -- "--- PASS: $name " "$RUNNER_TEMP/go-test.log"
+          done
+      - name: 別processのCLIで確定・二度目の拒否・入力不備・読取り
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ocs"
+          mkdir -p "$out"
+          go build -o "$out/ocs" ./tools/reference-order-confirm-slice
+          ocs() { "$out/ocs" "$@"; }
+          confirm=(-mode confirm -order 1001 -business-date 2026-11-24 -actor clerk-1 -tenant tenant-a -numbering-gaps not-allowed -numbering-reset yearly)
+          ocs -mode prepare
+          set +e
+          ocs "${confirm[@]}" > "$out/first.json" 2> "$out/first.err"; first=$?
+          ocs "${confirm[@]}" > "$out/second.json" 2> "$out/second.err"; second=$?
+          ocs -mode confirm -order 1002 -actor clerk-1 -tenant tenant-a -numbering-gaps not-allowed -numbering-reset yearly > "$out/nodate.json" 2> "$out/nodate.err"; nodate=$?
+          set -e
+          ocs -mode read -order 1001 > "$out/read.json"
+          ocs -mode cleanup
+          python3 - "$out" "$first" "$second" "$nodate" <<'PY'
+          import json, pathlib, sys
+          out = pathlib.Path(sys.argv[1]); first, second, nodate = map(int, sys.argv[2:5])
+          def load(name): return json.loads((out / name).read_text())
+          def ensure(cond, what):
+              if not cond: raise SystemExit("order confirm slice: " + what)
+          a, b, c, r = load("first.json"), load("second.json"), load("nodate.json"), load("read.json")
+          ensure(first == 0 and a["business"]["state"] == "confirmed" and a["business"]["orderNumber"] == "SO-2026110001", "first confirm")
+          ensure((out / "first.err").read_text() == "", "stderr on success")
+          ensure(a["numbering"]["commitUnit"] == "same-as-business" and a["numbering"]["storeKey"] == "sales.order.number|2026", "commit unit")
+          ensure(second == 3 and b["business"]["reason"] == "order-not-pending" and b["execution"]["state"] == "completed", "second confirm")
+          ensure(nodate == 2 and c["input"]["state"] == "refused" and c["execution"]["state"] == "not-started", "missing business date")
+          ensure(r["status"] == "confirmed" and r["orderNumber"] == "SO-2026110001" and r["businessDate"] == "2026-11-24", "independent read")
+          print(json.dumps({"first": first, "second": second, "missingBusinessDate": nodate, "orderNumber": r["orderNumber"]}, sort_keys=True))
+          PY
