@@ -41,6 +41,7 @@ var corpusCitedPRs = map[int]string{
 	6456: "自己記述のRead宣言を各サブコマンドが実際に出す要素型へ揃える",
 	6495: "図とcross-referenceが同じモデルから別の辺集合を出すことを固定する",
 	6505: "投影に出ない宣言済み相互参照をDECLARED_CROSS_REF_NOT_PROJECTEDで名指す",
+	6548: "矛盾する内容で宣言されたcross-referenceを警告で並記する",
 }
 
 // citedPRNumbersInCorpus returns the PR numbers cited after §33 begins.
