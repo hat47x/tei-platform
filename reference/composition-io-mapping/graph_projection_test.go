@@ -145,11 +145,58 @@ func TestPlanGraphMissingRefDoesNotGuessPort(t *testing.T) {
 func TestPlanGraphDuplicateSlotNotResolvedByFirstMatch(t *testing.T) {
 	r, p := fixture(t)
 	p.Slots = append(p.Slots, p.Slots[1])
+	p.After = []Ordering{{Before: "producer", After: "consumer", Reason: "must-follow"}}
 	got := ProjectPlanGraph(r, p)
 	if got.Verdict != composition.ProposalConflict ||
 		got.DataEdges[0].EndpointsResolved || !hasGraphDiagnostic(got, "invalid-or-duplicate-slot") {
 		t.Fatalf("duplicate local slot was silently chosen: %+v", got)
 	}
+	// Two occurrences with the same Slot ID remain two visible nodes.
+	// Neither a data mapping nor an ordering constraint can choose one.
+	if len(got.Nodes) != 3 ||
+		got.Nodes[1].SlotID != got.Nodes[2].SlotID ||
+		got.Nodes[1].ViewID == got.Nodes[2].ViewID ||
+		len(got.OrderConstraints) != 1 ||
+		got.OrderConstraints[0].EndpointsResolved ||
+		got.OrderConstraints[0].FromNodeViewID == "" ||
+		got.OrderConstraints[0].ToNodeViewID != "" {
+		t.Fatalf("duplicate slot occurrences were collapsed or guessed: %+v", got)
+	}
+}
+
+func TestPlanGraphParallelDeclaredEdgesKeepDistinctOccurrences(t *testing.T) {
+	r, p := fixture(t)
+	p.Mappings = append(p.Mappings, p.Mappings[0])
+	p.After = []Ordering{
+		{Before: "producer", After: "consumer", Reason: "first constraint"},
+		{Before: "producer", After: "consumer", Reason: "second constraint"},
+	}
+	got := ProjectPlanGraph(r, p)
+	if got.Verdict != composition.ProposalConflict ||
+		!hasGraphDiagnostic(got, "duplicate-destination") ||
+		len(got.DataEdges) != 2 || len(got.OrderConstraints) != 2 {
+		t.Fatalf("parallel declarations were lost or accepted: %+v", got)
+	}
+	a, b := got.DataEdges[0], got.DataEdges[1]
+	if a.ViewID == b.ViewID ||
+		!reflect.DeepEqual(a.Mapping, p.Mappings[0]) ||
+		!reflect.DeepEqual(b.Mapping, p.Mappings[1]) ||
+		!a.EndpointsResolved || !b.EndpointsResolved ||
+		a.FromPortViewID != b.FromPortViewID ||
+		a.ToPortViewID != b.ToPortViewID {
+		t.Fatalf("parallel data edges were collapsed or disconnected: %+v / %+v", a, b)
+	}
+	x, y := got.OrderConstraints[0], got.OrderConstraints[1]
+	if x.ViewID == y.ViewID ||
+		!x.EndpointsResolved || !y.EndpointsResolved ||
+		x.FromNodeViewID != y.FromNodeViewID ||
+		x.ToNodeViewID != y.ToNodeViewID ||
+		x.Ordering.Reason != "first constraint" ||
+		y.Ordering.Reason != "second constraint" {
+		t.Fatalf("parallel ordering constraints were collapsed: %+v / %+v", x, y)
+	}
+	// The diagram preserves the declarations, even though Inspect rejects
+	// duplicate wiring. Structural endpoints cannot authorize execution.
 }
 
 func TestPlanGraphOrderOnlyNeverInventsDataMapping(t *testing.T) {
