@@ -1,0 +1,15 @@
+Before (main 531ffee52):
+  validate      -> ok:true, warnings=0, errors=0
+  cross-reference -> dataData shows directed=true; the declared role never appears
+
+After:
+  validate -> ok:true, warnings=1
+    DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED
+    cross-reference "xref-role-conflict" (data-to-data data/order -> data/customer)
+      declares role="invented-role", but the projection derives role="" from the
+      DataRelation instead, so the declared role does not reach the projection
+    subjects = [xref-role-conflict, order, customer]
+
+  projection unchanged: {sourceId:order, targetId:customer, kind:many-to-one, directed:true}
+
+Shipped fixtures (order-system, tei-self-model): warnings=0, diagnostics=[]

@@ -84,10 +84,25 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	// A declared data-to-data reference whose endpoints resolve but whose edge no
 	// DataRelation implies, so the projection cannot show it. The endpoint is its
 	// own Data element, added after the fixtures above so their codes stay reachable.
-	model.DataElements = append(model.DataElements, DataElement{ID: "probe_endpoint", Name: "Probe endpoint"})
+	model.DataElements = append(model.DataElements,
+		DataElement{ID: "probe_endpoint", Name: "Probe endpoint"},
+		// The derived side of the conflicting pair: a relation from probe_edge_from
+		// to probe_edge_to, whose role the declaration below contradicts.
+		DataElement{ID: "probe_edge_from", Name: "From",
+			Relations: []DataRelation{{ID: "probe_rel", TargetID: "probe_edge_to", Kind: "many-to-one"}}},
+		DataElement{ID: "probe_edge_to", Name: "To"},
+	)
 	model.CrossReferences = append(model.CrossReferences, CrossReference{
 		ID: "unprojected", Kind: "data-to-data",
 		FromKind: "data", FromID: "probe_endpoint", ToKind: "data", ToID: "probe_endpoint",
+	})
+	// A declared data-to-data reference whose edge IS derived and whose role
+	// contradicts the derived entry (#6548).
+	model.CrossReferences = append(model.CrossReferences, CrossReference{
+		ID: "conflicting_role", Kind: "data-to-data",
+		FromKind: "data", FromID: "probe_edge_from",
+		ToKind: "data", ToID: "probe_edge_to",
+		Role: "not-the-derived-role",
 	})
 
 	// A CRUD definition pointing at missing subjects, one with no operation, and
