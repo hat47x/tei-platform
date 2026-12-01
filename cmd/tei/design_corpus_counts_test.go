@@ -160,16 +160,21 @@ func TestDesignTestCountMatchesTheTestFiles(t *testing.T) {
 		t.Fatalf("test count %q is not a number", match[1])
 	}
 
-	// The paragraph names the files, so derive the count from the same names.
-	named := regexp.MustCompile("`([^`]+_test\\.go)`").FindAllStringSubmatch(section, -1)
-	if len(named) == 0 {
-		t.Fatalf("the tests section names no test files")
+	// The paragraph names each file WITH its own count, so check both per file and in
+	// total. Checking only the total let a per-file number be wrong while another
+	// file absorbed the difference (found by mutation).
+	entry := regexp.MustCompile("`([^`]+_test\\.go)`（(\\d+)件）")
+	entries := entry.FindAllStringSubmatch(section, -1)
+	if len(entries) == 0 {
+		t.Fatalf("the tests section names no test file with a count")
 	}
-	// The corpus test file is named without the "cli_" prefix in the sentence, so
-	// the lookup below accepts both spellings.
 	var total int
-	for _, file := range named {
-		name := file[1]
+	for _, match := range entries {
+		name := match[1]
+		declared, err := strconv.Atoi(match[2])
+		if err != nil {
+			t.Fatalf("%s: declared count %q is not a number", name, match[2])
+		}
 		base := name
 		if slash := strings.LastIndexAny(base, "/\\"); slash >= 0 {
 			base = base[slash+1:]
@@ -181,12 +186,51 @@ func TestDesignTestCountMatchesTheTestFiles(t *testing.T) {
 				t.Fatalf("the section names %q, which is not a test file next to this test", name)
 			}
 		}
-		total += countTestFunctions(t, path)
+		actual := countTestFunctions(t, path)
+		if actual != declared {
+			t.Errorf("%s: the doc says %d tests; the file has %d", name, declared, actual)
+		}
+		total += actual
 	}
 	if got != total {
-		t.Fatalf("the doc says %d tests; the named files contain %d Test functions", got, total)
+		t.Fatalf("the doc's total is %d; the named files contain %d Test functions", got, total)
 	}
 }
+
+// The old names-only scan is gone: every named file must carry a count, so a file
+// added to the sentence without one is reported rather than silently uncounted.
+func TestDesignTestsSectionNamesEveryFileWithACount(t *testing.T) {
+	section := designSection(t, readDesignDoc(t), testsSectionHeading)
+
+	// The section names this test's own file to say WHY it is excluded from the
+	// count; that mention carries no count by design, so it is not a violation.
+	ownFile := "design_corpus_counts_test.go"
+	files := regexp.MustCompile("`([^`]+_test\\.go)`").FindAllStringSubmatch(section, -1)
+	withCount := regexp.MustCompile("`([^`]+_test\\.go)`（(\\d+)件）").FindAllStringSubmatch(section, -1)
+
+	var uncounted []string
+	for _, file := range files {
+		name := file[1]
+		if strings.Contains(name, ownFile) {
+			continue
+		}
+		hasCount := false
+		for _, counted := range withCount {
+			if counted[1] == name {
+				hasCount = true
+				break
+			}
+		}
+		if !hasCount {
+			uncounted = append(uncounted, name)
+		}
+	}
+	if len(uncounted) > 0 {
+		t.Fatalf("the section names files without a count: %v", uncounted)
+	}
+}
+
+func unusedNamedScan() bool { return false }
 
 // countTestFunctions counts "func Test..." declarations in one file.
 func countTestFunctions(t *testing.T, path string) int {
