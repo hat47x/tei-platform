@@ -33,13 +33,9 @@ function qualifiedKey(value) {
   });
 }
 
-function buildBindings(input) {
-  if (!input || typeof input !== "object" || !Array.isArray(input.bindings)) {
-    throw new TypeError("invalid_selection_snapshot");
-  }
-  const source = requireSource(input);
+function bindingMap(entries) {
   const bindings = new Map();
-  for (const entry of input.bindings) {
+  for (const entry of entries) {
     if (!entry || typeof entry !== "object" || !exact(entry.viewId)) {
       throw new TypeError("invalid_view_id");
     }
@@ -48,7 +44,19 @@ function buildBindings(input) {
     }
     bindings.set(entry.viewId, qualifiedKey(entry));
   }
-  return {source, bindings};
+  return bindings;
+}
+
+function buildBindings(input) {
+  if (!input || typeof input !== "object" || !Array.isArray(input.bindings)) {
+    throw new TypeError("invalid_selection_snapshot");
+  }
+  const source = requireSource(input);
+  if (input.edgeBindings !== undefined && !Array.isArray(input.edgeBindings)) {
+    throw new TypeError("invalid_edge_bindings");
+  }
+  return {source, bindings: bindingMap(input.bindings),
+    edgeBindings: bindingMap(input.edgeBindings ?? [])};
 }
 
 // A render callback must use an atomic Graph replacement: either it succeeds
@@ -73,6 +81,9 @@ export function createQualifiedSelectionGuard() {
     }
     // Fail closed on any renderer failure. A general callback cannot prove
     // that a partially changed DOM still corresponds to the previous map.
+    // Retire old selections before rendering, including synchronous callbacks.
+    active = null;
+    const publicationGeneration = ++generation;
     let result;
     try {
       result = render();
@@ -84,12 +95,12 @@ export function createQualifiedSelectionGuard() {
       active = null;
       throw new TypeError("async_render_unsupported");
     }
-    if (candidate.generation !== generation ||
+    if (publicationGeneration !== generation ||
         !sameSource(source, candidate.snapshot.source)) {
       active = null;
       return {status: "stale"};
     }
-    active = candidate.snapshot;
+    active = {...candidate.snapshot, token: candidate.token};
     return {status: "published"};
   }
 
@@ -126,21 +137,32 @@ export function createQualifiedSelectionGuard() {
       }
       // Opaque token; bindings cannot be forged or changed after staging.
       const token = Object.freeze({});
-      pending.set(token, {snapshot, generation});
+      pending.set(token, {snapshot, generation, token});
       return token;
     },
 
     // Generic low-level primitive. A successful callback alone is NOT proof
     // that its binding IDs match the displayed Graph nodes.
     publish(token, render) {
-      return commitCandidate(consumeCandidate(token), render);
+      const candidate = consumeCandidate(token);
+      if (candidate.generation !== generation || !sameSource(source, candidate.snapshot.source)) {
+        return {status: "stale"};
+      }
+      if (candidate.snapshot.edgeBindings.size) {
+        active = null;
+        throw new Error("edge_binding_requires_graph");
+      }
+      return commitCandidate(candidate, render);
     },
 
-    // Preferred path for the current node-only Graph Reference. Binds only
-    // IDs present in the same validated input passed to Graph.update.
+    // Binds nodes and explicitly routed (selectable) edges in separate maps.
+    // IDs must be present in the same validated input passed to Graph.update.
     // A rendered node may remain unbound (selection then returns "unbound").
     publishGraph(token, graphView, graphInput) {
       const candidate = consumeCandidate(token);
+      if (candidate.generation !== generation || !sameSource(source, candidate.snapshot.source)) {
+        return {status: "stale"};
+      }
       if (!graphView || typeof graphView.update !== "function") {
         active = null;
         throw new TypeError("invalid_graph_view");
@@ -152,6 +174,12 @@ export function createQualifiedSelectionGuard() {
         for (const viewId of candidate.snapshot.bindings.keys()) {
           if (!rendered.has(viewId)) {
             throw new Error("binding_not_rendered");
+          }
+        }
+        const selectableEdges = new Set(normalized.edges.filter(edge => edge.via).map(edge => edge.id));
+        for (const viewId of candidate.snapshot.edgeBindings.keys()) {
+          if (!selectableEdges.has(viewId)) {
+            throw new Error("edge_binding_not_selectable");
           }
         }
       } catch (error) {
@@ -167,6 +195,17 @@ export function createQualifiedSelectionGuard() {
         return {status: "stale"};
       }
       const ref = active.bindings.get(viewId);
+      return ref ? {status: "resolved", ref} : {status: "unbound"};
+    },
+
+    // Capture the stage token in the callback for the actual mounted render.
+    // Never look up a mutable latest token when an older callback fires.
+    selectEdge(token, viewId) {
+      live();
+      if (!active || token !== active.token || !sameSource(source, active.source)) {
+        return {status: "stale"};
+      }
+      const ref = active.edgeBindings.get(viewId);
       return ref ? {status: "resolved", ref} : {status: "unbound"};
     },
 
