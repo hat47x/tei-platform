@@ -1,4 +1,4 @@
-﻿// Snapshot-only adapter for #1849's exact single workbench entry.
+// Snapshot-only adapter for #1849's exact single workbench entry.
 // Does not edit the #Work branch or create a second UI registry/Host client.
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -105,6 +105,10 @@ const WORKBENCH_FOREGROUND_OPEN_CLOSURE = Object.freeze({
   'reference/tei-studio-workbench/index.html': 'a5bd1d2aac58e5c607aaa805a975ddcf0891813f',
 });
 
+// #6091: new Graph input at an exact source revision; keep all historical
+// pins unchanged. Consumer evidence is checked separately.
+export const WORKBENCH_OCCURRENCE_HEAD = 'e684fb3b27ef118a50b25789c73c1974c63036ba';
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -117,61 +121,68 @@ export const WORKBENCH_PINS = Object.freeze([
     commandHead: 'a97046d513eabdada86542e95553eaf450173c3e',
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760'}),
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6'}),
   Object.freeze({head: WORKBENCH_PR1_HEAD, mainBlob: WORKBENCH_PR1_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760'}),
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6'}),
   Object.freeze({head: WORKBENCH_NATIVE_HEAD, mainBlob: WORKBENCH_NATIVE_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
     closureBlobs: WORKBENCH_NATIVE_CLOSURE}),
   Object.freeze({head: WORKBENCH_GENERATED_READER_HEAD,
     mainBlob: WORKBENCH_GENERATED_READER_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
     closureBlobs: WORKBENCH_GENERATED_READER_CLOSURE}),
   Object.freeze({head: WORKBENCH_REQUIRED_FIELDS_READER_HEAD,
     mainBlob: WORKBENCH_GENERATED_READER_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
     closureBlobs: WORKBENCH_REQUIRED_FIELDS_READER_CLOSURE}),
   Object.freeze({head: WORKBENCH_PIN_INSPECTION_TESTS_HEAD,
     mainBlob: WORKBENCH_GENERATED_READER_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
     closureBlobs: WORKBENCH_PIN_INSPECTION_TESTS_CLOSURE}),
   Object.freeze({head: WORKBENCH_REQUIRED_PREVIEW_HEAD,
     mainBlob: WORKBENCH_REQUIRED_PREVIEW_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
     closureBlobs: WORKBENCH_REQUIRED_PREVIEW_CLOSURE}),
   Object.freeze({head: WORKBENCH_REQUIRED_EVIDENCE_HEAD,
     mainBlob: WORKBENCH_REQUIRED_EVIDENCE_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
     closureBlobs: WORKBENCH_REQUIRED_EVIDENCE_CLOSURE}),
   Object.freeze({head: WORKBENCH_REQUIRED_EVIDENCE_SOURCE_RELOCATION_HEAD,
     mainBlob: WORKBENCH_REQUIRED_EVIDENCE_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
-    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
     closureBlobs: WORKBENCH_REQUIRED_EVIDENCE_SOURCE_RELOCATION_CLOSURE}),
   Object.freeze({head: WORKBENCH_FOREGROUND_OPEN_HEAD,
+    mainBlob: WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: '436c7d07c56802dbbc6d1dfeb1251470fca75cf6',
+    closureBlobs: WORKBENCH_FOREGROUND_OPEN_CLOSURE}),
+  Object.freeze({head: WORKBENCH_OCCURRENCE_HEAD,
     mainBlob: WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
     commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
     commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
@@ -201,13 +212,18 @@ export function inspectWorkbenchImports(source) {
   }
   return true;
 }
-export function pinnedWorkbenchRevision(source) {
+export function pinnedWorkbenchRevision(source, graphSource) {
   const blob = gitBlobSHA(source);
-  // Several pins may share main.ts when only its closure changed; the newest
-  // qualified one is the candidate, and its closure is then checked exactly.
+  // Source-only lookup identifies the latest candidate, not its qualification.
   const matched = WORKBENCH_PINS.findLast(pin => pin.mainBlob === blob);
   if (!matched) throw new Error('workbench_revision_mismatch');
-  return matched;
+  if (graphSource === undefined || !matched.graphBlob) return matched;
+  // The same main.ts can have multiple Graph revisions. Select the newest
+  // candidate for the actual Graph bytes, then still verify its entire closure.
+  const graphBlob = gitBlobSHA(graphSource);
+  const exact = WORKBENCH_PINS.findLast(pin => pin.mainBlob === blob && pin.graphBlob === graphBlob);
+  if (!exact) throw new Error('graph_revision_mismatch');
+  return exact;
 }
 // Verify actual source assets in the snapshot, not only their documented
 // commit labels. The new Workbench requires Command's context-aware API.
@@ -278,14 +294,15 @@ async function main() {
     readFile(join(generatedDir, 'ui.generated.d.mts'), 'utf8'),
     readFile(join(generatedDir, 'ui.provenance.json'), 'utf8'),
   ]);
-  const pin = pinnedWorkbenchRevision(original);
+  const preliminary = pinnedWorkbenchRevision(original);
+  const graphSource = preliminary.graphBlob
+    ? await readFile(resolve(dirname(sourcePath), '../tei-studio-graph/graph.ts'), 'utf8')
+    : undefined;
+  const pin = pinnedWorkbenchRevision(original, graphSource);
   const commandSource = await readFile(
     resolve(dirname(sourcePath), '../tei-studio-command/command.ts'), 'utf8');
   const responsesSource = pin.responsesBlob
     ? await readFile(join(dirname(sourcePath), 'responses.ts'), 'utf8')
-    : undefined;
-  const graphSource = pin.graphBlob
-    ? await readFile(resolve(dirname(sourcePath), '../tei-studio-graph/graph.ts'), 'utf8')
     : undefined;
   const closureSources = pin.closureBlobs
     ? Object.fromEntries(await Promise.all(Object.keys(pin.closureBlobs).map(async path =>
