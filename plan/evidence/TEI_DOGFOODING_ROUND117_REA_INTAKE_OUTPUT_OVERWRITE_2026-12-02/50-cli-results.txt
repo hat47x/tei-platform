@@ -1,0 +1,26 @@
+Before (main 55936a66d):
+
+  rea-intake -output <same path as -evidence>
+    -> ok:true
+    evidence digest 07b9d66fea419a4a -> d3c87ba2f3be2c27   (input destroyed)
+
+  rea-candidates -output <same path as -evidence>
+    -> ok:false, CANDIDATE_OUTPUT_WRITE_FAILED
+       "create new candidate output without overwrite: ... file exists"
+    evidence digest unchanged
+
+After:
+
+  rea-intake -output = -evidence
+    -> ok:false, OUTPUT_WRITE_FAILED
+       "<evidence> is the evidence this command read; the review packet must not overwrite it"
+    evidence digest unchanged
+
+  same file spelled differently (-evidence evidence.json -output ./evidence.json)
+    -> ok:false, OUTPUT_WRITE_FAILED ; digest unchanged
+
+  an existing unrelated destination
+    -> ok:false, OUTPUT_WRITE_FAILED "... already exists ..." ; content preserved
+
+  a new path
+    -> ok:true ; packet written with schemaVersion
