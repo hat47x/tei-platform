@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -294,10 +295,15 @@ func prepareProcedureAuthoringWorkspace(t *testing.T, repoRoot string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(string(manifest), "\n") {
-		manifest = append(manifest, '\n')
+	// The root belongs in `sources:`, not at the end of the file: the reference
+	// manifest now ends with `implementations:`, and a list item written after
+	// it would be read as an implementation entry.
+	const sourceAnchor = "sources:\n"
+	if !strings.Contains(string(manifest), sourceAnchor) {
+		t.Fatal("the copied manifest does not state any sources")
 	}
-	manifest = append(manifest, []byte("  - procedures\n")...)
+	manifest = bytes.Replace(manifest, []byte(sourceAnchor),
+		[]byte(sourceAnchor+"  - procedures\n"), 1)
 	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
