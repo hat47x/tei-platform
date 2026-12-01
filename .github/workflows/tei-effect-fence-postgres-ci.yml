@@ -162,19 +162,11 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -n "$PG_CONTAINER"
-          # 新規DBだけを使う。既存DBや外部DBへDDLを送らない。
           docker exec "$PG_CONTAINER" createdb -U tei tei_mdp_e2e
           test -n "$TEI_MDP_PG_DSN"
           test "$TEI_MDP_PG_CONFIRM_ISOLATED" = tei_mdp_e2e
           log="$RUNNER_TEMP/occurrence-move-go-test.log"
-          go test -count=1 -v -timeout 5m -run '^TestOccurrenceMoveWithBothSetGuardsAndReceipt
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
- ./reference/model-driven-pattern/verification | tee "$log"
+          go test -count=1 -v -timeout 5m -run '^TestOccurrenceMoveWithBothSetGuardsAndReceipt$' ./reference/model-driven-pattern/verification | tee "$log"
           grep -Eq '^--- PASS: TestOccurrenceMoveWithBothSetGuardsAndReceipt \(' "$log"
           if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo 'unexpected SKIP or FAIL in occurrence move test' >&2
