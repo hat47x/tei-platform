@@ -532,6 +532,17 @@ func Validate(w ir.World) []Diagnostic {
 				c.Storage == persistence.StorageDateTimeTZ && semantic.IsCalendarDateType(semanticTypes, attribute.TypeRef) {
 				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT", "persistence mapping %s stores attribute %s, a calendar date, as %s, a moment in time; which day a moment falls on depends on a time zone the record does not hold. Store it as %s, or as %s or %s in the form YYYY-MM-DD on a database with no day type, or declare the attribute as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageDate, persistence.StorageVarchar, persistence.StorageText))
 			}
+			// A moment in time stored as a day column loses its time of day:
+			// PostgreSQL and MySQL keep only the date part, and which date that
+			// is depends on the session's time zone. Measured on PostgreSQL
+			// 17.12: writing 2026-04-01T23:30:00Z into a `date` column stored
+			// 2026-04-01 in a UTC session and 2026-04-02 in an Asia/Tokyo
+			// session. The record would then hold a different day depending on
+			// where it was written, and no column can state which zone it meant.
+			if attribute, known := semanticAttributeByID[c.Attribute]; known &&
+				c.Storage == persistence.StorageDate && semantic.IsMomentType(semanticTypes, attribute.TypeRef) {
+				out = append(out, errd("PERSISTENCE_MOMENT_STORED_AS_DATE", "persistence mapping %s stores attribute %s, a moment in time, as %s, a calendar day; a day column keeps no time of day and no time zone, so which day a moment falls on depends on the zone the write ran in. Store it as %s, which keeps the moment, or declare the attribute as a calendar date", m.ID, c.Attribute, c.Storage, persistence.StorageDateTimeTZ))
+			}
 			// A calendar date stored as a number has no day either: 20260401
 			// and 2026-04-01 are the same date only in a convention this column
 			// does not state, and the reader of the column cannot tell which
