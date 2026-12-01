@@ -21,6 +21,7 @@ import (
 	"tei/internal/driver"
 	"tei/internal/effectlog"
 	"tei/internal/execution"
+	"tei/internal/failure"
 	"tei/internal/runlog"
 	"tei/internal/security/effectcommit"
 	"tei/internal/security/effectcommit/commandadapter"
@@ -746,9 +747,20 @@ func TestRealPGLaterStepFailureCompensatesInDeclaredOrderAndRecordsCompensationF
 		t.Fatalf("the first step's effect is missing: available=%d", h.available(t))
 	}
 
+	// A compensation that fails is recorded, and a partially applied run is
+	// reported as such: `compensationFailure` returns COMPENSATION_PARTIAL when
+	// some records succeeded and others did not (plan/evidence
+	// XTEA_LOWCODE_PARTIAL_SUCCESS_CONNECTION_2026-11.md).
 	compensations, err := execution.Compensate(ctx, h.invoker, h.observer, h.effects, rpgApplication, h.rules, failed, nil, nil)
-	if err != nil {
-		t.Fatalf("a compensation that fails is recorded, not returned: %v", err)
+	var partial *failure.PartialError
+	if !errors.As(err, &partial) {
+		t.Fatalf("a partially applied compensation must be reported as partial: %v", err)
+	}
+	if partial.Code != "COMPENSATION_PARTIAL" {
+		t.Fatalf("partial compensation code=%q, want COMPENSATION_PARTIAL", partial.Code)
+	}
+	if !strings.Contains(partial.Error(), "2 of 3") {
+		t.Fatalf("the partial message must state what was applied: %v", partial)
 	}
 	if want := []string{"sales.fulfil.undo_a", "sales.fulfil.undo_c", "sales.fulfil.audit_b"}; !reflect.DeepEqual(rpgRuleIDs(compensations), want) {
 		t.Fatalf("compensations ran out of the declared order or were skipped: %v want %v", rpgRuleIDs(compensations), want)
