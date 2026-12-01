@@ -128,3 +128,42 @@ func TestReadWorkspaceRuleDependenciesRejectsActualSourceChange(t *testing.T) {
 		t.Fatal("Source-only edit must change the Source revision and bound fingerprints")
 	}
 }
+
+func TestValidateRuleDependencyProjectionRejectsInconsistentProviderResponse(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	ruleID := core.CanonicalID("sales.order.lines.line_number_unique")
+	cases := []struct {
+		name   string
+		change func(*RuleDependencyInspection)
+	}{
+		{"other direct rule", func(v *RuleDependencyInspection) { v.Direct.Reads.Rule = "sales.order_line.quantity_positive" }},
+		{"unsupported scope", func(v *RuleDependencyInspection) { v.DependencyScope = "transitive" }},
+		{"claimed closure", func(v *RuleDependencyInspection) { v.TransitiveStatus = "complete" }},
+		{"missing revision", func(v *RuleDependencyInspection) { v.ModelRevision = "" }},
+		{"wrong snapshot", func(v *RuleDependencyInspection) { v.Inspection.SnapshotFingerprint = "sha256:other" }},
+		{"unindexed", func(v *RuleDependencyInspection) { v.Inspection.SourceStatus = "not-indexed" }},
+		{"other source subject", func(v *RuleDependencyInspection) { v.Inspection.Sources.Subject.ID = "sales.other" }},
+		{"wrong role", func(v *RuleDependencyInspection) { v.Direct.Declaration.Role = sourceindex.RoleDerived }},
+		{"wrong declaration", func(v *RuleDependencyInspection) { v.Direct.Declaration.Range.Start.Line++ }},
+		{"missing definition", func(v *RuleDependencyInspection) { v.Inspection.Sources.References = nil }},
+		{"duplicate definition", func(v *RuleDependencyInspection) {
+			v.Inspection.Sources.References = append(v.Inspection.Sources.References, v.Direct.Declaration)
+		}},
+		{"missing artifact", func(v *RuleDependencyInspection) { v.Inspection.Sources.Artifacts = nil }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadWorkspaceRuleDependencies(root, ruleID, InspectOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ValidateRuleDependencyProjection(ruleID, got); err != nil {
+				t.Fatalf("valid reference projection rejected: %v", err)
+			}
+			tc.change(&got)
+			if err := ValidateRuleDependencyProjection(ruleID, got); err == nil {
+				t.Fatal("inconsistent projection accepted")
+			}
+		})
+	}
+}
