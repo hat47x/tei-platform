@@ -297,7 +297,31 @@ func prepareProcedureAuthoringWorkspace(t *testing.T, repoRoot string) string {
 	if !strings.HasSuffix(string(manifest), "\n") {
 		manifest = append(manifest, '\n')
 	}
-	manifest = append(manifest, []byte("  - procedures\n")...)
+	// The reference manifest also carries `languages:` and `implementations:`
+	// sections after its `sources:` list, so appending to the end would add the
+	// root to `implementations:` and the load refuses an unknown entry there.
+	// Insert it after the last source root instead.
+	// The root goes at the end of the `sources:` section, which is the only place
+	// a root can be stated. Walking line by line keeps the `languages:` entries
+	// (`  - tei.authoring/v1`) from being mistaken for a root.
+	lines := strings.Split(string(manifest), "\n")
+	insideSources := false
+	lastRoot := -1
+	for index, line := range lines {
+		switch {
+		case strings.TrimSpace(line) == "sources:":
+			insideSources = true
+		case insideSources && strings.HasPrefix(line, "  - "):
+			lastRoot = index
+		case insideSources && strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "  - "):
+			insideSources = false
+		}
+	}
+	if lastRoot < 0 {
+		t.Fatal("the reference Workspace manifest names no source root to extend")
+	}
+	lines = append(lines[:lastRoot+1], append([]string{"  - procedures"}, lines[lastRoot+1:]...)...)
+	manifest = []byte(strings.Join(lines, "\n"))
 	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
