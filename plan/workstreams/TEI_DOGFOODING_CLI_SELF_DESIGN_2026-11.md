@@ -4681,3 +4681,40 @@ tei scenario generate/translate/run/check -h -> すべて同じ                e
 ### 位置付け
 
 **「約束したエラーコードが出ていない」問題を見つけた回**である。実装にはコードも試験もあったが、**順序が違っていた**ため、出荷 fixture では現れなかった。**試験のフィクスチャが実物より薄い**（unknown member を持たない）ことが、この種の見落しを生む。
+
+## 122. 第121ラウンド（2026-12-02）: workspace-files の「読む/読まない」と manifest digest の主張を実CLIで検証した
+
+未使用の面 `workspace-files` を使い、**管理対象ファイルの一覧**と `readByLoader`・manifest digest の正確さを検証した。**欠陥は見つからなかった。** 生出力は[第121ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND121_WORKSPACE_FILES_MANAGEMENT_2026-12-02/README.md)にある。
+
+### readByLoader は実体に基づく
+
+`reference/workspace` の60ファイル: **true 59件・false 1件**。false は `databases/sales-core/README.md` のみ。
+
+**決定的な検査: `readByLoader` は拡張子ではなく実体を見る。**
+
+| ファイル | extension | readByLoader | 正しいか |
+| --- | --- | --- | --- |
+| `semantic/sales/predicates.tei.md` | `.md` | **true** | 正しい（言語が読む定義 source） |
+| `databases/sales-core/README.md` | `.md` | **false** | 正しい（散文で定義 source でない） |
+
+拡張子 `.md` を機械的に「読まない」とする実装なら `predicates.tei.md` も false になっていた。
+
+### 追加した未読ファイルは黙って落ちない
+
+source root に読み込まれないファイルを4件追加したところ、**4件すべてが `readByLoader: false` で一覧に載り**、extension も正しく出た。「管理対象なのにどの言語も読まない」ファイルが一覧から消えることはない。
+
+### readByLoader:true は「正しい」という意味ではない
+
+故意に不正な `semantic/broken.tei` を置いたところ、`workspace-files` は `readByLoader: true` を返し、`validate` は `DUPLICATE_SEMANTIC_ELEMENT`・`UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE` を artifact path と byte range 付きで報告した。**この2つは矛盾していない。** `readByLoader` は「読まれる」であり「正しい」ではない。
+
+### manifest digest は manifest だけを見る
+
+baseline では報告値と実際の sha が一致し、**source を1件追加しても動かなかった。** digest が見ているのは `tei.workspace.yaml` だけで、source 集合ではない。
+
+### 途中で自分の検証が1件誤りを生んだ
+
+「manifest 自体を編集したら digest が追従するか」を試したところ `WORKSPACE_LOAD_FAILED` になった。**原因は私が language の宣言まで落としたから**（`predicates.tei.md` は `tei.authoring/v1` を要する）。manifest 編集の追従自体は未検証のままとして記録する。
+
+### 位置付け
+
+**「一覧が実体を正しく報じているか」を確認した回**である。この種の別ファイルは `.md` 1種なので、機械的な拡張子判定でも今回の fixture では見分けが付く — それでも実装は内容で判別していた。
