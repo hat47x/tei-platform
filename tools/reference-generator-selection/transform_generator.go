@@ -213,11 +213,7 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 	if err != nil {
 		return CandidateManifest{}, err
 	}
-	type outputFile struct {
-		name    string
-		content []byte
-	}
-	writes := []outputFile{
+	writes := []transformOutputFile{
 		{"main.go", target},
 		{transformSourceFile, sourceRaw},
 		{transformInputFile, input},
@@ -227,25 +223,57 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 		if err != nil {
 			return CandidateManifest{}, err
 		}
-		writes = append(writes, outputFile{"input-record.json", inputRecord}, outputFile{"codegen-manifest.json", codegenManifest})
+		writes = append(writes, transformOutputFile{"input-record.json", inputRecord}, transformOutputFile{"codegen-manifest.json", codegenManifest})
 	}
-	writes = append(writes, outputFile{"candidate.json", append(manifestRaw, '\n')})
-	if err := os.MkdirAll(filepath.Dir(opts.OutDir), 0o755); err != nil {
+	writes = append(writes, transformOutputFile{"candidate.json", append(manifestRaw, '\n')})
+	if err := writeTransformDirectory(opts.OutDir, writes); err != nil {
 		return CandidateManifest{}, err
-	}
-	if err := os.Mkdir(opts.OutDir, 0o755); err != nil {
-		if os.IsExist(err) {
-			return CandidateManifest{}, fmt.Errorf("output directory already exists: %s", opts.OutDir)
-		}
-		return CandidateManifest{}, err
-	}
-	for _, write := range writes {
-		if err := os.WriteFile(filepath.Join(opts.OutDir, write.name), write.content, 0o644); err != nil {
-			_ = os.RemoveAll(opts.OutDir)
-			return CandidateManifest{}, err
-		}
 	}
 	return manifest, nil
+}
+
+type transformOutputFile struct {
+	name    string
+	content []byte
+}
+
+func writeTransformDirectory(out string, writes []transformOutputFile) error {
+	out = filepath.Clean(out)
+	parent := filepath.Dir(out)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	// Existing output remains immutable. Replacing a live nonempty directory
+	// would require a separate, reader-compatible publication mechanism.
+	checkDestination := func() error {
+		if _, err := os.Lstat(out); !os.IsNotExist(err) {
+			if err == nil {
+				return fmt.Errorf("output directory already exists: %s", out)
+			}
+			return err
+		}
+		return nil
+	}
+	if err := checkDestination(); err != nil {
+		return err
+	}
+	staged, err := os.MkdirTemp(parent, ".tei-transform-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staged)
+	for _, write := range writes {
+		if err := os.WriteFile(filepath.Join(staged, write.name), write.content, 0o644); err != nil {
+			return err
+		}
+	}
+	if err := os.Chmod(staged, 0o755); err != nil {
+		return err
+	}
+	if err := checkDestination(); err != nil {
+		return err
+	}
+	return os.Rename(staged, out)
 }
 
 // VerifyTransformCandidate re-evaluates the Generator Source stored in a
