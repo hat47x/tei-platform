@@ -462,6 +462,13 @@ func detailSetFor(world ir.World, header semantic.Data, inputs []string, binding
 				// that does not exist.
 				out.DigestInput = detailDigestInput
 			}
+			// A capability can declare that its executions must carry an
+			// operation identity and a confirmed-result record. The contract
+			// reports the requirement; it does not claim the binding records one.
+			if capability, ok := capabilityFor(world, core.CanonicalID(bindingID)); ok && capability.Receipt == semantic.ReceiptRequired {
+				out.Receipt = true
+				out.ReceiptReason = "the bound capability declares receipt required; the declaration requires the binding to carry an operation identity and a confirmed-result record, and is not evidence that it does"
+			}
 		}
 		// Rules about all the rows of this relation are the detail set's rules.
 		for _, namespace := range world.Semantics {

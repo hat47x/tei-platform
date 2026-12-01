@@ -467,6 +467,28 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 **この変更が既存の限界試験の前提を変えた。** U11の反例（ヘッダだけの比較では明細だけの変更を見落とす）とU10の反例（規則の宣言だけでは重複を止めない）は、**防具を宣言しないWorld**での観測である。参照Workspaceが`detailGuard digest`を宣言したため、両試験は明示的に防具なしのWorldを組んで観測する形へ直した。世界の宣言と、その世界で何が観測できるかは別である。
 
+### 7.17 確定記録の要求も能力の宣言として読む（2026-12-02 追加）
+
+```text
+capability school.enrollment.save_all {
+    input enrollment school.enrollment
+    outcome saved school.course
+    outcome conflict school.course
+    effect update school.course
+    detailGuard digest
+    receipt required
+}
+```
+
+| 能力の宣言 | `guard` | `digestInput` | `receipt` |
+| --- | --- | --- | --- |
+| 無し | `not-derived`＋理由 | 空 | `false`＋理由 |
+| `detailGuard digest` | `digest`＋理由 | `detail_digest` | `false`＋理由 |
+| `receipt required` | `not-derived`＋理由 | 空 | `true`＋理由 |
+| 両方 | `digest`＋理由 | `detail_digest` | `true`＋理由 |
+
+**2つの要求は独立である。** 防具を宣言しても確定記録は付かず、確定記録を宣言しても防具は付かない（`TestDeclaringOneRequirementDoesNotImplyTheOther`）。どちらも**bindingへの要求**であり、bindingが実際に満たす証拠ではない。`receipt: true`は「確定記録を残すこと」を要求する宣言であって、記録そのものではない。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

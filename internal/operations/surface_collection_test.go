@@ -262,7 +262,54 @@ func TestCollectionContractReadsADeclaredDetailGuard(t *testing.T) {
 	}
 }
 
-// TestSingleDataContractCarriesNoDetailSet fixes the other side: a contract for one
+// TestCollectionContractReadsADeclaredReceipt fixes the receipt half of U9: a
+// capability that declares `receipt required` is reported as requiring an
+// operation identity and a confirmed-result record, while the contract keeps
+// clear that the declaration is not a record.
+func TestCollectionContractReadsADeclaredReceipt(t *testing.T) {
+	world := collectionTestWorld(true)
+	world.Semantics[0].Capabilities[0].Receipt = semantic.ReceiptRequired
+	contract, err := BuildOperationContract(world, "order_entry", "order_entry.save_collection.sales.order")
+	if err != nil {
+		t.Fatalf("build the collection contract: %v", err)
+	}
+	if contract.DetailSet == nil || !contract.DetailSet.Receipt {
+		t.Fatalf("declared receipt was not read: %+v", contract.DetailSet)
+	}
+	if contract.DetailSet.ReceiptReason == "" {
+		t.Fatalf("the declared receipt carries no qualification")
+	}
+	// Declaring a receipt does not invent a guard: the two are separate
+	// requirements, and only the one that was declared is reported.
+	if contract.DetailSet.Guard != "not-derived" {
+		t.Fatalf("declaring a receipt also changed the guard to %q", contract.DetailSet.Guard)
+	}
+}
+
+// TestDeclaringOneRequirementDoesNotImplyTheOther fixes the pair as independent.
+func TestDeclaringOneRequirementDoesNotImplyTheOther(t *testing.T) {
+	guardOnly := collectionTestWorld(true)
+	guardOnly.Semantics[0].Capabilities[0].DetailGuard = semantic.DetailGuardDigest
+	contract, err := BuildOperationContract(guardOnly, "order_entry", "order_entry.save_collection.sales.order")
+	if err != nil {
+		t.Fatalf("build the guard-only contract: %v", err)
+	}
+	if contract.DetailSet.Receipt {
+		t.Fatalf("a digest guard implied a receipt")
+	}
+
+	receiptOnly := collectionTestWorld(true)
+	receiptOnly.Semantics[0].Capabilities[0].Receipt = semantic.ReceiptRequired
+	contract, err = BuildOperationContract(receiptOnly, "order_entry", "order_entry.save_collection.sales.order")
+	if err != nil {
+		t.Fatalf("build the receipt-only contract: %v", err)
+	}
+	if contract.DetailSet.DigestInput != "" {
+		t.Fatalf("a receipt implied a digest input %q", contract.DetailSet.DigestInput)
+	}
+}
+
+// TestSingleDataContractCarriesNoDetailSet// TestSingleDataContractCarriesNoDetailSet fixes the other side: a contract for one
 // Data must not grow an empty detail-set section that reads like a declaration.
 func TestSingleDataContractCarriesNoDetailSet(t *testing.T) {
 	contract, err := BuildOperationContract(collectionTestWorld(true), "order_entry", "order_entry.update.sales.order")

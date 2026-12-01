@@ -417,6 +417,10 @@ func skipSemanticCapabilityBody(lx *Lexer) error {
 			if _, err := expectLexerIdent(lx, "semantic capability outcome payload type"); err != nil {
 				return err
 			}
+		case "receipt":
+			if _, err := expectLexerIdent(lx, "semantic capability receipt"); err != nil {
+				return err
+			}
 		case "detailGuard":
 			if _, err := expectLexerIdent(lx, "semantic capability detail guard"); err != nil {
 				return err

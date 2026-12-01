@@ -408,6 +408,10 @@ type Capability struct {
 	// write wins is acceptable. The declaration is a requirement on the binding,
 	// not proof that the binding implements it.
 	DetailGuard DetailGuardKind `json:"detailGuard,omitempty"`
+	// Receipt declares that an execution of this capability must carry an
+	// operation identity and a confirmed-result record. Like DetailGuard, it is a
+	// requirement on the binding, not proof that the binding records one.
+	Receipt ReceiptKind `json:"receipt,omitempty"`
 	// EmptyPolicy is the Owner-declared handling of an empty target set for
 	// this business action. Empty means "not declared; use the business-type
 	// default" (see EffectiveEmptyPolicy).
@@ -424,6 +428,18 @@ const (
 )
 
 func (k DetailGuardKind) Valid() bool { return k == DetailGuardDigest }
+
+// ReceiptKind names a declared requirement that an execution carries an
+// operation identity and a confirmed-result record.
+type ReceiptKind string
+
+const (
+	// ReceiptRequired requires the binding to carry an OperationID and a
+	// confirmed-result record that a later retry or lookup can consult.
+	ReceiptRequired ReceiptKind = "required"
+)
+
+func (k ReceiptKind) Valid() bool { return k == ReceiptRequired }
 
 // EffectRule declares a side effect that runs around a capability, and where it
 // runs. It does not change what the capability returns.
