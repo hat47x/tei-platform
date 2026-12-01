@@ -20,6 +20,9 @@ type RuleDependencyInspection struct {
 	Inspection       SubjectInspection            `json:"inspection"`
 	ModelRevision    string                       `json:"modelRevision"`
 	Direct           workspace.RuleReadInspection `json:"direct"`
+	// OperatorDeclaration is the selected declaration from the same loaded World.
+	// It is not an implementation selection or proof of a Provider read.
+	OperatorDeclaration *semantic.Operator `json:"operatorDeclaration,omitempty"`
 	DependencyScope  string                       `json:"dependencyScope"`
 	TransitiveStatus string                       `json:"transitiveStatus"`
 }
@@ -61,7 +64,26 @@ func ReadWorkspaceRuleDependencies(root string, ruleID core.CanonicalID, options
 	if err != nil {
 		return RuleDependencyInspection{}, err
 	}
+	var operator *semantic.Operator
+	if direct.Reads.Kind == semantic.ValidationOperator {
+		for _, namespace := range loaded.World.Semantics {
+			for _, declaration := range namespace.Operators {
+				if declaration.ID != direct.Reads.Operator {
+					continue
+				}
+				if operator != nil {
+					return RuleDependencyInspection{}, fmt.Errorf("rule dependency inspection found duplicate operator declarations")
+				}
+				selected := declaration
+				operator = &selected
+			}
+		}
+		if operator == nil {
+			return RuleDependencyInspection{}, fmt.Errorf("rule dependency inspection found no operator declaration")
+		}
+	}
 	return RuleDependencyInspection{
+		OperatorDeclaration: operator,
 		Inspection:       inspection,
 		ModelRevision:    sourceindex.ModelRevision(idx),
 		Direct:           direct,
@@ -108,12 +130,7 @@ func ValidateRuleDependencyProjection(ruleID core.CanonicalID, value RuleDepende
 		rule.IfPresent != reads.IfPresent || rule.OpenEnded != reads.OpenEnded {
 		return fmt.Errorf("rule dependency service returned reads inconsistent with the canonical rule")
 	}
-	if rule.Kind != semantic.ValidationOperator {
-		want, err := semantic.ProjectRuleDirectReads(rule, nil)
-		if err != nil || !reflect.DeepEqual(want, reads) {
-			return fmt.Errorf("rule dependency service returned inconsistent non-operator reads")
-		}
-	} else if err := validateOperatorReadBindings(rule, reads); err != nil {
+	if err := validateOperatorReadBindings(rule, reads, value.OperatorDeclaration); err != nil {
 		return err
 	}
 	definition := value.Direct.Declaration
@@ -142,60 +159,22 @@ func ValidateRuleDependencyProjection(ruleID core.CanonicalID, value RuleDepende
 	return nil
 }
 
-// validateOperatorReadBindings checks what the canonical Rule itself can
-// establish. Signature order (after the subject), declared types, row scope,
-// and the subject's absent policy still require the actual Operator contract.
-func validateOperatorReadBindings(rule semantic.Validation, reads semantic.RuleDirectReads) error {
-	if rule.Operator == "" || len(reads.Inputs) != len(rule.Inputs)+1 {
-		return fmt.Errorf("rule dependency service returned inconsistent operator input count")
+// validateOperatorReadBindings reuses the semantic projection rather than
+// interpreting named bindings or the signature independently. Consistency
+// with a returned declaration does not establish that it is authentic.
+func validateOperatorReadBindings(rule semantic.Validation, reads semantic.RuleDirectReads, operator *semantic.Operator) error {
+	var declarations []semantic.Operator
+	if rule.Kind == semantic.ValidationOperator {
+		if operator == nil || operator.ID != rule.Operator {
+			return fmt.Errorf("rule dependency service returned no matching operator declaration")
+		}
+		declarations = []semantic.Operator{*operator}
+	} else if operator != nil {
+		return fmt.Errorf("rule dependency service returned an unexpected operator declaration")
 	}
-	assignments := make(map[string]semantic.ValidationInputAssignment, len(rule.Inputs))
-	for _, assignment := range rule.Inputs {
-		if assignment.Name == "" {
-			return fmt.Errorf("canonical rule contains an unnamed input assignment")
-		}
-		if _, exists := assignments[assignment.Name]; exists {
-			return fmt.Errorf("canonical rule contains duplicate input assignments")
-		}
-		assignments[assignment.Name] = assignment
-	}
-	seen := make(map[string]bool, len(reads.Inputs))
-	for i, input := range reads.Inputs {
-		if input.Name == "" || seen[input.Name] || !input.Type.Valid() ||
-			(input.IsLiteral && input.Attribute != "") ||
-			(!input.IsLiteral && (input.Attribute == "" || input.Literal != "")) {
-			return fmt.Errorf("rule dependency service returned a malformed operator input")
-		}
-		seen[input.Name] = true
-		if i == 0 {
-			if input.IsLiteral || input.Attribute != rule.Attribute {
-				return fmt.Errorf("rule dependency service returned an inconsistent subject input")
-			}
-			if _, exists := assignments[input.Name]; exists {
-				return fmt.Errorf("rule dependency service returned a duplicate subject assignment")
-			}
-			continue
-		}
-		assignment, exists := assignments[input.Name]
-		if !exists || input.AbsentAs != assignment.AbsentAs {
-			return fmt.Errorf("rule dependency service returned an inconsistent named assignment")
-		}
-		// Use the same qualified-ID distinction as ProjectRuleDirectReads.
-		var attribute core.CanonicalID
-		if strings.Contains(assignment.Value, ".") {
-			attribute, _ = core.ParseCanonicalID(assignment.Value)
-		}
-		if attribute != "" {
-			if input.IsLiteral || input.Attribute != attribute {
-				return fmt.Errorf("rule dependency service changed an attribute assignment")
-			}
-		} else if !input.IsLiteral || input.Literal != assignment.Value {
-			return fmt.Errorf("rule dependency service changed a literal assignment")
-		}
-		delete(assignments, input.Name)
-	}
-	if len(assignments) != 0 {
-		return fmt.Errorf("rule dependency service omitted named assignments")
+	want, err := semantic.ProjectRuleDirectReads(rule, declarations)
+	if err != nil || !reflect.DeepEqual(want, reads) {
+		return fmt.Errorf("rule dependency service returned inconsistent declared reads")
 	}
 	return nil
 }
