@@ -243,6 +243,38 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(frozenTree, persistencePath), oldPersistence, 0o644); err != nil {
 		t.Fatalf("restore pinned pre-day-storage persistence in frozen worktree: %v", err)
 	}
+	// The historic runner's parser also predates the calendar-day Query input:
+	// `covers` on a header-detail binding, the `date` storage of the order's own
+	// day, and the day-query contract realizations. Remove the files this
+	// change added and restore the three it edited, so the frozen comparison
+	// stays the historical acceptance it is (#1920, decision section 7).
+	const preDayQueryRevision = "1d2254d4aa3"
+	dayQueryAdded := []string{
+		"reference/workspace/applications/order-entry/patterns/order-lines-from-day.tei",
+		"reference/workspace/applications/order-entry/realizations/header-detail/order-lines-from-day.tei",
+		"reference/workspace/databases/sales-core/query-realizations/order-line-find-by-order-from-day.sql",
+		"reference/workspace/databases/sales-core/query-realizations/order-line-find-by-order-from-day.tei",
+		"reference/workspace/environments/development/contract-query-executors/order-line-find-by-order-from-day.tei",
+	}
+	for _, added := range dayQueryAdded {
+		if err := os.Remove(filepath.Join(frozenTree, filepath.FromSlash(added))); err != nil {
+			t.Fatalf("remove %s from the frozen worktree: %v", added, err)
+		}
+	}
+	for _, edited := range []string{
+		"reference/workspace/databases/sales-core/contracts/order-line.tei",
+		"reference/workspace/databases/sales-core/persistence/order.tei",
+		"reference/workspace/semantic/sales/order.tei",
+	} {
+		command := exec.Command("git", "-C", repo, "show", preDayQueryRevision+":"+filepath.ToSlash(edited))
+		body, err := command.Output()
+		if err != nil {
+			t.Fatalf("read pre-day-query %s: %v", edited, err)
+		}
+		if err := os.WriteFile(filepath.Join(frozenTree, filepath.FromSlash(edited)), body, 0o644); err != nil {
+			t.Fatalf("restore pre-day-query %s in frozen worktree: %v", edited, err)
+		}
+	}
 	commit := exec.Command("git", "-C", frozenTree,
 		"-c", "user.name=tei-frozen-workspace",
 		"-c", "user.email=tei-frozen-workspace@example.invalid",
@@ -258,11 +290,22 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	liveRevision := string(git("rev-parse", "HEAD"))
 	changedPaths := strings.Fields(string(git("-C", repo, "diff", "--name-only", liveRevision, frozenRevision)))
 	sort.Strings(changedPaths)
+	// The frozen comparison predates the calendar-day Query input, so the
+	// reference Workspace's day-query declarations are removed from it below;
+	// they therefore appear as changed paths here as well.
 	wantChanged := []string{
 		"reference/plugin-self-build/workspace/tei.workspace.yaml",
+		"reference/workspace/applications/order-entry/patterns/order-lines-from-day.tei",
 		"reference/workspace/applications/order-entry/queries/recent_orders.tei",
+		"reference/workspace/applications/order-entry/realizations/header-detail/order-lines-from-day.tei",
 		"reference/workspace/applications/order-entry/realizations/header-detail/order-lines.tei",
+		"reference/workspace/databases/sales-core/contracts/order-line.tei",
 		"reference/workspace/databases/sales-core/persistence/order-line.tei",
+		"reference/workspace/databases/sales-core/persistence/order.tei",
+		"reference/workspace/databases/sales-core/query-realizations/order-line-find-by-order-from-day.sql",
+		"reference/workspace/databases/sales-core/query-realizations/order-line-find-by-order-from-day.tei",
+		"reference/workspace/environments/development/contract-query-executors/order-line-find-by-order-from-day.tei",
+		"reference/workspace/semantic/sales/order.tei",
 		"reference/workspace/tei.workspace.yaml",
 	}
 	if !reflect.DeepEqual(changedPaths, wantChanged) {

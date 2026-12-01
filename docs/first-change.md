@@ -128,7 +128,12 @@ cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"
     }
   }' "$application" > "$next"
   # 登録先が一意と分かってから、言語・規則・Applicationを変更する
-  printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
+  # The copy may already name the authoring language (the reference
+  # Workspace does). Stating it twice would make the manifest unreadable,
+  # so the line is written only when the copy has no `languages:` section.
+  if ! grep -q 'languages:' "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"; then
+    printf 'languages:\n  - tei.authoring/v1\n' >> "$TEI_FIRST_WORKSPACE/tei.workspace.yaml"
+  fi
   cp testdata/destination-order-change/edit/unit-price.tei.md "$TEI_FIRST_WORKSPACE/semantic/sales/"
   mv "$next" "$application"
 )

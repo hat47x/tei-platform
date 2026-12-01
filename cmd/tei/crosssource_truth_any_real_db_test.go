@@ -124,7 +124,8 @@ func truthAnyWorkspace(t *testing.T) string {
 // A truth input and an `any` input, both declared in another document than the
 // rules and both read from the row's own columns, are answered per row for rows
 // PostgreSQL returned.
-func TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows(t *testing.T) {
+func seedTruthAnyOrderLines(t *testing.T) (*sql.DB, string) {
+	t.Helper()
 	const databaseName = truthAnyDatabase
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
 	if dsn == "" {
@@ -178,6 +179,11 @@ func TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows(t *testing.T) {
 		}
 	}
 
+	return db, dsn
+}
+
+func TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows(t *testing.T) {
+	_, dsn := seedTruthAnyOrderLines(t)
 	root := truthAnyWorkspace(t)
 	binary := buildCLIForLifecycle(t)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {

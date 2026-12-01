@@ -38,7 +38,7 @@ func TestContradictoryCRUDDefinitionsRequireSeparateReview(t *testing.T) {
 	if report.OKScope != "structural-diagnostics-only" {
 		t.Fatalf("structural OK must have explicit scope, got %q", report.OKScope)
 	}
-	if report.CRUDConflictStatus != "conflicts-require-review" {
+	if report.CRUDConflictStatus != CRUDConflictRequiresReview {
 		t.Fatalf("conflict status lost: %q", report.CRUDConflictStatus)
 	}
 
@@ -85,7 +85,7 @@ func TestIdenticalCRUDDefinitionsHaveNoConflictStatus(t *testing.T) {
 	}
 	report := ValidateModel(model)
 	if !report.OK || report.ErrorCount != 0 || len(report.ContradictoryCRUDs) != 0 ||
-		report.CRUDConflictStatus != "no-conflicts-detected" {
+		report.CRUDConflictStatus != CRUDConflictNone {
 		t.Fatalf("agreeing flags are not a contradiction: %+v", report)
 	}
 }
@@ -109,7 +109,7 @@ func TestCRUDConflictIsQualifiedByFunctionAndDataPair(t *testing.T) {
 	}
 	report := ValidateModel(model)
 	if !report.OK || len(report.ContradictoryCRUDs) != 0 ||
-		report.CRUDConflictStatus != "no-conflicts-detected" {
+		report.CRUDConflictStatus != CRUDConflictNone {
 		t.Fatalf("distinct qualified pairs must remain independently valid: %+v", report)
 	}
 }

@@ -4368,16 +4368,24 @@ external-candidates -evidence-path <graph.json> -tool-version 6.8.0 \
 
 stale claim を status.md に戻すと `TestStatusNamesTheActualREACandidateAdapter` が FAIL。復元後は PASS。
 
-### 追加発見: trailing JSON の受入差（#6429）
+### 追加発見（後に誤りと判明）: trailing JSON の受入差（#6429）
 
-REA Graph fixture の後ろに ` {}` を追加したところ:
+REA Graph fixture の後ろに ` {}` を追加したところ、`rea-evidence` は `mismatch`、`external-candidates` は `ok:true` に見えたため [#6429](https://github.com/hat47x/tei-platform/issues/6429) を起票した。
 
-| コマンド | 結果 |
-| --- | --- |
-| `rea-evidence` | `mismatch`、`invalid character '{' after top-level value` |
-| `external-candidates` | **ok:true** |
+**しかし再測定で、これは測定スクリプトの誤りだった。** `external-candidates` 用のファイルを作る処理が、trailing を付けたファイルを clean fixture で上書きしていた。正しく Graph fixture に ` {}` を付けて再実行した結果:
 
-**same bytes の受入がコマンド間で揃っていない。** [#6429](https://github.com/hat47x/tei-platform/issues/6429) として起票し、本PRの対象外とした。
+```text
+external-candidates -> ok:false, EXTERNAL_CANDIDATE_UNUSABLE,
+invalid character '{' after top-level value
+```
+
+`rea-evidence` と同じく trailing document を拒否する。**#6429 は修正コメントを付けて close した。** 同じ bytes の受入差は存在しなかった。
+
+### 同時に足した回帰試験
+
+「REA 入力の trailing document は両経路とも拒否する」を pin する試験を `internal/externalanalysis/receive_trailing_document_test.go` に追加した。**clean と trailing の両方を読み、digest と byte 数が違うことを確認してから成否を比較する**ため、#6429 を生んだ「consumer 用ファイルを上書きして clean を読む」測定ミスは同じ形では通らない。
+
+変異: `parseDocument` の入力を先頭1文書だけに縮めると FAIL（`a second JSON document was read as a whole receipt`）。
 
 ### 委任
 

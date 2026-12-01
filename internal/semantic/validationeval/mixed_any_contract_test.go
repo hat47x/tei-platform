@@ -98,3 +98,107 @@ func TestATypedImplementationIsAcceptedForAMixedContract(t *testing.T) {
 		t.Fatalf("a typed implementation was refused for a day contract: %v", err)
 	}
 }
+
+// A non-number input requires ValueRows even when the example contains no
+// present values. Check the signature, not the accidental contents of a row.
+func TestANumberRowsImplementationIsRefusedForATypedRowSignature(t *testing.T) {
+	for _, kind := range []semantic.OperatorInput{
+		semantic.OperatorInputText, semantic.OperatorInputDate,
+		semantic.OperatorInputTruth, semantic.OperatorInputAny,
+	} {
+		// Use a real literal of each declared type, not a decimal that would
+		// accidentally conceal the incompatible row reader.
+		present := map[semantic.OperatorInput]string{
+			semantic.OperatorInputText:  `"A"`,
+			semantic.OperatorInputDate:  "2026-04-01",
+			semantic.OperatorInputTruth: "true",
+			semantic.OperatorInputAny:   `"A"`,
+		}[kind]
+		for _, example := range []struct {
+			name string
+			rows []semantic.OperatorRowCase
+		}{
+			{"no-examples", nil},
+			{"empty-collection", []semantic.OperatorRowCase{{Rows: []map[string]string{}, Answer: semantic.OperatorRowSatisfied}}},
+			{"null", []semantic.OperatorRowCase{{Rows: []map[string]string{{"value": "5", "other": ""}}, Answer: semantic.OperatorRowSatisfied}}},
+			{"unread", []semantic.OperatorRowCase{{Rows: []map[string]string{{"value": "5", "other": "not-fetched"}}, Answer: semantic.OperatorRowSatisfied}}},
+			{"present", []semantic.OperatorRowCase{{Rows: []map[string]string{{"value": "5", "other": present}}, Answer: semantic.OperatorRowSatisfied}}},
+		} {
+			t.Run(string(kind)+"/"+example.name, func(t *testing.T) {
+				contract := semantic.Operator{
+					ID: "sales.typed_rows", Symbol: "typed_rows", Input: semantic.OperatorInputNumber,
+					Inputs: []semantic.OperatorInputDeclaration{
+						{Name: "value", Type: semantic.OperatorInputNumber, OfEachRow: true},
+						{Name: "other", Type: kind, OfEachRow: true},
+					},
+					RowCases: example.rows,
+				}
+				calls := 0
+				implementation := validationeval.OperatorImplementation{
+					Operator: contract.ID, Input: contract.Input,
+					NumberRows: func(map[string][]validationeval.NumberReading) (validationeval.Tri, error) {
+						calls++
+						return validationeval.TriYes, nil
+					},
+				}
+				err := validationeval.CheckImplementationMatchesContract(contract, implementation)
+				if err == nil || !strings.Contains(err.Error(), "declares a non-number input") ||
+					!strings.Contains(err.Error(), "decides rows as decimals") ||
+					!strings.Contains(err.Error(), "other") || !strings.Contains(err.Error(), string(kind)) {
+					t.Fatalf("expected refusal naming other/%s, got %v", kind, err)
+				}
+				if calls != 0 {
+					t.Fatal("an implementation was asked about an incompatible signature")
+				}
+			})
+		}
+	}
+}
+
+// The shape check must preserve the existing three legitimate row paths.
+// An explicitly empty collection is an example, not the absence of examples.
+func TestCompatibleRowSignaturesStillCheckExamples(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input semantic.OperatorInput
+	}{
+		{"number", semantic.OperatorInputNumber},
+		{"text", semantic.OperatorInputText},
+		{"presence", semantic.OperatorInputPresence},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			contract := semantic.Operator{
+				ID: "sales.compatible_rows", Symbol: "compatible_rows", Input: tc.input,
+				Inputs: []semantic.OperatorInputDeclaration{
+					{Name: "value", Type: tc.input, OfEachRow: true},
+				},
+				RowCases: []semantic.OperatorRowCase{{Rows: []map[string]string{}, Answer: semantic.OperatorRowSatisfied}},
+			}
+			calls := 0
+			implementation := validationeval.OperatorImplementation{Operator: contract.ID, Input: contract.Input}
+			switch tc.input {
+			case semantic.OperatorInputNumber:
+				implementation.NumberRows = func(map[string][]validationeval.NumberReading) (validationeval.Tri, error) {
+					calls++
+					return validationeval.TriYes, nil
+				}
+			case semantic.OperatorInputText:
+				implementation.ValueRows = func(map[string][]validationeval.RowValueReading) (validationeval.Tri, error) {
+					calls++
+					return validationeval.TriYes, nil
+				}
+			case semantic.OperatorInputPresence:
+				implementation.PresenceRows = func(map[string][]validationeval.PresenceReading) (validationeval.Tri, error) {
+					calls++
+					return validationeval.TriYes, nil
+				}
+			}
+			if err := validationeval.CheckImplementationMatchesContract(contract, implementation); err != nil {
+				t.Fatalf("a compatible row signature was refused: %v", err)
+			}
+			if calls != 1 {
+				t.Fatalf("expected exactly one example call, got %d", calls)
+			}
+		})
+	}
+}

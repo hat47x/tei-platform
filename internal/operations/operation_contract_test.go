@@ -142,6 +142,9 @@ func TestOperationFormEditFieldsFollowTheDerivedUpdateScope(t *testing.T) {
 	for _, field := range form.Fields {
 		switch field.Name {
 		case "name":
+			if field.Type != "std.text" {
+				t.Fatalf("name type=%q, want std.text", field.Type)
+			}
 			if field.ReadOnly {
 				t.Fatalf("derived writable attribute %s is read-only in the form", field.Name)
 			}

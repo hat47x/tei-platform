@@ -40,7 +40,7 @@ Expectedは実装出力から逆算せず、Sourceの固定版と対象範囲を
 
 | 順序 | 既存の担当 | 完了条件 |
 | --- | --- | --- |
-| 1 | #5698／#5783／#1124／#4472 | `crud-snapshot`と`crud-cell`のCLI配線・Goテストは実装済み。実バイナリの独立Consumer試行と従来`crud`出力の互換性を別に確認 |
+| 1 | #5698／#5783／#1124／#4472 | `crud-snapshot`と`crud-cell`のCLI配線・Goテストは実装済み。**従来`crud`出力との互換性は確認済み**（PR #6491: `crud-snapshot` の `rows` が `crud` の `rows` と同じであること、`crud-cell` の `row` が同じスナップショットの行と一致すること、3コマンドの指紋が一致することを出荷Fixture 2件で固定）。実バイナリの独立Consumer試行は引き続き未確認 |
 | 2 | #2514 | E1〜E6を独立Expectedと比較し、失敗・未取得を隠さない |
 | 3 | #3788 | qualified Source解決の正例・曖昧・stale・unavailableを確認 |
 | 4 | #1824／#2831 | 実Wails Inspectorでセル→Originsを操作し、Windows Stage2で再現 |
@@ -72,3 +72,59 @@ tei three-element crud-cell -model order-model.json \
 Studioに接続する際は、モデルの`ModelFingerprint`でセルと元宣言を再照合した後、既存の`InspectSubjectAtSnapshot`によって**World＋Source Indexの現在性**を別に確認する。これらが一致しても、qualifiedなSource位置の一意性や書込資格は得られない。#5749／#5764のSource移動後Snapshot失効の負例を参照し、古い位置へ自動的に付け替えない。
 
 CLIの一セル取得はStudioの実Consumerと同一ではない。Studio UI→Host選択→実Invocation→実応答→Windows WebView2／Stage2の検証、および正式Source保存／Review／Accept／結果照会は引き続き未検証の工程とする。既存CLIの一セル取得は#5783の正確なHEADで11/11 CI成功を確認した範囲の実績である。これを、Studioの実ConsumerやWindows Desktop操作の成功に読み替えない。
+
+## 2026-12-01：Studioでの表示・選択・出典の検収条件
+
+#1124 の DT-02B/C を継続する。#6113 の後続成果を踏まえ、Inspector が扱う情報の種類と検証の範囲を明示する。既存の型・標準構造・Source Reader を利用し、Studio 独自の意味正本を設けない。
+
+### 選択と表示の責任範囲
+
+| 情報 | Studioでの扱い | 根拠・担当 |
+| --- | --- | --- |
+| 語彙と診断 | 公開語彙から選択肢を導出する。語彙外の既存値は診断を伴って表示し、自動修正しない。warning と error を区別する | #6268、#1125、#1126 |
+| 値の状態 | `notCovered` / `notCoveredReasons` は検証対象外を示す。NULL・未記載・未取得・空集合のいずれかを推定しない | #6172、#6233、#1131 |
+| 平行辺 | Relation ID を保ったまま Table と Graph の間で選択を引き継ぐ。表示順や端点だけで辺を同定しない | #6118、#6263、SDM-01 |
+| CRUDの根拠 | セルへの寄与宣言と観測された Effect を区別する。モデル内の出現位置から原文の位置を推定しない | #5356、#5783 |
+| 業務活動 | 手作業として宣言された活動を Function 未接続だけで不足と判定しない | #6152、#1125 |
+
+### 宣言された関係と投影された関係
+
+#6472 は、モデルの `crossReferences` が既存の cross-reference 投影に反映されない場合を実CLIで報告している。これは語彙検証や Relation ID 保持とは別の問題であり、投影に現れないことだけを根拠に元宣言が存在しないと判断してはならない。
+
+現段階では、宣言された相互参照と Operation・Activity・Relation から導出した関係を区別する。両者の統合・重複判定・優先関係は #6472 の意味契約が確定するまで留保する。Studio で表示を補うために CRUD 操作、実行依存、更新責任を新たに推定しない。既存の `unusedData` も、参照調査の範囲を超えて未使用を証明するものとして扱わない。
+
+### 既存の独立Expectedへの追加条件
+
+| 既存ケース | 追加確認 |
+| --- | --- |
+| E1 / E4 | 語彙外の値がある場合も診断と元宣言を保持し、警告だけで値を消さない |
+| E2 / E3 | 別モデル・別Source版・別Scopeから得た選択を自動的に付け替えない |
+| E5 | 構造検証が成功しても `notCovered` の内容を確認でき、未取得を空や不存在として表示しない |
+| E6 | manual 活動を正当に扱い、宣言された相互参照から実行済みの Effect を補わない |
+| SDM-01 | 同属性の平行辺を Relation ID で往復選択できる。未投影の明示参照を存在しない関係と扱わない（#6472 の契約確定後に検収） |
+
+構造検証、投影生成、モデルSnapshot再照合、World／Sourceの現在性、Source位置の一意性、編集資格、Owner受理は別々の結果として扱う。CLIの利用者向け説明は #6326 と意味を合わせる。
+
+**実装順と状態**：既存の CLI／Source Reader／Studio Host の契約を確認してから、読み取り専用の Consumer 接続を実装する。製品 Studio の一セル正式保存と Desktop セルフビルドの P0 を優先する。本節は計画更新であり、追加の Go テスト、実Studio操作、Windows Stage2、#6472 の意味決定を実施したものではない。
+
+
+### DT-02D候補：既存Workbenchから現在性を再照合する
+
+現行の `cmd/tei-studio/assets/main.js` は `createPreviewScope` を利用し、Workspace・kind・subject-id の変更時に以前の要求を失効させている。この仕組みを共通Inspectorでも再利用する。新しい選択ID体系やHostは設けない。
+
+Go側の `StudioBridge.InspectSubjectAtSnapshot` は実装済みだが、`assets/client.mjs` には未接続であり、`bridge_parity_test.go` でも意図的なGo専用の例外として扱われている。次の実装は既存Workbenchの再照合操作とJS portを一緒に接続し、利用箇所ができた段階で例外を解消する。
+
+再照合に渡す値は、同じWorkspace・kind・subject-idについて以前のInspector応答が返した `value.snapshotFingerprint` とする。三要素モデルの `ModelFingerprint` やWorld単独の指紋を代用しない。現行 `InspectionSubjectKinds` には三要素CRUDセルが含まれないため、セルをCanonical Subjectとして直接渡すことも行わない。モデル内のセルとSource側の対象を結ぶ型付き対応は別途必要である。
+
+| 独立Expected | 確認する振る舞い |
+| --- | --- |
+| E2a：同じ対象を再照合 | 以前の応答の指紋をそのまま渡し、現在性確認の結果を表示する |
+| E2b：応答が逆順に到着 | 旧要求の成功・失敗とも現在の表示を上書きしない |
+| E3a：別Workspace・別kind・別IDへ変更 | 以前の指紋を新しい対象へ流用しない |
+| E5a：Sourceのみ移動 | `STALE_SNAPSHOT` を表示し、旧参照位置の現在性を失効させる |
+| E5b：Providerが再照合に未対応 | `SNAPSHOT_UNSUPPORTED` を表示し、通常Inspectへ暗黙に切り替えない |
+| E5c：対象が消失・曖昧 | Hostが返した拒否理由を保持し、一律にstaleと読み替えない |
+
+Focus変更で旧要求を無効化しても、利用者が明示的に固定したPinは自動削除しない。Pinの記録と現在性を分け、古いPinを別対象へ付け替えない。再照合成功もSource原文の一致、書込権限、Owner受理の証明ではない。
+
+本節は既存ソースを確認した実装候補であり、JS接続、実embedded bundle、Windows Stage2の操作試験は未実施。#2619の標準構造UI、#1124の既存検収、Desktopセルフビルドの優先順位を維持する。

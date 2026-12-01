@@ -81,6 +81,15 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 		{ID: "dup_x", Kind: "data-to-data", FromKind: "data", FromID: "missing", ToKind: "data", ToID: "missing"},
 	}
 
+	// A declared data-to-data reference whose endpoints resolve but whose edge no
+	// DataRelation implies, so the projection cannot show it. The endpoint is its
+	// own Data element, added after the fixtures above so their codes stay reachable.
+	model.DataElements = append(model.DataElements, DataElement{ID: "probe_endpoint", Name: "Probe endpoint"})
+	model.CrossReferences = append(model.CrossReferences, CrossReference{
+		ID: "unprojected", Kind: "data-to-data",
+		FromKind: "data", FromID: "probe_endpoint", ToKind: "data", ToID: "probe_endpoint",
+	})
+
 	// A CRUD definition pointing at missing subjects, one with no operation, and
 	// a duplicated CRUD definition id.
 	model.CRUDDefinitions = []CRUDDefinition{
@@ -92,44 +101,45 @@ func TestValidateEmitsEveryDeclaredDiagnosticCode(t *testing.T) {
 	}
 
 	want := map[string]bool{
-		"EMPTY_DATA_ID":                   false,
-		"EMPTY_DATA_NAME":                 false,
-		"EMPTY_ATTRIBUTE_ID":              false,
-		"EMPTY_RELATION_TARGET":           false,
-		"UNKNOWN_RELATION_TARGET":         false,
-		"COMPOSITE_KEY_MISSING_ATTRIBUTE": false,
-		"EMPTY_FUNCTION_ID":               false,
-		"EMPTY_FUNCTION_NAME":             false,
-		"UNKNOWN_OPERATION_TARGET":        false,
-		"UNKNOWN_OPERATION_LETTER":        false,
-		"UNKNOWN_INVOKE_TARGET":           false,
-		"EMPTY_BUSINESS_ID":               false,
-		"EMPTY_BUSINESS_NAME":             false,
-		"EMPTY_ACTIVITY_ID":               false,
-		"UNKNOWN_ACTIVITY_FUNCTION":       false,
-		"EMPTY_CROSS_REF_ID":              false,
-		"UNKNOWN_CROSS_REF_FROM":          false,
-		"UNKNOWN_CROSS_REF_TO":            false,
-		"UNKNOWN_CRUD_FUNCTION":           false,
-		"UNKNOWN_CRUD_DATA":               false,
-		"EMPTY_CRUD_DEFINITION":           false,
-		"UNKNOWN_RELATION_KIND":           false,
-		"MISSING_RELATION_KIND":           false,
-		"EMPTY_ATTRIBUTE_TYPE":            false,
-		"NULLABLE_KEY_ATTRIBUTE":          false,
-		"UNKNOWN_CROSS_REF_KIND":          false,
-		"UNKNOWN_MODEL_EFFECT":            false,
-		"DUPLICATE_ATTRIBUTE_ID":          false,
-		"DUPLICATE_RELATION_ID":           false,
-		"EMPTY_RELATION_ID":               false,
-		"DUPLICATE_CROSS_REF_ID":          false,
-		"DUPLICATE_CRUD_ID":               false,
-		"DUPLICATE_DATA_ID":               false,
-		"DUPLICATE_FUNCTION_ID":           false,
-		"DUPLICATE_BUSINESS_ID":           false,
-		"UNKNOWN_ATTRIBUTE_TYPE":          false,
-		"UNKNOWN_BUSINESS_ROLE":           false,
-		"UNKNOWN_CRUD_SOURCE":             false,
+		"EMPTY_DATA_ID":                    false,
+		"EMPTY_DATA_NAME":                  false,
+		"EMPTY_ATTRIBUTE_ID":               false,
+		"EMPTY_RELATION_TARGET":            false,
+		"UNKNOWN_RELATION_TARGET":          false,
+		"COMPOSITE_KEY_MISSING_ATTRIBUTE":  false,
+		"EMPTY_FUNCTION_ID":                false,
+		"EMPTY_FUNCTION_NAME":              false,
+		"UNKNOWN_OPERATION_TARGET":         false,
+		"UNKNOWN_OPERATION_LETTER":         false,
+		"UNKNOWN_INVOKE_TARGET":            false,
+		"EMPTY_BUSINESS_ID":                false,
+		"EMPTY_BUSINESS_NAME":              false,
+		"EMPTY_ACTIVITY_ID":                false,
+		"UNKNOWN_ACTIVITY_FUNCTION":        false,
+		"EMPTY_CROSS_REF_ID":               false,
+		"UNKNOWN_CROSS_REF_FROM":           false,
+		"UNKNOWN_CROSS_REF_TO":             false,
+		"UNKNOWN_CRUD_FUNCTION":            false,
+		"UNKNOWN_CRUD_DATA":                false,
+		"EMPTY_CRUD_DEFINITION":            false,
+		"UNKNOWN_RELATION_KIND":            false,
+		"MISSING_RELATION_KIND":            false,
+		"EMPTY_ATTRIBUTE_TYPE":             false,
+		"NULLABLE_KEY_ATTRIBUTE":           false,
+		"UNKNOWN_CROSS_REF_KIND":           false,
+		"UNKNOWN_MODEL_EFFECT":             false,
+		"DUPLICATE_ATTRIBUTE_ID":           false,
+		"DUPLICATE_RELATION_ID":            false,
+		"EMPTY_RELATION_ID":                false,
+		"DUPLICATE_CROSS_REF_ID":           false,
+		"DUPLICATE_CRUD_ID":                false,
+		"DUPLICATE_DATA_ID":                false,
+		"DUPLICATE_FUNCTION_ID":            false,
+		"DUPLICATE_BUSINESS_ID":            false,
+		"UNKNOWN_ATTRIBUTE_TYPE":           false,
+		"UNKNOWN_BUSINESS_ROLE":            false,
+		"UNKNOWN_CRUD_SOURCE":              false,
+		"DECLARED_CROSS_REF_NOT_PROJECTED": false,
 	}
 	for _, diagnostic := range model.Validate() {
 		if _, tracked := want[diagnostic.Code]; tracked {
@@ -161,6 +171,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"DUPLICATE_CROSS_REF_ID", "DUPLICATE_CRUD_ID",
 		"DUPLICATE_DATA_ID", "DUPLICATE_FUNCTION_ID", "DUPLICATE_BUSINESS_ID",
 		"UNKNOWN_ATTRIBUTE_TYPE", "UNKNOWN_BUSINESS_ROLE", "UNKNOWN_CRUD_SOURCE",
+		"DECLARED_CROSS_REF_NOT_PROJECTED",
 	}
 	covered := map[string]bool{}
 	for _, code := range declared {
@@ -169,7 +180,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 38 {
+	if len(covered) != 39 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }
