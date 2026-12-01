@@ -64,7 +64,7 @@ func TestThreeElementCLIIncludesExplicitOnlyCRUDAndCrossReference(t *testing.T) 
 			}
 			if tc.cmd == "crud" {
 				if body["okScope"] != "projection-produced-only" ||
-					result["crudConflictStatus"] != "no-conflicts-detected" ||
+					result["crudConflictStatus"] != threeelement.CRUDConflictNone ||
 					row["create"] != true {
 					t.Fatalf("CRUD projection lost claim scope or flags: %+v", body)
 				}
@@ -115,7 +115,7 @@ func TestThreeElementCLIExplicitOnlyConflictIsNotSilentlyAccepted(t *testing.T) 
 			if len(rows) != 1 || rows[0].(map[string]any)["conflictingDeclarations"] != true {
 				t.Fatalf("unresolved CRUD conflict was presented as accepted: %s", stdout.String())
 			}
-			if tc.cmd == "crud" && result["crudConflictStatus"] != "conflicts-require-review" {
+			if tc.cmd == "crud" && result["crudConflictStatus"] != threeelement.CRUDConflictRequiresReview {
 				t.Fatalf("CLI projection hid the Owner-review status: %s", stdout.String())
 			}
 		})

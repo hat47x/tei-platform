@@ -24,6 +24,30 @@ const (
 	OKScopeComparisonProducedOnly = "comparison-produced-only"
 )
 
+// The closed set of crudConflictStatus values. The status answers "does a declared
+// CRUD and a derived operation set disagree about this pair?"; a consumer must branch
+// on the value, not guess it from an empty ContradictoryCRUDs list. The values were
+// prose string literals written here and asserted as literals across a dozen tests.
+const (
+	// CRUDConflictNone: no pair disagrees, so the CRUD table is a single reading.
+	CRUDConflictNone = "no-conflicts-detected"
+	// CRUDConflictRequiresReview: at least one pair disagrees and a person must review
+	// it. It is deliberately NOT a structural hard error, so ok may stay true.
+	CRUDConflictRequiresReview = "conflicts-require-review"
+)
+
+var (
+	crudConflictStatusList = []string{CRUDConflictNone, CRUDConflictRequiresReview}
+	crudConflictStatuses   = sliceToSet(crudConflictStatusList)
+)
+
+// CRUDConflictStatuses returns the closed set of crudConflictStatus values.
+func CRUDConflictStatuses() []string {
+	out := make([]string, len(crudConflictStatusList))
+	copy(out, crudConflictStatusList)
+	return out
+}
+
 var (
 	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly}
 	okScopes    = sliceToSet(okScopeList)
@@ -177,11 +201,11 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 	report.MissingBusinessMapping = model.MissingBusinessFunctionMapping()
 	report.ContradictoryCRUDs = model.ContradictoryCRUDs()
 	report.OpposingCRUDPairs = model.OpposingCRUDPairs()
-	report.CRUDConflictStatus = "no-conflicts-detected"
+	report.CRUDConflictStatus = CRUDConflictNone
 	if len(report.ContradictoryCRUDs) > 0 || len(report.OpposingCRUDPairs) > 0 {
 		// A conflict requires separate review; it is not automatically a
 		// structural hard error or permission to use a last-writer projection.
-		report.CRUDConflictStatus = "conflicts-require-review"
+		report.CRUDConflictStatus = CRUDConflictRequiresReview
 	}
 	report.UnknownDependencies = model.UnknownDependencies()
 	report.SameNameConflicts = model.SameNameConflicts()
