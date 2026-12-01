@@ -190,7 +190,7 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 			t.Fatalf("edges: got %+v, want %+v", got, want)
 		}
 		var count int
-		if err := reader.QueryRow("SELECT count(*) FROM "+occurrenceMoveSchema+".receipts").Scan(&count); err != nil {
+		if err := reader.QueryRow("SELECT count(*) FROM " + occurrenceMoveSchema + ".receipts").Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		if count != wantReceipts {
