@@ -2,7 +2,9 @@ package inspectoradapter
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"tei/internal/composition"
@@ -130,5 +132,85 @@ func TestSelectedRuleDependenciesRejectsUnqualifiedSnapshotAndInvalidResponse(t 
 	value, err := reader.Read(rule, "")
 	if err == nil || calls != 1 || value.Direct.Reads.Rule != "" {
 		t.Fatalf("invalid response escaped boundary: calls=%d err=%v value=%+v", calls, err, value)
+	}
+}
+
+func TestSelectedRuleDependenciesRejectsOtherWorkspaceAndSourceDrift(t *testing.T) {
+	makeWorkspace := func(name string) string {
+		t.Helper()
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, "semantic"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := "workspace: " + name + "\nformatVersion: 1\nsources:\n  - semantic\n"
+		source := "namespace sales\n\ndata OrderLine {\n    attribute quantity type std.decimal\n}\n\nvalidation sales.order_line.quantity_positive positive {\n    attribute sales.order_line.quantity\n}\n"
+		if err := os.WriteFile(filepath.Join(root, "tei.workspace.yaml"), []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "semantic", "order.tei"), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	rootA, rootB := makeWorkspace("alpha"), makeWorkspace("beta")
+	registry, selection, binding := ruleDependencySelection(t, RuleDependencyContract())
+	bind := func(root string, read func(string, core.CanonicalID, operations.InspectOptions) (operations.RuleDependencyInspection, error)) *SelectedRuleDependencies {
+		t.Helper()
+		reader, err := BindRuleDependencies(registry, selection, binding, RuleDependencyRegistration{
+			ProviderID: binding.ProviderID, ArtifactDigest: binding.ArtifactDigest,
+			Entry: observedEntry(read), Read: read,
+		}, root, func(composition.Binding) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reader
+	}
+	rule := core.CanonicalID("sales.order_line.quantity_positive")
+	a := bind(rootA, operations.ReadWorkspaceRuleDependencies)
+	b := bind(rootB, operations.ReadWorkspaceRuleDependencies)
+	beforeA, err := a.Read(rule, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeB, err := b.Read(rule, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(beforeA.Direct.Reads, beforeB.Direct.Reads) ||
+		beforeA.Inspection.Workspace.Manifest == beforeB.Inspection.Workspace.Manifest {
+		t.Fatal("expected identical declared reads in distinct manifests")
+	}
+	crossed := bind(rootA, func(_ string, id core.CanonicalID, opts operations.InspectOptions) (operations.RuleDependencyInspection, error) {
+		return operations.ReadWorkspaceRuleDependencies(rootB, id, opts)
+	})
+	got, err := crossed.Read(rule, "")
+	if !errors.Is(err, ErrWorkspaceOriginUnverified) || got.Direct.Reads.Rule != "" {
+		t.Fatalf("other Workspace response accepted: %+v, %v", got, err)
+	}
+	path := filepath.Join(rootA, "semantic", "order.tei")
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append([]byte("\n"), source...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = a.Read(rule, beforeA.Inspection.SnapshotFingerprint)
+	var inspection *operations.InspectionError
+	if !errors.As(err, &inspection) || inspection.Code != operations.InspectionStaleSnapshot || got.Direct.Reads.Rule != "" {
+		t.Fatalf("actual Source edit did not reject old snapshot: %+v, %v", got, err)
+	}
+	afterA, err := a.Read(rule, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(beforeA.Direct.Reads, afterA.Direct.Reads) ||
+		beforeA.Direct.Declaration.Range.Start.Line+1 != afterA.Direct.Declaration.Range.Start.Line ||
+		beforeA.ModelRevision == afterA.ModelRevision {
+		t.Fatalf("Source-only edit not reflected: before=%+v after=%+v", beforeA, afterA)
+	}
+	afterB, err := b.Read(rule, beforeB.Inspection.SnapshotFingerprint)
+	if err != nil || afterB.ModelRevision != beforeB.ModelRevision {
+		t.Fatalf("unmodified Workspace B was affected: %+v, %v", afterB, err)
 	}
 }
