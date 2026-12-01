@@ -1,0 +1,10 @@
+M1a remove the input-path check
+   first run: PASS (the test only checked exit code and that the path appears)
+   after strengthening the assertion to require "is the evidence this command read"
+   and forbid "already exists": FAIL
+
+M2 restore the unconditional overwrite
+   -> FAIL: TestReaIntakeRefusesToOverwriteTheEvidenceItRead
+      output naming the evidence succeeded (ok:true)
+
+M1 first attempt (different syntax) : build failed, discarded and rebuilt

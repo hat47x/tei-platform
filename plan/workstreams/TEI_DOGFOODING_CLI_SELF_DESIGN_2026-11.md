@@ -4488,3 +4488,62 @@ grep 'invented-role' -> 0 件
 ### 位置付け
 
 **「自分が実装した診断が、作者が書いていない矛盾を報告する」を2回実測で見つけた回**である。#6548 を直す途中で、同じ class の偽陽性を自分で作り、その都度比較を狭くした。**診断は「実測した defect」ではなく「作者が実際に述べたこと」に対してだけ出る**べきで、それを自分に課した。
+
+## 118. 第117ラウンド（2026-12-02）: rea-intake の -output が、自分が読んだ -evidence を無警告で上書きしていた
+
+未使用の面 `three-element rea-intake` / `rea-candidates` / `rea-compare` を使い、REA Evidence の受領から比較までのCLI経路を検証した。生出力は[第117ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND117_REA_INTAKE_OUTPUT_OVERWRITE_2026-12-02/README.md)にある。
+
+### 先に確認した「成立していた」経路
+
+合成の REA Evidence（解釈 graph と semantic graph の両方を持つ）を作り、3コマンドを順に通した。
+
+| 操作 | 結果 |
+| --- | --- |
+| `rea-intake` | ok。証拠・候補・qualification・carrier gap を運ぶ |
+| `rea-candidates` | ok。candidate 3件。`qualification: partial`（limitation 宣言があるので正しい） |
+| `rea-candidates -relation-id r_1` | ok。`relationQuestion` が direction・observedKind・basis を返す |
+| `rea-compare`（同一） | ok。`unchanged=3` |
+| `rea-compare`（relation を writes→reads に変更） | ok。**`observed-facts-changed=1`・`unchanged=2`** |
+| `rea-candidates` の `-output` 上書き | `ok:false` で拒否 |
+
+### 見つけた欠陥
+
+`rea-intake -output` だけが **`os.WriteFile`** を使っていた。`-output` に `-evidence` と同じパスを渡すと:
+
+```text
+ok:true            ← 成功と答える
+evidence digest: 07b9d66f... -> d3c87ba2...   ← 入力が消えている
+```
+
+**`rea-candidates` は同じ操作を拒否する。** 入力の bytes は receipt・digest が指す原本で、再生成できない。消すと来歴が壊れる。
+
+### 修正
+
+`writeReaIntakeReviewPacket` を追加した:
+
+1. `-output` が `-evidence` / `-model` / `-mapping` / `-before` のいずれかと同じパスなら拒否（**パスを clean + abs して比較**するので `./ev.json` と `ev.json` も同一と判別する）
+2. すでに存在するファイルには書かない（`O_EXCL`）
+3. 新しいパスには従来どおり書く
+
+### 実測（修正後）
+
+| ケース | 結果 |
+| --- | --- |
+| `-output` = `-evidence` | `OUTPUT_WRITE_FAILED`「is the evidence this command read」・**digest 不変** |
+| 同じファイルを別表記 | 拒否・digest 不変 |
+| 無関係な既存ファイル | `OUTPUT_WRITE_FAILED`「already exists」・**内容保持** |
+| 新しいパス | ok・packet 書込 |
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1a | 入力パス検査を削除 | 最初は **PASS**（テストが件数とパス名しか見ていなかった）。**試験を強化**してから **FAIL** |
+| M2 | 無条件上書きに戻す | **FAIL** |
+| M1（不成立） | 同上を別構文で書いた | build failed。**壊れた変異は証拠にならない**ため作り直した |
+
+**M1a が最初 PASS したことは、自分の試験が「なぜ拒否したか」を見ていなかったことを示す。** 拒否の*理由*まで見るようにしてから FAIL した。
+
+### 位置付け
+
+**「入力を壊す writer」を見つけた回**である。3コマンドのうち2つは入力を守り、1つだけが守っていなかった。**同じ種のフラグ（`-output`）が3コマンドで違う意味**になっていることも、この欠陥を見つけたきっかけである。
