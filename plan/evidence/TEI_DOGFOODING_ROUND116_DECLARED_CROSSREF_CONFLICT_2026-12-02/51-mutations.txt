@@ -1,0 +1,8 @@
+M1 disable the conflict report entirely (the shipped defect)
+   -> FAIL: a declaration contradicting the derived role was not named
+
+M2 report a role the author never stated
+   -> FAIL: an agreeing declaration was reported (role="" vs derived role)
+
+M3 treat every derived kind as comparable
+   -> FAIL: a kind with no role field was reported (function-to-data)

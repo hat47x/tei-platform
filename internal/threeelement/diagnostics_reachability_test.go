@@ -131,6 +131,21 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 			m.CrossReferences = []CrossReference{{ID: "x1", Kind: "data-to-data", FromKind: "data", FromID: "d1", ToKind: "data", ToID: "d1"}}
 			return m
 		}},
+		{"DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{
+				{ID: "from", Name: "From", Relations: []DataRelation{
+					{ID: "rel", TargetID: "to", Kind: "many-to-one"},
+				}},
+				{ID: "to", Name: "To"},
+			}
+			m.CrossReferences = []CrossReference{{
+				ID: "conflicting_role", Kind: "data-to-data",
+				FromKind: "data", FromID: "from", ToKind: "data", ToID: "to",
+				Role: "not-the-derived-role",
+			}}
+			return m
+		}},
 		{"UNKNOWN_CRUD_FUNCTION", func() ThreeElementModel {
 			m := NewThreeElementModel("probe", "Probe")
 			m.DataElements = []DataElement{{ID: "d1", Name: "D1"}}
