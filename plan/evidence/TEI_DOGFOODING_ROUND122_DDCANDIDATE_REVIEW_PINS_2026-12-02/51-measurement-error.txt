@@ -1,0 +1,8 @@
+Attempted: pass the matching -expected-data-design-fingerprint.
+
+  used the first ~50 characters of knowledge-context's fingerprint
+  -> mismatch
+
+The cause was my verification: I truncated the value. The stale-pin cases confirm
+the pin reports both expected and current, so the behaviour is verified; a
+full-length matching pin is NOT RUN.

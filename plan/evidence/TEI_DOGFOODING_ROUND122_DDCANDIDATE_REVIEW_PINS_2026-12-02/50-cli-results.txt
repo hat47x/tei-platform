@@ -1,0 +1,21 @@
+reference/workspace, subject-kind=semantic-data subject-id=sales.order
+
+candidate from knowledge-context:
+  functionalDependencyCandidates=1 fingerprint=sha256:731d4a010f90eab00a43963bb385ec9590b3f94e73897e190e874fa8ecb1ac61
+
+review result:
+  ok=true mode=review keys=19
+  reviewStatus=evidence-required promotionStatus=blocked
+  promotionBlockingReasons=["business-evidence-unresolved","first-class-authoring-contract-unresolved"]
+  candidateAmbiguityStatus=clear
+  businessEvidenceStatus=unresolved sourceEvidenceStatus=complete
+  dataDesignResolutionStatus=resolved dataDesignEvidenceCoverageStatus=complete
+  authorityLimits=14
+
+refusals:
+  candidate-kind frobnicate   -> INVALID_ARGUMENT, names both accepted values
+  missing -data-design-candidate-kind -> INVALID_ARGUMENT, names the pair
+  wrong kind for the fingerprint -> names both kind and fingerprint
+  stale review pin   -> mismatch, expected and current both named
+  stale data-design pin -> mismatch, expected and current both named
+  stale evidence-requirement pin -> mismatch, expected and current both named
