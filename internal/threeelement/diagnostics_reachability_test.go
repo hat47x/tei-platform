@@ -122,6 +122,15 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 			m.CrossReferences = []CrossReference{{ID: "x1", Kind: "data-to-data", FromKind: "data", FromID: "d1", ToKind: "data", ToID: "absent"}}
 			return m
 		}},
+		{"DECLARED_CROSS_REF_NOT_PROJECTED", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1"}}
+			m.FunctionElements = []FunctionElement{{ID: "f1", Name: "F1", Operations: []FunctionOperation{{DataID: "d1", Operations: "R"}}}}
+			// The Function/Data edge is implied by the operation, so only the
+			// declared-to-declared reference is unprojected.
+			m.CrossReferences = []CrossReference{{ID: "x1", Kind: "data-to-data", FromKind: "data", FromID: "d1", ToKind: "data", ToID: "d1"}}
+			return m
+		}},
 		{"UNKNOWN_CRUD_FUNCTION", func() ThreeElementModel {
 			m := NewThreeElementModel("probe", "Probe")
 			m.DataElements = []DataElement{{ID: "d1", Name: "D1"}}
