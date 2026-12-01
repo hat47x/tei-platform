@@ -85,7 +85,7 @@ func TestThreeElementCLICrossReferenceExposesCRUDConflictStatus(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing result: %+v", body)
 	}
-	if got := result["crudConflictStatus"]; got != "conflicts-require-review" {
+	if got := result["crudConflictStatus"]; got != threeelement.CRUDConflictRequiresReview {
 		t.Fatalf("cross-reference hid the review status: %v", got)
 	}
 	rows, ok := result["functionData"].([]any)
@@ -126,7 +126,7 @@ func TestThreeElementCLICleanModelKeepsNoConflictStatus(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing result: %+v", body)
 		}
-		if got := result["crudConflictStatus"]; got != "no-conflicts-detected" {
+		if got := result["crudConflictStatus"]; got != threeelement.CRUDConflictNone {
 			t.Fatalf("%s rejected a clean model: %v", command, got)
 		}
 	}
@@ -191,7 +191,7 @@ func TestThreeElementCLIProcessEnvelopeIsScoped(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: missing result: %s", command, out)
 		}
-		if result["crudConflictStatus"] != "conflicts-require-review" {
+		if result["crudConflictStatus"] != threeelement.CRUDConflictRequiresReview {
 			t.Fatalf("%s: conflict status missing from a real process: %s", command, out)
 		}
 	}

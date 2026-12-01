@@ -211,6 +211,16 @@ go run ./cmd/tei model locate -workspace reference/workspace -subject-kind seman
 go run ./cmd/tei model overview -workspace reference/workspace
 ```
 
+`sectionScope.notCoveredKinds` にある種類は、この一覧に区画がありません。`sectionScope.readableWithoutSection` にも載る種類は、区画がなくても `inspect` で個別に読めます。参照Workspaceのマイグレーションには宣言のIDを、DBリリースにはDBのIDを、ソリューションリリースにはソリューションのIDを渡します。リリースの応答にはそのIDの各版が含まれます。IDに版番号やDB名を連結して指定しません。
+
+```bash
+go run ./cmd/tei inspect -workspace reference/workspace -subject-kind migration -subject-id 20260826_001
+go run ./cmd/tei inspect -workspace reference/workspace -subject-kind database-release -subject-id sales_core
+go run ./cmd/tei inspect -workspace reference/workspace -subject-kind solution-release -subject-id order_rollout
+```
+
+この3種は `trace` の依存グラフにはまだ含まれません。`inspect` で読めるのは宣言であり、マイグレーションを実行したことやリリースを配備したことを示すものではありません。
+
 `result.snapshotFingerprint`は`inspect`・`model locate`と同じWorkspaceなら同じ値を返すので、コマンドをまたいで2回読んだときに`-expected-fingerprint`へ渡せます。渡した値と一致しない場合は`error.code=STALE_SNAPSHOT`・終了コード2で答えます。これは2回の読み取りの間に入力元が変わっていないことを示すだけであり、変更の受理や書込みの許可ではありません。
 
 文字列がモデルのどこに出てくるかを調べるには、`model search`を使います（2026-11-17から）。`model catalog`は全要素を列挙するだけで内容では選べず、`-namespace`は意味名前空間での絞り込みです。そのため呼出し元は、名前の一部が分かっていても全`entries`を取得し、種類を推測しながら対象ごとに`inspect`を呼ぶ必要がありました。`model search`は管理対象Sourceの文字列を検索し、一致した各行について次を返します。
@@ -438,7 +448,7 @@ go run ./cmd/tei three-element validate -model testdata/three-element/order-syst
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
 ```
 
-### 読み方で取り違えやすい6点
+### 読み方で取り違えやすい7点
 
 1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は4値の閉集合**で、値は `OKScopes()` から読めます。
 2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
@@ -446,11 +456,12 @@ go run ./cmd/tei three-element crud -model testdata/three-element/order-system/m
 4. **空の `diff` は「同一の証明」ではありません。** 応答自身が `identical-fingerprints-are-not-guaranteed-by-empty-diff` と表明します。逆に、**モデル自身の `name`・`description`・`effect` の変更は `category: model`** として出ます（要素の変更は `data`・`function`・`business`・`cross-reference`・`crud`）。
    - **`diff` の `ok` は「比較を作った」ことだけを言います**（`okScope: comparison-produced-only`）。**入力の片方が `validate` で `ok=false` なら、`result.inputProblems` にその側（`side`・`modelId`・失敗したコード）が出ます**。比較は止めませんが、`changed` だけを読んで「2つの健全なモデル間の変更」と解釈しないでください。
 5. **構造診断が見つかっても終了コードは0です。** `validate` は `ok:false` と `diagnostics` を返しますが、`tei three-element` の終了コードは **0（応答を返した）か 2（引数・読込みの失敗）だけ**です。`ok:false` を終了コードで判定しないでください。**`ok` を読むか、`diagnostics` の `severity:"error"` を数えてください。**
-6. **`crud-cell` は古い指紋を拒否します。** `-expected-fingerprint` は表示していたスナップショットのものでなければならず、`functionId`・`dataId` だけでは過去のスナップショットを資格づけられません。古い値は `STALE_SNAPSHOT` で返ります。
+6. **`cross-reference` は宣言された `crossReferences` から導きません。** 4つの配列は `Function.Operations`・`BusinessElement.Activities.FunctionIDs`・`DataElement.Relations` から導出します。**宣言したのに投影に出ない相互参照は `DECLARED_CROSS_REF_NOT_PROJECTED`（warning）で名指しされます。** 図（`tei model document-draft -document-kind three-element-diagram`）は逆に**宣言をそのまま写す**ので、同じモデルでも2つの投影の辺の集合は異なります。
+7. **`crud-cell` は古い指紋を拒否します。** `-expected-fingerprint` は表示していたスナップショットのものでなければならず、`functionId`・`dataId` だけでは過去のスナップショットを資格づけられません。古い値は `STALE_SNAPSHOT` で返ります。
 
 ### この CLI が示さないこと
 
-上の5点に加えて、次は**この CLI の出力からは判定できません**。設計上の位置づけは[三要素Method §29.1・§34・§35](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
+上の7点に加えて、次は**この CLI の出力からは判定できません**。設計上の位置づけは[三要素Method §29.1・§34・§35](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
 
 - モデル文書の**値の有無**（NULL・欠損・空集合・未取得の区別）と**出典位置**（Source の path・span・版）は、モデルに欄が無いため判定できません。
 - 実業務での**未使用**、**開示範囲**（AuthorityLimits の評価）は判定していません。

@@ -339,7 +339,7 @@ operator sales.every_line_at_most:
 
 後続の実装は、同じNULLの属性を使った一件・行集合の規則で上の違いを再現し、両者の束縛の意味を揃える。定数0を渡した試験は読み替えを通った証拠に数えない。反例と未読を混ぜた場合は、読み替えの有無とは独立に既知の反例を失わないことを確かめる。判定不能の理由が複数ある場合も、§5で定めた未読優先と、§15.2で定めた行内の理由をCoverageより先に返す条件を満たすか検査する。新しい結果分類は作らない。
 
-本節は設計案であり、Parser・意味型・実装の変更や実行済みの証拠ではない。担当は #4359。優先順位は `plan/NOW.md` のままとする。
+**本節は実装済みである（2026年12月1日）。** 行集合の例は `internal/syntax` の scanner・行集合の例の parser・`internal/workspace` の列検査・`internal/semantic/validationeval` の例の照合を通り、値の揃った表が実装の選択へ届く。担当は #4359。優先順位は `plan/NOW.md` のままとする。
 
 ### 8.2 空の関係を一例として書く記法（2026年11月25日、決定）
 
@@ -365,7 +365,7 @@ operator sales.every_line_at_most:
 
 **次のコード変更は、この句を `internal/syntax` の scanner・行集合の例の parser・`internal/workspace` の列検査・`internal/semantic/validationeval` の例の照合へ通し、句なしの本文0行の拒否を保つことである。** 期待は三つ——句ありの空集合が `tei validate` を通り、句なしの本文0行が句を名指して拒否され、空欄1行が空集合ではなく値がない行1行として読まれる。
 
-本節は設計案であり、Parser・意味型・実装の変更や実行済みの証拠ではない。担当は #4359。優先順位は `plan/NOW.md` のままとする。
+**本節は実装済みである（2026年12月1日）。** `over no rows` は scanner・行集合の例の parser・列検査・例の照合を通り、**句のない本文0行は今も Source 位置付きで拒否する**（`internal/syntax/operator_row_cases_empty_test.go`・`internal/validation/operator_row_case_codes_test.go`・`cmd/tei/validate_empty_relation_example_test.go` が固定している）。担当は #4359。優先順位は `plan/NOW.md` のままとする。
 
 #### 8.4 型ごとの値を、実装へどの形で渡すか（2026年11月25日、決定）
 
@@ -433,7 +433,7 @@ type OperatorValue struct {
 
 **次のコード変更は、この記法を `internal/syntax` の行集合の例の表の読込みへ通し、`internal/semantic` の `OperatorInput` に `date`・`text`・`truth`・`any` を加え、`internal/semantic/validationeval` の例の照合が型ごとの値を実装へ渡すようにすることである。** 期待は四つ——四つの型語が `Source` 位置付きの拒否なく受理され、`text` の例が引用符付きで読まれ、`any` の `100` と `"100"` が別の値として読まれ、型に合わないセルが拒否される。
 
-本節は設計案であり、Parser・意味型・実装の変更や実行済みの証拠ではない。担当は #4359。優先順位は `plan/NOW.md` のままとする。
+**本節は実装済みである（2026年12月1日）。** 型 `date`・`text`・`truth`・`any` の語彙は受理され、例の表のセルは §8.3 の型ごとの書き方で読まれ、型付きの値が実装へ届く。型に合わないセルは `INVALID_SEMANTIC_OPERATOR_CASE` で拒否する（`internal/syntax/operator_case_typed_cell_test.go`・`internal/validation/semantic_business_validation.go` が固定している）。担当は #4359。優先順位は `plan/NOW.md` のままとする。
 
 ### 8.5 `presence` 入力を、実装へどの形で渡すか（2026年11月28日、決定）
 

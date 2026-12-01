@@ -29,7 +29,8 @@ var unreachableExports = map[string]string{
 	"GenerateCRUDGaps": "called only by crud_test.go; CRUDGap is not reachable from any subcommand",
 	"AnalyzeImpact":    "no caller; ModelChangeImpact is not reachable from any subcommand",
 	// Published for consumers; the CLI tests call it, no product code does yet.
-	"OKScopes": "a read accessor for the okScope vocabulary; called by the CLI tests only",
+	"OKScopes":             "a read accessor for the okScope vocabulary; called by the CLI tests only",
+	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

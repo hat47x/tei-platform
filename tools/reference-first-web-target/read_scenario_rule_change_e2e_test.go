@@ -298,12 +298,15 @@ func applyUnitPriceRule(t *testing.T, root, ruleDocument string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the Workspace already selects a language; the edit this test performs would be a no-op")
-	}
-	content = append(content, []byte("languages:\n  - tei.authoring/v1\n")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
+	// The reference Workspace states its own authoring language, and
+	// docs/first-change.md states it only when the copy lacks it. Both are the
+	// shape this test has to accept: what it proves is that the rule document
+	// reaches the projection, not that the language line is this test's work.
+	if !strings.Contains(string(content), "languages:") {
+		content = append(content, []byte("languages:\n  - tei.authoring/v1\n")...)
+		if err := os.WriteFile(manifest, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "unit-price.tei.md"), []byte(ruleDocument), 0o644); err != nil {
 		t.Fatal(err)

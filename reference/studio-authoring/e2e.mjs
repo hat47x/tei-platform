@@ -614,7 +614,15 @@ function testReferenceBusinessNavigation() {
     join(businessRoot, file));
   const manifest = join(managedWorkspace, "tei.workspace.yaml");
   const originalManifest = readFileSync(manifest, "utf8");
-  writeFileSync(manifest, originalManifest + "  - business" + String.fromCharCode(10));
+  // The root belongs in `sources:`, not at the end of the file: the
+  // reference manifest now ends with an `implementations:` section, and a
+  // list item written after it would be read as an implementation entry.
+  const sourceAnchor = "sources:" + String.fromCharCode(10);
+  if (!originalManifest.includes(sourceAnchor)) {
+    throw new Error("the copied manifest does not state any sources");
+  }
+  writeFileSync(manifest, originalManifest.replace(
+    sourceAnchor, sourceAnchor + "  - business" + String.fromCharCode(10)));
   const managedIndex = sourceIndex(managedWorkspace);
   checked(fixtures.every(file => managedIndex.artifacts.some(a =>
     a.path === "business/" + file && /^sha256:[a-f0-9]{64}$/.test(a.fingerprint))),

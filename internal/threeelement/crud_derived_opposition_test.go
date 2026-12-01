@@ -87,7 +87,7 @@ func TestOpposingDerivedAndExplicitCRUDIsNotHidden(t *testing.T) {
 	if !report.OK {
 		t.Fatalf("CRUD opposition must not become a structural error: %+v", report.Diagnostics)
 	}
-	if report.CRUDConflictStatus != "conflicts-require-review" {
+	if report.CRUDConflictStatus != CRUDConflictRequiresReview {
 		t.Fatalf("opposition must keep the review status: %q", report.CRUDConflictStatus)
 	}
 	if want := [][2]string{{"submit", "order"}}; !reflect.DeepEqual(report.OpposingCRUDPairs, want) {
@@ -104,7 +104,7 @@ func TestAgreeingDerivedAndExplicitCRUDStaysAccepted(t *testing.T) {
 		if !report.OK || report.ErrorCount != 0 {
 			t.Fatalf("%q: agreeing declarations must stay structurally valid: %+v", ops, report.Diagnostics)
 		}
-		if report.CRUDConflictStatus != "no-conflicts-detected" {
+		if report.CRUDConflictStatus != CRUDConflictNone {
 			t.Fatalf("%q: agreement reported as conflict: %q", ops, report.CRUDConflictStatus)
 		}
 		if len(report.OpposingCRUDPairs) != 0 {
@@ -166,7 +166,7 @@ func TestSubsetDerivedAndExplicitCRUDIsNotOpposition(t *testing.T) {
 			t.Fatalf("derived %q vs explicit %q: subset difference reported as opposition: %v",
 				tc.derived, tc.explicit, report.OpposingCRUDPairs)
 		}
-		if report.CRUDConflictStatus != "no-conflicts-detected" {
+		if report.CRUDConflictStatus != CRUDConflictNone {
 			t.Fatalf("derived %q vs explicit %q: unwanted review status %q",
 				tc.derived, tc.explicit, report.CRUDConflictStatus)
 		}
@@ -210,7 +210,7 @@ func TestRefinementKeepsOverriddenDerivedIntentVisible(t *testing.T) {
 			t.Fatalf("derived %q explicit %q: cross-reference flagged a refinement: %+v",
 				tc.derived, tc.explicit, refs[0])
 		}
-		if status := ValidateModel(model).CRUDConflictStatus; status != "no-conflicts-detected" {
+		if status := ValidateModel(model).CRUDConflictStatus; status != CRUDConflictNone {
 			t.Fatalf("derived %q explicit %q: refinement forced review: %q", tc.derived, tc.explicit, status)
 		}
 	}
@@ -234,7 +234,7 @@ func TestEmptyExplicitDefinitionDoesNotSilentlyEraseIntent(t *testing.T) {
 		t.Fatalf("an empty override of a declared set requires review: %+v", rows[0])
 	}
 	report := ValidateModel(model)
-	if report.CRUDConflictStatus != "conflicts-require-review" {
+	if report.CRUDConflictStatus != CRUDConflictRequiresReview {
 		t.Fatalf("empty override was reported as clean: %q", report.CRUDConflictStatus)
 	}
 	if !report.OK {
@@ -308,7 +308,7 @@ func TestEquivalentOperationSpellingsDoNotConflict(t *testing.T) {
 	} {
 		model := orderCRUDModel(spelling.derived, spelling.explicit)
 		report := ValidateModel(model)
-		if report.CRUDConflictStatus != "no-conflicts-detected" || len(report.OpposingCRUDPairs) != 0 {
+		if report.CRUDConflictStatus != CRUDConflictNone || len(report.OpposingCRUDPairs) != 0 {
 			t.Fatalf("derived %q explicit %q: set equality, not spelling, decides agreement: %+v",
 				spelling.derived, spelling.explicit, report)
 		}
@@ -416,7 +416,7 @@ func TestExplicitOnlyPairHasNoDerivedOpposition(t *testing.T) {
 		ID: "declared", FunctionID: "submit", DataID: "order", Create: true, Source: "declared",
 	}}
 	report := ValidateModel(model)
-	if report.CRUDConflictStatus != "no-conflicts-detected" || len(report.OpposingCRUDPairs) != 0 {
+	if report.CRUDConflictStatus != CRUDConflictNone || len(report.OpposingCRUDPairs) != 0 {
 		t.Fatalf("missing derived intent is not an opposition: %+v", report)
 	}
 	rows := GenerateCRUDTable(model)
@@ -472,7 +472,7 @@ func TestExplicitContradictionAndDerivedOppositionAreReportedSeparately(t *testi
 	if want := [][2]string{{"submit", "order"}}; !reflect.DeepEqual(report.OpposingCRUDPairs, want) {
 		t.Fatalf("derived opposition: got %v, want %v", report.OpposingCRUDPairs, want)
 	}
-	if report.CRUDConflictStatus != "conflicts-require-review" {
+	if report.CRUDConflictStatus != CRUDConflictRequiresReview {
 		t.Fatalf("both findings require review: %q", report.CRUDConflictStatus)
 	}
 	if !report.OK {

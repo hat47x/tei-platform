@@ -174,6 +174,16 @@ func TestEveryWorkflowPathFilterMatchesATrackedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A check that collects nothing passes vacuously: if the parser stops
+	// reading every workflow, `entries` is empty and no filter looks unmatched.
+	// The floor is today's count minus a margin; a genuine parser change that
+	// drops entries has to lower it in the same change.
+	const workflowPathsEntryFloor = 1000
+	if len(entries) < workflowPathsEntryFloor {
+		t.Fatalf("collected %d `paths:` entries, below the floor %d: the parser stopped "+
+			"reading workflows, so this check would pass without examining anything",
+			len(entries), workflowPathsEntryFloor)
+	}
 	var unmatched []string
 	seen := make(map[string]bool)
 	for _, entry := range entries {
@@ -193,6 +203,31 @@ func TestEveryWorkflowPathFilterMatchesATrackedFile(t *testing.T) {
 			"A workflow whose paths filter matches nothing never starts, so the job silently stops running. "+
 			"Point the filter at the files the job needs, or remove the entry.",
 			strings.Join(unmatched, "\n"))
+	}
+}
+
+// The floor has to fail when the collection shrinks to nothing. A parser change
+// that stops reading workflows would otherwise leave every filter "matched" and
+// the check green while it examined nothing.
+func TestThePathsEntryFloorDetectsAnEmptyCollection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A workflow this parser cannot read has no on: block, so it contributes no
+	// entries.
+	if err := os.WriteFile(filepath.Join(root, ".github", "workflows", "unreadable.yml"),
+		[]byte("name: unreadable\non: [push]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := collectWorkflowPathsEntries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The floor is a constant of the real repository, so the fixture is checked
+	// against the same number: a fixture with no entries is below it.
+	if len(entries) >= 1000 {
+		t.Fatalf("the fixture collected %d entries; it cannot exercise the floor", len(entries))
 	}
 }
 
