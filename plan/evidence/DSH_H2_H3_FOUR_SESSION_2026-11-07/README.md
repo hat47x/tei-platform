@@ -79,6 +79,6 @@ H3の2 Sessionが受け取ったSkill本文は**byte一致**（5,482 bytes、SHA
 | `session-comparison.json` | 4 SessionのTool入力・結果byte数・digest・usage。thinkingと回答本文は含まない |
 | `skill-load-h3-a.txt` / `skill-load-h3-b.txt` | H3が受け取ったSkill本文の実byte |
 | `skill-list-h3-root.txt` / `skill-list-h2-root.txt` | 同じSkill一覧要求への回答（Root間の非公開/公開の差） |
-| `answer-h2-a.md`・`answer-h3-a.md`・`answer-h3-b.md`・`answer-h2-b.md` | 各Sessionの最終回答実byte（採点前） |
+| [answer-h2-a.md](answer-h2-a.md)・[answer-h3-a.md](answer-h3-a.md)・[answer-h3-b.md](answer-h3-b.md)・[answer-h2-b.md](answer-h2-b.md) | 各Sessionの最終回答実byte（採点前） |
 
 再現する場合は、`bin/tei.exe`・`workspace/`・`task.txt`だけのRootと、それに`skills/yi-tei-modeling`を`.agents/skills/`へ加えたRootを用意し、`dsh --profile headless --patch <overlay.yml> --permission-mode read-only --approval-policy never --json < task.txt`を4回、別Sessionで実行する。
