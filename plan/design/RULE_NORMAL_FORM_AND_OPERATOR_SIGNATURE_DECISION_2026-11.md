@@ -213,7 +213,7 @@ Operatorの宣言は、入力ごとに次の四つを述べる。結果は当面
 
 - **状態の語彙に `date` を足した**（`varchar` のままで書式を検査する案は採らない）。実装は #6366。
 - **`date` 型を持たない（または緩い）DB は、書式を検査した文字で表す**（SQLite は `TEXT`）。本節冒頭の「暦日の型を持つDBではその型、持たないDBでは書式を検査した文字」をそのまま実装した。
-- **未決：`PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT` の検査を `date` に対しても残すか。** 現状は残しており、`date` は瞬間ではないので拒否しない（`datetime-tz` だけを拒む）。
+- **決めた（2026年12月2日）：瞬間（`std.datetime`）を暦日の列（`date`）に保存することを拒む。** `date` の列は時刻も時差も持たないので、**ある瞬間がどの日に落ちるかは書き込みを実行した機械の時間帯で変わる**。PostgreSQL 17.12 で実測した: `2026-04-01T23:30:00Z` を `date` 列へ書くと、**UTC の接続では `2026-04-01`、`Asia/Tokyo` の接続では `2026-04-02`** が保存された。診断は `PERSISTENCE_MOMENT_STORED_AS_DATE`（`datetime-tz` に保存するか、属性を暦日として宣言する、のどちらかを名指す）。検査は `internal/validation/validation.go`、試験は `internal/validation/moment_stored_as_date_test.go`（変異で確認済み）。**`std.date` を `date` に保存するのは今まで通り受理する。**
 
 **決定なしに6つの層を同時に変えない。** 一つの判断が六つの層へ伝わる形になるので、**どの層が正本か分からなくなる**（[#6236](https://github.com/hat47x/tei-platform/pull/6236) で「読者が2箇所に分かれ、片方だけ直すと他方が古いまま残る」問題を経験している）。**まず本節の3点を決め、そのうえで実装する。**
 

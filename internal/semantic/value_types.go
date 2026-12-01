@@ -35,6 +35,13 @@ func IsCalendarDateType(types map[core.CanonicalID]Type, id core.CanonicalID) bo
 	return followAlias(types, id, "std.date")
 }
 
+// IsMomentType reports whether a type is a moment in time: std.datetime or an
+// alias of it. A calendar date (std.date) is not one; which day a moment falls
+// on depends on a zone the record does not hold.
+func IsMomentType(types map[core.CanonicalID]Type, id core.CanonicalID) bool {
+	return followAlias(types, id, "std.datetime")
+}
+
 // IsTextType reports whether a type is a text: std.text or an alias of it.
 func IsTextType(types map[core.CanonicalID]Type, id core.CanonicalID) bool {
 	return followAlias(types, id, "std.text")
