@@ -17,14 +17,14 @@ import (
 // are declared demands, not observations of an execution. An uninspected
 // transitive closure is explicitly unknown rather than an empty dependency set.
 type RuleDependencyInspection struct {
-	Inspection       SubjectInspection            `json:"inspection"`
-	ModelRevision    string                       `json:"modelRevision"`
-	Direct           workspace.RuleReadInspection `json:"direct"`
+	Inspection    SubjectInspection            `json:"inspection"`
+	ModelRevision string                       `json:"modelRevision"`
+	Direct        workspace.RuleReadInspection `json:"direct"`
 	// OperatorDeclaration is the selected declaration from the same loaded World.
 	// It is not an implementation selection or proof of a Provider read.
 	OperatorDeclaration *semantic.Operator `json:"operatorDeclaration,omitempty"`
-	DependencyScope  string                       `json:"dependencyScope"`
-	TransitiveStatus string                       `json:"transitiveStatus"`
+	DependencyScope     string             `json:"dependencyScope"`
+	TransitiveStatus    string             `json:"transitiveStatus"`
 }
 
 // ReadWorkspaceRuleDependencies constructs both the World and Source Index
@@ -84,11 +84,11 @@ func ReadWorkspaceRuleDependencies(root string, ruleID core.CanonicalID, options
 	}
 	return RuleDependencyInspection{
 		OperatorDeclaration: operator,
-		Inspection:       inspection,
-		ModelRevision:    sourceindex.ModelRevision(idx),
-		Direct:           direct,
-		DependencyScope:  "declared-direct-only",
-		TransitiveStatus: "unknown",
+		Inspection:          inspection,
+		ModelRevision:       sourceindex.ModelRevision(idx),
+		Direct:              direct,
+		DependencyScope:     "declared-direct-only",
+		TransitiveStatus:    "unknown",
 	}, nil
 }
 
