@@ -74,7 +74,7 @@ func TestRuleDependencyCLIFailuresAreMaskedAndDoNotFallBack(t *testing.T) {
 	id := "sales.order.lines.line_number_unique"
 	cases := []struct {
 		name string
-		err error
+		err  error
 		code string
 		exit int
 	}{
@@ -131,10 +131,10 @@ func TestRuleDependencyCLIRejectsInconsistentProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name string
+		name     string
 		expected string
-		mutate bool
-		want string
+		mutate   bool
+		want     string
 	}{
 		{"lost relation", "", true, "INSPECTION_PROVIDER_INVALID"},
 		{"ignored snapshot", "sha256:old", false, operations.InspectionStaleSnapshot},
