@@ -80,8 +80,18 @@ type errorString string
 
 func (e errorString) Error() string { return string(e) }
 
-// TestNowStatesTheRealGuardCount reports a mismatch between the number NOW.md
-// states and the number of tests that carry the guard.
+// TestNowStatesTheRealGuardCount keeps NOW.md's claim about the language guard
+// true. It has two arms:
+//
+//   - when the document states a count, that count must equal the measured one
+//     (a count is prose in a table cell and goes stale without a signal);
+//   - when the document states the claim without a count (it did from #6531 on),
+//     the measured count must be non-zero, because "the guard is still there" is
+//     false if the tests are gone.
+//
+// The second arm exists because a claim written without a number is easier to
+// leave behind than one that has to be updated: the sentence survives, the
+// tests may not.
 func TestNowStatesTheRealGuardCount(t *testing.T) {
 	root := filepath.Join("..", "..")
 	actual, err := countLanguageGuardTests(root)
@@ -92,13 +102,18 @@ func TestNowStatesTheRealGuardCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stated, ok := statedGuardCount(nowLF(raw))
-	if !ok {
-		t.Fatalf("plan/NOW.md no longer states the guard count; if the claim moved, move this check too")
+	body := nowLF(raw)
+	stated, ok := statedGuardCount(body)
+	if ok {
+		if stated != actual {
+			t.Errorf("plan/NOW.md は「%s」を持つ試験を **%d本**と書いているが、実測は **%d本**。"+
+				"数は文書に書いた瞬間から陳腐化する", languageGuardMessage, stated, actual)
+		}
+		return
 	}
-	if stated != actual {
-		t.Errorf("plan/NOW.md は「%s」を持つ試験を **%d本**と書いているが、実測は **%d本**。数は文書に書いた瞬間から陳腐化する",
-			languageGuardMessage, stated, actual)
+	// No number: the claim has to still be true in the weaker sense.
+	if strings.Contains(body, "言語を選んでいない前提のガードが今も残っている") && actual == 0 {
+		t.Fatalf("plan/NOW.md はガードが残っていると書いているが、ガードを持つ試験は0件")
 	}
 }
 
