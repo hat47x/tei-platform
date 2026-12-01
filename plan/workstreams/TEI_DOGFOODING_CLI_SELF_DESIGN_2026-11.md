@@ -4584,3 +4584,52 @@ evidence digest: 07b9d66f... -> d3c87ba2...   ← 入力が消えている
 ### 位置付け
 
 **「欠陥が見つからなかった」ラウンドも記録する。** 価値は「見つけたこと」ではなく「主張を実測で確認したこと」にある。ただし測定ミスを1件自己記録したため、**次回から件数を測る前に欄の形を確認する**。
+
+## 120. 第119ラウンド（2026-12-02）: tei scenario とその5 action すべてで -h / --help が動かなかった
+
+未使用の面 `scenario` を使い、**コマンド一覧の `tei commands` に載らない面**の発見性を検証した。[#6564](https://github.com/hat47x/tei-platform/issues/6564) を**同ラウンドで起票して実装解消**した。生出力は[第119ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND119_SCENARIO_HELP_2026-12-02/README.md)にある。
+
+### 実測（修正前）
+
+```text
+tei scenario -h          -> stderr: unsupported scenario action "-h"     exit=1
+tei scenario verify -h   -> stderr: flag: help requested                 exit=1
+tei scenario generate/translate/run/check -h -> すべて同じ                exit=1
+```
+
+**比較: `tei model locate -h` → stdout に usage、exit 0。**
+
+### 原因
+
+`main.go` が `scenario` を shared FlagSet の help 処理より前に dispatch する。`runScenarioCommand` は `args[0]` を action として switch し、`-h` は default に落ちる。action 側は `flag.NewFlagSet(..., ContinueOnError)` + `SetOutput(io.Discard)` を使い、`flags.Parse` の `flag.ErrHelp` をそのまま error として返す。**help の出力は discard され、メッセージだけが stderr に出る。**
+
+### 影響
+
+`scenario` は **5 action・13フラグ**を持つ:
+
+| action | 読むフラグ |
+| --- | --- |
+| verify | `-scenario -workspace` |
+| generate | `-scenario -workspace` |
+| translate | `-scenario-md -scenario-id -workspace` |
+| run | `-scenario -workspace -step` + 5つの sha256 pins |
+| check | `-scenario -workspace -plan` |
+
+**どのフラグがどの action で有効かは、コードを読まなければ分からない。**
+
+### 修正
+
+1. `scenario -h` / `--help` / `-help` → 5 action・action ごとのフラグ表・全フラグを stdout に出して exit 0
+2. `scenario <action> -h` → その action の usage と `reads:` を stdout に出して exit 0
+3. 引数なし・未知 action は従来どおり error（exit 1）のまま。**未知 action のメッセージに action 一覧を足した**
+
+### 変異試験（2件、どちらも FAIL）
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | command レベルの help 拦截を外す | **FAIL** |
+| M2 | `flag.ErrHelp` 分岐を無効化 | 最初 build failed → **`false && errors.Is(...)` に作り直して FAIL** |
+
+### 位置付け
+
+**「他のコマンドは help を出すのに、1つだけ出さない」非対称を見つけた回**である。`tei commands` は `selected-read-only-commands` という厳選集合なので `scenario` が載らないことは設計どおりだが、**載らないコマンドほど help が要る**。help が無いと action とフラグの対応は失敗メッセージから逆算するしかなかった。

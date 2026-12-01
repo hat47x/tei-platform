@@ -1,0 +1,23 @@
+Before (main debd51bb8):
+
+  scenario -h                 stderr: unsupported scenario action "-h"     exit=1
+  scenario --help             stderr: unsupported scenario action "--help"  exit=1
+  scenario verify -h          stderr: flag: help requested                 exit=1
+  scenario generate -h        same
+  scenario translate -h       same
+  scenario run -h             same
+  scenario check -h           same
+  scenario                    stderr: scenario requires verify, generate, translate, run, or check   exit=1
+
+  model locate -h             stdout: usage: ...                            exit=0
+
+After:
+
+  scenario -h      -> stdout usage + actions + per-action flag table + all flags, exit=0
+  scenario --help  -> same
+  scenario -help   -> same
+  scenario verify -h  -> stdout usage: tei scenario verify [options] + reads: -scenario -workspace
+  scenario run -h     -> reads: -scenario -workspace -step -scenario-sha256 -world-sha256
+                         -plugin-lock-sha256 -operator-selection-sha256 -fixture-sha256
+  scenario            -> stderr scenario requires verify, generate, translate, run, check  exit=1
+  scenario bogus      -> stderr unsupported scenario action "bogus"; scenario takes ...     exit=1
