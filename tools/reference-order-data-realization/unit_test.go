@@ -195,7 +195,9 @@ func TestInsertForRefusesUnmappedAttribute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vals := map[string]any{"sales.order.order_id": 1, "sales.order.customer_id": 1, "sales.order.ordered_at": baseTime, "sales.order.status": "x", "sales.order.total": "1", "sales.order.external_id": nil}
+	// ordered_on is the header's calendar day (decision section 7); it is
+	// optional, so a row that holds no day states it as nil like external_id.
+	vals := map[string]any{"sales.order.order_id": 1, "sales.order.customer_id": 1, "sales.order.ordered_at": baseTime, "sales.order.status": "x", "sales.order.total": "1", "sales.order.external_id": nil, "sales.order.ordered_on": nil}
 	if _, _, err := insertFor(rw.order, vals, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -90,6 +90,25 @@ func TestStudioRequiredCandidatePreviewAcceptAndRealReload(t *testing.T) {
 	if edit.Path != authoringRequiredFile || edit.Created || edit.InsertedText != "yes" || edit.RemovedText != "no" {
 		t.Fatalf("preview wrote the wrong Source location: %+v", edit)
 	}
+	// Compare the actual Shared Acceptance edit to the host-side local
+	// plan from the same observed Workspace. This does not authorize the
+	// latter to accept or write Source.
+	subject := sourceindex.Subject{Kind: "semantic-data", ID: "studio.inspection_response"}
+	observed, err := operations.ReadWorkspaceSubject(root, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := operations.PlanRequiredCellAtSnapshot(root, subject.ID, authoringRequiredID, observed.Inspection.SnapshotFingerprint, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.Path != edit.Path || local.ModelRevision != revisionOfDir(t, root) ||
+		local.Plan.BeforeFingerprint != edit.BeforeFingerprint ||
+		local.Plan.AfterFingerprint != edit.AfterFingerprint ||
+		local.Plan.Before != edit.RemovedText || local.Plan.After != edit.InsertedText ||
+		!bytes.Equal(local.Plan.ResultBytes(), edit.after) {
+		t.Fatalf("local Source plan differs from Shared Acceptance: %+v", local)
+	}
 	if !reflect.DeepEqual(ev.preview.ChangedCollections, []string{"semantics"}) {
 		t.Fatalf("unexpected Canonical collections changed: %+v", ev.preview.ChangedCollections)
 	}

@@ -363,6 +363,11 @@
               "type": "std.datetime"
             },
             {
+              "id": "sales.order.ordered_on",
+              "symbol": "orderedOn",
+              "type": "std.date"
+            },
+            {
               "id": "sales.order.status",
               "symbol": "status",
               "type": "sales.order_status"
@@ -741,6 +746,11 @@
           "relation": "sales.order.lines"
         },
         {
+          "id": "order_entry.order_lines_from_day",
+          "kind": "header-detail",
+          "relation": "sales.order.lines"
+        },
+        {
           "id": "order_entry.order_record",
           "kind": "record",
           "data": "sales.order"
@@ -877,6 +887,21 @@
               ],
               "result": "sales.order_line",
               "resultCardinality": "many"
+            },
+            {
+              "name": "find_by_order_from_day",
+              "inputs": [
+                {
+                  "name": "order_id",
+                  "type": "sales.order_id"
+                },
+                {
+                  "name": "ordered_on",
+                  "type": "std.date"
+                }
+              ],
+              "result": "sales.order_line",
+              "resultCardinality": "many"
             }
           ]
         }
@@ -924,6 +949,12 @@
           "attribute": "sales.order.external_id",
           "column": "external_id",
           "storage": "varchar",
+          "nullability": "optional"
+        },
+        {
+          "attribute": "sales.order.ordered_on",
+          "column": "ordered_on",
+          "storage": "date",
           "nullability": "optional"
         }
       ],
@@ -1608,6 +1639,27 @@
         }
       ],
       "coversRelation": "sales.order.lines"
+    },
+    {
+      "application": "order_entry",
+      "pattern": "order_entry.order_lines_from_day",
+      "datasource": "sales",
+      "target": {
+        "database": "sales_core",
+        "contract": "sales_core.order_line",
+        "query": "find_by_order_from_day"
+      },
+      "inputs": [
+        {
+          "sourceAttribute": "sales.order.order_id",
+          "input": "order_id"
+        },
+        {
+          "sourceAttribute": "sales.order.ordered_on",
+          "input": "ordered_on"
+        }
+      ],
+      "coversRelation": "sales.order.lines"
     }
   ],
   "contractQueryExecutorBindings": [
@@ -1630,6 +1682,16 @@
         "query": "find_by_order"
       },
       "executor": "database.query.postgres"
+    },
+    {
+      "environment": "development",
+      "instance": "sales_core.dev",
+      "target": {
+        "database": "sales_core",
+        "contract": "sales_core.order_line",
+        "query": "find_by_order_from_day"
+      },
+      "executor": "database.query.postgres"
     }
   ],
   "contractQuerySQLRealizations": [
@@ -1645,6 +1707,51 @@
         {
           "input": "order_id",
           "parameter": "order_id"
+        }
+      ],
+      "resultColumns": [
+        {
+          "column": "order_line_id",
+          "attribute": "sales.order_line.order_line_id"
+        },
+        {
+          "column": "line_number",
+          "attribute": "sales.order_line.line_number"
+        },
+        {
+          "column": "item_code",
+          "attribute": "sales.order_line.item_code"
+        },
+        {
+          "column": "quantity",
+          "attribute": "sales.order_line.quantity"
+        },
+        {
+          "column": "unit_price",
+          "attribute": "sales.order_line.unit_price"
+        },
+        {
+          "column": "shipped_on",
+          "attribute": "sales.order_line.shipped_on"
+        }
+      ]
+    },
+    {
+      "target": {
+        "database": "sales_core",
+        "contract": "sales_core.order_line",
+        "query": "find_by_order_from_day"
+      },
+      "provider": "postgres",
+      "source": "SELECT\n    order_line_id,\n    line_number,\n    item_code,\n    quantity,\n    unit_price,\n    shipped_on\nFROM public.order_lines\nWHERE order_id = :order_id\n  AND shipped_on \u003e= :ordered_on\nORDER BY line_number, order_line_id;",
+      "inputs": [
+        {
+          "input": "order_id",
+          "parameter": "order_id"
+        },
+        {
+          "input": "ordered_on",
+          "parameter": "ordered_on"
         }
       ],
       "resultColumns": [
