@@ -239,6 +239,8 @@ TEIは設定情報を**Source（テキスト）**に置き、版管理をGitに�
 | 転記した値の版が投影ごとに違う（§4.1） | [#5817](https://github.com/hat47x/tei-platform/issues/5817)・[#1130](https://github.com/hat47x/tei-platform/issues/1130) | 投影ごとに読む版を宣言し、同じ操作の複数投影が同じ入力版を読むことを検証する候補 |
 | スクリプトが触れる範囲と実行位置の分散（§4.2） | [#1129](https://github.com/hat47x/tei-platform/issues/1129)・[#1127](https://github.com/hat47x/tei-platform/issues/1127) | 位相ごとに触れてよい能力と読んでよい値を宣言する候補 |
 | 画面を開く入口の入力（§4.4） | [#5821](https://github.com/hat47x/tei-platform/issues/5821)・[#1127](https://github.com/hat47x/tei-platform/issues/1127) | 起動入力の型と、実行の文脈の値を分ける候補 |
+| 利用者ごとの保存状態を意味の正本から分ける（§4.3） | [#1127](https://github.com/hat47x/tei-platform/issues/1127)・[#5817](https://github.com/hat47x/tei-platform/issues/5817) | 保存条件・表示順・表示件数を実行環境の状態へ置き、上限だけ宣言から導く候補 |
+| 配備の前提とProvider能力の不足（§6.1） | [#5822](https://github.com/hat47x/tei-platform/issues/5822)・[#1016](https://github.com/hat47x/tei-platform/issues/1016) | 版の範囲を宣言し、能力不足は「生成しない機能の宣言」にする候補 |
 | 実行APIのstatus潰れ | [#5821](https://github.com/hat47x/tei-platform/issues/5821) | CLI/APIの入出力契約の負例 |
 | 機能ごとの管理注記と設計書投影 | [#2482](https://github.com/hat47x/tei-platform/issues/2482)・[#2621](https://github.com/hat47x/tei-platform/issues/2621) | 注記の置き場と投影の候補 |
 | 設定情報の移送・静止点 | [#5822](https://github.com/hat47x/tei-platform/issues/5822)・[#1935](https://github.com/hat47x/tei-platform/issues/1935) | 版とタグで足りる範囲、足りない範囲 |
@@ -248,4 +250,5 @@ TEIは設定情報を**Source（テキスト）**に置き、版管理をGitに�
 - 参照製品の実機動作、版ごとの差異、導入効果。
 - 本稿の写像候補が採用されたこと、実装されたこと。
 - 試作が製品の`internal/numbering`を置き換えたこと、実DBで取引に参加したこと。
+- 三つの試作（採番の宣言、フック位相の段の性質、投影ごとの値の版）のいずれかが製品の`internal/`へ接続されたこと。いずれも`research/`配下の別パッケージで、製品の型・構文・語彙を変更していません。
 - 参照製品の設計が誤りであること。ここに書いたのは、**宣言から読めない事柄が残ると何が起きるか**の実例です。
