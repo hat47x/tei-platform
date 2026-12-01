@@ -29,6 +29,7 @@ import (
 	"tei/internal/driver/queryresult"
 	"tei/internal/environment"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 	"tei/internal/workspace"
 )
 
@@ -96,6 +97,25 @@ func independentReader(t *testing.T, dsn string) *sql.DB {
 		t.Fatalf("ping independent reader: %v", err)
 	}
 	return db
+}
+
+// worldWithoutDetailGuard returns a copy of the World whose collection capability
+// declares no detail guard. The limit tests use it to observe what a header-only
+// comparison can and cannot see, which is a property of a World that states no
+// guard. It is not a way to bypass the declared guard in the authored workspace:
+// the reference workspace declares detailGuard digest, so the product path
+// refuses a digest-less call before it reaches the adapter.
+func worldWithoutDetailGuard(world ir.World) ir.World {
+	out := world
+	out.Semantics = append([]semantic.Namespace(nil), world.Semantics...)
+	for i := range out.Semantics {
+		capabilities := append([]semantic.Capability(nil), out.Semantics[i].Capabilities...)
+		for j := range capabilities {
+			capabilities[j].DetailGuard = ""
+		}
+		out.Semantics[i].Capabilities = capabilities
+	}
+	return out
 }
 
 // loadWorld loads the authored workspace and returns the resolver the product
