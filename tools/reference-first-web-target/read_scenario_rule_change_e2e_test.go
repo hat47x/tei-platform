@@ -298,10 +298,12 @@ func applyUnitPriceRule(t *testing.T, root, ruleDocument string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the Workspace already selects a language; the edit this test performs would be a no-op")
+	// The reference Workspace now selects the authoring language itself (its
+	// typed-predicate examples are authored as `*.tei.md`), so the section is
+	// added only when the copy has none; a second one would not load.
+	if !strings.Contains(string(content), "languages:") {
+		content = append(content, []byte("languages:\n  - tei.authoring/v1\n")...)
 	}
-	content = append(content, []byte("languages:\n  - tei.authoring/v1\n")...)
 	if err := os.WriteFile(manifest, content, 0o644); err != nil {
 		t.Fatal(err)
 	}
