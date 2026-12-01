@@ -65,6 +65,7 @@ jobs:
           fetch-depth: 0
 
       - name: Gitの版と作業領域を検査
+        id: source_check
         shell: bash
         run: |
           set -euo pipefail
@@ -79,6 +80,7 @@ jobs:
           test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
 
       - name: Go実行環境を準備
+        id: setup_go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
@@ -153,6 +155,9 @@ jobs:
           fi
 
       - name: 関係出現の移動と確定記録を隔離DBで検証（#6091）
+        # 既存の実DB試験が失敗しても独立した診断を得る。その失敗は隠さない。
+        # checkout・版検査・Go準備が成立しない場合は実行しない。
+        if: ${{ !cancelled() && steps.source_check.outcome == 'success' && steps.setup_go.outcome == 'success' }}
         shell: bash
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
