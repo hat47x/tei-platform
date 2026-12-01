@@ -2,12 +2,16 @@ package operations
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	"tei/internal/workspace"
 )
 
 const requiredPreviewDataID = "studio.inspection_response"
@@ -133,6 +137,39 @@ func TestRequiredCellPreviewIndependentRoundTrip(t *testing.T) {
 		!bytes.Equal(p.Plan.ResultBytes(), want) {
 		t.Fatal("unexpected forward edit")
 	}
+	// Build the semantic expectation from the original parsed Data, changing
+	// exactly one named attribute, independently of the returned edit plan.
+	readData := func() semantic.Data {
+		t.Helper()
+		loaded, err := workspace.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := inspectCanonical(loaded.World, subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data semantic.Data
+		if err := json.Unmarshal(raw, &data); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	originalData := readData()
+	expectedData := readData()
+	matches := 0
+	for i := range expectedData.Attributes {
+		if string(expectedData.Attributes[i].ID) == requiredPreviewAttrID {
+			if expectedData.Attributes[i].Required {
+				t.Fatal("fixture must start with an optional attribute")
+			}
+			expectedData.Attributes[i].Required = true
+			matches++
+		}
+	}
+	if matches != 1 {
+		t.Fatal("fixture must contain exactly one target attribute")
+	}
 	// Only the isolated test workspace is written. This is not Accept.
 	path := filepath.Join(root, filepath.FromSlash(requiredPreviewPath))
 	if err := os.WriteFile(path, want, 0o644); err != nil {
@@ -141,6 +178,9 @@ func TestRequiredCellPreviewIndependentRoundTrip(t *testing.T) {
 	changed, err := InspectSubject(root, subject)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if actual := readData(); !reflect.DeepEqual(actual, expectedData) {
+		t.Fatalf("unexpected Data change: got %+v, want %+v", actual, expectedData)
 	}
 	if changed.WorldFingerprint == initial.WorldFingerprint {
 		t.Fatal("required change did not change the World")
@@ -162,6 +202,9 @@ func TestRequiredCellPreviewIndependentRoundTrip(t *testing.T) {
 	restored, err := InspectSubject(root, subject)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if actual := readData(); !reflect.DeepEqual(actual, originalData) {
+		t.Fatal("restored Source did not restore the original Data")
 	}
 	if restored.WorldFingerprint != initial.WorldFingerprint {
 		t.Fatal("restored Source did not restore the World")
