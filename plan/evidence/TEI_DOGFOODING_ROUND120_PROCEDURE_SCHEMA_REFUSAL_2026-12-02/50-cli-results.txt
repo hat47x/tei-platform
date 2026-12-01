@@ -1,0 +1,25 @@
+Before (main 027da09da):
+
+  order-entry-business-procedure.json       ok=false PROCEDURE_LOAD_FAILED
+                                           "json: unknown field "identityStatus""
+  order-entry-follow-up-procedure.json      ok=false PROCEDURE_LOAD_FAILED
+                                           "json: unknown field "identityStatus""
+  order-acceptance-business-procedure.json  ok=true steps=7 diagnostics=0
+
+README.md:172 and plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md:41 both
+promise PROCEDURE_SCHEMA_UNSUPPORTED for those two fixtures.
+
+After:
+
+  order-entry-business-procedure.json       ok=false PROCEDURE_SCHEMA_UNSUPPORTED
+    "unsupported procedure fixture schema: business-procedure-reference-v0,
+     this command reads business-procedure-model-reference-v0"
+  order-entry-follow-up-procedure.json      same
+  order-entry-procedure-reference-set.json same (business-procedure-reference-set-v0)
+  order-acceptance-business-procedure.json  ok=true steps=7 diagnostics=0
+
+Refusal paths that must not change:
+  unknown member in the supported schema    PROCEDURE_LOAD_FAILED (unknown field)
+  a second JSON document                    PROCEDURE_LOAD_FAILED
+  wrong artifactRole                        PROCEDURE_ARTIFACT_ROLE_UNSUPPORTED
+  unreadable path                            PROCEDURE_LOAD_FAILED
