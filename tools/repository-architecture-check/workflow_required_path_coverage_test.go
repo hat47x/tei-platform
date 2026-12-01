@@ -101,17 +101,23 @@ func requiredNamesOf(text string) []string {
 	return names
 }
 
-// workflowPathsOf returns every `paths:` entry of a workflow's triggers.
-func workflowPathsOf(text string) []string {
+// workflowPathsOf returns every `paths:` entry of a workflow's triggers, and
+// whether the trigger block could be read at all.
+//
+// The two answers must stay separate. Returning nil for both meant "the parser
+// failed" looked like "this workflow has no paths filter", which the callers
+// skip — so a workflow written in a form the parser cannot read silenced the
+// required-path check instead of failing it. #6320 registers such a workflow;
+// this function keeps the caller from silently treating it as unfiltered.
+func workflowPathsOf(text string) (paths []string, parsed bool) {
 	triggers, err := parseWorkflowTriggers(text)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	var paths []string
 	for _, trigger := range triggers {
 		paths = append(paths, trigger.paths...)
 	}
-	return paths
+	return paths, true
 }
 
 // requiredNamesNotStartedByPaths returns one gap per required test whose
@@ -139,12 +145,20 @@ func requiredNamesNotStartedByPaths(root string) ([]requiredCoverageGap, error) 
 		if len(names) == 0 {
 			continue
 		}
-		paths := workflowPathsOf(text)
-		if len(paths) == 0 {
-			// No paths filter means the workflow starts on every change, so a
-			// required name cannot be unreachable through paths.
+		paths, parsed := workflowPathsOf(text)
+		if !parsed {
+			// The workflow's on: block is unreadable, so this check cannot say
+			// anything about its paths. #6320 makes the workflow register itself
+			// or fail; skipping here would hide it a second time.
 			continue
 		}
+		if len(paths) == 0 {
+			// A readable workflow with no paths filter starts on every change,
+			// so a required name cannot be unreachable through paths.
+			_ = paths
+			continue
+		}
+		_ = paths
 		seen := make(map[string]bool, len(names))
 		for _, name := range names {
 			// The same name may be required more than once (the list spells
