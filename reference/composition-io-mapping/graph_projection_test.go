@@ -231,6 +231,30 @@ func TestPlanGraphDuplicateOutputFieldsRemainAmbiguous(t *testing.T) {
 	}
 }
 
+func TestPlanGraphMissingProviderPreservesSourceTopologyButNotReadiness(t *testing.T) {
+	r, p := fixture(t)
+	before := ProjectPlanGraph(r, p)
+	_, err := r.Apply(r.Snapshot().Revision, nil, []string{"source-p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ProjectPlanGraph(r, p)
+	if got.Verdict != composition.ProposalUnknown ||
+		!hasGraphDiagnostic(got, "no-known-provider") ||
+		got.RegistryRevision <= before.RegistryRevision {
+		t.Fatalf("missing provider was treated as ready or lost revision: %+v", got)
+	}
+	// Losing the effective Provider changes eligibility, not the declared
+	// Source topology. Endpoint resolution remains a structural observation.
+	if !reflect.DeepEqual(got.Nodes, before.Nodes) ||
+		!reflect.DeepEqual(got.Ports, before.Ports) ||
+		!reflect.DeepEqual(got.DataEdges, before.DataEdges) ||
+		!reflect.DeepEqual(got.OrderConstraints, before.OrderConstraints) ||
+		len(got.DataEdges) != 1 || !got.DataEdges[0].EndpointsResolved {
+		t.Fatalf("missing provider erased or altered source declarations: %+v / %+v", before, got)
+	}
+}
+
 func TestPlanGraphRegistryABARetainsRevisionChange(t *testing.T) {
 	r, p := fixture(t)
 	original := ProjectPlanGraph(r, p)
