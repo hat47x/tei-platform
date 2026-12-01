@@ -86,3 +86,19 @@ test("generic publish and duplicate edge bindings are rejected", () => {
   const token = guard.stage(snapshot());
   assert.throws(() => guard.publish(token, () => assert.fail("must not render")), /edge_binding_requires_graph/);
 });
+
+test("failed graph validation retires outstanding same-source candidates", () => {
+  const guard = setup();
+  const first = guard.stage(snapshot());
+  publish(guard, first);
+  const pending = guard.stage(snapshot("E-1"));
+  const invalid = guard.stage(snapshot());
+  assert.throws(() => publish(guard, invalid, {...graph, edges: []}), /edge_binding_not_selectable/);
+  assert.equal(guard.selectEdge(first, "line-2").status, "stale");
+  let updates = 0;
+  assert.equal(guard.publishGraph(pending, {update() { updates++; }}, graph).status, "stale");
+  assert.equal(updates, 0);
+  const fresh = guard.stage(snapshot());
+  assert.equal(publish(guard, fresh).status, "published");
+  assert.equal(guard.selectEdge(fresh, "line-2").ref.subject.id, "E-2");
+});
