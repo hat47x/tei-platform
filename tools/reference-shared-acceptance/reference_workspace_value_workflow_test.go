@@ -318,7 +318,10 @@ func TestReferenceWorkspaceDefinitionAndPluginWorkflow(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(after, filepath.FromSlash(rel)), original, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const queryInput = "input order_id type sales.order_id"
+	// The contract now states `order_id` in two Queries: the day-query form
+	// that takes the header's calendar day as a second input (decision
+	// section 7). The anchor names the Query it belongs to so it stays unique.
+	const queryInput = "query find_by_order {\n        input order_id type sales.order_id"
 	if bytes.Count(contractBefore, []byte(queryInput)) != 1 {
 		t.Fatal("contract input anchor not unique")
 	}
@@ -343,20 +346,33 @@ func TestReferenceWorkspaceDefinitionAndPluginWorkflow(t *testing.T) {
 		t.Fatalf("unexpected contract candidates: %+v", contractReport.ContractCandidates)
 	}
 	observed := map[string]int{}
+	// The contract holds two Queries now: `find_by_order` and
+	// `find_by_order_from_day` (which takes the header's calendar day). Both
+	// are consumers of the same contract, so either name is expected here.
 	for _, consumer := range contractReport.ContractCandidates[0].Consumers {
 		observed[consumer.Snapshot+"/"+consumer.Kind]++
-		if consumer.Kind != "application-contract-requirement" && consumer.Query != "find_by_order" {
+		if consumer.Kind != "application-contract-requirement" &&
+			consumer.Query != "find_by_order" && consumer.Query != "find_by_order_from_day" {
 			t.Fatalf("unrelated Query candidate: %+v", consumer)
 		}
 	}
 	for _, snapshot := range []string{"before", "after"} {
-		for _, kind := range []string{"application-contract-requirement", "header-detail-binding", "executor-binding", "sql-realization"} {
+		for _, kind := range []string{"application-contract-requirement"} {
 			if observed[snapshot+"/"+kind] != 1 {
 				t.Fatalf("missing or duplicate candidate %s/%s: %+v", snapshot, kind, observed)
 			}
 		}
+		// The binding, executor binding and SQL realization exist for both
+		// Queries of the contract.
+		if observed[snapshot+"/header-detail-binding"] != 2 ||
+			observed[snapshot+"/executor-binding"] != 2 ||
+			observed[snapshot+"/sql-realization"] != 2 {
+			t.Fatalf("missing or duplicate candidates %s: %+v", snapshot, observed)
+		}
 	}
-	if len(contractReport.ContractCandidates[0].Consumers) != 8 || !strings.Contains(strings.Join(contractReport.AuthorityLimits, ","), "contract-compatibility-releases-dynamic-and-runtime-effects-unverified") {
+	// 2 snapshots x (1 application requirement + 2 executor bindings +
+	// 2 header-detail bindings + 2 SQL realizations) = 14.
+	if len(contractReport.ContractCandidates[0].Consumers) != 14 || !strings.Contains(strings.Join(contractReport.AuthorityLimits, ","), "contract-compatibility-releases-dynamic-and-runtime-effects-unverified") {
 		t.Fatalf("candidate coverage or limits: %+v", contractReport)
 	}
 	// A reference Pattern's explicit contract-query invocation is a consumer too.
@@ -461,14 +477,14 @@ func TestReferenceWorkspaceDefinitionAndPluginWorkflow(t *testing.T) {
 			t.Fatalf("consumer source changed %s: %v", path, err)
 		}
 	}
-	mismatched := bytes.Replace(contractBefore, []byte(queryInput), []byte("input order_id type std.text"), 1)
+	mismatched := bytes.Replace(contractBefore, []byte(queryInput), []byte("query find_by_order {\n        input order_id type std.text"), 1)
 	if err := os.WriteFile(contractPath, mismatched, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out := run(tei, 1, "plugin-resolve", "-workspace", after, "-environment", "development", "-plugin-lock", lockPath); !bytes.Contains(out, []byte("HEADER_DETAIL_BINDING_INPUT_TYPE_MISMATCH")) {
 		t.Fatalf("existing binding mismatch not rejected: %s", out)
 	}
-	renamedInput := bytes.Replace(contractBefore, []byte(queryInput), []byte("input new_order_id type sales.order_id"), 1)
+	renamedInput := bytes.Replace(contractBefore, []byte(queryInput), []byte("query find_by_order {\n        input new_order_id type sales.order_id"), 1)
 	if err := os.WriteFile(contractPath, renamedInput, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +494,7 @@ func TestReferenceWorkspaceDefinitionAndPluginWorkflow(t *testing.T) {
 			t.Fatalf("input rename hid %s: %s", code, diagnostics)
 		}
 	}
-	badContract := bytes.Replace(contractBefore, []byte(queryInput), []byte("input order_id type sales.not_found"), 1)
+	badContract := bytes.Replace(contractBefore, []byte(queryInput), []byte("query find_by_order {\n        input order_id type sales.not_found"), 1)
 	if err := os.WriteFile(contractPath, badContract, 0o644); err != nil {
 		t.Fatal(err)
 	}

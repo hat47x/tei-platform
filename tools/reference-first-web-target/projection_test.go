@@ -50,8 +50,11 @@ func TestBuildWebTargetProjectionUsesDriverResolvedOrderEntryMeaning(t *testing.
 		projection.Stage != "standard-and-custom-ui-shared-boundary" {
 		t.Fatalf("target projection identity=%+v", projection)
 	}
-	if len(projection.Patterns) != 5 {
-		t.Fatalf("order_entry Pattern count=%d want=5: %+v", len(projection.Patterns), projection.Patterns)
+	// The reference application carries six patterns: the detail collection,
+	// the detail collection that takes the header's calendar day, the browse
+	// collection, the item, the relation selection and the command.
+	if len(projection.Patterns) != 6 {
+		t.Fatalf("order_entry Pattern count=%d want=6: %+v", len(projection.Patterns), projection.Patterns)
 	}
 
 	byID := patternsByID(projection.Patterns)

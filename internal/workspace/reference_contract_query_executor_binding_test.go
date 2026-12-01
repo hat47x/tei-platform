@@ -16,7 +16,9 @@ func TestReferenceWorkspaceLoadsContractQueryExecutorBindingFromAuthoringSource(
 		t.Fatalf("Reference Workspaceの読み込みに失敗しました: %v", err)
 	}
 
-	if len(result.World.ContractQueryExecutorBindings) != 2 {
+	// master_data.find_by_id, sales_core.find_by_order, and
+	// sales_core.find_by_order_from_day (whose input is the header's day).
+	if len(result.World.ContractQueryExecutorBindings) != 3 {
 		t.Fatalf("Contract Query executor Binding数が期待値と異なります: %#v", result.World.ContractQueryExecutorBindings)
 	}
 	const oracleIdentity = "development/master_data.dev/master_data/master_data.customer/find_by_id"

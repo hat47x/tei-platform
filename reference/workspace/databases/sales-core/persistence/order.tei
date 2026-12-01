@@ -9,6 +9,7 @@ persist sales_core.order {
     column sales.order.status -> status storage varchar required
     column sales.order.total -> total_amount storage decimal required
     column sales.order.external_id -> external_id storage varchar optional
+    column sales.order.ordered_on -> ordered_on storage date optional
 
     primary-key sales.order.order_id
     index orders_customer_idx on sales.order.customer_id
