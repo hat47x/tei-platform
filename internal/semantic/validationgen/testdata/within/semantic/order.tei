@@ -1,0 +1,6 @@
+namespace sales
+
+data OrderLine {
+    attribute quantity type std.decimal
+    attribute maxQuantity type std.decimal
+}
