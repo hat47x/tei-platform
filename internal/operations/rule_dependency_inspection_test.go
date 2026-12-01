@@ -2,7 +2,9 @@ package operations
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"tei/internal/core"
@@ -77,5 +79,52 @@ func TestReadWorkspaceRuleDependenciesRejectsMissingAndStale(t *testing.T) {
 				t.Fatalf("failed read emitted a usable projection: %+v", got)
 			}
 		})
+	}
+}
+
+func TestReadWorkspaceRuleDependenciesRejectsActualSourceChange(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(filepath.Join("..", "..", "reference", "workspace"))); err != nil {
+		t.Fatal(err)
+	}
+	ruleID := core.CanonicalID("sales.order.lines.line_number_unique")
+	before, err := ReadWorkspaceRuleDependencies(root, ruleID, InspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Move the authored declaration without changing its direct read demand.
+	// A real earlier fingerprint, not an invented stale token, must fail.
+	path := filepath.Join(root, "semantic", "sales", "validation.tei")
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append([]byte("\n"), source...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := ReadWorkspaceRuleDependencies(root, ruleID, InspectOptions{
+		ExpectedFingerprint: before.Inspection.SnapshotFingerprint,
+	})
+	var inspectionErr *InspectionError
+	if !errors.As(err, &inspectionErr) || inspectionErr.Code != InspectionStaleSnapshot {
+		t.Fatalf("actual Source change returned %v, want %s", err, InspectionStaleSnapshot)
+	}
+	if stale.Direct.Reads.Rule != "" || stale.Inspection.SnapshotFingerprint != "" {
+		t.Fatalf("stale read emitted a usable projection: %+v", stale)
+	}
+
+	after, err := ReadWorkspaceRuleDependencies(root, ruleID, InspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before.Direct.Reads, after.Direct.Reads) ||
+		before.Direct.Declaration.Range.Start.Line+1 != after.Direct.Declaration.Range.Start.Line {
+		t.Fatalf("Source-only edit changed direct reads or lost the moved anchor: before=%+v after=%+v", before.Direct, after.Direct)
+	}
+	if before.ModelRevision == after.ModelRevision ||
+		before.Inspection.SourceIndexFingerprint == after.Inspection.SourceIndexFingerprint ||
+		before.Inspection.SnapshotFingerprint == after.Inspection.SnapshotFingerprint {
+		t.Fatal("Source-only edit must change the Source revision and bound fingerprints")
 	}
 }
