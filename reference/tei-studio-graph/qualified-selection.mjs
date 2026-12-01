@@ -67,6 +67,7 @@ export function createQualifiedSelectionGuard() {
   let generation = 0;
   let active = null;
   let disposed = false;
+  let rendering = false;
   const pending = new WeakMap();
 
   function live() {
@@ -88,24 +89,27 @@ export function createQualifiedSelectionGuard() {
     // Retire old selections before rendering, including synchronous callbacks.
     active = null;
     const publicationGeneration = ++generation;
-    let result;
+    rendering = true;
     try {
-      result = render();
+      const result = render();
+      if (result && typeof result.then === "function") {
+        throw new TypeError("async_render_unsupported");
+      }
+      if (publicationGeneration !== generation ||
+          !sameSource(source, candidate.snapshot.source)) {
+        return {status: "stale"};
+      }
+      active = {...candidate.snapshot, token: candidate.token};
+      return {status: "published"};
     } catch (error) {
       active = null;
       throw error;
+    } finally {
+      // Candidates staged by a synchronous render callback belong to an
+      // unfinished publication. Retire them on every exit, even on success.
+      rendering = false;
+      generation++;
     }
-    if (result && typeof result.then === "function") {
-      active = null;
-      throw new TypeError("async_render_unsupported");
-    }
-    if (publicationGeneration !== generation ||
-        !sameSource(source, candidate.snapshot.source)) {
-      active = null;
-      return {status: "stale"};
-    }
-    active = {...candidate.snapshot, token: candidate.token};
-    return {status: "published"};
   }
 
   function consumeCandidate(token) {
@@ -149,7 +153,7 @@ export function createQualifiedSelectionGuard() {
     // that its binding IDs match the displayed Graph nodes.
     publish(token, render) {
       const candidate = consumeCandidate(token);
-      if (candidate.generation !== generation || !sameSource(source, candidate.snapshot.source)) {
+      if (rendering || candidate.generation !== generation || !sameSource(source, candidate.snapshot.source)) {
         return {status: "stale"};
       }
       if (candidate.snapshot.edgeBindings.size) {
@@ -165,7 +169,7 @@ export function createQualifiedSelectionGuard() {
     // A rendered node may remain unbound (selection then returns "unbound").
     publishGraph(token, graphView, graphInput) {
       const candidate = consumeCandidate(token);
-      if (candidate.generation !== generation || !sameSource(source, candidate.snapshot.source)) {
+      if (rendering || candidate.generation !== generation || !sameSource(source, candidate.snapshot.source)) {
         return {status: "stale"};
       }
       if (!graphView || typeof graphView.update !== "function") {
