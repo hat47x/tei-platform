@@ -2,7 +2,7 @@
 // with the Go standard library alone. The emitted package imports nothing
 // under tei/, so a team can keep the code after it stops using TEI.
 //
-// Emit returns the file contents, one trace line per rule, and diagnostics.
+// Emit returns the file contents, a binding trace per rule, and diagnostics.
 // It writes no files. Each rule gives two functions:
 //
 //   - a decision function, such as QuantityIsPositive, which receives only a
@@ -15,6 +15,9 @@
 // files under internal/stdpart, so they are compiled and tested here before
 // they are copied into generated code.
 //
-// Names come from the rule's Attribute as described in naming.go. Element
-// IDs appear only in comments and trace lines, never in identifiers.
+// Positive names come from the Attribute as described in naming.go.
+// A within rule with a resolved built-in operator binds the value and high
+// attributes to a typed reader and emits names from the rule ID. Its check
+// distinguishes null, unread values, and unknown or inconsistent read
+// attempts. It emits the shared numeric comparison as ordinary Go.
 package goemit

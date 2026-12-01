@@ -17,7 +17,7 @@ import (
 // The check function's doc comment tells people which attribute's value the
 // caller passes. It is free prose: the code itself reads nothing, and the
 // machine-readable binding is the Trace that Emit returns.
-func positiveFile(packageName string, rule Rule, names positiveNames) ([]byte, error) {
+func positiveFile(packageName string, rule Rule, names ruleNames) ([]byte, error) {
 	v := rule.Validation
 	ruleName := " " + string(v.ID) + " "
 	if rule.DisplayName != "" {

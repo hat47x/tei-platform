@@ -17,6 +17,7 @@ import (
 	"tei/internal/codegen/diag"
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/semantic/numberwithin"
 )
 
 // Diagnostic codes. Each one names a reason Emit produced no files.
@@ -58,6 +59,8 @@ var fixers = map[string]string{
 type Rule struct {
 	Validation    semantic.Validation
 	AttributeType core.CanonicalID
+	// Within supplies the resolved operator and upper-bound type for built-in within.
+	Within *WithinBinding
 	// DisplayName is the business name of the rule, when the caller has one.
 	// It appears only in doc comments.
 	DisplayName string
@@ -80,9 +83,9 @@ type File struct {
 }
 
 // Trace ties one rule to the Go it produced. It is the machine-readable
-// record of what each check function takes: Check receives the value of
-// Attribute through its one parameter, named Parameter. Doc comments say the
-// same for people and are not meant to be parsed.
+// record of the input binding. A positive check receives Attribute as the
+// value of Parameter. A within check receives a reader in Parameter and reads
+// Attribute and WithinHigh by name.
 type Trace struct {
 	Element   core.CanonicalID
 	Attribute core.CanonicalID
@@ -90,6 +93,8 @@ type Trace struct {
 	Decision  string
 	Check     string
 	Parameter string
+	// WithinHigh names the upper-bound Attribute of a generated within rule.
+	WithinHigh core.CanonicalID
 }
 
 // String renders the trace as one line.
@@ -134,7 +139,7 @@ const decimalType core.CanonicalID = "std.decimal"
 // tool may add, such as an editor's backup or a "_test" variant.
 const maxFileNameBytes = 200
 
-//go:embed internal/stdpart/result.go internal/stdpart/decimal.go
+//go:embed internal/stdpart/result.go internal/stdpart/decimal.go internal/stdpart/within_read.go
 var standardParts embed.FS
 
 // Emit produces the Go package for the given rules. The same input gives the
@@ -165,14 +170,29 @@ func Emit(input Input) Output {
 	}
 
 	type named struct {
-		rule  Rule
-		names positiveNames
+		rule   Rule
+		names  ruleNames
+		within *withinRule
 	}
 	var accepted []named
 	owner := map[string]core.CanonicalID{}
 	for _, rule := range rules {
 		v := rule.Validation
+		var names ruleNames
+		var within *withinRule
+		var ok bool
 		switch {
+		case v.Kind == semantic.ValidationOperator && rule.Within != nil:
+			resolved, err := resolveWithinRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			within = &resolved
+			names, ok = nameRule(string(v.ID), "", "_within.go")
+		case rule.Within != nil:
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a within binding requires an operator rule", v.ID)
+			continue
 		case v.Kind != semantic.ValidationPositive:
 			report(CodeUnsupportedKind, v.ID, "semantic validation %s: unsupported generated kind %q", v.ID, v.Kind)
 			continue
@@ -185,17 +205,26 @@ func Emit(input Input) Output {
 		case rule.AttributeType != decimalType:
 			report(CodeUnsupportedType, v.ID, "semantic validation %s: unsupported Attribute type %q (requires resolved std.decimal)", v.ID, rule.AttributeType)
 			continue
+		default:
+			names, ok = namePositive(string(v.Attribute))
 		}
-		names, ok := namePositive(string(v.Attribute))
 		if !ok {
-			report(CodeNameInvalid, v.ID, "semantic validation %s: attribute %s does not give a Go name; rename it with ASCII letters and digits that start with a letter", v.ID, v.Attribute)
+			if within != nil {
+				report(CodeNameInvalid, v.ID, "semantic validation %s: rule ID does not give a Go name", v.ID)
+			} else {
+				report(CodeNameInvalid, v.ID, "semantic validation %s: attribute %s does not give a Go name; rename it with ASCII letters and digits that start with a letter", v.ID, v.Attribute)
+			}
 			continue
 		}
 		if len(names.File) > maxFileNameBytes {
-			report(CodeNameInvalid, v.ID, "semantic validation %s: attribute %s gives the file name %s of %d bytes, longer than %d; shorten the attribute name", v.ID, v.Attribute, names.File, len(names.File), maxFileNameBytes)
+			if within != nil {
+				report(CodeNameInvalid, v.ID, "semantic validation %s: the file name %s exceeds %d bytes; shorten the rule ID", v.ID, names.File, maxFileNameBytes)
+			} else {
+				report(CodeNameInvalid, v.ID, "semantic validation %s: attribute %s gives the file name %s of %d bytes, longer than %d; shorten the attribute name", v.ID, v.Attribute, names.File, len(names.File), maxFileNameBytes)
+			}
 			continue
 		}
-		if why := reservedName(names.Parameter); why != "" {
+		if why := reservedName(names.Parameter); within == nil && why != "" {
 			report(CodeNameReserved, v.ID, "semantic validation %s: the parameter name %q from attribute %s is %s; rename the attribute", v.ID, names.Parameter, v.Attribute, why)
 			continue
 		}
@@ -204,6 +233,11 @@ func Emit(input Input) Output {
 		// check_quantity) can equal another rule's check name.
 		collided := false
 		for _, name := range []string{names.Decision, names.Check} {
+			if within != nil && packageNames[name] {
+				report(CodeNameReserved, v.ID, "semantic validation %s: the Go name %s belongs to a standard part", v.ID, name)
+				collided = true
+				break
+			}
 			if first, taken := owner[name]; taken {
 				report(CodeNameCollision, v.ID, "semantic validations %s and %s both give the Go name %s; rename one of the attributes", first, v.ID, name)
 				collided = true
@@ -215,31 +249,46 @@ func Emit(input Input) Output {
 		}
 		owner[names.Decision] = v.ID
 		owner[names.Check] = v.ID
-		accepted = append(accepted, named{rule: rule, names: names})
+		accepted = append(accepted, named{rule: rule, names: names, within: within})
 	}
 	if len(diagnostics) > 0 {
 		return Output{Diagnostics: diagnostics}
 	}
 
 	var out Output
+	var hasWithin bool
 	for _, item := range accepted {
 		v := item.rule.Validation
-		content, err := positiveFile(input.PackageName, item.rule, item.names)
+		var content []byte
+		var err error
+		trace := Trace{Element: v.ID, Attribute: v.Attribute, File: item.names.File,
+			Decision: item.names.Decision, Check: item.names.Check, Parameter: item.names.Parameter}
+		if item.within != nil {
+			hasWithin = true
+			trace.WithinHigh = item.within.high
+			trace.Parameter = "read"
+			content, err = withinFile(input.PackageName, item.rule, item.names, *item.within)
+		} else {
+			content, err = positiveFile(input.PackageName, item.rule, item.names)
+		}
 		if err != nil {
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %q: the emitted Go does not format: %v", v.ID, err)
 			continue
 		}
 		out.Files = append(out.Files, File{Path: item.names.File, Content: content})
-		out.Trace = append(out.Trace, Trace{
-			Element: v.ID, Attribute: v.Attribute, File: item.names.File,
-			Decision: item.names.Decision, Check: item.names.Check,
-			Parameter: item.names.Parameter,
-		})
+		out.Trace = append(out.Trace, trace)
 	}
-	for _, part := range []struct{ name, header string }{
+	parts := []struct{ name, header string }{
 		{"result.go", "// Code generated by TEI; DO NOT EDIT."},
 		{"decimal.go", "// Code generated by TEI from std.decimal; DO NOT EDIT."},
-	} {
+	}
+	if hasWithin {
+		parts = append(parts,
+			struct{ name, header string }{"number_within.go", "// Code generated by TEI from the built-in numeric within implementation; DO NOT EDIT."},
+			struct{ name, header string }{"within_read.go", "// Code generated by TEI; DO NOT EDIT."},
+		)
+	}
+	for _, part := range parts {
 		content, err := standardPart(part.name, input.PackageName, part.header)
 		if err != nil {
 			report(CodeInvalidPackageName, "", "standard part %s does not format in package %q: %v", part.name, input.PackageName, err)
@@ -274,9 +323,15 @@ func commentText(text string) bool {
 // is a defect of goemit itself and panics. Printing and formatting depend on
 // the package name and return an error instead.
 func standardPart(name, packageName, header string) ([]byte, error) {
-	source, err := standardParts.ReadFile("internal/stdpart/" + name)
-	if err != nil {
-		panic(fmt.Sprintf("goemit: standard part %s is not embedded: %v", name, err))
+	var source []byte
+	if name == "number_within.go" {
+		source = []byte(numberwithin.GoSource())
+	} else {
+		var err error
+		source, err = standardParts.ReadFile("internal/stdpart/" + name)
+		if err != nil {
+			panic(fmt.Sprintf("goemit: standard part %s is not embedded: %v", name, err))
+		}
 	}
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, name, source, parser.ParseComments)
