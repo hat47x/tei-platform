@@ -242,8 +242,8 @@ func TestValidateOperatorReadBindings(t *testing.T) {
 func TestReadWorkspaceRuleDependenciesWithOperatorDeclaration(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		"tei.workspace.yaml": "workspace: codegen_within\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\nimplementations:\n  - operator: sales.within\n    use: tei.number.within\n",
-		"semantic/order.tei": "namespace sales\n\ndata OrderLine {\n    attribute quantity type std.decimal\n    attribute maxQuantity type std.decimal\n}\n",
+		"tei.workspace.yaml":    "workspace: codegen_within\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\nimplementations:\n  - operator: sales.within\n    use: tei.number.within\n",
+		"semantic/order.tei":    "namespace sales\n\ndata OrderLine {\n    attribute quantity type std.decimal\n    attribute maxQuantity type std.decimal\n}\n",
 		"semantic/range.tei.md": "# Quantity range\n\n```tei\nnamespace sales\n\noperator sales.within:\n  takes value: number\n  takes low: number\n  takes high: number absent as zero\n\nrule sales.order_line.quantity_within_limit:\n  sales.order_line.quantity is sales.within high: sales.order_line.max_quantity or zero low: 0\n```\n",
 	}
 	for name, content := range files {
