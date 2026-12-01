@@ -195,7 +195,7 @@ func TestIncompatibleRowSignaturesDoNotReadBusinessData(t *testing.T) {
 				ID: "sales.order.lines.incompatible", Kind: semantic.ValidationOperator,
 				Attribute: "sales.order_line.unit_price", Operator: contract.ID,
 				Relation: "sales.order.lines",
-				Inputs: []semantic.ValidationInputAssignment{{Name: "other", Value: "sales.order_line.item_code"}},
+				Inputs:   []semantic.ValidationInputAssignment{{Name: "other", Value: "sales.order_line.item_code"}},
 			}
 			source := &incompatibleRowSignatureSource{}
 			calls := 0
