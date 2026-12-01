@@ -469,6 +469,261 @@
           "kind": "positive",
           "attribute": "sales.order_line.quantity"
         }
+      ],
+      "operators": [
+        {
+          "id": "sales.code_differs",
+          "symbol": "code_differs",
+          "input": "any",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "any"
+            },
+            {
+              "name": "other",
+              "type": "any"
+            }
+          ],
+          "cases": [
+            {
+              "value": "",
+              "satisfied": true,
+              "inputs": {
+                "other": "\"100\"",
+                "value": "100"
+              }
+            },
+            {
+              "value": "",
+              "satisfied": false,
+              "inputs": {
+                "other": "\"A-100\"",
+                "value": "\"A-100\""
+              }
+            }
+          ]
+        },
+        {
+          "id": "sales.code_differs_rows",
+          "symbol": "code_differs_rows",
+          "input": "any",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "any",
+              "ofEachRow": true
+            },
+            {
+              "name": "other",
+              "type": "any"
+            }
+          ],
+          "refutesOnSomeRows": true,
+          "rowCases": [
+            {
+              "rows": [
+                {
+                  "other": "\"100\"",
+                  "value": "100"
+                },
+                {
+                  "other": "100",
+                  "value": "\"A-100\""
+                }
+              ],
+              "answer": "satisfied"
+            },
+            {
+              "rows": [
+                {
+                  "other": "\"A-100\"",
+                  "value": "\"A-100\""
+                }
+              ],
+              "answer": "not-satisfied"
+            }
+          ]
+        },
+        {
+          "id": "sales.code_non_empty",
+          "symbol": "code_non_empty",
+          "input": "text",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "text"
+            }
+          ],
+          "cases": [
+            {
+              "value": "\"A-100\"",
+              "satisfied": true
+            },
+            {
+              "value": "\"\"",
+              "satisfied": false
+            }
+          ]
+        },
+        {
+          "id": "sales.code_non_empty_rows",
+          "symbol": "code_non_empty_rows",
+          "input": "text",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "text",
+              "ofEachRow": true
+            }
+          ],
+          "refutesOnSomeRows": true,
+          "rowCases": [
+            {
+              "rows": [
+                {
+                  "value": "\"A-100\""
+                },
+                {
+                  "value": "\" \""
+                }
+              ],
+              "answer": "satisfied"
+            },
+            {
+              "rows": [
+                {
+                  "value": "\"\""
+                }
+              ],
+              "answer": "not-satisfied"
+            }
+          ]
+        },
+        {
+          "id": "sales.line_is_absent",
+          "symbol": "line_is_absent",
+          "input": "presence",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "presence"
+            }
+          ],
+          "cases": [
+            {
+              "value": "",
+              "satisfied": false,
+              "inputs": {
+                "value": "present"
+              }
+            },
+            {
+              "value": "",
+              "satisfied": true,
+              "inputs": {
+                "value": "absent"
+              }
+            }
+          ]
+        },
+        {
+          "id": "sales.line_is_absent_rows",
+          "symbol": "line_is_absent_rows",
+          "input": "presence",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "presence",
+              "ofEachRow": true
+            }
+          ],
+          "refutesOnSomeRows": true,
+          "rowCases": [
+            {
+              "rows": [
+                {
+                  "value": "absent"
+                },
+                {
+                  "value": "absent"
+                }
+              ],
+              "answer": "satisfied"
+            },
+            {
+              "rows": [
+                {
+                  "value": "present"
+                }
+              ],
+              "answer": "not-satisfied"
+            }
+          ]
+        },
+        {
+          "id": "sales.settled_is_false",
+          "symbol": "settled_is_false",
+          "input": "truth",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "truth"
+            }
+          ],
+          "cases": [
+            {
+              "value": "true",
+              "satisfied": false
+            },
+            {
+              "value": "false",
+              "satisfied": true
+            }
+          ]
+        },
+        {
+          "id": "sales.settled_is_false_rows",
+          "symbol": "settled_is_false_rows",
+          "input": "truth",
+          "inputName": "value",
+          "inputs": [
+            {
+              "name": "value",
+              "type": "truth",
+              "ofEachRow": true
+            }
+          ],
+          "refutesOnSomeRows": true,
+          "rowCases": [
+            {
+              "rows": [
+                {
+                  "value": "false"
+                },
+                {
+                  "value": "false"
+                }
+              ],
+              "answer": "satisfied"
+            },
+            {
+              "rows": [
+                {
+                  "value": "true"
+                }
+              ],
+              "answer": "not-satisfied"
+            }
+          ]
+        }
       ]
     },
     {
