@@ -1,0 +1,27 @@
+Before (main acf69f34b):
+
+  schemaVersion tei.rea.candidate-set/v9
+    -> BEFORE_CANDIDATE_SET_INVALID "unsupported candidate set schema or effect"
+  effect read-write
+    -> BEFORE_CANDIDATE_SET_INVALID "unsupported candidate set schema or effect"
+  (the same sentence for two different defects, naming neither value)
+
+After:
+
+  schemaVersion tei.rea.candidate-set/v9
+    -> BEFORE_CANDIDATE_SET_INVALID
+       candidate set schemaVersion "tei.rea.candidate-set/v9" is not "tei.rea.candidate-set/v0"
+  effect read-write
+    -> BEFORE_CANDIDATE_SET_INVALID
+       candidate set effect "read-write" is not "read-only"
+  rea-candidates stdout (envelope)
+    -> AFTER_CANDIDATE_SET_INVALID
+       candidate set schemaVersion "tei.cli.three-element.rea-candidates/v0"
+       is not "tei.rea.candidate-set/v0"
+
+Unchanged (still refused, as before):
+  tampered candidate      candidate set fingerprint does not match its content
+  evidence as input        schemaVersion refusal (now value-naming)
+  trailing JSON document   decode candidate set: invalid character '{' after top-level value
+  missing file             read candidate set: open ...: no such file or directory
+  valid pair               ok
