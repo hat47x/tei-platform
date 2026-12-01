@@ -735,4 +735,109 @@ func TestCoexistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	goemittest.RunGo(t, module, "test", "./...")
+
+
+	// Change the attribute of the managed rule, retaining its semantic ID.
+	// Both its Go file and symbols must now change. The retired rule and
+	// its documentation remain native-owned.
+	managed.Validation.Attribute = "sales.order_line.adjusted_quantity"
+	renamed := goemit.Emit(goemit.Input{
+		PackageName: "rules",
+		Rules:       []goemit.Rule{managed},
+	})
+	if err := renamed.Err(); err != nil {
+		t.Fatal(err)
+	}
+	const oldManagedFile = "bonus_quantity_is_positive.go"
+	const newManagedFile = "adjusted_quantity_is_positive.go"
+	if managedFile != oldManagedFile || len(renamed.Trace) != 1 {
+		t.Fatal("unexpected managed rule selection")
+	}
+	trace := renamed.Trace[0]
+	if trace.Element != managed.Validation.ID ||
+		trace.Attribute != managed.Validation.Attribute ||
+		trace.File != newManagedFile ||
+		trace.Decision != "AdjustedQuantityIsPositive" ||
+		trace.Check != "CheckAdjustedQuantityIsPositive" {
+		t.Fatalf("unexpected renamed trace: %+v", trace)
+	}
+	const nativeDesign = "# Native quantity rule\n\nZero and positive quantities satisfy the native rule. Missing values remain undecided.\n"
+	if err := os.WriteFile(filepath.Join(module, "DESIGN.md"), []byte(nativeDesign), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Snapshot the accepted old package before constructing the next one.
+	// The expected members in this fixture are explicit; do not infer
+	// ownership from a file's absence in the new generator manifest.
+	readMembers := func(dir string) map[string][]byte {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		members := make(map[string][]byte, len(entries))
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() {
+				t.Fatalf("unexpected package member: %s", entry.Name())
+			}
+			content, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			members[entry.Name()] = content
+		}
+		return members
+	}
+	oldMembers := readMembers(module)
+	if len(oldMembers) != 7 || retiredFile != "quantity_is_positive.go" {
+		t.Fatal("unexpected accepted package membership")
+	}
+	nextFiles := map[string][]byte{}
+	for _, name := range []string{"go.mod", retiredFile, "result.go", "decimal.go", "DESIGN.md"} {
+		content, ok := oldMembers[name]
+		if !ok {
+			t.Fatalf("missing retained member %s", name)
+		}
+		nextFiles[name] = content
+	}
+	for _, file := range renamed.Files {
+		if file.Path == newManagedFile {
+			nextFiles[file.Path] = file.Content
+			continue
+		}
+		if file.Path != "result.go" && file.Path != "decimal.go" {
+			t.Fatalf("unexpected generated destination %s", file.Path)
+		}
+		if !bytes.Equal(nextFiles[file.Path], file.Content) {
+			t.Fatalf("shared member %s changed", file.Path)
+		}
+	}
+	nextFiles["coexistence_test.go"] = []byte(strings.ReplaceAll(nativeTest, "CheckBonusQuantityIsPositive", "CheckAdjustedQuantityIsPositive"))
+	if len(nextFiles) != 7 || len(nextFiles[newManagedFile]) == 0 {
+		t.Fatal("new package is incomplete")
+	}
+
+	// A stale rule with different Go symbols still compiles and passes
+	// the updated tests. Exact package membership must be checked too.
+	staleFiles := make(map[string][]byte, len(nextFiles)+1)
+	for name, content := range nextFiles {
+		staleFiles[name] = content
+	}
+	staleFiles[oldManagedFile] = oldMembers[oldManagedFile]
+	stale := goemittest.WriteModule(t, staleFiles)
+	goemittest.RunGo(t, stale, "test", "./...")
+	if reflect.DeepEqual(readMembers(stale), nextFiles) {
+		t.Fatal("accepted a package with an obsolete generated member")
+	}
+
+	// Build and test the clean candidate, without deleting anything from
+	// the old accepted package. The old rule remains in that package only.
+	next := goemittest.WriteModule(t, nextFiles)
+	goemittest.RunGo(t, next, "test", "./...")
+	if got := readMembers(next); !reflect.DeepEqual(got, nextFiles) {
+		t.Fatalf("new package differs from its expected file set: %d members", len(got))
+	}
+	if got := readMembers(module); !reflect.DeepEqual(got, oldMembers) {
+		t.Fatal("constructing the next package modified the accepted old package")
+	}
 }
