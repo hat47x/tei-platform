@@ -926,8 +926,13 @@ func TestFirstChangeGuideRejectsAmbiguousApplicationInsertion(t *testing.T) {
 }
 
 // TestFirstChangeGuideRejectsPreexistingSources executes the *published* step
-// 3 with a valid Application anchor. It must not overwrite a previous Rule,
-// YAML language block, or a staged Application left by another operation.
+// 3 with a valid Application anchor. It must not overwrite a previous Rule or
+// a staged Application left by another operation.
+//
+// A copy that already states `languages:` is NOT such a previous edit: the
+// reference Workspace states it itself, so every copy made from it carries the
+// section before this step runs. The step writes the line only when the copy
+// lacks it (see the conditional in docs/first-change.md).
 // Neither a symlink nor a dangling symlink can be treated as an empty path.
 func TestFirstChangeGuideRejectsPreexistingSources(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -957,12 +962,10 @@ func TestFirstChangeGuideRejectsPreexistingSources(t *testing.T) {
 		want     string
 		rule     bool
 		stage    bool
-		language bool
 		dangling bool
 	}{
 		{name: "existing-rule", rule: true, want: "規則ファイルが既に存在します"},
 		{name: "existing-stage", stage: true, want: "作業途中ファイルが残っています"},
-		{name: "existing-language", language: true, want: "言語設定が既にあります"},
 		{name: "dangling-rule-symlink", dangling: true, want: "規則ファイルが既に存在します"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -979,9 +982,6 @@ func TestFirstChangeGuideRejectsPreexistingSources(t *testing.T) {
 			rule := filepath.Join(ruleDir, "unit-price.tei.md")
 			stage := application + ".next"
 			settingsBefore := append([]byte(nil), originalSettings...)
-			if tc.language {
-				settingsBefore = append(settingsBefore, []byte("languages:\n  - tei.authoring/v1\n")...)
-			}
 			if err := os.WriteFile(application, originalApp, 0o600); err != nil {
 				t.Fatal(err)
 			}
