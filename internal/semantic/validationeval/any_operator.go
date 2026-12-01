@@ -35,6 +35,38 @@ func anySameAs(values map[string]semantic.OperatorValue) (bool, error) {
 	return sameAnyOperatorValue(value, other)
 }
 
+// everyAnyDifferent compares values paired by row, without treating an
+// unknown comparison as either equality or inequality.
+func everyAnyDifferent(rows map[string][]RowValueReading) (Tri, error) {
+	values, hasValues := rows["value"]
+	others, hasOthers := rows["other"]
+	if !hasValues || !hasOthers || len(values) != len(others) {
+		return TriMaybe, fmt.Errorf("every-different-from requires value and other columns of the same length")
+	}
+	answer := TriYes
+	for i, value := range values {
+		other := others[i]
+		if (value.State == ValuePresent && value.Value.Kind() != semantic.OperatorInputAny) ||
+			(other.State == ValuePresent && other.Value.Kind() != semantic.OperatorInputAny) {
+			return TriMaybe, fmt.Errorf("every-different-from received an invalid value in row %d", i)
+		}
+		if value.State != ValuePresent || other.State != ValuePresent {
+			if answer == TriYes {
+				answer = TriMaybe
+			}
+			continue
+		}
+		same, err := sameAnyOperatorValue(value.Value, other.Value)
+		if err != nil {
+			return TriMaybe, err
+		}
+		if same {
+			answer = TriNo
+		}
+	}
+	return answer, nil
+}
+
 // sameAnyOperatorValue compares two values of an `any` input as the values they
 // were read as, so a number and a text that spell the same characters are
 // different values and are never the same. It is the comparison both the one
