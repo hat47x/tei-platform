@@ -175,3 +175,54 @@ func TestValidateRuleDependencyProjectionRejectsInconsistentProviderResponse(t *
 		})
 	}
 }
+
+func TestValidateOperatorReadBindings(t *testing.T) {
+	// Source order intentionally differs from the projected signature order.
+	// The Rule declares a literal and an attribute with an absent policy.
+	rule := semantic.Validation{
+		ID: "sales.order_line.quantity_within_limit", Kind: semantic.ValidationOperator,
+		Attribute: "sales.order_line.quantity", Operator: "sales.within",
+		Inputs: []semantic.ValidationInputAssignment{
+			{Name: "high", Value: "sales.order_line.max_quantity", AbsentAs: "zero"},
+			{Name: "low", Value: "0"},
+		},
+	}
+	cases := []struct {
+		name   string
+		change func(*semantic.RuleDirectReads)
+	}{
+		{"missing input", func(v *semantic.RuleDirectReads) { v.Inputs = v.Inputs[:2] }},
+		{"wrong subject", func(v *semantic.RuleDirectReads) { v.Inputs[0].Attribute = "sales.order_line.max_quantity" }},
+		{"duplicate input name", func(v *semantic.RuleDirectReads) { v.Inputs[2].Name = "low" }},
+		{"unknown input name", func(v *semantic.RuleDirectReads) { v.Inputs[2].Name = "other" }},
+		{"invalid type", func(v *semantic.RuleDirectReads) { v.Inputs[2].Type = "" }},
+		{"changed literal", func(v *semantic.RuleDirectReads) { v.Inputs[1].Literal = "1" }},
+		{"attribute and literal", func(v *semantic.RuleDirectReads) { v.Inputs[1].Attribute = "sales.order_line.quantity" }},
+		{"changed attribute", func(v *semantic.RuleDirectReads) { v.Inputs[2].Attribute = "sales.order_line.quantity" }},
+		{"attribute as literal", func(v *semantic.RuleDirectReads) {
+			v.Inputs[2].Literal = string(v.Inputs[2].Attribute)
+			v.Inputs[2].Attribute = ""
+			v.Inputs[2].IsLiteral = true
+		}},
+		{"lost absent policy", func(v *semantic.RuleDirectReads) { v.Inputs[2].AbsentAs = "" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := semantic.RuleDirectReads{
+				Rule: rule.ID, Kind: rule.Kind, Attribute: rule.Attribute, Operator: rule.Operator,
+				Inputs: []semantic.RuleInputRead{
+					{Name: "value", Type: semantic.OperatorInputNumber, Attribute: "sales.order_line.quantity"},
+					{Name: "low", Type: semantic.OperatorInputNumber, Literal: "0", IsLiteral: true},
+					{Name: "high", Type: semantic.OperatorInputNumber, Attribute: "sales.order_line.max_quantity", AbsentAs: "zero"},
+				},
+			}
+			if err := validateOperatorReadBindings(rule, reads); err != nil {
+				t.Fatalf("valid named bindings rejected: %v", err)
+			}
+			tc.change(&reads)
+			if err := validateOperatorReadBindings(rule, reads); err == nil {
+				t.Fatal("inconsistent operator bindings accepted")
+			}
+		})
+	}
+}
