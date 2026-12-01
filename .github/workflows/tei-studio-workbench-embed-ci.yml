@@ -93,6 +93,7 @@ jobs:
           NODE
 
       - name: Compare build output with Wails embedded files
+        id: embed_compare
         shell: bash
         run: |
           set -euo pipefail
@@ -101,4 +102,57 @@ jobs:
           done
           test ! -e cmd/tei-studio/assets/workbench/dependencies.json
 
+      # A mismatch remains a failure. Export only the reviewed build inputs
+      # and exact candidate bytes for a subsequent explicit regeneration review.
+      - name: Capture generated Workbench candidate on comparison failure
+        id: capture_bundle
+        if: ${{ failure() && steps.embed_compare.outcome == 'failure' && !cancelled() }}
+        shell: bash
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # Only export files from the successful build of this exact checkout.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --quiet HEAD --
+          root=reference/tei-studio-workbench
+          embedded=cmd/tei-studio/assets/workbench
+          out="$RUNNER_TEMP/tei-workbench-embed-candidate"
+          mkdir "$out"
+          files=(index.html main.js style.css THIRD_PARTY_NOTICES.txt)
+          for file in "${files[@]}"; do
+            test -s "$root/dist/$file"
+            cp -- "$root/dist/$file" "$out/$file"
+          done
+          (
+            cd "$out"
+            sha256sum -- "${files[@]}" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          {
+            printf 'checkout=%s\n' "$GITHUB_SHA"
+            printf 'tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
+            printf 'pr_head=%s\npr_base=%s\n' "$PR_HEAD_SHA" "$PR_BASE_SHA"
+            printf 'run=%s\nattempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'node=%s\nnpm=%s\n' "$(node --version)" "$(npm --version)"
+            git ls-tree HEAD -- "$root/package-lock.json" "$root/build.mjs" reference/tei-studio-graph/graph.ts
+            sha256sum -- "$root/package-lock.json"
+          } > "$out/source.txt"
+          # Preserve the comparison baseline without exporting old embedded bytes.
+          for file in "${files[@]}"; do
+            if [[ -f "$embedded/$file" ]]; then
+              sha256sum -- "$embedded/$file"
+            else
+              printf 'missing %s\n' "$embedded/$file"
+            fi
+          done > "$out/embedded-sha256.txt"
 
+      - name: Upload generated Workbench candidate for review
+        if: ${{ failure() && steps.capture_bundle.outcome == 'success' && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tei-workbench-embed-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tei-workbench-embed-candidate/
+          retention-days: 7
+          if-no-files-found: error

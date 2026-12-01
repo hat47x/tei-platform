@@ -18182,12 +18182,26 @@ function normalizeGraph(input) {
       return fail2("missing_endpoint");
     }
     if (item.source === item.target) return fail2("unsupported_self_edge");
+    let via;
+    if (item.via !== void 0) {
+      const point = item.via;
+      if (!record(point) || !finite(point.x) || !finite(point.y) || point.x < 0 || point.x > width || point.y < 0 || point.y > height) {
+        return fail2("invalid_edge_route");
+      }
+      const from = nodes.find((n) => n.id === item.source);
+      const to = nodes.find((n) => n.id === item.target);
+      if (from.x === to.x && from.y === to.y || Math.hypot(point.x - from.x, point.y - from.y) <= 24 || Math.hypot(point.x - to.x, point.y - to.y) <= 24) {
+        return fail2("invalid_edge_route");
+      }
+      via = { x: point.x, y: point.y };
+    }
     edgeIDs.add(item.id);
     edges.push({
       id: item.id,
       source: item.source,
       target: item.target,
-      ...item.label === void 0 ? {} : { label: item.label }
+      ...item.label === void 0 ? {} : { label: item.label },
+      ...via === void 0 ? {} : { via }
     });
   }
   return { width, height, nodes, edges };
@@ -18208,7 +18222,7 @@ function shortLabel(label, x, width) {
   return consumed === label.length ? label : displayed + "\u2026";
 }
 function mountReadonlyGraph(container, input, options = {}) {
-  if (!container || !options || typeof options !== "object" || typeof container.appendChild !== "function" || !container.ownerDocument || typeof container.ownerDocument.createElementNS !== "function" || options.onSelect !== void 0 && typeof options.onSelect !== "function") {
+  if (!container || !options || typeof options !== "object" || typeof container.appendChild !== "function" || !container.ownerDocument || typeof container.ownerDocument.createElementNS !== "function" || options.onSelect !== void 0 && typeof options.onSelect !== "function" || options.onSelectEdge !== void 0 && typeof options.onSelectEdge !== "function") {
     return fail2("invalid_mount");
   }
   const initial = normalizeGraph(input);
@@ -18229,6 +18243,7 @@ function mountReadonlyGraph(container, input, options = {}) {
   let active = null;
   let revision = 0;
   let selected2 = null;
+  let selectedEdge = null;
   let disposed2 = false;
   const requireLive = () => {
     if (disposed2) fail2("disposed");
@@ -18244,11 +18259,23 @@ function mountReadonlyGraph(container, input, options = {}) {
     requireLive();
     if (nodeId !== null && !active?.groups.has(nodeId)) fail2("selection_not_found");
     selected2 = nodeId;
+    if (nodeId !== null) setSelectedEdge(null);
     showFullLabel(selected2);
     for (const [id, { group, circle }] of active?.groups ?? []) {
       attribute(group, "aria-pressed", id === selected2 ? "true" : "false");
       attribute(group, "data-selected", id === selected2 ? "true" : "false");
       attribute(circle, "stroke-width", id === selected2 ? 3 : 1.5);
+    }
+  };
+  const setSelectedEdge = (edgeId) => {
+    requireLive();
+    if (edgeId !== null && !active?.edgeGroups.has(edgeId)) fail2("selection_not_found");
+    selectedEdge = edgeId;
+    if (edgeId !== null) setSelectedNode(null);
+    for (const [id, { group, path }] of active?.edgeGroups ?? []) {
+      attribute(group, "aria-pressed", id === selectedEdge ? "true" : "false");
+      attribute(group, "data-selected", id === selectedEdge ? "true" : "false");
+      attribute(path, "stroke-width", id === selectedEdge ? 3 : 1.5);
     }
   };
   const build = (graph2, generation) => {
@@ -18263,6 +18290,7 @@ function mountReadonlyGraph(container, input, options = {}) {
     svg2.style.fontSize = "14px";
     svg2.style.display = "block";
     const groups = /* @__PURE__ */ new Map();
+    const edgeGroups = /* @__PURE__ */ new Map();
     const truncatedLabels = /* @__PURE__ */ new Map();
     const fullLabel = doc2.createElement("div");
     fullLabel.setAttribute("data-graph-full-label", "");
@@ -18278,6 +18306,74 @@ function mountReadonlyGraph(container, input, options = {}) {
     for (const edge of graph2.edges) {
       const from = byId.get(edge.source);
       const to = byId.get(edge.target);
+      if (edge.via) {
+        const via = edge.via;
+        const startLength = Math.hypot(via.x - from.x, via.y - from.y);
+        const endLength = Math.hypot(to.x - via.x, to.y - via.y);
+        const ux = (to.x - via.x) / endLength;
+        const uy = (to.y - via.y) / endLength;
+        const start = {
+          x: from.x + 12 * (via.x - from.x) / startLength,
+          y: from.y + 12 * (via.y - from.y) / startLength
+        };
+        const end = { x: to.x - 12 * ux, y: to.y - 12 * uy };
+        const points = `${start.x},${start.y} ${via.x},${via.y} ${end.x},${end.y}`;
+        const group = svgElement("g");
+        attribute(group, "role", "button");
+        attribute(group, "tabindex", "0");
+        attribute(group, "data-edge-id", edge.id);
+        attribute(group, "data-source", edge.source);
+        attribute(group, "data-target", edge.target);
+        const name2 = `${edge.label ?? edge.id} (${edge.id}: ${edge.source} \u2192 ${edge.target})`;
+        attribute(group, "aria-label", name2);
+        const tooltip = svgElement("title");
+        tooltip.textContent = name2;
+        group.appendChild(tooltip);
+        const hit = svgElement("polyline");
+        for (const [key2, value] of Object.entries({
+          points,
+          fill: "none",
+          stroke: "transparent",
+          "stroke-width": 12,
+          "pointer-events": "stroke"
+        })) attribute(hit, key2, value);
+        group.appendChild(hit);
+        const path = svgElement("polyline");
+        for (const [key2, value] of Object.entries({
+          points,
+          fill: "none",
+          stroke: "currentColor",
+          "pointer-events": "none"
+        })) attribute(path, key2, value);
+        group.appendChild(path);
+        const tip = svgElement("polygon");
+        attribute(tip, "points", `${end.x},${end.y} ${end.x - 9 * ux - 4 * uy},${end.y - 9 * uy + 4 * ux} ${end.x - 9 * ux + 4 * uy},${end.y - 9 * uy - 4 * ux}`);
+        attribute(tip, "fill", "currentColor");
+        attribute(tip, "pointer-events", "none");
+        group.appendChild(tip);
+        const caption = svgElement("text");
+        attribute(caption, "x", via.x);
+        attribute(caption, "y", via.y - 6);
+        attribute(caption, "text-anchor", "middle");
+        attribute(caption, "pointer-events", "none");
+        caption.textContent = edge.label ?? edge.id;
+        group.appendChild(caption);
+        const notify = () => {
+          if (disposed2 || generation !== revision) return;
+          setSelectedEdge(edge.id);
+          options.onSelectEdge?.(edge.id);
+        };
+        group.addEventListener("click", notify);
+        group.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            notify();
+          }
+        });
+        edgeGroups.set(edge.id, { group, path });
+        svg2.appendChild(group);
+        continue;
+      }
       const line = svgElement("line");
       for (const [key2, value] of Object.entries({
         x1: from.x,
@@ -18353,10 +18449,13 @@ function mountReadonlyGraph(container, input, options = {}) {
       empty.textContent = "\u8868\u793A\u3059\u308B\u30CE\u30FC\u30C9\u304C\u3042\u308A\u307E\u305B\u3093";
       svg2.appendChild(empty);
     }
-    return { svg: svg2, groups, fullLabel, truncatedLabels };
+    return { svg: svg2, groups, edgeGroups, fullLabel, truncatedLabels };
   };
   const replace2 = (graph2) => {
     const focusedNode = [...active?.groups ?? []].find(
+      ([, { group }]) => doc2.activeElement === group
+    )?.[0];
+    const focusedEdge = [...active?.edgeGroups ?? []].find(
       ([, { group }]) => doc2.activeElement === group
     )?.[0];
     const nextRevision = revision + 1;
@@ -18365,8 +18464,12 @@ function mountReadonlyGraph(container, input, options = {}) {
     active = next;
     revision = nextRevision;
     if (selected2 !== null && !next.groups.has(selected2)) selected2 = null;
+    if (selectedEdge !== null && !next.edgeGroups.has(selectedEdge)) selectedEdge = null;
     setSelectedNode(selected2);
-    if (focusedNode !== void 0) {
+    setSelectedEdge(selectedEdge);
+    if (focusedEdge !== void 0) {
+      (next.edgeGroups.get(focusedEdge)?.group ?? holder).focus();
+    } else if (focusedNode !== void 0) {
       const nextFocused = next.groups.get(focusedNode)?.group;
       const destination = nextFocused ?? holder;
       destination.focus();
@@ -18384,12 +18487,18 @@ function mountReadonlyGraph(container, input, options = {}) {
       requireLive();
       return selected2;
     },
+    setSelectedEdge,
+    getSelectedEdge() {
+      requireLive();
+      return selectedEdge;
+    },
     dispose() {
       if (disposed2) return;
       disposed2 = true;
       revision++;
       active = null;
       selected2 = null;
+      selectedEdge = null;
       holder.remove();
     }
   };
