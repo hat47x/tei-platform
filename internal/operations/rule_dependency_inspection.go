@@ -1,11 +1,13 @@
 package operations
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/validation"
 	"tei/internal/workspace"
@@ -90,6 +92,27 @@ func ValidateRuleDependencyProjection(ruleID core.CanonicalID, value RuleDepende
 			value.Inspection.WorldFingerprint, value.Inspection.SourceIndexFingerprint,
 		) {
 		return fmt.Errorf("rule dependency service returned an inconsistent projection")
+	}
+	// The canonical declaration and its direct projection must agree on
+	// fields that do not require the separate Operator contract. This cannot
+	// establish the correctness of the Provider's World or input signature.
+	var rule semantic.Validation
+	if err := json.Unmarshal(value.Inspection.Canonical, &rule); err != nil {
+		return fmt.Errorf("rule dependency service returned an invalid canonical rule")
+	}
+	reads := value.Direct.Reads
+	if rule.ID != reads.Rule || !rule.Kind.Valid() || rule.Kind != reads.Kind ||
+		rule.Attribute == "" || rule.Attribute != reads.Attribute ||
+		rule.Compared != reads.Compared || rule.GroupBy != reads.GroupBy ||
+		rule.Relation != reads.Relation || rule.Operator != reads.Operator ||
+		rule.IfPresent != reads.IfPresent || rule.OpenEnded != reads.OpenEnded {
+		return fmt.Errorf("rule dependency service returned reads inconsistent with the canonical rule")
+	}
+	if rule.Kind != semantic.ValidationOperator {
+		want, err := semantic.ProjectRuleDirectReads(rule, nil)
+		if err != nil || !reflect.DeepEqual(want, reads) {
+			return fmt.Errorf("rule dependency service returned inconsistent non-operator reads")
+		}
 	}
 	definition := value.Direct.Declaration
 	if definition.Subject != subject || definition.Role != sourceindex.RoleDefinition ||
