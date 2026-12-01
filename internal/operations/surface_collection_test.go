@@ -250,6 +250,11 @@ func TestCollectionContractReadsADeclaredDetailGuard(t *testing.T) {
 	if contract.DetailSet.GuardReason == "" {
 		t.Fatalf("the declared guard carries no qualification")
 	}
+	// A guard a caller cannot satisfy is not a guard: the contract names the
+	// input the caller must state.
+	if contract.DetailSet.DigestInput != "detail_digest" {
+		t.Fatalf("digestInput=%q; a digest guard must name its input", contract.DetailSet.DigestInput)
+	}
 	// The receipt is still absent: declaring a guard does not invent an
 	// OperationID or a confirmed-result record.
 	if contract.DetailSet.Receipt {
@@ -266,5 +271,24 @@ func TestSingleDataContractCarriesNoDetailSet(t *testing.T) {
 	}
 	if contract.DetailSet != nil {
 		t.Fatalf("a single-Data operation carries a detailSet: %+v", contract.DetailSet)
+	}
+}
+
+// TestNoDigestInputWithoutADeclaredGuard fixes the other side: an undeclared
+// guard must not name a digest input, because a required input would make the
+// operation unsavable for a reason no declaration states.
+func TestNoDigestInputWithoutADeclaredGuard(t *testing.T) {
+	contract, err := BuildOperationContract(collectionTestWorld(true), "order_entry", "order_entry.save_collection.sales.order")
+	if err != nil {
+		t.Fatalf("build the collection contract: %v", err)
+	}
+	if contract.DetailSet == nil {
+		t.Fatalf("no detailSet")
+	}
+	if contract.DetailSet.Guard != "not-derived" {
+		t.Fatalf("guard=%q", contract.DetailSet.Guard)
+	}
+	if contract.DetailSet.DigestInput != "" {
+		t.Fatalf("digestInput=%q without a declared guard", contract.DetailSet.DigestInput)
 	}
 }

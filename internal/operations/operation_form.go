@@ -143,6 +143,19 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 		}
 		emit(field)
 	}
+	// A declared digest guard requires one more input. The form asks for it under
+	// the same name the contract publishes, so a screen cannot silently omit the
+	// guard's input and still look complete.
+	if contract.DetailSet != nil && contract.DetailSet.Guard == "digest" && contract.DetailSet.DigestInput != "" {
+		emit(FormField{
+			Name:     contract.DetailSet.DigestInput,
+			Label:    "明細ダイジェスト",
+			Control:  "text",
+			Required: true,
+			ReadOnly: true,
+			Role:     "detail-digest",
+		})
+	}
 	// An update that does derive a scope offers exactly those attributes as
 	// editable fields. The key is not among them: the contract separates what
 	// identifies the row from what may change.
