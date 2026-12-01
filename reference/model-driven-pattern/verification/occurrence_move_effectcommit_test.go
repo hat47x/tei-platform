@@ -3,9 +3,11 @@ package mdpverify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"tei/internal/security/effectcommit"
@@ -32,7 +34,8 @@ INSERT INTO tei_mdp_occurrence_move_6091.authority VALUES
 CREATE TABLE tei_mdp_occurrence_move_6091.receipts (
   operation_id text PRIMARY KEY, application text NOT NULL, capability text NOT NULL,
   subject text NOT NULL, action text NOT NULL, resource text NOT NULL,
-  request_hash text NOT NULL, resource_version bigint NOT NULL);
+  request_hash text NOT NULL, resource_version bigint NOT NULL,
+  CONSTRAINT occurrence_receipt_fault CHECK (operation_id <> 'inject-receipt-failure'));
 CREATE TABLE tei_mdp_occurrence_move_6091.edges (
   id text PRIMARY KEY, parent_id text NOT NULL CHECK (parent_id IN ('P-A','P-B','P-C')),
   child_id text NOT NULL, weight integer NOT NULL CHECK (weight >= 0),
@@ -252,6 +255,59 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.NewDigest = digest("P-B")
+	assertState(before, 0)
+
+	// Hold an actual overlapping transaction on an otherwise unrelated edge.
+	// The conservative table lock in the owner routine must wait for it.
+	// A bounded server-side lock timeout avoids timing-based success criteria.
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(ctx)
+	if _, err := blocker.Exec(ctx, `UPDATE tei_mdp_occurrence_move_6091.edges
+		SET weight=6 WHERE id='E-3'`); err != nil {
+		t.Fatal(err)
+	}
+	cfg := pool.Config()
+	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "1000ms"
+	waitPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(waitPool.Close)
+	waitProvider, err := effectpostgres.NewWithTrustedOwnerRoutine(waitPool, occurrenceMoveSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRunner := effectcommit.Runner{Provider: waitProvider}
+	locked, err := waitRunner.Execute(ctx, request("overlapping-writer", p), grant)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" ||
+		locked.Status == effectcommit.StatusCommitted || locked.Status == effectcommit.StatusReplayed {
+		t.Fatalf("overlapping writer status=%s err=%v, want lock timeout", locked.Status, err)
+	}
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertState(before, 0)
+
+	// Inject a failure at receipt insertion, after the owner routine's UPDATE.
+	// The existing Runner must roll back the edge write as well.
+	faultReq := request("inject-receipt-failure", p)
+	fault, err := runner.Execute(ctx, faultReq, grant)
+	pgErr = nil
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
+		pgErr.ConstraintName != "occurrence_receipt_fault" ||
+		fault.Status == effectcommit.StatusCommitted || fault.Status == effectcommit.StatusReplayed {
+		t.Fatalf("receipt fault status=%s err=%v", fault.Status, err)
+	}
+	assertState(before, 0)
+	if result, err := runner.Lookup(ctx, faultReq, grant); err != nil || result.Status != effectcommit.StatusNotRecorded {
+		t.Fatalf("lookup after receipt fault=%+v err=%v", result, err)
+	}
+	assertState(before, 0)
+
 	req := request("move-E-2", p)
 	got, err = runner.Execute(ctx, req, grant)
 	if err != nil || got.Status != effectcommit.StatusCommitted {
@@ -280,6 +336,38 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 	got, err = runner.Execute(ctx, request("move-E-2", p), grant)
 	if err != nil || got.Status != effectcommit.StatusConflict {
 		t.Fatalf("same ID changed content status=%s err=%v", got.Status, err)
+	}
+	assertState(after, 1)
+
+	// Revocation/epoch change happens in the actual authority table. The
+	// Runner must check the current scope grant even for replay and Lookup.
+	// This is capability-scope authorization, NOT per-parent authorization.
+	if _, err := pool.Exec(ctx, `UPDATE tei_mdp_occurrence_move_6091.authority
+		SET policy=2 WHERE capability='school.edge.move'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, replay := range []bool{true, false} {
+		var result effectcommit.Result
+		var err error
+		if replay {
+			result, err = runner.Execute(ctx, req, grant)
+		} else {
+			result, err = runner.Lookup(ctx, req, grant)
+		}
+		if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
+			t.Fatalf("old grant (replay=%v) status=%s receipt=%+v err=%v", replay, result.Status, result.Receipt, err)
+		}
+		assertState(after, 1)
+	}
+	// A separately issued grant for the current epoch can observe the original
+	// receipt; this is a fixture grant, not a real IdP/AuthZ issuance test.
+	currentEpochs := epochs
+	currentEpochs.Policy = 2
+	currentGrant := grant
+	currentGrant.Epochs = &currentEpochs
+	result, err := runner.Lookup(ctx, req, currentGrant)
+	if err != nil || result.Status != effectcommit.StatusReplayed || result.Receipt.OperationID != "move-E-2" {
+		t.Fatalf("current grant lookup=%+v err=%v", result, err)
 	}
 	assertState(after, 1)
 }
