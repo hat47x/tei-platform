@@ -1110,9 +1110,14 @@ func buildCandidate(ctx context.Context, dir, binaryPath string) error {
 	if err != nil {
 		return err
 	}
+	return buildGoFiles(ctx, "go", nil, dir, binaryPath, files)
+}
+
+func buildGoFiles(ctx context.Context, goCommand string, env []string, dir, binaryPath string, files []string) error {
 	args := append([]string{"build", "-trimpath", "-buildvcs=false", "-o", binaryPath}, files...)
-	build := exec.CommandContext(ctx, "go", args...)
+	build := exec.CommandContext(ctx, goCommand, args...)
 	build.Dir = dir
+	build.Env = env
 	out, err := build.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, out)
