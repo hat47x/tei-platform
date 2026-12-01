@@ -523,6 +523,22 @@ func Validate(w ir.World) []Diagnostic {
 			} else if !strings.HasPrefix(string(c.Attribute), string(m.SemanticData)+".") {
 				out = append(out, errd("PERSISTENCE_ATTRIBUTE_PARENT_MISMATCH", "persistence mapping %s attribute %s does not belong to semantic data %s", m.ID, c.Attribute, m.SemanticData))
 			}
+			// The storage has to be one the attribute's type can be read back
+			// from. Measured before this check: a `std.text` stored as `int64`
+			// validated, and the read then failed at the first row with "a
+			// int64 is not a text value"; a `std.boolean` stored as `decimal`
+			// failed with "\"1.00\" is not written true or false". Both named
+			// the Go type the driver handed back rather than the declaration
+			// that asked for it (#4359). The message names the storages that
+			// can be read back, so the declaration is fixed where it is
+			// written.
+			if attribute, known := semanticAttributeByID[c.Attribute]; known {
+				if readable, writable := storageReadbacksFor(semanticTypes, attribute.TypeRef, c.Storage); !readable {
+					out = append(out, errd("PERSISTENCE_STORAGE_UNREADABLE_FOR_TYPE",
+						"persistence mapping %s stores attribute %s, of type %s, as %s, which the reader of that type cannot read back; store it as %s",
+						m.ID, c.Attribute, attribute.TypeRef, c.Storage, strings.Join(writable, " or ")))
+				}
+			}
 			// A calendar date stored as a moment in time has no day of its
 			// own: which day the moment falls on depends on a time zone, and
 			// the reader of the column gets the zone of the machine it runs
@@ -1371,4 +1387,32 @@ func errFor(s subject.Subject, code, format string, args ...any) Diagnostic {
 
 func warnd(code, format string, args ...any) Diagnostic {
 	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...)}
+}
+
+// storageReadbacksFor reports whether the reader of a type can read back a value
+// stored as the given storage, and the storages it can read back, in report
+// order. Only the two types whose readers were measured to refuse a value of
+// another Go type are judged here: a text is read from a column the driver
+// hands back as text or bytes, and a truth from a boolean column or from the
+// spellings `true` and `false` (internal/driver/validationread, section 8.4).
+// Every other type is accepted: this check is not a claim about every storage a
+// Database may use.
+func storageReadbacksFor(types map[core.CanonicalID]semantic.Type, typeRef core.CanonicalID, storage persistence.StorageType) (bool, []string) {
+	var readable []persistence.StorageType
+	switch {
+	case semantic.IsTextType(types, typeRef):
+		readable = []persistence.StorageType{persistence.StorageText, persistence.StorageVarchar}
+	case semantic.IsTruthType(types, typeRef):
+		readable = []persistence.StorageType{persistence.StorageVarchar, persistence.StorageText}
+	default:
+		return true, nil
+	}
+	writable := make([]string, 0, len(readable))
+	for _, candidate := range readable {
+		writable = append(writable, string(candidate))
+		if candidate == storage {
+			return true, writable
+		}
+	}
+	return false, writable
 }
