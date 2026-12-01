@@ -160,6 +160,40 @@ func TestRuleDependencyCLIRejectsInconsistentProjection(t *testing.T) {
 	}
 }
 
+func TestRuleDependencyCLIRejectsPrivateSourcePath(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	id := core.CanonicalID("sales.order.lines.line_number_unique")
+	value, err := operations.ReadWorkspaceRuleDependencies(root, id, operations.InspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := value.Direct.Declaration.ArtifactPath
+	private := "/PRIVATE/validation.tei"
+	value.Direct.Declaration.ArtifactPath = private
+	for i := range value.Inspection.Sources.References {
+		if value.Inspection.Sources.References[i].ArtifactPath == original {
+			value.Inspection.Sources.References[i].ArtifactPath = private
+		}
+	}
+	for i := range value.Inspection.Sources.Artifacts {
+		if value.Inspection.Sources.Artifacts[i].Path == original {
+			value.Inspection.Sources.Artifacts[i].Path = private
+		}
+	}
+	reader := testRuleDependencyReader(func(core.CanonicalID, string) (operations.RuleDependencyInspection, error) {
+		return value, nil
+	})
+	var out bytes.Buffer
+	code, err := ruleDependenciesJSONWithService(&out, root, "", "semantic-validation", string(id), "", 0, reader)
+	if err != nil || code != 2 || strings.Contains(out.String(), "PRIVATE") {
+		t.Fatalf("private Source path escaped: %d %v %s", code, err, out.String())
+	}
+	report := decodeRuleDependencyReport(t, &out)
+	if report.OK || report.Result != nil || report.Error == nil || report.Error.Code != "INSPECTION_PROVIDER_INVALID" {
+		t.Fatalf("invalid path projection escaped: %+v", report)
+	}
+}
+
 func TestRuleDependencyCLIProcessAndDiscovery(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "tei")
 	if runtime.GOOS == "windows" {
