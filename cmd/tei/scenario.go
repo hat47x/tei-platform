@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -34,15 +35,96 @@ type scenarioStepEvidence struct {
 	ObservationResult         any               `json:"observationResult,omitempty"`
 }
 
+// scenarioActions lists the actions this command runs, in the order the help
+// names them. It is the closed set runScenarioCommand dispatches on.
+var scenarioActions = []string{"verify", "generate", "translate", "run", "check"}
+
+// scenarioActionFlags names the flags each action reads. The help prints this
+// table because the flags are shared but their validity is not: -scenario-md is
+// translate's, -step is run's, and -plan is check's, so the flag list alone
+// cannot tell a caller which action to pair it with.
+var scenarioActionFlags = []struct {
+	action string
+	flags  string
+}{
+	{"verify", "-scenario -workspace"},
+	{"generate", "-scenario -workspace"},
+	{"translate", "-scenario-md -scenario-id -workspace"},
+	{"run", "-scenario -workspace -step -scenario-sha256 -world-sha256 -plugin-lock-sha256 -operator-selection-sha256 -fixture-sha256"},
+	{"check", "-scenario -workspace -plan"},
+}
+
+// isScenarioHelp reports whether the words are a help request. The flag package
+// answers -h, --help and -help; runScenarioCommand sees the first word as an
+// action, so it has to recognise them itself.
+func isScenarioHelp(words []string) bool {
+	for _, word := range words {
+		switch word {
+		case "-h", "--help", "-help":
+			return true
+		}
+	}
+	return false
+}
+
+func scenarioFlagHelp() string {
+	return "  -scenario string\n\tDriver Scenario JSON\n" +
+		"  -scenario-md string\n\tMarkdown test authoring source\n" +
+		"  -scenario-id string\n\tScenario ID for Markdown translation\n" +
+		"  -workspace string\n\tTEI Workspace root\n" +
+		"  -step string\n\tspecific Scenario step for run\n" +
+		"  -plan string\n\tgenerated CLI plan for check\n" +
+		"  -scenario-sha256 string\n\trequired Scenario revision of generated command\n" +
+		"  -world-sha256 string\n\trequired resolved World fingerprint of generated command\n" +
+		"  -plugin-lock-sha256 string\n\trequired plugin lock fingerprint of generated command\n" +
+		"  -operator-selection-sha256 string\n\trequired selected Operator implementation fingerprint of generated command\n" +
+		"  -fixture-sha256 string\n\trequired synthetic Fixture fingerprint of generated command\n"
+}
+
+// printScenarioHelp writes this command's usage to output. Every other CLI
+// command answers -h by printing its own flags; scenario did not, so its five
+// actions and eleven flags were only discoverable by reading the source or by
+// failing a run and reading the error (#6564).
+func printScenarioHelp(output io.Writer, action string) {
+	var b strings.Builder
+	if action == "" {
+		b.WriteString("usage: tei scenario <verify|generate|translate|run|check> [options]\n")
+		b.WriteString("  verify     run one Scenario's steps against a Workspace and report evidence\n")
+		b.WriteString("  generate   write the generated CLI plan for one Scenario\n")
+		b.WriteString("  translate  turn Markdown test authoring tables into a Scenario document\n")
+		b.WriteString("  run        execute one Scenario step, optionally with command pins\n")
+		b.WriteString("  check      compare a generated CLI plan with a Scenario\n")
+		b.WriteString("\nflags, and the actions that read them:\n")
+		for _, row := range scenarioActionFlags {
+			b.WriteString("  " + row.action + "\t" + row.flags + "\n")
+		}
+		b.WriteString("\n")
+		b.WriteString(scenarioFlagHelp())
+	} else {
+		b.WriteString("usage: tei scenario " + action + " [options]\n")
+		for _, row := range scenarioActionFlags {
+			if row.action == action {
+				b.WriteString("  reads: " + row.flags + "\n")
+			}
+		}
+		b.WriteString(scenarioFlagHelp())
+	}
+	fmt.Fprint(output, b.String())
+}
+
 func runScenarioCommand(args []string, output io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("scenario requires verify, generate, translate, run, or check")
+		return fmt.Errorf("scenario requires %s", strings.Join(scenarioActions, ", "))
 	}
 	action := args[0]
+	if isScenarioHelp(args[:1]) {
+		printScenarioHelp(output, "")
+		return nil
+	}
 	switch action {
 	case "verify", "generate", "translate", "run", "check":
 	default:
-		return fmt.Errorf("unsupported scenario action %q", action)
+		return fmt.Errorf("unsupported scenario action %q; scenario takes %s", action, strings.Join(scenarioActions, ", "))
 	}
 	flags := flag.NewFlagSet("scenario "+action, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -58,6 +140,10 @@ func runScenarioCommand(args []string, output io.Writer) error {
 	expectedOperatorSelectionSHA := flags.String("operator-selection-sha256", "", "required selected Operator implementation fingerprint of generated command")
 	expectedFixtureSHA := flags.String("fixture-sha256", "", "required synthetic Fixture fingerprint of generated command")
 	if err := flags.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printScenarioHelp(output, action)
+			return nil
+		}
 		return err
 	}
 	if flags.NArg() != 0 {
