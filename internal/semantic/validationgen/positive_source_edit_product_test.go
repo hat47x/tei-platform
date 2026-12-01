@@ -335,3 +335,77 @@ func init() {
 	fmt.Printf("input:%x\n", sha256.Sum256(consumedInput))
 }
 `
+
+
+// A completed generated module must remain editable with ordinary Go tooling
+// after the TEI generator has left the workflow. This is an E3 reference
+// characterization, not proof that the full product or every Provider can exit.
+func TestGeneratedPositiveGoCanBeMaintainedWithoutRegeneration(t *testing.T) {
+	const attribute = "sales.order_line.quantity"
+	rule := semantic.Validation{
+		ID:        "sales.order_line.quantity_positive",
+		Kind:      semantic.ValidationPositive,
+		Attribute: attribute,
+	}
+	out := goemit.Emit(goemit.Input{
+		PackageName: "main",
+		Rules:       []goemit.Rule{{Validation: rule, AttributeType: "std.decimal"}},
+	})
+	if err := out.Err(); err != nil {
+		t.Fatal(err)
+	}
+	files := goemittest.Program(t, out, []goemittest.Case{
+		{Name: "zero", Row: map[string]goemittest.Cell{attribute: {Text: "0"}}},
+	})
+	if imports, err := goemittest.TEIImports(files); err != nil || len(imports) != 0 {
+		t.Fatalf("standalone generated source imports TEI: %v, %v", imports, err)
+	}
+	module := goemittest.WriteModule(t, files)
+	before := string(goemittest.RunGo(t, module, "run", "."))
+	wantBefore := "zero:not-satisfied:1:" + attribute + "\n"
+	if before != wantBefore {
+		t.Fatalf("baseline result=%q, want=%q", before, wantBefore)
+	}
+
+	// Simulate handoff: edit only the emitted Go file in the standalone
+	// module. Do not reload *.tei.md, call the emitter, or depend on TEI APIs.
+	generated := filepath.Join(module, filepath.FromSlash(out.Trace[0].File))
+	source, err := os.ReadFile(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const previous = "return quantity.Sign() > 0"
+	const revised = "return quantity.Sign() >= 0"
+	if bytes.Count(source, []byte(previous)) != 1 {
+		t.Fatalf("expected exactly one editable decision in %s", generated)
+	}
+	if err := os.WriteFile(generated, bytes.Replace(source, []byte(previous), []byte(revised), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The receiving Go project owns both its new test and its Markdown
+	// description. No TEI-only export command is involved in maintenance.
+	wantAfter := "zero:satisfied:1:" + attribute + "\n"
+	nativeTest := fmt.Sprintf(`package main
+import (
+	"os/exec"
+	"testing"
+)
+func TestHandoffRule(t *testing.T) {
+	output, err := exec.Command("go", "run", ".").CombinedOutput()
+	if err != nil { t.Fatal(err, string(output)) }
+	if string(output) != %q { t.Fatal("unexpected behavior after handoff:", string(output)) }
+}
+`, wantAfter)
+	if err := os.WriteFile(filepath.Join(module, "handoff_test.go"), []byte(nativeTest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const design = "# Quantity check after handoff\n\nThe receiving Go project now accepts zero and positive quantities. Negative values remain invalid. This is a post-TEI maintenance change, not a TEI model revision.\n"
+	if err := os.WriteFile(filepath.Join(module, "DESIGN.md"), []byte(design), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(goemittest.RunGo(t, module, "run", ".")); got != wantAfter {
+		t.Fatalf("maintained Go result=%q, want=%q", got, wantAfter)
+	}
+	goemittest.RunGo(t, module, "test", "./...")
+}
