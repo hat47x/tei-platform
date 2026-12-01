@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	transformSourceFile = "generator.transform.json"
-	transformInputFile  = "generator-input.json"
+	transformSourceFile    = "generator.transform.json"
+	transformInputFile     = "generator-input.json"
+	transformStagingPrefix = ".tei-transform-"
 	// Provider と Model は Generation provenance の既存欄を使うための識別子で、
 	// 外部のモデルではない。promptDigest は Generator Source、contextDigest は
 	// その入力(受理済みValidationの写し)のdigestを持つ。
@@ -239,6 +240,9 @@ type transformOutputFile struct {
 
 func writeTransformDirectory(out string, writes []transformOutputFile) error {
 	out = filepath.Clean(out)
+	if strings.HasPrefix(filepath.Base(out), transformStagingPrefix) {
+		return fmt.Errorf("output directory uses reserved staging prefix: %s", out)
+	}
 	parent := filepath.Dir(out)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
@@ -257,7 +261,7 @@ func writeTransformDirectory(out string, writes []transformOutputFile) error {
 	if err := checkDestination(); err != nil {
 		return err
 	}
-	staged, err := os.MkdirTemp(parent, ".tei-transform-*")
+	staged, err := os.MkdirTemp(parent, transformStagingPrefix+"*")
 	if err != nil {
 		return err
 	}

@@ -261,3 +261,25 @@ func TestTransformDirectoryStagesAllFilesBeforePublish(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionIgnoresStagedTransformDirectory(t *testing.T) {
+	paths := validationTestPaths(t)
+	root := t.TempDir()
+	staged, err := os.MkdirTemp(root, transformStagingPrefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staged, "candidate.json"), []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	const candidate = "go-positive"
+	generateValidationCandidate(t, paths, candidate, filepath.Join(root, candidate))
+	receipt, err := Select(t.Context(), paths.workspace, paths.contract, paths.fixtures, root)
+	if err != nil || !receipt.Passed || len(receipt.Candidates) != 1 || receipt.Candidates[0].ID != candidate {
+		t.Fatalf("only the completed output should enter selection: %+v, %v", receipt, err)
+	}
+	if err := writeTransformDirectory(filepath.Join(root, transformStagingPrefix+"reserved"), nil); err == nil {
+		t.Fatal("generation accepted a final directory that selection would ignore")
+	}
+}
