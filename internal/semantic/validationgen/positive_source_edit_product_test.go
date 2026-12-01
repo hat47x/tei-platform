@@ -360,6 +360,45 @@ func TestGeneratedPositiveGoCanBeMaintainedWithoutRegeneration(t *testing.T) {
 		t.Fatalf("standalone generated source imports TEI: %v, %v", imports, err)
 	}
 	module := goemittest.WriteModule(t, files)
+
+	// Keep generation evidence as history, not as a declaration that all
+	// future native changes still came from the emitter. This rule is
+	// supplied directly to Emit, so no Workspace input record is claimed.
+	originalManifest := out.Manifest(goemit.Writer)
+	if err := originalManifest.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if originalManifest.Input != "" || len(originalManifest.Files) < 2 {
+		t.Fatal("expected emitted members without a bound Workspace input record")
+	}
+	history, err := json.MarshalIndent(originalManifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const historyPath = "generation-history.json"
+	if err := os.WriteFile(filepath.Join(module, historyPath), history, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Validate checks the record's shape, not the bytes on disk. Observe
+	// the actual members separately, using the original digests.
+	changedMembers := func(dir string) []string {
+		t.Helper()
+		var changed []string
+		for _, member := range originalManifest.Files {
+			content, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(member.Path)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprintf("%x", sha256.Sum256(content)) != member.SHA256 {
+				changed = append(changed, member.Path)
+			}
+		}
+		return changed
+	}
+	if changed := changedMembers(module); len(changed) != 0 {
+		t.Fatalf("initial generated members differ: %v", changed)
+	}
+
 	before := string(goemittest.RunGo(t, module, "run", "."))
 	wantBefore := "zero:not-satisfied:1:" + attribute + "\n"
 	if before != wantBefore {
@@ -409,6 +448,9 @@ func TestGeneratedPositiveGoCanBeMaintainedWithoutRegeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	module = handoff
+	if changed := changedMembers(module); len(changed) != 0 {
+		t.Fatalf("copied generated members differ: %v", changed)
+	}
 	if got := string(goemittest.RunGo(t, module, "run", ".")); got != wantBefore {
 		t.Fatalf("copied project result=%q, want=%q", got, wantBefore)
 	}
@@ -508,4 +550,26 @@ func TestHandoffRule(t *testing.T) {
 		t.Fatalf("maintained Go result=%q, want=%q", got, wantAfter)
 	}
 	goemittest.RunGo(t, module, "test", "./...")
+
+	// The old record is still well formed and retained byte-for-byte,
+	// but it no longer describes the current rule file. Other emitted
+	// members remain unchanged; the receiver's files are not retroactively
+	// included in the original generator's evidence.
+	retainedHistory, err := os.ReadFile(filepath.Join(module, historyPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(retainedHistory, history) {
+		t.Fatal("native maintenance rewrote the historical manifest")
+	}
+	var retainedManifest record.Manifest
+	if err := json.Unmarshal(retainedHistory, &retainedManifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := retainedManifest.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if changed := changedMembers(module); !reflect.DeepEqual(changed, []string{out.Trace[0].File}) {
+		t.Fatalf("changed generated members=%v, want only %s", changed, out.Trace[0].File)
+	}
 }
