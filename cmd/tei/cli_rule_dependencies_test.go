@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -156,4 +158,89 @@ func TestRuleDependencyCLIRejectsInconsistentProjection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRuleDependencyCLIProcessAndDiscovery(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, output)
+	}
+	run := func(args ...string) (int, string, string) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatal(err)
+			}
+			code = exit.ExitCode()
+		}
+		return code, stdout.String(), stderr.String()
+	}
+	const command = "inspect-rule-dependencies"
+	root := filepath.Join("..", "..", "reference", "workspace")
+	id := "sales.order.lines.line_number_unique"
+	args := []string{command, "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", id}
+	code, stdout, stderr := run(args...)
+	report := decodeRuleDependencyReport(t, bytes.NewBufferString(stdout))
+	if code != 0 || stderr != "" || !report.OK || report.Result == nil ||
+		report.SchemaVersion != cliRuleDependencySchema || report.Result.Reads.Relation != "sales.order.lines" {
+		t.Fatalf("wrong process response: %d %q %+v", code, stderr, report)
+	}
+	fingerprint := report.Result.SnapshotFingerprint
+	code, stdout, stderr = run(append(append([]string{}, args...), "-expected-fingerprint", fingerprint)...)
+	report = decodeRuleDependencyReport(t, bytes.NewBufferString(stdout))
+	if code != 0 || stderr != "" || !report.OK {
+		t.Fatalf("matching fingerprint rejected: %d %q %+v", code, stderr, report)
+	}
+	for _, extra := range [][]string{
+		{"-expected-fingerprint", ""},
+		{"-subject-id", id},
+		{"-world", "unused"},
+		{"-unknown-flag", "x"},
+		{"positional"},
+	} {
+		code, stdout, stderr := run(append(append([]string{}, args...), extra...)...)
+		report = decodeRuleDependencyReport(t, bytes.NewBufferString(stdout))
+		if code != 2 || stderr != "" || report.OK || report.Result != nil ||
+			report.SchemaVersion != cliRuleDependencySchema || report.Error == nil ||
+			report.Error.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("argv %q: %d %q %+v", extra, code, stderr, report)
+		}
+	}
+	code, stdout, stderr = run("inspect", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", id)
+	var ordinary cliInspectionReport
+	if code != 0 || stderr != "" || json.Unmarshal([]byte(stdout), &ordinary) != nil ||
+		!ordinary.OK || ordinary.SchemaVersion != "tei.cli.inspect/v0" {
+		t.Fatalf("ordinary inspect changed: %d %q %s", code, stderr, stdout)
+	}
+	code, stdout, stderr = run(command, "-h")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "semantic-validation") ||
+		!strings.Contains(stdout, "-expected-fingerprint") || strings.Contains(stdout, "-world") {
+		t.Fatalf("wrong help: %d %q %s", code, stderr, stdout)
+	}
+	code, stdout, stderr = run("commands")
+	var catalog cliCommandCatalog
+	if code != 0 || stderr != "" || json.Unmarshal([]byte(stdout), &catalog) != nil {
+		t.Fatalf("wrong discovery: %d %q %s", code, stderr, stdout)
+	}
+	for _, record := range catalog.Commands {
+		if record.Name != command {
+			continue
+		}
+		if record.SchemaVersion != cliRuleDependencySchema || record.Effect != "read-only" ||
+			record.JSONContract != "enveloped" || strings.Join(record.ArgumentValues["subject-kind"], ",") != "semantic-validation" ||
+			strings.Join(record.RequiredFlags, ",") != "workspace,subject-kind,subject-id" ||
+			strings.Join(record.OptionalFlags, ",") != "expected-fingerprint" {
+			t.Fatalf("wrong discovery entry: %+v", record)
+		}
+		return
+	}
+	t.Fatal("rule dependency command is not discoverable")
 }
