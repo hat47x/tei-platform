@@ -10,6 +10,7 @@ on:
       - 'internal/security/effectcommit/**'
       - 'internal/security/legacyauthorization/**'
       - 'internal/execution/**'
+      - 'reference/model-driven-pattern/verification/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
@@ -19,6 +20,7 @@ on:
       - 'internal/security/effectcommit/**'
       - 'internal/security/legacyauthorization/**'
       - 'internal/execution/**'
+      - 'reference/model-driven-pattern/verification/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
@@ -63,6 +65,7 @@ jobs:
           fetch-depth: 0
 
       - name: Gitの版と作業領域を検査
+        id: source_check
         shell: bash
         run: |
           set -euo pipefail
@@ -77,6 +80,7 @@ jobs:
           test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
 
       - name: Go実行環境を準備
+        id: setup_go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
@@ -147,6 +151,30 @@ jobs:
           if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
             echo "unexpected FAIL in the real-PG run:" >&2
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+
+      - name: 関係出現の移動と確定記録を隔離DBで検証（#6091）
+        # 既存の実DB試験が失敗しても独立した診断を得る。その失敗は隠さない。
+        # checkout・版検査・Go準備が成立しない場合は実行しない。
+        if: ${{ !cancelled() && steps.source_check.outcome == 'success' && steps.setup_go.outcome == 'success' }}
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          TEI_MDP_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_mdp_e2e?sslmode=disable
+          TEI_MDP_PG_CONFIRM_ISOLATED: tei_mdp_e2e
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$PG_CONTAINER"
+          docker exec "$PG_CONTAINER" createdb -U tei tei_mdp_e2e
+          test -n "$TEI_MDP_PG_DSN"
+          test "$TEI_MDP_PG_CONFIRM_ISOLATED" = tei_mdp_e2e
+          log="$RUNNER_TEMP/occurrence-move-go-test.log"
+          go test -count=1 -v -timeout 5m -run '^TestOccurrenceMoveWithBothSetGuardsAndReceipt$' ./reference/model-driven-pattern/verification | tee "$log"
+          grep -Eq '^--- PASS: TestOccurrenceMoveWithBothSetGuardsAndReceipt \(' "$log"
+          if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo 'unexpected SKIP or FAIL in occurrence move test' >&2
             exit 1
           fi
 

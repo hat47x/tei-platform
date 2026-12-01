@@ -12,6 +12,8 @@ export interface GraphEdge {
   readonly source: string;
   readonly target: string;
   readonly label?: string;
+  // Optional display-only bend point supplied by the Consumer.
+  readonly via?: {readonly x: number; readonly y: number};
 }
 
 export interface GraphInput {
@@ -23,12 +25,15 @@ export interface GraphInput {
 
 export interface GraphOptions {
   readonly onSelect?: (nodeId: string) => void;
+  readonly onSelectEdge?: (edgeId: string) => void;
 }
 
 export interface MountedGraph {
   update(input: unknown): void;
   setSelectedNode(nodeId: string | null): void;
   getSelectedNode(): string | null;
+  setSelectedEdge(edgeId: string | null): void;
+  getSelectedEdge(): string | null;
   dispose(): void;
 }
 
@@ -86,10 +91,27 @@ export function normalizeGraph(input: unknown): GraphInput {
     }
     // The initial straight-line renderer does not render self-loops faithfully.
     if (item.source === item.target) return fail("unsupported_self_edge");
+    let via: GraphEdge["via"];
+    if (item.via !== undefined) {
+      const point = item.via;
+      if (!record(point) || !finite(point.x) || !finite(point.y) ||
+          point.x < 0 || point.x > width || point.y < 0 || point.y > height) {
+        return fail("invalid_edge_route");
+      }
+      const from = nodes.find(n => n.id === item.source)!;
+      const to = nodes.find(n => n.id === item.target)!;
+      if ((from.x === to.x && from.y === to.y) ||
+          Math.hypot(point.x - from.x, point.y - from.y) <= 24 ||
+          Math.hypot(point.x - to.x, point.y - to.y) <= 24) {
+        return fail("invalid_edge_route");
+      }
+      via = {x: point.x, y: point.y};
+    }
     edgeIDs.add(item.id);
     edges.push({
       id: item.id, source: item.source, target: item.target,
       ...(item.label === undefined ? {} : {label: item.label}),
+      ...(via === undefined ? {} : {via}),
     });
   }
   return {width, height, nodes, edges};
@@ -99,6 +121,7 @@ type NodeVisual = {group: SVGGElement; circle: SVGCircleElement};
 type BuiltGraph = {
   svg: SVGSVGElement;
   groups: Map<string, NodeVisual>;
+  edgeGroups: Map<string, {group: SVGGElement; path: SVGPolylineElement}>;
   fullLabel: HTMLDivElement;
   truncatedLabels: Map<string, string>;
 };
@@ -132,7 +155,8 @@ export function mountReadonlyGraph(
       typeof container.appendChild !== "function" ||
       !container.ownerDocument ||
       typeof container.ownerDocument.createElementNS !== "function" ||
-      (options.onSelect !== undefined && typeof options.onSelect !== "function")) {
+      (options.onSelect !== undefined && typeof options.onSelect !== "function") ||
+      (options.onSelectEdge !== undefined && typeof options.onSelectEdge !== "function")) {
     return fail("invalid_mount");
   }
   const initial = normalizeGraph(input);
@@ -157,6 +181,7 @@ export function mountReadonlyGraph(
   let active: BuiltGraph | null = null;
   let revision = 0;
   let selected: string | null = null;
+  let selectedEdge: string | null = null;
   let disposed = false;
 
   const requireLive = () => { if (disposed) fail("disposed"); };
@@ -171,11 +196,24 @@ export function mountReadonlyGraph(
     requireLive();
     if (nodeId !== null && !active?.groups.has(nodeId)) fail("selection_not_found");
     selected = nodeId;
+    if (nodeId !== null) setSelectedEdge(null);
     showFullLabel(selected);
     for (const [id, {group, circle}] of active?.groups ?? []) {
       attribute(group, "aria-pressed", id === selected ? "true" : "false");
       attribute(group, "data-selected", id === selected ? "true" : "false");
       attribute(circle, "stroke-width", id === selected ? 3 : 1.5);
+    }
+  };
+
+  const setSelectedEdge = (edgeId: string | null) => {
+    requireLive();
+    if (edgeId !== null && !active?.edgeGroups.has(edgeId)) fail("selection_not_found");
+    selectedEdge = edgeId;
+    if (edgeId !== null) setSelectedNode(null);
+    for (const [id, {group, path}] of active?.edgeGroups ?? []) {
+      attribute(group, "aria-pressed", id === selectedEdge ? "true" : "false");
+      attribute(group, "data-selected", id === selectedEdge ? "true" : "false");
+      attribute(path, "stroke-width", id === selectedEdge ? 3 : 1.5);
     }
   };
 
@@ -194,6 +232,7 @@ export function mountReadonlyGraph(
     svg.style.fontSize = "14px";
     svg.style.display = "block";
     const groups = new Map<string, NodeVisual>();
+    const edgeGroups: BuiltGraph["edgeGroups"] = new Map();
     const truncatedLabels = new Map<string, string>();
     const fullLabel = doc.createElement("div");
     fullLabel.setAttribute("data-graph-full-label", "");
@@ -210,6 +249,65 @@ export function mountReadonlyGraph(
     for (const edge of graph.edges) {
       const from = byId.get(edge.source)!;
       const to = byId.get(edge.target)!;
+      if (edge.via) {
+        // Explicit Consumer geometry only; the legacy straight-line case below
+        // remains unchanged. Clip to the node circles and show a directional tip.
+        const via = edge.via;
+        const startLength = Math.hypot(via.x - from.x, via.y - from.y);
+        const endLength = Math.hypot(to.x - via.x, to.y - via.y);
+        const ux = (to.x - via.x) / endLength;
+        const uy = (to.y - via.y) / endLength;
+        const start = {x: from.x + 12 * (via.x - from.x) / startLength,
+          y: from.y + 12 * (via.y - from.y) / startLength};
+        const end = {x: to.x - 12 * ux, y: to.y - 12 * uy};
+        const points = `${start.x},${start.y} ${via.x},${via.y} ${end.x},${end.y}`;
+        const group = svgElement("g");
+        attribute(group, "role", "button");
+        attribute(group, "tabindex", "0");
+        attribute(group, "data-edge-id", edge.id);
+        attribute(group, "data-source", edge.source);
+        attribute(group, "data-target", edge.target);
+        const name = `${edge.label ?? edge.id} (${edge.id}: ${edge.source} → ${edge.target})`;
+        attribute(group, "aria-label", name);
+        const tooltip = svgElement("title");
+        tooltip.textContent = name;
+        group.appendChild(tooltip);
+        const hit = svgElement("polyline");
+        for (const [key, value] of Object.entries({points, fill: "none", stroke: "transparent",
+          "stroke-width": 12, "pointer-events": "stroke"})) attribute(hit, key, value);
+        group.appendChild(hit);
+        const path = svgElement("polyline");
+        for (const [key, value] of Object.entries({points, fill: "none", stroke: "currentColor",
+          "pointer-events": "none"})) attribute(path, key, value);
+        group.appendChild(path);
+        const tip = svgElement("polygon");
+        attribute(tip, "points", `${end.x},${end.y} ${end.x - 9 * ux - 4 * uy},${end.y - 9 * uy + 4 * ux} ${end.x - 9 * ux + 4 * uy},${end.y - 9 * uy - 4 * ux}`);
+        attribute(tip, "fill", "currentColor");
+        attribute(tip, "pointer-events", "none");
+        group.appendChild(tip);
+        const caption = svgElement("text");
+        attribute(caption, "x", via.x);
+        attribute(caption, "y", via.y - 6);
+        attribute(caption, "text-anchor", "middle");
+        attribute(caption, "pointer-events", "none");
+        caption.textContent = edge.label ?? edge.id;
+        group.appendChild(caption);
+        const notify = () => {
+          if (disposed || generation !== revision) return;
+          setSelectedEdge(edge.id);
+          options.onSelectEdge?.(edge.id);
+        };
+        group.addEventListener("click", notify);
+        group.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            notify();
+          }
+        });
+        edgeGroups.set(edge.id, {group, path});
+        svg.appendChild(group);
+        continue;
+      }
       const line = svgElement("line");
       for (const [key, value] of Object.entries({
         x1: from.x, y1: from.y, x2: to.x, y2: to.y,
@@ -278,7 +376,7 @@ export function mountReadonlyGraph(
       empty.textContent = "表示するノードがありません";
       svg.appendChild(empty);
     }
-    return {svg, groups, fullLabel, truncatedLabels};
+    return {svg, groups, edgeGroups, fullLabel, truncatedLabels};
   };
 
   const replace = (graph: GraphInput) => {
@@ -288,14 +386,21 @@ export function mountReadonlyGraph(
     const focusedNode = [...(active?.groups ?? [])].find(
       ([, {group}]) => doc.activeElement === group,
     )?.[0];
+    const focusedEdge = [...(active?.edgeGroups ?? [])].find(
+      ([, {group}]) => doc.activeElement === group,
+    )?.[0];
     const nextRevision = revision + 1;
     const next = build(graph, nextRevision);
     holder.replaceChildren(next.svg, next.fullLabel);
     active = next;
     revision = nextRevision;
     if (selected !== null && !next.groups.has(selected)) selected = null;
+    if (selectedEdge !== null && !next.edgeGroups.has(selectedEdge)) selectedEdge = null;
     setSelectedNode(selected);
-    if (focusedNode !== undefined) {
+    setSelectedEdge(selectedEdge);
+    if (focusedEdge !== undefined) {
+      (next.edgeGroups.get(focusedEdge)?.group ?? holder).focus();
+    } else if (focusedNode !== undefined) {
       const nextFocused = next.groups.get(focusedNode)?.group;
       // If the old node was removed, the scrollable region is a safe
       // continuation point. Programmatic updates outside Graph do not steal
@@ -317,12 +422,15 @@ export function mountReadonlyGraph(
     },
     setSelectedNode,
     getSelectedNode() { requireLive(); return selected; },
+    setSelectedEdge,
+    getSelectedEdge() { requireLive(); return selectedEdge; },
     dispose() {
       if (disposed) return;
       disposed = true;
       revision++;
       active = null;
       selected = null;
+      selectedEdge = null;
       holder.remove();
     },
   };
