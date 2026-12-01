@@ -75,6 +75,13 @@
    - **公開文書が実装より古かった**: 属性型5値→8値、診断コード35→38、`MODEL_INVALID` と終了コード1（実装に無い）、`crudSnapshotProjection` の `schemaVersion`（実装は持つ）。終了コードは0と2だけであることを契約と利用者手順の両方に記した（PR #6324・#6337・#6442・#6445）。
    - **Owner が判断すべき残り**: これらはいずれも「実装と記述の一致」であり、**業務意味の受理ではない**。`ok`／`notCovered`／`inputProblems` の読み方が業務上それで足りるかは、下の「次のステップ」で Owner が受理する。
 
+8. **`crossReferences` は、いまは「宣言」であって投影の入力ではない（2026-12-01追記、#6472）**
+   - モデル文書の `crossReferences` は**どこでも投影の入力になっていない**。`cross-reference` の4配列は `Function.Operations`・`BusinessElement.Activities.FunctionIDs`・`DataElement.Relations` から導出し、宣言は読まない。宣言を読むのは端点検査（`UNKNOWN_CROSS_REF_*`）・`unusedData` の使用判定・`diff` の配列比較・到達不能な `GenerateCRUDGaps` だけである。
+   - **宣言したが出ないことは、いまは `DECLARED_CROSS_REF_NOT_PROJECTED`（warning）で名指す**（PR #6505）。端点が解決するのに導出されない宣言だけを対象にし、端点未解決は従来どおり `UNKNOWN_CROSS_REF_FROM/TO` が名指す。
+   - **図は逆に宣言をそのまま写す**（`tei model document-draft -document-kind three-element-diagram`）。同じモデルで図8辺・`cross-reference` 82件と数が違うのは、**「宣言」と「含意」という別の問い**に答えているためである（PR #6495）。
+   - **Owner が決めること**: `crossReferences` を (a) 投影の入力にする（宣言と導出を併記し、食い違えば `conflictingDeclarations` のように両方見せる）、(b) 別層の記録として「このコマンドは読まない」と確定する、(c) 図だけが読む現状を正式な分担として受理する、のいずれか。**現状は (c) に近いが、受理はまだない。**
+   - あわせて、**投影に出ない宣言が `unusedData` では「使用済み」と数えられる**（§29.1 の「参照0件 ≠ 未使用」の逆向きで、「参照がある ≠ 投影されている」）。この数え方を変えるかも上の判断に含まれる。
+
 ## 次のステップ
 
 - [ ] Ownerによる上記事項の受理
@@ -83,4 +90,5 @@
 - [ ] #1125（業務手順）とのfunction mapping粒度調整
 - [ ] #1126（Data/Relation）との複合キー・FD統合
 - [ ] 自己記述の読み方（`ok`／`okScope`／`notCovered`／`inputProblems`）が業務上十分か
+- [ ] `crossReferences` を投影の入力にするか、別層の記録として確定するか、図だけが読む現状を受理するか（#6472）
 - [ ] CLI から到達しない公開型（`CRUDGap`・`ModelChangeImpact`）を製品面へ出すか、実装から外すか
