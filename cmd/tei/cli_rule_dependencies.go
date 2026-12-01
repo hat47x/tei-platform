@@ -12,8 +12,10 @@ import (
 	"tei/internal/semantic"
 )
 
-// This is a candidate local CLI projection, not a public command registration
-// or an authorization decision. Do not serialize the internal Inspector
+const cliRuleDependencySchema = "tei.cli.inspect.rule-dependencies/v0"
+const ruleDependencySubjectKind = "semantic-validation"
+
+// This is a local CLI projection, not an authorization decision. Do not serialize the internal Inspector
 // response (including Canonical, OperatorDeclaration and Host observations).
 type cliRuleDependencyResult struct {
 	Effect              string                   `json:"effect"`
@@ -40,6 +42,10 @@ type cliRuleDependencyService interface {
 
 var _ cliRuleDependencyService = (*inspectoradapter.SelectedRuleDependencies)(nil)
 
+func ruleDependenciesJSONSelected(out io.Writer, root, world, kind, id, expected string, positional int) (int, error) {
+	return ruleDependenciesJSONFromHost(out, inspectoradapter.NewLocalInspectorHost, root, world, kind, id, expected, positional)
+}
+
 func ruleDependenciesJSONFromHost(
 	out io.Writer, compose func() (*inspectoradapter.LocalInspectorHost, error),
 	root, world, kind, id, expected string, positional int,
@@ -59,7 +65,7 @@ func ruleDependenciesJSONFromHost(
 }
 
 func validRuleDependencyArguments(root, world, kind, id string, positional int) bool {
-	return root != "" && world == "" && kind == "semantic-validation" &&
+	return root != "" && world == "" && kind == ruleDependencySubjectKind &&
 		id != "" && strings.TrimSpace(id) == id && positional == 0
 }
 
@@ -67,7 +73,7 @@ func ruleDependenciesJSONWithService(
 	out io.Writer, root, world, kind, id, expected string, positional int,
 	service cliRuleDependencyService,
 ) (int, error) {
-	report := cliRuleDependencyReport{SchemaVersion: "tei.cli.inspect.rule-dependencies/v0"}
+	report := cliRuleDependencyReport{SchemaVersion: cliRuleDependencySchema}
 	fail := func(code, message string, exit int) (int, error) {
 		report.Error = &cliInspectionFailure{Code: code, Message: message}
 		return writeRuleDependencyReport(out, report, exit)
