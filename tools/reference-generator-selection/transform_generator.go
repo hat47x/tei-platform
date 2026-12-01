@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	transformSourceFile = "generator.transform.json"
-	transformInputFile  = "generator-input.json"
+	transformSourceFile    = "generator.transform.json"
+	transformInputFile     = "generator-input.json"
+	transformStagingPrefix = ".tei-transform-"
 	// Provider と Model は Generation provenance の既存欄を使うための識別子で、
 	// 外部のモデルではない。promptDigest は Generator Source、contextDigest は
 	// その入力(受理済みValidationの写し)のdigestを持つ。
@@ -100,6 +101,7 @@ type TransformGeneratorOptions struct {
 	ContractPath        string
 	GeneratorSourcePath string
 	OutDir              string
+	LockedGenerator     *LockedTransformGenerator
 }
 
 // evaluateValidationGenerator runs the executing generator on one Generator
@@ -140,32 +142,34 @@ func evaluateValidationGenerator(sourceRaw []byte, validation semantic.Validatio
 
 // loadValidationContract loads the accepted Workspace and the contract, and
 // returns the accepted Validation the contract names.
-func loadValidationContract(workspaceDir, contractPath string) (Contract, []byte, semantic.Validation, error) {
+func loadValidationContract(workspaceDir, contractPath string) (Contract, []byte, semantic.Validation, workspace.Result, error) {
 	loaded, err := workspace.Load(workspaceDir)
 	if err != nil {
-		return Contract{}, nil, semantic.Validation{}, fmt.Errorf("load Workspace: %w", err)
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, fmt.Errorf("load Workspace: %w", err)
 	}
 	var contract Contract
 	contractRaw, err := readJSON(contractPath, &contract)
 	if err != nil {
-		return Contract{}, nil, semantic.Validation{}, err
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, err
 	}
 	if err := validateContract(contract); err != nil {
-		return Contract{}, nil, semantic.Validation{}, err
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, err
 	}
 	if contract.Validation == nil {
-		return Contract{}, nil, semantic.Validation{}, fmt.Errorf("contract %s has no validation", contract.ID)
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, fmt.Errorf("contract %s has no validation", contract.ID)
 	}
 	if err := validateAgainstWorkspace(contract, loaded.World); err != nil {
-		return Contract{}, nil, semantic.Validation{}, err
+		return Contract{}, nil, semantic.Validation{}, workspace.Result{}, err
 	}
 	validation, _ := findValidation(loaded.World, contract.Validation.ID)
-	return contract, contractRaw, validation, nil
+	return contract, contractRaw, validation, loaded, nil
 }
 
 // GenerateFromTransformSource evaluates a Generator Source on the accepted
 // Validation and writes the Target artifact as a candidate (main.go plus
-// candidate.json). Nothing is written when any step fails.
+// candidate.json). When LockedGenerator is set, the selected Source must
+// match the lock before evaluation. Its input record and output manifest
+// accompany the candidate.
 //
 // The Generator Source digest goes into the existing Generation provenance
 // (promptDigest, with the Source copied to generator.transform.json), because
@@ -177,7 +181,7 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 		strings.TrimSpace(opts.GeneratorSourcePath) == "" {
 		return CandidateManifest{}, fmt.Errorf("id, workspace, contract, generator source, and out are required")
 	}
-	contract, contractRaw, validation, err := loadValidationContract(opts.WorkspaceDir, opts.ContractPath)
+	contract, contractRaw, validation, loaded, err := loadValidationContract(opts.WorkspaceDir, opts.ContractPath)
 	if err != nil {
 		return CandidateManifest{}, err
 	}
@@ -185,13 +189,15 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 	if err != nil {
 		return CandidateManifest{}, err
 	}
+	var lockedInput transformInputRecord
+	if opts.LockedGenerator != nil {
+		lockedInput, err = resolveTransformGenerator(opts, loaded, contract, contractRaw, sourceRaw)
+		if err != nil {
+			return CandidateManifest{}, err
+		}
+	}
 	target, input, err := evaluateValidationGenerator(sourceRaw, validation, contract.Validation.Input)
 	if err != nil {
-		return CandidateManifest{}, err
-	}
-	if _, err := os.Lstat(opts.OutDir); err == nil {
-		return CandidateManifest{}, fmt.Errorf("output directory already exists: %s", opts.OutDir)
-	} else if !os.IsNotExist(err) {
 		return CandidateManifest{}, err
 	}
 	manifest := CandidateManifest{
@@ -208,25 +214,70 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 	if err != nil {
 		return CandidateManifest{}, err
 	}
-	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
-		return CandidateManifest{}, err
-	}
-	writes := []struct {
-		name    string
-		content []byte
-	}{
+	writes := []transformOutputFile{
 		{"main.go", target},
 		{transformSourceFile, sourceRaw},
 		{transformInputFile, input},
-		{"candidate.json", append(manifestRaw, '\n')},
 	}
-	for _, write := range writes {
-		if err := os.WriteFile(filepath.Join(opts.OutDir, write.name), write.content, 0o644); err != nil {
-			_ = os.RemoveAll(opts.OutDir)
+	if opts.LockedGenerator != nil {
+		inputRecord, codegenManifest, err := lockedInput.records(input, target)
+		if err != nil {
 			return CandidateManifest{}, err
 		}
+		writes = append(writes, transformOutputFile{"input-record.json", inputRecord}, transformOutputFile{"codegen-manifest.json", codegenManifest})
+	}
+	writes = append(writes, transformOutputFile{"candidate.json", append(manifestRaw, '\n')})
+	if err := writeTransformDirectory(opts.OutDir, writes); err != nil {
+		return CandidateManifest{}, err
 	}
 	return manifest, nil
+}
+
+type transformOutputFile struct {
+	name    string
+	content []byte
+}
+
+func writeTransformDirectory(out string, writes []transformOutputFile) error {
+	out = filepath.Clean(out)
+	if strings.HasPrefix(filepath.Base(out), transformStagingPrefix) {
+		return fmt.Errorf("output directory uses reserved staging prefix: %s", out)
+	}
+	parent := filepath.Dir(out)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	// Existing output remains immutable. Replacing a live nonempty directory
+	// would require a separate, reader-compatible publication mechanism.
+	checkDestination := func() error {
+		if _, err := os.Lstat(out); !os.IsNotExist(err) {
+			if err == nil {
+				return fmt.Errorf("output directory already exists: %s", out)
+			}
+			return err
+		}
+		return nil
+	}
+	if err := checkDestination(); err != nil {
+		return err
+	}
+	staged, err := os.MkdirTemp(parent, transformStagingPrefix+"*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staged)
+	for _, write := range writes {
+		if err := os.WriteFile(filepath.Join(staged, write.name), write.content, 0o644); err != nil {
+			return err
+		}
+	}
+	if err := os.Chmod(staged, 0o755); err != nil {
+		return err
+	}
+	if err := checkDestination(); err != nil {
+		return err
+	}
+	return os.Rename(staged, out)
 }
 
 // VerifyTransformCandidate re-evaluates the Generator Source stored in a
@@ -234,7 +285,7 @@ func GenerateFromTransformSource(opts TransformGeneratorOptions) (CandidateManif
 // artifact to be byte-identical. Select does not call it: Select only checks
 // the stored Source by digest.
 func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
-	contract, _, validation, err := loadValidationContract(workspaceDir, contractPath)
+	contract, _, validation, _, err := loadValidationContract(workspaceDir, contractPath)
 	if err != nil {
 		return err
 	}
