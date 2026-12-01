@@ -96,10 +96,11 @@ cp -R reference/workspace/. "$TEI_FIRST_WORKSPACE/"
     printf '言語設定の元ファイルを確認できません。新しい作業領域を使ってください。\n' >&2
     exit 1
   fi
-  if grep -Eq '^[[:space:]]*languages[[:space:]]*:' "$settings"; then
-    printf '言語設定が既にあります。新しい作業領域を使ってください。\n' >&2
-    exit 1
-  fi
+  #
+  # The copy may already name the authoring language: the reference
+  # Workspace does. That is not an edit someone already made, so it does
+  # not stop this step; the append below writes the line only when the
+  # copy lacks it.
   if [ -e "$rule" ] || [ -L "$rule" ]; then
     printf '追加する規則ファイルが既に存在します。上書きしません。\n' >&2
     exit 1
