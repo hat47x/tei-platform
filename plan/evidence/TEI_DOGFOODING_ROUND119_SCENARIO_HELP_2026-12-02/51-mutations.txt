@@ -1,0 +1,7 @@
+M1 remove the command-level help interception
+   -> FAIL: --help exited 1, want 0 (unsupported scenario action)
+
+M2 never take the flag.ErrHelp branch
+   first attempt: build failed (errors unused)
+   rebuilt as `false && errors.Is(...)`
+   -> FAIL: scenario run -h exited 1, want 0 (flag: help requested)
