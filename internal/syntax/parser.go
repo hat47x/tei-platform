@@ -2319,6 +2319,20 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 				return c, p.errAt(payloadTok, err.Error())
 			}
 			c.Outcomes = append(c.Outcomes, semantic.Outcome{Name: name, Payload: payload})
+		case "receipt":
+			if c.Receipt != "" {
+				return c, p.errAt(t, "capability receipt is declared more than once")
+			}
+			_, _ = p.next()
+			valueTok, err := p.expect(TokenIdent)
+			if err != nil {
+				return c, err
+			}
+			kind := semantic.ReceiptKind(valueTok.Text)
+			if !kind.Valid() {
+				return c, p.errAt(valueTok, fmt.Sprintf("unsupported receipt %q (allowed: required)", valueTok.Text))
+			}
+			c.Receipt = kind
 		case "detailGuard":
 			if c.DetailGuard != "" {
 				return c, p.errAt(t, "capability detailGuard is declared more than once")
@@ -2348,7 +2362,7 @@ func (p *Parser) parseSemanticCapability(namespace core.CanonicalID) (semantic.C
 			}
 			c.EmptyPolicy = policy
 		default:
-			return c, p.errAt(t, "expected input, output, outcome, effect, detailGuard, or emptyPolicy")
+			return c, p.errAt(t, "expected input, output, outcome, effect, detailGuard, receipt, or emptyPolicy")
 		}
 	}
 	return c, nil
