@@ -550,6 +550,43 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			ID:    "tei.text.non-empty",
+			Input: semantic.OperatorInputText,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value := values["value"]
+				if value.Kind() != semantic.OperatorInputText {
+					return false, fmt.Errorf("non-empty requires a text input named value")
+				}
+				return *value.Text != "", nil
+			},
+		},
+		{
+			ID:    "tei.text.every-non-empty",
+			Input: semantic.OperatorInputText,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-non-empty requires an input named value")
+				}
+				answer := TriYes
+				for i, value := range values {
+					if value.State != ValuePresent {
+						if answer == TriYes {
+							answer = TriMaybe
+						}
+						continue
+					}
+					if value.Value.Kind() != semantic.OperatorInputText {
+						return TriMaybe, fmt.Errorf("every-non-empty reads row %d as present without a text", i)
+					}
+					if *value.Value.Text == "" {
+						answer = TriNo
+					}
+				}
+				return answer, nil
+			},
+		},
+		{
 			// tei.text.every-same-as decides "every row's text is exactly the
 			// other text". It is the row form of tei.text.same-as: the same two
 			// texts, asked of every row of a relation instead of of one record.
@@ -613,6 +650,43 @@ func BuiltinImplementations() []NamedImplementation {
 					return TriMaybe, nil
 				}
 				return TriYes, nil
+			},
+		},
+		{
+			ID:    "tei.truth.is-false",
+			Input: semantic.OperatorInputTruth,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value := values["value"]
+				if value.Kind() != semantic.OperatorInputTruth {
+					return false, fmt.Errorf("is-false requires a truth input named value")
+				}
+				return !*value.Truth, nil
+			},
+		},
+		{
+			ID:    "tei.truth.every-is-false",
+			Input: semantic.OperatorInputTruth,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-is-false requires an input named value")
+				}
+				answer := TriYes
+				for i, value := range values {
+					if value.State != ValuePresent {
+						if answer == TriYes {
+							answer = TriMaybe
+						}
+						continue
+					}
+					if value.Value.Kind() != semantic.OperatorInputTruth {
+						return TriMaybe, fmt.Errorf("every-is-false reads row %d as present without a truth", i)
+					}
+					if *value.Value.Truth {
+						answer = TriNo
+					}
+				}
+				return answer, nil
 			},
 		},
 		{
@@ -769,6 +843,19 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			ID:    "tei.any.different-from",
+			Input: semantic.OperatorInputAny,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				same, err := anySameAs(values)
+				return err == nil && !same, err
+			},
+		},
+		{
+			ID:        "tei.any.every-different-from",
+			Input:     semantic.OperatorInputAny,
+			ValueRows: everyAnyDifferent,
+		},
+		{
 			// tei.any.same-as decides "the value holds exactly the other
 			// value", for inputs declared `any`. A value of an `any` input
 			// keeps the type it was read as, so the comparison reads the kind
@@ -778,6 +865,42 @@ func BuiltinImplementations() []NamedImplementation {
 			Input: semantic.OperatorInputAny,
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
 				return anySameAs(values)
+			},
+		},
+		{
+			ID:    "tei.presence.is-absent",
+			Input: semantic.OperatorInputPresence,
+			Presence: func(present map[string]bool) (bool, error) {
+				value, ok := present["value"]
+				if !ok {
+					return false, fmt.Errorf("is-absent requires an input named value")
+				}
+				return !value, nil
+			},
+		},
+		{
+			ID:    "tei.presence.every-absent",
+			Input: semantic.OperatorInputPresence,
+			PresenceRows: func(rows map[string][]PresenceReading) (Tri, error) {
+				column, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-absent requires an input named value")
+				}
+				answer := TriYes
+				for _, row := range column {
+					switch row.State {
+					case ValuePresent:
+						answer = TriNo
+					case ValueNotFetched:
+						if answer == TriYes {
+							answer = TriMaybe
+						}
+					case ValueNull:
+					default:
+						return TriMaybe, fmt.Errorf("every-absent received unknown presence state %q", row.State)
+					}
+				}
+				return answer, nil
 			},
 		},
 		{

@@ -263,6 +263,10 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no value input", values: dayValues("", "2026-04-01"), wantErr: true},
 			{name: "no deadline input", values: dayValues("2026-04-01", ""), wantErr: true},
 		},
+		"tei.text.non-empty": {
+			{name: "empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}}},
+			{name: "space is a character", values: map[string]semantic.OperatorValue{"value": {Text: textValue(" ")}}, want: true},
+		},
 		"tei.text.same-as": {
 			{name: "the same text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}, "other": {Text: textValue("A-100")}}, want: true},
 			{name: "a different text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("A-100")}, "other": {Text: textValue("B-200")}}, want: false},
@@ -275,6 +279,11 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			// A value that was not read as a text is not one, and this
 			// implementation says so rather than reading it as the nearest text.
 			{name: "a value read as a number", values: map[string]semantic.OperatorValue{"value": {Number: big.NewRat(7, 1)}, "other": {Text: textValue("7")}}, wantErr: true},
+		},
+		"tei.any.different-from": {
+			{name: "number and string", values: anyPair(anyValueOf(big.NewRat(100, 1)), anyValueOf("100")), want: true},
+			{name: "equal numbers", values: anyPair(anyValueOf(big.NewRat(100, 1)), anyValueOf(big.NewRat(1000, 10)))},
+			{name: "missing input", wantErr: true},
 		},
 		"tei.any.same-as": {
 			{name: "the same number", values: anyPair(anyValueOf(big.NewRat(100, 1)), anyValueOf(big.NewRat(100, 1))), want: true},
@@ -293,6 +302,11 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			// this implementation says so rather than comparing it as the
 			// nearest type.
 			{name: "a value read as a number", values: map[string]semantic.OperatorValue{"value": {Number: big.NewRat(7, 1)}, "other": anyValueOf("7")}, wantErr: true},
+		},
+		"tei.truth.is-false": {
+			{name: "false", values: map[string]semantic.OperatorValue{"value": {Truth: truthValue(false)}}, want: true},
+			{name: "true", values: map[string]semantic.OperatorValue{"value": {Truth: truthValue(true)}}},
+			{name: "missing value", wantErr: true},
 		},
 		"tei.truth.is-true": {
 			{name: "true", values: map[string]semantic.OperatorValue{"value": {Truth: truthValue(true)}}, want: true},
@@ -314,6 +328,11 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		want    bool
 		wantErr bool
 	}{
+		"tei.presence.is-absent": {
+			{name: "no stored value", present: map[string]bool{"value": false}, want: true},
+			{name: "a stored value", present: map[string]bool{"value": true}, want: false},
+			{name: "no value input", wantErr: true},
+		},
 		"tei.presence.is-present": {
 			{name: "the record holds a value", present: map[string]bool{"value": true}, want: true},
 			{name: "the record holds no value", present: map[string]bool{"value": false}, want: false},
@@ -329,6 +348,12 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		rows map[string][]validationeval.PresenceReading
 		want validationeval.Tri
 	}{
+		"tei.presence.every-absent": {
+			{name: "no rows", rows: map[string][]validationeval.PresenceReading{"value": nil}, want: validationeval.TriYes},
+			{name: "only NULL", rows: map[string][]validationeval.PresenceReading{"value": {{State: validationeval.ValueNull}}}, want: validationeval.TriYes},
+			{name: "unread is not absence", rows: map[string][]validationeval.PresenceReading{"value": {{State: validationeval.ValueNull}, {State: validationeval.ValueNotFetched}}}, want: validationeval.TriMaybe},
+			{name: "known counterexample", rows: map[string][]validationeval.PresenceReading{"value": {{State: validationeval.ValueNotFetched}, {State: validationeval.ValuePresent}}}, want: validationeval.TriNo},
+		},
 		"tei.presence.every-present": {
 			{name: "every row holds a value", rows: map[string][]validationeval.PresenceReading{
 				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValuePresent}},
@@ -406,6 +431,10 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		// rows the reader hands over. The expected answers are read from their
 		// definitions: the row form answers about the rows as the one-record form
 		// answers about one record, so the same counterexample settles it.
+		"tei.text.every-non-empty": {
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{"value": nil}, want: validationeval.TriYes},
+			{name: "an empty string", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Text: textValue("")}}}}, want: validationeval.TriNo},
+		},
 		"tei.text.every-same-as": {
 			{name: "every row's texts are the same", rows: textColumns(
 				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-2\""},
@@ -424,6 +453,13 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 				"value": {textCell("\"A-100\"")},
 			}, wantErr: true},
 		},
+		"tei.truth.every-is-false": {
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{"value": nil}, want: validationeval.TriYes},
+			{name: "known false", rows: map[string][]validationeval.RowValueReading{"value": {truthCell("false")}}, want: validationeval.TriYes},
+			{name: "NULL is not false", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValueNull}}}, want: validationeval.TriMaybe},
+			{name: "known true refutes despite unread", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValueNotFetched}, truthCell("true")}}, want: validationeval.TriNo},
+			{name: "malformed present row after refutation", rows: map[string][]validationeval.RowValueReading{"value": {truthCell("true"), {State: validationeval.ValuePresent}}}, wantErr: true},
+		},
 		"tei.truth.every-is-true": {
 			{name: "every row holds true", rows: map[string][]validationeval.RowValueReading{
 				"value": {truthCell("true"), truthCell("true")},
@@ -438,6 +474,14 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "a number is not a truth", rows: map[string][]validationeval.RowValueReading{
 				"value": {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Number: big.NewRat(1, 1)}}},
 			}, wantErr: true},
+		},
+		"tei.any.every-different-from": {
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{"value": nil, "other": nil}, want: validationeval.TriYes},
+			{name: "different kinds", rows: anyColumns([2]string{"100", `"100"`}), want: validationeval.TriYes},
+			{name: "equal numbers despite different spelling", rows: anyColumns([2]string{"100", "100.0"}), want: validationeval.TriNo},
+			{name: "unread pair", rows: anyColumns([2]string{semantic.RowCellNotFetched, "100"}), want: validationeval.TriMaybe},
+			{name: "equal pair refutes despite unread", rows: anyColumns([2]string{semantic.RowCellNotFetched, "100"}, [2]string{"100", "100"}), want: validationeval.TriNo},
+			{name: "unequal column lengths", rows: map[string][]validationeval.RowValueReading{"value": {anyCell("100")}, "other": nil}, wantErr: true},
 		},
 		"tei.any.every-same-as": {
 			{name: "every row's values are the same", rows: anyColumns(
