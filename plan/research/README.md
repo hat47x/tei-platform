@@ -26,3 +26,4 @@
 - [TEI × SEI：ローカルCPU認知による実装再利用・標準部品化候補の研究](LOCAL_CPU_COMPONENT_REUSE.md)：研究仮説。未実装で、製品への採用は決まっていません。
 - [TEIの汎用モデリング能力を業務外領域で確かめる限定実証（CSW・VSクマ）](TEI_CROSS_DOMAIN_PROBE_CSW_VS_BEAR_2026-11.md)：CSWとVSクマを独立対象にした研究・比較・read-only probe。製品アーキテクチャを変更せず、採用判断も行っていません。
 - [Wailsショーケース40件のアプリケーション能力マップと既存Ownerへの実証計画](WAILS_SHOWCASE_APPLICATION_CAPABILITY_CORPUS_2026-11.md)：40事例・36節・WC-01〜52の反証候補。WA-1〜3を「観測した値が業務判断に十分か」「Reader/Rule/Sourceの出典が一致するか」「CLIとStudioで同じSubjectを使い、現在の表示・Grant・実Callを保証できるか」で検証する。統合済みの実PG反例・Field投影・Studio試験と未統合のSnapshot/Module/Builder候補を区別し、正式R2-P/R3・Studio Stage2を優先する。
+- [参照製品マニュアルから読む採番と宣言（2026年11月）](NUMBERING_AND_DECLARATION_READ_FROM_REFERENCE_MANUAL_2026-11.md)：非公開の資料庫にある参照製品のマニュアルを読み、宣言から読めないと何が起きるかを採番・確定フロー・入力制御・実行API・設定移送の五面で記録した調査ノート。写像は候補で、採用判断ではありません。試作は`research/tei-numbering-declaration-probe-2026-11/`。
