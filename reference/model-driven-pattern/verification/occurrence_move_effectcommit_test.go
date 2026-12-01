@@ -370,4 +370,61 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		t.Fatalf("current grant lookup=%+v err=%v", result, err)
 	}
 	assertState(after, 1)
+
+	// A genuinely different operation moves E-2 back, using the new version
+	// and both current digests. Reuse the existing response-loss wrapper from
+	// case 3: the physical Commit succeeds, but its acknowledgement is lost.
+	back := occurrenceMovePayload{"fixture-6091", "E-2", "P-B", "P-A", digest("P-B"), digest("P-A")}
+	payload, err := json.Marshal(back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backReq, err := submit.RequestFromGrant(spec, currentGrant, submit.Intent{
+		OperationID: "move-E-2-back", ExpectedVersion: 2, Payload: payload,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lostRunner := effectcommit.Runner{Provider: ackLossProvider{inner: provider}}
+	lost, err := lostRunner.Execute(ctx, backReq, currentGrant)
+	var uncertain *effectcommit.CommitUncertainError
+	if !errors.As(err, &uncertain) || submit.Classify(lost, err).Disposition != submit.Uncertain ||
+		!uncertain.HasEffectUnknown() || lost.Receipt.OperationID != "" {
+		t.Fatalf("lost acknowledgement status=%s receipt=%+v err=%v", lost.Status, lost.Receipt, err)
+	}
+	backState := []occurrenceMoveRow{
+		{"E-1", "P-A", "C-1", 3, 1}, {"E-2", "P-A", "C-1", 4, 3},
+		{"E-3", "P-B", "C-2", 5, 1}, {"E-4", "P-C", "C-1", 2, 1},
+	}
+	assertState(backState, 2)
+	// The independent read establishes the fixture truth, not what the caller
+	// can assume. Recovery is a read-only Lookup using the original bytes and ID.
+	recovered, err := runner.Lookup(ctx, backReq, currentGrant)
+	if err != nil || recovered.Status != effectcommit.StatusReplayed ||
+		recovered.Receipt.OperationID != "move-E-2-back" || recovered.Receipt.ResourceVersion != 3 {
+		t.Fatalf("recovery=%+v err=%v", recovered, err)
+	}
+	assertState(backState, 2)
+	// The same ID with altered content must not disclose the original receipt.
+	altered := backReq
+	altered.Payload = append([]byte(nil), backReq.Payload...)
+	altered.Payload = append(altered.Payload, ' ')
+	conflict, err := runner.Lookup(ctx, altered, currentGrant)
+	if err != nil || conflict.Status != effectcommit.StatusConflict || conflict.Receipt.OperationID != "" {
+		t.Fatalf("altered lookup=%+v err=%v", conflict, err)
+	}
+	assertState(backState, 2)
+	// Deliberately exercise response loss in the read-only replay branch too:
+	// the caller still receives uncertainty even though no new write occurred.
+	lostReplay, err := lostRunner.Execute(ctx, backReq, currentGrant)
+	uncertain = nil
+	if !errors.As(err, &uncertain) || submit.Classify(lostReplay, err).Disposition != submit.Uncertain {
+		t.Fatalf("lost replay acknowledgement=%+v err=%v", lostReplay, err)
+	}
+	assertState(backState, 2)
+	again, err := runner.Lookup(ctx, backReq, currentGrant)
+	if err != nil || again.Status != effectcommit.StatusReplayed || again.Receipt != recovered.Receipt {
+		t.Fatalf("recovery after replay loss=%+v err=%v", again, err)
+	}
+	assertState(backState, 2)
 }
