@@ -1,0 +1,14 @@
+Erroneous first measurement:
+
+  for L in 1 2 500; do ... print len(r['children']), len(r['siblings']) ...
+  -> limit=1 children=4 siblings=4     # concluded "-limit has no effect"
+
+Correction:
+
+  children/siblings are objects {total, omitted, kindCounts, entries}.
+  len(r['children']) counted JSON keys (4), not entries.
+
+  limit=1 -> children.total=9 omitted=8 entries=1
+  limit=1 -> siblings.total=8 omitted=7 entries=1
+
+The limit IS applied. The first conclusion was wrong.
