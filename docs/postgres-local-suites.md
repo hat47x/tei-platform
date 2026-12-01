@@ -9,6 +9,7 @@
 - PostgreSQL（`psql`を含む）が `localhost` で動いていること
 - 7つの**空のデータベース**を作成できる権限があること
 - `go`・`git`・`awk` が実行するシェルから呼び出せること
+- Chrome を使う節（4.4）では **Node 18以上**と Chrome か Edge
 - WindowsではWSLなどのPOSIXシェルを使うこと（**WSL 22.04で実行済み**。PowerShellでの実行は未確認）
 
 CIのworkflowは service container を使いますが、ローカルでは同じDB名を作れば同じ試験が動きます。**DB名は契約です**（workflowの「実PostgreSQLの試験を実行」ステップ冒頭のコメント）。各スイートは、接続先DB名が期待する名前と一致しない限りDDLを拒否します。
@@ -126,11 +127,13 @@ go test -count=1 -v -timeout 10m \
 
 ### 4.4 Web画面（Chromeが必要）
 
-workflow は `TEI_VIEW_BROWSER_BINARY`でChromeを指定し、`playwright-core@1.56.1` を一時ディレクトリへインストールします。手元でも:
+workflow は `TEI_VIEW_BROWSER_BINARY`でChromeを指定し、`playwright-core@1.56.1` を一時ディレクトリへインストールします。**Node は18以上が要ります**（`playwright-core` の `engines` が `>=18` で、Adapter 自身も `??` 演算子を使うため、より古い Node では構文エラーになる）。手元でも:
 
 ```bash
 export TEI_VIEW_BROWSER_BINARY=google-chrome   # または Chrome / Edge の実行ファイル
 "$TEI_VIEW_BROWSER_BINARY" --version
+node --version   # 18以上であること
+node --check tools/reference-first-web-target/guide_shipped_form_chrome.mjs
 
 npm install --prefix /tmp/tei-guide-playwright \
   --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
@@ -183,6 +186,6 @@ unset TEI_COMMAND_PG_DSN TEI_STANDARD_CRUD_PG_DSN TEI_STANDARD_CRUD_PG_CONFIRM_I
 
 ## 未確認
 
-- **WindowsのWSL（Ubuntu 22.04）で、Chromeを使う節を除く手順を実行した（2026-12-01）。** 使ったPostgreSQLはCIと同じ **16.14**（ローカルの `postgres:16-alpine` コンテナ）で、7つのデータベース名は本文のとおりに作成した。実行した範囲と結果: 「コマンドのライフサイクル」ok（2.9秒）、「標準CRUD」`TestStandardCRUDUpdateAgainstIsolatedPostgres` PASS、「番号ストア」6件 PASS、「期待状態の更新」`TestPG*` PASS、「Webのスコープ」`TestScopedPostgres*` PASS、「組織軸の as-of」`TestOrgAxisAsOf*` 5件 PASS、「到達点」`TestACrossSourceAssignmentIsReadByTheEvaluator` PASS（11.8秒）・`TestADayRuleDecidesRealPostgresRows` PASS（4.3秒）。**SKIPは0件**。**Chromeを使う節（4.4）は実行していない**（WSLにChromeが無いため）。
+- **WindowsのWSL（Ubuntu 22.04）で全節を試した（2026-12-01）。** 使ったPostgreSQLはCIと同じ **16.14**（ローカルの `postgres:16-alpine` コンテナ）で、7つのデータベース名は本文のとおりに作成した。実行した範囲と結果: 「コマンドのライフサイクル」ok（2.9秒）、「標準CRUD」`TestStandardCRUDUpdateAgainstIsolatedPostgres` PASS、「番号ストア」6件 PASS、「期待状態の更新」`TestPG*` PASS、「Webのスコープ」`TestScopedPostgres*` PASS、「組織軸の as-of」`TestOrgAxisAsOf*` 5件 PASS、「到達点」`TestACrossSourceAssignmentIsReadByTheEvaluator` PASS（11.8秒）・`TestADayRuleDecidesRealPostgresRows` PASS（4.3秒）。**SKIPは0件**。**Chromeを使う節（4.4）は、WSLから Windows の Chrome を `/mnt/c` 経由で試した（2026-12-01）。** `TestShippedWebPageShowsRealPostgresRowAnswers` は **PASS**（Chrome DOM の subtest も PASS。この試験は node を使わない）。`TestFirstChangeGuideRunsEndToEnd` は **FAIL** した: Adapter は PATH の `node` を使い、WSL の node は 12 で `playwright-core` の要件（18以上）を満たさない。Windows の node 24 を interop で差しても、Windows 側が `TEI_GUIDE_PLAYWRIGHT_ROOT` を Windows のパスとして解決する一方 Adapter には `/mnt/c` のパスを渡すため import に失敗した。**WSL では node 18以上を用意する必要がある**。
 - Chromeの実行ファイル名は環境によって異なります（`google-chrome`／`chromium`／Edge）。`TEI_VIEW_BROWSER_BINARY` で指定してください。
 - ここに書いた試験名はworkflowの内容を参照していますが、**試験の追加・改名時はworkflow側も更新してください**。正本はあくまでCIのworkflowです。

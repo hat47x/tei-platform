@@ -353,7 +353,7 @@ func TestPracticalBScratchFixtureLineEndings(t *testing.T) {
 // baseline revisionは、参照Workspaceの暦日の列を`date`で保存する変更（NOW道5・§7）で
 // 測り直した。textとして保存していた頃の値は履歴である。
 const (
-	practicalBBaseModelRevision = "sha256:f86cf5f349e02ed7b999636aeed93be54b12f656a9686b81625d46e03d84f711"
+	practicalBBaseModelRevision = "sha256:205dde040c10244c9925833581140000f1cca4748ba1ecf4b46ddb7e9a49df91"
 	practicalBApplicationSource = "applications/order-entry/application.tei"
 	practicalBValidationSource  = "semantic/sales/validation.tei"
 	practicalBQuerySource       = "applications/order-entry/queries/recent_orders.tei"

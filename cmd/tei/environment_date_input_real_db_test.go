@@ -16,9 +16,9 @@ import (
 // from rows PostgreSQL actually returned.
 //
 // The input conversion (#6379) and the Browse std.date runtime contract (#6387)
-// are tested separately. This test joins them: the Workspace declares a date
-// input, the environment entry validates and binds it, and the SQL query filters
-// the detail rows by that date.
+// are tested separately. This test joins them against the reference Workspace
+// itself: it declares the date input, the environment entry validates and binds
+// it, and the SQL query filters the detail rows by that date.
 //
 // The seeded rows of order 1001 and the answers written from them:
 //
@@ -32,94 +32,11 @@ import (
 //	2026-05-01 -> key 3
 const environmentDateDatabase = "tei_destination_order_e2e"
 
-// environmentDateWorkspace copies the reference Workspace and adds a calendar
-// day to the header, maps it as a physical date, and makes the detail Query take
-// it as an input. The SQL realization filters on that input, so a conversion that
-// drops or coerces it changes the rows the read returns.
-func environmentDateWorkspace(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
-
-	// 1. The header owns the input attribute.
-	orderPath := filepath.Join(root, "semantic", "sales", "order.tei")
-	order, err := os.ReadFile(orderPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	order = []byte(replaceOnce(t, string(order),
-		"    attribute orderedAt type std.datetime\n",
-		"    attribute orderedAt type std.datetime\n    attribute orderedOn type std.date\n"))
-	if err := os.WriteFile(orderPath, order, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. The environment entry reads the input's physical storage from this
-	// mapping. It must be date, not varchar, for the date conversion to run.
-	persistencePath := filepath.Join(root, "databases", "sales-core", "persistence", "order.tei")
-	persistence, err := os.ReadFile(persistencePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	persistence = []byte(replaceOnce(t, string(persistence),
-		"    column sales.order.ordered_at -> ordered_at storage datetime-tz required\n",
-		"    column sales.order.ordered_at -> ordered_at storage datetime-tz required\n"+
-			"    column sales.order.ordered_on -> ordered_on storage date optional\n"))
-	if err := os.WriteFile(persistencePath, persistence, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 3. The Query declares the input as a calendar day.
-	contractPath := filepath.Join(root, "databases", "sales-core", "contracts", "order-line.tei")
-	contract, err := os.ReadFile(contractPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	contract = []byte(replaceOnce(t, string(contract),
-		"        input order_id type sales.order_id\n",
-		"        input order_id type sales.order_id\n        input ordered_on type std.date\n"))
-	if err := os.WriteFile(contractPath, contract, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 4. The SQL realization names the same input and filters on it.
-	realizationPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.tei")
-	realization, err := os.ReadFile(realizationPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	realization = []byte(replaceOnce(t, string(realization),
-		"    input order_id -> order_id\n",
-		"    input order_id -> order_id\n    input ordered_on -> ordered_on\n"))
-	if err := os.WriteFile(realizationPath, realization, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
-	sqlText, err := os.ReadFile(sqlPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlText = []byte(replaceOnce(t, string(sqlText),
-		"WHERE order_id = :order_id\n",
-		"WHERE order_id = :order_id\n  AND shipped_on >= :ordered_on\n"))
-	if err := os.WriteFile(sqlPath, sqlText, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// 5. The header-detail binding supplies the input from the header's day.
-	bindingPath := filepath.Join(root, "applications", "order-entry", "realizations", "header-detail", "order-lines.tei")
-	binding, err := os.ReadFile(bindingPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	binding = []byte(replaceOnce(t, string(binding),
-		"    input sales.order.order_id to order_id\n",
-		"    input sales.order.order_id to order_id\n    input sales.order.ordered_on to ordered_on\n"))
-	if err := os.WriteFile(bindingPath, binding, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
+// The reference Workspace itself declares the calendar-day Query input:
+// `sales.order.orderedOn` (std.date) is stored as a `date` column, and the
+// `find_by_order_from_day` Query takes it as `ordered_on`, filtering the lines
+// by the day they shipped (decision section 7). The test therefore needs no
+// workspace of its own; it reads the reference data through the product entry.
 
 // The date input reaches PostgreSQL and filters the rows. Both answers are
 // written from the seeded days, not read back from the CLI.
@@ -150,7 +67,7 @@ func TestEnvironmentDateInputReadsRealPostgresRows(t *testing.T) {
 	}
 
 	binary := buildCLIForLifecycle(t)
-	root := environmentDateWorkspace(t)
+	root := filepath.Join("..", "..", "reference", "workspace")
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace carrying the date input did not validate: %s%s",
 			validated.stdout, validated.stderr)
@@ -166,7 +83,7 @@ func TestEnvironmentDateInputReadsRealPostgresRows(t *testing.T) {
 		t.Run(tc.day, func(t *testing.T) {
 			got := runCLIProcessWithStreams(t, binary,
 				"view", "-workspace", root, "-application", "order_entry",
-				"-pattern", "order_entry.order_lines", "-environment", "development",
+				"-pattern", "order_entry.order_lines_from_day", "-environment", "development",
 				"-input", "order_id=1001", "-input", "ordered_on="+tc.day,
 				"-format", "json",
 			)

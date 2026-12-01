@@ -101,6 +101,9 @@ func TestPreviewImpactTracesToExactDependenciesAndKeepsUnresolvedVisible(t *test
 		{From: "attribute:sales.order_line.unit_price", To: "data:sales.order_line", Via: "semantic.data.attribute"},
 		{From: "data:sales.order_line", To: "relation:sales.order.lines", Via: "semantic.relation.target"},
 		{From: "relation:sales.order.lines", To: "application-pattern:order_entry.order_lines", Via: "application.pattern.relation"},
+		// The reference application has a second header-detail pattern over the
+		// same relation: it takes the header's calendar day as a Query input.
+		{From: "relation:sales.order.lines", To: "application-pattern:order_entry.order_lines_from_day", Via: "application.pattern.relation"},
 		{From: "validation:sales.order_line.unit_price_positive", To: "application:order_entry", Via: "application.uses-semantic-namespace"},
 		{From: "validation:sales.order_line.unit_price_positive", To: "attribute:sales.order_line.unit_price", Via: "semantic.validation.attribute"},
 	}
