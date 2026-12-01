@@ -164,6 +164,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 `dfc9b074b` では、同じ形式4のロックで、Workspaceが記録した様式の言語ID・契約版・実装IDと、評価に使うTarget契約の実バイトを照合した。様式を切り替えた場合と契約のバイトを変更した場合には、どちらも評価を開始せず候補を作らない。参照用入力記録 v2 は[公開リポジトリ内のJSON Schema](../../tools/reference-generator-selection/schema/transform-input-v2.schema.json)で読める。
 
+`09d2e3170` のReferenceでは、同じ生成記録を受け取るビルドで、Goドライバーの指紋・Go版・対象OS／アーキテクチャを固定した。Manifestに一致する `main.go` を別ディレクトリでビルドし、実行ファイルのBuild Infoと正値規則の実行結果を確かめた。Toolchain全体の指紋と配備先での実行は検収範囲に残る。
+
 方式セットとTarget実行環境には独立に選ばれた資産が必要である。この参照経路が解決しているのは様式の結び付きとTarget契約までであり、様式の実行バイナリ、TargetのToolchain、推移依存を含む閉包は残る。正式な製品形式と既存経路への組込みは #5774 で決め、実消費の確認は表の3へつなぐ。
 
 ## 11. 未解決
