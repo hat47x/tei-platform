@@ -614,16 +614,15 @@ function testReferenceBusinessNavigation() {
     join(businessRoot, file));
   const manifest = join(managedWorkspace, "tei.workspace.yaml");
   const originalManifest = readFileSync(manifest, "utf8");
-  // The manifest's `sources:` list is where a root belongs. The reference
-  // manifest also carries `languages:` and `implementations:` sections after it,
-  // so appending to the end would add the root to `implementations:` and the
-  // load refuses an unknown entry there. Insert it after the last source root.
-  const lines = originalManifest.split(String.fromCharCode(10));
-  const lastRoot = lines.map((line, index) =>
-    /^  - [A-Za-z0-9_.-]+$/.test(line) ? index : -1).filter(index => index >= 0).pop();
-  if (lastRoot === undefined) throw new Error("the Workspace manifest has no source root to extend");
-  lines.splice(lastRoot + 1, 0, "  - business");
-  writeFileSync(manifest, lines.join(String.fromCharCode(10)));
+  // The root belongs in `sources:`, not at the end of the file: the
+  // reference manifest now ends with an `implementations:` section, and a
+  // list item written after it would be read as an implementation entry.
+  const sourceAnchor = "sources:" + String.fromCharCode(10);
+  if (!originalManifest.includes(sourceAnchor)) {
+    throw new Error("the copied manifest does not state any sources");
+  }
+  writeFileSync(manifest, originalManifest.replace(
+    sourceAnchor, sourceAnchor + "  - business" + String.fromCharCode(10)));
   const managedIndex = sourceIndex(managedWorkspace);
   checked(fixtures.every(file => managedIndex.artifacts.some(a =>
     a.path === "business/" + file && /^sha256:[a-f0-9]{64}$/.test(a.fingerprint))),
