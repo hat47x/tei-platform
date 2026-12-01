@@ -24,7 +24,9 @@ func TestReferenceBrowsePatternReusesExistingQueryDatasource(t *testing.T) {
 	const patternPath = "applications/order-entry/patterns/recent-orders.tei"
 
 	app := referenceApplicationByID(t, result.World.Applications, "order_entry")
-	if len(app.Patterns) != 5 {
+	// browse, record, reference, command and the two header-detail patterns
+	// (order_lines, and order_lines_from_day which takes the header's day).
+	if len(app.Patterns) != 6 {
 		t.Fatalf("browse、record、reference、command、header-detailが共存していません: %#v", app.Patterns)
 	}
 	pattern := applicationPatternByID(t, app.Patterns, patternID)

@@ -32,6 +32,7 @@
           "sales.order.external_id",
           "sales.order.order_id",
           "sales.order.ordered_at",
+          "sales.order.ordered_on",
           "sales.order.status",
           "sales.order.total"
         ],
@@ -41,7 +42,7 @@
         ],
         "definition": {
           "artifactPath": "semantic/sales/order.tei",
-          "artifactFingerprint": "sha256:fb4b7745418291c17eb3b764fd1bb8461d831ec96e8717d5c24e09a87db93bb3",
+          "artifactFingerprint": "sha256:34e651a7e58fdc0ad741e4bb5b18ac8a4d8f93168b1c19258fdf09afdc760c43",
           "role": "definition",
           "startOffset": 124
         }
@@ -52,7 +53,7 @@
         "symbol": "customerId",
         "definition": {
           "artifactPath": "semantic/sales/order.tei",
-          "artifactFingerprint": "sha256:fb4b7745418291c17eb3b764fd1bb8461d831ec96e8717d5c24e09a87db93bb3",
+          "artifactFingerprint": "sha256:34e651a7e58fdc0ad741e4bb5b18ac8a4d8f93168b1c19258fdf09afdc760c43",
           "role": "definition",
           "startOffset": 188
         }
