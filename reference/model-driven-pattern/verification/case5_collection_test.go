@@ -54,9 +54,10 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 
 	// 1. Happy path: header + three detail rows in one call.
 	request := saveEnrollmentsRequest{
-		CourseID:     1,
-		ExpectedName: "Algebra",
-		NewName:      "Algebra I",
+		CourseID:             1,
+		ExpectedName:         "Algebra",
+		NewName:              "Algebra I",
+		ExpectedDetailDigest: readDetailDigest(t, reader, 1),
 		Enrollments: []enrollmentRow{
 			{EnrollmentID: 701, StudentID: 101, Grade: "92.5", Status: "graded"},
 			{EnrollmentID: 702, StudentID: 102, Grade: "88.0", Status: "graded"},
@@ -96,9 +97,10 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 
 	// 2. Detail-set replacement: a save with one row must leave exactly one.
 	second := saveEnrollmentsRequest{
-		CourseID:     1,
-		ExpectedName: "Algebra I",
-		NewName:      "Algebra I",
+		CourseID:             1,
+		ExpectedName:         "Algebra I",
+		NewName:              "Algebra I",
+		ExpectedDetailDigest: readDetailDigest(t, reader, 1),
 		Enrollments: []enrollmentRow{
 			{EnrollmentID: 704, StudentID: 104, Grade: "60.0", Status: "graded"},
 		},
@@ -120,9 +122,10 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 	// 3. Rule violation inside the transaction: a duplicate student in the
 	// detail set is the declared business conflict, and nothing is written.
 	duplicate := saveEnrollmentsRequest{
-		CourseID:     1,
-		ExpectedName: "Algebra I",
-		NewName:      "Algebra I",
+		CourseID:             1,
+		ExpectedName:         "Algebra I",
+		NewName:              "Algebra I",
+		ExpectedDetailDigest: readDetailDigest(t, reader, 1),
 		Enrollments: []enrollmentRow{
 			{EnrollmentID: 705, StudentID: 104, Grade: "61.0", Status: "graded"},
 			{EnrollmentID: 706, StudentID: 104, Grade: "62.0", Status: "graded"},
@@ -146,10 +149,11 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 	// 4. Stale header expectation: a caller that read another name conflicts,
 	// and neither the header nor the detail set changes.
 	stale := saveEnrollmentsRequest{
-		CourseID:     1,
-		ExpectedName: "Geometry",
-		NewName:      "Geometry I",
-		Enrollments:  []enrollmentRow{{EnrollmentID: 707, StudentID: 101, Grade: "90.0", Status: "graded"}},
+		CourseID:             1,
+		ExpectedName:         "Geometry",
+		NewName:              "Geometry I",
+		ExpectedDetailDigest: readDetailDigest(t, reader, 1),
+		Enrollments:          []enrollmentRow{{EnrollmentID: 707, StudentID: 101, Grade: "90.0", Status: "graded"}},
 	}
 	staleResult, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all", bindings, stale)
 	if err != nil {
@@ -175,10 +179,11 @@ func TestCollectionSaveIsOneTransaction(t *testing.T) {
 	// empty. This is a valid result, not an error, and must not be confused with
 	// "the save did nothing".
 	empty := saveEnrollmentsRequest{
-		CourseID:     2,
-		ExpectedName: "Geometry",
-		NewName:      "Geometry",
-		Enrollments:  nil,
+		CourseID:             2,
+		ExpectedName:         "Geometry",
+		NewName:              "Geometry",
+		ExpectedDetailDigest: readDetailDigest(t, reader, 2),
+		Enrollments:          nil,
 	}
 	emptyResult, err := resolver.InvokeCapability(context.Background(), applicationID, "school.enrollment.save_all", bindings, empty)
 	if err != nil {
