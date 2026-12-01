@@ -75,6 +75,8 @@ func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapsho
 		return operations.RuleDependencyInspection{}, errors.New("selected rule dependency service unavailable")
 	}
 	seen := Invocation{
+		Contract:             RuleDependencyContract(),
+		ObservationStage:     InvocationFinalResponse,
 		SelectedProviderID:   s.registration.ProviderID,
 		RegisteredProviderID: s.parentProviderID,
 		RegisteredOfferID:    s.registration.ProviderID,

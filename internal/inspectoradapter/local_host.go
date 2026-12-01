@@ -66,6 +66,11 @@ type LocalProvider struct {
 // entry symbol is what the Host read from the function it called, and
 // ReturnedWorkspace is the Provider's own statement. Nothing here is a grant.
 type Invocation struct {
+	// Contract identifies the selected operation; ObservationStage states
+	// whether Accepted is meaningful. Legacy Inspect observes the Provider
+	// return and manifest, before the Selected projection check.
+	Contract         composition.Contract
+	ObservationStage InvocationObservationStage
 	// SelectedProviderID is the Registry's answer for the requested selection.
 	SelectedProviderID string
 	// RegisteredProviderID is the inventory key the Host bound to that answer.
@@ -73,7 +78,8 @@ type Invocation struct {
 	// Additional operations distinguish the contract offer from its inventory member.
 	RegisteredOfferID string
 	RegisteredEntry   string
-	// Invoked and Accepted distinguish admission failure from response rejection.
+	// Invoked records actual entry. Accepted is only a final response decision
+	// when ObservationStage is InvocationFinalResponse; otherwise it is unobserved.
 	Invoked  bool
 	Accepted bool
 	// ObservedEntry is the linked symbol of the function the Host entered.
@@ -91,6 +97,15 @@ type Invocation struct {
 	// Err is the error the Host returned to its caller, if any.
 	Err error
 }
+
+// InvocationObservationStage identifies how far this observation extends.
+// Neither stage qualifies business acceptance, disclosure or actual Source bytes.
+type InvocationObservationStage string
+
+const (
+	InvocationProviderReturn InvocationObservationStage = "provider-return"
+	InvocationFinalResponse  InvocationObservationStage = "final-response"
+)
 
 // ReferenceInventory is the inventory of the normal CLI and Studio: the one
 // explicitly compiled reference Inspector, which is the canonical Operation.
@@ -241,6 +256,11 @@ func (h *LocalInspectorHost) Bind(trustedRoot string) (*Selected, error) {
 		ArtifactDigest: h.digest,
 		Inspect: func(subject sourceindex.Subject) (operations.SubjectInspection, error) {
 			seen := Invocation{
+				Contract:             h.contract,
+				ObservationStage:     InvocationProviderReturn,
+				RegisteredOfferID:    entry.ID,
+				RegisteredEntry:      entry.Entry,
+				Invoked:              true,
 				SelectedProviderID:   selectedID,
 				RegisteredProviderID: entry.ID,
 				ObservedEntry:        observedEntry(entry.Inspect),
