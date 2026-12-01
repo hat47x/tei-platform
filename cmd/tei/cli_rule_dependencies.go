@@ -16,15 +16,15 @@ import (
 // or an authorization decision. Do not serialize the internal Inspector
 // response (including Canonical, OperatorDeclaration and Host observations).
 type cliRuleDependencyResult struct {
-	Effect                 string                   `json:"effect"`
-	Reads                  semantic.RuleDirectReads `json:"reads"`
-	SourcePath             string                   `json:"sourcePath"`
-	SourceLine             int                      `json:"sourceLine"`
-	ModelRevision          string                   `json:"modelRevision"`
-	SnapshotFingerprint    string                   `json:"snapshotFingerprint"`
-	DependencyScope        string                   `json:"dependencyScope"`
-	TransitiveStatus       string                   `json:"transitiveStatus"`
-	AuthorityLimits        []string                 `json:"authorityLimits"`
+	Effect              string                   `json:"effect"`
+	Reads               semantic.RuleDirectReads `json:"reads"`
+	SourcePath          string                   `json:"sourcePath"`
+	SourceLine          int                      `json:"sourceLine"`
+	ModelRevision       string                   `json:"modelRevision"`
+	SnapshotFingerprint string                   `json:"snapshotFingerprint"`
+	DependencyScope     string                   `json:"dependencyScope"`
+	TransitiveStatus    string                   `json:"transitiveStatus"`
+	AuthorityLimits     []string                 `json:"authorityLimits"`
 }
 
 type cliRuleDependencyReport struct {
