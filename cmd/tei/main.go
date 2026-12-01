@@ -181,7 +181,7 @@ func main() {
 	// listing and exits, and that listing enumerates the shared FlagSet: validate
 	// showed 70 flags while accepting 3 (#3956).
 	parseMode := flag.ExitOnError
-	if command == "inspect" || command == "trace" || jsonValidationRequested || isResultEnvelopeCommand(command) {
+	if command == "inspect" || command == "trace" || command == "inspect-rule-dependencies" || jsonValidationRequested || isResultEnvelopeCommand(command) {
 		parseMode = flag.ContinueOnError
 	}
 	fs := flag.NewFlagSet(command, parseMode)
@@ -381,7 +381,7 @@ func main() {
 		}
 		return
 	}
-	if command == "inspect" || command == "trace" {
+	if command == "inspect" || command == "trace" || command == "inspect-rule-dependencies" {
 		if parseErr == nil {
 			parseErr = validateSelectedReadOnlyFlags(fs, command)
 		}
@@ -411,7 +411,7 @@ func main() {
 		}
 		os.Exit(code)
 	}
-	if command != "inspect" && command != "trace" && !(command == "validate" && jsonValidationRequested) {
+	if command != "inspect" && command != "trace" && command != "inspect-rule-dependencies" && !(command == "validate" && jsonValidationRequested) {
 		// #2332: text/JSON commands advertised by `tei commands` reject flags
 		// they do not read, instead of silently ignoring them.
 		repeatErr := validateRepeatableArguments(command, os.Args[2:])
@@ -503,6 +503,17 @@ func main() {
 			*subjectKind, *subjectID, traceDirection.value, traceMode.value,
 			expectedFingerprint.value, *traceOffset, *traceLimit, fs.NArg(),
 		)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "inspect-rule-dependencies" {
+		code, err := ruleDependenciesJSONSelected(os.Stdout, *workspacePath, *worldPath,
+			*subjectKind, *subjectID, expectedFingerprint.value, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
