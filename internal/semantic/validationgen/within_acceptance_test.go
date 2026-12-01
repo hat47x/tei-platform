@@ -1,13 +1,19 @@
 package validationgen_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"math/big"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"tei/internal/codegen/goemit"
+	"tei/internal/codegen/goemit/goemittest"
 	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
@@ -17,7 +23,7 @@ import (
 
 // These expected results belong to the authored order-line example. Keep
 // this table when adding a generated implementation and use it for both paths.
-func TestWithinCodegenAcceptanceBaseline(t *testing.T) {
+func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 	const (
 		valueID  = "sales.order_line.quantity"
 		highID   = "sales.order_line.max_quantity"
@@ -33,8 +39,14 @@ func TestWithinCodegenAcceptanceBaseline(t *testing.T) {
 	}
 	var operators validationeval.Operators
 	rules := map[core.CanonicalID]semantic.Validation{}
+	types := map[core.CanonicalID]core.CanonicalID{}
 	for _, ns := range loaded.World.Semantics {
 		operators.Declared = append(operators.Declared, ns.Operators...)
+		for _, data := range ns.Data {
+			for _, attribute := range data.Attributes {
+				types[attribute.ID] = attribute.TypeRef
+			}
+		}
 		for _, rule := range ns.Validations {
 			rules[rule.ID] = rule
 		}
@@ -69,7 +81,7 @@ func TestWithinCodegenAcceptanceBaseline(t *testing.T) {
 	null := validationeval.NumberReading{State: validationeval.ValueNull}
 	unread := validationeval.NumberReading{State: validationeval.ValueNotFetched}
 
-	for _, tc := range []struct {
+	cases := []struct {
 		name          string
 		value         string
 		high          validationeval.NumberReading
@@ -90,7 +102,8 @@ func TestWithinCodegenAcceptanceBaseline(t *testing.T) {
 		{name: "reversed bounds", value: "0", high: present("-1"), highAttempt: "a", rule: mappedID, errorContains: "the range specification is wrong"},
 		{name: "read attempt unavailable", value: "0", high: present("2.5"), rule: mappedID, undecided: validationeval.UndecidedReadAttemptUnknown},
 		{name: "mixed read attempts", value: "0", high: present("2.5"), highAttempt: "b", rule: mappedID, errorContains: "cannot mix read attempts"},
-	} {
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			source := withinSource{
 				readings: map[core.CanonicalID]validationeval.NumberReading{valueID: present(tc.value), highID: tc.high},
@@ -116,13 +129,100 @@ func TestWithinCodegenAcceptanceBaseline(t *testing.T) {
 		})
 	}
 
-	t.Run("emitter still refuses this operator", func(t *testing.T) {
-		out := goemit.Emit(goemit.Input{PackageName: "main", Rules: []goemit.Rule{{
-			Validation: rules[mappedID], AttributeType: "std.decimal",
-		}}})
-		if len(out.Files) != 0 || len(out.Trace) != 0 || len(out.Diagnostics) != 1 ||
-			out.Diagnostics[0].Code != goemit.CodeUnsupportedKind || out.Diagnostics[0].Element != mappedID {
-			t.Fatalf("expected an explicit refusal without generated files or trace: %+v", out)
+	t.Run("generated executable", func(t *testing.T) {
+		binding := &goemit.WithinBinding{
+			Operator: operators.Declared[0], Implementation: selection.Implementation,
+			HighAttribute: highID, HighAttributeType: types[highID],
+		}
+		input := goemit.Input{PackageName: "main", Rules: []goemit.Rule{
+			{Validation: rules[mappedID], AttributeType: types[valueID], Within: binding},
+			{Validation: rules[strictID], AttributeType: types[valueID], Within: binding},
+		}}
+		out := goemit.Emit(input)
+		if err := out.Err(); err != nil {
+			t.Fatal(err)
+		}
+		traceLines, err := out.TraceLines(goemit.Writer)
+		if err != nil || len(traceLines) != 4 {
+			t.Fatalf("want trace lines for both generated rules: %v, %v", traceLines, err)
+		}
+		var dispatch strings.Builder
+		for _, trace := range out.Trace {
+			if trace.Attribute != valueID || trace.WithinHigh != highID {
+				t.Fatalf("wrong generated attribute binding: %+v", trace)
+			}
+			fmt.Fprintf(&dispatch, "\t%q: %s,\n", trace.Element, trace.Check)
+		}
+		files := goemittest.Files(out)
+		if imports, err := goemittest.TEIImports(files); err != nil || len(imports) != 0 {
+			t.Fatalf("generated Go imports TEI: %v, %v", imports, err)
+		}
+		files["main.go"] = []byte(fmt.Sprintf(withinHarness, dispatch.String()))
+		binary := filepath.Join(t.TempDir(), "within")
+		if runtime.GOOS == "windows" {
+			binary += ".exe"
+		}
+		goemittest.RunGo(t, goemittest.WriteModule(t, files), "build", "-o", binary, ".")
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				highText := ""
+				if tc.high.Value != nil {
+					highText = tc.high.Value.RatString()
+				}
+				data := withinProcessInput{
+					Rule: string(tc.rule),
+					Attributes: map[string]withinProcessReading{
+						valueID: {State: "present", Number: tc.value, Attempt: "a"},
+						highID:  {State: string(tc.high.State), Number: highText, Attempt: tc.highAttempt},
+					},
+				}
+				raw, err := json.Marshal(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				command := exec.CommandContext(t.Context(), binary)
+				command.Stdin = bytes.NewReader(raw)
+				response, err := command.Output()
+				if err != nil {
+					t.Fatalf("execute generated rule: %v", err)
+				}
+				var got withinProcessResponse
+				if err := json.Unmarshal(response, &got); err != nil {
+					t.Fatalf("decode generated response: %v, %s", err, response)
+				}
+				wantResult := string(tc.result)
+				if tc.undecided != "" {
+					wantResult = "undecided"
+				}
+				if got.Result != wantResult || got.Reason != string(tc.undecided) ||
+					(tc.errorContains == "" && got.Error != "") || !strings.Contains(got.Error, tc.errorContains) ||
+					!slices.Equal(got.Reads, []string{valueID, highID}) {
+					t.Fatalf("generated response %+v, want result=%q reason=%q error fragment=%q", got, wantResult, tc.undecided, tc.errorContains)
+				}
+			})
+		}
+
+		wrongImplementation, wrongAttribute, missingMapping := *binding, *binding, *binding
+		wrongImplementation.Implementation = "sample.not_within"
+		wrongAttribute.HighAttribute = valueID
+		missingMapping.Operator.Inputs = slices.Clone(binding.Operator.Inputs)
+		missingMapping.Operator.Inputs[2].AbsentAs = ""
+		for _, negative := range []struct {
+			name    string
+			binding *goemit.WithinBinding
+		}{
+			{"wrong implementation", &wrongImplementation},
+			{"wrong resolved high attribute", &wrongAttribute},
+			{"mapping omitted from declaration", &missingMapping},
+		} {
+			t.Run(negative.name, func(t *testing.T) {
+				input.Rules[0].Within = negative.binding
+				rejected := goemit.Emit(input)
+				if rejected.Err() == nil || len(rejected.Files) != 0 || len(rejected.Trace) != 0 ||
+					len(rejected.Diagnostics) != 1 || rejected.Diagnostics[0].Element != mappedID {
+					t.Fatalf("invalid rule binding generated output: %+v", rejected)
+				}
+			})
 		}
 	})
 }
@@ -148,3 +248,67 @@ func (s withinSource) ReadAttempt(attribute core.CanonicalID) (string, bool) {
 	attempt := s.attempts[attribute]
 	return attempt, attempt != ""
 }
+
+type withinProcessInput struct {
+	Rule       string
+	Attributes map[string]withinProcessReading
+}
+
+type withinProcessReading struct {
+	State, Number, Attempt string
+}
+
+type withinProcessResponse struct {
+	Result, Reason, Error string
+	Reads                 []string
+}
+
+const withinHarness = `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"os"
+)
+
+var rules = map[string]func(func(string) (WithinReading, error)) (Result, string, error){
+%s}
+
+func main() {
+	var input struct {
+		Rule string
+		Attributes map[string]struct { State, Number, Attempt string }
+	}
+	if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil {
+		panic(err)
+	}
+	var reads []string
+	result, reason, err := rules[input.Rule](func(id string) (WithinReading, error) {
+		reads = append(reads, id)
+		entry, ok := input.Attributes[id]
+		if !ok {
+			return WithinReading{}, fmt.Errorf("unexpected attribute %%s", id)
+		}
+		r := WithinReading{State: entry.State, Attempt: entry.Attempt, AttemptKnown: entry.Attempt != ""}
+		if entry.Number != "" {
+			r.Value, ok = new(big.Rat).SetString(entry.Number)
+			if !ok {
+				return WithinReading{}, fmt.Errorf("invalid number %%q", entry.Number)
+			}
+		}
+		return r, nil
+	})
+	response := struct {
+		Result Result
+		Reason, Error string
+		Reads []string
+	}{Result: result, Reason: reason, Reads: reads}
+	if err != nil {
+		response.Error = err.Error()
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(response); err != nil {
+		panic(err)
+	}
+}
+`

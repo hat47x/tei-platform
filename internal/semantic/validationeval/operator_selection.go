@@ -8,6 +8,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/semantic"
+	"tei/internal/semantic/numberwithin"
 )
 
 // This file connects a declared operator to the implementation a composition
@@ -125,14 +126,7 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return false, fmt.Errorf("within reads an input named \"high\"; the rule supplied no high input")
 				}
-				// A range whose lower bound is above its upper bound is a
-				// wrong range specification, not an out-of-range value. It is
-				// reported and never answered as not-satisfied; low and high
-				// are not swapped to make it look decidable.
-				if low.Cmp(high) > 0 {
-					return false, fmt.Errorf("within: low (%s) is greater than high (%s); the range specification is wrong", low.RatString(), high.RatString())
-				}
-				return v.Cmp(low) >= 0 && v.Cmp(high) <= 0, nil
+				return numberwithin.DecideNumberWithin(v, low, high)
 			},
 			// A bound that holds no value is read as zero only when the
 			// declaration states `absent as zero` and the rule names it. Any
