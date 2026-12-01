@@ -53,6 +53,72 @@ func reaIntakeFlagSet(args *reaIntakeArgs) *flag.FlagSet {
 	return fs
 }
 
+// reaIntakeInputs are the paths one rea-intake invocation read its bytes from.
+// They are inputs, not scratch space: overwriting any of them destroys the
+// provenance a receipt or digest refers to.
+func (a reaIntakeArgs) inputPaths() []string {
+	var paths []string
+	for _, path := range []string{a.evidence, a.model, a.mapping, a.before} {
+		if strings.TrimSpace(path) != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// writeReaIntakeReviewPacket writes the review packet to a new path and never
+// overwrites what is already there.
+//
+// os.WriteFile truncates, so the earlier implementation let `-output` name a
+// path that already exists. Pointing it at `-evidence` destroyed the saved
+// external analysis bytes this command had just read, and the command still
+// answered ok:true — the one input that cannot be regenerated was gone, while
+// the envelope said the run succeeded. `-output` is documented as a path to
+// write, so refusing to clobber an existing file is the same discipline
+// rea-candidates already applies to its own output.
+func writeReaIntakeReviewPacket(destination string, inputs []string, packet any) error {
+	for _, input := range inputs {
+		if samePath(input, destination) {
+			return fmt.Errorf("%s is the evidence this command read; the review packet must not overwrite it", destination)
+		}
+	}
+	raw, err := json.MarshalIndent(packet, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode review packet: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		return fmt.Errorf("prepare %s: %w", destination, err)
+	}
+	file, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s already exists: the review packet is a derived record, so it is not overwritten", destination)
+	}
+	if err != nil {
+		return fmt.Errorf("create %s: %w", destination, err)
+	}
+	defer file.Close()
+	if _, err := file.Write(append(raw, '\n')); err != nil {
+		_ = os.Remove(destination)
+		return fmt.Errorf("write %s: %w", destination, err)
+	}
+	return file.Close()
+}
+
+// samePath reports whether two paths name the same file. Cleaning and
+// absolutising first means "./ev.json" and "ev.json" are recognised as one
+// path rather than passing as two.
+func samePath(a, b string) bool {
+	return cleanPath(a) == cleanPath(b)
+}
+
+func cleanPath(path string) string {
+	cleaned := filepath.Clean(path)
+	if absolute, err := filepath.Abs(cleaned); err == nil {
+		return absolute
+	}
+	return cleaned
+}
+
 // writeReaIntakeResponse writes the envelope and exit code.
 func writeReaIntakeResponse(out io.Writer, response reaIntakeResponse, exit int) (int, error) {
 	encoder := json.NewEncoder(out)
@@ -256,14 +322,7 @@ func runThreeElementReaIntake(args []string, out io.Writer) (int, error) {
 
 	// Write review packet if requested.
 	if strings.TrimSpace(parsed.output) != "" {
-		if err := os.MkdirAll(filepath.Dir(parsed.output), 0o755); err != nil {
-			return failReaIntake("OUTPUT_WRITE_FAILED", err.Error(), 2, out)
-		}
-		raw, err := json.MarshalIndent(packet, "", "  ")
-		if err != nil {
-			return failReaIntake("PACKET_ENCODE_FAILED", err.Error(), 2, out)
-		}
-		if err := os.WriteFile(parsed.output, raw, 0o644); err != nil {
+		if err := writeReaIntakeReviewPacket(parsed.output, parsed.inputPaths(), packet); err != nil {
 			return failReaIntake("OUTPUT_WRITE_FAILED", err.Error(), 2, out)
 		}
 	}
