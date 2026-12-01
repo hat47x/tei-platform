@@ -82,21 +82,12 @@ func truthAnyWorkspace(t *testing.T) string {
 		[2]string{"settled", "sales.order_line.settled"},
 	)
 
-	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" +
-		"implementations:\n" +
-		"  - operator: sales.is_settled\n    use: tei.truth.is-true\n" +
-		"  - operator: sales.any_equals\n    use: tei.any.same-as\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addManifestEntries(t, root,
+		"languages:\n  - tei.authoring/v1\n"+
+			"implementations:\n"+
+			"  - operator: sales.is_settled\n    use: tei.truth.is-true\n"+
+			"  - operator: sales.any_equals\n    use: tei.any.same-as\n",
+	)
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-truthany-operator.tei.md"),
 		[]byte(truthAnyOperatorDocument), 0o644); err != nil {
 		t.Fatal(err)

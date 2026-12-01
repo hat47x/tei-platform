@@ -32,18 +32,9 @@ func operatorViewWorkspace(t *testing.T, implementations string) workspace.Resul
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
-	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the reference Workspace already selects a language, so this copy would not exercise the edit")
-	}
-	content = append(content, []byte("languages:\n  - tei.authoring/v1\n"+implementations)...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addManifestEntries(t, root,
+		"languages:\n  - tei.authoring/v1\n"+implementations,
+	)
 
 	// The rule reads an attribute the reference Workspace already declares, so
 	// no semantic model has to be invented for this check.
@@ -55,7 +46,7 @@ func operatorViewWorkspace(t *testing.T, implementations string) workspace.Resul
 	}
 
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
-	content, err = os.ReadFile(application)
+	content, err := os.ReadFile(application)
 	if err != nil {
 		t.Fatal(err)
 	}

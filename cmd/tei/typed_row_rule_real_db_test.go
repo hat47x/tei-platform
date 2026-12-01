@@ -133,19 +133,10 @@ func typedRowWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
-	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" +
-		"implementations:\n  - operator: sales.every_line_not_before\n    use: tei.day.every-not-before\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addManifestEntries(t, root,
+		"languages:\n  - tei.authoring/v1\n"+
+			"implementations:\n  - operator: sales.every_line_not_before\n    use: tei.day.every-not-before\n",
+	)
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-promised-not-before.tei.md"),
 		[]byte(typedRowDocument), 0o644); err != nil {
 		t.Fatal(err)
@@ -153,7 +144,7 @@ func typedRowWorkspace(t *testing.T) string {
 	// The two day attributes the rule reads. They are declared here, beside the
 	// rule, so the reference Workspace itself is untouched.
 	orderLine := filepath.Join(root, "semantic", "sales", "order.tei")
-	content, err = os.ReadFile(orderLine)
+	content, err := os.ReadFile(orderLine)
 	if err != nil {
 		t.Fatal(err)
 	}

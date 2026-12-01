@@ -133,20 +133,11 @@ func rowSetDateAbsentWorkspace(t *testing.T) string {
 		[2]string{"shipped_on", "sales.order_line.shipped_on"},
 	)
 
-	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if containsBytes(content, "languages:") {
-		t.Fatal("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" +
-		"implementations:\n" +
-		"  - operator: sales.every_not_before\n    use: tei.day.every-not-before\n"
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addManifestEntries(t, root,
+		"languages:\n  - tei.authoring/v1\n"+
+			"implementations:\n"+
+			"  - operator: sales.every_not_before\n    use: tei.day.every-not-before\n",
+	)
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-row-set-date-absent.tei.md"),
 		[]byte(rowSetDateAbsentDocument), 0o644); err != nil {
 		t.Fatal(err)

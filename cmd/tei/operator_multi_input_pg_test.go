@@ -156,24 +156,15 @@ func operatorMultiInputWorkspaceWithManifest(t *testing.T, document, addition st
 	root := t.TempDir()
 	copyTreeForDestination(t, filepath.Join("..", "..", "reference", "workspace"), root)
 
-	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatalf("the reference Workspace already selects a language")
-	}
-	additions := "languages:\n  - tei.authoring/v1\n" + addition
-	if err := os.WriteFile(manifest, append(content, []byte(additions)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	addManifestEntries(t, root,
+		"languages:\n  - tei.authoring/v1\n"+addition,
+	)
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-within.tei.md"), []byte(document), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
-	content, err = os.ReadFile(application)
+	content, err := os.ReadFile(application)
 	if err != nil {
 		t.Fatal(err)
 	}

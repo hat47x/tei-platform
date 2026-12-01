@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -199,22 +198,12 @@ func installRowTypedTextRules(t *testing.T, root string) {
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-every-code.tei.md"), []byte(document), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(root, "tei.workspace.yaml")
-	content, err := os.ReadFile(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(content), "languages:") {
-		t.Fatal("the reference Workspace already selects a language; this test would not describe the change it makes")
-	}
-	content = append(content, []byte(
+	addManifestEntries(t, root,
 		"languages:\n  - tei.authoring/v1\n"+
 			"implementations:\n"+
 			"  - operator: sales.every_code_same\n    use: tei.text.every-same-as\n"+
-			"  - operator: sales.every_code_same_as_any\n    use: tei.any.every-same-as\n")...)
-	if err := os.WriteFile(manifest, content, 0o644); err != nil {
-		t.Fatal(err)
-	}
+			"  - operator: sales.every_code_same_as_any\n    use: tei.any.every-same-as\n",
+	)
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
 	appContent, err := os.ReadFile(application)
 	if err != nil {
