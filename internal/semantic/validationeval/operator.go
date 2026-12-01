@@ -237,12 +237,7 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 		if !hasPresenceRows {
 			return fmt.Errorf("operator %s reads whether every row of a relation holds a value, but its implementation does not decide over rows", contract.ID)
 		}
-		if len(contract.Cases) > 0 {
-			return fmt.Errorf("TEI_OPERATOR_EXAMPLE_SHAPE_MISMATCH: operator %s reads every row of a relation, so its meaning is stated by a table of rows; a one-record example is not checked against it", contract.ID)
-		}
-		return checkOperatorRowCases(contract, implementation)
-	}
-	if declaresPresenceInput(inputs) && !hasPresence {
+	} else if declaresPresenceInput(inputs) && !hasPresence {
 		return fmt.Errorf("operator %s declares the presence input %q, but its implementation decides values; presence asks whether a value is there, not which value it is",
 			contract.ID, presenceInputName(inputs))
 	}
@@ -266,6 +261,13 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 					contract.ID, input.Type, input.Name)
 			}
 		}
+	}
+	// Only a compatible presence signature may reach the example checker.
+	if rowScoped && declaresPresenceInput(inputs) {
+		if len(contract.Cases) > 0 {
+			return fmt.Errorf("TEI_OPERATOR_EXAMPLE_SHAPE_MISMATCH: operator %s reads every row of a relation, so its meaning is stated by a table of rows; a one-record example is not checked against it", contract.ID)
+		}
+		return checkOperatorRowCases(contract, implementation)
 	}
 	// A row implementation with no presence input beside it is the other
 	// mismatch: it answers a question the declaration never asked.
@@ -296,6 +298,12 @@ func CheckImplementationMatchesContract(contract semantic.Operator, implementati
 	typedInputs := declaresTypedInput(inputs)
 	if !rowScoped && typedInputs && !hasTyped {
 		return fmt.Errorf("operator %s declares a non-number input, but its implementation decides values as decimals; the %s value an input names is not read from one",
+			contract.ID, typedInputName(inputs))
+	}
+	// An empty, null or unread example cell cannot make a numeric row
+	// implementation compatible with a declared non-number input.
+	if rowScoped && typedInputs && !hasTypedRows {
+		return fmt.Errorf("operator %s declares a non-number input, but its implementation decides rows as decimals; the %s value an input names is not read from one",
 			contract.ID, typedInputName(inputs))
 	}
 	if !rowScoped && !hasTyped && !hasPresence {
