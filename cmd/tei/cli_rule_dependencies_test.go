@@ -50,7 +50,7 @@ func TestRuleDependencyCLISelectedHost(t *testing.T) {
 		}
 	}
 	report := decodeRuleDependencyReport(t, &out)
-	if !report.OK || report.Error != nil || report.Result == nil || report.SchemaVersion != "tei.cli.inspect.rule-dependencies/v0" {
+	if !report.OK || report.Error != nil || report.Result == nil || report.SchemaVersion != "tei.cli.inspect-rule-dependencies/v0" {
 		t.Fatalf("wrong envelope: %+v", report)
 	}
 	result := report.Result
