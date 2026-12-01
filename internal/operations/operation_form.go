@@ -155,6 +155,7 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 			field := FormField{
 				Name:    name,
 				Label:   labels[attributeID],
+				Type:    attributeTypeOf(types, attributeID),
 				Control: controlFor(attributeTypeOf(types, attributeID)),
 				Values:  values[attributeTypeOf(types, attributeID)],
 			}
