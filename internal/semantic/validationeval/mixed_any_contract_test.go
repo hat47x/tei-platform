@@ -106,6 +106,14 @@ func TestANumberRowsImplementationIsRefusedForATypedRowSignature(t *testing.T) {
 		semantic.OperatorInputText, semantic.OperatorInputDate,
 		semantic.OperatorInputTruth, semantic.OperatorInputAny,
 	} {
+		// Use a real literal of each declared type, not a decimal that would
+		// accidentally conceal the incompatible row reader.
+		present := map[semantic.OperatorInput]string{
+			semantic.OperatorInputText:  `"A"`,
+			semantic.OperatorInputDate:  "2026-04-01",
+			semantic.OperatorInputTruth: "true",
+			semantic.OperatorInputAny:   `"A"`,
+		}[kind]
 		for _, example := range []struct {
 			name string
 			rows []semantic.OperatorRowCase
@@ -114,6 +122,7 @@ func TestANumberRowsImplementationIsRefusedForATypedRowSignature(t *testing.T) {
 			{"empty-collection", []semantic.OperatorRowCase{{Rows: []map[string]string{}, Answer: semantic.OperatorRowSatisfied}}},
 			{"null", []semantic.OperatorRowCase{{Rows: []map[string]string{{"value": "5", "other": ""}}, Answer: semantic.OperatorRowSatisfied}}},
 			{"unread", []semantic.OperatorRowCase{{Rows: []map[string]string{{"value": "5", "other": "not-fetched"}}, Answer: semantic.OperatorRowSatisfied}}},
+			{"present", []semantic.OperatorRowCase{{Rows: []map[string]string{{"value": "5", "other": present}}, Answer: semantic.OperatorRowSatisfied}}},
 		} {
 			t.Run(string(kind)+"/"+example.name, func(t *testing.T) {
 				contract := semantic.Operator{
@@ -133,7 +142,9 @@ func TestANumberRowsImplementationIsRefusedForATypedRowSignature(t *testing.T) {
 					},
 				}
 				err := validationeval.CheckImplementationMatchesContract(contract, implementation)
-				if err == nil || !strings.Contains(err.Error(), "other") || !strings.Contains(err.Error(), string(kind)) {
+				if err == nil || !strings.Contains(err.Error(), "declares a non-number input") ||
+					!strings.Contains(err.Error(), "decides rows as decimals") ||
+					!strings.Contains(err.Error(), "other") || !strings.Contains(err.Error(), string(kind)) {
 					t.Fatalf("expected refusal naming other/%s, got %v", kind, err)
 				}
 				if calls != 0 {
