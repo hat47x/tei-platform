@@ -124,6 +124,8 @@ func TestSelectedRuleDependenciesRejectsUnqualifiedSnapshotAndInvalidResponse(t 
 	if err != nil {
 		t.Fatal(err)
 	}
+	var seen []Invocation
+	reader.observer = func(i Invocation) { seen = append(seen, i) }
 	_, err = reader.Read(rule, "sha256:old")
 	var inspection *operations.InspectionError
 	if !errors.As(err, &inspection) || inspection.Code != operations.InspectionSnapshotUnsupported || calls != 0 {
@@ -132,6 +134,11 @@ func TestSelectedRuleDependenciesRejectsUnqualifiedSnapshotAndInvalidResponse(t 
 	value, err := reader.Read(rule, "")
 	if err == nil || calls != 1 || value.Direct.Reads.Rule != "" {
 		t.Fatalf("invalid response escaped boundary: calls=%d err=%v value=%+v", calls, err, value)
+	}
+	if len(seen) != 2 || seen[0].Invoked || seen[0].Accepted || seen[0].Err == nil ||
+		!seen[1].Invoked || seen[1].Accepted || seen[1].Err == nil ||
+		!seen[1].OriginVerified || seen[1].ObservedEntry == "" {
+		t.Fatalf("response rejection was not distinguished from admission: %+v", seen)
 	}
 }
 
