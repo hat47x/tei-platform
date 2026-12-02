@@ -89,6 +89,16 @@ func TestTheDeclaredRuleDecidesTheUnityExport(t *testing.T) {
 	if len(satisfied) != 3 {
 		t.Fatalf("satisfied=%v, the fixture states three readings inside [0, 100]", satisfied)
 	}
+	// Each satisfied subject is named, not only counted: a rule that dropped one
+	// of the three and admitted another would keep the count and change the game.
+	// The order is the export's own order: snapshots in document order, then the
+	// actors of each snapshot in document order.
+	wantSatisfied := []string{"snap-000/player", "snap-000/dog", "snap-040/player"}
+	for i, subject := range wantSatisfied {
+		if satisfied[i] != subject {
+			t.Fatalf("satisfied=%v, want %v", satisfied, wantSatisfied)
+		}
+	}
 	if len(notSatisfied) != 1 || notSatisfied[0] != "snap-041/player" {
 		t.Fatalf("not-satisfied=%v, the fixture states snap-041/player at 101", notSatisfied)
 	}
