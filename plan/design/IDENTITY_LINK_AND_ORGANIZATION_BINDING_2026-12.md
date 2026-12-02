@@ -179,6 +179,28 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 **変異試験で見つけた試験の穴。** RSAの署名検証を無効化する変異（`err != nil && false`）を入れても**全試験が通った**。RSAの「署名が合わない」経路を試験していなかったためである。`TestVerifyRejectsABadRSASignature` と `TestVerifyRejectsABadECDSASignature` を足した後、同じ変異が試験で捕捉されることを確認した。**署名検証の試験は、正しい署名が通ることと壊れた署名が落ちることを対で持たなければ意味がない** — 片方だけでは、検証を丸ごと外しても緑になる。これは本スライスで最も重要な発見である。
 
+### 3.7 一つの入口への固定 — `oidclogin/verify.go`
+
+`oidcjws`（署名）と `oidcclaim`（claim）は別々の問いに答えるが、**呼出側が順序を誤ると意味が壊れる**。claimだけを照合して署名を飛ばすと、攻撃者が任意の `iss` / `sub` を名乗れる。`oidclogin.Verify` はその順序を一箇所に閉じ込める。
+
+```
+1. oidcjws.Parse      — 形式を読む（署名はまだ見ない）
+2. oidcjws.Verify     — 署名を検証する
+3. oidcclaim.Verify   — claimを期待値と照合する
+```
+
+2を飛ばして3だけを行う経路は、このパッケージには無い。
+
+| 保証 | 内容 |
+| --- | --- |
+| 順序 | 呼出側は順序を選べない。署名を通っていないclaimは照合に到達しない |
+| ペイロード | 署名が覆ったbyte列をclaim照合に渡す。署名後のpayload差し替えを拒否する |
+| エラー分類 | `IsRejection` で認証失敗と配備の不備を分ける。`RejectionCode` はログ・監査だけに使い、利用者へ返さない |
+
+**変異試験。** 署名検証の呼出しを無効化する変異（`err != nil && false`）を入れると、**三つの試験が独立に落ちる**：信頼されない鍵での署名、`alg=none`、payload差し替え。順序の保持を一つの試験ではなく複数の角度から支えている。
+
+**残る結合の未確認**：この入口はまだ実HTTP経路へ接続していない。Session・Cookie・CSRFを伴う実際の要求で、この関数が呼ばれることは**NOT RUN**（#1043）。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
