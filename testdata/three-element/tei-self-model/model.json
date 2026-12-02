@@ -93,6 +93,18 @@
           "name": "Authority limits",
           "type": "list",
           "nullable": true
+        },
+        {
+          "id": "attributes",
+          "name": "attributes",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "relations",
+          "name": "relations",
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -239,6 +251,18 @@
           "name": "Invokes",
           "type": "list",
           "nullable": true
+        },
+        {
+          "id": "description",
+          "name": "description",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "authorityLimits",
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -311,6 +335,18 @@
           "name": "Activities",
           "type": "list",
           "nullable": true
+        },
+        {
+          "id": "description",
+          "name": "description",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "authorityLimits",
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -352,6 +388,12 @@
           "id": "manual",
           "name": "Manual",
           "type": "boolean",
+          "nullable": true
+        },
+        {
+          "id": "description",
+          "name": "description",
+          "type": "text",
           "nullable": true
         }
       ],
@@ -623,6 +665,30 @@
           "name": "Authority limits",
           "type": "list",
           "nullable": true
+        },
+        {
+          "id": "contradictoryCrudDefinitions",
+          "name": "contradictoryCrudDefinitions",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "opposingCrudPairs",
+          "name": "opposingCrudPairs",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "unknownDependencies",
+          "name": "unknownDependencies",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "sameNameConflicts",
+          "name": "sameNameConflicts",
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -861,6 +927,12 @@
           "id": "attempt",
           "name": "Attempt",
           "type": "object"
+        },
+        {
+          "id": "notes",
+          "name": "notes",
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [

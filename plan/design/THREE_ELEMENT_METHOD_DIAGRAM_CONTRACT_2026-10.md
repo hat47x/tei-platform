@@ -1532,7 +1532,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | Function | 9 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
-実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **40 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:baa23ead2f22a04e9bbc4a5bb1a0f5ae2bec32c1330e93452c1edcd085de1589`。
+実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **40 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:c3888fb1c7221ab18de2f31bbee454240aed66a132f9902a8b8d065a06b5fe82`。
 
 > **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes、diff の入力問題型（PR #6371 の欄を記述）で Data 28・40 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
 
@@ -1578,6 +1578,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | `crudCellInspection` が CLI wrapper の2欄を持つ | 応答に載る欄を書かないこと（PR #6291） |
 | `crudSnapshotProjection` が CLI wrapper の3欄（`schemaVersion`・`structuralOk`・`crudConflictStatus`）を持つ | **実行した応答に載る欄を書かない**こと（型だけ読むと見落とす。PR #6352） |
 | Data の説明文が既知の Go 型を名乗る／属性がその型の JSON 欄と一致する | **捏造した属性**と**記述漏れ**の両方向（PR #6317） |
+| **自己記述が型の欄を「記述し忘れる」ことも検出する** | 型にある JSON 欄を Data 要素が記述しないこと（#6676 の検査を広げた回。`omitempty` の検査は「記述済みの欄」しか見ないので、欄ごと書き忘れた場合を見落としていた。`contradictoryCrudDefinitions`・`opposingCrudPairs`・`unknownDependencies`・`sameNameConflicts`・`CandidateSet.notes`・各要素型の `description`/`authorityLimits`/`attributes`/`relations` が実際に応答へ出るのに記述されていなかった） |
 | 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
 | 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
 | `okScope` が4値の閉集合（`okScopes`）で、全値が package 定数 | **散文の文字列を5箇所に書き分ける**こと。`ok` だけを読む Consumer に意味の限定が届かない |
