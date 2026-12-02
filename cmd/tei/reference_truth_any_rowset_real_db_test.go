@@ -10,25 +10,24 @@ import (
 // plan/NOW.md, road 5: "complete the rest as an inventory of the per-type
 // predicates being decided on real PostgreSQL rows".
 //
-// The reference Workspace declares eight typed predicates and prints the example
-// table that states each one's meaning. `tei validate` compares the tables with
-// the selected implementations, and the tests added before this one decided
-// `code_non_empty`, `code_non_empty_rows`, `code_differs`, `line_is_absent` and
-// `line_is_absent_rows` on real rows.
+// On main, three tests decide the reference Workspace's own typed predicates:
 //
-// Three were still only decided by a table:
+//	reference_predicate_real_db_test.go           text, any (one row at a time)
+//	reference_presence_rowset_real_db_test.go     presence, and the text row-set form
+//	reference_truth_real_db_test.go               truth (one row at a time)
 //
-//	sales.settled_is_false        (truth)
-//	sales.settled_is_false_rows   (truth of each row, refutes on some rows)
-//	sales.code_differs_rows       (any of each row, refutes on some rows)
+// The row-set form is a different operator from the one-row form (an every-
+// implementation is selected against a `..._rows` declaration), so deciding one
+// row says nothing about the relation form. Two remain:
 //
-// This test decides all three, using the reference's own declarations and its
-// own example tables: `sales.settled_is_false` states that `true` is
-// not-satisfied and `false` is satisfied, and `sales.code_differs_rows` states
-// that equal codes are not-satisfied while different ones are. Nothing about
-// the reference changes. The copy only names the operators in rules and adds the
-// column the reference does not carry yet, because a declaration becomes an
-// answer through a rule and a rule needs a column.
+//	sales.settled_is_false_rows  (truth of each row, refutes on some rows)
+//	sales.code_differs_rows      (any of each row, refutes on some rows)
+//
+// This test decides both, using the reference's own declarations and its own
+// example tables. Nothing about the reference changes. The copy only names the
+// operators in rules and adds the column the reference does not carry yet,
+// because a declaration becomes an answer through a rule and a rule needs a
+// column.
 func TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres(t *testing.T) {
 	db, dsn := seedTruthAnyOrderLines(t)
 
@@ -57,8 +56,6 @@ func TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres(t *testing.T)
 	// and no implementation is selected here: `semantic/sales/predicates.tei.md`
 	// and the manifest already do both.
 	rules := "# Rules over the reference's own truth and row-set predicates\n\n```tei\nnamespace sales\n\n" +
-		"rule sales.order_line.settled_is_false:\n" +
-		"  sales.order_line.settled is sales.settled_is_false\n\n" +
 		"rule sales.order.lines.every_settled_is_false:\n" +
 		"  sales.order_line.settled is sales.settled_is_false_rows per sales.order.lines\n\n" +
 		"rule sales.order.lines.every_code_differs:\n" +
@@ -73,8 +70,7 @@ func TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	const anchor = "    uses validation sales.order_line.quantity_positive\n"
-	uses := "    uses validation sales.order_line.settled_is_false\n" +
-		"    uses validation sales.order.lines.every_settled_is_false\n" +
+	uses := "    uses validation sales.order.lines.every_settled_is_false\n" +
 		"    uses validation sales.order.lines.every_code_differs\n"
 	editedApp := replaceOnce(t, string(app), anchor, anchor+uses)
 	if err := os.WriteFile(application, []byte(editedApp), 0o644); err != nil {
@@ -131,23 +127,6 @@ func TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres(t *testing.T)
 			code = report.Error.Code + ": " + report.Error.Message
 		}
 		t.Fatalf("the read over the reference predicates failed: code=%d %s\n%s", got.code, code, got.stdout)
-	}
-
-	// Written by hand from the reference's example table, not read from the run:
-	//   settled false → satisfied, settled true → not-satisfied, no value → undecided
-	// The third row holds no value, and `undecided` is what the reference's own
-	// example table does not state, so it is the one answer this test cannot
-	// borrow from it.
-	const rowRule = "sales.order_line.settled_is_false"
-	for _, expected := range []struct{ key, want string }{
-		{"1", "not-satisfied"}, // settled true
-		{"2", "satisfied"},     // settled false
-		{"3", "undecided"},     // no value
-	} {
-		if answer := report.Result.PerRow[expected.key][rowRule]; answer != expected.want {
-			t.Fatalf("row %s %s=%q, want %q (the seed's settled value decides it)",
-				expected.key, rowRule, answer, expected.want)
-		}
 	}
 
 	// `refutes on some rows` for truth: rows 1 and 2 hold true and false, so the
