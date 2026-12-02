@@ -1,7 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import {createReadOnlyClient} from "../assets/client.mjs";
-import {createRuleDependencyClient} from "../assets/rule-dependency-client.mjs";
+import {createRuleDependencyClient, ruleDependencyRows} from "../assets/rule-dependency-client.mjs";
 
 test("each call carries explicit workspace ID without per-tab global selection", async () => {
   const seen = [];
@@ -78,4 +78,40 @@ test("rule dependency reads retain workspace, rule and snapshot identity", async
   const denied = createRuleDependencyClient(async () => ({ok: false, failure: {code: "STALE_SNAPSHOT", message: "stale"}}));
   assert.equal((await denied.inspectRuleDependenciesAtSnapshot("workspace-1", id, "sha256:current")).failure.code,
     "STALE_SNAPSHOT");
+});
+
+test("rule dependency table distinguishes declared relation, literal, attribute and unknown closure", () => {
+  const value = {reads: {
+    rule: "sales.rule", kind: "operator", attribute: "sales.line.amount",
+    relation: "sales.order.lines", operator: "sales.compare", refutesOnSomeRows: true,
+    inputs: [
+      {name: "value", type: "number", attribute: "sales.line.amount", ofEachRow: true},
+      {name: "low", type: "number", literal: "0", isLiteral: true},
+      {name: "label", type: "text", isLiteral: true},
+      {name: "high", type: "number", attribute: "sales.line.limit", absentAs: "zero"},
+    ],
+  }, sourcePath: "semantic/sales/rules.tei.md", sourceLine: 9,
+  modelRevision: "sha256:model", snapshotFingerprint: "sha256:current"};
+  assert.deepEqual(ruleDependencyRows(value), [
+    ["規則", "sales.rule"], ["規則の種類", "operator"], ["対象属性", "sales.line.amount"],
+    ["関係", "sales.order.lines"], ["Operator", "sales.compare"],
+    ["一部の行による反証を許容（宣言）", "あり"],
+    ["入力 value", "属性 sales.line.amount / 型 number / 各行"],
+    ["入力 low", '定数 "0" / 型 number'],
+    ["入力 label", '定数 "" / 型 text'],
+    ["入力 high", "属性 sales.line.limit / 型 number / 欠損時 zero"],
+    ["規則の定義位置", "semantic/sales/rules.tei.md:9"],
+    ["ModelRevision", "sha256:model"], ["Snapshot", "sha256:current"],
+    ["推移依存", "未確認（依存なしを意味しない）"],
+  ]);
+});
+
+test("missing explicit snapshot is refused before entering the bridge", async () => {
+  let calls = 0;
+  const client = createRuleDependencyClient(async () => { calls++; });
+  for (const expected of [undefined, null, "", " sha256:current "]) {
+    assert.equal((await client.inspectRuleDependenciesAtSnapshot("workspace-1", "sales.rule", expected)).failure.code,
+      "SNAPSHOT_REQUIRED");
+  }
+  assert.equal(calls, 0);
 });
