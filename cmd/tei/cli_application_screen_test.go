@@ -73,3 +73,15 @@ func TestApplicationScreenCLIDerivesOnlyReadOnlyFormsAndPlacedNavigation(t *test
 		}
 	}
 }
+
+func TestApplicationScreenCLIRejectsUnknownApplicationWithoutWritingAnArtifact(t *testing.T) {
+	workspace := filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace")
+	out := filepath.Join(t.TempDir(), "screen.json")
+	err := runApplicationScreenCommand(workspace, "unknown_app", "json", out)
+	if err == nil || !strings.Contains(err.Error(), "not declared") {
+		t.Fatalf("unknown application should fail explicitly: %v", err)
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Fatalf("unknown application wrote a screen: %v", statErr)
+	}
+}
