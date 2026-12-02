@@ -21,11 +21,22 @@ type Journal interface {
 // preflight cannot describe the same condition in two different words.
 const reasonNoPreconditionCheck = "no precondition check is configured"
 
+// reasonUnresolvedEffect is why a run stops before a step whose earlier attempt
+// ended without telling whether its effect was applied. It is one value for the
+// same reason as the one above.
+const reasonUnresolvedEffect = "an earlier attempt ended without telling whether this operation was applied; look its result up before reprocessing"
+
 // StepResult is the outcome of one operation in the plan.
 type StepResult struct {
 	Operation string `json:"operation"`
 	Status    string `json:"status"`
 	Detail    string `json:"detail,omitempty"`
+	// EffectUnknown marks a step whose attempt ended without saying whether its
+	// effect was applied. The run must not process it again until a lookup
+	// answers that; the design's rule is "resolve the unknown before
+	// reprocessing", and repeating a write that may have landed makes a
+	// duplicate.
+	EffectUnknown bool `json:"effectUnknown,omitempty"`
 }
 
 // StepFunc performs one operation. A failure is reported in the result, not as
@@ -53,8 +64,10 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 		return decision, nil, nil
 	}
 	var done []string
+	var unresolved []string
 	if decision.Action == runlog.Resume {
 		done = append([]string(nil), last.Steps...)
+		unresolved = append([]string(nil), last.Unresolved...)
 	}
 
 	record := runlog.Record{
@@ -65,6 +78,7 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 		FenceEpoch: decision.FenceEpoch,
 		Status:     runlog.Running,
 		Steps:      append([]string(nil), done...),
+		Unresolved: append([]string(nil), unresolved...),
 	}
 	if err := journal.Append(record); err != nil {
 		return decision, nil, err
@@ -75,6 +89,23 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 		if containsStep(done, string(operation)) {
 			results = append(results, StepResult{Operation: string(operation), Status: "resolved", Detail: "already finished in an earlier attempt"})
 			continue
+		}
+		// A step whose earlier attempt left the effect unknown must not run
+		// again before a lookup answers what happened. Repeating it would
+		// either duplicate the effect or, worse, report success for a second
+		// application nobody counted. The run stops here and says which step
+		// needs the lookup.
+		if containsStep(unresolved, string(operation)) {
+			results = append(results, StepResult{
+				Operation: string(operation),
+				Status:    "blocked",
+				Detail:    reasonUnresolvedEffect,
+			})
+			record.Status = runlog.Blocked
+			if err := appendIfOwned(journal, record, results); err != nil {
+				return decision, results, err
+			}
+			return decision, results, nil
 		}
 		// An unattended run cannot ask anyone, so it stops when a precondition is
 		// not met. An attended run keeps the previous behaviour: a person is
@@ -108,6 +139,12 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 		results = append(results, result)
 		if result.Status != "resolved" {
 			record.Status = runlog.Failed
+			// A step that ended without saying whether its effect landed is
+			// recorded as unresolved, so the next attempt stops before it
+			// instead of reprocessing it blind.
+			if result.EffectUnknown {
+				record.Unresolved = appendUnique(record.Unresolved, string(operation))
+			}
 			if err := appendIfOwned(journal, record, results); err != nil {
 				return decision, results, err
 			}
@@ -171,6 +208,15 @@ func containsStep(steps []string, operation string) bool {
 		}
 	}
 	return false
+}
+
+// appendUnique adds a value once. The unresolved list is read to decide
+// whether a step may run, so a repeat in it must not change the answer.
+func appendUnique(values []string, value string) []string {
+	if containsStep(values, value) {
+		return values
+	}
+	return append(values, value)
 }
 
 // PreconditionFunc reports whether an operation may run. It returns a reason
