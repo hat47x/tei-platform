@@ -23,6 +23,50 @@
 - `adapter_test.go` — 生成したCとこのアダプタを同じプログラムにコンパイルし、Go経路とC経路が使っている**同じ手書き11ケース**をアダプタ経由で実行して、結果・理由・状態・読取り列を照合する。
 - `testdata/adapter_harness.c` — ホストが書く部分の例。ケース名・規則・フィールドを1行で受け取り、結果を1行で返す。
 
+## ホスト別の接続例
+
+ROS 2・Arduinoそのものとはまだ結合していない。接続の形だけを示す。
+
+```c
+/* ROS 2: サブスクリプションのコールバックの中（rclc は未結合）。 */
+static void on_message(const void *message)
+{
+    tei_adapter_field fields[2];
+    tei_adapter_outcome outcome;
+    tei_adapter_record record = {fields, 2};
+
+    fields[0] = (tei_adapter_field){TEI_ATTR_SALES_ORDER_LINE_QUANTITY,
+                                    message->quantity_text, message->quantity_length,
+                                    TEI_PRESENT, message->sequence, true};
+    fields[1] = (tei_adapter_field){TEI_ATTR_SALES_ORDER_LINE_MAX_QUANTITY,
+                                    message->max_text, message->max_length,
+                                    TEI_PRESENT, message->sequence, true};
+    if (tei_adapter_evaluate(tei_rules_sales_order_line_quantity_within_limit_check,
+                             &record, &outcome) == TEI_OK &&
+        outcome.result == TEI_NOT_SATISFIED) {
+        /* 規則は「範囲外」と言った。何をするかはノードの責務。 */
+    }
+}
+```
+
+```c
+/* Arduino: loop() の中で、String を使わず固定長バッファから読む。 */
+static char quantity[16];
+
+void loop(void)
+{
+    tei_decimal value;
+    const size_t length = read_quantity_into(quantity, sizeof quantity);
+    if (tei_decimal_from_text(quantity, length, &value) == TEI_OK &&
+        tei_adapter_evaluate_decision(
+            tei_rules_sales_order_line_quantity_positive_decision, value) == TEI_NOT_SATISFIED) {
+        /* 規則は「正でない」と言った。 */
+    }
+}
+```
+
+どちらの例も、**規則の判定はメッセージの解釈から分ける**。トピックのQoS・executor・再送、スケッチの周期やI/Oはホストの責務であり、規則の意味には入らない。
+
 ## 制約
 
 - 現時点は**正値規則と組込み`tei.number.within`だけ**。日付・有無・関係全体の規則は未対応。
