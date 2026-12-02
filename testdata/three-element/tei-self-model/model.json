@@ -138,12 +138,14 @@
         {
           "id": "nullable",
           "name": "Nullable",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "key",
           "name": "Key",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -180,7 +182,8 @@
         {
           "id": "directed",
           "name": "Directed",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "role",
@@ -347,7 +350,8 @@
         {
           "id": "manual",
           "name": "Manual",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -415,7 +419,8 @@
         {
           "id": "directed",
           "name": "Directed",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -446,22 +451,26 @@
         {
           "id": "create",
           "name": "Create",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "read",
           "name": "Read",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "update",
           "name": "Update",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "delete",
           "name": "Delete",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "source",
@@ -680,7 +689,8 @@
         {
           "id": "conflictingDeclarations",
           "name": "Conflicting declarations",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "functionName",
@@ -1119,7 +1129,8 @@
         {
           "id": "conflictingDeclarations",
           "name": "Conflicting declarations",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         },
         {
           "id": "derivedOperations",
@@ -1243,7 +1254,8 @@
         {
           "id": "directed",
           "name": "Directed",
-          "type": "boolean"
+          "type": "boolean",
+          "nullable": true
         }
       ],
       "compositeKey": [

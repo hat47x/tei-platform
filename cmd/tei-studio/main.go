@@ -85,6 +85,18 @@ func (b *StudioBridge) ViewApplication(workspaceID, applicationID string) studio
 func (b *StudioBridge) ViewPackage(workspaceID, applicationID, packageID string) studiohost.PackageResponse {
 	return b.host.ViewPackage(workspaceID, applicationID, packageID)
 }
+
+// ViewOperationSurface and ViewOperationForm expose the derived operation
+// surface and one operation's screen form. Both are the same read-only
+// projections the CLI prints (`tei operations`, `tei operation-form`), so the
+// Studio screen and the CLI answer from one derivation (#1127). Neither method
+// executes an operation: the surface's autonomy class is not a runtime grant.
+func (b *StudioBridge) ViewOperationSurface(workspaceID, applicationID string) studiohost.OperationSurfaceResponse {
+	return b.host.ViewOperationSurface(workspaceID, applicationID)
+}
+func (b *StudioBridge) ViewOperationForm(workspaceID, applicationID, operationID string) studiohost.OperationFormResponse {
+	return b.host.ViewOperationForm(workspaceID, applicationID, operationID)
+}
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)
 }
