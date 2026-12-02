@@ -5105,3 +5105,57 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **前ラウンドの NOT RUN を埋めたら、その先に欠陥が出た回**である。「照合値が両方向に動く」ことは確認できたが、**「照合値が何を証明するか」は別の問いだった。** 形式が正しいことと、内容が意図を満たすことは違う。
 
 **前ラウンドで「ok:true は成功とは限らない」を学んだ直後に、「照合値が一致することは新鮮とは限らない」を学んだ。** 同じ形の誤りである。
+
+## 134. 第133ラウンド（2026-12-02）: review-plan がモデルの validate 失敗を unresolved として名指しするようになった
+
+[#6713](https://github.com/hat47x/tei-platform/issues/6713)（前ラウンドで起票）を**同セッション内で実装解消**した。生出力は[第133ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND133_REVIEW_PLAN_VALIDATION_FIXED_2026-12-02/README.md)にある。
+
+### 修正
+
+**(1) `Context` に validation の要約を載せる** — `Validation *ValidationSummary`（`errorCount` と `codes`）。`Build` が `validation.Validate(w)`（**CLIの `validate` と同じ関数**）を呼び、error があれば記録する。**warning は載せない**（subject を使えなくしないし、件数が無関係な理由で動く）。
+
+**(2) 計画がそれを `unresolved` へ畳む**:
+
+```go
+if ctx.Validation != nil && ctx.Validation.ErrorCount > 0 {
+    unresolved = append(unresolved, "model-validation-has-errors")
+}
+```
+
+**既存の停止規則 `stop-when-required-evidence-or-authority-is-unresolved` がそのまま効く**ように、新しい語を既存の `unresolved` の仕組みへ入れた。**新しい停止規則を足していない。**
+
+### 実測（修正後）
+
+| 対象 | 結果 |
+| --- | --- |
+| 壊れたモデルの計画 | `unresolved=["model-validation-has-errors"]`・`fp=sha256:44c18600...` |
+| **古いピン** | **exit=1**・`mismatch: expected=sha256:36d7178b... current=sha256:44c18600...`（**前ラウンドでは exit=0 で通っていた**） |
+| `knowledge-context` | `validation={"errorCount": 5, "codes": [...5件...]}` |
+| 健全なモデル | `validation` 欄なし・`unresolved: null`・`fp=sha256:36d7178b...`（**既存の証拠と比較できる**） |
+
+### 既存の設計と衝突しないことの確認
+
+既存試験 `TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` は「**知識の内容が変わっても照合値は動かない**」ことを固定しつつ、「**`unresolved` の語が変われば照合値が動く**」ことも固定している。**今回の修正は、まさにその認められた経路（`unresolved` の語）を使っている。** 知識の内容を照合値へ混ぜていない。
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | validation を `unresolved` へ畳まない（**出荷時の状態**） | **FAIL** |
+| M2 | `ErrorCount == 0` でも畳む | **FAIL** |
+
+併せて `internal/knowledgecontext/builder_review_validation_test.go`（3ケース）を追加した。
+
+### NOT RUN
+
+- `knowledge-review-handoff` / `disclose` がこの新しい `unresolved` をどう扱うか（**未検証**。handoff は `qualified-for-disclosure` を要求するので、壊れたモデルでは handoff が作れなくなる可能性がある。**次ラウンドで確認する**）。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
+
+**「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**
