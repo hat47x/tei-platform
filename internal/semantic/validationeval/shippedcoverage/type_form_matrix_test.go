@@ -38,7 +38,7 @@ func TestEveryTypeAndFormCellHasAShippedImplementation(t *testing.T) {
 	seen := map[string]map[string]bool{}
 	for _, implementation := range validationeval.BuiltinImplementations() {
 		kind := string(implementation.Input)
-		form := implementationForm(implementation)
+		form := decisionForm(implementation)
 		if form == "" {
 			t.Errorf("implementation %s carries no decision function, so its form is unknown",
 				implementation.ID)
@@ -74,10 +74,16 @@ func TestEveryTypeAndFormCellHasAShippedImplementation(t *testing.T) {
 	}
 }
 
-// implementationForm reports whether the implementation decides one record or
-// all rows of a relation. It reads the decision function the registry carries,
-// not the implementation's name, so a misnamed entry cannot fake a cell.
-func implementationForm(i validationeval.NamedImplementation) string {
+// decisionForm reports whether the implementation decides one record or all
+// rows of a relation. It reads the decision function the registry carries, not
+// the implementation's name, so a misnamed entry cannot fake a cell.
+//
+// This is a different question from `implementationForm` in
+// typed_form_inventory_test.go, which reads the NAME. Keeping both is the point:
+// the name-based answer and the function-based answer have to agree, and a name
+// that claims a form its functions do not carry is exactly what this check
+// catches.
+func decisionForm(i validationeval.NamedImplementation) string {
 	switch {
 	case i.Number != nil, i.Numbers != nil, i.Values != nil, i.Presence != nil:
 		return "one-record"
