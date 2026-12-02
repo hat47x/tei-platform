@@ -87,7 +87,7 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | `DROP COLUMN` / `DROP TABLE` | 出す | |
 | `CREATE INDEX` / `DROP INDEX` | 出す | **索引名はスキーマ修飾、`ON` の表名は非修飾**。3.46.0 で `CREATE INDEX i ON "main"."t"(c)` と `ON other.t(c)` は構文誤り、`CREATE INDEX other.i ON t(c)` は通る |
 | `ALTER COLUMN TYPE` / 主キー変更 / UNIQUE・FK の追加削除 / 制約名変更 | **拒否**（変更種別を名指し） | SQLite に増分の構文が無く、唯一の忠実な形は表の再構築。再構築は rowid を変えるため、この層が独断で決めない |
-| `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。参照Workspace の `public.*` は PostgreSQL 向けの宣言であり SQLite へは移らない |
+| `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。参照Workspace の `public.*` は PostgreSQL 向けの宣言であり SQLite へは移らない。接続時に `ATTACH` すれば同名スキーマは作れる（実測）が、**カタログ読取りが `main` 固定**（`sqlite_master` と `Schema: "main"` 決め打ち）なので `tei db-introspect` は attached schema を報告できず、Desired と観測が一致しない |
 
 **この描画はまだ `plan-migration`・`migration` の CLI 経路に接続していない。** `tei provider-capabilities` の `sqlite/migration-rendering` は `unsupported` のままで、理由は「変更種別ごとの制限」を述べる。
 
