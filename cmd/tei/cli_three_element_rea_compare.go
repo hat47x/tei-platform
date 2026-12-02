@@ -36,6 +36,10 @@ func failREACompare(code, message string, out io.Writer) (int, error) {
 // content fingerprint before this process consumes the comparison input.
 // These are consistency checks on untrusted bytes, NOT independent evidence
 // provenance checks, Owner acceptance, or Current Grant checks.
+// reaCandidateSetSchemaVersion is the one candidate-set schema this command
+// reads. It is named here so the reader's refusal can quote it back.
+const reaCandidateSetSchemaVersion = "tei.rea.candidate-set/v0"
+
 func readREAComparisonCandidateSet(path string) (reacandidate.CandidateSet, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -45,9 +49,18 @@ func readREAComparisonCandidateSet(path string) (reacandidate.CandidateSet, erro
 	if err := json.Unmarshal(raw, &set); err != nil {
 		return reacandidate.CandidateSet{}, fmt.Errorf("decode candidate set: %w", err)
 	}
-	if set.SchemaVersion != "tei.rea.candidate-set/v0" ||
-		set.Effect != reacandidate.EffectReadOnly {
-		return reacandidate.CandidateSet{}, errors.New("unsupported candidate set schema or effect")
+	// The two are checked separately and each names what it read and what it
+	// expects. They were one sentence -- "unsupported candidate set schema or
+	// effect" -- which told a caller neither which of the two was wrong nor what
+	// the accepted value was, so the only way to tell them apart was to read this
+	// file (#6578).
+	if set.SchemaVersion != reaCandidateSetSchemaVersion {
+		return reacandidate.CandidateSet{}, fmt.Errorf(
+			"candidate set schemaVersion %q is not %q", set.SchemaVersion, reaCandidateSetSchemaVersion)
+	}
+	if set.Effect != reacandidate.EffectReadOnly {
+		return reacandidate.CandidateSet{}, fmt.Errorf(
+			"candidate set effect %q is not %q", set.Effect, reacandidate.EffectReadOnly)
 	}
 	if set.Attempt.EvidenceID == "" || set.Attempt.Provider.ID == "" ||
 		set.Attempt.Provider.Version == "" {

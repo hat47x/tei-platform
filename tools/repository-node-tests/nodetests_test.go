@@ -33,6 +33,12 @@ var unreferencedNodeTests = []string{
 	"tools/dsh-session-evidence/collect-session.test.mjs",
 	"tools/dsh-session-evidence/run-dsh-session.test.mjs",
 	"tools/dsh-session-evidence/build-and-sync.test.mjs",
+	// The Session inventory reads DSH's projection cache so a session can see
+	// what the others are working on before picking work (#4450). The cache is
+	// an internal structure, so the only thing that keeps "absent" from
+	// collapsing into "unreadable" — and a failed read from looking like an
+	// empty workspace — is this regression test.
+	"tools/dsh-session-evidence/inventory-sessions.test.mjs",
 }
 
 func TestUnreferencedNodeTestsPass(t *testing.T) {

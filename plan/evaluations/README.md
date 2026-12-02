@@ -11,6 +11,6 @@
 
 | ファイル | 内容 |
 | --- | --- |
-| `TEI_DEVELOPER_CONTEXT_P2_ACCEPTANCE_2026-11.md` | 開発者コンテキスト P2 の受け入れ評価 |
+| [TEI_DEVELOPER_CONTEXT_P2_ACCEPTANCE_2026-11.md](TEI_DEVELOPER_CONTEXT_P2_ACCEPTANCE_2026-11.md) | 開発者コンテキスト P2 の受け入れ評価 |
 
 `plan/` 全体の配置は[plan/README.md](../README.md)を参照してください。

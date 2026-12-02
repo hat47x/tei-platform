@@ -35,16 +35,20 @@ func Render(world ir.World) (Document, error) {
 
 	caps := map[string]semantic.Capability{}
 	data := map[string]semantic.Data{}
-	validations := map[string]bool{}
+	validations := map[string]semantic.Validation{}
+	attributes := map[string]semantic.Attribute{}
 	for _, ns := range world.Semantics {
 		for _, c := range ns.Capabilities {
 			caps[string(c.ID)] = c
 		}
 		for _, d := range ns.Data {
 			data[string(d.ID)] = d
+			for _, a := range d.Attributes {
+				attributes[string(a.ID)] = a
+			}
 		}
 		for _, v := range ns.Validations {
-			validations[string(v.ID)] = true
+			validations[string(v.ID)] = v
 		}
 	}
 	var unresolved []string
@@ -71,7 +75,7 @@ func Render(world ir.World) (Document, error) {
 			var parts []string
 			for _, v := range app.Validations {
 				p := "`" + string(v) + "`"
-				if !validations[string(v)] {
+				if _, ok := validations[string(v)]; !ok {
 					p += "（未解決）"
 					note("Application %s が評価する検証 %s が定義されていない", a, v)
 				}
@@ -138,6 +142,42 @@ func Render(world ir.World) (Document, error) {
 				w("- 宣言された効果: %s（`%s`）。実際の副作用の観測ではありません。\n", c.Effect.Kind, c.Effect.Data)
 			} else {
 				w("- 宣言された効果: なし\n")
+			}
+			w("\n")
+		}
+	}
+
+	// Rules are defined independently of Application references. Include
+	// unreferenced definitions without asserting that any Application runs them.
+	if len(validations) > 0 {
+		w("## 規則定義\n\n")
+		w("Workspaceの宣言を記載します。Applicationからの参照や実行を保証するものではありません。\n\n")
+		ids := make([]string, 0, len(validations))
+		for id := range validations {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			v := validations[id]
+			w("### 規則 `%s`\n\n", id)
+			w("- 種類: %s\n", orDash(string(v.Kind)))
+			if v.Attribute != "" {
+				w("- 対象属性: %s\n", orDash(string(v.Attribute)))
+				if a, ok := attributes[string(v.Attribute)]; ok {
+					w("- 属性型: %s\n", orDash(string(a.TypeRef)))
+				} else {
+					w("- 属性型: 未解決\n")
+					note("規則 %s の対象属性 %s が存在しない", id, v.Attribute)
+				}
+			}
+			if v.Relation != "" {
+				w("- 関連: %s\n", orDash(string(v.Relation)))
+			}
+			if v.Kind == semantic.ValidationPositive {
+				w("- 判定条件: 値が 0 より大きい場合に適合、0 以下の場合に不適合。\n")
+				w("- 値が null または未取得の場合: 未決。読取りエラーは不適合とは別です。\n")
+			} else {
+				w("- 判定条件: この文書では未展開。\n")
 			}
 			w("\n")
 		}
