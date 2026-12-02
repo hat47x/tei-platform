@@ -1474,6 +1474,24 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - `value-presence` は SDM-02（NULL／欠損／空集合／未取得を同じ表示場所に置く）に対応する。§29.1 の5行は値の在り方を問わない。
 - `source-position` は §29.2-1「Source位置はjump先であってidentityではない」と §33.5 XM-0「Source位置のLoss/Unknownを保存」に対応する。**§29.1 の表の5行のどれもSource位置を問わない**ので、そこへ結びつけるのは誤り。
 
+### 34.2b `nullable` は2種類の「無さ」を1語で表している（#6676）
+
+自己記述モデルの `nullable: true` には、**実装では別のことが起きる2つの場合**が入っている。2026-12-02 に最小モデルで実測した。
+
+| 例 | Go の型 | 起きること | 実測した応答 |
+| --- | --- | --- | --- |
+| `dataDataCrossReference.directed` | `bool` + `omitempty` | **キーが丸ごと消える** | キー集合に `directed` が無い |
+| `ValidationReport.diagnostics` | `[]Diagnostic`（omitempty なし） | **キーは在り、値が `null`** | `"diagnostics": null` |
+
+**モデルには、どちらを意味するかを書く欄が無い。** Consumer にとってこの2つは別物である:
+
+- **キーが無い** — その欄を持たない版の可能性がある（未知の拡張。古い Consumer は気づけない）
+- **値が null** — 欄は在るが値が無い（空集合。欄の存在は確かめられる）
+
+同じ `nullable` で扱うと、**Consumer は「版の差」と「データの無さ」を取り違える**。これは §34.2 の `value-presence` が `not-representable` であることの、**自己記述自身の側の実例**である（モデルに区別を書く欄が無いので、著者も Consumer も区別を書けない）。
+
+**判断は Owner（#6676）**: (a) `nullable` を2語に分ける、(b) `nullable` を「値が null になり得る」に限定し欠落は別欄にする、(c) `omitempty` を全部外して全欄を常に書く、(d) 現状を「キーの有無と値の null を区別して読む」と明記して受理する。**このPRでは記録のみで、実装も Fixture も変えていない。**
+
 ### 34.3 §29.1 の語彙に無い区別を、ここで導入する
 
 §29.1 の語彙は「観測／partial／unknown／判定不能」で、**すべて探索・観測の未実施側**にある。実装はこれに加えて
@@ -1514,9 +1532,26 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | Function | 10 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
-実測（`origin/main` `6a623b9265`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **42 nodes / 20 edges（DataRelation 11 + CrossReference 9）/ 7 cruds**、モデル指紋 `sha256:505438a85f43e903bb25f6f0e2c2a05bd90f57a2f67eb6725669d1e41a100db4`。
+実測（origin/main 5c7f7a868e）: alidate は **ok / errorCount 0 / warningCount 0**、unusedData と unreferencedFunctions は空、図は **42 nodes / 20 edges（DataRelation 11 + CrossReference 9）/ 7 cruds**、モデル指紋 sha256:23087235366ef6b7bf2197880490a6a8195ca753280a19e2d9e00a7442182dfc。
 
 > **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes、diff の入力問題型（PR #6371 の欄を記述）で Data 28・40 nodes、`impact` サブコマンドと `ImpactAnalysis` の追加で Data 29・42 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
+
+### 35.1b #6113 の8項目の現在地（2026-12-02 実測）
+
+#6113 は TE-MS-01〜08 の8項目を「実装が仕様と食い違う箇所」として挙げた。**起票時の状態から動いている**ので、項目ごとに実測で現在地を記す。判定（この挙動を是とするか）は Owner の判断に残る。
+
+| 項目 | 現在地 | 実測 |
+| --- | --- | --- |
+| **TE-MS-01** 語彙の閉集合 | **満たされている** | 5語彙すべてが語彙外の値に診断を返す: `DataRelation.Kind`→`UNKNOWN_RELATION_KIND`、`DataAttribute.Type`→`UNKNOWN_ATTRIBUTE_TYPE`、`CrossReference.Kind`→`UNKNOWN_CROSS_REF_KIND`、`CRUDDefinition.Source`→`UNKNOWN_CRUD_SOURCE`、`BusinessElement.Role`→`UNKNOWN_BUSINESS_ROLE`（PR #6268・#6333 系） |
+| **TE-MS-02** `manual` でない活動 | **意味を明文化した（挙動は据え置き）** | `functionIds: []` の活動は `missingBusinessMapping` に載る（診断ではなく配列で答える設計）。**`manual` の活動はこの配列に出ない**。欄の意味とその限定を CLI 契約へ書いた（PR #6616）。「不足」と呼ぶか別名にするかは Owner |
+| **TE-MS-03** Presence と出典位置 | **方向は決定済み・実装待ち** | モデルに `presence` 欄は無く、`"presence": "observed"` を書いた JSON は `MODEL_LOAD_FAILED`（`json: unknown field "presence"`・終了コード2）で**黙って落とさず拒否する**。§34.2〜34.3 が `not-representable` として「欄が無いので誰も書けない」と記録している。**受入資料 §2 の2026-11-29追記（#6113）が「モデルへ欄を足すのではなく、型付きインスタンス／読取の層（`PresenceReading`／`ValueState` と #1131）へ属する」と決めている**ので、モデルへ欄を足す案は採らない。残るのはその層での実装 |
+| **TE-MS-04** 平行 Relation の識別 | **満たされている** | 自己記述の `dataDataCrossReference` が `relationId` を持つ（PR #6286） |
+| **TE-MS-05** 未使用と依存の定義 | **未決（2つの面が別の問いに答える）** | `UnusedData` は「宣言された参照から見て未使用」、`AnalyzeImpact` は「変更の依存先」。**同じ Relation について一方が「未使用」・他方が「依存」と言い得る**。ただし `AnalyzeImpact` は**どのサブコマンドからも到達しない**（`export_reach_test.go` が理由付きで記録）。1つの定義に揃えるか2つを分けるかは Owner |
+| **TE-MS-06** 未知 `schemaVersion` | **満たされている** | `tei.three-element.model/v99` を渡すと `MODEL_LOAD_FAILED`（「… is not …/v0, the only version this reader implements」・終了コード2）で拒否する |
+| **TE-MS-07** `tei commands` のサブコマンド表 | **満たされている** | 9件を返し、各件が `name`・`requiredFlags`・`optionalFlags`・`output` を持つ。`TestAdvertisedSubcommandOutputsAreTheDocumentedVersions` と `TestAdvertisedVersionsAreTheWrittenOnes`（**広告と実書きの一致**、PR #6533）が固定する |
+| **TE-MS-08** `go vet` の対象 | **満たされている** | `go vet ./internal/threeelement ./cmd/tei` が出力なしで通る |
+
+**未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装が壊れている箇所は0件**。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
@@ -1543,6 +1578,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | `crudCellInspection` が CLI wrapper の2欄を持つ | 応答に載る欄を書かないこと（PR #6291） |
 | `crudSnapshotProjection` が CLI wrapper の3欄（`schemaVersion`・`structuralOk`・`crudConflictStatus`）を持つ | **実行した応答に載る欄を書かない**こと（型だけ読むと見落とす。PR #6352） |
 | Data の説明文が既知の Go 型を名乗る／属性がその型の JSON 欄と一致する | **捏造した属性**と**記述漏れ**の両方向（PR #6317） |
+| **自己記述が型の欄を「記述し忘れる」ことも検出する** | 型にある JSON 欄を Data 要素が記述しないこと（#6676 の検査を広げた回。`omitempty` の検査は「記述済みの欄」しか見ないので、欄ごと書き忘れた場合を見落としていた。`contradictoryCrudDefinitions`・`opposingCrudPairs`・`unknownDependencies`・`sameNameConflicts`・`CandidateSet.notes`・各要素型の `description`/`authorityLimits`/`attributes`/`relations` が実際に応答へ出るのに記述されていなかった） |
 | 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
 | 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
 | `okScope` が4値の閉集合（`okScopes`）で、全値が package 定数 | **散文の文字列を5箇所に書き分ける**こと。`ok` だけを読む Consumer に意味の限定が届かない |
