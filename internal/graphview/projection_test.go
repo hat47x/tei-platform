@@ -270,7 +270,11 @@ func TestEveryLayoutKeepsTheProjectionUnchanged(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(placement.Projection, projection) {
+			// Compare what the view says, not the Go value: a layout copies the
+			// projection's slices, so a nil field and an empty one are the same
+			// view. EqualProjection is the same comparison the edit session
+			// uses to decide staleness.
+			if !graphview.EqualProjection(placement.Projection, projection) {
 				t.Fatal("the layout changed the projection")
 			}
 			if len(placement.Points) != len(projection.Nodes) {

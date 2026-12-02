@@ -79,12 +79,16 @@ func Lay(request LayoutRequest) (Placement, error) {
 		return Placement{}, fmt.Errorf("graphview: unknown layout %q", request.Layout)
 	}
 	placement := Placement{
-		SchemaVersion:   SchemaVersion,
-		Layout:          request.Layout,
-		Bounds:          request.Bounds,
-		Projection:      request.Projection,
+		SchemaVersion: SchemaVersion,
+		Layout:        request.Layout,
+		Bounds:        request.Bounds,
+		// Copy the projection so a caller that mutates the placement's copy
+		// cannot silently change the caller's own projection. A struct copy is
+		// not enough: Nodes, Edges and Losses are slices and would still share
+		// their backing arrays with the input.
+		Projection:      copyProjection(request.Projection),
 		Losses:          []Loss{},
-		AuthorityLimits: request.Projection.AuthorityLimits,
+		AuthorityLimits: append([]string(nil), request.Projection.AuthorityLimits...),
 	}
 	points, losses := request.place()
 	placement.Points = points
@@ -383,6 +387,21 @@ func round(value float64) float64 {
 	return math.Round(value*1000) / 1000
 }
 
+// copyProjection deep-copies the slices of a projection. It exists because a
+// Placement embeds a Projection, and a shallow copy would let a caller that
+// edits one copy's Nodes change the other's.
+func copyProjection(projection Projection) Projection {
+	copied := projection
+	copied.Nodes = append([]Node(nil), projection.Nodes...)
+	copied.Edges = append([]Edge(nil), projection.Edges...)
+	copied.Losses = append([]Loss(nil), projection.Losses...)
+	copied.Roots = append([]modelref.Key(nil), projection.Roots...)
+	copied.SkippedEdges = append([]modelref.SkippedEdge(nil), projection.SkippedEdges...)
+	copied.AuthorityLimits = append([]string(nil), projection.AuthorityLimits...)
+	return copied
+}
+
+// validLayout reports whether a layout name is in the closed set.
 func validLayout(layout string) bool {
 	for _, known := range Layouts {
 		if layout == known {
@@ -509,4 +528,78 @@ func KeyOf(projection Projection, surfaceID string) (modelref.Key, bool) {
 		return modelref.Key{}, false
 	}
 	return node.Key, true
+}
+
+// EqualProjection reports whether two projections say the same thing. It treats
+// a nil slice and an empty one as the same view, because they carry the same
+// information; reflect.DeepEqual does not, and a layout that copies a slice can
+// turn a nil into an empty one without changing what the view says.
+//
+// It compares the fields a reader sees: the figure, the graph the view came from,
+// the shown nodes with their labels and qualified keys, the drawn edges, and the
+// losses. It does not compare coordinates, because a projection has none.
+func EqualProjection(a, b Projection) bool {
+	if a.SchemaVersion != b.SchemaVersion || a.Authority != b.Authority ||
+		a.Figure != b.Figure || a.GraphFingerprint != b.GraphFingerprint ||
+		a.Direction != b.Direction || a.Depth != b.Depth || a.NodeLimit != b.NodeLimit {
+		return false
+	}
+	if !equalKeys(a.Roots, b.Roots) {
+		return false
+	}
+	if !equalStrings(a.AuthorityLimits, b.AuthorityLimits) {
+		return false
+	}
+	if len(a.Nodes) != len(b.Nodes) || len(a.Edges) != len(b.Edges) || len(a.Losses) != len(b.Losses) {
+		return false
+	}
+	for index := range a.Nodes {
+		if a.Nodes[index] != b.Nodes[index] {
+			return false
+		}
+	}
+	for index := range a.Edges {
+		if a.Edges[index].ID != b.Edges[index].ID ||
+			a.Edges[index].From != b.Edges[index].From ||
+			a.Edges[index].To != b.Edges[index].To ||
+			a.Edges[index].Relation != b.Edges[index].Relation ||
+			a.Edges[index].Label != b.Edges[index].Label ||
+			a.Edges[index].Source != b.Edges[index].Source ||
+			a.Edges[index].Target != b.Edges[index].Target {
+			return false
+		}
+	}
+	for index := range a.Losses {
+		if a.Losses[index] != b.Losses[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// equalKeys compares two key slices as sequences, treating nil and empty alike.
+func equalKeys(a, b []modelref.Key) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index] != b[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// equalStrings compares two string slices as sequences, treating nil and empty
+// alike.
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index] != b[index] {
+			return false
+		}
+	}
+	return true
 }
