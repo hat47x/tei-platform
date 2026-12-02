@@ -118,3 +118,64 @@ func TestAddAuthoringManifestSectionsHandlesMissingFinalNewline(t *testing.T) {
 		}
 	}
 }
+
+// When the reference has an implementations section but no language yet, the
+// new entry must stay under the implementations header: the language line goes
+// after it, not between the header and the entry.
+func TestAddAuthoringManifestSectionsKeepsEntriesUnderTheirHeaderWhenLanguageIsAdded(t *testing.T) {
+	manifest := helperManifestWithoutLanguage + "implementations:\n  - operator: sales.existing\n    use: tei.number.non-negative\n"
+	path := helperWriteManifest(t, manifest)
+	addAuthoringManifestSections(t, path, helperEntryWithHeader)
+	got := helperReadManifest(t, path)
+	helperExpectCount(t, got, "languages:", 1)
+	helperExpectCount(t, got, "implementations:", 1)
+	impl, lang := strings.Index(got, "implementations:"), strings.Index(got, "languages:")
+	newEntry := strings.Index(got, "- operator: sales.op")
+	if newEntry < impl || newEntry > lang {
+		t.Fatalf("the new entry (at %d) is not between the implementations header (%d) and the language line (%d):\n%s", newEntry, impl, lang, got)
+	}
+}
+
+// A CRLF checkout of the manifest is edited the same way as an LF one.
+func TestAddAuthoringManifestSectionsAcceptsCRLFManifest(t *testing.T) {
+	crlf := strings.ReplaceAll(helperManifestWithLanguage, "\n", "\r\n")
+	path := helperWriteManifest(t, crlf)
+	addAuthoringManifestSections(t, path, helperEntryWithHeader)
+	got := helperReadManifest(t, path)
+	helperExpectCount(t, got, "languages:", 1)
+	helperExpectCount(t, got, "implementations:", 1)
+}
+
+// The shape check names the assumption a manifest breaks. It is a plain
+// function, so the failing shapes can be asserted without a failing test.
+func TestCheckAuthoringManifestShape(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		manifest string
+		wantErr  string // empty means the manifest is accepted
+	}{
+		{"no language, no implementations", helperManifestWithoutLanguage, ""},
+		{"authoring language only", helperManifestWithLanguage, ""},
+		{"implementations is the last section", helperManifestWithImplementations, ""},
+		{"language listed before implementations", helperManifestWithLanguage + "implementations:\n  - operator: a\n", ""},
+		{"authoring among other languages", helperManifestWithoutLanguage + "languages:\n  - other/v1\n  - tei.authoring/v1\n", ""},
+		{"a comment after implementations does not start a section", helperManifestWithLanguage + "implementations:\n  - operator: a\n# note\n", ""},
+		{"the word in a comment is not a section", "# languages: later\n" + helperManifestWithoutLanguage, ""},
+		{"implementations is followed by another section", helperManifestWithoutLanguage + "implementations:\n  - operator: a\nprocedures:\n  - p\n", "not the last section"},
+		{"language listed after implementations: an appended entry would land under it", helperManifestWithoutLanguage + "implementations:\n  - operator: a\nlanguages:\n  - tei.authoring/v1\n", "not the last section"},
+		{"only another language is selected", helperManifestWithoutLanguage + "languages:\n  - other/v1\n", "not tei.authoring/v1"},
+		{"an empty language section", helperManifestWithoutLanguage + "languages:\n", "not tei.authoring/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkAuthoringManifestShape(tc.manifest)
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("the manifest is rejected: %v\n%s", err, tc.manifest)
+			case tc.wantErr != "" && err == nil:
+				t.Fatalf("the manifest is accepted, want an error containing %q:\n%s", tc.wantErr, tc.manifest)
+			case tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr):
+				t.Fatalf("error %q does not contain %q", err, tc.wantErr)
+			}
+		})
+	}
+}
