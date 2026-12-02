@@ -1,0 +1,3 @@
+pattern stock_ledger.warehouse_stock header-detail {
+    relation stock.warehouse.stock
+}
