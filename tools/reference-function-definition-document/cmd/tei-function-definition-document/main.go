@@ -23,7 +23,9 @@ func main() {
 	if err != nil {
 		fail(fmt.Errorf("load Workspace: %w", err))
 	}
-	index, _, err := workspace.IndexedLoadedSnapshot(*root, loaded)
+	// Use the Load-time index, not a parsed-source editing reader. Managed
+	// documentation is bound to the revision even when it has no anchors.
+	index, err := workspace.BuildSourceIndexFromLoad(*root, loaded)
 	if err != nil {
 		fail(fmt.Errorf("build Source Index: %w", err))
 	}
