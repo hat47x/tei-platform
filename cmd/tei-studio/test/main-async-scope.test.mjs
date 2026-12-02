@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 import {createReadOnlyClient} from "../assets/client.mjs";
+import {createRuleDependencyClient, ruleDependencyRows} from "../assets/rule-dependency-client.mjs";
 import {createPreviewScope} from "../assets/preview-scope.mjs";
 import {summarizeView} from "../assets/view-format.mjs";
 
@@ -62,7 +63,7 @@ async function boot() {
   // The real ESM bootstrap contains a top-level await. Wrap it to run with
   // an injected Wails bridge and a minimal deterministic DOM.
   await runInNewContext("(async () => {\n" + src + "\n})()", {
-    document, Call, createReadOnlyClient, createPreviewScope, summarizeView,
+    document, Call, createReadOnlyClient, createRuleDependencyClient, ruleDependencyRows, createPreviewScope, summarizeView,
   });
   return {
     calls,
@@ -161,4 +162,39 @@ test("Same-lane rapid second click is suppressed; unrelated preview edits do not
   h.calls[0].resolve(success({mode: "reference"}));
   await first;
   assert.equal(h.element("execute-command").disabled, false);
+});
+
+test("Rule dependencies: late response cannot restore old table or snapshot across workspace changes", async () => {
+  const h = await boot();
+  const id = "sales.order.lines.line_number_unique";
+  h.element("kind").value = "semantic-validation";
+  h.element("subject-id").value = id;
+  h.fire("subject-id", "input");
+  const observation = (workspaceId, snapshotFingerprint) => ({ok: true, workspaceId, value: {
+    effect: "read-only", reads: {rule: id, kind: "unique", attribute: "sales.order_line.line_number",
+      relation: "sales.order.lines"}, dependencyScope: "declared-direct-only", transitiveStatus: "unknown",
+    sourcePath: "semantic/sales/validation.tei", sourceLine: 9, modelRevision: "sha256:model", snapshotFingerprint,
+  }});
+  const first = h.fire("rule-dependencies");
+  assert.equal(h.calls[0].method, "main.StudioBridge.InspectRuleDependencies");
+  h.element("workspace").value = "W2";
+  h.fire("workspace", "change");
+  const second = h.fire("rule-dependencies");
+  h.calls[0].resolve(observation("W1", "sha256:old"));
+  await first;
+  assert.equal(h.element("rule-dependency-result").children.length, 0);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, true);
+  h.calls[1].resolve(observation("W2", "sha256:current"));
+  await second;
+  assert.equal(h.element("rule-dependency-result").children.length, 1);
+  assert.match(h.element("output").textContent, /sha256:current/);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, false);
+  const recheck = h.fire("rule-dependencies-recheck");
+  assert.equal(h.calls[2].method, "main.StudioBridge.InspectRuleDependenciesAtSnapshot");
+  assert.deepEqual(h.calls[2].args, ["W2", id, "sha256:current"]);
+  h.calls[2].resolve({ok: false, failure: {code: "STALE_SNAPSHOT", message: "stale"}});
+  await recheck;
+  assert.equal(h.element("rule-dependency-result").children.length, 0);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, true);
+  assert.match(h.element("state").textContent, /STALE_SNAPSHOT/);
 });
