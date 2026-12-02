@@ -32,7 +32,7 @@ func TestViewAdvertisesEveryFormatItAccepts(t *testing.T) {
 		accepted[value] = true
 	}
 	// The catalogue must still name the four formats this command accepts.
-	for _, want := range []string{"text", "json", "html", "print"} {
+	for _, want := range []string{"text", "json", "html", "print", "xlsx", "pdf"} {
 		if !accepted[want] {
 			t.Errorf("view does not accept %q, which the output column describes", want)
 		}
@@ -53,8 +53,8 @@ func TestViewAdvertisesEveryFormatItAccepts(t *testing.T) {
 	optional := strings.Join(view.Optional, "\n")
 	for _, want := range []string{
 		"text|json|html for -environment with -pattern",
-		"print rejected",
-		"text|json|html|print for a browse -pattern",
+		"print, xlsx and pdf rejected",
+		"text|json|html|print|xlsx|pdf for a record, header-detail or browse -pattern",
 		"text|json for a command -pattern",
 	} {
 		if !strings.Contains(optional, want) {

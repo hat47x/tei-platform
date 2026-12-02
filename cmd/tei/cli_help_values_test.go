@@ -42,7 +42,7 @@ func TestHelpShowsTheSameArgumentValuesAsDiscovery(t *testing.T) {
 		{"trace", "subject-kind", operations.TraceSubjectKinds, ""},
 		{"trace", "direction", modelref.TraceDirections, "both"},
 		{"trace", "mode", modelref.TraceModes, "summary"},
-		{"view", "format", []string{"text", "json", "html", "print"}, "text"},
+		{"view", "format", []string{"text", "json", "html", "print", "xlsx", "pdf"}, "text"},
 		{"knowledge-context", "disclose", knowledgecontext.SelectableDisclosureSections, ""},
 	} {
 		t.Run(tc.command+" -"+tc.flag, func(t *testing.T) {
@@ -74,7 +74,7 @@ func TestHelpShowsTheSameArgumentValuesAsDiscovery(t *testing.T) {
 	// application alone; help lists the set without promising every
 	// combination works.
 	viewHelp := run("view", "-h")
-	if !strings.Contains(viewHelp, "values: text, json, html, print") {
+	if !strings.Contains(viewHelp, "values: text, json, html, print, xlsx, pdf") {
 		t.Fatalf("view -h omits formats:\n%s", viewHelp)
 	}
 	if !strings.Contains(viewHelp, "default: text") {
