@@ -227,7 +227,9 @@ func TestStandardRecipesReportDeclarationsBesideTheDerivation(t *testing.T) {
 }
 
 // A command whose capability declares no effect names no Data of this
-// derivation. It must stay unnamed rather than be attached by guess.
+// derivation. It must stay unnamed rather than be attached by guess, and it must
+// be reported as unreached so a designer who declared it gets an answer instead
+// of silence.
 func TestStandardRecipesDoNotAttachAnEffectlessCommandToAData(t *testing.T) {
 	world := recipeWorld()
 	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
@@ -245,6 +247,115 @@ func TestStandardRecipesDoNotAttachAnEffectlessCommandToAData(t *testing.T) {
 				t.Fatalf("an effectless command was attached to %s: %+v", composition.Data, declaration)
 			}
 		}
+	}
+	// The absence is explained: the declaration is reported as unreached and the
+	// reason names the effectless capability.
+	got := unreachedOf(t, report, "order_entry.preview_quote")
+	if got.Reason != UnreachedCapabilityNoEffect || got.Subject != "sales.order.quote" || got.Kind != "command" {
+		t.Fatalf("preview_quote unreached = %+v, want the effectless-capability reason", got)
+	}
+}
+
+// unreachedOf returns the one unreached declaration for a pattern, failing when
+// it is missing or reported twice.
+func unreachedOf(t *testing.T, report StandardRecipeReport, pattern string) UnreachedDeclaration {
+	t.Helper()
+	var found []UnreachedDeclaration
+	for _, declaration := range report.Unreached {
+		if declaration.Pattern == pattern {
+			found = append(found, declaration)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%s unreached declarations = %+v, want exactly one", pattern, found)
+	}
+	return found[0]
+}
+
+// A declaration that names something this projection cannot place beside a Data
+// must be reported with the reason, not dropped. The four reasons below are
+// written from the fixture's declarations, one per stop point.
+func TestStandardRecipesReportDeclarationsThatReachNoData(t *testing.T) {
+	world := recipeWorld()
+	// An unresolvable relation: the reference names a relation no Data declares.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.gone_relation", Kind: application.PatternReference, Relation: "sales.order.gone", Datasource: "master",
+	})
+	// A browse that names no data at all.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.no_data", Kind: application.PatternBrowse,
+	})
+	// A reference whose relation target is a Data with no persistence mapping
+	// reachable through this application's aliases. customer.customer has a
+	// mapping in recipeWorld, so this uses a Data the fixture declares but never
+	// maps.
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "sales.orphan", Symbol: "Orphan",
+		CandidateKeys: []semantic.CandidateKey{{ID: "sales.orphan.id", Attributes: []core.CanonicalID{"sales.orphan.orphan_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.orphan", Symbol: "orphan", Target: "sales.orphan", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.orphan_reference", Kind: application.PatternReference, Relation: "sales.order.orphan", Datasource: "master",
+	})
+
+	report := DeriveStandardRecipes(world, "order_entry")
+
+	if got := unreachedOf(t, report, "order_entry.gone_relation"); got.Reason != UnreachedRelationUnresolved ||
+		got.Subject != "sales.order.gone" {
+		t.Fatalf("gone_relation = %+v, want %s", got, UnreachedRelationUnresolved)
+	}
+	if got := unreachedOf(t, report, "order_entry.no_data"); got.Reason != UnreachedMissingDeclaration || got.Subject != "" {
+		t.Fatalf("no_data = %+v, want %s with no subject", got, UnreachedMissingDeclaration)
+	}
+	if got := unreachedOf(t, report, "order_entry.orphan_reference"); got.Reason != UnreachedNoPersistence ||
+		got.Subject != "sales.orphan" {
+		t.Fatalf("orphan_reference = %+v, want %s on sales.orphan", got, UnreachedNoPersistence)
+	}
+	if report.Summary.Unreached != len(report.Unreached) || report.Summary.Unreached != 3 {
+		t.Fatalf("summary unreached=%d, list=%d, want 3", report.Summary.Unreached, len(report.Unreached))
+	}
+	// An unplaceable declaration never silently joins a composition.
+	for _, composition := range report.Compositions {
+		for _, declaration := range composition.Declarations {
+			switch declaration.Pattern {
+			case "order_entry.gone_relation", "order_entry.no_data", "order_entry.orphan_reference":
+				t.Fatalf("%s was placed beside %s: %+v", declaration.Pattern, composition.Data, declaration)
+			}
+		}
+	}
+}
+
+// A declaration whose Kind this rule does not read is named with the
+// unsupported-kind reason rather than skipped. The fixture uses a Kind the
+// projection's rule text does not cover.
+func TestStandardRecipesReportAnUnsupportedKind(t *testing.T) {
+	world := recipeWorld()
+	// A kind outside the five the rule reads. It is declared here to prove the
+	// report names it instead of dropping it.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.unread_kind", Kind: application.PatternKind("dashboard"), Data: "sales.order",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+	got := unreachedOf(t, report, "order_entry.unread_kind")
+	if got.Reason != UnreachedUnsupportedKind || got.Kind != "dashboard" {
+		t.Fatalf("unread_kind = %+v, want %s", got, UnreachedUnsupportedKind)
+	}
+}
+
+// A report with nothing unplaced states that as an empty list rather than an
+// absent field, so a reader never has to tell "none" from "not reported".
+func TestStandardRecipesStateAnEmptyUnreachedList(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	if report.Unreached == nil {
+		t.Fatal("unreached is nil; an empty list must be stated as []")
+	}
+	if len(report.Unreached) != 0 {
+		t.Fatalf("the fixture places every declaration, but unreached = %+v", report.Unreached)
+	}
+	if report.Summary.Unreached != 0 {
+		t.Fatalf("summary unreached = %d, want 0", report.Summary.Unreached)
 	}
 }
 
