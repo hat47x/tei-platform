@@ -91,4 +91,5 @@
 - [ ] #1126（Data/Relation）との複合キー・FD統合
 - [ ] 自己記述の読み方（`ok`／`okScope`／`notCovered`／`inputProblems`）が業務上十分か
 - [ ] `crossReferences` を投影の入力にするか、別層の記録として確定するか、図だけが読む現状を受理するか（#6472）
+- [ ] 自己記述の `nullable` が「キーが丸ごと消える」（`omitempty`）と「キーは在り値が `null`」の**2種類の無さを1語で表している**。Consumer は版の差とデータの無さを取り違える。2語に分けるか、`omitempty` を外して全欄を常に書くか、現状を「キーと値の両方を区別して読む」と明記して受理するか（#6676）
 - [ ] CLI から到達しない公開型（`CRUDGap`・`ModelChangeImpact`）を製品面へ出すか、実装から外すか

@@ -506,6 +506,17 @@ func environmentHeaderInputValue(world ir.World, databaseID, dataID, attributeID
 			return nil, fmt.Errorf("source attribute %s needs a calendar date: %w", attributeID, err)
 		}
 		return raw, nil
+	case persistence.StorageBoolean:
+		// A truth input is written the way the reader accepts it: the text
+		// `true` or `false`. Refusing anything else here keeps the provider
+		// from receiving a value the rule could not decide (section 8.4).
+		switch raw {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		}
+		return nil, fmt.Errorf("source attribute %s needs the truth true or false, not %q", attributeID, raw)
 	case persistence.StorageVarchar, persistence.StorageText, persistence.StorageDateTimeTZ,
 		persistence.StorageDecimal, persistence.StorageJSON:
 		return raw, nil
