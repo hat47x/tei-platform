@@ -668,13 +668,18 @@ return {
         # Match the actual same-origin resource served inside the native WebView2
         # to the bytes pinned before the generated Desktop binary was built.
         expected_bundle_digest = os.environ.get("TEI_GENERATED_WORKBENCH_BUNDLE_SHA256")
+        expected_css_digest = os.environ.get("TEI_GENERATED_WORKBENCH_CSS_SHA256")
+        if expected_css_digest and not expected_bundle_digest:
+            raise RuntimeError("CSS digest requires generated bundle digest")
         if expected_bundle_digest:
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_css_digest or ""):
+                raise RuntimeError("Missing or invalid Workbench CSS SHA-256")
             if not re.fullmatch(r"[0-9a-f]{64}", expected_bundle_digest):
                 raise RuntimeError("The generated Workbench bundle digest is not a lowercase SHA-256")
             bundle_probe_script = """
 const done = arguments[arguments.length - 1];
 (async () => {
-  const response = await fetch('/workbench/main.js', { cache: 'no-store' });
+  const response = await fetch(arguments[0], { cache: 'no-store' });
   if (!response.ok) throw Error(`Workbench resource status ${response.status}`);
   const raw = await response.arrayBuffer();
   const digest = await crypto.subtle.digest('SHA-256', raw);
@@ -687,7 +692,7 @@ const done = arguments[arguments.length - 1];
                 base_url,
                 "POST",
                 f"/session/{driver_session}/execute/async",
-                {"script": bundle_probe_script, "args": []},
+                {"script": bundle_probe_script, "args": ["/workbench/main.js"]},
                 timeout_seconds=30,
             ).get("value", {})
             facts["generated_workbench_bundle"] = {
@@ -705,6 +710,23 @@ const done = arguments[arguments.length - 1];
                 bytes=bundle_response.get("bytes"),
                 pathname=bundle_response.get("pathname"),
             )
+
+            css_response = webdriver_request(
+                base_url, "POST", f"/session/{driver_session}/execute/async",
+                {"script": bundle_probe_script, "args": ["/workbench/style.css"]},
+                timeout_seconds=30,
+            ).get("value", {})
+            facts["static_workbench_css"] = {
+                "expected_sha256": expected_css_digest,
+                "webview_response": css_response,
+            }
+            if css_response.get("error") or (
+                css_response.get("pathname") != "/workbench/style.css"
+                or css_response.get("sha256") != expected_css_digest
+            ):
+                raise RuntimeError("Native WebView2 served different Workbench CSS than the static input")
+            record("static-workbench-css-verified", sha256=expected_css_digest,
+                   bytes=css_response.get("bytes"), pathname=css_response.get("pathname"))
 
         # Invoke the same registered Host methods through Wails' runtime and compare
         # their values with the actual WebView projection, rather than relying on a mock.
