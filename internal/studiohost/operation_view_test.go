@@ -1,0 +1,437 @@
+package studiohost
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// These tests fix what the two new Studio entrances answer, using an expectation
+// written from the derivation rules rather than read back from the projection
+// they check. The reference workspace declares one application with a
+// persistence-backed Data, so the standard-CRUD derivation must reach it; the
+// expected operations are named here instead of being copied from the output.
+
+func TestOperationSurfaceNamesTheDerivedOperationsOfTheReferenceApplication(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := host.ViewOperationSurface("workspace-1", "order_entry")
+	if !response.OK || response.Failure != nil || response.Value == nil {
+		t.Fatalf("surface=%+v failure=%+v", response, response.Failure)
+	}
+	surface := response.Value
+	if surface.SchemaVersion != "tei.operations.operation-surface/v0" {
+		t.Fatalf("schemaVersion=%q", surface.SchemaVersion)
+	}
+	if surface.Effect != "read-only" {
+		t.Fatalf("effect=%q; the Studio must not present the surface as an execution authority", surface.Effect)
+	}
+	if surface.Application != "order_entry" {
+		t.Fatalf("application=%q", surface.Application)
+	}
+
+	// The expectation: the derivation rule derives list/read/create/update for a
+	// Data with a persistence mapping and a candidate key. Order lines and
+	// customers are declared the same way, so each target must appear.
+	got := map[string]bool{}
+	for _, operation := range surface.Operations {
+		got[operation.ID] = true
+	}
+	for _, want := range []string{
+		"order_entry.list.sales.order",
+		"order_entry.read.sales.order",
+		"order_entry.create.sales.order",
+		"order_entry.update.sales.order",
+	} {
+		if !got[want] {
+			t.Fatalf("derived surface is missing %s; got %v", want, sortedKeys(got))
+		}
+	}
+
+	// A read has no effect, so the derivation classifies it unattended. A create
+	// does declare an effect, so it must not be reported as unattended: an
+	// unattended class is not a grant, but misreporting it would still let a
+	// reader believe a write runs without a person.
+	for _, operation := range surface.Operations {
+		switch operation.Kind {
+		case "list", "read":
+			if operation.Autonomy != "unattended" {
+				t.Fatalf("%s autonomy=%q; a read derives no effect", operation.ID, operation.Autonomy)
+			}
+		case "create", "update", "delete":
+			if operation.Autonomy == "unattended" {
+				t.Fatalf("%s autonomy=unattended; a write must not derive unattended autonomy", operation.ID)
+			}
+			if len(operation.Effects) == 0 {
+				t.Fatalf("%s declares no effect", operation.ID)
+			}
+		}
+	}
+	// The surface must state the limits it does not cross.
+	assertAuthorityLimit(t, surface.AuthorityLimits, "operation-surface-is-not-execution-authority")
+	assertAuthorityLimit(t, surface.AuthorityLimits, "autonomy-class-does-not-grant-runtime-authority")
+}
+
+func TestOperationSurfaceCountsMatchTheListedOperations(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := host.ViewOperationSurface("workspace-1", "order_entry")
+	if !response.OK || response.Value == nil {
+		t.Fatalf("surface=%+v", response)
+	}
+	summary := response.Value.Summary
+	if summary.Operations != len(response.Value.Operations) {
+		t.Fatalf("summary.operations=%d but %d operations were listed", summary.Operations, len(response.Value.Operations))
+	}
+	if summary.Gaps != len(response.Value.Gaps) {
+		t.Fatalf("summary.gaps=%d but %d gaps were listed", summary.Gaps, len(response.Value.Gaps))
+	}
+	derived := 0
+	unattended := 0
+	for _, operation := range response.Value.Operations {
+		if operation.Origin == "derived" {
+			derived++
+		}
+		if operation.Autonomy == "unattended" {
+			unattended++
+		}
+	}
+	if summary.Derived != derived {
+		t.Fatalf("summary.derived=%d but %d operations are derived", summary.Derived, derived)
+	}
+	if summary.Unattended != unattended {
+		t.Fatalf("summary.unattended=%d but %d operations are unattended", summary.Unattended, unattended)
+	}
+}
+
+func TestOperationFormCarriesTheContractFieldsAndNoAuthority(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := host.ViewOperationForm("workspace-1", "order_entry", "order_entry.create.sales.order")
+	if !response.OK || response.Failure != nil || response.Value == nil {
+		t.Fatalf("form=%+v failure=%+v", response, response.Failure)
+	}
+	form := response.Value
+	if form.SchemaVersion != "tei.operations.operation-form/v0" {
+		t.Fatalf("schemaVersion=%q", form.SchemaVersion)
+	}
+	if form.Effect != "read-only" {
+		t.Fatalf("effect=%q", form.Effect)
+	}
+	if form.Kind != "create" || form.Target != "sales.order" {
+		t.Fatalf("kind=%q target=%q", form.Kind, form.Target)
+	}
+
+	// The expectation: sales.order declares order_id as its key and six more
+	// attributes, so the create form asks for all seven and marks only order_id
+	// as the business key.
+	if len(form.Fields) != 7 {
+		t.Fatalf("fields=%d: %+v", len(form.Fields), form.Fields)
+	}
+	controls := map[string]string{}
+	for _, field := range form.Fields {
+		if field.Name == "" || field.Label == "" || field.Control == "" {
+			t.Fatalf("field %+v is missing a name, label or control", field)
+		}
+		controls[string(field.Name)] = field.Control
+		if field.Key && field.Name != "order_id" {
+			t.Fatalf("field %s is marked as the business key", field.Name)
+		}
+	}
+	// The control follows the declared type, not the field name: the date column
+	// gets a date control and the money column a number control.
+	for name, want := range map[string]string{
+		"ordered_on": "date",
+		"ordered_at": "datetime-local",
+		"total":      "number",
+		"order_id":   "text",
+	} {
+		if controls[name] != want {
+			t.Fatalf("%s control=%q, want %q (all controls: %v)", name, controls[name], want, controls)
+		}
+	}
+	if len(form.BusinessKey) != 1 || form.BusinessKey[0] != "order_id" {
+		t.Fatalf("businessKey=%+v", form.BusinessKey)
+	}
+	// A create has no update scope, so the form must not carry one.
+	if form.UpdateScope != nil {
+		t.Fatalf("create form carries an update scope: %+v", form.UpdateScope)
+	}
+	assertAuthorityLimit(t, form.AuthorityLimits, "form-is-not-execution-authority")
+}
+
+func TestOperationFormRefusesAnOperationTheSurfaceDoesNotDerive(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := host.ViewOperationForm("workspace-1", "order_entry", "order_entry.delete.sales.nothing")
+	if response.OK || response.Value != nil || response.Failure == nil {
+		t.Fatalf("an underived operation received a form: %+v", response)
+	}
+	if response.Failure.Code != "OPERATION_NOT_DERIVED" {
+		t.Fatalf("code=%s (%s)", response.Failure.Code, response.Failure.Message)
+	}
+	// A request the caller can change is not a host failure, so the response must
+	// not tell a caller to look the effect up before resending.
+	if response.Failure.Kind != "business_rejection" || response.Failure.Retryable != "not_retryable" {
+		t.Fatalf("classification kind=%q retryable=%q effectUnknown=%v",
+			response.Failure.Kind, response.Failure.Retryable, response.Failure.EffectUnknown)
+	}
+	if response.Failure.EffectUnknown {
+		t.Fatal("a refused form reports an unknown effect; nothing ran")
+	}
+}
+
+func TestOperationFormRequiresBothIdentifiers(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ application, operation string }{
+		{"", "order_entry.create.sales.order"},
+		{"order_entry", ""},
+		{"   ", "order_entry.create.sales.order"},
+		{"order_entry", "  "},
+	} {
+		response := host.ViewOperationForm("workspace-1", test.application, test.operation)
+		if response.OK || response.Failure == nil || response.Failure.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("application=%q operation=%q: %+v", test.application, test.operation, response)
+		}
+	}
+}
+
+func TestOperationEntrancesKeepTheWorkspaceAllowlist(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"workspace-2", "", "../workspace"} {
+		surface := host.ViewOperationSurface(id, "order_entry")
+		if surface.OK || surface.Value != nil || surface.Failure == nil || surface.Failure.Code != "WORKSPACE_NOT_ALLOWED" {
+			t.Fatalf("surface accepted workspace %q: %+v", id, surface)
+		}
+		form := host.ViewOperationForm(id, "order_entry", "order_entry.create.sales.order")
+		if form.OK || form.Value != nil || form.Failure == nil || form.Failure.Code != "WORKSPACE_NOT_ALLOWED" {
+			t.Fatalf("form accepted workspace %q: %+v", id, form)
+		}
+	}
+}
+
+func TestOperationSurfaceFilterNamesOneApplication(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The reference workspace declares more than one application, so an empty
+	// filter must answer with more operations than a filter that names one.
+	all := host.ViewOperationSurface("workspace-1", "")
+	one := host.ViewOperationSurface("workspace-1", "order_entry")
+	if !all.OK || !one.OK || all.Value == nil || one.Value == nil {
+		t.Fatalf("all=%+v one=%+v", all, one)
+	}
+	if all.Value.Application != "" || one.Value.Application != "order_entry" {
+		t.Fatalf("application filters echoed as %q and %q", all.Value.Application, one.Value.Application)
+	}
+	if len(all.Value.Operations) < len(one.Value.Operations) {
+		t.Fatalf("the unfiltered surface (%d) lists fewer operations than the filtered one (%d)",
+			len(all.Value.Operations), len(one.Value.Operations))
+	}
+	// A filter that names no application must not silently answer with every
+	// operation: that would present operations of another application as the
+	// requested one's.
+	none := host.ViewOperationSurface("workspace-1", "no_such_application")
+	if !none.OK || none.Value == nil {
+		t.Fatalf("unknown application filter=%+v", none)
+	}
+	if len(none.Value.Operations) != 0 {
+		t.Fatalf("an unknown application filter listed %d operations", len(none.Value.Operations))
+	}
+}
+
+func assertAuthorityLimit(t *testing.T, limits []string, want string) {
+	t.Helper()
+	for _, limit := range limits {
+		if limit == want {
+			return
+		}
+	}
+	t.Fatalf("authorityLimits is missing %q: %v", want, limits)
+}
+
+// The Studio screen maps control kinds, roles and operation kinds onto widgets.
+// The vocabularies it maps are closed lists in assets/operation-form.mjs, and a
+// value the Go derivation starts emitting but the screen does not map would
+// render as nothing or as the wrong widget. This reads the two sources rather
+// than trusting the lists to be kept in step by hand.
+//
+// CONTROL_KINDS in the screen module covers both what controlFor returns and the
+// "detail-set" control the form assigns. That second value is not a controlFor
+// return, so the check compares the set difference against the assignment site
+// instead of expecting the two lists to be equal.
+func TestTheScreenMapsEveryControlTheDerivationEmits(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	formPath := filepath.Join(root, "internal", "operations", "operation_form.go")
+	typedControls := controlKindsInGo(t, formPath)
+	if len(typedControls) == 0 {
+		t.Fatal("no control kind found in the derivation: the reader is broken, not the contract")
+	}
+	assignedControls := assignedControlKindsInGo(t, formPath)
+	mapped := controlKindsInMJS(t, filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs"))
+	for _, control := range typedControls {
+		if !mapped[control] {
+			t.Errorf("the derivation emits control %q and assets/operation-form.mjs does not list it: the screen has no widget for it", control)
+		}
+	}
+	for _, control := range assignedControls {
+		if !mapped[control] {
+			t.Errorf("the derivation assigns control %q and assets/operation-form.mjs does not list it", control)
+		}
+	}
+	for control := range mapped {
+		if contains(typedControls, control) || contains(assignedControls, control) {
+			continue
+		}
+		t.Errorf("assets/operation-form.mjs lists control %q that the derivation neither returns nor assigns: the mapping claims a widget nothing produces", control)
+	}
+}
+
+// controlKindsInGo reads the string literals controlFor returns.
+func controlKindsInGo(t *testing.T, path string) []string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matchQuoted(t, body, `(?m)^\s*return\s+"([a-z-]+)"\s*$`)
+}
+
+// assignedControlKindsInGo reads the control literals the form assigns outside
+// controlFor (the detail set is a set of rows, not a scalar control).
+func assignedControlKindsInGo(t *testing.T, path string) []string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matchQuoted(t, body, `\.Control\s*=\s*"([a-z-]+)"`)
+}
+
+// controlKindsInMJS reads CONTROL_KINDS from the screen's mapping module.
+func controlKindsInMJS(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, match := range regexp.MustCompile(`(?s)CONTROL_KINDS\s*=\s*Object\.freeze\(\[(.*?)\]\)`).FindAllSubmatch(body, -1) {
+		for _, value := range matchQuoted(t, match[1], `"([a-z-]+)"`) {
+			out[value] = true
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("CONTROL_KINDS is not readable from assets/operation-form.mjs")
+	}
+	return out
+}
+
+func matchQuoted(t *testing.T, body []byte, pattern string) []string {
+	t.Helper()
+	seen := map[string]bool{}
+	var out []string
+	for _, match := range regexp.MustCompile(pattern).FindAllSubmatch(body, -1) {
+		value := strings.TrimSpace(string(match[1]))
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedKeys(values map[string]bool) []string {
+	out := make([]string, 0, len(values))
+	for key := range values {
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestApplicationScreenHostUsesPlacedOperationsOnly(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := host.ViewApplicationScreen("workspace-1", "order_entry")
+	if !response.OK || response.Value == nil || response.Failure != nil {
+		t.Fatalf("screen=%+v", response)
+	}
+	screen := response.Value
+	if screen.Application != "order_entry" || screen.Effect != "read-only" {
+		t.Fatalf("unexpected projection: %+v", screen)
+	}
+	placed := map[string]bool{}
+	for _, group := range screen.Screens {
+		for _, op := range group.Operations {
+			if op.Form.Operation != op.ID || op.Form.Effect != "read-only" {
+				t.Fatalf("unexpected form: %+v", op)
+			}
+			if placed[op.ID] {
+				t.Fatalf("operation placed more than once: %s", op.ID)
+			}
+			placed[op.ID] = true
+		}
+	}
+	if !placed["order_entry.list.sales.order"] || !placed["order_entry.read.sales.order"] {
+		t.Fatal("missing order list or record")
+	}
+	for _, edge := range screen.Navigation {
+		if !placed[edge.From] || !placed[edge.To] {
+			t.Fatalf("navigation references an unplaced operation: %+v", edge)
+		}
+	}
+	assertAuthorityLimit(t, screen.AuthorityLimits, "screen-is-not-execution-authority")
+}
+
+func TestApplicationScreenHostRejectsInvalidSelections(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ workspace, app, code string }{
+		{"workspace-2", "order_entry", "WORKSPACE_NOT_ALLOWED"},
+		{"workspace-1", "", "INVALID_ARGUMENT"},
+		{"workspace-1", "Bad-ID", "INVALID_ARGUMENT"},
+		{"workspace-1", "unknown_app", "APPLICATION_NOT_DERIVED"},
+	} {
+		r := host.ViewApplicationScreen(tc.workspace, tc.app)
+		if r.OK || r.Value != nil || r.Failure == nil || r.Failure.Code != tc.code || r.Failure.EffectUnknown {
+			t.Fatalf("selection %+v: %+v", tc, r)
+		}
+	}
+}

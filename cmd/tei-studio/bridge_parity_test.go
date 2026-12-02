@@ -77,6 +77,16 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		"InspectSubjectAtSnapshot": "read-only reinspection precondition; Workbench UI integration requires its own embedded bundle qualification",
 		"OpenShoDocument":          "relays a draft into the real SHO document CLI; no Workbench entry yet",
 		"ResumeShoDocument":        "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
+		// The operation-surface and form projections are called by assets/main.js
+		// directly, not through client.mjs. client.mjs is part of a byte-pinned
+		// Studio source closure (tools/reference-studio-static-composition), so a
+		// name added there would invalidate an exact-source qualification that has
+		// nothing to do with this panel. The Wails names live in
+		// assets/operation-form.mjs as OPERATION_CALLS, and main.js performs the
+		// same {ok,value} envelope check client.mjs performs.
+		"ViewOperationSurface":  "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
+		"ViewOperationForm":     "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
+		"ViewApplicationScreen": "read projection reserved in OPERATION_CALLS; panel consumer pending; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {

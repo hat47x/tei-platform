@@ -4834,3 +4834,274 @@ docs（`business-system-design-reading-guide.md:366`・`:378`）が「引き継�
 ### 位置付け
 
 **「引き継ぎを開示へ渡す」という信頼境界の5つの穴を実測した回**である。5つすべてが塞がり、かつ **改竄・対象違いは「渡された値」と「期待する値」の両方を名指し**していた。docs と実装が矛盾していないことも確認した。
+
+## 128. 第127ラウンド（2026-12-02）: `recipes` の契約行不足・`stock-ledger` の例一覧不足・`implementationForm` の同名衝突を直した
+
+第126ラウンドの docs PR（#6632）の CI が `repository-health` で失敗した。**docs のみの PR が Go の失敗で落ちる**ため、原因を追った。生出力は[第127ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND127_INDEX_AND_DUPLICATE_NAME_2026-12-02/README.md)にある。
+
+### CI ログの失敗3件
+
+```text
+--- FAIL: TestContractDocumentCoversEveryAdvertisedCommand
+    recipes is advertised but has no row in the CLI JSON contract table
+--- FAIL: TestExamplesReadmeMentionsEveryExample
+    stock-ledger: README.md に載っていない
+FAIL  go test -count=1 -timeout 60m ./...
+```
+
+**どれも私の変更とは無関係な、main の既存不備だった。**
+
+### 3件の不備と対応
+
+**(1) `recipes` の契約行不足** — `cli_commands.go:64` と `cli_contract.go:101` が登録する enveloped コマンドだが、CLI JSON 契約の表に行が無かった。**#2824 の検査が「advertised な enveloped コマンドは全員表を持つ」ことを要求する。** 行を追加した。
+
+**(2) `stock-ledger` の例一覧不足** — `examples/stock-ledger/` は README を持つ完全な例だが、`examples/README.md` の一覧表に載っていなかった。行を追加し、**「実際のデータベースでの合棒は未実施」を明記**した。
+
+**(3) `implementationForm` の同名衝突（最も重い）** — 同名の `implementationForm` が2つ存在し、**`go vet ./...` と `go test ./...` 全体を壊していた**。個別テストの失敗ではなく、**コンパイルが通らないので全パッケージが赤い**状態。
+
+| ファイル | 署名 | 測っているもの |
+| --- | --- | --- |
+| `type_form_matrix_test.go:80` | `(NamedImplementation) string` | **registry の decision function** を読む |
+| `typed_form_inventory_test.go:37` | `(id string) (typ, form string)` | **実装名の綴り**（`every-` 接頭辞） |
+
+後者のみ `implementationTypeForm` へ改名。**両者は「形」を測るが証拠が違うため、1つに統合せず別名を持つ**方が誠実である、という理由をコメントに残した。
+
+### 実測（修正後）
+
+`TestContractDocumentCoversEveryAdvertisedCommand` ok・`TestExamplesReadmeMentionsEveryExample` ok・`go vet ./...` PASS・`go build ./...` clean・`shippedcoverage` ok・**CI gate 6ステージ全 PASS**。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### NOT RUN
+
+`reference/web-composition/go-host` の `TestE1NodePlanContracts` は引き続き FAIL。ただし**原因は ` /usr/bin/node: bad option: --test`**（この環境の node が `--test` を非対応）であり、**コードの問題ではなく環境の問題**。
+
+### 位置付け
+
+**「docs のみの PR が、main の既存不備で CI を赤くする」状況から、main を直した回**である。目的文の「ドッグフーディングを妨げるものは自身で対応～解消します」に最も直接当たる作業だった。
+
+**特に `implementationForm` の同名衝突は、Go がコンパイル時にしか見せない種類の「黙って無視される宣言」**である。実行してみるまで壊れていると気づけない。**これが `go test ./...` 全体を無効化していた**ため、並行する全セッションの CI が赤くなっていた可能性がある。
+
+## 129. 第128ラウンド（2026-12-02）: 入口のヘルプ（`tei -h` / `tei help`）が「unknown command」で返っていた
+
+未使用の面 **入口自身**（コマンドではなく `tei` 単体）を検証した。[#6612](https://github.com/hat47x/tei-platform/issues/6612)（前段の Spec Issue）の**実装面の一部を解消**した。生出力は[第128ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND128_ENTRY_HELP_2026-12-02/README.md)にある。
+
+### 実測（修正前）
+
+```text
+tei -h     -> stderr "unknown command "-h"" + usage    exit 2
+tei help   -> stderr "unknown command "help""           exit 2
+tei        -> stderr usage（約60コマンドを1行に並べる） exit 2
+tei model locate -h -> stdout usage                        exit 0
+```
+
+**サブコマンドのヘルプは動くのに、入口のヘルプが「コマンドが存在しない」**という状態だった。#6185 の教訓（「`-h` を INVALID_ARGUMENT で返すと普通の探索が間違いに見える」）は**サブコマンドだけに適用され、入口には及んでいなかった**。
+
+### 修正
+
+`cmd/tei/main.go` の `main()` 先頭で入口ヘルプを攔ち、`cmd/tei/cli_commands.go` に `isEntryHelp` と `entryHelpText` を追加した。
+
+```text
+usage: tei <...全コマンド...> [options]
+
+Run a command with `-h` to read its own flags, for example:
+  tei validate -h
+
+`tei commands` lists the read-only commands this CLI advertises,
+with each one's required flags and output shape.
+
+A command name this CLI does not dispatch is refused.
+```
+
+**`tei commands` が32件についてはもう答えているので、ここで同じ一覧を繰り返さず指すだけにした。** 2箇所に一覧を持つと漂む（#2333 の教訓）。
+
+### 実測（修正後）
+
+| 入力 | 結果 |
+| --- | --- |
+| `tei -h` / `-help` / `--help` / `help` | **exit 0**・stdout に usage と `tei commands` と例・stderr 空 |
+| `tei`（引数なし） | 従来どおり stderr・exit 2 |
+| `tei no-such-command` | 従来どおり `unknown command`・exit 2 |
+| `tei model locate -h` | 従来どおり |
+| `tei version` | 従来どおり動く |
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | 入口 dispatch を消す（出荷時の状態） | **FAIL** |
+| M2 | `tei commands` の言及を消す | **FAIL** |
+
+併せて `cmd/tei/cli_entry_help_test.go`（4ケース）を追加した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: 本ラウンドは依頼しなかった。
+
+### 位置付け
+
+**「最初に打つものが壊れている」を見つけた回**である。#6185 でサブコマンドの `-h` を直したが、**入口には及んでいなかった**。教訓は「ヘルプは全階層で動くべき」であり、私は1階層だけ直して満足していた。
+
+**`tei commands` を繰り返さず指すだけにした**のは、一覧を2箇所に持ちたくなかったからである（#2333）。
+
+## 130. 第129ラウンド（2026-12-02）: docs/first-change.md の公開手順を、そのままの形でCLIから試した
+
+未使用の面 **「最初の一変更」の公開手順**を、ドキュメントのコマンドを**そのまま**打って検証した。**欠陥は見つからなかった。** 生出力は[第129ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND129_FIRST_CHANGE_WALKTHROUGH_2026-12-02/README.md)にある。
+
+### 成立した主張
+
+**手順0** `./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql` → exit 0・1428 bytes・stderr 空。
+
+**手順2** `view` を `TEI_VIEW_PG_DSN` なしで打つと `VIEW_EXECUTION_FAILED: TEI_VIEW_PG_DSN must be set outside the Workspace`。**これは欠陥ではない** — ドキュメントの「用意するもの」（`:9`）が PostgreSQL と `psql` を必須と明記し、`:13` で `export TEI_VIEW_PG_DSN=...` を手順0の先頭に置いている。**DB要求が事前に宣言されており、黙って合成の行へ落ちない。**
+
+**手順1** `unit-price.tei.md` を `semantic/sales/` へ複製。
+
+**手順4** `./tei validate -workspace "$TEI_FIRST_WORKSPACE"` → exit 0・error 0件。追加した規則が載った作業領域が valid。
+
+### 前ラウンドの入口ヘルプとの整合
+
+前ラウンドの入口ヘルプは例として `tei validate -h` を挙げている。`validate` はこの手順の**手順4**で使うコマンドであり、**矛盾しない。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra）: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「ドキュメントの手順を、そのままの形でCLIから試した」回**である。手順0・1・4はそのまま動き、**DBを要する手順2はDB要求を事前に宣言していた。** 初回利用者が黙って合成の行へ落ちる口は無かった。
+
+**一方で「`workspace-files` のファイル件数が0」という形の違い**は、出力形を読み解く必要があり、**前ラウンドで学んだ「JSONの形を数える前に確かめる」教訓がここでも効いた**。
+
+## 131. 第130ラウンド（2026-12-02）: plugin-inventory が宣言済み・未選択・未解決を区別し、影響を狭めることを実CLIで検証した
+
+未使用の面 `plugin-inventory` を使い、**プラグインの状態を「宣言済みなのに環境で選ばれていない」まで区別できるか**を検証した。**欠陥は見つからなかった。** 生出力は[第130ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND130_PLUGIN_INVENTORY_STATES_2026-12-02/README.md)にある。
+
+### 成立した主張
+
+**必須フラグは名指し** — `plugin-inventory requires -environment`。
+
+**8行・4段階・scanState complete** — rows=8・levels=4・roles=8・notModelled=8・authorityLimits=5。3つの状態欄 `declared`/`envSelected`/`resolved` が**別々の欄**として立つ。
+
+**3状態の区別** — 環境から1件外すと:
+
+| 欄 | 外す前 | 外した後 |
+| --- | --- | --- |
+| `declared` | true | true（変わらない） |
+| `envSelected` | true | false |
+| `resolved` | true | false |
+| `reasonCodes` | `[grant-unverified, runtime-unverified]` | `[env-not-selected, ...]` |
+| `remediation` | `[supply-plugin-lock]` | `[select-for-environment, supply-plugin-lock]` |
+| `impact` | `unknown` | **`no-data-access`** |
+
+**影響の狭まり** — `impact` が `unknown` → `no-data-access` に**下がる**。未知の影響を「不明」のままにせず、**根拠に応じて評価を下げている**。
+
+**totals がその区別を保つ** — 宣言済み8・選択済み7・解決済み7・合計8 が別個の数として返る。`declared` ≠ `selected` ≠ `resolved` という区別が数でも残る。
+
+**声だけは名前のもの** — 各行に `notModelled: [install, enable, init-failure, invocation, effect]`。**「このCLIはインストールも有効化も起動失敗も呼び出しも効果も測定しない」**と自分から宣言。
+
+**証拠のふたが独立** — `evidence` は `declaration`（ref+フィンガープリント）と `resolution`（ref+版）を別要素として持つ。宣言の指紋と解決の版が混ざらない。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「存在する」と「使う」の区別を、行の3つの状態欄・totals の3つの数・reasonCodes の `env-not-selected`・impact の狭まり、の4層で実測した回**である。特に `impact` が `unknown` から `no-data-access` に**下がる**のは、未知を未知のままにしないという方針が実装されている証拠だった。
+
+## 132. 第131ラウンド（2026-12-02）: knowledge-review-plan は、見つからないsubjectでも計画を返し、その欠落を明示する
+
+未使用の面 `knowledge-review-plan` を使い、**計画コマンドが何を拒否し、何を通すか**を検証した。**欠陥は見つからなかった。** 生出力は[第131ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND131_REVIEW_PLAN_FAIL_OPEN_2026-12-02/README.md)にある。
+
+### 引数の拒否は名指し
+
+| 入力 | exit | message |
+| --- | --- | --- |
+| 引数なし | 2 | `requires -workspace and does not accept -world` |
+| `-workspace` のみ | 2 | `requires -subject-kind and -subject-id` |
+| `-world` を渡す | 2 | `does not accept -world` |
+
+### 存在しないsubjectにも ok:true を返す — ただし欠落を明示する
+
+| 入力 | ok | reviewSequence | unresolved |
+| --- | --- | --- | --- |
+| `kind=frobnicate` / `id=sales.order` | **true** | 7段 | `["source-reference-unavailable"]` |
+| `kind=semantic-data` / `id=no.such.subject` | **true** | 7段 | `["semantic-element-not-found-in-derived-index", "source-reference-unavailable"]` |
+| `kind=semantic-data` / `id=sales.order`（実在） | true | **11段** | **null** |
+
+**これは欠陥ではなく熟慮された設計である。**
+
+1. **計画は計画であり、変更ではない。** 存在しないsubjectでも計画は立てられる（対象が無いことを確かめるのも計画の一部）。
+2. **`unresolved` が欠落を名指しする。** `semantic-element-not-found-in-derived-index` は「派生索引にその要素が無い」と明言する。**黙って空の計画を返していない。**
+3. **`reviewSequence` が 11段 → 7段に短くなる。** 実在しないので確認できる段が減ったことが**長さで判る**。
+
+### 12の停止規則と11段の確認手順
+
+実在するsubjectの計画は12の `stopRules` を運ぶ。特に `do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence` が、**上の「存在しないsubject」の扱いを正当化している**。「無い」を「否定の証拠」にしない、と自分で規則に書いている。
+
+11段の確認手順は各段が「何を見るか」を名指しし、段10は `form-minimum-semantic-delta-proposal-without-inventing-missing-meaning` と、**段名自体に「欠けた意味を発明しない」を含む。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「存在しない対象に ok:true を返すのは欠陥か」を実測した回**である。最初は欠陥と疑った。**実際は、`unresolved` で欠落を名指しし、段数を減らし、`do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence` という停止規則で裏付けられた、意図的な設計だった。**
+
+**教訓は「ok:true は成功とは限らない。何を返しているかを読む」**である。`ok` だけを見て判定していたら、私は誤って起票していた。
+
+## 133. 第132ラウンド（2026-12-02）: review-plan の照合値と unresolved が、モデルの validate 失敗を映さない
+
+前ラウンドの NOT RUN だった `-expected-review-plan-fingerprint` の照合を検証した。**照合値ピンは両方向に動く**ことを確認したが、その先に欠陥が出た。**起票**: [#6713](https://github.com/hat47x/tei-platform/issues/6713)。生出力は[第132ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND132_REVIEW_PLAN_VALIDATION_BLIND_2026-12-02/README.md)にある。
+
+### 成立していたこと
+
+| ケース | 結果 |
+| --- | --- |
+| 一致するピン | exit 0・計画を返す |
+| `sha256:00`（不一致） | exit 1・`fingerprint mismatch: expected=sha256:00 current=sha256:36d7178b...` |
+
+**expected と current の両方を名指しする。** 形式としては正しい。
+
+### 見つけた欠陥
+
+`semantic/sales/order.tei` から attribute を1行削ると **`tei validate` は5件の error を出す**が、review-plan は:
+
+```text
+before (healthy):  fp=sha256:36d7178b... unresolved=null
+after  (5 errors): fp=sha256:36d7178b... unresolved=null
+                   recommendedSections=[source, definition, data-design, dependencies]
+```
+
+**同じ照合値・`unresolved` は null・同じ区画。** 一方 `data Order` 宣言ごと消すと `unresolved=["semantic-element-not-found-in-derived-index", "source-reference-unavailable"]` で検出される。
+
+**「subject が無い」は検出される。「subject はあるが中身が壊れている」は検出されない。** ここが欠陥の境界である。
+
+### 原因
+
+`internal/knowledgecontext/builder_review.go:33` の `BuildBuilderReviewPlan` は `Context` から `availableDisclosureSections(ctx)`・`ctx.DataDesign` の候補・`ctx.Unresolved`・`ctx.Subject` だけを読む。**`Context` に validation 結果が入っておらず、`knowledge-context` の出力にも validation 欄が無い。** したがって plan は「モデルが validate を通るか」を原理的に知り得ない。
+
+`stopRules` は `refresh-review-plan-before-reusing-cached-routing` を持つが、更新しても validate の失敗は載らないので直らない。
+
+### 影響
+
+1. **照合値ピンが freshness の証明にならない。**
+2. **`unresolved: null` を「未解決が無い」と読むと誤る。** 実際には5件の error がある。
+3. **`stop-when-required-evidence-or-authority-is-unresolved` は発火しない。**
+
+### 提案（issue に記載）
+
+`knowledge-context` に validation 要約を載せ、`BuildBuilderReviewPlan` がそれを `unresolved` へ畳む。`unresolved` に `model-validation-has-errors` のような語を足せば既存の `stopRules` がそのまま効く。あるいは照合値に World / Source Index の fingerprint を含める。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**前ラウンドの NOT RUN を埋めたら、その先に欠陥が出た回**である。「照合値が両方向に動く」ことは確認できたが、**「照合値が何を証明するか」は別の問いだった。** 形式が正しいことと、内容が意図を満たすことは違う。
+
+**前ラウンドで「ok:true は成功とは限らない」を学んだ直後に、「照合値が一致することは新鮮とは限らない」を学んだ。** 同じ形の誤りである。
