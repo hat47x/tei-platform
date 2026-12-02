@@ -171,8 +171,9 @@ jobs:
           test -n "$TEI_MDP_PG_DSN"
           test "$TEI_MDP_PG_CONFIRM_ISOLATED" = tei_mdp_e2e
           log="$RUNNER_TEMP/occurrence-move-go-test.log"
-          go test -count=1 -v -timeout 5m -run '^TestOccurrenceMoveWithBothSetGuardsAndReceipt$' ./reference/model-driven-pattern/verification | tee "$log"
+          go test -count=1 -v -timeout 5m -run '^(TestOccurrenceMoveWithBothSetGuardsAndReceipt|TestParallelRosterOccurrencesReadByKey)$' ./reference/model-driven-pattern/verification | tee "$log"
           grep -Eq '^--- PASS: TestOccurrenceMoveWithBothSetGuardsAndReceipt \(' "$log"
+          grep -Eq '^--- PASS: TestParallelRosterOccurrencesReadByKey \(' "$log"
           if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo 'unexpected SKIP or FAIL in occurrence move test' >&2
             exit 1

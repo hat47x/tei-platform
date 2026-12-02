@@ -489,6 +489,24 @@ capability school.enrollment.save_all {
 
 **2つの要求は独立である。** 防具を宣言しても確定記録は付かず、確定記録を宣言しても防具は付かない（`TestDeclaringOneRequirementDoesNotImplyTheOther`）。どちらも**bindingへの要求**であり、bindingが実際に満たす証拠ではない。`receipt: true`は「確定記録を残すこと」を要求する宣言であって、記録そのものではない。
 
+### 7.18 確定記録の要求を満たす経路と満たさない経路を分けて観測する（2026-12-02 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute -count=1 -v
+=== RUN   TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute
+    case13_receipt_execution_test.go:131: U9 observed: the contract's receipt requirement is met by the effectcommit route (committed, receipt recorded, retry replays) and is NOT met by the plain transaction route, which satisfies the digest guard but records nothing
+--- PASS: TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute (1.27s)
+```
+
+| 経路 | 防具 | 確定記録 | 再送 | 独立再読取 |
+| --- | --- | --- | --- | --- |
+| `effectcommit`（OperationID＋確定記録） | 満たす | **残す**（1件） | `replayed` | ヘッダ改名・確定記録1件 |
+| 素のトランザクション | 満たす | **残さない**（0件増） | 判定不能 | 明細は保存される |
+
+**要求は、それを記録する経路でだけ満たされる。** 同じ能力・同じ入力でも、確定記録を持つ経路と持たない経路があり、契約の`receipt: true`は前者を要求する。後者を選んだ消費者は要求を満たしていない。契約は要求を示せるが、**どの経路を選ぶかは消費者の判断**であり、そこは未決として残す。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
