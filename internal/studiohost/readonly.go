@@ -11,7 +11,9 @@ import (
 	"strings"
 
 	"tei/internal/command"
+	"tei/internal/core"
 	"tei/internal/failure"
+	"tei/internal/inspectoradapter"
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
 	"tei/internal/validation"
@@ -196,9 +198,10 @@ type SnapshotInspectionService interface {
 }
 
 type RootServices struct {
-	Catalog    CatalogService
-	Validation ValidationService
-	Inspection InspectionService
+	Catalog          CatalogService
+	Validation       ValidationService
+	Inspection       InspectionService
+	RuleDependencies func() (*inspectoradapter.SelectedRuleDependencies, error)
 }
 
 // ServiceFactory is called only after the host has resolved an allowlisted ID.
@@ -442,6 +445,61 @@ func (h *ReadOnly) inspectSubject(id, kind, subjectID, expectedSnapshot string, 
 		return InspectionResponse{Failure: operationFailure(err)}
 	}
 	return InspectionResponse{OK: true, Value: &value}
+}
+
+// RuleDependencyResponse is a local read-only observation. WorkspaceID
+// identifies the Host selection, not a grant or an atomic Source snapshot.
+type RuleDependencyResponse struct {
+	OK          bool                                       `json:"ok"`
+	WorkspaceID string                                     `json:"workspaceId,omitempty"`
+	Value       *inspectoradapter.RuleDependencyProjection `json:"value,omitempty"`
+	Failure     *Failure                                   `json:"failure,omitempty"`
+}
+
+// InspectRuleDependencies is a new selected operation, not a fallback to
+// ordinary Inspect or a cached projection.
+func (h *ReadOnly) InspectRuleDependencies(workspaceID, ruleID string) RuleDependencyResponse {
+	return h.inspectRuleDependencies(workspaceID, ruleID, "", false)
+}
+
+// InspectRuleDependenciesAtSnapshot requires an exact previous snapshot.
+// Only the selected reader can qualify a current Source read.
+func (h *ReadOnly) InspectRuleDependenciesAtSnapshot(workspaceID, ruleID, expected string) RuleDependencyResponse {
+	return h.inspectRuleDependencies(workspaceID, ruleID, expected, true)
+}
+
+func (h *ReadOnly) inspectRuleDependencies(workspaceID, ruleID, expected string, required bool) RuleDependencyResponse {
+	root, denied := h.workspace(workspaceID)
+	if denied != nil {
+		return RuleDependencyResponse{Failure: denied}
+	}
+	if ruleID == "" || strings.TrimSpace(ruleID) != ruleID {
+		return RuleDependencyResponse{Failure: businessRejection("INVALID_SUBJECT", "an exact rule ID is required")}
+	}
+	if required && (expected == "" || strings.TrimSpace(expected) != expected) {
+		return RuleDependencyResponse{Failure: businessRejection("SNAPSHOT_REQUIRED", "an exact previous snapshot fingerprint is required")}
+	}
+	var reader inspectoradapter.RuleDependencyReader
+	if h.services != nil {
+		services, err := h.services(root)
+		if err == nil && services.RuleDependencies != nil {
+			selected, bindErr := services.RuleDependencies()
+			if bindErr == nil && selected != nil {
+				reader = selected
+			}
+		}
+	}
+	value, rejected := inspectoradapter.ReadRuleDependencyProjection(reader, core.CanonicalID(ruleID), expected)
+	if rejected != nil {
+		switch rejected.Code {
+		case operations.InspectionInvalidSubject, operations.InspectionNotFound,
+			operations.InspectionAmbiguous, operations.InspectionStaleSnapshot, operations.InspectionSnapshotUnsupported:
+			return RuleDependencyResponse{Failure: businessRejection(rejected.Code, rejected.Message)}
+		default:
+			return RuleDependencyResponse{Failure: technicalFailure(rejected.Code, rejected.Message)}
+		}
+	}
+	return RuleDependencyResponse{OK: true, WorkspaceID: workspaceID, Value: value}
 }
 
 // selectedInspectionFailure preserves only the closed set of public Inspector
