@@ -688,6 +688,27 @@ func main() {
 		}
 		return
 	}
+	// run-plan reads its own preflight inputs, so it is dispatched before the
+	// shared result-envelope branch below: that branch serves the commands whose
+	// arguments are the shared -workspace/-environment/-plugin-lock set, and it
+	// would answer `unsupported command run-plan`.
+	if command == "run-plan" {
+		code, err := runRunPlanCommand(runPlanInputs{
+			Workspace:  *workspacePath,
+			Plan:       *runPlanID,
+			Inputs:     runPlanInputPairs,
+			Periods:    *periodStates,
+			PeriodFile: *periodStatePath,
+			RunLogPath: *runPlanLogPath,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if isResultEnvelopeCommand(command) {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
 		environmentSpecified := false
@@ -844,6 +865,8 @@ func main() {
 		}
 		return
 	case "run-plan":
+		// Dispatched earlier, before the shared result-envelope branch: its
+		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
 			Workspace:  *workspacePath,
 			Plan:       *runPlanID,

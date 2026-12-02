@@ -294,6 +294,12 @@ func TestRunPlanCommandNamesTheDeclaredPlans(t *testing.T) {
 	if envelope["error"].(map[string]any)["code"] != "RUN_PLAN_UNKNOWN_PLAN" {
 		t.Fatalf("error=%v", envelope["error"])
 	}
+	// A caller that guessed a name is told what the Workspace declares, so it
+	// does not have to open the Source to find the spelling.
+	message := envelope["error"].(map[string]any)["message"].(string)
+	if !strings.Contains(message, "sales.monthly_close") {
+		t.Fatalf("the error does not name the declared plans: %q", message)
+	}
 }
 
 // TestRunPlanCommandDeclaredPlansAreListed pins the listing a caller reads
