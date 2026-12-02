@@ -373,6 +373,111 @@ func contains(values []string, want string) bool {
 	return false
 }
 
+// The screen classifies an operation by its kind: a kind that declares an effect
+// must never be reported as running without a person. That classification is only
+// as good as the vocabulary it is written against, and the earlier version of
+// OPERATION_KINDS spelled the collection kind "save-collection" while the
+// derivation emits "save_collection". The screen would have called a real
+// collection save an unknown kind. This reads both sources so the spelling cannot
+// drift again.
+//
+// The derivation names an operation kind in exactly one place: the operationID
+// call that builds the ID. Reading that call is what makes the expected set the
+// derivation's, not a second list kept beside it.
+func TestTheScreenClassifiesEveryOperationKindTheDerivationEmits(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitted := operationKindsInGo(t, filepath.Join(root, "internal", "operations"))
+	if len(emitted) == 0 {
+		t.Fatal("no operation kind found in the derivation: the reader is broken, not the contract")
+	}
+	mapped := kindsInMJS(t, filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs"), "OPERATION_KINDS")
+	writes := kindsInMJS(t, filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs"), "WRITE_KINDS")
+
+	for _, kind := range emitted {
+		if !mapped[kind] {
+			t.Errorf("the derivation emits operation kind %q and OPERATION_KINDS does not list it: the screen would call a real operation unknown", kind)
+		}
+	}
+	for kind := range mapped {
+		if !contains(emitted, kind) {
+			t.Errorf("OPERATION_KINDS lists %q that the derivation does not emit", kind)
+		}
+	}
+	// A write kind the derivation emits must be classified as a write, and a read
+	// kind must not be: the whole point of WRITE_KINDS is the unattended check.
+	for kind := range writes {
+		if !mapped[kind] {
+			t.Errorf("WRITE_KINDS lists %q that OPERATION_KINDS does not", kind)
+		}
+	}
+	for _, kind := range emitted {
+		switch kind {
+		case "list", "read":
+			if writes[kind] {
+				t.Errorf("WRITE_KINDS classifies read kind %q as a write", kind)
+			}
+		default:
+			if !writes[kind] {
+				t.Errorf("the derivation emits operation kind %q and WRITE_KINDS does not classify it as a write: an effect-declaring operation would be allowed to look unattended", kind)
+			}
+		}
+	}
+}
+
+// operationKindsInGo reads the kind literal from every operationID call in the
+// operations package.
+func operationKindsInGo(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") ||
+			strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range matchQuoted(t, body, `operationID\(app\.ID,\s+"([a-z_]+)"`) {
+			if seen[kind] {
+				continue
+			}
+			seen[kind] = true
+			out = append(out, kind)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// kindsInMJS reads one closed vocabulary list from the screen's mapping module.
+func kindsInMJS(t *testing.T, path, name string) map[string]bool {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := `(?s)` + regexp.QuoteMeta(name) + `\s*=\s*Object\.freeze\(\[(.*?)\]\)`
+	out := map[string]bool{}
+	for _, match := range regexp.MustCompile(pattern).FindAllSubmatch(body, -1) {
+		for _, value := range matchQuoted(t, match[1], `"([a-z_-]+)"`) {
+			out[value] = true
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("%s is not readable from assets/operation-form.mjs", name)
+	}
+	return out
+}
+
 func sortedKeys(values map[string]bool) []string {
 	out := make([]string, 0, len(values))
 	for key := range values {
