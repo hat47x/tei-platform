@@ -22,14 +22,14 @@ UnityとUnreal Engineのビルドから書き出した観測記録を、TEIのWo
 
 | パス | 内容 |
 | --- | --- |
-| `world/workspace/` | 状態・イベント・シーンの宣言と、4つのOperator規則＋例の表 |
+| `world/workspace/` | 状態・イベント・シーンの宣言と、6つのOperator規則＋例の表 |
 | `world/workspace/semantic/game/state.tei` | `ActorState`・`WorldSnapshot`・`ActorTransition` と記録のcapability |
-| `world/workspace/semantic/game/event.tei` | `WorldEvent`（7種の記録済み列挙）・`Scene`・emitのcapability |
-| `world/workspace/semantic/game/game-rules.tei.md` | 4つの規則と演算子。区間・ダメージ・presence・遷移の前後モードの相違 |
+| `world/workspace/semantic/game/event.tei` | `WorldEvent`（7種の記録済み列挙）・`Scene`・`Run`（シーン列とイベント列）・emitのcapability |
+| `world/workspace/semantic/game/game-rules.tei.md` | 6つの規則と演算子。区間・ダメージ・presence・行集合presence・text一致・遷移の前後モードの相違 |
 | `world/workspace/semantic/game/game-rule-examples.tei.md` | 規則が返すと著者が決めた答え（実装から写さない） |
 | `gamedomain/export.go` | エクスポートの読み取り、エンジン別プロファイル、`Finding` |
-| `gamedomain/workspace.go` | 製品`Load`と既存Evaluatorへの読み取り境界 |
-| `gamedomain/testdata/` | Unity形・Unreal形のエクスポート（同じゲームの同じ記録） |
+| `gamedomain/workspace.go` | 製品`Load`と既存Evaluatorへの読み取り境界（単一値・行集合・`any`） |
+| `gamedomain/testdata/` | Unity形・Unreal形のエクスポート、遷移4件、run 3件 |
 
 ## エンジンとの境界（何がどちら向きに渡るか）
 
@@ -55,7 +55,7 @@ go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/worl
 
 ## 確かめたこと・確かめていないこと
 
-確かめたことは、Workspaceの`Load`と`validate`（宣言45件）、**25件のGo試験**、規則の例の照合、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、`go test ./tools/repository-plan-check`です。
+確かめたことは、Workspaceの`Load`と`validate`（宣言49件、6規則）、**30件のGo試験**、規則の例の照合（行集合の例3件を含む）、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、`go test ./tools/repository-plan-check`です。
 
 確かめていないことは、実エンジン（Unity・Unreal・Godot）の起動、実ビルドからのエクスポート抽出、実ゲームでの運用、性能、エンジン側の規則との一致、C#／Blueprint／GDScript生成です。**このprobeは合成のエクスポートだけを読みます。**
 
@@ -66,8 +66,9 @@ go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/worl
 | スタミナの区間 | 区間は規則側に書き、probeが`Finding`で外れた値を名指す | [#2510](https://github.com/hat47x/tei-platform/issues/2510)（検証語彙） |
 | 遷移の妥当性 | 「モードが変わったのに前後が同じ」は規則で検出できる。**そのモードからそのモードへ移ってよいかは決められない** | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
 | 整数tickの前後関係 | `not-after`は暦日を要求する（`SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES`）。tickを`std.date`へ型替えすれば通るが、日付でないものを日付型にしないと決めた | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
-| 列挙外のイベント種別 | 記録済み集合として列挙し、外れた種別は`Finding`。閉じた宇宙として扱わない | [#2533](https://github.com/hat47x/tei-platform/issues/2533) |
-| シーンの重なり・連続性 | 範囲は書けるが、重ならないこと・隙間がないことは決められない | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
+| 列挙外のイベント種別 | 型宣言が`kind`の列挙を示すが、**それは宣言の検査であって実行時データの検査ではない**。エクスポートの値が列挙外かは`Finding`が報告する。**列挙の否定（「この種別は出てはいけない」）は書けず**、書けるのは値の一致・不一致まで | [#2533](https://github.com/hat47x/tei-platform/issues/2533) |
+| 種別ごとの条件付き必須 | 「`damage_taken`のときだけ`amount`必須」は書けない。`required-if`は属性の有無を条件にできても、列挙値の一致を条件にできない | [#2510](https://github.com/hat47x/tei-platform/issues/2510) |
+| シーンの重なり・連続性 | 範囲は書けるが、重ならないこと・隙間がないことは決められない。`no-overlap`は暦日を要求し整数tickを拒否する（実測） | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
 | 関係の欠如 | `relation`に「無い」を表すcardinalityが無い | [#2510](https://github.com/hat47x/tei-platform/issues/2510) |
 | 配列（イベント束・経路） | 属性に配列型が無い | [#2495](https://github.com/hat47x/tei-platform/issues/2495) |
 | 時刻窓（100ms／250ms等） | `validation`は範囲・時間窓を表せない | [#2501](https://github.com/hat47x/tei-platform/issues/2501) |

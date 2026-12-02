@@ -49,6 +49,70 @@ rule game.actor_state.stamina_present:
   game.actor_state.stamina is game.rule.stamina_present
 ```
 
+## イベント列の各行に、量がある
+
+イベントのうち量を持つ種類（`damage_taken`、`stamina_recovered`）は、`amount`に値がないと
+そのイベントが何をしたのか分かりません。行集合形の演算子で、**関係の全行に値があること**を書きます。
+
+```tei
+namespace game
+
+operator game.rule.event_has_amount:
+  takes value: presence of each row
+  refutes on some rows
+
+rule game.run.events.all_have_amount:
+  game.world_event.amount is game.rule.event_has_amount per game.run.events
+```
+
+**この規則の限界：** 量を持たない種類（`mode_changed`、`scene_entered`）は`amount`が空でも正しいので、
+`Run`の全イベントに一様には当てられません。種類ごとに分けるには「この行は`damage_taken`のときだけ」と
+書く必要があり、**条件付きの適用はDSLで書けません**（`required-if`は属性の有無を条件にするが、
+列挙値の一致を条件にできない）。本probeでは、量必須のイベントだけで構成した`Run`を例に取ります。
+
+## イベント種別は、記録済み集合の値である（型が担保する）
+
+`kind`は`EventKind`の列挙から取ります。**宣言の型が列挙であることを担保し**、
+`tei validate`が宣言そのものの整合を検査します。ただし、**実行時に流れてくるエクスポートの値**を
+`tei validate`が見るわけではありません。エクスポートの`kind`が列挙外かどうかはprobeの
+`Finding`が報告します。**宣言の検査と実行時データの検査は別です。**
+
+「この種類のイベントは出てはいけない」という**禁止**は書けません。書けるのは
+「この値と一致する／一致しない」という比較までです。
+
+```tei
+namespace game
+
+operator game.rule.kind_equals:
+  takes value: text
+  takes other: text
+
+rule game.world_event.kind_is_gust:
+  game.world_event.kind is game.rule.kind_equals other: "wind_gust"
+```
+
+この規則が言うのは**「`kind`は`wind_gust`と一致する」**であり、禁止ではありません。
+`wind_gust`以外のイベントはこの規則で`not-satisfied`になりますが、それは
+「`wind_gust`ではない」という意味であって「出してはいけない」ではありません。
+禁止を表現するには列挙の否定（含まれない）を表す演算子が要り、現行DSLにはありません。
+本probeはこの規則を**判定には使わず**、書き方の限界を示す例として置いています。
+
+## シーンの範囲は重ならない（書けない）
+
+`no-overlap`は暦日の期間を要求し、整数tickでは
+`SEMANTIC_VALIDATION_NO_OVERLAP_REQUIRES_DATE_ATTRIBUTES`で拒否されます。実測しました。
+tickを`std.date`へ型替えすれば通りますが、tickは日付ではないので採用しません。
+
+```text
+namespace game
+
+rule game.run.scenes.periods_apart:
+  game.scene.first_tick until game.scene.last_tick is not overlapping per game.run.scenes
+```
+
+このブロックは`text`なので定義として読まれません。整数tickでは製品が拒否するため、
+引用として残しています。
+
 ## 遷移の前後のモードは違う
 
 `ActorTransition` は「どのtickからどのtickへ、どのモードからどのモードへ」を写します。

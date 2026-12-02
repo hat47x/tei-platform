@@ -13,3 +13,7 @@ implementations:
     use: tei.presence.is-present
   - operator: game.rule.mode_actually_changed
     use: tei.any.different-from
+  - operator: game.rule.event_has_amount
+    use: tei.presence.every-present
+  - operator: game.rule.kind_equals
+    use: tei.text.same-as

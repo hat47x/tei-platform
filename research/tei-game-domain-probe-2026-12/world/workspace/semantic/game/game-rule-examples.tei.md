@@ -19,3 +19,19 @@
 | 10 | satisfied |
 | 100 | satisfied |
 | 101 | not-satisfied |
+
+<!-- tei: cases of game.rule.event_has_amount expecting satisfied -->
+| value |
+| --- |
+| present |
+| present |
+
+<!-- tei: cases of game.rule.event_has_amount expecting not-satisfied -->
+| value |
+| --- |
+| present |
+| absent |
+
+<!-- tei: cases of game.rule.event_has_amount expecting satisfied over no rows -->
+| value |
+| --- |
