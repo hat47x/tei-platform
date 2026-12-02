@@ -249,6 +249,15 @@ func sanitizeNamespaceID(id core.CanonicalID) core.CanonicalID {
 	return core.MustCanonicalID(strings.ToLower(string(id)))
 }
 
+// TableDataID is the Data identity Project derives for one physical table. It
+// is exported so a consumer that holds an observed table can name the same
+// candidate Project would produce, instead of re-deriving the rule and drifting
+// from it. The returned identity is a candidate in the projection, not accepted
+// meaning.
+func TableDataID(table physical.Table) core.CanonicalID {
+	return sanitizeDataID(table.QualifiedName())
+}
+
 func sanitizeDataID(qualifiedName string) core.CanonicalID {
 	s := strings.ToLower(strings.ReplaceAll(qualifiedName, ".", "_"))
 	s = strings.TrimPrefix(s, "_")
@@ -360,11 +369,24 @@ func ComputeDiffImpact(oldSnap, newSnap physical.SchemaSnapshot) SchemaDiffImpac
 //
 // The introspector states the type the server itself reported, which for
 // PostgreSQL is a schema-qualified name (`pg_catalog.int8`, `pg_catalog.bool`).
-// Comparing only the bare spelling therefore answered `db.unknown` for every
-// column of every table: I measured `tei db-introspect -semantic` on a live
-// table and all ten columns came back unknown, whatever their type. The
-// qualifier is dropped before the comparison, and the bare spellings are kept
-// for the providers whose introspection states them without a schema.
+// Comparing only the bare spelling answered `db.unknown` for every column of
+// every table: I measured `tei db-introspect -semantic` on a live table and all
+// ten columns came back unknown, whatever their type. The qualifier is dropped
+// before the comparison, and the bare spellings are kept for the providers whose
+// introspection states them without a schema.
+//
+// The answer is a `std.*` type, which is what the Workspace declares: the
+// standard library namespace (`internal/stdlib`) is the set of types a source
+// can name, and no `db.*` type exists. An earlier version returned `db.integer`,
+// `db.text` and so on, so writing the projection into a Workspace produced
+// `UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE` for every attribute and the source could not
+// load at all — the projection described a namespace nobody could use. A
+// PostgreSQL `jsonb` column is `std.json` for the same reason: the type exists,
+// so the reader gets a name it can resolve.
+//
+// A physical type with no semantic counterpart still answers `db.unknown`: the
+// projection then says the column was seen and could not be described, rather
+// than naming a type the catalog does not hold.
 func mapPhysicalType(physicalType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(physicalType))
 	// A server may qualify the type with its schema. Keep the part after the
@@ -379,19 +401,28 @@ func mapPhysicalType(physicalType string) string {
 	}
 	switch normalized {
 	case "integer", "int", "int2", "int4", "int8", "smallint", "bigint":
-		return "db.integer"
-	case "real", "double precision", "float", "float4", "float8", "numeric", "decimal", "money":
-		return "db.decimal"
+		return "std.integer"
+	case "real", "double precision", "float", "float4", "float8", "numeric", "decimal":
+		return "std.decimal"
+	case "money":
+		return "std.money"
 	case "text", "varchar", "char", "bpchar", "string", "name", "citext":
-		return "db.text"
+		return "std.text"
 	case "boolean", "bool":
-		return "db.boolean"
-	case "date", "timestamp", "timestamp without time zone", "timestamptz",
+		return "std.boolean"
+	case "date":
+		return "std.date"
+	case "timestamp", "timestamp without time zone", "timestamptz",
 		"timestamp with time zone", "datetime":
-		return "db.timestamp"
+		return "std.datetime"
 	case "blob", "bytea", "binary":
-		return "db.blob"
+		return "std.binary"
+	case "json", "jsonb":
+		return "std.json"
 	default:
+		// A type with no semantic counterpart stays explicitly unknown. The name
+		// is what the projection states, so a reader sees that the column was
+		// seen and could not be described, rather than a type it does not have.
 		return "db.unknown"
 	}
 }

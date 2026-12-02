@@ -18,6 +18,7 @@ func TestOKScopeVocabularyIsClosed(t *testing.T) {
 		{"OKScopeProjectionProducedOnly", OKScopeProjectionProducedOnly},
 		{"OKScopeModelSnapshotCellInspectedOnly", OKScopeModelSnapshotCellInspectedOnly},
 		{"OKScopeComparisonProducedOnly", OKScopeComparisonProducedOnly},
+		{"OKScopeMergeProposedOnly", OKScopeMergeProposedOnly},
 	} {
 		if tc.value == "" {
 			t.Fatalf("%s is empty", tc.name)
@@ -28,8 +29,8 @@ func TestOKScopeVocabularyIsClosed(t *testing.T) {
 	}
 
 	published := OKScopes()
-	if len(published) != 4 {
-		t.Fatalf("OKScopes() has %d values, want 4: %v", len(published), published)
+	if len(published) != 5 {
+		t.Fatalf("OKScopes() has %d values, want 5: %v", len(published), published)
 	}
 	seen := map[string]bool{}
 	for _, value := range published {

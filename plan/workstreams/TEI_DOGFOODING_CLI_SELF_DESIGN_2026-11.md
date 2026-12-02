@@ -5010,3 +5010,152 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 ### 位置付け
 
 **「存在する」と「使う」の区別を、行の3つの状態欄・totals の3つの数・reasonCodes の `env-not-selected`・impact の狭まり、の4層で実測した回**である。特に `impact` が `unknown` から `no-data-access` に**下がる**のは、未知を未知のままにしないという方針が実装されている証拠だった。
+
+## 132. 第131ラウンド（2026-12-02）: knowledge-review-plan は、見つからないsubjectでも計画を返し、その欠落を明示する
+
+未使用の面 `knowledge-review-plan` を使い、**計画コマンドが何を拒否し、何を通すか**を検証した。**欠陥は見つからなかった。** 生出力は[第131ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND131_REVIEW_PLAN_FAIL_OPEN_2026-12-02/README.md)にある。
+
+### 引数の拒否は名指し
+
+| 入力 | exit | message |
+| --- | --- | --- |
+| 引数なし | 2 | `requires -workspace and does not accept -world` |
+| `-workspace` のみ | 2 | `requires -subject-kind and -subject-id` |
+| `-world` を渡す | 2 | `does not accept -world` |
+
+### 存在しないsubjectにも ok:true を返す — ただし欠落を明示する
+
+| 入力 | ok | reviewSequence | unresolved |
+| --- | --- | --- | --- |
+| `kind=frobnicate` / `id=sales.order` | **true** | 7段 | `["source-reference-unavailable"]` |
+| `kind=semantic-data` / `id=no.such.subject` | **true** | 7段 | `["semantic-element-not-found-in-derived-index", "source-reference-unavailable"]` |
+| `kind=semantic-data` / `id=sales.order`（実在） | true | **11段** | **null** |
+
+**これは欠陥ではなく熟慮された設計である。**
+
+1. **計画は計画であり、変更ではない。** 存在しないsubjectでも計画は立てられる（対象が無いことを確かめるのも計画の一部）。
+2. **`unresolved` が欠落を名指しする。** `semantic-element-not-found-in-derived-index` は「派生索引にその要素が無い」と明言する。**黙って空の計画を返していない。**
+3. **`reviewSequence` が 11段 → 7段に短くなる。** 実在しないので確認できる段が減ったことが**長さで判る**。
+
+### 12の停止規則と11段の確認手順
+
+実在するsubjectの計画は12の `stopRules` を運ぶ。特に `do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence` が、**上の「存在しないsubject」の扱いを正当化している**。「無い」を「否定の証拠」にしない、と自分で規則に書いている。
+
+11段の確認手順は各段が「何を見るか」を名指しし、段10は `form-minimum-semantic-delta-proposal-without-inventing-missing-meaning` と、**段名自体に「欠けた意味を発明しない」を含む。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「存在しない対象に ok:true を返すのは欠陥か」を実測した回**である。最初は欠陥と疑った。**実際は、`unresolved` で欠落を名指しし、段数を減らし、`do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence` という停止規則で裏付けられた、意図的な設計だった。**
+
+**教訓は「ok:true は成功とは限らない。何を返しているかを読む」**である。`ok` だけを見て判定していたら、私は誤って起票していた。
+
+## 133. 第132ラウンド（2026-12-02）: review-plan の照合値と unresolved が、モデルの validate 失敗を映さない
+
+前ラウンドの NOT RUN だった `-expected-review-plan-fingerprint` の照合を検証した。**照合値ピンは両方向に動く**ことを確認したが、その先に欠陥が出た。**起票**: [#6713](https://github.com/hat47x/tei-platform/issues/6713)。生出力は[第132ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND132_REVIEW_PLAN_VALIDATION_BLIND_2026-12-02/README.md)にある。
+
+### 成立していたこと
+
+| ケース | 結果 |
+| --- | --- |
+| 一致するピン | exit 0・計画を返す |
+| `sha256:00`（不一致） | exit 1・`fingerprint mismatch: expected=sha256:00 current=sha256:36d7178b...` |
+
+**expected と current の両方を名指しする。** 形式としては正しい。
+
+### 見つけた欠陥
+
+`semantic/sales/order.tei` から attribute を1行削ると **`tei validate` は5件の error を出す**が、review-plan は:
+
+```text
+before (healthy):  fp=sha256:36d7178b... unresolved=null
+after  (5 errors): fp=sha256:36d7178b... unresolved=null
+                   recommendedSections=[source, definition, data-design, dependencies]
+```
+
+**同じ照合値・`unresolved` は null・同じ区画。** 一方 `data Order` 宣言ごと消すと `unresolved=["semantic-element-not-found-in-derived-index", "source-reference-unavailable"]` で検出される。
+
+**「subject が無い」は検出される。「subject はあるが中身が壊れている」は検出されない。** ここが欠陥の境界である。
+
+### 原因
+
+`internal/knowledgecontext/builder_review.go:33` の `BuildBuilderReviewPlan` は `Context` から `availableDisclosureSections(ctx)`・`ctx.DataDesign` の候補・`ctx.Unresolved`・`ctx.Subject` だけを読む。**`Context` に validation 結果が入っておらず、`knowledge-context` の出力にも validation 欄が無い。** したがって plan は「モデルが validate を通るか」を原理的に知り得ない。
+
+`stopRules` は `refresh-review-plan-before-reusing-cached-routing` を持つが、更新しても validate の失敗は載らないので直らない。
+
+### 影響
+
+1. **照合値ピンが freshness の証明にならない。**
+2. **`unresolved: null` を「未解決が無い」と読むと誤る。** 実際には5件の error がある。
+3. **`stop-when-required-evidence-or-authority-is-unresolved` は発火しない。**
+
+### 提案（issue に記載）
+
+`knowledge-context` に validation 要約を載せ、`BuildBuilderReviewPlan` がそれを `unresolved` へ畳む。`unresolved` に `model-validation-has-errors` のような語を足せば既存の `stopRules` がそのまま効く。あるいは照合値に World / Source Index の fingerprint を含める。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**前ラウンドの NOT RUN を埋めたら、その先に欠陥が出た回**である。「照合値が両方向に動く」ことは確認できたが、**「照合値が何を証明するか」は別の問いだった。** 形式が正しいことと、内容が意図を満たすことは違う。
+
+**前ラウンドで「ok:true は成功とは限らない」を学んだ直後に、「照合値が一致することは新鮮とは限らない」を学んだ。** 同じ形の誤りである。
+
+## 134. 第133ラウンド（2026-12-02）: review-plan がモデルの validate 失敗を unresolved として名指しするようになった
+
+[#6713](https://github.com/hat47x/tei-platform/issues/6713)（前ラウンドで起票）を**同セッション内で実装解消**した。生出力は[第133ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND133_REVIEW_PLAN_VALIDATION_FIXED_2026-12-02/README.md)にある。
+
+### 修正
+
+**(1) `Context` に validation の要約を載せる** — `Validation *ValidationSummary`（`errorCount` と `codes`）。`Build` が `validation.Validate(w)`（**CLIの `validate` と同じ関数**）を呼び、error があれば記録する。**warning は載せない**（subject を使えなくしないし、件数が無関係な理由で動く）。
+
+**(2) 計画がそれを `unresolved` へ畳む**:
+
+```go
+if ctx.Validation != nil && ctx.Validation.ErrorCount > 0 {
+    unresolved = append(unresolved, "model-validation-has-errors")
+}
+```
+
+**既存の停止規則 `stop-when-required-evidence-or-authority-is-unresolved` がそのまま効く**ように、新しい語を既存の `unresolved` の仕組みへ入れた。**新しい停止規則を足していない。**
+
+### 実測（修正後）
+
+| 対象 | 結果 |
+| --- | --- |
+| 壊れたモデルの計画 | `unresolved=["model-validation-has-errors"]`・`fp=sha256:44c18600...` |
+| **古いピン** | **exit=1**・`mismatch: expected=sha256:36d7178b... current=sha256:44c18600...`（**前ラウンドでは exit=0 で通っていた**） |
+| `knowledge-context` | `validation={"errorCount": 5, "codes": [...5件...]}` |
+| 健全なモデル | `validation` 欄なし・`unresolved: null`・`fp=sha256:36d7178b...`（**既存の証拠と比較できる**） |
+
+### 既存の設計と衝突しないことの確認
+
+既存試験 `TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` は「**知識の内容が変わっても照合値は動かない**」ことを固定しつつ、「**`unresolved` の語が変われば照合値が動く**」ことも固定している。**今回の修正は、まさにその認められた経路（`unresolved` の語）を使っている。** 知識の内容を照合値へ混ぜていない。
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | validation を `unresolved` へ畳まない（**出荷時の状態**） | **FAIL** |
+| M2 | `ErrorCount == 0` でも畳む | **FAIL** |
+
+併せて `internal/knowledgecontext/builder_review_validation_test.go`（3ケース）を追加した。
+
+### NOT RUN
+
+- `knowledge-review-handoff` / `disclose` がこの新しい `unresolved` をどう扱うか（**未検証**。handoff は `qualified-for-disclosure` を要求するので、壊れたモデルでは handoff が作れなくなる可能性がある。**次ラウンドで確認する**）。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
+
+**「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**

@@ -20,6 +20,7 @@ TEIでは、案件固有のデータモデルを含む分野固有の知識（�
 - [TEIを初めて知る方へ](docs/for-readers.md)
 - [TEIの考え方](docs/overview.md)
 - [使い始める](docs/getting-started.md)
+- [外から使える入口](docs/public-surface.md)
 - [全体構成](docs/architecture.md)
 - [現在の実装状況](docs/status.md)
 - [設計原則](product/principles/TEI_PRODUCT_PRINCIPLES.md)
@@ -31,6 +32,7 @@ TEIでは、案件固有のデータモデルを含む分野固有の知識（�
 
 - [開発エージェント共通規約](AGENTS.md)
 - [エージェント作業ガイド](docs/agent-development-guide.md)
+- [学習用のSkill](skills/README.md)
 - [開発参加とGit運用の手引き](CONTRIBUTING.md)
 - [plan/ 配下の索引と役割](plan/README.md)
 - [開発知識の蓄積と自律開発](docs/agent-knowledge.md)

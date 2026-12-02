@@ -101,7 +101,8 @@ const (
 var dialogueChannelAuthorityLimits = []string{
 	"dialogue-channel-is-derived-from-the-operation-contract",
 	"dialogue-channel-is-not-execution-authority",
-	"a-slot-name-is-the-same-name-the-cli-input-and-the-api-body-use",
+	"a-slot-name-is-the-same-name-the-screen-input-and-the-api-body-use",
+	"the-cli-names-a-capability-and-its-parameter-names-are-not-slot-names",
 	"unsupported-states-a-gap-and-does-not-mean-the-operation-is-absent",
 }
 
@@ -245,23 +246,31 @@ func dialogueUtterance(channel, template string, slots []string) DialogueUtteran
 // the same contract compare equal.
 func dialogueProjections(channel DialogueChannel) []ChannelProjection {
 	deferred := deferredSlots(channel.Slots)
-	// gui-form is the form material: it says what the operation takes, which is
-	// derivable whether or not anything can execute it. The other four are entry
-	// points that end in execution, so they share the execution precondition.
-	unboundReason := ""
-	if isWriteKind(channel.Kind) && channel.Binding == "" {
-		unboundReason = "no declared capability binds this write, so no channel can execute it yet"
-	}
 
 	gui := ChannelProjection{
 		Channel: dialogueChannelGUIForm,
 		Name:    "tei operation-form -operation " + channel.Operation,
 		Support: dialogueChannelDerived,
 	}
+	// The CLI route for an operation that still has a source is the existing
+	// `view -pattern -command` form, whose -input names are the CAPABILITY's
+	// parameter names. A derived operation ID is not accepted by that command:
+	// measured on reference/model-driven-pattern, `view -command
+	// roster.create.school.class` fails and `-input request=...` names the
+	// capability parameter, not the attribute. So the CLI projection names the
+	// capability when there is one, and says plainly that the derived operation
+	// has no CLI route of its own.
 	cli := ChannelProjection{
 		Channel: dialogueChannelCLI,
-		Name:    "tei view -command " + channel.Operation + " -input <name>=<value>",
+		Name:    channel.Operation,
 		Support: dialogueChannelDerived,
+	}
+	if channel.Binding != "" {
+		cli.Name = "tei view -command " + channel.Binding + " -input <parameter>=<value>"
+		cli.Reason = "the -input names are the capability's parameter names, not the slot names; the operation ID is a derivation, and the CLI runs the capability"
+	} else {
+		cli.Support = dialogueChannelUnsupported
+		cli.Reason = "the derived operation names no capability, so no channel can execute it yet; the CLI runs capabilities rather than derived operation IDs"
 	}
 	httpAPI := ChannelProjection{
 		Channel: dialogueChannelHTTPAPI,
@@ -296,14 +305,17 @@ func dialogueProjections(channel DialogueChannel) []ChannelProjection {
 		voice.Support = dialogueChannelUnsupported
 		voice.Reason = "no confirmed outcome is declared, so a spoken confirmation cannot name what happened"
 	}
-	// An unbound write has no receiver: every channel that would send the request
-	// says so instead of reporting a success that cannot be delivered.
-	if unboundReason != "" {
-		cli.Support, cli.Reason = dialogueChannelUnsupported, unboundReason
-		httpAPI.Support, httpAPI.Reason = dialogueChannelUnsupported, unboundReason
-		natural.Support, natural.Reason = dialogueChannelUnsupported, unboundReason
+	// A derived write with no bound capability is a real gap: the surface says
+	// the operation exists, but nothing declared can run it. Saying "derived"
+	// here would tell a channel to send a request that has no receiver. The cli
+	// projection already carries the more specific reason (it runs capabilities,
+	// and there is none to name), so this block does not overwrite it.
+	if isWriteKind(channel.Kind) && channel.Binding == "" {
+		reason := "no declared capability binds this write, so no channel can execute it yet"
+		httpAPI.Support, httpAPI.Reason = dialogueChannelUnsupported, reason
+		natural.Support, natural.Reason = dialogueChannelUnsupported, reason
 		natural.DeferredSlots = nil
-		voice.Support, voice.Reason = dialogueChannelUnsupported, unboundReason
+		voice.Support, voice.Reason = dialogueChannelUnsupported, reason
 		voice.DeferredSlots = nil
 	}
 	return []ChannelProjection{gui, cli, httpAPI, natural, voice}
