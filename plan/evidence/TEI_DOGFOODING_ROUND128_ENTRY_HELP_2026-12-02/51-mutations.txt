@@ -1,0 +1,5 @@
+M1 remove the entry dispatch (the shipped state)
+   -> FAIL: help exited 2, want 0 (stderr=unknown command "help")
+
+M2 remove the "tei commands" mention
+   -> FAIL: -help does not say tei commands
