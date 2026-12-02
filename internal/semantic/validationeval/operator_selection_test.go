@@ -216,6 +216,59 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 				"value": presentRows("1"),
 			}, wantErr: true},
 		},
+		// tei.number.every-at-least asks the question tei.number.at-most asks,
+		// read from the other side: every row's value is at least its own
+		// floor. Its expectations are the rows and the answer the contract
+		// states for them, written from the two columns below.
+		"tei.number.every-at-least": {
+			{name: "every value at least its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2", "0"),
+				"floor": presentRows("1", "1", "0"),
+			}, want: validationeval.TriYes},
+			{name: "one value below its own floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0"),
+				"floor": presentRows("1", "1"),
+			}, want: validationeval.TriNo},
+			// Equality holds: a value on its floor is not a counterexample.
+			{name: "a value on its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("5"),
+				"floor": presentRows("5"),
+			}, want: validationeval.TriYes},
+			// A later, lower floor does not hide the earlier row that left its
+			// own floor: the comparison is row against row.
+			{name: "a later floor hides an earlier one", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("2", "1"),
+				"floor": presentRows("5", "-100"),
+			}, want: validationeval.TriNo},
+			{name: "a row below its floor and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(0, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+				"floor": presentRows("1", "1"),
+			}, want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+				"floor": presentRows("1"),
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+				"floor": presentRows("1"),
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "floor": {},
+			}, want: validationeval.TriYes},
+			{name: "columns of different lengths", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2"),
+				"floor": presentRows("100"),
+			}, wantErr: true},
+			{name: "no value input", rows: map[string][]validationeval.NumberReading{
+				"floor": presentRows("1"),
+			}, wantErr: true},
+			{name: "no floor input", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1"),
+			}, wantErr: true},
+		},
 	}
 	multiInputWant := map[string][]struct {
 		name    string
@@ -233,6 +286,23 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "a negative limit", values: map[string]*big.Rat{"value": big.NewRat(-2, 1), "limit": big.NewRat(-1, 1)}, want: true},
 			{name: "no value input", values: map[string]*big.Rat{"limit": big.NewRat(10, 1)}, wantErr: true},
 			{name: "no limit input", values: map[string]*big.Rat{"value": big.NewRat(1, 1)}, wantErr: true},
+		},
+
+		// tei.number.at-least asks the question tei.number.at-most asks, read
+		// from the other side: is the value at least its floor? Its
+		// expectations are the two values and the answer the contract states
+		// for them.
+		"tei.number.at-least": {
+			{name: "value above its floor", values: map[string]*big.Rat{"value": big.NewRat(11, 1), "floor": big.NewRat(10, 1)}, want: true},
+			{name: "value on its floor", values: map[string]*big.Rat{"value": big.NewRat(10, 1), "floor": big.NewRat(10, 1)}, want: true},
+			{name: "value below its floor", values: map[string]*big.Rat{"value": big.NewRat(9, 1), "floor": big.NewRat(10, 1)}, want: false},
+			// A negative floor is a floor like any other: -2 is below -1.
+			{name: "a negative floor", values: map[string]*big.Rat{"value": big.NewRat(-2, 1), "floor": big.NewRat(-1, 1)}, want: false},
+			{name: "a value above a negative floor", values: map[string]*big.Rat{"value": big.NewRat(0, 1), "floor": big.NewRat(-1, 1)}, want: true},
+			// A floor of one tenth is not zero, so one hundredth is below it.
+			{name: "fractions are compared as written", values: map[string]*big.Rat{"value": big.NewRat(1, 100), "floor": big.NewRat(1, 10)}, want: false},
+			{name: "no value input", values: map[string]*big.Rat{"floor": big.NewRat(10, 1)}, wantErr: true},
+			{name: "no floor input", values: map[string]*big.Rat{"value": big.NewRat(1, 1)}, wantErr: true},
 		},
 
 		"tei.number.within": {
@@ -916,4 +986,35 @@ func TestEveryAtMostReadsAbsentValuesUnderTheMappingItKnows(t *testing.T) {
 // anyPair builds the two inputs the shipped `tei.any.same-as` reads.
 func anyPair(value, other semantic.OperatorValue) map[string]semantic.OperatorValue {
 	return map[string]semantic.OperatorValue{"value": value, "other": other}
+}
+
+// The lower-bound pair reads the same `zero` name its upper-bound siblings read,
+// in both the one-record and the row form (decision section 8.7). A name either
+// implementation does not state is refused, so an absence keeps its own reason
+// instead of becoming a value nobody declared.
+func TestAtLeastReadsAbsentValuesUnderTheMappingItKnows(t *testing.T) {
+	for _, id := range []string{"tei.number.at-least", "tei.number.every-at-least"} {
+		t.Run(id, func(t *testing.T) {
+			var found bool
+			for _, available := range validationeval.BuiltinImplementations() {
+				if available.ID != id {
+					continue
+				}
+				found = true
+				if available.Absent == nil {
+					t.Fatalf("%s states no mapping reader", id)
+				}
+				zero, ok := available.Absent("zero")
+				if !ok || zero.Sign() != 0 {
+					t.Fatalf("%s: zero=%v ok=%v, want the value zero", id, zero, ok)
+				}
+				if _, ok := available.Absent("open"); ok {
+					t.Fatalf("%s read a mapping it does not state", id)
+				}
+			}
+			if !found {
+				t.Fatalf("%s is not a shipped implementation", id)
+			}
+		})
+	}
 }
