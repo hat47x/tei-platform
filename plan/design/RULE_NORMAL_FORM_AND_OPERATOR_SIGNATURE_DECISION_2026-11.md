@@ -944,4 +944,6 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **この変更が変えないもの**：上側の `at-most` 族、`within` 族、他の型（`date`・`text`・`truth`・`any`・`presence`）の実装と試験、`Coverage` と `refutes on some rows` の合成規則、`absent as` の決定（§8.7）。新しい欄・新しい言語語・新しい評価経路・第二のExpected正本・専用Hostは足していない。
 
-**確かめていないこと**：`operation-contract` と `rule-constraint-plan` が新しい実装IDから何を導出するかは確認していない。下限と上限を一度に述べる記法（`floor <= value <= ceiling` を一つの演算子で）は無く、`within` を2入力に縮める案も採っていない。Studio画面と生成Webでの表示は未確認である。
+**`operation-contract` と `rule-constraint-plan` は変わらない（実測）**：両者は `semantic.Validation` の種別・属性・関係だけを読み、**実装IDから何も導出していない**（`ruleFor` は `Kind`・`Attribute`・`Relation` を写すだけ、`PlanRulePhysicalEnforcement` は `relation-unique` だけを扱う）。参照Workspaceに対して両方のバイナリで `rule-constraint-plan` を実行し、出力が `main` のビルドと**バイト一致**することを確かめた。新しい実装を足しても、操作契約と制約計画の出力は動かない。
+
+**確かめていないこと**：下限と上限を一度に述べる記法（`floor <= value <= ceiling` を一つの演算子で）は無く、`within` を2入力に縮める案も採っていない。Studio画面と生成Webでの表示は未確認である。
