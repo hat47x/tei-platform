@@ -2,7 +2,7 @@ import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
-import {describeField, OPERATION_CALLS, planOperationForm, planOperationSurface} from "./operation-form.mjs";
+import {describeField, OPERATION_CALLS, planApplicationScreen, planOperationForm, planOperationSurface} from "./operation-form.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
 const workspace = document.querySelector("#workspace");
@@ -40,6 +40,7 @@ const actions = ["catalog", "validate", "inspect"].map((id) => document.getEleme
 const operationIDInput = document.querySelector("#operation-id");
 const viewOperationSurfaceButton = document.querySelector("#view-operation-surface");
 const viewOperationFormButton = document.querySelector("#view-operation-form");
+const viewApplicationScreenButton = document.querySelector("#view-application-screen");
 const operationsState = document.querySelector("#operations-state");
 const operationsOutput = document.querySelector("#operations-output");
 const operationLaneScope = createPreviewScope();
@@ -210,6 +211,7 @@ function updateOperationsButtons() {
   const disabled = !selectedID() || operationLaneBusy;
   viewOperationSurfaceButton.disabled = disabled;
   viewOperationFormButton.disabled = disabled || !operationIDInput.value.trim();
+  viewApplicationScreenButton.disabled = disabled || !applicationInput.value.trim();
 }
 function invalidateOperations() {
   operationLaneScope.reset();
@@ -342,7 +344,93 @@ function renderOperationForm(plan) {
   for (const limit of plan.limits) text(limits, "li", limit);
   operationsOutput.appendChild(limits);
 }
-// The two operation-surface entrances are addressed directly rather than through
+// renderApplicationScreen shows the composed screens: which operations are
+// placed on which target, and which moves the screens offer. Placement is the
+// composition's, not this renderer's: an operation the composition did not place
+// is listed under 未配置 with its reason instead of being shown as available.
+function renderApplicationScreen(plan) {
+  operationsOutput.replaceChildren();
+  const meta = document.createElement("table");
+  const metaHead = document.createElement("tr");
+  for (const label of ["application", "effect", "画面数", "遷移数", "未配置"]) text(metaHead, "th", label);
+  meta.appendChild(metaHead);
+  const metaRow = document.createElement("tr");
+  for (const value of [
+    plan.application,
+    plan.effect,
+    plan.screens.length,
+    plan.navigation.length,
+    plan.unplaced.length,
+  ]) text(metaRow, "td", value);
+  meta.appendChild(metaRow);
+  operationsOutput.appendChild(meta);
+
+  for (const group of plan.screens) {
+    text(operationsOutput, "h3", group.title + "（" + group.kind + "）");
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const label of ["操作", "種別", "入力項目", "確定結果", "規則", "実行結線"]) text(head, "th", label);
+    table.appendChild(head);
+    for (const operation of group.operations) {
+      const row = document.createElement("tr");
+      text(row, "td", operation.id);
+      text(row, "td", operation.kind);
+      text(row, "td", operation.form ? operation.form.fields.map((field) => field.name).join(", ") : "");
+      text(row, "td", operation.form ? operation.form.actions.map((action) => action.outcome).join(", ") : "");
+      text(row, "td", operation.form ? operation.form.rules.map((rule) => rule.rule).join(", ") : "");
+      // A binding names the capability that would execute the operation. An
+      // empty value is reported as 未結線 rather than hidden, because a screen
+      // that shows a write with no executor is showing a contract only.
+      text(row, "td", operation.binding || "未結線");
+      if (operation.binding) row.setAttribute("data-bound", "true");
+      table.appendChild(row);
+    }
+    table.setAttribute("aria-label", group.target + " の画面");
+    operationsOutput.appendChild(table);
+
+    if (group.writeOperations.length) {
+      const note = document.createElement("p");
+      note.textContent = "書込み操作 " + group.writeOperations.length +
+        " 件。結線の有無にかかわらず、この画面は実行権限を持ちません。";
+      operationsOutput.appendChild(note);
+    }
+  }
+
+  if (plan.navigation.length) {
+    text(operationsOutput, "h3", "画面の遷移");
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const label of ["開始", "終了", "種別", "表示"]) text(head, "th", label);
+    table.appendChild(head);
+    for (const transition of plan.navigation) {
+      const row = document.createElement("tr");
+      for (const value of [transition.from, transition.to, transition.kind, transition.label]) text(row, "td", value);
+      table.appendChild(row);
+    }
+    table.setAttribute("aria-label", "画面の遷移");
+    operationsOutput.appendChild(table);
+  }
+
+  if (plan.unplaced.length) {
+    text(operationsOutput, "h3", "未配置の操作");
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const label of ["操作", "種別", "理由"]) text(head, "th", label);
+    table.appendChild(head);
+    for (const entry of plan.unplaced) {
+      const row = document.createElement("tr");
+      for (const value of [entry.operation, entry.kind, entry.reason]) text(row, "td", value);
+      table.appendChild(row);
+    }
+    operationsOutput.appendChild(table);
+  }
+
+  text(operationsOutput, "h3", "投影の制限");
+  const limits = document.createElement("ul");
+  for (const limit of plan.limits) text(limits, "li", limit);
+  operationsOutput.appendChild(limits);
+}
+// The operation entrances are addressed directly rather than through
 // client.mjs: that file is byte-pinned by tools/reference-studio-static-composition
 // as part of a qualified Studio source closure, so adding a name there would
 // invalidate an unrelated exact-source qualification. The envelope check below is
@@ -362,7 +450,7 @@ async function callOperation(methodName, ...args) {
     return {ok: false, failure: {code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable"}};
   }
 }
-async function runOperations(label, action, plan) {
+async function runOperations(label, action, plan, render) {
   const id = selectedID();
   if (!id || operationLaneBusy) return;
   operationLaneBusy = true;
@@ -381,8 +469,7 @@ async function runOperations(label, action, plan) {
         return;
       }
       operationsState.textContent = label + "：導出結果";
-      if (planned.targets) renderOperationSurface(planned);
-      else renderOperationForm(planned);
+      render(planned);
     },
     () => { operationsState.textContent = "失敗: HOST_TRANSPORT_FAILURE"; operationsOutput.replaceChildren(); });
   if (current) {
@@ -406,6 +493,12 @@ workspace.addEventListener("change", () => {
 });
 xeadPath.addEventListener("input", invalidatePreview);
 operationIDInput.addEventListener("input", invalidateOperations);
+// The application ID names the screen's subject and every operation ID under it,
+// so editing it invalidates the operation lane as well as the view.
+applicationInput.addEventListener("input", () => {
+  invalidateOperations();
+  updateOperationsButtons();
+});
 for (const input of [applicationInput, patternInput, packageInput]) {
   input.addEventListener("input", invalidateView);
 }
@@ -452,11 +545,19 @@ viewOperationSurfaceButton.addEventListener("click", () => runOperations(
   "操作面",
   (id) => callOperation(OPERATION_CALLS.surface, id, applicationInput.value.trim()),
   planOperationSurface,
+  renderOperationSurface,
 ));
 viewOperationFormButton.addEventListener("click", () => runOperations(
   "入力項目",
   (id) => callOperation(OPERATION_CALLS.form, id, applicationInput.value.trim(), operationIDInput.value.trim()),
   planOperationForm,
+  renderOperationForm,
+));
+viewApplicationScreenButton.addEventListener("click", () => runOperations(
+  "画面構成",
+  (id) => callOperation(OPERATION_CALLS.screen, id, applicationInput.value.trim()),
+  planApplicationScreen,
+  renderApplicationScreen,
 ));
 for (const action of actions) {
   action.addEventListener("click", async () => {

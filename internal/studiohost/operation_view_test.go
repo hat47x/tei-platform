@@ -281,6 +281,141 @@ func TestOperationFormRequiresBothIdentifiers(t *testing.T) {
 	}
 }
 
+// ViewApplicationScreen places the application's operations on screens and names
+// the moves between them. The expectation is written from the reference
+// workspace's declarations: sales.order and sales.order_line each have a
+// persistence mapping, so each becomes one maintenance screen holding
+// list/read/create/update in that vertical order, and the list of each leads to
+// its record.
+func TestApplicationScreenPlacesEveryDerivedOperation(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := host.ViewApplicationScreen("workspace-1", "order_entry")
+	if !response.OK || response.Failure != nil || response.Value == nil {
+		t.Fatalf("screen=%+v failure=%+v", response, response.Failure)
+	}
+	screen := response.Value
+	if screen.SchemaVersion != "tei.operations.application-screen/v0" {
+		t.Fatalf("schemaVersion=%q", screen.SchemaVersion)
+	}
+	if screen.Effect != "read-only" || screen.Application != "order_entry" {
+		t.Fatalf("effect=%q application=%q", screen.Effect, screen.Application)
+	}
+
+	byTarget := map[string][]string{}
+	for _, group := range screen.Screens {
+		if group.Title == "" {
+			t.Fatalf("screen %s has no reader-facing title", group.Target)
+		}
+		for _, operation := range group.Operations {
+			byTarget[string(group.Target)] = append(byTarget[string(group.Target)], operation.Kind)
+			// Every placed operation carries its own form: the renderer must not
+			// need a second request to show the fields of what it placed.
+			if operation.Form.SchemaVersion != "tei.operations.operation-form/v0" {
+				t.Fatalf("%s carries form schema %q", operation.ID, operation.Form.SchemaVersion)
+			}
+			if operation.Form.Operation != operation.ID {
+				t.Fatalf("%s carries the form of %s", operation.ID, operation.Form.Operation)
+			}
+			if operation.Form.Effect != "read-only" {
+				t.Fatalf("%s form claims effect %q", operation.ID, operation.Form.Effect)
+			}
+		}
+	}
+	for target, want := range map[string][]string{
+		"sales.order":      {"list", "read", "create", "update"},
+		"sales.order_line": {"list", "read", "create", "update"},
+	} {
+		got := byTarget[target]
+		if len(got) != len(want) {
+			t.Fatalf("%s placed %v, want %v", target, got, want)
+		}
+		for i, kind := range want {
+			if got[i] != kind {
+				t.Fatalf("%s placed %v in this vertical order, want %v", target, got, want)
+			}
+		}
+	}
+
+	// The list of a Data leads to that Data's record. Both targets declare both
+	// operations, so both transitions must exist, and each must name operations
+	// the composition actually placed.
+	placed := map[string]bool{}
+	for _, group := range screen.Screens {
+		for _, operation := range group.Operations {
+			placed[operation.ID] = true
+		}
+	}
+	transitions := map[string]bool{}
+	for _, transition := range screen.Navigation {
+		if transition.Kind != "list-to-record" || transition.Label == "" {
+			t.Fatalf("transition %+v is not a labelled list-to-record move", transition)
+		}
+		if !placed[transition.From] || !placed[transition.To] {
+			t.Fatalf("transition %+v names an operation that is not placed", transition)
+		}
+		transitions[transition.From+" -> "+transition.To] = true
+	}
+	for _, want := range []string{
+		"order_entry.list.sales.order -> order_entry.read.sales.order",
+		"order_entry.list.sales.order_line -> order_entry.read.sales.order_line",
+	} {
+		if !transitions[want] {
+			t.Fatalf("the screen does not offer %q: %v", want, sortedKeys(transitions))
+		}
+	}
+
+	// The surface must state what placement is not.
+	assertAuthorityLimit(t, screen.AuthorityLimits, "screen-is-not-execution-authority")
+	assertAuthorityLimit(t, screen.AuthorityLimits, "placement-does-not-create-an-operation")
+}
+
+// An Application the World does not declare must be refused, not answered with an
+// empty screen that reads like "this application has no operations".
+func TestApplicationScreenRefusesAnUndeclaredApplication(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, application := range []string{"", "  ", "no_such_application", "order_entry.missing"} {
+		response := host.ViewApplicationScreen("workspace-1", application)
+		if response.OK || response.Value != nil || response.Failure == nil {
+			t.Fatalf("application %q received a screen: %+v", application, response)
+		}
+		want := "APPLICATION_NOT_DECLARED"
+		if strings.TrimSpace(application) == "" {
+			want = "INVALID_ARGUMENT"
+		}
+		if response.Failure.Code != want {
+			t.Fatalf("application %q code=%s, want %s", application, response.Failure.Code, want)
+		}
+		// Both refusals are requests the caller can change, not host failures.
+		if response.Failure.Kind != "business_rejection" || response.Failure.Retryable != "not_retryable" {
+			t.Fatalf("application %q classified kind=%q retryable=%q",
+				application, response.Failure.Kind, response.Failure.Retryable)
+		}
+		if response.Failure.EffectUnknown {
+			t.Fatalf("application %q reports an unknown effect; nothing ran", application)
+		}
+	}
+}
+
+// The screen entrance keeps the same workspace allowlist the other entrances do.
+func TestApplicationScreenKeepsTheWorkspaceAllowlist(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"workspace-2", "", "../workspace"} {
+		response := host.ViewApplicationScreen(id, "order_entry")
+		if response.OK || response.Value != nil || response.Failure == nil || response.Failure.Code != "WORKSPACE_NOT_ALLOWED" {
+			t.Fatalf("screen accepted workspace %q: %+v", id, response)
+		}
+	}
+}
+
 func TestOperationEntrancesKeepTheWorkspaceAllowlist(t *testing.T) {
 	host, err := NewReadOnly([]string{referenceWorkspace(t)})
 	if err != nil {
@@ -529,6 +664,134 @@ func operationKindsInGo(t *testing.T, dir string) []string {
 	return out
 }
 
+// The screen composition has its own closed vocabularies: the shape of a screen,
+// the kind of a transition, and the vertical order operations take. They are
+// closed lists in assets/operation-form.mjs, and a value the Go composition starts
+// emitting but the screen does not map would render as an unknown shape or leave
+// an operation unplaced with no reason. This reads both sources.
+func TestTheScreenMapsEveryScreenVocabularyTheCompositionEmits(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	goPath := filepath.Join(root, "internal", "operations", "application_screen.go")
+	mjsPath := filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs")
+
+	// The screen shapes are the string returns of screenKind.
+	goScreenKinds := screenKindsInGo(t, goPath)
+	if len(goScreenKinds) == 0 {
+		t.Fatal("no screen kind found in the composition: the reader is broken")
+	}
+	mappedScreens := kindsInMJS(t, mjsPath, "SCREEN_KINDS")
+	for _, kind := range goScreenKinds {
+		if !mappedScreens[kind] {
+			t.Errorf("the composition emits screen kind %q and SCREEN_KINDS does not list it", kind)
+		}
+	}
+	for kind := range mappedScreens {
+		if !contains(goScreenKinds, kind) {
+			t.Errorf("SCREEN_KINDS lists %q that the composition does not emit", kind)
+		}
+	}
+
+	// The transition kinds are the Kind: literals navigationFor sets.
+	goTransitions := matchQuoted(t, readFile(t, goPath), `Kind:\s+"(list-to-record|record-to-collection)"`)
+	if len(goTransitions) == 0 {
+		t.Fatal("no transition kind found in the composition")
+	}
+	mappedTransitions := kindsInMJS(t, mjsPath, "TRANSITION_KINDS")
+	for _, kind := range goTransitions {
+		if !mappedTransitions[kind] {
+			t.Errorf("the composition emits transition kind %q and TRANSITION_KINDS does not list it", kind)
+		}
+	}
+	for kind := range mappedTransitions {
+		if !contains(goTransitions, kind) {
+			t.Errorf("TRANSITION_KINDS lists %q that the composition does not emit", kind)
+		}
+	}
+
+	// The vertical order must be the composition's screenOrder, in the same order:
+	// a reordered list would place a screen's operations in an order the
+	// composition never stated.
+	goOrder := screenOrderInGo(t, goPath)
+	mjsOrder := orderedInMJS(t, mjsPath, "SCREEN_ORDER")
+	if len(goOrder) == 0 || len(mjsOrder) == 0 {
+		t.Fatalf("screen order is not readable from both sources: go=%v js=%v", goOrder, mjsOrder)
+	}
+	if strings.Join(goOrder, ",") != strings.Join(mjsOrder, ",") {
+		t.Fatalf("screen order disagrees: composition %v, screen %v", goOrder, mjsOrder)
+	}
+	// Every operation kind the surface derives must be placeable, or the screen
+	// would report the operation as unplaced with no way to draw it.
+	operationsPath := filepath.Join(root, "internal", "operations")
+	for _, kind := range operationKindsInGo(t, operationsPath) {
+		if !contains(goOrder, kind) {
+			t.Errorf("the surface derives operation kind %q and the screen order does not place it", kind)
+		}
+	}
+}
+
+// screenKindsInGo reads the string returns of screenKind. It is limited to that
+// function so other string returns in the file are not mistaken for shapes.
+func screenKindsInGo(t *testing.T, path string) []string {
+	t.Helper()
+	body := string(readFile(t, path))
+	start := strings.Index(body, "func screenKind(")
+	if start < 0 {
+		t.Fatal("screenKind is not in application_screen.go")
+	}
+	end := strings.Index(body[start:], "\nfunc ")
+	if end < 0 {
+		end = len(body) - start
+	}
+	return matchQuoted(t, []byte(body[start:start+end]), `return\s+"([a-z-]+)"`)
+}
+
+// screenOrderInGo reads the screenOrder literal in declaration order.
+func screenOrderInGo(t *testing.T, path string) []string {
+	t.Helper()
+	body := string(readFile(t, path))
+	match := regexp.MustCompile(`(?s)screenOrder\s*=\s*\[\]string\{(.*?)\}`).FindStringSubmatch(body)
+	if match == nil {
+		t.Fatal("screenOrder is not in application_screen.go")
+	}
+	// Read the literals in source order: matchQuoted sorts, and the vertical
+	// order is exactly what this check must compare.
+	var out []string
+	for _, sub := range regexp.MustCompile(`"([a-z_]+)"`).FindAllStringSubmatch(match[1], -1) {
+		out = append(out, sub[1])
+	}
+	return out
+}
+
+// orderedInMJS reads one frozen list preserving its declared order.
+func orderedInMJS(t *testing.T, path, name string) []string {
+	t.Helper()
+	body := string(readFile(t, path))
+	pattern := `(?s)` + regexp.QuoteMeta(name) + `\s*=\s*Object\.freeze\(\[(.*?)\]\)`
+	match := regexp.MustCompile(pattern).FindStringSubmatch(body)
+	if match == nil {
+		t.Fatalf("%s is not readable from assets/operation-form.mjs", name)
+	}
+	// Read the literals directly in source order: matchQuoted sorts, and a
+	// reordered list is exactly what this check must notice.
+	var out []string
+	for _, sub := range regexp.MustCompile(`"([a-z_]+)"`).FindAllStringSubmatch(match[1], -1) {
+		out = append(out, sub[1])
+	}
+	return out
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
 // kindsInMJS reads one closed vocabulary list from the screen's mapping module.
 func kindsInMJS(t *testing.T, path, name string) map[string]bool {
 	t.Helper()
@@ -556,58 +819,4 @@ func sortedKeys(values map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func TestApplicationScreenHostUsesPlacedOperationsOnly(t *testing.T) {
-	host, err := NewReadOnly([]string{referenceWorkspace(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := host.ViewApplicationScreen("workspace-1", "order_entry")
-	if !response.OK || response.Value == nil || response.Failure != nil {
-		t.Fatalf("screen=%+v", response)
-	}
-	screen := response.Value
-	if screen.Application != "order_entry" || screen.Effect != "read-only" {
-		t.Fatalf("unexpected projection: %+v", screen)
-	}
-	placed := map[string]bool{}
-	for _, group := range screen.Screens {
-		for _, op := range group.Operations {
-			if op.Form.Operation != op.ID || op.Form.Effect != "read-only" {
-				t.Fatalf("unexpected form: %+v", op)
-			}
-			if placed[op.ID] {
-				t.Fatalf("operation placed more than once: %s", op.ID)
-			}
-			placed[op.ID] = true
-		}
-	}
-	if !placed["order_entry.list.sales.order"] || !placed["order_entry.read.sales.order"] {
-		t.Fatal("missing order list or record")
-	}
-	for _, edge := range screen.Navigation {
-		if !placed[edge.From] || !placed[edge.To] {
-			t.Fatalf("navigation references an unplaced operation: %+v", edge)
-		}
-	}
-	assertAuthorityLimit(t, screen.AuthorityLimits, "screen-is-not-execution-authority")
-}
-
-func TestApplicationScreenHostRejectsInvalidSelections(t *testing.T) {
-	host, err := NewReadOnly([]string{referenceWorkspace(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct{ workspace, app, code string }{
-		{"workspace-2", "order_entry", "WORKSPACE_NOT_ALLOWED"},
-		{"workspace-1", "", "INVALID_ARGUMENT"},
-		{"workspace-1", "Bad-ID", "INVALID_ARGUMENT"},
-		{"workspace-1", "unknown_app", "APPLICATION_NOT_DERIVED"},
-	} {
-		r := host.ViewApplicationScreen(tc.workspace, tc.app)
-		if r.OK || r.Value != nil || r.Failure == nil || r.Failure.Code != tc.code || r.Failure.EffectUnknown {
-			t.Fatalf("selection %+v: %+v", tc, r)
-		}
-	}
 }

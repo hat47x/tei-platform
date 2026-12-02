@@ -74,11 +74,10 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	// no Workbench entry yet, so it is named here instead of adding a dead UI
 	// binding. Adding a name to this list without saying why is not allowed.
 	goFacingOnly := map[string]string{
-		// InspectSubjectAtSnapshot is named by the shared JS port; the
-		// product UI action and Windows acceptance remain separate work.
+		"InspectSubjectAtSnapshot": "read-only reinspection precondition; Workbench UI integration requires its own embedded bundle qualification",
 		"OpenShoDocument":          "relays a draft into the real SHO document CLI; no Workbench entry yet",
 		"ResumeShoDocument":        "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
-		// The operation-surface and form projections are called by assets/main.js
+		// The two operation-surface projections are called by assets/main.js
 		// directly, not through client.mjs. client.mjs is part of a byte-pinned
 		// Studio source closure (tools/reference-studio-static-composition), so a
 		// name added there would invalidate an exact-source qualification that has
@@ -87,7 +86,7 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		// same {ok,value} envelope check client.mjs performs.
 		"ViewOperationSurface":  "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
 		"ViewOperationForm":     "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
-		"ViewApplicationScreen": "read projection reserved in OPERATION_CALLS; panel consumer pending; client.mjs is byte-pinned",
+		"ViewApplicationScreen": "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {

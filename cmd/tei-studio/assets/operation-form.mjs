@@ -316,3 +316,158 @@ export function describeField(field) {
   if (field.role === "detail-set") parts.push("明細集合");
   return parts.join(" / ");
 }
+
+// SCREEN_KINDS is the closed set of screen shapes the composition reports.
+// maintenance has writable operations, collection has a detail-set save,
+// read-only has only a list, record has neither.
+export const SCREEN_KINDS = Object.freeze(["maintenance", "collection", "read-only", "record"]);
+
+// TRANSITION_KINDS is the closed set of moves the composition offers.
+export const TRANSITION_KINDS = Object.freeze(["list-to-record", "record-to-collection"]);
+
+// SCREEN_ORDER is the vertical order operations take on one screen. An operation
+// whose kind is not here must be reported as unplaced, not dropped.
+export const SCREEN_ORDER = Object.freeze(["list", "read", "create", "update", "save_collection"]);
+
+const SCREEN_AUTHORITY_LIMIT = "screen-is-not-execution-authority";
+
+// planApplicationScreen turns the composed application screen into what a
+// renderer needs: one group per target Data, the operations in vertical order,
+// and the transitions between them.
+//
+// The composition already placed the operations; this function does not reorder
+// or re-place them. What it adds is the checks a renderer would otherwise have
+// to make for itself: an operation kind outside SCREEN_ORDER, a transition that
+// names an operation no screen carries, and a screen whose kind disagrees with
+// the operations it holds.
+export function planApplicationScreen(screen) {
+  const problems = [];
+  if (!screen || typeof screen !== "object") {
+    return {ok: false, problems: ["MISSING_SCREEN"], screens: [], navigation: [], unplaced: [], limits: []};
+  }
+  if (valueOf(screen.effect) !== "read-only") problems.push("SCREEN_CLAIMS_EFFECT");
+  if (!valueOf(screen.application)) problems.push("MISSING_APPLICATION");
+
+  const screens = [];
+  const placed = new Map();
+  for (const raw of Array.isArray(screen.screens) ? screen.screens : []) {
+    if (!raw || typeof raw !== "object") {
+      problems.push("INVALID_SCREEN");
+      continue;
+    }
+    const target = valueOf(raw.target);
+    if (!target) {
+      problems.push("SCREEN_WITHOUT_TARGET");
+      continue;
+    }
+    const kind = valueOf(raw.kind);
+    if (!SCREEN_KINDS.includes(kind)) problems.push(`UNKNOWN_SCREEN_KIND:${target}:${kind}`);
+    const operations = [];
+    let previousRank = -1;
+    for (const rawOperation of Array.isArray(raw.operations) ? raw.operations : []) {
+      if (!rawOperation || typeof rawOperation !== "object") {
+        problems.push(`INVALID_SCREEN_OPERATION:${target}`);
+        continue;
+      }
+      const id = valueOf(rawOperation.id);
+      const operationKind = valueOf(rawOperation.kind);
+      if (!id) {
+        problems.push(`SCREEN_OPERATION_WITHOUT_ID:${target}`);
+        continue;
+      }
+      if (placed.has(id)) problems.push(`OPERATION_PLACED_TWICE:${id}`);
+      placed.set(id, target);
+      const rank = SCREEN_ORDER.indexOf(operationKind);
+      if (rank < 0) {
+        problems.push(`OPERATION_KIND_NOT_IN_SCREEN_ORDER:${id}:${operationKind}`);
+      } else if (rank < previousRank) {
+        // The composition promises a fixed vertical order; a screen that breaks
+        // it would render operations in an order nothing states.
+        problems.push(`SCREEN_ORDER_VIOLATED:${target}:${operationKind}`);
+      } else {
+        previousRank = rank;
+      }
+      // Every placed operation carries its own form, so the renderer needs no
+      // second request to show the fields of the operation it places.
+      const form = rawOperation.form;
+      const plannedForm = form && typeof form === "object" ? planOperationForm(form) : null;
+      if (plannedForm && !plannedForm.ok) {
+        for (const problem of plannedForm.problems) problems.push(`FORM:${id}:${problem}`);
+      }
+      operations.push({
+        id,
+        kind: operationKind,
+        binding: valueOf(rawOperation.binding),
+        form: plannedForm,
+      });
+    }
+    // The screen kind must agree with the operations actually placed. A screen
+    // labelled read-only that carries a create would tell a reader no write
+    // exists here.
+    const expected = expectedScreenKind(operations.map((operation) => operation.kind));
+    if (kind && expected && kind !== expected) {
+      problems.push(`SCREEN_KIND_MISMATCH:${target}:${kind}!==${expected}`);
+    }
+    screens.push({
+      target,
+      title: valueOf(raw.title) || target,
+      kind,
+      operations,
+      hasRead: operations.some((operation) => operation.kind === "read"),
+      writeOperations: operations.filter((operation) => WRITE_KINDS.includes(operation.kind)),
+    });
+  }
+
+  const navigation = [];
+  for (const raw of Array.isArray(screen.navigation) ? screen.navigation : []) {
+    if (!raw || typeof raw !== "object") {
+      problems.push("INVALID_TRANSITION");
+      continue;
+    }
+    const from = valueOf(raw.from);
+    const to = valueOf(raw.to);
+    const kind = valueOf(raw.kind);
+    if (!TRANSITION_KINDS.includes(kind)) {
+      problems.push(`UNKNOWN_TRANSITION_KIND:${kind}`);
+      continue;
+    }
+    // A transition to an operation nothing places is a dead link on a screen.
+    if (!placed.has(from)) problems.push(`TRANSITION_FROM_UNPLACED:${from}`);
+    if (!placed.has(to)) problems.push(`TRANSITION_TO_UNPLACED:${to}`);
+    navigation.push({from, to, kind, label: valueOf(raw.label)});
+  }
+
+  const unplaced = [];
+  for (const raw of Array.isArray(screen.unplaced) ? screen.unplaced : []) {
+    if (!raw || typeof raw !== "object") {
+      problems.push("INVALID_UNPLACED");
+      continue;
+    }
+    const reason = valueOf(raw.reason);
+    if (!reason) problems.push(`UNPLACED_WITHOUT_REASON:${valueOf(raw.operation)}`);
+    unplaced.push({operation: valueOf(raw.operation), kind: valueOf(raw.kind), reason});
+  }
+
+  const limits = strings(screen.authorityLimits);
+  if (!limits.includes(SCREEN_AUTHORITY_LIMIT)) problems.push("MISSING_AUTHORITY_LIMIT");
+
+  return {
+    ok: problems.length === 0,
+    problems,
+    application: valueOf(screen.application),
+    effect: valueOf(screen.effect),
+    screens,
+    navigation,
+    unplaced,
+    limits,
+  };
+}
+
+// expectedScreenKind recomputes the composition's own rule from the operations a
+// screen holds, so a stale label is detected instead of shown.
+function expectedScreenKind(kinds) {
+  if (kinds.includes("save_collection")) return "collection";
+  if (kinds.some((kind) => WRITE_KINDS.includes(kind))) return "maintenance";
+  if (kinds.includes("list")) return "read-only";
+  return "record";
+}

@@ -11,8 +11,12 @@ import {
   CONTROL_KINDS,
   FIELD_ROLES,
   OPERATION_KINDS,
+  SCREEN_KINDS,
+  SCREEN_ORDER,
+  TRANSITION_KINDS,
   WRITE_KINDS,
   describeField,
+  planApplicationScreen,
   planOperationForm,
   planOperationSurface,
 } from "../assets/operation-form.mjs";
@@ -384,4 +388,143 @@ test("surface accepts the Go collection kind and rejects unattended collection w
   assert.equal(planOperationSurface(fixture).ok, true);
   const rejected = planOperationSurface({...fixture, operations: [{...operation, autonomy: "unattended"}], summary: {...fixture.summary, unattended: 1}});
   assert.ok(rejected.problems.includes("UNATTENDED_WRITE:roster.save_collection.school.course"));
+});
+
+
+// ---- application screen plan ----
+
+function screenFixture(overrides = {}) {
+  const listForm = createForm({kind: "list", operation: "app.list.sales.order", fields: []});
+  const readForm = createForm({kind: "read", operation: "app.read.sales.order", fields: [{name: "order_id", label: "orderId", control: "text", required: true, readOnly: true, key: true}]});
+  const newForm = createForm({kind: "create", operation: "app.create.sales.order"});
+  return {
+    schemaVersion: "tei.operations.application-screen/v0",
+    effect: "read-only",
+    application: "app",
+    screens: [{
+      target: "sales.order",
+      title: "Order",
+      kind: "maintenance",
+      operations: [
+        {id: "app.list.sales.order", kind: "list", form: listForm},
+        {id: "app.read.sales.order", kind: "read", form: readForm},
+        {id: "app.create.sales.order", kind: "create", form: newForm},
+      ],
+    }],
+    navigation: [
+      {from: "app.list.sales.order", to: "app.read.sales.order", kind: "list-to-record", label: "Orderを一つ開く"},
+    ],
+    unplaced: [],
+    authorityLimits: [
+      "screen-is-composed-from-operation-forms-only",
+      "screen-is-not-execution-authority",
+      "placement-does-not-create-an-operation",
+    ],
+    ...overrides,
+  };
+}
+
+test("screen vocabularies are the ones the Go composition emits", () => {
+  assert.deepEqual([...SCREEN_KINDS], ["maintenance", "collection", "read-only", "record"]);
+  assert.deepEqual([...TRANSITION_KINDS], ["list-to-record", "record-to-collection"]);
+  assert.deepEqual([...SCREEN_ORDER], ["list", "read", "create", "update", "save_collection"]);
+});
+
+test("screen plan groups placed operations by target and keeps the navigation", () => {
+  const plan = planApplicationScreen(screenFixture());
+  assert.equal(plan.ok, true, plan.problems);
+  assert.deepEqual(plan.problems, []);
+  assert.equal(plan.application, "app");
+  assert.equal(plan.effect, "read-only");
+  assert.deepEqual(plan.screens.map(entry => entry.target), ["sales.order"]);
+  const [group] = plan.screens;
+  assert.equal(group.title, "Order");
+  assert.equal(group.kind, "maintenance");
+  assert.deepEqual(group.operations.map(operation => operation.kind), ["list", "read", "create"]);
+  // Each placed operation carries its already-planned form, so the renderer
+  // needs no second request to show its fields.
+  assert.ok(group.operations.every(operation => operation.form && operation.form.ok));
+  assert.deepEqual(group.writeOperations.map(operation => operation.kind), ["create"]);
+  assert.equal(group.hasRead, true);
+  assert.deepEqual(plan.navigation, [{from: "app.list.sales.order", to: "app.read.sales.order", kind: "list-to-record", label: "Orderを一つ開く"}]);
+});
+
+test("screen plan refuses a transition to an operation nothing places", () => {
+  const plan = planApplicationScreen(screenFixture({
+    navigation: [{from: "app.list.sales.order", to: "app.read.sales.customer", kind: "list-to-record", label: "dead"}],
+  }));
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("TRANSITION_TO_UNPLACED:app.read.sales.customer"), plan.problems);
+});
+
+test("screen plan refuses a screen kind that disagrees with its operations", () => {
+  // A screen labelled read-only that carries a create would tell a reader no
+  // write exists here.
+  const fixture = screenFixture();
+  fixture.screens[0].kind = "read-only";
+  const plan = planApplicationScreen(fixture);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("SCREEN_KIND_MISMATCH:sales.order:read-only!==maintenance"), plan.problems);
+});
+
+test("screen plan refuses an operation kind the fixed order does not place", () => {
+  const fixture = screenFixture();
+  fixture.screens[0].operations.push({id: "app.purge.sales.order", kind: "purge", form: createForm({kind: "create"})});
+  const plan = planApplicationScreen(fixture);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("OPERATION_KIND_NOT_IN_SCREEN_ORDER:app.purge.sales.order:purge"), plan.problems);
+});
+
+test("screen plan refuses a vertical order the composition does not state", () => {
+  const fixture = screenFixture();
+  fixture.screens[0].operations.reverse();
+  const plan = planApplicationScreen(fixture);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.some(problem => problem.startsWith("SCREEN_ORDER_VIOLATED:")), plan.problems);
+});
+
+test("screen plan refuses an operation placed on two screens", () => {
+  const fixture = screenFixture();
+  fixture.screens.push({
+    target: "sales.order_line",
+    title: "OrderLine",
+    kind: "record",
+    operations: [{id: "app.read.sales.order", kind: "read", form: createForm({kind: "read"})}],
+  });
+  const plan = planApplicationScreen(fixture);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("OPERATION_PLACED_TWICE:app.read.sales.order"), plan.problems);
+});
+
+test("screen plan carries an unplaced operation with its stated reason", () => {
+  const plan = planApplicationScreen(screenFixture({
+    unplaced: [{operation: "app.save_collection.sales.order", kind: "save_collection", reason: "the screen order does not place this operation kind"}],
+  }));
+  assert.equal(plan.ok, true, plan.problems);
+  assert.deepEqual(plan.unplaced.map(entry => entry.operation), ["app.save_collection.sales.order"]);
+  const noReason = planApplicationScreen(screenFixture({
+    unplaced: [{operation: "app.x.sales.order", kind: "list", reason: ""}],
+  }));
+  assert.ok(noReason.problems.includes("UNPLACED_WITHOUT_REASON:app.x.sales.order"), noReason.problems);
+});
+
+test("screen plan propagates a form problem instead of rendering a broken operation", () => {
+  const fixture = screenFixture();
+  fixture.screens[0].operations[2].form = createForm({effect: "update:sales.order"});
+  const plan = planApplicationScreen(fixture);
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("FORM:app.create.sales.order:FORM_CLAIMS_EFFECT"), plan.problems);
+});
+
+test("screen plan refuses a projection that does not state it is not authority", () => {
+  const plan = planApplicationScreen(screenFixture({authorityLimits: []}));
+  assert.equal(plan.ok, false);
+  assert.ok(plan.problems.includes("MISSING_AUTHORITY_LIMIT"), plan.problems);
+});
+
+test("screen plan answers an absent screen with a named problem", () => {
+  const plan = planApplicationScreen(null);
+  assert.equal(plan.ok, false);
+  assert.deepEqual(plan.problems, ["MISSING_SCREEN"]);
+  assert.deepEqual(plan.screens, []);
 });

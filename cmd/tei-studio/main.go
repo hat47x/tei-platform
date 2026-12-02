@@ -97,6 +97,11 @@ func (b *StudioBridge) ViewOperationSurface(workspaceID, applicationID string) s
 func (b *StudioBridge) ViewOperationForm(workspaceID, applicationID, operationID string) studiohost.OperationFormResponse {
 	return b.host.ViewOperationForm(workspaceID, applicationID, operationID)
 }
+
+// ViewApplicationScreen composes the application's operation forms into placed
+// screens and the navigation between them. It is the same composition
+// `tei application-screen` prints, so the Studio does not hold a second layout.
+// Placement is not an execution authority and creates no operation.
 func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) studiohost.ApplicationScreenResponse {
 	return b.host.ViewApplicationScreen(workspaceID, applicationID)
 }

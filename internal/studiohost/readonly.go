@@ -86,6 +86,10 @@ var studioFailureCodes = map[string]studioFailureClassification{
 	// resending the same request answers the same way.
 	"INVALID_ARGUMENT":      {"business_rejection", "not_retryable", false},
 	"OPERATION_NOT_DERIVED": {"business_rejection", "not_retryable", false},
+	// APPLICATION_NOT_DECLARED names an application the World does not declare.
+	// The composition refuses to answer with an empty screen, which would read
+	// like "this application has no operations".
+	"APPLICATION_NOT_DECLARED": {"business_rejection", "not_retryable", false},
 
 	// The host or a provider failed. Whether anything was applied is not
 	// decidable from the code alone, so the caller must look the result up

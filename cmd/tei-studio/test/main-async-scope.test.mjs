@@ -6,7 +6,7 @@ import {runInNewContext} from "node:vm";
 import {createReadOnlyClient} from "../assets/client.mjs";
 import {createPreviewScope} from "../assets/preview-scope.mjs";
 import {summarizeView} from "../assets/view-format.mjs";
-import {describeField, OPERATION_CALLS, planOperationForm, planOperationSurface} from "../assets/operation-form.mjs";
+import {describeField, OPERATION_CALLS, planApplicationScreen, planOperationForm, planOperationSurface} from "../assets/operation-form.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -71,7 +71,7 @@ async function boot() {
   // an injected Wails bridge and a minimal deterministic DOM.
   await runInNewContext("(async () => {\n" + src + "\n})()", {
     document, Call, createReadOnlyClient, createPreviewScope, summarizeView,
-    describeField, OPERATION_CALLS, planOperationForm, planOperationSurface,
+    describeField, OPERATION_CALLS, planApplicationScreen, planOperationForm, planOperationSurface,
   });
   return {
     calls,
@@ -252,4 +252,94 @@ test("Operation lane: editing the operation ID invalidates the shown form", asyn
   h.fire("operation-id", "input");
   assert.equal(h.element("operations-state").textContent, "");
   assert.equal(h.element("operations-output").children.length, 0);
+});
+
+test("Screen lane: the request names the typed application and renders placed screens", async () => {
+  const h = await boot();
+  // The screen button needs an application ID, so the shim's empty value must
+  // not leave it permanently disabled.
+  h.element("application-id").value = "order_entry";
+  h.fire("application-id", "input");
+  assert.equal(h.element("view-application-screen").disabled, false);
+  const request = h.fire("view-application-screen");
+  assert.equal(h.calls[0].method, "main.StudioBridge.ViewApplicationScreen");
+  assert.deepEqual(h.calls[0].args, ["W1", "order_entry"]);
+  h.calls[0].resolve(success({
+    effect: "read-only",
+    application: "order_entry",
+    screens: [{
+      target: "sales.order",
+      title: "Order",
+      kind: "maintenance",
+      operations: [
+        {id: "order_entry.list.sales.order", kind: "list", form: {effect: "read-only", operation: "order_entry.list.sales.order", kind: "list", fields: [], authorityLimits: ["form-is-not-execution-authority"]}},
+        {id: "order_entry.create.sales.order", kind: "create", form: {effect: "read-only", operation: "order_entry.create.sales.order", kind: "create", fields: [{name: "order_id", label: "orderId", control: "text", required: true, key: true}], authorityLimits: ["form-is-not-execution-authority"]}},
+      ],
+    }],
+    navigation: [{from: "order_entry.list.sales.order", to: "order_entry.create.sales.order", kind: "list-to-record", label: "Orderを一つ開く"}],
+    unplaced: [],
+    authorityLimits: ["screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+  }));
+  await request;
+  assert.match(h.element("operations-state").textContent, /導出結果/);
+  // The rendered screen names the group and reports the binding state per
+  // operation. The shim's DOM keeps table cells as nested children, so the check
+  // flattens the subtree rather than reading a table element's own textContent.
+  const flat = [];
+  const walk = node => {
+    if (node.textContent) flat.push(node.textContent);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(h.element("operations-output"));
+  const rendered = flat.join("|");
+  assert.match(rendered, /画面数/);
+  assert.match(rendered, /遷移数/);
+  assert.match(rendered, /Order（maintenance）/);
+  assert.match(rendered, /未結線/);
+  assert.match(rendered, /リスト遷移|画面の遷移/);
+});
+
+test("Screen lane: a plan problem is reported instead of rendering a dead transition", async () => {
+  const h = await boot();
+  h.element("application-id").value = "order_entry";
+  h.fire("application-id", "input");
+  const request = h.fire("view-application-screen");
+  h.calls[0].resolve(success({
+    effect: "read-only",
+    application: "order_entry",
+    screens: [{
+      target: "sales.order", title: "Order", kind: "maintenance",
+      operations: [{id: "order_entry.read.sales.order", kind: "read", form: {effect: "read-only", operation: "order_entry.read.sales.order", kind: "read", fields: [], authorityLimits: ["form-is-not-execution-authority"]}}],
+    }],
+    // A transition to an operation nothing places is a dead link; the plan must
+    // report it rather than let the renderer draw it as available.
+    navigation: [{from: "order_entry.read.sales.order", to: "order_entry.update.sales.order", kind: "list-to-record", label: "dead"}],
+    unplaced: [],
+    authorityLimits: ["screen-is-not-execution-authority"],
+  }));
+  await request;
+  assert.match(h.element("operations-state").textContent, /問題があります/);
+  const problems = h.element("operations-output").children[0].children.map(node => node.textContent);
+  assert.ok(problems.includes("TRANSITION_TO_UNPLACED:order_entry.update.sales.order"), problems);
+});
+
+test("Screen lane: editing the application ID invalidates the shown screen", async () => {
+  const h = await boot();
+  h.element("application-id").value = "order_entry";
+  h.fire("application-id", "input");
+  const request = h.fire("view-application-screen");
+  h.calls[0].resolve(success({
+    effect: "read-only", application: "order_entry",
+    screens: [{target: "sales.order", title: "Order", kind: "read-only", operations: [
+      {id: "order_entry.list.sales.order", kind: "list", form: {effect: "read-only", operation: "order_entry.list.sales.order", kind: "list", fields: [], authorityLimits: ["form-is-not-execution-authority"]}},
+    ]}],
+    navigation: [], unplaced: [],
+    authorityLimits: ["screen-is-not-execution-authority"],
+  }));
+  await request;
+  assert.equal(h.element("operations-output").children.length > 0, true);
+  h.element("application-id").value = "stock_ledger";
+  h.fire("application-id", "input");
+  assert.equal(h.element("operations-output").children.length, 0);
+  assert.equal(h.element("view-application-screen").disabled, false);
 });

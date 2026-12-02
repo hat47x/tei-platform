@@ -44,6 +44,15 @@ type OperationFormResponse struct {
 	Failure *Failure                  `json:"failure,omitempty"`
 }
 
+// ApplicationScreenResponse is a read-only composition of several operation
+// forms into placed screens plus the navigation between them. It is the level
+// above one form: placement and transitions only, no second meaning.
+type ApplicationScreenResponse struct {
+	OK      bool                          `json:"ok"`
+	Value   *operations.ApplicationScreen `json:"value,omitempty"`
+	Failure *Failure                      `json:"failure,omitempty"`
+}
+
 // ViewOperationSurface derives the standard operations of one application. An
 // empty application ID asks for every application, which is the same rule the
 // CLI's -application filter follows.
@@ -101,35 +110,36 @@ func (h *ReadOnly) ViewOperationForm(workspaceID, applicationID, operationID str
 	return OperationFormResponse{OK: true, Value: &value}
 }
 
-// ApplicationScreenResponse carries the existing application screen projection,
-// not a new UI model or permission to execute any of its operations.
-type ApplicationScreenResponse struct {
-	OK      bool                          `json:"ok"`
-	Value   *operations.ApplicationScreen `json:"value,omitempty"`
-	Failure *Failure                      `json:"failure,omitempty"`
-}
-
-// ViewApplicationScreen loads one allowed Workspace and derives its screen
-// using the same World and implementation as the CLI.
+// ViewApplicationScreen composes every derived operation of one application into
+// placed screens and the transitions between them. It is the same composition
+// `tei application-screen` prints, so the Studio places operations the way the
+// CLI does and does not invent a second layout.
+//
+// An Application the World does not declare is refused: a mistyped but
+// syntactically valid identifier must not appear as a successful empty screen.
 func (h *ReadOnly) ViewApplicationScreen(workspaceID, applicationID string) ApplicationScreenResponse {
 	root, denied := h.workspace(workspaceID)
 	if denied != nil {
 		return ApplicationScreenResponse{Failure: denied}
 	}
-	id, err := core.ParseCanonicalID(strings.TrimSpace(applicationID))
-	if err != nil {
+	trimmed := strings.TrimSpace(applicationID)
+	if trimmed == "" {
 		return ApplicationScreenResponse{Failure: businessRejection(
-			"INVALID_ARGUMENT", "viewing a screen requires a valid application ID",
+			"INVALID_ARGUMENT",
+			"composing an application screen requires an application ID",
 		)}
 	}
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return ApplicationScreenResponse{Failure: operationFailure(err)}
 	}
-	value, err := operations.BuildApplicationScreen(loaded.World, id)
+	value, err := operations.BuildApplicationScreen(loaded.World, core.CanonicalID(trimmed))
 	if err != nil {
+		// BuildApplicationScreen reports an undeclared Application as an error.
+		// That is a request the caller can change, not a host failure.
 		return ApplicationScreenResponse{Failure: businessRejection(
-			"APPLICATION_NOT_DERIVED", "the requested application screen is not derived",
+			"APPLICATION_NOT_DECLARED",
+			"the requested application is not declared in this workspace",
 		)}
 	}
 	return ApplicationScreenResponse{OK: true, Value: &value}
