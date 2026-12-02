@@ -21,6 +21,7 @@ var acceptedCommands = []string{
 	"artifact-status",
 	"artifacts",
 	"business-procedure",
+	"change-classification",
 	"commands",
 	"consumer-impact",
 	"data-linkage",
@@ -361,6 +362,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory; with it, the answer proposes a storage for every declared attribute\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
 			fmt.Fprintf(&out, "\nthe answer is read-only: it states which storage types carry which standard\nmeaning, which pairs `tei validate` refuses, and what storage this program would\npropose. A proposal is an answer to a database owner, not a changed column, and\na pair validation is silent about is not evidence that the meaning survives.\n")
+			return out.String()
+		}
+		if command == "change-classification" {
+			// change-classification reads the same two snapshot files
+			// schema-diff reads plus one optional observation file, and it is
+			// dispatched but deliberately absent from the read-only discovery
+			// catalog alongside schema-diff, so its flags are stated here.
+			fmt.Fprintf(&out, "  -desired string\n    \tdesired physical schema JSON\n")
+			fmt.Fprintf(&out, "  -actual string\n    \tactual physical schema snapshot JSON\n")
+			fmt.Fprintf(&out, "  -observation string\n    \tPostgreSQL schema observation JSON whose existing-row counts answer the data question; without it those answers stay undetermined\n")
 			return out.String()
 		}
 		if command == "desired-schema" {
