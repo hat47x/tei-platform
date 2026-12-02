@@ -169,6 +169,77 @@ func TestOperationFormCarriesTheContractFieldsAndNoAuthority(t *testing.T) {
 	assertAuthorityLimit(t, form.AuthorityLimits, "form-is-not-execution-authority")
 }
 
+// The derivation must be a function of the World, not of the order-entry domain.
+// A second, unrelated business application (stock ledger) is declared in
+// examples/stock-ledger, and the same two entrances must answer for it with no
+// Studio change: that is what "derive the screen from the standard types" means.
+// The expectation is written from that app's declarations, not from this one.
+func TestOperationEntrancesAnswerASecondBusinessDomain(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "examples", "stock-ledger"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	surface := host.ViewOperationSurface("workspace-1", "")
+	if !surface.OK || surface.Value == nil {
+		t.Fatalf("surface=%+v", surface)
+	}
+	// The stock ledger declares two Applications over one warehouse relation, so
+	// the unfiltered surface must list both, and the operations must target the
+	// stock Data the declarations name.
+	applications := map[string]bool{}
+	operations := map[string]string{}
+	for _, operation := range surface.Value.Operations {
+		applications[strings.SplitN(operation.ID, ".", 2)[0]] = true
+		operations[operation.ID] = operation.Kind
+		if !strings.HasPrefix(operation.Target, "stock.") {
+			t.Fatalf("%s targets %q, which this Workspace does not declare", operation.ID, operation.Target)
+		}
+	}
+	for _, want := range []string{"stock_ledger", "stock_movements"} {
+		if !applications[want] {
+			t.Fatalf("the surface does not reach application %q: %v", want, sortedKeys(applications))
+		}
+	}
+	// The standard CRUD derivation applies unchanged: each declared Data with a
+	// persistence mapping gets list/read/create/update.
+	for _, want := range []string{
+		"stock_ledger.list.stock.stock_item",
+		"stock_ledger.read.stock.stock_item",
+		"stock_ledger.create.stock.stock_item",
+		"stock_ledger.update.stock.stock_item",
+	} {
+		if _, ok := operations[want]; !ok {
+			t.Fatalf("the surface is missing %s: it did not derive this domain the way it derives order_entry", want)
+		}
+	}
+
+	// The form for one of this domain's operations resolves against this
+	// Workspace's own attributes, with controls driven by the declared types.
+	form := host.ViewOperationForm("workspace-1", "stock_ledger", "stock_ledger.create.stock.stock_item")
+	if !form.OK || form.Value == nil {
+		t.Fatalf("form=%+v", form)
+	}
+	if form.Value.Kind != "create" || form.Value.Target != "stock.stock_item" {
+		t.Fatalf("kind=%q target=%q", form.Value.Kind, form.Value.Target)
+	}
+	if len(form.Value.Fields) == 0 {
+		t.Fatal("the form for a second-domain create asks for nothing")
+	}
+	for _, field := range form.Value.Fields {
+		if field.Name == "" || field.Control == "" {
+			t.Fatalf("field %+v has no name or control", field)
+		}
+		if strings.HasPrefix(string(field.Type), "sales.") || strings.HasPrefix(string(field.Type), "customer.") {
+			t.Fatalf("field %s has type %q, which belongs to the order domain", field.Name, field.Type)
+		}
+	}
+	assertAuthorityLimit(t, form.Value.AuthorityLimits, "form-is-not-execution-authority")
+}
+
 func TestOperationFormRefusesAnOperationTheSurfaceDoesNotDerive(t *testing.T) {
 	host, err := NewReadOnly([]string{referenceWorkspace(t)})
 	if err != nil {
