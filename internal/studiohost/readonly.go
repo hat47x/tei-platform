@@ -80,6 +80,12 @@ var studioFailureCodes = map[string]studioFailureClassification{
 	"SUBJECT_AMBIGUOUS":         {"business_rejection", "not_retryable", false},
 	"XEAD_UNSUPPORTED_FORMAT":   {"business_rejection", "not_retryable", false},
 	"XEAD_SOURCE_TOO_LARGE":     {"business_rejection", "not_retryable", false},
+	// The operation-surface entrances refuse a request the caller can change.
+	// INVALID_ARGUMENT names a missing identifier; OPERATION_NOT_DERIVED names an
+	// operation the derivation does not produce. Neither ran anything, so
+	// resending the same request answers the same way.
+	"INVALID_ARGUMENT":      {"business_rejection", "not_retryable", false},
+	"OPERATION_NOT_DERIVED": {"business_rejection", "not_retryable", false},
 
 	// The host or a provider failed. Whether anything was applied is not
 	// decidable from the code alone, so the caller must look the result up
