@@ -389,6 +389,13 @@ export function collectSession(logText, options = {}) {
       args: typeof e.data?.args === "string" ? e.data.args.trim() : null,
       sourceKind: e.data?.source?.kind ?? null,
     }));
+  // The `reason` on approval/asked is the requester's own sentence for why the
+  // privilege was needed. Measured on session-cb952526 (2026-12-01, seq 425):
+  // "escalate sandbox to danger-full-access: Issue #2016の作業を隔離ブランチで
+  // 進めるため、リポジトリの.git参照とworktree管理領域への書き込みが必要です。"
+  // Without it the evidence says an escalation was approved but not why anyone
+  // thought it was needed, so a reviewer cannot separate a justified escalation
+  // from one the requester could not explain.
   const approvalEvidence = events
     .filter((e) => e.type === "approval/asked" || e.type === "approval/decided")
     .map((e) => ({
@@ -398,6 +405,10 @@ export function collectSession(logText, options = {}) {
       toolName: e.data?.toolName ?? null,
       callId: e.data?.callId ?? null,
       outcome: e.data?.outcome ?? null,
+      reason: e.type === "approval/asked" ? (e.data?.reason ?? null) : null,
+      reasonBytes: e.type === "approval/asked" && typeof e.data?.reason === "string"
+        ? Buffer.byteLength(e.data.reason, "utf8")
+        : null,
     }));
   const policyNotifications = events
     .filter((e) => e.type === "agent/inbox/spliced")
