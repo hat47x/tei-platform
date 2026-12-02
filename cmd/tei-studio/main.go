@@ -97,6 +97,9 @@ func (b *StudioBridge) ViewOperationSurface(workspaceID, applicationID string) s
 func (b *StudioBridge) ViewOperationForm(workspaceID, applicationID, operationID string) studiohost.OperationFormResponse {
 	return b.host.ViewOperationForm(workspaceID, applicationID, operationID)
 }
+func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) studiohost.ApplicationScreenResponse {
+	return b.host.ViewApplicationScreen(workspaceID, applicationID)
+}
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)
 }
