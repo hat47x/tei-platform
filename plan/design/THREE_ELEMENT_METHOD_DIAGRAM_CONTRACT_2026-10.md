@@ -1474,6 +1474,24 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - `value-presence` は SDM-02（NULL／欠損／空集合／未取得を同じ表示場所に置く）に対応する。§29.1 の5行は値の在り方を問わない。
 - `source-position` は §29.2-1「Source位置はjump先であってidentityではない」と §33.5 XM-0「Source位置のLoss/Unknownを保存」に対応する。**§29.1 の表の5行のどれもSource位置を問わない**ので、そこへ結びつけるのは誤り。
 
+### 34.2b `nullable` は2種類の「無さ」を1語で表している（#6676）
+
+自己記述モデルの `nullable: true` には、**実装では別のことが起きる2つの場合**が入っている。2026-12-02 に最小モデルで実測した。
+
+| 例 | Go の型 | 起きること | 実測した応答 |
+| --- | --- | --- | --- |
+| `dataDataCrossReference.directed` | `bool` + `omitempty` | **キーが丸ごと消える** | キー集合に `directed` が無い |
+| `ValidationReport.diagnostics` | `[]Diagnostic`（omitempty なし） | **キーは在り、値が `null`** | `"diagnostics": null` |
+
+**モデルには、どちらを意味するかを書く欄が無い。** Consumer にとってこの2つは別物である:
+
+- **キーが無い** — その欄を持たない版の可能性がある（未知の拡張。古い Consumer は気づけない）
+- **値が null** — 欄は在るが値が無い（空集合。欄の存在は確かめられる）
+
+同じ `nullable` で扱うと、**Consumer は「版の差」と「データの無さ」を取り違える**。これは §34.2 の `value-presence` が `not-representable` であることの、**自己記述自身の側の実例**である（モデルに区別を書く欄が無いので、著者も Consumer も区別を書けない）。
+
+**判断は Owner（#6676）**: (a) `nullable` を2語に分ける、(b) `nullable` を「値が null になり得る」に限定し欠落は別欄にする、(c) `omitempty` を全部外して全欄を常に書く、(d) 現状を「キーの有無と値の null を区別して読む」と明記して受理する。**このPRでは記録のみで、実装も Fixture も変えていない。**
+
 ### 34.3 §29.1 の語彙に無い区別を、ここで導入する
 
 §29.1 の語彙は「観測／partial／unknown／判定不能」で、**すべて探索・観測の未実施側**にある。実装はこれに加えて
@@ -1514,9 +1532,26 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | Function | 9 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
-実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **40 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:f9da54d0144d489bc8c5112f61c944e2e72637f4d797c5e3d0d13c8c0c731dcd`。
+実測（`origin/main` `1c774f467d`）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **40 nodes / 19 edges（DataRelation 11 + CrossReference 8）/ 6 cruds**、モデル指紋 `sha256:7f8c7ce8ca589df202a0d2b54277ef858463d7901766d857a084bfa223cb1e17`。
 
 > **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes、diff の入力問題型（PR #6371 の欄を記述）で Data 28・40 nodes になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
+
+### 35.1b #6113 の8項目の現在地（2026-12-02 実測）
+
+#6113 は TE-MS-01〜08 の8項目を「実装が仕様と食い違う箇所」として挙げた。**起票時の状態から動いている**ので、項目ごとに実測で現在地を記す。判定（この挙動を是とするか）は Owner の判断に残る。
+
+| 項目 | 現在地 | 実測 |
+| --- | --- | --- |
+| **TE-MS-01** 語彙の閉集合 | **満たされている** | 5語彙すべてが語彙外の値に診断を返す: `DataRelation.Kind`→`UNKNOWN_RELATION_KIND`、`DataAttribute.Type`→`UNKNOWN_ATTRIBUTE_TYPE`、`CrossReference.Kind`→`UNKNOWN_CROSS_REF_KIND`、`CRUDDefinition.Source`→`UNKNOWN_CRUD_SOURCE`、`BusinessElement.Role`→`UNKNOWN_BUSINESS_ROLE`（PR #6268・#6333 系） |
+| **TE-MS-02** `manual` でない活動 | **意味を明文化した（挙動は据え置き）** | `functionIds: []` の活動は `missingBusinessMapping` に載る（診断ではなく配列で答える設計）。**`manual` の活動はこの配列に出ない**。欄の意味とその限定を CLI 契約へ書いた（PR #6616）。「不足」と呼ぶか別名にするかは Owner |
+| **TE-MS-03** Presence と出典位置 | **方向は決定済み・実装待ち** | モデルに `presence` 欄は無く、`"presence": "observed"` を書いた JSON は `MODEL_LOAD_FAILED`（`json: unknown field "presence"`・終了コード2）で**黙って落とさず拒否する**。§34.2〜34.3 が `not-representable` として「欄が無いので誰も書けない」と記録している。**受入資料 §2 の2026-11-29追記（#6113）が「モデルへ欄を足すのではなく、型付きインスタンス／読取の層（`PresenceReading`／`ValueState` と #1131）へ属する」と決めている**ので、モデルへ欄を足す案は採らない。残るのはその層での実装 |
+| **TE-MS-04** 平行 Relation の識別 | **満たされている** | 自己記述の `dataDataCrossReference` が `relationId` を持つ（PR #6286） |
+| **TE-MS-05** 未使用と依存の定義 | **未決（2つの面が別の問いに答える）** | `UnusedData` は「宣言された参照から見て未使用」、`AnalyzeImpact` は「変更の依存先」。**同じ Relation について一方が「未使用」・他方が「依存」と言い得る**。ただし `AnalyzeImpact` は**どのサブコマンドからも到達しない**（`export_reach_test.go` が理由付きで記録）。1つの定義に揃えるか2つを分けるかは Owner |
+| **TE-MS-06** 未知 `schemaVersion` | **満たされている** | `tei.three-element.model/v99` を渡すと `MODEL_LOAD_FAILED`（「… is not …/v0, the only version this reader implements」・終了コード2）で拒否する |
+| **TE-MS-07** `tei commands` のサブコマンド表 | **満たされている** | 9件を返し、各件が `name`・`requiredFlags`・`optionalFlags`・`output` を持つ。`TestAdvertisedSubcommandOutputsAreTheDocumentedVersions` と `TestAdvertisedVersionsAreTheWrittenOnes`（**広告と実書きの一致**、PR #6533）が固定する |
+| **TE-MS-08** `go vet` の対象 | **満たされている** | `go vet ./internal/threeelement ./cmd/tei` が出力なしで通る |
+
+**未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装が壊れている箇所は0件**。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 

@@ -55,6 +55,7 @@ var acceptedCommands = []string{
 	"observed-index",
 	"operation-contract",
 	"operation-form",
+	"application-screen",
 	"operations",
 	"rule-constraint-plan",
 	"periods",
