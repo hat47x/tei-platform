@@ -28,6 +28,12 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 		return "DATE", nil
 	case persistence.StorageDecimal:
 		return "NUMBER", nil
+	case persistence.StorageBoolean:
+		// Oracle has no boolean column type, so a truth is stored as the number
+		// 1 or 0 and read back as a number. The reader takes a bool where the
+		// provider hands one back; this provider hands a number, so the value is
+		// converted where it is read rather than spelled as text.
+		return "NUMBER(1)", nil
 	case persistence.StorageJSON:
 		return "CLOB", nil
 	default:
