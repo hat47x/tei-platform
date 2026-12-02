@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"strings"
 
 	"tei/internal/codegen/record"
 )
@@ -77,4 +78,61 @@ func (o Output) Manifest(writer string) record.Manifest {
 		files[i] = record.FileContent{Path: file.Path, Content: file.Content}
 	}
 	return record.NewManifest("", files, writer, "")
+}
+
+// ManifestFor returns the Manifest of the emitted files with Input set to the
+// digest of r, after checking that r describes this output (#5774). That
+// check is what keeps the record and the files it names in step:
+//
+//   - r must validate, and it must name one design element as its rule;
+//   - the output must trace at least one rule, and every traced element must
+//     be that rule, so a record cannot be attached to a generation that wrote
+//     files for a different design;
+//   - every emitted Go file must declare package r.Target.Package, so a
+//     record cannot name a target the output was not written for.
+//
+// The manifest's Input is the bare lower-case hex digest of r's JSON bytes, so
+// a reader that holds r can recompute it, and a reader that holds only the
+// manifest can tell which record the files came from. ManifestFor does not
+// check the generator pin: the generator's own Source bytes are not something
+// an Output can observe.
+func (o Output) ManifestFor(r record.InputRecord, writer string) (record.Manifest, error) {
+	input, err := r.ManifestInput()
+	if err != nil {
+		return record.Manifest{}, err
+	}
+	if r.Rule.Subject.Kind == "" || r.Rule.Subject.ID == "" {
+		return record.Manifest{}, fmt.Errorf("input record names no rule; a generation manifest must say which design element it wrote")
+	}
+	if len(o.Trace) == 0 {
+		return record.Manifest{}, fmt.Errorf("output traces no rule; a manifest naming input %s would claim a generation that wrote nothing", input)
+	}
+	for _, trace := range o.Trace {
+		if string(trace.Element) != r.Rule.Subject.ID {
+			return record.Manifest{}, fmt.Errorf("output traces %s, but the input record names %s", trace.Element, r.Rule.Subject.ID)
+		}
+	}
+	for _, file := range o.Files {
+		if !strings.HasSuffix(file.Path, ".go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, file.Path, file.Content, parser.PackageClauseOnly)
+		if err != nil {
+			return record.Manifest{}, fmt.Errorf("emitted file %s does not parse: %w", file.Path, err)
+		}
+		if parsed.Name.Name != r.Target.Package {
+			return record.Manifest{}, fmt.Errorf("emitted file %s declares package %s, but the input record names %s", file.Path, parsed.Name.Name, r.Target.Package)
+		}
+	}
+	return record.NewManifest(input, o.files(), writer, ""), nil
+}
+
+// files lists the emitted files as Manifest members.
+func (o Output) files() []record.FileContent {
+	files := make([]record.FileContent, len(o.Files))
+	for i, file := range o.Files {
+		files[i] = record.FileContent{Path: file.Path, Content: file.Content}
+	}
+	return files
 }

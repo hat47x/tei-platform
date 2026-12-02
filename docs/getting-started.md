@@ -60,6 +60,8 @@ PRごとのWindows確認は`tei-windows-go-test-survey.yml`が`workflow_dispatch
 
 手順は[最初の意味変更を試す](../examples/first-workspace/README.md)に記載しています。Goの開発環境だけで実行できます。ただし、これはモデルの検証例であり、画面の生成やデータの登録・照会・更新・削除はできません。
 
+ほかの例は[実行できる例](../examples/README.md)に、使う道具と確かめられることの順で並べています。はじめての場合は、そこで上の例の次に進むものを選んでください。
+
 
 ### 外部の呼出し元が書く最小の作業領域
 

@@ -1,7 +1,6 @@
 package plancheck
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -194,39 +193,6 @@ func forEachMarkdown(t *testing.T, visit func(rel, text string)) {
 	if err := walkMarkdown(repositoryRoot(t), visit); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// walkMarkdown visits every Markdown file under root except the directories
-// this check cannot judge.
-func walkMarkdown(root string, visit func(rel, text string)) error {
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if err := skipVanishedPath(walkErr); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			// .local/ is git-ignored local state (see .gitignore): archived
-			// checkouts under it carry their own links, whose targets are not
-			// in this repository. Walking it makes the result depend on which
-			// archives a given machine happens to hold, so it is not content
-			// this check can judge.
-			rel, _ := filepath.Rel(root, path)
-			if entry.Name() == ".git" || entry.Name() == "node_modules" || filepath.ToSlash(rel) == ".local" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(entry.Name(), ".md") {
-			return nil
-		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		visit(filepath.ToSlash(rel), string(content))
-		return nil
-	})
-	return err
 }
 
 func outsideCodeFences(text string, visit func(lineNumber int, line string)) {

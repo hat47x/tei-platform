@@ -8,27 +8,6 @@ import (
 	"testing"
 )
 
-// skipVanishedPath decides what a walk over the repository should do when the
-// entry it was handed can no longer be read.
-//
-// Several tests create a temporary directory under the repository root and
-// remove it again (cmd/tei and tools/reference-go-build-from-plan do, for
-// build fixtures whose plans locate sources relative to the repository).
-// When the removal lands between a directory being listed and being visited,
-// WalkDir reports fs.ErrNotExist for a path that has nothing to do with the
-// property being checked, and the check fails for reasons that depend on test
-// scheduling. Skipping only that case keeps the run deterministic.
-//
-// Every other error is returned to the caller. A permission failure or an I/O
-// error could hide a file the check exists to inspect, and swallowing those
-// would make the check quietly weaker rather than more stable.
-func skipVanishedPath(err error) error {
-	if err != nil && errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
-}
-
 // The error WalkDir produces for a directory removed during the walk is the one
 // case that must be skipped. This uses the real error rather than a sentinel, so
 // the test would notice if the detection stopped matching what the filesystem
