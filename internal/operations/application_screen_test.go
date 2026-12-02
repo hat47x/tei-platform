@@ -116,3 +116,16 @@ func TestApplicationScreenPlacesNothingItCannotDerive(t *testing.T) {
 		}
 	}
 }
+
+func TestApplicationScreenRejectsUnknownApplicationInsteadOfAnEmptySuccess(t *testing.T) {
+	if _, err := BuildApplicationScreen(collectionTestWorld(true), "not_this_application"); err == nil {
+		t.Fatal("unknown application was represented as a successful empty screen")
+	}
+	// A real application with no operations remains a valid read-only
+	// projection; this is different from selecting a non-existent app.
+	known := collectionTestWorld(false)
+	screen, err := BuildApplicationScreen(known, "order_entry")
+	if err != nil || screen.Application != "order_entry" {
+		t.Fatalf("declared application cannot be projected: %+v, %v", screen, err)
+	}
+}
