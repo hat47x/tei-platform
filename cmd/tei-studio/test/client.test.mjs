@@ -54,7 +54,8 @@ test("rule dependency reads retain workspace, rule and snapshot identity", async
   const id = "sales.order.lines.line_number_unique";
   const value = {effect: "read-only", reads: {rule: id, kind: "unique", attribute: "sales.order_line.line_number"},
     sourcePath: "semantic/sales/validation.tei", sourceLine: 1, modelRevision: "sha256:model",
-    dependencyScope: "declared-direct-only", transitiveStatus: "unknown", snapshotFingerprint: "sha256:current"};
+    dependencyScope: "declared-direct-only", transitiveStatus: "unknown", snapshotFingerprint: "sha256:current",
+    authorityLimits: ["inspection-is-a-derived-read-only-projection","source-location-is-not-semantic-acceptance","source-location-is-not-write-authority","local-read-is-not-disclosure-permission"]};
   const seen = [];
   const client = createRuleDependencyClient(async (...args) => {
     seen.push(args);
@@ -141,5 +142,42 @@ test("rule dependency client bounds failure codes and never displays private hos
     const response = await client.inspectRuleDependencies("workspace-1", "sales.rule");
     assert.equal(response.failure.code, "INVALID_HOST_RESPONSE");
     assert.doesNotMatch(JSON.stringify(response), /PRIVATE_SENTINEL/);
+  }
+});
+
+test("rule dependency success rejects extra fields, wrong types and missing authority limits", async () => {
+  const id = "sales.rule", workspaceId = "workspace-1";
+  const value = {
+    effect: "read-only", reads: {rule: id, kind: "operator", attribute: "sales.line.amount",
+      relation: "sales.order.lines", operator: "sales.compare", refutesOnSomeRows: true,
+      inputs: [{name: "value", type: "number", attribute: "sales.line.amount", ofEachRow: true},
+        {name: "label", type: "text", isLiteral: true},
+        {name: "limit", type: "number", literal: "0", isLiteral: true}]},
+    sourcePath: "semantic/sales/rules.tei.md", sourceLine: 9, modelRevision: "sha256:model",
+    snapshotFingerprint: "sha256:current", dependencyScope: "declared-direct-only", transitiveStatus: "unknown",
+    authorityLimits: ["inspection-is-a-derived-read-only-projection","source-location-is-not-semantic-acceptance","source-location-is-not-write-authority","local-read-is-not-disclosure-permission"],
+  };
+  const response = {ok: true, workspaceId, value};
+  const invoke = raw => createRuleDependencyClient(async () => raw).inspectRuleDependencies(workspaceId, id);
+  assert.deepEqual(await invoke(response), response);
+  const {authorityLimits, ...withoutLimits} = value;
+  const privateValue = "PRIVATE_SENTINEL";
+  for (const raw of [
+    {...response, privateRoot: privateValue},
+    {...response, value: {...value, operatorDeclaration: {secret: privateValue}}},
+    {...response, value: {...value, reads: {...value.reads, privateRule: privateValue}}},
+    {...response, value: {...value, reads: {...value.reads, relation: {secret: privateValue}}}},
+    {...response, value: {...value, reads: {...value.reads, ifPresent: "true"}}},
+    {...response, value: {...value, reads: {...value.reads, inputs: [{name: "value", type: "number", attribute: "sales.line.amount", isLiteral: "false"}]}}},
+    {...response, value: {...value, reads: {...value.reads, inputs: [{name: "value", type: "number", attribute: "sales.line.amount", private: privateValue}]}}},
+    {...response, value: {...value, reads: {...value.reads, inputs: [{name: "value", type: "number", literal: "0", attribute: "sales.line.amount", isLiteral: true}]}}},
+    {...response, value: withoutLimits},
+    {...response, value: {...value, authorityLimits: [...authorityLimits.slice(0, 3), privateValue]}},
+    {...response, value: {...value, authorityLimits: [authorityLimits[0], ...authorityLimits.slice(0, 3)]}},
+  ]) {
+    const got = await invoke(raw);
+    assert.equal(got.ok, false);
+    assert.equal(got.failure.code, "INVALID_HOST_RESPONSE");
+    assert.doesNotMatch(JSON.stringify(got), /PRIVATE_SENTINEL/);
   }
 });

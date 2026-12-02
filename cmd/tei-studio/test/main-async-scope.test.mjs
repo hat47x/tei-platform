@@ -174,6 +174,7 @@ test("Rule dependencies: late response cannot restore old table or snapshot acro
     effect: "read-only", reads: {rule: id, kind: "unique", attribute: "sales.order_line.line_number",
       relation: "sales.order.lines"}, dependencyScope: "declared-direct-only", transitiveStatus: "unknown",
     sourcePath: "semantic/sales/validation.tei", sourceLine: 9, modelRevision: "sha256:model", snapshotFingerprint,
+    authorityLimits: ["inspection-is-a-derived-read-only-projection","source-location-is-not-semantic-acceptance","source-location-is-not-write-authority","local-read-is-not-disclosure-permission"],
   }});
   const first = h.fire("rule-dependencies");
   assert.equal(h.calls[0].method, "main.StudioBridge.InspectRuleDependencies");
