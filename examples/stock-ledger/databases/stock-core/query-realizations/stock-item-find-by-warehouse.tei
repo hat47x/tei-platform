@@ -1,0 +1,13 @@
+contract-query-sql-realization {
+    database stock_core
+    contract stock_core.stock_item
+    query find_by_warehouse
+    sql postgres file "stock-item-find-by-warehouse.sql"
+    input warehouse_id -> warehouse_id
+    result {
+        column stock_item_id -> stock.stock_item.stock_item_id
+        column sku -> stock.stock_item.sku
+        column on_hand -> stock.stock_item.on_hand
+        column reserved -> stock.stock_item.reserved
+    }
+}
