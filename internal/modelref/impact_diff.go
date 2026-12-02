@@ -1,6 +1,10 @@
 package modelref
 
-import "sort"
+import (
+	"sort"
+	"strconv"
+	"strings"
+)
 
 // ReviewImpactDiff compares two fully supplied candidate snapshots. Without
 // an after snapshot an added subject cannot have its consumers reviewed;
@@ -51,12 +55,18 @@ func ReviewImpactDiff(before, after Graph, rules []Rule) ImpactReview {
 		}
 	}
 	all := append(Impact(before, oldChanges, rules), Impact(after, newChanges, rules)...)
-	seen := make(map[Affected]bool, len(all))
+	// Affected carries the path that witnessed it, so two entries with the
+	// same changed subject and consumer are the same candidate only when
+	// they also agreed on the path. Entries are keyed by their fields rather
+	// than by the struct, which now holds a slice and is not comparable.
+	seen := make(map[string]bool, len(all))
 	for _, item := range all {
-		if !seen[item] {
-			result.Affected = append(result.Affected, item)
-			seen[item] = true
+		key := affectedKey(item)
+		if seen[key] {
+			continue
 		}
+		seen[key] = true
+		result.Affected = append(result.Affected, item)
 	}
 	sort.Slice(result.Affected, func(i, j int) bool {
 		a, b := result.Affected[i], result.Affected[j]
@@ -69,4 +79,35 @@ func ReviewImpactDiff(before, after Graph, rules []Rule) ImpactReview {
 		return a.Reason < b.Reason
 	})
 	return result
+}
+
+// affectedKey is a comparable identity for one review candidate.
+//
+// The parts are written with their lengths, not joined by a separator: a valid
+// author-defined identifier may itself contain any byte, so
+// `Kind="data", ID="x\0y"` and `Kind="data\0x", ID="y"` would share a
+// delimiter-joined representation. Length prefixes make the encoding
+// injective, so two different candidates never share a key.
+func affectedKey(item Affected) string {
+	var b strings.Builder
+	writePart := func(value string) {
+		b.WriteString(strconv.Itoa(len(value)))
+		b.WriteByte(':')
+		b.WriteString(value)
+	}
+	writeKey := func(k Key) {
+		writePart(k.Scope)
+		writePart(k.Subject.Kind)
+		writePart(k.Subject.ID)
+	}
+	writeKey(item.Changed)
+	writeKey(item.Consumer)
+	writePart(item.Reason)
+	b.WriteString(strconv.Itoa(item.Hops))
+	writePart("path")
+	b.WriteString(strconv.Itoa(len(item.Path)))
+	for _, hop := range item.Path {
+		writeKey(hop)
+	}
+	return b.String()
 }
