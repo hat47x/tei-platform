@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"fmt"
 	"sort"
 
 	"tei/internal/core"
@@ -78,6 +79,19 @@ var screenOrder = []string{"list", "read", "create", "update", "save_collection"
 // screens. Operations are grouped by target Data; each group is placed in a fixed
 // order; the navigation graph is derived from the same grouping.
 func BuildApplicationScreen(world ir.World, applicationID core.CanonicalID) (ApplicationScreen, error) {
+	// A mistyped but syntactically valid application ID must not appear as a
+	// successful empty screen. Distinguish "unknown Application" from a known
+	// Application that genuinely derives no operations.
+	found := false
+	for _, app := range world.Applications {
+		if app.ID == applicationID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ApplicationScreen{}, fmt.Errorf("application %s is not declared in this World", applicationID)
+	}
 	surface := DeriveOperationSurface(world, string(applicationID))
 	out := ApplicationScreen{
 		SchemaVersion: ApplicationScreenSchemaVersion,
