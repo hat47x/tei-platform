@@ -1,7 +1,7 @@
 # 結末名と段の飛ばし方の宣言境界（2026-12）
 
-- 状態: **設計候補（未採用）**。空白1は実装と試験まで進めた。空白2は意味の判断待ちである。旧ローコード製品を鏡にして見つけた、TEIの**結末名の宣言面**と**「この段を実行しない」の表現**の空白を、実行コードを根拠に固定する。
-- 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)。関連: [旧ローコード製品のバックエンド構造の受容と拒否](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)（A1〜A8）、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)（U1〜U12）。
+- 状態: **設計候補（未採用）**。空白1は実装・試験まで進み、`main` へ統合した（`internal/hook/outcome_reach.go`、[PR #6623](https://github.com/hat47x/tei-platform/pull/6623)）。空白2は意味の判断待ちである。旧ローコード製品を鏡にして見つけた、TEIの**結末名の宣言面**と**「この段を実行しない」の表現**の空白を、実行コードを根拠に固定する。
+- 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)。関連: [旧ローコード製品のバックエンド構造の受容と拒否](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md)（A1〜A16）、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)（U1〜U12）。
 - 旧製品の識別情報（名称・所在・集計）は公開文書へ書かない（[文書品質 §11.1](../../docs/documentation-quality.md#111-非公開資料を指すときの書き方)）。以下は**観測した構造**と、**現行mainの実行コード**だけを書く。
 - 底本: 公開 `tei-platform` の `main`。
 
