@@ -1,0 +1,20 @@
+Before the fix (round 132, main 0339df8c5):
+  healthy  fp=sha256:36d7178b...  unresolved=null
+  broken   fp=sha256:36d7178b...  unresolved=null   <- validate emitted 5 errors
+  stale pin -> exit 0 (accepted)
+
+After the fix:
+  healthy  fp=sha256:36d7178b...  unresolved=null   (unchanged)
+  broken   fp=sha256:44c18600...  unresolved=["model-validation-has-errors"]
+  stale pin -> exit 1
+    "Builder Review Plan fingerprint mismatch:
+     expected=sha256:36d7178b...
+     current=sha256:44c18600..."
+
+knowledge-context on the broken model:
+  validation={"errorCount":5,
+   "codes":["HEADER_DETAIL_BINDING_SOURCE_ATTRIBUTE_OUTSIDE_RELATION_SOURCE",
+            "HEADER_DETAIL_BINDING_SOURCE_ATTRIBUTE_OUTSIDE_RELATION_SOURCE",
+            "UNKNOWN_PERSISTENCE_ATTRIBUTE",
+            "UNKNOWN_PERSISTENCE_RELATION_STORAGE_SOURCE_ATTRIBUTE",
+            "UNKNOWN_QUERY_RESULT_ATTRIBUTE"]}

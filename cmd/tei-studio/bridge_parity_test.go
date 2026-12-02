@@ -74,7 +74,8 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	// no Workbench entry yet, so it is named here instead of adding a dead UI
 	// binding. Adding a name to this list without saying why is not allowed.
 	goFacingOnly := map[string]string{
-		"InspectSubjectAtSnapshot": "read-only reinspection precondition; Workbench UI integration requires its own embedded bundle qualification",
+		// InspectSubjectAtSnapshot is named by the shared JS port; the
+		// product UI action and Windows acceptance remain separate work.
 		"OpenShoDocument":          "relays a draft into the real SHO document CLI; no Workbench entry yet",
 		"ResumeShoDocument":        "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
 		// The operation-surface and form projections are called by assets/main.js
