@@ -32,6 +32,7 @@
 | [`reference-browse-read/`](reference-browse-read/) | 一つのbrowse Patternを、Environment束縛を経て、明示確認した使い捨てPostgreSQLの読取専用トランザクションで実行し、Function Data ContextをJSONで返す参照入口（`tei` CLIではない）。束縛はhost申告、被覆は常に`unestablished`、RLS・マスクされたNULLは判別不能のまま。実PG試験は`TEI_BROWSE_READ_PG_*`が揃ったときだけ実行し、未設定はNOT RUN（[#2586](https://github.com/hat47x/tei-platform/issues/2586)） |
 | [`reference-cli-trace-benchmark/`](reference-cli-trace-benchmark/) | 合成Workspaceによるtraceの処理段別の時間・メモリ計測と出力不変の確認 |
 | [`reference-mcp-readonly-adapter/`](reference-mcp-readonly-adapter/) | 既存の読み取り操作（model catalog・inspect・trace・validate）をMCPのtoolとして公開する参照Adapter。Workspaceは起動時に固定し、CLIと同じ `internal/operations` を呼ぶ（#3400） |
+| [`reference-lsp-readonly-adapter/`](reference-lsp-readonly-adapter/) | 既存の読み取り操作（validate・Source Index・inspect）をLSP（stdio、`Content-Length` フレーミング）として公開する最小の参照Adapter。Workspaceは起動時に固定し、診断・definition・references・documentSymbol・hoverを返す。位置はバイト基準で、UTF-16変換はしない（#3400） |
 | [`reference-change-packet/`](reference-change-packet/) | 変更範囲・危険度・検証・停止条件をJSONで宣言し、範囲確認と検証実行・証拠記録を行う参照（#2017） |
 | [`reference-cache-full-vs-incremental-verification/`](reference-cache-full-vs-incremental-verification/) | キャッシュ・増分処理の結果が全体処理と一致するかをread-onlyで照合し、差分の入力・依存・キャッシュ項目・成果物を示す参照 |
 | [`reference-okf-k1/`](reference-okf-k1/) | OKF v0.2のK1合成Bundle(`testdata/okf-k1-v02/`)を、固定した上流Reference Readerと実SHO G1b CLIで読むtest-onlyの限定Witness。製品Reader・F0全適合・Owner受理ではない（[#4143](https://github.com/hat47x/tei-platform/issues/4143)） |
