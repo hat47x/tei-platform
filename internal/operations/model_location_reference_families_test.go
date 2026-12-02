@@ -275,6 +275,31 @@ func TestLocateResolvesCapabilityPayloadKinds(t *testing.T) {
 	}
 }
 
+// A payload ID that names both a type and a data element in the same World is
+// ambiguous, and the link must say so. Picking the kind the scan met first would
+// silently retarget a declared payload to a subject the author may not have
+// meant, which is the failure mode the whole TypeRef/ID split exists to avoid.
+func TestLocateRefusesToGuessAnAmbiguousPayloadKind(t *testing.T) {
+	world := linkWorld()
+	// The fixture already declares a data element named sales.order. Add a type
+	// with the same canonical ID; the two are different catalog kinds and the
+	// payload alone does not say which one was meant.
+	world.Semantics[0].Types = append(world.Semantics[0].Types, semantic.Type{
+		ID: "sales.order", Symbol: "orderAsType", Kind: semantic.TypeAlias, Underlying: "std.text",
+	})
+	capability := locate(t, world, sourceindex.Subject{Kind: "semantic-capability", ID: "sales.order.submit"}, 50)
+	inputs, _ := linksOf(capability, LinkRoleCapabilityInput)
+	if len(inputs) != 1 {
+		t.Fatalf("a declared input was dropped: %+v", capability.Outgoing)
+	}
+	if inputs[0].Resolved {
+		t.Fatalf("a payload that names two kinds must not resolve: %+v", inputs[0])
+	}
+	if inputs[0].To.ID != "sales.order" {
+		t.Fatalf("the ambiguous payload was retargeted: %+v", inputs[0])
+	}
+}
+
 // A derived type names its base type. An unresolvable base is reported with
 // Resolved=false instead of being dropped, so "no base" and "a base this World
 // does not declare" stay apart.
