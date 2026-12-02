@@ -52,6 +52,7 @@
 | `knowledge-review-handoff` | `tei.cli.knowledge-review-handoff/v0` | `result`に`knowledgecontext.BuilderReviewHandoff`（`mode=handoff`） | JSON（`INVALID_ARGUMENT`、`KNOWLEDGE_BUILD_FAILED`。fingerprint不一致は終了コード1） | いいえ（投影型。#2354第三陣） |
 | `knowledge-review-disclose` | `tei.cli.knowledge-review-disclose/v0` | `result`に`knowledgecontext.DisclosureProjection`（`mode=disclosure`） | JSON（`INVALID_ARGUMENT`、`KNOWLEDGE_BUILD_FAILED`。fingerprint不一致は終了コード1） | いいえ（投影型。#2354第三陣） |
 | `knowledge-data-design-candidate-review` | `tei.cli.knowledge-data-design-candidate-review/v0` | `result`に`knowledgecontext.DataDesignCandidateReviewPacket`（`mode=review`） | JSON（`INVALID_ARGUMENT`、`KNOWLEDGE_BUILD_FAILED`。fingerprint不一致は終了コード1） | いいえ（投影型。#2354第三陣） |
+| `adoption-plan` | `tei.cli.adoption-plan/v0` | `result`に`adoption.Plan`。観測済み物理スキーマの表ごとに `modelled`／`mapped-with-drift`／`candidate-only`／`unexplained` と最小の次の一手を返す。`result.schemaVersion`は`tei.adoption.plan/v0`で、封筒の版とは別 | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`。`-observed`のsnapshotが読めない場合と、Workspaceに無いDatabaseを指す場合は終了コード2） | いいえ（読み取り専用の投影。実DB接続・Owner受理・移行適用ではない） |
 | `validate -workspace`（テキスト） | なし（テキスト） | テキスト | テキスト、終了コード1（診断あり）/2 | - |
 | `world` | なし（証跡照合用の内部出力） | `ir.World` | 標準エラー＋終了コード2 | はい（raw stdoutのSHA-256をlive-r1-smokeが照合するため。#2354 Owner判断で外部契約の対象外） |
 | `requirements` | `tei.cli.requirements/v0` | `result`に`dependency.Derive(w)`の配列 | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`） | いいえ（投影型。#2354第一陣） |
