@@ -440,6 +440,11 @@ func TestMergeIsDeterministic(t *testing.T) {
 // clean merge as Owner acceptance or as a source write.
 func TestMergeStatesItsAuthorityLimits(t *testing.T) {
 	result := MergeModels(mergeFixture(), mergeFixture(), mergeFixture())
+	// The response version is part of the contract a consumer branches on, so it
+	// is pinned here rather than only in the CLI envelope.
+	if result.SchemaVersion != "tei.three-element.merge/v0" {
+		t.Fatalf("schemaVersion = %q, want tei.three-element.merge/v0", result.SchemaVersion)
+	}
 	limits := strings.Join(MergeAuthorityLimits(), "\n")
 	for _, need := range []string{
 		"merge-produces-a-proposal-not-a-source-write",
