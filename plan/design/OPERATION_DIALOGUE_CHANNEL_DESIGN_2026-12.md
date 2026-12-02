@@ -121,7 +121,7 @@ type ChannelProjection struct {
 | --- | --- | --- | --- |
 | `gui-form` | `tei operation-form -operation <id>` | derived | 既存の画面材料 |
 | `cli` | `tei view -command <id> -input <name>=<value>` | derived。書込みで束縛された能力が無ければ unsupported | 既存の実行入口。能力が無い書込みは受信者が居ない |
-| `http-api` | 操作ID | derived。CLI と同じ条件で unsupported | route/methodは未決（ADR-0048 §7）。共有するのは名前だけ |
+| `http-api` | 操作ID | derived。CLI と同じ条件で unsupported | **要求・応答のスキーマは`tei operation-api`が同じ契約から導出済み**。route/methodは未決（ADR-0048 §7）で、両投影がそれを明記する |
 | `natural-language` | 発話テンプレート | derived | 集合・ダイジェストは画面へ委ねる（`deferredSlots`） |
 | `voice` | 発話テンプレート | 条件付き | 集合・ダイジェストを1件でも持つなら`unsupported`。書込みで確定結果が宣言されていなければ`unsupported` |
 
@@ -267,7 +267,7 @@ $ tei view -workspace examples/first-capability-effect -application request_log 
 
 ## 11. 未決
 
-1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。
+1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。**要求・応答のスキーマは`tei operation-api`（`tei.operations.operation-api/v0`）が同じ契約から導出しており、`http-api`の理由文はそこを指す。** スキーマが導出済みであることと、routeが決まっていることを混同しない。
 2. **発話テンプレートの多言語化**。現在は日本語の固定文。`std.message`のメッセージIDへ移すか、入口側の翻訳に委ねるかは未決。
 3. **実音声・実NLUの接合**。どのASR/TTS/NLUを前提にするかを決めていない。決めるまでは、この文書の`voice`対応は「発話で渡せるか」の判定に留まる。
 4. **入口間の同値性の受入**。ADR-0048 §5のT01〜T13を、この対話チャネルに対してどう適用するかは、実HTTP Adapterと実音声入口ができてから決める。
@@ -280,5 +280,6 @@ $ tei view -workspace examples/first-capability-effect -application request_log 
 | [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md) | 契約の型（入力・業務キー・規則・更新範囲・確定結果）の正本 |
 | [保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md) | U8（画面生成）は未接続のまま。この文書は画面の配置ではなく、入口をまたぐ名前と対応可否を扱う |
 | [ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md) | 共通アプリケーションAPIの方針。この文書はその「発見と拡張」を、対話入口まで具体化する |
+| [`operation-api`](../../internal/operations/operation_api.go)（`tei.operations.operation-api/v0`） | 同じ契約からOpenAPI形の要求・応答スキーマを導出する別の消費者。routeは導出せず、`x-tei-transport`がその理由を明記する。`http-api`の理由文はこの投影を指す |
 | [標準表現型と媒体時間軸](STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md) | 音声を表現媒体として扱う条件（軸・変換・同期）。この文書はその入力側の名前だけを扱う |
 | [Semantic Action Affordance](SEMANTIC_CONTEXT_ACTION_AFFORDANCE_2026-11.md) | UI表示と実行許可の分離。`unsupported`は表示の可否であり、実行可否ではない |
