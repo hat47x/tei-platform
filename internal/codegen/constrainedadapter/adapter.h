@@ -26,6 +26,12 @@
 
 #include "tei_rules.h"
 
+/* The adapter is C, but an Arduino sketch includes this header from C++. The
+   guard keeps the declarations looking like C to both compilers. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* The most Attributes one record may carry. A rule reads at most two; the
    margin lets a host pass the whole message without filtering it first. */
 #define TEI_ADAPTER_MAX_FIELDS 4
@@ -85,5 +91,9 @@ tei_status tei_adapter_evaluate(tei_check_fn check, const tei_adapter_record *re
    unread distinctions. */
 typedef tei_result (*tei_decision_fn)(tei_decimal value);
 tei_result tei_adapter_evaluate_decision(tei_decision_fn decision, tei_decimal value);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
