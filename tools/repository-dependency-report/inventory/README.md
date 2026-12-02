@@ -23,3 +23,11 @@ go test -count=1 ./tools/repository-dependency-report/inventory
 `goModulePaths` は同じ固定コミットの全treeから通常ファイルとして追跡された go.mod のパスを列挙します。symlink・submoduleは含めません。fixtureやvendor内の候補も含み、実効モジュール・宣言の妥当性・import解決・検証対象は判定しません。検証条件の正本は repository-module-scope のままです。既存JSON項目は維持し、新規項目のみ追加します。
 
 `goSources` は同じtreeの通常の追跡 `.go` ファイルを列挙し、最も近い祖先ディレクトリの通常の `go.mod` を `moduleFile` として記録します。該当しない場合は省略します。`test` は `_test.go` の名前による分類だけです。vendor、testdata、build tag付きファイルも含み、実際のpackage選択・module宣言・import解決は未観測です。
+
+### Go import構文の追加観測（任意）
+
+```sh
+go run ./tools/repository-dependency-report/inventory -root . -go-imports > /tmp/tei-tool-imports.json
+```
+
+`goImports` は明示指定時だけ出力します。固定treeが指す通常のGo blobを `git cat-file --batch` で一括取得し、Go標準パーサの ImportsOnly でimport文字列と物理行を記録します。`//line`による行の読み替えは行いません。各sourceは `parsed-imports` または `parse-error` を持ち、後者を「参照なし」と解釈しません。Git読取り失敗は全体のエラーです。現実装は一括取得したblobをメモリに置くため、大規模repoのピークメモリと時間は未計測です。Goモジュール宣言・実効解決・build tag・go:embed・配布物からの物理除外・実行利用はまだ観測しません。CLI/MCP/Studioの共通投影や既存architecture-checkを置き換えるものではありません。
