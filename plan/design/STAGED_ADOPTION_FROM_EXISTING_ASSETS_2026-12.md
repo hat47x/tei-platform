@@ -26,6 +26,22 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 すべての行は`reasons`を持つ。**「モデル化されていない」と「読めていない」を同じ空欄にしない**ためである。
 
+### 2.1 Relation側の契約（`-aspect relations`）
+
+同じコマンドが`-aspect relations`で、観測済み**外部キーごとに1行**を返す。表とRelationは進む根拠が違う（表が完全に`modelled`でも、その表が持つ外部キーは誰も業務Relationとして受理していないことがある）ので、同じ答えへ混ぜない。
+
+| 状態 | 意味 |
+| --- | --- |
+| `modelled` | 受容済みDataがRelationを宣言し、Mappingがその結合列を保存している |
+| `accepted-not-stored` | 宣言はあるがMappingがRelationを保存していない |
+| `stored-not-accepted` | Mappingは結合列を保存しているが、受理済みの宣言が無い |
+| `candidate-only` | どちらも無い。既存システムの物理的な関連だけがある |
+| `unexplained` | 参照先が観測に無い／キー列数が一致しない |
+
+次の一手：`declare-relation`／`store-relation`／`declare-and-store`／`none`。
+
+**結合列の対応を必須**にした。参照先Dataが一致するだけでは足りない。同じ注文への別列結合は別の関係であり、targetだけの一致で`modelled`にすると過大主張になる。複合キーの一部しか保存していない場合も`modelled`にしない。
+
 ## 3. 何を主張しないか（境界）
 
 `authorityLimits`が応答本文に常に入る。内容は固定で、入力に依存しない。
@@ -71,6 +87,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `TestUnqualifiedMappingTableResolvesUniquely` | 一意な非修飾名を「表が無い」と誤報しない |
 | `TestAcceptedDataWithoutMappingIsNotMapped` | 受容済みDataだけではmappedにならない |
 | `TestMappedDataWithoutBusinessKeyAsksForOne` | mappedでも業務キー未受容なら`author-candidate-key` |
+
+Relation側は`internal/adoption/relations_test.go`が、4状態が別の語として出ること、件数の合計が行数と一致すること、**別の結合列を一致としない**こと、参照先が未観測なら`unexplained`、キー列数不一致も`unexplained`、空スキーマで空配列、複合キーの部分保存を`modelled`にしないことを固定する。
 
 CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計画自身の`schemaVersion`が**別物**であること、未知のDatabaseを**拒否**すること（「移行0件」と読み違えさせない）、実Workspaceで`candidate-only`へ到達することを固定する。
 
