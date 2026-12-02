@@ -66,6 +66,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
+	"adoption-plan":       {"workspace", "observed"},
 	"version":             {"json"},
 	"validate":            {"workspace", "world", "json"},
 	"world":               {"workspace", "world"},
@@ -117,6 +118,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
+	"adoption-plan":                          {},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -277,6 +279,9 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	},
 	"requirements": {"workspace": true},
 	"plugin-lock":  {"workspace": true, "environment": true},
+	"adoption-plan": {
+		"workspace": true, "observed": true,
+	},
 	"plugin-resolve": {
 		"workspace": true, "environment": true, "plugin-lock": true,
 	},

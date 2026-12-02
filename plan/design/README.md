@@ -30,6 +30,7 @@
 | 文書 | 対象 |
 | --- | --- |
 | [`DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md`](DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md) | 設計書・図・帳票・実ロード版・DB移行に加え、Web／API／一括取込の更新Intent、開示、NULL・省略、確定・採番同期の受入を既存Scenarioへつなぐ横断計画（実装前）。 |
+| [`STAGED_ADOPTION_FROM_EXISTING_ASSETS_2026-12.md`](STAGED_ADOPTION_FROM_EXISTING_ASSETS_2026-12.md) | 既存DBと受容済みWorldを表ごとに突き合わせ、移行状態と最小の次の一手を読み取り専用で返す初回切片（`tei adoption-plan`）。共存・部分導入の語彙、独立Expected、未実装の境界。 |
 | [`APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md`](APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md) | 文書のスコープ・Role・引用・図表・履歴を既存Data／Function／Projection／Pluginへ編み込み、構造・意味・表現・実現・現在資格の合成判定と独立Expected DW-01〜10を定める横断設計（実装前）。 |
 | [`CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md`](CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md) | 業務意味・生成・実Call・Effect・Consumerの受入資格、失効、Owner間の受渡しを整理する横断検収記録。 |
 | [`DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md`](DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md) | 宣言的な構文、共通の意味合成、ノード／Port／Relationの投影と型付き接続を横断する設計。 |
