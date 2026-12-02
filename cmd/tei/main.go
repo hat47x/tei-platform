@@ -786,6 +786,12 @@ func main() {
 	}
 
 	switch command {
+	case "application-screen":
+		if err := runApplicationScreenCommand(*workspacePath, *applicationID, *operationFormFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "rule-constraint-plan":
 		if err := runRuleConstraintPlanCommand(*workspacePath, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
