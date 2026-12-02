@@ -93,6 +93,26 @@ function asString(value) {
 }
 
 /**
+ * Can this reader tell, from the `goal` row it actually found, that DSH meant
+ * "there is no goal"?
+ *
+ * The version number covers format moves DSH announces; it does not cover a
+ * row whose inner shape changes under the same version. Without this check,
+ * "the field I look at is gone" and "the value is null" produce the same word.
+ *
+ * The rule is deliberately narrow: this returns true only for a row whose
+ * `val` is a non-null object that HAS a `current` key. Every other shape —
+ * the key renamed, `val` missing, `val` an array — is `unreadable`, because
+ * silence about `current` is not evidence that `current` is null.
+ */
+export function goalShapeUnderstood(goalRow) {
+  if (!goalRow || goalRow.state !== PRESENT) return false;
+  const val = goalRow.value;
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+  return Object.prototype.hasOwnProperty.call(val, "current");
+}
+
+/**
  * Summarize one projection document. Returns null when the document is not a
  * Session projection at all, so the caller can count it as unreadable rather
  * than inventing a Session.
@@ -128,9 +148,24 @@ export function summarizeProjection(doc, fileName = "") {
       maxGoalRounds: Number.isInteger(currentGoal.goal.maxGoalRounds) ? currentGoal.goal.maxGoalRounds : null,
       updatedAt: Number.isFinite(currentGoal.updatedAt) ? currentGoal.updatedAt : null,
     }
-    // The `goal` row exists but holds no current goal: DSH recorded "no goal",
-    // which is a fact, not a gap in what this tool could read.
-    : { state: goalRow.state === PRESENT ? ABSENT : UNREADABLE, id: null, objective: null, phase: null, roundsStarted: null, maxGoalRounds: null, updatedAt: null };
+    // The `goal` row exists but holds no current goal. Two very different
+    // situations land here, and flattening them is the failure this whole
+    // module is built to avoid:
+    //
+    //   - `current` is present and `null`  → DSH recorded "there is no goal".
+    //     That is a fact, and `absent` is the right word.
+    //   - `current` is missing, or holds something that is not a goal
+    //     (`{ goal: {...} }` without `current`, or a renamed field) → this
+    //     reader does not understand the row. That is `unreadable`.
+    //
+    // Measured 2026-12-02: with the version unchanged at 7 and `rows.goal.val`
+    // reshaped to `{ active: { goal: {…} } }`, the earlier code reported
+    // `(no goal)` and exited 0 — a whole workspace would look goal-less. The
+    // version check cannot catch that, because the version did not change.
+    : {
+      state: goalShapeUnderstood(goalRow) ? ABSENT : UNREADABLE,
+      id: null, objective: null, phase: null, roundsStarted: null, maxGoalRounds: null, updatedAt: null,
+    };
 
   const lastUsed = modelRow.state === PRESENT ? modelRow.value?.lastUsed ?? null : null;
   const todos = todosRow.state === PRESENT && Array.isArray(todosRow.value) ? todosRow.value : null;
