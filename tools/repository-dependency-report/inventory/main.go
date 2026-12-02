@@ -37,6 +37,7 @@ type inventory struct {
 	GoSources     []goSource      `json:"goSources"`
 	GoImports     *[]goImportFile `json:"goImports,omitempty"`
 	GoCandidates  *[]importCandidate `json:"goImportCandidates,omitempty"`
+	ToolEdges     *[]toolEdge `json:"toolImportCandidateEdges,omitempty"`
 	WorkflowFiles int             `json:"workflowFiles"`
 	Assets        []asset         `json:"assets"`
 	References    []reference     `json:"references"`
@@ -175,6 +176,8 @@ func collectWithImports(root string, includeImports bool) (inventory, error) {
 		r.GoImports = &imports
 		candidates := matchImportCandidates(moduleNames, sources, imports)
 		r.GoCandidates = &candidates
+		edges := aggregateToolEdges(sources, candidates)
+		r.ToolEdges = &edges
 		r.Scope += "; Go package/import syntax from tracked regular source blobs"
 		r.NotObserved[2] = "effective Go import resolution, full module syntax validation and build selection"
 	}
