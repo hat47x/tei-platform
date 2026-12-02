@@ -67,6 +67,7 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   **先頭のJSONが閉じていることで切詰めでないと判定**する。
   実測（2026-12-01、`session-3c915256`の9,434 result）: 旧判定821件 → 新判定22件。
   旧判定の大半は散文を「壊れたJSON」と誤認したもので、証拠がノイズになっていた
+- **prunerの再記録**: DSHの pruner が長い結果の中央を差し替えると、**同じ `msgId` の結果が2回記録される**（1回目は原長、2回目は `[... tool result middle pruned ...]` 入り）。実測（2026-12-01、`session-cb952526`）では**43 call id** が2件の結果を持ち、2件目は**先頭4,096文字と末尾1,024文字が同じ切断版**だった。収集は**最初の記録（完全版）を保持**し、同じidを `duplicateResultCallIds` として報告する（`callResultCountMatch` は false になる）。**「最後を保持」に変えると切り詰め版だけが残る**ので、`collect-session.test.mjs` がその向きを固定する。実測では `toolResults - toolCalls` が `duplicateResultCallIds` の件数と**5セッションすべてで一致**した（43=43・44=44・34=34・33=33・25=25）
 - **誤ったTool名**: 存在しないToolを呼ぶと `Error: unknown tool "X"` が返り、
   1往復を空費する。結果本文から名前を取り出し、`unknownToolNames` として
   **名前ごとに数える**（集計だけでは、どの綴りが繰り返されているか分からない）。
