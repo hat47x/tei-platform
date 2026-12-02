@@ -1,9 +1,11 @@
 ﻿import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
+import {createRuleDependencyClient} from "./rule-dependency-client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
+const ruleAPI = createRuleDependencyClient((name, ...args) => Call.ByName(name, ...args));
 const workspace = document.querySelector("#workspace");
 const state = document.querySelector("#state");
 const output = document.querySelector("#output");
@@ -275,8 +277,8 @@ for (const action of actions) {
     const current = await operationScope.run(() => {
       if (action.id === "catalog") return api.catalogWorkspace(id);
       if (action.id === "validate") return api.validateWorkspace(id);
-      if (recheck) return api.inspectRuleDependenciesAtSnapshot(id, subjectID, expected);
-      if (ruleRead) return api.inspectRuleDependencies(id, subjectID);
+      if (recheck) return ruleAPI.inspectRuleDependenciesAtSnapshot(id, subjectID, expected);
+      if (ruleRead) return ruleAPI.inspectRuleDependencies(id, subjectID);
       return api.inspectSubject(id, kind, subjectID);
     }, (response) => {
       display(action.id, response);
