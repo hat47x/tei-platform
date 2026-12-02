@@ -246,6 +246,7 @@ func main() {
 	explainPath := fs.String("explain", "", "raw PostgreSQL EXPLAIN FORMAT JSON")
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
+	adoptionObservedPath := fs.String("observed", "", "adoption-plan: observed physical schema snapshot JSON")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -797,6 +798,18 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	// adoption-plan reads a Workspace and a saved schema snapshot, so it is
+	// dispatched before the shared workspace-or-world guard: that guard's
+	// stderr sentence would otherwise answer "which of -workspace and -world"
+	// to a command that never reads -world. The command answers argument
+	// problems in its own result envelope (#6642).
+	if command == "adoption-plan" {
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
 	}
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
