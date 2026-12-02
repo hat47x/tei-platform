@@ -381,3 +381,57 @@ func sortedKeys(values map[string]bool) []string {
 	sort.Strings(out)
 	return out
 }
+
+func TestApplicationScreenHostUsesPlacedOperationsOnly(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := host.ViewApplicationScreen("workspace-1", "order_entry")
+	if !response.OK || response.Value == nil || response.Failure != nil {
+		t.Fatalf("screen=%+v", response)
+	}
+	screen := response.Value
+	if screen.Application != "order_entry" || screen.Effect != "read-only" {
+		t.Fatalf("unexpected projection: %+v", screen)
+	}
+	placed := map[string]bool{}
+	for _, group := range screen.Screens {
+		for _, op := range group.Operations {
+			if op.Form.Operation != op.ID || op.Form.Effect != "read-only" {
+				t.Fatalf("unexpected form: %+v", op)
+			}
+			if placed[op.ID] {
+				t.Fatalf("operation placed more than once: %s", op.ID)
+			}
+			placed[op.ID] = true
+		}
+	}
+	if !placed["order_entry.list.sales.order"] || !placed["order_entry.read.sales.order"] {
+		t.Fatal("missing order list or record")
+	}
+	for _, edge := range screen.Navigation {
+		if !placed[edge.From] || !placed[edge.To] {
+			t.Fatalf("navigation references an unplaced operation: %+v", edge)
+		}
+	}
+	assertAuthorityLimit(t, screen.AuthorityLimits, "screen-is-not-execution-authority")
+}
+
+func TestApplicationScreenHostRejectsInvalidSelections(t *testing.T) {
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ workspace, app, code string }{
+		{"workspace-2", "order_entry", "WORKSPACE_NOT_ALLOWED"},
+		{"workspace-1", "", "INVALID_ARGUMENT"},
+		{"workspace-1", "Bad-ID", "INVALID_ARGUMENT"},
+		{"workspace-1", "unknown_app", "APPLICATION_NOT_DERIVED"},
+	} {
+		r := host.ViewApplicationScreen(tc.workspace, tc.app)
+		if r.OK || r.Value != nil || r.Failure == nil || r.Failure.Code != tc.code || r.Failure.EffectUnknown {
+			t.Fatalf("selection %+v: %+v", tc, r)
+		}
+	}
+}
