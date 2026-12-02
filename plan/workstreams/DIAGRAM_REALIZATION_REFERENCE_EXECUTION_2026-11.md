@@ -23,7 +23,7 @@
 
 ### 定型自動生成の適格性を判定する
 
-実装を急いで大きなGeneratorへ渡すのではなく、**対象を定型的な変換へ閉じ込められるか**を先に判定する。この判定は設計上の選抜条件であり、新しい製品Hard Gateや第2のRegistryを意味しない。判定票の正本は[設計§10](../design/DIAGRAM_TO_REALIZATION_STRATEGY_AND_HOOKS_2026-11.md#10-生成する文脈を絞り生成対象をボイラープレートに近づける)と既存の独立Expected、Generator適合記録に置く。
+実装を急いで大きなGeneratorへ渡すのではなく、**対象を定型的な変換へ閉じ込められるか**を先に判定する。この判定は設計上の選抜条件であり、新しい製品Hard Gateや第2のRegistryを意味しない。判定票の正本は[設計§10](../design/DIAGRAM_TO_REALIZATION_STRATEGY_AND_HOOKS_2026-11.md#11-生成する文脈を絞り生成対象をボイラープレートに近づける)と既存の独立Expected、Generator適合記録に置く。
 
 | 対象 | 文脈限定に必要な作業 | 判定 |
 | --- | --- | --- |
