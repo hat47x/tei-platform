@@ -9,8 +9,37 @@ import (
 	"tei/internal/workspace"
 )
 
-// adoptionPlanJSON reports, for one observed physical schema, which observed
-// tables an accepted TEI mapping already covers and which smallest increment
+// adoptionAspect selects which half of the existing database the plan reports:
+// the tables (Data coverage) or the foreign keys (Relation coverage). They are
+// separate reports because they advance on different evidence: a table can be
+// fully modelled while a foreign key it carries is only a physical constraint
+// nobody has adopted as a business relation.
+type adoptionAspect string
+
+const (
+	adoptionAspectTables    adoptionAspect = "tables"
+	adoptionAspectRelations adoptionAspect = "relations"
+)
+
+// adoptionAspects lists the accepted values in report order.
+func adoptionAspects() []adoptionAspect {
+	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations}
+}
+
+func parseAdoptionAspect(value string) (adoptionAspect, error) {
+	if value == "" {
+		return adoptionAspectTables, nil
+	}
+	for _, aspect := range adoptionAspects() {
+		if string(aspect) == value {
+			return aspect, nil
+		}
+	}
+	return "", fmt.Errorf("adoption-plan: -aspect must be one of tables, relations, not %q", value)
+}
+
+// adoptionPlanJSON reports how much of one observed physical schema TEI holds
+// in accepted form, per table or per foreign key, and which smallest increment
 // would move the rest closer. It reads the Workspace and one saved schema
 // snapshot; it never connects to a database, changes the World, writes a
 // Source, or applies a migration.
@@ -20,7 +49,7 @@ import (
 // as everywhere else.
 func adoptionPlanJSON(
 	out io.Writer,
-	workspacePath, observedPath string,
+	workspacePath, observedPath, aspectValue string,
 	extraArgs int,
 ) (int, error) {
 	if workspacePath == "" || observedPath == "" {
@@ -28,6 +57,10 @@ func adoptionPlanJSON(
 	}
 	if extraArgs != 0 {
 		return resultInvalidArgument(out, "adoption-plan", "adoption-plan does not accept positional arguments")
+	}
+	aspect, err := parseAdoptionAspect(aspectValue)
+	if err != nil {
+		return resultInvalidArgument(out, "adoption-plan", err.Error())
 	}
 	loaded, err := workspace.Load(workspacePath)
 	if err != nil {
@@ -44,6 +77,12 @@ func adoptionPlanJSON(
 		return resultInvalidArgument(out, "adoption-plan", fmt.Sprintf(
 			"adoption-plan: observed database %s is not declared in the workspace", observed.Database))
 	}
-	plan := adoption.Build(loaded.World, observed)
-	return emitResult(out, resultEnvelopeWithWorkspace("adoption-plan", "", plan, workspaceIdentityPointer(loaded)), 0)
+	var result any
+	switch aspect {
+	case adoptionAspectRelations:
+		result = adoption.BuildRelations(loaded.World, observed)
+	default:
+		result = adoption.Build(loaded.World, observed)
+	}
+	return emitResult(out, resultEnvelopeWithWorkspace("adoption-plan", string(aspect), result, workspaceIdentityPointer(loaded)), 0)
 }
