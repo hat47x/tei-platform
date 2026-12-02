@@ -2,6 +2,7 @@ package studiohost
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,5 +53,45 @@ func TestRuleDependenciesRequireSelectedService(t *testing.T) {
 		got.Failure.Code != "INSPECTION_PROVIDER_UNAVAILABLE" ||
 		strings.Contains(got.Failure.Message, "PRIVATE") || factories != 1 || binds != 1 {
 		t.Fatalf("selected binding failure escaped: %+v calls=%d/%d", got, factories, binds)
+	}
+}
+
+// The same allowlisted ID must not authorize a replacement directory. Both
+// rule dependency entry points reject before invoking the service factory.
+func TestRuleDependenciesRejectReplacedWorkspaceRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	host, err := NewReadOnlyWithFactory([]string{root}, func(string) (RootServices, error) {
+		calls++
+		return RootServices{}, errors.New("PRIVATE_SENTINEL")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the original directory alive so its identity cannot be recycled.
+	if err := os.Rename(root, root+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const rule = "sales.order.lines.line_number_unique"
+	for _, got := range []RuleDependencyResponse{
+		host.InspectRuleDependencies("workspace-1", rule),
+		host.InspectRuleDependenciesAtSnapshot("workspace-1", rule, "sha256:previous"),
+	} {
+		if got.OK || got.Value != nil || got.Failure == nil ||
+			got.Failure.Code != "WORKSPACE_ROOT_CHANGED" ||
+			got.Failure.Message != "workspace root identity changed after host startup" ||
+			got.Failure.Kind != "business_rejection" || got.Failure.Retryable != "not_retryable" ||
+			got.Failure.EffectUnknown {
+			t.Fatalf("replacement root was not refused: %+v", got)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("replacement root reached composition: %d calls", calls)
 	}
 }

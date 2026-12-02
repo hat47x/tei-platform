@@ -74,6 +74,7 @@ export function createRuleDependencyClient(callByName) {
     const code = result.failure.code;
     const business = {
       WORKSPACE_NOT_ALLOWED: "workspace ID is not in this host's allowlist",
+      WORKSPACE_ROOT_CHANGED: "workspace root identity changed after host startup",
       INVALID_SUBJECT: "rule dependency inspection reported INVALID_SUBJECT",
       SUBJECT_NOT_FOUND: "rule dependency inspection reported SUBJECT_NOT_FOUND",
       SUBJECT_AMBIGUOUS: "rule dependency inspection reported SUBJECT_AMBIGUOUS",
