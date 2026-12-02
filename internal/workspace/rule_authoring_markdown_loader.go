@@ -57,6 +57,7 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 	tables := make([]syntax.DataTableAuthoring, 0, len(document.Tables))
 	var caseTables []syntax.OperatorCasesAuthoring
 	var rowCaseTables []syntax.OperatorRowCasesAuthoring
+	var decisionTables []syntax.DecisionAuthoring
 	rows := 0
 	var exampleTables []syntax.RuleExampleAuthoring
 	for _, table := range document.Tables {
@@ -68,6 +69,12 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 				return 0, 0, r.collectSourceError(filename, err)
 			}
 			tables = append(tables, parsed)
+		case "decision":
+			parsed, err := syntax.ParseDecisionTable(table)
+			if err != nil {
+				return 0, 0, r.collectSourceError(filename, err)
+			}
+			decisionTables = append(decisionTables, parsed)
 		case "cases":
 			// Two forms share the mark. The one-record form has no answer in
 			// the mark; the row form states it there (section 8.1).
@@ -96,7 +103,7 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 			exampleTables = append(exampleTables, parsed)
 		default:
 			return 0, 0, r.collectSourceError(filename, &syntax.ParseError{Pos: table.Mark.Start, End: table.Mark.End,
-				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: cases of <operator> --> or <!-- tei: example of <data> -->"})
+				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> --> or <!-- tei: decision of <operator> unique -->"})
 		}
 	}
 	regionCount, definitions, err := mergeAuthoringMarkdown(root, r, filename, regions, tables)
@@ -125,7 +132,14 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 			filename: filename, relative: relative, table: table,
 		})
 	}
-	return regionCount + len(caseTables) + rows + len(exampleTables), definitions + len(caseTables) + rows, nil
+	// A decision table names an operator the document may not declare, so it is
+	// resolved after every source is read and kept beside the World.
+	for _, table := range decisionTables {
+		r.pendingDecisionTables = append(r.pendingDecisionTables, pendingDecisionTable{
+			filename: filename, relative: relative, table: table,
+		})
+	}
+	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables), definitions + len(caseTables) + rows + len(decisionTables), nil
 }
 
 // pendingOperatorCases is a case table read during Load and not yet attached
