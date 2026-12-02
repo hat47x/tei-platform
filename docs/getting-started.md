@@ -444,6 +444,7 @@ go run ./examples/runtime-reattach
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
 | `merge` | `-base` `-ours` `-theirs` | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す） |
+| `history` | `-model`（並べた順に版） | 要素識別子ごとの変更履歴（版間の追加・削除・変更） |
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
