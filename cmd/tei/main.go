@@ -740,6 +740,18 @@ func main() {
 		}
 		return
 	}
+	// adoption-plan reads a Workspace and a saved schema snapshot, so it is
+	// dispatched before the shared workspace-or-world guard: that guard's
+	// stderr sentence would otherwise answer "which of -workspace and -world"
+	// to a command that never reads -world. The command answers argument
+	// problems in its own result envelope (#6642).
+	if command == "adoption-plan" {
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
@@ -775,12 +787,6 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	case "adoption-plan":
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, fs.NArg())
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-		}
-		os.Exit(code)
 	case "operations":
 		if err := runOperationsCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
