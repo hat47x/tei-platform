@@ -16,6 +16,7 @@ import (
 // is not reported as an unknown command.
 var acceptedCommands = []string{
 	"application-release-compatibility",
+	"adoption-plan",
 	"artifacts",
 	"business-procedure",
 	"commands",
@@ -56,6 +57,7 @@ var acceptedCommands = []string{
 	"observed-index",
 	"operation-api",
 	"operation-contract",
+	"operation-dialogue",
 	"operation-form",
 	"application-screen",
 	"operations",
@@ -93,6 +95,7 @@ var helperDispatchedCommands = []string{
 	"plugin-runtime-plan",
 	"plugin-inventory",
 	"plugin-plan",
+	"plugin-package-verify",
 }
 
 func init() {

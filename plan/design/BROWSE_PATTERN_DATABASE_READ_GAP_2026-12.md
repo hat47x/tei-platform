@@ -74,6 +74,6 @@ $ go run ./cmd/tei view -workspace reference/workspace \
 ## 結論を出していない範囲
 
 - **`browse` を製品CLIで読むべきかどうかを決めていない。** 「読めない」という事実の記録であって、**経路を足す判断ではない**。足すなら Environment の binding 形式（`HeaderDetailContractQueryBinding` に相当する browse 用の型）を決める必要があり、それは ADR と Issue の範囲である。
-- **第一Web Target が `browse` をどう読んでいるかの詳細は確認していない**（`examples/stock-ledger/README.md` の記述をそのまま引いている）。
-- **`tools/reference-browse-read` が CI で走っているかは確認していない。**
+- **第一Web Target は `browse` を投影しない。** `tools/reference-first-web-target/projection.go` の `projectPattern` は `PatternReference`・`PatternHeaderDetail`・`PatternCommand` の case だけを持ち、**`PatternBrowse` の case が無い。** そして `browse` を名指す文字列は `tools/reference-first-web-target` の Go ファイルに無い（`git grep` で空）。**私は両方を読んで確かめた。**
+- **`tools/reference-browse-read` は CI の2つの workflow が走らせる**（`.github/workflows/tei-ra1-browse-preexecutor-tests.yml` が `go test ./tools/reference-browse-read ./cmd/tei` と `go vet ./tools/reference-browse-read`、`.github/workflows/tei-ra2-browse-disposable-postgres.yml` が `-run '^TestBrowseReadAgainstDisposablePostgreSQL$'` を使い捨て PostgreSQL に対して実行する）。**私は2つの workflow の該当行を読んで確かめた。**
 - **Environment 経由の読みの拒否文言も固定した**（`TestTheEnvironmentReadRefusesABrowsePatternForItsKind`、変異確認済み）。画面投影の側も固定済み（`TestAHeaderDetailViewRefusesABrowsePattern`、変異確認済み）。

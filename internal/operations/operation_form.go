@@ -76,6 +76,13 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	if err != nil {
 		return OperationForm{}, err
 	}
+	return formForContract(world, contract), nil
+}
+
+// formForContract is the body BuildOperationForm runs once the contract is
+// derived. It is shared with the dialogue channel so both projections read the
+// same contract value instead of deriving the surface twice.
+func formForContract(world ir.World, contract OperationContract) OperationForm {
 	labels, values, types := attributeLabelsAndValues(world)
 	keyNames := namesFor(contract.BusinessKey)
 
@@ -193,7 +200,7 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	sort.Slice(out.Fields, func(i, j int) bool { return out.Fields[i].Name < out.Fields[j].Name })
 	sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].Outcome < out.Actions[j].Outcome })
 	sort.Slice(out.Messages, func(i, j int) bool { return out.Messages[i].Rule < out.Messages[j].Rule })
-	return out, nil
+	return out
 }
 
 func titleFor(contract OperationContract) string {
