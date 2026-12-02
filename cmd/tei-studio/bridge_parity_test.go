@@ -25,8 +25,10 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	}
 
 	names := map[string]bool{}
-	{
-		body, err := os.ReadFile(filepath.Join(root, "assets", "client.mjs"))
+	// Both actual bootstrap ports are inventoried. The Workbench client
+	// stays pinned; the new rule-only port is not part of that closure.
+	for _, port := range []string{"client.mjs", "rule-dependency-client.mjs"} {
+		body, err := os.ReadFile(filepath.Join(root, "assets", port))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +38,7 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		}
 	}
 	if len(names) == 0 {
-		t.Fatal("client.mjs names no StudioBridge method")
+		t.Fatal("bootstrap ports name no StudioBridge method")
 	}
 
 	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "main.go"), nil, 0)
@@ -65,7 +67,7 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 
 	for name := range names {
 		if !registered[name] {
-			t.Errorf("client.mjs calls main.StudioBridge.%s, which the service does not register", name)
+			t.Errorf("bootstrap port calls main.StudioBridge.%s, which the service does not register", name)
 		}
 	}
 	// A registered method the bootstrap does not call is NOT the failure this
@@ -85,6 +87,6 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		if _, exempt := goFacingOnly[name]; exempt {
 			continue
 		}
-		t.Errorf("main.StudioBridge.%s is registered but assets/client.mjs never names it", name)
+		t.Errorf("main.StudioBridge.%s is registered but no inventoried bootstrap port names it", name)
 	}
 }
