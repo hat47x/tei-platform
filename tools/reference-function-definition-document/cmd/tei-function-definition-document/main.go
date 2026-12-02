@@ -23,7 +23,11 @@ func main() {
 	if err != nil {
 		fail(fmt.Errorf("load Workspace: %w", err))
 	}
-	doc, err := funcdoc.Render(loaded.World)
+	index, _, err := workspace.IndexedLoadedSnapshot(*root, loaded)
+	if err != nil {
+		fail(fmt.Errorf("build Source Index: %w", err))
+	}
+	doc, err := funcdoc.RenderWithSourceIndex(loaded.World, &index)
 	if err != nil {
 		fail(err)
 	}
