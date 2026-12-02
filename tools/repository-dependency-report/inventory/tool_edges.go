@@ -7,11 +7,11 @@ import (
 )
 
 type toolEdge struct {
-	From string `json:"from"`
-	To string `json:"to"`
-	ProductionSites int `json:"nonTestSites"`
-	TestSites int `json:"testSites"`
-	AmbiguousSites int `json:"ambiguousSites"`
+	From            string `json:"from"`
+	To              string `json:"to"`
+	ProductionSites int    `json:"nonTestSites"`
+	TestSites       int    `json:"testSites"`
+	AmbiguousSites  int    `json:"ambiguousSites"`
 }
 
 // Outside tools, preserve the directory rather than collapsing all consumers

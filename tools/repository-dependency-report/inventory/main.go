@@ -28,19 +28,19 @@ type reference struct {
 }
 
 type inventory struct {
-	Schema        string          `json:"schema"`
-	Commit        string          `json:"commit"`
-	Scope         string          `json:"scope"`
-	NotObserved   []string        `json:"notObserved"`
-	GoModules     []string        `json:"goModulePaths"`
-	ModuleNames   []moduleName    `json:"goModuleNameCandidates"`
-	GoSources     []goSource      `json:"goSources"`
-	GoImports     *[]goImportFile `json:"goImports,omitempty"`
+	Schema        string             `json:"schema"`
+	Commit        string             `json:"commit"`
+	Scope         string             `json:"scope"`
+	NotObserved   []string           `json:"notObserved"`
+	GoModules     []string           `json:"goModulePaths"`
+	ModuleNames   []moduleName       `json:"goModuleNameCandidates"`
+	GoSources     []goSource         `json:"goSources"`
+	GoImports     *[]goImportFile    `json:"goImports,omitempty"`
 	GoCandidates  *[]importCandidate `json:"goImportCandidates,omitempty"`
-	ToolEdges     *[]toolEdge `json:"toolImportCandidateEdges,omitempty"`
-	WorkflowFiles int             `json:"workflowFiles"`
-	Assets        []asset         `json:"assets"`
-	References    []reference     `json:"references"`
+	ToolEdges     *[]toolEdge        `json:"toolImportCandidateEdges,omitempty"`
+	WorkflowFiles int                `json:"workflowFiles"`
+	Assets        []asset            `json:"assets"`
+	References    []reference        `json:"references"`
 }
 
 func git(root string, args ...string) (string, error) {

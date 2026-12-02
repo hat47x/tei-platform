@@ -6,11 +6,11 @@ import (
 )
 
 type importCandidate struct {
-	Source string `json:"source"`
-	Line int `json:"line"`
-	Import string `json:"import"`
+	Source      string   `json:"source"`
+	Line        int      `json:"line"`
+	Import      string   `json:"import"`
 	Directories []string `json:"directories"`
-	Status string `json:"status"`
+	Status      string   `json:"status"`
 }
 
 // Exact import-path equality, not a prefix match. A directory with a tracked
