@@ -18749,6 +18749,7 @@ var names = Object.freeze({
   catalog: "main.StudioBridge.CatalogWorkspace",
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
+  inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   viewPattern: "main.StudioBridge.ViewPattern",
   viewApplication: "main.StudioBridge.ViewApplication",
@@ -18777,6 +18778,8 @@ function createReadOnlyClient(callByName) {
     catalogWorkspace: (workspaceID, namespace = "") => call("catalog", workspaceID, namespace),
     validateWorkspace: (workspaceID) => call("validate", workspaceID),
     inspectSubject: (workspaceID, kind, subjectID) => call("inspect", workspaceID, kind, subjectID),
+    // A snapshot match only requalifies a read; it is never a Writer Grant.
+    inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) => call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath2) => call("observeXead", workspaceID, relativePath2),
     viewPattern: (workspaceID, applicationID, patternID) => call("viewPattern", workspaceID, applicationID, patternID),
     viewApplication: (workspaceID, applicationID) => call("viewApplication", workspaceID, applicationID),

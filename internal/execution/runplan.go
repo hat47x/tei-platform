@@ -16,6 +16,11 @@ type Journal interface {
 	Last(string) (runlog.Record, bool, error)
 }
 
+// reasonNoPreconditionCheck is why an unattended run stops when the caller
+// supplied no check at all. It lives here as one value so the runner and the
+// preflight cannot describe the same condition in two different words.
+const reasonNoPreconditionCheck = "no precondition check is configured"
+
 // StepResult is the outcome of one operation in the plan.
 type StepResult struct {
 	Operation string `json:"operation"`
@@ -75,7 +80,7 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 		// not met. An attended run keeps the previous behaviour: a person is
 		// present to handle the operation's refusal.
 		if plan.Autonomy == "unattended" {
-			reason := "no precondition check is configured"
+			reason := reasonNoPreconditionCheck
 			if preconditions != nil {
 				reason = preconditions(operation)
 			}
@@ -89,6 +94,17 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 			}
 		}
 		result := step(ctx, operation)
+		// An attended run does not stop on an unmet precondition: a person is
+		// present to handle the operation's refusal. The reason is still written
+		// to the result, because otherwise "the step ran" and "the step ran while
+		// a precondition was unmet" look the same to whoever reads the record. A
+		// precondition is a declared rule, and whether it held is a fact about
+		// the step that the record must carry.
+		if result.Status == "resolved" && preconditions != nil {
+			if reason := preconditions(operation); reason != "" {
+				result.Detail = joinDetail(result.Detail, reason)
+			}
+		}
 		results = append(results, result)
 		if result.Status != "resolved" {
 			record.Status = runlog.Failed
@@ -110,9 +126,19 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 	return decision, results, nil
 }
 
+// joinDetail appends a reason to a step's detail without losing what the step
+// itself reported. A step that says nothing keeps only the reason; a step that
+// already explained itself keeps both, separated so neither is read as part of
+// the other.
+func joinDetail(existing, reason string) string {
+	if existing == "" {
+		return reason
+	}
+	return existing + "; " + reason
+}
+
 // appendIfOwned writes the attempt's record only while the attempt still holds
 // the run.
-//
 // The fence epoch is the mechanism that lets a resumed attempt take over from a
 // stale one. Nothing enforced it before: `runlog.Owns` existed and only the
 // tests called it, so a superseded attempt could keep appending records after a

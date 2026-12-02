@@ -1,0 +1,7 @@
+workspace: plugin_guide
+formatVersion: 1
+sources:
+  - semantic
+  - databases
+  - plugins
+  - environments

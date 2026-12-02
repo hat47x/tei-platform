@@ -1,0 +1,322 @@
+package syntax
+
+import (
+	"fmt"
+	"math/big"
+	"strings"
+
+	"tei/internal/core"
+	"tei/internal/semantic"
+)
+
+// This file reads a business decision written as a table:
+//
+//	<!-- tei: decision of sales.order_line.discount_rate unique -->
+//	| member_class | purchase_amount | answer |
+//	| --- | --- | --- |
+//	| standard | 0 ..< 10000 | 0 |
+//	| standard | 10000 .. | 5 |
+//	| premium | 0 .. | 10 |
+//
+// The document above the table is the business statement, the table is the
+// decision. Each column but the last names an input by the name the decision's
+// operator declares. The last column is the answer of the row.
+//
+// A cell is one of three writings:
+//
+//	0 ..< 10000   the numbers in [0, 10000), from the first up to but not
+//	              including the second
+//	10000 ..      the numbers from 10000 up, with no upper end
+//	10000         exactly 10000
+//
+// The separators are `..` for "up to and including" and `..<` for "up to but
+// not including". A side may be absent: `10000 ..` has no upper end and
+// `..< 10000` has no lower end. Both sides absent is refused, because the cell
+// would state no condition at all.
+//
+// Only this one writing is read. It is not a notation a business reader has to
+// learn from a manual: `..` and `..<` are the two separators of a range, and a
+// bound written alone selects exactly that number. The table keeps the bytes
+// the author wrote, so a later view can render the same statement in another
+// form without changing the source.
+//
+// A number cell names a range of one input. A text cell names the exact value
+// it is written as, without its quotes (section 8.3 writes a text in quotes).
+// A truth cell names true or false.
+//
+// The mark states the hit policy. This reader knows one policy, `unique`: the
+// inputs of one record select exactly one row. More than one row and no row are
+// reported by the analysis, not by this reader: they are findings about the
+// decision, not failures to read it.
+//
+// The reader does not decide what the answer means, whether the decision's
+// operator exists, or whether the answer is an output of it. It reads the table
+// and the spans of every cell, so a later stage can refuse what does not fit
+// the whole Workspace at the exact cell the author wrote.
+
+// DecisionHitPolicy is the rule for selecting a row among those whose
+// conditions hold. Only one policy is read; a second is added when a business
+// statement needs it, not before.
+type DecisionHitPolicy string
+
+const (
+	// DecisionHitPolicyUnique states that exactly one row applies to one
+	// record. No row and more than one row are findings, never an implicit
+	// answer.
+	DecisionHitPolicyUnique DecisionHitPolicy = "unique"
+)
+
+// DecisionCellKind is what one condition cell of a decision table states.
+type DecisionCellKind string
+
+const (
+	// DecisionCellNumberRange is a range of one number, closed or open at
+	// each end.
+	DecisionCellNumberRange DecisionCellKind = "number-range"
+	// DecisionCellExactValue is one value a text or truth input equals.
+	DecisionCellExactValue DecisionCellKind = "exact-value"
+)
+
+// DecisionRange is a range of numbers as one condition cell writes it. Lower
+// and Upper are exact decimals; a nil bound is open on that side. LowerClosed
+// and UpperClosed say whether the written bound belongs to the range.
+type DecisionRange struct {
+	Lower       *big.Rat
+	LowerClosed bool
+	Upper       *big.Rat
+	UpperClosed bool
+}
+
+// DecisionCell is one condition cell, read and kept with where it is written.
+type DecisionCell struct {
+	// Kind is what the cell states.
+	Kind DecisionCellKind
+	// Range is set when Kind is DecisionCellNumberRange.
+	Range DecisionRange
+	// Value is the exact value a text or truth cell states, without the quotes
+	// of a text. It is set when Kind is DecisionCellExactValue.
+	Value string
+	// Written is the cell as the author wrote it.
+	Written string
+	// Span is the bytes of the cell.
+	Span Anchor
+}
+
+// DecisionRow is one row of a decision table: the condition of every input and
+// the answer the row states.
+type DecisionRow struct {
+	Conditions []DecisionCell
+	// Answer is the answer cell as written, and where it is.
+	Answer     string
+	AnswerSpan Anchor
+}
+
+// DecisionAuthoring is one parsed decision table. It names the operator whose
+// inputs the condition columns are; whether that operator exists, and whether
+// its inputs are the ones the table names, is decided against the whole
+// Workspace, not here.
+type DecisionAuthoring struct {
+	Mark     Anchor
+	Operator core.CanonicalID
+	// OperatorSpan is the bytes the operator reference is written in.
+	OperatorSpan Anchor
+	HitPolicy    DecisionHitPolicy
+	// Inputs are the condition columns, in table order.
+	Inputs []MarkdownCell
+	// Rows are the body rows, in table order. The row order is the table's own
+	// order and is not a priority: under unique, a second matching row is a
+	// finding whatever the order.
+	Rows []DecisionRow
+}
+
+// decisionDots is the separator that states a range in two dots, and the
+// separator that states the same with an upper bound not included.
+const (
+	decisionRangeClosedSeparator = ".."
+	decisionRangeOpenSeparator   = "..<"
+)
+
+// decisionAnswerHeader is the fixed name of the answer column.
+const decisionAnswerHeader = "answer"
+
+// ParseDecisionTable reads a marked table as a business decision.
+func ParseDecisionTable(table MarkdownTable) (DecisionAuthoring, error) {
+	var out DecisionAuthoring
+	out.Mark = table.Mark
+	markError := func(message string) error {
+		return &ParseError{Pos: table.Mark.Start, End: table.Mark.End, Msg: message}
+	}
+	words := table.Words
+	if len(words) < 3 || words[0].Text != "decision" || words[1].Text != "of" {
+		return out, markError("unknown tei mark; a decision is marked <!-- tei: decision of <operator> <hit policy> -->")
+	}
+	reference := words[2]
+	if !strings.Contains(reference.Text, ".") {
+		return out, cellError(reference, fmt.Sprintf("operator %q is not a qualified canonical id; write it with its namespace", reference.Text))
+	}
+	operator, err := core.ParseCanonicalID(reference.Text)
+	if err != nil {
+		return out, cellError(reference, err.Error())
+	}
+	out.Operator, out.OperatorSpan = operator, reference.Anchor
+	if len(words) != 4 {
+		return out, markError("a decision names its hit policy after the operator: <!-- tei: decision of <operator> unique -->")
+	}
+	policyCell := words[3]
+	switch DecisionHitPolicy(policyCell.Text) {
+	case DecisionHitPolicyUnique:
+		out.HitPolicy = DecisionHitPolicyUnique
+	default:
+		return out, cellError(policyCell, fmt.Sprintf("hit policy %q is not one this tei reads; write unique", policyCell.Text))
+	}
+	if len(table.Header) < 2 {
+		return out, markError("a decision table needs at least one condition column and the answer column")
+	}
+
+	// The last column is the answer. Every column before it names an input.
+	header := table.Header
+	for _, cell := range header {
+		if cell.Text == "" {
+			return out, cellError(cell, "a column header is empty; name an input, or the answer column")
+		}
+	}
+	answerIndex := len(header) - 1
+	if header[answerIndex].Text != decisionAnswerHeader {
+		return out, cellError(header[answerIndex], fmt.Sprintf("the last column of a decision table is the answer; name it %q, not %q", decisionAnswerHeader, header[answerIndex].Text))
+	}
+	seen := map[string]Anchor{}
+	for i := 0; i < answerIndex; i++ {
+		cell := header[i]
+		if cell.Text == decisionAnswerHeader {
+			return out, cellError(cell, fmt.Sprintf("the answer column is named %q; an input cannot take that name", decisionAnswerHeader))
+		}
+		if prior, repeated := seen[cell.Text]; repeated {
+			return out, &ParseError{Pos: prior.Start, End: prior.End,
+				Msg: fmt.Sprintf("input %q appears in more than one column; one input is written once", cell.Text)}
+		}
+		seen[cell.Text] = cell.Anchor
+		out.Inputs = append(out.Inputs, cell)
+	}
+	if len(table.Rows) == 0 {
+		return out, markError("a decision table states at least one row; the rows are the decision")
+	}
+
+	for _, row := range table.Rows {
+		parsed := DecisionRow{
+			Answer:     row[answerIndex].Text,
+			AnswerSpan: row[answerIndex].Anchor,
+		}
+		if parsed.Answer == "" {
+			return out, cellError(row[answerIndex], "the answer cell is empty; every row states its answer")
+		}
+		for i := 0; i < answerIndex; i++ {
+			cell := row[i]
+			if cell.Text == "" {
+				// An empty condition cell states no condition. Under unique,
+				// "no condition" would silently match every record, so it is
+				// refused here rather than read as a match-all.
+				return out, cellError(cell, fmt.Sprintf("the condition cell of input %q is empty; write the range or value the row applies to", header[i].Text))
+			}
+			condition, err := parseDecisionCell(cell)
+			if err != nil {
+				return out, err
+			}
+			parsed.Conditions = append(parsed.Conditions, condition)
+		}
+		out.Rows = append(out.Rows, parsed)
+	}
+	return out, nil
+}
+
+// parseDecisionCell reads one condition cell in the writing section 8.3 and
+// the decision section fix.
+func parseDecisionCell(cell MarkdownCell) (DecisionCell, error) {
+	text := cell.Text
+	condition := DecisionCell{Written: text, Span: cell.Anchor}
+	// A text states itself with its quotes, so a quoted cell is read as a text
+	// before the two dots are looked for: a text may contain dots.
+	if isDecisionTextValue(text) {
+		condition.Kind = DecisionCellExactValue
+		condition.Value = text[1 : len(text)-1]
+		return condition, nil
+	}
+	switch {
+	case strings.Contains(text, decisionRangeOpenSeparator):
+		// `..<` does not include its upper bound; its lower bound, when
+		// written, is included.
+		bounds := strings.Split(text, decisionRangeOpenSeparator)
+		lower, upper, err := parseDecisionBounds(bounds, cell)
+		if err != nil {
+			return condition, err
+		}
+		condition.Kind = DecisionCellNumberRange
+		condition.Range = DecisionRange{Lower: lower, LowerClosed: lower != nil, Upper: upper, UpperClosed: false}
+		return condition, nil
+	case strings.Contains(text, "...") && !strings.Contains(text, decisionRangeClosedSeparator):
+		return condition, cellError(cell, fmt.Sprintf("condition %q is not a range; a range is written with two dots, as in 0 ..< 10000 or 0 ..", text))
+	case strings.Contains(text, decisionRangeClosedSeparator):
+		// A third dot would read as a number `. 10`, so it is refused as a
+		// writing of a range rather than as a malformed bound.
+		if strings.Contains(text, "...") {
+			return condition, cellError(cell, fmt.Sprintf("condition %q is not a range; a range is written with two dots, as in 0 ..< 10000 or 0 ..", text))
+		}
+		// `..` includes both bounds that it writes.
+		parts := strings.Split(text, decisionRangeClosedSeparator)
+		lower, upper, err := parseDecisionBounds(parts, cell)
+		if err != nil {
+			return condition, err
+		}
+		condition.Kind = DecisionCellNumberRange
+		condition.Range = DecisionRange{Lower: lower, LowerClosed: lower != nil, Upper: upper, UpperClosed: upper != nil}
+		return condition, nil
+	}
+	if value, err := semantic.ParseOperatorCaseValue(text); err == nil {
+		condition.Kind = DecisionCellNumberRange
+		condition.Range = DecisionRange{Lower: value, LowerClosed: true, Upper: value, UpperClosed: true}
+		return condition, nil
+	}
+	if isDecisionTextValue(text) {
+		condition.Kind = DecisionCellExactValue
+		condition.Value = text[1 : len(text)-1]
+		return condition, nil
+	}
+	if text == "true" || text == "false" {
+		condition.Kind = DecisionCellExactValue
+		condition.Value = text
+		return condition, nil
+	}
+	return condition, cellError(cell, fmt.Sprintf("condition %q is not a range (for example 0 ..< 10000 or 0 ..), a number, a text in quotes, or the word true or false", text))
+}
+
+// parseDecisionBounds reads the two sides of a range. A side may be absent:
+// `10000 ..` states a range with no upper end, and `..< 10000` a range with no
+// lower end. An absent side is open, so no bound belongs to the range there.
+func parseDecisionBounds(bounds []string, cell MarkdownCell) (*big.Rat, *big.Rat, error) {
+	if len(bounds) != 2 {
+		return nil, nil, cellError(cell, fmt.Sprintf("range %q has %d parts; write at most one lower and one upper bound", cell.Text, len(bounds)))
+	}
+	var lower, upper *big.Rat
+	var err error
+	if text := strings.TrimSpace(bounds[0]); text != "" {
+		lower, err = semantic.ParseOperatorCaseValue(text)
+		if err != nil {
+			return nil, nil, cellError(cell, fmt.Sprintf("lower bound: %v", err))
+		}
+	}
+	if text := strings.TrimSpace(bounds[1]); text != "" {
+		upper, err = semantic.ParseOperatorCaseValue(text)
+		if err != nil {
+			return nil, nil, cellError(cell, fmt.Sprintf("upper bound: %v", err))
+		}
+	}
+	if lower == nil && upper == nil {
+		return nil, nil, cellError(cell, "the range states neither a lower nor an upper bound; write the values it applies to")
+	}
+	return lower, upper, nil
+}
+
+// isDecisionTextValue reports whether the cell writes a text the way section
+// 8.3 fixes: the text in double quotes.
+func isDecisionTextValue(text string) bool {
+	return len(text) >= 2 && strings.HasPrefix(text, `"`) && strings.HasSuffix(text, `"`)
+}

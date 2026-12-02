@@ -97,11 +97,21 @@ func TestDialogueChannelNamesTheSameThingOnEveryChannel(t *testing.T) {
 			t.Fatalf("%s has no name", projection.Channel)
 		}
 	}
-	// The CLI form and the API name are the same operation ID the contract
-	// publishes, so a caller does not translate between them.
-	if !dialogueContains(byChannel["cli"].Name, channel.Operation) {
-		t.Fatalf("cli name %q does not carry the operation ID", byChannel["cli"].Name)
+	// The CLI runs the capability, not the derived operation ID: `view -command`
+	// takes a capability and its -input names are that capability's parameters.
+	// Measured on reference/model-driven-pattern: a derived operation ID is
+	// refused, so the CLI projection must name the capability and say so.
+	if !dialogueContains(byChannel["cli"].Name, channel.Binding) {
+		t.Fatalf("cli name %q does not carry the capability %q", byChannel["cli"].Name, channel.Binding)
 	}
+	if dialogueContains(byChannel["cli"].Name, " -operation ") {
+		t.Fatalf("cli name %q still offers the derived operation ID as a CLI command", byChannel["cli"].Name)
+	}
+	if !dialogueContains(byChannel["cli"].Reason, "parameter names") {
+		t.Fatalf("cli reason %q does not say the -input names are parameters", byChannel["cli"].Reason)
+	}
+	// The API keeps the operation ID as its shared name: that is the name the
+	// contract publishes, and the route is undecided.
 	if byChannel["http-api"].Name != channel.Operation {
 		t.Fatalf("http-api name=%q, want the operation ID", byChannel["http-api"].Name)
 	}
@@ -156,8 +166,17 @@ func TestDialogueChannelNamesAnUnboundWriteAsAGap(t *testing.T) {
 		if projection.Support != "unsupported" {
 			t.Fatalf("%s claims to execute an unbound write: %+v", name, projection)
 		}
-		if !dialogueContains(projection.Reason, "no declared capability binds this write") {
-			t.Fatalf("%s reason %q does not name the gap", name, projection.Reason)
+		reason := projection.Reason
+		if name == "cli" {
+			// The CLI needs a capability for a second reason: it runs
+			// capabilities, and there is none to name.
+			if !dialogueContains(reason, "names no capability") {
+				t.Fatalf("%s reason %q does not name the missing capability", name, reason)
+			}
+			continue
+		}
+		if !dialogueContains(reason, "no declared capability binds this write") {
+			t.Fatalf("%s reason %q does not name the gap", name, reason)
 		}
 	}
 	// The screen material is still derivable: the gap is in execution, not in
@@ -261,4 +280,45 @@ func TestDialogueChannelRejectsAnUnknownOperation(t *testing.T) {
 
 func dialogueContains(haystack, needle string) bool {
 	return strings.Contains(haystack, needle)
+}
+
+// TestTheCLIProjectionDoesNotPretendTheSlotNamesAreInputNames pins the measured
+// fact that made this design wrong once: `tei view -command` takes a CAPABILITY
+// id and its `-input` names are the capability's parameter names, not the
+// attribute local names the slots carry. The read model must name the capability
+// and say so, and must never present the derived operation ID as a CLI command.
+func TestTheCLIProjectionDoesNotPretendTheSlotNamesAreInputNames(t *testing.T) {
+	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	var cli ChannelProjection
+	for _, projection := range channel.Projections {
+		if projection.Channel == "cli" {
+			cli = projection
+		}
+	}
+	if cli.Support != "derived" {
+		t.Fatalf("the bound create has no CLI route: %+v", cli)
+	}
+	// The name is a capability, and the capability is the one the contract bound.
+	if !dialogueContains(cli.Name, channel.Binding) {
+		t.Fatalf("cli name %q does not name the capability %q", cli.Name, channel.Binding)
+	}
+	// The reason says what the -input names actually are, so a reader does not
+	// pass slot names to the CLI and get them refused.
+	if !dialogueContains(cli.Reason, "parameter names") {
+		t.Fatalf("cli reason %q does not explain the -input names", cli.Reason)
+	}
+	// The read model states the same thing in its authority limits, where a
+	// consumer reads it before writing a translation table.
+	found := false
+	for _, limit := range channel.AuthorityLimits {
+		if limit == "the-cli-names-a-capability-and-its-parameter-names-are-not-slot-names" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the channel does not state the CLI naming gap: %v", channel.AuthorityLimits)
+	}
 }

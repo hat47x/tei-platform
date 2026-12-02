@@ -31,11 +31,12 @@ func TestProjectReadsTheTypesTheIntrospectorStates(t *testing.T) {
 		{Name: "a_bytea", PhysicalType: "pg_catalog.bytea", Ordinal: 9},
 		{Name: "a_jsonb", PhysicalType: "pg_catalog.jsonb", Ordinal: 10},
 	}
-	// The JSON type has no semantic counterpart, so it stays unknown; saying so
-	// here keeps the test from claiming a mapping that does not exist.
+	// The answer is a type the standard library declares, because that is the
+	// only set of types a Workspace source can name. `jsonb` maps to `std.json`,
+	// which the prelude declares as well.
 	expected := []string{
-		"db.integer", "db.integer", "db.boolean", "db.text", "db.text",
-		"db.decimal", "db.timestamp", "db.timestamp", "db.blob", "db.unknown",
+		"std.integer", "std.integer", "std.boolean", "std.text", "std.text",
+		"std.decimal", "std.date", "std.datetime", "std.binary", "std.json",
 	}
 
 	snap := physical.SchemaSnapshot{
