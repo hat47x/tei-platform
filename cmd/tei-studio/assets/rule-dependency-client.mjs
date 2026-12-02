@@ -12,16 +12,42 @@ export function createRuleDependencyClient(callByName) {
     return {ok: false, failure: {code: "INVALID_HOST_RESPONSE", message: "Host returned inconsistent rule dependencies"}};
   }
 
+  // This port displays a bounded local projection, not arbitrary Host error
+  // diagnostics. Preserve the closed public codes and reconstruct the same
+  // fixed messages and classifications that the Go boundary emits.
+  function publicFailure(result) {
+    if (Object.hasOwn(result, "value") || typeof result.failure?.code !== "string") return invalid();
+    const code = result.failure.code;
+    const business = {
+      WORKSPACE_NOT_ALLOWED: "workspace ID is not in this host's allowlist",
+      INVALID_SUBJECT: "rule dependency inspection reported INVALID_SUBJECT",
+      SUBJECT_NOT_FOUND: "rule dependency inspection reported SUBJECT_NOT_FOUND",
+      SUBJECT_AMBIGUOUS: "rule dependency inspection reported SUBJECT_AMBIGUOUS",
+      STALE_SNAPSHOT: "rule dependency inspection reported STALE_SNAPSHOT",
+      SNAPSHOT_UNSUPPORTED: "rule dependency inspection reported SNAPSHOT_UNSUPPORTED",
+      SNAPSHOT_REQUIRED: "an exact previous snapshot fingerprint is required",
+    };
+    const technical = {
+      INSPECTION_PROVIDER_UNAVAILABLE: "the selected rule dependency service is unavailable",
+      INSPECTION_PROVIDER_INVALID: "rule dependency service returned an inconsistent projection",
+      INSPECTION_FAILED: "rule dependency inspection failed",
+    };
+    if (Object.hasOwn(business, code)) {
+      return {ok: false, failure: {code, message: business[code], kind: "business_rejection", retryable: "not_retryable"}};
+    }
+    if (Object.hasOwn(technical, code)) {
+      return {ok: false, failure: {code, message: technical[code], kind: "technical_failure", retryable: "lookup_first", effectUnknown: true}};
+    }
+    return invalid();
+  }
+
   async function read(method, workspaceID, ruleID, expected) {
     try {
       const result = await (method === "read"
         ? callByName(names.read, workspaceID, ruleID)
         : callByName(names.recheck, workspaceID, ruleID, expected));
       if (!result || typeof result !== "object" || typeof result.ok !== "boolean") return invalid();
-      if (!result.ok) {
-        if (typeof result.failure?.code !== "string" || Object.hasOwn(result, "value")) return invalid();
-        return result;
-      }
+      if (!result.ok) return publicFailure(result);
       const value = result.value;
       if (Object.hasOwn(result, "failure") || result.workspaceId !== workspaceID ||
           !value || value.effect !== "read-only" || value.reads?.rule !== ruleID ||
