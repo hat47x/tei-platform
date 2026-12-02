@@ -365,18 +365,38 @@ func ComputeDiffImpact(oldSnap, newSnap physical.SchemaSnapshot) SchemaDiffImpac
 	return impact
 }
 
+// mapPhysicalType names the semantic type a physical column type carries.
+//
+// The introspector states the type the server itself reported, which for
+// PostgreSQL is a schema-qualified name (`pg_catalog.int8`, `pg_catalog.bool`).
+// Comparing only the bare spelling therefore answered `db.unknown` for every
+// column of every table: I measured `tei db-introspect -semantic` on a live
+// table and all ten columns came back unknown, whatever their type. The
+// qualifier is dropped before the comparison, and the bare spellings are kept
+// for the providers whose introspection states them without a schema.
 func mapPhysicalType(physicalType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(physicalType))
+	// A server may qualify the type with its schema. Keep the part after the
+	// last dot, which is the type's own name.
+	if dot := strings.LastIndex(normalized, "."); dot >= 0 {
+		normalized = normalized[dot+1:]
+	}
+	// PostgreSQL states a character type with its length (`varchar(255)`), so
+	// the parenthesized part is not part of the name.
+	if open := strings.Index(normalized, "("); open >= 0 {
+		normalized = normalized[:open]
+	}
 	switch normalized {
-	case "integer", "int", "int4", "int8", "smallint", "bigint":
+	case "integer", "int", "int2", "int4", "int8", "smallint", "bigint":
 		return "db.integer"
-	case "real", "double precision", "float", "float8", "numeric", "decimal":
+	case "real", "double precision", "float", "float4", "float8", "numeric", "decimal", "money":
 		return "db.decimal"
-	case "text", "varchar", "char", "string":
+	case "text", "varchar", "char", "bpchar", "string", "name", "citext":
 		return "db.text"
 	case "boolean", "bool":
 		return "db.boolean"
-	case "date", "timestamp", "timestamptz", "datetime":
+	case "date", "timestamp", "timestamp without time zone", "timestamptz",
+		"timestamp with time zone", "datetime":
 		return "db.timestamp"
 	case "blob", "bytea", "binary":
 		return "db.blob"

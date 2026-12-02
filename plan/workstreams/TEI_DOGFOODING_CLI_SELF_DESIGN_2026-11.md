@@ -4806,3 +4806,207 @@ baseline では報告値と実際の sha が一致し、**source を1件追加�
 ### 位置付け
 
 **「catalogue に載らない面も、拒否の質は同じか」を確かめた回**である。載らない6面すべてが、**欠けているフラグ・許すパターン・未知の identity** を名前で挙げていた。**載らないことは発見性の問題であり、拒否の質の問題ではない**ことが確認された。
+
+## 126. 第125ラウンド（2026-12-02）: knowledge-review-handoff → knowledge-review-disclose の5つの境界を実CLIで検証した
+
+未使用の面 `knowledge-review-handoff` / `knowledge-review-disclose` を使い、**引き継ぎを開示へ渡す際の5つの境界**を検証した。**欠陥は見つからなかった。** 生出力は[第125ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND125_HANDOFF_DISCLOSE_EDGES_2026-12-02/README.md)にある。
+
+### 成立した境界
+
+| # | 操作 | 結果 |
+| --- | --- | --- |
+| 1 | 中身を改竄（`status` を `blocked-unresolved` へ） | `handoff="blocked-unresolved" qualification="applicable" expected="qualified-for-disclosure"` の3値を名指し |
+| 2 | 指紋を改竄 | `fingerprint does not match content` |
+| 3 | 対象を改竄（`sales.order_line` へ） | `handoff=semantic-data:sales.order_line qualification=semantic-data:sales.order` |
+| 3b | その改竄を別subjectへ渡す | 同じ subject mismatch 診断 |
+| 4 | モデルが変わった後の古いhandoff | ok:true（**docs の契約通り**: 引き継ぎの照合値は最新性を証明しない） |
+| 5 | disclosure result の形 | `handoff`・`qualification` キーを含まない（docs の約束通り） |
+
+### 境界4について補足
+
+docs（`business-system-design-reading-guide.md:366`・`:378`）が「引き継ぎの照合値は開示内容の最新性を証明しない」「照合値が一致し状態が`qualified-for-disclosure`の場合に限り開示を返す」と明示しており、実装はこれに従っていた。**モデルが変われば handoff の中身（指紋）も変わるので、古いhandoffは別の指紋を持つ。** この観測は欠陥として起票しない。
+
+### 委任
+
+- **Step 3.7 Flash**・**Step 5 Preview**（Step Code）: API キーファイル `D:\GIT\hat47x\STEP_API_KEY.txt` が消失しており `No models available` で未実行。
+- **Codex CLI**（gpt-6.1-terra / gpt-6.2-sol、要求ロールを保ったままワーカー差し替え）: 2タスク並列で依頼したが、usage limit に到達し未取得（`try again at 12:41 PM`）。**委任結果は事実として使っていない。**
+
+### 位置付け
+
+**「引き継ぎを開示へ渡す」という信頼境界の5つの穴を実測した回**である。5つすべてが塞がり、かつ **改竄・対象違いは「渡された値」と「期待する値」の両方を名指し**していた。docs と実装が矛盾していないことも確認した。
+
+## 128. 第127ラウンド（2026-12-02）: `recipes` の契約行不足・`stock-ledger` の例一覧不足・`implementationForm` の同名衝突を直した
+
+第126ラウンドの docs PR（#6632）の CI が `repository-health` で失敗した。**docs のみの PR が Go の失敗で落ちる**ため、原因を追った。生出力は[第127ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND127_INDEX_AND_DUPLICATE_NAME_2026-12-02/README.md)にある。
+
+### CI ログの失敗3件
+
+```text
+--- FAIL: TestContractDocumentCoversEveryAdvertisedCommand
+    recipes is advertised but has no row in the CLI JSON contract table
+--- FAIL: TestExamplesReadmeMentionsEveryExample
+    stock-ledger: README.md に載っていない
+FAIL  go test -count=1 -timeout 60m ./...
+```
+
+**どれも私の変更とは無関係な、main の既存不備だった。**
+
+### 3件の不備と対応
+
+**(1) `recipes` の契約行不足** — `cli_commands.go:64` と `cli_contract.go:101` が登録する enveloped コマンドだが、CLI JSON 契約の表に行が無かった。**#2824 の検査が「advertised な enveloped コマンドは全員表を持つ」ことを要求する。** 行を追加した。
+
+**(2) `stock-ledger` の例一覧不足** — `examples/stock-ledger/` は README を持つ完全な例だが、`examples/README.md` の一覧表に載っていなかった。行を追加し、**「実際のデータベースでの合棒は未実施」を明記**した。
+
+**(3) `implementationForm` の同名衝突（最も重い）** — 同名の `implementationForm` が2つ存在し、**`go vet ./...` と `go test ./...` 全体を壊していた**。個別テストの失敗ではなく、**コンパイルが通らないので全パッケージが赤い**状態。
+
+| ファイル | 署名 | 測っているもの |
+| --- | --- | --- |
+| `type_form_matrix_test.go:80` | `(NamedImplementation) string` | **registry の decision function** を読む |
+| `typed_form_inventory_test.go:37` | `(id string) (typ, form string)` | **実装名の綴り**（`every-` 接頭辞） |
+
+後者のみ `implementationTypeForm` へ改名。**両者は「形」を測るが証拠が違うため、1つに統合せず別名を持つ**方が誠実である、という理由をコメントに残した。
+
+### 実測（修正後）
+
+`TestContractDocumentCoversEveryAdvertisedCommand` ok・`TestExamplesReadmeMentionsEveryExample` ok・`go vet ./...` PASS・`go build ./...` clean・`shippedcoverage` ok・**CI gate 6ステージ全 PASS**。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### NOT RUN
+
+`reference/web-composition/go-host` の `TestE1NodePlanContracts` は引き続き FAIL。ただし**原因は ` /usr/bin/node: bad option: --test`**（この環境の node が `--test` を非対応）であり、**コードの問題ではなく環境の問題**。
+
+### 位置付け
+
+**「docs のみの PR が、main の既存不備で CI を赤くする」状況から、main を直した回**である。目的文の「ドッグフーディングを妨げるものは自身で対応～解消します」に最も直接当たる作業だった。
+
+**特に `implementationForm` の同名衝突は、Go がコンパイル時にしか見せない種類の「黙って無視される宣言」**である。実行してみるまで壊れていると気づけない。**これが `go test ./...` 全体を無効化していた**ため、並行する全セッションの CI が赤くなっていた可能性がある。
+
+## 129. 第128ラウンド（2026-12-02）: 入口のヘルプ（`tei -h` / `tei help`）が「unknown command」で返っていた
+
+未使用の面 **入口自身**（コマンドではなく `tei` 単体）を検証した。[#6612](https://github.com/hat47x/tei-platform/issues/6612)（前段の Spec Issue）の**実装面の一部を解消**した。生出力は[第128ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND128_ENTRY_HELP_2026-12-02/README.md)にある。
+
+### 実測（修正前）
+
+```text
+tei -h     -> stderr "unknown command "-h"" + usage    exit 2
+tei help   -> stderr "unknown command "help""           exit 2
+tei        -> stderr usage（約60コマンドを1行に並べる） exit 2
+tei model locate -h -> stdout usage                        exit 0
+```
+
+**サブコマンドのヘルプは動くのに、入口のヘルプが「コマンドが存在しない」**という状態だった。#6185 の教訓（「`-h` を INVALID_ARGUMENT で返すと普通の探索が間違いに見える」）は**サブコマンドだけに適用され、入口には及んでいなかった**。
+
+### 修正
+
+`cmd/tei/main.go` の `main()` 先頭で入口ヘルプを攔ち、`cmd/tei/cli_commands.go` に `isEntryHelp` と `entryHelpText` を追加した。
+
+```text
+usage: tei <...全コマンド...> [options]
+
+Run a command with `-h` to read its own flags, for example:
+  tei validate -h
+
+`tei commands` lists the read-only commands this CLI advertises,
+with each one's required flags and output shape.
+
+A command name this CLI does not dispatch is refused.
+```
+
+**`tei commands` が32件についてはもう答えているので、ここで同じ一覧を繰り返さず指すだけにした。** 2箇所に一覧を持つと漂む（#2333 の教訓）。
+
+### 実測（修正後）
+
+| 入力 | 結果 |
+| --- | --- |
+| `tei -h` / `-help` / `--help` / `help` | **exit 0**・stdout に usage と `tei commands` と例・stderr 空 |
+| `tei`（引数なし） | 従来どおり stderr・exit 2 |
+| `tei no-such-command` | 従来どおり `unknown command`・exit 2 |
+| `tei model locate -h` | 従来どおり |
+| `tei version` | 従来どおり動く |
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | 入口 dispatch を消す（出荷時の状態） | **FAIL** |
+| M2 | `tei commands` の言及を消す | **FAIL** |
+
+併せて `cmd/tei/cli_entry_help_test.go`（4ケース）を追加した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: 本ラウンドは依頼しなかった。
+
+### 位置付け
+
+**「最初に打つものが壊れている」を見つけた回**である。#6185 でサブコマンドの `-h` を直したが、**入口には及んでいなかった**。教訓は「ヘルプは全階層で動くべき」であり、私は1階層だけ直して満足していた。
+
+**`tei commands` を繰り返さず指すだけにした**のは、一覧を2箇所に持ちたくなかったからである（#2333）。
+
+## 130. 第129ラウンド（2026-12-02）: docs/first-change.md の公開手順を、そのままの形でCLIから試した
+
+未使用の面 **「最初の一変更」の公開手順**を、ドキュメントのコマンドを**そのまま**打って検証した。**欠陥は見つからなかった。** 生出力は[第129ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND129_FIRST_CHANGE_WALKTHROUGH_2026-12-02/README.md)にある。
+
+### 成立した主張
+
+**手順0** `./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql` → exit 0・1428 bytes・stderr 空。
+
+**手順2** `view` を `TEI_VIEW_PG_DSN` なしで打つと `VIEW_EXECUTION_FAILED: TEI_VIEW_PG_DSN must be set outside the Workspace`。**これは欠陥ではない** — ドキュメントの「用意するもの」（`:9`）が PostgreSQL と `psql` を必須と明記し、`:13` で `export TEI_VIEW_PG_DSN=...` を手順0の先頭に置いている。**DB要求が事前に宣言されており、黙って合成の行へ落ちない。**
+
+**手順1** `unit-price.tei.md` を `semantic/sales/` へ複製。
+
+**手順4** `./tei validate -workspace "$TEI_FIRST_WORKSPACE"` → exit 0・error 0件。追加した規則が載った作業領域が valid。
+
+### 前ラウンドの入口ヘルプとの整合
+
+前ラウンドの入口ヘルプは例として `tei validate -h` を挙げている。`validate` はこの手順の**手順4**で使うコマンドであり、**矛盾しない。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra）: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「ドキュメントの手順を、そのままの形でCLIから試した」回**である。手順0・1・4はそのまま動き、**DBを要する手順2はDB要求を事前に宣言していた。** 初回利用者が黙って合成の行へ落ちる口は無かった。
+
+**一方で「`workspace-files` のファイル件数が0」という形の違い**は、出力形を読み解く必要があり、**前ラウンドで学んだ「JSONの形を数える前に確かめる」教訓がここでも効いた**。
+
+## 131. 第130ラウンド（2026-12-02）: plugin-inventory が宣言済み・未選択・未解決を区別し、影響を狭めることを実CLIで検証した
+
+未使用の面 `plugin-inventory` を使い、**プラグインの状態を「宣言済みなのに環境で選ばれていない」まで区別できるか**を検証した。**欠陥は見つからなかった。** 生出力は[第130ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND130_PLUGIN_INVENTORY_STATES_2026-12-02/README.md)にある。
+
+### 成立した主張
+
+**必須フラグは名指し** — `plugin-inventory requires -environment`。
+
+**8行・4段階・scanState complete** — rows=8・levels=4・roles=8・notModelled=8・authorityLimits=5。3つの状態欄 `declared`/`envSelected`/`resolved` が**別々の欄**として立つ。
+
+**3状態の区別** — 環境から1件外すと:
+
+| 欄 | 外す前 | 外した後 |
+| --- | --- | --- |
+| `declared` | true | true（変わらない） |
+| `envSelected` | true | false |
+| `resolved` | true | false |
+| `reasonCodes` | `[grant-unverified, runtime-unverified]` | `[env-not-selected, ...]` |
+| `remediation` | `[supply-plugin-lock]` | `[select-for-environment, supply-plugin-lock]` |
+| `impact` | `unknown` | **`no-data-access`** |
+
+**影響の狭まり** — `impact` が `unknown` → `no-data-access` に**下がる**。未知の影響を「不明」のままにせず、**根拠に応じて評価を下げている**。
+
+**totals がその区別を保つ** — 宣言済み8・選択済み7・解決済み7・合計8 が別個の数として返る。`declared` ≠ `selected` ≠ `resolved` という区別が数でも残る。
+
+**声だけは名前のもの** — 各行に `notModelled: [install, enable, init-failure, invocation, effect]`。**「このCLIはインストールも有効化も起動失敗も呼び出しも効果も測定しない」**と自分から宣言。
+
+**証拠のふたが独立** — `evidence` は `declaration`（ref+フィンガープリント）と `resolution`（ref+版）を別要素として持つ。宣言の指紋と解決の版が混ざらない。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「存在する」と「使う」の区別を、行の3つの状態欄・totals の3つの数・reasonCodes の `env-not-selected`・impact の狭まり、の4層で実測した回**である。特に `impact` が `unknown` から `no-data-access` に**下がる**のは、未知を未知のままにしないという方針が実装されている証拠だった。

@@ -1,0 +1,69 @@
+﻿namespace stock
+
+type WarehouseId from std.identifier
+type StockItemId from std.identifier
+type MovementId from std.identifier
+
+data Warehouse {
+    candidate-key WarehouseKey {
+        field stock.warehouse.warehouse_id
+    }
+    attribute warehouseId type stock.warehouse_id
+    attribute warehouseCode type std.code
+    attribute warehouseName type std.text
+    // Each relation's parent key is carried by the detail rows
+    // (relation-storage stock_core.stock_item / stock_core.movement), which is
+    // the shape a header-detail Contract Query can be declared and qualified
+    // against.
+    relation stock to stock.stock_item many
+    relation movements to stock.movement many
+}
+
+data StockItem {
+    candidate-key StockItemKey {
+        field stock.stock_item.stock_item_id
+    }
+    attribute stockItemId type stock.stock_item_id
+    attribute sku type std.code
+    attribute onHand type std.decimal
+    attribute reserved type std.decimal
+}
+
+data Movement {
+    candidate-key MovementKey {
+        field stock.movement.movement_id
+    }
+    attribute movementId type stock.movement_id
+    attribute sku type std.code
+    attribute quantity type std.decimal
+    attribute direction type std.code
+    attribute movedOn type std.date
+    attribute countedOn type std.date
+}
+
+data StockCount {
+    candidate-key StockCountKey {
+        field stock.stock_count.stock_count_id
+    }
+    attribute stockCountId type std.identifier
+    attribute warehouseId type stock.warehouse_id
+    attribute sku type std.code
+    attribute countedQuantity type std.decimal
+    attribute countedOn type std.date
+}
+
+validation stock.movement.quantity_positive positive {
+    attribute stock.movement.quantity
+}
+
+validation stock.warehouse.stock.sku_unique relation-unique {
+    relation stock.warehouse.stock
+    attribute stock.stock_item.sku
+}
+
+capability stock.movement.record {
+    input movement stock.movement
+    outcome recorded stock.movement
+    outcome refused stock.movement
+    effect create stock.movement
+}

@@ -16,6 +16,7 @@ import (
 
 	"tei/internal/codegen/goemit"
 	"tei/internal/codegen/goemit/goemittest"
+	"tei/internal/codegen/inputrecord"
 	"tei/internal/codegen/record"
 	"tei/internal/core"
 	"tei/internal/semantic"
@@ -74,20 +75,19 @@ func TestPositiveGoLoweringTracksSelectedMarkdownSourceEdit(t *testing.T) {
 	const secondAttribute = "sales.order_line.bonus_quantity"
 	subject := sourceindex.Subject{Kind: "semantic-validation", ID: ruleID}
 
-	// This record is local to the pilot. The full input schema and generator
-	// lock are owned by #5774.
-	type inputRecord struct {
-		Workspace      workspace.ManifestIdentity `json:"workspace"`
-		SourceRevision string                     `json:"sourceRevision"`
-		Rule           sourceindex.Reference      `json:"rule"`
-		RuleDigest     string                     `json:"ruleDigest"`
-		Package        string                     `json:"package"`
-	}
+	// The input record is the product one (#5774), built from the same Load
+	// that supplies the Rule. Nothing here re-reads the Workspace after
+	// generation, so the record names the bytes that were lowered.
 	type generation struct {
 		out      goemit.Output
 		index    sourceindex.Index
 		input    []byte
 		manifest record.Manifest
+	}
+	generatorPin := record.GeneratorPin{
+		ID:           "goemit",
+		Version:      "1.0.0",
+		SourceDigest: record.Fingerprint([]byte("goemit Generator Source")),
 	}
 	loadAndLower := func(expectedPath string) generation {
 		t.Helper()
@@ -153,18 +153,24 @@ func TestPositiveGoLoweringTracksSelectedMarkdownSourceEdit(t *testing.T) {
 		if err := out.Err(); err != nil {
 			t.Fatalf("lower actual selected Rule: %v", err)
 		}
-		input, err := json.Marshal(inputRecord{
-			Workspace:      loaded.ManifestIdentity(),
-			SourceRevision: sourceindex.ModelRevision(index),
-			Rule:           refs[0],
-			RuleDigest:     fmt.Sprintf("%x", sha256.Sum256(source)),
-			Package:        "main",
+		// The record comes out of this Load, not a later read of root.
+		inputRecord, err := inputrecord.FromLoad(loaded, inputrecord.Options{
+			Root:      root,
+			Rule:      ruleID,
+			Generator: generatorPin,
+			Target:    record.TargetPin{Language: "go", Package: "main"},
 		})
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("build the input record of this Load: %v", err)
 		}
-		manifest := out.Manifest(goemit.Writer)
-		manifest.Input = fmt.Sprintf("%x", sha256.Sum256(input))
+		input, err := inputRecord.Bytes()
+		if err != nil {
+			t.Fatalf("serialize the input record: %v", err)
+		}
+		manifest, err := out.ManifestFor(inputRecord, goemit.Writer)
+		if err != nil {
+			t.Fatalf("bind the manifest to the input record: %v", err)
+		}
 		if err := manifest.Validate(); err != nil {
 			t.Fatalf("bound manifest: %v", err)
 		}

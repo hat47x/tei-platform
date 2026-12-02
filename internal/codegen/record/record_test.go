@@ -47,16 +47,18 @@ func loadSchema(t *testing.T, name string) schemaDoc {
 }
 
 var recordTypes = map[string]reflect.Type{
-	"diagnostic": reflect.TypeFor[diag.Record](),
-	"trace":      reflect.TypeFor[record.TraceLine](),
-	"manifest":   reflect.TypeFor[record.Manifest](),
+	"diagnostic":   reflect.TypeFor[diag.Record](),
+	"trace":        reflect.TypeFor[record.TraceLine](),
+	"manifest":     reflect.TypeFor[record.Manifest](),
+	"input-record": reflect.TypeFor[record.InputRecord](),
 }
 
 func TestEachSchemaIsDraft2020WithItsID(t *testing.T) {
 	ids := map[string]string{
-		"diagnostic": record.DiagnosticSchema,
-		"trace":      record.TraceSchema,
-		"manifest":   record.ManifestSchema,
+		"diagnostic":   record.DiagnosticSchema,
+		"trace":        record.TraceSchema,
+		"manifest":     record.ManifestSchema,
+		"input-record": record.InputRecordSchema,
 	}
 	for name, id := range ids {
 		doc := loadSchema(t, name)

@@ -534,3 +534,33 @@ test("full pipeline over a 3-frame synthetic log on disk", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A long tool result can be recorded TWICE under the same message id: once at its
+// original length, then again after DSH's pruner replaced its middle
+// (`[... tool result middle pruned ...]`). Measured on a real session
+// (2026-12-01, session-cb952526): 43 call ids had two result records, and the
+// second was the pruned copy, sharing head and tail with the first. The
+// collector keeps the FIRST record and reports the id under
+// `duplicateResultCallIds`, so the complete text survives. This test pins that,
+// because "keep the last" would silently keep the pruned half.
+test("a pruner re-emission of one result is a duplicate and the first copy is kept", () => {
+  const callId = "call_pruned_0001";
+  const head = "A".repeat(4096);
+  const tail = "B".repeat(1024);
+  const full = head + "MIDDLE-THAT-WILL-BE-PRUNED" + tail;
+  const pruned = head + "\n\n[... tool result middle pruned ...]\n\n" + tail;
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, callId, "pwsh", JSON.stringify({ command: "echo hi" }))
+    + toolResultEvent(3, 1, 1, callId, full)
+    + toolResultEvent(5200, 1, 1, callId, pruned)
+    + ev({ type: "turn/end", seq: 5201, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.counts.toolCalls, 1);
+  assert.equal(out.counts.toolResults, 2);
+  assert.deepEqual(out.pairing.duplicateResultCallIds, [callId]);
+  assert.equal(out.pairing.callResultCountMatch, false);
+  // The kept text is the complete one, not the pruned re-emission.
+  const row = out.calls.find((c) => c.callId === callId);
+  assert.ok(row, "the call row is missing");
+  assert.equal(row.resultBytes, Buffer.byteLength(full, "utf8"));
+});

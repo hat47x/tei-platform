@@ -1,0 +1,30 @@
+reference/workspace, subject semantic-data/sales.order, main 380d1a30c
+
+positive path:
+  handoff (expectedKind=semantic-data) -> status qualified-for-disclosure
+  disclose with that raw stdout          -> ok:true, status complete
+
+edge 1: tamper status
+  -> builder review handoff status mismatch: handoff="blocked-unresolved"
+     qualification="applicable" expected="qualified-for-disclosure"
+
+edge 2: tamper fingerprint
+  -> builder review handoff fingerprint does not match content
+
+edge 3: tamper subject (same subject)
+  -> builder review handoff qualification subject mismatch:
+     handoff=semantic-data:sales.order_line qualification=semantic-data:sales.order
+
+edge 3b: disclose with a subject for another target
+  -> the same subject mismatch diagnostic
+
+edge 4: model changed after the handoff
+  -> ok:true  (documented: the handoff fingerprint is not freshness proof)
+  docs business-system-design-reading-guide.md:366 and :378 state this exactly
+
+edge 5: disclosure result shape
+  no `handoff` key, no `qualification` key
+
+requirement rejection (unchanged):
+  application with semantic-data -> qualification application scope requires
+  expectedKind=application-pattern
