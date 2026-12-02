@@ -40,6 +40,7 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":          {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	"plugin-plan":               {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
+	"plugin-package-verify":     {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest"},
 	"external-candidates":       {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                   {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies": {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
@@ -106,6 +107,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"plugin-runtime-plan":                    {},
 	"plugin-inventory":                       {},
 	"plugin-plan":                            {},
+	"plugin-package-verify":                  {},
 	"knowledge-qualify":                      {},
 	"knowledge-review-plan":                  {},
 	"knowledge-review-handoff":               {},
