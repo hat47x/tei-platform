@@ -1,4 +1,4 @@
-# Checkout line endings are part of what this repository measures: source trees,
+﻿# Checkout line endings are part of what this repository measures: source trees,
 # contract fixtures and evidence files are hashed as raw bytes. The Windows CI
 # runner sets core.autocrlf=true, so text files arrived with CRLF there and a digest
 # comparison saw different bytes than on Linux (#3832 recorded crlf_pairs=25 for
@@ -21,6 +21,9 @@
 # modelRevision). Checkout must not rewrite their bytes (#2399).
 /examples/first-capability-effect/** -text
 /examples/first-workspace/** -text
+# The first ETL/Batch slice hashes its fixed input, its expected summary and its
+# Workspace bytes; checkout must not rewrite them (#4410).
+/examples/etl-first-slice/** -text
 /reference/plugin-self-build/workspace/** -text
 /reference/product-contracts/** -text
 /reference/sui-adoption/workspace/** -text
