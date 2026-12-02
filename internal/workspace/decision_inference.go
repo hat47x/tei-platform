@@ -65,6 +65,33 @@ type DecisionInference struct {
 	// Unread names the inputs the reader did not fetch, in table order. It is
 	// set only when Outcome is DecisionUndecided.
 	Unread []string
+	// Reasons says, for every row, why it applies or does not: which condition
+	// held and which did not. It is the explanation a business reader checks the
+	// answer against, so it is written in the words of the table.
+	Reasons []DecisionRowReason
+}
+
+// DecisionRowReason is why one row applies or does not apply to one record.
+type DecisionRowReason struct {
+	// Row is the row number, counted from 1 as a business reader counts.
+	Row int
+	// Applies is true when every condition of the row held.
+	Applies bool
+	// Conditions says, for each input, whether the row's condition held and
+	// what the row states and the record holds there.
+	Conditions []DecisionConditionReason
+}
+
+// DecisionConditionReason is one condition of one row, and whether it held.
+type DecisionConditionReason struct {
+	Input string
+	// Stated is the condition as the table writes it.
+	Stated string
+	// Held is the value the record holds, rendered the way the table writes
+	// values.
+	Held string
+	// Matched is true when the record is inside the condition.
+	Matched bool
 }
 
 // DecisionRecord is one record offered to a decision: for each input of the
@@ -132,51 +159,73 @@ func ApplyDecisionTable(table DecisionTable, record DecisionRecord) (DecisionInf
 	}
 
 	var matched []int
+	var reasons []DecisionRowReason
 	for i, row := range table.Rows {
-		applies, err := decisionRowApplies(table, row, record)
+		applies, conditions, err := decideDecisionRow(table, row, record)
 		if err != nil {
 			return DecisionInference{}, err
 		}
+		reasons = append(reasons, DecisionRowReason{Row: i + 1, Applies: applies, Conditions: conditions})
 		if applies {
 			matched = append(matched, i+1)
 		}
 	}
 	switch len(matched) {
 	case 0:
-		return DecisionInference{Outcome: DecisionNoMatch}, nil
+		return DecisionInference{Outcome: DecisionNoMatch, Reasons: reasons}, nil
 	case 1:
 		row := table.Rows[matched[0]-1]
-		return DecisionInference{Outcome: DecisionMatched, Row: matched[0], Answer: row.Answer, Rows: matched}, nil
+		return DecisionInference{Outcome: DecisionMatched, Row: matched[0], Answer: row.Answer, Rows: matched, Reasons: reasons}, nil
 	}
-	return DecisionInference{Outcome: DecisionConflict, Rows: matched}, nil
+	return DecisionInference{Outcome: DecisionConflict, Rows: matched, Reasons: reasons}, nil
 }
 
-// decisionRowApplies reports whether one row accepts the record.
-func decisionRowApplies(table DecisionTable, row DecisionTableRow, record DecisionRecord) (bool, error) {
+// decideDecisionRow reports whether one row accepts the record, and why each
+// of its conditions held or did not. Every condition is reported, not just the
+// first that failed: a reader checking the answer wants to see every input, and
+// the first failing condition alone would hide that the others also changed.
+func decideDecisionRow(table DecisionTable, row DecisionTableRow, record DecisionRecord) (bool, []DecisionConditionReason, error) {
+	applies := true
+	reasons := make([]DecisionConditionReason, 0, len(table.Inputs))
 	for i, input := range table.Inputs {
 		value := record[input.Name]
 		condition := row.Conditions[i]
+		reason := DecisionConditionReason{Input: input.Name, Stated: decisionConditionText(input, condition)}
 		switch input.Input.Type {
 		case semantic.OperatorInputNumber:
 			if value.Number == nil {
-				return false, fmt.Errorf("decision %s: input %s holds no number", table.Operator, input.Name)
+				return false, nil, fmt.Errorf("decision %s: input %s holds no number", table.Operator, input.Name)
 			}
-			if !decisionRangeContains(condition.RangeValue, value.Number) {
-				return false, nil
-			}
+			reason.Held = value.Number.RatString()
+			reason.Matched = decisionRangeContains(condition.RangeValue, value.Number)
 		case semantic.OperatorInputText:
-			if condition.ExactValue != value.Text {
-				return false, nil
-			}
+			reason.Held = decisionRenderText(value.Text)
+			reason.Matched = condition.ExactValue == value.Text
 		case semantic.OperatorInputTruth:
-			if condition.ExactValue != decisionTruthWord(value.Truth) {
-				return false, nil
-			}
+			reason.Held = decisionTruthWord(value.Truth)
+			reason.Matched = condition.ExactValue == reason.Held
 		default:
-			return false, fmt.Errorf("decision %s: input %s is read as %s, which this inference does not decide", table.Operator, input.Name, input.Input.Type)
+			return false, nil, fmt.Errorf("decision %s: input %s is read as %s, which this inference does not decide", table.Operator, input.Name, input.Input.Type)
 		}
+		if !reason.Matched {
+			applies = false
+		}
+		reasons = append(reasons, reason)
 	}
-	return true, nil
+	return applies, reasons, nil
+}
+
+// decisionConditionText writes a condition the way the table's cell writes it.
+func decisionConditionText(input DecisionInput, condition DecisionCellValue) string {
+	if condition.Kind == syntax.DecisionCellNumberRange {
+		return renderDecisionRange(condition.RangeValue)
+	}
+	return renderDecisionExact(input, condition.ExactValue)
+}
+
+// decisionRenderText writes a text the way the table writes it.
+func decisionRenderText(value string) string {
+	return `"` + value + `"`
 }
 
 // decisionRangeContains reports whether a number is inside a range, keeping the

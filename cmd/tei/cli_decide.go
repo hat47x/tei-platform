@@ -160,6 +160,24 @@ type decisionReport struct {
 	Rows     []int    `json:"rows,omitempty"`
 	Missing  []string `json:"missing,omitempty"`
 	Unread   []string `json:"unread,omitempty"`
+	// Reasons says why each row applies or does not, so a reader can check the
+	// answer without running the table again.
+	Reasons []decisionRowReasonReport `json:"reasons,omitempty"`
+}
+
+// decisionRowReasonReport is why one row applies or does not.
+type decisionRowReasonReport struct {
+	Row        int                       `json:"row"`
+	Applies    bool                      `json:"applies"`
+	Conditions []decisionConditionReport `json:"conditions"`
+}
+
+// decisionConditionReport is one condition of one row and whether it held.
+type decisionConditionReport struct {
+	Input   string `json:"input"`
+	Stated  string `json:"stated"`
+	Held    string `json:"held"`
+	Matched bool   `json:"matched"`
 }
 
 func writeDecisionJSON(out io.Writer, decision workspace.DecisionTable, inference workspace.DecisionInference) error {
@@ -172,6 +190,7 @@ func writeDecisionJSON(out io.Writer, decision workspace.DecisionTable, inferenc
 		Rows:     inference.Rows,
 		Missing:  inference.Missing,
 		Unread:   inference.Unread,
+		Reasons:  decideReasonReports(inference.Reasons),
 	}
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
@@ -179,6 +198,27 @@ func writeDecisionJSON(out io.Writer, decision workspace.DecisionTable, inferenc
 	}
 	_, err = out.Write(append(encoded, byte(10)))
 	return err
+}
+
+// decideReasonReports turns the inference's reasons into their report form.
+func decideReasonReports(reasons []workspace.DecisionRowReason) []decisionRowReasonReport {
+	if len(reasons) == 0 {
+		return nil
+	}
+	out := make([]decisionRowReasonReport, 0, len(reasons))
+	for _, reason := range reasons {
+		report := decisionRowReasonReport{Row: reason.Row, Applies: reason.Applies}
+		for _, condition := range reason.Conditions {
+			report.Conditions = append(report.Conditions, decisionConditionReport{
+				Input:   condition.Input,
+				Stated:  condition.Stated,
+				Held:    condition.Held,
+				Matched: condition.Matched,
+			})
+		}
+		out = append(out, report)
+	}
+	return out
 }
 
 // writeDecisionText writes the answer the way a business reader reads it: which
