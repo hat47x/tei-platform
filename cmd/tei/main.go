@@ -267,6 +267,7 @@ func main() {
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
 	dbIntrospectSemanticFlag := fs.Bool("semantic", false, "db-introspect: project physical schema to semantic candidates (not accepted meaning)")
+	dbIntrospectSourceFlag := fs.Bool("semantic-source", false, "db-introspect: render the semantic projection as Workspace source text that `tei validate` can load (implies -semantic)")
 	grantsOut := fs.String("grants-out", "", "grants: write the grants document here instead of stdout")
 	grantCapability := fs.String("grant-capability", "", "issue-grant: the capability the grant is issued to")
 	grantKind := fs.String("grant-kind", "filesystem", "issue-grant: permission kind")
@@ -347,7 +348,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn and accepts no positional arguments")
 			os.Exit(2)
 		}
-		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout, *dbIntrospectSemanticFlag); err != nil {
+		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout,
+			*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
