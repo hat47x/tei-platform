@@ -28,6 +28,18 @@ export function createRuleDependencyClient(callByName) {
           value.dependencyScope !== "declared-direct-only" || value.transitiveStatus !== "unknown" ||
           typeof value.snapshotFingerprint !== "string" || !value.snapshotFingerprint ||
           (method === "recheck" && value.snapshotFingerprint !== expected)) return invalid();
+      // The table must never iterate a non-array or silently invent fields
+      // from malformed values. The full semantic check remains in Go.
+      if (typeof value.reads.kind !== "string" || !value.reads.kind ||
+          typeof value.reads.attribute !== "string" || !value.reads.attribute ||
+          typeof value.sourcePath !== "string" || !value.sourcePath ||
+          !Number.isInteger(value.sourceLine) || value.sourceLine < 1 ||
+          typeof value.modelRevision !== "string" || !value.modelRevision ||
+          (Object.hasOwn(value.reads, "inputs") && (!Array.isArray(value.reads.inputs) ||
+            value.reads.inputs.some(input => !input || typeof input.name !== "string" ||
+              typeof input.type !== "string" || (input.isLiteral === true
+                ? (Object.hasOwn(input, "attribute") || (Object.hasOwn(input, "literal") && typeof input.literal !== "string"))
+                : (typeof input.attribute !== "string" || !input.attribute || Object.hasOwn(input, "literal"))))))) return invalid();
       return result;
     } catch {
       return {ok: false, failure: {code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable"}};
