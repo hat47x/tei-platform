@@ -147,7 +147,7 @@ func BuildWithOptions(world ir.World, sourceRevision string, provider environmen
 	document("table-definitions", "table-definition-document", tabledoc.Schema,
 		tableDoc.StructureRevision, "table-definitions", []byte(tableDoc.Markdown), tableDoc.Unresolved)
 
-	functionDoc, err := funcdoc.Render(world)
+	functionDoc, err := funcdoc.RenderWithSourceIndex(world, index)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("render function definitions: %w", err)
 	}
@@ -381,7 +381,7 @@ func buildFromWorkspace(workspaceDir string, provider environment.DatabaseProvid
 	if err != nil {
 		return Bundle{}, fmt.Errorf("load Workspace: %w", err)
 	}
-	index, err := workspace.BuildSourceIndex(workspaceDir, loaded)
+	index, _, err := workspace.IndexedLoadedSnapshot(workspaceDir, loaded)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("build Source Index: %w", err)
 	}
