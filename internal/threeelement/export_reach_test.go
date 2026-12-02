@@ -31,6 +31,12 @@ var unreachableExports = map[string]string{
 	// Published for consumers; the CLI tests call it, no product code does yet.
 	"OKScopes":             "a read accessor for the okScope vocabulary; called by the CLI tests only",
 	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
+	// The merge vocabularies are read accessors too: the merge result carries the
+	// values, and a consumer that must branch on them reads the set here. The
+	// package and CLI tests call them; no product code does yet.
+	"MergeConflictKinds":      "a read accessor for the merge conflict vocabulary; called by the package tests only",
+	"MergeResolutionStatuses": "a read accessor for the merge resolution vocabulary; called by the package tests only",
+	"MergeStatuses":           "a read accessor for the merge status vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the
