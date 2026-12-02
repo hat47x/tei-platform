@@ -147,9 +147,102 @@ func TestPluginLockEnvelopeIsAcceptedAsPluginLockInput(t *testing.T) {
 	}
 }
 
-// The same CLI that writes a Runtime-only lock must preserve a supplied
-// generation lock or fail before emitting a successful replacement.
-func TestPluginLockReissuePreservesGenerationPins(t *testing.T) {
+// The CLI that writes a Runtime-only lock returns a supplied lock unchanged
+// when its Runtime pins still hold. It reads no Generator Source or generation
+// input, so a lock with generation pins fails before emitting a replacement
+// instead of re-emitting pins nobody verified.
+func TestPluginLockReissueRefusesUnverifiedGenerationPins(t *testing.T) {
+	workspace := filepath.Join("..", "..", "reference", "workspace")
+	var baseline bytes.Buffer
+	code, err := resultCommandJSON(&baseline, "plugin-lock", workspace, "", "", "", false, false, 0)
+	if code != 0 || err != nil {
+		t.Fatalf("initial Runtime lock: %d, %v, %s", code, err, baseline.Bytes())
+	}
+	var envelope struct {
+		SchemaVersion string                     `json:"schemaVersion"`
+		OK            bool                       `json:"ok"`
+		Result        map[string]json.RawMessage `json:"result"`
+		Error         *cliFailure                `json:"error,omitempty"`
+	}
+	decode := func(raw []byte) {
+		t.Helper()
+		envelope.SchemaVersion, envelope.OK, envelope.Result, envelope.Error = "", false, nil, nil
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			t.Fatalf("not one envelope: %v (%s)", err, raw)
+		}
+	}
+	write := func(name string, value any) (string, []byte) {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path, raw
+	}
+	reissue := func(path, environment string, environmentSpecified bool) (int, []byte) {
+		t.Helper()
+		var out bytes.Buffer
+		code, err := resultCommandJSON(&out, "plugin-lock", workspace, "", environment, path, false, environmentSpecified, 0)
+		if err != nil {
+			t.Fatalf("reissue: %v", err)
+		}
+		return code, out.Bytes()
+	}
+	refused := func(name string, code int, body []byte, path string, before []byte, want string) {
+		t.Helper()
+		decode(body)
+		if code != 2 || envelope.OK || envelope.Result != nil || envelope.Error == nil ||
+			envelope.Error.Code != resultCodeInvalidPluginLock || !strings.Contains(envelope.Error.Message, want) {
+			t.Fatalf("%s should fail without a replacement, naming %q: %d, %s", name, want, code, body)
+		}
+		if retained, err := os.ReadFile(path); err != nil || !bytes.Equal(retained, before) {
+			t.Fatalf("%s: failed reissue changed its input: %v", name, err)
+		}
+	}
+
+	// A Runtime-only lock whose pins still hold comes back unchanged.
+	decode(baseline.Bytes())
+	if !envelope.OK {
+		t.Fatalf("initial lock envelope: %s", baseline.Bytes())
+	}
+	runtimeOnly := envelope.Result
+	runtimePath, _ := write("runtime.json", envelope)
+	code, body := reissue(runtimePath, "", false)
+	want, err := json.Marshal(runtimeOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode(body)
+	got, err := json.Marshal(envelope.Result)
+	if code != 0 || err != nil || !bytes.Equal(want, got) {
+		t.Fatalf("reissue changed a Runtime-only lock: %d, %v\nwant %s\ngot  %s", code, err, want, got)
+	}
+
+	// Dummy digests are well formed but match no Source: they are refused.
+	pinned := map[string]json.RawMessage{}
+	for name, value := range runtimeOnly {
+		pinned[name] = value
+	}
+	pinned["formatVersion"] = json.RawMessage("4")
+	pinned["generators"] = json.RawMessage(`[{"id":"sample.positive","version":"1.0.0","sourceDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"}]`)
+	pinned["generationInputs"] = json.RawMessage(`[{"kind":"target-contract","id":"sample","version":"1","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002"}]`)
+	envelope.SchemaVersion, envelope.OK, envelope.Result, envelope.Error = "tei.cli.plugin-lock/v0", true, pinned, nil
+	pinnedPath, pinnedBefore := write("pinned.json", envelope)
+	code, body = reissue(pinnedPath, "", false)
+	refused("unverified generation pins", code, body, pinnedPath, pinnedBefore, "cannot be verified without their Sources")
+
+	// A changed environment scope is refused before any generation pin.
+	code, body = reissue(pinnedPath, "development", true)
+	refused("changed environment scope", code, body, pinnedPath, pinnedBefore, "environment scope")
+}
+
+// A lock that records unknown top-level fields but no generation pins still
+// comes back through the reissue with those fields kept (#6726).
+func TestPluginLockReissuePreservesUnknownTopLevelFields(t *testing.T) {
 	workspace := filepath.Join("..", "..", "reference", "workspace")
 	var baseline bytes.Buffer
 	code, err := resultCommandJSON(&baseline, "plugin-lock", workspace, "", "", "", false, false, 0)
@@ -165,9 +258,6 @@ func TestPluginLockReissuePreservesGenerationPins(t *testing.T) {
 	if err := json.Unmarshal(baseline.Bytes(), &envelope); err != nil || !envelope.OK {
 		t.Fatalf("initial lock envelope: %v, %s", err, baseline.Bytes())
 	}
-	envelope.Result["formatVersion"] = json.RawMessage("4")
-	envelope.Result["generators"] = json.RawMessage(`[{"id":"sample.positive","version":"1.0.0","sourceDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"}]`)
-	envelope.Result["generationInputs"] = json.RawMessage(`[{"kind":"target-contract","id":"sample","version":"1","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002"}]`)
 	envelope.Result["futureOptional"] = json.RawMessage(`{"extension":["keep",1]}`)
 	before, err := json.Marshal(envelope)
 	if err != nil {
@@ -192,21 +282,6 @@ func TestPluginLockReissuePreservesGenerationPins(t *testing.T) {
 	}
 	actualResult, err := json.Marshal(envelope.Result)
 	if err != nil || !bytes.Equal(expectedResult, actualResult) {
-		t.Fatalf("reissue changed the pinned lock: %v\nwant %s\ngot  %s", err, expectedResult, actualResult)
-	}
-
-	refreshed.Reset()
-	code, err = resultCommandJSON(&refreshed, "plugin-lock", workspace, "", "development", path, false, true, 0)
-	envelope.Result = nil
-	if decodeErr := json.Unmarshal(refreshed.Bytes(), &envelope); decodeErr != nil {
-		t.Fatal(decodeErr)
-	}
-	if code != 2 || err != nil || envelope.OK || envelope.Result != nil ||
-		envelope.Error == nil || envelope.Error.Code != resultCodeInvalidPluginLock {
-		t.Fatalf("changed environment scope should fail without a replacement: %d, %v, %s", code, err, refreshed.Bytes())
-	}
-	retained, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(retained, before) {
-		t.Fatalf("failed reissue changed its input: %v", err)
+		t.Fatalf("reissue changed a lock with unknown fields: %v\nwant %s\ngot  %s", err, expectedResult, actualResult)
 	}
 }
