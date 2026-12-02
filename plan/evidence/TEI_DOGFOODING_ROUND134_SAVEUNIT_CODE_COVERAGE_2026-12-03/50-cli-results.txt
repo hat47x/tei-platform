@@ -1,0 +1,35 @@
+Baseline on clean main a71a80d02:
+  go test ./tools/repository-plan-check -run TestEveryDiagnosticCodeIsMentionedByATest
+    uncovered: 28
+    FAIL
+
+The allowlist ratchet (TestTheUncoveredCodeAllowlistDoesNotGrow) caps entries at 5,
+and main already has exactly 5, so 13 entries cannot be added.
+
+After adding internal/saveunit/postgres_codes_test.go:
+  uncovered: 13   (down from 28)
+  still FAIL
+
+Codes now covered by real tests (no database needed):
+  SAVE_PG_NO_DATA                 validatePostgresMapping
+  SAVE_PG_NO_COLUMNS              validatePostgresMapping
+  SAVE_PG_UNSAFE_IDENTIFIER        validatePostgresMapping + quotePostgresIdentifier
+  SAVE_PG_DECIMAL_WIDTH           validatePostgresMapping
+  SAVE_PG_KEY_LABEL_EMPTY         validatePostgresMapping
+  SAVE_PG_KEY_LABEL_DUPLICATE     validatePostgresMapping
+  SAVE_PG_KEY_ATTRIBUTE_UNMAPPED  validatePostgresMapping
+  SAVE_PG_NO_DATABASE             NewPostgresStore(nil, ...)
+  SAVE_PG_NO_WORLD                NewPostgresStore(db, nil, ...)
+  SAVE_PG_NO_MAPPING              NewPostgresStore(db, world, nil)
+  SAVE_PG_DUPLICATE_MAPPING       NewPostgresStore(db, world, duplicate)
+  SAVE_PG_KEY_EMPTY               parseKeyString
+  SAVE_PG_KEY_MALFORMED           parseKeyString
+  SAVE_PG_TRANSACTION             ApplyChanges with a foreign transaction
+  SAVE_PG_NO_MAPPING_FOR_DATA     mappingFor
+
+Still uncovered (all emitted while SQL executes, need a live PostgreSQL):
+  SAVE_PG_DELETE_ON_CREATE  SAVE_PG_DELETE_UNSUPPORTED  SAVE_PG_EMPTY_INSERT
+  SAVE_PG_EMPTY_UPDATE      SAVE_PG_FIELD_AMBIGUOUS     SAVE_PG_KEY_CONFLICT
+  SAVE_PG_KEY_UPDATE_UNSUPPORTED  SAVE_PG_MISSING_REQUIRED  SAVE_PG_READ_FAILED
+  SAVE_PG_ROWS_AFFECTED     SAVE_PG_UNKNOWN_FIELD       SAVE_PG_VALUE_TYPE
+  SAVE_PG_WRITE_FAILED

@@ -5159,3 +5159,73 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
 
 **「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**
+
+## 135. 第134ラウンド（2026-12-03）: saveunit の診断コード被覆を 28 → 13 に減らした（allowlist を増やさずに）
+
+main で `TestEveryDiagnosticCodeIsMentionedByATest` が **28件の `SAVE_PG_*` コード**で失敗している（[#6758](https://github.com/hat47x/tei-platform/issues/6758)）。**許可リストを広げずに、実試験でコードを名指す**方向で減らした。生出力は[第134ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND134_SAVEUNIT_CODE_COVERAGE_2026-12-03/README.md)にある。
+
+### ベースライン（clean main）
+
+```text
+$ go test ./tools/repository-plan-check -run TestEveryDiagnosticCodeIsMentionedByATest
+  main uncovered: 28
+  FAIL
+```
+
+**main は既に赤い。** 私の変更のせいではない。
+
+### 許可リストのラチェットは5件が上限
+
+```go
+if len(uncoveredDiagnosticCodesAllowed) > 5 {
+    t.Fatalf("the allowlist has %d entries; remove a fixed one before adding another", ...)
+}
+```
+
+**main の許可リストは既に5件（上限ちょうど）。** 13件を追記することは**構造的にできない**。**この設計は「許可リストを増やして隠す」ことを明示的に禁じている。**
+
+### 修正: 実試験で名指す
+
+`internal/saveunit/postgres_codes_test.go` を追加し、**データベース無しで到達できる経路**の13コードに実試験を与えた:
+
+| 群 | コード | 到達方法 |
+| --- | --- | --- |
+| mapping 検証 | `NO_DATA`・`NO_COLUMNS`・`UNSAFE_IDENTIFIER`・`DECIMAL_WIDTH`・`KEY_LABEL_EMPTY`・`KEY_LABEL_DUPLICATE`・`KEY_ATTRIBUTE_UNMAPPED` | `validatePostgresMapping` |
+| 構築時 | `NO_DATABASE`・`NO_WORLD`・`NO_MAPPING`・`DUPLICATE_MAPPING` | `NewPostgresStore` |
+| 純関数 | `KEY_EMPTY`・`KEY_MALFORMED` | `parseKeyString` |
+| 事前拒否 | `TRANSACTION` | `ApplyChanges` に他店の取引 |
+| 参照 | `NO_MAPPING_FOR_DATA` | `mappingFor` |
+
+**許可リストは1件も増やしていない。**
+
+### 実測（修正後）
+
+```text
+  uncovered: 13   （main は 28）
+```
+
+**28 → 13 に減少。ただし FAIL のまま。**
+
+**残り13件すべてが SQL 実行中にのみ放出され、到達には実 PostgreSQL が要る。** `postgres_pg_test.go` は DSN 未設定時に skip されるため既定の実行では到達しない。**許可リスト上限5のため、この13件を「理由付きで並べて可視化する」こともできない。**
+
+### できないことの明示
+
+**この PR は main を緑にしない。** 28 → 13 の改善であり、残り13件には別の判断が要る: **(a) 実DBでの到達試験**（CI に PostgreSQL を立てる）、**(b) 到達し得ないコードの削除**、**(c) 許可リスト上限の引き上げ**（ラチェットの意図に反する）。**私は (a) か (b) が正しいと考えるが、どちらも本ラウンドの範囲を超える。**
+
+### 遭遇した main の既存不備（すべて clean main で再現）
+
+| 不備 | 確認 |
+| --- | --- |
+| `cmd/tei-studio/bridge_parity_test.go` が `gofmt -l` に載る | clean main で再現 |
+| `examples/etl-first-slice/`・`examples/legacy-java-adoption/` が README を持たない／一覧に無い | clean main で再現 |
+| `SAVE_PG_*` 28件が未被覆 | clean main で再現 |
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「許可リストを増やさずに、実試験でコードを名指す」方向で 28 → 13 に減らした回**である。**ラチェットが上限5を強制しているため、残りは隠せない** — これは不便ではなく、**隠す道を塞ぐ設計**として正しい。
+
+**「テストが緑にならない改善」を緑と偽らないこと**を選んだ。28→13 は事実であり、緑ではないことも事実である。
