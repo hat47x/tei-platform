@@ -14,6 +14,38 @@ import (
 	"tei/internal/semantic/validationeval"
 )
 
+// implementationEvidence names the test whose PASS the workflow requires as
+// the evidence for each shipped implementation. It is package level so the
+// type × form inventory can read the same list.
+var implementationEvidence = map[string]string{
+	"tei.number.non-negative":       "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
+	"tei.number.non-zero":           "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
+	"tei.number.at-most":            "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
+	"tei.number.within":             "TestACrossSourceAssignmentIsReadByTheEvaluator",
+	"tei.number.every-within":       "TestAnEveryWithinRowRuleIsAnsweredFromPostgres",
+	"tei.number.every-non-negative": "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
+	"tei.number.every-non-zero":     "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
+	"tei.number.every-at-most":      "TestAbsentPriceIsReadAsZeroOnTheProductPath",
+	"tei.day.not-before":            "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
+	"tei.day.every-not-before":      "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
+	"tei.text.non-empty":            "TestTypedValuePredicatesReadRealPostgres",
+	"tei.text.every-non-empty":      "TestTypedValuePredicatesReadRealPostgres",
+	"tei.text.same-as":              "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
+	"tei.text.every-same-as":        "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
+	"tei.truth.is-true":             "TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows",
+	"tei.truth.is-false":            "TestTypedValuePredicatesReadRealPostgres",
+	"tei.truth.every-is-true":       "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
+	"tei.truth.every-is-false":      "TestTypedValuePredicatesReadRealPostgres",
+	"tei.any.same-as":               "TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows",
+	"tei.any.different-from":        "TestTypedValuePredicatesReadRealPostgres",
+	"tei.any.every-same-as":         "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
+	"tei.any.every-different-from":  "TestTypedValuePredicatesReadRealPostgres",
+	"tei.presence.is-present":       "TestARowScopedPresenceRuleDecidesRealPostgresRows",
+	"tei.presence.is-absent":        "TestPresenceAbsencePredicatesReadRealPostgres",
+	"tei.presence.every-present":    "TestARowScopedPresenceRuleDecidesRealPostgresRows",
+	"tei.presence.every-absent":     "TestPresenceAbsencePredicatesReadRealPostgres",
+}
+
 // Every operator implementation that ships must be evidence-backed: a test that
 // reads real PostgreSQL rows must exist for it, and the postgres workflow must
 // require that test's PASS by name.
@@ -48,34 +80,6 @@ func TestEveryShippedOperatorImplementationHasARequiredRealDBTest(t *testing.T) 
 	// Written from the tests on main, not from a guess: the right-hand names
 	// were read out of each test's body, and the presence ones are reached
 	// through the reference Workspace's operator selections.
-	evidence := map[string]string{
-		"tei.number.non-negative":       "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
-		"tei.number.non-zero":           "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
-		"tei.number.at-most":            "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
-		"tei.number.within":             "TestACrossSourceAssignmentIsReadByTheEvaluator",
-		"tei.number.every-within":       "TestAnEveryWithinRowRuleIsAnsweredFromPostgres",
-		"tei.number.every-non-negative": "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
-		"tei.number.every-non-zero":     "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
-		"tei.number.every-at-most":      "TestAbsentPriceIsReadAsZeroOnTheProductPath",
-		"tei.day.not-before":            "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
-		"tei.day.every-not-before":      "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
-		"tei.text.non-empty":            "TestTypedValuePredicatesReadRealPostgres",
-		"tei.text.every-non-empty":      "TestTypedValuePredicatesReadRealPostgres",
-		"tei.text.same-as":              "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
-		"tei.text.every-same-as":        "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
-		"tei.truth.is-true":             "TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows",
-		"tei.truth.is-false":            "TestTypedValuePredicatesReadRealPostgres",
-		"tei.truth.every-is-true":       "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
-		"tei.truth.every-is-false":      "TestTypedValuePredicatesReadRealPostgres",
-		"tei.any.same-as":               "TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows",
-		"tei.any.different-from":        "TestTypedValuePredicatesReadRealPostgres",
-		"tei.any.every-same-as":         "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
-		"tei.any.every-different-from":  "TestTypedValuePredicatesReadRealPostgres",
-		"tei.presence.is-present":       "TestARowScopedPresenceRuleDecidesRealPostgresRows",
-		"tei.presence.is-absent":        "TestPresenceAbsencePredicatesReadRealPostgres",
-		"tei.presence.every-present":    "TestARowScopedPresenceRuleDecidesRealPostgresRows",
-		"tei.presence.every-absent":     "TestPresenceAbsencePredicatesReadRealPostgres",
-	}
 
 	byID := map[string]bool{}
 	for _, implementation := range implementations {
@@ -83,7 +87,7 @@ func TestEveryShippedOperatorImplementationHasARequiredRealDBTest(t *testing.T) 
 	}
 
 	for id := range byID {
-		test := evidence[id]
+		test := implementationEvidence[id]
 		if test == "" {
 			t.Errorf("shipped implementation %s has no real-DB evidence named here; "+
 				"add the test that reads a real row for it and register it, or say why it needs none", id)
@@ -101,7 +105,7 @@ func TestEveryShippedOperatorImplementationHasARequiredRealDBTest(t *testing.T) 
 
 	// An entry for an implementation the registry no longer ships would pin a
 	// test for something that is gone.
-	for id := range evidence {
+	for id := range implementationEvidence {
 		if !byID[id] {
 			t.Errorf("the evidence list names %s, which the registry no longer ships", id)
 		}
