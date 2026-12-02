@@ -16,6 +16,7 @@ import {
   ABSENT,
   PRESENT,
   UNREADABLE,
+  goalShapeUnderstood,
   inventorySessions,
   renderTable,
   resolveSessionCacheDir,
@@ -345,4 +346,57 @@ test("a mixed cache keeps the readable Sessions and reports the rejected version
   assert.equal(inv.sessions[0].goal.objective, "readable");
   // Grouped by version, because the repair differs per version.
   assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "9", count: 2 }]);
+});
+
+// --- goal row shape guard ----------------------------------------------------
+// The version guard cannot see a row whose INNER shape changes while the
+// version stays the same. Measured 2026-12-02: rows.goal.val reshaped from
+// { current: null } to { active: { goal: {...} } } under version 7 made every
+// Session read as "(no goal)" and the CLI exit 0.
+
+test("a null `current` is ABSENT: DSH recorded that there is no goal", () => {
+  const doc = projection({ goalRowPresent: false });
+  doc.record.rows.goal = { ver: 6, seq: 1, val: { current: null, seenGoalIds: [], failure: null } };
+  const summary = summarizeProjection(doc, "session-null.json");
+  assert.equal(summary.goal.state, ABSENT);
+});
+
+test("a goal row whose `current` key is gone is UNREADABLE, not ABSENT", () => {
+  const doc = projection({ objective: "unused" });
+  // Same version, reshaped row: `current` renamed to `active`.
+  doc.record.rows.goal = { ver: 6, seq: 1, val: { active: { goal: { id: "g", objective: "moved" } } } };
+  const summary = summarizeProjection(doc, "session-reshaped.json");
+  assert.equal(summary.goal.state, UNREADABLE, "a missing key is not evidence that the value is null");
+  assert.equal(summary.goal.objective, null);
+});
+
+test("a goal row whose val is not an object is UNREADABLE", () => {
+  for (const val of [null, [], "current", 7]) {
+    const doc = projection({ objective: "unused" });
+    doc.record.rows.goal = { ver: 6, seq: 1, val };
+    const summary = summarizeProjection(doc, "session-badval.json");
+    assert.equal(summary.goal.state, UNREADABLE, `val=${JSON.stringify(val)} must not read as absent`);
+  }
+});
+
+test("goalShapeUnderstood accepts only an object that actually carries `current`", () => {
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: { current: null } }), true);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: { current: { goal: {} } } }), true);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: { active: {} } }), false);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: {} }), false);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: null }), false);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: [] }), false);
+  assert.equal(goalShapeUnderstood({ state: ABSENT, value: null }), false);
+});
+
+test("a reshaped goal row is reported by name instead of printing a clean table", () => {
+  const doc = projection({ objective: "unused" });
+  doc.record.rows.goal = { ver: 6, seq: 1, val: { active: { goal: { id: "g" } } } };
+  const dir = writeCache({ "session-reshaped.json": doc });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.sessions.length, 1, "the Session is still visible: its cwd and clock were readable");
+  assert.equal(inv.sessions[0].goal.state, UNREADABLE);
+  const table = renderTable(inv, { nowMs: NOW });
+  assert.match(table, /goal unreadable/);
+  assert.doesNotMatch(table, /\(no goal\)/);
 });
