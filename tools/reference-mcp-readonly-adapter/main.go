@@ -397,7 +397,7 @@ func toolList() []tool {
 				"type":                 "object",
 				"required":             []string{"subjectKind", "subjectId"},
 				"additionalProperties": false,
-				"properties":           map[string]any{
+				"properties": map[string]any{
 					"subjectKind":         map[string]any{"type": "string", "enum": []string{"semantic-validation"}},
 					"subjectId":           map[string]any{"type": "string", "minLength": 1},
 					"expectedFingerprint": map[string]any{"type": "string", "minLength": 1},
