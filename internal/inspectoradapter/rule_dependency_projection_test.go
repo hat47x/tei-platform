@@ -105,3 +105,60 @@ func TestReadRuleDependencyProjectionFailureBoundary(t *testing.T) {
 		t.Fatalf("unavailable reader: %+v %+v", value, failure)
 	}
 }
+
+// Returning the same canonical projection does not qualify a different
+// implementation to read current Source. Exercise the consumer boundary
+// through the actual Host inventory, not a synthesized InspectionError.
+func projectionUnqualifiedRead(root string, id core.CanonicalID, options operations.InspectOptions) (operations.RuleDependencyInspection, error) {
+	return operations.ReadWorkspaceRuleDependencies(root, id, options)
+}
+
+func TestRuleDependencyProjectionDoesNotInferCurrentSourceQualification(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	id := core.CanonicalID("sales.order.lines.line_number_unique")
+	canonical, err := newLocalInspectorHostFromObservedDigest(inspectorArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := canonical.BindRuleDependencies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, failure := ReadRuleDependencyProjection(current, id, "")
+	if baseline == nil || failure != nil {
+		t.Fatalf("canonical read: %+v %+v", baseline, failure)
+	}
+	inventory := ReferenceInventory()
+	inventory[0].RuleDependencyEntry = "tei/internal/inspectoradapter.projectionUnqualifiedRead"
+	inventory[0].ReadRuleDependencies = projectionUnqualifiedRead
+	host, err := newLocalInspectorHost(inspectorArtifact, LocalInspectorProviderID, inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []Invocation
+	host.Observe(func(event Invocation) { seen = append(seen, event) })
+	reader, err := host.BindRuleDependencies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, failure := ReadRuleDependencyProjection(reader, id, "")
+	if failure != nil || !reflect.DeepEqual(ordinary, baseline) {
+		t.Fatalf("unqualified provider may still return identical declared reads: %+v %+v", ordinary, failure)
+	}
+	// The fingerprint is real and current. Equality cannot substitute for
+	// the Host's qualification of the implementation that produced it.
+	value, failure := ReadRuleDependencyProjection(reader, id, baseline.SnapshotFingerprint)
+	if value != nil || failure == nil || failure.Code != "SNAPSHOT_UNSUPPORTED" ||
+		failure.Message != "rule dependency inspection reported SNAPSHOT_UNSUPPORTED" {
+		t.Fatalf("unqualified snapshot read was admitted: %+v %+v", value, failure)
+	}
+	if len(seen) != 2 || !seen[0].Invoked || !seen[0].Accepted ||
+		seen[0].ObservedEntry != "tei/internal/inspectoradapter.projectionUnqualifiedRead" ||
+		seen[1].Invoked || seen[1].Accepted || seen[1].Err == nil {
+		t.Fatalf("qualification rejection was not observed before invocation: %+v", seen)
+	}
+	again, failure := ReadRuleDependencyProjection(current, id, baseline.SnapshotFingerprint)
+	if failure != nil || !reflect.DeepEqual(again, baseline) {
+		t.Fatalf("qualified implementation did not retain the current projection: %+v %+v", again, failure)
+	}
+}
