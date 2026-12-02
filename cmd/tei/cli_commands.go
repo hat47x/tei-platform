@@ -88,6 +88,7 @@ var helperDispatchedCommands = []string{
 	"plugin-runtime-plan",
 	"plugin-inventory",
 	"plugin-plan",
+	"plugin-package-verify",
 }
 
 func init() {
