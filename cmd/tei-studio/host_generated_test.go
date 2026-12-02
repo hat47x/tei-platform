@@ -30,7 +30,7 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore",
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "ObserveXead", "OpenShoDocument",
 		"PlanCommand", "ResumeShoDocument", "ValidateWorkspace",
-		"ViewApplication", "ViewOperationForm", "ViewOperationSurface",
+		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
 		"ViewPackage", "ViewPattern",
 	}
 	if bridgeType.NumMethod() != len(want) {
