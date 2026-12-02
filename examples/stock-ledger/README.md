@@ -73,6 +73,33 @@ SKU 単独の一意制約を付けると、別の倉庫に同じ SKU を持つ�
 - `cmd/tei/stock_ledger_pg_test.go` が、使い捨て PostgreSQL に `desired-schema` の DDL と Seed を投入し、`tei view -environment` の行別三値・関係全体の答え・Coverage を `expected.json` と照合する。
 - DSN 未設定なら SKIP する。**SKIP は成功ではない。** CI では DSN を設定して実行し、SKIP が残っていないことを確かめる。
 
+### 手元で実行する
+
+このディレクトリには**この例だけを動かす単体のコマンドがありません**。受入は `cmd/tei` の試験として書かれています。動かすには、次の三つを用意します。
+
+1. **捨ててよい PostgreSQL のデータベースを一つ**。名前は `tei_stock_ledger_e2e` にします。試験はこの名前以外を受け付けません。
+2. `TEI_VIEW_PG_DSN` にその接続文字列。
+3. `TEI_VIEW_PG_CONFIRM_ISOLATED` に**同じデータベース名**。名前を二か所で突き合わせるのは、既存のデータベースへ誤って書き込む事故を防ぐためです。
+
+```bash
+createdb tei_stock_ledger_e2e
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_stock_ledger_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_stock_ledger_e2e
+go test ./cmd/tei -run TestStockLedgerReadsRealPostgresThroughTheProductCLI -count=1 -v
+```
+
+WindowsのPowerShellでは、変数の入れ方が変わります。
+
+```powershell
+$env:TEI_VIEW_PG_DSN = 'postgres://<利用者>@localhost:5432/tei_stock_ledger_e2e?sslmode=disable'
+$env:TEI_VIEW_PG_CONFIRM_ISOLATED = 'tei_stock_ledger_e2e'
+go test ./cmd/tei -run TestStockLedgerReadsRealPostgresThroughTheProductCLI -count=1 -v
+```
+
+DSNを設定しない場合、試験は `TEI_VIEW_PG_DSN is unset; the stock ledger real PostgreSQL read was not run` で **SKIP** します（実測）。`ok` と出ても、実DBの読み取りは行われていません。
+
+DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `psql` へ渡します。CLIの使い方は[TEIを動かす](../../docs/getting-started.md)の「PostgreSQLで期待状態と実際の状態を比較する」を参照してください。
+
 ## 使っていない標準機構（発見した不足）
 
 - **一覧（browse Pattern）の実DB読み取り**: `tei view -environment` は header-detail Pattern だけを読み、browse Pattern は `Pattern ... は header-detail ではありません: browse` で拒否する。一覧を実DBから読む製品CLI経路は無く、参照ツール（`tools/reference-browse-read`）と第一Web Target だけが持つ。
