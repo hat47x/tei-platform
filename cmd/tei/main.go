@@ -441,6 +441,7 @@ func main() {
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
 	adoptionCandidateSetPath := fs.String("candidate-set", "", "adoption-plan -aspect external-evidence: the typed REA CandidateSet/v0 JSON to attach to the observed tables")
+	schemaObservationPath := fs.String("observation", "", "change-classification/database-reconcile: PostgreSQL schema observation JSON whose existing-row counts answer the data question")
 	// graph is the read-only surface of the four view layers. The figure is
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
@@ -1387,6 +1388,17 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(d)
+		return
+	}
+	if command == "change-classification" {
+		if *desiredPath == "" || *actualPath == "" {
+			fmt.Fprintln(os.Stderr, "-desired and -actual are required")
+			os.Exit(2)
+		}
+		if err := runChangeClassification(os.Stdout, *desiredPath, *actualPath, *schemaObservationPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		return
 	}
 	if command == "provider-capabilities" {
