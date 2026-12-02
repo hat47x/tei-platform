@@ -39,7 +39,7 @@ func contractInputsOf(contract operations.OperationContract) contractInputs {
 // by the contract's input names. It refuses a missing required digest: the
 // contract says the guard needs one, so an adapter that silently proceeded would
 // be weaker than the contract it claims to implement.
-func collectionRequestFromInputs(shape contractInputs, values map[string]string, rows []enrollmentRow, newName string) (saveEnrollmentsRequest, error) {
+func collectionRequestFromInputs(shape contractInputs, courseID int64, values map[string]string, rows []enrollmentRow, newName string) (saveEnrollmentsRequest, error) {
 	digest := ""
 	if shape.DigestInput != "" {
 		stated, ok := values[shape.DigestInput]
@@ -49,7 +49,7 @@ func collectionRequestFromInputs(shape contractInputs, values map[string]string,
 		digest = stated
 	}
 	return saveEnrollmentsRequest{
-		CourseID:             1,
+		CourseID:             courseID,
 		ExpectedName:         values["school.course.course_name"],
 		NewName:              newName,
 		Enrollments:          rows,
