@@ -1,0 +1,6 @@
+M1 do not fold validation into unresolved (the shipped state)
+   -> FAIL: a broken model produced a plan with no unresolved entry
+   -> FAIL: validation errors did not move the plan fingerprint
+
+M2 fold it even when ErrorCount == 0
+   -> FAIL: a model with &{0 []} validation summary was reported broken
