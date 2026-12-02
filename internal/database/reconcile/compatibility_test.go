@@ -268,3 +268,73 @@ func TestCompatibilityVerdictsAreCovered(t *testing.T) {
 		}
 	}
 }
+
+// Every verdict is reachable from a diff an operator can actually produce, so
+// each name is exercised rather than only declared. A verdict nobody can reach
+// would be a claim the CLI can never make.
+func TestEveryCompatibilityVerdictIsReachable(t *testing.T) {
+	base := physical.SchemaSnapshot{Database: db("sales"), Tables: []physical.Table{{
+		Schema: "public", Name: "orders", Kind: physical.TableKindTable,
+		Columns: []physical.Column{
+			column("order_id", "pg_catalog.int8", false),
+			column("external_id", "pg_catalog.varchar", true),
+		},
+	}}}
+
+	t.Run("no-changes", func(t *testing.T) {
+		got := reconcile.BuildCompatibility(schemadiff.Diff{Database: "sales"}, changeclass.Facts{})
+		if got.Verdict != reconcile.CompatibilityNoChanges {
+			t.Fatalf("verdict=%q", got.Verdict)
+		}
+	})
+
+	t.Run("compatible", func(t *testing.T) {
+		desired := base
+		desired.Tables = append([]physical.Table(nil), base.Tables...)
+		desired.Tables[0].Columns = append([]physical.Column(nil), base.Tables[0].Columns...)
+		desired.Tables[0].Columns = append(desired.Tables[0].Columns, column("note", "pg_catalog.text", true))
+		got := reconcile.BuildCompatibility(compare(t, desired, base), changeclass.Facts{})
+		if got.Verdict != reconcile.CompatibilityCompatible {
+			t.Fatalf("verdict=%q", got.Verdict)
+		}
+	})
+
+	t.Run("needs-data-migration", func(t *testing.T) {
+		desired := base
+		desired.Tables = append([]physical.Table(nil), base.Tables...)
+		desired.Tables[0].Columns = append([]physical.Column(nil), base.Tables[0].Columns...)
+		withDefault := column("state", "pg_catalog.text", false)
+		withDefault.Default = "'open'"
+		desired.Tables[0].Columns = append(desired.Tables[0].Columns, withDefault)
+		got := reconcile.BuildCompatibility(compare(t, desired, base), changeclass.Facts{})
+		if got.Verdict != reconcile.CompatibilityNeedsDataMigration {
+			t.Fatalf("verdict=%q reason=%q", got.Verdict, got.Reason)
+		}
+	})
+
+	t.Run("breaks-old-consumers", func(t *testing.T) {
+		trimmed := base
+		trimmed.Tables = append([]physical.Table(nil), base.Tables...)
+		trimmed.Tables[0].Columns = []physical.Column{column("order_id", "pg_catalog.int8", false)}
+		got := reconcile.BuildCompatibility(compare(t, trimmed, base), changeclass.Facts{})
+		if got.Verdict != reconcile.CompatibilityBreaksOldConsumers {
+			t.Fatalf("verdict=%q", got.Verdict)
+		}
+	})
+
+	t.Run("unknown", func(t *testing.T) {
+		// optional -> required with no NULL count observed.
+		actual := physical.SchemaSnapshot{Database: db("sales"), Tables: []physical.Table{{
+			Schema: "public", Name: "orders", Kind: physical.TableKindTable,
+			Columns: []physical.Column{column("note", "pg_catalog.text", true)},
+		}}}
+		desired := physical.SchemaSnapshot{Database: db("sales"), Tables: []physical.Table{{
+			Schema: "public", Name: "orders", Kind: physical.TableKindTable,
+			Columns: []physical.Column{column("note", "pg_catalog.text", false)},
+		}}}
+		got := reconcile.BuildCompatibility(compare(t, desired, actual), changeclass.Facts{})
+		if got.Verdict != reconcile.CompatibilityUnknown {
+			t.Fatalf("verdict=%q", got.Verdict)
+		}
+	})
+}
