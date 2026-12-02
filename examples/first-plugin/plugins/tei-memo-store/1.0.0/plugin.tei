@@ -1,0 +1,7 @@
+plugin tei.memo.store v1.0.0 {
+    runtime builtin
+
+    provides database-provider database.memo {
+        provider postgres
+    }
+}
