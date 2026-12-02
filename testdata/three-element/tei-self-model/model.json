@@ -52,7 +52,8 @@
         {
           "id": "authorityLimits",
           "name": "Authority limits",
-          "type": "list"
+          "type": "list",
+          "nullable": true
         }
       ],
       "compositeKey": [
