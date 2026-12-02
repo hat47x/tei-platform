@@ -15,7 +15,11 @@ import (
 // operation contract. It is a read-only projection: the dialogue channel names
 // what each entry point must obtain and what it may say, and it is not an
 // execution authority.
-func runOperationDialogueCommand(workspacePath, applicationID, operationID, format, outPath string) error {
+//
+// With -channel it prints the ordered turn plan for that one channel instead:
+// which value is asked for, in which order, when to confirm, and what to report.
+// The plan stops at confirmed input; it does not run the operation.
+func runOperationDialogueCommand(workspacePath, applicationID, operationID, channelName, format, outPath string) error {
 	if workspacePath == "" {
 		return fmt.Errorf("operation-dialogue requires -workspace")
 	}
@@ -34,6 +38,18 @@ func runOperationDialogueCommand(workspacePath, applicationID, operationID, form
 	if err != nil {
 		return err
 	}
+	if channelName != "" {
+		plan, err := operations.BuildDialogueTurnPlan(
+			loaded.World,
+			core.MustCanonicalID(applicationID),
+			core.MustCanonicalID(operationID),
+			channelName,
+		)
+		if err != nil {
+			return err
+		}
+		return writeDialoguePayload(outPath, format, plan, renderDialogueTurnPlanText(plan))
+	}
 	channel, err := operations.BuildDialogueChannel(
 		loaded.World,
 		core.MustCanonicalID(applicationID),
@@ -42,19 +58,46 @@ func runOperationDialogueCommand(workspacePath, applicationID, operationID, form
 	if err != nil {
 		return err
 	}
+	return writeDialoguePayload(outPath, format, channel, renderOperationDialogueText(channel))
+}
+
+// writeDialoguePayload writes the JSON form to a file when -out is given,
+// otherwise the text form or the JSON form to standard output.
+func writeDialoguePayload(outPath, format string, value any, text string) error {
 	if outPath != "" {
-		encoded, err := json.MarshalIndent(channel, "", "  ")
+		encoded, err := json.MarshalIndent(value, "", "  ")
 		if err != nil {
 			return err
 		}
 		return os.WriteFile(outPath, append(encoded, byte(10)), 0o644)
 	}
 	if format == "text" {
-		_, err := os.Stdout.WriteString(renderOperationDialogueText(channel))
+		_, err := os.Stdout.WriteString(text)
 		return err
 	}
-	writeJSON(channel)
+	writeJSON(value)
 	return nil
+}
+
+// renderDialogueTurnPlanText draws the turn plan as lines a person can read
+// while building an entry point.
+func renderDialogueTurnPlanText(plan operations.DialogueTurnPlan) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "%s / %s\n", plan.Operation, plan.Channel)
+	fmt.Fprintf(&out, "  effect: %s\n", plan.Effect)
+	if len(plan.Turns) > 0 {
+		fmt.Fprintf(&out, "  ターン:\n")
+		for _, turn := range plan.Turns {
+			line := "    - " + turn.ID + " [" + turn.Kind + "]"
+			if turn.Slot != "" {
+				line += " slot=" + turn.Slot
+			}
+			fmt.Fprintf(&out, "%s\n", line)
+			fmt.Fprintf(&out, "      prompt: %s\n", turn.Prompt)
+			fmt.Fprintf(&out, "      why: %s\n", turn.Why)
+		}
+	}
+	return out.String()
 }
 
 // renderOperationDialogueText draws the channel material as lines a person can

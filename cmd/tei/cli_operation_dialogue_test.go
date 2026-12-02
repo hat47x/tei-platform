@@ -19,7 +19,7 @@ func TestOperationDialogueCommandRequiresItsSelectors(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			err := runOperationDialogueCommand(testCase.workspace, testCase.application, testCase.operation, "json", "")
+			err := runOperationDialogueCommand(testCase.workspace, testCase.application, testCase.operation, "", "json", "")
 			if err == nil {
 				t.Fatal("a missing selector was accepted")
 			}
@@ -31,7 +31,7 @@ func TestOperationDialogueCommandRequiresItsSelectors(t *testing.T) {
 }
 
 func TestOperationDialogueCommandRefusesAnUnknownFormat(t *testing.T) {
-	err := runOperationDialogueCommand("reference/workspace", "app", "app.create.sales.customer", "xml", "")
+	err := runOperationDialogueCommand("reference/workspace", "app", "app.create.sales.customer", "", "xml", "")
 	if err == nil {
 		t.Fatal("an unknown format was accepted")
 	}
@@ -90,6 +90,39 @@ func TestOperationDialogueTextNamesSlotsAndChannels(t *testing.T) {
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text output is missing %q:\n%s", want, text)
+		}
+	}
+}
+
+// TestRenderDialogueTurnPlanTextNamesEachTurn fixes what the turn-plan text
+// form must show: the slot each ask names, the confirmation, and the declared
+// outcomes, with the reason each turn exists.
+func TestRenderDialogueTurnPlanTextNamesEachTurn(t *testing.T) {
+	plan := operations.DialogueTurnPlan{
+		SchemaVersion: "tei.operations.dialogue-turn-plan/v0",
+		Effect:        "read-only",
+		Operation:     "app.create.sales.customer",
+		Channel:       "natural-language",
+		Turns: []operations.DialogueTurn{
+			{ID: "ask:customer_id", Kind: "ask", Slot: "customer_id", Prompt: "customerId を入力する", Why: "the contract declares this slot; it identifies the row"},
+			{ID: "ask:name", Kind: "ask", Slot: "name", Prompt: "name を入力する", Why: "the contract declares this slot"},
+			{ID: "confirm", Kind: "confirm", Prompt: "created (customer)。よろしいですか", Why: "a write is confirmed before it is sent"},
+			{ID: "report:created", Kind: "report", Prompt: "created (customer)", Why: "the contract declares this confirmed outcome"},
+		},
+	}
+	text := renderDialogueTurnPlanText(plan)
+	for _, want := range []string{
+		"app.create.sales.customer / natural-language",
+		"effect: read-only",
+		"ターン:",
+		"ask:customer_id [ask] slot=customer_id",
+		"prompt: customerId を入力する",
+		"why: the contract declares this slot",
+		"confirm [confirm]",
+		"report:created [report]",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("turn plan text is missing %q:\n%s", want, text)
 		}
 	}
 }
