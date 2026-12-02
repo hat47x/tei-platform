@@ -281,3 +281,68 @@ test("a projection whose rows are missing is counted as unparsed rather than inv
   assert.equal(inv.sessions[0].cwdState, ABSENT);
   assert.equal(inv.sessions[0].cwd, null);
 });
+
+// --- projection version guard ------------------------------------------------
+// The README states that every projection it measured was version 7. Before
+// this guard, nothing in the code read `version` at all, so that statement was
+// an observation about the day it was measured, not a property the tool
+// enforced. A newer DSH could rename a row and the tool would report "no goal"
+// for every Session while exiting 0.
+
+test("a projection with a newer version is rejected, not read as a goal-less Session", () => {
+  const dir = writeCache({
+    "session-v8.json": { ...projection({ objective: "future format" }), version: 8 },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 0, "an unknown version must not become a parsed Session");
+  assert.equal(inv.sessions.length, 0);
+  assert.equal(inv.counts.unparsed, 1);
+  const problems = inv.problems.filter((p) => p.kind === "projection-unsupported-version");
+  assert.equal(problems.length, 1);
+  assert.match(problems[0].message, /version 8/);
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "8", count: 1 }]);
+});
+
+test("an older version is rejected too: this reader is not a compatibility layer", () => {
+  const dir = writeCache({
+    "session-v6.json": { ...projection({ objective: "older format" }), version: 6 },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 0);
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "6", count: 1 }]);
+});
+
+test("a projection with no version field is rejected and named (missing), not assumed current", () => {
+  const dir = writeCache({
+    "session-noversion.json": { record: projection({ objective: "no version" }).record },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 0);
+  assert.equal(inv.counts.unparsed, 1);
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "(missing)", count: 1 }]);
+});
+
+test("a supported version still parses, so the guard does not reject the live format", () => {
+  const dir = writeCache({ "session-v7.json": projection({ objective: "current format" }) });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 1);
+  assert.equal(inv.counts.unparsed, 0);
+  assert.deepEqual(inv.counts.unsupportedVersions, []);
+  assert.equal(inv.sessions[0].goal.objective, "current format");
+});
+
+test("a mixed cache keeps the readable Sessions and reports the rejected versions separately", () => {
+  const dir = writeCache({
+    "session-good.json": projection({ objective: "readable", lastMessageTime: NOW - 60_000 }),
+    "session-new1.json": { ...projection({ objective: "future a" }), version: 9 },
+    "session-new2.json": { ...projection({ objective: "future b" }), version: 9 },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.files, 3);
+  assert.equal(inv.counts.parsed, 1);
+  assert.equal(inv.counts.unparsed, 2);
+  assert.equal(inv.sessions.length, 1);
+  assert.equal(inv.sessions[0].goal.objective, "readable");
+  // Grouped by version, because the repair differs per version.
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "9", count: 2 }]);
+});

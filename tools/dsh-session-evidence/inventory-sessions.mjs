@@ -43,6 +43,24 @@ import { pathToFileURL } from "node:url";
 export const SESSION_CACHE_RELATIVE = path.join("storages", "session_projcache", "sessions");
 
 /**
+ * The projection format this reader understands. Measured on 2026-12-02: all
+ * 884 projections under one $DSH_HOME were version 7.
+ *
+ * The README says this cache is an internal structure rather than a published
+ * contract, but stating that is not the same as detecting when it changes. A
+ * newer DSH could rename `rows.goal` and every projection would still parse:
+ * `summarizeProjection` would find no goal row and report `unreadable`, or in
+ * the worse case keep reading a field that no longer means what it did. Reading
+ * an unknown version silently is how "I could not read this" turns into "there
+ * is nothing here".
+ *
+ * Therefore a projection whose `version` is not exactly this number is counted
+ * as unread and reported by version, and `main` exits non-zero rather than
+ * printing a table that looks complete.
+ */
+export const SUPPORTED_PROJECTION_VERSION = 7;
+
+/**
  * Resolve the cache directory: an explicit `--home`, then $DSH_HOME, then the
  * platform default `~/.dsh`. The resolved path is returned even when it does
  * not exist, so the caller can report the exact path it failed to read instead
@@ -186,6 +204,7 @@ export function inventorySessions({
   }
 
   let unparsed = 0;
+  const unsupportedVersions = new Map();
   for (const name of files) {
     const full = path.join(cacheDir, name);
     let doc;
@@ -199,6 +218,20 @@ export function inventorySessions({
     } catch (error) {
       unparsed += 1;
       problems.push({ kind: "projection-unparsed", path: full, message: String(error?.message ?? error) });
+      continue;
+    }
+    // A version this reader does not know is not a Session it can describe.
+    // Counting it as unread keeps the "version 7" claim in the README testable,
+    // and stops a future format from being read as a Session with no goal.
+    if (doc?.version !== SUPPORTED_PROJECTION_VERSION) {
+      unparsed += 1;
+      const seen = doc?.version === undefined ? "(missing)" : JSON.stringify(doc.version);
+      unsupportedVersions.set(seen, (unsupportedVersions.get(seen) ?? 0) + 1);
+      problems.push({
+        kind: "projection-unsupported-version",
+        path: full,
+        message: `version ${seen}; this reader understands ${SUPPORTED_PROJECTION_VERSION}`,
+      });
       continue;
     }
     const summary = summarizeProjection(doc, name);
@@ -250,7 +283,18 @@ export function inventorySessions({
     cacheDir,
     sessions: shown,
     problems,
-    counts: { files: files.length, parsed: sessions.length, unparsed, shown: shown.length },
+    counts: {
+      files: files.length,
+      parsed: sessions.length,
+      unparsed,
+      shown: shown.length,
+      // Kept apart from `unparsed` so a caller can tell "this reader is too old
+      // for the cache" from "these files are broken". The two need different
+      // repairs: one is an upgrade, the other is a bug report.
+      unsupportedVersions: [...unsupportedVersions.entries()]
+        .map(([version, count]) => ({ version, count }))
+        .sort((a, b) => b.count - a.count),
+    },
   };
 }
 
@@ -327,7 +371,11 @@ projection cache. Never writes, claims, or locks anything.
   --json                  machine-readable output
   -h, --help              this text
 
-Exit codes: 0 inventory read; 2 usage error; 3 the cache could not be read.`;
+Exit codes:
+  0  every projection was read
+  2  usage error
+  3  the cache could not be read, or nothing in it could be read
+  4  only some projections were read; the table is incomplete`;
 
 async function main() {
   let args;
@@ -369,6 +417,17 @@ async function main() {
     console.error("This is a failed read, not an empty workspace. Pass --home <dir> if DSH_HOME differs.");
     process.exit(3);
   }
+  // Files were there but none could be described: the reader is wrong or the
+  // format moved. Printing "0 sessions" here is the failure this tool exists to
+  // prevent, so it must not exit 0.
+  if (inventory.counts.files > 0 && inventory.counts.parsed === 0) {
+    console.error(`no projection under ${cacheDir} could be read (${inventory.counts.files} file(s)).`);
+    for (const { version, count } of inventory.counts.unsupportedVersions) {
+      console.error(`  version ${version}: ${count} projection(s); this reader understands ${SUPPORTED_PROJECTION_VERSION}`);
+    }
+    console.error("This is a failed read, not an empty workspace.");
+    process.exit(3);
+  }
 
   if (args.json) {
     console.log(JSON.stringify({ ...inventory, generatedAt: new Date(nowMs).toISOString() }, null, 2));
@@ -386,6 +445,9 @@ async function main() {
   }
   if (inventory.counts.unparsed > 0) {
     console.error(`\n${inventory.counts.unparsed} projection(s) unparsed; those Sessions are NOT in the list above.`);
+    // A partial list is not a complete answer to "what are the other Sessions
+    // doing". Exit non-zero so a script cannot read the missing rows as absence.
+    process.exit(4);
   }
 }
 
