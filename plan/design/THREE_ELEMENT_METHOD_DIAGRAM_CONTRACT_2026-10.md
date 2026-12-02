@@ -1474,6 +1474,24 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - `value-presence` は SDM-02（NULL／欠損／空集合／未取得を同じ表示場所に置く）に対応する。§29.1 の5行は値の在り方を問わない。
 - `source-position` は §29.2-1「Source位置はjump先であってidentityではない」と §33.5 XM-0「Source位置のLoss/Unknownを保存」に対応する。**§29.1 の表の5行のどれもSource位置を問わない**ので、そこへ結びつけるのは誤り。
 
+### 34.2b `nullable` は2種類の「無さ」を1語で表している（#6676）
+
+自己記述モデルの `nullable: true` には、**実装では別のことが起きる2つの場合**が入っている。2026-12-02 に最小モデルで実測した。
+
+| 例 | Go の型 | 起きること | 実測した応答 |
+| --- | --- | --- | --- |
+| `dataDataCrossReference.directed` | `bool` + `omitempty` | **キーが丸ごと消える** | キー集合に `directed` が無い |
+| `ValidationReport.diagnostics` | `[]Diagnostic`（omitempty なし） | **キーは在り、値が `null`** | `"diagnostics": null` |
+
+**モデルには、どちらを意味するかを書く欄が無い。** Consumer にとってこの2つは別物である:
+
+- **キーが無い** — その欄を持たない版の可能性がある（未知の拡張。古い Consumer は気づけない）
+- **値が null** — 欄は在るが値が無い（空集合。欄の存在は確かめられる）
+
+同じ `nullable` で扱うと、**Consumer は「版の差」と「データの無さ」を取り違える**。これは §34.2 の `value-presence` が `not-representable` であることの、**自己記述自身の側の実例**である（モデルに区別を書く欄が無いので、著者も Consumer も区別を書けない）。
+
+**判断は Owner（#6676）**: (a) `nullable` を2語に分ける、(b) `nullable` を「値が null になり得る」に限定し欠落は別欄にする、(c) `omitempty` を全部外して全欄を常に書く、(d) 現状を「キーの有無と値の null を区別して読む」と明記して受理する。**このPRでは記録のみで、実装も Fixture も変えていない。**
+
 ### 34.3 §29.1 の語彙に無い区別を、ここで導入する
 
 §29.1 の語彙は「観測／partial／unknown／判定不能」で、**すべて探索・観測の未実施側**にある。実装はこれに加えて
