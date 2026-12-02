@@ -642,3 +642,50 @@ test("commands that are not permission changes are not attributed as ones", () =
   const out = collectSession(log);
   assert.equal(out.permissionCommands.length, 0);
 });
+
+// The reason on an approval request is the requester's own sentence for why the
+// privilege was needed. Measured on session-cb952526 (2026-12-01, seq 425):
+// "escalate sandbox to danger-full-access: Issue #2016の作業を隔離ブランチで
+// 進めるため、リポジトリの.git参照とworktree管理領域への書き込みが必要です。"
+// Recording only "approved" leaves a reviewer unable to tell a justified
+// escalation from one the requester could not explain.
+test("an approval request keeps the requester's reason and its size", () => {
+  const reason = "escalate sandbox to danger-full-access: the worktree needs repository .git writes";
+  const log = SESSION_HEADER
+    + ev({
+      type: "approval/asked", seq: 425,
+      data: {
+        id: "approval-synthetic-2", toolName: "pwsh", callId: "call_reason_1", reason,
+      },
+    })
+    + ev({
+      type: "approval/decided", seq: 426,
+      data: { id: "approval-synthetic-2", outcome: "allowed-once" },
+    })
+    + ev({ type: "turn/end", seq: 427, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.approvalEvidence.length, 2);
+  const asked = out.approvalEvidence[0];
+  assert.equal(asked.phase, "asked");
+  assert.equal(asked.reason, reason, "the reason must survive verbatim");
+  assert.equal(asked.reasonBytes, Buffer.byteLength(reason, "utf8"));
+  // The decision side does not carry a reason, so it stays null.
+  const decided = out.approvalEvidence[1];
+  assert.equal(decided.reason, null);
+  assert.equal(decided.outcome, "allowed-once");
+});
+
+// A request without a reason is recorded as null rather than dropped, so a
+// missing explanation is visible instead of looking like a clean approval.
+test("an approval request with no reason is recorded as null", () => {
+  const log = SESSION_HEADER
+    + ev({
+      type: "approval/asked", seq: 10,
+      data: { id: "approval-synthetic-3", toolName: "pwsh", callId: "call_no_reason" },
+    })
+    + ev({ type: "turn/end", seq: 11, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.approvalEvidence.length, 1);
+  assert.equal(out.approvalEvidence[0].reason, null);
+  assert.equal(out.approvalEvidence[0].reasonBytes, null);
+});
