@@ -16,6 +16,7 @@ import (
 // is not reported as an unknown command.
 var acceptedCommands = []string{
 	"application-release-compatibility",
+	"adoption-plan",
 	"artifacts",
 	"business-procedure",
 	"commands",

@@ -249,6 +249,15 @@ func sanitizeNamespaceID(id core.CanonicalID) core.CanonicalID {
 	return core.MustCanonicalID(strings.ToLower(string(id)))
 }
 
+// TableDataID is the Data identity Project derives for one physical table. It
+// is exported so a consumer that holds an observed table can name the same
+// candidate Project would produce, instead of re-deriving the rule and drifting
+// from it. The returned identity is a candidate in the projection, not accepted
+// meaning.
+func TableDataID(table physical.Table) core.CanonicalID {
+	return sanitizeDataID(table.QualifiedName())
+}
+
 func sanitizeDataID(qualifiedName string) core.CanonicalID {
 	s := strings.ToLower(strings.ReplaceAll(qualifiedName, ".", "_"))
 	s = strings.TrimPrefix(s, "_")
