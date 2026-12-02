@@ -123,7 +123,6 @@ func BuildApplicationScreen(world ir.World, applicationID core.CanonicalID) (App
 		screen := DataScreen{
 			Target: target,
 			Title:  symbols[target],
-			Kind:   screenKind(operations),
 		}
 		if screen.Title == "" {
 			screen.Title = string(target)
@@ -165,6 +164,10 @@ func BuildApplicationScreen(world ir.World, applicationID core.CanonicalID) (App
 				}
 			}
 		}
+		if len(screen.Operations) == 0 {
+			continue
+		}
+		screen.Kind = screenKind(screen.Operations)
 		out.Screens = append(out.Screens, screen)
 	}
 
@@ -174,7 +177,7 @@ func BuildApplicationScreen(world ir.World, applicationID core.CanonicalID) (App
 }
 
 // screenKind decides the screen's shape from the operations it carries.
-func screenKind(operations []Operation) string {
+func screenKind(operations []ScreenOperation) string {
 	hasList := false
 	hasWrite := false
 	hasCollection := false
