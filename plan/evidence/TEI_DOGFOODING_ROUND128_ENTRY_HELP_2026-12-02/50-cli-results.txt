@@ -1,0 +1,16 @@
+Before (main 63af1358c):
+
+  tei -h     -> stderr "unknown command "-h"" + usage    exit 2
+  tei help   -> stderr "unknown command "help""           exit 2
+  tei        -> stderr usage (about 60 command names)       exit 2
+  tei model locate -h -> stdout usage                        exit 0
+
+After:
+
+  tei -h / -help / --help / help
+    -> exit 0, stdout with usage + "tei commands" + "tei validate -h", empty stderr
+
+  tei (no args)                 unchanged: stderr, exit 2
+  tei no-such-command           unchanged: unknown command, exit 2
+  tei model locate -h           unchanged
+  tei version                   unchanged, still runs

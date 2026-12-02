@@ -35,6 +35,8 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 		return "numeric(18,2)", nil
 	case sqlgen.StorageJSON:
 		return "jsonb", nil
+	case sqlgen.StorageBoolean:
+		return "boolean", nil
 	default:
 		return "", fmt.Errorf("unsupported storage type %q for PostgreSQL", storage)
 	}
@@ -44,7 +46,8 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	switch storage {
 	case sqlgen.StorageInt64, sqlgen.StorageVarchar, sqlgen.StorageText,
-		sqlgen.StorageDateTimeTZ, sqlgen.StorageDate, sqlgen.StorageDecimal, sqlgen.StorageJSON:
+		sqlgen.StorageDateTimeTZ, sqlgen.StorageDate, sqlgen.StorageDecimal, sqlgen.StorageJSON,
+		sqlgen.StorageBoolean:
 		return true
 	default:
 		return false

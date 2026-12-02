@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -161,5 +162,55 @@ func TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres(t *testing.T)
 	// `code_differs_rows` example table states, and this is its first real row.
 	if answer := report.Result.PerRelation["sales.order.lines.every_code_differs"]; answer != "not-satisfied" {
 		t.Fatalf("every_code_differs=%q, want not-satisfied: row 1's code equals the other input", answer)
+	}
+
+	// The other direction, which the run above cannot show: with no row left to
+	// refute either predicate, both relations must be satisfied. Without it, an
+	// implementation that answered not-satisfied whenever it could see the
+	// relation at all would pass the checks above. The values are written from
+	// the seed's own three rows: every row now holds `false` and a code that
+	// differs from "A-100".
+	if _, err := db.Exec(`
+		update public.order_lines set settled = false, item_code = 'Z-' || order_line_id
+		where order_id = 1001
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ key int }{{1}, {2}, {3}} {
+		var settled sql.NullBool
+		var code string
+		if err := db.QueryRow(`select settled, item_code from public.order_lines where order_line_id = $1`, want.key).
+			Scan(&settled, &code); err != nil {
+			t.Fatal(err)
+		}
+		if !settled.Valid || settled.Bool || code == "A-100" {
+			t.Fatalf("row %d holds settled=%+v code=%q, want a false value and a code other than A-100",
+				want.key, settled, code)
+		}
+	}
+	got = runCLIProcessWithStreams(t, binary, "view", "-workspace", root,
+		"-application", "order_entry", "-pattern", "order_entry.order_lines",
+		"-environment", "development", "-input", "order_id=1001", "-format", "json")
+	report = struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			PerRow      map[string]map[string]string `json:"perRow"`
+			PerRelation map[string]string            `json:"perRelation"`
+		} `json:"result"`
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}{}
+	if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || got.code != 0 || !report.OK {
+		t.Fatalf("the read after every row satisfies the predicates failed: code=%d\n%s", got.code, got.stdout)
+	}
+	for _, rule := range []string{
+		"sales.order.lines.every_settled_is_false",
+		"sales.order.lines.every_code_differs",
+	} {
+		if answer := report.Result.PerRelation[rule]; answer != "satisfied" {
+			t.Errorf("%s=%q after every row satisfies it, want satisfied", rule, answer)
+		}
 	}
 }

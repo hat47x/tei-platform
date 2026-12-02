@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -276,5 +277,102 @@ func TestIndexHTMLIsNavigationOnly(t *testing.T) {
 		if artifact.Name == "index" || artifact.Path == "index.html" {
 			t.Fatal("index.html must not be a manifest artifact")
 		}
+	}
+}
+
+func TestRuleDocumentLocatesOriginalMarkdownDefinition(t *testing.T) {
+	root := filepath.Join(repositoryRoot(t), "internal", "workspace", "testdata", "tei-md-rule")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, readSource, err := workspace.IndexedLoadedSnapshot(root, loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "sales.order_line.quantity_positive"
+	const path = "semantic/sales/order-line-rules.tei.md"
+	refs := index.ReferencesFor(sourceindex.Subject{Kind: "semantic-validation", ID: id})
+	if len(refs) != 1 || refs[0].ArtifactPath != path || refs[0].Role != sourceindex.RoleDefinition {
+		t.Fatalf("unexpected definition reference: %+v", refs)
+	}
+	ref := refs[0]
+	source, err := readSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ref.Range.Validate(source); err != nil {
+		t.Fatal(err)
+	}
+	if string(source[ref.Range.Start.Offset:ref.Range.End.Offset]) != id {
+		t.Fatal("definition range does not locate the original Rule ID")
+	}
+	revision := sourceindex.ModelRevision(index)
+	out := filepath.Join(t.TempDir(), "design")
+	manifest, err := Write(root, out, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SourceRevision != revision {
+		t.Fatalf("manifest source revision = %s, want %s", manifest.SourceRevision, revision)
+	}
+	md, err := os.ReadFile(filepath.Join(out, "function-definitions.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLocation := fmt.Sprintf("定義IDの位置: `%s`（%d行%d列、byte範囲 [%d, %d)）", path,
+		ref.Range.Start.Line, ref.Range.Start.Column, ref.Range.Start.Offset, ref.Range.End.Offset)
+	_, section, ok := strings.Cut(string(md), "### 規則 `"+id+"`")
+	if !ok {
+		t.Fatal("missing selected rule")
+	}
+	section, _, _ = strings.Cut(section, "\n### ")
+	if !strings.Contains(section, wantLocation) || !strings.Contains(string(md), revision) {
+		t.Fatalf("missing rule location or source revision:\n%s", md)
+	}
+	if strings.Contains(string(md), "sales.order_line.unit_price_positive") {
+		t.Fatal("quotation became a rule definition")
+	}
+	if _, err := Verify(root, out, "postgres"); err != nil {
+		t.Fatalf("verify original design bundle: %v", err)
+	}
+}
+
+func TestBundleBindsManagedReadmeWithoutTreatingItAsDefinition(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "workspace")
+	if err := os.CopyFS(root, os.DirFS(referenceWorkspace(t))); err != nil {
+		t.Fatal(err)
+	}
+	const rel = "databases/sales-core/README.md"
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "design")
+	first, err := Write(root, out, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range first.EditableSources {
+		if source.Path == rel {
+			t.Fatal("ordinary README was exposed as an editable definition")
+		}
+	}
+	if _, err := Verify(root, out, "postgres"); err != nil {
+		t.Fatalf("unchanged bundle: %v", err)
+	}
+	if err := os.WriteFile(path, append(append([]byte(nil), original...), '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(root, out, "postgres"); err == nil {
+		t.Fatal("bundle accepted after managed README bytes changed")
+	}
+	second, err := Write(root, filepath.Join(t.TempDir(), "design"), "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.SourceRevision == second.SourceRevision {
+		t.Fatal("managed README change did not change the source revision")
 	}
 }
