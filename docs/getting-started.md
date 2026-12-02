@@ -192,7 +192,9 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 - `path`：最上位から親までの経路
 - `children`・`siblings`：子と兄弟。`-limit`件（既定50、上限500）で切り、`total`・`omitted`・種類ごとの件数`kindCounts`を添える
-- `outgoing`・`incoming`：宣言された参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityを、`role`で区別して返す。参照先のIDが存在しなければ`resolved:false`として残す
+- `outgoing`・`incoming`：宣言された参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先のIDが存在しなければ`resolved:false`として残す
+
+**同じ宣言を両方向から辿れます。** 規則が属性を制約していれば、属性の`incoming`にその規則が`validation-attribute`で現れ、規則の`outgoing`にも同じ属性が現れます。片方向だけを返すと、属性を見ている人が「この項目を制約する規則は無い」と読み、変更影響の起点を取り違えます（2026-12-02に修正）。`coverage.derived`は実際に歩く族と同じ一覧から作るので、族を足して広告を忘れることはありません。
 
 `coverage.notDerived`に挙がる関係（業務イベントの流れ、状態遷移、Queryのデータ依存、実装・試験との対応）は、まだ導出していません。`incoming`が空でも「その種類の関係が無い」とは読まないでください。存在しない要素は`SUBJECT_NOT_FOUND`、重複宣言された要素は`SUBJECT_AMBIGUOUS`（どちらも終了コード1）で返し、どちらかの宣言を選んで位置を答えることはしません。`worldFingerprint`・`sourceIndexFingerprint`・`modelRevision`は`model catalog`と同じ読込みから出るため、図表とこの結果が同じ版かを照合できます。MCPの参照adapterでは`tei_model_locate`が同じ結果を返します。設計上の位置づけは[三要素Method §19.8](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
 
@@ -442,6 +444,7 @@ go run ./examples/runtime-reattach
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
 | `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（両方向） |
+| `merge` | `-base` `-ours` `-theirs` | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す） |
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
@@ -454,7 +457,7 @@ go run ./cmd/tei three-element impact -model testdata/three-element/order-system
 
 ### 読み方で取り違えやすい9点
 
-1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は4値の閉集合**で、値は `OKScopes()` から読めます。
+1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は5値の閉集合**で、値は `OKScopes()` から読めます。`merge` は `merge-proposed-only`（マージ案を作っただけ。両側が一致したとは言わず、`result.status` が `conflicted` なら競合した識別子は `merged` から除かれています）。
 2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
 3. **空の `unusedData` は「未使用の証明」ではありません。** それは「文書内に宣言された参照が無い」という意味です。実業務での使用は、このモデル文書からは判定しません。
 4. **空の `diff` は「同一の証明」ではありません。** 応答自身が `identical-fingerprints-are-not-guaranteed-by-empty-diff` と表明します。逆に、**モデル自身の `name`・`description`・`effect` の変更は `category: model`** として出ます（要素の変更は `data`・`function`・`business`・`cross-reference`・`crud`）。

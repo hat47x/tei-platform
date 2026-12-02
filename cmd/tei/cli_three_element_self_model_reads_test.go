@@ -26,6 +26,7 @@ var subcommandResultData = map[string][]string{
 	"cross-reference": {"businessFunctionCrossReference", "functionDataCrossReference", "businessDataCrossReference", "dataDataCrossReference"},
 	"diff":            {"diffResult", "diffEntry", "ambiguousIdentity", "diffInputProblem"},
 	"impact":          {"changeImpact"},
+	"merge":           {"mergeResult", "mergeConflict", "mergeResolution", "ambiguousIdentity", "diffInputProblem", "threeElementModel"},
 	"rea-intake":      {"attemptEvidence"},
 	"rea-candidates":  {"attemptEvidence"},
 	"rea-compare":     {"candidateSet"},

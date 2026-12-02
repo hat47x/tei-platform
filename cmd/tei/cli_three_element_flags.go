@@ -30,6 +30,13 @@ type threeElementDiffArgs struct {
 	after  string
 }
 
+// threeElementMergeArgs is the grammar of `tei three-element merge`.
+type threeElementMergeArgs struct {
+	base   string
+	ours   string
+	theirs string
+}
+
 // threeElementREACandidatesArgs is the grammar of `tei three-element rea-candidates`.
 type threeElementREACandidatesArgs struct {
 	evidence   string
@@ -76,6 +83,16 @@ func threeElementDiffFlagSet(command string, a *threeElementDiffArgs) *flag.Flag
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&a.before, "before", "", "path to before model JSON")
 	fs.StringVar(&a.after, "after", "", "path to after model JSON")
+	return fs
+}
+
+// threeElementMergeFlagSet binds the three models a merge reads.
+func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.base, "base", "", "path to the common ancestor model JSON")
+	fs.StringVar(&a.ours, "ours", "", "path to our model JSON")
+	fs.StringVar(&a.theirs, "theirs", "", "path to their model JSON")
 	return fs
 }
 
@@ -127,6 +144,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "impact":
 		var args threeElementImpactArgs
 		return threeElementImpactFlagSet("three-element impact", &args)
+	case "merge":
+		var args threeElementMergeArgs
+		return threeElementMergeFlagSet("three-element merge", &args)
 	case "rea-intake":
 		var args reaIntakeArgs
 		return reaIntakeFlagSet(&args)

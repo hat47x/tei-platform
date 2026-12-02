@@ -65,14 +65,18 @@ var selfModelTypes = map[string]any{
 	"DiffResult":        threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
-	"DiffEntry":                      threeelement.DiffEntry{},
-	"AmbiguousIdentity":              threeelement.AmbiguousIdentity{},
-	"NotCoveredReason":               threeelement.NotCoveredReason{},
-	"DiffInputProblem":               threeelement.DiffInputProblem{},
-	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
-	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
-	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},
-	"CRUDCellOrigin":                 threeelement.CRUDCellOrigin{},
+	"DiffEntry":         threeelement.DiffEntry{},
+	"AmbiguousIdentity": threeelement.AmbiguousIdentity{},
+	"NotCoveredReason":  threeelement.NotCoveredReason{},
+	"DiffInputProblem":  threeelement.DiffInputProblem{},
+	// The merge response types are reachable in CLI output under `merge`.
+	"MergeResult":            threeelement.MergeResult{},
+	"MergeConflict":          threeelement.MergeConflict{},
+	"MergeResolution":        threeelement.MergeResolution{},
+	"CRUDSnapshotProjection": threeelement.CRUDSnapshotProjection{},
+	"CRUDCellInspection":     threeelement.CRUDCellInspection{},
+	"CRUDFactOccurrence":     threeelement.CRUDFactOccurrence{},
+	"CRUDCellOrigin":         threeelement.CRUDCellOrigin{},
 	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
