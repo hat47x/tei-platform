@@ -14,6 +14,7 @@ import (
 
 	"tei/internal/codegen/goemit"
 	"tei/internal/codegen/goemit/goemittest"
+	"tei/internal/codegen/withinexpectations"
 	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
@@ -78,36 +79,36 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 		}
 		return validationeval.NumberReading{State: validationeval.ValuePresent, Value: number}
 	}
-	null := validationeval.NumberReading{State: validationeval.ValueNull}
-	unread := validationeval.NumberReading{State: validationeval.ValueNotFetched}
-
-	cases := []struct {
+	type acceptanceCase struct {
 		name          string
 		value         string
+		valueAttempt  string
 		high          validationeval.NumberReading
 		highAttempt   string
 		rule          core.CanonicalID
 		result        validationeval.Result
 		undecided     validationeval.UndecidedReason
 		errorContains string
-	}{
-		{name: "inclusive low", value: "0", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultSatisfied},
-		{name: "inclusive high", value: "2.5", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultSatisfied},
-		{name: "just above high", value: "2.5000000000000000001", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultNotSatisfied},
-		{name: "below low", value: "-1", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultNotSatisfied},
-		{name: "mapped null includes zero", value: "0", high: null, highAttempt: "a", rule: mappedID, result: validationeval.ResultSatisfied},
-		{name: "mapped null excludes positive", value: "0.1", high: null, highAttempt: "a", rule: mappedID, result: validationeval.ResultNotSatisfied},
-		{name: "null without a rule mapping", value: "0", high: null, highAttempt: "a", rule: strictID, undecided: validationeval.UndecidedValueNull},
-		{name: "unread cannot use the mapping", value: "0", high: unread, highAttempt: "a", rule: mappedID, undecided: validationeval.UndecidedValueNotFetched},
-		{name: "reversed bounds", value: "0", high: present("-1"), highAttempt: "a", rule: mappedID, errorContains: "the range specification is wrong"},
-		{name: "read attempt unavailable", value: "0", high: present("2.5"), rule: mappedID, undecided: validationeval.UndecidedReadAttemptUnknown},
-		{name: "mixed read attempts", value: "0", high: present("2.5"), highAttempt: "b", rule: mappedID, errorContains: "cannot mix read attempts"},
+	}
+	authored := withinexpectations.Cases()
+	cases := make([]acceptanceCase, 0, len(authored))
+	for _, tc := range authored {
+		high := validationeval.NumberReading{State: validationeval.ValueState(tc.HighState)}
+		if high.State == validationeval.ValuePresent {
+			high = present(tc.HighText)
+		}
+		cases = append(cases, acceptanceCase{
+			name: tc.Name, value: tc.Value, valueAttempt: tc.ValueAttempt,
+			high: high, highAttempt: tc.HighAttempt, rule: core.MustCanonicalID(tc.Rule),
+			result: validationeval.Result(tc.WantResult), undecided: validationeval.UndecidedReason(tc.WantUndecided),
+			errorContains: tc.WantError,
+		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			source := withinSource{
 				readings: map[core.CanonicalID]validationeval.NumberReading{valueID: present(tc.value), highID: tc.high},
-				attempts: map[core.CanonicalID]string{valueID: "a", highID: tc.highAttempt},
+				attempts: map[core.CanonicalID]string{valueID: tc.valueAttempt, highID: tc.highAttempt},
 			}
 			got, err := validationeval.Decide(rules[tc.rule], source, operators)
 			if tc.errorContains != "" {
@@ -172,7 +173,7 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 				data := withinProcessInput{
 					Rule: string(tc.rule),
 					Attributes: map[string]withinProcessReading{
-						valueID: {State: "present", Number: tc.value, Attempt: "a", AttemptKnown: true},
+						valueID: {State: "present", Number: tc.value, Attempt: tc.valueAttempt, AttemptKnown: tc.valueAttempt != ""},
 						highID:  {State: string(tc.high.State), Number: highText, Attempt: tc.highAttempt, AttemptKnown: tc.highAttempt != ""},
 					},
 				}

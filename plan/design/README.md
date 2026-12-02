@@ -33,6 +33,7 @@
 | [`APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md`](APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md) | 文書のスコープ・Role・引用・図表・履歴を既存Data／Function／Projection／Pluginへ編み込み、構造・意味・表現・実現・現在資格の合成判定と独立Expected DW-01〜10を定める横断設計（実装前）。 |
 | [`CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md`](CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md) | 業務意味・生成・実Call・Effect・Consumerの受入資格、失効、Owner間の受渡しを整理する横断検収記録。 |
 | [`DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md`](DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md) | 宣言的な構文、共通の意味合成、ノード／Port／Relationの投影と型付き接続を横断する設計。 |
+| [`EDITOR_IDE_LANGUAGE_SERVICE_AND_LEGACY_PROJECT_ADOPTION_2026-12.md`](EDITOR_IDE_LANGUAGE_SERVICE_AND_LEGACY_PROJECT_ADOPTION_2026-12.md) | 既存の開発環境（Eclipse・VS Code 等）へTEIを統合する段階E0〜E3と、Scenario実行の観測をデバッグ相当として読むD0、既存Java/C#プロジェクトへの併存・委譲・生成の導入順を定める設計。E0のみ参照Adapterが動く。 |
 | [`GUI_CUI_PINNED_CONTEXT_WORKBENCH_2026-11.md`](GUI_CUI_PINNED_CONTEXT_WORKBENCH_2026-11.md) | GUI/CUIでの対象固定、Source／Selection／Contextの寿命、非同期応答の失効と引継ぎを扱う設計。 |
 | [`HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md`](HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md) | 人間と生成AIが共通操作・対象固定・差分提案・検証を介してStudioで協業するためのUX設計。 |
 | [`IMPLEMENTATION_TO_MODEL_DOGFOOD_2026-11.md`](IMPLEMENTATION_TO_MODEL_DOGFOOD_2026-11.md) | TEI自身の実装から意味あるData／Function／Rule／Processを抽出し、図・DSL・生成と照合するdogfooding計画。 |
@@ -47,7 +48,7 @@
 | [`WEB_STANDARD_COMPONENT_AND_AGENT_HARNESS_2026-11.md`](WEB_STANDARD_COMPONENT_AND_AGENT_HARNESS_2026-11.md) | Web標準CSS・Web ComponentsとAI開発ハーネスの横断規約。Lit/TypeScript/JSDocを比較し、CEM・Design Tokens・WebView実機・TEIセルフビルドへの接続を段階検証する設計（#997/#1824/#2831/#1180、実装前） |
 | [`TEI_DESKTOP_WEB_STANDARD_UI_IMPLEMENTATION_2026-11.md`](TEI_DESKTOP_WEB_STANDARD_UI_IMPLEMENTATION_2026-11.md) | 現行TypeScriptを基線にWeb Components／LitとWeb標準CSSを比較し、AI開発の型・Lint・DOM/IME/ARIA・正規Bundle・実Wails Consumerを段階検収する実装指針（設計、製品未受入） |
 | [`TEI_DESKTOP_PRODUCT_CONTRACT_2026-11.md`](TEI_DESKTOP_PRODUCT_CONTRACT_2026-11.md) | Studio Desktopの製品契約。Sourceから実Consumer、非Plugin Stage1→Stage2セルフビルド、Pin・Backend・配布／復旧／実験Mobileの受入境界（#1824/#2831/#4583。§0.17が現在の統合判断） |
-| [`IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md`](IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md) | 外部IdPの主体を業務主体へ結ぶ Identity Link の解決境界。Claim の同一性、Organization への束縛、未確認・不一致・期限切れの拒否を定め、正式な認可や Owner の意味受理とは区別する（設計・実装前）。 |
+| [`IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md`](IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md) | 外部IdPの主体を業務主体へ結ぶ Identity Link の解決・作成・取り消し・永続化の境界。三つ組の完全一致、scopeと内容の一致、不在/失効/期限切れを区別しない一つの拒否、B2Bの業務subject経路とB2Cのprincipal-only経路の分離を定める。実DBはCIで6件確認済み、実IdP・実Hostは未確認。 |
 | [`BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md`](BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) | 業務ルールを既存Data／Function／Operatorと生成コードへ接続する横断設計。有限Unique決定表、partial時の判断可能性、判断理由、変更影響、Sourceから実Consumerまでの検証順（未採用設計） |
 | [`SEMANTIC_STRUCTURE_MAPPING_AND_DECLARATIVE_SYNTAX_VIEW_2026-11.md`](SEMANTIC_STRUCTURE_MAPPING_AND_DECLARATIVE_SYNTAX_VIEW_2026-11.md) | 標準データ構造の意味特性・構造間変換、JSON Schemaの図解、DSL構文・View定義、Source編集の可逆性と段階的な検証計画（#2495/#2497/#988/#2620/#1124。横断設計・未採用） |
 | [`PROCESS_LIFECYCLE_TRIGGER_OPERATION_SEMANTICS_2026-11.md`](PROCESS_LIFECYCLE_TRIGGER_OPERATION_SEMANTICS_2026-11.md) | Trigger・Invocation・State／Effect・Outcome／Responseを共通の意味から図・DSL・Mock・Targetへつなぐ検討。既存Application API／Script LaunchのOwnerへ返す |
@@ -384,6 +385,7 @@ S1 realistic intent / candidate frontier
 - [TEI構成議論の整理と次の設計判断（2026-10-24）](TEI_CONFIGURATION_DISCUSSION_SYNTHESIS_2026-10-24.md)：独自Host非必須、TEI内での業務シミュレーション、DSL・プラグインの交差的利用、同じ版からのコード・設計書出力を既存Issueへ対応付ける検討メモ。採用・実装完了の宣言ではありません。
 - [定義形式の版と変換の境界（2026-11）](FORMAT_VERSION_CONVERSION_2026-11.md)：`.tei`と作業領域manifestの形式版、中心表現経由の変換、プラグインが実行する変換境界、三状態属性の文法提案と残作業（#1920）。
 - [実行先の現状調査](HOST_TARGET_SURVEY_2026-11.md)（Web・デスクトップ・サービス・Wasmの現在地。モバイル・組み込みは未着手）
+- [制約環境向けコード生成（C99）の適用方式](CONSTRAINED_TARGET_CODE_GENERATION_2026-12.md)（同じ受理済み規則から、組込み・RTOS・ROS 2・Arduino向けのC99を出す。実機は未実施）
 - [権限の現状調査](PERMISSION_ENFORCEMENT_SURVEY_2026-11.md)（宣言の検証はあるが、実行時の強制は無い）
 - [アクセス経路の棚卸し](ACCESS_PATH_INVENTORY_2026-11.md)（実行の中核が直接触るファイル操作は1件。実際のアクセスはアダプタ側）
 - [権限の強制の適用計画](PERMISSION_ADOPTION_PLAN_2026-11.md)（要求＝能力、付与＝環境。実行時に再確認して記録する）

@@ -16,6 +16,11 @@ type Journal interface {
 	Last(string) (runlog.Record, bool, error)
 }
 
+// reasonNoPreconditionCheck is why an unattended run stops when the caller
+// supplied no check at all. It lives here as one value so the runner and the
+// preflight cannot describe the same condition in two different words.
+const reasonNoPreconditionCheck = "no precondition check is configured"
+
 // StepResult is the outcome of one operation in the plan.
 type StepResult struct {
 	Operation string `json:"operation"`
@@ -75,7 +80,7 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 		// not met. An attended run keeps the previous behaviour: a person is
 		// present to handle the operation's refusal.
 		if plan.Autonomy == "unattended" {
-			reason := "no precondition check is configured"
+			reason := reasonNoPreconditionCheck
 			if preconditions != nil {
 				reason = preconditions(operation)
 			}

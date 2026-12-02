@@ -54,7 +54,9 @@ func TestProjectBasicTable(t *testing.T) {
 	// Data and its attributes but says every column is `db.unknown` cannot
 	// describe the table. The expected values are the ones the bare spellings
 	// above name.
-	for i, want := range []string{"db.integer", "db.text", "db.decimal"} {
+	// `std.*` is the set the Workspace declares; no `db.*` type exists, so a
+	// projection into `db.*` could not be written back as a source at all.
+	for i, want := range []string{"std.integer", "std.text", "std.decimal"} {
 		if got := string(data.Attributes[i].TypeRef); got != want {
 			t.Errorf("attribute %d type=%q, want %q", i, got, want)
 		}
