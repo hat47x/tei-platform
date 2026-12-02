@@ -6,12 +6,16 @@ import (
 	"testing"
 )
 
-// A boolean tagged `json:"...,omitempty"` is OMITTED when false. The self-model
-// describes response shapes, so an element that declares such a field WITHOUT
-// `nullable: true` tells a consumer the field is always there. It is not:
+// A field tagged `json:"...,omitempty"` is OMITTED for its zero value (false for
+// a bool, nil for a slice). The self-model describes response shapes, so an element
+// that declares such a field WITHOUT `nullable: true` tells a consumer the field is
+// always there. It is not:
 //
-//	probe: a relation with no "directed" key
+//	probe 1: a relation with no "directed" key
 //	cross-reference -> key set has no "directed" at all
+//
+//	probe 2: a model document with no authorityLimits
+//	ThreeElementModel.AuthorityLimits is a slice tagged omitempty
 //
 // The consumer then has to guess whether "absent" means false or unknown, which is
 // exactly the Presence ambiguity §34.2 records as unrepresentable. The minimal fix
@@ -29,11 +33,11 @@ import (
 // permission is. (Verified by mutation: removing omitempty while the fixture still
 // says nullable leaves this test passing, which is the intended asymmetry.)
 
-// omitemptyBooleanFields returns the JSON names of struct fields that are bool AND
+// omitemptyFields returns the JSON names of struct fields that are bool AND
 // tagged omitempty. Only those are omitted when false; a non-empty string, slice,
 // map or pointer is omitted when nil, which the fixture already marks nullable in
 // the cases where that matters.
-func omitemptyBooleanFields(value any) []string {
+func omitemptyFields(value any) []string {
 	typ := reflect.TypeOf(value)
 	if typ == nil || typ.Kind() != reflect.Struct {
 		return nil
@@ -53,9 +57,10 @@ func omitemptyBooleanFields(value any) []string {
 		if name == "" {
 			name = field.Name
 		}
-		if field.Type.Kind() != reflect.Bool && field.Type.Kind() != reflect.Pointer {
-			continue
-		}
+		// ANY field tagged omitempty is omitted for its zero value: false for a
+		// bool, nil for a slice, map or pointer, "" for a string. The first
+		// version of this check only looked at bools and missed
+		// ThreeElementModel.AuthorityLimits, which is a slice (#6676 follow-up).
 		omitted := false
 		for _, part := range parts[1:] {
 			if part == "omitempty" {
@@ -71,7 +76,7 @@ func omitemptyBooleanFields(value any) []string {
 
 // A field the self-model declares is never omitted by the encoder, unless the
 // fixture says it may be absent.
-func TestSelfModelDoesNotDeclareOmittedBooleansAsAlwaysPresent(t *testing.T) {
+func TestSelfModelDoesNotDeclareOmittedFieldsAsAlwaysPresent(t *testing.T) {
 	model := loadSelfModel(t)
 
 	for _, data := range model.DataElements {
@@ -84,7 +89,7 @@ func TestSelfModelDoesNotDeclareOmittedBooleansAsAlwaysPresent(t *testing.T) {
 			continue // another test reports an unknown type
 		}
 
-		omitted := omitemptyBooleanFields(value)
+		omitted := omitemptyFields(value)
 		if len(omitted) == 0 {
 			continue
 		}
@@ -109,7 +114,7 @@ func TestSelfModelDoesNotDeclareOmittedBooleansAsAlwaysPresent(t *testing.T) {
 				continue
 			}
 			if !nullable[field] {
-				t.Errorf("%s declares %q without nullable:true, but the Go field is a bool tagged omitempty, so a false value is omitted from the response and a consumer cannot tell false from unknown",
+				t.Errorf("%s declares %q without nullable:true, but the Go field is tagged omitempty, so its zero value is omitted from the response and a consumer cannot tell `absent` from `zero`",
 					data.ID, field)
 			}
 		}
