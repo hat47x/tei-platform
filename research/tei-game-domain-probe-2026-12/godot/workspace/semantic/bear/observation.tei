@@ -10,7 +10,22 @@ namespace bear
 // can tell what was transcribed and can re-check it.
 
 type ScenarioSchema from std.code values { "bot-scenario-1" }
-type HostKind from std.code values { "scripted" "timeline" "external" }
+// The host kinds the scenario validator accepts, read from its own refusal
+// list: tools/dev/experiments/bot_cli_host.gd:563 lists
+// ["scripted", "payload", "timeline", "replay", "external", "live_stdio"].
+//
+// The first copy of this declaration held three values, taken from the fixture
+// files the probe had read. That was wrong: the validator accepts six, and the
+// fixtures happen to use only two. A copy taken from samples is not the
+// enumeration the code enforces.
+type HostKind from std.code values {
+    "scripted"
+    "payload"
+    "timeline"
+    "replay"
+    "external"
+    "live_stdio"
+}
 
 // Why a step stopped. The four values are the ones the step scheduler's runner
 // asserts on (tests/bot_step_scheduler_runner.gd:180,197,235,238,260,272,290).

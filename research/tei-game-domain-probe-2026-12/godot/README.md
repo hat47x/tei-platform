@@ -20,25 +20,69 @@ SHA-256は [`gamedomain/testdata/godot/README.md`](gamedomain/testdata/godot/REA
 | 実データの位置が3要素か、tick数が正か | 2件とも triple（3要素の位置）で 30 tick。違反例は報告される |
 | 手で写したファイルが記録どおりのバイトか | 4ファイルすべて SHA-256 一致 |
 
+## GAME-05で見つかった誤り（重要）
+
+**最初のホスト種別の宣言は誤っていました。** 3値（`scripted`・`timeline`・`external`）を
+fixtureファイルから写しましたが、実際のvalidatorが受理するのは**6値**です。
+
+| | 宣言していた値 | validatorが実際に受理する値 |
+| --- | --- | --- |
+| ホスト種別 | `scripted`・`timeline`・`external` | `scripted`・`payload`・`timeline`・`replay`・`external`・`live_stdio` |
+| 出所 | fixtureファイルに現れた値（標本） | `tools/dev/experiments/bot_cli_host.gd:563` の拒否リスト |
+
+**標本から写した列挙は、コードが強制する列挙ではありません。** fixtureが使っていたのは
+2値だけだったので、そこから3値を作り、それが全てだと誤って扱いました。上流のvalidatorは
+6値を受け付けます。この誤りは、文字列の存在だけを見る弱いテストでは見つかりませんでした。
+
+修正として、`HostKindListIn` がvalidatorの**拒否リストそのもの**を読み、
+probeの宣言と要素単位で比較するようにしました。パーサは上流チェックアウト無しでも
+検証できるよう、単体テスト3件を持ちます。
+
+## 上流との再照合（GAME-05）
+
+**2種類の照合を分けています。**
+
+| テスト | 何を比べるか | どこで走るか |
+| --- | --- | --- |
+| `transcription_test.go` | 写したコピーが、記録した SHA-256 どおりか | **いつでも**（上流不要） |
+| `upstream_test.go` | 写したコピーが、**上流の今のバイト**と一致するか | 上流チェックアウトがある環境だけ |
+
+```bash
+# 上流が既定の兄弟パスにある場合（..\..\..\..\..\vs-bear-simulator）
+go test ./research/tei-game-domain-probe-2026-12/godot/... -run Upstream
+
+# 別の場所にある場合
+$env:VS_BEAR_REPO = "D:\path\to\vs-bear-simulator"
+go test ./research/tei-game-domain-probe-2026-12/godot/... -run Upstream
+```
+
+- **skip は「一致した」ではありません。** 上流が見つからなければテストは skip し、
+  「未検証」を意味します。CI には接続していません。
+- 上流が変われば `TestCopiesStillMatchTheUpstreamRepository` が**失敗**し、
+  新しいハッシュと「再写像せよ」というメッセージを出します。変異試験で確認済み
+  （上流コピーの seed を 7→8 に変えると FAIL）。
+- 宣言が依拠する事実（`stop_reason` の4値、ホスト種別）も、
+  `upstream_test.go` が**上流のソースから直接**読み直します。
+
 ## 何を確かめていないか
 
-- **上流リポジトリの現在の内容との一致は確かめていません。** 写した時点のバイトを記録しただけで、上流が進めばずれます。再照合は兄弟チェックアウトがある環境での別手順で、CIには接続していません。
+- **上流の内容は、チェックアウトがある環境でしか照合していません。** CI では走りません。上流が見つからない環境では未検証です。
 - Godotを起動していません。runnerを実行していません。ゲームの振る舞いを観測していません。
-- `stop_reason` の4値は、上流のrunnerが**比較している値**を写したものです。スケジューラが将来増やしても、この写しは追随しません。
+- `stop_reason` の4値は、上流のrunnerが**比較している値**を写したものです。スケジューラが将来増やしても、この写しは追随しません（`upstream_test.go` がずれを検出します）。
 
 ## 上流の事実の出所
 
 | 事実 | 上流の場所 |
 | --- | --- |
 | `stop_reason` の4値 | `tests/bot_step_scheduler_runner.gd:180,197`（outcome）、`:235,272`（requested）、`:238,290`（error）、`:260`（event） |
-| ホスト種別の拒否 | `tests/bot_cli_host_runner.gd:88`（「unsupported host kind」） |
+| ホスト種別 | `tools/dev/experiments/bot_cli_host.gd:563`（受理リスト6値） |
 | シナリオと観測の実データ | `tests/fixtures/bot_scenario_*.json`、`bot_conformance_observations.jsonl` |
 
 ## 前の2例との違い
 
 | | 1例目（Unity/Unreal） | 2例目（遷移・イベント） | **3例目（本項）** |
 | --- | --- | --- | --- |
-| データ | 合成エクスポート | 合成fixture | **実在プロジェクトの実データ** |
+| データ | 合成エクスポート | 合成fixture | **上流リポジトリのテストfixture（手写し）** |
 | エンジン | Unity/Unreal形 | エンジン非依存 | **Godot 4.7.2** |
 | 確かめた規則 | 区間・上限・presence | 行集合presence・any相違 | 非負値・列挙一致 |
 

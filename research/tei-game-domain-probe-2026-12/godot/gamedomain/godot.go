@@ -36,9 +36,16 @@ import (
 // this copy does not know.
 var StopReasons = []string{"outcome", "requested", "error", "event"}
 
-// HostKinds are the host kinds the scenario schema allows. The runner refuses
-// any other kind (tests/bot_cli_host_runner.gd:88 "unsupported host kind").
-var HostKinds = []string{"scripted", "timeline", "external"}
+// HostKinds are the host kinds the scenario validator accepts, read from its
+// own refusal list:
+// tools/dev/experiments/bot_cli_host.gd:563 —
+// ["scripted", "payload", "timeline", "replay", "external", "live_stdio"].
+//
+// The probe first copied three kinds here ("scripted", "timeline", "external")
+// from the fixture files it had read, and that list was wrong: the validator
+// accepts six. The upstream re-check test would have caught it only because the
+// test reads the validator's own list; see upstream_test.go.
+var HostKinds = []string{"scripted", "payload", "timeline", "replay", "external", "live_stdio"}
 
 // Scenario is the part of a bot-scenario-1 document this probe reads. The rest
 // of the document, including the velocity shape and the tick budget, stays in
