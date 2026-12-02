@@ -41,6 +41,7 @@ var acceptedCommands = []string{
 	"grants",
 	"index",
 	"inspect",
+	"inspect-rule-dependencies",
 	"issue-grant",
 	"knowledge-context",
 	"knowledge-data-design-candidate-review",
