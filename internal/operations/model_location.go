@@ -405,6 +405,7 @@ func boundedSlice(entries []ModelCatalogEntry, limit int) ModelLocationSlice {
 // in the rule's symbol.
 func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEntry) []ModelLocationLink {
 	var links []ModelLocationLink
+	kinds := newDeclaredKindIndex(world)
 	add := func(role string, from sourceindex.Subject, toKind, toID string) {
 		if toID == "" {
 			return
@@ -450,11 +451,11 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 			// are two declarations and one edge would drop the name, so the
 			// edge is per type. The parameter name is not a catalog subject.
 			for _, input := range capability.Inputs {
-				add(LinkRoleCapabilityInput, capSubject, typeOrElementKind(world, string(input.Type)), string(input.Type))
+				add(LinkRoleCapabilityInput, capSubject, kinds.kind(string(input.Type)), string(input.Type))
 			}
-			add(LinkRoleCapabilityOutput, capSubject, typeOrElementKind(world, string(capability.Output)), string(capability.Output))
+			add(LinkRoleCapabilityOutput, capSubject, kinds.kind(string(capability.Output)), string(capability.Output))
 			for _, outcome := range capability.Outcomes {
-				add(LinkRoleCapabilityOutcome, capSubject, typeOrElementKind(world, string(outcome.Payload)), string(outcome.Payload))
+				add(LinkRoleCapabilityOutcome, capSubject, kinds.kind(string(outcome.Payload)), string(outcome.Payload))
 			}
 		}
 	}
@@ -477,32 +478,57 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 	return links
 }
 
-// typeOrElementKind names the catalog kind a capability-input/output/outcome ID
-// resolves under. The canonical writer cannot tell a type ID from a data ID by
-// its text, so the World is consulted once per distinct ID: a capability's
-// input/output/outcome may name a type (the common case) or a data element
-// (an input payload). The ID is reported with Resolved=false when it names
-// neither, so a reader sees an unresolved declaration rather than a silently
-// retargeted one.
-func typeOrElementKind(world ir.World, id string) string {
-	if id == "" {
-		return ""
+// declaredKindIndex answers "which catalog kind does this ID name" in one pass
+// over the World. It exists because a capability's input/output/outcome payload
+// may name a type (the common case) or a data element, and the canonical writer
+// cannot tell the two apart by their text.
+//
+// A rescan per payload would be quadratic in the size of the World for a model
+// with many capabilities; this indexes once. An ID that names BOTH a type and a
+// data element is recorded as ambiguous rather than resolved to whichever the
+// scan met first, because picking one would silently retarget a declared
+// payload.
+type declaredKindIndex map[string]string
+
+// declaredKindAmbiguous marks an ID that names more than one kind in this World.
+// It is not a catalog kind, so a link to it carries Resolved=false.
+const declaredKindAmbiguous = "ambiguous"
+
+func newDeclaredKindIndex(world ir.World) declaredKindIndex {
+	index := declaredKindIndex{}
+	add := func(kind, id string) {
+		if id == "" {
+			return
+		}
+		previous, seen := index[id]
+		if seen && previous != kind {
+			index[id] = declaredKindAmbiguous
+			return
+		}
+		index[id] = kind
 	}
 	for _, ns := range world.Semantics {
 		for _, typ := range ns.Types {
-			if string(typ.ID) == id {
-				return "semantic-type"
-			}
+			add("semantic-type", string(typ.ID))
 		}
 		for _, data := range ns.Data {
-			if string(data.ID) == id {
-				return "semantic-data"
-			}
+			add("semantic-data", string(data.ID))
 		}
 	}
-	// Not found under either kind: report it as a type, which is the kind the
-	// generators name for an unresolved payload, and let Resolved=false carry
-	// the fact that it names nothing in this World.
+	return index
+}
+
+// kind reports the kind an ID names. "semantic-type" is the fallback for an ID
+// this World does not declare under either kind: it is the kind the generators
+// name for a payload, and the caller marks the resulting link Resolved=false, so
+// the fallback never claims a resolution it did not find.
+func (i declaredKindIndex) kind(id string) string {
+	if id == "" {
+		return ""
+	}
+	if kind, ok := i[id]; ok {
+		return kind
+	}
 	return "semantic-type"
 }
 
