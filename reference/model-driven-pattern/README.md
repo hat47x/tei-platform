@@ -112,14 +112,11 @@ go run ./cmd/tei view -workspace reference/model-driven-pattern/workspace \
 | U5 | 外部作用の応答喪失／受信観測 | 応答喪失は`COMMIT_UNCERTAIN`で業務成功に丸めない（例3）。**外部の受信確認は別記録**で、欠けたときは`not_sent`＋`localEffect=committed`＋`receiverAck=missing`で報告する（例8）。`Lookup`はローカルの確定記録にしか答えない | ローカルの確定と、外部が受け取ったことは別の問い。「確定した」を「届いた」と読み替えない |
 | U6 | 確定結果の対応付け | `replayed`を「送信済み」ではなく`not_sent`とするのはこの参照の読み | 製品の処分対応は未承認 |
 | U7 | 権限の正本性 | 検収のGrantは合成。実運用では`security.authorize`の成功結果だけを使う | 権限失効→拒否は観測済み、失効とcommitの線形化は未実測 |
-| U8 | 画面生成 | `-format html`は既存の汎用描画。宣言から生成した画面ではない | 画面生成の接続は別段階 |
-| U9 | 複数階層の一括保存 | 3条件で`save_collection`を導出。`detailGuard digest`→`guard`＋`digestInput`、`receipt required`→`receipt: true`。**防具は実行経路で強制され、確定記録の要求は receipt を持つ経路で満たされる**（`TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute`） | 要求を満たす経路と満たさない経路が併存する。2階層のみ |
-| U8 | 画面生成 | `tei operation-form`（操作一件）と `tei application-screen`（Application の配置・遷移）。配置は対象Data単位・固定順・遷移は配置から導出。導出できない操作は`unplaced`（`TestApplicationScreenGroupsOperationsByData`） | レイアウト・CSS・コンポーネント・Application間遷移は持たない |
-| U9 | 複数階層の一括保存 | 3条件で`save_collection`を導出する。`detailGuard digest`→`guard: digest`＋`digestInput`、`receipt required`→`receipt: true`を独立に読む。宣言した防具は実行経路でも強制（`TestCollectionContractReadsADeclaredReceipt`・`TestDeclaredDigestInputReachesTheExecutionRoute`） | `receipt: true`は要求であり記録の証拠ではない。2階層のみ |
+| U8 | 画面生成 | `tei operation-form` は操作一件の入力項目、`tei application-screen` はApplicationの操作配置・画面間遷移を既存契約から読み取り専用で導出する。配置は対象Data単位・固定順で、未配置の操作は`unplaced`と理由へ残す（`TestApplicationScreenGroupsOperationsByData`）。既存の`-format html`は汎用描画であり、宣言から生成した製品画面ではない | レイアウト・CSS・コンポーネント・Application間遷移・実行権限は導出しない |
+| U9 | 複数階層の一括保存 | 3条件で`save_collection`を導出する。`detailGuard digest`から`guard: digest`と`digestInput`、`receipt required`から`receipt: true`を独立に読み取る（`TestCollectionContractReadsADeclaredReceipt`・`TestDeclaredDigestInputReachesTheExecutionRoute`）。宣言されたGuardは対応する実行経路で強制され、Receipt要求を満たす経路は`TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute`で検査する | `receipt: true`は確定記録の**要求**であり、個々の実行で実際に確定・記録された証拠ではない。要求を満たす経路と満たさない経路は区別し、対象は2階層まで |
 | U10 | 規則の物理的な強制 | 宣言だけではDBが重複を拒否しない。`tei validate`が警告を出し、`tei rule-constraint-plan`が`enforced`／`proposed`／`blocked`を読み取り専用で返す（`TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked`） | 計画は提案であり適用証拠ではない。optional列・未保存属性・複数Mappingは提案を止める |
 | U11 | 明細の同時変更の検出 | ヘッダ値を変えない2つの並行保存が両方 `saved` を報告し、明細は後勝ちで片方だけが残る（ヘッダだけの比較）。**呼出し側が明細集合のダイジェストを提示すれば`conflict`で検出できる**（例6） | ヘッダだけの期待状態は明細の鮮度を保証しない。ダイジェストは検出できるが版番号ではない |
-| U12 | 内容が変わった再送 | 同じOperationIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらない。元の内容は引き続き`replayed`（`TestAggregateOperationIDCannotBeReusedForChangedContent`） | 内容が変わった再送は新しいOperationIDを要する |
-| U12 | 差し替えの冪等性 | 多階層の一括保存に`effectcommit.Runner`を接続すると、同一内容の再送は`replayed`で二重適用にならない（観測済み）。**内容が変わった再送を新操作とする規約と、明細の版を期待状態に含めるかは未決** | 手書きのままなのはSQLだけ。同一性と確定結果は宣言された経路に乗る |
+| U12 | 再送の同一性と冪等性 | `effectcommit.Runner`を経由する多階層保存では、同じOperationID・同じ内容の再送は`replayed`となり二重適用されない。同じIDで内容を変えた再送は`conflict`となり、ヘッダ・明細を変更しない（`TestAggregateOperationIDCannotBeReusedForChangedContent`）。元の内容は引き続き`replayed`となる | 異なる内容は新しいOperationIDを要する。明細の版を期待状態に含める正式規約は未決定であり、保存資格や実際のReceiptを推測しない |
 
 ## CI と文書制約（2026-11-30 追記）
 
