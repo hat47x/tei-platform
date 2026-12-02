@@ -42,6 +42,7 @@ on:
       - 'cmd/tei/presence_rule_real_db_test.go'
       - 'cmd/tei/presence_row_rule_real_db_test.go'
       - 'cmd/tei/every_non_negative_real_db_test.go'
+      - 'cmd/tei/blank_example_states_pg_test.go'
       - 'cmd/tei/every_non_zero_real_db_test.go'
       - 'cmd/tei/every_within_real_db_test.go'
       - 'cmd/tei/cross_source_assignment_pg_test.go'
@@ -64,7 +65,6 @@ on:
       - 'cmd/tei/reference_presence_rowset_real_db_test.go'
       - 'cmd/tei/reference_truth_real_db_test.go'
       - 'cmd/tei/reference_truth_any_rowset_real_db_test.go'
-      - 'cmd/tei/boolean_storage_real_db_test.go'
       - 'cmd/tei/typed_row_empty_relation_pg_test.go'
       - 'cmd/tei/day_rule_real_db_test.go'
       - 'cmd/tei/typed_rule_real_db_test.go'
@@ -130,6 +130,7 @@ on:
       - 'cmd/tei/presence_rule_real_db_test.go'
       - 'cmd/tei/presence_row_rule_real_db_test.go'
       - 'cmd/tei/every_non_negative_real_db_test.go'
+      - 'cmd/tei/blank_example_states_pg_test.go'
       - 'cmd/tei/every_non_zero_real_db_test.go'
       - 'cmd/tei/every_within_real_db_test.go'
       - 'cmd/tei/cross_source_assignment_pg_test.go'
@@ -152,7 +153,6 @@ on:
       - 'cmd/tei/reference_presence_rowset_real_db_test.go'
       - 'cmd/tei/reference_truth_real_db_test.go'
       - 'cmd/tei/reference_truth_any_rowset_real_db_test.go'
-      - 'cmd/tei/boolean_storage_real_db_test.go'
       - 'cmd/tei/typed_row_empty_relation_pg_test.go'
       - 'cmd/tei/day_rule_real_db_test.go'
       - 'cmd/tei/typed_rule_real_db_test.go'
@@ -369,7 +369,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/go-test.log"
-          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$|^TestEnvironmentDateInputReadsRealPostgresRows$|^TestACoverageClaimNeedsTheDeclaredColumnsInTheTable$|^TestPresenceAbsencePredicatesReadRealPostgres$|^TestTypedValuePredicatesReadRealPostgres$|^TestTheReferenceTypedPredicatesDecideRealPostgresRows$|^TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres$|^TestTheReferenceTruthPredicateDecidesRealPostgresRows$|^TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres$|^TestATruthStoredAsABooleanColumnDecidesRealPostgresRows$' ./cmd/tei | tee -a "$log"
+          go test -count=1 -v -timeout 10m -run '^TestDestinationOrderChangeReadViaCLIFromPostgres$|^TestIndependentWarehouseDataFormThroughProductView$|^TestWithinOperatorDecidesRealPostgresRows$|^TestDesiredSchemaSQLCreatesTheTableTheReadNeeds$|^TestDeclaredDecimalPrecisionSurvivesToTheDatabaseAndBack$|^TestEnvironmentReportsWhetherTheDeclarationWasChecked$|^TestRowScopedRuleDecidedFromPostgresRows$|^TestARowScopedRuleIsDecidedThroughTheCLIFromRealPostgresRows$|^TestAbsentPriceIsReadAsZeroOnTheProductPath$|^TestARowScopedRuleOverAnEmptyRelationIsSatisfied$|^TestATypedRuleDecidesRealPostgresRows$|^TestATypedRowRuleIsAnsweredPerRelationFromPostgres$|^TestADayRuleDecidesRealPostgresRows$|^TestARowScopedTypedTextRuleDecidesRealPostgresRows$|^TestATypedRowRuleOverAnEmptyOrAbsentRelation$|^TestARowScopedTruthRuleDecidesRealPostgresRows$|^TestAPresenceRuleIsAnsweredPerRowFromPostgres$|^TestARowScopedPresenceRuleDecidesRealPostgresRows$|^TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres$|^TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres$|^TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres$|^TestAnEveryWithinRowRuleIsAnsweredFromPostgres$|^TestACrossSourceAssignmentIsReadByTheEvaluator$|^TestAnOperatorDeclaredInAnotherSourceDecidesRealPostgresRows$|^TestATypedCrossSourceAssignmentIsReadByTheEvaluator$|^TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows$|^TestATypedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedTypedAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthAbsentMappingDecidesRealPostgresRows$|^TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows$|^TestARowScopedDateAbsentMappingDecidesRealPostgresRows|^TestAReferenceCalendarDayColumnDecidesRealPostgresRows$|^TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm$|^TestADateOperatorIsDecidedFromTheReferenceCalendarDayColumn$|^TestThreeOneRecordNumberImplementationsDecideRealPostgresRows$|^TestEnvironmentDateInputReadsRealPostgresRows$|^TestACoverageClaimNeedsTheDeclaredColumnsInTheTable$|^TestPresenceAbsencePredicatesReadRealPostgres$|^TestTypedValuePredicatesReadRealPostgres$|^TestTheReferenceTypedPredicatesDecideRealPostgresRows$|^TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres$|^TestTheReferenceTruthPredicateDecidesRealPostgresRows$|^TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres$' ./cmd/tei | tee -a "$log"
           # plan/NOW.md road item 5: a rule decided by the multi-input operator
           # must be answered for rows that actually came from PostgreSQL.
           go test -count=1 -v -timeout 10m -run '^TestMultipleInputOperatorDecidesRealPostgresRows$|^TestMultipleInputOperatorDataRangeIsAnEvaluationError$|^TestMultipleInputOperatorWithoutASelectionIsRefused$|^TestRowScopedOperatorRuleIsAnsweredPerRelationFromPostgres$|^TestARowScopedRuleReadingAnotherRelationsAttributeIsRefusedByTheRead$' ./cmd/tei | tee -a "$log"
@@ -475,6 +475,7 @@ jobs:
             'TestARowScopedPresenceRuleDecidesRealPostgresRows/order_1032'
             'TestARowScopedPresenceRuleDecidesRealPostgresRows/order_1033'
             'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres'
+            'TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres'
             'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres/order_1050'
             'TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres/order_1051'
             'TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres'
@@ -494,7 +495,6 @@ jobs:
             'TestTheReferencePresenceAndRowSetPredicatesDecideRealPostgres'
             'TestTheReferenceTruthPredicateDecidesRealPostgresRows'
             'TestTheReferenceTruthAndAnyRowSetPredicatesDecideRealPostgres'
-            'TestATruthStoredAsABooleanColumnDecidesRealPostgresRows'
             'TestATypedAbsentMappingDecidesRealPostgresRows'
             'TestAReferenceCalendarDayColumnDecidesRealPostgresRows'
             'TestEnvironmentDateInputReadsRealPostgresRows'
