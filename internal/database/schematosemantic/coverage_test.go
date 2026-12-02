@@ -344,3 +344,50 @@ func TestCoverageCarriesDeclaredDecimalWidth(t *testing.T) {
 		})
 	}
 }
+
+// The report counts the constraints it observed so a reader can compare the
+// observed structure with what the candidate model carries. A count that
+// counted nothing would make the comparison meaningless.
+func TestCoverageCountsObservedConstraints(t *testing.T) {
+	snapshot := physical.SchemaSnapshot{
+		Database: "sales_core",
+		Tables: []physical.Table{
+			{
+				Schema: "public", Name: "customers", Kind: physical.TableKindTable,
+				Columns:    []physical.Column{{Name: "customer_id", PhysicalType: "pg_catalog.int8", Nullable: false}},
+				PrimaryKey: []string{"customer_id"},
+			},
+			{
+				Schema: "public", Name: "orders", Kind: physical.TableKindTable,
+				Columns: []physical.Column{
+					{Name: "order_id", PhysicalType: "pg_catalog.int8", Nullable: false},
+					{Name: "customer_id", PhysicalType: "pg_catalog.int8", Nullable: false},
+					{Name: "external_id", PhysicalType: "pg_catalog.varchar", Nullable: true},
+				},
+				PrimaryKey:        []string{"order_id"},
+				UniqueConstraints: []physical.UniqueConstraint{{Name: "orders_external_id_key", Columns: []string{"external_id"}}},
+				ForeignKeys: []physical.ForeignKey{{
+					Name: "orders_customer_fk", Columns: []string{"customer_id"},
+					ReferencedSchema: "public", ReferencedTable: "customers", ReferencedColumns: []string{"customer_id"},
+				}},
+			},
+		},
+	}
+	report := schematosemantic.AssessCoverage(snapshot, schematosemantic.CoverageOptions{
+		Provider: environment.ProviderPostgres,
+	})
+	// Two primary keys, one unique constraint and one foreign key.
+	if report.ConstraintsObserved != 4 {
+		t.Fatalf("constraintsObserved=%d, want 4", report.ConstraintsObserved)
+	}
+	// The report also names the constraint kinds it knows about, so a reader
+	// can tell which family a gap belongs to.
+	for _, kind := range []schematosemantic.SchemaObjectKind{
+		schematosemantic.ObjectTable, schematosemantic.ObjectColumn,
+		schematosemantic.ObjectConstraint, schematosemantic.ObjectIndex,
+	} {
+		if !kind.Valid() {
+			t.Errorf("object kind %q is not accepted", kind)
+		}
+	}
+}
