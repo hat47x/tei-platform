@@ -41,6 +41,8 @@ func TestSelectedRuleDependenciesCanonicalRead(t *testing.T) {
 	reader, err := BindRuleDependencies(registry, selection, binding, RuleDependencyRegistration{
 		ProviderID: binding.ProviderID, ArtifactDigest: binding.ArtifactDigest,
 		Entry: canonicalRuleDependencyEntry, Read: operations.ReadWorkspaceRuleDependencies,
+		// This test composes as the trusted Host would for the canonical entry.
+		CurrentSourceInspect: true,
 	}, root, func(composition.Binding) error {
 		if !allowed {
 			return errors.New("denied")
@@ -166,6 +168,8 @@ func TestSelectedRuleDependenciesRejectsOtherWorkspaceAndSourceDrift(t *testing.
 		reader, err := BindRuleDependencies(registry, selection, binding, RuleDependencyRegistration{
 			ProviderID: binding.ProviderID, ArtifactDigest: binding.ArtifactDigest,
 			Entry: observedEntry(read), Read: read,
+			// The test stands in for the Host's declaration of a linked entry.
+			CurrentSourceInspect: hostVerifiedCurrentSource(observedEntry(read)),
 		}, root, func(composition.Binding) error { return nil })
 		if err != nil {
 			t.Fatal(err)
