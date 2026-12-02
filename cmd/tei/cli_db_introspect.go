@@ -20,6 +20,12 @@ import (
 )
 
 func runDBIntrospect(ctx context.Context, providerName string, dsn string, out io.Writer, convertToSemantic, renderAsSource bool) error {
+	if convertToSemantic {
+		// The semantic path carries the coverage report as well as the
+		// candidate model, so it goes through its own entry point: a candidate
+		// model printed alone reads as a faithful description of the database.
+		return runDBIntrospectSemantic(ctx, providerName, dsn, out, renderAsSource)
+	}
 	pid := environment.DatabaseProvider(strings.ToLower(strings.TrimSpace(providerName)))
 	if !pid.Known() || pid == environment.ProviderGeneric {
 		return fmt.Errorf("unsupported database provider %q", pid)
