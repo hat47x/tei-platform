@@ -26,6 +26,8 @@ var implementationEvidence = map[string]string{
 	"tei.number.every-non-negative": "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
 	"tei.number.every-non-zero":     "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
 	"tei.number.every-at-most":      "TestAbsentPriceIsReadAsZeroOnTheProductPath",
+	"tei.number.at-least":           "TestTheAtLeastImplementationsDecideRealPostgresRows",
+	"tei.number.every-at-least":     "TestTheAtLeastImplementationsDecideRealPostgresRows",
 	"tei.day.not-before":            "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
 	"tei.day.every-not-before":      "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
 	"tei.text.non-empty":            "TestTypedValuePredicatesReadRealPostgres",
