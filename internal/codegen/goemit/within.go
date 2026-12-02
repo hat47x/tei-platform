@@ -24,6 +24,15 @@ type withinRule struct {
 	highAsZero bool
 }
 
+// ResolveWithin exposes the resolved binding the Go emitter uses, so another target can emit the same rule without resolving it twice.
+func (r Rule) ResolveWithin() (low string, high core.CanonicalID, highAsZero bool, err error) {
+	if r.Within == nil {
+		return "", "", false, fmt.Errorf("semantic validation %s: cannot generate within: requires a within binding", r.Validation.ID)
+	}
+	resolved, err := resolveWithinRule(r)
+	return resolved.low, resolved.high, resolved.highAsZero, err
+}
+
 func resolveWithinRule(rule Rule) (withinRule, error) {
 	v := rule.Validation
 	binding := rule.Within

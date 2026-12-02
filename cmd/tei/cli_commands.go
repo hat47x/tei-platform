@@ -16,6 +16,7 @@ import (
 // is not reported as an unknown command.
 var acceptedCommands = []string{
 	"application-release-compatibility",
+	"adoption-plan",
 	"artifacts",
 	"business-procedure",
 	"commands",
@@ -53,10 +54,14 @@ var acceptedCommands = []string{
 	"model",
 	"normalize-postgres-plan",
 	"observed-index",
+	"operation-api",
 	"operation-contract",
+	"operation-dialogue",
 	"operation-form",
+	"application-screen",
 	"operations",
 	"rule-constraint-plan",
+	"run-plan",
 	"periods",
 	"plan-migration",
 	"provider-capabilities",
@@ -89,6 +94,7 @@ var helperDispatchedCommands = []string{
 	"plugin-runtime-plan",
 	"plugin-inventory",
 	"plugin-plan",
+	"plugin-package-verify",
 }
 
 func init() {
@@ -138,6 +144,38 @@ func selfBuildHelpFlags() *flag.FlagSet {
 	fs.String("artifact", "", "path the child writes its artifact to (no-clobber)")
 	fs.String("claimed-self", "", "digest this binary claims about itself; compared with the running image")
 	return fs
+}
+
+// isEntryHelp reports whether argv is asking the CLI as a whole to explain
+// itself: no command yet, one of the spellings the flag package answers.
+func isEntryHelp(args []string) bool {
+	if len(args) != 2 {
+		return false
+	}
+	switch args[1] {
+	case "-h", "-help", "--help", "help":
+		return true
+	}
+	return false
+}
+
+// entryHelpText answers "what is this tool and what is safe to try first".
+// The bare command list alone answered neither, so a first-time reader had to
+// guess which of the commands are read-only. `tei commands` knows that for the
+// read-only set, so this text points there instead of duplicating a list that
+// would drift (#6612).
+func entryHelpText() string {
+	var out strings.Builder
+	out.WriteString(usageText() + "\n")
+	out.WriteString("\n")
+	out.WriteString("Run a command with `-h` to read its own flags, for example:\n")
+	out.WriteString("  tei validate -h\n")
+	out.WriteString("\n")
+	out.WriteString("`tei commands` lists the read-only commands this CLI advertises,\n")
+	out.WriteString("with each one's required flags and output shape.\n")
+	out.WriteString("\n")
+	out.WriteString("A command name this CLI does not dispatch is refused.\n")
+	return out.String()
 }
 
 func usageText() string {

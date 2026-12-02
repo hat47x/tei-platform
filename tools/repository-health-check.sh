@@ -8,7 +8,7 @@ set -uo pipefail
 # 一律の統合条件とはしない（AGENTS.mdとCONTRIBUTING.mdを参照）。
 #
 # Usage:
-#   tools/repository-health-check.sh          # gofmt, go vet, go test, nested modules, workspace validate
+#   tools/repository-health-check.sh          # gofmt, go build, go vet, go test, nested modules, workspace validate
 #   tools/repository-health-check.sh --fast   # skip go test, including in nested modules
 #   tools/repository-health-check.sh --fix    # gofmt -w on drifted files first, then check
 #   (--fast and --fix can be combined)
@@ -98,6 +98,13 @@ if [[ "$fix" == true ]]; then
 fi
 
 run_step "gofmt -l . is empty" gofmt_clean
+# go build is not implied by go vet or go test: a non-test file that names a
+# symbol defined only in a _test.go file passes both (vet type-checks with the
+# test files included, and test also compiles them) while `go build` alone
+# fails. Measured in a scratch module: build exits 1 with "undefined: helper",
+# vet and test exit 0. main went red this way once, and the only job that caught
+# it was govulncheck, which loads packages the way go build does.
+run_step "go build ./..." go build ./...
 run_step "go vet ./..." go vet ./...
 if [[ "$fast" == false ]]; then
   run_step "go test -count=1 -timeout 60m ./..." go test -count=1 -timeout 60m ./...
