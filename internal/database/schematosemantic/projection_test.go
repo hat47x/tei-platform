@@ -50,6 +50,15 @@ func TestProjectBasicTable(t *testing.T) {
 	if data.Attributes[0].Symbol != "product_id" || !data.Attributes[0].Required {
 		t.Fatalf("product_id attr=%#v", data.Attributes[0])
 	}
+	// The type is half of what the projection is for: a reader that names a
+	// Data and its attributes but says every column is `db.unknown` cannot
+	// describe the table. The expected values are the ones the bare spellings
+	// above name.
+	for i, want := range []string{"db.integer", "db.text", "db.decimal"} {
+		if got := string(data.Attributes[i].TypeRef); got != want {
+			t.Errorf("attribute %d type=%q, want %q", i, got, want)
+		}
+	}
 	if data.Attributes[2].Required {
 		t.Fatalf("price should be nullable")
 	}
