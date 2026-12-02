@@ -43,6 +43,8 @@ grep -rn 'change_me' .
 Select-String -Path .\**\*.tei,.\**\*.yaml -Pattern 'change_me'
 ```
 
+**置き換えの全体は実際に試してあります**（2026-12-03、Windows 11 / go1.27.0）。`with-database` を複製し、`change_me` と `change-me` を `acme` へ置換してから `tei validate` を実行し、`ok`（終了コード0）を確認しました。`README.md` は複製先に要りません。
+
 ## 検証する
 
 リポジトリのルートから、テンプレートそのものを検証できます。**三つとも `ok` になることを、テンプレートを直すたびに確かめてください。**
