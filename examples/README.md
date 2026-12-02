@@ -16,6 +16,7 @@
 | 4 | [汎用データソース・ワークベンチ用の独立合成Fixture](data-source-workbench/README.md) | Goだけ（試験のみ） | 独立した期待値と合成入力。**実際のデータベースでの合否は未実施** |
 | 5 | [外部プロセスとして動くプラグイン](process-plugin/README.md) | GoとOSのプロセス | プラグインを子プロセスとして起動し、標準入出力で一往復する。空白を含む引数の境界が保たれる |
 | 6 | [実行中の処理の引き継ぎ](runtime-reattach/README.md) | Goだけ | 処理を別の実行環境へ引き継ぎ、古い実行環境からの操作が拒否される |
+| 7 | [実DBレス在庫管理](stock-ledger/README.md) | Goだけ（試験のみ） | Repository FactoryとResultSetの対応を合成入力で確かめる。**実際のデータベースでの合否は未実施** |
 
 ## 例ごとの状態の読み方
 

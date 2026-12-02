@@ -4834,3 +4834,52 @@ docs（`business-system-design-reading-guide.md:366`・`:378`）が「引き継�
 ### 位置付け
 
 **「引き継ぎを開示へ渡す」という信頼境界の5つの穴を実測した回**である。5つすべてが塞がり、かつ **改竄・対象違いは「渡された値」と「期待する値」の両方を名指し**していた。docs と実装が矛盾していないことも確認した。
+
+## 128. 第127ラウンド（2026-12-02）: `recipes` の契約行不足・`stock-ledger` の例一覧不足・`implementationForm` の同名衝突を直した
+
+第126ラウンドの docs PR（#6632）の CI が `repository-health` で失敗した。**docs のみの PR が Go の失敗で落ちる**ため、原因を追った。生出力は[第127ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND127_INDEX_AND_DUPLICATE_NAME_2026-12-02/README.md)にある。
+
+### CI ログの失敗3件
+
+```text
+--- FAIL: TestContractDocumentCoversEveryAdvertisedCommand
+    recipes is advertised but has no row in the CLI JSON contract table
+--- FAIL: TestExamplesReadmeMentionsEveryExample
+    stock-ledger: README.md に載っていない
+FAIL  go test -count=1 -timeout 60m ./...
+```
+
+**どれも私の変更とは無関係な、main の既存不備だった。**
+
+### 3件の不備と対応
+
+**(1) `recipes` の契約行不足** — `cli_commands.go:64` と `cli_contract.go:101` が登録する enveloped コマンドだが、CLI JSON 契約の表に行が無かった。**#2824 の検査が「advertised な enveloped コマンドは全員表を持つ」ことを要求する。** 行を追加した。
+
+**(2) `stock-ledger` の例一覧不足** — `examples/stock-ledger/` は README を持つ完全な例だが、`examples/README.md` の一覧表に載っていなかった。行を追加し、**「実際のデータベースでの合棒は未実施」を明記**した。
+
+**(3) `implementationForm` の同名衝突（最も重い）** — 同名の `implementationForm` が2つ存在し、**`go vet ./...` と `go test ./...` 全体を壊していた**。個別テストの失敗ではなく、**コンパイルが通らないので全パッケージが赤い**状態。
+
+| ファイル | 署名 | 測っているもの |
+| --- | --- | --- |
+| `type_form_matrix_test.go:80` | `(NamedImplementation) string` | **registry の decision function** を読む |
+| `typed_form_inventory_test.go:37` | `(id string) (typ, form string)` | **実装名の綴り**（`every-` 接頭辞） |
+
+後者のみ `implementationTypeForm` へ改名。**両者は「形」を測るが証拠が違うため、1つに統合せず別名を持つ**方が誠実である、という理由をコメントに残した。
+
+### 実測（修正後）
+
+`TestContractDocumentCoversEveryAdvertisedCommand` ok・`TestExamplesReadmeMentionsEveryExample` ok・`go vet ./...` PASS・`go build ./...` clean・`shippedcoverage` ok・**CI gate 6ステージ全 PASS**。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### NOT RUN
+
+`reference/web-composition/go-host` の `TestE1NodePlanContracts` は引き続き FAIL。ただし**原因は ` /usr/bin/node: bad option: --test`**（この環境の node が `--test` を非対応）であり、**コードの問題ではなく環境の問題**。
+
+### 位置付け
+
+**「docs のみの PR が、main の既存不備で CI を赤くする」状況から、main を直した回**である。目的文の「ドッグフーディングを妨げるものは自身で対応～解消します」に最も直接当たる作業だった。
+
+**特に `implementationForm` の同名衝突は、Go がコンパイル時にしか見せない種類の「黙って無視される宣言」**である。実行してみるまで壊れていると気づけない。**これが `go test ./...` 全体を無効化していた**ため、並行する全セッションの CI が赤くなっていた可能性がある。
