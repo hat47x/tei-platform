@@ -13,6 +13,7 @@ on:
       - 'internal/driver/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
+      - 'internal/saveunit/**'
       - 'cmd/tei/cli_view.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
@@ -100,6 +101,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'internal/saveunit/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/driver/**'
       - 'internal/numbering/**'
