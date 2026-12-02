@@ -4806,3 +4806,31 @@ baseline では報告値と実際の sha が一致し、**source を1件追加�
 ### 位置付け
 
 **「catalogue に載らない面も、拒否の質は同じか」を確かめた回**である。載らない6面すべてが、**欠けているフラグ・許すパターン・未知の identity** を名前で挙げていた。**載らないことは発見性の問題であり、拒否の質の問題ではない**ことが確認された。
+
+## 126. 第125ラウンド（2026-12-02）: knowledge-review-handoff → knowledge-review-disclose の5つの境界を実CLIで検証した
+
+未使用の面 `knowledge-review-handoff` / `knowledge-review-disclose` を使い、**引き継ぎを開示へ渡す際の5つの境界**を検証した。**欠陥は見つからなかった。** 生出力は[第125ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND125_HANDOFF_DISCLOSE_EDGES_2026-12-02/README.md)にある。
+
+### 成立した境界
+
+| # | 操作 | 結果 |
+| --- | --- | --- |
+| 1 | 中身を改竄（`status` を `blocked-unresolved` へ） | `handoff="blocked-unresolved" qualification="applicable" expected="qualified-for-disclosure"` の3値を名指し |
+| 2 | 指紋を改竄 | `fingerprint does not match content` |
+| 3 | 対象を改竄（`sales.order_line` へ） | `handoff=semantic-data:sales.order_line qualification=semantic-data:sales.order` |
+| 3b | その改竄を別subjectへ渡す | 同じ subject mismatch 診断 |
+| 4 | モデルが変わった後の古いhandoff | ok:true（**docs の契約通り**: 引き継ぎの照合値は最新性を証明しない） |
+| 5 | disclosure result の形 | `handoff`・`qualification` キーを含まない（docs の約束通り） |
+
+### 境界4について補足
+
+docs（`business-system-design-reading-guide.md:366`・`:378`）が「引き継ぎの照合値は開示内容の最新性を証明しない」「照合値が一致し状態が`qualified-for-disclosure`の場合に限り開示を返す」と明示しており、実装はこれに従っていた。**モデルが変われば handoff の中身（指紋）も変わるので、古いhandoffは別の指紋を持つ。** この観測は欠陥として起票しない。
+
+### 委任
+
+- **Step 3.7 Flash**・**Step 5 Preview**（Step Code）: API キーファイル `D:\GIT\hat47x\STEP_API_KEY.txt` が消失しており `No models available` で未実行。
+- **Codex CLI**（gpt-6.1-terra / gpt-6.2-sol、要求ロールを保ったままワーカー差し替え）: 2タスク並列で依頼したが、usage limit に到達し未取得（`try again at 12:41 PM`）。**委任結果は事実として使っていない。**
+
+### 位置付け
+
+**「引き継ぎを開示へ渡す」という信頼境界の5つの穴を実測した回**である。5つすべてが塞がり、かつ **改竄・対象違いは「渡された値」と「期待する値」の両方を名指し**していた。docs と実装が矛盾していないことも確認した。
