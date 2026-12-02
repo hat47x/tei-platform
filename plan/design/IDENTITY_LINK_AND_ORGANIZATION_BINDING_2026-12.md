@@ -140,6 +140,27 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 `recorded_at` はDBの `now()`、解決の期限判定は呼出側の時計を使う。「いつ記録したか」（配備の時計が正）と「今この瞬間に有効か」（解決の時計）は別の問いであり、同じ値として扱わない。
 
+### 3.5 外部IdPのclaim照合 — `oidcclaim/verify.go`
+
+`Issuer` が「検証済み」の意味を持つのは、その値が期待と照合された後だけである。`oidcclaim.Verify` は、**署名検証済みのclaim**を配備の期待値と照合する。
+
+| 照合 | 規則 | 何を防ぐか |
+| --- | --- | --- |
+| `iss` | 期待発行者と完全一致。末尾`/`・既定ポート・大小文字を正規化しない | 別テナント・別発行者のトークンを同じものとして受理する |
+| `sub` | 非空 | 空のsubjectで空のidentityへ結び付く |
+| `aud` | `client_id` を含む | 別client向けのトークンでログインする |
+| `azp` | `aud`複数のとき必須・`client_id`一致 | 複数audの取り違え |
+| `exp` | 必須。`now >= exp + skew` を期限切れ（半開区間） | expの無いトークンを無期限として受理する |
+| `iat` / `nbf` | `iat`必須・未来を拒否。`nbf`任意 | 未来のトークンを新規として受理する |
+
+**拒否と実行エラーを分ける。** claimの不一致は `Rejection`（業務上の拒否）であり、`Code` はログ・監査にだけ残して利用者へ返さない。期待発行者・`client_id`・時計の欠落や負の `ClockSkew` は配備の不備であり、実行エラーとして返す。**「トークンが不正」と「この配備が照合できない」を混ぜない。**
+
+**このパッケージは署名を検証しない。** `alg` の許可、鍵の選択、JWKSの取得・更新・失効は未実装であり、呼出側が署名検証済みのclaimだけを渡す契約である。この前提は型では強制できないため、READMEと関数コメントに明記した。
+
+**独立Expected**（`verify_test.go`）：expect した発行者一致、正規化しない5変種、audの4負例と単一audの2受理、expのskew境界4種、iat/nbfの6種、subject欠落、配備不備4種、audのJSON形状4種、`identitylink` への受け渡し1件。
+
+**実装中に捕捉した誤り**：期限ちょうどを期限切れと期待する試験を書いたが、30秒のskewの内側なので実装が正しく受理した。**試験側の期待が誤り**であり、実装は変えずに試験を直し、skewの境界ちょうどを別途固定した。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -170,7 +191,7 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 ## 5. 未確認・未実装（NOT RUN / NOT ACCEPTED）
 
-- 実OIDC Issuer / JWKS / Discovery / Authorization Code + PKCE / state / nonce の検証。**実IdPは未接続**。
+- **署名検証**、JWKSの取得・更新・失効、Discovery、Authorization Code + PKCE、state/nonce、redirect URI。`oidcclaim`（§3.5）は**claimの照合だけ**を行い、署名を検証しない。**実IdPは未接続**。
 - SAML Assertionの署名・Audience・Recipient・InResponseTo・Replay検証。**未実装**。
 - 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付け同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
 - 結び付けの**永続化**。`postgres.Provider`（1表＋部分一意索引＋CHECK制約）を追加し、**実PostgreSQL 16のCIで6件PASSした**（§3.4）。ただし単一プロセス・使い捨てスキーマ・1Hostの実行であり、複数Host間の排他、配備の移行手順への組み込み、長期運用での索引保守は**NOT RUN**。
