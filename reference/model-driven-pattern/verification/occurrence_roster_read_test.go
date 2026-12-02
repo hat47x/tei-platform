@@ -4,12 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"math/big"
-	"reflect"
 	"testing"
 
 	"tei/internal/core"
 	"tei/internal/driver"
-	"tei/internal/driver/queryresult"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
 	sqlquery "tei/internal/driver/queryruntime/sql"
 	"tei/internal/environment"
@@ -115,30 +113,41 @@ func TestParallelRosterOccurrencesReadByKey(t *testing.T) {
 		t.Fatalf("relation coverage not complete: %s", qualification.Reason)
 	}
 	result := executed.Execution.Result
-	expectedColumns := []queryresult.Column{
-		{Raw: "roster_line_id", Attribute: core.MustCanonicalID("school.roster_line.roster_line_id")},
-		{Raw: "student_id", Attribute: core.MustCanonicalID("school.roster_line.student_id")},
-		{Raw: "grade", Attribute: core.MustCanonicalID("school.roster_line.grade")},
-		{Raw: "status", Attribute: core.MustCanonicalID("school.roster_line.status")},
+	// The Resolver reports Semantic rows keyed by Canonical ID, so the mapping
+	// is checked by reading the keys the executed Query declared, not by a
+	// positional column table.
+	expectedAttributes := []core.CanonicalID{
+		core.MustCanonicalID("school.roster_line.roster_line_id"),
+		core.MustCanonicalID("school.roster_line.student_id"),
+		core.MustCanonicalID("school.roster_line.grade"),
+		core.MustCanonicalID("school.roster_line.status"),
 	}
-	if !reflect.DeepEqual(result.Columns, expectedColumns) {
-		t.Fatalf("mapped columns=%+v, want %+v", result.Columns, expectedColumns)
+	if len(result.Rows) != 2 {
+		t.Fatalf("mapped rows=%d, want the two authored roster lines", len(result.Rows))
+	}
+	for index, row := range result.Rows {
+		if len(row.Attributes) != len(expectedAttributes) {
+			t.Fatalf("row %d carries %d attributes, want %d", index, len(row.Attributes), len(expectedAttributes))
+		}
+		for _, attribute := range expectedAttributes {
+			if _, ok := row.Attributes[attribute]; !ok {
+				t.Fatalf("row %d does not carry %s", index, attribute)
+			}
+		}
 	}
 	mapped := map[int64]observation{}
 	for _, row := range result.Rows {
-		if len(row) != len(expectedColumns) {
-			t.Fatalf("unexpected row width=%d", len(row))
-		}
-		id, idOK := row[0].(int64)
-		student, studentOK := row[1].(int64)
-		status, statusOK := row[3].(string)
+		id, idOK := row.Attributes[expectedAttributes[0]].(int64)
+		student, studentOK := row.Attributes[expectedAttributes[1]].(int64)
+		status, statusOK := row.Attributes[expectedAttributes[3]].(string)
 		if !idOK || !studentOK || !statusOK {
-			t.Fatalf("unexpected mapped row types: %T %T %T", row[0], row[1], row[3])
+			t.Fatalf("unexpected mapped row types: %T %T %T",
+				row.Attributes[expectedAttributes[0]], row.Attributes[expectedAttributes[1]], row.Attributes[expectedAttributes[3]])
 		}
 		if _, duplicate := mapped[id]; duplicate {
 			t.Fatalf("duplicate mapped roster_line_id=%d", id)
 		}
-		mapped[id] = observation{student, decimal(row[2]), status}
+		mapped[id] = observation{student, decimal(row.Attributes[expectedAttributes[2]]), status}
 	}
 	assertObservations("mapped query", mapped)
 
