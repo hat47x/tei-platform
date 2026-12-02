@@ -1,6 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import {createReadOnlyClient} from "../assets/client.mjs";
+import {createRuleDependencyClient} from "../assets/rule-dependency-client.mjs";
 
 test("each call carries explicit workspace ID without per-tab global selection", async () => {
   const seen = [];
@@ -54,7 +55,7 @@ test("rule dependency reads retain workspace, rule and snapshot identity", async
   const value = {effect: "read-only", reads: {rule: id},
     dependencyScope: "declared-direct-only", transitiveStatus: "unknown", snapshotFingerprint: "sha256:current"};
   const seen = [];
-  const client = createReadOnlyClient(async (...args) => {
+  const client = createRuleDependencyClient(async (...args) => {
     seen.push(args);
     return {ok: true, workspaceId: args[1], value};
   });
@@ -70,11 +71,11 @@ test("rule dependency reads retain workspace, rule and snapshot identity", async
     {ok: true, workspaceId: "workspace-1", value: {...value, transitiveStatus: "complete"}},
     {ok: true, workspaceId: "workspace-1", value: {...value, snapshotFingerprint: "sha256:stale"}},
   ]) {
-    const invalid = createReadOnlyClient(async () => response);
+    const invalid = createRuleDependencyClient(async () => response);
     assert.equal((await invalid.inspectRuleDependenciesAtSnapshot("workspace-1", id, "sha256:current")).failure.code,
       "INVALID_HOST_RESPONSE");
   }
-  const denied = createReadOnlyClient(async () => ({ok: false, failure: {code: "STALE_SNAPSHOT", message: "stale"}}));
+  const denied = createRuleDependencyClient(async () => ({ok: false, failure: {code: "STALE_SNAPSHOT", message: "stale"}}));
   assert.equal((await denied.inspectRuleDependenciesAtSnapshot("workspace-1", id, "sha256:current")).failure.code,
     "STALE_SNAPSHOT");
 });
