@@ -216,6 +216,49 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 				"value": presentRows("1"),
 			}, wantErr: true},
 		},
+		// tei.number.every-at-least is the mirror of every-at-most: the same
+		// row-against-row comparison with the inequality turned around. Equal
+		// to its floor counts as satisfying the lower bound.
+		"tei.number.every-at-least": {
+			{name: "every value at least its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2", "3"),
+				"floor": presentRows("1", "1", "1"),
+			}, want: validationeval.TriYes},
+			{name: "a value equal to its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("5"),
+				"floor": presentRows("5"),
+			}, want: validationeval.TriYes},
+			{name: "one value below its own floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("2", "1"),
+				"floor": presentRows("1", "2"),
+			}, want: validationeval.TriNo},
+			{name: "a later floor hides an earlier one", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("3", "4"),
+				"floor": presentRows("1", "10"),
+			}, want: validationeval.TriNo},
+			{name: "a row with no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+				"floor": presentRows("1"),
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+				"floor": presentRows("1"),
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {},
+				"floor": {},
+			}, want: validationeval.TriYes},
+			{name: "columns of different lengths", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2"),
+				"floor": presentRows("1"),
+			}, wantErr: true},
+			{name: "no value input", rows: map[string][]validationeval.NumberReading{
+				"floor": presentRows("1"),
+			}, wantErr: true},
+			{name: "no floor input", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1"),
+			}, wantErr: true},
+		},
 	}
 	multiInputWant := map[string][]struct {
 		name    string
@@ -233,6 +276,19 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "a negative limit", values: map[string]*big.Rat{"value": big.NewRat(-2, 1), "limit": big.NewRat(-1, 1)}, want: true},
 			{name: "no value input", values: map[string]*big.Rat{"limit": big.NewRat(10, 1)}, wantErr: true},
 			{name: "no limit input", values: map[string]*big.Rat{"value": big.NewRat(1, 1)}, wantErr: true},
+		},
+
+		// tei.number.at-least asks the mirror question: is the value at least
+		// its floor? Equality satisfies it, so value == floor is true. Its
+		// expectations come from the contract's own words, not from the run.
+		"tei.number.at-least": {
+			{name: "value above its floor", values: map[string]*big.Rat{"value": big.NewRat(11, 1), "floor": big.NewRat(10, 1)}, want: true},
+			{name: "value on its floor", values: map[string]*big.Rat{"value": big.NewRat(10, 1), "floor": big.NewRat(10, 1)}, want: true},
+			{name: "value below its floor", values: map[string]*big.Rat{"value": big.NewRat(1, 1), "floor": big.NewRat(10, 1)}, want: false},
+			{name: "a negative floor", values: map[string]*big.Rat{"value": big.NewRat(-1, 1), "floor": big.NewRat(-2, 1)}, want: true},
+			{name: "a negative value below a negative floor", values: map[string]*big.Rat{"value": big.NewRat(-3, 1), "floor": big.NewRat(-2, 1)}, want: false},
+			{name: "no value input", values: map[string]*big.Rat{"floor": big.NewRat(10, 1)}, wantErr: true},
+			{name: "no floor input", values: map[string]*big.Rat{"value": big.NewRat(1, 1)}, wantErr: true},
 		},
 
 		"tei.number.within": {
