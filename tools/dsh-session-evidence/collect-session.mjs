@@ -371,6 +371,39 @@ export function collectSession(logText, options = {}) {
   const sandboxModes = events.filter((e) => e.type === "sandbox/mode").map((e) => ({ seq: e.seq, ...e.data }));
   const approvalPolicies = events.filter((e) => e.type === "approval/policy").map((e) => ({ seq: e.seq, ...e.data }));
 
+  // Who raised the privilege, and by what. A mid-session change to
+  // danger-full-access is a fact a reviewer has to be able to attribute: the
+  // three mode events say what changed, but not who asked for it. Measured on
+  // session-cb952526 (2026-12-01): seq 425 approval/asked -> 426 allowed-once
+  // for a single `worktree add`, then seq 434 command/run with
+  // source.kind = "user" and args " danger-full-access", then 435/436/437 all
+  // three modes flip together, then 438 agent/inbox/spliced tells the model the
+  // policy changed. Recording the command ties the flip to its cause.
+  const permissionCommands = events
+    .filter((e) => e.type === "command/run")
+    .filter((e) => e.data?.name === "permission")
+    .map((e) => ({
+      seq: e.seq,
+      commandId: e.data?.commandId ?? null,
+      name: e.data?.name ?? null,
+      args: typeof e.data?.args === "string" ? e.data.args.trim() : null,
+      sourceKind: e.data?.source?.kind ?? null,
+    }));
+  const approvalEvidence = events
+    .filter((e) => e.type === "approval/asked" || e.type === "approval/decided")
+    .map((e) => ({
+      seq: e.seq,
+      phase: e.type === "approval/asked" ? "asked" : "decided",
+      approvalId: e.data?.id ?? null,
+      toolName: e.data?.toolName ?? null,
+      callId: e.data?.callId ?? null,
+      outcome: e.data?.outcome ?? null,
+    }));
+  const policyNotifications = events
+    .filter((e) => e.type === "agent/inbox/spliced")
+    .filter((e) => JSON.stringify(e.data ?? "").includes("approval policy"))
+    .map((e) => ({ seq: e.seq, target: e.data?.target ?? null }));
+
   const userMessages = events.filter((e) => e.type === "user/message").map((e) => {
     const text = (e.data?.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
     const bytes = Buffer.byteLength(text, "utf8");
@@ -600,6 +633,7 @@ export function collectSession(logText, options = {}) {
     agentPreset: session?.agentPreset ?? null,
     isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
+    permissionCommands, approvalEvidence, policyNotifications,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
     counts: {
