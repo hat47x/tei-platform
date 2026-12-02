@@ -910,3 +910,38 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 ### 16.5 次にこの代数を使う変更
 
 `tei.presence.every-present`・`tei.text.every-same-as` などの残るループも同じ畳み込みへ寄せられるが、**答えが変わらない置き換えを広げること自体には製品価値が無い。** 次に価値があるのは、`TriOr` を実際に必要とする演算子を一つ出荷することである（例：「いずれかの行が…」を問う `tei.presence.some-present`）。そのとき、この節の代数と真理表が設計の根拠になる。
+
+## 17. 2026年12月2日：比較の下側の出荷実装を足し、道⑤の数を揃える
+
+**結論**：`tei.number.at-least` と `tei.number.every-at-least` を出荷実装として足した。上側（`tei.number.at-most`・`tei.number.every-at-most`）は一件と行集合の両形があり、実DB試験も揃っていたが、**下側はどちらの形にも無かった**。下限を述べる規則は上側の実装で書けず、演算の左右を入れ替えて「上限」として書き直すしかなかった。
+
+**なぜ「すでに言えること」ではないか**：二値の比較としては `value >= floor` と `floor <= value` は同じ答えを返す。しかし宣言・例の表・診断は別の問いを名指す。下限を上限として書くと、(1) 宣言の入力名が `value`・`limit` になり、規則の本文が述べている「下限」と食い違う、(2) 例の表の期待を上側の意味で書くことになり、`absent as zero` の読み替えがどちらの入力に掛かるかも入れ替わる、(3) 診断と `operation-contract` の導出が「上限」として扱う。**同じデータについて別の問いを名指すことは、同じ答えを返すことと同じではない。**
+
+**足した形**（§8.4 の既存の欄だけを使い、新しい欄・新しい結果分類・新しい評価経路を足していない）:
+
+| 実装ID | 形 | 入力名 | 意味 | 反例 |
+| --- | --- | --- | --- | --- |
+| `tei.number.at-least` | 一件（`Numbers`） | `value`・`floor` | `value >= floor`。等号を含む | — |
+| `tei.number.every-at-least` | 行集合（`NumberRows`） | `value`・`floor` | すべての行で `value >= floor` | 自分の床を下回る行 |
+
+- **境界を含む**：床ちょうどの値は成立する。上側の `at-most` と対称である。
+- **除去の順序を上側と同じにする**：行集合形は、`present-without-value` の契約違反を全行について先に報告し、その後に比較する。見た反例が未読の行に隠れない（§8.1・§8）。
+- **列の長さを照合する**：二つの入力は同じ行の列なので、長さが違えば答えずにエラーにする。
+- **`absent as zero` を上側と同じに読む**：`Absent` を述べ、`zero` 以外の名前は拒否する。値がない行は読み替えが名指されたときだけ値になり、読んでいない行はその状態を保つ（§5・§8.7）。
+- **`refutes on some rows` との合成は既存の一箇所**（`decideRowScoped`）をそのまま使う。新しい合成規則を作っていない。
+
+**実PostgreSQLの行で確かめたこと**：受注1001の明細3行（quantity 2・0・5、unit_price 100・250・0）と受注1002の2行（3・12、100・250）について、`at-least` は `2 >= 100` 偽・`0 >= 250` 偽・`5 >= 0` 真、`3 >= 100` 偽・`12 >= 250` 偽になることを、Seedから手で決めた期待と照合した。行集合形は受注1001で2行が自分の床を下回るため関係全体が `not-satisfied`、受注1002も同様である。`cmd/tei/at_least_real_db_test.go` がこれを実CLI・実DBで固定し、`.github/workflows/tei-postgres-unrun-suites-ci.yml` の `paths:`（2か所）・整形・実行・`required=` に名指されている。
+
+**実装から独立した期待を三層に置いた**：
+
+| 層 | 試験 | 何を独立に決めたか |
+| --- | --- | --- |
+| 実装の意味 | `operator_selection_test.go` の期待値表 | 二つの値の組と答えを定義から手で書き、未読・値なし・列長不一致・入力欠落を含める |
+| 製品の入口 | `cmd/tei/validate_at_least_rule_test.go` | 例の表の答えを手で決め、`tei validate` が選択した実装と照合する。期待だけを変えた表は `TEI_OPERATOR_IMPLEMENTATION_MISMATCH` で拒否する |
+| 実DBの行 | `cmd/tei/at_least_real_db_test.go` | Seedの行から答えを決め、実PostgreSQLの行に対する `perRow`・`perRelation` を照合する |
+
+**変異で確かめたこと**：一件形の比較を `>=` から `<=` へ、行集合形を `<` から `>` へ変えると、三層すべてが落ちる。実DB試験では受注1002の関係全体の答えが `satisfied` に変わり、手で決めた期待と食い違う。**実装を変えても試験が通る経路は無い。**
+
+**この変更が変えないもの**：上側の `at-most` 族、`within` 族、他の型（`date`・`text`・`truth`・`any`・`presence`）の実装と試験、`Coverage` と `refutes on some rows` の合成規則、`absent as` の決定（§8.7）。新しい欄・新しい言語語・新しい評価経路・第二のExpected正本・専用Hostは足していない。
+
+**確かめていないこと**：`operation-contract` と `rule-constraint-plan` が新しい実装IDから何を導出するかは確認していない。下限と上限を一度に述べる記法（`floor <= value <= ceiling` を一つの演算子で）は無く、`within` を2入力に縮める案も採っていない。Studio画面と生成Webでの表示は未確認である。
