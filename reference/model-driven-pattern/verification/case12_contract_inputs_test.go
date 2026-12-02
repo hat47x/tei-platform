@@ -48,7 +48,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. A caller that omits the declared input is refused before any write.
-	if _, err := collectionRequestFromInputs(shape, map[string]string{}, nil, "Algebra I"); err == nil {
+	if _, err := collectionRequestFromInputs(shape, 1, map[string]string{}, nil, "Algebra I"); err == nil {
 		t.Fatalf("a caller that stated no digest was accepted although the contract requires one")
 	}
 
@@ -62,7 +62,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 
 	// 2. A caller that states the current digest saves.
 	current := readDetailDigest(t, reader, 1)
-	request, err := collectionRequestFromInputs(shape, map[string]string{
+	request, err := collectionRequestFromInputs(shape, 1, map[string]string{
 		shape.DigestInput:           current,
 		"school.course.course_name": "Algebra",
 	}, []enrollmentRow{
@@ -88,7 +88,7 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 
 	// 3. A caller that states the digest it read BEFORE the save conflicts: the
 	// name from the contract is enough to carry the guard through to the adapter.
-	staleRequest, err := collectionRequestFromInputs(shape, map[string]string{
+	staleRequest, err := collectionRequestFromInputs(shape, 1, map[string]string{
 		shape.DigestInput:           current, // the pre-save digest, now stale
 		"school.course.course_name": "Algebra I",
 	}, []enrollmentRow{

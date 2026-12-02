@@ -37,7 +37,7 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 		}
 		seen[cmd.Name] = true
 	}
-	for _, name := range []string{"validate", "world", "source-index", "inspect", "trace", "plugin-lock", "plugin-resolve"} {
+	for _, name := range []string{"validate", "world", "source-index", "inspect", "inspect-rule-dependencies", "trace", "plugin-lock", "plugin-resolve"} {
 		if !seen[name] {
 			t.Fatalf("discovery omitted %q", name)
 		}
@@ -168,6 +168,13 @@ func TestDiscoverySchemaVersionsMatchActualResponses(t *testing.T) {
 			t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 		}
 		assertAdvertisedVersion(t, "inspect", decode(t, &out))
+	})
+	t.Run("inspect-rule-dependencies", func(t *testing.T) {
+		var out bytes.Buffer
+		if code, err := ruleDependenciesJSONSelected(&out, root, "", "semantic-validation", "sales.order.lines.line_number_unique", "", 0); err != nil || code != 0 {
+			t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+		}
+		assertAdvertisedVersion(t, "inspect-rule-dependencies", decode(t, &out))
 	})
 	t.Run("view", func(t *testing.T) {
 		var out bytes.Buffer

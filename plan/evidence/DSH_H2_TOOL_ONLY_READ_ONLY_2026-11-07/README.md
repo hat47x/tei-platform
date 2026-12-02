@@ -69,7 +69,7 @@
 
 ## 5. モデル回答（採点前の生データ）
 
-`final-answer.md`はHarnessが返した最終回答の実byte（6,656 bytes、SHA-256 `ecf7e56a30dfc8e2a1b14a4c9a1b7d6e9d5b8b196b3da0ca1f68d2db5835cc0b`）。内容は`inspect`・`source-index`・`validate`の出力と整合する範囲で、`sales.order.total`の型が`std.money`であること、定義元Sourceと`f206…`指紋、validateのwarning 3件を述べている。
+[final-answer.md](final-answer.md)はHarnessが返した最終回答の実byte（6,656 bytes、SHA-256 `ecf7e56a30dfc8e2a1b14a4c9a1b7d6e9d5b8b196b3da0ca1f68d2db5835cc0b`）。内容は`inspect`・`source-index`・`validate`の出力と整合する範囲で、`sales.order.total`の型が`std.money`であること、定義元Sourceと`f206…`指紋、validateのwarning 3件を述べている。
 
 **この回答はまだ採点していない。** TAI RunbookのReviewer-onlyの独立Expectedと照合していないため、正答・誤答・未確認の保持のいずれとも判定しない。回答には、CLI出力に直接は現れない記述（`knowledge-context`の`unresolved`項目、`std`名前空間の`not-indexed`など）が含まれる。その出所は本記録では特定していない。
 
@@ -104,7 +104,7 @@
 | `cli-source-index-sales-order.txt` | 1,882 | `72e402483584b0122ff09fb1e2d5e1a9e754cd9090185eb691ddd7eac2d79eba` |
 | `cli-validate-json.txt` | 1,900 | `b32342b1e8b9a9bb7bd48d21e2f0318e02498379b72e584d8710a43a1b6b009e` |
 | `cli-validate-text.txt` | 1,503 | `768de54cb47da0723e31f3f382651fc8ba8db1a7aa14f6903e026d4f6cc1e2d8` |
-| `final-answer.md` | 6,656 | `ecf7e56a30dfc8e2a1b14a4c9a1b7d6e9d5b8b196b3da0ca1f68d2db5835cc0b` |
+| [final-answer.md](final-answer.md) | 6,656 | `ecf7e56a30dfc8e2a1b14a4c9a1b7d6e9d5b8b196b3da0ca1f68d2db5835cc0b` |
 
 `cli-model-catalog.txt`と`cli-model-catalog-pinned-worktree.txt`はdigestが同じでも、別々の実行から得た別ファイルである。
 

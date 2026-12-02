@@ -76,6 +76,8 @@ W0実測値とも同一（同一物理rootの実証）。
 
 ## 5. 比較適格性（SK-02 Checker）と独立採点
 
+採点票は `expected-and-scoring.reviewer-only.md` ([採点票](expected-and-scoring.reviewer-only.md)) に置きます。reviewer-only のため本文から要約・転載せず、原票だけを参照します。
+
 `trial-group.json` をTAI SK-02 Checker（`evaluations/tools/check-sk02-pair-eligibility.cjs`、
 origin/main版）で分類（`--task-file` に固定Task実byteを渡してprompt digest照合）:
 

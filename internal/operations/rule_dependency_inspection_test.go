@@ -176,6 +176,45 @@ func TestValidateRuleDependencyProjectionRejectsInconsistentProviderResponse(t *
 	}
 }
 
+// A Provider can make the declaration, reference and artifact agree on a
+// false location. Agreement alone must not qualify an absolute or
+// noncanonical path for the public read-only projection.
+func TestValidateRuleDependencyProjectionRejectsNoncanonicalSourcePath(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	ruleID := core.CanonicalID("sales.order.lines.line_number_unique")
+	for _, candidate := range []string{
+		"/private/validation.tei",
+		"C:/private/validation.tei",
+		"../private/validation.tei",
+		"semantic/../validation.tei",
+		`semantic\sales\validation.tei`,
+		" semantic/sales/validation.tei ",
+	} {
+		t.Run(candidate, func(t *testing.T) {
+			value, err := ReadWorkspaceRuleDependencies(root, ruleID, InspectOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := value.Direct.Declaration.ArtifactPath
+			value.Direct.Declaration.ArtifactPath = candidate
+			for i := range value.Inspection.Sources.References {
+				if value.Inspection.Sources.References[i].ArtifactPath == original {
+					value.Inspection.Sources.References[i].ArtifactPath = candidate
+				}
+			}
+			for i := range value.Inspection.Sources.Artifacts {
+				if value.Inspection.Sources.Artifacts[i].Path == original {
+					value.Inspection.Sources.Artifacts[i].Path = candidate
+				}
+			}
+			if err := ValidateRuleDependencyProjection(ruleID, value); err == nil ||
+				err.Error() != "rule dependency service returned a noncanonical Source path" {
+				t.Fatalf("expected a masked path rejection, got %v", err)
+			}
+		})
+	}
+}
+
 func TestValidateOperatorReadBindings(t *testing.T) {
 	// Source order intentionally differs from the projected signature order.
 	// The Rule declares a literal and an attribute with an absent policy.

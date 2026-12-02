@@ -42,6 +42,11 @@ TEIでは、案件固有のデータモデルを含む分野固有の知識（�
 
 - [コアの管理領域](core/README.md)
 - [プラグインの管理領域](plugins/README.md)
+- [実行できる例](examples/README.md)
+- [上位文書（価値・将来像・原則）](product/README.md)
+- [製品要求](requirements/README.md)
+- [参照実装と参照Workspace](reference/README.md)
+- [開発用ツール](tools/README.md)
 - [サブプロジェクト化の設計判断](plan/adr/0033-core-and-plugin-subprojects.md)
 
 ## まず動かす
@@ -53,7 +58,7 @@ go test ./...
 go run ./cmd/tei validate -workspace reference/workspace
 ```
 
-詳しくは[使い始める](docs/getting-started.md)をご覧ください。
+小さい例から順に試す場合は[実行できる例](examples/README.md)をご覧ください。詳しくは[使い始める](docs/getting-started.md)をご覧ください。
 
 ## Studio PoC の読み取り機能
 

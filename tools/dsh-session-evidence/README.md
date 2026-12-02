@@ -105,3 +105,51 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   `&&`・`||`の右側は左の成否で実行されない（実行されなかった場合も1件と数える）、
   `|`の両側で別のCLIを起動する形も2件と数える。引用符の中のTEI（引数の文字列）は
   トークン化で区切りにならないため、`echo`等の印刷命令以外の引数に現れる形は未対応
+
+## Session棚卸し（`inventory-sessions.mjs`、#4450）
+
+同じリポジトリへ同時に何十ものSessionが向かう運用で、**他のSessionが何を進めているかを
+作業選定の前に読む**ための読み取り専用ツールです。書き込み・排他取得・ロックはしません。
+
+```bash
+# 直近2時間に動いたSession（既定）
+node tools/dsh-session-evidence/inventory-sessions.mjs
+
+# このworkspaceのSessionだけを、機械可読で
+node tools/dsh-session-evidence/inventory-sessions.mjs --cwd "$PWD" --json
+
+# age列だけ基準を変える（0は「期間で絞らない」）
+node tools/dsh-session-evidence/inventory-sessions.mjs --active-within 0
+```
+
+読み取り先はDSHがSession一覧のために持つ投影キャッシュ
+（`$DSH_HOME/storages/session_projcache/sessions/*.json`）で、Session Logは展開しません。
+
+| 判断 | 実測（2026-12-02、1台） |
+| --- | --- |
+| なぜ投影キャッシュか | Session Logを全frame展開すると最大のSessionで67MB・69,778 frame・**98秒**。投影キャッシュは857ファイルを読んで**6.3秒**（うち読取り6.3秒、JSON解析143ms、選別1ms） |
+| 形式の前提 | 857ファイルすべて`version: 7`、解析失敗**0**、`workingDirectory`欠落**0** |
+| `lastMessageTime` | 857件中**366件で欠落**。欠落は「活動していない」ではなく「DSHが時計を書いていない」ので、その場合だけ投影ファイルのmtimeで補い、`lastMessageAt: null`と`activityState`を別に返す |
+
+**投影キャッシュはDSHの内部構造であり、公開された契約ではありません。** そのため、版は
+**読む前に検査します**。`version` が `SUPPORTED_PROJECTION_VERSION`（現在 **7**）でない投影は
+`projection-unsupported-version` として読まず、版ごとの件数を `counts.unsupportedVersions` に
+分けて数えます。**「7だった」は測定日の事実であり、検査が無ければ明日も7である保証はありません。**
+版を無視して読むと、行の名前が変わっただけで全Sessionが「ゴール無し」に見えます。
+
+終了コードは、**読めた量と読めなかった量を区別できるように**分けています。
+
+| 終了コード | 意味 |
+| --- | --- |
+| `0` | 全件読めた |
+| `2` | 引数の誤り |
+| `3` | キャッシュを読めない、または**1件も読めなかった**（空のworkspaceではない） |
+| `4` | 一部だけ読めた。表は出るが、**欠けた行を「無い」と読ませない** |
+
+`--home`の取り違えは3で「空のworkspace」と区別します。`present`・`absent`・`unreadable`の
+3語で「対象が無い」と「自分が読めていない」を分けるのも同じ理由です。潰すと
+「静かなworkspace」に見えます（[開発知識 §4](../../docs/agent-knowledge.md#4-再利用知識の索引)）。
+
+このツールが示すのは**DSHが最後に記録した内容**だけです。Sessionが idle か、終わったか、
+健全かは判定しません。作業の重複を防ぐには、この一覧と開いているPR・Issueを突き合わせます
+（[重複PRの走査](../reference-pr-duplicate-scan/README.md)）。

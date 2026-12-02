@@ -1,0 +1,5 @@
+Restore the one-sentence refusal
+  -> FAIL: the refusal does not name "write"
+  -> FAIL: the refusal does not name "read-only"
+  -> FAIL: the two members are still one sentence
+  -> FAIL: the refusal does not name the schema it read
