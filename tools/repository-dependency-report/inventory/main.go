@@ -33,6 +33,7 @@ type inventory struct {
 	Scope         string          `json:"scope"`
 	NotObserved   []string        `json:"notObserved"`
 	GoModules     []string        `json:"goModulePaths"`
+	ModuleNames   []moduleName    `json:"goModuleNameCandidates"`
 	GoSources     []goSource      `json:"goSources"`
 	GoImports     *[]goImportFile `json:"goImports,omitempty"`
 	WorkflowFiles int             `json:"workflowFiles"`
@@ -83,12 +84,17 @@ func collectWithImports(root string, includeImports bool) (inventory, error) {
 	if err != nil {
 		return inventory{}, err
 	}
+	moduleNames, err := observeModuleNames(root, head, modules)
+	if err != nil {
+		return inventory{}, err
+	}
 	r := inventory{
+		ModuleNames: moduleNames,
 		GoModules:   modules,
 		GoSources:   sources,
 		Schema:      "tei.repository.tool-inventory/v1",
 		Commit:      head,
-		Scope:       "committed Git tree (replacement objects disabled); tools top-level entries; relative README table-link targets; direct workflow YAML literal path candidates; regular tracked go.mod paths and lexical Go source ownership",
+		Scope:       "committed Git tree (replacement objects disabled); tools top-level entries; relative README table-link targets; direct workflow YAML literal path candidates; regular tracked go.mod paths, module name candidates and lexical Go source ownership",
 		NotObserved: []string{"runtime invocation", "workflow execution and path-filter semantics", "Go import and effective module selection", "dynamic or external consumers", "product maturity and lifecycle decisions"},
 		Assets:      []asset{},
 		References:  []reference{},

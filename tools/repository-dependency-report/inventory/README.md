@@ -31,3 +31,7 @@ go run ./tools/repository-dependency-report/inventory -root . -go-imports > /tmp
 ```
 
 `goImports` は明示指定時だけ出力します。固定treeが指す通常のGo blobを `git cat-file --batch` で一括取得し、Go標準パーサの ImportsOnly でimport文字列と物理行を記録します。`//line`による行の読み替えは行いません。各sourceは `parsed-imports` または `parse-error` を持ち、後者を「参照なし」と解釈しません。Git読取り失敗は全体のエラーです。現実装は一括取得したblobをメモリに置くため、大規模repoのピークメモリと時間は未計測です。Goモジュール宣言・実効解決・build tag・go:embed・配布物からの物理除外・実行利用はまだ観測しません。CLI/MCP/Studioの共通投影や既存architecture-checkを置き換えるものではありません。
+
+### モジュール名の候補
+
+`goModuleNameCandidates` は固定コミットの通常の go.mod から単一行の module 宣言を限定的に抽出します。引用符付き表記にも対応し、`literal-candidate`、`not-found`、`unsupported`、`ambiguous` を区別します。go.mod全体の文法検証ではなく、ブロック内の記述なども誤候補になり得ます。実効的なモジュール解決は引き続き未観測です。新規依存ライブラリは追加しません。
