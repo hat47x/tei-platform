@@ -1,6 +1,6 @@
 ﻿import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
-import {createRuleDependencyClient} from "./rule-dependency-client.mjs";
+import {createRuleDependencyClient, ruleDependencyRows} from "./rule-dependency-client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
 
@@ -9,6 +9,7 @@ const ruleAPI = createRuleDependencyClient((name, ...args) => Call.ByName(name, 
 const workspace = document.querySelector("#workspace");
 const state = document.querySelector("#state");
 const output = document.querySelector("#output");
+const ruleDependencyResult = document.querySelector("#rule-dependency-result");
 const xeadPath = document.querySelector("#xead-path");
 const observeButton = document.querySelector("#observe");
 const previewState = document.querySelector("#preview-state");
@@ -41,6 +42,7 @@ const actions = ["catalog", "validate", "inspect", "rule-dependencies", "rule-de
 let ruleObservation = null;
 
 function display(label, response) {
+  ruleDependencyResult.replaceChildren();
   state.textContent = response.ok ? label + "：Operation応答（診断の有無は結果を参照）"
     : label + "：" + response.failure.code;
   output.textContent = JSON.stringify(response, null, 2);
@@ -204,6 +206,7 @@ function updateOperationButtons() {
 }
 function invalidateOperation() {
   operationScope.reset();
+  ruleDependencyResult.replaceChildren();
   ruleObservation = null;
   operationBusy = false;
   state.textContent = "";
@@ -271,6 +274,8 @@ for (const action of actions) {
     if (recheck && (!ruleObservation || ruleObservation.workspaceID !== id || ruleObservation.ruleID !== subjectID)) return;
     const expected = recheck ? ruleObservation.snapshot : undefined;
     ruleObservation = null;
+    ruleDependencyResult.replaceChildren();
+    output.textContent = "";
     operationBusy = true;
     updateOperationButtons();
     state.textContent = "実行中…";
@@ -283,6 +288,19 @@ for (const action of actions) {
     }, (response) => {
       display(action.id, response);
       if (ruleRead && response.ok) {
+        const table = document.createElement("table");
+        const caption = document.createElement("caption");
+        caption.textContent = "規則の宣言済み直接依存";
+        table.appendChild(caption);
+        const body = document.createElement("tbody");
+        for (const [label, value] of ruleDependencyRows(response.value)) {
+          const row = document.createElement("tr");
+          text(row, "th", label).scope = "row";
+          text(row, "td", value);
+          body.appendChild(row);
+        }
+        table.appendChild(body);
+        ruleDependencyResult.appendChild(table);
         ruleObservation = {workspaceID: id, ruleID: subjectID, snapshot: response.value.snapshotFingerprint};
         state.textContent = "規則の宣言済み直接依存（推移依存は未確認・実読取や編集権限ではありません）";
       }
