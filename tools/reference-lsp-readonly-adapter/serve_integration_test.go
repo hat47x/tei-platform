@@ -209,9 +209,17 @@ func TestIntegrationOrderFileHover(t *testing.T) {
 
 // TestDidOpenOutsideWorkspaceIgnored checks a URI outside the fixed Workspace
 // is ignored: no document is stored and no diagnostics are sent.
+//
+// The outside path is built from the Workspace's own root, not from a
+// Windows-only literal: on Linux `D:/somewhere/...` is not an absolute path, so
+// it would be joined onto the Workspace and read as inside instead of escaping
+// it. The test has to fail on every platform when the Workspace boundary is not
+// enforced, so the escape is spelled in a way that is outside the root wherever
+// it runs.
 func TestDidOpenOutsideWorkspaceIgnored(t *testing.T) {
-	s := &server{workspace: workspaceRoot(t), docs: map[string]*document{}}
-	outside := fileURI("D:/somewhere/else/other.tei")
+	root := workspaceRoot(t)
+	s := &server{workspace: root, docs: map[string]*document{}}
+	outside := fileURI(filepath.Join(root, "..", "outside-the-workspace", "other.tei"))
 	open := mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": outside, "version": 1, "text": "x"}})
 	if notes := s.didOpen(open); len(notes) != 0 {
 		t.Fatalf("didOpen outside Workspace emitted diagnostics: %v", notes)
@@ -238,9 +246,13 @@ func TestRelativeURIVariants(t *testing.T) {
 	if _, ok := s.relativeURI("http://example.com/a.tei"); ok {
 		t.Fatalf("http URI was accepted")
 	}
-	// A path escaping the Workspace is refused.
-	if _, ok := s.relativeURI("file:///D:/GIT/hat47x/tei-wt-lsp/REFERENCE_OUTSIDE/x.tei"); ok {
-		t.Fatalf("escaping URI was accepted")
+	// A path escaping the Workspace is refused. The escape is written relative to
+	// the Workspace's own root so it is outside on every platform: a Windows-only
+	// literal such as `D:/...` is not absolute on Linux and would be joined onto
+	// the Workspace, making the test pass although nothing was refused.
+	escape := fileURI(filepath.Join(root, "..", "REFERENCE_OUTSIDE", "x.tei"))
+	if _, ok := s.relativeURI(escape); ok {
+		t.Fatalf("escaping URI was accepted: %s", escape)
 	}
 }
 
