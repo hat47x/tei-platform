@@ -40,3 +40,12 @@ data Scene {
     attribute firstTick type game.tick required
     attribute lastTick type game.tick
 }
+
+// One recorded run: the scenes it covered and the events it produced. The
+// relation is what makes a question about the whole event stream expressible;
+// a rule over one record can only ask about that record.
+data Run {
+    attribute runId type std.identifier required immutable
+    relation scenes to game.scene many
+    relation events to game.world_event many
+}

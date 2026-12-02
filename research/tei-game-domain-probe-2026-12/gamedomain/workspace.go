@@ -105,6 +105,11 @@ type Record struct {
 	Data    string
 	Values  map[string]*big.Rat
 	TextVal map[string]*string
+	// Relations holds, per relation Canonical ID, the rows of that relation.
+	// A nil slice is a relation nobody read; an empty non-nil slice is a
+	// relation that was read and has no rows. The two answer differently, so
+	// the probe keeps them apart.
+	Relations map[string][]Record
 }
 
 // Decision is the product evaluator's answer for one rule and one record.
@@ -189,10 +194,99 @@ func (s *recordSource) ReadNumber(attribute core.CanonicalID) (validationeval.Nu
 }
 
 func (s *recordSource) ReadRelationKeys(relation, attribute core.CanonicalID) (validationeval.RelationReading, error) {
-	// The export states the actors of a snapshot, not the keys of a relation,
-	// so a rule over a relation is refused rather than read as an empty one.
-	return validationeval.RelationReading{}, fmt.Errorf(
-		"the export states no keys for relation %s; the probe does not read it as empty", relation)
+	rows, read := s.relationRows(relation)
+	if !read {
+		// A relation the record does not hold was not read. The probe does not
+		// read it as an empty relation.
+		return validationeval.RelationReading{}, fmt.Errorf(
+			"the record holds no rows for relation %s; the probe does not read it as empty", relation)
+	}
+	_ = attribute
+	reading := validationeval.RelationReading{Coverage: validationeval.CoverageComplete, Keys: make([]validationeval.KeyReading, 0, len(rows))}
+	for index, row := range rows {
+		if row.Values == nil && row.TextVal == nil {
+			return validationeval.RelationReading{}, fmt.Errorf(
+				"row %d of relation %s holds nothing to key", index, relation)
+		}
+		reading.Keys = append(reading.Keys, validationeval.KeyReading{State: validationeval.ValuePresent, Key: fmt.Sprintf("%s#%d", relation, index)})
+	}
+	return reading, nil
+}
+
+// ReadRelationNumbers reads one number attribute over every row of a relation.
+//
+// A row that holds no value for the attribute answers ValueNull, a row that
+// holds a value answers ValuePresent, and a row nobody filled answers
+// ValueNotFetched. The coverage is complete because the export states every
+// row the probe was given; whether the engine exported every row it has is a
+// different question the export cannot answer, and the probe does not claim it.
+func (s *recordSource) ReadRelationNumbers(relation, attribute core.CanonicalID) (validationeval.NumberRowsReading, error) {
+	rows, read := s.relationRows(relation)
+	if !read {
+		return validationeval.NumberRowsReading{}, fmt.Errorf(
+			"the record holds no rows for relation %s; the probe does not read it as empty", relation)
+	}
+	out := validationeval.NumberRowsReading{Coverage: validationeval.CoverageComplete, Rows: make([]validationeval.NumberReading, 0, len(rows))}
+	for _, row := range rows {
+		value, ok := row.Values[string(attribute)]
+		if !ok {
+			out.Rows = append(out.Rows, validationeval.NumberReading{State: validationeval.ValueNotFetched})
+			continue
+		}
+		if value == nil {
+			out.Rows = append(out.Rows, validationeval.NumberReading{State: validationeval.ValueNull})
+			continue
+		}
+		out.Rows = append(out.Rows, validationeval.NumberReading{State: validationeval.ValuePresent, Value: new(big.Rat).Set(value)})
+	}
+	return out, nil
+}
+
+// ReadRelationPresence answers whether every row of a relation holds a value
+// for one attribute. It is the row form of ReadPresence and reports the same
+// three states a single record reports.
+func (s *recordSource) ReadRelationPresence(relation, attribute core.CanonicalID) (validationeval.PresenceRowsReading, error) {
+	rows, read := s.relationRows(relation)
+	if !read {
+		return validationeval.PresenceRowsReading{}, fmt.Errorf(
+			"the record holds no rows for relation %s; the probe does not read it as empty", relation)
+	}
+	out := validationeval.PresenceRowsReading{Coverage: validationeval.CoverageComplete, Rows: make([]validationeval.PresenceReading, 0, len(rows))}
+	for _, row := range rows {
+		out.Rows = append(out.Rows, presenceOf(row, string(attribute)))
+	}
+	return out, nil
+}
+
+// relationRows returns the rows of one relation, and whether the record holds
+// that relation at all.
+//
+// A key that is absent from the map, and a key whose slice is nil, are both "not
+// read": a caller that builds a Record and leaves the relation out has not told
+// the probe the relation is empty, and reading that as empty would answer
+// "every row holds a value" about no rows at all. An empty non-nil slice is a
+// relation that was read and has no rows, which is a different state.
+func (s *recordSource) relationRows(relation core.CanonicalID) ([]Record, bool) {
+	rows, present := s.record.Relations[string(relation)]
+	if !present || rows == nil {
+		return nil, false
+	}
+	return rows, true
+}
+func presenceOf(row Record, attribute string) validationeval.PresenceReading {
+	if value, read := row.Values[attribute]; read {
+		if value == nil {
+			return validationeval.PresenceReading{State: validationeval.ValueNull}
+		}
+		return validationeval.PresenceReading{State: validationeval.ValuePresent}
+	}
+	if value, read := row.TextVal[attribute]; read {
+		if value == nil {
+			return validationeval.PresenceReading{State: validationeval.ValueNull}
+		}
+		return validationeval.PresenceReading{State: validationeval.ValuePresent}
+	}
+	return validationeval.PresenceReading{State: validationeval.ValueNotFetched}
 }
 
 // ReadPresence answers from the same values the number reading uses: a record
@@ -250,7 +344,9 @@ func (s *recordSource) ReadAny(attribute core.CanonicalID) (validationeval.AnyRe
 }
 
 var (
-	_ validationeval.StatefulSource         = (*recordSource)(nil)
-	_ validationeval.StatefulPresenceSource = (*recordSource)(nil)
-	_ validationeval.StatefulAnySource      = (*recordSource)(nil)
+	_ validationeval.StatefulSource            = (*recordSource)(nil)
+	_ validationeval.StatefulPresenceSource    = (*recordSource)(nil)
+	_ validationeval.StatefulAnySource         = (*recordSource)(nil)
+	_ validationeval.StatefulRowNumberSource   = (*recordSource)(nil)
+	_ validationeval.StatefulPresenceRowSource = (*recordSource)(nil)
 )
