@@ -57,6 +57,33 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 
 `NewCanonicalActionAuthorizer` は既に `link.PrincipalID` と検証済みprincipalを比較している。**第二のprincipal照合を足していない**。既存Boundを再利用した。
 
+### 3.1.1 B2Cの読み取り経路 — `consumer_route.go`
+
+B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalActionAuthorizer`）は結び付けを業務subjectへ解決して `security.authorize` を呼ぶが、消費者には業務subjectが無い。消費者へ業務subjectを作り出すと、その人が持たない業務権限を与えることになる。そこでB2Cを**別の境界**として表す。
+
+`ConsumerRoute.Read` が保証すること：
+
+| 保証 | 理由 |
+| --- | --- |
+| `principal-only` の結び付けだけを扱う | `business-subject` の結び付けは実行エラーで拒否する。消費者経路から業務subjectへ届くことが、まさに防ぎたい混同である |
+| 検証済みprincipalと結び付けのprincipalが一致する | 消費者は自分のデータだけを読む |
+| 不在・失効・期限切れは区別しない一つの拒否 | 存在を漏らさない。errorにしない |
+| Ownerのscopeコールバックを必須にする | 既定scopeを発明しない |
+
+`ConsumerRoute.Read` が**しないこと**：消費者が何を読めるかは決めない。行・列Scopeは #1656、開示は #2516 のOwnerである。この境界は、実際に検証されたprincipalをOwnerへ渡すだけである。認証もしない。Membershipを作らない。
+
+**独立Expected**（`consumer_route_test.go`）：
+
+| ID | 入力 | 期待 |
+| --- | --- | --- |
+| CR-01 | `principal-only` の消費者 | linked。Ownerへ業務subjectを含まないprincipalが渡る |
+| CR-02 | `business-subject` の結び付け | 実行エラー。Ownerを呼ばない |
+| CR-03 | 別principalの結び付け | 実行エラー。Ownerを呼ばない |
+| CR-04 | 不在・失効・`NotAfter`ちょうど・超過 | 四つとも`Linked=false`、errorでない。principalもscopeも漏れない |
+| CR-05 | 保存先障害 / Ownerのscope障害 | 実行エラー。拒否にしない |
+| CR-06 | ctx・store・clock・Owner scope・検証済みprincipalの欠落 | 保存先を読む前に拒否 |
+| CR-07 | 同じ保存先で、B2B経路は従業員に業務subjectを返し、B2C経路は消費者を扱い従業員を拒否する | 二つの経路が同じ保存先から正反対の正しい結論を出す |
+
 ### 3.2 作成と取り消し（ユーザー管理側）— `provision.go`
 
 結び付けを作る操作は、**誰かの決定としてのみ**存在する。`Provision` は次を要求する。
@@ -151,7 +178,7 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 - 監査記録の保存期間・改ざん不能性・署名。**未実装**（[#2845](https://github.com/hat47x/tei-platform/issues/2845)のOwner）。
 - 結び付けをしてよいかのAuthorityの判断（誰がIdPの主体を他人の業務subjectへ結び付けてよいか）。この層は`Actor`と`Basis`を要求するだけで、その値の真正性を検証しない。**呼出側の現在の権限が決める**。
 - 実Host（`net/http`）から実Session・実CSRF・実Cookieを伴うE2E。**NOT RUN**。
-- B2Cの消費者Read経路（[#1656](https://github.com/hat47x/tei-platform/issues/1656)行・列Scope、[#2516](https://github.com/hat47x/tei-platform/issues/2516)開示）。**この文書の範囲外**。`NewResolvedSubjectLinks` はB2Cで「業務subjectを渡さない」ことだけを保証し、消費者へ何を返すかは決めない。
+- B2Cの消費者Read経路（[#1656](https://github.com/hat47x/tei-platform/issues/1656)行・列Scope、[#2516](https://github.com/hat47x/tei-platform/issues/2516)開示）。`ConsumerRoute`（§3.1.1）は**消費者のprincipal-only経路を分離し、業務subjectを渡さないこと**を合成試験で固定した。ただし**消費者が何を読めるかは決めていない**。行・列Scopeと開示はOwnerのままであり、実DB・実HTTP・実ブラウザでの消費者Readは**NOT RUN**。
 - 資格情報の期限・鍵更新・再認証（[#5840](https://github.com/hat47x/tei-platform/issues/5840)）。**未実装**。
 - 委任・再委任の深さと連鎖失効（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。**未実装**。
 - Tenantの決定。この境界はTenantを知らない。TenantはHostが検証済み資格情報から決め、要求本文から決めないという既存方針（[SUI ADR-0063](SUI_MIGRATION_EXTENSION_AND_SPLIT_DESIGN_2026-10.md) D8）のままである。
@@ -159,6 +186,6 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 ## 6. 次の最小差分
 
 1. **B2B**: `Ledger` をPostgreSQL 1表へ写す。三つ組の一意制約（`revoked = false` の部分一意索引）、`revoked`/`not_after`、作成・取り消しの単一トランザクション。解決のTestは既にあるので、保存先のConformanceだけを足す。
-2. **B2C**: 同じ`Link`型で`principal-only`の結び付きを保存し、Hostで`ComposeBusinessSubjectLinks`を選ばない構成を、実Host 1経路で試す。
+2. **B2C**: `ConsumerRoute` を実HTTP経路へ1本だけ接続する。Hostのセッション検証から `ConsumerRoute.Read` を呼び、Ownerのscopeコールバックに [#1656](https://github.com/hat47x/tei-platform/issues/1656) の行・列Scopeを渡す。合成のOwnerではなく実ProviderのReadへ繋ぐ。**まだ未接続**。
 3. **外部IdP**: OIDC RP 1方式を選び、Issuer/JWKS/exp/aud/azpの負例（#3412 AP-03）を合成ではなく実IdPで確認する。ここで初めて `Issuer` が「検証済み」の意味を持つ。
 4. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。
