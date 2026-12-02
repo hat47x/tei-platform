@@ -98,8 +98,8 @@ test("control and role vocabularies are the ones the Go derivation emits", () =>
   assert.deepEqual([...CONTROL_KINDS], ["text", "number", "date", "datetime-local", "time", "checkbox", "detail-set"]);
   assert.deepEqual([...FIELD_ROLES], ["detail-set", "detail-digest"]);
   assert.deepEqual([...AUTONOMY_CLASSES], ["unattended", "attended"]);
-  assert.ok(OPERATION_KINDS.includes("save-collection"));
-  for (const kind of ["create", "update", "delete"]) {
+  assert.ok(OPERATION_KINDS.includes("save_collection"));
+  for (const kind of ["create", "update", "delete", "save_collection"]) {
     assert.ok(WRITE_KINDS.includes(kind), kind);
   }
   for (const kind of ["list", "read"]) {
@@ -313,7 +313,7 @@ test("form plan refuses an unknown control, an unknown role and a duplicated fie
 
 test("form plan refuses a detail set rendered as a scalar", () => {
   const plan = planOperationForm(createForm({
-    kind: "save-collection",
+    kind: "save_collection",
     fields: [{name: "lines", label: "明細", control: "text", role: "detail-set"}],
   }));
   assert.equal(plan.ok, false);
@@ -322,16 +322,17 @@ test("form plan refuses a detail set rendered as a scalar", () => {
 
 test("form plan carries a detail set into its own group", () => {
   const plan = planOperationForm(createForm({
-    kind: "save-collection",
+    kind: "save_collection",
     target: "sales.order",
     fields: [
       {name: "order_id", label: "orderId", control: "text", required: true, key: true},
-      {name: "lines", label: "明細", control: "detail-set", role: "detail-set"},
+      {name: "lines", label: "明細", control: "detail-set", role: "detail-set", required: true},
       {name: "detail_digest", label: "明細ダイジェスト", control: "text", required: true, readOnly: true, role: "detail-digest"},
     ],
   }));
   assert.equal(plan.ok, true, plan.problems);
   assert.deepEqual(plan.detailFields.map((field) => field.name), ["lines"]);
+  assert.equal(plan.detailFields[0].required, true);
   assert.deepEqual(plan.readOnlyFields.map((field) => field.name), ["detail_digest"]);
   assert.deepEqual(plan.editFields.map((field) => field.name), ["order_id"]);
 });
@@ -362,13 +363,21 @@ test("describeField names the declared type and flags next to the control", () =
     describeField({type: "sales.order_id", control: "text", key: true, required: true, readOnly: true}),
     "sales.order_id / text / 業務キー / 必須 / 参照のみ",
   );
-  // A required detail set is refused by the plan, so describeField never has to
-  // present one as a single required input.
+  // A required detail set retains the requirement on the group.
   assert.equal(
-    describeField({type: "sales.order_line", control: "detail-set", role: "detail-set"}),
-    "sales.order_line / detail-set / 明細集合",
+    describeField({type: "sales.order_line", control: "detail-set", role: "detail-set", required: true}),
+    "sales.order_line / detail-set / 必須 / 明細集合",
   );
   // A field with no declared type still describes its control rather than
   // rendering an empty label.
   assert.equal(describeField({control: "date"}), "date");
+});
+
+
+test("surface accepts the Go collection kind and rejects unattended collection writes", () => {
+  const operation = {id: "roster.save_collection.school.course", kind: "save_collection", target: "school.course", origin: "derived", autonomy: "attended", effects: ["update:school.course"]};
+  const fixture = surface({operations: [operation], summary: {operations: 1, derived: 1, declared: 0, unattended: 0, gaps: 0}});
+  assert.equal(planOperationSurface(fixture).ok, true);
+  const rejected = planOperationSurface({...fixture, operations: [{...operation, autonomy: "unattended"}], summary: {...fixture.summary, unattended: 1}});
+  assert.ok(rejected.problems.includes("UNATTENDED_WRITE:roster.save_collection.school.course"));
 });
