@@ -17,7 +17,7 @@ import {
   WORKBENCH_REQUIRED_EVIDENCE_HEAD, WORKBENCH_REQUIRED_EVIDENCE_MAIN_BLOB,
   WORKBENCH_REQUIRED_EVIDENCE_SOURCE_RELOCATION_HEAD,
   WORKBENCH_FOREGROUND_OPEN_HEAD, WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
-  WORKBENCH_OCCURRENCE_HEAD,
+  WORKBENCH_OCCURRENCE_HEAD, WORKBENCH_SNAPSHOT_CLIENT_HEAD,
 } from './connect-workbench.mjs';
 
 const graph = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
@@ -32,10 +32,15 @@ const workbench = 'import { createReadOnlyTextEditor } from "../tei-studio-edito
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 13);
+  assert.equal(WORKBENCH_PINS.length, 14);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
-  const candidate = WORKBENCH_PINS.at(-1);
+  const candidate = WORKBENCH_PINS.at(-2);
+  const snapshot = WORKBENCH_PINS.at(-1);
+  assert.equal(snapshot.head, WORKBENCH_SNAPSHOT_CLIENT_HEAD);
+  assert.equal(snapshot.mainBlob, candidate.mainBlob);
+  assert.equal(snapshot.graphBlob, candidate.graphBlob);
+  assert.notEqual(snapshot.closureBlobs['cmd/tei-studio/assets/client.mjs'], candidate.closureBlobs['cmd/tei-studio/assets/client.mjs']);
   assert.equal(candidate.head, WORKBENCH_OCCURRENCE_HEAD);
   assert.equal(candidate.mainBlob, WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB);
   assert.equal(candidate.graphBlob, 'af8b16e88fd9a065446a2c7663098a15bb0da760');
@@ -125,7 +130,8 @@ test('new generated Inspector closure is qualified separately from historical na
   const historical = WORKBENCH_PINS.find(value => value.head === WORKBENCH_NATIVE_HEAD);
   // The current source closure is qualified by the newest pin for this main.ts.
   const foreground = WORKBENCH_PINS.find(value => value.head === WORKBENCH_FOREGROUND_OPEN_HEAD);
-  const pin = WORKBENCH_PINS.find(value => value.head === WORKBENCH_OCCURRENCE_HEAD);
+  const occurrence = WORKBENCH_PINS.find(value => value.head === WORKBENCH_OCCURRENCE_HEAD);
+  const pin = WORKBENCH_PINS.find(value => value.head === WORKBENCH_SNAPSHOT_CLIENT_HEAD);
   assert.ok(historical);
   assert.ok(pin);
   assert.equal(historical.mainBlob, WORKBENCH_NATIVE_MAIN_BLOB);
@@ -150,8 +156,17 @@ test('new generated Inspector closure is qualified separately from historical na
   assert.equal(pinnedWorkbenchRevision(source, graphSource), pin);
   assert.equal(pinnedWorkbenchRevision(source, historicalGraphSource), foreground);
   assert.throws(() => pinnedWorkbenchRevision(source, graphSource + '\n'), /graph_revision_mismatch/);
+  const oldClientPath = 'cmd/tei-studio/assets/client.mjs';
+  const packagePath = 'reference/tei-studio-workbench/package.json';
+  const oldClient = await readFile(new URL('./testdata/snapshot-client-before.mjs.snapshot', import.meta.url), 'utf8');
+  const occurrenceClosure = Object.fromEntries(Object.keys(occurrence.closureBlobs).map(path => [path, closureSources[path]]));
+  occurrenceClosure[oldClientPath] = oldClient;
+  occurrenceClosure[packagePath] = occurrenceClosure[packagePath].replace(' snapshot-client.test.mjs', '');
+  assert.equal(inspectPinnedDependencies(occurrence, commandSource, responsesSource, graphSource, occurrenceClosure), true);
   assert.equal(inspectPinnedDependencies(foreground, commandSource, responsesSource,
-    historicalGraphSource, closureSources), true);
+    historicalGraphSource, occurrenceClosure), true);
+  assert.throws(() => inspectPinnedDependencies(occurrence, commandSource, responsesSource, graphSource,
+    {...occurrenceClosure, [oldClientPath]: closureSources[oldClientPath]}), /workbench_closure_revision_mismatch:cmd/);
   assert.throws(() => inspectPinnedDependencies(foreground, commandSource, responsesSource,
     graphSource, closureSources), /graph_revision_mismatch/);
   assert.throws(() => inspectPinnedDependencies(pin, commandSource, responsesSource,
@@ -168,7 +183,8 @@ test('new generated Inspector closure is qualified separately from historical na
   const oldClosure = Object.fromEntries(Object.keys(historical.closureBlobs).map(path => [path, closureSources[path]]));
   // Isolate the changed presentation source: the earlier test command is
   // restored in this local fixture only, never by rewriting a historical pin.
-  const packagePath = 'reference/tei-studio-workbench/package.json';
+  oldClosure[oldClientPath] = oldClient;
+  oldClosure[packagePath] = occurrenceClosure[packagePath];
   oldClosure[packagePath] = oldClosure[packagePath].replace(
     ' inspector-selection.test.mjs pin-inspection.test.mjs"',
     ' inspector-selection.test.mjs"');
@@ -179,7 +195,7 @@ test('new generated Inspector closure is qualified separately from historical na
   const requiredFieldsPin = WORKBENCH_PINS.find(value =>
     value.head === WORKBENCH_REQUIRED_FIELDS_READER_HEAD);
   const requiredFieldsClosure = Object.fromEntries(
-    Object.keys(requiredFieldsPin.closureBlobs).map(path => [path, closureSources[path]]));
+    Object.keys(requiredFieldsPin.closureBlobs).map(path => [path, occurrenceClosure[path]]));
   assert.throws(() => inspectPinnedDependencies(
     requiredFieldsPin, commandSource, responsesSource, historicalGraphSource, requiredFieldsClosure),
     /workbench_closure_revision_mismatch:reference\/tei-studio-workbench\/package.json/);
@@ -188,7 +204,7 @@ test('new generated Inspector closure is qualified separately from historical na
   // encounters index.html first; never weaken that fail-closed behavior.
   const oldEvidencePin = WORKBENCH_PINS.find(value => value.head === WORKBENCH_REQUIRED_EVIDENCE_HEAD);
   const oldEvidenceClosure = Object.fromEntries(
-    Object.keys(oldEvidencePin.closureBlobs).map(path => [path, closureSources[path]]));
+    Object.keys(oldEvidencePin.closureBlobs).map(path => [path, occurrenceClosure[path]]));
   assert.notEqual(
     oldEvidencePin.closureBlobs['reference/tei-studio-workbench/source-locations.test.mjs'],
     pin.closureBlobs['reference/tei-studio-workbench/source-locations.test.mjs']);
@@ -205,7 +221,7 @@ test('new generated Inspector closure is qualified separately from historical na
   assert.equal(earlier.mainBlob, WORKBENCH_GENERATED_READER_MAIN_BLOB);
   assert.notEqual(earlier.mainBlob, pin.mainBlob);
   const earlierClosure = Object.fromEntries(
-    Object.keys(earlier.closureBlobs).map(path => [path, closureSources[path]]));
+    Object.keys(earlier.closureBlobs).map(path => [path, occurrenceClosure[path]]));
   assert.throws(() => inspectPinnedDependencies(earlier, commandSource, responsesSource, historicalGraphSource, earlierClosure),
     /workbench_closure_revision_mismatch:reference\/tei-studio-workbench\/inspection-reader.generated.ts/);
   assert.throws(() => inspectPinnedDependencies(pin, commandSource, responsesSource, graphSource),
