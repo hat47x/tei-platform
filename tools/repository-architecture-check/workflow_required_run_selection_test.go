@@ -90,7 +90,8 @@ func TestWorkflowRequiredNamesAreSelectedBySomeRun(t *testing.T) {
 // entry whose workflow no longer runs whole packages is reported as stale and
 // must be removed, so the exemption cannot stay after the reason is gone.
 var workflowRunsWholePackages = map[string]string{
-	"tei-effect-fence-postgres-ci.yml": "runs `go test -race -count=3 -v ./internal/security/effectcommit/... ./internal/security/legacyauthorization ./internal/execution` with no -run, so every test of those packages runs and the required names below it are receipts of that whole-package run",
+	"tei-effect-fence-postgres-ci.yml":  "runs `go test -race -count=3 -v ./internal/security/effectcommit/... ./internal/security/legacyauthorization ./internal/execution` with no -run, so every test of those packages runs and the required names below it are receipts of that whole-package run",
+	"tei-identity-link-postgres-ci.yml": "runs `go test -race -count=3 -v ./internal/security/identitylink/...` with no -run, so every test of the identitylink packages runs and the required names below it are receipts of that whole-package run",
 }
 
 // workflowHasAWholePackageRun reports whether some `go test` line names no

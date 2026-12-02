@@ -1,0 +1,12 @@
+namespace memo
+
+data Memo {
+    attribute memoId type std.identifier
+    attribute body type std.text
+}
+
+capability memo.memo.create {
+    input memo memo.memo
+    output memo.memo
+    effect create memo.memo
+}

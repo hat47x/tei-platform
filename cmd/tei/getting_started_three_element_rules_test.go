@@ -68,6 +68,8 @@ func TestGettingStartedRuleCountMatchesTheHeading(t *testing.T) {
 		want = 6
 	case "7":
 		want = 7
+	case "8":
+		want = 8
 	default:
 		t.Fatalf("the heading states %q, which this test does not know", declared)
 	}

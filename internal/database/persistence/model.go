@@ -20,6 +20,13 @@ const (
 	StorageDate    StorageType = "date"
 	StorageDecimal StorageType = "decimal"
 	StorageJSON    StorageType = "json"
+	// StorageBoolean is a truth: a value the record holds as yes or no, not as
+	// text that spells it. Its physical type is the database's own boolean type,
+	// so a rule about truth reads a boolean column instead of parsing `true` /
+	// `false` out of a string (decision section 8.4). Without it, a truth could
+	// only be stored by spelling it, which left `std.boolean` unable to reach a
+	// native boolean column at all.
+	StorageBoolean StorageType = "boolean"
 )
 
 // StorageTypes lists every accepted storage type in report order. Valid and the
@@ -27,6 +34,7 @@ const (
 // names cannot drift (#2094 round 54).
 var StorageTypes = []StorageType{
 	StorageInt64, StorageVarchar, StorageText, StorageDateTimeTZ, StorageDate, StorageDecimal, StorageJSON,
+	StorageBoolean,
 }
 
 func (s StorageType) Valid() bool {

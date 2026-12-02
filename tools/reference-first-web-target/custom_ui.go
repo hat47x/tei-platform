@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 )
@@ -13,8 +14,45 @@ type customSubmitPageData struct {
 	Projection webTargetProjection
 	Result     *commandScenarioResult
 	ResultJSON string
-	InputError string
-	Error      string
+	// ResultJSONOmitted is set instead of ResultJSON when the diagnostic copy of
+	// the Scenario result is too large to repeat in the page. The page then says
+	// how large it was and where the same bytes can be read, so a reader is never
+	// left thinking the page showed the whole result.
+	ResultJSONOmitted string
+	InputError        string
+	Error             string
+}
+
+// customSubmitDiagnosticJSONLimit bounds the indented copy of the Scenario result
+// that the page repeats under "Diagnostic raw Scenario result".
+//
+// Measured on a real-PostgreSQL read at 290a2a7: a page whose order held 20,000
+// detail rows was 40,276,199 bytes, of which 26,132,949 bytes (65%) were this
+// block. The block is a reading aid for a person, not the transport for the
+// result, so a result larger than a readable page carries a stated omission and
+// its size instead of being repeated.
+const customSubmitDiagnosticJSONLimit = 256 << 10
+
+// customSubmitDiagnosticJSON renders the diagnostic copy of the result within
+// customSubmitDiagnosticJSONLimit. It reports the encoded size either way:
+// an omitted block must still say what was omitted, or the page silently
+// becomes a partial view that looks complete.
+func customSubmitDiagnosticJSON(result commandScenarioResult) (body string, omission string, err error) {
+	compact, err := json.Marshal(result)
+	if err != nil {
+		return "", "", err
+	}
+	if len(compact) > customSubmitDiagnosticJSONLimit {
+		return "", fmt.Sprintf(
+			"%d bytes of Scenario result were not repeated in this page because the page repeats the result only up to %d bytes. The same bytes are available from the JSON endpoint for this read.",
+			len(compact), customSubmitDiagnosticJSONLimit,
+		), nil
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, compact, "", "  "); err != nil {
+		return "", "", err
+	}
+	return indented.String(), "", nil
 }
 
 func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Request) {
@@ -98,16 +136,17 @@ func (s *webTargetServer) handleCustomSubmit(w http.ResponseWriter, r *http.Requ
 			RowIndex:   rowIndex,
 		})
 
-		encoded, encodeErr := json.MarshalIndent(result, "", "  ")
+		encoded, omitted, encodeErr := customSubmitDiagnosticJSON(result)
 		if encodeErr != nil {
 			http.Error(w, "encode custom UI result", http.StatusInternalServerError)
 			return
 		}
 
 		data := customSubmitPageData{
-			Projection: s.projection,
-			Result:     &result,
-			ResultJSON: string(encoded),
+			Projection:        s.projection,
+			Result:            &result,
+			ResultJSON:        encoded,
+			ResultJSONOmitted: omitted,
 		}
 		status := http.StatusOK
 		if err != nil {
@@ -406,6 +445,11 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 <details>
 <summary>Diagnostic raw Scenario result</summary>
 <pre>{{.ResultJSON}}</pre>
+</details>
+{{else if .ResultJSONOmitted}}
+<details id="diagnostic-result-omitted">
+<summary>Diagnostic raw Scenario result (not repeated here)</summary>
+<p>{{.ResultJSONOmitted}}</p>
 </details>
 {{end}}
 </main>

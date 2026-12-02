@@ -506,6 +506,54 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 | 素のトランザクション | 満たす | **残さない**（0件増） | 判定不能 | 明細は保存される |
 
 **要求は、それを記録する経路でだけ満たされる。** 同じ能力・同じ入力でも、確定記録を持つ経路と持たない経路があり、契約の`receipt: true`は前者を要求する。後者を選んだ消費者は要求を満たしていない。契約は要求を示せるが、**どの経路を選ぶかは消費者の判断**であり、そこは未決として残す。
+### 7.19 操作を Data ごとの画面へ配置し、遷移を配置から導く（2026-12-02 追加）
+
+```text
+$ go run ./cmd/tei application-screen -workspace reference/model-driven-pattern/workspace \
+    -application roster -format text
+school.course	collection	Course
+  list	roster.list.school.course	-
+  read	roster.read.school.course	-
+  create	roster.create.school.course	-
+  update	roster.update.school.course	-
+  save_collection	roster.save_collection.school.course	school.enrollment.save_all
+...
+->	roster.list.school.course	roster.read.school.course	list-to-record
+->	roster.read.school.course	roster.save_collection.school.course	record-to-collection
+```
+
+| 決め方 | 何から決まるか |
+| --- | --- |
+| 画面の単位 | 対象 Data（1 Data = 1 画面） |
+| 画面の種類 | 持つ操作（collection / maintenance / read-only / record） |
+| 配置順 | 固定（list→read→create→update→save_collection） |
+| 遷移 | 配置（一覧→単票、単票→明細保存） |
+| 配置できない操作 | `unplaced` として理由つき |
+
+**画面は操作契約の合成である。** 項目・必須・確定結果・規則・明細の防具と確定記録の要求は、すべて操作契約から来る。画面が独自の意味を持たないので、契約を変えれば画面の材料も変わる。**持たないもの**は、レイアウト・CSS・コンポーネント・Application 間の遷移であり、これらは別の層の仕事として残す。
+
+### 7.20 失効と確定の順序を実PostgreSQLで測る（2026-12-02 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run 'TestAuthorityRevocation|TestRevocationRacing' -count=1 -v
+--- PASS: TestAuthorityRevocationIsOrderedAgainstTheCommit (1.93s)
+    attempt 0 (revokeFirst=true):  status=denied     receipts=0
+    attempt 1 (revokeFirst=false): status=committed  receipts=1
+--- PASS: TestRevocationRacingACommitLandsOnOneSideOfIt (1.78s)
+```
+
+| 順序 | 効果 | 確定記録 | ヘッダ |
+| --- | --- | --- | --- |
+| 失効 → 実行 | **`denied`** | 0件 | 変わらない |
+| 実行（確定） → 失効 | **`committed`** | 1件残る | 改名が残る |
+
+**権限の確認と効果の確定は、同じトランザクションで順序づけられる。** 権限行を効果のトランザクション内で`FOR UPDATE`するので、失効は確定の前か後かのどちらかに落ち、間には落ちない。両側が到達可能であることも確かめた（片側しか出ない「競合」は境界を試していない）。
+
+**`Lookup`はreceiptを読む前に権限を再確認する。** そのため失効後は`not-recorded`ではなく`denied`を返す。これは正しい区別である——「記録が無い」と言うには権限が要り、失効した主体には「何も起きなかった」と答えてはならない。receipt自体は失効で消えない（独立接続で1件を確認）。
+
+**未実測のまま残るもの**: 権限の正本が効果とは別のDBにある場合の線形化。今回は同じDBの行を`FOR UPDATE`した。
 
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
