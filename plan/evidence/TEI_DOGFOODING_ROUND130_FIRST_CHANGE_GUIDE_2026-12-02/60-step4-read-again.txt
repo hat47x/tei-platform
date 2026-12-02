@@ -1,0 +1,4 @@
+step4_view_exit=0
+  key 1 unit_price_positive -> satisfied
+  key 2 unit_price_positive -> satisfied
+  key 3 unit_price_positive -> not-satisfied
