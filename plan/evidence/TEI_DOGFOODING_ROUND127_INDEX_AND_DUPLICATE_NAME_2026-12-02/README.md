@@ -1,7 +1,7 @@
 # `recipes` の契約行不足・`stock-ledger` の例一覧不足・`implementationForm` の同名衝突を直した（2026-12-02、第127ラウンド）
 
 - 判定: **PR の CI を赤くしていた main の既存不備3件を解消した**
-- 前段: [第126ラウンド](../TEI_DOGFOODING_ROUND126_STALE_HANDOFF_IS_ENFORCED_2026-12-02/README.md)
+- 前段: [第125ラウンド](../TEI_DOGFOODING_ROUND125_HANDOFF_DISCLOSE_EDGES_2026-12-02/README.md)
 - 状態: **`go vet ./...` と `go test ./...` が通るようになった。**
 
 ## 1. 発見の経緯
@@ -72,6 +72,10 @@ FAIL  go test -count=1 -timeout 60m ./...
 
 - `reference/web-composition/go-host` の `TestE1NodePlanContracts` は引き続き FAIL。ただし**原因は ` /usr/bin/node: bad option: --test`**（この環境の node が `--test` を非対応）であり、**コードの問題ではなく環境の問題**。CI 側の node は新しく通る見込み。
 - `TestBuild*`・`TestCrossCompile*` はネットワーク・ツールチェーンの制約で未検証。
+
+### 統合時の conflict
+
+`examples/README.md` だけが conflict した。**原因は main が同じ `stock-ledger` の行を先行して追加していたため**であり、main 側を採用した。他の2件（`recipes` 行・`implementationForm` 改名）は conflict しなかった。
 
 ## 7. 位置付け
 
