@@ -12,6 +12,7 @@ func TestOperationFormHTMLDeclaredChoices(t *testing.T) {
 	form := operations.OperationForm{
 		Fields: []operations.FormField{
 			{Name: "status", Control: "text", Values: []string{"A&B", "closed"}, Required: true},
+			{Name: "optional", Control: "text", Values: []string{"open"}},
 			{Name: "locked", Control: "text", Values: []string{"open"}, ReadOnly: true},
 			{Name: "flag", Control: "checkbox", ReadOnly: true},
 			{Name: "rows", Control: "detail-set", ReadOnly: true, Values: []string{"not-scalar"}},
@@ -23,8 +24,8 @@ func TestOperationFormHTMLDeclaredChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<select name="status" required>`,
-		`<option value="" selected disabled>`,
+		`<select name="status" required><option value="" selected disabled>`,
+		`<select name="optional"><option value="" selected>`,
 		`<option value="A&amp;B">A&amp;B</option>`,
 		`<select name="locked" disabled>`,
 		`<input name="flag" type="checkbox" disabled>`,
