@@ -100,3 +100,11 @@ func TestOperationFormUnknownOperationIsAnError(t *testing.T) {
 		t.Fatal("an underived operation received a form")
 	}
 }
+
+func TestOperationFormDoesNotFallBackToAnotherApplication(t *testing.T) {
+	// Form construction is a consumer of the selected application contract,
+	// not a way to discover a similarly named operation in another app.
+	if _, err := BuildOperationForm(contractWorld(), "other_app", "app.create.sales.customer"); err == nil {
+		t.Fatal("a different application's operation was exposed as a form")
+	}
+}
