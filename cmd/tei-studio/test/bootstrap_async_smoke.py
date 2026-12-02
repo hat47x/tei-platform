@@ -207,8 +207,65 @@ async def exercise_rule_dependencies(browser: Browser, base_url: str, root: Path
             )
         finally:
             source.write_bytes(old_bytes)
+        # Establish a current observation of the restored bytes, then replace
+        # the directory with a byte-identical copy. The current fingerprint
+        # cannot authorize a different physical root.
+        restored = await perform_and_wait(
+            recorder, RULE_READ, args, page.locator("#rule-dependencies").click
+        )
+        restored_value = assert_success(restored, RULE_READ, args)["value"]
+        assert restored_value == value, restored_value
+        await page.wait_for_function(
+            "() => !document.querySelector('#rule-dependencies-recheck').disabled",
+            timeout=15_000,
+        )
+        original = root.with_name(root.name + "-original")
+        root.rename(original)
+        try:
+            shutil.copytree(original, root)
+            for method, expected_args, button in (
+                (RULE_RECHECK, same_args, "#rule-dependencies-recheck"),
+                (RULE_READ, args, "#rule-dependencies"),
+            ):
+                denied = await perform_and_wait(
+                    recorder, method, expected_args, page.locator(button).click
+                )
+                response = denied["envelope"]
+                expected_failure = {
+                    "code": "WORKSPACE_ROOT_CHANGED",
+                    "message": "workspace root identity changed after host startup",
+                    "kind": "business_rejection",
+                    "retryable": "not_retryable",
+                }
+                assert denied["status"] == 200 and response.get("ok") is False, denied
+                assert "value" not in response, response
+                assert response["failure"] == expected_failure, response
+                await page.wait_for_function(
+                    "() => document.querySelector('#state').textContent.includes('WORKSPACE_ROOT_CHANGED')"
+                    " && !document.querySelector('#rule-dependencies').disabled",
+                    timeout=15_000,
+                )
+                assert json.loads(await page.locator("#output").inner_text()) == {
+                    "ok": False, "failure": expected_failure,
+                }
+                assert await page.locator("#rule-dependency-result table").count() == 0
+                assert await page.locator("#rule-dependencies-recheck").is_disabled()
+        finally:
+            if root.exists():
+                shutil.rmtree(root)
+            original.rename(root)
+        # Restore the actual startup directory, not merely its contents.
+        # The unchanged fingerprint may now be observed again.
+        recovered = await perform_and_wait(
+            recorder, RULE_READ, args, page.locator("#rule-dependencies").click
+        )
+        assert assert_success(recovered, RULE_READ, args) == envelope
+        await page.wait_for_function(
+            "() => !document.querySelector('#rule-dependencies-recheck').disabled",
+            timeout=15_000,
+        )
         await recorder.drain()
-        print("PASS_BOOTSTRAP_RULE_DEPENDENCIES real Host RPC, declared DOM table, same snapshot, Source-only change and stale refusal")
+        print("PASS_BOOTSTRAP_RULE_DEPENDENCIES real Host RPC, declared DOM table, same snapshot, Source-only change and stale refusal, physical root replacement and recovery")
         print("SCOPE_LIMITATION bootstrap only; no actual rule execution, transitive closure, or grant")
     finally:
         await context.close()
