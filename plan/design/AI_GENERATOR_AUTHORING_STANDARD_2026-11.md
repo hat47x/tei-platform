@@ -189,7 +189,9 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **結果が同じ場合の扱い。** 出力バイトが同じでも、生成器の版、Sourceの出現位置、実行環境のいずれかが変われば、その試行の来歴を更新する。決定的に同じ出力を再利用できる条件と、来歴が同じ条件を区別する。キャッシュが有効な場合も、参照された入力・部品・オプションがその出力を変え得るならキーに含める。分析できない依存が残る工程は、全面生成との一致で範囲を確認するまで再利用対象から外す。
 
-### 10.2.1 採番の宣言と確定単位（案）
+### 10.2.1 採番の宣言と確定単位
+
+**状態**：所有者が採用した（2026-12-03）。この文書の他の節は設計案のままである。
 
 2026-12-02 に改めた。[#5798 の横断レビュー](https://github.com/hat47x/tei-platform/issues/5798#issuecomment-7318029084)の指摘を受け、受注確定の縦の検証二つ（統合済み [#6565](https://github.com/hat47x/tei-platform/pull/6565)、一括確定の [#6755](https://github.com/hat47x/tei-platform/pull/6755)）で実PostgreSQLに当てた結果を反映した。前の版は `gaps`・`reset` の既定を方式セットに置いていた。
 
@@ -209,11 +211,11 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 - **桁あふれは業務拒否**（理由コード `sequence-exhausted`、`failure.Kind` の `BusinessRejection`）とし、技術障害と混ぜない。生成アプリの CLI では、終了コードは入力不備・業務拒否・技術障害・結果不明を区別するだけで、理由は標準出力の結果だけが持つ。この終了コードは生成アプリの契約で、TEI 自身の CLI の契約とは別である（[#5821](https://github.com/hat47x/tei-platform/issues/5821)）。
 - **集合を確定するときの単位も宣言が持つ。** 全体・群ごと・一件ごとのどれにするかに既定を置かない（[#1130](https://github.com/hat47x/tei-platform/issues/1130)）。`gaps: allowed` では、取り消された単位の中で引いた番号も消費されたまま残る。
 
-この案は [#5798](https://github.com/hat47x/tei-platform/issues/5798) の完了条件の候補であり、採用判断ではない。採番の型は [`research/tei-numbering-declaration-probe-2026-11/`](../../research/tei-numbering-declaration-probe-2026-11/README.md) の試作にある。実DBでの確定単位は [`tools/reference-order-confirm-slice/`](../../tools/reference-order-confirm-slice/README.md) が試作の型を既定なしで解決して確かめた。どちらも製品の実装ではなく、宣言は `*.tei.md` から読んでいない。
+この節は [#5798](https://github.com/hat47x/tei-platform/issues/5798) の完了条件の一部になる。採番の型は [`research/tei-numbering-declaration-probe-2026-11/`](../../research/tei-numbering-declaration-probe-2026-11/README.md) の試作にある。実DBでの確定単位は [`tools/reference-order-confirm-slice/`](../../tools/reference-order-confirm-slice/README.md) が試作の型を既定なしで解決して確かめた。どちらも製品の実装ではなく、宣言は `*.tei.md` から読んでいない。
 
-**次のコード変更。** この案を採るなら、試作の `ResolveUnder` が方式セットから `gaps`・`reset` を補う経路を外す。方式セットは、カウンタの実現とロックの方式だけを持つ型にする。そのうえで、生成する採番部品の入口を、業務のトランザクションと操作の文脈を受け取る形にする。
+**試作への反映（2026-12-03）。** 試作の方式セットから `gaps`・`reset` の既定を外し、カウンタの実現（`period-row`／`sequence`）だけを持つ型にした。`Resolve` は既定を受け取らない。業務のトランザクションへ参加できない `sequence` で `gaps: not-allowed` を宣言すると、`ResolveUnder` が設計時に未対応として拒否する。既定を戻す変異と、この拒否を外す変異は、どちらも試験で失敗する。**次のコード変更**は、生成する採番部品の入口を、業務のトランザクションと操作の文脈を受け取る形にすることである。
 
-**この案が解かないこと。** 操作の文脈を `*.tei.md` のどこで宣言するか。既存 `internal/numbering` を改めるか、生成コードの部品として別に作るか。一括確定で技術障害の後に止まるか続けるかを宣言の値にするか（参照ツールでは止まる規則に固定した）。
+**この節が解かないこと。** 操作の文脈を `*.tei.md` のどこで宣言するか。既存 `internal/numbering` を改めるか、生成コードの部品として別に作るか。一括確定で技術障害の後に止まるか続けるかを宣言の値にするか（参照ツールでは止まる規則に固定した）。
 
 ### 10.3 書出し・実行・失効
 

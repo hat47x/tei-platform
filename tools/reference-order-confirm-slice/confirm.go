@@ -34,7 +34,7 @@ const (
 // orderNumberDeclaration is the slice's numbering rule as an author states it.
 // Gaps and Reset are required: whether a number may go missing and when the
 // counter restarts are business meaning, so they are not filled in from a style
-// set or an environment (they are resolved with empty defaults).
+// set or an environment (design §10.2.1).
 func orderNumberDeclaration(gaps, reset string) numberingprobe.Declaration {
 	return numberingprobe.Declaration{
 		Rule:     "sales.order.number",
@@ -46,9 +46,9 @@ func orderNumberDeclaration(gaps, reset string) numberingprobe.Declaration {
 	}
 }
 
-// resolveOrderNumbering resolves the declaration without any default.
+// resolveOrderNumbering resolves the declaration; gaps and reset have no default.
 func resolveOrderNumbering(gaps, reset string) (numberingprobe.Contract, error) {
-	return numberingprobe.Resolve(orderNumberDeclaration(gaps, reset), numberingprobe.Defaults{})
+	return numberingprobe.Resolve(orderNumberDeclaration(gaps, reset))
 }
 
 var schemaNamePattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,40}$`)

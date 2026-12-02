@@ -12,9 +12,8 @@ import (
 // Exhausted is the business refusal that no further number can be produced because
 // the counter has reached the limit of its width.
 //
-// The reference product treated a full counter as an ordinary failure and, in its
-// older behaviour, wrapped to 1 and reissued numbers that were already used. Here
-// exhaustion is a business result with its own reason code, so a caller reports
+// Treating a full counter as an ordinary failure hides it, and wrapping to 1
+// reissues numbers that are already used. Here exhaustion is a business result with its own reason code, so a caller reports
 // "the range is used up" rather than "the numbering subsystem failed", and wrapping
 // is not offered at all.
 type Exhausted struct {
@@ -54,8 +53,8 @@ func (e *Exhausted) HasEffectUnknown() bool { return false }
 //
 // The date is the business date the operation carries. Reading the clock here would
 // make two numbers issued in one operation disagree when the operation crosses
-// midnight, which is the defect that the reference product's use of "the date of
-// issuance" left open. ResetNever returns an empty key, which means the whole rule
+// midnight, which is the defect that comparing against "the date of issuance"
+// leaves open. ResetNever returns an empty key, which means the whole rule
 // keeps one counter.
 func PeriodKey(reset Reset, businessDate time.Time) (string, error) {
 	switch reset {
@@ -162,9 +161,9 @@ type Prepared struct {
 
 // Prepare reads the contract and reports the transaction rule the caller must follow.
 //
-// The reference product left this rule implicit: the number was reserved before the
-// record write and in a separate transaction, and only the manual explained that a
-// failure after that would leave a gap. Here the rule is stated by the declaration and
+// Left implicit, this rule surprises the reader: a number reserved in a separate
+// transaction before the record write leaves a gap when the write fails, and only
+// documentation outside the configuration says so. Here the rule is stated by the declaration and
 // returned as a value the caller branches on before it starts anything.
 func Prepare(contract Contract, store numbering.CounterStore) (Prepared, error) {
 	if store == nil {

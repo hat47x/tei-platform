@@ -60,7 +60,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go vet ./tools/reference-order-confirm-slice
+          go vet ./tools/reference-order-confirm-slice ./research/tei-numbering-declaration-probe-2026-11
+          go test -count=1 ./research/tei-numbering-declaration-probe-2026-11
           go test -count=1 -v ./tools/reference-order-confirm-slice | tee "$RUNNER_TEMP/go-test.log"
           ! grep -q -- '--- SKIP' "$RUNNER_TEMP/go-test.log"
           for name in TestRealPostgresConfirmUsesTheOneBusinessDate TestRealPostgresYearlyResetFollowsTheBusinessDate \
