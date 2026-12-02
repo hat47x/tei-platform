@@ -21,6 +21,8 @@ var implementationEvidence = map[string]string{
 	"tei.number.non-negative":       "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
 	"tei.number.non-zero":           "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
 	"tei.number.at-most":            "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
+	"tei.number.at-least":           "TestTheAtLeastImplementationsDecideRealPostgresRows",
+	"tei.number.every-at-least":     "TestTheAtLeastImplementationsDecideRealPostgresRows",
 	"tei.number.within":             "TestACrossSourceAssignmentIsReadByTheEvaluator",
 	"tei.number.every-within":       "TestAnEveryWithinRowRuleIsAnsweredFromPostgres",
 	"tei.number.every-non-negative": "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",

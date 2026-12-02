@@ -54,6 +54,7 @@
 | `knowledge-review-handoff` | `tei.cli.knowledge-review-handoff/v0` | `result`に`knowledgecontext.BuilderReviewHandoff`（`mode=handoff`） | JSON（`INVALID_ARGUMENT`、`KNOWLEDGE_BUILD_FAILED`。fingerprint不一致は終了コード1） | いいえ（投影型。#2354第三陣） |
 | `knowledge-review-disclose` | `tei.cli.knowledge-review-disclose/v0` | `result`に`knowledgecontext.DisclosureProjection`（`mode=disclosure`） | JSON（`INVALID_ARGUMENT`、`KNOWLEDGE_BUILD_FAILED`。fingerprint不一致は終了コード1） | いいえ（投影型。#2354第三陣） |
 | `knowledge-data-design-candidate-review` | `tei.cli.knowledge-data-design-candidate-review/v0` | `result`に`knowledgecontext.DataDesignCandidateReviewPacket`（`mode=review`） | JSON（`INVALID_ARGUMENT`、`KNOWLEDGE_BUILD_FAILED`。fingerprint不一致は終了コード1） | いいえ（投影型。#2354第三陣） |
+| `adoption-plan` | `tei.cli.adoption-plan/v0` | `result`に`adoption.Plan`。観測済み物理スキーマの表ごとに `modelled`／`mapped-with-drift`／`candidate-only`／`unexplained` と最小の次の一手を返す。`result.schemaVersion`は`tei.adoption.plan/v0`で、封筒の版とは別 | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`。`-observed`のsnapshotが読めない場合と、Workspaceに無いDatabaseを指す場合は終了コード2） | いいえ（読み取り専用の投影。実DB接続・Owner受理・移行適用ではない） |
 | `validate -workspace`（テキスト） | なし（テキスト） | テキスト | テキスト、終了コード1（診断あり）/2 | - |
 | `world` | なし（証跡照合用の内部出力） | `ir.World` | 標準エラー＋終了コード2 | はい（raw stdoutのSHA-256をlive-r1-smokeが照合するため。#2354 Owner判断で外部契約の対象外） |
 | `requirements` | `tei.cli.requirements/v0` | `result`に`dependency.Derive(w)`の配列 | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`） | いいえ（投影型。#2354第一陣） |
@@ -62,6 +63,7 @@
 | `plugin-runtime-plan` | `tei.cli.plugin-runtime-plan/v0` | `result`に`pluginruntime.EnvironmentPlan` | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`、`UNKNOWN_ENVIRONMENT`、`INVALID_PLUGIN_LOCK`、`PLUGIN_RUNTIME_PLAN_FAILED`。構築失敗は終了コード1） | いいえ（投影型。#2354第一陣） |
 | `plugin-inventory` | `tei.cli.plugin-inventory/v0` | `result`に`management.Report`（`-plugin`で`mode=detail`、`-diagnose`で`mode=diagnose`） | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`、`UNKNOWN_ENVIRONMENT`、`INVALID_PLUGIN_LOCK`、`PLUGIN_RESOLVE_FAILED`） | いいえ（投影型。診断は許可を与えない） |
 | `plugin-plan` | `tei.cli.plugin-plan/v0` | `result`に`operations.Plan`（`-action`で`disable`/`remove`/`delete-data`/`convert-data`/`update`。適用は含まない） | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`、`UNKNOWN_ENVIRONMENT`、`INVALID_PLUGIN_LOCK`） | いいえ（読取り専用の変更計画。確定・適用は別の適格操作） |
+| `plugin-package-verify` | `tei.cli.plugin-package-verify/v0` | `result`に`plugin.PackageVerification`（`verified`・`findings[]`・`checked[]`・`deferred[]`・`notEstablished[]`。`-package`の実バイトを読む） | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`。パッケージ自体の拒否は終了コード0の`ok:true`＋`verified:false`） | いいえ（バイト列の観測。Build実行・公開・適合・実行権限の資格ではない） |
 
 観測の補足:
 

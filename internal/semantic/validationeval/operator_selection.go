@@ -364,6 +364,110 @@ func BuiltinImplementations() []NamedImplementation {
 			Absent: func(string) (*big.Rat, bool) { return nil, false },
 		},
 		{
+			// tei.number.at-least decides "the value is at least its floor" for
+			// one record. It is the mirror of tei.number.at-most: the upper
+			// bound shipped in both forms, but a rule that states a lower bound
+			// had no shipped implementation whose meaning was that comparison,
+			// so it had to be rewritten with the operands swapped and read as
+			// an upper bound instead (decision section 8.4).
+			//
+			// The comparison includes equality: a value equal to its floor is
+			// at least it. A missing input is reported rather than read as
+			// zero.
+			ID:    "tei.number.at-least",
+			Input: semantic.OperatorInputNumber,
+			Numbers: func(values map[string]*big.Rat) (bool, error) {
+				value, ok := values["value"]
+				if !ok {
+					return false, fmt.Errorf("at-least reads an input named \"value\"; the rule supplied no value input")
+				}
+				floor, ok := values["floor"]
+				if !ok {
+					return false, fmt.Errorf("at-least reads an input named \"floor\"; the rule supplied no floor input")
+				}
+				return value.Cmp(floor) >= 0, nil
+			},
+			// A floor that holds no value is read as zero only when the
+			// declaration states `absent as zero` and the rule names it, exactly
+			// as tei.number.at-most reads its limit. Any other mapping is
+			// refused, so an absence keeps its own reason rather than being read
+			// as a value this implementation invented.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
+			// tei.number.every-at-least decides "every row's value is at least
+			// its floor". Both inputs are columns of the relation's rows: a
+			// row-scoped input reads a column, never one constant, so the
+			// comparison is row against row and a single row below its own
+			// floor is the counterexample the declaration's `refutes on some
+			// rows` is about. It is the mirror of tei.number.every-at-most.
+			//
+			// A row whose value or floor was not read answers TriMaybe, so the
+			// evaluator reports that row's own reason instead of reading it as
+			// zero.
+			ID:    "tei.number.every-at-least",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-at-least reads an input named \"value\"; the rule supplied no value input")
+				}
+				floors, ok := rows["floor"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-at-least reads an input named \"floor\"; the rule supplied no floor input")
+				}
+				if len(values) != len(floors) {
+					// Both inputs are columns of the same rows, so they must
+					// be the same length. Comparing a short column against a
+					// long one would compare rows that do not belong together.
+					return TriMaybe, fmt.Errorf("every-at-least reads %d value rows and %d floor rows; both are columns of the same rows", len(values), len(floors))
+				}
+				// The reasons given for every-at-most apply unchanged: a
+				// witnessed counterexample is a counterexample however many
+				// rows around it were not read, so every row is looked at
+				// before an unreadable row decides the answer, and a row the
+				// reader reports as present without a value is a contract
+				// violation checked for every row before any row is compared.
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-at-least reads row %d as present without a value", index)
+					}
+					if floors[index].State == ValuePresent && floors[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-at-least reads row %d as present without a floor", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, floor := values[index], floors[index]
+					if value.State != ValuePresent || floor.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if value.Value.Cmp(floor.Value) < 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// An absence is read as zero only when the declaration states the
+			// mapping and the rule names it, exactly as every-at-most reads its
+			// limit (decision section 5).
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
 			// tei.number.every-at-most decides "every row's value is at most
 			// its limit". Both inputs are columns of the relation's rows: a
 			// row-scoped input reads a column, never one constant, so the
