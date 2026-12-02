@@ -74,6 +74,20 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計画自身の`schemaVersion`が**別物**であること、未知のDatabaseを**拒否**すること（「移行0件」と読み違えさせない）、実Workspaceで`candidate-only`へ到達することを固定する。
 
+### 5.1 実DBのカタログから端まで通したこと（2026-12-02）
+
+`cmd/tei/cli_adoption_plan_real_db_test.go`は、**実SQLiteファイル**に既存システムの3表を作り、`tei db-introspect`と同じ`provider.Introspect`で実カタログを読んでから計画を計算する。
+
+| 表 | 実カタログの事実 | 期待 |
+| --- | --- | --- |
+| `main.customers` | 宣言どおり2列 | `modelled`／`none` |
+| `main.order_lines` | 既存システムが後から追加した`discount_pct`がある | `mapped-with-drift`／`reconcile-mapping`、`unmappedInMapping=[discount_pct]` |
+| `main.shipping_notes` | TEIが未着手 | `candidate-only`／`model-table` |
+
+観測は本物のDBカタログ読みであり、表名・列名・主キーはSQLiteのカタログから来る。**それでもOwner受理・書込み・移行適用ではない**（`authorityLimits`がそれを表明する）。同ファイルの2件目は、`db-introspect`が書くbyteを`adoption-plan -observed`がそのまま読めることを固定する。間に別のsnapshot型を挟むと両者がずれるため。
+
+`adoption-plan`は`isResultEnvelopeCommand`へ登録した。登録しないと引数誤りがstderrへ出て、封筒の`schemaVersion`を確かめる`TestEveryAdvertisedSchemaVersionIsTheEmittedOne`が失敗する（mainで実際に落ちた）。
+
 `schematosemantic.TableDataID`を追加した。表→Data IDの規則は投影側が持ち、`adoption`が同じ規則を書き直して乖離しないようにするためである。
 
 ## 6. この切片が次に要るもの（順序）
