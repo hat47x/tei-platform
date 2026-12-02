@@ -1384,6 +1384,164 @@
         "side",
         "modelId"
       ]
+    },
+    {
+      "id": "mergeResult",
+      "name": "Merge result",
+      "description": "MergeResult: the proposal, the status, the per-identity resolutions, and the conflicts the merge refused to resolve. Merged is a proposal; it is not written.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "baseId",
+          "name": "Base id",
+          "type": "text"
+        },
+        {
+          "id": "oursId",
+          "name": "Ours id",
+          "type": "text"
+        },
+        {
+          "id": "theirsId",
+          "name": "Theirs id",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "resolutions",
+          "name": "Resolutions",
+          "type": "list"
+        },
+        {
+          "id": "conflicts",
+          "name": "Conflicts",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "ambiguousIdentities",
+          "name": "Ambiguous identities",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "inputProblems",
+          "name": "Input problems",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "merged",
+          "name": "Merged model",
+          "type": "object"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "baseId",
+        "oursId",
+        "theirsId"
+      ]
+    },
+    {
+      "id": "mergeConflict",
+      "name": "Merge conflict",
+      "description": "MergeConflict: one identity the merge refused to resolve. Kind names the disagreement, Base/Ours/Theirs summarize the three values, and Detail states what was not decided.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "base",
+          "name": "Base",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "ours",
+          "name": "Ours",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "theirs",
+          "name": "Theirs",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "id": "mergeResolution",
+      "name": "Merge resolution",
+      "description": "MergeResolution: what happened to one identity. Status is one of the closed resolution values and Side names the side whose value was applied.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
     }
   ],
   "functionElements": [
@@ -1544,6 +1702,38 @@
       ]
     },
     {
+      "id": "merge",
+      "name": "three-element merge",
+      "type": "cli-subcommand",
+      "description": "Combines two parallel edits against their common ancestor and reports what it refused to resolve.",
+      "operations": [
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeConflict",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResolution",
+          "operations": "R"
+        },
+        {
+          "dataId": "ambiguousIdentity",
+          "operations": "R"
+        },
+        {
+          "dataId": "diffInputProblem",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "reaIntake",
       "name": "three-element rea-intake",
       "type": "cli-subcommand",
@@ -1605,6 +1795,7 @@
             "crudCell",
             "crossReference",
             "diff",
+            "merge",
             "reaIntake",
             "reaCandidates",
             "reaCompare"
@@ -1737,6 +1928,13 @@
       "id": "crud-diff-result",
       "functionId": "diff",
       "dataId": "diffResult",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-merge-result",
+      "functionId": "merge",
+      "dataId": "mergeResult",
       "read": true,
       "source": "declared"
     },
