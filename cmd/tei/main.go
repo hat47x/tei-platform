@@ -74,6 +74,14 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, usageText())
 	}
+	// `tei -h`, `tei --help` and `tei help` ask the CLI itself to explain what
+	// it is and what is safe to try first. They used to be answered
+	// "unknown command", which made the entry point look broken while every
+	// sub-command's own help worked (#3185, #6185, #6612).
+	if isEntryHelp(os.Args) {
+		fmt.Fprint(os.Stdout, entryHelpText())
+		return
+	}
 	if len(os.Args) < 2 {
 		flag.Usage()
 		os.Exit(2)
@@ -791,6 +799,12 @@ func main() {
 	}
 
 	switch command {
+	case "application-screen":
+		if err := runApplicationScreenCommand(*workspacePath, *applicationID, *operationFormFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "rule-constraint-plan":
 		if err := runRuleConstraintPlanCommand(*workspacePath, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
