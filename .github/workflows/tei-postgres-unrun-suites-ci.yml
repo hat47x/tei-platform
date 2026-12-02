@@ -95,6 +95,7 @@ on:
       - 'internal/operations/org_c1_abstract_route_contract_test.go'
       - '.github/workflows/tei-postgres-unrun-suites-ci.yml'
       - 'go.mod'
+      - 'internal/saveunit/**'
       - 'go.sum'
   push:
     branches: [main]
@@ -185,6 +186,7 @@ on:
       - 'internal/operations/org_c1_abstract_route_contract_test.go'
       - '.github/workflows/tei-postgres-unrun-suites-ci.yml'
       - 'go.mod'
+      - 'internal/saveunit/**'
       - 'go.sum'
   workflow_dispatch:
 
