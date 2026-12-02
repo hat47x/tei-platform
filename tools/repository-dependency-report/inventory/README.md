@@ -35,3 +35,5 @@ go run ./tools/repository-dependency-report/inventory -root . -go-imports > /tmp
 ### モジュール名の候補
 
 `goModuleNameCandidates` は固定コミットの通常の go.mod から単一行の module 宣言を限定的に抽出します。引用符付き表記にも対応し、`literal-candidate`、`not-found`、`unsupported`、`ambiguous` を区別します。go.mod全体の文法検証ではなく、ブロック内の記述なども誤候補になり得ます。実効的なモジュール解決は引き続き未観測です。新規依存ライブラリは追加しません。
+
+`-go-imports` は `goImportCandidates` も出力します。モジュール名候補と所属ディレクトリの相対パスから構成した名前をimport文字列と完全一致で照合し、通常の非test Goファイルがあるディレクトリを列挙します。同名候補はすべて保持し、候補なしは外部依存・未使用の確定ではありません。vendor/testdata、build条件、package名、replace、workspaceは未解決です。構文解析失敗は元のgoImportsで確認します。
