@@ -5,6 +5,60 @@ const names = Object.freeze({
   recheck: "main.StudioBridge.InspectRuleDependenciesAtSnapshot",
 });
 
+// Keep the renderer's accepted success shape aligned with the bounded Go
+// projection. This is a transport check, not semantic validation or a grant.
+const requiredAuthorityLimits = Object.freeze([
+  "inspection-is-a-derived-read-only-projection",
+  "source-location-is-not-semantic-acceptance",
+  "source-location-is-not-write-authority",
+  "local-read-is-not-disclosure-permission",
+]);
+const projectionFields = Object.freeze([
+  "effect", "reads", "sourcePath", "sourceLine", "modelRevision",
+  "snapshotFingerprint", "dependencyScope", "transitiveStatus", "authorityLimits",
+]);
+const readStrings = ["compared", "groupBy", "relation", "operator"];
+const readFlags = ["ifPresent", "openEnded", "refutesOnSomeRows"];
+
+function objectShape(value, required, optional = []) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) &&
+    required.every(key => Object.hasOwn(value, key)) &&
+    Object.keys(value).every(key => required.includes(key) || optional.includes(key));
+}
+
+function nonemptyString(value) {
+  return typeof value === "string" && value.length > 0;
+}
+
+function optionalType(value, key, check) {
+  return !Object.hasOwn(value, key) || check(value[key]);
+}
+
+function validInput(input) {
+  return objectShape(input, ["name", "type"], ["attribute", "literal", "isLiteral", "ofEachRow", "absentAs"]) &&
+    nonemptyString(input.name) && nonemptyString(input.type) &&
+    optionalType(input, "isLiteral", value => typeof value === "boolean") &&
+    optionalType(input, "ofEachRow", value => typeof value === "boolean") &&
+    optionalType(input, "absentAs", nonemptyString) &&
+    (input.isLiteral === true
+      ? !Object.hasOwn(input, "attribute") && optionalType(input, "literal", value => typeof value === "string")
+      : Object.hasOwn(input, "attribute") && nonemptyString(input.attribute) && !Object.hasOwn(input, "literal"));
+}
+
+function validReads(reads, ruleID) {
+  return objectShape(reads, ["rule", "kind", "attribute"], [...readStrings, ...readFlags, "inputs"]) &&
+    reads.rule === ruleID && nonemptyString(reads.rule) && nonemptyString(reads.kind) &&
+    nonemptyString(reads.attribute) &&
+    readStrings.every(key => optionalType(reads, key, nonemptyString)) &&
+    readFlags.every(key => optionalType(reads, key, value => typeof value === "boolean")) &&
+    optionalType(reads, "inputs", inputs => Array.isArray(inputs) && inputs.every(validInput));
+}
+
+function validAuthorityLimits(limits) {
+  return Array.isArray(limits) && limits.length === requiredAuthorityLimits.length &&
+    requiredAuthorityLimits.every(limit => limits.includes(limit));
+}
+
 export function createRuleDependencyClient(callByName) {
   if (typeof callByName !== "function") throw new TypeError("callByName must be a function");
 
@@ -49,23 +103,17 @@ export function createRuleDependencyClient(callByName) {
       if (!result || typeof result !== "object" || typeof result.ok !== "boolean") return invalid();
       if (!result.ok) return publicFailure(result);
       const value = result.value;
-      if (Object.hasOwn(result, "failure") || result.workspaceId !== workspaceID ||
-          !value || value.effect !== "read-only" || value.reads?.rule !== ruleID ||
+      if (!objectShape(result, ["ok", "workspaceId", "value"]) ||
+          result.workspaceId !== workspaceID ||
+          !objectShape(value, projectionFields) || value.effect !== "read-only" ||
+          !validReads(value.reads, ruleID) ||
           value.dependencyScope !== "declared-direct-only" || value.transitiveStatus !== "unknown" ||
-          typeof value.snapshotFingerprint !== "string" || !value.snapshotFingerprint ||
-          (method === "recheck" && value.snapshotFingerprint !== expected)) return invalid();
-      // The table must never iterate a non-array or silently invent fields
-      // from malformed values. The full semantic check remains in Go.
-      if (typeof value.reads.kind !== "string" || !value.reads.kind ||
-          typeof value.reads.attribute !== "string" || !value.reads.attribute ||
-          typeof value.sourcePath !== "string" || !value.sourcePath ||
+          !nonemptyString(value.snapshotFingerprint) ||
+          (method === "recheck" && value.snapshotFingerprint !== expected) ||
+          !nonemptyString(value.sourcePath) ||
           !Number.isInteger(value.sourceLine) || value.sourceLine < 1 ||
-          typeof value.modelRevision !== "string" || !value.modelRevision ||
-          (Object.hasOwn(value.reads, "inputs") && (!Array.isArray(value.reads.inputs) ||
-            value.reads.inputs.some(input => !input || typeof input.name !== "string" ||
-              typeof input.type !== "string" || (input.isLiteral === true
-                ? (Object.hasOwn(input, "attribute") || (Object.hasOwn(input, "literal") && typeof input.literal !== "string"))
-                : (typeof input.attribute !== "string" || !input.attribute || Object.hasOwn(input, "literal"))))))) return invalid();
+          !nonemptyString(value.modelRevision) ||
+          !validAuthorityLimits(value.authorityLimits)) return invalid();
       return result;
     } catch {
       return {ok: false, failure: {code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable"}};
