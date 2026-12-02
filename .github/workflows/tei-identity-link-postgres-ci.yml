@@ -94,6 +94,8 @@ jobs:
           log="$RUNNER_TEMP/identity-link-test.log"
           go test -race -count=3 -v ./internal/security/identitylink/... | tee "$log"
           # 主張した性質を、名前ごとにPASS行が在ることで確かめる。
+          # この一覧は、このコマンドが実際に走らせる package の試験だけを名指す。
+          # 別 package の試験名を混ぜると、実DBが緑でもこの検査だけが落ちる。
           required=(
             'TestProviderRefusesASecondCurrentLinkAcrossTheDatabase'
             'TestProviderSerialisesConcurrentProvisioning'
@@ -102,8 +104,12 @@ jobs:
             'TestProviderExpiredLinksDoNotBlockAndStayIndistinguishable'
             'TestProviderFailsClosedWhenNotConfigured'
             'TestLedgerSerialisesConcurrentProvisioning'
+            'TestLedgerRejectsASecondCurrentLinkAndRevocationTakesEffect'
+            'TestLedgerRevocationRequiresTheMatchingPrincipal'
+            'TestLedgerServesExpiredLinksToTheResolver'
+            'TestProvisionRefusesADuplicateWithoutAnError'
+            'TestProvisionRecordsWhoDecidedAndWhy'
             'TestResolveSeparatesBusinessSubjectLinksFromPrincipalOnlyLinks'
-            'TestComposeBusinessSubjectLinksRequiresACurrentAccount'
           )
           for name in "${required[@]}"; do
             grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
