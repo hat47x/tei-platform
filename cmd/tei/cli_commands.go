@@ -56,6 +56,7 @@ var acceptedCommands = []string{
 	"observed-index",
 	"operation-api",
 	"operation-contract",
+	"operation-dialogue",
 	"operation-form",
 	"application-screen",
 	"operations",
