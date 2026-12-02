@@ -1,0 +1,10 @@
+# step 0 (guide lines 20-31, verbatim)
+ALTER TABLE
+CREATE INDEX
+ALTER TABLE
+ALTER TABLE
+INSERT 0 3
+INSERT 0 5
+step0_exit=0
+1001 has 3 rows
+1002 has 2 rows
