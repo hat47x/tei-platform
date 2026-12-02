@@ -817,3 +817,40 @@ read, err := detail.ApplyDecision(table, map[string]core.CanonicalID{
 1. 実PostgreSQLのCI経路（`TEI_VIEW_PG_DSN` を使う既存スイート）から決定表を起動する。
 2. 出荷CLIの `tei view` に、行ごとの決定の答えを載せる。
 3. 生成Goへの投影、Studioの表示と編集。
+## 53. 表からGoを生成し、生成物を実行して照合する（2026-12-03、試験だけ）
+
+第49節の R3 が挙げた「表を変えると生成物が変わる」を、限定した一枚の表で実装した。**状態は「試験だけ」**で、製品の `tei self-build` 経路・Build Intent・Artifact Receipt には接続していない。
+
+### 53.1 生成物（`internal/codegen/decisiongen`）
+
+一つの表から一つのGoファイルを出す。生成物は純粋関数で、記録の値だけから答えを返す。
+
+- `Decide<Operator>`（例 `DecideSalesDiscountRate`）が `DecisionAnswer{Outcome, Row, Answer}` を返す。
+- 未読（`DecisionInputUnread`）と値なし（`DecisionInputNull`）を最初に判定し、`undecided` を返す。既定値で埋めない。
+- 行の条件は**表のセルの順に**if 文として並ぶ。範囲は `decisionNumberAtLeast`／`decisionNumberAtMost` に委譲し、十進の比較は一箇所（`support.go`）に置く。生成される分岐は `>= lower && < upper` の形で読める。
+- 二行が当たれば `conflict` を返し、行順で裁定しない。
+- ファイルの先頭に「どの表から生成したか」（演算子ID・Sourceパス）を書く。手で編集しないことを明示する。
+
+`Generate` は `unique` 以外の hit policy、行のない表、数値・文字・真偽以外の入力を持つ表を**生成せずに拒否**する。生成できない表を、表が言っていない行選択をする関数へ落とさないため。
+
+### 53.2 固定した独立Expected
+
+`internal/codegen/decisiongen/decisiongen_test.go` は、生成したGoを**実際に `go run` でビルドして実行**し、出力を表の意味から手で書いた期待と照合する。
+
+| 記録 | 期待 |
+| --- | --- |
+| `"standard"` / `9999` | 行1、答え `0` |
+| `"standard"` / `10000` | 行2、答え `5`（境界は行2） |
+| `"premium"` / `0` | 行3、答え `10` |
+| `"gold"` / `5000` | `no-match` |
+| `"standard"` / NULL | `undecided` |
+| `"standard"` / 未読 | `undecided` |
+
+さらに、表の上限を 10000 から 9000 へ変えると、生成Goの該当箇所が `"10000"` から `"9000"` へ変わり、古い値が残らないことを固定する。**生成物を読み返して期待にするのではなく、表の変更が生成物へ伝わること自体を検査している。**
+
+### 53.3 主張しないこと
+
+- 生成物は製品の `tei self-build` 経路を通っていない。Build Intent・Builder の消費・Artifact の外部測定・独立Consumer の受領は別資格である（第49節の R3）。
+- 生成した関数の答えは業務の答えでも操作の許可でもない。
+- 生成物は `unique` の表だけを扱う。
+- 生成した Go を製品の Source として受理したわけではない。表が正本で、Go は投影である。
