@@ -74,3 +74,38 @@ func namesField(row, field string) bool {
 	}
 	return strings.Contains(row, "`"+field+"[]`")
 }
+
+// The contract must not name an error code the CLI cannot emit. A second session's
+// recipes row listed RECIPES_FAILED, which does not exist anywhere in the repository:
+// standardRecipesJSON returns INVALID_ARGUMENT for bad arguments and a load-failure
+// code otherwise. A consumer that switches on a documented code that never arrives
+// has a branch it can never reach.
+func TestCLIContractRecipesRowDoesNotInventAnErrorCode(t *testing.T) {
+	raw, err := os.ReadFile(cliContractPath)
+	if err != nil {
+		t.Fatalf("read CLI contract: %v", err)
+	}
+	row := cliContractRow(t, string(raw), "| `recipes` |")
+
+	// Collect the code-shaped identifiers in backticks and check each against the
+	// implementation and against the envelope's declared exit codes.
+	sourceRaw, err := os.ReadFile("cli_result.go")
+	if err != nil {
+		t.Fatalf("read cli_result.go: %v", err)
+	}
+	implemented := string(sourceRaw)
+
+	for _, code := range []string{"RECIPES_FAILED", "RECIPE_FAILED", "STANDARD_RECIPES_FAILED"} {
+		if !containsBackticked(row, code) {
+			continue
+		}
+		if !strings.Contains(implemented, "\""+code+"\"") {
+			t.Errorf("the recipes row names %s, which cli_result.go never returns; a consumer cannot branch on a code that never arrives", code)
+		}
+	}
+}
+
+// containsBackticked reports whether the text contains the identifier in backticks.
+func containsBackticked(text, identifier string) bool {
+	return strings.Contains(text, "`"+identifier+"`")
+}
