@@ -103,7 +103,9 @@ func ApplyDecisionTable(table DecisionTable, record DecisionRecord) (DecisionInf
 
 	// A value nobody read leaves the question open; a value the record does
 	// not hold also leaves it open, because no row can be shown to apply or not
-	// to apply without it.
+	// to apply without it. An input the record does not mention at all is the
+	// same as one nobody read: the caller stated nothing about it, and filling
+	// it in from a default would answer a question the record does not answer.
 	var missing, unread []string
 	for _, input := range table.Inputs {
 		value, stated := record[input.Name]
