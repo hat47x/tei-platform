@@ -562,22 +562,28 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-non-empty requires an input named value")
 				}
-				answer := TriYes
+				// The rows are all read before an answer is given: a row that
+				// cannot be compared is reported before a row that refutes the
+				// rule, so a known counterexample does not hide a reader that
+				// contradicts itself (decision section 8.1). The answers are
+				// combined by the one fold the three-valued answers have, not
+				// by a loop written here.
+				answers := make([]Tri, 0, len(values))
 				for i, value := range values {
 					if value.State != ValuePresent {
-						if answer == TriYes {
-							answer = TriMaybe
-						}
+						answers = append(answers, TriMaybe)
 						continue
 					}
 					if value.Value.Kind() != semantic.OperatorInputText {
 						return TriMaybe, fmt.Errorf("every-non-empty reads row %d as present without a text", i)
 					}
 					if *value.Value.Text == "" {
-						answer = TriNo
+						answers = append(answers, TriNo)
+						continue
 					}
+					answers = append(answers, TriYes)
 				}
-				return answer, nil
+				return TriFold(TriYes, TriAnd, answers), nil
 			},
 		},
 		{
@@ -665,22 +671,26 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-is-false requires an input named value")
 				}
-				answer := TriYes
+				// All the rows are read before an answer is given, so a reader
+				// that contradicts itself is reported whatever order it appears
+				// in, and a known counterexample does not hide it (decision
+				// section 8.1). The one fold combines the answers.
+				answers := make([]Tri, 0, len(values))
 				for i, value := range values {
 					if value.State != ValuePresent {
-						if answer == TriYes {
-							answer = TriMaybe
-						}
+						answers = append(answers, TriMaybe)
 						continue
 					}
 					if value.Value.Kind() != semantic.OperatorInputTruth {
 						return TriMaybe, fmt.Errorf("every-is-false reads row %d as present without a truth", i)
 					}
 					if *value.Value.Truth {
-						answer = TriNo
+						answers = append(answers, TriNo)
+						continue
 					}
+					answers = append(answers, TriYes)
 				}
-				return answer, nil
+				return TriFold(TriYes, TriAnd, answers), nil
 			},
 		},
 		{
@@ -880,21 +890,24 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-absent requires an input named value")
 				}
-				answer := TriYes
+				// All the rows are read before an answer is given, so a reader
+				// that contradicts itself is reported whatever order it appears
+				// in, and a known counterexample does not hide it (decision
+				// section 8.1). The one fold combines the answers.
+				answers := make([]Tri, 0, len(column))
 				for _, row := range column {
 					switch row.State {
 					case ValuePresent:
-						answer = TriNo
+						answers = append(answers, TriNo)
 					case ValueNotFetched:
-						if answer == TriYes {
-							answer = TriMaybe
-						}
+						answers = append(answers, TriMaybe)
 					case ValueNull:
+						answers = append(answers, TriYes)
 					default:
 						return TriMaybe, fmt.Errorf("every-absent received unknown presence state %q", row.State)
 					}
 				}
-				return answer, nil
+				return TriFold(TriYes, TriAnd, answers), nil
 			},
 		},
 		{
