@@ -211,7 +211,7 @@ func TestIntegrationOrderFileHover(t *testing.T) {
 // is ignored: no document is stored and no diagnostics are sent.
 func TestDidOpenOutsideWorkspaceIgnored(t *testing.T) {
 	s := &server{workspace: workspaceRoot(t), docs: map[string]*document{}}
-	outside := fileURI("D:/somewhere/else/other.tei")
+	outside := outsideWorkspaceURI(t)
 	open := mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": outside, "version": 1, "text": "x"}})
 	if notes := s.didOpen(open); len(notes) != 0 {
 		t.Fatalf("didOpen outside Workspace emitted diagnostics: %v", notes)
@@ -221,13 +221,13 @@ func TestDidOpenOutsideWorkspaceIgnored(t *testing.T) {
 	}
 }
 
-// TestRelativeURIVariants checks drive-letter URIs resolve inside the fixed
-// Workspace and others do not.
+// TestRelativeURIVariants checks that a full file URI naming the fixed Workspace
+// resolves to a Workspace-relative path, and that other URIs do not.
 func TestRelativeURIVariants(t *testing.T) {
 	root := workspaceRoot(t)
 	s := &server{workspace: root, docs: map[string]*document{}}
 	if rel, ok := s.relativeURI(workspaceFileURI(t, "semantic/sales/order.tei")); !ok || rel != "semantic/sales/order.tei" {
-		t.Fatalf("drive-letter URI rel = %q,%v", rel, ok)
+		t.Fatalf("Workspace file URI rel = %q,%v", rel, ok)
 	}
 	// A URI with a percent-encoded space decodes back to the same path.
 	withSpace := fileURI(filepath.Join(root, "semantic", "a b.tei"))
@@ -239,8 +239,8 @@ func TestRelativeURIVariants(t *testing.T) {
 		t.Fatalf("http URI was accepted")
 	}
 	// A path escaping the Workspace is refused.
-	if _, ok := s.relativeURI("file:///D:/GIT/hat47x/tei-wt-lsp/REFERENCE_OUTSIDE/x.tei"); ok {
-		t.Fatalf("escaping URI was accepted")
+	if _, ok := s.relativeURI(outsideWorkspaceURI(t)); ok {
+		t.Fatalf("escaping URI was accepted: %s", outsideWorkspaceURI(t))
 	}
 }
 

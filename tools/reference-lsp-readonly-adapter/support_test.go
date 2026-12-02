@@ -95,6 +95,21 @@ func fileURI(abs string) string {
 	return "file://" + p
 }
 
+// outsideWorkspaceURI builds a file URI for a path that is outside the fixed
+// Workspace on every platform.
+//
+// It used to be the literal "D:/somewhere/else/other.tei". On Windows that is an
+// absolute path outside the Workspace, so the tests passed; on Linux the same
+// text is a relative path, so the adapter resolved it inside the process
+// directory and accepted it. The CI (Linux) failed while the local run (Windows)
+// passed. Building the URI from a temporary directory outside the Workspace keeps
+// the meaning the same on both platforms.
+func outsideWorkspaceURI(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir() // a directory outside the Workspace
+	return fileURI(filepath.Join(dir, "other.tei"))
+}
+
 // jsonMarshal is a thin wrapper so tests can marshal without importing
 // encoding/json in every file.
 func jsonMarshal(v any) ([]byte, error) {
