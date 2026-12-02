@@ -255,8 +255,7 @@ func TestDecisionTableFindingsReachValidate(t *testing.T) {
 }
 
 // A table the analysis cannot decide is reported as unproved rather than as
-// agreement. A decision over a text input has no stated set of values, so a
-// record with another value is not proved uncovered.
+// agreement, and the CLI reports the DECISION_UNPROVED code for it.
 func TestDecisionTableAnalysisSaysWhenItCannotDecide(t *testing.T) {
 	markdown := "# discount decision\n\n" + `<!-- tei: decision of sales.class_of_member unique -->
 | member_class | answer |
@@ -272,6 +271,24 @@ func TestDecisionTableAnalysisSaysWhenItCannotDecide(t *testing.T) {
 	findings := workspace.AnalyzeDecisionTable(loaded.DecisionTables[0])
 	if len(findings) != 1 || findings[0].Kind != workspace.DecisionFindingUnproved {
 		t.Fatalf("findings = %+v, want one unproved finding (a text input states no value set)", findings)
+	}
+	// The same table reaches validate as DECISION_UNPROVED: the author is told
+	// that the analysis could not decide, never that the table is correct.
+	result, err := ValidateWorkspace(root)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	var sawUnproved bool
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Diagnostic.Code == workspace.DecisionUnprovedCode {
+			sawUnproved = true
+			if got, want := diagnostic.Diagnostic.Severity, "warning"; string(got) != want {
+				t.Fatalf("severity = %q, want %q", got, want)
+			}
+		}
+	}
+	if !sawUnproved {
+		t.Fatalf("validate did not report %s for a table it cannot decide", workspace.DecisionUnprovedCode)
 	}
 }
 
