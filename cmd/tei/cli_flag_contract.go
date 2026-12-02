@@ -50,6 +50,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files": {"workspace"},
+	"recipes":         {"workspace", "application"},
 	"source-index":    {"workspace", "subject-kind", "subject-id"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
@@ -101,6 +102,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"trace":                                  {},
 	"source-index":                           {},
 	"workspace-files":                        {},
+	"recipes":                                {},
 	"requirements":                           {},
 	"plugin-lock":                            {},
 	"plugin-resolve":                         {},
@@ -244,6 +246,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
 	"workspace-files": {"workspace": true},
+	"recipes":         {"workspace": true, "application": true},
 	"knowledge-context": {
 		"workspace": true, "subject-kind": true, "subject-id": true,
 		"disclose":                         true,
