@@ -1,8 +1,8 @@
 # 外部IdPの主体と業務主体を結ぶ Identity Link の実装境界
 
 - **状態**：設計と限定実装（2026-12-02）。合成Go試験のみ。実IdP・実Directory・実DB・実Host E2Eは**NOT RUN**。
-- **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路と複数認証方式）、#68（既存認証Compatibility）、#2386（組織・所属の標準意味契約）、#1656（行・列Scope）、#1174（Authority/Effect）、#2516（用途別開示）。
-- **実装**：`internal/security/identitylink`、`reference/web-composition/go-host/identity_link_adapter.go`。
+- **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路と複数認証方式）、#68（既存認証Compatibility）、#2386（組織・所属の標準意味契約）、#1656（行・列Scope）、#1174（Authority/Effect）、#2516（用途別開示）、#2845（監査記録の保存・保持・署名）。
+- **実装**：`internal/security/identitylink`（`link.go` 解決、`provision.go` 作成・取り消し、`ledger.go` 履歴）、`reference/web-composition/go-host/identity_link_adapter.go`。
 - **関連**：[ADR-0019](../adr/0019-authentication-capability-boundary.md)、[ADR-0044](../adr/0044-authentication-not-a-core-concern.md)、[LEGACY_AUTH_V1_DESIGN](LEGACY_AUTH_V1_DESIGN.md)、[WEB_APPLICATION_COMPOSITION_DESIGN](WEB_APPLICATION_COMPOSITION_DESIGN.md)、[ORGANIZATION_STAGED_MODELING_PLAN_2026-11](ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md) §10.13。
 
 ## 1. 何を決め、何を決めないか
@@ -35,6 +35,8 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 
 ## 3. 実装した型と、その保証
 
+### 3.1 解決（読取り側）— `link.go`
+
 `internal/security/identitylink`（Core非依存。`internal/core`も`semantic`もimportしない）：
 
 | 型・関数 | 保証 | 保証しないこと |
@@ -55,6 +57,34 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 
 `NewCanonicalActionAuthorizer` は既に `link.PrincipalID` と検証済みprincipalを比較している。**第二のprincipal照合を足していない**。既存Boundを再利用した。
 
+### 3.2 作成と取り消し（ユーザー管理側）— `provision.go`
+
+結び付けを作る操作は、**誰かの決定としてのみ**存在する。`Provision` は次を要求する。
+
+| 要求されるもの | 欠くと何が起きるか |
+| --- | --- |
+| `Actor`（決定した主体） | 由来の分からない結び付けは、後から取り消してよいかを判断できない |
+| `Basis`（根拠。人事異動記録のID、本人確認の記録、管理者の承認など） | なぜその結び付けをしてよいかの証拠が残らない |
+| `External` と `PrincipalID` と `Scope` | scopeと内容が一致しない結び付けを型の不変条件で拒否する |
+
+さらに `Actor == PrincipalID` を拒否する。外部識別子を提示できる者が、その識別子を任意のアプリケーション主体へ自分で結び付けられないようにする。実際の本人確認・承認は呼出側の現在のAuthorityが行うが、少なくとも「自分自身の決定」を無条件に通す構成にはしない。
+
+期限が既に過ぎた結び付けは作らない（作った瞬間から無効な記録だけが残るため）。重複は `ProvisionRefused / duplicate_current_link` として返し、黙って上書きしない。`Revoke` も同じく `Actor` と `Basis` を要求し、対象が無いことは `RevokeNotFound` として返す（冪等）。
+
+### 3.3 履歴 — `ledger.go`
+
+`Ledger` は作成と取り消しを追記専用で保持する参照実装である（メモリ上のみ。永続化は未実装）。
+
+| 保証 | 試験 |
+| --- | --- |
+| 同じ外部識別子に現在有効な結び付けは高々一つ。確認と追記は同一排他区間 | `TestLedgerSerialisesConcurrentProvisioning`（32並列で成功はちょうど1件） |
+| 取り消しは次の解決から効く | `TestLedgerRejectsASecondCurrentLinkAndRevocationTakesEffect` |
+| 取り消しは外部識別子とprincipalの組を要求する。識別子だけでは別principalの結び付けを取り消せない | `TestLedgerRevocationRequiresTheMatchingPrincipal` |
+| 期限切れの結び付けは新しい結び付けを妨げない。期限なしの現在有効な結び付けは妨げる | `TestLedgerServesExpiredLinksToTheResolver` |
+| 履歴は取り消し後も残り、後の結び付けを追加できる | 同上（履歴2件、1件目に `RevokedBy`/`RevokedBasis` が残る） |
+
+**実装中に見つけた二つの欠陥**（この試験で捕捉し、修正した）：履歴側の `Revoked` を返す `Link` へ写していなかったため取り消しが解決に効かなかった点、および試験側で時計を固定していたため期限切れの経路を実際には通っていなかった点。どちらも「取り消しが効く」という主張を、実装と試験が独立に支えていなかった例である。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -73,14 +103,24 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 | IL-10 | issuer末尾`/`、subject大小文字違い、issuer大文字化 | 元の三つ組に解決しない（正規化しない） |
 | IL-11 | B2Bで無効化・期限前・期限ちょうど・ロック中・勘定なし | すべて`found=false`、errorでない |
 | IL-12 | 依存（store/clock/accounts）の欠落 | 構成時に拒否 |
+| IL-13 | actor空・空白・改行、basis空、本人が自分の結び付けを作る、不完全な外部識別子、scopeと内容の不一致、期限切れの作成 | 保存先を書く前に拒否 |
+| IL-14 | 同じ外部識別子への二件目の作成（同一内容の再送・別principal） | `refused/duplicate_current_link`。errorでない。現在の結び付けは変わらない |
+| IL-15 | 32並列の同時作成 | 成功はちょうど1件、他は重複拒否 |
+| IL-16 | 取り消し後の解決 | `denied/unknown_identity`。errorでない |
+| IL-17 | 別principalを指定した取り消し | 実行エラー。現在の結び付けは変わらない |
+| IL-18 | 期限切れの結び付けがある状態での新規作成 | 作成できる。期限内の結び付けがあれば拒否される |
+| IL-19 | 取り消しの再送、対象なし | `not-found`。errorでない |
+| IL-20 | 保存先の障害（作成・取り消し・解決） | 実行エラー。`refused`/`not-found`/`denied`にしない |
 
 ## 5. 未確認・未実装（NOT RUN / NOT ACCEPTED）
 
 - 実OIDC Issuer / JWKS / Discovery / Authorization Code + PKCE / state / nonce の検証。**実IdPは未接続**。
 - SAML Assertionの署名・Audience・Recipient・InResponseTo・Replay検証。**未実装**。
-- 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付き同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
-- 結び付きの**作成・更新・失効の管理経路**。このPRは解決（読取り）だけである。**未実装**。
-- 実DB（PostgreSQL）に保存した結び付きの読取り、トランザクション分離、失効と解決の原子性。**NOT RUN**。
+- 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付け同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
+- 結び付けの**永続化**。`Ledger` はメモリ上だけであり、プロセスを再起動すると履歴が消える。実DBの一意制約・トランザクション分離・取り消しと解決の原子性は**NOT RUN**。
+- 複数プロセス・複数Host間の排他。`Ledger` の `sync.Mutex` は一プロセス内の排他に限る。
+- 監査記録の保存期間・改ざん不能性・署名。**未実装**（[#2845](https://github.com/hat47x/tei-platform/issues/2845)のOwner）。
+- 結び付けをしてよいかのAuthorityの判断（誰がIdPの主体を他人の業務subjectへ結び付けてよいか）。この層は`Actor`と`Basis`を要求するだけで、その値の真正性を検証しない。**呼出側の現在の権限が決める**。
 - 実Host（`net/http`）から実Session・実CSRF・実Cookieを伴うE2E。**NOT RUN**。
 - B2Cの消費者Read経路（[#1656](https://github.com/hat47x/tei-platform/issues/1656)行・列Scope、[#2516](https://github.com/hat47x/tei-platform/issues/2516)開示）。**この文書の範囲外**。`NewResolvedSubjectLinks` はB2Cで「業務subjectを渡さない」ことだけを保証し、消費者へ何を返すかは決めない。
 - 資格情報の期限・鍵更新・再認証（[#5840](https://github.com/hat47x/tei-platform/issues/5840)）。**未実装**。
@@ -89,7 +129,7 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 
 ## 6. 次の最小差分
 
-1. **B2B**: 結び付きの保存先を一つ実装する（PostgreSQL 1表。三つ組の一意制約と`revoked`/`not_after`）。解決のTestは既にあるので、保存先のConformanceだけを足す。
+1. **B2B**: `Ledger` をPostgreSQL 1表へ写す。三つ組の一意制約（`revoked = false` の部分一意索引）、`revoked`/`not_after`、作成・取り消しの単一トランザクション。解決のTestは既にあるので、保存先のConformanceだけを足す。
 2. **B2C**: 同じ`Link`型で`principal-only`の結び付きを保存し、Hostで`ComposeBusinessSubjectLinks`を選ばない構成を、実Host 1経路で試す。
 3. **外部IdP**: OIDC RP 1方式を選び、Issuer/JWKS/exp/aud/azpの負例（#3412 AP-03）を合成ではなく実IdPで確認する。ここで初めて `Issuer` が「検証済み」の意味を持つ。
 4. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。
