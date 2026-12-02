@@ -26,11 +26,17 @@ func runApplicationScreenCommand(workspacePath, applicationID, format, outPath s
 	default:
 		return fmt.Errorf("application-screen -format supports json or text, not %q", format)
 	}
+	// CLI arguments are untrusted. MustCanonicalID would panic for a typo and
+	// turn an input rejection into a process crash. Refuse it before I/O.
+	application, err := core.ParseCanonicalID(applicationID)
+	if err != nil {
+		return fmt.Errorf("application-screen -application: %w", err)
+	}
 	loaded, err := workspace.Load(workspacePath)
 	if err != nil {
 		return err
 	}
-	screen, err := operations.BuildApplicationScreen(loaded.World, core.MustCanonicalID(applicationID))
+	screen, err := operations.BuildApplicationScreen(loaded.World, application)
 	if err != nil {
 		return err
 	}
