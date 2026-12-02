@@ -373,6 +373,13 @@ func (s *server) handle(request rpcRequest) (*rpcResponse, []notification) {
 			return response, nil
 		}
 		response.Result = result
+	case "textDocument/completion":
+		result, err := s.completion(request.Params)
+		if err != nil {
+			response.Error = invalidParams(err)
+			return response, nil
+		}
+		response.Result = result
 	default:
 		response.Error = &rpcError{Code: -32601, Message: "method not found: " + request.Method}
 	}
@@ -433,6 +440,10 @@ func (s *server) initializeResult(params json.RawMessage) map[string]any {
 			"referencesProvider":     true,
 			"documentSymbolProvider": true,
 			"hoverProvider":          true,
+			"completionProvider": map[string]any{
+				"triggerCharacters": []string{"."},
+				"resolveProvider":   false,
+			},
 		},
 		"serverInfo": map[string]any{"name": serverName, "version": serverVersion},
 	}
@@ -876,6 +887,76 @@ func subjectAt(index sourceindex.Index, artifact []byte, rel string, pos lspPosi
 		}
 	}
 	return sourceindex.Subject{}, false
+}
+
+type completionItem struct {
+	Label    string `json:"label"`
+	Kind     int    `json:"kind"`
+	Detail   string `json:"detail"`
+	SortText string `json:"sortText"`
+}
+
+func (s *server) completion(params json.RawMessage) (any, error) {
+	var p positionParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("completion params are invalid: %w", err)
+	}
+	if _, ok := s.relativeURI(p.TextDocument.URI); !ok {
+		return []completionItem{}, nil
+	}
+	doc, ok := s.docs[p.TextDocument.URI]
+	if !ok {
+		return []completionItem{}, nil
+	}
+	lines := strings.Split(doc.text, "\n")
+	if p.Position.Line < 0 || p.Position.Line >= len(lines) {
+		return []completionItem{}, nil
+	}
+	line := []byte(lines[p.Position.Line])
+	character := p.Position.Character
+	if character < 0 {
+		return []completionItem{}, nil
+	}
+	if character > len(line) {
+		character = len(line)
+	}
+	start := character
+	for start > 0 {
+		b := line[start-1]
+		if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-' {
+			start--
+			continue
+		}
+		break
+	}
+	prefix := string(line[start:character])
+	if prefix == "" {
+		return []completionItem{}, nil
+	}
+	catalog, err := operations.CatalogWorkspace(s.workspace, "")
+	if err != nil {
+		return []completionItem{}, nil
+	}
+	items := make([]completionItem, 0, len(catalog.Entries))
+	for _, entry := range catalog.Entries {
+		id := entry.Subject.ID
+		if !strings.HasPrefix(id, prefix) {
+			continue
+		}
+		// Reuse the same kind mapping documentSymbol uses. A second mapping
+		// here would let the two answers disagree about one subject kind.
+		items = append(items, completionItem{
+			Label:    id,
+			Kind:     symbolKindFor(entry.Subject.Kind),
+			Detail:   entry.Subject.Kind,
+			SortText: id,
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	if len(items) > 100 {
+		items = items[:100]
+	}
+	return items, nil
 }
 
 // byteOffsetAt converts a 0-based LSP line and byte-based character to a byte
