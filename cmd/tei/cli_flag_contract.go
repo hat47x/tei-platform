@@ -69,6 +69,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-candidate-review-fingerprint"},
 	"version":      {"json"},
 	"validate":     {"workspace", "world", "json"},
+	"decide":       {"workspace", "operator", "values", "format"},
 	"world":        {"workspace", "world"},
 	"requirements": {"workspace", "world"},
 	"run-plan": {
@@ -98,6 +99,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 var repeatableFlags = map[string]map[string]bool{
 	"view":                                   {"input": true, "allow-capability": true},
 	"validate":                               {},
+	"decide":                                 {},
 	"knowledge-context":                      {},
 	"inspect":                                {},
 	"inspect-rule-dependencies":              {},
