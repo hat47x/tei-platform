@@ -1,4 +1,4 @@
-package main
+﻿package main
 
 import (
 	"context"
@@ -14,11 +14,16 @@ import (
 	"tei/internal/database/provider"
 	"tei/internal/database/providers/postgres"
 	"tei/internal/database/providers/sqlite"
-	"tei/internal/database/schematosemantic"
 	"tei/internal/environment"
 )
 
 func runDBIntrospect(ctx context.Context, providerName string, dsn string, out io.Writer, convertToSemantic, renderAsSource bool) error {
+	if convertToSemantic {
+		// The semantic path carries the coverage report as well as the
+		// candidate model, so it goes through its own entry point: a candidate
+		// model printed alone reads as a faithful description of the database.
+		return runDBIntrospectSemantic(ctx, providerName, dsn, out, renderAsSource)
+	}
 	pid := environment.DatabaseProvider(strings.ToLower(strings.TrimSpace(providerName)))
 	if !pid.Known() || pid == environment.ProviderGeneric {
 		return fmt.Errorf("unsupported database provider %q", pid)
@@ -40,26 +45,6 @@ func runDBIntrospect(ctx context.Context, providerName string, dsn string, out i
 		return err
 	}
 
-	if convertToSemantic {
-		result, err := schematosemantic.Project(snap, schematosemantic.DefaultOptions())
-		if err != nil {
-			return fmt.Errorf("semantic projection: %w", err)
-		}
-		// The projection's relations name their keys by canonical ID, which a
-		// source cannot state. `-semantic-source` renders the same projection as
-		// text a Workspace can load; I measured that the JSON form, written into
-		// a source as it stands, fails with UNKNOWN_SEMANTIC_RELATION_KEY_*.
-		if renderAsSource {
-			fmt.Fprint(out, schematosemantic.RenderSource(result))
-			return nil
-		}
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(result); err != nil {
-			return fmt.Errorf("encode semantic model: %w", err)
-		}
-		return nil
-	}
 
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
