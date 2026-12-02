@@ -202,17 +202,26 @@ func Validate(g Graph, rules []Rule) []Diagnostic {
 	return out
 }
 
-// keyLess compares logical identities by their separate components.
-// Concatenating user-authored Kind and ID with a delimiter is not injective.
-func keyLess(a, b Key) bool {
+// CompareKeys orders two logical identities by their separate components and
+// returns a negative, zero or positive number like strings.Compare.
+// Concatenating user-authored Kind and ID with a delimiter is not injective, so
+// callers that sort keys must use this comparison instead of building a string.
+//
+// It is exported because a view package needs the same order to assign stable
+// surface IDs; a second comparator there would be a second definition of key
+// identity.
+func CompareKeys(a, b Key) int {
 	if a.Scope != b.Scope {
-		return a.Scope < b.Scope
+		return strings.Compare(a.Scope, b.Scope)
 	}
 	if a.Subject.Kind != b.Subject.Kind {
-		return a.Subject.Kind < b.Subject.Kind
+		return strings.Compare(a.Subject.Kind, b.Subject.Kind)
 	}
-	return a.Subject.ID < b.Subject.ID
+	return strings.Compare(a.Subject.ID, b.Subject.ID)
 }
+
+// keyLess compares logical identities by their separate components.
+func keyLess(a, b Key) bool { return CompareKeys(a, b) < 0 }
 
 func sortKeys(ks []Key) {
 	sort.Slice(ks, func(i, j int) bool { return keyLess(ks[i], ks[j]) })
