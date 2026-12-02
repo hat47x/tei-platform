@@ -506,6 +506,31 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 | 素のトランザクション | 満たす | **残さない**（0件増） | 判定不能 | 明細は保存される |
 
 **要求は、それを記録する経路でだけ満たされる。** 同じ能力・同じ入力でも、確定記録を持つ経路と持たない経路があり、契約の`receipt: true`は前者を要求する。後者を選んだ消費者は要求を満たしていない。契約は要求を示せるが、**どの経路を選ぶかは消費者の判断**であり、そこは未決として残す。
+### 7.19 操作を Data ごとの画面へ配置し、遷移を配置から導く（2026-12-02 追加）
+
+```text
+$ go run ./cmd/tei application-screen -workspace reference/model-driven-pattern/workspace \
+    -application roster -format text
+school.course	collection	Course
+  list	roster.list.school.course	-
+  read	roster.read.school.course	-
+  create	roster.create.school.course	-
+  update	roster.update.school.course	-
+  save_collection	roster.save_collection.school.course	school.enrollment.save_all
+...
+->	roster.list.school.course	roster.read.school.course	list-to-record
+->	roster.read.school.course	roster.save_collection.school.course	record-to-collection
+```
+
+| 決め方 | 何から決まるか |
+| --- | --- |
+| 画面の単位 | 対象 Data（1 Data = 1 画面） |
+| 画面の種類 | 持つ操作（collection / maintenance / read-only / record） |
+| 配置順 | 固定（list→read→create→update→save_collection） |
+| 遷移 | 配置（一覧→単票、単票→明細保存） |
+| 配置できない操作 | `unplaced` として理由つき |
+
+**画面は操作契約の合成である。** 項目・必須・確定結果・規則・明細の防具と確定記録の要求は、すべて操作契約から来る。画面が独自の意味を持たないので、契約を変えれば画面の材料も変わる。**持たないもの**は、レイアウト・CSS・コンポーネント・Application 間の遷移であり、これらは別の層の仕事として残す。
 
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
