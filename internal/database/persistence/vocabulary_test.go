@@ -6,7 +6,7 @@ import "testing"
 // list, so a list that omits an accepted value would tell an author that their
 // working declaration is wrong (#2094 round 54).
 func TestStorageTypesAndValidAgree(t *testing.T) {
-	declared := []StorageType{StorageInt64, StorageVarchar, StorageText, StorageDateTimeTZ, StorageDate, StorageDecimal, StorageJSON}
+	declared := []StorageType{StorageInt64, StorageVarchar, StorageText, StorageDateTimeTZ, StorageDate, StorageDecimal, StorageJSON, StorageBoolean}
 	if len(declared) != len(StorageTypes) {
 		t.Fatalf("StorageTypes has %d entries but %d are declared; update both together", len(StorageTypes), len(declared))
 	}
