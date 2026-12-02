@@ -1,4 +1,4 @@
-# 検証・参照用ツール
+﻿# 検証・参照用ツール
 
 `tools/`には、構成検査、受入根拠の取得、参照実装、再現可能な実験に使う道具を置きます。製品の再利用可能な実装は`internal/`、入力と期待結果は`reference/`、利用例は`examples/`にあります。
 
@@ -230,6 +230,7 @@
 | --- | --- |
 | [`reference-example-slide/`](reference-example-slide/) | 例から関係図を組み立てる参照資料 |
 | [`reference-data-import-check/`](reference-data-import-check/) | 業務データ取込みの段階D0。タブ区切りの行の形をData定義に照らして検査する参照（#1807） |
+| [`reference-etl-batch-slice/`](reference-etl-batch-slice/) | 固定TSVを型付きで読み、Filter・Convert・Aggregateを経て決定的な`order-summary.tsv`と`run.json`・`manifest.json`を書く、副作用のない決定論的Batchの参照（#4410 W1/W2/W3/W5）。直接Go実行とCLI候補入口を同じ関数へ通し、独立Expectedとの一致を検査する。実DB・外部API・メッセージは使わず、CLI名`batch`は未採用 |
 | [`reference-function-definition-document/`](reference-function-definition-document/) | 受理済みの意味から機能定義書を導出する参照（#1803） |
 | [`reference-ddl-entry/`](reference-ddl-entry/) | 物理対応から提供元が出力できるDDLを表ごとに取り出す入口（#1803） |
 | [`reference-expected-state-concurrency/`](reference-expected-state-concurrency/) | 期待状態の比較による更新が後勝ちを防ぐことを、実PostgreSQLの使い捨てDBで確かめる参照試験（#2483、仮説H1） |
