@@ -76,8 +76,8 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	goFacingOnly := map[string]string{
 		// InspectSubjectAtSnapshot is now named by the shared JS port.
 		// The UI still needs a separate user-action and Windows E2E test.
-		"OpenShoDocument":          "relays a draft into the real SHO document CLI; no Workbench entry yet",
-		"ResumeShoDocument":        "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
+		"OpenShoDocument":   "relays a draft into the real SHO document CLI; no Workbench entry yet",
+		"ResumeShoDocument": "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
 	}
 	for name := range registered {
 		if names[name] {
