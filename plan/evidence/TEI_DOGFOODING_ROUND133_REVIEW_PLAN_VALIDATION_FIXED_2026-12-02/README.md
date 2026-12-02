@@ -102,6 +102,20 @@ validation={"errorCount": 5,
 2. 健全なモデル（`nil` と `ErrorCount: 0`）が静かなままであること
 3. **validation の状態が照合値を動かす**こと
 
+## 7.5 遭遇した main の既存失敗（起票）
+
+sync 後の `./tools/repository-plan-check` が FAIL した。**自分の変更を疑ったが、main `b8e59fad9` を clean に checkout しても同じく FAIL した。**
+
+```text
+--- FAIL: TestEveryDiagnosticCodeIsMentionedByATest (69.12s)
+    SAVE_PG_DECIMAL_WIDTH has no test that mentions it; declared in saveunit/postgres.go
+    ... 28件
+```
+
+28件すべてが `internal/saveunit/postgres.go` の `SAVE_PG_*`。**`SAVE_PG_DECIMAL_WIDTH` は宣言以外に1件も参照が無く**（`total_refs=1`）、到達試験が無い。許可リスト `uncoveredDiagnosticCodesAllowed` にも載っていない。
+
+**これは私の変更とは無関係な main の既存失敗であり、すべての PR の `plan-check` を赤くする。** [#6758](https://github.com/hat47x/tei-platform/issues/6758) に起票し、提案（許可リストへ理由付きで追記／到達試験を足す）を書いた。**本ラウンドの修正はこの失敗と独立に検証済み**（`./internal/knowledgecontext`・`./internal/validation`・`./cmd/tei` full 892.683秒・CI gate 6ステージ）。
+
 ## 8. 回帰
 
 | 対象 | 結果 |
@@ -109,7 +123,7 @@ validation={"errorCount": 5,
 | `go build ./...` / `go vet ./...` | clean |
 | `./internal/knowledgecontext` | ok |
 | `./internal/validation` | ok |
-| `./cmd/tei`（full） | 実行中（下記） |
+| `./cmd/tei`（full） | ok（892.683秒） |
 
 ## 9. NOT RUN
 
