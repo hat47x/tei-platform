@@ -5,7 +5,9 @@ on:
     paths:
       - 'cmd/tei-studio/assets/main.js'
       - 'cmd/tei-studio/assets/preview-scope.mjs'
+      - 'cmd/tei-studio/assets/operation-form.mjs'
       - 'cmd/tei-studio/test/main-async-scope.test.mjs'
+      - 'cmd/tei-studio/test/operation-form.test.mjs'
       - 'reference/tei-studio-workbench/responses.ts'
       - 'reference/tei-studio-workbench/pin-state.ts'
       - 'reference/tei-studio-workbench/main.ts'
@@ -18,7 +20,9 @@ on:
     paths:
       - 'cmd/tei-studio/assets/main.js'
       - 'cmd/tei-studio/assets/preview-scope.mjs'
+      - 'cmd/tei-studio/assets/operation-form.mjs'
       - 'cmd/tei-studio/test/main-async-scope.test.mjs'
+      - 'cmd/tei-studio/test/operation-form.test.mjs'
       - 'reference/tei-studio-workbench/responses.ts'
       - 'reference/tei-studio-workbench/pin-state.ts'
       - 'reference/tei-studio-workbench/main.ts'
@@ -52,6 +56,12 @@ jobs:
       - name: Test real Studio bootstrap with deferred Host responses
         run: |
           node --test cmd/tei-studio/test/preview-scope.test.mjs cmd/tei-studio/test/main-async-scope.test.mjs
+      - name: Test the operation-surface/form screen plan
+        # The plan maps the Go derivation's closed vocabularies onto widgets. Its
+        # fixtures are written from the contract, so a projection that starts
+        # emitting an unmapped control fails here instead of rendering nothing.
+        run: |
+          node --test cmd/tei-studio/test/operation-form.test.mjs
   workbench-scope:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
