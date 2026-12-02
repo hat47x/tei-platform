@@ -77,11 +77,14 @@ func TestTheDeclaredRuleDecidesWhetherAModeChangeHappened(t *testing.T) {
 	}
 }
 
-// The same rule reads numbers as numbers and texts as texts. A transition whose
-// modes are written as numbers is a different value from one written as text,
-// and the DSL's `any` input keeps them apart. This is the evaluator's rule, not
-// the probe's, and it is stated so a future change that collapses the two kinds
-// is visible.
+// Three pairs are compared: numbers with numbers, texts with texts, and a
+// number against a text.
+//
+// The first two are satisfied, so the rule works on either kind of value. The
+// third pairs a value read as a number with a value read as a text. The
+// evaluator's `any` contract says a number and a text are different values, so
+// the rule is satisfied there too; what would be wrong is reading them as the
+// same value by comparing their spellings.
 func TestAnAnyInputKeepsTheTypeItWasReadAs(t *testing.T) {
 	loaded := loadWorkspace(t)
 	one := "1"
@@ -107,6 +110,22 @@ func TestAnAnyInputKeepsTheTypeItWasReadAs(t *testing.T) {
 	}
 	if decision.Result != validationeval.ResultSatisfied {
 		t.Fatalf(`"1" vs "2" answered %s, want satisfied`, decision.Result)
+	}
+	// The third pair is 1 (read as a number) against "1" (read as a text). A
+	// reader that compared spellings would call them the same value and answer
+	// not-satisfied; the `any` contract says they are different values.
+	oneText := "1"
+	mixedRecord := gamedomain.Record{
+		Data:    "game.actor_transition",
+		Values:  map[string]*big.Rat{"game.actor_transition.from_mode": big.NewRat(1, 1)},
+		TextVal: map[string]*string{"game.actor_transition.to_mode": &oneText},
+	}
+	decision, err = loaded.Decide("game.actor_transition.mode_actually_changed", mixedRecord, "tei.any.different-from")
+	if err != nil {
+		t.Fatalf("the rule refused a mixed pair: %v", err)
+	}
+	if decision.Result != validationeval.ResultSatisfied {
+		t.Fatalf(`1 vs "1" answered %s; a number and a text are different values, not one value spelled twice`, decision.Result)
 	}
 }
 

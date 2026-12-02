@@ -16,7 +16,7 @@ UnityとUnreal Engineのビルドから書き出した観測記録を、TEIのWo
 - エンジンの物理・描画・ゲームループを置き換えない。`docs/GAME_SPEC.md`の値を変えない。
 - 製品の意味DSL、`internal/`のコード、`reference/workspace`を変更しない。
 - エンジンが規則に同意すると主張しない。**一致は鏡であって権威ではない。**
-- `ActorTransition`（遷移の記録）について、TEIで書けたのは**「モードが変わったと名乗るなら前後は違う」という自己矛盾の検出**だけです。**遷移が合法か**（そのモードからそのモードへ移ってよいか）と、**整数tickの前後関係**はDSLで書けないため、確かめたとは扱いません。
+- `ActorTransition`（遷移の記録）について、TEIで書けるのは**前後のモードが等しくないこと**だけです。これは「モードが変わった遷移だけを記録する」という**運用を前提**にした検査で、前提が成り立たなければ誤検出になります。**遷移が合法か**（そのモードからそのモードへ移ってよいか）と、**整数tickの前後関係**はDSLで書けないため、製品の規則では確かめていません（tick順序は試験コードが比べます）。
 
 ## 構成
 
@@ -25,7 +25,7 @@ UnityとUnreal Engineのビルドから書き出した観測記録を、TEIのWo
 | `world/workspace/` | 状態・イベント・シーンの宣言と、4つのOperator規則＋例の表 |
 | `world/workspace/semantic/game/state.tei` | `ActorState`・`WorldSnapshot`・`ActorTransition` と記録のcapability |
 | `world/workspace/semantic/game/event.tei` | `WorldEvent`（7種の記録済み列挙）・`Scene`・emitのcapability |
-| `world/workspace/semantic/game/game-rules.tei.md` | 4つの規則と演算子。区間・ダメージ・presence・モード変化の自己矛盾 |
+| `world/workspace/semantic/game/game-rules.tei.md` | 4つの規則と演算子。区間・ダメージ・presence・遷移の前後モードの相違 |
 | `world/workspace/semantic/game/game-rule-examples.tei.md` | 規則が返すと著者が決めた答え（実装から写さない） |
 | `gamedomain/export.go` | エクスポートの読み取り、エンジン別プロファイル、`Finding` |
 | `gamedomain/workspace.go` | 製品`Load`と既存Evaluatorへの読み取り境界 |
