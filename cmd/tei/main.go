@@ -261,6 +261,11 @@ func main() {
 	// The dialogue channel has its own format flag for the same reason: -format
 	// already means desired-schema's SQL rendering.
 	operationDialogueFormat := fs.String("dialogue-format", "", "operation-dialogue: json (default) or text")
+	// -dialogue-channel asks for the ordered turn plan of one channel instead
+	// of the channel read model. A channel the read model marks unsupported
+	// gets no plan, because the plan would collect inputs for something that
+	// cannot be sent.
+	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
 	artifactCheck := fs.Bool("check", false, "artifacts: fail when the set is inconsistent")
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
@@ -820,7 +825,7 @@ func main() {
 		}
 		return
 	case "operation-dialogue":
-		if err := runOperationDialogueCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueFormat, *artifactOutDir); err != nil {
+		if err := runOperationDialogueCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

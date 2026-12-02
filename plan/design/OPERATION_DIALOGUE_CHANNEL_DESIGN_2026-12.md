@@ -135,6 +135,40 @@ type ChannelProjection struct {
 
 `unsupported` は空の結果ではなく、理由と、引き渡すスロット名を持つ。読み手は「この操作は音声から駆動できない」と「この操作は存在しない」を区別できる。
 
+## 6.1 会話の手順も契約から導く（ターン計画）
+
+チャネルの対応可否だけでは、入口を実際に動かせない。**どの値を、どの順に尋ね、いつ確認し、何を報告するか**が要る。これも入口ごとに書くと、問題1・2が戻る。そこで同じチャネルから**ターン計画**（`tei.operations.dialogue-turn-plan/v0`）を導く。
+
+| ターン | 内容 | 由来 |
+| --- | --- | --- |
+| `ask:<slot>` | スロット1件を尋ねる。1ターンに1スロットだけ | 契約の入力。任意スロットも尋ねる（「値なし」も答えであり、無言を「未入力」と読み替えない） |
+| `confirm` | 送る前の確認 | 書込みは「入力した内容で実行します。よろしいですか」、読み取りは「入力した条件で読み取ります。よろしいですか」 |
+| `report:<outcome>` | 確定結果の報告 | 契約の`outcomes`。宣言が無ければ報告ターンも無い |
+
+**計画は実行しない。** 最後のターンは報告であり、操作を走らせるターンは無い。実行は既存のコマンド経路（`tei view -command`）が持つ。計画は「確認済みの入力」までで止まる。
+
+**書込みと読み取りの確認文を分ける。** 参照Workspaceで実CLIを動かしたとき、読み取りの確認文が「実行します」になっていた。読み取りは記録を変えないので、これは誤誘導である。「読み取ります」に分け、理由も分けた（`TestDialogueTurnPlanConfirmsAReadAsAQuestion`）。
+
+**unsupportedチャネルには計画を作らない。** 送れないもののために入力を集めさせない。`-dialogue-channel voice`で明細付き一括保存を指定すると、実CLIでは`channel "voice" cannot drive ...: a voice channel cannot supply detail_digest, enrollments; use the screen for those slots`で停止する。
+
+## 6.2 生の値をスロットへ束縛する
+
+発話やフォームから来た生の値は、そのまま実行入力にはならない。**スロットの宣言に照らして受け入れるか拒否するか**を返す（`tei.operations.dialogue-binding/v0`）。
+
+| 条件 | 結果 |
+| --- | --- |
+| 画面供給のスロット（`detail-set`／`detail-digest`） | 拒否。「画面から供給する」と理由を返す |
+| 読み取り専用スロット | 拒否。契約が編集可能入力として出していない |
+| 必須スロットに空値 | 拒否 |
+| 任意スロットに空値 | 受理（「値なし」は答え） |
+| 宣言された値集合に無い | 拒否。宣言値の一覧を理由に含める |
+| 宣言された型と綴りが合わない（整数・小数・真偽） | 拒否。型名と値を理由に含める |
+| 未知の型 | 受理。型を知らないことは値に反対する証拠ではない |
+
+**値を強制変換しない。** `4.2` を整数スロットへ丸めたり、`yes` を `true` と読んだりしない。束縛は「その値がそのスロットの値になり得るか」だけを言い、業務規則の充足（`rules`）は読み書きの時点で既存の評価が決める。
+
+**尋ねていないスロットへの答えはエラー。** `nextDialogueTurn`は、計画に無いスロット名を無視せず拒否する。誰も尋ねていない答えを保持すると、別のスロットへ束縛されたことになる。
+
 ## 7. 入口の間で名前を一つにする
 
 この設計の中心は、**スロット名が四つの入口で同じ名前であること**である。
@@ -163,20 +197,34 @@ type ChannelProjection struct {
 
 ## 9. 参照実装と試験
 
-`internal/operations/dialogue_channel.go`（導出）と `cmd/tei/cli_operation_dialogue.go`（`tei operation-dialogue -workspace <root> -application <id> -operation <id> [-dialogue-format json|text] [-out <file>]`）。
+`internal/operations/dialogue_channel.go`（チャネル導出）、`internal/operations/dialogue_turn.go`（ターン計画・値の束縛）、`cmd/tei/cli_operation_dialogue.go`（`tei operation-dialogue -workspace <root> -application <id> -operation <id> [-dialogue-channel <channel>] [-dialogue-format json|text] [-out <file>]`）。
 
 | 試験 | 固定する内容 |
 | --- | --- |
 | `TestDialogueChannelIsAConsumerOfTheContract` | スキーマ版・effect・スロット名と必須/キー・促し文・確定結果・authorityLimitsが契約の消費者であること |
 | `TestDialogueChannelNamesTheSameThingOnEveryChannel` | 5つの入口の固定順、CLI名に操作ID、API名が操作ID、自然言語と音声が`derived` |
-| `TestDialogueChannelNamesAnUnboundWriteAsAGap` | 束縛能力の無い書込みで、`cli`／`http-api`が`unsupported`と理由を返し、`gui-form`は`derived`のままであること |
+| `TestDialogueChannelNamesAnUnboundWriteAsAGap` | 束縛能力の無い書込みで、実行を伴う四入口が`unsupported`と理由を返し、`gui-form`は`derived`のままであること |
 | `TestDialogueChannelStatesAVoiceGapForADetailSet` | 明細集合を持つ一括保存で、音声が`unsupported`、自然言語が`deferredSlots`に明細を挙げること |
 | `TestDialogueChannelIsDeterministic` | 同じWorldから2回導出して等しいこと |
 | `TestDialogueChannelRejectsAnUnknownOperation` | 導出されない操作IDを空の答えにせずエラーにすること |
+| `TestDialogueTurnPlanAsksOneSlotPerTurn` | 1ターン1スロット、チャネルの順、確認の後に報告、実行ターンが無いこと |
+| `TestDialogueTurnPlanRefusesAnUnsupportedChannel` / `...RefusesAnUnknownChannel` | 送れないチャネルに計画を作らないこと |
+| `TestNextDialogueTurnRefusesAnUnknownSlot` / `...MovesToConfirmWhenEverySlotIsFilled` | 尋ねていない答え・二重回答を拒否し、全スロット充足後に確認へ移ること |
+| `TestBuildDialogueBindingRefusesAValueItCannotBind` | 画面供給・読み取り専用・必須空値・未知スロットの拒否と、理由が名指しされていること |
+| `TestBuildDialogueBindingChecksTheDeclaredPrimitiveType` | 整数・小数・真偽の綴り検査、未知型を拒否しないこと、任意スロットの空値を受理すること |
+| `TestDialogueTurnPlanConfirmsAReadAsAQuestion` | 読み取りの確認文が「実行します」にならないこと |
+| `TestDialogueTurnPlanIsDeterministic` | 同じWorldから2回導出して等しいこと |
 | `TestOperationDialogueCommandRequiresItsSelectors` / `...RefusesAnUnknownFormat` | 引数の拒否 |
-| `TestOperationDialogueTextNamesSlotsAndChannels` | テキスト表示がスロットと入口を名指すこと |
+| `TestOperationDialogueTextNamesSlotsAndChannels` / `TestRenderDialogueTurnPlanTextNamesEachTurn` | テキスト表示がスロット・ターン・入口を名指すこと |
 
-**参照Workspaceでの観測（合成ではない）。** `reference/model-driven-pattern/workspace`の`roster`に対して実CLIを実行し、`roster.save_collection.school.course`が`detail-set`と`detail-digest`を持つため`voice: unsupported`（理由に両スロット名）・`natural-language: derived`（`deferredSlots`に両スロット）・`gui-form`/`cli`/`http-api: derived`になることを確認した。`roster.create.school.class`は束縛能力が無いため`cli`/`http-api: unsupported`、`voice: unsupported`（確定結果の宣言が無い）となる。**これは実PostgreSQL・実音声・実HTTPを経由した観測ではない。**
+**参照Workspaceでの観測（合成ではない）。** `reference/model-driven-pattern/workspace`の`roster`に対して実CLIを実行し、次を確認した。
+
+- `roster.save_collection.school.course`: `detail-set`と`detail-digest`を持つため`voice: unsupported`（理由に両スロット名）・`natural-language: derived`（`deferredSlots`に両スロット）・`gui-form`/`cli`/`http-api: derived`
+- `roster.create.school.class`: 束縛能力が無いため実行を伴う四入口が`unsupported`、`voice`は確定結果の宣言が無いことも理由
+- `roster.read.school.class -dialogue-channel natural-language`: スロット1件のask、続いて読み取りの確認ターン。書込みの「実行します」は出ない
+- `roster.save_collection.school.course -dialogue-channel voice`: `channel "voice" cannot drive ...; use the screen for those slots` で停止し、計画を作らない
+
+**これは実PostgreSQL・実音声・実HTTPを経由した観測ではない。**
 
 これらは**合成のWorld**に対する局所試験である。実PostgreSQL・実音声・実NLU・実画面での一致は、この文書の成果ではない。
 
