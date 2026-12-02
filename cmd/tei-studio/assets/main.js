@@ -35,7 +35,8 @@ const planCommandButton = document.querySelector("#plan-command");
 const executeCommandButton = document.querySelector("#execute-command");
 const commandState = document.querySelector("#command-state");
 const commandOutput = document.querySelector("#command-output");
-const actions = ["catalog", "validate", "inspect"].map((id) => document.getElementById(id));
+const actions = ["catalog", "validate", "inspect", "rule-dependencies", "rule-dependencies-recheck"].map((id) => document.getElementById(id));
+let ruleObservation = null;
 
 function display(label, response) {
   state.textContent = response.ok ? label + "：Operation応答（診断の有無は結果を参照）"
@@ -190,10 +191,18 @@ function invalidatePreview() {
   observeButton.disabled = !selectedID() || !xeadPath.value.trim();
 }
 function updateOperationButtons() {
-  for (const button of actions) button.disabled = !selectedID() || operationBusy;
+  const ruleSelected = document.querySelector("#kind").value === "semantic-validation" &&
+    document.querySelector("#subject-id").value !== "" &&
+    document.querySelector("#subject-id").value.trim() === document.querySelector("#subject-id").value;
+  for (const button of actions) {
+    button.disabled = !selectedID() || operationBusy ||
+      (button.id.startsWith("rule-dependencies") && !ruleSelected) ||
+      (button.id === "rule-dependencies-recheck" && !ruleObservation);
+  }
 }
 function invalidateOperation() {
   operationScope.reset();
+  ruleObservation = null;
   operationBusy = false;
   state.textContent = "";
   output.textContent = "";
@@ -254,14 +263,28 @@ for (const action of actions) {
     if (!id || operationBusy) return;
     const kind = document.querySelector("#kind").value;
     const subjectID = document.querySelector("#subject-id").value;
+    const recheck = action.id === "rule-dependencies-recheck";
+    const ruleRead = recheck || action.id === "rule-dependencies";
+    if (ruleRead && (kind !== "semantic-validation" || !subjectID || subjectID.trim() !== subjectID)) return;
+    if (recheck && (!ruleObservation || ruleObservation.workspaceID !== id || ruleObservation.ruleID !== subjectID)) return;
+    const expected = recheck ? ruleObservation.snapshot : undefined;
+    ruleObservation = null;
     operationBusy = true;
     updateOperationButtons();
     state.textContent = "実行中…";
     const current = await operationScope.run(() => {
       if (action.id === "catalog") return api.catalogWorkspace(id);
       if (action.id === "validate") return api.validateWorkspace(id);
+      if (recheck) return api.inspectRuleDependenciesAtSnapshot(id, subjectID, expected);
+      if (ruleRead) return api.inspectRuleDependencies(id, subjectID);
       return api.inspectSubject(id, kind, subjectID);
-    }, (response) => display(action.id, response),
+    }, (response) => {
+      display(action.id, response);
+      if (ruleRead && response.ok) {
+        ruleObservation = {workspaceID: id, ruleID: subjectID, snapshot: response.value.snapshotFingerprint};
+        state.textContent = "規則の宣言済み直接依存（推移依存は未確認・実読取や編集権限ではありません）";
+      }
+    },
     () => { state.textContent = "失敗: HOST_TRANSPORT_FAILURE"; output.textContent = ""; });
     if (current) {
       operationBusy = false;
