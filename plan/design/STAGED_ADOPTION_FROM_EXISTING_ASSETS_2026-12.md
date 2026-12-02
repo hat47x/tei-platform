@@ -42,6 +42,21 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 **結合列の対応を必須**にした。参照先Dataが一致するだけでは足りない。同じ注文への別列結合は別の関係であり、targetだけの一致で`modelled`にすると過大主張になる。複合キーの一部しか保存していない場合も`modelled`にしない。
 
+### 2.2 移行段階への読み替え（`-aspect stages`）
+
+`-aspect stages`は、上の2つの被覆状態を、**このリポジトリが既に使っている**`releaseplan`の段階語（`expand`／`populate`／`transition`／`rollout`／`contract`／`verify`）へ射影する。段階語を新設しない。表とRelationの両方を1つの一覧にし、「この既存システムは今どこにいるか」を1回で答える。
+
+| 被覆状態 | 段階 | 次へ進むための関門（`gate`） |
+| --- | --- | --- |
+| `candidate-only`（表・Relation） | `expand` | 受容済みData／Mapping／Relationが存在すること |
+| `modelled`だが業務キー未受容 | `populate` | Ownerが業務キーを名指すこと |
+| `stored-not-accepted`／`accepted-not-stored` | `populate` | 宣言と保存の両方が揃うこと |
+| `mapped-with-drift` | `transition` | 宣言列と観測列を突き合わせ、Mappingを再読取すること |
+| `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
+| `unexplained` | `verify` | この観測だけでは段階を決められない |
+
+**段階は位置であって、実行された証拠ではない。** `authorityLimits`が「段階は計画上の位置であり、段階が実行された証拠ではない」「段階ラベルはDDL・DML・Owner受理を許可しない」を常に表明する。`stageMeaning`が、報告が使う各段階について「何を意味するか」と「何を意味しないか」を固定する（`releaseplan.Phases`の全値を網羅することを試験で固定している）。
+
 ## 3. 何を主張しないか（境界）
 
 `authorityLimits`が応答本文に常に入る。内容は固定で、入力に依存しない。
@@ -113,7 +128,7 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 1. **観測の入口**：`-observed`は保存済みsnapshotを読む。`tei db-introspect -provider -dsn`が既にそのJSONを出すので、実DBからの一気通貫は**呼出しの連結だけ**で足りる。ただしそれは実DB接続の検収ではない（DSNと権限が要る）。
 2. **候補のレビュー接続**：`candidate-only`の候補を既存の`three-element`／`knowledge-*`レビューへ渡す。**新しい候補型は作らない**。既存の`reacandidate`／`knowledgecontext`のレビュー票と同じ形へ寄せる。
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
-4. **移行段階（Expand/Backfill/Validate/Cutover/Contract）**：本切片は「どこが未移行か」までで、段階の進行条件は#6584が持つ。本切片の語彙を段階語へ読み替える対応表を、#6584の完了条件1〜2と突き合わせて作る。
+4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
 5. **設計資料からのモデル構築**：本切片はDBとWorldだけを突き合わせる。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
 
 ## 7. 停止条件
