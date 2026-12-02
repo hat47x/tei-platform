@@ -23,6 +23,7 @@ textDocument/definition        -> 位置を含む Reference のうち role=="def
 textDocument/references        -> 同じ Subject の全出現を Location 配列で返す（includeDeclaration を尊重）
 textDocument/documentSymbol    -> ファイル内の Subject ごとに DocumentSymbol を返す
 textDocument/hover             -> 位置の Subject の InspectSubject 結果を markdown のコードブロックで返す
+textDocument/completion        -> 直前の識別子を接頭辞として、宣言済み Subject ID を前方一致で返す（上限100件）
 shutdown                       -> result: null
 exit                           -> 終了コード 0
 ```
@@ -34,6 +35,7 @@ exit                           -> 終了コード 0
 | 診断（保存済み Workspace。構文エラーを含む） | `operations.ValidateWorkspace` → `operations.WorkspaceValidationReportFrom` の `Diagnostics[].Sources[]`。構文エラーは `LoadForValidation` の `*workspace.SourceErrors` が `ValidateWorkspace` 内で `PARSE_ERROR` として同 report に投影されたもので、Adapter は追加の構文解析をしない |
 | definition / references / documentSymbol | `workspace.Load` + `workspace.BuildSourceIndex` の `References` |
 | hover | `operations.InspectSubject` |
+| 補完 | `operations.CatalogWorkspace` の `Entries[].Subject`（宣言済み ID の一覧。自前の記号表を作らない） |
 | ファイル本文（位置→Subject の対応） | `workspace.ReadSource` |
 
 診断は `ArtifactPath` が該当ファイルのものだけを publish します。該当ファイルに何も無ければ**空配列**の publishDiagnostics を送り、クライアントが古い診断を消せるようにします。
@@ -55,8 +57,9 @@ exit                           -> 終了コード 0
 
 ## 境界（主張しないこと）
 
-- **未保存バッファの意味解析はしません。** 診断・definition・references・documentSymbol・hover は、すべて**保存済み Workspace の読み取り**に基づきます。didOpen/didChange の本文は version 管理のためだけにメモリに保持し、解析には使いません。編集中の未保存内容に対する意味の答えは返しません。
-- **補完・改名（rename）・Code Action・書込み・自動適用は実装しません。** 読み取り専用です。
+- **未保存バッファの意味解析はしません。** 診断・definition・references・documentSymbol・hover は、すべて**保存済み Workspace の読み取り**に基づきます。didOpen/didChange の本文は version 管理と、補完の接頭辞を切り出すためだけにメモリに保持し、意味の解析には使いません。編集中の未保存内容に対する意味の答えは返しません。
+- **補完は「宣言済み Subject ID の接頭辞一致」だけです。** 位置の直前の識別子（ASCII 英数字・`_`・`.`・`-`）を接頭辞として、`operations.CatalogWorkspace` が返す宣言済み ID を前方一致で絞ります。空の接頭辞では何も返しません。上限は 100 件です。`kind` は `documentSymbol` と同じ写像（`symbolKindFor`）を使うため、同じ Subject 種別について二つの答えが食い違うことはありません。**意味・型に基づく補完、文脈を絞った候補の順位付け、候補の自動適用は実装していません。**
+- **改名（rename）・Code Action・書込み・自動適用は実装しません。** 読み取り専用です。
 - **DAP（Debug Adapter Protocol）は扱いません。**
 - **製品採用を示しません。** これは入口の最小形を実測するための参照実装です。
 - **Java/C# などの実クライアント統合は検証していません。** 検証したのは本リポジトリのテストと、stdio で直接駆動した実バイナリだけです。
@@ -72,6 +75,7 @@ exit                           -> 終了コード 0
 - **initialize の位置符号化宣言**（`serve_integration_test.go` の `TestInitializeDeclaration`）: `capabilities.positionEncodingProvider == true` と `positionEncoding == "utf-8"` を返すこと。
 - **実 Workspace 結合**（`serve_integration_test.go`）: `../../reference/workspace` を使い、initialize→didOpen(`semantic/sales/order.tei`)→definition→references→documentSymbol→hover を流す。期待値は `workspace.Load` + `workspace.BuildSourceIndex` を直接呼んで作る（CLI 子プロセスは使わない）。Workspace 外 URI の無視と、`file://` のドライブレター・パーセント符号化も含む。
 - **診断**（`diagnostics_test.go`）: `semantic/sales/validation.tei` の warning が位置付きで出ること。きれいなファイルでは空配列を送ること。
+- **補完**（`completion_test.go`）: 接頭辞一致で候補を絞ること、空の接頭辞で 0 件になること、上限 100 件を超えないこと、`../../reference/workspace` に対して `sales.order` が候補に含まれること。
 
 ```bash
 go test ./tools/reference-lsp-readonly-adapter/ -count=1
