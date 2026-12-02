@@ -4,7 +4,7 @@ import { createReadOnlyClient } from "../../cmd/tei-studio/assets/client.mjs";
 
 test("Studio snapshot read delegates the exact four arguments to the registered Go Bridge", async () => {
   const calls = [];
-  const expected = { ok: true, value: { snapshotFingerprint: "sha256:" + "a".repeat(64), effect: "read-only" } };
+  const expected = { ok: true, value: { snapshotFingerprint: "sha256:" + "b".repeat(64), effect: "read-only" } };
   const client = createReadOnlyClient(async (name, ...args) => {
     calls.push({ name, args });
     return expected;
