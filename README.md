@@ -31,6 +31,7 @@ TEIでは、案件固有のデータモデルを含む分野固有の知識（�
 
 - [開発エージェント共通規約](AGENTS.md)
 - [エージェント作業ガイド](docs/agent-development-guide.md)
+- [学習用のSkill](skills/README.md)
 - [開発参加とGit運用の手引き](CONTRIBUTING.md)
 - [plan/ 配下の索引と役割](plan/README.md)
 - [開発知識の蓄積と自律開発](docs/agent-knowledge.md)
