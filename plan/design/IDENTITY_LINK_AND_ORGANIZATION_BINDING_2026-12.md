@@ -93,8 +93,21 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 | --- | --- | --- |
 | 同じ外部識別子に現在有効な結び付けは高々一つ | 取り消されていない行だけを対象にする部分一意索引 ＋ `ON CONFLICT ... DO NOTHING` | **NOT RUN**（CIで実行） |
 | scopeと内容の一致、および決定者・根拠の存在 | 表の `CHECK` 制約。Go側を通らない直接Writerも拒否する | **NOT RUN**（CIで実行） |
-| 取り消しは外部識別子とprincipalの組を要求する | `UPDATE ... WHERE principal_id = $6 AND revoked = false`。0行なら同一外部識別子の行を引いてprincipal不一致を実行エラーにする | **NOT RUN**（CIで実行） |
-| 取り消し後も行を残す | `revoked = true` の更新のみ。行を消さない | **NOT RUN**（CIで実行） |
+| 取り消しは外部識別子とprincipalの組を要求する | `UPDATE ... WHERE principal_id = $6 AND revoked = false`。0行なら同一外部識別子の行を引いてprincipal不一致を実行エラーにする | **PASS**（実PostgreSQL 16、CI `postgres-conformance`） |
+| 取り消し後も行を残す | `revoked = true` の更新のみ。行を消さない | **PASS**（同上） |
+
+**実PostgreSQLでの確認範囲。** CI `tei-identity-link-postgres-ci.yml` の `postgres-conformance` が、PostgreSQL 16のサービスコンテナに対して `-race -count=3` で走り、次を確認した（2026-12-02、run 46793989960）。
+
+| 実DB試験 | 何を確かめたか |
+| --- | --- |
+| `TestProviderRefusesASecondCurrentLinkAcrossTheDatabase` | 二件目の現在有効な結び付けが部分一意索引で拒否され、解決も最初の結び付けを返す |
+| `TestProviderSerialisesConcurrentProvisioning` | 16並列の同時作成で、行がちょうど1件になる（索引が排他を担う） |
+| `TestProviderRevocationTakesEffectAndRequiresTheMatchingPrincipal` | 取り消しが次の解決から効き、別principalを狙った取り消しは実行エラー、行は残る |
+| `TestProviderSchemaRejectsInconsistentRows` | Goの型検査を通らない直接INSERT 6種をCHECK制約が拒否する |
+| `TestProviderExpiredLinksDoNotBlockAndStayIndistinguishable` | 期限切れが解決では区別できない拒否になり、未取り消しの行が枠を占有する |
+| `TestProviderFailsClosedWhenNotConfigured` | 未構成のProviderが書き込みも読み取りもしない |
+
+**残る未確認**：この実DB試験は使い捨てスキーマに対する1プロセス・1Hostの実行である。複数Host間の排他、配備の移行手順への組み込み、長期運用での部分一意索引の保守（VACUUM・同時更新の競合）、実IdPとの接続は**NOT RUN**。
 
 **期限切れの扱いを二つの保存先で一つの規則にした。** 当初は「期限切れの結び付けは新しい結び付けを妨げない」と実装したが、PostgreSQLの部分一意索引は呼出側の時計を評価できない。保存先ごとに規則が分かれると、メモリ実装とDB実装で同じ入力の結果が変わる。そこで**取り消されていない限り枠を占有する**へ統一し、枠を空けるには明示的な取り消し（記録が残る）を要求する。この変更でメモリ側の試験を一つ書き換えた（`TestLedgerServesExpiredLinksToTheResolver`）。
 
@@ -123,17 +136,18 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 | IL-15 | 32並列の同時作成 | 成功はちょうど1件、他は重複拒否 |
 | IL-16 | 取り消し後の解決 | `denied/unknown_identity`。errorでない |
 | IL-17 | 別principalを指定した取り消し | 実行エラー。現在の結び付けは変わらない |
-| IL-18 | 期限切れの結び付けがある状態での新規作成 | 作成できる。期限内の結び付けがあれば拒否される |
+| IL-18 | 取り消されていない期限切れの結び付けがある状態での新規作成 | `refused/duplicate_current_link`（枠を占有する）。取り消せば作成できる |
 | IL-19 | 取り消しの再送、対象なし | `not-found`。errorでない |
 | IL-20 | 保存先の障害（作成・取り消し・解決） | 実行エラー。`refused`/`not-found`/`denied`にしない |
+| IL-21 | 実PostgreSQLで、二件目の現在有効な作成・16並列の作成・取り消し・直接INSERT 6種・期限切れ・未構成 | `postgres-conformance` が全てPASS（run 46793989960） |
 
 ## 5. 未確認・未実装（NOT RUN / NOT ACCEPTED）
 
 - 実OIDC Issuer / JWKS / Discovery / Authorization Code + PKCE / state / nonce の検証。**実IdPは未接続**。
 - SAML Assertionの署名・Audience・Recipient・InResponseTo・Replay検証。**未実装**。
 - 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付け同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
-- 結び付けの**永続化**。`postgres.Provider`（1表＋部分一意索引）を追加したが、**実PostgreSQLではこのPRの作業環境で未実行**（WSLにserverが無く、実DB試験はCIの`tei-identity-link-postgres-ci.yml`で走る）。実DBの一意制約・トランザクション分離・取り消しと解決の原子性は**NOT RUN**。
-- 複数プロセス・複数Host間の排他。`Ledger` の `sync.Mutex` は一プロセス内の排他に限る。PostgreSQL実装では部分一意索引が同じ役割を担うが、**実DBでは未確認**。
+- 結び付けの**永続化**。`postgres.Provider`（1表＋部分一意索引＋CHECK制約）を追加し、**実PostgreSQL 16のCIで6件PASSした**（§3.4）。ただし単一プロセス・使い捨てスキーマ・1Hostの実行であり、複数Host間の排他、配備の移行手順への組み込み、長期運用での索引保守は**NOT RUN**。
+- 複数プロセス・複数Host間の排他。`Ledger` の `sync.Mutex` は一プロセス内の排他に限る。PostgreSQL実装では部分一意索引が同じ役割を担うが、**複数Host同時実行では未確認**。
 - 監査記録の保存期間・改ざん不能性・署名。**未実装**（[#2845](https://github.com/hat47x/tei-platform/issues/2845)のOwner）。
 - 結び付けをしてよいかのAuthorityの判断（誰がIdPの主体を他人の業務subjectへ結び付けてよいか）。この層は`Actor`と`Basis`を要求するだけで、その値の真正性を検証しない。**呼出側の現在の権限が決める**。
 - 実Host（`net/http`）から実Session・実CSRF・実Cookieを伴うE2E。**NOT RUN**。
