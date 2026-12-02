@@ -21,3 +21,5 @@ go test -count=1 ./tools/repository-dependency-report/inventory
 ### Goモジュールの物理境界（S0-A2の第一増分）
 
 `goModulePaths` は同じ固定コミットの全treeから通常ファイルとして追跡された go.mod のパスを列挙します。symlink・submoduleは含めません。fixtureやvendor内の候補も含み、実効モジュール・宣言の妥当性・import解決・検証対象は判定しません。検証条件の正本は repository-module-scope のままです。既存JSON項目は維持し、新規項目のみ追加します。
+
+`goSources` は同じtreeの通常の追跡 `.go` ファイルを列挙し、最も近い祖先ディレクトリの通常の `go.mod` を `moduleFile` として記録します。該当しない場合は省略します。`test` は `_test.go` の名前による分類だけです。vendor、testdata、build tag付きファイルも含み、実際のpackage選択・module宣言・import解決は未観測です。
