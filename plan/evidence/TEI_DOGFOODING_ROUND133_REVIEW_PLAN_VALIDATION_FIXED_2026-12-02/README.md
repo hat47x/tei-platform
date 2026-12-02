@@ -102,7 +102,7 @@ validation={"errorCount": 5,
 2. 健全なモデル（`nil` と `ErrorCount: 0`）が静かなままであること
 3. **validation の状態が照合値を動かす**こと
 
-## 8. 遭遇した main の既存失敗（起票）
+## 7A. 遭遇した main の既存失敗（起票）
 
 sync 後の `./tools/repository-plan-check` が FAIL した。**自分の変更を疑ったが、main `b8e59fad9` を clean に checkout しても同じく FAIL した。**
 
@@ -116,7 +116,7 @@ sync 後の `./tools/repository-plan-check` が FAIL した。**自分の変更�
 
 **これは私の変更とは無関係な main の既存失敗であり、すべての PR の `plan-check` を赤くする。** [#6758](https://github.com/hat47x/tei-platform/issues/6758) に起票し、提案（許可リストへ理由付きで追記／到達試験を足す）を書いた。**本ラウンドの修正はこの失敗と独立に検証済み**（`./internal/knowledgecontext`・`./internal/validation`・`./cmd/tei` full 892.683秒・CI gate 6ステージ）。
 
-## 9. 回帰
+## 8. 回帰
 
 | 対象 | 結果 |
 | --- | --- |
@@ -125,17 +125,17 @@ sync 後の `./tools/repository-plan-check` が FAIL した。**自分の変更�
 | `./internal/validation` | ok |
 | `./cmd/tei`（full） | ok（892.683秒） |
 
-## 10. NOT RUN
+## 9. NOT RUN
 
 - 実DB・実Provider・実Host、HTTP・Desktop。
 - `knowledge-review-handoff` / `disclose` がこの新しい `unresolved` をどう扱うか（**未検証**。handoff は `qualified-for-disclosure` を要求するので、壊れたモデルでは handoff が作れなくなる可能性がある。**次ラウンドで確認する**）。
 
-## 11. 委任
+## 10. 委任
 
 - **Step 3.7 Flash**・**Step 5 Preview**（Step Code）: API キーファイル `D:\GIT\hat47x\STEP_API_KEY.txt` が消失しており `No models available` で未実行。
 - **Codex CLI**: usage limit で未取得。委任結果は事実として使っていない。
 
-## 12. 位置付け
+## 11. 位置付け
 
 **前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
 
