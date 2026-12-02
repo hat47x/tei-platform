@@ -1,0 +1,28 @@
+main 04d8941a7, CLI sha256:fdf57c38...
+
+No args:
+  plugin-inventory requires -environment
+
+With -environment development:
+  ok=true  rows=8  levels=4  roles=8  notModelled=8  authorityLimits=5
+  totals = {declared:8, selected:8, resolved:8, withGaps:8, total:8}
+  scanState = "complete"
+  every row: declared=true envSelected=true resolved=true
+
+After removing `plugin tei.editor.intelligence.sql ^1` from
+environments/development/environment.tei:
+
+  editor row:
+    declared     true   (unchanged)
+    envSelected  false  (was true)
+    resolved     false  (was true)
+    reasonCodes  [env-not-selected, grant-unverified, runtime-unverified]
+    remediation  [select-for-environment, supply-plugin-lock]
+    impact       no-data-access   (was unknown)
+
+  totals = {declared:8, selected:7, resolved:7, withGaps:8, total:8}
+
+Every row also carries:
+  notModelled [install, enable, init-failure, invocation, effect]
+  evidence    declaration(ref+fingerprint) and resolution(ref+version)
+              as two separate entries
