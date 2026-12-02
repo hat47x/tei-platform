@@ -86,14 +86,16 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 		}
 	}
 	for _, meta := range indexes {
-		if i, ok := byName[meta.Schema+"."+meta.Table]; ok {
-			t := &snapshot.Tables[i]
-			t.Indexes = append(t.Indexes, physical.Index{
-				Name:   meta.Name,
-				Unique: meta.Unique,
-				Method: meta.Method,
-			})
+		i, ok := byName[meta.Schema+"."+meta.Table]
+		if !ok {
+			continue
 		}
+		index, err := physicalIndex(meta)
+		if err != nil {
+			return physical.SchemaSnapshot{}, err
+		}
+		t := &snapshot.Tables[i]
+		t.Indexes = append(t.Indexes, index)
 	}
 	now := time.Now
 	if p.Now != nil {
@@ -101,4 +103,49 @@ func (p Provider) Introspect(ctx context.Context, instance environment.DatabaseI
 	}
 	snapshot.CapturedAt = now().UTC().Format(time.RFC3339)
 	return snapshot.Normalize(), nil
+}
+
+// physicalIndex converts one observed SQLite index into the physical model.
+//
+// Two shapes are refused rather than approximated, because the model has no
+// faithful form for them and an approximated index would make a Desired schema
+// report convergence against something it does not describe:
+//
+//   - An expression key. PRAGMA index_xinfo reports cid=-2 for a key that is an
+//     expression, and gives no way to read the expression text back, so the
+//     reader cannot state what the key is.
+//   - A partial index. PRAGMA index_list's partial flag says the index covers
+//     only some rows; describing it as an ordinary index would claim it applies
+//     to every row.
+//
+// Both are answers, not failures: the caller is told the index cannot be
+// represented instead of being handed an index with no keys.
+func physicalIndex(meta IndexMeta) (physical.Index, error) {
+	if meta.PartialIndex {
+		return physical.Index{}, fmt.Errorf("sqlite index %s.%s is a partial index, which the physical model cannot describe; it is not read as an ordinary index", meta.Table, meta.Name)
+	}
+	if len(meta.Keys) == 0 {
+		return physical.Index{}, fmt.Errorf("sqlite index %s.%s reported no key columns", meta.Table, meta.Name)
+	}
+	keys := make([]physical.IndexKey, 0, len(meta.Keys))
+	for _, key := range meta.Keys {
+		if key.Expression {
+			return physical.Index{}, fmt.Errorf("sqlite index %s.%s has an expression key, which the physical model cannot describe: PRAGMA index_xinfo does not return the expression text", meta.Table, meta.Name)
+		}
+		if key.Column == "" {
+			return physical.Index{}, fmt.Errorf("sqlite index %s.%s reported a key with no column", meta.Table, meta.Name)
+		}
+		keys = append(keys, physical.IndexKey{
+			Column:     key.Column,
+			Collation:  key.Collation,
+			Order:      physical.IndexOrder(key.Order),
+			NullsOrder: physical.IndexNullsOrder(key.NullsOrder),
+		})
+	}
+	return physical.Index{
+		Name:   meta.Name,
+		Unique: meta.Unique,
+		Method: meta.Method,
+		Keys:   keys,
+	}, nil
 }

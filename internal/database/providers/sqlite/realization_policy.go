@@ -1,0 +1,132 @@
+package sqlite
+
+import (
+	"fmt"
+	"strings"
+
+	"tei/internal/database/persistence"
+	"tei/internal/database/physical"
+	"tei/internal/environment"
+)
+
+// RealizationPolicy owns deterministic SQLite Desired Physical realization
+// rules that do not require a live database connection.
+//
+// SQLite is dynamically typed: a declared column type is a *type affinity*
+// rather than a constraint on the stored value. Every decision below is
+// therefore about what the declaration can actually make the database do, not
+// about matching another provider's spelling.
+type RealizationPolicy struct{}
+
+func (RealizationPolicy) Provider() environment.DatabaseProvider { return environment.ProviderSQLite }
+
+// PhysicalType maps a canonical storage type to the SQLite declared type whose
+// affinity stores that value without losing it.
+//
+// Three cases are deliberate and are not one-to-one with PostgreSQL:
+//
+//   - varchar and text both map to TEXT. SQLite applies TEXT affinity to both
+//     and enforces no length on either, so declaring VARCHAR(n) would suggest a
+//     limit the database does not apply.
+//   - datetime-tz and date map to TEXT. SQLite stores no timezone and no date
+//     type; the reader converts the stored text (see the PostgreSQL runner's
+//     calendar-day handling for the same day/moment distinction).
+//   - decimal maps to TEXT to keep the value exact. SQLite's NUMERIC affinity
+//     for a DECIMAL declaration converts the value to REAL, which loses
+//     precision: measured on 3.46.0, '123456789012345.678' read back as
+//     123456789012346.0. TEXT keeps the digits. The cost is that ORDER BY and
+//     comparison on the column are lexicographic, so a caller that needs numeric
+//     ordering declares it explicitly (query.DerivedOrder carries an explicit
+//     kind for exactly this reason).
+func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, error) {
+	switch storage {
+	case persistence.StorageInt64:
+		return "INTEGER", nil
+	case persistence.StorageVarchar, persistence.StorageText:
+		return "TEXT", nil
+	case persistence.StorageDateTimeTZ, persistence.StorageDate:
+		return "TEXT", nil
+	case persistence.StorageDecimal:
+		return "TEXT", nil
+	case persistence.StorageJSON:
+		return "TEXT", nil
+	default:
+		return "", fmt.Errorf("unsupported storage type %q for provider %q", storage, environment.ProviderSQLite)
+	}
+}
+
+// DecimalType refuses a declared decimal width.
+//
+// PhysicalRealizationPolicy documents that a provider whose type cannot carry a
+// width must return an error rather than quietly dropping it. SQLite has no
+// exact decimal type at all, so there is no declared type that carries
+// numeric(12,3): a NUMERIC declaration would convert the value to REAL, and a
+// TEXT declaration keeps the digits but stores no width. Accepting the width
+// here would let a Workspace believe the column is constrained.
+func (RealizationPolicy) DecimalType(precision, scale int) (string, error) {
+	return "", fmt.Errorf("provider %q cannot realize a decimal(%d,%d) column: SQLite has no exact decimal type, so the declared width would be dropped silently; declare a bare decimal (stored as TEXT) or keep the width on a provider that has one", environment.ProviderSQLite, precision, scale)
+}
+
+// IndexDefaults reports SQLite's effective index defaults.
+//
+// The method is the same string the catalog reader reports, because a Desired
+// index and an observed index are compared by that field: defaulting to
+// PostgreSQL's "btree" here would make every SQLite index differ from itself.
+// SQLite has exactly one index implementation, and no syntax selects another.
+//
+// A UNIQUE index treats NULLs as distinct (any number of NULLs may appear),
+// which is the same effective treatment PostgreSQL calls the default.
+func (RealizationPolicy) IndexDefaults() persistence.IndexDefaults {
+	return persistence.IndexDefaults{
+		Method:              "sqlite",
+		UniqueNullTreatment: physical.UniqueNullTreatmentDistinct,
+	}
+}
+
+// NormalizeIndexKey folds a key spelling into the form SQLite stores.
+//
+// SQLite's NULL position follows the direction and cannot be declared in an
+// index at all: measured on 3.46.0, `CREATE INDEX ... (x NULLS LAST)` is
+// rejected as "unsupported use of NULLS LAST". Ascending sorts NULLs first and
+// descending sorts them last, so those two combinations are the default and are
+// folded away. The other two (ASC NULLS LAST, DESC NULLS FIRST) cannot be
+// expressed, so they are kept and the renderer refuses them rather than
+// silently creating an index with different ordering.
+func (RealizationPolicy) NormalizeIndexKey(key physical.IndexKey, method string) physical.IndexKey {
+	if !strings.EqualFold(strings.TrimSpace(method), "sqlite") {
+		return key
+	}
+	if key.Order == physical.IndexOrderAsc {
+		key.Order = physical.IndexOrderDefault
+	}
+	switch {
+	case key.Order == physical.IndexOrderDefault && key.NullsOrder == physical.IndexNullsOrderFirst:
+		key.NullsOrder = physical.IndexNullsOrderDefault
+	case key.Order == physical.IndexOrderDesc && key.NullsOrder == physical.IndexNullsOrderLast:
+		key.NullsOrder = physical.IndexNullsOrderDefault
+	}
+	return key
+}
+
+// DefaultTableName qualifies an unqualified table name with SQLite's main
+// schema.
+//
+// The SQLite catalog reports every table as main.<name> because a table always
+// lives in one of the attached schemas. A mapping that writes the table name
+// unqualified therefore produced a Desired schema that never matched what the
+// database reported, and a correct schema compared as dropped and re-created.
+// Qualifying here makes the Desired and Actual snapshots spell the same table
+// the same way, without requiring every mapping to know SQLite's schema name.
+func (RealizationPolicy) DefaultTableName(declared string) string {
+	trimmed := strings.TrimSpace(declared)
+	if trimmed == "" {
+		return declared
+	}
+	if strings.Contains(trimmed, ".") {
+		return trimmed
+	}
+	return "main." + trimmed
+}
+
+var _ persistence.PhysicalRealizationPolicy = RealizationPolicy{}
+var _ persistence.TableNameDefaultingPolicy = RealizationPolicy{}
