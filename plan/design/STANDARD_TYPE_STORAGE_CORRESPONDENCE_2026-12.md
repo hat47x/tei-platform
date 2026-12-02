@@ -1,0 +1,112 @@
+# 標準データ型と保存の型の対応：意味の保存と、保存の型の自動提案（2026-12-02）
+
+- **状態**：**試験だけ**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**実データベースで列を作って往復した確認はない**。提案は適用されておらず、適用されたかの確認もしていない。
+- **対象**：`std.binary`・`std.boolean`・`std.code`・`std.date`・`std.datetime`・`std.decimal`・`std.identifier`・`std.integer`・`std.json`・`std.money`・`std.text`・`std.time`（`internal/stdlib/semantic.go`）と、保存の型 `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`（`internal/database/persistence/model.go`）。
+- **責務**：本資料は**説明と提案**の設計を扱う。意味の受理、物理表の変更、Provider の能力、実 DB での確認は既存の Owner（[#4359](https://github.com/hat47x/tei-platform/issues/4359) の道⑤、[#1127](https://github.com/hat47x/tei-platform/issues/1127)、[#2497](https://github.com/hat47x/tei-platform/issues/2497)）に留める。第二の Validator・第二の物理投影・第二の型 Registry は作らない。
+
+## 1. 二つの問いを分ける
+
+保存の型と意味の型の対応を語るとき、次の二つを同じ語で扱うと必ず過大主張になる。
+
+| 問い | 答えを出すもの | 「答えない」の意味 |
+| --- | --- | --- |
+| `tei validate` はこの組を受け入れるか | `internal/validation` の三つの検査（`PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT`・`PERSISTENCE_MOMENT_STORED_AS_DATE`・`PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER`） | **黙っていることは許可でも、意味が残ることの証拠でもない**。検査が無いだけである |
+| この保存の型は宣言された意味を運ぶか | `internal/typemapping` の対応表 | **意味の分類は判定の代わりではない**。表が `lossy` と言っても `validate` が警告しない組がある |
+
+表の各行はこの二つを別の列（`validation` と `meaning`）で答える。**両者が一致しない組が表の存在理由**であり、隠さない。
+
+## 2. 意味の分類（閉じた語彙）
+
+| 語 | 意味 | 例 |
+| --- | --- | --- |
+| `exact` | 値と意味の両方を運び、読み手が宣言の約束なしに取り戻せる。備考を持たない | `std.date` と `date`、`std.decimal` と `decimal`、`std.code` と `varchar` |
+| `declared-convention` | 宣言が綴りか限界を述べたときにだけ値が残る。その条件を備考に書く | `std.date` と `text`（`YYYY-MM-DD` のみ）、`std.boolean` と `text`（`true`/`false` のみ）、`std.money` と `decimal`（金額は正確、通貨単位は列に無い） |
+| `lossy` | 値を置けるが、宣言された意味は運べない。読み戻しで宣言の内容を復元できない | `std.datetime` の多く、`std.datetime` と `date`（時刻も時差も失う）、`std.decimal` と `int64` |
+| `unrepresented` | 閉じた保存の型の語彙に、意味を運ぶ型が無い | `std.binary`（バイナリ型が無い）、`std.time`（時刻型が無い） |
+
+`unknown` は**作らない**。全 12 × 7 の組に答えがある（`TestTheRefusedPairsAreTheOnesValidationRefuses`）。答えられない組を `unknown` で埋めると、「答えていない」と「知らない」と「安全」が一つの語に混ざる。
+
+## 3. 突き合わせ：表は Validator の写しではない
+
+`internal/typemapping/correspondence_test.go` は、実際の標準型の前置き（`stdlib.SemanticNamespace()`）と自称の権威の実装（`internal/semantic`）を使い、**全組について `validation.Validate` を呼んで**次を確かめる。
+
+1. 表が `refused` と述べた組は、`validation` がその `refusalCode` をちょうど一度出す。
+2. 表が `silent` と述べた組は、`validation` が `PERSISTENCE_*` を出さない。
+3. 固定の組み合わせに無関係な診断が混ざっていない（誤った固定を検出する）。
+4. `exact` の組は備考を持たず、それ以外は理由を述べる。
+5. 別名をたどって標準型に解決できる（`std.money` の別名 → `std.money`）。**別名前空間のプリミティブ（`probe.own`）は標準型として読まない**。
+
+**この突き合わせは検証の代わりではない。** 表は「読み手が三つの分岐を逆算しなくてよい一つの文」であり、判定の正本は `internal/validation` のままである。Validator が変われば表の試験が落ちるので、静かに食い違うことはない。
+
+表と Validator が食い違う組を**わざと**使わないのが現状の設計で、`identifier`/`code` の `int64` は最初 `lossy` と書いた。数値の形をした識別子は値を正確に保つので、実際には**宣言された約束（int64 の範囲と十進整数の形）**を伴う `declared-convention` である。参照 Workspace が識別子を `int64` で保存しており、表の側を実装に合わせて直した（第 7 節）。
+
+## 4. 自動提案の語彙と停止
+
+`Preferred(std)` は標準型ごとに一つの保存の型を返す。**意味を運ばない型には提案を返さない**（`std.binary`、`std.time`）。当て推量を提案にすると、読み手が注意ではなく助言として受け取る。
+
+| 標準型 | 提案 | 宣言の必要条件 |
+| --- | --- | --- |
+| `std.date` | `date` | 無し（日型がある DB） |
+| `std.datetime` | `datetime-tz` | 無し |
+| `std.integer` | `int64` | 無し |
+| `std.decimal` | `decimal` | 精度と位取り（`decimal(12,3)`）。確かめないと広げない |
+| `std.money` | `decimal` | **通貨単位を別に宣言する**。列は単価を運ばない |
+| `std.text` | `text` | 無し |
+| `std.identifier` / `std.code` | `varchar` | Provider の長さ上限（Oracle は `VARCHAR2(255)`） |
+| `std.json` | `json` | 無し |
+| `std.boolean` | `text` | `true`/`false` の綴り。専用の型が無いので `exact` ではない |
+| `std.binary` / `std.time` | **提案しない** | 意味を運ぶ保存の型が無い |
+
+`std.integer` の `decimal` は `exact` ではない。整数を正確に保つが、**列は `1.5` も受け付ける**。宣言した意味（整数）を列が拒まないので、`declared-convention` と書く。この区別を `lossy` と混ぜない。
+
+## 5. コマンド：`tei type-storage`
+
+読み取り専用。World も DB も Source も変えない。応答の `schemaVersion` は `tei.cli.type-storage/v0`。
+
+```text
+tei type-storage                       # 全対応表（12 × 7 = 84 行）と危険
+tei type-storage -std-type std.date    # 一つの標準型だけ
+tei type-storage -workspace <dir>      # 全属性へ提案し、宣言済みの保存と比べる
+tei type-storage -workspace <dir> -out report.json
+```
+
+Workspace 形式の応答は属性ごとに次を持つ。
+
+- `stdType`：`TypeRef` を別名でたどった標準型。解決できなければ空で、`reason` に理由が出る。
+- `proposedStorage`／`proposed`：提案。提案できなければ `reason`。
+- `stored`：唯一の Mapping が宣言している列と保存の型、その組の `meaning`／`validation`／`note`。
+- `storedButNotProposed`：宣言と提案が違う属性。**判定ではなく問い**である。`meaning` と `note` で、その違いは約束か損失かを述べる。
+- `findings`：`validation.Validate` の診断。**提案と拒否を一つの応答で読める**ようにするためであり、判定を二度しない。
+
+提案の効かなさも応答に書く（`authorityLimits`）。「読み取り専用」「提案は DB 所有者への答え」「宣言済みの保存は作者が書いたもので、作られた証拠ではない」「`storedButNotProposed` は問いであって判定ではない」。
+
+`tei commands` には出さない。読み取り専用の Discovery 目録は別の契約（`tei.cli.discovery/v0`）で、`tei rule-constraint-plan`・`tei provider-capabilities` と同じ扱いにする。代わりに `-h` がフラグと意味を述べる（`TestUnadvertisedCommandHelpDoesNotPointAtTheCatalogue` が守る）。
+
+## 6. 意味の保存のために表が明示する危険
+
+1. **`std.money` は通貨単位を運ぶ保存の型を持たない。** `decimal` は金額を正確に保つが、`1000 JPY` と `1000 USD` を区別できない。単位は宣言か別の列に要る。
+2. **`std.datetime` の保存の型はあるが、規則の評価器は瞬間の入力種別を持たない。** `semantic` の入力種別（`OperatorInput`）は number・date・text・truth・any・presence だけで、規則は `datetime` の列から判定できない。表の `exact` は**保存と読み戻し**の話であり、規則で使える話ではない。
+3. **`std.boolean`・`std.time`・`std.binary` は専用の型を持たない。** boolean と time は text に綴ることしかできず、binary はこの語彙に置けない。
+4. **`varchar` は Provider の長さに縛られる。** 長い text は拒否され、切り詰められない（Oracle の `VARCHAR2(255)`）。text→varchar は限界付きの約束である。
+
+## 7. 実測
+
+`tei type-storage -workspace reference/workspace -out <file>` の結果（2026-12-02、Windows、`go build ./cmd/tei`）。参照 Workspace の属性 22 件すべてに答え、4 件が「宣言と提案が違う」として出た。
+
+| 属性 | 標準型 | 宣言 | 提案 | 表の意味 |
+| --- | --- | --- | --- | --- |
+| `sales.order.customer_id` | `std.identifier`（別名） | `int64` | `varchar` | `declared-convention`：十進整数の形に限る |
+| `sales.order.order_id` | `std.identifier`（別名） | `int64` | `varchar` | 同上 |
+| `sales.order_line.order_line_id` | `std.identifier`（別名） | `int64` | `varchar` | 同上 |
+| `sales.order.external_id` | `std.text` | `varchar` | `text` | `declared-convention`：Provider の長さまで |
+
+提案と一致した組の代表は `sales.order_line.quantity`（`std.decimal` を `decimal`、`exact`）である。
+
+**これは判定ではない。** 参照 Workspace の識別子は数値の形をしており、`int64` で意味が失われていない。`storedButNotProposed` は「表の意味論では約束が要る」という問いであり、書き換えを求めていない。**実 DB で列を作って往復した確認はしていない。**
+
+## 8. 次に名指しする変更
+
+1. **`std.integer` の `decimal` を `exact` と書かないことの確認**を実 DB で行う：`decimal` 列に `1.5` を保存し、`std.integer` の属性として読み戻すと規則が拒否するか、それとも通るか。表の `declared-convention` はここで確定する。
+2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
+3. **規則の評価器に瞬間（`std.datetime`）の入力種別を足すか**。足さない限り、危険 2 は残る。
+4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。
