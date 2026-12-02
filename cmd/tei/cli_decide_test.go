@@ -60,6 +60,44 @@ func decideWorkspace(t *testing.T, table string) string {
 	return root
 }
 
+// The command prints the reasons, so a caller can check the answer without
+// running the table again. The expected reasons are written here from the
+// table: for a standard member buying 5000, only row 1 applies.
+func TestDecidePrintsWhyEachRowDoesNotApply(t *testing.T) {
+	root := decideWorkspace(t, decideTable)
+	code, report := runDecide(t, root, "sales.rate", "member_class=standard,purchase_amount=5000")
+	if code != 0 {
+		t.Fatalf("code = %d, want 0", code)
+	}
+	if len(report.Reasons) != 3 {
+		t.Fatalf("reasons = %d, want one per row", len(report.Reasons))
+	}
+	wantApplies := []bool{true, false, false}
+	for i, reason := range report.Reasons {
+		if reason.Row != i+1 {
+			t.Fatalf("reason %d is for row %d, want %d", i, reason.Row, i+1)
+		}
+		if reason.Applies != wantApplies[i] {
+			t.Fatalf("row %d applies = %v, want %v", reason.Row, reason.Applies, wantApplies[i])
+		}
+		if len(reason.Conditions) != 2 {
+			t.Fatalf("row %d has %d conditions, want 2", reason.Row, len(reason.Conditions))
+		}
+	}
+	// Row 2 does not apply because the amount is below its range, and the reason
+	// states the condition and the value so the caller can see why.
+	amount := report.Reasons[1].Conditions[1]
+	if amount.Input != "purchase_amount" {
+		t.Fatalf("second condition of row 2 is %q, want purchase_amount", amount.Input)
+	}
+	if amount.Matched {
+		t.Fatalf("row 2's amount condition matched 5000, want not matched")
+	}
+	if amount.Held != "5000" {
+		t.Fatalf("held value = %q, want 5000", amount.Held)
+	}
+}
+
 // decideReport is the JSON the command prints.
 type decideReport struct {
 	Operator string   `json:"operator"`
@@ -70,6 +108,16 @@ type decideReport struct {
 	Rows     []int    `json:"rows"`
 	Missing  []string `json:"missing"`
 	Unread   []string `json:"unread"`
+	Reasons  []struct {
+		Row        int  `json:"row"`
+		Applies    bool `json:"applies"`
+		Conditions []struct {
+			Input   string `json:"input"`
+			Stated  string `json:"stated"`
+			Held    string `json:"held"`
+			Matched bool   `json:"matched"`
+		} `json:"conditions"`
+	} `json:"reasons"`
 }
 
 func runDecide(t *testing.T, root, operator, values string) (int, decideReport) {
