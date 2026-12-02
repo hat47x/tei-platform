@@ -1,7 +1,8 @@
 // Package record holds the versioned records a code generator writes beside
-// its output (#5773): one TraceLine per generated symbol, and a Manifest of the
-// files written. Each JSON form is described by a JSON Schema (2020-12)
-// embedded under schema/, together with the schema of diag.Record.
+// its output (#5773, #5774): one TraceLine per generated symbol, a Manifest of
+// the files written, and the InputRecord of what the generation read. Each
+// JSON form is described by a JSON Schema (2020-12) embedded under schema/,
+// together with the schema of diag.Record.
 //
 // A record names its schema in its "schema" field. The version is draft.1:
 // the shape may still change, and a change gives a new version string rather
@@ -24,16 +25,17 @@ import (
 
 // Schema identifiers. Each is the "$id" of the matching schema file.
 const (
-	DiagnosticSchema = "tei.codegen.diagnostic/draft.1"
-	TraceSchema      = "tei.codegen.trace/draft.1"
-	ManifestSchema   = "tei.codegen.manifest/draft.1"
+	DiagnosticSchema  = "tei.codegen.diagnostic/draft.1"
+	TraceSchema       = "tei.codegen.trace/draft.1"
+	ManifestSchema    = "tei.codegen.manifest/draft.1"
+	InputRecordSchema = "tei.codegen.input-record/draft.1"
 )
 
 //go:embed schema/*.schema.json
 var schemas embed.FS
 
 // SchemaFile returns the JSON Schema of the named record: "diagnostic",
-// "trace" or "manifest".
+// "trace", "manifest" or "input-record".
 func SchemaFile(name string) ([]byte, error) {
 	return schemas.ReadFile("schema/" + name + ".schema.json")
 }
