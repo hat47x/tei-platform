@@ -19,8 +19,10 @@ import (
 // runPlanResult is the `result` body of `tei run-plan`.
 type runPlanResult struct {
 	Preflight execution.Preflight `json:"preflight"`
-	// Plans names every plan the Workspace declares, so a caller that guessed
-	// a name sees the exact spellings instead of only being told it failed.
+	// Plans names every plan the Workspace declares, so a caller reading a
+	// successful answer can see the other plans without opening the Source. A
+	// failed answer names them in the error message instead, because it stays
+	// one envelope with one error.
 	Plans []runPlanSummary `json:"plans"`
 	// PeriodState names where the runtime period states came from, because a
 	// preflight that read no state and one that read "open" can reach the same
@@ -87,7 +89,11 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 
 	plan, err := execution.FindRunPlan(loaded.World, strings.TrimSpace(inputs.Plan))
 	if err != nil {
-		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_UNKNOWN_PLAN", err), 2)
+		// A caller that guessed a name needs the exact spellings. The list is
+		// in the error message rather than in a second result shape, so a
+		// failed call stays one envelope with one error.
+		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_UNKNOWN_PLAN",
+			fmt.Errorf("%w; %s", err, declaredPlanSentence(loaded.World))), 2)
 	}
 
 	keyValues, err := execution.KeyValuesFromInputs(plan, parseRunPlanInputs(inputs.Inputs))
@@ -155,6 +161,28 @@ func declaredEffectRules(world ir.World) []semantic.EffectRule {
 	}
 	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
 	return rules
+}
+
+// declaredPlanSentence names every plan the World declares, for an error
+// message that has to tell a caller what it could have typed instead. A
+// Workspace that declares none says so, rather than ending the sentence after
+// a colon: an empty list and a truncated message look the same otherwise.
+func declaredPlanSentence(world ir.World) string {
+	ids := declaredPlanIDs(world)
+	if len(ids) == 0 {
+		return "the Workspace declares no run plan"
+	}
+	return "the Workspace declares: " + strings.Join(ids, ", ")
+}
+
+// declaredPlanIDs lists the declared plan IDs in sorted order.
+func declaredPlanIDs(world ir.World) []string {
+	plans := execution.DeclaredRunPlans(world)
+	ids := make([]string, 0, len(plans))
+	for _, plan := range plans {
+		ids = append(ids, string(plan.ID))
+	}
+	return ids
 }
 
 // runPlanSummaries lists every declared plan.
