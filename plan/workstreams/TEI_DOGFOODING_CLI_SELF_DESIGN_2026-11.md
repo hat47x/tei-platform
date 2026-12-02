@@ -4784,3 +4784,25 @@ baseline では報告値と実際の sha が一致し、**source を1件追加�
 ### 位置付け
 
 **「同じ repository の他の面が守っている規則に、1面だけ従っていない」非対称を見つけた回**である。指紋・単一性・読めることは全て守られていたが、**「何を期待するか」の伝え方だけが外れていた。** そして、その欠陥は**メッセージを見ない試験**のため見過ごされていた。
+
+## 125. 第124ラウンド（2026-12-02）: 未使用の6面（operation-contract・operation-form・consumer-impact・release-graph・solution-release-graph・migration-fingerprint）の必須フラグ・拒否・既知entityを実CLIで検証した
+
+`tei commands` の `selected-read-only-commands` に**載らない**面のうち、私がまだ使っていなかった6つを検証した。**欠陥は見つからなかった。** 生出力は[第124ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND124_NON_CATALOGUE_SURFACES_2026-12-02/README.md)にある。
+
+### 成立した主張
+
+**必須フラグは名指しされる** — 6面すべてが欠けているフラグを名前で挙げた（`requires -operation`・`-database, -version and -deployment are required`・`-application and -version are required`・`-solution and -version are required`）。Workspace が無い場合も6面すべてが `exactly one of -workspace or -world is required` で2つの選択肢を并べた。
+
+**canonical ID の拒否は受入パターンを名指し** — `invalid canonical id "sales-core" (each dot-separated segment must match [a-z][a-z0-9_]*)`。
+
+**未知の entity は identity を名指し** — `unknown database release sales_core@1.0.0`・`unknown migration 1.0.0 for database sales_core`・`unknown migration 1.0.0 for database no_such_db`・`unknown migration 9.9.9 for database sales_core`。database が存在しない場合も version が存在しない場合も同じ形。
+
+**release-graph は理由付きで断定を避ける** — `deployable: false` を出さず、`reasons` に `database state unavailable: master_data` / `sales_core` を并べる。
+
+### 記録だけ残す観測
+
+`release-graph` は bare JSON（`schemaVersion` を持たない）を出す。`world` も bare write であり、その理由は `isResultEnvelopeCommand` のコメントに #2354 として記録されている。`release-graph` にも同種の記録があるかは確認していない。ただし `release-graph` は `tei commands` に載らず `-h` も明示するため、**envelope 契約の外にあることを自分で宣言している**。この観測は欠陥として起票しない。
+
+### 位置付け
+
+**「catalogue に載らない面も、拒否の質は同じか」を確かめた回**である。載らない6面すべてが、**欠けているフラグ・許すパターン・未知の identity** を名前で挙げていた。**載らないことは発見性の問題であり、拒否の質の問題ではない**ことが確認された。
