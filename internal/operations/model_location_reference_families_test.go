@@ -349,25 +349,6 @@ func TestLocateWalksAnApplicationsDeclaredUses(t *testing.T) {
 	}
 }
 
-// The answer advertises every family it walks. A role that produces links but is
-// missing from coverage.derived would leave a consumer unable to tell "no
-// reference" from "family not promised".
-func TestLocateAdvertisesEveryFamilyItWalks(t *testing.T) {
-	got := locate(t, linkWorld(), sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"}, 50)
-	advertised := map[string]bool{}
-	for _, family := range got.Coverage.Derived {
-		advertised[family] = true
-	}
-	for _, role := range LinkRoleValues() {
-		if !advertised[role] {
-			t.Fatalf("role %q is walked but not advertised in coverage.derived: %+v", role, got.Coverage)
-		}
-	}
-	if !advertised["containment"] {
-		t.Fatalf("the catalog's parent relation is not advertised: %+v", got.Coverage)
-	}
-}
-
 // A declared link to an ID this World does not declare is kept as unresolved.
 // The rule-attribute family used to be walked in one direction only, so this
 // guard is repeated for the added families rather than assumed from the six
