@@ -1,0 +1,8 @@
+contract-query-executor-binding {
+    environment development
+    instance stock_core.dev
+    database stock_core
+    contract stock_core.movement
+    query find_by_warehouse
+    executor database.query.postgres
+}

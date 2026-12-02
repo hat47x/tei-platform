@@ -1,0 +1,7 @@
+contract stock_core.movement v1.0 {
+    read stock.movement
+    query find_by_warehouse {
+        input warehouse_id type stock.warehouse_id
+        result stock.movement many
+    }
+}
