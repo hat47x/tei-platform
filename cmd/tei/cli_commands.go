@@ -58,6 +58,7 @@ var acceptedCommands = []string{
 	"application-screen",
 	"operations",
 	"rule-constraint-plan",
+	"run-plan",
 	"periods",
 	"plan-migration",
 	"provider-capabilities",
