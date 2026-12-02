@@ -52,7 +52,8 @@ test("transport errors and malformed envelopes are distinct", async () => {
 
 test("rule dependency reads retain workspace, rule and snapshot identity", async () => {
   const id = "sales.order.lines.line_number_unique";
-  const value = {effect: "read-only", reads: {rule: id},
+  const value = {effect: "read-only", reads: {rule: id, kind: "unique", attribute: "sales.order_line.line_number"},
+    sourcePath: "semantic/sales/validation.tei", sourceLine: 1, modelRevision: "sha256:model",
     dependencyScope: "declared-direct-only", transitiveStatus: "unknown", snapshotFingerprint: "sha256:current"};
   const seen = [];
   const client = createRuleDependencyClient(async (...args) => {
@@ -69,6 +70,8 @@ test("rule dependency reads retain workspace, rule and snapshot identity", async
     {ok: true, workspaceId: "workspace-2", value},
     {ok: true, workspaceId: "workspace-1", value: {...value, reads: {rule: "other"}}},
     {ok: true, workspaceId: "workspace-1", value: {...value, transitiveStatus: "complete"}},
+    {ok: true, workspaceId: "workspace-1", value: {...value, reads: {...value.reads, inputs: {}}}},
+    {ok: true, workspaceId: "workspace-1", value: {...value, sourceLine: 0}},
     {ok: true, workspaceId: "workspace-1", value: {...value, snapshotFingerprint: "sha256:stale"}},
   ]) {
     const invalid = createRuleDependencyClient(async () => response);
