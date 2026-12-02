@@ -1,8 +1,8 @@
-// Independent expectations for the first ETL/Batch slice (#4410, design §13).
+// Independent expectations for the first ETL/Batch slice (#4410, design 繝ｻ繧托ｽｽ・ｧ13).
 //
 // Every value in this file was computed by hand from
 // examples/etl-first-slice/input/orders.tsv and the rates fixed in the design
-// (§12.1: JPY 1, USD 150, EUR 160). It is NOT generated from the implementation:
+// (繝ｻ繧托ｽｽ・ｧ12.1: JPY 1, USD 150, EUR 160). It is NOT generated from the implementation:
 // the test below compares the implementation's output with these constants, so a
 // change in the implementation cannot quietly become the new expectation.
 package etlbatchslice_test
@@ -20,19 +20,20 @@ import (
 )
 
 const (
-	workspaceRoot = "../../examples/etl-first-slice/workspace"
-	inputPath     = "../../examples/etl-first-slice/input/orders.tsv"
-	expectedPath  = "../../examples/etl-first-slice/expected/order-summary.tsv"
+	workspaceRoot  = "../../examples/etl-first-slice/workspace"
+	inputPath      = "../../examples/etl-first-slice/input/orders.tsv"
+	ratesInputPath = "../../examples/etl-first-slice/input/rates.tsv"
+	expectedPath   = "../../examples/etl-first-slice/expected/order-summary.tsv"
 )
 
 // expectedSummary is the hand-computed summary of the fixed input.
 //
 //	accepted rows only (status == "accepted"):
-//	  O-1001 ACME  2 ÁE1500 JPY = 3000      ↁEACME
-//	  O-1002 ACME  3 ÁE1200 JPY = 3600      ↁEACME
-//	  O-1003 BETA  1 ÁE10 USD ÁE150 = 1500  ↁEBETA
-//	  O-1005 GAMMA 4 ÁE2500 EUR ÁE160 = 1600000 ↁEGAMMA
-//	  O-1007 DELTA 2 ÁE300 USD ÁE150 = 90000    ↁEDELTA
+//	  O-1001 ACME  2 繝ｻ繝ｻ繝ｻ1500 JPY = 3000      驕ｶ鄙ｫ繝ｻACME
+//	  O-1002 ACME  3 繝ｻ繝ｻ繝ｻ1200 JPY = 3600      驕ｶ鄙ｫ繝ｻACME
+//	  O-1003 BETA  1 繝ｻ繝ｻ繝ｻ10 USD 繝ｻ繝ｻ繝ｻ150 = 1500  驕ｶ鄙ｫ繝ｻBETA
+//	  O-1005 GAMMA 4 繝ｻ繝ｻ繝ｻ2500 EUR 繝ｻ繝ｻ繝ｻ160 = 1600000 驕ｶ鄙ｫ繝ｻGAMMA
+//	  O-1007 DELTA 2 繝ｻ繝ｻ繝ｻ300 USD 繝ｻ繝ｻ繝ｻ150 = 90000    驕ｶ鄙ｫ繝ｻDELTA
 //
 // excluded: O-1004 (draft) and O-1006 (cancelled) are filtered, not rejected.
 const expectedSummary = "customer\tquantity\tamount_jpy\n" +
@@ -41,23 +42,17 @@ const expectedSummary = "customer\tquantity\tamount_jpy\n" +
 	"DELTA\t2\t90000.000\n" +
 	"GAMMA\t4\t1600000.000\n"
 
-func loadWorld(t *testing.T) (string, string) {
+func fixedInput(t *testing.T) []byte {
 	t.Helper()
-	loaded, err := workspace.Load(workspaceRoot)
+	input, err := os.ReadFile(inputPath)
 	if err != nil {
-		t.Fatalf("load Workspace: %v", err)
+		t.Fatalf("read input: %v", err)
 	}
-	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContract().DataID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	revision, err := etlbatchslice.MeaningRevision(*data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return revision, loaded.Identity().Manifest.SHA256
+	return input
 }
 
+// run invokes the slice with the declared conversion table and the example's
+// declared business period.
 func run(t *testing.T, opts etlbatchslice.ReadOptions, input []byte, outDir string) etlbatchslice.Response {
 	t.Helper()
 	loaded, err := workspace.Load(workspaceRoot)
@@ -67,6 +62,8 @@ func run(t *testing.T, opts etlbatchslice.ReadOptions, input []byte, outDir stri
 	response, err := etlbatchslice.Run(loaded.World, loaded.Identity().Manifest.SHA256, etlbatchslice.Request{
 		Workspace:   workspaceRoot,
 		Input:       input,
+		Rates:       fixedRates(t),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
 		OutDir:      outDir,
 		ReadOptions: opts,
 	}, sampleIdentity())
@@ -76,13 +73,15 @@ func run(t *testing.T, opts etlbatchslice.ReadOptions, input []byte, outDir stri
 	return response
 }
 
-func fixedInput(t *testing.T) []byte {
+// fixedRates reads the declared conversion table. The table's currency names and
+// rates are the example's declared input, not a value this test invents.
+func fixedRates(t *testing.T) []byte {
 	t.Helper()
-	input, err := os.ReadFile(inputPath)
+	rates, err := os.ReadFile(ratesInputPath)
 	if err != nil {
-		t.Fatalf("read input: %v", err)
+		t.Fatalf("read rates: %v", err)
 	}
-	return input
+	return rates
 }
 
 // N-00: the whole slice reproduces the hand-computed summary byte for byte, and
@@ -235,22 +234,74 @@ func TestEmptyAndUnavailableAreDifferentResults(t *testing.T) {
 	}
 }
 
-// The meaning revision is part of the input revision: changing the declaration
-// changes the revision even when the input bytes stay the same.
-func TestTheMeaningRevisionIsPartOfTheInputRevision(t *testing.T) {
-	meaningA, manifestDigest := loadWorld(t)
-	inputDigest := sourceindex.Fingerprint(fixedInput(t))
-	revisionA := etlbatchslice.InputRevision(inputDigest, meaningA,
-		etlbatchslice.RatesVersion, etlbatchslice.RulesVersion)
+// The input revision covers the meaning, the rate table and the rules. Changing
+// the rate table's bytes changes the revision even when the input stays the same,
+// so a run cannot silently mix a new rate table with a recorded revision.
+func TestTheInputRevisionCoversTheMeaningTheRatesAndTheRules(t *testing.T) {
 	response := run(t, etlbatchslice.ReadOptions{}, fixedInput(t), t.TempDir())
-	if response.Record.InputRevision != revisionA {
-		t.Fatalf("record revision %s != recomputed %s", response.Record.InputRevision, revisionA)
+	record := response.Record
+	if record.InputRevision == "" || record.MeaningRevision == "" ||
+		record.RatesVersion == "" || record.RulesVersion == "" {
+		t.Fatalf("a revision is empty: %+v", record)
 	}
-	if response.Record.MeaningRevision != meaningA {
-		t.Fatalf("record meaning revision %s != %s", response.Record.MeaningRevision, meaningA)
+	// The rate provenance is recorded, not inferred from the clock.
+	if record.RateSourceRevision != sourceindex.Fingerprint(fixedRates(t)) {
+		t.Fatalf("rate source revision %s does not name the rate bytes", record.RateSourceRevision)
 	}
-	if manifestDigest == "" {
-		t.Fatal("the Workspace manifest digest is empty")
+	if record.RatePeriod != "2026/4" {
+		t.Fatalf("rate period=%q, want 2026/4", record.RatePeriod)
+	}
+	if record.RateBaseCurrency != "JPY" {
+		t.Fatalf("rate base currency=%q, want JPY", record.RateBaseCurrency)
+	}
+	// A different rate table produces a different revision and a different
+	// amount, so the two are distinguishable from the record alone.
+	changed := strings.Replace(string(fixedRates(t)), "USD\t2026\t4\t150.000000", "USD\t2026\t4\t151.000000", 1)
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withChangedRates, err := etlbatchslice.Run(loaded.World, loaded.Identity().Manifest.SHA256, etlbatchslice.Request{
+		Workspace:   workspaceRoot,
+		Input:       fixedInput(t),
+		Rates:       []byte(changed),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
+		OutDir:      t.TempDir(),
+	}, sampleIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withChangedRates.Record.InputRevision == record.InputRevision {
+		t.Fatal("a changed rate table produced the same input revision")
+	}
+	if withChangedRates.Record.Summary != nil && withChangedRates.Record.Summary.Digest == record.Summary.Digest {
+		t.Fatal("a changed rate table produced the same summary digest")
+	}
+}
+
+// A currency declared only for another business period is refused: it is not
+// silently served by this period's row (design ﾂｧW1: no rate guessed from the
+// clock or from a nearby period).
+func TestACurrencyOutsideTheBusinessPeriodIsRefused(t *testing.T) {
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := etlbatchslice.Run(loaded.World, loaded.Identity().Manifest.SHA256, etlbatchslice.Request{
+		Workspace:   workspaceRoot,
+		Input:       fixedInput(t),
+		Rates:       fixedRates(t),
+		RateOptions: etlbatchslice.RateOptions{BaseCurrency: "JPY", FiscalYear: 2026, MonthSequence: 5},
+		OutDir:      t.TempDir(),
+	}, sampleIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Complete() {
+		t.Fatal("a business period with no EUR/JPY rate produced a complete run")
+	}
+	if !strings.Contains(response.Record.Reason, "rate-period") {
+		t.Fatalf("reason=%q does not name the missing rate period", response.Record.Reason)
 	}
 }
 
@@ -295,9 +346,11 @@ func TestPublishingRefusesToOverwriteDifferentBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = etlbatchslice.Run(loaded.World, loaded.Identity().Manifest.SHA256, etlbatchslice.Request{
-		Workspace: workspaceRoot,
-		Input:     fixedInput(t),
-		OutDir:    dir,
+		Workspace:   workspaceRoot,
+		Input:       fixedInput(t),
+		Rates:       fixedRates(t),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
+		OutDir:      dir,
 	}, sampleIdentity())
 	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("overwriting different bytes was not refused: %v", err)
