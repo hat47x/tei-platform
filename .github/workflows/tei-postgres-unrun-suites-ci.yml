@@ -11,6 +11,7 @@ on:
     paths:
       - 'internal/command/lifecyclepg/**'
       - 'internal/driver/**'
+      - 'internal/saveunit/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
       - 'internal/saveunit/**'
@@ -105,6 +106,7 @@ on:
       - 'internal/saveunit/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/driver/**'
+      - 'internal/saveunit/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
       - 'cmd/tei/cli_view.go'
