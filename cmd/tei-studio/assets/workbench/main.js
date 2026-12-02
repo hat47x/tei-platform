@@ -18778,6 +18778,7 @@ function createReadOnlyClient(callByName) {
     catalogWorkspace: (workspaceID, namespace = "") => call("catalog", workspaceID, namespace),
     validateWorkspace: (workspaceID) => call("validate", workspaceID),
     inspectSubject: (workspaceID, kind, subjectID) => call("inspect", workspaceID, kind, subjectID),
+    // A snapshot match only requalifies a read; it is never a Writer Grant.
     inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) => call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath2) => call("observeXead", workspaceID, relativePath2),
     viewPattern: (workspaceID, applicationID, patternID) => call("viewPattern", workspaceID, applicationID, patternID),
