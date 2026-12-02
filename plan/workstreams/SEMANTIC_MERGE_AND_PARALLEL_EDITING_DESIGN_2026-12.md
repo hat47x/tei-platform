@@ -1,0 +1,77 @@
+# 設計情報の並行編集：三方向マージと共同編集の設計
+
+- 状態：**設計と実装の一角（`tei three-element merge`）。** 並行編集の書き込み・統合・レビューはまだ一部で、下の「まだ無いもの」に分けて書く。
+- 更新日：2026-12-02
+- 対象Issue：[#2505](https://github.com/hat47x/tei-platform/issues/2505)（版間の意味対応と多粒度Coverage）、[#4558](https://github.com/hat47x/tei-platform/issues/4558)（編集の現在資格）、[#4533](https://github.com/hat47x/tei-platform/issues/4533)（逆編集の安全性）、[#5859](https://github.com/hat47x/tei-platform/issues/5859)（同一文書の複数ビューと未保存編集）、[#1124](https://github.com/hat47x/tei-platform/issues/1124)（Modeler）
+- 関連設計：[`HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md`](../design/HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md)、[`THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md`](../design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)、[`CLI_JSON_OUTPUT_CONTRACT_2026-10.md`](../design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
+
+## 1. 何を解くか
+
+人間と複数のAIが同じ設計情報を並行して編集するとき、次の六つは別の問いである。混ぜると、片方の答えを他方の根拠に使ってしまう。
+
+| 問い | 正本 | 今の状態 |
+| --- | --- | --- |
+| 二つのモデルの**意味上の差**は何か | `threeelement.DiffModels`（`tei three-element diff`） | 動く（読取り専用・合成試験のみ。実Source編集との接続は未実装） |
+| 二つの並行編集を**一緒にできるか** | `threeelement.MergeModels`（`tei three-element merge`） | 動く（今回追加。合成モデル文書のみ） |
+| ある要素の**変更履歴**は何か | Source Indexの版・`sourceindex.Revision`、`documentdraft`の再照合 | 一部（版の識別と再照合はある。履歴の保存・列挙は未実装） |
+| 誰の編集が**現在の書き込み資格**を持つか | [#4558](https://github.com/hat47x/tei-platform/issues/4558)、`source_accept_lock.go`の協調ロック | 一部（協調するAccept間だけ。協調しないWriterの検出は保証しない） |
+| 複数のAI／人間の**レビュー**をどう集約するか | `reacandidate.ReviewPacket`（提案のレビュー面）、既存Acceptance | 一部（提案のレビュー面はある。複数レビューの集約と決着は未実装） |
+| どの版から**次の成果物**を作るか | Build Intent／`tei.authoring/v1`、Stage1→Stage2 | 一部（版の識別はある。並行編集の統合後の版を入力にする経路は未検証） |
+
+本設計は、上の表の上二段（差分とマージ）を同じ語彙・同じ独立Expectedの規律で揃え、残り四段への接続点を名指す。新しいHost、Task Registry、Meaning Store、Approval Engine、Agent Loopは作らない。
+
+## 2. 三方向マージの規則（実装済み）
+
+`tei three-element merge -base <祖先> -ours <こちら> -theirs <あちら>` は、三つのモデル文書を要素の安定した識別子（`data`・`function`・`business`・`cross-reference`・`crud`の各カテゴリの`id`）で比較する。この還元は差分と同じで、重複識別子は隠さず`ambiguousIdentities`に報告する。
+
+| base | ours | theirs | 結果 |
+| --- | --- | --- | --- |
+| 同じ | A | A | `unchanged`（何もしない） |
+| X | A | A | `both-identical`（一度だけ適用） |
+| X | A | X | `ours-only`（Aを適用） |
+| X | X | A | `theirs-only`（Aを適用） |
+| 無し | A | 無し | `ours-only`（追加） |
+| 無し | 無し | A | `theirs-only`（追加） |
+| 有り | 無し | 有り | `ours-only`（削除を適用） |
+| 有り | 有り | 無し | `theirs-only`（削除を適用） |
+| 無し | A | B（A≠B） | **`add-add`** 競合。どちらも適用しない |
+| 有り | A | B（A≠B、どちらもbaseと違う） | **`modify-modify`** 競合。どちらも適用しない |
+| 有り | 無し | B（B≠base） | **`delete-modify`** 競合。保持も削除もしない |
+| 同じIDを同一側が2回宣言 | — | — | **`duplicate-identity`** 競合。どの宣言への変更か決められない |
+
+- 競合した識別子は`merged`から**除く**。`merged`に両方の値を混ぜたり、片方を黙って選んだりしない。
+- `status`は`clean`か`conflicted`の2値。`ok`は「マージ案を作った」ことだけを言い（`okScope: merge-proposed-only`）、両側の一致もOwnerの意味受理も言わない。
+- ヘッダ（`modelId`・`name`・`description`）は`model`カテゴリの識別子として同じ規則で扱う。ただしヘッダには「無い」状態が無いので、競合時は`ours`の値を残したうえで`conflicts`に両方の値を載せ、「合意ではない」ことを`detail`に書く。
+- 並び順は識別子の辞書順で固定する。同じ三文書からは同じ結果バイト列になる（`TestMergeIsDeterministic`）。
+
+独立Expected：`internal/threeelement/merge_test.go`（規則の各行）と`cmd/tei/cli_three_element_merge_test.go`（CLIの応答・`okScope`・引数拒否・競合の非解決）。期待値は規則の意味から手で書き、実装の出力から取っていない。
+
+## 3. 変更履歴・版管理との接続点
+
+現行の版は「同じSourceバイト列・同じ位置なら同じ版」という`sourceindex.Revision`で識別する。これは**版の同一性**であって、**変更の履歴**ではない。`A→B→A`と`A→A`は同じ版に戻るが、同じ履歴ではない（`org_headless_characterization_test.go`がこの区別を固定している）。
+
+変更履歴を足すときの境界：
+
+- 履歴はSourceの版の列ではなく、**意味要素の識別子ごとの出来事の列**として持つ。`diff`と`merge`が読む識別子をそのまま使う。
+- 一つの版の`merged`は提案であり、履歴に書くのは提案ではなく**受理された版**だけにする。提案を履歴に混ぜると、誰も採用していない値が「あった変更」になる。
+- 履歴の各項目は、その時点の`ModelFingerprint`と、どの識別子がどの規則（union・override・manual）で決まったかを持つ。**マージ結果の`resolutions`がそのまま記録の材料になる。**
+
+## 4. 共同編集・レビューとの接続点
+
+並行編集を「同時に書ける」と「安全に統合できる」は別である。本設計が言えるのは後者のうち**意味要素の三方向マージ**までである。
+
+- **書き込み**：`merge`はファイルを書かない。`merged`を正本へ書くには既存のAcceptance／Writer資格（協調ロック・指紋照合・Owner受理）を通る必要がある。`merge`の`AuthorityLimits`がその境界を表明する。
+- **レビュー**：`conflicts`はレビューに必要な最小情報（カテゴリ・識別子・種別・base/ours/theirsの値・決めなかったこと）を持つ。複数のAI／人間のレビューを集約する仕組みは未実装で、既存の`reacandidate.ReviewPacket`とAcceptanceへどう接続するかは別Issueで決める。
+- **現在資格**：`merge`は「どの版の上での編集か」を`baseId`・`oursId`・`theirsId`で名指すが、その版が現在も有効かは判定しない。#4558の現在資格（主張ごとの束縛）と組み合わせて初めて「古い版を混ぜていない」と言える。
+
+## 5. まだ無いもの（状態）
+
+- **未実装**：変更履歴の保存・列挙、複数レビューの集約、`merged`を正本へ書く経路、実Sourceからの`-base`／`-ours`／`-theirs`の自動解決。
+- **試験だけ**：マージ規則（合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
+- **動く**：`tei three-element merge`のCLI応答（モデル文書三つを入力にする経路）、`diff`の既存経路、自己記述fixtureへの反映。
+
+## 6. 次の変更
+
+1. マージ結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。
+2. 識別子ごとの変更履歴の最小形式を決め、`resolutions`から記録を起こす一経路を実装する。受理された版だけを履歴にする境界を独立Expectedで固定する。
+3. 複数レビューの集約は、既存`ReviewPacket`に新しい欄を足すのではなく、レビュー結果を既存Acceptanceの入力へ写す経路として設計する。

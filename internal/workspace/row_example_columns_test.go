@@ -1,0 +1,104 @@
+//go:build !tei_repair_only
+
+package workspace_test
+
+import (
+	"strings"
+	"testing"
+
+	"tei/internal/workspace"
+)
+
+// A row example table states one column per declared input, and each direction of
+// that rule has its own diagnostic. Neither diagnostic had a test: the messages
+// "has no column for it" and "a row example column is one of its input names"
+// appeared only in the loader.
+//
+// Measured with the shipped CLI before writing this test:
+//
+//	declare value/low/high, table has `value` only
+//	  -> operator sales.every_within declares input "low", but this row example
+//	     has no column for it
+//	  -> ... declares input "high", but this row example has no column for it
+//	declare value/low/high, table has an extra `limit` column
+//	  -> operator ... declares no input named "limit"; a row example column is
+//	     one of its input names
+//
+// Both refuse at Load, and both name the input. One direction must not be
+// reported as the other.
+func TestRuleAuthoringRowExampleColumnsMatchDeclaredInputs(t *testing.T) {
+	const declaration = "namespace sales\n" +
+		"operator sales.every_within:\n" +
+		"  takes value: number of each row\n" +
+		"  takes low: number\n" +
+		"  takes high: number\n" +
+		"  refutes on some rows\n"
+
+	table := func(header, row string) string {
+		cells := strings.Count(header, "|") + 1
+		delimiter := strings.TrimSuffix(strings.Repeat("| --- ", cells), " ")
+		return "```tei\n" + declaration + "```\n\n" +
+			"<!-- tei: cases of sales.every_within expecting satisfied -->\n" +
+			"| " + header + " |\n" +
+			delimiter + "|\n" +
+			"| " + row + " |\n"
+	}
+
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wants      []string
+		unexpected string
+	}{
+		// Load is all-or-nothing and reports the first problem in the source,
+		// so each missing input gets its own case. The CLI prints both because
+		// its loader collects within a region; Load returns one.
+		{
+			name:       "declared input low has no column",
+			body:       table("value | high", "2 | 10"),
+			wants:      []string{`declares input "low"`},
+			unexpected: `declares no input named`,
+		},
+		{
+			name:       "declared input high has no column",
+			body:       table("value | low", "2 | 0"),
+			wants:      []string{`declares input "high"`},
+			unexpected: `declares no input named`,
+		},
+		{
+			name:       "column names no declared input",
+			body:       table("value | low | high | limit", "2 | 0 | 10 | 5"),
+			wants:      []string{`declares no input named "limit"`},
+			unexpected: `has no column for it`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeProbeWorkspaceFile(t, root, "tei.workspace.yaml",
+				"workspace: probe\nformatVersion: 1\nsources:\n  - semantic\n"+
+					"languages:\n  - tei.authoring/v1\n"+
+					"implementations:\n  - operator: sales.every_within\n"+
+					"    use: tei.number.every-within\n")
+			writeProbeWorkspaceFile(t, root, "semantic/probe.tei.md", tc.body)
+
+			_, err := workspace.Load(root)
+			if err == nil {
+				t.Fatalf("%s was accepted at Load", tc.name)
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("the refusal does not say %q: %v", want, err)
+				}
+			}
+			// The diagnostic points into the source, not at the file start.
+			if !strings.Contains(err.Error(), "probe.tei.md:") {
+				t.Fatalf("the refusal carries no source position: %v", err)
+			}
+			// One direction must not be reported as the other, judged by which
+			// sentence the loader chose rather than by word overlap.
+			if tc.unexpected != "" && strings.Contains(err.Error(), tc.unexpected) {
+				t.Fatalf("the wrong diagnostic was chosen: %v", err)
+			}
+		})
+	}
+}

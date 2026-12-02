@@ -22,6 +22,10 @@ const (
 	// the compared inputs are structurally sound; result.inputProblems names a side
 	// that is not.
 	OKScopeComparisonProducedOnly = "comparison-produced-only"
+	// OKScopeMergeProposedOnly: ok says a merge proposal was built. It does not say
+	// the two sides agree: result.status is `conflicted` when they do not, and a
+	// conflicted identity is left out rather than resolved.
+	OKScopeMergeProposedOnly = "merge-proposed-only"
 )
 
 // The closed set of crudConflictStatus values. The status answers "does a declared
@@ -49,7 +53,7 @@ func CRUDConflictStatuses() []string {
 }
 
 var (
-	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly}
+	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly, OKScopeMergeProposedOnly}
 	okScopes    = sliceToSet(okScopeList)
 )
 

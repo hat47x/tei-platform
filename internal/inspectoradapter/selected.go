@@ -28,6 +28,8 @@ type Registration struct {
 	// CurrentSourceInspect is set only by a trusted Host that verified the
 	// linked Inspector function reads the current authoritative Workspace.
 	// A Provider ID, matching response or cached snapshot is insufficient.
+	// This field is the only qualification for a current-Source read in this
+	// package; RuleDependencyRegistration carries the same Host declaration.
 	CurrentSourceInspect bool
 }
 
@@ -35,8 +37,73 @@ type Registration struct {
 // Composition has selected an exact contract and Provider. It preserves a
 // Host guard and rejects stale selection before entering implementation code.
 type Selected struct {
-	coordinator  *composition.Coordinator
+	core         selectedCore
 	registration Registration
+}
+
+// selectedCore is the part every selected authoring operation of this package
+// shares: the selection/registration agreement checked at Bind, and the lease
+// whose actual binding is re-compared with the registration before each call.
+// Which function is invoked, what it is given and how its answer is checked
+// stay with each operation, because their signatures and projections differ.
+type selectedCore struct {
+	coordinator    *composition.Coordinator
+	providerID     string
+	artifactDigest string
+	label          string
+}
+
+// bindSelectedCore checks that the existing Composition selected exactly the
+// accepted contract in the authoring scope and that the Host registration
+// names that selection's Provider and binding artifact. It does not judge what
+// the registered function reads; that remains the Host's declaration.
+func bindSelectedCore(
+	label string,
+	registry *composition.Registry,
+	selection composition.Selection,
+	binding composition.Binding,
+	acceptedContract composition.Contract,
+	providerID, artifactDigest string,
+	implemented bool,
+	currentHostGuard func(composition.Binding) error,
+) (selectedCore, error) {
+	if selection.Scope != "authoring-tool" ||
+		selection.Contract != acceptedContract ||
+		acceptedContract.ID == "" || acceptedContract.Version == "" || acceptedContract.Shape == "" {
+		return selectedCore{}, fmt.Errorf("%s selection or contract mismatch", label)
+	}
+	if providerID == "" ||
+		providerID != selection.ProviderID ||
+		providerID != binding.ProviderID ||
+		artifactDigest != binding.ArtifactDigest ||
+		!implemented {
+		return selectedCore{}, fmt.Errorf("%s selected and registered implementation differ", label)
+	}
+	coordinator, err := composition.NewSelectedCoordinator(
+		registry, selection, binding, composition.NewScope(), currentHostGuard,
+	)
+	if err != nil {
+		return selectedCore{}, fmt.Errorf("%s selected binding rejected: %w", label, err)
+	}
+	return selectedCore{coordinator: coordinator, providerID: providerID, artifactDigest: artifactDigest, label: label}, nil
+}
+
+func (c *selectedCore) available() bool { return c != nil && c.coordinator != nil }
+
+// acquire applies the current Registry selection and Host guard, then refuses
+// a lease whose actual binding is no longer the registered implementation.
+// On success the caller owns the returned lease and must release it.
+func (c *selectedCore) acquire() (*composition.Lease, error) {
+	lease, err := c.coordinator.Acquire()
+	if err != nil {
+		return nil, err
+	}
+	if lease.Binding.ProviderID != c.providerID ||
+		lease.Binding.ArtifactDigest != c.artifactDigest {
+		lease.Release()
+		return nil, fmt.Errorf("%s actual binding differs from registration", c.label)
+	}
+	return lease, nil
 }
 
 // Bind checks the declaration selection against the trusted implementation
@@ -51,25 +118,12 @@ func Bind(
 	registration Registration,
 	currentHostGuard func(composition.Binding) error,
 ) (*Selected, error) {
-	if selection.Scope != "authoring-tool" ||
-		selection.Contract != acceptedContract ||
-		acceptedContract.ID == "" || acceptedContract.Version == "" || acceptedContract.Shape == "" {
-		return nil, errors.New("inspector authoring selection or contract mismatch")
-	}
-	if registration.ProviderID == "" ||
-		registration.ProviderID != selection.ProviderID ||
-		registration.ProviderID != binding.ProviderID ||
-		registration.ArtifactDigest != binding.ArtifactDigest ||
-		registration.Inspect == nil {
-		return nil, errors.New("inspector selected and registered implementation differ")
-	}
-	coordinator, err := composition.NewSelectedCoordinator(
-		registry, selection, binding, composition.NewScope(), currentHostGuard,
-	)
+	shared, err := bindSelectedCore("inspector", registry, selection, binding, acceptedContract,
+		registration.ProviderID, registration.ArtifactDigest, registration.Inspect != nil, currentHostGuard)
 	if err != nil {
-		return nil, fmt.Errorf("inspector selected binding rejected: %w", err)
+		return nil, err
 	}
-	return &Selected{coordinator: coordinator, registration: registration}, nil
+	return &Selected{core: shared, registration: registration}, nil
 }
 
 // Inspect satisfies the same typed Port used by CLI and Studio. A current
@@ -87,18 +141,14 @@ func (s *Selected) CanonicalInspectionMessages() bool {
 }
 
 func (s *Selected) Inspect(subject sourceindex.Subject) (operations.SubjectInspection, error) {
-	if s == nil || s.coordinator == nil {
+	if s == nil || !s.core.available() {
 		return operations.SubjectInspection{}, errors.New("inspector selected service unavailable")
 	}
-	lease, err := s.coordinator.Acquire()
+	lease, err := s.core.acquire()
 	if err != nil {
 		return operations.SubjectInspection{}, err
 	}
 	defer lease.Release()
-	if lease.Binding.ProviderID != s.registration.ProviderID ||
-		lease.Binding.ArtifactDigest != s.registration.ArtifactDigest {
-		return operations.SubjectInspection{}, errors.New("inspector actual binding differs from registration")
-	}
 	value, err := s.registration.Inspect(subject)
 	if err != nil {
 		return operations.SubjectInspection{}, err
@@ -113,7 +163,7 @@ func (s *Selected) Inspect(subject sourceindex.Subject) (operations.SubjectInspe
 // linked Inspector that resolves the current Source on each invocation.
 // This is a read-only precondition, never a Source Writer qualification.
 func (s *Selected) InspectAtSnapshot(subject sourceindex.Subject, expectedSnapshot string) (operations.SubjectInspection, error) {
-	if s == nil || s.coordinator == nil {
+	if s == nil || !s.core.available() {
 		return operations.SubjectInspection{}, errors.New("inspector selected service unavailable")
 	}
 	if !s.registration.CurrentSourceInspect {
