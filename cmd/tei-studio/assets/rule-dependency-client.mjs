@@ -43,3 +43,33 @@ export function createRuleDependencyClient(callByName) {
     },
   });
 }
+
+// Present only declared facts. This table is not a graph closure, a read
+// trace or an evaluation. Literal values (including the empty string) are
+// bindings, not attribute IDs. Source location belongs to the rule itself.
+export function ruleDependencyRows(value) {
+  const reads = value.reads;
+  const rows = [["規則", reads.rule], ["規則の種類", reads.kind], ["対象属性", reads.attribute]];
+  for (const [key, label] of [["compared", "比較属性"], ["groupBy", "グループ属性"],
+    ["relation", "関係"], ["operator", "Operator"]]) {
+    if (reads[key]) rows.push([label, reads[key]]);
+  }
+  for (const [key, label] of [["ifPresent", "値がある場合"], ["openEnded", "開放端を許容"],
+    ["refutesOnSomeRows", "一部の行による反証を許容（宣言）"]]) {
+    if (reads[key] === true) rows.push([label, "あり"]);
+  }
+  for (const input of reads.inputs ?? []) {
+    const binding = input.isLiteral === true
+      ? "定数 " + JSON.stringify(input.literal ?? "")
+      : "属性 " + input.attribute;
+    const details = [binding, "型 " + input.type];
+    if (input.ofEachRow === true) details.push("各行");
+    if (input.absentAs) details.push("欠損時 " + input.absentAs);
+    rows.push(["入力 " + input.name, details.join(" / ")]);
+  }
+  rows.push(["規則の定義位置", value.sourcePath + ":" + value.sourceLine]);
+  rows.push(["ModelRevision", value.modelRevision]);
+  rows.push(["Snapshot", value.snapshotFingerprint]);
+  rows.push(["推移依存", "未確認（依存なしを意味しない）"]);
+  return rows;
+}
