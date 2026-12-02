@@ -123,6 +123,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "merge":
 		var args threeElementMergeArgs
 		return threeElementMergeFlagSet("three-element merge", &args)
+	case "history":
+		var models repeatedStrings
+		return threeElementHistoryFlagSet(&models)
 	case "rea-intake":
 		var args reaIntakeArgs
 		return reaIntakeFlagSet(&args)

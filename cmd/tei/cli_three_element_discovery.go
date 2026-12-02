@@ -71,6 +71,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.merge/v0",
 	},
 	{
+		Name:          "history",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.history/v0",
+	},
+	{
 		Name:                    "rea-intake",
 		RequiredFlags:           []string{"evidence"},
 		OptionalFlags:           []string{"model", "mapping", "workspace", "before", "output"},
