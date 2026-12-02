@@ -196,10 +196,25 @@ func TestNextDialogueTurnMovesToConfirmWhenEverySlotIsFilled(t *testing.T) {
 func TestBuildDialogueBindingRefusesAValueItCannotBind(t *testing.T) {
 	channel := dialogueTestChannel(t)
 
+	// The binding shape is versioned like the channel it was read from, and it
+	// never claims execution authority.
+	if DialogueBindingSchemaVersion != "tei.operations.dialogue-binding/v0" {
+		t.Fatalf("schema version literal changed: %q", DialogueBindingSchemaVersion)
+	}
+
 	// A required slot with an empty value is refused, not "left to the form".
 	binding, err := BuildDialogueBinding(channel, "customer_id", "  ")
 	if err != nil {
 		t.Fatalf("bind an empty value: %v", err)
+	}
+	if binding.SchemaVersion != "tei.operations.dialogue-binding/v0" {
+		t.Fatalf("binding schemaVersion=%q", binding.SchemaVersion)
+	}
+	if binding.Slot != "customer_id" {
+		t.Fatalf("binding slot=%q", binding.Slot)
+	}
+	if binding.Effect != "read-only" {
+		t.Fatalf("binding effect=%q; a bound value is not an execution", binding.Effect)
 	}
 	if binding.Accepted {
 		t.Fatalf("an empty required value was accepted: %+v", binding)
