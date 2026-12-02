@@ -118,3 +118,28 @@ test("missing explicit snapshot is refused before entering the bridge", async ()
   }
   assert.equal(calls, 0);
 });
+
+test("rule dependency client bounds failure codes and never displays private host diagnostics", async () => {
+  const secret = "PRIVATE_SENTINEL";
+  for (const [code, message, kind, retryable, effectUnknown] of [
+    ["STALE_SNAPSHOT", "rule dependency inspection reported STALE_SNAPSHOT", "business_rejection", "not_retryable", undefined],
+    ["WORKSPACE_NOT_ALLOWED", "workspace ID is not in this host's allowlist", "business_rejection", "not_retryable", undefined],
+    ["INSPECTION_FAILED", "rule dependency inspection failed", "technical_failure", "lookup_first", true],
+  ]) {
+    const client = createRuleDependencyClient(async () => ({
+      ok: false, privateRoot: secret,
+      failure: {code, message: secret, detail: secret, kind: secret, retryable: secret},
+    }));
+    const response = await client.inspectRuleDependencies("workspace-1", "sales.rule");
+    const failure = {code, message, kind, retryable};
+    if (effectUnknown !== undefined) failure.effectUnknown = effectUnknown;
+    assert.deepEqual(response, {ok: false, failure});
+    assert.doesNotMatch(JSON.stringify(response), /PRIVATE_SENTINEL/);
+  }
+  for (const code of [secret, "constructor", "toString", "__proto__"]) {
+    const client = createRuleDependencyClient(async () => ({ok: false, failure: {code, message: secret}}));
+    const response = await client.inspectRuleDependencies("workspace-1", "sales.rule");
+    assert.equal(response.failure.code, "INVALID_HOST_RESPONSE");
+    assert.doesNotMatch(JSON.stringify(response), /PRIVATE_SENTINEL/);
+  }
+});
