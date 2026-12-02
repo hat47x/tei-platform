@@ -26,6 +26,7 @@ var acceptedCommands = []string{
 	"db-introspect",
 	"dbcheck",
 	"decide",
+	"decisions",
 	"deployment-abort",
 	"deployment-pause",
 	"deployment-provider-plan",

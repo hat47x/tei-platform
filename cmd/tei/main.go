@@ -171,6 +171,18 @@ func main() {
 		}
 		return
 	}
+	if command == "decisions" {
+		// Listing the decisions of a Workspace is read-only and needs no
+		// World-wide preparation: the command reads its Workspace itself.
+		code, err := runDecisionsCommandLine(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "decide" {
 		// Applying one decision table to one record is read-only and needs no
 		// World-wide preparation: the command reads its Workspace itself.
