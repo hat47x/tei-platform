@@ -32,12 +32,17 @@ export const CONTROL_KINDS = Object.freeze([
 export const FIELD_ROLES = Object.freeze(["detail-set", "detail-digest"]);
 
 // OPERATION_KINDS is the closed set of derived operation kinds.
+//
+// It is exactly what `internal/operations` builds an operation ID for:
+// operationID(app.ID, "<kind>", ...). "delete" is deliberately absent: the
+// derivation emits a `retire` GAP for a lifecycle-declaring Data, not a delete
+// operation, and listing a kind nothing produces would make this list a claim
+// rather than a contract. A test reads both sources and fails if they disagree.
 export const OPERATION_KINDS = Object.freeze([
   "list",
   "read",
   "create",
   "update",
-  "delete",
   "save_collection",
 ]);
 
@@ -47,7 +52,7 @@ export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended"]);
 
 // WRITE_KINDS are the operation kinds that declare an effect. A derived
 // operation of one of these kinds must never be classified unattended.
-export const WRITE_KINDS = Object.freeze(["create", "update", "delete", "save_collection"]);
+export const WRITE_KINDS = Object.freeze(["create", "update", "save_collection"]);
 
 const FORM_AUTHORITY_LIMIT = "form-is-not-execution-authority";
 const SURFACE_AUTHORITY_LIMIT = "operation-surface-is-not-execution-authority";
@@ -62,6 +67,7 @@ const SURFACE_AUTHORITY_LIMIT = "operation-surface-is-not-execution-authority";
 export const OPERATION_CALLS = Object.freeze({
   surface: "main.StudioBridge.ViewOperationSurface",
   form: "main.StudioBridge.ViewOperationForm",
+  screen: "main.StudioBridge.ViewApplicationScreen",
 });
 
 function valueOf(value) {

@@ -42,12 +42,23 @@ bash tools/repository-health-check.sh --fast    # go test を除いて実行
 | 段 | 確かめること |
 | --- | --- |
 | `gofmt -l . is empty` | 全Goファイルが`gofmt`の書式から漂移していない |
+| `go build ./...` | root module全体がビルドできる。**`go vet`と`go test`では代替できません**（下記） |
 | `go vet ./...` | root module全体で`go vet`が通る |
 | `go test -count=1 -timeout 60m ./...` | root module全体の試験が通る |
 | `nested Go modules are declared and verified` | `plugins/`・`cmd/`等の入れ子Go moduleが宣言され、それぞれの試験も通る。未宣言のmoduleはここで落ちる |
 | `tei validate -workspace reference/workspace` | 出荷する参照Workspaceが`tei validate`で`ok`になる |
 | `claim requalification synthetic fixture (R01-R17)` | 業務完了の主張の再資格付けを確かめる合成フィクスチャ（`plan/fixtures/business-completion-claims/`） |
 | `ADR index matches plan/adr/0*.md` | `plan/adr/README.md`の索引と`plan/adr/0*.md`の実ファイルが一致する |
+
+**`go build` を `go vet` や `go test` で代用しないでください。** 非テストのファイルが `_test.go` にしか無いシンボルを名指すと、`go vet` はテストファイル込みで型検査するため通り、`go test` もテストをコンパイルするため通りますが、**`go build ./...` だけが落ちます**。実測（最小のmoduleで確認）:
+
+```text
+$ go build ./...   → sub/lib.go:3:14: undefined: helper  (exit 1)
+$ go vet ./...     → (何も出ない、exit 0)
+$ go test ./...    → ok  (exit 0)
+```
+
+このリポジトリでも、非テストのチェックがテスト専用の補助関数を呼んだことで `main` が build 不能になり、それを捉えたのは `govulncheck`（`go build` と同じ読み込み方をする）だけでした。
 
 **この検査を落としたまま他の変更を統合しないでください。** 落ちた段の名前を添えて、担当の課題へ知らせます（[plan/NOW.md](../plan/NOW.md) の「変更の決まり」5）。
 
