@@ -16,6 +16,7 @@ import {
   ABSENT,
   PRESENT,
   UNREADABLE,
+  goalShapeUnderstood,
   inventorySessions,
   renderTable,
   resolveSessionCacheDir,
@@ -280,4 +281,122 @@ test("a projection whose rows are missing is counted as unparsed rather than inv
   assert.equal(inv.counts.parsed, 1);
   assert.equal(inv.sessions[0].cwdState, ABSENT);
   assert.equal(inv.sessions[0].cwd, null);
+});
+
+// --- projection version guard ------------------------------------------------
+// The README states that every projection it measured was version 7. Before
+// this guard, nothing in the code read `version` at all, so that statement was
+// an observation about the day it was measured, not a property the tool
+// enforced. A newer DSH could rename a row and the tool would report "no goal"
+// for every Session while exiting 0.
+
+test("a projection with a newer version is rejected, not read as a goal-less Session", () => {
+  const dir = writeCache({
+    "session-v8.json": { ...projection({ objective: "future format" }), version: 8 },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 0, "an unknown version must not become a parsed Session");
+  assert.equal(inv.sessions.length, 0);
+  assert.equal(inv.counts.unparsed, 1);
+  const problems = inv.problems.filter((p) => p.kind === "projection-unsupported-version");
+  assert.equal(problems.length, 1);
+  assert.match(problems[0].message, /version 8/);
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "8", count: 1 }]);
+});
+
+test("an older version is rejected too: this reader is not a compatibility layer", () => {
+  const dir = writeCache({
+    "session-v6.json": { ...projection({ objective: "older format" }), version: 6 },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 0);
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "6", count: 1 }]);
+});
+
+test("a projection with no version field is rejected and named (missing), not assumed current", () => {
+  const dir = writeCache({
+    "session-noversion.json": { record: projection({ objective: "no version" }).record },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 0);
+  assert.equal(inv.counts.unparsed, 1);
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "(missing)", count: 1 }]);
+});
+
+test("a supported version still parses, so the guard does not reject the live format", () => {
+  const dir = writeCache({ "session-v7.json": projection({ objective: "current format" }) });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.parsed, 1);
+  assert.equal(inv.counts.unparsed, 0);
+  assert.deepEqual(inv.counts.unsupportedVersions, []);
+  assert.equal(inv.sessions[0].goal.objective, "current format");
+});
+
+test("a mixed cache keeps the readable Sessions and reports the rejected versions separately", () => {
+  const dir = writeCache({
+    "session-good.json": projection({ objective: "readable", lastMessageTime: NOW - 60_000 }),
+    "session-new1.json": { ...projection({ objective: "future a" }), version: 9 },
+    "session-new2.json": { ...projection({ objective: "future b" }), version: 9 },
+  });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.counts.files, 3);
+  assert.equal(inv.counts.parsed, 1);
+  assert.equal(inv.counts.unparsed, 2);
+  assert.equal(inv.sessions.length, 1);
+  assert.equal(inv.sessions[0].goal.objective, "readable");
+  // Grouped by version, because the repair differs per version.
+  assert.deepEqual(inv.counts.unsupportedVersions, [{ version: "9", count: 2 }]);
+});
+
+// --- goal row shape guard ----------------------------------------------------
+// The version guard cannot see a row whose INNER shape changes while the
+// version stays the same. Measured 2026-12-02: rows.goal.val reshaped from
+// { current: null } to { active: { goal: {...} } } under version 7 made every
+// Session read as "(no goal)" and the CLI exit 0.
+
+test("a null `current` is ABSENT: DSH recorded that there is no goal", () => {
+  const doc = projection({ goalRowPresent: false });
+  doc.record.rows.goal = { ver: 6, seq: 1, val: { current: null, seenGoalIds: [], failure: null } };
+  const summary = summarizeProjection(doc, "session-null.json");
+  assert.equal(summary.goal.state, ABSENT);
+});
+
+test("a goal row whose `current` key is gone is UNREADABLE, not ABSENT", () => {
+  const doc = projection({ objective: "unused" });
+  // Same version, reshaped row: `current` renamed to `active`.
+  doc.record.rows.goal = { ver: 6, seq: 1, val: { active: { goal: { id: "g", objective: "moved" } } } };
+  const summary = summarizeProjection(doc, "session-reshaped.json");
+  assert.equal(summary.goal.state, UNREADABLE, "a missing key is not evidence that the value is null");
+  assert.equal(summary.goal.objective, null);
+});
+
+test("a goal row whose val is not an object is UNREADABLE", () => {
+  for (const val of [null, [], "current", 7]) {
+    const doc = projection({ objective: "unused" });
+    doc.record.rows.goal = { ver: 6, seq: 1, val };
+    const summary = summarizeProjection(doc, "session-badval.json");
+    assert.equal(summary.goal.state, UNREADABLE, `val=${JSON.stringify(val)} must not read as absent`);
+  }
+});
+
+test("goalShapeUnderstood accepts only an object that actually carries `current`", () => {
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: { current: null } }), true);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: { current: { goal: {} } } }), true);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: { active: {} } }), false);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: {} }), false);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: null }), false);
+  assert.equal(goalShapeUnderstood({ state: PRESENT, value: [] }), false);
+  assert.equal(goalShapeUnderstood({ state: ABSENT, value: null }), false);
+});
+
+test("a reshaped goal row is reported by name instead of printing a clean table", () => {
+  const doc = projection({ objective: "unused" });
+  doc.record.rows.goal = { ver: 6, seq: 1, val: { active: { goal: { id: "g" } } } };
+  const dir = writeCache({ "session-reshaped.json": doc });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.sessions.length, 1, "the Session is still visible: its cwd and clock were readable");
+  assert.equal(inv.sessions[0].goal.state, UNREADABLE);
+  const table = renderTable(inv, { nowMs: NOW });
+  assert.match(table, /goal unreadable/);
+  assert.doesNotMatch(table, /\(no goal\)/);
 });

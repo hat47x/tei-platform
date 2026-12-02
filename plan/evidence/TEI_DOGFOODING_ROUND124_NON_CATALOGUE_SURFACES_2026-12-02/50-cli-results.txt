@@ -1,0 +1,30 @@
+reference/workspace, main 6a623b926
+
+Missing required flags (all name what is missing):
+  operation-contract       requires -operation
+  operation-form           requires -operation
+  consumer-impact         -database, -version and -deployment are required
+  release-graph           -application and -version are required
+  solution-release-graph   -solution and -version are required
+  migration-fingerprint   -database and -version are required
+
+No workspace at all (all six):
+  exactly one of -workspace or -world is required
+
+Invalid canonical id:
+  invalid -database: invalid canonical id "sales-core"
+  (each dot-separated segment must match [a-z][a-z0-9_]*)
+
+Unknown entities (identity always named):
+  consumer-impact sales_core@1.0.0  -> unknown database release sales_core@1.0.0
+  migration-fingerprint sales_core   -> unknown migration 1.0.0 for database sales_core
+  migration-fingerprint no_such_db  -> unknown migration 1.0.0 for database no_such_db
+  migration-fingerprint 9.9.9       -> unknown migration 9.9.9 for database sales_core
+
+release-graph (honest refusal to conclude):
+  application order_entry 3.7.0
+  nodes=[application-release:order_entry@3.7.0], edges=null,
+  deployable=false,
+  reasons=[database state unavailable: master_data,
+           database state unavailable: sales_core]
+  (no schemaVersion in the output; recorded, not filed)
