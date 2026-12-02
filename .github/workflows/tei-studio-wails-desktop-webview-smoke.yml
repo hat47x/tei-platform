@@ -249,6 +249,9 @@ jobs:
           # and cross-check its report against the output on disk.
           $bundle = 'cmd/tei-studio/assets/workbench/main.js'
           if (-not (Test-Path -LiteralPath $bundle)) { throw 'Missing checked-in Workbench bundle' }
+          $css = 'cmd/tei-studio/assets/workbench/style.css'
+          $cssDigest = (Get-FileHash -LiteralPath $css -Algorithm SHA256).Hash.ToLowerInvariant()
+          "TEI_GENERATED_WORKBENCH_CSS_SHA256=$cssDigest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Remove-Item -LiteralPath $bundle -Force
           $teiInvoker = Join-Path $env:RUNNER_TEMP 'tei-studio-n2-invoker.exe'
           go build -mod=readonly -o $teiInvoker ./cmd/tei
@@ -287,7 +290,7 @@ jobs:
           }
           $digest = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
           "TEI_GENERATED_WORKBENCH_BUNDLE_SHA256=$digest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          foreach ($p in @($bundle, $source, $goService, 'tools/reference-studio-static-composition/fixture.json',
+          foreach ($p in @($bundle, $css, $source, $goService, 'tools/reference-studio-static-composition/fixture.json',
               'tools/reference-studio-static-composition/build-generated-workbench.mjs',
               'reference/tei-studio-workbench/package-lock.json')) {
             $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -303,6 +306,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --exit-code -- go.mod go.sum
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath 'assets/workbench/style.css' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:TEI_GENERATED_WORKBENCH_CSS_SHA256) { throw 'Static CSS changed before build' }
+          if ((Get-FileHash -LiteralPath 'assets/workbench/main.js' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:TEI_GENERATED_WORKBENCH_BUNDLE_SHA256) { throw 'Generated JS changed before build' }
           go build -mod=readonly -tags studio_generated -o $env:STUDIO_DESKTOP_EXE .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path -LiteralPath $env:STUDIO_DESKTOP_EXE)) { throw 'Generated Desktop executable not created' }
@@ -315,6 +320,7 @@ jobs:
           python cmd/tei-studio/test/desktop_webview_smoke_process_test.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not $env:TEI_GENERATED_WORKBENCH_BUNDLE_SHA256) { throw 'Generated bundle digest missing' }
+          if (-not $env:TEI_GENERATED_WORKBENCH_CSS_SHA256) { throw 'Static CSS digest missing' }
           python cmd/tei-studio/test/desktop_webview_smoke.py $env:STUDIO_DESKTOP_EXE $env:STUDIO_SMOKE_EVIDENCE_DIR
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload generated Desktop WebView2 observations
