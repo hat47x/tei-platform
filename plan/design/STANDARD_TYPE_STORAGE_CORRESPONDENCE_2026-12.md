@@ -1,7 +1,7 @@
 # 標準データ型と保存の型の対応：意味の保存と、保存の型の自動提案（2026-12-02）
 
 - **状態**：**試験だけ**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**実データベースで列を作って往復した確認はない**。提案は適用されておらず、適用されたかの確認もしていない。
-- **対象**：`std.binary`・`std.boolean`・`std.code`・`std.date`・`std.datetime`・`std.decimal`・`std.identifier`・`std.integer`・`std.json`・`std.money`・`std.text`・`std.time`（`internal/stdlib/semantic.go`）と、保存の型 `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`（`internal/database/persistence/model.go`）。
+- **対象**：`std.binary`・`std.boolean`・`std.code`・`std.date`・`std.datetime`・`std.decimal`・`std.identifier`・`std.integer`・`std.json`・`std.money`・`std.text`・`std.time`（`internal/stdlib/semantic.go`）と、保存の型 `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean`（`internal/database/persistence/model.go`）。
 - **責務**：本資料は**説明と提案**の設計を扱う。意味の受理、物理表の変更、Provider の能力、実 DB での確認は既存の Owner（[#4359](https://github.com/hat47x/tei-platform/issues/4359) の道⑤、[#1127](https://github.com/hat47x/tei-platform/issues/1127)、[#2497](https://github.com/hat47x/tei-platform/issues/2497)）に留める。第二の Validator・第二の物理投影・第二の型 Registry は作らない。
 
 ## 1. 二つの問いを分ける
@@ -24,7 +24,7 @@
 | `lossy` | 値を置けるが、宣言された意味は運べない。読み戻しで宣言の内容を復元できない | `std.datetime` の多く、`std.datetime` と `date`（時刻も時差も失う）、`std.decimal` と `int64` |
 | `unrepresented` | 閉じた保存の型の語彙に、意味を運ぶ型が無い | `std.binary`（バイナリ型が無い）、`std.time`（時刻型が無い） |
 
-`unknown` は**作らない**。全 12 × 7 の組に答えがある（`TestTheRefusedPairsAreTheOnesValidationRefuses`）。答えられない組を `unknown` で埋めると、「答えていない」と「知らない」と「安全」が一つの語に混ざる。
+`unknown` は**作らない**。全 12 × 8 の組に答えがある（`TestTheRefusedPairsAreTheOnesValidationRefuses`）。答えられない組を `unknown` で埋めると、「答えていない」と「知らない」と「安全」が一つの語に混ざる。
 
 ## 3. 突き合わせ：表は Validator の写しではない
 
@@ -54,8 +54,10 @@
 | `std.text` | `text` | 無し |
 | `std.identifier` / `std.code` | `varchar` | Provider の長さ上限（Oracle は `VARCHAR2(255)`） |
 | `std.json` | `json` | 無し |
-| `std.boolean` | `text` | `true`/`false` の綴り。専用の型が無いので `exact` ではない |
+| `std.boolean` | `boolean` | 無し（boolean 列がある DB） |
 | `std.binary` / `std.time` | **提案しない** | 意味を運ぶ保存の型が無い |
+
+`std.boolean` の `text` は `declared-convention` である（`true`/`false` の綴りに限る）。native の `boolean` 列は `exact` であり、規則が綴りを経ずに真偽を判定できる。
 
 `std.integer` の `decimal` は `exact` ではない。整数を正確に保つが、**列は `1.5` も受け付ける**。宣言した意味（整数）を列が拒まないので、`declared-convention` と書く。この区別を `lossy` と混ぜない。
 
@@ -64,7 +66,7 @@
 読み取り専用。World も DB も Source も変えない。応答の `schemaVersion` は `tei.cli.type-storage/v0`。
 
 ```text
-tei type-storage                       # 全対応表（12 × 7 = 84 行）と危険
+tei type-storage                       # 全対応表（12 × 8 = 96 行）と危険
 tei type-storage -std-type std.date    # 一つの標準型だけ
 tei type-storage -workspace <dir>      # 全属性へ提案し、宣言済みの保存と比べる
 tei type-storage -workspace <dir> -out report.json
@@ -86,7 +88,7 @@ Workspace 形式の応答は属性ごとに次を持つ。
 
 1. **`std.money` は通貨単位を運ぶ保存の型を持たない。** `decimal` は金額を正確に保つが、`1000 JPY` と `1000 USD` を区別できない。単位は宣言か別の列に要る。
 2. **`std.datetime` の保存の型はあるが、規則の評価器は瞬間の入力種別を持たない。** `semantic` の入力種別（`OperatorInput`）は number・date・text・truth・any・presence だけで、規則は `datetime` の列から判定できない。表の `exact` は**保存と読み戻し**の話であり、規則で使える話ではない。
-3. **`std.boolean`・`std.time`・`std.binary` は専用の型を持たない。** boolean と time は text に綴ることしかできず、binary はこの語彙に置けない。
+3. **`std.boolean` は `boolean` を持ち、`std.time`・`std.binary` は専用の型を持たない。** time は text に綴ることしかできず、binary はこの語彙に置けない。
 4. **`varchar` は Provider の長さに縛られる。** 長い text は拒否され、切り詰められない（Oracle の `VARCHAR2(255)`）。text→varchar は限界付きの約束である。
 
 ## 7. 実測
@@ -103,6 +105,10 @@ Workspace 形式の応答は属性ごとに次を持つ。
 提案と一致した組の代表は `sales.order_line.quantity`（`std.decimal` を `decimal`、`exact`）である。
 
 **これは判定ではない。** 参照 Workspace の識別子は数値の形をしており、`int64` で意味が失われていない。`storedButNotProposed` は「表の意味論では約束が要る」という問いであり、書き換えを求めていない。**実 DB で列を作って往復した確認はしていない。**
+
+## 7.1 表が先に見つけた、Validator 側の欠け
+
+この表を main へ合わせ直したとき（main `c5e5a564` が native の `boolean` を足した後）、**日付を `boolean` で保存する組**で表と Validator が食い違った。表は `PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER` で拒否されると述べ、Validator は黙っていた。同じ規則（日付は数でも真偽でもない）の適用漏れであり、Validator の側を直した。**表は Validator の写しではないが、全組の突き合わせは Validator の穴を見つける。** これは表を置いた理由の一つである。
 
 ## 8. 次に名指しする変更
 

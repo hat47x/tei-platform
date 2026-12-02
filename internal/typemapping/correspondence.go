@@ -187,6 +187,12 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return refused(CalendarDateStoredAsMoment, "a moment's day depends on a zone the record does not hold"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageJSON:
 			return refused(CalendarDateStoredAsNumber, "20260401 and 2026-04-01 are the same day only in a convention the column does not state"), true
+		case persistence.StorageBoolean:
+			// The refusal is the same one (`a day is not a number`), but the
+			// reason is not: a truth column holds yes or no, and there is no
+			// convention in which a day is a truth. Naming 20260401 here would
+			// describe a number column the record does not have.
+			return refused(CalendarDateStoredAsNumber, "a truth column holds yes or no; there is no convention in which a calendar day is a truth, and the reader refuses a bool for a date input"), true
 		}
 	case StdDatetime:
 		switch storage {
@@ -198,6 +204,8 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return convention("a moment is kept only as text that states its zone (ISO-8601 with an offset); no reader in this program takes it back yet"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageJSON:
 			return lossy("a number keeps neither the zone nor the instant's own scale"), true
+		case persistence.StorageBoolean:
+			return lossy("a truth column keeps yes or no, not an instant"), true
 		}
 	case StdInteger:
 		switch storage {
@@ -209,7 +217,7 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return convention("an integer is kept as its exact decimal spelling, which the number reader accepts"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON value does not say whether it is an integer"), true
-		case persistence.StorageDateTimeTZ, persistence.StorageDate:
+		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
 			return lossy("a date is not an integer"), true
 		}
 	case StdDecimal:
@@ -222,7 +230,7 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return lossy("an integer column drops the fraction"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON number does not state its scale"), true
-		case persistence.StorageDateTimeTZ, persistence.StorageDate:
+		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
 			return lossy("a date is not a decimal"), true
 		}
 	case StdMoney:
@@ -235,7 +243,7 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return lossy("a text column carries no declared unit and is not read as a number"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON value carries no declared unit"), true
-		case persistence.StorageDateTimeTZ, persistence.StorageDate:
+		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
 			return lossy("a date is not an amount"), true
 		}
 	case StdText:
@@ -246,7 +254,7 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return convention("varchar carries the text only up to the provider's length (Oracle's VARCHAR2 is 255 bytes); a longer text is refused, not truncated"), true
 		case persistence.StorageJSON:
 			return convention("a text is kept as one JSON string value; getting the text back requires unwrapping the JSON, which no reader in this program does yet"), true
-		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageDateTimeTZ, persistence.StorageDate:
+		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
 			return lossy("the reader refuses a non-text value for a text input instead of printing it"), true
 		}
 	case StdIdentifier:
@@ -263,7 +271,7 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return convention("an identifier is kept only when its written form is a decimal within the column's width; the written form is not recoverable when the column drops leading zeros"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON value does not state that the value is an identifier, and the reader takes a JSON string back only as a text"), true
-		case persistence.StorageDateTimeTZ, persistence.StorageDate:
+		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
 			return lossy("a date is not an identifier"), true
 		}
 	case StdCode:
@@ -278,17 +286,21 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return convention("a code is kept only when its written form is a decimal within the column's width"), true
 		case persistence.StorageJSON:
 			return lossy("a JSON value does not state that the value is a code, and the reader takes a JSON string back only as a text"), true
-		case persistence.StorageDateTimeTZ, persistence.StorageDate:
+		case persistence.StorageDateTimeTZ, persistence.StorageDate, persistence.StorageBoolean:
 			return lossy("a date is not a code"), true
 		}
 	case StdBoolean:
 		switch storage {
+		case persistence.StorageBoolean:
+			// Main added the native boolean column with a real PostgreSQL test:
+			// a truth read from it decides a truth rule without being spelled.
+			return exact(), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a truth is kept only as the words true or false; the reader refuses any other spelling instead of reading it as false"), true
 		case persistence.StorageJSON:
 			return convention("a JSON true/false keeps the truth, but the reader takes JSON back only as a value of an `any` input"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageDateTimeTZ, persistence.StorageDate:
-			return lossy("the closed storage vocabulary has no boolean column; a number or a date is not a truth"), true
+			return lossy("a number or a date is not a truth; the reader refuses it rather than reading a zero or a non-zero as false or true"), true
 		}
 	case StdJSON:
 		switch storage {
@@ -298,6 +310,8 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 			return convention("JSON is kept as its text and is read back only as text"), true
 		case persistence.StorageVarchar:
 			return convention("JSON is kept as text within the provider's varchar length"), true
+		case persistence.StorageBoolean:
+			return lossy("a boolean column is not a JSON document"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageDateTimeTZ, persistence.StorageDate:
 			return lossy("a scalar column is not a JSON document"), true
 		}
@@ -332,7 +346,7 @@ func Preferred(std StdType) (persistence.StorageType, bool) {
 	case StdJSON:
 		return persistence.StorageJSON, true
 	case StdBoolean:
-		return persistence.StorageText, true
+		return persistence.StorageBoolean, true
 	}
 	return "", false
 }
