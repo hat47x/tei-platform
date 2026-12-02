@@ -39,7 +39,9 @@ $ go run ./cmd/tei view -workspace reference/workspace \
 | Environment 経由の読み（`readEnvironmentRows`） | `internal/driver/header_detail_contract_query.go` の `ResolveHeaderDetailContractQuery` | `Pattern …はheader-detailではありません: browse` |
 | 画面投影（`applicationview`） | `internal/applicationview/header_detail.go` の `BuildHeaderDetail` | `application pattern …はheader-detailではありません: browse` |
 
-**どちらの文言も試験で固定されていない**（`git grep` で0件）。つまり**この拒否は「意図した境界」としても「壊れた挙動」としても記録されていない**。
+**画面投影の拒否は試験で固定した（2026年12月2日、`TestAHeaderDetailViewRefusesABrowsePattern`）。** 変異確認済み——`BuildHeaderDetail` の種類の検査を外すと、`header-detail pattern …のrelation が見つかりません` という**別の理由**で落ちる（種類ではなく中身の不足を答えるようになる）。**この検査を外すと、browse Pattern の上に header-detail の投影を組み立て始める変更が、このリポジトリの全試験を通ってしまう。**
+
+**Environment 経由の読みの拒否（`ResolveHeaderDetailContractQuery`）は、まだ文言を固定していない。** この経路は `browse` Pattern に対して header-detail の解決を返さないことを試験で固定しているが、**返さない理由の文**は固定していない（同じ試験が見るのは「解決が返らないこと」と「Pattern 名が出ること」だけである）。
 
 ### 動く経路（製品CLIの外）
 
@@ -65,6 +67,7 @@ $ go run ./cmd/tei view -workspace reference/workspace \
 - 実測（2026年12月2日、main `fa0884a3007` の実CLI）: 上の `VIEW_EXECUTION_FAILED`。
 - `internal/driver/query_execution.go` の `ExecuteBrowseQuery`（browse の Query 実行は Driver 層にある）。
 - `internal/driver/header_detail_contract_query.go:38` と `internal/applicationview/header_detail.go:164`（二つの拒否位置）。
+- `internal/applicationview/browse_and_header_detail_boundary_test.go`（画面投影の拒否を固定する試験。変異で確認済み）。
 - `tools/reference-browse-read/main.go`（参照Consumer の scope 文）。
 - `examples/stock-ledger/README.md`（不足を書いている例の README）。
 
@@ -73,4 +76,4 @@ $ go run ./cmd/tei view -workspace reference/workspace \
 - **`browse` を製品CLIで読むべきかどうかを決めていない。** 「読めない」という事実の記録であって、**経路を足す判断ではない**。足すなら Environment の binding 形式（`HeaderDetailContractQueryBinding` に相当する browse 用の型）を決める必要があり、それは ADR と Issue の範囲である。
 - **第一Web Target が `browse` をどう読んでいるかの詳細は確認していない**（`examples/stock-ledger/README.md` の記述をそのまま引いている）。
 - **`tools/reference-browse-read` が CI で走っているかは確認していない。**
-- **`browse` の拒否文言を試験で固定していない**ため、**この境界はまだ「守られている」とは言えない**。
+- **Environment 経由の読みの拒否文言は固定していない。** 画面投影の側は固定した（`TestAHeaderDetailViewRefusesABrowsePattern`、変異確認済み）。
