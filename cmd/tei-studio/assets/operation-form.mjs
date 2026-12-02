@@ -62,6 +62,7 @@ const SURFACE_AUTHORITY_LIMIT = "operation-surface-is-not-execution-authority";
 export const OPERATION_CALLS = Object.freeze({
   surface: "main.StudioBridge.ViewOperationSurface",
   form: "main.StudioBridge.ViewOperationForm",
+  screen: "main.StudioBridge.ViewApplicationScreen",
 });
 
 function valueOf(value) {
