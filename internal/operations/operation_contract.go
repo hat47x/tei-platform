@@ -66,6 +66,13 @@ type DetailSetContract struct {
 	// A guard a caller cannot satisfy is not a guard, so the contract names the
 	// required input instead of leaving the reader to invent one.
 	DigestInput core.LocalName `json:"digestInput,omitempty"`
+	// DigestSource says where a caller obtains the value of DigestInput. A
+	// required input without a source is a field no caller can fill, so the two
+	// are published together. The value refers to fields this contract already
+	// carries (Binding, Relation, BusinessKey) instead of copying them, and the
+	// reason states that no derived read operation returns the digest.
+	DigestSource       string `json:"digestSource,omitempty"`
+	DigestSourceReason string `json:"digestSourceReason,omitempty"`
 	// Receipt says whether the operation carries an operation identity and a
 	// confirmed-result record. The surface derives neither, so it is false with a
 	// reason. The handwritten route measured both (cases 6 and 7); the derived
@@ -82,6 +89,17 @@ const (
 	// It is one fixed name so a screen, a CLI and a binding all ask for the same
 	// thing; the value itself is opaque and provider-computed.
 	detailDigestInput core.LocalName = "detail_digest"
+	// detailDigestSourceBinding means the digest is computed by the provider of
+	// the operation's Binding over the rows of DetailSet.Relation that belong to
+	// the header named by BusinessKey, read before the save. It is the same
+	// provider that compares the digest, so the read and the comparison cannot
+	// disagree on the serialisation.
+	detailDigestSourceBinding       = "binding"
+	detailDigestSourceBindingReason = "the provider of the bound capability computes the digest over the detail rows of the header named by the business key; the caller reads it from that provider before the save and states it unchanged. No derived read operation returns it, so the contract names the provider instead of a read"
+	// detailDigestNameCollision is the guard reason when the fixed input name is
+	// already a local name of the header Data. A form posts local names, so
+	// publishing the input would make one posted name mean two things.
+	detailDigestNameCollision = "the bound capability declares detailGuard digest, but the header Data already declares an attribute or relation named detail_digest, so the contract cannot name the digest input without ambiguity; the guard cannot be satisfied until one of them is renamed"
 )
 
 // ContractField is one typed attribute of an input, output or business key.
@@ -453,7 +471,13 @@ func detailSetFor(world ir.World, header semantic.Data, inputs []string, binding
 				// attribute, so it is named here rather than added to Inputs: a
 				// consumer that read it as an attribute would look for a column
 				// that does not exist.
-				out.DigestInput = detailDigestInput
+				if headerDeclaresLocalName(header, detailDigestInput) {
+					out.GuardReason = detailDigestNameCollision
+				} else {
+					out.DigestInput = detailDigestInput
+					out.DigestSource = detailDigestSourceBinding
+					out.DigestSourceReason = detailDigestSourceBindingReason
+				}
 			}
 			// A capability can declare that its executions must carry an
 			// operation identity and a confirmed-result record. The contract
@@ -476,6 +500,22 @@ func detailSetFor(world ir.World, header semantic.Data, inputs []string, binding
 		return out
 	}
 	return nil
+}
+
+// headerDeclaresLocalName reports whether an attribute or a relation of the
+// header Data has the given local name, which is the name a form posts.
+func headerDeclaresLocalName(header semantic.Data, name core.LocalName) bool {
+	for _, attribute := range header.Attributes {
+		if local, ok := localNameFor(attribute.ID); ok && local == name {
+			return true
+		}
+	}
+	for _, relation := range header.Relations {
+		if local, ok := localNameFor(relation.ID); ok && local == name {
+			return true
+		}
+	}
+	return false
 }
 
 func ruleForValidation(rule semantic.Validation) ContractRule {
