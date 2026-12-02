@@ -67,10 +67,13 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
-	"version":             {"json"},
-	"validate":            {"workspace", "world", "json"},
-	"world":               {"workspace", "world"},
-	"requirements":        {"workspace", "world"},
+	"version":      {"json"},
+	"validate":     {"workspace", "world", "json"},
+	"world":        {"workspace", "world"},
+	"requirements": {"workspace", "world"},
+	"run-plan": {
+		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
+	},
 	"plugin-lock":         {"workspace", "world", "environment"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
 	"plugin-runtime-plan": {"workspace", "world", "environment", "plugin-lock"},
@@ -119,6 +122,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
+	"run-plan":                               {"input": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -279,7 +283,11 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"expected-data-design-candidate-review-fingerprint":               true,
 	},
 	"requirements": {"workspace": true},
-	"plugin-lock":  {"workspace": true, "environment": true},
+	"run-plan": {
+		"workspace": true, "run-plan": true, "input": true,
+		"period-states": true, "period-state-file": true, "run-log": true,
+	},
+	"plugin-lock": {"workspace": true, "environment": true},
 	"plugin-resolve": {
 		"workspace": true, "environment": true, "plugin-lock": true,
 	},

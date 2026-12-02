@@ -263,6 +263,10 @@ func main() {
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
 	periodStates := fs.String("period-states", "", "periods: period=state pairs, comma separated")
 	periodStatePath := fs.String("period-state-file", "", "periods: JSON object of period to state")
+	// run-plan reads its own grammar values from these; -input is repeatable.
+	var runPlanInputPairs pathList
+	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
+	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -285,6 +289,7 @@ func main() {
 	historyPath := fs.String("history", "", "normalized migration history JSON")
 	deploymentPath := fs.String("deployment", "", "observed deployment state JSON")
 	runPath := fs.String("run", "", "durable deployment run JSON")
+	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
 	pluginLockPath := fs.String("plugin-lock", "", "resolved TEI plugin lock JSON")
 	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin")
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
@@ -683,6 +688,27 @@ func main() {
 		}
 		return
 	}
+	// run-plan reads its own preflight inputs, so it is dispatched before the
+	// shared result-envelope branch below: that branch serves the commands whose
+	// arguments are the shared -workspace/-environment/-plugin-lock set, and it
+	// would answer `unsupported command run-plan`.
+	if command == "run-plan" {
+		code, err := runRunPlanCommand(runPlanInputs{
+			Workspace:  *workspacePath,
+			Plan:       *runPlanID,
+			Inputs:     runPlanInputPairs,
+			Periods:    *periodStates,
+			PeriodFile: *periodStatePath,
+			RunLogPath: *runPlanLogPath,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if isResultEnvelopeCommand(command) {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
 		environmentSpecified := false
@@ -842,6 +868,24 @@ func main() {
 		if err := runPeriodsCommand(*workspacePath, *applicationID, *periodStates, *periodStatePath, *periodAdvance, *periodCloseCapability); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
+		}
+		return
+	case "run-plan":
+		// Dispatched earlier, before the shared result-envelope branch: its
+		// inputs are its own flags, not the shared -workspace/-environment set.
+		code, err := runRunPlanCommand(runPlanInputs{
+			Workspace:  *workspacePath,
+			Plan:       *runPlanID,
+			Inputs:     runPlanInputPairs,
+			Periods:    *periodStates,
+			PeriodFile: *periodStatePath,
+			RunLogPath: *runPlanLogPath,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
 		}
 		return
 	case "artifacts":
