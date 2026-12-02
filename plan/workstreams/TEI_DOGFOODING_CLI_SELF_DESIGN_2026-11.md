@@ -4945,3 +4945,31 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「最初に打つものが壊れている」を見つけた回**である。#6185 でサブコマンドの `-h` を直したが、**入口には及んでいなかった**。教訓は「ヘルプは全階層で動くべき」であり、私は1階層だけ直して満足していた。
 
 **`tei commands` を繰り返さず指すだけにした**のは、一覧を2箇所に持ちたくなかったからである（#2333）。
+
+## 130. 第129ラウンド（2026-12-02）: docs/first-change.md の公開手順を、そのままの形でCLIから試した
+
+未使用の面 **「最初の一変更」の公開手順**を、ドキュメントのコマンドを**そのまま**打って検証した。**欠陥は見つからなかった。** 生出力は[第129ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND129_FIRST_CHANGE_WALKTHROUGH_2026-12-02/README.md)にある。
+
+### 成立した主張
+
+**手順0** `./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql` → exit 0・1428 bytes・stderr 空。
+
+**手順2** `view` を `TEI_VIEW_PG_DSN` なしで打つと `VIEW_EXECUTION_FAILED: TEI_VIEW_PG_DSN must be set outside the Workspace`。**これは欠陥ではない** — ドキュメントの「用意するもの」（`:9`）が PostgreSQL と `psql` を必須と明記し、`:13` で `export TEI_VIEW_PG_DSN=...` を手順0の先頭に置いている。**DB要求が事前に宣言されており、黙って合成の行へ落ちない。**
+
+**手順1** `unit-price.tei.md` を `semantic/sales/` へ複製。
+
+**手順4** `./tei validate -workspace "$TEI_FIRST_WORKSPACE"` → exit 0・error 0件。追加した規則が載った作業領域が valid。
+
+### 前ラウンドの入口ヘルプとの整合
+
+前ラウンドの入口ヘルプは例として `tei validate -h` を挙げている。`validate` はこの手順の**手順4**で使うコマンドであり、**矛盾しない。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra）: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「ドキュメントの手順を、そのままの形でCLIから試した」回**である。手順0・1・4はそのまま動き、**DBを要する手順2はDB要求を事前に宣言していた。** 初回利用者が黙って合成の行へ落ちる口は無かった。
+
+**一方で「`workspace-files` のファイル件数が0」という形の違い**は、出力形を読み解く必要があり、**前ラウンドで学んだ「JSONの形を数える前に確かめる」教訓がここでも効いた**。
