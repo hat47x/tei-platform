@@ -125,6 +125,7 @@ test("rule dependency client bounds failure codes and never displays private hos
   for (const [code, message, kind, retryable, effectUnknown] of [
     ["STALE_SNAPSHOT", "rule dependency inspection reported STALE_SNAPSHOT", "business_rejection", "not_retryable", undefined],
     ["WORKSPACE_NOT_ALLOWED", "workspace ID is not in this host's allowlist", "business_rejection", "not_retryable", undefined],
+    ["WORKSPACE_ROOT_CHANGED", "workspace root identity changed after host startup", "business_rejection", "not_retryable", undefined],
     ["INSPECTION_FAILED", "rule dependency inspection failed", "technical_failure", "lookup_first", true],
   ]) {
     const client = createRuleDependencyClient(async () => ({
@@ -136,6 +137,9 @@ test("rule dependency client bounds failure codes and never displays private hos
     if (effectUnknown !== undefined) failure.effectUnknown = effectUnknown;
     assert.deepEqual(response, {ok: false, failure});
     assert.doesNotMatch(JSON.stringify(response), /PRIVATE_SENTINEL/);
+    const recheck = await client.inspectRuleDependenciesAtSnapshot("workspace-1", "sales.rule", "sha256:previous");
+    assert.deepEqual(recheck, response);
+    assert.doesNotMatch(JSON.stringify(recheck), /PRIVATE_SENTINEL/);
   }
   for (const code of [secret, "constructor", "toString", "__proto__"]) {
     const client = createRuleDependencyClient(async () => ({ok: false, failure: {code, message: secret}}));
