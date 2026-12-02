@@ -39,6 +39,9 @@ func newStudioHostWithInspector(paths []string, inspector *inspectoradapter.Loca
 				Catalog:    staticservices.NewCatalogService(trustedRoot),
 				Validation: staticservices.NewValidateService(trustedRoot),
 				Inspection: selected,
+				RuleDependencies: func() (*inspectoradapter.SelectedRuleDependencies, error) {
+					return inspector.BindRuleDependencies(trustedRoot)
+				},
 			}, nil
 		}, studioXeadObserver{})
 }
