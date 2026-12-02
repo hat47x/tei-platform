@@ -247,6 +247,7 @@ func main() {
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
 	adoptionObservedPath := fs.String("observed", "", "adoption-plan: observed physical schema snapshot JSON")
+	schemaObservationPath := fs.String("observation", "", "change-classification/database-reconcile: PostgreSQL schema observation JSON whose existing-row counts answer the data question")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -798,6 +799,17 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(d)
+		return
+	}
+	if command == "change-classification" {
+		if *desiredPath == "" || *actualPath == "" {
+			fmt.Fprintln(os.Stderr, "-desired and -actual are required")
+			os.Exit(2)
+		}
+		if err := runChangeClassification(os.Stdout, *desiredPath, *actualPath, *schemaObservationPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		return
 	}
 	if command == "provider-capabilities" {
