@@ -401,6 +401,9 @@ func TestApplicationScreenHostUsesPlacedOperationsOnly(t *testing.T) {
 			if op.Form.Operation != op.ID || op.Form.Effect != "read-only" {
 				t.Fatalf("unexpected form: %+v", op)
 			}
+			if placed[op.ID] {
+				t.Fatalf("operation placed more than once: %s", op.ID)
+			}
 			placed[op.ID] = true
 		}
 	}
