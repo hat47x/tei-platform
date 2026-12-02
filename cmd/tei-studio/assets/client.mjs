@@ -5,8 +5,6 @@ const names = Object.freeze({
   catalog: "main.StudioBridge.CatalogWorkspace",
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
-  inspectRuleDependencies: "main.StudioBridge.InspectRuleDependencies",
-  inspectRuleDependenciesAtSnapshot: "main.StudioBridge.InspectRuleDependenciesAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   viewPattern: "main.StudioBridge.ViewPattern",
   viewApplication: "main.StudioBridge.ViewApplication",
@@ -35,27 +33,11 @@ export function createReadOnlyClient(callByName) {
       return {ok: false, failure: {code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable"}};
     }
   }
-  async function readRuleDependencies(method, workspaceID, ruleID, expected) {
-    const result = await (expected === undefined
-      ? call(method, workspaceID, ruleID)
-      : call(method, workspaceID, ruleID, expected));
-    if (!result.ok) return result;
-    const value = result.value;
-    if (result.workspaceId !== workspaceID || !value || value.effect !== "read-only" ||
-        value.reads?.rule !== ruleID || value.dependencyScope !== "declared-direct-only" ||
-        value.transitiveStatus !== "unknown" || typeof value.snapshotFingerprint !== "string" ||
-        !value.snapshotFingerprint || (expected !== undefined && value.snapshotFingerprint !== expected)) {
-      return {ok: false, failure: {code: "INVALID_HOST_RESPONSE", message: "Host returned inconsistent rule dependencies"}};
-    }
-    return result;
-  }
   return Object.freeze({
     listWorkspaces: () => call("list"),
     catalogWorkspace: (workspaceID, namespace = "") => call("catalog", workspaceID, namespace),
     validateWorkspace: (workspaceID) => call("validate", workspaceID),
     inspectSubject: (workspaceID, kind, subjectID) => call("inspect", workspaceID, kind, subjectID),
-    inspectRuleDependencies: (workspaceID, ruleID) => readRuleDependencies("inspectRuleDependencies", workspaceID, ruleID),
-    inspectRuleDependenciesAtSnapshot: (workspaceID, ruleID, expected) => readRuleDependencies("inspectRuleDependenciesAtSnapshot", workspaceID, ruleID, expected),
     observeXead: (workspaceID, relativePath) => call("observeXead", workspaceID, relativePath),
     viewPattern: (workspaceID, applicationID, patternID) => call("viewPattern", workspaceID, applicationID, patternID),
     viewApplication: (workspaceID, applicationID) => call("viewApplication", workspaceID, applicationID),
