@@ -87,17 +87,17 @@ func (l *Ledger) AppendLink(_ context.Context, link Link, actor, basis string) (
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// 期限切れの結び付けは現在有効ではないので、同じ外部識別子への
-	// 新しい結び付けを妨げない。期限の判定は解決と同じ規則を使う。
+	// 期限切れでも、取り消されていない限りその外部識別子の枠を占有する。
+	// 「現在有効」の判定を保存先の一意性へ持ち込むと、解決側の時計と
+	// 保存先の規則が二つに分かれる。期限で外すのではなく、明示的な取り消しを
+	// 要求して記録に残す。PostgreSQL実装の部分一意索引と同じ規則である。
 	current := l.now()
+	_ = current // 記録時刻は下の追記で使う
 	for _, record := range l.records {
 		if record.revoked {
 			continue
 		}
 		if record.link.ExternalIdentity != link.ExternalIdentity {
-			continue
-		}
-		if !record.link.NotAfter.IsZero() && !current.Before(record.link.NotAfter) {
 			continue
 		}
 		return true, nil

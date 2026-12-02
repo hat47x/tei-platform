@@ -85,6 +85,21 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 
 **実装中に見つけた二つの欠陥**（この試験で捕捉し、修正した）：履歴側の `Revoked` を返す `Link` へ写していなかったため取り消しが解決に効かなかった点、および試験側で時計を固定していたため期限切れの経路を実際には通っていなかった点。どちらも「取り消しが効く」という主張を、実装と試験が独立に支えていなかった例である。
 
+### 3.4 永続化 — `postgres/provider.go`
+
+`postgres.Provider` は1表 `identity_link` に結び付けを保存する。`SchemaSQL()` は配備の移行手順へ埋め込むSQLを返すだけで、**この関数は何も適用しない**（自動Migration適用はしない）。
+
+| 保証 | 実装 | 実DBでの状態 |
+| --- | --- | --- |
+| 同じ外部識別子に現在有効な結び付けは高々一つ | 取り消されていない行だけを対象にする部分一意索引 ＋ `ON CONFLICT ... DO NOTHING` | **NOT RUN**（CIで実行） |
+| scopeと内容の一致、および決定者・根拠の存在 | 表の `CHECK` 制約。Go側を通らない直接Writerも拒否する | **NOT RUN**（CIで実行） |
+| 取り消しは外部識別子とprincipalの組を要求する | `UPDATE ... WHERE principal_id = $6 AND revoked = false`。0行なら同一外部識別子の行を引いてprincipal不一致を実行エラーにする | **NOT RUN**（CIで実行） |
+| 取り消し後も行を残す | `revoked = true` の更新のみ。行を消さない | **NOT RUN**（CIで実行） |
+
+**期限切れの扱いを二つの保存先で一つの規則にした。** 当初は「期限切れの結び付けは新しい結び付けを妨げない」と実装したが、PostgreSQLの部分一意索引は呼出側の時計を評価できない。保存先ごとに規則が分かれると、メモリ実装とDB実装で同じ入力の結果が変わる。そこで**取り消されていない限り枠を占有する**へ統一し、枠を空けるには明示的な取り消し（記録が残る）を要求する。この変更でメモリ側の試験を一つ書き換えた（`TestLedgerServesExpiredLinksToTheResolver`）。
+
+`recorded_at` はDBの `now()`、解決の期限判定は呼出側の時計を使う。「いつ記録したか」（配備の時計が正）と「今この瞬間に有効か」（解決の時計）は別の問いであり、同じ値として扱わない。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -117,8 +132,8 @@ B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan
 - 実OIDC Issuer / JWKS / Discovery / Authorization Code + PKCE / state / nonce の検証。**実IdPは未接続**。
 - SAML Assertionの署名・Audience・Recipient・InResponseTo・Replay検証。**未実装**。
 - 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付け同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
-- 結び付けの**永続化**。`Ledger` はメモリ上だけであり、プロセスを再起動すると履歴が消える。実DBの一意制約・トランザクション分離・取り消しと解決の原子性は**NOT RUN**。
-- 複数プロセス・複数Host間の排他。`Ledger` の `sync.Mutex` は一プロセス内の排他に限る。
+- 結び付けの**永続化**。`postgres.Provider`（1表＋部分一意索引）を追加したが、**実PostgreSQLではこのPRの作業環境で未実行**（WSLにserverが無く、実DB試験はCIの`tei-identity-link-postgres-ci.yml`で走る）。実DBの一意制約・トランザクション分離・取り消しと解決の原子性は**NOT RUN**。
+- 複数プロセス・複数Host間の排他。`Ledger` の `sync.Mutex` は一プロセス内の排他に限る。PostgreSQL実装では部分一意索引が同じ役割を担うが、**実DBでは未確認**。
 - 監査記録の保存期間・改ざん不能性・署名。**未実装**（[#2845](https://github.com/hat47x/tei-platform/issues/2845)のOwner）。
 - 結び付けをしてよいかのAuthorityの判断（誰がIdPの主体を他人の業務subjectへ結び付けてよいか）。この層は`Actor`と`Basis`を要求するだけで、その値の真正性を検証しない。**呼出側の現在の権限が決める**。
 - 実Host（`net/http`）から実Session・実CSRF・実Cookieを伴うE2E。**NOT RUN**。
