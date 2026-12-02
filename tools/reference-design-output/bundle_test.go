@@ -337,3 +337,42 @@ func TestRuleDocumentLocatesOriginalMarkdownDefinition(t *testing.T) {
 		t.Fatalf("verify original design bundle: %v", err)
 	}
 }
+
+func TestBundleBindsManagedReadmeWithoutTreatingItAsDefinition(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "workspace")
+	if err := os.CopyFS(root, os.DirFS(referenceWorkspace(t))); err != nil {
+		t.Fatal(err)
+	}
+	const rel = "databases/sales-core/README.md"
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "design")
+	first, err := Write(root, out, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range first.EditableSources {
+		if source.Path == rel {
+			t.Fatal("ordinary README was exposed as an editable definition")
+		}
+	}
+	if _, err := Verify(root, out, "postgres"); err != nil {
+		t.Fatalf("unchanged bundle: %v", err)
+	}
+	if err := os.WriteFile(path, append(append([]byte(nil), original...), '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(root, out, "postgres"); err == nil {
+		t.Fatal("bundle accepted after managed README bytes changed")
+	}
+	second, err := Write(root, filepath.Join(t.TempDir(), "design"), "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.SourceRevision == second.SourceRevision {
+		t.Fatal("managed README change did not change the source revision")
+	}
+}
