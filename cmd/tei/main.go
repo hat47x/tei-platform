@@ -253,7 +253,7 @@ func main() {
 	// The per-operation contract needs one derived operation, not a whole surface:
 	// an empty operation ID would print a contract that reads like "nothing is
 	// declared", so it is a required argument of that command (#1127).
-	operationFlag := fs.String("operation", "", "operation-contract/operation-form: derived operation ID")
+	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-api: derived operation ID")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
@@ -812,6 +812,12 @@ func main() {
 		return
 	case "operation-form":
 		if err := runOperationFormCommand(*workspacePath, *applicationID, *operationFlag, *operationFormFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-api":
+		if err := runOperationAPICommand(*workspacePath, *applicationID, *operationFlag, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
