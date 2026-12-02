@@ -18,6 +18,8 @@
 | 6 | [実行中の処理の引き継ぎ](runtime-reattach/README.md) | Goだけ | 処理を別の実行環境へ引き継ぎ、古い実行環境からの操作が拒否される |
 | 7 | [汎用データソース・ワークベンチ用の独立合成Fixture](data-source-workbench/README.md) | Goだけ（試験のみ） | 独立した期待値と合成入力。**実際のデータベースでの合否は未実施** |
 | 8 | [在庫台帳（stock-ledger）の業務モデル](stock-ledger/README.md) | Go と PostgreSQL | 受注とは別の業務を既存の宣言機構だけで実DBから読む。手持ち・引当の現在高、入出庫の記録、棚卸の実測数量を既存のRuleとOperationで表す |
+| 9 | [固定TSVのETL初回スライス](etl-first-slice/README.md) | Goだけ（試験のみ） | 固定TSVを型付きで読み、Filter→Convert→Aggregateを通して決定的な出力を作る。**実DBの読み書きは未実施**、CLIの `batch` は未採用の候補名 |
+| 10 | [既存Javaプロジェクトの隣にTEIを置く](legacy-java-adoption/README.md) | GoとJDK | 既存のJavaソースを変えずに意味を隣へ手で写し、`tei validate` が通ることと、既存コードの答えと業務規則の答えが一致することを確かめる。**生成・委譲・実DB・C#側は対象外** |
 
 ## 例ごとの状態の読み方
 
