@@ -1,0 +1,11 @@
+persist stock_core.warehouse {
+    database stock_core
+    semantic stock.warehouse
+    table public.stock_warehouses
+
+    column stock.warehouse.warehouse_id -> warehouse_id storage int64 required
+    column stock.warehouse.warehouse_code -> warehouse_code storage varchar required
+    column stock.warehouse.warehouse_name -> warehouse_name storage varchar required
+
+    primary-key stock.warehouse.warehouse_id
+}

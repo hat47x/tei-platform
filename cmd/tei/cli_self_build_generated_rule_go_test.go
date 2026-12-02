@@ -120,6 +120,65 @@ func TestSelectedRuleGoThroughRealCLISelfBuild(t *testing.T) {
 		t.Fatalf("generated program depends on TEI packages: %v %v", imports, err)
 	}
 
+	out := buildSelectedRuleThroughCLI(t, repoRoot, goExe, emitted, ruleFile, program, original)
+
+	const attr = "sales.order_line.quantity"
+	want := fmt.Sprintf("source-sha256:%x\n", sha256.Sum256(original)) +
+		"positive:satisfied:1:" + attr + "\nzero:not-satisfied:1:" + attr + "\nnegative:not-satisfied:1:" + attr +
+		"\nnull:undecided:1:" + attr + "\nmissing:undecided:1:" + attr + "\n"
+	if string(out) != want {
+		t.Fatalf("CLI-built generated Go changed its decision/read footprint:\n%s\nwanted:\n%s", out, want)
+	}
+
+	// The same selected semantic.Validation also has a parameter-driven
+	// evaluator. It is an alternative realization, not another Meaning source.
+	// The generated binary was checked against independent Expected above;
+	// now require the existing generic evaluator to agree on both its result
+	// and the number of reads. A null value and a value that was not fetched
+	// are undecided for Decide, as for the generated check function. No
+	// Runtime Provider is claimed here.
+	for _, tc := range []struct {
+		name, number, expected string
+		state                  validationeval.ValueState
+	}{
+		{"positive", "2.5", "satisfied", validationeval.ValuePresent},
+		{"zero", "0", "not-satisfied", validationeval.ValuePresent},
+		{"negative", "-1", "not-satisfied", validationeval.ValuePresent},
+		{"null", "", "undecided", validationeval.ValueNull},
+		{"missing", "", "undecided", validationeval.ValueNotFetched},
+	} {
+		t.Run("generic-vs-generated-"+tc.name, func(t *testing.T) {
+			source := &documentRuleNumber{reading: validationeval.NumberReading{State: tc.state}}
+			if tc.number != "" {
+				value, err := semantic.ParseOperatorCaseValue(tc.number)
+				if err != nil {
+					t.Fatalf("bad independent input %q", tc.number)
+				}
+				source.reading.Value = value
+			}
+			decision, evalErr := validationeval.Decide(selected, source, validationeval.Operators{})
+			observed := string(decision.Result)
+			if decision.Undecided != nil {
+				observed = "undecided"
+			}
+			if evalErr != nil || observed != tc.expected || source.reads != 1 {
+				t.Fatalf("generic evaluation: got %s, reads=%d, err=%v; want %s, reads=1",
+					observed, source.reads, evalErr, tc.expected)
+			}
+			generatedLine := fmt.Sprintf("%s:%s:%d:%s\n", tc.name, observed, source.reads, attr)
+			if !bytes.Contains(out, []byte(generatedLine)) {
+				t.Fatalf("CLI-built generated Rule differs from generic evaluation: %q not in %q",
+					generatedLine, out)
+			}
+		})
+	}
+}
+
+// buildSelectedRuleThroughCLI checks the normal CLI Build Intent, staged
+// source, late-change refusal, and final executable for either rule.
+func buildSelectedRuleThroughCLI(t *testing.T, repoRoot, goExe string, emitted goemit.Output, ruleFile string, program map[string][]byte, original []byte) []byte {
+	t.Helper()
+	generated := emitted.File(ruleFile)
 	// This package is inside the TEI module because the Build Intent and its
 	// plan locate sources relative to the repository. Remove it after the
 	// attempted real build.
@@ -368,56 +427,7 @@ func TestSelectedRuleGoThroughRealCLISelfBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CLI-built generated Go could not run: %v\n%s", err, out)
 	}
-	const attr = "sales.order_line.quantity"
-	want := fmt.Sprintf("source-sha256:%x\n", sha256.Sum256(original)) +
-		"positive:satisfied:1:" + attr + "\nzero:not-satisfied:1:" + attr + "\nnegative:not-satisfied:1:" + attr +
-		"\nnull:undecided:1:" + attr + "\nmissing:undecided:1:" + attr + "\n"
-	if string(out) != want {
-		t.Fatalf("CLI-built generated Go changed its decision/read footprint:\n%s\nwanted:\n%s", out, want)
-	}
-
-	// The same selected semantic.Validation also has a parameter-driven
-	// evaluator. It is an alternative realization, not another Meaning source.
-	// The generated binary was checked against independent Expected above;
-	// now require the existing generic evaluator to agree on both its result
-	// and the number of reads. A null value and a value that was not fetched
-	// are undecided for Decide, as for the generated check function. No
-	// Runtime Provider is claimed here.
-	for _, tc := range []struct {
-		name, number, expected string
-		state                  validationeval.ValueState
-	}{
-		{"positive", "2.5", "satisfied", validationeval.ValuePresent},
-		{"zero", "0", "not-satisfied", validationeval.ValuePresent},
-		{"negative", "-1", "not-satisfied", validationeval.ValuePresent},
-		{"null", "", "undecided", validationeval.ValueNull},
-		{"missing", "", "undecided", validationeval.ValueNotFetched},
-	} {
-		t.Run("generic-vs-generated-"+tc.name, func(t *testing.T) {
-			source := &documentRuleNumber{reading: validationeval.NumberReading{State: tc.state}}
-			if tc.number != "" {
-				value, err := semantic.ParseOperatorCaseValue(tc.number)
-				if err != nil {
-					t.Fatalf("bad independent input %q", tc.number)
-				}
-				source.reading.Value = value
-			}
-			decision, evalErr := validationeval.Decide(selected, source, validationeval.Operators{})
-			observed := string(decision.Result)
-			if decision.Undecided != nil {
-				observed = "undecided"
-			}
-			if evalErr != nil || observed != tc.expected || source.reads != 1 {
-				t.Fatalf("generic evaluation: got %s, reads=%d, err=%v; want %s, reads=1",
-					observed, source.reads, evalErr, tc.expected)
-			}
-			generatedLine := fmt.Sprintf("%s:%s:%d:%s\n", tc.name, observed, source.reads, attr)
-			if !bytes.Contains(out, []byte(generatedLine)) {
-				t.Fatalf("CLI-built generated Rule differs from generic evaluation: %q not in %q",
-					generatedLine, out)
-			}
-		})
-	}
+	return out
 }
 
 type documentRuleNumber struct {

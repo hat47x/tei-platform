@@ -18,6 +18,11 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 			SchemaVersion: "tei.cli.inspect/v0",
 			Error:         failure,
 		}, 2)
+	case "inspect-rule-dependencies":
+		return writeRuleDependencyReport(out, cliRuleDependencyReport{
+			SchemaVersion: cliRuleDependencySchema,
+			Error:         failure,
+		}, 2)
 	case "trace":
 		return writeTraceReport(out, cliTraceReport{
 			SchemaVersion: "tei.cli.trace/v0",
@@ -33,16 +38,18 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 // keeps the two in agreement. `model catalog` is not listed here because it
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
-	"plugin-inventory":    {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
-	"plugin-plan":         {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
-	"external-candidates": {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
-	"inspect":             {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment"},
+	"plugin-inventory":          {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
+	"plugin-plan":               {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
+	"external-candidates":       {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
+	"inspect":                   {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
+	"inspect-rule-dependencies": {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
+	"view":                      {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment"},
 	"trace": {
 		"workspace", "scope", "subject-kind", "subject-id",
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files": {"workspace"},
+	"recipes":         {"workspace", "application"},
 	"source-index":    {"workspace", "subject-kind", "subject-id"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
@@ -90,9 +97,11 @@ var repeatableFlags = map[string]map[string]bool{
 	"validate":                               {},
 	"knowledge-context":                      {},
 	"inspect":                                {},
+	"inspect-rule-dependencies":              {},
 	"trace":                                  {},
 	"source-index":                           {},
 	"workspace-files":                        {},
+	"recipes":                                {},
 	"requirements":                           {},
 	"plugin-lock":                            {},
 	"plugin-resolve":                         {},
@@ -224,6 +233,9 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"subject-kind": true, "subject-id": true, "workspace": true,
 		"expected-fingerprint": true,
 	},
+	"inspect-rule-dependencies": {
+		"workspace": true, "subject-kind": true, "subject-id": true, "expected-fingerprint": true,
+	},
 	"trace": {
 		"workspace": true, "scope": true, "subject-kind": true, "subject-id": true,
 		"direction": true, "mode": true, "expected-fingerprint": true,
@@ -232,6 +244,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
 	"workspace-files": {"workspace": true},
+	"recipes":         {"workspace": true, "application": true},
 	"knowledge-context": {
 		"workspace": true, "subject-kind": true, "subject-id": true,
 		"disclose":                         true,
