@@ -95,11 +95,16 @@ func (w Workspace) AttributeIDs(data string) ([]core.CanonicalID, bool) {
 
 // Record is one record of one Data, with the values an engine export supplied.
 // A nil value is a value the record holds no value for. A key that is absent
-// from Values is a value nobody read. The two are different states and the
+// from the map is a value nobody read. The two are different states and the
 // probe keeps them apart, because the evaluator decides differently on them.
+//
+// Numbers and texts are separate maps because the DSL declares the type of each
+// attribute: a mode name is a text and cannot be read out of the number map
+// without inventing a reading the declaration does not have.
 type Record struct {
-	Data   string
-	Values map[string]*big.Rat
+	Data    string
+	Values  map[string]*big.Rat
+	TextVal map[string]*string
 }
 
 // Decision is the product evaluator's answer for one rule and one record.
@@ -216,7 +221,36 @@ func (s *recordSource) ReadAttempt(core.CanonicalID) (string, bool) {
 	return "one engine export record of " + s.record.Data, true
 }
 
+// ReadAny answers an input declared `any` from whichever of the record's maps
+// holds the attribute. The value keeps the type it was read as, which is what
+// the evaluator's any-input contract requires: a number and a text are two
+// values, not two spellings of one.
+func (s *recordSource) ReadAny(attribute core.CanonicalID) (validationeval.AnyReading, error) {
+	name := string(attribute)
+	if value, read := s.record.TextVal[name]; read {
+		if value == nil {
+			return validationeval.AnyReading{State: validationeval.ValueNull}, nil
+		}
+		text := *value
+		return validationeval.AnyReading{
+			State: validationeval.ValuePresent,
+			Value: semantic.AnyValue{Type: semantic.OperatorInputText, Text: &text},
+		}, nil
+	}
+	if value, read := s.record.Values[name]; read {
+		if value == nil {
+			return validationeval.AnyReading{State: validationeval.ValueNull}, nil
+		}
+		return validationeval.AnyReading{
+			State: validationeval.ValuePresent,
+			Value: semantic.AnyValue{Type: semantic.OperatorInputNumber, Number: new(big.Rat).Set(value)},
+		}, nil
+	}
+	return validationeval.AnyReading{State: validationeval.ValueNotFetched}, nil
+}
+
 var (
 	_ validationeval.StatefulSource         = (*recordSource)(nil)
 	_ validationeval.StatefulPresenceSource = (*recordSource)(nil)
+	_ validationeval.StatefulAnySource      = (*recordSource)(nil)
 )

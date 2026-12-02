@@ -28,14 +28,16 @@ func rat(text string) *big.Rat {
 	return value
 }
 
-// The workspace declares exactly the three rules the README names, in the
-// order their files declare them. A rule that appears or disappears is visible
-// here rather than only in the findings.
-func TestWorkspaceDeclaresTheThreeRules(t *testing.T) {
+// The workspace declares exactly the four rules the README names, in the order
+// their files declare them: the three in game-rules.tei.md, then the transition
+// rule. A rule that appears or disappears is visible here rather than only in
+// the findings.
+func TestWorkspaceDeclaresTheFourRules(t *testing.T) {
 	loaded := loadWorkspace(t)
 	want := []string{
 		"game.actor_state.stamina_in_range",
 		"game.actor_state.stamina_present",
+		"game.actor_transition.mode_actually_changed",
 		"game.world_event.damage_within_health",
 	}
 	got := loaded.RuleIDs()
