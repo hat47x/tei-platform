@@ -25,30 +25,38 @@ import (
 // None of those is a finding about the code under review. The dispatcher had no
 // way to tell them apart from a real failure, so it could only stop.
 //
-// The signatures below are deliberately narrow: they describe *the worker
-// refusing to start*. They must not match a task that reports a problem about
-// its own subject ("the test says the account has insufficient credits" is a
-// task result, not an unavailable worker). Matching is therefore limited to the
-// shapes the CLIs print before any work begins, and every case records which
-// pattern matched so the decision is auditable.
+// The signatures below describe *the CLI refusing to start*, and they are
+// anchored to the beginning of a line with the CLI's own prefix.
+//
+// The anchoring is what keeps a task result from being mistaken for a refusal.
+// An earlier version matched the bare words anywhere in the output, so a review
+// that ran correctly and *reported* "this account has insufficient credits"
+// was classified as an unavailable worker — found by the negative cases in
+// fallback_test.go. A review that quotes a real CLI error verbatim at the start
+// of a line could still match; that residue is recorded in the attempt's
+// evidence so the decision is auditable, and documented as a limit in the
+// package comment below.
+//
+// Measured refusal outputs (2026-12-02): 126–196 bytes, and the matched text
+// is the CLI's own opening line. Output size is NOT used as a signal — a short
+// task verdict can be smaller than a refusal.
 var unavailableWorkerPatterns = []struct {
 	reason  string
 	pattern *regexp.Regexp
 }{
-	// ChatGPT-subscription CLIs. The trailing detail varies, so match the stem.
-	{"usage-limit", regexp.MustCompile(`(?i)you'?ve hit your (usage|rate) limit`)},
-	{"usage-limit", regexp.MustCompile(`(?i)usage limit reached`)},
-	// Provider account/billing refusals printed by the Anthropic-compatible
-	// launchers and by openai-compatible gateways.
-	{"insufficient-credits", regexp.MustCompile(`(?i)insufficient credits`)},
-	{"insufficient-credits", regexp.MustCompile(`(?i)purchase more credits`)},
-	{"quota-exceeded", regexp.MustCompile(`(?i)\bquota exceeded\b`)},
-	{"quota-exceeded", regexp.MustCompile(`(?i)\b402\b.*payment required`)},
+	// ChatGPT-subscription CLIs print `ERROR: ...` on its own line.
+	{"usage-limit", regexp.MustCompile(`(?im)^\s*ERROR:\s*you'?ve hit your (usage|rate) limit`)},
+	{"usage-limit", regexp.MustCompile(`(?im)^\s*usage limit reached`)},
+	// Anthropic-compatible launchers print `API Error: 4xx ...`.
+	{"insufficient-credits", regexp.MustCompile(`(?im)^\s*API Error:\s*400\b.*insufficient credits`)},
+	{"insufficient-credits", regexp.MustCompile(`(?im)^\s*(error:\s*)?insufficient credits\b`)},
+	{"quota-exceeded", regexp.MustCompile(`(?im)^\s*(error:\s*)?quota exceeded\b`)},
+	{"quota-exceeded", regexp.MustCompile(`(?im)^\s*API Error:\s*402\b.*payment required`)},
 	// Credential absence: the CLI exits before contacting the model.
-	{"missing-credentials", regexp.MustCompile(`(?i)no api key found for the selected model`)},
-	{"missing-credentials", regexp.MustCompile(`(?i)invalid api key`)},
-	{"missing-credentials", regexp.MustCompile(`(?i)oauth session expired`)},
-	{"missing-credentials", regexp.MustCompile(`(?i)failed to authenticate`)},
+	{"missing-credentials", regexp.MustCompile(`(?im)^\s*no api key found for the selected model`)},
+	{"missing-credentials", regexp.MustCompile(`(?im)^\s*(error:\s*)?invalid api key\b`)},
+	{"missing-credentials", regexp.MustCompile(`(?im)^\s*(error:\s*)?oauth session expired\b`)},
+	{"missing-credentials", regexp.MustCompile(`(?im)^\s*failed to authenticate\b`)},
 }
 
 // WorkerUnavailable classifies an execution as "this worker could not run"

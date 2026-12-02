@@ -122,6 +122,59 @@ func TestWorkerUnavailableDoesNotClaimOrdinaryFailures(t *testing.T) {
 	}
 }
 
+// --- regression: a task that RAN and failed must not look unavailable -------
+// An independent review of the first version said the classifier could still
+// fire on a task that executed and failed, if its output happened to contain
+// the words. That was true while the patterns were unanchored. These cases pin
+// the anchored behaviour and keep the remaining residue explicit.
+
+func TestARealTaskFailureQuotingCreditsWordsIsNotUnavailable(t *testing.T) {
+	cases := map[string]*RunResult{
+		// A review reporting what the product prints to its own users.
+		"review quotes the CLI": {
+			ExitCode: 1,
+			Stderr:   "BLOCKING: the caller prints\nYou've hit your usage limit.\nto every user.\nSee app.go:40.",
+		},
+		// A test failure whose assertion text names the phrase mid-line.
+		"test assertion names it": {
+			ExitCode: 1,
+			Stderr:   "--- FAIL: TestBilling\n    billing_test.go:12: want error containing 'insufficient credits', got nil",
+		},
+		// A long build log that happens to end with a quoted refusal.
+		"build log quotes it inline": {
+			ExitCode: 1,
+			Stdout:   "# step 4: the vendor SDK says: invalid api key handling is wrong\nexit 1",
+		},
+	}
+	for name, r := range cases {
+		t.Run(name, func(t *testing.T) {
+			if reason, evidence := WorkerUnavailable(r); reason != "" {
+				t.Fatalf("a real task failure was classified as unavailable: %q (%q)", reason, evidence)
+			}
+		})
+	}
+}
+
+// The residue the reviewer's question leaves open: a task that copies the CLI's
+// own refusal verbatim at the start of a line is still indistinguishable from
+// that CLI refusing. This test documents the limit instead of pretending the
+// classifier is complete. If the patterns get stricter, this case may start
+// passing as "not unavailable"; that is an improvement, not a regression, so it
+// asserts only that the attempt records evidence.
+func TestTheKnownResidueIsRecordedInTheEvidence(t *testing.T) {
+	r := &RunResult{ExitCode: 1, Stderr: "ERROR: You've hit your usage limit.\n"}
+	reason, evidence := WorkerUnavailable(r)
+	if reason == "" {
+		t.Skip("classifier became stricter than the documented residue; remove this case")
+	}
+	if evidence == "" {
+		t.Fatal("when the classifier fires it must record the text that matched")
+	}
+	if !strings.Contains(evidence, "usage limit") {
+		t.Fatalf("evidence %q must contain the matched text so a reader can audit it", evidence)
+	}
+}
+
 func TestResolveRoleModelsRanksAndSkipsDisabled(t *testing.T) {
 	models, err := ResolveRoleModels(fallbackConfig(), "reviewer")
 	if err != nil {
@@ -149,7 +202,7 @@ func TestResolveRoleModelsUnknownRoleIsAnError(t *testing.T) {
 
 func TestFallbackSkipsAnUnavailableWorkerAndKeepsTheRole(t *testing.T) {
 	w := &fakeWorker{results: map[string]*RunResult{
-		"preferred": {ModelID: "preferred", ExitCode: 1, Stderr: "You've hit your usage limit."},
+		"preferred": {ModelID: "preferred", ExitCode: 1, Stderr: "ERROR: You've hit your usage limit."},
 		"second":    {ModelID: "second", ExitCode: 0, Stdout: "review complete"},
 	}}
 	d := newFallbackDispatcher(t, w)
@@ -206,9 +259,9 @@ func TestFallbackStopsOnATaskFailureAndDoesNotSpendAnotherWorker(t *testing.T) {
 // outcome from "the task failed", and the caller must be able to say which.
 func TestFallbackReportsRanOutWhenEveryWorkerIsUnavailable(t *testing.T) {
 	w := &fakeWorker{results: map[string]*RunResult{
-		"preferred": {ModelID: "preferred", ExitCode: 1, Stderr: "You've hit your usage limit."},
+		"preferred": {ModelID: "preferred", ExitCode: 1, Stderr: "ERROR: You've hit your usage limit."},
 		"second":    {ModelID: "second", ExitCode: 1, Stderr: "No API key found for the selected model."},
-		"third":     {ModelID: "third", ExitCode: 1, Stderr: "You have insufficient credits."},
+		"third":     {ModelID: "third", ExitCode: 1, Stderr: "API Error: 400 You have insufficient credits to make this request."},
 	}}
 	d := newFallbackDispatcher(t, w)
 	out, err := d.executeWithFallback(context.Background(), "reviewer", nil, "review this")
