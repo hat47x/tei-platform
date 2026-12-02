@@ -25,6 +25,7 @@ var subcommandResultData = map[string][]string{
 	"crud-cell":       {"crudCellInspection", "crudTableRow", "crudFactOccurrence"},
 	"cross-reference": {"businessFunctionCrossReference", "functionDataCrossReference", "businessDataCrossReference", "dataDataCrossReference"},
 	"diff":            {"diffResult", "diffEntry", "ambiguousIdentity", "diffInputProblem"},
+	"impact":          {"changeImpact"},
 	"rea-intake":      {"attemptEvidence"},
 	"rea-candidates":  {"attemptEvidence"},
 	"rea-compare":     {"candidateSet"},

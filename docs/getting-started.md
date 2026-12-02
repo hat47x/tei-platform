@@ -439,6 +439,7 @@ go run ./examples/runtime-reattach
 | `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
+| `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（両方向） |
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
@@ -446,9 +447,10 @@ go run ./examples/runtime-reattach
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element impact -model testdata/three-element/order-system/model.json -subject-kind data -subject-id order
 ```
 
-### 読み方で取り違えやすい7点
+### 読み方で取り違えやすい8点
 
 1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は4値の閉集合**で、値は `OKScopes()` から読めます。
 2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
@@ -458,6 +460,7 @@ go run ./cmd/tei three-element crud -model testdata/three-element/order-system/m
 5. **構造診断が見つかっても終了コードは0です。** `validate` は `ok:false` と `diagnostics` を返しますが、`tei three-element` の終了コードは **0（応答を返した）か 2（引数・読込みの失敗）だけ**です。`ok:false` を終了コードで判定しないでください。**`ok` を読むか、`diagnostics` の `severity:"error"` を数えてください。**
 6. **`cross-reference` は宣言された `crossReferences` から導きません。** 4つの配列は `Function.Operations`・`BusinessElement.Activities.FunctionIDs`・`DataElement.Relations` から導出します。**宣言したのに投影に出ない相互参照は `DECLARED_CROSS_REF_NOT_PROJECTED`（warning）で名指しされます。****辺は投影で出るのに、宣言した `role` が導出値と食い違う場合は `DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED`（warning）で両方の値が並びます**（投影は導出のままです）。 図（`tei model document-draft -document-kind three-element-diagram`）は逆に**宣言をそのまま写す**ので、同じモデルでも2つの投影の辺の集合は異なります。
 7. **`crud-cell` は古い指紋を拒否します。** `-expected-fingerprint` は表示していたスナップショットのものでなければならず、`functionId`・`dataId` だけでは過去のスナップショットを資格づけられません。古い値は `STALE_SNAPSHOT` で返ります。
+8. **`impact` の一覧は「影響の大きさ」ではなく「宣言された参照」です。** 三要素モデルに載っている辺だけを、両方向に返します。`direction` は `referenced-by`（その要素が対象を参照している）か `references`（対象がその要素を参照している）で、**どちらの宣言から出た辺か**を言います。`impact` は `relation`・`cross-reference`・`crud-definition`・`operation`・`invoke`・`activity` の閉集合です。**空の一覧は「依存が無い」の証明ではありません**（`emptyMeans` がそう書きます）。推移的な依存、Source の位置、実行時の利用者（Consumer）は判定しません（`notCovered`）。対象の種別は `data`・`function`・`business` だけで、それ以外や未宣言の ID は `IMPACT_SUBJECT_KIND_UNSUPPORTED`／`IMPACT_SUBJECT_NOT_FOUND` で拒否されます。
 
 ### この CLI が示さないこと
 
