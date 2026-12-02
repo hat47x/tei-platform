@@ -287,7 +287,9 @@ func TestLedgerServesExpiredLinksToTheResolver(t *testing.T) {
 		t.Fatalf("after expiry: %#v", after)
 	}
 
-	// An expired link does not block a new one; a current one would.
+	// An expired link still occupies the slot until it is explicitly revoked.
+	// The uniqueness rule must not depend on which clock the caller passes, or
+	// the in-memory and PostgreSQL stores would disagree.
 	result, err := identitylink.Provision(ctx, ledger, identitylink.ProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-8",
@@ -295,20 +297,34 @@ func TestLedgerServesExpiredLinksToTheResolver(t *testing.T) {
 		Actor:       "hr-sync-job",
 		Basis:       "transfer-002",
 	}, clock)
-	if err != nil || result.Outcome != identitylink.ProvisionCreated {
-		t.Fatalf("an expired link must not block a new one: %#v err=%v", result, err)
-	}
-
-	// A link with no expiry does block a new one.
-	if _, err := identitylink.Provision(ctx, ledger, identitylink.ProvisionRequest{
-		External:    presented,
-		PrincipalID: "principal-employee-9",
-		Scope:       identitylink.ScopePrincipalOnly,
-		Actor:       "hr-sync-job",
-		Basis:       "transfer-003",
-	}, clock); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Outcome != identitylink.ProvisionRefused {
+		t.Fatalf("an expired but unrevoked link blocks a new one: %#v", result)
+	}
+
+	// Revoking it frees the slot.
+	if _, err := identitylink.Revoke(ctx, ledger, identitylink.RevokeRequest{
+		External:    presented,
+		PrincipalID: "principal-employee-7",
+		Actor:       "hr-sync-job",
+		Basis:       "leaver-001",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err = identitylink.Provision(ctx, ledger, identitylink.ProvisionRequest{
+		External:    presented,
+		PrincipalID: "principal-employee-8",
+		Scope:       identitylink.ScopePrincipalOnly,
+		Actor:       "hr-sync-job",
+		Basis:       "transfer-002",
+	}, clock)
+	if err != nil || result.Outcome != identitylink.ProvisionCreated {
+		t.Fatalf("a revoked link must free the slot: %#v err=%v", result, err)
+	}
+
+	// A link with no expiry blocks a new one until revoked.
 	result, err = identitylink.Provision(ctx, ledger, identitylink.ProvisionRequest{
 		External:    presented,
 		PrincipalID: "principal-employee-10",
