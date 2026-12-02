@@ -40,6 +40,7 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ObserveXead":                      "bounded source read",
 		"ViewPattern":                      "read projection",
 		"ViewApplication":                  "read projection",
+		"ViewApplicationScreen":            "read projection",
 		"ViewPackage":                      "read projection",
 		"ViewOperationSurface":             "read projection",
 		"ViewOperationForm":                "read projection",

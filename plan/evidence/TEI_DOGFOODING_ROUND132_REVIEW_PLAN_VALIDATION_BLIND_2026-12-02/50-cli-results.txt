@@ -1,0 +1,23 @@
+main 0339df8c5, CLI sha256:7ed1c16d...
+
+The pin itself works:
+  matching  -> exit 0, plan returned
+  sha256:00 -> exit 1 "Builder Review Plan fingerprint mismatch:
+                       expected=sha256:00 current=sha256:36d7178b..."
+
+But removing one attribute from semantic/sales/order.tei makes validate emit 5 errors,
+and the plan is unchanged:
+  before fp=sha256:36d7178b... unresolved=null
+  after  fp=sha256:36d7178b... unresolved=null
+         recommendedSections=[source, definition, data-design, dependencies]
+
+Dropping the whole `data Order` declaration IS detected:
+  unresolved=[semantic-element-not-found-in-derived-index, source-reference-unavailable]
+  seq=8 fp=sha256:78e97cc4...
+
+Cause (internal/knowledgecontext/builder_review.go:33):
+  BuildBuilderReviewPlan reads only availableDisclosureSections(ctx),
+  ctx.DataDesign candidates, ctx.Unresolved and ctx.Subject.
+  Context carries no validation result, and knowledge-context emits none.
+
+Filed: https://github.com/hat47x/tei-platform/issues/6713

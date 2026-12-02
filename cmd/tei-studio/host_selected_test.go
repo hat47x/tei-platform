@@ -27,11 +27,10 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	//
 	// The two SHO relay methods are counted here too: they are Go-facing, so
 	// assets/client.mjs does not name them, and this count is what keeps the
-	// surface from growing without anyone saying so. 15 client-named + 3
-	// Go-facing = 18 exported methods on the bridge and nothing else. The two
-	// added names are the derived operation surface and one operation's form,
-	// both read projections over the same World the CLI reads (#1127).
-	if reflect.TypeOf(bridge).NumMethod() != 18 {
+	// surface from growing without anyone saying so. The derived operation
+	// surface, form, and application screen are read projections over the
+	// same World the CLI reads (#1127). The screen has no panel consumer yet.
+	if reflect.TypeOf(bridge).NumMethod() != 19 {
 		t.Fatal("Studio Bridge exported surface changed")
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")
