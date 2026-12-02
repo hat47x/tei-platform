@@ -300,10 +300,11 @@ func decisionGroupKey(table DecisionTable, row DecisionTableRow, column int) str
 		if i == column {
 			continue
 		}
-		builder.WriteString(input.Name)
-		builder.WriteString("=")
-		builder.WriteString(row.Conditions[i].ExactValue)
-		builder.WriteString(";")
+		// Length prefixes preserve the tuple boundary even when the text
+		// itself contains the old key's separators. Input order and type
+		// are fixed by the resolved table.
+		value := row.Conditions[i].ExactValue
+		fmt.Fprintf(&builder, "%d:%s%d:%s", len(input.Name), input.Name, len(value), value)
 	}
 	return builder.String()
 }
