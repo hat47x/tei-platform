@@ -17,3 +17,7 @@ go test -count=1 ./tools/repository-dependency-report/inventory
 - Go import・モジュールやbuild tag、実行履歴、外部利用、実装完成度・保守判断は未観測です。候補のない資産を未使用とはみなしません。
 
 次の増分で、既存の依存解析・モジュール範囲検査を利用して、観測された関係の種類と条件を追加します。生成した台帳をリポジトリに定期保存する必要はありません。
+
+### Goモジュールの物理境界（S0-A2の第一増分）
+
+`goModulePaths` は同じ固定コミットの全treeから通常ファイルとして追跡された go.mod のパスを列挙します。symlink・submoduleは含めません。fixtureやvendor内の候補も含み、実効モジュール・宣言の妥当性・import解決・検証対象は判定しません。検証条件の正本は repository-module-scope のままです。既存JSON項目は維持し、新規項目のみ追加します。
