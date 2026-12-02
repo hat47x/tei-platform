@@ -31,10 +31,15 @@ import (
 // here because it answers satisfied/not-satisfied like the others.
 var predicateTypes = []string{"number", "day", "text", "truth", "any", "presence"}
 
-// implementationForm reports which range an implementation name states. The
-// registry names the row-set form with `every-`, which is the spelling the
-// examples use (`of each row`).
-func implementationForm(id string) (typ, form string) {
+// implementationTypeForm reports which type and which record/row form an
+// implementation name states. The registry names the row-set form with
+// `every-`, which is the spelling the examples use (`of each row`).
+//
+// It was first called implementationForm, which collided with the helper of the
+// same name in type_form_matrix_test.go that reads the registry's decision
+// function. Both measure form, from different evidence, so they keep separate
+// names rather than one trying to serve both questions.
+func implementationTypeForm(id string) (typ, form string) {
 	parts := strings.Split(id, ".")
 	if len(parts) != 3 {
 		return "", ""
@@ -63,7 +68,7 @@ func TestEveryTypeIsDecidedInBothFormsOnRealRows(t *testing.T) {
 	// cell holds the implementations of one (type, form), each with its evidence.
 	cell := map[string]map[string][]string{}
 	for _, implementation := range validationeval.BuiltinImplementations() {
-		typ, form := implementationForm(implementation.ID)
+		typ, form := implementationTypeForm(implementation.ID)
 		if typ == "" {
 			t.Fatalf("implementation %q does not name a type and a form", implementation.ID)
 		}
@@ -110,7 +115,7 @@ func TestEveryTypeIsDecidedInBothFormsOnRealRows(t *testing.T) {
 	// incomplete in the other direction: the inventory would silently skip a
 	// type someone added.
 	for _, implementation := range validationeval.BuiltinImplementations() {
-		typ, _ := implementationForm(implementation.ID)
+		typ, _ := implementationTypeForm(implementation.ID)
 		listed := false
 		for _, want := range predicateTypes {
 			if typ == want {
