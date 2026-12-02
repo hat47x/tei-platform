@@ -86,6 +86,7 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		// same {ok,value} envelope check client.mjs performs.
 		"ViewOperationSurface": "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
 		"ViewOperationForm":    "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
+		"ViewApplicationScreen": "read projection reserved in OPERATION_CALLS; panel consumer pending; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {
