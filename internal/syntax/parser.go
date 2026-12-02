@@ -922,6 +922,29 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 				return m, err
 			}
 			provider := environment.DatabaseProvider(pv.Text)
+			// A verify step may declare the row count it compares against with
+			// `expect <count>`. The clause is optional so every Source that
+			// parsed before still parses; a verify step without it is refused
+			// when it would be checked (migration.ValidateVerifySteps and the
+			// apply boundary), rather than being compared against zero.
+			description := ""
+			if kindTok == "verify" {
+				next, err := p.peek()
+				if err != nil {
+					return m, err
+				}
+				if next.Text == "expect" {
+					_, _ = p.next()
+					countTok, err := p.expect(TokenIdent)
+					if err != nil {
+						return m, err
+					}
+					description, err = migration.ExpectedRowsDeclaration(countTok.Text)
+					if err != nil {
+						return m, p.errAt(countTok, err.Error())
+					}
+				}
+			}
 			if _, err := p.expect(TokenLBrace); err != nil {
 				return m, err
 			}
@@ -936,7 +959,7 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 			} else if kindTok == "verify" {
 				kind = migration.StepVerify
 			}
-			m.Steps = append(m.Steps, migration.Step{Kind: kind, SQL: &migration.SQLStep{Provider: provider, Source: strings.TrimSpace(body)}})
+			m.Steps = append(m.Steps, migration.Step{Kind: kind, SQL: &migration.SQLStep{Provider: provider, Source: strings.TrimSpace(body)}, Description: description})
 		default:
 			return m, p.errAt(t, "expected database, parent, recovery, schema, data, or verify")
 		}
