@@ -152,7 +152,6 @@ type ChannelProjection struct {
 **unsupportedチャネルには計画を作らない。** 送れないもののために入力を集めさせない。`-dialogue-channel voice`で明細付き一括保存を指定すると、実CLIでは`channel "voice" cannot drive ...: a voice channel cannot supply detail_digest, enrollments; use the screen for those slots`で停止する。
 
 ## 6.2 生の値をスロットへ束縛する
-
 発話やフォームから来た生の値は、そのまま実行入力にはならない。**スロットの宣言に照らして受け入れるか拒否するか**を返す（`tei.operations.dialogue-binding/v0`）。
 
 | 条件 | 結果 |
@@ -168,6 +167,42 @@ type ChannelProjection struct {
 **値を強制変換しない。** `4.2` を整数スロットへ丸めたり、`yes` を `true` と読んだりしない。束縛は「その値がそのスロットの値になり得るか」だけを言い、業務規則の充足（`rules`）は読み書きの時点で既存の評価が決める。
 
 **尋ねていないスロットへの答えはエラー。** `nextDialogueTurn`は、計画に無いスロット名を無視せず拒否する。誰も尋ねていない答えを保持すると、別のスロットへ束縛されたことになる。
+
+## 6.3 入口が起動時に読む索引（アプリケーション単位）
+
+操作一件のチャネルだけでは、対話入口を起動できない。人はまず発話し、そのあとに操作が決まる。ところが操作一件の導出は**操作IDを引数に要求する**ので、「何が言えるか」を先に知る手段が無かった。
+
+そこで、アプリケーション一つとチャネル一つの組合せに対して索引（`tei.operations.dialogue-index/v0`）を導く。
+
+| 欄 | 内容 |
+| --- | --- |
+| `entries[]` | このチャネルが駆動できる操作。`phrase`（その操作の言い方）、`slots`、画面供給の`deferredSlots` |
+| `ambiguousTargets[]` | 同じ対象を複数の操作が名指す場合。対象・操作一覧・種類一覧・解決手段 |
+| `unsupported[]` | このチャネルが駆動できない操作と、チャネルが既に述べた理由 |
+
+**曖昧なのは文ではなく対象である。** 実測した。`reference/model-driven-pattern/workspace` の `roster` で、自然言語・音声の両チャネルとも**完全一致の文の衝突は0件**だった。発話は種別と対象で作られるので、同じ文にはならない。一方で**対象は共有される**: `school.student` には4操作（list・read・create・update）、`school.course` には3操作（list・read・save_collection）が名指す。
+
+したがって索引は、**文が同じこと**ではなく**対象が同じこと**を曖昧として示し、「どの種類か」を解決手段として名指す。文の衝突を探す検査を作っても、実測では一度も発火しない。
+
+**言えないことも索引に残す。** 同じ `roster` で、自然言語チャネルは15操作を駆動でき、10操作を駆動できない（全て束縛能力の無いcreate/update）。索引がこれを落とすと、「このアプリケーションは15操作しかない」と読まれる。
+
+```console
+$ tei operation-dialogue-index -workspace reference/model-driven-pattern/workspace \
+    -application roster -dialogue-channel natural-language -dialogue-format text
+roster / natural-language
+  effect: read-only
+  言えること:
+    - roster.read.school.class
+      phrase: キー class_id で school.class を表示する
+      slots: class_id
+  ...
+  曖昧な対象:
+    - school.student <- create, list, read, update
+      operations: roster.create.school.student, roster.list.school.student, ...
+      resolve by: the operation kind (list, read, create, update, save_collection) or the operation ID
+  言えないこと:
+    - roster.create.school.class (create): no declared capability binds this write, so no channel can execute it yet
+```
 
 ## 7. 入口の間で名前を一つにする（ただしCLIは別名を使う）
 
