@@ -381,7 +381,10 @@ func buildFromWorkspace(workspaceDir string, provider environment.DatabaseProvid
 	if err != nil {
 		return Bundle{}, fmt.Errorf("load Workspace: %w", err)
 	}
-	index, _, err := workspace.IndexedLoadedSnapshot(workspaceDir, loaded)
+	// A document bundle binds all managed Load-time bytes, including files
+	// such as README.md that have no parsed Source positions. It does not
+	// request an editable parsed-source reader or re-read the filesystem.
+	index, err := workspace.BuildSourceIndexFromLoad(workspaceDir, loaded)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("build Source Index: %w", err)
 	}
