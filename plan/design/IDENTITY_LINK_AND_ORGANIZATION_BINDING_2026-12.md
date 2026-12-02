@@ -1,0 +1,95 @@
+# 外部IdPの主体と業務主体を結ぶ Identity Link の実装境界
+
+- **状態**：設計と限定実装（2026-12-02）。合成Go試験のみ。実IdP・実Directory・実DB・実Host E2Eは**NOT RUN**。
+- **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路と複数認証方式）、#68（既存認証Compatibility）、#2386（組織・所属の標準意味契約）、#1656（行・列Scope）、#1174（Authority/Effect）、#2516（用途別開示）。
+- **実装**：`internal/security/identitylink`、`reference/web-composition/go-host/identity_link_adapter.go`。
+- **関連**：[ADR-0019](../adr/0019-authentication-capability-boundary.md)、[ADR-0044](../adr/0044-authentication-not-a-core-concern.md)、[LEGACY_AUTH_V1_DESIGN](LEGACY_AUTH_V1_DESIGN.md)、[WEB_APPLICATION_COMPOSITION_DESIGN](WEB_APPLICATION_COMPOSITION_DESIGN.md)、[ORGANIZATION_STAGED_MODELING_PLAN_2026-11](ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md) §10.13。
+
+## 1. 何を決め、何を決めないか
+
+外部IdPが確認した主体を、アプリケーションが既に持っている識別子へ**結び付ける**部分だけを一つの境界にした。認証そのものは実装しない（ADR-0044）。認可の判定もしない。所属・役割・Membershipを導出しない。TEIの第二のUser・Person・Tenant・Principal台帳を作らない。
+
+決めたこと：
+
+1. 外部の主体は `(ProviderID, Issuer, Subject)` の三つ組でだけ扱う。表示名・メール・従業員番号・部署コード・アプリ側principal IDで代用しない。
+2. 結び付きは `Scope` を持つ。`business-subject` は既存の業務認可subjectへ届き、`principal-only` はアプリのprincipalで閉じる。**scopeと内容が一致しない結び付きは拒否する**。`principal-only` がsubjectを持てば、呼出側がそのsubjectを業務認可へ渡せてしまう。
+3. 保存先は検索の境界であって正本ではない。三つ組の完全一致で検索し、発行者・subjectを正規化しない。返された結び付きが要求と別の三つ組なら実行エラーにする。
+4. 有効な結び付きが同一三つ組に複数あれば、どれかを選ばず `ErrAmbiguousLink` として拒否する。
+5. 結び付きの不在・失効・期限切れは、**区別しない一つの業務拒否**（`unknown_identity`）にする。存在の有無を未認証の要求元へ漏らさない。
+6. 保存先・勘定の障害は**実行エラー**として残す。業務拒否へ丸めない。IdPの障害が「この人は勘定を持たない」に化けないようにする。
+7. 時計は呼出側が渡す。渡されなければ実行エラーにする。期限判定を暗黙の現在時刻へ落とさない。期限は半開区間（`NotAfter` ちょうどは失効）。
+
+決めないこと：`std.auth.*` の標準名、標準User schema、OIDC/SAMLの網羅的model、IdP製品の選択、Session/Cookie/CSRF、Tenantの決め方、行・列Scope、開示、Effect Fence。これらは既存Ownerのままである。
+
+## 2. なぜ B2B と B2C を一つの型で扱うか
+
+B2Cの利用者は組織のMembershipを持たない（[製品計画](../../plan/workstreams/PRODUCT_COMPLETION_PLAN.md) の B2C節、[#3509](https://github.com/hat47x/tei-platform/issues/3509)）。一方B2Bの従業員は、外部IdPの主体と、既存DBの業務subjectが別に存在する。
+
+両者を別の型・別のSave先にすると、二つ目のIdentity台帳を作ることになる。代わりに**一つの `Link` 型に `Scope` を持たせ、B2Cではsubjectを空にすることを型の不変条件にした**。これで：
+
+- B2B経路は `business-subject` の結び付きだけを業務認可へ渡す。
+- B2C経路は `principal-only` の結び付きを業務認可へ渡さない。`ComposeBusinessSubjectLinks` を使わない。
+- B2Cに勘定レコードを要求しない。勘定の有効性チェックはB2B構成（`ComposeBusinessSubjectLinks`）の中だけにある。
+
+組織モデル（Person / OrgUnit / Membership / Position / Occupancy）は`reference/org-headless-workspace`のまま独立で、この結び付きから自動導出しない。GroupやManagerやDirectoryの所属をGrantへ変換しないという既存の境界を維持する。
+
+## 3. 実装した型と、その保証
+
+`internal/security/identitylink`（Core非依存。`internal/core`も`semantic`もimportしない）：
+
+| 型・関数 | 保証 | 保証しないこと |
+| --- | --- | --- |
+| `ExternalIdentity{ProviderID, Issuer, Subject}` | 三つ組の完全性（空・制御文字だけ拒否、正規化なし） | その値が本当にIdPの検証結果であること |
+| `Link{...}` | scopeと内容の一致。`principal-only`はsubject空、`business-subject`はsubject必須 | 結び付きの来歴・承認・有効性の正しさ |
+| `Store.FindByExternalIdentity` | 完全一致検索の境界 | 保存先の可用性・鮮度・改ざん不能性 |
+| `Resolve` | 不在/失効/期限切れ→`denied`、重複→`ErrAmbiguousLink`、保存先障害→error | 結び付き作成時の一意性の強制 |
+| `Resolution.Linked()` | 現在有効な結び付きが一意に決まったこと | 認可・開示・Tenantの適格 |
+
+`reference/web-composition/go-host/identity_link_adapter.go`：
+
+| 関数 | 保証 | 保証しないこと |
+| --- | --- | --- |
+| `NewResolvedSubjectLinks` | `business-subject` の結び付きだけを既存`SubjectLinkLookup`へ渡す | principalの照合（既存`NewCanonicalActionAuthorizer`が行う） |
+| `ComposeBusinessSubjectLinks` | B2Bで結び付き＋勘定の現在有効性を合成する | 実DB・実IdPの鮮度、失効の即時性 |
+| （不使用） | B2C | 消費者向けのRead経路そのもの。#1656/#2516のOwner |
+
+`NewCanonicalActionAuthorizer` は既に `link.PrincipalID` と検証済みprincipalを比較している。**第二のprincipal照合を足していない**。既存Boundを再利用した。
+
+## 4. 独立Expected（このPRで実行したもの）
+
+`go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
+
+| ID | 入力 | 期待 |
+| --- | --- | --- |
+| IL-01 | B2Bの`business-subject`結び付き | principal と既存業務subjectがそのまま返る |
+| IL-02 | B2Cの`principal-only`結び付き | 業務subjectを得ない（`found=false`） |
+| IL-03 | 結び付きなし・失効・`NotAfter`ちょうど・`NotAfter`超過 | 四つとも同一の`denied/unknown_identity`。errorでない |
+| IL-04 | `NotAfter`直前 / ちょうど | 直前はlinked、ちょうどはdenied |
+| IL-05 | 有効な結び付き2件 / 1件失効 | 2件は`ErrAmbiguousLink`、1件は一意に解決 |
+| IL-06 | 保存先が別issuerの結び付きを返す | 実行エラー。別主体へ解決しない |
+| IL-07 | `principal-only`がsubjectを持つ / `business-subject`がsubject空 / scopeなし / principalなし | 四つとも解決しない |
+| IL-08 | provider/issuer/subject空・空白だけ・改行入り、storeなし、clockなし、ctx nil | 保存先を読む前に拒否 |
+| IL-09 | 保存先障害、勘定障害 | 実行エラー。`denied`にしない。勘定Storeは読まない |
+| IL-10 | issuer末尾`/`、subject大小文字違い、issuer大文字化 | 元の三つ組に解決しない（正規化しない） |
+| IL-11 | B2Bで無効化・期限前・期限ちょうど・ロック中・勘定なし | すべて`found=false`、errorでない |
+| IL-12 | 依存（store/clock/accounts）の欠落 | 構成時に拒否 |
+
+## 5. 未確認・未実装（NOT RUN / NOT ACCEPTED）
+
+- 実OIDC Issuer / JWKS / Discovery / Authorization Code + PKCE / state / nonce の検証。**実IdPは未接続**。
+- SAML Assertionの署名・Audience・Recipient・InResponseTo・Replay検証。**未実装**。
+- 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付き同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
+- 結び付きの**作成・更新・失効の管理経路**。このPRは解決（読取り）だけである。**未実装**。
+- 実DB（PostgreSQL）に保存した結び付きの読取り、トランザクション分離、失効と解決の原子性。**NOT RUN**。
+- 実Host（`net/http`）から実Session・実CSRF・実Cookieを伴うE2E。**NOT RUN**。
+- B2Cの消費者Read経路（[#1656](https://github.com/hat47x/tei-platform/issues/1656)行・列Scope、[#2516](https://github.com/hat47x/tei-platform/issues/2516)開示）。**この文書の範囲外**。`NewResolvedSubjectLinks` はB2Cで「業務subjectを渡さない」ことだけを保証し、消費者へ何を返すかは決めない。
+- 資格情報の期限・鍵更新・再認証（[#5840](https://github.com/hat47x/tei-platform/issues/5840)）。**未実装**。
+- 委任・再委任の深さと連鎖失効（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。**未実装**。
+- Tenantの決定。この境界はTenantを知らない。TenantはHostが検証済み資格情報から決め、要求本文から決めないという既存方針（[SUI ADR-0063](SUI_MIGRATION_EXTENSION_AND_SPLIT_DESIGN_2026-10.md) D8）のままである。
+
+## 6. 次の最小差分
+
+1. **B2B**: 結び付きの保存先を一つ実装する（PostgreSQL 1表。三つ組の一意制約と`revoked`/`not_after`）。解決のTestは既にあるので、保存先のConformanceだけを足す。
+2. **B2C**: 同じ`Link`型で`principal-only`の結び付きを保存し、Hostで`ComposeBusinessSubjectLinks`を選ばない構成を、実Host 1経路で試す。
+3. **外部IdP**: OIDC RP 1方式を選び、Issuer/JWKS/exp/aud/azpの負例（#3412 AP-03）を合成ではなく実IdPで確認する。ここで初めて `Issuer` が「検証済み」の意味を持つ。
+4. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。

@@ -576,6 +576,16 @@ func main() {
 		}
 		return
 	}
+	if command == "recipes" {
+		code, err := standardRecipesJSON(os.Stdout, *workspacePath, *applicationID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "source-index" {
 		code, err := sourceIndexJSON(os.Stdout, *workspacePath, *worldPath, *subjectKind, *subjectID, fs.NArg())
 		if err != nil {

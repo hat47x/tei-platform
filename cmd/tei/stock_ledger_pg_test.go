@@ -1,0 +1,316 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// This test reads a second, independent business application (a stock ledger)
+// through the product CLI against a real, disposable PostgreSQL database.
+//
+// The expected answers are hand-written from the Seed rows in
+// testdata/stock-ledger/expected.json. They are not copied from the CLI output:
+// every value is derivable from the rule's meaning and the Seed alone.
+//
+// A missing DSN skips the test; the skip is not a pass. The disposable-database
+// name is confirmed before any DDL runs, the same way the destination-order
+// suite does it.
+func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
+	const databaseName = "tei_stock_ledger_e2e"
+	dsn := os.Getenv("TEI_VIEW_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_VIEW_PG_DSN is unset; the stock ledger real PostgreSQL read was not run")
+	}
+	if os.Getenv("TEI_VIEW_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+
+	workspace := filepath.Join("..", "..", "examples", "stock-ledger")
+	fixtures := filepath.Join("..", "..", "testdata", "stock-ledger")
+	binary := buildCLIForLifecycle(t)
+
+	// The DDL comes from the same declarations the read uses. A hand-written
+	// table would let the schema and the Workspace drift apart without the
+	// test noticing.
+	ddl := runCLIProcessWithStreams(t, binary,
+		"desired-schema", "-workspace", workspace,
+		"-database", "stock_core", "-provider", "postgres", "-format", "sql",
+	)
+	if ddl.code != 0 {
+		t.Fatalf("desired-schema failed: code=%d stdout=%s stderr=%s", ddl.code, ddl.stdout, ddl.stderr)
+	}
+	if !strings.Contains(ddl.stdout, `"stock_items"`) {
+		t.Fatalf("the generated DDL does not create stock_items: %s", ddl.stdout)
+	}
+
+	for _, table := range []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
+		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+			t.Fatalf("cannot reset %s: %v", table, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, table := range []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
+			if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+				t.Errorf("cannot clean up %s: %v", table, err)
+			}
+		}
+	})
+	if _, err := db.Exec(ddl.stdout); err != nil {
+		t.Fatalf("cannot apply the generated DDL: %v", err)
+	}
+	seed, err := os.ReadFile(filepath.Join(fixtures, "seed.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(seed)); err != nil {
+		t.Fatalf("cannot seed the stock ledger: %v", err)
+	}
+
+	rawExpected, err := os.ReadFile(filepath.Join(fixtures, "expected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expected struct {
+		Warehouses map[string]struct {
+			Keys              []string          `json:"keys"`
+			SKUOrder          []string          `json:"skuOrder"`
+			OnHand            map[string]string `json:"onHand"`
+			OnHandNonNegative map[string]string `json:"onHandNonNegative"`
+			SKUUnique         string            `json:"skuUnique"`
+		} `json:"warehouses"`
+		Movements map[string]struct {
+			QuantityPositive         string `json:"quantityPositive"`
+			MovedOnNotAfterCountedOn string `json:"movedOnNotAfterCountedOn"`
+		} `json:"movements"`
+	}
+	if err := json.Unmarshal(rawExpected, &expected); err != nil {
+		t.Fatalf("cannot read the independent expectation: %v", err)
+	}
+	if len(expected.Warehouses) != 2 || len(expected.Movements) != 5 {
+		t.Fatalf("the independent expectation lost rows: warehouses=%d movements=%d",
+			len(expected.Warehouses), len(expected.Movements))
+	}
+
+	// The Workspace must validate at the same revision the database read uses.
+	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", workspace); validated.code != 0 {
+		t.Fatalf("the stock ledger Workspace did not validate: %s%s", validated.stdout, validated.stderr)
+	}
+
+	t.Run("stock items per warehouse", func(t *testing.T) {
+		for _, warehouse := range []string{"1", "2"} {
+			want := expected.Warehouses[warehouse]
+			got := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "stock_ledger",
+				"-pattern", "stock_ledger.warehouse_stock",
+				"-environment", "development",
+				"-input", "warehouse_id="+warehouse,
+				"-format", "json",
+			)
+			if got.code != 0 {
+				t.Fatalf("warehouse=%s: CLI failed: code=%d stdout=%s stderr=%s", warehouse, got.code, got.stdout, got.stderr)
+			}
+			if strings.Contains(got.stdout, dsn) {
+				t.Fatal("the database connection string appeared in the JSON output")
+			}
+			var report struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					Relation      string                       `json:"relation"`
+					KeyAttributes []string                     `json:"keyAttributes"`
+					Coverage      string                       `json:"coverage"`
+					Rows          []json.RawMessage            `json:"rows"`
+					PerRow        map[string]map[string]string `json:"perRow"`
+					PerRelation   map[string]string            `json:"perRelation"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
+				t.Fatalf("warehouse=%s: invalid CLI JSON: %v (%s)", warehouse, err, got.stdout)
+			}
+			if !report.OK || report.Result.Coverage != "complete" {
+				t.Fatalf("warehouse=%s: the read was not complete: %s", warehouse, got.stdout)
+			}
+			if report.Result.Relation != "stock.warehouse.stock" {
+				t.Fatalf("warehouse=%s: relation=%q", warehouse, report.Result.Relation)
+			}
+			if !reflect.DeepEqual(report.Result.KeyAttributes, []string{"stock.stock_item.stock_item_id"}) {
+				t.Fatalf("warehouse=%s: keyAttributes=%v", warehouse, report.Result.KeyAttributes)
+			}
+			if len(report.Result.Rows) != len(want.Keys) {
+				t.Fatalf("warehouse=%s: rows=%d, want=%d", warehouse, len(report.Result.Rows), len(want.Keys))
+			}
+			// The rows arrive in the Query's declared order (ORDER BY sku), and
+			// the business key set is the one the Seed put there.
+			var rowKeys []string
+			for _, raw := range report.Result.Rows {
+				var row struct {
+					Key string `json:"key"`
+				}
+				if err := json.Unmarshal(raw, &row); err != nil {
+					t.Fatalf("warehouse=%s: row identity: %v", warehouse, err)
+				}
+				if _, err := strconv.ParseInt(row.Key, 10, 64); err != nil {
+					t.Fatalf("warehouse=%s: row key %q is not a stock item identity", warehouse, row.Key)
+				}
+				rowKeys = append(rowKeys, row.Key)
+			}
+			if !reflect.DeepEqual(rowKeys, want.Keys) {
+				t.Fatalf("warehouse=%s: row order=%v, want %v (ORDER BY sku)", warehouse, rowKeys, want.Keys)
+			}
+			// The rule answers are the independent expectation, row by row.
+			for key, answer := range want.OnHandNonNegative {
+				gotAnswer, present := report.Result.PerRow[key]["stock.stock_item.on_hand_non_negative"]
+				if !present {
+					t.Fatalf("warehouse=%s: no on_hand_non_negative answer for stock item %s", warehouse, key)
+				}
+				if gotAnswer != answer {
+					t.Fatalf("warehouse=%s: stock item %s on_hand_non_negative=%q, expected independently %q",
+						warehouse, key, gotAnswer, answer)
+				}
+			}
+			if len(report.Result.PerRow) != len(want.OnHandNonNegative) {
+				t.Fatalf("warehouse=%s: perRow has %d rows, the expectation has %d",
+					warehouse, len(report.Result.PerRow), len(want.OnHandNonNegative))
+			}
+			if answer := report.Result.PerRelation["stock.warehouse.stock.sku_unique"]; answer != want.SKUUnique {
+				t.Fatalf("warehouse=%s: sku_unique=%q, expected independently %q", warehouse, answer, want.SKUUnique)
+			}
+		}
+	})
+
+	t.Run("movements per warehouse", func(t *testing.T) {
+		for _, warehouse := range []string{"1", "2"} {
+			got := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "stock_movements",
+				"-pattern", "stock_movements.warehouse_movements",
+				"-environment", "development",
+				"-input", "warehouse_id="+warehouse,
+				"-format", "json",
+			)
+			if got.code != 0 {
+				t.Fatalf("warehouse=%s: CLI failed: code=%d stdout=%s stderr=%s", warehouse, got.code, got.stdout, got.stderr)
+			}
+			var report struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					Relation        string                       `json:"relation"`
+					Coverage        string                       `json:"coverage"`
+					Rows            []json.RawMessage            `json:"rows"`
+					PerRow          map[string]map[string]string `json:"perRow"`
+					PerRowUndecided map[string]map[string]string `json:"perRowUndecided"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
+				t.Fatalf("warehouse=%s: invalid CLI JSON: %v (%s)", warehouse, err, got.stdout)
+			}
+			if !report.OK || report.Result.Coverage != "complete" {
+				t.Fatalf("warehouse=%s: the read was not complete: %s", warehouse, got.stdout)
+			}
+			if report.Result.Relation != "stock.warehouse.movements" {
+				t.Fatalf("warehouse=%s: relation=%q", warehouse, report.Result.Relation)
+			}
+			// Which movements belong to the warehouse is decided by the Seed, not
+			// by the Query: warehouse 1 holds 101,102,103,104 and warehouse 2
+			// holds 105.
+			wantKeys := map[string][]string{
+				"1": {"101", "102", "104", "103"},
+				"2": {"105"},
+			}[warehouse]
+			var rowKeys []string
+			for _, raw := range report.Result.Rows {
+				var row struct {
+					Key string `json:"key"`
+				}
+				if err := json.Unmarshal(raw, &row); err != nil {
+					t.Fatalf("warehouse=%s: row identity: %v", warehouse, err)
+				}
+				rowKeys = append(rowKeys, row.Key)
+			}
+			if !reflect.DeepEqual(rowKeys, wantKeys) {
+				t.Fatalf("warehouse=%s: movement keys=%v, want %v (ORDER BY moved_on, movement_id)",
+					warehouse, rowKeys, wantKeys)
+			}
+			for _, key := range wantKeys {
+				want, ok := expected.Movements[key]
+				if !ok {
+					t.Fatalf("the independent expectation has no movement %s", key)
+				}
+				answers := report.Result.PerRow[key]
+				if answers["stock.movement.quantity_positive"] != want.QuantityPositive {
+					t.Fatalf("movement %s quantity_positive=%q, expected independently %q",
+						key, answers["stock.movement.quantity_positive"], want.QuantityPositive)
+				}
+				if want.MovedOnNotAfterCountedOn == "undecided" {
+					// A movement with no counted_on has no answer either way, and
+					// the reason names the attribute that carried no value. Reading
+					// "undecided" as satisfied would hide a real unknown.
+					if answers["stock.movement.moved_on_not_after_counted_on"] != "undecided" {
+						t.Fatalf("movement %s moved_on_not_after_counted_on=%q, expected independently undecided",
+							key, answers["stock.movement.moved_on_not_after_counted_on"])
+					}
+					reason, present := report.Result.PerRowUndecided[key]["stock.movement.moved_on_not_after_counted_on"]
+					if !present || !strings.Contains(reason, "stock.movement.counted_on") {
+						t.Fatalf("movement %s: the undecided reason does not name counted_on: %v",
+							key, report.Result.PerRowUndecided[key])
+					}
+				} else if answers["stock.movement.moved_on_not_after_counted_on"] != want.MovedOnNotAfterCountedOn {
+					t.Fatalf("movement %s moved_on_not_after_counted_on=%q, expected independently %q",
+						key, answers["stock.movement.moved_on_not_after_counted_on"], want.MovedOnNotAfterCountedOn)
+				}
+			}
+		}
+	})
+
+	// The two Applications answer about the same warehouse from different
+	// Relations. A rule that belongs to one Relation must not be answered by the
+	// other Application's read, and `validate` enforces that at load time; this
+	// asserts the shape the read actually produces.
+	t.Run("an Application answers only the rules of its own Relation", func(t *testing.T) {
+		got := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", workspace,
+			"-application", "stock_ledger",
+			"-pattern", "stock_ledger.warehouse_stock",
+			"-environment", "development",
+			"-input", "warehouse_id=1",
+			"-format", "json",
+		)
+		var report struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				PerRow      map[string]map[string]string `json:"perRow"`
+				PerRelation map[string]string            `json:"perRelation"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
+			t.Fatalf("code=%d err=%v stdout=%s", got.code, err, got.stdout)
+		}
+		for key, answers := range report.Result.PerRow {
+			for rule := range answers {
+				if rule == "stock.movement.quantity_positive" {
+					t.Fatalf("stock item %s was answered by the movement rule", key)
+				}
+			}
+		}
+		if _, present := report.Result.PerRelation["stock.movement.moved_on_not_after_counted_on"]; present {
+			t.Fatal("the movement date rule was answered by the stock item relation")
+		}
+	})
+}

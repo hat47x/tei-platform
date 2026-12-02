@@ -43,6 +43,24 @@ import { pathToFileURL } from "node:url";
 export const SESSION_CACHE_RELATIVE = path.join("storages", "session_projcache", "sessions");
 
 /**
+ * The projection format this reader understands. Measured on 2026-12-02: all
+ * 884 projections under one $DSH_HOME were version 7.
+ *
+ * The README says this cache is an internal structure rather than a published
+ * contract, but stating that is not the same as detecting when it changes. A
+ * newer DSH could rename `rows.goal` and every projection would still parse:
+ * `summarizeProjection` would find no goal row and report `unreadable`, or in
+ * the worse case keep reading a field that no longer means what it did. Reading
+ * an unknown version silently is how "I could not read this" turns into "there
+ * is nothing here".
+ *
+ * Therefore a projection whose `version` is not exactly this number is counted
+ * as unread and reported by version, and `main` exits non-zero rather than
+ * printing a table that looks complete.
+ */
+export const SUPPORTED_PROJECTION_VERSION = 7;
+
+/**
  * Resolve the cache directory: an explicit `--home`, then $DSH_HOME, then the
  * platform default `~/.dsh`. The resolved path is returned even when it does
  * not exist, so the caller can report the exact path it failed to read instead
@@ -72,6 +90,26 @@ function readRow(rows, name) {
 
 function asString(value) {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * Can this reader tell, from the `goal` row it actually found, that DSH meant
+ * "there is no goal"?
+ *
+ * The version number covers format moves DSH announces; it does not cover a
+ * row whose inner shape changes under the same version. Without this check,
+ * "the field I look at is gone" and "the value is null" produce the same word.
+ *
+ * The rule is deliberately narrow: this returns true only for a row whose
+ * `val` is a non-null object that HAS a `current` key. Every other shape —
+ * the key renamed, `val` missing, `val` an array — is `unreadable`, because
+ * silence about `current` is not evidence that `current` is null.
+ */
+export function goalShapeUnderstood(goalRow) {
+  if (!goalRow || goalRow.state !== PRESENT) return false;
+  const val = goalRow.value;
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+  return Object.prototype.hasOwnProperty.call(val, "current");
 }
 
 /**
@@ -110,9 +148,24 @@ export function summarizeProjection(doc, fileName = "") {
       maxGoalRounds: Number.isInteger(currentGoal.goal.maxGoalRounds) ? currentGoal.goal.maxGoalRounds : null,
       updatedAt: Number.isFinite(currentGoal.updatedAt) ? currentGoal.updatedAt : null,
     }
-    // The `goal` row exists but holds no current goal: DSH recorded "no goal",
-    // which is a fact, not a gap in what this tool could read.
-    : { state: goalRow.state === PRESENT ? ABSENT : UNREADABLE, id: null, objective: null, phase: null, roundsStarted: null, maxGoalRounds: null, updatedAt: null };
+    // The `goal` row exists but holds no current goal. Two very different
+    // situations land here, and flattening them is the failure this whole
+    // module is built to avoid:
+    //
+    //   - `current` is present and `null`  → DSH recorded "there is no goal".
+    //     That is a fact, and `absent` is the right word.
+    //   - `current` is missing, or holds something that is not a goal
+    //     (`{ goal: {...} }` without `current`, or a renamed field) → this
+    //     reader does not understand the row. That is `unreadable`.
+    //
+    // Measured 2026-12-02: with the version unchanged at 7 and `rows.goal.val`
+    // reshaped to `{ active: { goal: {…} } }`, the earlier code reported
+    // `(no goal)` and exited 0 — a whole workspace would look goal-less. The
+    // version check cannot catch that, because the version did not change.
+    : {
+      state: goalShapeUnderstood(goalRow) ? ABSENT : UNREADABLE,
+      id: null, objective: null, phase: null, roundsStarted: null, maxGoalRounds: null, updatedAt: null,
+    };
 
   const lastUsed = modelRow.state === PRESENT ? modelRow.value?.lastUsed ?? null : null;
   const todos = todosRow.state === PRESENT && Array.isArray(todosRow.value) ? todosRow.value : null;
@@ -186,6 +239,7 @@ export function inventorySessions({
   }
 
   let unparsed = 0;
+  const unsupportedVersions = new Map();
   for (const name of files) {
     const full = path.join(cacheDir, name);
     let doc;
@@ -199,6 +253,20 @@ export function inventorySessions({
     } catch (error) {
       unparsed += 1;
       problems.push({ kind: "projection-unparsed", path: full, message: String(error?.message ?? error) });
+      continue;
+    }
+    // A version this reader does not know is not a Session it can describe.
+    // Counting it as unread keeps the "version 7" claim in the README testable,
+    // and stops a future format from being read as a Session with no goal.
+    if (doc?.version !== SUPPORTED_PROJECTION_VERSION) {
+      unparsed += 1;
+      const seen = doc?.version === undefined ? "(missing)" : JSON.stringify(doc.version);
+      unsupportedVersions.set(seen, (unsupportedVersions.get(seen) ?? 0) + 1);
+      problems.push({
+        kind: "projection-unsupported-version",
+        path: full,
+        message: `version ${seen}; this reader understands ${SUPPORTED_PROJECTION_VERSION}`,
+      });
       continue;
     }
     const summary = summarizeProjection(doc, name);
@@ -250,7 +318,18 @@ export function inventorySessions({
     cacheDir,
     sessions: shown,
     problems,
-    counts: { files: files.length, parsed: sessions.length, unparsed, shown: shown.length },
+    counts: {
+      files: files.length,
+      parsed: sessions.length,
+      unparsed,
+      shown: shown.length,
+      // Kept apart from `unparsed` so a caller can tell "this reader is too old
+      // for the cache" from "these files are broken". The two need different
+      // repairs: one is an upgrade, the other is a bug report.
+      unsupportedVersions: [...unsupportedVersions.entries()]
+        .map(([version, count]) => ({ version, count }))
+        .sort((a, b) => b.count - a.count),
+    },
   };
 }
 
@@ -327,7 +406,11 @@ projection cache. Never writes, claims, or locks anything.
   --json                  machine-readable output
   -h, --help              this text
 
-Exit codes: 0 inventory read; 2 usage error; 3 the cache could not be read.`;
+Exit codes:
+  0  every projection was read
+  2  usage error
+  3  the cache could not be read, or nothing in it could be read
+  4  only some projections were read; the table is incomplete`;
 
 async function main() {
   let args;
@@ -369,6 +452,17 @@ async function main() {
     console.error("This is a failed read, not an empty workspace. Pass --home <dir> if DSH_HOME differs.");
     process.exit(3);
   }
+  // Files were there but none could be described: the reader is wrong or the
+  // format moved. Printing "0 sessions" here is the failure this tool exists to
+  // prevent, so it must not exit 0.
+  if (inventory.counts.files > 0 && inventory.counts.parsed === 0) {
+    console.error(`no projection under ${cacheDir} could be read (${inventory.counts.files} file(s)).`);
+    for (const { version, count } of inventory.counts.unsupportedVersions) {
+      console.error(`  version ${version}: ${count} projection(s); this reader understands ${SUPPORTED_PROJECTION_VERSION}`);
+    }
+    console.error("This is a failed read, not an empty workspace.");
+    process.exit(3);
+  }
 
   if (args.json) {
     console.log(JSON.stringify({ ...inventory, generatedAt: new Date(nowMs).toISOString() }, null, 2));
@@ -386,6 +480,9 @@ async function main() {
   }
   if (inventory.counts.unparsed > 0) {
     console.error(`\n${inventory.counts.unparsed} projection(s) unparsed; those Sessions are NOT in the list above.`);
+    // A partial list is not a complete answer to "what are the other Sessions
+    // doing". Exit non-zero so a script cannot read the missing rows as absence.
+    process.exit(4);
   }
 }
 
