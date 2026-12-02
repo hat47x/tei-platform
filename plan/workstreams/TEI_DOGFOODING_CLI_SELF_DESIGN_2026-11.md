@@ -4883,3 +4883,65 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「docs のみの PR が、main の既存不備で CI を赤くする」状況から、main を直した回**である。目的文の「ドッグフーディングを妨げるものは自身で対応～解消します」に最も直接当たる作業だった。
 
 **特に `implementationForm` の同名衝突は、Go がコンパイル時にしか見せない種類の「黙って無視される宣言」**である。実行してみるまで壊れていると気づけない。**これが `go test ./...` 全体を無効化していた**ため、並行する全セッションの CI が赤くなっていた可能性がある。
+
+## 129. 第128ラウンド（2026-12-02）: 入口のヘルプ（`tei -h` / `tei help`）が「unknown command」で返っていた
+
+未使用の面 **入口自身**（コマンドではなく `tei` 単体）を検証した。[#6612](https://github.com/hat47x/tei-platform/issues/6612)（前段の Spec Issue）の**実装面の一部を解消**した。生出力は[第128ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND128_ENTRY_HELP_2026-12-02/README.md)にある。
+
+### 実測（修正前）
+
+```text
+tei -h     -> stderr "unknown command "-h"" + usage    exit 2
+tei help   -> stderr "unknown command "help""           exit 2
+tei        -> stderr usage（約60コマンドを1行に並べる） exit 2
+tei model locate -h -> stdout usage                        exit 0
+```
+
+**サブコマンドのヘルプは動くのに、入口のヘルプが「コマンドが存在しない」**という状態だった。#6185 の教訓（「`-h` を INVALID_ARGUMENT で返すと普通の探索が間違いに見える」）は**サブコマンドだけに適用され、入口には及んでいなかった**。
+
+### 修正
+
+`cmd/tei/main.go` の `main()` 先頭で入口ヘルプを攔ち、`cmd/tei/cli_commands.go` に `isEntryHelp` と `entryHelpText` を追加した。
+
+```text
+usage: tei <...全コマンド...> [options]
+
+Run a command with `-h` to read its own flags, for example:
+  tei validate -h
+
+`tei commands` lists the read-only commands this CLI advertises,
+with each one's required flags and output shape.
+
+A command name this CLI does not dispatch is refused.
+```
+
+**`tei commands` が32件についてはもう答えているので、ここで同じ一覧を繰り返さず指すだけにした。** 2箇所に一覧を持つと漂む（#2333 の教訓）。
+
+### 実測（修正後）
+
+| 入力 | 結果 |
+| --- | --- |
+| `tei -h` / `-help` / `--help` / `help` | **exit 0**・stdout に usage と `tei commands` と例・stderr 空 |
+| `tei`（引数なし） | 従来どおり stderr・exit 2 |
+| `tei no-such-command` | 従来どおり `unknown command`・exit 2 |
+| `tei model locate -h` | 従来どおり |
+| `tei version` | 従来どおり動く |
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | 入口 dispatch を消す（出荷時の状態） | **FAIL** |
+| M2 | `tei commands` の言及を消す | **FAIL** |
+
+併せて `cmd/tei/cli_entry_help_test.go`（4ケース）を追加した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: 本ラウンドは依頼しなかった。
+
+### 位置付け
+
+**「最初に打つものが壊れている」を見つけた回**である。#6185 でサブコマンドの `-h` を直したが、**入口には及んでいなかった**。教訓は「ヘルプは全階層で動くべき」であり、私は1階層だけ直して満足していた。
+
+**`tei commands` を繰り返さず指すだけにした**のは、一覧を2箇所に持ちたくなかったからである（#2333）。
