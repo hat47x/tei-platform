@@ -1123,7 +1123,18 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		writeJSON(reconcile.Build(dbid, hc, diff))
+		// The compatibility verdict needs the existing-row observations a
+		// database read supplies. Without -observation the verdict is
+		// "unknown", not "compatible": a reconciliation that never looked at
+		// the rows cannot say an old consumer survives.
+		facts, _, err := loadChangeClassFacts(*schemaObservationPath, diff)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		result := reconcile.Build(dbid, hc, diff).
+			WithCompatibility(reconcile.BuildCompatibility(diff, facts))
+		writeJSON(result)
 	case "database-compatibility":
 		validateOrExit(w)
 		if *applicationID == "" {

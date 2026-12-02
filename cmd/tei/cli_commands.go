@@ -292,6 +292,20 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -semantic\n    \tconvert the physical schema to a TEI semantic namespace\n")
 			return out.String()
 		}
+		if command == "database-reconcile" {
+			// database-reconcile is dispatched but absent from the read-only
+			// discovery catalog, so its flags are stated here. The optional
+			// -observation is what lets the compatibility verdict answer
+			// whether existing rows need writing; without it the verdict stays
+			// unknown rather than claiming compatibility.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -database string\n    \tdatabase canonical ID\n")
+			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
+			fmt.Fprintf(&out, "  -actual string\n    \tactual physical schema snapshot JSON\n")
+			fmt.Fprintf(&out, "  -history string\n    \tnormalized migration history JSON\n")
+			fmt.Fprintf(&out, "  -observation string\n    \tPostgreSQL schema observation JSON whose existing-row counts answer the data question\n")
+			return out.String()
+		}
 		if command == "change-classification" {
 			// change-classification reads the same two snapshot files
 			// schema-diff reads plus one optional observation file, and it is
