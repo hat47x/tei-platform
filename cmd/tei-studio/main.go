@@ -48,6 +48,16 @@ func (b *StudioBridge) InspectSubjectAtSnapshot(workspaceID, kind, subjectID, ex
 	return b.host.InspectSubjectAtSnapshot(workspaceID, kind, subjectID, expectedSnapshotFingerprint)
 }
 
+// InspectRuleDependencies returns only the common read-only rule projection.
+// A caller supplies a Host workspace ID, never a filesystem path.
+func (b *StudioBridge) InspectRuleDependencies(workspaceID, ruleID string) studiohost.RuleDependencyResponse {
+	return b.host.InspectRuleDependencies(workspaceID, ruleID)
+}
+
+func (b *StudioBridge) InspectRuleDependenciesAtSnapshot(workspaceID, ruleID, expectedSnapshotFingerprint string) studiohost.RuleDependencyResponse {
+	return b.host.InspectRuleDependenciesAtSnapshot(workspaceID, ruleID, expectedSnapshotFingerprint)
+}
+
 func (b *StudioBridge) ObserveXead(workspaceID, relativePath string) studiohost.XeadObservationResponse {
 	return b.host.ObserveXead(workspaceID, relativePath)
 }
