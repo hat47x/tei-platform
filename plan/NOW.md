@@ -62,6 +62,8 @@
 
 **次の製品コード変更は一セルだけ**：`studio.inspection_response.snapshot_fingerprint.required`を対象に、既存Operationsの正式な接続資格を先に確かめる。Accept直前に現在のWorkspace、意味ID、一意のSource出現位置と原byte、Source Index・Model Revision、Writer Grant、Review指紋を再解決し、旧Workspace・同名別Source・移動済みSource・検出可能な競合・Grant不足を拒否する。**協調するAccept同士の競合**と**協調しない外部Writerの競合**を別の負例で検収し、既存Writerで後者の拒否を保証できない条件は`unsupported`で止める。履歴を観測できないA→B→Aの完全検出は約束しない。失敗時は[#5703](https://github.com/hat47x/tei-platform/pull/5703)で補完した`retryable`／`effectUnknown`の分類だけで再送せず、同一Operation identityによる**実際の結果照会**が成立するまで再Acceptを止める。新Host／第二Writer／RegistryやReference CLI子プロセスを増やさず、保存後に再読込した同一Source版からだけStage1→Stage2を再生成し、Windowsの可視差を照合する。Ownerの業務意味受理、正式Build Intentと依存閉包は別に検収する。
 
+**外部API・連携の現在地**：`tei operation-api` が、操作一件の契約からJSON Schema付きのOpenAPI 3.1形文書を導出する（`internal/operations/operation_api.go`、`tei.operations.operation-api/v0`）。**動く（試験だけ）：** 入出力の型・業務キー・更新範囲・結末語彙を写し、十進数と金額は文字列にして桁落ちを許さない。経路・動詞・状態コード・認証方式は宣言が無いので`not-derived`とし、`paths`を空にする。**未実装：** 経路と認証を載せる宣言、Clientの実生成、実HTTPの受信・送出、OpenAPI適合検査、外部システムとの実接続。次は[保証境界 §7 U13](../plan/design/MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)の「経路・動詞・認証を既存のどの宣言へ載せるか」を決めることであり、載るまで`not-derived`を維持する。
+
 ## 並行開発と仕様の循環
 
 実装はプラグイン基盤、コア・標準系、CLI、スクリプト・DSL、セルフビルドを基本の担当領域とする。DSHでは他セッション参照機能を使い、GitHubのIssue/PRと現行コードも照合する。担当間の依存解消、成果の相互利用と実際の連携確認を優先する。独立した変更範囲を確保し、同じ変更を重複して進めない（[共通規約](../AGENTS.md)）。
