@@ -1,0 +1,218 @@
+# 操作契約から対話チャネルを導出する：GUI・CLI・API・自然言語・音声の共通化（2026-12-02）
+
+- **状態**：参照実装あり（`internal/operations/dialogue_channel.go`、`tei operation-dialogue`）。合成Worldと参照Workspaceの実CLIで確認済み。**製品受入・実音声・実NLU・実HTTP接続は未実施。**
+- **この文書の役割**：操作一件の契約（`tei.operations.operation-contract/v0`）から、画面・CLI・HTTP API・自然言語・音声の各入口が必要とする材料を**同じ一つの導出**で作る方式を定める。個別の入口実装の設計は各入口の正本へ置き、ここへ複製しない。
+- **正本との関係**：意味の正本は既存の `data`／`capability`／`validation`／`persist` のまま。操作面は[操作面の設計](OPERATION_SURFACE_DESIGN_2026-11.md)、操作一件の契約は[標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)と[保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)が持つ。この文書はそれらの**消費者**の設計であり、新しい正本・新しい列挙値・新しい実行権限を作らない。
+- **対象範囲**：操作一件を、複数の入口から同じ意味で駆動するために何を導出するか。**対象外**：音声認識・音声合成・意図分類（NLU）の実装、HTTPのroute/method、画面の配置・遷移、認可・実行・確定結果の観測（既存Ownerが持つ）。
+
+## 1. 解決したい問題
+
+TEIの製品原則は、Web・デスクトップ・モバイル・API・MCP・音声操作を、**同じ上位設計から選べる実行先**として扱う（[製品原則 §実行先](../../product/principles/TEI_PRODUCT_PRINCIPLES.md)）。ADR-0048は、同じ操作を複数の入口へ個別に実装すると「検証の成否・権限・診断・版・再送条件が食い違う」として、共通アプリケーションAPIを採用した（[ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md)）。
+
+しかし現行の実装が持つのは、操作面（`tei operations`）、操作一件の契約（`tei operation-contract`）、画面材料（`tei operation-form`）までである。**対話的な入口（自然言語・音声）が何を読めばよいかは、どこにも書かれていない。** そのため次の三つが起きる。
+
+1. **入口ごとに別の意味ができる。** 音声UIを先に作ると、その実装が「どの入力が必須か」「どの結果を確定と呼ぶか」を自前で決める。契約が変わっても音声側は追随しない。
+2. **入力の名前が入口ごとにずれる。** CLIは`-input order_id=1001`、画面は`order_id`、APIは`{"order_id": ...}`、音声は「注文番号」。同じ値でも、名前の対応表が入口の数だけ増える。
+3. **言えないことを、できないことと混同する。** 明細の集合や不透明なダイジェストは音声では渡せない。これを「この操作は音声で使えない（存在しない）」と読むと、意味のある操作が消える。逆に黙って代替入力を発明すると、契約にない入力が実行へ届く。
+
+## 2. この文書が定めること
+
+- 操作契約から**対話チャネル**（`tei.operations.dialogue-channel/v0`）を導出する規則。スロット名・促し文・発話テンプレート・確定結果の言い方・入口ごとの対応可否を、一つの関数から決定的に出す。
+- 入口の間で**名前を一つにする**規則。スロット名は、CLIの`-input`名・画面の入力名・API本文の欄名と同じ名前である。
+- **対応できないことを、対応できないと名指しする**規則。`unsupported` と「操作が存在しない」を混同しない。
+
+定めないこと。
+
+- 音声認識・音声合成・意図分類の実装と評価。これらは入口側の責務であり、この文書は「何を渡せばよいか」だけを決める。
+- 画面の配置・遷移・複数操作の合成（保証境界 U8）。
+- HTTPのroute・method・認証（ADR-0048 §7 の未決）。
+- 実行の可否・権限・確定結果の観測。対話チャネルは**実行権限を持たない**。
+
+## 3. 契約がすでに持っているもの
+
+`tei operation-contract` は、操作一件について次を返す（[保証境界 §3](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)）。
+
+| 欄 | 内容 | 対話チャネルでの使い方 |
+| --- | --- | --- |
+| `inputs` | 属性ID・型・必須・不変・役割・保存列 | スロットの型・必須・読み取り専用・役割 |
+| `businessKey` | 業務キー | 「どの行か」を尋ねるスロットの識別 |
+| `rules` | 規則のIDと種類 | 画面と発話の直前に出す注意 |
+| `outcomes` | 確定結果の名前とペイロード | 実行後に何と言うか |
+| `updateScope` | 更新してよい属性（未導出なら理由） | 編集可能なスロットの範囲 |
+| `detailSet` | 明細の関係・対象・防具・確定記録（未導出なら理由） | 集合スロット。音声では渡せないと名指す |
+| `authorityLimits` | 実行権限でないことの明示 | そのまま引き継ぐ |
+
+**足りないのは意味ではなく、言い方である。** どの入力をどの順に尋ね、何と言って確認し、何と言って結果を返すかは、契約に無い。これを入口ごとに書くと、上の問題1・2が戻る。
+
+## 4. 導出する型
+
+```go
+const DialogueChannelSchemaVersion = "tei.operations.dialogue-channel/v0"
+
+type DialogueChannel struct {
+	SchemaVersion   string              `json:"schemaVersion"`
+	Effect          string              `json:"effect"` // read-only
+	Operation       string              `json:"operation"`
+	Kind            string              `json:"kind"`
+	Target          string              `json:"target"`
+	Title           string              `json:"title"`
+	Slots           []DialogueSlot      `json:"slots,omitempty"`
+	Utterances      []DialogueUtterance `json:"utterances,omitempty"`
+	Outcomes        []DialogueOutcome   `json:"outcomes,omitempty"`
+	Projections     []ChannelProjection `json:"projections"`
+	AuthorityLimits []string            `json:"authorityLimits"`
+}
+
+type DialogueSlot struct {
+	Name     string   `json:"name"`   // CLI -input 名・画面の name・API の欄名と同じ
+	Label    string   `json:"label"`
+	Type     string   `json:"type,omitempty"`
+	Required bool     `json:"required"`
+	ReadOnly bool     `json:"readOnly,omitempty"`
+	Key      bool     `json:"key,omitempty"`
+	Values   []string `json:"values,omitempty"`
+	Role     string   `json:"role,omitempty"` // detail-set / detail-digest
+	Prompt   string   `json:"prompt"`
+}
+
+type DialogueUtterance struct {
+	Channel  string   `json:"channel"` // natural-language / voice
+	Template string   `json:"template"`
+	Slots    []string `json:"slots,omitempty"`
+}
+
+type DialogueOutcome struct {
+	Outcome      string `json:"outcome"`
+	Message      string `json:"message"`
+	Confirmation string `json:"confirmation"`
+}
+
+type ChannelProjection struct {
+	Channel       string   `json:"channel"` // gui-form / cli / http-api / natural-language / voice
+	Name          string   `json:"name"`
+	Support       string   `json:"support"` // derived / unsupported
+	Reason        string   `json:"reason,omitempty"`
+	DeferredSlots []string `json:"deferredSlots,omitempty"`
+}
+```
+
+`BuildDialogueChannel(world, applicationID, operationID)` は `BuildOperationForm` の結果だけを読む。Worldを読み直さない。これにより、画面材料と対話材料が**同じ契約の同じ読み**から出ることが型で保証される。
+
+## 5. 導出規則
+
+**決定性。** スロットは`Name`昇順、`projections`は`gui-form`・`cli`・`http-api`・`natural-language`・`voice`の固定順、`utterances`は自然言語→音声の固定順。マップの反復順や宣言順を意味にしない。
+
+**スロット。** `form.fields` を写す。`Prompt` は役割で決める。
+
+| 条件 | Prompt |
+| --- | --- |
+| `role == "detail-set"` | 明細の集合は画面で指定する（`label`） |
+| `role == "detail-digest"` | 明細ダイジェストは画面で指定する（`label`） |
+| 値の集合がある | `label` を次から選ぶ: `values` |
+| それ以外 | `label` を入力する |
+
+**発話。** 種別ごとの固定文にする。自然言語は「`target` の一覧を表示する」「`target` を登録する」のように目的語を伴い、音声は「`target` の一覧」「`target` を登録」のように短くする。`slots` には、その文が実際に尋ねるスロットだけを列挙する（一覧と登録は空、参照はキー）。
+
+**確定結果。** `form.actions` を写し、`confirmation` は `message + "。よろしいですか"` とする。**契約に無い結果を足さない。**
+
+**入口ごとの対応。**
+
+| 入口 | 名前 | 対応 | 理由 |
+| --- | --- | --- | --- |
+| `gui-form` | `tei operation-form -operation <id>` | derived | 既存の画面材料 |
+| `cli` | `tei view -command <id> -input <name>=<value>` | derived。書込みで束縛された能力が無ければ unsupported | 既存の実行入口。能力が無い書込みは受信者が居ない |
+| `http-api` | 操作ID | derived。CLI と同じ条件で unsupported | route/methodは未決（ADR-0048 §7）。共有するのは名前だけ |
+| `natural-language` | 発話テンプレート | derived | 集合・ダイジェストは画面へ委ねる（`deferredSlots`） |
+| `voice` | 発話テンプレート | 条件付き | 集合・ダイジェストを1件でも持つなら`unsupported`。書込みで確定結果が宣言されていなければ`unsupported` |
+
+**束縛の無い書込みは、能力の欠落として名指す。** 参照Workspaceの`roster`で実際に観測した。操作面は`roster.create.school.class`を導出するが、その書込みを実行する能力は宣言されていない（`operation-contract`の`binding`が空）。この状態で`cli`／`http-api`／`natural-language`／`voice`を`derived`と報告すると、入口は**受信者の居ない要求**を送ることになる。したがって実行を伴う四入口は`unsupported`とし、理由に「この書込みを束縛する能力が宣言されていない」と書く。操作自体が存在しないのではないので、`gui-form`（何を入力するか）は`derived`のままである。**対応可否は入口ごとの実行到達性であり、操作の存在ではない。**
+
+## 6. なぜ「unsupported」を返すのか
+
+**「音声で使えない」と「操作が存在しない」は別である。** 明細の集合を音声で読み上げて確認するのは、値の取り違えを検出できない。不透明なダイジェストを発話で受け取るのは、桁の聞き間違いを検出できない。だから音声入口は、その操作を**画面へ引き渡す**。引き渡す先は`gui-form`であり、同じ契約から導出されているので、尋ねる内容は一致する。
+
+書込みで確定結果が宣言されていない場合も同じ理由で`unsupported`にする。何が起きたかを言えないまま「完了しました」と言うのは、契約に無い確定を発明することになる。
+
+`unsupported` は空の結果ではなく、理由と、引き渡すスロット名を持つ。読み手は「この操作は音声から駆動できない」と「この操作は存在しない」を区別できる。
+
+## 7. 入口の間で名前を一つにする
+
+この設計の中心は、**スロット名が四つの入口で同じ名前であること**である。
+
+```text
+契約の attribute            sales.order.order_id
+  └ ローカル名               order_id
+      ├ CLI        -input order_id=1001
+      ├ 画面       <input name="order_id">
+      ├ API本文    {"order_id": 1001}
+      └ 音声/NL    「order_id を入力する」の対象
+```
+
+ローカル名は既存の `operation-form` が使っている規則（属性IDの最後の区切り以降）をそのまま使う。新しい命名規則を作らない。これにより、入口ごとの対応表が要らなくなり、名前のずれを試験で検出できる。
+
+## 8. 防ぐ失敗
+
+| 失敗 | この設計での扱い |
+| --- | --- |
+| 音声UIが必須入力を自前で決める | スロットの`required`は契約から来る。音声側に既定値を置く場所が無い |
+| 入口ごとに入力名がずれる | スロット名を四入口で共有する。試験が名前の一致を固定する |
+| 言えない入力を黙って代替する | `unsupported`と`deferredSlots`で名指し、画面へ渡す |
+| 確定していない結果を「完了」と言う | `outcomes`が空の書込みは`unsupported` |
+| 対話チャネルを実行許可と読む | `authorityLimits`に「実行権限でない」を必ず載せる |
+| 画面材料と対話材料が別の意味になる | 対話チャネルは`BuildOperationForm`の戻り値だけを読む |
+
+## 9. 参照実装と試験
+
+`internal/operations/dialogue_channel.go`（導出）と `cmd/tei/cli_operation_dialogue.go`（`tei operation-dialogue -workspace <root> -application <id> -operation <id> [-dialogue-format json|text] [-out <file>]`）。
+
+| 試験 | 固定する内容 |
+| --- | --- |
+| `TestDialogueChannelIsAConsumerOfTheContract` | スキーマ版・effect・スロット名と必須/キー・促し文・確定結果・authorityLimitsが契約の消費者であること |
+| `TestDialogueChannelNamesTheSameThingOnEveryChannel` | 5つの入口の固定順、CLI名に操作ID、API名が操作ID、自然言語と音声が`derived` |
+| `TestDialogueChannelNamesAnUnboundWriteAsAGap` | 束縛能力の無い書込みで、`cli`／`http-api`が`unsupported`と理由を返し、`gui-form`は`derived`のままであること |
+| `TestDialogueChannelStatesAVoiceGapForADetailSet` | 明細集合を持つ一括保存で、音声が`unsupported`、自然言語が`deferredSlots`に明細を挙げること |
+| `TestDialogueChannelIsDeterministic` | 同じWorldから2回導出して等しいこと |
+| `TestDialogueChannelRejectsAnUnknownOperation` | 導出されない操作IDを空の答えにせずエラーにすること |
+| `TestOperationDialogueCommandRequiresItsSelectors` / `...RefusesAnUnknownFormat` | 引数の拒否 |
+| `TestOperationDialogueTextNamesSlotsAndChannels` | テキスト表示がスロットと入口を名指すこと |
+
+**参照Workspaceでの観測（合成ではない）。** `reference/model-driven-pattern/workspace`の`roster`に対して実CLIを実行し、`roster.save_collection.school.course`が`detail-set`と`detail-digest`を持つため`voice: unsupported`（理由に両スロット名）・`natural-language: derived`（`deferredSlots`に両スロット）・`gui-form`/`cli`/`http-api: derived`になることを確認した。`roster.create.school.class`は束縛能力が無いため`cli`/`http-api: unsupported`、`voice: unsupported`（確定結果の宣言が無い）となる。**これは実PostgreSQL・実音声・実HTTPを経由した観測ではない。**
+
+これらは**合成のWorld**に対する局所試験である。実PostgreSQL・実音声・実NLU・実画面での一致は、この文書の成果ではない。
+
+## 10. 効果仮説と撤回条件
+
+**可能になること。** 一つの操作について、五つの入口が同じスロット名・同じ必須・同じ確定結果を読める。入口を増やすときに、意味を書き直さずに「どの入口が対応でき、できない理由は何か」を読める。
+
+**観測。**
+
+| 指標 | 測り方 | 現状 |
+| --- | --- | --- |
+| 入口ごとの意味の重複 | 同じ操作を2入口へ足すときに書いた意味の行数 | 未測定 |
+| 名前のずれ | スロット名と`-input`名・API欄名の不一致件数 | 0（試験で固定） |
+| 言えないことの可視化 | `unsupported`の件数と、その理由が名指しされているか | 未測定 |
+| 入口間の同値性 | ADR-0048 §5 のT01〜T13を同じ操作で通せるか | 未実施 |
+
+**撤回条件。**
+
+- 五つの入口のうち三つ以上で`unsupported`が常態になり、理由が「画面へ委ねる」だけになる場合は、`projections`を廃止し、スロットと確定結果の導出だけを残す。
+- 実装した音声入口が、`deferredSlots`を無視して代替入力を発明する例が出た場合は、`voice`の対応可否を`unsupported`固定にする。
+- 固定文言のテンプレートが、多言語化（`std.message`）と両立しない場合は、テンプレートを文言ではなくメッセージIDの参照へ変える。
+
+## 11. 未決
+
+1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。
+2. **発話テンプレートの多言語化**。現在は日本語の固定文。`std.message`のメッセージIDへ移すか、入口側の翻訳に委ねるかは未決。
+3. **実音声・実NLUの接合**。どのASR/TTS/NLUを前提にするかを決めていない。決めるまでは、この文書の`voice`対応は「発話で渡せるか」の判定に留まる。
+4. **入口間の同値性の受入**。ADR-0048 §5のT01〜T13を、この対話チャネルに対してどう適用するかは、実HTTP Adapterと実音声入口ができてから決める。
+
+## 12. 既存設計との関係
+
+| 既存 | 関係 |
+| --- | --- |
+| [操作面の設計](OPERATION_SURFACE_DESIGN_2026-11.md) | 操作の集合と未解決を読む。対話チャネルは操作一件の契約から導く |
+| [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md) | 契約の型（入力・業務キー・規則・更新範囲・確定結果）の正本 |
+| [保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md) | U8（画面生成）は未接続のまま。この文書は画面の配置ではなく、入口をまたぐ名前と対応可否を扱う |
+| [ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md) | 共通アプリケーションAPIの方針。この文書はその「発見と拡張」を、対話入口まで具体化する |
+| [標準表現型と媒体時間軸](STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md) | 音声を表現媒体として扱う条件（軸・変換・同期）。この文書はその入力側の名前だけを扱う |
+| [Semantic Action Affordance](SEMANTIC_CONTEXT_ACTION_AFFORDANCE_2026-11.md) | UI表示と実行許可の分離。`unsupported`は表示の可否であり、実行可否ではない |
