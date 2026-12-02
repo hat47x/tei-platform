@@ -1,4 +1,4 @@
-﻿# Checkout line endings are part of what this repository measures: source trees,
+# Checkout line endings are part of what this repository measures: source trees,
 # contract fixtures and evidence files are hashed as raw bytes. The Windows CI
 # runner sets core.autocrlf=true, so text files arrived with CRLF there and a digest
 # comparison saw different bytes than on Linux (#3832 recorded crlf_pairs=25 for
