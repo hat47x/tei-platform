@@ -1,0 +1,42 @@
+namespace game
+
+// The event kinds a game world emits. The set is closed here because the
+// adapters only transfer these recorded kinds; whether an engine may emit a
+// new kind is an open-set question the DSL cannot state.
+type EventKind from std.code values {
+    "actor_spawned"
+    "actor_despawned"
+    "damage_taken"
+    "stamina_recovered"
+    "mode_changed"
+    "scene_entered"
+    "scene_exited"
+}
+
+// One event in the tick-ordered stream. A record carries the tick it happened
+// at and the actor it concerns; causation and ordering across ticks are not
+// expressible and stay in the engine.
+data WorldEvent {
+    attribute eventId type std.identifier required immutable
+    attribute atTick type game.tick required immutable
+    attribute kind type game.event_kind required
+    attribute subject type game.entity_id
+    attribute amount type std.decimal
+    relation attemptedIn to game.world_snapshot one
+}
+
+capability game.world.emit_event {
+    input event game.world_event
+    output game.world_event
+    effect create game.world_event
+}
+
+// A scene is the container a tick runs in. The declaration names the scene and
+// the tick span the recording covers; it cannot say the recorded span is
+// complete or contiguous.
+data Scene {
+    attribute sceneId type std.identifier required immutable
+    attribute name type std.text required
+    attribute firstTick type game.tick required
+    attribute lastTick type game.tick
+}

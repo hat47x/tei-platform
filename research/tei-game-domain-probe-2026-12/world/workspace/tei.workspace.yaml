@@ -1,0 +1,13 @@
+workspace: tei_game_domain_probe
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+implementations:
+  - operator: game.rule.stamina_within_range
+    use: tei.number.within
+  - operator: game.rule.damage_within_health
+    use: tei.number.at-most
+  - operator: game.rule.stamina_present
+    use: tei.presence.is-present

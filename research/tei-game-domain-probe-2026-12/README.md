@@ -1,0 +1,71 @@
+# ゲーム開発・シミュレーションへのTEI適用probe（状態・イベント・規則・シーン）
+
+UnityとUnreal Engineのビルドから書き出した観測記録を、TEIのWorkspaceでどこまで読めるかを確かめるread-onlyの試作です。
+研究上の整理は[ゲーム世界の状態・イベント・規則・シーンのTEIモデル化](../../plan/research/TEI_GAME_DOMAIN_PROBE_2026-12.md)にあります。
+
+## このprobeがすること
+
+- 1つのTEI Workspaceを製品の`Load`で読み、宣言された規則と例の表を`tei validate`で照合する。
+- Unity形・Unreal形の2つのエクスポートを読み、**同じゲームの同じ記録**から同じ規則の答えが出ることを確かめる。
+- スナップショット（状態）・イベント列・シーン範囲を読み、TEIが決められない問いを`Finding`として報告する。
+- 規則の境界値を変える変異試験で、答えが**宣言から来ている**ことを示す。
+
+## このprobeがしないこと
+
+- Unity／Unreal（およびGodot）を起動しない。エンジンのプロジェクトへ書き込まない。GDScript／C#／Blueprint／C++を生成しない。
+- エンジンの物理・描画・ゲームループを置き換えない。`docs/GAME_SPEC.md`の値を変えない。
+- 製品の意味DSL、`internal/`のコード、`reference/workspace`を変更しない。
+- エンジンが規則に同意すると主張しない。**一致は鏡であって権威ではない。**
+
+## 構成
+
+| パス | 内容 |
+| --- | --- |
+| `world/workspace/` | 状態・イベント・シーンの宣言と、3つのOperator規則＋例の表 |
+| `world/workspace/semantic/game/state.tei` | `ActorState`・`WorldSnapshot`・`ActorTransition` と記録のcapability |
+| `world/workspace/semantic/game/event.tei` | `WorldEvent`（7種の記録済み列挙）・`Scene`・emitのcapability |
+| `world/workspace/semantic/game/game-rules.tei.md` | 3つの規則と演算子。区間・ダメージ・presence |
+| `world/workspace/semantic/game/game-rule-examples.tei.md` | 規則が返すと著者が決めた答え（実装から写さない） |
+| `gamedomain/export.go` | エクスポートの読み取り、エンジン別プロファイル、`Finding` |
+| `gamedomain/workspace.go` | 製品`Load`と既存Evaluatorへの読み取り境界 |
+| `gamedomain/testdata/` | Unity形・Unreal形のエクスポート（同じゲームの同じ記録） |
+
+## エンジンとの境界（何がどちら向きに渡るか）
+
+TEIは**読む側**です。エンジンから出るのはエクスポートだけで、返るのは報告だけです。
+
+| 向き | 何が渡るか | 誰が決めるか |
+| --- | --- | --- |
+| エンジン → probe | スナップショット（tick・アクター・位置・体力・スタミナ・モード）、イベント列、シーン範囲、エンジン名と版 | エンジン。probeは書き換えない |
+| probe → TEI | `game.actor_state` などのDataの記録（値と、値が無いこと） | probe。意味の宣言はWorkspace |
+| TEI → probe | 規則の判定（`satisfied`／`not-satisfied`／理由付き`undecided`） | 製品のEvaluator |
+| probe → 人 | `Finding`（列挙外のイベント種別、シーン外のtick、区間外の値、読めない単位） | probe。修正はしない |
+
+エンジン別の違いは`EngineProfile`に閉じています。Unityの位置はメートル、Unrealの既定単位はセンチメートルなので、**同じ400という数が同じ距離を意味しません**。probeはエクスポートが名乗るエンジンと一致しないプロファイルを拒否します。
+
+## 実行
+
+```bash
+go test ./research/tei-game-domain-probe-2026-12/...
+go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/world/workspace -json
+```
+
+規則の例の表は`tei validate`が実装と照合します。期待だけを書き換えると`RULE_EXAMPLE_MISMATCH`で止まります。
+
+## 確かめたこと・確かめていないこと
+
+確かめたことは、Workspaceの`Load`と`validate`、**21件のGo試験**、規則の例の照合、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、`go test ./tools/repository-plan-check`です。
+
+確かめていないことは、実エンジン（Unity・Unreal・Godot）の起動、実ビルドからのエクスポート抽出、実ゲームでの運用、性能、エンジン側の規則との一致、C#／Blueprint／GDScript生成です。**このprobeは合成のエクスポートだけを読みます。**
+
+## TEIが決められない問い（`Finding`が報告する）
+
+| 問い | 何が起きるか | 帰属 |
+| --- | --- | --- |
+| スタミナの区間 | 区間は規則側に書き、probeが`Finding`で外れた値を名指す | [#2510](https://github.com/hat47x/tei-platform/issues/2510)（検証語彙） |
+| 遷移の妥当性 | `ActorTransition`は状態名とtick対を写せるが、遷移が合法かは決められない | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
+| 列挙外のイベント種別 | 記録済み集合として列挙し、外れた種別は`Finding`。閉じた宇宙として扱わない | [#2533](https://github.com/hat47x/tei-platform/issues/2533) |
+| シーンの重なり・連続性 | 範囲は書けるが、重ならないこと・隙間がないことは決められない | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
+| 関係の欠如 | `relation`に「無い」を表すcardinalityが無い | [#2510](https://github.com/hat47x/tei-platform/issues/2510) |
+| 配列（イベント束・経路） | 属性に配列型が無い | [#2495](https://github.com/hat47x/tei-platform/issues/2495) |
+| 時刻窓（100ms／250ms等） | `validation`は範囲・時間窓を表せない | [#2501](https://github.com/hat47x/tei-platform/issues/2501) |
