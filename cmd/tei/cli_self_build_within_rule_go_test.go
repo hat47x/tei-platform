@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"tei/internal/codegen/goemit/goemittest"
-	"tei/internal/semantic/validationgen"
+	"tei/internal/codegen/workspaceinput"
 	"tei/internal/workspace"
 )
 
@@ -31,7 +31,7 @@ func TestSelectedWithinGoThroughRealCLISelfBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	const ruleID, highID = "sales.order_line.quantity_within_limit", "sales.order_line.max_quantity"
-	input, err := validationgen.PrepareWithin(fixture, loaded, ruleID, "main")
+	input, err := workspaceinput.PrepareWithin(fixture, loaded, ruleID, "main")
 	if err != nil {
 		t.Fatal(err)
 	}

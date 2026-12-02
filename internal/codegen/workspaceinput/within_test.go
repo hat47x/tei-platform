@@ -1,4 +1,4 @@
-package validationgen_test
+package workspaceinput_test
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"tei/internal/semantic/validationgen"
+	"tei/internal/codegen/workspaceinput"
 	"tei/internal/workspace"
 )
 
@@ -18,7 +18,7 @@ func TestWithinManifestBindsWorkspaceSourceAndSelection(t *testing.T) {
 	const markdown = "semantic/range.tei.md"
 	const manifestPath = "tei.workspace.yaml"
 	const id = "sales.order_line.quantity_within_limit"
-	fixture := filepath.Join("testdata", "within")
+	fixture := filepath.Join("..", "..", "semantic", "validationgen", "testdata", "within")
 	for _, change := range []struct {
 		name, path, from, to string
 		sameOutput, refuse   bool
@@ -47,7 +47,7 @@ func TestWithinManifestBindsWorkspaceSourceAndSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			first, err := validationgen.PrepareWithin(root, loaded, id, "main")
+			first, err := workspaceinput.PrepareWithin(root, loaded, id, "main")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -74,7 +74,7 @@ func TestWithinManifestBindsWorkspaceSourceAndSelection(t *testing.T) {
 			}
 
 			// The old Load is still evidence of the old observation.
-			oldLoad, err := validationgen.PrepareWithin(root, loaded, id, "main")
+			oldLoad, err := workspaceinput.PrepareWithin(root, loaded, id, "main")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +85,7 @@ func TestWithinManifestBindsWorkspaceSourceAndSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			currentInput, err := validationgen.PrepareWithin(root, current, id, "main")
+			currentInput, err := workspaceinput.PrepareWithin(root, current, id, "main")
 			if change.refuse {
 				if err == nil || !strings.Contains(err.Error(), "selected built-in tei.number.within") {
 					t.Fatalf("preparing changed implementation returned %v", err)

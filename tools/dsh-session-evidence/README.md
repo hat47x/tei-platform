@@ -131,11 +131,24 @@ node tools/dsh-session-evidence/inventory-sessions.mjs --active-within 0
 | 形式の前提 | 857ファイルすべて`version: 7`、解析失敗**0**、`workingDirectory`欠落**0** |
 | `lastMessageTime` | 857件中**366件で欠落**。欠落は「活動していない」ではなく「DSHが時計を書いていない」ので、その場合だけ投影ファイルのmtimeで補い、`lastMessageAt: null`と`activityState`を別に返す |
 
-**投影キャッシュはDSHの内部構造であり、公開された契約ではありません。** 版が変われば
-読めなくなる可能性があるため、読めなかった投影は**件数と名前をstderrへ出して落とさず**、
-`--home`の取り違えは終了コード3で「空のworkspace」と区別します。`present`・`absent`・
-`unreadable`の3語で「対象が無い」と「自分が読めていない」を分けるのは、この区別を
-潰すと「静かなworkspace」に見えるためです（[開発知識 §4](../../docs/agent-knowledge.md#4-再利用知識の索引)）。
+**投影キャッシュはDSHの内部構造であり、公開された契約ではありません。** そのため、版は
+**読む前に検査します**。`version` が `SUPPORTED_PROJECTION_VERSION`（現在 **7**）でない投影は
+`projection-unsupported-version` として読まず、版ごとの件数を `counts.unsupportedVersions` に
+分けて数えます。**「7だった」は測定日の事実であり、検査が無ければ明日も7である保証はありません。**
+版を無視して読むと、行の名前が変わっただけで全Sessionが「ゴール無し」に見えます。
+
+終了コードは、**読めた量と読めなかった量を区別できるように**分けています。
+
+| 終了コード | 意味 |
+| --- | --- |
+| `0` | 全件読めた |
+| `2` | 引数の誤り |
+| `3` | キャッシュを読めない、または**1件も読めなかった**（空のworkspaceではない） |
+| `4` | 一部だけ読めた。表は出るが、**欠けた行を「無い」と読ませない** |
+
+`--home`の取り違えは3で「空のworkspace」と区別します。`present`・`absent`・`unreadable`の
+3語で「対象が無い」と「自分が読めていない」を分けるのも同じ理由です。潰すと
+「静かなworkspace」に見えます（[開発知識 §4](../../docs/agent-knowledge.md#4-再利用知識の索引)）。
 
 このツールが示すのは**DSHが最後に記録した内容**だけです。Sessionが idle か、終わったか、
 健全かは判定しません。作業の重複を防ぐには、この一覧と開いているPR・Issueを突き合わせます

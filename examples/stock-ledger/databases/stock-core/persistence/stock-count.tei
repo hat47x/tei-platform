@@ -1,0 +1,13 @@
+persist stock_core.stock_count {
+    database stock_core
+    semantic stock.stock_count
+    table public.stock_counts
+
+    column stock.stock_count.stock_count_id -> stock_count_id storage int64 required
+    column stock.stock_count.warehouse_id -> warehouse_id storage int64 required
+    column stock.stock_count.sku -> sku storage varchar required
+    column stock.stock_count.counted_quantity -> counted_quantity storage decimal required
+    column stock.stock_count.counted_on -> counted_on storage date required
+
+    primary-key stock.stock_count.stock_count_id
+}

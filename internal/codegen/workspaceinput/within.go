@@ -1,4 +1,5 @@
-package validationgen
+// Package workspaceinput binds resolved generation inputs to one Workspace Load.
+package workspaceinput
 
 import (
 	"bytes"
