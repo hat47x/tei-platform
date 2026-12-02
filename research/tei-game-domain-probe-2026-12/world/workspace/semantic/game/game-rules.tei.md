@@ -49,11 +49,10 @@ rule game.actor_state.stamina_present:
   game.actor_state.stamina is game.rule.stamina_present
 ```
 
-## 遷移は、モードが変わるという主張を伴う
+## 遷移の前後のモードは違う
 
 `ActorTransition` は「どのtickからどのtickへ、どのモードからどのモードへ」を写します。
-TEIで書けるのは**その記録が自己矛盾していないこと**だけです。モードが変わると名乗る遷移で、
-前後のモードが同じなら、その記録は誤りです。**遷移が合法かどうか（そのモードからそのモードへ移ってよいか）は書けません。**
+この規則が確かめるのは**記録された前後の値が等しくないこと**だけです。
 
 ```tei
 namespace game
@@ -66,11 +65,20 @@ rule game.actor_transition.mode_actually_changed:
   game.actor_transition.from_mode is game.rule.mode_actually_changed other: game.actor_transition.to_mode
 ```
 
+**この規則が「モードが変わったという主張を検出する」と読むには、前提が要ります。**
+`ActorTransition` の行は**モードが変わった遷移だけを記録する**、という前提です。
+その前提が成り立つなら、前後が同じ行は記録の誤りです。前提が成り立たないなら
+（マイルストーンごとに状態を記録し、変わっていない場合も行を作る運用法なら）、
+同じモードの行も正当で、この規則の答えは誤検出になります。**前提はエンジン側の運用法が決めることで、TEIは知りません。**
+
+さらに、**遷移が合法かどうか**（そのモードからそのモードへ移ってよいか）は書けません。
+
 ## 遷移のtickは前後している
 
 tickの前後関係は、tickを**暦日として宣言した場合だけ**書けます。`std.integer`のままでは
 `not-after`が`SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES`で拒否されます。
-このため本probeでは、tick順序の規則を**宣言していません**（整数tickのまま扱い、probe側で報告します）。
+このため本probeでは、tick順序の規則を**宣言していません**。整数tickのままだと、順序の判定は
+`transition_test.go`の試験コードが行い、製品の規則では判定しません。
 
 ```text
 namespace game
