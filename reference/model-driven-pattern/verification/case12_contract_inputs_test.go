@@ -60,8 +60,19 @@ func TestDeclaredDigestInputReachesTheExecutionRoute(t *testing.T) {
 		t.Fatalf("the adapter accepted a digest-less save although the capability declares detailGuard digest")
 	}
 
-	// 2. A caller that states the current digest saves.
-	current := readDetailDigest(t, reader, 1)
+	// 2. A caller that states the current digest saves. The caller obtains the
+	// digest where the contract says it comes from (the binding's provider), and
+	// the independent reader checks that value instead of supplying it.
+	if contract.DetailSet.DigestSource != "binding" {
+		t.Fatalf("digestSource=%q; the contract must say where the digest input comes from", contract.DetailSet.DigestSource)
+	}
+	current, err := adapter.currentDetailDigest(ctx, 1)
+	if err != nil {
+		t.Fatalf("read the digest from the binding's provider: %v", err)
+	}
+	if independent := readDetailDigest(t, reader, 1); current != independent {
+		t.Fatalf("the provider answered digest %q, the independent read %q", current, independent)
+	}
 	request, err := collectionRequestFromInputs(shape, 1, map[string]string{
 		shape.DigestInput:           current,
 		"school.course.course_name": "Algebra",
