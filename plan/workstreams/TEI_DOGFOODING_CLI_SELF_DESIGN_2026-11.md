@@ -5052,3 +5052,56 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「存在しない対象に ok:true を返すのは欠陥か」を実測した回**である。最初は欠陥と疑った。**実際は、`unresolved` で欠落を名指しし、段数を減らし、`do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence` という停止規則で裏付けられた、意図的な設計だった。**
 
 **教訓は「ok:true は成功とは限らない。何を返しているかを読む」**である。`ok` だけを見て判定していたら、私は誤って起票していた。
+
+## 133. 第132ラウンド（2026-12-02）: review-plan の照合値と unresolved が、モデルの validate 失敗を映さない
+
+前ラウンドの NOT RUN だった `-expected-review-plan-fingerprint` の照合を検証した。**照合値ピンは両方向に動く**ことを確認したが、その先に欠陥が出た。**起票**: [#6713](https://github.com/hat47x/tei-platform/issues/6713)。生出力は[第132ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND132_REVIEW_PLAN_VALIDATION_BLIND_2026-12-02/README.md)にある。
+
+### 成立していたこと
+
+| ケース | 結果 |
+| --- | --- |
+| 一致するピン | exit 0・計画を返す |
+| `sha256:00`（不一致） | exit 1・`fingerprint mismatch: expected=sha256:00 current=sha256:36d7178b...` |
+
+**expected と current の両方を名指しする。** 形式としては正しい。
+
+### 見つけた欠陥
+
+`semantic/sales/order.tei` から attribute を1行削ると **`tei validate` は5件の error を出す**が、review-plan は:
+
+```text
+before (healthy):  fp=sha256:36d7178b... unresolved=null
+after  (5 errors): fp=sha256:36d7178b... unresolved=null
+                   recommendedSections=[source, definition, data-design, dependencies]
+```
+
+**同じ照合値・`unresolved` は null・同じ区画。** 一方 `data Order` 宣言ごと消すと `unresolved=["semantic-element-not-found-in-derived-index", "source-reference-unavailable"]` で検出される。
+
+**「subject が無い」は検出される。「subject はあるが中身が壊れている」は検出されない。** ここが欠陥の境界である。
+
+### 原因
+
+`internal/knowledgecontext/builder_review.go:33` の `BuildBuilderReviewPlan` は `Context` から `availableDisclosureSections(ctx)`・`ctx.DataDesign` の候補・`ctx.Unresolved`・`ctx.Subject` だけを読む。**`Context` に validation 結果が入っておらず、`knowledge-context` の出力にも validation 欄が無い。** したがって plan は「モデルが validate を通るか」を原理的に知り得ない。
+
+`stopRules` は `refresh-review-plan-before-reusing-cached-routing` を持つが、更新しても validate の失敗は載らないので直らない。
+
+### 影響
+
+1. **照合値ピンが freshness の証明にならない。**
+2. **`unresolved: null` を「未解決が無い」と読むと誤る。** 実際には5件の error がある。
+3. **`stop-when-required-evidence-or-authority-is-unresolved` は発火しない。**
+
+### 提案（issue に記載）
+
+`knowledge-context` に validation 要約を載せ、`BuildBuilderReviewPlan` がそれを `unresolved` へ畳む。`unresolved` に `model-validation-has-errors` のような語を足せば既存の `stopRules` がそのまま効く。あるいは照合値に World / Source Index の fingerprint を含める。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**前ラウンドの NOT RUN を埋めたら、その先に欠陥が出た回**である。「照合値が両方向に動く」ことは確認できたが、**「照合値が何を証明するか」は別の問いだった。** 形式が正しいことと、内容が意図を満たすことは違う。
+
+**前ラウンドで「ok:true は成功とは限らない」を学んだ直後に、「照合値が一致することは新鮮とは限らない」を学んだ。** 同じ形の誤りである。
