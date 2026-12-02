@@ -14,10 +14,10 @@ const cliRuleDependencySchema = "tei.cli.inspect-rule-dependencies/v0"
 const ruleDependencySubjectKind = "semantic-validation"
 
 type cliRuleDependencyReport struct {
-	SchemaVersion string                                    `json:"schemaVersion"`
-	OK            bool                                      `json:"ok"`
+	SchemaVersion string                                     `json:"schemaVersion"`
+	OK            bool                                       `json:"ok"`
 	Result        *inspectoradapter.RuleDependencyProjection `json:"result,omitempty"`
-	Error         *cliInspectionFailure                     `json:"error,omitempty"`
+	Error         *cliInspectionFailure                      `json:"error,omitempty"`
 }
 
 func ruleDependenciesJSONSelected(out io.Writer, root, world, kind, id, expected string, positional int) (int, error) {
