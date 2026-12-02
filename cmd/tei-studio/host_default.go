@@ -31,9 +31,9 @@ func newStudioHostWithInspector(paths []string, inspector *inspectoradapter.Loca
 				return studiohost.RootServices{}, err
 			}
 			return studiohost.RootServices{
-				Catalog:          localCatalogService{root: trustedRoot},
-				Validation:       localValidationService{root: trustedRoot},
-				Inspection:       selected,
+				Catalog:    localCatalogService{root: trustedRoot},
+				Validation: localValidationService{root: trustedRoot},
+				Inspection: selected,
 				RuleDependencies: func() (*inspectoradapter.SelectedRuleDependencies, error) {
 					return inspector.BindRuleDependencies(trustedRoot)
 				},
