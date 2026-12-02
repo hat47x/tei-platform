@@ -11,6 +11,7 @@ on:
       - 'internal/security/legacyauthorization/**'
       - 'internal/execution/**'
       - 'reference/model-driven-pattern/verification/**'
+      - 'internal/operations/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
@@ -21,6 +22,7 @@ on:
       - 'internal/security/legacyauthorization/**'
       - 'internal/execution/**'
       - 'reference/model-driven-pattern/verification/**'
+      - 'internal/operations/**'
       - '.github/workflows/tei-effect-fence-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
@@ -176,6 +178,39 @@ jobs:
           grep -Eq '^--- PASS: TestParallelRosterOccurrencesReadByKey \(' "$log"
           if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
             echo 'unexpected SKIP or FAIL in occurrence move test' >&2
+            exit 1
+          fi
+
+      - name: 明細ダイジェストの出所と競合拒否を隔離DBで検証（#1127）
+        if: ${{ !cancelled() && steps.source_check.outcome == 'success' && steps.setup_go.outcome == 'success' }}
+        shell: bash
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          TEI_MDP_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_mdp_e2e?sslmode=disable
+          TEI_MDP_PG_CONFIRM_ISOLATED: tei_mdp_e2e
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$PG_CONTAINER"
+          test -n "$TEI_MDP_PG_DSN"
+          test "$TEI_MDP_PG_CONFIRM_ISOLATED" = tei_mdp_e2e
+          # This database is created only in the disposable CI container.
+          # Reset the earlier step's fixture before the independent digest tests.
+          docker exec "$PG_CONTAINER" dropdb -U tei --if-exists tei_mdp_e2e
+          docker exec "$PG_CONTAINER" createdb -U tei tei_mdp_e2e
+          log="$RUNNER_TEMP/detail-digest-go-test.log"
+          go test -count=1 -v -timeout 5m -run '^(TestDeclaredDigestInputReachesTheExecutionRoute|TestDetailSetDigestDetectsAConcurrentDetailOnlyChange)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+ ./reference/model-driven-pattern/verification | tee "$log"
+          grep -Eq '^--- PASS: TestDeclaredDigestInputReachesTheExecutionRoute \(' "$log"
+          grep -Eq '^--- PASS: TestDetailSetDigestDetectsAConcurrentDetailOnlyChange \(' "$log"
+          if grep -Eq '^[[:space:]]*--- (SKIP|FAIL):' "$log"; then
+            echo 'unexpected SKIP or FAIL in detail digest tests' >&2
             exit 1
           fi
 
