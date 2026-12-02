@@ -22,16 +22,36 @@ import (
 // proposed production locking strategy.
 const occurrenceMoveSchema = "tei_mdp_occurrence_move_6091"
 
+// A limited permit approves ONE specific change ONCE; it is not a standing
+// delegation. A bound authority row therefore names the operation ID, edge,
+// source, destination and expected edge version. The binding columns are
+// immutable inputs, not a "consumed" state column: single use follows from
+// the unique receipt per operation ID (the same ID can only replay the
+// identical request) and from the expected version (a later state of the
+// same edge no longer matches). Issuing another permit means a new row with a
+// new opaque resource. Withdrawal condition: if limited permits are decided to
+// be standing delegations, drop the bound_version/bound_operation match.
 const occurrenceMoveDDL = `
 CREATE TABLE tei_mdp_occurrence_move_6091.authority (
   application text NOT NULL, capability text NOT NULL, subject text NOT NULL,
   action text NOT NULL, resource text NOT NULL, source text NOT NULL,
   subject_link bigint NOT NULL, membership bigint NOT NULL, policy bigint NOT NULL,
   enabled boolean NOT NULL,
-  PRIMARY KEY (application, capability, subject, action, resource));
+  bound_operation text, bound_edge text, bound_from text, bound_to text, bound_version bigint,
+  PRIMARY KEY (application, capability, subject, action, resource),
+  CONSTRAINT authority_binding_complete CHECK (
+    (bound_operation IS NULL AND bound_edge IS NULL AND bound_from IS NULL
+      AND bound_to IS NULL AND bound_version IS NULL)
+    OR (bound_operation IS NOT NULL AND bound_edge IS NOT NULL AND bound_from IS NOT NULL
+      AND bound_to IS NOT NULL AND bound_version > 0 AND bound_from <> bound_to
+      AND resource <> 'school.edge.move')));
+CREATE UNIQUE INDEX authority_bound_resource ON tei_mdp_occurrence_move_6091.authority
+  (application, resource) WHERE bound_operation IS NOT NULL;
 INSERT INTO tei_mdp_occurrence_move_6091.authority VALUES
-  ('roster','school.edge.move','legacy-editor','execute','school.edge.move','mdp-authority',1,1,1,TRUE),
-  ('roster','school.edge.move','scoped-editor','execute','fixture-6091-move-e2-a-b','mdp-authority',1,1,1,TRUE);
+  ('roster','school.edge.move','legacy-editor','execute','school.edge.move','mdp-authority',1,1,1,TRUE,
+   NULL,NULL,NULL,NULL,NULL),
+  ('roster','school.edge.move','scoped-editor','execute','fixture-6091-permit-e2-v1','mdp-authority',1,1,1,TRUE,
+   'permit/e2-a-b-v1','E-2','P-A','P-B',1);
 CREATE TABLE tei_mdp_occurrence_move_6091.receipts (
   operation_id text PRIMARY KEY, application text NOT NULL, capability text NOT NULL,
   subject text NOT NULL, action text NOT NULL, resource text NOT NULL,
@@ -68,23 +88,33 @@ CREATE FUNCTION tei_mdp_occurrence_move_6091.apply_owner_effect(
 RETURNS bigint LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $f$
 DECLARE d jsonb; v_edge text; v_old text; v_new text; v_weight integer; v_version bigint;
         old_count bigint; old_weight bigint; new_count bigint; new_weight bigint;
+        b_operation text; b_edge text; b_from text; b_to text; b_version bigint;
 BEGIN
   d := convert_from(p_payload,'UTF8')::jsonb;
   v_edge := d->>'edgeId'; v_old := d->>'oldParent'; v_new := d->>'newParent';
-  IF p_application IS DISTINCT FROM 'roster'
-     OR p_resource IS NULL OR p_resource NOT IN ('school.edge.move','fixture-6091-move-e2-a-b')
+  IF p_application IS DISTINCT FROM 'roster' OR p_resource IS NULL
      OR d->>'graph' IS DISTINCT FROM 'fixture-6091'
      OR v_edge IS NULL OR v_old IS NULL OR v_new IS NULL OR v_old=v_new
      OR v_old NOT IN ('P-A','P-B','P-C') OR v_new NOT IN ('P-A','P-B','P-C')
      OR COALESCE(d->>'oldDigest','')='' OR COALESCE(d->>'newDigest','')=''
   THEN RETURN -2; END IF;
-  -- The second, opaque resource is granted for one explicit tuple only.
-  -- It is a fixed fixture mapping, not a general resource naming scheme.
-  -- The trusted routine compares the checked Scope resource to the payload;
-  -- no subject or allow flag from the payload is trusted.
-  IF p_resource = 'fixture-6091-move-e2-a-b' AND
-     (v_edge IS DISTINCT FROM 'E-2' OR v_old IS DISTINCT FROM 'P-A' OR v_new IS DISTINCT FROM 'P-B')
-  THEN RETURN -1; END IF;
+  -- Any resource other than the broad capability must be a bound permit.
+  -- The trusted routine compares the checked Scope resource's binding to the
+  -- operation ID, the payload tuple and the expected version; no subject or
+  -- allow flag from the payload is trusted. The binding is checked BEFORE
+  -- the resource CAS, so a permit issued for another version is a denial
+  -- (not a retryable conflict) regardless of the edge's current version.
+  IF p_resource <> 'school.edge.move' THEN
+    SELECT bound_operation, bound_edge, bound_from, bound_to, bound_version
+      INTO b_operation, b_edge, b_from, b_to, b_version
+      FROM tei_mdp_occurrence_move_6091.authority
+     WHERE application=p_application AND resource=p_resource AND bound_operation IS NOT NULL;
+    IF NOT FOUND THEN RETURN -2; END IF;
+    IF p_operation IS DISTINCT FROM b_operation OR v_edge IS DISTINCT FROM b_edge
+       OR v_old IS DISTINCT FROM b_from OR v_new IS DISTINCT FROM b_to
+       OR p_expected IS DISTINCT FROM b_version
+    THEN RETURN -1; END IF;
+  END IF;
   -- For this isolated fixture only: block writes to the entire edge table,
   -- including insertions that could otherwise invalidate the aggregate read.
   LOCK TABLE tei_mdp_occurrence_move_6091.edges IN SHARE ROW EXCLUSIVE MODE;
@@ -437,15 +467,15 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 	}
 	assertState(backState, 2)
 
-	// Target-bound authorization reference: a distinct fixture subject has
-	// only the exact opaque resource for E-2, P-A -> P-B. The broad legacy
-	// scope is deliberately not granted to this subject.
-	// This models an already resolved grant, not the evaluation of the
-	// underlying source and destination permissions or real grant issuance.
-	scopedGrant := currentGrant
-	scopedGrant.SubjectID = "scoped-editor"
-	scopedGrant.Resource = "fixture-6091-move-e2-a-b"
-	scoped := occurrenceMovePayload{"fixture-6091", "E-2", "P-A", "P-B", digest("P-A"), digest("P-B")}
+	// Bound-permit reference: a distinct fixture subject has only opaque,
+	// bound resources. The broad legacy scope is deliberately not granted to
+	// this subject. This models an already resolved grant, not the evaluation
+	// of the underlying source and destination permissions or real issuance.
+	//
+	// Business example: E-2 was registered under P-A by mistake at v1, and a
+	// permit to correct E-2 P-A -> P-B was issued for v1 (fixture row
+	// "fixture-6091-permit-e2-v1"). Meanwhile E-2 went v1 -> v2 -> v3 through
+	// the legacy editor above, so the v1 permit must not apply to v3.
 	scopedRequest := func(id string, p occurrenceMovePayload, version uint64, g legacyauthorization.AuthorizationGrant) effectcommit.Request {
 		t.Helper()
 		b, err := json.Marshal(p)
@@ -458,30 +488,62 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 		}
 		return r
 	}
-	// All substitutions have the same authorized resource. At least the
-	// destination substitution and parallel-edge substitution are valid
-	// moves by the fixture rules, so a generic rule refusal cannot explain
-	// their denial. The current edge version is supplied for each.
+	scoped := occurrenceMovePayload{"fixture-6091", "E-2", "P-A", "P-B", digest("P-A"), digest("P-B")}
+	v1Grant := currentGrant
+	v1Grant.SubjectID = "scoped-editor"
+	v1Grant.Resource = "fixture-6091-permit-e2-v1"
+	// The v1 permit's own operation ID and tuple at the current version v3:
+	// denied by the bound version, and nothing is recorded.
+	result, err = runner.Execute(ctx, scopedRequest("permit/e2-a-b-v1", scoped, 3, v1Grant), v1Grant)
+	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
+		t.Fatalf("v1 permit used at v3=%+v err=%v", result, err)
+	}
+	assertState(backState, 2)
+	// Claiming the permit's version v1 does not help either: the binding
+	// matches but the edge CAS does not, and nothing is recorded.
+	result, err = runner.Execute(ctx, scopedRequest("permit/e2-a-b-v1", scoped, 1, v1Grant), v1Grant)
+	if err != nil || result.Status != effectcommit.StatusConflict || result.Receipt.OperationID != "" {
+		t.Fatalf("v1 permit claiming v1 at v3=%+v err=%v", result, err)
+	}
+	assertState(backState, 2)
+
+	// A new permit is issued for the current state: E-2 P-A -> P-B at v3,
+	// under the operation ID "scope/exact". Fixture issuance, not a real IdP.
+	if _, err := pool.Exec(ctx, `INSERT INTO tei_mdp_occurrence_move_6091.authority VALUES
+		('roster','school.edge.move','scoped-editor','execute','fixture-6091-permit-e2-v3',
+		 'mdp-authority',1,1,2,TRUE,'scope/exact','E-2','P-A','P-B',3)`); err != nil {
+		t.Fatal(err)
+	}
+	scopedGrant := currentGrant
+	scopedGrant.SubjectID = "scoped-editor"
+	scopedGrant.Resource = "fixture-6091-permit-e2-v3"
+	// Each substitution differs from the permit in exactly one bound element
+	// and keeps the permit's operation ID unless the ID is what differs. At
+	// least the destination and parallel-edge substitutions are valid moves by
+	// the fixture rules, so a generic rule refusal cannot explain their denial.
 	for _, tc := range []struct {
 		name string
+		id   string
 		p    occurrenceMovePayload
 		v    uint64
 	}{
-		{"different-destination", occurrenceMovePayload{scoped.Graph, scoped.EdgeID, "P-A", "P-C", digest("P-A"), digest("P-C")}, 3},
-		{"parallel-edge", occurrenceMovePayload{scoped.Graph, "E-1", "P-A", "P-B", digest("P-A"), digest("P-B")}, 1},
-		{"different-source", occurrenceMovePayload{scoped.Graph, scoped.EdgeID, "P-C", "P-B", digest("P-C"), digest("P-B")}, 3},
+		{"different-destination", "scope/exact", occurrenceMovePayload{scoped.Graph, scoped.EdgeID, "P-A", "P-C", digest("P-A"), digest("P-C")}, 3},
+		{"parallel-edge", "scope/exact", occurrenceMovePayload{scoped.Graph, "E-1", "P-A", "P-B", digest("P-A"), digest("P-B")}, 3},
+		{"different-source", "scope/exact", occurrenceMovePayload{scoped.Graph, scoped.EdgeID, "P-C", "P-B", digest("P-C"), digest("P-B")}, 3},
+		{"different-version", "scope/exact", scoped, 2},
+		{"different-operation-id", "scope/other-id", scoped, 3},
 	} {
-		r := scopedRequest("scope/"+tc.name, tc.p, tc.v, scopedGrant)
+		r := scopedRequest(tc.id, tc.p, tc.v, scopedGrant)
 		result, err := runner.Execute(ctx, r, scopedGrant)
 		if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
-			t.Fatalf("scope substitution %s: %+v err=%v", tc.name, result, err)
+			t.Fatalf("permit substitution %s: %+v err=%v", tc.name, result, err)
 		}
 		assertState(backState, 2)
 	}
 	// A claimed broad resource is not an authority row for this subject.
 	broad := scopedGrant
 	broad.Resource = "school.edge.move"
-	broadReq := scopedRequest("scope/broad", scoped, 3, broad)
+	broadReq := scopedRequest("scope/exact", scoped, 3, broad)
 	result, err = runner.Execute(ctx, broadReq, broad)
 	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
 		t.Fatalf("broad scope=%+v err=%v", result, err)
@@ -491,7 +553,7 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 	// parent permission is implemented or asserted here.
 	noGrant := scopedGrant
 	noGrant.SubjectID = "no-combined-grant"
-	noGrantReq := scopedRequest("scope/no-combined", scoped, 3, noGrant)
+	noGrantReq := scopedRequest("scope/exact", scoped, 3, noGrant)
 	result, err = runner.Execute(ctx, noGrantReq, noGrant)
 	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
 		t.Fatalf("missing combined grant=%+v err=%v", result, err)
@@ -501,26 +563,62 @@ func TestOccurrenceMoveWithBothSetGuardsAndReceipt(t *testing.T) {
 	exact := scopedRequest("scope/exact", scoped, 3, scopedGrant)
 	result, err = runner.Execute(ctx, exact, scopedGrant)
 	if err != nil || result.Status != effectcommit.StatusCommitted || result.Receipt.ResourceVersion != 4 {
-		t.Fatalf("exact scope=%+v err=%v", result, err)
+		t.Fatalf("exact permit=%+v err=%v", result, err)
 	}
 	scopedAfter := []occurrenceMoveRow{
 		{"E-1", "P-A", "C-1", 3, 1}, {"E-2", "P-B", "C-1", 4, 4},
 		{"E-3", "P-B", "C-2", 5, 1}, {"E-4", "P-C", "C-1", 2, 1},
 	}
 	assertState(scopedAfter, 3)
+	// The same operation ID with identical bytes only replays the receipt.
+	result, err = runner.Execute(ctx, exact, scopedGrant)
+	if err != nil || result.Status != effectcommit.StatusReplayed || result.Receipt.OperationID != "scope/exact" ||
+		result.Receipt.ResourceVersion != 4 {
+		t.Fatalf("exact permit replay=%+v err=%v", result, err)
+	}
+	assertState(scopedAfter, 3)
 	result, err = runner.Lookup(ctx, exact, scopedGrant)
 	if err != nil || result.Status != effectcommit.StatusReplayed || result.Receipt.OperationID != "scope/exact" {
-		t.Fatalf("exact scope lookup=%+v err=%v", result, err)
+		t.Fatalf("exact permit lookup=%+v err=%v", result, err)
 	}
+
+	// The legacy editor legitimately moves E-2 back (v4 -> v5). The same
+	// permit must now be exhausted: the old "permit stays and the same tuple
+	// passes again" outcome is replaced by a denial or a receipt conflict.
+	againBack := occurrenceMovePayload{"fixture-6091", "E-2", "P-B", "P-A", digest("P-B"), digest("P-A")}
+	result, err = runner.Execute(ctx, scopedRequest("move-E-2-back-again", againBack, 4, currentGrant), currentGrant)
+	if err != nil || result.Status != effectcommit.StatusCommitted || result.Receipt.ResourceVersion != 5 {
+		t.Fatalf("legacy move back again=%+v err=%v", result, err)
+	}
+	reusedState := []occurrenceMoveRow{
+		{"E-1", "P-A", "C-1", 3, 1}, {"E-2", "P-A", "C-1", 4, 5},
+		{"E-3", "P-B", "C-2", 5, 1}, {"E-4", "P-C", "C-1", 2, 1},
+	}
+	assertState(reusedState, 4)
+	reuse := occurrenceMovePayload{"fixture-6091", "E-2", "P-A", "P-B", digest("P-A"), digest("P-B")}
+	// A fresh operation ID at the current version: denied by the binding.
+	result, err = runner.Execute(ctx, scopedRequest("scope/second-use", reuse, 5, scopedGrant), scopedGrant)
+	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
+		t.Fatalf("second use with new ID=%+v err=%v", result, err)
+	}
+	assertState(reusedState, 4)
+	// The permit's own operation ID at the current version: the recorded
+	// receipt for that ID differs, so it conflicts and discloses nothing.
+	result, err = runner.Execute(ctx, scopedRequest("scope/exact", reuse, 5, scopedGrant), scopedGrant)
+	if err != nil || result.Status != effectcommit.StatusConflict || result.Receipt.OperationID != "" {
+		t.Fatalf("second use with permit ID=%+v err=%v", result, err)
+	}
+	assertState(reusedState, 4)
+
 	// Revocation removes this subject's current permission to read its old
 	// receipt, without undoing a committed effect or disclosing the record.
 	if _, err := pool.Exec(ctx, `UPDATE tei_mdp_occurrence_move_6091.authority
-		SET enabled=FALSE WHERE subject='scoped-editor' AND resource='fixture-6091-move-e2-a-b'`); err != nil {
+		SET enabled=FALSE WHERE subject='scoped-editor' AND resource='fixture-6091-permit-e2-v3'`); err != nil {
 		t.Fatal(err)
 	}
 	result, err = runner.Lookup(ctx, exact, scopedGrant)
 	if err != nil || result.Status != effectcommit.StatusDenied || result.Receipt.OperationID != "" {
-		t.Fatalf("revoked exact scope lookup=%+v err=%v", result, err)
+		t.Fatalf("revoked exact permit lookup=%+v err=%v", result, err)
 	}
-	assertState(scopedAfter, 3)
+	assertState(reusedState, 4)
 }
