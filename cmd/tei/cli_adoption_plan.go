@@ -19,11 +19,15 @@ type adoptionAspect string
 const (
 	adoptionAspectTables    adoptionAspect = "tables"
 	adoptionAspectRelations adoptionAspect = "relations"
+	adoptionAspectStages    adoptionAspect = "stages"
 )
 
-// adoptionAspects lists the accepted values in report order.
+// adoptionAspects lists the accepted values in report order. `stages` projects
+// the other two onto the release-plan phases this repository already uses, so a
+// caller can see where each object sits in a migration instead of only whether
+// it is adopted.
 func adoptionAspects() []adoptionAspect {
-	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations}
+	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations, adoptionAspectStages}
 }
 
 func parseAdoptionAspect(value string) (adoptionAspect, error) {
@@ -81,6 +85,8 @@ func adoptionPlanJSON(
 	switch aspect {
 	case adoptionAspectRelations:
 		result = adoption.BuildRelations(loaded.World, observed)
+	case adoptionAspectStages:
+		result = adoption.BuildStages(loaded.World, observed)
 	default:
 		result = adoption.Build(loaded.World, observed)
 	}

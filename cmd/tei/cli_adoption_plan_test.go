@@ -324,3 +324,62 @@ func TestAdoptionPlanRejectsAnUnknownAspect(t *testing.T) {
 		t.Fatalf("message does not name the accepted values: %q", envelope.Error.Message)
 	}
 }
+
+// TestAdoptionPlanStagesAspectUsesTheExistingPhaseVocabulary pins that the third
+// aspect reports the release-plan stages a caller already knows, and that each
+// entry says which object it is about. A second stage vocabulary here would make
+// a consumer learn two words for one migration.
+func TestAdoptionPlanStagesAspectUsesTheExistingPhaseVocabulary(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, `{
+  "database": "sales_core",
+  "tables": [
+    {"schema": "public", "name": "customers", "kind": "table",
+     "columns": [
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_name", "physicalType": "varchar", "nullable": false, "ordinal": 2}
+     ],
+     "primaryKey": ["customer_id"]},
+    {"schema": "public", "name": "stale_notes", "kind": "table",
+     "columns": [{"name": "id", "physicalType": "int8", "nullable": false, "ordinal": 1}],
+     "primaryKey": ["id"]}
+  ]
+}`)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, observed, "stages", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	var envelope struct {
+		Mode   string               `json:"mode"`
+		Result adoption.StageReport `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("JSON: %v: %s", err, out.String())
+	}
+	if envelope.Mode != "stages" {
+		t.Fatalf("mode=%q, want stages", envelope.Mode)
+	}
+	if envelope.Result.SchemaVersion != adoption.StageSchemaVersion {
+		t.Fatalf("schemaVersion=%q, want %q", envelope.Result.SchemaVersion, adoption.StageSchemaVersion)
+	}
+	if len(envelope.Result.Entries) != 2 {
+		t.Fatalf("entries=%d, want 2 (one per table)", len(envelope.Result.Entries))
+	}
+	// The adopted table has no step left, the unadopted one is at expand. These
+	// are hand-decided from the fixture, not read back from the report.
+	stages := map[string]string{}
+	for _, entry := range envelope.Result.Entries {
+		stages[entry.Object] = string(entry.Stage)
+	}
+	if stages["public.customers"] != "contract" {
+		t.Fatalf("public.customers stage=%q, want contract", stages["public.customers"])
+	}
+	if stages["public.stale_notes"] != "expand" {
+		t.Fatalf("public.stale_notes stage=%q, want expand", stages["public.stale_notes"])
+	}
+	if len(envelope.Result.StageMeaning) == 0 {
+		t.Fatal("stageMeaning is empty; the report must define the words it uses")
+	}
+}
