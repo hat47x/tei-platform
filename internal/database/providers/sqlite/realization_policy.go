@@ -48,6 +48,10 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 		return "TEXT", nil
 	case persistence.StorageDecimal:
 		return "TEXT", nil
+	case persistence.StorageBoolean:
+		// See SQLiteTruthColumnType for why an INTEGER is the honest
+		// declaration and what it does not enforce.
+		return SQLiteTruthColumnType, nil
 	case persistence.StorageJSON:
 		return "TEXT", nil
 	default:
@@ -127,6 +131,24 @@ func (RealizationPolicy) DefaultTableName(declared string) string {
 	}
 	return "main." + trimmed
 }
+
+// SQLiteTruthColumnType is the declared type of a boolean column.
+//
+// SQLite has no boolean type. `BOOLEAN` is a typename with NUMERIC affinity, so
+// `CREATE TABLE t (flag BOOLEAN)` stores 2 happily (measured on 3.46.0: after
+// inserting 2, typeof is integer and CAST to text is "2"), and a rule about
+// truth would then read a value that is neither truth. INTEGER says what is
+// actually stored — 1 for true, 0 for false — which is the same effective
+// treatment the Oracle policy gives a truth with NUMBER(1).
+//
+// The limit this leaves is stated rather than hidden: neither INTEGER nor
+// BOOLEAN constrains the domain, so the database does not reject a 2. A
+// `CHECK (flag IN (0,1))` would reject it, but the physical model has no field
+// for a column check, so the diff could never observe one: a schema whose check
+// had been dropped would still compare equal to the Desired schema. Enforcing a
+// domain the model cannot read back would let a reader believe convergence meant
+// the enforcement was present.
+const SQLiteTruthColumnType = "INTEGER"
 
 var _ persistence.PhysicalRealizationPolicy = RealizationPolicy{}
 var _ persistence.TableNameDefaultingPolicy = RealizationPolicy{}

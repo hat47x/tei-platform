@@ -67,8 +67,10 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | `varchar` / `text` | `TEXT` | SQLite はどちらも TEXT アフィニティで、長さ制限を強制しない。`VARCHAR(n)` と書くと DB が課さない制限を示唆する |
 | `datetime-tz` / `date` | `TEXT` | SQLite に日付型・時刻帯は無い。暦日と瞬間の区別は読取り側が担う |
 | `decimal` | `TEXT` | **精度を保つため。** `DECIMAL(12,3)` 宣言は NUMERIC アフィニティで値が REAL へ変換され、`'123456789012345.678'` は `123456789012346.0` に落ちる（3.46.0 で実測）。代価は `ORDER BY` が辞書順になることで、数値順序が要る呼出し側は明示する |
+| `boolean` | `INTEGER` | SQLite に真偽型は無い。`BOOLEAN` 宣言は NUMERIC アフィニティで `2` も保存する（3.46.0 実測）。実際に保存される 1/0 を宣言し、Oracle の `NUMBER(1)` と同じ扱いにする |
 | `json` | `TEXT` | |
 
+- **真偽の値域は DB が強制しない。** `INTEGER` も `BOOLEAN` も `2` を受け付ける。`CHECK (flag IN (0,1))` を付ければ拒否できるが、**物理モデルに列 CHECK を表す欄が無いため、その CHECK を落としても差分はゼロのまま**になる。強制しているつもりで読者を誤らせないよう、この層は CHECK を出さず、強制しないことを明記する。
 - **`decimal(N,S)` の幅宣言は拒否する。** SQLite に正確な小数型が無く、幅を運ぶ宣言型が存在しないため。幅を落として成功させると Workspace が列を制約付きと誤認する。同じ Mapping は PostgreSQL では通る（試験で両方を固定）。
 - **索引の既定値は `Method: "sqlite"`。** PostgreSQL の `"btree"` を既定にすると、Desired と観測が同じ索引でも毎回差が出る。SQLite の索引実装は一つで、別の方法を選ぶ構文も無い。
 - **`NULLS FIRST/LAST` は宣言できない。** 3.46.0 で `CREATE INDEX ... (x NULLS LAST)` は `unsupported use of NULLS LAST` で失敗する。NULL の位置は並び方向に従う（ASC は NULL が先、DESC は後）。その2通りは既定として畳み、表現できない2通り（ASC NULLS LAST / DESC NULLS FIRST）は残して renderer が拒否する。
