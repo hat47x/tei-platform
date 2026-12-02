@@ -60,8 +60,13 @@ func TestRuleAuthoringNeverOffersATypeWordItRefuses(t *testing.T) {
 		}
 	}
 	// A word outside the closed list is refused by name, so an author learns
-	// the list rather than being told the line is wrong.
-	for _, word := range []string{"calendar", "string", "boolean", "value"} {
+	// the list rather than being told the line is wrong. `datetime` is in this
+	// list on purpose: a moment in time carries a time zone, and neither the
+	// examples' cells (section 8.3), the `any` reader (section 8.4) nor an
+	// implementation's value has a slot for it. Section 8.8 records that this
+	// refusal is a decision, not an oversight: widening it means widening those
+	// three together, in one change.
+	for _, word := range []string{"calendar", "string", "boolean", "value", "datetime"} {
 		_, err := syntax.ParseRuleAuthoringFile("namespace sales\noperator sales.op: takes start: " + word + "\n")
 		var parseErr *syntax.ParseError
 		if !errors.As(err, &parseErr) {
