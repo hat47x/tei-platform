@@ -129,3 +129,30 @@ func TestApplicationScreenRejectsUnknownApplicationInsteadOfAnEmptySuccess(t *te
 		t.Fatalf("declared application cannot be projected: %+v, %v", screen, err)
 	}
 }
+
+func TestApplicationScreenOmitsTargetWhenAllFormsFail(t *testing.T) {
+	world := collectionTestWorld(true)
+	// A second mapping makes the contract ambiguous even though the surface
+	// can still derive operations. No empty screen or transition may result.
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData == "sales.order" {
+			world.Persistence = append(world.Persistence, mapping)
+			break
+		}
+	}
+	screen, err := BuildApplicationScreen(world, "order_entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(screen.Screens) != 1 || screen.Screens[0].Target != "sales.order_line" {
+		t.Fatalf("expected only the successfully placed detail screen: %+v", screen.Screens)
+	}
+	if len(screen.Unplaced) == 0 {
+		t.Fatal("failed header forms must be reported")
+	}
+	for _, transition := range screen.Navigation {
+		if transition.Kind == "record-to-collection" {
+			t.Fatalf("unexpected collection transition: %+v", transition)
+		}
+	}
+}
