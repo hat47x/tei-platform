@@ -34,6 +34,11 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 		return "TEXT", nil
 	case sqlgen.StorageJSON:
 		return "TEXT", nil
+	case sqlgen.StorageBoolean:
+		// SQLite has no boolean type. A truth is stored as the integer 1 or 0,
+		// which is SQLite's own way of holding one; the reader converts the
+		// number, so nothing depends on a spelling.
+		return "INTEGER", nil
 	default:
 		return "", fmt.Errorf("unsupported storage type %q for SQLite", storage)
 	}
@@ -43,7 +48,8 @@ func (d *Dialect) PhysicalType(storage sqlgen.StorageType) (string, error) {
 func (d *Dialect) CanStore(storage sqlgen.StorageType) bool {
 	switch storage {
 	case sqlgen.StorageInt64, sqlgen.StorageVarchar, sqlgen.StorageText,
-		sqlgen.StorageDateTimeTZ, sqlgen.StorageDate, sqlgen.StorageDecimal, sqlgen.StorageJSON:
+		sqlgen.StorageDateTimeTZ, sqlgen.StorageDate, sqlgen.StorageDecimal, sqlgen.StorageJSON,
+		sqlgen.StorageBoolean:
 		return true
 	default:
 		return false

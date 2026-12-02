@@ -5,7 +5,7 @@ Issue [#1824](https://github.com/hat47x/tei-platform/issues/1824)、担当#2。�
 ## 現在の構成
 
 - `internal/studiohost`: Wailsに依存しない薄いHost allowlist。Workspace rootは起動時の`-workspace`でのみ指定し、Rendererの入力では選ばせない。Canonical product operationsを呼び出し、Studio限定のsource observerには許可済みWorkspaceから上限付きで読み取ったバイト列だけを渡します。
-- `cmd/tei-studio/main.go`：Wails Serviceへ手登録する`StudioBridge`の**15メソッド**。内訳はread-onlyの5操作（`ListWorkspaces`・`CatalogWorkspace`・`ValidateWorkspace`・`InspectSubject`・`ObserveXead`）、`assets/client.mjs`から呼べる表示・Commandの8操作（`ViewPattern`・`ViewApplication`・`ViewPackage`・`PlanCommand`・`ExecuteCommand`・`ExecuteCommandWithPeriods`・`ExecuteCommandWithPolicy`・`ExecuteCommandWithReferenceStore`）、SHO子プロセス連携の2操作（`OpenShoDocument`・`ResumeShoDocument`）。#4295以前には表示・Commandの7操作が未登録で失敗していたが、**現行の登録状態は当該時点と異なる**。`bridge_parity_test.go`は`client.mjs`の13名とGo Service登録の対応を検査する。SHOの**SaveはStudioBridgeにない**（`cmd/tei-studio/sho_document.go`）。
+- `cmd/tei-studio/main.go`：Wails Serviceへ手登録する`StudioBridge`の**18メソッド**。内訳はread-onlyの6操作（`ListWorkspaces`・`CatalogWorkspace`・`ValidateWorkspace`・`InspectSubject`・`InspectSubjectAtSnapshot`・`ObserveXead`）、`assets/client.mjs`から呼べる表示・Commandの10操作（`ViewPattern`・`ViewApplication`・`ViewPackage`・`ViewOperationSurface`・`ViewOperationForm`・`PlanCommand`・`ExecuteCommand`・`ExecuteCommandWithPeriods`・`ExecuteCommandWithPolicy`・`ExecuteCommandWithReferenceStore`）、SHO子プロセス連携の2操作（`OpenShoDocument`・`ResumeShoDocument`）。#4295以前には表示・Commandの7操作が未登録で失敗していたが、**現行の登録状態は当該時点と異なる**。`bridge_parity_test.go`は`client.mjs`の15名とGo Service登録の対応を検査する。SHOの**SaveはStudioBridgeにない**（`cmd/tei-studio/sho_document.go`）。
 - `cmd/tei-studio/window_{desktop,server}.go`: 同じGo serviceをWeb（`-tags server`）とDesktopで使用。Webは`127.0.0.1`固定です。環境変数`WAILS_SERVER_HOST`が明示された場合、値が`127.0.0.1`以外なら起動を拒否します。
 - `cmd/tei-studio/xead_observer.go`: `internal/xeadsource`を使うStudio専用の読取り・投影adapter。nested moduleの外へこのadapter依存を広げず、`internal/operations`から分離します。
 - `cmd/tei-studio/assets`: Go側へ埋め込むbootstrapとWorkbench画面。Desktopは`/workbench/`を初期表示し、Serverの既定ページは従来どおりbootstrapです。Workbenchは既存の読取り専用5操作と8つの投影・Command操作を使うStudioの開発・作成Host画面であり、生成Desktop Application Targetや正式な業務アプリではありません。
@@ -56,9 +56,27 @@ StudioのGo検査は`cmd/tei-studio`内で`go test -mod=readonly -count=1 -tags 
 
 - **#2が所有するHost側登録点**：`cmd/tei-studio/main.go`の`application.NewService(&StudioBridge{host: host})`。`//go:embed assets`で埋め込む`cmd/tei-studio/assets/`を`application.AssetFileServerFS(assets)`で配信する。Server/Desktop双方のGo Operationはここで同じものを使用する。
 - **交換する資産（#3所有の構成出力）**：`assets/index.html`と`assets/main.js`が仮の一覧/検証/参照UI。#3のfrontend composition rootで生成するHTML/JS/CSSを、統合検査専用snapshotの同配信位置へ配置する。#3が#2の原branchを直接変更する必要はない。正式なbuild入力/配布layoutは#3のroot提出後に合意する。
-- **維持するHost-neutral Port**：`assets/client.mjs`の`createReadOnlyClient(callByName)`は13操作（読取り専用5・投影とCommand 8）を提供するHost adapter用port。`assets/main.js`が`/wails/runtime.js`の`Call.ByName`を注入する。#3のUI部品（Editor/Graph/Command）はWailsに直接依存せず、必要なOperation結果をStudio固有Presenter経由で使用する。
+- **維持するHost-neutral Port**：`assets/client.mjs`の`createReadOnlyClient(callByName)`は15操作（読取り専用5・投影とCommand 10）を提供するHost adapter用port。`assets/main.js`が`/wails/runtime.js`の`Call.ByName`を注入する。#3のUI部品（Editor/Graph/Command）はWailsに直接依存せず、必要なOperation結果をStudio固有Presenter経由で使用する。
 - **現在のbootstrapが使用する1行の接続例**：`const studioHost = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));`。呼出名は`main.StudioBridge.*`、戻りは本README下記の`{ok,value}`/`{ok:false,failure}`。画面の成功表示をValidation合格や編集権限と取り違えない。
 - **#1への手登録比較基準**：PoC B builderはこの手登録Hostと#3のUI出力を対照とし、生成物は検証snapshotで接続する。#1/#3からこのbranchの`main.go`を同時編集しない。
+
+## 操作面と入力項目：同じWorldの契約から画面を導出する
+
+`ViewOperationSurface`と`ViewOperationForm`は、`tei operations`・`tei operation-form`がCLIへ出すのと同じ読み取り専用投影をStudioへ返す。**意味の導出をStudio側でやり直さない**ので、同じ契約からCLIと画面が別の答えを出せない。
+
+| 入口 | 返すもの | 契約が決めること |
+| --- | --- | --- |
+| `ViewOperationSurface(workspaceID, applicationID)` | 操作面：操作ID・種別・対象・由来・効果・入力・前提・期間・結末の語彙・形。導出できなかった操作とその理由、`summary`の件数、`authorityLimits` | どの標準操作が導出できるか。`autonomy`の`unattended`は**分類であって実行許可ではない** |
+| `ViewOperationForm(workspaceID, applicationID, operationID)` | 1操作の入力項目：`control`・`required`・`readOnly`・`key`・`values`・`role`、業務キー、更新範囲、確定結果、規則、`authorityLimits` | どんな control で何を尋ねるか。表面が更新範囲を導出していない`update`は全項目`readOnly` |
+
+**導出されない操作には形を返さない。** 未知の操作は`OPERATION_NOT_DERIVED`（`business_rejection`／`not_retryable`／`effectUnknown:false`）、識別子の欠落は`INVALID_ARGUMENT`で拒否する。空の形を返すと「何も要らない」と読めるため。
+
+**画面側の写像**は`assets/operation-form.mjs`の純粋関数`planOperationSurface`／`planOperationForm`が持つ。閉じた語彙（`CONTROL_KINDS`・`FIELD_ROLES`・`OPERATION_KINDS`・`AUTONOMY_CLASSES`）に無い値、契約に無い項目、明細集合の単一入力としての描画、`update`で導出されていないのに編集可能な項目、`effect`を主張する形、`authorityLimits`に「実行権限ではない」と書かれていない投影は、**描画せず問題名の一覧として表示**する。未知のwidgetを推測して出すより、契約の欠落として見せる。
+
+`internal/studiohost/operation_view_test.go`は実Workspaceの導出結果を、導出規則から手で書いた独立Expected（`order_entry`の4操作、`create sales.order`の7項目と型由来のcontrol）と照合する。加えて、Go側`controlFor`が返すcontrol値と`.Control =`代入値を実ファイルから読み、画面側`CONTROL_KINDS`と集合として一致することを検査する（片側だけ増やすとFAILすることを変異で実測済み）。
+
+**この表示が保証しないこと**：操作面の`unattended`は実行許可でも現在Grantでもない。形は実行・保存・Review・Acceptの入口ではなく、Writer・権限・確定結果照会は引き続き未実装である。実Wails Serverの`/wails/runtime` RPCで`order_entry`の8操作と`create sales.order`の7項目を取得し、その実応答を実画面計画へ通した確認までは行ったが、実ブラウザーのDOM操作とDesktop実WebView2は別の資格として未確認である。
+
 
 ## #3/#6/#10への固定でない接続申し送り
 
