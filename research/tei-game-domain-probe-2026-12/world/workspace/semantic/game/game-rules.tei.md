@@ -49,6 +49,39 @@ rule game.actor_state.stamina_present:
   game.actor_state.stamina is game.rule.stamina_present
 ```
 
+## 遷移は、モードが変わるという主張を伴う
+
+`ActorTransition` は「どのtickからどのtickへ、どのモードからどのモードへ」を写します。
+TEIで書けるのは**その記録が自己矛盾していないこと**だけです。モードが変わると名乗る遷移で、
+前後のモードが同じなら、その記録は誤りです。**遷移が合法かどうか（そのモードからそのモードへ移ってよいか）は書けません。**
+
+```tei
+namespace game
+
+operator game.rule.mode_actually_changed:
+  takes value: any
+  takes other: any
+
+rule game.actor_transition.mode_actually_changed:
+  game.actor_transition.from_mode is game.rule.mode_actually_changed other: game.actor_transition.to_mode
+```
+
+## 遷移のtickは前後している
+
+tickの前後関係は、tickを**暦日として宣言した場合だけ**書けます。`std.integer`のままでは
+`not-after`が`SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES`で拒否されます。
+このため本probeでは、tick順序の規則を**宣言していません**（整数tickのまま扱い、probe側で報告します）。
+
+```text
+namespace game
+
+rule game.actor_transition.ticks_ordered:
+  game.actor_transition.from_tick is not after game.actor_transition.to_tick
+```
+
+上のブロックは`text`なので定義として読まれません。整数tickでは製品が拒否するため、
+引用として残しています。
+
 ## 書き方の例（定義として読まれない）
 
 次のブロックは引用です。`text`と書いたブロックは定義として読まれません。

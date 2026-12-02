@@ -16,16 +16,16 @@ UnityとUnreal Engineのビルドから書き出した観測記録を、TEIのWo
 - エンジンの物理・描画・ゲームループを置き換えない。`docs/GAME_SPEC.md`の値を変えない。
 - 製品の意味DSL、`internal/`のコード、`reference/workspace`を変更しない。
 - エンジンが規則に同意すると主張しない。**一致は鏡であって権威ではない。**
-- `ActorTransition`（遷移の記録）は**宣言だけ**で、それを使う規則も試験もない。遷移が合法かはDSLで書けないため、確かめたとは扱わない。
+- `ActorTransition`（遷移の記録）について、TEIで書けたのは**「モードが変わったと名乗るなら前後は違う」という自己矛盾の検出**だけです。**遷移が合法か**（そのモードからそのモードへ移ってよいか）と、**整数tickの前後関係**はDSLで書けないため、確かめたとは扱いません。
 
 ## 構成
 
 | パス | 内容 |
 | --- | --- |
-| `world/workspace/` | 状態・イベント・シーンの宣言と、3つのOperator規則＋例の表 |
+| `world/workspace/` | 状態・イベント・シーンの宣言と、4つのOperator規則＋例の表 |
 | `world/workspace/semantic/game/state.tei` | `ActorState`・`WorldSnapshot`・`ActorTransition` と記録のcapability |
 | `world/workspace/semantic/game/event.tei` | `WorldEvent`（7種の記録済み列挙）・`Scene`・emitのcapability |
-| `world/workspace/semantic/game/game-rules.tei.md` | 3つの規則と演算子。区間・ダメージ・presence |
+| `world/workspace/semantic/game/game-rules.tei.md` | 4つの規則と演算子。区間・ダメージ・presence・モード変化の自己矛盾 |
 | `world/workspace/semantic/game/game-rule-examples.tei.md` | 規則が返すと著者が決めた答え（実装から写さない） |
 | `gamedomain/export.go` | エクスポートの読み取り、エンジン別プロファイル、`Finding` |
 | `gamedomain/workspace.go` | 製品`Load`と既存Evaluatorへの読み取り境界 |
@@ -55,7 +55,7 @@ go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/worl
 
 ## 確かめたこと・確かめていないこと
 
-確かめたことは、Workspaceの`Load`と`validate`、**21件のGo試験**、規則の例の照合、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、`go test ./tools/repository-plan-check`です。
+確かめたことは、Workspaceの`Load`と`validate`（宣言45件）、**25件のGo試験**、規則の例の照合、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、`go test ./tools/repository-plan-check`です。
 
 確かめていないことは、実エンジン（Unity・Unreal・Godot）の起動、実ビルドからのエクスポート抽出、実ゲームでの運用、性能、エンジン側の規則との一致、C#／Blueprint／GDScript生成です。**このprobeは合成のエクスポートだけを読みます。**
 
@@ -64,7 +64,8 @@ go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/worl
 | 問い | 何が起きるか | 帰属 |
 | --- | --- | --- |
 | スタミナの区間 | 区間は規則側に書き、probeが`Finding`で外れた値を名指す | [#2510](https://github.com/hat47x/tei-platform/issues/2510)（検証語彙） |
-| 遷移の妥当性 | `ActorTransition`は状態名とtick対を写せるが、遷移が合法かは決められない | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
+| 遷移の妥当性 | 「モードが変わったのに前後が同じ」は規則で検出できる。**そのモードからそのモードへ移ってよいかは決められない** | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
+| 整数tickの前後関係 | `not-after`は暦日を要求する（`SEMANTIC_VALIDATION_NOT_AFTER_REQUIRES_DATE_ATTRIBUTES`）。tickを`std.date`へ型替えすれば通るが、日付でないものを日付型にしないと決めた | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
 | 列挙外のイベント種別 | 記録済み集合として列挙し、外れた種別は`Finding`。閉じた宇宙として扱わない | [#2533](https://github.com/hat47x/tei-platform/issues/2533) |
 | シーンの重なり・連続性 | 範囲は書けるが、重ならないこと・隙間がないことは決められない | [#4193](https://github.com/hat47x/tei-platform/issues/4193) |
 | 関係の欠如 | `relation`に「無い」を表すcardinalityが無い | [#2510](https://github.com/hat47x/tei-platform/issues/2510) |

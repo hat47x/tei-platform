@@ -11,3 +11,5 @@ implementations:
     use: tei.number.at-most
   - operator: game.rule.stamina_present
     use: tei.presence.is-present
+  - operator: game.rule.mode_actually_changed
+    use: tei.any.different-from
