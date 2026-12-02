@@ -53,6 +53,9 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 	targetDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(targetJSON))
 	contractRaw := read(paths.contract)
 	const authoringBinding = `{"languageId":"tei.rule-authoring","contractVersion":"v0","implementationId":"tei.builtin.rule-authoring-markdown"}`
+	// The lock is written in the canonical form of plugin.LockSHA256 (Lock
+	// fields in declaration order, no whitespace), so the SHA-256 of these
+	// bytes is the expected recorded lockDigest.
 	lock := func(name, version string, source []byte) []byte {
 		t.Helper()
 		raw := []byte(fmt.Sprintf(
@@ -176,6 +179,12 @@ func TestLockedTransformBindsGeneratorVersionAndWrittenFiles(t *testing.T) {
 		return manifest, target
 	}
 	first, firstGo := check("version-one", "1.0.0", "lock-a.json", sourcePathA, sourceA, lockA)
+	// The plugin-lock envelope that `tei plugin-lock` writes is accepted as
+	// the same lock: the recorded digest is still that of the bare lockA.
+	write("lock-a-envelope.json", []byte(`{"schemaVersion":"tei.cli.plugin-lock/v0","ok":true,"result":`+string(lockA)+`}`))
+	if wrapped, _ := check("version-one-envelope", "1.0.0", "lock-a-envelope.json", sourcePathA, sourceA, lockA); wrapped.Input != first.Input {
+		t.Fatal("the plugin-lock envelope changed the input record")
+	}
 	second, secondGo := check("version-two", "2.0.0", "lock-b.json", sourcePathB, sourceB, lockB)
 	if !bytes.Equal(firstGo, secondGo) || first.Files[0].SHA256 != second.Files[0].SHA256 {
 		t.Fatal("formatting-only Generator Source change altered the generated Go")

@@ -12,6 +12,7 @@ import (
 	"reflect"
 
 	"tei/internal/modelref"
+	"tei/internal/plugin"
 	"tei/internal/scenariotest"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -130,11 +131,18 @@ func buildExpectedScenarioPlan(scenarioPath, workspacePath string, loaded worksp
 		return empty, scenariotest.Scenario{}, err
 	}
 	plan.WorldSHA256 = sha256Hex(worldBytes)
-	lock, err := os.ReadFile(filepath.Join(workspacePath, ".tei", "plugin-lock.json"))
+	lockRaw, err := os.ReadFile(filepath.Join(workspacePath, ".tei", "plugin-lock.json"))
 	if err != nil {
 		return empty, scenariotest.Scenario{}, fmt.Errorf("read current Plugin Lock: %w", err)
 	}
-	plan.PluginLockSHA256 = sha256Hex(lock)
+	// The same canonical lock fingerprint as `tei scenario plan`.
+	lock, err := plugin.DecodeLock(lockRaw)
+	if err != nil {
+		return empty, scenariotest.Scenario{}, fmt.Errorf("read current Plugin Lock: %w", err)
+	}
+	if plan.PluginLockSHA256, err = plugin.LockSHA256(lock); err != nil {
+		return empty, scenariotest.Scenario{}, fmt.Errorf("read current Plugin Lock: %w", err)
+	}
 	// The Workspace's Operator implementation choice can change without
 	// changing either the Canonical World or the Plugin Lock.
 	plan.OperatorSelectionSHA256, err = workspace.FingerprintOperatorImplementationSelections(loaded.OperatorImplementations)

@@ -44,7 +44,6 @@ type Lock struct {
 	Environments     []EnvironmentLock       `json:"environments"`
 	Generators       []LockedGenerator       `json:"generators,omitempty"`
 	GenerationInputs []LockedGenerationInput `json:"generationInputs,omitempty"`
-	extensions       map[string]json.RawMessage
 }
 
 func DefinitionFingerprint(d Definition) string {

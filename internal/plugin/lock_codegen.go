@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -120,44 +119,4 @@ func ResolveLockedGenerationInput(lock Lock, kind GenerationInputKind, id, versi
 		return pin, nil
 	}
 	return LockedGenerationInput{}, lockMismatch("%s input %s@%s is not in the lock", kind, id, version)
-}
-
-type lockJSON Lock
-
-// UnmarshalJSON retains optional fields at the top level for later re-encoding.
-func (lock *Lock) UnmarshalJSON(raw []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
-	var decoded lockJSON
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return err
-	}
-	for name := range fields {
-		switch strings.ToLower(name) {
-		case "formatversion", "environments", "generators", "generationinputs":
-			delete(fields, name)
-		}
-	}
-	if len(fields) != 0 {
-		decoded.extensions = fields
-	}
-	*lock = Lock(decoded)
-	return nil
-}
-
-func (lock Lock) MarshalJSON() ([]byte, error) {
-	raw, err := json.Marshal(lockJSON(lock))
-	if err != nil || len(lock.extensions) == 0 {
-		return raw, err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	for name, value := range lock.extensions {
-		fields[name] = value
-	}
-	return json.Marshal(fields)
 }

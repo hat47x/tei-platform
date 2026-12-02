@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -168,7 +169,6 @@ func TestPluginLockReissuePreservesGenerationPins(t *testing.T) {
 	envelope.Result["formatVersion"] = json.RawMessage("4")
 	envelope.Result["generators"] = json.RawMessage(`[{"id":"sample.positive","version":"1.0.0","sourceDigest":"sha256:0000000000000000000000000000000000000000000000000000000000000001"}]`)
 	envelope.Result["generationInputs"] = json.RawMessage(`[{"kind":"target-contract","id":"sample","version":"1","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000002"}]`)
-	envelope.Result["futureOptional"] = json.RawMessage(`{"extension":["keep",1]}`)
 	before, err := json.Marshal(envelope)
 	if err != nil {
 		t.Fatal(err)
@@ -208,5 +208,32 @@ func TestPluginLockReissuePreservesGenerationPins(t *testing.T) {
 	retained, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(retained, before) {
 		t.Fatalf("failed reissue changed its input: %v", err)
+	}
+
+	// An unknown top-level field is refused rather than carried into the
+	// reissued lock, where no fingerprint would cover it.
+	envelope.Result, envelope.Error = map[string]json.RawMessage{}, nil
+	if err := json.Unmarshal(before, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.Result["futureOptional"] = json.RawMessage(`{"extension":["keep",1]}`)
+	withUnknown, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownPath := filepath.Join(t.TempDir(), "unknown.json")
+	if err := os.WriteFile(unknownPath, withUnknown, 0600); err != nil {
+		t.Fatal(err)
+	}
+	refreshed.Reset()
+	code, err = resultCommandJSON(&refreshed, "plugin-lock", workspace, "", "", unknownPath, false, false, 0)
+	envelope.Result, envelope.Error = nil, nil
+	if decodeErr := json.Unmarshal(refreshed.Bytes(), &envelope); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if code != 2 || err != nil || envelope.OK || envelope.Result != nil ||
+		envelope.Error == nil || envelope.Error.Code != resultCodeInvalidPluginLock ||
+		!strings.Contains(envelope.Error.Message, `unknown top-level field "futureOptional"`) {
+		t.Fatalf("unknown lock field should fail without a replacement: %d, %v, %s", code, err, refreshed.Bytes())
 	}
 }

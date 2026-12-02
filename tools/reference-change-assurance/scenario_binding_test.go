@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -224,7 +225,28 @@ func TestScenarioPlanRejectsStalePluginLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, append(raw, '\n'), 0600); err != nil {
+	// The pin covers the decoded lock: reformatting it is not a change.
+	if err := os.WriteFile(path, append(bytes.Clone(raw), '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reviewScenarioPlanDiff(beforeRoot, afterRoot, "order-entry-reference",
+		workspaceKey("application", "order_entry"), scenarioPath, planPath); err != nil {
+		t.Fatalf("reformatted Plugin Lock was refused: %v", err)
+	}
+	// A changed pinned fingerprint is.
+	const pinned = `"fingerprint": "`
+	at := bytes.Index(raw, []byte(pinned))
+	if at < 0 {
+		t.Fatal("reference Plugin Lock has no fingerprint to change")
+	}
+	stale := bytes.Clone(raw)
+	digit := at + len(pinned)
+	if stale[digit] == '0' {
+		stale[digit] = '1'
+	} else {
+		stale[digit] = '0'
+	}
+	if err := os.WriteFile(path, stale, 0600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = reviewScenarioPlanDiff(beforeRoot, afterRoot, "order-entry-reference",

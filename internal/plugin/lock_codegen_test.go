@@ -10,12 +10,12 @@ import (
 	"tei/internal/plugin"
 )
 
-func TestCodegenLockRetainsOptionalFieldsAndRuntimeFingerprint(t *testing.T) {
+func TestCodegenLockKeepsRuntimeFingerprint(t *testing.T) {
 	id := core.MustCanonicalID("sample.generator")
 	version := "1.0.0"
 	source := []byte("transform source")
 	raw := []byte(fmt.Sprintf(
-		`{"formatVersion":4,"environments":[{"environment":"test","plugins":[]}],"generators":[{"id":"sample.generator","version":"1.0.0","sourceDigest":"sha256:%x"}],"future":{"flag":true}}`,
+		`{"formatVersion":4,"environments":[{"environment":"test","plugins":[]}],"generators":[{"id":"sample.generator","version":"1.0.0","sourceDigest":"sha256:%x"}]}`,
 		sha256.Sum256(source)))
 	var lock plugin.Lock
 	if err := json.Unmarshal(raw, &lock); err != nil {
@@ -27,17 +27,6 @@ func TestCodegenLockRetainsOptionalFieldsAndRuntimeFingerprint(t *testing.T) {
 	}
 	if _, err := plugin.ResolveLockedGenerator(lock, identity, []byte("other source")); !plugin.IsLockMismatch(err) {
 		t.Fatalf("changed bytes: %v", err)
-	}
-	encoded, err := json.Marshal(lock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &fields); err != nil {
-		t.Fatal(err)
-	}
-	if string(fields["future"]) != `{"flag":true}` {
-		t.Fatalf("unknown optional field did not survive: %s", encoded)
 	}
 	env := core.MustCanonicalID("test")
 	got, err := plugin.EnvironmentLockFingerprint(lock, env)
