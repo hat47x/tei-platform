@@ -99,7 +99,11 @@ test("control and role vocabularies are the ones the Go derivation emits", () =>
   assert.deepEqual([...FIELD_ROLES], ["detail-set", "detail-digest"]);
   assert.deepEqual([...AUTONOMY_CLASSES], ["unattended", "attended"]);
   assert.ok(OPERATION_KINDS.includes("save_collection"));
-  for (const kind of ["create", "update", "delete", "save_collection"]) {
+  // "delete" is not a derived kind: a lifecycle-declaring Data gets a `retire`
+  // GAP, not a delete operation. Asserting its absence keeps this list honest
+  // against the Go derivation, which the Go side checks from both files.
+  assert.ok(!OPERATION_KINDS.includes("delete"), OPERATION_KINDS);
+  for (const kind of ["create", "update", "save_collection"]) {
     assert.ok(WRITE_KINDS.includes(kind), kind);
   }
   for (const kind of ["list", "read"]) {
@@ -154,17 +158,17 @@ test("surface plan refuses a write reported as unattended", () => {
 test("surface plan refuses a write with no declared effect", () => {
   const plan = planOperationSurface(surface({
     operations: [{
-      id: "order_entry.delete.sales.order",
-      kind: "delete",
+      id: "order_entry.create.sales.order",
+      kind: "create",
       target: "sales.order",
       origin: "derived",
       autonomy: "attended",
-      basis: "sha256:delete",
+      basis: "sha256:create",
     }],
     summary: {operations: 1, derived: 1, declared: 0, unattended: 0, gaps: 0},
   }));
   assert.equal(plan.ok, false);
-  assert.ok(plan.problems.includes("WRITE_WITHOUT_EFFECT:order_entry.delete.sales.order"), plan.problems);
+  assert.ok(plan.problems.includes("WRITE_WITHOUT_EFFECT:order_entry.create.sales.order"), plan.problems);
 });
 
 test("surface plan reports an unknown kind, an unknown autonomy and a duplicate ID", () => {

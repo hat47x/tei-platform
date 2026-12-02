@@ -1,0 +1,152 @@
+# 既存開発環境への統合：言語サービス・デバッグ・既存Java/C#プロジェクトへの導入
+
+- **文書の役割**：設計本文。複数の課題にまたがる「既存の開発環境（Eclipse・VS Code 等）へTEIを統合する」ための段階構成、各段階の受入条件、現在地をまとめる。
+- **正本との関係**：作業の進行と完了条件はGitHubの課題、採用した設計判断はADR、現在の実装状況は[実装状況](../../docs/status.md)が正本。本文書はそれらを一つにまとめた設計本文であり、課題・ADR・実装状況の代わりにはならない。本文書の記述だけで新しい受理・権限・製品資格を発行しない。
+- **対象範囲**：TEIのSource（`*.tei`・`*.sql`・`*.tei.md`）を、既存のエディタ・IDEの中で読む・診断する・定義へ移動する・参照を辿る。加えて、Scenario実行に対してブレークポイント・変数・ステップ実行に相当する観測を返す経路。最後に、既存のJava/C#プロジェクトへTEIを段階的に導入する方式。
+- **現在の結論**：段階E0（読み取り専用の言語サービス）は参照Adapterが動く。E3のJava併存方式だけは実行例で確かめた。E1（実IDEでの接続確認）・E2（変更提案の編集入口への接続）・委譲・生成・C#は未着手。デバッグに相当する段階は、既存のScenario/実行ログを読む形の設計候補までで、実装していない。
+- **何を主張しないか**：本文書は製品採用、Ownerの意味受理、実IDEでの検証完了、Java/C#統合の実証、任意クライアントとの互換性を主張しない。
+
+## 1. なぜ「既存開発環境」を入口にするか
+
+TEIは独自の常駐Hostを必須にしない。設計判断[ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md)は、CLI・MCP・HTTP・Web・Desktopが同じ型付きアプリケーション操作を使うと定め、[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)はTEI Hostを必要としない成果物の生成を扱う。開発者が普段使うエディタも、この「別のConsumer」の一つとして扱える。
+
+既存の[#3788](https://github.com/hat47x/tei-platform/issues/3788)は、保存前診断・参照移動・安全な改名を通常の編集入口へ接続する課題として、Eclipse Xtext/Sirius/GLSP、JetBrains MPS/IntelliJ、VS Code/LSP、Vim/Emacs系の比較を整理している。本文書はその比較結果をやり直さず、**実装と検証の順序**だけを定める。
+
+守る制約は三つある。
+
+1. **薄いAdapterに留める。** 第二のParser・Validator・Source Index・Canonical解釈を作らない。既存の`internal/operations`と`internal/workspace`を呼び、プロトコルの形へ変換するだけにする。
+2. **位置の正本はSource byteのまま。** [ADR-0004](../adr/0004-source-to-canonical-traceability.md)はbyte offsetを基準にすると定める。エディタの文字位置は境界で変換する。
+3. **読取りと書込みを分ける。** 診断・定義・参照・補完は読取り。改名・Code Actionの適用は既存のSource編集・共有受理の経路へ渡す。
+
+## 2. 段階構成
+
+段階は「動く」「試験だけ」「未実装」の三語で状態を書く（[NOW](../NOW.md)の変更の決まり4）。
+
+| 段階 | 内容 | 状態 | 受入の要旨 |
+| --- | --- | --- | --- |
+| **E0** 読み取り専用の言語サービス | 保存済みWorkspaceを読み、診断・definition・references・documentSymbol・hover・補完をLSPで返す参照Adapter | **動く**（参照Adapter。`tools/reference-lsp-readonly-adapter/`） | 実プロセスとのstdioハンドシェイクで診断と定義位置が返ること。CLIと同じ操作を呼び、第二の解釈を持たないこと |
+| **E1** 実IDEでの接続確認 | E0を一つの実クライアント（VS Code拡張、またはEclipse LSP4E）から起動し、同じ対象で同じ診断・定義を読む | **未実装** | 実クライアントの実画面で、CLIと同値の診断・定義が出ること。クライアント名・版・設定を記録する |
+| **E2** 変更提案の編集入口への接続 | 一件の論理識別子について参照集合・変更候補・影響を返し、適用は既存のSource編集・共有受理へ渡す | **未実装**（設計は[#3788](https://github.com/hat47x/tei-platform/issues/3788)のED-01〜09） | 参照集合を確定できないとき停止すること。適用範囲と復旧方法が分かること。改名の応答を受理済みSource変更と同一視しないこと |
+| **E3** 既存Java/C#プロジェクトへの導入 | 既存資産の隣にTEIのSourceを置き、段階的に意味へ写像する | **一部動く（Java併存のみ）**。`examples/legacy-java-adoption/`が、既存Javaコードを変更せずにTEIの検査とJavaの判定が一致することを実行で確かめる。委譲・生成・C#は未実装 | 既存ビルドを壊さずに併存できること。写像していない範囲を「未対応」として示すこと |
+| **D0** 実行観測のデバッグ相当 | Scenario実行の途中状態（どのStepの、どの規則が、どの値で、どう判定したか）を読む | **未実装**（設計候補、§4） | ブレークポイント相当は「そのStepで止める」ではなく「そのStepの観測を読む」として実装すること。実DBの状態を変更して止める機構は別の受入 |
+
+E0を先に置く理由は、E1以降のすべてがE0の応答を比較対象にするからである。E0が無いままIDE統合を始めると、IDE側の表示だけが先に進み、何を正しいとするかの基準が無くなる。
+
+## 3. 言語サービス（E0）
+
+### 3.1 何を既存に委ねるか
+
+| 能力 | 委譲先 |
+| --- | --- |
+| Workspaceの読み込み | `workspace.Load`・`workspace.LoadForValidation` |
+| Source Index（Subjectと出現位置） | `workspace.BuildSourceIndex` |
+| 意味の診断 | `operations.ValidateWorkspace` → `operations.WorkspaceValidationReportFrom` |
+| 構文の診断 | `workspace.LoadForValidation` が返す `*workspace.SourceErrors` |
+| Subjectの内容 | `operations.InspectSubject` |
+| 位置の算術 | `sourceindex.Position`・`PositionAt`・`OffsetAt` |
+
+Adapterが持つのはプロトコルの状態（開いている文書、版、Content-Lengthフレーミング）だけである。意味の判断は持たない。
+
+### 3.2 位置の契約
+
+[ADR-0004](../adr/0004-source-to-canonical-traceability.md)のbyte offsetを正本とし、LSPの境界で変換する。LSP 3.17以降は`initialize`の結果で`positionEncoding`を宣言できる。TEIのSource位置は有効なUTF-8に対してはUTF-8のコード単位と一致するため、Adapterは**`positionEncoding: "utf-8"`を宣言する**。
+
+宣言しないまま実装だけbyte基準にすると、LSP既定のUTF-16を前提にしたクライアントが非ASCII行で位置を取り違える。宣言することと、実装が実際にその単位で数えることは別の性質であり、両方を試験で固定する。
+
+UTF-16しか話さないクライアントとの整合は**未検証**である。検証しない限り、その組み合わせで正しいとは書かない。
+
+### 3.3 E0の受入で確かめること
+
+1. フレーミング（分割読み・連続メッセージ・ヘッダ大小文字・Content-Length欠落の拒否）。
+2. 版の単調性（古い版の変更で診断を再送しない）。
+3. 位置変換（マルチバイト・絵文字・CRLF・LF）。
+4. 実Workspaceに対する`definition`・`references`・`documentSymbol`が、同じ操作を直接呼んだ結果と一致すること。
+5. 診断が該当ファイルに位置付きで出ること。該当が無いファイルには空配列を送ること（クライアントが古い診断を消せるように）。
+6. 実プロセスとのstdioハンドシェイクで、上が実際に返ること。
+7. 補完が、**宣言済みSubjectのID接頭辞**に限って候補を返すこと。空の接頭辞では何も返さないこと。上限（100件）を超えないこと。返す`kind`が`documentSymbol`と同じ写像であること（同じSubject種別について二つの答えが食い違わないこと）。
+
+**確かめないこと**：実IDEでの表示、UTF-16クライアントとの整合、未保存バッファの意味解析、複数Workspaceの同時購読、インクリメンタル同期、意味・型に基づく補完、補完候補の自動適用。
+
+## 4. デバッグ（D0）
+
+### 4.1 「ブレークポイント」を何に置き換えるか
+
+TEIの実行は、Scenario・Driver・Hookの位相・規則の判定からなる。汎用のDAPを先に作らない。代わりに、**実行の各Stepが残した観測を、Stepの位置から引く**経路を検討する。
+
+| DAPの概念 | TEIでの対応候補 | 現在地 |
+| --- | --- | --- |
+| ブレークポイント | 指定したStep・規則・Source位置で、実行を止めずに、そのStepの観測を記録対象にする | 未実装 |
+| ステップ実行 | 実行計画のStepを一つずつ進め、各Stepの観測を返す | 未実装（`run-plan`の進捗記録は既にある） |
+| 変数 | そのStepで読んだ値・判定した値・未読（`not-fetched`）・値なし（NULL）を区別して返す | 既存の三値表現を再利用する候補 |
+| スタックトレース | Hookの位相・呼出した能力・規則の評価経路 | 一部は既存の実行記録にある |
+
+「実行を止める」を先に作らない理由は、実DBのトランザクションを開いたまま待つと、他の作業を止める危険が大きいからである。まず**止めずに観測を増やす**方向で作り、本当に停止が必要かを実測で判断する。
+
+### 4.2 受入の分離
+
+- 観測が返ること（読み取り）。
+- 観測が実DBの状態と一致すること（独立した再読取り）。
+- 停止・再開ができること（制御）。
+
+この三つを混ぜない。第一が出来ても第二・第三の証拠にはならない。
+
+## 5. 既存Java/C#プロジェクトへの導入（E3）
+
+### 5.1 前提として確認したこと
+
+この環境で確認した範囲では、**Javaは動く（Temurin 11.0.20.1）が、.NET SDKは入っていない**（`dotnet --list-sdks`が空、`dotnet --version`が失敗する）。したがってC#側の導入方式は、この環境では実行で確かめられない。実行できない検証を「動く」と書かない。
+
+TEI側には既にJava向けの生成物がある（`tools/reference-generator-selection/templates/`の`Main.java.tmpl`・`TeiFailure.java.tmpl`・`LineAmounts.java.tmpl`と、その選択試験）。C#/.NET側は[#4435](https://github.com/hat47x/tei-platform/issues/4435)が評価課題として存在するが、生成器は未実装である。
+
+### 5.2 導入の三方式と、選ぶ順序
+
+既存プロジェクトへ入れる方式は三つある。どれも「既存のビルドを壊さない」ことを先に確かめる。
+
+| 方式 | 何をするか | 既存資産への触れ方 | 向く場面 |
+| --- | --- | --- | --- |
+| **併存（隣に置く）** | 既存プロジェクトの隣にTEIのWorkspaceを置き、意味はTEIで書き、実行は既存コードのまま | 触らない | 最初の一歩。意味の記述だけを試す |
+| **委譲（境界を作る）** | 既存コードの一つの操作を、TEIのOperation/Providerとして宣言し、呼出しだけをTEI経由にする | 一つの入口だけ変える | 意味と実装の対応を確かめたい |
+| **生成（置き換える）** | TEIの契約からJava/C#のコードを生成し、既存の一部を置き換える | 置き換えた範囲の所有者が変わる | 定型部分が十分に大きい |
+
+この順序を飛ばさない。併存で意味が書けたことを確かめずに生成へ進むと、置き換えたコードと意味の対応を検証する基準が無い。
+
+### 5.3 併存方式の最小手順
+
+1. 既存プロジェクトのルートの隣に、`tei.workspace.yaml`と`semantic/`だけを持つWorkspaceを置く。既存のビルド定義（`pom.xml`・`build.gradle`・`*.csproj`）には触らない。
+2. 既存の一つの型（例：受注を表すクラス）を、TEIのDataとして書き写す。**既存コードから生成しない**。手で書き、既存との差分を人が確認する。
+3. 既存の一つの検査（例：数量が正であること）を、TEIのRuleとして書く。
+4. `tei validate`が通り、そのRuleの例が実装と一致することを確かめる。ここまでで**既存コードは一行も変わっていない**。
+5. 同じ検査を既存コード側でも実行し、両方の答えが一致することを確かめる。一致しない場合は、どちらが正しいかを人が決める。決めるまで生成へ進まない。
+6. 一致した検査だけを、次の段階（委譲）の候補にする。
+
+この手順の要点は、**写し書きの差分を消さないこと**である。既存コードからTEIを自動生成すると、既存の誤りもそのまま意味として受理される。手で書き、差分を見ることで、意味の側に何を採用したかが残る。
+
+**手順1〜5は、Javaについて実行例がある**（[`examples/legacy-java-adoption/`](../../examples/legacy-java-adoption/README.md)）。既存の`legacy.Order`と`legacy.QuantityCheck`を変更せず、TEI側の`legacy.order.quantity_positive`と、記載した規則から独立に計算した期待値と、実際のJavaの判定が一致することを、`javac`/`java`を起動する試験で確かめる。**手順6（委譲）と生成は未実装**である。
+
+### 5.4 C#側で先に確かめること
+
+この環境では.NET SDKが無いため、C#は設計のみである。実行する環境が用意できた時点で、次を順に確かめる。
+
+1. `dotnet build`が既存プロジェクトで通ること（TEIを入れる前の基準）。
+2. TEIのWorkspaceを隣に置いても、`dotnet build`の入力が変わらないこと。
+3. `TeiFailure`相当の失敗契約をC#へ写したとき、業務拒否と技術障害が別の軸で出ること（Java側の`TeiFailure.java.tmpl`と同じ四軸）。
+
+## 6. 現在地と次の一歩
+
+- **動く**：E0の参照Adapter（診断・definition・references・documentSymbol・hover・補完、stdio、起動時Workspace固定）。E3のJava併存例（`examples/legacy-java-adoption/`）。
+- **試験だけ**：E0の各能力は上の受入1〜7をテストと実プロセスで確認済み。ただし実IDE・UTF-16クライアント・複数Workspaceは未検証。Java併存例はjavac/javaが使える環境でのみ実行され、.NET SDKの無いこの環境ではC#側を確かめていない。
+- **未実装**：E1・E2・E3の委譲と生成・C#・D0。
+
+次の一歩はE1である。E0の応答を、実在する一つのクライアントから読む。VS Codeを使う場合、`positionEncoding`宣言を尊重する版かどうかを先に確かめ、尊重しない版なら位置のずれをnegative caseとして記録する。
+
+## 7. 関連
+
+- [#3788](https://github.com/hat47x/tei-platform/issues/3788) 保存前の診断・参照移動と安全な改名（E1/E2の正本）
+- [#1824](https://github.com/hat47x/tei-platform/issues/1824) TEI Studio（Wails第一候補のまま。LSPは別入口）
+- [#2513](https://github.com/hat47x/tei-platform/issues/2513) Java型付きLibrary生成
+- [#4435](https://github.com/hat47x/tei-platform/issues/4435) .NET/C# Target Generatorの評価
+- [ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md) 共通アプリケーションAPIと入口別Adapter
+- [ADR-0004](../adr/0004-source-to-canonical-traceability.md) SourceからCanonicalへのbyte基準の追跡
+- [ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md) TEI Hostを必要としない成果物
+- [`tools/reference-mcp-readonly-adapter/`](../../tools/reference-mcp-readonly-adapter/README.md) 同じ薄いAdapterの先例（MCP）
+- [`tools/reference-lsp-readonly-adapter/`](../../tools/reference-lsp-readonly-adapter/README.md) E0の実装

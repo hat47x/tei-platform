@@ -67,6 +67,8 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   **先頭のJSONが閉じていることで切詰めでないと判定**する。
   実測（2026-12-01、`session-3c915256`の9,434 result）: 旧判定821件 → 新判定22件。
   旧判定の大半は散文を「壊れたJSON」と誤認したもので、証拠がノイズになっていた
+- **承認の理由**: `approval/asked` の `reason` は**依頼者自身の説明**で、「なぜその権限が要るか」を述べる。実測（2026-12-01、`session-cb952526` の seq 425、**189バイト**）: `escalate sandbox to danger-full-access: Issue #2016の作業を隔離ブランチで進めるため、リポジトリの.git参照とworktree管理領域への書き込みが必要です。`**「承認された」だけを残すと、正当な昇格と説明できない昇格をレビューで区別できない。** `approvalEvidence` は `reason` とそのバイト数を記録し、`reason` が無い要求は `null` として残す（黙って落とすと「きれいな承認」に見える）
+- **権限変更の帰属**: セッション途中の `danger-full-access` 昇格は、3つのモードイベント（`permission/preset`・`sandbox/mode`・`approval/policy`）が**何が変わったか**を言うが、**誰が頼んだか**を言わない。実測（2026-12-01、`session-cb952526`）: seq 425 `approval/asked` → 426 `allowed-once`（1回の `worktree add`）、seq 434 `command/run` が `name: permission`・`source.kind: user`・args `danger-full-access`、435/436/437 で3つが同時に反転、438 でモデルへ通知。収集は `permissionCommands`（誰が・何を）・`approvalEvidence`（asked→decided の対と outcome）・`policyNotifications` を記録する。**モードの変化だけを残すと、レビューで「誰が許可したか」を言えない**
 - **prunerの再記録**: DSHの pruner が長い結果の中央を差し替えると、**同じ `msgId` の結果が2回記録される**（1回目は原長、2回目は `[... tool result middle pruned ...]` 入り）。実測（2026-12-01、`session-cb952526`）では**43 call id** が2件の結果を持ち、2件目は**先頭4,096文字と末尾1,024文字が同じ切断版**だった。収集は**最初の記録（完全版）を保持**し、同じidを `duplicateResultCallIds` として報告する（`callResultCountMatch` は false になる）。**「最後を保持」に変えると切り詰め版だけが残る**ので、`collect-session.test.mjs` がその向きを固定する。実測では `toolResults - toolCalls` が `duplicateResultCallIds` の件数と**5セッションすべてで一致**した（43=43・44=44・34=34・33=33・25=25）
 - **誤ったTool名**: 存在しないToolを呼ぶと `Error: unknown tool "X"` が返り、
   1往復を空費する。結果本文から名前を取り出し、`unknownToolNames` として

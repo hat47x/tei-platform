@@ -364,3 +364,17 @@ run-plan sales.monthly_close operations sales.close key sales.period.month concu
 - `-access-head` だけ渡す → 拒否（pin する記録が無い）。
 
 **示さないこと**: 全ハッシュを計算し直せる者による書き換えの検出。記録は改竄されないのではなく、**改竄が検出できる**だけです。
+
+### 実行前の判定を読める形にする（2026-12-02 追記）
+
+これまで、宣言した実行が**始まる前に**どう判定されるか（新規か、再開か、拒否か、どの操作の手前で止まるか）を、実行せずに読む手段がありませんでした。同じことを知るには実際に走らせるしかなく、その「走らせる」が本番の効果を起こしうる状態でした。判定だけを行う `execution.PreflightRun` と、それを返す `tei run-plan` を追加しました。
+
+- **判定は実行と同じコード**を使います。`runlog.Decide`、記録済み Step の飛ばし、`autonomy unattended` の停止条件（`PeriodPreconditions`・`EffectPreconditions` の合成）は `execution.RunPlan` と共通で、preflight 用の第二の規則は作りません。preflight が `start` と言い実行が `refuse` するなら、それはこの実装の欠陥です。
+- **何もしません**。操作を一つも実行せず、実行記録を書かず、業務データを読みません。`-run-log` は前回の試行記録を読むだけで、追記しません（試験 `TestPreflightWritesNothing` が固定）。
+- 操作ごとの状態は四語です。`settled`（前回の試行で終わっている）・`ready`（この試行で走る）・`blocked`（停止条件が実行前に拒否する）・`not-reached`（拒否または停止の後ろ）。拒否された実行は全操作が `not-reached` で、`ready` を混ぜません。
+- `journal` は三語です。`absent`（`-run-log` 未指定で状態が渡っていない）・`missing`（渡されたが、この実行キーの記録が無い）・`observed`（前回の記録を読んだ）。未指定を「前回が無い」と読み替えないために分けています。
+- `runnable` は**予約ではありません**。宣言から読んだ答えで、別のプロセスが先に開始することは防ぎません。この限界は `authorityLimits` に載せています。
+- `-input` は宣言された key を `name=value` で受けます。正規IDと末尾の局所名の両方を受け、**同じ key を二つの綴りで渡す**こと、**宣言にない名前**、**宣言された key への値の欠落**は拒否します。どれも別の実行キーを作るためです。
+- `-period-states`／`-period-state-file` は `tei periods` と同じ形で期間の実行時状態を渡します。`-run-log` は JSON Lines の実行記録を読みます。
+
+**動く（試験だけ）**: `internal/execution` の preflight 試験と `cmd/tei` の CLI 試験、`tools/repository-plan-check`。**まだ実データベースでの実行経路への接続はしていません**。`execution.RunPlan` を呼ぶ本番の呼び出し元は変わらず0件で、preflight も `ready` を返すだけで実行はしません。**この変更は、無人の実行を製品の実行経路へ繋いだことを意味しません。**

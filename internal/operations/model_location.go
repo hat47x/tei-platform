@@ -98,6 +98,25 @@ const (
 )
 
 // Link roles. They are the declared references the World already carries.
+//
+// Every entry names the field that holds the reference, so a reader can find the
+// declaration rather than infer a relation from two IDs that happen to match.
+// The set is closed. Every family index.Build emits into
+// SemanticDependencies/DeclaredDependencies has a role here, and an independent
+// test compares the two lists so a new declared reference cannot be added to
+// the index without this projection (model_location_link_families_test.go).
+// A family the World cannot carry a declaration for is still listed: it makes
+// an empty list mean "the declaration is absent", not "the family was never
+// walked".
+//
+// The first six families were the whole set until 2026-12-02. They left the
+// rule side of the model one-directional: a rule that constrains
+// `sales.order_line.quantity` produced a link from the rule and none into the
+// attribute, so `model locate` on the attribute answered "nothing references
+// this" while `trace` on the same subject answered two rows. An empty list was
+// therefore read as "no rule constrains this attribute". The remaining families
+// below close that gap; they are the same declared fields index.Build already
+// walks, so the answer cannot disagree with trace about one snapshot.
 const (
 	LinkRoleRelationTarget    = "relation-target"
 	LinkRoleAttributeType     = "attribute-type"
@@ -105,7 +124,70 @@ const (
 	LinkRolePatternRelation   = "pattern-relation"
 	LinkRolePatternQuery      = "pattern-query"
 	LinkRolePatternCapability = "pattern-capability"
+
+	// LinkRoleValidationAttribute is a rule's constrained attribute
+	// (Validation.Attribute). The reported element for an attribute is the rule.
+	LinkRoleValidationAttribute = "validation-attribute"
+	// LinkRoleValidationRelation is a rule's constrained relation
+	// (Validation.Relation), e.g. relation-unique rules.
+	LinkRoleValidationRelation = "validation-relation"
+	// LinkRoleValidationCompared is the second attribute a rule compares
+	// against (Validation.Compared); not-after and required-if rules use it.
+	LinkRoleValidationCompared = "validation-compared"
+	// LinkRoleValidationGroupBy is the attribute a rule groups rows by
+	// (Validation.GroupBy); no-overlap rules use it.
+	LinkRoleValidationGroupBy = "validation-group-by"
+	// LinkRoleCapabilityInput is a capability's declared input type
+	// (Capability.Inputs[].Type).
+	LinkRoleCapabilityInput = "capability-input"
+	// LinkRoleCapabilityOutput is a capability's declared output type
+	// (Capability.Output).
+	LinkRoleCapabilityOutput = "capability-output"
+	// LinkRoleCapabilityOutcome is a capability's outcome payload
+	// (Capability.Outcomes[].Payload).
+	LinkRoleCapabilityOutcome = "capability-outcome"
+	// LinkRoleTypeUnderlying is a derived type's base type (Type.Underlying).
+	LinkRoleTypeUnderlying = "type-underlying"
+	// LinkRoleApplicationSemantic is an application's declared namespace use
+	// (Application.SemanticUses).
+	LinkRoleApplicationSemantic = "application-semantic"
+	// LinkRoleApplicationValidation is an application's declared rule use
+	// (Application.Validations).
+	LinkRoleApplicationValidation = "application-validation"
+	// LinkRoleRelationKeySource and LinkRoleRelationKeyTarget are the two
+	// attributes of one relation key mapping (Relation.Keys[]).
+	LinkRoleRelationKeySource = "relation-key-source"
+	LinkRoleRelationKeyTarget = "relation-key-target"
 )
+
+// linkRoleList is the closed vocabulary of LinkRole values, in declaration
+// order. LinkRoleValues() returns a copy so a consumer cannot reorder the
+// package's own list.
+var linkRoleList = []string{
+	LinkRoleRelationTarget,
+	LinkRoleAttributeType,
+	LinkRolePatternData,
+	LinkRolePatternRelation,
+	LinkRolePatternQuery,
+	LinkRolePatternCapability,
+	LinkRoleValidationAttribute,
+	LinkRoleValidationRelation,
+	LinkRoleValidationCompared,
+	LinkRoleValidationGroupBy,
+	LinkRoleCapabilityInput,
+	LinkRoleCapabilityOutput,
+	LinkRoleCapabilityOutcome,
+	LinkRoleTypeUnderlying,
+	LinkRoleApplicationSemantic,
+	LinkRoleApplicationValidation,
+	LinkRoleRelationKeySource,
+	LinkRoleRelationKeyTarget,
+}
+
+// LinkRoleValues returns the closed set of link role values.
+func LinkRoleValues() []string {
+	return append([]string(nil), linkRoleList...)
+}
 
 // LocateWorkspace loads the Workspace once and answers the location of one
 // subject. The catalog and the links are read from that single load, so the
@@ -211,11 +293,13 @@ func LocateInCatalog(catalog ModelCatalog, world ir.World, subject sourceindex.S
 		Incoming:               []ModelLocationLink{},
 		Limit:                  limit,
 		Coverage: ModelLocationCoverage{
-			Derived: []string{
-				"containment",
-				LinkRoleRelationTarget, LinkRoleAttributeType,
-				LinkRolePatternData, LinkRolePatternRelation, LinkRolePatternQuery, LinkRolePatternCapability,
-			},
+			// Derived names what the answer walks, not what the World declares.
+			// "containment" is the catalog's parent relation; the rest are the
+			// link roles declaredLinks emits. They are listed here one by one
+			// rather than as a count, so adding a family to declaredLinks
+			// without advertising it fails the family test instead of quietly
+			// widening the promise.
+			Derived: append([]string{"containment"}, LinkRoleValues()...),
 			NotDerived: []string{
 				"business-event-flow",
 				"lifecycle-state-transition",
@@ -312,8 +396,16 @@ func boundedSlice(entries []ModelCatalogEntry, limit int) ModelLocationSlice {
 // subjects. The target kind comes from the field that holds the reference, so
 // a relation target is looked up as Data and a pattern's query as a Query; an
 // ID that does not exist under that kind is reported with Resolved=false.
+//
+// The walk covers the same declared fields index.Build turns into
+// SemanticDependencies/DeclaredDependencies, so this answer and `trace` cannot
+// disagree about whether one snapshot declares a reference. What it does NOT do
+// is infer a reference that is not written: a rule constrains an attribute
+// because Validation.Attribute says so, not because the attribute name appears
+// in the rule's symbol.
 func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEntry) []ModelLocationLink {
 	var links []ModelLocationLink
+	kinds := newDeclaredKindIndex(world)
 	add := func(role string, from sourceindex.Subject, toKind, toID string) {
 		if toID == "" {
 			return
@@ -323,18 +415,58 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 		links = append(links, ModelLocationLink{Role: role, From: from, To: to, Resolved: resolved})
 	}
 	for _, ns := range world.Semantics {
+		for _, typ := range ns.Types {
+			add(LinkRoleTypeUnderlying, sourceindex.Subject{Kind: "semantic-type", ID: string(typ.ID)},
+				"semantic-type", string(typ.Underlying))
+		}
 		for _, data := range ns.Data {
 			for _, attr := range data.Attributes {
 				add(LinkRoleAttributeType, sourceindex.Subject{Kind: "semantic-attribute", ID: string(attr.ID)},
 					"semantic-type", string(attr.TypeRef))
 			}
 			for _, rel := range data.Relations {
-				add(LinkRoleRelationTarget, sourceindex.Subject{Kind: "semantic-relation", ID: string(rel.ID)},
-					"semantic-data", string(rel.Target))
+				relSubject := sourceindex.Subject{Kind: "semantic-relation", ID: string(rel.ID)}
+				add(LinkRoleRelationTarget, relSubject, "semantic-data", string(rel.Target))
+				for _, key := range rel.Keys {
+					add(LinkRoleRelationKeySource, relSubject, "semantic-attribute", string(key.SourceAttribute))
+					add(LinkRoleRelationKeyTarget, relSubject, "semantic-attribute", string(key.TargetAttribute))
+				}
+			}
+		}
+		for _, validation := range ns.Validations {
+			// A rule is read from the attribute it constrains. Reporting the
+			// edge in one direction only made the attribute answer "nothing
+			// references this" while the rule answered the attribute, so a
+			// reader looking for "which rules constrain this field" had to
+			// enumerate every rule and filter (2026-12-02).
+			rule := sourceindex.Subject{Kind: "semantic-validation", ID: string(validation.ID)}
+			add(LinkRoleValidationAttribute, rule, "semantic-attribute", string(validation.Attribute))
+			add(LinkRoleValidationRelation, rule, "semantic-relation", string(validation.Relation))
+			add(LinkRoleValidationCompared, rule, "semantic-attribute", string(validation.Compared))
+			add(LinkRoleValidationGroupBy, rule, "semantic-attribute", string(validation.GroupBy))
+		}
+		for _, capability := range ns.Capabilities {
+			capSubject := sourceindex.Subject{Kind: "semantic-capability", ID: string(capability.ID)}
+			// An input parameter names a type; two parameters of the same type
+			// are two declarations and one edge would drop the name, so the
+			// edge is per type. The parameter name is not a catalog subject.
+			for _, input := range capability.Inputs {
+				add(LinkRoleCapabilityInput, capSubject, kinds.kind(string(input.Type)), string(input.Type))
+			}
+			add(LinkRoleCapabilityOutput, capSubject, kinds.kind(string(capability.Output)), string(capability.Output))
+			for _, outcome := range capability.Outcomes {
+				add(LinkRoleCapabilityOutcome, capSubject, kinds.kind(string(outcome.Payload)), string(outcome.Payload))
 			}
 		}
 	}
 	for _, app := range world.Applications {
+		appSubject := sourceindex.Subject{Kind: "application", ID: string(app.ID)}
+		for _, use := range app.SemanticUses {
+			add(LinkRoleApplicationSemantic, appSubject, "semantic", string(use))
+		}
+		for _, validation := range app.Validations {
+			add(LinkRoleApplicationValidation, appSubject, "semantic-validation", string(validation))
+		}
 		for _, pattern := range app.Patterns {
 			from := sourceindex.Subject{Kind: "application-pattern", ID: string(pattern.ID)}
 			add(LinkRolePatternData, from, "semantic-data", string(pattern.Data))
@@ -344,6 +476,60 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 		}
 	}
 	return links
+}
+
+// declaredKindIndex answers "which catalog kind does this ID name" in one pass
+// over the World. It exists because a capability's input/output/outcome payload
+// may name a type (the common case) or a data element, and the canonical writer
+// cannot tell the two apart by their text.
+//
+// A rescan per payload would be quadratic in the size of the World for a model
+// with many capabilities; this indexes once. An ID that names BOTH a type and a
+// data element is recorded as ambiguous rather than resolved to whichever the
+// scan met first, because picking one would silently retarget a declared
+// payload.
+type declaredKindIndex map[string]string
+
+// declaredKindAmbiguous marks an ID that names more than one kind in this World.
+// It is not a catalog kind, so a link to it carries Resolved=false.
+const declaredKindAmbiguous = "ambiguous"
+
+func newDeclaredKindIndex(world ir.World) declaredKindIndex {
+	index := declaredKindIndex{}
+	add := func(kind, id string) {
+		if id == "" {
+			return
+		}
+		previous, seen := index[id]
+		if seen && previous != kind {
+			index[id] = declaredKindAmbiguous
+			return
+		}
+		index[id] = kind
+	}
+	for _, ns := range world.Semantics {
+		for _, typ := range ns.Types {
+			add("semantic-type", string(typ.ID))
+		}
+		for _, data := range ns.Data {
+			add("semantic-data", string(data.ID))
+		}
+	}
+	return index
+}
+
+// kind reports the kind an ID names. "semantic-type" is the fallback for an ID
+// this World does not declare under either kind: it is the kind the generators
+// name for a payload, and the caller marks the resulting link Resolved=false, so
+// the fallback never claims a resolution it did not find.
+func (i declaredKindIndex) kind(id string) string {
+	if id == "" {
+		return ""
+	}
+	if kind, ok := i[id]; ok {
+		return kind
+	}
+	return "semantic-type"
 }
 
 func sortLinks(links []ModelLocationLink) {
