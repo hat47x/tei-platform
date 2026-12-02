@@ -28,6 +28,11 @@ operator class_of_member:
 
 operator rate_for_amount:
   takes purchase_amount: number
+
+operator rate_for_group:
+  takes a: text
+  takes b: text
+  takes n: number
 ` + "```\n"
 
 const decisionNativeSource = `namespace sales
@@ -325,4 +330,41 @@ func decisionCodesOf(diagnostics []workspace.ProjectedDiagnostic) []string {
 		out = append(out, diagnostic.Diagnostic.Code)
 	}
 	return out
+}
+
+func TestDecisionTableGapKeepsDistinctTextTuples(t *testing.T) {
+	markdown := `<!-- tei: decision of sales.rate_for_group unique -->
+| a | b | n | answer |
+| --- | --- | --- | --- |
+| "x;b=y" | "z" | 0 ..< 10 | 0 |
+| "x" | "y;b=z" | 10 ..< 20 | 1 |
+| "x;b=y" | "z" | 20 .. | 2 |
+`
+	loaded, err := workspace.Load(writeDecisionWorkspace(t, markdown))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.DecisionTables) != 1 {
+		t.Fatalf("decision tables = %d, want one", len(loaded.DecisionTables))
+	}
+	var found bool
+	for _, finding := range workspace.AnalyzeDecisionTable(loaded.DecisionTables[0]) {
+		if finding.Kind == workspace.DecisionFindingOverlap {
+			t.Fatalf("different groups cannot overlap: %+v", finding)
+		}
+		if finding.Kind != workspace.DecisionFindingGap || len(finding.Witness) != 3 ||
+			finding.Witness[0].Value != `"x;b=y"` {
+			continue
+		}
+		if found || finding.Witness[0].Input != "a" ||
+			finding.Witness[1].Input != "b" || finding.Witness[1].Value != `"z"` ||
+			finding.Witness[2].Input != "n" || finding.Witness[2].Value != "15" ||
+			decisionRowKeys(finding.Rows) != "1,3" || len(finding.Ranges) != 2 {
+			t.Fatalf("wrong witness or source rows for the gap: %+v", finding)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatal("rows 1 and 3 leave n=15 uncovered; row 2 belongs to another text tuple")
+	}
 }
