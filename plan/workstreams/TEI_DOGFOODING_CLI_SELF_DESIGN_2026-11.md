@@ -5010,3 +5010,45 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 ### 位置付け
 
 **「存在する」と「使う」の区別を、行の3つの状態欄・totals の3つの数・reasonCodes の `env-not-selected`・impact の狭まり、の4層で実測した回**である。特に `impact` が `unknown` から `no-data-access` に**下がる**のは、未知を未知のままにしないという方針が実装されている証拠だった。
+
+## 132. 第131ラウンド（2026-12-02）: knowledge-review-plan は、見つからないsubjectでも計画を返し、その欠落を明示する
+
+未使用の面 `knowledge-review-plan` を使い、**計画コマンドが何を拒否し、何を通すか**を検証した。**欠陥は見つからなかった。** 生出力は[第131ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND131_REVIEW_PLAN_FAIL_OPEN_2026-12-02/README.md)にある。
+
+### 引数の拒否は名指し
+
+| 入力 | exit | message |
+| --- | --- | --- |
+| 引数なし | 2 | `requires -workspace and does not accept -world` |
+| `-workspace` のみ | 2 | `requires -subject-kind and -subject-id` |
+| `-world` を渡す | 2 | `does not accept -world` |
+
+### 存在しないsubjectにも ok:true を返す — ただし欠落を明示する
+
+| 入力 | ok | reviewSequence | unresolved |
+| --- | --- | --- | --- |
+| `kind=frobnicate` / `id=sales.order` | **true** | 7段 | `["source-reference-unavailable"]` |
+| `kind=semantic-data` / `id=no.such.subject` | **true** | 7段 | `["semantic-element-not-found-in-derived-index", "source-reference-unavailable"]` |
+| `kind=semantic-data` / `id=sales.order`（実在） | true | **11段** | **null** |
+
+**これは欠陥ではなく熟慮された設計である。**
+
+1. **計画は計画であり、変更ではない。** 存在しないsubjectでも計画は立てられる（対象が無いことを確かめるのも計画の一部）。
+2. **`unresolved` が欠落を名指しする。** `semantic-element-not-found-in-derived-index` は「派生索引にその要素が無い」と明言する。**黙って空の計画を返していない。**
+3. **`reviewSequence` が 11段 → 7段に短くなる。** 実在しないので確認できる段が減ったことが**長さで判る**。
+
+### 12の停止規則と11段の確認手順
+
+実在するsubjectの計画は12の `stopRules` を運ぶ。特に `do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence` が、**上の「存在しないsubject」の扱いを正当化している**。「無い」を「否定の証拠」にしない、と自分で規則に書いている。
+
+11段の確認手順は各段が「何を見るか」を名指しし、段10は `form-minimum-semantic-delta-proposal-without-inventing-missing-meaning` と、**段名自体に「欠けた意味を発明しない」を含む。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.2-astra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「存在しない対象に ok:true を返すのは欠陥か」を実測した回**である。最初は欠陥と疑った。**実際は、`unresolved` で欠落を名指しし、段数を減らし、`do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence` という停止規則で裏付けられた、意図的な設計だった。**
+
+**教訓は「ok:true は成功とは限らない。何を返しているかを読む」**である。`ok` だけを見て判定していたら、私は誤って起票していた。
