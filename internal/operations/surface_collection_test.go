@@ -14,7 +14,8 @@ import (
 // declared capability that updates the header and accepts the detail.
 func collectionTestWorld(declareCapability bool) ir.World {
 	header := semantic.Data{
-		ID: "sales.order",
+		ID:     "sales.order",
+		Symbol: "Order",
 		Attributes: []semantic.Attribute{
 			{ID: "sales.order.order_id", Symbol: "orderId", TypeRef: "std.identifier", Required: true},
 			{ID: "sales.order.status", Symbol: "status", TypeRef: "std.code"},
@@ -31,7 +32,8 @@ func collectionTestWorld(declareCapability bool) ir.World {
 		}},
 	}
 	detail := semantic.Data{
-		ID: "sales.order_line",
+		ID:     "sales.order_line",
+		Symbol: "OrderLine",
 		Attributes: []semantic.Attribute{
 			{ID: "sales.order_line.order_line_id", Symbol: "orderLineId", TypeRef: "std.identifier", Required: true},
 			{ID: "sales.order_line.line_number", Symbol: "lineNumber", TypeRef: "std.integer", Required: true},

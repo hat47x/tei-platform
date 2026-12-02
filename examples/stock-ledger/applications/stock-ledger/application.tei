@@ -1,0 +1,13 @@
+application stock_ledger {
+    uses semantic stock
+    uses validation stock.warehouse.stock.sku_unique
+    uses validation stock.stock_item.on_hand_non_negative
+
+    database stock {
+        target stock_core
+        access read-write
+        requires {
+            contract stock_core.stock_item ^1
+        }
+    }
+}

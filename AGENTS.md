@@ -1,6 +1,6 @@
 # TEI開発エージェント共通規約
 
-Codex・Claude Code・DSH・Step Codeなど、すべての開発エージェントが最初に読む入口です。ここには常に守る規則と参照先を置き、製品仕様、個別手順、モデル情報は複製しません。
+Codex・Claude Code・DSHなど、すべての開発エージェントが最初に読む入口です。ここには常に守る規則と参照先を置き、製品仕様、個別手順、モデル情報は複製しません。
 
 ## 着手前に確認すること
 
@@ -31,7 +31,7 @@ Codex・Claude Code・DSH・Step Codeなど、すべての開発エージェン�
 | 実PostgreSQLの試験をローカルで実行する | [ローカル実行手順](docs/postgres-local-suites.md)（使い捨てDB・DSN・試験名・SKIPの確認） |
 | Web・Studio・CSS・Wails | [作業ガイド §4](docs/agent-development-guide.md#4-webstudiocssの実装規約)、[Web標準UI設計](plan/design/WEB_STANDARD_COMPONENT_AND_AGENT_HARNESS_2026-11.md) |
 | DSH・他セッション参照・仕様循環・三要素分析 | [作業ガイド §6](docs/agent-development-guide.md#6-ai協業と作業別ガイド) |
-| AI委任・レビュー・エスカレーション・Step Code | [ロール委任運用ガイド](tools/reference-external-role-dispatcher/AGENT_ROLE_AND_STEP_CODE_OPERATIONS.md) |
+| AI委任・レビュー・エスカレーション | [ロール委任運用ガイド](tools/reference-external-role-dispatcher/AGENT_ROLE_AND_HARNESS_OPERATIONS.md) |
 | 文書・命名・公開・最終報告 | [文書品質](docs/documentation-quality.md)、[命名規則](docs/naming.md)、[作業ガイド §7](docs/agent-development-guide.md#7-文書と最終報告) |
 | 個別タスクの手順 | 対象ディレクトリのREADME、関連する `skills/`、権限のある場合は非公開のエージェントスキル |
 

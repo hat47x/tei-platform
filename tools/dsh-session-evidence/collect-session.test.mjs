@@ -534,3 +534,111 @@ test("full pipeline over a 3-frame synthetic log on disk", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A long tool result can be recorded TWICE under the same message id: once at its
+// original length, then again after DSH's pruner replaced its middle
+// (`[... tool result middle pruned ...]`). Measured on a real session
+// (2026-12-01, session-cb952526): 43 call ids had two result records, and the
+// second was the pruned copy, sharing head and tail with the first. The
+// collector keeps the FIRST record and reports the id under
+// `duplicateResultCallIds`, so the complete text survives. This test pins that,
+// because "keep the last" would silently keep the pruned half.
+test("a pruner re-emission of one result is a duplicate and the first copy is kept", () => {
+  const callId = "call_pruned_0001";
+  const head = "A".repeat(4096);
+  const tail = "B".repeat(1024);
+  const full = head + "MIDDLE-THAT-WILL-BE-PRUNED" + tail;
+  const pruned = head + "\n\n[... tool result middle pruned ...]\n\n" + tail;
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, callId, "pwsh", JSON.stringify({ command: "echo hi" }))
+    + toolResultEvent(3, 1, 1, callId, full)
+    + toolResultEvent(5200, 1, 1, callId, pruned)
+    + ev({ type: "turn/end", seq: 5201, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.counts.toolCalls, 1);
+  assert.equal(out.counts.toolResults, 2);
+  assert.deepEqual(out.pairing.duplicateResultCallIds, [callId]);
+  assert.equal(out.pairing.callResultCountMatch, false);
+  // The kept text is the complete one, not the pruned re-emission.
+  const row = out.calls.find((c) => c.callId === callId);
+  assert.ok(row, "the call row is missing");
+  assert.equal(row.resultBytes, Buffer.byteLength(full, "utf8"));
+});
+
+// A mid-session privilege change must be attributable. The three mode events say
+// what changed, but not who asked for it or what the change was. Measured on
+// session-cb952526 (2026-12-01): seq 434 command/run with name "permission",
+// source.kind "user" and args " danger-full-access" flips all three modes at
+// 435/436/437, and 438 tells the model the policy changed. This test pins the
+// attribution so a collector change that drops `command/run` cannot leave the
+// modes unexplained.
+test("a privilege change records who asked for it and what they asked for", () => {
+  const log = SESSION_HEADER
+    + ev({
+      type: "command/run", seq: 434, time: 1794000000000 + 434,
+      data: {
+        commandId: "cmd-synthetic-1", name: "permission", args: " danger-full-access",
+        source: { kind: "user" },
+      },
+    })
+    + ev({ type: "permission/preset", seq: 435, data: { preset: "danger-full-access" } })
+    + ev({ type: "sandbox/mode", seq: 436, data: { mode: "danger-full-access" } })
+    + ev({ type: "approval/policy", seq: 437, data: { policy: "never" } })
+    + ev({
+      type: "agent/inbox/spliced", seq: 438,
+      data: { target: "next-step", inserted: [{ content: [{ type: "text", text: "The approval policy changed" }] }] },
+    })
+    + ev({ type: "turn/end", seq: 439, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // The three modes still read as before.
+  assert.equal(out.sandboxModes.length, 1);
+  assert.equal(out.sandboxModes[0].mode, "danger-full-access");
+
+  // The attribution is new: who asked, and for what.
+  assert.equal(out.permissionCommands.length, 1);
+  const cmd = out.permissionCommands[0];
+  assert.equal(cmd.seq, 434);
+  assert.equal(cmd.name, "permission");
+  assert.equal(cmd.args, "danger-full-access");
+  assert.equal(cmd.sourceKind, "user", "the request must be attributed to the user");
+
+  // The notification that the policy changed is recorded too.
+  assert.equal(out.policyNotifications.length, 1);
+  assert.equal(out.policyNotifications[0].target, "next-step");
+});
+
+// An approval for one call is recorded as a pair: asked, then decided.
+test("an approval is recorded as asked then decided with its outcome", () => {
+  const log = SESSION_HEADER
+    + ev({
+      type: "approval/asked", seq: 425,
+      data: { id: "approval-synthetic-1", toolName: "pwsh", callId: "call_approval_1" },
+    })
+    + ev({
+      type: "approval/decided", seq: 426,
+      data: { id: "approval-synthetic-1", outcome: "allowed-once" },
+    })
+    + ev({ type: "turn/end", seq: 427, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.approvalEvidence.length, 2);
+  assert.deepEqual(
+    out.approvalEvidence.map((a) => a.phase),
+    ["asked", "decided"],
+  );
+  assert.equal(out.approvalEvidence[0].toolName, "pwsh");
+  assert.equal(out.approvalEvidence[0].callId, "call_approval_1");
+  assert.equal(out.approvalEvidence[1].outcome, "allowed-once");
+  // The two records share the approval id, so a reader can pair them.
+  assert.equal(out.approvalEvidence[0].approvalId, out.approvalEvidence[1].approvalId);
+});
+
+// A permission command that names something other than a preset is not recorded
+// as a privilege change: only `name === "permission"` is judged.
+test("commands that are not permission changes are not attributed as ones", () => {
+  const log = SESSION_HEADER
+    + ev({ type: "command/run", seq: 10, data: { commandId: "c1", name: "clear", args: "" } })
+    + ev({ type: "turn/end", seq: 11, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.permissionCommands.length, 0);
+});
