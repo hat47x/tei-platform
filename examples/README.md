@@ -16,8 +16,10 @@
 | 4 | [最初のプラグインを手で足す](first-plugin/README.md) | Goだけ | プラグインの宣言を一つ足し、環境から選び、固定情報と実行計画へ届かせる。外したとき・二つ置いたときの拒否も見る |
 | 5 | [外部プロセスとして動くプラグイン](process-plugin/README.md) | GoとOSのプロセス | プラグインを子プロセスとして起動し、標準入出力で一往復する。空白を含む引数の境界が保たれる |
 | 6 | [実行中の処理の引き継ぎ](runtime-reattach/README.md) | Goだけ | 処理を別の実行環境へ引き継ぎ、古い実行環境からの操作が拒否される |
-| 7 | [汎用データソース・ワークベンチ用の独立合成Fixture](data-source-workbench/README.md) | Goだけ（試験のみ） | 独立した期待値と合成入力。**実際のデータベースでの合否は未実施** |
-| 8 | [在庫台帳（stock-ledger）の業務モデル](stock-ledger/README.md) | Go と PostgreSQL | 受注とは別の業務を既存の宣言機構だけで実DBから読む。手持ち・引当の現在高、入出庫の記録、棚卸の実測数量を既存のRuleとOperationで表す |
+| 7 | [ETL・Batch の最初の縦断例](etl-first-slice/README.md) | Goだけ | 固定TSVをFilter→Convert→Aggregateし、独立した期待ファイルと完全一致する出力を出す。落ちた行は理由つきで残る |
+| 8 | [既存Javaプロジェクトの隣に置く](legacy-java-adoption/README.md) | GoとJDK | 既存コードを変えずに、型と検査をTEIの意味として写し、両方の答えが一致することを確かめる |
+| 9 | [汎用データソース・ワークベンチ用の独立合成Fixture](data-source-workbench/README.md) | Goだけ（試験のみ） | 独立した期待値と合成入力。**実際のデータベースでの合否は未実施** |
+| 10 | [在庫台帳（stock-ledger）の業務モデル](stock-ledger/README.md) | Go と PostgreSQL | 受注とは別の業務を既存の宣言機構だけで実DBから読む。手持ち・引当の現在高、入出庫の記録、棚卸の実測数量を既存のRuleとOperationで表す |
 
 ## 例ごとの状態の読み方
 
