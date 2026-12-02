@@ -161,6 +161,24 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 **実装中に捕捉した誤り**：期限ちょうどを期限切れと期待する試験を書いたが、30秒のskewの内側なので実装が正しく受理した。**試験側の期待が誤り**であり、実装は変えずに試験を直し、skewの境界ちょうどを別途固定した。
 
+### 3.6 JWS署名検証 — `oidcjws/verify.go`
+
+`oidcclaim` はclaimの意味を照合するが、署名は検証しない。`oidcjws` は「そのclaimが主張された発行者の鍵で署名されているか」だけを確かめる。二つを一つの関数にまとめないのは、署名の失敗とclaimの不一致で、利用者・運用者へ伝える意味も調べる場所も違うためである。呼出順は `Parse` → `Verify`（署名）→ `oidcclaim.Verify`（claim）。
+
+| 規則 | 内容 | 何を防ぐか |
+| --- | --- | --- |
+| 受理するalg | `RS256/384/512`・`ES256/384/512`・`EdDSA` の7つだけ | `none`・`HS256`・`PS256` を拒否。alg confusion |
+| algの選択 | 対応表はパッケージが持ち、呼出側から変えられない | 呼出側の設定で弱いalgを有効化する |
+| `kid` | 完全一致。空`kid`の鍵を`kid`付きトークンへ適用しない | 鍵の取り違え |
+| `kid`一致・`alg`不一致 | 署名を試さず `ReasonKeyAlgMismatch` で拒否 | 署名方式の取り違え |
+| `crit` | 一つでもあれば拒否（どの拡張も理解しない） | 理解できない拡張を無視して意味を変える |
+| ECDSAの曲線 | algと曲線の対応を検証（ES256はP-256のみ） | ハッシュ長と曲線の不整合 |
+| 鍵の型 | algと型が合わなければ `ReasonKeyTypeMismatch` | 型違いを「署名不一致」に丸める |
+
+**拒否と実行エラーを分ける。** 鍵集合が空なのは配備の不備（実行エラー）であり、トークンの拒否ではない。
+
+**変異試験で見つけた試験の穴。** RSAの署名検証を無効化する変異（`err != nil && false`）を入れても**全試験が通った**。RSAの「署名が合わない」経路を試験していなかったためである。`TestVerifyRejectsABadRSASignature` と `TestVerifyRejectsABadECDSASignature` を足した後、同じ変異が試験で捕捉されることを確認した。**署名検証の試験は、正しい署名が通ることと壊れた署名が落ちることを対で持たなければ意味がない** — 片方だけでは、検証を丸ごと外しても緑になる。これは本スライスで最も重要な発見である。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -191,7 +209,8 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 ## 5. 未確認・未実装（NOT RUN / NOT ACCEPTED）
 
-- **署名検証**、JWKSの取得・更新・失効、Discovery、Authorization Code + PKCE、state/nonce、redirect URI。`oidcclaim`（§3.5）は**claimの照合だけ**を行い、署名を検証しない。**実IdPは未接続**。
+- **JWKSの取得・更新・失効伝播**、Discovery、Authorization Code + PKCE、state/nonce、redirect URI。署名検証は`oidcjws`（§3.6）で実装したが、**鍵集合は配備が与える**。JWKSから自動取得しない。**実IdPは未接続**。
+- **鍵が現在Trustされているかの判断**。`oidcjws` は署名が正しいことだけを言い、鍵の採用可否は呼出側のPolicyが決める。鍵の失効・更新の猶予は [#5840](https://github.com/hat47x/tei-platform/issues/5840) のOwner。
 - SAML Assertionの署名・Audience・Recipient・InResponseTo・Replay検証。**未実装**。
 - 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付け同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
 - 結び付けの**永続化**。`postgres.Provider`（1表＋部分一意索引＋CHECK制約）を追加し、**実PostgreSQL 16のCIで6件PASSした**（§3.4）。ただし単一プロセス・使い捨てスキーマ・1Hostの実行であり、複数Host間の排他、配備の移行手順への組み込み、長期運用での索引保守は**NOT RUN**。
