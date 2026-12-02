@@ -26,6 +26,21 @@ import (
 // TriNo: the rows that were read contain a counterexample.
 // TriMaybe: whether the rows that were read hold the rule depends on a value
 // that was not read.
+//
+// Tri is the three-valued logic of "every completion of what was not read
+// agrees" (decision sections 6 and 15.2): an answer is TriYes when the rule
+// holds under every completion of the unread part, TriNo when it fails under
+// every completion, and TriMaybe when the completions disagree. The operators
+// below are that definition's truth tables, and TriAnd, TriOr and TriNot are
+// the operations of the three-element Kleene algebra over TriYes, TriNo and
+// TriMaybe. They are kept together because a row implementation that combines
+// two answers must combine them the way the "every completion agrees" rule
+// does, not in a second, locally chosen way.
+//
+// The two "certain" answers are the truth values and TriMaybe is "not known
+// yet". The algebra is the Kleene one rather than a fourth "contradiction"
+// value: a rule that is both certainly satisfied and certainly refuted is not
+// a third kind of answer, it is an answer that cannot be answered.
 type Tri int
 
 const (
@@ -44,6 +59,58 @@ func TriAnd(a, b Tri) Tri {
 		return TriYes
 	}
 	return TriMaybe
+}
+
+// TriOr combines two answers of which at least one must hold. One certain
+// answer that holds settles it; it is certain only when both are certain.
+//
+// It is the dual of TriAnd: TriOr(a, b) is TriNot(TriAnd(TriNot(a),
+// TriNot(b))). It is stated in its own terms rather than through TriNot
+// because that is the truth table an author checks against the rule's
+// meaning.
+func TriOr(a, b Tri) Tri {
+	switch {
+	case a == TriYes || b == TriYes:
+		return TriYes
+	case a == TriNo && b == TriNo:
+		return TriNo
+	}
+	return TriMaybe
+}
+
+// TriNot negates an answer. A counterexample to the negation is a reason for
+// the positive answer, so TriYes and TriNo swap and "not known yet" stays
+// "not known yet": negating an answer nobody could settle does not settle it.
+func TriNot(a Tri) Tri {
+	switch a {
+	case TriYes:
+		return TriNo
+	case TriNo:
+		return TriYes
+	default:
+		return TriMaybe
+	}
+}
+
+// TriFold combines the answers of the rows of one relation under the operator
+// that joins them, starting from identity.
+//
+// The fold is left to right, so every row is visited and the result never
+// depends on where in the column a particular row appears (decision section
+// 8.1). TriAnd and TriOr are both associative, so the answer does not depend
+// on the grouping either.
+//
+// A row implementation must use this fold rather than carry its own loop: the
+// shipped implementations of "every row holds" wrote the head of that loop
+// three times, once each with a subtly different rule for keeping TriMaybe.
+// The identity for TriAnd is TriYes and for TriOr it is TriNo, so a relation
+// with no rows holds "every row holds" and fails "some row holds".
+func TriFold(identity Tri, join func(a, b Tri) Tri, answers []Tri) Tri {
+	out := identity
+	for _, answer := range answers {
+		out = join(out, answer)
+	}
+	return out
 }
 
 // NumberRowsReading is the value of one input over the rows of a relation,
