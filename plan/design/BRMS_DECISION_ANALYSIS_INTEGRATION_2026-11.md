@@ -776,3 +776,44 @@ main統合済み[Pluginの事前選択・Lock検査 #4800](https://github.com/ha
 3. **生成Goへの投影**：表から分岐を生成し、表を変えると生成物が変わることを確かめる（第49節の R3）。
 4. **Studioの表示と編集**：決定表を読み取り専用で表示し、一意のセルだけを局所Patchする。
 5. **hit policy の追加**：必要が実証された場合だけ `first`／`any`／`collect` を足す。行順を暗黙の優先にしない。
+
+## 52. 実DBの行に表を当てる（2026-12-03、試験だけ）
+
+第50・51節の表を、**実際のデータベースから読んだ行**へ当てられるようにした。既存のContract Query読み取り（`validationread.Detail`）の行を、決定表の記録へ写す。**状態は「試験だけ」**で、確かめたのはSQLiteの実DBを使う既存試験基盤の上である。実PostgreSQLのCI経路への接続と、出荷CLIからの起動は未接続。
+
+### 52.1 接続（`validationread.Detail.ApplyDecision`）
+
+```go
+read, err := detail.ApplyDecision(table, map[string]core.CanonicalID{
+    "allocation": allocationItem,
+})
+```
+
+- 決定表の入力名ごとに、行が持つ項目のIDを呼出し側が明示する。`Detail` は意味IDだけを持ち、作者が書いた記号を持たないため、対応は推測せず引数で受ける。
+- 入力ごとに行の値を読み、`workspace.ApplyDecisionTable` へ渡す。行ごとに `DecisionRowInference` を返し、読取の `Coverage` をそのまま持ち回る。
+- **未取得とSQL NULLを分ける**。Queryが返さなかった列は `not-fetched`（読めば解ける）として、NULLは `null`（読んでも値がない）として、それぞれ別の入力状態で決定へ渡す。
+- 行が持たない項目を名指した決定、入力を一つも対応づけない決定は、**一行も読む前に拒否**する。値が無いところから答えを作らないため。
+
+### 52.2 固定した独立Expected
+
+`internal/driver/validationread/decision_real_db_test.go`。期待値はSeedの行（割当 `1`／`0.5`／`0`／NULL、ページ2行、列を落としたQuery）から手で書き、実行結果を読み返していない。
+
+| 確かめたこと | 期待 |
+| --- | --- |
+| 実DBの4行に表を当てる | `1` はちょうど1の行、`0.5` と `0` は `[0,1)` の行、NULLの行は `undecided` で `allocation` を名指す |
+| 列を落としたQuery | 全行 `undecided`、`allocation` が未読として名指される |
+| 行が持たない項目を名指す | 拒否（一行も読まない） |
+| 入力の対応がない | 拒否 |
+| ページ（`CoveragePartial`） | 読取の `partial` をそのまま持ち回り、2行だけを返す |
+
+### 52.3 主張しないこと
+
+- `Coverage` は呼出し側が述べた読取の主張であり、その行が関係の全行である証明ではない。部分読取の上の決定は、その行についてだけ答える。「その読取のどの行も当たらなかった」を「業務に当てはまる記録が無い」へ昇格しない（第32節の非対称性）。
+- 決定の答えは業務の答えでも、操作の許可でもない。Ownerの受理は別である。
+- 実装は `unique` のみ。`first`／`any`／`collect` は必要が実証されてから。
+
+### 52.4 次
+
+1. 実PostgreSQLのCI経路（`TEI_VIEW_PG_DSN` を使う既存スイート）から決定表を起動する。
+2. 出荷CLIの `tei view` に、行ごとの決定の答えを載せる。
+3. 生成Goへの投影、Studioの表示と編集。
