@@ -1,0 +1,5 @@
+step2_exit=0 bytes=2551
+ok: True rows: 3
+  key 1 -> {'sales.order_line.line_number_positive': 'satisfied', 'sales.order_line.quantity_positive': 'satisfied'}
+  key 2 -> {'sales.order_line.line_number_positive': 'satisfied', 'sales.order_line.quantity_positive': 'not-satisfied'}
+  key 3 -> {'sales.order_line.line_number_positive': 'satisfied', 'sales.order_line.quantity_positive': 'satisfied'}
