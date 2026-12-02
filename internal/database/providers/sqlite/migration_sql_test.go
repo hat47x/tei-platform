@@ -182,6 +182,83 @@ func TestSQLiteDesiredSchemaAppliesAndConverges(t *testing.T) {
 // value to REAL and loses the digits. Neither affinity enforces the declared
 // width, so the policy stores the exact text and this test shows what storing it
 // any other way would cost.
+// TestSQLiteTruthIsStoredAsAnInteger covers the boolean storage type.
+//
+// SQLite has no boolean type: `BOOLEAN` is a NUMERIC-affinity typename that
+// stores 2 just as readily, which this test measures so the choice of INTEGER is
+// evidenced. INTEGER says what is actually stored — 1 or 0 — the same effective
+// treatment Oracle's NUMBER(1) gives a truth.
+//
+// The limit is asserted too: a value the database still accepts as 2 is stored
+// as 2 on both declared types, because the physical model has no field for a
+// column check. A reader must not take convergence here to mean the domain is
+// enforced.
+func TestSQLiteTruthIsStoredAsAnInteger(t *testing.T) {
+	db := openApplyDB(t)
+	mapping := orderLinesMapping()
+	mapping.Columns = append(mapping.Columns, persistence.ColumnMapping{
+		Attribute:   core.MustCanonicalID("sales.order_line.confirmed"),
+		Column:      "confirmed",
+		Storage:     persistence.StorageBoolean,
+		Nullability: persistence.Required,
+	})
+
+	desired, err := realization.RealizeDesired([]persistence.Mapping{mapping}, "sales_core", environment.ProviderSQLite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, ok := desired.Table("main.order_lines")
+	if !ok {
+		t.Fatalf("table not realized: %#v", desired.Tables)
+	}
+	column, ok := table.Column("confirmed")
+	if !ok {
+		t.Fatalf("boolean column not realized: %#v", table.Columns)
+	}
+	if column.PhysicalType != "INTEGER" {
+		t.Fatalf("boolean column declared %q, want INTEGER: SQLite's BOOLEAN is only an affinity", column.PhysicalType)
+	}
+
+	diff, err := schemadiff.Compare(desired, physical.SchemaSnapshot{Database: desired.Database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statements, err := migration.Render(environment.ProviderSQLite, diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyStatements(t, db, statements)
+
+	if _, err := db.Exec(`INSERT INTO order_lines(order_line_id, item_code, quantity, ordered_at, confirmed) VALUES (1, 'A', '1', '2026-12-02T00:00:00Z', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	var stored int
+	var affinity string
+	if err := db.QueryRow(`SELECT confirmed, typeof(confirmed) FROM order_lines WHERE order_line_id = 1`).Scan(&stored, &affinity); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 1 || affinity != "integer" {
+		t.Fatalf("true stored as %v (%s)", stored, affinity)
+	}
+
+	// The counterfactual that motivates INTEGER: a BOOLEAN-declared column
+	// accepts a value that is not a truth, so naming it BOOLEAN would suggest an
+	// enforcement SQLite does not provide.
+	if _, err := db.Exec(`CREATE TABLE as_boolean (flag BOOLEAN NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO as_boolean(flag) VALUES (2)`); err != nil {
+		t.Fatalf("measurement changed: a BOOLEAN-declared column rejected 2 (%v), so the INTEGER choice needs re-measuring", err)
+	}
+	var two int
+	if err := db.QueryRow(`SELECT flag FROM as_boolean`).Scan(&two); err != nil {
+		t.Fatal(err)
+	}
+	if two != 2 {
+		t.Fatalf("BOOLEAN-declared column stored %d, not 2", two)
+	}
+}
+
 func TestSQLiteDecimalKeepsItsDigits(t *testing.T) {
 	db := openApplyDB(t)
 	mapping := orderLinesMapping()
