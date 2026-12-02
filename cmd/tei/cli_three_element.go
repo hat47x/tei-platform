@@ -60,6 +60,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	case "merge":
 		// Three-way merge of two parallel edits against their ancestor.
 		return runThreeElementMerge(args[1:], out)
+	case "review-aggregate":
+		// Several reviews of one merge proposal, aggregated without resolving it.
+		return runThreeElementReviewAggregate(args[1:], out)
 	case "rea-intake":
 		// The legacy intake remains independent and fails closed on -before.
 		return runThreeElementReaIntake(args[1:], out)

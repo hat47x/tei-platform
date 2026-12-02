@@ -64,6 +64,7 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		{"cross-reference", []string{"cross-reference", "-model", fixture}},
 		{"diff", []string{"diff", "-before", fixture, "-after", fixture}},
 		{"merge", []string{"merge", "-base", fixture, "-ours", fixture, "-theirs", fixture}},
+		{"review-aggregate", []string{"review-aggregate", "-merge", mergeResponsePath(t)}},
 		{"crud-cell", []string{
 			"crud-cell", "-model", fixture,
 			"-expected-fingerprint", modelFingerprintOf(t, fixture),

@@ -39,7 +39,7 @@ func subcommandHelpFlagNames(t *testing.T, subcommand string) []string {
 func dispatchedSubcommandNames() []string {
 	return []string{
 		"validate", "crud", "crud-snapshot", "crud-cell", "cross-reference",
-		"diff", "merge", "rea-intake", "rea-candidates", "rea-compare",
+		"diff", "merge", "review-aggregate", "rea-intake", "rea-candidates", "rea-compare",
 	}
 }
 
@@ -165,16 +165,17 @@ func TestAdvertisedOptionalSubcommandFlagsAreReadable(t *testing.T) {
 // can tell a subcommand's response apart before running it.
 func TestAdvertisedSubcommandOutputsAreTheDocumentedVersions(t *testing.T) {
 	want := map[string]string{
-		"validate":        "tei.cli.three-element.validate/v0",
-		"crud":            "tei.cli.three-element.crud/v0",
-		"crud-snapshot":   "tei.cli.three-element.crud-snapshot/v0",
-		"crud-cell":       "tei.cli.three-element.crud-cell/v0",
-		"cross-reference": "tei.cli.three-element.cross-reference/v0",
-		"diff":            "tei.cli.three-element.diff/v0",
-		"merge":           "tei.cli.three-element.merge/v0",
-		"rea-intake":      "tei.cli.three-element.rea-intake/v0",
-		"rea-candidates":  "tei.cli.three-element.rea-candidates/v0",
-		"rea-compare":     "tei.cli.three-element.rea-compare/v0",
+		"validate":         "tei.cli.three-element.validate/v0",
+		"crud":             "tei.cli.three-element.crud/v0",
+		"crud-snapshot":    "tei.cli.three-element.crud-snapshot/v0",
+		"crud-cell":        "tei.cli.three-element.crud-cell/v0",
+		"cross-reference":  "tei.cli.three-element.cross-reference/v0",
+		"diff":             "tei.cli.three-element.diff/v0",
+		"merge":            "tei.cli.three-element.merge/v0",
+		"review-aggregate": "tei.cli.three-element.review-aggregate/v0",
+		"rea-intake":       "tei.cli.three-element.rea-intake/v0",
+		"rea-candidates":   "tei.cli.three-element.rea-candidates/v0",
+		"rea-compare":      "tei.cli.three-element.rea-compare/v0",
 	}
 	subs := advertisedSubcommands(t)
 	if len(want) != len(subs) {

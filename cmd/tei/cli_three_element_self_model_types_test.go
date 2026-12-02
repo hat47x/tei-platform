@@ -66,9 +66,15 @@ var selfModelTypes = map[string]any{
 	"NotCoveredReason":  threeelement.NotCoveredReason{},
 	"DiffInputProblem":  threeelement.DiffInputProblem{},
 	// The merge response types are reachable in CLI output under `merge`.
-	"MergeResult":                    threeelement.MergeResult{},
-	"MergeConflict":                  threeelement.MergeConflict{},
-	"MergeResolution":                threeelement.MergeResolution{},
+	"MergeResult":     threeelement.MergeResult{},
+	"MergeConflict":   threeelement.MergeConflict{},
+	"MergeResolution": threeelement.MergeResolution{},
+	// The review-aggregation response types are reachable under `review-aggregate`.
+	"ReviewAggregation":              threeelement.ReviewAggregation{},
+	"IdentityReview":                 threeelement.IdentityReview{},
+	"MergeReview":                    threeelement.MergeReview{},
+	"ReviewDecision":                 threeelement.ReviewDecision{},
+	"ExtraDecision":                  threeelement.ExtraDecision{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
 	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
 	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},
