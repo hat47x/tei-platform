@@ -1,6 +1,7 @@
 package funcdoc
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/ir"
 	"tei/internal/semantic"
+	"tei/internal/workspace"
 )
 
 func world() ir.World {
@@ -90,5 +92,44 @@ func TestOrderOfApplicationsDoesNotChangeTheBody(t *testing.T) {
 	body := func(d Document) string { return strings.ReplaceAll(d.Markdown, d.StructureRevision, "") }
 	if body(a) != body(b) {
 		t.Fatal("body depends on input order")
+	}
+}
+
+func TestMarkdownWorkspaceRulesAreDocumentedWithoutApplication(t *testing.T) {
+	root := filepath.Join("..", "..", "internal", "workspace", "testdata", "tei-md-rule")
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.World.Applications) != 0 {
+		t.Fatal("fixture must have no Application")
+	}
+	doc, err := Render(loaded.World)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Application: 0件",
+		"Applicationからの参照や実行を保証するものではありません",
+		"### 規則 `sales.order_line.quantity_positive`",
+		"対象属性: `sales.order_line.quantity`",
+		"属性型: `std.decimal`",
+		"値が 0 より大きい場合に適合、0 以下の場合に不適合",
+		"値が null または未取得の場合: 未決",
+		"### 規則 `sales.order.lines.line_number_unique`",
+		"関連: `sales.order.lines`",
+		"判定条件: この文書では未展開",
+	} {
+		if !strings.Contains(doc.Markdown, want) {
+			t.Fatalf("missing %q in:\n%s", want, doc.Markdown)
+		}
+	}
+	if strings.Contains(doc.Markdown, "sales.order_line.unit_price_positive") {
+		t.Fatal("quotation became a rule definition")
+	}
+	// In particular, an unsupported relation rule must not inherit the
+	// positive rule's condition just because both read a numeric attribute.
+	if strings.Count(doc.Markdown, "値が 0 より大きい場合に適合") != 1 {
+		t.Fatal("positive condition must describe exactly one rule")
 	}
 }
