@@ -1,0 +1,264 @@
+package operations
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"tei/internal/core"
+)
+
+// TestDialogueChannelIsAConsumerOfTheContract fixes the rule that a dialogue
+// channel carries nothing the operation contract does not carry: slots, their
+// required flags, the confirmed outcomes and the authority limits all come from
+// the same derivation the screen form reads.
+func TestDialogueChannelIsAConsumerOfTheContract(t *testing.T) {
+	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	if DialogueChannelSchemaVersion != "tei.operations.dialogue-channel/v0" {
+		t.Fatalf("schema version literal changed: %q", DialogueChannelSchemaVersion)
+	}
+	if channel.SchemaVersion != "tei.operations.dialogue-channel/v0" {
+		t.Fatalf("schemaVersion=%q", channel.SchemaVersion)
+	}
+	if channel.Effect != "read-only" {
+		t.Fatalf("channel effect=%q; a channel must not claim execution authority", channel.Effect)
+	}
+	if channel.Operation != "app.create.sales.customer" || channel.Kind != "create" ||
+		channel.Target != "sales.customer" {
+		t.Fatalf("channel identity drifted: %+v", channel)
+	}
+	if len(channel.Slots) != 2 {
+		t.Fatalf("slots=%+v", channel.Slots)
+	}
+	// The slots are the contract's local names, in name order.
+	if channel.Slots[0].Name != "customer_id" || channel.Slots[1].Name != "name" {
+		t.Fatalf("slot names=%q,%q", channel.Slots[0].Name, channel.Slots[1].Name)
+	}
+	if !channel.Slots[0].Key {
+		t.Fatalf("the business key slot lost its key flag: %+v", channel.Slots[0])
+	}
+	if !channel.Slots[1].Required {
+		t.Fatalf("the required attribute is not a required slot: %+v", channel.Slots[1])
+	}
+	for _, slot := range channel.Slots {
+		if slot.Prompt == "" {
+			t.Fatalf("slot %s has no prompt", slot.Name)
+		}
+		if slot.Label == "" {
+			t.Fatalf("slot %s has no label", slot.Name)
+		}
+	}
+	// Confirmed results are the declared outcomes, not invented ones.
+	outcomes := map[string]DialogueOutcome{}
+	for _, outcome := range channel.Outcomes {
+		outcomes[outcome.Outcome] = outcome
+		if !dialogueContains(outcome.Confirmation, outcome.Message) {
+			t.Fatalf("confirmation %q does not carry the message %q", outcome.Confirmation, outcome.Message)
+		}
+	}
+	if len(outcomes) != 2 || outcomes["created"].Outcome == "" || outcomes["duplicate"].Outcome == "" {
+		t.Fatalf("outcomes=%+v", channel.Outcomes)
+	}
+	found := false
+	for _, limit := range channel.AuthorityLimits {
+		if limit == "dialogue-channel-is-not-execution-authority" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("channel does not state that it is not execution authority: %v", channel.AuthorityLimits)
+	}
+}
+
+// TestDialogueChannelNamesTheSameThingOnEveryChannel fixes the point of the
+// read model: the four entry points and the speech channel name the same
+// operation, and the order of the projections does not depend on a map.
+func TestDialogueChannelNamesTheSameThingOnEveryChannel(t *testing.T) {
+	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	wantOrder := []string{"gui-form", "cli", "http-api", "natural-language", "voice"}
+	if len(channel.Projections) != len(wantOrder) {
+		t.Fatalf("projections=%+v", channel.Projections)
+	}
+	for i, want := range wantOrder {
+		if channel.Projections[i].Channel != want {
+			t.Fatalf("projection %d is %q, want %q", i, channel.Projections[i].Channel, want)
+		}
+	}
+	byChannel := map[string]ChannelProjection{}
+	for _, projection := range channel.Projections {
+		byChannel[projection.Channel] = projection
+		if projection.Name == "" {
+			t.Fatalf("%s has no name", projection.Channel)
+		}
+	}
+	// The CLI form and the API name are the same operation ID the contract
+	// publishes, so a caller does not translate between them.
+	if !dialogueContains(byChannel["cli"].Name, channel.Operation) {
+		t.Fatalf("cli name %q does not carry the operation ID", byChannel["cli"].Name)
+	}
+	if byChannel["http-api"].Name != channel.Operation {
+		t.Fatalf("http-api name=%q, want the operation ID", byChannel["http-api"].Name)
+	}
+	if byChannel["gui-form"].Support != "derived" {
+		t.Fatalf("gui-form is not derived: %+v", byChannel["gui-form"])
+	}
+	// The fixture binds a capability to the create, so the executing channels
+	// are derived. A write with no binding is covered by the gap test below.
+	if channel.Binding == "" {
+		t.Fatalf("the fixture lost its bound capability: %+v", channel)
+	}
+	if byChannel["cli"].Support != "derived" {
+		t.Fatalf("cli=%+v", byChannel["cli"])
+	}
+	// A create has no row set and declares an outcome, so both speech channels
+	// can drive it.
+	if byChannel["natural-language"].Support != "derived" {
+		t.Fatalf("natural-language=%+v", byChannel["natural-language"])
+	}
+	if byChannel["voice"].Support != "derived" {
+		t.Fatalf("voice=%+v", byChannel["voice"])
+	}
+	if len(byChannel["natural-language"].DeferredSlots) != 0 {
+		t.Fatalf("a plain create deferred slots: %+v", byChannel["natural-language"])
+	}
+}
+
+// TestDialogueChannelNamesAnUnboundWriteAsAGap fixes the honesty rule the real
+// reference workspace exposed: the surface derives a create even when no
+// declared capability binds it. A channel that reported "derived" there would
+// send a request that has no receiver, so the executing channels are
+// unsupported with the reason, and the operation itself is not denied to exist.
+func TestDialogueChannelNamesAnUnboundWriteAsAGap(t *testing.T) {
+	world := contractWorld()
+	// Remove the capability that binds the create. The surface still derives
+	// create/update from the persistence mapping, but nothing can execute them.
+	world.Semantics[0].Capabilities = nil
+
+	channel, err := BuildDialogueChannel(world, "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	if channel.Binding != "" {
+		t.Fatalf("the fixture still binds a capability: %q", channel.Binding)
+	}
+	byChannel := map[string]ChannelProjection{}
+	for _, projection := range channel.Projections {
+		byChannel[projection.Channel] = projection
+	}
+	for _, name := range []string{"cli", "http-api", "natural-language", "voice"} {
+		projection := byChannel[name]
+		if projection.Support != "unsupported" {
+			t.Fatalf("%s claims to execute an unbound write: %+v", name, projection)
+		}
+		if !dialogueContains(projection.Reason, "no declared capability binds this write") {
+			t.Fatalf("%s reason %q does not name the gap", name, projection.Reason)
+		}
+	}
+	// The screen material is still derivable: the gap is in execution, not in
+	// what the operation takes.
+	if byChannel["gui-form"].Support != "derived" {
+		t.Fatalf("gui-form=%+v", byChannel["gui-form"])
+	}
+}
+
+// TestDialogueChannelStatesAVoiceGapForADetailSet fixes the negative case: a
+// row set cannot be spoken, so the voice channel is unsupported and names the
+// slot it hands to the screen instead of inventing an input. The natural
+// language channel stays derived and defers the same slot.
+func TestDialogueChannelStatesAVoiceGapForADetailSet(t *testing.T) {
+	world := collectionTestWorld(true)
+	surface := DeriveOperationSurface(world, "")
+	operationID := ""
+	for _, operation := range surface.Operations {
+		if operation.Kind == "save_collection" {
+			operationID = operation.ID
+			break
+		}
+	}
+	if operationID == "" {
+		t.Fatalf("the fixture no longer derives a save_collection operation: %+v", surface.Operations)
+	}
+
+	channel, err := BuildDialogueChannel(world, "order_entry", core.CanonicalID(operationID))
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	detailSlot := ""
+	for _, slot := range channel.Slots {
+		if slot.Role == "detail-set" {
+			detailSlot = slot.Name
+			break
+		}
+	}
+	if detailSlot == "" {
+		t.Fatalf("the collection channel has no detail-set slot: %+v", channel.Slots)
+	}
+
+	byChannel := map[string]ChannelProjection{}
+	for _, projection := range channel.Projections {
+		byChannel[projection.Channel] = projection
+	}
+	if byChannel["gui-form"].Support != "derived" {
+		t.Fatalf("gui-form=%+v", byChannel["gui-form"])
+	}
+	voice := byChannel["voice"]
+	if voice.Support != "unsupported" {
+		t.Fatalf("voice does not state the row-set gap: %+v", voice)
+	}
+	if !dialogueContains(voice.Reason, detailSlot) {
+		t.Fatalf("voice reason %q does not name the slot %q", voice.Reason, detailSlot)
+	}
+	if len(voice.DeferredSlots) == 0 {
+		t.Fatalf("voice names no deferred slot: %+v", voice)
+	}
+
+	natural := byChannel["natural-language"]
+	if natural.Support != "derived" {
+		t.Fatalf("natural-language=%+v", natural)
+	}
+	deferredFound := false
+	for _, name := range natural.DeferredSlots {
+		if name == detailSlot {
+			deferredFound = true
+		}
+	}
+	if !deferredFound {
+		t.Fatalf("natural-language deferred=%v, want %q", natural.DeferredSlots, detailSlot)
+	}
+}
+
+// TestDialogueChannelIsDeterministic pins the derivation as a function of the
+// World: two derivations of the same contract produce the same value, order
+// included.
+func TestDialogueChannelIsDeterministic(t *testing.T) {
+	first, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("first derivation: %v", err)
+	}
+	second, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("second derivation: %v", err)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("two derivations of one contract differ:\nfirst=%+v\nsecond=%+v", first, second)
+	}
+}
+
+// TestDialogueChannelRejectsAnUnknownOperation fixes the error side: an
+// operation the surface does not derive is an error, not an empty channel that
+// reads like "nothing to say".
+func TestDialogueChannelRejectsAnUnknownOperation(t *testing.T) {
+	if _, err := BuildDialogueChannel(contractWorld(), "app", "app.read.sales.nothing"); err == nil {
+		t.Fatal("an unknown operation produced a channel instead of an error")
+	}
+}
+
+func dialogueContains(haystack, needle string) bool {
+	return strings.Contains(haystack, needle)
+}

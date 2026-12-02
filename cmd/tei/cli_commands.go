@@ -54,6 +54,7 @@ var acceptedCommands = []string{
 	"normalize-postgres-plan",
 	"observed-index",
 	"operation-contract",
+	"operation-dialogue",
 	"operation-form",
 	"application-screen",
 	"operations",
