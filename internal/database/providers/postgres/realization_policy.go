@@ -31,6 +31,12 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 		return "pg_catalog.numeric", nil
 	case persistence.StorageJSON:
 		return "pg_catalog.jsonb", nil
+	case persistence.StorageBoolean:
+		// PostgreSQL names its boolean type `bool`; `boolean` is the SQL
+		// spelling and is not a type name the DDL can create. I measured both
+		// (`'pg_catalog.bool'::regtype` resolves, `'pg_catalog.boolean'::regtype`
+		// does not), so the generated DDL states the name that exists.
+		return "pg_catalog.bool", nil
 	default:
 		return "", fmt.Errorf("unsupported storage type %q for provider %q", storage, environment.ProviderPostgres)
 	}

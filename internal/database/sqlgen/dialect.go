@@ -48,6 +48,8 @@ const (
 	StorageDecimal StorageType = "decimal"
 	// StorageJSON represents JSON data.
 	StorageJSON StorageType = "json"
+	// StorageBoolean represents a truth stored as a boolean.
+	StorageBoolean StorageType = "boolean"
 )
 
 // TypeMapper maps canonical TEI storage types to physical database types.
