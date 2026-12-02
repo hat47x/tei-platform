@@ -38,7 +38,7 @@ export const OPERATION_KINDS = Object.freeze([
   "create",
   "update",
   "delete",
-  "save-collection",
+  "save_collection",
 ]);
 
 // AUTONOMY_CLASSES is the closed set the surface reports. "unattended" is a
@@ -47,7 +47,7 @@ export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended"]);
 
 // WRITE_KINDS are the operation kinds that declare an effect. A derived
 // operation of one of these kinds must never be classified unattended.
-export const WRITE_KINDS = Object.freeze(["create", "update", "delete", "save-collection"]);
+export const WRITE_KINDS = Object.freeze(["create", "update", "delete", "save_collection"]);
 
 const FORM_AUTHORITY_LIMIT = "form-is-not-execution-authority";
 const SURFACE_AUTHORITY_LIMIT = "operation-surface-is-not-execution-authority";
@@ -234,11 +234,7 @@ export function planOperationForm(form) {
     const readOnly = raw.readOnly === true;
     const key = raw.key === true;
     if (values.length > 0 && control === "checkbox") problems.push(`CHOICE_ON_BOOLEAN:${name}`);
-    if (control === "detail-set" && required) {
-      // A row set is required as a whole; the plan records it, and the renderer
-      // shows the requirement on the group rather than on a single input.
-      problems.push(`REQUIRED_DETAIL_SET:${name}`);
-    }
+    // Required applies to the entire detail set, not to a scalar widget.
     fields.push({
       name,
       label: valueOf(raw.label) || name,
