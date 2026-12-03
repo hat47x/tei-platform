@@ -40,6 +40,10 @@ var unreachableExports = map[string]string{
 	// RevisionFingerprints names the three versions a merge combined; the
 	// base-guard test calls it, and no product path reports fingerprints this way.
 	"RevisionFingerprints": "called by the base-guard test only; the CLI reports the merge result instead",
+	// The claim vocabularies are read accessors too: the report carries the
+	// values, and a consumer that branches on them reads the set here.
+	"ClaimConflictKinds": "a read accessor for the claim conflict vocabulary; called by the package tests only",
+	"ClaimStatuses":      "a read accessor for the claim status vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

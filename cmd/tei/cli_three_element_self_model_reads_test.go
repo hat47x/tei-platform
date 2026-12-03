@@ -27,6 +27,7 @@ var subcommandResultData = map[string][]string{
 	"diff":            {"diffResult", "diffEntry", "ambiguousIdentity", "diffInputProblem"},
 	"impact":          {"changeImpact"},
 	"merge":           {"mergeResult", "mergeConflict", "mergeResolution", "ambiguousIdentity", "diffInputProblem", "threeElementModel"},
+	"claims":          {"claimReport", "editScope", "claim", "claimConflict", "mergeResult"},
 	"rea-intake":      {"attemptEvidence"},
 	"rea-candidates":  {"attemptEvidence"},
 	"rea-compare":     {"candidateSet"},
