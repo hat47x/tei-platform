@@ -37,6 +37,10 @@ var unreachableExports = map[string]string{
 	"MergeConflictKinds":      "a read accessor for the merge conflict vocabulary; called by the package tests only",
 	"MergeResolutionStatuses": "a read accessor for the merge resolution vocabulary; called by the package tests only",
 	"MergeStatuses":           "a read accessor for the merge status vocabulary; called by the package tests only",
+	// The claim vocabularies are read accessors too: the report carries the
+	// values, and a consumer that branches on them reads the set here.
+	"ClaimConflictKinds": "a read accessor for the claim conflict vocabulary; called by the package tests only",
+	"ClaimStatuses":      "a read accessor for the claim status vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the
