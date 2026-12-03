@@ -7,6 +7,7 @@ import {createReadOnlyClient} from "../assets/client.mjs";
 import {createRuleDependencyClient, ruleDependencyRows} from "../assets/rule-dependency-client.mjs";
 import {createPreviewScope} from "../assets/preview-scope.mjs";
 import {summarizeView} from "../assets/view-format.mjs";
+import {describeField, OPERATION_CALLS, planOperationForm, planOperationSurface} from "../assets/operation-form.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -30,6 +31,12 @@ class Element {
   emit(event) {
     return (this.handlers.get(event) || []).map(handler => handler());
   }
+  // A real DOM element has setAttribute; the operation panel labels its tables
+  // with aria-label, so the shim provides the method rather than the panel
+  // checking whether it exists.
+  setAttribute(name, value) {
+    this.attributes = {...(this.attributes || {}), [name]: String(value)};
+  }
   appendChild(child) { this.children.push(child); }
   replaceChildren(...children) { this.children = children; this.textContent = ""; }
 }
@@ -41,6 +48,7 @@ async function boot() {
     return elements.get(id);
   };
   get("#workspace").value = "W1";
+  get("#operation-id").value = "order_entry.create.sales.order";
   const document = {
     querySelector: get,
     getElementById: id => get("#" + id),
@@ -64,6 +72,7 @@ async function boot() {
   // an injected Wails bridge and a minimal deterministic DOM.
   await runInNewContext("(async () => {\n" + src + "\n})()", {
     document, Call, createReadOnlyClient, createRuleDependencyClient, ruleDependencyRows, createPreviewScope, summarizeView,
+    describeField, OPERATION_CALLS, planOperationForm, planOperationSurface,
   });
   return {
     calls,
@@ -163,6 +172,89 @@ test("Same-lane rapid second click is suppressed; unrelated preview edits do not
   await first;
   assert.equal(h.element("execute-command").disabled, false);
 });
+
+test("Operation lane: workspace change rejects a late surface and re-enables the fresh lane", async () => {
+  const h = await boot();
+  const first = h.fire("view-operation-surface");
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].method, "main.StudioBridge.ViewOperationSurface");
+  assert.deepEqual(h.calls[0].args, ["W1", ""]);
+  h.element("workspace").value = "W2";
+  h.fire("workspace", "change");
+  assert.equal(h.element("operations-output").children.length, 0);
+  const second = h.fire("view-operation-surface");
+  assert.equal(h.calls[1].args[0], "W2");
+  h.calls[0].resolve(success({
+    effect: "read-only",
+    operations: [{id: "old.op", kind: "read", target: "t", origin: "derived", autonomy: "unattended"}],
+    summary: {operations: 1, derived: 1, declared: 0, unattended: 1, gaps: 0},
+    authorityLimits: ["operation-surface-is-not-execution-authority"],
+  }));
+  await first;
+  assert.doesNotMatch(h.element("operations-state").textContent, /導出結果/);
+  assert.equal(h.element("view-operation-surface").disabled, true, "the stale finally must not unlock the busy lane");
+  h.calls[1].resolve(success({
+    effect: "read-only",
+    application: "order_entry",
+    operations: [{id: "order_entry.read.sales.order", kind: "read", target: "sales.order", origin: "derived", autonomy: "unattended"}],
+    gaps: [],
+    summary: {operations: 1, derived: 1, declared: 0, unattended: 1, gaps: 0},
+    authorityLimits: ["operation-surface-is-not-execution-authority"],
+  }));
+  await second;
+  assert.match(h.element("operations-state").textContent, /導出結果/);
+  assert.equal(h.element("view-operation-surface").disabled, false);
+});
+
+test("Operation lane: the form request names the typed operation and reports a plan problem", async () => {
+  const h = await boot();
+  const first = h.fire("view-operation-form");
+  assert.equal(h.calls[0].method, "main.StudioBridge.ViewOperationForm");
+  assert.deepEqual(h.calls[0].args, ["W1", "", "order_entry.create.sales.order"]);
+  // A form that claims an effect must be reported, not rendered: the screen would
+  // otherwise present a read projection as an execution authority.
+  h.calls[0].resolve(success({
+    effect: "update:sales.order",
+    operation: "order_entry.create.sales.order",
+    kind: "create",
+    fields: [],
+    authorityLimits: [],
+  }));
+  await first;
+  assert.match(h.element("operations-state").textContent, /問題があります/);
+  // The problem list is the only child, and it names every problem the plan
+  // found rather than dropping the ones the screen has no widget for.
+  const problems = h.element("operations-output").children[0].children.map(node => node.textContent);
+  assert.deepEqual(problems, ["FORM_CLAIMS_EFFECT", "MISSING_AUTHORITY_LIMIT"]);
+
+  // A refusal names the Host code and does not render a partial form.
+  const second = h.fire("view-operation-form");
+  h.calls[1].resolve({ok: false, failure: {code: "OPERATION_NOT_DERIVED", kind: "business_rejection", retryable: "not_retryable"}});
+  await second;
+  assert.match(h.element("operations-state").textContent, /OPERATION_NOT_DERIVED/);
+  assert.equal(h.element("view-operation-form").disabled, false);
+});
+
+test("Operation lane: editing the operation ID invalidates the shown form", async () => {
+  const h = await boot();
+  const first = h.fire("view-operation-form");
+  h.calls[0].resolve(success({
+    effect: "read-only",
+    operation: "order_entry.create.sales.order",
+    title: "create sales.order",
+    kind: "create",
+    fields: [{name: "order_id", label: "orderId", control: "text", required: true, key: true}],
+    businessKey: ["order_id"],
+    authorityLimits: ["form-is-not-execution-authority"],
+  }));
+  await first;
+  assert.equal(h.element("operations-output").children.length > 0, true);
+  h.element("operation-id").value = "order_entry.update.sales.order";
+  h.fire("operation-id", "input");
+  assert.equal(h.element("operations-state").textContent, "");
+  assert.equal(h.element("operations-output").children.length, 0);
+});
+
 
 test("Rule dependencies: late response cannot restore old table or snapshot across workspace changes", async () => {
   const h = await boot();

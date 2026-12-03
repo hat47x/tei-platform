@@ -35,14 +35,15 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ListWorkspaces":                    "read projection",
 		"CatalogWorkspace":                  "read projection",
 		"ValidateWorkspace":                 "read projection",
-		"InspectRuleDependencies":           "read projection",
-		"InspectRuleDependenciesAtSnapshot": "read projection",
 		"InspectSubject":                    "read projection",
 		"InspectSubjectAtSnapshot":          "read projection",
 		"ObserveXead":                       "bounded source read",
 		"ViewPattern":                       "read projection",
 		"ViewApplication":                   "read projection",
+		"ViewApplicationScreen":             "read projection",
 		"ViewPackage":                       "read projection",
+		"ViewOperationSurface":              "read projection",
+		"ViewOperationForm":                 "read projection",
 		"PlanCommand":                       "command plan",
 		"ExecuteCommand":                    "reference command",
 		"ExecuteCommandWithPeriods":         "reference command",
@@ -50,6 +51,8 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ExecuteCommandWithReferenceStore":  "reference command with memory effect",
 		"OpenShoDocument":                   "external child process / file path",
 		"ResumeShoDocument":                 "external child process / file path",
+		"InspectRuleDependencies":           "read projection",
+		"InspectRuleDependenciesAtSnapshot": "read projection",
 	}
 	found := map[string]bool{}
 	// Reflection inspects the effective Go method set, including methods

@@ -1,0 +1,11 @@
+environment development {
+    bundle tei.reference.providers ^1
+
+    database-instance stock_core.dev {
+        definition stock_core
+        provider postgres
+    }
+
+    bind stock_ledger.stock -> stock_core.dev
+    bind stock_movements.stock -> stock_core.dev
+}

@@ -202,17 +202,26 @@ func Validate(g Graph, rules []Rule) []Diagnostic {
 	return out
 }
 
-// keyLess compares logical identities by their separate components.
-// Concatenating user-authored Kind and ID with a delimiter is not injective.
-func keyLess(a, b Key) bool {
+// CompareKeys orders two logical identities by their separate components and
+// returns a negative, zero or positive number like strings.Compare.
+// Concatenating user-authored Kind and ID with a delimiter is not injective, so
+// callers that sort keys must use this comparison instead of building a string.
+//
+// It is exported because a view package needs the same order to assign stable
+// surface IDs; a second comparator there would be a second definition of key
+// identity.
+func CompareKeys(a, b Key) int {
 	if a.Scope != b.Scope {
-		return a.Scope < b.Scope
+		return strings.Compare(a.Scope, b.Scope)
 	}
 	if a.Subject.Kind != b.Subject.Kind {
-		return a.Subject.Kind < b.Subject.Kind
+		return strings.Compare(a.Subject.Kind, b.Subject.Kind)
 	}
-	return a.Subject.ID < b.Subject.ID
+	return strings.Compare(a.Subject.ID, b.Subject.ID)
 }
+
+// keyLess compares logical identities by their separate components.
+func keyLess(a, b Key) bool { return CompareKeys(a, b) < 0 }
 
 func sortKeys(ks []Key) {
 	sort.Slice(ks, func(i, j int) bool { return keyLess(ks[i], ks[j]) })
@@ -378,12 +387,26 @@ type Affected struct {
 	Changed  Key    `json:"changed"`
 	Consumer Key    `json:"consumer"`
 	Reason   string `json:"reason"`
+	// Path is the chain of references the impact travelled, from the changed
+	// subject to the consumer, as [changed, ..., consumer]. It is the witness
+	// for Consumer: a reader can check the review candidate without redoing
+	// the traversal.
+	Path []Key `json:"path,omitempty"`
+	// Hops is the number of references in Path minus one: the distance of the
+	// consumer from the changed subject along Path.
+	Hops int `json:"hops,omitempty"`
 }
 
 // Impact traverses incoming references of the *before* graph, including
 // consumers of removed nodes. This is a candidate review list, not evidence
 // of actual execution, authority, or business effects. References that cannot
 // be uniquely resolved or whose rule is unknown are not silently accepted.
+//
+// The traversal is a breadth-first search over incoming edges, so the first
+// time a consumer is reached it is reached by a shortest path. Each Affected
+// carries that path: the consumer alone does not say whether a subject is a
+// direct reader or an indirect one, and a review that has to guess cannot
+// tell a broken direct reference from a distant one.
 func Impact(before Graph, changes []Change, rules []Rule) []Affected {
 	type incomingEdge struct {
 		from Key
@@ -449,10 +472,23 @@ func Impact(before Graph, changes []Change, rules []Rule) []Affected {
 		}
 		incoming[target] = append(incoming[target], incomingEdge{from: edge.From, rule: policy.value})
 	}
+	// The incoming edges of one subject are visited in a fixed order, so a
+	// consumer reachable by two equally short paths always gets the same one.
+	for target := range incoming {
+		edges := incoming[target]
+		sort.SliceStable(edges, func(i, j int) bool { return keyLess(edges[i].from, edges[j].from) })
+		incoming[target] = edges
+	}
 	var out []Affected
 	for _, change := range changes {
-		visited := map[Key]bool{change.Key: true}
+		// parent remembers the edge a subject was first reached by, so the
+		// path can be rebuilt once the consumer is known. A subject reached
+		// twice is not revisited: breadth-first order makes the first
+		// arrival the shortest, and a second arrival cannot produce a
+		// shorter path.
+		parent := map[Key]Key{change.Key: change.Key}
 		queue := []Key{change.Key}
+		var reached []Key
 		for len(queue) != 0 {
 			current := queue[0]
 			queue = queue[1:]
@@ -463,13 +499,22 @@ func Impact(before Graph, changes []Change, rules []Rule) []Affected {
 					change.Kind == "physical-renamed" && !edge.rule.PhysicalAffects {
 					continue
 				}
-				if visited[edge.from] {
+				if _, seen := parent[edge.from]; seen {
 					continue
 				}
-				visited[edge.from] = true
+				parent[edge.from] = current
 				queue = append(queue, edge.from)
-				out = append(out, Affected{Changed: change.Key, Consumer: edge.from, Reason: change.Kind})
+				reached = append(reached, edge.from)
 			}
+		}
+		for _, consumer := range reached {
+			out = append(out, Affected{
+				Changed:  change.Key,
+				Consumer: consumer,
+				Reason:   change.Kind,
+				Path:     impactPath(parent, change.Key, consumer),
+				Hops:     impactHops(parent, change.Key, consumer),
+			})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -483,4 +528,35 @@ func Impact(before Graph, changes []Change, rules []Rule) []Affected {
 		return a.Reason < b.Reason
 	})
 	return out
+}
+
+// impactPath rebuilds the chain of subjects from the changed subject to the
+// consumer by following the parent edges the search recorded backwards. The
+// changed subject is included at both ends of a consumer that is itself the
+// changed subject, and the result is nil for a consumer that was not reached.
+func impactPath(parent map[Key]Key, changed, consumer Key) []Key {
+	if consumer == changed {
+		return nil
+	}
+	reversed := []Key{consumer}
+	for current := parent[consumer]; current != changed; current = parent[current] {
+		reversed = append(reversed, current)
+	}
+	reversed = append(reversed, changed)
+	out := make([]Key, 0, len(reversed))
+	for i := len(reversed) - 1; i >= 0; i-- {
+		out = append(out, reversed[i])
+	}
+	return out
+}
+
+// impactHops is the number of references in the path: the distance of the
+// consumer from the changed subject. A consumer that is the changed subject
+// itself is at distance zero.
+func impactHops(parent map[Key]Key, changed, consumer Key) int {
+	hops := 0
+	for current := consumer; current != changed; current = parent[current] {
+		hops++
+	}
+	return hops
 }

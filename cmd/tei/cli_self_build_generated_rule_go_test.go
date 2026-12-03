@@ -16,6 +16,7 @@ import (
 	"tei/internal/codegen/goemit"
 	"tei/internal/codegen/goemit/goemittest"
 	"tei/internal/core"
+	"tei/internal/plugin"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 	"tei/internal/sourceindex"
@@ -120,7 +121,7 @@ func TestSelectedRuleGoThroughRealCLISelfBuild(t *testing.T) {
 		t.Fatalf("generated program depends on TEI packages: %v %v", imports, err)
 	}
 
-	out := buildSelectedRuleThroughCLI(t, repoRoot, goExe, emitted, ruleFile, program, original)
+	out := buildSelectedRuleThroughCLI(t, repoRoot, goExe, emitted, ruleFile, program, original, nil)
 
 	const attr = "sales.order_line.quantity"
 	want := fmt.Sprintf("source-sha256:%x\n", sha256.Sum256(original)) +
@@ -176,7 +177,7 @@ func TestSelectedRuleGoThroughRealCLISelfBuild(t *testing.T) {
 
 // buildSelectedRuleThroughCLI checks the normal CLI Build Intent, staged
 // source, late-change refusal, and final executable for either rule.
-func buildSelectedRuleThroughCLI(t *testing.T, repoRoot, goExe string, emitted goemit.Output, ruleFile string, program map[string][]byte, original []byte) []byte {
+func buildSelectedRuleThroughCLI(t *testing.T, repoRoot, goExe string, emitted goemit.Output, ruleFile string, program map[string][]byte, original []byte, verify func(plugin.BuildPlan, plugin.LockedBuild, string, []byte)) []byte {
 	t.Helper()
 	generated := emitted.File(ruleFile)
 	// This package is inside the TEI module because the Build Intent and its
@@ -422,6 +423,23 @@ func buildSelectedRuleThroughCLI(t *testing.T, repoRoot, goExe string, emitted g
 		report.ChildIsolation == nil || report.ChildIsolation.State != childIsolationIsolated ||
 		report.ChildIsolation.MemberCount != memberCount || len(report.ChildIsolation.ModuleFiles) != 0 {
 		t.Fatalf("real CLI did not bind selected generated-Go input to its artifact: run=%v report=%+v\nstderr=%s", runErr, report, stderr.String())
+	}
+	if verify != nil {
+		locked, err := plugin.LockBuildOutput(receipt.Plan, report.PlanArtifactBinding.ArtifactDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fingerprint, err := plugin.BuildArtifactLockFingerprint(plugin.BuildArtifactLock{
+			FormatVersion: plugin.BuildArtifactLockFormatVersion, Builds: []plugin.LockedBuild{locked},
+		})
+		if err != nil || fingerprint != report.PlanArtifactBinding.LockFingerprint {
+			t.Fatalf("recovered build lock differs from the CLI evidence: %s, %v", fingerprint, err)
+		}
+		actual, err := os.ReadFile(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verify(receipt.Plan, locked, artifact, actual)
 	}
 	out, err := exec.Command(artifact).CombinedOutput()
 	if err != nil {

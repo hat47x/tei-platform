@@ -364,6 +364,110 @@ func BuiltinImplementations() []NamedImplementation {
 			Absent: func(string) (*big.Rat, bool) { return nil, false },
 		},
 		{
+			// tei.number.at-least decides "the value is at least its floor" for
+			// one record. It is the mirror of tei.number.at-most: the upper
+			// bound shipped in both forms, but a rule that states a lower bound
+			// had no shipped implementation whose meaning was that comparison,
+			// so it had to be rewritten with the operands swapped and read as
+			// an upper bound instead (decision section 8.4).
+			//
+			// The comparison includes equality: a value equal to its floor is
+			// at least it. A missing input is reported rather than read as
+			// zero.
+			ID:    "tei.number.at-least",
+			Input: semantic.OperatorInputNumber,
+			Numbers: func(values map[string]*big.Rat) (bool, error) {
+				value, ok := values["value"]
+				if !ok {
+					return false, fmt.Errorf("at-least reads an input named \"value\"; the rule supplied no value input")
+				}
+				floor, ok := values["floor"]
+				if !ok {
+					return false, fmt.Errorf("at-least reads an input named \"floor\"; the rule supplied no floor input")
+				}
+				return value.Cmp(floor) >= 0, nil
+			},
+			// A floor that holds no value is read as zero only when the
+			// declaration states `absent as zero` and the rule names it, exactly
+			// as tei.number.at-most reads its limit. Any other mapping is
+			// refused, so an absence keeps its own reason rather than being read
+			// as a value this implementation invented.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
+			// tei.number.every-at-least decides "every row's value is at least
+			// its floor". Both inputs are columns of the relation's rows: a
+			// row-scoped input reads a column, never one constant, so the
+			// comparison is row against row and a single row below its own
+			// floor is the counterexample the declaration's `refutes on some
+			// rows` is about. It is the mirror of tei.number.every-at-most.
+			//
+			// A row whose value or floor was not read answers TriMaybe, so the
+			// evaluator reports that row's own reason instead of reading it as
+			// zero.
+			ID:    "tei.number.every-at-least",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-at-least reads an input named \"value\"; the rule supplied no value input")
+				}
+				floors, ok := rows["floor"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-at-least reads an input named \"floor\"; the rule supplied no floor input")
+				}
+				if len(values) != len(floors) {
+					// Both inputs are columns of the same rows, so they must
+					// be the same length. Comparing a short column against a
+					// long one would compare rows that do not belong together.
+					return TriMaybe, fmt.Errorf("every-at-least reads %d value rows and %d floor rows; both are columns of the same rows", len(values), len(floors))
+				}
+				// The reasons given for every-at-most apply unchanged: a
+				// witnessed counterexample is a counterexample however many
+				// rows around it were not read, so every row is looked at
+				// before an unreadable row decides the answer, and a row the
+				// reader reports as present without a value is a contract
+				// violation checked for every row before any row is compared.
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-at-least reads row %d as present without a value", index)
+					}
+					if floors[index].State == ValuePresent && floors[index].Value == nil {
+						return TriMaybe, fmt.Errorf("every-at-least reads row %d as present without a floor", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, floor := values[index], floors[index]
+					if value.State != ValuePresent || floor.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if value.Value.Cmp(floor.Value) < 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+			// An absence is read as zero only when the declaration states the
+			// mapping and the rule names it, exactly as every-at-most reads its
+			// limit (decision section 5).
+			Absent: func(mapping string) (*big.Rat, bool) {
+				if mapping != "zero" {
+					return nil, false
+				}
+				return new(big.Rat), true
+			},
+		},
+		{
 			// tei.number.every-at-most decides "every row's value is at most
 			// its limit". Both inputs are columns of the relation's rows: a
 			// row-scoped input reads a column, never one constant, so the
@@ -562,22 +666,28 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-non-empty requires an input named value")
 				}
-				answer := TriYes
+				// The rows are all read before an answer is given: a row that
+				// cannot be compared is reported before a row that refutes the
+				// rule, so a known counterexample does not hide a reader that
+				// contradicts itself (decision section 8.1). The answers are
+				// combined by the one fold the three-valued answers have, not
+				// by a loop written here.
+				answers := make([]Tri, 0, len(values))
 				for i, value := range values {
 					if value.State != ValuePresent {
-						if answer == TriYes {
-							answer = TriMaybe
-						}
+						answers = append(answers, TriMaybe)
 						continue
 					}
 					if value.Value.Kind() != semantic.OperatorInputText {
 						return TriMaybe, fmt.Errorf("every-non-empty reads row %d as present without a text", i)
 					}
 					if *value.Value.Text == "" {
-						answer = TriNo
+						answers = append(answers, TriNo)
+						continue
 					}
+					answers = append(answers, TriYes)
 				}
-				return answer, nil
+				return TriFold(TriYes, TriAnd, answers), nil
 			},
 		},
 		{
@@ -665,22 +775,26 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-is-false requires an input named value")
 				}
-				answer := TriYes
+				// All the rows are read before an answer is given, so a reader
+				// that contradicts itself is reported whatever order it appears
+				// in, and a known counterexample does not hide it (decision
+				// section 8.1). The one fold combines the answers.
+				answers := make([]Tri, 0, len(values))
 				for i, value := range values {
 					if value.State != ValuePresent {
-						if answer == TriYes {
-							answer = TriMaybe
-						}
+						answers = append(answers, TriMaybe)
 						continue
 					}
 					if value.Value.Kind() != semantic.OperatorInputTruth {
 						return TriMaybe, fmt.Errorf("every-is-false reads row %d as present without a truth", i)
 					}
 					if *value.Value.Truth {
-						answer = TriNo
+						answers = append(answers, TriNo)
+						continue
 					}
+					answers = append(answers, TriYes)
 				}
-				return answer, nil
+				return TriFold(TriYes, TriAnd, answers), nil
 			},
 		},
 		{
@@ -880,21 +994,24 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-absent requires an input named value")
 				}
-				answer := TriYes
+				// All the rows are read before an answer is given, so a reader
+				// that contradicts itself is reported whatever order it appears
+				// in, and a known counterexample does not hide it (decision
+				// section 8.1). The one fold combines the answers.
+				answers := make([]Tri, 0, len(column))
 				for _, row := range column {
 					switch row.State {
 					case ValuePresent:
-						answer = TriNo
+						answers = append(answers, TriNo)
 					case ValueNotFetched:
-						if answer == TriYes {
-							answer = TriMaybe
-						}
+						answers = append(answers, TriMaybe)
 					case ValueNull:
+						answers = append(answers, TriYes)
 					default:
 						return TriMaybe, fmt.Errorf("every-absent received unknown presence state %q", row.State)
 					}
 				}
-				return answer, nil
+				return TriFold(TriYes, TriAnd, answers), nil
 			},
 		},
 		{

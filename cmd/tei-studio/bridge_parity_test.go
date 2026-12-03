@@ -16,7 +16,7 @@ import (
 // assets/client.mjs addresses the service by name, and a name the service does
 // not register fails at the binding — not at compile time. Seven projections
 // were missing that way and every Workbench view action failed (#4295). The
-// check reads both files, so adding a method to one side and not the other
+// check reads the actual port files, so adding a method to one side and not the other
 // fails here instead of in the browser.
 func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	root, err := os.Getwd()
@@ -25,9 +25,9 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	}
 
 	names := map[string]bool{}
-	// Both actual bootstrap ports are inventoried. The Workbench client
-	// stays pinned; the new rule-only port is not part of that closure.
-	for _, port := range []string{"client.mjs", "rule-dependency-client.mjs"} {
+	// All three bootstrap port contracts are inventoried. The Workbench client
+	// stays pinned; the operation-form and rule-only ports are not part of that closure.
+	for _, port := range []string{"client.mjs", "operation-form.mjs", "rule-dependency-client.mjs"} {
 		body, err := os.ReadFile(filepath.Join(root, "assets", port))
 		if err != nil {
 			t.Fatal(err)
@@ -76,9 +76,8 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	// no Workbench entry yet, so it is named here instead of adding a dead UI
 	// binding. Adding a name to this list without saying why is not allowed.
 	goFacingOnly := map[string]string{
-		"InspectSubjectAtSnapshot": "read-only reinspection precondition; Workbench UI integration requires its own embedded bundle qualification",
-		"OpenShoDocument":          "relays a draft into the real SHO document CLI; no Workbench entry yet",
-		"ResumeShoDocument":        "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
+		"OpenShoDocument":   "relays a draft into the real SHO document CLI; no Workbench entry yet",
+		"ResumeShoDocument": "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
 	}
 	for name := range registered {
 		if names[name] {

@@ -40,6 +40,7 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":          {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	"plugin-plan":               {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
+	"plugin-package-verify":     {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest"},
 	"external-candidates":       {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                   {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies": {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
@@ -49,6 +50,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files": {"workspace"},
+	"recipes":         {"workspace", "application"},
 	"source-index":    {"workspace", "subject-kind", "subject-id"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
@@ -66,10 +68,14 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
-	"version":             {"json"},
-	"validate":            {"workspace", "world", "json"},
-	"world":               {"workspace", "world"},
-	"requirements":        {"workspace", "world"},
+	"adoption-plan": {"workspace", "observed"},
+	"version":       {"json"},
+	"validate":      {"workspace", "world", "json"},
+	"world":         {"workspace", "world"},
+	"requirements":  {"workspace", "world"},
+	"run-plan": {
+		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
+	},
 	"plugin-lock":         {"workspace", "world", "environment"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
 	"plugin-runtime-plan": {"workspace", "world", "environment", "plugin-lock"},
@@ -100,12 +106,14 @@ var repeatableFlags = map[string]map[string]bool{
 	"trace":                                  {},
 	"source-index":                           {},
 	"workspace-files":                        {},
+	"recipes":                                {},
 	"requirements":                           {},
 	"plugin-lock":                            {},
 	"plugin-resolve":                         {},
 	"plugin-runtime-plan":                    {},
 	"plugin-inventory":                       {},
 	"plugin-plan":                            {},
+	"plugin-package-verify":                  {},
 	"knowledge-qualify":                      {},
 	"knowledge-review-plan":                  {},
 	"knowledge-review-handoff":               {},
@@ -117,6 +125,8 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
+	"adoption-plan":                          {},
+	"run-plan":                               {"input": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -242,6 +252,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "subject-kind": true, "subject-id": true,
 	},
 	"workspace-files": {"workspace": true},
+	"recipes":         {"workspace": true, "application": true},
 	"knowledge-context": {
 		"workspace": true, "subject-kind": true, "subject-id": true,
 		"disclose":                         true,
@@ -276,7 +287,14 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"expected-data-design-candidate-review-fingerprint":               true,
 	},
 	"requirements": {"workspace": true},
-	"plugin-lock":  {"workspace": true, "environment": true},
+	"adoption-plan": {
+		"workspace": true, "observed": true,
+	},
+	"run-plan": {
+		"workspace": true, "run-plan": true, "input": true,
+		"period-states": true, "period-state-file": true, "run-log": true,
+	},
+	"plugin-lock": {"workspace": true, "environment": true},
 	"plugin-resolve": {
 		"workspace": true, "environment": true, "plugin-lock": true,
 	},

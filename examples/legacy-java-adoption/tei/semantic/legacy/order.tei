@@ -1,0 +1,13 @@
+namespace legacy
+
+// 既存の legacy.Order クラスを手で書き写したもの。既存コードからは生成しない。
+data Order {
+    attribute orderId type std.identifier
+    attribute quantity type std.integer
+    attribute unitPrice type std.money
+}
+
+// 既存の QuantityCheck.decide に対応する検査: 数量は 0 より大きいこと。
+validation legacy.order.quantity_positive positive {
+    attribute legacy.order.quantity
+}
