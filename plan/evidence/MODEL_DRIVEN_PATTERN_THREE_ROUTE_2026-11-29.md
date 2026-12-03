@@ -555,6 +555,26 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 **未実測のまま残るもの**: 権限の正本が効果とは別のDBにある場合の線形化。今回は同じDBの行を`FOR UPDATE`した。
 
+### 7.22 ローカルの確定記録と受信確認を、1回の読みで突き合わせる（2026-12-04 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run TestAckReconciliationNamesTheCombinationOfBothRecords -count=1 -v
+--- PASS: TestAckReconciliationNamesTheCombinationOfBothRecords (0.78s)
+```
+
+| ローカル確定記録 | 受信確認 | 状態 | 意味 |
+| --- | --- | --- | --- |
+| あり | あり | `observed` | 両方の事実が成り立つ |
+| あり | なし | `pending` | 効果は残る。到着は不明 |
+| なし | なし | `not-recorded` | 受信側が受け取る対象が無い |
+| **なし** | **あり** | **`orphaned`** | **両者が食い違う。どちらの記録も他方を語らない** |
+
+**記録は融合しない。** 受信確認は受信側が後から書き、失われ得る。確定記録と1行にまとめると、片方の到着で他方の事実を上書きしてしまう。代わりに**同じ読みで両方を取得し、その組み合わせを名指す**。
+
+**`orphaned`がこの結合の存在理由である。** 受信側だけが承認した状態は、成功でも無視でもない。片方の記録だけを見る実装は、この状態を「成功」または「記録なし」のどちらかに丸めてしまう。4状態を別々に返すことで、**どちらの記録も他方を語らない**ことを読める。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
