@@ -85,6 +85,9 @@ type RelationAdoption struct {
 	StoredColumns []string `json:"storedColumns,omitempty"`
 	// MissingStoredColumns lists observed key columns the Mapping does not store.
 	MissingStoredColumns []string `json:"missingStoredColumns,omitempty"`
+	// Owner names the existing surfaces that carry the next step, when any do.
+	// See the table row's Owner for why this is a reference and not a review.
+	Owner []OwnerHandoff `json:"owner,omitempty"`
 	// Reasons explains the state and next step, in the order they were found.
 	Reasons []string `json:"reasons"`
 }
@@ -140,8 +143,10 @@ func BuildRelations(w ir.World, observed physical.SchemaSnapshot) RelationPlan {
 	for _, table := range normalized.Tables {
 		from := table.QualifiedName()
 		for _, fk := range table.ForeignKeys {
-			out.Relations = append(out.Relations, adoptRelation(
-				normalized, from, fk, acceptedRelations, mappingByTable, tableData))
+			row := adoptRelation(
+				normalized, from, fk, acceptedRelations, mappingByTable, tableData)
+			row.Owner = ownerForRelationStep(row.NextStep)
+			out.Relations = append(out.Relations, row)
 		}
 	}
 	sort.SliceStable(out.Relations, func(i, j int) bool {
