@@ -234,8 +234,8 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		for _, warehouse := range []string{"1", "2"} {
 			got := runCLIProcessWithStreams(t, binary,
 				"view", "-workspace", workspace,
-				"-application", "stock_movements",
-				"-pattern", "stock_movements.warehouse_movements",
+				"-application", "stock_ledger",
+				"-pattern", "stock_ledger.warehouse_movements",
 				"-environment", "development",
 				"-input", "warehouse_id="+warehouse,
 				"-format", "json",
@@ -314,38 +314,75 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		}
 	})
 
-	// The two Applications answer about the same warehouse from different
-	// Relations. A rule that belongs to one Relation must not be answered by the
-	// other Application's read, and `validate` enforces that at load time; this
-	// asserts the shape the read actually produces.
-	t.Run("an Application answers only the rules of its own Relation", func(t *testing.T) {
-		got := runCLIProcessWithStreams(t, binary,
-			"view", "-workspace", workspace,
-			"-application", "stock_ledger",
-			"-pattern", "stock_ledger.warehouse_stock",
-			"-environment", "development",
-			"-input", "warehouse_id=1",
-			"-format", "json",
-		)
-		var report struct {
-			OK     bool `json:"ok"`
-			Result struct {
-				PerRow      map[string]map[string]string `json:"perRow"`
-				PerRelation map[string]string            `json:"perRelation"`
-			} `json:"result"`
+	// One Application reads both relations of the warehouse, one header-detail
+	// Pattern each (#6630). Each read asks only the rules about its own rows and
+	// names every other rule of the Application as not asked, with the reason;
+	// none of them is answered, and none is silently dropped.
+	t.Run("one Application reads both relations and asks each read only its own rules", func(t *testing.T) {
+		cases := []struct {
+			pattern  string
+			asked    []string
+			notAsked []string
+		}{
+			{
+				pattern:  "stock_ledger.warehouse_stock",
+				asked:    []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique"},
+				notAsked: []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on"},
+			},
+			{
+				pattern:  "stock_ledger.warehouse_movements",
+				asked:    []string{"stock.movement.quantity_positive", "stock.movement.moved_on_not_after_counted_on"},
+				notAsked: []string{"stock.stock_item.on_hand_non_negative", "stock.warehouse.stock.sku_unique"},
+			},
 		}
-		if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
-			t.Fatalf("code=%d err=%v stdout=%s", got.code, err, got.stdout)
-		}
-		for key, answers := range report.Result.PerRow {
-			for rule := range answers {
-				if rule == "stock.movement.quantity_positive" {
-					t.Fatalf("stock item %s was answered by the movement rule", key)
+		for _, tc := range cases {
+			got := runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", workspace,
+				"-application", "stock_ledger",
+				"-pattern", tc.pattern,
+				"-environment", "development",
+				"-input", "warehouse_id=1",
+				"-format", "json",
+			)
+			var report struct {
+				OK     bool `json:"ok"`
+				Result struct {
+					PerRow      map[string]map[string]string `json:"perRow"`
+					PerRelation map[string]string            `json:"perRelation"`
+					NotAsked    map[string]string            `json:"notAsked"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
+				t.Fatalf("%s: code=%d err=%v stdout=%s stderr=%s", tc.pattern, got.code, err, got.stdout, got.stderr)
+			}
+			answered := map[string]bool{}
+			for _, answers := range report.Result.PerRow {
+				for rule := range answers {
+					answered[rule] = true
 				}
 			}
-		}
-		if _, present := report.Result.PerRelation["stock.movement.moved_on_not_after_counted_on"]; present {
-			t.Fatal("the movement date rule was answered by the stock item relation")
+			for rule := range report.Result.PerRelation {
+				answered[rule] = true
+			}
+			for _, rule := range tc.asked {
+				if !answered[rule] {
+					t.Fatalf("%s: rule %s about these rows was not answered: %s", tc.pattern, rule, got.stdout)
+				}
+				if _, present := report.Result.NotAsked[rule]; present {
+					t.Fatalf("%s: rule %s about these rows was reported as not asked", tc.pattern, rule)
+				}
+			}
+			for _, rule := range tc.notAsked {
+				if answered[rule] {
+					t.Fatalf("%s: rule %s about other rows was answered from these rows", tc.pattern, rule)
+				}
+				if reason := report.Result.NotAsked[rule]; !strings.Contains(reason, "not asked here") {
+					t.Fatalf("%s: rule %s is neither answered nor named as not asked (reason %q)", tc.pattern, rule, reason)
+				}
+			}
+			if len(report.Result.NotAsked) != len(tc.notAsked) {
+				t.Fatalf("%s: notAsked=%v, want exactly %v", tc.pattern, report.Result.NotAsked, tc.notAsked)
+			}
 		}
 	})
 }

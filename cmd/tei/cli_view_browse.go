@@ -204,7 +204,7 @@ func readBrowseRows(
 		// Pattern names one of them. Asking the others here would answer about
 		// attributes these rows do not have, and reporting them as decided
 		// would attach an answer to the wrong rows.
-		if reason := browseRuleNotAskedReason(rule, *resolved.Data, relation); reason != "" {
+		if reason := ruleNotAskedReason(rule, *resolved.Data, relation, "browse"); reason != "" {
 			if result.NotAsked == nil {
 				result.NotAsked = map[string]string{}
 			}
@@ -271,15 +271,17 @@ func browseRelation(data semantic.Data) semantic.Relation {
 	}
 }
 
-// browseRuleNotAskedReason says why a rule is not asked of the rows a browse
-// read returned, or "" when it can be asked.
+// ruleNotAskedReason says why a rule is not asked of the rows a read returned,
+// or "" when it can be asked. reader names the kind of read ("browse" or
+// "header-detail") for the reason text.
 //
 // The reader refuses a rule whose attribute is not an item of the rows being
-// read. That refusal is correct, but in a browse read it is not a failure of
-// the read: the Application may use rules about other Data. The rule is
-// reported as not asked with the reason, so the page never shows an answer
-// that belongs to different rows and never hides the rule either.
-func browseRuleNotAskedReason(rule semantic.Validation, data semantic.Data, relation semantic.Relation) string {
+// read. That refusal is correct, but it is not a failure of the read: the
+// Application may use rules about other Data, or about the rows of another
+// relation that another of its Patterns reads. The rule is reported as not
+// asked with the reason, so the page never shows an answer that belongs to
+// different rows and never hides the rule either.
+func ruleNotAskedReason(rule semantic.Validation, data semantic.Data, relation semantic.Relation, reader string) string {
 	attributes := map[core.CanonicalID]bool{}
 	for _, attribute := range data.Attributes {
 		attributes[attribute.ID] = true
@@ -294,15 +296,15 @@ func browseRuleNotAskedReason(rule semantic.Validation, data semantic.Data, rela
 	for _, attribute := range named {
 		if !attributes[attribute] {
 			return fmt.Sprintf(
-				"the rule is about %s, which is not an item of %s, the rows this browse Pattern lists; it is not asked here",
-				attribute, data.ID,
+				"the rule is about %s, which is not an item of %s, the rows this %s Pattern reads; it is not asked here",
+				attribute, data.ID, reader,
 			)
 		}
 	}
 	if rule.Relation != "" && rule.Relation != relation.ID {
 		return fmt.Sprintf(
-			"the rule is about the rows of relation %s, but this browse read returns the rows of %s; it is not asked here",
-			rule.Relation, relation.ID,
+			"the rule is about the rows of relation %s, but this %s read returns the rows of %s; it is not asked here",
+			rule.Relation, reader, relation.ID,
 		)
 	}
 	return ""
