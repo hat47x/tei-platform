@@ -18,14 +18,14 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v1"
+	standardRecipeRuleVersion = "v2"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v1
+const standardRecipeRulePolicy = `standard-recipes/v2
 one composition per Data an Application reaches through a database alias and a persistence mapping
 operations: the kinds the standard derivation produced for that Data, read from the
             same operation surface and never derived a second time
@@ -36,8 +36,26 @@ state: usable when list and read are both derived, partial when only some kinds 
        blocked when none is
 nextStep: the first derivation gap by operation kind rank, or none; a composition
           never receives invented advice
+unreached: every declared Pattern that this projection could not place beside a Data,
+           with the reason. A declaration that names no Data is reported here rather
+           than disappearing from the report: the reasons are
+           relation-unresolved, capability-without-effect, no-persistence and
+           unsupported-kind. The reason is a reading of the declarations, never a
+           verdict that the declaration is wrong
 a declared Pattern is reported beside the derivation; this projection does not
 decide whether a declaration replaces a derived operation`
+
+// Unreached reasons. Each names why a declaration could not be placed beside a
+// Data. None of them says the declaration is wrong: a missing persistence
+// mapping or an effectless capability is a declaration state, not a defect the
+// projection judges.
+const (
+	UnreachedRelationUnresolved = "relation-unresolved"
+	UnreachedCapabilityNoEffect = "capability-without-effect"
+	UnreachedNoPersistence      = "no-persistence"
+	UnreachedUnsupportedKind    = "unsupported-kind"
+	UnreachedMissingDeclaration = "missing-semantics"
+)
 
 // Composition states. They name how far the standard derivation already carries
 // one Data of one Application. None of them grants execution authority.
@@ -64,8 +82,26 @@ type StandardRecipeReport struct {
 	ModelRevision    string            `json:"modelRevision"`
 	Rule             SurfaceRule       `json:"rule"`
 	Compositions     []DataComposition `json:"compositions"`
-	Summary          RecipeSummary     `json:"summary"`
-	AuthorityLimits  []string          `json:"authorityLimits"`
+	// Unreached lists every declaration the projection could not place beside a
+	// Data. A declared Pattern that names nothing derivable used to disappear
+	// from the report, so a designer reading it saw an empty composition and no
+	// reason. Empty slices are encoded as [] so "none" is a stated answer.
+	Unreached       []UnreachedDeclaration `json:"unreached"`
+	Summary         RecipeSummary          `json:"summary"`
+	AuthorityLimits []string               `json:"authorityLimits"`
+}
+
+// UnreachedDeclaration is one declared Pattern the projection could not place
+// beside a Data, with the reason it could not.
+type UnreachedDeclaration struct {
+	Application string `json:"application"`
+	Pattern     string `json:"pattern"`
+	Kind        string `json:"kind"`
+	// Subject is the Data, relation or capability the declaration named, when it
+	// named one. It is empty for a declaration that names nothing at all.
+	Subject string `json:"subject,omitempty"`
+	Reason  string `json:"reason"`
+	Detail  string `json:"detail"`
 }
 
 // DataComposition is one Data of one Application read as a standard function
@@ -112,6 +148,10 @@ type RecipeSummary struct {
 	Usable       int `json:"usable"`
 	Partial      int `json:"partial"`
 	Blocked      int `json:"blocked"`
+	// Unreached counts declared Patterns the projection could not place beside a
+	// Data. A report with compositions and no unreached declarations has said
+	// that every declaration found a Data.
+	Unreached int `json:"unreached"`
 	// Undeclared counts Data with no declared Pattern beside them. They still
 	// have derived operations; the count says the design has not named them.
 	Undeclared    int `json:"undeclared"`
@@ -161,39 +201,99 @@ func DeriveStandardRecipes(world ir.World, applicationFilter string) StandardRec
 			Fingerprint: sourceindex.Fingerprint([]byte(standardRecipeRulePolicy)),
 		},
 		Compositions: []DataComposition{},
+		// An empty list is stated as [] so a reader never has to tell "no
+		// unplaced declaration" from "the field was absent".
+		Unreached: []UnreachedDeclaration{},
 		AuthorityLimits: []string{
 			"composition-status-is-a-derived-read-only-projection",
 			"composition-status-is-not-execution-authority",
 			"declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
 			"a-missing-declaration-is-reported-and-never-invented",
 			"next-step-names-one-derivation-gap-and-does-not-choose-an-implementation",
+			"an-unreached-declaration-is-a-reading-of-the-declarations-not-a-verdict-that-it-is-wrong",
 		},
 	}
 
-	declarations := declarationIndex(world)
+	placed, unreached := declarationIndex(world, applicationFilter)
 	applications := append([]application.Application(nil), world.Applications...)
 	sort.Slice(applications, func(i, j int) bool { return applications[i].ID < applications[j].ID })
 	for _, app := range applications {
 		if applicationFilter != "" && string(app.ID) != applicationFilter {
 			continue
 		}
-		report.Compositions = append(report.Compositions, deriveDataCompositions(world, app, declarations)...)
+		report.Compositions = append(report.Compositions,
+			deriveDataCompositions(world, app, placed[string(app.ID)])...)
 		report.Summary.Applications++
 	}
 	sortCompositions(report.Compositions)
+
+	// A declaration that named a Data is reachable only when that Data became a
+	// composition of the same application. When the Data has no persistence
+	// mapping inside the application's aliases, the declaration would otherwise
+	// never appear: report it as unreached with the reason.
+	reachable := map[string]bool{}
+	for _, composition := range report.Compositions {
+		reachable[composition.Application+"\x00"+composition.Data] = true
+	}
+	for applicationID, byData := range placed {
+		for data, list := range byData {
+			for _, declaration := range list {
+				if reachable[applicationID+"\x00"+string(data)] {
+					continue
+				}
+				report.Unreached = append(report.Unreached, UnreachedDeclaration{
+					Application: applicationID,
+					Pattern:     declaration.Pattern,
+					Kind:        declaration.Kind,
+					Subject:     declaration.Subject,
+					Reason:      UnreachedNoPersistence,
+					Detail: "the data " + string(data) + " is named by this declaration but has no persistence mapping " +
+						"reachable through the application's database aliases",
+				})
+			}
+		}
+	}
+	report.Unreached = append(report.Unreached, unreached...)
+	sortUnreached(report.Unreached)
 	report.Summary = summarizeCompositions(report.Compositions, report.Summary.Applications)
+	report.Summary.Unreached = len(report.Unreached)
 	return report
 }
 
-// declarationIndex maps a Data to the declared Patterns that name it. A relation
-// is read through to its target Data and a capability to the Data its effect
-// names; the reading is recorded so a reader can see which subject decided the
-// entry.
-func declarationIndex(world ir.World) map[core.CanonicalID][]PatternDeclaration {
+// sortUnreached orders the unreached declarations by application, reason and
+// pattern, so two runs over the same declarations answer in one order.
+func sortUnreached(unreached []UnreachedDeclaration) {
+	sort.Slice(unreached, func(i, j int) bool {
+		if unreached[i].Application != unreached[j].Application {
+			return unreached[i].Application < unreached[j].Application
+		}
+		if unreached[i].Reason != unreached[j].Reason {
+			return unreached[i].Reason < unreached[j].Reason
+		}
+		if unreached[i].Pattern != unreached[j].Pattern {
+			return unreached[i].Pattern < unreached[j].Pattern
+		}
+		return unreached[i].Subject < unreached[j].Subject
+	})
+}
+
+// declarationIndex maps a Data to the declared Patterns that name it, and lists
+// the declarations it could not place. A relation is read through to its target
+// Data and a capability to the Data its effect names; the reading is recorded so
+// a reader can see which subject decided the entry.
+//
+// A declaration that names no Data is not dropped: it is returned in unreached
+// with the reason the reading stopped, so a designer who declared something and
+// sees no function gets an answer instead of silence.
+func declarationIndex(world ir.World, applicationFilter string) (map[string]map[core.CanonicalID][]PatternDeclaration, []UnreachedDeclaration) {
 	relationTargets := map[core.CanonicalID]core.CanonicalID{}
 	capabilityTargets := map[core.CanonicalID]core.CanonicalID{}
+	declaredData := map[core.CanonicalID]bool{}
 	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
+			if data.ID != "" {
+				declaredData[data.ID] = true
+			}
 			for _, relation := range data.Relations {
 				if relation.Target == "" {
 					continue
@@ -213,58 +313,115 @@ func declarationIndex(world ir.World) map[core.CanonicalID][]PatternDeclaration 
 		}
 	}
 
-	out := map[core.CanonicalID][]PatternDeclaration{}
-	add := func(data core.CanonicalID, declaration PatternDeclaration) {
+	out := map[string]map[core.CanonicalID][]PatternDeclaration{}
+	var unreached []UnreachedDeclaration
+	add := func(applicationID string, data core.CanonicalID, declaration PatternDeclaration) {
 		if data == "" {
 			return
 		}
-		out[data] = append(out[data], declaration)
+		byData := out[applicationID]
+		if byData == nil {
+			byData = map[core.CanonicalID][]PatternDeclaration{}
+			out[applicationID] = byData
+		}
+		byData[data] = append(byData[data], declaration)
 	}
+	applicationExists := map[core.CanonicalID]bool{}
+	for _, app := range world.Applications {
+		applicationExists[app.ID] = true
+	}
+
 	applications := append([]application.Application(nil), world.Applications...)
 	sort.Slice(applications, func(i, j int) bool { return applications[i].ID < applications[j].ID })
 	for _, app := range applications {
+		if applicationFilter != "" && string(app.ID) != applicationFilter {
+			continue
+		}
 		patterns := append([]application.Pattern(nil), app.Patterns...)
 		sort.Slice(patterns, func(i, j int) bool { return patterns[i].ID < patterns[j].ID })
 		for _, pattern := range patterns {
 			declaration := PatternDeclaration{Pattern: string(pattern.ID), Kind: string(pattern.Kind)}
+			// unplace records a declaration this projection cannot put beside a
+			// Data, naming the subject it did name (if any) so a reader can
+			// follow the reason back to the declaration.
+			unplace := func(subject, reason, detail string) {
+				unreached = append(unreached, UnreachedDeclaration{
+					Application: string(app.ID),
+					Pattern:     string(pattern.ID),
+					Kind:        string(pattern.Kind),
+					Subject:     subject,
+					Reason:      reason,
+					Detail:      detail,
+				})
+			}
 			switch pattern.Kind {
 			case application.PatternBrowse, application.PatternRecord:
+				if pattern.Data == "" {
+					unplace("", UnreachedMissingDeclaration,
+						"a "+string(pattern.Kind)+" pattern names no data")
+					continue
+				}
 				declaration.Via = CompositionViaData
 				declaration.Subject = string(pattern.Data)
-				add(pattern.Data, declaration)
+				if !applicationExists[app.ID] || !declaredData[pattern.Data] {
+					unplace(string(pattern.Data), UnreachedMissingDeclaration,
+						"the named data "+string(pattern.Data)+" is not declared in this Workspace")
+					continue
+				}
+				add(string(app.ID), pattern.Data, declaration)
 			case application.PatternReference, application.PatternHeaderDetail:
+				if pattern.Relation == "" {
+					unplace("", UnreachedMissingDeclaration,
+						"a "+string(pattern.Kind)+" pattern names no relation")
+					continue
+				}
 				target, ok := relationTargets[pattern.Relation]
 				if !ok {
+					unplace(string(pattern.Relation), UnreachedRelationUnresolved,
+						"relation "+string(pattern.Relation)+" has no declared target in this Workspace")
 					continue
 				}
 				declaration.Via = CompositionViaRelation
 				declaration.Subject = string(target)
-				add(target, declaration)
+				add(string(app.ID), target, declaration)
 			case application.PatternCommand:
 				// A command whose capability declares no effect names no Data of
 				// this derivation. It stays unnamed rather than being attached
-				// to a Data by guess.
+				// to a Data by guess, and it is reported as unreached.
+				if pattern.Capability == "" {
+					unplace("", UnreachedMissingDeclaration,
+						"a command pattern names no capability")
+					continue
+				}
 				target, ok := capabilityTargets[pattern.Capability]
 				if !ok {
+					unplace(string(pattern.Capability), UnreachedCapabilityNoEffect,
+						"capability "+string(pattern.Capability)+" declares no effect on a data, so no derived operation can stand beside it")
 					continue
 				}
 				declaration.Via = CompositionViaCapability
 				declaration.Subject = string(target)
-				add(target, declaration)
+				add(string(app.ID), target, declaration)
+			default:
+				unplace("", UnreachedUnsupportedKind,
+					"this rule reads only browse, record, reference, command and header-detail")
 			}
 		}
 	}
-	for data := range out {
-		list := out[data]
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].Kind != list[j].Kind {
-				return list[i].Kind < list[j].Kind
-			}
-			return list[i].Pattern < list[j].Pattern
-		})
-		out[data] = list
+	for applicationID := range out {
+		for data := range out[applicationID] {
+			list := out[applicationID][data]
+			sort.Slice(list, func(i, j int) bool {
+				if list[i].Kind != list[j].Kind {
+					return list[i].Kind < list[j].Kind
+				}
+				return list[i].Pattern < list[j].Pattern
+			})
+			out[applicationID][data] = list
+		}
 	}
-	return out
+	sortUnreached(unreached)
+	return out, unreached
 }
 
 // deriveDataCompositions lists one composition per Data the Application can

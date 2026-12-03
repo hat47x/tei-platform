@@ -1,0 +1,7 @@
+# extracted verbatim from docs/first-change.md section 3
+step3_exit:
+step3_exit=0
+order.tei
+predicates.tei.md
+unit-price.tei.md
+validation.tei

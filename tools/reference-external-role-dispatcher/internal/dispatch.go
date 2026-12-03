@@ -79,34 +79,96 @@ func (d *Dispatcher) ReleaseIssue(ctx context.Context, issueNumber int64) error 
 }
 
 // RunClaim executes the task for a claimed issue and handles escalation or review.
+//
+// A worker that cannot start is not a task failure. The chain tries the other
+// models eligible for the same role before anything is escalated, so an
+// exhausted account or a missing key does not mark an issue `blocked` for a
+// condition another model could carry. What happened to each model is returned
+// in FallbackOutcome.Attempts, because a fallback nobody can see is
+// indistinguishable from the preferred worker having done the job.
 func (d *Dispatcher) RunClaim(ctx context.Context, claim *Claim, task string) (*RunResult, error) {
 	if claim == nil {
 		return nil, errors.New("claim is nil")
 	}
-	result, err := d.harness.Execute(ctx, task, claim.ModelID)
-	if err != nil {
-		return nil, fmt.Errorf("execute task: %w", err)
+	outcome, runErr, escErr := d.executeClaimWithFallback(ctx, claim, task)
+	if escErr != nil {
+		return outcome, escErr
 	}
-	if err := ValidateRunResult(result); err != nil {
-		// Escalate to diagnostician on failure.
-		escRole := "diagnostician"
-		escModel, mErr := ResolveRoleModel(d.cfg, escRole)
-		if mErr != nil {
-			return result, fmt.Errorf("escalate: %w", mErr)
+	return outcome, runErr
+}
+
+func (d *Dispatcher) executeClaimWithFallback(ctx context.Context, claim *Claim, task string) (*RunResult, error, error) {
+	role := claim.Role
+	if role == "" {
+		// A claim taken before Role was recorded can still run, but only on the
+		// model it was claimed with: without a role there is no eligible set to
+		// fall back through, and inventing one would change the contract.
+		result, err := d.harness.Execute(ctx, task, claim.ModelID)
+		if err != nil {
+			return nil, fmt.Errorf("execute task: %w", err), nil
 		}
-		escTTL, _ := time.ParseDuration(d.cfg.Lease.DefaultTTL)
-		escClaim, cErr := d.store.ClaimIssue(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, "", escTTL)
-		if cErr != nil {
-			return result, fmt.Errorf("escalate claim failed: %w", cErr)
+		if err := ValidateRunResult(result); err != nil {
+			escErr := d.escalate(ctx, claim, err)
+			return result, fmt.Errorf("task failed: %w", err), escErr
 		}
-		_ = escClaim
-		_ = d.store.UpdateState(ctx, claim.IssueNumber, "blocked")
+		_ = d.store.UpdateState(ctx, claim.IssueNumber, "review")
 		_ = d.github.TransitionToReview(ctx, claim.IssueNumber)
-		return result, fmt.Errorf("task failed, escalated to %q: %w", escRole, err)
+		return result, nil, nil
+	}
+
+	// Every attempt must be recorded under the claim it belongs to, but the
+	// first model's claim already exists: only the models tried after it need a
+	// new claim row.
+	outcome, err := d.executeWithFallback(ctx, role, func(m Model) error {
+		if m.ID == claim.ModelID {
+			return nil
+		}
+		escTTL := FallbackLeaseTTL(d.cfg)
+		_, cErr := d.store.ClaimIssue(ctx, claim.IssueNumber, role, m.ID, m.Harness, "", escTTL)
+		return cErr
+	}, task)
+
+	if err != nil {
+		// A prepare/transport error: not something another model can fix.
+		return nil, err, nil
+	}
+	if outcome.RanOut {
+		// Nothing about the task was learned. Record the condition, keep the
+		// issue claimable, and do not blame the code under review.
+		_ = d.store.UpdateState(ctx, claim.IssueNumber, "ready")
+		return nil, nil, fmt.Errorf("%s", outcome.Reason)
+	}
+	if outcome.Result == nil {
+		return nil, errors.New("no result and no ran-out reason"), nil
+	}
+	if vErr := ValidateRunResult(outcome.Result); vErr != nil {
+		// The existing contract is "error plus the result": a caller that wants
+		// to inspect what the worker printed still can. Keep it.
+		escErr := d.escalate(ctx, claim, vErr)
+		if escErr != nil {
+			return outcome.Result, fmt.Errorf("task failed: %w (escalate: %v)", vErr, escErr), nil
+		}
+		return outcome.Result, fmt.Errorf("task failed, escalated to %q: %w", "diagnostician", vErr), nil
 	}
 	_ = d.store.UpdateState(ctx, claim.IssueNumber, "review")
 	_ = d.github.TransitionToReview(ctx, claim.IssueNumber)
-	return result, nil
+	return outcome.Result, nil, nil
+}
+
+// escalate hands a real task failure to the diagnostician role.
+func (d *Dispatcher) escalate(ctx context.Context, claim *Claim, cause error) error {
+	escRole := "diagnostician"
+	escModel, mErr := ResolveRoleModel(d.cfg, escRole)
+	if mErr != nil {
+		return fmt.Errorf("escalate: %w", mErr)
+	}
+	escTTL := FallbackLeaseTTL(d.cfg)
+	if _, cErr := d.store.ClaimIssue(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, "", escTTL); cErr != nil {
+		return fmt.Errorf("escalate claim failed: %w", cErr)
+	}
+	_ = d.store.UpdateState(ctx, claim.IssueNumber, "blocked")
+	_ = d.github.TransitionToReview(ctx, claim.IssueNumber)
+	return nil
 }
 
 // RunClaimAsync starts a task for a claimed issue and returns immediately.
