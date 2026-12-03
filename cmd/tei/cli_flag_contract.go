@@ -46,13 +46,14 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"external-candidates":       {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                   {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies": {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                      {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment"},
+	"view":                      {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book"},
 	"trace": {
 		"workspace", "scope", "subject-kind", "subject-id",
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
 	},
 	"workspace-files": {"workspace"},
 	"recipes":         {"workspace", "application"},
+	"settings-sheets": {"workspace"},
 	"source-index":    {"workspace", "subject-kind", "subject-id"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
@@ -73,6 +74,8 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"adoption-plan": {"workspace", "observed", "aspect"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
+	"decide":        {"workspace", "operator", "values", "format"},
+	"decisions":     {"workspace", "operator", "format"},
 	"world":         {"workspace", "world"},
 	"requirements":  {"workspace", "world"},
 	"run-plan": {
@@ -102,6 +105,8 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 var repeatableFlags = map[string]map[string]bool{
 	"view":                                   {"input": true, "allow-capability": true},
 	"validate":                               {},
+	"decide":                                 {},
+	"decisions":                              {},
 	"knowledge-context":                      {},
 	"inspect":                                {},
 	"inspect-rule-dependencies":              {},
@@ -109,6 +114,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"source-index":                           {},
 	"workspace-files":                        {},
 	"recipes":                                {},
+	"settings-sheets":                        {},
 	"requirements":                           {},
 	"plugin-lock":                            {},
 	"plugin-resolve":                         {},
@@ -257,6 +263,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	},
 	"workspace-files": {"workspace": true},
 	"recipes":         {"workspace": true, "application": true},
+	"settings-sheets": {"workspace": true},
 	"knowledge-context": {
 		"workspace": true, "subject-kind": true, "subject-id": true,
 		"disclose":                         true,

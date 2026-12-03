@@ -18,14 +18,14 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v2"
+	standardRecipeRuleVersion = "v3"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v2
+const standardRecipeRulePolicy = `standard-recipes/v3
 one composition per Data an Application reaches through a database alias and a persistence mapping
 operations: the kinds the standard derivation produced for that Data, read from the
             same operation surface and never derived a second time
@@ -42,6 +42,11 @@ unreached: every declared Pattern that this projection could not place beside a 
            relation-unresolved, capability-without-effect, no-persistence and
            unsupported-kind. The reason is a reading of the declarations, never a
            verdict that the declaration is wrong
+next: for each unreached declaration, the one declaration kind that would let it
+      reach a Data, naming only elements the Workspace already declares: the data
+      it named, the database that already claims that data's namespace, the
+      capability it named, and the inputs/outputs that capability mentions. When
+      no such declaration can be named the field is absent rather than guessed
 a declared Pattern is reported beside the derivation; this projection does not
 decide whether a declaration replaces a derived operation`
 
@@ -102,6 +107,35 @@ type UnreachedDeclaration struct {
 	Subject string `json:"subject,omitempty"`
 	Reason  string `json:"reason"`
 	Detail  string `json:"detail"`
+	// Next names the one declaration that would let this one reach a Data. It is
+	// derived from declarations already in the Workspace, so it never proposes
+	// an element that does not exist and never writes Source. Absent when the
+	// projection cannot name a declaration that would help.
+	Next *NextDeclaration `json:"next,omitempty"`
+}
+
+// NextDeclaration is the declaration kind that would clear one unreached reason,
+// together with the subjects it would concern. It is a reading of the existing
+// Workspace, not a generated Source and not a suggestion that the declaration is
+// the only or the correct design.
+type NextDeclaration struct {
+	// Kind is the declaration kind to add, in the Workspace's own words:
+	// "persistence", "effect", "data" or "relation".
+	Kind string `json:"kind"`
+	// Subject is the element the declaration would be written about.
+	Subject string `json:"subject"`
+	// Elements lists the subjects that already exist and would be involved, so a
+	// reader can tell that the proposal reuses them instead of inventing names.
+	Elements []string `json:"elements,omitempty"`
+	// Where names the database or namespace the declaration would belong to,
+	// when the Workspace already declares one that fits.
+	Where string `json:"where,omitempty"`
+	// Detail states what the declaration will change in this report, in terms of
+	// the same reasons and states the report already uses.
+	Detail string `json:"detail"`
+	// Basis records how the projection reached this proposal, so a reader can
+	// re-derive it.
+	Basis string `json:"basis"`
 }
 
 // DataComposition is one Data of one Application read as a standard function
@@ -254,10 +288,138 @@ func DeriveStandardRecipes(world ir.World, applicationFilter string) StandardRec
 		}
 	}
 	report.Unreached = append(report.Unreached, unreached...)
+	// Every unreached declaration gets the one declaration that would let it
+	// reach a Data, derived from the declarations already in the Workspace.
+	for i := range report.Unreached {
+		report.Unreached[i].Next = nextFor(world, report.Unreached[i])
+	}
 	sortUnreached(report.Unreached)
 	report.Summary = summarizeCompositions(report.Compositions, report.Summary.Applications)
 	report.Summary.Unreached = len(report.Unreached)
 	return report
+}
+
+// nextFor returns the proposal for one unreached declaration, or nil when no
+// single declaration would help.
+func nextFor(world ir.World, unreached UnreachedDeclaration) *NextDeclaration {
+	switch unreached.Reason {
+	case UnreachedNoPersistence:
+		return nextPersistence(world, unreached)
+	case UnreachedCapabilityNoEffect:
+		return nextEffect(world, unreached)
+	case UnreachedRelationUnresolved:
+		return nextRelation(world, unreached)
+	default:
+		// A declaration that names nothing, or a Kind this rule does not read,
+		// has no single declaration that would help: the author has to decide
+		// what the declaration is about before a target can be named.
+		return nil
+	}
+}
+
+// nextPersistence proposes the persistence mapping that would make a Data
+// reachable. It names the Data, the database that already declares it as part of
+// its semantic surface, and the application alias that reaches that database.
+func nextPersistence(world ir.World, unreached UnreachedDeclaration) *NextDeclaration {
+	data := core.CanonicalID(unreached.Subject)
+	if data == "" {
+		return nil
+	}
+	var owners []string
+	for _, db := range world.Databases {
+		for _, namespace := range db.SemanticUses {
+			if string(namespace) == namespaceOf(data) {
+				owners = append(owners, string(db.ID))
+			}
+		}
+	}
+	sort.Strings(owners)
+	proposal := &NextDeclaration{
+		Kind:    "persistence",
+		Subject: string(data),
+		Detail: "adds the persistence mapping for " + string(data) + ", which turns its unreached declarations into " +
+			"a usable composition with list and read",
+		Basis: "the declaration names " + string(data) + "; no persistence mapping for it is reachable through " +
+			"the application's database aliases",
+	}
+	proposal.Elements = append(proposal.Elements, string(data))
+	if len(owners) > 0 {
+		proposal.Where = owners[0]
+		proposal.Elements = append(proposal.Elements, owners...)
+	}
+	return proposal
+}
+
+// nextEffect proposes the effect declaration a command's capability needs. It
+// names the capability, which already exists, and the Data the command's inputs
+// or outputs already mention, so no element is invented.
+func nextEffect(world ir.World, unreached UnreachedDeclaration) *NextDeclaration {
+	capabilityID := core.CanonicalID(unreached.Subject)
+	if capabilityID == "" {
+		return nil
+	}
+	for _, namespace := range world.Semantics {
+		for _, capability := range namespace.Capabilities {
+			if capability.ID != capabilityID {
+				continue
+			}
+			candidates := make([]string, 0, len(capability.Inputs)+1)
+			seen := map[string]bool{}
+			addCandidate := func(id core.CanonicalID) {
+				if id == "" || seen[string(id)] {
+					return
+				}
+				seen[string(id)] = true
+				candidates = append(candidates, string(id))
+			}
+			for _, input := range capability.Inputs {
+				addCandidate(input.Type)
+			}
+			addCandidate(capability.Output)
+			sort.Strings(candidates)
+			proposal := &NextDeclaration{
+				Kind:    "effect",
+				Subject: string(capabilityID),
+				Where:   string(namespace.ID),
+				Detail: "declares what " + string(capabilityID) + " intends to change, which lets the command " +
+					"pattern bind to the derived write operation",
+				Basis: "the capability " + string(capabilityID) + " declares no effect; a command pattern names it",
+			}
+			if len(candidates) > 0 {
+				proposal.Elements = candidates
+			}
+			return proposal
+		}
+	}
+	return nil
+}
+
+// nextRelation proposes the relation a reference or header-detail names but the
+// Workspace does not declare. It cannot invent the target, so it names only the
+// relation the declaration already names and leaves the choice to the author.
+func nextRelation(world ir.World, unreached UnreachedDeclaration) *NextDeclaration {
+	relation := core.CanonicalID(unreached.Subject)
+	if relation == "" {
+		return nil
+	}
+	return &NextDeclaration{
+		Kind:    "relation",
+		Subject: string(relation),
+		Detail: "declares the relation " + string(relation) + " and its target data, which lets the pattern " +
+			"read through to a derived operation",
+		Basis: "the declaration names relation " + string(relation) + ", which no data in this Workspace declares",
+	}
+}
+
+// namespaceOf returns the namespace part of a canonical ID, which is the part
+// before the first dot.
+func namespaceOf(id core.CanonicalID) string {
+	for i := 0; i < len(id); i++ {
+		if id[i] == '.' {
+			return string(id[:i])
+		}
+	}
+	return string(id)
 }
 
 // sortUnreached orders the unreached declarations by application, reason and

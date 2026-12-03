@@ -171,6 +171,30 @@ func main() {
 		}
 		return
 	}
+	if command == "decisions" {
+		// Listing the decisions of a Workspace is read-only and needs no
+		// World-wide preparation: the command reads its Workspace itself.
+		code, err := runDecisionsCommandLine(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "decide" {
+		// Applying one decision table to one record is read-only and needs no
+		// World-wide preparation: the command reads its Workspace itself.
+		code, err := runDecideCommandLine(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
@@ -604,6 +628,16 @@ func main() {
 		}
 		return
 	}
+	if command == "settings-sheets" {
+		code, err := settingsSheetsJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "plugin-inventory" {
 		code, err := pluginInventoryJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginInventoryID, *pluginInventoryDiagnose, fs.NArg())
 		if err != nil {
@@ -757,8 +791,16 @@ func main() {
 		}
 		return
 	}
-	if isResultEnvelopeCommand(command) {
+	if isResultEnvelopeCommand(command) && command != "adoption-plan" {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
+		//
+		// adoption-plan is excluded: it is an envelope command, but its arguments
+		// are -workspace/-observed/-aspect rather than the shared
+		// -workspace/-world/-environment set this router serves, so it has its
+		// own dispatch below. Letting the router take it answered
+		// `unsupported command adoption-plan` from the router's default case,
+		// which made the command unreachable from the real binary while the
+		// unit tests, which call adoptionPlanJSON directly, stayed green.
 		environmentSpecified := false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "environment" {
