@@ -324,6 +324,9 @@ type server struct {
 	// exit records that an exit notification arrived; the serve loop then
 	// ends and main returns exit code 0.
 	exit bool
+	// initialized records that an initialize request arrived. LSP refuses
+	// other requests with ServerNotInitialized until then.
+	initialized bool
 }
 
 // handle answers one request. It returns the response (nil for a notification)
@@ -333,9 +336,19 @@ func (s *server) handle(request rpcRequest) (*rpcResponse, []notification) {
 		return nil, s.handleNotification(request)
 	}
 	response := &rpcResponse{JSONRPC: "2.0", ID: request.ID}
+	// LSP requires every request except `initialize` and `exit` to be refused
+	// with ServerNotInitialized before the session is initialized. Answering
+	// normally would let a client believe its configuration was read when the
+	// server had not yet seen it. This adapter holds no per-client
+	// configuration, but the ordering rule is part of the protocol.
+	if !s.initialized && request.Method != "initialize" && request.Method != "exit" {
+		response.Error = serverNotInitialized()
+		return response, nil
+	}
 	switch request.Method {
 	case "initialize":
 		response.Result = s.initializeResult(request.Params)
+		s.initialized = true
 	case "initialized":
 		response.Result = map[string]any{}
 	case "shutdown":
@@ -417,6 +430,12 @@ func (s *server) handleNotification(request rpcRequest) []notification {
 
 func invalidParams(err error) *rpcError {
 	return &rpcError{Code: -32602, Message: err.Error()}
+}
+
+// serverNotInitialized is the LSP error for a request that arrives before
+// initialize (-32002).
+func serverNotInitialized() *rpcError {
+	return &rpcError{Code: -32002, Message: "server not initialized: send initialize first"}
 }
 
 // ---------------------------------------------------------------------------
