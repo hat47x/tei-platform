@@ -10,8 +10,8 @@
     "x-tei-source": {
       "contractSchemaVersion": "tei.operations.operation-contract/v0",
       "surfaceRule": "tei.operation-surface/standard-crud/v1",
-      "worldFingerprint": "sha256:c452e923779876df99a0d2eecc4a380ae81a92b0480bf47e523ed1a25ef5dbfa",
-      "modelRevision": "sha256:0dfb4cf15c893b65985c82c7742461eafedc30a9adbe6f6a801d54c12564e255",
+      "worldFingerprint": "sha256:5ef6099a03bdad60de798bbb2c2b4428232d33ea950a42bcb0f39517de8bcd74",
+      "modelRevision": "sha256:3127732a3b7fc6031e1fac679c576d903a6be15b4faa3270059cf704e2b00fdc",
       "workspace": {
         "name": "tei_reference",
         "formatVersion": 1,
