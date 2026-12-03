@@ -61,10 +61,14 @@ var selfModelTypes = map[string]any{
 	"DiffResult":        threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
-	"DiffEntry":                      threeelement.DiffEntry{},
-	"AmbiguousIdentity":              threeelement.AmbiguousIdentity{},
-	"NotCoveredReason":               threeelement.NotCoveredReason{},
-	"DiffInputProblem":               threeelement.DiffInputProblem{},
+	"DiffEntry":         threeelement.DiffEntry{},
+	"AmbiguousIdentity": threeelement.AmbiguousIdentity{},
+	"NotCoveredReason":  threeelement.NotCoveredReason{},
+	"DiffInputProblem":  threeelement.DiffInputProblem{},
+	// The merge response types are reachable in CLI output under `merge`.
+	"MergeResult":                    threeelement.MergeResult{},
+	"MergeConflict":                  threeelement.MergeConflict{},
+	"MergeResolution":                threeelement.MergeResolution{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
 	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
 	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},

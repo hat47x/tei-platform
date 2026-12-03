@@ -1,8 +1,9 @@
-﻿import {Call} from "/wails/runtime.js";
+import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
 import {createRuleDependencyClient, ruleDependencyRows} from "./rule-dependency-client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
+import {describeField, OPERATION_CALLS, planOperationForm, planOperationSurface} from "./operation-form.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
 const ruleAPI = createRuleDependencyClient((name, ...args) => Call.ByName(name, ...args));
@@ -40,6 +41,13 @@ const commandState = document.querySelector("#command-state");
 const commandOutput = document.querySelector("#command-output");
 const actions = ["catalog", "validate", "inspect", "rule-dependencies", "rule-dependencies-recheck"].map((id) => document.getElementById(id));
 let ruleObservation = null;
+const operationIDInput = document.querySelector("#operation-id");
+const viewOperationSurfaceButton = document.querySelector("#view-operation-surface");
+const viewOperationFormButton = document.querySelector("#view-operation-form");
+const operationsState = document.querySelector("#operations-state");
+const operationsOutput = document.querySelector("#operations-output");
+const operationLaneScope = createPreviewScope();
+let operationLaneBusy = false;
 
 function display(label, response) {
   ruleDependencyResult.replaceChildren();
@@ -204,6 +212,196 @@ function updateOperationButtons() {
       (button.id === "rule-dependencies-recheck" && !ruleObservation);
   }
 }
+
+// The operation surface and the per-operation form are two read projections over
+// the same World the CLI reads. The screen renders what the derivation states; it
+// never names a control, a required flag or an outcome the contract does not
+// carry, and a projection whose plan reports a problem is shown as a problem
+// instead of being rendered as if it were complete.
+function updateOperationsButtons() {
+  const disabled = !selectedID() || operationLaneBusy;
+  viewOperationSurfaceButton.disabled = disabled;
+  viewOperationFormButton.disabled = disabled || !operationIDInput.value.trim();
+}
+function invalidateOperations() {
+  operationLaneScope.reset();
+  operationLaneBusy = false;
+  operationsState.textContent = "";
+  operationsOutput.replaceChildren();
+  updateOperationsButtons();
+}
+function displayOperationsFailure(label, response) {
+  operationsState.textContent = label + "：" + response.failure.code;
+  const pre = document.createElement("pre");
+  pre.textContent = JSON.stringify(response.failure, null, 2);
+  operationsOutput.replaceChildren(pre);
+}
+function renderProblems(label, problems) {
+  operationsState.textContent = label + "：契約の表示計画に問題があります（" + problems.length + "件）";
+  operationsOutput.replaceChildren();
+  const list = document.createElement("ul");
+  for (const problem of problems) text(list, "li", problem);
+  operationsOutput.appendChild(list);
+}
+function renderOperationSurface(plan) {
+  operationsOutput.replaceChildren();
+  const meta = document.createElement("table");
+  const metaHead = document.createElement("tr");
+  for (const label of ["application", "effect", "操作数", "導出", "宣言", "無人", "未導出"]) text(metaHead, "th", label);
+  meta.appendChild(metaHead);
+  const metaRow = document.createElement("tr");
+  for (const value of [
+    plan.application,
+    plan.effect,
+    plan.summary ? plan.summary.operations : "",
+    plan.summary ? plan.summary.derived : "",
+    plan.summary ? plan.summary.declared : "",
+    plan.summary ? plan.summary.unattended : "",
+    plan.summary ? plan.summary.gaps : "",
+  ]) text(metaRow, "td", value);
+  meta.appendChild(metaRow);
+  operationsOutput.appendChild(meta);
+
+  for (const entry of plan.targets) {
+    text(operationsOutput, "h3", entry.target);
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const label of ["操作", "種別", "由来", "無人/有人", "効果", "入力"]) text(head, "th", label);
+    table.appendChild(head);
+    for (const operation of entry.operations) {
+      const row = document.createElement("tr");
+      text(row, "td", operation.id);
+      text(row, "td", operation.kind);
+      text(row, "td", operation.origin);
+      text(row, "td", operation.autonomy);
+      text(row, "td", operation.effects.join(", "));
+      text(row, "td", operation.inputs.join(", "));
+      table.appendChild(row);
+    }
+    table.setAttribute("aria-label", entry.target + " の操作");
+    operationsOutput.appendChild(table);
+  }
+
+  if (plan.gaps.length) {
+    text(operationsOutput, "h3", "導出できなかった操作");
+    const table = document.createElement("table");
+    const head = document.createElement("tr");
+    for (const label of ["対象", "種別", "理由", "詳細"]) text(head, "th", label);
+    table.appendChild(head);
+    for (const gap of plan.gaps) {
+      const row = document.createElement("tr");
+      for (const value of [gap.target, gap.kind, gap.reason, gap.detail]) text(row, "td", value);
+      table.appendChild(row);
+    }
+    operationsOutput.appendChild(table);
+  }
+
+  text(operationsOutput, "h3", "投影の制限");
+  const limits = document.createElement("ul");
+  for (const limit of plan.limits) text(limits, "li", limit);
+  operationsOutput.appendChild(limits);
+}
+function renderOperationForm(plan) {
+  operationsOutput.replaceChildren();
+  const meta = document.createElement("table");
+  const metaHead = document.createElement("tr");
+  for (const label of ["operation", "種別", "対象", "effect", "業務キー", "更新範囲"]) text(metaHead, "th", label);
+  meta.appendChild(metaHead);
+  const metaRow = document.createElement("tr");
+  for (const value of [
+    plan.operation,
+    plan.kind,
+    plan.target,
+    plan.effect,
+    plan.businessKey.join(", "),
+    plan.scopeDerived ? plan.scopeAttributes.join(", ") : "未導出",
+  ]) text(metaRow, "td", value);
+  meta.appendChild(metaRow);
+  operationsOutput.appendChild(meta);
+
+  const table = document.createElement("table");
+  const head = document.createElement("tr");
+  for (const label of ["項目", "表示名", "契約の記述", "必須", "参照のみ", "値域"]) text(head, "th", label);
+  table.appendChild(head);
+  for (const field of plan.fields) {
+    const row = document.createElement("tr");
+    text(row, "td", field.name);
+    text(row, "td", field.label);
+    text(row, "td", describeField(field));
+    text(row, "td", field.required ? "必須" : "");
+    text(row, "td", field.readOnly ? "参照のみ" : "");
+    text(row, "td", field.values.join(", "));
+    if (field.key) row.setAttribute("data-business-key", "true");
+    table.appendChild(row);
+  }
+  table.setAttribute("aria-label", "入力項目");
+  operationsOutput.appendChild(table);
+
+  if (plan.actions.length) {
+    text(operationsOutput, "h3", "確定結果");
+    const list = document.createElement("ul");
+    for (const action of plan.actions) text(list, "li", action.message);
+    operationsOutput.appendChild(list);
+  }
+  if (plan.rules.length) {
+    text(operationsOutput, "h3", "規則");
+    const list = document.createElement("ul");
+    for (const rule of plan.rules) text(list, "li", rule.message);
+    operationsOutput.appendChild(list);
+  }
+  text(operationsOutput, "h3", "投影の制限");
+  const limits = document.createElement("ul");
+  for (const limit of plan.limits) text(limits, "li", limit);
+  operationsOutput.appendChild(limits);
+}
+// The two operation-surface entrances are addressed directly rather than through
+// client.mjs: that file is byte-pinned by tools/reference-studio-static-composition
+// as part of a qualified Studio source closure, so adding a name there would
+// invalidate an unrelated exact-source qualification. The envelope check below is
+// the same one createReadOnlyClient performs, so a malformed Host reply cannot
+// reach the renderer either way.
+async function callOperation(methodName, ...args) {
+  try {
+    const result = await Call.ByName(methodName, ...args);
+    if (result === null || typeof result !== "object" || typeof result.ok !== "boolean" ||
+        (result.ok && !Object.hasOwn(result, "value")) ||
+        (!result.ok && (!result.failure || typeof result.failure.code !== "string"))) {
+      return {ok: false, failure: {code: "INVALID_HOST_RESPONSE", message: "Host returned an invalid envelope"}};
+    }
+    return result;
+  } catch {
+    // Never display arbitrary exception text from runtime/Host to the UI.
+    return {ok: false, failure: {code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable"}};
+  }
+}
+async function runOperations(label, action, plan) {
+  const id = selectedID();
+  if (!id || operationLaneBusy) return;
+  operationLaneBusy = true;
+  updateOperationsButtons();
+  operationsState.textContent = "実行中…";
+  const current = await operationLaneScope.run(
+    () => action(id),
+    (response) => {
+      if (!response.ok) {
+        displayOperationsFailure(label, response);
+        return;
+      }
+      const planned = plan(response.value);
+      if (!planned.ok) {
+        renderProblems(label, planned.problems);
+        return;
+      }
+      operationsState.textContent = label + "：導出結果";
+      if (planned.targets) renderOperationSurface(planned);
+      else renderOperationForm(planned);
+    },
+    () => { operationsState.textContent = "失敗: HOST_TRANSPORT_FAILURE"; operationsOutput.replaceChildren(); });
+  if (current) {
+    operationLaneBusy = false;
+    updateOperationsButtons();
+  }
+}
 function invalidateOperation() {
   operationScope.reset();
   ruleDependencyResult.replaceChildren();
@@ -218,8 +416,10 @@ workspace.addEventListener("change", () => {
   invalidateView();
   invalidateCommand();
   invalidateOperation();
+  invalidateOperations();
 });
 xeadPath.addEventListener("input", invalidatePreview);
+operationIDInput.addEventListener("input", invalidateOperations);
 for (const input of [applicationInput, patternInput, packageInput]) {
   input.addEventListener("input", invalidateView);
 }
@@ -262,6 +462,16 @@ executeCommandButton.addEventListener("click", () => runCommand("execute", (id) 
 }));
 viewPatternButton.addEventListener("click", () => runView("pattern", (id) => api.viewPattern(id, applicationInput.value.trim(), patternInput.value.trim())));
 viewPackageButton.addEventListener("click", () => runView("package", (id) => api.viewPackage(id, applicationInput.value.trim(), packageInput.value.trim())));
+viewOperationSurfaceButton.addEventListener("click", () => runOperations(
+  "操作面",
+  (id) => callOperation(OPERATION_CALLS.surface, id, applicationInput.value.trim()),
+  planOperationSurface,
+));
+viewOperationFormButton.addEventListener("click", () => runOperations(
+  "入力項目",
+  (id) => callOperation(OPERATION_CALLS.form, id, applicationInput.value.trim(), operationIDInput.value.trim()),
+  planOperationForm,
+));
 for (const action of actions) {
   action.addEventListener("click", async () => {
     const id = selectedID();
@@ -328,6 +538,7 @@ if (!listed.ok) {
   observeButton.disabled = !selectedID() || !xeadPath.value.trim();
   updateViewButtons();
   updateCommandButtons();
+  updateOperationsButtons();
 }
 
 

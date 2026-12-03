@@ -77,6 +77,12 @@ type Result struct {
 	// the World. They are not part of the World.
 	RuleExamples        []RuleExample
 	pendingRuleExamples []pendingRuleExample
+	// DecisionTables are the business decisions written as tables, resolved
+	// against the operators their marks name. They are not part of the World:
+	// a decision states an answer for a record, it does not change what the
+	// Data, the items or the rules are.
+	DecisionTables        []DecisionTable
+	pendingDecisionTables []pendingDecisionTable
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.
@@ -390,6 +396,9 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		return Result{}, err
 	}
 	if err := resolveRuleExamples(&r); err != nil {
+		return Result{}, err
+	}
+	if err := resolveDecisionTables(&r); err != nil {
 		return Result{}, err
 	}
 	if r.syntaxErrors != nil && len(r.syntaxErrors.Errors) > 0 {

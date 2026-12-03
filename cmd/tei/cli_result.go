@@ -98,11 +98,11 @@ func isResultEnvelopeCommand(command string) bool {
 	switch command {
 	case "workspace-files", "source-index", "requirements",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan",
+		"plugin-plan", "plugin-package-verify", "run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
-		"rea-evidence":
+		"rea-evidence", "recipes", "adoption-plan":
 		return true
 	}
 	return false
@@ -200,6 +200,25 @@ func workspaceFilesJSON(out io.Writer, workspacePath, worldPath string, extraArg
 		SourceRootFindings: r.SourceRootFindings,
 		Workspace:          workspaceIdentityPointer(r),
 	}), 0)
+}
+
+// standardRecipesJSON wraps the standard-recipe composition status in the
+// command envelope. It answers which Data of an Application the standard
+// derivation already carries as functions, what is declared beside them, and the
+// first gap that would add one more. It is a read-only projection: it names no
+// implementation and grants no execution authority.
+func standardRecipesJSON(out io.Writer, workspacePath, applicationID string, extraArgs int) (int, error) {
+	if workspacePath == "" {
+		return resultInvalidArgument(out, "recipes", "recipes requires -workspace")
+	}
+	if extraArgs != 0 {
+		return resultInvalidArgument(out, "recipes", "recipes does not accept positional arguments")
+	}
+	report, err := operations.StandardRecipesWorkspace(workspacePath, applicationID)
+	if err != nil {
+		return resultLoadFailure(out, "recipes", err)
+	}
+	return emitResult(out, resultEnvelope("recipes", "", report), 0)
 }
 
 // workspaceIdentityPointer returns the Workspace identity as a pointer so the

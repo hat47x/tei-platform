@@ -1,0 +1,317 @@
+// Package targetgen turns an accepted Workspace into a runnable application
+// (#1121, #5774).
+//
+// It is the piece between the two halves that already existed:
+//
+//   - goemit lowers individual Rules to Go functions;
+//   - publish writes a generation plus its input record and manifest.
+//
+// targetgen chooses which Rules a Workspace can realize, resolves the types and
+// operator implementations they need, lowers them through goemit, writes a
+// caller that reads a record of values and prints each Rule's answer, and
+// hands the whole set to publish.
+//
+// A target application is therefore the Workspace's Rules plus a generated
+// caller. Nothing in the emitted code imports TEI; the application builds and
+// runs on its own, which is what makes it a target rather than a reference.
+//
+// What it does not do: it does not accept meaning, grant execution authority,
+// select a Provider, or decide that a Rule is correct. A generated answer is
+// the Rule's answer evaluated by generated code, not an owner's approval.
+package targetgen
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"tei/internal/codegen/goemit"
+	"tei/internal/codegen/inputrecord"
+	"tei/internal/codegen/record"
+	"tei/internal/core"
+	"tei/internal/semantic"
+	"tei/internal/workspace"
+)
+
+// Generation names the target application this package produces.
+const Generation = "tei.targetgen/go-application/v0"
+
+// Options are the inputs of one generation.
+type Options struct {
+	// Root is the Workspace directory to load.
+	Root string
+	// Rules is the Rule IDs to lower. Empty selects every Rule the generator
+	// can realize. A named Rule that cannot be realized is an error, not a
+	// silently skipped one.
+	Rules []string
+	// PackageName is the package clause of the emitted Go. It is "main" for
+	// a runnable application.
+	PackageName string
+	// Checkout describes the checkout the generation runs in, when the caller
+	// knows it. It is passed through to the input record.
+	Checkout Checkout
+}
+
+// Checkout is what the caller observed about its checkout. It is optional: a
+// generation outside a checkout leaves it zero and the input record then
+// reports no commit.
+type Checkout struct {
+	Commit  string
+	Changes []record.ChangedFile
+}
+
+// Rule is one Rule chosen for the target application.
+type Rule struct {
+	ID   string
+	Kind semantic.ValidationKind
+	// Attribute is the value the Rule constrains.
+	Attribute string
+	// HighAttribute is the upper bound of a within Rule.
+	HighAttribute string
+	// File is the generated Go file, relative to the output directory.
+	File string
+}
+
+// Application is one generated target application, before it is published.
+type Application struct {
+	// Files are the generated Go files plus the caller.
+	Files []record.FileContent
+	// Input is what the generation read.
+	Input record.InputRecord
+	// Rules lists the Rules that were lowered, sorted by ID.
+	Rules []Rule
+	// Emitted is the goemit output the generated files came from.
+	Emitted goemit.Output
+}
+
+// Resources are the Workspace facts a generation needs resolved before it can
+// lower anything: the Rules by ID, the type of every Attribute, and the
+// selected operator implementation for each Operator.
+type Resources struct {
+	rules           map[core.CanonicalID]semantic.Validation
+	types           map[core.CanonicalID]core.CanonicalID
+	implementations map[core.CanonicalID]string
+	operators       map[core.CanonicalID]semantic.Operator
+}
+
+// Resolve reads the loaded World into the maps a lowering needs. It refuses a
+// World that names the same Rule, Attribute or Operator twice with different
+// content, because a generator cannot tell which one was meant.
+func Resolve(loaded workspace.Result) (Resources, error) {
+	res := Resources{
+		rules:           map[core.CanonicalID]semantic.Validation{},
+		types:           map[core.CanonicalID]core.CanonicalID{},
+		implementations: map[core.CanonicalID]string{},
+		operators:       map[core.CanonicalID]semantic.Operator{},
+	}
+	for _, ns := range loaded.World.Semantics {
+		for _, rule := range ns.Validations {
+			if prior, ok := res.rules[rule.ID]; ok && !sameValidation(prior, rule) {
+				return Resources{}, fmt.Errorf("Workspace declares Rule %s twice with different content", rule.ID)
+			}
+			res.rules[rule.ID] = rule
+		}
+		for _, data := range ns.Data {
+			for _, attribute := range data.Attributes {
+				if prior, ok := res.types[attribute.ID]; ok && prior != attribute.TypeRef {
+					return Resources{}, fmt.Errorf("Workspace gives Attribute %s two types: %s and %s", attribute.ID, prior, attribute.TypeRef)
+				}
+				res.types[attribute.ID] = attribute.TypeRef
+			}
+		}
+		for _, operator := range ns.Operators {
+			res.operators[operator.ID] = operator
+		}
+	}
+	for _, selection := range loaded.OperatorImplementations {
+		id := core.MustCanonicalID(selection.Operator)
+		if prior, ok := res.implementations[id]; ok && prior != selection.Implementation {
+			return Resources{}, fmt.Errorf("Workspace selects two implementations of %s: %s and %s", id, prior, selection.Implementation)
+		}
+		res.implementations[id] = selection.Implementation
+	}
+	if len(res.rules) == 0 {
+		return Resources{}, errors.New("Workspace declares no Rule for the target application to realize")
+	}
+	return res, nil
+}
+
+// sameValidation compares the parts of a Rule a generator reads.
+func sameValidation(a, b semantic.Validation) bool {
+	return a.ID == b.ID && a.Kind == b.Kind && a.Attribute == b.Attribute &&
+		a.Relation == b.Relation && a.Operator == b.Operator
+}
+
+// Select chooses the Rules to lower. When opts.Rules is empty every Rule the
+// generator can realize is chosen; otherwise exactly the named Rules are
+// chosen, and one that cannot be realized is an error.
+func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
+	var ids []string
+	if len(opts.Rules) == 0 {
+		for id := range r.rules {
+			ids = append(ids, string(id))
+		}
+		sort.Strings(ids)
+	} else {
+		ids = append(ids, opts.Rules...)
+		sort.Strings(ids)
+	}
+	var chosen []Rule
+	var lowered []goemit.Rule
+	for _, id := range ids {
+		canonical := core.MustCanonicalID(id)
+		rule, ok := r.rules[canonical]
+		if !ok {
+			return nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
+		}
+		loweredRule, err := r.lower(rule)
+		if err != nil {
+			if len(opts.Rules) != 0 {
+				return nil, nil, err
+			}
+			// Selecting every realizable Rule may skip the kinds this
+			// generator does not lower; naming one is still an error above.
+			continue
+		}
+		chosen = append(chosen, Rule{
+			ID:            string(rule.ID),
+			Kind:          rule.Kind,
+			Attribute:     string(rule.Attribute),
+			HighAttribute: string(highAttributeOf(rule)),
+			File:          "",
+		})
+		lowered = append(lowered, loweredRule)
+	}
+	if len(chosen) == 0 {
+		return nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered to a go target")
+	}
+	return chosen, lowered, nil
+}
+
+// lower turns one Rule into a goemit Rule, resolving the type of its
+// Attribute and, for a within Rule, its upper bound.
+func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
+	attributeType, ok := r.types[rule.Attribute]
+	if !ok {
+		return goemit.Rule{}, fmt.Errorf("Rule %s constrains Attribute %s, which the Workspace does not declare", rule.ID, rule.Attribute)
+	}
+	switch rule.Kind {
+	case semantic.ValidationPositive:
+		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
+	case semantic.ValidationOperator:
+		binding, err := r.withinBinding(rule)
+		if err != nil {
+			return goemit.Rule{}, err
+		}
+		return goemit.Rule{Validation: rule, AttributeType: attributeType, Within: binding}, nil
+	default:
+		return goemit.Rule{}, fmt.Errorf("Rule %s has kind %q, which the Go application target does not lower", rule.ID, rule.Kind)
+	}
+}
+
+// withinBinding resolves the operator, implementation and upper bound of a
+// within Rule. It is deliberately strict: it refuses an operator the
+// Workspace gives no implementation, an implementation other than the built-in
+// numeric within, and an upper bound that is not a declared decimal Attribute.
+func (r Resources) withinBinding(rule semantic.Validation) (*goemit.WithinBinding, error) {
+	operator, ok := r.operators[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+	}
+	implementation, ok := r.implementations[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace gives no implementation", rule.ID, rule.Operator)
+	}
+	high := highAttributeOf(rule)
+	if high == "" {
+		return nil, fmt.Errorf("Rule %s is an operator rule without a named upper bound", rule.ID)
+	}
+	highType, ok := r.types[high]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s upper bound %s is not a declared Attribute", rule.ID, high)
+	}
+	return &goemit.WithinBinding{
+		Operator:          operator,
+		Implementation:    implementation,
+		HighAttribute:     high,
+		HighAttributeType: highType,
+	}, nil
+}
+
+// highAttributeOf returns the Attribute a within Rule binds as its high input,
+// or the empty name when it binds none. The assignment's Value holds the
+// Attribute ID when the rule reads it from the record, and a decimal constant
+// when it is fixed; only a canonical ID is an Attribute.
+func highAttributeOf(rule semantic.Validation) core.CanonicalID {
+	for _, assignment := range rule.Inputs {
+		if assignment.Name != "high" || assignment.Value == "" {
+			continue
+		}
+		if _, err := core.ParseCanonicalID(assignment.Value); err != nil {
+			return ""
+		}
+		return core.CanonicalID(assignment.Value)
+	}
+	return ""
+}
+
+// Generate loads the Workspace, selects and lowers its Rules, and returns the
+// application that implements them.
+func Generate(opts Options) (Application, error) {
+	if strings.TrimSpace(opts.Root) == "" {
+		return Application{}, fmt.Errorf("target generation needs a Workspace root")
+	}
+	if opts.PackageName == "" {
+		opts.PackageName = "main"
+	}
+	loaded, err := workspace.Load(opts.Root)
+	if err != nil {
+		return Application{}, fmt.Errorf("load the Workspace: %w", err)
+	}
+	resources, err := Resolve(loaded)
+	if err != nil {
+		return Application{}, err
+	}
+	chosen, lowered, err := resources.Select(opts)
+	if err != nil {
+		return Application{}, err
+	}
+	out := goemit.Emit(goemit.Input{PackageName: opts.PackageName, Rules: lowered})
+	if err := out.Err(); err != nil {
+		return Application{}, fmt.Errorf("lower the selected Rules: %w", err)
+	}
+	for i := range chosen {
+		for _, trace := range out.Trace {
+			if string(trace.Element) == chosen[i].ID {
+				chosen[i].File = trace.File
+			}
+		}
+	}
+	// The input record comes from the same Load the Rules were lowered from.
+	one := chosen[0]
+	input, err := inputrecord.FromLoad(loaded, inputrecord.Options{
+		Root: opts.Root,
+		Rule: one.ID,
+		Generator: record.GeneratorPin{
+			ID: Generation, Version: "1.0.0",
+			SourceDigest: record.Fingerprint([]byte(Generation)),
+		},
+		Target:  record.TargetPin{Language: "go", Package: opts.PackageName},
+		Commit:  opts.Checkout.Commit,
+		Changes: opts.Checkout.Changes,
+	})
+	if err != nil {
+		return Application{}, fmt.Errorf("record the inputs of this generation: %w", err)
+	}
+	files := make([]record.FileContent, 0, len(out.Files)+1)
+	for _, file := range out.Files {
+		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
+	}
+	caller, err := callerSource(out, chosen)
+	if err != nil {
+		return Application{}, err
+	}
+	files = append(files, record.FileContent{Path: "app.go", Content: caller})
+	return Application{Files: files, Input: input, Rules: chosen, Emitted: out}, nil
+}

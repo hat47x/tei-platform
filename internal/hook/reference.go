@@ -30,6 +30,16 @@ func (r ReferenceRule) Run(_ context.Context, invocation Invocation) error {
 	return r.evaluate(invocation)
 }
 
+// DeclarableOutcomesは、この規則が名乗り得る結末名を返す。
+//
+// evaluateは`OutcomeUnmet`と`OutcomeValueRejected`の二つしか設定しない。
+// 語彙のうち残りの四つは、この実装からは到達しない。そのことを
+// `VocabularyReachOf`から読めるようにする（到達しない名前があることは欠陥では
+// ない。語彙は名乗ってよい名前の上限である）。
+func (r ReferenceRule) DeclarableOutcomes() []string {
+	return []string{OutcomeUnmet, OutcomeValueRejected}
+}
+
 // RunWithCallerは、呼出し元を渡されて実行する。この規則は能力を呼ばないため
 // 呼出し元を使いませんが、`CallingImplementation`としてRunnerから渡される
 // 契約は満たします。能力を呼ぶ規則は別の実装が担います。

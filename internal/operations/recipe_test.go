@@ -1,0 +1,428 @@
+package operations
+
+import (
+	"reflect"
+	"testing"
+
+	"tei/internal/application"
+	"tei/internal/core"
+	"tei/internal/database"
+	"tei/internal/database/persistence"
+	"tei/internal/ir"
+	"tei/internal/semantic"
+)
+
+// recipeWorld is a small fixture whose expected composition is written by hand
+// below. Each Data exists to exercise one state and one declaration shape:
+//
+//	sales.order       list/read/create/update derived; browse + record + command
+//	                  declared; has a retire gap because an update intent exists
+//	                  without a lifecycle.
+//	sales.order_line  list/read/create/update derived; header-detail declares it
+//	                  through the relation target.
+//	customer.customer read-only alias, so no writes; reference declares it
+//	                  through the relation target.
+//	sales.note        no key at all, so read is a gap while list still derives.
+func recipeWorld() ir.World {
+	return ir.World{
+		Semantics: []semantic.Namespace{{ID: "sales",
+			Data: []semantic.Data{
+				{ID: "sales.order", Symbol: "Order",
+					CandidateKeys: []semantic.CandidateKey{{ID: "sales.order.id", Attributes: []core.CanonicalID{"sales.order.order_id"}}},
+					Relations: []semantic.Relation{
+						{ID: "sales.order.lines", Symbol: "lines", Target: "sales.order_line", Cardinality: semantic.CardinalityMany},
+						{ID: "sales.order.customer", Symbol: "customer", Target: "customer.customer", Cardinality: semantic.CardinalityOne},
+					}},
+				{ID: "sales.order_line", Symbol: "OrderLine",
+					CandidateKeys: []semantic.CandidateKey{{ID: "sales.order_line.id", Attributes: []core.CanonicalID{"sales.order_line.order_line_id"}}}},
+				{ID: "customer.customer", Symbol: "Customer",
+					CandidateKeys: []semantic.CandidateKey{{ID: "customer.customer.id", Attributes: []core.CanonicalID{"customer.customer.customer_id"}}}},
+				{ID: "sales.note", Symbol: "Note"},
+			},
+			Capabilities: []semantic.Capability{
+				{ID: "sales.order.submit", Symbol: "submit",
+					Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+					Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "sales.order"}},
+			}},
+		},
+		Databases: []database.Database{{ID: "sales_core"}, {ID: "master_data"}},
+		Persistence: []persistence.Mapping{
+			{ID: "sales_core.order", Database: "sales_core", SemanticData: "sales.order", Table: "order",
+				PrimaryKey: []core.CanonicalID{"sales.order.order_id"}},
+			{ID: "sales_core.order_line", Database: "sales_core", SemanticData: "sales.order_line", Table: "order_line",
+				PrimaryKey: []core.CanonicalID{"sales.order_line.order_line_id"}},
+			{ID: "sales_core.note", Database: "sales_core", SemanticData: "sales.note", Table: "note"},
+			{ID: "master_data.customer", Database: "master_data", SemanticData: "customer.customer", Table: "customer",
+				PrimaryKey: []core.CanonicalID{"customer.customer.customer_id"}},
+		},
+		Applications: []application.Application{{ID: "order_entry",
+			Databases: []application.DatabaseRequirement{
+				{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+				{Alias: "sales", TargetDatabase: "sales_core", Access: database.AccessReadWrite},
+			},
+			Patterns: []application.Pattern{
+				{ID: "order_entry.recent_orders", Kind: application.PatternBrowse, Data: "sales.order", Query: "order_entry.recent_orders"},
+				{ID: "order_entry.order_record", Kind: application.PatternRecord, Data: "sales.order"},
+				{ID: "order_entry.submit_order", Kind: application.PatternCommand, Capability: "sales.order.submit"},
+				{ID: "order_entry.customer_reference", Kind: application.PatternReference, Relation: "sales.order.customer", Datasource: "master"},
+				{ID: "order_entry.order_lines", Kind: application.PatternHeaderDetail, Relation: "sales.order.lines"},
+			}}},
+	}
+}
+
+func compositionOf(t *testing.T, report StandardRecipeReport, data string) DataComposition {
+	t.Helper()
+	for _, composition := range report.Compositions {
+		if composition.Data == data {
+			return composition
+		}
+	}
+	t.Fatalf("composition for %s is missing: %+v", data, report.Compositions)
+	return DataComposition{}
+}
+
+// The expected values below are written from the fixture's declarations, not
+// from a run of the derivation: each row states what the fixture says and what
+// the report must therefore show.
+func TestStandardRecipesReportEachDataWithItsDerivedKinds(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	for data, want := range map[string][]string{
+		"customer.customer": {"list", "read"},
+		"sales.note":        {"list"},
+		"sales.order":       {"list", "read", "create", "update"},
+		"sales.order_line":  {"list", "read", "create", "update"},
+	} {
+		got := compositionOf(t, report, data)
+		if !reflect.DeepEqual(got.Operations, want) {
+			t.Fatalf("%s operations = %v, want %v", data, got.Operations, want)
+		}
+		if len(got.OperationIDs) != len(want) {
+			t.Fatalf("%s operationIds = %v, want one per kind", data, got.OperationIDs)
+		}
+	}
+	// The report must name the compositions in one stable order.
+	var order []string
+	for _, composition := range report.Compositions {
+		order = append(order, composition.Data)
+	}
+	want := []string{"customer.customer", "sales.note", "sales.order", "sales.order_line"}
+	if !reflect.DeepEqual(order, want) {
+		t.Fatalf("composition order = %v, want %v", order, want)
+	}
+}
+
+// A Data whose list and read both derive is usable; a Data with no key derives a
+// list but not a read, so it is partial and its gap names the missing key. A Data
+// with no alias and mapping at all derives nothing, which the state vocabulary
+// names blocked; the fixture reaches that state by asking for a Data the
+// Application does not alias.
+func TestStandardRecipesStateFollowsTheDerivedKinds(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	for data, want := range map[string]string{
+		"sales.order":       CompositionUsable,
+		"sales.order_line":  CompositionUsable,
+		"customer.customer": CompositionUsable,
+		"sales.note":        CompositionPartial,
+	} {
+		if got := compositionOf(t, report, data).State; got != want {
+			t.Fatalf("%s state = %q, want %q", data, got, want)
+		}
+	}
+	note := compositionOf(t, report, "sales.note")
+	if note.NextStep == nil || note.NextStep.Kind != "read" || note.NextStep.Reason != "missing-semantics" {
+		t.Fatalf("sales.note next step = %+v, want the read gap", note.NextStep)
+	}
+}
+
+// The state vocabulary is closed and ordered: two kinds are not enough to call a
+// Data usable unless they are exactly list and read, and no derived kind at all
+// is blocked rather than "empty".
+func TestStandardRecipesStateVocabulary(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		kinds []string
+		want  string
+	}{
+		{"nothing derived", nil, CompositionBlocked},
+		{"list only", []string{"list"}, CompositionPartial},
+		{"list and read", []string{"list", "read"}, CompositionUsable},
+		{"read and create without list", []string{"read", "create"}, CompositionPartial},
+		{"write kinds only", []string{"create", "update"}, CompositionPartial},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := compositionState(testCase.kinds); got != testCase.want {
+				t.Fatalf("compositionState(%v) = %q, want %q", testCase.kinds, got, testCase.want)
+			}
+		})
+	}
+}
+
+// The first gap is chosen by operation kind rank, so a Data with several gaps
+// answers with the earliest kind and not with whichever gap was reported first.
+func TestStandardRecipesNextStepUsesTheKindOrderNotTheReportOrder(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	order := compositionOf(t, report, "sales.order")
+	var kinds []string
+	for _, gap := range order.Gaps {
+		kinds = append(kinds, gap.Kind)
+	}
+	if len(kinds) == 0 {
+		t.Fatalf("the fixture declares an update intent without a lifecycle, so a retire gap must exist: %+v", order)
+	}
+	if order.NextStep == nil || order.NextStep.Kind != "retire" {
+		t.Fatalf("sales.order next step = %+v, want the retire gap", order.NextStep)
+	}
+	// The next step is one of the reported gaps, never a synthesized one.
+	found := false
+	for _, gap := range order.Gaps {
+		if gap == *order.NextStep {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("next step %+v is not one of the reported gaps %+v", order.NextStep, order.Gaps)
+	}
+}
+
+// A declared Pattern is reported beside the Data it names, with the subject that
+// decided the entry. The derivation is not changed by the declaration.
+func TestStandardRecipesReportDeclarationsBesideTheDerivation(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+
+	order := compositionOf(t, report, "sales.order")
+	var orderDeclarations []string
+	for _, declaration := range order.Declarations {
+		orderDeclarations = append(orderDeclarations, declaration.Pattern+"="+declaration.Via)
+	}
+	// Declarations are ordered by pattern kind and then by pattern ID, so two
+	// runs over the same declarations answer in one order.
+	want := []string{
+		"order_entry.recent_orders=" + CompositionViaData,
+		"order_entry.submit_order=" + CompositionViaCapability,
+		"order_entry.order_record=" + CompositionViaData,
+	}
+	if !reflect.DeepEqual(orderDeclarations, want) {
+		t.Fatalf("sales.order declarations = %v, want %v", orderDeclarations, want)
+	}
+
+	customer := compositionOf(t, report, "customer.customer")
+	if len(customer.Declarations) != 1 || customer.Declarations[0].Pattern != "order_entry.customer_reference" ||
+		customer.Declarations[0].Via != CompositionViaRelation || customer.Declarations[0].Subject != "customer.customer" {
+		t.Fatalf("customer declarations = %+v, want the reference read through its relation target", customer.Declarations)
+	}
+
+	lines := compositionOf(t, report, "sales.order_line")
+	if len(lines.Declarations) != 1 || lines.Declarations[0].Via != CompositionViaRelation ||
+		lines.Declarations[0].Subject != "sales.order_line" {
+		t.Fatalf("line declarations = %+v, want the header-detail read through its relation target", lines.Declarations)
+	}
+
+	// sales.note has no declaration at all. That is reported, not filled.
+	if got := compositionOf(t, report, "sales.note"); len(got.Declarations) != 0 {
+		t.Fatalf("sales.note declarations = %+v, want none", got.Declarations)
+	}
+	if report.Summary.Undeclared != 1 || report.Summary.Declared != 3 {
+		t.Fatalf("summary declared=%d undeclared=%d, want 3 and 1", report.Summary.Declared, report.Summary.Undeclared)
+	}
+}
+
+// A command whose capability declares no effect names no Data of this
+// derivation. It must stay unnamed rather than be attached by guess, and it must
+// be reported as unreached so a designer who declared it gets an answer instead
+// of silence.
+func TestStandardRecipesDoNotAttachAnEffectlessCommandToAData(t *testing.T) {
+	world := recipeWorld()
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
+		ID: "sales.order.quote", Symbol: "quote",
+		Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+		Output: "sales.order",
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.preview_quote", Kind: application.PatternCommand, Capability: "sales.order.quote",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+	for _, composition := range report.Compositions {
+		for _, declaration := range composition.Declarations {
+			if declaration.Pattern == "order_entry.preview_quote" {
+				t.Fatalf("an effectless command was attached to %s: %+v", composition.Data, declaration)
+			}
+		}
+	}
+	// The absence is explained: the declaration is reported as unreached and the
+	// reason names the effectless capability.
+	got := unreachedOf(t, report, "order_entry.preview_quote")
+	if got.Reason != UnreachedCapabilityNoEffect || got.Subject != "sales.order.quote" || got.Kind != "command" {
+		t.Fatalf("preview_quote unreached = %+v, want the effectless-capability reason", got)
+	}
+}
+
+// unreachedOf returns the one unreached declaration for a pattern, failing when
+// it is missing or reported twice.
+func unreachedOf(t *testing.T, report StandardRecipeReport, pattern string) UnreachedDeclaration {
+	t.Helper()
+	var found []UnreachedDeclaration
+	for _, declaration := range report.Unreached {
+		if declaration.Pattern == pattern {
+			found = append(found, declaration)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%s unreached declarations = %+v, want exactly one", pattern, found)
+	}
+	return found[0]
+}
+
+// A declaration that names something this projection cannot place beside a Data
+// must be reported with the reason, not dropped. The four reasons below are
+// written from the fixture's declarations, one per stop point.
+func TestStandardRecipesReportDeclarationsThatReachNoData(t *testing.T) {
+	world := recipeWorld()
+	// An unresolvable relation: the reference names a relation no Data declares.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.gone_relation", Kind: application.PatternReference, Relation: "sales.order.gone", Datasource: "master",
+	})
+	// A browse that names no data at all.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.no_data", Kind: application.PatternBrowse,
+	})
+	// A reference whose relation target is a Data with no persistence mapping
+	// reachable through this application's aliases. customer.customer has a
+	// mapping in recipeWorld, so this uses a Data the fixture declares but never
+	// maps.
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "sales.orphan", Symbol: "Orphan",
+		CandidateKeys: []semantic.CandidateKey{{ID: "sales.orphan.id", Attributes: []core.CanonicalID{"sales.orphan.orphan_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.orphan", Symbol: "orphan", Target: "sales.orphan", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.orphan_reference", Kind: application.PatternReference, Relation: "sales.order.orphan", Datasource: "master",
+	})
+
+	report := DeriveStandardRecipes(world, "order_entry")
+
+	if got := unreachedOf(t, report, "order_entry.gone_relation"); got.Reason != UnreachedRelationUnresolved ||
+		got.Subject != "sales.order.gone" {
+		t.Fatalf("gone_relation = %+v, want %s", got, UnreachedRelationUnresolved)
+	}
+	if got := unreachedOf(t, report, "order_entry.no_data"); got.Reason != UnreachedMissingDeclaration || got.Subject != "" {
+		t.Fatalf("no_data = %+v, want %s with no subject", got, UnreachedMissingDeclaration)
+	}
+	if got := unreachedOf(t, report, "order_entry.orphan_reference"); got.Reason != UnreachedNoPersistence ||
+		got.Subject != "sales.orphan" {
+		t.Fatalf("orphan_reference = %+v, want %s on sales.orphan", got, UnreachedNoPersistence)
+	}
+	if report.Summary.Unreached != len(report.Unreached) || report.Summary.Unreached != 3 {
+		t.Fatalf("summary unreached=%d, list=%d, want 3", report.Summary.Unreached, len(report.Unreached))
+	}
+	// An unplaceable declaration never silently joins a composition.
+	for _, composition := range report.Compositions {
+		for _, declaration := range composition.Declarations {
+			switch declaration.Pattern {
+			case "order_entry.gone_relation", "order_entry.no_data", "order_entry.orphan_reference":
+				t.Fatalf("%s was placed beside %s: %+v", declaration.Pattern, composition.Data, declaration)
+			}
+		}
+	}
+}
+
+// A declaration whose Kind this rule does not read is named with the
+// unsupported-kind reason rather than skipped. The fixture uses a Kind the
+// projection's rule text does not cover.
+func TestStandardRecipesReportAnUnsupportedKind(t *testing.T) {
+	world := recipeWorld()
+	// A kind outside the five the rule reads. It is declared here to prove the
+	// report names it instead of dropping it.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.unread_kind", Kind: application.PatternKind("dashboard"), Data: "sales.order",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+	got := unreachedOf(t, report, "order_entry.unread_kind")
+	if got.Reason != UnreachedUnsupportedKind || got.Kind != "dashboard" {
+		t.Fatalf("unread_kind = %+v, want %s", got, UnreachedUnsupportedKind)
+	}
+}
+
+// A report with nothing unplaced states that as an empty list rather than an
+// absent field, so a reader never has to tell "none" from "not reported".
+func TestStandardRecipesStateAnEmptyUnreachedList(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	if report.Unreached == nil {
+		t.Fatal("unreached is nil; an empty list must be stated as []")
+	}
+	if len(report.Unreached) != 0 {
+		t.Fatalf("the fixture places every declaration, but unreached = %+v", report.Unreached)
+	}
+	if report.Summary.Unreached != 0 {
+		t.Fatalf("summary unreached = %d, want 0", report.Summary.Unreached)
+	}
+}
+
+// The report states its authority and is repeatable. A projection that could not
+// be re-read identically would let a consumer believe the model moved.
+func TestStandardRecipesAreRepeatableAndStateTheirLimits(t *testing.T) {
+	first := DeriveStandardRecipes(recipeWorld(), "")
+	second := DeriveStandardRecipes(recipeWorld(), "")
+	if !reflect.DeepEqual(first, second) {
+		t.Fatal("the report is not repeatable")
+	}
+	if first.Rule.ID != standardRecipeRuleID || first.Rule.Version != standardRecipeRuleVersion ||
+		first.Rule.Fingerprint == "" {
+		t.Fatalf("rule identity is incomplete: %+v", first.Rule)
+	}
+	limits := map[string]bool{}
+	for _, limit := range first.AuthorityLimits {
+		limits[limit] = true
+	}
+	for _, want := range []string{
+		"composition-status-is-not-execution-authority",
+		"declared-pattern-is-reported-beside-the-derivation-not-instead-of-it",
+		"a-missing-declaration-is-reported-and-never-invented",
+	} {
+		if !limits[want] {
+			t.Fatalf("authority limit %q is missing: %v", want, first.AuthorityLimits)
+		}
+	}
+	if first.Summary.Compositions != 4 || first.Summary.Usable != 3 || first.Summary.Partial != 1 {
+		t.Fatalf("summary = %+v", first.Summary)
+	}
+	if first.Summary.MaxOperations != 4 {
+		t.Fatalf("maxOperationsPerData = %d, want 4", first.Summary.MaxOperations)
+	}
+}
+
+// The application filter selects one Application and leaves the rest out; an
+// unknown filter yields no composition rather than every composition.
+func TestStandardRecipesApplicationFilter(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	if report.Summary.Applications != 1 || len(report.Compositions) != 4 {
+		t.Fatalf("filtered report = %+v", report.Summary)
+	}
+	empty := DeriveStandardRecipes(recipeWorld(), "no_such_application")
+	if len(empty.Compositions) != 0 || empty.Summary.Applications != 0 {
+		t.Fatalf("an unknown application must yield no composition: %+v", empty.Summary)
+	}
+}
+
+// The documented reference Workspace is the standing check that the projection
+// works on the accepted model and not only on the synthetic fixture.
+func TestStandardRecipesWorkspaceReference(t *testing.T) {
+	report, err := StandardRecipesWorkspace("../../reference/workspace", "order_entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.WorldFingerprint == "" || report.ModelRevision == "" {
+		t.Fatalf("workspace report is not bound to a model revision: %+v", report)
+	}
+	if len(report.Compositions) == 0 {
+		t.Fatal("the reference Workspace derives no composition")
+	}
+	order := compositionOf(t, report, "sales.order")
+	if order.State != CompositionUsable {
+		t.Fatalf("sales.order state = %q, want usable", order.State)
+	}
+	if len(order.Declarations) == 0 {
+		t.Fatalf("sales.order declarations = %+v, want the reference patterns", order.Declarations)
+	}
+}

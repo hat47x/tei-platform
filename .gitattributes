@@ -21,6 +21,9 @@
 # modelRevision). Checkout must not rewrite their bytes (#2399).
 /examples/first-capability-effect/** -text
 /examples/first-workspace/** -text
+# The first ETL/Batch slice hashes its fixed input, its expected summary and its
+# Workspace bytes; checkout must not rewrite them (#4410).
+/examples/etl-first-slice/** -text
 /reference/plugin-self-build/workspace/** -text
 /reference/product-contracts/** -text
 /reference/sui-adoption/workspace/** -text
