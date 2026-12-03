@@ -406,6 +406,7 @@ workspace.addEventListener("change", () => {
 });
 xeadPath.addEventListener("input", invalidatePreview);
 operationIDInput.addEventListener("input", invalidateOperations);
+applicationInput.addEventListener("input", invalidateOperations);
 for (const input of [applicationInput, patternInput, packageInput]) {
   input.addEventListener("input", invalidateView);
 }
