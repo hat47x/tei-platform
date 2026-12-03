@@ -45,6 +45,7 @@ var implementationEvidence = map[string]string{
 	"tei.presence.is-present":       "TestARowScopedPresenceRuleDecidesRealPostgresRows",
 	"tei.presence.is-absent":        "TestPresenceAbsencePredicatesReadRealPostgres",
 	"tei.presence.every-present":    "TestARowScopedPresenceRuleDecidesRealPostgresRows",
+	"tei.presence.some-present":     "TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows",
 	"tei.presence.every-absent":     "TestPresenceAbsencePredicatesReadRealPostgres",
 }
 

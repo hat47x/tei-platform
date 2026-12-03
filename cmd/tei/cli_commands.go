@@ -71,6 +71,7 @@ var acceptedCommands = []string{
 	"scenario",
 	"schema-diff",
 	"self-build",
+	"settings-sheets",
 	"solution-release-graph",
 	"source-index",
 	"three-element",
@@ -97,6 +98,7 @@ var helperDispatchedCommands = []string{
 	"plugin-plan",
 	"plugin-package-verify",
 	"plugin-package-adoption",
+	"plugin-package-switch",
 }
 
 func init() {

@@ -378,3 +378,29 @@ run-plan sales.monthly_close operations sales.close key sales.period.month concu
 - `-period-states`／`-period-state-file` は `tei periods` と同じ形で期間の実行時状態を渡します。`-run-log` は JSON Lines の実行記録を読みます。
 
 **動く（試験だけ）**: `internal/execution` の preflight 試験と `cmd/tei` の CLI 試験、`tools/repository-plan-check`。**まだ実データベースでの実行経路への接続はしていません**。`execution.RunPlan` を呼ぶ本番の呼び出し元は変わらず0件で、preflight も `ready` を返すだけで実行はしません。**この変更は、無人の実行を製品の実行経路へ繋いだことを意味しません。**
+
+### 効果が不明な項目を、再処理の前に照会する（2026-12-02 追記）
+
+第4章は「`不明` の項目は、再処理の前に照会で解消する。解消しないまま再処理しない」と定めていましたが、**実装されていませんでした**。`runlog.Record` に「不明」を残す欄が無く、再開した実行は失敗した操作をもう一度実行していました。書き込みが実際には適用されていた場合、これは二重適用になります。
+
+- `StepResult.EffectUnknown` を足し、`runlog.Record.Unresolved` に不明な操作を記録します。**追記的な欄**なので、この欄が無い古い記録もそのまま読めます（「不明な操作は無い」という、古い記録が述べていたのと同じ意味になります）。
+- 再開した実行は、**不明な操作の手前で止まります**（`blocked` を記録し、失敗とは区別）。止まった試行はその操作について何も新しく学んでいないので、`unresolved` はそのまま残り、次の試行もまた止まります。照会で解消するまで再処理しません。
+- **業務拒否は不明として記録しません。** 拒否には照会すべき効果が無く、記録すると進めるはずの実行を止めてしまいます（`TestRunPlanDoesNotRecordARejectionAsUnresolved`）。
+- 通過しそうな操作でも試し直しません。「今度は通った」ことは「前回適用されなかった」ことの証拠ではないためです（`TestRunPlanDoesNotResolveAnUnknownByRerunningIt`）。
+- preflight も同じ規則で `blocked` を返します。人が実行前に見る答えと、実行が止まる場所が一致します。
+
+**示さないこと**: 照会そのもの（何を読めば解消するか）は、この設計の範囲では実装していません。`Unresolved` に載った操作を解消する手段は、操作ごとの既存の結果照会（`internal/command` の lifecycle、`effectcommit` の receipt lookup）に委ねます。**この変更は、不明な効果を解消できるようにしたのではなく、解消するまで再処理しないようにしただけです。**
+
+#### 解消の入り口（2026-12-03 追記）
+
+止めるだけでは、止まった実行を進める手段が無く行き止まりになります。設計の「照会で解消する」には、**止める**と**解消できる**の両方が要ります。`execution.RunPlanWithResolution` を追加しました。
+
+- `StepResolver` は、不明な操作についてだけ、実行の前に一度だけ呼ばれます。答えは閉じた三語です。
+  - `applied`（前回の効果は適用されていた）→ その操作を**終わったものとして記録**し、実行しません。
+  - `not-applied`（適用されていなかった）→ 不明を消して、この試行で通常どおり実行します。
+  - `unknown`（照会しても分からなかった）→ **また止まります**。「分からなかった」は「適用されていなかった」ではありません。
+- **`StepResolver` が nil なら止まる**のは変わりません。既定の照会はありません。「何を読めば分かるか」は操作ごとに違う（command の lifecycle、receipt、業務データの読み取り）ので、汎用の照会を作ると第二の規則になります。
+- **閉じた三語の外の値は拒否**します。`"mayby"` のような綴り間違いが「適用されていなかった」と読まれて書き込みを解禁するのを防ぎます。
+- **照会自体の失敗はエラー**にし、`unresolved` はそのまま残します（何も学んでいないので、次も止まるのが正しい）。
+
+`internal/command` の lifecycle（`dispatched`／`observed`／`unknown`）と `effectcommit` の receipt lookup が、この `StepResolver` の実装候補です。**ただし、それらを `StepResolver` へ接続する実装はまだありません。** この変更が示すのは「解消の入り口があり、不明を勝手に解消しない」ことまでです。
