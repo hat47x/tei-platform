@@ -104,7 +104,7 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 				return physical.SchemaSnapshot{}, fmt.Errorf("mapping %s declares duplicate index name %q", m.ID, idx.Name)
 			}
 			seenIndexNames[name] = struct{}{}
-			pi, err := realizeIndex(m, idx, columnByAttribute, policy)
+			pi, err := realizeIndex(m, idx, accessPathColumnNamesByAttribute(m), policy)
 			if err != nil {
 				return physical.SchemaSnapshot{}, err
 			}
@@ -307,6 +307,40 @@ func columnNamesByAttribute(m Mapping) map[core.CanonicalID]string {
 	out := make(map[core.CanonicalID]string, len(m.Columns))
 	for _, c := range m.Columns {
 		out[c.Attribute] = c.Column
+	}
+	return out
+}
+
+// accessPathColumnNamesByAttribute returns the physical columns an index may
+// name: the Mapping's own semantic columns plus the Relation-owned support
+// columns, which are real columns of this table but are not attributes of the
+// target Semantic Data.
+//
+// Measured at 290a2a7 on the reference Workspace: every header-detail read
+// filters the child table by its Relation-owned component column
+// (`where order_id = ...`), and that column had no index because an index key
+// could only name a ColumnMapping attribute. A 2-row read of a 276,005-row
+// table took 224 ms (Parallel Seq Scan, 2,341 buffers); with an index on that
+// column the same query took 0.54 ms. The declaration could not express it, so
+// the cost was not a query the author could fix.
+//
+// A support column is a legitimate access-path target: the physical column
+// exists in this table and the Relation Storage declaration already owns its
+// name and type. It is deliberately a separate lookup from the semantic one so
+// a Mapping's two kinds of columns are not fused into one namespace that would
+// let a support column pass as a Semantic attribute.
+func accessPathColumnNamesByAttribute(m Mapping) map[core.CanonicalID]string {
+	out := make(map[core.CanonicalID]string, len(m.Columns))
+	for _, c := range m.Columns {
+		out[c.Attribute] = c.Column
+	}
+	for _, storage := range m.RelationStorage {
+		for _, component := range storage.Components {
+			if _, already := out[component.SourceAttribute]; already {
+				continue
+			}
+			out[component.SourceAttribute] = component.Column
+		}
 	}
 	return out
 }

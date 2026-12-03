@@ -3,6 +3,8 @@ package validation
 import (
 	"testing"
 
+	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
 	"tei/internal/semantic"
@@ -218,4 +220,51 @@ func assertDiagnosticCode(t *testing.T, diagnostics []Diagnostic, code string) {
 		}
 	}
 	t.Fatalf("Diagnostic %sがありません: %#v", code, diagnostics)
+}
+
+// An index key may name a Relation-owned support column, and that acceptance
+// must stay narrow: an attribute this Mapping does not map is still refused.
+// The reference Workspace needs the first. Every header-detail read filters its
+// child table by the Relation-owned component column, and at 290a2a7 that
+// column could not be indexed, so a 2-row read scanned 276,005 rows.
+func TestValidatePersistenceIndexAcceptsSupportColumnButNotUnmappedAttribute(t *testing.T) {
+	codesOf := func(world ir.World) map[string]int {
+		out := map[string]int{}
+		for _, diagnostic := range Validate(world) {
+			out[diagnostic.Code]++
+		}
+		return out
+	}
+	// The fixture has no database declarations; this check only needs the
+	// persistence index rule, so the missing-database and unknown-type
+	// diagnostics are expected and not the subject.
+	world := persistenceRelationStorageWorld()
+	world.Databases = []database.Database{{
+		ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere,
+		SemanticUses: []core.CanonicalID{"sales"},
+	}}
+	for i := range world.Semantics[0].Data[0].Attributes {
+		world.Semantics[0].Data[0].Attributes[i].TypeRef = "std.int64"
+	}
+	for i := range world.Semantics[0].Data[1].Attributes {
+		world.Semantics[0].Data[1].Attributes[i].TypeRef = "std.int64"
+	}
+
+	accepted := world
+	accepted.Persistence[0].Indexes = []persistence.IndexMapping{{
+		Name:       "order_lines_order_idx",
+		Attributes: []core.CanonicalID{"sales.order.order_id"},
+	}}
+	if codes := codesOf(accepted); codes["PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE"] != 0 {
+		t.Fatalf("Relation Storageのsupport columnを指すindexを拒否しています: %#v", codes)
+	}
+
+	refused := world
+	refused.Persistence[0].Indexes = []persistence.IndexMapping{{
+		Name:       "order_lines_unknown_idx",
+		Attributes: []core.CanonicalID{"sales.order.unknown"},
+	}}
+	if codes := codesOf(refused); codes["PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE"] == 0 {
+		t.Fatalf("mappingに無いattributeを指すindexが受理されています: %#v", codes)
+	}
 }

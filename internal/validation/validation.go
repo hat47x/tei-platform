@@ -577,6 +577,16 @@ func Validate(w ir.World) []Diagnostic {
 			}
 		}
 		seenIndexes := map[string]struct{}{}
+		// Relation Storage support columns are real columns of this table but
+		// are not attributes of the target Semantic Data, so they are not in
+		// seenAttrs. An index key may name one: every header-detail read filters
+		// the child table by its component column.
+		isSupportColumn := map[core.CanonicalID]struct{}{}
+		for _, storage := range m.RelationStorage {
+			for _, component := range storage.Components {
+				isSupportColumn[component.SourceAttribute] = struct{}{}
+			}
+		}
 		for _, idx := range m.Indexes {
 			key := strings.ToLower(idx.Name)
 			if _, dup := seenIndexes[key]; dup {
@@ -584,9 +594,20 @@ func Validate(w ir.World) []Diagnostic {
 			}
 			seenIndexes[key] = struct{}{}
 			for _, attr := range idx.Attributes {
-				if _, ok := seenAttrs[attr]; !ok {
-					out = append(out, errd("PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE", "persistence mapping %s index %s refers to unmapped attribute %s", m.ID, idx.Name, attr))
+				if _, ok := seenAttrs[attr]; ok {
+					continue
 				}
+				// A Relation-owned support column is a real column of this
+				// table, so an index key may name it. Measured at 290a2a7: every
+				// header-detail read filters the child table by its component
+				// column, and that column could not be indexed because only
+				// ColumnMapping attributes were accepted, so a 2-row read of a
+				// 276,005-row table scanned the whole table (224 ms, 2,341
+				// buffers) where an index took 0.54 ms.
+				if _, ok := isSupportColumn[attr]; ok {
+					continue
+				}
+				out = append(out, errd("PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE", "persistence mapping %s index %s refers to unmapped attribute %s", m.ID, idx.Name, attr))
 			}
 		}
 	}

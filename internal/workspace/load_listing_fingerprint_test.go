@@ -95,7 +95,14 @@ func referenceLoadFingerprint(t *testing.T, r Result) string {
 // Previous digest c42500df95b9... is historical; the new one was measured by
 // this test with only those declarations added and the reference golden
 // regenerated.
-const referenceLoadFingerprintOnOriginMain = "860df295a83d2f5d5d565312f3d9562f5a633198d0dbe4e339c022308f5a70e8"
+// Recompute for the Relation-owned index: the reference persistence now declares
+// `index order_lines_order_idx on sales.order.order_id`, so the child table every
+// header-detail read filters by has an index. Previous digest
+// 860df295a83d2f5d5d565312f3d9562f5a633198d0dbe4e339c022308f5a70e8 is historical;
+// the new one was measured by this test with only that declaration added and the
+// reference golden (`reference/world.json`) regenerated. The change it enables is
+// measured in plan/evidence/RELATION_STORAGE_INDEX_ACCESS_PATH_2026-12-02.md.
+const referenceLoadFingerprintOnOriginMain = "ca2fb495f2108c607420b5de15703578510f19b15fe88bc476d129aaa8637fd1"
 
 func TestLoadReferenceWorkspaceFingerprintIsStable(t *testing.T) {
 	root := copyReferenceWorkspace(t)
