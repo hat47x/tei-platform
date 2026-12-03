@@ -254,6 +254,23 @@ func TestDecideRefusesANameTheDecisionDoesNotRead(t *testing.T) {
 	}
 }
 
+func TestDecideRefusesDuplicateInput(t *testing.T) {
+	root := decideWorkspace(t, decideTable)
+	for _, values := range []string{
+		"member_class=standard,purchase_amount=9999,purchase_amount=10000",
+		"member_class=standard,purchase_amount=10000,purchase_amount=9999",
+		"member_class=standard,purchase_amount=9999,purchase_amount=9999",
+	} {
+		var out bytes.Buffer
+		code, err := runDecideCommandLine([]string{
+			"-workspace", root, "-operator", "sales.rate", "-values", values, "-format", "json",
+		}, &out)
+		if err == nil || code == 0 || !strings.Contains(err.Error(), "purchase_amount") {
+			t.Fatalf("values %q: code = %d, err = %v, want duplicate input refusal", values, code, err)
+		}
+	}
+}
+
 // A decision no table states is refused, and the message lists the decisions the
 // Workspace does state.
 func TestDecideRefusesADecisionWithNoTable(t *testing.T) {
