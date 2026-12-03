@@ -246,6 +246,7 @@ func main() {
 	explainPath := fs.String("explain", "", "raw PostgreSQL EXPLAIN FORMAT JSON")
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
+	adoptionObservedPath := fs.String("observed", "", "adoption-plan: observed physical schema snapshot JSON")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -253,11 +254,19 @@ func main() {
 	// The per-operation contract needs one derived operation, not a whole surface:
 	// an empty operation ID would print a contract that reads like "nothing is
 	// declared", so it is a required argument of that command (#1127).
-	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-api: derived operation ID")
+	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-dialogue/operation-api: derived operation ID")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
 	operationFormFormat := desiredSchemaFormat
+	// The dialogue channel has its own format flag for the same reason: -format
+	// already means desired-schema's SQL rendering.
+	operationDialogueFormat := fs.String("dialogue-format", "", "operation-dialogue: json (default) or text")
+	// -dialogue-channel asks for the ordered turn plan of one channel instead
+	// of the channel read model. A channel the read model marks unsupported
+	// gets no plan, because the plan would collect inputs for something that
+	// cannot be sent.
+	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
 	artifactCheck := fs.Bool("check", false, "artifacts: fail when the set is inconsistent")
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
@@ -271,6 +280,7 @@ func main() {
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
 	dbIntrospectSemanticFlag := fs.Bool("semantic", false, "db-introspect: project physical schema to semantic candidates (not accepted meaning)")
+	dbIntrospectSourceFlag := fs.Bool("semantic-source", false, "db-introspect: render the semantic projection as Workspace source text that `tei validate` can load (implies -semantic)")
 	grantsOut := fs.String("grants-out", "", "grants: write the grants document here instead of stdout")
 	grantCapability := fs.String("grant-capability", "", "issue-grant: the capability the grant is issued to")
 	grantKind := fs.String("grant-kind", "filesystem", "issue-grant: permission kind")
@@ -295,6 +305,10 @@ func main() {
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
+	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify")
+	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
+	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
+	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
@@ -344,6 +358,15 @@ func main() {
 		os.Exit(code)
 	}
 
+	if command == "plugin-package-verify" {
+		code, err := pluginPackageVerifyJSON(os.Stdout, *pluginPackageVerifyPath,
+			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
 	// db-introspect observes a database directly. Like dbcheck it does not
 	// require a TEI Workspace or a derived World. The optional semantic
 	// projection is a candidate view of physical schema, not accepted meaning.
@@ -352,7 +375,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn and accepts no positional arguments")
 			os.Exit(2)
 		}
-		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout, *dbIntrospectSemanticFlag); err != nil {
+		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout,
+			*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -783,6 +807,18 @@ func main() {
 		}
 		return
 	}
+	// adoption-plan reads a Workspace and a saved schema snapshot, so it is
+	// dispatched before the shared workspace-or-world guard: that guard's
+	// stderr sentence would otherwise answer "which of -workspace and -world"
+	// to a command that never reads -world. The command answers argument
+	// problems in its own result envelope (#6642).
+	if command == "adoption-plan" {
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
@@ -838,6 +874,12 @@ func main() {
 		return
 	case "operation-form":
 		if err := runOperationFormCommand(*workspacePath, *applicationID, *operationFlag, *operationFormFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-dialogue":
+		if err := runOperationDialogueCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

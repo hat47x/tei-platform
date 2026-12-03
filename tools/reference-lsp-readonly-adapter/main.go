@@ -35,6 +35,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1031,7 +1032,9 @@ func rangeLess(a, b sourceindex.Range) bool {
 // inside the Workspace (as in a drive-relative URI such as file:///D:/...).
 func (s *server) relativeURI(raw string) (string, bool) {
 	path, ok := uriToPath(raw)
-	if !ok {
+	if !ok || !filepath.IsAbs(path) {
+		// A file URI always names an absolute path. One that does not read as
+		// absolute on this OS must not be joined onto the Workspace.
 		return "", false
 	}
 	rel, ok := s.relativize(path)
@@ -1070,8 +1073,10 @@ func uriToPath(raw string) (string, bool) {
 		return "", false
 	}
 	p := u.Path
-	// Windows drive-letter form: file:///D:/a/b -> Path "/D:/a/b".
-	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+	// Windows drive-letter form: file:///D:/a/b -> Path "/D:/a/b". Only on
+	// Windows is "D:/a/b" the absolute path; elsewhere stripping the slash would
+	// turn it into a path relative to the Workspace.
+	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
 		p = p[1:]
 	}
 	return filepath.FromSlash(p), true

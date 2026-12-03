@@ -155,9 +155,24 @@ func Validate(cfg Config) error {
 // ResolveRoleModel selects the best available model for the given role.
 // It prefers enabled models with lower priority number, then lower cost tier.
 func ResolveRoleModel(cfg Config, role string) (*Model, error) {
+	candidates, err := ResolveRoleModels(cfg, role)
+	if err != nil {
+		return nil, err
+	}
+	return &candidates[0], nil
+}
+
+// ResolveRoleModels returns every enabled model that may carry the role, best
+// first. The order is the same ranking ResolveRoleModel always used, so a
+// caller that only wants the preferred worker keeps the old behaviour.
+//
+// The full list exists because "the preferred model is unavailable" is an
+// ordinary event (an account runs out of credits, a key file is missing) and
+// must not end the task. Returning only the first candidate forced every
+// caller either to fail or to re-derive the ranking itself.
+func ResolveRoleModels(cfg Config, role string) ([]Model, error) {
 	type scored struct {
 		model Model
-		score int
 	}
 	var candidates []scored
 	for _, r := range cfg.Roles {
@@ -167,7 +182,7 @@ func ResolveRoleModel(cfg Config, role string) (*Model, error) {
 		for _, id := range r.ModelIDs {
 			for _, m := range cfg.Models {
 				if m.ID == id && m.Enabled {
-					candidates = append(candidates, scored{model: m, score: m.Priority})
+					candidates = append(candidates, scored{model: m})
 				}
 			}
 		}
@@ -177,13 +192,17 @@ func ResolveRoleModel(cfg Config, role string) (*Model, error) {
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("no enabled model found for role %q", role)
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].score != candidates[j].score {
-			return candidates[i].score < candidates[j].score
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].model.Priority != candidates[j].model.Priority {
+			return candidates[i].model.Priority < candidates[j].model.Priority
 		}
 		return candidates[i].model.CostTier < candidates[j].model.CostTier
 	})
-	return &candidates[0].model, nil
+	out := make([]Model, 0, len(candidates))
+	for _, c := range candidates {
+		out = append(out, c.model)
+	}
+	return out, nil
 }
 
 // LoadConfig reads and validates a dispatcher config file.
