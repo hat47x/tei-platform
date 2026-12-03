@@ -89,6 +89,9 @@ func parseDecisionRecord(decision workspace.DecisionTable, values string) (works
 	record := workspace.DecisionRecord{}
 	if strings.TrimSpace(values) != "" {
 		for _, pair := range strings.Split(values, ",") {
+			if strings.Count(pair, `"`)%2 != 0 {
+				return nil, fmt.Errorf("quoted values containing commas or unmatched quotes are not supported")
+			}
 			name, text, ok := strings.Cut(strings.TrimSpace(pair), "=")
 			if !ok {
 				return nil, fmt.Errorf("value %q is not written name=value", strings.TrimSpace(pair))
