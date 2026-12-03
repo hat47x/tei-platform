@@ -5159,3 +5159,70 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
 
 **「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**
+
+## 137. 第136ラウンド（2026-12-03）: 「宣言されている」を確かめる試験は「到達できる」を保証しない（変異試験で証明）
+
+3つのセッションが同じ `SAVE_PG_*` 未被覆問題（[#6758](https://github.com/hat47x/tei-platform/issues/6758)）に着手していた。[#6804](https://github.com/hat47x/tei-platform/pull/6804) が「試験を足して緑にする」と主張していたため、**その試験が実際に何を保証するかを変異試験で測った。** 生出力は[第136ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND136_TAUTOLOGICAL_CODE_TEST_2026-12-03/README.md)にある。
+
+### #6804 の試験
+
+```go
+source, err := os.ReadFile("postgres.go")
+declared := string(source)
+for _, code := range []string{"SAVE_PG_DECIMAL_WIDTH", ...28件...} {
+    if !strings.Contains(declared, `"`+code+`"`) { t.Errorf(...) }
+}
+```
+
+**`postgres.go` をテキストとして読み、リテラルが在るかを `strings.Contains` で見る。** 到達可能性は見ていない。
+
+### 変異試験の結果
+
+| 変異 | 内容 | #6804 の試験 |
+| --- | --- | --- |
+| **M1** | リテラルごと消す（`NO_DATA` の return を別コードへ） | **FAIL**（捉える） |
+| **M2** | **リテラルは残し、分岐を死にする**（`if false && ...`） | **PASS**（**捉えない**） |
+
+M2 の実測:
+
+```text
+literal still present: 1
+$ go test ./internal/saveunit -run TestPostgresDiagnosticCodesAreDeclared -count=1
+ok  	tei/internal/saveunit	0.007s
+```
+
+**放出できないコードを「宣言されている」と認める。**
+
+### 何が問題か
+
+`tools/repository-plan-check` の当該テストのコメント:
+
+> A diagnostic code is a contract: a caller branches on it, and a reader treats it as something that can be returned. **A code that no test mentions cannot be shown to be reachable**, and the run-time value then means less than its name suggests (#4032).
+
+**求められているのは「到達できる」ことであり、#6804 が確かめるのは「テキストに在る」ことである。** #6804 の PR 本文も「各コードが実際に到達可能かは検証していません」と自認している。**その自認は正直である。問題は、緑になったことで #6758 が閉じられ「到達可能性は未検証」という事実が消えることにある。**
+
+### #6781 との比較
+
+| PR | 手法 | M2 で落ちるか |
+| --- | --- | --- |
+| #6804 | テキスト検索 | **落ちない** |
+| #6781 | 15コードは**実際に呼ぶ**、残り13件は実DBが要り**ラチェット上限5で許可リストに入れられない** | 15コードは落ちる |
+
+**#6781 は 28 → 13 で緑にならない。** それは弱さではなく、**緑にならないことを明示する**という主張である。
+
+### 両 PR に実測を残し、選択肢を3つ提示
+
+- [#6804 へのコメント](https://github.com/hat47x/tei-platform/pull/6804#issuecomment-7360419423)
+- [#6781 へのコメント](https://github.com/hat47x/tei-platform/pull/6781#issuecomment-7360420202)
+
+**(a) #6804 を採りテストの意味を「宣言されている」へ弱める**、**(b) #6781 を採り main は赤いまま**、**(c) #6804 を採ったうえで #6758 を「到達可能性は未検証」として開いたまま残す**。**(c) を推した。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「緑になる試験」が「何を保証するか」を変異試験で確かめた回**である。**M1（削除）は捉えるが M2（到達不能化）は捉えない**という非対称を実測で示した。
+
+**緑は主張である。** 「緑になった」と「保証したいことが保証された」は別であり、**その差は変異試験でしか見えない。** 私は #6804 の honest な「未確認」節を評価しつつ、**緑によってその但し書きが消えること**を問題として指摘した。
