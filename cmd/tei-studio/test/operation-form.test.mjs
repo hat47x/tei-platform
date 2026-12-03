@@ -13,6 +13,7 @@ import {
   OPERATION_KINDS,
   WRITE_KINDS,
   describeField,
+  planApplicationScreen,
   planOperationForm,
   planOperationSurface,
 } from "../assets/operation-form.mjs";
@@ -215,6 +216,15 @@ test("surface plan refuses a projection that does not state it is not authority"
   assert.ok(plan.problems.includes("MISSING_AUTHORITY_LIMIT"), plan.problems);
 });
 
+test("surface plan requires an explicitly read-only projection", () => {
+  assert.equal(planOperationSurface(surface()).ok, true);
+  for (const effect of ["write", "", undefined, null]) {
+    const plan = planOperationSurface(surface({effect}));
+    assert.equal(plan.ok, false);
+    assert.ok(plan.problems.includes("SURFACE_CLAIMS_EFFECT"), plan.problems);
+  }
+});
+
 test("surface plan answers an absent surface with a named problem", () => {
   const plan = planOperationSurface(null);
   assert.equal(plan.ok, false);
@@ -384,4 +394,24 @@ test("surface accepts the Go collection kind and rejects unattended collection w
   assert.equal(planOperationSurface(fixture).ok, true);
   const rejected = planOperationSurface({...fixture, operations: [{...operation, autonomy: "unattended"}], summary: {...fixture.summary, unattended: 1}});
   assert.ok(rejected.problems.includes("UNATTENDED_WRITE:roster.save_collection.school.course"));
+});
+
+test("application screen preserves declared placement and rejects inconsistent contracts", () => {
+  const form = createForm();
+  const screen = {
+    effect: "read-only", application: "order_entry",
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: form.target, kind: "maintenance", title: "Order", operations: [{id: form.operation, kind: form.kind, form}]}],
+    unplaced: [{operation: "other", kind: "read", reason: "not derived"}],
+  };
+  const plan = planApplicationScreen(screen);
+  assert.equal(plan.ok, true, plan.problems);
+  assert.equal(plan.screens[0].operations[0].form.fields.length, 5);
+  assert.equal(plan.unplaced[0].reason, "not derived");
+  assert.equal(planApplicationScreen({...screen, screens: []}).ok, true);
+  assert.ok(planApplicationScreen({...screen, effect: "write"}).problems.includes("SCREEN_CLAIMS_EFFECT"));
+  assert.ok(planApplicationScreen({...screen, navigation: [{from: form.operation, to: "missing"}]}).problems.includes("UNPLACED_TRANSITION"));
+  const invalid = structuredClone(screen);
+  invalid.screens[0].operations[0].kind = "update";
+  assert.ok(planApplicationScreen(invalid).problems.includes("PLACEMENT_MISMATCH:" + form.operation));
 });

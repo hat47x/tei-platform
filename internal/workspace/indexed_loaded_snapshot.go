@@ -34,19 +34,11 @@ func IndexedLoadedSnapshot(root string, loaded Result) (sourceindex.Index, func(
 	}
 	snapshot := make(map[string][]byte, len(index.Artifacts))
 	for _, artifact := range index.Artifacts {
-		content, ok := loaded.sourceSnapshot[artifact.Path]
-		if !ok {
-			// A BuildSourceIndex fallback that read files after Load is not
-			// sufficient: it cannot be tied to parsed loader bytes. Unparsed
-			// managed assets (captured in sourceManagedExtra for Source Index)
-			// are intentionally not accepted here.
-			return empty, nil, fmt.Errorf("source %q has no parsed Load snapshot", artifact.Path)
+		content, err := ReadParsedLoadedArtifact(loaded, artifact)
+		if err != nil {
+			return empty, nil, err
 		}
-		copied := bytes.Clone(content)
-		if got := sourceindex.Fingerprint(copied); got != artifact.Fingerprint {
-			return empty, nil, fmt.Errorf("source %q snapshot does not match Source Index", artifact.Path)
-		}
-		snapshot[artifact.Path] = copied
+		snapshot[artifact.Path] = content
 	}
 	read := func(raw string) ([]byte, error) {
 		p, err := sourceindex.NormalizeWorkspacePath(raw)
@@ -66,4 +58,19 @@ func IndexedLoadedSnapshot(root string, loaded Result) (sourceindex.Index, func(
 		return empty, nil, fmt.Errorf("Load snapshot Source Index: %w", err)
 	}
 	return index, read, nil
+}
+
+// ReadParsedLoadedArtifact returns the parser-consumed bytes for one indexed
+// artifact from this Load. It never opens the filesystem. Callers that require
+// a whole Workspace revision should obtain its index with BuildSourceIndexFromLoad.
+func ReadParsedLoadedArtifact(loaded Result, artifact sourceindex.Artifact) ([]byte, error) {
+	content, ok := loaded.sourceSnapshot[artifact.Path]
+	if !ok {
+		return nil, fmt.Errorf("source %q has no parsed Load snapshot", artifact.Path)
+	}
+	copied := bytes.Clone(content)
+	if sourceindex.Fingerprint(copied) != artifact.Fingerprint {
+		return nil, fmt.Errorf("source %q snapshot does not match Source Index", artifact.Path)
+	}
+	return copied, nil
 }
