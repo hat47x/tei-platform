@@ -535,7 +535,7 @@ type OperatorValue struct {
 
 **宣言の受理を外した型と、外していない型。** `date`・`text`・`truth` の宣言は受理し、`any` の宣言は §8.7 の決定どおり拒否する（`any` は型を宣言しないので、名前が指す型を決める材料が無い）。
 
-**実 PostgresSQL の NULL の行で確かめたこと。** `date` の `open`（受注1001の3行のうち期限が NULL の行が `satisfied`）、`text` の `empty` と `truth` の `false`（同じ3行のうち両方が NULL の行が `undecided` ではなく `not-satisfied`）を、Seedから手で決めた期待と照合した。**評価器の欄を外すと、その行が `undecided` に戻って試験が落ちることを変異で確かめた。**
+**実 PostgreSQL の NULL の行で確かめたこと。** `date` の `open`（受注1001の3行のうち期限が NULL の行が `satisfied`）、`text` の `empty` と `truth` の `false`（同じ3行のうち両方が NULL の行が `undecided` ではなく `not-satisfied`）を、Seedから手で決めた期待と照合した。**評価器の欄を外すと、その行が `undecided` に戻って試験が落ちることを変異で確かめた。**
 
 **行集合の形も実 DB の NULL の行で確かめた。** `text` の `empty` と `truth` の `false` は受注1002（`code_text` が NULL の2行が `empty` として読まれて `satisfied`、`settled` が NULL の2行が `false` として読まれて `not-satisfied`）で、`date` の `open` は受注1002（`shipped_on` が NULL の2行が最早の日として読まれて期限より前＝`not-satisfied`）で固定した。**いずれも写像を外すと該当の関係が `undecided` に戻り、試験が落ちることを変異で確かめた。** これで §8.7 の三つの型が、一件の形と行集合の形の両方で実 DB の行に固定された。
 
@@ -910,3 +910,32 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 ### 16.5 次にこの代数を使う変更
 
 `tei.presence.every-present`・`tei.text.every-same-as` などの残るループも同じ畳み込みへ寄せられるが、**答えが変わらない置き換えを広げること自体には製品価値が無い。** 次に価値があるのは、`TriOr` を実際に必要とする演算子を一つ出荷することである（例：「いずれかの行が…」を問う `tei.presence.some-present`）。そのとき、この節の代数と真理表が設計の根拠になる。
+
+## 17. 2026年12月2日：比較の下側（`at-least`）を出荷実装として足した判断
+
+**状態**：実装済み（`internal/semantic/validationeval/operator_selection.go` の `tei.number.at-least`・`tei.number.every-at-least`）。実 PostgreSQL の行で判定する試験 `cmd/tei/at_least_real_db_test.go` が main にあり、`shippedcoverage` の二つの検査（`TestEveryShippedOperatorImplementationHasARequiredRealDBTest`・`TestEveryTypeIsDecidedInBothFormsOnRealRows`）が PASS する。
+
+**なぜ足したか**：上側（`tei.number.at-most`・`tei.number.every-at-most`）は一件と行集合の両形があったが、**下側はどちらの形にも無かった。** 下限を述べる規則は上側の実装で書けず、演算の左右を入れ替えて「上限」として書き直すしかなかった。
+
+**「同じ答えを返すから要らない」とはしない理由**：二値の比較として `value >= floor` と `floor <= value` は同じ答えを返す。しかし宣言・例の表・診断は別の問いを名指す。下限を上限として書くと、(1) 宣言の入力名が `limit` になり規則の本文と食い違う、(2) 例の表の期待を上側の意味で書くことになり、`absent as zero` の読み替えがどちらの入力に掛かるかも入れ替わる、(3) 診断が「上限」として扱う。**同じデータについて別の問いを名指すことは、同じ答えを返すことと同じではない。**
+
+**署名**（§8.4 の既存の欄だけを使い、新しい欄・新しい結果分類・新しい評価経路を足していない）:
+
+| 実装ID | 形 | 入力名 | 意味 | 反例 |
+| --- | --- | --- | --- | --- |
+| `tei.number.at-least` | 一件（`Numbers`） | `value`・`floor` | `value >= floor`。等号を含む | — |
+| `tei.number.every-at-least` | 行集合（`NumberRows`） | `value`・`floor` | すべての行で `value >= floor` | 自分の床を下回る行 |
+
+- **境界を含む**：床ちょうどの値は成立する。上側の `at-most` と対称である。
+- **除去の順序を上側と同じにする**：行集合形は、`present-without-value` の契約違反を全行について先に報告し、その後に比較する。見た反例が未読の行に隠れない（§8.1・§8）。
+- **列の長さを照合する**：二つの入力は同じ行の列なので、長さが違えば答えずにエラーにする。
+- **`absent as zero` を上側と同じに読む**：`Absent` を述べ、`zero` 以外の名前は拒否する。値がない行は読み替えが名指されたときだけ値になり、読んでいない行はその状態を保つ（§5・§8.7）。
+- **`refutes on some rows` との合成は既存の一箇所**（`decideRowScoped`）をそのまま使う。新しい合成規則を作っていない。
+
+**実 PostgreSQL の行で確かめたこと**：`cmd/tei/at_least_real_db_test.go` の `TestTheAtLeastImplementationsDecideRealPostgresRows` が、参照Workspaceの `sales.order_line.quantity` と `unit_price` を `value`・`floor` に読む。受注1001の明細3行（quantity 2・0・5、unit_price 100・250・0）と受注1002の2行（3・12、100・250）について、一件形は `2 >= 100` 偽・`0 >= 250` 偽・`5 >= 0` 真、`3 >= 100` 偽・`12 >= 250` 偽になること、行集合形は両受注とも自分の床を下回る行があるため関係全体が `not-satisfied` になることを、Seedから手で決めた期待と照合する。
+
+**この変更が変えないもの**：上側の `at-most` 族、`within` 族、他の型（`date`・`text`・`truth`・`any`・`presence`）の実装と試験、`Coverage` と `refutes on some rows` の合成規則、`absent as` の決定（§8.7）。新しい欄・新しい言語語・新しい評価経路・第二のExpected正本・専用Hostは足していない。
+
+**確かめていないこと**：下限と上限を一つの演算子で述べる記法（`floor <= value <= ceiling`）は無く、`within` を2入力に縮める案も採っていない。`operation-contract` と `rule-constraint-plan` がこの実装IDから何を導出するかは確認していない（両者は `semantic.Validation` の種別・属性・関係だけを読み、実装IDを参照しない実装であることを静読で確かめたが、出力の比較はしていない）。Studio画面と生成Webでの表示は未確認である。
+
+**この節を書く理由**：実装は main にあったが、**この判断を述べた文書が `plan/` にも `docs/` にも無かった**（`tei.number.at-least` を名指す文書は0件）。[いま進めること](../NOW.md)の決まり1は「変更を到達点への実装、仕様の整備、または三要素分析から得た具体的な設計・計画に結び付ける」とし、決まり2は文書だけの変更にも次のコード変更を名指させる。実装だけが先に main へ入り、署名の意味・境界・読み替え・反例の扱いを述べた記録が無い状態は、後続が「上側と同じ」を推測するしかない。この節がその記録である。
