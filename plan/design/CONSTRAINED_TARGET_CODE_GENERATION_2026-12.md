@@ -140,7 +140,7 @@ Cの生成では、コメントの文面を根拠にしない。次の三つを�
 | `internal/codegen/cemit/testdata/harness.c` | 試験用のCドライバ。stdioを使ってよいが、生成物には含めない |
 | `internal/codegen/cemit/budget_test.go` | `sizeof` と `-fstack-usage` による静的予算の測定 |
 | `internal/codegen/cemit/arm_test.go` | Cortex-M0+ へのクロスコンパイルと未定義シンボル・コード量の検査 |
-| `internal/codegen/constrainedadapter/adapter.c/.h` | ホストのメッセージを生成規則の読取りへつなぐCアダプタ |
+| `internal/codegen/constrainedadapter/internal/stdpart/adapter.c/.h` | ホストのメッセージを生成規則の読取りへつなぐCアダプタ。Goパッケージ直下に`.c`を置くとcgo扱いになり`go vet`と脆弱性検査が通らないため、Goのツールが無視するディレクトリに置き`go:embed`で取り込む |
 | `internal/codegen/constrainedadapter/cortex_m_test.go` | 対象向け命令列をエミュレータで実行し、手書きの期待と照合する |
 | `internal/codegen/constrainedadapter/testdata/cortex_m_driver.c` | エミュレータ用ドライバ。入力表だけを持ち、期待値を持たない |
 | `internal/codegen/constrainedadapter/testdata/run_on_cortex_m.py` | Unicorn でリンク済みイメージを実行する試験補助 |

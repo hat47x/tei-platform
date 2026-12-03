@@ -3,7 +3,12 @@
 /* The adapter is deliberately small: it finds a field by number, converts the
    text once, and answers the rule's reads from the converted copies. The work
    is bounded by TEI_ADAPTER_MAX_FIELDS and TEI_ADAPTER_MAX_READS, so no call
-   depends on the message size. */
+   depends on the message size.
+
+   This file sits beside api.h and the other standard parts of cemit rather than
+   in the Go package directory: a .c file in a package directory makes the Go
+   tool treat the package as cgo, and the repository's vet and vulnerability
+   scan do not enable cgo. */
 
 typedef struct {
     uint32_t attribute;
