@@ -485,6 +485,9 @@ def desktop_smoke(repo: Path, desktop: Path, evidence: Path,
     return {
         "exitCode": completed.returncode,
         "result": result_lines[-1] if result_lines else None,
+        # The smoke reports its own failure on stderr; keep the end of it so a
+        # failed attempt can be diagnosed from the report alone.
+        "stderrTail": completed.stderr[-4000:] if completed.returncode != 0 else None,
         "evidenceDir": str(evidence),
         **observed,
     }
