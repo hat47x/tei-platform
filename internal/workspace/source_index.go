@@ -177,11 +177,20 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 	// that declares it, so every artifact is read rather than only the
 	// declaring sources: the attribute below is declared in order.tei and read
 	// by a rule in validation.tei.
+	// Only the files the semantic loader actually read can carry a validation
+	// body. A path prefix is not the same question: a Workspace may place a
+	// `semantic/` directory the semantic loader does not read (a draft tree
+	// under a custom source root), and parsing that as a semantic source would
+	// fail the whole index on a file the World never saw.
+	parsedSemantic := make(map[string]bool, len(result.semanticSourceFiles))
+	for _, path := range result.semanticSourceFiles {
+		if normalized, err := sourceindex.NormalizeWorkspacePath(path); err == nil {
+			parsedSemantic[normalized] = true
+		}
+	}
 	for _, artifact := range idx.Artifacts {
 		content := contents[artifact.Path]
-		if !isSemanticSource(artifact.Path) {
-			// Only a semantic source carries these declarations; the anchor
-			// parser reads that grammar and refuses any other file.
+		if !parsedSemantic[artifact.Path] {
 			continue
 		}
 		table := buildSemanticAnchorTable(content)
@@ -349,13 +358,6 @@ func exactSubjectRange(content []byte, subject sourceindex.Subject, tables map[s
 		return rng, true, err
 	}
 	return declarationIdentifierRange(content, subject)
-}
-
-// isSemanticSource reports whether the path is a semantic namespace source.
-// Only those files carry validation bodies, and a usage site this scan looks
-// for appears in a validation body.
-func isSemanticSource(path string) bool {
-	return strings.HasPrefix(path, "semantic/") && strings.HasSuffix(path, ".tei")
 }
 
 func isSemanticSubjectKind(kind string) bool {
