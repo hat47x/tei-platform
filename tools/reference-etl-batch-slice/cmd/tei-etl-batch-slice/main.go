@@ -96,10 +96,14 @@ func main() {
 	inputPath := flag.String("input", "", "fixed TSV input file")
 	outDir := flag.String("out", "", "directory to publish the summary, run record and manifest into")
 	expectedPath := flag.String("expected", "", "independent expected summary file to compare the output digest with")
+	ratesPath := flag.String("rates", "", "declared conversion-rate TSV, read through etl.rate_row")
+	rateFiscalYear := flag.Int("rate-fiscal-year", 0, "fiscal year of the business period the rates apply to")
+	rateMonth := flag.Int("rate-month", 0, "month sequence of the business period the rates apply to")
+	rateBase := flag.String("rate-base-currency", "", "currency the conversion table converts into")
 	asJSON := flag.Bool("json", true, "write one JSON report on stdout")
 	flag.Parse()
-	if *workspacePath == "" || *inputPath == "" || *outDir == "" {
-		fail(fmt.Errorf("-workspace, -input and -out are required"), 2)
+	if *workspacePath == "" || *inputPath == "" || *outDir == "" || *ratesPath == "" {
+		fail(fmt.Errorf("-workspace, -input, -rates and -out are required"), 2)
 	}
 	if flag.NArg() != 0 {
 		fail(fmt.Errorf("positional arguments are not accepted: %s", strings.Join(flag.Args(), " ")), 2)
@@ -109,11 +113,21 @@ func main() {
 	if err != nil {
 		fail(err, 1)
 	}
+	rates, err := etlbatchslice.ReadInputFile(*ratesPath)
+	if err != nil {
+		fail(err, 1)
+	}
 	response, err := etlbatchslice.RunFromWorkspace(etlbatchslice.Request{
 		Workspace: *workspacePath,
 		Input:     input,
 		InputPath: *inputPath,
-		OutDir:    *outDir,
+		Rates:     rates,
+		RateOptions: etlbatchslice.RateOptions{
+			BaseCurrency:  *rateBase,
+			FiscalYear:    *rateFiscalYear,
+			MonthSequence: *rateMonth,
+		},
+		OutDir: *outDir,
 	}, identity())
 	if err != nil {
 		fail(err, 1)

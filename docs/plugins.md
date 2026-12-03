@@ -1,4 +1,4 @@
-# プラグインと配布一式
+﻿# プラグインと配布一式
 
 > **構成に関する判断**：[ADR-0032](../plan/adr/0032-composition-kernel-replacement.md)は契約中心の合成を扱います。後続の[ADR-0043](../plan/adr/0043-target-native-artifacts-without-tei-host.md)により、TEI独自の共通Hostの構築は前提から外れました。この文書の固定された`CapabilityKind`、既存のPlugin実行・固定機構、`Host`という実装名は現行実装・参照経路の説明です。
 >
@@ -59,7 +59,7 @@ TEIでは、プラグインを業務上の意味を表す最小単位とはせ�
 
 ### 利用方法
 
-- `DialectRegistry` から `postgres` / `sqlite` / `mysql` を取得できます。
+- `DialectRegistry` から `postgres` / `sqlite` を取得できます。**`mysql` は既定の registry には登録されません** — `internal/database/sqlgen/mysql` に adapter は在りますが、`NewDialectRegistry` が選ぶのは PostgreSQL と SQLite だけで、MySQL を使うには呼出し側が `Register` する必要があります（`SampleMySQLPlugin.Register` がその形を示します）。移行SQLの描画も PostgreSQL 以外を明示的に拒否します（#2561）。**この文は `TestTheDefaultRegistryRegistersExactlyPostgresAndSQLite` が機械で照合します。**
 - 各 adapter は `PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` を提供し、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。
 
 ### 拡張方法
@@ -173,6 +173,40 @@ tei plugin-package-verify \
 
 依存関係と版の互換は、このコマンドでは解決しません。パッケージの`requires`は宣言として結果に写すだけです。実際に選べるかは`tei plugin-resolve`と`tei plugin-plan`の既存の解決結果で確認してください。**この二つを混ぜないこと**が、配布物の受け取りと実行時選択を別の資格として保つ境界です。
 
+### 配布されたパッケージを、自分の環境へ導入できるか確かめる
+
+バイト列が正規でも、そのパッケージを自分の環境へ導入できるとは限りません。`plugin-package-adoption`は、**そのパッケージをCatalogへ足したら既存のResolverがまだ解決するか**と、**環境がそのパッケージの宣言する権限を既に付与しているか**を、読取り専用で返します。
+
+```bash
+tei plugin-package-adoption \
+  -package <パッケージのパス> \
+  -workspace <作業領域> \
+  -environment development
+```
+
+結果は`verification`と`adoption`の**別々の欄**で返ります。`verification`は上の`plugin-package-verify`と同じバイト列の観測、`adoption`は導入可否の判定です。**二つを一つの真偽値へまとめません。** バイト列が正規で`verified:true`でも、`adoption.adoptable`が`false`になることはあります。
+
+`adoption.blockers[]`は次の`ADOPTION_*`の閉じた値で理由を返します。
+
+| コード | 意味 |
+| --- | --- |
+| `ADOPTION_PACKAGE_REFUSED` | バイト列が検証を通らなかったので、その定義から何も導かない |
+| `ADOPTION_PACKAGE_ALREADY_DECLARED` | 同じID・版が既にCatalogにある。どちらを採るかはこの検査が決めない |
+| `ADOPTION_ENVIRONMENT_DOES_NOT_SELECT` | 環境がそのIDを選んでいない。パッケージを足しても何も変わらない |
+| `ADOPTION_MAJOR_INCOMPATIBLE` | 環境が要求するメジャーとパッケージの版が合わない |
+| `ADOPTION_DEPENDENCY_UNRESOLVED` | 依存の候補が見つからない |
+| `ADOPTION_DEPENDENCY_CYCLE` | 依存が循環している |
+| `ADOPTION_TRANSITIVE_INCOMPATIBLE` | 推移的な依存が、既に確定した別のメジャーと衝突する |
+| `ADOPTION_REQUIREMENT_INVALID` | 依存宣言そのものが不正 |
+| `ADOPTION_PERMISSION_NOT_GRANTED` | 宣言した権限を環境が付与していない |
+| `ADOPTION_RUNTIME_UNSUPPORTED` | 宣言した実行方式をこのHostが扱わない |
+
+Resolverが返した拒否は`blockers[].resolverCode`に**そのまま**並べます。導入可否の語彙と解決の語彙を混ぜず、どちらも書き換えません。
+
+`adoption.notChecked[]`は、このコマンドが**調べていない**範囲を毎回列挙します。現時点では`provider-binding-coverage`（Database Instance・Feature・Executor・Providerの結び付け）と`workspace-declaration`を含みます。**前者はWorkspace検証の規則であり、ここで再導出すると第二の規則エンジンになるため、意図的に評価しません。** 実際にプラグインをWorkspaceへ宣言し、`tei validate`で確認してください。
+
+`adoption.notEstablished[]`は、`build-execution`・`publication-or-origin`・`publisher-signature`・`contract-conformance`・`consumer-adoption`・`runtime-authority`・`install-or-enable`を毎回挙げます。`adoptable:true`は「導入できる見込みがある」であり、**導入した・有効化した・実行を許可した、のいずれでもありません。**
+
 ## 実行時の扱い
 
 別プロセスで動作するプラグインには、実装固定情報だけでなく、実行許可、資源の対応付け、隔離環境の設定、資源の利用権、実行管理者の所有権と世代確認などの境界も適用します。
@@ -190,3 +224,39 @@ tei plugin-package-verify \
 現行のプロセス間の要求・応答では、最上位の識別情報として従来の`CapabilityKind`と`CapabilityID`を前提としています。HTTPによる参照事例にも本番用実行基盤の権限はありません。上流で機能を選択し、実行権限を確認してから計画を導出する一連の処理も、まだ実証していません。そのため、汎用的な機能を本番の通信機構へ統合できたとはみなしません。
 
 詳しくは[安全性と信頼の境界](security.md)を参照してください。
+
+
+### 版を切り替える前に、何が変わるか確かめる
+
+新しい版のパッケージを手に入れても、切り替えてよいかは別の問いです。`plugin-package-switch`は、**現在のパッケージから対象のパッケージへ環境を移したら何が変わるか**を、読取り専用で返します。両方のバイト列を検証したうえで、対象側を既存の導入可否検査へ通し、宣言の差分を並べます。
+
+```bash
+tei plugin-package-switch \
+  -current <現在のパッケージ> \
+  -target <対象のパッケージ> \
+  -workspace <作業領域> \
+  -environment development
+```
+
+結果は`current`・`target`（各バイト列の観測）・`targetAdoption`（導入可否）・`switch`（差分）の**別々の欄**です。`switch.switchable`は差分の判定であり、切替を実行した意味ではありません。
+
+`switch.findings[]`は`SWITCH_*`の閉じた12値で事実を返します。`blocking`が`true`のものは切替を止める事実、`false`のものは記録すべき事実です。
+
+| コード | 意味 | 止めるか |
+| --- | --- | --- |
+| `SWITCH_CURRENT_REFUSED` | 現在のパッケージが検証を通らない。比較の基準が不明 | はい |
+| `SWITCH_TARGET_REFUSED` | 対象のパッケージが検証を通らない。信頼できる切替先が無い | はい |
+| `SWITCH_SAME_BYTES` | 二つのパッケージが同じバイト列。切り替える先が無い | はい |
+| `SWITCH_IDENTITY_CHANGED` | 別のプラグインを指している。版の切替ではない | はい |
+| `SWITCH_TARGET_NOT_ADOPTABLE` | 対象をこの環境へ導入できない（理由は`targetAdoption.blockers[]`） | はい |
+| `SWITCH_CAPABILITY_LOST` | 現在版が提供し、対象版が提供しない機能がある | はい |
+| `SWITCH_PERMISSION_ADDED` | 対象版が新たに要求する権限がある | いいえ |
+| `SWITCH_DEPENDENCY_CHANGED` | 実行時の依存宣言が変わる | いいえ |
+| `SWITCH_PROVIDER_CHANGED` | 機能の提供元の宣言が変わる | いいえ |
+| `SWITCH_RESTART_REQUIRED` | 組み込み実装はHost再起動まで有効にならない | いいえ |
+| `SWITCH_REGENERATION_REQUIRED` | 構築入力が動いたので再生成も要る | いいえ |
+| `SWITCH_DOWNGRADE` | 対象が現在版より前の版である | いいえ |
+
+`switch.rollback`は、**現在版へ戻すときに何が残るか**を分けて返します。`declarationReversible`は宣言の水準で戻せることだけを言います。`capabilitiesLostOnRollback[]`は対象版が追加する機能であり、戻すと失われます。`rollback.notChecked[]`は、対象版が書き込んだデータ、適用した移行、起こした外部作用であり、**この投影からは観測できないため判定しません**。
+
+**切替は、切替の前後で進行中の処理がどちらの版で完了するかを決めません**（#6075）。適用済みの移行を戻せるかも決めません（#6076）。どちらも`switch.notEstablished[]`に載ります。`switchable:true`は「宣言と解決の水準で切替を妨げる事実が見つからなかった」であり、切替を実行した・再起動した・戻せる、のいずれでもありません。
