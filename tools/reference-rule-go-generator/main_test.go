@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -27,8 +29,16 @@ func receiptFor(t *testing.T, probe string) Receipt {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(raw, stdout.Bytes()) {
-		t.Fatal("the receipt on disk differs from the one printed")
+	var report struct {
+		SchemaVersion  string `json:"schemaVersion"`
+		ArtifactDigest string `json:"artifactDigest"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	if report.SchemaVersion != "tei.reference.rule-go-generation/v0" || report.ArtifactDigest != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("the printed report %+v does not name the receipt on disk", report)
 	}
 	var receipt Receipt
 	if err := json.Unmarshal(raw, &receipt); err != nil {

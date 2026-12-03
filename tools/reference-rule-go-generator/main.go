@@ -9,7 +9,8 @@
 //
 //	reference-rule-go-generator -input INPUT.json -artifact-out RECEIPT.json
 //
-// INPUT.json is a goemit.Input. Exit 0 means a decision was observed and
+// INPUT.json is a goemit.Input. Standard output is one JSON object naming the
+// receipt's digest, the form `tei self-build` cross-checks. Exit 0 means a decision was observed and
 // written, whether goemit generated or refused; exit 1 means none was.
 package main
 
@@ -85,7 +86,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	stdout.Write(body)
+	// The report a driver such as `tei self-build` reads: the digest of the
+	// bytes this process wrote, which it cross-checks against the disk.
+	sum := sha256.Sum256(body)
+	report, err := json.Marshal(struct {
+		SchemaVersion  string `json:"schemaVersion"`
+		ArtifactDigest string `json:"artifactDigest"`
+		Outcome        string `json:"outcome"`
+	}{ReceiptSchema, "sha256:" + hex.EncodeToString(sum[:]), receipt.Outcome})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, string(report))
 	return 0
 }
 
