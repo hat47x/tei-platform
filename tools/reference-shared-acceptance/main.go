@@ -227,7 +227,14 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		if *outPath == "" {
-			_, _ = stdout.Write(encoded)
+			n, err := stdout.Write(encoded)
+			if err == nil && n != len(encoded) {
+				err = io.ErrShortWrite
+			}
+			if err != nil {
+				fmt.Fprintln(stderr, "結果の標準出力に失敗しました。保存の成否は別途確認してください:", err)
+				return 1
+			}
 			return 0
 		}
 		if err := os.WriteFile(*outPath, encoded, 0o644); err != nil {
@@ -239,7 +246,14 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 
 	emitText := func(value string) int {
 		if *outPath == "" {
-			_, _ = io.WriteString(stdout, value)
+			n, err := io.WriteString(stdout, value)
+			if err == nil && n != len(value) {
+				err = io.ErrShortWrite
+			}
+			if err != nil {
+				fmt.Fprintln(stderr, "結果の標準出力に失敗しました。保存の成否は別途確認してください:", err)
+				return 1
+			}
 			return 0
 		}
 		if err := os.WriteFile(*outPath, []byte(value), 0o644); err != nil {
