@@ -4835,6 +4835,49 @@ docs（`business-system-design-reading-guide.md:366`・`:378`）が「引き継�
 
 **「引き継ぎを開示へ渡す」という信頼境界の5つの穴を実測した回**である。5つすべてが塞がり、かつ **改竄・対象違いは「渡された値」と「期待する値」の両方を名指し**していた。docs と実装が矛盾していないことも確認した。
 
+## 127. 第126ラウンド（2026-12-02）: 古い引き継ぎは捨てられる（第125ラウンドの私の誤りを正す）
+
+第125ラウンドの「境界4: モデルが変わった後の古いhandoff → ok:true（docs の契約通り）」は**誤り**だった。生出力は[第126ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND126_STALE_HANDOFF_IS_ENFORCED_2026-12-02/README.md)にある。
+
+### 誤りの原因（測定ミス）
+
+第125ラウンドの検査は `s.replace('    attribute amount type std.number\n', '', 1)` を使ったが、**この文字列は存在しません。** `semantic/sales/order.tei` の該当行は `attribute total type std.money`。つまり **replace は no-op で、モデルは一度も変わらなかった。** 古くない引き継ぎに `ok:true` を返すのは正しい動作であり、私は「古い引き継ぎが通る」と誤読した。
+
+```text
+$ grep -F '    attribute amount type std.number' semantic/sales/order.tei
+（不一致 — 存在しない）
+```
+
+### 正しい実測
+
+正しくモデルを変えて測り直した:
+
+```text
+fresh handoff                ok=True status=qualified-for-disclosure
+remove one attribute line
+disclose with old handoff    ok=False
+                             builder review disclosure rejects stale handoff:
+                             supplied=sha256:ba17416b...
+                             current=sha256:596ae787...
+fresh handoff after change   ok=True
+```
+
+**「渡された指紋」と「現在の指紋」の両方が名指しされ、古い引き継ぎは拒否される。**
+
+### 訂正した内容
+
+第125ラウンドの README・plan・evidence index の「境界4」を、この実測結果に置き換えた。docs（`:366`）の「引き継ぎの照合値も開示内容の最新性を証明しない」は**開示結果の指紋の使い方**についてであり、*入力*の引き継ぎが古いかどうかの検査とは別である。私はこの2つを混同した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.1-terra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**自分の誤った測定を、後続ラウンドで自力で見つけて正した回**である。同じセッションで4回目の測定ミスであり、**共通の教訓は「変更が実際に起きたことを、変更後の証拠で確認する」**である。今回は `grep -F` で置換対象の存在を確認することで原因を特定した。
+
+**第125ラウンドの「5つの境界すべて成立」という結論自体は、この訂正によってより強くなった。** 境界4も正しく塞がっていた。
+
 ## 128. 第127ラウンド（2026-12-02）: `recipes` の契約行不足・`stock-ledger` の例一覧不足・`implementationForm` の同名衝突を直した
 
 第126ラウンドの docs PR（#6632）の CI が `repository-health` で失敗した。**docs のみの PR が Go の失敗で落ちる**ため、原因を追った。生出力は[第127ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND127_INDEX_AND_DUPLICATE_NAME_2026-12-02/README.md)にある。
