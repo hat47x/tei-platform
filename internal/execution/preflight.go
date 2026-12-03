@@ -180,9 +180,10 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		return out, nil
 	}
 
-	var settled []string
+	var settled, unresolved []string
 	if decision.Action == runlog.Resume {
 		settled = append([]string{}, last.Steps...)
+		unresolved = append([]string{}, last.Unresolved...)
 	}
 	out.PreconditionsChecked = plan.Autonomy == "unattended"
 
@@ -203,6 +204,19 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 				Operation: string(operation),
 				Status:    StepNotReached,
 			})
+			continue
+		}
+		// An unresolved effect is a stop condition of its own and it is
+		// checked before the unattended conditions: the run would stop here
+		// whatever the period says, because reprocessing a write that may have
+		// landed is what the recovery rule forbids.
+		if containsStep(unresolved, string(operation)) {
+			out.Steps = append(out.Steps, PreflightStep{
+				Operation: string(operation),
+				Status:    StepBlocked,
+				Detail:    reasonUnresolvedEffect,
+			})
+			out.StopAt = string(operation)
 			continue
 		}
 		if out.PreconditionsChecked {
