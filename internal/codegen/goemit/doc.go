@@ -20,4 +20,13 @@
 // attributes to a typed reader and emits names from the rule ID. Its check
 // distinguishes null, unread values, and unknown or inconsistent read
 // attempts. It emits the shared numeric comparison as ordinary Go.
+//
+// An operator rule whose operator takes a presence and is implemented by the
+// built-in tei.presence.is-present or tei.presence.is-absent binds its one
+// attribute to a reader of PresenceReading. A value that was not read is
+// Undecided, never "absent".
+//
+// The shape a positive rule must have to be emitted is not written here in Go.
+// It is the TEI definition in reference/tei-rule-shape/definition, which goemit
+// itself lowers into internal/ruleshape (go generate; see shape.go).
 package goemit
