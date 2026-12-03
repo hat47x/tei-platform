@@ -215,6 +215,15 @@ test("surface plan refuses a projection that does not state it is not authority"
   assert.ok(plan.problems.includes("MISSING_AUTHORITY_LIMIT"), plan.problems);
 });
 
+test("surface plan requires an explicitly read-only projection", () => {
+  assert.equal(planOperationSurface(surface()).ok, true);
+  for (const effect of ["write", "", undefined, null]) {
+    const plan = planOperationSurface(surface({effect}));
+    assert.equal(plan.ok, false);
+    assert.ok(plan.problems.includes("SURFACE_CLAIMS_EFFECT"), plan.problems);
+  }
+});
+
 test("surface plan answers an absent surface with a named problem", () => {
   const plan = planOperationSurface(null);
   assert.equal(plan.ok, false);
