@@ -1,6 +1,8 @@
 package operations
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -424,5 +426,90 @@ func TestStandardRecipesWorkspaceReference(t *testing.T) {
 	}
 	if len(order.Declarations) == 0 {
 		t.Fatalf("sales.order declarations = %+v, want the reference patterns", order.Declarations)
+	}
+}
+
+// The point of the projection is that a small declaration buys a whole
+// function. This test fixes that claim on the reference Workspace: one
+// persistence mapping added to a COPY of the workspace turns a declaration that
+// reached no Data into a usable composition, and the derived operation IDs are
+// the ones a caller would use next.
+//
+// The expectations below are written from the two declaration sets, not from a
+// run: before the mapping, customer.customer has no persistence mapping inside
+// repair_intake's alias, so its reference reaches no Data; after the mapping,
+// list and read derive for that Data.
+func TestStandardRecipesOneDeclarationBuysOneFunction(t *testing.T) {
+	const reference = "../../reference/workspace"
+
+	before, err := StandardRecipesWorkspace(reference, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Compositions) != 0 {
+		t.Fatalf("repair_intake composes nothing before the mapping, but the report has %+v", before.Compositions)
+	}
+	if len(before.Unreached) != 1 || before.Unreached[0].Reason != UnreachedNoPersistence ||
+		before.Unreached[0].Pattern != "repair_intake.customer_reference" {
+		t.Fatalf("before: unreached = %+v, want the one reference stopped at no-persistence", before.Unreached)
+	}
+
+	// Add exactly one declaration: a persistence mapping for the Data the
+	// reference already names. Nothing else changes.
+	copied := t.TempDir()
+	if err := os.CopyFS(copied, os.DirFS(reference)); err != nil {
+		t.Fatal(err)
+	}
+	mapping := filepath.Join(copied, "databases", "master-data", "persistence")
+	if err := os.MkdirAll(mapping, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const customerMapping = `persist master_data.customer {
+    database master_data
+    semantic customer.customer
+    table public.customer
+
+    column customer.customer.customer_id -> customer_id storage int64 required
+    column customer.customer.name -> name storage varchar required
+
+    primary-key customer.customer.customer_id
+}
+`
+	if err := os.WriteFile(filepath.Join(mapping, "customer.tei"), []byte(customerMapping), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Unreached) != 0 {
+		t.Fatalf("after: unreached = %+v, want every declaration placed", after.Unreached)
+	}
+	if len(after.Compositions) != 1 {
+		t.Fatalf("after: compositions = %+v, want one", after.Compositions)
+	}
+	composition := after.Compositions[0]
+	if composition.Data != "customer.customer" || composition.State != CompositionUsable {
+		t.Fatalf("after: composition = %+v, want customer.customer usable", composition)
+	}
+	// The same declaration that reached no Data now sits beside the composition,
+	// read through its relation target.
+	if len(composition.Declarations) != 1 ||
+		composition.Declarations[0].Pattern != "repair_intake.customer_reference" ||
+		composition.Declarations[0].Via != CompositionViaRelation {
+		t.Fatalf("after: declarations = %+v", composition.Declarations)
+	}
+	wantIDs := []string{"repair_intake.list.customer.customer", "repair_intake.read.customer.customer"}
+	if !reflect.DeepEqual(composition.OperationIDs, wantIDs) {
+		t.Fatalf("after: operationIds = %v, want %v", composition.OperationIDs, wantIDs)
+	}
+	// The one declaration moved the counts by exactly one composition and two
+	// operations; it did not touch any other Data of the Workspace.
+	if after.Summary.Compositions != before.Summary.Compositions+1 {
+		t.Fatalf("compositions %d -> %d, want exactly one more", before.Summary.Compositions, after.Summary.Compositions)
+	}
+	if after.Summary.Operations != before.Summary.Operations+2 {
+		t.Fatalf("operations %d -> %d, want exactly two more", before.Summary.Operations, after.Summary.Operations)
 	}
 }
