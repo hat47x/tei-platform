@@ -5,7 +5,7 @@ Issue [#1824](https://github.com/hat47x/tei-platform/issues/1824)、担当#2。�
 ## 現在の構成
 
 - `internal/studiohost`: Wailsに依存しない薄いHost allowlist。Workspace rootは起動時の`-workspace`でのみ指定し、Rendererの入力では選ばせない。Canonical product operationsを呼び出し、Studio限定のsource observerには許可済みWorkspaceから上限付きで読み取ったバイト列だけを渡します。
-- `cmd/tei-studio/main.go`：Wails Serviceへ手登録する`StudioBridge`の**18メソッド**。内訳はread-onlyの6操作（`ListWorkspaces`・`CatalogWorkspace`・`ValidateWorkspace`・`InspectSubject`・`InspectSubjectAtSnapshot`・`ObserveXead`）、`assets/client.mjs`から呼べる表示・Commandの10操作（`ViewPattern`・`ViewApplication`・`ViewPackage`・`ViewOperationSurface`・`ViewOperationForm`・`PlanCommand`・`ExecuteCommand`・`ExecuteCommandWithPeriods`・`ExecuteCommandWithPolicy`・`ExecuteCommandWithReferenceStore`）、SHO子プロセス連携の2操作（`OpenShoDocument`・`ResumeShoDocument`）。#4295以前には表示・Commandの7操作が未登録で失敗していたが、**現行の登録状態は当該時点と異なる**。`bridge_parity_test.go`は`client.mjs`の15名とGo Service登録の対応を検査する。SHOの**SaveはStudioBridgeにない**（`cmd/tei-studio/sho_document.go`）。
+- `cmd/tei-studio/main.go`：Wails Serviceへ手登録する`StudioBridge`の**19メソッド**。内訳はread-onlyの6操作（`ListWorkspaces`・`CatalogWorkspace`・`ValidateWorkspace`・`InspectSubject`・`InspectSubjectAtSnapshot`・`ObserveXead`）、`assets/client.mjs`から呼べる表示・Commandの10操作（`ViewPattern`・`ViewApplication`・`ViewPackage`・`ViewOperationSurface`・`ViewOperationForm`・`PlanCommand`・`ExecuteCommand`・`ExecuteCommandWithPeriods`・`ExecuteCommandWithPolicy`・`ExecuteCommandWithReferenceStore`）、`assets/main.js`が`OPERATION_CALLS`経由で直接呼ぶ画面構成の1操作（`ViewApplicationScreen`）、SHO子プロセス連携の2操作（`OpenShoDocument`・`ResumeShoDocument`）。#4295以前には表示・Commandの7操作が未登録で失敗していたが、**現行の登録状態は当該時点と異なる**。`bridge_parity_test.go`は`client.mjs`の15名とGo Service登録の対応を検査する。SHOの**SaveはStudioBridgeにない**（`cmd/tei-studio/sho_document.go`）。
 - `cmd/tei-studio/window_{desktop,server}.go`: 同じGo serviceをWeb（`-tags server`）とDesktopで使用。Webは`127.0.0.1`固定です。環境変数`WAILS_SERVER_HOST`が明示された場合、値が`127.0.0.1`以外なら起動を拒否します。
 - `cmd/tei-studio/xead_observer.go`: `internal/xeadsource`を使うStudio専用の読取り・投影adapter。nested moduleの外へこのadapter依存を広げず、`internal/operations`から分離します。
 - `cmd/tei-studio/assets`: Go側へ埋め込むbootstrapとWorkbench画面。Desktopは`/workbench/`を初期表示し、Serverの既定ページは従来どおりbootstrapです。Workbenchは既存の読取り専用5操作と8つの投影・Command操作を使うStudioの開発・作成Host画面であり、生成Desktop Application Targetや正式な業務アプリではありません。
@@ -68,6 +68,11 @@ StudioのGo検査は`cmd/tei-studio`内で`go test -mod=readonly -count=1 -tags 
 | --- | --- | --- |
 | `ViewOperationSurface(workspaceID, applicationID)` | 操作面：操作ID・種別・対象・由来・効果・入力・前提・期間・結末の語彙・形。導出できなかった操作とその理由、`summary`の件数、`authorityLimits` | どの標準操作が導出できるか。`autonomy`の`unattended`は**分類であって実行許可ではない** |
 | `ViewOperationForm(workspaceID, applicationID, operationID)` | 1操作の入力項目：`control`・`required`・`readOnly`・`key`・`values`・`role`、業務キー、更新範囲、確定結果、規則、`authorityLimits` | どんな control で何を尋ねるか。表面が更新範囲を導出していない`update`は全項目`readOnly` |
+| `ViewApplicationScreen(workspaceID, applicationID)` | 画面構成：対象Dataごとの画面（`target`・`title`・`kind`・置かれた操作と**それぞれの形**）、画面間の遷移、置けなかった操作と理由、`authorityLimits` | どの操作をどの画面にどの縦順で置くか、どの画面からどの画面へ移れるか。`binding`の無い書込み操作は**未結線**として表示し、実行できると読ませない |
+
+`ViewApplicationScreen`は`tei application-screen`と同じ合成を返す3つ目の入口である。**配置は権限ではない**（`placement-does-not-create-an-operation`）。未宣言のApplicationは`APPLICATION_NOT_DECLARED`（`business_rejection`／`not_retryable`／`effectUnknown:false`）で拒否し、**空の画面を返さない**——「このApplicationには操作が無い」と読めてしまうため。
+
+**画面構成のパネルはまだ無い。** `assets/main.js`は`OPERATION_CALLS`に`screen`を予約しているが、`ViewApplicationScreen`を呼ぶUIは未接続である（`bridge_parity_test.go`の除外理由にもその旨を書いている）。操作面・入力項目の2パネルは接続済み。
 
 **導出されない操作には形を返さない。** 未知の操作は`OPERATION_NOT_DERIVED`（`business_rejection`／`not_retryable`／`effectUnknown:false`）、識別子の欠落は`INVALID_ARGUMENT`で拒否する。空の形を返すと「何も要らない」と読めるため。
 

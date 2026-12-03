@@ -99,3 +99,64 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		t.Errorf("main.StudioBridge.%s is registered but assets/client.mjs never names it", name)
 	}
 }
+
+// TestStudioReadmeBridgeMethodCountMatchesTheService keeps README.md's stated
+// method count pinned to the service it describes.
+//
+// The count is the reader's fastest signal of how much surface the bridge has,
+// and it drifted: after ViewApplicationScreen was registered the README still
+// said 18 while the service had 19. A number in prose is not checked by anything
+// else, so it silently stops being true. This reads both the declared method set
+// and the README sentence, and fails when they disagree in either direction.
+func TestStudioReadmeBridgeMethodCountMatchesTheService(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "main.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := 0
+	var names []string
+	for _, decl := range file.Decls {
+		fn, isFunc := decl.(*ast.FuncDecl)
+		if !isFunc || fn.Recv == nil || len(fn.Recv.List) != 1 {
+			continue
+		}
+		star, isStar := fn.Recv.List[0].Type.(*ast.StarExpr)
+		if !isStar {
+			continue
+		}
+		ident, isIdent := star.X.(*ast.Ident)
+		if !isIdent || ident.Name != "StudioBridge" {
+			continue
+		}
+		// An unexported helper on the bridge is not part of the Wails surface.
+		if !ast.IsExported(fn.Name.Name) {
+			continue
+		}
+		declared++
+		names = append(names, fn.Name.Name)
+	}
+	if declared == 0 {
+		t.Fatal("main.go declares no exported StudioBridge method; the check would pass vacuously")
+	}
+
+	body, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`StudioBridge.{0,4}の\*\*(\d+)メソッド\*\*`).FindSubmatch(body)
+	if match == nil {
+		t.Fatalf("README.md no longer states the StudioBridge method count in the form this check reads (%d exported methods declared); update the check with the sentence", declared)
+	}
+	stated := 0
+	for _, digit := range match[1] {
+		stated = stated*10 + int(digit-'0')
+	}
+	if stated != declared {
+		t.Fatalf("README.md says %d StudioBridge methods and main.go declares %d (%v)", stated, declared, names)
+	}
+}
