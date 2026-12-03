@@ -170,6 +170,40 @@ func TestViewMediumKeepsDiagnosticsOffStdout(t *testing.T) {
 	}
 }
 
+// `-report-book` is the book layout of the same document: a title page, a
+// contents page naming the page each section starts on, and the body. The page
+// numbers are counted from the produced file, not from the renderer's internals.
+func TestViewPDFBookAddsACoverAndContents(t *testing.T) {
+	stdout, code, stderr := runViewMedium(t,
+		"-application", "order_entry", "-pattern", "order_entry.recent_orders", "-format", "pdf", "-report-book")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+	if !bytes.HasPrefix(stdout, []byte("%PDF-")) {
+		t.Fatalf("stdout is not a PDF: %q", string(stdout[:minInt(len(stdout), 40)]))
+	}
+	// Count the stream ends, not the stream starts: "endstream" contains
+	// "stream", so counting the start token counts every page twice.
+	pages := strings.Count(string(stdout), "\nendstream")
+	if pages != 3 {
+		t.Fatalf("pages = %d, want cover + contents + body", pages)
+	}
+	if !strings.Contains(string(stdout), "Contents") || !strings.Contains(string(stdout), "List") {
+		t.Fatal("the book build has no contents page naming the sections")
+	}
+}
+
+// -report-book is a layout of a medium, so a medium that has no page sequence
+// must not silently accept it: a caller that asked for a book and got a
+// workbook would not know the request was ignored.
+func TestReportBookIsRefusedForXLSX(t *testing.T) {
+	stdout, code, _ := runViewMedium(t,
+		"-application", "order_entry", "-pattern", "order_entry.order_lines", "-format", "xlsx", "-report-book")
+	gotCode, _ := viewEnvelopeError(t, stdout)
+	if code != 2 || gotCode != "INVALID_ARGUMENT" {
+		t.Fatalf("exit=%d code=%q, want 2 / INVALID_ARGUMENT: %s", code, gotCode, stdout)
+	}
+}
 func TestViewAdvertisedFormatsMatchTheGatedSet(t *testing.T) {
 	var advertised []string
 	for _, record := range commandCatalog().Commands {

@@ -74,10 +74,15 @@ tei view -workspace reference/workspace -application order_entry \
 
 tei view -workspace reference/workspace -application order_entry \
   -pattern order_entry.recent_orders -format pdf > recent_orders.pdf
+
+# 書籍版：表紙と目次（各節が始まる頁番号）を足す
+tei view -workspace reference/workspace -application order_entry \
+  -pattern order_entry.recent_orders -format pdf -report-book > booklet.pdf
 ```
 
 - 媒体は標準出力へバイト列として書く。成功した媒体の標準出力にはバイト列だけがあり、JSON封筒も診断文も含まれない。失敗した媒体は、他の失敗と同じくJSON封筒（`ok:false`）を標準出力に書く。診断文は標準エラーへ出る。
 - `-application`単独、`-package`、`command`Pattern、`-environment`の実読取りは媒体を受け付けない。文書を持たないからであり、`INVALID_ARGUMENT`で拒否する。
+- `-report-book`はPDFの版面を選ぶ。表紙・目次・本文の順に組み、目次には各節が始まる頁番号を載せる。PDF以外の媒体では`INVALID_ARGUMENT`で拒否する（頁の並びを持たない媒体に書籍の版面を黙って無視させない）。
 - `tei commands`と`view -h`が広告する`-format`の集合は、コマンドが受け付ける集合と同じ変数から作る。広告と実装が食い違うと、呼出し元は「広告されたのに拒否される」媒体を踏む。
 
 ## 4. 何を確かめたか
@@ -113,6 +118,8 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 | 広告する媒体と受け付ける媒体が一致する | `TestViewAdvertisedFormatsMatchTheGatedSet` |
 | 描画に失敗した媒体が`ok:true`を名乗らない | `TestViewMediumFailureIsNotWrittenAsASuccess` |
 | 成功した媒体は標準出力にバイト列だけを書き、診断をstderrへ出す | `TestViewMediumKeepsDiagnosticsOffStdout` |
+| `-report-book`が表紙・目次・本文の三面を作り、目次が節を載せる | `TestViewPDFBookAddsACoverAndContents` |
+| 頁の並びを持たない媒体には`-report-book`を拒否する | `TestReportBookIsRefusedForXLSX` |
 
 **未確認**：生成したXLSXを実際のExcel／LibreOfficeで開いて印刷した結果、生成したPDFをPDF閲覧器と実プリンタで出した結果、実業務データを載せた帳票の値の正しさ。これらは「実Consumerの受領」であり、この文書の主張に含めない。
 **確認した範囲（実Consumerの読取り）**：`examples/xtea-lowcode`（`page-break 3 repeat-header`を宣言）から生成したXLSXを独立した表計算ライブラリで開き、日本語の見出しが化けずに読め、改ページが宣言どおりに入り、印刷時の繰返し行が列見出し行（13行目）を指し、題名行（1行目）を指さないことを確かめた。これは「ファイルを解釈できる」ことの確認であり、Excelでの印刷結果や版面の一致ではない。
@@ -124,6 +131,7 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 3. **様式資産の取込み**：既存のJRXML・XLSX様式を原形式で保持し、共通化できる版面規則（項目・繰返し・グループ・改ページ・損失の診断）だけを文書の語彙へ写す。#3815の比較試験に接続する。
 4. **発行と再交付**：同じ文書から別媒体を作る操作と、訂正版を新しく発行する操作を分ける。発行識別子・配布の記録・不明時の照会は#5827へ接続し、この文書では持たない。
 5. **書籍**：`PDFOptions{Book:true}`は表紙と目次までである。章番号・索引・奥付・頁番号の付番規則は、帳票の版面契約とは別の契約として設計する。
+
 
 
 
