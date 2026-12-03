@@ -271,6 +271,21 @@ func TestDecideRefusesDuplicateInput(t *testing.T) {
 	}
 }
 
+func TestDecideRefusesQuotedCommaBeforeBindingAnotherInput(t *testing.T) {
+	root := decideWorkspace(t, decideTable)
+	var out bytes.Buffer
+	code, err := runDecideCommandLine([]string{
+		"-workspace", root, "-operator", "sales.rate",
+		"-values", `member_class="standard,purchase_amount=10000"`, "-format", "json",
+	}, &out)
+	if err == nil || code == 0 || !strings.Contains(err.Error(), "quoted values containing commas") {
+		t.Fatalf("code = %d, err = %v, want quoted comma refusal", code, err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("unexpected decision output %q", out.String())
+	}
+}
+
 // A decision no table states is refused, and the message lists the decisions the
 // Workspace does state.
 func TestDecideRefusesADecisionWithNoTable(t *testing.T) {
