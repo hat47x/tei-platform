@@ -1,4 +1,4 @@
-﻿# �v���O�C���Ɣz�z�ꎮ
+# �v���O�C���Ɣz�z�ꎮ
 
 > **�\���Ɋւ��锻�f**�F[ADR-0032](../plan/adr/0032-composition-kernel-replacement.md)�͌_�񒆐S�̍���������܂��B�㑱��[ADR-0043](../plan/adr/0043-target-native-artifacts-without-tei-host.md)�ɂ��ATEI�Ǝ��̋���Host�̍\�z�͑O�񂩂�O��܂����B���̕����̌Œ肳�ꂽ`CapabilityKind`�A������Plugin���s�E�Œ�@�\�A`Host`�Ƃ����������͌��s�����E�Q�ƌo�H�̐���ł��B
 >
@@ -59,8 +59,8 @@ TEI�ł́A�v���O�C����Ɩ���̈Ӗ���\���ŏ�
 
 ### ���p���@
 
-- `DialectRegistry` ���� `postgres` / `sqlite` / `mysql` ��擾�ł��܂��B
-- �e adapter �� `PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` ��񋟂��A�A�v���P�[�V�����͋��SQL�Ɉˑ������Ɏ��s�v���g�ݗ��Ă��܂��B
+- `DialectRegistry` から `postgres` / `sqlite` を取得できます。**`mysql` は既定の registry には登録されません** — `internal/database/sqlgen/mysql` に adapter は在りますが、`NewDialectRegistry` が選ぶのは PostgreSQL と SQLite だけで、MySQL を使うには呼出し側が `Register` する必要があります（`SampleMySQLPlugin.Register` がその形を示します）。移行SQLの描画も PostgreSQL 以外を明示的に拒否します（#2561）。**この文は `TestTheDefaultRegistryRegistersExactlyPostgresAndSQLite` が機械で照合します。**
+- 各 adapter は `PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` を提供し、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。
 
 ### �g�����@
 

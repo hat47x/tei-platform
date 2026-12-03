@@ -304,6 +304,9 @@ func main() {
 	var runPlanInputPairs pathList
 	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
 	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
+	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
+	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
+	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -805,12 +808,15 @@ func main() {
 	// would answer `unsupported command run-plan`.
 	if command == "run-plan" {
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:  *workspacePath,
-			Plan:       *runPlanID,
-			Inputs:     runPlanInputPairs,
-			Periods:    *periodStates,
-			PeriodFile: *periodStatePath,
-			RunLogPath: *runPlanLogPath,
+			Workspace:    *workspacePath,
+			Plan:         *runPlanID,
+			Inputs:       runPlanInputPairs,
+			Periods:      *periodStates,
+			PeriodFile:   *periodStatePath,
+			RunLogPath:   *runPlanLogPath,
+			BusinessDate: *runPlanBusinessDate,
+			TimeZone:     *runPlanTimeZone,
+			Holidays:     *runPlanHolidays,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1020,12 +1026,15 @@ func main() {
 		// Dispatched earlier, before the shared result-envelope branch: its
 		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:  *workspacePath,
-			Plan:       *runPlanID,
-			Inputs:     runPlanInputPairs,
-			Periods:    *periodStates,
-			PeriodFile: *periodStatePath,
-			RunLogPath: *runPlanLogPath,
+			Workspace:    *workspacePath,
+			Plan:         *runPlanID,
+			Inputs:       runPlanInputPairs,
+			Periods:      *periodStates,
+			PeriodFile:   *periodStatePath,
+			RunLogPath:   *runPlanLogPath,
+			BusinessDate: *runPlanBusinessDate,
+			TimeZone:     *runPlanTimeZone,
+			Holidays:     *runPlanHolidays,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
