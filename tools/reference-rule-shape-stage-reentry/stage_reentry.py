@@ -115,7 +115,8 @@ def probe_result(receipt_path: Path) -> dict:
             "refusedBy": named, "diagnosticCodes": [d.get("code") for d in receipt.get("diagnostics") or []]}
 
 
-def run_stage(tei: Path, go_child: Path, repo: Path, supply: Path, work: Path, head: str) -> dict:
+def run_stage(tei: Path, go_child: Path, repo: Path, supply: Path, work: Path, head: str,
+              regenerate: bool = True) -> dict:
     work.mkdir(parents=True)
 
     def go_build(package: str, name: str, module: Path) -> tuple[Path, dict]:
@@ -160,10 +161,16 @@ def run_stage(tei: Path, go_child: Path, repo: Path, supply: Path, work: Path, h
         source.write_bytes(text.replace(CHANGE_FROM.encode(), CHANGE_TO.encode()))
         stage["changedDefinitionDigest"] = digest_file(source)
         manifest = work / "ruleshape-manifest.json"
-        stage["ruleShapeGeneration"] = drive(tei, gen, [
-            "-workspace", str(checkout / DEFINITION), "-out", str(checkout / RULESHAPE),
-            "-manifest", str(manifest),
-        ], manifest) if gen.is_file() else {"failureCause": "ruleshapegen was not built"}
+        if not regenerate:
+            # Negative control: the Source changes but nothing regenerates.
+            stage["ruleShapeGeneration"] = {"failureCause": "skipped by --skip-regeneration"}
+        elif gen.is_file():
+            stage["ruleShapeGeneration"] = drive(tei, gen, [
+                "-workspace", str(checkout / DEFINITION), "-out", str(checkout / RULESHAPE),
+                "-manifest", str(manifest),
+            ], manifest)
+        else:
+            stage["ruleShapeGeneration"] = {"failureCause": "ruleshapegen was not built"}
         stage["ruleShapeManifest"] = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else None
         stage["changedPaths"] = sorted(git(checkout, "status", "--porcelain", "--untracked-files=all")
                                        .replace("\r", "").split("\n")[:-1])
@@ -293,6 +300,8 @@ def main() -> int:
     parser.add_argument("--work", type=Path, help="new, empty work directory")
     parser.add_argument("--go", default="go", help="Stage0 seed Go executable")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--skip-regeneration", action="store_true",
+                        help="negative control: change the definition but do not regenerate; must be judged false")
     args = parser.parse_args()
     if args.self_test:
         self_test()
@@ -321,12 +330,13 @@ def main() -> int:
 
     tei0 = seed_build("./cmd/tei", "tei")
     go_child = seed_build("./tools/reference-go-build-with-supply", "go-build-with-supply")
-    stage1 = run_stage(tei0, go_child, repo, supply, work / "stage1", head)
+    regenerate = not args.skip_regeneration
+    stage1 = run_stage(tei0, go_child, repo, supply, work / "stage1", head, regenerate)
     tei1 = Path(stage1["teiArtifactPath"])
     if not tei1.is_file():
         raise RuntimeError(f"stage1 did not produce a TEI binary: {stage1['teiBuild'].get('failureCause')}")
     # The Stage2 driver is the Stage1 artifact itself, at the path Stage1 wrote it.
-    stage2 = run_stage(tei1, go_child, repo, supply, work / "stage2", head)
+    stage2 = run_stage(tei1, go_child, repo, supply, work / "stage2", head, regenerate)
 
     untouched = (
         git(repo, "rev-parse", "HEAD").strip() == head
@@ -351,6 +361,7 @@ def main() -> int:
         },
         "stage1": stage1,
         "stage2": stage2,
+        "negativeControl": args.skip_regeneration,
         "judgement": judge(stage1, stage2, untouched),
         "claimBoundary": "one host, one toolchain, one supply; the Go build child is the Stage0 seed's in both "
                          "stages; the definition change is a scratch edit in a same-HEAD worktree, not a Studio "
