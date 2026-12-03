@@ -383,6 +383,7 @@ S1 realistic intent / candidate frontier
 | [`STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md`](STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md) | （追記） |
 | [`STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md`](STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md) | 標準グラフ（`tei.modelref.v0`）の近傍・到達閉包・単純経路・次数・誘導部分グラフ・和結合と、意味投影／配置を分けた図への射影（隠れた欠落を Loss として明示）。Go 参照実装と単体試験のみで、CLI・Studio・製品図法の採用は未実施。 |
 | [`NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md`](NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md) | ノードベース編集を配置の編集と意味の提案に型で分け、配置は受理を要さず意味の変更は提案に留めて sourceWrites を空にする編集セッション（stale 判定・原子的適用・配置のみの Undo）。Go 参照実装と単体試験のみで、画面・Source 書込み・受理接続は未実施。 |
+| [`GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md`](GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md) | `tei graph` として、図法への投影と任意の配置を読み取り専用のCLI面に出す。図法ごとの Loss を返し、未知の図法は読み込み前の引数エラーにする。実参照Workspaceでの実測つき、Studio・書込み・受理は未接続。 |
 | [`HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md`](HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md) | （追記） |
 
 判定段階の前に確定していない領域について、先回りして設計文書は作りません。
