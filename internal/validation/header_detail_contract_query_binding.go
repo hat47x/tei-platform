@@ -158,6 +158,25 @@ func ruleReadsRows(rule semantic.Validation, rowScopedOperators map[core.Canonic
 	return rule.Kind == semantic.ValidationOperator && rowScopedOperators[rule.Operator]
 }
 
+// headerDetailRelationsReadBy returns the relations that the header-detail
+// Patterns of app read through a binding. A Pattern without a binding reads
+// nothing (the read refuses it), so it does not make a relation readable.
+func headerDetailRelationsReadBy(w ir.World, app application.Application) map[core.CanonicalID]bool {
+	bound := map[core.CanonicalID]bool{}
+	for _, binding := range w.HeaderDetailContractQueryBindings {
+		if binding.Application == app.ID {
+			bound[binding.Pattern] = true
+		}
+	}
+	out := map[core.CanonicalID]bool{}
+	for _, pattern := range app.Patterns {
+		if pattern.Kind == application.PatternHeaderDetail && pattern.Relation != "" && bound[pattern.ID] {
+			out[pattern.Relation] = true
+		}
+	}
+	return out
+}
+
 // validateHeaderDetailBindingCoverage checks what the binding states about
 // which rows the Contract Query returns. A rule about all the rows of a
 // Relation, used by the Application, can be answered "satisfied" only when
@@ -184,10 +203,15 @@ func validateHeaderDetailBindingCoverage(
 		}
 	}
 	// A rule that is about the rows of another relation can never be answered
-	// from this binding, whether or not the binding states covers: the read
-	// refuses it with "these are the rows of relation ..., not of ...". This is
-	// checked before the covers statement is read, because stating covers does
-	// not make the read possible.
+	// from this binding, whether or not the binding states covers. It is still
+	// answerable when another header-detail binding of the same Application
+	// reads that relation: the read of each Pattern asks the rules of its own
+	// relation and reports the others as not asked. It is an error only when no
+	// binding of the Application reads the rule's relation, because then no
+	// read of the Application can ever answer it. This is checked before the
+	// covers statement is read, because stating covers does not make the read
+	// possible.
+	readByApplication := headerDetailRelationsReadBy(w, resolved.Application)
 	for _, namespace := range w.Semantics {
 		for _, rule := range namespace.Validations {
 			if !used[rule.ID] || rule.Relation == "" || rule.Relation == resolved.Relation.ID {
@@ -196,9 +220,12 @@ func validateHeaderDetailBindingCoverage(
 			if !ruleReadsRows(rule, rowScopedOperators) {
 				continue
 			}
+			if readByApplication[rule.Relation] {
+				continue
+			}
 			out = append(out, errFor(bindingSubject, "HEADER_DETAIL_BINDING_RULE_OTHER_RELATION",
-				"Application %s uses rule %s about the rows of %s, but header-detail Contract Query binding %s reads Relation %s; the rule can never be answered from this binding",
-				resolved.Application.ID, rule.ID, rule.Relation, binding.Identity(), resolved.Relation.ID))
+				"Application %s uses rule %s about the rows of %s, but header-detail Contract Query binding %s reads Relation %s and no other header-detail binding of the Application reads %s; the rule can never be answered",
+				resolved.Application.ID, rule.ID, rule.Relation, binding.Identity(), resolved.Relation.ID, rule.Relation))
 		}
 	}
 	if binding.CoversRelation != "" && binding.CoversSome {
