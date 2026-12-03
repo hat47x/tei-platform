@@ -12,6 +12,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/semantic"
 )
 
 // This file is the PostgreSQL Store of the generic save mechanism. It turns the
@@ -654,28 +655,79 @@ type relationKey struct {
 	TargetAttribute core.CanonicalID
 }
 
-// declaredRelationKeys reads the declared key correspondence of a relation from
-// the world of the save unit. The adapter does not guess one: a relation with no
-// declared key contributes no inherited column.
+// declaredRelationKeys reads the declared key correspondence between a parent
+// Data and its child for one relation. The adapter does not guess one: with no
+// declaration it contributes no inherited column.
+//
+// The correspondence may be written on either side. A parent-side declaration
+// ("course.enrollments key course.course_id -> enrollment.course_id") names both
+// ends directly. A child-side declaration ("enrollment.course key
+// enrollment.course_id -> course.course_id") states the same fact from the other
+// direction, so its pair is read backwards. Reading only the parent side left the
+// foreign key column unfilled and the database refused the row.
 func declaredRelationKeys(world SemanticWorld, source, relation core.CanonicalID) []relationKey {
-	for _, namespace := range world.Semantics() {
-		for _, data := range namespace.Data {
-			if data.ID != source {
-				continue
-			}
-			for _, declared := range data.Relations {
-				if declared.ID != relation {
-					continue
-				}
-				out := make([]relationKey, 0, len(declared.Keys))
-				for _, key := range declared.Keys {
-					out = append(out, relationKey{SourceAttribute: key.SourceAttribute, TargetAttribute: key.TargetAttribute})
-				}
-				return out
-			}
+	parent, ok := findData(world, source)
+	if !ok {
+		return nil
+	}
+	var declared *semantic.Relation
+	for i := range parent.Relations {
+		if parent.Relations[i].ID == relation {
+			declared = &parent.Relations[i]
+			break
+		}
+	}
+	if declared == nil {
+		return nil
+	}
+	if keys := relationKeysOf(*declared); len(keys) > 0 {
+		return keys
+	}
+	// The parent side declares the relation without keys. The same relation is
+	// then expected on the child as the inverse edge, and that is where the key
+	// correspondence lives.
+	child, ok := findData(world, declared.Target)
+	if !ok {
+		return nil
+	}
+	for _, inverse := range child.Relations {
+		if inverse.Target != source {
+			continue
+		}
+		if keys := reversedRelationKeys(inverse); len(keys) > 0 {
+			return keys
 		}
 	}
 	return nil
+}
+
+func relationKeysOf(relation semantic.Relation) []relationKey {
+	out := make([]relationKey, 0, len(relation.Keys))
+	for _, key := range relation.Keys {
+		out = append(out, relationKey{SourceAttribute: key.SourceAttribute, TargetAttribute: key.TargetAttribute})
+	}
+	return out
+}
+
+// reversedRelationKeys reads a child-side declaration as parent -> child.
+func reversedRelationKeys(relation semantic.Relation) []relationKey {
+	out := make([]relationKey, 0, len(relation.Keys))
+	for _, key := range relation.Keys {
+		out = append(out, relationKey{SourceAttribute: key.TargetAttribute, TargetAttribute: key.SourceAttribute})
+	}
+	return out
+}
+
+// findData returns one Data of the world by canonical ID.
+func findData(world SemanticWorld, id core.CanonicalID) (semantic.Data, bool) {
+	for _, namespace := range world.Semantics() {
+		for _, data := range namespace.Data {
+			if data.ID == id {
+				return data, true
+			}
+		}
+	}
+	return semantic.Data{}, false
 }
 
 func (s *PostgresStore) applyChange(ctx context.Context, tx *sql.Tx, change EntityChange, keyValues map[core.CanonicalID]string) error {
@@ -773,9 +825,6 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 			Message: fmt.Sprintf("%s create does not name required column %s",
 				change.Data, column.Column),
 		}
-	}
-	if len(values) == 0 {
-		return &SaveError{Code: "SAVE_PG_EMPTY_INSERT", Message: fmt.Sprintf("%s create names no column", change.Data)}
 	}
 	names := make([]string, 0, len(values))
 	for name := range values {
@@ -878,7 +927,7 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
 		return &SaveError{
@@ -905,7 +954,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
 		return &SaveError{
