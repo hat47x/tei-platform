@@ -89,14 +89,18 @@ func TestOwnerHandoffSaysWhatItDoesNotCarry(t *testing.T) {
 	}
 }
 
-// TestOwnerHandoffNamesExistingSurfaces pins that the named commands are the
-// ones this repository already has, not references to a surface this package
-// invented. A handoff to a command that does not exist is worse than none.
-func TestOwnerHandoffNamesExistingSurfaces(t *testing.T) {
-	known := map[string]bool{
-		"tei knowledge-data-design-candidate-review": true,
-		"tei three-element rea-intake":               true,
-		"tei db-introspect":                          true,
+// TestOwnerHandoffNamesOnlyDeclaredCommands pins that every handoff uses one of
+// the commands OwnerCommands declares. This package cannot see the CLI
+// catalogue, so it cannot prove the command exists; it can prove the report
+// never invents a name at the call site. cmd/tei checks the declared names
+// against the real catalogue.
+func TestOwnerHandoffNamesOnlyDeclaredCommands(t *testing.T) {
+	declared := map[string]bool{}
+	for _, command := range adoption.OwnerCommands() {
+		declared[command] = true
+	}
+	if len(declared) == 0 {
+		t.Fatal("OwnerCommands is empty")
 	}
 	seen := map[string]bool{}
 	cases := []adoption.Plan{
@@ -120,8 +124,8 @@ func TestOwnerHandoffNamesExistingSurfaces(t *testing.T) {
 		t.Fatal("no handoff command was produced by any fixture")
 	}
 	for command := range seen {
-		if !known[command] {
-			t.Fatalf("handoff names %q, which is not a surface this repository has", command)
+		if !declared[command] {
+			t.Fatalf("handoff names %q, which OwnerCommands does not declare", command)
 		}
 	}
 }
