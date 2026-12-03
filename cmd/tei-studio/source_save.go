@@ -128,6 +128,10 @@ type RequiredCellAcceptanceResponse struct {
 	Failure *studiohost.Failure     `json:"failure,omitempty"`
 }
 
+// acceptCandidate is Shared Acceptance's Accept. Tests replace it to lose the
+// reply after a real write; nothing else may.
+var acceptCandidate = sharedacceptance.Accept
+
 type pendingState int
 
 const (
@@ -381,7 +385,7 @@ func (s *studioSourceSave) accept(p *pendingChange) (*RequiredCellAcceptance, *s
 	if g := s.grantFor(p.root, c.SourcePath); g != nil {
 		return nil, g, true
 	}
-	decision, err := sharedacceptance.Accept(p.root, p.candidate, c.ReviewFingerprint)
+	decision, err := acceptCandidate(p.root, p.candidate, c.ReviewFingerprint)
 	if err != nil {
 		return nil, lookupFirst(codeOutcomeUnknown,
 			"Shared Acceptance could not establish the outcome; look this candidate up instead of resending it"), false

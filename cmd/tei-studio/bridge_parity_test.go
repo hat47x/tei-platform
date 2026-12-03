@@ -88,6 +88,12 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		"ViewOperationSurface":  "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
 		"ViewOperationForm":     "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
 		"ViewApplicationScreen": "read projection reserved in OPERATION_CALLS; panel consumer pending; client.mjs is byte-pinned",
+		// The one-cell Source change (#4583) is called by the Workbench's own
+		// save client (reference/tei-studio-workbench/source-save-client.ts),
+		// which checks the same envelope; client.mjs is byte-pinned.
+		"PlanRequiredCellChange":   "Workbench save client; client.mjs is byte-pinned",
+		"AcceptRequiredCellChange": "Workbench save client; client.mjs is byte-pinned",
+		"LookupRequiredCellChange": "Workbench save client; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {
