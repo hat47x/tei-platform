@@ -18,6 +18,12 @@ import (
 //
 // 未観測や宣言外は、空の値として黙って通さない。`Reads`の未設定は、`reads`が
 // 空のフックだけ許す。
+//
+// ここが見るのは「値が渡されたか」であり、「値が空か」ではない。宣言した属性に
+// `""` が渡された場合、それは**読んだ結果が空だった**であり、誰も読まなかった
+// こととは違う。空と未読を区別する必要があるフックは、入力型 `presence` で
+// 読む。ここで `""` を拒否すると、この境界が「空の値の意味」を決めることになり、
+// それは規則の評価の仕事になる。
 func ReadsFor(hook *application.Hook, reads map[core.CanonicalID]string) (map[core.CanonicalID]string, error) {
 	if hook == nil {
 		return nil, &Error{Code: "HOOK_UNDECLARED_CALL", Message: "reads were resolved without a hook declaration"}
