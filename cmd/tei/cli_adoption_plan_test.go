@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/adoption"
@@ -81,7 +82,7 @@ func TestAdoptionPlanSchemaVersionIsAsserted(t *testing.T) {
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -128,7 +129,7 @@ func TestAdoptionPlanRefusesAnUnknownDatabase(t *testing.T) {
 	observed := writeObservedSnapshot(t, `{"database": "other_db", "tables": []}`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -148,7 +149,7 @@ func TestAdoptionPlanRefusesAnUnknownDatabase(t *testing.T) {
 // every other result-envelope command.
 func TestAdoptionPlanRequiresBothFlags(t *testing.T) {
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, "", "observed.json", 0)
+	code, err := adoptionPlanJSON(&out, "", "observed.json", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -185,7 +186,7 @@ func TestAdoptionPlanReportsAnUnadoptedTableFromTheCLI(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -214,5 +215,171 @@ func TestAdoptionPlanReportsAnUnadoptedTableFromTheCLI(t *testing.T) {
 	}
 	if envelope.Result.Totals.Modelled != 1 || envelope.Result.Totals.CandidateOnly != 1 {
 		t.Fatalf("totals=%+v, want modelled=1 candidateOnly=1", envelope.Result.Totals)
+	}
+}
+
+// TestAdoptionPlanAspectSelectsTablesOrRelations pins that the two halves are
+// separate answers: the default reports tables, -aspect relations reports
+// foreign keys, and each result carries its own schemaVersion. Merging them
+// into one payload would let a caller read a modelled table as a modelled
+// relation.
+func TestAdoptionPlanAspectSelectsTablesOrRelations(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, `{
+  "database": "sales_core",
+  "tables": [
+    {"schema": "public", "name": "customers", "kind": "table",
+     "columns": [
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_name", "physicalType": "varchar", "nullable": false, "ordinal": 2}
+     ],
+     "primaryKey": ["customer_id"]},
+    {"schema": "public", "name": "orders", "kind": "table",
+     "columns": [
+       {"name": "order_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 2}
+     ],
+     "primaryKey": ["order_id"],
+     "foreignKeys": [
+       {"name": "orders_customer_fk", "columns": ["customer_id"],
+        "referencedSchema": "public", "referencedTable": "customers",
+        "referencedColumns": ["customer_id"]}
+     ]}
+  ]
+}`)
+
+	var tables bytes.Buffer
+	code, err := adoptionPlanJSON(&tables, root, observed, "", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("tables: code=%d err=%v body=%s", code, err, tables.String())
+	}
+	var tablesEnvelope struct {
+		Mode   string        `json:"mode"`
+		Result adoption.Plan `json:"result"`
+	}
+	if err := json.Unmarshal(tables.Bytes(), &tablesEnvelope); err != nil {
+		t.Fatalf("tables JSON: %v: %s", err, tables.String())
+	}
+	if tablesEnvelope.Mode != "tables" {
+		t.Fatalf("tables mode=%q, want tables", tablesEnvelope.Mode)
+	}
+	if tablesEnvelope.Result.SchemaVersion != adoption.PlanSchemaVersion {
+		t.Fatalf("tables result schemaVersion=%q", tablesEnvelope.Result.SchemaVersion)
+	}
+
+	var relations bytes.Buffer
+	code, err = adoptionPlanJSON(&relations, root, observed, "relations", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("relations: code=%d err=%v body=%s", code, err, relations.String())
+	}
+	var relationsEnvelope struct {
+		Mode   string                `json:"mode"`
+		Result adoption.RelationPlan `json:"result"`
+	}
+	if err := json.Unmarshal(relations.Bytes(), &relationsEnvelope); err != nil {
+		t.Fatalf("relations JSON: %v: %s", err, relations.String())
+	}
+	if relationsEnvelope.Mode != "relations" {
+		t.Fatalf("relations mode=%q, want relations", relationsEnvelope.Mode)
+	}
+	if relationsEnvelope.Result.SchemaVersion != adoption.RelationSchemaVersion {
+		t.Fatalf("relations result schemaVersion=%q, want %q",
+			relationsEnvelope.Result.SchemaVersion, adoption.RelationSchemaVersion)
+	}
+	if len(relationsEnvelope.Result.Relations) != 1 {
+		t.Fatalf("relations=%d, want 1", len(relationsEnvelope.Result.Relations))
+	}
+	// The orders -> customers foreign key exists physically, but this Workspace
+	// adopts only the customers table, so the relation is not adopted.
+	row := relationsEnvelope.Result.Relations[0]
+	if row.Name != "orders_customer_fk" {
+		t.Fatalf("relation name=%q", row.Name)
+	}
+	if row.State == adoption.RelationModelled {
+		t.Fatalf("relation reported modelled with no declared Relation (reasons=%v)", row.Reasons)
+	}
+}
+
+// TestAdoptionPlanRejectsAnUnknownAspect keeps the closed vocabulary closed.
+func TestAdoptionPlanRejectsAnUnknownAspect(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, observedCustomersTable)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, observed, "columns", 0)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if code != 2 {
+		t.Fatalf("code=%d, want 2: %s", code, out.String())
+	}
+	var envelope cliResultEnvelope
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, out.String())
+	}
+	if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("envelope=%+v, want INVALID_ARGUMENT", envelope)
+	}
+	if !strings.Contains(envelope.Error.Message, "tables, relations") {
+		t.Fatalf("message does not name the accepted values: %q", envelope.Error.Message)
+	}
+}
+
+// TestAdoptionPlanStagesAspectUsesTheExistingPhaseVocabulary pins that the third
+// aspect reports the release-plan stages a caller already knows, and that each
+// entry says which object it is about. A second stage vocabulary here would make
+// a consumer learn two words for one migration.
+func TestAdoptionPlanStagesAspectUsesTheExistingPhaseVocabulary(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, `{
+  "database": "sales_core",
+  "tables": [
+    {"schema": "public", "name": "customers", "kind": "table",
+     "columns": [
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_name", "physicalType": "varchar", "nullable": false, "ordinal": 2}
+     ],
+     "primaryKey": ["customer_id"]},
+    {"schema": "public", "name": "stale_notes", "kind": "table",
+     "columns": [{"name": "id", "physicalType": "int8", "nullable": false, "ordinal": 1}],
+     "primaryKey": ["id"]}
+  ]
+}`)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, observed, "stages", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	var envelope struct {
+		Mode   string               `json:"mode"`
+		Result adoption.StageReport `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("JSON: %v: %s", err, out.String())
+	}
+	if envelope.Mode != "stages" {
+		t.Fatalf("mode=%q, want stages", envelope.Mode)
+	}
+	if envelope.Result.SchemaVersion != adoption.StageSchemaVersion {
+		t.Fatalf("schemaVersion=%q, want %q", envelope.Result.SchemaVersion, adoption.StageSchemaVersion)
+	}
+	if len(envelope.Result.Entries) != 2 {
+		t.Fatalf("entries=%d, want 2 (one per table)", len(envelope.Result.Entries))
+	}
+	// The adopted table has no step left, the unadopted one is at expand. These
+	// are hand-decided from the fixture, not read back from the report.
+	stages := map[string]string{}
+	for _, entry := range envelope.Result.Entries {
+		stages[entry.Object] = string(entry.Stage)
+	}
+	if stages["public.customers"] != "contract" {
+		t.Fatalf("public.customers stage=%q, want contract", stages["public.customers"])
+	}
+	if stages["public.stale_notes"] != "expand" {
+		t.Fatalf("public.stale_notes stage=%q, want expand", stages["public.stale_notes"])
+	}
+	if len(envelope.Result.StageMeaning) == 0 {
+		t.Fatal("stageMeaning is empty; the report must define the words it uses")
 	}
 }

@@ -28,7 +28,7 @@ TEIは独自の常駐Hostを必須にしない。設計判断[ADR-0048](../adr/0
 | **E1** 実IDEでの接続確認 | E0を一つの実クライアント（VS Code拡張、またはEclipse LSP4E）から起動し、同じ対象で同じ診断・定義を読む | **未実装** | 実クライアントの実画面で、CLIと同値の診断・定義が出ること。クライアント名・版・設定を記録する |
 | **E2** 変更提案の編集入口への接続 | 一件の論理識別子について参照集合・変更候補・影響を返し、適用は既存のSource編集・共有受理へ渡す | **未実装**（設計は[#3788](https://github.com/hat47x/tei-platform/issues/3788)のED-01〜09） | 参照集合を確定できないとき停止すること。適用範囲と復旧方法が分かること。改名の応答を受理済みSource変更と同一視しないこと |
 | **E3** 既存Java/C#プロジェクトへの導入 | 既存資産の隣にTEIのSourceを置き、段階的に意味へ写像する | **一部動く（Java併存のみ）**。`examples/legacy-java-adoption/`が、既存Javaコードを変更せずにTEIの検査とJavaの判定が一致することを実行で確かめる。委譲・生成・C#は未実装 | 既存ビルドを壊さずに併存できること。写像していない範囲を「未対応」として示すこと |
-| **D0** 実行観測のデバッグ相当 | Scenario実行の途中状態（どのStepの、どの規則が、どの値で、どう判定したか）を読む | **未実装**（設計候補、§4） | ブレークポイント相当は「そのStepで止める」ではなく「そのStepの観測を読む」として実装すること。実DBの状態を変更して止める機構は別の受入 |
+| **D0** 実行観測のデバッグ相当 | Scenario実行の途中状態（どのStepの、どの規則が、どの値で、どう判定したか）を読む | **一部動く**（実行記録の読取り専用投影 `internal/executionobservation/`。停止・再開、値と規則の観測は未実装） | ブレークポイント相当は「そのStepで止める」ではなく「そのStepの観測を読む」として実装すること。実DBの状態を変更して止める機構は別の受入 |
 
 E0を先に置く理由は、E1以降のすべてがE0の応答を比較対象にするからである。E0が無いままIDE統合を始めると、IDE側の表示だけが先に進み、何を正しいとするかの基準が無くなる。
 
@@ -90,6 +90,14 @@ TEIの実行は、Scenario・Driver・Hookの位相・規則の判定からな�
 
 この三つを混ぜない。第一が出来ても第二・第三の証拠にはならない。
 
+**第一は一部動く**（`internal/executionobservation/`）。実行記録を読み、Runごとに最新の試行・完走したStep・試行の履歴と、`running`／`completed`／`blocked`／`failed`を返す。**第二と第三は未実装**である。
+
+### 4.3 観測の読み方で守ること
+
+- **`blocked`は失敗ではない。** 前提が満たされず何も試みなかった状態であり、試みたが失敗した状態とは別である。この二つを同じ「失敗」にまとめると、原因の切り分けができなくなる。
+- **記録が無いことと、読めていないことを区別する。** `Observe`の`Complete`が真のときだけ、「そのRunは開始されていない」を事実として読める。偽のときは読取りが途中で止まっており、記録が無いことは何も証明しない。
+- **記録は値の正しさを証明しない。** 実行記録が記録した値は、その実行がそう記録したという事実であって、値が正しいことでも、DBに反映されたことでもない。
+
 ## 5. 既存Java/C#プロジェクトへの導入（E3）
 
 ### 5.1 前提として確認したこと
@@ -135,7 +143,10 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 
 - **動く**：E0の参照Adapter（診断・definition・references・documentSymbol・hover・補完、stdio、起動時Workspace固定）。E3のJava併存例（`examples/legacy-java-adoption/`）。
 - **試験だけ**：E0の各能力は上の受入1〜7をテストと実プロセスで確認済み。ただし実IDE・UTF-16クライアント・複数Workspaceは未検証。Java併存例はjavac/javaが使える環境でのみ実行され、.NET SDKの無いこの環境ではC#側を確かめていない。
-- **未実装**：E1・E2・E3の委譲と生成・C#・D0。
+- **一部動く（D0）**：`internal/executionobservation/`が、既存の実行記録（`internal/runlog`）を読み取り専用で投影する。Runごとの最新試行・完走したStep・全試行の履歴と、`running`／`completed`／`blocked`／`failed`の区別を返す。**`blocked`を失敗と混同しない。** 記録が無いことと読めていないことを`Complete`で区別する。
+- **未実装**：E1・E2・E3の委譲と生成・C#。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
+
+D0の次の一歩は、**Stepで読んだ値を観測に載せること**である。いまは「どのStepが完走したか」までで、「そのStepがどの値を読み、どう判定したか」は返さない。これはDAPの変数相当にあたり、既存の三値表現（成立・不成立・判定できない、値なし、未読）をそのまま運ぶ形にする。実行を止める機構は、実DBのトランザクションを開いたまま待つ危険があるため、その後でもよい。
 
 次の一歩はE1である。E0の応答を、実在する一つのクライアントから読む。VS Codeを使う場合、`positionEncoding`宣言を尊重する版かどうかを先に確かめ、尊重しない版なら位置のずれをnegative caseとして記録する。
 
@@ -150,3 +161,5 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 - [ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md) TEI Hostを必要としない成果物
 - [`tools/reference-mcp-readonly-adapter/`](../../tools/reference-mcp-readonly-adapter/README.md) 同じ薄いAdapterの先例（MCP）
 - [`tools/reference-lsp-readonly-adapter/`](../../tools/reference-lsp-readonly-adapter/README.md) E0の実装
+- [`examples/legacy-java-adoption/`](../../examples/legacy-java-adoption/README.md) E3のJava併存例
+- [`internal/executionobservation/`](../../internal/executionobservation/README.md) D0の読取り専用投影
