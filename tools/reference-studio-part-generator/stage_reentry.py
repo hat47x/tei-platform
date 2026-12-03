@@ -101,6 +101,34 @@ def authoring_source_digest(root: Path) -> str:
     return "sha256:" + digest.hexdigest()
 
 
+SAVED_SOURCE_RECEIPT = "tei.reference.studio-required-save/v0"
+
+
+def saved_source_handoff(root: Path, receipt: dict) -> dict:
+    """Refuse to build unless the authoring Source is exactly what Studio saved.
+
+    The receipt is the product Studio's save (Shared Acceptance Accept, reload
+    and Decision record). A Source edited after that save, a receipt for some
+    other file, or a failed save never reaches Stage1.
+    """
+    if receipt.get("schema") != SAVED_SOURCE_RECEIPT or receipt.get("ok") is not True:
+        raise RuntimeError("the Studio save receipt does not record a completed save")
+    saved = receipt.get("saved") or {}
+    rel, fingerprint = receipt.get("sourcePath"), receipt.get("sourceFingerprint")
+    if (not isinstance(rel, str) or not isinstance(fingerprint, str) or
+            saved.get("savedSourcePath") != rel or saved.get("savedSourceFingerprint") != fingerprint):
+        raise RuntimeError("the Studio save receipt is inconsistent")
+    path = (root / rel).resolve()
+    if root.resolve() not in path.parents or not path.is_file():
+        raise RuntimeError("the saved Source is not inside the authoring Workspace")
+    actual = digest_file(path)
+    if actual != fingerprint:
+        raise RuntimeError("the authoring Source changed after Studio saved it; refusing to build")
+    return {"sourcePath": rel, "savedSourceFingerprint": fingerprint,
+            "sourceFingerprintAtBuildStart": actual,
+            "decisionRecord": saved.get("decisionRecord")}
+
+
 def git_head(root: Path) -> str:
     result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
                             capture_output=True, text=True, encoding="utf-8", check=True)
@@ -678,7 +706,37 @@ def self_test() -> None:
                 {"symbol": "snapshotFingerprint", "required": False}]})
         assert not judge(changed_desktop_stage("tei0"), changed_desktop_stage("tei1"),
                          "part", invalid)["reentryObserved"], name
-    print("self-test: 43 judgements behaved as specified")
+    handoff_self_test()
+    print("self-test: 43 judgements and 5 saved-Source handoffs behaved as specified")
+
+
+def handoff_self_test() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "semantic" / "a.tei.md"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"saved")
+        receipt = {"schema": SAVED_SOURCE_RECEIPT, "ok": True, "sourcePath": "semantic/a.tei.md",
+                   "sourceFingerprint": digest_bytes(b"saved"),
+                   "saved": {"savedSourcePath": "semantic/a.tei.md",
+                             "savedSourceFingerprint": digest_bytes(b"saved")}}
+        assert saved_source_handoff(root, receipt)["sourceFingerprintAtBuildStart"] == digest_bytes(b"saved")
+        refused = []
+        for name, mutate in (
+            ("edited-after-save", lambda r: source.write_bytes(b"edited")),
+            ("failed-save", lambda r: r.update(ok=False)),
+            ("inconsistent", lambda r: r["saved"].update(savedSourceFingerprint="sha256:" + "0" * 64)),
+            ("outside-root", lambda r: (r.update(sourcePath="../x"), r["saved"].update(savedSourcePath="../x"))),
+        ):
+            source.write_bytes(b"saved")
+            candidate = json.loads(json.dumps(receipt))
+            mutate(candidate)
+            try:
+                saved_source_handoff(root, candidate)
+            except RuntimeError:
+                refused.append(name)
+        assert len(refused) == 4, refused
 
 
 def main() -> int:
@@ -703,6 +761,9 @@ def main() -> int:
     parser.add_argument("--stage-desktop-bundle", action="store_true",
                         help="build staged Windows Desktop with the newly generated Bundle "
                              "and verify it in a fresh WebView2 process (requires authoring Data)")
+    parser.add_argument("--saved-source-receipt", type=Path,
+                        help="product Studio save receipt; the authoring Source must still be "
+                             "exactly the saved version when the build starts")
     parser.add_argument("--visible-before-root", type=Path,
                         help="read before/after Data in one native WebView2; requires "
                              "--stage-desktop-bundle and uses --authoring-root as after")
@@ -735,6 +796,12 @@ def main() -> int:
     expected_head = git_head(repo)
     authoring_root = args.authoring_root.resolve() if args.authoring_root else None
     authoring_before = authoring_source_digest(authoring_root) if authoring_root else None
+    handoff = None
+    if args.saved_source_receipt:
+        if authoring_root is None:
+            parser.error("--saved-source-receipt requires --authoring-root")
+        handoff = saved_source_handoff(authoring_root, json.loads(
+            args.saved_source_receipt.read_text(encoding="utf-8")))
     visible_before_root = args.visible_before_root.resolve() if args.visible_before_root else None
     visible_before_digest = authoring_source_digest(visible_before_root) if visible_before_root else None
     if visible_before_root is not None and (
@@ -848,6 +915,7 @@ def main() -> int:
                  "authoringInputDigestAfter": authoring_after,
                  "authoringData": args.authoring_data}
                if authoring_root is not None else {}),
+            **({"savedSourceHandoff": handoff} if handoff is not None else {}),
             **({"visibleBeforeSourceDigest": visible_before_digest,
                  "visibleBeforeSourceAfterDigest": visible_before_after}
                if visible_before_root is not None else {}),
