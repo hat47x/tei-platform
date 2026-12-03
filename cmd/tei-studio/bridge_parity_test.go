@@ -159,4 +159,54 @@ func TestStudioReadmeBridgeMethodCountMatchesTheService(t *testing.T) {
 	if stated != declared {
 		t.Fatalf("README.md says %d StudioBridge methods and main.go declares %d (%v)", stated, declared, names)
 	}
+
+	// The README also states how many of those the client names and how many
+	// main.js calls directly. Those numbers drifted the same way, so they are
+	// checked against the two sources rather than left to prose.
+	clientNames := map[string]bool{}
+	{
+		body, err := os.ReadFile(filepath.Join(root, "assets", "client.mjs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, submatch := range regexp.MustCompile(`"main\.StudioBridge\.([A-Za-z0-9_]+)"`).FindAllSubmatch(body, -1) {
+			clientNames[string(submatch[1])] = true
+		}
+	}
+	if len(clientNames) == 0 {
+		t.Fatal("client.mjs names no StudioBridge method")
+	}
+	for name := range clientNames {
+		if !containsName(names, name) {
+			t.Errorf("client.mjs names %s, which the service does not declare", name)
+		}
+	}
+	// The sentence states the client-named count as **14**.
+	if clientStated := statedCount(body, `client\.mjs`+"`が名前を書く\\*\\*"+`(\d+)`+"\\*\\*"); clientStated != len(clientNames) {
+		t.Errorf("README.md says %d client-named operations and assets/client.mjs names %d", clientStated, len(clientNames))
+	}
+}
+
+// statedCount reads the first integer captured by pattern in body, or -1 when the
+// sentence is not present. A sentence this check cannot read is a failure the
+// caller reports, not a silent pass.
+func statedCount(body []byte, pattern string) int {
+	match := regexp.MustCompile(pattern).FindSubmatch(body)
+	if match == nil {
+		return -1
+	}
+	out := 0
+	for _, digit := range match[1] {
+		out = out*10 + int(digit-'0')
+	}
+	return out
+}
+
+func containsName(names []string, want string) bool {
+	for _, name := range names {
+		if name == want {
+			return true
+		}
+	}
+	return false
 }
