@@ -1,4 +1,4 @@
-﻿# 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
+# 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
 - 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v2、`unreached` を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
@@ -108,6 +108,21 @@ go test ./cmd/tei -run TestRecipesCommand -count=1
 ```
 
 引数誤りは他の読み取り専用コマンドと同じく、stdoutに一つの `INVALID_ARGUMENT` 封筒・終了コード2で答える。
+
+## 5.1 「宣言一つで機能が一つ増える」ことの実測
+
+この投影の目的は**少量の宣言から実用的な機能を構築できること**であり、その主張は次の形で測れる。参照Workspaceの `repair_intake` は `customer.customer` へのpersistence mappingを持たないため、`unreached` に `no-persistence` が1件出て `compositions` は0だった。**宣言を一つだけ**（`persist master_data.customer { ... }`）足すと、次のように変わった。
+
+| | 足す前 | 足した後 |
+| --- | --- | --- |
+| `compositions` | 0 | 1（`customer.customer`） |
+| `state` | — | `usable` |
+| `operations` | 0 | 2（`list`・`read`） |
+| `unreached` | 1（`no-persistence`） | 0 |
+
+意味・Pattern・Applicationの宣言は変えていない。元の宣言 `repair_intake.customer_reference` は `unreached` から `declarations` へ移り、宣言自体は消えていない。
+
+**この観測が示すのは「宣言の組が変われば投影が変わる」ことだけである。** `usable` は実行可否ではなく、足した表名・列名は合成であり、実DB・実Provider・画面・Ownerの意味受理は未検証のままである。記録と再現手順は[宣言一つで機能が一つ増えることの実測](../evidence/RECIPE_ONE_DECLARATION_DELTA_2026-12-03/README.md)、機械で固定した同じ観測は `TestStandardRecipesOneDeclarationBuysOneFunction` にある。
 
 ## 6. 今回の確定範囲と、次に決めること
 
