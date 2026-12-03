@@ -55,6 +55,21 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
 | `unexplained` | `verify` | この観測だけでは段階を決められない |
 
+### 2.3 次の一手の宛先（`owner`）
+
+表もRelationも、`nextStep`が作業を要するときは`owner`に**既存の窓口**を名指す。この機構はレビューを持たず、第二の受理正本も作らない。
+
+| `nextStep` | 窓口 | 引き受けるもの | 引き受けないもの |
+| --- | --- | --- | --- |
+| `author-candidate-key` | `tei knowledge-data-design-candidate-review`（`business-identity`） | 業務キーが構造的候補のままの受容済みDataと、候補になり得る物理制約 | その候補が業務キーであるという決定 |
+| `model-table` | 同上＋`tei three-element rea-intake` | 未採用表の投影候補（および外部根拠がある場合の受領） | 投影の受理。候補は根拠であって決定ではない |
+| `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実 | どちらが正しいかの決定 |
+| `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
+| `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
+| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
+
+`nextStep`が`none`の行は`owner`を空にする。「残りの作業は無い」と「作業はあるが宛先を知らない」を同じ表現にしない。宛先のコマンド名は参照であって束縛ではないので、名前が変われば陳腐化する。**名指したコマンドが実在することは試験で固定している。**
+
 **段階は位置であって、実行された証拠ではない。** `authorityLimits`が「段階は計画上の位置であり、段階が実行された証拠ではない」「段階ラベルはDDL・DML・Owner受理を許可しない」を常に表明する。`stageMeaning`が、報告が使う各段階について「何を意味するか」と「何を意味しないか」を固定する（`releaseplan.Phases`の全値を網羅することを試験で固定している）。
 
 ## 3. 何を主張しないか（境界）
@@ -126,7 +141,7 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 ## 6. この切片が次に要るもの（順序）
 
 1. **観測の入口**：`-observed`は保存済みsnapshotを読む。`tei db-introspect -provider -dsn`が既にそのJSONを出すので、実DBからの一気通貫は**呼出しの連結だけ**で足りる。ただしそれは実DB接続の検収ではない（DSNと権限が要る）。
-2. **候補のレビュー接続**：`candidate-only`の候補を既存の`three-element`／`knowledge-*`レビューへ渡す。**新しい候補型は作らない**。既存の`reacandidate`／`knowledgecontext`のレビュー票と同じ形へ寄せる。
+2. **候補のレビュー接続**：各`nextStep`が`owner`として既存の窓口（`tei knowledge-data-design-candidate-review`／`tei three-element rea-intake`／`tei db-introspect`）を名指すところまで実装した。**新しい候補型・第二のレビュー票は作らない**。`owner`は参照であって回答ではなく、`doesNotCarry`が「この参照が引き受けないもの」を明示する。実際に候補を流し込んで受理する経路は未実装。
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
 5. **設計資料からのモデル構築**：本切片はDBとWorldだけを突き合わせる。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
