@@ -118,6 +118,9 @@ func Validate(w ir.World) []Diagnostic {
 	// A declared rule that no physical constraint enforces is a warning: the
 	// declaration is valid meaning, but the database does not reject a violation.
 	out = append(out, ValidateRulePhysicalEnforcement(w)...)
+	// A multi-level save without a declared detail guard is a warning: the save
+	// behaves as last-write-wins for the detail rows, and that must be named.
+	out = append(out, ValidateDetailGuardDeclaration(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
