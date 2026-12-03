@@ -269,6 +269,9 @@ func main() {
 	// cannot be sent.
 	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
+	// The storage correspondence is answered for one standard type or, with a
+	// Workspace, for every attribute it declares; the two are not combined.
+	stdTypeFlag := fs.String("std-type", "", "type-storage: one standard type (std.date, std.money, ...) to show instead of the whole correspondence")
 	artifactCheck := fs.Bool("check", false, "artifacts: fail when the set is inconsistent")
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
 	periodStates := fs.String("period-states", "", "periods: period=state pairs, comma separated")
@@ -812,6 +815,15 @@ func main() {
 	}
 	if command == "provider-capabilities" {
 		if err := runProviderCapabilitiesCommand(*artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if command == "type-storage" {
+		// The correspondence is answered without a Workspace, so this dispatch
+		// sits before the exactly-one-of check the other commands share.
+		if err := runTypeStorageCommand(*workspacePath, *stdTypeFlag, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
