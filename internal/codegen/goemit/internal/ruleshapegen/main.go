@@ -89,5 +89,19 @@ func run(root, out, pkg, manifest string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(manifest, append(body, '\n'), 0o644)
+	body = append(body, '\n')
+	if err := os.WriteFile(manifest, body, 0o644); err != nil {
+		return err
+	}
+	// The report `tei self-build` reads and cross-checks against the disk.
+	sum := sha256.Sum256(body)
+	report, err := json.Marshal(struct {
+		SchemaVersion  string `json:"schemaVersion"`
+		ArtifactDigest string `json:"artifactDigest"`
+	}{ManifestSchema, "sha256:" + hex.EncodeToString(sum[:])})
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(report))
+	return nil
 }
