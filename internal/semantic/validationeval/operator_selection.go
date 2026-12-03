@@ -1049,22 +1049,56 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-present reads an input named \"value\"; the rule supplied no value input")
 				}
-				unread := false
+				answers := make([]Tri, 0, len(column))
 				for _, row := range column {
 					switch row.State {
 					case ValueNull:
-						return TriNo, nil
+						answers = append(answers, TriNo)
 					case ValueNotFetched:
-						unread = true
+						answers = append(answers, TriMaybe)
 					case ValuePresent:
+						answers = append(answers, TriYes)
 					default:
 						return TriMaybe, fmt.Errorf("every-present reads whether a row holds a value; the reader reported the unknown state %q", row.State)
 					}
 				}
-				if unread {
-					return TriMaybe, nil
+				return TriFold(TriYes, TriAnd, answers), nil
+			},
+		},
+		{
+			// tei.presence.some-present decides "some row of the relation holds
+			// a value". It is the existential dual of every-present: one row
+			// that holds a value is a witness and settles the rule, and a row
+			// nobody read leaves the answer unknown unless a witness was
+			// already seen (decision section 16, and the duality
+			// ∃x.P ≡ ¬∀x.¬P read on the three-valued answers).
+			//
+			// The fold is the disjunction: TriYes as soon as one row holds a
+			// value, TriNo only when every row was read and none holds one.
+			// The empty relation refutes "some row holds", which is why the
+			// identity is TriNo and why this operator's empty-relation answer
+			// is the opposite of every-present's.
+			ID:    "tei.presence.some-present",
+			Input: semantic.OperatorInputPresence,
+			PresenceRows: func(rows map[string][]PresenceReading) (Tri, error) {
+				column, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-present reads an input named \"value\"; the rule supplied no value input")
 				}
-				return TriYes, nil
+				answers := make([]Tri, 0, len(column))
+				for _, row := range column {
+					switch row.State {
+					case ValuePresent:
+						answers = append(answers, TriYes)
+					case ValueNotFetched:
+						answers = append(answers, TriMaybe)
+					case ValueNull:
+						answers = append(answers, TriNo)
+					default:
+						return TriMaybe, fmt.Errorf("some-present reads whether a row holds a value; the reader reported the unknown state %q", row.State)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
 			},
 		},
 	}
