@@ -244,6 +244,7 @@ func TestDiscoveryModesAreAClosedAdvertisedSet(t *testing.T) {
 		// adoption-plan selects one of three report shapes with -aspect; each is a
 		// different result type, so the mode is part of the contract (#6813).
 		resultModeAdoptionTables: true, resultModeAdoptionRelations: true, resultModeAdoptionStages: true,
+		resultModeAdoptionProgress: true, resultModeAdoptionActions: true,
 	}
 	for _, record := range commandCatalog().Commands {
 		for _, mode := range record.Modes {

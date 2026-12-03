@@ -146,3 +146,56 @@ func TestRelationStepsNameAnOwner(t *testing.T) {
 		}
 	}
 }
+
+// TestOwnerHandoffCarriesTheSubjectItActuallyKnows pins the difference between a
+// handoff a caller can run and one it has to finish. A mapped-but-keyless table
+// has an accepted Data, so the handoff names it; a candidate-only table has only
+// a projection, so the handoff must not name it as a subject the target command
+// could resolve.
+func TestOwnerHandoffCarriesTheSubjectItActuallyKnows(t *testing.T) {
+	// author-candidate-key: accepted Data exists, so the subject is known.
+	known := adoption.Build(
+		worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+		schemaWithSingleTable("audit_log", "at"),
+	)
+	if len(known.Tables) != 1 {
+		t.Fatalf("tables=%d", len(known.Tables))
+	}
+	row := known.Tables[0]
+	if row.NextStep != adoption.StepAuthorCandidateKey {
+		t.Fatalf("nextStep=%q, want author-candidate-key", row.NextStep)
+	}
+	review := handoffFor(t, row.Owner, "tei knowledge-data-design-candidate-review")
+	if review.SubjectKind != "semantic-data" {
+		t.Fatalf("subjectKind=%q, want semantic-data", review.SubjectKind)
+	}
+	if review.SubjectID != string(row.SemanticData) {
+		t.Fatalf("subjectId=%q, want %q", review.SubjectID, row.SemanticData)
+	}
+	if review.SubjectID == "" {
+		t.Fatal("subjectId is empty for a row whose accepted Data is known")
+	}
+
+	// model-table: only a projection exists, so no subject is named.
+	unknown := adoption.Build(emptyWorld(), schemaWithSingleTable("orders", "id"))
+	projRow := unknown.Tables[0]
+	if projRow.NextStep != adoption.StepModelTable {
+		t.Fatalf("nextStep=%q, want model-table", projRow.NextStep)
+	}
+	projReview := handoffFor(t, projRow.Owner, "tei knowledge-data-design-candidate-review")
+	if projReview.SubjectKind != "" || projReview.SubjectID != "" {
+		t.Fatalf("candidate-only handoff named subject %q/%q; the projection has no accepted Data to name",
+			projReview.SubjectKind, projReview.SubjectID)
+	}
+}
+
+func handoffFor(t *testing.T, handoffs []adoption.OwnerHandoff, command string) adoption.OwnerHandoff {
+	t.Helper()
+	for _, handoff := range handoffs {
+		if handoff.Command == command {
+			return handoff
+		}
+	}
+	t.Fatalf("no handoff for %q in %v", command, handoffs)
+	return adoption.OwnerHandoff{}
+}

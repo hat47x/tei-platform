@@ -55,7 +55,40 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
 | `unexplained` | `verify` | この観測だけでは段階を決められない |
 
-### 2.3 次の一手の宛先（`owner`）
+### 2.3 誰が次に動くか（`-aspect next-actions`）
+
+段階報告は「次は何が足りないか」を言うが、「その作業は誰のものか」を言わない。呼び出し側が作業を予定へ入れるかを決めるには、自分の作業か Owner の決定かが要る。
+
+`-aspect next-actions` が段階報告を4つの行動へ還元する。
+
+| 行動 | 意味 | 意味しないこと |
+| --- | --- | --- |
+| `observe` | もう一度DBを読む。この観測では決められない | 再読取で必ず進むという約束 |
+| `author` | Owner の決定なしに宣言を書ける | 書く権限、書いた内容が正しいこと |
+| `ask-owner` | 意味についての決定が次に要る。再読取では閉じられない | Owner が決定したこと |
+| `none` | この対象に残る採用作業は無い | 対象が正しい・試験済み・移行済みであること |
+
+**`ask-owner` になるのは `accepted-business-key` だけ**である（他の関門は宣言を書けば閉じる）。`verify`（配置できなかった）は `none` ではなく **`observe`** とする — 次段階も関門も持たないが、それは「残作業が無い」ではなく「この観測では決められない」だからである。この区別を間違えると、決められなかった対象を完了として報告してしまう（実装時にこの誤りを試験が検出した）。
+
+この切片は**順序を発明しない**。影響度で並べるには業務上の重要度が要るが、その観測をこのリポジトリは持たない。
+
+### 2.4 データベースの外にあるEvidence（`AttachExternalEvidence`）
+
+計画の被覆状態はWorldとカタログだけから決まる。既存システムには、解析器等が出した**外部の構造候補**（`reacandidate`の`data-element`／`cross-reference`）もある。それを黙っていると、読み手は「未採用の表には根拠が何も無い」と結論する。
+
+`AttachExternalEvidence(observed, CandidateSet)`が、観測済みの表ごとに外部候補の**参照**を添える。
+
+| 状態 | 意味 |
+| --- | --- |
+| `none` | 外部候補がこの表を名指していない。欠陥ではない（解析が走っていない表が大多数） |
+| `present` | 1件の候補が名指している |
+| `ambiguous` | 複数の候補が同じ表を名指している。どれか1つを選ばない（Mappingが複数のときと同じ規則） |
+
+観測に無い表を名指す候補は`unmatched`として報告し、落とさない。照合は`externalIdentity`が修飾済み表名（または一意に解決できる非修飾名）と一致するときだけで、**名前の一致はポインタであって、その候補がこの表を記述している証拠ではない**。
+
+**外部Evidenceは採用状態もゲートも変えない。** 試験で`Build`の`totals`／`state`／`nextStep`が添付の前後で不変であること、`BuildStages`の各エントリが不変であることを固定している。
+
+### 2.5 次の一手の宛先（`owner`）
 
 表もRelationも、`nextStep`が作業を要するときは`owner`に**既存の窓口**を名指す。この機構はレビューを持たず、第二の受理正本も作らない。
 
@@ -69,6 +102,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
 
 `nextStep`が`none`の行は`owner`を空にする。「残りの作業は無い」と「作業はあるが宛先を知らない」を同じ表現にしない。宛先のコマンド名は参照であって束縛ではないので、名前が変われば陳腐化する。**名指したコマンドが実在することは試験で固定している。**
+
+各関門は閉じた語彙の`gateKind`（`accepted-data-and-mapping`／`columns-reconciled`／`accepted-business-key`／`accepted-relation-and-storage`／`accepted-relation-declared`／`relation-stored`）で名指し、`gateNeedsOwnerDecision`が「再読取では閉じられない関門か」を表す。真になるのは`accepted-business-key`だけである（他の関門はMappingを書く・宣言を直す・Relationを宣言する変更で次の読み取りが変わるので、再読取で進める）。**「関門を満たしたか」の真偽値は持たせない**。`nextStage`を持つ行は定義上まだ関門を待っているので常に偽になり、「検査が走った」と誤読させるため。
 
 **段階は位置であって、実行された証拠ではない。** `authorityLimits`が「段階は計画上の位置であり、段階が実行された証拠ではない」「段階ラベルはDDL・DML・Owner受理を許可しない」を常に表明する。`stageMeaning`が、報告が使う各段階について「何を意味するか」と「何を意味しないか」を固定する（`releaseplan.Phases`の全値を網羅することを試験で固定している）。
 
@@ -144,7 +179,7 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 2. **候補のレビュー接続**：各`nextStep`が`owner`として既存の窓口（`tei knowledge-data-design-candidate-review`／`tei three-element rea-intake`／`tei db-introspect`）を名指すところまで実装した。**新しい候補型・第二のレビュー票は作らない**。`owner`は参照であって回答ではなく、`doesNotCarry`が「この参照が引き受けないもの」を明示する。実際に候補を流し込んで受理する経路は未実装。
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
-5. **設計資料からのモデル構築**：本切片はDBとWorldだけを突き合わせる。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
+5. **設計資料からのモデル構築**：外部Evidenceの添付（`AttachExternalEvidence`）まで実装した。`reacandidate`の候補集合を観測済みの表ごとに`none`／`present`／`ambiguous`で添え、`unmatched`で観測に無い表を指す候補を報告する。**外部候補は採用状態もゲートも変えない**（試験で不変を固定）。設計資料（`*.tei.md`）と既存ソースの解析を実際に流し込む経路は未実装。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
 
 ## 7. 停止条件
 
