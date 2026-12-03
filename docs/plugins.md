@@ -59,7 +59,7 @@ TEIでは、プラグインを業務上の意味を表す最小単位とはせ�
 
 ### 利用方法
 
-- `DialectRegistry` から `postgres` / `sqlite` / `mysql` を取得できます。
+- `DialectRegistry` から `postgres` / `sqlite` を取得できます。**`mysql` は既定の registry には登録されません** — `internal/database/sqlgen/mysql` に adapter は在りますが、`NewDialectRegistry` が選ぶのは PostgreSQL と SQLite だけで、MySQL を使うには呼出し側が `Register` する必要があります（`SampleMySQLPlugin.Register` がその形を示します）。移行SQLの描画も PostgreSQL 以外を明示的に拒否します（#2561）。**この文は `TestTheDefaultRegistryRegistersExactlyPostgresAndSQLite` が機械で照合します。**
 - 各 adapter は `PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` を提供し、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。
 
 ### 拡張方法
