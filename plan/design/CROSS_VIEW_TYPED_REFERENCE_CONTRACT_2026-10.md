@@ -323,7 +323,7 @@ PR #1139がmainへ統合された後、現行`modelref.Impact`を再点検した
 
 共通参照機構を受理機構とは別に設計しているため、型付き参照の試験だけでは「提案→検証→受理→Source更新→再読み込み」の間にIDと出典が保持される保証にならない。逆に、Shared Acceptanceの既存テストだけでは `modelref.Key{Scope,Subject}` とSource Indexとの同時整合が検証されていなかった。
 
-`tools/reference-shared-acceptance/modelref_identity_lineage_test.go`を追加した。既存の `scratchWorkspaceBeforeSecondApplication`、`unitPriceCandidate`、`takeSnapshot`、`acceptViaCLI`、`decisionsOf`を利用し、受理経路を複製しない。
+`tools/sharedacceptance/modelref_identity_lineage_test.go`を追加した。既存の `scratchWorkspaceBeforeSecondApplication`、`unitPriceCandidate`、`takeSnapshot`、`acceptViaCLI`、`decisionsOf`を利用し、受理経路を複製しない。
 
 検証シナリオは次のとおり。
 
@@ -342,7 +342,7 @@ PR #1139がmainへ統合された後、現行`modelref.Impact`を再点検した
 
 旧資産取り込みとTEI受理後の識別子追跡を、独立した二つの検証だけで済ませると、どちらのSourceから得た根拠で、どのReviewを経て、どの意味IDが受理されたかが失われる。
 
-`tools/reference-shared-acceptance/modelref_rmt_lineage_test.go`に、既存の`reference-xead-source-adapter`を**実際に起動して生成するSource Token**を使い、受理前からDecision Indexまでを追う試験を追加した。
+`tools/sharedacceptance/modelref_rmt_lineage_test.go`に、既存の`reference-xead-source-adapter`を**実際に起動して生成するSource Token**を使い、受理前からDecision Indexまでを追う試験を追加した。
 
 1. 一時複製したReference Workspaceの既存型付きID（Data）とSource Index定義を読み、受理前には追加Validationが存在しないことを確認する。
 2. 独立した合成X-TEA XMLを実Source Adapterで読み、Artifact digest、mapping契約の指紋、元Source要素に結び付くTokenを得る。手書きの注記を根拠の代わりにしない。
@@ -389,7 +389,7 @@ PR #1139がmainへ統合された後、現行`modelref.Impact`を再点検した
 
 #1301の統合試験では、出典Token・Review・Decision・新しい型付き定義を同じ試験で個別に確認した。しかし、**保存後のDecision Indexから読み直した記録**と現在のSource revision・Source Indexを突き合わせる、再利用可能な一つの検証口はまだなかった。記録上のDecisionを単独で信用すると、後日のSource変更や受理対象のすり替えを見落とす。
 
-`tools/reference-shared-acceptance/modelref_rmt_lineage.go`に、読み取り専用の`traceRMTIdentityAcrossAcceptance`を加える。X-TEAの元要素の意味を推論するものではなく、既存の公開されている各判定を厳密に結合する試験用・参照用の監査関数である。
+`tools/sharedacceptance/modelref_rmt_lineage.go`に、読み取り専用の`traceRMTIdentityAcrossAcceptance`を加える。X-TEAの元要素の意味を推論するものではなく、既存の公開されている各判定を厳密に結合する試験用・参照用の監査関数である。
 
 - **出典**：`rmtlink.Verify`が元資料の指紋、Source Token、候補・Review指紋と変更対象を結んでいることを確認する。意味相関の状態は常に`proposed`・`unresolved`。
 - **決定**：Workspace内のDecision記録を現在のソースに照合する既存`loadDecisionRecords`を用い、一意なCandidate/Reviewの組が`accepted`であること、保存した出典根拠が一致すること、記録のSource書込みがなお`intact`であることを確認する。`Origin.Kind=ai`は提案の発信元にすぎず、決定主体の資格とはみなさない。

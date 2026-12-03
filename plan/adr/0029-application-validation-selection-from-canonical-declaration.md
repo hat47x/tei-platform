@@ -106,7 +106,7 @@ Previewは、Validationが追加または変更されたとき（削除は対象
 ### 増える負担・制約
 
 - 既存の`order_entry`のApplication sourceが変わります。`reference/world.json`も再生成されます。`Validations`は`omitempty`のため、確認できた範囲で変わるのは`order_entry`の`validations`だけで、宣言を持たない`repair_intake`は変わりません。現在のShared Acceptance Boundaryは、既存のapplication.teiを編集するoperationを持ちません（`add-application`は新しいapplication.teiの追加だけです）。そのため、受理（explicit human Acceptance decision）には、既存Applicationへ`uses validation`を加えるoperationの追加が先に要ります。
-- Previewのunresolved codeを`APPLICATION_VALIDATION_SELECTION_NOT_DECLARED`へ改めると、旧codeを期待する`tools/reference-shared-acceptance/boundary_test.go`、`tools/internal/changeanalysis/analysis_test.go`、`tools/reference-shared-acceptance/README.md`も更新が要ります。
+- Previewのunresolved codeを`APPLICATION_VALIDATION_SELECTION_NOT_DECLARED`へ改めると、旧codeを期待する`tools/sharedacceptance/boundary_test.go`、`tools/internal/changeanalysis/analysis_test.go`、`tools/reference-shared-acceptance/README.md`も更新が要ります。
 - Gate B / Gate CのEvidenceは、それぞれのexact revision（`R = e5231839…` / `T = 0ba87a4e…`）へ紐づく歴史的Evidenceです。この変更後のworkspaceを、旧baselineと同じものとして読み替えません。
 - Gate Cのarchitecture conformance tool（`tools/reference-first-web-target-architecture-evidence`）は、`R`から`T`の間で`reference/workspace`と`reference/world.json`が変わらないことを要求し、変わると後継Handoverが必要として停止します。この変更を含む`main`では、そのtoolを旧`R`に対して再実行できません。再実行する前に、後継のHandover Baselineを立てる判断が要ります。
 - 確認用Scenarioのtest（`submit_order_gate_scenario_test.go`、`submit_order_observation_scenario_test.go`、`gate_b_*_scenario_test.go`、`final_gate_b_scenario_test.go`。`gate_b_unified_scenario_test.go`は一覧を引数ではなくloopに直書きしています）と第一Web Targetの評価対象は、一覧を引数・直書きから、Resolverの入口へ移す変更が入ります。Evidence auditの期待値（Validation 2件、最初の不成立で停止）は変えません。

@@ -421,7 +421,7 @@ Shared Acceptance の `accept` は、評価開始前に同じWorkspaceの`.tei-a
 ## 検証
 
 ```bash
-go test ./tools/reference-shared-acceptance -count=1
+go test ./tools/sharedacceptance -count=1
 ```
 
 testはGate B / Gate Cのbaselineを変更せず、`reference/workspace`のscratch copyだけを使います。最初のtestは、scratch copyから得たCanonical Worldが`reference/world.json`とbyte単位で一致すること（実際のReferenceで試していること）を確認します。

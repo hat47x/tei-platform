@@ -90,7 +90,7 @@ go vet ./tools/reference-critical-lowering
 go test -count=1 ./tools/reference-critical-lowering
 
 expect_test_pass TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection \
-    go test -count=1 -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$' ./tools/reference-shared-acceptance
+    go test -count=1 -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$' ./tools/sharedacceptance
 
 expect_test_pass TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList \
     go test -count=1 -run '^TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList$' ./tools/reference-first-web-target

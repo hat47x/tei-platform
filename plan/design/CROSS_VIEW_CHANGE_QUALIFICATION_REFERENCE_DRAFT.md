@@ -13,7 +13,7 @@
 - `internal/validation/application_pattern.go`と`internal/validation/validation.go`: `ValidateApplicationPatterns`と`Validate`が正規モデル間の参照を検証します。`Diagnostic`だけでは根拠の由来や鮮度をすべて表せません。
 - `internal/knowledgecontext/builder_review.go`: `BuildBuilderReviewPlan`は視点をまたぐ確認を計画に含めますが、確認が実施された証拠にはなりません。
 - `internal/knowledgecontext/builder_review_handoff.go`: `ValidateBuilderReviewHandoff`は対象ごとの引継ぎを検査します。変更全体の整合性までは検証しません。
-- `tools/reference-shared-acceptance/main.go`: `attach-qualification`と`propose-qualified-reference-pattern`が既存の接続口です。正規情報の変更は、明示的な`accept`を通じて行います。
+- `tools/sharedacceptance/cli.go`: `attach-qualification`と`propose-qualified-reference-pattern`が既存の接続口です。正規情報の変更は、明示的な`accept`を通じて行います。
 
 ## 最小限の投影案（スキーマ未確定）
 

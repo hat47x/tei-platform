@@ -16,6 +16,7 @@ on:
       - reference/studio-authoring/bridge.mjs
       - reference/studio-authoring/cli.mjs
       - tools/reference-shared-acceptance/**
+      - tools/sharedacceptance/**
   workflow_dispatch:
 
 permissions:

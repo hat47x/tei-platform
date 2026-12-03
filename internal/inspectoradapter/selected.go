@@ -31,6 +31,10 @@ type Registration struct {
 	// This field is the only qualification for a current-Source read in this
 	// package; RuleDependencyRegistration carries the same Host declaration.
 	CurrentSourceInspect bool
+	// PlanRequiredCell is the selected member's one-cell Source change plan,
+	// bound by the Host to the same trusted root as Inspect. Nil means the
+	// selected Provider does not support the change.
+	PlanRequiredCell func(dataID, attributeID, expectedSnapshot string, required bool) (operations.RequiredCellPreview, error)
 }
 
 // Selected is the typed authoring-side Inspector invoked after existing
@@ -182,4 +186,47 @@ func (s *Selected) InspectAtSnapshot(subject sourceindex.Subject, expectedSnapsh
 		return operations.SubjectInspection{}, err
 	}
 	return value, nil
+}
+
+// ErrRequiredCellUnsupported is returned when the selected Provider offers no
+// one-cell Source change plan, or cannot read the current Source.
+var ErrRequiredCellUnsupported error = requiredCellUnsupported{}
+
+type requiredCellUnsupported struct{}
+
+func (requiredCellUnsupported) Error() string {
+	return "selected Inspector does not support required-cell planning"
+}
+
+// RequiredCellUnsupported lets a Host classify the refusal without importing
+// this package.
+func (requiredCellUnsupported) RequiredCellUnsupported() bool { return true }
+
+// ProviderIdentity names the selection this service was bound to. It is the
+// Host's registration, not an attestation of executable bytes.
+func (s *Selected) ProviderIdentity() (providerID, artifactDigest string) {
+	if s == nil {
+		return "", ""
+	}
+	return s.core.providerID, s.core.artifactDigest
+}
+
+// PlanRequiredCellAtSnapshot asks the selected Provider, under the same lease
+// and Host guard as Inspect, for a one-cell plan at the caller's snapshot.
+// A Provider that cannot read the current Source, or offers no plan, is
+// refused with ErrRequiredCellUnsupported; no other Reader is substituted.
+// The plan is still not a Review, an Accept, or a Writer Grant.
+func (s *Selected) PlanRequiredCellAtSnapshot(dataID, attributeID, expectedSnapshot string, required bool) (operations.RequiredCellPreview, error) {
+	if s == nil || !s.core.available() {
+		return operations.RequiredCellPreview{}, errors.New("inspector selected service unavailable")
+	}
+	if !s.registration.CurrentSourceInspect || s.registration.PlanRequiredCell == nil {
+		return operations.RequiredCellPreview{}, ErrRequiredCellUnsupported
+	}
+	lease, err := s.core.acquire()
+	if err != nil {
+		return operations.RequiredCellPreview{}, err
+	}
+	defer lease.Release()
+	return s.registration.PlanRequiredCell(dataID, attributeID, expectedSnapshot, required)
 }
