@@ -31,6 +31,25 @@ func TestRosterLineUpdateScopeRequiresItsOwnWriteContract(t *testing.T) {
 		t.Fatalf("course control scope = %+v", course.UpdateScope)
 	}
 
+	// The grade is present in the typed read model. The missing write scope
+	// must not be explained away by a missing attribute or persistence mapping.
+	read, err := operations.BuildOperationContract(loaded.World, "courses", "courses.read.school.roster_line")
+	if err != nil {
+		t.Fatalf("derive roster line read contract: %v", err)
+	}
+	gradeFound := false
+	for _, field := range read.Outputs {
+		if field.Attribute == "school.roster_line.grade" {
+			if field.Type != "std.decimal" {
+				t.Fatalf("unexpected grade type: %+v", field)
+			}
+			gradeFound = true
+		}
+	}
+	if !gradeFound {
+		t.Fatal("read contract lost the grade attribute")
+	}
+
 	const operation = "courses.update.school.roster_line"
 	contract, err := operations.BuildOperationContract(loaded.World, "courses", operation)
 	if err != nil {
