@@ -27,6 +27,18 @@ const (
 	commandObservedSchemaRead = "tei db-introspect"
 )
 
+// OwnerCommands returns every command this package can name as an owner, in
+// report order. It exists so a caller-side test can check each one against the
+// real CLI catalogue: a handoff to a command that was renamed or never existed
+// is worse than no handoff, and this package cannot see the catalogue itself.
+func OwnerCommands() []string {
+	return []string{
+		commandKnowledgeDataDesignReview,
+		commandThreeElementReaIntake,
+		commandObservedSchemaRead,
+	}
+}
+
 // ownerForStep returns the existing surfaces that carry one next step. An empty
 // result means this package has nothing to hand off: the step is either done or
 // undecidable, and naming a surface would imply work that does not exist.
