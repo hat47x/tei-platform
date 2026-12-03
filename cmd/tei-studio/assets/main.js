@@ -311,11 +311,12 @@ function renderOperationForm(plan, output = operationsOutput) {
 
   const table = document.createElement("table");
   const head = document.createElement("tr");
-  for (const label of ["項目", "表示名", "契約の記述", "必須", "参照のみ", "値域"]) text(head, "th", label);
+  for (const label of ["項目", "定義ID", "表示名", "契約の記述", "必須", "参照のみ", "値域"]) text(head, "th", label);
   table.appendChild(head);
   for (const field of plan.fields) {
     const row = document.createElement("tr");
     text(row, "td", field.name);
+    text(row, "td", field.attribute || "—");
     text(row, "td", field.label);
     text(row, "td", describeField(field));
     text(row, "td", field.required ? "必須" : "");
