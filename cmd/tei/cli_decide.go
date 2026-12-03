@@ -44,7 +44,18 @@ func runDecideCommand(workspacePath, operatorID, values string, format string, o
 		return err
 	}
 	if format == "json" {
-		return writeDecisionJSON(out, decision, inference)
+		_, emitErr := emitResult(out, resultEnvelope("decide", "", decisionReport{
+			Operator: string(decision.Operator),
+			File:     decision.File,
+			Outcome:  string(inference.Outcome),
+			Row:      inference.Row,
+			Answer:   inference.Answer,
+			Rows:     inference.Rows,
+			Missing:  inference.Missing,
+			Unread:   inference.Unread,
+			Reasons:  decideReasonReports(inference.Reasons),
+		}), 0)
+		return emitErr
 	}
 	writeDecisionText(out, decision, inference)
 	return nil

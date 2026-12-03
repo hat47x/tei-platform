@@ -119,11 +119,23 @@ func runDecisions(t *testing.T, root string, args ...string) (int, decisionsJSON
 	if err != nil {
 		t.Fatalf("decisions: %v", err)
 	}
+	var envelope struct {
+		SchemaVersion string        `json:"schemaVersion"`
+		OK            bool          `json:"ok"`
+		Result        decisionsJSON `json:"result"`
+	}
 	var report decisionsJSON
 	if code == 0 {
-		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
 			t.Fatalf("%v: %s", err, &out)
 		}
+		if got, want := envelope.SchemaVersion, "tei.cli.decisions/v0"; got != want {
+			t.Fatalf("schemaVersion = %q, want %q", got, want)
+		}
+		if !envelope.OK {
+			t.Fatalf("the envelope is not ok: %s", &out)
+		}
+		report = envelope.Result
 	}
 	return code, report, out.String()
 }

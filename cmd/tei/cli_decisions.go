@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -39,11 +38,7 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 	}
 	report := buildDecisionsReport(loaded, decisions)
 	if format == "json" {
-		encoded, err := json.MarshalIndent(report, "", "  ")
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(out, string(encoded))
+		_, err := emitResult(out, resultEnvelope("decisions", "", report), 0)
 		return err
 	}
 	writeDecisionsText(out, report)

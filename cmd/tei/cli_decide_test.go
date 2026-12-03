@@ -129,11 +129,23 @@ func runDecide(t *testing.T, root, operator, values string) (int, decideReport) 
 	if err != nil {
 		t.Fatalf("decide: %v", err)
 	}
+	var envelope struct {
+		SchemaVersion string       `json:"schemaVersion"`
+		OK            bool         `json:"ok"`
+		Result        decideReport `json:"result"`
+	}
 	var report decideReport
 	if code == 0 {
-		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
 			t.Fatalf("%v: %s", err, &out)
 		}
+		if got, want := envelope.SchemaVersion, "tei.cli.decide/v0"; got != want {
+			t.Fatalf("schemaVersion = %q, want %q", got, want)
+		}
+		if !envelope.OK {
+			t.Fatalf("the envelope is not ok: %s", &out)
+		}
+		report = envelope.Result
 	}
 	return code, report
 }
