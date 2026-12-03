@@ -84,7 +84,7 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 ## 5. 独立した期待値と試験
 
-試験は**45件**です（1・2例目30件、3例目15件。うち上流照合3件はチェックアウトがある環境でのみ走り、無ければskip）。期待値は、エクスポート文書・fixture・写した上流fixtureを読んで手で決め、実装を動かして写していません。実際に4回、手で書いた期待が誤っていて試験が落ちました。
+試験は**49件**です（1・2例目30件、3例目19件。うち上流照合3件はチェックアウトがある環境でのみ走り、無ければskip）。期待値は、エクスポート文書・fixture・写した上流fixtureを読んで手で決め、実装を動かして写していません。実際に4回、手で書いた期待が誤っていて試験が落ちました。
 
 - 1回目：presence規則で「値が無い」を`undecided`と書いたが、製品の答えは`not-satisfied`だった。**値が無いことは「値がある」を反証する**ので、製品が正しく、こちらの期待が誤りだった。
 - 2回目：findingの並び順を文書順と書いたが、subject順が正しかった。
@@ -136,7 +136,7 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 ## 8. 実施済み・未実施（NOT RUN）
 
-実施したことは、Workspaceの作成と`tei validate`（2 Workspace。1つは宣言49件、3例目は宣言25件）、`operator`＋`rule`＋例の表の製品照合（行集合の例3件を含む）、Unity形・Unreal形のエクスポート2件、遷移fixture 4件、run fixture 3件、**実在Godotゲームのテストfixture 4件**（SHA-256固定）、**45件のGo試験**（上流照合3件を含む）、変異試験、`go test ./tools/repository-plan-check`です。
+実施したことは、Workspaceの作成と`tei validate`（2 Workspace。1つは宣言49件、3例目は宣言25件）、`operator`＋`rule`＋例の表の製品照合（行集合の例3件を含む）、Unity形・Unreal形のエクスポート2件、遷移fixture 4件、run fixture 3件、**実在Godotゲームのテストfixture 4件**（SHA-256固定）、**49件のGo試験**（上流照合3件を含む）、変異試験、`go test ./tools/repository-plan-check`です。
 
 未実施は次のとおりです。Unity／Unreal／Godotの起動、実ビルドからのエクスポート抽出、実ゲームでの運用、性能測定、エンジン側の規則との一致確認、**写したfixtureと上流の現在の内容との再照合**、C#／Blueprint／GDScript／C++生成、CI必須検査への接続、独立レビューアによる再検証、本節の判断事項の決定。
 

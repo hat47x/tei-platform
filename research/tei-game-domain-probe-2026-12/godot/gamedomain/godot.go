@@ -19,22 +19,21 @@ import (
 	"sort"
 )
 
-// StopReasons are the values the game's step scheduler writes into a step
-// result's stop_reason field, as its runner asserts on them:
-// tests/bot_step_scheduler_runner.gd:180,197 ("outcome"), :235,272
-// ("requested"), :238,290 ("error"), :260 ("event").
+// StopReasons are the values the step scheduler accepts for a step result's
+// stop_reason, read from its own constant:
+// tools/dev/experiments/bot_step_scheduler.gd:15
+// `const STOP_REASONS: Array[StringName] = [&"requested", &"event", &"outcome", &"error"]`.
 //
-// This is "the four values this runner asserts on", not "every stop reason the
-// game has". The same repository uses other stop_reason values for effort
-// summaries (tests/effort_runner.gd:346: "budget", plus
-// "approach_interrupted", "too_tired_to_climb" and others). Whether those reach
-// a step observation is not something this probe establishes.
+// An earlier version of this comment cited the runner's assertions
+// (tests/bot_step_scheduler_runner.gd). The constant is the stronger source: it
+// is what the scheduler refuses other values against, and a test can assert on a
+// subset of it without the enumeration being wrong.
 //
-// The step result's stop_reason is the runner's; this list is a copy of what
-// the runner asserts, and a copy can go stale. The probe reports an unlisted
-// value rather than refusing it, because the runner may have gained a reason
-// this copy does not know.
-var StopReasons = []string{"outcome", "requested", "error", "event"}
+// The game has other stop_reason values elsewhere: effort summaries write
+// "budget", "approach_interrupted", "too_tired_to_climb" and others
+// (tests/effort_runner.gd:346). Those are a different field on a different
+// record; whether they reach a step observation is not established here.
+var StopReasons = []string{"requested", "event", "outcome", "error"}
 
 // HostKinds are the host kinds the scenario validator accepts, read from its
 // own refusal list:
