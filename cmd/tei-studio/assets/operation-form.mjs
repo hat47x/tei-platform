@@ -90,6 +90,7 @@ export function planOperationSurface(surface) {
   if (!surface || typeof surface !== "object") {
     return {ok: false, problems: ["MISSING_SURFACE"], targets: [], gaps: [], summary: null, limits: []};
   }
+  if (valueOf(surface.effect) !== "read-only") problems.push("SURFACE_CLAIMS_EFFECT");
   const operations = Array.isArray(surface.operations) ? surface.operations : [];
   const gaps = Array.isArray(surface.gaps) ? surface.gaps : [];
 
