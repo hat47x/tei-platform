@@ -29,9 +29,10 @@ type threeElementDiffArgs struct {
 
 // threeElementMergeArgs is the grammar of `tei three-element merge`.
 type threeElementMergeArgs struct {
-	base   string
-	ours   string
-	theirs string
+	base                    string
+	ours                    string
+	theirs                  string
+	expectedBaseFingerprint string
 }
 
 // threeElementREACandidatesArgs is the grammar of `tei three-element rea-candidates`.
@@ -83,6 +84,8 @@ func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.Fl
 	fs.StringVar(&a.base, "base", "", "path to the common ancestor model JSON")
 	fs.StringVar(&a.ours, "ours", "", "path to our model JSON")
 	fs.StringVar(&a.theirs, "theirs", "", "path to their model JSON")
+	fs.StringVar(&a.expectedBaseFingerprint, "expected-base-fingerprint", "",
+		"fingerprint of the base version the caller read; a moved base is refused")
 	return fs
 }
 
