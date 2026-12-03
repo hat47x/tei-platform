@@ -171,6 +171,30 @@ func main() {
 		}
 		return
 	}
+	if command == "decisions" {
+		// Listing the decisions of a Workspace is read-only and needs no
+		// World-wide preparation: the command reads its Workspace itself.
+		code, err := runDecisionsCommandLine(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "decide" {
+		// Applying one decision table to one record is read-only and needs no
+		// World-wide preparation: the command reads its Workspace itself.
+		code, err := runDecideCommandLine(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
@@ -269,6 +293,9 @@ func main() {
 	// cannot be sent.
 	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
+	// The storage correspondence is answered for one standard type or, with a
+	// Workspace, for every attribute it declares; the two are not combined.
+	stdTypeFlag := fs.String("std-type", "", "type-storage: one standard type (std.date, std.money, ...) to show instead of the whole correspondence")
 	artifactCheck := fs.Bool("check", false, "artifacts: fail when the set is inconsistent")
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
 	periodStates := fs.String("period-states", "", "periods: period=state pairs, comma separated")
@@ -310,6 +337,8 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
+	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
+	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
@@ -371,6 +400,15 @@ func main() {
 	if command == "plugin-package-adoption" {
 		code, err := pluginPackageAdoptionJSON(os.Stdout, *pluginPackageVerifyPath,
 			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-switch" {
+		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
+			*workspacePath, *worldPath, *environmentID, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -590,6 +628,16 @@ func main() {
 		}
 		return
 	}
+	if command == "settings-sheets" {
+		code, err := settingsSheetsJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "plugin-inventory" {
 		code, err := pluginInventoryJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginInventoryID, *pluginInventoryDiagnose, fs.NArg())
 		if err != nil {
@@ -743,8 +791,16 @@ func main() {
 		}
 		return
 	}
-	if isResultEnvelopeCommand(command) {
+	if isResultEnvelopeCommand(command) && command != "adoption-plan" {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
+		//
+		// adoption-plan is excluded: it is an envelope command, but its arguments
+		// are -workspace/-observed/-aspect rather than the shared
+		// -workspace/-world/-environment set this router serves, so it has its
+		// own dispatch below. Letting the router take it answered
+		// `unsupported command adoption-plan` from the router's default case,
+		// which made the command unreachable from the real binary while the
+		// unit tests, which call adoptionPlanJSON directly, stayed green.
 		environmentSpecified := false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "environment" {
@@ -812,6 +868,15 @@ func main() {
 	}
 	if command == "provider-capabilities" {
 		if err := runProviderCapabilitiesCommand(*artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if command == "type-storage" {
+		// The correspondence is answered without a Workspace, so this dispatch
+		// sits before the exactly-one-of check the other commands share.
+		if err := runTypeStorageCommand(*workspacePath, *stdTypeFlag, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

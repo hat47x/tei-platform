@@ -1627,6 +1627,60 @@
         "category",
         "id"
       ]
+    },
+    {
+      "id": "changeImpact",
+      "name": "Change impact projection",
+      "description": "ImpactAnalysis: SubjectId and SubjectKind echoed from the question, Impacts as the declared references around it, EmptyMeans when the list is empty, NotCovered and AuthorityLimits. ModelChangeImpact is one edge: Impact is one of relation, cross-reference, crud-definition, operation, invoke or activity, and Direction says whether the reported element is referenced-by the subject or references it.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "impacts",
+          "name": "Impacts",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "subjectKind",
+        "subjectId"
+      ]
     }
   ],
   "functionElements": [
@@ -1857,6 +1911,22 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "impact",
+      "name": "three-element impact",
+      "type": "cli-subcommand",
+      "description": "Impact: the declared references that name one subject, with the direction each declaration carries, plus what the projection does not judge.",
+      "operations": [
+        {
+          "dataId": "changeImpact",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -1883,7 +1953,8 @@
             "merge",
             "reaIntake",
             "reaCandidates",
-            "reaCompare"
+            "reaCompare",
+            "impact"
           ]
         }
       ]
@@ -1992,6 +2063,15 @@
       "toKind": "data",
       "toId": "candidateSet",
       "directed": true
+    },
+    {
+      "id": "xref-impact-result",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "impact",
+      "toKind": "data",
+      "toId": "changeImpact",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -2041,6 +2121,13 @@
       "id": "crud-rea-compare-set",
       "functionId": "reaCompare",
       "dataId": "candidateSet",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-impact",
+      "functionId": "impact",
+      "dataId": "changeImpact",
       "read": true,
       "source": "declared"
     }
