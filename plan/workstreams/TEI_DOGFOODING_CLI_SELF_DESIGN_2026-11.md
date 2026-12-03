@@ -5203,6 +5203,58 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**
 
+## 136. 第135ラウンド（2026-12-03）: 自分を赤くした2つのチェックは、どちらも main で赤い
+
+PR [#6781](https://github.com/hat47x/tei-platform/pull/6781) が赤い。**自分の変更を疑う前に、main が同じように赤いかを測った。** 生出力は[第135ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND135_RED_CHECKS_ARE_MAIN_2026-12-03/README.md)にある。
+
+### 赤いチェック1: `repository-health` — 私の変更に由来するが改善
+
+```text
+diagnostic_code_coverage_test.go:75: SAVE_PG_DELETE_ON_CREATE has no test that mentions it
+... 13件
+```
+
+**clean main `1c08f220a` で 28件、PR head で 13件。** このチェックは**main でも赤く**、私の PR は 28 → 13 に減らしたが 0 にはできていない。**許可リストのラチェットが上限5を強制し main は既に5件のため、13件を追記して緑にすることは構造的にできない。**
+
+### 赤いチェック2: `postgres-suites` — 私の変更とは無関係、main で赤い
+
+```text
+$ gh run list --workflow tei-postgres-unrun-suites-ci.yml --limit 12
+    failure      fix/saveunit-diagnostic-codes
+    failure      main
+    failure      main
+```
+
+**main の run が2件とも `failure`。** 私のブランチの `failure` はその並びに含まれるだけである。
+
+この workflow の「SKIPとFAILの検証」ステップは、**実 PostgreSQL を要する試験が DSN を与えたのに SKIP した**場合と **FAIL した**場合に落とす。**main で赤いということは、この門が main の時点で既に鳴っている**ということである。私の追加試験は**DB を一切使わない**ので、この門には触れない。
+
+### 重複作業の発見
+
+並行セッションが同じ問題に着手していた。
+
+| PR | 減らした量 |
+| --- | --- |
+| [#6800](https://github.com/hat47x/tei-platform/pull/6800) | 28 → 26（2件） |
+| **[#6781](https://github.com/hat47x/tei-platform/pull/6781)（本ラウンドの作業）** | **28 → 13（15件）** |
+
+**両方とも許可リストは増やしていない。** 両 PR に相互参照のコメントを残した。
+
+### #6713 の解消を確認して close
+
+前ラウンドの PR [#6740](https://github.com/hat47x/tei-platform/pull/6740) が **merge `6c0b4a99c` で統合済み**。main で `builder_review.go` の fold・`context.go` の Context field・試験ファイル・証拠・計画 §134 のすべてを確認し、[#6713](https://github.com/hat47x/tei-platform/issues/6713) を close した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「自分の PR が赤いとき、まず main が赤いかを見る」を実行した回**である。**2つの赤のうち1つは私の変更に由来するが改善であり、もう1つは main 由来で私の変更とは無関係**だった。
+
+**「赤い＝自分のせい」と決め込むと、main の不備を直す代わりに自分の変更を歪めることになる。** 逆に「赤い＝main のせい」と決め込むと、28 → 13 の改善を緑と偽ることになる。**両方を実測で切り分けた。**
+
+
 ## 137. 第136ラウンド（2026-12-03）: 「宣言されている」を確かめる試験は「到達できる」を保証しない（変異試験で証明）
 
 3つのセッションが同じ `SAVE_PG_*` 未被覆問題（[#6758](https://github.com/hat47x/tei-platform/issues/6758)）に着手していた。[#6804](https://github.com/hat47x/tei-platform/pull/6804) が「試験を足して緑にする」と主張していたため、**その試験が実際に何を保証するかを変異試験で測った。** 生出力は[第136ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND136_TAUTOLOGICAL_CODE_TEST_2026-12-03/README.md)にある。
