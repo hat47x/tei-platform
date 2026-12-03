@@ -31,6 +31,9 @@ func TestOperationFormIsAConsumerOfTheContract(t *testing.T) {
 		t.Fatalf("fields=%+v", form.Fields)
 	}
 	for _, field := range form.Fields {
+		if field.Attribute != core.CanonicalID("sales.customer."+string(field.Name)) {
+			t.Fatalf("field %s lost canonical identity: %s", field.Name, field.Attribute)
+		}
 		if field.Label == "" {
 			t.Fatalf("field %s has no label", field.Name)
 		}
