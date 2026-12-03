@@ -20,11 +20,7 @@ npm install
 npx tsc -p .
 ```
 
-言語クライアント本体（`vscode-languageclient`）は、このリポジトリの依存に加えていません。拡張を実際に使うときは、同じディレクトリで次を入れてください。入っていない場合、拡張は起動時にその旨をエラーとして表示し、サーバを起動しません（黙って空の結果を返しません）。
-
-```bash
-npm install vscode-languageclient
-```
+`vscode-languageclient` は依存に含めています。`node_modules/` と `out/` は追跡しません。
 
 ### 3. 設定する
 
@@ -48,7 +44,25 @@ code --extensionDevelopmentPath=<このディレクトリ> <Workspace>/semantic/
 
 ## 実測した範囲（E1）
 
-`e1_editor_check.py` が、実在の `code` バイナリに対して次を確かめます。
+二つの検査を、実在の `code`（1.148.0）バイナリに対して実行します。
+
+### その1：拡張がエディタ内で**起動する**（`e1_activation_check.py`）
+
+隔離した user-data / extensions ディレクトリで実エディタを起動し、`.tei` ファイルを開き、**エディタ自身が書くログ**から起動を確認します。
+
+```text
+server built: tei-lsp.exe
+log lines mentioning the extension: 1
+    2026-12-04 01:59:09.141 [info] ExtensionService#_doActivateExtension hat47x.tei-readonly-lsp, startup: false, activationEvent: 'onLanguage:tei'
+activation lines: 1
+extension-host errors: 0
+PASS: VS Code activated hat47x.tei-readonly-lsp on a .tei file
+      (activationEvent: 'onLanguage:tei') with no extension-host error
+```
+
+`activationEvent: 'onLanguage:tei'` は、`.tei` を開いたことで拡張が実際に有効化されたという**エディタ側の記録**です。判定はこのログ行で行い、推測しません。`vscode-languageclient` が出す `url.parse()` の DeprecationWarning は、拡張の読み込み失敗ではないため除外しています（含めると毎回誤検知になる）。
+
+### その2：拡張が解決するコマンドが**答える**（`e1_editor_check.py`）
 
 ```text
 stage A: code --list-extensions exit: 0
@@ -59,16 +73,17 @@ server exit: 0 | initialize answered: True | diagnostics: 1
 PASS
 ```
 
-- **stage A**：実VS Codeが拡張パッケージを受け付け、起動できること。隔離した user-data / extensions ディレクトリで実行し、ホストの設定を汚さない。
+- **stage A**：実VS Codeが拡張パッケージを受け付け、起動できること。
 - **stage B**：拡張が実際に解決する起動コマンド（`src/command.ts` の `resolveServerOptions` を同じTypeScriptからコンパイルしたもの）を**そのまま実行**し、`initialize` に答え、構文エラーのあるファイルに対して**位置付きの診断**を返すこと。診断0件で通らないよう、入力には意図的にパースエラーを入れてある（きれいなWorkspaceだと「診断の経路が壊れていても0件で通る」ため）。
 
-この検査で**実際にバグを1件見つけて直しました**。`go run ./tools/...` はカレントディレクトリからパッケージを解決するため、cwdにWorkspaceを渡すとサーバが起動しませんでした。チェックを入れる前は「コマンド文字列がそれらしい」だけで通っていました。修正後は `sourceRoot`（リポジトリ）をcwdにし、`command.ts` の試験でも `cwd != workspace` を固定しています。
+### この検査が見つけて直したバグ
+
+`go run ./tools/...` はカレントディレクトリからパッケージを解決するため、cwdにWorkspaceを渡すとサーバが起動しませんでした。チェックを入れる前は「コマンド文字列がそれらしい」だけで通っていました。修正後は `sourceRoot`（リポジトリ）をcwdにし、`command.ts` の試験でも `cwd != workspace` を固定しています。
 
 ## 確かめていないこと
 
-- **画面に診断が描画されること**。stage Aは拡張の受け付けと起動までで、VS CodeのUIを目視・自動操作していません。診断が出ることは、拡張が解決するコマンドとサーバの応答で確かめています。
+- **画面に診断が描画されること**。拡張がエディタ内で起動したこと（エディタのログ）と、拡張が解決するコマンドが位置付きの診断を返すこと（stdio）は確かめた。**その診断がVS CodeのUIに実際に表示されることは、画面を見ていないため未確認**である。
 - **段階E2（改名・Code Action・未保存バッファの診断）**。このクライアントは読み取り専用で、サーバも書込みを持ちません。
-- **`vscode-languageclient` を入れた状態での実接続**。この環境では依存を追加しておらず、拡張は同梱が無いことを検出して明示的に止まります。
 - **UTF-16でしか話せないクライアントとの整合**。サーバは `positionEncoding: "utf-8"` を宣言します。宣言を尊重しないクライアントでは非ASCII行で位置がずれ、その場合は未検証です。
 - **Eclipse LSP4E等、VS Code以外のクライアント**。
 - **製品採用**。これは入口の最小形を実測するための参照実装です。
@@ -78,7 +93,8 @@ PASS
 ```bash
 npx tsc -p .
 node --test extension.test.mjs
-python e1_editor_check.py
+python e1_editor_check.py       # stage A/B: 実エディタが受け付け、解決コマンドが答える
+python e1_activation_check.py   # 実エディタ内で拡張が起動する（ログで判定）
 ```
 
 `extension.test.mjs` は10件で、VS Codeを起動せずに次を固定します。
@@ -95,4 +111,5 @@ python e1_editor_check.py
 | `src/command.ts` | 純粋関数（起動コマンドの解決、位置の単位変換）。VS Codeに依存しない |
 | `src/extension.ts` | VS Codeへの配線。`vscode` を import するため単体試験の対象外 |
 | `extension.test.mjs` | `src/command.ts` の試験 |
-| `e1_editor_check.py` | 実 `code` バイナリに対するE1検査 |
+| `e1_editor_check.py` | 実 `code` バイナリが拡張を受け付けること、解決コマンドが診断を返すこと |
+| `e1_activation_check.py` | 実エディタ内で拡張が起動したことをエディタのログで確認する |
