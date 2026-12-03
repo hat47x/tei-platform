@@ -9,6 +9,13 @@ namespace bear
 // copied by hand into testdata/godot/ and their SHA-256 recorded, so a reader
 // can tell what was transcribed and can re-check it.
 
+// The schema label the scenario validator compares against. Read from the
+// validator's own constant: tools/dev/experiments/bot_cli_host.gd:27
+// `const SCENARIO_SCHEMA: String = "bot-scenario-1"`.
+//
+// The source is the code that enforces the label, not a fixture that happens to
+// carry it. A fixture sample cannot tell a one-value enumeration from a
+// many-value one.
 type ScenarioSchema from std.code values { "bot-scenario-1" }
 // The host kinds the scenario validator accepts, read from its own refusal
 // list: tools/dev/experiments/bot_cli_host.gd:563 lists
@@ -27,18 +34,24 @@ type HostKind from std.code values {
     "live_stdio"
 }
 
-// Why a step stopped. The four values are the ones the step scheduler's runner
-// asserts on (tests/bot_step_scheduler_runner.gd:180,197,235,238,260,272,290).
-// This is NOT every stop reason the game has: the same repository uses "budget",
-// "approach_interrupted", "too_tired_to_climb" and others for effort summaries
-// (tests/effort_runner.gd:346). Whether those reach a step observation is not
-// established here. The runner is the owner of what it asserts; this is a copy,
-// and a copy can go stale.
+// Why a step stopped. Read from the scheduler's own constant:
+// tools/dev/experiments/bot_step_scheduler.gd:15
+// `const STOP_REASONS: Array[StringName] = [&"requested", &"event", &"outcome", &"error"]`.
+//
+// The source is the code that decides which reason a step result carries, not
+// the runner's assertions about it. The runner asserts the same four values, and
+// an earlier version of this comment cited the runner; the constant is the
+// stronger source because it is what the scheduler refuses others against.
+//
+// The game has other stop_reason values elsewhere: effort summaries write
+// "budget", "approach_interrupted", "too_tired_to_climb" and others
+// (tests/effort_runner.gd:346). Those are a different field on a different
+// record, and whether they reach a step observation is not established here.
 type StopReason from std.code values {
-    "outcome"
     "requested"
-    "error"
     "event"
+    "outcome"
+    "error"
 }
 
 // One scenario the game's headless runner accepts. The declaration records the

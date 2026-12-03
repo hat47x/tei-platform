@@ -58,27 +58,55 @@ func TestCopiesStillMatchTheUpstreamRepository(t *testing.T) {
 	}
 }
 
-// The upstream facts the probe's declarations rest on, re-read from the game
-// rather than from a copy of it. A value the probe asserts on that is no longer
-// in the runner is a stale declaration, and this test says so.
-func TestUpstreamStillStatesTheStopReasonsTheProbeReliesOn(t *testing.T) {
+// The stop reasons the probe accepts are the values the scheduler's own
+// constant holds. This reads the constant and compares it with the probe's list,
+// rather than searching runner assertions for the strings: a test can assert on
+// a subset of an enumeration and still pass while the copy is wrong.
+func TestUpstreamSchedulerStillStatesTheStopReasonsTheProbeReliesOn(t *testing.T) {
 	root, ok := findUpstream()
 	if !ok {
 		t.Skipf("VS Bear Simulator checkout not reachable at %s; set VS_BEAR_REPO to re-check the declarations", root)
 	}
-	// The scheduler runner asserts on these four values; the probe's
-	// StopReasons copies them.
-	const runner = "tests/bot_step_scheduler_runner.gd"
-	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(runner)))
+	// The scheduler owns the values; the runner only asserts on some of them.
+	const scheduler = "tools/dev/experiments/bot_step_scheduler.gd"
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(scheduler)))
 	if err != nil {
-		t.Fatalf("read upstream %s: %v", runner, err)
+		t.Fatalf("read upstream %s: %v", scheduler, err)
 	}
-	body := string(raw)
-	for _, reason := range []string{"outcome", "requested", "error", "event"} {
-		needle := `stop_reason"]) == "` + reason + `"`
-		if !contains(body, needle) {
-			t.Fatalf("%s no longer asserts stop_reason == %q; the probe's enumeration is stale", runner, reason)
+	upstream, found := beargame.StopReasonListIn(string(raw))
+	if !found {
+		t.Fatalf("%s no longer states a STOP_REASONS constant the probe can read; the probe's copy is stale", scheduler)
+	}
+	if len(upstream) != len(beargame.StopReasons) {
+		t.Fatalf("scheduler accepts %d stop reasons %v; the probe states %d %v",
+			len(upstream), upstream, len(beargame.StopReasons), beargame.StopReasons)
+	}
+	for i, reason := range upstream {
+		if beargame.StopReasons[i] != reason {
+			t.Fatalf("scheduler accepts %v; the probe states %v", upstream, beargame.StopReasons)
 		}
+	}
+}
+
+// The schema label the probe declares is the label the validator compares
+// against, read from its own constant rather than from a fixture that carries it.
+func TestUpstreamScenarioSchemaStillMatchesTheProbe(t *testing.T) {
+	root, ok := findUpstream()
+	if !ok {
+		t.Skipf("VS Bear Simulator checkout not reachable at %s; set VS_BEAR_REPO to re-check the schema label", root)
+	}
+	const validator = "tools/dev/experiments/bot_cli_host.gd"
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(validator)))
+	if err != nil {
+		t.Fatalf("read upstream %s: %v", validator, err)
+	}
+	schema, found := beargame.ScenarioSchemaIn(string(raw))
+	if !found {
+		t.Fatalf("%s no longer states a SCENARIO_SCHEMA constant the probe can read", validator)
+	}
+	// The probe declares exactly one schema label.
+	if schema != "bot-scenario-1" {
+		t.Fatalf("validator states schema %q; the probe declares %q", schema, "bot-scenario-1")
 	}
 }
 
