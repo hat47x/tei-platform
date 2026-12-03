@@ -313,6 +313,8 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
+	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
+	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
@@ -374,6 +376,15 @@ func main() {
 	if command == "plugin-package-adoption" {
 		code, err := pluginPackageAdoptionJSON(os.Stdout, *pluginPackageVerifyPath,
 			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-switch" {
+		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
+			*workspacePath, *worldPath, *environmentID, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
