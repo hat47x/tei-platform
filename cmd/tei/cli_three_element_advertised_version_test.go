@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"tei/internal/threeelement"
 )
 
 // The discovery record advertises each subcommand's `output` schema version, and
@@ -63,6 +65,11 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		{"crud-snapshot", []string{"crud-snapshot", "-model", fixture}},
 		{"cross-reference", []string{"cross-reference", "-model", fixture}},
 		{"diff", []string{"diff", "-before", fixture, "-after", fixture}},
+		{"impact", []string{
+			"impact", "-model", fixture,
+			"-subject-id", "validationReport",
+			"-subject-kind", threeelement.ImpactSubjectKindData,
+		}},
 		{"merge", []string{"merge", "-base", fixture, "-ours", fixture, "-theirs", fixture}},
 		{"crud-cell", []string{
 			"crud-cell", "-model", fixture,

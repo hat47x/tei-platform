@@ -404,7 +404,6 @@ func main() {
 		code, err := pluginCatalogSearchJSON(os.Stdout, *workspacePath, *worldPath, plugin.CatalogSearchInput{
 			ID:               *pluginInventoryID,
 			Version:          *migrationVersion,
-			CompatibleMajor:  0,
 			CapabilityKind:   *catalogSearchCapabilityKind,
 			CapabilityID:     *catalogSearchCapabilityID,
 			Feature:          *catalogSearchFeature,
@@ -626,6 +625,16 @@ func main() {
 	}
 	if command == "workspace-files" {
 		code, err := workspaceFilesJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "settings-sheets" {
+		code, err := settingsSheetsJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
