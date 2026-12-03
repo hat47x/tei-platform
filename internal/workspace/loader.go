@@ -83,6 +83,11 @@ type Result struct {
 	// Data, the items or the rules are.
 	DecisionTables        []DecisionTable
 	pendingDecisionTables []pendingDecisionTable
+	// SettingsSheets are the settings tables of the Workspace, resolved against
+	// the World's types. They are not part of the World: a sheet's structure is
+	// a definition, but which owner holds its values is a separate decision.
+	SettingsSheets        []SettingsSheet
+	pendingSettingsSheets []pendingSettingsSheet
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.
@@ -399,6 +404,9 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		return Result{}, err
 	}
 	if err := resolveDecisionTables(&r); err != nil {
+		return Result{}, err
+	}
+	if err := resolveSettingsSheets(&r); err != nil {
 		return Result{}, err
 	}
 	if r.syntaxErrors != nil && len(r.syntaxErrors.Errors) > 0 {

@@ -29,10 +29,13 @@ go test ./tools/reference-etl-batch-slice -count=1
 go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
   -workspace examples/etl-first-slice/workspace \
   -input examples/etl-first-slice/input/orders.tsv \
-  -out <書き込み先の空ディレクトリ>
+  -rates examples/etl-first-slice/input/rates.tsv \
+  -rate-fiscal-year 2026 -rate-month 4 -rate-base-currency JPY \
+  -out <書き込み先の空ディレクトリ> \
+  -expected examples/etl-first-slice/expected/order-summary.tsv
 ```
 
-`-workspace` は**この例の作業領域**を指します。`reference/workspace` は `etl.order_row` を宣言していないため使えません。
+`-workspace` は**この例の作業領域**を指します。`reference/workspace` は `etl.order_row` を宣言していないため使えません。`-rates` と基準期の三つも必須で、変換表無しの実行を既定にしません。
 
 出力は `order-summary.tsv`（列順 `customer, quantity, amount_jpy`・LF改行・金額は十進scale 3）、`run.json`（段ごとの状態・件数・出所）、`manifest.json`（出力のSHA-256とmember集合）です。`order-summary.tsv` は上の `expected/order-summary.tsv` と全行一致します。
 

@@ -116,6 +116,13 @@ func symbolAnchor(content []byte, kind, id string) (syntax.Anchor, error) {
 	want := "semantic-" + kind
 	var found []syntax.Anchor
 	for _, a := range parsed.Anchors {
+		// Only a declaration is a place this operation may rewrite the symbol
+		// at. A validation rule reading the attribute is a usage of it, and
+		// counting that as a second declaration would refuse a rename that has
+		// exactly one legal target.
+		if a.Usage {
+			continue
+		}
 		if a.Kind == want && a.ID == id {
 			found = append(found, a.Anchor)
 		}

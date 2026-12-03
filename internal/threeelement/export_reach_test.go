@@ -12,8 +12,9 @@ import (
 // The package's exported API is part of TEI's own Function model: a function that
 // exists but nothing calls is a declaration the implementation does not honour,
 // just as an unemitted vocabulary value is. Two exports in this package are called
-// by nothing at all (SortedDiagnostics, CopyDiagnostics) and two more only by their
-// own tests or not at all (GenerateCRUDGaps, AnalyzeImpact).
+// by nothing at all (SortedDiagnostics, CopyDiagnostics) and one more only by its
+// own test (GenerateCRUDGaps). AnalyzeImpact used to be on this list: it now has a
+// caller (AnalyzeChangeImpact) and a subcommand that projects it.
 //
 // This expectation records the current reach of every exported function and fails
 // when a new export is added with no reach, so the table cannot silently grow.
@@ -27,7 +28,6 @@ var unreachableExports = map[string]string{
 	"CopyDiagnostics":   "no caller in this package, cmd/ or tools; a copy helper nothing asks for",
 	// Called only by their own tests (or by nothing).
 	"GenerateCRUDGaps": "called only by crud_test.go; CRUDGap is not reachable from any subcommand",
-	"AnalyzeImpact":    "no caller; ModelChangeImpact is not reachable from any subcommand",
 	// Published for consumers; the CLI tests call it, no product code does yet.
 	"OKScopes":             "a read accessor for the okScope vocabulary; called by the CLI tests only",
 	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
@@ -37,6 +37,9 @@ var unreachableExports = map[string]string{
 	"MergeConflictKinds":      "a read accessor for the merge conflict vocabulary; called by the package tests only",
 	"MergeResolutionStatuses": "a read accessor for the merge resolution vocabulary; called by the package tests only",
 	"MergeStatuses":           "a read accessor for the merge status vocabulary; called by the package tests only",
+	// RevisionFingerprints names the three versions a merge combined; the
+	// base-guard test calls it, and no product path reports fingerprints this way.
+	"RevisionFingerprints": "called by the base-guard test only; the CLI reports the merge result instead",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

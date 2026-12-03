@@ -28,10 +28,22 @@
 
 読取結果は件数だけでなく、**完全性（`complete`/`partial`/`unavailable`）・順序保証（`source-order`）・Source Revision（TSVバイトのSHA-256）**を持ちます。重複・型不一致などを検出した行は、**行番号と理由コードだけ**を残し、セルの値を持ちません。
 
+### 変換表も宣言データです
+
+変換表はGoの定数ではなく、`examples/etl-first-slice/input/rates.tsv`を`etl.rate_row`の宣言から読む**別の入力**です。設計§W1が要求する三つを、Goのソースに埋めずに入力の側で満たすためです。
+
+| 要求 | 充足 |
+| --- | --- |
+| 変換表の版 | `ratesVersion`は表のバイトと内容から計算する |
+| Source digest | `rateSourceRevision`は表のバイトのSHA-256 |
+| 業務基準期 | `ratePeriod`（`2026/4`）は**実行の入力**であり、実行時刻から推測しない |
+
+基準期が別の期にある通貨は、その期の値を勝手に代用せず`rate-period`として拒否します。未宣言通貨も0円にはしません。
+
 ## 変換（W2）
 
 - **Filter**: `status == "accepted"`。NULLの`status`は三値論理で`undecided`とし、**黙って除外しません**。集計には入れず、行の理由として残します。
-- **Convert**: `unit_price`を宣言した変換表の版（`rates-v1`）でJPYへ直します。rateは`(currency, rate)`の固定表で、**変換不能な通貨は拒否**し、0や空文字へ置換しません。
+- **Convert**: `unit_price`を宣言した変換表でJPYへ直します。変換不能値（未宣言通貨・基準期なしの通貨・不正型）は0や空文字へ置換せず、**拒否**します。
 - **Aggregate**: `customer`ごとの`quantity`合計と`amount`合計。**金額は十進固定小数点（scale 3）**で計算し、丸めは最後に一度だけ行います。合計の精度・丸めの時点を出力に宣言します。
 
 落とせない変換は`unsupported`として返します（`unsupported`を成功に丸めない）。
@@ -64,8 +76,13 @@
 go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
   -workspace examples/etl-first-slice/workspace \
   -input examples/etl-first-slice/input/orders.tsv \
-  -out <dir>
+  -rates examples/etl-first-slice/input/rates.tsv \
+  -rate-fiscal-year 2026 -rate-month 4 -rate-base-currency JPY \
+  -out <dir> \
+  -expected examples/etl-first-slice/expected/order-summary.tsv
 ```
+
+`-rates`と基準期の三つは必須です。変換表無しの実行を既定にしません。
 
 **`-workspace` は例の作業領域を指します。** 以前ここは `reference/workspace` と書かれていましたが、その作業領域は `etl.order_row` を宣言していないため `Data "etl.order_row" is not defined` で失敗します。読み取る意味は例の作業領域にあります。
 
