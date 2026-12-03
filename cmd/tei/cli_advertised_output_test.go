@@ -37,6 +37,13 @@ func TestAdvertisedOutputAgreesWithJSONContract(t *testing.T) {
 			if output != "json" {
 				t.Errorf("%s is raw but advertises output %q", cmd.Name, output)
 			}
+		case "plain":
+			// A "plain" command has a text default and writes a bare JSON
+			// document with `-format json` (no `ok`, no `schemaVersion`), so
+			// the output column must name both forms.
+			if !saysJSON {
+				t.Errorf("%s is plain but advertises no json form in %q", cmd.Name, output)
+			}
 		default:
 			t.Errorf("%s has an unknown jsonContract %q", cmd.Name, cmd.JSONContract)
 		}

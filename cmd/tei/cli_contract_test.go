@@ -29,6 +29,15 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 			if cmd.SchemaVersion != "" {
 				t.Fatalf("%s is outside the JSON contract but advertises %q", cmd.Name, cmd.SchemaVersion)
 			}
+		case "plain":
+			// A "plain" command writes a bare JSON document with neither `ok`
+			// nor `schemaVersion` in the body, so its declared schemaVersion is
+			// a label the caller reads to tell versions apart rather than a
+			// field the response carries (decide, decisions). It must still be
+			// named, so a rename fails here instead of drifting.
+			if cmd.SchemaVersion == "" {
+				t.Fatalf("%s declares jsonContract plain but names no schemaVersion", cmd.Name)
+			}
 		default:
 			t.Fatalf("%s has an unknown jsonContract %q", cmd.Name, cmd.JSONContract)
 		}
