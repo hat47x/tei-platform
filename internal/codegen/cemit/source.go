@@ -17,6 +17,10 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 	guard := "TEI_GENERATED_" + strings.ToUpper(basename) + "_H"
 	fmt.Fprintf(&header, "%s#ifndef %s\n#define %s\n\n", generated, guard, guard)
 	fmt.Fprintf(&header, "#define TEI_DECIMAL_SCALE %d\n\n", scale)
+	// The declarations are C. A C++ host, such as an Arduino sketch, includes
+	// this header too, and without the guard its compiler would look for
+	// mangled C++ symbols the generated object does not define.
+	header.WriteString("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
 	header.WriteString(standardAPI)
 	for _, attr := range o.Attributes {
 		fmt.Fprintf(&header, "#define %s UINT32_C(%d)\n", attr.CName, attr.Number)
@@ -66,7 +70,7 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 		emit(rule, rule.Check, "check",
 			fmt.Sprintf("tei_status %s(tei_read_fn read, void *ctx, tei_result *result, tei_reason *reason)", rule.Check), body)
 	}
-	fmt.Fprint(&header, "\n#endif\n")
+	fmt.Fprint(&header, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n")
 	o.Files = []goemit.File{
 		{Path: headerPath, Content: []byte(header.String())},
 		{Path: sourcePath, Content: []byte(source.String())},
