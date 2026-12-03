@@ -376,6 +376,7 @@ S1 realistic intent / candidate frontier
 | [`FOUNDATIONAL_DATA_CONCEPT_SPACE_2026-11.md`](FOUNDATIONAL_DATA_CONCEPT_SPACE_2026-11.md) | （追記） |
 | [`REPRESENTATION_CROSSVIEW_COORDINATION_2026-11.md`](REPRESENTATION_CROSSVIEW_COORDINATION_2026-11.md) | （追記） |
 | [`SCRIPT_MACRO_AUTHORITY_AND_EFFECT_TARGET_BINDING_2026-11.md`](SCRIPT_MACRO_AUTHORITY_AND_EFFECT_TARGET_BINDING_2026-11.md) | （追記） |
+| [`STANDARD_TYPE_STORAGE_CORRESPONDENCE_2026-12.md`](STANDARD_TYPE_STORAGE_CORRESPONDENCE_2026-12.md) | 標準データ型と保存の型（persistence storage）の対応を、閉じた語彙（exact・declared-convention・lossy・unrepresented）で述べ、validate の判定を別の列に置く。意味を運ばない型には提案しない `tei type-storage`（読み取り専用）が提案と問いを返す（実装済み・試験だけ） |
 | [`SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md`](SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md) | （追記） |
 | [`STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md`](STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md) | （追記） |
 | [`STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md`](STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md) | 標準グラフ（`tei.modelref.v0`）の近傍・到達閉包・単純経路・次数・誘導部分グラフ・和結合と、意味投影／配置を分けた図への射影（隠れた欠落を Loss として明示）。Go 参照実装と単体試験のみで、CLI・Studio・製品図法の採用は未実施。 |
