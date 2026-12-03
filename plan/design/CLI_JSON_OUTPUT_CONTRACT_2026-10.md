@@ -64,6 +64,7 @@
 | `plugin-inventory` | `tei.cli.plugin-inventory/v0` | `result`に`management.Report`（`-plugin`で`mode=detail`、`-diagnose`で`mode=diagnose`） | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`、`UNKNOWN_ENVIRONMENT`、`INVALID_PLUGIN_LOCK`、`PLUGIN_RESOLVE_FAILED`） | いいえ（投影型。診断は許可を与えない） |
 | `plugin-plan` | `tei.cli.plugin-plan/v0` | `result`に`operations.Plan`（`-action`で`disable`/`remove`/`delete-data`/`convert-data`/`update`。適用は含まない） | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`、`UNKNOWN_ENVIRONMENT`、`INVALID_PLUGIN_LOCK`） | いいえ（読取り専用の変更計画。確定・適用は別の適格操作） |
 | `plugin-package-verify` | `tei.cli.plugin-package-verify/v0` | `result`に`plugin.PackageVerification`（`verified`・`findings[]`・`checked[]`・`deferred[]`・`notEstablished[]`。`-package`の実バイトを読む） | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`。パッケージ自体の拒否は終了コード0の`ok:true`＋`verified:false`） | いいえ（バイト列の観測。Build実行・公開・適合・実行権限の資格ではない） |
+| `plugin-package-adoption` | `tei.cli.plugin-package-adoption/v0` | `result`に`verification`（`plugin.PackageVerification`）と`adoption`（`plugin.PackageAdoption`：`adoptable`・`selection`・`resolvedPlugins[]`・`permissions[]`・`blockers[]`・`checked[]`・`notChecked[]`・`notEstablished[]`）。**バイト列の観測と導入可否の判定は別欄で、一つにまとめない** | JSON（`INVALID_ARGUMENT`、`WORKSPACE_LOAD_FAILED`、`UNKNOWN_ENVIRONMENT`。パッケージ自体の拒否は終了コード0の`ok:true`） | いいえ（既存のResolverと環境の宣言済み権限から導いた読取り専用の投影。導入・有効化・実行権限は発行しない） |
 
 観測の補足:
 
