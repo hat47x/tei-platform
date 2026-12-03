@@ -261,3 +261,36 @@ func TestTheHazardsAreNamed(t *testing.T) {
 		t.Fatal("the table states no authority limits")
 	}
 }
+
+// TestTheBooleanHazardAgreesWithTheTable keeps the one sentence that can go
+// stale on its own: the hazard list once said std.boolean has no storage type
+// of its own, while Preferred(std.boolean) answers boolean and the table
+// classifies that pair as exact. A reader who trusts the sentence would skip a
+// column that carries the meaning, so the sentence has to follow the table.
+func TestTheBooleanHazardAgreesWithTheTable(t *testing.T) {
+	table := typemapping.Correspondence()
+	joined := strings.Join(table.Hazards, "\n")
+	if strings.Contains(joined, "std.boolean, std.time and std.binary have no storage") {
+		t.Fatalf("the hazards still say std.boolean has no storage type, but the table proposes one:\n%s", joined)
+	}
+	storage, ok := typemapping.Preferred(typemapping.StdBoolean)
+	if !ok {
+		t.Fatal("std.boolean has no proposed storage, so the hazard sentence would be right after all")
+	}
+	if storage != persistence.StorageBoolean {
+		t.Fatalf("std.boolean is proposed as %q, not boolean", storage)
+	}
+	found := false
+	for _, pair := range table.Pairs {
+		if pair.StdType == typemapping.StdBoolean && pair.Storage == persistence.StorageBoolean {
+			found = true
+			if pair.Meaning != typemapping.MeaningExact || pair.Verdict != typemapping.VerdictSilent {
+				t.Fatalf("std.boolean in a boolean column is %q/%q, not exact/silent",
+					pair.Meaning, pair.Verdict)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the table states no std.boolean -> boolean pair, so the hazard sentence has nothing to follow")
+	}
+}
