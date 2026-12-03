@@ -235,15 +235,38 @@ TEIの `hook.NotSatisfiedOutcomes` は**拒否**の名前を持つ。`on-failure
 
 これは `RunSequence`（§3.3）と**同じ形**である。どちらも「局所試験で意味を固定したが、実行経路へは未接続」である。
 
-**次のコード変更（一つに絞る）**:
+#### 3.6.5 では、どこへ繋ぐのが正しいか（最初に書いた案は誤りだった）
 
-- 対象: `cmd/tei/cli_run_plan.go` の `preconditions` の組み立て。
-- 内容: `CombinePreconditions` に `RulePreconditions` を加える。判定源は、既に `PreflightRun` が読む World の `Validations` から作る。
-- 受入: `unattended` の計画で、宣言した規則が不成立のとき `StopAt` がその段を名指し、`PreconditionsChecked` が真になることを CLI の試験で固定する。「判定できない」も止まるが、`Detail` の文言が不成立と違うことを固定する。
-- **やらないこと**: `PreflightRun` の「`unattended` だけが前提を読む」を変えること。参加型の実行では人が拒否を扱う、という既存の判断を変えない。
-- **やらないこと**: `RunPlan` を本番経路へ繋ぐこと。この文書の範囲外であり、別の設計判断が要る。
+最初、§3.6.4 には「`cli_run_plan.go` の `CombinePreconditions` に `RulePreconditions` を加える」と書いた。**この案は誤りである。** 実装しようとして気づいた。
 
-**この項目は未実施である。** 上の §3.6.3 を「揃った」と読ませないために、ここへ明記する。
+| 確かめたこと | 結果 |
+| --- | --- |
+| `PreflightRun` が読み取り専用と言っている範囲 | `authorityLimits` に **`a-preflight-does-not-read-business-data`** を明示している |
+| `semantic.Validation` が値を持つか | **持たない。** 規則は宣言（種類・属性・比較先）であり、値を評価するには業務データが要る |
+| 先行する前提（`PeriodPreconditions`）が何を読むか | **期間の状態**（`operations.PeriodState`）だけ。業務データではない |
+
+**規則の判定は業務データを読む。** したがって `PreflightRun` に `RulePreconditions` を挿すと、**preflight が「業務データを読まない」という宣言を破る。** この文書自身が §3.6.4 で「`PreflightRun` の『`unattended` だけが前提を読む』を変えない」と書いた以上、その入口へ業務データを読む判定を足してはならない。
+
+**正しい繋ぎ先は、実行時の `RunPlan` である。** `RunPlan` は業務データを読む前提で動く（`StepFunc` が能力を実行する）。`RulePreconditions` はそこへ挿す部品として正しい。
+
+| 繋ぎ先 | 業務データを読むか | `RulePreconditions` を挿してよいか |
+| --- | --- | --- |
+| `PreflightRun`（`tei run-plan`） | **読まない**（宣言されている） | **よくない。** 宣言を破る |
+| `RunPlan`（実行経路） | 読む | **よい。** ただし `RunPlan` 自体が本番未接続 |
+
+**したがって、順序は次のようになる。**
+
+1. `RunPlan` を本番経路へ繋ぐ（**この文書の範囲外**。別の設計判断が要る）
+2. その経路で `RulePreconditions` を `CombinePreconditions` に加える
+3. `unattended` の計画で、規則が不成立のとき `blocked` になり `Detail` が規則を名指しすることを CLI の試験で固定する
+
+**1 を飛ばして 2 だけを行うことはできない。** `RunPlan` が本番未接続のまま `RulePreconditions` をどこかへ挿しても、それは**新しい未接続**を一つ増やすだけである。
+
+**この項目は未実施であり、前提（1）も未実施である。** §3.6.3 を「揃った」と読ませないために、ここへ明記する。
+
+**この節が記録する一般則**:
+
+> 読み取り専用を宣言している入口に、業務データを読む判定を足さない。判定を足す前に、その入口が何を読むと宣言しているかを確かめる。
 
 ## 4. 三製品の対照で確かめたこと
 
