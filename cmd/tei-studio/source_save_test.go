@@ -465,3 +465,29 @@ func TestStudioLookupSaysNotRecordedBeforeAnyAccept(t *testing.T) {
 	}
 	f.unchanged(t, root)
 }
+
+// The grant is a file an operator writes by hand (the CI driver writes it as
+// literal JSON), so its schema identifier is a contract: the exact v0 name is
+// read, and a file naming any other version is refused rather than guessed at.
+func TestStudioReadsTheHandWrittenGrantFormatOnly(t *testing.T) {
+	root := copyDefinition(t)
+	host, err := newStudioHost([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for schema, accepted := range map[string]bool{
+		"tei.studio.source-write-grant/v0": true,
+		"tei.studio.source-write-grant/v1": false,
+	} {
+		raw, _ := json.Marshal(map[string]any{"schema": schema, "issuedBy": grantIssuer,
+			"writer": "tei-studio", "workspace": root, "sources": []string{definitionPath}})
+		path := filepath.Join(t.TempDir(), "grant.json")
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := newStudioSourceSave(host, path, host.TrustedRoots())
+		if (err == nil) != accepted {
+			t.Fatalf("schema %s: accepted=%v, want %v (%v)", schema, err == nil, accepted, err)
+		}
+	}
+}
