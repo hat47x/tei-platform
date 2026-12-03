@@ -70,7 +70,11 @@ type QueryView struct {
 	Fields      []FieldView            `json:"fields,omitempty"`
 	Outputs     []OutputFieldView      `json:"outputs,omitempty"`
 	Lineage     []LineageView          `json:"lineage,omitempty"`
-	Plans       []ExecutionPlanView    `json:"plans,omitempty"`
+	// VirtualEntities is the read-only column surface of each query scope. A
+	// CTE or subquery appears here as its columns, never as a materialized
+	// table and never as a business identity claim (#2387).
+	VirtualEntities []query.VirtualEntity `json:"virtualEntities,omitempty"`
+	Plans           []ExecutionPlanView   `json:"plans,omitempty"`
 }
 
 type ExecutionPlanView struct {
@@ -229,6 +233,10 @@ func Build(d index.Derived) Model {
 		for _, f := range a.IR.OutputFields {
 			qv.Outputs = append(qv.Outputs, OutputFieldView{ID: f.ID, ScopeID: f.ScopeID, Name: f.Name, Expression: f.Expression, Inputs: append([]query.FieldID(nil), f.Inputs...)})
 		}
+		// The virtual entities are the read-only column surface of each scope.
+		// They are derived by query.VirtualEntities and copied here so the
+		// workbench projection and the library agree by construction.
+		qv.VirtualEntities = append(qv.VirtualEntities, query.VirtualEntities(a.IR)...)
 		for _, e := range a.IR.Lineage {
 			qv.Lineage = append(qv.Lineage, LineageView{From: e.From, To: e.To})
 		}
