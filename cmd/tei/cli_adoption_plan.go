@@ -17,9 +17,9 @@ import (
 type adoptionAspect string
 
 const (
-	adoptionAspectTables    adoptionAspect = "tables"
-	adoptionAspectRelations adoptionAspect = "relations"
-	adoptionAspectStages    adoptionAspect = "stages"
+	adoptionAspectTables    adoptionAspect = resultModeAdoptionTables
+	adoptionAspectRelations adoptionAspect = resultModeAdoptionRelations
+	adoptionAspectStages    adoptionAspect = resultModeAdoptionStages
 )
 
 // adoptionAspects lists the accepted values in report order. `stages` projects

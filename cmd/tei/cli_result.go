@@ -85,6 +85,14 @@ const (
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
 	resultModeInventoryDetail   = "detail"
 	resultModeInventoryDiagnose = "diagnose"
+	// resultModeAdoptionTables, resultModeAdoptionRelations and
+	// resultModeAdoptionStages name the three shapes `adoption-plan -aspect`
+	// selects. They are named constants, not literals at the call site, because
+	// the discovery check requires every advertised mode to be a name the
+	// catalogue and a test can share (#6813).
+	resultModeAdoptionTables    = "tables"
+	resultModeAdoptionRelations = "relations"
+	resultModeAdoptionStages    = "stages"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
