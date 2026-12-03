@@ -270,7 +270,8 @@ func main() {
 	explainPath := fs.String("explain", "", "raw PostgreSQL EXPLAIN FORMAT JSON")
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
-	adoptionObservedPath := fs.String("observed", "", "adoption-plan: observed physical schema snapshot JSON")
+	var adoptionObservedPaths pathList
+	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview")
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
 	providerName := fs.String("provider", "", "database provider")
@@ -895,7 +896,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, *adoptionPreviousPath, *adoptionAspectFlag, fs.NArg())
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
