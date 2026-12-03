@@ -168,3 +168,141 @@ func TestStageNeverClaimsAStageRan(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryWaitingEntryNamesAGateKind pins that a gate is a name a caller can
+// test, not only prose. An entry that names a NextStage but no GateKind leaves
+// the caller matching English to learn what it is waiting on.
+func TestEveryWaitingEntryNamesAGateKind(t *testing.T) {
+	known := map[adoption.GateKind]bool{}
+	for _, kind := range adoption.GateKinds() {
+		known[kind] = true
+	}
+	if len(known) == 0 {
+		t.Fatal("GateKinds is empty")
+	}
+	// Cover both vocabularies: a table fixture and a relation fixture.
+	plans := []adoption.StageReport{
+		adoption.BuildStages(adoptedWorld(), legacySchema()),
+		adoption.BuildStages(relationWorld(), relationSchema()),
+	}
+	seen := map[adoption.GateKind]bool{}
+	for _, plan := range plans {
+		for _, entry := range plan.Entries {
+			if entry.NextStage == "" {
+				// A finished or undecidable entry has no next stage, so no gate.
+				if entry.GateKind != "" {
+					t.Fatalf("%s: nextStage is empty but gateKind=%q", entry.Object, entry.GateKind)
+				}
+				continue
+			}
+			if entry.GateKind == "" {
+				t.Fatalf("%s: nextStage=%q but no gateKind", entry.Object, entry.NextStage)
+			}
+			if !known[entry.GateKind] {
+				t.Fatalf("%s: gateKind=%q is not in GateKinds", entry.Object, entry.GateKind)
+			}
+			if entry.Gate == "" {
+				t.Fatalf("%s: gateKind=%q but no gate sentence", entry.Object, entry.GateKind)
+			}
+			seen[entry.GateKind] = true
+		}
+	}
+	// The fixtures must reach more than one gate, or this test proves only one
+	// branch. Both aspects and several states are present, so several gates are.
+	if len(seen) < 4 {
+		t.Fatalf("only %d distinct gate kinds were produced (%v); the fixtures no longer cover the vocabulary",
+			len(seen), seen)
+	}
+}
+
+// TestOnlyTheBusinessKeyGateNeedsAnOwnerDecision pins the distinction a caller
+// acts on: re-reading can satisfy most gates, but naming a business key is a
+// decision. A caller that re-reads against the business-key gate would loop
+// forever, and a caller that escalates every gate would ask the Owner for work
+// the caller could do.
+func TestOnlyTheBusinessKeyGateNeedsAnOwnerDecision(t *testing.T) {
+	for _, kind := range adoption.GateKinds() {
+		want := kind == adoption.GateAcceptedBusinessKey
+		if got := adoption.GateNeedsAnOwnerDecision(kind); got != want {
+			t.Fatalf("gate %q: needsOwnerDecision=%t, want %t", kind, got, want)
+		}
+	}
+
+	// The exported predicate must agree with what the report actually says.
+	plans := []adoption.StageReport{
+		adoption.BuildStages(adoptedWorld(), legacySchema()),
+		adoption.BuildStages(relationWorld(), relationSchema()),
+	}
+	foundBusinessKeyGate := false
+	for _, plan := range plans {
+		for _, entry := range plan.Entries {
+			if entry.GateKind == "" {
+				continue
+			}
+			want := adoption.GateNeedsAnOwnerDecision(entry.GateKind)
+			if entry.GateNeedsOwnerDecision != want {
+				t.Fatalf("%s: report says needsOwnerDecision=%t for %q, predicate says %t",
+					entry.Object, entry.GateNeedsOwnerDecision, entry.GateKind, want)
+			}
+			if entry.GateKind == adoption.GateAcceptedBusinessKey {
+				foundBusinessKeyGate = true
+				if !entry.GateNeedsOwnerDecision {
+					t.Fatalf("%s: business-key gate does not require an Owner decision", entry.Object)
+				}
+			}
+		}
+	}
+	if !foundBusinessKeyGate {
+		t.Fatal("no fixture produced the business-key gate, so the decision branch was never exercised")
+	}
+}
+
+// TestFinishedEntriesNameNoGate pins that a done object does not carry a gate:
+// naming one would read as "there is still something to wait for".
+func TestFinishedEntriesNameNoGate(t *testing.T) {
+	plan := adoption.BuildStages(adoptedWorld(), legacySchema())
+	for _, entry := range plan.Entries {
+		if entry.Stage != releaseplan.PhaseContract {
+			continue
+		}
+		if entry.GateKind != "" || entry.Gate != "" || entry.NextStage != "" {
+			t.Fatalf("%s is at contract but carries nextStage=%q gate=%q gateKind=%q",
+				entry.Object, entry.NextStage, entry.Gate, entry.GateKind)
+		}
+	}
+}
+
+// TestEveryGateKindIsNamedByItsTest is the coverage guard for the gate
+// vocabulary: the repository requires every exported word constant to be
+// mentioned by a test, and naming the constants here is also what stops the set
+// from quietly growing. Each entry pins the gate to the state that produces it,
+// so a renamed or removed gate fails where it is used, not only where it is
+// declared.
+func TestEveryGateKindIsNamedByItsTest(t *testing.T) {
+	// One state per gate, hand-decided from each fixture's description.
+	cases := []struct {
+		gate adoption.GateKind
+		plan adoption.StageReport
+	}{
+		{adoption.GateAcceptedDataAndMapping, adoption.BuildStages(adoptedWorld(), legacySchema())},
+		{adoption.GateColumnsReconciled, adoption.BuildStages(adoptedWorld(), legacySchema())},
+		// relationWorld declares Data with no candidate key, which is what produces
+		// the business-key gate; adoptedWorld gives its Data an accepted key.
+		{adoption.GateAcceptedBusinessKey, adoption.BuildStages(relationWorld(), relationSchema())},
+		{adoption.GateAcceptedRelationAndStorage, adoption.BuildStages(relationWorld(), relationSchema())},
+		{adoption.GateAcceptedRelationDeclared, adoption.BuildStages(relationWorld(), relationSchema())},
+		{adoption.GateRelationStored, adoption.BuildStages(relationWorld(), relationSchema())},
+	}
+	for _, tc := range cases {
+		found := false
+		for _, entry := range tc.plan.Entries {
+			if entry.GateKind == tc.gate {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("gate %q is declared but no fixture entry produces it", tc.gate)
+		}
+	}
+}
