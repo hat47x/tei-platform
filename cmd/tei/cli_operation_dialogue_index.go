@@ -71,7 +71,11 @@ func renderOperationDialogueIndexText(index operations.DialogueIndex) string {
 		fmt.Fprintf(&out, "  言えること:\n")
 		for _, entry := range index.Entries {
 			fmt.Fprintf(&out, "    - %s\n", entry.Operation)
-			fmt.Fprintf(&out, "      phrase: %s\n", entry.Phrase)
+			if entry.PhraseDerived {
+				fmt.Fprintf(&out, "      phrase: %s\n", entry.Phrase)
+			} else {
+				fmt.Fprintf(&out, "      phrase: （この入口は発話を持たない）\n")
+			}
 			if len(entry.Slots) > 0 {
 				fmt.Fprintf(&out, "      slots: %s\n", strings.Join(entry.Slots, ", "))
 			}

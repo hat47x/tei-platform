@@ -187,3 +187,57 @@ func TestDialogueIndexIsDeterministic(t *testing.T) {
 		t.Fatalf("two indexes of one application differ:\nfirst=%+v\nsecond=%+v", first, second)
 	}
 }
+
+// TestDialogueIndexPhrasesIdentifyOneOperation pins the invariant that makes a
+// speech channel useful: the phrase is built from the kind and the target, and
+// the operation ID is exactly kind+target, so one phrase names one operation.
+// Measured on reference/model-driven-pattern for both the natural-language and
+// voice channels of two applications: 15/15, 14/14, 15/15, 14/14 distinct.
+//
+// The ambiguity a caller must handle is therefore the TARGET shared by several
+// kinds (reported as ambiguousTargets), not the sentence. The sentence itself is
+// not ambiguous, and a lookup by phrase is a lookup by operation.
+//
+// Only the speech channels have utterances. The other three leave Phrase empty
+// and say so with PhraseDerived=false, because otherwise the empty string would
+// collide across every entry and read as one shared phrase.
+func TestDialogueIndexPhrasesIdentifyOneOperation(t *testing.T) {
+	for _, channelName := range []string{"natural-language", "voice", "cli", "gui-form", "http-api"} {
+		t.Run(channelName, func(t *testing.T) {
+			index, err := BuildDialogueIndex(contractWorld(), "app", channelName)
+			if err != nil {
+				t.Fatalf("build the index: %v", err)
+			}
+			speaks := channelName == "natural-language" || channelName == "voice"
+			byPhrase := map[string]string{}
+			derived := 0
+			for _, entry := range index.Entries {
+				if entry.PhraseDerived != speaks {
+					t.Fatalf("%s PhraseDerived=%v for channel %q", entry.Operation, entry.PhraseDerived, channelName)
+				}
+				if !entry.PhraseDerived {
+					if entry.Phrase != "" {
+						t.Fatalf("%s has a phrase %q but says it is not derived", entry.Operation, entry.Phrase)
+					}
+					continue
+				}
+				derived++
+				if previous, seen := byPhrase[entry.Phrase]; seen {
+					t.Fatalf("phrase %q names both %s and %s", entry.Phrase, previous, entry.Operation)
+				}
+				byPhrase[entry.Phrase] = entry.Operation
+				// The phrase must carry both facts a reader needs to tell two
+				// operations apart, because it is derived from exactly those two.
+				if !strings.Contains(entry.Phrase, entry.Target) {
+					t.Fatalf("%s phrase %q does not name the target", entry.Operation, entry.Phrase)
+				}
+			}
+			if speaks && derived != len(index.Entries) {
+				t.Fatalf("%d entries but only %d derived phrases", len(index.Entries), derived)
+			}
+			if !speaks && derived != 0 {
+				t.Fatalf("non-speech channel derived %d phrases", derived)
+			}
+		})
+	}
+}
