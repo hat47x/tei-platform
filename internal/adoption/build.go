@@ -30,12 +30,17 @@ func Build(w ir.World, observed physical.SchemaSnapshot) Plan {
 	projected := projectedData(normalized)
 
 	for _, table := range normalized.Tables {
-		out.Tables = append(out.Tables, adoptTable(
+		row := adoptTable(
 			table,
 			accepted,
 			claims[table.QualifiedName()],
 			projected[table.QualifiedName()],
-		))
+		)
+		// Attach the owner surfaces once, after the state is decided, so the
+		// decision logic above stays about coverage and this stays about where
+		// the work goes.
+		row.Owner = ownerForStep(row.NextStep)
+		out.Tables = append(out.Tables, row)
 	}
 
 	// A mapping whose declared table the snapshot cannot resolve has no physical

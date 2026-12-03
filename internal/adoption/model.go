@@ -116,8 +116,31 @@ type TableAdoption struct {
 	MissingInCatalog []string `json:"missingInCatalog,omitempty"`
 	// UnmappedInMapping lists observed columns the Mapping does not declare.
 	UnmappedInMapping []string `json:"unmappedInMapping,omitempty"`
+	// Owner names the existing surface that carries the next step, when one
+	// exists. This package holds no review of its own: a step that needs an
+	// Owner decision points at the surface that already takes it, so a caller
+	// does not have to guess where the work goes and no second review store is
+	// created. Empty when this package has nothing to hand off.
+	Owner []OwnerHandoff `json:"owner,omitempty"`
 	// Reasons explains the state and next step, in the order they were found.
 	Reasons []string `json:"reasons"`
+}
+
+// OwnerHandoff names an existing surface and what it would take from this row.
+// It is a reference, not a copy: the review itself stays with its owner.
+type OwnerHandoff struct {
+	// Command is the CLI command that carries the step, as a caller would type
+	// it. Arguments are left to the caller because they depend on what it is
+	// adopting.
+	Command string `json:"command"`
+	// CandidateKind is the closed candidate kind that command reviews, when the
+	// step is a candidate review. Empty for steps that are not.
+	CandidateKind string `json:"candidateKind,omitempty"`
+	// Carries is what this row hands to that surface, in one sentence.
+	Carries string `json:"carries"`
+	// DoesNotCarry states what the handoff deliberately leaves out, so a reader
+	// does not read the reference as an answer.
+	DoesNotCarry string `json:"doesNotCarry,omitempty"`
 }
 
 // MappingsWithoutTable names a Mapping whose declared table the catalog did not

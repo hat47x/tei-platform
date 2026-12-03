@@ -28,7 +28,10 @@ func TestViewRefusalsNameTheFlagThatIsWrong(t *testing.T) {
 		{[]string{"-workspace", "w", "-application", "a", "stray"}, "does not take positional arguments"},
 		{[]string{"-application", "a"}, "requires -workspace and -application"},
 		{[]string{"-workspace", "w", "-application", "a", "-command", "c"}, "-command requires -pattern"},
-		{[]string{"-workspace", "w", "-application", "a", "-pattern", "p", "-format", "xml"}, "-format must be text, json, html, or print"},
+		// The message lists the set the command accepts. It is built from the
+		// same list the catalogue advertises, so adding a medium cannot leave
+		// this refusal naming the old set.
+		{[]string{"-workspace", "w", "-application", "a", "-pattern", "p", "-format", "xml"}, "-format must be one of text, json, html, print, xlsx, pdf"},
 	}
 	for _, tc := range cases {
 		var message string

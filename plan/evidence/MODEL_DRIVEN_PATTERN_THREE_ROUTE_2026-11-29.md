@@ -555,25 +555,27 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 **未実測のまま残るもの**: 権限の正本が効果とは別のDBにある場合の線形化。今回は同じDBの行を`FOR UPDATE`した。
 
-### 7.22 ローカルの確定記録と受信確認を、1回の読みで突き合わせる（2026-12-04 追加）
+### 7.21 明細の防具を宣言しないことを、黙認せず警告する（2026-12-03 追加）
+
+U11 の残る判断「ダイジェストを必須にするか」に対し、**必須にはしないが黙認もしない**形で答えた。
 
 ```text
-$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
-  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
-  go test ./reference/model-driven-pattern/verification -run TestAckReconciliationNamesTheCombinationOfBothRecords -count=1 -v
---- PASS: TestAckReconciliationNamesTheCombinationOfBothRecords (0.78s)
+$ go run ./cmd/tei validate -workspace <root>
+warning  DETAIL_GUARD_UNDECLARED  capability school.enrollment.save_all saves school.course and its
+detail set school.course.enrollments but declares no detailGuard; without one a concurrent change to
+the detail set is not detected and the save behaves as last-write-wins for those rows. Declare
+`detailGuard digest` to require the caller to state the digest, or accept the weaker guarantee explicitly
 ```
 
-| ローカル確定記録 | 受信確認 | 状態 | 意味 |
-| --- | --- | --- | --- |
-| あり | あり | `observed` | 両方の事実が成り立つ |
-| あり | なし | `pending` | 効果は残る。到着は不明 |
-| なし | なし | `not-recorded` | 受信側が受け取る対象が無い |
-| **なし** | **あり** | **`orphaned`** | **両者が食い違う。どちらの記録も他方を語らない** |
+| 宣言 | 診断 | 意味 |
+| --- | --- | --- |
+| `detailGuard digest` あり | なし | 明細の同時変更を検出できる |
+| なし（一括保存） | **警告** | 後勝ちとして振る舞うことを名指す |
+| なし（ヘッダ単独の更新） | なし | 一括保存ではないので対象外 |
 
-**記録は融合しない。** 受信確認は受信側が後から書き、失われ得る。確定記録と1行にまとめると、片方の到着で他方の事実を上書きしてしまう。代わりに**同じ読みで両方を取得し、その組み合わせを名指す**。
+**必須化しない理由。** 必須にすると「他より弱いだけの宣言」を拒否することになる。それは所有者の判断であり、導出の判断ではない。一方で、防具が無いことを黙って通すと、読み手は「明細が守られている」と誤読する。**警告はその中間**であり、弱い保証を選ぶ自由を残しつつ、選んだことを可視にする。
 
-**`orphaned`がこの結合の存在理由である。** 受信側だけが承認した状態は、成功でも無視でもない。片方の記録だけを見る実装は、この状態を「成功」または「記録なし」のどちらかに丸めてしまう。4状態を別々に返すことで、**どちらの記録も他方を語らない**ことを読める。
+`TestDetailGuardDeclarationIsNamedWhenMissing` が警告の有無と深刻度を、`TestDetailGuardWarningNeedsARealMultiLevelSave` が「ヘッダ単独の更新を巻き込まない」ことを固定した。
 
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
