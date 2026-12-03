@@ -136,3 +136,36 @@ func contains(haystack, needle string) bool {
 	}
 	return false
 }
+
+// RQ-011 (#6091): a qualified attribute is an identity, not a suffix hint.
+// Keep bare-name compatibility but reject another Data's qualified attribute
+// even when the local name would uniquely identify a stored column.
+func TestWrongQualifiedFieldDoesNotFallBackToLocalName(t *testing.T) {
+	mapping := mappingWithColumns("school.roster_line.status")
+	mapping.SemanticData = "school.roster_line"
+
+	for _, name := range []string{"school.roster_line.status", "status"} {
+		t.Run("accept "+name, func(t *testing.T) {
+			_, attribute, err := resolveFieldColumn(mapping, name)
+			if err != nil || attribute != "school.roster_line.status" {
+				t.Fatalf("name %q: attribute=%q, err=%v", name, attribute, err)
+			}
+		})
+	}
+
+	for _, name := range []string{"school.student.status", "other.roster_line.status", ".status", "school.roster_line.missing"} {
+		t.Run("reject "+name, func(t *testing.T) {
+			column, attribute, err := resolveFieldColumn(mapping, name)
+			saveErr, ok := err.(*SaveError)
+			if !ok || saveErr.Code != "SAVE_PG_UNKNOWN_FIELD" {
+				t.Fatalf("name %q: expected unknown field, got attribute=%q, err=%v", name, attribute, err)
+			}
+			if attribute != "" || column.Column != "" {
+				t.Fatalf("rejected name %q still resolved a column: %+v", name, column)
+			}
+			if !contains(saveErr.Message, name) || !contains(saveErr.Message, "school.roster_line") {
+				t.Fatalf("refusal lacks field or mapping identity: %s", saveErr.Message)
+			}
+		})
+	}
+}
