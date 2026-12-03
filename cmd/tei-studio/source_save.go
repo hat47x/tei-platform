@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -284,6 +285,8 @@ func reviewPlan(plan studiohost.RequiredCellPlan, snapshot string, required bool
 	}
 	review, err := sharedacceptance.Review(plan.TrustedRoot, candidate)
 	if err != nil {
+		// The cause may name local paths, so it goes to the operator's log only.
+		log.Printf("required-cell review failed: %v", err)
 		return RequiredCellChange{}, nil, technical("REQUIRED_CELL_REVIEW_FAILED", "Shared Acceptance could not review the candidate")
 	}
 	edits := review.Preview.SourceEdits
