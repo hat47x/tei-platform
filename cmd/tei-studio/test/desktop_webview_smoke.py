@@ -30,6 +30,16 @@ VERSION_RE = re.compile(r"(\d+\.\d+\.\d+\.\d+)")
 APP_IMAGE = "tei-studio-desktop-webview-smoke.exe"
 
 
+def asset_response_matches(response, pathname, expected_digest):
+    """Check the observed resource identity and content, failing closed."""
+    return (
+        isinstance(response, dict)
+        and not response.get("error")
+        and response.get("pathname") == pathname
+        and response.get("sha256") == expected_digest
+    )
+
+
 def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -699,10 +709,7 @@ const done = arguments[arguments.length - 1];
                 "expected_sha256": expected_bundle_digest,
                 "webview_response": bundle_response,
             }
-            if bundle_response.get("error") or (
-                bundle_response.get("pathname") != "/workbench/main.js"
-                or bundle_response.get("sha256") != expected_bundle_digest
-            ):
+            if not asset_response_matches(bundle_response, "/workbench/main.js", expected_bundle_digest):
                 raise RuntimeError("Native WebView2 served a different Workbench bundle than the generated input")
             record(
                 "generated-workbench-asset-verified",
@@ -720,10 +727,7 @@ const done = arguments[arguments.length - 1];
                 "expected_sha256": expected_css_digest,
                 "webview_response": css_response,
             }
-            if css_response.get("error") or (
-                css_response.get("pathname") != "/workbench/style.css"
-                or css_response.get("sha256") != expected_css_digest
-            ):
+            if not asset_response_matches(css_response, "/workbench/style.css", expected_css_digest):
                 raise RuntimeError("Native WebView2 served different Workbench CSS than the static input")
             record("static-workbench-css-verified", sha256=expected_css_digest,
                    bytes=css_response.get("bytes"), pathname=css_response.get("pathname"))
