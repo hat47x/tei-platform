@@ -53,7 +53,10 @@ exit                           -> 終了コード 0
 - URI は `file://` 形式です。Windows のドライブレター（`file:///D:/...`）も扱います。
 - **Workspace 外の URI は無視**します（didOpen ではメモリに保持せず診断も送らず、definition/references 等では空を返す）。
 - didOpen / didChange の `version` は**単調増加のみ受理**します。保存済み version 以下の didChange は捨て、テキストも状態も変えず、診断を再送しません（古い要求で文書が巻き戻らないようにするため）。
-- 広告する同期は `textDocumentSync: 1`（Full）です。範囲付き（インクリメンタル）の変更は適用せず、最後の全文を保ちます。位置ベースの合并を自前で解釈しないためです。
+- 広告する同期は `textDocumentSync: 1`（Full）です。範囲付き（インクリメンタル）の変更は適用せず、最後の全文を保ちます。位置ベースの合成を自前で解釈しないためです。
+- **`initialize` より前の要求は `-32002`（ServerNotInitialized）で拒否**します。LSPが定めた順序規則です。設定を読む前に答えを返すと、クライアントが「サーバが設定を見た」と誤解するためです。
+- **未知のメソッドは `-32601`（MethodNotFound）で答え**、プロセスを落としません。
+- **未知の通知（`workspace/didChangeConfiguration`、`$/cancelRequest` など）は応答せず無視**します。通知に応答を返すとプロトコル違反になるためです。
 
 ## 境界（主張しないこと）
 

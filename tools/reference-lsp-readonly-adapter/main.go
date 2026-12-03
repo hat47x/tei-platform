@@ -35,6 +35,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -323,6 +324,9 @@ type server struct {
 	// exit records that an exit notification arrived; the serve loop then
 	// ends and main returns exit code 0.
 	exit bool
+	// initialized records that an initialize request arrived. LSP refuses
+	// other requests with ServerNotInitialized until then.
+	initialized bool
 }
 
 // handle answers one request. It returns the response (nil for a notification)
@@ -332,9 +336,19 @@ func (s *server) handle(request rpcRequest) (*rpcResponse, []notification) {
 		return nil, s.handleNotification(request)
 	}
 	response := &rpcResponse{JSONRPC: "2.0", ID: request.ID}
+	// LSP requires every request except `initialize` and `exit` to be refused
+	// with ServerNotInitialized before the session is initialized. Answering
+	// normally would let a client believe its configuration was read when the
+	// server had not yet seen it. This adapter holds no per-client
+	// configuration, but the ordering rule is part of the protocol.
+	if !s.initialized && request.Method != "initialize" && request.Method != "exit" {
+		response.Error = serverNotInitialized()
+		return response, nil
+	}
 	switch request.Method {
 	case "initialize":
 		response.Result = s.initializeResult(request.Params)
+		s.initialized = true
 	case "initialized":
 		response.Result = map[string]any{}
 	case "shutdown":
@@ -416,6 +430,12 @@ func (s *server) handleNotification(request rpcRequest) []notification {
 
 func invalidParams(err error) *rpcError {
 	return &rpcError{Code: -32602, Message: err.Error()}
+}
+
+// serverNotInitialized is the LSP error for a request that arrives before
+// initialize (-32002).
+func serverNotInitialized() *rpcError {
+	return &rpcError{Code: -32002, Message: "server not initialized: send initialize first"}
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,7 +1051,9 @@ func rangeLess(a, b sourceindex.Range) bool {
 // inside the Workspace (as in a drive-relative URI such as file:///D:/...).
 func (s *server) relativeURI(raw string) (string, bool) {
 	path, ok := uriToPath(raw)
-	if !ok {
+	if !ok || !filepath.IsAbs(path) {
+		// A file URI always names an absolute path. One that does not read as
+		// absolute on this OS must not be joined onto the Workspace.
 		return "", false
 	}
 	rel, ok := s.relativize(path)
@@ -1070,8 +1092,10 @@ func uriToPath(raw string) (string, bool) {
 		return "", false
 	}
 	p := u.Path
-	// Windows drive-letter form: file:///D:/a/b -> Path "/D:/a/b".
-	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+	// Windows drive-letter form: file:///D:/a/b -> Path "/D:/a/b". Only on
+	// Windows is "D:/a/b" the absolute path; elsewhere stripping the slash would
+	// turn it into a path relative to the Workspace.
+	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
 		p = p[1:]
 	}
 	return filepath.FromSlash(p), true

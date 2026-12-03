@@ -66,8 +66,14 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.diff/v0",
 	},
 	{
+		Name:          "impact",
+		RequiredFlags: []string{"model", "subject-id", "subject-kind"},
+		Output:        "tei.cli.three-element.impact/v0",
+	},
+	{
 		Name:          "merge",
 		RequiredFlags: []string{"base", "ours", "theirs"},
+		OptionalFlags: []string{"expected-base-fingerprint"},
 		Output:        "tei.cli.three-element.merge/v0",
 	},
 	{

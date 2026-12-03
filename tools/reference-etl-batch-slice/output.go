@@ -25,7 +25,7 @@ type SummaryFile struct {
 
 // RunRecord is what a single attempt observed. Unlike the summary, it carries
 // time, attempt, fence and build identity, so its bytes are not expected to
-// match between two entries (design §12.3).
+// match between two entries (design ﾂｧ12.3).
 type RunRecord struct {
 	SchemaVersion string `json:"schemaVersion"`
 	PlanID        string `json:"planId"`
@@ -44,9 +44,16 @@ type RunRecord struct {
 	InputRevision   string `json:"inputRevision"`
 	MeaningRevision string `json:"meaningRevision"`
 	RatesVersion    string `json:"ratesVersion"`
-	RulesVersion    string `json:"rulesVersion"`
-	DataID          string `json:"dataId"`
-	SourceRevision  string `json:"sourceRevision"`
+	// RateSourceRevision is the digest of the rate file's bytes, and RatePeriod
+	// is the business period the run applied. Both are recorded so "which rate
+	// converted this amount" is answerable from the run, not inferred from a
+	// timestamp (design §W1: 実行時刻からrate適用日を推測しない).
+	RateSourceRevision string `json:"rateSourceRevision"`
+	RatePeriod         string `json:"ratePeriod"`
+	RateBaseCurrency   string `json:"rateBaseCurrency"`
+	RulesVersion       string `json:"rulesVersion"`
+	DataID             string `json:"dataId"`
+	SourceRevision     string `json:"sourceRevision"`
 
 	Summary   *SummaryFile `json:"summary,omitempty"`
 	OutputDir string       `json:"outputDir,omitempty"`
@@ -60,7 +67,7 @@ type RunRecord struct {
 }
 
 // ManifestMember is one published file. The manifest lists members and their
-// digests; it is not proof that a Consumer read them (design §16).
+// digests; it is not proof that a Consumer read them (design ﾂｧ16).
 type ManifestMember struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"`
@@ -141,11 +148,11 @@ func renderSummary(groups []Group, output Output) []byte {
 // then moved into place one by one, so a failure before the first move leaves no
 // partial file in the published directory. A file that already exists with
 // different bytes is refused: the same name with a different content is a
-// different output, not an update (design §W3).
+// different output, not an update (design ﾂｧW3).
 //
 // The returned record carries the published summary's digest and the manifest
 // covers the two data-and-run members. Neither the return value nor a verified
-// manifest says that a Consumer read the files (design §16).
+// manifest says that a Consumer read the files (design ﾂｧ16).
 func Publish(dir string, summary []byte, output Output, inputRevision string, record RunRecord) (RunRecord, Manifest, error) {
 	if dir == "" {
 		return record, Manifest{}, fmt.Errorf("output directory is required")
@@ -275,24 +282,27 @@ func mustJSON(value any) []byte {
 
 // NewRunRecord builds the record for one attempt that finished with verdict and
 // counts.
-func NewRunRecord(planID, inputDigest, inputRevision, meaningRevision, dataID, sourceRevision string, decision runlog.Decision, verdict Verdict, reason string, counts Counts, identity artifact.CLIBuildIdentity, unchecked []string) RunRecord {
+func NewRunRecord(planID, inputDigest, inputRevision, meaningRevision, dataID, sourceRevision string, rates RateTable, ratesVersion string, decision runlog.Decision, verdict Verdict, reason string, counts Counts, identity artifact.CLIBuildIdentity, unchecked []string) RunRecord {
 	return RunRecord{
-		SchemaVersion:   SchemaVersion,
-		PlanID:          planID,
-		RunKey:          RunKey(planID, inputRevision),
-		Attempt:         decision.Attempt,
-		FenceEpoch:      decision.FenceEpoch,
-		Verdict:         verdict,
-		Reason:          reason,
-		Counts:          counts,
-		InputDigest:     inputDigest,
-		InputRevision:   inputRevision,
-		MeaningRevision: meaningRevision,
-		RatesVersion:    RatesVersion,
-		RulesVersion:    RulesVersion,
-		DataID:          dataID,
-		SourceRevision:  sourceRevision,
-		Identity:        identity,
-		Unchecked:       append([]string(nil), unchecked...),
+		SchemaVersion:      SchemaVersion,
+		PlanID:             planID,
+		RunKey:             RunKey(planID, inputRevision),
+		Attempt:            decision.Attempt,
+		FenceEpoch:         decision.FenceEpoch,
+		Verdict:            verdict,
+		Reason:             reason,
+		Counts:             counts,
+		InputDigest:        inputDigest,
+		InputRevision:      inputRevision,
+		MeaningRevision:    meaningRevision,
+		RatesVersion:       ratesVersion,
+		RateSourceRevision: rates.SourceRevision,
+		RatePeriod:         fmt.Sprintf("%d/%d", rates.FiscalYear, rates.MonthSequence),
+		RateBaseCurrency:   rates.BaseCurrency,
+		RulesVersion:       RulesVersion,
+		DataID:             dataID,
+		SourceRevision:     sourceRevision,
+		Identity:           identity,
+		Unchecked:          append([]string(nil), unchecked...),
 	}
 }
