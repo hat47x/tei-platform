@@ -68,6 +68,7 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "merge",
 		RequiredFlags: []string{"base", "ours", "theirs"},
+		OptionalFlags: []string{"expected-base-fingerprint"},
 		Output:        "tei.cli.three-element.merge/v0",
 	},
 	{
