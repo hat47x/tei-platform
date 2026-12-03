@@ -18,6 +18,7 @@ import {
   WORKBENCH_REQUIRED_EVIDENCE_SOURCE_RELOCATION_HEAD,
   WORKBENCH_FOREGROUND_OPEN_HEAD, WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
   WORKBENCH_OCCURRENCE_HEAD, WORKBENCH_SNAPSHOT_CLIENT_HEAD,
+  WORKBENCH_REQUIRED_SAVE_HEAD, WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
 } from './connect-workbench.mjs';
 
 const graph = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
@@ -32,11 +33,17 @@ const workbench = 'import { createReadOnlyTextEditor } from "../tei-studio-edito
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 14);
+  assert.equal(WORKBENCH_PINS.length, 15);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
-  const candidate = WORKBENCH_PINS.at(-2);
-  const snapshot = WORKBENCH_PINS.at(-1);
+  const candidate = WORKBENCH_PINS.at(-3);
+  const snapshot = WORKBENCH_PINS.at(-2);
+  const requiredSave = WORKBENCH_PINS.at(-1);
+  assert.equal(requiredSave.head, WORKBENCH_REQUIRED_SAVE_HEAD);
+  assert.equal(requiredSave.mainBlob, WORKBENCH_REQUIRED_SAVE_MAIN_BLOB);
+  assert.notEqual(requiredSave.mainBlob, snapshot.mainBlob);
+  assert.equal(requiredSave.graphBlob, snapshot.graphBlob);
+  assert.equal(requiredSave.closureBlobs['cmd/tei-studio/assets/client.mjs'], snapshot.closureBlobs['cmd/tei-studio/assets/client.mjs']);
   assert.equal(snapshot.head, WORKBENCH_SNAPSHOT_CLIENT_HEAD);
   assert.equal(snapshot.mainBlob, candidate.mainBlob);
   assert.equal(snapshot.graphBlob, candidate.graphBlob);
@@ -140,7 +147,7 @@ test('new generated Inspector closure is qualified separately from historical na
   assert.notEqual(pin.mainBlob, WORKBENCH_GENERATED_READER_MAIN_BLOB);
   assert.notEqual(pin.mainBlob, WORKBENCH_PR1_BLOB);
   const root = new URL('../../', import.meta.url);
-  const source = await readFile(new URL('reference/tei-studio-workbench/main.ts', root), 'utf8');
+  const currentSource = await readFile(new URL('reference/tei-studio-workbench/main.ts', root), 'utf8');
   const commandSource = await readFile(new URL('reference/tei-studio-command/command.ts', root), 'utf8');
   const responsesSource = await readFile(new URL('reference/tei-studio-workbench/responses.ts', root), 'utf8');
   const graphSource = await readFile(new URL('reference/tei-studio-graph/graph.ts', root), 'utf8');
@@ -149,9 +156,25 @@ test('new generated Inspector closure is qualified separately from historical na
     new URL('./testdata/inspector-candidate-native/graph.ts.snapshot', import.meta.url), 'utf8');
   assert.equal(gitBlobSHA(historicalGraphSource), '436c7d07c56802dbbc6d1dfeb1251470fca75cf6');
   assert.equal(gitBlobSHA(graphSource), 'af8b16e88fd9a065446a2c7663098a15bb0da760');
-  const closureSources = Object.fromEntries(await Promise.all(
-    Object.keys(pin.closureBlobs).map(async path =>
+  // #4583: the current checkout is the required-save candidate.
+  const requiredSave = WORKBENCH_PINS.find(value => value.head === WORKBENCH_REQUIRED_SAVE_HEAD);
+  const currentClosure = Object.fromEntries(await Promise.all(
+    Object.keys(requiredSave.closureBlobs).map(async path =>
       [path, await readFile(new URL(path, root), 'utf8')])));
+  assert.equal(pinnedWorkbenchRevision(currentSource), requiredSave);
+  assert.equal(pinnedWorkbenchRevision(currentSource, graphSource), requiredSave);
+  assert.throws(() => pinnedWorkbenchRevision(currentSource, historicalGraphSource), /graph_revision_mismatch/);
+  assert.equal(inspectPinnedDependencies(requiredSave, commandSource, responsesSource, graphSource, currentClosure), true);
+  assert.throws(() => inspectPinnedDependencies(pin, commandSource, responsesSource, graphSource,
+    Object.fromEntries(Object.keys(pin.closureBlobs).map(path => [path, currentClosure[path]]))),
+  /workbench_closure_revision_mismatch/);
+  // Every earlier candidate below is checked against the exact bytes of the
+  // snapshot-client revision, kept as fixtures; no historical pin is rewritten.
+  const before = name => readFile(new URL(`./testdata/required-save-before/${name}.snapshot`, import.meta.url), 'utf8');
+  const source = await before('main.ts');
+  const closureSources = Object.fromEntries(Object.keys(pin.closureBlobs).map(path => [path, currentClosure[path]]));
+  for (const name of ['index.html', 'package.json', 'source-locations.test.mjs'])
+    closureSources[`reference/tei-studio-workbench/${name}`] = await before(name);
   assert.equal(pinnedWorkbenchRevision(source), pin);
   assert.equal(pinnedWorkbenchRevision(source, graphSource), pin);
   assert.equal(pinnedWorkbenchRevision(source, historicalGraphSource), foreground);
