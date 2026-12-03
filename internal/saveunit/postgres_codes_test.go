@@ -256,3 +256,17 @@ func TestMappingForRefusesAnUnknownData(t *testing.T) {
 		t.Fatalf("code=%s", configErr.Code)
 	}
 }
+
+func TestPostgresValueRefusesInvalidStorageValue(t *testing.T) {
+	column := persistence.ColumnMapping{Attribute: "sales.order.quantity", Column: "quantity", Storage: persistence.StorageInt64}
+	for _, value := range []string{"not-an-integer", "9223372036854775808"} {
+		_, err := postgresValue(column, value)
+		if code := saveErrorCode(t, err); code != "SAVE_PG_VALUE_TYPE" {
+			t.Fatalf("value=%q: code=%s", value, code)
+		}
+	}
+	value, err := postgresValue(column, "42")
+	if err != nil || value != int64(42) {
+		t.Fatalf("valid int64: value=%v, err=%v", value, err)
+	}
+}
