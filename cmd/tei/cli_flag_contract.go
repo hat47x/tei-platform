@@ -80,6 +80,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"requirements":  {"workspace", "world"},
 	"run-plan": {
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
+		"business-date", "time-zone", "holidays",
 	},
 	"plugin-lock":         {"workspace", "world", "environment"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
@@ -304,6 +305,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"run-plan": {
 		"workspace": true, "run-plan": true, "input": true,
 		"period-states": true, "period-state-file": true, "run-log": true,
+		"business-date": true, "time-zone": true, "holidays": true,
 	},
 	"plugin-lock": {"workspace": true, "environment": true},
 	"plugin-resolve": {
