@@ -38,22 +38,22 @@ type StudioBridge struct {
 // required change at the caller's previous snapshot and returns the Shared
 // Acceptance Review. Nothing is written.
 func (b *StudioBridge) PlanRequiredCellChange(workspaceID, dataID, attributeID, snapshotFingerprint string, required bool) RequiredCellChangeResponse {
-	return b.sourceSave().Plan(workspaceID, dataID, attributeID, snapshotFingerprint, required)
+	return sourceSaveOf(b).Plan(workspaceID, dataID, attributeID, snapshotFingerprint, required)
 }
 
 // AcceptRequiredCellChange saves a reviewed candidate through Shared
 // Acceptance after re-checking Workspace, Provider, snapshot and Writer Grant.
 func (b *StudioBridge) AcceptRequiredCellChange(workspaceID, candidateFingerprint, reviewFingerprint string) RequiredCellAcceptanceResponse {
-	return b.sourceSave().Accept(workspaceID, candidateFingerprint, reviewFingerprint)
+	return sourceSaveOf(b).Accept(workspaceID, candidateFingerprint, reviewFingerprint)
 }
 
 // LookupRequiredCellChange is the result inquiry for an Accept whose outcome
 // is unknown. It never writes.
 func (b *StudioBridge) LookupRequiredCellChange(workspaceID, candidateFingerprint string) RequiredCellAcceptanceResponse {
-	return b.sourceSave().Lookup(workspaceID, candidateFingerprint)
+	return sourceSaveOf(b).Lookup(workspaceID, candidateFingerprint)
 }
 
-func (b *StudioBridge) sourceSave() *studioSourceSave {
+func sourceSaveOf(b *StudioBridge) *studioSourceSave {
 	if b.save == nil {
 		b.save = &studioSourceSave{host: b.host, pending: map[pendingKey]*pendingChange{}}
 	}

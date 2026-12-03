@@ -30,7 +30,11 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	// surface from growing without anyone saying so. The derived operation
 	// surface, form, and application screen are read projections over the
 	// same World the CLI reads (#1127). The screen has no panel consumer yet.
-	if reflect.TypeOf(bridge).NumMethod() != 19 {
+	//
+	// The three required-cell methods (#4583) are the only writing entrance:
+	// Plan/Review, Accept and the result Lookup. They are called from the
+	// Workbench through its own save client, not client.mjs.
+	if reflect.TypeOf(bridge).NumMethod() != 22 {
 		t.Fatal("Studio Bridge exported surface changed")
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")
