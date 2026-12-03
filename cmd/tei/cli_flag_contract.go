@@ -43,6 +43,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-package-verify":     {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest"},
 	"plugin-package-adoption":   {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint"},
 	"plugin-package-switch":     {"current", "target", "workspace", "world", "environment"},
+	"plugin-catalog-search":     {"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
 	"external-candidates":       {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                   {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies": {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
@@ -72,6 +73,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
 	"adoption-plan": {"workspace", "observed", "aspect", "previous"},
+	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "from", "to", "direction", "depth", "max-depth", "max-paths"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
 	"decide":        {"workspace", "operator", "values", "format"},
@@ -125,6 +127,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"plugin-package-verify":                  {},
 	"plugin-package-adoption":                {},
 	"plugin-package-switch":                  {},
+	"plugin-catalog-search":                  {},
 	"knowledge-qualify":                      {},
 	"knowledge-review-plan":                  {},
 	"knowledge-review-handoff":               {},
@@ -136,7 +139,8 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
-	"adoption-plan":                          {"observed": true},
+	"adoption-plan":                          {},
+	"graph":                                  {},
 	"run-plan":                               {"input": true},
 }
 
@@ -301,6 +305,12 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"requirements": {"workspace": true},
 	"adoption-plan": {
 		"workspace": true, "observed": true, "aspect": true, "previous": true,
+	},
+	"graph": {
+		"workspace": true, "figure": true, "layout": true,
+		"width": true, "height": true, "padding": true,
+		"graph-op": true, "from": true, "to": true, "direction": true,
+		"depth": true, "max-depth": true, "max-paths": true,
 	},
 	"run-plan": {
 		"workspace": true, "run-plan": true, "input": true,

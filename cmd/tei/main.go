@@ -274,6 +274,26 @@ func main() {
 	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview")
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
+	// graph is the read-only surface of the four view layers. The figure is
+	// required for a projection because a view without a figure is not a view;
+	// the layout and its canvas are optional so a caller that only wants "what
+	// would this figure show" does not have to invent coordinates.
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
+	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
+	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
+	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
+	// graph -graph-op answers a walk instead of a projection. The flag is not
+	// named -operation because operation-contract already reads that name, and a
+	// shared FlagSet rejects a second registration. The selectors are subject IDs,
+	// not display names, and are refused before the Workspace is read when an
+	// operation that needs them does not get them.
+	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable or paths")
+	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
+	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
+	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
+	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
+	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -344,6 +364,15 @@ func main() {
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
+	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
+	catalogSearchCapabilityID := fs.String("capability-id", "", "plugin-catalog-search: match plugins declaring this capability id")
+	catalogSearchFeature := fs.String("plugin-feature", "", "plugin-catalog-search: match plugins declaring this environment feature")
+	catalogSearchProvider := fs.String("database-provider", "", "plugin-catalog-search: match plugins declaring this database provider")
+	catalogSearchPermissionKind := fs.String("permission-kind", "", "plugin-catalog-search: match plugins declaring a permission of this kind")
+	catalogSearchRuntime := fs.String("runtime", "", "plugin-catalog-search: match plugins declaring this runtime kind")
+	catalogSearchRequires := fs.String("requires-plugin", "", "plugin-catalog-search: match plugins that declare a dependency on this id")
+	catalogSearchTerm := fs.String("term", "", "plugin-catalog-search: case-insensitive substring over plugin and capability ids")
+	catalogSearchLimit := fs.Int("catalog-limit", 0, "plugin-catalog-search: cap the returned entries; 0 returns all")
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
@@ -414,6 +443,26 @@ func main() {
 	if command == "plugin-package-switch" {
 		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
 			*workspacePath, *worldPath, *environmentID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-catalog-search" {
+		code, err := pluginCatalogSearchJSON(os.Stdout, *workspacePath, *worldPath, plugin.CatalogSearchInput{
+			ID:               *pluginInventoryID,
+			Version:          *migrationVersion,
+			CapabilityKind:   *catalogSearchCapabilityKind,
+			CapabilityID:     *catalogSearchCapabilityID,
+			Feature:          *catalogSearchFeature,
+			DatabaseProvider: *catalogSearchProvider,
+			PermissionKind:   *catalogSearchPermissionKind,
+			Runtime:          *catalogSearchRuntime,
+			RequiresPlugin:   *catalogSearchRequires,
+			Text:             *catalogSearchTerm,
+			Limit:            *catalogSearchLimit,
+		}, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -799,6 +848,24 @@ func main() {
 		}
 		return
 	}
+	// graph has its own argument set (-figure, -layout, -width, -height,
+	// -padding), so it must be dispatched before the generic envelope branch
+	// below: that branch serves the shared -workspace/-environment/-plugin-lock
+	// set and would answer "unsupported command graph".
+	if command == "graph" {
+		code, err := graphCommand(os.Stdout, graphArgs{
+			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
+			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
+			ExtraArgs: fs.NArg(),
+			Operation: *graphOperation, Direction: traceDirection.value,
+			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
+			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
 	if isResultEnvelopeCommand(command) && command != "adoption-plan" {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
 		//
@@ -902,6 +969,8 @@ func main() {
 		}
 		os.Exit(code)
 	}
+	// graph is dispatched above, before the generic envelope branch, because its
+	// arguments are not the shared -workspace/-environment/-plugin-lock set.
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
