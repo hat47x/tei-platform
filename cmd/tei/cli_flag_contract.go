@@ -139,7 +139,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"model search":                           {},
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
-	"adoption-plan":                          {},
+	"adoption-plan":                          {"observed": true},
 	"graph":                                  {},
 	"run-plan":                               {"input": true},
 }
