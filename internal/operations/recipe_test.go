@@ -628,3 +628,73 @@ func TestStandardRecipesDoNotProposeForUndecidableDeclarations(t *testing.T) {
 		}
 	}
 }
+
+// Applying a proposal must do what the proposal says it does. This closes the
+// loop the projection exists for: take the ONE declaration `next` names, write
+// it against the subjects `next` named, and check that the unreached declaration
+// becomes a usable composition and the report says nothing is left unplaced.
+//
+// The expectation is derived from the proposal's own words (kind=persistence,
+// subject=customer.customer, where=master_data), not from a run of the
+// projection: the test writes the mapping and then re-reads the report.
+func TestStandardRecipesApplyingTheProposalClearsTheGap(t *testing.T) {
+	const reference = "../../reference/workspace"
+	copied := t.TempDir()
+	if err := os.CopyFS(copied, os.DirFS(reference)); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Unreached) != 1 || before.Unreached[0].Next == nil {
+		t.Fatalf("before: want one unreached declaration with a proposal, got %+v", before.Unreached)
+	}
+	proposal := before.Unreached[0].Next
+	// The test only applies a proposal it can follow mechanically. A proposal
+	// that named no subject or no place could not be applied this way, which is
+	// itself the property worth pinning.
+	if proposal.Kind != "persistence" || proposal.Subject != "customer.customer" || proposal.Where != "master_data" {
+		t.Fatalf("proposal = %+v, want persistence/customer.customer/master_data", proposal)
+	}
+
+	// Write exactly the declaration the proposal named, in the database it named.
+	dir := filepath.Join(copied, "databases", "master-data", "persistence")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mapping := `persist master_data.customer {
+    database master_data
+    semantic customer.customer
+    table public.customer
+
+    column customer.customer.customer_id -> customer_id storage int64 required
+    column customer.customer.name -> name storage varchar required
+
+    primary-key customer.customer.customer_id
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "customer.tei"), []byte(mapping), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Unreached) != 0 {
+		t.Fatalf("after applying the proposal: unreached = %+v, want none", after.Unreached)
+	}
+	if len(after.Compositions) != 1 {
+		t.Fatalf("after applying the proposal: compositions = %+v, want one", after.Compositions)
+	}
+	composition := after.Compositions[0]
+	if composition.Data != "customer.customer" || composition.State != CompositionUsable {
+		t.Fatalf("after applying the proposal: composition = %+v", composition)
+	}
+	if len(composition.Declarations) != 1 ||
+		composition.Declarations[0].Pattern != "repair_intake.customer_reference" {
+		t.Fatalf("after applying the proposal: declarations = %+v, want the original reference placed", composition.Declarations)
+	}
+}
