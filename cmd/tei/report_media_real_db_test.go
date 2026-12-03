@@ -24,7 +24,12 @@ import (
 // A missing DSN skips the test. A skip is not a pass: the workflow that runs
 // this file rejects a skip that names the DSN.
 func TestReadValuesReachTheMediaFromRealPostgres(t *testing.T) {
-	const databaseName = "tei_report_media_e2e"
+	// The workflow that runs this file creates one disposable database and
+	// names it in TEI_VIEW_PG_CONFIRM_ISOLATED. Both real-database tests in this
+	// package read the same one: they reset and seed the same two tables, and
+	// the Go test binary runs them one after another, so a second database would
+	// only add a second thing to keep in step.
+	const databaseName = "tei_browse_read_e2e"
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
 	if dsn == "" {
 		t.Skip("TEI_VIEW_PG_DSN is unset; the report media real PostgreSQL path was not run")
@@ -65,6 +70,28 @@ func TestReadValuesReachTheMediaFromRealPostgres(t *testing.T) {
 			}
 		}
 	})
+	if _, err := db.Exec(ddl.stdout); err != nil {
+		t.Fatalf("cannot apply the generated DDL: %v", err)
+	}
+	for _, seed := range []string{"seed-orders.sql", "seed.sql"} {
+		content, err := os.ReadFile(filepath.Join(fixtures, seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(content)); err != nil {
+			t.Fatalf("cannot seed %s: %v", seed, err)
+		}
+	}
+
+	// The browse test that runs before this one resets and seeds the same two
+	// tables. Reset them here too: a test must not depend on another test's
+	// leftovers, and the seeded values the expectations below are written from
+	// must be the ones this run put there.
+	for _, table := range []string{"public.orders", "public.order_lines"} {
+		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
+			t.Fatalf("cannot reset %s: %v", table, err)
+		}
+	}
 	if _, err := db.Exec(ddl.stdout); err != nil {
 		t.Fatalf("cannot apply the generated DDL: %v", err)
 	}
