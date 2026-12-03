@@ -29,14 +29,12 @@
 | 104 | 15 | 2026-11-30 | 2026-11-30 | satisfied | satisfied（同じ日は「後」ではない） |
 | 105 | 5 | 2026-11-10 | なし | satisfied | 判定しない（`if present` により undecided） |
 
-## 物理制約で強制していないこと（未解決として記録）
+## 物理制約による強制
 
-`stock.warehouse.stock.sku_unique`（倉庫の中での SKU の一意）は、**宣言だけで、データベースは拒否しない**。理由は二つある。
+`stock.warehouse.stock.sku_unique`（倉庫の中での SKU の一意）は、`UNIQUE ("warehouse_id", "sku")` でデータベースも拒否する。受入の試験は、使い捨てDBで次の二つを確かめ、取り消す。
 
-1. 倉庫の列（`warehouse_id`）は Relation Storage が持ち、Persistence Mapping の列ではない。TEI の物理一意制約は Persistence Mapping の属性にしか付けられない。
-2. `internal/validation/rule_physical_enforcement.go` の `constraintCovers` は「規則の属性と完全に同じ集合の一意制約」だけを強制済みと認める。`(warehouse_id, sku)` の複合一意制約を付けられても、この判定は「過剰」として受理しない。
-
-そのため、**SKU だけの一意制約を付けると意味より厳しくなり**（別倉庫の同じ SKU を拒否してしまう）、付けてはいけない。この状態は `tei validate` が `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` の警告で示す。参照Workspaceの `sales.order.lines.line_number_unique` も同じ警告を受けており、既存の既知の制約である。
+- 倉庫1に2つ目の `SKU-A` を入れると、一意違反（SQLSTATE 23505）で拒否される。
+- 倉庫1にしかない `SKU-B` を倉庫2に入れると、受け付けられる（規則より厳しくない）。
 
 ## 実DBでの受入
 
