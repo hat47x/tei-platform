@@ -258,3 +258,58 @@ func TestDecisionInferenceRefusesAHitPolicyItDoesNotDecide(t *testing.T) {
 		t.Fatalf("apply succeeded for the hit policy first; want a refusal")
 	}
 }
+
+// The answer carries the reason for every row, so a business reader can see
+// which condition of each row held and which did not. The expected reasons are
+// written here from the table: for a standard member buying 5000, row 1 holds
+// on both conditions, row 2 fails on the amount, row 3 fails on the class.
+func TestDecisionInferenceSaysWhyEachRowDoesNotApply(t *testing.T) {
+	inference, err := ApplyDecisionTable(discountDecisionTable(), decisionRecord(t, "standard", "5000"))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(inference.Reasons) != 3 {
+		t.Fatalf("reasons = %d, want one per row", len(inference.Reasons))
+	}
+	want := []struct {
+		row     int
+		applies bool
+		class   bool
+		amount  bool
+	}{
+		{1, true, true, true},
+		{2, false, true, false},
+		{3, false, false, true},
+	}
+	for i, tc := range want {
+		reason := inference.Reasons[i]
+		if reason.Row != tc.row {
+			t.Fatalf("reason %d is for row %d, want %d", i, reason.Row, tc.row)
+		}
+		if reason.Applies != tc.applies {
+			t.Fatalf("row %d applies = %v, want %v", reason.Row, reason.Applies, tc.applies)
+		}
+		if len(reason.Conditions) != 2 {
+			t.Fatalf("row %d has %d conditions, want 2", reason.Row, len(reason.Conditions))
+		}
+		if got := reason.Conditions[0].Matched; got != tc.class {
+			t.Fatalf("row %d class matched = %v, want %v", reason.Row, got, tc.class)
+		}
+		if got := reason.Conditions[1].Matched; got != tc.amount {
+			t.Fatalf("row %d amount matched = %v, want %v", reason.Row, got, tc.amount)
+		}
+	}
+	// A reason states the condition in the words of the table and the value the
+	// record holds, so the reader can compare the two.
+	first := inference.Reasons[0].Conditions[1]
+	if got, want := first.Stated, "[0, 10000)"; got != want {
+		t.Fatalf("stated condition = %q, want %q", got, want)
+	}
+	if got, want := first.Held, "5000"; got != want {
+		t.Fatalf("held value = %q, want %q", got, want)
+	}
+	// A text is rendered the way the table writes it, with its quotes.
+	if got, want := inference.Reasons[0].Conditions[0].Held, `"standard"`; got != want {
+		t.Fatalf("held text = %q, want %q", got, want)
+	}
+}

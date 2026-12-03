@@ -555,6 +555,28 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 
 **未実測のまま残るもの**: 権限の正本が効果とは別のDBにある場合の線形化。今回は同じDBの行を`FOR UPDATE`した。
 
+### 7.21 明細の防具を宣言しないことを、黙認せず警告する（2026-12-03 追加）
+
+U11 の残る判断「ダイジェストを必須にするか」に対し、**必須にはしないが黙認もしない**形で答えた。
+
+```text
+$ go run ./cmd/tei validate -workspace <root>
+warning  DETAIL_GUARD_UNDECLARED  capability school.enrollment.save_all saves school.course and its
+detail set school.course.enrollments but declares no detailGuard; without one a concurrent change to
+the detail set is not detected and the save behaves as last-write-wins for those rows. Declare
+`detailGuard digest` to require the caller to state the digest, or accept the weaker guarantee explicitly
+```
+
+| 宣言 | 診断 | 意味 |
+| --- | --- | --- |
+| `detailGuard digest` あり | なし | 明細の同時変更を検出できる |
+| なし（一括保存） | **警告** | 後勝ちとして振る舞うことを名指す |
+| なし（ヘッダ単独の更新） | なし | 一括保存ではないので対象外 |
+
+**必須化しない理由。** 必須にすると「他より弱いだけの宣言」を拒否することになる。それは所有者の判断であり、導出の判断ではない。一方で、防具が無いことを黙って通すと、読み手は「明細が守られている」と誤読する。**警告はその中間**であり、弱い保証を選ぶ自由を残しつつ、選んだことを可視にする。
+
+`TestDetailGuardDeclarationIsNamedWhenMissing` が警告の有無と深刻度を、`TestDetailGuardWarningNeedsARealMultiLevelSave` が「ヘッダ単独の更新を巻き込まない」ことを固定した。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

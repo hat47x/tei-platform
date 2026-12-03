@@ -15,20 +15,20 @@ const batchSchemaVersion = "tei.cli.batch/v0"
 
 // candidateBatchCommand is the subcommand name this entry would use.
 //
-// **The name is not adopted (#4410, design §12.4 and O-02).** Design §14 W5's
+// **The name is not adopted (#4410, design ﾂｧ12.4 and O-02).** Design ﾂｧ14 W5's
 // stop condition is "do not fix the CLI name into acceptedCommands before the
 // Owner decides", so this entry is deliberately absent from acceptedCommands and
 // from main.go's dispatch: `tei batch` is still rejected as an unknown command,
 // and argv adoption waits for that decision.
 //
 // The grammar and the report are implemented and tested as a function so the
-// two-entry comparison (design §12.3) can be made without adopting the name.
+// two-entry comparison (design ﾂｧ12.3) can be made without adopting the name.
 // Adopting it is a one-line change in acceptedCommands plus a dispatch block,
 // and the test beside this file names what has to be done at that point.
 const candidateBatchCommand = "batch"
 
 // batchReport is the CLI entry's answer. It carries the five columns of design
-// §12.3 in the same shape the direct-Go entry uses, so the two answers are
+// ﾂｧ12.3 in the same shape the direct-Go entry uses, so the two answers are
 // compared field by field rather than through log prose.
 type batchReport struct {
 	SchemaVersion string `json:"schemaVersion"`
@@ -43,7 +43,13 @@ type batchReport struct {
 	InputRevision   string `json:"inputRevision"`
 	MeaningRevision string `json:"meaningRevision"`
 	RatesVersion    string `json:"ratesVersion"`
-	RulesVersion    string `json:"rulesVersion"`
+	// Rate provenance: the digest of the rate file's bytes, the business period
+	// the run applied, and the currency it converted into. They are reported so
+	// "which rate produced this amount" is answerable from the answer itself.
+	RateSourceRevision string `json:"rateSourceRevision"`
+	RatePeriod         string `json:"ratePeriod"`
+	RateBaseCurrency   string `json:"rateBaseCurrency"`
+	RulesVersion       string `json:"rulesVersion"`
 
 	ExpectedPath   string `json:"expectedPath,omitempty"`
 	ExpectedDigest string `json:"expectedDigest,omitempty"`
@@ -97,6 +103,10 @@ func runCandidateBatchCommand(args []string, out io.Writer) (int, error) {
 	inputPath := fs.String("input", "", "fixed TSV input file")
 	outDir := fs.String("out", "", "directory to publish the summary, run record and manifest into")
 	expectedPath := fs.String("expected", "", "independent expected summary file to compare the output digest with")
+	ratesPath := fs.String("rates", "", "declared conversion-rate TSV, read through etl.rate_row")
+	rateFiscalYear := fs.Int("rate-fiscal-year", 0, "fiscal year of the business period the rates apply to")
+	rateMonth := fs.Int("rate-month", 0, "month sequence of the business period the rates apply to")
+	rateBase := fs.String("rate-base-currency", "", "currency the conversion table converts into")
 	asJSON := fs.Bool("json", true, "write one JSON report on stdout")
 	if err := fs.Parse(args); err != nil {
 		return batchArgumentError(out, err.Error())
@@ -105,11 +115,15 @@ func runCandidateBatchCommand(args []string, out io.Writer) (int, error) {
 		return batchArgumentError(out, fmt.Sprintf("%s does not take positional arguments: %v",
 			candidateBatchCommand, fs.Args()))
 	}
-	if *workspacePath == "" || *inputPath == "" || *outDir == "" {
-		return batchArgumentError(out, candidateBatchCommand+" requires -workspace, -input and -out")
+	if *workspacePath == "" || *inputPath == "" || *outDir == "" || *ratesPath == "" {
+		return batchArgumentError(out, candidateBatchCommand+" requires -workspace, -input, -rates and -out")
 	}
 
 	input, err := etlbatchslice.ReadInputFile(*inputPath)
+	if err != nil {
+		return emitBatchReport(out, batchFailure(err), 1)
+	}
+	rates, err := etlbatchslice.ReadInputFile(*ratesPath)
 	if err != nil {
 		return emitBatchReport(out, batchFailure(err), 1)
 	}
@@ -117,29 +131,38 @@ func runCandidateBatchCommand(args []string, out io.Writer) (int, error) {
 		Workspace: *workspacePath,
 		Input:     input,
 		InputPath: *inputPath,
-		OutDir:    *outDir,
+		Rates:     rates,
+		RateOptions: etlbatchslice.RateOptions{
+			BaseCurrency:  *rateBase,
+			FiscalYear:    *rateFiscalYear,
+			MonthSequence: *rateMonth,
+		},
+		OutDir: *outDir,
 	}, ReadBuildIdentity())
 	if err != nil {
 		return emitBatchReport(out, batchFailure(err), 1)
 	}
 
 	report := batchReport{
-		SchemaVersion:     batchSchemaVersion,
-		OK:                response.Complete(),
-		Mode:              "cli",
-		Verdict:           string(response.Record.Verdict),
-		Reason:            response.Record.Reason,
-		InputPath:         *inputPath,
-		InputDigest:       response.Record.InputDigest,
-		InputRevision:     response.Record.InputRevision,
-		MeaningRevision:   response.Record.MeaningRevision,
-		RatesVersion:      response.Record.RatesVersion,
-		RulesVersion:      response.Record.RulesVersion,
-		ManifestDigest:    response.Manifest.Digest,
-		ManifestComplete:  response.Manifest.Complete,
-		Identity:          ReadBuildIdentity(),
-		SubcommandAdopted: false,
-		Unchecked:         response.Record.Unchecked,
+		SchemaVersion:      batchSchemaVersion,
+		OK:                 response.Complete(),
+		Mode:               "cli",
+		Verdict:            string(response.Record.Verdict),
+		Reason:             response.Record.Reason,
+		InputPath:          *inputPath,
+		InputDigest:        response.Record.InputDigest,
+		InputRevision:      response.Record.InputRevision,
+		MeaningRevision:    response.Record.MeaningRevision,
+		RatesVersion:       response.Record.RatesVersion,
+		RateSourceRevision: response.Record.RateSourceRevision,
+		RatePeriod:         response.Record.RatePeriod,
+		RateBaseCurrency:   response.Record.RateBaseCurrency,
+		RulesVersion:       response.Record.RulesVersion,
+		ManifestDigest:     response.Manifest.Digest,
+		ManifestComplete:   response.Manifest.Complete,
+		Identity:           ReadBuildIdentity(),
+		SubcommandAdopted:  false,
+		Unchecked:          response.Record.Unchecked,
 		AuthorityLimits: []string{
 			"output-digest-equality-is-not-meaning-acceptance",
 			"no-real-database-was-read-or-written",

@@ -59,6 +59,11 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 	if !strings.Contains(ddl.stdout, `"stock_items"`) {
 		t.Fatalf("the generated DDL does not create stock_items: %s", ddl.stdout)
 	}
+	// sku_unique holds within one warehouse. The warehouse column is kept by
+	// Relation Storage, and the constraint names it together with the SKU.
+	if !strings.Contains(ddl.stdout, `UNIQUE ("warehouse_id", "sku")`) {
+		t.Fatalf("the generated DDL does not scope the SKU constraint to the warehouse: %s", ddl.stdout)
+	}
 
 	for _, table := range []string{"public.stock_counts", "public.stock_movements", "public.stock_items", "public.stock_warehouses"} {
 		if _, err := db.Exec("drop table if exists " + table + " cascade"); err != nil {
@@ -108,10 +113,40 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			len(expected.Warehouses), len(expected.Movements))
 	}
 
-	// The Workspace must validate at the same revision the database read uses.
-	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", workspace); validated.code != 0 {
+	// The Workspace must validate at the same revision the database read uses,
+	// and the SKU rule must no longer be reported as declared-but-unenforced.
+	validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", workspace)
+	if validated.code != 0 {
 		t.Fatalf("the stock ledger Workspace did not validate: %s%s", validated.stdout, validated.stderr)
 	}
+	if strings.Contains(validated.stdout+validated.stderr, "RULE_PHYSICAL_ENFORCEMENT_UNDECLARED") {
+		t.Fatalf("sku_unique is still reported as unenforced: %s%s", validated.stdout, validated.stderr)
+	}
+
+	// The database itself enforces the rule, and no more than the rule: a second
+	// SKU-A in warehouse 1 is refused (unique_violation, 23505), while SKU-B,
+	// which only warehouse 1 holds, is accepted in warehouse 2. Both inserts
+	// run in a rolled-back transaction so the Seed the reads expect is intact.
+	t.Run("the database refuses a duplicate SKU only within one warehouse", func(t *testing.T) {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.Exec("savepoint same_warehouse"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec("insert into public.stock_items (stock_item_id, sku, on_hand, reserved, warehouse_id) values (14, 'SKU-A', 1, 0, 1)")
+		if err == nil || !strings.Contains(err.Error(), "23505") {
+			t.Fatalf("a second SKU-A in warehouse 1 was not refused as a unique violation: %v", err)
+		}
+		if _, err := tx.Exec("rollback to savepoint same_warehouse"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec("insert into public.stock_items (stock_item_id, sku, on_hand, reserved, warehouse_id) values (23, 'SKU-B', 1, 0, 2)"); err != nil {
+			t.Fatalf("SKU-B in warehouse 2 was refused, so the constraint is stricter than the rule: %v", err)
+		}
+	})
 
 	t.Run("stock items per warehouse", func(t *testing.T) {
 		for _, warehouse := range []string{"1", "2"} {

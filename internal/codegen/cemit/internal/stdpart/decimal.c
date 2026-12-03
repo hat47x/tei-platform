@@ -5,7 +5,13 @@ static bool tei_decimal_is_zero(tei_decimal v)
 
 tei_decimal tei_decimal_zero(void)
 {
-    const tei_decimal zero = {0, 0, 0, false};
+    /* Field writes, not a struct constant: a returned compound literal of the
+       whole struct compiles to a memset call on freestanding targets. */
+    tei_decimal zero;
+    zero.hi = 0;
+    zero.mid = 0;
+    zero.lo = 0;
+    zero.negative = false;
     return zero;
 }
 
@@ -37,15 +43,56 @@ int tei_decimal_compare(tei_decimal a, tei_decimal b)
     return a_negative ? -magnitude : magnitude;
 }
 
+/* tei_decimal_append multiplies the 96-bit magnitude by ten and adds digit.
+   It is written with 32-bit halves instead of a 64-bit product because a
+   Cortex-M0 has no 64-bit multiply: the compiler would call __aeabi_lmul,
+   which a freestanding target may not link. The arithmetic is the same one
+   the Go path performs with math/big, only on a fixed width. */
 static bool tei_decimal_append(tei_decimal *v, unsigned digit)
 {
-    uint_least64_t product = (uint_least64_t)v->lo * 10 + digit;
-    v->lo = (uint32_t)product;
-    product = (uint_least64_t)v->mid * 10 + (product >> 32);
-    v->mid = (uint32_t)product;
-    product = (uint_least64_t)v->hi * 10 + (product >> 32);
-    v->hi = (uint32_t)product;
-    return (product >> 32) == 0;
+    /* ten = two + eight, so multiplying a limb by ten is two 32-bit shifts
+       and one addition. Each shift may drop bits above 32, and the addition
+       may carry as well; all three carries are counted so the overflow out of
+       the top limb is exact. The carry then moves to the next limb together
+       with the digit on the first one.
+
+       A 64-bit product would be shorter, but a Cortex-M0 has no 64-bit
+       multiply: the compiler would emit a call to __aeabi_lmul, which a
+       freestanding target may not link. This loop uses 32-bit arithmetic
+       only. */
+    uint32_t limbs[3];
+    uint32_t carry = digit;
+    bool overflow;
+    int i;
+
+    limbs[0] = v->lo;
+    limbs[1] = v->mid;
+    limbs[2] = v->hi;
+    for (i = 0; i < 3; ++i) {
+        const uint32_t limb = limbs[i];
+        const uint32_t doubled = limb << 1;
+        const uint32_t doubled_carry = limb >> 31;
+        const uint32_t eightfold = limb << 3;
+        const uint32_t eightfold_carry = limb >> 29;
+        const uint32_t product = doubled + eightfold;
+        uint32_t total_carry = doubled_carry + eightfold_carry;
+        uint32_t sum;
+
+        if (product < doubled) {
+            total_carry += 1u;
+        }
+        sum = product + carry;
+        if (sum < product) {
+            total_carry += 1u;
+        }
+        limbs[i] = sum;
+        carry = total_carry;
+    }
+    overflow = carry != 0;
+    v->lo = limbs[0];
+    v->mid = limbs[1];
+    v->hi = limbs[2];
+    return !overflow;
 }
 
 static bool tei_is_digit(char c)

@@ -102,7 +102,7 @@ validation={"errorCount": 5,
 2. 健全なモデル（`nil` と `ErrorCount: 0`）が静かなままであること
 3. **validation の状態が照合値を動かす**こと
 
-## 7.5 遭遇した main の既存失敗（起票）
+## 7A. 遭遇した main の既存失敗（起票）
 
 sync 後の `./tools/repository-plan-check` が FAIL した。**自分の変更を疑ったが、main `b8e59fad9` を clean に checkout しても同じく FAIL した。**
 
