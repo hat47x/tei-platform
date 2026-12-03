@@ -352,8 +352,11 @@ func TestPracticalBScratchFixtureLineEndings(t *testing.T) {
 // 受理記録もscratch copyから外す。外さないと、同じ内容の記録が既にあるため「追加された記録」が空になる。
 // baseline revisionは、参照Workspaceの暦日の列を`date`で保存する変更（NOW道5・§7）で
 // 測り直した。textとして保存していた頃の値は履歴である。
+// Relation Storageの補助列へ索引を張る変更（plan/evidence/RELATION_STORAGE_INDEX_ACCESS_PATH_2026-12-02.md）で
+// もう一度測り直した。索引は参照Workspaceの宣言の一部なので、baselineのModel Revisionに入る。
+// 値はこのtestが出力する`revision=...`を実測して置いた。以前の値は履歴である。
 const (
-	practicalBBaseModelRevision = "sha256:cdedca17f8340fcbc01c1b53328434d81e2f9c08f51fc48fbae404c318cec987"
+	practicalBBaseModelRevision = "sha256:87a2690bd3173055b7639e7d4b914bb335040a63ab3d3b4661fb55b6fb93d3c9"
 	practicalBApplicationSource = "applications/order-entry/application.tei"
 	practicalBValidationSource  = "semantic/sales/validation.tei"
 	practicalBQuerySource       = "applications/order-entry/queries/recent_orders.tei"
