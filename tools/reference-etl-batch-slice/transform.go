@@ -24,11 +24,8 @@ type TransformResult struct {
 // Transform runs the three steps. It never substitutes a zero for a value it
 // cannot convert.
 func Transform(reading Reading, contract Contract) (TransformResult, error) {
-	if contract.Convert.RatesVersion != RatesVersion {
-		return TransformResult{}, &ErrUnsupported{
-			What:   "conversion-table-version",
-			Detail: fmt.Sprintf("declared %q, this slice implements %q", contract.Convert.RatesVersion, RatesVersion),
-		}
+	if contract.Convert.Rates.SourceRevision == "" {
+		return TransformResult{}, fmt.Errorf("the conversion table was not read: no Source revision")
 	}
 	outcomes := append([]RowOutcome(nil), reading.Outcomes...)
 	byRow := map[int]int{}
@@ -147,10 +144,11 @@ func convert(row Row, spec Convert) (*int64, *big.Rat, error) {
 	if !ok {
 		return nil, nil, &ErrUnsupported{What: "unit-price", Detail: "not a decimal: " + amountCell.Raw}
 	}
-	rate, declared := spec.Rates[currencyCell.Raw]
-	if !declared {
-		// An undeclared currency is refused, never converted at zero (N-01).
-		return nil, nil, &ErrUnsupported{What: "currency", Detail: "no rate declared for " + currencyCell.Raw}
+	rate, rateErr := spec.Rates.RateFor(currencyCell.Raw)
+	if rateErr != nil {
+		// An undeclared currency, or a currency with no rate in this run's
+		// business period, is refused; it is never converted at zero (N-01).
+		return nil, nil, rateErr
 	}
 	value := new(big.Rat).Mul(unitPrice, rate)
 	value.Mul(value, new(big.Rat).SetInt(quantity))
