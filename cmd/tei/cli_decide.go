@@ -94,6 +94,9 @@ func parseDecisionRecord(decision workspace.DecisionTable, values string) (works
 				return nil, fmt.Errorf("value %q is not written name=value", strings.TrimSpace(pair))
 			}
 			name, text = strings.TrimSpace(name), strings.TrimSpace(text)
+			if _, duplicate := record[name]; duplicate {
+				return nil, fmt.Errorf("input %q is supplied more than once", name)
+			}
 			input, declared := inputs[name]
 			if !declared {
 				return nil, fmt.Errorf("the decision reads no input named %q; it reads: %s", name, strings.Join(order, ", "))
