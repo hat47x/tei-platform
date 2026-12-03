@@ -173,6 +173,40 @@ tei plugin-package-verify \
 
 依存関係と版の互換は、このコマンドでは解決しません。パッケージの`requires`は宣言として結果に写すだけです。実際に選べるかは`tei plugin-resolve`と`tei plugin-plan`の既存の解決結果で確認してください。**この二つを混ぜないこと**が、配布物の受け取りと実行時選択を別の資格として保つ境界です。
 
+### 配布されたパッケージを、自分の環境へ導入できるか確かめる
+
+バイト列が正規でも、そのパッケージを自分の環境へ導入できるとは限りません。`plugin-package-adoption`は、**そのパッケージをCatalogへ足したら既存のResolverがまだ解決するか**と、**環境がそのパッケージの宣言する権限を既に付与しているか**を、読取り専用で返します。
+
+```bash
+tei plugin-package-adoption \
+  -package <パッケージのパス> \
+  -workspace <作業領域> \
+  -environment development
+```
+
+結果は`verification`と`adoption`の**別々の欄**で返ります。`verification`は上の`plugin-package-verify`と同じバイト列の観測、`adoption`は導入可否の判定です。**二つを一つの真偽値へまとめません。** バイト列が正規で`verified:true`でも、`adoption.adoptable`が`false`になることはあります。
+
+`adoption.blockers[]`は次の`ADOPTION_*`の閉じた値で理由を返します。
+
+| コード | 意味 |
+| --- | --- |
+| `ADOPTION_PACKAGE_REFUSED` | バイト列が検証を通らなかったので、その定義から何も導かない |
+| `ADOPTION_PACKAGE_ALREADY_DECLARED` | 同じID・版が既にCatalogにある。どちらを採るかはこの検査が決めない |
+| `ADOPTION_ENVIRONMENT_DOES_NOT_SELECT` | 環境がそのIDを選んでいない。パッケージを足しても何も変わらない |
+| `ADOPTION_MAJOR_INCOMPATIBLE` | 環境が要求するメジャーとパッケージの版が合わない |
+| `ADOPTION_DEPENDENCY_UNRESOLVED` | 依存の候補が見つからない |
+| `ADOPTION_DEPENDENCY_CYCLE` | 依存が循環している |
+| `ADOPTION_TRANSITIVE_INCOMPATIBLE` | 推移的な依存が、既に確定した別のメジャーと衝突する |
+| `ADOPTION_REQUIREMENT_INVALID` | 依存宣言そのものが不正 |
+| `ADOPTION_PERMISSION_NOT_GRANTED` | 宣言した権限を環境が付与していない |
+| `ADOPTION_RUNTIME_UNSUPPORTED` | 宣言した実行方式をこのHostが扱わない |
+
+Resolverが返した拒否は`blockers[].resolverCode`に**そのまま**並べます。導入可否の語彙と解決の語彙を混ぜず、どちらも書き換えません。
+
+`adoption.notChecked[]`は、このコマンドが**調べていない**範囲を毎回列挙します。現時点では`provider-binding-coverage`（Database Instance・Feature・Executor・Providerの結び付け）と`workspace-declaration`を含みます。**前者はWorkspace検証の規則であり、ここで再導出すると第二の規則エンジンになるため、意図的に評価しません。** 実際にプラグインをWorkspaceへ宣言し、`tei validate`で確認してください。
+
+`adoption.notEstablished[]`は、`build-execution`・`publication-or-origin`・`publisher-signature`・`contract-conformance`・`consumer-adoption`・`runtime-authority`・`install-or-enable`を毎回挙げます。`adoptable:true`は「導入できる見込みがある」であり、**導入した・有効化した・実行を許可した、のいずれでもありません。**
+
 ## 実行時の扱い
 
 別プロセスで動作するプラグインには、実装固定情報だけでなく、実行許可、資源の対応付け、隔離環境の設定、資源の利用権、実行管理者の所有権と世代確認などの境界も適用します。
