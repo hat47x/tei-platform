@@ -1,6 +1,6 @@
 # 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
-- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v2、`unreached` を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
+- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v3、`unreached` と `next` を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
 - 前提: [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](OPERATION_SURFACE_DESIGN_2026-11.md)（特に §14 W3 と「追記（2026-11-07）」）、[Application Pattern v1](APPLICATION_PATTERN_V1_DESIGN.md)、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
 - 参照実装: [操作とPatternの突き合わせ](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)（W3の対応表を試した記録）
@@ -72,6 +72,44 @@ Capabilityが `effect` を宣言していない `command` は、この投影で�
 `nextStep` は `gaps` の要素の一つを選ぶだけで、新しい理由を書かない。順序は操作種別（`list` < `read` < `create` < `update` < `retire`）、次に種別名と理由で決まる。未解決が無ければ `nextStep` は**付かない**。空の助言で「次はこれ」と言わない。
 
 `unreached` は `nextStep` と別の欄である。`nextStep` は**Dataの導出を一つ増やす**ための未解決を指し、`unreached` は**Dataに届かなかった宣言**を指す。同じ宣言が両方に現れることはない。
+
+### 3.5.1 `next` は診断を次の一手に変える
+
+`unreached` の各要素は `reason` で止まった理由を述べるが、それだけでは「では何を書けばよいか」は読めない。規則v3は、要素ごとに**一つだけ** `next` を付ける。
+
+```json
+"unreached": [{
+  "pattern": "repair_intake.customer_reference",
+  "reason": "no-persistence",
+  "next": {
+    "kind": "persistence",
+    "subject": "customer.customer",
+    "elements": ["customer.customer", "master_data"],
+    "where": "master_data",
+    "detail": "adds the persistence mapping for customer.customer, which turns its unreached declarations into a usable composition with list and read",
+    "basis": "the declaration names customer.customer; no persistence mapping for it is reachable through the application's database aliases"
+  }
+}]
+```
+
+`next` は次を守る。
+
+| 規則 | 意味 |
+| --- | --- |
+| **要素を発明しない** | `elements` と `where` に入るのは、Workspaceが既に宣言している要素だけである。`where` が決まらなければ**空**にし、名前を作らない（`TestStandardRecipesNextProposalNamesOnlyExistingElements`が、どのデータベースも名乗らないnamespaceで固定する） |
+| **Sourceを書かない** | `next` は宣言の**種類**と対象を名指すだけで、`*.tei`を生成しない。適用は#5862の担当である |
+| **一つに限る** | 複数の候補を並べて選ばせない。`next` は一つの欄で、無ければ**付かない** |
+| **判断をしない** | 「この宣言だけが正しい」とは言わない。`basis` に読みの根拠を書き、`detail` に**この応答で何が変わるか**だけを書く |
+| **決められないときは付けない** | 対象を名指さない宣言・本規則が読まないKindは `next` を持たない。何についての宣言かを著者が決めるまで、対象は名指せない（`TestStandardRecipesDoNotProposeForUndecidableDeclarations`） |
+
+`reason` と `next.kind` の対応:
+
+| `reason` | `next.kind` | 名指す要素 |
+| --- | --- | --- |
+| `no-persistence` | `persistence` | 宣言が名指したData、そのnamespaceを既に名乗るデータベース |
+| `capability-without-effect` | `effect` | そのCapability、それが既に挙げている入力・出力のData（重複は畳む） |
+| `relation-unresolved` | `relation` | そのRelation。**targetは発明しない**（`elements` は空） |
+| `missing-semantics` / `unsupported-kind` | （なし） | 対象が決まらないため付けない |
 
 ### 3.6 状態は実行可否ではない
 
