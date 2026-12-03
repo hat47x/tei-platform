@@ -76,8 +76,8 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	goFacingOnly := map[string]string{
 		// InspectSubjectAtSnapshot is named by the shared JS port; the
 		// product UI action and Windows acceptance remain separate work.
-		"OpenShoDocument":          "relays a draft into the real SHO document CLI; no Workbench entry yet",
-		"ResumeShoDocument":        "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
+		"OpenShoDocument":   "relays a draft into the real SHO document CLI; no Workbench entry yet",
+		"ResumeShoDocument": "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
 		// The operation-surface and form projections are called by assets/main.js
 		// directly, not through client.mjs. client.mjs is part of a byte-pinned
 		// Studio source closure (tools/reference-studio-static-composition), so a
