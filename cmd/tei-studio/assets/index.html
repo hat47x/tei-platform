@@ -33,6 +33,8 @@
     <label for="kind">Subject kind</label><input id="kind" placeholder="semantic" autocomplete="off">
     <label for="subject-id">Subject ID</label><input id="subject-id" placeholder="exact canonical ID" autocomplete="off">
     <button id="inspect" disabled>参照</button>
+    <button id="rule-dependencies" disabled>規則の直接依存</button>
+    <button id="rule-dependencies-recheck" disabled>同じ版を再確認</button>
   </div>
   <div class="controls">
     <label for="application-id">Application</label><input id="application-id" placeholder="order_entry" autocomplete="off">
@@ -68,6 +70,7 @@
   <div id="command-state" role="status" aria-live="polite"></div>
   <pre id="command-output" aria-label="Command result"></pre>
   <div id="state" role="status" aria-live="polite"></div>
+  <div id="rule-dependency-result" class="view" aria-label="規則の直接依存"></div>
   <pre id="output" aria-label="Operation result"></pre>
   <section class="preview" aria-labelledby="preview-title">
     <h2 id="preview-title">XEAD限定観察</h2>

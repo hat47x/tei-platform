@@ -150,6 +150,26 @@ func TestInspectAndTraceMatchAcrossRealProcesses(t *testing.T) {
 				"subjectId": "sales.order", "mode": "full"},
 		},
 		{
+			name:      "rule dependencies success",
+			cliArgs:   []string{"inspect-rule-dependencies", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", "sales.order.lines.line_number_unique"},
+			tool:      "tei_inspect_rule_dependencies",
+			arguments: map[string]any{"subjectKind": "semantic-validation", "subjectId": "sales.order.lines.line_number_unique"},
+		},
+		{
+			name:      "rule dependencies missing",
+			cliArgs:   []string{"inspect-rule-dependencies", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", "no.such.rule"},
+			tool:      "tei_inspect_rule_dependencies",
+			arguments: map[string]any{"subjectKind": "semantic-validation", "subjectId": "no.such.rule"},
+			wantCode:  "SUBJECT_NOT_FOUND",
+		},
+		{
+			name:      "rule dependencies stale snapshot",
+			cliArgs:   []string{"inspect-rule-dependencies", "-workspace", root, "-subject-kind", "semantic-validation", "-subject-id", "sales.order.lines.line_number_unique", "-expected-fingerprint", "sha256:0000"},
+			tool:      "tei_inspect_rule_dependencies",
+			arguments: map[string]any{"subjectKind": "semantic-validation", "subjectId": "sales.order.lines.line_number_unique", "expectedFingerprint": "sha256:0000"},
+			wantCode:  "STALE_SNAPSHOT",
+		},
+		{
 			name:      "inspect missing subject",
 			cliArgs:   []string{"inspect", "-workspace", root, "-subject-kind", "semantic-data", "-subject-id", "no.such.element"},
 			tool:      "tei_inspect",

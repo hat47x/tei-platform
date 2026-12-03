@@ -16,7 +16,7 @@ import (
 // assets/client.mjs addresses the service by name, and a name the service does
 // not register fails at the binding — not at compile time. Seven projections
 // were missing that way and every Workbench view action failed (#4295). The
-// check reads both files, so adding a method to one side and not the other
+// check reads the actual port files, so adding a method to one side and not the other
 // fails here instead of in the browser.
 func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	root, err := os.Getwd()
@@ -25,8 +25,10 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	}
 
 	names := map[string]bool{}
-	{
-		body, err := os.ReadFile(filepath.Join(root, "assets", "client.mjs"))
+	// All three bootstrap port contracts are inventoried. The Workbench client
+	// stays pinned; the operation-form and rule-only ports are not part of that closure.
+	for _, port := range []string{"client.mjs", "operation-form.mjs", "rule-dependency-client.mjs"} {
+		body, err := os.ReadFile(filepath.Join(root, "assets", port))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +38,7 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		}
 	}
 	if len(names) == 0 {
-		t.Fatal("client.mjs names no StudioBridge method")
+		t.Fatal("bootstrap ports name no StudioBridge method")
 	}
 
 	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "main.go"), nil, 0)
@@ -65,7 +67,7 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 
 	for name := range names {
 		if !registered[name] {
-			t.Errorf("client.mjs calls main.StudioBridge.%s, which the service does not register", name)
+			t.Errorf("bootstrap port calls main.StudioBridge.%s, which the service does not register", name)
 		}
 	}
 	// A registered method the bootstrap does not call is NOT the failure this
@@ -74,20 +76,8 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 	// no Workbench entry yet, so it is named here instead of adding a dead UI
 	// binding. Adding a name to this list without saying why is not allowed.
 	goFacingOnly := map[string]string{
-		// InspectSubjectAtSnapshot is named by the shared JS port; the
-		// product UI action and Windows acceptance remain separate work.
 		"OpenShoDocument":   "relays a draft into the real SHO document CLI; no Workbench entry yet",
 		"ResumeShoDocument": "reads a saved document back through the real SHO document CLI; no Workbench entry yet",
-		// The operation-surface and form projections are called by assets/main.js
-		// directly, not through client.mjs. client.mjs is part of a byte-pinned
-		// Studio source closure (tools/reference-studio-static-composition), so a
-		// name added there would invalidate an exact-source qualification that has
-		// nothing to do with this panel. The Wails names live in
-		// assets/operation-form.mjs as OPERATION_CALLS, and main.js performs the
-		// same {ok,value} envelope check client.mjs performs.
-		"ViewOperationSurface":  "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
-		"ViewOperationForm":     "read projection called by assets/main.js via OPERATION_CALLS; client.mjs is byte-pinned",
-		"ViewApplicationScreen": "read projection reserved in OPERATION_CALLS; panel consumer pending; client.mjs is byte-pinned",
 	}
 	for name := range registered {
 		if names[name] {
@@ -96,6 +86,6 @@ func TestStudioBridgeRegistersEveryClientMethod(t *testing.T) {
 		if _, exempt := goFacingOnly[name]; exempt {
 			continue
 		}
-		t.Errorf("main.StudioBridge.%s is registered but assets/client.mjs never names it", name)
+		t.Errorf("main.StudioBridge.%s is registered but no inventoried bootstrap port names it", name)
 	}
 }

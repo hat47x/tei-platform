@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 import {createReadOnlyClient} from "../assets/client.mjs";
+import {createRuleDependencyClient, ruleDependencyRows} from "../assets/rule-dependency-client.mjs";
 import {createPreviewScope} from "../assets/preview-scope.mjs";
 import {summarizeView} from "../assets/view-format.mjs";
 import {describeField, OPERATION_CALLS, planOperationForm, planOperationSurface} from "../assets/operation-form.mjs";
@@ -70,7 +71,7 @@ async function boot() {
   // The real ESM bootstrap contains a top-level await. Wrap it to run with
   // an injected Wails bridge and a minimal deterministic DOM.
   await runInNewContext("(async () => {\n" + src + "\n})()", {
-    document, Call, createReadOnlyClient, createPreviewScope, summarizeView,
+    document, Call, createReadOnlyClient, createRuleDependencyClient, ruleDependencyRows, createPreviewScope, summarizeView,
     describeField, OPERATION_CALLS, planOperationForm, planOperationSurface,
   });
   return {
@@ -252,4 +253,87 @@ test("Operation lane: editing the operation ID invalidates the shown form", asyn
   h.fire("operation-id", "input");
   assert.equal(h.element("operations-state").textContent, "");
   assert.equal(h.element("operations-output").children.length, 0);
+});
+
+
+test("Rule dependencies: late response cannot restore old table or snapshot across workspace changes", async () => {
+  const h = await boot();
+  const id = "sales.order.lines.line_number_unique";
+  h.element("kind").value = "semantic-validation";
+  h.element("subject-id").value = id;
+  h.fire("subject-id", "input");
+  const observation = (workspaceId, snapshotFingerprint) => ({ok: true, workspaceId, value: {
+    effect: "read-only", reads: {rule: id, kind: "unique", attribute: "sales.order_line.line_number",
+      relation: "sales.order.lines"}, dependencyScope: "declared-direct-only", transitiveStatus: "unknown",
+    sourcePath: "semantic/sales/validation.tei", sourceLine: 9, modelRevision: "sha256:model", snapshotFingerprint,
+    authorityLimits: ["inspection-is-a-derived-read-only-projection","source-location-is-not-semantic-acceptance","source-location-is-not-write-authority","local-read-is-not-disclosure-permission"],
+  }});
+  const first = h.fire("rule-dependencies");
+  assert.equal(h.calls[0].method, "main.StudioBridge.InspectRuleDependencies");
+  h.element("workspace").value = "W2";
+  h.fire("workspace", "change");
+  const second = h.fire("rule-dependencies");
+  h.calls[0].resolve(observation("W1", "sha256:old"));
+  await first;
+  assert.equal(h.element("rule-dependency-result").children.length, 0);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, true);
+  h.calls[1].resolve(observation("W2", "sha256:current"));
+  await second;
+  assert.equal(h.element("rule-dependency-result").children.length, 1);
+  assert.match(h.element("output").textContent, /sha256:current/);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, false);
+  const recheck = h.fire("rule-dependencies-recheck");
+  assert.equal(h.calls[2].method, "main.StudioBridge.InspectRuleDependenciesAtSnapshot");
+  assert.deepEqual(h.calls[2].args, ["W2", id, "sha256:current"]);
+  h.calls[2].resolve({ok: false, failure: {code: "STALE_SNAPSHOT", message: "stale"}});
+  await recheck;
+  assert.equal(h.element("rule-dependency-result").children.length, 0);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, true);
+  assert.match(h.element("state").textContent, /STALE_SNAPSHOT/);
+});
+
+test("Rule dependencies: A→B→A does not revive the closed observation", async () => {
+  const h = await boot();
+  const a = "sales.order.lines.line_number_unique";
+  const b = "sales.order_line.quantity_positive";
+  h.element("kind").value = "semantic-validation";
+  const choose = id => {
+    h.element("subject-id").value = id;
+    h.fire("subject-id", "input");
+  };
+  const observation = snapshotFingerprint => ({ok: true, workspaceId: "W1", value: {
+    effect: "read-only", reads: {rule: a, kind: "unique", attribute: "sales.order_line.line_number",
+      relation: "sales.order.lines"}, dependencyScope: "declared-direct-only", transitiveStatus: "unknown",
+    sourcePath: "semantic/sales/validation.tei", sourceLine: 9, modelRevision: "sha256:model", snapshotFingerprint,
+    authorityLimits: [
+      "inspection-is-a-derived-read-only-projection",
+      "source-location-is-not-semantic-acceptance",
+      "source-location-is-not-write-authority",
+      "local-read-is-not-disclosure-permission",
+    ],
+  }});
+  choose(a);
+  const old = h.fire("rule-dependencies");
+  choose(b);
+  choose(a);
+  const fresh = h.fire("rule-dependencies");
+  assert.deepEqual(h.calls.map(call => call.args), [["W1", a], ["W1", a]]);
+  h.calls[0].resolve(observation("sha256:old"));
+  await old;
+  assert.equal(h.element("rule-dependency-result").children.length, 0);
+  assert.equal(h.element("rule-dependencies").disabled, true);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, true);
+  h.calls[1].resolve(observation("sha256:current"));
+  await fresh;
+  assert.equal(h.element("rule-dependency-result").children.length, 1);
+  assert.match(h.element("output").textContent, /sha256:current/);
+  assert.doesNotMatch(h.element("output").textContent, /sha256:old/);
+  const recheck = h.fire("rule-dependencies-recheck");
+  assert.deepEqual(h.calls[2].args, ["W1", a, "sha256:current"]);
+  h.calls[2].resolve({ok: false, failure: {code: "WORKSPACE_ROOT_CHANGED", message: "PRIVATE_SENTINEL"}});
+  await recheck;
+  assert.match(h.element("state").textContent, /WORKSPACE_ROOT_CHANGED/);
+  assert.doesNotMatch(h.element("output").textContent, /PRIVATE_SENTINEL/);
+  assert.equal(h.element("rule-dependency-result").children.length, 0);
+  assert.equal(h.element("rule-dependencies-recheck").disabled, true);
 });
