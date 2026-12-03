@@ -33,6 +33,7 @@ data Customers {
 	writeWorkspaceFile(t, root, "databases/sales-core/database.tei", `database sales_core {
     kind relational
     ownership managed-here
+    uses semantic sales
 }
 `)
 	writeWorkspaceFile(t, root, "databases/sales-core/persistence/customers.tei", `persist sales_core.customers {

@@ -743,8 +743,16 @@ func main() {
 		}
 		return
 	}
-	if isResultEnvelopeCommand(command) {
+	if isResultEnvelopeCommand(command) && command != "adoption-plan" {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
+		//
+		// adoption-plan is excluded: it is an envelope command, but its arguments
+		// are -workspace/-observed/-aspect rather than the shared
+		// -workspace/-world/-environment set this router serves, so it has its
+		// own dispatch below. Letting the router take it answered
+		// `unsupported command adoption-plan` from the router's default case,
+		// which made the command unreachable from the real binary while the
+		// unit tests, which call adoptionPlanJSON directly, stayed green.
 		environmentSpecified := false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "environment" {
