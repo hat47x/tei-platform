@@ -247,6 +247,7 @@ func main() {
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
 	adoptionObservedPath := fs.String("observed", "", "adoption-plan: observed physical schema snapshot JSON")
+	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -822,7 +823,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, fs.NArg())
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, *adoptionAspectFlag, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
