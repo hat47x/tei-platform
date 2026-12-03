@@ -273,6 +273,26 @@ func main() {
 	adoptionObservedPath := fs.String("observed", "", "adoption-plan: observed physical schema snapshot JSON")
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
+	// graph is the read-only surface of the four view layers. The figure is
+	// required for a projection because a view without a figure is not a view;
+	// the layout and its canvas are optional so a caller that only wants "what
+	// would this figure show" does not have to invent coordinates.
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
+	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
+	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
+	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
+	// graph -graph-op answers a walk instead of a projection. The flag is not
+	// named -operation because operation-contract already reads that name, and a
+	// shared FlagSet rejects a second registration. The selectors are subject IDs,
+	// not display names, and are refused before the Workspace is read when an
+	// operation that needs them does not get them.
+	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable or paths")
+	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
+	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
+	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
+	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
+	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -798,6 +818,24 @@ func main() {
 		}
 		return
 	}
+	// graph has its own argument set (-figure, -layout, -width, -height,
+	// -padding), so it must be dispatched before the generic envelope branch
+	// below: that branch serves the shared -workspace/-environment/-plugin-lock
+	// set and would answer "unsupported command graph".
+	if command == "graph" {
+		code, err := graphCommand(os.Stdout, graphArgs{
+			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
+			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
+			ExtraArgs: fs.NArg(),
+			Operation: *graphOperation, Direction: traceDirection.value,
+			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
+			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
 	if isResultEnvelopeCommand(command) && command != "adoption-plan" {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
 		//
@@ -901,6 +939,8 @@ func main() {
 		}
 		os.Exit(code)
 	}
+	// graph is dispatched above, before the generic envelope branch, because its
+	// arguments are not the shared -workspace/-environment/-plugin-lock set.
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
