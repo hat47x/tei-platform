@@ -1,11 +1,19 @@
 static tei_status tei_read_number(tei_read_fn read, void *ctx,
                                   uint32_t attribute, tei_reading *out)
 {
-    /* A reader must explicitly supply a valid state and a present payload. */
-    const tei_reading unset = {(tei_value_state)-1, {0, 0, 0, true}, 0, false};
+    /* A reader must explicitly supply a valid state and a present payload.
+       Each field is written separately: on freestanding targets a struct
+       assignment of a whole constant becomes a memset call, which the
+       decision path must not need. */
     bool zero;
 
-    *out = unset;
+    out->state = (tei_value_state)-1;
+    out->value.hi = 0;
+    out->value.mid = 0;
+    out->value.lo = 0;
+    out->value.negative = true;
+    out->attempt = 0;
+    out->attempt_known = false;
     if (read == NULL || read(ctx, attribute, out) != TEI_OK) {
         return TEI_READER_ERROR;
     }

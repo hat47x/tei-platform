@@ -834,3 +834,118 @@ sales.rate	row 1	answer 0
 - `tei decide` の JSON にも `reasons` として出る。`TestDecidePrintsWhyEachRowDoesNotApply` と `TestDecisionInferenceSaysWhyEachRowDoesNotApply` が、行1だけが当たり、行2は金額で外れ、行3は区分で外れることを固定する。
 
 この説明は**表が述べた条件と記録の値の比較**であり、実DBの取得範囲・未取得・RLSの影響は含まない。判断が「決められない」場合は、理由ではなく未読・値なしの入力を返す。
+## 52. 実DBの行に表を当てる（2026-12-03、試験だけ）
+
+第50・51節の表を、**実際のデータベースから読んだ行**へ当てられるようにした。既存のContract Query読み取り（`validationread.Detail`）の行を、決定表の記録へ写す。**状態は「試験だけ」**で、確かめたのはSQLiteの実DBを使う既存試験基盤の上である。実PostgreSQLのCI経路への接続と、出荷CLIからの起動は未接続。
+
+### 52.1 接続（`validationread.Detail.ApplyDecision`）
+
+```go
+read, err := detail.ApplyDecision(table, map[string]core.CanonicalID{
+    "allocation": allocationItem,
+})
+```
+
+- 決定表の入力名ごとに、行が持つ項目のIDを呼出し側が明示する。`Detail` は意味IDだけを持ち、作者が書いた記号を持たないため、対応は推測せず引数で受ける。
+- 入力ごとに行の値を読み、`workspace.ApplyDecisionTable` へ渡す。行ごとに `DecisionRowInference` を返し、読取の `Coverage` をそのまま持ち回る。
+- **未取得とSQL NULLを分ける**。Queryが返さなかった列は `not-fetched`（読めば解ける）として、NULLは `null`（読んでも値がない）として、それぞれ別の入力状態で決定へ渡す。
+- 行が持たない項目を名指した決定、入力を一つも対応づけない決定は、**一行も読む前に拒否**する。値が無いところから答えを作らないため。
+
+### 52.2 固定した独立Expected
+
+`internal/driver/validationread/decision_real_db_test.go`。期待値はSeedの行（割当 `1`／`0.5`／`0`／NULL、ページ2行、列を落としたQuery）から手で書き、実行結果を読み返していない。
+
+| 確かめたこと | 期待 |
+| --- | --- |
+| 実DBの4行に表を当てる | `1` はちょうど1の行、`0.5` と `0` は `[0,1)` の行、NULLの行は `undecided` で `allocation` を名指す |
+| 列を落としたQuery | 全行 `undecided`、`allocation` が未読として名指される |
+| 行が持たない項目を名指す | 拒否（一行も読まない） |
+| 入力の対応がない | 拒否 |
+| ページ（`CoveragePartial`） | 読取の `partial` をそのまま持ち回り、2行だけを返す |
+
+### 52.3 主張しないこと
+
+- `Coverage` は呼出し側が述べた読取の主張であり、その行が関係の全行である証明ではない。部分読取の上の決定は、その行についてだけ答える。「その読取のどの行も当たらなかった」を「業務に当てはまる記録が無い」へ昇格しない（第32節の非対称性）。
+- 決定の答えは業務の答えでも、操作の許可でもない。Ownerの受理は別である。
+- 実装は `unique` のみ。`first`／`any`／`collect` は必要が実証されてから。
+
+### 52.4 次
+
+1. 実PostgreSQLのCI経路（`TEI_VIEW_PG_DSN` を使う既存スイート）から決定表を起動する。
+2. 出荷CLIの `tei view` に、行ごとの決定の答えを載せる。
+3. 生成Goへの投影、Studioの表示と編集。
+## 53. 表からGoを生成し、生成物を実行して照合する（2026-12-03、試験だけ）
+
+第49節の R3 が挙げた「表を変えると生成物が変わる」を、限定した一枚の表で実装した。**状態は「試験だけ」**で、製品の `tei self-build` 経路・Build Intent・Artifact Receipt には接続していない。
+
+### 53.1 生成物（`internal/codegen/decisiongen`）
+
+一つの表から一つのGoファイルを出す。生成物は純粋関数で、記録の値だけから答えを返す。
+
+- `Decide<Operator>`（例 `DecideSalesDiscountRate`）が `DecisionAnswer{Outcome, Row, Answer}` を返す。
+- 未読（`DecisionInputUnread`）と値なし（`DecisionInputNull`）を最初に判定し、`undecided` を返す。既定値で埋めない。
+- 行の条件は**表のセルの順に**if 文として並ぶ。範囲は `decisionNumberAtLeast`／`decisionNumberAtMost` に委譲し、十進の比較は一箇所（`support.go`）に置く。生成される分岐は `>= lower && < upper` の形で読める。
+- 二行が当たれば `conflict` を返し、行順で裁定しない。
+- ファイルの先頭に「どの表から生成したか」（演算子ID・Sourceパス）を書く。手で編集しないことを明示する。
+
+`Generate` は `unique` 以外の hit policy、行のない表、数値・文字・真偽以外の入力を持つ表を**生成せずに拒否**する。生成できない表を、表が言っていない行選択をする関数へ落とさないため。
+
+### 53.2 固定した独立Expected
+
+`internal/codegen/decisiongen/decisiongen_test.go` は、生成したGoを**実際に `go run` でビルドして実行**し、出力を表の意味から手で書いた期待と照合する。
+
+| 記録 | 期待 |
+| --- | --- |
+| `"standard"` / `9999` | 行1、答え `0` |
+| `"standard"` / `10000` | 行2、答え `5`（境界は行2） |
+| `"premium"` / `0` | 行3、答え `10` |
+| `"gold"` / `5000` | `no-match` |
+| `"standard"` / NULL | `undecided` |
+| `"standard"` / 未読 | `undecided` |
+
+さらに、表の上限を 10000 から 9000 へ変えると、生成Goの該当箇所が `"10000"` から `"9000"` へ変わり、古い値が残らないことを固定する。**生成物を読み返して期待にするのではなく、表の変更が生成物へ伝わること自体を検査している。**
+
+### 53.3 主張しないこと
+
+- 生成物は製品の `tei self-build` 経路を通っていない。Build Intent・Builder の消費・Artifact の外部測定・独立Consumer の受領は別資格である（第49節の R3）。
+- 生成した関数の答えは業務の答えでも操作の許可でもない。
+- 生成物は `unique` の表だけを扱う。
+- 生成した Go を製品の Source として受理したわけではない。表が正本で、Go は投影である。
+
+## 54. 決定の一覧を、業務専門家が読める形で出す（2026-12-03、試験だけ）
+
+第50〜53節の決定を、業務専門家が自分で一望できる入口として `tei decisions` を足した。**状態は「試験だけ」**で、Studioの画面と実PostgreSQLのCI経路は未接続。
+
+### 54.1 何を出すか
+
+```text
+$ tei decisions -workspace .
+sales.rate	unique	semantic/sales/decisions.tei.md
+	reads member_class: text
+	reads purchase_amount: number
+	row 1	member_class "standard" / purchase_amount 0 ..< 10000	answer 0
+	row 2	member_class "standard" / purchase_amount 10000 ..	answer 5
+	row 3	member_class "premium" / purchase_amount 0 ..	answer 10
+```
+
+- **決定・入力・行・答え**を、表が述べたとおりに出す。行番号は業務の読者が数える1始まり。
+- 解析が見つけた finding（`overlap`／`gap`／`unproved`）と、その**反例の記録**も並べる。表を開かなくても、なぜ指摘されたかが読める。
+- `-operator` で一つに絞れる。`-format json` で同じ内容を機械可読に返す（`tei.cli.decisions/v0`）。
+- 読み取り専用。表の一覧を出すだけで、決定を受理したことにはならない。
+
+### 54.2 固定した独立Expected
+
+`cmd/tei/cli_decisions_test.go` が、一覧の内容・finding と反例・テキスト形式・未知の決定の拒否・一件への絞り込みを固定する。期待値は表から手で書いた。
+
+### 54.3 この一覧が主張しないこと
+
+- 一覧に出たことは、決定が業務として正しいことも、Ownerが受理したことも意味しない。
+- finding が無いことは「表が正しい」ではなく「この解析が反例を証明できなかった」である（第50節）。
+- 実DBの行への適用結果は出さない。`tei decide` が一枚の記録へ当て、`validationread.Detail.ApplyDecision` が実DBの行へ当てる。一覧は表そのものを見せる。
+
+### 54.4 残り
+
+1. **Studioの表示と編集**：同じ内容を画面に出し、一意のセルだけを局所Patchする。
+2. **実PostgreSQLのCI経路**：`TEI_VIEW_PG_DSN` のスイートから決定表を起動し、行ごとの答えを独立Expectedと照合する。
+3. **`tei view` への行ごとの答え**：既存の行別表示へ決定の答えを並べる。
+4. **hit policy の追加**：必要が実証された場合だけ。
