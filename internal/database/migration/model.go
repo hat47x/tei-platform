@@ -35,10 +35,19 @@ const (
 	StepSchema StepKind = "schema"
 	StepData   StepKind = "data"
 	StepVerify StepKind = "verify"
+	// StepInstruction is prose a caller must act on, not something this
+	// boundary executes. A plan that cannot know the query for a check states
+	// the check as an instruction instead of emitting a verify step with no
+	// SQL, which ApplyDataSteps would refuse.
+	StepInstruction StepKind = "instruction"
 )
 
 // StepKinds lists every accepted migration step kind in report order.
-var StepKinds = []StepKind{StepSchema, StepData, StepVerify}
+var StepKinds = []StepKind{StepSchema, StepData, StepVerify, StepInstruction}
+
+// ExecutableStepKinds lists the kinds the apply boundary executes. An
+// instruction is deliberately absent: it is a statement for the caller.
+var ExecutableStepKinds = []StepKind{StepSchema, StepData, StepVerify}
 
 func (k StepKind) Valid() bool {
 	for _, valid := range StepKinds {

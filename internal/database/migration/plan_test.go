@@ -1,6 +1,7 @@
 package migration_test
 
 import (
+	"context"
 	"strings"
 	"tei/internal/core"
 	"tei/internal/database/migration"
@@ -26,8 +27,22 @@ func TestPlanKeepsDatabaseLifecycleIndependentAndRendersPostgres(t *testing.T) {
 	if !strings.Contains(m.Realizations[0].Statements[0], `ADD COLUMN "external_id"`) {
 		t.Fatalf("unexpected sql: %s", m.Realizations[0].Statements[0])
 	}
-	if m.Steps[len(m.Steps)-1].Kind != migration.StepVerify {
-		t.Fatal("migration must end with verification")
+	// The trailing step states what the caller must do after applying. It is
+	// an instruction, not a verify step: a verify step would have to carry the
+	// query and the expected count, and the plan knows neither.
+	if got := m.Steps[len(m.Steps)-1].Kind; got != migration.StepInstruction {
+		t.Fatalf("migration ends with %q, want an instruction", got)
+	}
+	// A plan-produced Definition must survive its own apply boundary. This
+	// failed while the plan emitted a verify step with no SQL.
+	report, err := migration.ApplyDataSteps(context.Background(), m, environment.ProviderPostgres,
+		func(context.Context, string) (int64, error) { return 0, nil },
+		func(context.Context, string) (int64, error) { return 0, nil })
+	if err != nil {
+		t.Fatalf("the apply boundary refused the plan: %v", err)
+	}
+	if len(report.Refused) != 0 {
+		t.Fatalf("the plan was refused: %#v", report.Refused)
 	}
 }
 
