@@ -53,7 +53,10 @@ type DialogueIndexEntry struct {
 	Target    string `json:"target"`
 	// Phrase is the channel's canonical way to say this operation. It names the
 	// target and the kind of thing being done, so it is unique per operation.
-	Phrase string `json:"phrase"`
+	// Only the speech channels have utterances; for the others Phrase is empty
+	// and PhraseDerived is false, so a lookup by phrase cannot match "".
+	Phrase        string `json:"phrase"`
+	PhraseDerived bool   `json:"phraseDerived"`
 	// Slots are the values the phrase asks for.
 	Slots []string `json:"slots,omitempty"`
 	// DeferredSlots are supplied from the screen, not by speech.
@@ -156,6 +159,7 @@ func BuildDialogueIndex(world ir.World, applicationID core.CanonicalID, channelN
 			Kind:          operation.Kind,
 			Target:        operation.Target,
 			Phrase:        phrase,
+			PhraseDerived: phrase != "",
 			Slots:         slots,
 			DeferredSlots: append([]string(nil), projection.DeferredSlots...),
 		}
