@@ -141,6 +141,12 @@ type OwnerHandoff struct {
 	// DoesNotCarry states what the handoff deliberately leaves out, so a reader
 	// does not read the reference as an answer.
 	DoesNotCarry string `json:"doesNotCarry,omitempty"`
+	// SubjectKind and SubjectID are the subject the target command takes, when
+	// this row already knows it. They are filled only when the plan observed the
+	// value: an id the plan guessed would send the caller to a subject that may
+	// not exist, which is worse than making the caller supply it.
+	SubjectKind string `json:"subjectKind,omitempty"`
+	SubjectID   string `json:"subjectId,omitempty"`
 }
 
 // MappingsWithoutTable names a Mapping whose declared table the catalog did not

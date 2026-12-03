@@ -20,6 +20,8 @@ const (
 	adoptionAspectTables    adoptionAspect = resultModeAdoptionTables
 	adoptionAspectRelations adoptionAspect = resultModeAdoptionRelations
 	adoptionAspectStages    adoptionAspect = resultModeAdoptionStages
+	adoptionAspectProgress  adoptionAspect = resultModeAdoptionProgress
+	adoptionAspectActions   adoptionAspect = resultModeAdoptionActions
 )
 
 // adoptionAspects lists the accepted values in report order. `stages` projects
@@ -27,7 +29,7 @@ const (
 // caller can see where each object sits in a migration instead of only whether
 // it is adopted.
 func adoptionAspects() []adoptionAspect {
-	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations, adoptionAspectStages}
+	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations, adoptionAspectStages, adoptionAspectProgress, adoptionAspectActions}
 }
 
 func parseAdoptionAspect(value string) (adoptionAspect, error) {
@@ -53,7 +55,7 @@ func parseAdoptionAspect(value string) (adoptionAspect, error) {
 // as everywhere else.
 func adoptionPlanJSON(
 	out io.Writer,
-	workspacePath, observedPath, aspectValue string,
+	workspacePath, observedPath, previousPath, aspectValue string,
 	extraArgs int,
 ) (int, error) {
 	if workspacePath == "" || observedPath == "" {
@@ -87,6 +89,32 @@ func adoptionPlanJSON(
 		result = adoption.BuildRelations(loaded.World, observed)
 	case adoptionAspectStages:
 		result = adoption.BuildStages(loaded.World, observed)
+	case adoptionAspectActions:
+		result = adoption.BuildNextActions(adoption.BuildStages(loaded.World, observed))
+	case adoptionAspectProgress:
+		// progress compares two observations, so it reads the earlier snapshot as
+		// well. Without it there is nothing to compare and the caller gets an
+		// argument error instead of a report that silently says nothing moved.
+		if previousPath == "" {
+			return resultInvalidArgument(out, "adoption-plan",
+				"adoption-plan: -aspect progress requires -previous, the earlier observed schema snapshot")
+		}
+		var previous physical.SchemaSnapshot
+		if err := decodeJSONFile(previousPath, &previous); err != nil {
+			return resultInvalidArgument(out, "adoption-plan", fmt.Sprintf("adoption-plan: cannot read -previous: %v", err))
+		}
+		if previous.Database == "" {
+			return resultInvalidArgument(out, "adoption-plan", "adoption-plan: -previous schema snapshot declares no database")
+		}
+		if previous.Database != observed.Database {
+			return resultInvalidArgument(out, "adoption-plan", fmt.Sprintf(
+				"adoption-plan: -previous observes database %s but -observed observes %s; a plan for one database cannot show progress of another",
+				previous.Database, observed.Database))
+		}
+		result = adoption.BuildProgress(
+			adoption.BuildStages(loaded.World, previous),
+			adoption.BuildStages(loaded.World, observed),
+		)
 	default:
 		result = adoption.Build(loaded.World, observed)
 	}

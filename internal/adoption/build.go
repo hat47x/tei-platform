@@ -39,7 +39,13 @@ func Build(w ir.World, observed physical.SchemaSnapshot) Plan {
 		// Attach the owner surfaces once, after the state is decided, so the
 		// decision logic above stays about coverage and this stays about where
 		// the work goes.
-		row.Owner = ownerForStep(row.NextStep)
+		// The review surface takes a subject. Only an accepted Data can be named as
+		// one, so pass it only when the row has accepted meaning behind it.
+		subjectKind, subjectID := "", ""
+		if row.SemanticData != "" {
+			subjectKind, subjectID = "semantic-data", string(row.SemanticData)
+		}
+		row.Owner = ownerForStep(row.NextStep, subjectKind, subjectID)
 		out.Tables = append(out.Tables, row)
 	}
 
