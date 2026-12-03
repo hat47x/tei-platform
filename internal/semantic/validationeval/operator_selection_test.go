@@ -319,6 +319,20 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no value input", values: dayValues("", "2026-04-01"), wantErr: true},
 			{name: "no deadline input", values: dayValues("2026-04-01", ""), wantErr: true},
 		},
+		// tei.day.not-after is the upper bound of the same comparison: the day
+		// is at or before the cut-off. Its expectations are the two days and
+		// the answer the contract states for them, written from the meaning
+		// rather than from the other direction's answers.
+		"tei.day.not-after": {
+			{name: "the day is the cutoff", values: cutoffValues("2026-04-01", "2026-04-01"), want: true},
+			{name: "before the cutoff", values: cutoffValues("2026-03-31", "2026-04-01"), want: true},
+			{name: "after the cutoff", values: cutoffValues("2026-04-02", "2026-04-01"), want: false},
+			// The two directions disagree on the same pair of days, which is
+			// what makes them two questions rather than one written backwards.
+			{name: "one day past the cutoff by a month", values: cutoffValues("2026-05-01", "2026-04-01"), want: false},
+			{name: "no value input", values: cutoffValues("", "2026-04-01"), wantErr: true},
+			{name: "no cutoff input", values: cutoffValues("2026-04-01", ""), wantErr: true},
+		},
 		"tei.text.non-empty": {
 			{name: "empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}}},
 			{name: "space is a character", values: map[string]semantic.OperatorValue{"value": {Text: textValue(" ")}}, want: true},
@@ -507,6 +521,56 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "a day nobody read is not a day", rows: map[string][]validationeval.RowValueReading{
 				"value":    {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Number: big.NewRat(20260401, 1)}}},
 				"deadline": {dayCell("2026-04-01")},
+			}, wantErr: true},
+		},
+		// tei.day.every-not-after decides, over the rows of a relation, that
+		// each day is at or before its own cut-off. The expectations are the
+		// rows as the reader hands them over and the answer the contract
+		// states; they are written from the meaning of the comparison, not
+		// carried over from the opposite direction.
+		"tei.day.every-not-after": {
+			{name: "every day not after its cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriYes},
+			{name: "one day after its own cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-02", "2026-04-01"}, [2]string{"2026-04-01", "2026-04-01"},
+			), want: validationeval.TriNo},
+			{name: "a later cutoff hides an earlier one", rows: cutoffColumns(
+				// The per-row comparison is what makes this TriNo: the second
+				// row is after its own early cut-off, and comparing it against
+				// the first row's later cut-off would not call it a
+				// counterexample at all.
+				[2]string{"2026-04-01", "2026-06-01"}, [2]string{"2026-06-01", "2026-05-01"},
+			), want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: cutoffColumns(
+				[2]string{semantic.RowCellNoValue, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: cutoffColumns(
+				[2]string{semantic.RowCellNotFetched, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			// A witnessed counterexample settles the rule however many other
+			// rows were not read (decision section 8).
+			{name: "a counterexample among unread rows", rows: cutoffColumns(
+				[2]string{"2026-04-02", "2026-04-01"}, [2]string{semantic.RowCellNotFetched, "2026-04-01"},
+			), want: validationeval.TriNo},
+			// Section 8.1: the empty relation is one example. No row is after
+			// its cut-off, so the answer is the operator's own.
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": {}, "cutoff": {},
+			}, want: validationeval.TriYes},
+			{name: "columns of different lengths", rows: map[string][]validationeval.RowValueReading{
+				"value":  {dayCell("2026-04-01"), dayCell("2026-04-02")},
+				"cutoff": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{
+				"cutoff": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "no cutoff input", rows: map[string][]validationeval.RowValueReading{
+				"value": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "a cutoff that is not a day", rows: map[string][]validationeval.RowValueReading{
+				"value":  {dayCell("2026-04-01")},
+				"cutoff": {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Number: big.NewRat(20260401, 1)}}},
 			}, wantErr: true},
 		},
 		// The row forms of the text, truth and any implementations compare the
@@ -805,6 +869,19 @@ func dayColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading 
 	return rows
 }
 
+// cutoffColumns builds the two input columns tei.day.every-not-after reads. The
+// second input has its own name, so it gets its own helper: a test that reused
+// dayColumns would file the cut-off under "deadline" and the implementation
+// would report a missing input instead of comparing the days.
+func cutoffColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading {
+	rows := map[string][]validationeval.RowValueReading{}
+	for _, pair := range pairs {
+		rows["value"] = append(rows["value"], dayCell(pair[0]))
+		rows["cutoff"] = append(rows["cutoff"], dayCell(pair[1]))
+	}
+	return rows
+}
+
 // dayCell reads one cell the way a reader hands it over: a day, a row that
 // holds no value, or a row nobody read.
 func dayCell(text string) validationeval.RowValueReading {
@@ -839,6 +916,30 @@ func dayValues(value, deadline string) map[string]semantic.OperatorValue {
 			panic(err)
 		}
 		values["deadline"] = semantic.OperatorValue{Date: &day}
+	}
+	return values
+}
+
+// cutoffValues builds the two inputs tei.day.not-after reads. It is a separate
+// helper from dayValues because the second input has its own name: the two
+// directions compare against differently named days, and a test that reused
+// dayValues would pass the cut-off under the wrong input name and fail for a
+// reason that says nothing about the comparison.
+func cutoffValues(value, cutoff string) map[string]semantic.OperatorValue {
+	values := map[string]semantic.OperatorValue{}
+	if value != "" {
+		day, err := semantic.ParseCalendarDate(value)
+		if err != nil {
+			panic(err)
+		}
+		values["value"] = semantic.OperatorValue{Date: &day}
+	}
+	if cutoff != "" {
+		day, err := semantic.ParseCalendarDate(cutoff)
+		if err != nil {
+			panic(err)
+		}
+		values["cutoff"] = semantic.OperatorValue{Date: &day}
 	}
 	return values
 }
