@@ -41,6 +41,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":          {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	"plugin-plan":               {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
 	"plugin-package-verify":     {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest"},
+	"plugin-package-adoption":   {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint"},
 	"external-candidates":       {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                   {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies": {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
@@ -68,7 +69,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
-	"adoption-plan": {"workspace", "observed"},
+	"adoption-plan": {"workspace", "observed", "aspect"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
 	"world":         {"workspace", "world"},
@@ -114,6 +115,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"plugin-inventory":                       {},
 	"plugin-plan":                            {},
 	"plugin-package-verify":                  {},
+	"plugin-package-adoption":                {},
 	"knowledge-qualify":                      {},
 	"knowledge-review-plan":                  {},
 	"knowledge-review-handoff":               {},
@@ -288,7 +290,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	},
 	"requirements": {"workspace": true},
 	"adoption-plan": {
-		"workspace": true, "observed": true,
+		"workspace": true, "observed": true, "aspect": true,
 	},
 	"run-plan": {
 		"workspace": true, "run-plan": true, "input": true,

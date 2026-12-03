@@ -97,7 +97,7 @@ func PrepareWithin(root string, loaded workspace.Result, id core.CanonicalID, pa
 		return bound, fmt.Errorf("validation %s requires resolved std.decimal value and high attributes", id)
 	}
 
-	index, read, err := workspace.IndexedLoadedSnapshot(root, loaded)
+	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
 	if err != nil {
 		return bound, err
 	}
@@ -113,9 +113,17 @@ func PrepareWithin(root string, loaded workspace.Result, id core.CanonicalID, pa
 	if bound.source.ArtifactPath == "" {
 		return WithinInput{}, fmt.Errorf("validation %s has no indexed Source definition", id)
 	}
-	bound.sourceBytes, err = read(bound.source.ArtifactPath)
-	if err != nil {
-		return WithinInput{}, err
+	for _, artifact := range index.Artifacts {
+		if artifact.Path == bound.source.ArtifactPath {
+			bound.sourceBytes, err = workspace.ReadParsedLoadedArtifact(loaded, artifact)
+			if err != nil {
+				return WithinInput{}, err
+			}
+			break
+		}
+	}
+	if bound.sourceBytes == nil {
+		return WithinInput{}, fmt.Errorf("validation %s has no indexed Source artifact", id)
 	}
 	rule.Inputs = slices.Clone(rule.Inputs)
 	operator.Inputs = slices.Clone(operator.Inputs)
