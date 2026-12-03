@@ -27,7 +27,7 @@
 | 102 | 0 | 2026-11-05 | 2026-11-30 | not-satisfied | satisfied |
 | 103 | 12 | 2026-12-01 | 2026-11-30 | satisfied | not-satisfied |
 | 104 | 15 | 2026-11-30 | 2026-11-30 | satisfied | satisfied（同じ日は「後」ではない） |
-| 105 | 5 | 2026-11-10 | なし | satisfied | 判定しない（`if present` により undecided） |
+| 105 | 5 | 2026-11-10 | なし | satisfied | 判定しない（`if present` を付けていないので undecided） |
 
 ## 物理制約による強制
 
