@@ -282,6 +282,17 @@ func main() {
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
 	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
+	// graph -graph-op answers a walk instead of a projection. The flag is not
+	// named -operation because operation-contract already reads that name, and a
+	// shared FlagSet rejects a second registration. The selectors are subject IDs,
+	// not display names, and are refused before the Workspace is read when an
+	// operation that needs them does not get them.
+	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable or paths")
+	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
+	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
+	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
+	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
+	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -812,8 +823,14 @@ func main() {
 	// below: that branch serves the shared -workspace/-environment/-plugin-lock
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
-		code, err := graphJSON(os.Stdout, *workspacePath, *graphFigure, *graphLayout,
-			*graphWidth, *graphHeight, *graphPadding, fs.NArg())
+		code, err := graphCommand(os.Stdout, graphArgs{
+			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
+			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
+			ExtraArgs: fs.NArg(),
+			Operation: *graphOperation, Direction: traceDirection.value,
+			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
+			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
