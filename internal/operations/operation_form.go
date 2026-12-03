@@ -40,6 +40,9 @@ type OperationForm struct {
 
 // FormField is one input control a screen renders.
 type FormField struct {
+	// Attribute preserves the contract identity; Name remains the transport name.
+	// Synthetic inputs such as a detail digest have no attribute identity.
+	Attribute core.CanonicalID `json:"attribute,omitempty"`
 	Name     core.LocalName   `json:"name"`
 	Label    string           `json:"label"`
 	Type     core.CanonicalID `json:"type,omitempty"`
@@ -121,6 +124,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			continue
 		}
 		field := FormField{
+			Attribute: input.Attribute,
 			Name:     name,
 			Label:    labels[input.Attribute],
 			Type:     input.Type,
@@ -173,6 +177,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 				continue
 			}
 			field := FormField{
+				Attribute: attributeID,
 				Name:    name,
 				Label:   labels[attributeID],
 				Type:    attributeTypeOf(types, attributeID),
