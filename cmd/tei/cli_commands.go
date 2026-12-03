@@ -101,6 +101,7 @@ var helperDispatchedCommands = []string{
 	"plugin-package-verify",
 	"plugin-package-adoption",
 	"plugin-package-switch",
+	"plugin-catalog-search",
 }
 
 func init() {
