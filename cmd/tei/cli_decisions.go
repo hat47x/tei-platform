@@ -17,7 +17,7 @@ import (
 // which inputs each one reads, how many rows it states, and what the analysis
 // found. It does not apply a decision to a record (that is `tei decide`) and it
 // does not accept a decision on the owner's behalf.
-func runDecisionsCommand(workspacePath, operatorID, format string) error {
+func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer) error {
 	if workspacePath == "" {
 		return fmt.Errorf("decisions requires -workspace")
 	}
@@ -43,16 +43,12 @@ func runDecisionsCommand(workspacePath, operatorID, format string) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(outWriter, string(encoded))
+		_, err = fmt.Fprintln(out, string(encoded))
 		return err
 	}
-	writeDecisionsText(outWriter, report)
+	writeDecisionsText(out, report)
 	return nil
 }
-
-// outWriter is where the command writes. It is a variable so a test can read
-// the output without capturing the process's stdout.
-var outWriter io.Writer = io.Discard
 
 // decisionsReport is the JSON form of the list.
 type decisionsReport struct {
@@ -197,10 +193,7 @@ func runDecisionsCommandLine(args []string, out io.Writer) (int, error) {
 	if *format != "text" && *format != "json" {
 		return 2, fmt.Errorf("decisions: -format is text or json, not %q", *format)
 	}
-	previous := outWriter
-	outWriter = out
-	defer func() { outWriter = previous }()
-	if err := runDecisionsCommand(*workspacePath, *operatorID, *format); err != nil {
+	if err := runDecisionsCommand(*workspacePath, *operatorID, *format, out); err != nil {
 		return 1, err
 	}
 	return 0, nil
