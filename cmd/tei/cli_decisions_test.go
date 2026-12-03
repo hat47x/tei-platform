@@ -66,6 +66,28 @@ func decisionsWorkspace(t *testing.T, tables string) string {
 	return root
 }
 
+func TestDecisionsConcurrentCallsUseTheirOwnOutput(t *testing.T) {
+	covered := decisionsWorkspace(t, decisionsCoveredTable)
+	overlap := decisionsWorkspace(t, decisionsOverlapTable)
+	for _, tc := range []struct {
+		name string
+		root string
+		want string
+	}{
+		{name: "covered", root: covered, want: `"premium"`},
+		{name: "overlap", root: overlap, want: `4000`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			code, err := runDecisionsCommandLine([]string{"-workspace", tc.root}, &out)
+			if err != nil || code != 0 || !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("code = %d, err = %v, output = %q, want %q", code, err, out.String(), tc.want)
+			}
+		})
+	}
+}
+
 // decisionsJSON is the JSON the command prints.
 type decisionsJSON struct {
 	Decisions []struct {
