@@ -269,6 +269,9 @@ func main() {
 	// cannot be sent.
 	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
+	// The storage correspondence is answered for one standard type or, with a
+	// Workspace, for every attribute it declares; the two are not combined.
+	stdTypeFlag := fs.String("std-type", "", "type-storage: one standard type (std.date, std.money, ...) to show instead of the whole correspondence")
 	artifactCheck := fs.Bool("check", false, "artifacts: fail when the set is inconsistent")
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
 	periodStates := fs.String("period-states", "", "periods: period=state pairs, comma separated")
@@ -310,6 +313,8 @@ func main() {
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
+	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
+	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
@@ -371,6 +376,15 @@ func main() {
 	if command == "plugin-package-adoption" {
 		code, err := pluginPackageAdoptionJSON(os.Stdout, *pluginPackageVerifyPath,
 			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-switch" {
+		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
+			*workspacePath, *worldPath, *environmentID, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -812,6 +826,15 @@ func main() {
 	}
 	if command == "provider-capabilities" {
 		if err := runProviderCapabilitiesCommand(*artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if command == "type-storage" {
+		// The correspondence is answered without a Workspace, so this dispatch
+		// sits before the exactly-one-of check the other commands share.
+		if err := runTypeStorageCommand(*workspacePath, *stdTypeFlag, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
