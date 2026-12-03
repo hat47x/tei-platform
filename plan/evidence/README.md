@@ -1,4 +1,4 @@
-# 受入条件と検証根拠
+﻿# 受入条件と検証根拠
 
 要求が受け入れシナリオや検証根拠にどう結び付くかを整理する文書を置きます。要求そのものは[`requirements/`](../../requirements/README.md)、段階判定の記録と実行手順は[`gate/`](../gate/README.md)、現在の実装状況は[`docs/status.md`](../../docs/status.md)を参照してください。
 
@@ -36,7 +36,7 @@
 - [model catalogのCLI/MCP一致](CLI_MCP_CATALOG_PARITY_2026-11-08.md)（名前空間不在がMCPだけ`ok:true`の空結果になっていたのを、投影の判定を両入口で共有して`NAMESPACE_NOT_FOUND`・`isError:true`に揃えた。実Host・認可・外部送出はNOT RUN）
 - [trace/inspectの段別費用](CLI_TRACE_STAGE_COST_2026-11-09.md)（`-limit 1`が`full`と同じ段を通り費用も同等であること、`reference/workspace`規模ではプロセス起動約1秒が支配的で段の差が出ないことを実測。二重解析の共有・並列化は未実施）
 - [第一Webの画面が読みの結果を二重に載せていた](FIRST_WEB_PAGE_DIAGNOSTIC_JSON_BOUND_2026-12-02.md)（実PostgreSQLの受注118,005件・明細276,005行で`/custom-submit`を測り、`Diagnostic raw Scenario result` の整形JSON写しがページの**65%**（20,000行の明細で26,132,949／40,276,199 bytes）を占めていたのを、写しを256 KiBで上限づけて**写さなかったbytesを明示**する形へ変えた。ページは126 MB→14 MB（browse 118,003行）、14 MBは明細表そのもの。診断経路の実測で、正式なHost受理・実ブラウザ描画・同時負荷は未測定）
-- [Relation Storageの補助列に索引を張れなかった](RELATION_STORAGE_INDEX_ACCESS_PATH_2026-12-02.md)（明細を親キーで絞る読みの`order_id`は`sales.order_line`の属性ではなく`relation-storage`の補助列で、索引キーに指せず`PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE`で拒否されていた。宣言・検査・Desired Schemaの3箇所で補助列を索引キーとして受理し、参照Workspaceへ一行足した。実PostgreSQL 276,005行で、明細2行の読みは**125 ms→1.6 ms**（SQL、78倍）、製品経路で**258 ms→135 ms**。書き込み側の費用と本番規模は未測定）
+- [性能計測の罠：このホストで測るときに踏んだ3つ](MEASUREMENT_PITFALLS_ON_THIS_HOST_2026-12-04.md)（PowerShellの`*>`は子プロセスの出力を受け直すため、同じ`view -format html`が**31秒・13.9 MB**にも**2.6秒・6.7 MB**にも見えた——製品の費用ではなくシェルの費用を測っていた。PowerShellの`>`はUTF-16LEで書くので`reference/world.json`が読めなくなった。1台の1回の測定は数倍振れる（418〜1225 ms）。**変更前後を同じ条件で対にし、中央値を採り、差が見えない層では下の層で確かめる**）- [Relation Storageの補助列に索引を張れなかった](RELATION_STORAGE_INDEX_ACCESS_PATH_2026-12-02.md)（明細を親キーで絞る読みの`order_id`は`sales.order_line`の属性ではなく`relation-storage`の補助列で、索引キーに指せず`PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE`で拒否されていた。宣言・検査・Desired Schemaの3箇所で補助列を索引キーとして受理し、参照Workspaceへ一行足した。実PostgreSQL 276,005行で、明細2行の読みは**125 ms→1.6 ms**（SQL、78倍）、製品経路で**258 ms→135 ms**。書き込み側の費用と本番規模は未測定）
 - [空文字列の引数の拒否](CLI_EMPTY_ARGUMENT_REJECTION_2026-11-09.md)（`-mode ""`が広告既定の`summary`ではなく`full`へ落ちていたのを、明示の空文字列として`INVALID_ARGUMENT`で拒否。省略時は既定維持。内部`modelref`の既定は未集約）
 - [MCP Adapterの4MiB超過要求](MCP_OVERSIZED_REQUEST_2026-11-09.md)（行長超過でプロセスが終了し以降の要求を失っていたのを、`-32600`で拒否してループを続けるよう修正。上限の値の妥当性・同時接続・実HostはNOT RUN）
 - [MCP `tools/call` のparams検査](MCP_CALL_PARAMS_MESSAGES_2026-11-09.md)（params/name欠落が`unknown tool ""`やデコーダ文言で拒否され、実際の誤りを指していなかったのを、入力ごとの文言へ直した。実Host・認可・外部送出はNOT RUN）
