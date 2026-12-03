@@ -21,7 +21,7 @@
 
 `on_hand_non_negative` は、`positive` 述語ではなく、**宣言した Operator** `stock.non_negative` と、その実装 `tei.number.non-negative` の選択で表現する。`positive` は「0 より大きい」であり、手持ち 0 を不成立にしてしまうため使わない。
 
-```tei
+```text
 namespace stock
 
 operator stock.non_negative:
@@ -55,16 +55,22 @@ rule stock.stock_item.on_hand_non_negative:
 
 `stock.warehouse.stock` と `stock.warehouse.movements` の親キー列（`warehouse_id`）は、Persistence Mapping ではなく Relation Storage が持つ。これは参照Workspaceの `sales.order.lines` と同じ形である。
 
-## 物理制約で強制していない規則（未解決）
+## 物理制約による強制
 
-`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、**宣言だけで、データベースは重複を拒否しない**。`tei validate` が `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` の警告でこの状態を示す。
+`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、データベースも重複を拒否する。`stock-item.tei` の Persistence Mapping が次の複合一意制約を持つ。
 
-強制できない理由は二つある。
+```text
+unique stock_items_warehouse_sku_key {
+    attribute stock.warehouse.warehouse_id
+    attribute stock.stock_item.sku
+}
+```
 
-1. 倉庫の列（`warehouse_id`）は Relation Storage が持ち、Persistence Mapping の列ではない。TEI の物理一意制約は Persistence Mapping の属性にしか付けられない。
-2. `internal/validation/rule_physical_enforcement.go` の `constraintCovers` は、規則の属性集合と**完全に同じ**集合の一意制約だけを強制済みと認める。`(warehouse_id, sku)` の複合一意制約を付けられても、この判定は「過剰」として受理しない。
+倉庫の列（`warehouse_id`）は Persistence Mapping の列ではなく、Relation Storage が持つ。一意制約は Relation Storage の元の属性（`stock.warehouse.warehouse_id`）で名指す。`tei desired-schema` はこれを `UNIQUE ("warehouse_id", "sku")` にする。
 
-SKU 単独の一意制約を付けると、別の倉庫に同じ SKU を持つ正しいデータを拒否してしまう。**意味より厳しい制約を付けてはならない**ので、この規則は未強制のまま残す。参照Workspaceの `sales.order.lines.line_number_unique` も同じ警告を受けており、既知の制約である。
+`tei validate` は、規則の属性だけの一意制約か、規則の関係について Relation Storage が持つ親キーと規則の属性を合わせた一意制約を、強制済みと認める。それ以外の列を足した制約は認めない。
+
+SKU 単独の一意制約は付けない。別の倉庫にある同じ SKU を拒否してしまい、規則より厳しくなるからである。`tei rule-constraint-plan` も、親キーを先頭に置いた `(warehouse_id, sku)` を提案する。
 
 ## 受入
 

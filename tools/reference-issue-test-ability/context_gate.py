@@ -670,14 +670,21 @@ def selected_task_required_packet(
     index_refs = index_refs if isinstance(index_refs, list) else []
     relation_refs = [ref for ref in index_refs
                      if isinstance(ref, dict) and ref.get("subject") == FOCUS_RELATION]
+    # A Subject now has two kinds of reference: the one place it is declared and
+    # every place that reads it (role "usage"). This check is about the
+    # declaration anchor, so it selects that role rather than requiring the
+    # Subject to have exactly one reference of any role. Requiring a total count
+    # of 1 was what broke when usage anchors were added: the relation is read by
+    # a rule, which is a correct second reference, not a duplicate declaration.
+    relation_decl_refs = [ref for ref in relation_refs
+                          if ref.get("role") == "definition"]
     # Exact target fixed independently of Catalog and of the inspected
     # positive Rule: its attribute belongs to sales.order_line.
     relation_ok = (focused.get("relationState") == "matched"
                    and relation.get("detail") == "sales.order_line"
                    and relation.get("sourceStatus") == "indexed"
-                   and len(relation_refs) == 1
-                   and relation_refs[0].get("role") == "definition"
-                   and relation_refs[0].get("artifactPath") == REQUIRED_SOURCE)
+                   and len(relation_decl_refs) == 1
+                   and relation_decl_refs[0].get("artifactPath") == REQUIRED_SOURCE)
     item("relation", FOCUS_RELATION, relation_ok,
          "target-or-definition-anchor")
 
@@ -1005,18 +1012,23 @@ def selected_task_required_selftest(docs: dict[str, dict], baseline: dict) -> di
     check("D02-relation-target-mismatch", relation_target, "relation",
           "selected-required-relation:target-or-definition-anchor")
 
+    def relation_definition_ref(d):
+        # The mutation has to hit the declaration, not a usage site: a Subject
+        # now has both, and mutating a usage would leave the declaration check
+        # green, so the control would report that it caught nothing.
+        return next(r for r in d["source-index-all"]["result"]["references"]
+                    if r.get("subject") == FOCUS_RELATION
+                    and r.get("role") == "definition")
+
     def relation_role(d):
-        ref = next(r for r in d["source-index-all"]["result"]["references"]
-                   if r.get("subject") == FOCUS_RELATION)
-        ref["role"] = "uses"
+        relation_definition_ref(d)["role"] = "uses"
 
     check("D02-relation-ref-role-drift", relation_role, "relation",
           "selected-required-relation:target-or-definition-anchor")
 
     def duplicate_relation_ref(d):
         refs = d["source-index-all"]["result"]["references"]
-        ref = next(r for r in refs if r.get("subject") == FOCUS_RELATION)
-        refs.append(copy.deepcopy(ref))
+        refs.append(copy.deepcopy(relation_definition_ref(d)))
 
     check("D02-relation-ref-duplicate", duplicate_relation_ref, "relation",
           "selected-required-relation:target-or-definition-anchor")
