@@ -67,6 +67,15 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 		// apply, because applying is a separate qualified operation (#2550).
 		return map[string][]string{"action": operations.PlanActions()},
 			map[string]string{"action": "string"}
+	case "adoption-plan":
+		// Tables and relations advance on different evidence, so the caller says
+		// which half it is asking about instead of reading one merged answer.
+		aspects := make([]string, 0, len(adoptionAspects()))
+		for _, aspect := range adoptionAspects() {
+			aspects = append(aspects, string(aspect))
+		}
+		return map[string][]string{"aspect": aspects},
+			map[string]string{"aspect": "string"}
 	}
 	return nil, nil
 }
