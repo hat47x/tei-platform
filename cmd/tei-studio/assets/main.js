@@ -2,7 +2,7 @@ import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
-import {describeField, OPERATION_CALLS, planOperationForm, planOperationSurface} from "./operation-form.mjs";
+import {describeField, OPERATION_CALLS, planApplicationScreen, planOperationForm, planOperationSurface} from "./operation-form.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
 const workspace = document.querySelector("#workspace");
@@ -39,6 +39,7 @@ const commandOutput = document.querySelector("#command-output");
 const actions = ["catalog", "validate", "inspect"].map((id) => document.getElementById(id));
 const operationIDInput = document.querySelector("#operation-id");
 const viewOperationSurfaceButton = document.querySelector("#view-operation-surface");
+const viewApplicationScreenButton = document.querySelector("#view-application-screen");
 const viewOperationFormButton = document.querySelector("#view-operation-form");
 const operationsState = document.querySelector("#operations-state");
 const operationsOutput = document.querySelector("#operations-output");
@@ -209,6 +210,7 @@ function updateOperationButtons() {
 function updateOperationsButtons() {
   const disabled = !selectedID() || operationLaneBusy;
   viewOperationSurfaceButton.disabled = disabled;
+  viewApplicationScreenButton.disabled = disabled;
   viewOperationFormButton.disabled = disabled || !operationIDInput.value.trim();
 }
 function invalidateOperations() {
@@ -289,8 +291,8 @@ function renderOperationSurface(plan) {
   for (const limit of plan.limits) text(limits, "li", limit);
   operationsOutput.appendChild(limits);
 }
-function renderOperationForm(plan) {
-  operationsOutput.replaceChildren();
+function renderOperationForm(plan, output = operationsOutput) {
+  output.replaceChildren();
   const meta = document.createElement("table");
   const metaHead = document.createElement("tr");
   for (const label of ["operation", "種別", "対象", "effect", "業務キー", "更新範囲"]) text(metaHead, "th", label);
@@ -305,7 +307,7 @@ function renderOperationForm(plan) {
     plan.scopeDerived ? plan.scopeAttributes.join(", ") : "未導出",
   ]) text(metaRow, "td", value);
   meta.appendChild(metaRow);
-  operationsOutput.appendChild(meta);
+  output.appendChild(meta);
 
   const table = document.createElement("table");
   const head = document.createElement("tr");
@@ -323,24 +325,41 @@ function renderOperationForm(plan) {
     table.appendChild(row);
   }
   table.setAttribute("aria-label", "入力項目");
-  operationsOutput.appendChild(table);
+  output.appendChild(table);
 
   if (plan.actions.length) {
-    text(operationsOutput, "h3", "確定結果");
+    text(output, "h3", "確定結果");
     const list = document.createElement("ul");
     for (const action of plan.actions) text(list, "li", action.message);
-    operationsOutput.appendChild(list);
+    output.appendChild(list);
   }
   if (plan.rules.length) {
-    text(operationsOutput, "h3", "規則");
+    text(output, "h3", "規則");
     const list = document.createElement("ul");
     for (const rule of plan.rules) text(list, "li", rule.message);
-    operationsOutput.appendChild(list);
+    output.appendChild(list);
   }
-  text(operationsOutput, "h3", "投影の制限");
+  text(output, "h3", "投影の制限");
   const limits = document.createElement("ul");
   for (const limit of plan.limits) text(limits, "li", limit);
-  operationsOutput.appendChild(limits);
+  output.appendChild(limits);
+}
+function renderApplicationScreen(plan) {
+  operationsOutput.replaceChildren();
+  text(operationsOutput, "h3", plan.application + " / " + plan.effect);
+  for (const screen of plan.screens) {
+    text(operationsOutput, "h3", screen.title + " (" + screen.target + " / " + screen.kind + ")");
+    for (const operation of screen.operations) {
+      const section = document.createElement("section");
+      renderOperationForm(operation.form, section);
+      operationsOutput.appendChild(section);
+    }
+  }
+  text(operationsOutput, "h3", "画面遷移（定義）");
+  for (const edge of plan.navigation) text(operationsOutput, "p", edge.label + "：" + edge.from + " → " + edge.to);
+  text(operationsOutput, "h3", "配置できなかった操作");
+  for (const gap of plan.unplaced) text(operationsOutput, "p", gap.operation + "：" + gap.reason);
+  for (const limit of plan.limits) text(operationsOutput, "p", limit);
 }
 // The two operation-surface entrances are addressed directly rather than through
 // client.mjs: that file is byte-pinned by tools/reference-studio-static-composition
@@ -381,7 +400,8 @@ async function runOperations(label, action, plan) {
         return;
       }
       operationsState.textContent = label + "：導出結果";
-      if (planned.targets) renderOperationSurface(planned);
+      if (planned.screens) renderApplicationScreen(planned);
+      else if (planned.targets) renderOperationSurface(planned);
       else renderOperationForm(planned);
     },
     () => { operationsState.textContent = "失敗: HOST_TRANSPORT_FAILURE"; operationsOutput.replaceChildren(); });
@@ -449,6 +469,11 @@ executeCommandButton.addEventListener("click", () => runCommand("execute", (id) 
 }));
 viewPatternButton.addEventListener("click", () => runView("pattern", (id) => api.viewPattern(id, applicationInput.value.trim(), patternInput.value.trim())));
 viewPackageButton.addEventListener("click", () => runView("package", (id) => api.viewPackage(id, applicationInput.value.trim(), packageInput.value.trim())));
+viewApplicationScreenButton.addEventListener("click", () => runOperations(
+  "画面構成",
+  (id) => callOperation(OPERATION_CALLS.screen, id, applicationInput.value.trim()),
+  planApplicationScreen,
+));
 viewOperationSurfaceButton.addEventListener("click", () => runOperations(
   "操作面",
   (id) => callOperation(OPERATION_CALLS.surface, id, applicationInput.value.trim()),
