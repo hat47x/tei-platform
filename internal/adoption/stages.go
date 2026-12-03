@@ -60,6 +60,9 @@ type StageReport struct {
 	SchemaVersion string           `json:"schemaVersion"`
 	Effect        string           `json:"effect"`
 	Database      core.CanonicalID `json:"database"`
+	// ObservedFingerprint is the catalog read this report was computed from, so a
+	// before/after comparison can say which two observations it answers for.
+	ObservedFingerprint string `json:"observedFingerprint,omitempty"`
 	// Entries covers every table and every foreign key in the observation, so a
 	// caller can see the whole existing system in one list.
 	Entries []StageEntry `json:"entries"`
@@ -137,12 +140,13 @@ func BuildStages(w ir.World, observed physical.SchemaSnapshot) StageReport {
 	relations := BuildRelations(w, observed)
 
 	out := StageReport{
-		SchemaVersion:   StageSchemaVersion,
-		Effect:          "read-only",
-		Database:        tables.Database,
-		Entries:         []StageEntry{},
-		StageMeaning:    append([]StageMeaning(nil), stageMeanings...),
-		AuthorityLimits: append([]string(nil), stageAuthorityLimits...),
+		SchemaVersion:       StageSchemaVersion,
+		Effect:              "read-only",
+		Database:            tables.Database,
+		ObservedFingerprint: tables.ObservedFingerprint,
+		Entries:             []StageEntry{},
+		StageMeaning:        append([]StageMeaning(nil), stageMeanings...),
+		AuthorityLimits:     append([]string(nil), stageAuthorityLimits...),
 	}
 	for _, row := range tables.Tables {
 		out.Entries = append(out.Entries, stageForTable(row))

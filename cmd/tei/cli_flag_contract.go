@@ -71,7 +71,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-fingerprint",
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
-	"adoption-plan": {"workspace", "observed", "aspect"},
+	"adoption-plan": {"workspace", "observed", "aspect", "previous"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
 	"decide":        {"workspace", "operator", "values", "format"},
@@ -299,7 +299,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	},
 	"requirements": {"workspace": true},
 	"adoption-plan": {
-		"workspace": true, "observed": true, "aspect": true,
+		"workspace": true, "observed": true, "aspect": true, "previous": true,
 	},
 	"run-plan": {
 		"workspace": true, "run-plan": true, "input": true,
