@@ -1047,6 +1047,12 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "integration-surface":
+		if err := runIntegrationSurfaceCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "grants":
 		if err := runGrantsCommand(*workspacePath, *applicationID, *grantsOut); err != nil {
 			fmt.Fprintln(os.Stderr, err)
