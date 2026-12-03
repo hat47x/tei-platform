@@ -160,8 +160,16 @@ type OperatorAuthoring struct {
 	// RefutesOnSomeRows is true when the declaration states that a witnessed
 	// counterexample among the rows read is enough to say the rule does not
 	// hold, written `refutes on some rows`.
-	RefutesOnSomeRows     bool
-	RefutesOnSomeRowsSpan Anchor
+	//
+	// ConfirmsOnSomeRows is its dual: a witnessed row that satisfies the rule
+	// among the rows read is enough to say it holds, written
+	// `confirms on some rows`. A declaration states at most one of the two,
+	// because the two statements are duals and no rule is settled by both a
+	// refutation and a witness.
+	RefutesOnSomeRows      bool
+	RefutesOnSomeRowsSpan  Anchor
+	ConfirmsOnSomeRows     bool
+	ConfirmsOnSomeRowsSpan Anchor
 
 	DeclarationSpan Anchor
 	IDSpan          Anchor
@@ -357,8 +365,8 @@ func (p *Parser) parseOperatorAuthoring(namespace core.CanonicalID) (OperatorAut
 		return OperatorAuthoring{}, p.errAt(nameTok, "expected \":\" after the operator name")
 	}
 	var inputs []OperatorInput
-	var refutes bool
-	var refutesSpan Anchor
+	var refutes, confirms bool
+	var refutesSpan, confirmsSpan Anchor
 	for {
 		nt, err := p.peek()
 		if err != nil {
@@ -370,7 +378,10 @@ func (p *Parser) parseOperatorAuthoring(namespace core.CanonicalID) (OperatorAut
 				return OperatorAuthoring{}, err
 			}
 			inputs = append(inputs, input)
-		} else if nt.Kind == TokenIdent && nt.Text == "refutes" {
+		} else if nt.Kind == TokenIdent && (nt.Text == "refutes" || nt.Text == "confirms") {
+			// The two statements are duals and share one shape:
+			// `<verb> on some rows`.
+			verb := nt.Text
 			if _, err := p.next(); err != nil {
 				return OperatorAuthoring{}, err
 			}
@@ -383,7 +394,7 @@ func (p *Parser) parseOperatorAuthoring(namespace core.CanonicalID) (OperatorAut
 				if onTok.Kind == TokenEOF {
 					at = nt
 				}
-				return OperatorAuthoring{}, p.errAt(at, "expected \"on\" after \"refutes\"; write \"refutes on some rows\"")
+				return OperatorAuthoring{}, p.errAt(at, "expected \"on\" after \""+verb+"\"; write \""+verb+" on some rows\"")
 			}
 			someTok, err := p.next()
 			if err != nil {
@@ -394,7 +405,7 @@ func (p *Parser) parseOperatorAuthoring(namespace core.CanonicalID) (OperatorAut
 				if someTok.Kind == TokenEOF {
 					at = onTok
 				}
-				return OperatorAuthoring{}, p.errAt(at, "expected \"some\" after \"refutes on\"; write \"refutes on some rows\"")
+				return OperatorAuthoring{}, p.errAt(at, "expected \"some\" after \""+verb+" on\"; write \""+verb+" on some rows\"")
 			}
 			rowsTok, err := p.next()
 			if err != nil {
@@ -405,10 +416,16 @@ func (p *Parser) parseOperatorAuthoring(namespace core.CanonicalID) (OperatorAut
 				if rowsTok.Kind == TokenEOF {
 					at = someTok
 				}
-				return OperatorAuthoring{}, p.errAt(at, "expected \"rows\" after \"refutes on some\"; write \"refutes on some rows\"")
+				return OperatorAuthoring{}, p.errAt(at, "expected \"rows\" after \""+verb+" on some\"; write \""+verb+" on some rows\"")
 			}
-			refutes = true
-			refutesSpan = Anchor{Start: nt.Start, End: rowsTok.End}
+			span := Anchor{Start: nt.Start, End: rowsTok.End}
+			if verb == "refutes" {
+				refutes = true
+				refutesSpan = span
+			} else {
+				confirms = true
+				confirmsSpan = span
+			}
 		} else if ruleAuthoringDeclarationEnds(nt) {
 			break
 		} else {
@@ -447,23 +464,28 @@ func (p *Parser) parseOperatorAuthoring(namespace core.CanonicalID) (OperatorAut
 	if refutes {
 		declarationEnd = refutesSpan.End
 	}
+	if confirms {
+		declarationEnd = confirmsSpan.End
+	}
 	return OperatorAuthoring{
-		Namespace:             namespace,
-		ID:                    id,
-		Symbol:                symbol,
-		Inputs:                inputs,
-		Input:                 first.Word,
-		InputName:             first.Name,
-		AbsentAs:              first.AbsentAs,
-		DeclarationSpan:       Anchor{Start: keyword.Start, End: declarationEnd},
-		IDSpan:                tokenAnchor(nameTok),
-		InputSpan:             first.Span,
-		InputNameSpan:         first.NameSpan,
-		AbsentAsSpan:          first.AbsentAsSpan,
-		OfEachRow:             first.OfEachRow,
-		OfEachRowSpan:         first.OfEachRowSpan,
-		RefutesOnSomeRows:     refutes,
-		RefutesOnSomeRowsSpan: refutesSpan,
+		Namespace:              namespace,
+		ID:                     id,
+		Symbol:                 symbol,
+		Inputs:                 inputs,
+		Input:                  first.Word,
+		InputName:              first.Name,
+		AbsentAs:               first.AbsentAs,
+		DeclarationSpan:        Anchor{Start: keyword.Start, End: declarationEnd},
+		IDSpan:                 tokenAnchor(nameTok),
+		InputSpan:              first.Span,
+		InputNameSpan:          first.NameSpan,
+		AbsentAsSpan:           first.AbsentAsSpan,
+		OfEachRow:              first.OfEachRow,
+		OfEachRowSpan:          first.OfEachRowSpan,
+		RefutesOnSomeRows:      refutes,
+		RefutesOnSomeRowsSpan:  refutesSpan,
+		ConfirmsOnSomeRows:     confirms,
+		ConfirmsOnSomeRowsSpan: confirmsSpan,
 	}, nil
 }
 
