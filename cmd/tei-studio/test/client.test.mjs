@@ -164,6 +164,10 @@ test("rule dependency success rejects extra fields, wrong types and missing auth
   const response = {ok: true, workspaceId, value};
   const invoke = raw => createRuleDependencyClient(async () => raw).inspectRuleDependencies(workspaceId, id);
   assert.deepEqual(await invoke(response), response);
+  for (const sourcePath of ["rules.tei", "semantic/日本語 定義.tei.md", "semantic/nested/rules.tei"]) {
+    const accepted = {...response, value: {...value, sourcePath}};
+    assert.deepEqual(await invoke(accepted), accepted);
+  }
   const {authorityLimits, ...withoutLimits} = value;
   const privateValue = "PRIVATE_SENTINEL";
   for (const raw of [
@@ -175,6 +179,12 @@ test("rule dependency success rejects extra fields, wrong types and missing auth
     {...response, value: {...value, reads: {...value.reads, inputs: [{name: "value", type: "number", attribute: "sales.line.amount", isLiteral: "false"}]}}},
     {...response, value: {...value, reads: {...value.reads, inputs: [{name: "value", type: "number", attribute: "sales.line.amount", private: privateValue}]}}},
     {...response, value: {...value, reads: {...value.reads, inputs: [{name: "value", type: "number", literal: "0", attribute: "sales.line.amount", isLiteral: true}]}}},
+    ...["/PRIVATE_SENTINEL/rules.tei", "C:/PRIVATE_SENTINEL/rules.tei",
+      "C:\\PRIVATE_SENTINEL\\rules.tei", "../PRIVATE_SENTINEL/rules.tei",
+      "semantic/../PRIVATE_SENTINEL.tei", "semantic/./rules.tei",
+      "semantic//rules.tei", "semantic/rules.tei/", " semantic/rules.tei",
+      "semantic/rules.tei\u0085", "./rules.tei", ".", "..", ""].map(sourcePath =>
+        ({...response, value: {...value, sourcePath}})),
     {...response, value: withoutLimits},
     {...response, value: {...value, authorityLimits: [...authorityLimits.slice(0, 3), privateValue]}},
     {...response, value: {...value, authorityLimits: [authorityLimits[0], ...authorityLimits.slice(0, 3)]}},
