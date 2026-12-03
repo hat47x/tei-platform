@@ -589,3 +589,4 @@
 - [review-plan がモデルの validate 失敗を unresolved として名指しするようになった](TEI_DOGFOODING_ROUND133_REVIEW_PLAN_VALIDATION_FIXED_2026-12-02/README.md)（#6713を同セッション内で実装解消。ContextにValidation要約を載せ、BuildがCLIのvalidateと同じvalidation.Validate(w)を呼び、計画がそれをunresolvedへ model-validation-has-errors として畳む。新しい停止規則を足さず既存の仕組みへ語を1つ足しただけ。壊れたモデルでは古いピンがexit=1で拒否され、健全なモデルの照合値は変わらない。変異2件と試験3ケースで確認）
 
 - [宣言一つで機能が一つ増えることを実測した（`tei recipes`）](RECIPE_ONE_DECLARATION_DELTA_2026-12-03/README.md)（参照Workspaceの`repair_intake`は`customer.customer`にpersistence mappingが無く、`unreached`（no-persistence）で止まっていた。宣言を**一つだけ**足すと`compositions` 0→1・`state`=`usable`・`operations` 0→2（`list`/`read`）・`unreached` 1→0へ変わり、元の宣言は`unreached`から`declarations`へ移る。実CLIで前後を測り、同じ観測を`TestStandardRecipesOneDeclarationBuysOneFunction`で固定した。**実行可否・実DB・実Provider・画面・Ownerの意味受理は未検証**。足した表名・列名は合成である）
+- [古い引き継ぎは捨てられる（第125ラウンドの誤りの是正）](TEI_DOGFOODING_ROUND126_STALE_HANDOFF_IS_ENFORCED_2026-12-02/README.md)
