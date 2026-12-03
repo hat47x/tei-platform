@@ -331,6 +331,21 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -dsn string\n    \tdbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)\n")
 			return out.String()
 		}
+		if command == "operation-api" || command == "application-api" ||
+			command == "operation-contract" || command == "operation-form" {
+			// These four are dispatched but absent from the read-only discovery
+			// catalogue, so they carry no allowlist entry and the fallback
+			// below would answer with a pointer to a page that omits them. Each
+			// reads the same three flags, so the listing is stated once.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \tapplication canonical ID\n")
+			if command == "operation-api" || command == "operation-contract" || command == "operation-form" {
+				fmt.Fprintf(&out, "  -operation string\n    \tderived operation ID (for example order_entry.update.sales.order)\n")
+			}
+			fmt.Fprintf(&out, "  -out string\n    \twrite the document here instead of stdout\n")
+			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
+			return out.String()
+		}
 		if command == "external-candidates" {
 			var args externalCandidatesCLIArgs
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
