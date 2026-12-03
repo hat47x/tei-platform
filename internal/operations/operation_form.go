@@ -40,14 +40,17 @@ type OperationForm struct {
 
 // FormField is one input control a screen renders.
 type FormField struct {
-	Name     core.LocalName   `json:"name"`
-	Label    string           `json:"label"`
-	Type     core.CanonicalID `json:"type,omitempty"`
-	Control  string           `json:"control"`
-	Required bool             `json:"required"`
-	ReadOnly bool             `json:"readOnly,omitempty"`
-	Key      bool             `json:"key,omitempty"`
-	Values   []string         `json:"values,omitempty"`
+	// Attribute preserves the contract identity; Name remains the transport name.
+	// Synthetic inputs such as a detail digest have no attribute identity.
+	Attribute core.CanonicalID `json:"attribute,omitempty"`
+	Name      core.LocalName   `json:"name"`
+	Label     string           `json:"label"`
+	Type      core.CanonicalID `json:"type,omitempty"`
+	Control   string           `json:"control"`
+	Required  bool             `json:"required"`
+	ReadOnly  bool             `json:"readOnly,omitempty"`
+	Key       bool             `json:"key,omitempty"`
+	Values    []string         `json:"values,omitempty"`
 	// Role carries the contract's role when it is not a plain attribute. A
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
@@ -121,13 +124,14 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			continue
 		}
 		field := FormField{
-			Name:     name,
-			Label:    labels[input.Attribute],
-			Type:     input.Type,
-			Control:  controlFor(input.Type),
-			Required: input.Required,
-			Key:      keyed[input.Attribute],
-			Values:   values[input.Type],
+			Attribute: input.Attribute,
+			Name:      name,
+			Label:     labels[input.Attribute],
+			Type:      input.Type,
+			Control:   controlFor(input.Type),
+			Required:  input.Required,
+			Key:       keyed[input.Attribute],
+			Values:    values[input.Type],
 		}
 		// A detail set is a set of rows, not a scalar. Its control says so, and
 		// its label falls back to the reader-facing name of the relation so the
@@ -173,11 +177,12 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 				continue
 			}
 			field := FormField{
-				Name:    name,
-				Label:   labels[attributeID],
-				Type:    attributeTypeOf(types, attributeID),
-				Control: controlFor(attributeTypeOf(types, attributeID)),
-				Values:  values[attributeTypeOf(types, attributeID)],
+				Attribute: attributeID,
+				Name:      name,
+				Label:     labels[attributeID],
+				Type:      attributeTypeOf(types, attributeID),
+				Control:   controlFor(attributeTypeOf(types, attributeID)),
+				Values:    values[attributeTypeOf(types, attributeID)],
 			}
 			emit(field)
 		}
