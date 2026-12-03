@@ -826,6 +826,13 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 				change.Data, column.Column),
 		}
 	}
+	if len(values) == 0 {
+		// Nothing to insert: no key part and no field. Refuse before any
+		// statement reaches the database; `insert into t () values ()` is not
+		// valid SQL, and a store that sent it would report a write failure for
+		// a change that was empty from the start.
+		return &SaveError{Code: "SAVE_PG_EMPTY_INSERT", Message: fmt.Sprintf("%s create names no column", change.Data)}
+	}
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)
