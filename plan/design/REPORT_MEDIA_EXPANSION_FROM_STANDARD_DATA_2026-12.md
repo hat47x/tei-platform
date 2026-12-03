@@ -117,6 +117,7 @@ tei view -workspace reference/workspace -application order_entry \
 | Readが返した業務キーが行の先頭列に載る | `TestReadDocumentPrintsTheRowKey` |
 | 行集合を返さないReadと0行のReadを区別する | `TestReadDocumentSeparatesNoRowsFromNotRead` |
 | Readの値がXLSXとPDFの両方に届く | `TestReadDocumentReachesBothMediaWithItsValues` |
+| 実PostgreSQLのSeed値が実CLIのXLSXとPDFに届き、十進数`12500.00`が桁を失わない | `TestReadValuesReachTheMediaFromRealPostgres`（DSN未設定ならSKIP。実行するworkflowはSKIPを失敗にする） |
 | バイト予算を超えた出力は、部分的なバイトを返さず拒否する | `TestRenderBudgetRefusesWithoutPartialBytes` |
 | 同じ文書が二つの媒体で同じ出典を名乗る | `TestBothMediaCarryTheSameSourceIdentification` |
 
@@ -140,10 +141,13 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 ## 5. 次の段階
 
 1. **日本語PDF**：埋込み可能な書体資産と、幅計算と出力で同じ書体を使うこと。#5864の完了条件（代替を許すか止めるか、使用書体を発行結果へ示すか）に接続する。
-2. ~~実データのセル~~ **動く（単体試験）**：`-environment`の実Readから得た行を、同じ文書のセルへ載せる。`ReadRows`が受け口であり、`FromHeaderDetailRead`／`FromBrowseRead`が投影の構造とReadの値を一つの文書にする。三状態（`present`／`null`／`not-fetched`）を保ち、十進数はReadの文字のまま載せる。**実PostgreSQLの行を媒体へ通す一連の試験は未実施**であり、次はそこである。
+2. ~~実データのセル~~ **動く（単体試験）**：`-environment`の実Readから得た行を、同じ文書のセルへ載せる。`ReadRows`が受け口であり、`FromHeaderDetailRead`／`FromBrowseRead`が投影の構造とReadの値を一つの文書にする。三状態（`present`／`null`／`not-fetched`）を保ち、十進数はReadの文字のまま載せる。試験は`TestReadValuesReachTheMediaFromRealPostgres`に置き、実PostgreSQLのSeed値が実CLIのXLSXとPDFに届くことと、十進数の桁が保たれることを確かめる。DSNが無ければSKIPし、実行するworkflowはそのSKIPを失敗にする（SKIPを成功とみなさない）。
 3. **様式資産の取込み**：既存のJRXML・XLSX様式を原形式で保持し、共通化できる版面規則（項目・繰返し・グループ・改ページ・損失の診断）だけを文書の語彙へ写す。#3815の比較試験に接続する。
 4. **発行と再交付**：同じ文書から別媒体を作る操作と、訂正版を新しく発行する操作を分ける。発行識別子・配布の記録・不明時の照会は#5827へ接続し、この文書では持たない。
 5. **書籍**：`PDFOptions{Book:true}`は表紙と目次までである。章番号・索引・奥付・頁番号の付番規則は、帳票の版面契約とは別の契約として設計する。
+
+
+
 
 
 
