@@ -37,6 +37,18 @@ func TestAdvertisedOutputAgreesWithJSONContract(t *testing.T) {
 			if output != "json" {
 				t.Errorf("%s is raw but advertises output %q", cmd.Name, output)
 			}
+		case "plain":
+			// `decide`/`decisions` write a bare, command-specific JSON document
+			// when asked for json and text otherwise; they write no envelope. The
+			// advertisement must say so: a caller that assumed `ok` from an
+			// enveloped command would read the wrong shape.
+			if !saysJSON {
+				t.Errorf("%s is plain but advertises output %q, which does not mention json", cmd.Name, output)
+			}
+			if cmd.SuccessShape != "" {
+				t.Errorf("%s is plain but declares successShape %q; a plain command writes no envelope to describe",
+					cmd.Name, cmd.SuccessShape)
+			}
 		default:
 			t.Errorf("%s has an unknown jsonContract %q", cmd.Name, cmd.JSONContract)
 		}
