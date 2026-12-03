@@ -30,6 +30,17 @@ function nonemptyString(value) {
   return typeof value === "string" && value.length > 0;
 }
 
+// Match the accepted canonical subset of sourceindex.NormalizeWorkspacePath:
+// reject, rather than normalize, a claimed location. No filesystem access,
+// URI resolution, or authority follows from this syntax check.
+function canonicalWorkspacePath(value) {
+  if (!nonemptyString(value) || /^\p{White_Space}|\p{White_Space}$/u.test(value) ||
+      value.includes("\\")) return false;
+  const parts = value.split("/");
+  return !parts[0].includes(":") &&
+    parts.every(part => part !== "" && part !== "." && part !== "..");
+}
+
 function optionalType(value, key, check) {
   return !Object.hasOwn(value, key) || check(value[key]);
 }
@@ -111,7 +122,7 @@ export function createRuleDependencyClient(callByName) {
           value.dependencyScope !== "declared-direct-only" || value.transitiveStatus !== "unknown" ||
           !nonemptyString(value.snapshotFingerprint) ||
           (method === "recheck" && value.snapshotFingerprint !== expected) ||
-          !nonemptyString(value.sourcePath) ||
+          !canonicalWorkspacePath(value.sourcePath) ||
           !Number.isInteger(value.sourceLine) || value.sourceLine < 1 ||
           !nonemptyString(value.modelRevision) ||
           !validAuthorityLimits(value.authorityLimits)) return invalid();
