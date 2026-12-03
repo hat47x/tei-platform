@@ -32,6 +32,15 @@ type Record struct {
 	// Steps lists the operations that finished in this attempt. A resumed attempt
 	// continues after them instead of repeating work that is already done.
 	Steps []string `json:"steps,omitempty"`
+	// Unresolved lists the operations whose earlier attempt ended without
+	// telling whether its effect was applied. A step is not retried until a
+	// lookup answers that question (see execution.RunPlan's recovery rule):
+	// repeating a write that may have landed is how a duplicate is made.
+	//
+	// It is additive and optional, so a record written before this field
+	// existed still reads: an absent list means "no step is known to be
+	// unresolved", which is the same thing the old records said.
+	Unresolved []string `json:"unresolved,omitempty"`
 }
 
 // RunKey identifies a run: the plan and the values of its key inputs. The

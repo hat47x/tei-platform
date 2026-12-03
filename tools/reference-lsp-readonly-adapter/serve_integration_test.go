@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"tei/internal/sourceindex"
@@ -210,14 +211,20 @@ func TestIntegrationOrderFileHover(t *testing.T) {
 // TestDidOpenOutsideWorkspaceIgnored checks a URI outside the fixed Workspace
 // is ignored: no document is stored and no diagnostics are sent.
 func TestDidOpenOutsideWorkspaceIgnored(t *testing.T) {
-	s := &server{workspace: workspaceRoot(t), docs: map[string]*document{}}
-	outside := fileURI("D:/somewhere/else/other.tei")
+	root := workspaceRoot(t)
+	s := &server{workspace: root, docs: map[string]*document{}}
+	// The outside path is derived from the Workspace, not written as a
+	// Windows literal. `D:/somewhere/else` is only outside on a drive layout
+	// that has a D: at all; on the Linux CI the literal parsed as a relative
+	// path and the case stopped testing anything.
+	outsideDir := filepath.Join(filepath.Dir(strings.TrimSuffix(root, string(filepath.Separator))), "elsewhere")
+	outside := fileURI(filepath.Join(outsideDir, "other.tei"))
 	open := mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": outside, "version": 1, "text": "x"}})
 	if notes := s.didOpen(open); len(notes) != 0 {
 		t.Fatalf("didOpen outside Workspace emitted diagnostics: %v", notes)
 	}
 	if len(s.docs) != 0 {
-		t.Fatalf("didOpen outside Workspace stored a document")
+		t.Fatalf("didOpen outside Workspace stored a document (uri %s, workspace %s)", outside, root)
 	}
 }
 
@@ -238,9 +245,15 @@ func TestRelativeURIVariants(t *testing.T) {
 	if _, ok := s.relativeURI("http://example.com/a.tei"); ok {
 		t.Fatalf("http URI was accepted")
 	}
-	// A path escaping the Workspace is refused.
-	if _, ok := s.relativeURI("file:///D:/GIT/hat47x/tei-wt-lsp/REFERENCE_OUTSIDE/x.tei"); ok {
-		t.Fatalf("escaping URI was accepted")
+	// A path escaping the Workspace is refused. The escaping path is derived
+	// from the Workspace root, not written as a literal: a hard-coded
+	// `file:///D:/...` is only "outside" on a machine whose drive layout matches
+	// it, so the same assertion passed on Windows and failed on the Linux CI.
+	// Deriving it keeps the case meaningful on both.
+	outsideParent := filepath.Join(filepath.Dir(strings.TrimSuffix(root, string(filepath.Separator))), "outside-workspace")
+	escaped := fileURI(filepath.Join(outsideParent, "x.tei"))
+	if _, ok := s.relativeURI(escaped); ok {
+		t.Fatalf("escaping URI was accepted: %s (workspace %s)", escaped, root)
 	}
 }
 

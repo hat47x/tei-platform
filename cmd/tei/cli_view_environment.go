@@ -185,6 +185,18 @@ func readEnvironmentRows(
 	inputs map[string]string,
 	selections []validationeval.ImplementationSelection,
 ) (destinationRead, error) {
+	return readEnvironmentRowsWithDecider(world, appID, patternID, envID, inputs, selections, (*validationread.Detail).Decide)
+}
+
+// An already selected consumer can supply its rule decision function at this
+// boundary. The CLI entry always uses the Workspace-selected evaluator.
+func readEnvironmentRowsWithDecider(
+	world ir.World,
+	appID, patternID, envID core.CanonicalID,
+	inputs map[string]string,
+	selections []validationeval.ImplementationSelection,
+	decide func(*validationread.Detail, semantic.Validation, validationeval.Operators) (validationread.Decisions, error),
+) (destinationRead, error) {
 	resolver := driver.NewResolver(world)
 	prepared, err := resolver.ResolveHeaderDetailContractQuery(appID, patternID)
 	if err != nil {
@@ -385,7 +397,7 @@ func readEnvironmentRows(
 		result.Rows = append(result.Rows, item)
 	}
 	for _, rule := range rules {
-		decisions, err := detail.Decide(rule, operators)
+		decisions, err := decide(detail, rule, operators)
 		if err != nil {
 			return destinationRead{}, fmt.Errorf("cannot decide rule %s: %w", rule.ID, err)
 		}
