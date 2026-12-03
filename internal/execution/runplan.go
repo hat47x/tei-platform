@@ -3,6 +3,8 @@ package execution
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/operations"
@@ -337,14 +339,53 @@ type PreconditionFunc func(operation core.CanonicalID) string
 // PeriodPreconditions adapts the period guard to the run plan: a capability
 // whose period refuses it returns the refusal as the reason, so an unattended
 // run stops before it reaches the capability.
+//
+// A capability that reaches more than one period is refused rather than guessed
+// at. GuardCapability returns the first operation it finds for the capability,
+// so a surface holding two applications that bind the same capability to
+// different periods would answer with whichever came first. That is not a
+// period rule, it is an ordering accident, and an unattended run must not act on
+// one. The caller narrows the surface (one application) to get an answer.
 func PeriodPreconditions(surface operations.OperationSurface, states map[string]operations.PeriodState) PreconditionFunc {
+	periods := periodsByCapability(surface)
 	return func(capabilityID core.CanonicalID) string {
+		declared := periods[string(capabilityID)]
+		if len(declared) > 1 {
+			return "the capability is bound to more than one period (" +
+				strings.Join(declared, ", ") +
+				"); the run cannot tell which period governs it"
+		}
 		rejection, refused := operations.GuardCapability(surface, states, capabilityID)
 		if !refused {
 			return ""
 		}
 		return rejection.Detail
 	}
+}
+
+// periodsByCapability maps a capability to the distinct periods the surface
+// binds it to, sorted so the answer does not depend on operation order.
+func periodsByCapability(surface operations.OperationSurface) map[string][]string {
+	seen := map[string]map[string]bool{}
+	for _, operation := range surface.Operations {
+		if operation.Binding == "" || operation.Period == "" {
+			continue
+		}
+		if seen[operation.Binding] == nil {
+			seen[operation.Binding] = map[string]bool{}
+		}
+		seen[operation.Binding][operation.Period] = true
+	}
+	out := make(map[string][]string, len(seen))
+	for capability, periods := range seen {
+		names := make([]string, 0, len(periods))
+		for period := range periods {
+			names = append(names, period)
+		}
+		sort.Strings(names)
+		out[capability] = names
+	}
+	return out
 }
 
 // EffectPreconditions adapts the effect rules to the run plan: a capability with
