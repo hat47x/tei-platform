@@ -49,3 +49,21 @@ func TestBusinessDataUsesSameExplicitCRUDSelection(t *testing.T) {
 		}
 	}
 }
+
+// TestBusinessDataPreservesOperationBasedCoverage separates operation selection
+// from the policy for explicit-only pairs and declared cross-references.
+func TestBusinessDataPreservesOperationBasedCoverage(t *testing.T) {
+	model := NewThreeElementModel("coverage", "Coverage")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}, {ID: "audit", Name: "Audit"}, {ID: "customer", Name: "Customer"}}
+	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit", Operations: []FunctionOperation{
+		{DataID: "order", Operations: "R"},
+		{DataID: "order", Operations: "U"},
+	}}}
+	model.BusinessElements = []BusinessElement{{ID: "sales", Name: "Sales", Activities: []BusinessActivity{{ID: "a1", FunctionIDs: []string{"submit"}}}}}
+	model.CRUDDefinitions = []CRUDDefinition{{ID: "audit-write", FunctionID: "submit", DataID: "audit", Create: true, Source: "declared"}}
+	model.CrossReferences = []CrossReference{{ID: "customer-ref", Kind: "function-to-data", FromID: "submit", FromKind: "function", ToID: "customer", ToKind: "data"}}
+	rows := GenerateBusinessDataCrossReference(model)
+	if len(rows) != 1 || rows[0].BusinessID != "sales" || rows[0].ActivityID != "a1" || rows[0].FunctionID != "submit" || rows[0].DataID != "order" || rows[0].Operations != "RU" {
+		t.Fatalf("operation-based coverage changed: %+v", rows)
+	}
+}
