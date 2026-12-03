@@ -483,6 +483,41 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("INVALID_ARGUMENT", err.Error(), 2)
 		}
+		// The Pattern decides which real-database read this is. A browse
+		// Pattern is read as the rows one Application Query selected, and a
+		// header-detail Pattern as the detail rows of one header record. The
+		// two report different coverage and answer different rules, so the
+		// kind is resolved first and never guessed from a failure.
+		kind, err := applicationview.PatternKind(
+			loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
+		)
+		if err != nil {
+			return fail("VIEW_FAILED", err.Error(), 1)
+		}
+		if kind == application.PatternBrowse {
+			browse, err := readBrowseRows(
+				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
+				core.CanonicalID(*environmentID), values,
+				// The Workspace's choice is carried unchanged; the read resolves
+				// it to what this binary carries before any row is read.
+				scenarioImplementationSelections(loaded.OperatorImplementations),
+			)
+			if errors.Is(err, errViewEnvironmentInput) {
+				return fail("INVALID_ARGUMENT", err.Error(), 2)
+			}
+			if err != nil {
+				return fail("VIEW_EXECUTION_FAILED", err.Error(), 1)
+			}
+			report.OK = true
+			report.Result = browse
+			if *format == "json" {
+				return writeViewReport(out, report, 0)
+			}
+			if *format == "html" {
+				return writeBrowseReadHTML(out, browse)
+			}
+			return writeBrowseReadText(out, browse)
+		}
 		result, err := readEnvironmentRows(
 			loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
 			core.CanonicalID(*environmentID), values,
