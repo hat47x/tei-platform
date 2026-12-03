@@ -244,6 +244,7 @@ export function planOperationForm(form) {
     // Required applies to the entire detail set, not to a scalar widget.
     fields.push({
       name,
+      attribute: valueOf(raw.attribute),
       label: valueOf(raw.label) || name,
       type: valueOf(raw.type),
       control,
