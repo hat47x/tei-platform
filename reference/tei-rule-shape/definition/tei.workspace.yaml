@@ -1,0 +1,11 @@
+workspace: tei_rule_shape
+formatVersion: 1
+sources:
+  - semantic
+languages:
+  - tei.authoring/v1
+implementations:
+  - operator: tei.rule_shape.stated
+    use: tei.presence.is-present
+  - operator: tei.rule_shape.not_stated
+    use: tei.presence.is-absent
