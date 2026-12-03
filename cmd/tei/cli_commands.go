@@ -46,6 +46,7 @@ var acceptedCommands = []string{
 	"grants",
 	"index",
 	"inspect",
+	"integration-surface",
 	"inspect-rule-dependencies",
 	"issue-grant",
 	"knowledge-context",
@@ -332,17 +333,25 @@ func helpText(fs *flag.FlagSet, command string) string {
 			return out.String()
 		}
 		if command == "operation-api" || command == "application-api" ||
-			command == "operation-contract" || command == "operation-form" {
-			// These four are dispatched but absent from the read-only discovery
+			command == "operation-contract" || command == "operation-form" ||
+			command == "integration-surface" {
+			// These are dispatched but absent from the read-only discovery
 			// catalogue, so they carry no allowlist entry and the fallback
-			// below would answer with a pointer to a page that omits them. Each
-			// reads the same three flags, so the listing is stated once.
+			// below would answer with a pointer to a page that omits them.
 			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
-			fmt.Fprintf(&out, "  -application string\n    \tapplication canonical ID\n")
+			if command == "integration-surface" {
+				fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the rules to the namespaces it uses\n")
+			} else {
+				fmt.Fprintf(&out, "  -application string\n    \tapplication canonical ID\n")
+			}
 			if command == "operation-api" || command == "operation-contract" || command == "operation-form" {
 				fmt.Fprintf(&out, "  -operation string\n    \tderived operation ID (for example order_entry.update.sales.order)\n")
 			}
 			fmt.Fprintf(&out, "  -out string\n    \twrite the document here instead of stdout\n")
+			if command == "integration-surface" {
+				fmt.Fprintf(&out, "\nthe projection is read-only and derived from the declared `effect-rule`s. It names\nwhich capability raises which effect, at which stage, and through which capability.\nIt does NOT derive a destination, payload format, credential, retry rule,\nidempotency key or delivery receipt: an effect rule declares what runs around a\ncapability, not how a third party is reached. A local commit is not an external\nreceipt, and the projection grants no authority to call anything.\n")
+				return out.String()
+			}
 			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
 			return out.String()
 		}
