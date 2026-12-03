@@ -9,10 +9,17 @@
 // TestRuleShapePackageIsGeneratedFromTheDefinition fails when the committed
 // files differ from what it writes.
 //
-//	go run ./internal/codegen/goemit/internal/ruleshapegen -workspace DIR -out DIR
+//	go run ./internal/codegen/goemit/internal/ruleshapegen -workspace DIR -out DIR [-manifest FILE]
+//
+// With -manifest it also writes one JSON file naming every generated file and
+// the SHA-256 of its bytes, so a driver such as `tei self-build` has a single
+// artifact to cross-check.
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -26,14 +33,18 @@ func main() {
 	root := flag.String("workspace", "", "the TEI Workspace that defines the rule shape")
 	out := flag.String("out", "", "the directory of the generated package")
 	pkg := flag.String("package", "ruleshape", "the package clause of the generated files")
+	manifest := flag.String("manifest", "", "optional JSON file listing the generated files and their digests")
 	flag.Parse()
-	if err := run(*root, *out, *pkg); err != nil {
+	if err := run(*root, *out, *pkg, *manifest); err != nil {
 		fmt.Fprintln(os.Stderr, "ruleshapegen:", err)
 		os.Exit(1)
 	}
 }
 
-func run(root, out, pkg string) error {
+// ManifestSchema names the file -manifest writes.
+const ManifestSchema = "tei.reference.rule-shape-generation/v0"
+
+func run(root, out, pkg, manifest string) error {
 	if root == "" || out == "" {
 		return fmt.Errorf("-workspace and -out are required")
 	}
@@ -59,10 +70,24 @@ func run(root, out, pkg string) error {
 			}
 		}
 	}
+	digests := map[string]string{}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(out, name), content, 0o644); err != nil {
 			return err
 		}
+		sum := sha256.Sum256(content)
+		digests[name] = "sha256:" + hex.EncodeToString(sum[:])
 	}
-	return nil
+	if manifest == "" {
+		return nil
+	}
+	body, err := json.MarshalIndent(struct {
+		Schema  string            `json:"schema"`
+		Package string            `json:"package"`
+		Files   map[string]string `json:"files"`
+	}{ManifestSchema, pkg, digests}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(manifest, append(body, '\n'), 0o644)
 }
