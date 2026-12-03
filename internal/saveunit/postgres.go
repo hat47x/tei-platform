@@ -350,10 +350,19 @@ func resolveFieldColumn(mapping persistence.Mapping, name string) (persistence.C
 			return column, column.Attribute, nil
 		}
 	}
-	local := localName(name)
+	// Only an explicitly unqualified name may use local-name lookup.
+	// A qualified name that did not match exactly must not change its
+	// semantic owner merely because a stored column shares its suffix.
+	if strings.Contains(name, ".") {
+		return persistence.ColumnMapping{}, "", &SaveError{
+			Code: "SAVE_PG_UNKNOWN_FIELD",
+			Message: fmt.Sprintf("field %q is not stored by the persistence mapping of %s",
+				name, mapping.SemanticData),
+		}
+	}
 	var matches []persistence.ColumnMapping
 	for _, column := range mapping.Columns {
-		if localName(string(column.Attribute)) == local {
+		if localName(string(column.Attribute)) == name {
 			matches = append(matches, column)
 		}
 	}
