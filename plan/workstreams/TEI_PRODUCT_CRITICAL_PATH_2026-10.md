@@ -540,7 +540,7 @@ Gate G2の最初の実行は、既存Shared Acceptanceを使ったscratch `R0→
 | Step | 既存の足場 | 提出する証跡と注意 |
 | --- | --- | --- |
 | A | `reference/studio-authoring/bridge.mjs`（#1137） | PR #1137の更新版は`applicationUse`指定で2操作候補を生成できる。次はscratch E2Eのactual試験・Review/Source再投影・G1 consumer証跡を取得。単独ルール追加はRuntime利用と混同しない |
-| B | `tools/reference-shared-acceptance/practical_validation_loop_test.go`（main） | scratch R0、Preview時のsource byte不変、Review fingerprint、人間のAccepted Decision、R1再読込。既存testの成立はテスト対象時点の証拠であり、#1137 exact headのactual実行を代用しない |
+| B | `tools/sharedacceptance/practical_validation_loop_test.go`（main） | scratch R0、Preview時のsource byte不変、Review fingerprint、人間のAccepted Decision、R1再読込。既存testの成立はテスト対象時点の証拠であり、#1137 exact headのactual実行を代用しない |
 | C | `driver.Resolver.ResolveApplicationValidations`（main） | R1の`order_entry`に4件のrule IDが宣言順で現れること。UIの見かけの検証一覧ではなく、Driverの解決結果で確認 |
 | D | `tools/reference-first-web-target/command_scenario.go`（main） | R1由来Worldを読み、`sales.order_line.unit_price`の正/非正値を隔離fixtureで変え、`satisfied`と`validation-not-satisfied`の差・Command未実行を検証。未評価/欠損/不正数値を成功に変えない |
 | E | 同Web Targetの`commandScenarioRunner`とObservation | Context/current Authorization、Command、別readを区別。synthetic storeの成功はactual external DB writeやS02 schema互換を証明しない |
@@ -591,7 +591,7 @@ E1-Bでは、既存の数量0が単価の不満足を**隠さない**よう、�
 
 §16の最短実演のため、新しい単価Validation専用Runnerをもう一つ作る必要はない。現在のmainに既に次のテストソースが存在することを確認した。
 
-- `tools/reference-shared-acceptance/practical_validation_loop_test.go`: `TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection`。一つのcandidateで「Validation追加＋Application利用宣言」を受理し、Driverが4規則を解決する。
+- `tools/sharedacceptance/practical_validation_loop_test.go`: `TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection`。一つのcandidateで「Validation追加＋Application利用宣言」を受理し、Driverが4規則を解決する。
 - `tools/reference-first-web-target/practical_business_rule_test.go`: `TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList`。scratch WorkspaceでShared Acceptance CLIの`revision→preview→review→accept→reload`を経て、旧3規則と新4規則のCommand動作を比べる。2行目の単価をテスト内で0に変え、旧規則は満たすが新規規則だけが拒否する。さらに`httptest`で`POST /scenario/submit`の拒否とCommand/Observation未実行を確認し、単価を正に戻せば成功する。
 - 同じGoファイルの`TestReferenceCommandScenarioRejectsMissingValuesAcrossAllLines`は追加規則の参照値が欠落したケースで、成功扱い・通常の業務Validation拒否に丸めずExecution Errorにする。
 
@@ -609,7 +609,7 @@ E1-Bでは、既存の数量0が単価の不満足を**隠さない**よう、�
 trustedなactual full checkoutでの最初の対象コマンド（今回の作業では**実行していない**）:
 
 ```bash
-go test -count=1 ./tools/reference-shared-acceptance -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$'
+go test -count=1 ./tools/sharedacceptance -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$'
 go test -count=1 ./tools/reference-first-web-target -run '^(TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList|TestReferenceCommandScenarioRejectsMissingValuesAcrossAllLines)$'
 bash tools/repository-health-check.sh
 ```

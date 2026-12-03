@@ -5,7 +5,7 @@
 ## Exact reference base
 
 - main: `dd773c1ad8735a8c6aeb67ef51f8437ac3320e17` (2026-11-04).
-- Existing Decision Index schema: `tei.reference.decision-index/v0` from `tools/reference-shared-acceptance/decision.go`; witness/status/diagnostics are independent evidence, never Owner meaning acceptance.
+- Existing Decision Index schema: `tei.reference.decision-index/v0` from `tools/sharedacceptance/decision.go`; witness/status/diagnostics are independent evidence, never Owner meaning acceptance.
 - `plan/design/mockups/annotation-decision-index-projection.mjs` and `annotation-evidence-list-projection.mjs` already test fail-closed display and human confirmation vs acceptance. EV-R0 does **not** edit or reimplement them.
 - [#2516](https://github.com/hat47x/tei-platform/issues/2516): claim-relative dependency qualification, disclosure and actual recipient delivery are separate; no second Policy evaluator.
 - [#2604](https://github.com/hat47x/tei-platform/issues/2604): physical Artifact Set publication and external Reader byte consistency are owned there; EV-R0 cannot infer them from Manifest/digest.

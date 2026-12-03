@@ -88,6 +88,10 @@ type LocalProvider struct {
 	// Additional typed operation, explicitly offered by this same inventory member.
 	RuleDependencyEntry  string
 	ReadRuleDependencies func(string, core.CanonicalID, operations.InspectOptions) (operations.RuleDependencyInspection, error)
+	// PlanRequiredCell is the one-cell Source change plan this same member
+	// offers (#4583). A member without it does not support Studio's required
+	// cell change; the Host must not fall back to another Reader.
+	PlanRequiredCell func(trustedRoot, dataID, attributeID, expectedSnapshot string, required bool) (operations.RequiredCellPreview, error)
 }
 
 // Invocation is what the Host observed about one call. Each field names its
@@ -146,6 +150,7 @@ func ReferenceInventory() []LocalProvider {
 		CanonicalMessages:    true,
 		RuleDependencyEntry:  canonicalRuleDependencyEntry,
 		ReadRuleDependencies: operations.ReadWorkspaceRuleDependencies,
+		PlanRequiredCell:     operations.PlanRequiredCellAtSnapshot,
 	}}
 }
 
@@ -311,6 +316,11 @@ func (h *LocalInspectorHost) Bind(trustedRoot string) (*Selected, error) {
 		},
 		CanonicalMessages:    entry.CanonicalMessages,
 		CurrentSourceInspect: hostVerifiedCurrentSource(entry.Entry),
+	}
+	if plan := entry.PlanRequiredCell; plan != nil {
+		registration.PlanRequiredCell = func(dataID, attributeID, expectedSnapshot string, required bool) (operations.RequiredCellPreview, error) {
+			return plan(trustedRoot, dataID, attributeID, expectedSnapshot, required)
+		}
 	}
 	// This guard enforces the Host's immutable registration binding.
 	// It deliberately claims no user/tenant privilege or OS resource grant.

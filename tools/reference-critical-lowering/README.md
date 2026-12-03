@@ -73,7 +73,7 @@ TEI_LOWERING_WEB_SMOKE=1 go test -count=1 -run '^TestWebTargetHTTPBlackBoxTrace$
 #1119の検討により、実際の`Source R0→candidate→review→accept→reload`と既存Driver/Webへの意味反映は、すでに以下に存在することを確認した。#1121内に第二のAcceptance実装やfixture injectorを作らず、trusted checkoutでこれらを呼び出して証拠を結ぶ。
 
 ```bash
-go test -count=1 -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$' ./tools/reference-shared-acceptance
+go test -count=1 -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$' ./tools/sharedacceptance
 go test -count=1 -run '^TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList$' ./tools/reference-first-web-target
 ```
 

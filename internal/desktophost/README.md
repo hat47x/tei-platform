@@ -25,6 +25,6 @@
 
 ## テスト
 
-`go test ./internal/desktophost` は、本packageのread-only監視と保管のReferenceを検査する。Hostプロセスを実際に別プロセスとして再起動する試験では、保存キーを子プロセスに渡さず、保管領域だけからMarkerを発見して復元区分を決定する。`tools/reference-shared-acceptance/desktop_host_handoff_test.go` は別途Shared Acceptance本体との一巡をscratch Workspace上で検査する。**テストハーネス上のAcceptanceを人間の承認と同一視しない**。
+`go test ./internal/desktophost` は、本packageのread-only監視と保管のReferenceを検査する。Hostプロセスを実際に別プロセスとして再起動する試験では、保存キーを子プロセスに渡さず、保管領域だけからMarkerを発見して復元区分を決定する。`tools/sharedacceptance/desktop_host_handoff_test.go` は別途Shared Acceptance本体との一巡をscratch Workspace上で検査する。**テストハーネス上のAcceptanceを人間の承認と同一視しない**。
 
 設計候補: PR #1528 `plan/design/DESKTOP_STUDIO_HOST_INTEGRATION_DESIGN.md`。
