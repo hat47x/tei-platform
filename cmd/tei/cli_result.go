@@ -94,6 +94,7 @@ const (
 	resultModeAdoptionRelations = "relations"
 	resultModeAdoptionStages    = "stages"
 	resultModeAdoptionProgress  = "progress"
+	resultModeAdoptionActions   = "next-actions"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
