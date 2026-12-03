@@ -94,6 +94,12 @@ type PackageVerification struct {
 	// Requires lists the packaged runtime dependency declarations. Declarations
 	// only: this verification does not resolve them.
 	Requires []Requirement `json:"requires,omitempty"`
+	// Definition is the exact definition the manifest carries, reported only
+	// when the bytes passed verification. Its fingerprint is the one the
+	// manifest declares, so a reader never has to re-decode the bytes to get a
+	// trusted definition. It is reported as the package's own declaration, not
+	// as an accepted meaning.
+	Definition *Definition `json:"definition,omitempty"`
 	// Findings is the ordered list of refusals; empty means every attempted
 	// check passed.
 	Findings []PackageFinding `json:"findings"`
@@ -295,6 +301,13 @@ func VerifyPluginPackage(in PackageVerifyInput) (evidence PackageVerification) {
 		}
 	}
 	out.Verified = len(out.Findings) == 0
+	if out.Verified {
+		// Only a verified package hands out a definition a caller may act on.
+		// Copy it so a caller that mutates the report cannot change the
+		// definition the fingerprint was checked against.
+		definition := manifest.Definition
+		out.Definition = &definition
+	}
 	return
 }
 
