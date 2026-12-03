@@ -83,7 +83,7 @@ func TestAdoptionPlanSchemaVersionIsAsserted(t *testing.T) {
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, "", 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -130,7 +130,7 @@ func TestAdoptionPlanRefusesAnUnknownDatabase(t *testing.T) {
 	observed := writeObservedSnapshot(t, `{"database": "other_db", "tables": []}`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, "", 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -150,7 +150,7 @@ func TestAdoptionPlanRefusesAnUnknownDatabase(t *testing.T) {
 // every other result-envelope command.
 func TestAdoptionPlanRequiresBothFlags(t *testing.T) {
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, "", "observed.json", "", 0)
+	code, err := adoptionPlanJSON(&out, "", "observed.json", "", "", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -187,7 +187,7 @@ func TestAdoptionPlanReportsAnUnadoptedTableFromTheCLI(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, "", 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -250,7 +250,7 @@ func TestAdoptionPlanAspectSelectsTablesOrRelations(t *testing.T) {
 }`)
 
 	var tables bytes.Buffer
-	code, err := adoptionPlanJSON(&tables, root, observed, "", 0)
+	code, err := adoptionPlanJSON(&tables, root, observed, "", "", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("tables: code=%d err=%v body=%s", code, err, tables.String())
 	}
@@ -269,7 +269,7 @@ func TestAdoptionPlanAspectSelectsTablesOrRelations(t *testing.T) {
 	}
 
 	var relations bytes.Buffer
-	code, err = adoptionPlanJSON(&relations, root, observed, "relations", 0)
+	code, err = adoptionPlanJSON(&relations, root, observed, "", "relations", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("relations: code=%d err=%v body=%s", code, err, relations.String())
 	}
@@ -307,7 +307,7 @@ func TestAdoptionPlanRejectsAnUnknownAspect(t *testing.T) {
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, "columns", 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", "columns", 0)
 	if err != nil {
 		t.Fatalf("err=%v", err)
 	}
@@ -348,7 +348,7 @@ func TestAdoptionPlanStagesAspectUsesTheExistingPhaseVocabulary(t *testing.T) {
 }`)
 
 	var out bytes.Buffer
-	code, err := adoptionPlanJSON(&out, root, observed, "stages", 0)
+	code, err := adoptionPlanJSON(&out, root, observed, "", "stages", 0)
 	if err != nil || code != 0 {
 		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
 	}
@@ -382,5 +382,165 @@ func TestAdoptionPlanStagesAspectUsesTheExistingPhaseVocabulary(t *testing.T) {
 	}
 	if len(envelope.Result.StageMeaning) == 0 {
 		t.Fatal("stageMeaning is empty; the report must define the words it uses")
+	}
+}
+
+// TestAdoptionPlanProgressComparesTwoObservations pins the fourth aspect: it
+// answers "did adoption advance", which needs two reads. The expectations are
+// hand-decided: the earlier snapshot has stale_notes unadopted and customers
+// adopted, and the later one adopts stale_notes too.
+func TestAdoptionPlanProgressComparesTwoObservations(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+
+	earlier := writeObservedSnapshot(t, `{
+  "database": "sales_core",
+  "fingerprint": "read-earlier",
+  "tables": [
+    {"schema": "public", "name": "customers", "kind": "table",
+     "columns": [
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_name", "physicalType": "varchar", "nullable": false, "ordinal": 2}
+     ], "primaryKey": ["customer_id"]},
+    {"schema": "public", "name": "stale_notes", "kind": "table",
+     "columns": [{"name": "id", "physicalType": "int8", "nullable": false, "ordinal": 1}],
+     "primaryKey": ["id"]}
+  ]
+}`)
+	later := writeObservedSnapshot(t, `{
+  "database": "sales_core",
+  "fingerprint": "read-later",
+  "tables": [
+    {"schema": "public", "name": "customers", "kind": "table",
+     "columns": [
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_name", "physicalType": "varchar", "nullable": false, "ordinal": 2}
+     ], "primaryKey": ["customer_id"]}
+  ]
+}`)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, later, earlier, "progress", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	var envelope struct {
+		Mode   string                  `json:"mode"`
+		Result adoption.ProgressReport `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("JSON: %v: %s", err, out.String())
+	}
+	if envelope.Mode != "progress" {
+		t.Fatalf("mode=%q, want progress", envelope.Mode)
+	}
+	if envelope.Result.SchemaVersion != adoption.ProgressSchemaVersion {
+		t.Fatalf("schemaVersion=%q, want %q", envelope.Result.SchemaVersion, adoption.ProgressSchemaVersion)
+	}
+	if envelope.Result.BeforeFingerprint != "read-earlier" || envelope.Result.AfterFingerprint != "read-later" {
+		t.Fatalf("fingerprints=%q->%q", envelope.Result.BeforeFingerprint, envelope.Result.AfterFingerprint)
+	}
+	byObject := map[string]adoption.ProgressEntry{}
+	for _, entry := range envelope.Result.Entries {
+		byObject[entry.Object] = entry
+	}
+	// stale_notes was observed earlier and not later.
+	if got := byObject["public.stale_notes"].Movement; got != adoption.ProgressDisappeared {
+		t.Fatalf("stale_notes movement=%q, want disappeared", got)
+	}
+	// customers is adopted in both.
+	if got := byObject["public.customers"].Movement; got != adoption.ProgressUnchanged {
+		t.Fatalf("customers movement=%q, want unchanged", got)
+	}
+}
+
+// TestAdoptionPlanProgressRequiresPrevious keeps the comparison from silently
+// answering "nothing moved" when there is no earlier read to compare.
+func TestAdoptionPlanProgressRequiresPrevious(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, observedCustomersTable)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, observed, "", "progress", 0)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if code != 2 {
+		t.Fatalf("code=%d, want 2: %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "-previous") {
+		t.Fatalf("message does not name -previous: %s", out.String())
+	}
+}
+
+// TestAdoptionPlanProgressRefusesDifferentDatabases keeps two unrelated
+// observations from being compared as progress.
+func TestAdoptionPlanProgressRefusesDifferentDatabases(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	later := writeObservedSnapshot(t, observedCustomersTable)
+	earlier := writeObservedSnapshot(t, `{"database": "other_db", "tables": []}`)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, later, earlier, "progress", 0)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if code != 2 {
+		t.Fatalf("code=%d, want 2: %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "INVALID_ARGUMENT") {
+		t.Fatalf("not INVALID_ARGUMENT: %s", out.String())
+	}
+}
+
+// TestAdoptionPlanNextActionsAspectSeparatesWhoActs pins the fifth aspect
+// through the CLI: the report says who moves next, not only what is missing.
+func TestAdoptionPlanNextActionsAspectSeparatesWhoActs(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, `{
+  "database": "sales_core",
+  "tables": [
+    {"schema": "public", "name": "customers", "kind": "table",
+     "columns": [
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_name", "physicalType": "varchar", "nullable": false, "ordinal": 2}
+     ], "primaryKey": ["customer_id"]},
+    {"schema": "public", "name": "stale_notes", "kind": "table",
+     "columns": [{"name": "id", "physicalType": "int8", "nullable": false, "ordinal": 1}],
+     "primaryKey": ["id"]}
+  ]
+}`)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, observed, "", "next-actions", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	var envelope struct {
+		Mode   string                     `json:"mode"`
+		Result adoption.NextActionsReport `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("JSON: %v: %s", err, out.String())
+	}
+	if envelope.Mode != "next-actions" {
+		t.Fatalf("mode=%q, want next-actions", envelope.Mode)
+	}
+	if envelope.Result.SchemaVersion != adoption.NextActionSchemaVersion {
+		t.Fatalf("schemaVersion=%q", envelope.Result.SchemaVersion)
+	}
+	actions := map[string]adoption.ActionKind{}
+	for _, action := range envelope.Result.Actions {
+		actions[action.Object] = action.Action
+	}
+	// customers is adopted in full: nothing outstanding.
+	if actions["public.customers"] != adoption.ActionNone {
+		t.Fatalf("public.customers action=%q, want none", actions["public.customers"])
+	}
+	// stale_notes is unadopted: the caller can author a declaration.
+	if actions["public.stale_notes"] != adoption.ActionAuthor {
+		t.Fatalf("public.stale_notes action=%q, want author", actions["public.stale_notes"])
+	}
+	if len(envelope.Result.ActionMeaning) == 0 {
+		t.Fatal("actionMeaning is empty; the report must define the words it uses")
 	}
 }
