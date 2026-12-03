@@ -209,9 +209,14 @@ func TestIntegrationOrderFileHover(t *testing.T) {
 
 // TestDidOpenOutsideWorkspaceIgnored checks a URI outside the fixed Workspace
 // is ignored: no document is stored and no diagnostics are sent.
+//
+// The outside path is built from the platform's own temp directory rather than
+// a literal "D:/..." so the case is genuinely outside the Workspace on every
+// OS. A Windows-only literal is a *relative* path on Linux, which resolves
+// inside the Workspace and made this test pass for the wrong reason there.
 func TestDidOpenOutsideWorkspaceIgnored(t *testing.T) {
 	s := &server{workspace: workspaceRoot(t), docs: map[string]*document{}}
-	outside := fileURI("D:/somewhere/else/other.tei")
+	outside := fileURI(filepath.Join(t.TempDir(), "elsewhere", "other.tei"))
 	open := mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": outside, "version": 1, "text": "x"}})
 	if notes := s.didOpen(open); len(notes) != 0 {
 		t.Fatalf("didOpen outside Workspace emitted diagnostics: %v", notes)
@@ -238,9 +243,12 @@ func TestRelativeURIVariants(t *testing.T) {
 	if _, ok := s.relativeURI("http://example.com/a.tei"); ok {
 		t.Fatalf("http URI was accepted")
 	}
-	// A path escaping the Workspace is refused.
-	if _, ok := s.relativeURI("file:///D:/GIT/hat47x/tei-wt-lsp/REFERENCE_OUTSIDE/x.tei"); ok {
-		t.Fatalf("escaping URI was accepted")
+	// A path escaping the Workspace is refused. The escaping path is built by
+	// joining the Workspace with ".." so it is genuinely outside on every OS;
+	// a literal Windows path is relative on Linux and would resolve inside.
+	escaping := fileURI(filepath.Join(root, "..", "REFERENCE_OUTSIDE", "x.tei"))
+	if _, ok := s.relativeURI(escaping); ok {
+		t.Fatalf("escaping URI was accepted: %s", escaping)
 	}
 }
 
