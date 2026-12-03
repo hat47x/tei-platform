@@ -47,7 +47,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"external-candidates":       {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                   {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies": {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                      {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment"},
+	"view":                      {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book"},
 	"trace": {
 		"workspace", "scope", "subject-kind", "subject-id",
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
@@ -75,6 +75,8 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"adoption-plan": {"workspace", "observed", "aspect"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
+	"decide":        {"workspace", "operator", "values", "format"},
+	"decisions":     {"workspace", "operator", "format"},
 	"world":         {"workspace", "world"},
 	"requirements":  {"workspace", "world"},
 	"run-plan": {
@@ -104,6 +106,8 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 var repeatableFlags = map[string]map[string]bool{
 	"view":                                   {"input": true, "allow-capability": true},
 	"validate":                               {},
+	"decide":                                 {},
+	"decisions":                              {},
 	"knowledge-context":                      {},
 	"inspect":                                {},
 	"inspect-rule-dependencies":              {},

@@ -1,0 +1,148 @@
+package adoption_test
+
+import (
+	"testing"
+
+	"tei/internal/adoption"
+)
+
+// The owner handoff is the answer to "where does this step go". These tests pin
+// that every step that needs work names an existing surface, that a step with
+// nothing left to do names none, and that the handoff states what it does not
+// carry so a reference is not read as an answer.
+
+// TestEveryActionableStepNamesAnOwner pins that a step which asks for work names
+// where the work goes. A step with no owner would leave the caller to invent a
+// destination, which is how a second review surface gets created.
+func TestEveryActionableStepNamesAnOwner(t *testing.T) {
+	// Build one fixture per step so the check covers the vocabulary, not only the
+	// states one schema happens to produce.
+	cases := map[string]adoption.Plan{
+		// author-candidate-key: fully mapped, but no accepted business key.
+		"author-candidate-key": adoption.Build(
+			worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+			schemaWithSingleTable("audit_log", "at"),
+		),
+		// model-table: nothing accepted.
+		"model-table": adoption.Build(emptyWorld(), schemaWithSingleTable("orders", "id")),
+		// reconcile-mapping: declared columns disagree with the catalog.
+		"reconcile-mapping": adoption.Build(
+			worldWithMappedData("public_orders", "public.orders", "id"),
+			schemaWithSingleTable("orders", "id", "extra"),
+		),
+		// map-data: accepted Data with no mapping.
+		"map-data": adoption.Build(
+			worldWithDataWithoutKey("public_orders"),
+			schemaWithSingleTable("orders", "id"),
+		),
+	}
+	for wantStep, plan := range cases {
+		if len(plan.Tables) != 1 {
+			t.Fatalf("%s: tables=%d, want 1", wantStep, len(plan.Tables))
+		}
+		row := plan.Tables[0]
+		if string(row.NextStep) != wantStep {
+			t.Fatalf("fixture for %s produced nextStep=%q", wantStep, row.NextStep)
+		}
+		if len(row.Owner) == 0 {
+			t.Fatalf("%s: no owner named for an actionable step", wantStep)
+		}
+		for _, handoff := range row.Owner {
+			if handoff.Command == "" {
+				t.Fatalf("%s: handoff names no command", wantStep)
+			}
+			if handoff.Carries == "" {
+				t.Fatalf("%s: handoff does not say what it carries", wantStep)
+			}
+		}
+	}
+}
+
+// TestDoneStepsNameNoOwner is the other half: a modelled table with an accepted
+// key has nothing to hand off, so it must not point at a surface. Naming one
+// would read as "there is still work here" when there is not.
+func TestDoneStepsNameNoOwner(t *testing.T) {
+	plan := adoption.Build(adoptedWorld(), legacySchema())
+	for _, row := range plan.Tables {
+		if row.NextStep != adoption.StepNone {
+			continue
+		}
+		if len(row.Owner) != 0 {
+			t.Fatalf("%s: nextStep=none but owner=%v", row.Table, row.Owner)
+		}
+	}
+}
+
+// TestOwnerHandoffSaysWhatItDoesNotCarry keeps the reference honest. Every
+// handoff must state what it leaves out, because a caller reading only the
+// command name would take the reference for a result.
+func TestOwnerHandoffSaysWhatItDoesNotCarry(t *testing.T) {
+	plan := adoption.Build(emptyWorld(), schemaWithSingleTable("orders", "id"))
+	row := plan.Tables[0]
+	if len(row.Owner) == 0 {
+		t.Fatal("model-table step names no owner")
+	}
+	for _, handoff := range row.Owner {
+		if handoff.DoesNotCarry == "" {
+			t.Fatalf("handoff %q does not state what it leaves out", handoff.Command)
+		}
+	}
+}
+
+// TestOwnerHandoffNamesOnlyDeclaredCommands pins that every handoff uses one of
+// the commands OwnerCommands declares. This package cannot see the CLI
+// catalogue, so it cannot prove the command exists; it can prove the report
+// never invents a name at the call site. cmd/tei checks the declared names
+// against the real catalogue.
+func TestOwnerHandoffNamesOnlyDeclaredCommands(t *testing.T) {
+	declared := map[string]bool{}
+	for _, command := range adoption.OwnerCommands() {
+		declared[command] = true
+	}
+	if len(declared) == 0 {
+		t.Fatal("OwnerCommands is empty")
+	}
+	seen := map[string]bool{}
+	cases := []adoption.Plan{
+		adoption.Build(emptyWorld(), schemaWithSingleTable("orders", "id")),
+		adoption.Build(worldWithDataWithoutKey("public_audit_log"),
+			schemaWithSingleTable("audit_log", "at")),
+	}
+	for _, plan := range cases {
+		for _, row := range plan.Tables {
+			for _, handoff := range row.Owner {
+				seen[handoff.Command] = true
+			}
+		}
+	}
+	for _, row := range adoption.BuildRelations(relationWorld(), relationSchema()).Relations {
+		for _, handoff := range row.Owner {
+			seen[handoff.Command] = true
+		}
+	}
+	if len(seen) == 0 {
+		t.Fatal("no handoff command was produced by any fixture")
+	}
+	for command := range seen {
+		if !declared[command] {
+			t.Fatalf("handoff names %q, which OwnerCommands does not declare", command)
+		}
+	}
+}
+
+// TestRelationStepsNameAnOwner covers the relation vocabulary.
+func TestRelationStepsNameAnOwner(t *testing.T) {
+	plan := adoption.BuildRelations(relationWorld(), relationSchema())
+	for _, row := range plan.Relations {
+		if row.NextStep == adoption.RelationStepNone {
+			if len(row.Owner) != 0 {
+				t.Fatalf("%s -> %s: nextStep=none but owner=%v", row.FromTable, row.ToTable, row.Owner)
+			}
+			continue
+		}
+		if len(row.Owner) == 0 {
+			t.Fatalf("%s -> %s: nextStep=%q but no owner named",
+				row.FromTable, row.ToTable, row.NextStep)
+		}
+	}
+}
