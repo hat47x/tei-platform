@@ -71,10 +71,12 @@ var acceptedCommands = []string{
 	"scenario",
 	"schema-diff",
 	"self-build",
+	"settings-sheets",
 	"solution-release-graph",
 	"source-index",
 	"three-element",
 	"trace",
+	"type-storage",
 	"validate",
 	"version",
 	"view",
@@ -95,6 +97,8 @@ var helperDispatchedCommands = []string{
 	"plugin-inventory",
 	"plugin-plan",
 	"plugin-package-verify",
+	"plugin-package-adoption",
+	"plugin-package-switch",
 }
 
 func init() {
@@ -289,6 +293,18 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
 			fmt.Fprintf(&out, "  -dsn string\n    \tdatabase connection string\n")
 			fmt.Fprintf(&out, "  -semantic\n    \tconvert the physical schema to a TEI semantic namespace\n")
+			return out.String()
+		}
+		if command == "type-storage" {
+			// type-storage is dispatched but deliberately absent from the
+			// read-only discovery catalogue, so it cannot carry an allowlist
+			// entry and "run `tei commands`" would point at a list without it.
+			// Its flags are stated here, and its response shape is the same
+			// question the catalogue answers for the listed commands.
+			fmt.Fprintf(&out, "  -std-type string\n    \tone standard type (std.date, std.money, ...) to show instead of the whole correspondence\n")
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory; with it, the answer proposes a storage for every declared attribute\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
+			fmt.Fprintf(&out, "\nthe answer is read-only: it states which storage types carry which standard\nmeaning, which pairs `tei validate` refuses, and what storage this program would\npropose. A proposal is an answer to a database owner, not a changed column, and\na pair validation is silent about is not evidence that the meaning survives.\n")
 			return out.String()
 		}
 		if command == "desired-schema" {
