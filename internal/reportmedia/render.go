@@ -71,15 +71,42 @@ func Select(format string) (Renderer, error) {
 	}
 }
 
-// Render renders one document into one medium. A nil context is refused rather
-// than treated as "no cancellation", so a caller cannot accidentally render an
-// unbounded document.
+// Render renders one document into one medium with the default layout. A nil
+// context is refused rather than treated as "no cancellation", so a caller
+// cannot accidentally render an unbounded document.
 func Render(ctx context.Context, document Document, format string, maxBytes int) (Rendered, error) {
+	return RenderWithOptions(ctx, document, format, LayoutOptions{}, maxBytes)
+}
+
+// LayoutOptions carries the layout choices that do not change the document.
+// They are choices about how one medium is arranged, so the document the
+// renderer receives is the same whichever options are passed.
+type LayoutOptions struct {
+	// Book adds a title page and a table of contents to a PDF. It is ignored by
+	// a medium that has no page sequence.
+	Book bool
+	// Landscape widens a PDF page for a wide table.
+	Landscape bool
+}
+
+// RenderWithOptions renders one document into one medium with explicit layout
+// options.
+func RenderWithOptions(ctx context.Context, document Document, format string, options LayoutOptions, maxBytes int) (Rendered, error) {
 	if ctx == nil {
 		return Rendered{}, fmt.Errorf("render context is required")
 	}
 	if maxBytes <= 0 {
 		return Rendered{}, fmt.Errorf("a positive byte budget is required")
+	}
+	if format == FormatPDF {
+		bytes, err := PDFWithOptions(document, PDFOptions{Book: options.Book, Landscape: options.Landscape})
+		if err != nil {
+			return Rendered{}, err
+		}
+		if len(bytes) > maxBytes {
+			return Rendered{}, ErrRenderBudget
+		}
+		return Rendered{Bytes: bytes, MediaType: MediaTypePDF, Format: FormatPDF}, nil
 	}
 	renderer, err := Select(format)
 	if err != nil {
