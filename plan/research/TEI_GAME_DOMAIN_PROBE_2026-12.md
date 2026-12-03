@@ -84,7 +84,7 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 ## 5. 独立した期待値と試験
 
-試験は**50件**です（1・2例目30件、3例目20件。うち上流照合3件はチェックアウトがある環境でのみ走り、無ければskip）。期待値は、エクスポート文書・fixture・写した上流fixtureを読んで手で決め、実装を動かして写していません。実際に4回、手で書いた期待が誤っていて試験が落ちました。
+試験は**55件**です（1・2例目30件、3例目25件。うち上流照合3件はチェックアウトがある環境でのみ走り、無ければskip）。期待値は、エクスポート文書・fixture・写した上流fixtureを読んで手で決め、実装を動かして写していません。実際に4回、手で書いた期待が誤っていて試験が落ちました。
 
 - 1回目：presence規則で「値が無い」を`undecided`と書いたが、製品の答えは`not-satisfied`だった。**値が無いことは「値がある」を反証する**ので、製品が正しく、こちらの期待が誤りだった。
 - 2回目：findingの並び順を文書順と書いたが、subject順が正しかった。
@@ -114,7 +114,7 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 写したデータで分かったことは次の4つです。**1点目は独立レビュー（GAME-04）で訂正しました。**
 
-1. **宣言は実データに照らして書けます。ただし規則はまだ判定に使っていません。** `stop_reason`の列挙・schema・ホスト種別を宣言し、データがその範囲に収まることを確認しました。しかし**2つの`rule`（step非負、`stop_reason`一致）は`Decide`で一度も評価していません**。実データに対する判定はGoコード（`CheckStopReasons`・`CheckObservationShapes`）が行い、規則は宣言だけです。**「規則で判定した」とは言えません。** この穴はGAME-06として起票しました。
+1. **宣言した規則を、実データに対して実際に判定できます（GAME-06）。** `rule_decision_test.go`が製品の`Load`でWorkspaceを読み、実データの各記録を宣言されたDataの記録にして`Decide`で問います。2つの記録はどちらも`step_non_negative`と`stop_reason_is_outcome`で`satisfied`になります。負のstepと`outcome`以外の理由は**テストが書いた値**で反証できることを示しました（実データには無い値なので、実データで確かめたとは書きません）。この接続は独立レビュー（GAME-04）の指摘で足したもので、変異試験で実効性を確認しています（規則の`outcome`を`requested`へ変えるとFAIL）。
 
 2. **上流の本番コードが持つ定数は写せます。** `stop_reason`の4値は`tools/dev/experiments/bot_step_scheduler.gd:15`の`STOP_REASONS`定数、schemaは`bot_cli_host.gd:27`の`SCENARIO_SCHEMA`定数、ホスト種別は`bot_cli_host.gd:563`の受理リストから写しました。**テストのアサーションではなく本番コードの定数を根拠にしています。**
 3. **写しは閉じた集合ではありません。** 同じリポジトリにはeffort summary用に`budget`・`approach_interrupted`・`too_tired_to_climb`などの値もあります（`tests/effort_runner.gd:346`付近）。それらがstep observationへ届くかは確かめていません。写しが古びる以上、列挙外の値を誤りとする根拠が無いので、probeは**拒否せず報告**します（`STOP_REASON_UNRECORDED`）。
@@ -136,7 +136,7 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 
 ## 8. 実施済み・未実施（NOT RUN）
 
-実施したことは、Workspaceの作成と`tei validate`（2 Workspace。1つは宣言49件、3例目は宣言25件）、`operator`＋`rule`＋例の表の製品照合（行集合の例3件を含む）、Unity形・Unreal形のエクスポート2件、遷移fixture 4件、run fixture 3件、**実在Godotゲームのテストfixture 4件**（SHA-256固定）、**50件のGo試験**（上流照合3件を含む）、変異試験、`go test ./tools/repository-plan-check`です。
+実施したことは、Workspaceの作成と`tei validate`（2 Workspace。1つは宣言49件、3例目は宣言25件）、`operator`＋`rule`＋例の表の製品照合（行集合の例3件を含む）、Unity形・Unreal形のエクスポート2件、遷移fixture 4件、run fixture 3件、**実在Godotゲームのテストfixture 4件**（SHA-256固定）、**55件のGo試験**（上流照合3件を含む）、変異試験、`go test ./tools/repository-plan-check`です。
 
 未実施は次のとおりです。Unity／Unreal／Godotの起動、実ビルドからのエクスポート抽出、実ゲームでの運用、性能測定、エンジン側の規則との一致確認、**写したfixtureと上流の現在の内容との再照合**、C#／Blueprint／GDScript／C++生成、CI必須検査への接続、独立レビューアによる再検証、本節の判断事項の決定。
 
@@ -151,7 +151,7 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 | GAME-03 | `implementer` | 3例目の対象（別ジャンル・別エンジン）で同じ三つ組を試す | **実施済み**（VS Bear Simulatorのテストfixtureを写す、8件の試験） |
 | GAME-04 | `reviewer` | 本probeの独立レビュー（期待値が実装の写しでないことの確認を含む） | 一部実施（1・2例目は2回のレビューで計11件の指摘を反映。**3例目は未レビュー**） |
 | GAME-05 | `implementer` | 写したfixtureと上流の現在の内容との再照合手順（兄弟チェックアウトがある環境でだけ実行する） | **実施済み**（`upstream_test.go`・`declaration_test.go`。skipは未検証、変異試験で検出を確認） |
-| GAME-06 | `implementer` | 3例目の`rule`を`Decide`で評価し、独立した期待値で判定する（現状は宣言のみで、Go側の検査が代替） | 未着手 |
+| GAME-06 | `implementer` | 3例目の`rule`を`Decide`で評価し、独立した期待値で判定する | **実施済み**（`rule_decision_test.go`、変異試験で確認） |
 
 共通の非目標：製品の受入Gateへの接続、CI必須検査の追加、エンジンコードの生成、第二の意味正本の作成。
 

@@ -343,10 +343,26 @@ func (s *recordSource) ReadAny(attribute core.CanonicalID) (validationeval.AnyRe
 	return validationeval.AnyReading{State: validationeval.ValueNotFetched}, nil
 }
 
+// ReadText answers a rule that reads one attribute as a text. It reads the
+// TextVal map only: a value the record holds in the number map is not a text,
+// and reading it as one would decide a text rule from a number the declaration
+// never said was a text.
+func (s *recordSource) ReadText(attribute core.CanonicalID) (validationeval.TextReading, error) {
+	value, read := s.record.TextVal[string(attribute)]
+	if !read {
+		return validationeval.TextReading{State: validationeval.ValueNotFetched}, nil
+	}
+	if value == nil {
+		return validationeval.TextReading{State: validationeval.ValueNull}, nil
+	}
+	return validationeval.TextReading{State: validationeval.ValuePresent, Value: *value}, nil
+}
+
 var (
 	_ validationeval.StatefulSource            = (*recordSource)(nil)
 	_ validationeval.StatefulPresenceSource    = (*recordSource)(nil)
 	_ validationeval.StatefulAnySource         = (*recordSource)(nil)
+	_ validationeval.StatefulTextSource        = (*recordSource)(nil)
 	_ validationeval.StatefulRowNumberSource   = (*recordSource)(nil)
 	_ validationeval.StatefulPresenceRowSource = (*recordSource)(nil)
 )
