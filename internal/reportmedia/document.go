@@ -28,9 +28,14 @@ const (
 	// StateValue is a cell whose text the view supplied.
 	StateValue = "value"
 	// StateNotFetched is a cell the view did not supply a value for. It is the
-	// state of every detail row today, because the Pattern projection carries
-	// the row count and the columns but not the business data.
+	// state of every detail row the projection derives without reading data,
+	// because that projection carries the row count and the columns but not the
+	// business values.
 	StateNotFetched = "not-fetched"
+	// StateNull is a cell whose value the read observed as SQL NULL. It is a
+	// read result, not a missing one: the row existed and the column held no
+	// value.
+	StateNull = "null"
 )
 
 // ErrUnsupportedCharacter reports text this medium cannot encode. It is
@@ -109,16 +114,28 @@ func Value(text string) Cell { return Cell{Text: text, State: StateValue} }
 // NotFetched returns a cell the view did not supply a value for.
 func NotFetched() Cell { return Cell{State: StateNotFetched} }
 
+// Null returns a cell whose value the read observed as NULL.
+//
+// NULL is neither "not fetched" nor the empty string. A database NULL means the
+// row was read and that column held no value; a not-fetched cell means nothing
+// was read for it; an empty value means the row said the value is empty. Paper
+// has to keep the three apart, so the medium draws NULL as "(null)" and the
+// empty value as nothing.
+func Null() Cell { return Cell{State: StateNull} }
+
 // Display returns the text a medium must draw for this cell.
 //
-// A not-fetched cell is drawn as a dash, never as an empty string: the two
-// states must stay distinguishable on paper, where there is no hover text and
-// no cell comment. A value cell whose text is empty is drawn empty, because
-// that is what the view said. Collapsing both to "" would make the document's
-// own note ("a blank cell was not fetched") false for the value case.
+// A not-fetched cell is drawn as a dash and a NULL as "(null)", never as an
+// empty string: the states must stay distinguishable on paper, where there is
+// no hover text and no cell comment. A value cell whose text is empty is drawn
+// empty, because that is what the view said. Collapsing any two of them would
+// make the document's own note false for the third.
 func (c Cell) Display() string {
-	if c.State == StateNotFetched {
+	switch c.State {
+	case StateNotFetched:
 		return "—"
+	case StateNull:
+		return "(null)"
 	}
 	return c.Text
 }

@@ -51,15 +51,18 @@ func TestEnvironmentViewRefusesOnlyPrintBeforeReading(t *testing.T) {
 	}
 }
 
-// text, json and html get past the format gate. With a deliberately
-// unreachable DSN the run then stops at the database, which is a different
-// failure: it proves the format itself was accepted.
-func TestEnvironmentViewAcceptsTextJsonAndHtmlAtTheFormatGate(t *testing.T) {
+// text, json, html and the two media get past the format gate. With a
+// deliberately unreachable DSN the run then stops at the database, which is a
+// different failure: it proves the format itself was accepted. The media are
+// accepted because the read result is exactly what the medium document needs;
+// what they refuse is a text the medium cannot carry, and that is a later,
+// different refusal.
+func TestEnvironmentViewAcceptsItsFormatsAtTheFormatGate(t *testing.T) {
 	root := filepath.Join("..", "..", "reference", "workspace")
 	// A failing DSN keeps this test independent of a real server. The value is
 	// a deliberately unreachable address, not a credential.
 	t.Setenv("TEI_VIEW_PG_DSN", "postgres://nobody@127.0.0.1:1/none")
-	for _, format := range []string{"text", "json", "html"} {
+	for _, format := range []string{"text", "json", "html", "xlsx", "pdf"} {
 		t.Run(format, func(t *testing.T) {
 			var out bytes.Buffer
 			args := []string{
