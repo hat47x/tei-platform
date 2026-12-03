@@ -491,3 +491,56 @@ func TestAdoptionPlanProgressRefusesDifferentDatabases(t *testing.T) {
 		t.Fatalf("not INVALID_ARGUMENT: %s", out.String())
 	}
 }
+
+// TestAdoptionPlanNextActionsAspectSeparatesWhoActs pins the fifth aspect
+// through the CLI: the report says who moves next, not only what is missing.
+func TestAdoptionPlanNextActionsAspectSeparatesWhoActs(t *testing.T) {
+	root := writeAdoptionWorkspace(t)
+	observed := writeObservedSnapshot(t, `{
+  "database": "sales_core",
+  "tables": [
+    {"schema": "public", "name": "customers", "kind": "table",
+     "columns": [
+       {"name": "customer_id", "physicalType": "int8", "nullable": false, "ordinal": 1},
+       {"name": "customer_name", "physicalType": "varchar", "nullable": false, "ordinal": 2}
+     ], "primaryKey": ["customer_id"]},
+    {"schema": "public", "name": "stale_notes", "kind": "table",
+     "columns": [{"name": "id", "physicalType": "int8", "nullable": false, "ordinal": 1}],
+     "primaryKey": ["id"]}
+  ]
+}`)
+
+	var out bytes.Buffer
+	code, err := adoptionPlanJSON(&out, root, observed, "", "next-actions", 0)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v body=%s", code, err, out.String())
+	}
+	var envelope struct {
+		Mode   string                     `json:"mode"`
+		Result adoption.NextActionsReport `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("JSON: %v: %s", err, out.String())
+	}
+	if envelope.Mode != "next-actions" {
+		t.Fatalf("mode=%q, want next-actions", envelope.Mode)
+	}
+	if envelope.Result.SchemaVersion != adoption.NextActionSchemaVersion {
+		t.Fatalf("schemaVersion=%q", envelope.Result.SchemaVersion)
+	}
+	actions := map[string]adoption.ActionKind{}
+	for _, action := range envelope.Result.Actions {
+		actions[action.Object] = action.Action
+	}
+	// customers is adopted in full: nothing outstanding.
+	if actions["public.customers"] != adoption.ActionNone {
+		t.Fatalf("public.customers action=%q, want none", actions["public.customers"])
+	}
+	// stale_notes is unadopted: the caller can author a declaration.
+	if actions["public.stale_notes"] != adoption.ActionAuthor {
+		t.Fatalf("public.stale_notes action=%q, want author", actions["public.stale_notes"])
+	}
+	if len(envelope.Result.ActionMeaning) == 0 {
+		t.Fatal("actionMeaning is empty; the report must define the words it uses")
+	}
+}
