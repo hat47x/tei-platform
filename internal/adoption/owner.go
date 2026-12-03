@@ -42,7 +42,12 @@ func OwnerCommands() []string {
 // ownerForStep returns the existing surfaces that carry one next step. An empty
 // result means this package has nothing to hand off: the step is either done or
 // undecidable, and naming a surface would imply work that does not exist.
-func ownerForStep(step NextStepKind) []OwnerHandoff {
+//
+// subjectKind and subjectID are the accepted Data this row is about, when the
+// row has one. They are empty for a candidate-only table, whose Data is a
+// projection that does not exist in the World yet: naming it as a subject would
+// send the caller to an id the target command cannot resolve.
+func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHandoff {
 	switch step {
 	case StepAuthorCandidateKey:
 		return []OwnerHandoff{{
@@ -50,6 +55,8 @@ func ownerForStep(step NextStepKind) []OwnerHandoff {
 			CandidateKind: "business-identity",
 			Carries:       "the accepted Data whose business key is still a structural candidate, and the physical constraints that could supply one",
 			DoesNotCarry:  "the decision that the structural candidate is the business key; that is the Owner's",
+			SubjectKind:   subjectKind,
+			SubjectID:     subjectID,
 		}}
 	case StepModelTable:
 		return []OwnerHandoff{
