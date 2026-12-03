@@ -299,3 +299,33 @@ func TestSelectedStageRejectsRevokedHostAuthority(t *testing.T) {
 	}
 	lease.Release()
 }
+
+func TestCoordinatorRejectsDifferentRegistryWithoutLosingBinding(t *testing.T) {
+	registry, selected, c := selectedFixture(t)
+	ctx := context.Background()
+	if err := c.ReplaceSelected(ctx, registry, selected, 1, selectedBinding(2, "v2"), validLifecycle()); err != nil {
+		t.Fatal(err)
+	}
+	other, otherSelection, _ := selectedFixture(t)
+	cleaned := 0
+	lc := lifecycle(func(s *Scope) error {
+		return s.Track(func() error { cleaned++; return nil })
+	}, func(Binding) error { return nil })
+	if err := c.ReplaceSelected(ctx, other, otherSelection, 2, selectedBinding(3, "v2"), lc); !errors.Is(err, ErrSelectionMismatch) {
+		t.Fatalf("different registry: %v", err)
+	}
+	if cleaned != 1 || c.PendingRetirements() != 1 {
+		t.Fatalf("unexpected cleanup or retirement: %d / %d", cleaned, c.PendingRetirements())
+	}
+	lease, err := c.Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	if lease.Binding.Generation != 2 || lease.Binding.ProviderID != "v2" {
+		t.Fatalf("previous binding changed: %+v", lease.Binding)
+	}
+	if _, err := other.Select("v2", "tenant-A"); err != nil {
+		t.Fatal(err)
+	}
+}
