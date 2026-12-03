@@ -78,7 +78,9 @@ PostgreSQLの適用境界は二つの関数に分かれる。
 
 **分ける理由は二つある。** 第一に、スキーマ変更とデータ変換を同じトランザクションに混ぜると、PostgreSQLでは遅延トリガーの処理と衝突して失敗し得る。第二に、権限が違う。スキーマ変更の権限だけを持つ呼出し元が、データ手順を実行してはならない。
 
-**verify手順は期待件数を宣言する。** DSLでは`verify sql postgres expect 0 { ... }`と書く。宣言が無い`verify`は検査の時点（`migration.ValidateVerifySteps`、適用境界）で拒否する。測定値を0と比較するのは、0を期待したと宣言した場合だけである。`expect`句は任意なので、句より前に書かれたSourceはそのまま読める。
+**verify手順は期待件数を宣言する。** DSLでは`verify sql postgres expect 0 { ... }`と書く。測定値を0と比較するのは、0を期待したと宣言した場合だけである。`expect`句は任意なので、句より前に書かれたSourceはそのまま読める。
+
+**宣言が無い`verify`は二箇所で扱いが違う。** 適用境界（`ApplyDataSteps`）は拒否する。実行しても比較する相手が無いためで、これは手順の実行を止める強い拒否である。`tei validate`は警告（`MIGRATION_VERIFY_EXPECTATION_UNDECLARED`）にする。**警告に留めるのは、句より前に書かれたSourceが検証を通り続ける必要があるからである** — 参照Workspaceの移行がまさにその形で、errorにすると製品の入口の`tei validate`が自分の受理済みSourceで落ちる。Sourceの互換性と適用の安全を同じ強さで扱わない。
 
 **データ手順は取り消さない。** 適用境界はデータを書いた後に巻き戻さない。戻すのはDefinitionが宣言した回復方針（`forward-fix`/`explicit-rollback`/`not-reversible`）の仕事であり、境界が推測する仕事ではない。
 
