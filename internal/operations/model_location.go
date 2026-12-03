@@ -101,22 +101,30 @@ const (
 //
 // Every entry names the field that holds the reference, so a reader can find the
 // declaration rather than infer a relation from two IDs that happen to match.
-// The set is closed. Every family index.Build emits into
-// SemanticDependencies/DeclaredDependencies has a role here, and an independent
-// test compares the two lists so a new declared reference cannot be added to
-// the index without this projection (model_location_link_families_test.go).
-// A family the World cannot carry a declaration for is still listed: it makes
-// an empty list mean "the declaration is absent", not "the family was never
-// walked".
+// The set is the closed vocabulary of this projection: a role that is not here
+// is not walked, and `coverage.derived` lists exactly these values. The set is
+// NOT a copy of index.Build's dependency arrays; the two overlap without being
+// equal (see the note on the rule-only families below).
 //
 // The first six families were the whole set until 2026-12-02. They left the
 // rule side of the model one-directional: a rule that constrains
 // `sales.order_line.quantity` produced a link from the rule and none into the
 // attribute, so `model locate` on the attribute answered "nothing references
-// this" while `trace` on the same subject answered two rows. An empty list was
-// therefore read as "no rule constrains this attribute". The remaining families
-// below close that gap; they are the same declared fields index.Build already
-// walks, so the answer cannot disagree with trace about one snapshot.
+// this" while `trace` on the same subject answered two rows (the rule's
+// `attribute` edge and a persistence `maps-column` edge). An empty list was
+// therefore read as "no rule constrains this attribute".
+//
+// Of the twelve families added then, EIGHT are also emitted by index.Build into
+// SemanticDependencies/DeclaredDependencies (rule attribute/relation, capability
+// input/output/outcome, type underlying, application uses-semantic/uses-validation).
+// FOUR are read here straight from the World's declaration fields and are NOT in
+// those arrays: validation compared, validation groupBy, and the two sides of a
+// relation key mapping. They are still declared references, so this projection
+// answers for them; the index does not. The arrays also carry families this
+// projection does not walk at all (maps-column, reads, writes, realizes,
+// owns-pattern, contract-query*, targets-database). The two surfaces therefore
+// answer different — overlapping — questions, and neither is the other's
+// superset.
 const (
 	LinkRoleRelationTarget    = "relation-target"
 	LinkRoleAttributeType     = "attribute-type"
@@ -267,6 +275,17 @@ func LocateInCatalog(catalog ModelCatalog, world ir.World, subject sourceindex.S
 			matches = append(matches, entry)
 		}
 	}
+	// A target declared more than once has no single referent. `byKey` keeps
+	// the first entry, so without this set a link to a duplicated subject would
+	// read `resolved:true` while locating that subject answers
+	// SUBJECT_AMBIGUOUS — the same ID resolved or refused depending on which
+	// command asked (#6723 review). Resolution means "exactly one referent".
+	duplicated := map[sourceindex.Subject]bool{}
+	for _, entry := range catalog.Entries {
+		if entry.Ambiguous {
+			duplicated[entry.Subject] = true
+		}
+	}
 	switch {
 	case len(matches) == 0:
 		return ModelLocation{}, &CatalogError{Code: LocationCodeSubjectNotFound,
@@ -350,7 +369,7 @@ func LocateInCatalog(catalog ModelCatalog, world ir.World, subject sourceindex.S
 	out.Children = boundedSlice(children, limit)
 	out.Siblings = boundedSlice(siblings, limit)
 
-	for _, link := range declaredLinks(world, byKey) {
+	for _, link := range declaredLinks(world, byKey, duplicated) {
 		if link.From == self.Subject {
 			out.Outgoing = append(out.Outgoing, link)
 		}
@@ -397,13 +416,19 @@ func boundedSlice(entries []ModelCatalogEntry, limit int) ModelLocationSlice {
 // a relation target is looked up as Data and a pattern's query as a Query; an
 // ID that does not exist under that kind is reported with Resolved=false.
 //
-// The walk covers the same declared fields index.Build turns into
-// SemanticDependencies/DeclaredDependencies, so this answer and `trace` cannot
-// disagree about whether one snapshot declares a reference. What it does NOT do
-// is infer a reference that is not written: a rule constrains an attribute
-// because Validation.Attribute says so, not because the attribute name appears
-// in the rule's symbol.
-func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEntry) []ModelLocationLink {
+// The walk covers the reference families enumerated by the LinkRole constants
+// above. It overlaps with, but is not the same as, index.Build's
+// SemanticDependencies/DeclaredDependencies: four families here (validation
+// compared, validation groupBy, and the two relation-key sides) are read from the
+// World's declaration fields and never reach those arrays, and several families
+// in the arrays (maps-column, reads, writes, realizes, owns-pattern) are not
+// walked here. So `locate` and `trace` answer overlapping questions; they are not
+// two views of one edge set.
+//
+// What the walk does NOT do is infer a reference that is not written: a rule
+// constrains an attribute because Validation.Attribute says so, not because the
+// attribute name appears in the rule's symbol.
+func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEntry, duplicated map[sourceindex.Subject]bool) []ModelLocationLink {
 	var links []ModelLocationLink
 	kinds := newDeclaredKindIndex(world)
 	add := func(role string, from sourceindex.Subject, toKind, toID string) {
@@ -411,7 +436,12 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 			return
 		}
 		to := sourceindex.Subject{Kind: toKind, ID: toID}
-		_, resolved := byKey[to]
+		// Resolved means exactly one referent: the ID is in the catalog AND is
+		// not one of the subjects declared twice. A duplicated target is
+		// reported as unresolved rather than silently bound to whichever
+		// declaration the catalog listed first.
+		_, inCatalog := byKey[to]
+		resolved := inCatalog && !duplicated[to] && !kinds.ambiguous(to.ID)
 		links = append(links, ModelLocationLink{Role: role, From: from, To: to, Resolved: resolved})
 	}
 	for _, ns := range world.Semantics {
@@ -447,9 +477,11 @@ func declaredLinks(world ir.World, byKey map[sourceindex.Subject]ModelCatalogEnt
 		}
 		for _, capability := range ns.Capabilities {
 			capSubject := sourceindex.Subject{Kind: "semantic-capability", ID: string(capability.ID)}
-			// An input parameter names a type; two parameters of the same type
-			// are two declarations and one edge would drop the name, so the
-			// edge is per type. The parameter name is not a catalog subject.
+			// An input parameter names a type. The parameter name is not a
+			// catalog subject, so two inputs of the same type produce two
+			// identical links; declaredLinks does not deduplicate them, because
+			// "two inputs of type X" and "one input of type X" are different
+			// declarations and the caller can count the links.
 			for _, input := range capability.Inputs {
 				add(LinkRoleCapabilityInput, capSubject, kinds.kind(string(input.Type)), string(input.Type))
 			}
@@ -530,6 +562,12 @@ func (i declaredKindIndex) kind(id string) string {
 		return kind
 	}
 	return "semantic-type"
+}
+
+// ambiguous reports whether the ID names both a type and a data element, in
+// which case neither kind is the referent and a link to it must not resolve.
+func (i declaredKindIndex) ambiguous(id string) bool {
+	return i[id] == declaredKindAmbiguous
 }
 
 func sortLinks(links []ModelLocationLink) {
