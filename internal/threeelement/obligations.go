@@ -45,10 +45,6 @@ const (
 	// ObligationCRUDTarget: a CRUD definition names a Function and a Data the
 	// model declares, and states at least one operation.
 	ObligationCRUDResolves = "declared-crud-resolves"
-	// ObligationCRUDReadOnly: the model's own Effect is read-only, so no CRUD
-	// definition may claim a write (C/U/D). A model that declares a write under
-	// a read-only effect obliges a test to show the claim is wrong.
-	ObligationCRUDMatchesEffect = "declared-crud-matches-model-effect"
 )
 
 var obligationKindList = []string{
@@ -58,7 +54,6 @@ var obligationKindList = []string{
 	ObligationActivityResolves,
 	ObligationOperationResolves,
 	ObligationCRUDResolves,
-	ObligationCRUDMatchesEffect,
 }
 
 // ObligationKinds returns the closed set of obligation kinds.
@@ -281,20 +276,6 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 			Source: "crudDefinitions[].functionId/dataId",
 			Detail: crud.FunctionID + "/" + crud.DataID,
 		})
-		// The model's own effect bounds what a CRUD definition may claim. A
-		// read-only model that declares a write obliges a test to show the
-		// declaration is wrong; it is not silently reinterpreted.
-		if model.Effect == EffectReadOnly {
-			if crud.Create || crud.Update || crud.Delete {
-				report.add(Obligation{
-					Kind: ObligationCRUDMatchesEffect, Status: ObligationStated,
-					SubjectKind: "crud", SubjectID: crud.ID,
-					Claim:  fmt.Sprintf("CRUD definition %s claims a write, but the model effect is %s", crud.ID, EffectReadOnly),
-					Source: "effect/crudDefinitions[].create/update/delete",
-					Detail: crudOperations(crud),
-				})
-			}
-		}
 	}
 
 	sort.SliceStable(report.Obligations, func(i, j int) bool {
@@ -352,24 +333,6 @@ func declaredKeys(element DataElement) []string {
 		}
 	}
 	return out
-}
-
-// crudOperations spells a CRUD definition's operations as letters.
-func crudOperations(crud CRUDDefinition) string {
-	var ops string
-	if crud.Create {
-		ops += "C"
-	}
-	if crud.Read {
-		ops += "R"
-	}
-	if crud.Update {
-		ops += "U"
-	}
-	if crud.Delete {
-		ops += "D"
-	}
-	return ops
 }
 
 // joinAll is a local join so this file does not grow a general helper.

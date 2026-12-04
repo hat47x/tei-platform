@@ -121,6 +121,10 @@ func Validate(w ir.World) []Diagnostic {
 	// A multi-level save without a declared detail guard is a warning: the save
 	// behaves as last-write-wins for the detail rows, and that must be named.
 	out = append(out, ValidateDetailGuardDeclaration(w)...)
+	// A physical varchar width that disagrees with the attribute's max-length
+	// is a warning: the mapping wins for the DDL, and a reader must not assume
+	// the two numbers are one bound.
+	out = append(out, ValidateVarcharWidthCorrespondence(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
