@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/decisiontable"
 	"tei/internal/semantic"
 )
 
@@ -57,28 +58,34 @@ import (
 // DecisionHitPolicy is the rule for selecting a row among those whose
 // conditions hold. Only one policy is read; a second is added when a business
 // statement needs it, not before.
-type DecisionHitPolicy string
+// The decision-table vocabularies are defined in internal/decisiontable, so the
+// fixed-World API build (which must not link this package) shares one
+// definition with the authoring side instead of keeping a second copy. These
+// aliases keep every name this package published.
+type DecisionHitPolicy = decisiontable.DecisionHitPolicy
+
+const DecisionHitPolicyUnique = decisiontable.DecisionHitPolicyUnique
+
+type DecisionCellKind = decisiontable.DecisionCellKind
 
 const (
-	// DecisionHitPolicyUnique states that exactly one row applies to one
-	// record. No row and more than one row are findings, never an implicit
-	// answer.
-	DecisionHitPolicyUnique DecisionHitPolicy = "unique"
+	DecisionCellNumberRange = decisiontable.DecisionCellNumberRange
+	DecisionCellExactValue  = decisiontable.DecisionCellExactValue
 )
 
+type DecisionRange = decisiontable.DecisionRange
+
+type DecisionAnswerKind = decisiontable.DecisionAnswerKind
+
+const (
+	DecisionAnswerNumber = decisiontable.DecisionAnswerNumber
+	DecisionAnswerText   = decisiontable.DecisionAnswerText
+	DecisionAnswerTruth  = decisiontable.DecisionAnswerTruth
+)
+
+// DecisionCell is one condition cell, read and kept with where it is written.
 // DecisionDomain is the set of records a decision claims to answer for, when
-// the table states more than its own rows. The gap analysis can prove a record
-// uncovered only inside the domain the decision claims: a number line is
-// unbounded, and whether a record below the lowest written bound is out of
-// scope is the business's statement, not the analysis's.
-//
-// A domain is written in the mark after the hit policy:
-//
-//	<!-- tei: decision of sales.rate unique within 0 .. -->
-//
-// The writing is the same range writing a condition cell uses. An input may
-// have at most one bound. A domain with no bound states nothing and is refused,
-// because it would read as "every record" while the author wrote nothing.
+// the table states more than its own rows.
 type DecisionDomain struct {
 	// Input is the column the domain speaks about.
 	Input string
@@ -89,28 +96,6 @@ type DecisionDomain struct {
 	// Span is the bytes of the range.
 	Span Anchor
 }
-
-type DecisionCellKind string
-
-const (
-	// DecisionCellNumberRange is a range of one number, closed or open at
-	// each end.
-	DecisionCellNumberRange DecisionCellKind = "number-range"
-	// DecisionCellExactValue is one value a text or truth input equals.
-	DecisionCellExactValue DecisionCellKind = "exact-value"
-)
-
-// DecisionRange is a range of numbers as one condition cell writes it. Lower
-// and Upper are exact decimals; a nil bound is open on that side. LowerClosed
-// and UpperClosed say whether the written bound belongs to the range.
-type DecisionRange struct {
-	Lower       *big.Rat
-	LowerClosed bool
-	Upper       *big.Rat
-	UpperClosed bool
-}
-
-// DecisionCell is one condition cell, read and kept with where it is written.
 type DecisionCell struct {
 	// Kind is what the cell states.
 	Kind DecisionCellKind
@@ -267,21 +252,6 @@ func joinDecisionWords(words []MarkdownCell) string {
 func anchorOf(first, last MarkdownCell) Anchor {
 	return Anchor{Start: first.Anchor.Start, End: last.Anchor.End}
 }
-
-// DecisionAnswerKind is the kind a decision's answer is written as. A decision
-// states one answer per row; declaring the kind lets a reader check every cell
-// against one contract instead of reading each cell's spelling.
-type DecisionAnswerKind string
-
-const (
-	// DecisionAnswerNumber is a decimal answer, such as a rate or an amount.
-	DecisionAnswerNumber DecisionAnswerKind = "number"
-	// DecisionAnswerText is a text answer, written in double quotes like every
-	// other text cell (section 8.3).
-	DecisionAnswerText DecisionAnswerKind = "text"
-	// DecisionAnswerTruth is a truth answer, written true or false.
-	DecisionAnswerTruth DecisionAnswerKind = "truth"
-)
 
 // ParseDecisionTable reads a marked table as a business decision.
 func ParseDecisionTable(table MarkdownTable) (DecisionAuthoring, error) {
