@@ -2,6 +2,7 @@
 
 要求が受け入れシナリオや検証根拠にどう結び付くかを整理する文書を置きます。要求そのものは[`requirements/`](../../requirements/README.md)、段階判定の記録と実行手順は[`gate/`](../gate/README.md)、現在の実装状況は[`docs/status.md`](../../docs/status.md)を参照してください。
 
+- [初回利用者の環境（Windows・PowerShell）で手順0〜5を一続きに完走した](TEI_DOGFOODING_ROUND241_FIRST_USER_POWERSHELL_2026-12-04/README.md)（`main` `4aa5206bef`。`docs/first-change.md` の手順0〜5を PowerShell 7 と実PostgreSQL 17.12 で実行し、手順2・4は独立した期待ファイルと食い違い0件、手順5の画面に足した規則の答えが出た。**手順0の `>` は UTF-16LE を書くため `psql` が `invalid byte sequence for encoding "UTF8": 0xff` で止まる**ことを実測し、出力を捕捉して UTF-8（BOMなし）で書く形へ手順書を直した。`awk` を使う POSIX ブロックの PowerShell 移植は未実施）
 - [製品品質の検証計画](PRODUCT_QUALITY_EVIDENCE_PLAN_2026-09.md)
 - [未マージブランチの棚卸し](BRANCH_TRIAGE_2026-11-10.md)（`main` `ae2771bba` 時点でリモートブランチ 92本、未マージ 54本。内容が main にあり PR が MERGED の6本を削除し、PRが無く未マージの19本を主題と実装で分類。主題の不在は内容の不在ではなく、判定と操作の間に1本が統合されることも確認）
 - [X-TEAの型指定とTypeOptionsの読取り](XTEA_TYPE_MAPPING_STATIC_READING_2026-11-10.md)（型の同一性が`型名_長さ`で小数桁を含まず、Editorは`Decimal`属性を読まず`SQLExpression`の括弧から推測するため取込み製の`DECIMAL`の小数桁が空になる。基本型の導出が取込みと4語・実行時は9語で別規則。`TypeOptions`の`VIRTUAL`判定が3通り併存で、`getOptionList`は`replace`の戻り値を捨てている。静的読取りのみでJava実行はNOT RUN）
