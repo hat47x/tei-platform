@@ -140,6 +140,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	applicationID := fs.String("application", "", "exact application ID")
 	patternID := fs.String("pattern", "", "exact application pattern ID")
 	environmentID := fs.String("environment", "", "explicit read-only runtime environment for a Contract Query")
+	rowLimit := fs.Int("row-limit", 200, "browse read: how many rows the report keeps; rows beyond it are counted, not kept (0 = keep every row)")
 	packageID := fs.String("package", "", "exact application package ID")
 	commandID := fs.String("command", "", "command capability to plan")
 	execute := fs.Bool("execute", false, "reference execution of the planned command")
@@ -198,6 +199,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	// runtime Contract Query. Static views must not silently drop it (#3778).
 	case len(inputPairs) > 0 && *commandID == "" && *environmentID == "":
 		return fail("INVALID_ARGUMENT", "view -input requires -command or -environment", 2)
+	case *rowLimit < 0:
+		return fail("INVALID_ARGUMENT", "view -row-limit must not be negative", 2)
+	case *rowLimit != 200 && !(*environmentID != "" && *patternID != ""):
+		return fail("INVALID_ARGUMENT", "view -row-limit applies only to -environment with a browse -pattern", 2)
 	case *root != strings.TrimSpace(*root) ||
 		*applicationID != strings.TrimSpace(*applicationID) ||
 		*patternID != strings.TrimSpace(*patternID) ||
@@ -505,6 +510,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			browse, err := readBrowseRows(
 				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
 				core.CanonicalID(*environmentID), values,
+				*rowLimit,
 				// The Workspace's choice is carried unchanged; the read resolves
 				// it to what this binary carries before any row is read.
 				scenarioImplementationSelections(loaded.OperatorImplementations),

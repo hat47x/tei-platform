@@ -159,6 +159,13 @@ func (s *DialogueSession) refresh() {
 		inputs[target] = s.Filled[name]
 	}
 	s.Inputs = inputs
+	// An operation with no slot (a list) is ready as soon as it starts. A
+	// confirmation turn would ask about input that was never given, which reads
+	// as nonsense to a listener and invents a premise the contract lacks.
+	if len(names) == 0 {
+		s.Next = nil
+		return
+	}
 	confirm := DialogueTurn{
 		ID:     "confirm",
 		Kind:   dialogueTurnConfirm,

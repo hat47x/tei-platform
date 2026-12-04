@@ -108,6 +108,23 @@ func (b *StudioBridge) ViewOperationForm(workspaceID, applicationID, operationID
 func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) studiohost.ApplicationScreenResponse {
 	return b.host.ViewApplicationScreen(workspaceID, applicationID)
 }
+
+// ExecuteDerivedOperation runs the write the derived surface named for one
+// operation of one application.
+//
+// This is the Studio's first entrance that can change data. It is deliberately
+// shaped like the projections above it: the caller names an operation the
+// surface already showed, and the Host reads the binding from the same
+// derivation. A caller cannot supply a capability, so a screen cannot invoke one
+// it never displayed.
+//
+// The Host answers EXECUTION_UNSERVICEABLE when it composes no write service,
+// which is the state every unbound write is in. A business refusal (duplicate,
+// stale expected state) is a value with an outcome word, not a Failure: the
+// operation ran and said no.
+func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) studiohost.DerivedOperationRunResponse {
+	return b.host.ExecuteDerivedOperation(workspaceID, applicationID, operationID, inputs)
+}
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)
 }
