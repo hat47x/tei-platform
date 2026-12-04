@@ -62,6 +62,7 @@ var selfModelTypes = map[string]any{
 	"Diagnostic":        threeelement.Diagnostic{},
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
+	"CRUDGapProjection": threeelement.CRUDGapProjection{},
 	"DiffResult":        threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
