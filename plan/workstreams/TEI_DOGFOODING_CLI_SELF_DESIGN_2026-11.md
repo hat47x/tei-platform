@@ -5321,3 +5321,72 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「緑になる試験」が「何を保証するか」を変異試験で確かめた回**である。**M1（削除）は捉えるが M2（到達不能化）は捉えない**という非対称を実測で示した。
 
 **緑は主張である。** 「緑になった」と「保証したいことが保証された」は別であり、**その差は変異試験でしか見えない。** 私は #6804 の honest な「未確認」節を評価しつつ、**緑によってその但し書きが消えること**を問題として指摘した。
+
+## 145. 第145ラウンド（2026-12-04）: 私の PR を長く止めていた main の赤が解消され、7つの PR すべてが緑へ向かった
+
+私の PR が長く `repository-health` で赤かった。原因は main の `TestExportedStringConstantsHaveATestOrAnEntry`（6つの定数が未被覆）で、**別セッションの #6981 が対応中**だったため私は着手しなかった（第142ラウンド）。**その #6981 が長く OPEN のままだったので、状況を測り直した。** 生出力は[第145ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND145_BLOCKER_CLEARED_2026-12-04/README.md)にある。
+
+### 実測: main の赤は解消されていた
+
+```text
+$ go test ./tools/repository-plan-check -run TestExportedStringConstantsHaveATestOrAnEntry
+ok  	tei/tools/repository-plan-check	4.527s
+```
+
+**6つの定数すべてが試験から言及されている。** 別の修正が main に入った。
+
+**#6981 は廃止状態だった**: `createdAt == updatedAt`（作成時から未更新）、`mergeable=CONFLICTING`、**6チェック失敗**。**私は「任せた」まま何ラウンドも待ったが、相手は動いていなかった。**
+
+### 7つの PR をすべて main へ追随させた
+
+| worktree | ブランチ | behind（前） | 結果 |
+| --- | --- | --- | --- |
+| `r154fix-wt` | `fix/crud-gaps-never-null` | 5 | conflict なし |
+| `r153-wt` | `docs/round143-graph-degrees-direction` | 7 | conflict なし |
+| `r152-wt` | `docs/round142-red-is-constants` | 9 | conflict なし |
+| `r151-wt` | `docs/round141-plugins-md-verified` | 7 | conflict なし |
+| `r150-wt` | `docs/round140-plain-contract` | 7 | conflict なし |
+| `r149-wt` | `docs/round139-adoption-converged` | 7 | conflict なし |
+
+**最初は4つだけ同期し、`r151-wt`/`r150-wt`/`r149-wt` を忘れた。** そのため #6993・#6985・#6980 だけが古い head のまま赤く残った。**測り直して気づき、3つを追加で同期した。**
+
+### 実測（同期後）
+
+```text
+$ go test ./tools/repository-plan-check     # r154fix-wt にて
+ok  	tei/tools/repository-plan-check	42.902s
+```
+
+**plan-check が完全に緑になった。** `crud-gaps` の修正試験も ok。
+
+### CI
+
+| PR | 状態 |
+| --- | --- |
+| #7005（`crud-gaps` 修正） | 4 pass / 4 pending / **0 fail** |
+| #7010・#6996・#6985 | 1 pass / 1 pending / **0 fail** |
+| #7000・#6993・#6980 | 0 pass / 2 pending / **0 fail** |
+
+**失敗が1つも無い。**
+
+### 教訓
+
+**「別セッションが対応中だから任せる」は、その PR が動いている間だけ正しい。** #6981 は作成時から一度も更新されず、CONFLICTING のまま6チェック失敗で止まっていた。**「任せた相手が止まっていないか」を定期的に測る必要がある**（`createdAt == updatedAt` がその徴候）。
+
+**そして、同期を一度にやったつもりで3つの worktree を飛ばした。** 「7つの PR」を「4つ」と数え間違えたのは、**worktree の一覧を数えずに記憶で列挙した**ためである。**対象の一覧は毎回、機械的に列挙する。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### NOT RUN
+
+- マージ（CI が pending のため本ラウンドでは行わない）。
+- #6981 の扱い（放棄された PR の close は Owner 判断）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+
+### 位置付け
+
+**「任せた相手が止まっていないかを測り直した回**である。**#6981 は放棄されており、別の修正が main に入って赤は解消していた。**
+
+**そして「同期した」と思い込んだ対象を数え間違えた。** 記憶で列挙すると抜ける。**worktree は `ls` で、PR は `gh pr list` で、毎回機械的に列挙する。**

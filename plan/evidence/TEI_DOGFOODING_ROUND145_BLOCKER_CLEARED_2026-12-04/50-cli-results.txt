@@ -1,0 +1,27 @@
+main a0abe9b2e
+
+The long-standing blocker is gone:
+  $ go test ./tools/repository-plan-check -run TestExportedStringConstantsHaveATestOrAnEntry
+  ok  	tei/tools/repository-plan-check	4.527s
+
+The six constants are now mentioned by a test:
+  FailureDuplicate 1, FailureMissingRequired 1, FailureSecretStatedNonSecretly 1,
+  FailureUndeclared 1, MessageColumnKind 1, MessageColumnText 1
+
+PR #6981 (the PR I had been deferring to) is CONFLICTING, 6 checks failing, and
+createdAt == updatedAt (untouched since creation). Another fix landed instead.
+
+Synced seven PR branches to main; all merged without conflict:
+  r154fix-wt fix/crud-gaps-never-null             behind 5 -> 0
+  r153-wt    docs/round143-graph-degrees-direction behind 7 -> 0
+  r152-wt    docs/round142-red-is-constants        behind 9 -> 0
+  r151-wt    docs/round141-plugins-md-verified     behind 7 -> 0
+  r150-wt    docs/round140-plain-contract          behind 7 -> 0
+  r149-wt    docs/round139-adoption-converged      behind 7 -> 0
+
+First attempt synced only four of them; the three missed (r151/r150/r149) kept
+their old heads and stayed red. Re-measured, then synced those too.
+
+After sync:
+  go test ./tools/repository-plan-check   ok (42.902s)   <- fully green now
+  CI: zero failing checks across all seven PRs (everything else pending).
