@@ -1,0 +1,88 @@
+// Read one TEI `view -environment -format html` page in a real browser and
+// report what the user actually sees.
+//
+// It is a CI-only adapter: the Go test owns the disposable PostgreSQL, the
+// product CLI invocation and the independent Expected. This script only opens
+// the page the CLI wrote and answers three questions:
+//
+//  1. does the document fit the device (no horizontal growth of the page)?
+//  2. is the wide answer table inside its own scroll wrapper?
+//  3. which row keys and rule answers are in the DOM?
+//
+// It prints one JSON object on stdout. A missing playwright-core or browser is
+// an error, never a silent pass: the caller decides what to do with it.
+//
+// usage: node browse_read_dom.mjs <chrome-path> <file-url> <playwright-root> <width> <height>
+import { access } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [chromePath, fileURL, playwrightRoot, widthArg, heightArg] = process.argv.slice(2);
+const width = Number(widthArg);
+const height = Number(heightArg);
+if (!path.isAbsolute(chromePath ?? "") || !fileURL?.startsWith("file://") ||
+    !path.isAbsolute(playwrightRoot ?? "") || !Number.isInteger(width) || !Number.isInteger(height)) {
+  throw new Error("expected an absolute Chrome path, a file URL, an absolute playwright root, a width and a height");
+}
+
+const entrypoint = path.join(playwrightRoot, "node_modules", "playwright-core", "index.mjs");
+await access(entrypoint); // missing tooling must fail, not fall back to a stub page
+const { chromium } = await import(pathToFileURL(entrypoint).href);
+
+const browser = await chromium.launch({
+  executablePath: chromePath,
+  headless: true,
+  args: ["--no-sandbox", "--disable-dev-shm-usage"],
+});
+
+try {
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const pageErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  const response = await page.goto(fileURL, { waitUntil: "domcontentloaded" });
+  if (!response && !fileURL.startsWith("file:")) throw new Error("the page was not opened");
+
+  const observed = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const wrap = document.querySelector("div.scroll");
+    const table = document.querySelector("table");
+    const headers = Array.from(document.querySelectorAll("thead th")).map((th) => th.textContent.trim());
+    // The row key is the first cell of each body row; the answers are the
+    // remaining cells. Read them from the DOM, not from the Go struct.
+    const rows = Array.from(document.querySelectorAll("tbody tr")).map((tr) => {
+      const cells = Array.from(tr.querySelectorAll("td"));
+      return {
+        key: cells.length > 0 ? cells[0].textContent.trim() : "",
+        answers: cells.slice(1).map((td) => {
+          const reason = td.querySelector(".reason");
+          const answer = reason ? td.textContent.replace(reason.textContent, "").trim() : td.textContent.trim();
+          return answer;
+        }),
+      };
+    });
+    return {
+      innerWidth: window.innerWidth,
+      scrollWidth: doc.scrollWidth,
+      hasWrapper: Boolean(wrap),
+      wrapperClientWidth: wrap ? wrap.clientWidth : null,
+      wrapperScrollWidth: wrap ? wrap.scrollWidth : null,
+      overflowX: wrap ? getComputedStyle(wrap).overflowX : null,
+      narrowRuleApplied: matchMedia("(max-width:640px)").matches,
+      metaViewport: document.querySelector('meta[name="viewport"]')?.content ?? null,
+      coverageText: document.querySelector(".coverage")?.textContent.trim() ?? "",
+      // The page names the rules it refused to ask. Its absence would read as
+      // "every rule was answered", which a browse read must never suggest.
+      notAskedText: Array.from(document.querySelectorAll("main ul li")).map((li) => li.textContent.trim()),
+      title: document.title,
+      headers,
+      rows,
+      tableWidth: table ? Math.round(table.getBoundingClientRect().width) : null,
+    };
+  });
+
+  observed.pageErrors = pageErrors;
+  process.stdout.write(JSON.stringify(observed));
+} finally {
+  await browser.close();
+}
