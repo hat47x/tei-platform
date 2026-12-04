@@ -205,3 +205,101 @@ func TestExplicitMathPreviewFailClosedWithoutSelectionAuthority(t *testing.T) {
 		t.Fatal("a Load snapshot from another Workspace was accepted")
 	}
 }
+
+func TestExplicitMathPreviewUTF16UsesExactEditorSource(t *testing.T) {
+	root := copyTEIMDRuleWorkspace(t)
+	original := readTEIMDTestFile(t, root, teiMDRuleDocument)
+	// Expected offsets are fixed independently of the conversion implementation.
+	authored := append([]byte("\ufeff見積🧪\r\n\\(x^2\\) と \\(x^2\\)\r\n\r\n"),
+		bytes.ReplaceAll(original, []byte("\n"), []byte("\r\n"))...)
+	writeTEIMDTestFile(t, root, teiMDRuleDocument, string(authored))
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := sourceindex.Fingerprint(authored)
+	selectRange := func(start, end int, digest string) (ExplicitMathPreview, error) {
+		return SelectExplicitMathPreviewUTF16(root, loaded, ExplicitMathPreviewUTF16Request{
+			Path:                    teiMDRuleDocument,
+			EditorSourceFingerprint: digest,
+			StartUTF16:              start,
+			EndUTF16:                end,
+		})
+	}
+	var previous string
+	for _, tc := range []struct {
+		start, end         int
+		byteStart, byteEnd int
+	}{
+		{7, 14, 15, 22},
+		{17, 24, 27, 34},
+	} {
+		got, err := selectRange(tc.start, tc.end, fingerprint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := SelectExplicitMathPreview(root, loaded, ExplicitMathPreviewRequest{
+			Path: teiMDRuleDocument, SourceFingerprint: fingerprint,
+			StartOffset: tc.byteStart, EndOffset: tc.byteEnd,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want || got.TeX != "x^2" ||
+			got.SourceRange.Start.Offset != tc.byteStart ||
+			got.SourceRange.End.Offset != tc.byteEnd ||
+			got.Occurrence == previous {
+			t.Fatalf("UTF-16 selection did not retain exact byte identity: %+v / %+v", got, want)
+		}
+		previous = got.Occurrence
+	}
+	for _, tc := range []struct {
+		name   string
+		digest string
+	}{
+		{"missing editor identity", ""},
+		{"BOM removed", sourceindex.Fingerprint(authored[3:])},
+		{"CRLF normalized", sourceindex.Fingerprint(bytes.ReplaceAll(authored, []byte("\r\n"), []byte("\n")))},
+		{"unsaved edit", sourceindex.Fingerprint(append(bytes.Clone(authored), ' '))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := selectRange(7, 14, tc.digest)
+			if err == nil || !strings.Contains(err.Error(), "fingerprint") || got != (ExplicitMathPreview{}) {
+				t.Fatalf("mismatched editor source was not refused: %+v / %v", got, err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name       string
+		start, end int
+	}{
+		{"start splits supplementary rune", 4, 14},
+		{"end splits supplementary rune", 0, 4},
+		{"outside source", 7, len(authored) + 1},
+		{"negative start", -1, 14},
+		{"reversed", 14, 7},
+		{"empty", 7, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := selectRange(tc.start, tc.end, fingerprint)
+			if err == nil || !strings.Contains(err.Error(), "UTF-16") || got != (ExplicitMathPreview{}) {
+				t.Fatalf("invalid UTF-16 selection was not refused: %+v / %v", got, err)
+			}
+		})
+	}
+	// Reading an editor selection must not change the stored Source.
+	if got := readTEIMDTestFile(t, root, teiMDRuleDocument); !bytes.Equal(got, authored) {
+		t.Fatal("preview changed the stored source")
+	}
+}
+
+func TestMathPreviewUTF16ByteRangeRejectsInvalidUTF8(t *testing.T) {
+	if _, _, err := mathPreviewUTF16ByteRange([]byte{0xff, 'x'}, 0, 1); err == nil {
+		t.Fatal("invalid UTF-8 source was accepted")
+	}
+	// A range ending at the end of a supplementary rune is valid.
+	start, end, err := mathPreviewUTF16ByteRange([]byte("🧪"), 0, 2)
+	if err != nil || start != 0 || end != 4 {
+		t.Fatalf("end-of-source range: %d:%d / %v", start, end, err)
+	}
+}
