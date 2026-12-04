@@ -6266,3 +6266,65 @@ catalogue が32 → 45 に増えたので、**新しく載った11コマンド�
 第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
 
 生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
+
+## 173. 第158ラウンド（2026-12-05）: 契約は5コマンドの成功応答が `workspace` を持つと書くが、置き場所が揃っていない
+
+`plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md:83` は **5つのコマンドの成功応答が `workspace` を持つ**と書いている。**その5つが実際に持つか、どこに持つかを測った。** 起票: [#7107](https://github.com/hat47x/tei-platform/issues/7107)。生出力は[第158ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND158_WORKSPACE_FIELD_PLACEMENT_2026-12-05/README.md)にある。
+
+### 実測
+
+| コマンド | `ok` | 最上位 | `result` 内 |
+| --- | --- | --- | --- |
+| `validate -workspace … -json` | true | **YES** | no |
+| `model catalog` | true | no | **YES** |
+| `workspace-files` | true | no | **YES** |
+| `trace` | true | no | **YES** |
+| `inspect` | true | no | **YES** |
+
+**5つとも成功する。しかし `workspace` の位置は 1 対 4 に割れている。**
+
+### 影響
+
+1. **同じ欄を読む呼び手が、コマンドによって違う深さを見なければならない。** 「5つとも `workspace` を持つ」と読んだ呼び手は `d.workspace` を読んで **4つで `undefined`** を得る。
+2. **契約の1文が5つをまとめて名指ししているので、場所が違うことが読み手に伝わらない。**
+3. **`validate` だけが最上位に置く理由が、契約に書かれていない。**
+
+### 原因（推定）
+
+**`validate` は `result` を包まない形である**（成功時の最上位キーが `declarationCounts`・`diagnostics`・`ok`・`proposals`・`schemaVersion`・`sourceIndexFingerprint`・`workspace`・`worldFingerprint`）。一方 `model catalog` などは `result` を包む。**契約が形の違う2群を1文でまとめた。**
+
+### 提案
+
+**(a) 契約の1文を形ごとに分けて書く。** **(b) 5つすべてが `workspace` を持つことと、その位置を試験で固定する。** **(c) 形を揃える場合は既存の呼び手を壊すので別の判断が要る。**
+
+**私は (a)+(b) を既定案とした。形を変えるのは互換性の判断であり、私が決められない。**
+
+### 併せて: 重複 PR を2本 close した
+
+**#7074（計画文書の §146 重複）と #7097（`three-element` の dispatch 期待値の重複）を close した。** どちらも **#7077 が先行して統合**していました。
+
+```text
+main の ## 146. の数: 1     （重複は解消済み）
+main の plan-check:   ok (66.378s)
+main の gofmt -l .:   空   （clean）
+```
+
+**私は #7072 と #7095 を起票し、それぞれ修正 PR を出したが、#7077 が同じ欠陥を先に直していた。** **並行して維持すると計画ファイルで毎回 conflict するので、1本に寄せた。起票自体は有効だった。**
+
+### NOT RUN
+
+- 修正と正負試験（本ラウンドは起票のみ）。
+- 5コマンドの `workspace` の**中身の一致**（位置のみ測定。`name`・`formatVersion`・`manifest.sha256` が同じ値を返すかは未測定）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「契約が名指しした欄が、名指しした通りに揃っているかを測った回**である。**「持つ」という契約の言葉は真だが、「どこに持つか」が書かれていないので、読み手は場所を知る手段を持たない。**
+
+**第144ラウンド（`validate` の4欄 null）・第157ラウンド（`validate -json` の失敗時 `diagnostics: []`）と同じ族** —— **契約が「ある」と言うことと、呼び手が「読める」ことは別である。**
+
+**そして、同じ欠陥に複数のセッションが着手していた。先に統合された方が勝ち、私は自分の PR を引っ込めた**（第147ラウンドと同じ判断）。
