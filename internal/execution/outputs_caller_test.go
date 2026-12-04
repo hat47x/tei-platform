@@ -9,27 +9,62 @@ import (
 	"testing"
 )
 
-// The output projection (`ProjectOutputs`/`RenderOutputs`/`RowReader`) in
-// outputs.go has tests but no production caller: `execution.RunPlan` itself is
-// called from no production code yet, so nothing composes a run and then reads
-// its declared outputs. That is a real, recorded gap (docs/status.md says the
-// report formatting is 未着手), and it is fine while it is *known*.
+// The output projection (`ProjectOutputs`/`RenderOutputs`/`RowReader`) used to
+// have tests but no production caller: `execution.RunPlan` is still called from
+// no production code, so nothing composed a run and then read its declared
+// outputs. That gap is now closed for the count path - `tei run-plan
+// -output-dsn` calls `ProjectOutputs` through `MappedRowReader` - so this guard
+// changed from "there must be no caller" to "the one caller must stay".
 //
-// What is not fine is the gap becoming invisible. The code has tests, so a
-// reader of the test output would take the feature for connected, and nothing
-// would fail if a second, divergent output renderer appeared next to it. This
-// test makes the arrangement a checked fact: it fails when a production caller
-// appears (then the 未着手 claim must change) and when the identifiers vanish
-// (then this test must go with them).
-func TestOutputProjectionHasNoProductionCallerYet(t *testing.T) {
+// What it still protects: the projection must not quietly lose its only
+// production caller and go back to being tested-but-unreachable, and a *second*
+// production caller must be a deliberate act (reported, then added below),
+// because two callers would mean two answers about what an output count is.
+func TestOutputProjectionHasItsOneProductionCaller(t *testing.T) {
 	root := moduleRootOf(t)
 	callers := productionUseOf(t, root, "ProjectOutputs", "RenderOutputs", "RowReader")
+
+	want := "cmd/tei/cli_run_plan.go"
+	var others []string
 	for _, caller := range callers {
-		if strings.HasPrefix(caller, "internal/execution/outputs") {
-			continue // the definitions themselves
+		if skipOutputProjectionDefinition(caller) {
+			continue
 		}
-		t.Errorf("%s now uses the output projection; remove this guard and update docs/status.md, "+
-			"because the 未着手 claim is no longer true", caller)
+		if caller == want {
+			continue
+		}
+		others = append(others, caller)
+	}
+	found := false
+	for _, caller := range callers {
+		if caller == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("%s no longer uses the output projection; it went back to being tested but unreachable. "+
+			"Either restore the caller or restore the old guard and docs/status.md claim", want)
+	}
+	for _, caller := range others {
+		t.Errorf("%s also uses the output projection; a second caller must be a deliberate decision, "+
+			"because two callers would mean two answers about what an output count is", caller)
+	}
+	if len(callers) == 0 {
+		t.Fatal("no reference to the output projection was found; the check would pass for the wrong reason")
+	}
+}
+
+// skipOutputProjectionDefinition reports whether the file is the projection's
+// own implementation. `outputs_reader.go` is one of those files even though its
+// name does not start with `outputs.go`: it implements RowReader.
+func skipOutputProjectionDefinition(relativePath string) bool {
+	switch {
+	case strings.HasPrefix(relativePath, "internal/execution/outputs"):
+		return true
+	case strings.HasPrefix(relativePath, "internal/execution/outputs_reader"):
+		return true
+	default:
+		return false
 	}
 }
 
