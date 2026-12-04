@@ -2206,6 +2206,10 @@
       "description": "Names each declared function-to-data reference that has no CRUD definition with a read, and says what an empty answer does and does not establish.",
       "operations": [
         {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
           "dataId": "crudGap",
           "operations": "R"
         }

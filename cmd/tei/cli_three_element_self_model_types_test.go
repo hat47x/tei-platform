@@ -60,9 +60,12 @@ var selfModelTypes = map[string]any{
 	"CrossReference":    threeelement.CrossReference{},
 	"CRUDDefinition":    threeelement.CRUDDefinition{},
 	"Diagnostic":        threeelement.Diagnostic{},
-	"ValidationReport":  threeelement.ValidationReport{},
-	"CRUDTable":         threeelement.CRUDTable{},
-	"DiffResult":        threeelement.DiffResult{},
+	// The crud-gaps projection reports one gap per missing operation, so the
+	// element it returns is named here too.
+	"CRUDGap":          threeelement.CRUDGap{},
+	"ValidationReport": threeelement.ValidationReport{},
+	"CRUDTable":        threeelement.CRUDTable{},
+	"DiffResult":       threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
 	"DiffEntry":         threeelement.DiffEntry{},

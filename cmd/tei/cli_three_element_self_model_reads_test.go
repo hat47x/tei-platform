@@ -19,13 +19,13 @@ import (
 // its result emits. The mapping is stated here deliberately: the self-model has no
 // "output" edge, and the element types are what a consumer of the response reads.
 var subcommandResultData = map[string][]string{
-	"validate":         {"validationReport", "notCoveredReason", "diagnosticDeclaration"},
-	"crud":             {"crudTableRow"},
-	"crud-snapshot":    {"crudSnapshotProjection", "crudTableRow", "crudCellOrigin", "crudFactOccurrence"},
-	"crud-cell":        {"crudCellInspection", "crudTableRow", "crudFactOccurrence"},
+	"validate":      {"validationReport", "notCoveredReason", "diagnosticDeclaration"},
+	"crud":          {"crudTableRow"},
+	"crud-snapshot": {"crudSnapshotProjection", "crudTableRow", "crudCellOrigin", "crudFactOccurrence"},
+	"crud-cell":     {"crudCellInspection", "crudTableRow", "crudFactOccurrence"},
 	// A gap names a function, a data, and which CRUD operation is missing, so
 	// those are the element types a consumer of the answer reads.
-	"crud-gaps":        {"crudGap", "functionDeclaration", "dataDeclaration"},
+	"crud-gaps":        {"crudGap"},
 	"cross-reference":  {"businessFunctionCrossReference", "functionDataCrossReference", "businessDataCrossReference", "dataDataCrossReference"},
 	"diff":             {"diffResult", "diffEntry", "ambiguousIdentity", "diffInputProblem"},
 	"impact":           {"changeImpact"},
