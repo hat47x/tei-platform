@@ -1,0 +1,253 @@
+package studiohost
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"tei/internal/core"
+	"tei/internal/semantic/capabilityinvoke"
+)
+
+// These tests fix what the Studio's derived-write entrance answers, using
+// expectations written from the reference fixture's declarations rather than
+// read back from the entrance itself.
+//
+// The fixture `reference/standard-crud/workspace` declares:
+//
+//	capability sales.order.register { outcome created; outcome duplicate; effect create }
+//	capability sales.order.cancel   { outcome cancelled; outcome conflict; effect update }
+//	realize sales.order.register with custom go
+//	realize sales.order.cancel   with custom go
+//
+// and the derivation names those capabilities as the bindings of
+// ledger.create.sales.order and ledger.update.sales.order.
+
+// standardCRDWorkspace locates the bound fixture.
+func standardCRDWorkspace(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", "..", "reference", "standard-crud", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// recordingExecution is a stand-in for the host's execution service. It records
+// exactly what it was asked to run, so the test can assert the entrance resolved
+// the identity the surface named rather than one it invented.
+type recordingExecution struct {
+	application core.CanonicalID
+	capability  core.CanonicalID
+	inputs      map[string]any
+	result      capabilityinvoke.BusinessResult
+	err         error
+	// ran reports whether Invoke was reached at all. A refusal that happens
+	// before the service must leave this false.
+	ran bool
+}
+
+func (r *recordingExecution) Invoke(_ context.Context, applicationID, capabilityID core.CanonicalID, inputs map[string]any) (capabilityinvoke.BusinessResult, error) {
+	r.ran = true
+	r.application = applicationID
+	r.capability = capabilityID
+	r.inputs = inputs
+	return r.result, r.err
+}
+
+// hostWithExecution builds a host over the fixture and installs the service.
+func hostWithExecution(t *testing.T, service ExecutionService) *ReadOnly {
+	t.Helper()
+	host, err := NewReadOnly([]string{standardCRDWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Execution = service
+	return host
+}
+
+// TestTheEntranceRefusesWhenNoExecutionServiceIsComposed fixes the honest
+// default: a Studio host that composes no writer says so, and does not reach a
+// service it does not have.
+func TestTheEntranceRefusesWhenNoExecutionServiceIsComposed(t *testing.T) {
+	host, err := NewReadOnly([]string{standardCRDWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
+		map[string]string{"sales.order.order_id": "1"})
+	if r.OK || r.Value != nil || r.Failure == nil {
+		t.Fatalf("a host without a writer answered a derived write: %+v", r)
+	}
+	if r.Failure.Code != "EXECUTION_UNSERVICEABLE" {
+		t.Fatalf("code=%s (%s)", r.Failure.Code, r.Failure.Message)
+	}
+	if r.Failure.Kind != "business_rejection" || r.Failure.Retryable != "not_retryable" {
+		t.Fatalf("classification kind=%q retryable=%q", r.Failure.Kind, r.Failure.Retryable)
+	}
+}
+
+// TestTheEntranceRunsTheBindingTheSurfaceNamed fixes the identity the entrance
+// executes. The expected capability is the one the derivation names for
+// ledger.create.sales.order, which the fixture binds to sales.order.register.
+func TestTheEntranceRunsTheBindingTheSurfaceNamed(t *testing.T) {
+	service := &recordingExecution{result: capabilityinvoke.BusinessResult{
+		Capability: "sales.order.register",
+		Mode:       capabilityinvoke.ResultOutcome,
+		Outcome:    "created",
+		Payload:    map[string]any{"order_id": "1"},
+	}}
+	host := hostWithExecution(t, service)
+
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
+		map[string]string{
+			"sales.order.order_id": "1",
+			"sales.order.status":   "open",
+		})
+	if !r.OK || r.Value == nil || r.Failure != nil {
+		t.Fatalf("the derived create did not run: %+v failure=%+v", r, r.Failure)
+	}
+	if !service.ran {
+		t.Fatal("the entrance refused before reaching the execution service")
+	}
+	// The identity the service saw is the one the screen showed.
+	if service.application != "ledger" || service.capability != "sales.order.register" {
+		t.Fatalf("service saw app=%q capability=%q, want ledger/sales.order.register",
+			service.application, service.capability)
+	}
+	// The answer echoes the same identity, so a caller can attribute it.
+	if r.Value.Operation != "ledger.create.sales.order" || r.Value.Binding != "sales.order.register" {
+		t.Fatalf("value=%+v", r.Value)
+	}
+	// The outcome is the contract's word.
+	if r.Value.Outcome != "created" {
+		t.Fatalf("outcome=%q, want created", r.Value.Outcome)
+	}
+	// The inputs reached the service as values, not lost in a widening.
+	if service.inputs["sales.order.order_id"] != "1" {
+		t.Fatalf("inputs=%+v", service.inputs)
+	}
+}
+
+// TestTheEntranceRunsTheUpdateBinding fixes the second operation, so the
+// entrance is not accidentally wired to one kind.
+func TestTheEntranceRunsTheUpdateBinding(t *testing.T) {
+	service := &recordingExecution{result: capabilityinvoke.BusinessResult{
+		Capability: "sales.order.cancel",
+		Mode:       capabilityinvoke.ResultOutcome,
+		Outcome:    "cancelled",
+	}}
+	host := hostWithExecution(t, service)
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.update.sales.order",
+		map[string]string{"sales.order.order_id": "1"})
+	if !r.OK || r.Value == nil {
+		t.Fatalf("the derived update did not run: %+v", r)
+	}
+	if service.capability != "sales.order.cancel" {
+		t.Fatalf("capability=%q, want sales.order.cancel", service.capability)
+	}
+	if r.Value.Outcome != "cancelled" {
+		t.Fatalf("outcome=%q, want cancelled", r.Value.Outcome)
+	}
+}
+
+// TestTheEntranceRefusesARead fixes that a projection is not a write: running a
+// list/read through this entrance would give a projection write authority.
+func TestTheEntranceRefusesARead(t *testing.T) {
+	service := &recordingExecution{}
+	host := hostWithExecution(t, service)
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.read.sales.order",
+		map[string]string{"sales.order.order_id": "1"})
+	if r.OK || r.Failure == nil || r.Failure.Code != "OPERATION_NOT_WRITE" {
+		t.Fatalf("a read was accepted by the write entrance: %+v", r)
+	}
+	if service.ran {
+		t.Fatal("a refused read still reached the execution service")
+	}
+}
+
+// TestTheEntranceRefusesAnOperationTheSurfaceNeverShowed fixes that a caller
+// cannot reach a capability the derivation did not expose.
+func TestTheEntranceRefusesAnOperationTheSurfaceNeverShowed(t *testing.T) {
+	service := &recordingExecution{}
+	host := hostWithExecution(t, service)
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.unknown",
+		map[string]string{"sales.order.order_id": "1"})
+	if r.OK || r.Failure == nil || r.Failure.Code != "OPERATION_NOT_DERIVED" {
+		t.Fatalf("an underived operation was accepted: %+v", r)
+	}
+	if service.ran {
+		t.Fatal("an underived operation still reached the execution service")
+	}
+}
+
+// TestTheEntranceReportsAnUnboundWriteAsUnbound fixes the message the Studio
+// shows for a write with no executor: it is a refusal that names the state, not
+// an execution failure that would suggest the write was tried.
+func TestTheEntranceRefusesAnUnboundWrite(t *testing.T) {
+	// The reference workspace declares no write capability, so its derived
+	// writes carry no binding.
+	host, err := NewReadOnly([]string{referenceWorkspace(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Execution = &recordingExecution{}
+	r := host.ExecuteDerivedOperation("workspace-1", "order_entry", "order_entry.create.sales.order",
+		map[string]string{"sales.order.order_id": "1"})
+	if r.OK || r.Failure == nil || r.Failure.Code != "OPERATION_UNBOUND" {
+		t.Fatalf("an unbound write was answered: %+v", r)
+	}
+}
+
+// TestTheEntranceRequiresBothIdentifiers fixes the fail-closed argument check.
+func TestTheEntranceRequiresBothIdentifiers(t *testing.T) {
+	service := &recordingExecution{}
+	host := hostWithExecution(t, service)
+	for _, tc := range []struct{ app, operation string }{
+		{"", "ledger.create.sales.order"},
+		{"ledger", ""},
+		{"  ", "ledger.create.sales.order"},
+		{"ledger", "  "},
+	} {
+		r := host.ExecuteDerivedOperation("workspace-1", tc.app, tc.operation, nil)
+		if r.OK || r.Failure == nil || r.Failure.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("app=%q operation=%q: %+v", tc.app, tc.operation, r)
+		}
+	}
+}
+
+// TestTheEntranceKeepsTheWorkspaceAllowlist fixes that a write entrance does not
+// widen the roots the host accepted at startup.
+func TestTheEntranceKeepsTheWorkspaceAllowlist(t *testing.T) {
+	service := &recordingExecution{}
+	host := hostWithExecution(t, service)
+	for _, id := range []string{"workspace-2", "", "../workspace"} {
+		r := host.ExecuteDerivedOperation(id, "ledger", "ledger.create.sales.order", nil)
+		if r.OK || r.Failure == nil || r.Failure.Code != "WORKSPACE_NOT_ALLOWED" {
+			t.Fatalf("workspace %q was accepted: %+v", id, r)
+		}
+		if service.ran {
+			t.Fatal("a disallowed workspace still reached the execution service")
+		}
+	}
+}
+
+// TestTheEntranceDoesNotClaimAnEffectItCannotKnow fixes the failure shape: an
+// execution error is a technical failure whose effect is unknown, not a
+// business rejection and not a claim that nothing ran.
+func TestTheEntranceDoesNotClaimAnEffectItCannotKnow(t *testing.T) {
+	service := &recordingExecution{err: errors.New("connection lost mid-statement")}
+	host := hostWithExecution(t, service)
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
+		map[string]string{"sales.order.order_id": "1"})
+	if r.OK || r.Failure == nil {
+		t.Fatalf("an execution error was reported as success: %+v", r)
+	}
+	if r.Failure.Kind != "technical_failure" {
+		t.Fatalf("kind=%q, want technical_failure", r.Failure.Kind)
+	}
+	if !r.Failure.EffectUnknown {
+		t.Fatal("an execution error must report that its effect is unknown")
+	}
+}
