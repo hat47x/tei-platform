@@ -363,6 +363,15 @@ func main() {
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
 	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
 	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
+	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
+	catalogSearchCapabilityID := fs.String("capability-id", "", "plugin-catalog-search: match plugins declaring this capability id")
+	catalogSearchFeature := fs.String("plugin-feature", "", "plugin-catalog-search: match plugins declaring this environment feature")
+	catalogSearchProvider := fs.String("database-provider", "", "plugin-catalog-search: match plugins declaring this database provider")
+	catalogSearchPermissionKind := fs.String("permission-kind", "", "plugin-catalog-search: match plugins declaring a permission of this kind")
+	catalogSearchRuntime := fs.String("runtime", "", "plugin-catalog-search: match plugins declaring this runtime kind")
+	catalogSearchRequires := fs.String("requires-plugin", "", "plugin-catalog-search: match plugins that declare a dependency on this id")
+	catalogSearchTerm := fs.String("term", "", "plugin-catalog-search: case-insensitive substring over plugin and capability ids")
+	catalogSearchLimit := fs.Int("catalog-limit", 0, "plugin-catalog-search: cap the returned entries; 0 returns all")
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
@@ -433,6 +442,46 @@ func main() {
 	if command == "plugin-package-switch" {
 		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
 			*workspacePath, *worldPath, *environmentID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-catalog-search" {
+		code, err := pluginCatalogSearchJSON(os.Stdout, *workspacePath, *worldPath, plugin.CatalogSearchInput{
+			ID:               *pluginInventoryID,
+			Version:          *migrationVersion,
+			CapabilityKind:   *catalogSearchCapabilityKind,
+			CapabilityID:     *catalogSearchCapabilityID,
+			Feature:          *catalogSearchFeature,
+			DatabaseProvider: *catalogSearchProvider,
+			PermissionKind:   *catalogSearchPermissionKind,
+			Runtime:          *catalogSearchRuntime,
+			RequiresPlugin:   *catalogSearchRequires,
+			Text:             *catalogSearchTerm,
+			Limit:            *catalogSearchLimit,
+		}, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-conformance" {
+		// -current is shared with plugin-package-switch: both compare against a
+		// baseline package, and reusing the flag keeps one name for one meaning.
+		code, err := pluginPackageConformanceJSON(os.Stdout, *pluginPackageVerifyPath, *pluginPackageCurrentPath,
+			*workspacePath, *worldPath, *environmentID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-dependency-closure" {
+		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath,
+			*workspacePath, *worldPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}

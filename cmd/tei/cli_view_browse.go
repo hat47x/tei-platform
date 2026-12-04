@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"time"
@@ -204,7 +205,7 @@ func readBrowseRows(
 		// Pattern names one of them. Asking the others here would answer about
 		// attributes these rows do not have, and reporting them as decided
 		// would attach an answer to the wrong rows.
-		if reason := browseRuleNotAskedReason(rule, *resolved.Data, relation); reason != "" {
+		if reason := ruleNotAskedReason(rule, *resolved.Data, relation, "browse"); reason != "" {
 			if result.NotAsked == nil {
 				result.NotAsked = map[string]string{}
 			}
@@ -271,15 +272,17 @@ func browseRelation(data semantic.Data) semantic.Relation {
 	}
 }
 
-// browseRuleNotAskedReason says why a rule is not asked of the rows a browse
-// read returned, or "" when it can be asked.
+// ruleNotAskedReason says why a rule is not asked of the rows a read returned,
+// or "" when it can be asked. reader names the kind of read ("browse" or
+// "header-detail") for the reason text.
 //
 // The reader refuses a rule whose attribute is not an item of the rows being
-// read. That refusal is correct, but in a browse read it is not a failure of
-// the read: the Application may use rules about other Data. The rule is
-// reported as not asked with the reason, so the page never shows an answer
-// that belongs to different rows and never hides the rule either.
-func browseRuleNotAskedReason(rule semantic.Validation, data semantic.Data, relation semantic.Relation) string {
+// read. That refusal is correct, but it is not a failure of the read: the
+// Application may use rules about other Data, or about the rows of another
+// relation that another of its Patterns reads. The rule is reported as not
+// asked with the reason, so the page never shows an answer that belongs to
+// different rows and never hides the rule either.
+func ruleNotAskedReason(rule semantic.Validation, data semantic.Data, relation semantic.Relation, reader string) string {
 	attributes := map[core.CanonicalID]bool{}
 	for _, attribute := range data.Attributes {
 		attributes[attribute.ID] = true
@@ -294,15 +297,15 @@ func browseRuleNotAskedReason(rule semantic.Validation, data semantic.Data, rela
 	for _, attribute := range named {
 		if !attributes[attribute] {
 			return fmt.Sprintf(
-				"the rule is about %s, which is not an item of %s, the rows this browse Pattern lists; it is not asked here",
-				attribute, data.ID,
+				"the rule is about %s, which is not an item of %s, the rows this %s Pattern reads; it is not asked here",
+				attribute, data.ID, reader,
 			)
 		}
 	}
 	if rule.Relation != "" && rule.Relation != relation.ID {
 		return fmt.Sprintf(
-			"the rule is about the rows of relation %s, but this browse read returns the rows of %s; it is not asked here",
-			rule.Relation, relation.ID,
+			"the rule is about the rows of relation %s, but this %s read returns the rows of %s; it is not asked here",
+			rule.Relation, reader, relation.ID,
 		)
 	}
 	return ""
@@ -326,10 +329,16 @@ func browseRowsOf(mapped queryresult.MappedResult) []driver.ContractQueryRow {
 // browseQueryInputValues binds -input to the Query's declared inputs.
 //
 // Only the runtime representations this Browse path already binds are accepted:
-// a calendar day, a moment in time (both time.Time), and an integer. An
+// a calendar day, a moment in time (both time.Time), an integer, and a decimal
+// (kept as its decimal text). An
 // undeclared name, a missing value, or a value of another declared type is
 // refused before the Executor runs, so a Query is never handed a value its own
 // declaration did not name.
+// browseDecimalLiteral is a plain decimal: an optional sign, digits, and an
+// optional fraction. Exponents, spaces, and grouping separators are refused so
+// that the text the database reads is exactly the number the user wrote.
+var browseDecimalLiteral = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
 func browseQueryInputValues(q query.EmbeddedSQL, given map[string]string) (map[string]any, error) {
 	declared := map[string]core.CanonicalID{}
 	names := make([]string, 0, len(q.Inputs))
@@ -376,6 +385,15 @@ func browseQueryInputValues(q query.EmbeddedSQL, given map[string]string) (map[s
 				return nil, fmt.Errorf("-input %s must be an integer for type %s", name, typ)
 			}
 			values[name] = n
+		case "std.decimal":
+			// A decimal is passed as its decimal text, never as a binary
+			// float, so 0.1 stays 0.1 (plan/NOW.md: 十進数は文字で渡す). The
+			// database reads the text as the numeric type of the column it is
+			// compared with.
+			if !browseDecimalLiteral.MatchString(raw) {
+				return nil, fmt.Errorf("-input %s must be a decimal number such as 50 or -12.5 for type %s", name, typ)
+			}
+			values[name] = raw
 		default:
 			return nil, fmt.Errorf("-input %s has type %s, which this read does not bind", name, typ)
 		}
