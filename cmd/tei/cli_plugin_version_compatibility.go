@@ -21,7 +21,7 @@ func pluginVersionCompatibilityJSON(out io.Writer, packagePath string, extraArgs
 	}
 	raw, err := os.ReadFile(packagePath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-version-compatibility", err)
+		return resultInputLoadFailure(out, "plugin-version-compatibility", err)
 	}
 	verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: raw})
 	report := plugin.CheckVersionCompatibility(verification, plugin.HostVersionCapabilities())

@@ -4,9 +4,9 @@ import (
 	"fmt"
 
 	"tei/internal/core"
+	"tei/internal/decisiontable"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
-	"tei/internal/workspace"
 )
 
 // A decision table answers one question about one record. This file makes the
@@ -31,7 +31,7 @@ type DecisionRowInference struct {
 	// decision table.
 	Row int
 	// Inference is what the decision made of this row.
-	Inference workspace.DecisionInference
+	Inference decisiontable.DecisionInference
 }
 
 // DecisionRead is what applying one decision to the rows of a Detail established.
@@ -52,14 +52,14 @@ type DecisionRead struct {
 // the attribute the rows carry. An input with no item, and an item the rows do
 // not hold, are refused before any row is read. A decision over values the rows
 // do not carry would answer from nothing.
-func (d *Detail) ApplyDecision(table workspace.DecisionTable, itemOf map[string]core.CanonicalID) (DecisionRead, error) {
+func (d *Detail) ApplyDecision(table decisiontable.DecisionTable, itemOf map[string]core.CanonicalID) (DecisionRead, error) {
 	if table.HitPolicy == "" {
 		return DecisionRead{}, fmt.Errorf("decision %s states no hit policy", table.Operator)
 	}
 	if len(itemOf) != len(table.Inputs) {
 		return DecisionRead{}, fmt.Errorf("decision %s reads %d inputs, but %d items were named", table.Operator, len(table.Inputs), len(itemOf))
 	}
-	inputs := make(map[string]workspace.DecisionInput, len(table.Inputs))
+	inputs := make(map[string]decisiontable.DecisionInput, len(table.Inputs))
 	for _, input := range table.Inputs {
 		attribute, named := itemOf[input.Name]
 		if !named {
@@ -72,7 +72,7 @@ func (d *Detail) ApplyDecision(table workspace.DecisionTable, itemOf map[string]
 	}
 	out := DecisionRead{Decision: table.Operator, Coverage: d.coverage}
 	for index := range d.rows {
-		record := workspace.DecisionRecord{}
+		record := decisiontable.DecisionRecord{}
 		for _, input := range table.Inputs {
 			value, err := d.decisionValue(index, input, itemOf[input.Name])
 			if err != nil {
@@ -80,7 +80,7 @@ func (d *Detail) ApplyDecision(table workspace.DecisionTable, itemOf map[string]
 			}
 			record[input.Name] = value
 		}
-		inference, err := workspace.ApplyDecisionTable(table, record)
+		inference, err := decisiontable.ApplyDecisionTable(table, record)
 		if err != nil {
 			return DecisionRead{}, fmt.Errorf("row %d: %w", index, err)
 		}
@@ -90,33 +90,33 @@ func (d *Detail) ApplyDecision(table workspace.DecisionTable, itemOf map[string]
 }
 
 // decisionValue reads one input of one row as the value the decision wants.
-func (d *Detail) decisionValue(index int, input workspace.DecisionInput, attribute core.CanonicalID) (workspace.DecisionInputValue, error) {
+func (d *Detail) decisionValue(index int, input decisiontable.DecisionInput, attribute core.CanonicalID) (decisiontable.DecisionInputValue, error) {
 	value, held := d.rows[index].Attributes[attribute]
 	if !held {
-		return workspace.DecisionInputValue{State: workspace.DecisionValueNotFetched}, nil
+		return decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}, nil
 	}
 	if value == nil {
-		return workspace.DecisionInputValue{State: workspace.DecisionValueNull}, nil
+		return decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNull}, nil
 	}
 	switch input.Input.Type {
 	case semantic.OperatorInputNumber:
 		number, err := number(value)
 		if err != nil {
-			return workspace.DecisionInputValue{}, fmt.Errorf("input %s: %w", input.Name, err)
+			return decisiontable.DecisionInputValue{}, fmt.Errorf("input %s: %w", input.Name, err)
 		}
-		return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Number: number}, nil
+		return decisiontable.DecisionInputValue{State: decisiontable.DecisionValuePresent, Number: number}, nil
 	case semantic.OperatorInputText:
 		text, err := text(value)
 		if err != nil {
-			return workspace.DecisionInputValue{}, fmt.Errorf("input %s: %w", input.Name, err)
+			return decisiontable.DecisionInputValue{}, fmt.Errorf("input %s: %w", input.Name, err)
 		}
-		return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Text: text}, nil
+		return decisiontable.DecisionInputValue{State: decisiontable.DecisionValuePresent, Text: text}, nil
 	case semantic.OperatorInputTruth:
 		truth, err := truth(value)
 		if err != nil {
-			return workspace.DecisionInputValue{}, fmt.Errorf("input %s: %w", input.Name, err)
+			return decisiontable.DecisionInputValue{}, fmt.Errorf("input %s: %w", input.Name, err)
 		}
-		return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Truth: truth}, nil
+		return decisiontable.DecisionInputValue{State: decisiontable.DecisionValuePresent, Truth: truth}, nil
 	}
-	return workspace.DecisionInputValue{}, fmt.Errorf("input %s reads a %s, which a decision over the rows does not decide", input.Name, input.Input.Type)
+	return decisiontable.DecisionInputValue{}, fmt.Errorf("input %s reads a %s, which a decision over the rows does not decide", input.Name, input.Input.Type)
 }
