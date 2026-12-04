@@ -959,22 +959,29 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		// A driver that cannot report the count leaves the outcome unproven; the
+		// write itself did not fail, so this is not the missing-row answer either.
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
-	return updateMatchedRow(change, affected)
+	return s.updateMatchedRow(ctx, tx, change, affected, guard != "")
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
 // Drivers report the count separately from the statement's success, so a driver
-// that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
-// that matched nothing is a missing row.
-func updateMatchedRow(change EntityChange, affected int64) error {
+// that cannot answer is its own fault (SAVE_PG_WRITE_FAILED, decided by the
+// caller), and a statement that matched nothing is either a missing row or, when
+// the statement carried a guard, a stale expected state.
+//
+// It is a method with the transaction because telling "gone" from "changed" needs
+// a re-read inside the same transaction; a free function could not make that
+// distinction without a second connection, which would see a different snapshot.
+func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change EntityChange, affected int64, guarded bool) error {
 	if affected == 0 {
 		// With a guard, zero rows means either the row is gone or its stored value
 		// moved. Both are the caller's stale state, and the answer names which one
 		// the store can prove: it re-reads under the same transaction to tell them
 		// apart, because "gone" and "changed" lead to different caller actions.
-		if guard != "" {
+		if guarded {
 			return s.expectedStateConflict(ctx, tx, change)
 		}
 		return &SaveError{
@@ -1108,7 +1115,9 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		// A driver that cannot report the count leaves the outcome unproven; the
+		// write itself did not fail, so this is not the missing-row answer either.
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
 		return &SaveError{
