@@ -43,6 +43,7 @@ TEIは運用に関わる記録を持っている。それぞれは、その決�
 | 状態 | 何が分かっているか | 次の行動 | 理由 |
 | --- | --- | --- | --- |
 | `unknown` | 効果の実行が成功を報告したが、独立した観測が確認していない | `lookup-the-result` | 効果が残ったかは記録から確定しない。再送は成功した部分を二重にし、放棄は残った部分を失う |
+| `unknown` | 実行器が、宣言が述べていない操作を適用したと報告した | `lookup-the-result` | 宣言した範囲の外で何かが変わっている。記録がそう述べているのに完了と呼ばない |
 | `failed` | 試行が失敗した | `lookup-the-result` | 失敗は副作用の有無を語らない |
 | `blocked` | 前提を満たさず、何も試行していない | `investigate-the-precondition` | 照会する結果が存在しない |
 | `refused` | 権限判定が拒否した | `respect-the-refusal` | 拒否は系の正常な挙動である |
@@ -132,6 +133,7 @@ JSON Linesの4記録では、各イベントの行番号は**ファイル上の�
 | 壊れた行・形の違う行が報告され、それ以前の記録が残ること | 同上 |
 | 行番号が記録の並び順ではなく物理行であること（空行を含む記録・CRLF・末尾改行なし・壊れた行の手前） | `internal/opstimeline/timeline_test.go`、`internal/jsonl/numbered_test.go` |
 | 操作ログを配列として読み、アプリケーション・パターン・能力で引けること、適用の列挙なしを不明として扱うこと、壊れた配列を空と区別すること | `internal/opstimeline/operationlog_test.go` |
+| 宣言が述べていない操作を実行器が適用した記録を、業務上の結末があっても完了と呼ばないこと | 同上 |
 | `-operation-log`のCLI経路と、追加した識別子語彙の広告 | `cmd/tei/cli_operations_timeline_test.go` |
 | 結果不明が完了記録より優先されること、観測済みの効果が不明にならないこと | `internal/opstimeline/diagnose_test.go` |
 | 拒否が決定として報告されること、記録無しが成功にも異常なしにもならないこと | 同上 |

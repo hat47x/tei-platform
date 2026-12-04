@@ -52,6 +52,11 @@ const (
 	// business outcome. Which record it was is in the findings, because the two
 	// are different facts and saying "the run log" for both would misattribute
 	// the evidence.
+	//
+	// An operation whose executor applied operations the declaration does not
+	// describe is not completed, even when it returned a business outcome: the
+	// record itself names the change beyond the declared scope, and an operator
+	// has to know it before treating the operation as clean.
 	StateCompleted State = "completed"
 	// StateFailed means a recorded attempt failed. Side effects may or may not
 	// have landed, so it carries the same lookup-first advice as unknown unless
@@ -315,6 +320,18 @@ func operationFinding(event Event) (Finding, State) {
 			record.Request.Application, record.Request.Capability, record.Request.Pattern),
 	}
 	switch {
+	case len(record.Differences) > 0:
+		// The boundary compared what the declaration describes with what the
+		// executor said it applied, and found operations the declaration does not
+		// describe. That is not a business outcome: something changed beyond the
+		// declared scope, and the record is the only place that says so. Reporting
+		// it as completed would hide the very fact an operator needs.
+		finding.Observed = "unobserved"
+		finding.Claim += fmt.Sprintf(": the executor applied %d operation(s) the declaration does not describe", len(record.Differences))
+		for _, difference := range record.Differences {
+			finding.Claim += " [" + string(difference.Code) + ": " + difference.Message + "]"
+		}
+		return finding, StateUnknown
 	case record.AppliedUnobserved:
 		finding.Observed = "unobserved"
 		finding.Claim += ": the executor did not enumerate the operations it applied"
