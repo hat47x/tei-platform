@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"time"
 
@@ -94,7 +95,10 @@ func (r Resolver) ExecuteBrowseQuery(
 // this Browse path has an explicit mapping. An input's domain type declaration is
 // not authority to infer a Go value or coerce a string to a timestamp.
 //
-// In particular, std.datetime is a time.Time supplied by the caller. NULL,
+// In particular, std.datetime and std.date are a time.Time, std.integer is an
+// int64, and std.decimal is its decimal text, supplied by the caller. The
+// decimal and integer bindings were checked against real PostgreSQL rows (the
+// stock ledger's low-stock list, compared with a numeric column). NULL,
 // absent values and undeclared names are not silently interpreted as defaults.
 // The current Query/Input model does not declare optional or nullable inputs.
 // Other semantic types stay unsupported until their own type-specific contract
@@ -148,12 +152,32 @@ func validateBrowseQueryParameters(q query.EmbeddedSQL, parameters map[string]an
 			if _, ok := value.(time.Time); !ok {
 				return fmt.Errorf("Query %s input %s requires %s (time.Time)", q.ID, name, in.Type)
 			}
+		case "std.integer":
+			// A whole number crosses the boundary as int64, the value the CLI
+			// parses from -input. Other Go integer kinds and numeric text are
+			// refused rather than converted, so no caller-side guess decides
+			// what number the database compares with.
+			if _, ok := value.(int64); !ok {
+				return fmt.Errorf("Query %s input %s requires %s (int64)", q.ID, name, in.Type)
+			}
+		case "std.decimal":
+			// A decimal crosses the boundary as its decimal text, never as a
+			// binary float (plan/NOW.md: 十進数は文字で渡す). The text must be a
+			// plain decimal, so the database reads exactly the number given.
+			text, ok := value.(string)
+			if !ok || !decimalText.MatchString(text) {
+				return fmt.Errorf("Query %s input %s requires %s as decimal text such as 50 or -12.5", q.ID, name, in.Type)
+			}
 		default:
 			return fmt.Errorf("Query %s input %s has unsupported runtime binding for type %s", q.ID, name, in.Type)
 		}
 	}
 	return nil
 }
+
+// decimalText is a plain decimal: an optional sign, digits and an optional
+// fraction. Exponents, spaces and grouping separators are refused.
+var decimalText = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
 
 // RelationQueryResultは、Executorが観測したraw resultと、Canonical Relation Queryの明示mappingを
 // 適用した結果を分けて保持する。

@@ -161,6 +161,112 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 **実装中に捕捉した誤り**：期限ちょうどを期限切れと期待する試験を書いたが、30秒のskewの内側なので実装が正しく受理した。**試験側の期待が誤り**であり、実装は変えずに試験を直し、skewの境界ちょうどを別途固定した。
 
+### 3.6 JWS署名検証 — `oidcjws/verify.go`
+
+`oidcclaim` はclaimの意味を照合するが、署名は検証しない。`oidcjws` は「そのclaimが主張された発行者の鍵で署名されているか」だけを確かめる。二つを一つの関数にまとめないのは、署名の失敗とclaimの不一致で、利用者・運用者へ伝える意味も調べる場所も違うためである。呼出順は `Parse` → `Verify`（署名）→ `oidcclaim.Verify`（claim）。
+
+| 規則 | 内容 | 何を防ぐか |
+| --- | --- | --- |
+| 受理するalg | `RS256/384/512`・`ES256/384/512`・`EdDSA` の7つだけ | `none`・`HS256`・`PS256` を拒否。alg confusion |
+| algの選択 | 対応表はパッケージが持ち、呼出側から変えられない | 呼出側の設定で弱いalgを有効化する |
+| `kid` | 完全一致。空`kid`の鍵を`kid`付きトークンへ適用しない | 鍵の取り違え |
+| `kid`一致・`alg`不一致 | 署名を試さず `ReasonKeyAlgMismatch` で拒否 | 署名方式の取り違え |
+| `crit` | 一つでもあれば拒否（どの拡張も理解しない） | 理解できない拡張を無視して意味を変える |
+| ECDSAの曲線 | algと曲線の対応を検証（ES256はP-256のみ） | ハッシュ長と曲線の不整合 |
+| 鍵の型 | algと型が合わなければ `ReasonKeyTypeMismatch` | 型違いを「署名不一致」に丸める |
+
+**拒否と実行エラーを分ける。** 鍵集合が空なのは配備の不備（実行エラー）であり、トークンの拒否ではない。
+
+**変異試験で見つけた試験の穴。** RSAの署名検証を無効化する変異（`err != nil && false`）を入れても**全試験が通った**。RSAの「署名が合わない」経路を試験していなかったためである。`TestVerifyRejectsABadRSASignature` と `TestVerifyRejectsABadECDSASignature` を足した後、同じ変異が試験で捕捉されることを確認した。**署名検証の試験は、正しい署名が通ることと壊れた署名が落ちることを対で持たなければ意味がない** — 片方だけでは、検証を丸ごと外しても緑になる。これは本スライスで最も重要な発見である。
+
+### 3.7 一つの入口への固定 — `oidclogin/verify.go`
+
+`oidcjws`（署名）と `oidcclaim`（claim）は別々の問いに答えるが、**呼出側が順序を誤ると意味が壊れる**。claimだけを照合して署名を飛ばすと、攻撃者が任意の `iss` / `sub` を名乗れる。`oidclogin.Verify` はその順序を一箇所に閉じ込める。
+
+```
+1. oidcjws.Parse      — 形式を読む（署名はまだ見ない）
+2. oidcjws.Verify     — 署名を検証する
+3. oidcclaim.Verify   — claimを期待値と照合する
+```
+
+2を飛ばして3だけを行う経路は、このパッケージには無い。
+
+| 保証 | 内容 |
+| --- | --- |
+| 順序 | 呼出側は順序を選べない。署名を通っていないclaimは照合に到達しない |
+| ペイロード | 署名が覆ったbyte列をclaim照合に渡す。署名後のpayload差し替えを拒否する |
+| エラー分類 | `IsRejection` で認証失敗と配備の不備を分ける。`RejectionCode` はログ・監査だけに使い、利用者へ返さない |
+
+**変異試験。** 署名検証の呼出しを無効化する変異（`err != nil && false`）を入れると、**三つの試験が独立に落ちる**：信頼されない鍵での署名、`alg=none`、payload差し替え。順序の保持を一つの試験ではなく複数の角度から支えている。
+
+**残る結合の未確認**：この入口はまだ実HTTP経路へ接続していない。Session・Cookie・CSRFを伴う実際の要求で、この関数が呼ばれることは**NOT RUN**（#1043）。
+
+### 3.8 実HTTP要求への接続 — `web-composition/go-host/token_session.go`
+
+`TokenSessionVerifier` は、`oidclogin.Verify` を Host の `VerifySession` 境界へ接続する。**署名→claim の順序が、ライブラリの内部事情ではなく、実際のHTTP要求の性質になる場所**である。
+
+要求が何を送っても、Hostが受け取る `Principal` は「設定された鍵で署名が検証でき、かつclaimが配備の期待に合った」場合にしか存在しない。この関数には、署名を通らずにclaimを読む経路が無い（`oidclogin` の契約であり、この適配はそこへ回り道を足さない）。
+
+| 保証 | 内容 |
+| --- | --- |
+| ヘッダー | 一つの固定ヘッダーだけを読む。Host設定であり、ブラウザから変えられない |
+| 重複ヘッダー | 二つの値があれば拒否する。先着を黙って採ると、呼出側の混乱や探りを見逃す |
+| 欠落・空・空白 | すべて未認証。既定の主体へ落とさない |
+| Principal | claim から作らない。呼出側の対応付けが返した値だけを使い、空なら拒否する |
+| Session | 持たない。毎要求で検証し直すので、失効させる状態が無い |
+| エラー | トークンを含めない（部分文字列も含めない） |
+
+**Hostとの関係**：`TokenSessionVerifier` は Host の `Providers` 照合を置き換えない。検証済みでも、そのルートが許可しないProviderなら Host が401で拒否する（`TestTokenSessionVerifierDoesNotBypassTheHostIssuerCheck`）。
+
+**独立Expected**（`token_session_test.go`）：正常1、誤署名1、claim不一致3、ヘッダー形状5、対応付け不能2、構成不備4、**実Hostでの縦断1**（正常トークンは202でAction到達・監査`completed`、誤署名は401でAction未実行・監査`rejected`）、Provider不一致1、Sessionキャッシュ無し1、トークン非漏洩1。
+
+**未確認**：Cookie・CSRFは依然として合成（`VerifyCSRF` はテスト用関数）。実ブラウザ、実IdPのトークン、実Sessionストアは**NOT RUN**。#1043 のOwner。
+
+### 3.9 B2Cの一連の経路 — `web-composition/go-host/consumer_handler.go`
+
+`ConsumerHandler` はB2Cの読み取りを**一つのHTTPハンドラ**にする。
+
+```
+IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope → 読み取り
+```
+
+順序を呼出側が入れ替えられないことが要点である。トークンはLinkを読む前に検証され、Linkはこれがprincipal-onlyの消費者かを決め、Ownerが行・列を決める。各段は部分的な主体を後段へ渡さず、要求ごと拒否する。
+
+| 保証 | 内容 |
+| --- | --- |
+| 順序 | 未検証のトークンではLinkもOwnerも呼ばれない（`TestConsumerHandlerStopsAtAnUnverifiedToken` がストア読取り回数とOwner呼出回数を数える） |
+| B2Bの拒否 | `business-subject` の結び付けは実行エラーで拒否し、Ownerを呼ばない。消費者経路が業務権限を配らない |
+| 応答の不可視性 | 未認証も「Linkが無い」も**同じ403**。区別するとトークンが有効だと確認できてしまう。区別は監査にだけ残す |
+| 構成 | `Validate()` が起動時に欠落を見つける。`OwnerScope` と `Body` を欠くハンドラは既定で動かない |
+| Session | 持たない。毎要求で検証するので失効させる状態が無い（`TestConsumerHandlerReVerifiesEveryRequest`） |
+
+**独立Expected**（`consumer_handler_test.go`）：鎖の正常1、未検証トークンでLink/Owner/Bodyが動かない1、business-subject拒否1、二種の拒否が同一statusで監査だけ異なる1、構成不備7、Owner拒否1、失効1。
+
+**未確認**：これは `httptest` と合成のトークン・合成のOwnerによる試験である。実ブラウザ、実IdPのトークン、実DBの行・列Scope、Cookie/CSRFは**NOT RUN**（#1043 / #1656 / #2516）。
+
+### 3.10 認可subjectと組織Personの橋 — `personlink/link.go`
+
+`identitylink` は外部IdPの主体とアプリのprincipalを結ぶ。しかし組織モデルの **Person は業務上の人物**であり、その二つは別の識別子である。**氏名・メール・従業員番号・部署コードの一致から Person を同定してはならない**（同名の別人、退職→再入社での番号再利用、複数アカウント）。
+
+`personlink` は**「同じ人物だ」と誰かが決定した記録**だけを扱う。
+
+| 識別子 | 誰が決めるか | この層での扱い |
+| --- | --- | --- |
+| 外部IdPの主体（`iss`+`sub`） | IdP | 扱わない（`identitylink`） |
+| アプリのprincipal | Hostの対応付け | 扱わない |
+| 認可subject | 既存の認可Store | **この層の鍵** |
+| 組織のPerson | 組織モデルのOwner | **この層が返す値** |
+
+**この層が決めないこと**：所属（Membership）・役職・権限の導出、認可、認証、Personの存在確認。Person へ結び付いたことは、その人物の所属や権限を決めない。この層は Person 識別子を渡すだけで、組織モデルを読むのは別のOwnerである。
+
+**`SubjectFromIdentityLink` は写しであって同定ではない。** `business-subject` の結び付けが返した `SubjectID` を認可subjectとして写せるだけで、`principal-only` は拒否する。**Identity Link があることは、Person が決まったことを意味しない**（`TestIdentityLinkAloneDoesNotResolveAPerson` がその分離を固定する）。
+
+不変条件は `identitylink` と同じ形にした：一意性（二つは `ErrAmbiguousPerson`）、不在・失効・期限切れを区別しない一つの拒否、保存先障害は実行エラー、作成・取り消しは `Actor` と `Basis` を要求、`Actor == Subject.ID` を拒否、`NotAfter` ちょうどは失効。
+
+**独立Expected**（`link_test.go`、13件）：Person識別子だけを返す1、不在/失効/期限3種の同一拒否1、複数現行の拒否と片方失効での一意化1、別Subjectを返す保存先1、不完全入力7、保存先障害1、決定の記録1、未決定要求の拒否8、重複拒否1、取り消しの冪等1、取り消しの未決定拒否5、写しの条件1、Identity LinkだけではPersonが決まらない1。
+
+**未確認**：永続化（PostgreSQL 1表）、組織モデルの実Dataとの照合、HRシステムからの同期、実DB・実Host経路は**NOT RUN**。#2386 のOwner。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -191,7 +297,8 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 ## 5. 未確認・未実装（NOT RUN / NOT ACCEPTED）
 
-- **署名検証**、JWKSの取得・更新・失効、Discovery、Authorization Code + PKCE、state/nonce、redirect URI。`oidcclaim`（§3.5）は**claimの照合だけ**を行い、署名を検証しない。**実IdPは未接続**。
+- **JWKSの取得・更新・失効伝播**、Discovery、Authorization Code + PKCE、state/nonce、redirect URI。署名検証は`oidcjws`（§3.6）で実装したが、**鍵集合は配備が与える**。JWKSから自動取得しない。**実IdPは未接続**。
+- **鍵が現在Trustされているかの判断**。`oidcjws` は署名が正しいことだけを言い、鍵の採用可否は呼出側のPolicyが決める。鍵の失効・更新の猶予は [#5840](https://github.com/hat47x/tei-platform/issues/5840) のOwner。
 - SAML Assertionの署名・Audience・Recipient・InResponseTo・Replay検証。**未実装**。
 - 実Directory（AD/LDAP/Graph/SCIM/HR）からの結び付け同期、同期遅延の上限、削除の伝播。**未実装**（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。
 - 結び付けの**永続化**。`postgres.Provider`（1表＋部分一意索引＋CHECK制約）を追加し、**実PostgreSQL 16のCIで6件PASSした**（§3.4）。ただし単一プロセス・使い捨てスキーマ・1Hostの実行であり、複数Host間の排他、配備の移行手順への組み込み、長期運用での索引保守は**NOT RUN**。
@@ -207,6 +314,7 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 ## 6. 次の最小差分
 
 1. **B2B**: `Ledger` をPostgreSQL 1表へ写す。三つ組の一意制約（`revoked = false` の部分一意索引）、`revoked`/`not_after`、作成・取り消しの単一トランザクション。解決のTestは既にあるので、保存先のConformanceだけを足す。
-2. **B2C**: `ConsumerRoute` を実HTTP経路へ1本だけ接続する。Hostのセッション検証から `ConsumerRoute.Read` を呼び、Ownerのscopeコールバックに [#1656](https://github.com/hat47x/tei-platform/issues/1656) の行・列Scopeを渡す。合成のOwnerではなく実ProviderのReadへ繋ぐ。**まだ未接続**。
-3. **外部IdP**: OIDC RP 1方式を選び、Issuer/JWKS/exp/aud/azpの負例（#3412 AP-03）を合成ではなく実IdPで確認する。ここで初めて `Issuer` が「検証済み」の意味を持つ。
-4. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。
+2. **B2C**: `ConsumerRoute.Read` は `ConsumerHandler` で実HTTP経路へ接続した（§3.9）。次は Owner の scope を実DBの行・列Scope（[#1656](https://github.com/hat47x/tei-platform/issues/1656)）へ繋ぎ、合成のOwnerを実ProviderのReadへ置き換える。**まだ未接続**。
+3. **外部IdP**: 実IdP（またはローカルOSS IdP）で #3412 AP-03 の負例を確認する。JWKSの取得と鍵更新は `oidcjws` の鍵集合を差し替える形で接続する。ここで初めて `Issuer` が「実際に検証された」意味を持つ。
+4. **Cookie/CSRF**: `VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数。#1043。
+5. **組織連携**: `personlink`（§3.10）で認可subject→Personの橋を置いた。次は (a) 永続化を `identitylink/postgres` と同じ形で足す、(b) 解決した `person_id` を `reference/org-headless-workspace` の実Dataと照合して実在を確かめる、(c) 人事の所属をこの結び付きから導出しないことを実Source 1件で固定する。所属は Person の先にある既存認可の判断であり、どちらのlink層も所属を持たない。**まだ未接続**。

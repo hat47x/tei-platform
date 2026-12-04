@@ -67,7 +67,7 @@ go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
   -out <dir>
 ```
 
-**`-workspace` は例の作業領域を指します。** 以前ここは `reference/workspace` と書かれていましたが、その作業領域は `etl.order_row` を宣言していないため `Data "etl.order_row" is not defined` で失敗します。読み取る意味は例の作業領域にあります。
+**`-workspace` は例の作業領域を指します。** 2026-12-03 までここは `reference/workspace` と書かれていましたが、その作業領域は `etl.order_row` を宣言していないため `Data "etl.order_row" is not defined` で失敗します。
 
 ```text
 go test ./tools/reference-etl-batch-slice -count=1

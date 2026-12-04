@@ -1,7 +1,7 @@
 # 設計情報の並行編集：三方向マージと共同編集の設計
 
-- 状態：**設計と実装の一角（`tei three-element merge`）。** 並行編集の書き込み・統合・レビューはまだ一部で、下の「まだ無いもの」に分けて書く。
-- 更新日：2026-12-02
+- 状態：**設計と実装の一角。** 意味的差分（`diff`）と三方向マージ（`merge`）は main に統合済み。変更履歴（`history`）と複数レビューの集約（`review-aggregate`）は設計・実装済みで PR レビュー中（[#6785](https://github.com/hat47x/tei-platform/pull/6785)・[#6807](https://github.com/hat47x/tei-platform/pull/6807)）。並行編集の**書き込み**はまだ一部で、下の「まだ無いもの」に分けて書く。
+- 更新日：2026-12-03
 - 対象Issue：[#2505](https://github.com/hat47x/tei-platform/issues/2505)（版間の意味対応と多粒度Coverage）、[#4558](https://github.com/hat47x/tei-platform/issues/4558)（編集の現在資格）、[#4533](https://github.com/hat47x/tei-platform/issues/4533)（逆編集の安全性）、[#5859](https://github.com/hat47x/tei-platform/issues/5859)（同一文書の複数ビューと未保存編集）、[#1124](https://github.com/hat47x/tei-platform/issues/1124)（Modeler）
 - 関連設計：[`HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md`](../design/HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md)、[`THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md`](../design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)、[`CLI_JSON_OUTPUT_CONTRACT_2026-10.md`](../design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
 
@@ -13,9 +13,9 @@
 | --- | --- | --- |
 | 二つのモデルの**意味上の差**は何か | `threeelement.DiffModels`（`tei three-element diff`） | 動く（読取り専用・合成試験のみ。実Source編集との接続は未実装） |
 | 二つの並行編集を**一緒にできるか** | `threeelement.MergeModels`（`tei three-element merge`） | 動く（今回追加。合成モデル文書のみ） |
-| ある要素の**変更履歴**は何か | Source Indexの版・`sourceindex.Revision`、`documentdraft`の再照合 | 一部（版の識別と再照合はある。履歴の保存・列挙は未実装） |
+| ある要素の**変更履歴**は何か | `threeelement.BuildHistory`（`tei three-element history`）と Source Index の版・再照合 | 一部（版の列から識別子ごとの履歴を作る経路は実装済み（PR #6785）。**履歴の保存・列挙は未実装**） |
 | 誰の編集が**現在の書き込み資格**を持つか | [#4558](https://github.com/hat47x/tei-platform/issues/4558)、`source_accept_lock.go`の協調ロック | 一部（協調するAccept間だけ。協調しないWriterの検出は保証しない） |
-| 複数のAI／人間の**レビュー**をどう集約するか | `reacandidate.ReviewPacket`（提案のレビュー面）、既存Acceptance | 一部（提案のレビュー面はある。複数レビューの集約と決着は未実装） |
+| 複数のAI／人間の**レビュー**をどう集約するか | `threeelement.AggregateReviews`（`tei three-element review-aggregate`）と既存Acceptance | 一部（マージの競合識別子に対する集約は実装済み（PR #6807）。**誰がレビューできるかの権限と、集約結果の適用は未実装**） |
 | どの版から**次の成果物**を作るか | Build Intent／`tei.authoring/v1`、Stage1→Stage2 | 一部（版の識別はある。並行編集の統合後の版を入力にする経路は未検証） |
 
 本設計は、上の表の上二段（差分とマージ）を同じ語彙・同じ独立Expectedの規律で揃え、残り四段への接続点を名指す。新しいHost、Task Registry、Meaning Store、Approval Engine、Agent Loopは作らない。
@@ -66,12 +66,14 @@
 
 ## 5. まだ無いもの（状態）
 
-- **未実装**：変更履歴の保存・列挙、複数レビューの集約、`merged`を正本へ書く経路、実Sourceからの`-base`／`-ours`／`-theirs`の自動解決。
-- **試験だけ**：マージ規則（合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
-- **動く**：`tei three-element merge`のCLI応答（モデル文書三つを入力にする経路）、`diff`の既存経路、自己記述fixtureへの反映。
+- **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
+- **PRレビュー中**：変更履歴（[#6785](https://github.com/hat47x/tei-platform/pull/6785)）、複数レビューの集約（[#6807](https://github.com/hat47x/tei-platform/pull/6807)）。どちらも独立ExpectedとCLIの応答まで実装済みで、mainへの統合待ち。
+- **試験だけ**：マージ規則・履歴・集約（いずれも合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
+- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。
 
 ## 6. 次の変更
 
-1. マージ結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。
-2. 識別子ごとの変更履歴の最小形式を決め、`resolutions`から記録を起こす一経路を実装する。受理された版だけを履歴にする境界を独立Expectedで固定する。
-3. 複数レビューの集約は、既存`ReviewPacket`に新しい欄を足すのではなく、レビュー結果を既存Acceptanceの入力へ写す経路として設計する。
+1. マージ結果と集約結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。
+2. 変更履歴の**保存と列挙**を、既存のSource Index・`documentdraft`の再照合と重複しない一経路として設計する。受理された版だけを履歴にする境界を独立Expectedで固定する。
+3. レビューの**権限**（誰がどのロールで答えられるか）と、**集約結果を既存Acceptanceの入力へ写す**経路を設計する。`ReviewPacket`に新しい欄を足すのではなく、既存の受理の入口へ寄せる。
+4. **並行する書き込み**の側（[#4558](https://github.com/hat47x/tei-platform/issues/4558)の現在資格、`source_accept_lock.go`の協調ロック）と上の三つを、一つの合成試験で結ぶ。統合・レビューだけが揃っても、書き込みの競合を拒否できなければ「並行編集に対応した」とは言えない。

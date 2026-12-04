@@ -1,0 +1,6 @@
+namespace change_me
+
+data Example {
+    attribute exampleId type std.identifier
+    attribute name type std.text
+}

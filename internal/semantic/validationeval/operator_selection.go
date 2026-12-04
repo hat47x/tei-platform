@@ -648,6 +648,105 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.day.not-after decides "the value's day is not after the
+			// cut-off's day". It is the upper bound of the same comparison
+			// tei.day.not-before states at the lower end, and the day is read
+			// as a day: the reader reports which day each attribute holds and
+			// this implementation compares the two, never the decimal reader,
+			// where `2026-04-01` would not be a value anyone wrote.
+			//
+			// The two days are the same day when the rule's subject and its
+			// cut-off name the same attribute; the answer is then that the day
+			// is not after itself, which holds.
+			//
+			// A cut-off that holds no day is read as `open`, meaning "no
+			// cut-off was set", only when the declaration (or the rule) states
+			// `absent as open`. An open cut-off constrains nothing, so the rule
+			// holds. The name means the same thing for both bounds — nothing is
+			// imposed — but the day it denotes has to be the far end for this
+			// direction: the earliest possible day closes a lower bound and
+			// leaves an upper one empty, so an open cut-off reads as the last
+			// day the calendar allows rather than the first (absentOpenCutoff).
+			ID:          "tei.day.not-after",
+			Input:       semantic.OperatorInputDate,
+			AbsentValue: absentOpenCutoff,
+			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
+				value, ok := values["value"]
+				if !ok || value.Date == nil {
+					return false, fmt.Errorf("not-after reads an input named \"value\" as a calendar day; the rule supplied no day")
+				}
+				cutoff, ok := values["cutoff"]
+				if !ok || cutoff.Date == nil {
+					return false, fmt.Errorf("not-after reads an input named \"cutoff\" as a calendar day; the rule supplied no day")
+				}
+				return value.Date.Compare(*cutoff.Date) <= 0, nil
+			},
+		},
+		{
+			// tei.day.every-not-after decides "every row's day is not after the
+			// cut-off's day". It is the row form of tei.day.not-after: the same
+			// two days, asked of every row of a relation instead of one record.
+			//
+			// The cut-off may be a column of the rows or one constant for the
+			// whole relation; either way every row is compared against its own
+			// cut-off, and one row after its own cut-off is the counterexample
+			// the declaration's `refutes on some rows` is about.
+			//
+			// A row whose day or cut-off was not read, or holds no value,
+			// answers TriMaybe, so the evaluator reports that row's own reason
+			// instead of reading it as a day this implementation invented. The
+			// rows are all looked at before such a row decides the answer: a
+			// counterexample that was seen is a counterexample however many
+			// rows around it were not read (decision section 8).
+			ID:          "tei.day.every-not-after",
+			Input:       semantic.OperatorInputDate,
+			AbsentValue: absentOpenCutoff,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-not-after reads an input named \"value\"; the rule supplied no value input")
+				}
+				cutoffs, ok := rows["cutoff"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("every-not-after reads an input named \"cutoff\"; the rule supplied no cutoff input")
+				}
+				if len(values) != len(cutoffs) {
+					// Both inputs are columns of the same rows, so they must be
+					// the same length. Comparing a short column against a long
+					// one would compare rows that do not belong together.
+					return TriMaybe, fmt.Errorf("every-not-after reads %d value rows and %d cutoff rows; both are columns of the same rows", len(values), len(cutoffs))
+				}
+				// A row the reader reports as present without a value is a
+				// contract violation, not a value that was absent. It is checked
+				// for every row before any row is compared: a known
+				// counterexample must not hide a violation the reader made
+				// (decision section 8.1).
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("every-not-after reads row %d as present without a day", index)
+					}
+					if cutoffs[index].State == ValuePresent && cutoffs[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("every-not-after reads row %d as present without a cutoff day", index)
+					}
+				}
+				unreadable := false
+				for index := range values {
+					value, cutoff := values[index], cutoffs[index]
+					if value.State != ValuePresent || cutoff.State != ValuePresent {
+						unreadable = true
+						continue
+					}
+					if value.Value.Date.Compare(*cutoff.Value.Date) > 0 {
+						return TriNo, nil
+					}
+				}
+				if unreadable {
+					return TriMaybe, nil
+				}
+				return TriYes, nil
+			},
+		},
+		{
 			ID:    "tei.text.non-empty",
 			Input: semantic.OperatorInputText,
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
@@ -1049,22 +1148,56 @@ func BuiltinImplementations() []NamedImplementation {
 				if !ok {
 					return TriMaybe, fmt.Errorf("every-present reads an input named \"value\"; the rule supplied no value input")
 				}
-				unread := false
+				answers := make([]Tri, 0, len(column))
 				for _, row := range column {
 					switch row.State {
 					case ValueNull:
-						return TriNo, nil
+						answers = append(answers, TriNo)
 					case ValueNotFetched:
-						unread = true
+						answers = append(answers, TriMaybe)
 					case ValuePresent:
+						answers = append(answers, TriYes)
 					default:
 						return TriMaybe, fmt.Errorf("every-present reads whether a row holds a value; the reader reported the unknown state %q", row.State)
 					}
 				}
-				if unread {
-					return TriMaybe, nil
+				return TriFold(TriYes, TriAnd, answers), nil
+			},
+		},
+		{
+			// tei.presence.some-present decides "some row of the relation holds
+			// a value". It is the existential dual of every-present: one row
+			// that holds a value is a witness and settles the rule, and a row
+			// nobody read leaves the answer unknown unless a witness was
+			// already seen (decision section 16, and the duality
+			// ∃x.P ≡ ¬∀x.¬P read on the three-valued answers).
+			//
+			// The fold is the disjunction: TriYes as soon as one row holds a
+			// value, TriNo only when every row was read and none holds one.
+			// The empty relation refutes "some row holds", which is why the
+			// identity is TriNo and why this operator's empty-relation answer
+			// is the opposite of every-present's.
+			ID:    "tei.presence.some-present",
+			Input: semantic.OperatorInputPresence,
+			PresenceRows: func(rows map[string][]PresenceReading) (Tri, error) {
+				column, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-present reads an input named \"value\"; the rule supplied no value input")
 				}
-				return TriYes, nil
+				answers := make([]Tri, 0, len(column))
+				for _, row := range column {
+					switch row.State {
+					case ValuePresent:
+						answers = append(answers, TriYes)
+					case ValueNotFetched:
+						answers = append(answers, TriMaybe)
+					case ValueNull:
+						answers = append(answers, TriNo)
+					default:
+						return TriMaybe, fmt.Errorf("some-present reads whether a row holds a value; the reader reported the unknown state %q", row.State)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
 			},
 		},
 	}
@@ -1229,6 +1362,25 @@ func absentOpenDeadline(mapping string) (*semantic.OperatorValue, bool) {
 		return nil, false
 	}
 	day, err := semantic.ParseCalendarDate("0001-01-01")
+	if err != nil {
+		return nil, false
+	}
+	return &semantic.OperatorValue{Date: &day}, true
+}
+
+// absentOpenCutoff reads the name `open` as "no cut-off was set" for an upper
+// bound. The name means the same thing as it does for tei.day.not-before — the
+// declaration imposes nothing — but the day it denotes has to be the far end
+// for the direction being asked. absentOpenDeadline reads the earliest possible
+// day, which leaves a lower bound empty; using it for an upper bound would make
+// every day after it a counterexample, so an open cut-off would reject the
+// reading it is meant to allow. The largest day this repository's calendar can
+// carry is therefore the value, and no day a reader reports is after it.
+func absentOpenCutoff(mapping string) (*semantic.OperatorValue, bool) {
+	if mapping != "open" {
+		return nil, false
+	}
+	day, err := semantic.ParseCalendarDate("9999-12-31")
 	if err != nil {
 		return nil, false
 	}
