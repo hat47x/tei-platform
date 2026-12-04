@@ -89,22 +89,43 @@ func TestReferenceDialogueUIKeepsTheChannelsApart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the voice index: %v", err)
 	}
-	var naturalPhrase string
+	// The two channels publish different sentences for the same operation:
+	// measured on the reference workspace, natural-language says
+	// "school.class の一覧を表示する" where voice says "school.class の一覧".
+	// Matching one channel against the other index must therefore fail, and
+	// the failure must be a refusal rather than a wrong match.
+	naturalByOp := map[string]string{}
 	for _, entry := range natural.Entries {
 		if entry.PhraseDerived {
-			naturalPhrase = entry.Phrase
-			break
+			naturalByOp[entry.Operation] = entry.Phrase
 		}
 	}
-	if naturalPhrase == "" {
-		t.Fatal("the natural-language channel published no phrase")
+	voiceByOp := map[string]string{}
+	for _, entry := range voice.Entries {
+		if entry.PhraseDerived {
+			voiceByOp[entry.Operation] = entry.Phrase
+		}
 	}
-	// The same phrase belongs to the other channel only if that channel
-	// published it too; the point is that matching is against one index.
-	if _, err := matchUtterance(voice, naturalPhrase); err != nil {
-		return // refusing it is correct
+	shared := 0
+	for operation, naturalPhrase := range naturalByOp {
+		voicePhrase, ok := voiceByOp[operation]
+		if !ok {
+			continue
+		}
+		shared++
+		if naturalPhrase == voicePhrase {
+			t.Fatalf("%s publishes the same sentence on both channels: %q", operation, naturalPhrase)
+		}
+		// The natural-language sentence is not in the voice index, so matching
+		// it there is a refusal, not a match to a different operation.
+		if matched, err := matchUtterance(voice, naturalPhrase); err == nil {
+			t.Fatalf("the voice index matched the natural-language sentence %q to %s",
+				naturalPhrase, matched.Operation)
+		}
 	}
-	t.Logf("the voice channel publishes the same phrase %q; channels are matched separately", naturalPhrase)
+	if shared == 0 {
+		t.Fatal("the two channels share no operation; the test proves nothing")
+	}
 }
 
 // parseAnswers is strict: a pair without "=" is an argument error, and one slot
