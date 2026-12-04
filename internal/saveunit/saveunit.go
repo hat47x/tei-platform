@@ -46,6 +46,13 @@ type EntityChange struct {
 	Fields    PatchSet
 	Relations []RelationChange
 	Children  []EntityChange
+	// ExpectedState is the stored value the caller read before this change, for
+	// the attributes it names. A store that can compare inside the same
+	// transaction must refuse the change when the stored value differs, so a
+	// concurrent change is a business conflict rather than a silent overwrite.
+	// An empty map means the caller stated no expectation; the store must not
+	// read that as "match anything is fine" and must not invent a comparison.
+	ExpectedState map[core.CanonicalID]string
 }
 
 // RelationChange describes an edge that must be applied with the parent.
