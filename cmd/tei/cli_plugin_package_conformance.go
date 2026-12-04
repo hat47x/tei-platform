@@ -38,7 +38,7 @@ func pluginPackageConformanceJSON(
 	}
 	raw, err := os.ReadFile(packagePath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-package-conformance", err)
+		return resultInputLoadFailure(out, "plugin-package-conformance", err)
 	}
 	// The current package is optional: a first-time adopter has no baseline, and
 	// the report names the comparison stage as not applicable rather than
@@ -47,7 +47,7 @@ func pluginPackageConformanceJSON(
 	if currentPath != "" {
 		currentRaw, readErr := os.ReadFile(currentPath)
 		if readErr != nil {
-			return resultLoadFailure(out, "plugin-package-conformance", readErr)
+			return resultInputLoadFailure(out, "plugin-package-conformance", readErr)
 		}
 		current := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{Bytes: currentRaw})
 		currentPackage = &current
