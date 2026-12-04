@@ -42,6 +42,14 @@ rule stock.stock_item.on_hand_non_negative:
 | `stock_ledger.warehouse_stock` | `stock.warehouse.stock`（在庫行） | 手持ちの非負、SKU の一意 |
 | `stock_ledger.warehouse_movements` | `stock.warehouse.movements`（入出庫） | 数量は正、入出庫日は棚卸基準日より後でない |
 
+一覧（browse Pattern）も一つ持つ。
+
+| Pattern | 読む行 | 入力 |
+| --- | --- | --- |
+| `stock_ledger.low_stock` | 全倉庫の在庫行のうち、手持ちが `below` 未満のもの。手持ちの少ない順（同じなら主キー順） | `below`（`std.decimal`、例 `-input below=50`） |
+
+一覧は Query が選んだ行なので、被覆は常に `partial` である。行ごとの規則（手持ちの非負）は答え、倉庫ごとの SKU の一意は一覧から決められないので `notAsked` に入る。
+
 Application が使う規則のうち、読んだ行についての規則だけを答える。ほかの規則は答えず、`notAsked` に理由を付けて返す（`-format text` では `not-asked`、`-format html` では「尋ねなかった規則」）。たとえば在庫行の読取りでは、入出庫の2規則が `notAsked` に入る。
 
 `tei validate` が `HEADER_DETAIL_BINDING_RULE_OTHER_RELATION` を出すのは、関係についての規則を、Application のどの header-detail Binding も読まない場合だけである。その規則はどの読取りからも答えられないためである。
@@ -117,4 +125,4 @@ DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `
 - **一覧（browse Pattern）の実DB読み取り**: 解消した（#6817）。`tei view -environment` が browse Pattern も読む。
 - **Relation Storage の列を含む複合一意制約**: 解消した（#6865）。上記の `(warehouse_id, sku)` を強制済みと認める。
 - **一つの Application で複数の関係を読む**: 解消した。上記のとおり、各読取りは自分の関係の規則だけを答え、ほかは `notAsked` で返す。
-- **`not-after` の `if present`**: 未着手。値が無いときに `satisfied` と答える書き方と、`undecided` と答える書き方を、規則の作者が選ぶ必要がある。
+- **`not-after` の `if present`**: 現行の意味を仕様として採る（[規則の読取りの設計 §19](../../plan/design/TEI_MD_RULE_READER_AND_CORE_STRUCTURE_DECISION_2026-11.md)）。`if present` を付けると、比べる相手に値がない記録は規則の対象外として成立し、付けなければ判定できない。この差は規則の近くの例の行で読めるようにし、`tei validate` が照合する（`semantic/stock/movement-date-rules.tei.md`）。

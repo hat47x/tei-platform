@@ -1,6 +1,7 @@
 package adoption_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/adoption"
@@ -198,4 +199,111 @@ func handoffFor(t *testing.T, handoffs []adoption.OwnerHandoff, command string) 
 	}
 	t.Fatalf("no handoff for %q in %v", command, handoffs)
 	return adoption.OwnerHandoff{}
+}
+
+// TestEveryHandoffIsFollowableOrNamesItsPrerequisite is the regression case for a
+// real defect: the handoff named `tei knowledge-data-design-candidate-review` as
+// where the work goes, but that command rejects the call without a
+// `-data-design-candidate-fingerprint`, which this package does not compute. A
+// caller following the handoff failed with INVALID_ARGUMENT.
+//
+// The rule now: a handoff either names everything the command needs
+// (Followable), or names the step that produces the rest (Prerequisite). A
+// handoff that is neither is a dead end, which is worse than no handoff.
+func TestEveryHandoffIsFollowableOrNamesItsPrerequisite(t *testing.T) {
+	var handoffs []adoption.OwnerHandoff
+	for _, plan := range []adoption.Plan{
+		adoption.Build(emptyWorld(), schemaWithSingleTable("orders", "id")),
+		adoption.Build(worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+			schemaWithSingleTable("audit_log", "at")),
+		adoption.Build(worldWithMappedData("public_orders", "public.orders", "id"),
+			schemaWithSingleTable("orders", "id", "extra")),
+		adoption.Build(worldWithDataWithoutKey("public_orders"),
+			schemaWithSingleTable("orders", "id")),
+	} {
+		for _, row := range plan.Tables {
+			handoffs = append(handoffs, row.Owner...)
+		}
+	}
+	for _, row := range adoption.BuildRelations(relationWorld(), relationSchema()).Relations {
+		handoffs = append(handoffs, row.Owner...)
+	}
+	for _, action := range adoption.BuildNextActions(
+		adoption.BuildStages(relationWorld(), relationSchema())).Actions {
+		handoffs = append(handoffs, action.Owner...)
+	}
+	if len(handoffs) == 0 {
+		t.Fatal("no handoff was produced by any fixture")
+	}
+	for _, handoff := range handoffs {
+		if handoff.Followable {
+			// A followable handoff must not also name a prerequisite: the caller
+			// can run it as given.
+			if handoff.Prerequisite != nil {
+				t.Fatalf("%q is followable but names a prerequisite", handoff.Command)
+			}
+			continue
+		}
+		if handoff.Prerequisite == nil {
+			t.Fatalf("%q is not followable and names no prerequisite: a dead end", handoff.Command)
+		}
+		if handoff.Prerequisite.Command == "" || handoff.Prerequisite.Produces == "" ||
+			handoff.Prerequisite.Why == "" {
+			t.Fatalf("%q has an incomplete prerequisite: %+v", handoff.Command, *handoff.Prerequisite)
+		}
+		// The prerequisite must not itself need a prerequisite: two levels of
+		// indirection would leave the caller unable to start.
+		if strings.Contains(handoff.Prerequisite.Command, "candidate-review") {
+			t.Fatalf("%q names another review as its prerequisite, which would loop", handoff.Command)
+		}
+	}
+}
+
+// TestReviewHandoffNeedsAFingerprintPrerequisite pins the specific case the
+// defect was about, so the reason survives even if the general rule changes.
+func TestReviewHandoffNeedsAFingerprintPrerequisite(t *testing.T) {
+	plan := adoption.Build(
+		worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+		schemaWithSingleTable("audit_log", "at"),
+	)
+	row := plan.Tables[0]
+	if row.NextStep != adoption.StepAuthorCandidateKey {
+		t.Fatalf("nextStep=%q", row.NextStep)
+	}
+	handoff := handoffFor(t, row.Owner, "tei knowledge-data-design-candidate-review")
+	if handoff.Followable {
+		t.Fatal("review handoff claims to be followable without a fingerprint")
+	}
+	if handoff.Prerequisite == nil {
+		t.Fatal("review handoff names no prerequisite")
+	}
+	if handoff.Prerequisite.Command != "tei knowledge-context" {
+		t.Fatalf("prerequisite command=%q, want tei knowledge-context", handoff.Prerequisite.Command)
+	}
+	if !strings.Contains(handoff.Prerequisite.Produces, "fingerprint") {
+		t.Fatalf("prerequisite produces=%q, want the candidate fingerprint", handoff.Prerequisite.Produces)
+	}
+}
+
+// TestEveryOwnerCommandIsDeclared pins that the prerequisite command is declared
+// alongside the others, so a rename is caught in one place.
+func TestEveryOwnerCommandIsDeclared(t *testing.T) {
+	declared := map[string]bool{}
+	for _, command := range adoption.OwnerCommands() {
+		declared[command] = true
+	}
+	// The prerequisite command must be declared too: a handoff that points at an
+	// undeclared command sends the caller nowhere.
+	plan := adoption.Build(
+		worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+		schemaWithSingleTable("audit_log", "at"),
+	)
+	for _, handoff := range plan.Tables[0].Owner {
+		if handoff.Prerequisite == nil {
+			continue
+		}
+		if !declared[handoff.Prerequisite.Command] {
+			t.Fatalf("prerequisite command %q is not in OwnerCommands", handoff.Prerequisite.Command)
+		}
+	}
 }
