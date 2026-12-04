@@ -24,6 +24,24 @@
 - 実行するコマンドは、実際に動かして確かめたものだけを書きます。動かしていないコマンドには、その旨を添えます。
 - この一覧の表にも一行足してください。一覧と実体のずれは `tools/repository-plan-check` の試験が検査します（`examples/` と同じ仕組みです）。
 
+## Skill の参照が実在するかを検査する
+
+Skill は読み手を他の文書へ送ります。移送先が動くと、**Skill は今も読み込めて、リンクだけが切れます**。
+読み込めるので、道具は何も失敗しません。だから別に検査します。
+
+```bash
+python3 -B skills/check-skill-references.py                # すべての Skill
+python3 -B skills/check-skill-references.py --skill skills/yi-tei-realization-scope
+```
+
+確かめるのは、相対リンク・コードスパンで名指したリポジトリのパスが**追跡された実在のパス**へ解決すること、
+リポジトリの外へ出ないことです。値をパスと誤認しないよう、`tei.cli.discovery/v0` や `subject.kind/id` のような
+**スキーマID・欄の書き方は対象外**にしています（初回の実行で6件の偽陽性が出たため）。
+
+**この検査が示さないこと**：その参照先が Skill の指す問いに答えているか、Skill の助言が正しいか、
+エージェントがそれに従ったか。リンクが解決しても、別の文書を指していれば通ります。
+回帰試験は `skills/tests/` にあり、CI の `tei-product-skill-qualification` が実行します。
+
 ## 関連する文書
 
 - [開発エージェント共通規約](../AGENTS.md)：すべての開発エージェントが最初に読む入口
