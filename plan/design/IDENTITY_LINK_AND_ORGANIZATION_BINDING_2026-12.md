@@ -222,6 +222,28 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 **未確認**：Cookie・CSRFは依然として合成（`VerifyCSRF` はテスト用関数）。実ブラウザ、実IdPのトークン、実Sessionストアは**NOT RUN**。#1043 のOwner。
 
+### 3.9 B2Cの一連の経路 — `web-composition/go-host/consumer_handler.go`
+
+`ConsumerHandler` はB2Cの読み取りを**一つのHTTPハンドラ**にする。
+
+```
+IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope → 読み取り
+```
+
+順序を呼出側が入れ替えられないことが要点である。トークンはLinkを読む前に検証され、Linkはこれがprincipal-onlyの消費者かを決め、Ownerが行・列を決める。各段は部分的な主体を後段へ渡さず、要求ごと拒否する。
+
+| 保証 | 内容 |
+| --- | --- |
+| 順序 | 未検証のトークンではLinkもOwnerも呼ばれない（`TestConsumerHandlerStopsAtAnUnverifiedToken` がストア読取り回数とOwner呼出回数を数える） |
+| B2Bの拒否 | `business-subject` の結び付けは実行エラーで拒否し、Ownerを呼ばない。消費者経路が業務権限を配らない |
+| 応答の不可視性 | 未認証も「Linkが無い」も**同じ403**。区別するとトークンが有効だと確認できてしまう。区別は監査にだけ残す |
+| 構成 | `Validate()` が起動時に欠落を見つける。`OwnerScope` と `Body` を欠くハンドラは既定で動かない |
+| Session | 持たない。毎要求で検証するので失効させる状態が無い（`TestConsumerHandlerReVerifiesEveryRequest`） |
+
+**独立Expected**（`consumer_handler_test.go`）：鎖の正常1、未検証トークンでLink/Owner/Bodyが動かない1、business-subject拒否1、二種の拒否が同一statusで監査だけ異なる1、構成不備7、Owner拒否1、失効1。
+
+**未確認**：これは `httptest` と合成のトークン・合成のOwnerによる試験である。実ブラウザ、実IdPのトークン、実DBの行・列Scope、Cookie/CSRFは**NOT RUN**（#1043 / #1656 / #2516）。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -269,7 +291,7 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 ## 6. 次の最小差分
 
 1. **B2B**: `Ledger` をPostgreSQL 1表へ写す。三つ組の一意制約（`revoked = false` の部分一意索引）、`revoked`/`not_after`、作成・取り消しの単一トランザクション。解決のTestは既にあるので、保存先のConformanceだけを足す。
-2. **B2C**: `ConsumerRoute.Read` を `TokenSessionVerifier` の後段へ接続し、Hostのセッション検証 → `ConsumerRoute.Read` → Ownerのscopeコールバック（[#1656](https://github.com/hat47x/tei-platform/issues/1656) の行・列Scope）を一本の実HTTP経路にする。合成のOwnerではなく実ProviderのReadへ繋ぐ。**まだ未接続**。
+2. **B2C**: `ConsumerRoute.Read` は `ConsumerHandler` で実HTTP経路へ接続した（§3.9）。次は Owner の scope を実DBの行・列Scope（[#1656](https://github.com/hat47x/tei-platform/issues/1656)）へ繋ぎ、合成のOwnerを実ProviderのReadへ置き換える。**まだ未接続**。
 3. **外部IdP**: 実IdP（またはローカルOSS IdP）で #3412 AP-03 の負例を確認する。JWKSの取得と鍵更新は `oidcjws` の鍵集合を差し替える形で接続する。ここで初めて `Issuer` が「実際に検証された」意味を持つ。
 4. **Cookie/CSRF**: `VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数。#1043。
 5. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。
