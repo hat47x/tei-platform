@@ -2074,6 +2074,7 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 			role := ""
 			roleDeclared := false
 			var declaredValue *string
+			var maxLength *int
 		attributeOptions:
 			for {
 				nt, err := p.peek()
@@ -2106,6 +2107,23 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 				case "required":
 					_, _ = p.next()
 					required = true
+				case "max-length":
+					if maxLength != nil {
+						return d, p.errAt(nt, "duplicate max-length option for attribute "+aSym.Text)
+					}
+					_, _ = p.next()
+					lengthTok, err := p.expect(TokenIdent)
+					if err != nil {
+						return d, err
+					}
+					n, convErr := strconv.Atoi(lengthTok.Text)
+					if convErr != nil || n < 1 {
+						// A declared width of zero or a non-number is not a
+						// width. Refusing it here keeps "no declaration" and
+						// "declared zero" from meaning the same thing.
+						return d, p.errAt(lengthTok, "max-length must be a positive whole number of characters, not "+lengthTok.Text)
+					}
+					maxLength = &n
 				case "immutable":
 					_, _ = p.next()
 					immutable = true
@@ -2129,7 +2147,7 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 				return d, p.errAt(aSym, err.Error())
 			}
 			aid, _ := core.ParseCanonicalID(string(id) + "." + aseg)
-			d.Attributes = append(d.Attributes, semantic.Attribute{ID: aid, Symbol: aSym.Text, Description: desc, Display: disp, TypeRef: typeRef, Required: required, Immutable: immutable, Role: role, Value: declaredValue})
+			d.Attributes = append(d.Attributes, semantic.Attribute{ID: aid, Symbol: aSym.Text, Description: desc, Display: disp, TypeRef: typeRef, Required: required, Immutable: immutable, Role: role, Value: declaredValue, MaxLength: maxLength})
 		case "description":
 			_, _ = p.next()
 			descTok, err := p.expect(TokenString)
