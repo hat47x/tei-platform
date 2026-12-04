@@ -1,0 +1,30 @@
+main 9650409db
+
+Duplicate section on main:
+  --- FAIL: TestPlanDocumentsHaveNoDuplicateSectionNumbers
+      §146 twice in plan/workstreams/TEI_DOGFOODING_CLI_SELF_DESIGN_2026-11.md
+  5445行目: body 61 lines
+  5506行目: body 26 lines   (same heading, different body; the shorter is a partial copy)
+
+Cause: my own re-append procedure (rounds 148-150) appended the same round twice.
+
+Fix: keep the 61-line section, delete the 26-line one.
+  headings at lines: [5445, 5506]
+  duplicates now: none
+  go test ./tools/repository-plan-check -> ok (85.905s)
+
+Why I missed it: after writing docs I ran the link, index and reachability tests
+but never TestPlanDocumentsHaveNoDuplicateSectionNumbers. The check already existed;
+running it was what was missing.
+
+CI fix (#7070) implemented on the same branch but could not be pushed:
+  ! [remote rejected] ... (refusing to allow an OAuth App to create or update
+    workflow `.github/workflows/tei-plan-docs-ci.yml` without `workflow` scope)
+The session token has no workflow scope, so .github/workflows/ changes cannot be
+opened as a PR from here. The implemented diff and its measurements go into #7070
+as a comment instead.
+
+Also: a commit landed on the wrong branch name after git reset --hard + checkout -b.
+Sent it to the right branch with
+  git push origin <sha>:refs/heads/plan/dedup-section-146
+Cause: I pushed without checking the current branch.
