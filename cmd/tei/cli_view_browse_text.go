@@ -30,6 +30,18 @@ func writeBrowseReadText(out io.Writer, read browseRead) (int, error) {
 	if err := write("coverage %s: %s", read.Coverage, read.CoverageWhy); err != nil {
 		return wrote, err
 	}
+	// The row set is reported before the rows: a reader must be able to tell a
+	// short list from a list that was cut. When nothing was omitted the line is
+	// still printed, because "rows 3 of 3" is a statement and a missing line
+	// would be ambiguous.
+	limit := "no limit"
+	if read.RowLimit > 0 {
+		limit = fmt.Sprintf("limit %d", read.RowLimit)
+	}
+	if err := write("rows %d read, %d printed, %d omitted (%s)",
+		read.RowsRead, read.RowsPrinted, read.RowsOmitted, limit); err != nil {
+		return wrote, err
+	}
 	rules := browseReadRuleIDs(read)
 	if len(read.Rows) == 0 {
 		if err := write("no rows"); err != nil {
