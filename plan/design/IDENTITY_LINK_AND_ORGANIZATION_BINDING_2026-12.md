@@ -201,6 +201,27 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 **残る結合の未確認**：この入口はまだ実HTTP経路へ接続していない。Session・Cookie・CSRFを伴う実際の要求で、この関数が呼ばれることは**NOT RUN**（#1043）。
 
+### 3.8 実HTTP要求への接続 — `web-composition/go-host/token_session.go`
+
+`TokenSessionVerifier` は、`oidclogin.Verify` を Host の `VerifySession` 境界へ接続する。**署名→claim の順序が、ライブラリの内部事情ではなく、実際のHTTP要求の性質になる場所**である。
+
+要求が何を送っても、Hostが受け取る `Principal` は「設定された鍵で署名が検証でき、かつclaimが配備の期待に合った」場合にしか存在しない。この関数には、署名を通らずにclaimを読む経路が無い（`oidclogin` の契約であり、この適配はそこへ回り道を足さない）。
+
+| 保証 | 内容 |
+| --- | --- |
+| ヘッダー | 一つの固定ヘッダーだけを読む。Host設定であり、ブラウザから変えられない |
+| 重複ヘッダー | 二つの値があれば拒否する。先着を黙って採ると、呼出側の混乱や探りを見逃す |
+| 欠落・空・空白 | すべて未認証。既定の主体へ落とさない |
+| Principal | claim から作らない。呼出側の対応付けが返した値だけを使い、空なら拒否する |
+| Session | 持たない。毎要求で検証し直すので、失効させる状態が無い |
+| エラー | トークンを含めない（部分文字列も含めない） |
+
+**Hostとの関係**：`TokenSessionVerifier` は Host の `Providers` 照合を置き換えない。検証済みでも、そのルートが許可しないProviderなら Host が401で拒否する（`TestTokenSessionVerifierDoesNotBypassTheHostIssuerCheck`）。
+
+**独立Expected**（`token_session_test.go`）：正常1、誤署名1、claim不一致3、ヘッダー形状5、対応付け不能2、構成不備4、**実Hostでの縦断1**（正常トークンは202でAction到達・監査`completed`、誤署名は401でAction未実行・監査`rejected`）、Provider不一致1、Sessionキャッシュ無し1、トークン非漏洩1。
+
+**未確認**：Cookie・CSRFは依然として合成（`VerifyCSRF` はテスト用関数）。実ブラウザ、実IdPのトークン、実Sessionストアは**NOT RUN**。#1043 のOwner。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -248,6 +269,7 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 ## 6. 次の最小差分
 
 1. **B2B**: `Ledger` をPostgreSQL 1表へ写す。三つ組の一意制約（`revoked = false` の部分一意索引）、`revoked`/`not_after`、作成・取り消しの単一トランザクション。解決のTestは既にあるので、保存先のConformanceだけを足す。
-2. **B2C**: `ConsumerRoute` を実HTTP経路へ1本だけ接続する。Hostのセッション検証から `ConsumerRoute.Read` を呼び、Ownerのscopeコールバックに [#1656](https://github.com/hat47x/tei-platform/issues/1656) の行・列Scopeを渡す。合成のOwnerではなく実ProviderのReadへ繋ぐ。**まだ未接続**。
-3. **外部IdP**: OIDC RP 1方式を選び、Issuer/JWKS/exp/aud/azpの負例（#3412 AP-03）を合成ではなく実IdPで確認する。ここで初めて `Issuer` が「検証済み」の意味を持つ。
-4. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。
+2. **B2C**: `ConsumerRoute.Read` を `TokenSessionVerifier` の後段へ接続し、Hostのセッション検証 → `ConsumerRoute.Read` → Ownerのscopeコールバック（[#1656](https://github.com/hat47x/tei-platform/issues/1656) の行・列Scope）を一本の実HTTP経路にする。合成のOwnerではなく実ProviderのReadへ繋ぐ。**まだ未接続**。
+3. **外部IdP**: 実IdP（またはローカルOSS IdP）で #3412 AP-03 の負例を確認する。JWKSの取得と鍵更新は `oidcjws` の鍵集合を差し替える形で接続する。ここで初めて `Issuer` が「実際に検証された」意味を持つ。
+4. **Cookie/CSRF**: `VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数。#1043。
+5. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。
