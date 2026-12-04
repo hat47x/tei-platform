@@ -157,6 +157,22 @@ type OwnerHandoff struct {
 	// rather than inferred from Prerequisite being present, because a reader
 	// deciding whether to script the handoff needs one field to test.
 	Followable bool `json:"followable"`
+	// Arguments lists the flags this row already knows the value of, in the order
+	// a caller would type them. It is not a complete command line: it is exactly
+	// the values the plan observed, so a caller can build the invocation without
+	// re-deriving them and without guessing the ones it must still supply.
+	Arguments []HandoffArgument `json:"arguments,omitempty"`
+}
+
+// HandoffArgument is one flag and the value this row can supply for it.
+type HandoffArgument struct {
+	// Flag is the flag name including its dash, as the CLI takes it.
+	Flag string `json:"flag"`
+	// Value is the observed value. It is empty when the row knows the flag is
+	// needed but not its value; ValueFrom is set in that case.
+	Value string `json:"value,omitempty"`
+	// ValueFrom names where to read the value, when this row cannot supply it.
+	ValueFrom string `json:"valueFrom,omitempty"`
 }
 
 // HandoffPrerequisite is a step the caller must take before the named command

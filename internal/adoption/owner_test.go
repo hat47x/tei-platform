@@ -333,3 +333,44 @@ func TestEveryOwnerCommandIsDeclared(t *testing.T) {
 		}
 	}
 }
+
+// TestReviewHandoffNamesEveryArgumentItKnows pins that a caller can build the
+// review invocation without re-deriving its grammar. The handoff used to say
+// only "go run this command"; a caller still had to know which flags the review
+// takes and which value it must fetch first.
+func TestReviewHandoffNamesEveryArgumentItKnows(t *testing.T) {
+	plan := adoption.Build(
+		worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+		schemaWithSingleTable("audit_log", "at"),
+	)
+	row := plan.Tables[0]
+	handoff := handoffFor(t, row.Owner, "tei knowledge-data-design-candidate-review")
+
+	byFlag := map[string]adoption.HandoffArgument{}
+	for _, arg := range handoff.Arguments {
+		if arg.Flag == "" {
+			t.Fatalf("argument with no flag: %+v", arg)
+		}
+		byFlag[arg.Flag] = arg
+	}
+	// The kind is a closed value this row knows.
+	if got := byFlag["-data-design-candidate-kind"].Value; got != "business-identity" {
+		t.Fatalf("candidate kind value=%q, want business-identity", got)
+	}
+	// The subject is observed, so it must be supplied, not left to the caller.
+	if got := byFlag["-subject-kind"].Value; got != "semantic-data" {
+		t.Fatalf("subject-kind=%q", got)
+	}
+	if got := byFlag["-subject-id"].Value; got != string(row.SemanticData) {
+		t.Fatalf("subject-id=%q, want %q", got, row.SemanticData)
+	}
+	// The fingerprint is the one value this row cannot supply. It must name where
+	// to read it rather than carrying a guessed value.
+	fp := byFlag["-data-design-candidate-fingerprint"]
+	if fp.Value != "" {
+		t.Fatalf("fingerprint carries a value the plan cannot know: %q", fp.Value)
+	}
+	if !strings.Contains(fp.ValueFrom, "businessIdentityCandidates") {
+		t.Fatalf("fingerprint does not say where to read it: %q", fp.ValueFrom)
+	}
+}
