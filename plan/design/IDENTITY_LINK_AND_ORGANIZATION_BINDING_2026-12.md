@@ -244,6 +244,29 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 
 **未確認**：これは `httptest` と合成のトークン・合成のOwnerによる試験である。実ブラウザ、実IdPのトークン、実DBの行・列Scope、Cookie/CSRFは**NOT RUN**（#1043 / #1656 / #2516）。
 
+### 3.10 認可subjectと組織Personの橋 — `personlink/link.go`
+
+`identitylink` は外部IdPの主体とアプリのprincipalを結ぶ。しかし組織モデルの **Person は業務上の人物**であり、その二つは別の識別子である。**氏名・メール・従業員番号・部署コードの一致から Person を同定してはならない**（同名の別人、退職→再入社での番号再利用、複数アカウント）。
+
+`personlink` は**「同じ人物だ」と誰かが決定した記録**だけを扱う。
+
+| 識別子 | 誰が決めるか | この層での扱い |
+| --- | --- | --- |
+| 外部IdPの主体（`iss`+`sub`） | IdP | 扱わない（`identitylink`） |
+| アプリのprincipal | Hostの対応付け | 扱わない |
+| 認可subject | 既存の認可Store | **この層の鍵** |
+| 組織のPerson | 組織モデルのOwner | **この層が返す値** |
+
+**この層が決めないこと**：所属（Membership）・役職・権限の導出、認可、認証、Personの存在確認。Person へ結び付いたことは、その人物の所属や権限を決めない。この層は Person 識別子を渡すだけで、組織モデルを読むのは別のOwnerである。
+
+**`SubjectFromIdentityLink` は写しであって同定ではない。** `business-subject` の結び付けが返した `SubjectID` を認可subjectとして写せるだけで、`principal-only` は拒否する。**Identity Link があることは、Person が決まったことを意味しない**（`TestIdentityLinkAloneDoesNotResolveAPerson` がその分離を固定する）。
+
+不変条件は `identitylink` と同じ形にした：一意性（二つは `ErrAmbiguousPerson`）、不在・失効・期限切れを区別しない一つの拒否、保存先障害は実行エラー、作成・取り消しは `Actor` と `Basis` を要求、`Actor == Subject.ID` を拒否、`NotAfter` ちょうどは失効。
+
+**独立Expected**（`link_test.go`、13件）：Person識別子だけを返す1、不在/失効/期限3種の同一拒否1、複数現行の拒否と片方失効での一意化1、別Subjectを返す保存先1、不完全入力7、保存先障害1、決定の記録1、未決定要求の拒否8、重複拒否1、取り消しの冪等1、取り消しの未決定拒否5、写しの条件1、Identity LinkだけではPersonが決まらない1。
+
+**未確認**：永続化（PostgreSQL 1表）、組織モデルの実Dataとの照合、HRシステムからの同期、実DB・実Host経路は**NOT RUN**。#2386 のOwner。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -294,4 +317,4 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 2. **B2C**: `ConsumerRoute.Read` は `ConsumerHandler` で実HTTP経路へ接続した（§3.9）。次は Owner の scope を実DBの行・列Scope（[#1656](https://github.com/hat47x/tei-platform/issues/1656)）へ繋ぎ、合成のOwnerを実ProviderのReadへ置き換える。**まだ未接続**。
 3. **外部IdP**: 実IdP（またはローカルOSS IdP）で #3412 AP-03 の負例を確認する。JWKSの取得と鍵更新は `oidcjws` の鍵集合を差し替える形で接続する。ここで初めて `Issuer` が「実際に検証された」意味を持つ。
 4. **Cookie/CSRF**: `VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数。#1043。
-5. **組織連携**: 人事の所属をこの結び付きから導出しないことを、実Source 1件で確かめる。所属は結び付きの`SubjectID`の先にある既存認可の判断であり、Identity Linkは所属を持たない。
+5. **組織連携**: `personlink`（§3.10）で認可subject→Personの橋を置いた。次は (a) 永続化を `identitylink/postgres` と同じ形で足す、(b) 解決した `person_id` を `reference/org-headless-workspace` の実Dataと照合して実在を確かめる、(c) 人事の所属をこの結び付きから導出しないことを実Source 1件で固定する。所属は Person の先にある既存認可の判断であり、どちらのlink層も所属を持たない。**まだ未接続**。

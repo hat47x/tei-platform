@@ -131,6 +131,16 @@ type Attribute struct {
 	// pointer is a value (Value). This is the format-level tri-state, separate
 	// from whether the attribute is required at runtime.
 	Value *string `json:"value,omitempty"`
+	// MaxLength is the declared upper bound on the number of characters a text
+	// value may hold, written as `max-length <n>`. A nil pointer means the
+	// attribute declares none, and a reader must not invent a default: a
+	// silently assumed width is a constraint the Source never stated.
+	//
+	// It is a declaration about the meaning, not the physical column. A storage
+	// type may be narrower or wider; when both are declared the physical one is
+	// the provider's decision and a mismatch is a diagnostic, not a silent
+	// narrowing.
+	MaxLength *int `json:"maxLength,omitempty"`
 }
 
 type Cardinality string
