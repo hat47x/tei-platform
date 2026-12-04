@@ -135,7 +135,7 @@ func threeElementImpactFlagSet(command string, a *threeElementImpactArgs) *flag.
 // the command reads. It returns nil for a name that is not a subcommand.
 func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	switch subcommand {
-	case "validate", "crud", "crud-snapshot", "cross-reference":
+	case "validate", "crud", "crud-snapshot", "crud-gaps", "cross-reference":
 		var modelPath string
 		return threeElementModelFlagSet("three-element "+subcommand, &modelPath)
 	case "crud-cell":

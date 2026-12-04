@@ -444,6 +444,7 @@ go run ./examples/runtime-reattach
 | `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
 | `crud` | `-model` | 宣言と派生から導いた CRUD 表 |
 | `crud-snapshot` | `-model` | CRUD 表と、その元宣言を同じスナップショットから |
+| `crud-gaps` | `-model` | 宣言された function→data 参照のうち、CRUD セルが覆っていないもの（空なら `emptyMeans` が何を言ったかを述べる） |
 | `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
@@ -459,13 +460,23 @@ go run ./examples/runtime-reattach
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element crud-gaps -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element obligations -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element impact -model testdata/three-element/order-system/model.json -subject-kind data -subject-id order
 ```
 
-### 読み方で取り違えやすい10点
+`crud-gaps` は、既にあるセルを並べる `crud` とは別の問いに答えます。**宣言された function→data 参照のうち、CRUD セルが覆っていないものを返します。** 覆っていないセルは `crud` の行として現れないので、この比較をしないと見つかりません。
 
-1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`obligations`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は5値の閉集合**で、値は `OKScopes()` から読めます。`merge` は `merge-proposed-only`（マージ案を作っただけ。両側が一致したとは言わず、`result.status` が `conflicted` なら競合した識別子は `merged` から除かれています）。
+`gaps[].missing` の値は2種類で、意味が違います。
+
+- `CRUD`: その Function/Data 対の CRUD 宣言が**まったく無い**。
+- `R`: CRUD 宣言はあるが、`read` を宣言していない。**この方向だけが欠けている**ので、直す場所が1つに定まる。
+
+`gaps` が空のときは `emptyMeans` が付きます。**「空だから問題なし」ではありません。** 「宣言された参照にはすべて read を持つ CRUD セルがある」ことだけを言い、モデルの完全性・実装の有無・Function の実呼出し・Owner の受理は判定しません（`notCovered` と `authorityLimits` が値で並びます）。
+
+### 読み方で取り違えやすい9点
+
+1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`crud-gaps`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は5値の閉集合**で、値は `OKScopes()` から読めます。`merge` は `merge-proposed-only`（マージ案を作っただけ。両側が一致したとは言わず、`result.status` が `conflicted` なら競合した識別子は `merged` から除かれています）。
 2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
 3. **空の `unusedData` は「未使用の証明」ではありません。** それは「文書内に宣言された参照が無い」という意味です。実業務での使用は、このモデル文書からは判定しません。
 4. **空の `diff` は「同一の証明」ではありません。** 応答自身が `identical-fingerprints-are-not-guaranteed-by-empty-diff` と表明します。逆に、**モデル自身の `name`・`description`・`effect` の変更は `category: model`** として出ます（要素の変更は `data`・`function`・`business`・`cross-reference`・`crud`）。

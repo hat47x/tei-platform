@@ -162,12 +162,17 @@ type OwnerHandoff struct {
 // HandoffPrerequisite is a step the caller must take before the named command
 // will accept the call. It names the command and what that command produces.
 type HandoffPrerequisite struct {
-	// Command is the CLI command that produces what Command needs.
+	// Command is the CLI command the caller would run first.
 	Command string `json:"command"`
 	// Produces is the argument or value the caller must take from it.
 	Produces string `json:"produces"`
 	// Why is the reason Command cannot supply it.
 	Why string `json:"why"`
+	// ReachableFromCLI is false when running Command does not actually yield
+	// Produces, so the caller cannot complete the handoff from the command line
+	// at all. Naming a command that does not produce the value would send the
+	// caller in a circle, so the shortfall is stated instead of hidden.
+	ReachableFromCLI bool `json:"reachableFromCLI"`
 }
 
 // MappingsWithoutTable names a Mapping whose declared table the catalog did not

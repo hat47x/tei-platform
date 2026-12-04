@@ -51,6 +51,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.crud-snapshot/v0",
 	},
 	{
+		Name:          "crud-gaps",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.crud-gaps/v0",
+	},
+	{
 		Name:          "crud-cell",
 		RequiredFlags: []string{"model", "expected-fingerprint", "function", "data"},
 		Output:        "tei.cli.three-element.crud-cell/v0",
