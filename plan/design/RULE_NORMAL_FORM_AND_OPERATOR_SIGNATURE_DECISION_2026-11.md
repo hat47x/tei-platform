@@ -976,3 +976,24 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - **`partial` のときの `some-present` は実DBで確かめていない。** 実DB試験は `coverage: complete` の読みで行っている。`partial` の経路は合成試験（`operator_rows_test.go` の witness 行）で固定しただけで、「試験だけ」にあたる。
 - **`some-present` を使う参照Workspaceの規則は置いていない。** 参照Workspaceに規則を足すと `tei view` の出力と既存の期待が変わるため、この変更では試験専用のWorkspaceで確かめた。参照Workspaceへの採用は別の変更として判断する。
 - **∃ の行集合例（`cases of <operator> expecting ...`）は書いていない。** 例の表の機構は ∀ 側と同じだが、∃ の例を実際に置いて実装と照合する試験は未追加である。
+
+### 17.7 2026年12月4日：存在量化の欠如側（`some-absent`）を出荷する
+
+§17 で ∃ の演算子を `presence` 型へ一つ出荷した（`tei.presence.some-present`）。そのとき ∄ 側、すなわち「いずれかの行が値を持たない」を問う演算子が無いままだった。`every-absent`（∀ 側の欠如）しか無く、§17.4 で述べた双対の**もう一つの組**が書けなかった。
+
+`tei.presence.some-absent` を出荷した。畳み込みは「この行は値を持たない」についての選言であり、`TriOr` を使う。単位元は `TriNo`（0行は証人を持たない）。
+
+| 行の状態 | `every-absent`（∀ ¬P） | `some-absent`（∃ ¬P） |
+| --- | --- | --- |
+| 値を持つ | TriNo（反例） | TriNo（¬P の反例） |
+| 値を持たない | TriYes | TriYes（証人） |
+| 読んでいない | TriMaybe | TriMaybe |
+| 行が無い | TriYes | **TriNo** |
+
+`some-absent` は `some-present` の**否定ではない**ことに注意する。∃x.¬P(x) と ¬∃x.P(x)（＝∀x.¬P(x)）は別であり、後者は `every-absent` である。
+
+**反例**：行が「値を持つ行1つ」と「値を持たない行1つ」の2行からなるとき、`some-present` は証人を見て `TriYes`、その否定 `TriNot` は `TriNo` になる。一方 `some-absent` は値を持たない行を証人として見て `TriYes` になる。同じ2行に対して `TriNot(some-present)` は `TriNo`、`some-absent` は `TriYes` であり、一致しない。**四つの存在・全称の組を混同しないためには、`TriNot` で代用せず、それぞれを独立した演算子として持つ必要がある。**
+
+**実DBで確かめた。** 既存の `TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows` に、欠如側の二規則（`some-absent` を `confirms on some rows`、`every-absent` を `refutes on some rows` で使う）を足し、同じ隔離PostgreSQLの受注1041・1042・1043 から四つの規則を**同じRead**で判定する。1041（値あり1行・値なし1行）で `some-absent` は成立、1042（全行値なし）でも成立、1043（0行）で不成立——`every-absent` が 1041・1042 で不成立、1043 で成立となるのと対になる。期待は Seed の行から手で決め、実装の出力を読み返していない。
+
+`partial` のときの `some-absent` は合成試験で固定しただけで、実DBでは未実行である（§17.6 と同じ制約）。
