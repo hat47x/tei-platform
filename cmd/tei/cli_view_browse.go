@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"time"
@@ -328,10 +329,16 @@ func browseRowsOf(mapped queryresult.MappedResult) []driver.ContractQueryRow {
 // browseQueryInputValues binds -input to the Query's declared inputs.
 //
 // Only the runtime representations this Browse path already binds are accepted:
-// a calendar day, a moment in time (both time.Time), and an integer. An
+// a calendar day, a moment in time (both time.Time), an integer, and a decimal
+// (kept as its decimal text). An
 // undeclared name, a missing value, or a value of another declared type is
 // refused before the Executor runs, so a Query is never handed a value its own
 // declaration did not name.
+// browseDecimalLiteral is a plain decimal: an optional sign, digits, and an
+// optional fraction. Exponents, spaces, and grouping separators are refused so
+// that the text the database reads is exactly the number the user wrote.
+var browseDecimalLiteral = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
 func browseQueryInputValues(q query.EmbeddedSQL, given map[string]string) (map[string]any, error) {
 	declared := map[string]core.CanonicalID{}
 	names := make([]string, 0, len(q.Inputs))
@@ -378,6 +385,15 @@ func browseQueryInputValues(q query.EmbeddedSQL, given map[string]string) (map[s
 				return nil, fmt.Errorf("-input %s must be an integer for type %s", name, typ)
 			}
 			values[name] = n
+		case "std.decimal":
+			// A decimal is passed as its decimal text, never as a binary
+			// float, so 0.1 stays 0.1 (plan/NOW.md: 十進数は文字で渡す). The
+			// database reads the text as the numeric type of the column it is
+			// compared with.
+			if !browseDecimalLiteral.MatchString(raw) {
+				return nil, fmt.Errorf("-input %s must be a decimal number such as 50 or -12.5 for type %s", name, typ)
+			}
+			values[name] = raw
 		default:
 			return nil, fmt.Errorf("-input %s has type %s, which this read does not bind", name, typ)
 		}
