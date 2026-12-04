@@ -23,6 +23,9 @@ var subcommandResultData = map[string][]string{
 	"crud":             {"crudTableRow"},
 	"crud-snapshot":    {"crudSnapshotProjection", "crudTableRow", "crudCellOrigin", "crudFactOccurrence"},
 	"crud-cell":        {"crudCellInspection", "crudTableRow", "crudFactOccurrence"},
+	// A gap names a function, a data, and which CRUD operation is missing, so
+	// those are the element types a consumer of the answer reads.
+	"crud-gaps":        {"crudGap", "functionDeclaration", "dataDeclaration"},
 	"cross-reference":  {"businessFunctionCrossReference", "functionDataCrossReference", "businessDataCrossReference", "dataDataCrossReference"},
 	"diff":             {"diffResult", "diffEntry", "ambiguousIdentity", "diffInputProblem"},
 	"impact":           {"changeImpact"},

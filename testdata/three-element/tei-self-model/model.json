@@ -1879,6 +1879,47 @@
         "subjectKind",
         "subjectId"
       ]
+    },
+    {
+      "id": "crudGap",
+      "name": "CRUD gap",
+      "description": "CRUDGap: one declared function-to-data reference whose CRUD definition does not carry an operation this layer can judge. The function, the data and the missing operation are stated so a reader can act on it.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text"
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text"
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
+        },
+        {
+          "id": "missing",
+          "name": "Missing operations",
+          "type": "text"
+        },
+        {
+          "id": "message",
+          "name": "Message",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "functionId",
+        "dataId"
+      ]
     }
   ],
   "functionElements": [
@@ -2157,6 +2198,18 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Names each declared function-to-data reference that has no CRUD definition with a read, and says what an empty answer does and does not establish.",
+      "operations": [
+        {
+          "dataId": "crudGap",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2178,6 +2231,7 @@
             "crud",
             "crudSnapshot",
             "crudCell",
+            "crudGaps",
             "crossReference",
             "diff",
             "merge",
@@ -2366,6 +2420,13 @@
       "id": "crud-impact",
       "functionId": "impact",
       "dataId": "changeImpact",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-crud-gaps-gap",
+      "functionId": "crudGaps",
+      "dataId": "crudGap",
       "read": true,
       "source": "declared"
     }
