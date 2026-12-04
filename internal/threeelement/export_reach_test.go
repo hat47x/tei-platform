@@ -44,6 +44,8 @@ var unreachableExports = map[string]string{
 	// values, and a consumer that branches on them reads the set here.
 	"ReviewChoices":     "a read accessor for the review choice vocabulary; called by the package tests only",
 	"ReviewConsensuses": "a read accessor for the review consensus vocabulary; called by the package tests only",
+	// The history event vocabulary is a read accessor too.
+	"HistoryEventKinds": "a read accessor for the history event vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the
