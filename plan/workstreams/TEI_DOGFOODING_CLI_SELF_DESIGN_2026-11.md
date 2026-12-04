@@ -5548,7 +5548,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 ### 位置付け
 **「conflict の解消は、本文を失う操作であり得る」ことを実測した回**である。
 **`--theirs` は解決ではなく置換である。** そして**失ったことを測ったから復旧できた。** **測らずに commit すれば、索引行だけあって本文が無い PR ができていた** —— それは `TestReadmeLinksResolveToSomethingThatExists` を通り、**読者だけが困る**種類の壊れ方である。
-## 146. 第147ラウンド（2026-12-05）: 私が起票した2件（#7003・#7024）がどちらも別の PR で解消され、私は自分の PR を引っ込めた
+## 148. 第147ラウンド（2026-12-05）: 私が起票した2件（#7003・#7024）がどちらも別の PR で解消され、私は自分の PR を引っ込めた
 [#7003](https://github.com/hat47x/tei-platform/issues/7003)（`crud-gaps` の `gaps: null`）と [#7024](https://github.com/hat47x/tei-platform/issues/7024)（`tei-studio` の未分類 `SettingsProjection`）の**現在の状態を main で実測した。** 生出力は[第147ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND147_BOTH_FIXES_LANDED_2026-12-05/README.md)にある。
 ### #7003 は解消していた（PR #7005 で merge）
 ```text
