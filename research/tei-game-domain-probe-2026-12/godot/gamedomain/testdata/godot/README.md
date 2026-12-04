@@ -1,4 +1,12 @@
-# Transcribed upstream files
+# Transcribed upstream files and one engine run
+
+Two kinds of data live here, and the difference matters.
+
+## Files the game already had (transcribed by hand)
+
+These four are copied **by hand** from the VS Bear Simulator repository (a
+Godot 4.7.2 game) at commit `2f6f3b4`, from its `tests/fixtures/` directory.
+Nothing in them was produced for the probe.
 
 These four files are copied **by hand** from the VS Bear Simulator repository
 (a Godot 4.7.2 game) at commit `2f6f3b4`, from its `tests/fixtures/` directory.
@@ -28,3 +36,30 @@ copied, not a claim about what the upstream repository holds today.
 Two of these files carry CRLF upstream. `.gitattributes` marks this directory
 `-text` so a checkout keeps their bytes; without that, git would rewrite the line
 endings and the digests would describe bytes that no longer exist.
+## One run the engine produced (GAME-07)
+
+`godot-run-observations.jsonl` is different from the four above: **it is the
+output of an actual run**, not a file the repository already held. It was written
+by
+
+    godot --headless --path <vs-bear-simulator> \
+      --script res://tests/tei_step_observation_runner.gd \
+      -- --scenario=res://tests/fixtures/bot_scenario_conformance.json --out=<file>
+
+with Godot `4.7.2.stable.official.ed1daf0bf`. The runner is a read-only
+observation tool added to that repository for this probe; it changes no product
+behaviour, physics, time scale or tick rate, and writes only the path it is told.
+
+| File | SHA-256 | What it is |
+| --- | --- | --- |
+| `godot-run-observations.jsonl` | `90537b11df0eb59aa62dc77a5885d7c4b7359942c6ec2ad7b52ebff054020ad0` | Two step observations a real headless run produced |
+
+**A run is not a corpus.** The transcribed files can be re-checked against
+upstream and can go stale; a run is a single observation that was true once. It
+shows that data can cross from a live engine into the declarations, and it does
+not show that every run does. The digest fixes the bytes so a change is visible;
+it does not make the run representative.
+
+To reproduce it, the runner must be present in the game checkout. This probe
+does not carry a copy of it, because a copy in two places would drift; the
+command above names the file it needs.
