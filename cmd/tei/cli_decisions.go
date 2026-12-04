@@ -46,6 +46,22 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 		_, err = fmt.Fprintln(out, string(encoded))
 		return err
 	}
+	if format == "markdown" {
+		// The Markdown form is the page a business reader shares: one section per
+		// decision, with the rows and the findings. It is a projection of the
+		// same table and analysis the other forms read.
+		for i, table := range decisions {
+			if i != 0 {
+				if _, err := fmt.Fprintln(out); err != nil {
+					return err
+				}
+			}
+			if _, err := fmt.Fprint(out, workspace.RenderDecisionReport(table).Markdown); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	writeDecisionsText(out, report)
 	return nil
 }
@@ -190,8 +206,8 @@ func runDecisionsCommandLine(args []string, out io.Writer) (int, error) {
 	if fs.NArg() != 0 {
 		return 2, fmt.Errorf("decisions: unexpected argument %q", fs.Arg(0))
 	}
-	if *format != "text" && *format != "json" {
-		return 2, fmt.Errorf("decisions: -format is text or json, not %q", *format)
+	if *format != "text" && *format != "json" && *format != "markdown" {
+		return 2, fmt.Errorf("decisions: -format is text, json or markdown, not %q", *format)
 	}
 	if err := runDecisionsCommand(*workspacePath, *operatorID, *format, out); err != nil {
 		return 1, err
