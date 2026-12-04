@@ -20,7 +20,9 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 	bridgeType := reflect.TypeOf(bridge)
 	// The service surface includes the generated services, the projections
 	// assets/client.mjs addresses, and three Go-facing methods (two SHO relays
-	// plus read-only snapshot reinspection). The original seven projections
+	// plus read-only snapshot reinspection). SettingsProjection is the fourth
+	// read projection: the declared settings structure and its value owners.
+	// The original seven projections
 	// were missing from the service (#4295), so this guard
 	// names all of them instead of letting a count of five stand in for the UI's
 	// expectations. The two SHO methods are Go-facing: no bootstrap calls them
@@ -29,7 +31,7 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
 		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore",
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "ObserveXead", "OpenShoDocument",
-		"PlanCommand", "ResumeShoDocument", "ValidateWorkspace",
+		"PlanCommand", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
 		"ViewPackage", "ViewPattern",
 	}
