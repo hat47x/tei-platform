@@ -206,6 +206,36 @@ Owner 判断を待たずに確かめられる部分から着手し、**汎用 Ad
 Adapter は**宣言外の語を拒否する**（黙って別の語を返さない）ので、既定のままでは2つの作業領域の update が実行できない。実行には Host が語彙を設定する必要がある。**語彙を宣言から自動で選ぶ実装は未着手**であり、これは「単一の正解語」が無いため設計判断を含む（`saved` と `cancelled` のどちらも業務的には正しい）。
 
 **束縛の実測値。** `reference/model-driven-pattern/workspace` の導出は75操作で、うち結線ありは**9件**（create 3・update 3・save_collection 3、対象は `school.student` と `school.course`）。残る**30件の create/update は未結線**である。したがって「全書込みが未結線」ではなく、**結線済み9件・未結線30件**が現状の正確な記述である。
+### 結線済み9件のうち、契約が実行を許すのは4件（2026-12-05 実測）
+
+選択肢1（汎用 Adapter）を実装した後で測った結果、**「結線されている」と「実行できる」は別**であることが分かった。`reference/model-driven-pattern/workspace` の結線済み9件を、契約が実行を許すかで分類した。
+
+| 操作 | 種別 | 実行 | 阻害する宣言 |
+| --- | --- | --- | --- |
+| `roster.create.school.student` | create | **可** | — |
+| `courses.create.school.student` | create | **可** | — |
+| `enrollments.create.school.student` | create | **可** | — |
+| `roster.update.school.student` | update | **可**（範囲は `school.student.status` のみ） | — |
+| `courses.update.school.student` | update | **不可** | `updateScope.derived=false`（対象 Datasource の必須 Contract が、mapping が保存する書込み可能属性を宣言していない） |
+| `enrollments.update.school.student` | update | **不可** | 同上 |
+| `courses.save_collection.school.course` | save_collection | **不可** | `detailGuard digest` と `receipt required`（明細集合のダイジェスト照合と操作ID／確定結果の記録を要求） |
+| `enrollments.save_collection.school.course` | save_collection | **不可** | 同上 |
+| `roster.save_collection.school.course` | save_collection | **不可** | 同上 |
+
+**したがって「全書込みが未結線」は現状の正確な記述ではない。** 正確には、結線済み9件のうち**4件が契約どおり実行でき、5件はモデル側の宣言が足りないため実行できない**。
+
+### 実行できない5件を実行可能にするには、モデルの変更が要る
+
+これは実装の不足ではなく、**モデルが宣言していないことを実装が勝手に補わない**という正しい振る舞いの結果である。実行可能にする選択肢は、いずれも**モデル（`*.tei`）の変更**を含む。
+
+| 対象 | 必要な宣言 | 意味 |
+| --- | --- | --- |
+| `courses`／`enrollments` の update | 対象 Datasource の必須 Contract に `write <属性>` を足す（例: `school_core.student` に `write school.student.status` を追加、または新 Contract） | このアプリケーションがその属性を変更してよい、と Owner が宣言する |
+| 3件の save_collection | binding 側に明細ダイジェスト照合と操作ID／確定結果の記録を実装する | `detailGuard digest`／`receipt required` を満たす binding を用意する |
+
+**私はどちらも決めていない。** 1つ目は「そのアプリケーションがその属性を変更してよいか」という**意味の判断**であり、2つ目は「明細保存の保証をどう実装するか」という**実装方式の判断**である。どちらも #1127 の Owner のもので、実装の都合で決めてはならない。
+
+**この節が示す実務的な結論。** 導出UIを「操作できる」段階へ持っていくには、実装だけでは足りない。**モデルに書込みの宣言を足す作業が、対象ごとに必ず1回発生する。** その作業を誰がどの単位で行うか（Owner が手で足すか、導出が候補を提示するか）が、次の設計判断になる。
 
 ## 7. 停止条件
 
