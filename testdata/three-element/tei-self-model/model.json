@@ -2165,6 +2165,138 @@
       "compositeKey": [
         "modelId"
       ]
+    },
+    {
+      "id": "history",
+      "name": "three-element history report",
+      "description": "History: the change record of each element identity across an ordered sequence of model snapshots, with the ambiguities it cannot attribute and the limits it does not claim.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions",
+          "type": "text"
+        },
+        {
+          "id": "events",
+          "name": "Events",
+          "type": "text"
+        },
+        {
+          "id": "ambiguities",
+          "name": "Ambiguities",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "text",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "historyRevision",
+      "name": "History revision",
+      "description": "HistoryRevision: one snapshot in the ordered sequence the history was built from, named by its index and fingerprint.",
+      "attributes": [
+        {
+          "id": "index",
+          "name": "Index",
+          "type": "number"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "historyEvent",
+      "name": "History event",
+      "description": "HistoryEvent: one change to one element identity between a named pair of snapshots.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Element id",
+          "type": "text"
+        },
+        {
+          "id": "event",
+          "name": "Event kind",
+          "type": "text"
+        },
+        {
+          "id": "fromRevision",
+          "name": "From revision",
+          "type": "number"
+        },
+        {
+          "id": "toRevision",
+          "name": "To revision",
+          "type": "number"
+        },
+        {
+          "id": "before",
+          "name": "Before",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "after",
+          "name": "After",
+          "type": "text",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "historyAmbiguity",
+      "name": "History ambiguity",
+      "description": "HistoryAmbiguity: an identity a snapshot declared more than once, which the history cannot attribute to one declaration.",
+      "attributes": [
+        {
+          "id": "revision",
+          "name": "Revision",
+          "type": "number"
+        },
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text"
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Element id",
+          "type": "text"
+        },
+        {
+          "id": "count",
+          "name": "Declarations seen",
+          "type": "number"
+        }
+      ]
     }
   ],
   "functionElements": [
@@ -2507,6 +2639,34 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "history",
+      "name": "three-element history",
+      "type": "cli-subcommand",
+      "description": "Reports what happened to each element identity across an ordered sequence of model snapshots, and names what that record does not establish.",
+      "operations": [
+        {
+          "dataId": "history",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyRevision",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyEvent",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyAmbiguity",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2538,7 +2698,8 @@
             "reaCompare",
             "impact",
             "crudGaps",
-            "obligations"
+            "obligations",
+            "history"
           ]
         }
       ]
