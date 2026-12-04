@@ -22,6 +22,7 @@ var subcommandResultData = map[string][]string{
 	"validate":         {"validationReport", "notCoveredReason", "diagnosticDeclaration"},
 	"crud":             {"crudTableRow"},
 	"crud-snapshot":    {"crudSnapshotProjection", "crudTableRow", "crudCellOrigin", "crudFactOccurrence"},
+	"crud-gaps":        {"crudGapProjection"},
 	"crud-cell":        {"crudCellInspection", "crudTableRow", "crudFactOccurrence"},
 	"cross-reference":  {"businessFunctionCrossReference", "functionDataCrossReference", "businessDataCrossReference", "dataDataCrossReference"},
 	"diff":             {"diffResult", "diffEntry", "ambiguousIdentity", "diffInputProblem"},

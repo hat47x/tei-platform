@@ -83,6 +83,7 @@ var selfModelTypes = map[string]any{
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
+	"CRUDGapProjection":              threeelement.CRUDGapProjection{},
 	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
 	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},
 	"CRUDCellOrigin":                 threeelement.CRUDCellOrigin{},

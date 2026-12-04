@@ -983,6 +983,48 @@
       ]
     },
     {
+      "id": "crudGapProjection",
+      "name": "CRUD gap projection",
+      "description": "CRUDGapProjection: modelFingerprint of the model the comparison ran on, gaps as the function-to-data references no CRUD definition covers (each one naming functionId, functionId's name, dataId, dataName, the missing CRUD operations and a message), emptyMeans when the list is empty, notCovered as the values this comparison does not judge, and authorityLimits. An empty gaps array says the comparison ran and found no declared gap; it does not say the model is complete or that the data access is implemented.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint"
+      ]
+    },
+    {
       "id": "crudCellInspection",
       "name": "CRUD cell inspection",
       "description": "CRUDCellInspection plus the wrapper the CLI adds: structuralOk and crudConflictStatus come from the same model snapshot as the cell.",
@@ -1951,6 +1993,22 @@
       ]
     },
     {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Names the declared function-to-data references that no CRUD definition covers, read-only. `crud` lists the cells that exist; a missing cell is not a row, so it needs its own projection.",
+      "operations": [
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudGapProjection",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "crudCell",
       "name": "three-element crud-cell",
       "type": "cli-subcommand",
@@ -2177,6 +2235,7 @@
             "validate",
             "crud",
             "crudSnapshot",
+            "crudGaps",
             "crudCell",
             "crossReference",
             "diff",
