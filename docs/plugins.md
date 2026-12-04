@@ -321,3 +321,32 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 五つの入口は、どれも**実行権限を発行しません**。署名の検証、実Build入力との対応、公開・readback、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化は、それぞれ別のOwner（#2589・#1104・#1105・#2604・#951・#2044 S2〜S5）に属します。**`verified:true`・`adoptable:true`・`switchable:true`は、これらの資格の代わりになりません。**
 
 入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)に定めています。
+
+
+### 四つの段を一度に確かめる（適合性レポート）
+
+ここまでの入口を一つずつ呼ぶ代わりに、**この一つのパッケージが、この環境で、宣言どおり使えるか**を段の順で返す入口が`plugin-package-conformance`です。新しい規則は足さず、既にある投影を順に呼んで並べるだけです。
+
+```bash
+tei plugin-package-conformance \
+  -package <パッケージのパス> \
+  -workspace <作業領域> \
+  -environment development
+# 版を切り替える場合は、比較の基準になる現在のパッケージも渡す
+tei plugin-package-conformance \
+  -package <新しいパッケージ> -current <現在のパッケージ> \
+  -workspace <作業領域> -environment development
+```
+
+`stages[]`は次の順で返ります。**上から読み、最初に`failed`になった段を直します。** それが`firstFailure`です。
+
+| 段 | 確かめること | 拒否コードの出所 |
+| --- | --- | --- |
+| `bytes` | 正規のSB-1直列化か、指紋が同梱定義と合うか | `PACKAGE_*` |
+| `declaration` | 宣言と依存が、このCatalogで解決するか | `ADOPTION_*`のうち宣言・解決に関するもの |
+| `environment` | この環境が選んでいるか、権限を付与しているか | `ADOPTION_*`のうち選択・権限に関するもの |
+| `comparison` | 現在のパッケージから切り替えると機能を失わないか | `SWITCH_*`のうち止めるもの |
+
+**各段の`verdict`は`passed`・`failed`・`not-attempted`・`not-applicable`のいずれかです。** 認められなかった段より下は**導出しません**。バイト列が拒否されたら`declaration`と`environment`は`not-attempted`になり、`notChecked[]`に名前が残ります。現在のパッケージを渡さなければ`comparison`は`not-applicable`です。**空の成功応答を「全部確かめた」と読ませないための区別です。**
+
+`codes[]`は既存の語彙をそのまま持ちます。**第五の拒否語彙を作らないこと**が、入口を増やしても語彙が増えない境界です。`notEstablished[]`は合成した投影の天井の和集合で、公開・署名・意味適合・採用・実行権限・導入を含みます。

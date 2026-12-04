@@ -109,7 +109,7 @@ func isResultEnvelopeCommand(command string) bool {
 	case "workspace-files", "source-index", "requirements",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
 		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
-		"plugin-catalog-search", "run-plan",
+		"plugin-catalog-search", "plugin-package-conformance", "run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
