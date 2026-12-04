@@ -156,6 +156,8 @@ schemaVersionを持たない現在の出力は、この規則の対象外であ�
 | **キーが丸ごと消える** | 欄が `omitempty` でゼロ値 | `dataDataCrossReference.directed`（false のときキー集合に無い） | **その欄を持たない版かもしれない** |
 | **キーは在り値が `null`** | `omitempty` が無く nil | `ValidationReport.diagnostics`（`"diagnostics": null`） | 欄は在るが値が無い（空集合） |
 
+上の `diagnostics: null` は2026-12-02時点の観測である。[#7120](https://github.com/hat47x/tei-platform/pull/7120) の統合後、三要素の `validate` は検査済みで診断が0件なら `diagnostics: []` を返す。
+
 **同じ「nullable」という語で両方を指している。** モデル（自己記述）にも、この応答契約にも、どちらを意味するかを書く欄が無い（#6676）。したがって:
 
 - **v0 の読み手は、キーの有無と値の `null` を必ず区別して読む。** 「欄が無い」を「false」や「空」と読んではならない。
