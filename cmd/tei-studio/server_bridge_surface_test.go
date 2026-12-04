@@ -32,18 +32,27 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 	// "reference command" is still an exported method even when its current
 	// implementation only writes to an in-memory reference store.
 	expected := map[string]string{
-		"ListWorkspaces":                   "read projection",
-		"CatalogWorkspace":                 "read projection",
-		"ValidateWorkspace":                "read projection",
-		"InspectSubject":                   "read projection",
-		"InspectSubjectAtSnapshot":         "read projection",
-		"ObserveXead":                      "bounded source read",
-		"ViewPattern":                      "read projection",
-		"ViewApplication":                  "read projection",
-		"ViewApplicationScreen":            "read projection",
-		"ViewPackage":                      "read projection",
-		"ViewOperationSurface":             "read projection",
-		"ViewOperationForm":                "read projection",
+		"ListWorkspaces":           "read projection",
+		"CatalogWorkspace":         "read projection",
+		"ValidateWorkspace":        "read projection",
+		"InspectSubject":           "read projection",
+		"InspectSubjectAtSnapshot": "read projection",
+		"ObserveXead":              "bounded source read",
+		"ViewPattern":              "read projection",
+		"ViewApplication":          "read projection",
+		"ViewApplicationScreen":    "read projection",
+		"ViewPackage":              "read projection",
+		"ViewOperationSurface":     "read projection",
+		"ViewOperationForm":        "read projection",
+		// SettingsProjection is a read of the declared settings sheets and
+		// message tables: it reuses ReadOnly.workspace + workspace.Load and
+		// projects what Load already parsed. Its own authorityLimits state
+		// "read-only; this projection does not write a settings file, a
+		// message file, or a store", and it carries no setting value (a
+		// secret has no value field at all), so it grants no operational
+		// configuration and no secret. Classified as the same kind as the
+		// other view methods rather than left unreviewed.
+		"SettingsProjection":               "read projection",
 		"PlanCommand":                      "command plan",
 		"ExecuteCommand":                   "reference command",
 		"ExecuteCommandWithPeriods":        "reference command",
