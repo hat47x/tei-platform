@@ -188,6 +188,47 @@ func TestAnOperationRecordWithNoResultEstablishesNoState(t *testing.T) {
 	}
 }
 
+// An operation whose executor applied operations the declaration does not
+// describe is not completed, even when it returned a business outcome. The
+// record itself names the change beyond the declared scope, and an operator has
+// to know it before treating the operation as clean.
+func TestAnOperationWithAppliedBeyondTheDeclarationIsNotCompleted(t *testing.T) {
+	dir := t.TempDir()
+	path := writeOperationLog(t, dir, "operations.json", []command.OperationRecord{{
+		Request: command.Request{
+			Application: mustCanonical(t, "order_entry"),
+			Pattern:     mustCanonical(t, "order_entry.submit_order"),
+			Capability:  mustCanonical(t, "sales.order.submit"),
+		},
+		Outcome: &semantic.Outcome{Name: "confirmed", Payload: mustCanonical(t, "sales.order.submit.result")},
+		Differences: []command.Difference{{
+			Code:     command.DifferenceAdditionalScope,
+			Declared: semantic.DataEffect{Kind: semantic.DataEffectCreate, Data: mustCanonical(t, "sales.order")},
+			Message:  "the executor also updated sales.audit",
+		}},
+	}})
+	timeline, err := opstimeline.Read(opstimeline.Paths{OperationLog: path})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	diagnosis := timeline.Diagnose(opstimeline.CorrelationApplication, "order_entry")
+	if diagnosis.State == opstimeline.StateCompleted {
+		t.Fatalf("an operation with applied-beyond-declaration was reported completed: %+v", diagnosis)
+	}
+	if diagnosis.Next != opstimeline.ActionLookupTheResult {
+		t.Fatalf("next=%q, want lookup-the-result: the extra change must be looked at", diagnosis.Next)
+	}
+	if len(diagnosis.Findings) != 1 {
+		t.Fatalf("findings=%+v, want the operation finding", diagnosis.Findings)
+	}
+	claim := diagnosis.Findings[0].Claim
+	for _, want := range []string{"does not describe", "additional-scope", "sales.audit"} {
+		if !containsText(claim, want) {
+			t.Fatalf("claim=%q does not name %q", claim, want)
+		}
+	}
+}
+
 // An empty array is a written log with no records, which is different from a
 // missing file.
 func TestAnEmptyOperationLogIsRead(t *testing.T) {
