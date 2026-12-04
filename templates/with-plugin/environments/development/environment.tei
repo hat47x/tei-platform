@@ -1,0 +1,8 @@
+environment development {
+    plugin change_me.note.store ^1
+
+    database-instance note_core.dev {
+        definition note_core
+        provider postgres
+    }
+}
