@@ -171,6 +171,30 @@ func main() {
 		}
 		return
 	}
+	if command == "decisions" {
+		// Listing the decisions of a Workspace is read-only and needs no
+		// World-wide preparation: the command reads its Workspace itself.
+		code, err := runDecisionsCommandLine(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "decide" {
+		// Applying one decision table to one record is read-only and needs no
+		// World-wide preparation: the command reads its Workspace itself.
+		code, err := runDecideCommandLine(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
@@ -246,6 +270,30 @@ func main() {
 	explainPath := fs.String("explain", "", "raw PostgreSQL EXPLAIN FORMAT JSON")
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
+	var adoptionObservedPaths pathList
+	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview")
+	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
+	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
+	// graph is the read-only surface of the four view layers. The figure is
+	// required for a projection because a view without a figure is not a view;
+	// the layout and its canvas are optional so a caller that only wants "what
+	// would this figure show" does not have to invent coordinates.
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence")
+	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
+	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
+	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
+	graphPadding := fs.Float64("padding", 0, "graph: canvas padding; must leave an interior")
+	// graph -graph-op answers a walk instead of a projection. The flag is not
+	// named -operation because operation-contract already reads that name, and a
+	// shared FlagSet rejects a second registration. The selectors are subject IDs,
+	// not display names, and are refused before the Workspace is read when an
+	// operation that needs them does not get them.
+	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable or paths")
+	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
+	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
+	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
+	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
+	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -253,20 +301,39 @@ func main() {
 	// The per-operation contract needs one derived operation, not a whole surface:
 	// an empty operation ID would print a contract that reads like "nothing is
 	// declared", so it is a required argument of that command (#1127).
-	operationFlag := fs.String("operation", "", "operation-contract/operation-form: derived operation ID")
+	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-dialogue/operation-api: derived operation ID")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
 	operationFormFormat := desiredSchemaFormat
+	// The dialogue channel has its own format flag for the same reason: -format
+	// already means desired-schema's SQL rendering.
+	operationDialogueFormat := fs.String("dialogue-format", "", "operation-dialogue: json (default) or text")
+	// -dialogue-channel asks for the ordered turn plan of one channel instead
+	// of the channel read model. A channel the read model marks unsupported
+	// gets no plan, because the plan would collect inputs for something that
+	// cannot be sent.
+	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
+	// The storage correspondence is answered for one standard type or, with a
+	// Workspace, for every attribute it declares; the two are not combined.
+	stdTypeFlag := fs.String("std-type", "", "type-storage: one standard type (std.date, std.money, ...) to show instead of the whole correspondence")
 	artifactCheck := fs.Bool("check", false, "artifacts: fail when the set is inconsistent")
 	verificationOutputPath := fs.String("verification-output", "", "artifacts: write the verification envelope (workspace and source-index fingerprints) to this path")
 	periodStates := fs.String("period-states", "", "periods: period=state pairs, comma separated")
 	periodStatePath := fs.String("period-state-file", "", "periods: JSON object of period to state")
+	// run-plan reads its own grammar values from these; -input is repeatable.
+	var runPlanInputPairs pathList
+	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
+	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
+	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
+	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
+	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
 	dbIntrospectSemanticFlag := fs.Bool("semantic", false, "db-introspect: project physical schema to semantic candidates (not accepted meaning)")
+	dbIntrospectSourceFlag := fs.Bool("semantic-source", false, "db-introspect: render the semantic projection as Workspace source text that `tei validate` can load (implies -semantic)")
 	grantsOut := fs.String("grants-out", "", "grants: write the grants document here instead of stdout")
 	grantCapability := fs.String("grant-capability", "", "issue-grant: the capability the grant is issued to")
 	grantKind := fs.String("grant-kind", "filesystem", "issue-grant: permission kind")
@@ -285,11 +352,27 @@ func main() {
 	historyPath := fs.String("history", "", "normalized migration history JSON")
 	deploymentPath := fs.String("deployment", "", "observed deployment state JSON")
 	runPath := fs.String("run", "", "durable deployment run JSON")
+	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
 	pluginLockPath := fs.String("plugin-lock", "", "resolved TEI plugin lock JSON")
 	pluginInventoryID := fs.String("plugin", "", "plugin-inventory: report this plugin in detail; plugin-plan: the target plugin")
 	pluginInventoryDiagnose := fs.Bool("diagnose", false, "plugin-inventory: report only rows that carry a reason code")
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
+	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify")
+	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
+	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
+	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
+	pluginPackageCurrentPath := fs.String("current", "", "plugin-package-switch: current SB-1 package bytes")
+	pluginPackageTargetPath := fs.String("target", "", "plugin-package-switch: target SB-1 package bytes")
+	catalogSearchCapabilityKind := fs.String("capability-kind", "", "plugin-catalog-search: match plugins declaring this capability kind")
+	catalogSearchCapabilityID := fs.String("capability-id", "", "plugin-catalog-search: match plugins declaring this capability id")
+	catalogSearchFeature := fs.String("plugin-feature", "", "plugin-catalog-search: match plugins declaring this environment feature")
+	catalogSearchProvider := fs.String("database-provider", "", "plugin-catalog-search: match plugins declaring this database provider")
+	catalogSearchPermissionKind := fs.String("permission-kind", "", "plugin-catalog-search: match plugins declaring a permission of this kind")
+	catalogSearchRuntime := fs.String("runtime", "", "plugin-catalog-search: match plugins declaring this runtime kind")
+	catalogSearchRequires := fs.String("requires-plugin", "", "plugin-catalog-search: match plugins that declare a dependency on this id")
+	catalogSearchTerm := fs.String("term", "", "plugin-catalog-search: case-insensitive substring over plugin and capability ids")
+	catalogSearchLimit := fs.Int("catalog-limit", 0, "plugin-catalog-search: cap the returned entries; 0 returns all")
 	targetPluginLockPath := fs.String("target-plugin-lock", "", "plugin lock for a new recovery run; defaults to -plugin-lock")
 	runID := fs.String("run-id", "", "durable deployment run ID")
 	attemptPath := fs.String("attempt", "", "deployment executor result JSON")
@@ -339,6 +422,73 @@ func main() {
 		os.Exit(code)
 	}
 
+	if command == "plugin-package-verify" {
+		code, err := pluginPackageVerifyJSON(os.Stdout, *pluginPackageVerifyPath,
+			*pluginPackageExpectedPlan, *pluginPackageExpectedDefinition, *pluginPackageExpectedDigest, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-adoption" {
+		code, err := pluginPackageAdoptionJSON(os.Stdout, *pluginPackageVerifyPath,
+			*workspacePath, *worldPath, *environmentID, *pluginPackageExpectedPlan, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-switch" {
+		code, err := pluginPackageSwitchJSON(os.Stdout, *pluginPackageCurrentPath, *pluginPackageTargetPath,
+			*workspacePath, *worldPath, *environmentID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-catalog-search" {
+		code, err := pluginCatalogSearchJSON(os.Stdout, *workspacePath, *worldPath, plugin.CatalogSearchInput{
+			ID:               *pluginInventoryID,
+			Version:          *migrationVersion,
+			CapabilityKind:   *catalogSearchCapabilityKind,
+			CapabilityID:     *catalogSearchCapabilityID,
+			Feature:          *catalogSearchFeature,
+			DatabaseProvider: *catalogSearchProvider,
+			PermissionKind:   *catalogSearchPermissionKind,
+			Runtime:          *catalogSearchRuntime,
+			RequiresPlugin:   *catalogSearchRequires,
+			Text:             *catalogSearchTerm,
+			Limit:            *catalogSearchLimit,
+		}, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-conformance" {
+		// -current is shared with plugin-package-switch: both compare against a
+		// baseline package, and reusing the flag keeps one name for one meaning.
+		code, err := pluginPackageConformanceJSON(os.Stdout, *pluginPackageVerifyPath, *pluginPackageCurrentPath,
+			*workspacePath, *worldPath, *environmentID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-dependency-closure" {
+		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath,
+			*workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
 	// db-introspect observes a database directly. Like dbcheck it does not
 	// require a TEI Workspace or a derived World. The optional semantic
 	// projection is a candidate view of physical schema, not accepted meaning.
@@ -347,7 +497,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn and accepts no positional arguments")
 			os.Exit(2)
 		}
-		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout, *dbIntrospectSemanticFlag); err != nil {
+		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout,
+			*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -551,6 +702,26 @@ func main() {
 		}
 		return
 	}
+	if command == "settings-sheets" {
+		code, err := settingsSheetsJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "messages" {
+		code, err := messagesJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "plugin-inventory" {
 		code, err := pluginInventoryJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginInventoryID, *pluginInventoryDiagnose, fs.NArg())
 		if err != nil {
@@ -683,8 +854,58 @@ func main() {
 		}
 		return
 	}
-	if isResultEnvelopeCommand(command) {
+	// run-plan reads its own preflight inputs, so it is dispatched before the
+	// shared result-envelope branch below: that branch serves the commands whose
+	// arguments are the shared -workspace/-environment/-plugin-lock set, and it
+	// would answer `unsupported command run-plan`.
+	if command == "run-plan" {
+		code, err := runRunPlanCommand(runPlanInputs{
+			Workspace:    *workspacePath,
+			Plan:         *runPlanID,
+			Inputs:       runPlanInputPairs,
+			Periods:      *periodStates,
+			PeriodFile:   *periodStatePath,
+			RunLogPath:   *runPlanLogPath,
+			BusinessDate: *runPlanBusinessDate,
+			TimeZone:     *runPlanTimeZone,
+			Holidays:     *runPlanHolidays,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	// graph has its own argument set (-figure, -layout, -width, -height,
+	// -padding), so it must be dispatched before the generic envelope branch
+	// below: that branch serves the shared -workspace/-environment/-plugin-lock
+	// set and would answer "unsupported command graph".
+	if command == "graph" {
+		code, err := graphCommand(os.Stdout, graphArgs{
+			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
+			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
+			ExtraArgs: fs.NArg(),
+			Operation: *graphOperation, Direction: traceDirection.value,
+			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
+			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+	if isResultEnvelopeCommand(command) && command != "adoption-plan" {
 		// requirements, plugin-lock, plugin-resolve, plugin-runtime-plan
+		//
+		// adoption-plan is excluded: it is an envelope command, but its arguments
+		// are -workspace/-observed/-aspect rather than the shared
+		// -workspace/-world/-environment set this router serves, so it has its
+		// own dispatch below. Letting the router take it answered
+		// `unsupported command adoption-plan` from the router's default case,
+		// which made the command unreachable from the real binary while the
+		// unit tests, which call adoptionPlanJSON directly, stayed green.
 		environmentSpecified := false
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "environment" {
@@ -757,6 +978,29 @@ func main() {
 		}
 		return
 	}
+	if command == "type-storage" {
+		// The correspondence is answered without a Workspace, so this dispatch
+		// sits before the exactly-one-of check the other commands share.
+		if err := runTypeStorageCommand(*workspacePath, *stdTypeFlag, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	// adoption-plan reads a Workspace and a saved schema snapshot, so it is
+	// dispatched before the shared workspace-or-world guard: that guard's
+	// stderr sentence would otherwise answer "which of -workspace and -world"
+	// to a command that never reads -world. The command answers argument
+	// problems in its own result envelope (#6642).
+	if command == "adoption-plan" {
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+	// graph is dispatched above, before the generic envelope branch, because its
+	// arguments are not the shared -workspace/-environment/-plugin-lock set.
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
@@ -793,7 +1037,7 @@ func main() {
 		}
 		return
 	case "rule-constraint-plan":
-		if err := runRuleConstraintPlanCommand(*workspacePath, *artifactOutDir); err != nil {
+		if err := runRuleConstraintPlanCommand(*workspacePath, *desiredSchemaFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -812,6 +1056,36 @@ func main() {
 		return
 	case "operation-form":
 		if err := runOperationFormCommand(*workspacePath, *applicationID, *operationFlag, *operationFormFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-dialogue":
+		if err := runOperationDialogueCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-dialogue-index":
+		if err := runOperationDialogueIndexCommand(*workspacePath, *applicationID, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-api":
+		if err := runOperationAPICommand(*workspacePath, *applicationID, *operationFlag, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "application-api":
+		if err := runApplicationAPICommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "integration-surface":
+		if err := runIntegrationSurfaceCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -836,6 +1110,27 @@ func main() {
 		if err := runPeriodsCommand(*workspacePath, *applicationID, *periodStates, *periodStatePath, *periodAdvance, *periodCloseCapability); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
+		}
+		return
+	case "run-plan":
+		// Dispatched earlier, before the shared result-envelope branch: its
+		// inputs are its own flags, not the shared -workspace/-environment set.
+		code, err := runRunPlanCommand(runPlanInputs{
+			Workspace:    *workspacePath,
+			Plan:         *runPlanID,
+			Inputs:       runPlanInputPairs,
+			Periods:      *periodStates,
+			PeriodFile:   *periodStatePath,
+			RunLogPath:   *runPlanLogPath,
+			BusinessDate: *runPlanBusinessDate,
+			TimeZone:     *runPlanTimeZone,
+			Holidays:     *runPlanHolidays,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
 		}
 		return
 	case "artifacts":

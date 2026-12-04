@@ -1469,6 +1469,416 @@
         "side",
         "modelId"
       ]
+    },
+    {
+      "id": "reviewAggregation",
+      "name": "Review aggregation",
+      "description": "ReviewAggregation: what several reviewers said about each conflicted identity of one merge proposal. A unanimous answer is a proposal; a split and an unreviewed conflict are kept as they are.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "mergeStatus",
+          "name": "Merge status",
+          "type": "text"
+        },
+        {
+          "id": "reviewers",
+          "name": "Reviewers",
+          "type": "list"
+        },
+        {
+          "id": "identities",
+          "name": "Identities",
+          "type": "list"
+        },
+        {
+          "id": "extraDecisions",
+          "name": "Extra decisions",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "unresolved",
+          "name": "Unresolved",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "identityReview",
+      "name": "Identity review",
+      "description": "IdentityReview: the aggregated view of one conflicted identity. Consensus is one of the closed consensus values; Chosen is set only when the answer is unanimous.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "consensus",
+          "name": "Consensus",
+          "type": "text"
+        },
+        {
+          "id": "chosen",
+          "name": "Chosen",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "answeredBy",
+          "name": "Answered by",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "split",
+          "name": "Split",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "deferredBy",
+          "name": "Deferred by",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "mergeReview",
+      "name": "Merge review",
+      "description": "MergeReview: one reviewer answer about one merge proposal. Reviewer names the person or agent; Role is free text because the implementation does not decide who may review.",
+      "attributes": [
+        {
+          "id": "reviewer",
+          "name": "Reviewer",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "decisions",
+          "name": "Decisions",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "reviewer"
+      ]
+    },
+    {
+      "id": "reviewDecision",
+      "name": "Review decision",
+      "description": "ReviewDecision: one reviewer proposal for one conflicted identity. Choice is one of the closed choice values.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "choice",
+          "name": "Choice",
+          "type": "text"
+        },
+        {
+          "id": "note",
+          "name": "Note",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "extraReviewDecision",
+      "name": "Extra review decision",
+      "description": "ExtraDecision: a decision about an identity the merge did not leave in conflict. It is reported instead of dropped, because the reviewer may have looked at a different proposal.",
+      "attributes": [
+        {
+          "id": "reviewer",
+          "name": "Reviewer",
+          "type": "text"
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "id": "choice",
+          "name": "Choice",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "reviewer",
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "mergeResult",
+      "name": "Merge result",
+      "description": "MergeResult: the proposal, the status, the per-identity resolutions, and the conflicts the merge refused to resolve. Merged is a proposal; it is not written.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "baseId",
+          "name": "Base id",
+          "type": "text"
+        },
+        {
+          "id": "oursId",
+          "name": "Ours id",
+          "type": "text"
+        },
+        {
+          "id": "theirsId",
+          "name": "Theirs id",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "resolutions",
+          "name": "Resolutions",
+          "type": "list"
+        },
+        {
+          "id": "conflicts",
+          "name": "Conflicts",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "ambiguousIdentities",
+          "name": "Ambiguous identities",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "inputProblems",
+          "name": "Input problems",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "merged",
+          "name": "Merged model",
+          "type": "object"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "baseId",
+        "oursId",
+        "theirsId"
+      ]
+    },
+    {
+      "id": "mergeConflict",
+      "name": "Merge conflict",
+      "description": "MergeConflict: one identity the merge refused to resolve. Kind names the disagreement, Base/Ours/Theirs summarize the three values, and Detail states what was not decided.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "base",
+          "name": "Base",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "ours",
+          "name": "Ours",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "theirs",
+          "name": "Theirs",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "id": "mergeResolution",
+      "name": "Merge resolution",
+      "description": "MergeResolution: what happened to one identity. Status is one of the closed resolution values and Side names the side whose value was applied.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "changeImpact",
+      "name": "Change impact projection",
+      "description": "ImpactAnalysis: SubjectId and SubjectKind echoed from the question, Impacts as the declared references around it, EmptyMeans when the list is empty, NotCovered and AuthorityLimits. ModelChangeImpact is one edge: Impact is one of relation, cross-reference, crud-definition, operation, invoke or activity, and Direction says whether the reported element is referenced-by the subject or references it.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "impacts",
+          "name": "Impacts",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "subjectKind",
+        "subjectId"
+      ]
     }
   ],
   "functionElements": [
@@ -1629,6 +2039,70 @@
       ]
     },
     {
+      "id": "merge",
+      "name": "three-element merge",
+      "type": "cli-subcommand",
+      "description": "Combines two parallel edits against their common ancestor and reports what it refused to resolve.",
+      "operations": [
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeConflict",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResolution",
+          "operations": "R"
+        },
+        {
+          "dataId": "ambiguousIdentity",
+          "operations": "R"
+        },
+        {
+          "dataId": "diffInputProblem",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "reviewAggregate",
+      "name": "three-element review-aggregate",
+      "type": "cli-subcommand",
+      "description": "Aggregates several reviewers decisions about one merge proposal without resolving the conflicts.",
+      "operations": [
+        {
+          "dataId": "reviewAggregation",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        },
+        {
+          "dataId": "identityReview",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeReview",
+          "operations": "R"
+        },
+        {
+          "dataId": "reviewDecision",
+          "operations": "R"
+        },
+        {
+          "dataId": "extraReviewDecision",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "reaIntake",
       "name": "three-element rea-intake",
       "type": "cli-subcommand",
@@ -1667,6 +2141,22 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "impact",
+      "name": "three-element impact",
+      "type": "cli-subcommand",
+      "description": "Impact: the declared references that name one subject, with the direction each declaration carries, plus what the projection does not judge.",
+      "operations": [
+        {
+          "dataId": "changeImpact",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -1690,9 +2180,12 @@
             "crudCell",
             "crossReference",
             "diff",
+            "merge",
+            "reviewAggregate",
             "reaIntake",
             "reaCandidates",
-            "reaCompare"
+            "reaCompare",
+            "impact"
           ]
         }
       ]
@@ -1801,6 +2294,15 @@
       "toKind": "data",
       "toId": "candidateSet",
       "directed": true
+    },
+    {
+      "id": "xref-impact-result",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "impact",
+      "toKind": "data",
+      "toId": "changeImpact",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -1826,6 +2328,20 @@
       "source": "declared"
     },
     {
+      "id": "crud-merge-result",
+      "functionId": "merge",
+      "dataId": "mergeResult",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-review-aggregation",
+      "functionId": "reviewAggregate",
+      "dataId": "reviewAggregation",
+      "read": true,
+      "source": "declared"
+    },
+    {
       "id": "crud-rea-intake-evidence",
       "functionId": "reaIntake",
       "dataId": "attemptEvidence",
@@ -1843,6 +2359,13 @@
       "id": "crud-rea-compare-set",
       "functionId": "reaCompare",
       "dataId": "candidateSet",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-impact",
+      "functionId": "impact",
+      "dataId": "changeImpact",
       "read": true,
       "source": "declared"
     }

@@ -1,14 +1,16 @@
-﻿// Host-neutral JS port for the PoC A bootstrap screen.
+// Host-neutral JS port for the PoC A bootstrap screen.
 // #3 can replace this screen without importing Go/Wails into reusable UI.
 const names = Object.freeze({
   list: "main.StudioBridge.ListWorkspaces",
   catalog: "main.StudioBridge.CatalogWorkspace",
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
+  inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   viewPattern: "main.StudioBridge.ViewPattern",
   viewApplication: "main.StudioBridge.ViewApplication",
   viewPackage: "main.StudioBridge.ViewPackage",
+  settingsProjection: "main.StudioBridge.SettingsProjection",
   planCommand: "main.StudioBridge.PlanCommand",
   executeCommand: "main.StudioBridge.ExecuteCommand",
   executeCommandWithPeriods: "main.StudioBridge.ExecuteCommandWithPeriods",
@@ -38,10 +40,14 @@ export function createReadOnlyClient(callByName) {
     catalogWorkspace: (workspaceID, namespace = "") => call("catalog", workspaceID, namespace),
     validateWorkspace: (workspaceID) => call("validate", workspaceID),
     inspectSubject: (workspaceID, kind, subjectID) => call("inspect", workspaceID, kind, subjectID),
+    // A snapshot match only requalifies a read; it is never a Writer Grant.
+    inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) =>
+      call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath) => call("observeXead", workspaceID, relativePath),
     viewPattern: (workspaceID, applicationID, patternID) => call("viewPattern", workspaceID, applicationID, patternID),
     viewApplication: (workspaceID, applicationID) => call("viewApplication", workspaceID, applicationID),
     viewPackage: (workspaceID, applicationID, packageID) => call("viewPackage", workspaceID, applicationID, packageID),
+    settingsProjection: (workspaceID) => call("settingsProjection", workspaceID),
     planCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("planCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("executeCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommandWithPeriods: (workspaceID, applicationID, patternID, capabilityID, inputs, periods) => call("executeCommandWithPeriods", workspaceID, applicationID, patternID, capabilityID, inputs, periods),

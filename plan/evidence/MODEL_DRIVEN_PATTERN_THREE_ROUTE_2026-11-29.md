@@ -532,6 +532,78 @@ school.course	collection	Course
 
 **画面は操作契約の合成である。** 項目・必須・確定結果・規則・明細の防具と確定記録の要求は、すべて操作契約から来る。画面が独自の意味を持たないので、契約を変えれば画面の材料も変わる。**持たないもの**は、レイアウト・CSS・コンポーネント・Application 間の遷移であり、これらは別の層の仕事として残す。
 
+### 7.20 失効と確定の順序を実PostgreSQLで測る（2026-12-02 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification -run 'TestAuthorityRevocation|TestRevocationRacing' -count=1 -v
+--- PASS: TestAuthorityRevocationIsOrderedAgainstTheCommit (1.93s)
+    attempt 0 (revokeFirst=true):  status=denied     receipts=0
+    attempt 1 (revokeFirst=false): status=committed  receipts=1
+--- PASS: TestRevocationRacingACommitLandsOnOneSideOfIt (1.78s)
+```
+
+| 順序 | 効果 | 確定記録 | ヘッダ |
+| --- | --- | --- | --- |
+| 失効 → 実行 | **`denied`** | 0件 | 変わらない |
+| 実行（確定） → 失効 | **`committed`** | 1件残る | 改名が残る |
+
+**権限の確認と効果の確定は、同じトランザクションで順序づけられる。** 権限行を効果のトランザクション内で`FOR UPDATE`するので、失効は確定の前か後かのどちらかに落ち、間には落ちない。両側が到達可能であることも確かめた（片側しか出ない「競合」は境界を試していない）。
+
+**`Lookup`はreceiptを読む前に権限を再確認する。** そのため失効後は`not-recorded`ではなく`denied`を返す。これは正しい区別である——「記録が無い」と言うには権限が要り、失効した主体には「何も起きなかった」と答えてはならない。receipt自体は失効で消えない（独立接続で1件を確認）。
+
+**未実測のまま残るもの**: 権限の正本が効果とは別のDBにある場合の線形化。今回は同じDBの行を`FOR UPDATE`した。
+
+### 7.21 明細の防具を宣言しないことを、黙認せず警告する（2026-12-03 追加）
+
+U11 の残る判断「ダイジェストを必須にするか」に対し、**必須にはしないが黙認もしない**形で答えた。
+
+```text
+$ go run ./cmd/tei validate -workspace <root>
+warning  DETAIL_GUARD_UNDECLARED  capability school.enrollment.save_all saves school.course and its
+detail set school.course.enrollments but declares no detailGuard; without one a concurrent change to
+the detail set is not detected and the save behaves as last-write-wins for those rows. Declare
+`detailGuard digest` to require the caller to state the digest, or accept the weaker guarantee explicitly
+```
+
+| 宣言 | 診断 | 意味 |
+| --- | --- | --- |
+| `detailGuard digest` あり | なし | 明細の同時変更を検出できる |
+| なし（一括保存） | **警告** | 後勝ちとして振る舞うことを名指す |
+| なし（ヘッダ単独の更新） | なし | 一括保存ではないので対象外 |
+
+**必須化しない理由。** 必須にすると「他より弱いだけの宣言」を拒否することになる。それは所有者の判断であり、導出の判断ではない。一方で、防具が無いことを黙って通すと、読み手は「明細が守られている」と誤読する。**警告はその中間**であり、弱い保証を選ぶ自由を残しつつ、選んだことを可視にする。
+
+`TestDetailGuardDeclarationIsNamedWhenMissing` が警告の有無と深刻度を、`TestDetailGuardWarningNeedsARealMultiLevelSave` が「ヘッダ単独の更新を巻き込まない」ことを固定した。
+
+### 7.23 規則の計画を、適用しない文として描く（2026-12-04 追加）
+
+```text
+$ go run ./cmd/tei rule-constraint-plan -workspace reference/workspace -format sql
+{
+  "schemaVersion": "tei.validation.rule-constraint-sql/v0",
+  "effect": "read-only",
+  "statements": [{
+    "rule": "sales.order.lines.line_number_unique",
+    "mapping": "sales_core.order_line",
+    "statement": "ALTER TABLE \"public\".\"order_lines\" ADD CONSTRAINT \"uq_order_lines_order_id_line_number\" UNIQUE (\"order_id\", \"line_number\");",
+    "why": "all rule attributes are stored as required columns and Relation Storage keeps the parent key in this table; ... unique within each parent as the rule says"
+  }]
+}
+```
+
+**描くが、適用しない。** `-format sql` は提案を文にするだけで、TEIはDBへ流さない。文が在ることは制約が在ることの証拠にならない。
+
+| 計画の状態 | 文 | 理由 |
+| --- | --- | --- |
+| `proposed` | **1文** | 安全な提案が作れた |
+| `enforced` | なし | 既に制約がある |
+| `blocked` | **なし** | 安全でない提案に文を与えると安全に見える |
+| `proposed`だが名前・列・表が無い | なし（`blocked`へ落とす） | 不完全な文を出さない |
+
+**Relation Storage の親キーを先頭に置く。** 関係一意は親の中での一意であり、規則列だけの一意制約は「別の親で同じ値」も拒否してしまう。生成された文は`(order_id, line_number)`の順で、規則が言う「親の中で一意」と一致する。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

@@ -1,0 +1,204 @@
+# 制約環境向けコード生成（C99）の適用方式
+
+- **状態**: 実装・試験済み（2026-12-02）。`internal/codegen/cemit` と `internal/codegen/withinexpectations` が対象。実機・実RTOS・実MCUでの動作は**未実施**。
+- **対象**: 組込み機器、IoTエッジ、RTOSタスク、ROS 2ノードの判定部、Arduino等の現場側で、受理済みの規則を実行する。
+- **関連**: [実行先の現状調査](HOST_TARGET_SURVEY_2026-11.md)、[ADR-0043](../adr/0043-target-native-artifacts-without-tei-host.md)、[配備スペクトル #2019](https://github.com/hat47x/tei-platform/issues/2019)、[実行先バイナリ構成](RUNTIME_TARGET_BINARY_COMPOSITION_DESIGN.md)
+- **正本**: 規則の意味は `*.tei.md` と `semantic.Validation` が正本である。この文書は意味を複製せず、C99での実現方式と検証の境界だけを定める。
+
+## 1. なぜC99なのか
+
+TEIの生成物はGo単一バイナリを基本とする。しかし組込み機器の多くはGoランタイムを載せられない。CはMCUのSDK、RTOSのAPI、ROS 2のC実装（rclc）、Arduinoのスケッチから直接呼べる共通の層であり、ここを第二の生成先にすると、意味を変えずに現場側へ判定を届けられる。
+
+目的は「Cで書き直す」ことではない。**同じ受理済み規則から、実行形態だけを変えた二つの成果物を出す**ことである。規則の追加・変更は`*.tei.md`で一度だけ行い、GoとCの判定が同じ期待値に一致することを試験で固定する。
+
+## 2. 何を同じに保つか
+
+`goemit`（Go）と `cemit`（C）は、どちらも同じ `goemit.Rule` を入力にする。意味の層で固定するのは次の点である。
+
+| 保つもの | Goでの表し方 | Cでの表し方 |
+| --- | --- | --- |
+| 三値の答え | `Result`（satisfied / not-satisfied / undecided） | `tei_result` の三値 |
+| 判定できない理由 | `Undecided.Reason` | `tei_reason`（value-null / value-not-fetched / read-attempt-unknown） |
+| 範囲の逆転 | エラー（`low > high`） | `TEI_REVERSED_BOUNDS` |
+| Read Attemptの混在 | エラー | `TEI_MIXED_READ_ATTEMPTS` |
+| NULLのゼロ読み替え | Operator宣言の`absent as zero` | 生成時に`%t`で埋め込む（宣言がある規則だけ） |
+| 読取りの失敗 | reader の error | `TEI_READER_ERROR` / `TEI_INVALID_READING` |
+
+**変えるもの**は表現だけである。十進数は `math/big.Rat` ではなく、生成時にスケールを固定した96ビット固定小数点になる。読み取りはインターフェースではなくコールバックになる。メモリは静的に確保し、ヒープも標準入出力も判定経路に置かない。
+
+### 2.1 対応する規則種別
+
+| 種別 | 意味 | Cでの表現 |
+| --- | --- | --- |
+| 正値規則 | 十進の属性が0より大きい | `tei_decimal` の符号と非零 |
+| `self.number.within`（組込みOperator） | 値が下限と上限の閉区間にある。上限は`absent as zero`を宣言できる | 固定小数点の比較と3つの入力の束縛 |
+| `not-after` | ある日付が別の日付より後でない。`if present`を宣言できる | `tei_date`（年月日）の辞書式比較 |
+
+`not-after` は`std.date`の属性を2つ読む。日付は固定小数点ではなく年月日の整数比較であり、専用の型と解析器を持つ。**存在しない日（`2026-02-30`）は近い日へ動かさず拒否する。** 動かすと、著者が書いていない日の規則を判定してしまう。
+
+**日付規則の未決定は「どの属性のせいか」を返す。** 十進の規則は理由だけで足りたが、日付は両側が欠けうるため、`value-null`だけでは開始日と終了日のどちらが止めたかをホストが区別できない。そこで日付の check は `about`（属性番号）も返す。
+
+**`if present` は規則の宣言であり、真偽のフラグではない。** 同じ比較でも宣言が違えば別の規則として生成する。1つの規則に実行時のフラグを渡す形は採らない。
+
+## 3. 固定小数点の決め方
+
+- スケール `S` は生成時に一つ決める（既定19桁）。係数は符号付きではなく、96ビットの大きさと別の符号フラグで持つ。
+- 文字列から数への変換は**厳密のみ**。`S` 桁を超える小数部は、余りがすべて0なら受理し、それ以外は `TEI_DECIMAL_INEXACT` で拒否する。96ビットに収まらない係数は `TEI_DECIMAL_OVERFLOW` で拒否する。丸めも飽和もしない。
+- 比較は符号、上位32ビット、中位32ビット、下位32ビットの順で行う。除算・乗算・浮動小数点は判定に現れない。
+- 規則の低定数がスケールで表せない場合は、生成時に `cemit/LOW_NOT_DECIMAL` と `cemit/SCALE_INVALID` を返し、成果物を一つも書かない。
+
+**代償**: 表現できる範囲と精度が宣言したスケールに依存する。`2.5000000000000000001` のような値はスケール19で扱えるが、スケールを小さくすると `TEI_DECIMAL_INEXACT` になる。利用者はスケールを選ぶ責任を持つ。この代償を「丸めて通す」で隠さない。
+
+### 3.1 freestanding でリンクできること
+
+小型の組込みでは、C標準ライブラリもコンパイラ付属の実行時ライブラリも、呼べるとは限らない。そのため生成Cは、判定経路で次の三つを呼ばないことを機能的要件にする。
+
+1. **`memset`**: struct全体への定数代入や複合リテラルの代入は、コンパイラが `memset` 呼出しへ置き換える。`tei_decimal_zero` と読み取り値の初期化は、フィールドを一つずつ書く。
+2. **64ビット乗算の補助関数（`__aeabi_lmul` など）**: Cortex-M0には64ビット乗算命令がない。十進数の10倍は、32ビットのシフト・加算・桁上げだけで書く。
+3. **浮動小数点**: 除算・乗算・比較とも整数演算だけで閉じる。
+
+これらはCのコードを見ても分からない（コンパイラが決める）ため、クロスコンパイル後のオブジェクトの未定義シンボルとして検査する。
+
+## 4. 生成するC API
+
+生成物は `<prefix>_rules.h` と `<prefix>_rules.c` の二ファイルである。ヘッダは型、属性番号のマクロ、規則ごとの宣言を持つ。
+
+```c
+typedef struct { uint32_t hi, mid, lo; bool negative; } tei_decimal;
+typedef enum { TEI_PRESENT, TEI_NULL, TEI_NOT_FETCHED } tei_value_state;
+typedef struct {
+    tei_value_state state;
+    tei_decimal value;
+    uint32_t attempt;
+    bool attempt_known;
+} tei_reading;
+typedef enum { TEI_SATISFIED, TEI_NOT_SATISFIED, TEI_UNDECIDED } tei_result;
+typedef enum {
+    TEI_REASON_NONE, TEI_REASON_VALUE_NULL, TEI_REASON_VALUE_NOT_FETCHED,
+    TEI_REASON_READ_ATTEMPT_UNKNOWN
+} tei_reason;
+typedef enum {
+    TEI_OK, TEI_REVERSED_BOUNDS, TEI_MIXED_READ_ATTEMPTS, TEI_READER_ERROR,
+    TEI_INVALID_READING, TEI_DECIMAL_INVALID, TEI_DECIMAL_INEXACT,
+    TEI_DECIMAL_OVERFLOW, TEI_RANGE_INVALID
+} tei_status;
+
+typedef tei_status (*tei_read_fn)(void *context, uint32_t attribute, tei_reading *out);
+
+/* 規則ごとに一つずつ、規則IDから機械的に導いた名前で生成する。 */
+tei_result <prefix>_rules_<rule>_decision(tei_decimal value);  /* 正値規則のみ */
+tei_status <prefix>_rules_<rule>_check(
+    tei_read_fn read, void *context, tei_result *result, tei_reason *reason);
+```
+
+**読み取りの順序は意味の一部である。** withinの検査は値を先に読み、値が無ければ上限を読まずに未決定を返す。上限だけを読んだり、順序を入れ替えたりすると、取得範囲の意味が変わる。生成Cはこの順序をそのまま持ち、試験はコールバックが呼ばれた属性番号の列でそれを確かめる。
+
+**Read Attemptは文字列ではなく不透明な `uint32_t`** で表す。同じ読取りから来た値は同じ番号を持ち、混ぜてはいけない値は異なる番号を持つ。番号の割り当ては呼び出し側（Host）の責任であり、規則の意味は「等しいか等しくないか」だけに依存する。
+
+## 5. 何を機械的に確かめるか
+
+Cの生成では、コメントの文面を根拠にしない。次の三つを構造から確かめる。
+
+1. **Trace**: `record.TraceLine` がCシンボルと規則ID、ファイル、行範囲、役割（decision / check）を結ぶ。`Output.Trace` を `TraceLine.Validate()` に通し、生成テキストの実際の行と一致することを試験で固定する。
+2. **Manifest**: `record.NewManifest` が `.h` と `.c` のSHA-256を記録する。試験はmanifestのダイジェストと生成内容のダイジェストが一致することを確かめる。
+3. **ReadAttributes**: 生成したCの検査関数の本体を字句解析し、出現する属性マクロを順序付きで返す。positiveは `[value]`、withinは `[value, high]`（短絡時は `[value]` のみ）。コメントや文字列リテラル中の属性名は数えない。
+
+## 6. 試験の構成
+
+- **同一の期待値表**: 手書きの11ケース（`internal/codegen/withinexpectations`）をGo経路とC経路の両方が読む。C専用の期待値を追加しない。C側は結果・理由・状態コード・読取り列をGo側と同じ表から照合する。
+- **コンパイラの探索**: Windowsでは `wsl.exe` 経由でUbuntu 22.04のgcc 11.4を使う。Linux/macOSではPATHの `gcc` か `cc` を使う。どれも無い場合は**コンパイル試験だけをskip**し、生成・診断・記録の試験は実行する。skipを合格として扱わない。
+- **コンパイル条件**: `-std=c99 -ffreestanding -Wall -Wextra -Werror -pedantic`。警告は失敗にする。
+- **receipt**: コンパイラのコマンド列と版、フラグ、生成ファイルのSHA-256、スケール、各ケースの結果を試験ログへ残す。ダイジェストはmanifestと生成内容の両方と照合する。
+- **静的予算**: `-Os -fstack-usage` で、型の大きさ（`sizeof`）と規則ごとのスタック使用量を測る。上限は手書きの定数として置き、超えたら失敗にする。
+- **Cortex-M0+ のクロスコンパイル**: `arm-none-eabi-gcc`（xPack 15.2.1）で `-mcpu=cortex-m0plus -mthumb -ffunction-sections` を付けてコンパイルし、未定義シンボルに `memset`・`malloc`・`printf`・`__aeabi_lmul`・除算補助関数が無いこと、`.text` と `.rodata` の合計が上限内であることを検査する。ツールチェーンは環境に無ければskipし、ダウンロードも自動化しない。
+- **負例**: 逆転範囲、Read Attemptの混在、値のNULLと未取得、Attempt不明、不正な状態、readerの失敗、スケール超過、96ビット超過、文法違反（`007`・`+1`・指数・空白）、規則IDの衝突、接頭辞の不正、未対応の規則種別、非十進属性。
+
+2026-12-02の実行結果（Windows、WSL Ubuntu 22.04、gcc 11.4、スケール19）: 11ケースすべてがGo経路と一致し、正値規則10ケース、負例15ケース、語彙の境界ケースも一致した。C検証は31.6秒で完了した。
+
+2026-12-03の測定（xPack arm-none-eabi-gcc 15.2.1、`-Os -mcpu=cortex-m0plus -mthumb`、スケール19、正値規則1つとwithin規則2つ）:
+
+| 項目 | 値 |
+| --- | --- |
+| `sizeof(tei_decimal)` | 16 バイト |
+| `sizeof(tei_reading)` | 28 バイト |
+| `.text` 合計 | 1108 バイト |
+| `.rodata` 合計 | 16 バイト |
+| 未定義シンボル | なし（`memset`・`malloc`・`printf`・`__aeabi_lmul` を含まない） |
+| スタック（ホストgcc、`-fstack-usage`） | within rule 168 バイト、正値 rule 56 バイト、十進変換 128 バイト |
+
+これらは**クロスコンパイルしたオブジェクトの静的な値**であり、実機での実行時間・消費電力・スタックの実測ではない。
+
+### 6.1 対象命令列をエミュレータで実行する
+
+ホストgccでの実行と、Cortex-M0+オブジェクトの静的計測の間には隙間がある。**対象向けにコンパイルされた命令列が、実際に同じ答えを出すか**を確かめていなかった。これを埋める試験を足した。
+
+- 生成C・アダプタ・試験用ドライバを `arm-none-eabi-gcc`（`-mcpu=cortex-m0plus -mthumb -Os`）でコンパイルし、`arm-none-eabi-ld` でリンカスクリプトに従ってリンクし、**Unicorn** 上のエミュレートしたCortex-Mで実行する。
+- ドライバは入力表だけを持ち、結果を固定RAM領域へ書いてマジックワードを立てる。**期待値はGoの試験側に手書きする。** ドライバが自分で期待を計算すると、自分と一致して通る試験になる。
+- 照合するのは結果・理由・状態・**読ばれた属性番号の列**である。読取り順は規則の意味の一部であり、対象命令列でも同じ順序で読まれることを確かめる。
+- 24ケース: 手書き11ケース、正値7ケース、固定小数点の表現境界3ケース、範囲と桁上げの境界3ケース。
+- `python` と `unicorn` はGoのビルド依存ではない。無い環境ではスクリプトが77を返し、試験はskipする。**導入は試験から行わない。**
+
+2026-12-03の実行結果: 全24ケースが期待と一致した（対象gcc 15.2.1、Cortex-M0+）。
+
+**これでも実機の動作ではない。** 起動コード・ベクタテーブル・メモリマップトI/O・RTOSを持たない最小イメージを実行しただけであり、時間・消費電力・割込みは測っていない。ボードが実時間で動作することの根拠にはならない。
+
+## 7. 実装の構成
+
+| 場所 | 役割 |
+| --- | --- |
+| `internal/codegen/goemit/within.go` の `Rule.ResolveWithin` | C側が同じ解決結果を受け取るための小さな公開口。二重解決を作らない |
+| `internal/codegen/withinexpectations/table.go` | 手書きの11ケース。Go経路とC経路の共通入力 |
+| `internal/codegen/dateexpectations/table.go` | not-afterの手書き13ケース。評価器とC経路の共通入力 |
+| `internal/codegen/cemit/emit.go` | 入力検証、規則の選択、属性番号の割り当て、診断 |
+| `internal/codegen/cemit/source.go` | Cのヘッダ・本体の組み立てとTraceの行範囲 |
+| `internal/codegen/cemit/internal/stdpart/*.c/.h` | 生成物へそのまま複写する標準部品（十進、読取り、within、日付、not-after） |
+| `internal/codegen/cemit/testdata/harness.c` | 十進規則の試験用Cドライバ。stdioを使ってよいが、生成物には含めない |
+| `internal/codegen/cemit/testdata/date_harness.c` | 日付規則の試験用Cドライバ。同じく生成物には含めない |
+| `internal/codegen/cemit/budget_test.go` | `sizeof` と `-fstack-usage` による静的予算の測定 |
+| `internal/codegen/cemit/arm_test.go` | Cortex-M0+ へのクロスコンパイルと未定義シンボル・コード量の検査 |
+| `internal/codegen/constrainedadapter/internal/stdpart/adapter.c/.h` | ホストのメッセージを生成規則の読取りへつなぐCアダプタ。Goパッケージ直下に`.c`を置くとcgo扱いになり`go vet`と脆弱性検査が通らないため、Goのツールが無視するディレクトリに置き`go:embed`で取り込む |
+| `internal/codegen/constrainedadapter/cortex_m_test.go` | 対象向け命令列をエミュレータで実行し、手書きの期待と照合する |
+| `internal/codegen/constrainedadapter/testdata/cortex_m_driver.c` | エミュレータ用ドライバ。入力表だけを持ち、期待値を持たない |
+| `internal/codegen/constrainedadapter/testdata/run_on_cortex_m.py` | Unicorn でリンク済みイメージを実行する試験補助 |
+
+## 8. この方式が主張しないこと
+
+- 実機・実RTOS・実MCU・実Arduinoで動いたこと。試験はWSLのgccでネイティブに実行し、Cortex-M0+向けにはコンパイルと静的計測を行っただけである。生成物を実機へ書き込んで動かしてはいない。
+- リアルタイム性、消費電力、実機でのメモリ使用量の測定。固定メモリで書け、静的なコード量とスタック量が上限内であることを示したに留まる。
+- ROS 2ノードやArduinoスケッチとの結合。APIの形が呼び出せることを示したが、`rclc` や `Arduino.h` との統合試験は行っていない。
+- Go経路との完全な同値。比較したのは手書きの11ケース（within）、正値規則10ケース、日付13ケースであり、任意の規則・値に対する同値は証明していない。
+- すべての規則種別のC生成。現時点は正値規則、組込み`tei.number.within`、`not-after`だけである。`no-overlap`・`required-if`・`relation-unique`は未対応。
+- `std.decimal` 以外の型、行集合入力、関係全体の規則、外部Provider呼び出し。
+- Go経路との完全な同値。比較したのは手書きの11ケースと正値規則10ケースであり、任意の規則・値に対する同値は証明していない。
+
+## 9. ホストとの結合（アダプタ）
+
+生成したCの規則は`tei_read_fn`で属性番号を要求する。一方、ROS 2のコールバック、PLCの周期処理、Arduinoの`loop()`は、値を自前のメッセージやスケッチ変数で持っている。この間を埋める参照実装を`internal/codegen/constrainedadapter`に置いた。
+
+- ホストは`tei_adapter_field`を数個並べたレコードを渡す。属性番号・十進文字列・状態（present / null / not-fetched）・read attemptを書く。
+- アダプタが値を変換し、規則の読み取りに答える。結果は三値・理由・状態・**読ばれた属性番号の順序**で返る。
+- **変換は判定の前に全フィールド行う。** 遅延変換にすると、値で短絡する規則が上限値を読まないため、表現できない上限値の誤りが見えなくなる。この性質は負例の試験で固定した。
+- Read Attemptは`uint32_t`の不透明値とし、番号の割り当てはホストの責任にした。規則は等値関係だけを使う。
+- ホストが渡さなかった属性は`TEI_NOT_FETCHED`として扱う。「読んでいない」と「空だった」は規則にとって別の答えであり、アダプタが推測で埋めない。
+
+試験は、生成Cとアダプタを同じプログラムにコンパイルし、**Go経路・C経路と同じ手書き11ケース**をアダプタ経由で実行して、結果・理由・状態・読取り列を照合する。アダプタ専用の期待値は作らない。
+
+**ROS 2・Arduinoとの結合が未実施であることは変わらない。** アダプタはホストが書くべき部分を一般的な形にしただけで、`rclc`や`Arduino.h`との統合試験は行っていない。
+
+### 9.1 C++ホスト（Arduinoスケッチ）から使う
+
+ArduinoのスケッチはC++である。生成ヘッダとアダプタのヘッダはCの宣言なので、そのままではC++のコンパイラがマングルされた別名を探し、リンクできない。**この不具合は、スケッチ形の試験を書いたときに実際にリンクエラーとして現れた。**
+
+両ヘッダに `#ifdef __cplusplus extern "C" { ... }` のガードを入れて直した。試験は次を確かめる。
+
+- 生成CとアダプタをC99で、スケッチと `main` をC++17で別々にコンパイルし、リンクして実行する（実際のスケッチのビルドと同じ分け方）。
+- スケッチは固定長バッファに値を受け取り、`tei_decimal_from_text` で変換し、`tei_adapter_evaluate_decision` で判定する。ヒープ確保もコアの文字列型も使わない。
+- Arduinoコアはシムで置き換えている。**実Arduinoコアでのビルドは未実施**であり、`<Arduino.h>` を使うスケッチが通ることの根拠にはならない。
+
+## 10. 次に確かめること
+
+1. **実機での特性**: Cortex-M0+向けのクロスコンパイル・静的計測・エミュレータ実行（十進経路）は済んだ。残るのは実機でのスタック実測、判定1回の実行時間・消費電力、割込みとの相互作用である。エミュレータの実行は「対象命令列が正しい答えを出す」ことまでを示し、「実時間で間に合う」ことの根拠にはならない。
+2. **日付経路のエミュレータ実行**: 日付規則はネイティブ実行と静的形成の確認までで、Cortex-M上での実行はまだである。十進経路と同じ形のドライバを足せば確かめられる。
+3. **残る規則種別**: `no-overlap`（期間の重なり）と`required-if`（有無の規則）を、同じ三値と理由の形でCへ写せるか。`no-overlap`は行集合を扱うため、関係全体の読み取り契約が要る。
+4. **実ROS 2・実Arduinoとの結合**: アダプタのヘッダ契約とスケッチ形の試験はある。次は`rclc`のサブスクリプションハンドラから`tei_adapter_evaluate`を呼ぶ参照ノードと、`<Arduino.h>`を使う実際のスケッチのビルドである。
+5. **生成の入口**: 現時点はGoのAPIから呼ぶだけである。`tei` CLIから`-target c`のような形で出すかは、Go経路のBuild IntentとManifestへどう結ぶかを決めてからにする。

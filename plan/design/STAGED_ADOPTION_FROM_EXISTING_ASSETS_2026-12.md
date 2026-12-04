@@ -1,0 +1,203 @@
+# 既存資産からTEIモデルを作り、段階的に移行する機構（設計・初回切片）
+
+- **状態**：初回切片を実装。`internal/adoption` と `tei adoption-plan` が動く。Owner意味受理・実DB接続・Source書込み・移行適用は**未実装**。
+- **対応課題**：[#6584](https://github.com/hat47x/tei-platform/issues/6584)（移行5段階の進行条件）、[#5877](https://github.com/hat47x/tei-platform/issues/5877)（移行の完了判定）、[#4125](https://github.com/hat47x/tei-platform/issues/4125)（Expand/Backfill/Validate/Cutover/Contract）、[#3394](https://github.com/hat47x/tei-platform/issues/3394)（外部Evidence→候補→三要素レビュー）。
+- **実装**：[`internal/adoption/`](../../internal/adoption/)、[`cmd/tei/cli_adoption_plan.go`](../../cmd/tei/cli_adoption_plan.go)。
+- **再利用した既存機構**：`internal/database/physical`（観測スナップショット）、`internal/database/persistence.Mapping`（受容済みの物理対応）、`internal/database/schematosemantic.Project`（物理→意味の候補投影）、`internal/ir.World`（受容済みモデル）、`internal/workspace.Load`。**新しい正本・第二Registry・Gate Engineは作らない。**
+
+## 1. この文書を置く理由
+
+「既存のソースコード・DB・設計資料からTEIのモデルを構築し、既存システムを段階的に移行する」には、まず**いまどこまで移行済みか**を一つの機械可読な答えとして出せなければならない。既存repoには素材が揃っている（物理スキーマ観測、候補投影、Persistence Mapping、受容済みWorld）が、それらを**表ごとの移行状態と次の一手**に束ねる入口が無かった。
+
+TEIのNOWが定める状態語は三つだけである（「動く」「試験だけ」「未実装」）。移行の進み具合はその語より細かい区別を要求するため、**計画の語彙を新設するのではなく、既存の観測事実の組合せとして表す**。この文書はその組合せと限界を固定する。
+
+## 2. 何を答えるか（初回切片の契約）
+
+`tei adoption-plan -workspace <ws> -observed <snapshot.json>` は、観測済み物理スキーマの**表ごとに1行**を返す。
+
+| 状態 | 意味 | 判定材料 |
+| --- | --- | --- |
+| `modelled` | 受容済みMappingが1本だけこの表を主張し、そのDataがWorldに受容され、宣言列が観測列と一致する | `World.Persistence`＋`World.Semantics[].Data`＋観測snapshot |
+| `mapped-with-drift` | Mappingはあるが、宣言列と観測列が違う | 同上（集合比較） |
+| `candidate-only` | 受容済みの主張は無いが、`schematosemantic.Project`が候補Dataを作れる | 投影結果のみ |
+| `unexplained` | 決められない（同一表を複数Mappingが主張／Mappingの対象Dataが未受容／投影が作られない） | 同上＋理由 |
+
+次の一手は閉じた語彙：`author-candidate-key`／`map-data`／`model-table`／`reconcile-mapping`／`none`。
+
+すべての行は`reasons`を持つ。**「モデル化されていない」と「読めていない」を同じ空欄にしない**ためである。
+
+### 2.1 Relation側の契約（`-aspect relations`）
+
+同じコマンドが`-aspect relations`で、観測済み**外部キーごとに1行**を返す。表とRelationは進む根拠が違う（表が完全に`modelled`でも、その表が持つ外部キーは誰も業務Relationとして受理していないことがある）ので、同じ答えへ混ぜない。
+
+| 状態 | 意味 |
+| --- | --- |
+| `modelled` | 受容済みDataがRelationを宣言し、Mappingがその結合列を保存している |
+| `accepted-not-stored` | 宣言はあるがMappingがRelationを保存していない |
+| `stored-not-accepted` | Mappingは結合列を保存しているが、受理済みの宣言が無い |
+| `candidate-only` | どちらも無い。既存システムの物理的な関連だけがある |
+| `unexplained` | 参照先が観測に無い／キー列数が一致しない |
+
+次の一手：`declare-relation`／`store-relation`／`declare-and-store`／`none`。
+
+**結合列の対応を必須**にした。参照先Dataが一致するだけでは足りない。同じ注文への別列結合は別の関係であり、targetだけの一致で`modelled`にすると過大主張になる。複合キーの一部しか保存していない場合も`modelled`にしない。
+
+### 2.2 移行段階への読み替え（`-aspect stages`）
+
+`-aspect stages`は、上の2つの被覆状態を、**このリポジトリが既に使っている**`releaseplan`の段階語（`expand`／`populate`／`transition`／`rollout`／`contract`／`verify`）へ射影する。段階語を新設しない。表とRelationの両方を1つの一覧にし、「この既存システムは今どこにいるか」を1回で答える。
+
+| 被覆状態 | 段階 | 次へ進むための関門（`gate`） |
+| --- | --- | --- |
+| `candidate-only`（表・Relation） | `expand` | 受容済みData／Mapping／Relationが存在すること |
+| `modelled`だが業務キー未受容 | `populate` | Ownerが業務キーを名指すこと |
+| `stored-not-accepted`／`accepted-not-stored` | `populate` | 宣言と保存の両方が揃うこと |
+| `mapped-with-drift` | `transition` | 宣言列と観測列を突き合わせ、Mappingを再読取すること |
+| `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
+| `unexplained` | `verify` | この観測だけでは段階を決められない |
+
+### 2.3 既存システムが複数DBにまたがるとき（`-aspect overview`）
+
+既存システムは1つのDBに収まらないことが多い。1つずつ報告すると「このDBはどこまで進んだか」は答えられても「システム全体でどこまで進んだか」を答えられず、呼び出し側は全部見たかどうかも分からない。
+
+`-aspect overview` は `-observed` を**繰り返し**受け取り、DBごとに計画して集計する。
+
+- **DBは混ぜない。** 表名はDBをまたいで対象を識別しないので、DBごとの件数を1つの表一覧へ統合しない。
+- **管理外のDBは落とさず報告する。** Workspaceが宣言していない、または `managed-here` 以外の所有権で宣言しているDBは `unmanaged` として表数つきで報告し、**合計から除外する**。TEIの責任に見せないことが共存の表現である。
+- `-observed` の繰り返しは `-aspect overview` だけ。他の aspect は1つのDBを記述するので、複数渡すと引数エラーにする（「最初の1つを使う」と黙って解釈しない）。
+
+### 2.4 誰が次に動くか（`-aspect next-actions`）
+
+段階報告は「次は何が足りないか」を言うが、「その作業は誰のものか」を言わない。呼び出し側が作業を予定へ入れるかを決めるには、自分の作業か Owner の決定かが要る。
+
+`-aspect next-actions` が段階報告を4つの行動へ還元する。
+
+| 行動 | 意味 | 意味しないこと |
+| --- | --- | --- |
+| `observe` | もう一度DBを読む。この観測では決められない | 再読取で必ず進むという約束 |
+| `author` | Owner の決定なしに宣言を書ける | 書く権限、書いた内容が正しいこと |
+| `ask-owner` | 意味についての決定が次に要る。再読取では閉じられない | Owner が決定したこと |
+| `none` | この対象に残る採用作業は無い | 対象が正しい・試験済み・移行済みであること |
+
+**`ask-owner` になるのは `accepted-business-key` だけ**である（他の関門は宣言を書けば閉じる）。`verify`（配置できなかった）は `none` ではなく **`observe`** とする — 次段階も関門も持たないが、それは「残作業が無い」ではなく「この観測では決められない」だからである。この区別を間違えると、決められなかった対象を完了として報告してしまう（実装時にこの誤りを試験が検出した）。
+
+この切片は**順序を発明しない**。影響度で並べるには業務上の重要度が要るが、その観測をこのリポジトリは持たない。
+
+### 2.5 データベースの外にあるEvidence（`AttachExternalEvidence`）
+
+計画の被覆状態はWorldとカタログだけから決まる。既存システムには、解析器等が出した**外部の構造候補**（`reacandidate`の`data-element`／`cross-reference`）もある。それを黙っていると、読み手は「未採用の表には根拠が何も無い」と結論する。
+
+`AttachExternalEvidence(observed, CandidateSet)`が、観測済みの表ごとに外部候補の**参照**を添える。
+
+| 状態 | 意味 |
+| --- | --- |
+| `none` | 外部候補がこの表を名指していない。欠陥ではない（解析が走っていない表が大多数） |
+| `present` | 1件の候補が名指している |
+| `ambiguous` | 複数の候補が同じ表を名指している。どれか1つを選ばない（Mappingが複数のときと同じ規則） |
+
+観測に無い表を名指す候補は`unmatched`として報告し、落とさない。照合は`externalIdentity`が修飾済み表名（または一意に解決できる非修飾名）と一致するときだけで、**名前の一致はポインタであって、その候補がこの表を記述している証拠ではない**。
+
+**外部Evidenceは採用状態もゲートも変えない。** 試験で`Build`の`totals`／`state`／`nextStep`が添付の前後で不変であること、`BuildStages`の各エントリが不変であることを固定している。
+
+### 2.6 次の一手の宛先（`owner`）
+
+表もRelationも、`nextStep`が作業を要するときは`owner`に**既存の窓口**を名指す。この機構はレビューを持たず、第二の受理正本も作らない。
+
+| `nextStep` | 窓口 | 引き受けるもの | 引き受けないもの |
+| --- | --- | --- | --- |
+| `author-candidate-key` | `tei knowledge-data-design-candidate-review`（`business-identity`） | 業務キーが構造的候補のままの受容済みDataと、候補になり得る物理制約 | その候補が業務キーであるという決定 |
+| `model-table` | 同上＋`tei three-element rea-intake` | 未採用表の投影候補（および外部根拠がある場合の受領） | 投影の受理。候補は根拠であって決定ではない |
+| `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実 | どちらが正しいかの決定 |
+| `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
+| `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
+| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
+
+**宛先は「そのまま実行できるか」まで言う。** `followable`が偽なら`prerequisite`が「先に何をすればよいか」（コマンド・取り出す値・なぜ本計画が渡せないか）を名指す。実測で `tei knowledge-data-design-candidate-review` は `-data-design-candidate-fingerprint` を要求し、本計画は候補fingerprintを計算しないため、宛先どおりに叩くと `INVALID_ARGUMENT` で失敗していた。逃げ道の無い参照は参照が無いより悪い。
+
+実測した到達可能: `tei knowledge-context -disclose data-design` は `businessIdentityCandidates` を fingerprint と `evidenceRequirementFingerprint` つきで出力し、その fingerprint を review に渡すと `mode=review` の票が返る（round-trip 実測）。したがって `prerequisite` は「`-disclose data-design` を付けて候補 fingerprint を読む」という**到達可能な**手順を名指し、`reachableFromCLI` は真になる。**`-disclose` を落とした応答だけを見て「経路が無い」と結論したのが誤りだった**（起票した #6907 は取り下げ済み）。
+
+`nextStep`が`none`の行は`owner`を空にする。「残りの作業は無い」と「作業はあるが宛先を知らない」を同じ表現にしない。宛先のコマンド名は参照であって束縛ではないので、名前が変われば陳腐化する。**名指したコマンドが実在することは試験で固定している。**
+
+各関門は閉じた語彙の`gateKind`（`accepted-data-and-mapping`／`columns-reconciled`／`accepted-business-key`／`accepted-relation-and-storage`／`accepted-relation-declared`／`relation-stored`）で名指し、`gateNeedsOwnerDecision`が「再読取では閉じられない関門か」を表す。真になるのは`accepted-business-key`だけである（他の関門はMappingを書く・宣言を直す・Relationを宣言する変更で次の読み取りが変わるので、再読取で進める）。**「関門を満たしたか」の真偽値は持たせない**。`nextStage`を持つ行は定義上まだ関門を待っているので常に偽になり、「検査が走った」と誤読させるため。
+
+**段階は位置であって、実行された証拠ではない。** `authorityLimits`が「段階は計画上の位置であり、段階が実行された証拠ではない」「段階ラベルはDDL・DML・Owner受理を許可しない」を常に表明する。`stageMeaning`が、報告が使う各段階について「何を意味するか」と「何を意味しないか」を固定する（`releaseplan.Phases`の全値を網羅することを試験で固定している）。
+
+## 3. 何を主張しないか（境界）
+
+`authorityLimits`が応答本文に常に入る。内容は固定で、入力に依存しない。
+
+- 計画は読み取り専用であり、World・DB・Sourceを変えない。
+- `candidate`は物理カタログの投影であって受容済みの意味ではない。
+- 表名の一致はOwnerの決定ではない。
+- スキーマ一致は読み書きの権限ではない。
+- 計画は移行が適用された証拠ではない。
+
+とくに次を混同しない。
+
+| 事実 | 言えること | 言えないこと |
+| --- | --- | --- |
+| `modelled` | 受容済み宣言と観測が列レベルで一致する | Ownerが業務キー・意味を受理した、実DBで読み書きできる |
+| `candidate-only` | 投影が候補を作れる | その候補が正しい、採用してよい |
+| 列が一致 | 宣言と観測が同じ集合を指す | 型・NULL可否・制約の業務意味が正しい |
+| 表が観測に無い | その表を今回のsnapshotは観測していない | その表が存在しない |
+
+## 4. 共存と部分導入をどう扱うか
+
+**1表ずつ**である。1つの既存DBを一度に全部TEIへ移さない。
+
+- `modelled`の表は**そのまま**動かす。この計画は変更を提案しない（`nextStep: none`）。
+- `candidate-only`の表は既存システムが今までどおり動く。TEI側は候補を持つだけで、まだ何も主張しない。
+- `mapped-with-drift`は**両側を止める**。宣言を直す前に再読取を要求する（`reconcile-mapping`）。勝手にどちらかを正としない。
+- 複数Mappingが1表を主張する場合は**後勝ちしない**。`unexplained`として止める。これは既存の[#2897](https://github.com/hat47x/tei-platform/issues/2897)（重複のlast-wins拒否）と同じ規則である。
+- Mappingの`table`がsnapshotで一意に解決できる非修飾名なら、**解決する**。解決できない宣言は`mappingsWithoutTable`として**落とさず報告**する。
+
+## 5. 独立した期待で確かめたこと
+
+`internal/adoption/build_test.go`は、実装の出力から期待を作らず、手で書いた小さな既存スキーマ（customers／order_lines／orders／audit_log／customer_archive）と受容済みWorldから期待を書いている。
+
+| 試験 | 固定する事実 |
+| --- | --- |
+| `TestPlanSeparatesEveryAdoptionState` | 4状態が別の語として出る。曖昧な表はMappingを選ばない |
+| `TestTotalsAlwaysSumToTables` | 状態別件数の合計が表数と一致する（数え漏れ・二重計上を許さない） |
+| `TestDeclarationsWithoutPhysicalHomeAreReported` | 観測に無い表を指すMappingが消えない |
+| `TestEmptyObservationYieldsAnEmptyPlan` | 空DBで`tables`が`nil`でなく空配列、件数は0 |
+| `TestCandidateOnlyNeverClaimsAcceptedMeaning` | 空Worldで`modelled`が0、`semanticData`が空 |
+| `TestMappingToUnacceptedDataIsItsOwnGap` | 未受容DataへのMappingはdriftでもmodelledでもない |
+| `TestColumnOrderDoesNotCreateFalseDrift` | 列の宣言順の違いをdriftと誤報しない |
+| `TestUnqualifiedMappingTableResolvesUniquely` | 一意な非修飾名を「表が無い」と誤報しない |
+| `TestAcceptedDataWithoutMappingIsNotMapped` | 受容済みDataだけではmappedにならない |
+| `TestMappedDataWithoutBusinessKeyAsksForOne` | mappedでも業務キー未受容なら`author-candidate-key` |
+
+Relation側は`internal/adoption/relations_test.go`が、4状態が別の語として出ること、件数の合計が行数と一致すること、**別の結合列を一致としない**こと、参照先が未観測なら`unexplained`、キー列数不一致も`unexplained`、空スキーマで空配列、複合キーの部分保存を`modelled`にしないことを固定する。
+
+CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計画自身の`schemaVersion`が**別物**であること、未知のDatabaseを**拒否**すること（「移行0件」と読み違えさせない）、実Workspaceで`candidate-only`へ到達することを固定する。
+
+### 5.1 実DBのカタログから端まで通したこと（2026-12-02）
+
+`cmd/tei/cli_adoption_plan_real_db_test.go`は、**実SQLiteファイル**に既存システムの3表を作り、`tei db-introspect`と同じ`provider.Introspect`で実カタログを読んでから計画を計算する。
+
+| 表 | 実カタログの事実 | 期待 |
+| --- | --- | --- |
+| `main.customers` | 宣言どおり2列 | `modelled`／`none` |
+| `main.order_lines` | 既存システムが後から追加した`discount_pct`がある | `mapped-with-drift`／`reconcile-mapping`、`unmappedInMapping=[discount_pct]` |
+| `main.shipping_notes` | TEIが未着手 | `candidate-only`／`model-table` |
+
+観測は本物のDBカタログ読みであり、表名・列名・主キーはSQLiteのカタログから来る。**それでもOwner受理・書込み・移行適用ではない**（`authorityLimits`がそれを表明する）。同ファイルの2件目は、`db-introspect`が書くbyteを`adoption-plan -observed`がそのまま読めることを固定する。間に別のsnapshot型を挟むと両者がずれるため。
+
+`adoption-plan`は`isResultEnvelopeCommand`へ登録した。登録しないと引数誤りがstderrへ出て、封筒の`schemaVersion`を確かめる`TestEveryAdvertisedSchemaVersionIsTheEmittedOne`が失敗する（mainで実際に落ちた）。
+
+`schematosemantic.TableDataID`を追加した。表→Data IDの規則は投影側が持ち、`adoption`が同じ規則を書き直して乖離しないようにするためである。
+
+## 6. この切片が次に要るもの（順序）
+
+1. **観測の入口**：`-observed`は保存済みsnapshotを読む。`tei db-introspect -provider -dsn`が既にそのJSONを出すので、実DBからの一気通貫は**呼出しの連結だけ**で足りる。ただしそれは実DB接続の検収ではない（DSNと権限が要る）。
+2. **候補のレビュー接続**：各`nextStep`が`owner`として既存の窓口（`tei knowledge-data-design-candidate-review`／`tei three-element rea-intake`／`tei db-introspect`）を名指すところまで実装した。**新しい候補型・第二のレビュー票は作らない**。`owner`は参照であって回答ではなく、`doesNotCarry`が「この参照が引き受けないもの」を明示する。実際に候補を流し込んで受理する経路は未実装。
+3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
+4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
+5. **設計資料からのモデル構築**：外部Evidenceの添付（`AttachExternalEvidence`）まで実装した。`reacandidate`の候補集合を観測済みの表ごとに`none`／`present`／`ambiguous`で添え、`unmatched`で観測に無い表を指す候補を報告する。**外部候補は採用状態もゲートも変えない**（試験で不変を固定）。設計資料（`*.tei.md`）と既存ソースの解析を実際に流し込む経路は未実装。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
+
+## 7. 停止条件
+
+- `candidate-only`を「移行済み」と読ませた場合は停止する。
+- 曖昧なMapping（同一表を複数主張）を入力順で解決した場合は停止する。
+- 実DB観測・Owner受理・移行適用を行っていない計画を、それらの証拠として引用した場合は停止する。
+- この機構のために第二のモデル正本・第二の受理正本・新しいGate Engineを作った場合は停止する。

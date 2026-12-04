@@ -21,6 +21,8 @@ var implementationEvidence = map[string]string{
 	"tei.number.non-negative":       "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
 	"tei.number.non-zero":           "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
 	"tei.number.at-most":            "TestThreeOneRecordNumberImplementationsDecideRealPostgresRows",
+	"tei.number.at-least":           "TestTheAtLeastImplementationsDecideRealPostgresRows",
+	"tei.number.every-at-least":     "TestTheAtLeastImplementationsDecideRealPostgresRows",
 	"tei.number.within":             "TestACrossSourceAssignmentIsReadByTheEvaluator",
 	"tei.number.every-within":       "TestAnEveryWithinRowRuleIsAnsweredFromPostgres",
 	"tei.number.every-non-negative": "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
@@ -28,6 +30,8 @@ var implementationEvidence = map[string]string{
 	"tei.number.every-at-most":      "TestAbsentPriceIsReadAsZeroOnTheProductPath",
 	"tei.day.not-before":            "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
 	"tei.day.every-not-before":      "TestTheReferenceCalendarDayColumnIsDecidedInRowSetForm",
+	"tei.day.not-after":             "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
+	"tei.day.every-not-after":       "TestTheDayNotAfterImplementationsDecideRealPostgresRows",
 	"tei.text.non-empty":            "TestTypedValuePredicatesReadRealPostgres",
 	"tei.text.every-non-empty":      "TestTypedValuePredicatesReadRealPostgres",
 	"tei.text.same-as":              "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
@@ -43,6 +47,8 @@ var implementationEvidence = map[string]string{
 	"tei.presence.is-present":       "TestARowScopedPresenceRuleDecidesRealPostgresRows",
 	"tei.presence.is-absent":        "TestPresenceAbsencePredicatesReadRealPostgres",
 	"tei.presence.every-present":    "TestARowScopedPresenceRuleDecidesRealPostgresRows",
+	"tei.presence.some-present":     "TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows",
+	"tei.presence.some-absent":      "TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows",
 	"tei.presence.every-absent":     "TestPresenceAbsencePredicatesReadRealPostgres",
 }
 

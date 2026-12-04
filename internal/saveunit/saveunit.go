@@ -46,6 +46,13 @@ type EntityChange struct {
 	Fields    PatchSet
 	Relations []RelationChange
 	Children  []EntityChange
+	// ExpectedState is the stored value the caller read before this change, for
+	// the attributes it names. A store that can compare inside the same
+	// transaction must refuse the change when the stored value differs, so a
+	// concurrent change is a business conflict rather than a silent overwrite.
+	// An empty map means the caller stated no expectation; the store must not
+	// read that as "match anything is fine" and must not invent a comparison.
+	ExpectedState map[core.CanonicalID]string
 }
 
 // RelationChange describes an edge that must be applied with the parent.
@@ -205,12 +212,15 @@ func (p Planner) Plan(unit *SaveUnit) (*PlanResult, error) {
 			indegree[c.Key] = 0
 		}
 		for _, rel := range entityRelations(p.World, *c) {
-			childKey := childKeyFor(rel)
-			if childKey == "" {
-				continue
+			// Every child of a relation is ordered after its parent. Taking only
+			// the first child left the rest with no incoming edge, so a second
+			// detail row could be emitted before the header it belongs to. The
+			// reference store applied children in declaration order anyway, which
+			// hid this; a database with a foreign key refuses the row instead.
+			for _, childKey := range childKeysFor(rel) {
+				graph[c.Key] = append(graph[c.Key], childKey)
+				indegree[childKey]++
 			}
-			graph[c.Key] = append(graph[c.Key], childKey)
-			indegree[childKey]++
 		}
 	}
 
@@ -337,6 +347,19 @@ func childKeyFor(rel RelationChange) string {
 		return ""
 	}
 	return rel.Children[0].Key
+}
+
+// childKeysFor returns the key of every child of a relation. A relation carries
+// all of its detail rows, and each one has to be ordered after the parent.
+func childKeysFor(rel RelationChange) []string {
+	out := make([]string, 0, len(rel.Children))
+	for _, child := range rel.Children {
+		if child.Key == "" {
+			continue
+		}
+		out = append(out, child.Key)
+	}
+	return out
 }
 
 // Saver executes a planned save unit with hooks, transaction, rollback, and
