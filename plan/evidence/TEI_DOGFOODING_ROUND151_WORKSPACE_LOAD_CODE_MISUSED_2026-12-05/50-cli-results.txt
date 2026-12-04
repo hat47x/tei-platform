@@ -1,0 +1,35 @@
+main c066d6eae, CLI sha256:0583428b...
+
+catalogue grew 45 -> 47; the two new commands were swept.
+
+Required flags named:
+  plugin-package-materialize requires -build-intent, -build-catalog and -out
+  plugin-version-compatibility requires -package
+Missing paths reported honestly: "open ...: no such file or directory".
+
+Suspicion I withdrew: three commands advertise writeFlags while saying
+effect: "read-only".
+  view                        -operation-log, -lifecycle-state
+  plugin-package-materialize  -out
+  rea-evidence                -request-out
+The contract defines it (cmd/tei/cli_contract.go:76):
+  "effect: read-only means the command does not change the canonical meaning;
+   it does not mean the process writes nothing (#3182)"
+and TestDiscoveryWriteFlagsMatchObservedFileEffects pins it. Not a defect.
+
+Defect found: WORKSPACE_LOAD_FAILED is used for non-workspace file opens.
+  $ tei plugin-version-compatibility -package /nonexistent/x.sb1
+    {"code":"WORKSPACE_LOAD_FAILED","message":"open /nonexistent/x.sb1: ..."}
+  $ tei plugin-package-materialize -build-intent /nonexistent/a.json ...
+    {"code":"WORKSPACE_LOAD_FAILED","message":"open /nonexistent/a.json: ..."}
+-package is SB-1 bytes and -build-intent is JSON; neither is a workspace.
+
+Also at least eight existing sites do the same:
+  cmd/tei/cli_business_procedure.go:112, cli_document_draft.go:64,
+  cli_inspect.go:136, cli_model.go:82/179/260/386, cli_relation_query.go:81
+
+The docs scope the code to the workspace:
+  docs/getting-started.md:68 (missing formatVersion -> WORKSPACE_LOAD_FAILED)
+  docs/getting-started.md:156 (unknown YAML key -> WORKSPACE_LOAD_FAILED)
+
+Filed: https://github.com/hat47x/tei-platform/issues/7053
