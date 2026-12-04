@@ -35,6 +35,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"strings"
 
 	"tei/internal/core"
@@ -140,6 +141,31 @@ func New(world ir.World, writer *sql.DB, dialect Dialect, database core.Canonica
 		return nil, errors.New("standard adapter requires a World with persistence mappings")
 	}
 	return &Adapter{World: world, Writer: writer, Dialect: dialect, Database: database}, nil
+}
+
+// OpenPostgres opens the PostgreSQL pool a Host writes through.
+//
+// It lives here, in the root module, rather than in a Host that imports the
+// package: the Studio is a nested module whose go.mod does not list the driver,
+// and a Host should not have to add a database dependency just to pass a DSN
+// through. The pool is checked with a Ping before it is returned, so a
+// misconfigured DSN fails where the Host composes it instead of at the first
+// write.
+//
+// The caller owns the returned pool and must close it.
+func OpenPostgres(ctx context.Context, dsn string) (*sql.DB, error) {
+	if dsn == "" {
+		return nil, errors.New("opening the write database requires a DSN")
+	}
+	pool, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open the write database: %w", err)
+	}
+	if err := pool.PingContext(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connect to the write database: %w", err)
+	}
+	return pool, nil
 }
 
 // PostgresDialect is the dialect a PostgreSQL-backed Host uses. It is a
