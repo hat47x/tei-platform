@@ -48,12 +48,17 @@ import (
 // A table with no `editable=` option delegates nothing: every text is a design
 // value and changes with the application.
 
-// The parser used to declare a column-kind vocabulary (`id`, `kind`, `text`) and
-// never read it: the two column families it actually parses are the fixed `id`
-// and `kind` headers plus every `text@<language>` column, and MessageTextColumn
-// already models the second. The unused vocabulary is removed rather than left as
-// a second type model that nothing connects to the parser (#4032: a declared word
-// no code reaches is a contract the tests cannot hold).
+// MessageTableColumnKind classifies one column of a message table.
+type MessageTableColumnKind string
+
+const (
+	// MessageColumnID is the message identity the code refers to.
+	MessageColumnID MessageTableColumnKind = "id"
+	// MessageColumnKind is how the message is displayed (rejected, conflict, ...).
+	MessageColumnKind MessageTableColumnKind = "kind"
+	// MessageColumnText is one language's text. The language tag follows `@`.
+	MessageColumnText MessageTableColumnKind = "text"
+)
 
 // messageTextColumnPrefix is the prefix of a language column.
 const messageTextColumnPrefix = "text@"
