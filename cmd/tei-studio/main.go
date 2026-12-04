@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"flag"
 	"fmt"
@@ -136,7 +137,13 @@ func main() {
 	var paths workspaces
 	var port int
 	var webviewDebugPort int
+	// -write-dsn is opt-in for the same reason the CLI's -output-dsn is: a
+	// write changes business data, so the Host must be told which database to
+	// reach rather than discovering one. Without it every Studio entrance stays
+	// a read projection and a derived write answers EXECUTION_UNSERVICEABLE.
+	var writeDSN string
 	flag.Var(&paths, "workspace", "read-only allowed workspace directory (repeatable)")
+	flag.StringVar(&writeDSN, "write-dsn", "", "write-dsn: PostgreSQL DSN for derived writes; when set, the Studio can execute a bound create/update (changes business data, so it is opt-in; requires exactly one -workspace)")
 	flag.IntVar(&port, "port", 43123, "loopback HTTP port for server build")
 	flag.IntVar(&webviewDebugPort, "webview-debug-port", 0, "loopback WebView2 debugging port for desktop smoke checks")
 	flag.Parse()
@@ -154,7 +161,7 @@ func main() {
 	if err := validateBuildConfiguration(); err != nil {
 		log.Fatal(err)
 	}
-	host, err := newStudioHost(paths)
+	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN)
 	if err != nil {
 		log.Fatal(err)
 	}
