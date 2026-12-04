@@ -29,8 +29,9 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	// assets/client.mjs does not name them, and this count is what keeps the
 	// surface from growing without anyone saying so. The derived operation
 	// surface, form, and application screen are read projections over the
-	// same World the CLI reads (#1127). The screen has no panel consumer yet.
-	if reflect.TypeOf(bridge).NumMethod() != 19 {
+	// same World the CLI reads (#1127). SettingsProjection is a read projection
+	// of the selected environment's settings. The screen has no panel consumer yet.
+	if reflect.TypeOf(bridge).NumMethod() != 20 {
 		t.Fatal("Studio Bridge exported surface changed")
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")
