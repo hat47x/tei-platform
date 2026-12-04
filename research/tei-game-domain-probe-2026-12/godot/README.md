@@ -50,7 +50,7 @@ godot --headless --path <vs-bear-simulator> \
 
 **4つのシナリオすべてを実エンジンで走らせ、8件の観測を得ました（GAME-08）。** smoke（20+15tick）、timeline・conformance・external（各30+30tick）。**宣言した2つの規則が、実エンジンが生成した全8件に対して `satisfied` を返すことを試験で固定しています。**
 
-**イベント停止も実エンジンで取得しました（GAME-09）。** ゲーム固有のevent-stopケース（`tests/bot_cli_host_runner.gd:161`）を走らせ、`stop_reason=event` で19tickで止まる観測を得ました。従来は `outcome` しか観測していませんでした。**宣言した規則は `outcome` しか名指していないので、この観測には `not-satisfied` を返します** — それは規則が問うた問いへの正しい答えであり、実行が誤りという意味ではありません（`event` はschedulerが受理する4値の1つ）。probeの実行はいま4値のうち2値をカバーしています。
+**イベント停止も実エンジンで取得しました（GAME-09）。** ゲーム固有のevent-stopケース（`tests/bot_cli_host_runner.gd:161`）を走らせ、`stop_reason=event` で19tickで止まる観測を得ました。従来は `outcome` しか観測していませんでした。**宣言した規則は `outcome` しか名指していないので、この観測には `not-satisfied` を返します** — それは規則が問うた問いへの正しい答えであり、実行が誤りという意味ではありません（`event` はschedulerが受理する4値の1つ）。**残る2値（`requested`・`error`）も実エンジンで取得しました（GAME-10）。** シナリオ経路では到達できないため、runnerが`BotStepScheduler`を直接駆動します（`--scheduler-case=requested`はenqueue後に`cancel()`、`--scheduler-case=error`は何もenqueueせず`advance()`）。**これでschedulerが受理する4値すべてを実データでカバーしました。**
 
 **再現性も測りました。** 同じシナリオを2回走らせると同一バイトになりました（2026-12-04実測）。timeline と external は同じスケジュールを同じtick数だけ駆動するので同一ハッシュになりますが、**それは再現性の証拠であって、2つのシナリオが同じという意味ではありません**（ホストの駆動方法が違います）。
 
