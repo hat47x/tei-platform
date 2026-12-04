@@ -195,6 +195,32 @@ func main() {
 		}
 		return
 	}
+	if command == "operations-timeline" {
+		// This command reads records named by path and needs no Workspace, so it
+		// parses its own FlagSet before the shared one exists. The records are the
+		// ones TEI already writes; this command adds no store.
+		code, err := runOperationsTimelineCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "deployment-status" {
+		// deployment-status reads one environment declaration and, optionally, one
+		// durable run against it. It parses its own FlagSet because it needs no
+		// solution release and shares none of the durable-run flags.
+		code, err := runDeploymentStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
