@@ -1,0 +1,133 @@
+name: TEI Person Link 実PostgreSQL検証
+
+# 認可subjectと組織Personの結び付けを、実PostgreSQLの1表へ保存し、
+# 一意性・取り消し・解決・schema制約を実DBで照合する。
+# 本CIの試験スキーマは配備の適合性認証にはならない。
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'internal/security/personlink/**'
+      - '.github/workflows/tei-person-link-postgres-ci.yml'
+      - 'go.mod'
+      - 'go.sum'
+  push:
+    branches: [main]
+    paths:
+      - 'internal/security/personlink/**'
+      - '.github/workflows/tei-person-link-postgres-ci.yml'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-person-link-postgres-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  postgres-conformance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tei
+          POSTGRES_PASSWORD: tei_integration_only
+          POSTGRES_DB: tei_person_link
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_person_link"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      TEI_PERSONLINK_POSTGRES_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_person_link?sslmode=disable
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: 検証対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Gitの版と作業領域を検証
+        id: source_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+            read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+            test -z "${extra:-}"
+            test "$merge" = "$GITHUB_SHA"
+            test "$head" = "$PR_HEAD_SHA"
+          fi
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+
+      - name: Go実行環境を準備
+        id: setup_go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      - name: 実PostgreSQLの保存先を実試験で検証する
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./internal/security/personlink/...
+          test -z "$(gofmt -l internal/security/personlink)"
+          # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
+          test -n "${TEI_PERSONLINK_POSTGRES_DSN:-}"
+          log="$RUNNER_TEMP/person-link-test.log"
+          go test -race -count=3 -v ./internal/security/personlink/... | tee "$log"
+          # 主張した性質を、名前ごとにPASS行が在ることで確かめる。
+          # この一覧は、このコマンドが実際に走らせる package の試験だけを名指す。
+          required=(
+            'TestProviderRefusesASecondCurrentPersonLink'
+            'TestProviderSerialisesConcurrentProvisioning'
+            'TestProviderRevocationTakesEffectAndRequiresTheMatchingPerson'
+            'TestProviderSchemaRejectsInconsistentRows'
+            'TestProviderExpiredLinksOccupyTheSlotUntilRevoked'
+            'TestProviderDoesNotInterpretTheOrganizationModel'
+            'TestProviderFailsClosedWhenNotConfigured'
+            'TestProviderKeepsStoreFailuresAsExecutionErrors'
+            'TestResolveReturnsTheOrganizationPersonOnly'
+            'TestResolveRefusesTwoCurrentPersons'
+            'TestProvisionRecordsADecision'
+            'TestSubjectFromIdentityLinkOnlyCopiesABusinessSubject'
+            'TestIdentityLinkAloneDoesNotResolveAPerson'
+          )
+          for name in "${required[@]}"; do
+            grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "unexpected SKIP in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "unexpected FAIL in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+
+      - name: 検証後の変更を拒否
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
