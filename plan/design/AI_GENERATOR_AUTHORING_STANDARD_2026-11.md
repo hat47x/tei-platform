@@ -191,7 +191,7 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 ### 10.2.1 採番の宣言と確定単位
 
-**状態**：所有者が採用した（2026-12-03）。この文書の他の節は設計案のままである。
+**状態**：横断レビューと実DBの検証を反映した設計案。採用判断は [#5798](https://github.com/hat47x/tei-platform/issues/5798) の記録と照合する。
 
 2026-12-02 に改めた。[#5798 の横断レビュー](https://github.com/hat47x/tei-platform/issues/5798#issuecomment-7318029084)の指摘を受け、受注確定の縦の検証二つ（統合済み [#6565](https://github.com/hat47x/tei-platform/pull/6565)、一括確定の [#6755](https://github.com/hat47x/tei-platform/pull/6755)）で実PostgreSQLに当てた結果を反映した。前の版は `gaps`・`reset` の既定を方式セットに置いていた。
 
@@ -212,6 +212,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 - **集合を確定するときの単位も宣言が持つ。** 全体・群ごと・一件ごとのどれにするかに既定を置かない（[#1130](https://github.com/hat47x/tei-platform/issues/1130)）。`gaps: allowed` では、取り消された単位の中で引いた番号も消費されたまま残る。
 
 この節は [#5798](https://github.com/hat47x/tei-platform/issues/5798) の完了条件の一部になる。採番の型は [`research/tei-numbering-declaration-probe-2026-11/`](../../research/tei-numbering-declaration-probe-2026-11/README.md) の試作にある。実DBでの確定単位は [`tools/reference-order-confirm-slice/`](../../tools/reference-order-confirm-slice/README.md) が試作の型を既定なしで解決して確かめた。どちらも製品の実装ではなく、宣言は `*.tei.md` から読んでいない。
+
+`period-row` を選んだだけでは、実行時のストアが業務取引に参加するとは限らない。試作の独立ストアは `gaps: not-allowed` を発行前に拒否する。書戻しの実験は専用の入口で行う。製品で欠番なしを検収する際は、実際の業務取引で業務更新と採番を行い、取消し時に両方が戻ることを確かめる。
 
 **試作への反映（2026-12-03）。** 試作の方式セットから `gaps`・`reset` の既定を外し、カウンタの実現（`period-row`／`sequence`）だけを持つ型にした。`Resolve` は既定を受け取らない。業務のトランザクションへ参加できない `sequence` で `gaps: not-allowed` を宣言すると、`ResolveUnder` が設計時に未対応として拒否する。既定を戻す変異と、この拒否を外す変異は、どちらも試験で失敗する。**次のコード変更**は、生成する採番部品の入口を、業務のトランザクションと操作の文脈を受け取る形にすることである。
 
