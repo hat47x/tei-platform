@@ -59,6 +59,12 @@ type DialogueIndexEntry struct {
 	PhraseDerived bool   `json:"phraseDerived"`
 	// Slots are the values the phrase asks for.
 	Slots []string `json:"slots,omitempty"`
+	// ParameterNames maps a slot name to the capability parameter name the CLI
+	// accepts, for the pairs whose names differ. Absent means the names agree or
+	// the capability declares no command binding. It is carried here as well as
+	// on the channel so a caller that booted from this index does not have to
+	// derive each channel again to translate a collected value.
+	ParameterNames map[string]string `json:"parameterNames,omitempty"`
 	// DeferredSlots are supplied from the screen, not by speech.
 	DeferredSlots []string `json:"deferredSlots,omitempty"`
 }
@@ -155,13 +161,14 @@ func BuildDialogueIndex(world ir.World, applicationID core.CanonicalID, channelN
 		}
 		phrase, slots := dialogueUtteranceFor(channel, channelName)
 		entry := DialogueIndexEntry{
-			Operation:     operation.ID,
-			Kind:          operation.Kind,
-			Target:        operation.Target,
-			Phrase:        phrase,
-			PhraseDerived: phrase != "",
-			Slots:         slots,
-			DeferredSlots: append([]string(nil), projection.DeferredSlots...),
+			Operation:      operation.ID,
+			Kind:           operation.Kind,
+			Target:         operation.Target,
+			Phrase:         phrase,
+			PhraseDerived:  phrase != "",
+			Slots:          slots,
+			ParameterNames: channel.ParameterNames,
+			DeferredSlots:  append([]string(nil), projection.DeferredSlots...),
 		}
 		out.Entries = append(out.Entries, entry)
 		byTarget[entry.Target] = append(byTarget[entry.Target], entry)

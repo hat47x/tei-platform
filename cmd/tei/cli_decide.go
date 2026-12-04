@@ -5,6 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"sort"
+	"strconv"
 	"strings"
 
 	"tei/internal/core"
@@ -268,18 +271,211 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	workspacePath := fs.String("workspace", "", "decide: the Workspace to read")
 	operatorID := fs.String("operator", "", "decide: the decision to apply, named by its operator")
 	values := fs.String("values", "", "decide: the record, as name=value pairs separated by commas")
-	format := fs.String("format", "text", "decide: text or json")
+	recordsPath := fs.String("records", "", "decide: a JSON file of records, each an object of name to value")
+	format := fs.String("format", "text", "decide: text, json or markdown")
 	if err := fs.Parse(args); err != nil {
 		return 2, fmt.Errorf("decide: %w", err)
 	}
 	if fs.NArg() != 0 {
 		return 2, fmt.Errorf("decide: unexpected argument %q", fs.Arg(0))
 	}
+	if *values != "" && *recordsPath != "" {
+		return 2, fmt.Errorf("decide: -values and -records state the record twice; write one")
+	}
 	if *format != "text" && *format != "json" {
 		return 2, fmt.Errorf("decide: -format is text or json, not %q", *format)
+	}
+	if *recordsPath != "" {
+		if err := runDecideRecordsCommand(*workspacePath, *operatorID, *recordsPath, *format, out); err != nil {
+			return 1, err
+		}
+		return 0, nil
 	}
 	if err := runDecideCommand(*workspacePath, *operatorID, *values, *format, out); err != nil {
 		return 1, err
 	}
 	return 0, nil
+}
+
+// decideRecordFile is the JSON shape of the records file: an array of objects,
+// each mapping an input name to the value the record holds.
+//
+//	[
+//	  {"member_class": "standard", "purchase_amount": "5000"},
+//	  {"member_class": "premium", "purchase_amount": "0"}
+//	]
+//
+// A value is written the way `-values` writes it: a number as decimal digits, a
+// text in quotes or bare, a truth as true or false, and null for no value. A
+// whole number is accepted as a JSON number too, because a file of records
+// written by hand usually has one.
+type decideRecordFile []map[string]any
+
+// runDecideRecordsCommand applies one decision table to every record in a file.
+func runDecideRecordsCommand(workspacePath, operatorID, recordsPath, format string, out io.Writer) error {
+	if workspacePath == "" {
+		return fmt.Errorf("decide requires -workspace")
+	}
+	if operatorID == "" {
+		return fmt.Errorf("decide requires -operator: the decision to apply, named by its operator")
+	}
+	loaded, err := workspace.Load(workspacePath)
+	if err != nil {
+		return err
+	}
+	decision, err := findDecisionTable(loaded, core.CanonicalID(operatorID))
+	if err != nil {
+		return err
+	}
+	records, err := readDecisionRecords(decision, recordsPath)
+	if err != nil {
+		return err
+	}
+	batch, err := workspace.ApplyDecisionTableToRecords(decision, records)
+	if err != nil {
+		return err
+	}
+	if format == "json" {
+		return writeDecideBatchJSON(out, decision, batch)
+	}
+	writeDecideBatchText(out, decision, batch)
+	return nil
+}
+
+// readDecisionRecords reads the records file and turns each object into a
+// decision record. A value of the wrong kind for its input is refused with the
+// input's name and the record's position, so the caller knows which row of the
+// file to fix.
+func readDecisionRecords(decision workspace.DecisionTable, path string) ([]workspace.DecisionRecord, error) {
+	encoded, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("decide: %w", err)
+	}
+	var file decideRecordFile
+	if err := json.Unmarshal(encoded, &file); err != nil {
+		return nil, fmt.Errorf("decide: %s is not a JSON array of records: %w", path, err)
+	}
+	records := make([]workspace.DecisionRecord, 0, len(file))
+	for index, object := range file {
+		values := make([]string, 0, len(object))
+		names := make([]string, 0, len(object))
+		for name := range object {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			text, err := decideCellText(object[name])
+			if err != nil {
+				return nil, fmt.Errorf("decide: record %d, %s: %w", index, name, err)
+			}
+			values = append(values, name+"="+text)
+		}
+		record, err := parseDecisionRecord(decision, strings.Join(values, ","))
+		if err != nil {
+			return nil, fmt.Errorf("decide: record %d: %w", index, err)
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+// decideCellText writes one JSON value the way `-values` writes it, so a file
+// and a command line spell the same value the same way.
+func decideCellText(value any) (string, error) {
+	switch typed := value.(type) {
+	case nil:
+		return "null", nil
+	case string:
+		return typed, nil
+	case bool:
+		if typed {
+			return "true", nil
+		}
+		return "false", nil
+	case float64:
+		// A JSON number arrives as a float. A decimal with a fraction is
+		// written exactly enough to round-trip; a whole number is written
+		// without a fraction, because `5000` and `5000.0` are the same number
+		// and the shorter spelling is the one a reader expects.
+		return strconv.FormatFloat(typed, 'f', -1, 64), nil
+	}
+	return "", fmt.Errorf("the value %v is not a text, a number, a truth or null", value)
+}
+
+// decideBatchReport is the JSON form of one decision applied to many records.
+type decideBatchReport struct {
+	Operator string                        `json:"operator"`
+	File     string                        `json:"file"`
+	Counts   workspace.DecisionBatchCounts `json:"counts"`
+	Records  []decideBatchRecordReport     `json:"records"`
+}
+
+// decideBatchRecordReport is one record's answer in the batch report.
+type decideBatchRecordReport struct {
+	Index   int      `json:"index"`
+	Outcome string   `json:"outcome"`
+	Row     int      `json:"row,omitempty"`
+	Answer  string   `json:"answer,omitempty"`
+	Rows    []int    `json:"rows,omitempty"`
+	Missing []string `json:"missing,omitempty"`
+	Unread  []string `json:"unread,omitempty"`
+}
+
+func writeDecideBatchJSON(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionBatch) error {
+	report := decideBatchReport{
+		Operator: string(decision.Operator),
+		File:     decision.File,
+		Counts:   batch.Counts(),
+		Records:  make([]decideBatchRecordReport, 0, len(batch.Records)),
+	}
+	for _, record := range batch.Records {
+		report.Records = append(report.Records, decideBatchRecordReport{
+			Index:   record.Index,
+			Outcome: string(record.Inference.Outcome),
+			Row:     record.Inference.Row,
+			Answer:  record.Inference.Answer,
+			Rows:    record.Inference.Rows,
+			Missing: record.Inference.Missing,
+			Unread:  record.Inference.Unread,
+		})
+	}
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(encoded, byte(10)))
+	return err
+}
+
+// writeDecideBatchText writes one line per record, so a reader scanning a file
+// sees which records were answered and which were not.
+func writeDecideBatchText(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionBatch) {
+	counts := batch.Counts()
+	fmt.Fprintf(out, "%s\t%d records\tmatched %d\tno-match %d\tconflict %d\tundecided %d\n",
+		decision.Operator, len(batch.Records), counts.Matched, counts.NoMatch, counts.Conflict, counts.Undecided)
+	for _, record := range batch.Records {
+		writeDecisionTextFor(out, decision, record.Index, record.Inference)
+	}
+}
+
+// writeDecisionTextFor writes one batch record's answer with its position in the
+// file, so a reader can find the record in the file they offered.
+func writeDecisionTextFor(out io.Writer, decision workspace.DecisionTable, index int, inference workspace.DecisionInference) {
+	switch inference.Outcome {
+	case workspace.DecisionMatched:
+		fmt.Fprintf(out, "#%d\trow %d\tanswer %s\n", index, inference.Row, inference.Answer)
+	case workspace.DecisionNoMatch:
+		fmt.Fprintf(out, "#%d\tno row applies\n", index)
+	case workspace.DecisionConflict:
+		fmt.Fprintf(out, "#%d\tmore than one row applies: rows %s\n", index, joinDecisionRows(inference.Rows))
+	case workspace.DecisionUndecided:
+		var parts []string
+		if len(inference.Unread) != 0 {
+			parts = append(parts, "not read: "+strings.Join(inference.Unread, ", "))
+		}
+		if len(inference.Missing) != 0 {
+			parts = append(parts, "no value: "+strings.Join(inference.Missing, ", "))
+		}
+		fmt.Fprintf(out, "#%d\tundecided (%s)\n", index, strings.Join(parts, "; "))
+	}
 }

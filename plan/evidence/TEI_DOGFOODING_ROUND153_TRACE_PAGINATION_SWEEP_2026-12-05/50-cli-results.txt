@@ -1,0 +1,38 @@
+main 5838e1b7a, CLI sha256:1a426953...
+
+trace and inspect-rule-dependencies swept for the first time.
+
+Required flags named; help enumerates closed sets as "values: ..."
+  -direction: outgoing, incoming, both
+  -mode: summary, full
+  -subject-kind: 13 values for trace; semantic-validation for rule dependencies
+
+Pagination conservation (the point of this round):
+  limit=0 -> rows=12 total=12
+  limit=3 -> rows=3  total=12
+  limit=8 -> rows=8  total=12
+  -> total stays 12 regardless of -limit
+
+Four pages partition the set exactly:
+  offset=0 rows=3 sha=08e7b44ad3b03824
+  offset=3 rows=3 sha=0f26b4f2b496c071
+  offset=6 rows=3 sha=7249189127cbaf18
+  offset=9 rows=3 sha=215e0d459be2be74
+  rows collected: 12, unique: 12   <- no duplicates, sum equals total
+
+Edge cases:
+  offset=12 (=total)      ok=true rows=0 total=12
+  limit=-1                INVALID_ARGUMENT "offset/limit require nonnegative values and full mode"
+  summary + limit/offset  same message
+  The one sentence covering two conditions is deliberate: trace.go:361 and
+  trace_request_test.go:102 ("offset and limit last") pin it.
+
+Fingerprint pinning both ways:
+  correct snapshotFingerprint -> ok=true
+  fake value                  -> ok=false, code=STALE_SNAPSHOT
+
+inspect-rule-dependencies (semantic-validation sales.order.lines.line_number_unique):
+  ok=true, reads={attribute,kind,relation,rule}, authorityLimits=4
+
+No defect filed this round. Two suspicions (the combined refusal sentence, and
+summary+limit) were both pinned as intentional design by tests.

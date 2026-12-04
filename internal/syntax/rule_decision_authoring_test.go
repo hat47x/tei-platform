@@ -263,6 +263,42 @@ func TestDecisionTableFixesTheAnswerColumn(t *testing.T) {
 	}
 }
 
+// The three answer kinds are a closed vocabulary: a table states one and every
+// answer cell is read as that kind. Each constant is produced by a real table,
+// so the test pins the constant the reader assigns rather than only the spelling
+// that was written.
+func TestDecisionTableAssignsEachDeclaredAnswerKind(t *testing.T) {
+	cases := []struct {
+		word string
+		want syntax.DecisionAnswerKind
+		body string
+	}{
+		{"number", syntax.DecisionAnswerNumber, "| 0 .. | 0 |"},
+		{"text", syntax.DecisionAnswerText, `| 0 .. | "none" |`},
+		{"truth", syntax.DecisionAnswerTruth, "| 0 .. | true |"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.word, func(t *testing.T) {
+			document := `<!-- tei: decision of sales.discount_rate unique answers ` + tc.word + ` -->
+| purchase_amount | answer |
+| --- | --- |
+` + tc.body + `
+`
+			scan, err := syntax.ScanTEIMarkdownDocument(document)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			parsed, err := syntax.ParseDecisionTable(scan.Tables[0])
+			if err != nil {
+				t.Fatalf("table was refused: %v", err)
+			}
+			if parsed.AnswerKind != tc.want {
+				t.Fatalf("AnswerKind = %q, want %q", parsed.AnswerKind, tc.want)
+			}
+		})
+	}
+}
+
 // The two dots decide a range; the bound of a plain number is the number
 // itself. Two writings of the same range are the same range, so a later
 // analysis cannot see a gap that the source does not have.
@@ -293,4 +329,52 @@ func ratString(value *big.Rat) string {
 		return ""
 	}
 	return value.RatString()
+}
+
+// A decision's mark may declare the answer kind, and the three spellings are
+// the closed set the reader accepts. The constants are named here so the
+// declaration cannot drift from the vocabulary a business reader writes: each
+// case below is a table written the way section 8.3 writes that kind, and the
+// parser must put the declared constant into AnswerKind.
+func TestDecisionTableReadsTheDeclaredAnswerKind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind syntax.DecisionAnswerKind
+		cell string
+	}{
+		{"number", syntax.DecisionAnswerNumber, "0"},
+		{"text", syntax.DecisionAnswerText, `"standard"`},
+		{"truth", syntax.DecisionAnswerTruth, "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document := "# 割引の判断\n" +
+				"<!-- tei: decision of sales.discount_rate unique answers " + tc.name + " -->\n" +
+				"| member_class | purchase_amount | answer |\n" +
+				"| --- | --- | --- |\n" +
+				"| \"standard\" | 0 .. | " + tc.cell + " |\n"
+			parsed := parseDecisionDocument(t, document)
+			if parsed.AnswerKind != tc.kind {
+				t.Fatalf("AnswerKind = %q, want %q", parsed.AnswerKind, tc.kind)
+			}
+			if parsed.AnswerKindSpan.Start == parsed.AnswerKindSpan.End {
+				t.Fatal("the declared kind kept no source span")
+			}
+		})
+	}
+}
+
+// The kind is a closed set: a fourth spelling is refused rather than kept.
+func TestDecisionTableRefusesAnUnknownAnswerKind(t *testing.T) {
+	document := "# 割引の判断\n" +
+		"<!-- tei: decision of sales.discount_rate unique answers moment -->\n" +
+		"| member_class | purchase_amount | answer |\n" +
+		"| --- | --- | --- |\n" +
+		"| \"standard\" | 0 .. | 0 |\n"
+	scan, err := syntax.ScanTEIMarkdownDocument(document)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if _, err := syntax.ParseDecisionTable(scan.Tables[0]); err == nil {
+		t.Fatal("an answer kind outside number/text/truth was accepted")
+	}
 }

@@ -34,6 +34,12 @@ type cliHookReport struct {
 	// outcome has no Command counterpart (`not-satisfied`), so a caller does not
 	// read "the hook was not satisfied" as a Command refusal reason.
 	CommandOutcome string `json:"commandOutcome,omitempty"`
+	// PhaseReach says which declared phases this build can run at all. A phase
+	// in Unrunnable was asked for by the declaration and this composition has
+	// no boundary for it; that is a gap in the build, not in the Source. It is
+	// reported separately from Executed/Skipped so a reader never confuses "did
+	// not run this time" with "cannot run in this build".
+	PhaseReach *hook.PhaseReach `json:"phaseReach,omitempty"`
 }
 
 const cliHookNote = "the reference rule evaluates the declared reads only; running it does not accept the rule, observe the command effect, or grant authority"
@@ -161,6 +167,10 @@ func runDeclaredHooksHalfWithRowsAndStore(ctx context.Context, world ir.World, a
 		return nil, err
 	}
 	out := &cliHookReport{PhaseReport: report, Pattern: patternID, Note: cliHookNote}
+	// Say which declared phases this build can run at all, separately from
+	// which phases ran this time.
+	phaseReach := runner.PhaseReachOf(applicationID, patternID)
+	out.PhaseReach = &phaseReach
 	// Only a refusal names an outcome. The name is mapped through the declared
 	// correspondence; a name with no Command counterpart stays empty rather than
 	// being reported as a Command refusal reason.

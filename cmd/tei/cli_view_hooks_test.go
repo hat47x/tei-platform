@@ -156,3 +156,32 @@ func TestRunDeclaredHooksRecordsAnUnsupportedPhase(t *testing.T) {
 		t.Fatal("the report does not state its boundary")
 	}
 }
+
+// The CLI report carries the phase reach beside the phase outcome. A reader of a
+// skipped phase has to be able to tell "this build has no boundary for it" from
+// "the declaration did not ask for it", and the two live in different fields.
+func TestRunDeclaredHooksReportsThePhaseReach(t *testing.T) {
+	world := hookViewWorld(
+		application.Hook{Phase: "before-update"},
+		application.Hook{Phase: "after-update"},
+	)
+	report, err := runDeclaredHooks(context.Background(), world, "order_entry", "order_entry.order_record", nil)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if report.PhaseReach == nil {
+		t.Fatal("the report carries no phase reach")
+	}
+	if len(report.PhaseReach.Declared) != 2 {
+		t.Fatalf("declared=%v, want both phases", report.PhaseReach.Declared)
+	}
+	// The reference run supplies one rule for every phase, so no declared phase
+	// is unrunnable here. If this changes, the build lost a boundary and the
+	// test should say so rather than silently pass.
+	if !report.PhaseReach.Complete() {
+		t.Fatalf("unrunnable=%v, want none in the reference build", report.PhaseReach.Unrunnable)
+	}
+	if report.PhaseReach.Implementation == 0 {
+		t.Fatal("the reference run configured no implementation")
+	}
+}

@@ -458,3 +458,29 @@ run-plan sales.monthly_close operations sales.close key sales.period.month concu
 **イベントが運ぶキーは、実行を同定するだけで、許可ではない。** イベント本文のキーで実行を引くときも、現在の Grant・期間・前提の判定を通ります。イベントを送れることが実行権限になる、という経路は作りません。
 
 **示さないこと**: イベントの受信・配送・重複排除・順序は、この設計の範囲外です（#4497 の Event 分類と、その Owner）。ここで決めたのは「イベントが運んだキーを、既存の実行同定へ渡す」ところまでで、**イベントを購読する実装はありません**。
+
+### 無人実行を実経路へ繋ぐには、何が足りないか（2026-12-05 追記）
+
+`execution.RunPlan`（と `RunPlanBound`）を**本番から呼ぶコードは0件**です。実行前判定（`PreflightRun`）と出力の件数（`MappedRowReader`）は CLI から到達しますが、**実行そのもの**は未接続のままです。この節は、その理由を「配線忘れ」ではなく**宣言の欠け**として特定します。
+
+`RunPlan` の `StepFunc` は `func(ctx, operation core.CanonicalID) StepResult` です。ところが、操作を実際に起動する `driver.Resolver.InvokeCapability` は次を要求します。
+
+```go
+InvokeCapability(ctx, applicationID, capabilityID, adapters BindingAdapterResolver, input any)
+```
+
+`RunPlan` の宣言（`semantic.RunPlan`）は `operations`・`key`・`concurrency`・`resume`・`outputs`・`autonomy` だけを持ち、**`applicationID` も、操作ごとの `input` の値も宣言しません**。`semantic.Capability` は `Inputs []Parameter`（名前と型）を持ちますが、**値**は持ちません。
+
+つまり、`StepFunc` を実装するには「どの Application で」「各操作へ何を渡すか」を**どこかから決める**必要があります。今はそれが無いので、`StepFunc` を書くと**推測**になります。推測で書いた StepFunc は「実行した」と報告しながら、実際には違う入力で能力を呼ぶ危険があります。
+
+**足りないもの（この設計では決めない）**:
+
+| 足りないもの | なぜ設計判断か |
+| --- | --- |
+| どの Application の下で走らせるか | 同じ能力が複数 Application に現れうる。選ぶとすれば案件・環境の宣言が持つべき情報で、`run-plan` の意味ではない |
+| 操作ごとの入力値の出所 | `key` は実行を同定するが、能力の入力そのものではない。入力は実行時（前段の出力・外部から渡る値）に決まる場合が多い |
+| 入力の型付き受渡し | 現在の `input any` は呼び出し側の約束に依存する。型を宣言から決めるなら、どの層が解決するかを決める必要がある |
+
+**現時点の停止線**: `StepFunc` を「推測で」実装しません。無人実行の実経路は、上記の3点を既存 Owner（Application 選択は案件・環境の宣言、入力は操作面の導出、型付き受渡しは既存の Invocation 契約）へ返したうえで接続します。**この設計の範囲では、実行前判定・同定・回復規則・出力の件数までを確定し、実行の起動は未着手のままにします。**
+
+**示さないこと**: この節は「無人実行が動く」とは言いません。`RunPlan` は依然として**本番未接続**です。上の3点を決めずに `StepFunc` を書くと、動かないより悪い「動いたように見える」状態になります。

@@ -9,9 +9,17 @@ import (
 
 // Default first-Web reference keeps loading the real Workspace at startup.
 func loadSingleApplicationWorld(path, _, _, _ string) (ir.World, error) {
+	world, _, err := loadSingleApplicationWorkspace(path, "", "", "")
+	return world, err
+}
+
+// loadSingleApplicationWorkspace loads the real Workspace and also returns the
+// Load result, so the startup settings check reads the same observation the
+// World came from. Loading twice would let the two answers disagree.
+func loadSingleApplicationWorkspace(path, _, _, _ string) (ir.World, workspace.Result, error) {
 	loaded, err := workspace.Load(path)
 	if err != nil {
-		return ir.World{}, err
+		return ir.World{}, workspace.Result{}, err
 	}
-	return loaded.World, nil
+	return loaded.World, loaded, nil
 }

@@ -1471,6 +1471,148 @@
       ]
     },
     {
+      "id": "claimReport",
+      "name": "Claim report",
+      "description": "ClaimReport: where declared edit scopes overlap. It reports rather than enforces, and an overlap is not resolved.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "actors",
+          "name": "Actors",
+          "type": "list"
+        },
+        {
+          "id": "conflicts",
+          "name": "Conflicts",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "overlappedIdentities",
+          "name": "Overlapped identities",
+          "type": "number"
+        },
+        {
+          "id": "conflictedClaims",
+          "name": "Conflicted claims",
+          "type": "number"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "editScope",
+      "name": "Edit scope",
+      "description": "EditScope: one actor declared intent to change identities. Actor names the person or agent; the claims are the identities.",
+      "attributes": [
+        {
+          "id": "actor",
+          "name": "Actor",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "claims",
+          "name": "Claims",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "actor"
+      ]
+    },
+    {
+      "id": "claim",
+      "name": "Claim",
+      "description": "Claim: one identity an actor intends to change. Change is one of the diff kinds, so an overlap between different intents is visible.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "change",
+          "name": "Change",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "claimConflict",
+      "name": "Claim conflict",
+      "description": "ClaimConflict: an identity two actors both intend to write, or one actor intends to write while the merge says it is unresolved.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "actors",
+          "name": "Actors",
+          "type": "list"
+        },
+        {
+          "id": "changes",
+          "name": "Changes",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id",
+        "kind"
+      ]
+    },
+    {
       "id": "reviewAggregation",
       "name": "Review aggregation",
       "description": "ReviewAggregation: what several reviewers said about each conflicted identity of one merge proposal. A unanimous answer is a proposal; a split and an unreviewed conflict are kept as they are.",
@@ -1879,6 +2021,150 @@
         "subjectKind",
         "subjectId"
       ]
+    },
+    {
+      "id": "crudGapProjection",
+      "name": "CRUD gap projection",
+      "description": "CRUDGapProjection: SchemaVersion, ModelFingerprint, Gaps as the function/data cells a declared reference implies and no CRUD definition covers, EmptyMeans when Gaps is empty, NotCovered and AuthorityLimits. It judges coverage of the declared references only; it does not judge whether the model is right.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint"
+      ]
+    },
+    {
+      "id": "obligationDeclaration",
+      "name": "Obligation",
+      "description": "Obligation: one verification the model makes checkable. Kind is one of declared-key-is-unique, declared-key-is-present, declared-relation-resolves, declared-activity-function-resolves, declared-operation-resolves, declared-crud-resolves or declared-crud-matches-model-effect; Status is one of stated, needs-data or blocked; SubjectKind and SubjectId name the declaration it came from; Claim and Source state what a test would establish and which field it was read from. Detail names the attribute, target or operation when the subject is a container.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "claim",
+          "name": "Claim",
+          "type": "text"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text"
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "subjectKind",
+        "subjectId"
+      ]
+    },
+    {
+      "id": "obligationReport",
+      "name": "Obligation report",
+      "description": "ObligationReport: ModelId and ModelFingerprint of the model the list came from, Obligations, a Summary counting them by kind and status, NotCovered naming what was not derived, and AuthorityLimits. The Summary is derived from the list, so the two cannot disagree.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "obligations",
+          "name": "Obligations",
+          "type": "list"
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "type": "object"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -1946,6 +2232,22 @@
         },
         {
           "dataId": "crudFactOccurrence",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Reports the function/data cells a declared reference implies and no CRUD definition covers, with what the projection does not judge.",
+      "operations": [
+        {
+          "dataId": "crudGapProjection",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
           "operations": "R"
         }
       ]
@@ -2103,6 +2405,34 @@
       ]
     },
     {
+      "id": "claims",
+      "name": "three-element claims",
+      "type": "cli-subcommand",
+      "description": "Checks whether several actors declared edit scopes overlap before anything is written.",
+      "operations": [
+        {
+          "dataId": "claimReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "editScope",
+          "operations": "R"
+        },
+        {
+          "dataId": "claim",
+          "operations": "R"
+        },
+        {
+          "dataId": "claimConflict",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "reaIntake",
       "name": "three-element rea-intake",
       "type": "cli-subcommand",
@@ -2157,6 +2487,26 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "obligations",
+      "name": "three-element obligations",
+      "type": "cli-subcommand",
+      "description": "Obligations: the verification obligations one model states, each with the declaration it was read from and whether the model alone can settle it.",
+      "operations": [
+        {
+          "dataId": "obligationReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "obligationDeclaration",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2181,11 +2531,14 @@
             "crossReference",
             "diff",
             "merge",
+            "claims",
             "reviewAggregate",
             "reaIntake",
             "reaCandidates",
             "reaCompare",
-            "impact"
+            "impact",
+            "crudGaps",
+            "obligations"
           ]
         }
       ]
@@ -2303,6 +2656,15 @@
       "toKind": "data",
       "toId": "changeImpact",
       "directed": true
+    },
+    {
+      "id": "xref-obligations-report",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "obligations",
+      "toKind": "data",
+      "toId": "obligationReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -2331,6 +2693,13 @@
       "id": "crud-merge-result",
       "functionId": "merge",
       "dataId": "mergeResult",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-claim-report",
+      "functionId": "claims",
+      "dataId": "claimReport",
       "read": true,
       "source": "declared"
     },
@@ -2366,6 +2735,13 @@
       "id": "crud-impact",
       "functionId": "impact",
       "dataId": "changeImpact",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-obligations",
+      "functionId": "obligations",
+      "dataId": "obligationReport",
       "read": true,
       "source": "declared"
     }
