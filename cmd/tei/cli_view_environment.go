@@ -97,6 +97,10 @@ type destinationRead struct {
 	PerRelation          map[string]string            `json:"perRelation"`
 	PerRowUndecided      map[string]map[string]string `json:"perRowUndecided,omitempty"`
 	PerRelationUndecided map[string]string            `json:"perRelationUndecided,omitempty"`
+	// NotAsked names the rules of the Application that this read did not ask,
+	// with the reason: rules about other Data, or about the rows of another
+	// relation that another Pattern of the Application reads.
+	NotAsked map[string]string `json:"notAsked,omitempty"`
 }
 
 // postgresPhysicalReadAllowsComplete verifies that the physical table used by
@@ -397,6 +401,16 @@ func readEnvironmentRowsWithDecider(
 		result.Rows = append(result.Rows, item)
 	}
 	for _, rule := range rules {
+		// An Application may read several relations, one header-detail
+		// Pattern each. A rule is asked only of the read whose rows it is
+		// about; the others report it as not asked, never as decided.
+		if reason := ruleNotAskedReason(rule, execution.Execution.Resolution.Relation.Target, prepared.Relation.Relation, "header-detail"); reason != "" {
+			if result.NotAsked == nil {
+				result.NotAsked = map[string]string{}
+			}
+			result.NotAsked[string(rule.ID)] = reason
+			continue
+		}
 		decisions, err := decide(detail, rule, operators)
 		if err != nil {
 			return destinationRead{}, fmt.Errorf("cannot decide rule %s: %w", rule.ID, err)
