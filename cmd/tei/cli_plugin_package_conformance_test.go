@@ -223,7 +223,7 @@ func TestPluginPackageConformanceCLI(t *testing.T) {
 	stdout, _ = run(2, "plugin-package-conformance",
 		"-package", filepath.Join(dir, "absent.json"), "-workspace", workspaceDir, "-environment", "development")
 	envelope, _ = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing package file: %+v", envelope)
 	}
 
