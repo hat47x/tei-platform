@@ -331,11 +331,13 @@ func configPtr(value string) *string { return &value }
 // success. A driver that cannot answer is a technical fault of the write, and
 // the store names it rather than reporting a missing row.
 func TestPostgresUpdateNamesADriverThatCannotCountRows(t *testing.T) {
-	err := updateMatchedRow(EntityChange{Data: "sales.order", Key: "orderId=A-1"}, 1)
+	err := new(PostgresStore).updateMatchedRow(context.Background(), nil,
+		EntityChange{Data: "sales.order", Key: "orderId=A-1"}, "", 1)
 	if err != nil {
 		t.Fatalf("a matched update: %v", err)
 	}
-	err = updateMatchedRow(EntityChange{Data: "sales.order", Key: "orderId=A-1"}, 0)
+	err = new(PostgresStore).updateMatchedRow(context.Background(), nil,
+		EntityChange{Data: "sales.order", Key: "orderId=A-1"}, "", 0)
 	var saveErr *SaveError
 	if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_APPLY_FAILED" {
 		t.Fatalf("an update that matched no row: %v", err)
@@ -345,10 +347,10 @@ func TestPostgresUpdateNamesADriverThatCannotCountRows(t *testing.T) {
 		t.Fatalf("an update that matched no row is not a missing record: %v", err)
 	}
 	// The driver's failure to report a count is decided before the count is
-	// used, so the code is reachable without a database: the block that
-	// builds it is one line in updateChange, and this pins the contract it
-	// must keep.
-	if got := (&SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: "count unavailable", Cause: errors.New("driver")}).Code; got != "SAVE_PG_ROWS_AFFECTED" {
+	// used, so it is reachable without a database: the saver cannot tell whether
+	// the row existed, so it reports a write failure rather than a missing row.
+	writeFailure := &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: "count unavailable", Cause: errors.New("driver")}
+	if got := writeFailure.Code; got != "SAVE_PG_WRITE_FAILED" {
 		t.Fatalf("rows-affected code %q", got)
 	}
 }

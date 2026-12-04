@@ -959,16 +959,27 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
-	return updateMatchedRow(change, affected)
+	return s.updateMatchedRow(ctx, tx, change, guard, affected)
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
 // Drivers report the count separately from the statement's success, so a driver
-// that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
+// that cannot answer is its own fault (SAVE_PG_WRITE_FAILED), and a statement
 // that matched nothing is a missing row.
-func updateMatchedRow(change EntityChange, affected int64) error {
+//
+// guard is the expected-state condition that was part of the WHERE clause. It is
+// passed in rather than recomputed, because recomputing it would be a second
+// derivation of the same condition and could drift from the one the statement
+// actually used.
+func (s *PostgresStore) updateMatchedRow(
+	ctx context.Context,
+	tx *sql.Tx,
+	change EntityChange,
+	guard string,
+	affected int64,
+) error {
 	if affected == 0 {
 		// With a guard, zero rows means either the row is gone or its stored value
 		// moved. Both are the caller's stale state, and the answer names which one
@@ -1108,7 +1119,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
 		return &SaveError{
