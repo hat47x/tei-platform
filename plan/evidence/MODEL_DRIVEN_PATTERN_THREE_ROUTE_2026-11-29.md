@@ -577,6 +577,33 @@ the detail set is not detected and the save behaves as last-write-wins for those
 
 `TestDetailGuardDeclarationIsNamedWhenMissing` が警告の有無と深刻度を、`TestDetailGuardWarningNeedsARealMultiLevelSave` が「ヘッダ単独の更新を巻き込まない」ことを固定した。
 
+### 7.23 規則の計画を、適用しない文として描く（2026-12-04 追加）
+
+```text
+$ go run ./cmd/tei rule-constraint-plan -workspace reference/workspace -format sql
+{
+  "schemaVersion": "tei.validation.rule-constraint-sql/v0",
+  "effect": "read-only",
+  "statements": [{
+    "rule": "sales.order.lines.line_number_unique",
+    "mapping": "sales_core.order_line",
+    "statement": "ALTER TABLE \"public\".\"order_lines\" ADD CONSTRAINT \"uq_order_lines_order_id_line_number\" UNIQUE (\"order_id\", \"line_number\");",
+    "why": "all rule attributes are stored as required columns and Relation Storage keeps the parent key in this table; ... unique within each parent as the rule says"
+  }]
+}
+```
+
+**描くが、適用しない。** `-format sql` は提案を文にするだけで、TEIはDBへ流さない。文が在ることは制約が在ることの証拠にならない。
+
+| 計画の状態 | 文 | 理由 |
+| --- | --- | --- |
+| `proposed` | **1文** | 安全な提案が作れた |
+| `enforced` | なし | 既に制約がある |
+| `blocked` | **なし** | 安全でない提案に文を与えると安全に見える |
+| `proposed`だが名前・列・表が無い | なし（`blocked`へ落とす） | 不完全な文を出さない |
+
+**Relation Storage の親キーを先頭に置く。** 関係一意は親の中での一意であり、規則列だけの一意制約は「別の親で同じ値」も拒否してしまう。生成された文は`(order_id, line_number)`の順で、規則が言う「親の中で一意」と一致する。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

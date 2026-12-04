@@ -379,7 +379,10 @@ func browseQueryInputValues(q query.EmbeddedSQL, given map[string]string) (map[s
 				return nil, fmt.Errorf("-input %s must be a calendar day (YYYY-MM-DD) for type %s", name, typ)
 			}
 			values[name] = t
-		case "std.integer", "std.identifier":
+		case "std.integer":
+			// std.identifier is not read as a number here: elsewhere an
+			// identifier is text (a zone code, a JSON string), so it stays
+			// unbound until its own binding is decided.
 			n, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil {
 				return nil, fmt.Errorf("-input %s must be an integer for type %s", name, typ)
