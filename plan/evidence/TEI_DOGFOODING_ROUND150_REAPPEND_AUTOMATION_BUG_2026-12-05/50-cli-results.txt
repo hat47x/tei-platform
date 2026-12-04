@@ -1,0 +1,44 @@
+main 000bb9f1f
+
+PR #7042 conflicted with main again: main rewrites the plan file and the evidence
+index every few hours, so the same two files collide every time.
+
+Built a mechanical re-append instead of hand-merging:
+  1 reset both aggregate files to origin/main
+  2 collect my sections from all my branches, dedupe by round (keep the longer)
+  3 renumber sequentially from main's last number
+  4 append index lines when the target path is not already linked
+
+Four things went wrong on the way:
+  (a) ROUND146 had no index line        -> TestPlanReadmesMentionEveryEntry named it
+  (b) the index linked ROUND148 but the directory was absent -> dropped that line
+  (c) collecting ROUND148 dropped it because my loop had `break` on the first
+      directory found in each branch: one branch carries TWO directories
+      -> removed the break, collected both
+  (d) ROUND148 had no plan section      -> pulled it and appended as ## 153
+
+(c) was my own bug. I only noticed because I counted what I collected:
+
+  === dirs present ===
+    ...ROUND139 ~ ROUND147, ROUND149     <- ROUND148 missing
+  expected 10 rounds, got 9.
+
+Final:
+  round 139 140 141 142 143 144 146 147 148 149  each sections=1
+  evidence dirs: 11
+  sections=... last=153, duplicates=none
+  behind main=6
+
+  CI gate 6 stages PASS
+  TestMarkdownRelativeLinksResolve            ok
+  TestReadmeLinksResolveToSomethingThatExists ok
+  TestPlanReadmesMentionEveryEntry            ok
+  TestEveryPlanPageIsReachable                ok
+  plan-check remaining FAIL: TestExportedStringConstantsHaveATestOrAnEntry
+    reproduces on clean main with the same three constants
+    (DecisionAnswerNumber / DecisionAnswerText / DecisionAnswerTruth); my diff is docs only.
+
+Worktree cleanup: stacking stash and checkout left it looking mid-merge (main's
+files listed as M/A). Discarded with git reset --hard origin/main and recollected
+the evidence directories with git archive. Not trusting hand-stacked state was the
+reliable choice.
