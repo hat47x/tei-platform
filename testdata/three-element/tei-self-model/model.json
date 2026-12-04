@@ -776,6 +776,45 @@
       ]
     },
     {
+      "id": "crudGap",
+      "name": "CRUD gap",
+      "description": "CRUDGap: one declared function-to-data reference that no CRUD definition covers, with the operation it is missing.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
+        },
+        {
+          "id": "missing",
+          "name": "Missing operations",
+          "type": "text"
+        },
+        {
+          "id": "message",
+          "name": "Message",
+          "type": "text"
+        }
+      ]
+    },
+    {
       "id": "diffResult",
       "name": "Diff result",
       "description": "DiffResult: added, removed, changed entries, ambiguousIdentities, and inputProblems naming a side whose model fails Validate. A header change appears as category model.",
@@ -1923,6 +1962,26 @@
       ]
     },
     {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Reports the declared function-to-data references no CRUD cell covers; the table of existing cells cannot show a missing row.",
+      "operations": [
+        {
+          "dataId": "crudGap",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "validationReport",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "crudSnapshot",
       "name": "three-element crud-snapshot",
       "type": "cli-subcommand",
@@ -2176,6 +2235,7 @@
           "functionIds": [
             "validate",
             "crud",
+            "crudGaps",
             "crudSnapshot",
             "crudCell",
             "crossReference",
