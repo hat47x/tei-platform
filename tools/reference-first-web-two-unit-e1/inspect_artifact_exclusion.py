@@ -163,6 +163,23 @@ RUNTIME_EXPECTED = (
     "tei/internal/semantic/derivationref",
     "tei/internal/semantic/validationeval",
     "tei/reference/web-composition/go-host",
+    # web-composition/go-host verifies an identity link itself: it imports
+    # tei/internal/security/identitylink and .../identitylink/oidclogin, so the
+    # API-only build links those and their JWS/claim helpers transitively.
+    # Measured on origin/main befd5b209f: `go list -deps -tags
+    # tei_order_only,tei_api_only ./tools/reference-first-web-target` lists
+    #   tei/internal/security/identitylink
+    #   tei/internal/security/identitylink/oidcclaim
+    #   tei/internal/security/identitylink/oidcjws
+    #   tei/internal/security/identitylink/oidclogin
+    # and go-host is already runtime coverage, so its own verification
+    # dependencies are runtime too. They are listed here rather than in
+    # KNOWN_INTRUSION because they are not build-time or presentation code:
+    # the API uses them to verify an identity link.
+    "tei/internal/security/identitylink",
+    "tei/internal/security/identitylink/oidcclaim",
+    "tei/internal/security/identitylink/oidcjws",
+    "tei/internal/security/identitylink/oidclogin",
     "tei/tools/reference-first-web-target/sharedprojection",
 )
 # Sanity: the binary must really be a linked Go program with the runtime core.
