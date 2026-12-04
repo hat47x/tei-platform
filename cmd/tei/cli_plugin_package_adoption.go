@@ -51,7 +51,7 @@ func pluginPackageAdoptionJSON(out io.Writer, packagePath, workspacePath, worldP
 	}
 	raw, err := os.ReadFile(packagePath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-package-adoption", err)
+		return resultInputLoadFailure(out, "plugin-package-adoption", err)
 	}
 	w, identity, err := loadWorldWithIdentity(worldPath, workspacePath)
 	if err != nil {
