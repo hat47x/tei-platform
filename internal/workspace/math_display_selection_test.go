@@ -303,3 +303,62 @@ func TestMathPreviewUTF16ByteRangeRejectsInvalidUTF8(t *testing.T) {
 		t.Fatalf("end-of-source range: %d:%d / %v", start, end, err)
 	}
 }
+
+
+// Editor identity is content identity, not a monotonic edit-session revision.
+// A fresh Load must refuse an older editor buffer after an edit, even if the
+// selected TeX itself has not changed. Restoring A allows a NEW selection;
+// rejecting a late reply from the first A belongs to the consumer's request
+// lifecycle, not a second revision authority in workspace.
+func TestExplicitMathPreviewUTF16AcrossSourceRevisions(t *testing.T) {
+	root := copyTEIMDRuleWorkspace(t)
+	original := readTEIMDTestFile(t, root, teiMDRuleDocument)
+	a := append([]byte("\ufeff見積🧪\r\n\\(x^2\\)\r\n\r\n"), original...)
+	b := append(bytes.Clone(a), []byte("\n追記。\n")...)
+	writeTEIMDTestFile(t, root, teiMDRuleDocument, string(a))
+	loadA, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ExplicitMathPreviewUTF16Request{
+		Path:                    teiMDRuleDocument,
+		EditorSourceFingerprint: sourceindex.Fingerprint(a),
+		StartUTF16:              7,
+		EndUTF16:                14,
+	}
+	first, err := SelectExplicitMathPreviewUTF16(root, loadA, request)
+	if err != nil || first.TeX != "x^2" {
+		t.Fatalf("initial preview: %+v / %v", first, err)
+	}
+
+	writeTEIMDTestFile(t, root, teiMDRuleDocument, string(b))
+	loadB, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := SelectExplicitMathPreviewUTF16(root, loadB, request); err == nil ||
+		!strings.Contains(err.Error(), "fingerprint") || got != (ExplicitMathPreview{}) {
+		t.Fatalf("old editor source was accepted against a fresh Load: %+v / %v", got, err)
+	}
+	if got, err := SelectExplicitMathPreviewUTF16(root, loadA, request); err != nil || got != first {
+		t.Fatalf("historical read changed: %+v / %v", got, err)
+	}
+	requestB := request
+	requestB.EditorSourceFingerprint = sourceindex.Fingerprint(b)
+	second, err := SelectExplicitMathPreviewUTF16(root, loadB, requestB)
+	if err != nil || second.TeX != first.TeX || second.Occurrence == first.Occurrence {
+		t.Fatalf("unchanged TeX in a new source revision: %+v / %v", second, err)
+	}
+
+	writeTEIMDTestFile(t, root, teiMDRuleDocument, string(a))
+	restored, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := SelectExplicitMathPreviewUTF16(root, restored, request)
+	if err != nil || again != first {
+		t.Fatalf("restored content should support a new read-only selection: %+v / %v", again, err)
+	}
+	// No preview result is a request-generation token, write grant, or
+	// acceptance record; a consumer must still distinguish first and again.
+}
