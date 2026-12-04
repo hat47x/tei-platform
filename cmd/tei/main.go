@@ -195,6 +195,32 @@ func main() {
 		}
 		return
 	}
+	if command == "operations-timeline" {
+		// This command reads records named by path and needs no Workspace, so it
+		// parses its own FlagSet before the shared one exists. The records are the
+		// ones TEI already writes; this command adds no store.
+		code, err := runOperationsTimelineCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "deployment-status" {
+		// deployment-status reads one environment declaration and, optionally, one
+		// durable run against it. It parses its own FlagSet because it needs no
+		// solution release and shares none of the durable-run flags.
+		code, err := runDeploymentStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
@@ -421,6 +447,20 @@ func main() {
 	if errors.Is(parseErr, flag.ErrHelp) {
 		printHelp(os.Stdout, fs, command)
 		return
+	}
+
+	// #7099: a flag the command does not accept must be reported as that, before
+	// any command-specific required-flag check runs. Nine commands return early
+	// (below) and never reached the envelope reporting further down, so `-bogus`
+	// came back as "requires -package" and the caller added the missing flag
+	// without learning the unknown one had been dropped. This block was already
+	// here, further down; it runs here too so the early-return commands see it.
+	if isResultEnvelopeCommand(command) && parseErr != nil {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
 	}
 
 	// external-contract reads one external API document without loading a

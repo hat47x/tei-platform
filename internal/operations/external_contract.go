@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"tei/internal/core"
 )
 
 // ExternalContractSchemaVersion identifies the read-only projection of an
@@ -89,10 +91,87 @@ type ExternalOperation struct {
 	Unresolved []string `json:"unresolved,omitempty"`
 }
 
-// ExternalSchemas counts the component schemas that were read.
+// ExternalSchemas counts the component schemas that were read and, for the ones
+// this reader could shape, names each declared field.
+//
+// The fields are what a person needs in order to answer U15's question ("which
+// TEI meaning does this external field correspond to?"). They are read as the
+// document writes them — a field's JSON type, whether it is required, the
+// component it references, the closed value set it allows — and nothing is
+// mapped to a TEI type here: that mapping is the decision, and inventing it
+// would answer U15 by assumption.
 type ExternalSchemas struct {
 	Count int      `json:"count"`
 	Names []string `json:"names"`
+	// Fields lists one entry per component schema whose body this reader was
+	// able to shape. A schema it could not shape is absent and named in
+	// Unresolved instead.
+	Fields []ExternalSchemaFields `json:"fields,omitempty"`
+}
+
+// ExternalSchemaFields is one component schema's declared fields.
+type ExternalSchemaFields struct {
+	Schema string `json:"schema"`
+	// Type is the schema's own declared type (usually "object").
+	Type string `json:"type,omitempty"`
+	// Required names the properties the document marks required.
+	Required   []string              `json:"required,omitempty"`
+	Properties []ExternalSchemaField `json:"properties,omitempty"`
+	// Unresolved names the parts of this schema the reader did not shape.
+	Unresolved []string `json:"unresolved,omitempty"`
+}
+
+// ExternalSchemaField is one declared property.
+type ExternalSchemaField struct {
+	Name string `json:"name"`
+	// Type is the field's JSON type ("string", "integer", "array", "object").
+	Type string `json:"type,omitempty"`
+	// Ref names the component schema the field points at, when it is a
+	// reference rather than an inline description.
+	Ref string `json:"ref,omitempty"`
+	// ItemsRef names the component schema an array's items point at.
+	ItemsRef string `json:"itemsRef,omitempty"`
+	// Format is the declared format hint ("date-time", "uri-reference").
+	Format string `json:"format,omitempty"`
+	// Const is the single value the document pins the field to, when it does.
+	Const string `json:"const,omitempty"`
+	// Enum is the closed value set the document allows, when it declares one.
+	Enum []string `json:"enum,omitempty"`
+	// TypeMapping is a CANDIDATE correspondence to one of TEI's standard
+	// primitives, derived from the JSON type and any format hint. It is a
+	// candidate because the wire type does not decide the business meaning: a
+	// `string` may be an identifier, free text, a code, or a date written out.
+	// Whoever answers U15 accepts or rejects each candidate; this projection
+	// only says what the document's own type information supports.
+	TypeMapping *ExternalTypeMapping `json:"typeMapping,omitempty"`
+}
+
+// ExternalTypeMapping is one candidate correspondence between an external
+// field's declared type and a standard TEI primitive.
+//
+// Two different reasons make a field unmapped or ambiguous, and the projection
+// keeps them apart:
+//
+//   - `unmapped`: the document's type information does not single out a
+//     primitive (a bare `string` could be many), so no candidate is offered.
+//   - `ambiguous`: several primitives fit equally (an `integer` fits both
+//     `std.integer` and, in an identifier position, `std.identifier`), so the
+//     candidates are listed and none is chosen.
+//
+// A mapped candidate is a proposal, not an accepted meaning: nothing here makes
+// a field part of TEI's model.
+type ExternalTypeMapping struct {
+	// Status is "candidate", "ambiguous" or "unmapped".
+	Status string `json:"status"`
+	// Candidate is the single standard primitive that fits, when Status is
+	// "candidate".
+	Candidate core.CanonicalID `json:"candidate,omitempty"`
+	// Candidates lists every standard primitive that fits, when Status is
+	// "ambiguous".
+	Candidates []core.CanonicalID `json:"candidates,omitempty"`
+	// Reason states what in the document's type information led to this
+	// answer, including why a field is unmapped.
+	Reason string `json:"reason"`
 }
 
 // ExternalUnresolved is one thing the reader could not map.
@@ -177,6 +256,261 @@ type openAPISchemaRef struct {
 	Ref string `json:"$ref"`
 }
 
+// openAPISchemaBody is the subset of a component schema this reader shapes.
+// Keywords it does not model (allOf, oneOf, anyOf, not, patternProperties,
+// dependentSchemas) are detected by inspecting the raw map, so they are
+// reported rather than silently dropped.
+type openAPISchemaBody struct {
+	Type       string `json:"type"`
+	Properties map[string]struct {
+		Type   string            `json:"type"`
+		Ref    string            `json:"$ref"`
+		Format string            `json:"format"`
+		Const  json.RawMessage   `json:"const"`
+		Enum   []json.RawMessage `json:"enum"`
+		Items  *openAPISchemaRef `json:"items"`
+	} `json:"properties"`
+	Required []string `json:"required"`
+}
+
+// readExternalSchema shapes one component schema's declared fields. It returns
+// nil when the schema is not an object this reader can shape, plus the gaps it
+// found, so a caller never mistakes "could not read" for "has no fields".
+func readExternalSchema(name string, raw json.RawMessage) (*ExternalSchemaFields, []ExternalUnresolved) {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		return nil, []ExternalUnresolved{{
+			Subject: "schema " + name,
+			Reason:  "schema-unreadable",
+			Detail:  "the component is not a JSON object: " + err.Error(),
+		}}
+	}
+	// Keywords that describe composition rather than a flat field list. They
+	// are named because a reader that ignored them would publish a narrower
+	// contract than the document declares.
+	var gaps []ExternalUnresolved
+	for _, composition := range []string{"allOf", "oneOf", "anyOf", "not", "patternProperties", "dependentSchemas", "$ref"} {
+		if _, present := keys[composition]; !present {
+			continue
+		}
+		gaps = append(gaps, ExternalUnresolved{
+			Subject: "schema " + name,
+			Reason:  "composition-not-mapped",
+			Detail:  "the schema declares \"" + composition + "\", which this reader does not flatten; the fields listed for this schema are only its direct properties",
+		})
+	}
+
+	var body openAPISchemaBody
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, append(gaps, ExternalUnresolved{
+			Subject: "schema " + name,
+			Reason:  "schema-unreadable",
+			Detail:  err.Error(),
+		})
+	}
+	if body.Type != "" && body.Type != "object" {
+		// A component that is not an object (a bare alias, an array) has no
+		// property list to shape.
+		return &ExternalSchemaFields{
+			Schema: name,
+			Type:   body.Type,
+		}, append(gaps, ExternalUnresolved{
+			Subject: "schema " + name,
+			Reason:  "not-an-object",
+			Detail:  "the component declares type \"" + body.Type + "\", so it has no property list; its fields are not listed",
+		})
+	}
+
+	fields := &ExternalSchemaFields{
+		Schema:   name,
+		Type:     body.Type,
+		Required: append([]string(nil), body.Required...),
+	}
+	sort.Strings(fields.Required)
+
+	names := make([]string, 0, len(body.Properties))
+	for property := range body.Properties {
+		names = append(names, property)
+	}
+	sort.Strings(names)
+
+	for _, property := range names {
+		declared := body.Properties[property]
+		field := ExternalSchemaField{
+			Name:   property,
+			Type:   declared.Type,
+			Ref:    componentNameFromRef(declared.Ref),
+			Format: declared.Format,
+		}
+		if declared.Items != nil {
+			field.ItemsRef = componentNameFromRef(declared.Items.Ref)
+		}
+		if len(declared.Const) > 0 {
+			field.Const = jsonScalarText(declared.Const)
+		}
+		for _, value := range declared.Enum {
+			field.Enum = append(field.Enum, jsonScalarText(value))
+		}
+		field.TypeMapping = candidateTypeMapping(field)
+		fields.Properties = append(fields.Properties, field)
+	}
+	return fields, gaps
+}
+
+// candidateTypeMapping proposes which standard TEI primitive an external field's
+// declared type fits. It reads only the document's own type information — the
+// JSON type, the format hint and the declared value set — and it never picks a
+// primitive the document does not support.
+//
+// The three outcomes are kept apart because they mean different things to the
+// person answering U15: one candidate (the document's type decides), several
+// candidates (the document's type is compatible with more than one business
+// type, so a human must choose), and none (a bare string could be an
+// identifier, text or a code, and the document does not say which).
+func candidateTypeMapping(field ExternalSchemaField) *ExternalTypeMapping {
+	switch field.Type {
+	case "boolean":
+		return candidateOne("std.boolean", "the declared JSON type is boolean")
+	case "integer":
+		// An integer is compatible with both a number and an identifier: the
+		// wire type does not say whether the value is a quantity or a key.
+		if field.Format == "int64" {
+			return candidateMany(
+				[]core.CanonicalID{"std.integer", "std.identifier"},
+				"the declared JSON type is integer (format int64); an integer value can be a quantity or an identifier, and the document does not say which",
+			)
+		}
+		return candidateMany(
+			[]core.CanonicalID{"std.integer", "std.identifier"},
+			"the declared JSON type is integer; an integer value can be a quantity or an identifier, and the document does not say which",
+		)
+	case "string":
+		switch field.Format {
+		case "date-time":
+			return candidateOne("std.datetime", "the declared format is date-time")
+		case "date":
+			return candidateOne("std.date", "the declared format is date")
+		case "time":
+			return candidateOne("std.time", "the declared format is time")
+		case "uri-reference", "uri":
+			// A URI has no standard TEI primitive of its own; it is text at the
+			// wire level and a reference at the business level, and TEI does not
+			// have a `std.uri`.
+			return candidateOne("std.text", "the declared format is a URI reference, which TEI models as text (there is no std.uri)")
+		case "byte", "binary":
+			return candidateOne("std.binary", "the declared format is binary")
+		}
+		// No format hint: a string could be an identifier, a code or free text.
+		// The declared value set narrows it, but not to one primitive: an enum
+		// of codes and an enum of free-text choices look the same on the wire.
+		if len(field.Enum) > 0 {
+			return candidateMany(
+				[]core.CanonicalID{"std.code", "std.text"},
+				"the declared JSON type is string with a closed value set; a closed set can be a code list or a restricted text, and the document does not say which",
+			)
+		}
+		if field.Const != "" {
+			return candidateMany(
+				[]core.CanonicalID{"std.code", "std.text"},
+				"the declared JSON type is string pinned to one value; a pinned string can be a discriminator code or fixed text",
+			)
+		}
+		return candidateMany(
+			[]core.CanonicalID{"std.identifier", "std.code", "std.text"},
+			"the declared JSON type is string with no format or value set; an identifier, a code and free text are indistinguishable on the wire",
+		)
+	case "number":
+		// A JSON number may be a decimal or a money amount; TEI's decimal
+		// travels as text, so the wire type alone cannot decide.
+		return candidateMany(
+			[]core.CanonicalID{"std.decimal", "std.money"},
+			"the declared JSON type is number; a decimal and a money amount are distinguishable by meaning, not by wire type",
+		)
+	case "array", "object":
+		return &ExternalTypeMapping{
+			Status: "unmapped",
+			Reason: "the declared JSON type is " + field.Type + ", which is a structure rather than a scalar; TEI's standard primitives describe scalars, so a correspondence needs a Data or Relation decision, not a type mapping",
+		}
+	}
+	return &ExternalTypeMapping{
+		Status: "unmapped",
+		Reason: "the field declares no JSON type this reader can map",
+	}
+}
+
+func candidateOne(primitive core.CanonicalID, reason string) *ExternalTypeMapping {
+	return &ExternalTypeMapping{Status: "candidate", Candidate: primitive, Reason: reason}
+}
+
+func candidateMany(primitives []core.CanonicalID, reason string) *ExternalTypeMapping {
+	return &ExternalTypeMapping{Status: "ambiguous", Candidates: primitives, Reason: reason}
+}
+
+// componentNameFromRef turns a components/schemas reference into the component
+// name, leaving anything else as the empty string so a non-component reference
+// is not mistaken for one.
+func componentNameFromRef(ref string) string {
+	const prefix = "#/components/schemas/"
+	if !strings.HasPrefix(ref, prefix) {
+		return ""
+	}
+	name := strings.TrimPrefix(ref, prefix)
+	if name == "" || strings.Contains(name, "/") {
+		return ""
+	}
+	return name
+}
+
+// jsonScalarText renders a JSON scalar as the text the document wrote, so a
+// const or an enum member is carried verbatim rather than re-encoded.
+func jsonScalarText(raw json.RawMessage) string {
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text
+	}
+	// Not a string: keep the number/bool literal as written.
+	return strings.TrimSpace(string(raw))
+}
+
+// danglingSchemaReferences finds the component names a field points at that the
+// document does not declare, and reports each one once. A retained fixture keeps
+// only selected schemas, so this gap is normal — but a reader who saw only the
+// field list would think the document described a target it never described.
+func danglingSchemaReferences(fields []ExternalSchemaFields, declared []string) []ExternalUnresolved {
+	known := make(map[string]bool, len(declared))
+	for _, name := range declared {
+		known[name] = true
+	}
+	missing := map[string][]string{}
+	for _, schema := range fields {
+		for _, property := range schema.Properties {
+			for _, target := range []string{property.Ref, property.ItemsRef} {
+				if target == "" || known[target] {
+					continue
+				}
+				missing[target] = append(missing[target], schema.Schema+"."+property.Name)
+			}
+		}
+	}
+	targets := make([]string, 0, len(missing))
+	for target := range missing {
+		targets = append(targets, target)
+	}
+	sort.Strings(targets)
+
+	var out []ExternalUnresolved
+	for _, target := range targets {
+		from := missing[target]
+		sort.Strings(from)
+		out = append(out, ExternalUnresolved{
+			Subject: "schema " + target,
+			Reason:  "referenced-schema-not-declared",
+			Detail:  "the document references component " + target + " from " + strings.Join(from, ", ") + " but does not declare it; a retained fixture may keep only selected schemas, so the referenced fields are not described here",
+		})
+	}
+	return out
+}
+
 // retainedDeclaration is the reduced path shape a retained fixture may carry:
 // the verbs and their response codes, without full operation objects. The EKI
 // snapshot is one, and its README says so. It is read as exactly what it is —
@@ -239,6 +573,18 @@ func ReadExternalContract(document []byte) (ExternalContract, error) {
 		}
 		sort.Strings(out.Schemas.Names)
 		out.Schemas.Count = len(out.Schemas.Names)
+
+		// Shape each schema's declared fields, in the same sorted order, so a
+		// reader can see what the document says about each field instead of
+		// only its name. A schema this reader cannot shape is named as
+		// unresolved rather than silently dropped from the list.
+		for _, name := range out.Schemas.Names {
+			fields, gaps := readExternalSchema(name, parsed.Components.Schemas[name])
+			if fields != nil {
+				out.Schemas.Fields = append(out.Schemas.Fields, *fields)
+			}
+			out.Unresolved = append(out.Unresolved, gaps...)
+		}
 	}
 
 	paths := make([]string, 0, len(parsed.Paths))
@@ -261,6 +607,12 @@ func ReadExternalContract(document []byte) (ExternalContract, error) {
 		out.Operations = append(out.Operations, operations...)
 		out.Unresolved = append(out.Unresolved, gaps...)
 	}
+
+	// A reference to a component the document does not declare is a real gap: a
+	// retained fixture keeps only selected schemas, and a caller that read the
+	// field list without knowing this would think the document described a
+	// field it never described. Named for every distinct missing target.
+	out.Unresolved = append(out.Unresolved, danglingSchemaReferences(out.Schemas.Fields, out.Schemas.Names)...)
 
 	sort.Slice(out.Operations, func(i, j int) bool {
 		if out.Operations[i].Path != out.Operations[j].Path {
