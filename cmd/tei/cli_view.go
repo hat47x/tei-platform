@@ -810,6 +810,16 @@ func writeDestinationReadText(out io.Writer, read destinationRead) (int, error) 
 			return 2, err
 		}
 	}
+	notAsked := make([]string, 0, len(read.NotAsked))
+	for rule := range read.NotAsked {
+		notAsked = append(notAsked, rule)
+	}
+	sort.Strings(notAsked)
+	for _, rule := range notAsked {
+		if _, err := fmt.Fprintf(out, "%s not-asked (%s)\n", rule, read.NotAsked[rule]); err != nil {
+			return 2, err
+		}
+	}
 	return 0, nil
 }
 
