@@ -1827,6 +1827,44 @@
       ]
     },
     {
+      "id": "crudGaps",
+      "name": "CRUD gaps projection",
+      "description": "CRUDGapProjection: the CRUD cells a declared function-to-data reference implies but no realization covers. SchemaVersion, ModelFingerprint, Gaps, EmptyMeans when Gaps is empty, and AuthorityLimits. Gaps is never null: an absent array would encode unknown, while an empty one says the comparison ran and found nothing. A missing cell is not a row, so `crud` cannot show it.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "text"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "text"
+        }
+      ]
+    },
+    {
       "id": "changeImpact",
       "name": "Change impact projection",
       "description": "ImpactAnalysis: SubjectId and SubjectKind echoed from the question, Impacts as the declared references around it, EmptyMeans when the list is empty, NotCovered and AuthorityLimits. ModelChangeImpact is one edge: Impact is one of relation, cross-reference, crud-definition, operation, invoke or activity, and Direction says whether the reported element is referenced-by the subject or references it.",
@@ -2143,6 +2181,22 @@
       ]
     },
     {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Reads the model and lists the CRUD cells a declared function-to-data reference implies but no realization covers, so a missing cell can be reported as the projection's own output. It does not read a snapshot or write anything.",
+      "operations": [
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudGaps",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "impact",
       "name": "three-element impact",
       "type": "cli-subcommand",
@@ -2185,6 +2239,7 @@
             "reaIntake",
             "reaCandidates",
             "reaCompare",
+            "crudGaps",
             "impact"
           ]
         }

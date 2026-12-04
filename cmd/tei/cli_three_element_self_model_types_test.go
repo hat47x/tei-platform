@@ -63,6 +63,9 @@ var selfModelTypes = map[string]any{
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
 	"DiffResult":        threeelement.DiffResult{},
+	// The crud-gaps projection is reachable in CLI output, so the
+	// self-description names it like the other projections.
+	"CRUDGapProjection": threeelement.CRUDGapProjection{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
 	"DiffEntry":         threeelement.DiffEntry{},
