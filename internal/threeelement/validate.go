@@ -200,9 +200,24 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 		}
 	}
 	report.OK = report.ErrorCount == 0
+	// These four are reported even when empty: a nil slice marshals to `null`, which
+	// a caller cannot tell apart from "this check did not run" (#7007). The same rule
+	// is stated in crud_gaps.go for Gaps.
+	if report.Diagnostics == nil {
+		report.Diagnostics = []Diagnostic{}
+	}
 	report.UnusedData = model.UnusedData()
+	if report.UnusedData == nil {
+		report.UnusedData = []string{}
+	}
 	report.UnreferencedFunctions = model.UnreferencedFunctions()
+	if report.UnreferencedFunctions == nil {
+		report.UnreferencedFunctions = []string{}
+	}
 	report.MissingBusinessMapping = model.MissingBusinessFunctionMapping()
+	if report.MissingBusinessMapping == nil {
+		report.MissingBusinessMapping = []string{}
+	}
 	report.ContradictoryCRUDs = model.ContradictoryCRUDs()
 	report.OpposingCRUDPairs = model.OpposingCRUDPairs()
 	report.CRUDConflictStatus = CRUDConflictNone
