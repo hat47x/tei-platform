@@ -109,16 +109,45 @@ test("the reference Workspace is projected from the real CLI without being modif
 
   // Both are followable, and the proposal for the reference names the Data the
   // declaration already named and no element the Workspace does not declare.
-  const reference = projected.proposals.find(p => p.pattern === "order_entry.customer_reference");
-  assert.ok(reference, "customer_reference must carry a followable proposal");
+  const reference = projected.proposals.find(p => p.clears.includes("order_entry/order_entry.customer_reference"));
+  assert.ok(reference, "customer_reference must be cleared by a proposal");
   assert.equal(reference.kind, "persistence");
   assert.equal(reference.subject, "customer.customer");
   assert.ok(reference.elements.includes("customer.customer"));
+  // This report is filtered to one Application, so the proposal clears only
+  // order_entry's entries. The cross-Application grouping is checked by the
+  // workspace-wide test below, which is where two Applications both appear.
+  assert.deepEqual(reference.applications, ["order_entry"]);
+  assert.deepEqual(reference.clears, ["order_entry/order_entry.customer_reference"]);
 
   // `usable` is a derivation reading, never an execution permission.
   assert.ok(projected.authorityLimits.includes("composition-status-is-not-execution-authority"));
 });
 
+test("the workspace-wide report groups one declaration across applications", () => {
+  // Without -application the report covers every Application, and this is where
+  // the grouping shows: the Workspace has MORE unreached entries than
+  // declarations to write, because one persistence mapping clears references in
+  // two different Applications.
+  const workspace = process.env.TEI_REFERENCE_WORKSPACE;
+  const projected = projectRecipes(callOK(["recipes", "-workspace", workspace]));
+  assert.ok(projected.summary.unreached > projected.summary.proposals,
+    "the reference Workspace must need fewer declarations than it has unreached entries");
+  const shared = projected.proposals.find(p => p.subject === "customer.customer" && p.kind === "persistence");
+  assert.ok(shared, "the shared persistence mapping must appear as one proposal");
+  assert.deepEqual(shared.applications, ["order_entry", "repair_intake"],
+    "one declaration must name both Applications it unblocks");
+  assert.deepEqual(shared.clears, [
+    "order_entry/order_entry.customer_reference",
+    "repair_intake/repair_intake.customer_reference",
+  ]);
+  // Every proposal clears at least one entry, and every followable entry is
+  // cleared by exactly one proposal: the counts add up.
+  const cleared = new Set(projected.proposals.flatMap(p => p.clears));
+  assert.equal(cleared.size, projected.proposals.reduce((n, p) => n + p.clears.length, 0),
+    "no entry may be cleared twice");
+  assert.equal(projected.summary.proposals, projected.proposals.length);
+});
 test("an Application whose declaration reaches nothing still gets a followable answer", () => {
   const workspace = process.env.TEI_REFERENCE_WORKSPACE;
   const envelope = callOK(["recipes", "-workspace", workspace, "-application", "repair_intake"]);

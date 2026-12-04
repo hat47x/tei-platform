@@ -155,6 +155,28 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 
 `go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は未検証です。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
 
+### W5とW7の間に残る隙間（2026-12-05 実測）
+
+W7 の「束縛ありの create・update が能力呼出しを通る」は `internal/driver/bound_write_test.go` で成立しており、実 PostgreSQL の縦検証も `internal/driver/standard_crud_pg_roundtrip_test.go` にある。**しかし、導出した操作を外から実行する入口は無い。** 私は次を実測して、阻害要因が1点に絞られることを確認した。
+
+| 事実 | 確認方法 |
+| --- | --- |
+| `driver.Resolver.InvokeCapability(ctx, applicationID, capabilityID, adapters, input)` は `patternID` を要求しない | `internal/driver/invocation.go` の署名 |
+| 結線を持つ作業領域が実在する（create 3・update 3・save_collection 3 の9件） | `tei operations -workspace reference/model-driven-pattern/workspace` |
+| CLI の全44コマンドに、導出書込みを実行するものが無い | `tei commands`。`run-plan` は「no operation runs」と明記 |
+| Studio の `studiohost.ReadOnly` は実行 Adapter を保持しない | `readonly.go` の構造。Inspector は読取り専用 |
+| **本番の `capabilityinvoke.Adapter` 実装が無い** | `ResolveAdapter` の定義9件を列挙。すべてテスト用か、特定の binding に固定した参照ツール内（`tools/reference-order-entry-persistence` の `submitAdapter` 等） |
+
+`BindingAdapterResolver` は「どの binding をどの実装で動かすか」を Host が決める境界であり、Driver も `realization` も既定実装を持たない。したがって**阻害要因は「任意の導出書込みに応える汎用 Adapter が1つも無い」ことである**。`ExecuteCommand` を拡張しても、Adapter が無ければ書込みは実行できない。
+
+**次のコード変更（Owner判断が要る点）。** この隙間を埋めるには、次のどれを選ぶかを決める必要がある。
+
+1. **汎用 Adapter を1つ実装する。** binding が宣言した `custom go` の identity から、保存先（persistence mapping）と効果（create/update/delete）を読み、SQL を組み立てて実行する。`internal/driver` に置くと Driver が SQL を知ることになるため、`internal/realization` 側の新しい境界が候補になる。
+2. **Host ごとに Adapter を注入する。** 各運用環境が自前の Adapter を供給し、Studio は Host が選んだ Adapter だけを使う。汎用実装を作らない代わりに、Studio から導出書込みを実行するには各 Host の実装が要る。
+3. **書込みを実行しないまま、未結線を表示し続ける。** 現状の Studio 表示（`binding` が空なら「未結線」）を維持し、実行は CLI の別経路に任せる。
+
+いずれも**この文書の停止条件**（操作面を実行可否の判定に使わない・`update` の `concurrency` を落とさない）を守れる。判断は #1127 の Owner が行い、本節はその材料として実測値を残す。**私は採用を決めていない。**
+
 ## 7. 停止条件
 
 - 操作面を実行の可否判定に使い始めた場合は停止する（操作面の設計の15章が未決のため）。

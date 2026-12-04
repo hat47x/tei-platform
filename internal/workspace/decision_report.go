@@ -1,0 +1,149 @@
+package workspace
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// A decision table is written in Markdown so a business reader can read it. The
+// same reader wants to see what the table means without opening the source, and
+// what the analysis proved about it, in the same form. This file renders that
+// one page per decision.
+//
+// The page is a projection of the table and the analysis, not a second
+// statement: it carries the rows, the inputs, the findings and their witnesses,
+// and nothing the table does not state. A reader who edits the page does not
+// change the decision; the source is the only place a decision is written.
+//
+// The page deliberately does not apportion blame. A finding says what the table
+// states and what contradicts it; whether the answer or the condition is the
+// business's mistake is the owner's call.
+
+// DecisionReport is one decision rendered as Markdown.
+type DecisionReport struct {
+	// Operator is the decision's operator.
+	Operator string
+	// File is where the table is written.
+	File string
+	// HitPolicy is the policy the table states.
+	HitPolicy string
+	// Markdown is the page.
+	Markdown string
+}
+
+// RenderDecisionReport writes one decision table as Markdown for a business
+// reader: what it reads, what it answers, and what the analysis proved.
+func RenderDecisionReport(table DecisionTable) DecisionReport {
+	var page strings.Builder
+	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
+	fmt.Fprintf(&page, "- 定義: `%s`\n", table.File)
+	fmt.Fprintf(&page, "- 一致方針: `%s`（一つの記録に当たる行はちょうど一つ）\n", table.HitPolicy)
+	if table.AnswerKind != "" {
+		fmt.Fprintf(&page, "- 答えの型: `%s`\n", table.AnswerKind)
+	}
+	if len(table.Domains) != 0 {
+		// The domain is the business's own statement of scope. A reader has to
+		// see it beside the rows, because the analysis proves a gap against it
+		// and nothing below it.
+		parts := make([]string, 0, len(table.Domains))
+		for _, domain := range table.Domains {
+			parts = append(parts, fmt.Sprintf("`%s %s`", domain.Input, domain.Written))
+		}
+		fmt.Fprintf(&page, "- 答える範囲: %s\n", strings.Join(parts, "、"))
+	}
+	page.WriteString("\n")
+
+	page.WriteString("## 読む値\n\n")
+	page.WriteString("| 入力 | 型 |\n| --- | --- |\n")
+	for _, input := range table.Inputs {
+		fmt.Fprintf(&page, "| %s | %s |\n", input.Name, input.Input.Type)
+	}
+	page.WriteString("\n")
+
+	page.WriteString("## 判定表\n\n")
+	page.WriteString("| 行 | ")
+	for _, input := range table.Inputs {
+		fmt.Fprintf(&page, "%s | ", input.Name)
+	}
+	page.WriteString("答え |\n")
+	page.WriteString("| --- | ")
+	for range table.Inputs {
+		page.WriteString("--- | ")
+	}
+	page.WriteString("--- |\n")
+	for i, row := range table.Rows {
+		fmt.Fprintf(&page, "| %d | ", i+1)
+		for column, input := range table.Inputs {
+			fmt.Fprintf(&page, "%s | ", renderReportCondition(input, row.Conditions[column].Written))
+		}
+		fmt.Fprintf(&page, "%s |\n", row.Answer)
+	}
+	page.WriteString("\n")
+
+	findings := AnalyzeDecisionTable(table)
+	page.WriteString("## 検査結果\n\n")
+	if len(findings) == 0 {
+		page.WriteString("この解析が証明できた重複も漏れもありません。**これは表が正しいという意味ではありません。**\n")
+		page.WriteString("解析は表が書いた範囲だけを見ます。実DBの行、他の規則との一致、\n")
+		page.WriteString("Ownerの受理は別の資格です。\n")
+		return DecisionReport{Operator: string(table.Operator), File: table.File, HitPolicy: string(table.HitPolicy), Markdown: page.String()}
+	}
+
+	for _, finding := range findings {
+		fmt.Fprintf(&page, "### %s\n\n", decisionFindingTitle(finding.Kind))
+		fmt.Fprintf(&page, "%s\n\n", finding.Message)
+		if len(finding.Witness) != 0 {
+			page.WriteString("反例の記録: ")
+			page.WriteString(renderReportWitness(finding.Witness))
+			page.WriteString("\n\n")
+		}
+		if len(finding.Rows) != 0 {
+			rows := make([]string, 0, len(finding.Rows))
+			for _, row := range finding.Rows {
+				rows = append(rows, fmt.Sprintf("%d", row))
+			}
+			sort.Strings(rows)
+			fmt.Fprintf(&page, "関係する行: %s\n\n", strings.Join(rows, ", "))
+		}
+	}
+	page.WriteString("**指摘は、表が述べたことと、それと矛盾する証明です。** 答えと条件のどちらを直すかは、\n")
+	page.WriteString("業務のOwnerが決めます。解析はどちらも選びません。\n")
+	return DecisionReport{Operator: string(table.Operator), File: table.File, HitPolicy: string(table.HitPolicy), Markdown: page.String()}
+}
+
+// decisionFindingTitle is the heading of one finding kind, in a reader's words.
+func decisionFindingTitle(kind DecisionFindingKind) string {
+	switch kind {
+	case DecisionFindingOverlap:
+		return "同じ記録に二つの行が当たる（重複）"
+	case DecisionFindingGap:
+		return "どの行も当たらない記録がある（漏れ）"
+	}
+	return "この解析では決められない"
+}
+
+// renderReportCondition writes one condition the way the table writes it, with
+// the input name in front so the cell reads on its own.
+func renderReportCondition(input DecisionInput, written string) string {
+	return input.Name + " " + written
+}
+
+// renderReportWitness writes a witness record for a reader.
+func renderReportWitness(witness []DecisionWitnessValue) string {
+	parts := make([]string, 0, len(witness))
+	for _, value := range witness {
+		parts = append(parts, fmt.Sprintf("`%s = %s`", value.Input, value.Value))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// RenderDecisionReports renders every decision table of one Load, in the order
+// the Load read them.
+func RenderDecisionReports(loaded Result) []DecisionReport {
+	reports := make([]DecisionReport, 0, len(loaded.DecisionTables))
+	for _, table := range loaded.DecisionTables {
+		reports = append(reports, RenderDecisionReport(table))
+	}
+	return reports
+}

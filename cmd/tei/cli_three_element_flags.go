@@ -144,6 +144,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diff":
 		var args threeElementDiffArgs
 		return threeElementDiffFlagSet("three-element diff", &args)
+	case "obligations":
+		var modelPath string
+		return threeElementModelFlagSet("three-element obligations", &modelPath)
 	case "impact":
 		var args threeElementImpactArgs
 		return threeElementImpactFlagSet("three-element impact", &args)

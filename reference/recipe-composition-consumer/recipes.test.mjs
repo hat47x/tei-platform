@@ -91,7 +91,7 @@ test("refuses a proposal on a reason the rule leaves undecided", () => {
   // there would be a claim the projection is not entitled to make.
   for (const reason of ["missing-semantics", "unsupported-kind"]) {
     assert.throws(() => projectRecipes(envelope({
-      unreached: [{pattern: "p", kind: "browse", reason, detail: "d",
+      unreached: [{application: "app", pattern: "p", kind: "browse", reason, detail: "d",
         next: {kind: "persistence", subject: "s", detail: "d", basis: "b"}}],
     })), /leaves undecided/, reason + " must not carry a next proposal");
   }
@@ -100,43 +100,103 @@ test("refuses a proposal on a reason the rule leaves undecided", () => {
 test("refuses a followable reason without a proposal", () => {
   for (const reason of ["no-persistence", "capability-without-effect", "relation-unresolved"]) {
     assert.throws(() => projectRecipes(envelope({
-      unreached: [{pattern: "p", kind: "reference", reason, subject: "s", detail: "d"}],
+      unreached: [{application: "app", pattern: "p", kind: "reference", reason, subject: "s", detail: "d"}],
     })), /no next proposal/, reason + " must carry a next proposal");
   }
 });
 
 test("refuses an unknown stop reason", () => {
   assert.throws(() => projectRecipes(envelope({
-    unreached: [{pattern: "p", kind: "browse", reason: "not-a-reason", detail: "d"}],
+    unreached: [{application: "app", pattern: "p", kind: "browse", reason: "not-a-reason", detail: "d"}],
   })), /not a known stop reason/);
 });
 
 test("refuses an unknown proposal kind", () => {
   assert.throws(() => projectRecipes(envelope({
-    unreached: [{pattern: "p", kind: "reference", reason: "no-persistence", subject: "s", detail: "d",
+    unreached: [{application: "app", pattern: "p", kind: "reference", reason: "no-persistence", subject: "s", detail: "d",
       next: {kind: "sql", subject: "s", detail: "d", basis: "b"}}],
   })), /not a known declaration kind/);
 });
 
-test("exposes the proposals as the one followable declaration per unreached entry", () => {
+test("exposes the grouped proposals as the declarations to write", () => {
   const projected = projectRecipes(envelope({
     unreached: [
-      {pattern: "app.reference", kind: "reference", reason: "no-persistence", subject: "customer.customer",
+      {application: "app", pattern: "app.reference", kind: "reference", reason: "no-persistence", subject: "customer.customer",
         detail: "d", next: {kind: "persistence", subject: "customer.customer", elements: ["customer.customer", "master_data"],
           where: "master_data", detail: "dd", basis: "bb"}},
-      {pattern: "app.no_data", kind: "browse", reason: "missing-semantics", detail: "d"},
+      {application: "app", pattern: "app.no_data", kind: "browse", reason: "missing-semantics", detail: "d"},
+    ],
+    proposals: [
+      {kind: "persistence", subject: "customer.customer", where: "master_data",
+        elements: ["customer.customer", "master_data"],
+        clears: ["app/app.reference"], applications: ["app"], detail: "dd"},
     ],
   }));
   assert.equal(projected.summary.unreached, 2);
-  assert.equal(projected.summary.followable, 1);
+  assert.equal(projected.summary.proposals, 1, "one declaration, not two entries");
   assert.equal(projected.proposals.length, 1);
   const proposal = projected.proposals[0];
-  assert.equal(proposal.pattern, "app.reference");
   assert.equal(proposal.kind, "persistence");
   assert.equal(proposal.where, "master_data");
-  assert.deepEqual(proposal.elements, ["customer.customer", "master_data"]);
+  assert.deepEqual(proposal.clears, ["app/app.reference"]);
 });
 
+test("one proposal clears entries in several applications", () => {
+  // The point of grouping: writing ONE declaration unblocks two Applications.
+  const projected = projectRecipes(envelope({
+    unreached: [
+      {application: "a", pattern: "a.ref", kind: "reference", reason: "no-persistence", subject: "shared.thing", detail: "d",
+        next: {kind: "persistence", subject: "shared.thing", where: "db", detail: "d", basis: "b"}},
+      {application: "b", pattern: "b.ref", kind: "reference", reason: "no-persistence", subject: "shared.thing", detail: "d",
+        next: {kind: "persistence", subject: "shared.thing", where: "db", detail: "d", basis: "b"}},
+    ],
+    proposals: [
+      {kind: "persistence", subject: "shared.thing", where: "db",
+        clears: ["a/a.ref", "b/b.ref"], applications: ["a", "b"], detail: "d"},
+    ],
+  }));
+  assert.equal(projected.summary.unreached, 2);
+  assert.equal(projected.summary.proposals, 1);
+  assert.deepEqual(projected.proposals[0].applications, ["a", "b"]);
+  assert.deepEqual(projected.proposals[0].clears, ["a/a.ref", "b/b.ref"]);
+});
+
+test("refuses a proposal that clears nothing", () => {
+  assert.throws(() => projectRecipes(envelope({
+    proposals: [{kind: "persistence", subject: "s", clears: [], applications: ["a"], detail: "d"}],
+  })), /clears no unreached declaration/);
+});
+
+test("refuses a proposal with an unknown kind", () => {
+  assert.throws(() => projectRecipes(envelope({
+    proposals: [{kind: "sql", subject: "s", clears: ["a/a.ref"], applications: ["a"], detail: "d"}],
+  })), /not a known declaration kind/);
+});
+
+test("refuses a followable entry that no proposal clears", () => {
+  // A diagnosis without a followable declaration would leave the reader stuck.
+  assert.throws(() => projectRecipes(envelope({
+    unreached: [
+      {application: "app", pattern: "app.ref", kind: "reference", reason: "no-persistence", subject: "s", detail: "d",
+        next: {kind: "persistence", subject: "s", where: "db", detail: "d", basis: "b"}},
+    ],
+    proposals: [],
+  })), /cleared by 0 proposals/);
+});
+
+test("refuses a followable entry cleared by two proposals", () => {
+  // Two proposals claiming the same entry means the grouping duplicated work.
+  assert.throws(() => projectRecipes(envelope({
+    unreached: [
+      {application: "app", pattern: "app.ref", kind: "reference", reason: "no-persistence", subject: "s", detail: "d",
+        next: {kind: "persistence", subject: "s", where: "db", detail: "d", basis: "b"}},
+    ],
+    proposals: [
+      {kind: "persistence", subject: "s", where: "db", clears: ["app/app.ref"], applications: ["app"], detail: "d"},
+      {kind: "persistence", subject: "s", where: "db2", clears: ["app/app.ref"], applications: ["app"], detail: "d"},
+    ],
+  })), /cleared by 2 proposals/);
+});
 test("refuses a response that is not ok, or carries the wrong envelope schema", () => {
   assert.throws(() => projectRecipes({schemaVersion: "tei.cli.recipes/v0", ok: false}), /not ok/);
   assert.throws(() => projectRecipes({schemaVersion: "tei.cli.other/v0", ok: true, result: {}}),
