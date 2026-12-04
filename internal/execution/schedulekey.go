@@ -2,6 +2,8 @@ package execution
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"tei/internal/businesscalendar"
@@ -61,9 +63,9 @@ func ScheduleKey(world ir.World, plan semantic.RunPlan, date time.Time, holidays
 // A key that names no declared period is refused: guessing that it is "some
 // month" would put a value in the run key that no declaration supports.
 func scheduleKeyFor(world ir.World, key core.CanonicalID, date time.Time, holidays []time.Time, locale *time.Location) (string, error) {
-	period, ok := periodForKeyAttribute(world, key)
-	if !ok {
-		return "", fmt.Errorf("%w: key %s is not the business date of any declared period", ErrNoScheduleKey, key)
+	period, err := periodForKeyAttribute(world, key)
+	if err != nil {
+		return "", err
 	}
 	calendarID, err := businesscalendar.PeriodCalendar(world, period.ID)
 	if err != nil {
@@ -91,22 +93,37 @@ func scheduleKeyFor(world ir.World, key core.CanonicalID, date time.Time, holida
 }
 
 // periodForKeyAttribute finds the declared period whose business date is the
-// given attribute. An attribute claimed by two periods is ambiguous and is
-// refused: the run key would be one of two different values.
-func periodForKeyAttribute(world ir.World, attribute core.CanonicalID) (semantic.Period, bool) {
+// given attribute.
+//
+// "No period declares it" and "two periods claim it" are different answers and
+// are reported differently. Collapsing them into one refusal told a caller whose
+// attribute was claimed twice that nothing declared it, which sends them to look
+// for a missing period instead of a conflicting one. The run key would be one of
+// two different values in the second case, so it is refused rather than picked.
+func periodForKeyAttribute(world ir.World, attribute core.CanonicalID) (semantic.Period, error) {
 	var found semantic.Period
-	count := 0
+	var claiming []core.CanonicalID
 	for _, namespace := range world.Semantics {
 		for _, period := range namespace.Periods {
 			if period.BusinessDate != attribute {
 				continue
 			}
 			found = period
-			count++
+			claiming = append(claiming, period.ID)
 		}
 	}
-	if count != 1 {
-		return semantic.Period{}, false
+	switch len(claiming) {
+	case 0:
+		return semantic.Period{}, fmt.Errorf("%w: key %s is not the business date of any declared period", ErrNoScheduleKey, attribute)
+	case 1:
+		return found, nil
+	default:
+		names := make([]string, 0, len(claiming))
+		for _, id := range claiming {
+			names = append(names, string(id))
+		}
+		sort.Strings(names)
+		return semantic.Period{}, fmt.Errorf("%w: key %s is the business date of %d periods (%s); the run key would be one of %d different values",
+			ErrNoScheduleKey, attribute, len(names), strings.Join(names, ", "), len(names))
 	}
-	return found, true
 }

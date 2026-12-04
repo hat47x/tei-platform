@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
 )
@@ -27,7 +28,13 @@ type DialogueChannel struct {
 	// Binding names the capability that executes a write operation. An empty
 	// value on a write is a real gap: the operation is derived from the surface,
 	// but no declared capability can run it, so no channel can execute it yet.
-	Binding         string              `json:"binding,omitempty"`
+	Binding string `json:"binding,omitempty"`
+	// ParameterNames maps a slot name to the capability parameter name that the
+	// CLI's -input accepts for the same value. It is absent when the capability
+	// declares no command binding, or when the two names agree, so the common
+	// case stays quiet. A channel that hands a collected value to the CLI reads
+	// this map instead of assuming the names are the same (#6806 follow-up).
+	ParameterNames  map[string]string   `json:"parameterNames,omitempty"`
 	Slots           []DialogueSlot      `json:"slots,omitempty"`
 	Utterances      []DialogueUtterance `json:"utterances,omitempty"`
 	Outcomes        []DialogueOutcome   `json:"outcomes,omitempty"`
@@ -131,6 +138,15 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 		out.Slots = append(out.Slots, dialogueSlotFor(field))
 	}
 	sort.Slice(out.Slots, func(i, j int) bool { return out.Slots[i].Name < out.Slots[j].Name })
+
+	// A slot is named after the attribute. The CLI is not: `view -input` names
+	// the CAPABILITY's parameter, and a command pattern may bind a parameter to
+	// an attribute of a different name. Measured on examples/xtea-lowcode:
+	// `input order sales.order.order_id` binds parameter `order` to attribute
+	// `sales.order.order_id`. A channel that collected `order_id` and handed it
+	// to the CLI would be refused, so the two names are carried together instead
+	// of assuming they are equal.
+	out.ParameterNames = dialogueParameterNames(world, applicationID, out.Binding)
 
 	keyNames := make([]string, 0, len(out.Slots))
 	for _, slot := range out.Slots {
@@ -341,4 +357,64 @@ func isWriteKind(kind string) bool {
 	default:
 		return false
 	}
+}
+
+// dialogueParameterNames maps a slot name (the attribute local name) to the
+// capability parameter name a command pattern binds to that attribute.
+//
+// Only a command pattern declares the binding: `command <cap> { input <param>
+// <attribute> }`. Without that declaration the CLI cannot run the capability at
+// all, so an empty map is the honest answer and the caller falls back to the
+// slot name.
+//
+// The result contains only the pairs whose names DIFFER. When a parameter is
+// named exactly like the attribute, the map omits it: an empty map means "the
+// names are the same", which is the common case measured on
+// examples/xtea-lowcode (5 of 6 command patterns).
+func dialogueParameterNames(world ir.World, applicationID core.CanonicalID, capability string) map[string]string {
+	if capability == "" {
+		return nil
+	}
+	out := map[string]string{}
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if pattern.Kind != application.PatternCommand && pattern.Kind != application.PatternRecord {
+				continue
+			}
+			if pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if string(command.Capability) != capability {
+					continue
+				}
+				for _, binding := range command.Inputs {
+					local := attributeLocalName(binding.Attribute)
+					if local == "" || local == string(binding.Name) {
+						continue
+					}
+					out[local] = string(binding.Name)
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// attributeLocalName is the last dot-separated segment of an attribute ID, the
+// same rule the form and the dialogue slot use for a name.
+func attributeLocalName(attribute core.CanonicalID) string {
+	raw := string(attribute)
+	for i := len(raw) - 1; i >= 0; i-- {
+		if raw[i] == '.' {
+			return raw[i+1:]
+		}
+	}
+	return raw
 }

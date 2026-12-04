@@ -269,3 +269,101 @@ func TestAdoptionPlanObservedSnapshotIsTheIntrospectionOutput(t *testing.T) {
 		t.Fatalf("tables %d != %d", len(read.Tables), len(snapshot.Tables))
 	}
 }
+
+// introspectSQLiteFile opens a real SQLite file, creates the given schema, and
+// returns the catalog snapshot the way `tei db-introspect` would.
+func introspectSQLiteFile(t *testing.T, dsn, definition, ddl string) physical.SchemaSnapshot {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(ddl); err != nil {
+		t.Fatalf("create schema in %s: %v", definition, err)
+	}
+	instance := environment.DatabaseInstance{
+		ID:         core.MustCanonicalID(definition + ".dev"),
+		Definition: core.MustCanonicalID(definition),
+		Provider:   environment.ProviderSQLite,
+	}
+	snapshot, err := provider.Introspect(context.Background(),
+		sqlite.Provider{Catalog: sqlite.SQLCatalogReader{DB: db}}, instance)
+	if err != nil {
+		t.Fatalf("introspect %s: %v", definition, err)
+	}
+	snapshot.Database = core.MustCanonicalID(definition)
+	return snapshot
+}
+
+// TestAdoptionOverviewReadsTwoRealDatabaseCatalogues is the end-to-end path for
+// the overview aspect: two real SQLite files are read through the same
+// introspection `tei db-introspect` uses, one declared managed in the Workspace
+// and one not, and the overview must plan the managed one while reporting the
+// other as unmanaged without counting its tables.
+//
+// This is a real catalog read of two real databases. It is still not an Owner
+// decision, a write, or a migration.
+func TestAdoptionOverviewReadsTwoRealDatabaseCatalogues(t *testing.T) {
+	managed := introspectSQLiteFile(t, filepath.Join(t.TempDir(), "managed.db"), "sales_core", `
+		CREATE TABLE customers (
+			customer_id INTEGER PRIMARY KEY,
+			customer_name TEXT NOT NULL
+		);
+		CREATE TABLE order_lines (
+			order_id INTEGER NOT NULL,
+			line_no INTEGER NOT NULL,
+			discount_pct NUMERIC,
+			PRIMARY KEY (order_id, line_no)
+		);
+	`)
+	outside := introspectSQLiteFile(t, filepath.Join(t.TempDir(), "outside.db"), "reporting_core", `
+		CREATE TABLE daily_totals (
+			day TEXT PRIMARY KEY,
+			total NUMERIC
+		);
+	`)
+
+	root := writeSQLiteAdoptionWorkspace(t)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("load workspace: %v", err)
+	}
+
+	overview := adoption.BuildOverview(loaded.World, []physical.SchemaSnapshot{managed, outside})
+
+	// Only the managed database is planned.
+	if len(overview.Databases) != 1 {
+		t.Fatalf("planned databases=%d, want 1 (sales_core)", len(overview.Databases))
+	}
+	sales := overview.Databases[0]
+	if sales.Database != "sales_core" {
+		t.Fatalf("database=%q", sales.Database)
+	}
+	// Two real tables were observed, one mapped (customers) and one drifted
+	// (order_lines has discount_pct the mapping does not declare).
+	if sales.Tables != 2 {
+		t.Fatalf("tables=%d, want 2", sales.Tables)
+	}
+	if sales.Adopted != 1 {
+		t.Fatalf("adopted=%d, want 1 (customers, from the real catalog)", sales.Adopted)
+	}
+	if sales.NotAdopted != 1 {
+		t.Fatalf("notAdopted=%d, want 1 (order_lines drifted)", sales.NotAdopted)
+	}
+
+	// The undeclared database is reported with its real table count and kept out
+	// of the totals.
+	if len(overview.Unmanaged) != 1 {
+		t.Fatalf("unmanaged=%+v, want 1", overview.Unmanaged)
+	}
+	if overview.Unmanaged[0].Database != "reporting_core" {
+		t.Fatalf("unmanaged database=%q", overview.Unmanaged[0].Database)
+	}
+	if overview.Unmanaged[0].Tables != 1 {
+		t.Fatalf("unmanaged tables=%d, want 1", overview.Unmanaged[0].Tables)
+	}
+	if overview.Totals.Tables != 2 {
+		t.Fatalf("totals.tables=%d, want 2 (only the managed database)", overview.Totals.Tables)
+	}
+}

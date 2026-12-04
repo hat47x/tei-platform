@@ -65,6 +65,7 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		{"crud-snapshot", []string{"crud-snapshot", "-model", fixture}},
 		{"cross-reference", []string{"cross-reference", "-model", fixture}},
 		{"diff", []string{"diff", "-before", fixture, "-after", fixture}},
+		{"obligations", []string{"obligations", "-model", fixture}},
 		{"impact", []string{
 			"impact", "-model", fixture,
 			"-subject-id", "validationReport",
@@ -72,6 +73,7 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		}},
 		{"merge", []string{"merge", "-base", fixture, "-ours", fixture, "-theirs", fixture}},
 		{"review-aggregate", []string{"review-aggregate", "-merge", mergeResponsePath(t)}},
+		{"claims", []string{"claims", "-scope", claimScopePath(t)}},
 		{"crud-cell", []string{
 			"crud-cell", "-model", fixture,
 			"-expected-fingerprint", modelFingerprintOf(t, fixture),
