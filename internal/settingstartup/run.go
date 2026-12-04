@@ -33,7 +33,6 @@ import (
 	"fmt"
 
 	"tei/internal/settingsenv"
-	"tei/internal/workspace"
 )
 
 // Result is what a generated application learned about its settings before it
@@ -77,32 +76,38 @@ type Options struct {
 	AllowSecretValues bool
 }
 
-// Run performs the settings check for one loaded Workspace.
+// Input is the copy of the declarations that Run reads. It does not depend on
+// the Workspace type. The zero value means there is no Workspace (a frozen
+// World).
+type Input struct {
+	Loaded            bool
+	DesignSheets      int
+	OperationSheets   int
+	OperationError    error // set when an operation sheet's refresh could not be read
+	EnvironmentSheets []settingsenv.Sheet
+}
+
+// Run performs the settings check for one loaded Workspace's declarations.
 //
-// A frozen-World caller passes a zero workspace.Result and sets
-// Options.Source to nil; the result reports FrozenWorld so the caller can say
-// the check did not run rather than that it passed.
-func Run(loaded workspace.Result, options Options) (Result, error) {
-	result := countOwners(loaded)
-	if len(loaded.ManagedFiles) == 0 && loaded.Identity().Name == "" {
-		// The loader returned an empty Result. A frozen-World build uses that
-		// to say "there is no Workspace here"; an empty Workspace that a
-		// builder failed to load is indistinguishable at this layer, so both
-		// are reported as un-checked rather than as a pass.
-		result.FrozenWorld = true
-		return result, nil
+// A frozen-World caller passes a zero Input and sets Options.Source to nil;
+// the result reports FrozenWorld so the caller can say the check did not run
+// rather than that it passed.
+func Run(in Input, options Options) (Result, error) {
+	if !in.Loaded {
+		return Result{FrozenWorld: true}, nil
 	}
-	sheetProjection, err := loaded.OperationSheets()
-	if err != nil {
+	if in.OperationError != nil {
 		// The declaration's refresh word could not be read. That is a design
 		// error the application must not start with: it would have no cadence
 		// for a value an operator can change.
-		return Result{}, fmt.Errorf("operation-owned settings cannot be read: %w", err)
+		return Result{}, fmt.Errorf("operation-owned settings cannot be read: %w", in.OperationError)
 	}
-	result.OperationSheets = len(sheetProjection)
-
-	sheets := loaded.EnvironmentSheets()
-	result.EnvironmentSheets = len(sheets)
+	result := Result{
+		DesignSheets:      in.DesignSheets,
+		OperationSheets:   in.OperationSheets,
+		EnvironmentSheets: len(in.EnvironmentSheets),
+	}
+	sheets := in.EnvironmentSheets
 	if len(sheets) == 0 {
 		return result, nil
 	}
@@ -119,22 +124,6 @@ func Run(loaded workspace.Result, options Options) (Result, error) {
 	}
 	result.Environment = resolved
 	return result, nil
-}
-
-// countOwners counts the sheets of each owner without reading any value.
-func countOwners(loaded workspace.Result) Result {
-	var result Result
-	for _, sheet := range loaded.SettingsSheets {
-		switch string(sheet.Owner) {
-		case "design":
-			result.DesignSheets++
-		case "operation":
-			result.OperationSheets++
-		case "environment":
-			result.EnvironmentSheets++
-		}
-	}
-	return result
 }
 
 // Summary renders one sentence a startup log can carry. It names counts, never
