@@ -94,6 +94,45 @@ func ReadBytes[T any](raw []byte, label string, decode func([]byte) (T, error)) 
 	return records, nil
 }
 
+// Numbered is one decoded record with the 1-based physical line it came from.
+// The line is the scanner's own count, so it is the line a reader of the file
+// would see; recomputing it in a caller is what put a wrong number in an
+// operations finding once.
+type Numbered[T any] struct {
+	Record T
+	Line   int
+}
+
+// ReadBytesNumbered is ReadBytes with the physical line of each record kept.
+//
+// It exists so a caller that must point at a line — a diagnostic, a finding —
+// does not re-derive the numbers. The scanner skips blank lines and strips a
+// trailing carriage return from a CRLF line; a caller counting newlines itself
+// gets both wrong, and then a report cites a line that holds something else.
+//
+// The rules are ReadBytes': a missing file is empty (handled by Read, which this
+// shares), a damaged line is an error, and the records before it are returned.
+func ReadBytesNumbered[T any](raw []byte, label string, decode func([]byte) (T, error)) ([]Numbered[T], error) {
+	var records []Numbered[T]
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for line := 1; scanner.Scan(); line++ {
+		text := scanner.Bytes()
+		if len(text) == 0 {
+			continue
+		}
+		record, err := decode(text)
+		if err != nil {
+			return records, fmt.Errorf("%s %s line %d: %w", label, "bytes", line, err)
+		}
+		records = append(records, Numbered[T]{Record: record, Line: line})
+	}
+	if err := scanner.Err(); err != nil {
+		return records, fmt.Errorf("read %s %s: %w", label, "bytes", err)
+	}
+	return records, nil
+}
+
 // DecodeJSON is the decoder most callers need. It is a function rather than an
 // implicit default so a caller that needs a stricter or looser rule can supply
 // its own.
