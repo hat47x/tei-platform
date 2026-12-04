@@ -41,6 +41,7 @@ var acceptedCommands = []string{
 	"deployment-start",
 	"deployment-start-recovery",
 	"external-candidates",
+	"external-contract",
 	"desired-schema",
 	"graph",
 	"grants",
@@ -360,6 +361,14 @@ func helpText(fs *flag.FlagSet, command string) string {
 				return out.String()
 			}
 			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
+			return out.String()
+		}
+		if command == "external-contract" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -document string\n    \tpath to the external API document; it is read, never fetched\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nreads one external OpenAPI document and states what it declares: each path/method\npair, its path/query/header parameters, its request and response schemas by status\ncode, and the security schemes it names. What the reader could not map is listed\nwith a reason rather than dropped.\nReading a document is NOT accepting it: a parsed schema is not Accepted Meaning, a\ndeclared endpoint is not a currently callable Provider, and nothing here fetches,\nauthenticates or sends a request.\n")
 			return out.String()
 		}
 		if command == "external-candidates" {

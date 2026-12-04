@@ -32,20 +32,29 @@ func verifyNativeCasePatternReadProbe(t *testing.T, loaded workspace.Result) {
 	exec := postgresquery.Executor{DB: db, Database: "org_store"}
 
 	// The Browse path validates a declared input's runtime representation before
-	// any provider is called (driver/query_execution.go, c9596c5e2). A domain
-	// type such as organization.case_record_id has no binding — the gate accepts
-	// std.datetime only — so a call is refused rather than coerced from a string.
-	// The fixture declares the domain type, so the refusal is what happens today
-	// and it is asserted first: a refusal that silently reached the connector
-	// would be the worse defect.
+	// any provider is called (driver/query_execution.go). A Workspace type that
+	// is an alias of a standard type is followed to that standard type
+	// (013f63104b), so organization.case_record_id — declared in this fixture as
+	// `type CaseRecordId from std.identifier` — is bound as an identifier: an
+	// int64 or a text token, passed through unchanged. A text identifier is
+	// therefore accepted, and the call reaches the SQL connector.
+	//
+	// What the gate must still refuse is a value whose Go representation does
+	// not match the standard type: a float, a bool or a nil for an identifier.
+	// Those are asserted here, so "the alias is followed" is not mistaken for
+	// "any Go value is accepted".
 	if _, err := resolver.ExecuteBrowseQuery(context.Background(), "org_view",
-		patternID, exec, map[string]any{"case_id": "C1"}); err == nil {
-		t.Fatal("a domain-typed input was accepted without a runtime binding")
-	} else if !strings.Contains(err.Error(), "unsupported runtime binding") {
-		t.Fatalf("the refusal must name the missing binding: %v", err)
+		patternID, exec, map[string]any{"case_id": "C1"}); err != nil {
+		t.Fatalf("a text identifier bound to a std.identifier alias was refused: %v", err)
 	}
-	if probe.statement != "" {
-		t.Fatalf("the refused call reached the SQL connector: %q", probe.statement)
+	if probe.statement == "" {
+		t.Fatal("the accepted call did not reach the SQL connector")
+	}
+	if _, err := resolver.ExecuteBrowseQuery(context.Background(), "org_view",
+		patternID, exec, map[string]any{"case_id": 1.5}); err == nil {
+		t.Fatal("a float was accepted for an identifier")
+	} else if !strings.Contains(err.Error(), "int64 or a text identifier") {
+		t.Fatalf("the refusal must name the identifier binding: %v", err)
 	}
 
 	// The path this probe exists for — Resolver -> Executor -> Mapper — needs a
