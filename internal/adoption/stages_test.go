@@ -1,6 +1,7 @@
 package adoption_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/adoption"
@@ -304,5 +305,86 @@ func TestEveryGateKindIsNamedByItsTest(t *testing.T) {
 		if !found {
 			t.Fatalf("gate %q is declared but no fixture entry produces it", tc.gate)
 		}
+	}
+}
+
+// TestEveryGateNamesWhatWouldCloseIt pins that a gate is actionable: the caller
+// learns which facts must change, not only that something is missing. Without
+// this, the only way to use a gate was to re-read and compare by hand.
+func TestEveryGateNamesWhatWouldCloseIt(t *testing.T) {
+	plans := []adoption.StageReport{
+		adoption.BuildStages(adoptedWorld(), legacySchema()),
+		adoption.BuildStages(relationWorld(), relationSchema()),
+	}
+	seen := map[adoption.GateKind]bool{}
+	for _, plan := range plans {
+		for _, entry := range plan.Entries {
+			if entry.GateKind == "" {
+				if entry.GateEvidence != nil {
+					t.Fatalf("%s: no gateKind but gateEvidence=%+v", entry.Object, entry.GateEvidence)
+				}
+				continue
+			}
+			if entry.GateEvidence == nil {
+				t.Fatalf("%s: gateKind=%q but no gateEvidence", entry.Object, entry.GateKind)
+			}
+			if entry.GateEvidence.Kind != entry.GateKind {
+				t.Fatalf("%s: evidence kind=%q but gateKind=%q",
+					entry.Object, entry.GateEvidence.Kind, entry.GateKind)
+			}
+			if len(entry.GateEvidence.WouldCloseIf) == 0 {
+				t.Fatalf("%s: gate %q names nothing that would close it", entry.Object, entry.GateKind)
+			}
+			for _, fact := range entry.GateEvidence.WouldCloseIf {
+				if fact == "" {
+					t.Fatalf("%s: gate %q has an empty fact", entry.Object, entry.GateKind)
+				}
+			}
+			seen[entry.GateKind] = true
+		}
+	}
+	if len(seen) < 4 {
+		t.Fatalf("only %d gate kinds were exercised (%v); the fixtures no longer cover the vocabulary",
+			len(seen), seen)
+	}
+}
+
+// TestGateEvidenceAgreesWithTheOwnerDecisionRule pins the one thing a caller acts
+// on: a gate whose evidence says a read could reveal it must not also require an
+// Owner decision, and the business-key gate must be the other way round. Two
+// fields answering the same question differently would be worse than one.
+func TestGateEvidenceAgreesWithTheOwnerDecisionRule(t *testing.T) {
+	plans := []adoption.StageReport{
+		adoption.BuildStages(adoptedWorld(), legacySchema()),
+		adoption.BuildStages(relationWorld(), relationSchema()),
+	}
+	foundBusinessKey := false
+	for _, plan := range plans {
+		for _, entry := range plan.Entries {
+			if entry.GateEvidence == nil {
+				continue
+			}
+			observable := entry.GateEvidence.ObservableByRead
+			needsOwner := entry.GateNeedsOwnerDecision
+			if observable == needsOwner {
+				t.Fatalf("%s: gate %q says observableByRead=%t and needsOwnerDecision=%t; those must be opposites",
+					entry.Object, entry.GateKind, observable, needsOwner)
+			}
+			if entry.GateKind == adoption.GateAcceptedBusinessKey {
+				foundBusinessKey = true
+				if observable {
+					t.Fatalf("%s: business-key gate claims a read could reveal it", entry.Object)
+				}
+				// It must still say what would close it: an Owner deciding.
+				joined := strings.Join(entry.GateEvidence.WouldCloseIf, " ")
+				if !strings.Contains(joined, "Owner") {
+					t.Fatalf("%s: business-key gate does not name the Owner decision: %v",
+						entry.Object, entry.GateEvidence.WouldCloseIf)
+				}
+			}
+		}
+	}
+	if !foundBusinessKey {
+		t.Fatal("no fixture produced the business-key gate")
 	}
 }

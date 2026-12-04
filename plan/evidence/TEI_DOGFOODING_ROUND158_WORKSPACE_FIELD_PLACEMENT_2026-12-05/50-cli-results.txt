@@ -1,0 +1,27 @@
+main 481904d52, CLI sha256:a2fe0a97...
+
+Contract (plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md:83) says five commands'
+success responses carry `workspace`.
+
+Measured placement:
+
+  validate -workspace ... -json   ok=true   top-level: YES   result: no
+  model catalog                   ok=true   top-level: no    result: YES
+  workspace-files                 ok=true   top-level: no    result: YES
+  trace                           ok=true   top-level: no    result: YES
+  inspect                         ok=true   top-level: no    result: YES
+
+validate's top-level value:
+  {"name":"tei_reference","formatVersion":1,"manifest":{...}}
+
+Cause: validate does not wrap `result` (its top-level keys are declarationCounts,
+diagnostics, ok, proposals, schemaVersion, sourceIndexFingerprint, workspace,
+worldFingerprint), while the other four wrap one. The contract named all five in a
+single sentence, so a caller reading d.workspace gets undefined for four of them.
+
+Filed: https://github.com/hat47x/tei-platform/issues/7107
+
+Two duplicate PRs closed after measuring main:
+  #7074 (§146 duplicate) and #7097 (dispatch expectation duplicate)
+  #7077 ("main の plan-check が指摘する2件") had already merged the same fixes.
+  main now: ## 146 count = 1, plan-check ok (66.378s), gofmt -l . empty.

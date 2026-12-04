@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/syntax"
 )
@@ -256,4 +257,75 @@ func decisionTruthWord(value bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// DecisionBatch is what applying one decision table to many records established.
+type DecisionBatch struct {
+	// Decision is the operator the table is of.
+	Decision core.CanonicalID
+	// Records holds one inference per record, in the order they were offered.
+	Records []DecisionBatchRecord
+}
+
+// DecisionBatchRecord is one record and what the decision made of it.
+type DecisionBatchRecord struct {
+	// Index is the zero-based position of the record in the call, so a caller
+	// can match the answer to the row it offered without relying on a key.
+	Index int
+	// Inference is what the decision made of the record.
+	Inference DecisionInference
+}
+
+// DecisionBatchCounts is how many records fell into each outcome. It exists so
+// a reader who runs a table over a file sees the shape at a glance, and so a
+// decision whose rows leave most records unanswered is visible.
+type DecisionBatchCounts struct {
+	Matched   int
+	NoMatch   int
+	Conflict  int
+	Undecided int
+}
+
+// Counts counts the outcomes of a batch.
+func (b DecisionBatch) Counts() DecisionBatchCounts {
+	var counts DecisionBatchCounts
+	for _, record := range b.Records {
+		switch record.Inference.Outcome {
+		case DecisionMatched:
+			counts.Matched++
+		case DecisionNoMatch:
+			counts.NoMatch++
+		case DecisionConflict:
+			counts.Conflict++
+		case DecisionUndecided:
+			counts.Undecided++
+		}
+	}
+	return counts
+}
+
+// ApplyDecisionTableToRecords applies one decision table to many records.
+//
+// The records are judged independently: one record's answer never changes
+// another's. A record that cannot be decided (a value missing or unread) stays
+// in the batch as undecided rather than stopping the run, because a caller
+// reviewing a file wants to see every row it offered, not only the rows that
+// were decided before the first problem.
+//
+// What this does not claim: the records are the ones the caller offered. The
+// batch does not read a database, does not prove the records are every record
+// of the business, and does not decide whether the answers are the business's.
+func ApplyDecisionTableToRecords(table DecisionTable, records []DecisionRecord) (DecisionBatch, error) {
+	if table.HitPolicy != syntax.DecisionHitPolicyUnique {
+		return DecisionBatch{}, fmt.Errorf("decision %s has hit policy %q, which this inference does not decide", table.Operator, table.HitPolicy)
+	}
+	batch := DecisionBatch{Decision: table.Operator, Records: make([]DecisionBatchRecord, 0, len(records))}
+	for index, record := range records {
+		inference, err := ApplyDecisionTable(table, record)
+		if err != nil {
+			return DecisionBatch{}, fmt.Errorf("record %d: %w", index, err)
+		}
+		batch.Records = append(batch.Records, DecisionBatchRecord{Index: index, Inference: inference})
+	}
+	return batch, nil
 }

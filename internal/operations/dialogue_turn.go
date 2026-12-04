@@ -97,12 +97,16 @@ func BuildDialogueTurnPlan(world ir.World, applicationID, operationID core.Canon
 			Why:    "the contract declares this slot" + dialogueSlotWhy(slot),
 		})
 	}
-	out.Turns = append(out.Turns, DialogueTurn{
-		ID:     "confirm",
-		Kind:   dialogueTurnConfirm,
-		Prompt: dialogueConfirmationPrompt(channel.Kind, channel.Outcomes),
-		Why:    dialogueConfirmationWhy(channel.Kind),
-	})
+	// An operation with no slot (a list) has nothing to confirm: a confirmation
+	// turn would ask about input that was never given.
+	if len(channel.Slots) > 0 {
+		out.Turns = append(out.Turns, DialogueTurn{
+			ID:     "confirm",
+			Kind:   dialogueTurnConfirm,
+			Prompt: dialogueConfirmationPrompt(channel.Kind, channel.Outcomes),
+			Why:    dialogueConfirmationWhy(channel.Kind),
+		})
+	}
 	for _, outcome := range channel.Outcomes {
 		out.Turns = append(out.Turns, DialogueTurn{
 			ID:     "report:" + outcome.Outcome,
