@@ -24,6 +24,8 @@ type Options struct {
 	Root string
 	// Rule is the Canonical ID of the design element the generation lowered.
 	Rule string
+	// Rules names all lowered elements for a multi-rule generation.
+	Rules []string
 	// Generator pins the generator Source. Required.
 	Generator record.GeneratorPin
 	// Target names where the output is written. Required.
@@ -46,10 +48,10 @@ type Options struct {
 }
 
 // FromLoad builds the input record of a generation from loaded, the same
-// Workspace Load the caller lowered. It indexes that Load, resolves the one
-// Source definition of opts.Rule, checks that the indexed byte range really
-// spells the rule ID in the bytes it reads, and records the manifest identity,
-// the managed Source revision and the artifact digest of that same Load.
+// Workspace Load the caller lowered. It indexes that Load once and resolves
+// each rule to its single Source definition. It checks the indexed byte ranges
+// against the same loaded bytes before recording the manifest identity,
+// managed Source revision and declaring artifact digests.
 //
 // It does not re-load the Workspace. A caller that edits the Sources between
 // this call and Emit gets a record that no longer describes what was lowered,
@@ -65,8 +67,14 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 	if strings.TrimSpace(opts.Root) == "" {
 		return record.InputRecord{}, fmt.Errorf("input record needs the Workspace root the Load was made from")
 	}
-	if strings.TrimSpace(opts.Rule) == "" {
-		return record.InputRecord{}, fmt.Errorf("input record needs the rule Canonical ID that was lowered")
+	ids := opts.Rules
+	if ids == nil {
+		if strings.TrimSpace(opts.Rule) == "" {
+			return record.InputRecord{}, fmt.Errorf("input record needs the rule Canonical ID that was lowered")
+		}
+		ids = []string{opts.Rule}
+	} else if opts.Rule != "" || len(ids) < 2 {
+		return record.InputRecord{}, fmt.Errorf("input record needs either one rule or at least two rules")
 	}
 	if len(loaded.Imports) != 0 {
 		// An imported Workspace contributes semantics whose bytes are not
@@ -78,14 +86,42 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 	if err != nil {
 		return record.InputRecord{}, fmt.Errorf("index the generation's own Load: %w", err)
 	}
-	subject := sourceindex.Subject{Kind: "semantic-validation", ID: opts.Rule}
+	manifest := loaded.ManifestIdentity()
+	input := record.InputRecord{
+		Schema:         record.InputRecordSchema,
+		Generator:      opts.Generator,
+		Lock:           opts.Lock,
+		Workspace:      record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
+		SourceRevision: sourceindex.ModelRevision(index),
+		Target:         opts.Target,
+		Commit:         opts.Commit,
+		Changes:        opts.Changes,
+		ExternalInputs: opts.ExternalInputs,
+	}
+	for _, id := range ids {
+		pin, err := pinRule(loaded, index, id)
+		if err != nil {
+			return record.InputRecord{}, err
+		}
+		if len(ids) == 1 {
+			input.Rule = pin
+		} else {
+			input.Schema = record.MultiRuleInputRecordSchema
+			input.Rules = append(input.Rules, pin)
+		}
+	}
+	return record.NewInputRecord(input)
+}
+
+func pinRule(loaded workspace.Result, index sourceindex.Index, id string) (record.SourcePin, error) {
+	subject := sourceindex.Subject{Kind: "semantic-validation", ID: id}
 	refs := index.ReferencesFor(subject)
 	if len(refs) != 1 {
-		return record.InputRecord{}, fmt.Errorf("input record needs exactly one Source definition for %s, found %d", opts.Rule, len(refs))
+		return record.SourcePin{}, fmt.Errorf("input record needs exactly one Source definition for %s, found %d", id, len(refs))
 	}
 	ref := refs[0]
 	if ref.Role != sourceindex.RoleDefinition {
-		return record.InputRecord{}, fmt.Errorf("input record found a %s reference for %s, want a definition", ref.Role, opts.Rule)
+		return record.SourcePin{}, fmt.Errorf("input record found a %s reference for %s, want a definition", ref.Role, id)
 	}
 	// Read only the artifact that declares the Rule, from the same Load. A
 	// real Workspace manages files no domain loader parses (README next to a
@@ -94,33 +130,20 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 	// file the generation never read.
 	artifact, err := workspace.ReadSourceFromLoad(loaded, ref.ArtifactPath)
 	if err != nil {
-		return record.InputRecord{}, fmt.Errorf("read the artifact of %s from the generation's Load: %w", opts.Rule, err)
+		return record.SourcePin{}, fmt.Errorf("read the artifact of %s from the generation's Load: %w", id, err)
 	}
 	start, end := ref.Range.Start.Offset, ref.Range.End.Offset
-	if start < 0 || end > len(artifact) || start >= end || string(artifact[start:end]) != opts.Rule {
-		return record.InputRecord{}, fmt.Errorf("indexed range of %s does not spell the rule ID in %s", opts.Rule, ref.ArtifactPath)
+	if start < 0 || end > len(artifact) || start >= end || string(artifact[start:end]) != id {
+		return record.SourcePin{}, fmt.Errorf("indexed range of %s does not spell the rule ID in %s", id, ref.ArtifactPath)
 	}
-	manifest := loaded.ManifestIdentity()
-	revision := sourceindex.ModelRevision(index)
-	return record.NewInputRecord(record.InputRecord{
-		Schema:         record.InputRecordSchema,
-		Generator:      opts.Generator,
-		Lock:           opts.Lock,
-		Workspace:      record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
-		SourceRevision: revision,
-		Rule: record.SourcePin{
-			Subject:      record.SubjectPin{Kind: string(ref.Subject.Kind), ID: ref.Subject.ID},
-			ArtifactPath: ref.ArtifactPath,
-			Range: record.SourceRange{
-				Start: record.SourcePosition{Offset: ref.Range.Start.Offset, Line: ref.Range.Start.Line, Column: ref.Range.Start.Column},
-				End:   record.SourcePosition{Offset: ref.Range.End.Offset, Line: ref.Range.End.Line, Column: ref.Range.End.Column},
-			},
-			Role:   string(ref.Role),
-			Digest: record.Fingerprint(artifact),
+	return record.SourcePin{
+		Subject:      record.SubjectPin{Kind: string(ref.Subject.Kind), ID: ref.Subject.ID},
+		ArtifactPath: ref.ArtifactPath,
+		Range: record.SourceRange{
+			Start: record.SourcePosition{Offset: ref.Range.Start.Offset, Line: ref.Range.Start.Line, Column: ref.Range.Start.Column},
+			End:   record.SourcePosition{Offset: ref.Range.End.Offset, Line: ref.Range.End.Line, Column: ref.Range.End.Column},
 		},
-		Target:         opts.Target,
-		Commit:         opts.Commit,
-		Changes:        opts.Changes,
-		ExternalInputs: opts.ExternalInputs,
-	})
+		Role:   string(ref.Role),
+		Digest: record.Fingerprint(artifact),
+	}, nil
 }

@@ -25,10 +25,11 @@ import (
 
 // Schema identifiers. Each is the "$id" of the matching schema file.
 const (
-	DiagnosticSchema  = "tei.codegen.diagnostic/draft.1"
-	TraceSchema       = "tei.codegen.trace/draft.1"
-	ManifestSchema    = "tei.codegen.manifest/draft.1"
-	InputRecordSchema = "tei.codegen.input-record/draft.1"
+	DiagnosticSchema           = "tei.codegen.diagnostic/draft.1"
+	TraceSchema                = "tei.codegen.trace/draft.1"
+	ManifestSchema             = "tei.codegen.manifest/draft.1"
+	InputRecordSchema          = "tei.codegen.input-record/draft.1"
+	MultiRuleInputRecordSchema = "tei.codegen.input-record/draft.2"
 )
 
 //go:embed schema/*.schema.json

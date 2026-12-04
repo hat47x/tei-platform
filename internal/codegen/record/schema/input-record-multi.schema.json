@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tei.codegen.input-record/draft.2",
+  "title": "TEI multi-rule code generation input record",
+  "description": "What one generation read: the generator Source, the lock, the Workspace manifest and managed Source revision, each lowered design element with the byte range of its definition, the target, the commit of the checkout and its uncommitted changes, and inputs read from outside the checkout. It records observations only and carries no acceptance state. changes is meaningful only with commit: without a commit no tree was observed, so changes is empty.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "generator", "workspace", "sourceRevision", "rules", "target", "changes", "externalInputs"],
+  "allOf": [
+    {
+      "if": { "not": { "required": ["commit"] } },
+      "then": { "properties": { "changes": { "maxItems": 0 } } }
+    }
+  ],
+  "properties": {
+    "schema": { "const": "tei.codegen.input-record/draft.2" },
+    "generator": { "$ref": "#/$defs/generator" },
+    "lock": { "$ref": "#/$defs/digest" },
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "sourceRevision": { "$ref": "#/$defs/digest" },
+    "rules": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/rule" } },
+    "target": { "$ref": "#/$defs/target" },
+    "commit": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+    "changes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/change" }
+    },
+    "externalInputs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/externalInput" }
+    }
+  },
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "name": { "type": "string", "minLength": 1 },
+    "generator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "sourceDigest"],
+      "properties": {
+        "id": { "$ref": "#/$defs/name" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "sourceDigest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "$ref": "#/$defs/name" },
+        "sha256": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "artifactPath", "range", "role", "digest"],
+      "properties": {
+        "subject": { "$ref": "#/$defs/subject" },
+        "artifactPath": { "$ref": "#/$defs/name" },
+        "range": { "$ref": "#/$defs/range" },
+        "role": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/name" },
+        "id": { "$ref": "#/$defs/name" }
+      }
+    },
+    "range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/position" },
+        "end": { "$ref": "#/$defs/position" }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offset", "line", "column"],
+      "properties": {
+        "offset": { "type": "integer", "minimum": 0 },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "package"],
+      "properties": {
+        "language": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "package": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "state"],
+      "properties": {
+        "path": { "$ref": "#/$defs/name" },
+        "state": { "enum": ["added", "modified", "deleted"] },
+        "sha256": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "externalInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "digest"],
+      "properties": {
+        "id": { "$ref": "#/$defs/name" },
+        "version": { "type": "string" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    }
+  }
+}

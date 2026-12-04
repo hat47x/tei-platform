@@ -84,10 +84,7 @@ func (o Output) Manifest(writer string) record.Manifest {
 // digest of r, after checking that r describes this output (#5774). That
 // check is what keeps the record and the files it names in step:
 //
-//   - r must validate, and it must name one design element as its rule;
-//   - the output must trace at least one rule, and every traced element must
-//     be that rule, so a record cannot be attached to a generation that wrote
-//     files for a different design;
+//   - r must validate and name the same rules as the output trace;
 //   - every emitted Go file must declare package r.Target.Package, so a
 //     record cannot name a target the output was not written for.
 //
@@ -101,16 +98,8 @@ func (o Output) ManifestFor(r record.InputRecord, writer string) (record.Manifes
 	if err != nil {
 		return record.Manifest{}, err
 	}
-	if r.Rule.Subject.Kind == "" || r.Rule.Subject.ID == "" {
-		return record.Manifest{}, fmt.Errorf("input record names no rule; a generation manifest must say which design element it wrote")
-	}
-	if len(o.Trace) == 0 {
-		return record.Manifest{}, fmt.Errorf("output traces no rule; a manifest naming input %s would claim a generation that wrote nothing", input)
-	}
-	for _, trace := range o.Trace {
-		if string(trace.Element) != r.Rule.Subject.ID {
-			return record.Manifest{}, fmt.Errorf("output traces %s, but the input record names %s", trace.Element, r.Rule.Subject.ID)
-		}
+	if err := matchInputRules(r, o.Trace); err != nil {
+		return record.Manifest{}, err
 	}
 	for _, file := range o.Files {
 		if !strings.HasSuffix(file.Path, ".go") {
@@ -126,6 +115,28 @@ func (o Output) ManifestFor(r record.InputRecord, writer string) (record.Manifes
 		}
 	}
 	return record.NewManifest(input, o.files(), writer, ""), nil
+}
+
+func matchInputRules(r record.InputRecord, traces []Trace) error {
+	rules := r.Rules
+	if r.Schema == record.InputRecordSchema {
+		rules = []record.SourcePin{r.Rule}
+	}
+	if len(traces) != len(rules) {
+		return fmt.Errorf("output traces %d rules, but the input record names %d", len(traces), len(rules))
+	}
+	remaining := make(map[string]bool, len(rules))
+	for _, rule := range rules {
+		remaining[rule.Subject.ID] = true
+	}
+	for _, trace := range traces {
+		id := string(trace.Element)
+		if !remaining[id] {
+			return fmt.Errorf("output traces unexpected or repeated rule %s", id)
+		}
+		delete(remaining, id)
+	}
+	return nil
 }
 
 // files lists the emitted files as Manifest members.
