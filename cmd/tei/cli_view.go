@@ -210,8 +210,11 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		return fail("INVALID_ARGUMENT", "view -execute supports -format text or json", 2)
 	}
 	if !slices.Contains(viewFormats, *format) {
+		// Name only the values this invocation's shape accepts: the shapes below
+		// narrow -format further, and naming the wide set here told a caller that
+		// html/print/xlsx/pdf worked for a shape that refuses them (#7043).
 		return fail("INVALID_ARGUMENT",
-			"view -format must be one of "+strings.Join(viewFormats, ", "), 2)
+			"view -format must be one of "+strings.Join(viewFormatsForShape(*patternID, *packageID, *commandID, *environmentID, *execute), ", "), 2)
 	}
 
 	loaded, err := workspace.Load(*root)
@@ -821,6 +824,29 @@ func writeDestinationReadText(out io.Writer, read destinationRead) (int, error) 
 		}
 	}
 	return 0, nil
+}
+
+// viewFormatsForShape returns the -format values the selected view shape accepts.
+// The shapes are the same ones the branches below enforce, so naming the set here
+// cannot drift from what those branches do: a shape that accepts only text and
+// json says so, and a shape that accepts the wide set says that.
+func viewFormatsForShape(patternID, packageID, commandID, environmentID string, execute bool) []string {
+	narrow := []string{"text", "json"}
+	switch {
+	case execute:
+		return narrow
+	case environmentID != "" && patternID != "" && packageID == "" && commandID == "":
+		// -environment with -pattern renders: text, json and html.
+		return []string{"text", "json", "html"}
+	case patternID == "" && packageID == "" && commandID == "":
+		// -application alone is a text or json projection.
+		return narrow
+	case packageID != "" || commandID != "":
+		return narrow
+	default:
+		// A record, header-detail or browse view keeps the wide set.
+		return viewFormats
+	}
 }
 
 func writeViewReport(out io.Writer, report cliViewReport, exitCode int) (int, error) {
