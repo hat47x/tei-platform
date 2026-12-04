@@ -48,18 +48,6 @@ import (
 // A table with no `editable=` option delegates nothing: every text is a design
 // value and changes with the application.
 
-// MessageTableColumnKind classifies one column of a message table.
-type MessageTableColumnKind string
-
-const (
-	// MessageColumnID is the message identity the code refers to.
-	MessageColumnID MessageTableColumnKind = "id"
-	// MessageColumnKind is how the message is displayed (rejected, conflict, ...).
-	MessageColumnKind MessageTableColumnKind = "kind"
-	// MessageColumnText is one language's text. The language tag follows `@`.
-	MessageColumnText MessageTableColumnKind = "text"
-)
-
 // messageTextColumnPrefix is the prefix of a language column.
 const messageTextColumnPrefix = "text@"
 
