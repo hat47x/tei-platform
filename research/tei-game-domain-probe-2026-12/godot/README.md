@@ -48,7 +48,9 @@ godot --headless --path <vs-bear-simulator> \
   -- --scenario=res://tests/fixtures/bot_scenario_conformance.json --out=<file>
 ```
 
-得られたデータは gamedomain/testdata/godot/godot-run-observations.jsonl の2件で、どちらも outcome で30tick。**宣言した2つの規則が、実エンジンが生成した値に対して satisfied を返すことを試験で固定しました。**
+**4つのシナリオすべてを実エンジンで走らせ、8件の観測を得ました（GAME-08）。** smoke（20+15tick）、timeline・conformance・external（各30+30tick）。**宣言した2つの規則が、実エンジンが生成した全8件に対して `satisfied` を返すことを試験で固定しています。**
+
+**再現性も測りました。** 同じシナリオを2回走らせると同一バイトになりました（2026-12-04実測）。timeline と external は同じスケジュールを同じtick数だけ駆動するので同一ハッシュになりますが、**それは再現性の証拠であって、2つのシナリオが同じという意味ではありません**（ホストの駆動方法が違います）。
 
 **これは転記fixtureとは別種のデータです。** 転記した4ファイルはゲームが元から持っていたもので、上流と照合でき、古びます。この実行結果は**1回の観測**で、そのときは正しかったというだけです。すべての実行がそうだとは示しません。
 
