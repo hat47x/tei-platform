@@ -1056,6 +1056,12 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "operation-dialogue-index":
+		if err := runOperationDialogueIndexCommand(*workspacePath, *applicationID, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "operation-api":
 		if err := runOperationAPICommand(*workspacePath, *applicationID, *operationFlag, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
