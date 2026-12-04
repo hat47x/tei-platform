@@ -74,3 +74,26 @@ func ReadParsedLoadedArtifact(loaded Result, artifact sourceindex.Artifact) ([]b
 	}
 	return copied, nil
 }
+
+// ReadSourceFromLoad returns the bytes one file had at Load, without opening
+// the filesystem. It serves both bytes a domain loader parsed and managed
+// files the Load captured without parsing them (a README beside a database,
+// for instance), because a caller interested in one file has no reason to
+// require that every other managed file was parsed.
+//
+// Use ReadParsedLoadedArtifact or IndexedLoadedSnapshot when the caller must
+// know the bytes were parser-consumed; this function only promises they are
+// the bytes this Load read.
+func ReadSourceFromLoad(loaded Result, rawPath string) ([]byte, error) {
+	path, err := sourceindex.NormalizeWorkspacePath(rawPath)
+	if err != nil {
+		return nil, err
+	}
+	if content, ok := loaded.sourceSnapshot[path]; ok {
+		return bytes.Clone(content), nil
+	}
+	if content, ok := loaded.sourceManagedExtra[path]; ok {
+		return bytes.Clone(content), nil
+	}
+	return nil, fmt.Errorf("source %q is not covered by the bytes this Load read", path)
+}
