@@ -210,6 +210,7 @@ func ownerForGate(kind GateKind, aspect, object string) []OwnerHandoff {
 				ReachableFromCLI: true,
 			},
 			Followable: false,
+			Arguments:  reviewArgumentsForObject(object),
 		}}
 	case GateColumnsReconciled, GateAcceptedDataAndMapping, GateAcceptedRelationAndStorage,
 		GateAcceptedRelationDeclared, GateRelationStored:
