@@ -239,6 +239,19 @@ $ tei view -workspace examples/first-capability-effect -application request_log 
 
 **この不一致は隠さない。** 名前が一致しない入口を「一致する」と書くと、対話側が集めた値をCLIへそのまま渡して失敗する。`unsupported`と理由、または能力名の明示で、読み手が対応表を書けるようにする。
 
+**対応表は宣言から導く。** 能力のパラメータ名と属性の対応は、Command Patternの`input <param> <attribute>`宣言が既に持っている。`DialogueChannel.parameterNames`は、**名前が食い違う組だけ**を「スロット名 → パラメータ名」で返す（一致する組は省く。空の対応表が「名前は同じ」を意味する）。
+
+実測した食い違いの例:
+
+```text
+examples/xtea-lowcode/applications/order-entry/patterns/order-record.tei
+  input order sales.order.order_id
+```
+
+パラメータ名は`order`、属性のローカル名は`order_id`。6つのCommand Patternのうち、この1件だけが食い違う（残り5件は名前が同じ）。**食い違いは例外だが起きる**ので、名前が同じであることを前提にしない。
+
+Command Patternの宣言が無い能力は、そもそもCLIから実行できない。その場合は対応表を返さず、`cli`の対応可否が`unsupported`になる。
+
 ## 8. 防ぐ失敗
 
 | 失敗 | この設計での扱い |
