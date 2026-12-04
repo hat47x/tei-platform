@@ -1,0 +1,14 @@
+application stock_list {
+    uses semantic stock
+    uses validation stock.movement.quantity_positive
+    uses validation stock.movement.moved_on_not_after_counted_on
+    uses validation stock.stock_item.on_hand_non_negative
+
+    database stock {
+        target stock_core
+        access read-write
+        requires {
+            contract stock_core.movement ^1
+        }
+    }
+}
