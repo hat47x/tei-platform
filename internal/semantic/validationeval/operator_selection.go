@@ -1200,6 +1200,42 @@ func BuiltinImplementations() []NamedImplementation {
 				return TriFold(TriNo, TriOr, answers), nil
 			},
 		},
+		{
+			// tei.presence.some-absent decides "some row of the relation holds
+			// no value". It is the existential dual of every-absent: one row
+			// that holds none is a witness and settles the rule, and a row
+			// nobody read leaves the answer unknown unless a witness was
+			// already seen (decision section 17, the duality
+			// ∃x.P ≡ ¬∀x.¬P read on the three-valued answers).
+			//
+			// The fold is the disjunction over "this row holds no value": a
+			// row that holds a value is a counterexample to it (TriNo), and a
+			// row that holds none is a witness (TriYes). The empty relation
+			// refutes "some row holds no value", which is why the identity is
+			// TriNo and why this answer is the opposite of every-absent's.
+			ID:    "tei.presence.some-absent",
+			Input: semantic.OperatorInputPresence,
+			PresenceRows: func(rows map[string][]PresenceReading) (Tri, error) {
+				column, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-absent reads an input named \"value\"; the rule supplied no value input")
+				}
+				answers := make([]Tri, 0, len(column))
+				for _, row := range column {
+					switch row.State {
+					case ValueNull:
+						answers = append(answers, TriYes)
+					case ValueNotFetched:
+						answers = append(answers, TriMaybe)
+					case ValuePresent:
+						answers = append(answers, TriNo)
+					default:
+						return TriMaybe, fmt.Errorf("some-absent reads whether a row holds a value; the reader reported the unknown state %q", row.State)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
 	}
 }
 
