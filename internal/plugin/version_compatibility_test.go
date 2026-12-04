@@ -24,6 +24,37 @@ func compatRowAxes(report plugin.VersionCompatibility) []string {
 	return axes
 }
 
+// CompatibilityAxes is the declared vocabulary: a reader branches on an axis
+// name, so every name it lists must be one a report can actually carry. The
+// test above checks the verdicts of four axes; this one pins the closed set
+// itself, including the axes whose verdicts that test does not name.
+func TestCompatibilityAxesAreTheDeclaredClosedSet(t *testing.T) {
+	want := []string{
+		plugin.AxisPackageFormat,
+		plugin.AxisPayloadDefinition,
+		plugin.AxisBuilderContract,
+		plugin.AxisBuildPlanFormat,
+		plugin.AxisRuntimeKind,
+		plugin.AxisEnvironmentMajor,
+	}
+	if strings.Join(plugin.CompatibilityAxes, ",") != strings.Join(want, ",") {
+		t.Fatalf("CompatibilityAxes = %v, want %v", plugin.CompatibilityAxes, want)
+	}
+	// A projection and its declared vocabulary must agree: checking a package
+	// reports exactly the axes listed, and each row's Axis is one of them.
+	verification, _ := adoptionFixture(t)
+	report := plugin.CheckVersionCompatibility(verification, plugin.HostVersionCapabilities())
+	declared := map[string]bool{}
+	for _, axis := range plugin.CompatibilityAxes {
+		declared[axis] = true
+	}
+	for _, row := range report.Rows {
+		if !declared[row.Axis] {
+			t.Fatalf("report carried axis %q, which the declared set does not list", row.Axis)
+		}
+	}
+}
+
 // A package that agrees with the host on every axis it reports is compatible, and
 // the rows still name what was not compared.
 func TestVersionCompatibilityAcceptsAMatchingPackage(t *testing.T) {
@@ -145,6 +176,27 @@ func TestVersionCompatibilityReportsUnknownForRefusedPackage(t *testing.T) {
 	}
 	if len(report.Unknown) == 0 {
 		t.Fatalf("a refused package must report unknown axes: %+v", report.Rows)
+	}
+}
+
+// The payload-definition axis is not comparable on the host side: a plugin
+// version is what an environment selects, not a host compatibility fact. The row
+// still names the package's own version so a reader sees what it refers to.
+func TestVersionCompatibilityNamesThePayloadAxisAsNotApplicable(t *testing.T) {
+	verification, _ := adoptionFixture(t)
+	report := plugin.CheckVersionCompatibility(verification, plugin.HostVersionCapabilities())
+	row, ok := compatRow(report, plugin.AxisPayloadDefinition)
+	if !ok {
+		t.Fatal("the payload axis is missing from the report")
+	}
+	if row.Verdict != plugin.CompatibilityNotApplicable {
+		t.Fatalf("payload verdict=%s, want not-applicable", row.Verdict)
+	}
+	if row.PackageSide == "" {
+		t.Fatal("the payload axis must name the package's own version")
+	}
+	if row.Rule == "" || row.Message == "" {
+		t.Fatalf("the payload axis must explain why it is not comparable: %+v", row)
 	}
 }
 

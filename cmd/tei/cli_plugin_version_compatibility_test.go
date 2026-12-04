@@ -188,7 +188,7 @@ func TestPluginVersionCompatibilityCLI(t *testing.T) {
 	stdout, _ = run(2, "plugin-version-compatibility",
 		"-package", filepath.Join(t.TempDir(), "absent.json"))
 	envelope, _ = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing package file: %+v", envelope)
 	}
 
@@ -216,5 +216,68 @@ func TestPluginVersionCompatibilityCLI(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("tei commands does not advertise plugin-version-compatibility")
+	}
+}
+
+// TestLoadFailureCodesDistinguishInputFromWorkspace pins #7053: a named input file
+// that cannot be opened is INPUT_LOAD_FAILED, while a workspace that cannot be
+// loaded stays WORKSPACE_LOAD_FAILED. The two ask a caller to look in different
+// places, so one code for both makes a correct caller act on the wrong object.
+func TestLoadFailureCodesDistinguishInputFromWorkspace(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "tei")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, output)
+	}
+
+	run := func(args ...string) (int, []byte) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		var stdout bytes.Buffer
+		cmd.Stdout = &stdout
+		err := cmd.Run()
+		if err == nil {
+			return 0, stdout.Bytes()
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("CLI execution: %v", err)
+		}
+		return exit.ExitCode(), stdout.Bytes()
+	}
+	codeOf := func(body []byte) string {
+		t.Helper()
+		var env struct {
+			Error *struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatalf("envelope is not JSON: %v\n%s", err, body)
+		}
+		if env.Error == nil {
+			t.Fatalf("expected an error envelope, got %s", body)
+		}
+		return env.Error.Code
+	}
+
+	// A named package file that does not exist: the caller passed a path.
+	inputExit, inputBody := run("plugin-version-compatibility", "-package", filepath.Join(t.TempDir(), "absent.sb1"))
+	if inputExit != 2 {
+		t.Fatalf("missing -package exit=%d want 2 (body=%s)", inputExit, inputBody)
+	}
+	if got := codeOf(inputBody); got != "INPUT_LOAD_FAILED" {
+		t.Fatalf("a missing -package must be INPUT_LOAD_FAILED, got %s", got)
+	}
+
+	// A workspace path that does not exist: the caller passed a workspace.
+	wsExit, wsBody := run("model", "catalog", "-workspace", filepath.Join(t.TempDir(), "absent-workspace"))
+	if wsExit != 2 {
+		t.Fatalf("missing -workspace exit=%d want 2 (body=%s)", wsExit, wsBody)
+	}
+	if got := codeOf(wsBody); got != "WORKSPACE_LOAD_FAILED" {
+		t.Fatalf("a missing -workspace must stay WORKSPACE_LOAD_FAILED, got %s", got)
 	}
 }

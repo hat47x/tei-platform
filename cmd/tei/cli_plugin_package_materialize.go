@@ -77,11 +77,11 @@ func pluginPackageMaterializeJSON(
 	}
 	intentRaw, err := os.ReadFile(intentPath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-package-materialize", err)
+		return resultInputLoadFailure(out, "plugin-package-materialize", err)
 	}
 	catalogRaw, err := os.ReadFile(catalogPath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-package-materialize", err)
+		return resultInputLoadFailure(out, "plugin-package-materialize", err)
 	}
 	intent, err := buildintent.ParseIntent(intentRaw)
 	if err != nil {
