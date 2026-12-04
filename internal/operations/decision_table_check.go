@@ -75,6 +75,8 @@ func decisionFindingDiagnostic(table workspace.DecisionTable, finding workspace.
 // decisionFindingCode names a finding the way the validate contract prints it.
 func decisionFindingCode(kind workspace.DecisionFindingKind) (string, validation.Severity) {
 	switch kind {
+	case workspace.DecisionFindingDuplicate:
+		return workspace.DecisionDuplicateCode, validation.Warning
 	case workspace.DecisionFindingOverlap:
 		return workspace.DecisionOverlapCode, validation.Warning
 	case workspace.DecisionFindingGap:
