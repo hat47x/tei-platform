@@ -41,11 +41,25 @@ func skillEntryDocumentsMissing(dir string) ([]string, error) {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
+		// `skills/tests/` holds the regression tests that the skills share, and
+		// `skills/references/` the shared references. They are support material
+		// for the skills beside them, not skills of their own, so they are not
+		// required to carry a SKILL.md.
+		if skillSupportDirectories[entry.Name()] {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md")); err != nil {
 			missing = append(missing, entry.Name()+"/SKILL.md")
 		}
 	}
 	return missing, nil
+}
+
+// skillSupportDirectories names the directories under skills/ that hold shared
+// support material rather than a skill. A new one has to be argued for here.
+var skillSupportDirectories = map[string]bool{
+	"tests":      true,
+	"references": true,
 }
 
 func TestEverySkillHasASkillDocument(t *testing.T) {
