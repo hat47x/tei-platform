@@ -44,6 +44,10 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"ImpactAnalysis": {
 		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
 	},
+	// the obligations report carries it too.
+	"ObligationReport": {
+		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -80,6 +84,8 @@ var selfModelTypes = map[string]any{
 	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
+	"Obligation":                     threeelement.Obligation{},
+	"ObligationReport":               threeelement.ObligationReport{},
 	"BusinessFunctionCrossReference": threeelement.BusinessFunctionCrossReference{},
 	"FunctionDataCrossReference":     threeelement.FunctionDataCrossReference{},
 	"BusinessDataCrossReference":     threeelement.BusinessDataCrossReference{},
