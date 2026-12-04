@@ -56,10 +56,23 @@ behaviour, physics, time scale or tick rate, and writes only the path it is told
 | `godot-run-timeline.jsonl` | `668845996d762a502a336c13b04132e1f898813dd1f20df97768a18f2bf2291b` | `bot_scenario_timeline.json` | 30+30 ticks |
 | `godot-run-conformance.jsonl` | `90537b11df0eb59aa62dc77a5885d7c4b7359942c6ec2ad7b52ebff054020ad0` | `bot_scenario_conformance.json` | 30+30 ticks |
 | `godot-run-external.jsonl` | `668845996d762a502a336c13b04132e1f898813dd1f20df97768a18f2bf2291b` | `bot_scenario_external.json` | 30+30 ticks |
+| `godot-run-event-stop.jsonl` | `7b0d22c6a8306765b870312834bf16630007a420c5a9de48c08e94f48b3a7177` | stated in the runner (`event_stop`) | 19 ticks, stops on `event` |
+
+**The event-stop run is the only one whose step did not stop with `outcome`.** It
+is the game's own event-stop case (`tests/bot_cli_host_runner.gd:161`): the actor
+is dropped until the `stop_when` condition holds, and the scheduler then reports
+`stop_reason "event"` after 19 of its 60 budgeted ticks. The game does not ship
+this scenario as a fixture file, so the runner states it; its values are copied
+from that test.
+
+**The declared rule names only `"outcome"`, so it answers `not-satisfied` for
+this run.** That is the correct answer to the question the rule asks, and it is
+**not** a statement that the run is wrong: `"event"` is one of the four reasons
+the scheduler accepts. The probe's runs now cover two of those four values.
 
 **A run is not a corpus.** The transcribed files can be re-checked against
-upstream and can go stale; a run is a single observation that was true once. Four
-runs show that data crosses from a live engine into the declarations for four
+upstream and can go stale; a run is a single observation that was true once. Five
+runs show that data crosses from a live engine into the declarations for five
 scenarios; they do not show that every run does. The digests fix the bytes so a
 change is visible; they do not make the runs representative.
 
