@@ -220,6 +220,19 @@ func TestOrgCaseExplicitPersistenceEnablesReadCandidateOnly(t *testing.T) {
 	}
 	verifyNativeCasePatternReadProbe(t, withPattern)
 
+	// The probe binds its own copy of the World as std.datetime to exercise the
+	// Resolver/Executor/Mapper path. That rewrite must not leak into withPattern:
+	// the opt-in PostgreSQL check below passes a text case_id, and a std.datetime
+	// there would be refused before any SQL. The declared type stays an alias of
+	// std.identifier.
+	for _, q := range withPattern.World.Queries {
+		for _, in := range q.Inputs {
+			if in.Name == "case_id" && in.Type == "std.datetime" {
+				t.Fatalf("the browse probe leaked its std.datetime binding into the caller's World (%s)", q.ID)
+			}
+		}
+	}
+
 	// The same native Browse Pattern can cross the real PostgreSQL boundary
 	// only with an explicitly isolated, opt-in database. Default is SKIP;
 	// this is not current Host authorization, nor a Function Data Context.
