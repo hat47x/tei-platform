@@ -16,6 +16,7 @@ import (
 	"tei/internal/codegen/goemit/goemittest"
 	"tei/internal/codegen/withinexpectations"
 	"tei/internal/core"
+	"tei/internal/execution"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 	"tei/internal/validation"
@@ -187,6 +188,7 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 					!slices.Equal(got.Reads, []string{valueID, highID}) {
 					t.Fatalf("generated response %+v, want result=%q reason=%q error fragment=%q", got, wantResult, tc.undecided, tc.errorContains)
 				}
+				testWithinGeneratedPreflight(t, tc.name, got)
 			})
 		}
 
@@ -217,6 +219,55 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The four precondition outcomes are specified independently of the generated
+// response. The test-only policy does not select operation preconditions (#5801).
+func testWithinGeneratedPreflight(t *testing.T, name string, generated withinProcessResponse) {
+	t.Helper()
+	const operation core.CanonicalID = "sales.order_line.accept_quantity"
+	expectations := map[string]struct {
+		status execution.StepStatus
+		detail string
+	}{
+		"mapped null includes zero":     {status: execution.StepReady},
+		"mapped null excludes positive": {status: execution.StepBlocked, detail: "not-satisfied"},
+		"null without a rule mapping":   {status: execution.StepBlocked, detail: "undecided: value-null"},
+		"unread cannot use the mapping": {status: execution.StepBlocked, detail: "undecided: value-not-fetched"},
+	}
+	want, ok := expectations[name]
+	if !ok {
+		return
+	}
+	precondition := func(core.CanonicalID) string {
+		switch generated.Result {
+		case "satisfied":
+			return ""
+		case "undecided":
+			return "undecided: " + generated.Reason
+		default:
+			return generated.Result
+		}
+	}
+	got, err := execution.PreflightRun(execution.PreflightRequest{
+		Plan:          semantic.RunPlan{ID: "sales.order_line.accept", Operations: []core.CanonicalID{operation}, Autonomy: "unattended", Resume: "none"},
+		Preconditions: precondition,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRunnable := want.status == execution.StepReady
+	if got.Runnable != wantRunnable || len(got.Steps) != 1 {
+		t.Fatalf("preflight = %+v, want runnable %t and one step", got, wantRunnable)
+	}
+	step := got.Steps[0]
+	wantStopAt := ""
+	if !wantRunnable {
+		wantStopAt = string(operation)
+	}
+	if step.Operation != string(operation) || step.Status != want.status || step.Detail != want.detail || got.StopAt != wantStopAt {
+		t.Fatalf("preflight = %+v, want step status %q detail %q stopAt %q", got, want.status, want.detail, wantStopAt)
+	}
 }
 
 type withinSource struct {
