@@ -19,7 +19,7 @@
 | 7 | [汎用データソース・ワークベンチ用の独立合成Fixture](data-source-workbench/README.md) | Goだけ（試験のみ） | 独立した期待値と合成入力。**実際のデータベースでの合否は未実施** |
 | 8 | [在庫台帳（stock-ledger）の業務モデル](stock-ledger/README.md) | Go と PostgreSQL | 受注とは別の業務を既存の宣言機構だけで実DBから読む。手持ち・引当の現在高、入出庫の記録、棚卸の実測数量を既存のRuleとOperationで表す |
 | 9 | [既存Javaプロジェクトの隣にTEIを置いて試す（段階移行）](legacy-java-adoption/README.md) | Go と JDK（`javac`/`java`） | 既存のJavaコードを変更せずに、隣へTEIの宣言を置き、意味の宣言とJavaの側の振る舞いが一対一で対応することを確かめる |
-| 10 | [ETLの最初の一巡（入力TSV→宣言→期待TSV）](etl-first-slice/README.md) | Goだけ | 入力TSVと期待TSVを固定し、宣言だけから同じ結果が得られることを確かめる（READMEはこの例がまだ持っていない） |
+| 10 | [ETLの最初の一巡（入力TSV→宣言→期待TSV）](etl-first-slice/README.md) | Goだけ | 入力TSVと期待TSVを固定し、宣言だけから同じ結果が得られることを**試験で**確かめる。未宣言通貨の拒否、入力切断時の非公開、二入口の出力digest一致も見る。**実DB・外部APIは使わない** |
 
 ## 例ごとの状態の読み方
 

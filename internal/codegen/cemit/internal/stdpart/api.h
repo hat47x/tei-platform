@@ -33,6 +33,12 @@ typedef enum {
 
 typedef tei_status (*tei_read_fn)(void *context, uint32_t attribute, tei_reading *out);
 
+/* The shape of every generated check function. A host that wants to call a
+   rule it chose at run time passes one of these rather than naming the symbol,
+   so an adapter does not have to be regenerated per rule. */
+typedef tei_status (*tei_check_fn)(tei_read_fn read, void *context,
+                                   tei_result *result, tei_reason *reason);
+
 tei_status tei_decimal_from_text(const char *text, size_t length, tei_decimal *out);
 int tei_decimal_compare(tei_decimal a, tei_decimal b);
 bool tei_decimal_is_positive(tei_decimal v);
