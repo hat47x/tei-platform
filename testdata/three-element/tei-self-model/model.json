@@ -1879,6 +1879,48 @@
         "subjectKind",
         "subjectId"
       ]
+    },
+    {
+      "id": "crudGapProjection",
+      "name": "CRUD gap projection",
+      "description": "CRUDGapProjection: SchemaVersion, ModelFingerprint, Gaps as the function/data cells a declared reference implies and no CRUD definition covers, EmptyMeans when Gaps is empty, NotCovered and AuthorityLimits. It judges coverage of the declared references only; it does not judge whether the model is right.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint"
+      ]
     }
   ],
   "functionElements": [
@@ -1946,6 +1988,22 @@
         },
         {
           "dataId": "crudFactOccurrence",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Reports the function/data cells a declared reference implies and no CRUD definition covers, with what the projection does not judge.",
+      "operations": [
+        {
+          "dataId": "crudGapProjection",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
           "operations": "R"
         }
       ]
@@ -2185,7 +2243,8 @@
             "reaIntake",
             "reaCandidates",
             "reaCompare",
-            "impact"
+            "impact",
+            "crudGaps"
           ]
         }
       ]
