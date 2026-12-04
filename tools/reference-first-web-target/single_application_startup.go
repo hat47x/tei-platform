@@ -65,9 +65,34 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	if err != nil {
 		return err
 	}
-	world, err := loadSingleApplicationWorld(*workspacePath, *baselineID, *baselineRev, *targetRev)
+	world, loaded, err := loadSingleApplicationWorkspace(*workspacePath, *baselineID, *baselineRev, *targetRev)
 	if err != nil {
 		return fmt.Errorf("load reference Application model: %w", err)
+	}
+	// Resolve the deployment's environment-owned settings before binding a
+	// port. An application that starts listening and then discovers it cannot
+	// reach its database has told the caller it is healthy when it is not.
+	//
+	// The design's settings sheets split three ways: design values travel with
+	// this binary, operation values are read per operation from the store, and
+	// environment values are this deployment's. Only the last is a startup
+	// condition.
+	//
+	// A frozen-World build has no Workspace to inspect, so it has no settings
+	// sheets to resolve. The loader signals that by returning both findings as
+	// empty. That is reported rather than treated as "nothing to check",
+	// because a frozen build that silently skipped the check would look
+	// identical to one that passed it.
+	if len(loaded.ManagedFiles) > 0 || len(loaded.SettingsSheets) > 0 {
+		settings, err := resolveStartupSettings(loaded, startupEnvironmentSource(loaded), false)
+		if err != nil {
+			return fmt.Errorf("resolve deployment settings: %w", err)
+		}
+		if settings.Declared > 0 {
+			log.Printf("TEI %s: %d environment-owned settings sheet(s) resolved from the deployment", application, settings.Declared)
+		}
+	} else {
+		log.Printf("TEI %s: frozen-World build has no Workspace, so no deployment settings were resolved", application)
 	}
 	projection, err := buildWebTargetProjection(world, projectionConfig{
 		HandoverBaselineID:         *baselineID,
