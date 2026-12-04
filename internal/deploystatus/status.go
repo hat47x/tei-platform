@@ -118,7 +118,17 @@ type Status struct {
 	// Findings as an unbound or ambiguous command instead; it is never listed
 	// here with an empty executor.
 	ReadyCommands []routing.RoutedCommand `json:"readyCommands"`
-	Findings      []Finding               `json:"findings"`
+	// History is what the run itself recorded, in the run's own sequence. It is
+	// the only place an operator can see how the run reached its state: the step
+	// names where the run is, and this names how it got there. The events are the
+	// run's record, not a re-derivation, so each message is quoted as written.
+	History []durable.Event `json:"history"`
+	// Attempts are the executor acknowledgements the run recorded. They are kept
+	// apart from History because an acknowledgement is not an observation: the run
+	// records what an executor said it did, and reconciles it against what is
+	// observed.
+	Attempts []executor.Result `json:"attempts,omitempty"`
+	Findings []Finding         `json:"findings"`
 	// Unchecked names what this read did not verify. A configuration read cannot
 	// establish that a bound executor is reachable, that a provider answers, or
 	// that an observed state is current.
@@ -137,7 +147,14 @@ func Read(env environment.Environment, run durable.Run) Status {
 		RunStatus:     run.Status,
 		Revision:      run.Revision,
 		ReadyCommands: []routing.RoutedCommand{},
-		Findings:      []Finding{},
+		// The history is copied so a caller cannot mutate the run through the
+		// status, and so a status built from a run loaded from disk answers with
+		// exactly what that file recorded. An empty history is an empty list
+		// rather than nil: after decoding, nil and a missing field look the same,
+		// and "the run recorded nothing" is not "this read did not look".
+		History:  copyEvents(run.Events),
+		Attempts: copyAttempts(run.Attempts),
+		Findings: []Finding{},
 		Unchecked: []string{
 			"whether a bound executor is reachable or currently able to act",
 			"whether a bound observation or evidence provider answers",
@@ -294,6 +311,22 @@ func evidenceBinding(env environment.Environment, kind deployment.EvidenceKind) 
 		return "", fmt.Errorf("environment %s binds no evidence provider for %s", env.ID, kind)
 	}
 	return bound, nil
+}
+
+// copyEvents copies a run's event list, keeping an empty list empty rather than
+// nil. The copy is what stops a caller from editing the run through the status.
+func copyEvents(events []durable.Event) []durable.Event {
+	out := make([]durable.Event, len(events))
+	copy(out, events)
+	return out
+}
+
+// copyAttempts copies a run's attempt list. An empty list stays empty for the
+// same reason as copyEvents.
+func copyAttempts(attempts []executor.Result) []executor.Result {
+	out := make([]executor.Result, len(attempts))
+	copy(out, attempts)
+	return out
 }
 
 // decideStep applies the precedence: a configuration defect first, because no
