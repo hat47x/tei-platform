@@ -147,6 +147,27 @@ type OwnerHandoff struct {
 	// not exist, which is worse than making the caller supply it.
 	SubjectKind string `json:"subjectKind,omitempty"`
 	SubjectID   string `json:"subjectId,omitempty"`
+	// Prerequisite names a step the caller must take before Command will work,
+	// when the target command needs an argument this plan cannot supply. A
+	// handoff that is not followable is worse than no handoff, because a caller
+	// follows it and fails; this field is how the reference stays honest.
+	Prerequisite *HandoffPrerequisite `json:"prerequisite,omitempty"`
+	// Followable is false when this row cannot give the caller everything the
+	// command needs, so the reference alone will not run. It is stated explicitly
+	// rather than inferred from Prerequisite being present, because a reader
+	// deciding whether to script the handoff needs one field to test.
+	Followable bool `json:"followable"`
+}
+
+// HandoffPrerequisite is a step the caller must take before the named command
+// will accept the call. It names the command and what that command produces.
+type HandoffPrerequisite struct {
+	// Command is the CLI command that produces what Command needs.
+	Command string `json:"command"`
+	// Produces is the argument or value the caller must take from it.
+	Produces string `json:"produces"`
+	// Why is the reason Command cannot supply it.
+	Why string `json:"why"`
 }
 
 // MappingsWithoutTable names a Mapping whose declared table the catalog did not
