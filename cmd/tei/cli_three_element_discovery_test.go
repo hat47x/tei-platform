@@ -39,7 +39,7 @@ func subcommandHelpFlagNames(t *testing.T, subcommand string) []string {
 func dispatchedSubcommandNames() []string {
 	return []string{
 		"validate", "crud", "crud-snapshot", "crud-cell", "cross-reference",
-		"diff", "merge", "history", "rea-intake", "rea-candidates", "rea-compare",
+		"diff", "impact", "merge", "history", "rea-intake", "rea-candidates", "rea-compare",
 	}
 }
 
@@ -171,6 +171,7 @@ func TestAdvertisedSubcommandOutputsAreTheDocumentedVersions(t *testing.T) {
 		"crud-cell":       "tei.cli.three-element.crud-cell/v0",
 		"cross-reference": "tei.cli.three-element.cross-reference/v0",
 		"diff":            "tei.cli.three-element.diff/v0",
+		"impact":          "tei.cli.three-element.impact/v0",
 		"merge":           "tei.cli.three-element.merge/v0",
 		"history":         "tei.cli.three-element.history/v0",
 		"rea-intake":      "tei.cli.three-element.rea-intake/v0",

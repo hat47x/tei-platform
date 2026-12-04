@@ -40,6 +40,10 @@ var selfModelWrapperFields = map[string]map[string]string{
 		"structuralOk":       "the CLI wrapper's structural verdict from the same snapshot",
 		"crudConflictStatus": "the CLI wrapper's CRUD conflict verdict from the same snapshot",
 	},
+	// impact carries the same structural verdict beside the projection.
+	"ImpactAnalysis": {
+		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -70,14 +74,17 @@ var selfModelTypes = map[string]any{
 	"MergeConflict":   threeelement.MergeConflict{},
 	"MergeResolution": threeelement.MergeResolution{},
 	// The history response types are reachable in CLI output under `history`.
-	"History":                        threeelement.History{},
-	"HistoryEvent":                   threeelement.HistoryEvent{},
-	"HistoryRevision":                threeelement.HistoryRevision{},
-	"HistoryAmbiguity":               threeelement.HistoryAmbiguity{},
-	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
-	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
-	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},
-	"CRUDCellOrigin":                 threeelement.CRUDCellOrigin{},
+	"History":                threeelement.History{},
+	"HistoryEvent":           threeelement.HistoryEvent{},
+	"HistoryRevision":        threeelement.HistoryRevision{},
+	"HistoryAmbiguity":       threeelement.HistoryAmbiguity{},
+	"CRUDSnapshotProjection": threeelement.CRUDSnapshotProjection{},
+	"CRUDCellInspection":     threeelement.CRUDCellInspection{},
+	"CRUDFactOccurrence":     threeelement.CRUDFactOccurrence{},
+	"CRUDCellOrigin":         threeelement.CRUDCellOrigin{},
+	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
+	// the structural verdict, the same way the CRUD projections add theirs.
+	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
 	"BusinessFunctionCrossReference": threeelement.BusinessFunctionCrossReference{},
 	"FunctionDataCrossReference":     threeelement.FunctionDataCrossReference{},
 	"BusinessDataCrossReference":     threeelement.BusinessDataCrossReference{},
