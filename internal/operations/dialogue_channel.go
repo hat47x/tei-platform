@@ -276,7 +276,7 @@ func dialogueProjections(channel DialogueChannel) []ChannelProjection {
 		Channel: dialogueChannelHTTPAPI,
 		Name:    channel.Operation,
 		Support: dialogueChannelDerived,
-		Reason:  "the HTTP route and method are not decided (ADR-0048 §7); the operation ID is the shared name",
+		Reason:  "the request and response schemas are derived by `tei operation-api`; the route and method are not, and both projections say so rather than inventing an endpoint",
 	}
 	natural := ChannelProjection{
 		Channel:       dialogueChannelNatural,

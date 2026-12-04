@@ -1027,7 +1027,7 @@ func main() {
 		}
 		return
 	case "rule-constraint-plan":
-		if err := runRuleConstraintPlanCommand(*workspacePath, *artifactOutDir); err != nil {
+		if err := runRuleConstraintPlanCommand(*workspacePath, *desiredSchemaFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -1052,6 +1052,12 @@ func main() {
 		return
 	case "operation-dialogue":
 		if err := runOperationDialogueCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-dialogue-index":
+		if err := runOperationDialogueIndexCommand(*workspacePath, *applicationID, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

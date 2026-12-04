@@ -1,0 +1,6 @@
+namespace change_me
+
+data Note {
+    attribute noteId type std.identifier
+    attribute body type std.text
+}

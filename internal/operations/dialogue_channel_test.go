@@ -322,3 +322,42 @@ func TestTheCLIProjectionDoesNotPretendTheSlotNamesAreInputNames(t *testing.T) {
 		t.Fatalf("the channel does not state the CLI naming gap: %v", channel.AuthorityLimits)
 	}
 }
+
+// TestTheHTTPChannelPointsAtTheDerivedAPISchemas pins the link between the two
+// projections of one contract: the dialogue channel's http-api entry says the
+// request and response schemas ARE derived (by `tei operation-api`) while the
+// route is not. Saying only "the route is undecided" would hide that an external
+// client generator already has schemas to consume.
+func TestTheHTTPChannelPointsAtTheDerivedAPISchemas(t *testing.T) {
+	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	var httpAPI ChannelProjection
+	for _, projection := range channel.Projections {
+		if projection.Channel == "http-api" {
+			httpAPI = projection
+		}
+	}
+	if httpAPI.Support != "derived" {
+		t.Fatalf("http-api=%+v", httpAPI)
+	}
+	if !dialogueContains(httpAPI.Reason, "operation-api") {
+		t.Fatalf("http-api reason %q does not point at the derived schemas", httpAPI.Reason)
+	}
+	if !dialogueContains(httpAPI.Reason, "route") {
+		t.Fatalf("http-api reason %q does not keep the route gap visible", httpAPI.Reason)
+	}
+	// The API projection exists and publishes the same operation ID, so the two
+	// read models name the same thing.
+	api, err := BuildOperationAPI(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the operation API: %v", err)
+	}
+	if api.Operation != channel.Operation {
+		t.Fatalf("operation-api names %q, the channel names %q", api.Operation, channel.Operation)
+	}
+	if api.Effect != "read-only" {
+		t.Fatalf("operation-api effect=%q", api.Effect)
+	}
+}
