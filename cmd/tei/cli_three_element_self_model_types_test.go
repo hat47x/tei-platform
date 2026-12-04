@@ -44,6 +44,10 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"ImpactAnalysis": {
 		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
 	},
+	// the obligations report carries it too.
+	"ObligationReport": {
+		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -62,6 +66,7 @@ var selfModelTypes = map[string]any{
 	"Diagnostic":        threeelement.Diagnostic{},
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
+	"CRUDGapProjection": threeelement.CRUDGapProjection{},
 	"DiffResult":        threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
@@ -79,9 +84,20 @@ var selfModelTypes = map[string]any{
 	"MergeReview":       threeelement.MergeReview{},
 	"ReviewDecision":    threeelement.ReviewDecision{},
 	"ExtraDecision":     threeelement.ExtraDecision{},
+	// The claim-check response types are reachable under `claims`.
+	"ClaimReport":   threeelement.ClaimReport{},
+	"EditScope":     threeelement.EditScope{},
+	"Claim":         threeelement.Claim{},
+	"ClaimConflict": threeelement.ClaimConflict{},
 	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
+	"Obligation":                     threeelement.Obligation{},
+	"ObligationReport":               threeelement.ObligationReport{},
+	"History":                        threeelement.History{},
+	"HistoryRevision":                threeelement.HistoryRevision{},
+	"HistoryEvent":                   threeelement.HistoryEvent{},
+	"HistoryAmbiguity":               threeelement.HistoryAmbiguity{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
 	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
 	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},

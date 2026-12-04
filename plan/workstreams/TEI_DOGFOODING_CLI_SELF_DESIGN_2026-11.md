@@ -5321,3 +5321,314 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「緑になる試験」が「何を保証するか」を変異試験で確かめた回**である。**M1（削除）は捉えるが M2（到達不能化）は捉えない**という非対称を実測で示した。
 
 **緑は主張である。** 「緑になった」と「保証したいことが保証された」は別であり、**その差は変異試験でしか見えない。** 私は #6804 の honest な「未確認」節を評価しつつ、**緑によってその但し書きが消えること**を問題として指摘した。
+
+## 145. 第145ラウンド（2026-12-04）: 私の PR を長く止めていた main の赤が解消され、7つの PR すべてが緑へ向かった
+
+私の PR が長く `repository-health` で赤かった。原因は main の `TestExportedStringConstantsHaveATestOrAnEntry`（6つの定数が未被覆）で、**別セッションの #6981 が対応中**だったため私は着手しなかった（第142ラウンド）。**その #6981 が長く OPEN のままだったので、状況を測り直した。** 生出力は[第145ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND145_BLOCKER_CLEARED_2026-12-04/README.md)にある。
+
+### 実測: main の赤は解消されていた
+
+```text
+$ go test ./tools/repository-plan-check -run TestExportedStringConstantsHaveATestOrAnEntry
+ok  	tei/tools/repository-plan-check	4.527s
+```
+
+**6つの定数すべてが試験から言及されている。** 別の修正が main に入った。
+
+**#6981 は廃止状態だった**: `createdAt == updatedAt`（作成時から未更新）、`mergeable=CONFLICTING`、**6チェック失敗**。**私は「任せた」まま何ラウンドも待ったが、相手は動いていなかった。**
+
+### 7つの PR をすべて main へ追随させた
+
+| worktree | ブランチ | behind（前） | 結果 |
+| --- | --- | --- | --- |
+| `r154fix-wt` | `fix/crud-gaps-never-null` | 5 | conflict なし |
+| `r153-wt` | `docs/round143-graph-degrees-direction` | 7 | conflict なし |
+| `r152-wt` | `docs/round142-red-is-constants` | 9 | conflict なし |
+| `r151-wt` | `docs/round141-plugins-md-verified` | 7 | conflict なし |
+| `r150-wt` | `docs/round140-plain-contract` | 7 | conflict なし |
+| `r149-wt` | `docs/round139-adoption-converged` | 7 | conflict なし |
+
+**最初は4つだけ同期し、`r151-wt`/`r150-wt`/`r149-wt` を忘れた。** そのため #6993・#6985・#6980 だけが古い head のまま赤く残った。**測り直して気づき、3つを追加で同期した。**
+
+### 実測（同期後）
+
+```text
+$ go test ./tools/repository-plan-check     # r154fix-wt にて
+ok  	tei/tools/repository-plan-check	42.902s
+```
+
+**plan-check が完全に緑になった。** `crud-gaps` の修正試験も ok。
+
+### CI
+
+| PR | 状態 |
+| --- | --- |
+| #7005（`crud-gaps` 修正） | 4 pass / 4 pending / **0 fail** |
+| #7010・#6996・#6985 | 1 pass / 1 pending / **0 fail** |
+| #7000・#6993・#6980 | 0 pass / 2 pending / **0 fail** |
+
+**失敗が1つも無い。**
+
+### 教訓
+
+**「別セッションが対応中だから任せる」は、その PR が動いている間だけ正しい。** #6981 は作成時から一度も更新されず、CONFLICTING のまま6チェック失敗で止まっていた。**「任せた相手が止まっていないか」を定期的に測る必要がある**（`createdAt == updatedAt` がその徴候）。
+
+**そして、同期を一度にやったつもりで3つの worktree を飛ばした。** 「7つの PR」を「4つ」と数え間違えたのは、**worktree の一覧を数えずに記憶で列挙した**ためである。**対象の一覧は毎回、機械的に列挙する。**
+## 144. 第144ラウンド（2026-12-04）: `three-element validate` が4欄を null で返し、`errorCount: 0` と矛盾する
+前ラウンド（[#7003](https://github.com/hat47x/tei-platform/issues/7003)）で `crud-gaps` の `gaps: null` を見つけた。**同じ型の欠陥が他の投影にもあるかを機械的に走査した。** 起票: [#7007](https://github.com/hat47x/tei-platform/issues/7007)。生出力は[第144ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND144_VALIDATE_NULL_ARRAYS_2026-12-04/README.md)にある。
+### 走査結果: three-element の11サブコマンド
+| サブコマンド | exit | null 配列 |
+| --- | --- | --- |
+| **`validate`** | 0 | **`diagnostics`・`unusedData`・`unreferencedFunctions`・`missingBusinessMapping` の4つ** |
+| `crud`・`crud-snapshot`・`cross-reference` | 0 | なし |
+| `crud-gaps` | 0 | `gaps`（**#7003 で修正中**） |
+| `crud-cell`・`diff`・`impact`・`merge`・`review-aggregate` | 2 | なし（**必須フラグをすべて名指し**） |
+**必須フラグはすべて名指しされた**（`crud-cell` は4つ、`diff` は2つ、`merge` は3つを列挙）。
+### `validate` の実測
+```text
+ok=true  errorCount=0  warningCount=0  infoCount=0
+NULL:  diagnostics / unusedData / unreferencedFunctions / missingBusinessMapping
+```
+**`errorCount: 0` と `diagnostics: null` が同居している。** 前者は「診断を数えた結果0件」、後者は「診断が無い（あるいは計算していない）」。**読者には区別できない。**
+`unusedData`・`unreferencedFunctions`・`missingBusinessMapping` も同じで、**3つは「これが空なら良い状態」という意味を持つ欄である。空と不明を取り違えると「問題なし」と誤読する。**
+### 同じ repository の中に、明示された原則がある
+`cmd/tei/cli_business_procedure_test.go:158`:
+```go
+t.Fatal("diagnostics is null; a reader cannot tell 'none' from 'absent'")
+```
+**「null だと読者は `none` と `absent` を区別できない」と、その試験は明言している。この repository は、この性質を既に欠陥として認識している。**
+### 他の投影は null を返さない（実測）
+```text
+workspace-files 0 / source-index 0 / requirements 0 / recipes 0
+```
+**4つとも null 配列を1つも出さない。`three-element validate` だけが4つ出している。**
+### 原因（推定）
+`internal/threeelement/validate.go:81-84` の4つのスライスに `omitempty` が無く、`buildReport`（`:203-205`）が `model.UnusedData()` 等の戻り値をそのまま代入している。**それらが「該当なし」のとき nil を返す**ため marshal で `null` になる。**同じパッケージの `crud_gaps.go:17` には「`Gaps` は決して null でない」と明記されており、パッケージ内で扱いが揃っていない。**
+### 提案（issue に記載）
+**4つの欄を「該当なし」のときに空スライスで返す**（`crud_gaps` と同じ方針へ揃える）。**この性質を試験で固定する。**
+**さらに、repository 全体で「投影の配列欄に null を出さない」検査を1つ置くことを提案した。** 今は4つの投影を手で測って差を見つけたが、**同じ差は他の投影にもあり得る。**
+## 141. 第141ラウンド（2026-12-04）: #6948 の文字化け修復を実測で検証し、直っていない前提の発見を1つ記録した
+私が起票した [#6948](https://github.com/hat47x/tei-platform/issues/6948) は既に close されていた。**「close されている」と「直っている」は別なので、実測で確かめた。** 生出力は[第141ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND141_PLUGINS_MD_REPAIR_VERIFIED_2026-12-04/README.md)にある。
+### 実測: 修復は完了している
+| 項目 | 壊れた版（`6b029b3f3`） | 修復後（`HEAD`） |
+| --- | --- | --- |
+| U+FFFD の数 | **7734** | **0** |
+| U+FFFD を含む行 | 166 | **0** |
+| 半角カナ | — | **0** |
+| CJK 文字 | — | **8445** |
+| UTF-8 として厳格に decode | — | **成功** |
+**読める日本語になっている。** 修復コミットは `d27c8ec94`。
+issue は「7682個・164行」と書いたが、私は壊れた版 `6b029b3f3` で **7734個・166行** を測った（issue は `5f6c6fd76` を測った）。**測った版が違うためで、issue の主張の方向は正しい。**
+### 記録だけ残す観測: `docs/plugins.md` に BOM がある
+**`docs/plugins.md` は UTF-8 BOM（`EF BB BF`）で始まる。`docs/*.md` の中で BOM を持つのはこの1ファイルだけ。**
+```python
+first line repr: '\ufeff# プラグインと配布一式'
+startswith "# ":      False
+startswith BOM + "# ": True
+```
+| 版 | 先頭3バイト | BOM |
+| --- | --- | --- |
+| `66aa7647d`（文字化け前の健全版） | `efbbbf` | **YES** |
+| `6b029b3f3`（壊れた版） | `efbbbf` | YES |
+| `d27c8ec94`（修復） | `efbbbf` | YES |
+**BOM は文字化けより前から在る。修復コミットが持ち込んだものではない。**
+| 影響 | 結果 |
+| --- | --- |
+| `tools/repository-plan-check` の doc 検査 | **ok** |
+| 見出しの認識 | **H1 が `"# "` で始まらない** |
+| 他ファイルとの一貫性 | **`docs/` で唯一 BOM を持つ** |
+**この観測は起票しない**（第124ラウンドの `release-graph` の bare JSON と同じ扱い）。理由:
+1. **pre-existing であり、私のラウンドが作った回帰ではない。**
+2. **壊れている検査が今は無い。**
+3. **「将来の検査が壊れ得る」だけでは、起票の優先度を正当化できない。**
+**記録として残すのは、次に「H1 が `# ` で始まる」検査を書く人が、この1ファイルで詰まらないようにするためである。**
+## 146. 第146ラウンド（2026-12-04）: 私の8つの PR を赤くしているのは `tei-studio` の未分類の公開メソッドだった
+前ラウンドで「main の `TestExportedStringConstantsHaveATestOrAnEntry` が解消し、7つの PR から失敗が消えた」と記録した。**その後の CI settle で8つすべてが `repository-health` で失敗したため、原因を測り直した。** 起票: [#7024](https://github.com/hat47x/tei-platform/issues/7024)。生出力は[第146ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND146_STUDIO_BRIDGE_UNCLASSIFIED_2026-12-04/README.md)にある。
+### 実測: 赤の正体は `tei-studio` の3試験
+```text
+--- FAIL: TestStudioReadmeBridgeMethodCountMatchesTheService
+    README.md says 19 StudioBridge methods and main.go declares 20 ([... SettingsProjection ...])
+--- FAIL: TestNormalStudioBridgeUsesHostSelectedLocalInspector
+    Studio Bridge exported surface changed
+--- FAIL: TestServerBridgeExportedMethodInventoryRequiresReview
+    new Wails Server exported method "SettingsProjection" has no exposure classification;
+      review before adding it to the shared-host surface
+```
+**`repository-health` の6ステージは PASS。落ちたのは `nested Go modules are declared and verified` の1ステージだけ。**
+### 前ラウンドの記録は誤りだった
+前ラウンドは「**失敗が1つも無い**」と書いた（`0 fail`）。**その時点では本当に pending だけで失敗が無かった。しかし settle 後に8つすべてが失敗した。**
+**原因の認識が誤っていたわけではない。「pending の間に『失敗が無い』と書いた」のが早すぎた。pending は「まだ判らない」であって「失敗しない」ではない。**
+### 私の変更とは無関係であることの確認
+| PR | 変更 |
+| --- | --- |
+| #7005 | `internal/threeelement/crud.go` の1行（`var gaps` → `gaps := []CRUDGap{}`） |
+| #7017・#7010・#7000・#6996・#6993・#6985・#6980 | docs のみ |
+**`cmd/tei-studio` を1行も触っていない。**
+### ローカルで再現できない理由
+`cmd/tei-studio` は**入れ子の Go module** であり、かつ **GUI のシステムライブラリを要する**:
+```text
+No package 'webkitgtk-6.0' found / Package 'gtk4' was not found
+Package 'libsoup-3.0' was not found / Package 'gio-unix-2.0' was not found
+FAIL	tei/cmd/tei-studio [build failed]
+```
+**したがって CI の値だけが根拠である。** この制約は記録に残す。
+### 起票
+[#7024](https://github.com/hat47x/tei-platform/issues/7024) に、3試験の実測・`SettingsProjection` が分類を持たないこと・README の数（19 対 20）・提案（分類へ登録／README 更新／`host_selected_test.go:34` を名指しへ強化）を書いた。
+**`server_bridge_surface_test.go:85` の `NOT PUBLIC-QUALIFIED`（`ExecuteCommand` 系・`OpenShoDocument`・`ResumeShoDocument`・`PlanCommand`）は `SettingsProjection` とは別の、既存の指摘である**ことも区別して書いた。
+## 142. 第142ラウンド（2026-12-04）: 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった
+私の3つの docs PR（[#6980](https://github.com/hat47x/tei-platform/pull/6980)・[#6985](https://github.com/hat47x/tei-platform/pull/6985)・[#6993](https://github.com/hat47x/tei-platform/pull/6993)）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。** 生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
+### main も同じテストで赤い
+```text
+$ go test ./tools/repository-plan-check     # clean main を detach して実行
+--- FAIL: TestExportedStringConstantsHaveATestOrAnEntry (2.34s)
+```
+### 失敗の中身は6つの定数
+CI の `repository-health` ログ（run `47338249929`）:
+```text
+internal/settingsenv/resolve.go/FailureDuplicate is a declared word that no test mentions
+internal/settingsenv/resolve.go/FailureMissingRequired ...
+internal/settingsenv/resolve.go/FailureSecretStatedNonSecretly ...
+internal/settingsenv/resolve.go/FailureUndeclared ...
+internal/syntax/message_table_authoring.go/MessageColumnKind ...
+internal/syntax/message_table_authoring.go/MessageColumnText ...
+```
+**計測値: `declared word that no test mentions` 6件、`has no test that mentions it`（診断コード側）0件。**
+### #6981 の差分と完全一致
+[#6981](https://github.com/hat47x/tei-platform/pull/6981)（"main で未カバーだった設定の失敗語彙とメッセージ列の語を、生成されることごと固定する"）の差分が名指す6つは、**CI が挙げた6つと1件も違わない。** **別セッションが既に対応中の同じ欠陥である。**
+### 判断: 同じ作業をしない
+1. **失敗の中身が完全一致している**（6対6）。
+2. **#6981 は OPEN で、既にその6つを固定する試験を書いている。**
+3. **同じ欠陥に2つの PR を出すと、片方が conflict し、片方が close される**（#6781 と #6800 で実際に起きた）。
+**代わりに、3つの docs PR を main に追随させ、`repository-health` 以外が緑であることを確認した。**
+### 3つの PR を同期した
+| PR | 内容 | 同期 | リンク検査 |
+| --- | --- | --- | --- |
+| #6980 | 第139ラウンド（収束の記録） | **conflict なし** | ok / ok |
+| #6985 | 第140ラウンド（3つの契約の形） | **conflict なし** | ok / ok |
+| #6993 | 第141ラウンド（#6948 の修復検証） | **conflict なし** | ok / ok |
+**3つとも2コミット後ろだったが conflict なく取り込めた。** docs のみなので索引行が互いに離れており衝突しない。**CI は3つとも 1 pass / 1 pending**（pending が `repository-health`。#6981 が入るまで赤）。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### NOT RUN
+
+- マージ（CI が pending のため本ラウンドでは行わない）。
+- #6981 の扱い（放棄された PR の close は Owner 判断）。
+- BOM を除去した場合に既存の検査が全て通るかの検証（**除去はしていない**）。
+- 修復コミットの再発防止検査が BOM も見るか（**見ていないことを確認済み**）。
+- 修正と再検証（本ラウンドは起票のみ）。
+- ローカルでの `cmd/tei-studio` 試験（**GUI ライブラリ不足で不可**）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+
+### 位置付け
+
+**「任せた相手が止まっていないかを測り直した回**である。**#6981 は放棄されており、別の修正が main に入って赤は解消していた。**
+
+**そして「同期した」と思い込んだ対象を数え間違えた。** 記憶で列挙すると抜ける。**worktree は `ls` で、PR は `gh pr list` で、毎回機械的に列挙する。**
+**「1つ見つけた欠陥の型を、他の面へ広げて測った回**である。#7003 の `gaps: null` を機械的な走査に変えたら、`validate` に4欄の null と `errorCount: 0` の矛盾が出た。
+**そして、その原則を repository 自身が既に書いていた**（`cli_business_procedure_test.go:158` の「null だと none と absent を区別できない」）。**欠陥は「知られていない」のではなく、「1箇所だけ守られていない」** —— 第123ラウンドの `rea-compare` と同じ形である。
+**「他の面は規則を守っているのに、1面だけ外れている」は、規則の存在を確かめた上で差分を測ることで見つかる。**
+**「close されている」と「直っている」は別なので、実測で確かめた回**である。**修復は完了していた。**
+**そして「直っている」の中に、直っていない前提（BOM）が1つ残っていた。ただしそれは文字化けとは無関係で、pre-existing であり、今は壊れる検査が無い。起票しない判断と、記録する判断を分けた。**
+**「見つけたものは全部起票する」は規律ではない。** 起票の閾値は「今、誰かが困っているか」または「将来の作業を確実に妨げるか」である。
+**「pending を『失敗が無い』と読んだ」のが誤りだった回**である。前ラウンドは `0 fail` を見て「緑へ向かった」と書いたが、**pending は未確定であって成功ではない。**
+**第131ラウンドで「`ok:true` は成功とは限らない」を学び、第140ラウンドで「形が違う＝欠陥とは限らない」を学び、今回は「pending は成功とは限らない」** —— **同じ形の誤りを3度繰り返している。** 共通する教訓は **「観測した状態が、期待する状態と同じ名前でも中身が違う」**。
+## 147. 第147ラウンド（2026-12-05）: 8つの docs PR の conflict を解消し、その途中で「main の版を採ると自分の本文が消える」ことを実測した
+第147ラウンドで「8つの docs PR が main の51コミットと conflict。次ラウンドで解消する」と記録した。**その解消を実行した。** 生出力は[第148ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND148_CONFLICT_RESOLUTION_LOST_TEXT_2026-12-05/README.md)にある。
+### 実測: main に載っている私の記録はごく一部
+| ラウンド | main の evidence ディレクトリ |
+| --- | --- |
+| 139〜144 | **0** |
+| 145 | 1 |
+| 146・147 | **0** |
+**plan のセクション番号も `132`・`133`・`134`・`136`・`137`・`145` のみ。8つの docs PR が未着のため、私の記録の大半は main に存在しない。**
+### conflict の解消（#7026 で実行）
+```bash
+git merge --no-edit origin/main       # conflict: plan/evidence/README.md と plan/workstreams/...
+git checkout --theirs <両ファイル>      # main の版を採る
+# → 自分の本文を再追加
+```
+**`git checkout --theirs` で main の版を採ると、私の本文が丸ごと消えた。**
+```text
+=== my plan section 146 text still in the file? ===
+  occurrences: 0
+```
+**当然である。`--theirs` はファイル全体を main の版で置き換えるので、私が加えたセクションも索引行も失われる。conflict の「自分の追加分」だけを残す機能ではない。**
+### 再追加
+**plan のセクション番号を機械的に調べ**（`## N.` を正規表現で拾い最大値を取る）、**145 の次である 146 として再追加した。** 索引行も再追加した。
+### 結果
+```text
+=== my diff vs main ===
+  5 files changed, 165 insertions(+)
+  behind=0, conflict=0
+TestMarkdownRelativeLinksResolve            ok
+TestReadmeLinksResolveToSomethingThatExists ok
+```
+**docs のみ、165行追加、conflict なし。**
+### 教訓
+**`git checkout --theirs` は「conflict を解決する」ではなく「相手の版で置き換える」である。** 自分が加えた行は失われる。
+**失った後に「本文が消えた」ことを測った**（`grep -c` が 0）ので、**再追加できた。** 測らずに commit していたら、**記録の本文が無いのに索引行だけある PR** ができていた。
+**そして、計画のセクション番号を機械的に求めた。** 記憶で「146 のはず」と決めると、main が先に 146 を使っていた場合に重複する。
+### 委任
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+### NOT RUN
+- 残り7つの docs PR（#6980・#6985・#6993・#6996・#7000・#7010・#7039）の conflict 解消（**本ラウンドでは #7026 のみ**）。
+- `cmd/tei-studio` のローカル試験（**GUI ライブラリ不足で不可**）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+### 位置付け
+**「conflict の解消は、本文を失う操作であり得る」ことを実測した回**である。
+**`--theirs` は解決ではなく置換である。** そして**失ったことを測ったから復旧できた。** **測らずに commit すれば、索引行だけあって本文が無い PR ができていた** —— それは `TestReadmeLinksResolveToSomethingThatExists` を通り、**読者だけが困る**種類の壊れ方である。
+[#7003](https://github.com/hat47x/tei-platform/issues/7003)（`crud-gaps` の `gaps: null`）と [#7024](https://github.com/hat47x/tei-platform/issues/7024)（`tei-studio` の未分類 `SettingsProjection`）の**現在の状態を main で実測した。** 生出力は[第147ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND147_BOTH_FIXES_LANDED_2026-12-05/README.md)にある。
+### #7003 は解消していた（PR #7005 で merge）
+```text
+$ tei adoption-plan -workspace reference/workspace
+  {"ok":false,"error":{"code":"INVALID_ARGUMENT",
+                       "message":"adoption-plan requires -workspace and -observed"}}
+```
+**「unsupported command adoption-plan」は返らない。** 修正は **`4a4285c0f`** で、**commit message が私の診断とほぼ同じ内容**だった:
+> adoption-plan は isResultEnvelopeCommand に含まれるため、共有ルータ resultCommandJSON が先に受け取り、その switch が adoption-plan を知らないので `unsupported command adoption-plan` を返していた。単体試験は adoptionPlanJSON を直接呼ぶので緑のままだった。
+### main の修正の方が強かった点
+| | 私の PR #6972 | main `4a4285c0f` |
+| --- | --- | --- |
+| dispatch を前に移す | ✓ | ✓ |
+| 実バイナリ起動の回帰試験 | ✓ 3件 | ✓ 3件 |
+| **負の対照（修正を戻すと落ちる）** | 変異試験で確認 | **commit message に明記され実測** |
+| **副産物** | — | **fixture の Workspace が不正（`PERSISTENCE_UNDECLARED_SEMANTIC_DEPENDENCY`）で `workspace.Load` が検証しないため単体試験では見えなかった。2つの fixture を修正** |
+**私は #6972 を close し、#6814 も close した**（main の修正で解消済みのため）。
+### 私の側の学び
+1. **同じ欠陥に独立に到達した。** 32コマンドの総なめ（私）と main 側の別経路。**診断が一致したことは、原因の理解が正しかったことの裏付け**である。
+2. **私の最初の修正（一覧から外す）は誤りだった。** `-json` が壊れることを既存の `TestEveryAdvertisedSchemaVersionIsTheEmittedOne` が捕まえた。**正しい修正に辿り着くには、その失敗が必要だった。**
+3. **「変異が当たらないとき」の切り分け。** 私の最初の変異は構文エラーで壊れていた。`git show HEAD:<file>` で出荷時そのままに戻すのが確実である。
+### 併せて確認した現状
+| 項目 | 状態 |
+| --- | --- |
+| #6758（saveunit 28件未被覆） | **CLOSED**・main で uncovered 0 |
+| #6804（テキスト検索の試験） | **CLOSED**（main は実際にコード経路を呼ぶ試験を採用。`os.ReadFile` を使う試験は無い） |
+| #6810・#6805 | **MERGED** |
+| #6814 | **CLOSED** |
+**main の saveunit 試験は `os.ReadFile` を使わず、実際に `validatePostgresMapping` 等を呼んでいる**（`postgres_codes_test.go` の SAVE_PG 出現18回・`os.ReadFile` 0回）。**第136ラウンドで指摘した「テキスト検索は到達可能性を保証しない」が、最終的に正しい方向へ落ちたことの確認**である。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### NOT RUN
+
+- マージ（CI が pending のため本ラウンドでは行わない）。
+- #6981 の扱い（放棄された PR の close は Owner 判断）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+
+### 位置付け
+
+**「任せた相手が止まっていないかを測り直した回**である。**#6981 は放棄されており、別の修正が main に入って赤は解消していた。**
+
+**そして「同期した」と思い込んだ対象を数え間違えた。** 記憶で列挙すると抜ける。**worktree は `ls` で、PR は `gh pr list` で、毎回機械的に列挙する。**
+**「自分の修正が不要になった」ことを、自分の側から実測して認めた回**である。conflict を解消する前に「main が既に直していないか」を測ったのが正解だった。**測らずに conflict を解消していたら、同じ修正を二重に積み、main の優れた負の対照と fixture 修正を壊す危険があった。**
+**重複は失敗ではない。** 独立に同じ診断へ到達したこと自体が裏付けであり、**どちらが優れているかを比べて劣った方を引っ込める**のが正しい振る舞いである。
+**「自分の PR が不要になったことを、main の実測で確認して引っ込めた回**である。#7028 の close は正しい判断だった。
+**そして、私の指摘の1つ（README が 19）は誤りだった。** CI のエラーメッセージを現在の状態として読んだのが原因である。**エラーメッセージは「その run の時点」を語る。**
+**並行作業で負けた理由も明確だった。範囲の広さである。** #7029 は4台帳を一度に見ており、私は2台帳だけを見て「これで足りる」と判断した。
+**「赤い中身が何かを読んでから、直すかどうかを決めた回**である。**6対6の完全一致を確認したので、同じ作業をしなかった。**
+**赤いことを「自分の責任」とも「main の責任」とも決め込まず、失敗の中身（6つの定数名）まで読んだのが要点である。** 「main で赤いから放置」では #6981 が入った後に私の PR が緑になるのを待つだけで終わる。**「中身が同じだから任せる」は、相手が既に動いていることを確認した上での判断である。**

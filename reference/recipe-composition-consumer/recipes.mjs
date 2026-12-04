@@ -73,6 +73,10 @@ function readUnreached(entry, where) {
   if (!isObject(entry)) fail(where + " must be an object");
   const reason = requireText(entry.reason, where + ".reason");
   if (!REASONS.has(reason)) fail(where + ".reason is not a known stop reason: " + reason);
+  // The application is part of an entry's identity: proposals name the entries
+  // they clear as application/pattern, so an entry without one could not be
+  // matched to the declaration that would clear it.
+  requireText(entry.application, where + ".application");
   requireText(entry.pattern, where + ".pattern");
   requireText(entry.kind, where + ".kind");
   requireText(entry.detail, where + ".detail");
@@ -84,6 +88,7 @@ function readUnreached(entry, where) {
     fail(where + " has no next proposal for a followable reason " + reason);
   }
   return {
+    application: entry.application ?? "",
     pattern: entry.pattern,
     reason,
     subject: entry.subject ?? "",
@@ -166,8 +171,54 @@ export function projectRecipes(envelope) {
     fail("result.authorityLimits does not state that the projection is not execution authority");
   }
 
+  // The report-level proposals, grouped by the declaration they name. A
+  // consumer that counted `unreached` as the remaining work would overstate it:
+  // one declaration can clear entries in several Applications. The CLI already
+  // grouped them; this reads and checks the grouping rather than forming a
+  // second one.
+  const proposals = requireArray(result.proposals ?? [], "result.proposals").map((entry, i) => {
+    const where = "result.proposals[" + i + "]";
+    if (!isObject(entry)) fail(where + " must be an object");
+    if (!NEXT_KINDS.has(entry.kind)) fail(where + ".kind is not a known declaration kind: " + entry.kind);
+    requireText(entry.subject, where + ".subject");
+    const clears = requireArray(entry.clears, where + ".clears");
+    for (const value of clears) requireText(value, where + ".clears[]");
+    if (clears.length === 0) fail(where + " clears no unreached declaration; a proposal that buys nothing is not work");
+    const applications = requireArray(entry.applications, where + ".applications");
+    for (const value of applications) requireText(value, where + ".applications[]");
+    if (entry.where !== undefined && typeof entry.where !== "string") {
+      fail(where + ".where must be a string when present");
+    }
+    return {
+      kind: entry.kind,
+      subject: entry.subject,
+      where: entry.where ?? "",
+      elements: (entry.elements ?? []).slice(),
+      clears: [...clears].sort(),
+      applications: [...applications],
+      detail: entry.detail ?? "",
+    };
+  });
+
+  // Every proposal must be reachable from at least one unreached entry, and
+  // every followable entry must be covered by exactly one proposal. A mismatch
+  // means the grouping lost or duplicated a declaration.
+  const clearedOnce = new Map();
+  for (const proposal of proposals) {
+    for (const target of proposal.clears) {
+      clearedOnce.set(target, (clearedOnce.get(target) ?? 0) + 1);
+    }
+  }
+  for (const u of unreached.filter(entry => entry.next !== null)) {
+    // The proposal's `clears` uses application/pattern.
+    const target = u.application + "/" + u.pattern;
+    const times = clearedOnce.get(target) ?? 0;
+    if (times !== 1) {
+      fail("unreached " + target + " is cleared by " + times + " proposals, want exactly 1");
+    }
+  }
+
   const byData = new Map(compositions.map(c => [c.data, c]));
-  const followable = unreached.filter(u => u.next !== null);
   return {
     schemaVersion: result.schemaVersion,
     application: result.application ?? "",
@@ -177,14 +228,14 @@ export function projectRecipes(envelope) {
     compositions,
     unreached,
     byData,
-    // The single question a designer asks of this projection: for each
-    // declaration that reached nothing, what one declaration moves it forward.
-    proposals: followable.map(u => ({pattern: u.pattern, ...u.next})),
+    // What a designer acts on: the distinct declarations to write.
+    proposals,
     summary: {
       compositions: compositions.length,
       usable: compositions.filter(c => c.state === "usable").length,
       unreached: unreached.length,
-      followable: followable.length,
+      // Distinct declarations, not entries: this is the remaining work.
+      proposals: proposals.length,
     },
     authorityLimits: [...limits],
   };

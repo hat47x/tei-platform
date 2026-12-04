@@ -1,0 +1,252 @@
+package studiohost
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"tei/internal/core"
+	"tei/internal/driver"
+	"tei/internal/operations"
+	"tei/internal/semantic/capabilityinvoke"
+	"tei/internal/workspace"
+)
+
+// This file is the Studio's execution entrance for a DERIVED write operation.
+//
+// Every other Studio entrance in this package is a read projection; the
+// command entrances run a Pattern's capability. This one is different: it takes
+// the operation ID the surface derived, reads the binding that derivation named,
+// and invokes that capability through the existing driver chain. No Pattern is
+// involved, because a derived operation has none - which is exactly the gap the
+// design record measured (plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md,
+// section "W5とW7の間に残る隙間").
+//
+// What this entrance does NOT do:
+//
+//   - It does not decide whether the write is allowed. The Host composes an
+//     ExecutionService or it does not; when it does not, this answer is a
+//     refusal, not a silent no-op.
+//   - It does not accept an operation the surface did not derive. The binding is
+//     read from the same derivation a reader saw, so a caller cannot name an
+//     operation the screen never showed.
+//   - It does not report a successful write as Meaning acceptance. The result
+//     says what the implementation answered; Owner acceptance and Grant stay
+//     with their owners.
+
+// ExecutionService is the host-composed capability that actually runs a write.
+//
+// It is an interface rather than a concrete adapter because the Host decides
+// which adapter serves which binding; the Studio must not import a database
+// driver and choose a provider itself. A Host that composes none answers
+// EXECUTION_UNSERVICEABLE, which is the honest state every unbound write is in.
+type ExecutionService interface {
+	// Invoke runs the capability the derived binding names and returns the
+	// business result. An execution error means the write did not complete and
+	// its effect is unknown to the service.
+	Invoke(ctx context.Context, applicationID, capabilityID core.CanonicalID, inputs map[string]any) (capabilityinvoke.BusinessResult, error)
+}
+
+// DerivedOperationRunResponse is the answer to one derived write.
+//
+// OK reports that the operation completed and answered. A business refusal
+// (duplicate, stale expected state, validation rejection) is a VALUE with an
+// outcome word, not a Failure: the operation ran and said no. Failure means it
+// did not run, or ran and could not be attributed.
+type DerivedOperationRunResponse struct {
+	OK      bool                      `json:"ok"`
+	Value   *DerivedOperationRunValue `json:"value,omitempty"`
+	Failure *Failure                  `json:"failure,omitempty"`
+}
+
+// DerivedOperationRunValue is what a completed derived write answered.
+type DerivedOperationRunValue struct {
+	// Operation is the derived operation ID the caller named, echoed so a
+	// caller can attribute the answer without re-deriving it.
+	Operation string `json:"operation"`
+	// Binding is the capability the derivation named. It is the identity the
+	// result belongs to; a screen shows it next to the outcome.
+	Binding string `json:"binding"`
+	// Outcome is the declared business word the capability answered with.
+	// It is not invented here: capabilityinvoke refuses an undeclared word, so
+	// a value that reaches this field is one the contract carries.
+	Outcome core.LocalName `json:"outcome"`
+	// Payload is the capability's own result payload, passed through unchanged.
+	Payload any `json:"payload,omitempty"`
+}
+
+// ExecuteDerivedOperation runs the write the derived surface named for one
+// operation of one application.
+//
+// The order of checks is deliberate. The workspace allowlist is checked first,
+// because it is the boundary every other entrance also respects. Then the write
+// service is resolved, so a Host that composes no writer does not pay for a
+// workspace load and cannot accidentally appear to have tried. Then the
+// operation must be one the surface derives: a caller cannot reach a capability
+// the screen never showed.
+func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) DerivedOperationRunResponse {
+	root, denied := h.workspace(workspaceID)
+	if denied != nil {
+		return DerivedOperationRunResponse{Failure: denied}
+	}
+	service, failure := h.executionFor(root)
+	if failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
+	}
+	trimmedApplication := strings.TrimSpace(applicationID)
+	trimmedOperation := strings.TrimSpace(operationID)
+	if trimmedApplication == "" || trimmedOperation == "" {
+		return DerivedOperationRunResponse{Failure: businessRejection(
+			"INVALID_ARGUMENT",
+			"running a derived operation requires both an application ID and an operation ID",
+		)}
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return DerivedOperationRunResponse{Failure: operationFailure(err)}
+	}
+
+	// The binding comes from the derivation a reader already saw. Reading it
+	// here rather than accepting a caller-supplied capability is what keeps the
+	// executed identity the same one the screen displayed.
+	surface := operations.DeriveOperationSurface(loaded.World, trimmedApplication)
+	var named *operations.Operation
+	for i := range surface.Operations {
+		if surface.Operations[i].ID == trimmedOperation {
+			named = &surface.Operations[i]
+			break
+		}
+	}
+	if named == nil {
+		return DerivedOperationRunResponse{Failure: businessRejection(
+			"OPERATION_NOT_DERIVED",
+			"the requested operation is not derived for this application",
+		)}
+	}
+	// A read never runs through this entrance: it declares no effect, and
+	// executing one would give a projection write authority it does not have.
+	// This check precedes the binding check because a read is refused for what
+	// it IS, not for lacking an executor - saying "unbound" would suggest that
+	// wiring one would make a projection runnable here.
+	if named.Kind == "list" || named.Kind == "read" {
+		return DerivedOperationRunResponse{Failure: businessRejection(
+			"OPERATION_NOT_WRITE",
+			"this entrance runs write operations only; a read is a projection",
+		)}
+	}
+	if named.Binding == "" {
+		// The surface says no executor exists for this operation. Reporting it
+		// as an execution failure would suggest the write was attempted; the
+		// honest answer is that nothing is wired.
+		return DerivedOperationRunResponse{Failure: businessRejection(
+			"OPERATION_UNBOUND",
+			"the derived operation declares no execution binding; no capability is wired to it",
+		)}
+	}
+
+	result, err := service.Invoke(
+		context.Background(),
+		core.CanonicalID(trimmedApplication),
+		core.CanonicalID(named.Binding),
+		stringMapToAny(inputs),
+	)
+	if err != nil {
+		// The service could not complete the invocation. Whether anything was
+		// applied is not decidable from here, so the failure says the effect is
+		// unknown instead of claiming nothing ran.
+		return DerivedOperationRunResponse{Failure: executionFailureFor(err)}
+	}
+	// The outcome word is the contract's, checked by capabilityinvoke. Passing
+	// it through unchanged is what lets a screen show the declared result
+	// rather than a second vocabulary this entrance invented.
+	return DerivedOperationRunResponse{OK: true, Value: &DerivedOperationRunValue{
+		Operation: named.ID,
+		Binding:   named.Binding,
+		Outcome:   result.Outcome,
+		Payload:   result.Payload,
+	}}
+}
+
+// Execution error code for this entrance. It is a technical failure with an
+// unknown effect, which is why it is not a business rejection.
+const derivedOperationExecutionFailureCode = "DERIVED_OPERATION_EXECUTION_FAILED"
+
+// executionFailureFor exists so the classification of this entrance's failures
+// is written once. The code is technical: the service started the work and
+// could not say how it ended.
+func executionFailureFor(err error) *Failure {
+	failure := &Failure{
+		Code:          derivedOperationExecutionFailureCode,
+		Stage:         "derived-operation",
+		Message:       err.Error(),
+		Kind:          "technical_failure",
+		Retryable:     "lookup_first",
+		EffectUnknown: true,
+	}
+	return failure
+}
+
+// executionFor resolves the write service for one trusted root.
+//
+// A per-root service in RootServices takes precedence over the host-level
+// ReadOnly.Execution: a Host that treats one workspace as writable and another
+// as read-only must not have a single composed writer reach the read-only one.
+// When neither is present the entrance answers EXECUTION_UNSERVICEABLE, which is
+// the honest state of a Studio build that was not given a database.
+func (h *ReadOnly) executionFor(root string) (ExecutionService, *Failure) {
+	if h.services != nil {
+		// A factory error is a failure to compose this root, not a refusal of the
+		// write: the Host said it serves this root and then could not. That is a
+		// technical failure, and the effect is known-empty because nothing ran.
+		services, err := h.services(root)
+		if err != nil {
+			return nil, commandFailure("root services could not be composed", "execution-composition", err.Error(), err)
+		}
+		if services.Execution != nil {
+			return services.Execution, nil
+		}
+	}
+	if h.Execution != nil {
+		return h.Execution, nil
+	}
+	return nil, businessRejection(
+		"EXECUTION_UNSERVICEABLE",
+		"this host composes no write execution service; a derived write cannot run here",
+	)
+}
+
+// stringMapToAny widens the string map a renderer can send into the
+// map[string]any a capability invocation takes. It is a widening, not a parse:
+// the entrance does not coerce "1" to a number, because doing so would let a
+// screen decide a value's type the model never stated.
+func stringMapToAny(values map[string]string) map[string]any {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(values))
+	for name, value := range values {
+		out[name] = value
+	}
+	return out
+}
+
+// DriverExecutionService adapts a driver.Resolver plus an adapter resolver into
+// the ExecutionService the Studio host composes. It is the one place that
+// connects the Studio to the existing execution chain, so the chain a CLI uses
+// and the chain a screen uses cannot drift.
+type DriverExecutionService struct {
+	Resolver driver.Resolver
+	Adapters driver.BindingAdapterResolver
+}
+
+// Invoke runs the capability through driver.Resolver.InvokeCapability.
+func (s DriverExecutionService) Invoke(ctx context.Context, applicationID, capabilityID core.CanonicalID, inputs map[string]any) (capabilityinvoke.BusinessResult, error) {
+	if s.Adapters == nil {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("no adapter resolver is composed for this host")
+	}
+	invocation, err := s.Resolver.InvokeCapability(ctx, applicationID, capabilityID, s.Adapters, inputs)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	return invocation.Result, nil
+}

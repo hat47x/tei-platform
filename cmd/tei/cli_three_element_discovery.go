@@ -71,6 +71,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.diff/v0",
 	},
 	{
+		Name:          "obligations",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.obligations/v0",
+	},
+	{
 		Name:          "impact",
 		RequiredFlags: []string{"model", "subject-id", "subject-kind"},
 		Output:        "tei.cli.three-element.impact/v0",
@@ -86,6 +91,17 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		RequiredFlags: []string{"merge"},
 		OptionalFlags: []string{"review"},
 		Output:        "tei.cli.three-element.review-aggregate/v0",
+	},
+	{
+		Name:          "history",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.history/v0",
+	},
+	{
+		Name:          "claims",
+		RequiredFlags: []string{"scope"},
+		OptionalFlags: []string{"merge"},
+		Output:        "tei.cli.three-element.claims/v0",
 	},
 	{
 		Name:                    "rea-intake",

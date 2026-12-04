@@ -54,6 +54,20 @@ type browseRead struct {
 	// rule about every row of a relation over a page of rows would answer
 	// about the page.
 	NotAsked map[string]string `json:"notAsked,omitempty"`
+	// RowsRead is how many rows the Query returned. It is the number the
+	// provider handed back on this one read, not the relation's row count.
+	RowsRead int `json:"rowsRead"`
+	// RowsPrinted is how many of those rows this report kept. RowsRead minus
+	// RowsPrinted is how many were seen and not printed.
+	RowsPrinted int `json:"rowsPrinted"`
+	// RowLimit is the cap that was in force, or 0 when the caller asked to
+	// keep every row. It is reported so that "printed == read" can be read
+	// against the cap that produced it.
+	RowLimit int `json:"rowLimit"`
+	// RowsOmitted is RowsRead - RowsPrinted. It exists as its own number so a
+	// reader does not have to subtract, and so a zero is a positive statement
+	// ("nothing was omitted") rather than a missing field.
+	RowsOmitted int `json:"rowsOmitted"`
 }
 
 // readBrowseRows runs one browse Pattern's Application Query against the
@@ -73,8 +87,12 @@ func readBrowseRows(
 	world ir.World,
 	appID, patternID, envID core.CanonicalID,
 	inputs map[string]string,
+	rowLimit int,
 	selections []validationeval.ImplementationSelection,
 ) (browseRead, error) {
+	if rowLimit < 0 {
+		return browseRead{}, fmt.Errorf("%w: -row-limit must not be negative", errViewEnvironmentInput)
+	}
 	resolver := driver.NewResolver(world)
 	resolved, err := resolver.ResolvePattern(appID, patternID)
 	if err != nil {
@@ -83,7 +101,7 @@ func readBrowseRows(
 	if resolved.Query == nil {
 		return browseRead{}, fmt.Errorf("browse Pattern %s has no resolved Query", patternID)
 	}
-	values, err := browseQueryInputValues(*resolved.Query, inputs)
+	values, err := browseQueryInputValues(world, *resolved.Query, inputs)
 	if err != nil {
 		return browseRead{}, fmt.Errorf("%w: %v", errViewEnvironmentInput, err)
 	}
@@ -170,10 +188,13 @@ func readBrowseRows(
 		KeyAttributes: keyAttributes,
 		Coverage:      string(validationeval.CoveragePartial),
 		CoverageWhy:   "a browse Query may restrict or limit the rows it returns; this read does not compare the Query's SQL with the relation storage, so it does not claim every row",
-		Rows:          make([]destinationRow, 0, len(rows)),
+		Rows:          make([]destinationRow, 0, browsePrintedCapacity(rowLimit, len(rows))),
 		PerRow:        map[string]map[string]string{},
+		RowsRead:      len(rows),
+		RowLimit:      rowLimit,
 	}
 	ids := make([]string, 0, len(rows))
+	printed := 0
 	for _, row := range rows {
 		key, err := environmentRowKeyValue(row.Attributes, keyAttributes)
 		if err != nil {
@@ -183,7 +204,16 @@ func readBrowseRows(
 			return browseRead{}, fmt.Errorf("the browse Query returned two rows with the key %s", key)
 		}
 		ids = append(ids, key)
+		// The answer maps need an entry for every observed row: a rule is
+		// decided per row, and dropping a row here would silently drop its
+		// answers from the count the rule path is about to check.
 		result.PerRow[key] = map[string]string{}
+		// Only the rows within the cap are kept for the report. A row beyond
+		// it was read and is counted, never reprinted.
+		if rowLimit > 0 && printed >= rowLimit {
+			continue
+		}
+		printed++
 		item := destinationRow{Key: key, Fields: map[string]destinationField{}}
 		for _, attribute := range resolved.Data.Attributes {
 			value, held := row.Attributes[attribute.ID]
@@ -198,6 +228,11 @@ func readBrowseRows(
 			item.Fields[string(attribute.ID)] = field
 		}
 		result.Rows = append(result.Rows, item)
+	}
+	result.RowsPrinted = len(result.Rows)
+	result.RowsOmitted = result.RowsRead - result.RowsPrinted
+	if result.RowsOmitted < 0 {
+		return browseRead{}, fmt.Errorf("the browse read printed more rows than it read")
 	}
 	for _, rule := range rules {
 		// A rule is asked only when it speaks about the rows this read
@@ -272,45 +307,6 @@ func browseRelation(data semantic.Data) semantic.Relation {
 	}
 }
 
-// ruleNotAskedReason says why a rule is not asked of the rows a read returned,
-// or "" when it can be asked. reader names the kind of read ("browse" or
-// "header-detail") for the reason text.
-//
-// The reader refuses a rule whose attribute is not an item of the rows being
-// read. That refusal is correct, but it is not a failure of the read: the
-// Application may use rules about other Data, or about the rows of another
-// relation that another of its Patterns reads. The rule is reported as not
-// asked with the reason, so the page never shows an answer that belongs to
-// different rows and never hides the rule either.
-func ruleNotAskedReason(rule semantic.Validation, data semantic.Data, relation semantic.Relation, reader string) string {
-	attributes := map[core.CanonicalID]bool{}
-	for _, attribute := range data.Attributes {
-		attributes[attribute.ID] = true
-	}
-	var named []core.CanonicalID
-	if rule.Attribute != "" {
-		named = append(named, rule.Attribute)
-	}
-	if rule.Compared != "" {
-		named = append(named, rule.Compared)
-	}
-	for _, attribute := range named {
-		if !attributes[attribute] {
-			return fmt.Sprintf(
-				"the rule is about %s, which is not an item of %s, the rows this %s Pattern reads; it is not asked here",
-				attribute, data.ID, reader,
-			)
-		}
-	}
-	if rule.Relation != "" && rule.Relation != relation.ID {
-		return fmt.Sprintf(
-			"the rule is about the rows of relation %s, but this %s read returns the rows of %s; it is not asked here",
-			rule.Relation, reader, relation.ID,
-		)
-	}
-	return ""
-}
-
 func browseRowsOf(mapped queryresult.MappedResult) []driver.ContractQueryRow {
 	rows := make([]driver.ContractQueryRow, 0, len(mapped.Rows))
 	for _, values := range mapped.Rows {
@@ -328,18 +324,16 @@ func browseRowsOf(mapped queryresult.MappedResult) []driver.ContractQueryRow {
 
 // browseQueryInputValues binds -input to the Query's declared inputs.
 //
-// Only the runtime representations this Browse path already binds are accepted:
-// a calendar day, a moment in time (both time.Time), an integer, and a decimal
-// (kept as its decimal text). An
-// undeclared name, a missing value, or a value of another declared type is
-// refused before the Executor runs, so a Query is never handed a value its own
-// declaration did not name.
-// browseDecimalLiteral is a plain decimal: an optional sign, digits, and an
-// optional fraction. Exponents, spaces, and grouping separators are refused so
-// that the text the database reads is exactly the number the user wrote.
-var browseDecimalLiteral = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
-
-func browseQueryInputValues(q query.EmbeddedSQL, given map[string]string) (map[string]any, error) {
+// An input's declared type is a semantic type; its runtime representation is
+// the storage the Workspace's persistence mapping declares for the attribute
+// that type belongs to. Binding by storage is what the header-detail read
+// already does, and it is why a Workspace's own type (`type WarehouseId from
+// std.identifier`, stored as int64) binds without the CLI knowing that name.
+//
+// An input type with no persistence mapping in this Workspace, and a value
+// that does not match the declared storage, are refused before the Executor
+// runs. A Query is never handed a value its own declaration did not name.
+func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[string]string) (map[string]any, error) {
 	declared := map[string]core.CanonicalID{}
 	names := make([]string, 0, len(q.Inputs))
 	for _, in := range q.Inputs {
@@ -365,41 +359,103 @@ func browseQueryInputValues(q query.EmbeddedSQL, given map[string]string) (map[s
 		if !ok || raw == "" {
 			return nil, fmt.Errorf("Query %s needs -input %s=<value>; its inputs are %v", q.ID, name, names)
 		}
-		typ := declared[name]
-		switch typ {
-		case "std.datetime":
-			t, err := time.Parse(time.RFC3339Nano, raw)
-			if err != nil {
-				return nil, fmt.Errorf("-input %s must be RFC3339 for type %s", name, typ)
-			}
-			values[name] = t
-		case "std.date":
-			t, err := time.Parse("2006-01-02", raw)
-			if err != nil {
-				return nil, fmt.Errorf("-input %s must be a calendar day (YYYY-MM-DD) for type %s", name, typ)
-			}
-			values[name] = t
-		case "std.integer":
-			// std.identifier is not read as a number here: elsewhere an
-			// identifier is text (a zone code, a JSON string), so it stays
-			// unbound until its own binding is decided.
-			n, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("-input %s must be an integer for type %s", name, typ)
-			}
-			values[name] = n
-		case "std.decimal":
-			// A decimal is passed as its decimal text, never as a binary
-			// float, so 0.1 stays 0.1 (plan/NOW.md: 十進数は文字で渡す). The
-			// database reads the text as the numeric type of the column it is
-			// compared with.
-			if !browseDecimalLiteral.MatchString(raw) {
-				return nil, fmt.Errorf("-input %s must be a decimal number such as 50 or -12.5 for type %s", name, typ)
-			}
-			values[name] = raw
-		default:
-			return nil, fmt.Errorf("-input %s has type %s, which this read does not bind", name, typ)
+		value, err := browseInputValue(world, declared[name], raw)
+		if err != nil {
+			return nil, fmt.Errorf("-input %s: %w", name, err)
 		}
+		values[name] = value
 	}
 	return values, nil
+}
+
+// browsePrintedCapacity is how much room the report reserves for the rows it
+// keeps. It never reserves more than was read, so a small list does not
+// allocate as if it were the cap, and a list beyond the cap does not allocate
+// as if every row were going to be kept.
+func browsePrintedCapacity(rowLimit, rowsRead int) int {
+	if rowLimit <= 0 || rowLimit > rowsRead {
+		return rowsRead
+	}
+	return rowLimit
+}
+
+// browseDecimalText is a plain decimal: an optional sign, digits and an
+// optional fraction. It is the same shape the browse driver requires, so a
+// value the CLI accepts is a value the driver accepts.
+var browseDecimalText = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
+// browseInputValue reads one -input value as the runtime representation the
+// Query's declared type names.
+//
+// A Workspace declares its own types as aliases of the standard ones
+// (`type WarehouseId from std.identifier`), so the value is bound from the
+// standard type the declaration resolves to, not from the literal name. Each
+// standard type has exactly one representation here, and the same one the
+// browse driver requires, so the CLI never hands the driver a shape it will
+// refuse:
+//
+//	std.datetime, std.date  a time.Time (RFC3339, or a calendar day)
+//	std.integer             an int64
+//	std.decimal             its decimal text, never a binary float
+//	std.identifier          an int64 or a text identifier
+//
+// A type that resolves to none of these is refused before the database is
+// opened, rather than passed through as an unchecked string: a Query parameter
+// that silently reaches the provider as text is how a typed declaration stops
+// meaning anything.
+func browseInputValue(world ir.World, typ core.CanonicalID, raw string) (any, error) {
+	switch resolveStandardType(world, typ) {
+	case "std.datetime":
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return nil, fmt.Errorf("type %s must be an RFC3339 moment", typ)
+		}
+		return t, nil
+	case "std.date":
+		day, err := time.Parse("2006-01-02", raw)
+		if err != nil {
+			return nil, fmt.Errorf("type %s must be a calendar day (YYYY-MM-DD)", typ)
+		}
+		return day, nil
+	case "std.integer":
+		number, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("type %s must be an integer", typ)
+		}
+		return number, nil
+	case "std.decimal":
+		if !browseDecimalText.MatchString(raw) {
+			return nil, fmt.Errorf("type %s must be decimal text such as 50 or -12.5", typ)
+		}
+		return raw, nil
+	case "std.identifier":
+		// An identifier is an opaque token. TEI stores identifiers as int64 or
+		// as text, so both are accepted and nothing is converted.
+		if number, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			return number, nil
+		}
+		return raw, nil
+	}
+	return nil, fmt.Errorf("type %s resolves to no standard type this read binds", typ)
+}
+
+// resolveStandardType follows a declared type through the Workspace's aliases
+// to the standard type it names. It returns "" for a cycle.
+func resolveStandardType(world ir.World, id core.CanonicalID) core.CanonicalID {
+	types := map[core.CanonicalID]semantic.Type{}
+	for _, namespace := range world.Semantics {
+		for _, typ := range namespace.Types {
+			types[typ.ID] = typ
+		}
+	}
+	seen := map[core.CanonicalID]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		typ, known := types[id]
+		if !known || typ.Kind != semantic.TypeAlias {
+			return id
+		}
+		id = typ.Underlying
+	}
+	return ""
 }

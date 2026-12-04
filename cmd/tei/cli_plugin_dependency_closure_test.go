@@ -235,7 +235,7 @@ func TestPluginDependencyClosureCLI(t *testing.T) {
 	stdout, _ = run(2, "plugin-dependency-closure",
 		"-package", filepath.Join(dir, "absent.json"), "-workspace", workspaceDir)
 	envelope, _ = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing package file: %+v", envelope)
 	}
 

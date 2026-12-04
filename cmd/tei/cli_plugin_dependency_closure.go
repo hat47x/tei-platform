@@ -25,7 +25,7 @@ func pluginDependencyClosureJSON(out io.Writer, packagePath, workspacePath, worl
 	}
 	raw, err := os.ReadFile(packagePath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-dependency-closure", err)
+		return resultInputLoadFailure(out, "plugin-dependency-closure", err)
 	}
 	w, identity, err := loadWorldWithIdentity(worldPath, workspacePath)
 	if err != nil {

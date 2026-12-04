@@ -5,10 +5,10 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/decisiontable"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 	"tei/internal/syntax"
-	"tei/internal/workspace"
 )
 
 // These tests apply a decision table to rows that came from a real SQLite
@@ -24,22 +24,22 @@ import (
 // allocationDecision reads one number and answers a band. The bands do not
 // overlap: exactly 1 is one row, and the values in [0, 1) are the other, so the
 // unique hit policy can be satisfied.
-func allocationDecision() workspace.DecisionTable {
-	return workspace.DecisionTable{
+func allocationDecision() decisiontable.DecisionTable {
+	return decisiontable.DecisionTable{
 		Operator:  core.MustCanonicalID("organization.allocation_band"),
 		HitPolicy: syntax.DecisionHitPolicyUnique,
-		Inputs: []workspace.DecisionInput{
+		Inputs: []decisiontable.DecisionInput{
 			{Name: "allocation", Input: semantic.OperatorInputDeclaration{Name: "allocation", Type: semantic.OperatorInputNumber}},
 		},
-		Rows: []workspace.DecisionTableRow{
+		Rows: []decisiontable.DecisionTableRow{
 			{
-				Conditions: []workspace.DecisionCellValue{
+				Conditions: []decisiontable.DecisionCellValue{
 					{Kind: syntax.DecisionCellNumberRange, RangeValue: decideTestRange("1", true, "1", true)},
 				},
 				Answer: "full",
 			},
 			{
-				Conditions: []workspace.DecisionCellValue{
+				Conditions: []decisiontable.DecisionCellValue{
 					{Kind: syntax.DecisionCellNumberRange, RangeValue: decideTestRange("0", true, "1", false)},
 				},
 				Answer: "partial",
@@ -94,7 +94,7 @@ func TestDecisionAppliesToRowsFromARealDatabase(t *testing.T) {
 	}
 	for i, tc := range want {
 		got := read.Rows[i]
-		if got.Inference.Outcome != workspace.DecisionMatched {
+		if got.Inference.Outcome != decisiontable.DecisionMatched {
 			t.Fatalf("row %d (%s): outcome=%q", i, tc.name, got.Inference.Outcome)
 		}
 		if got.Inference.Answer != tc.answer {
@@ -104,7 +104,7 @@ func TestDecisionAppliesToRowsFromARealDatabase(t *testing.T) {
 	// The fourth row's allocation is SQL NULL: the decision cannot be told from
 	// it, and the row says so rather than answering from zero.
 	null := read.Rows[3]
-	if null.Inference.Outcome != workspace.DecisionUndecided {
+	if null.Inference.Outcome != decisiontable.DecisionUndecided {
 		t.Fatalf("the null row: outcome=%q, want undecided", null.Inference.Outcome)
 	}
 	if len(null.Inference.Missing) != 1 || null.Inference.Missing[0] != "allocation" {
@@ -126,7 +126,7 @@ func TestDecisionNamesAColumnTheQueryDidNotReturn(t *testing.T) {
 		t.Fatalf("the decision was refused: %v", err)
 	}
 	for i, row := range read.Rows {
-		if row.Inference.Outcome != workspace.DecisionUndecided {
+		if row.Inference.Outcome != decisiontable.DecisionUndecided {
 			t.Fatalf("row %d: outcome=%q, want undecided", i, row.Inference.Outcome)
 		}
 		if len(row.Inference.Unread) != 1 || row.Inference.Unread[0] != "allocation" {
