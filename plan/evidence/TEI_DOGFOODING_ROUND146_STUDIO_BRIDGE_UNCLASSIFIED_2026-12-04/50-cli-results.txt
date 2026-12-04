@@ -1,0 +1,30 @@
+main bbac95724, CI run 47350911579
+
+All eight of my PRs failed repository-health. The cause is cmd/tei-studio:
+
+  --- FAIL: TestStudioReadmeBridgeMethodCountMatchesTheService
+      README.md says 19 StudioBridge methods and main.go declares 20
+        ([... SettingsProjection ...])
+  --- FAIL: TestNormalStudioBridgeUsesHostSelectedLocalInspector
+      Studio Bridge exported surface changed
+  --- FAIL: TestServerBridgeExportedMethodInventoryRequiresReview
+      new Wails Server exported method "SettingsProjection" has no exposure
+        classification; review before adding it to the shared-host surface
+      NOT PUBLIC-QUALIFIED: loopback Wails Server currently registers
+        privileged/non-read surfaces: ExecuteCommand=reference command, ...
+        OpenShoDocument=external child process / file path, ...
+
+The other six health stages PASS (gofmt, build, vet, test, validate, claim, ADR).
+Only "nested Go modules are declared and verified" fails.
+
+My eight PRs touch no tei-studio code:
+  #7005 is one line in internal/threeelement/crud.go
+  the other seven are docs only (plan and evidence)
+
+Round 145 recorded "0 fail" from a snapshot while checks were still pending.
+Pending is undetermined, not passing; after settle all eight failed.
+
+Local reproduction is impossible: cmd/tei-studio is a nested module needing GUI
+libraries (webkitgtk-6.0, gtk4, libsoup-3.0, gio-unix-2.0) that are not installed.
+
+Filed: https://github.com/hat47x/tei-platform/issues/7024
