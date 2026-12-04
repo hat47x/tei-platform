@@ -6098,3 +6098,71 @@ catalogue が32 → 45 に増えたので、**新しく載った11コマンド�
 第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
 
 生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
+
+## 162. 第156ラウンド（2026-12-05）: `commands` の広告と `-h` の実体が両方向で一致することを224個のフラグで確かめた
+
+`tei commands` は各コマンドの `requiredFlags` / `optionalFlags` を広告する。**その広告が実体（各コマンドの `-h`）と一致しているかを、両方向で確かめた。** 生出力は[第156ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND156_FLAG_CATALOGUE_PARITY_2026-12-05/README.md)にある。
+
+**片方向だけでは足りない** —— 広告にあって実体に無いなら呼び手は存在しないフラグを打ち、実体にあって広告に無いなら呼び手は存在するフラグを知らない。
+
+### 実測（方向1）: 広告されたフラグが実体に存在するか
+
+```text
+checked=224  missing=0
+```
+
+**224個すべてが `-h` に存在する。**
+
+### 実測（方向2）: 実体にあるフラグが広告されているか
+
+```text
+unannounced: 0
+```
+
+**広告されていないフラグは1つも無い。**
+
+### 副産物: 広告の形が揃っている
+
+`requiredFlags` / `optionalFlags` は**フラグ名だけ**（`-` 無しの裸の名前）で、`required` / `optional` は**説明文つき**である。
+
+```text
+version        required=[]                                   optional=[json]
+model locate   required=[workspace,subject-kind,subject-id]  optional=[limit,expected-fingerprint]
+```
+
+**「機械可読な裸の名前」と「人向けの説明」が別の欄に分かれている。** 呼び手は前者で分岐でき、人は後者を読める。
+
+### NOT RUN
+
+- `plain`（`decide`・`decisions`）と `raw`（`world`）の3コマンドのフラグ照合（**`enveloped` のみ測定**）。
+- サブコマンドを持つコマンド（`model`・`three-element`）の**サブコマンド単位の照合**（親の `-h` のみ）。
+- 実際に各フラグを渡したときの挙動（**存在の照合のみ**）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「広告と実体の一致を、両方向で確かめた回**である。**片方向だけなら「呼び手が存在しないフラグを打つ」は見つかるが、「呼び手が存在するフラグを知らない」は見つからない。** 224個・0不一致は、**この面では広告が実体から独立していない**（＝片方だけ直す事故が起きていない）ことを示す。
+
+**私はこれまで `commands` を「読む対象」として扱ってきたが、今回は「実体と照合する対象」として扱った。** **広告は自己申告であり、自己申告は検証されなければ信用できない** —— 第149ラウンド（`view -format` の案内が実体と食い違った）と同じ問いを、より広い面に当てた形である。
+
+## 163. 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
+
+catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
+
+生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
+
+## 164. 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
+
+私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
+
+生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
+
+## 165. 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
+
+第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
+
+生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。

@@ -618,3 +618,4 @@ iewのcatalogueが-formatの和集合だけを広告し、-application単独や-
 - [計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）](TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)
 - [第11ラウンド: trace の継続トークンが2つの同名欄に分かれている](TEI_DOGFOODING_ROUND11_TRACE_CONTINUATION_2026-11-09/README.md)
 - [第12ラウンド: main の trace 継続トークンを実測](TEI_DOGFOODING_ROUND12_CONTINUATION_MAIN_2026-11-09/README.md)
+- [commands の広告と -h の実体が両方向で一致することを224個のフラグで確かめた](TEI_DOGFOODING_ROUND156_FLAG_CATALOGUE_PARITY_2026-12-05/README.md)（44のenvelopedコマンドについてcommandsのrequiredFlags/optionalFlagsと各コマンドの-hを両方向で照合。方向1は広告された全フラグが-hに存在（checked=224・missing=0）、方向2は-hの全フラグが広告済み（unannounced=0）。requiredFlags/optionalFlagsは裸の名前でrequired/optionalは説明文つきという形の分離も確認。plain/rawとサブコマンド単位は未測定。欠陥ゼロで、この面では広告が実体から独立していないことを示した）
