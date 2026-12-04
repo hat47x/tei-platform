@@ -263,6 +263,42 @@ func TestDecisionTableFixesTheAnswerColumn(t *testing.T) {
 	}
 }
 
+// The three answer kinds are a closed vocabulary: a table states one and every
+// answer cell is read as that kind. Each constant is produced by a real table,
+// so the test pins the constant the reader assigns rather than only the spelling
+// that was written.
+func TestDecisionTableAssignsEachDeclaredAnswerKind(t *testing.T) {
+	cases := []struct {
+		word string
+		want syntax.DecisionAnswerKind
+		body string
+	}{
+		{"number", syntax.DecisionAnswerNumber, "| 0 .. | 0 |"},
+		{"text", syntax.DecisionAnswerText, `| 0 .. | "none" |`},
+		{"truth", syntax.DecisionAnswerTruth, "| 0 .. | true |"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.word, func(t *testing.T) {
+			document := `<!-- tei: decision of sales.discount_rate unique answers ` + tc.word + ` -->
+| purchase_amount | answer |
+| --- | --- |
+` + tc.body + `
+`
+			scan, err := syntax.ScanTEIMarkdownDocument(document)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			parsed, err := syntax.ParseDecisionTable(scan.Tables[0])
+			if err != nil {
+				t.Fatalf("table was refused: %v", err)
+			}
+			if parsed.AnswerKind != tc.want {
+				t.Fatalf("AnswerKind = %q, want %q", parsed.AnswerKind, tc.want)
+			}
+		})
+	}
+}
+
 // The two dots decide a range; the bound of a plain number is the number
 // itself. Two writings of the same range are the same range, so a later
 // analysis cannot see a gap that the source does not have.
