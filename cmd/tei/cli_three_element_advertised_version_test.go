@@ -65,6 +65,7 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		{"crud-snapshot", []string{"crud-snapshot", "-model", fixture}},
 		{"cross-reference", []string{"cross-reference", "-model", fixture}},
 		{"diff", []string{"diff", "-before", fixture, "-after", fixture}},
+		{"obligations", []string{"obligations", "-model", fixture}},
 		{"impact", []string{
 			"impact", "-model", fixture,
 			"-subject-id", "validationReport",

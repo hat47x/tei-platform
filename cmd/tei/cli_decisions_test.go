@@ -239,6 +239,49 @@ func TestDecisionsTextFormReadsAsTheTable(t *testing.T) {
 	}
 }
 
+// The Markdown form is a page a business reader shares: it names the decision,
+// its rows and the findings, and it says what a missing finding means.
+func TestDecisionsMarkdownFormIsAPageForABusinessReader(t *testing.T) {
+	root := decisionsWorkspace(t, decisionsCoveredTable)
+	var out bytes.Buffer
+	code, err := runDecisionsCommandLine([]string{"-workspace", root, "-format", "markdown"}, &out)
+	if err != nil {
+		t.Fatalf("decisions: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	page := out.String()
+	for _, want := range []string{
+		"# sales.rate",
+		"`unique`",
+		"## 読む値",
+		"## 判定表",
+		"## 検査結果",
+		"| 1 |",
+		"| 3 |",
+		"10",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the Markdown page does not contain %q:\n%s", want, page)
+		}
+	}
+}
+
+// A format the command does not write is refused, and the message names the
+// ones it does.
+func TestDecisionsRefusesAnUnknownFormat(t *testing.T) {
+	root := decisionsWorkspace(t, decisionsCoveredTable)
+	var out bytes.Buffer
+	code, err := runDecisionsCommandLine([]string{"-workspace", root, "-format", "csv"}, &out)
+	if err == nil || code == 0 {
+		t.Fatalf("code = %d err = %v, want a refusal", code, err)
+	}
+	if !strings.Contains(err.Error(), "csv") {
+		t.Fatalf("message = %q, want it to name the format asked for", err.Error())
+	}
+}
+
 // A decision the caller names that the Workspace does not state is refused, and
 // the message names the decision asked for.
 func TestDecisionsRefusesAnUnknownDecision(t *testing.T) {

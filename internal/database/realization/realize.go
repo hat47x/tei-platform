@@ -7,6 +7,7 @@ import (
 	"tei/internal/database/physical"
 	"tei/internal/database/providers/oracle"
 	"tei/internal/database/providers/postgres"
+	"tei/internal/database/providers/sqlite"
 	"tei/internal/environment"
 )
 
@@ -18,6 +19,8 @@ func PolicyFor(provider environment.DatabaseProvider) (persistence.PhysicalReali
 		return postgres.RealizationPolicy{}, nil
 	case environment.ProviderOracle:
 		return oracle.RealizationPolicy{}, nil
+	case environment.ProviderSQLite:
+		return sqlite.RealizationPolicy{}, nil
 	default:
 		return nil, fmt.Errorf("physical realization policy is not implemented for provider %q", provider)
 	}
