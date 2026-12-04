@@ -350,3 +350,32 @@ tei plugin-package-conformance \
 **各段の`verdict`は`passed`・`failed`・`not-attempted`・`not-applicable`のいずれかです。** 認められなかった段より下は**導出しません**。バイト列が拒否されたら`declaration`と`environment`は`not-attempted`になり、`notChecked[]`に名前が残ります。現在のパッケージを渡さなければ`comparison`は`not-applicable`です。**空の成功応答を「全部確かめた」と読ませないための区別です。**
 
 `codes[]`は既存の語彙をそのまま持ちます。**第五の拒否語彙を作らないこと**が、入口を増やしても語彙が増えない境界です。`notEstablished[]`は合成した投影の天井の和集合で、公開・署名・意味適合・採用・実行権限・導入を含みます。
+
+
+### 依存の閉包を、導入前に全部見る
+
+`plugin-package-adoption`は「この環境で解決するか」を答え、最初の拒否で歩みを止めます。導入を決める前に**足りない依存を全部知りたい**ときは`plugin-dependency-closure`を使います。
+
+```bash
+tei plugin-dependency-closure -package <パッケージのパス> -workspace <作業領域>
+```
+
+結果は`closure.nodes[]`に、そのパッケージが宣言する依存の閉包を**幅優先の順**で返します。各行は次の欄を持ちます。
+
+| 欄 | 意味 |
+| --- | --- |
+| `plugin` / `major` | 要求しているIDとメジャー |
+| `state` | `satisfied`／`missing`／`ambiguous`／`incompatible`／`cycle`／`invalid` |
+| `version` | Catalogが選んだ版（選ばれた場合） |
+| `requiredBy` | その要求を宣言したプラグイン（直接の要求なら空） |
+| `depth` | 根からの距離。1が直接の依存 |
+| `resolverCode` | 拒否したときのResolver自身のコード |
+| `message` | Resolver自身の文言（書き換えない） |
+
+**版の選択は既存Resolverの`resolvePlugin`をそのまま使います。** 第二の選択アルゴリズムを作らず、ここで選ばれた版は環境解決でも同じ版が選ばれます。この入口が足すのは**歩み方**だけです。Resolverは最初の拒否でエラーを返しますが、導入を決める読み手には**満たされない要求をすべて同時に**見せる必要があります。
+
+`state`が`incompatible`の行は、別の経路が先に同じIDの版を確定したため、この要求のメジャーを満たせないことを示します。`message`が確定済みの版を名指しします。`cycle`は循環、`ambiguous`は同じIDと版の宣言が複数ある状態です。
+
+`missing[]`はCatalogに存在しないIDの一覧です。**`complete:true`は「宣言された閉包がこのCatalogで満たされた」という意味だけ**で、環境選択・提供元の被覆・公開・署名・適合・実行権限の資格ではありません。`notEstablished[]`にその天井を毎回列挙します。
+
+パッケージのバイト列が拒否された場合、閉包は歩きません。結果は`closure`を持たず、`reason`で理由を示します。**拒否されたバイト列から依存を読まない**ためです。
