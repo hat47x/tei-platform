@@ -1,3 +1,5 @@
 node_modules/
 out/
 *.vsix
+# @vscode/test-electron downloads a whole VS Code here (about 130 MB).
+.vscode-test/

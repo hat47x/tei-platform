@@ -16,6 +16,7 @@ import (
 	"tei/internal/periodstate"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -134,11 +135,24 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		execution.EffectPreconditions(declaredEffectRules(loaded.World), nil),
 	)
 
+	// The revisions this preflight reads are the ones the answer is based on.
+	// The plan revision is the plan declaration alone, so an unrelated edit
+	// elsewhere does not refuse a resume; the source revision covers the whole
+	// source, because an operation's definition changing is exactly the case
+	// where continuing would apply different rules.
+	planRevision, err := runPlanRevision(plan)
+	if err != nil {
+		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
+	}
 	preflight, err := execution.PreflightRun(execution.PreflightRequest{
 		Plan:          plan,
 		KeyValues:     keyValues,
 		Journal:       journal,
 		Preconditions: preconditions,
+		Binding: runlog.Binding{
+			PlanRevision:   planRevision,
+			SourceRevision: sourceFingerprint,
+		},
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
@@ -223,6 +237,18 @@ func readHolidays(path string, locale *time.Location) ([]time.Time, error) {
 		out = append(out, parsed)
 	}
 	return out, nil
+}
+
+// runPlanRevision fingerprints one plan declaration. Resuming depends on the
+// plan's own sequence, so the fingerprint covers the plan and nothing else: an
+// unrelated edit elsewhere in the Workspace must not refuse a resume, and a
+// changed operation list must.
+func runPlanRevision(plan semantic.RunPlan) (string, error) {
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		return "", fmt.Errorf("fingerprint run plan %s: %w", plan.ID, err)
+	}
+	return sourceindex.Fingerprint(raw), nil
 }
 
 // renderedPeriodStates stringifies the states for the payload. An empty map is
