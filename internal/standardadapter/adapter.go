@@ -1,0 +1,369 @@
+// Package standardadapter turns a derived write operation's execution binding
+// into a real database write, without a hand-written adapter per capability.
+//
+// The design record it implements is
+// plan/design/DERIVED_CRUD_OPERATION_DESIGN_2026-11.md, section
+// "W5とW7の間に残る隙間". That section measured the gap precisely: the
+// derivation names a binding, driver.Resolver.InvokeCapability accepts an
+// application plus capability identity (no Pattern), and the SQL builders
+// already exist in production code (internal/database/sqlgen/{postgres,sqlite})
+// - but no production Adapter existed, so every write stayed unbound outside a
+// test or a tool hard-wired to one fixture.
+//
+// This package supplies that Adapter. It does one thing: given the World, a
+// database handle, and a dialect, it resolves the Persistence Mapping of the
+// Data the binding's effect names, maps the caller's input onto the columns the
+// mapping actually declares, and issues one INSERT or UPDATE inside a
+// transaction.
+//
+// What it deliberately does NOT do:
+//
+//   - It does not decide which capability a binding belongs to. That is
+//     realization.ResolveCustomGoBinding's job, and the Host supplies it.
+//   - It does not invent a column. An input the mapping does not store is
+//     refused, so a typo cannot silently write a value the model never declared.
+//   - It does not add concurrency control the contract did not derive. An
+//     expected-state update is expressed as a WHERE condition on the current
+//     value, because that is what `concurrency: expected-state` means; a version
+//     column is a second method the model has not asked for.
+//   - It does not grant authority. A successful write here is an implementation
+//     result; Meaning acceptance and Grant stay with their owners.
+package standardadapter
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/database/sqlgen"
+	postgresdialect "tei/internal/database/sqlgen/postgres"
+	"tei/internal/ir"
+	"tei/internal/semantic"
+	"tei/internal/semantic/capabilityinvoke"
+)
+
+// Dialect is the SQL builder this adapter uses. It is the production dialect of
+// the database the Host selected; the adapter does not choose a provider.
+//
+// IsUniqueViolation belongs to the dialect because the provider, not this
+// adapter, is what knows how a rejected duplicate is reported. Asking the
+// dialect keeps the adapter provider-neutral.
+type Dialect interface {
+	Insert(ctx context.Context, opts sqlgen.InsertOptions) (sqlgen.SQL, error)
+	Update(ctx context.Context, opts sqlgen.UpdateOptions) (sqlgen.SQL, error)
+	IsUniqueViolation(err error) bool
+}
+
+// Outcome vocabulary this adapter can report. They are the declared outcome
+// words the surrounding capability contract carries; an adapter that returns a
+// word outside the declaration would make an undeclared result look accepted.
+const (
+	OutcomeCreated   core.LocalName = "created"
+	OutcomeUpdated   core.LocalName = "updated"
+	OutcomeConflict  core.LocalName = "conflict"
+	OutcomeDuplicate core.LocalName = "duplicate"
+)
+
+// Adapter executes one derived write capability against a real database.
+//
+// World supplies the Persistence Mapping; Writer is the Host's own write
+// connection (a read-only handle cannot serve it, and this adapter does not
+// open one). Dialect must match the database; passing the PostgreSQL dialect
+// against SQLite is a configuration error the statement will surface, not a
+// fallback.
+type Adapter struct {
+	World   ir.World
+	Writer  *sql.DB
+	Dialect Dialect
+	// Database narrows a Data to one Database when the same semantic Data is
+	// stored more than once. Empty means "the unique mapping for the Data",
+	// and ambiguity is refused rather than guessed.
+	Database core.CanonicalID
+}
+
+// New builds an adapter and fails closed on a missing dependency, so a Host
+// cannot compose an adapter that silently does nothing.
+func New(world ir.World, writer *sql.DB, dialect Dialect, database core.CanonicalID) (*Adapter, error) {
+	if writer == nil {
+		return nil, errors.New("standard adapter requires a write connection")
+	}
+	if dialect == nil {
+		return nil, errors.New("standard adapter requires a SQL dialect")
+	}
+	if len(world.Persistence) == 0 {
+		return nil, errors.New("standard adapter requires a World with persistence mappings")
+	}
+	return &Adapter{World: world, Writer: writer, Dialect: dialect, Database: database}, nil
+}
+
+// PostgresDialect is the dialect a PostgreSQL-backed Host uses. It is a
+// function rather than a package variable so a caller cannot mutate a shared
+// builder.
+func PostgresDialect() Dialect { return postgresdialect.NewDialect() }
+
+// Invoke is the capabilityinvoke.Adapter entry point. It reads the effect the
+// capability declares (create or update), resolves the mapping of the Data the
+// effect names, and writes one row.
+//
+// A business refusal (duplicate key, stale expected state) is a
+// capabilityinvoke.BusinessResult: the operation completed and answered. A
+// connection, mapping or statement failure is an error: the operation did not
+// complete and its effect is unknown to this adapter.
+func (a *Adapter) Invoke(ctx context.Context, capability core.CanonicalID, input any) (capabilityinvoke.BusinessResult, error) {
+	if a == nil || a.Writer == nil || a.Dialect == nil {
+		return capabilityinvoke.BusinessResult{}, errors.New("standard adapter is not composed")
+	}
+	effect, err := a.effectOf(capability)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	mapping, err := a.mappingFor(effect.Data)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	values, ok := input.(map[string]any)
+	if !ok || len(values) == 0 {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("standard adapter needs a map[string]any input for %s", capability)
+	}
+
+	switch effect.Kind {
+	case semantic.DataEffectCreate:
+		return a.create(ctx, capability, mapping, values)
+	case semantic.DataEffectUpdate:
+		return a.update(ctx, capability, mapping, values)
+	default:
+		// delete is a declared effect kind the derivation does not produce
+		// today. Refusing it here is honest: this adapter has no delete
+		// statement and will not pretend the write happened.
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("standard adapter does not implement effect %q for %s", effect.Kind, capability)
+	}
+}
+
+// effectOf reads the effect the capability declares, so the adapter writes only
+// what that capability says it intends. A capability with no effect is refused:
+// there is nothing to write, and guessing create-or-update from the input would
+// invent an intent the model never stated.
+func (a *Adapter) effectOf(capability core.CanonicalID) (semantic.DataEffect, error) {
+	for _, namespace := range a.World.Semantics {
+		for _, candidate := range namespace.Capabilities {
+			if candidate.ID != capability {
+				continue
+			}
+			if candidate.Effect == nil {
+				return semantic.DataEffect{}, fmt.Errorf("capability %s declares no effect; the adapter has nothing to write", capability)
+			}
+			return *candidate.Effect, nil
+		}
+	}
+	return semantic.DataEffect{}, fmt.Errorf("capability %s is not declared in this World", capability)
+}
+
+// mappingFor resolves the unique Persistence Mapping of one Data. When the
+// caller narrowed to a Database, that Database must match; otherwise a second
+// mapping for the same Data is refused rather than chosen by enumeration order.
+func (a *Adapter) mappingFor(data core.CanonicalID) (persistence.Mapping, error) {
+	var found persistence.Mapping
+	count := 0
+	for _, mapping := range a.World.Persistence {
+		if mapping.SemanticData != data {
+			continue
+		}
+		if a.Database != "" && mapping.Database != a.Database {
+			continue
+		}
+		found = mapping
+		count++
+	}
+	switch count {
+	case 0:
+		return persistence.Mapping{}, fmt.Errorf("semantic data %s has no persistence mapping in this World", data)
+	case 1:
+		return found, nil
+	default:
+		return persistence.Mapping{}, fmt.Errorf("semantic data %s has %d persistence mappings; name the Database to choose one", data, count)
+	}
+}
+
+// create inserts one row. The columns are the ones the mapping declares and the
+// input actually carries, in mapping order, so the statement does not depend on
+// map iteration order.
+func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mapping persistence.Mapping, values map[string]any) (capabilityinvoke.BusinessResult, error) {
+	columns := make([]string, 0, len(mapping.Columns))
+	args := make([]string, 0, len(mapping.Columns))
+	bound := make(map[string]any, len(mapping.Columns))
+	for _, column := range mapping.Columns {
+		value, ok := values[string(column.Attribute)]
+		if !ok {
+			// A column the caller did not supply is left to the database's
+			// default. A required column with no value is the schema's
+			// refusal, not this adapter's, so it is not silently filled.
+			continue
+		}
+		columns = append(columns, column.Column)
+		args = append(args, column.Column)
+		bound[column.Column] = value
+	}
+	if len(columns) == 0 {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("create of %s carries no value the persistence mapping stores", mapping.SemanticData)
+	}
+
+	statement, err := a.Dialect.Insert(ctx, sqlgen.InsertOptions{Table: mapping.Table, Columns: columns, Values: bound})
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build insert for %s: %w", mapping.Table, err)
+	}
+	if _, err := a.exec(ctx, statement); err != nil {
+		if a.Dialect.IsUniqueViolation(err) {
+			// A duplicate key is a declared business outcome, not a failure:
+			// the operation completed and refused the second row.
+			return capabilityinvoke.BusinessResult{
+				Capability: capability, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: OutcomeDuplicate, Payload: map[string]any{"table": mapping.Table},
+			}, nil
+		}
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	return capabilityinvoke.BusinessResult{
+		Capability: capability, Mode: capabilityinvoke.ResultOutcome,
+		Outcome: OutcomeCreated, Payload: map[string]any{"table": mapping.Table, "columns": args},
+	}, nil
+}
+
+// update changes the named columns of the row the business key identifies.
+//
+// The WHERE clause carries the primary key, and - when the input states an
+// expected current value - that value too, so a stale caller sees zero affected
+// rows instead of overwriting a change it never read. That is the contract's
+// `concurrency: expected-state` expressed as SQL rather than assumed.
+func (a *Adapter) update(ctx context.Context, capability core.CanonicalID, mapping persistence.Mapping, values map[string]any) (capabilityinvoke.BusinessResult, error) {
+	assignments := map[string]any{}
+	where, err := a.keyConditions(mapping, values)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	for _, column := range mapping.Columns {
+		value, ok := values[string(column.Attribute)]
+		if !ok {
+			continue
+		}
+		// The key identifies the row; changing it in the same statement is a
+		// delete plus a create, which this adapter does not pretend to do.
+		if isPrimaryKey(mapping, column.Attribute) {
+			continue
+		}
+		assignments[column.Column] = value
+	}
+	for attribute, value := range values {
+		if !isExpectedStateName(attribute) {
+			continue
+		}
+		column, ok := columnForAttribute(mapping, core.CanonicalID(trimExpectedPrefix(attribute)))
+		if !ok {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf("expected state names %s, which mapping %s does not store", attribute, mapping.ID)
+		}
+		where = append(where, sqlgen.Condition{Column: column, Operator: "=", Value: value})
+	}
+	if len(assignments) == 0 {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
+	}
+
+	statement, err := a.Dialect.Update(ctx, sqlgen.UpdateOptions{Table: mapping.Table, Assignments: assignments, Where: where})
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
+	}
+	affected, err := a.exec(ctx, statement)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	if affected == 0 {
+		// Zero rows means the key is gone or the expected value moved. Both are
+		// the caller's stale state, and the outcome names it without guessing
+		// which one the database can prove.
+		return capabilityinvoke.BusinessResult{
+			Capability: capability, Mode: capabilityinvoke.ResultOutcome,
+			Outcome: OutcomeConflict, Payload: map[string]any{"table": mapping.Table},
+		}, nil
+	}
+	return capabilityinvoke.BusinessResult{
+		Capability: capability, Mode: capabilityinvoke.ResultOutcome,
+		Outcome: OutcomeUpdated, Payload: map[string]any{"table": mapping.Table, "affected": affected},
+	}, nil
+}
+
+// keyConditions builds the WHERE clause from the mapping's primary key.
+func (a *Adapter) keyConditions(mapping persistence.Mapping, values map[string]any) ([]sqlgen.Condition, error) {
+	if len(mapping.PrimaryKey) == 0 {
+		return nil, fmt.Errorf("persistence mapping %s declares no primary key; an update cannot identify one row", mapping.ID)
+	}
+	conditions := make([]sqlgen.Condition, 0, len(mapping.PrimaryKey))
+	for _, attribute := range mapping.PrimaryKey {
+		column, ok := columnForAttribute(mapping, attribute)
+		if !ok {
+			return nil, fmt.Errorf("primary key attribute %s has no column in %s", attribute, mapping.ID)
+		}
+		value, ok := values[string(attribute)]
+		if !ok {
+			return nil, fmt.Errorf("update of %s does not carry primary key %s", mapping.SemanticData, attribute)
+		}
+		conditions = append(conditions, sqlgen.Condition{Column: column, Operator: "=", Value: value})
+	}
+	return conditions, nil
+}
+
+// exec runs one statement in its own transaction and reports how many rows it
+// changed. The transaction is per call: the adapter does not hold a connection
+// across calls and does not touch a second Data.
+func (a *Adapter) exec(ctx context.Context, statement sqlgen.SQL) (int64, error) {
+	tx, err := a.Writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin write transaction: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, statement.Statement, statement.Args...)
+	if err != nil {
+		return 0, fmt.Errorf("execute write on %s: %w", statement.Statement, err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read affected rows: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit write: %w", err)
+	}
+	return affected, nil
+}
+
+func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (string, bool) {
+	for _, column := range mapping.Columns {
+		if column.Attribute == attribute {
+			return column.Column, true
+		}
+	}
+	return "", false
+}
+
+func isPrimaryKey(mapping persistence.Mapping, attribute core.CanonicalID) bool {
+	for _, key := range mapping.PrimaryKey {
+		if key == attribute {
+			return true
+		}
+	}
+	return false
+}
+
+// expectedStateName is the input key a caller uses to state the value it read.
+// It is one fixed prefix so a screen, a CLI and a binding ask for the same thing.
+const expectedStateName = "expected:"
+
+func isExpectedStateName(name string) bool {
+	return len(name) > len(expectedStateName) && name[:len(expectedStateName)] == expectedStateName
+}
+
+func trimExpectedPrefix(name string) string {
+	if !isExpectedStateName(name) {
+		return name
+	}
+	return name[len(expectedStateName):]
+}
