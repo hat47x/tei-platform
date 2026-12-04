@@ -49,6 +49,27 @@ func TestVersionCompatibilityAcceptsAMatchingPackage(t *testing.T) {
 			t.Fatalf("axis %s verdict=%s: %s", axis, row.Verdict, row.Message)
 		}
 	}
+	// The payload-definition axis is the plugin's own version, which has no
+	// host-side counterpart: the host compares the format, not the plugin
+	// version. It is reported as not-applicable rather than dropped, so a
+	// reader sees the axis was considered.
+	{
+		row, ok := compatRow(report, plugin.AxisPayloadDefinition)
+		if !ok {
+			t.Fatal("missing axis " + plugin.AxisPayloadDefinition)
+		}
+		if row.Verdict != plugin.CompatibilityNotApplicable {
+			t.Fatalf("axis %s must be not-applicable, not %s: %s",
+				plugin.AxisPayloadDefinition, row.Verdict, row.Message)
+		}
+		if row.Rule == "" || row.Message == "" {
+			t.Fatalf("axis %s must say what it compares and why: %+v",
+				plugin.AxisPayloadDefinition, row)
+		}
+		if row.PackageSide == "" {
+			t.Fatalf("axis %s lost the plugin's own version: %+v", plugin.AxisPayloadDefinition, row)
+		}
+	}
 	for _, axis := range []string{plugin.AxisBuilderContract, plugin.AxisBuildPlanFormat} {
 		row, _ := compatRow(report, axis)
 		// These axes are `not-applicable`, not `unknown`: the SB-1 manifest has no
@@ -124,6 +145,27 @@ func TestVersionCompatibilityReportsUnknownForRefusedPackage(t *testing.T) {
 	}
 	if len(report.Unknown) == 0 {
 		t.Fatalf("a refused package must report unknown axes: %+v", report.Rows)
+	}
+}
+
+// The payload-definition axis is not comparable on the host side: a plugin
+// version is what an environment selects, not a host compatibility fact. The row
+// still names the package's own version so a reader sees what it refers to.
+func TestVersionCompatibilityNamesThePayloadAxisAsNotApplicable(t *testing.T) {
+	verification, _ := adoptionFixture(t)
+	report := plugin.CheckVersionCompatibility(verification, plugin.HostVersionCapabilities())
+	row, ok := compatRow(report, plugin.AxisPayloadDefinition)
+	if !ok {
+		t.Fatal("the payload axis is missing from the report")
+	}
+	if row.Verdict != plugin.CompatibilityNotApplicable {
+		t.Fatalf("payload verdict=%s, want not-applicable", row.Verdict)
+	}
+	if row.PackageSide == "" {
+		t.Fatal("the payload axis must name the package's own version")
+	}
+	if row.Rule == "" || row.Message == "" {
+		t.Fatalf("the payload axis must explain why it is not comparable: %+v", row)
 	}
 }
 
