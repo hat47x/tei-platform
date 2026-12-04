@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -53,9 +54,13 @@ type ForeignKeyMeta struct {
 
 // IndexKeyMeta describes one key column in a SQLite index.
 type IndexKeyMeta struct {
-	Column     string
-	Collation  string
-	Order      string
+	Column    string
+	Collation string
+	Order     string
+	// Expression is true when the key is an expression rather than a named
+	// column. PRAGMA index_xinfo reports cid=-2 for such a key and returns no
+	// expression text, so the key cannot be described beyond this fact.
+	Expression bool
 	NullsOrder string
 }
 
@@ -68,6 +73,11 @@ type IndexMeta struct {
 	IncludedColumns []string
 	Unique          bool
 	Method          string
+	// PartialIndex is PRAGMA index_list's partial flag: the index covers only
+	// the rows its WHERE clause keeps. The physical model has no way to describe
+	// a partial SQLite index, so a reader must not treat one as an ordinary
+	// index.
+	PartialIndex bool
 }
 
 // CatalogReader isolates SQLite catalog access from TEI's provider model.
@@ -120,37 +130,146 @@ func (r SQLCatalogReader) Columns(ctx context.Context) ([]ColumnMeta, error) {
 		if t.Kind != "table" {
 			continue
 		}
-		query := fmt.Sprintf(`PRAGMA table_info(%s)`, escapeIdentifier(t.Name))
-		rows, err := r.DB.QueryContext(ctx, query)
+		columns, err := r.tableInfo(ctx, t)
 		if err != nil {
-			return nil, fmt.Errorf("sqlite columns %s: %w", t.Name, err)
+			return nil, err
 		}
-		for rows.Next() {
-			var cid int
-			var name, typ string
-			var notnull int
-			var dflt sql.NullString
-			var pk int
-			if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("sqlite columns scan %s: %w", t.Name, err)
-			}
+		for _, c := range columns {
 			out = append(out, ColumnMeta{
 				Schema:       t.Schema,
 				Table:        t.Name,
-				Name:         name,
-				PhysicalType: typ,
-				Nullable:     notnull == 0 && !dflt.Valid && pk == 0 && cid > 0,
-				Default:      dflt.String,
-				Ordinal:      cid,
+				Name:         c.name,
+				PhysicalType: c.declaredType,
+				Nullable:     c.effectivelyNullable,
+				Default:      c.defaultValue,
+				Ordinal:      c.ordinal,
 			})
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// tableInfoColumn is one row of PRAGMA table_info together with the two facts
+// SQLite reports that the physical model needs interpreted.
+type tableInfoColumn struct {
+	ordinal      int
+	name         string
+	declaredType string
+	// notNull is PRAGMA's notnull flag: 1 only when the declaration said
+	// NOT NULL. It is 0 for a primary key that did not say NOT NULL.
+	notNull        bool
+	primaryKeyRank int
+	defaultValue   string
+	hasDefault     bool
+	// effectivelyNullable is what the database actually allows. SQLite accepts
+	// a NULL in a column it reports as notnull=0, except for a WITHOUT ROWID
+	// primary key and for the INTEGER PRIMARY KEY that aliases the rowid.
+	effectivelyNullable bool
+}
+
+// tableInfo reads PRAGMA table_info once per table and interprets the flags.
+//
+// The interpretation is not a restatement of the pragma: SQLite reports
+// notnull=0 for `x INTEGER PRIMARY KEY` even though the column can never hold
+// NULL (a NULL insert is replaced by the next rowid), and reports notnull=0 for
+// a WITHOUT ROWID primary key even though that one really is enforced. A
+// reader that copied the flag would call both columns nullable and a Desired
+// schema derived from that answer would never converge.
+func (r SQLCatalogReader) tableInfo(ctx context.Context, t TableMeta) ([]tableInfoColumn, error) {
+	rows, err := r.DB.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, quotePragmaArgument(t.Name)))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite columns %s: %w", t.Name, err)
+	}
+	defer rows.Close()
+
+	var out []tableInfoColumn
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return nil, fmt.Errorf("sqlite columns scan %s: %w", t.Name, err)
+		}
+		out = append(out, tableInfoColumn{
+			// PRAGMA's cid is 0-based, but physical.Column.Ordinal reserves 0
+			// for "no ordering observed" and every other provider reports a
+			// 1-based position (PostgreSQL's attnum). Reporting the raw cid left
+			// the first column of every table with Ordinal 0, so normalization
+			// fell back to sorting that column by name and a table whose first
+			// column was not alphabetically first came back in the wrong order.
+			ordinal:        cid + 1,
+			name:           name,
+			declaredType:   typ,
+			notNull:        notnull != 0,
+			primaryKeyRank: pk,
+			defaultValue:   dflt.String,
+			hasDefault:     dflt.Valid,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	withoutRowid, err := r.withoutRowid(ctx, t.Name)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := r.indexList(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	// A rowid alias is not decided by the declared type alone. Measured on
+	// 3.46.0, `INT PRIMARY KEY`, `INT PRIMARY KEY DESC` and a table-constraint
+	// `INTEGER, PRIMARY KEY (x)` all store a real NULL, while
+	// `INTEGER PRIMARY KEY`, `INTEGER PRIMARY KEY ASC` and
+	// `INTEGER, PRIMARY KEY (x)` replace the NULL with the next rowid. The one
+	// catalog fact that separates them is whether SQLite had to build an index
+	// for the primary key: a rowid alias needs none, so no origin "pk" index
+	// exists.
+	primaryKeys := 0
+	for i := range out {
+		if out[i].primaryKeyRank > 0 {
+			primaryKeys++
+		}
+	}
+	indexesPrimaryKey := false
+	for _, entry := range entries {
+		if entry.origin == "pk" {
+			indexesPrimaryKey = true
+			break
+		}
+	}
+	rowidAlias := primaryKeys == 1 && !withoutRowid && !indexesPrimaryKey
+	for i := range out {
+		switch {
+		case out[i].notNull:
+			out[i].effectivelyNullable = false
+		case out[i].primaryKeyRank > 0 && rowidAlias:
+			out[i].effectivelyNullable = false
+		case out[i].primaryKeyRank > 0 && withoutRowid:
+			out[i].effectivelyNullable = false
+		default:
+			out[i].effectivelyNullable = true
+		}
+	}
+	return out, nil
+}
+
+// withoutRowid reports whether the table was declared WITHOUT ROWID. The
+// sqlite_master text is the only place SQLite records it.
+func (r SQLCatalogReader) withoutRowid(ctx context.Context, table string) (bool, error) {
+	var ddl sql.NullString
+	err := r.DB.QueryRowContext(ctx,
+		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&ddl)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("sqlite table options %s: %w", table, err)
+	}
+	return strings.Contains(strings.ToUpper(ddl.String), "WITHOUT ROWID"), nil
 }
 
 func (r SQLCatalogReader) PrimaryKeys(ctx context.Context) ([]PrimaryKeyMeta, error) {
@@ -164,45 +283,68 @@ func (r SQLCatalogReader) PrimaryKeys(ctx context.Context) ([]PrimaryKeyMeta, er
 		if t.Kind != "table" {
 			continue
 		}
-		query := fmt.Sprintf(`PRAGMA table_info(%s)`, escapeIdentifier(t.Name))
-		rows, err := r.DB.QueryContext(ctx, query)
+		columns, err := r.tableInfo(ctx, t)
 		if err != nil {
-			return nil, fmt.Errorf("sqlite primary keys %s: %w", t.Name, err)
-		}
-		var cols []string
-		for rows.Next() {
-			var cid int
-			var name, typ string
-			var notnull int
-			var dflt sql.NullString
-			var pk int
-			if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("sqlite primary keys scan %s: %w", t.Name, err)
-			}
-			if pk > 0 {
-				for len(cols) < pk {
-					cols = append(cols, "")
-				}
-				cols[pk-1] = name
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		// Filter out empty slots (for non-contiguous PKs, though SQLite doesn't support that)
-		var filtered []string
-		for _, c := range cols {
-			if c != "" {
-				filtered = append(filtered, c)
+		// PRAGMA reports the primary key position in pk, so the declaration
+		// order is recovered without assuming the columns are contiguous.
+		var pk []tableInfoColumn
+		for _, c := range columns {
+			if c.primaryKeyRank > 0 {
+				pk = append(pk, c)
 			}
 		}
-		if len(filtered) > 0 {
-			out = append(out, PrimaryKeyMeta{Schema: t.Schema, Table: t.Name, Columns: filtered})
+		if len(pk) == 0 {
+			continue
 		}
+		sort.SliceStable(pk, func(i, j int) bool { return pk[i].primaryKeyRank < pk[j].primaryKeyRank })
+		names := make([]string, 0, len(pk))
+		for _, c := range pk {
+			names = append(names, c.name)
+		}
+		out = append(out, PrimaryKeyMeta{Schema: t.Schema, Table: t.Name, Columns: names})
 	}
 	return out, nil
+}
+
+// indexEntry is one row of PRAGMA index_list.
+//
+// origin distinguishes how the index came to exist: "c" for CREATE INDEX, "u"
+// for a UNIQUE constraint in CREATE TABLE, "pk" for the primary key. Only the
+// origin says whether the thing is a declared constraint or an index.
+type indexEntry struct {
+	name    string
+	unique  bool
+	origin  string
+	partial bool
+}
+
+// indexList reads PRAGMA index_list for one table.
+func (r SQLCatalogReader) indexList(ctx context.Context, t TableMeta) ([]indexEntry, error) {
+	rows, err := r.DB.QueryContext(ctx, fmt.Sprintf(`PRAGMA index_list(%s)`, quotePragmaArgument(t.Name)))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite index list %s: %w", t.Name, err)
+	}
+	defer rows.Close()
+
+	var out []indexEntry
+	for rows.Next() {
+		var seq int
+		var name, origin string
+		var unique int
+		var partial string
+		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
+			return nil, fmt.Errorf("sqlite index list scan %s: %w", t.Name, err)
+		}
+		out = append(out, indexEntry{
+			name:    name,
+			unique:  unique != 0,
+			origin:  origin,
+			partial: partial == "1",
+		})
+	}
+	return out, rows.Err()
 }
 
 func (r SQLCatalogReader) UniqueConstraints(ctx context.Context) ([]UniqueConstraintMeta, error) {
@@ -216,49 +358,35 @@ func (r SQLCatalogReader) UniqueConstraints(ctx context.Context) ([]UniqueConstr
 		if t.Kind != "table" {
 			continue
 		}
-		query := fmt.Sprintf(`PRAGMA index_list(%s)`, escapeIdentifier(t.Name))
-		rows, err := r.DB.QueryContext(ctx, query)
+		entries, err := r.indexList(ctx, t)
 		if err != nil {
-			return nil, fmt.Errorf("sqlite unique constraints %s: %w", t.Name, err)
-		}
-		var ucs []UniqueConstraintMeta
-		for rows.Next() {
-			var seq int
-			var name, origin string
-			var unique int
-			var partial string
-			if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("sqlite unique constraints scan %s: %w", t.Name, err)
-			}
-			_ = seq
-			// 'u' = unique constraint created by UNIQUE constraint or CREATE UNIQUE INDEX
-			// We include 'u' origin. SQLite also reports 'c' for auto-created unique indexes from UNIQUE constraints.
-			if origin == "u" || (origin == "c" && unique == 1) {
-				ucs = append(ucs, UniqueConstraintMeta{
-					Schema: t.Schema,
-					Table:  t.Name,
-					Name:   name,
-				})
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-
-		for i := range ucs {
-			keys, err := r.indexColumns(ctx, ucs[i].Schema, ucs[i].Table, ucs[i].Name)
+		for _, entry := range entries {
+			// Only origin "u" is a UNIQUE constraint declared inside CREATE
+			// TABLE. A CREATE UNIQUE INDEX (origin "c") is an index, not a
+			// constraint: counting it here as well made the same object appear
+			// as both a UniqueConstraint and an Index, so a Desired schema that
+			// declared one unique index produced a diff that could never
+			// converge.
+			if entry.origin != "u" || !entry.unique {
+				continue
+			}
+			keys, err := r.indexColumns(ctx, t.Schema, entry.name)
 			if err != nil {
 				return nil, err
 			}
-			cols := make([]string, 0, len(keys))
+			columns := make([]string, 0, len(keys))
 			for _, k := range keys {
-				cols = append(cols, k.Column)
+				columns = append(columns, k.column)
 			}
-			ucs[i].Columns = cols
+			out = append(out, UniqueConstraintMeta{
+				Schema:  t.Schema,
+				Table:   t.Name,
+				Name:    entry.name,
+				Columns: columns,
+			})
 		}
-		out = append(out, ucs...)
 	}
 	return out, nil
 }
@@ -286,7 +414,7 @@ func (r SQLCatalogReader) ForeignKeys(ctx context.Context) ([]ForeignKeyMeta, er
 		if t.Kind != "table" {
 			continue
 		}
-		query := fmt.Sprintf(`PRAGMA foreign_key_list(%s)`, escapeIdentifier(t.Name))
+		query := fmt.Sprintf(`PRAGMA foreign_key_list(%s)`, quotePragmaArgument(t.Name))
 		rows, err := r.DB.QueryContext(ctx, query)
 		if err != nil {
 			return nil, fmt.Errorf("sqlite foreign keys %s: %w", t.Name, err)
@@ -346,94 +474,152 @@ func (r SQLCatalogReader) Indexes(ctx context.Context) ([]IndexMeta, error) {
 		if t.Kind != "table" {
 			continue
 		}
-		query := fmt.Sprintf(`PRAGMA index_list(%s)`, escapeIdentifier(t.Name))
-		rows, err := r.DB.QueryContext(ctx, query)
+		entries, err := r.indexList(ctx, t)
 		if err != nil {
-			return nil, fmt.Errorf("sqlite indexes %s: %w", t.Name, err)
+			return nil, err
 		}
-		for rows.Next() {
-			var seq int
-			var name, origin string
-			var unique int
-			var partial string
-			if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("sqlite indexes scan %s: %w", t.Name, err)
-			}
-			_ = seq
-			// Skip auto-indexes for PRIMARY KEY (origin = 'pk') and internal indexes
-			// We want user-defined indexes and unique constraints
-			if origin == "pk" || origin == "fk" {
+		for _, entry := range entries {
+			// The primary key's index is the primary key itself, and an origin
+			// "u" index is a declared UNIQUE constraint reported by
+			// UniqueConstraints. Only origin "c" is an index a mapping declares.
+			if entry.origin != "c" {
 				continue
 			}
-			keys, err := r.indexColumns(ctx, t.Schema, t.Name, name)
+			keys, err := r.indexColumns(ctx, t.Schema, entry.name)
 			if err != nil {
-				rows.Close()
 				return nil, err
 			}
+			physicalKeys := make([]IndexKeyMeta, 0, len(keys))
+			for _, k := range keys {
+				physicalKeys = append(physicalKeys, IndexKeyMeta{
+					Column:    k.column,
+					Collation: k.collation,
+					Order:     indexOrderOf(k.descending),
+					// SQLite's NULL position follows the direction and cannot be
+					// declared, so the catalog reports no explicit ordering.
+					NullsOrder: "default",
+					Expression: k.expression,
+				})
+			}
 			out = append(out, IndexMeta{
-				Schema: t.Schema,
-				Table:  t.Name,
-				Name:   name,
-				Keys:   keys,
-				Unique: unique == 1,
-				Method: "sqlite",
+				Schema:       t.Schema,
+				Table:        t.Name,
+				Name:         entry.name,
+				Keys:         physicalKeys,
+				Unique:       entry.unique,
+				Method:       indexMethod,
+				PartialIndex: entry.partial,
 			})
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func (r SQLCatalogReader) indexColumns(ctx context.Context, schema, table, indexName string) ([]IndexKeyMeta, error) {
-	query := fmt.Sprintf(`PRAGMA %s.index_info('%s')`, escapeSchema(schema), escapeIdentifier(indexName))
+// indexMethod is the access method every SQLite index uses. It is a constant
+// rather than a catalog lookup because SQLite has exactly one.
+const indexMethod = "sqlite"
+
+// indexOrderOf renders a key's direction the way the physical model spells it.
+// An ascending key is the default, so it is not physical information.
+func indexOrderOf(descending bool) string {
+	if descending {
+		return "desc"
+	}
+	return "default"
+}
+
+// observedIndexKey is one key column as SQLite reports it.
+type observedIndexKey struct {
+	column string
+	// expression is true when the key is an expression rather than a named
+	// column. PRAGMA index_xinfo reports cid=-2 for such a key and does not
+	// return the expression text, so the key cannot be described.
+	expression bool
+	descending bool
+	collation  string
+}
+
+// indexColumns reads PRAGMA index_xinfo for one index.
+//
+// index_xinfo is used instead of index_info because index_info omits a
+// descending key's direction and the collation, so an index with DESC would
+// have been read back as ASC and a Desired index would never converge.
+func (r SQLCatalogReader) indexColumns(ctx context.Context, schema, indexName string) ([]observedIndexKey, error) {
+	query := fmt.Sprintf(`PRAGMA %s.index_xinfo(%s)`, pragmaSchema(schema), quotePragmaArgument(indexName))
 	rows, err := r.DB.QueryContext(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite index_info %s.%s.%s: %w", schema, table, indexName, err)
+		return nil, fmt.Errorf("sqlite index columns %s.%s: %w", schema, indexName, err)
 	}
 	defer rows.Close()
 
-	var cols []string
+	type ranked struct {
+		position int
+		key      observedIndexKey
+		isKey    bool
+	}
+	var collected []ranked
 	for rows.Next() {
 		var seqno, cid int
-		var col string
-		if err := rows.Scan(&seqno, &cid, &col); err != nil {
-			return nil, fmt.Errorf("sqlite index_info scan: %w", err)
+		var name sql.NullString
+		var desc int
+		var coll string
+		var key int
+		if err := rows.Scan(&seqno, &cid, &name, &desc, &coll, &key); err != nil {
+			return nil, fmt.Errorf("sqlite index columns scan %s.%s: %w", schema, indexName, err)
 		}
-		for len(cols) <= seqno {
-			cols = append(cols, "")
+		entry := ranked{position: seqno, isKey: key != 0}
+		entry.key.descending = desc != 0
+		// BINARY is SQLite's default collation, so an explicit BINARY is not
+		// physical information and is reported as no collation.
+		if !strings.EqualFold(strings.TrimSpace(coll), "BINARY") {
+			entry.key.collation = strings.TrimSpace(coll)
 		}
-		cols[seqno] = col
+		switch {
+		case cid == -2:
+			// A -2 cid marks an expression key, which the physical model
+			// cannot represent as a column. The caller refuses it.
+			entry.key.expression = true
+		case cid >= 0 && name.Valid:
+			entry.key.column = name.String
+		}
+		collected = append(collected, entry)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	sort.SliceStable(collected, func(i, j int) bool { return collected[i].position < collected[j].position })
 
-	var out []IndexKeyMeta
-	for _, col := range cols {
-		if col == "" {
+	out := make([]observedIndexKey, 0, len(collected))
+	for _, entry := range collected {
+		// Rows with key=0 are the appended rowid, not a declared key.
+		if !entry.isKey {
 			continue
 		}
-		out = append(out, IndexKeyMeta{
-			Column:     col,
-			Collation:  "",
-			Order:      "default",
-			NullsOrder: "default",
-		})
+		out = append(out, entry.key)
 	}
 	return out, nil
 }
 
-func escapeSchema(schema string) string {
-	if schema == "" {
+// pragmaSchema renders the schema qualifier for a PRAGMA. SQLite has one
+// attached schema in TEI's use (main), and an empty schema means main.
+func pragmaSchema(schema string) string {
+	if strings.TrimSpace(schema) == "" {
 		return "main"
 	}
-	return strings.ReplaceAll(schema, "'", "''")
+	return quoteIdentifier(schema)
 }
 
-func escapeIdentifier(name string) string {
-	return strings.ReplaceAll(name, "'", "''")
+// quotePragmaArgument renders a table or index name as a PRAGMA argument.
+//
+// PRAGMA table_info(name) takes an identifier, so a name containing a space or a
+// keyword made the statement a syntax error. A quoted string literal is accepted
+// by every PRAGMA that takes a name; verified on 3.46.0 with a table named
+// `my table` and an index named `ix one`.
+func quotePragmaArgument(name string) string {
+	return "'" + strings.ReplaceAll(name, "'", "''") + "'"
+}
+
+// quoteIdentifier renders a SQL identifier by doubling embedded quotes.
+func quoteIdentifier(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
