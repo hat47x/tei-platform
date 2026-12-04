@@ -23,6 +23,7 @@ var subcommandResultData = map[string][]string{
 	"crud":             {"crudTableRow"},
 	"crud-snapshot":    {"crudSnapshotProjection", "crudTableRow", "crudCellOrigin", "crudFactOccurrence"},
 	"crud-cell":        {"crudCellInspection", "crudTableRow", "crudFactOccurrence"},
+	"crud-gaps":        {"crudGapProjection"},
 	"cross-reference":  {"businessFunctionCrossReference", "functionDataCrossReference", "businessDataCrossReference", "dataDataCrossReference"},
 	"diff":             {"diffResult", "diffEntry", "ambiguousIdentity", "diffInputProblem"},
 	"impact":           {"changeImpact"},

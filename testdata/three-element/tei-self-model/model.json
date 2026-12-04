@@ -1038,6 +1038,45 @@
       ]
     },
     {
+      "id": "crudGapProjection",
+      "name": "CRUD gap projection",
+      "description": "The declared function-to-data references no CRUD cell covers, plus what the comparison does not judge.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ]
+    },
+    {
       "id": "crudFactOccurrence",
       "name": "CRUD fact occurrence",
       "description": "CRUDFactOccurrence: one declaration behind a CRUD cell. Positions are valid only against the input model revision and are not durable subject ids or Source locators.",
@@ -1974,6 +2013,22 @@
         },
         {
           "dataId": "crudTableRow",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Names the declared function-to-data references that no CRUD cell covers, read-only.",
+      "operations": [
+        {
+          "dataId": "crudGapProjection",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
           "operations": "R"
         }
       ]
