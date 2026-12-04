@@ -38,9 +38,9 @@ func subcommandHelpFlagNames(t *testing.T, subcommand string) []string {
 // between two independent statements, not between a table and itself.
 func dispatchedSubcommandNames() []string {
 	return []string{
-		"validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell", "cross-reference", "diff", "obligations", "impact", "merge", "review-aggregate", "rea-intake", "rea-candidates", "rea-compare",
-		"diff", "impact", "merge", "review-aggregate", "claims",
-		"rea-intake", "rea-candidates", "rea-compare",
+		"validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell",
+		"cross-reference", "diff", "obligations", "impact", "merge",
+		"review-aggregate", "claims", "rea-intake", "rea-candidates", "rea-compare",
 	}
 }
 
