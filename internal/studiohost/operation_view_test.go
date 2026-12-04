@@ -187,9 +187,9 @@ func TestOperationEntrancesAnswerASecondBusinessDomain(t *testing.T) {
 	if !surface.OK || surface.Value == nil {
 		t.Fatalf("surface=%+v", surface)
 	}
-	// The stock ledger declares two Applications over one warehouse relation, so
-	// the unfiltered surface must list both, and the operations must target the
-	// stock Data the declarations name.
+	// The stock ledger declares one Application over both warehouse relations
+	// (stock and movements), so the unfiltered surface must reach it, and the
+	// operations must target the stock Data the declarations name.
 	applications := map[string]bool{}
 	operations := map[string]string{}
 	for _, operation := range surface.Value.Operations {
@@ -199,7 +199,7 @@ func TestOperationEntrancesAnswerASecondBusinessDomain(t *testing.T) {
 			t.Fatalf("%s targets %q, which this Workspace does not declare", operation.ID, operation.Target)
 		}
 	}
-	for _, want := range []string{"stock_ledger", "stock_movements"} {
+	for _, want := range []string{"stock_ledger"} {
 		if !applications[want] {
 			t.Fatalf("the surface does not reach application %q: %v", want, sortedKeys(applications))
 		}
@@ -211,6 +211,8 @@ func TestOperationEntrancesAnswerASecondBusinessDomain(t *testing.T) {
 		"stock_ledger.read.stock.stock_item",
 		"stock_ledger.create.stock.stock_item",
 		"stock_ledger.update.stock.stock_item",
+		"stock_ledger.list.stock.movement",
+		"stock_ledger.read.stock.movement",
 	} {
 		if _, ok := operations[want]; !ok {
 			t.Fatalf("the surface is missing %s: it did not derive this domain the way it derives order_entry", want)

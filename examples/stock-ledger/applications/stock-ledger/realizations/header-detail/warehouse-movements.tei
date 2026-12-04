@@ -1,6 +1,6 @@
 header-detail-contract-query-binding {
-    application stock_movements
-    pattern stock_movements.warehouse_movements
+    application stock_ledger
+    pattern stock_ledger.warehouse_movements
     datasource stock
     database stock_core
     contract stock_core.movement
