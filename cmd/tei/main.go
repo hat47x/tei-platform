@@ -345,6 +345,7 @@ func main() {
 	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
+	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -420,6 +421,20 @@ func main() {
 	if errors.Is(parseErr, flag.ErrHelp) {
 		printHelp(os.Stdout, fs, command)
 		return
+	}
+
+	// #7099: a flag the command does not accept must be reported as that, before
+	// any command-specific required-flag check runs. Nine commands return early
+	// (below) and never reached the envelope reporting further down, so `-bogus`
+	// came back as "requires -package" and the caller added the missing flag
+	// without learning the unknown one had been dropped. This block was already
+	// here, further down; it runs here too so the early-return commands see it.
+	if isResultEnvelopeCommand(command) && parseErr != nil {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
 	}
 
 	// external-contract reads one external API document without loading a
@@ -920,6 +935,7 @@ func main() {
 			BusinessDate: *runPlanBusinessDate,
 			TimeZone:     *runPlanTimeZone,
 			Holidays:     *runPlanHolidays,
+			OutputDSN:    *runPlanOutputDSN,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1200,6 +1216,7 @@ func main() {
 			BusinessDate: *runPlanBusinessDate,
 			TimeZone:     *runPlanTimeZone,
 			Holidays:     *runPlanHolidays,
+			OutputDSN:    *runPlanOutputDSN,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

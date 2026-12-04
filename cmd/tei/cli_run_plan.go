@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/execution"
 	"tei/internal/ir"
@@ -32,6 +35,10 @@ type runPlanResult struct {
 	// preflight that read no state and one that read "open" can reach the same
 	// answer for different reasons.
 	PeriodState runPlanPeriodState `json:"periodState"`
+	// OutputRows is present only when the caller asked for the row counts with
+	// -output-dsn. Its absence means "not counted", which is different from an
+	// empty list ("counted, nothing declared").
+	OutputRows []execution.OutputResult `json:"outputRows,omitempty"`
 	// WorldFingerprint and SourceIndexFingerprint identify the version this
 	// answer was read from, with the same computation every other read-only
 	// command uses. They are observations of the read version, not proof that
@@ -77,6 +84,11 @@ type runPlanInputs struct {
 	// -business-date is given, because the zone decides which date an instant
 	// is.
 	TimeZone string
+	// OutputDSN, when set, makes the command also count the rows of each
+	// declared output in a real database. It is a separate, opt-in input
+	// because the preflight's authority limit says it reads no business data:
+	// adding the count silently would make that limit false.
+	OutputDSN string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -165,7 +177,41 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		WorldFingerprint:       worldFingerprint,
 		SourceIndexFingerprint: sourceFingerprint,
 	}
+	// Counting the declared outputs is opt-in (-output-dsn). The preflight's
+	// authority limit says it reads no business data; a count read silently
+	// would make that sentence false, so it happens only when the caller
+	// asked for it and is reported as its own field.
+	if strings.TrimSpace(inputs.OutputDSN) != "" {
+		outputs, err := runPlanOutputRows(loaded.World, plan, inputs.OutputDSN)
+		if err != nil {
+			return resultInvalidArgument(out, "run-plan", err.Error())
+		}
+		body.OutputRows = outputs
+	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
+}
+
+// runPlanOutputRows counts the rows of every declared output in the database
+// the caller named. A failure to count is reported in the result rather than
+// stopping the command: one unreadable output must not hide the others, and the
+// count is a projection, not the run's outcome.
+func runPlanOutputRows(world ir.World, plan semantic.RunPlan, dsn string) ([]execution.OutputResult, error) {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("-output-dsn: PostgreSQL connection initialization failed")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("-output-dsn: PostgreSQL connection failed")
+	}
+	reader := execution.MappedRowReader{
+		Mappings: world.Persistence,
+		Count:    execution.SQLTableRowCounter(db),
+	}
+	return execution.ProjectOutputs(ctx, plan, reader), nil
 }
 
 // runPlanKeyValues answers the plan's key values from one of two inputs: the
