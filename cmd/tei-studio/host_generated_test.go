@@ -31,7 +31,7 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "ObserveXead", "OpenShoDocument",
 		"PlanCommand", "ResumeShoDocument", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
-		"ViewPackage", "ViewPattern",
+		"SettingsProjection", "ViewPackage", "ViewPattern",
 	}
 	if bridgeType.NumMethod() != len(want) {
 		t.Fatalf("unexpected Wails exports: %d", bridgeType.NumMethod())

@@ -98,8 +98,34 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/stock-ledger-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestStockLedgerReadsRealPostgresThroughTheProductCLI$' \
+            -run '^TestStockLedgerReadsRealPostgresThroughTheProductCLI$|^TestStockListReadsRealPostgresThroughTheProductCLI$' \
             ./cmd/tei | tee "$log"
+          # A SKIP that names the DSN means the environment did not reach the
+          # test. A skipped test exits 0, so the skip is rejected here instead.
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_VIEW_PG_DSN' "$log"; then
+            echo "the stock ledger test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "the stock ledger test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestStockLedgerReadsRealPostgresThroughTheProductCLI' "$log"
+          echo "stock ledger real-PostgreSQL read: PASS"
+      - name: SKIPとFAILの検証
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -c -- '--- PASS:' "$RUNNER_TEMP/stock-ledger-go-test.log"
+      - name: 検証後の変更を検出
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
           if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_VIEW_PG_DSN' "$log"; then
