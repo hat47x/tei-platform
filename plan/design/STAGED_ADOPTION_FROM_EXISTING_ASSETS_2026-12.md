@@ -113,7 +113,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 **宛先は「そのまま実行できるか」まで言う。** `followable`が偽なら`prerequisite`が「先に何をすればよいか」（コマンド・取り出す値・なぜ本計画が渡せないか）を名指す。実測で `tei knowledge-data-design-candidate-review` は `-data-design-candidate-fingerprint` を要求し、本計画は候補fingerprintを計算しないため、宛先どおりに叩くと `INVALID_ARGUMENT` で失敗していた。逃げ道の無い参照は参照が無いより悪い。
 
-実測した到達不能: `tei knowledge-context` は business-identity 候補を内部で計算するが、JSON には `dataDesign.fingerprint` しか出さない。候補の fingerprint はどの CLI コマンドも公開していないため、`-data-design-candidate-fingerprint` に何を渡しても `candidate business-identity <fp> is not present in current Context` になる。したがって review への宛先は **CLI だけでは完了できない**。`prerequisite.reachableFromCLI` が偽でその理由を述べる。この経路の欠落は [#6907](https://github.com/hat47x/tei-platform/issues/6907) として起票した（候補を fingerprint つきで列挙する CLI 経路が無い）。
+実測した到達可能: `tei knowledge-context -disclose data-design` は `businessIdentityCandidates` を fingerprint と `evidenceRequirementFingerprint` つきで出力し、その fingerprint を review に渡すと `mode=review` の票が返る（round-trip 実測）。したがって `prerequisite` は「`-disclose data-design` を付けて候補 fingerprint を読む」という**到達可能な**手順を名指し、`reachableFromCLI` は真になる。**`-disclose` を落とした応答だけを見て「経路が無い」と結論したのが誤りだった**（起票した #6907 は取り下げ済み）。
 
 `nextStep`が`none`の行は`owner`を空にする。「残りの作業は無い」と「作業はあるが宛先を知らない」を同じ表現にしない。宛先のコマンド名は参照であって束縛ではないので、名前が変われば陳腐化する。**名指したコマンドが実在することは試験で固定している。**
 
