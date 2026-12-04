@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/semantic"
@@ -43,6 +44,9 @@ type DecisionTable struct {
 	// A table with no domain answers only what its rows say, so the gap
 	// analysis proves nothing below the lowest bound the rows write.
 	Domains []DecisionDomain
+	// AnswerKind is the kind every answer cell is written as. It is empty when
+	// the mark states none, and the cells are then kept as written.
+	AnswerKind syntax.DecisionAnswerKind
 }
 
 // DecisionDomain is one bound a decision states on the records it answers for.
@@ -143,6 +147,7 @@ func resolveDecisionTables(r *Result) error {
 			Operator:      table.Operator,
 			OperatorRange: sourceRange(table.OperatorSpan),
 			HitPolicy:     table.HitPolicy,
+			AnswerKind:    table.AnswerKind,
 		}
 		byName := map[string]semantic.OperatorInputDeclaration{}
 		for _, input := range operator.Inputs {
@@ -265,6 +270,18 @@ func resolveDecisionTables(r *Result) error {
 				resolved.Rows = append(resolved.Rows, resolvedRow)
 			}
 		}
+		// A table that states its answer kind has every answer cell checked
+		// against it. The check is at the cell, because that is where the author
+		// wrote the answer, and a `0` and a `"0"` are different answers.
+		if resolved.AnswerKind != "" {
+			for i, row := range table.Rows {
+				if err := checkDecisionAnswer(row.Answer, resolved.AnswerKind); err != nil {
+					if rejectErr := reject(row.AnswerSpan, fmt.Sprintf("row %d: %v", i+1, err)); rejectErr != nil {
+						return rejectErr
+					}
+				}
+			}
+		}
 		if !rejected {
 			r.DecisionTables = append(r.DecisionTables, resolved)
 		}
@@ -345,4 +362,28 @@ func decisionInputByName(inputs []DecisionInput, name string) (DecisionInput, bo
 		}
 	}
 	return DecisionInput{}, false
+}
+
+// checkDecisionAnswer checks one answer cell against the kind the table states.
+// A number answer is a decimal; a text answer is written in double quotes; a
+// truth answer is true or false. The spelling decides, so `0` and `"0"` are
+// different answers and a table cannot say one and mean the other.
+func checkDecisionAnswer(written string, kind syntax.DecisionAnswerKind) error {
+	switch kind {
+	case syntax.DecisionAnswerNumber:
+		if _, err := semantic.ParseOperatorCaseValue(written); err != nil {
+			return fmt.Errorf("the answer %q is not a number; write a decimal", written)
+		}
+	case syntax.DecisionAnswerText:
+		if len(written) < 2 || !strings.HasPrefix(written, `"`) || !strings.HasSuffix(written, `"`) {
+			return fmt.Errorf("the answer %q is not a text; write the text in double quotes", written)
+		}
+	case syntax.DecisionAnswerTruth:
+		if written != "true" && written != "false" {
+			return fmt.Errorf("the answer %q is not a truth; write true or false", written)
+		}
+	default:
+		return fmt.Errorf("the answer kind %q is not one this reader checks", kind)
+	}
+	return nil
 }
