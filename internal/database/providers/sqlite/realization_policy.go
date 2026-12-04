@@ -71,6 +71,25 @@ func (RealizationPolicy) DecimalType(precision, scale int) (string, error) {
 	return "", fmt.Errorf("provider %q cannot realize a decimal(%d,%d) column: SQLite has no exact decimal type, so the declared width would be dropped silently; declare a bare decimal (stored as TEXT) or keep the width on a provider that has one", environment.ProviderSQLite, precision, scale)
 }
 
+// VarcharType refuses a declared maximum length.
+//
+// SQLite stores every TEXT value with no length limit, and a declared
+// VARCHAR(n) does not change that: measured on 3.46.0, a 10-character value
+// inserted into a `VARCHAR(5)` column is stored whole and read back whole
+// (PRAGMA table_info reports the declaration `VARCHAR(5)`, but nothing enforces
+// it). PhysicalRealizationPolicy requires a provider that cannot carry a width
+// to return an error rather than drop it, so accepting the length here would let
+// a Workspace believe the column is bounded when the database never rejects an
+// over-long value.
+//
+// A `CHECK (length(col) <= n)` would enforce it, but the physical model has no
+// field for a column check, so the diff could never observe one: a schema whose
+// check had been dropped would still compare equal. Enforcing a constraint the
+// model cannot read back would make convergence mean less than it appears to.
+func (RealizationPolicy) VarcharType(maxLength int) (string, error) {
+	return "", fmt.Errorf("provider %q cannot realize a varchar(%d) column: SQLite applies no length limit to TEXT and a declared length is not enforced (measured on 3.46.0: a 10-character value is stored whole in a VARCHAR(5) column), so the declared bound would be dropped silently; declare a bare varchar (stored as TEXT) or keep the length on a provider that enforces one", environment.ProviderSQLite, maxLength)
+}
+
 // IndexDefaults reports SQLite's effective index defaults.
 //
 // The method is the same string the catalog reader reports, because a Desired
