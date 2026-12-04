@@ -613,3 +613,112 @@ func TestApplicationScreenHostRejectsInvalidSelections(t *testing.T) {
 		}
 	}
 }
+
+// The reference workspace declares no capability with a write effect, so every
+// write operation it derives is intentionally unbound. That is one half of the
+// contract: the surface must say "no executor" instead of implying that a write
+// runs. The other half - a workspace that DOES declare the capability - must
+// surface the binding through the same entrances, or the Studio could never show
+// a write as executable.
+//
+// This test uses reference/model-driven-pattern/workspace, whose declarations
+// give three write capabilities on school.student and one collection save.
+// The expected bindings below are written from those capability declarations
+// (effect create/update school.student, capability school.student.register /
+// school.student.save / school.enrollment.save_all), not read back from the
+// projection the test checks.
+func TestBoundWorkspaceSurfacesExecutionBindings(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "reference", "model-driven-pattern", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Skipf("the bound reference workspace is not present: %v", err)
+	}
+	host, err := NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// What the declarations decide, independent of what the derivation reports.
+	wantBinding := map[string]string{
+		"courses.create.school.student":             "school.student.register",
+		"enrollments.create.school.student":         "school.student.register",
+		"roster.create.school.student":              "school.student.register",
+		"courses.update.school.student":             "school.student.save",
+		"enrollments.update.school.student":         "school.student.save",
+		"roster.update.school.student":              "school.student.save",
+		"courses.save_collection.school.course":     "school.enrollment.save_all",
+		"enrollments.save_collection.school.course": "school.enrollment.save_all",
+		"roster.save_collection.school.course":      "school.enrollment.save_all",
+	}
+	// A read never carries an executor: it declares no effect.
+	readOnlyKinds := map[string]bool{"list": true, "read": true}
+
+	for _, app := range []string{"courses", "enrollments", "roster"} {
+		surface := host.ViewOperationSurface("workspace-1", app)
+		if !surface.OK || surface.Value == nil {
+			t.Fatalf("%s surface=%+v", app, surface)
+		}
+		bound := 0
+		for _, operation := range surface.Value.Operations {
+			want, declared := wantBinding[operation.ID]
+			if readOnlyKinds[operation.Kind] {
+				if operation.Binding != "" {
+					t.Fatalf("%s is a %s and must not carry an execution binding: %+v",
+						operation.ID, operation.Kind, operation)
+				}
+				if operation.Autonomy == "unattended" && operation.Binding != "" {
+					t.Fatalf("%s reads unattended with a binding", operation.ID)
+				}
+				continue
+			}
+			// A write that the declarations bind must report that capability, and
+			// a write the declarations do not name must stay unbound.
+			if declared {
+				if operation.Binding != want {
+					t.Fatalf("%s binding=%q, want %q (declared by a capability with that effect)",
+						operation.ID, operation.Binding, want)
+				}
+				if operation.Autonomy != "attended" {
+					t.Fatalf("%s is bound but autonomy=%q; a bound write is attended", operation.ID, operation.Autonomy)
+				}
+				bound++
+			} else if operation.Binding == "" {
+				// Unbound writes exist elsewhere in this workspace; they must not
+				// be presented as executable either.
+				continue
+			}
+		}
+		if bound == 0 {
+			t.Fatalf("%s surface shows no bound write, but its declarations give at least one", app)
+		}
+	}
+
+	// The screen composition carries each placed operation's binding through to
+	// the renderer, so a placed write can show whether it is wired.
+	screen := host.ViewApplicationScreen("workspace-1", "courses")
+	if !screen.OK || screen.Value == nil {
+		t.Fatalf("courses screen=%+v", screen)
+	}
+	foundBound := false
+	for _, group := range screen.Value.Screens {
+		for _, operation := range group.Operations {
+			if operation.Kind == "list" || operation.Kind == "read" {
+				if operation.Binding != "" {
+					t.Fatalf("screen places read %s with a binding", operation.ID)
+				}
+				continue
+			}
+			if want, declared := wantBinding[operation.ID]; declared {
+				if operation.Binding != want {
+					t.Fatalf("screen places %s with binding %q, want %q", operation.ID, operation.Binding, want)
+				}
+				foundBound = true
+			}
+		}
+	}
+	if !foundBound {
+		t.Fatal("the composed screen lost every execution binding the surface declared")
+	}
+}
