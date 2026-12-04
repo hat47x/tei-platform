@@ -18,14 +18,14 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v3"
+	standardRecipeRuleVersion = "v4"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v3
+const standardRecipeRulePolicy = `standard-recipes/v4
 one composition per Data an Application reaches through a database alias and a persistence mapping
 operations: the kinds the standard derivation produced for that Data, read from the
             same operation surface and never derived a second time
@@ -47,6 +47,10 @@ next: for each unreached declaration, the one declaration kind that would let it
       it named, the database that already claims that data's namespace, the
       capability it named, and the inputs/outputs that capability mentions. When
       no such declaration can be named the field is absent rather than guessed
+proposals: the same declarations grouped by the declaration they name, so one
+           missing declaration that several Applications need appears once with
+           the entries it clears. Grouping compares kind, subject and where; it
+           does not merge two declarations that name different places
 a declared Pattern is reported beside the derivation; this projection does not
 decide whether a declaration replaces a derived operation`
 
@@ -91,9 +95,37 @@ type StandardRecipeReport struct {
 	// Data. A declared Pattern that names nothing derivable used to disappear
 	// from the report, so a designer reading it saw an empty composition and no
 	// reason. Empty slices are encoded as [] so "none" is a stated answer.
-	Unreached       []UnreachedDeclaration `json:"unreached"`
-	Summary         RecipeSummary          `json:"summary"`
-	AuthorityLimits []string               `json:"authorityLimits"`
+	Unreached []UnreachedDeclaration `json:"unreached"`
+	// Proposals groups the one declaration each unreached entry needs, by the
+	// declaration itself. Two Applications that name the same missing
+	// declaration share one row, so a reader sees that ONE declaration clears
+	// several entries instead of counting them as separate work. Empty slices
+	// are encoded as [] so "none" is a stated answer.
+	Proposals       []RecipeProposal `json:"proposals"`
+	Summary         RecipeSummary    `json:"summary"`
+	AuthorityLimits []string         `json:"authorityLimits"`
+}
+
+// RecipeProposal is one declaration, together with every unreached entry it
+// would clear. It is the report-level view of the per-entry `next` field: the
+// same proposal appears once here however many Applications need it.
+type RecipeProposal struct {
+	// Kind, Subject and Where identify the declaration. Two proposals with the
+	// same triple ARE the same declaration and are merged.
+	Kind    string `json:"kind"`
+	Subject string `json:"subject"`
+	Where   string `json:"where,omitempty"`
+	// Elements lists the existing subjects the declaration would involve, sorted
+	// and deduplicated across every entry it serves.
+	Elements []string `json:"elements,omitempty"`
+	// Clears names the unreached declarations this one would let reach a Data,
+	// as application/pattern, sorted.
+	Clears []string `json:"clears"`
+	// Applications lists the Applications whose report would change, sorted and
+	// deduplicated. Its length is how many entries one declaration buys.
+	Applications []string `json:"applications"`
+	// Detail states what the declaration changes, in the report's own terms.
+	Detail string `json:"detail"`
 }
 
 // UnreachedDeclaration is one declared Pattern the projection could not place
@@ -186,6 +218,10 @@ type RecipeSummary struct {
 	// Data. A report with compositions and no unreached declarations has said
 	// that every declaration found a Data.
 	Unreached int `json:"unreached"`
+	// Proposals counts the distinct declarations that would clear the unreached
+	// entries. It is what a reader acts on: writing one declaration may clear
+	// several entries, so the proposal count is the real remaining work.
+	Proposals int `json:"proposals"`
 	// Undeclared counts Data with no declared Pattern beside them. They still
 	// have derived operations; the count says the design has not named them.
 	Undeclared    int `json:"undeclared"`
@@ -294,9 +330,81 @@ func DeriveStandardRecipes(world ir.World, applicationFilter string) StandardRec
 		report.Unreached[i].Next = nextFor(world, report.Unreached[i])
 	}
 	sortUnreached(report.Unreached)
+	report.Proposals = groupProposals(report.Unreached)
 	report.Summary = summarizeCompositions(report.Compositions, report.Summary.Applications)
 	report.Summary.Unreached = len(report.Unreached)
+	report.Summary.Proposals = len(report.Proposals)
 	return report
+}
+
+// groupProposals merges the per-entry `next` proposals by the declaration they
+// name. Two Applications that both need the same missing persistence mapping
+// share ONE row here, so a reader sees that one declaration buys several
+// entries instead of counting them as separate work.
+//
+// The grouping key is the whole declaration identity: kind, subject and where. A
+// declaration that names no place (where empty) groups only with another
+// proposal that also names no place, which is correct: the same kind on the same
+// subject in an unnamed place is the same declaration.
+func groupProposals(unreached []UnreachedDeclaration) []RecipeProposal {
+	type key struct{ kind, subject, where string }
+	order := []key{}
+	byKey := map[key]*RecipeProposal{}
+	elements := map[key][]string{}
+	for _, entry := range unreached {
+		next := entry.Next
+		if next == nil {
+			continue
+		}
+		k := key{kind: next.Kind, subject: next.Subject, where: next.Where}
+		proposal, seen := byKey[k]
+		if !seen {
+			proposal = &RecipeProposal{
+				Kind:    next.Kind,
+				Subject: next.Subject,
+				Where:   next.Where,
+				Detail:  next.Detail,
+			}
+			byKey[k] = proposal
+			order = append(order, k)
+		}
+		proposal.Clears = append(proposal.Clears, entry.Application+"/"+entry.Pattern)
+		proposal.Applications = append(proposal.Applications, entry.Application)
+		elements[k] = append(elements[k], next.Elements...)
+	}
+	out := make([]RecipeProposal, 0, len(order))
+	for _, k := range order {
+		proposal := byKey[k]
+		sort.Strings(proposal.Clears)
+		proposal.Applications = dedupeSorted(proposal.Applications)
+		proposal.Elements = dedupeSorted(elements[k])
+		out = append(out, *proposal)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		if out[i].Subject != out[j].Subject {
+			return out[i].Subject < out[j].Subject
+		}
+		return out[i].Where < out[j].Where
+	})
+	return out
+}
+
+// dedupeSorted returns the sorted distinct values of a slice, dropping empties.
+func dedupeSorted(values []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // nextFor returns the proposal for one unreached declaration, or nil when no
