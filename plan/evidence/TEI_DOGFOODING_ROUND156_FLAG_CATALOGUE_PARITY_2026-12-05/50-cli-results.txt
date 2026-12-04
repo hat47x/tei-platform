@@ -1,0 +1,25 @@
+main d4ce8dc99, CLI sha256:38429fef...
+
+Flag catalogue parity, both directions, over the 44 enveloped commands.
+
+Direction 1: every advertised flag exists in the command's -h
+  checked=224  missing=0
+
+Direction 2: every flag in -h is advertised
+  unannounced: 0
+
+Advertised shape (example):
+  version        required=[]                                  optional=[json]
+  model catalog  required=[workspace]                         optional=[namespace]
+  model locate   required=[workspace,subject-kind,subject-id]  optional=[limit,expected-fingerprint]
+  model search   required=[workspace]                         optional=[term,kind,limit,offset]
+
+requiredFlags/optionalFlags carry bare names for machines; required/optional carry
+prose for humans. Both are present and consistent.
+
+Not measured: the 3 non-enveloped commands (decide, decisions, world); subcommand-
+level flags (only the parent's -h was compared); actual behaviour of each flag
+(existence only).
+
+No defect. A clean round: the advertisement is not independent of the implementation
+on this surface.
