@@ -1981,6 +1981,51 @@
       "compositeKey": [
         "modelId"
       ]
+    },
+    {
+      "id": "crudGap",
+      "name": "CRUD gap",
+      "description": "CRUDGap: one missing CRUD operation implied by a declared cross-reference. Missing is a subset of CRUD; a whole \"CRUD\" means no definition covers the pair at all, while a single letter means that operation is not stated.",
+      "attributes": [
+        {
+          "id": "functionId",
+          "name": "Function id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "functionName",
+          "name": "Function name",
+          "type": "text"
+        },
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "dataName",
+          "name": "Data name",
+          "type": "text"
+        },
+        {
+          "id": "missing",
+          "name": "Missing",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "message",
+          "name": "Message",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "functionId",
+        "dataId",
+        "missing"
+      ]
     }
   ],
   "functionElements": [
@@ -2279,6 +2324,22 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Crud gaps: the CRUD pairs a cross-reference implies but no declaration covers, each with the reference that implied it.",
+      "operations": [
+        {
+          "dataId": "crudGap",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2308,7 +2369,8 @@
             "reaCandidates",
             "reaCompare",
             "impact",
-            "obligations"
+            "obligations",
+            "crudGaps"
           ]
         }
       ]
@@ -2435,6 +2497,15 @@
       "toKind": "data",
       "toId": "obligationReport",
       "directed": true
+    },
+    {
+      "id": "xref-crud-gaps",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "crudGaps",
+      "toKind": "data",
+      "toId": "crudGap",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -2505,6 +2576,13 @@
       "id": "crud-obligations",
       "functionId": "obligations",
       "dataId": "obligationReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-crud-gaps",
+      "functionId": "crudGaps",
+      "dataId": "crudGap",
       "read": true,
       "source": "declared"
     }
