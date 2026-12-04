@@ -193,6 +193,11 @@ RUNTIME_EXPECTED = (
     "tei/internal/settingsenv",
     "tei/internal/settingstartup",
     "tei/internal/settingsop",
+    # The decision-table evaluator moved out of internal/workspace into this
+    # leaf package so the frozen-World build stops linking the Workspace loader
+    # (#6871, merged as #7085). internal/driver/validationread imports it, and
+    # the API-only profile answers the same read, so it is runtime coverage.
+    "tei/internal/decisiontable",
     "tei/tools/reference-first-web-target/sharedprojection",
 )
 # Sanity: the binary must really be a linked Go program with the runtime core.
