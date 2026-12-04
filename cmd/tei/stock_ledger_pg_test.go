@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -104,9 +105,18 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			QuantityPositive         string `json:"quantityPositive"`
 			MovedOnNotAfterCountedOn string `json:"movedOnNotAfterCountedOn"`
 		} `json:"movements"`
+		LowStock struct {
+			Below             string            `json:"below"`
+			Keys              []string          `json:"keys"`
+			OnHandNonNegative map[string]string `json:"onHandNonNegative"`
+			NotAsked          []string          `json:"notAsked"`
+		} `json:"lowStock"`
 	}
 	if err := json.Unmarshal(rawExpected, &expected); err != nil {
 		t.Fatalf("cannot read the independent expectation: %v", err)
+	}
+	if len(expected.LowStock.Keys) == 0 || len(expected.LowStock.NotAsked) == 0 {
+		t.Fatal("the independent expectation has no low-stock list")
 	}
 	if len(expected.Warehouses) != 2 || len(expected.Movements) != 5 {
 		t.Fatalf("the independent expectation lost rows: warehouses=%d movements=%d",
@@ -385,4 +395,67 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			}
 		}
 	})
+
+	// The low-stock list is a browse Pattern of the same Application: every
+	// warehouse's stock items whose on-hand is below a threshold, fewest first.
+	// It answers the per-row rule for each listed item and names the rest of
+	// the Application's rules as not asked: a page of rows cannot decide the
+	// SKU uniqueness of a warehouse, and the movement rules are about other
+	// rows.
+	t.Run("the low-stock list reads every warehouse fewest first", func(t *testing.T) {
+		want := expected.LowStock
+		got := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", workspace,
+			"-application", "stock_ledger",
+			"-pattern", "stock_ledger.low_stock",
+			"-environment", "development",
+			"-input", "below="+want.Below,
+			"-format", "json",
+		)
+		if got.code != 0 {
+			t.Fatalf("CLI failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+		}
+		var report struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Query    string                       `json:"query"`
+				Data     string                       `json:"data"`
+				Coverage string                       `json:"coverage"`
+				Rows     []struct{ Key string }       `json:"rows"`
+				PerRow   map[string]map[string]string `json:"perRow"`
+				NotAsked map[string]string            `json:"notAsked"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
+			t.Fatalf("err=%v stdout=%s", err, got.stdout)
+		}
+		if report.Result.Query != "stock_ledger.low_stock" || report.Result.Data != "stock.stock_item" {
+			t.Fatalf("query=%q data=%q", report.Result.Query, report.Result.Data)
+		}
+		// A list is the rows one Query selected, never a whole relation.
+		if report.Result.Coverage != "partial" {
+			t.Fatalf("coverage=%q, a browse list must be partial", report.Result.Coverage)
+		}
+		var keys []string
+		for _, row := range report.Result.Rows {
+			keys = append(keys, row.Key)
+		}
+		if !reflect.DeepEqual(keys, want.Keys) {
+			t.Fatalf("rows=%v, want %v (on_hand < %s, ORDER BY on_hand, stock_item_id)", keys, want.Keys, want.Below)
+		}
+		for key, answer := range want.OnHandNonNegative {
+			if got := report.Result.PerRow[key]["stock.stock_item.on_hand_non_negative"]; got != answer {
+				t.Fatalf("stock item %s on_hand_non_negative=%q, expected independently %q", key, got, answer)
+			}
+		}
+		var notAsked []string
+		for rule := range report.Result.NotAsked {
+			notAsked = append(notAsked, rule)
+		}
+		sort.Strings(notAsked)
+		if !reflect.DeepEqual(notAsked, want.NotAsked) {
+			t.Fatalf("notAsked=%v, want %v", notAsked, want.NotAsked)
+		}
+	})
+
 }

@@ -29,6 +29,18 @@
 | 104 | 15 | 2026-11-30 | 2026-11-30 | satisfied | satisfied（同じ日は「後」ではない） |
 | 105 | 5 | 2026-11-10 | なし | satisfied | 判定しない（`if present` を付けていないので undecided） |
 
+## 一覧（`stock_ledger.low_stock`、`below=50`）
+
+手持ちが50未満の在庫行を、全倉庫から手持ちの少ない順に並べる。
+
+| 順 | 主キー | 倉庫 | on_hand | 手持ち非負 |
+| --- | --- | --- | --- | --- |
+| 1 | 13 | 1 | -15 | not-satisfied |
+| 2 | 12 | 1 | 0 | satisfied |
+| 3 | 21 | 2 | 40 | satisfied |
+
+SKU の一意（倉庫ごとの関係全体の規則）と入出庫の2規則は、一覧の行からは答えず `notAsked` に入る。
+
 ## 物理制約による強制
 
 `stock.warehouse.stock.sku_unique`（倉庫の中での SKU の一意）は、`UNIQUE ("warehouse_id", "sku")` でデータベースも拒否する。受入の試験は、使い捨てDBで次の二つを確かめ、取り消す。
