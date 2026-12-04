@@ -49,6 +49,27 @@ func TestVersionCompatibilityAcceptsAMatchingPackage(t *testing.T) {
 			t.Fatalf("axis %s verdict=%s: %s", axis, row.Verdict, row.Message)
 		}
 	}
+	// The payload-definition axis is the plugin's own version, which has no
+	// host-side counterpart: the host compares the format, not the plugin
+	// version. It is reported as not-applicable rather than dropped, so a
+	// reader sees the axis was considered.
+	{
+		row, ok := compatRow(report, plugin.AxisPayloadDefinition)
+		if !ok {
+			t.Fatal("missing axis " + plugin.AxisPayloadDefinition)
+		}
+		if row.Verdict != plugin.CompatibilityNotApplicable {
+			t.Fatalf("axis %s must be not-applicable, not %s: %s",
+				plugin.AxisPayloadDefinition, row.Verdict, row.Message)
+		}
+		if row.Rule == "" || row.Message == "" {
+			t.Fatalf("axis %s must say what it compares and why: %+v",
+				plugin.AxisPayloadDefinition, row)
+		}
+		if row.PackageSide == "" {
+			t.Fatalf("axis %s lost the plugin's own version: %+v", plugin.AxisPayloadDefinition, row)
+		}
+	}
 	for _, axis := range []string{plugin.AxisBuilderContract, plugin.AxisBuildPlanFormat} {
 		row, _ := compatRow(report, axis)
 		// These axes are `not-applicable`, not `unknown`: the SB-1 manifest has no
