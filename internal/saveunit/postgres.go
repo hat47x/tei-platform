@@ -936,6 +936,14 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
+	return updateMatchedRow(change, affected)
+}
+
+// updateMatchedRow turns how many rows an update changed into the save result.
+// Drivers report the count separately from the statement's success, so a driver
+// that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
+// that matched nothing is a missing row.
+func updateMatchedRow(change EntityChange, affected int64) error {
 	if affected == 0 {
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
