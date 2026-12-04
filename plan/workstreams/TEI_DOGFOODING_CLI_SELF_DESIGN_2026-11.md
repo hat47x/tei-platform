@@ -5475,6 +5475,7 @@ FAIL	tei/cmd/tei-studio [build failed]
 ### 起票
 [#7024](https://github.com/hat47x/tei-platform/issues/7024) に、3試験の実測・`SettingsProjection` が分類を持たないこと・README の数（19 対 20）・提案（分類へ登録／README 更新／`host_selected_test.go:34` を名指しへ強化）を書いた。
 **`server_bridge_surface_test.go:85` の `NOT PUBLIC-QUALIFIED`（`ExecuteCommand` 系・`OpenShoDocument`・`ResumeShoDocument`・`PlanCommand`）は `SettingsProjection` とは別の、既存の指摘である**ことも区別して書いた。
+<<<<<<< HEAD
 ## 142. 第142ラウンド（2026-12-04）: 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった
 私の3つの docs PR（[#6980](https://github.com/hat47x/tei-platform/pull/6980)・[#6985](https://github.com/hat47x/tei-platform/pull/6985)・[#6993](https://github.com/hat47x/tei-platform/pull/6993)）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。** 生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
 ### main も同じテストで赤い
@@ -5507,6 +5508,45 @@ internal/syntax/message_table_authoring.go/MessageColumnText ...
 | #6985 | 第140ラウンド（3つの契約の形） | **conflict なし** | ok / ok |
 | #6993 | 第141ラウンド（#6948 の修復検証） | **conflict なし** | ok / ok |
 **3つとも2コミット後ろだったが conflict なく取り込めた。** docs のみなので索引行が互いに離れており衝突しない。**CI は3つとも 1 pass / 1 pending**（pending が `repository-health`。#6981 が入るまで赤）。
+=======
+## 140. 第140ラウンド（2026-12-04）: 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）
+catalogue が32 → 45 コマンドに増えたので、新しく載った11コマンドを総なめした。**欠陥は見つからなかった。** 生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
+### 総なめの結果
+| コマンド | 必要フラグなしでの応答 |
+| --- | --- |
+| `settings-sheets`・`messages` | 封筒で `requires -workspace and does not accept -world` |
+| `graph` | 封筒で `graph requires -workspace` |
+| `plugin-package-adoption`・`-conformance`・`-dependency-closure` | 封筒で `requires -package` |
+| `plugin-package-switch` | 封筒で `requires -current and -target` |
+| `plugin-catalog-search` | 封筒で `requires exactly one of -workspace or -world` |
+| **`decide`** | **exit 1・stdout 空・stderr `decide requires -workspace`** |
+| **`decisions`** | **exit 1・stdout 空・stderr `decisions requires -workspace`** |
+**9件は封筒で名指しし、2件は stderr だけだった。**
+### 最初は欠陥と疑った — 契約を読むと契約どおりだった
+```text
+$ tei decide -workspace reference/workspace
+  exit=1  stderr "decide requires -operator: the decision to apply, named by its operator"
+$ tei decisions -workspace reference/workspace
+  exit=0  stdout "no decision table is stated"
+$ tei decisions -workspace reference/workspace -format json
+  exit=0  {"decisions": []}
+```
+`cmd/tei/cli_contract.go`:
+```go
+{Name: "decide",    Output: "text; json when -format json", JSONContract: "plain"}
+{Name: "decisions", Output: "text; json when -format json", JSONContract: "plain"}
+```
+**契約の種類は3つある:**
+| `jsonContract` | 件数 | 意味 |
+| --- | --- | --- |
+| `enveloped` | **42** | 成功・失敗とも `{schemaVersion, ok, result|error}` の封筒 |
+| `plain` | **2**（`decide`・`decisions`） | 既定はテキスト、`-format json` のときだけ JSON。失敗は stderr |
+| `raw` | **1**（`world`） | 封筒なしの裸の出力 |
+**`decide`/`decisions` は `plain` 契約であり、stderr で exit 1 は契約どおり。欠陥ではなく、私の前提（「全コマンドが封筒で答える」）が誤りだった。**
+### 教訓
+**私は前ラウンドまで「catalogue のコマンドは封筒で答える」という前提で総なめしていた。** 実際には3種類の契約があり、**`jsonContract` を読まずに「形が違う＝欠陥」と判断すると誤報になる。**
+**これは第131ラウンドの「`ok:true` は成功とは限らない」と同じ形の誤りである** — **観測した形が期待と違うとき、まず「期待が正しいか」を確認する**必要がある。
+>>>>>>> da81c5a061 (docs(evidence): 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）)
 
 ### 委任
 
@@ -5520,6 +5560,8 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 - 修復コミットの再発防止検査が BOM も見るか（**見ていないことを確認済み**）。
 - 修正と再検証（本ラウンドは起票のみ）。
 - ローカルでの `cmd/tei-studio` 試験（**GUI ライブラリ不足で不可**）。
+- `decide` の成功経路（`-operator` に有効な operator を渡す）。**decision table を持つ Workspace が要る**（reference/workspace には無い: `no decision table is stated`）。
+- `world` の `raw` 契約の詳細（別ラウンドで扱う）。
 - 実DB・実Provider・実Host、HTTP・Desktop。
 
 ### 位置付け
@@ -5630,5 +5672,10 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「自分の PR が不要になったことを、main の実測で確認して引っ込めた回**である。#7028 の close は正しい判断だった。
 **そして、私の指摘の1つ（README が 19）は誤りだった。** CI のエラーメッセージを現在の状態として読んだのが原因である。**エラーメッセージは「その run の時点」を語る。**
 **並行作業で負けた理由も明確だった。範囲の広さである。** #7029 は4台帳を一度に見ており、私は2台帳だけを見て「これで足りる」と判断した。
+<<<<<<< HEAD
 **「赤い中身が何かを読んでから、直すかどうかを決めた回**である。**6対6の完全一致を確認したので、同じ作業をしなかった。**
 **赤いことを「自分の責任」とも「main の責任」とも決め込まず、失敗の中身（6つの定数名）まで読んだのが要点である。** 「main で赤いから放置」では #6981 が入った後に私の PR が緑になるのを待つだけで終わる。**「中身が同じだから任せる」は、相手が既に動いていることを確認した上での判断である。**
+=======
+**「形が違う＝欠陥」と決め込まないことを学んだ回**である。**9件が封筒で2件が stderr だったので、2件を疑った。契約を読むと2件が正しかった。**
+**誤報を出さずに済んだのは、`jsonContract` を確認したからである。** 総なめのような機械的検査では、**「全員が同じ形」という前提を置かない**方がよい。
+>>>>>>> da81c5a061 (docs(evidence): 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）)
