@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"tei/internal/core"
 )
 
 // ExternalContractSchemaVersion identifies the read-only projection of an
@@ -135,6 +137,41 @@ type ExternalSchemaField struct {
 	Const string `json:"const,omitempty"`
 	// Enum is the closed value set the document allows, when it declares one.
 	Enum []string `json:"enum,omitempty"`
+	// TypeMapping is a CANDIDATE correspondence to one of TEI's standard
+	// primitives, derived from the JSON type and any format hint. It is a
+	// candidate because the wire type does not decide the business meaning: a
+	// `string` may be an identifier, free text, a code, or a date written out.
+	// Whoever answers U15 accepts or rejects each candidate; this projection
+	// only says what the document's own type information supports.
+	TypeMapping *ExternalTypeMapping `json:"typeMapping,omitempty"`
+}
+
+// ExternalTypeMapping is one candidate correspondence between an external
+// field's declared type and a standard TEI primitive.
+//
+// Two different reasons make a field unmapped or ambiguous, and the projection
+// keeps them apart:
+//
+//   - `unmapped`: the document's type information does not single out a
+//     primitive (a bare `string` could be many), so no candidate is offered.
+//   - `ambiguous`: several primitives fit equally (an `integer` fits both
+//     `std.integer` and, in an identifier position, `std.identifier`), so the
+//     candidates are listed and none is chosen.
+//
+// A mapped candidate is a proposal, not an accepted meaning: nothing here makes
+// a field part of TEI's model.
+type ExternalTypeMapping struct {
+	// Status is "candidate", "ambiguous" or "unmapped".
+	Status string `json:"status"`
+	// Candidate is the single standard primitive that fits, when Status is
+	// "candidate".
+	Candidate core.CanonicalID `json:"candidate,omitempty"`
+	// Candidates lists every standard primitive that fits, when Status is
+	// "ambiguous".
+	Candidates []core.CanonicalID `json:"candidates,omitempty"`
+	// Reason states what in the document's type information led to this
+	// answer, including why a field is unmapped.
+	Reason string `json:"reason"`
 }
 
 // ExternalUnresolved is one thing the reader could not map.
@@ -314,9 +351,99 @@ func readExternalSchema(name string, raw json.RawMessage) (*ExternalSchemaFields
 		for _, value := range declared.Enum {
 			field.Enum = append(field.Enum, jsonScalarText(value))
 		}
+		field.TypeMapping = candidateTypeMapping(field)
 		fields.Properties = append(fields.Properties, field)
 	}
 	return fields, gaps
+}
+
+// candidateTypeMapping proposes which standard TEI primitive an external field's
+// declared type fits. It reads only the document's own type information — the
+// JSON type, the format hint and the declared value set — and it never picks a
+// primitive the document does not support.
+//
+// The three outcomes are kept apart because they mean different things to the
+// person answering U15: one candidate (the document's type decides), several
+// candidates (the document's type is compatible with more than one business
+// type, so a human must choose), and none (a bare string could be an
+// identifier, text or a code, and the document does not say which).
+func candidateTypeMapping(field ExternalSchemaField) *ExternalTypeMapping {
+	switch field.Type {
+	case "boolean":
+		return candidateOne("std.boolean", "the declared JSON type is boolean")
+	case "integer":
+		// An integer is compatible with both a number and an identifier: the
+		// wire type does not say whether the value is a quantity or a key.
+		if field.Format == "int64" {
+			return candidateMany(
+				[]core.CanonicalID{"std.integer", "std.identifier"},
+				"the declared JSON type is integer (format int64); an integer value can be a quantity or an identifier, and the document does not say which",
+			)
+		}
+		return candidateMany(
+			[]core.CanonicalID{"std.integer", "std.identifier"},
+			"the declared JSON type is integer; an integer value can be a quantity or an identifier, and the document does not say which",
+		)
+	case "string":
+		switch field.Format {
+		case "date-time":
+			return candidateOne("std.datetime", "the declared format is date-time")
+		case "date":
+			return candidateOne("std.date", "the declared format is date")
+		case "time":
+			return candidateOne("std.time", "the declared format is time")
+		case "uri-reference", "uri":
+			// A URI has no standard TEI primitive of its own; it is text at the
+			// wire level and a reference at the business level, and TEI does not
+			// have a `std.uri`.
+			return candidateOne("std.text", "the declared format is a URI reference, which TEI models as text (there is no std.uri)")
+		case "byte", "binary":
+			return candidateOne("std.binary", "the declared format is binary")
+		}
+		// No format hint: a string could be an identifier, a code or free text.
+		// The declared value set narrows it, but not to one primitive: an enum
+		// of codes and an enum of free-text choices look the same on the wire.
+		if len(field.Enum) > 0 {
+			return candidateMany(
+				[]core.CanonicalID{"std.code", "std.text"},
+				"the declared JSON type is string with a closed value set; a closed set can be a code list or a restricted text, and the document does not say which",
+			)
+		}
+		if field.Const != "" {
+			return candidateMany(
+				[]core.CanonicalID{"std.code", "std.text"},
+				"the declared JSON type is string pinned to one value; a pinned string can be a discriminator code or fixed text",
+			)
+		}
+		return candidateMany(
+			[]core.CanonicalID{"std.identifier", "std.code", "std.text"},
+			"the declared JSON type is string with no format or value set; an identifier, a code and free text are indistinguishable on the wire",
+		)
+	case "number":
+		// A JSON number may be a decimal or a money amount; TEI's decimal
+		// travels as text, so the wire type alone cannot decide.
+		return candidateMany(
+			[]core.CanonicalID{"std.decimal", "std.money"},
+			"the declared JSON type is number; a decimal and a money amount are distinguishable by meaning, not by wire type",
+		)
+	case "array", "object":
+		return &ExternalTypeMapping{
+			Status: "unmapped",
+			Reason: "the declared JSON type is " + field.Type + ", which is a structure rather than a scalar; TEI's standard primitives describe scalars, so a correspondence needs a Data or Relation decision, not a type mapping",
+		}
+	}
+	return &ExternalTypeMapping{
+		Status: "unmapped",
+		Reason: "the field declares no JSON type this reader can map",
+	}
+}
+
+func candidateOne(primitive core.CanonicalID, reason string) *ExternalTypeMapping {
+	return &ExternalTypeMapping{Status: "candidate", Candidate: primitive, Reason: reason}
+}
+
+func candidateMany(primitives []core.CanonicalID, reason string) *ExternalTypeMapping {
+	return &ExternalTypeMapping{Status: "ambiguous", Candidates: primitives, Reason: reason}
 }
 
 // componentNameFromRef turns a components/schemas reference into the component
