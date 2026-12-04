@@ -5503,7 +5503,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「見つけたものは全部起票する」は規律ではない。** 起票の閾値は「今、誰かが困っているか」または「将来の作業を確実に妨げるか」である。
 **「pending を『失敗が無い』と読んだ」のが誤りだった回**である。前ラウンドは `0 fail` を見て「緑へ向かった」と書いたが、**pending は未確定であって成功ではない。**
 **第131ラウンドで「`ok:true` は成功とは限らない」を学び、第140ラウンドで「形が違う＝欠陥とは限らない」を学び、今回は「pending は成功とは限らない」** —— **同じ形の誤りを3度繰り返している。** 共通する教訓は **「観測した状態が、期待する状態と同じ名前でも中身が違う」**。
-## 147. 第148ラウンド（2026-12-05）: 8つの docs PR の conflict を解消し、その途中で「main の版を採ると自分の本文が消える」ことを実測した
+## 147. 第147ラウンド（2026-12-05）: 8つの docs PR の conflict を解消し、その途中で「main の版を採ると自分の本文が消える」ことを実測した
 第147ラウンドで「8つの docs PR が main の51コミットと conflict。次ラウンドで解消する」と記録した。**その解消を実行した。** 生出力は[第148ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND148_CONFLICT_RESOLUTION_LOST_TEXT_2026-12-05/README.md)にある。
 ### 実測: main に載っている私の記録はごく一部
 | ラウンド | main の evidence ディレクトリ |
@@ -5551,52 +5551,6 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 ## 148. 第139ラウンド（2026-12-04）: 同じ欠陥に main も独立に到達し、main の修正の方が強かった
 前ラウンドで起票した [#6814](https://github.com/hat47x/tei-platform/issues/6814)（`adoption-plan` が「unsupported command」を返す）を解消する PR [#6972](https://github.com/hat47x/tei-platform/pull/6972) を出した。**main を351コミット取り込むと conflict したので、まず「main が既に直していないか」を測った。** 生出力は[第139ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND139_ADOPTION_CONVERGED_2026-12-04/README.md)にある。
 ### 実測: main は既に直っていた
-```text
-$ tei adoption-plan -workspace reference/workspace
-  {"ok":false,"error":{"code":"INVALID_ARGUMENT",
-                       "message":"adoption-plan requires -workspace and -observed"}}
-```
-**「unsupported command adoption-plan」は返らない。** 修正は **`4a4285c0f`** で、**commit message が私の診断とほぼ同じ内容**だった:
-> adoption-plan は isResultEnvelopeCommand に含まれるため、共有ルータ resultCommandJSON が先に受け取り、その switch が adoption-plan を知らないので `unsupported command adoption-plan` を返していた。単体試験は adoptionPlanJSON を直接呼ぶので緑のままだった。
-### main の修正の方が強かった点
-| | 私の PR #6972 | main `4a4285c0f` |
-| --- | --- | --- |
-| dispatch を前に移す | ✓ | ✓ |
-| 実バイナリ起動の回帰試験 | ✓ 3件 | ✓ 3件 |
-| **負の対照（修正を戻すと落ちる）** | 変異試験で確認 | **commit message に明記され実測** |
-| **副産物** | — | **fixture の Workspace が不正（`PERSISTENCE_UNDECLARED_SEMANTIC_DEPENDENCY`）で `workspace.Load` が検証しないため単体試験では見えなかった。2つの fixture を修正** |
-**私は #6972 を close し、#6814 も close した**（main の修正で解消済みのため）。
-### 私の側の学び
-1. **同じ欠陥に独立に到達した。** 32コマンドの総なめ（私）と main 側の別経路。**診断が一致したことは、原因の理解が正しかったことの裏付け**である。
-2. **私の最初の修正（一覧から外す）は誤りだった。** `-json` が壊れることを既存の `TestEveryAdvertisedSchemaVersionIsTheEmittedOne` が捕まえた。**正しい修正に辿り着くには、その失敗が必要だった。**
-3. **「変異が当たらないとき」の切り分け。** 私の最初の変異は構文エラーで壊れていた。`git show HEAD:<file>` で出荷時そのままに戻すのが確実である。
-### 併せて確認した現状
-| 項目 | 状態 |
-| --- | --- |
-| #6758（saveunit 28件未被覆） | **CLOSED**・main で uncovered 0 |
-| #6804（テキスト検索の試験） | **CLOSED**（main は実際にコード経路を呼ぶ試験を採用。`os.ReadFile` を使う試験は無い） |
-| #6810・#6805 | **MERGED** |
-| #6814 | **CLOSED** |
-**main の saveunit 試験は `os.ReadFile` を使わず、実際に `validatePostgresMapping` 等を呼んでいる**（`postgres_codes_test.go` の SAVE_PG 出現18回・`os.ReadFile` 0回）。**第136ラウンドで指摘した「テキスト検索は到達可能性を保証しない」が、最終的に正しい方向へ落ちたことの確認**である。
-
-### 委任
-
-Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
-
-### NOT RUN
-
-- マージ（CI が pending のため本ラウンドでは行わない）。
-- #6981 の扱い（放棄された PR の close は Owner 判断）。
-- 実DB・実Provider・実Host、HTTP・Desktop。
-
-### 位置付け
-
-**「任せた相手が止まっていないかを測り直した回**である。**#6981 は放棄されており、別の修正が main に入って赤は解消していた。**
-
-**そして「同期した」と思い込んだ対象を数え間違えた。** 記憶で列挙すると抜ける。**worktree は `ls` で、PR は `gh pr list` で、毎回機械的に列挙する。**
-**「自分の修正が不要になった」ことを、自分の側から実測して認めた回**である。conflict を解消する前に「main が既に直していないか」を測ったのが正解だった。**測らずに conflict を解消していたら、同じ修正を二重に積み、main の優れた負の対照と fixture 修正を壊す危険があった。**
-**重複は失敗ではない。** 独立に同じ診断へ到達したこと自体が裏付けであり、**どちらが優れているかを比べて劣った方を引っ込める**のが正しい振る舞いである。
-
 ## 149. 第140ラウンド（記録の要約）: 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
 
 catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
@@ -6384,3 +6338,52 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **このセッションで merge まで到達したのは2件（#7104・#7089）。どちらも「既にあった正しい実装・正しい規則を、1箇所だけ外れている箇所へ適用する」形だった** —— **ゼロから作るのではなく、既存の正解を揃える方が安全で速い。**
 
 **そして、#7043 の試験は最初偽陽性だった。`strings.Contains` が「余計な値を含む」欠陥を見逃すことを、変異試験が暴いた**（第136ラウンドと同じ形）。**変異試験を回さなければ、通っているが何も守っていない試験が残っていた。**
+
+## 165. 第148ラウンド（2026-12-05）: 私が起票した2件（#7003・#7024）がどちらも別の PR で解消され、私は自分の PR を引っ込めた
+[#7003](https://github.com/hat47x/tei-platform/issues/7003)（`crud-gaps` の `gaps: null`）と [#7024](https://github.com/hat47x/tei-platform/issues/7024)（`tei-studio` の未分類 `SettingsProjection`）の**現在の状態を main で実測した。** 生出力は[第147ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND147_BOTH_FIXES_LANDED_2026-12-05/README.md)にある。
+### #7003 は解消していた（PR #7005 で merge）
+```text
+$ tei adoption-plan -workspace reference/workspace
+  {"ok":false,"error":{"code":"INVALID_ARGUMENT",
+                       "message":"adoption-plan requires -workspace and -observed"}}
+```
+**「unsupported command adoption-plan」は返らない。** 修正は **`4a4285c0f`** で、**commit message が私の診断とほぼ同じ内容**だった:
+> adoption-plan は isResultEnvelopeCommand に含まれるため、共有ルータ resultCommandJSON が先に受け取り、その switch が adoption-plan を知らないので `unsupported command adoption-plan` を返していた。単体試験は adoptionPlanJSON を直接呼ぶので緑のままだった。
+### main の修正の方が強かった点
+| | 私の PR #6972 | main `4a4285c0f` |
+| --- | --- | --- |
+| dispatch を前に移す | ✓ | ✓ |
+| 実バイナリ起動の回帰試験 | ✓ 3件 | ✓ 3件 |
+| **負の対照（修正を戻すと落ちる）** | 変異試験で確認 | **commit message に明記され実測** |
+| **副産物** | — | **fixture の Workspace が不正（`PERSISTENCE_UNDECLARED_SEMANTIC_DEPENDENCY`）で `workspace.Load` が検証しないため単体試験では見えなかった。2つの fixture を修正** |
+**私は #6972 を close し、#6814 も close した**（main の修正で解消済みのため）。
+### 私の側の学び
+1. **同じ欠陥に独立に到達した。** 32コマンドの総なめ（私）と main 側の別経路。**診断が一致したことは、原因の理解が正しかったことの裏付け**である。
+2. **私の最初の修正（一覧から外す）は誤りだった。** `-json` が壊れることを既存の `TestEveryAdvertisedSchemaVersionIsTheEmittedOne` が捕まえた。**正しい修正に辿り着くには、その失敗が必要だった。**
+3. **「変異が当たらないとき」の切り分け。** 私の最初の変異は構文エラーで壊れていた。`git show HEAD:<file>` で出荷時そのままに戻すのが確実である。
+### 併せて確認した現状
+| 項目 | 状態 |
+| --- | --- |
+| #6758（saveunit 28件未被覆） | **CLOSED**・main で uncovered 0 |
+| #6804（テキスト検索の試験） | **CLOSED**（main は実際にコード経路を呼ぶ試験を採用。`os.ReadFile` を使う試験は無い） |
+| #6810・#6805 | **MERGED** |
+| #6814 | **CLOSED** |
+**main の saveunit 試験は `os.ReadFile` を使わず、実際に `validatePostgresMapping` 等を呼んでいる**（`postgres_codes_test.go` の SAVE_PG 出現18回・`os.ReadFile` 0回）。**第136ラウンドで指摘した「テキスト検索は到達可能性を保証しない」が、最終的に正しい方向へ落ちたことの確認**である。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### NOT RUN
+
+- マージ（CI が pending のため本ラウンドでは行わない）。
+- #6981 の扱い（放棄された PR の close は Owner 判断）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+
+### 位置付け
+
+**「任せた相手が止まっていないかを測り直した回**である。**#6981 は放棄されており、別の修正が main に入って赤は解消していた。**
+
+**そして「同期した」と思い込んだ対象を数え間違えた。** 記憶で列挙すると抜ける。**worktree は `ls` で、PR は `gh pr list` で、毎回機械的に列挙する。**
+**「自分の修正が不要になった」ことを、自分の側から実測して認めた回**である。conflict を解消する前に「main が既に直していないか」を測ったのが正解だった。**測らずに conflict を解消していたら、同じ修正を二重に積み、main の優れた負の対照と fixture 修正を壊す危険があった。**
+**重複は失敗ではない。** 独立に同じ診断へ到達したこと自体が裏付けであり、**どちらが優れているかを比べて劣った方を引っ込める**のが正しい振る舞いである。
