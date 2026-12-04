@@ -78,6 +78,7 @@ var acceptedCommands = []string{
 	"schema-diff",
 	"self-build",
 	"settings-sheets",
+	"messages",
 	"solution-release-graph",
 	"source-index",
 	"three-element",

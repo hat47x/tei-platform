@@ -61,6 +61,7 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 	rows := 0
 	var exampleTables []syntax.RuleExampleAuthoring
 	var settingsTables []syntax.SettingSheetAuthoring
+	var messageTables []syntax.MessageTableAuthoring
 	for _, table := range document.Tables {
 		// The first word of the mark says what the table defines.
 		switch table.Words[0].Text {
@@ -82,6 +83,12 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 				return 0, 0, r.collectSourceError(filename, err)
 			}
 			settingsTables = append(settingsTables, parsed)
+		case "messages":
+			parsed, err := syntax.ParseMessageTable(table)
+			if err != nil {
+				return 0, 0, r.collectSourceError(filename, err)
+			}
+			messageTables = append(messageTables, parsed)
 		case "cases":
 			// Two forms share the mark. The one-record form has no answer in
 			// the mark; the row form states it there (section 8.1).
@@ -110,7 +117,7 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 			exampleTables = append(exampleTables, parsed)
 		default:
 			return 0, 0, r.collectSourceError(filename, &syntax.ParseError{Pos: table.Mark.Start, End: table.Mark.End,
-				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> --> or <!-- tei: decision of <operator> unique -->"})
+				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->, <!-- tei: messages <name> [editable=text@<lang>,...] [refresh=<when>] -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> --> or <!-- tei: decision of <operator> unique -->"})
 		}
 	}
 	regionCount, definitions, err := mergeAuthoringMarkdown(root, r, filename, regions, tables)
@@ -154,8 +161,15 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 			filename: filename, relative: relative, table: table,
 		})
 	}
-	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables) + len(settingsTables),
-		definitions + len(caseTables) + rows + len(decisionTables) + len(settingsTables), nil
+	// A message table needs no deferred resolution: its placeholder contract is
+	// checked against itself, and its identities are the table's own. It is
+	// kept as its own declaration so a projection can read which texts are
+	// delegated without consulting a settings sheet.
+	for _, table := range messageTables {
+		r.MessageTables = append(r.MessageTables, messageTableOf(relative, table))
+	}
+	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables) + len(settingsTables) + len(messageTables),
+		definitions + len(caseTables) + rows + len(decisionTables) + len(settingsTables) + len(messageTables), nil
 }
 
 // pendingOperatorCases is a case table read during Load and not yet attached
