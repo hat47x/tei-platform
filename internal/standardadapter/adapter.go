@@ -207,12 +207,40 @@ func (a *Adapter) effectOf(capability core.CanonicalID) (semantic.DataEffect, er
 // declarationOf returns the Capability a binding names. Resolution is exact: the
 // adapter does not pick the first similarly-named capability, because writing
 // under the wrong declaration would apply an intent nobody stated.
+//
+// It also refuses a capability whose declaration this adapter cannot honour.
+// That check belongs here rather than at the write because a save_collection
+// capability states requirements on the BINDING, and a single-row writer is the
+// wrong binding for it:
+//
+//   - `detailGuard digest` requires the caller to state the digest of the detail
+//     set it read, and the save applies only while that set is unchanged. This
+//     adapter writes one row and never reads a detail set, so it cannot compare
+//     a digest and would silently overwrite a concurrent change.
+//   - `receipt required` requires the binding to carry an operation identity and
+//     a confirmed-result record a later retry can consult. This adapter records
+//     neither, so a retry would resend a write it cannot prove happened.
+//
+// Refusing is the honest answer: the model asked for a guarantee this adapter
+// does not provide. A deployment that needs save_collection supplies a binding
+// that implements those requirements.
 func (a *Adapter) declarationOf(capability core.CanonicalID) (semantic.Capability, error) {
 	for _, namespace := range a.World.Semantics {
 		for _, candidate := range namespace.Capabilities {
-			if candidate.ID == capability {
-				return candidate, nil
+			if candidate.ID != capability {
+				continue
 			}
+			if candidate.DetailGuard != "" {
+				return semantic.Capability{}, fmt.Errorf(
+					"capability %s declares detailGuard %q, which requires the binding to compare a detail-set digest; this single-row adapter does not read a detail set",
+					candidate.ID, candidate.DetailGuard)
+			}
+			if candidate.Receipt != "" {
+				return semantic.Capability{}, fmt.Errorf(
+					"capability %s declares receipt %q, which requires the binding to record an operation identity and a confirmed result; this adapter records neither",
+					candidate.ID, candidate.Receipt)
+			}
+			return candidate, nil
 		}
 	}
 	return semantic.Capability{}, fmt.Errorf("capability %s is not declared in this World", capability)
