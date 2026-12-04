@@ -478,6 +478,85 @@ func TestObservationForActionForwardsTheDeploymentAnswer(t *testing.T) {
 	}
 }
 
+// The run's own history is what shows how it reached its state. The step says
+// where the run is; without the history an operator cannot see how it got there,
+// and the run's record is the only place that is written down.
+func TestTheStatusCarriesTheRunsOwnHistory(t *testing.T) {
+	env := configuredEnvironment(t)
+	run := readyRun(t, env.ID)
+	run.Events = []deploymentdurable.Event{
+		{Sequence: 1, Kind: deploymentdurable.EventActionCompleted, ActionID: "master_ready/gate", Message: "observed database contract state"},
+		{Sequence: 2, Kind: deploymentdurable.EventCommandAttempted, ActionID: "start-order_entry", AttemptID: "attempt-1"},
+	}
+	status := deploystatus.Read(env, run)
+	if len(status.History) != 2 {
+		t.Fatalf("history=%+v, want the two recorded events", status.History)
+	}
+	// The events are quoted as the run wrote them: the message is the run's, not
+	// this package's re-derivation.
+	if status.History[0].Message != "observed database contract state" {
+		t.Fatalf("message=%q, want the run's own text", status.History[0].Message)
+	}
+	if status.History[1].ActionID != "start-order_entry" || status.History[1].AttemptID != "attempt-1" {
+		t.Fatalf("second event=%+v, want the attempted command and its attempt", status.History[1])
+	}
+	// The sequence is the run's, so a reader can order the events without
+	// trusting the slice order.
+	if status.History[0].Sequence != 1 || status.History[1].Sequence != 2 {
+		t.Fatalf("sequence=%d,%d, want the run's own 1,2", status.History[0].Sequence, status.History[1].Sequence)
+	}
+}
+
+// An executor acknowledgement is kept apart from the run's history: the run
+// records what an executor said it did, and reconciles it against observation.
+// Folding the two together would put an unverified claim where a recorded fact
+// belongs.
+func TestExecutorAttemptsAreKeptApartFromTheHistory(t *testing.T) {
+	env := configuredEnvironment(t)
+	run := readyRun(t, env.ID)
+	run.Attempts = []executor.Result{{
+		ExecutorID: "k8s_api", AttemptID: "attempt-1", ActionID: "start-order_entry",
+		Outcome: executor.OutcomeAccepted, Message: "accepted",
+	}}
+	status := deploystatus.Read(env, run)
+	if len(status.Attempts) != 1 {
+		t.Fatalf("attempts=%+v, want the one recorded acknowledgement", status.Attempts)
+	}
+	if len(status.History) != 0 {
+		t.Fatalf("history=%+v, want none: an acknowledgement is not a run event", status.History)
+	}
+	if status.Attempts[0].Outcome != executor.OutcomeAccepted {
+		t.Fatalf("outcome=%q, want the executor's own accepted", status.Attempts[0].Outcome)
+	}
+}
+
+// The status copies the run it was built from. A caller that edits the status
+// must not change the run, and a status built from a run loaded from disk must
+// answer with exactly what that file recorded.
+func TestTheStatusDoesNotAliasTheRunsSlices(t *testing.T) {
+	env := configuredEnvironment(t)
+	run := readyRun(t, env.ID)
+	run.Events = []deploymentdurable.Event{{Sequence: 1, Kind: deploymentdurable.EventRunPaused, Message: "operator stop"}}
+	status := deploystatus.Read(env, run)
+	status.History[0].Message = "changed by the caller"
+	if run.Events[0].Message != "operator stop" {
+		t.Fatalf("the run was changed through the status: %q", run.Events[0].Message)
+	}
+}
+
+// A run that recorded nothing answers with an empty history, not with a missing
+// field: "nothing was recorded" and "this read did not look" are different.
+func TestAnEmptyHistoryIsAnEmptyList(t *testing.T) {
+	env := configuredEnvironment(t)
+	status := deploystatus.Read(env, readyRun(t, env.ID))
+	if status.History == nil {
+		t.Fatal("history is nil; an empty list and an unread field would look the same after decoding")
+	}
+	if len(status.History) != 0 {
+		t.Fatalf("history=%+v, want empty", status.History)
+	}
+}
+
 // The step set is closed: a value outside it would be a next action that no rule
 // produces, added without deciding how to read it.
 func TestTheStepSetIsClosed(t *testing.T) {
