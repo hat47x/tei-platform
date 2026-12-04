@@ -145,9 +145,9 @@ func (p Provider) RevokePersonLink(ctx context.Context, subject personlink.Subje
 	var revokedID int64
 	err := p.Pool.QueryRow(ctx, `
 		UPDATE `+p.TableName()+`
-		SET revoked = true, revoked_by = $4, revoked_basis = $5, revoked_at = now()
+		SET revoked = true, revoked_by = $3, revoked_basis = $4, revoked_at = now()
 		WHERE subject_kind = $1 AND subject_id = $2
-		  AND person_id = $6 AND revoked = false
+		  AND person_id = $5 AND revoked = false
 		RETURNING id`,
 		string(subject.Kind), subject.ID, actor, basis, personID,
 	).Scan(&revokedID)
