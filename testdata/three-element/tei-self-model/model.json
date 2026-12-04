@@ -1881,6 +1881,48 @@
       ]
     },
     {
+      "id": "crudGapProjection",
+      "name": "CRUD gap projection",
+      "description": "CRUDGapProjection: SchemaVersion, ModelFingerprint, Gaps as the function/data cells a declared reference implies and no CRUD definition covers, EmptyMeans when Gaps is empty, NotCovered and AuthorityLimits. It judges coverage of the declared references only; it does not judge whether the model is right.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint"
+      ]
+    },
+    {
       "id": "obligationDeclaration",
       "name": "Obligation",
       "description": "Obligation: one verification the model makes checkable. Kind is one of declared-key-is-unique, declared-key-is-present, declared-relation-resolves, declared-activity-function-resolves, declared-operation-resolves, declared-crud-resolves or declared-crud-matches-model-effect; Status is one of stated, needs-data or blocked; SubjectKind and SubjectId name the declaration it came from; Claim and Source state what a test would establish and which field it was read from. Detail names the attribute, target or operation when the subject is a container.",
@@ -1981,51 +2023,6 @@
       "compositeKey": [
         "modelId"
       ]
-    },
-    {
-      "id": "crudGap",
-      "name": "CRUD gap",
-      "description": "CRUDGap: one missing CRUD operation implied by a declared cross-reference. Missing is a subset of CRUD; a whole \"CRUD\" means no definition covers the pair at all, while a single letter means that operation is not stated.",
-      "attributes": [
-        {
-          "id": "functionId",
-          "name": "Function id",
-          "type": "text",
-          "key": true
-        },
-        {
-          "id": "functionName",
-          "name": "Function name",
-          "type": "text"
-        },
-        {
-          "id": "dataId",
-          "name": "Data id",
-          "type": "text",
-          "key": true
-        },
-        {
-          "id": "dataName",
-          "name": "Data name",
-          "type": "text"
-        },
-        {
-          "id": "missing",
-          "name": "Missing",
-          "type": "text",
-          "key": true
-        },
-        {
-          "id": "message",
-          "name": "Message",
-          "type": "text"
-        }
-      ],
-      "compositeKey": [
-        "functionId",
-        "dataId",
-        "missing"
-      ]
     }
   ],
   "functionElements": [
@@ -2093,6 +2090,22 @@
         },
         {
           "dataId": "crudFactOccurrence",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Reports the function/data cells a declared reference implies and no CRUD definition covers, with what the projection does not judge.",
+      "operations": [
+        {
+          "dataId": "crudGapProjection",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
           "operations": "R"
         }
       ]
@@ -2324,22 +2337,6 @@
           "operations": "R"
         }
       ]
-    },
-    {
-      "id": "crudGaps",
-      "name": "three-element crud-gaps",
-      "type": "cli-subcommand",
-      "description": "Crud gaps: the CRUD pairs a cross-reference implies but no declaration covers, each with the reference that implied it.",
-      "operations": [
-        {
-          "dataId": "crudGap",
-          "operations": "R"
-        },
-        {
-          "dataId": "threeElementModel",
-          "operations": "R"
-        }
-      ]
     }
   ],
   "businessElements": [
@@ -2369,8 +2366,8 @@
             "reaCandidates",
             "reaCompare",
             "impact",
-            "obligations",
-            "crudGaps"
+            "crudGaps",
+            "obligations"
           ]
         }
       ]
@@ -2497,15 +2494,6 @@
       "toKind": "data",
       "toId": "obligationReport",
       "directed": true
-    },
-    {
-      "id": "xref-crud-gaps",
-      "kind": "function-to-data",
-      "fromKind": "function",
-      "fromId": "crudGaps",
-      "toKind": "data",
-      "toId": "crudGap",
-      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -2576,13 +2564,6 @@
       "id": "crud-obligations",
       "functionId": "obligations",
       "dataId": "obligationReport",
-      "read": true,
-      "source": "declared"
-    },
-    {
-      "id": "crud-crud-gaps",
-      "functionId": "crudGaps",
-      "dataId": "crudGap",
       "read": true,
       "source": "declared"
     }
