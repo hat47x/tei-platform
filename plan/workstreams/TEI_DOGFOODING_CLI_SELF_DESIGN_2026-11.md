@@ -5548,7 +5548,6 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 ### 位置付け
 **「conflict の解消は、本文を失う操作であり得る」ことを実測した回**である。
 **`--theirs` は解決ではなく置換である。** そして**失ったことを測ったから復旧できた。** **測らずに commit すれば、索引行だけあって本文が無い PR ができていた** —— それは `TestReadmeLinksResolveToSomethingThatExists` を通り、**読者だけが困る**種類の壊れ方である。
-
 ## 148. 第139ラウンド（2026-12-04）: 同じ欠陥に main も独立に到達し、main の修正の方が強かった
 前ラウンドで起票した [#6814](https://github.com/hat47x/tei-platform/issues/6814)（`adoption-plan` が「unsupported command」を返す）を解消する PR [#6972](https://github.com/hat47x/tei-platform/pull/6972) を出した。**main を351コミット取り込むと conflict したので、まず「main が既に直していないか」を測った。** 生出力は[第139ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND139_ADOPTION_CONVERGED_2026-12-04/README.md)にある。
 ### 実測: main は既に直っていた
@@ -5598,7 +5597,19 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「自分の修正が不要になった」ことを、自分の側から実測して認めた回**である。conflict を解消する前に「main が既に直していないか」を測ったのが正解だった。**測らずに conflict を解消していたら、同じ修正を二重に積み、main の優れた負の対照と fixture 修正を壊す危険があった。**
 **重複は失敗ではない。** 独立に同じ診断へ到達したこと自体が裏付けであり、**どちらが優れているかを比べて劣った方を引っ込める**のが正しい振る舞いである。
 
-## 149. 第143ラウンド（2026-12-04）: `graph -graph-op degrees` が `-direction` を受けけて応答に書きながら両方向を数える
+## 149. 第140ラウンド（記録の要約）: 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
+
+catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
+
+生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
+
+## 150. 第142ラウンド（記録の要約）: 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
+
+私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
+
+生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
+
+## 151. 第143ラウンド（2026-12-04）: `graph -graph-op degrees` が `-direction` を受けけて応答に書きながら両方向を数える
 未使用の面 `graph`（5つの figure と4つの operation）を初めて総なめした。**保存則が成立していることを確認したうえで、1つの「応答が主張と食い違う」欠陥を見つけた。** 起票: [#6999](https://github.com/hat47x/tei-platform/issues/6999)。生出力は[第143ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND143_GRAPH_DEGREES_DIRECTION_2026-12-04/README.md)にある。
 ### 成立していたこと
 **必須フラグと閉じた集合** — `graph requires -workspace`・`requires -figure or -graph-op`・`-graph-op neighborhood requires -from`・`requires -figure to be one of network, hierarchy, matrix, table, sequence`。
@@ -5651,75 +5662,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **5つの figure が辺の保存則を満たすことは、この面の設計が「黙って落とさない」ことを示している。** その同じ面で `degrees` が「方向付きの結果です」と書きながら両方向を返していたのは、**数値の正しさと応答の正直さが別の問いである**ことの実例である。
 **前ラウンドの「契約を読む」（第140ラウンド）の続きでもある。** 第140では**私の前提**が誤っていた。今回は**応答の自己記述**が事実と食い違っていた。**どちらも「読んで確かめる」で解ける。**
 
-## 150. 第147ラウンド（2026-12-05）: 私が起票した2件（#7003・#7024）がどちらも別の PR で解消され、私は自分の PR を引っ込めた
-
-[#7003](https://github.com/hat47x/tei-platform/issues/7003)（`crud-gaps` の `gaps: null`）と [#7024](https://github.com/hat47x/tei-platform/issues/7024)（`tei-studio` の未分類 `SettingsProjection`）の**現在の状態を main で実測した。** 生出力は[第147ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND147_BOTH_FIXES_LANDED_2026-12-05/README.md)にある。
-
-### #7003 は解消していた（PR #7005 で merge）
-
-```text
-$ tei three-element crud-gaps -model testdata/three-element/tei-self-model/model.json
-  raw gaps: "gaps":[
-  parsed:   []   type: list
-```
-
-**`null` ではなく空配列 `[]`。** 型のコメントが約束した「`Gaps` は決して null でない」が実装で守られている。**私が出した PR #7005 がそのまま merge された。**
-
-### #7024 は #7029 で解消（私の #7028 は重複として close）
-
-`SettingsProjection` が4つの台帳すべてに載っている:
-
-| 台帳 | `SettingsProjection` |
-| --- | --- |
-| `server_bridge_surface_test.go`（露出分類） | 1 |
-| `host_selected_test.go`（表面数 tripwire） | 1 |
-| `README.md`（メソッド数） | 1 |
-| `main.go`（実装） | 3 |
-
-**私は同じ修正を PR #7028 で出したが、#7029 が12分早く統合され、かつ範囲が広かった**（4台帳＋`-tags server`/既定の両方の実測付き）。**#7028 を close した。**
-
-### 私の指摘のうち1つは誤りだった
-
-**「README が 19 と書いている」は誤りだった。** README は既に「`StudioBridge`の**20メソッド**」と書いていた。
-
-**原因は、CI のエラーメッセージを現在の状態として信じたことである。**
-
-```text
-README.md says 19 StudioBridge methods and main.go declares 20
-```
-
-**それは「その run の時点」の状態であり、その後 #6997 が README を直していた。**
-
-**教訓: CI のエラーメッセージは「現在」ではなく「その run の時点」を語る。現在の状態は、今のファイルを直接読んで測る。**
-
-### 並行作業の重複
-
-| 欠陥 | 私の PR | 他の PR | 結果 |
-| --- | --- | --- | --- |
-| #7003 | #7005 | — | **#7005 が merge** |
-| #7024 | #7028 | #7021・#7027・#7029 | **#7029 が merge（12分早い）**、#7028 は close |
-
-**先に統合された方が勝つ。負けたのは範囲の広さ**だった。**「4つの台帳すべて」を最初から見ていれば、私が勝っていた可能性がある。**
-
-### 委任
-
-Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
-
-### NOT RUN
-
-- `cmd/tei-studio` のローカル試験（**GUI ライブラリ不足で不可**）。
-- docs PR の conflict 解消（#6980・#6985・#6993・#6996・#7000・#7010・#7017・#7026 が main の51コミットと conflict。**本ラウンドでは扱わない**）。
-- 実DB・実Provider・実Host、HTTP・Desktop。
-
-### 位置付け
-
-**「自分の PR が不要になったことを、main の実測で確認して引っ込めた回**である。#7028 の close は正しい判断だった。
-
-**そして、私の指摘の1つ（README が 19）は誤りだった。** CI のエラーメッセージを現在の状態として読んだのが原因である。**エラーメッセージは「その run の時点」を語る。**
-
-**並行作業で負けた理由も明確だった。範囲の広さである。** #7029 は4台帳を一度に見ており、私は2台帳だけを見て「これで足りる」と判断した。
-
-## 151. 第149ラウンド（2026-12-05）: `view -format bogus` が案内した値を、案内した本人が拒否する
+## 152. 第149ラウンド（2026-12-05）: `view -format bogus` が案内した値を、案内した本人が拒否する
 
 **(a)** 42の enveloped コマンドすべてが広告した `schemaVersion` を実際に出すかを機械的に照合し、**(b)** 閉じた集合の案内が実際に受け付ける値と一致するかを確かめた。生出力は[第149ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND149_FORMAT_GUIDANCE_CONTRADICTS_2026-12-05/README.md)にある。
 
@@ -5777,7 +5720,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **そして (a) では、私の probe が「広告された呼び方」を守っていなかったために2件を誤って `NOJSON` と報告した。測り方の前提（既定はテキスト）を、広告から読むべきだった。**
 
-## 152. 第150ラウンド（2026-12-05）: main が動き続ける前提で自分の記録を載せ直す手順を作り、その手順自体のバグを数で見つけた
+## 153. 第150ラウンド（2026-12-05）: main が動き続ける前提で自分の記録を載せ直す手順を作り、その手順自体のバグを数で見つけた
 
 統合 PR #7042 が main の先端と再び conflict した。**main が数時間ごとに計画ファイルと索引を更新するため、同じ2ファイルで毎回衝突する。** 手で解消すると本文を失う危険（第148ラウンドで実測）があるので、**機械的に載せ直す手順を作った。** 生出力は[第150ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND150_REAPPEND_AUTOMATION_BUG_2026-12-05/README.md)にある。
 
@@ -5838,7 +5781,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **第148ラウンドの教訓（`--theirs` は置換である）と対になる。** あちらは**手作業の危険**、こちらは**自動化の前提の危険**。**どちらも「出力を数えて、期待と照合する」ことで見つかる。**
 
-## 153. 第151ラウンド（2026-12-05）: `WORKSPACE_LOAD_FAILED` が Workspace 以外のファイルの open 失敗にも使われている
+## 154. 第151ラウンド（2026-12-05）: `WORKSPACE_LOAD_FAILED` が Workspace 以外のファイルの open 失敗にも使われている
 
 catalogue が **45 → 47 コマンド**に増えたので、新しく載った2件（`plugin-package-materialize`・`plugin-version-compatibility`）を総なめした。**その過程で失敗コードの誤用を見つけた。** 生出力は[第151ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND151_WORKSPACE_LOAD_CODE_MISUSED_2026-12-05/README.md)にある。
 
@@ -5895,7 +5838,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **ただし失敗コードの方は、定義（文書）と実装がずれていた。** **疑わしいと思ったら定義を読み、定義と実装が違えば起票する。** 疑いだけで起票すると第147ラウンドの `README 19` のような誤報になる。
 
-## 154. 第152ラウンド（2026-12-05）: `knowledge-*` の6コマンドを初めて総なめし、私の指紋の渡し間違いを実測で正した
+## 155. 第152ラウンド（2026-12-05）: `knowledge-*` の6コマンドを初めて総なめし、私の指紋の渡し間違いを実測で正した
 
 47コマンドのうち `knowledge-*` の6つ（`knowledge-context`・`knowledge-qualify`・`knowledge-review-plan`・`knowledge-review-disclose`・`knowledge-review-handoff`・`knowledge-data-design-candidate-review`）を**一度も測っていなかった。** 総なめした。生出力は[第152ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND152_KNOWLEDGE_CHAIN_SWEEP_2026-12-05/README.md)にある。
 
@@ -5946,7 +5889,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **そして、私が一度「失敗した」と読んだものは、私の入力の誤りだった。** **第131ラウンドの「`ok:true` は成功とは限らない」の裏返しである —— `ok:false` も、実装の欠陥とは限らない。まず自分の入力を疑う。**
 
-## 155. 第153ラウンド（2026-12-05）: `trace` と `inspect-rule-dependencies` を初測定し、ページ分割の保存則が成立していることを確かめた
+## 156. 第153ラウンド（2026-12-05）: `trace` と `inspect-rule-dependencies` を初測定し、ページ分割の保存則が成立していることを確かめた
 
 47コマンドのうち `trace` と `inspect-rule-dependencies` を測っていなかった。**`trace` は `-mode summary|full` と `-limit`/`-offset` を持つページング面であり、ページ分割が壊れていると気づきにくい。** 重点的に測った。生出力は[第153ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND153_TRACE_PAGINATION_SWEEP_2026-12-05/README.md)にある。
 
@@ -6009,7 +5952,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **そして今回は欠陥を起票しなかった。** 疑った2つ（拒否文の統合・`summary` と `-limit` の併用）はいずれも**試験で固定された意図的な設計だった。** **第147ラウンド（`README 19` の誤報）と第152ラウンド（指紋の渡し間違い）のあとの回として、疑いを起票に至らせなかったことを記録する。**
 
-## 156. 第154ラウンド（2026-12-05）: docs のみの PR でも最も重い健全性確認が走り、記録を残すたびに待たされる
+## 157. 第154ラウンド（2026-12-05）: docs のみの PR でも最も重い健全性確認が走り、記録を残すたびに待たされる
 
 私の2つの PR（#7042・#7063）が何ラウンドにもわたって `pending` のままだった。**「CI が遅い」を理由に待つだけではドッグフーディングのループが回らない。遅さの原因を測った。** 起票: [#7070](https://github.com/hat47x/tei-platform/issues/7070)。生出力は[第154ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND154_CI_FANOUT_BLOCKS_RECORDS_2026-12-05/README.md)にある。
 
@@ -6081,25 +6024,13 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **そして、原因の寄与を測っていないことを明記した。** **「待たされた」は体験、「そのせいで他が遅れた」は未測定。両者を混ぜると issue が過大な主張になる。**
 
-## 159. 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
-
-catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
-
-生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
-
-## 160. 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
-
-私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
-
-生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
-
-## 161. 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
+## 158. 第155ラウンド（記録の要約）: 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
 
 第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
 
 生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
 
-## 162. 第156ラウンド（2026-12-05）: `commands` の広告と `-h` の実体が両方向で一致することを224個のフラグで確かめた
+## 159. 第156ラウンド（2026-12-05）: `commands` の広告と `-h` の実体が両方向で一致することを224個のフラグで確かめた
 
 `tei commands` は各コマンドの `requiredFlags` / `optionalFlags` を広告する。**その広告が実体（各コマンドの `-h`）と一致しているかを、両方向で確かめた。** 生出力は[第156ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND156_FLAG_CATALOGUE_PARITY_2026-12-05/README.md)にある。
 
@@ -6149,25 +6080,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **私はこれまで `commands` を「読む対象」として扱ってきたが、今回は「実体と照合する対象」として扱った。** **広告は自己申告であり、自己申告は検証されなければ信用できない** —— 第149ラウンド（`view -format` の案内が実体と食い違った）と同じ問いを、より広い面に当てた形である。
 
-## 163. 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
-
-catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
-
-生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
-
-## 164. 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
-
-私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
-
-生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
-
-## 165. 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
-
-第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
-
-生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
-
-## 166. 第157ラウンド（2026-12-05）: `validate -json` が失敗時に `"diagnostics": []` を返し、「検査して0件」と「検査が走らなかった」を区別できない
+## 160. 第157ラウンド（2026-12-05）: `validate -json` が失敗時に `"diagnostics": []` を返し、「検査して0件」と「検査が走らなかった」を区別できない
 
 **(a)** [#7053](https://github.com/hat47x/tei-platform/issues/7053)（`INPUT_LOAD_FAILED` の導入）が merge 後の main で効いているかを実測し、**(b)** `validate -json` の成功時と失敗時の応答を突き合わせた。起票: [#7082](https://github.com/hat47x/tei-platform/issues/7082)。生出力は[第157ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND157_VALIDATE_DIAGNOSTICS_AMBIGUOUS_2026-12-05/README.md)にある。
 
@@ -6231,43 +6144,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **そして、今回は「文書にも試験にも支えられていない」ことを確かめた。実装がそう動いているだけ、という状態は、直すべき根拠になる。**
 
-## 167. 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
-
-catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
-
-生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
-
-## 168. 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
-
-私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
-
-生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
-
-## 169. 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
-
-第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
-
-生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
-
-## 170. 第140ラウンド（記録の要約）: 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
-
-catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
-
-生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
-
-## 171. 第142ラウンド（記録の要約）: 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
-
-私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
-
-生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
-
-## 172. 第155ラウンド（記録の要約）: 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
-
-第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
-
-生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
-
-## 173. 第158ラウンド（2026-12-05）: 契約は5コマンドの成功応答が `workspace` を持つと書くが、置き場所が揃っていない
+## 161. 第158ラウンド（2026-12-05）: 契約は5コマンドの成功応答が `workspace` を持つと書くが、置き場所が揃っていない
 
 `plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md:83` は **5つのコマンドの成功応答が `workspace` を持つ**と書いている。**その5つが実際に持つか、どこに持つかを測った。** 起票: [#7107](https://github.com/hat47x/tei-platform/issues/7107)。生出力は[第158ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND158_WORKSPACE_FIELD_PLACEMENT_2026-12-05/README.md)にある。
 
@@ -6329,7 +6206,7 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 **そして、同じ欠陥に複数のセッションが着手していた。先に統合された方が勝ち、私は自分の PR を引っ込めた**（第147ラウンドと同じ判断）。
 
-## 174. 第159ラウンド（2026-12-05）: `cmd/tei` の全試験が890秒に達し、パッケージ既定の10分で落ちる
+## 162. 第159ラウンド（2026-12-05）: `cmd/tei` の全試験が890秒に達し、パッケージ既定の10分で落ちる
 
 PR #7089（`view -format` の案内修正）が `repository-health` で落ちた。**自分の変更を疑う前に、失敗の中身を読んだ。** 起票: [#7111](https://github.com/hat47x/tei-platform/issues/7111)。生出力は[第159ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND159_CMD_TEI_TIMEOUT_2026-12-05/README.md)にある。
 
@@ -6427,3 +6304,9 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **タイムアウトのメッセージが名指しするテスト（`TestViewKeepsInputWithCommand`）は犯人ではなかった。単独実行で3秒と測って否定した。「メッセージが名指ししたもの」をそのまま原因とすると、私の変更を無意味に疑い続けた。**
 
 **そして、原因は「97回のビルド」という数の問題だった。1回3秒の処理が97回で300秒になる** —— **第154ラウンドの CI 構成（63ワークフロー）と同じく、単価ではなく回数で遅くなる形である。**
+
+## 163. 私が起票した2件（#7003・#7024）がどちらも別の PR で解消され、私は自分の PR を引っ込めた（2026-12-05、第147ラウンド）
+
+前ラウンドまでに起票した #7003（`crud-gaps` の `gaps: null`）と #7024（`tei-studio` の未分類 `SettingsProjection`）の**現在の状態を main で実測した。**
+
+生出力は[第147ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND147_BOTH_FIXES_LANDED_2026-12-05/README.md)にある。
