@@ -1026,7 +1026,7 @@ func main() {
 		}
 		return
 	case "rule-constraint-plan":
-		if err := runRuleConstraintPlanCommand(*workspacePath, *artifactOutDir); err != nil {
+		if err := runRuleConstraintPlanCommand(*workspacePath, *desiredSchemaFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
