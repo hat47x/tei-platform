@@ -1658,8 +1658,27 @@ func (p *Parser) ParsePersistence() (persistence.Mapping, error) {
 			// An optional "(precision,scale)" may follow the storage type. It is
 			// consumed from the lexer's source rather than as new tokens, so a
 			// Source without a width keeps the same token sequence.
-			if st.Text != string(persistence.StorageDecimal) && p.lx.PeekOpenParen() {
-				return m, p.errAt(st, fmt.Sprintf("storage %q cannot carry decimal precision", st.Text))
+			if st.Text != string(persistence.StorageDecimal) && st.Text != string(persistence.StorageVarchar) && p.lx.PeekOpenParen() {
+				return m, p.errAt(st, fmt.Sprintf("storage %q cannot carry a width", st.Text))
+			}
+			if st.Text == string(persistence.StorageVarchar) {
+				maxLength, hasLength, lenErr := p.lx.TryConsumeVarcharWidth()
+				if lenErr != nil {
+					return m, lenErr
+				}
+				n, err := p.expect(TokenIdent)
+				if err != nil {
+					return m, err
+				}
+				column := persistence.ColumnMapping{Attribute: attr, Column: c.Text, Storage: persistence.StorageType(st.Text), Nullability: persistence.Nullability(n.Text)}
+				if hasLength {
+					column.MaxLength = &maxLength
+				}
+				if err := column.ValidateVarcharWidth(); err != nil {
+					return m, p.errAt(a, err.Error())
+				}
+				m.Columns = append(m.Columns, column)
+				continue
 			}
 			precision, scale, hasWidth, err := p.lx.TryConsumeDecimalWidth()
 			if err != nil {
