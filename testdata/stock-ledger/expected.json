@@ -2,8 +2,16 @@
   "description": "在庫台帳の受入で使う独立 Expected。Seed の行と、業務上の意味から手で決めた。製品の出力から書き写していない。",
   "warehouses": {
     "1": {
-      "keys": ["11", "12", "13"],
-      "skuOrder": ["SKU-A", "SKU-B", "SKU-C"],
+      "keys": [
+        "11",
+        "12",
+        "13"
+      ],
+      "skuOrder": [
+        "SKU-A",
+        "SKU-B",
+        "SKU-C"
+      ],
       "onHand": {
         "11": "120",
         "12": "0",
@@ -17,8 +25,14 @@
       "skuUnique": "satisfied"
     },
     "2": {
-      "keys": ["21", "22"],
-      "skuOrder": ["SKU-A", "SKU-D"],
+      "keys": [
+        "21",
+        "22"
+      ],
+      "skuOrder": [
+        "SKU-A",
+        "SKU-D"
+      ],
       "onHand": {
         "21": "40",
         "22": "75"
@@ -51,5 +65,24 @@
       "quantityPositive": "satisfied",
       "movedOnNotAfterCountedOn": "undecided"
     }
+  },
+  "lowStock": {
+    "description": "一覧 stock_ledger.low_stock を below=50 で読んだときの期待。手持ちが50未満の在庫行を、手持ちの少ない順（同じなら主キー順）に全倉庫から並べる。",
+    "below": "50",
+    "keys": [
+      "13",
+      "12",
+      "21"
+    ],
+    "onHandNonNegative": {
+      "13": "not-satisfied",
+      "12": "satisfied",
+      "21": "satisfied"
+    },
+    "notAsked": [
+      "stock.movement.moved_on_not_after_counted_on",
+      "stock.movement.quantity_positive",
+      "stock.warehouse.stock.sku_unique"
+    ]
   }
 }

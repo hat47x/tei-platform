@@ -7,6 +7,7 @@
 - `graph.ts`: `mountReadonlyGraph(container, input, {onSelect})`。明示的なノード・エッジ・表示位置をSVGへ投影し、ノード選択IDだけを通知します。返り値は`update(nextInput)`、`setSelectedNode(id|null)`、`getSelectedNode()`、`dispose()`。
 - `sample-graph.mjs`: **TEI知識が一切不要**な一般的なビルド工程の入力例。#8の別consumer用fixtureとして転用できます。
 - `graph.test.mjs`: 入力拒否、文字列のHTML非解釈、更新/選択/破棄の小さいDOM代替試験。
+- `renderer-bridge.mjs`: TEI側が作った配置JSONを、この部品の入力へ写して`normalizeGraph`に通す橋渡し。**Go側のアダプタとこの部品が同じ契約を指しているか**を、双方の試験では見えない形で確かめるために使う。入力は配置JSONのパス1つで、結果は受理したノード・エッジ数と、部品が保持した表示欄をJSONで返す。この部品が受理しない形なら`GraphViewError`で落ちる。
 
 入力例:
 
