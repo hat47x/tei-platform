@@ -116,8 +116,58 @@ type TableAdoption struct {
 	MissingInCatalog []string `json:"missingInCatalog,omitempty"`
 	// UnmappedInMapping lists observed columns the Mapping does not declare.
 	UnmappedInMapping []string `json:"unmappedInMapping,omitempty"`
+	// Owner names the existing surface that carries the next step, when one
+	// exists. This package holds no review of its own: a step that needs an
+	// Owner decision points at the surface that already takes it, so a caller
+	// does not have to guess where the work goes and no second review store is
+	// created. Empty when this package has nothing to hand off.
+	Owner []OwnerHandoff `json:"owner,omitempty"`
 	// Reasons explains the state and next step, in the order they were found.
 	Reasons []string `json:"reasons"`
+}
+
+// OwnerHandoff names an existing surface and what it would take from this row.
+// It is a reference, not a copy: the review itself stays with its owner.
+type OwnerHandoff struct {
+	// Command is the CLI command that carries the step, as a caller would type
+	// it. Arguments are left to the caller because they depend on what it is
+	// adopting.
+	Command string `json:"command"`
+	// CandidateKind is the closed candidate kind that command reviews, when the
+	// step is a candidate review. Empty for steps that are not.
+	CandidateKind string `json:"candidateKind,omitempty"`
+	// Carries is what this row hands to that surface, in one sentence.
+	Carries string `json:"carries"`
+	// DoesNotCarry states what the handoff deliberately leaves out, so a reader
+	// does not read the reference as an answer.
+	DoesNotCarry string `json:"doesNotCarry,omitempty"`
+	// SubjectKind and SubjectID are the subject the target command takes, when
+	// this row already knows it. They are filled only when the plan observed the
+	// value: an id the plan guessed would send the caller to a subject that may
+	// not exist, which is worse than making the caller supply it.
+	SubjectKind string `json:"subjectKind,omitempty"`
+	SubjectID   string `json:"subjectId,omitempty"`
+	// Prerequisite names a step the caller must take before Command will work,
+	// when the target command needs an argument this plan cannot supply. A
+	// handoff that is not followable is worse than no handoff, because a caller
+	// follows it and fails; this field is how the reference stays honest.
+	Prerequisite *HandoffPrerequisite `json:"prerequisite,omitempty"`
+	// Followable is false when this row cannot give the caller everything the
+	// command needs, so the reference alone will not run. It is stated explicitly
+	// rather than inferred from Prerequisite being present, because a reader
+	// deciding whether to script the handoff needs one field to test.
+	Followable bool `json:"followable"`
+}
+
+// HandoffPrerequisite is a step the caller must take before the named command
+// will accept the call. It names the command and what that command produces.
+type HandoffPrerequisite struct {
+	// Command is the CLI command that produces what Command needs.
+	Command string `json:"command"`
+	// Produces is the argument or value the caller must take from it.
+	Produces string `json:"produces"`
+	// Why is the reason Command cannot supply it.
+	Why string `json:"why"`
 }
 
 // MappingsWithoutTable names a Mapping whose declared table the catalog did not

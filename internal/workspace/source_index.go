@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"tei/internal/sourceindex"
@@ -168,6 +169,60 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 		})
 	}
 
+	// A subject referenced without being declared has a usage site, not a
+	// definition. Recording it lets a rename answer "where is this used" and
+	// not only "where is it defined". The role stays distinct, so a consumer
+	// that counts definitions is unaffected.
+	// A usage lives in the file that references the subject, not in the file
+	// that declares it, so every artifact is read rather than only the
+	// declaring sources: the attribute below is declared in order.tei and read
+	// by a rule in validation.tei.
+	// Only the files the semantic loader actually read can carry a validation
+	// body. A path prefix is not the same question: a Workspace may place a
+	// `semantic/` directory the semantic loader does not read (a draft tree
+	// under a custom source root), and parsing that as a semantic source would
+	// fail the whole index on a file the World never saw.
+	parsedSemantic := make(map[string]bool, len(result.semanticSourceFiles))
+	for _, path := range result.semanticSourceFiles {
+		if normalized, err := sourceindex.NormalizeWorkspacePath(path); err == nil {
+			parsedSemantic[normalized] = true
+		}
+	}
+	for _, artifact := range idx.Artifacts {
+		content := contents[artifact.Path]
+		if !parsedSemantic[artifact.Path] {
+			continue
+		}
+		table := buildSemanticAnchorTable(content)
+		if table.err != nil {
+			return sourceindex.Index{}, fmt.Errorf("source %s: %w", artifact.Path, table.err)
+		}
+		subjects := make([]sourceindex.Subject, 0, len(table.usages))
+		for subject := range table.usages {
+			subjects = append(subjects, subject)
+		}
+		sort.Slice(subjects, func(i, j int) bool {
+			if subjects[i].Kind != subjects[j].Kind {
+				return subjects[i].Kind < subjects[j].Kind
+			}
+			return subjects[i].ID < subjects[j].ID
+		})
+		for _, subject := range subjects {
+			for _, span := range table.usages[subject] {
+				rng, err := sourceindex.RangeFromOffsets(content, span[0], span[1])
+				if err != nil {
+					return sourceindex.Index{}, err
+				}
+				idx.References = append(idx.References, sourceindex.Reference{
+					Subject:      subject,
+					ArtifactPath: artifact.Path,
+					Range:        rng,
+					Role:         sourceindex.RoleUsage,
+				})
+			}
+		}
+	}
+
 	// Index declarations are nested inside Persistence Mapping files and do not
 	// have their own loader entry. Derive their source references from the
 	// canonical Mapping plus its already-known source artifact. The subject is
@@ -237,8 +292,16 @@ func buildSourceIndex(root string, result Result, strict bool) (sourceindex.Inde
 // semanticAnchorTable は1ファイル分の構文解析結果。解析の成否も保持し、
 // 失敗したファイルでは従来と同じ誤りを同じ文言で返す。
 type semanticAnchorTable struct {
-	err     error
-	offsets map[sourceindex.Subject][2]int // 同一Subjectが複数ある場合は先頭のanchorを採る（従来のfirst-match）
+	err error
+	// offsets maps a subject to the byte range of its one declaration. A
+	// second declaration of the same subject is a defect the caller reports;
+	// this map keeps the first so the error message can name a position.
+	offsets map[sourceindex.Subject][2]int
+	// usages maps a subject to every place that references it without
+	// declaring it, in Source order. A validation rule's `attribute` and
+	// `relation` members land here. A rename has to list these or it cannot
+	// claim it updated every reference.
+	usages map[sourceindex.Subject][][2]int
 }
 
 func buildSemanticAnchorTable(content []byte) *semanticAnchorTable {
@@ -246,11 +309,21 @@ func buildSemanticAnchorTable(content []byte) *semanticAnchorTable {
 	if err != nil {
 		return &semanticAnchorTable{err: err}
 	}
-	table := &semanticAnchorTable{offsets: make(map[sourceindex.Subject][2]int, len(anchored.Anchors))}
+	table := &semanticAnchorTable{
+		offsets: make(map[sourceindex.Subject][2]int, len(anchored.Anchors)),
+		usages:  make(map[sourceindex.Subject][][2]int),
+	}
 	for _, item := range anchored.Anchors {
 		key := sourceindex.Subject{Kind: item.Kind, ID: item.ID}
+		span := [2]int{item.Anchor.Start.Offset, item.Anchor.End.Offset}
+		if item.Usage {
+			// Every usage is kept: one rule per reference, and the same
+			// subject may be read by several rules in one file.
+			table.usages[key] = append(table.usages[key], span)
+			continue
+		}
 		if _, exists := table.offsets[key]; !exists {
-			table.offsets[key] = [2]int{item.Anchor.Start.Offset, item.Anchor.End.Offset}
+			table.offsets[key] = span
 		}
 	}
 	return table
@@ -289,7 +362,15 @@ func exactSubjectRange(content []byte, subject sourceindex.Subject, tables map[s
 
 func isSemanticSubjectKind(kind string) bool {
 	switch kind {
-	case "semantic", "semantic-type", "semantic-data", "semantic-attribute", "semantic-relation", "semantic-candidate-key", "semantic-functional-dependency", "semantic-capability", "semantic-validation":
+	case "semantic", "semantic-type", "semantic-data", "semantic-attribute", "semantic-relation", "semantic-candidate-key", "semantic-functional-dependency", "semantic-capability", "semantic-validation",
+		// A period, calendar, effect rule and run plan are declared semantic
+		// elements with a Source position (syntax/semantic_anchor.go writes
+		// each anchor) and with their own validation diagnostics. Leaving them
+		// out of the index made them unreadable: `tei inspect` answered
+		// UNSUPPORTED_SUBJECT_KIND for a declaration the Workspace had already
+		// parsed and validated, and the catalog counted zero periods and zero
+		// run plans (#1130).
+		"semantic-period", "semantic-calendar", "semantic-effect-rule", "semantic-run-plan":
 		return true
 	default:
 		return false

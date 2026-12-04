@@ -48,7 +48,17 @@ func runThreeElementMerge(args []string, out io.Writer) (int, error) {
 		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
 	}
 
-	merge := threeelement.MergeModels(baseModel, oursModel, theirsModel)
+	merge, err := threeelement.MergeModelsWithExpectedBase(
+		baseModel, oursModel, theirsModel, strings.TrimSpace(parsed.expectedBaseFingerprint))
+	if err != nil {
+		// A moved base is refused, not merged against the wrong history. The
+		// caller stated which version it read; refusing is the only answer that
+		// keeps the proposal tied to that version.
+		if errors.Is(err, threeelement.ErrStaleMergeBase) {
+			return failThreeElement("STALE_BASE", err.Error(), 2, out)
+		}
+		return failThreeElement("MERGE_FAILED", err.Error(), 2, out)
+	}
 	// ok says the proposal was produced, not that the sides agreed: a conflicted
 	// merge still answers, and result.status carries the verdict.
 	response := threeElementResponse{
