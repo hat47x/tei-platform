@@ -528,112 +528,137 @@ func entryLess(a, b DiffEntry) bool {
 }
 
 // ModelChangeImpact describes the impact of changing an element.
+//
+// Impact is the closed vocabulary impactKindList (published as ImpactKinds()).
+// Direction says which side of the reference the reported element is on:
+//
+//   - "referenced-by": the reported element declares a reference whose target is
+//     the subject. Editing the subject can invalidate that reference.
+//   - "references": the subject declares a reference whose target is the reported
+//     element. Editing the subject can change what it points at.
+//
+// Both are reported, because "which element do I have to look at" differs between
+// them, and a single undirected list let a reader take a reference as an edit
+// obligation in the wrong direction (#6113 §35.3).
 type ModelChangeImpact struct {
 	SubjectID   string `json:"subjectId"`
 	SubjectKind string `json:"subjectKind"`
-	Impact      string `json:"impact"`
+	Impact      string `json:"impact"` // one of impactKindList
+	Direction   string `json:"direction"`
 	Detail      string `json:"detail,omitempty"`
 }
 
-// AnalyzeImpact returns downstream elements affected by changing the subject.
+// The closed vocabulary of how one element references another. Each value names
+// the declaration that carries the edge, so a reader can find it in the model.
+const (
+	ImpactKindRelation       = "relation"        // DataElement.Relations
+	ImpactKindCrossReference = "cross-reference" // CrossReferences
+	ImpactKindCRUD           = "crud-definition" // CRUDDefinitions
+	ImpactKindOperation      = "operation"       // FunctionElement.Operations
+	ImpactKindInvoke         = "invoke"          // FunctionElement.Invokes
+	ImpactKindActivity       = "activity"        // BusinessElement.Activities
+)
+
+// Direction values. See ModelChangeImpact.
+const (
+	ImpactDirectionReferencedBy = "referenced-by"
+	ImpactDirectionReferences   = "references"
+)
+
+var impactKindList = []string{
+	ImpactKindRelation, ImpactKindCrossReference, ImpactKindCRUD,
+	ImpactKindOperation, ImpactKindInvoke, ImpactKindActivity,
+}
+
+// AnalyzeImpact returns the elements the subject references and the elements that
+// reference it.
+//
+// The walk covers every declared reference kind this package can see — the same
+// kinds UnusedData counts (#6113) — so one model does not answer "unused" here and
+// "no dependency" there. It does not walk transitively, does not read Source
+// positions, and does not consult a runtime Consumer; AnalyzeChangeImpact states
+// those limits as data.
 func AnalyzeImpact(model ThreeElementModel, subjectID, subjectKind string) []ModelChangeImpact {
 	var impacts []ModelChangeImpact
-	switch subjectKind {
-	case "function":
-		for _, crud := range model.CRUDDefinitions {
-			if crud.FunctionID == subjectID {
-				impacts = append(impacts, ModelChangeImpact{
-					SubjectID:   crud.DataID,
-					SubjectKind: "data",
-					Impact:      "crud-definition",
-					Detail:      fmt.Sprintf("CRUD %s uses function %s", crud.ID, subjectID),
-				})
-			}
+	_, fnByID, _ := model.Index()
+
+	// add records one edge. fromKind/fromID reference toKind/toID; one of the two
+	// is the subject.
+	add := func(kind string, fromKind, fromID, toKind, toID, detail string) {
+		switch {
+		case toKind == subjectKind && toID == subjectID:
+			impacts = append(impacts, ModelChangeImpact{
+				SubjectID: fromID, SubjectKind: fromKind, Impact: kind,
+				Direction: ImpactDirectionReferencedBy, Detail: detail,
+			})
+		case fromKind == subjectKind && fromID == subjectID:
+			impacts = append(impacts, ModelChangeImpact{
+				SubjectID: toID, SubjectKind: toKind, Impact: kind,
+				Direction: ImpactDirectionReferences, Detail: detail,
+			})
 		}
-		for _, ref := range model.CrossReferences {
-			if ref.FromKind == "business" && ref.ToKind == "function" && ref.ToID == subjectID {
-				impacts = append(impacts, ModelChangeImpact{
-					SubjectID:   ref.FromID,
-					SubjectKind: "business",
-					Impact:      "cross-reference",
-					Detail:      fmt.Sprintf("cross-reference %s depends on function %s", ref.ID, subjectID),
-				})
-			}
+	}
+
+	// DataElement.Relations: the declaring element references the target.
+	for _, data := range model.DataElements {
+		for _, relation := range data.Relations {
+			add(ImpactKindRelation, "data", data.ID, "data", relation.TargetID,
+				fmt.Sprintf("data %s declares relation %s to %s", data.ID, relation.ID, relation.TargetID))
 		}
-		for _, fn := range model.FunctionElements {
-			for _, inv := range fn.Invokes {
-				if inv == subjectID {
-					impacts = append(impacts, ModelChangeImpact{
-						SubjectID:   fn.ID,
-						SubjectKind: "function",
-						Impact:      "invoke",
-						Detail:      fmt.Sprintf("function %s invokes %s", fn.ID, subjectID),
-					})
-				}
-			}
+	}
+	// Declared cross references, whatever their two kinds are. Reading only the
+	// function/data pairs hid a business-to-business reference (#6113).
+	for _, ref := range model.CrossReferences {
+		add(ImpactKindCrossReference, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID,
+			fmt.Sprintf("cross-reference %s goes %s:%s -> %s:%s", ref.ID, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID))
+	}
+	// An explicit CRUD definition is a Function->Data reference.
+	for _, crud := range model.CRUDDefinitions {
+		// A CRUD definition whose Function does not resolve still names a Data
+		// element, but it does not establish that any Function uses it. Validate
+		// reports the dangling reference separately.
+		add(ImpactKindCRUD, "function", crud.FunctionID, "data", crud.DataID,
+			fmt.Sprintf("CRUD definition %s links function %s to data %s", crud.ID, crud.FunctionID, crud.DataID))
+	}
+	// A Function's declared operation is the same Function->Data reference by
+	// another route; GenerateCRUDTable derives a row from it.
+	for _, function := range model.FunctionElements {
+		for _, operation := range function.Operations {
+			add(ImpactKindOperation, "function", function.ID, "data", operation.DataID,
+				fmt.Sprintf("function %s declares operation %s on data %s", function.ID, operation.Operations, operation.DataID))
 		}
-	case "data":
-		for _, crud := range model.CRUDDefinitions {
-			if crud.DataID == subjectID {
-				impacts = append(impacts, ModelChangeImpact{
-					SubjectID:   crud.FunctionID,
-					SubjectKind: "function",
-					Impact:      "crud-definition",
-					Detail:      fmt.Sprintf("CRUD %s uses data %s", crud.ID, subjectID),
-				})
-			}
-		}
-		for _, ref := range model.CrossReferences {
-			if ref.FromKind == "function" && ref.ToKind == "data" && ref.ToID == subjectID {
-				impacts = append(impacts, ModelChangeImpact{
-					SubjectID:   ref.FromID,
-					SubjectKind: "function",
-					Impact:      "cross-reference",
-					Detail:      fmt.Sprintf("cross-reference %s depends on data %s", ref.ID, subjectID),
-				})
-			}
-		}
-		for _, d := range model.DataElements {
-			for _, rel := range d.Relations {
-				if rel.TargetID == subjectID {
-					impacts = append(impacts, ModelChangeImpact{
-						SubjectID:   d.ID,
-						SubjectKind: "data",
-						Impact:      "relation",
-						Detail:      fmt.Sprintf("data %s has relation %s to %s", d.ID, rel.ID, subjectID),
-					})
-				}
-			}
-		}
-	case "business":
-		for _, bus := range model.BusinessElements {
-			if bus.ID != subjectID {
+		for _, invoked := range function.Invokes {
+			// An invoke edge is Function->Function. Only a declared callee is
+			// reported: an unresolvable ID is a dangling reference, which Validate
+			// names, not an impact on an element the model does not have.
+			if _, ok := fnByID[invoked]; !ok {
 				continue
 			}
-			for _, act := range bus.Activities {
-				for _, fid := range act.FunctionIDs {
-					impacts = append(impacts, ModelChangeImpact{
-						SubjectID:   fid,
-						SubjectKind: "function",
-						Impact:      "activity",
-						Detail:      fmt.Sprintf("activity %s uses function %s", act.ID, fid),
-					})
-				}
-			}
+			add(ImpactKindInvoke, "function", function.ID, "function", invoked,
+				fmt.Sprintf("function %s invokes %s", function.ID, invoked))
 		}
-		for _, ref := range model.CrossReferences {
-			if ref.FromKind == "business" && ref.FromID == subjectID {
-				impacts = append(impacts, ModelChangeImpact{
-					SubjectID:   ref.ToID,
-					SubjectKind: ref.ToKind,
-					Impact:      "cross-reference",
-					Detail:      fmt.Sprintf("cross-reference %s starts from business %s", ref.ID, subjectID),
-				})
+	}
+	// A business activity references each Function it names. The subject here is
+	// the activity's owning element, so the edge is Business->Function.
+	for _, business := range model.BusinessElements {
+		for _, activity := range business.Activities {
+			for _, functionID := range activity.FunctionIDs {
+				if _, ok := fnByID[functionID]; !ok {
+					continue
+				}
+				add(ImpactKindActivity, "business", business.ID, "function", functionID,
+					fmt.Sprintf("activity %s of business %s uses function %s", activity.ID, business.ID, functionID))
 			}
 		}
 	}
 
 	sort.Slice(impacts, func(i, j int) bool {
+		if impacts[i].Impact != impacts[j].Impact {
+			return impacts[i].Impact < impacts[j].Impact
+		}
+		if impacts[i].Direction != impacts[j].Direction {
+			return impacts[i].Direction < impacts[j].Direction
+		}
 		if impacts[i].SubjectKind != impacts[j].SubjectKind {
 			return impacts[i].SubjectKind < impacts[j].SubjectKind
 		}

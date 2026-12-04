@@ -11,7 +11,7 @@ import (
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
 )
 
-// The two-entry correspondence (design ﾂｧ12.3, #4410 W5).
+// The two-entry correspondence (design ・ゑｽｧ12.3, #4410 W5).
 //
 // One fixed input, two entrances: the direct-Go function run in this test
 // process, and the candidate CLI entry run as a function. Five columns are
@@ -32,6 +32,7 @@ const (
 	etlWorkspace = "../../examples/etl-first-slice/workspace"
 	etlInput     = "../../examples/etl-first-slice/input/orders.tsv"
 	etlExpected  = "../../examples/etl-first-slice/expected/order-summary.tsv"
+	etlRates     = "../../examples/etl-first-slice/input/rates.tsv"
 )
 
 // expectedSummaryDigest is the SHA-256 of the hand-computed summary:
@@ -59,10 +60,12 @@ func readFixed(t *testing.T, path string) []byte {
 func directEntry(t *testing.T, outDir string) etlbatchslice.Response {
 	t.Helper()
 	response, err := etlbatchslice.RunFromWorkspace(etlbatchslice.Request{
-		Workspace: etlWorkspace,
-		Input:     readFixed(t, etlInput),
-		InputPath: etlInput,
-		OutDir:    outDir,
+		Workspace:   etlWorkspace,
+		Input:       readFixed(t, etlInput),
+		InputPath:   etlInput,
+		Rates:       readFixed(t, etlRates),
+		RateOptions: etlbatchslice.DefaultRateOptions(),
+		OutDir:      outDir,
 	}, ReadBuildIdentity())
 	if err != nil {
 		t.Fatalf("direct entry: %v", err)
@@ -79,6 +82,10 @@ func cliEntry(t *testing.T, outDir string) (int, batchReport) {
 		"-input", etlInput,
 		"-out", outDir,
 		"-expected", etlExpected,
+		"-rates", etlRates,
+		"-rate-fiscal-year", "2026",
+		"-rate-month", "4",
+		"-rate-base-currency", "JPY",
 	}, &out)
 	if err != nil {
 		t.Fatalf("cli entry: %v", err)
@@ -178,14 +185,14 @@ func TestTheTwoEntriesAgreeOnTheDataOutputMemberButNotOnTheRunRecord(t *testing.
 	}
 }
 
-// TestTheCandidateEntryIsNotAdopted pins the stop condition of design ﾂｧ14 W5:
+// TestTheCandidateEntryIsNotAdopted pins the stop condition of design ・ゑｽｧ14 W5:
 // the name is implemented as a function but is not fixed into acceptedCommands,
 // so `tei batch` is still rejected as an unknown command until the Owner decides.
 func TestTheCandidateEntryIsNotAdopted(t *testing.T) {
 	for _, accepted := range acceptedCommands {
 		if accepted == candidateBatchCommand {
 			t.Fatalf("%q is in acceptedCommands before the Owner adopted the name (O-02): "+
-				"design ﾂｧ14 W5 stops at this point", candidateBatchCommand)
+				"design ・ゑｽｧ14 W5 stops at this point", candidateBatchCommand)
 		}
 	}
 	// The entry itself answers, and says the name is not adopted, so a reader
@@ -227,7 +234,7 @@ func TestTheCandidateEntryRejectsIncompleteArguments(t *testing.T) {
 	}
 }
 
-// TestTheCandidateAndDirectEntriesUseTheSameFunction keeps the design ﾂｧ12.2 rule
+// TestTheCandidateAndDirectEntriesUseTheSameFunction keeps the design ・ゑｽｧ12.2 rule
 // "do not implement the transformation twice" checkable: both entrances call
 // etlbatchslice, and neither keeps its own arithmetic.
 func TestTheCandidateAndDirectEntriesUseTheSameFunction(t *testing.T) {

@@ -1,4 +1,4 @@
-# プラグイン管理の共通契約
+﻿# プラグイン管理の共通契約
 
 - **役割**：TEIの「Everything is Plugin」方針に対するプラグイン管理の管理契約（語彙・状態の分離・診断）を、複数のIssueにまたがってまとめる機能設計。
 - **正本との関係**：作業・受入・進捗は [GitHub #2044](https://github.com/hat47x/tei-platform/issues/2044) とその子Issue。要求は `requirements/TEI_PRODUCT_REQUIREMENTS.md`。この文書は設計本文だけを持ち、状態の正本ではない。
@@ -137,3 +137,44 @@ go run ./cmd/tei plugin-inventory -workspace reference/workspace -environment pr
 - **説明文書とSkill**：Plugin Package／Releaseが公開するContract、Manual、Example、短いAI Skill、上位依存の文書参照をVersion／Digest／公開範囲で辿る。文書からの実行Grant継承や秘密情報の無断開示を認めない。
 
 現時点で`install`・`enable`・`init-failure`を実装したという主張ではない。受入Ownerは引き続き#2044とS1〜S5の各Issueであり、新しい管理Resolverや更新状態の第二正本は設けない。
+
+## 10. 配布パッケージの受取り検証（2026-12-02、読取り専用の増分）
+
+外部開発者が作ったパッケージを受け取る側には、**受け取ったバイト列が何であるか**を、導入や実行の判断と混ぜずに確かめる入口が要る。`plugins.md`が示すSB-1の構築経路は「作る」側であり、受け取る側の観測が無かった。そこで`plugin.VerifyPluginPackage`とCLI `plugin-package-verify`を足した。
+
+**確かめるのは次の四点だけである。**
+
+1. そのバイト列が、復号したmanifestの正規SB-1直列化と**同一**か（未知の項目・重複した項目を含まない）。
+2. manifestが宣言する二つの指紋が、同梱の定義と一致するか。
+3. 呼び手が既に持つ期待値（BuildPlan指紋・定義指紋・バイトのdigest）と一致するか。
+4. 同梱の定義が、構築経路が既に適用する宣言検査を通るか。
+
+**状態の分離**：`verified:true`は上記四点の成立であり、`notEstablished[]`が毎回次の八つを列挙する — `build-execution`・`source-to-build-binding`・`publication-or-origin`・`publisher-signature`・`contract-conformance`・`consumer-adoption`・`runtime-authority`・`install-or-enable`。診断と同じく、この検証も許可を与えない。
+
+**失敗の分類**：パッケージ自体の拒否は終了コード0の`ok:true`＋`verified:false`とし、`findings[].code`（`PACKAGE_*`の閉じた12値）で理由を返す。バイト列が読めたことと、その内容を拒否したことを混ぜない。引数不正は`INVALID_ARGUMENT`、ファイル不在は`WORKSPACE_LOAD_FAILED`で終了コード2。
+
+**期待値の扱い**：呼び手が渡した期待値は、バイト列が先に拒否された場合`checked[]`ではなく`deferred[]`に載せる。**確かめていない期待値を、確かめたように扱わない。**
+
+**依存と版の互換は扱わない**：パッケージの`requires`は宣言として写すだけであり、候補選択・メジャー一致・循環・推移的互換は既存の`plugin.Catalog.ResolveEnvironment`と`plugin-plan`の責務のままにする。第二Resolverを作らない。この境界により、**配布物の受取り**と**実行時の選択**が別の資格として残る。
+
+**未実装**：Publisher署名の検証、実Build入力との対応、公開・readback、適合性の意味評価、Consumer採用、導入・有効化。これらは#2589・#1104・#1105・#2604・#951の既存Ownerに属する。
+
+## 11. 外部作者のプラグインを迎える五つの入口（2026-12-04、実装済みの読取り専用面）
+
+外部開発者が作ったプラグインを迎えるには、判断を五つの別の問いに分ける必要がある。TEIはそのどれも一つの真偽値に畳まない。2026-12-02から12-04にかけて、次の五つをCLIと`internal/plugin`へ足した。**いずれも読取り専用で、第二のResolver・第二のEvidence Engine・第二の規則エンジンを作らない。**
+
+| 問い | 入口 | 確かめること | 確かめないこと |
+| --- | --- | --- | --- |
+| このバイト列は何か | `plugin-package-verify` | 正規のSB-1直列化か、宣言する指紋が同梱定義と合うか、呼び手の期待値と合うか | 構築の実行、Source対応、公開・署名、契約の意味適合、実行権限、導入 |
+| この環境に導入できるか | `plugin-package-adoption` | 宣言をCatalogへ足したとき既存Resolverが解決するか、環境が権限を既に付与しているか | 提供元の被覆、Workspace宣言、構築、公開、署名、適合、採用、実行権限、導入 |
+| 版を切り替えると何が変わるか | `plugin-package-switch` | 二つのバイト列の差、対象の導入可否、失われる機能、増える権限、再起動・再生成の要否、戻したときに失うもの | 切替の実行、進行中処理の版（#6075）、適用済み移行の可逆性（#6076）、対象が書いたデータ・外部作用 |
+| 何が宣言されているか | `plugin-catalog-search` | 機能種別・機能ID・環境機能・DB提供元・権限種別・実行方式・依存先・ID・版で絞った宣言 | 環境選択、依存解決、提供元の被覆、採用、実行権限 |
+| 現在の環境は何を選んでいるか | `plugin-inventory`（既存） | 宣言・選択・解決・lock固定・実行境界・権限の別々の事実と、モデル化していない事実 | 導入・有効化・実呼出し・実作用 |
+
+**語彙は入口ごとに閉じ、混ぜない。** `PACKAGE_*`・`ADOPTION_*`・`SWITCH_*`はそれぞれ独立した閉じた集合で、Resolverの拒否は`resolverCode`として**そのまま並べる**。一つの`verified`や`adoptable`を、別の入口の資格へ読み替えない。
+
+**「確かめていない」を欄として持つ。** 各入口は`notChecked[]`（この入口が調べなかった範囲）と`notEstablished[]`（この入口が言っていないこと）を毎回返す。空の成功応答を「全部確かめた」と読ませないためである。
+
+**提供元の被覆を再実装しない。** Database Instance・Feature・Executor・Providerの結び付けはWorkspace検証（`tei validate`）の規則であり、`plugin-package-adoption`と`plugin-package-switch`は**意図的に評価しない**。再導出すると第二の規則エンジンになるため、`notChecked[]`に名前を残して`tei validate`へ渡す。
+
+**未実装のまま残すもの**：Publisher署名の検証、実Build入力とArtifactの対応、公開・readback、契約の意味的な適合、Consumerの採用、実行権限の発行、導入・有効化。これらは#2589・#1104・#1105・#2604・#951・#2044 S2〜S5の既存Ownerに属する。五つの入口が揃ったことは、これらの資格が成立したことを意味しない。

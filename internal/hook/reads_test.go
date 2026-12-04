@@ -155,3 +155,32 @@ func TestRunWithDeclaredReadsKeepsTheWarnRule(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+// TestReadsForTreatsAnEmptyValueAsObserved pins the line between the two
+// layers. ReadsFor asks whether a declared read was SUPPLIED, not whether the
+// value it holds is empty. An attribute observed as "" is a value the caller
+// read and found empty; it is not the same as an attribute nobody read.
+//
+// A hook that needs "present but empty" told apart from "not read" reads
+// presence through the input type (`presence`), not through this boundary.
+// Teaching ReadsFor to refuse "" would make it decide what an empty value means,
+// which is the rule evaluator's question, not the boundary's.
+func TestReadsForTreatsAnEmptyValueAsObserved(t *testing.T) {
+	declared := &application.Hook{Phase: "before-update", Reads: []core.CanonicalID{"sales.order.status"}}
+	reads, err := ReadsFor(declared, map[core.CanonicalID]string{"sales.order.status": ""})
+	if err != nil {
+		t.Fatalf("an observed empty value was refused: %v", err)
+	}
+	value, passed := reads["sales.order.status"]
+	if !passed {
+		t.Fatal("the declared read did not reach the hook")
+	}
+	if value != "" {
+		t.Fatalf("value=%q, want the empty value passed through unchanged", value)
+	}
+
+	// The other side of the line: nobody read it at all.
+	if _, err := ReadsFor(declared, map[core.CanonicalID]string{}); err == nil {
+		t.Fatal("a declared read that nobody supplied was accepted")
+	}
+}

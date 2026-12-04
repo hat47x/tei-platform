@@ -131,6 +131,16 @@ type Attribute struct {
 	// pointer is a value (Value). This is the format-level tri-state, separate
 	// from whether the attribute is required at runtime.
 	Value *string `json:"value,omitempty"`
+	// MaxLength is the declared upper bound on the number of characters a text
+	// value may hold, written as `max-length <n>`. A nil pointer means the
+	// attribute declares none, and a reader must not invent a default: a
+	// silently assumed width is a constraint the Source never stated.
+	//
+	// It is a declaration about the meaning, not the physical column. A storage
+	// type may be narrower or wider; when both are declared the physical one is
+	// the provider's decision and a mismatch is a diagnostic, not a silent
+	// narrowing.
+	MaxLength *int `json:"maxLength,omitempty"`
 }
 
 type Cardinality string
@@ -312,13 +322,61 @@ type Operator struct {
 	// read is enough to say the rule does not hold, written
 	// `refutes on some rows`. Without it, a relation that was only partly read
 	// cannot be answered not-satisfied.
+	//
+	// It is the `every row holds` half of the partial-read policy: it settles
+	// the rule on a refutation, never on a witness. Its dual is
+	// ConfirmsOnSomeRows, and a declaration may state at most one of the two.
 	RefutesOnSomeRows bool `json:"refutesOnSomeRows,omitempty"`
+	// ConfirmsOnSomeRows states that a witnessed row that satisfies the rule
+	// among the rows read is enough to say the rule holds, written
+	// `confirms on some rows`. It is the `some row holds` half of the
+	// partial-read policy: a witness that was seen settles the rule whatever
+	// else is unknown, exactly as a refutation does for `refutes on some rows`.
+	//
+	// Without either statement, a relation that was only partly read can only
+	// be answered undecided.
+	ConfirmsOnSomeRows bool `json:"confirmsOnSomeRows,omitempty"`
 	// RowCases are the examples of an operator whose input reads every row of
 	// a relation: one table of rows and the answer the contract states for
 	// them (section 8, 8.1: one table is one example).
 	RowCases []OperatorRowCase `json:"rowCases,omitempty"`
 	// Cases are the examples the contract states.
 	Cases []OperatorCase `json:"cases,omitempty"`
+}
+
+// PartialWrite values name what an operator states about a relation that was
+// only partly read. They are the two quantifiers over a relation's rows.
+const (
+	PartialWriteNone       = "none"
+	PartialWriteRefutation = "refutes-on-some-rows"
+	PartialWriteWitness    = "confirms-on-some-rows"
+)
+
+// PartialWrite names the operator's partial-read policy: the statement that
+// lets a witnessed answer settle a rule whose relation was only partly read.
+//
+// The two statements are duals. `every row holds` is settled by a refutation
+// (one counterexample that was seen settles it, and unread rows can only add
+// counterexamples); `some row holds` is settled by a witness, for the mirror
+// reason. Stating both is a contradiction, so a declaration that does is
+// refused where it is read rather than resolved here.
+//
+// A contract that states neither reports PartialWriteNone.
+func (o Operator) PartialWrite() string {
+	switch {
+	case o.RefutesOnSomeRows && o.ConfirmsOnSomeRows:
+		// A contract that reached here states both, which the declaration
+		// reader refuses. Reporting "none" would silently drop both
+		// statements; naming the contradiction keeps it visible to the
+		// caller that built the contract without going through the reader.
+		return "refutes-and-confirms-on-some-rows"
+	case o.RefutesOnSomeRows:
+		return PartialWriteRefutation
+	case o.ConfirmsOnSomeRows:
+		return PartialWriteWitness
+	default:
+		return PartialWriteNone
+	}
 }
 
 // ValidationInputAssignment is one resolved input assignment of a rule: the
