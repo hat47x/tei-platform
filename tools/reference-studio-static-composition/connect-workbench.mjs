@@ -113,7 +113,7 @@ export const WORKBENCH_OCCURRENCE_HEAD = 'e684fb3b27ef118a50b25789c73c1974c63036
 export const WORKBENCH_SNAPSHOT_CLIENT_HEAD = '302a7f510699391b9ae2a04883ccd3cf4d3a6851';
 const WORKBENCH_SNAPSHOT_CLIENT_CLOSURE = Object.freeze({
   ...WORKBENCH_FOREGROUND_OPEN_CLOSURE,
-  'cmd/tei-studio/assets/client.mjs': '688a7bb2214298355c63608d5565e33d6f727f56',
+  'cmd/tei-studio/assets/client.mjs': 'a5fe8c6d9e2510ba769ed1e5127aa0712637d886',
   'reference/tei-studio-workbench/package.json': '8bb0a0e49bcfa470b696156f71720e12e1c10625',
   'reference/tei-studio-workbench/snapshot-client.test.mjs': 'ee652eba3f0ece4911e0d531525a3e945cb61635',
 });
