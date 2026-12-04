@@ -31,12 +31,18 @@ Run it once per scenario, and copy each output over the matching file here:
 | `tests/fixtures/bot_scenario_timeline.json` | `godot-run-timeline.jsonl` |
 | `tests/fixtures/bot_scenario_conformance.json` | `godot-run-conformance.jsonl` |
 | `tests/fixtures/bot_scenario_external.json` | `godot-run-external.jsonl` |
+| `event_stop` (stated in the runner, copied from `tests/bot_cli_host_runner.gd:161`) | `godot-run-event-stop.jsonl` |
 
 ## What to expect
 
-- All four runs exit 0 and write two observations each.
+- The four file-based runs exit 0 and write two observations each, all stopping
+  with `outcome`.
+- The event-stop run writes **one** observation that stops with `event` after 19
+  ticks, before its 60-tick budget. A result of 60 ticks would mean the stop
+  condition did not fire.
 - The run is reproducible: running the same scenario twice writes the same bytes.
-  This was measured on 2026-12-04 — two smoke runs hashed identically.
+  This was measured on 2026-12-04 — two smoke runs hashed identically, and two
+  event-stop runs hashed identically.
 - The timeline and external runs produce the same bytes as each other, because
   they drive the same schedules for the same number of ticks. They differ in how
   the host is driven, and the files being equal does not mean the scenarios are
