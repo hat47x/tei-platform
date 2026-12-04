@@ -148,6 +148,27 @@ func TestVersionCompatibilityReportsUnknownForRefusedPackage(t *testing.T) {
 	}
 }
 
+// The payload-definition axis is not comparable on the host side: a plugin
+// version is what an environment selects, not a host compatibility fact. The row
+// still names the package's own version so a reader sees what it refers to.
+func TestVersionCompatibilityNamesThePayloadAxisAsNotApplicable(t *testing.T) {
+	verification, _ := adoptionFixture(t)
+	report := plugin.CheckVersionCompatibility(verification, plugin.HostVersionCapabilities())
+	row, ok := compatRow(report, plugin.AxisPayloadDefinition)
+	if !ok {
+		t.Fatal("the payload axis is missing from the report")
+	}
+	if row.Verdict != plugin.CompatibilityNotApplicable {
+		t.Fatalf("payload verdict=%s, want not-applicable", row.Verdict)
+	}
+	if row.PackageSide == "" {
+		t.Fatal("the payload axis must name the package's own version")
+	}
+	if row.Rule == "" || row.Message == "" {
+		t.Fatalf("the payload axis must explain why it is not comparable: %+v", row)
+	}
+}
+
 // The environment-major axis is never evaluated here: it is a selection fact, and
 // silently passing it would claim a check that did not happen.
 func TestVersionCompatibilityNamesTheEnvironmentAxisAsNotChecked(t *testing.T) {
