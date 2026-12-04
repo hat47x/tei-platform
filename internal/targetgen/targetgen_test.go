@@ -155,6 +155,108 @@ func TestAllRealizableRulesAreSelected(t *testing.T) {
 	}
 }
 
+func TestPublishedInputRecordsEveryGeneratedRule(t *testing.T) {
+	root := fixtureRoot(t, "within")
+	const first = "sales.order_line.quantity_within_limit"
+	const second = "sales.order_line.quantity_within_limit_strict"
+	generate := func(rules ...string) targetgen.Application {
+		t.Helper()
+		app, err := targetgen.Generate(targetgen.Options{Root: root, Rules: rules})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+	app := generate(second, first)
+	if app.Input.Schema != record.MultiRuleInputRecordSchema || len(app.Input.Rules) != 2 ||
+		app.Input.Rules[0].Subject.ID != first || app.Input.Rules[1].Subject.ID != second {
+		t.Fatalf("input does not name the two rules in order: %+v", app.Input)
+	}
+	reordered := generate(first, second)
+	digest, err := app.Input.ManifestInput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reordered.Input.ManifestInput(); err != nil || got != digest {
+		t.Fatalf("request order changed the input digest: %q, %v", got, err)
+	}
+	for _, rule := range app.Input.Rules {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rule.ArtifactPath)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rule.Digest != record.Fingerprint(raw) ||
+			string(raw[rule.Range.Start.Offset:rule.Range.End.Offset]) != rule.Subject.ID {
+			t.Fatalf("bad Source pin for %s", rule.Subject.ID)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "published")
+	if _, err := publish.Publish(dir, publish.Generation{Files: app.Files, Input: app.Input, Writer: "targetgen"}); err != nil {
+		t.Fatal(err)
+	}
+	m, input, exists, err := publish.ReadPrevious(dir)
+	if err != nil || !exists || len(input.Rules) != 2 || m.Input != digest {
+		t.Fatalf("read back: exists=%t input=%+v manifest=%+v err=%v", exists, input, m, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, publish.InputRecordName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.DigestHex(raw) != m.Input {
+		t.Fatal("manifest does not bind the exact published input record")
+	}
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &wire); err != nil || wire["rule"] != nil {
+		t.Fatalf("multi-rule wire format has a singular rule or is invalid: %s", raw)
+	}
+	if _, err := app.Emitted.ManifestFor(input, "targetgen"); err != nil {
+		t.Fatal(err)
+	}
+	app.Emitted.Trace = app.Emitted.Trace[:1]
+	if _, err := app.Emitted.ManifestFor(input, "targetgen"); err == nil {
+		t.Fatal("a trace missing a requested rule accepted the input record")
+	}
+
+	pinned := input.Rules[1]
+	path := filepath.Join(root, filepath.FromSlash(pinned.ArtifactPath))
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strictBody := string(source[pinned.Range.End.Offset:])
+	if !strings.Contains(strictBody, "low: 0") {
+		t.Fatal("strict rule fixture has no lower bound to edit")
+	}
+	changedSource := string(source[:pinned.Range.End.Offset]) + strings.Replace(strictBody, "low: 0", "low: 1", 1)
+	if err := os.WriteFile(path, []byte(changedSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed := generate(first, second)
+	if got, err := changed.Input.ManifestInput(); err != nil || got == digest || changed.Input.Rules[1].Digest == pinned.Digest {
+		t.Fatalf("edit to the second rule was not recorded: digest=%s err=%v", got, err)
+	}
+
+	row := map[string]any{"sales.order_line.quantity": "2", "sales.order_line.max_quantity": "3"}
+	if got := runApp(t, dir, row); got != first+":satisfied\n"+second+":satisfied\n" {
+		t.Fatalf("two-rule application reported %q", got)
+	}
+	prefix, _, ok := strings.Cut(changedSource, "rule "+second+":")
+	if !ok {
+		t.Fatal("strict rule fixture has no declaration to remove")
+	}
+	if err := os.WriteFile(path, []byte(prefix+"```\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remaining := generate()
+	fresh := filepath.Join(t.TempDir(), "after-removal")
+	if _, err := publish.Publish(fresh, publish.Generation{Files: remaining.Files, Input: remaining.Input, Writer: "targetgen"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runApp(t, fresh, row); got != first+":satisfied\n" {
+		t.Fatalf("application after deleting the second rule reported %q", got)
+	}
+}
+
 // A Rule the Workspace does not declare must be refused, not skipped: silently
 // generating an application without a requested Rule is worse than failing.
 func TestAnUnknownRuleIsRefused(t *testing.T) {
@@ -186,7 +288,8 @@ func TestAnUnsupportedRuleKindIsRefused(t *testing.T) {
 // regenerating from an identical Workspace reports no change.
 func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	root := fixtureRoot(t, "within")
-	first, err := targetgen.Generate(targetgen.Options{Root: root})
+	opts := targetgen.Options{Root: root, Rules: []string{"sales.order_line.quantity_within_limit"}}
+	first, err := targetgen.Generate(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +304,7 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 		t.Fatal("the manifest names no input record")
 	}
 
-	second, err := targetgen.Generate(targetgen.Options{Root: root})
+	second, err := targetgen.Generate(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +333,7 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	if err := os.WriteFile(ruleFile, []byte(edited+"\n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	third, err := targetgen.Generate(targetgen.Options{Root: root})
+	third, err := targetgen.Generate(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +360,8 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	if err != nil || !exists {
 		t.Fatal(err)
 	}
-	if manifest.Input != firstOutcome.Manifest.Input || input.Rule.Digest != first.Input.Rule.Digest {
+	if manifest.Input != firstOutcome.Manifest.Input || input.Schema != record.InputRecordSchema ||
+		len(input.Rules) != 0 || input.Rule.Digest != first.Input.Rule.Digest {
 		t.Fatal("the first directory changed after a later generation")
 	}
 	_ = want
