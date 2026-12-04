@@ -41,12 +41,15 @@ func RealizeDesiredWithUnresolved(mappings []Mapping, databaseID string, policy 
 }
 
 // modelPhysicalType asks the policy for the physical type of one column,
-// using the declared decimal width when there is one and the plain storage
-// type otherwise. The physical type stays derived from the declaration; this
+// using the declared width when there is one and the plain storage type
+// otherwise. The physical type stays derived from the declaration; this
 // function adds no second table of types.
 func modelPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (string, error) {
 	if precision, scale, ok := column.DecimalWidth(); ok {
 		return policy.DecimalType(precision, scale)
+	}
+	if maxLength, ok := column.VarcharWidth(); ok {
+		return policy.VarcharType(maxLength)
 	}
 	return policy.PhysicalType(column.Storage)
 }
