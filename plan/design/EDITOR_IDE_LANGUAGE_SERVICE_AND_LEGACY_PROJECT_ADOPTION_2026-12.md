@@ -1,14 +1,4 @@
 # 既存開発環境への統合：言語サービス・デバッグ・既存Java/C#プロジェクトへの導入
-- [`reference/tei-vscode-lsp-client/`](../../reference/tei-vscode-lsp-client/README.md) E1のVS Codeクライアント
-- [`internal/executionobservation/`](../../internal/executionobservation/README.md) D0の読取り専用投影
-- **動く（E1、診断のみ）**：`reference/tei-vscode-lsp-client/`について、`run-in-editor.mjs`が`@vscode/test-electron`で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、`vscode.languages.getDiagnostics`で**エディタが実際に保持している診断**を読む。実測は`diagnostics=1 code=PARSE_ERROR range=5:0-5:8`で、**TEIサーバの診断が実エディタの診断コレクションに入っている**ことをエディタのAPIで確かめた。入力には意図的なパースエラーを入れてあり、診断0件では通らない。補助として`e1_activation_check.py`（エディタのログで`activationEvent: 'onLanguage:tei'`を確認）と`e1_editor_check.py`（解決コマンドの応答）も残している。
-- **この一連の検査が実際に見つけて直したもの**：`go run ./tools/...`のcwd誤り（Workspaceを渡すと起動しない）、エージェント環境由来の`ELECTRON_RUN_AS_NODE`でVS CodeがNodeとして起動してしまうこと、`@vscode/test-electron`が自前の user-data を使うため`settings.json`が読まれないこと、`vscode-languageclient` v12がVS Code ^1.91.0を要求すること。**「コマンド文字列がそれらしい」「拡張が受け付けられた」だけでは、いずれも見えなかった。**
-- **未実装**：E1の残り（definition等の他能力を実エディタで読むこと、描画の見た目、Eclipse LSP4E、UTF-16クライアントとの整合）・E2・E3の委譲と生成・C#。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
-
-E1の次の一歩は、**診断以外の能力を同じ実エディタで読むこと**である。いま実エディタで確かめたのは診断だけで、definition・references・documentSymbol・補完はサーバ単体の試験までである。同じ`run-in-editor.mjs`の枠組みで`vscode.commands.executeCommand("vscode.executeDefinitionProvider", ...)`を呼べば、エディタ経由の定義移動を同じ形で確かめられる。
-
-D0の次の一歩は、**Stepで読んだ値を観測に載せること**である。いまは「どのStepが完走したか」までで、「そのStepがどの値を読み、どう判定したか」は返さない。ただし`execution.RunPlan`には製品側の呼出し元がまだ無く、値を載せても合成試験だけになる。先に実呼出し元を作るか、既に実入力を持つ経路へ観測を接続するかを選ぶ必要がある。
-# 既存開発環境への統合：言語サービス・デバッグ・既存Java/C#プロジェクトへの導入
 
 - **文書の役割**：設計本文。複数の課題にまたがる「既存の開発環境（Eclipse・VS Code 等）へTEIを統合する」ための段階構成、各段階の受入条件、現在地をまとめる。
 - **正本との関係**：作業の進行と完了条件はGitHubの課題、採用した設計判断はADR、現在の実装状況は[実装状況](../../docs/status.md)が正本。本文書はそれらを一つにまとめた設計本文であり、課題・ADR・実装状況の代わりにはならない。本文書の記述だけで新しい受理・権限・製品資格を発行しない。
