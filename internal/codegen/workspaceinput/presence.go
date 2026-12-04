@@ -27,6 +27,10 @@ import (
 // A Workspace with no such rule is an error: a generation that silently
 // produces an empty package would look like one that checks nothing.
 func PreparePresence(loaded workspace.Result, packageName string) (goemit.Input, error) {
+	return preparePresence(loaded, packageName, false)
+}
+
+func preparePresence(loaded workspace.Result, packageName string, requireAllRules bool) (goemit.Input, error) {
 	if !token.IsIdentifier(packageName) || packageName == "_" {
 		return goemit.Input{}, fmt.Errorf("presence generation requires a target Go package, got %q", packageName)
 	}
@@ -80,10 +84,16 @@ func PreparePresence(loaded workspace.Result, packageName string) (goemit.Input,
 	seen := map[core.CanonicalID]bool{}
 	for _, rule := range rules {
 		if rule.Kind != semantic.ValidationOperator {
+			if requireAllRules {
+				return goemit.Input{}, fmt.Errorf("rule %s is not an operator rule", rule.ID)
+			}
 			continue
 		}
 		implementation := chosen[rule.Operator]
 		if implementation != goemit.PresenceIsPresent && implementation != goemit.PresenceIsAbsent {
+			if requireAllRules {
+				return goemit.Input{}, fmt.Errorf("rule %s requires a built-in presence implementation for operator %s, selected %q", rule.ID, rule.Operator, implementation)
+			}
 			continue
 		}
 		if seen[rule.ID] {
@@ -112,14 +122,23 @@ func PreparePresence(loaded workspace.Result, packageName string) (goemit.Input,
 // GeneratePresencePackage loads the Workspace at root, lowers its presence
 // rules through goemit and returns the files of the generated package, keyed
 // by file name. Besides goemit's files it writes presence_rules.go, which
-// lists every generated check by rule ID, so a caller runs every rule the
-// definition states instead of a list of names written by hand.
+// lists every generated check by rule ID.
 func GeneratePresencePackage(root, packageName string) (map[string][]byte, error) {
+	return generatePresencePackage(root, packageName, false)
+}
+
+// GenerateCompletePresencePackage requires every declared rule in a dedicated
+// definition Workspace to be generated as a presence check.
+func GenerateCompletePresencePackage(root, packageName string) (map[string][]byte, error) {
+	return generatePresencePackage(root, packageName, true)
+}
+
+func generatePresencePackage(root, packageName string, requireAllRules bool) (map[string][]byte, error) {
 	loaded, err := workspace.Load(root)
 	if err != nil {
 		return nil, fmt.Errorf("load the Workspace: %w", err)
 	}
-	input, err := PreparePresence(loaded, packageName)
+	input, err := preparePresence(loaded, packageName, requireAllRules)
 	if err != nil {
 		return nil, err
 	}
