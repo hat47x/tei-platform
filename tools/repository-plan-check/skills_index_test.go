@@ -31,6 +31,11 @@ func TestSkillsReadmeMentionsEverySkill(t *testing.T) {
 // The front matter of SKILL.md is what states when a skill applies. A skill
 // directory without one cannot be selected by its description, and the index
 // links to a page that does not exist.
+//
+// `tests` is not a skill. skills/README.md says regression tests live in
+// skills/tests/, and that directory holds Python tests for the reference
+// checker, not a skill with a description. Requiring a SKILL.md there would
+// force a fake document into a test-only directory.
 func skillEntryDocumentsMissing(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -39,6 +44,9 @@ func skillEntryDocumentsMissing(dir string) ([]string, error) {
 	var missing []string
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		if entry.Name() == "tests" {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md")); err != nil {
