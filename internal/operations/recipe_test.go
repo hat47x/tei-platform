@@ -698,3 +698,133 @@ func TestStandardRecipesApplyingTheProposalClearsTheGap(t *testing.T) {
 		t.Fatalf("after applying the proposal: declarations = %+v, want the original reference placed", composition.Declarations)
 	}
 }
+
+// Two Applications that need the SAME missing declaration share one proposal.
+// This is the report-level question a designer asks: "how many declarations do I
+// have to write?" — not "how many entries are unreached?".
+//
+// The fixture declares two Applications, each with a reference through a
+// relation to a Data that has no persistence mapping reachable through its
+// alias. Since both name the same Data in the same database, one persistence
+// mapping would clear both.
+func TestStandardRecipesGroupTheSameDeclarationAcrossApplications(t *testing.T) {
+	world := recipeWorld()
+	// A Data the fixture declares but never maps, so a reference to it reaches
+	// no composition. Both Applications name it through the SAME relation, so
+	// both need the same persistence mapping.
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "shared.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "shared.thing.id", Attributes: []core.CanonicalID{"shared.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "shared.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+	// A second Application reaching the same unowned Data through the same
+	// database alias, with its own reference pattern.
+	world.Applications = append(world.Applications, application.Application{
+		ID: "claims",
+		Databases: []application.DatabaseRequirement{
+			{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+		},
+		Patterns: []application.Pattern{
+			{ID: "claims.thing_reference", Kind: application.PatternReference,
+				Relation: "sales.order.thing", Datasource: "master"},
+		},
+	})
+	report := DeriveStandardRecipes(world, "")
+
+	// Two entries, because two declarations are unreached...
+	if len(report.Unreached) != 2 {
+		t.Fatalf("unreached = %+v, want the two references", report.Unreached)
+	}
+	// ...but ONE proposal, because both name one declaration.
+	if len(report.Proposals) != 1 {
+		t.Fatalf("proposals = %+v, want one shared declaration", report.Proposals)
+	}
+	proposal := report.Proposals[0]
+	if proposal.Kind != "persistence" || proposal.Subject != "shared.thing" {
+		t.Fatalf("proposal = %+v, want persistence on shared.thing", proposal)
+	}
+	if !reflect.DeepEqual(proposal.Clears, []string{
+		"claims/claims.thing_reference",
+		"order_entry/order_entry.thing_reference",
+	}) {
+		t.Fatalf("clears = %v, want both references, sorted", proposal.Clears)
+	}
+	if !reflect.DeepEqual(proposal.Applications, []string{"claims", "order_entry"}) {
+		t.Fatalf("applications = %v, want both, deduplicated", proposal.Applications)
+	}
+	if report.Summary.Proposals != 1 || report.Summary.Unreached != 2 {
+		t.Fatalf("summary = %+v, want 2 unreached but 1 proposal", report.Summary)
+	}
+}
+func TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces(t *testing.T) {
+	// The grouping key is kind+subject+where. This test builds two entries whose
+	// proposals have the SAME kind and subject but DIFFERENT where, and asserts
+	// they stay separate: a mapping in one database does not clear a declaration
+	// that needs the mapping in another.
+	//
+	// It exercises groupProposals directly because the derivation picks one
+	// database per Data, so two places for one subject cannot both come out of a
+	// single Application.
+	unreached := []UnreachedDeclaration{
+		{Application: "a", Pattern: "a.ref", Kind: "reference", Subject: "shared.thing", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "shared.thing", Where: "db_one", Detail: "d"}},
+		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "shared.thing", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "shared.thing", Where: "db_two", Detail: "d"}},
+	}
+	proposals := groupProposals(unreached)
+	if len(proposals) != 2 {
+		t.Fatalf("proposals = %+v, want two: different places are different declarations", proposals)
+	}
+	if proposals[0].Where == proposals[1].Where {
+		t.Fatalf("proposals = %+v, want distinct places", proposals)
+	}
+	// Same kind+subject+where merges.
+	merged := groupProposals([]UnreachedDeclaration{
+		{Application: "a", Pattern: "a.ref", Kind: "reference", Subject: "s", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
+		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "s", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
+	})
+	if len(merged) != 1 {
+		t.Fatalf("proposals = %+v, want one merged declaration", merged)
+	}
+	if !reflect.DeepEqual(merged[0].Applications, []string{"a", "b"}) {
+		t.Fatalf("applications = %v", merged[0].Applications)
+	}
+	if !reflect.DeepEqual(merged[0].Clears, []string{"a/a.ref", "b/b.ref"}) {
+		t.Fatalf("clears = %v", merged[0].Clears)
+	}
+}
+func TestStandardRecipesProposalsAreOrderedAndRepeatable(t *testing.T) {
+	first := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	second := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	if !reflect.DeepEqual(first.Proposals, second.Proposals) {
+		t.Fatal("proposal list is not repeatable")
+	}
+	for i := 1; i < len(first.Proposals); i++ {
+		left, right := first.Proposals[i-1], first.Proposals[i]
+		if left.Kind > right.Kind {
+			t.Fatalf("proposals are not ordered by kind: %+v", first.Proposals)
+		}
+		if left.Kind == right.Kind && left.Subject > right.Subject {
+			t.Fatalf("proposals are not ordered by subject: %+v", first.Proposals)
+		}
+	}
+}
+
+// A report with nothing unreached states an empty proposal list, not a missing
+// field, so "no work left" is a stated answer.
+func TestStandardRecipesStateAnEmptyProposalList(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	if report.Proposals == nil {
+		t.Fatal("proposals is nil; an empty list must be stated as []")
+	}
+	if len(report.Unreached) == 0 && len(report.Proposals) != 0 {
+		t.Fatalf("no unreached declarations but %d proposals", len(report.Proposals))
+	}
+}

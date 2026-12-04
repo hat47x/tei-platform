@@ -63,6 +63,23 @@ tei graph -workspace <dir> -graph-op <operation> [-from <id> [-to <id>] [-direct
 
 同じ ID を複数の kind が宣言している場合は**拒否する**。片方を勝手に選ぶと、呼出し側が名指したのとは別の subject を辿ることになる。存在しない ID も `INVALID_ARGUMENT` で返す（`WORKSPACE_LOAD_FAILED` ではない。「Workspace が壊れている」と読ませない）。
 
+### 2.6 編集は二種類のまま、CLI の結果でも読める形にする
+
+```text
+tei graph -edit -placement <doc> -layout-ops <json file>   # 配置の編集
+tei graph -edit -placement <doc> -intent    <json file>   # 意味の提案
+```
+
+[編集セッションの設計](NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md) が型で分けた区別を、CLI の結果でも読めるようにする。
+
+- **配置の編集**は座標だけを変える。結果に `projectionFingerprintBefore` と `projectionFingerprintAfter` を**両方**載せ、指紋が動いていないことを呼出し側が読めるようにする（コマンドの言葉を信じさせない）。編集後の `placement` も返すので呼出し側が持ち回れる。
+- **意味の編集**は提案だけを返す。`sourceWrites` は空配列、`accepted` は `false` のまま JSON 境界を越える。受理フローはここから届かない。
+- **ブロックされた提案は終了コード 0 の正常な答え**にする。呼出し側が答えられない問いをした場合、理由が答えであってコマンドの失敗ではない。`changes` は空。
+- **JSON 入力はインライン文字列ではなくファイルパス。** 同じ JSON を argv で渡すと shell ごとに引用符の扱いが変わる（このホストでは PowerShell が引用符を落とし、cmd.exe が分割する）。パスなら曖昧さがない。
+- 二つのモードは同時に指定できない。片方だけを返す約束を引数で強制する。
+
+**境界で点の被覆を検査する。** `graphedit.Open` は配置と投影の subject 一致を見るが、点がノードを覆っているかは見ない（Go パッケージ内では同時に作られてずれない）。ディスクから読む文書はずれる。`placementCoversProjection` が「点の無い表示ノード」と「表示ノードの無い点」の両方向を拒否する。これを足す前は、切り詰めた placement が exit 0 で通っていた（試験が実際に検出した）。
+
 ## 3. 触った面
 
 CLI にコマンドを一つ足すと、複数の契約面が同時に動く。すべて更新した。
@@ -100,7 +117,7 @@ CLI にコマンドを一つ足すと、複数の契約面が同時に動く。�
 1. **`-scope`。** 現状は固定値。`trace` と同じ既定に寄せるか、明示必須にするか。固定のままなら、別 scope の Workspace で誤解を招かないよう §2.3 のエラー文をさらに具体化する。
 2. **subject の kind 指定。** 同じ ID を複数の kind が宣言している場合は今は拒否する。`-subject-kind` を足して選べるようにするかは未決。
 3. **選択の指定の残り。** 明示ノード集合（`Induced`）は Go パッケージにあり、CLI には出していない。
-4. **書込み系。** 編集セッション（[ノードベース編集の二種類の編集](NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md)）の提案を CLI に出すのは別作業。出すなら `sourceWrites: []` と `accepted: false` を封筒でも保つ。
+4. **編集の面。** `graph -edit` として公開済み。`-placement`（配置文書）と、`-layout-ops`（配置の操作列）または `-intent`（意味の提案）のファイルパスを取る。**提案は `sourceWrites: []`・`accepted: false` のまま JSON 境界を越え、受理フローへは届かない。** 受理フローとの接続は未実施。
 5. **Studio 接続。** `result.placement` を `reference/tei-studio-graph` の入力へ写す変換は未接続。
 
 ## 6. この文書が主張しないこと
