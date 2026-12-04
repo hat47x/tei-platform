@@ -113,6 +113,8 @@ func commandCatalog() cliCommandCatalog {
 		{Name: "knowledge-review-handoff", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id", "-qualification-requirements"}, Optional: []string{"-expected-review-handoff-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.knowledge-review-handoff/v0", JSONContract: "enveloped", Modes: []string{"handoff"}},
 		{Name: "knowledge-review-disclose", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id", "-review-handoff"}, Optional: []string{"-expected-review-handoff-fingerprint", "-expected-disclosure-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.knowledge-review-disclose/v0", JSONContract: "enveloped", Modes: []string{"disclosure"}},
 		{Name: "knowledge-data-design-candidate-review", Effect: "read-only", Required: []string{"-workspace", "-subject-kind", "-subject-id", "-data-design-candidate-kind", "-data-design-candidate-fingerprint"}, Optional: []string{"-expected-data-design-fingerprint", "-expected-data-design-candidate-evidence-requirement-fingerprint", "-expected-data-design-candidate-review-fingerprint"}, Output: "json", SchemaVersion: "tei.cli.knowledge-data-design-candidate-review/v0", JSONContract: "enveloped", Modes: []string{"review"}, ArgumentValues: valueSets("knowledge-data-design-candidate-review"), ArgumentType: valueTypes("knowledge-data-design-candidate-review")},
+		{Name: "operations-timeline", Effect: "read-only", Required: []string{"at least one of -run-log, -effect-journal, -access-journal, -issue-log or -operation-log"}, Optional: []string{"-find with -find-kind", "no record path is required twice", "no -workspace: the records are named by path"}, Output: "json", SchemaVersion: "tei.cli.operations-timeline/v0", JSONContract: "enveloped", ArgumentValues: valueSets("operations-timeline"), ArgumentType: valueTypes("operations-timeline")},
+		{Name: "deployment-status", Effect: "read-only", Required: []string{"-environment", "exactly one of -workspace or -world"}, Optional: []string{"-run: the durable deployment run to judge against the declaration", "-current: a fresh observation to compare with what the run last recorded; requires -run"}, Output: "json", SchemaVersion: "tei.cli.deployment-status/v0", JSONContract: "enveloped"},
 		{Name: "three-element", Effect: "read-only", Required: []string{"a subcommand: validate|crud|crud-snapshot|crud-cell|cross-reference|diff|obligations|impact|merge|rea-intake|rea-candidates|rea-compare"}, Optional: []string{"flags are specific to each subcommand; consult its help"}, Output: "json", SchemaVersion: "tei.cli.three-element/v0", JSONContract: "enveloped"},
 		{Name: "business-procedure", Effect: "read-only", Required: []string{"-workspace", "-procedure"}, Output: "json; one-level business procedure projected read-only; every Function reference resolves to one declared target and its Source, or is reported unresolved", SchemaVersion: "tei.cli.business-procedure/v0", JSONContract: "enveloped"},
 		{Name: "run-plan", Effect: "read-only", Required: []string{"-workspace", "-run-plan"}, Optional: []string{"-input (repeatable, name=value)", "-business-date", "-time-zone", "-holidays", "-output-dsn", "-period-states", "-period-state-file", "-run-log"}, Output: "json; what a declared run plan would do, decided without running it; no operation runs and no run record is written", SchemaVersion: "tei.cli.run-plan/v0", JSONContract: "enveloped"},
@@ -165,6 +167,15 @@ var selfParsedFlagNames = map[string]struct {
 	"model overview":           {[]string{"workspace"}, []string{"limit", "expected-fingerprint"}},
 	"model document-draft":     {[]string{"workspace", "subject-kind", "subject-id"}, []string{"relation-id", "title", "document-kind", "application", "frozen", "section", "model"}},
 	"model document-reconcile": {[]string{"workspace", "draft"}, nil},
+	// operations-timeline reads records named by path and needs no Workspace, so
+	// it parses its own FlagSet before the shared one is built. Its record flags
+	// are optional because at least one must be named but no single one is
+	// required.
+	"operations-timeline": {nil, []string{"run-log", "effect-journal", "access-journal", "issue-log", "operation-log", "find-kind", "find"}},
+	// deployment-status parses its own FlagSet so it can accept -run without
+	// sharing the durable-run flags, which require a solution release this
+	// command does not need.
+	"deployment-status": {[]string{"environment"}, []string{"run", "current", "workspace", "world"}},
 }
 
 // flagNamePattern matches the flag names a rule sentence mentions.

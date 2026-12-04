@@ -42,6 +42,8 @@ func TestCommandCatalogFlagsMatchAcceptedFlags(t *testing.T) {
 			record.Name == "model overview" || record.Name == "model document-draft" ||
 			record.Name == "model document-reconcile" || record.Name == "model search" ||
 			record.Name == "three-element" ||
+			record.Name == "operations-timeline" ||
+			record.Name == "deployment-status" ||
 			record.Name == "business-procedure" {
 			continue // parses its own arguments, not the shared FlagSet
 		}
