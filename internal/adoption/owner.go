@@ -25,6 +25,11 @@ const (
 	// snapshot this plan consumes. It is the handoff for a gap that needs a fresh
 	// observation rather than a decision.
 	commandObservedSchemaRead = "tei db-introspect"
+	// commandKnowledgeContext is the existing context read. The candidate-review
+	// command requires a candidate fingerprint, and this is the surface that
+	// produces one; a handoff to the review without naming this step would not be
+	// followable.
+	commandKnowledgeContext = "tei knowledge-context"
 )
 
 // OwnerCommands returns every command this package can name as an owner, in
@@ -36,6 +41,7 @@ func OwnerCommands() []string {
 		commandKnowledgeDataDesignReview,
 		commandThreeElementReaIntake,
 		commandObservedSchemaRead,
+		commandKnowledgeContext,
 	}
 }
 
@@ -48,6 +54,13 @@ func OwnerCommands() []string {
 // projection that does not exist in the World yet: naming it as a subject would
 // send the caller to an id the target command cannot resolve.
 func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHandoff {
+	// The review command requires a candidate fingerprint this plan cannot
+	// produce, so the handoff names the step that does.
+	reviewPrerequisite := &HandoffPrerequisite{
+		Command:  commandKnowledgeContext,
+		Produces: "-data-design-candidate-fingerprint",
+		Why:      "the review command accepts a candidate only by fingerprint, and this plan does not compute candidate fingerprints",
+	}
 	switch step {
 	case StepAuthorCandidateKey:
 		return []OwnerHandoff{{
@@ -57,6 +70,8 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 			DoesNotCarry:  "the decision that the structural candidate is the business key; that is the Owner's",
 			SubjectKind:   subjectKind,
 			SubjectID:     subjectID,
+			Prerequisite:  reviewPrerequisite,
+			Followable:    false,
 		}}
 	case StepModelTable:
 		return []OwnerHandoff{
@@ -65,11 +80,14 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 				CandidateKind: "business-identity",
 				Carries:       "the projected candidate Data for an unadopted table, for an Owner to review as a candidate",
 				DoesNotCarry:  "acceptance of the projection; a candidate is evidence, not a decision",
+				Prerequisite:  reviewPrerequisite,
+				Followable:    false,
 			},
 			{
 				Command:      commandThreeElementReaIntake,
 				Carries:      "the observation that an unadopted table exists, when the caller has outside evidence to supply alongside it",
 				DoesNotCarry: "any claim that outside evidence describes this table correctly",
+				Followable:   true,
 			},
 		}
 	case StepReconcileMapping:
@@ -77,12 +95,14 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 			Command:      commandObservedSchemaRead,
 			Carries:      "the need for a fresh catalog read, because the declaration and the observation disagree and neither is automatically right",
 			DoesNotCarry: "the decision which side is correct; re-reading is what makes that decidable",
+			Followable:   true,
 		}}
 	case StepMapData:
 		return []OwnerHandoff{{
 			Command:      commandObservedSchemaRead,
 			Carries:      "the accepted Data that has no Persistence Mapping, so the caller can confirm the physical table before writing one",
 			DoesNotCarry: "the Mapping itself; a plan never writes a declaration",
+			Followable:   true,
 		}}
 	}
 	return nil
@@ -92,6 +112,13 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 // steps are separate kinds, so they get their own reading rather than a
 // conversion that would lose which side is missing.
 func ownerForRelationStep(step RelationNextStep) []OwnerHandoff {
+	// The same prerequisite as the table handoff: the review command takes a
+	// candidate by fingerprint, which this plan does not compute.
+	reviewPrerequisite := &HandoffPrerequisite{
+		Command:  commandKnowledgeContext,
+		Produces: "-data-design-candidate-fingerprint",
+		Why:      "the review command accepts a candidate only by fingerprint, and this plan does not compute candidate fingerprints",
+	}
 	switch step {
 	case RelationStepDeclareRelation, RelationStepDeclareAndStore:
 		return []OwnerHandoff{{
@@ -99,12 +126,15 @@ func ownerForRelationStep(step RelationNextStep) []OwnerHandoff {
 			CandidateKind: "business-identity",
 			Carries:       "a foreign key the existing system physically enforces but no accepted Relation declares",
 			DoesNotCarry:  "the decision that the physical link is a business relation, or which direction it means",
+			Prerequisite:  reviewPrerequisite,
+			Followable:    false,
 		}}
 	case RelationStepStoreRelation:
 		return []OwnerHandoff{{
 			Command:      commandObservedSchemaRead,
 			Carries:      "an accepted Relation that no Mapping stores, so the caller can confirm the physical columns before adding relation storage",
 			DoesNotCarry: "the relation storage itself",
+			Followable:   true,
 		}}
 	}
 	return nil

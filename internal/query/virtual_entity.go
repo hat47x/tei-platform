@@ -59,6 +59,11 @@ type VirtualEntity struct {
 	// Unresolved names what this entity cannot answer, so a green column set
 	// is not read as a complete explanation.
 	Unresolved []string `json:"unresolved,omitempty"`
+
+	// Source records the revisions this surface was derived from, so a reader
+	// can compare them with the current ones (#2387 QX-05). A nil value means
+	// the caller supplied none, which is "unchecked" and not "current".
+	Source *Source `json:"source,omitempty"`
 }
 
 // VirtualColumn is one exposed column of a virtual entity.
