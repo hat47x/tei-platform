@@ -1,0 +1,38 @@
+main b910333a9, CLI sha256:71b1246d...
+
+Before:
+  tei commands: adoption-plan required=-workspace,-observed
+  tei adoption-plan -workspace reference/workspace
+    -> {"ok":false,"error":{"code":"INVALID_ARGUMENT",
+                            "message":"unsupported command adoption-plan"}}
+  (same answer for a bad -observed, a missing one, and a valid snapshot)
+
+Cause:
+  main.go:736  if isResultEnvelopeCommand(command) -> resultCommandJSON (runs first)
+  main.go:815  if command == "adoption-plan"        -> adoptionPlanJSON (unreachable)
+  cli_result.go lists "adoption-plan"; resultCommandJSON ends with
+  resultInvalidArgument(..., "unsupported command "+command)
+
+My FIRST fix was wrong (measured, not guessed):
+  removing "adoption-plan" from the list made the command run, but broke -json:
+  tei adoption-plan -workspace /tmp/absent-ws -json
+    -> stderr "adoption-plan does not accept -json"  (no envelope)
+  TestEveryAdvertisedSchemaVersionIsTheEmittedOne failed with
+    "adoption-plan: printed no envelope"
+  The list also decides whether -json and the selected-flag allowlist answer
+  through the envelope. run-plan keeps its list entry AND is dispatched early.
+
+The correct fix: restore the list entry, move the dispatch before the branch.
+  adoption dispatch : line 741
+  envelope branch   : line 748
+
+After:
+  -workspace only          -> adoption-plan requires -workspace and -observed
+  -observed /tmp/nope.json -> cannot read -observed: open ...: no such file or directory
+  -observed {}             -> -observed schema snapshot declares no database
+  -observed {"database":"sales_core"} -> ok:true tei.adoption.plan/v0
+  -workspace ... -json     -> envelope: adoption-plan does not accept -json
+
+Mutations:
+  M1 main.go back to the shipped order -> FAIL (detects unsupported command)
+  M2 recipes dropped from the list     -> FAIL (neighbours stay pinned)

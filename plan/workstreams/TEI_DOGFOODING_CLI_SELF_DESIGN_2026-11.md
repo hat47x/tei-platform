@@ -5159,3 +5159,65 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
 
 **「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**
+
+## 138. 第138ラウンド（2026-12-03）: `adoption-plan` は「unsupported command」を返し、専用ハンドラに到達できなかった
+
+`tei commands` の32コマンドを総なめしたら、**1つが完全に使えなかった**。[#6814](https://github.com/hat47x/tei-platform/issues/6814) を**同ラウンドで起票して実装解消**した。生出力は[第138ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND137_ADOPTION_PLAN_UNREACHABLE_2026-12-03/README.md)にある。
+
+### 見つけた欠陥
+
+```text
+$ tei commands | grep adoption-plan
+  adoption-plan   required=-workspace,-observed
+
+$ tei adoption-plan -workspace reference/workspace
+  {"ok":false,"error":{"code":"INVALID_ARGUMENT",
+                       "message":"unsupported command adoption-plan"}}
+```
+
+**どの引数でも同じ答え。32コマンドのうち1つが完全に使えない。**
+
+### 原因
+
+`main.go` の `if isResultEnvelopeCommand(command)`（736行目）が先に走り、`resultCommandJSON` が `adoption-plan` を捕まえる。その関数は共有フラグ群以外に `resultInvalidArgument(..., "unsupported command "+command)` を返す。**815行目の専用ハンドラは到達不能。**
+
+**同じ罠は `run-plan` で既にコメントに書かれていた。** `run-plan` は分岐の前へ移されたが、`adoption-plan` は残された。
+
+### 私の最初の修正は誤りだった（実測で判明）
+
+最初、`isResultEnvelopeCommand` から `adoption-plan` を**外した**。コマンドは動いたが、**`TestEveryAdvertisedSchemaVersionIsTheEmittedOne` が「`adoption-plan: printed no envelope`」で落ちた**。CLI を直接叩くと `adoption-plan does not accept -json` を **stderr** で返す（封筒なし）。
+
+**一覧は「どの分岐が実行するか」だけでなく、「`-json` と選択フラグの許可リストを封筒で答えるか」も決めていた。** `run-plan` は**一覧に残したまま分岐の前へ移されている**。
+
+### 正しい修正
+
+**一覧の entry を戻し、dispatch を共有 envelope 分岐の前へ移した**（`run-plan` と同じ扱い）。`adoption dispatch: 741行目 / envelope branch: 748行目`。
+
+### 実測（修正後）
+
+| 入力 | 結果 |
+| --- | --- |
+| `-workspace` のみ | `adoption-plan requires -workspace and -observed` |
+| `-observed /tmp/nope.json` | `cannot read -observed: open ...: no such file or directory` |
+| `-observed {}` | `-observed schema snapshot declares no database` |
+| `-observed {"database":"sales_core"}` | **`ok:true`**・`tei.adoption.plan/v0` |
+| `-workspace ... -json` | **封筒で `does not accept -json`**（stderr ではない） |
+
+### 変異試験と、変異が当たらなかった経験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | `main.go` を出荷時の順序へ戻す | **FAIL** `unsupported command adoption-plan` を検出 |
+| M2 | `recipes` を一覧から落とす | **FAIL** |
+
+**M1 は最初うまく当たらなかった**（私の変異の当て方が壊れていた）。**`git show HEAD:cmd/tei/main.go` で出荷時そのものへ戻すと確実に落ちた。** **変異が当たらないときは、テストが弱いのか変異が壊れているのかを切り分けなければならない。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「ハンドラは試験されているが、ディスパッチは試験されていない」を見つけた回**である。既存4試験がすべて `adoptionPlanJSON` を直接呼んでいたため、**コマンドとして打つ経路は一度も通っていなかった。**
+
+**そして私の最初の修正は誤りだった。** 既存試験がそれを捕まえた。**修正が正しいかは、別の試験が落ちないことで確かめる必要がある。**

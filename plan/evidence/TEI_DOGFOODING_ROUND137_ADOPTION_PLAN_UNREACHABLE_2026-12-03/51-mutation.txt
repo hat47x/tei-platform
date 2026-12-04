@@ -1,0 +1,10 @@
+M1 restore main.go to the shipped dispatch order
+   first attempt in place produced a syntax error (the mutation itself was broken)
+   git show HEAD:cmd/tei/main.go > cmd/tei/main.go  (the true shipped state)
+   -> FAIL: the refusal is "unsupported command adoption-plan"
+
+M2 drop recipes from isResultEnvelopeCommand
+   -> FAIL: recipes is no longer served by the shared envelope branch
+
+Lesson: when a mutation does not fire, decide whether the test is weak or the
+mutation is broken. Restoring the file from HEAD is the reliable way to mutate.
