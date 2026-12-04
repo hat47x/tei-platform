@@ -86,6 +86,14 @@ func (b *StudioBridge) ViewPackage(workspaceID, applicationID, packageID string)
 	return b.host.ViewPackage(workspaceID, applicationID, packageID)
 }
 
+// SettingsProjection serves the declared settings structure, the value owner of
+// each sheet, and the message tables with their delegated language columns. It
+// reads no current value, no deployment configuration and no secret: Studio is a
+// design surface, and a value shown there would read as the design.
+func (b *StudioBridge) SettingsProjection(workspaceID string) studiohost.SettingsProjectionResponse {
+	return b.host.SettingsProjection(workspaceID)
+}
+
 // ViewOperationSurface and ViewOperationForm expose the derived operation
 // surface and one operation's screen form. Both are the same read-only
 // projections the CLI prints (`tei operations`, `tei operation-form`), so the
