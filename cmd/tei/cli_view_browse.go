@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"time"
 
 	"tei/internal/core"
-	"tei/internal/database/persistence"
 	"tei/internal/driver"
 	"tei/internal/driver/queryresult"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
@@ -333,55 +333,83 @@ func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[strin
 	return values, nil
 }
 
-// browseInputValue reads one -input value as the storage of the attribute the
-// input type describes. The attribute is found by its declared type: the
-// Workspace's type, or the standard type it resolves to.
+// browseDecimalText is a plain decimal: an optional sign, digits and an
+// optional fraction. It is the same shape the browse driver requires, so a
+// value the CLI accepts is a value the driver accepts.
+var browseDecimalText = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
+// browseInputValue reads one -input value as the runtime representation the
+// Query's declared type names.
 //
-// A type that no persisted attribute uses has no storage to bind to; it is
-// refused rather than passed through as an unchecked string, because a Query
-// parameter that silently reaches the provider as text is how a typed
-// declaration stops meaning anything.
+// A Workspace declares its own types as aliases of the standard ones
+// (`type WarehouseId from std.identifier`), so the value is bound from the
+// standard type the declaration resolves to, not from the literal name. Each
+// standard type has exactly one representation here, and the same one the
+// browse driver requires, so the CLI never hands the driver a shape it will
+// refuse:
+//
+//	std.datetime, std.date  a time.Time (RFC3339, or a calendar day)
+//	std.integer             an int64
+//	std.decimal             its decimal text, never a binary float
+//	std.identifier          an int64 or a text identifier
+//
+// A type that resolves to none of these is refused before the database is
+// opened, rather than passed through as an unchecked string: a Query parameter
+// that silently reaches the provider as text is how a typed declaration stops
+// meaning anything.
 func browseInputValue(world ir.World, typ core.CanonicalID, raw string) (any, error) {
-	dataByAttribute := map[core.CanonicalID]core.CanonicalID{}
-	typeByAttribute := map[core.CanonicalID]core.CanonicalID{}
+	switch resolveStandardType(world, typ) {
+	case "std.datetime":
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return nil, fmt.Errorf("type %s must be an RFC3339 moment", typ)
+		}
+		return t, nil
+	case "std.date":
+		day, err := time.Parse("2006-01-02", raw)
+		if err != nil {
+			return nil, fmt.Errorf("type %s must be a calendar day (YYYY-MM-DD)", typ)
+		}
+		return day, nil
+	case "std.integer":
+		number, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("type %s must be an integer", typ)
+		}
+		return number, nil
+	case "std.decimal":
+		if !browseDecimalText.MatchString(raw) {
+			return nil, fmt.Errorf("type %s must be decimal text such as 50 or -12.5", typ)
+		}
+		return raw, nil
+	case "std.identifier":
+		// An identifier is an opaque token. TEI stores identifiers as int64 or
+		// as text, so both are accepted and nothing is converted.
+		if number, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			return number, nil
+		}
+		return raw, nil
+	}
+	return nil, fmt.Errorf("type %s resolves to no standard type this read binds", typ)
+}
+
+// resolveStandardType follows a declared type through the Workspace's aliases
+// to the standard type it names. It returns "" for a cycle.
+func resolveStandardType(world ir.World, id core.CanonicalID) core.CanonicalID {
+	types := map[core.CanonicalID]semantic.Type{}
 	for _, namespace := range world.Semantics {
-		for _, data := range namespace.Data {
-			for _, attribute := range data.Attributes {
-				dataByAttribute[attribute.ID] = data.ID
-				typeByAttribute[attribute.ID] = attribute.TypeRef
-			}
+		for _, typ := range namespace.Types {
+			types[typ.ID] = typ
 		}
 	}
-	for _, mapping := range world.Persistence {
-		for _, column := range mapping.Columns {
-			if typeByAttribute[column.Attribute] != typ {
-				continue
-			}
-			switch column.Storage {
-			case persistence.StorageInt64:
-				number, err := strconv.ParseInt(raw, 10, 64)
-				if err != nil {
-					return nil, fmt.Errorf("attribute %s is stored as int64; the value is not an integer", column.Attribute)
-				}
-				return number, nil
-			case persistence.StorageDate:
-				if _, err := semantic.ParseCalendarDate(raw); err != nil {
-					return nil, fmt.Errorf("attribute %s is a calendar date: %w", column.Attribute, err)
-				}
-				return raw, nil
-			case persistence.StorageDateTimeTZ:
-				t, err := time.Parse(time.RFC3339Nano, raw)
-				if err != nil {
-					return nil, fmt.Errorf("attribute %s is a moment in time; write it as RFC3339", column.Attribute)
-				}
-				return t, nil
-			case persistence.StorageVarchar, persistence.StorageText:
-				return raw, nil
-			}
+	seen := map[core.CanonicalID]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		typ, known := types[id]
+		if !known || typ.Kind != semantic.TypeAlias {
+			return id
 		}
+		id = typ.Underlying
 	}
-	return nil, fmt.Errorf(
-		"type %s has no persisted attribute in this Workspace, so this read has no storage to bind the value to",
-		typ,
-	)
+	return ""
 }
