@@ -39,6 +39,9 @@ func RenderDecisionReport(table DecisionTable) DecisionReport {
 	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
 	fmt.Fprintf(&page, "- 定義: `%s`\n", table.File)
 	fmt.Fprintf(&page, "- 一致方針: `%s`（一つの記録に当たる行はちょうど一つ）\n", table.HitPolicy)
+	if table.AnswerKind != "" {
+		fmt.Fprintf(&page, "- 答えの型: `%s`\n", table.AnswerKind)
+	}
 	if len(table.Domains) != 0 {
 		// The domain is the business's own statement of scope. A reader has to
 		// see it beside the rows, because the analysis proves a gap against it
