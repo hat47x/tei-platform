@@ -74,7 +74,7 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 		// instead of recording a partial observation as if it were whole.
 		return record.InputRecord{}, fmt.Errorf("input record cannot observe a Workspace with imports; its provider bytes are not part of this Load")
 	}
-	index, read, err := workspace.IndexedLoadedSnapshot(opts.Root, loaded)
+	index, err := workspace.BuildSourceIndexFromLoad(opts.Root, loaded)
 	if err != nil {
 		return record.InputRecord{}, fmt.Errorf("index the generation's own Load: %w", err)
 	}
@@ -87,9 +87,14 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 	if ref.Role != sourceindex.RoleDefinition {
 		return record.InputRecord{}, fmt.Errorf("input record found a %s reference for %s, want a definition", ref.Role, opts.Rule)
 	}
-	artifact, err := read(ref.ArtifactPath)
+	// Read only the artifact that declares the Rule, from the same Load. A
+	// real Workspace manages files no domain loader parses (README next to a
+	// database, for instance), and those are not what this record is about;
+	// requiring every artifact to be parsed would refuse a Workspace for a
+	// file the generation never read.
+	artifact, err := workspace.ReadSourceFromLoad(loaded, ref.ArtifactPath)
 	if err != nil {
-		return record.InputRecord{}, fmt.Errorf("read the artifact of %s: %w", opts.Rule, err)
+		return record.InputRecord{}, fmt.Errorf("read the artifact of %s from the generation's Load: %w", opts.Rule, err)
 	}
 	start, end := ref.Range.Start.Offset, ref.Range.End.Offset
 	if start < 0 || end > len(artifact) || start >= end || string(artifact[start:end]) != opts.Rule {
