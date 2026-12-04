@@ -153,6 +153,10 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "merge":
 		var args threeElementMergeArgs
 		return threeElementMergeFlagSet("three-element merge", &args)
+	case "claims":
+		var mergePath string
+		var scopePaths repeatedStrings
+		return threeElementClaimsFlagSet(&mergePath, &scopePaths)
 	case "review-aggregate":
 		var mergePath string
 		var reviewPaths repeatedStrings

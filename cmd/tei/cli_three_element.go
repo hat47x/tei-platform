@@ -71,6 +71,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	case "merge":
 		// Three-way merge of two parallel edits against their ancestor.
 		return runThreeElementMerge(args[1:], out)
+	case "claims":
+		// Declared edit scopes, checked for overlap before anything is written.
+		return runThreeElementClaims(args[1:], out)
 	case "review-aggregate":
 		// Several reviews of one merge proposal, aggregated without resolving it.
 		return runThreeElementReviewAggregate(args[1:], out)
