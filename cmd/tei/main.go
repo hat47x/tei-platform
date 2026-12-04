@@ -294,6 +294,14 @@ func main() {
 	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
 	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
 	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
+	// graph -edit is the read-only edit-session surface. A semantic edit is only
+	// ever a proposal; a presentation edit is applied to the placement the caller
+	// supplies. The CLI cannot keep a session between invocations, so the caller
+	// carries the placement.
+	graphPlacementPath := fs.String("placement", "", "graph -edit: placement document as `tei graph -layout` emits")
+	graphLayoutOps := fs.String("layout-ops", "", "graph -edit: file holding a JSON array of layout operations to apply")
+	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
+	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -909,6 +917,17 @@ func main() {
 	// below: that branch serves the shared -workspace/-environment/-plugin-lock
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
+		if *graphEditMode {
+			code, err := graphEditJSON(os.Stdout, graphEditArgs{
+				PlacementPath: *graphPlacementPath,
+				LayoutOpsPath: *graphLayoutOps,
+				IntentPath:    *graphSemanticIntent,
+			})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
