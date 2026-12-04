@@ -474,7 +474,7 @@ go run ./cmd/tei three-element impact -model testdata/three-element/order-system
 
 `gaps` が空のときは `emptyMeans` が付きます。**「空だから問題なし」ではありません。** 「宣言された参照にはすべて read を持つ CRUD セルがある」ことだけを言い、モデルの完全性・実装の有無・Function の実呼出し・Owner の受理は判定しません（`notCovered` と `authorityLimits` が値で並びます）。
 
-### 読み方で取り違えやすい9点
+### 読み方で取り違えやすい10点
 
 1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`crud-gaps`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は5値の閉集合**で、値は `OKScopes()` から読めます。`merge` は `merge-proposed-only`（マージ案を作っただけ。両側が一致したとは言わず、`result.status` が `conflicted` なら競合した識別子は `merged` から除かれています）。
 2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
