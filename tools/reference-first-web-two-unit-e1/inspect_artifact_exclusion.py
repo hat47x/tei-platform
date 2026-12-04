@@ -180,6 +180,19 @@ RUNTIME_EXPECTED = (
     "tei/internal/security/identitylink/oidcclaim",
     "tei/internal/security/identitylink/oidcjws",
     "tei/internal/security/identitylink/oidclogin",
+    # The API-only build also links the startup settings closure: the Target's
+    # own startup reads its settings (tools/reference-first-web-target imports
+    # tei/internal/settingsenv and tei/internal/settingstartup directly), and
+    # the Workspace loader pulls settingsenv/settingsop when it loads.
+    # Measured on origin/main 9da7d24d3d: `go list -deps -json -tags
+    # tei_order_only,tei_api_only ./tools/reference-first-web-target` shows
+    #   tei/tools/reference-first-web-target -> tei/internal/settingsenv
+    #   tei/tools/reference-first-web-target -> tei/internal/settingstartup
+    #   tei/internal/settingstartup -> tei/internal/settingsenv
+    # so settingsenv is a direct runtime import of the API unit, not a stray.
+    "tei/internal/settingsenv",
+    "tei/internal/settingstartup",
+    "tei/internal/settingsop",
     "tei/tools/reference-first-web-target/sharedprojection",
 )
 # Sanity: the binary must really be a linked Go program with the runtime core.
