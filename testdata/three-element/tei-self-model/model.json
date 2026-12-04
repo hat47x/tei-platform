@@ -1921,6 +1921,108 @@
       "compositeKey": [
         "modelFingerprint"
       ]
+    },
+    {
+      "id": "obligationDeclaration",
+      "name": "Obligation",
+      "description": "Obligation: one verification the model makes checkable. Kind is one of declared-key-is-unique, declared-key-is-present, declared-relation-resolves, declared-activity-function-resolves, declared-operation-resolves, declared-crud-resolves or declared-crud-matches-model-effect; Status is one of stated, needs-data or blocked; SubjectKind and SubjectId name the declaration it came from; Claim and Source state what a test would establish and which field it was read from. Detail names the attribute, target or operation when the subject is a container.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "claim",
+          "name": "Claim",
+          "type": "text"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text"
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "subjectKind",
+        "subjectId"
+      ]
+    },
+    {
+      "id": "obligationReport",
+      "name": "Obligation report",
+      "description": "ObligationReport: ModelId and ModelFingerprint of the model the list came from, Obligations, a Summary counting them by kind and status, NotCovered naming what was not derived, and AuthorityLimits. The Summary is derived from the list, so the two cannot disagree.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "obligations",
+          "name": "Obligations",
+          "type": "list"
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "type": "object"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -2215,6 +2317,26 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "obligations",
+      "name": "three-element obligations",
+      "type": "cli-subcommand",
+      "description": "Obligations: the verification obligations one model states, each with the declaration it was read from and whether the model alone can settle it.",
+      "operations": [
+        {
+          "dataId": "obligationReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "obligationDeclaration",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2244,7 +2366,8 @@
             "reaCandidates",
             "reaCompare",
             "impact",
-            "crudGaps"
+            "crudGaps",
+            "obligations"
           ]
         }
       ]
@@ -2362,6 +2485,15 @@
       "toKind": "data",
       "toId": "changeImpact",
       "directed": true
+    },
+    {
+      "id": "xref-obligations-report",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "obligations",
+      "toKind": "data",
+      "toId": "obligationReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -2425,6 +2557,13 @@
       "id": "crud-impact",
       "functionId": "impact",
       "dataId": "changeImpact",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-obligations",
+      "functionId": "obligations",
+      "dataId": "obligationReport",
       "read": true,
       "source": "declared"
     }

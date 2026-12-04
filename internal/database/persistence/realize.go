@@ -68,7 +68,7 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 		if string(m.Database) != databaseID {
 			continue
 		}
-		schema, table := splitQualified(m.Table)
+		schema, table := splitQualified(defaultTableName(policy, m.Table))
 		t := physical.Table{Schema: schema, Name: table, Kind: physical.TableKindTable}
 		columnByAttribute := columnNamesByAttribute(m)
 		constraintColumnByAttribute := ConstraintColumnsByAttribute(m)
@@ -348,6 +348,17 @@ func ConstraintColumnsByAttribute(m Mapping) map[core.CanonicalID]string {
 }
 
 func mustDatabaseID(s string) core.CanonicalID { return core.MustCanonicalID(s) }
+
+// defaultTableName lets a provider give an unqualified table name the schema its
+// catalog will report. A provider that does not implement the hook keeps the
+// declared name verbatim.
+func defaultTableName(policy PhysicalRealizationPolicy, declared string) string {
+	defaulting, ok := policy.(TableNameDefaultingPolicy)
+	if !ok {
+		return declared
+	}
+	return defaulting.DefaultTableName(declared)
+}
 
 func splitQualified(name string) (string, string) {
 	parts := strings.Split(name, ".")

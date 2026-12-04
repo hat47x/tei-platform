@@ -313,7 +313,12 @@ func main() {
 	// of the channel read model. A channel the read model marks unsupported
 	// gets no plan, because the plan would collect inputs for something that
 	// cannot be sent.
-	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
+	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue/-session: the channel (gui-form|cli|http-api|natural-language|voice)")
+	// A session takes repeated answers, in the order the conversation collected
+	// them. A repeatable flag is required: one -dialogue-answer would silently
+	// drop the earlier values.
+	var dialogueAnswers inputFlag
+	fs.Var(&dialogueAnswers, "dialogue-answer", "operation-dialogue-session: a slot answer as name=value; repeatable")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
@@ -1062,6 +1067,12 @@ func main() {
 		return
 	case "operation-dialogue":
 		if err := runOperationDialogueCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-dialogue-session":
+		if err := runOperationDialogueSessionCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueChannel, dialogueAnswers, *operationDialogueFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

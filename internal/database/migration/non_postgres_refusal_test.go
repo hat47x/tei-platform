@@ -10,7 +10,12 @@ import (
 )
 
 // #2561 の正式採用（PostgreSQL以外の提供元の明示拒否）を、提供元ごとに固定する。
-// 移行SQLの描画はPostgreSQLだけを実装しており、他の提供元は空の結果とエラーを返す。
+// 移行SQLの描画はPostgreSQLとSQLiteを実装しており、他の提供元は空の結果とエラーを返す。
+//
+// SQLite has a renderer of its own, so it is no longer in the refused set. Its
+// refusals are per-change and live with the renderer: SQLite implements only
+// ADD COLUMN, RENAME and DROP COLUMN, and every other schema change is named and
+// refused there. TestSQLiteIncrementalChangesAreRefusedByName covers that.
 func TestRenderRefusesEveryNonPostgresProvider(t *testing.T) {
 	for _, provider := range []environment.DatabaseProvider{
 		environment.ProviderGeneric,
@@ -18,7 +23,6 @@ func TestRenderRefusesEveryNonPostgresProvider(t *testing.T) {
 		environment.ProviderMySQL,
 		environment.ProviderMariaDB,
 		environment.ProviderSQLServer,
-		environment.ProviderSQLite,
 		environment.ProviderDB2,
 		environment.ProviderClickHouse,
 	} {

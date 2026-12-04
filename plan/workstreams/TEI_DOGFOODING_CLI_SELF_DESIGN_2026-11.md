@@ -5374,6 +5374,74 @@ ok  	tei/tools/repository-plan-check	42.902s
 **「別セッションが対応中だから任せる」は、その PR が動いている間だけ正しい。** #6981 は作成時から一度も更新されず、CONFLICTING のまま6チェック失敗で止まっていた。**「任せた相手が止まっていないか」を定期的に測る必要がある**（`createdAt == updatedAt` がその徴候）。
 
 **そして、同期を一度にやったつもりで3つの worktree を飛ばした。** 「7つの PR」を「4つ」と数え間違えたのは、**worktree の一覧を数えずに記憶で列挙した**ためである。**対象の一覧は毎回、機械的に列挙する。**
+## 144. 第144ラウンド（2026-12-04）: `three-element validate` が4欄を null で返し、`errorCount: 0` と矛盾する
+前ラウンド（[#7003](https://github.com/hat47x/tei-platform/issues/7003)）で `crud-gaps` の `gaps: null` を見つけた。**同じ型の欠陥が他の投影にもあるかを機械的に走査した。** 起票: [#7007](https://github.com/hat47x/tei-platform/issues/7007)。生出力は[第144ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND144_VALIDATE_NULL_ARRAYS_2026-12-04/README.md)にある。
+### 走査結果: three-element の11サブコマンド
+| サブコマンド | exit | null 配列 |
+| --- | --- | --- |
+| **`validate`** | 0 | **`diagnostics`・`unusedData`・`unreferencedFunctions`・`missingBusinessMapping` の4つ** |
+| `crud`・`crud-snapshot`・`cross-reference` | 0 | なし |
+| `crud-gaps` | 0 | `gaps`（**#7003 で修正中**） |
+| `crud-cell`・`diff`・`impact`・`merge`・`review-aggregate` | 2 | なし（**必須フラグをすべて名指し**） |
+**必須フラグはすべて名指しされた**（`crud-cell` は4つ、`diff` は2つ、`merge` は3つを列挙）。
+### `validate` の実測
+```text
+ok=true  errorCount=0  warningCount=0  infoCount=0
+NULL:  diagnostics / unusedData / unreferencedFunctions / missingBusinessMapping
+```
+**`errorCount: 0` と `diagnostics: null` が同居している。** 前者は「診断を数えた結果0件」、後者は「診断が無い（あるいは計算していない）」。**読者には区別できない。**
+`unusedData`・`unreferencedFunctions`・`missingBusinessMapping` も同じで、**3つは「これが空なら良い状態」という意味を持つ欄である。空と不明を取り違えると「問題なし」と誤読する。**
+### 同じ repository の中に、明示された原則がある
+`cmd/tei/cli_business_procedure_test.go:158`:
+```go
+t.Fatal("diagnostics is null; a reader cannot tell 'none' from 'absent'")
+```
+**「null だと読者は `none` と `absent` を区別できない」と、その試験は明言している。この repository は、この性質を既に欠陥として認識している。**
+### 他の投影は null を返さない（実測）
+```text
+workspace-files 0 / source-index 0 / requirements 0 / recipes 0
+```
+**4つとも null 配列を1つも出さない。`three-element validate` だけが4つ出している。**
+### 原因（推定）
+`internal/threeelement/validate.go:81-84` の4つのスライスに `omitempty` が無く、`buildReport`（`:203-205`）が `model.UnusedData()` 等の戻り値をそのまま代入している。**それらが「該当なし」のとき nil を返す**ため marshal で `null` になる。**同じパッケージの `crud_gaps.go:17` には「`Gaps` は決して null でない」と明記されており、パッケージ内で扱いが揃っていない。**
+### 提案（issue に記載）
+**4つの欄を「該当なし」のときに空スライスで返す**（`crud_gaps` と同じ方針へ揃える）。**この性質を試験で固定する。**
+**さらに、repository 全体で「投影の配列欄に null を出さない」検査を1つ置くことを提案した。** 今は4つの投影を手で測って差を見つけたが、**同じ差は他の投影にもあり得る。**
+## 141. 第141ラウンド（2026-12-04）: #6948 の文字化け修復を実測で検証し、直っていない前提の発見を1つ記録した
+私が起票した [#6948](https://github.com/hat47x/tei-platform/issues/6948) は既に close されていた。**「close されている」と「直っている」は別なので、実測で確かめた。** 生出力は[第141ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND141_PLUGINS_MD_REPAIR_VERIFIED_2026-12-04/README.md)にある。
+### 実測: 修復は完了している
+| 項目 | 壊れた版（`6b029b3f3`） | 修復後（`HEAD`） |
+| --- | --- | --- |
+| U+FFFD の数 | **7734** | **0** |
+| U+FFFD を含む行 | 166 | **0** |
+| 半角カナ | — | **0** |
+| CJK 文字 | — | **8445** |
+| UTF-8 として厳格に decode | — | **成功** |
+**読める日本語になっている。** 修復コミットは `d27c8ec94`。
+issue は「7682個・164行」と書いたが、私は壊れた版 `6b029b3f3` で **7734個・166行** を測った（issue は `5f6c6fd76` を測った）。**測った版が違うためで、issue の主張の方向は正しい。**
+### 記録だけ残す観測: `docs/plugins.md` に BOM がある
+**`docs/plugins.md` は UTF-8 BOM（`EF BB BF`）で始まる。`docs/*.md` の中で BOM を持つのはこの1ファイルだけ。**
+```python
+first line repr: '\ufeff# プラグインと配布一式'
+startswith "# ":      False
+startswith BOM + "# ": True
+```
+| 版 | 先頭3バイト | BOM |
+| --- | --- | --- |
+| `66aa7647d`（文字化け前の健全版） | `efbbbf` | **YES** |
+| `6b029b3f3`（壊れた版） | `efbbbf` | YES |
+| `d27c8ec94`（修復） | `efbbbf` | YES |
+**BOM は文字化けより前から在る。修復コミットが持ち込んだものではない。**
+| 影響 | 結果 |
+| --- | --- |
+| `tools/repository-plan-check` の doc 検査 | **ok** |
+| 見出しの認識 | **H1 が `"# "` で始まらない** |
+| 他ファイルとの一貫性 | **`docs/` で唯一 BOM を持つ** |
+**この観測は起票しない**（第124ラウンドの `release-graph` の bare JSON と同じ扱い）。理由:
+1. **pre-existing であり、私のラウンドが作った回帰ではない。**
+2. **壊れている検査が今は無い。**
+3. **「将来の検査が壊れ得る」だけでは、起票の優先度を正当化できない。**
+**記録として残すのは、次に「H1 が `# ` で始まる」検査を書く人が、この1ファイルで詰まらないようにするためである。**
 
 ### 委任
 
@@ -5383,6 +5451,8 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 
 - マージ（CI が pending のため本ラウンドでは行わない）。
 - #6981 の扱い（放棄された PR の close は Owner 判断）。
+- BOM を除去した場合に既存の検査が全て通るかの検証（**除去はしていない**）。
+- 修復コミットの再発防止検査が BOM も見るか（**見ていないことを確認済み**）。
 - 実DB・実Provider・実Host、HTTP・Desktop。
 
 ### 位置付け
@@ -5390,3 +5460,9 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「任せた相手が止まっていないかを測り直した回**である。**#6981 は放棄されており、別の修正が main に入って赤は解消していた。**
 
 **そして「同期した」と思い込んだ対象を数え間違えた。** 記憶で列挙すると抜ける。**worktree は `ls` で、PR は `gh pr list` で、毎回機械的に列挙する。**
+**「1つ見つけた欠陥の型を、他の面へ広げて測った回**である。#7003 の `gaps: null` を機械的な走査に変えたら、`validate` に4欄の null と `errorCount: 0` の矛盾が出た。
+**そして、その原則を repository 自身が既に書いていた**（`cli_business_procedure_test.go:158` の「null だと none と absent を区別できない」）。**欠陥は「知られていない」のではなく、「1箇所だけ守られていない」** —— 第123ラウンドの `rea-compare` と同じ形である。
+**「他の面は規則を守っているのに、1面だけ外れている」は、規則の存在を確かめた上で差分を測ることで見つかる。**
+**「close されている」と「直っている」は別なので、実測で確かめた回**である。**修復は完了していた。**
+**そして「直っている」の中に、直っていない前提（BOM）が1つ残っていた。ただしそれは文字化けとは無関係で、pre-existing であり、今は壊れる検査が無い。起票しない判断と、記録する判断を分けた。**
+**「見つけたものは全部起票する」は規律ではない。** 起票の閾値は「今、誰かが困っているか」または「将来の作業を確実に妨げるか」である。
