@@ -71,6 +71,7 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | `json` | `TEXT` | |
 
 - **真偽の値域は DB が強制しない。** `INTEGER` も `BOOLEAN` も `2` を受け付ける。`CHECK (flag IN (0,1))` を付ければ拒否できるが、**物理モデルに列 CHECK を表す欄が無いため、その CHECK を落としても差分はゼロのまま**になる。強制しているつもりで読者を誤らせないよう、この層は CHECK を出さず、強制しないことを明記する。
+- **`varchar(n)` の長さ宣言も拒否する。** SQLite は TEXT に長さ制限を課さず、`VARCHAR(5)` 宣言の列へ 10 文字を入れてもそのまま保存・読み出しできる（3.46.0 実測）。`decimal` の幅と同じ理由で、落として成功させると Workspace が列を有界と誤認する。`CHECK (length(col) <= n)` なら強制できるが、物理モデルに列 CHECK の欄が無いため、その CHECK を落としても差分はゼロのままになる。
 - **`decimal(N,S)` の幅宣言は拒否する。** SQLite に正確な小数型が無く、幅を運ぶ宣言型が存在しないため。幅を落として成功させると Workspace が列を制約付きと誤認する。同じ Mapping は PostgreSQL では通る（試験で両方を固定）。
 - **索引の既定値は `Method: "sqlite"`。** PostgreSQL の `"btree"` を既定にすると、Desired と観測が同じ索引でも毎回差が出る。SQLite の索引実装は一つで、別の方法を選ぶ構文も無い。
 - **`NULLS FIRST/LAST` は宣言できない。** 3.46.0 で `CREATE INDEX ... (x NULLS LAST)` は `unsupported use of NULLS LAST` で失敗する。NULL の位置は並び方向に従う（ASC は NULL が先、DESC は後）。その2通りは既定として畳み、表現できない2通り（ASC NULLS LAST / DESC NULLS FIRST）は残して renderer が拒否する。

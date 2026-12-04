@@ -259,6 +259,33 @@ func TestSQLiteTruthIsStoredAsAnInteger(t *testing.T) {
 	}
 }
 
+// TestSQLiteVarcharLengthIsRefused checks that a declared maximum length is
+// refused instead of being silently dropped.
+//
+// SQLite applies no length limit to TEXT: measured on 3.46.0, a 10-character
+// value inserted into a VARCHAR(5) column is stored whole. PhysicalRealizationPolicy
+// requires a provider that cannot carry a width to say so, so the same mapping
+// must fail on SQLite and succeed on PostgreSQL, which does carry the length.
+func TestSQLiteVarcharLengthIsRefused(t *testing.T) {
+	maxLength := 5
+	mapping := orderLinesMapping()
+	mapping.Columns[1].MaxLength = &maxLength
+
+	_, err := realization.RealizeDesired([]persistence.Mapping{mapping}, "sales_core", environment.ProviderSQLite)
+	if err == nil {
+		t.Fatal("a varchar(5) column was realized by SQLite without refusing the length")
+	}
+	if !strings.Contains(err.Error(), "varchar(5)") && !strings.Contains(err.Error(), "length limit") {
+		t.Fatalf("the refusal does not name the length or the missing enforcement: %v", err)
+	}
+
+	// The same mapping is fine where the length is enforced, so the refusal is
+	// about SQLite and not about the mapping.
+	if _, err := realization.RealizeDesired([]persistence.Mapping{mapping}, "sales_core", environment.ProviderPostgres); err != nil {
+		t.Fatalf("the same mapping failed on postgres: %v", err)
+	}
+}
+
 func TestSQLiteDecimalKeepsItsDigits(t *testing.T) {
 	db := openApplyDB(t)
 	mapping := orderLinesMapping()
