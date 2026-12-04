@@ -1,0 +1,226 @@
+// Command reference-dialogue-ui is a reference NATURAL-LANGUAGE entry point for
+// TEI operations. It is not a product UI and not a second meaning: it reads the
+// same derivation the CLI exposes (`operation-dialogue-index`,
+// `operation-dialogue-session`) and drives a conversation from a typed line.
+//
+// # What it proves
+//
+// The derivation is enough to build a conversational entry point. This program
+// contains no knowledge of any Data, slot, prompt or outcome: it asks the
+// derivation what can be said, matches a typed phrase against the index it
+// reads, and lets the session ask for the values one at a time.
+//
+// # What it does not do
+//
+// It does not understand language. Matching is exact against the phrases the
+// derivation publishes; a paraphrase is refused with the phrases that would
+// work rather than guessed. It does not execute an operation: when every slot is
+// answered it prints the inputs the existing command route accepts, and stops.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"tei/internal/core"
+	"tei/internal/operations"
+	"tei/internal/workspace"
+)
+
+func main() {
+	workspacePath := flag.String("workspace", "", "TEI workspace directory")
+	applicationID := flag.String("application", "", "application canonical ID")
+	channelName := flag.String("channel", "natural-language", "channel: natural-language or voice")
+	utterance := flag.String("say", "", "the phrase to match against the derivation; omit to list what can be said")
+	answers := flag.String("answer", "", "slot answers as name=value,name=value")
+	jsonOut := flag.Bool("json", false, "print the JSON state instead of text")
+	flag.Parse()
+
+	if *workspacePath == "" || *applicationID == "" {
+		fail("both -workspace and -application are required")
+	}
+	loaded, err := workspace.Load(*workspacePath)
+	if err != nil {
+		fail(err.Error())
+	}
+	app := core.MustCanonicalID(*applicationID)
+
+	index, err := operations.BuildDialogueIndex(loaded.World, app, *channelName)
+	if err != nil {
+		fail(err.Error())
+	}
+
+	// With no -say, list what the channel can say. This is the entry point a
+	// person (or a speech client) reads before saying anything.
+	if *utterance == "" {
+		if *jsonOut {
+			printJSON(index)
+			return
+		}
+		printIndex(index)
+		return
+	}
+
+	// Match the typed phrase against the phrases the derivation publishes.
+	match, err := matchUtterance(index, *utterance)
+	if err != nil {
+		fail(err.Error())
+	}
+
+	// Start a session for the matched operation and answer what was given.
+	session, err := operations.StartDialogueSession(loaded.World, app, core.CanonicalID(match.Operation), *channelName)
+	if err != nil {
+		fail(err.Error())
+	}
+	pairs, err := parseAnswers(*answers)
+	if err != nil {
+		fail(err.Error())
+	}
+	for _, pair := range pairs {
+		binding, err := session.Answer(pair[0], pair[1])
+		if err != nil {
+			fail(err.Error())
+		}
+		if !binding.Accepted {
+			fail(fmt.Sprintf("the slot %s refused the value: %s", binding.Slot, binding.Reason))
+		}
+	}
+	if *jsonOut {
+		printJSON(session)
+		return
+	}
+	printSession(session)
+}
+
+// matchUtterance finds the one entry the phrase names. An exact match is the
+// only accepted answer: a phrase that matches nothing, or matches two
+// operations, is refused with what would have worked. Guessing a near match is
+// exactly the failure a conversational UI must not make.
+func matchUtterance(index operations.DialogueIndex, phrase string) (operations.DialogueIndexEntry, error) {
+	wanted := strings.TrimSpace(phrase)
+	var exact []operations.DialogueIndexEntry
+	for _, entry := range index.Entries {
+		if entry.PhraseDerived && entry.Phrase == wanted {
+			exact = append(exact, entry)
+		}
+	}
+	switch len(exact) {
+	case 1:
+		return exact[0], nil
+	case 0:
+		// Name the phrases that exist, so a caller learns the vocabulary rather
+		// than being told only that it was wrong.
+		available := make([]string, 0, len(index.Entries))
+		for _, entry := range index.Entries {
+			if entry.PhraseDerived {
+				available = append(available, entry.Phrase)
+			}
+		}
+		sort.Strings(available)
+		return operations.DialogueIndexEntry{}, fmt.Errorf(
+			"no operation answers to %q; this channel can say:\n  %s",
+			wanted, strings.Join(available, "\n  "))
+	default:
+		ids := make([]string, 0, len(exact))
+		for _, entry := range exact {
+			ids = append(ids, entry.Operation)
+		}
+		sort.Strings(ids)
+		return operations.DialogueIndexEntry{}, fmt.Errorf(
+			"%q names more than one operation (%s); say the operation ID instead",
+			wanted, strings.Join(ids, ", "))
+	}
+}
+
+// parseAnswers reads name=value pairs. A pair without "=" is an argument error,
+// not a slot with an empty value.
+func parseAnswers(raw string) ([][2]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var out [][2]string
+	seen := map[string]bool{}
+	for _, pair := range strings.Split(trimmed, ",") {
+		name, value, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("-answer must be name=value pairs")
+		}
+		name = strings.TrimSpace(name)
+		if seen[name] {
+			return nil, fmt.Errorf("-answer %s is given more than once", name)
+		}
+		seen[name] = true
+		out = append(out, [2]string{name, value})
+	}
+	return out, nil
+}
+
+func printIndex(index operations.DialogueIndex) {
+	fmt.Printf("%s / %s\n", index.Application, index.Channel)
+	fmt.Printf("  effect: %s\n", index.Effect)
+	if len(index.Entries) > 0 {
+		fmt.Printf("  言えること:\n")
+		for _, entry := range index.Entries {
+			if entry.PhraseDerived {
+				fmt.Printf("    %s\n", entry.Phrase)
+			}
+		}
+	}
+	if len(index.AmbiguousTargets) > 0 {
+		fmt.Printf("  曖昧な対象:\n")
+		for _, ambiguity := range index.AmbiguousTargets {
+			fmt.Printf("    %s <- %s\n", ambiguity.Target, strings.Join(ambiguity.Kinds, ", "))
+		}
+	}
+	if len(index.Unsupported) > 0 {
+		fmt.Printf("  言えないこと: %d件（理由は -json で読む）\n", len(index.Unsupported))
+	}
+}
+
+func printSession(session operations.DialogueSession) {
+	fmt.Printf("→ %s\n", session.Operation)
+	if len(session.Filled) > 0 {
+		names := make([]string, 0, len(session.Filled))
+		for name := range session.Filled {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		fmt.Printf("  答えた:\n")
+		for _, name := range names {
+			fmt.Printf("    %s = %s\n", name, session.Filled[name])
+		}
+	}
+	if session.Next != nil {
+		fmt.Printf("  次のターン: %s\n", session.Next.Prompt)
+	}
+	if session.Complete() {
+		fmt.Printf("  実行に渡す入力:\n")
+		names := make([]string, 0, len(session.Inputs))
+		for name := range session.Inputs {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fmt.Printf("    %s = %s\n", name, session.Inputs[name])
+		}
+		fmt.Printf("  cli: tei view %s\n", session.CommandLine())
+	}
+}
+
+func printJSON(value any) {
+	encoded, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		fail(err.Error())
+	}
+	os.Stdout.Write(append(encoded, byte(10)))
+}
+
+func fail(message string) {
+	fmt.Fprintln(os.Stderr, message)
+	os.Exit(1)
+}
