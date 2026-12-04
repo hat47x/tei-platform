@@ -21,6 +21,7 @@ import (
 var subcommandResultData = map[string][]string{
 	"validate":         {"validationReport", "notCoveredReason", "diagnosticDeclaration"},
 	"crud":             {"crudTableRow"},
+	"crud-gaps":        {"crudGapProjection"},
 	"crud-snapshot":    {"crudSnapshotProjection", "crudTableRow", "crudCellOrigin", "crudFactOccurrence"},
 	"crud-cell":        {"crudCellInspection", "crudTableRow", "crudFactOccurrence"},
 	"cross-reference":  {"businessFunctionCrossReference", "functionDataCrossReference", "businessDataCrossReference", "dataDataCrossReference"},
