@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "obligation-fixture",
+  "name": "Obligation fixture (fixed finite dataset)",
+  "description": "A small fixed model whose declarations are the subject of the obligation fixture tests. It exists so that positive cases and single-factor violations can be written by hand against a model small enough to enumerate. It is not a business system: nothing here is an Owner-accepted meaning.",
+  "authorityLimits": [
+    "fixture-for-tests-not-an-owner-accepted-model",
+    "the-rows-are-small-on-purpose-so-every-case-can-be-listed-by-hand"
+  ],
+  "dataElements": [
+    {
+      "id": "customer",
+      "name": "Customer",
+      "attributes": [
+        { "id": "customerId", "name": "Customer ID", "type": "text", "key": true },
+        { "id": "name", "name": "Name", "type": "text" }
+      ],
+      "compositeKey": ["customerId"]
+    },
+    {
+      "id": "order",
+      "name": "Order",
+      "attributes": [
+        { "id": "orderId", "name": "Order ID", "type": "text", "key": true },
+        { "id": "customerId", "name": "Customer ID", "type": "text", "key": true },
+        { "id": "quantity", "name": "Quantity", "type": "number" }
+      ],
+      "compositeKey": ["orderId", "customerId"],
+      "relations": [
+        { "id": "order-customer", "name": "belongs to", "targetId": "customer", "kind": "many-to-one", "directed": true }
+      ]
+    },
+    {
+      "id": "orphan",
+      "name": "Orphan",
+      "description": "A Data element with no declared key and no reference anywhere. It obliges nothing, and that is the point: an element the model states no key for must not produce a uniqueness or presence obligation.",
+      "attributes": [
+        { "id": "note", "name": "Note", "type": "text" }
+      ]
+    }
+  ],
+  "functionElements": [
+    {
+      "id": "placeOrder",
+      "name": "Place order",
+      "operations": [
+        { "dataId": "order", "operations": "C" },
+        { "dataId": "customer", "operations": "R" }
+      ]
+    }
+  ],
+  "businessElements": [
+    {
+      "id": "desk",
+      "name": "Sales desk",
+      "role": "role",
+      "activities": [
+        { "id": "enterOrder", "name": "Enter an order", "functionIds": ["placeOrder"] },
+        { "id": "phoneCall", "name": "Answer the phone", "manual": true }
+      ]
+    }
+  ],
+  "crossReferences": [
+    {
+      "id": "xref-place-order",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "placeOrder",
+      "toKind": "data",
+      "toId": "order",
+      "directed": true
+    }
+  ],
+  "crudDefinitions": [
+    { "id": "crud-place-order", "functionId": "placeOrder", "dataId": "order", "create": true, "read": true, "source": "declared" }
+  ]
+}

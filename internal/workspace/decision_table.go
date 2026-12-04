@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/semantic"
@@ -39,6 +40,25 @@ type DecisionTable struct {
 	// is not a priority: under unique, a second matching row is a finding
 	// whatever the order.
 	Rows []DecisionTableRow
+	// Domains state, per input, the records the decision claims to answer for.
+	// A table with no domain answers only what its rows say, so the gap
+	// analysis proves nothing below the lowest bound the rows write.
+	Domains []DecisionDomain
+	// AnswerKind is the kind every answer cell is written as. It is empty when
+	// the mark states none, and the cells are then kept as written.
+	AnswerKind syntax.DecisionAnswerKind
+}
+
+// DecisionDomain is one bound a decision states on the records it answers for.
+type DecisionDomain struct {
+	// Input is the name of the input the bound speaks about.
+	Input string
+	// Range is the bound, in the input's kind.
+	Range syntax.DecisionRange
+	// Written is the bound as the author wrote it.
+	Written string
+	// Range is where the bound is written.
+	At sourceindex.Range
 }
 
 // DecisionInput is one condition column resolved to a declared operator input.
@@ -127,6 +147,7 @@ func resolveDecisionTables(r *Result) error {
 			Operator:      table.Operator,
 			OperatorRange: sourceRange(table.OperatorSpan),
 			HitPolicy:     table.HitPolicy,
+			AnswerKind:    table.AnswerKind,
 		}
 		byName := map[string]semantic.OperatorInputDeclaration{}
 		for _, input := range operator.Inputs {
@@ -189,6 +210,44 @@ func resolveDecisionTables(r *Result) error {
 			continue
 		}
 
+		// A bound in the mark belongs to one of the table's own columns. A
+		// bound on an input the table does not read, and a bound on a text or
+		// truth input, are refused at the mark: the first would say nothing
+		// about the records the table answers, and the second writes an order
+		// on a kind that has none.
+		domainOf := map[string]bool{}
+		for _, domain := range table.Domains {
+			column, known := decisionInputByName(resolved.Inputs, domain.Input)
+			if !known {
+				if err := reject(domain.Span, fmt.Sprintf("the decision bounds input %q, but it has no column for it; a bound names one of the table's inputs", domain.Input)); err != nil {
+					return err
+				}
+				continue
+			}
+			if column.Input.Type != semantic.OperatorInputNumber {
+				if err := reject(domain.Span, fmt.Sprintf("the decision bounds input %q as a range, but it reads that input as %s; only a number has an order to bound", domain.Input, column.Input.Type)); err != nil {
+					return err
+				}
+				continue
+			}
+			if domainOf[domain.Input] {
+				if err := reject(domain.Span, fmt.Sprintf("the decision bounds input %q more than once; one input has one bound", domain.Input)); err != nil {
+					return err
+				}
+				continue
+			}
+			domainOf[domain.Input] = true
+			resolved.Domains = append(resolved.Domains, DecisionDomain{
+				Input:   domain.Input,
+				Range:   domain.Range,
+				Written: domain.Written,
+				At:      sourceRange(domain.Span),
+			})
+		}
+		if rejected {
+			continue
+		}
+
 		for rowIndex, row := range table.Rows {
 			resolvedRow := DecisionTableRow{
 				Answer:      row.Answer,
@@ -209,6 +268,18 @@ func resolveDecisionTables(r *Result) error {
 			_ = rowIndex
 			if len(resolvedRow.Conditions) == len(resolved.Inputs) {
 				resolved.Rows = append(resolved.Rows, resolvedRow)
+			}
+		}
+		// A table that states its answer kind has every answer cell checked
+		// against it. The check is at the cell, because that is where the author
+		// wrote the answer, and a `0` and a `"0"` are different answers.
+		if resolved.AnswerKind != "" {
+			for i, row := range table.Rows {
+				if err := checkDecisionAnswer(row.Answer, resolved.AnswerKind); err != nil {
+					if rejectErr := reject(row.AnswerSpan, fmt.Sprintf("row %d: %v", i+1, err)); rejectErr != nil {
+						return rejectErr
+					}
+				}
 			}
 		}
 		if !rejected {
@@ -281,4 +352,38 @@ func sortStringsForDiagnostic(names []string) {
 			names[j], names[j-1] = names[j-1], names[j]
 		}
 	}
+}
+
+// decisionInputByName finds the column of a name.
+func decisionInputByName(inputs []DecisionInput, name string) (DecisionInput, bool) {
+	for _, input := range inputs {
+		if input.Name == name {
+			return input, true
+		}
+	}
+	return DecisionInput{}, false
+}
+
+// checkDecisionAnswer checks one answer cell against the kind the table states.
+// A number answer is a decimal; a text answer is written in double quotes; a
+// truth answer is true or false. The spelling decides, so `0` and `"0"` are
+// different answers and a table cannot say one and mean the other.
+func checkDecisionAnswer(written string, kind syntax.DecisionAnswerKind) error {
+	switch kind {
+	case syntax.DecisionAnswerNumber:
+		if _, err := semantic.ParseOperatorCaseValue(written); err != nil {
+			return fmt.Errorf("the answer %q is not a number; write a decimal", written)
+		}
+	case syntax.DecisionAnswerText:
+		if len(written) < 2 || !strings.HasPrefix(written, `"`) || !strings.HasSuffix(written, `"`) {
+			return fmt.Errorf("the answer %q is not a text; write the text in double quotes", written)
+		}
+	case syntax.DecisionAnswerTruth:
+		if written != "true" && written != "false" {
+			return fmt.Errorf("the answer %q is not a truth; write true or false", written)
+		}
+	default:
+		return fmt.Errorf("the answer kind %q is not one this reader checks", kind)
+	}
+	return nil
 }

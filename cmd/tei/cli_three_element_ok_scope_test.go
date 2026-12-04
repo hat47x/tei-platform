@@ -46,6 +46,8 @@ func emittedOKScopes(t *testing.T) map[string]string {
 	run("cross-reference", "cross-reference", "-model", selfModelPath)
 	run("diff", "diff", "-before", selfModelPath, "-after", selfModelPath)
 	run("merge", "merge", "-base", selfModelPath, "-ours", selfModelPath, "-theirs", selfModelPath)
+	run("review-aggregate", "review-aggregate", "-merge", mergeResponsePath(t))
+	run("claims", "claims", "-scope", claimScopePath(t))
 
 	// crud-cell needs the fingerprint and a cell from the snapshot.
 	projection := runThreeElementJSON(t, "crud-snapshot")

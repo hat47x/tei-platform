@@ -3,13 +3,16 @@ package driver
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"time"
 
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/driver/queryresult"
+	"tei/internal/ir"
 	"tei/internal/query"
+	"tei/internal/semantic"
 )
 
 // BrowseQueryResultは、Executorが観測したraw resultと、Canonical Queryの明示mappingを
@@ -74,7 +77,7 @@ func (r Resolver) ExecuteBrowseQuery(
 
 	// A resolved Query is not an invocation permission: reject missing, undeclared or
 	// unsupported typed inputs before any provider can be called.
-	if err := validateBrowseQueryParameters(*resolved.Query, parameters); err != nil {
+	if err := validateBrowseQueryParameters(r.world, *resolved.Query, parameters); err != nil {
 		return BrowseQueryExecution{}, err
 	}
 
@@ -94,12 +97,15 @@ func (r Resolver) ExecuteBrowseQuery(
 // this Browse path has an explicit mapping. An input's domain type declaration is
 // not authority to infer a Go value or coerce a string to a timestamp.
 //
-// In particular, std.datetime is a time.Time supplied by the caller. NULL,
+// In particular, std.datetime and std.date are a time.Time, std.integer is an
+// int64, and std.decimal is its decimal text, supplied by the caller. The
+// decimal and integer bindings were checked against real PostgreSQL rows (the
+// stock ledger's low-stock list, compared with a numeric column). NULL,
 // absent values and undeclared names are not silently interpreted as defaults.
 // The current Query/Input model does not declare optional or nullable inputs.
 // Other semantic types stay unsupported until their own type-specific contract
 // has an independently verified runtime binding. No parameter value is logged.
-func validateBrowseQueryParameters(q query.EmbeddedSQL, parameters map[string]any) error {
+func validateBrowseQueryParameters(world ir.World, q query.EmbeddedSQL, parameters map[string]any) error {
 	// The unqualified legacy synthetic Browse route remains compatible with
 	// historical Source fixtures. The actual Environment-bound Provider path
 	// rejects undeclared input values separately; only a declared Query gets
@@ -140,7 +146,13 @@ func validateBrowseQueryParameters(q query.EmbeddedSQL, parameters map[string]an
 		if value == nil {
 			return fmt.Errorf("Query %s input %s is NULL without a nullable declaration", q.ID, name)
 		}
-		switch in.Type {
+		// A Workspace declares its own types as aliases of the standard ones
+		// (`type WarehouseId from std.identifier`). Binding only the literal
+		// name would refuse the ordinary case and force every Query to spell
+		// the standard type instead of the Workspace's own. The alias is
+		// followed to the standard type it names; the strict representations
+		// below are unchanged, so no value is coerced.
+		switch standardType(world, in.Type) {
 		case "std.datetime", "std.date":
 			// Both are typed time values at the runtime boundary. A date is a
 			// calendar day supplied as time.Time, not a string the provider has
@@ -148,11 +160,68 @@ func validateBrowseQueryParameters(q query.EmbeddedSQL, parameters map[string]an
 			if _, ok := value.(time.Time); !ok {
 				return fmt.Errorf("Query %s input %s requires %s (time.Time)", q.ID, name, in.Type)
 			}
+		case "std.integer":
+			// A whole number crosses the boundary as int64, the value the CLI
+			// parses from -input. Other Go integer kinds and numeric text are
+			// refused rather than converted, so no caller-side guess decides
+			// what number the database compares with.
+			if _, ok := value.(int64); !ok {
+				return fmt.Errorf("Query %s input %s requires %s (int64)", q.ID, name, in.Type)
+			}
+		case "std.decimal":
+			// A decimal crosses the boundary as its decimal text, never as a
+			// binary float (plan/NOW.md: 十進数は文字で渡す). The text must be a
+			// plain decimal, so the database reads exactly the number given.
+			text, ok := value.(string)
+			if !ok || !decimalText.MatchString(text) {
+				return fmt.Errorf("Query %s input %s requires %s as decimal text such as 50 or -12.5", q.ID, name, in.Type)
+			}
+		case "std.identifier":
+			// An identifier is an opaque token: its meaning is "the same one",
+			// not a number or a word. TEI's persistence mappings store
+			// identifiers as int64 (order_id) or as text (sku), so both are
+			// accepted here and nothing is converted. A Workspace type declared
+			// as an alias of std.identifier (`type WarehouseId from
+			// std.identifier`) reaches this case through standardType, which is
+			// the point: the Query may name the Workspace's type rather than the
+			// standard one.
+			switch value.(type) {
+			case int64, string:
+			default:
+				return fmt.Errorf("Query %s input %s requires %s as an int64 or a text identifier", q.ID, name, in.Type)
+			}
 		default:
 			return fmt.Errorf("Query %s input %s has unsupported runtime binding for type %s", q.ID, name, in.Type)
 		}
 	}
 	return nil
+}
+
+// decimalText is a plain decimal: an optional sign, digits and an optional
+// fraction. Exponents, spaces and grouping separators are refused.
+var decimalText = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
+// standardType follows a declared type through the Workspace's aliases to the
+// standard type it resolves to. A type that is already standard, or that is
+// unknown or whose aliases form a cycle, is returned unchanged: the caller's
+// switch then treats it as unsupported rather than guessing a representation.
+func standardType(world ir.World, id core.CanonicalID) core.CanonicalID {
+	types := map[core.CanonicalID]semantic.Type{}
+	for _, namespace := range world.Semantics {
+		for _, typ := range namespace.Types {
+			types[typ.ID] = typ
+		}
+	}
+	seen := map[core.CanonicalID]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		typ, known := types[id]
+		if !known || typ.Kind != semantic.TypeAlias {
+			return id
+		}
+		id = typ.Underlying
+	}
+	return ""
 }
 
 // RelationQueryResultは、Executorが観測したraw resultと、Canonical Relation Queryの明示mappingを

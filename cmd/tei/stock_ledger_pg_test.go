@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -104,9 +105,18 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			QuantityPositive         string `json:"quantityPositive"`
 			MovedOnNotAfterCountedOn string `json:"movedOnNotAfterCountedOn"`
 		} `json:"movements"`
+		LowStock struct {
+			Below             string            `json:"below"`
+			Keys              []string          `json:"keys"`
+			OnHandNonNegative map[string]string `json:"onHandNonNegative"`
+			NotAsked          []string          `json:"notAsked"`
+		} `json:"lowStock"`
 	}
 	if err := json.Unmarshal(rawExpected, &expected); err != nil {
 		t.Fatalf("cannot read the independent expectation: %v", err)
+	}
+	if len(expected.LowStock.Keys) == 0 || len(expected.LowStock.NotAsked) == 0 {
+		t.Fatal("the independent expectation has no low-stock list")
 	}
 	if len(expected.Warehouses) != 2 || len(expected.Movements) != 5 {
 		t.Fatalf("the independent expectation lost rows: warehouses=%d movements=%d",
@@ -385,4 +395,127 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			}
 		}
 	})
+
+	// The low-stock list is a browse Pattern of the same Application: every
+	// warehouse's stock items whose on-hand is below a threshold, fewest first.
+	// It answers the per-row rule for each listed item and names the rest of
+	// the Application's rules as not asked: a page of rows cannot decide the
+	// SKU uniqueness of a warehouse, and the movement rules are about other
+	// rows.
+	t.Run("the low-stock list reads every warehouse fewest first", func(t *testing.T) {
+		want := expected.LowStock
+		got := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", workspace,
+			"-application", "stock_ledger",
+			"-pattern", "stock_ledger.low_stock",
+			"-environment", "development",
+			"-input", "below="+want.Below,
+			"-format", "json",
+		)
+		if got.code != 0 {
+			t.Fatalf("CLI failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+		}
+		var report struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Query    string                       `json:"query"`
+				Data     string                       `json:"data"`
+				Coverage string                       `json:"coverage"`
+				Rows     []struct{ Key string }       `json:"rows"`
+				PerRow   map[string]map[string]string `json:"perRow"`
+				NotAsked map[string]string            `json:"notAsked"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
+			t.Fatalf("err=%v stdout=%s", err, got.stdout)
+		}
+		if report.Result.Query != "stock_ledger.low_stock" || report.Result.Data != "stock.stock_item" {
+			t.Fatalf("query=%q data=%q", report.Result.Query, report.Result.Data)
+		}
+		// A list is the rows one Query selected, never a whole relation.
+		if report.Result.Coverage != "partial" {
+			t.Fatalf("coverage=%q, a browse list must be partial", report.Result.Coverage)
+		}
+		var keys []string
+		for _, row := range report.Result.Rows {
+			keys = append(keys, row.Key)
+		}
+		if !reflect.DeepEqual(keys, want.Keys) {
+			t.Fatalf("rows=%v, want %v (on_hand < %s, ORDER BY on_hand, stock_item_id)", keys, want.Keys, want.Below)
+		}
+		for key, answer := range want.OnHandNonNegative {
+			if got := report.Result.PerRow[key]["stock.stock_item.on_hand_non_negative"]; got != answer {
+				t.Fatalf("stock item %s on_hand_non_negative=%q, expected independently %q", key, got, answer)
+			}
+		}
+		var notAsked []string
+		for rule := range report.Result.NotAsked {
+			notAsked = append(notAsked, rule)
+		}
+		sort.Strings(notAsked)
+		if !reflect.DeepEqual(notAsked, want.NotAsked) {
+			t.Fatalf("notAsked=%v, want %v", notAsked, want.NotAsked)
+		}
+	})
+
+	// The same list with its threshold declared as a whole number. The CLI
+	// parses -input as int64 and the driver hands that value to PostgreSQL,
+	// which compares it with the numeric on_hand column. The rows are the ones
+	// the decimal threshold "50" selects, because 50 and 50.0 are the same
+	// number.
+	t.Run("a whole-number threshold reads the same rows", func(t *testing.T) {
+		want := expected.LowStock
+		if want.Below != "50" {
+			t.Fatalf("this subtest assumes the expected threshold is the whole number 50, got %q", want.Below)
+		}
+		root := t.TempDir()
+		copyTreeForDestination(t, workspace, root)
+		file := filepath.Join(root, "applications", "stock-ledger", "queries", "low_stock.tei")
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const decl = "input below std.decimal"
+		if strings.Count(string(raw), decl) != 1 {
+			t.Fatalf("%q was not found once in %s", decl, file)
+		}
+		if err := os.WriteFile(file, []byte(strings.Replace(string(raw), decl, "input below std.integer", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := func(below string) cliProcessStreams {
+			return runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", root,
+				"-application", "stock_ledger",
+				"-pattern", "stock_ledger.low_stock",
+				"-environment", "development",
+				"-input", "below="+below,
+				"-format", "json",
+			)
+		}
+		got := run("50")
+		if got.code != 0 {
+			t.Fatalf("CLI failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+		}
+		var report struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Rows []struct{ Key string } `json:"rows"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
+			t.Fatalf("err=%v stdout=%s", err, got.stdout)
+		}
+		var keys []string
+		for _, row := range report.Result.Rows {
+			keys = append(keys, row.Key)
+		}
+		if !reflect.DeepEqual(keys, want.Keys) {
+			t.Fatalf("rows=%v, want %v", keys, want.Keys)
+		}
+		// A fraction is not a whole number: it is refused before any read.
+		if refused := run("49.5"); refused.code == 0 || !strings.Contains(refused.stdout+refused.stderr, "must be an integer") {
+			t.Fatalf("49.5 was not refused as an integer: code=%d %s%s", refused.code, refused.stdout, refused.stderr)
+		}
+	})
+
 }

@@ -270,7 +270,8 @@ func main() {
 	explainPath := fs.String("explain", "", "raw PostgreSQL EXPLAIN FORMAT JSON")
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
-	adoptionObservedPath := fs.String("observed", "", "adoption-plan: observed physical schema snapshot JSON")
+	var adoptionObservedPaths pathList
+	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview")
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
 	// graph is the read-only surface of the four view layers. The figure is
@@ -293,6 +294,14 @@ func main() {
 	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
 	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
 	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
+	// graph -edit is the read-only edit-session surface. A semantic edit is only
+	// ever a proposal; a presentation edit is applied to the placement the caller
+	// supplies. The CLI cannot keep a session between invocations, so the caller
+	// carries the placement.
+	graphPlacementPath := fs.String("placement", "", "graph -edit: placement document as `tei graph -layout` emits")
+	graphLayoutOps := fs.String("layout-ops", "", "graph -edit: file holding a JSON array of layout operations to apply")
+	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
+	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -301,6 +310,9 @@ func main() {
 	// an empty operation ID would print a contract that reads like "nothing is
 	// declared", so it is a required argument of that command (#1127).
 	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-dialogue/operation-api: derived operation ID")
+	// external-contract reads a file, never a URL: fetching an external API
+	// document is a separate decision from reading one.
+	externalDocumentPath := fs.String("document", "", "external-contract: path to the external API document (read, never fetched)")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
@@ -312,7 +324,12 @@ func main() {
 	// of the channel read model. A channel the read model marks unsupported
 	// gets no plan, because the plan would collect inputs for something that
 	// cannot be sent.
-	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue: print the turn plan for this channel (gui-form|cli|http-api|natural-language|voice)")
+	operationDialogueChannel := fs.String("dialogue-channel", "", "operation-dialogue/-session: the channel (gui-form|cli|http-api|natural-language|voice)")
+	// A session takes repeated answers, in the order the conversation collected
+	// them. A repeatable flag is required: one -dialogue-answer would silently
+	// drop the earlier values.
+	var dialogueAnswers inputFlag
+	fs.Var(&dialogueAnswers, "dialogue-answer", "operation-dialogue-session: a slot answer as name=value; repeatable")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
@@ -328,6 +345,7 @@ func main() {
 	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
+	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -358,6 +376,9 @@ func main() {
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
 	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify")
+	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
+	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
+	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
@@ -399,6 +420,34 @@ func main() {
 	parseErr := fs.Parse(os.Args[2:])
 	if errors.Is(parseErr, flag.ErrHelp) {
 		printHelp(os.Stdout, fs, command)
+		return
+	}
+
+	// #7099: a flag the command does not accept must be reported as that, before
+	// any command-specific required-flag check runs. Nine commands return early
+	// (below) and never reached the envelope reporting further down, so `-bogus`
+	// came back as "requires -package" and the caller added the missing flag
+	// without learning the unknown one had been dropped. This block was already
+	// here, further down; it runs here too so the early-return commands see it.
+	if isResultEnvelopeCommand(command) && parseErr != nil {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+
+	// external-contract reads one external API document without loading a
+	// workspace or a derived World: the document is a file on disk.
+	if command == "external-contract" {
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "external-contract accepts no positional arguments")
+			os.Exit(2)
+		}
+		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -462,6 +511,44 @@ func main() {
 			Text:             *catalogSearchTerm,
 			Limit:            *catalogSearchLimit,
 		}, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-conformance" {
+		// -current is shared with plugin-package-switch: both compare against a
+		// baseline package, and reusing the flag keeps one name for one meaning.
+		code, err := pluginPackageConformanceJSON(os.Stdout, *pluginPackageVerifyPath, *pluginPackageCurrentPath,
+			*workspacePath, *worldPath, *environmentID, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-dependency-closure" {
+		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath,
+			*workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-materialize" {
+		code, err := pluginPackageMaterializeJSON(os.Stdout,
+			*materializeIntentPath, *materializeCatalogPath, *artifactOutDir,
+			*materializeWrite, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-version-compatibility" {
+		code, err := pluginVersionCompatibilityJSON(os.Stdout, *pluginPackageVerifyPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -691,6 +778,16 @@ func main() {
 		}
 		return
 	}
+	if command == "messages" {
+		code, err := messagesJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "plugin-inventory" {
 		code, err := pluginInventoryJSON(os.Stdout, *workspacePath, *worldPath, *environmentID, *pluginLockPath, *pluginInventoryID, *pluginInventoryDiagnose, fs.NArg())
 		if err != nil {
@@ -838,6 +935,7 @@ func main() {
 			BusinessDate: *runPlanBusinessDate,
 			TimeZone:     *runPlanTimeZone,
 			Holidays:     *runPlanHolidays,
+			OutputDSN:    *runPlanOutputDSN,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -852,6 +950,17 @@ func main() {
 	// below: that branch serves the shared -workspace/-environment/-plugin-lock
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
+		if *graphEditMode {
+			code, err := graphEditJSON(os.Stdout, graphEditArgs{
+				PlacementPath: *graphPlacementPath,
+				LayoutOpsPath: *graphLayoutOps,
+				IntentPath:    *graphSemanticIntent,
+			})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
@@ -962,7 +1071,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, *adoptionObservedPath, *adoptionPreviousPath, *adoptionAspectFlag, fs.NArg())
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1006,7 +1115,7 @@ func main() {
 		}
 		return
 	case "rule-constraint-plan":
-		if err := runRuleConstraintPlanCommand(*workspacePath, *artifactOutDir); err != nil {
+		if err := runRuleConstraintPlanCommand(*workspacePath, *desiredSchemaFormat, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -1035,8 +1144,39 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "operation-dialogue-session":
+		if err := runOperationDialogueSessionCommand(*workspacePath, *applicationID, *operationFlag, *operationDialogueChannel, dialogueAnswers, *operationDialogueFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "operation-dialogue-index":
+		if err := runOperationDialogueIndexCommand(*workspacePath, *applicationID, *operationDialogueChannel, *operationDialogueFormat, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "operation-api":
 		if err := runOperationAPICommand(*workspacePath, *applicationID, *operationFlag, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "application-api":
+		if err := runApplicationAPICommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "integration-surface":
+		if err := runIntegrationSurfaceCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "external-contract":
+		// Reads a document, so it needs neither a Workspace nor a derived World.
+		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -1076,6 +1216,7 @@ func main() {
 			BusinessDate: *runPlanBusinessDate,
 			TimeZone:     *runPlanTimeZone,
 			Holidays:     *runPlanHolidays,
+			OutputDSN:    *runPlanOutputDSN,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1138,7 +1279,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unknown database %s\n", *databaseID)
 			os.Exit(2)
 		}
-		snap, err := realization.RealizeDesired(w.Persistence, *databaseID, pid)
+		// The meaning layer states the length; the Persistence Mapping states
+		// the physical column. Fill a width the mapping left open from the
+		// attribute it realizes, so a declared max-length reaches the DDL.
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		snap, err := realization.RealizeDesired(desiredMappings, *databaseID, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1189,7 +1334,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
 			os.Exit(2)
 		}
-		desired, err := realization.RealizeDesired(w.Persistence, string(dbid), pid)
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		desired, err := realization.RealizeDesired(desiredMappings, string(dbid), pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1240,7 +1386,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
 			os.Exit(2)
 		}
-		desired, err := realization.RealizeDesired(w.Persistence, string(dbid), pid)
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		desired, err := realization.RealizeDesired(desiredMappings, string(dbid), pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)

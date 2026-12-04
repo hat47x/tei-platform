@@ -1,5 +1,5 @@
 // Package etlbatchslice is the reference implementation of the first vertical
-// ETL/Batch slice (#4410, design ﾂｧ12 and ﾂｧ14 W1/W2/W3/W5).
+// ETL/Batch slice (#4410, design ・ゑｽｧ12 and ・ゑｽｧ14 W1/W2/W3/W5).
 //
 // It reads a fixed TSV as typed rows declared by one semantic.Data, applies one
 // Filter, one Convert and one Aggregate, and writes a deterministic summary
@@ -19,6 +19,7 @@ import (
 	"tei/internal/runlog"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	dataimportcheck "tei/tools/reference-data-import-check"
 )
 
 const (
@@ -72,7 +73,7 @@ const (
 )
 
 // RowOutcome locates a row and names its reason codes. It carries no cell value:
-// a rejected row's value never leaves the reader (design ﾂｧW1).
+// a rejected row's value never leaves the reader (design ・ゑｽｧW1).
 type RowOutcome struct {
 	Row    int      `json:"row"`
 	Status Outcome  `json:"status"`
@@ -81,11 +82,14 @@ type RowOutcome struct {
 
 // Finding locates a problem in the header or in one row without carrying the
 // value that caused it.
-type Finding struct {
-	Row    int    `json:"row,omitempty"`
-	Column string `json:"column,omitempty"`
-	Code   string `json:"code"`
-}
+// Finding locates a problem in the header or in one row without carrying the
+// value that caused it.
+//
+// It is the read check's own type, not a second one: tools/reference-data-import-check
+// already defines a Finding and the vocabulary of codes a reader branches on,
+// and this slice reads the same kind of file. Declaring a parallel type here
+// would let the two drift, so the alias keeps one shape and one code set.
+type Finding = dataimportcheck.Finding
 
 // Cell is one read value. Present distinguishes "the TSV cell was empty" from
 // "the value was the empty string": a TSV cell has no way to spell the latter,
@@ -147,7 +151,7 @@ type Filter struct {
 }
 
 // Convert turns a row amount into JPY. The product order is fixed:
-// quantity ﾃ・unit_price ﾃ・rate. No row-level rounding happens: the exact
+// quantity ・・・unit_price ・・・rate. No row-level rounding happens: the exact
 // rational is carried into the aggregate and rounded once when rendered.
 //
 // The rate table is declared data with its own Source revision and business

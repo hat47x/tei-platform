@@ -1,0 +1,24 @@
+main ab9ada454
+
+#7003 (crud-gaps null): resolved by PR #7005 (merged, my PR).
+  $ tei three-element crud-gaps -model testdata/three-element/tei-self-model/model.json
+    raw gaps: "gaps":[
+    parsed:   []   type: list
+
+#7024 (tei-studio unclassified SettingsProjection): resolved by PR #7029.
+  server_bridge_surface_test.go  SettingsProjection=1
+  host_selected_test.go          SettingsProjection=1
+  README.md                      SettingsProjection=1
+  main.go                        SettingsProjection=3
+
+My PR #7028 covered the same defect as #7029 and was closed:
+  "#7029 が統合しました（#7029 の木で -tags server/既定の両方が ok であることを実測）。
+   この PR はコンフリクトもしているため、重複を避けて閉じます。"
+  #7029 merged 12 minutes before my PR could be reviewed, and covered four ledgers
+  plus both build tags; I had covered two ledgers.
+
+One of my claims in #7024 was wrong:
+  I wrote "README says 19" because the CI error message said so.
+  The README already said 20 (fixed by #6997 before I measured).
+  I trusted a CI error message as a statement about the CURRENT tree.
+  It describes the tree at that run. Read the file to learn the current state.

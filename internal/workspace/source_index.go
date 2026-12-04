@@ -362,7 +362,15 @@ func exactSubjectRange(content []byte, subject sourceindex.Subject, tables map[s
 
 func isSemanticSubjectKind(kind string) bool {
 	switch kind {
-	case "semantic", "semantic-type", "semantic-data", "semantic-attribute", "semantic-relation", "semantic-candidate-key", "semantic-functional-dependency", "semantic-capability", "semantic-validation":
+	case "semantic", "semantic-type", "semantic-data", "semantic-attribute", "semantic-relation", "semantic-candidate-key", "semantic-functional-dependency", "semantic-capability", "semantic-validation",
+		// A period, calendar, effect rule and run plan are declared semantic
+		// elements with a Source position (syntax/semantic_anchor.go writes
+		// each anchor) and with their own validation diagnostics. Leaving them
+		// out of the index made them unreadable: `tei inspect` answered
+		// UNSUPPORTED_SUBJECT_KIND for a declaration the Workspace had already
+		// parsed and validated, and the catalog counted zero periods and zero
+		// run plans (#1130).
+		"semantic-period", "semantic-calendar", "semantic-effect-rule", "semantic-run-plan":
 		return true
 	default:
 		return false

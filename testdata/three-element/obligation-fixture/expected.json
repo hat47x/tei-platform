@@ -1,0 +1,125 @@
+{
+  "schemaVersion": "tei.three-element.obligation-fixture.expected/v0",
+  "about": "Hand-written expectations for testdata/three-element/obligation-fixture/model.json. These were written from the three-element method contract's meaning of an obligation, not from DiscoverObligations' output. Each entry names the declaration the obligation comes from and what a test would establish. 'positiveCases' are rows that satisfy the declarations; 'violations' are rows that violate exactly one declaration.",
+  "obligations": [
+    {
+      "kind": "declared-key-is-unique",
+      "status": "needs-data",
+      "subjectKind": "data",
+      "subjectId": "customer",
+      "detail": "customerId",
+      "claim": "rows of customer are unique on customerId"
+    },
+    {
+      "kind": "declared-key-is-present",
+      "status": "needs-data",
+      "subjectKind": "data",
+      "subjectId": "customer",
+      "detail": "customerId",
+      "claim": "every row of customer has a value for key attribute customerId"
+    },
+    {
+      "kind": "declared-key-is-unique",
+      "status": "needs-data",
+      "subjectKind": "data",
+      "subjectId": "order",
+      "detail": "orderId,customerId",
+      "claim": "rows of order are unique on orderId,customerId"
+    },
+    {
+      "kind": "declared-key-is-present",
+      "status": "needs-data",
+      "subjectKind": "data",
+      "subjectId": "order",
+      "detail": "orderId",
+      "claim": "every row of order has a value for key attribute orderId"
+    },
+    {
+      "kind": "declared-key-is-present",
+      "status": "needs-data",
+      "subjectKind": "data",
+      "subjectId": "order",
+      "detail": "customerId",
+      "claim": "every row of order has a value for key attribute customerId"
+    },
+    {
+      "kind": "declared-relation-resolves",
+      "status": "stated",
+      "subjectKind": "relation",
+      "subjectId": "order-customer",
+      "detail": "customer",
+      "claim": "relation order-customer of order names a declared Data element"
+    },
+    {
+      "kind": "declared-operation-resolves",
+      "status": "stated",
+      "subjectKind": "function",
+      "subjectId": "placeOrder",
+      "detail": "order",
+      "claim": "operation \"C\" of placeOrder names a declared Data element"
+    },
+    {
+      "kind": "declared-operation-resolves",
+      "status": "stated",
+      "subjectKind": "function",
+      "subjectId": "placeOrder",
+      "detail": "customer",
+      "claim": "operation \"R\" of placeOrder names a declared Data element"
+    },
+    {
+      "kind": "declared-activity-function-resolves",
+      "status": "stated",
+      "subjectKind": "business",
+      "subjectId": "desk",
+      "detail": "placeOrder",
+      "claim": "activity enterOrder names a declared Function"
+    },
+    {
+      "kind": "declared-crud-resolves",
+      "status": "stated",
+      "subjectKind": "crud",
+      "subjectId": "crud-place-order",
+      "detail": "placeOrder/order",
+      "claim": "CRUD definition crud-place-order names a declared Function and Data element"
+    }
+  ],
+  "positiveCases": {
+    "customer": [
+      { "customerId": "C-1", "name": "Ada" },
+      { "customerId": "C-2", "name": "Grace" }
+    ],
+    "order": [
+      { "orderId": "O-1", "customerId": "C-1", "quantity": 2 },
+      { "orderId": "O-1", "customerId": "C-2", "quantity": 1 },
+      { "orderId": "O-2", "customerId": "C-1", "quantity": 5 }
+    ]
+  },
+  "violations": [
+    {
+      "id": "customer-key-duplicate",
+      "about": "customer rows share one customerId",
+      "violates": { "kind": "declared-key-is-unique", "subjectId": "customer" },
+      "rows": [
+        { "customerId": "C-1", "name": "Ada" },
+        { "customerId": "C-1", "name": "Grace" }
+      ]
+    },
+    {
+      "id": "customer-key-absent",
+      "about": "a customer row omits its key value",
+      "violates": { "kind": "declared-key-is-present", "subjectId": "customer" },
+      "rows": [
+        { "customerId": null, "name": "Ada" }
+      ]
+    },
+    {
+      "id": "order-composite-key-duplicate",
+      "about": "two order rows share the whole composite key",
+      "violates": { "kind": "declared-key-is-unique", "subjectId": "order" },
+      "rows": [
+        { "orderId": "O-1", "customerId": "C-1", "quantity": 2 },
+        { "orderId": "O-1", "customerId": "C-1", "quantity": 3 }
+      ]
+    }
+  ]
+}

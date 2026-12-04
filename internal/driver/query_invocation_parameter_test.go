@@ -222,3 +222,98 @@ func browseDateWorld(t *testing.T) ir.World {
 	}
 	return w
 }
+
+// A std.decimal input crosses the boundary as its decimal text and reaches the
+// executor unchanged. A float, an exponent or a grouped number is refused
+// before the executor runs, so the database never reads a number other than
+// the one given.
+func TestBrowseQueryBindsADecimalAsItsText(t *testing.T) {
+	declareDecimal := func(t *testing.T) ir.World {
+		w := referenceWorld(t)
+		for i := range w.Queries {
+			if w.Queries[i].ID == "order_entry.recent_orders" {
+				w.Queries[i].Inputs = []query.Input{{Name: "from", Type: "std.decimal"}}
+				return w
+			}
+		}
+		t.Fatal("test fixture Query not found")
+		return w
+	}
+	for _, accepted := range []string{"50", "0", "-12.5", "0.1"} {
+		var got any
+		executor := browseQueryExecutorFunc(func(_ context.Context, _ query.EmbeddedSQL, _ application.DatabaseRequirement, params map[string]any) (driver.BrowseQueryResult, error) {
+			got = params["from"]
+			return driver.BrowseQueryResult{Raw: queryresult.RawResult{
+				Columns: []string{"order_id", "customer_id", "ordered_at", "status", "total_amount"},
+			}}, nil
+		})
+		if _, err := driver.NewResolver(declareDecimal(t)).ExecuteBrowseQuery(
+			context.Background(), "order_entry", "order_entry.recent_orders", executor, map[string]any{"from": accepted},
+		); err != nil {
+			t.Fatalf("%q was refused: %v", accepted, err)
+		}
+		if got != accepted {
+			t.Fatalf("%q reached the executor as %#v", accepted, got)
+		}
+	}
+	for _, refused := range []any{0.1, int64(50), "1e3", "1,000", " 50", "50.", ".5", ""} {
+		calls := 0
+		executor := browseQueryExecutorFunc(func(context.Context, query.EmbeddedSQL, application.DatabaseRequirement, map[string]any) (driver.BrowseQueryResult, error) {
+			calls++
+			return driver.BrowseQueryResult{}, nil
+		})
+		_, err := driver.NewResolver(declareDecimal(t)).ExecuteBrowseQuery(
+			context.Background(), "order_entry", "order_entry.recent_orders", executor, map[string]any{"from": refused},
+		)
+		if err == nil || !strings.Contains(err.Error(), "decimal text") || calls != 0 {
+			t.Fatalf("%#v: err=%v calls=%d", refused, err, calls)
+		}
+	}
+}
+
+// A whole-number input reaches the executor as the int64 the CLI parsed from
+// -input. Every other representation is refused before the executor runs:
+// numeric text, a float, and other Go integer kinds are not converted.
+func TestBrowseQueryBindsAnIntegerAsInt64(t *testing.T) {
+	declareInteger := func(t *testing.T) ir.World {
+		w := referenceWorld(t)
+		for i := range w.Queries {
+			if w.Queries[i].ID == "order_entry.recent_orders" {
+				w.Queries[i].Inputs = []query.Input{{Name: "from", Type: "std.integer"}}
+				return w
+			}
+		}
+		t.Fatal("test fixture Query not found")
+		return w
+	}
+	for _, accepted := range []int64{50, 0, -12} {
+		var got any
+		executor := browseQueryExecutorFunc(func(_ context.Context, _ query.EmbeddedSQL, _ application.DatabaseRequirement, params map[string]any) (driver.BrowseQueryResult, error) {
+			got = params["from"]
+			return driver.BrowseQueryResult{Raw: queryresult.RawResult{
+				Columns: []string{"order_id", "customer_id", "ordered_at", "status", "total_amount"},
+			}}, nil
+		})
+		if _, err := driver.NewResolver(declareInteger(t)).ExecuteBrowseQuery(
+			context.Background(), "order_entry", "order_entry.recent_orders", executor, map[string]any{"from": accepted},
+		); err != nil {
+			t.Fatalf("%d was refused: %v", accepted, err)
+		}
+		if got != accepted {
+			t.Fatalf("%d reached the executor as %#v", accepted, got)
+		}
+	}
+	for _, refused := range []any{"50", 50.0, 50, int32(50), uint64(50)} {
+		calls := 0
+		executor := browseQueryExecutorFunc(func(context.Context, query.EmbeddedSQL, application.DatabaseRequirement, map[string]any) (driver.BrowseQueryResult, error) {
+			calls++
+			return driver.BrowseQueryResult{}, nil
+		})
+		_, err := driver.NewResolver(declareInteger(t)).ExecuteBrowseQuery(
+			context.Background(), "order_entry", "order_entry.recent_orders", executor, map[string]any{"from": refused},
+		)
+		if err == nil || !strings.Contains(err.Error(), "(int64)") || calls != 0 {
+			t.Fatalf("%#v: err=%v calls=%d", refused, err, calls)
+		}
+	}
+}
