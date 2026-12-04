@@ -1590,7 +1590,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **自己記述が型の欄を「記述し忘れる」ことも検出する** | 型にある JSON 欄を Data 要素が記述しないこと（#6676 の検査を広げた回。`omitempty` の検査は「記述済みの欄」しか見ないので、欄ごと書き忘れた場合を見落としていた。`contradictoryCrudDefinitions`・`opposingCrudPairs`・`unknownDependencies`・`sameNameConflicts`・`CandidateSet.notes`・各要素型の `description`/`authorityLimits`/`attributes`/`relations` が実際に応答へ出るのに記述されていなかった） |
 | 登録した型がすべて記述され、1型を2 Data が記述しない | 記述漏れと重複記述（PR #6317） |
 | 応答に入れ子で現れる型（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`）が記述される | **外側の型だけ書いて中身を書かない**こと（PR #6333） |
-| `okScope` が4値の閉集合（`okScopes`）で、全値が package 定数 | **散文の文字列を5箇所に書き分ける**こと。`ok` だけを読む Consumer に意味の限定が届かない |
+| `okScope` が5値の閉集合（`okScopes`）で、全値が package 定数（`merge-proposed-only` は `merge` の追加に伴う） | **散文の文字列を5箇所に書き分ける**こと。`ok` だけを読む Consumer に意味の限定が届かない |
 | 導出される辺を宣言しているのに属性が食い違うとき、宣言値と導出値を警告で並記する | **宣言が黙って捨てられる**こと（PR #6548） |
 | 各サブコマンドが、**自分の応答に出す要素型を Read と宣言する** | 応答に載る型を宣言しないこと。`validate` は `notCoveredReason` を宣言していたが `diagnosticDeclaration` を宣言していなかった |
 | モデル文書の構成型（7つ）は個別に Read と宣言せず、それ以外の Data は必ず読者を持つ | **読者の無い型の増殖**と、構成型への重複宣言（`threeElementModel` を読むことが構成型を含む） |
@@ -1625,7 +1625,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **語彙が3つ開いていた** | `DataAttribute.Type`（空のみ検査）、`BusinessElement.Role`、`CRUDDefinition.Source`。語彙外の値が `ok=true` のまま派生表へ流れた | #6113 TE-MS-01 → PR #6268 |
 | **診断コードの閉集合が実装より少ない** | `model.go` の `Code:` リテラルは当時35件（現在38件）、到達性表は29件、閉集合宣言は32件。**テストは通っていた**（他テストの文字列言及で repository check が満たされるため） | #6244 → PR #6246 |
 | **自己記述自身が、行われない読取りを宣言** | REA 3関数が `threeElementModel` を Read と書いていたが、実装は `rea-candidates`/`rea-compare` で model を読まない | PR #6273 |
-| **`okScope` が散文の文字列だった** | 4値（`structural-diagnostics-only`・`projection-produced-only`・`model-snapshot-cell-inspected-only`・`comparison-produced-only`）を5箇所に文字列で書き分けていた。改名は手作業で5箇所を探すしかなく、diff だけ値を持たないことも見えなかった。閉集合を package 定数として公開し、`OKScopes()` で読めるようにした。**全値が実際にサブコマンドから発行されること**を独立Expectedで検査する（未発行の値は誰も守らない約束になる） | PR #6400 |
+| **`okScope` が散文の文字列だった** | 5値（`structural-diagnostics-only`・`projection-produced-only`・`model-snapshot-cell-inspected-only`・`comparison-produced-only`・`merge-proposed-only`）を複数箇所に文字列で書き分けていた。改名は手作業で5箇所を探すしかなく、diff だけ値を持たないことも見えなかった。閉集合を package 定数として公開し、`OKScopes()` で読めるようにした。**全値が実際にサブコマンドから発行されること**を独立Expectedで検査する（未発行の値は誰も守らない約束になる） | PR #6400 |
 | **Read 宣言が応答とずれていた** | `validate` は `notCoveredReason`（`notCoveredReasons` の要素型）を Read と宣言していたが、`diagnosticDeclaration`（`diagnostics[]` の要素型）を宣言していなかった。`crud-snapshot` は `crudFactOccurrence`、`crud-cell` は `crudTableRow` を宣言していなかった。**同じ応答の中で、宣言する型と宣言しない型が混在していた**。応答に出す要素型を宣言することを独立Expectedで固定した | PR #6456 |
 
 **教訓**: 「読まれない宣言」を直す作業（#6212・#6217・#6222・#6268）の延長で自己記述を作ったところ、**逆向きの誤り（行われない行為の宣言）** と、**投影の欠落**、**閉集合の数え違い**が出た。自己記述は、実装を読むだけでは見つからない齟齬を見つける装置として機能した。
