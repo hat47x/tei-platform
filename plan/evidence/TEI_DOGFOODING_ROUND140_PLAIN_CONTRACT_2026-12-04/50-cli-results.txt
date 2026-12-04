@@ -1,0 +1,34 @@
+main befd5b209, catalogue went 32 -> 45 commands
+
+Sweep of the 11 newly advertised commands, invoked with no flags:
+
+  settings-sheets              envelope  requires -workspace and does not accept -world
+  messages                     envelope  requires -workspace and does not accept -world
+  graph                        envelope  graph requires -workspace
+  plugin-package-adoption      envelope  requires -package
+  plugin-package-switch        envelope  requires -current and -target
+  plugin-catalog-search        envelope  requires exactly one of -workspace or -world
+  plugin-package-conformance   envelope  requires -package
+  plugin-dependency-closure    envelope  requires -package
+  decide                       exit 1, stdout empty, stderr "decide requires -workspace"
+  decisions                    exit 1, stdout empty, stderr "decisions requires -workspace"
+
+The two that looked wrong:
+
+  $ tei decide -workspace reference/workspace
+    exit 1  stderr "decide requires -operator: the decision to apply, named by its operator"
+  $ tei decisions -workspace reference/workspace
+    exit 0  stdout "no decision table is stated"
+  $ tei decisions -workspace reference/workspace -format json
+    exit 0  {"decisions": []}
+
+The contract says so:
+
+  {Name: "decide",    Output: "text; json when -format json", JSONContract: "plain"}
+  {Name: "decisions", Output: "text; json when -format json", JSONContract: "plain"}
+
+Contract kinds across the catalogue:
+  enveloped 42, plain 2 (decide/decisions), raw 1 (world)
+
+So the two were NOT defects: they follow their advertised contract, and my sweep
+had assumed every command envelopes.
