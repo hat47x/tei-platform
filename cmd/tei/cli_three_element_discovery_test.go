@@ -37,9 +37,13 @@ func subcommandHelpFlagNames(t *testing.T, subcommand string) []string {
 // It is written here from the command's own dispatch so the comparison is
 // between two independent statements, not between a table and itself.
 func dispatchedSubcommandNames() []string {
+	// The list mirrors the switch in cli_three_element.go, which dispatches each
+	// name once. It carried a second copy of diff/impact/merge/review-aggregate and
+	// the rea-* names, so the comparison failed against the (correct) catalogue
+	// (#7095).
 	return []string{
-		"validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell", "cross-reference", "diff", "obligations", "impact", "merge", "review-aggregate", "rea-intake", "rea-candidates", "rea-compare",
-		"diff", "impact", "merge", "review-aggregate", "claims",
+		"validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell", "cross-reference",
+		"diff", "obligations", "impact", "merge", "review-aggregate", "claims",
 		"rea-intake", "rea-candidates", "rea-compare",
 	}
 }
@@ -64,6 +68,20 @@ func TestThreeElementSubcommandsMatchTheDispatch(t *testing.T) {
 		advertised = append(advertised, sub.Name)
 	}
 	if strings.Join(dispatched, "|") != strings.Join(advertised, "|") {
+		// Name any repeat explicitly: a duplicated name in this literal shows up as
+		// a plain mismatch otherwise, and the reader has to diff two lists by eye.
+		seen := map[string]bool{}
+		var repeated []string
+		for _, name := range dispatched {
+			if seen[name] {
+				repeated = append(repeated, name)
+			}
+			seen[name] = true
+		}
+		if len(repeated) > 0 {
+			t.Fatalf("dispatch lists a subcommand more than once: %v\n dispatch:   %v\n advertised: %v",
+				repeated, dispatched, advertised)
+		}
 		t.Fatalf("dispatch and advertisement differ:\n dispatch:   %v\n advertised: %v",
 			dispatched, advertised)
 	}
