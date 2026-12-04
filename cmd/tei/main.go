@@ -310,6 +310,9 @@ func main() {
 	// an empty operation ID would print a contract that reads like "nothing is
 	// declared", so it is a required argument of that command (#1127).
 	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-dialogue/operation-api: derived operation ID")
+	// external-contract reads a file, never a URL: fetching an external API
+	// document is a separate decision from reading one.
+	externalDocumentPath := fs.String("document", "", "external-contract: path to the external API document (read, never fetched)")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
@@ -416,6 +419,20 @@ func main() {
 	parseErr := fs.Parse(os.Args[2:])
 	if errors.Is(parseErr, flag.ErrHelp) {
 		printHelp(os.Stdout, fs, command)
+		return
+	}
+
+	// external-contract reads one external API document without loading a
+	// workspace or a derived World: the document is a file on disk.
+	if command == "external-contract" {
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "external-contract accepts no positional arguments")
+			os.Exit(2)
+		}
+		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -1137,6 +1154,13 @@ func main() {
 		return
 	case "integration-surface":
 		if err := runIntegrationSurfaceCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "external-contract":
+		// Reads a document, so it needs neither a Workspace nor a derived World.
+		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
