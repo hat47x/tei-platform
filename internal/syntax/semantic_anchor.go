@@ -12,6 +12,12 @@ type SubjectAnchor struct {
 	Kind   string
 	ID     string
 	Anchor Anchor
+	// Usage marks a reference to a subject declared elsewhere (for example the
+	// attribute a validation rule reads) rather than the subject's own
+	// declaration. A declaration anchor answers "where is this defined"; a
+	// usage anchor answers "where is it referenced", and a rename needs both.
+	// An anchor with Usage=false is a declaration.
+	Usage bool
 }
 
 type SemanticAnchored struct {
@@ -145,7 +151,12 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if err := expectLexerKind(lx, TokenLBrace, "semantic validation body"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticValidationBody(lx); err != nil {
+			// The body names the attribute and relation the rule reads. Those
+			// tokens are references to subjects declared elsewhere, not new
+			// declarations, so they are recorded as usage anchors. Without them
+			// the Source Index knows where an attribute is declared but not
+			// where it is used, and a rename plan could not list its use sites.
+			if err := semanticValidationBody(lx, id, &anchors); err != nil {
 				return nil, err
 			}
 		case "period":
@@ -456,6 +467,56 @@ func skipSemanticValidationBody(lx *Lexer) error {
 		if _, err := expectLexerIdent(lx, "semantic validation reference"); err != nil {
 			return err
 		}
+	}
+}
+
+// semanticValidationBody walks a validation body and records the attribute and
+// relation tokens as *usage* anchors.
+//
+// A usage anchor has Kind "semantic-attribute" or "semantic-relation" like a
+// declaration anchor, but it is not where the subject is declared: it is one
+// place the rule reads it. The distinction matters to every consumer that asks
+// "where is this identifier used", which is what a rename must answer before it
+// can claim completeness. Recording only declarations made the Source Index
+// answer "declared here" and say nothing about use sites.
+//
+// The body is a closed surface: `attribute <id>` and `relation <id>`, each at
+// most once. The value parser enforces that; this pass mirrors it so the anchor
+// set is read from the same tokens the parser accepted rather than from a
+// second, looser reading.
+func semanticValidationBody(lx *Lexer, ruleID core.CanonicalID, anchors *[]SubjectAnchor) error {
+	seen := map[string]bool{}
+	for {
+		t, err := lx.Next()
+		if err != nil {
+			return err
+		}
+		if t.Kind == TokenRBrace {
+			return nil
+		}
+		if t.Kind == TokenEOF {
+			return fmt.Errorf("unterminated semantic validation body")
+		}
+		if t.Kind != TokenIdent || (t.Text != "attribute" && t.Text != "relation") {
+			return fmt.Errorf("unexpected semantic validation member %q at %d:%d", t.Text, t.Start.Line, t.Start.Column)
+		}
+		if seen[t.Text] {
+			return fmt.Errorf("%s is declared more than once at %d:%d", t.Text, t.Start.Line, t.Start.Column)
+		}
+		seen[t.Text] = true
+		refTok, err := expectLexerIdent(lx, "semantic validation reference")
+		if err != nil {
+			return err
+		}
+		id, err := core.ParseCanonicalID(refTok.Text)
+		if err != nil {
+			return fmt.Errorf("semantic validation %s %s: %w", t.Text, refTok.Text, err)
+		}
+		kind := "semantic-attribute"
+		if t.Text == "relation" {
+			kind = "semantic-relation"
+		}
+		*anchors = append(*anchors, SubjectAnchor{Kind: kind, ID: string(id), Anchor: tokenAnchor(refTok), Usage: true})
 	}
 }
 

@@ -4835,6 +4835,49 @@ docs（`business-system-design-reading-guide.md:366`・`:378`）が「引き継�
 
 **「引き継ぎを開示へ渡す」という信頼境界の5つの穴を実測した回**である。5つすべてが塞がり、かつ **改竄・対象違いは「渡された値」と「期待する値」の両方を名指し**していた。docs と実装が矛盾していないことも確認した。
 
+## 127. 第126ラウンド（2026-12-02）: 古い引き継ぎは捨てられる（第125ラウンドの私の誤りを正す）
+
+第125ラウンドの「境界4: モデルが変わった後の古いhandoff → ok:true（docs の契約通り）」は**誤り**だった。生出力は[第126ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND126_STALE_HANDOFF_IS_ENFORCED_2026-12-02/README.md)にある。
+
+### 誤りの原因（測定ミス）
+
+第125ラウンドの検査は `s.replace('    attribute amount type std.number\n', '', 1)` を使ったが、**この文字列は存在しません。** `semantic/sales/order.tei` の該当行は `attribute total type std.money`。つまり **replace は no-op で、モデルは一度も変わらなかった。** 古くない引き継ぎに `ok:true` を返すのは正しい動作であり、私は「古い引き継ぎが通る」と誤読した。
+
+```text
+$ grep -F '    attribute amount type std.number' semantic/sales/order.tei
+（不一致 — 存在しない）
+```
+
+### 正しい実測
+
+正しくモデルを変えて測り直した:
+
+```text
+fresh handoff                ok=True status=qualified-for-disclosure
+remove one attribute line
+disclose with old handoff    ok=False
+                             builder review disclosure rejects stale handoff:
+                             supplied=sha256:ba17416b...
+                             current=sha256:596ae787...
+fresh handoff after change   ok=True
+```
+
+**「渡された指紋」と「現在の指紋」の両方が名指しされ、古い引き継ぎは拒否される。**
+
+### 訂正した内容
+
+第125ラウンドの README・plan・evidence index の「境界4」を、この実測結果に置き換えた。docs（`:366`）の「引き継ぎの照合値も開示内容の最新性を証明しない」は**開示結果の指紋の使い方**についてであり、*入力*の引き継ぎが古いかどうかの検査とは別である。私はこの2つを混同した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.1-terra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**自分の誤った測定を、後続ラウンドで自力で見つけて正した回**である。同じセッションで4回目の測定ミスであり、**共通の教訓は「変更が実際に起きたことを、変更後の証拠で確認する」**である。今回は `grep -F` で置換対象の存在を確認することで原因を特定した。
+
+**第125ラウンドの「5つの境界すべて成立」という結論自体は、この訂正によってより強くなった。** 境界4も正しく塞がっていた。
+
 ## 128. 第127ラウンド（2026-12-02）: `recipes` の契約行不足・`stock-ledger` の例一覧不足・`implementationForm` の同名衝突を直した
 
 第126ラウンドの docs PR（#6632）の CI が `repository-health` で失敗した。**docs のみの PR が Go の失敗で落ちる**ため、原因を追った。生出力は[第127ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND127_INDEX_AND_DUPLICATE_NAME_2026-12-02/README.md)にある。
@@ -5105,3 +5148,176 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **前ラウンドの NOT RUN を埋めたら、その先に欠陥が出た回**である。「照合値が両方向に動く」ことは確認できたが、**「照合値が何を証明するか」は別の問いだった。** 形式が正しいことと、内容が意図を満たすことは違う。
 
 **前ラウンドで「ok:true は成功とは限らない」を学んだ直後に、「照合値が一致することは新鮮とは限らない」を学んだ。** 同じ形の誤りである。
+
+## 134. 第133ラウンド（2026-12-02）: review-plan がモデルの validate 失敗を unresolved として名指しするようになった
+
+[#6713](https://github.com/hat47x/tei-platform/issues/6713)（前ラウンドで起票）を**同セッション内で実装解消**した。生出力は[第133ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND133_REVIEW_PLAN_VALIDATION_FIXED_2026-12-02/README.md)にある。
+
+### 修正
+
+**(1) `Context` に validation の要約を載せる** — `Validation *ValidationSummary`（`errorCount` と `codes`）。`Build` が `validation.Validate(w)`（**CLIの `validate` と同じ関数**）を呼び、error があれば記録する。**warning は載せない**（subject を使えなくしないし、件数が無関係な理由で動く）。
+
+**(2) 計画がそれを `unresolved` へ畳む**:
+
+```go
+if ctx.Validation != nil && ctx.Validation.ErrorCount > 0 {
+    unresolved = append(unresolved, "model-validation-has-errors")
+}
+```
+
+**既存の停止規則 `stop-when-required-evidence-or-authority-is-unresolved` がそのまま効く**ように、新しい語を既存の `unresolved` の仕組みへ入れた。**新しい停止規則を足していない。**
+
+### 実測（修正後）
+
+| 対象 | 結果 |
+| --- | --- |
+| 壊れたモデルの計画 | `unresolved=["model-validation-has-errors"]`・`fp=sha256:44c18600...` |
+| **古いピン** | **exit=1**・`mismatch: expected=sha256:36d7178b... current=sha256:44c18600...`（**前ラウンドでは exit=0 で通っていた**） |
+| `knowledge-context` | `validation={"errorCount": 5, "codes": [...5件...]}` |
+| 健全なモデル | `validation` 欄なし・`unresolved: null`・`fp=sha256:36d7178b...`（**既存の証拠と比較できる**） |
+
+### 既存の設計と衝突しないことの確認
+
+既存試験 `TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` は「**知識の内容が変わっても照合値は動かない**」ことを固定しつつ、「**`unresolved` の語が変われば照合値が動く**」ことも固定している。**今回の修正は、まさにその認められた経路（`unresolved` の語）を使っている。** 知識の内容を照合値へ混ぜていない。
+
+### 変異試験
+
+| # | 変えた箇所 | 結果 |
+| --- | --- | --- |
+| M1 | validation を `unresolved` へ畳まない（**出荷時の状態**） | **FAIL** |
+| M2 | `ErrorCount == 0` でも畳む | **FAIL** |
+
+併せて `internal/knowledgecontext/builder_review_validation_test.go`（3ケース）を追加した。
+
+### NOT RUN
+
+- `knowledge-review-handoff` / `disclose` がこの新しい `unresolved` をどう扱うか（**未検証**。handoff は `qualified-for-disclosure` を要求するので、壊れたモデルでは handoff が作れなくなる可能性がある。**次ラウンドで確認する**）。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
+
+**「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**
+
+## 136. 第135ラウンド（2026-12-03）: 自分を赤くした2つのチェックは、どちらも main で赤い
+
+PR [#6781](https://github.com/hat47x/tei-platform/pull/6781) が赤い。**自分の変更を疑う前に、main が同じように赤いかを測った。** 生出力は[第135ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND135_RED_CHECKS_ARE_MAIN_2026-12-03/README.md)にある。
+
+### 赤いチェック1: `repository-health` — 私の変更に由来するが改善
+
+```text
+diagnostic_code_coverage_test.go:75: SAVE_PG_DELETE_ON_CREATE has no test that mentions it
+... 13件
+```
+
+**clean main `1c08f220a` で 28件、PR head で 13件。** このチェックは**main でも赤く**、私の PR は 28 → 13 に減らしたが 0 にはできていない。**許可リストのラチェットが上限5を強制し main は既に5件のため、13件を追記して緑にすることは構造的にできない。**
+
+### 赤いチェック2: `postgres-suites` — 私の変更とは無関係、main で赤い
+
+```text
+$ gh run list --workflow tei-postgres-unrun-suites-ci.yml --limit 12
+    failure      fix/saveunit-diagnostic-codes
+    failure      main
+    failure      main
+```
+
+**main の run が2件とも `failure`。** 私のブランチの `failure` はその並びに含まれるだけである。
+
+この workflow の「SKIPとFAILの検証」ステップは、**実 PostgreSQL を要する試験が DSN を与えたのに SKIP した**場合と **FAIL した**場合に落とす。**main で赤いということは、この門が main の時点で既に鳴っている**ということである。私の追加試験は**DB を一切使わない**ので、この門には触れない。
+
+### 重複作業の発見
+
+並行セッションが同じ問題に着手していた。
+
+| PR | 減らした量 |
+| --- | --- |
+| [#6800](https://github.com/hat47x/tei-platform/pull/6800) | 28 → 26（2件） |
+| **[#6781](https://github.com/hat47x/tei-platform/pull/6781)（本ラウンドの作業）** | **28 → 13（15件）** |
+
+**両方とも許可リストは増やしていない。** 両 PR に相互参照のコメントを残した。
+
+### #6713 の解消を確認して close
+
+前ラウンドの PR [#6740](https://github.com/hat47x/tei-platform/pull/6740) が **merge `6c0b4a99c` で統合済み**。main で `builder_review.go` の fold・`context.go` の Context field・試験ファイル・証拠・計画 §134 のすべてを確認し、[#6713](https://github.com/hat47x/tei-platform/issues/6713) を close した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「自分の PR が赤いとき、まず main が赤いかを見る」を実行した回**である。**2つの赤のうち1つは私の変更に由来するが改善であり、もう1つは main 由来で私の変更とは無関係**だった。
+
+**「赤い＝自分のせい」と決め込むと、main の不備を直す代わりに自分の変更を歪めることになる。** 逆に「赤い＝main のせい」と決め込むと、28 → 13 の改善を緑と偽ることになる。**両方を実測で切り分けた。**
+
+
+## 137. 第136ラウンド（2026-12-03）: 「宣言されている」を確かめる試験は「到達できる」を保証しない（変異試験で証明）
+
+3つのセッションが同じ `SAVE_PG_*` 未被覆問題（[#6758](https://github.com/hat47x/tei-platform/issues/6758)）に着手していた。[#6804](https://github.com/hat47x/tei-platform/pull/6804) が「試験を足して緑にする」と主張していたため、**その試験が実際に何を保証するかを変異試験で測った。** 生出力は[第136ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND136_TAUTOLOGICAL_CODE_TEST_2026-12-03/README.md)にある。
+
+### #6804 の試験
+
+```go
+source, err := os.ReadFile("postgres.go")
+declared := string(source)
+for _, code := range []string{"SAVE_PG_DECIMAL_WIDTH", ...28件...} {
+    if !strings.Contains(declared, `"`+code+`"`) { t.Errorf(...) }
+}
+```
+
+**`postgres.go` をテキストとして読み、リテラルが在るかを `strings.Contains` で見る。** 到達可能性は見ていない。
+
+### 変異試験の結果
+
+| 変異 | 内容 | #6804 の試験 |
+| --- | --- | --- |
+| **M1** | リテラルごと消す（`NO_DATA` の return を別コードへ） | **FAIL**（捉える） |
+| **M2** | **リテラルは残し、分岐を死にする**（`if false && ...`） | **PASS**（**捉えない**） |
+
+M2 の実測:
+
+```text
+literal still present: 1
+$ go test ./internal/saveunit -run TestPostgresDiagnosticCodesAreDeclared -count=1
+ok  	tei/internal/saveunit	0.007s
+```
+
+**放出できないコードを「宣言されている」と認める。**
+
+### 何が問題か
+
+`tools/repository-plan-check` の当該テストのコメント:
+
+> A diagnostic code is a contract: a caller branches on it, and a reader treats it as something that can be returned. **A code that no test mentions cannot be shown to be reachable**, and the run-time value then means less than its name suggests (#4032).
+
+**求められているのは「到達できる」ことであり、#6804 が確かめるのは「テキストに在る」ことである。** #6804 の PR 本文も「各コードが実際に到達可能かは検証していません」と自認している。**その自認は正直である。問題は、緑になったことで #6758 が閉じられ「到達可能性は未検証」という事実が消えることにある。**
+
+### #6781 との比較
+
+| PR | 手法 | M2 で落ちるか |
+| --- | --- | --- |
+| #6804 | テキスト検索 | **落ちない** |
+| #6781 | 15コードは**実際に呼ぶ**、残り13件は実DBが要り**ラチェット上限5で許可リストに入れられない** | 15コードは落ちる |
+
+**#6781 は 28 → 13 で緑にならない。** それは弱さではなく、**緑にならないことを明示する**という主張である。
+
+### 両 PR に実測を残し、選択肢を3つ提示
+
+- [#6804 へのコメント](https://github.com/hat47x/tei-platform/pull/6804#issuecomment-7360419423)
+- [#6781 へのコメント](https://github.com/hat47x/tei-platform/pull/6781#issuecomment-7360420202)
+
+**(a) #6804 を採りテストの意味を「宣言されている」へ弱める**、**(b) #6781 を採り main は赤いまま**、**(c) #6804 を採ったうえで #6758 を「到達可能性は未検証」として開いたまま残す**。**(c) を推した。**
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「緑になる試験」が「何を保証するか」を変異試験で確かめた回**である。**M1（削除）は捉えるが M2（到達不能化）は捉えない**という非対称を実測で示した。
+
+**緑は主張である。** 「緑になった」と「保証したいことが保証された」は別であり、**その差は変異試験でしか見えない。** 私は #6804 の honest な「未確認」節を評価しつつ、**緑によってその但し書きが消えること**を問題として指摘した。

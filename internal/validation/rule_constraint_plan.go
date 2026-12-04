@@ -26,6 +26,9 @@ type RuleConstraintPlan struct {
 	Table      string             `json:"table"`
 	Attributes []core.CanonicalID `json:"attributes"`
 	Columns    []string           `json:"columns,omitempty"`
+	// ScopeAttributes are the parent-key attributes that Relation Storage keeps
+	// for the rule's relation in this table. A proposal puts their columns first.
+	ScopeAttributes []core.CanonicalID `json:"scopeAttributes,omitempty"`
 	// Status is enforced, proposed, or blocked. Proposed is a suggestion, not a
 	// change to the World or the database.
 	Status string `json:"status"`
@@ -107,14 +110,22 @@ func PlanRulePhysicalEnforcement(w ir.World) RuleConstraintPlanTable {
 				Database: mapping.Database, Mapping: mapping.ID, Table: mapping.Table,
 				Attributes: attributes,
 			}
-			if constraintCovers(mapping, ruleAttributeSet(rule)) {
+			scope := relationScope(mapping, rule.Relation)
+			if constraintCovers(mapping, ruleAttributeSet(rule), scope) {
 				plan.Status = "enforced"
-				plan.Reason = "a physical unique constraint or unique index covers exactly the rule attributes"
+				plan.Reason = "a physical unique constraint or unique index covers exactly the rule attributes, alone or with the parent key Relation Storage keeps for the relation"
 				plan.Columns = storedColumnsInOrder(mapping, attributes)
 				out.Plans = append(out.Plans, plan)
 				continue
 			}
+			// A relation-unique rule holds within one parent. When this table
+			// stores the parent key (Relation Storage), the proposal leads with
+			// it: unique over the rule columns alone would also refuse the same
+			// value under two different parents, which the rule allows.
+			scopeColumns, scopeAttributes := scopeColumnsForProposal(mapping, rule.Relation, scope)
 			columns, blocked := columnsForProposal(mapping, attributes)
+			columns = append(scopeColumns, columns...)
+			plan.ScopeAttributes = scopeAttributes
 			plan.Columns = columns
 			if blocked != "" {
 				plan.Status = "blocked"
@@ -125,6 +136,9 @@ func PlanRulePhysicalEnforcement(w ir.World) RuleConstraintPlanTable {
 			plan.Status = "proposed"
 			plan.SuggestedName = suggestedConstraintName(mapping.Table, columns)
 			plan.Reason = "all rule attributes are stored as required columns; the database owner can add a unique constraint over exactly these columns"
+			if len(scopeColumns) > 0 {
+				plan.Reason = "all rule attributes are stored as required columns and Relation Storage keeps the parent key in this table; the database owner can add a unique constraint over the parent key and the rule columns, which is unique within each parent as the rule says"
+			}
 			out.Plans = append(out.Plans, plan)
 		}
 	}
@@ -180,6 +194,25 @@ func columnsForProposal(mapping persistence.Mapping, attributes []core.Canonical
 		columns = append(columns, found.Column)
 	}
 	return columns, ""
+}
+
+// scopeColumnsForProposal returns the parent-key columns, in Relation Storage
+// component order, that a proposal for a relation-unique rule must include.
+func scopeColumnsForProposal(mapping persistence.Mapping, relation core.CanonicalID, scope map[core.CanonicalID]bool) ([]string, []core.CanonicalID) {
+	if len(scope) == 0 {
+		return nil, nil
+	}
+	storage, ok := mapping.RelationStorageByRelation(relation)
+	if !ok {
+		return nil, nil
+	}
+	var columns []string
+	var attributes []core.CanonicalID
+	for _, component := range storage.Components {
+		columns = append(columns, component.Column)
+		attributes = append(attributes, component.SourceAttribute)
+	}
+	return columns, attributes
 }
 
 // suggestedConstraintName is a stable proposal. It is deliberately derived from

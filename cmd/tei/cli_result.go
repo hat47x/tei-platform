@@ -85,6 +85,17 @@ const (
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
 	resultModeInventoryDetail   = "detail"
 	resultModeInventoryDiagnose = "diagnose"
+	// resultModeAdoptionTables, resultModeAdoptionRelations and
+	// resultModeAdoptionStages name the three shapes `adoption-plan -aspect`
+	// selects. They are named constants, not literals at the call site, because
+	// the discovery check requires every advertised mode to be a name the
+	// catalogue and a test can share (#6813).
+	resultModeAdoptionTables    = "tables"
+	resultModeAdoptionRelations = "relations"
+	resultModeAdoptionStages    = "stages"
+	resultModeAdoptionProgress  = "progress"
+	resultModeAdoptionActions   = "next-actions"
+	resultModeAdoptionOverview  = "overview"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
@@ -98,11 +109,14 @@ func isResultEnvelopeCommand(command string) bool {
 	switch command {
 	case "workspace-files", "source-index", "requirements",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan", "run-plan",
+		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
+		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
+		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
-		"rea-evidence", "recipes":
+		"rea-evidence", "recipes", "adoption-plan", "graph",
+		"settings-sheets", "messages":
 		return true
 	}
 	return false

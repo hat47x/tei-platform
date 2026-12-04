@@ -13,6 +13,7 @@ import {
   OPERATION_KINDS,
   WRITE_KINDS,
   describeField,
+  planApplicationScreen,
   planOperationForm,
   planOperationSurface,
 } from "../assets/operation-form.mjs";
@@ -215,6 +216,15 @@ test("surface plan refuses a projection that does not state it is not authority"
   assert.ok(plan.problems.includes("MISSING_AUTHORITY_LIMIT"), plan.problems);
 });
 
+test("surface plan requires an explicitly read-only projection", () => {
+  assert.equal(planOperationSurface(surface()).ok, true);
+  for (const effect of ["write", "", undefined, null]) {
+    const plan = planOperationSurface(surface({effect}));
+    assert.equal(plan.ok, false);
+    assert.ok(plan.problems.includes("SURFACE_CLAIMS_EFFECT"), plan.problems);
+  }
+});
+
 test("surface plan answers an absent surface with a named problem", () => {
   const plan = planOperationSurface(null);
   assert.equal(plan.ok, false);
@@ -384,4 +394,58 @@ test("surface accepts the Go collection kind and rejects unattended collection w
   assert.equal(planOperationSurface(fixture).ok, true);
   const rejected = planOperationSurface({...fixture, operations: [{...operation, autonomy: "unattended"}], summary: {...fixture.summary, unattended: 1}});
   assert.ok(rejected.problems.includes("UNATTENDED_WRITE:roster.save_collection.school.course"));
+});
+
+test("application screen preserves declared placement and rejects inconsistent contracts", () => {
+  const form = createForm();
+  const screen = {
+    effect: "read-only", application: "order_entry",
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: form.target, kind: "maintenance", title: "Order", operations: [{id: form.operation, kind: form.kind, form}]}],
+    unplaced: [{operation: "other", kind: "read", reason: "not derived"}],
+  };
+  const plan = planApplicationScreen(screen);
+  assert.equal(plan.ok, true, plan.problems);
+  assert.equal(plan.screens[0].operations[0].form.fields.length, 5);
+  assert.equal(plan.unplaced[0].reason, "not derived");
+  assert.equal(planApplicationScreen({...screen, screens: []}).ok, true);
+  assert.ok(planApplicationScreen({...screen, effect: "write"}).problems.includes("SCREEN_CLAIMS_EFFECT"));
+  assert.ok(planApplicationScreen({...screen, navigation: [{from: form.operation, to: "missing"}]}).problems.includes("UNPLACED_TRANSITION"));
+  const invalid = structuredClone(screen);
+  invalid.screens[0].operations[0].kind = "update";
+  assert.ok(planApplicationScreen(invalid).problems.includes("PLACEMENT_MISMATCH:" + form.operation));
+});
+
+test("application screen refuses a kind that disagrees with the operations it places", () => {
+  // The composition computes each screen's kind from the operations it places.
+  // A projection that labels a screen differently would tell a reader either
+  // "no write exists here" when one does, or the reverse. The plan restates the
+  // composition's rule and reports the disagreement instead of rendering it.
+  const create = createForm();
+  const list = createForm({kind: "list", operation: "app.list.sales.order", fields: []});
+  const base = {
+    effect: "read-only", application: "app",
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: "sales.order", kind: "maintenance", title: "Order", operations: [
+      {id: list.operation, kind: "list", form: list},
+      {id: create.operation, kind: "create", form: create},
+    ]}],
+    navigation: [], unplaced: [],
+  };
+  // The correct label for a screen holding a create is maintenance.
+  assert.equal(planApplicationScreen(base).ok, true, planApplicationScreen(base).problems);
+  for (const [kind, expected] of [["read-only", "maintenance"], ["collection", "maintenance"], ["record", "maintenance"]]) {
+    const plan = planApplicationScreen({...base, screens: [{...base.screens[0], kind}]});
+    assert.ok(plan.problems.includes("SCREEN_KIND_MISMATCH:sales.order:" + kind + "!=" + expected), plan.problems);
+  }
+  // The rule in both directions: a read-only screen holding only a list must not
+  // be labelled maintenance, and a collection screen must carry the save.
+  const readOnly = {...base, screens: [{target: "sales.order", kind: "read-only", title: "Order", operations: [{id: list.operation, kind: "list", form: list}]}]};
+  assert.equal(planApplicationScreen(readOnly).ok, true);
+  assert.ok(planApplicationScreen({...readOnly, screens: [{...readOnly.screens[0], kind: "maintenance"}]}).problems
+    .includes("SCREEN_KIND_MISMATCH:sales.order:maintenance!=read-only"));
+  // A collection screen is decided by save_collection, not by update.
+  const save = createForm({kind: "save_collection", operation: "app.save_collection.sales.order", target: "sales.order"});
+  assert.ok(planApplicationScreen({...base, screens: [{target: "sales.order", kind: "maintenance", title: "Order", operations: [{id: save.operation, kind: "save_collection", form: save}]}]}).problems
+    .includes("SCREEN_KIND_MISMATCH:sales.order:maintenance!=collection"));
 });

@@ -43,16 +43,21 @@ func TestParsePersistenceCapturesOptionalDecimalWidth(t *testing.T) {
 	}
 }
 
-// A width on a non-decimal type, a scale above the precision, and a malformed
-// suffix are all parse errors. Silently ignoring them would let a Source claim
-// a width the database never receives.
+// A width on a storage type that carries none, a scale above the precision, and
+// a malformed suffix are all parse errors. Silently ignoring them would let a
+// Source claim a width the database never receives.
+//
+// `varchar(12)` used to live in this list. It is now a valid varchar width, so
+// the case moved to varchar_width_test.go; what stays here is a width on a type
+// that genuinely cannot carry one.
 func TestParsePersistenceRejectsInvalidDecimalWidth(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		suffix string
 		want   string
 	}{
-		{"width on varchar", "varchar(12)", "cannot carry decimal precision"},
+		{"width on int64", "int64(12)", "cannot carry a width"},
+		{"width on text", "text(12)", "cannot carry a width"},
 		{"scale above precision", "decimal(3,12)", "decimal scale 12 is outside 0..3"},
 		{"zero precision", "decimal(0,0)", "decimal precision 0 is outside 1..38"},
 		{"precision above bound", "decimal(999,1)", "decimal precision 999 is outside 1..38"},

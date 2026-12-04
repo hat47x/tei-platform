@@ -1,0 +1,11 @@
+persist customer_core.customer {
+    database customer_core
+    semantic change_me.customer
+    table public.customers
+
+    column change_me.customer.customer_id -> customer_id storage varchar required
+    column change_me.customer.name -> name storage varchar required
+    column change_me.customer.email -> email storage varchar optional
+
+    primary-key change_me.customer.customer_id
+}
