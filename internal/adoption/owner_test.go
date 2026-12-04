@@ -251,6 +251,20 @@ func TestEveryHandoffIsFollowableOrNamesItsPrerequisite(t *testing.T) {
 			handoff.Prerequisite.Why == "" {
 			t.Fatalf("%q has an incomplete prerequisite: %+v", handoff.Command, *handoff.Prerequisite)
 		}
+		// A prerequisite that is not reachable from the CLI must say so. Claiming
+		// reachability for a value no command emits sends the caller in a circle,
+		// which is the defect this field was added for. The reverse also holds: a
+		// reachable prerequisite must not describe itself as unreachable, which
+		// would make the caller give up on a path that works.
+		if !handoff.Prerequisite.ReachableFromCLI {
+			if !strings.Contains(handoff.Prerequisite.Why, "no CLI command publishes") {
+				t.Fatalf("%q: prerequisite is unreachable but does not say why: %q",
+					handoff.Command, handoff.Prerequisite.Why)
+			}
+		} else if strings.Contains(handoff.Prerequisite.Why, "cannot be completed from the CLI alone") {
+			t.Fatalf("%q: prerequisite claims reachability but says it cannot be completed: %q",
+				handoff.Command, handoff.Prerequisite.Why)
+		}
 		// The prerequisite must not itself need a prerequisite: two levels of
 		// indirection would leave the caller unable to start.
 		if strings.Contains(handoff.Prerequisite.Command, "candidate-review") {
@@ -282,6 +296,18 @@ func TestReviewHandoffNeedsAFingerprintPrerequisite(t *testing.T) {
 	}
 	if !strings.Contains(handoff.Prerequisite.Produces, "fingerprint") {
 		t.Fatalf("prerequisite produces=%q, want the candidate fingerprint", handoff.Prerequisite.Produces)
+	}
+	// Measured round-trip: `knowledge-context -disclose data-design` emits
+	// businessIdentityCandidates each with a fingerprint, and passing one to the
+	// review command returns mode=review. So the prerequisite IS reachable, and
+	// the handoff must say so rather than sending the caller away from a path
+	// that works. This test used to assert the opposite; the earlier measurement
+	// omitted -disclose and was wrong.
+	if !handoff.Prerequisite.ReachableFromCLI {
+		t.Fatal("prerequisite says the candidate fingerprint is unreachable, but -disclose data-design publishes it")
+	}
+	if !strings.Contains(handoff.Prerequisite.Why, "-disclose data-design") {
+		t.Fatalf("prerequisite does not name the flag that publishes the fingerprint: %q", handoff.Prerequisite.Why)
 	}
 }
 
