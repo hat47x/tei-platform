@@ -79,7 +79,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "from", "to", "direction", "depth", "max-depth", "max-paths"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
-	"decide":        {"workspace", "operator", "values", "format"},
+	"decide":        {"workspace", "operator", "values", "records", "format"},
 	"decisions":     {"workspace", "operator", "format"},
 	"world":         {"workspace", "world"},
 	"requirements":  {"workspace", "world"},
