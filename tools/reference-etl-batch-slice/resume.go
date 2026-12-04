@@ -9,7 +9,7 @@ import (
 
 // ResumeClass is which of the four re-execution classes a Batch belongs to.
 //
-// The design (§9.1, §14 W7) separates them because they have different safe
+// The design (ﾂｧ9.1, ﾂｧ14 W7) separates them because they have different safe
 // answers, and because "the checkpoint exists" is not a safety argument for any
 // of them. A class is a property of what the Batch does, not of how far it got.
 type ResumeClass string
@@ -271,4 +271,46 @@ func joinConditions(conditions []string) string {
 		out += condition
 	}
 	return out
+}
+
+// JournalVersion is the Version a record carries, read from the two revision
+// fields the run log keeps. It returns nil when the record names neither, so a
+// checkpoint written before those fields existed stays "does not say what it
+// read" rather than becoming an empty version that compares equal to an empty
+// expectation.
+//
+// The run log stores the plan and source revisions but not the input digest or
+// the output generation, so those two Version fields are absent here. A caller
+// that needs them compares them itself; this function does not invent them.
+func JournalVersion(record runlog.Record) *Version {
+	if record.PlanRevision == "" && record.SourceRevision == "" {
+		return nil
+	}
+	return &Version{Plan: record.PlanRevision, Source: record.SourceRevision}
+}
+
+// DecideResumeFromJournal reads a run's last record from a journal and decides
+// whether the attempt described by req may start, resume, or must be refused.
+//
+// It is the wiring W7 needs: DecideResume is pure, and this is the one call that
+// turns a journal path into a decision. The request's Recorded* fields are filled
+// from the record, so a caller cannot forget one and accidentally compare against
+// zero values.
+//
+// A journal that cannot be read is an error and not "no checkpoint": treating a
+// read failure as "nothing ran" would start a second attempt over an unknown
+// first one.
+func DecideResumeFromJournal(journal runlog.File, runKey string, req ResumeRequest) (ResumeDecision, error) {
+	last, found, err := journal.Last(runKey)
+	if err != nil {
+		return ResumeDecision{}, fmt.Errorf("read the run log: %w", err)
+	}
+	req.RunKey = runKey
+	req.Found = found
+	req.RecordedRunKey = last.RunKey
+	req.RecordedStatus = last.Status
+	req.RecordedAttempt = last.Attempt
+	req.RecordedFenceEpoch = last.FenceEpoch
+	req.RecordedVersion = JournalVersion(last)
+	return DecideResume(req), nil
 }
