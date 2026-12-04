@@ -85,6 +85,8 @@ jobs:
           set -euo pipefail
           gofmt -d cmd/tei/browse_read_pg_test.go cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_text.go cmd/tei/cli_view_browse_html.go \
+            cmd/tei/cli_view_environment_html.go \
+            cmd/tei/cli_view_read_html_mobile_test.go \
             | tee "$RUNNER_TEMP/browse-read-gofmt.diff"
           test ! -s "$RUNNER_TEMP/browse-read-gofmt.diff"
       - name: 使い捨てデータベースを作成
@@ -102,7 +104,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/browse-read-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$' \
+            -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -116,8 +118,14 @@ jobs:
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
             exit 1
           fi
-          grep -q -- '--- PASS: TestBrowsePatternReadsRealPostgresThroughTheProductCLI' "$log"
-          echo "browse read real-PostgreSQL: PASS"
+          for name in \
+            TestBrowsePatternReadsRealPostgresThroughTheProductCLI \
+            TestBrowseReadHTMLIsReadableAtNarrowWidths \
+            TestHeaderDetailReadHTMLIsReadableAtNarrowWidths \
+            TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash; do
+            grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
+          done
+          echo "browse read real-PostgreSQL and the narrow-width contract: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash

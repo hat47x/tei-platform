@@ -31,11 +31,21 @@ h1{font-size:1.35rem;margin-bottom:.25rem}
 h2{font-size:1.05rem;margin-top:2rem}
 .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.35rem 1.25rem;margin:1rem 0}
 .meta span{color:#666;font-variant-numeric:tabular-nums}
+/* The answers table can be wider than a telephone. The wrapper scrolls it
+   sideways instead of widening the page, so the row key and the coverage
+   statement stay in place while the reader moves along the answers. */
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{width:100%;border-collapse:collapse;margin-top:.75rem}
 th,td{border:1px solid #bbb;padding:.35rem .6rem;text-align:left;vertical-align:top;font-size:.9rem}
 th{background:rgba(127,127,127,.12)}
 tr.answer-satisfied td:first-child{font-weight:600}
 .empty{color:#666;font-style:italic}
+@media (max-width:640px){
+main{padding:1rem .75rem 3rem}
+h1{font-size:1.2rem}
+.meta{grid-template-columns:1fr;gap:.2rem}
+th,td{padding:.3rem .45rem;font-size:.85rem}
+}
 </style>
 </head>
 <body>
@@ -56,23 +66,27 @@ tr.answer-satisfied td:first-child{font-weight:600}
 {{range .Rows}}
 <h3>{{.Key}}</h3>
 {{if .Answers}}
+<div class="scroll">
 <table>
 <thead><tr><th>rule</th><th>answer</th><th>reason</th></tr></thead>
 <tbody>
 {{range .Answers}}<tr class="answer-{{.Class}}"><td>{{.Rule}}</td><td>{{.Answer}}</td><td>{{.Reason}}</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{else}}<p class="empty">この行に答えはない。</p>{{end}}
 {{end}}
 {{else}}<p class="empty">明細の行はない。</p>{{end}}
 {{if .RelationAnswers}}
 <h2>関係全体の答え</h2>
+<div class="scroll">
 <table>
 <thead><tr><th>rule</th><th>answer</th><th>reason</th></tr></thead>
 <tbody>
 {{range .RelationAnswers}}<tr class="answer-{{.Class}}"><td>{{.Rule}}</td><td>{{.Answer}}</td><td>{{.Reason}}</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{end}}
 {{if .NotAsked}}
 <h2>尋ねなかった規則</h2>
