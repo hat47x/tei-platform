@@ -85,6 +85,7 @@ func (o Output) Manifest(writer string) record.Manifest {
 // check is what keeps the record and the files it names in step:
 //
 //   - r must validate and name the same rules as the output trace;
+//   - the emitted files must declare the functions named by the trace;
 //   - every emitted Go file must declare package r.Target.Package, so a
 //     record cannot name a target the output was not written for.
 //
@@ -99,6 +100,9 @@ func (o Output) ManifestFor(r record.InputRecord, writer string) (record.Manifes
 		return record.Manifest{}, err
 	}
 	if err := matchInputRules(r, o.Trace); err != nil {
+		return record.Manifest{}, err
+	}
+	if _, err := o.TraceLines(writer); err != nil {
 		return record.Manifest{}, err
 	}
 	for _, file := range o.Files {
