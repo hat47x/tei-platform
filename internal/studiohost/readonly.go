@@ -205,6 +205,11 @@ type RootServices struct {
 	Catalog    CatalogService
 	Validation ValidationService
 	Inspection InspectionService
+	// Execution is the write service for THIS root. A Host that composes one
+	// adapter per workspace sets it here, so a workspace the Host treats as
+	// read-only supplies none and a write to it is refused for that workspace
+	// alone. When nil, the host-level ReadOnly.Execution is used instead.
+	Execution ExecutionService
 }
 
 // ServiceFactory is called only after the host has resolved an allowlisted ID.
@@ -229,6 +234,10 @@ type ReadOnly struct {
 	// EXECUTION_UNSERVICEABLE instead of pretending a write ran: every Studio
 	// entrance in this package is a read projection, and a write needs a Host
 	// that supplies an adapter for the binding.
+	//
+	// A per-root Execution in RootServices takes precedence over this field, so a
+	// Host that composes one adapter per workspace (or none for a read-only
+	// workspace) is not forced into a single shared writer.
 	Execution ExecutionService
 }
 

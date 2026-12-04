@@ -440,3 +440,44 @@ func dialogueBoundCommandWorld() ir.World {
 	}}
 	return world
 }
+
+// TestTheCLIProjectionDoesNotRequireACapabilityForARead fixes a measured
+// over-refusal: `tei view -pattern roster.class_roster` answers from the granted
+// datasource with no capability at all, because a read resolves a pattern or a
+// Database Contract Query directly. Before this fix the cli channel refused every
+// unbound operation, so on the reference workspace it supported 3 of 25 while
+// http-api supported 15 of 25 — a limitation the CLI does not have.
+func TestTheCLIProjectionDoesNotRequireACapabilityForARead(t *testing.T) {
+	// A read has no binding in the fixture, exactly like a derived read.
+	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.read.sales.customer")
+	if err != nil {
+		t.Fatalf("build the read channel: %v", err)
+	}
+	if channel.Binding != "" {
+		t.Fatalf("the fixture bound a capability to a read: %q", channel.Binding)
+	}
+	var cli ChannelProjection
+	for _, projection := range channel.Projections {
+		if projection.Channel == "cli" {
+			cli = projection
+		}
+	}
+	if cli.Support != "derived" {
+		t.Fatalf("a read needs no capability, but the cli channel refused it: %+v", cli)
+	}
+	if !dialogueContains(cli.Reason, "needs no capability") {
+		t.Fatalf("cli reason %q does not say a read needs no capability", cli.Reason)
+	}
+	// A write with no binding stays unsupported: nothing declared can run it.
+	writeWorld := contractWorld()
+	writeWorld.Semantics[0].Capabilities = nil
+	write, err := BuildDialogueChannel(writeWorld, "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the unbound create channel: %v", err)
+	}
+	for _, projection := range write.Projections {
+		if projection.Channel == "cli" && projection.Support != "unsupported" {
+			t.Fatalf("an unbound write is reported executable: %+v", projection)
+		}
+	}
+}
