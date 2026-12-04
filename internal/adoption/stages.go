@@ -54,6 +54,11 @@ type StageEntry struct {
 	// A caller that sees it should stop re-reading and ask the Owner, because the
 	// gate is a decision rather than an observation.
 	GateNeedsOwnerDecision bool `json:"gateNeedsOwnerDecision"`
+	// GateEvidence names the facts that would close this gate, so a caller knows
+	// what to look for in a later observation. It is a description of the
+	// condition, not a verdict: this report never says a gate is closed, because
+	// the observation it came from is the one where the object was waiting.
+	GateEvidence *GateEvidence `json:"gateEvidence,omitempty"`
 	// Reasons explains the stage in the order it was decided.
 	Reasons []string `json:"reasons"`
 }
@@ -257,6 +262,8 @@ func stageForTable(row TableAdoption) StageEntry {
 		entry.Gate = "an accepted Data and a Persistence Mapping must exist before this table leaves expand"
 		entry.GateKind = GateAcceptedDataAndMapping
 		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
+		evidence := gateEvidenceFor(entry.GateKind)
+		entry.GateEvidence = &evidence
 		entry.Reasons = append(entry.Reasons, "nothing-accepted-claims-this-table")
 	case CoverageMappedWithDrift:
 		entry.Stage = releaseplan.PhaseTransition
@@ -264,6 +271,8 @@ func stageForTable(row TableAdoption) StageEntry {
 		entry.Gate = "the declared and observed columns must be reconciled and the mapping re-read before this table leaves transition"
 		entry.GateKind = GateColumnsReconciled
 		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
+		evidence := gateEvidenceFor(entry.GateKind)
+		entry.GateEvidence = &evidence
 		entry.Reasons = append(entry.Reasons, "declared-and-observed-columns-disagree")
 	case CoverageUnexplained:
 		entry.Stage = releaseplan.PhaseVerify
@@ -275,6 +284,8 @@ func stageForTable(row TableAdoption) StageEntry {
 			entry.Gate = "the Owner must name a business key before this table leaves populate"
 			entry.GateKind = GateAcceptedBusinessKey
 			entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
+			evidence := gateEvidenceFor(entry.GateKind)
+			entry.GateEvidence = &evidence
 			// No catalog read can satisfy this gate; only an Owner decision can.
 			entry.Reasons = append(entry.Reasons, "mapping-complete-but-no-accepted-business-key")
 			return entry
@@ -300,6 +311,8 @@ func stageForRelation(row RelationAdoption) StageEntry {
 		entry.Gate = "an accepted Relation and its relation storage must exist before this relation leaves expand"
 		entry.GateKind = GateAcceptedRelationAndStorage
 		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
+		evidence := gateEvidenceFor(entry.GateKind)
+		entry.GateEvidence = &evidence
 		entry.Reasons = append(entry.Reasons, "physical-foreign-key-only")
 	case RelationStoredNotAccepted:
 		entry.Stage = releaseplan.PhasePopulate
@@ -307,6 +320,8 @@ func stageForRelation(row RelationAdoption) StageEntry {
 		entry.Gate = "an accepted Data must declare this relation before it leaves populate"
 		entry.GateKind = GateAcceptedRelationDeclared
 		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
+		evidence := gateEvidenceFor(entry.GateKind)
+		entry.GateEvidence = &evidence
 		entry.Reasons = append(entry.Reasons, "stored-but-not-declared")
 	case RelationAcceptedNotStored:
 		entry.Stage = releaseplan.PhasePopulate
@@ -314,6 +329,8 @@ func stageForRelation(row RelationAdoption) StageEntry {
 		entry.Gate = "the mapping must store the relation before it leaves populate"
 		entry.GateKind = GateRelationStored
 		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
+		evidence := gateEvidenceFor(entry.GateKind)
+		entry.GateEvidence = &evidence
 		entry.Reasons = append(entry.Reasons, "declared-but-not-stored")
 	case RelationUnexplained:
 		entry.Stage = releaseplan.PhaseVerify
