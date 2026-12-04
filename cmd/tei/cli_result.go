@@ -111,6 +111,7 @@ func isResultEnvelopeCommand(command string) bool {
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
 		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
+		"plugin-package-materialize",
 		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",

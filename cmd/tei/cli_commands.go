@@ -109,6 +109,7 @@ var helperDispatchedCommands = []string{
 	"plugin-catalog-search",
 	"plugin-package-conformance",
 	"plugin-dependency-closure",
+	"plugin-package-materialize",
 }
 
 func init() {

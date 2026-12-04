@@ -108,6 +108,10 @@ type ResolvedBuildReceipt struct {
 	DependencyResolutionFingerprint string                        `json:"dependencyResolutionFingerprint"`
 	SecretRequirementNames          []string                      `json:"secretRequirementNames,omitempty"`
 	Plan                            plugin.BuildPlan              `json:"plan"`
+	// Definition is the parsed plugin declaration the plan was derived from. It
+	// is present for a plugin build and nil for a command build, whose plan is
+	// derived from the package source rather than a declaration.
+	Definition *plugin.Definition `json:"definition,omitempty"`
 }
 
 // AuthorityDerivedCache は、Receiptが編集してよい正本ではないことを示す。
@@ -164,7 +168,13 @@ func Resolve(intent BuildIntent, ctx ResolutionContext) (ResolvedBuildReceipt, e
 	// from the package source itself, because there is no declaration to parse.
 	// The recipe kind says which derivation applies, so a reader is never left to
 	// guess what the value was computed from.
+	//
+	// The parsed declaration is carried on the receipt as well, because a caller
+	// that materializes the artifact needs the exact definition the plan was
+	// derived from. Re-parsing it downstream would be a second parse that could
+	// pick up a different file between the two reads.
 	var definitionFingerprint string
+	var parsedDefinition *plugin.Definition
 	if n.Recipe.Kind == RecipeKindCommand {
 		definitionFingerprint, err = FingerprintJSON(definitionSource)
 		if err != nil {
@@ -182,6 +192,7 @@ func Resolve(intent BuildIntent, ctx ResolutionContext) (ResolvedBuildReceipt, e
 			)
 		}
 		definitionFingerprint = plugin.BuildDefinitionFingerprint(definition)
+		parsedDefinition = &definition
 	}
 
 	if err := ctx.Targets.Check(n.Target, n.Profile); err != nil {
@@ -291,6 +302,7 @@ func Resolve(intent BuildIntent, ctx ResolutionContext) (ResolvedBuildReceipt, e
 		DependencyResolutionFingerprint: dependencyFP,
 		SecretRequirementNames:          secretNames,
 		Plan:                            plan,
+		Definition:                      parsedDefinition,
 	}, nil
 }
 
