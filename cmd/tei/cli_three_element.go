@@ -51,6 +51,10 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return runThreeElementCRUD(args[1:], out)
 	case "crud-snapshot":
 		return runThreeElementCRUDSnapshot(args[1:], out)
+	case "crud-gaps":
+		// The cells that exist are already listed by crud; this reports the
+		// cells a declared reference implies and no CRUD covers.
+		return runThreeElementCRUDGaps(args[1:], out)
 	case "crud-cell":
 		return runThreeElementCRUDCell(args[1:], out)
 	case "cross-reference":
