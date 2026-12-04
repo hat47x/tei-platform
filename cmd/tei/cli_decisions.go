@@ -62,6 +62,13 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 		}
 		return nil
 	}
+	if format == "mermaid" {
+		// The diagram form shows the shape of the model: which decisions exist and
+		// which inputs each reads. It carries no row and no answer, because a
+		// diagram is the structure, not the decision.
+		_, err := fmt.Fprint(out, workspace.RenderDecisionDiagramMarkdown(workspace.BuildDecisionGraph(loaded)))
+		return err
+	}
 	writeDecisionsText(out, report)
 	return nil
 }
@@ -206,8 +213,8 @@ func runDecisionsCommandLine(args []string, out io.Writer) (int, error) {
 	if fs.NArg() != 0 {
 		return 2, fmt.Errorf("decisions: unexpected argument %q", fs.Arg(0))
 	}
-	if *format != "text" && *format != "json" && *format != "markdown" {
-		return 2, fmt.Errorf("decisions: -format is text, json or markdown, not %q", *format)
+	if *format != "text" && *format != "json" && *format != "markdown" && *format != "mermaid" {
+		return 2, fmt.Errorf("decisions: -format is text, json, markdown or mermaid, not %q", *format)
 	}
 	if err := runDecisionsCommand(*workspacePath, *operatorID, *format, out); err != nil {
 		return 1, err
