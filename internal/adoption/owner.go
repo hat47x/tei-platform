@@ -25,6 +25,11 @@ const (
 	// snapshot this plan consumes. It is the handoff for a gap that needs a fresh
 	// observation rather than a decision.
 	commandObservedSchemaRead = "tei db-introspect"
+	// commandKnowledgeContext is the existing context read. The candidate-review
+	// command requires a candidate fingerprint, and this is the surface that
+	// produces one; a handoff to the review without naming this step would not be
+	// followable.
+	commandKnowledgeContext = "tei knowledge-context"
 )
 
 // OwnerCommands returns every command this package can name as an owner, in
@@ -36,6 +41,7 @@ func OwnerCommands() []string {
 		commandKnowledgeDataDesignReview,
 		commandThreeElementReaIntake,
 		commandObservedSchemaRead,
+		commandKnowledgeContext,
 	}
 }
 
@@ -47,7 +53,53 @@ func OwnerCommands() []string {
 // row has one. They are empty for a candidate-only table, whose Data is a
 // projection that does not exist in the World yet: naming it as a subject would
 // send the caller to an id the target command cannot resolve.
+// reviewArgumentsForObject is reviewArguments for a caller that has the object
+// name but not a resolved subject. The stage report names tables by their
+// physical name, so the subject flags are left for the caller to fill: guessing
+// a semantic-data id from a table name would name a subject that may not exist.
+func reviewArgumentsForObject(object string) []HandoffArgument {
+	return append(reviewArguments("", ""),
+		HandoffArgument{
+			Flag:      "-subject-kind",
+			Value:     "semantic-data",
+			ValueFrom: "",
+		})
+}
+
+// reviewArguments lists the flags a review call needs, split into the values this
+// row knows and the one it does not. A caller can concatenate the known ones and
+// read the rest from the prerequisite, instead of re-deriving the whole grammar.
+func reviewArguments(subjectKind, subjectID string) []HandoffArgument {
+	args := []HandoffArgument{
+		{Flag: "-data-design-candidate-kind", Value: "business-identity"},
+	}
+	if subjectKind != "" && subjectID != "" {
+		args = append(args,
+			HandoffArgument{Flag: "-subject-kind", Value: subjectKind},
+			HandoffArgument{Flag: "-subject-id", Value: subjectID})
+	}
+	// The fingerprint is the one value this plan cannot supply; it names where to
+	// read it rather than leaving the caller to guess.
+	return append(args, HandoffArgument{
+		Flag:      "-data-design-candidate-fingerprint",
+		ValueFrom: "knowledge-context -disclose data-design → businessIdentityCandidates[].fingerprint",
+	})
+}
 func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHandoff {
+	// The review command accepts a candidate only by fingerprint. That fingerprint
+	// is published: `tei knowledge-context -disclose data-design` emits
+	// businessIdentityCandidates, each with a fingerprint and an
+	// evidenceRequirementFingerprint, and passing one to the review returns a
+	// review packet. Measured round-trip.
+	//
+	// So the prerequisite is a real step the caller can run, and this row names it
+	// rather than claiming the path does not exist.
+	reviewPrerequisite := &HandoffPrerequisite{
+		Command:          commandKnowledgeContext,
+		Produces:         "-data-design-candidate-fingerprint",
+		Why:              "the review command accepts a candidate only by fingerprint; run knowledge-context with -disclose data-design to read the candidate fingerprints and their evidenceRequirementFingerprint",
+		ReachableFromCLI: true,
+	}
 	switch step {
 	case StepAuthorCandidateKey:
 		return []OwnerHandoff{{
@@ -57,6 +109,9 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 			DoesNotCarry:  "the decision that the structural candidate is the business key; that is the Owner's",
 			SubjectKind:   subjectKind,
 			SubjectID:     subjectID,
+			Prerequisite:  reviewPrerequisite,
+			Followable:    false,
+			Arguments:     reviewArguments(subjectKind, subjectID),
 		}}
 	case StepModelTable:
 		return []OwnerHandoff{
@@ -65,11 +120,15 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 				CandidateKind: "business-identity",
 				Carries:       "the projected candidate Data for an unadopted table, for an Owner to review as a candidate",
 				DoesNotCarry:  "acceptance of the projection; a candidate is evidence, not a decision",
+				Prerequisite:  reviewPrerequisite,
+				Followable:    false,
+				Arguments:     reviewArguments("", ""),
 			},
 			{
 				Command:      commandThreeElementReaIntake,
 				Carries:      "the observation that an unadopted table exists, when the caller has outside evidence to supply alongside it",
 				DoesNotCarry: "any claim that outside evidence describes this table correctly",
+				Followable:   true,
 			},
 		}
 	case StepReconcileMapping:
@@ -77,12 +136,14 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 			Command:      commandObservedSchemaRead,
 			Carries:      "the need for a fresh catalog read, because the declaration and the observation disagree and neither is automatically right",
 			DoesNotCarry: "the decision which side is correct; re-reading is what makes that decidable",
+			Followable:   true,
 		}}
 	case StepMapData:
 		return []OwnerHandoff{{
 			Command:      commandObservedSchemaRead,
 			Carries:      "the accepted Data that has no Persistence Mapping, so the caller can confirm the physical table before writing one",
 			DoesNotCarry: "the Mapping itself; a plan never writes a declaration",
+			Followable:   true,
 		}}
 	}
 	return nil
@@ -92,6 +153,14 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 // steps are separate kinds, so they get their own reading rather than a
 // conversion that would lose which side is missing.
 func ownerForRelationStep(step RelationNextStep) []OwnerHandoff {
+	// The same prerequisite as the table handoff: the review command takes a
+	// candidate by fingerprint, which this plan does not compute.
+	reviewPrerequisite := &HandoffPrerequisite{
+		Command:          commandKnowledgeContext,
+		Produces:         "-data-design-candidate-fingerprint",
+		Why:              "the review command accepts a candidate only by fingerprint; run knowledge-context with -disclose data-design to read the candidate fingerprints and their evidenceRequirementFingerprint",
+		ReachableFromCLI: true,
+	}
 	switch step {
 	case RelationStepDeclareRelation, RelationStepDeclareAndStore:
 		return []OwnerHandoff{{
@@ -99,12 +168,15 @@ func ownerForRelationStep(step RelationNextStep) []OwnerHandoff {
 			CandidateKind: "business-identity",
 			Carries:       "a foreign key the existing system physically enforces but no accepted Relation declares",
 			DoesNotCarry:  "the decision that the physical link is a business relation, or which direction it means",
+			Prerequisite:  reviewPrerequisite,
+			Followable:    false,
 		}}
 	case RelationStepStoreRelation:
 		return []OwnerHandoff{{
 			Command:      commandObservedSchemaRead,
 			Carries:      "an accepted Relation that no Mapping stores, so the caller can confirm the physical columns before adding relation storage",
 			DoesNotCarry: "the relation storage itself",
+			Followable:   true,
 		}}
 	}
 	return nil

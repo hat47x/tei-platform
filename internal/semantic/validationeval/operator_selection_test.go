@@ -473,6 +473,33 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 				"value": {},
 			}, want: validationeval.TriNo},
 		},
+		// tei.presence.some-absent is the existential dual of every-absent:
+		// one row that holds no value is a witness and answers TriYes, and
+		// only reading every row without a witness answers TriNo. The
+		// expectations are the mirror of every-absent's, and the empty
+		// relation answers the opposite, because "some row holds no value"
+		// is refuted by no rows.
+		"tei.presence.some-absent": {
+			{name: "one row holds no value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValueNull}},
+			}, want: validationeval.TriYes},
+			{name: "every row holds a value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValuePresent}},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read, for the same reason a refutation is.
+			{name: "a row that holds no value and a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValueNotFetched}, {State: validationeval.ValueNull}},
+			}, want: validationeval.TriYes},
+			// The empty relation refutes "some row holds no value": there is
+			// no row that could be a witness.
+			{name: "no rows", rows: map[string][]validationeval.PresenceReading{
+				"value": {},
+			}, want: validationeval.TriNo},
+		},
 	}
 	// tei.day.every-not-before decides days through the one value shape section
 	// 8.4 fixes, over the rows of a relation. Its expectations are the rows as

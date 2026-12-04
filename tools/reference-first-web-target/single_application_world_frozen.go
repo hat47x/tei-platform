@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	"tei/internal/ir"
+	"tei/internal/workspace"
 )
 
 // Set only by the builder's -ldflags after it has materialized the normalized
@@ -73,4 +74,16 @@ func loadSingleApplicationWorld(dir, baselineID, baselineRev, targetRev string) 
 		return ir.World{}, fmt.Errorf("frozen World application/B/R/T do not match requested execution")
 	}
 	return snapshot.World, nil
+}
+
+// loadSingleApplicationWorkspace is the frozen build's counterpart of the
+// Workspace loader. A frozen build has no Workspace and therefore no settings
+// sheets, so it returns an empty Result: the caller reports that the deployment
+// check did not run rather than pretending it passed.
+func loadSingleApplicationWorkspace(dir, baselineID, baselineRev, targetRev string) (ir.World, workspace.Result, error) {
+	world, err := loadSingleApplicationWorld(dir, baselineID, baselineRev, targetRev)
+	if err != nil {
+		return ir.World{}, workspace.Result{}, err
+	}
+	return world, workspace.Result{}, nil
 }

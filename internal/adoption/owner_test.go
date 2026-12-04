@@ -1,6 +1,7 @@
 package adoption_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/adoption"
@@ -198,4 +199,178 @@ func handoffFor(t *testing.T, handoffs []adoption.OwnerHandoff, command string) 
 	}
 	t.Fatalf("no handoff for %q in %v", command, handoffs)
 	return adoption.OwnerHandoff{}
+}
+
+// TestEveryHandoffIsFollowableOrNamesItsPrerequisite is the regression case for a
+// real defect: the handoff named `tei knowledge-data-design-candidate-review` as
+// where the work goes, but that command rejects the call without a
+// `-data-design-candidate-fingerprint`, which this package does not compute. A
+// caller following the handoff failed with INVALID_ARGUMENT.
+//
+// The rule now: a handoff either names everything the command needs
+// (Followable), or names the step that produces the rest (Prerequisite). A
+// handoff that is neither is a dead end, which is worse than no handoff.
+func TestEveryHandoffIsFollowableOrNamesItsPrerequisite(t *testing.T) {
+	var handoffs []adoption.OwnerHandoff
+	for _, plan := range []adoption.Plan{
+		adoption.Build(emptyWorld(), schemaWithSingleTable("orders", "id")),
+		adoption.Build(worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+			schemaWithSingleTable("audit_log", "at")),
+		adoption.Build(worldWithMappedData("public_orders", "public.orders", "id"),
+			schemaWithSingleTable("orders", "id", "extra")),
+		adoption.Build(worldWithDataWithoutKey("public_orders"),
+			schemaWithSingleTable("orders", "id")),
+	} {
+		for _, row := range plan.Tables {
+			handoffs = append(handoffs, row.Owner...)
+		}
+	}
+	for _, row := range adoption.BuildRelations(relationWorld(), relationSchema()).Relations {
+		handoffs = append(handoffs, row.Owner...)
+	}
+	for _, action := range adoption.BuildNextActions(
+		adoption.BuildStages(relationWorld(), relationSchema())).Actions {
+		handoffs = append(handoffs, action.Owner...)
+	}
+	if len(handoffs) == 0 {
+		t.Fatal("no handoff was produced by any fixture")
+	}
+	for _, handoff := range handoffs {
+		if handoff.Followable {
+			// A followable handoff must not also name a prerequisite: the caller
+			// can run it as given.
+			if handoff.Prerequisite != nil {
+				t.Fatalf("%q is followable but names a prerequisite", handoff.Command)
+			}
+			continue
+		}
+		if handoff.Prerequisite == nil {
+			t.Fatalf("%q is not followable and names no prerequisite: a dead end", handoff.Command)
+		}
+		if handoff.Prerequisite.Command == "" || handoff.Prerequisite.Produces == "" ||
+			handoff.Prerequisite.Why == "" {
+			t.Fatalf("%q has an incomplete prerequisite: %+v", handoff.Command, *handoff.Prerequisite)
+		}
+		// A prerequisite that is not reachable from the CLI must say so. Claiming
+		// reachability for a value no command emits sends the caller in a circle,
+		// which is the defect this field was added for. The reverse also holds: a
+		// reachable prerequisite must not describe itself as unreachable, which
+		// would make the caller give up on a path that works.
+		if !handoff.Prerequisite.ReachableFromCLI {
+			if !strings.Contains(handoff.Prerequisite.Why, "no CLI command publishes") {
+				t.Fatalf("%q: prerequisite is unreachable but does not say why: %q",
+					handoff.Command, handoff.Prerequisite.Why)
+			}
+		} else if strings.Contains(handoff.Prerequisite.Why, "cannot be completed from the CLI alone") {
+			t.Fatalf("%q: prerequisite claims reachability but says it cannot be completed: %q",
+				handoff.Command, handoff.Prerequisite.Why)
+		}
+		// The prerequisite must not itself need a prerequisite: two levels of
+		// indirection would leave the caller unable to start.
+		if strings.Contains(handoff.Prerequisite.Command, "candidate-review") {
+			t.Fatalf("%q names another review as its prerequisite, which would loop", handoff.Command)
+		}
+	}
+}
+
+// TestReviewHandoffNeedsAFingerprintPrerequisite pins the specific case the
+// defect was about, so the reason survives even if the general rule changes.
+func TestReviewHandoffNeedsAFingerprintPrerequisite(t *testing.T) {
+	plan := adoption.Build(
+		worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+		schemaWithSingleTable("audit_log", "at"),
+	)
+	row := plan.Tables[0]
+	if row.NextStep != adoption.StepAuthorCandidateKey {
+		t.Fatalf("nextStep=%q", row.NextStep)
+	}
+	handoff := handoffFor(t, row.Owner, "tei knowledge-data-design-candidate-review")
+	if handoff.Followable {
+		t.Fatal("review handoff claims to be followable without a fingerprint")
+	}
+	if handoff.Prerequisite == nil {
+		t.Fatal("review handoff names no prerequisite")
+	}
+	if handoff.Prerequisite.Command != "tei knowledge-context" {
+		t.Fatalf("prerequisite command=%q, want tei knowledge-context", handoff.Prerequisite.Command)
+	}
+	if !strings.Contains(handoff.Prerequisite.Produces, "fingerprint") {
+		t.Fatalf("prerequisite produces=%q, want the candidate fingerprint", handoff.Prerequisite.Produces)
+	}
+	// Measured round-trip: `knowledge-context -disclose data-design` emits
+	// businessIdentityCandidates each with a fingerprint, and passing one to the
+	// review command returns mode=review. So the prerequisite IS reachable, and
+	// the handoff must say so rather than sending the caller away from a path
+	// that works. This test used to assert the opposite; the earlier measurement
+	// omitted -disclose and was wrong.
+	if !handoff.Prerequisite.ReachableFromCLI {
+		t.Fatal("prerequisite says the candidate fingerprint is unreachable, but -disclose data-design publishes it")
+	}
+	if !strings.Contains(handoff.Prerequisite.Why, "-disclose data-design") {
+		t.Fatalf("prerequisite does not name the flag that publishes the fingerprint: %q", handoff.Prerequisite.Why)
+	}
+}
+
+// TestEveryOwnerCommandIsDeclared pins that the prerequisite command is declared
+// alongside the others, so a rename is caught in one place.
+func TestEveryOwnerCommandIsDeclared(t *testing.T) {
+	declared := map[string]bool{}
+	for _, command := range adoption.OwnerCommands() {
+		declared[command] = true
+	}
+	// The prerequisite command must be declared too: a handoff that points at an
+	// undeclared command sends the caller nowhere.
+	plan := adoption.Build(
+		worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+		schemaWithSingleTable("audit_log", "at"),
+	)
+	for _, handoff := range plan.Tables[0].Owner {
+		if handoff.Prerequisite == nil {
+			continue
+		}
+		if !declared[handoff.Prerequisite.Command] {
+			t.Fatalf("prerequisite command %q is not in OwnerCommands", handoff.Prerequisite.Command)
+		}
+	}
+}
+
+// TestReviewHandoffNamesEveryArgumentItKnows pins that a caller can build the
+// review invocation without re-deriving its grammar. The handoff used to say
+// only "go run this command"; a caller still had to know which flags the review
+// takes and which value it must fetch first.
+func TestReviewHandoffNamesEveryArgumentItKnows(t *testing.T) {
+	plan := adoption.Build(
+		worldMappedWithoutKey("public_audit_log", "public.audit_log", "at"),
+		schemaWithSingleTable("audit_log", "at"),
+	)
+	row := plan.Tables[0]
+	handoff := handoffFor(t, row.Owner, "tei knowledge-data-design-candidate-review")
+
+	byFlag := map[string]adoption.HandoffArgument{}
+	for _, arg := range handoff.Arguments {
+		if arg.Flag == "" {
+			t.Fatalf("argument with no flag: %+v", arg)
+		}
+		byFlag[arg.Flag] = arg
+	}
+	// The kind is a closed value this row knows.
+	if got := byFlag["-data-design-candidate-kind"].Value; got != "business-identity" {
+		t.Fatalf("candidate kind value=%q, want business-identity", got)
+	}
+	// The subject is observed, so it must be supplied, not left to the caller.
+	if got := byFlag["-subject-kind"].Value; got != "semantic-data" {
+		t.Fatalf("subject-kind=%q", got)
+	}
+	if got := byFlag["-subject-id"].Value; got != string(row.SemanticData) {
+		t.Fatalf("subject-id=%q, want %q", got, row.SemanticData)
+	}
+	// The fingerprint is the one value this row cannot supply. It must name where
+	// to read it rather than carrying a guessed value.
+	fp := byFlag["-data-design-candidate-fingerprint"]
+	if fp.Value != "" {
+		t.Fatalf("fingerprint carries a value the plan cannot know: %q", fp.Value)
+	}
+	if !strings.Contains(fp.ValueFrom, "businessIdentityCandidates") {
+		t.Fatalf("fingerprint does not say where to read it: %q", fp.ValueFrom)
+	}
 }

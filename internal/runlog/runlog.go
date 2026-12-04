@@ -41,6 +41,17 @@ type Record struct {
 	// existed still reads: an absent list means "no step is known to be
 	// unresolved", which is the same thing the old records said.
 	Unresolved []string `json:"unresolved,omitempty"`
+	// PlanRevision is the declaration the attempt ran under, when the caller
+	// recorded one. A resumed attempt must run the same declaration: an
+	// operation added, removed or reordered between attempts makes "continue
+	// after step N" describe a different sequence, and the earlier steps no
+	// longer explain what ran.
+	PlanRevision string `json:"planRevision,omitempty"`
+	// SourceRevision is the Source Index revision the attempt read, when the
+	// caller recorded one. A resumed attempt must read the same source: if the
+	// meaning changed, "resume from the checkpoint" would apply the rest of
+	// the work under rules the earlier steps did not follow.
+	SourceRevision string `json:"sourceRevision,omitempty"`
 }
 
 // RunKey identifies a run: the plan and the values of its key inputs. The
@@ -59,6 +70,18 @@ const (
 	Refuse Action = "refuse"
 )
 
+// Binding is the declaration a caller wants an attempt to run under. A zero
+// value claims nothing, so a caller that does not track revisions keeps the
+// older behaviour: the revision fields are only compared when both the record
+// and the request name one.
+//
+// This is deliberately a claim the caller supplies, not a value this package
+// computes. runlog records runs; it does not read a Workspace.
+type Binding struct {
+	PlanRevision   string
+	SourceRevision string
+}
+
 // Decision is the outcome of applying the rules to the last record.
 type Decision struct {
 	Action     Action `json:"action"`
@@ -72,6 +95,24 @@ type Decision struct {
 // refused otherwise; a finished run is always refused, because repeating it
 // needs a different business key.
 func Decide(resume string, last Record, found bool) Decision {
+	return DecideFor(resume, last, found, Binding{})
+}
+
+// DecideFor is Decide with the declaration the caller wants to run under.
+//
+// A resume is refused when the record and the request disagree about the plan
+// or the source. Continuing would mean "run the rest of a different plan" or
+// "apply the remaining rules to work the earlier attempt did not judge the same
+// way", and neither is what resuming a checkpoint means. Repeating the run with
+// a changed declaration needs a decision about the change, not an automatic
+// restart; that decision is the caller's, and starting over is one of its
+// outcomes, not this function's assumption.
+//
+// An empty revision on either side claims nothing, so an older record (written
+// before these fields existed) still resumes. That is a narrower guarantee than
+// "the declaration did not change", and the Decision reason says so when it
+// applies no check.
+func DecideFor(resume string, last Record, found bool, want Binding) Decision {
 	if !found {
 		return Decision{Action: Start, Attempt: 1, FenceEpoch: 1, Reason: "the run has not started"}
 	}
@@ -80,6 +121,12 @@ func Decide(resume string, last Record, found bool) Decision {
 	}
 	if resume != "checkpoint" {
 		return Decision{Action: Refuse, Reason: "the run is not finished and the plan does not resume from a checkpoint"}
+	}
+	if want.PlanRevision != "" && last.PlanRevision != "" && want.PlanRevision != last.PlanRevision {
+		return Decision{Action: Refuse, Reason: "the run plan changed since the earlier attempt; resuming would continue a different plan"}
+	}
+	if want.SourceRevision != "" && last.SourceRevision != "" && want.SourceRevision != last.SourceRevision {
+		return Decision{Action: Refuse, Reason: "the source changed since the earlier attempt; resuming would apply the rest of the work under different rules"}
 	}
 	return Decision{Action: Resume, Attempt: last.Attempt + 1, FenceEpoch: last.FenceEpoch + 1, Reason: "the run resumes from its checkpoint"}
 }

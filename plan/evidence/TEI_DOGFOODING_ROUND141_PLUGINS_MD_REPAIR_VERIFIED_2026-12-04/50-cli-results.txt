@@ -1,0 +1,32 @@
+main befd5b209
+
+Issue #6948 (docs/plugins.md had U+FFFD): already closed; verified by measurement.
+
+Broken version 6b029b3f3:  U+FFFD=7734, lines with U+FFFD=166
+Repaired version HEAD:      U+FFFD=0,    lines with U+FFFD=0
+                            halfwidth kana=0, CJK=8445, strict UTF-8 decode OK
+Repair commit: d27c8ec94
+
+The issue said 7682 / 164 lines; I measured 7734 / 166 on a different revision
+(the issue measured 5f6c6fd76). The direction of the claim is right.
+
+Observation recorded but NOT filed: docs/plugins.md starts with a UTF-8 BOM.
+
+  first line repr: '\ufeff# プラグインと配布一式'
+  startswith "# ":      False
+  startswith BOM + "# ": True
+
+  docs/*.md with a BOM: 1 of all (only plugins.md)
+
+BOM per version (measured with git show + od):
+  66aa7647d  efbbbf  YES   (healthy, before the mojibake)
+  ea1b8e16e  efbbbf  YES
+  6b029b3f3  efbbbf  YES   (the broken version)
+  d27c8ec94  efbbbf  YES   (the repair)
+  -> the BOM predates the mojibake; the repair did not introduce it.
+
+Impact today: tools/repository-plan-check doc checks pass; no BOM check exists.
+The only consequence is that the H1 does not start with "# ".
+
+Not filed because: pre-existing, no check breaks now, and "a future check might
+break" alone does not justify an issue.

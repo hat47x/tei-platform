@@ -1,0 +1,34 @@
+main 704b14763 (after PR #7063 merged), CLI sha256:38429fef...
+
+(a) #7053 verified on merged main, then closed:
+  tei plugin-version-compatibility -package /nonexistent/x.sb1 -> INPUT_LOAD_FAILED
+  tei model catalog -workspace /nonexistent/ws                -> WORKSPACE_LOAD_FAILED
+Both directions correct.
+
+(b) validate -json, success vs failure:
+
+  success (reference/workspace)
+    exit=0
+    keys: declarationCounts, diagnostics, ok, proposals, schemaVersion,
+          sourceIndexFingerprint, workspace, worldFingerprint
+    ok=True, diagnostics len=4, no error
+
+  failure (/nonexistent/ws)
+    exit=2
+    keys: diagnostics, error, ok, schemaVersion
+    diagnostics: []          <- empty array
+    error code: WORKSPACE_LOAD_FAILED
+
+The same field means "4 diagnostics" on success and "empty" on failure, where the
+empty array is because the check never ran.
+
+Support check:
+  The contract row for validate -workspace -json lists only the success fields
+  (declarationCounts, sourceRootFindings). It does not say diagnostics appears as
+  an empty array on failure, nor that an empty array can mean "not checked".
+  No test pins the failure-case diagnostics shape; cli_validation_test.go:113 only
+  checks len(report.Diagnostics) on the success path.
+
+So the empty array on failure is supported by neither doc nor test.
+
+Filed: https://github.com/hat47x/tei-platform/issues/7082

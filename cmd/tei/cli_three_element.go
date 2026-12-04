@@ -51,12 +51,19 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return runThreeElementCRUD(args[1:], out)
 	case "crud-snapshot":
 		return runThreeElementCRUDSnapshot(args[1:], out)
+	case "crud-gaps":
+		// The cells that exist are already listed by crud; this reports the
+		// cells a declared reference implies and no CRUD covers.
+		return runThreeElementCRUDGaps(args[1:], out)
 	case "crud-cell":
 		return runThreeElementCRUDCell(args[1:], out)
 	case "cross-reference":
 		return runThreeElementCrossReference(args[1:], out)
 	case "diff":
 		return runThreeElementDiff(args[1:], out)
+	case "obligations":
+		// #4134 P0-A: the verification obligations one model states.
+		return runThreeElementObligations(args[1:], out)
 	case "impact":
 		// The package's AnalyzeImpact had no caller at all (#6113, §35.3). This
 		// subcommand projects the declared edges that name one subject.
@@ -64,6 +71,15 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	case "merge":
 		// Three-way merge of two parallel edits against their ancestor.
 		return runThreeElementMerge(args[1:], out)
+	case "history":
+		// Ordered snapshots; one event per identity change between neighbours.
+		return runThreeElementHistory(args[1:], out)
+	case "claims":
+		// Declared edit scopes, checked for overlap before anything is written.
+		return runThreeElementClaims(args[1:], out)
+	case "review-aggregate":
+		// Several reviews of one merge proposal, aggregated without resolving it.
+		return runThreeElementReviewAggregate(args[1:], out)
 	case "rea-intake":
 		// The legacy intake remains independent and fails closed on -before.
 		return runThreeElementReaIntake(args[1:], out)
