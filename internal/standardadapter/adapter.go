@@ -35,6 +35,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -57,15 +58,53 @@ type Dialect interface {
 	IsUniqueViolation(err error) bool
 }
 
-// Outcome vocabulary this adapter can report. They are the declared outcome
-// words the surrounding capability contract carries; an adapter that returns a
-// word outside the declaration would make an undeclared result look accepted.
+// Outcome vocabulary this adapter can report.
+//
+// These words are NOT business meaning the adapter may choose. A capability
+// declares its own outcome vocabulary (`outcome created sales.order`), and
+// capabilityinvoke refuses a result whose word the declaration does not carry.
+// The real reference fixture makes the distinction concrete: its update
+// capability declares `cancelled`, not `updated`. An adapter that hard-coded its
+// own word would therefore fail at the point where it matters most - inside the
+// execution chain - while passing every direct call.
+//
+// So the words below are only defaults. Invoke checks each word against the
+// capability's declaration and refuses when the model states a different one,
+// naming the mismatch instead of emitting a word nothing accepted.
 const (
 	OutcomeCreated   core.LocalName = "created"
 	OutcomeUpdated   core.LocalName = "updated"
 	OutcomeConflict  core.LocalName = "conflict"
 	OutcomeDuplicate core.LocalName = "duplicate"
 )
+
+// Outcomes is the vocabulary a Host configures for this adapter. A deployment
+// whose capability contract names different words sets them here rather than
+// editing the package. An unset field keeps its default.
+type Outcomes struct {
+	Created   core.LocalName
+	Updated   core.LocalName
+	Conflict  core.LocalName
+	Duplicate core.LocalName
+}
+
+// withDefaults fills the unset words with the package defaults, so a Host that
+// only needs to change one word does not have to restate the others.
+func (o Outcomes) withDefaults() Outcomes {
+	if o.Created == "" {
+		o.Created = OutcomeCreated
+	}
+	if o.Updated == "" {
+		o.Updated = OutcomeUpdated
+	}
+	if o.Conflict == "" {
+		o.Conflict = OutcomeConflict
+	}
+	if o.Duplicate == "" {
+		o.Duplicate = OutcomeDuplicate
+	}
+	return o
+}
 
 // Adapter executes one derived write capability against a real database.
 //
@@ -82,6 +121,9 @@ type Adapter struct {
 	// stored more than once. Empty means "the unique mapping for the Data",
 	// and ambiguity is refused rather than guessed.
 	Database core.CanonicalID
+	// OutcomeWords is the vocabulary this deployment's capabilities declare.
+	// Unset words default to the package constants.
+	OutcomeWords Outcomes
 }
 
 // New builds an adapter and fails closed on a missing dependency, so a Host
@@ -116,10 +158,14 @@ func (a *Adapter) Invoke(ctx context.Context, capability core.CanonicalID, input
 	if a == nil || a.Writer == nil || a.Dialect == nil {
 		return capabilityinvoke.BusinessResult{}, errors.New("standard adapter is not composed")
 	}
-	effect, err := a.effectOf(capability)
+	declaration, err := a.declarationOf(capability)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if declaration.Effect == nil {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("capability %s declares no effect; the adapter has nothing to write", capability)
+	}
+	effect := *declaration.Effect
 	mapping, err := a.mappingFor(effect.Data)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -128,12 +174,13 @@ func (a *Adapter) Invoke(ctx context.Context, capability core.CanonicalID, input
 	if !ok || len(values) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("standard adapter needs a map[string]any input for %s", capability)
 	}
+	words := a.OutcomeWords.withDefaults()
 
 	switch effect.Kind {
 	case semantic.DataEffectCreate:
-		return a.create(ctx, capability, mapping, values)
+		return a.create(ctx, declaration, mapping, values, words)
 	case semantic.DataEffectUpdate:
-		return a.update(ctx, capability, mapping, values)
+		return a.update(ctx, declaration, mapping, values, words)
 	default:
 		// delete is a declared effect kind the derivation does not produce
 		// today. Refusing it here is honest: this adapter has no delete
@@ -147,18 +194,95 @@ func (a *Adapter) Invoke(ctx context.Context, capability core.CanonicalID, input
 // there is nothing to write, and guessing create-or-update from the input would
 // invent an intent the model never stated.
 func (a *Adapter) effectOf(capability core.CanonicalID) (semantic.DataEffect, error) {
+	declaration, err := a.declarationOf(capability)
+	if err != nil {
+		return semantic.DataEffect{}, err
+	}
+	if declaration.Effect == nil {
+		return semantic.DataEffect{}, fmt.Errorf("capability %s declares no effect; the adapter has nothing to write", capability)
+	}
+	return *declaration.Effect, nil
+}
+
+// declarationOf returns the Capability a binding names. Resolution is exact: the
+// adapter does not pick the first similarly-named capability, because writing
+// under the wrong declaration would apply an intent nobody stated.
+//
+// It also refuses a capability whose declaration this adapter cannot honour.
+// That check belongs here rather than at the write because a save_collection
+// capability states requirements on the BINDING, and a single-row writer is the
+// wrong binding for it:
+//
+//   - `detailGuard digest` requires the caller to state the digest of the detail
+//     set it read, and the save applies only while that set is unchanged. This
+//     adapter writes one row and never reads a detail set, so it cannot compare
+//     a digest and would silently overwrite a concurrent change.
+//   - `receipt required` requires the binding to carry an operation identity and
+//     a confirmed-result record a later retry can consult. This adapter records
+//     neither, so a retry would resend a write it cannot prove happened.
+//
+// Refusing is the honest answer: the model asked for a guarantee this adapter
+// does not provide. A deployment that needs save_collection supplies a binding
+// that implements those requirements.
+func (a *Adapter) declarationOf(capability core.CanonicalID) (semantic.Capability, error) {
 	for _, namespace := range a.World.Semantics {
 		for _, candidate := range namespace.Capabilities {
 			if candidate.ID != capability {
 				continue
 			}
-			if candidate.Effect == nil {
-				return semantic.DataEffect{}, fmt.Errorf("capability %s declares no effect; the adapter has nothing to write", capability)
+			if candidate.DetailGuard != "" {
+				return semantic.Capability{}, fmt.Errorf(
+					"capability %s declares detailGuard %q, which requires the binding to compare a detail-set digest; this single-row adapter does not read a detail set",
+					candidate.ID, candidate.DetailGuard)
 			}
-			return *candidate.Effect, nil
+			if candidate.Receipt != "" {
+				return semantic.Capability{}, fmt.Errorf(
+					"capability %s declares receipt %q, which requires the binding to record an operation identity and a confirmed result; this adapter records neither",
+					candidate.ID, candidate.Receipt)
+			}
+			return candidate, nil
 		}
 	}
-	return semantic.DataEffect{}, fmt.Errorf("capability %s is not declared in this World", capability)
+	return semantic.Capability{}, fmt.Errorf("capability %s is not declared in this World", capability)
+}
+
+// declaredOutcome picks the word this adapter will answer with, and refuses when
+// the capability does not declare it.
+//
+// This is the check that keeps the adapter from inventing business meaning. The
+// reference fixture is the proof it matters: its update capability declares
+// `cancelled`, while an adapter with a hard-coded vocabulary would answer
+// `updated` and be refused by capabilityinvoke inside the execution chain - the
+// one place a Host cannot recover from. Checking at the adapter makes the
+// mismatch a clear configuration error instead.
+//
+// When the capability declares no outcomes at all, the word is returned
+// unchecked: the surrounding capabilityinvoke still refuses a capability with no
+// result contract, so an undeclared capability cannot silently pass.
+func (a *Adapter) declaredOutcome(declaration semantic.Capability, configured, fallback core.LocalName) (core.LocalName, error) {
+	if configured == "" {
+		configured = fallback
+	}
+	if len(declaration.Outcomes) == 0 {
+		return configured, nil
+	}
+	for _, outcome := range declaration.Outcomes {
+		if outcome.Name == configured {
+			return configured, nil
+		}
+	}
+	return "", fmt.Errorf("capability %s does not declare outcome %q; its declared outcomes are %s (set Outcomes on this adapter or fix the declaration)",
+		declaration.ID, configured, outcomeNames(declaration.Outcomes))
+}
+
+// outcomeNames lists the declared words in declaration order, for a message a
+// reader can act on.
+func outcomeNames(outcomes []semantic.Outcome) string {
+	names := make([]string, 0, len(outcomes))
+	for _, outcome := range outcomes {
+		names = append(names, string(outcome.Name))
+	}
+	return strings.Join(names, ", ")
 }
 
 // mappingFor resolves the unique Persistence Mapping of one Data. When the
@@ -190,7 +314,7 @@ func (a *Adapter) mappingFor(data core.CanonicalID) (persistence.Mapping, error)
 // create inserts one row. The columns are the ones the mapping declares and the
 // input actually carries, in mapping order, so the statement does not depend on
 // map iteration order.
-func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mapping persistence.Mapping, values map[string]any) (capabilityinvoke.BusinessResult, error) {
+func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
@@ -218,16 +342,24 @@ func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mappi
 		if a.Dialect.IsUniqueViolation(err) {
 			// A duplicate key is a declared business outcome, not a failure:
 			// the operation completed and refused the second row.
+			word, wordErr := a.declaredOutcome(declaration, words.Duplicate, OutcomeDuplicate)
+			if wordErr != nil {
+				return capabilityinvoke.BusinessResult{}, wordErr
+			}
 			return capabilityinvoke.BusinessResult{
-				Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-				Outcome: OutcomeDuplicate, Payload: map[string]any{"table": mapping.Table},
+				Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: word, Payload: map[string]any{"table": mapping.Table},
 			}, nil
 		}
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	word, err := a.declaredOutcome(declaration, words.Created, OutcomeCreated)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	return capabilityinvoke.BusinessResult{
-		Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-		Outcome: OutcomeCreated, Payload: map[string]any{"table": mapping.Table, "columns": args},
+		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+		Outcome: word, Payload: map[string]any{"table": mapping.Table, "columns": args},
 	}, nil
 }
 
@@ -237,7 +369,7 @@ func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mappi
 // expected current value - that value too, so a stale caller sees zero affected
 // rows instead of overwriting a change it never read. That is the contract's
 // `concurrency: expected-state` expressed as SQL rather than assumed.
-func (a *Adapter) update(ctx context.Context, capability core.CanonicalID, mapping persistence.Mapping, values map[string]any) (capabilityinvoke.BusinessResult, error) {
+func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
@@ -281,14 +413,22 @@ func (a *Adapter) update(ctx context.Context, capability core.CanonicalID, mappi
 		// Zero rows means the key is gone or the expected value moved. Both are
 		// the caller's stale state, and the outcome names it without guessing
 		// which one the database can prove.
+		word, wordErr := a.declaredOutcome(declaration, words.Conflict, OutcomeConflict)
+		if wordErr != nil {
+			return capabilityinvoke.BusinessResult{}, wordErr
+		}
 		return capabilityinvoke.BusinessResult{
-			Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-			Outcome: OutcomeConflict, Payload: map[string]any{"table": mapping.Table},
+			Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+			Outcome: word, Payload: map[string]any{"table": mapping.Table},
 		}, nil
 	}
+	word, err := a.declaredOutcome(declaration, words.Updated, OutcomeUpdated)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
 	return capabilityinvoke.BusinessResult{
-		Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-		Outcome: OutcomeUpdated, Payload: map[string]any{"table": mapping.Table, "affected": affected},
+		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+		Outcome: word, Payload: map[string]any{"table": mapping.Table, "affected": affected},
 	}, nil
 }
 
