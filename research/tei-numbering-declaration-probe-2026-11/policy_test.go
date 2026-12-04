@@ -92,7 +92,7 @@ func TestResetRestartsAtThePeriodBoundary(t *testing.T) {
 			Rule:   "order-number",
 			Digits: 3,
 			Reset:  testCase.reset,
-			Gaps:   numberingprobe.GapsNotAllowed,
+			Gaps:   numberingprobe.GapsAllowed,
 		})
 		store := numbering.NewMemoryCounterStore()
 		prepared, err := numberingprobe.Prepare(contract, store)
@@ -135,7 +135,7 @@ func TestResetNeverDoesNotRestart(t *testing.T) {
 		Rule:   "order-number",
 		Digits: 3,
 		Reset:  numberingprobe.ResetNever,
-		Gaps:   numberingprobe.GapsNotAllowed,
+		Gaps:   numberingprobe.GapsAllowed,
 	})
 	store := numbering.NewMemoryCounterStore()
 	prepared, err := numberingprobe.Prepare(contract, store)
@@ -173,7 +173,7 @@ func TestDatePartComesFromTheOperationDate(t *testing.T) {
 		Prefix:   "INV-",
 		DatePart: numberingprobe.DatePartMonth,
 		Reset:    numberingprobe.ResetMonthly,
-		Gaps:     numberingprobe.GapsNotAllowed,
+		Gaps:     numberingprobe.GapsAllowed,
 	})
 	store := numbering.NewMemoryCounterStore()
 	prepared, err := numberingprobe.Prepare(contract, store)
@@ -254,7 +254,25 @@ func TestGapAllowedKeepsTheNumberAfterAFailure(t *testing.T) {
 
 // TestGapNotAllowedReleasesTheNumber checks the other side: a business operation
 // that fails returns the counter, so no gap is left when nothing moved in between.
-func TestGapNotAllowedReleasesTheNumber(t *testing.T) {
+func TestPeriodRowSelectionCannotAuthorizeIssuanceOutsideTheBusinessTransaction(t *testing.T) {
+	contract, err := numberingprobe.ResolveUnder(
+		numberingprobe.Declaration{Rule: "order-number", Digits: 3, Reset: numberingprobe.ResetNever, Gaps: numberingprobe.GapsNotAllowed},
+		numberingprobe.StyleSet{Name: "postgres", Counter: numberingprobe.CounterPeriodRow},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := numbering.NewMemoryCounterStore()
+	if _, err := numberingprobe.Prepare(contract, store); err == nil {
+		t.Fatal("accepted an independent store for a no-gap declaration")
+	}
+	attempt := numberingprobe.Prepared{Contract: contract, Store: store}
+	if _, err := attempt.Issue(context.Background(), time.Time{}); err == nil {
+		t.Fatal("issued a number without sharing the caller's transaction")
+	}
+}
+
+func TestCompensationProbeReleasesTheNumberWhenThereIsNoCompetitor(t *testing.T) {
 	contract := mustResolve(t, numberingprobe.Declaration{
 		Rule:   "order-number",
 		Digits: 3,
@@ -262,7 +280,7 @@ func TestGapNotAllowedReleasesTheNumber(t *testing.T) {
 		Gaps:   numberingprobe.GapsNotAllowed,
 	})
 	store := numbering.NewMemoryCounterStore()
-	prepared, err := numberingprobe.Prepare(contract, store)
+	prepared, err := numberingprobe.PrepareCompensationProbe(contract, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +327,7 @@ func TestReleaseRefusesWhenTheCounterMovedOn(t *testing.T) {
 		Gaps:   numberingprobe.GapsNotAllowed,
 	})
 	store := numbering.NewMemoryCounterStore()
-	prepared, err := numberingprobe.Prepare(contract, store)
+	prepared, err := numberingprobe.PrepareCompensationProbe(contract, store)
 	if err != nil {
 		t.Fatal(err)
 	}

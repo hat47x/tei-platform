@@ -4,7 +4,7 @@
 
 ## この試作がすること
 
-- 採番の宣言に**欠番の方針**・**区切り**・**日付部分**を持たせる。欠番の方針と区切りは業務の意味なので必須とし、方式セット（style set）からは補わない（[設計 §10.2.1](../../plan/design/AI_GENERATOR_AUTHORING_STANDARD_2026-11.md)、2026-12-03 採用）。
+- 採番の宣言に**欠番の方針**・**区切り**・**日付部分**を持たせる。欠番の方針と区切りは業務の意味なので必須とし、方式セット（style set）からは補わない（[設計 §10.2.1](../../plan/design/AI_GENERATOR_AUTHORING_STANDARD_2026-11.md)の設計案）。
 - 方式セットはカウンタの実現（`period-row`／`sequence`）だけを選ぶ。業務のトランザクションへ参加できない実現（`sequence`）で `gaps: not-allowed` を宣言すると、解決の時点で未対応として拒否する。
 - 桁あふれを業務拒否（`sequence-exhausted`）として`internal/failure`の`Kind`に載せ、表の値を変えない。
 - 区切りと日付部分を、操作が持つ**業務日付一つ**から作る（時計を読まない）。
@@ -15,7 +15,7 @@
 ## この試作がしないこと
 
 - `internal/numbering`を置き換えない。書式・桁あふれの上限・競合の版検査はそのまま利用します。
-- 実DBの取引に参加しない。`gaps: not-allowed`は補償（書戻し）であって、同一取引への参加ではありません。同一取引で採番表と業務を決めるには、取引へ参加できる`CounterStore`の別実装が必要です。
+- 試作のストアは実DBの取引に参加できないため、`Prepare` は `gaps: not-allowed` の発行を拒否します。方式セットの `period-row` は実現の選択であり、実際の業務取引への参加は別に確かめます。書戻しの限界は明示的な `PrepareCompensationProbe` を使って再現します。
 - 製品API・意味DSL・Workspace形式を変更しない。宣言は試作のGo型であり、`*.tei.md`の構文ではありません。
 - 生成アプリの実採番をしない。`sequence` の実現は解決時の拒否を示すためだけに置き、そこから番号は出しません。業務日付は操作の文脈から受け取ります（設計 §10.2.1）。実DBで業務と同じトランザクションに参加する採番は [`tools/reference-order-confirm-slice/`](../../tools/reference-order-confirm-slice/README.md) が確かめています。
 

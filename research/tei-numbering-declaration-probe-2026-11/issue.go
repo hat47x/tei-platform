@@ -156,16 +156,33 @@ type Prepared struct {
 	// OwnTransaction states whether the counter must be advanced in a transaction
 	// separate from the business operation. It is read from the contract, not chosen
 	// by the caller, so the two cannot disagree.
-	OwnTransaction bool
+	OwnTransaction    bool
+	compensationProbe bool
 }
 
-// Prepare reads the contract and reports the transaction rule the caller must follow.
-//
-// Left implicit, this rule surprises the reader: a number reserved in a separate
-// transaction before the record write leaves a gap when the write fails, and only
-// documentation outside the configuration says so. Here the rule is stated by the declaration and
-// returned as a value the caller branches on before it starts anything.
+// Prepare prepares issuance through the probe's independent counter store.
+// A period-row selection describes a capability of the intended realization;
+// this store cannot prove that it shares the caller's business transaction.
 func Prepare(contract Contract, store numbering.CounterStore) (Prepared, error) {
+	if contract.Gaps != GapsAllowed {
+		return Prepared{}, fmt.Errorf("numbering rule %q: this store cannot issue with gaps %q; gaps: not-allowed requires the business transaction", contract.Rule, contract.Gaps)
+	}
+	return prepare(contract, store, false)
+}
+
+// PrepareCompensationProbe runs the historical write-back experiment for a
+// no-gap declaration. It can leave a gap after a competing issuance.
+func PrepareCompensationProbe(contract Contract, store numbering.CounterStore) (Prepared, error) {
+	if contract.Gaps != GapsNotAllowed {
+		return Prepared{}, fmt.Errorf("numbering rule %q: the compensation experiment needs gaps: not-allowed", contract.Rule)
+	}
+	return prepare(contract, store, true)
+}
+
+func prepare(contract Contract, store numbering.CounterStore, compensationProbe bool) (Prepared, error) {
+	if contract.Realization == CounterSequence {
+		return Prepared{}, fmt.Errorf("numbering rule %q: this probe cannot issue from a sequence", contract.Rule)
+	}
 	if store == nil {
 		return Prepared{}, fmt.Errorf("numbering rule %q: no counter store is configured", contract.Rule)
 	}
@@ -175,7 +192,7 @@ func Prepare(contract Contract, store numbering.CounterStore) (Prepared, error) 
 	if _, err := DatePartText(contract.DatePart, time.Time{}); err != nil {
 		return Prepared{}, fmt.Errorf("numbering rule %q: %w", contract.Rule, err)
 	}
-	return Prepared{Contract: contract, Store: store, OwnTransaction: contract.GapsRequiresOwnTransaction()}, nil
+	return Prepared{Contract: contract, Store: store, OwnTransaction: contract.GapsRequiresOwnTransaction(), compensationProbe: compensationProbe}, nil
 }
 
 // Issue advances the counter by one and returns the number, under the transaction
@@ -188,7 +205,7 @@ func Prepare(contract Contract, store numbering.CounterStore) (Prepared, error) 
 //   - GapsAllowed: the caller finishes with Commit and lets the advanced counter stand.
 //     A rolled back business operation then leaves one consumed number, which is the
 //     gap the declaration says is acceptable.
-//   - GapsNotAllowed: the caller finishes with Commit or calls Release, and Release
+//   - In the explicit compensation experiment the caller finishes with Commit or calls Release, and Release
 //     writes the previous counter back. The write-back is refused when the counter
 //     moved again after the issue, so it never overwrites another caller's number; in
 //     that case the gap the declaration refused remains.
@@ -200,6 +217,12 @@ func Prepare(contract Contract, store numbering.CounterStore) (Prepared, error) 
 // one commit needs a store that joins the transaction, which this package does not
 // provide and does not claim.
 func (p Prepared) Issue(ctx context.Context, businessDate time.Time) (*Issue, error) {
+	if p.Contract.Gaps != GapsAllowed && !(p.Contract.Gaps == GapsNotAllowed && p.compensationProbe) {
+		return nil, fmt.Errorf("numbering rule %q: issue requires the business transaction for gaps %q", p.Contract.Rule, p.Contract.Gaps)
+	}
+	if p.Contract.Realization == CounterSequence {
+		return nil, fmt.Errorf("numbering rule %q: this probe cannot issue from a sequence", p.Contract.Rule)
+	}
 	key, err := p.Contract.StoreKey(businessDate)
 	if err != nil {
 		return nil, err
@@ -254,10 +277,8 @@ func (i *Issue) Commit() error {
 // Release writes the previous counter back, so the caller that could not use the
 // number does not leave a gap.
 //
-// A declaration that does not allow a gap is the only case in which Release is the
-// required path, but the method is available in both: closing a gap the declaration
-// allowed is a caller's choice, and the write-back refuses rather than overwrites a
-// counter that moved on.
+// The write-back refuses to overwrite a counter that moved on. The explicit
+// compensation experiment uses this behavior to observe when a gap remains.
 func (i *Issue) Release(ctx context.Context) error {
 	if i.finished {
 		return fmt.Errorf("numbering rule %q: the issue is already finished", i.rule)
