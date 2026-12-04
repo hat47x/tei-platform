@@ -1,0 +1,4 @@
+pattern stock_ledger.warehouse_movements_list browse {
+    data stock.movement
+    query stock_ledger.warehouse_movements
+}
