@@ -5503,32 +5503,6 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「見つけたものは全部起票する」は規律ではない。** 起票の閾値は「今、誰かが困っているか」または「将来の作業を確実に妨げるか」である。
 **「pending を『失敗が無い』と読んだ」のが誤りだった回**である。前ラウンドは `0 fail` を見て「緑へ向かった」と書いたが、**pending は未確定であって成功ではない。**
 **第131ラウンドで「`ok:true` は成功とは限らない」を学び、第140ラウンドで「形が違う＝欠陥とは限らない」を学び、今回は「pending は成功とは限らない」** —— **同じ形の誤りを3度繰り返している。** 共通する教訓は **「観測した状態が、期待する状態と同じ名前でも中身が違う」**。
-## 146. 第146ラウンド（2026-12-04）: 私の8つの PR を赤くしているのは `tei-studio` の未分類の公開メソッドだった
-前ラウンドで「main の `TestExportedStringConstantsHaveATestOrAnEntry` が解消し、7つの PR から失敗が消えた」と記録した。**その後の CI settle で8つすべてが `repository-health` で失敗したため、原因を測り直した。** 起票: [#7024](https://github.com/hat47x/tei-platform/issues/7024)。生出力は[第146ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND146_STUDIO_BRIDGE_UNCLASSIFIED_2026-12-04/README.md)にある。
-### 実測: 赤の正体は `tei-studio` の3試験
-```text
---- FAIL: TestStudioReadmeBridgeMethodCountMatchesTheService
-    README.md says 19 StudioBridge methods and main.go declares 20
---- FAIL: TestNormalStudioBridgeUsesHostSelectedLocalInspector
-    Studio Bridge exported surface changed
---- FAIL: TestServerBridgeExportedMethodInventoryRequiresReview
-    new Wails Server exported method "SettingsProjection" has no exposure classification
-```
-**`repository-health` の6ステージは PASS。落ちたのは `nested Go modules are declared and verified` の1ステージだけ。**
-### 前ラウンドの記録は誤りだった
-前ラウンドは「失敗が1つも無い」と書いた（`0 fail`）。**その時点では本当に pending だけで失敗が無かった。しかし settle 後に8つすべてが失敗した。pending は「まだ判らない」であって「失敗しない」ではない。**
-### 私の変更とは無関係
-| PR | 変更 |
-| --- | --- |
-| #7005 | `internal/threeelement/crud.go` の1行 |
-| 他7つ | docs のみ |
-**`cmd/tei-studio` を1行も触っていない。**
-### ローカルで再現できない
-`cmd/tei-studio` は入れ子の Go module で、かつ GUI のシステムライブラリを要する（`webkitgtk-6.0`・`gtk4`・`libsoup-3.0`・`gio-unix-2.0` が無い）。**CI の値だけが根拠である。**
-### 起票と帰結
-[#7024](https://github.com/hat47x/tei-platform/issues/7024) に3試験の実測・`SettingsProjection` の未分類・README の数（19 対 20）・提案を書いた。**その後 [#7029](https://github.com/hat47x/tei-platform/pull/7029) が4台帳すべてを緑へ戻し、#7024 は close された**（私の #7028 は重複として close。第147ラウンド）。
-### 位置付け
-**「pending を『失敗が無い』と読んだ」のが誤りだった回**である。**第131ラウンドで「`ok:true` は成功とは限らない」を学び、第140ラウンドで「形が違う＝欠陥とは限らない」を学び、今回は「pending は成功とは限らない」** —— **同じ形の誤りを3度繰り返している。** 共通する教訓は **「観測した状態が、期待する状態と同じ名前でも中身が違う」**。
 ## 147. 第148ラウンド（2026-12-05）: 8つの docs PR の conflict を解消し、その途中で「main の版を採ると自分の本文が消える」ことを実測した
 第147ラウンドで「8つの docs PR が main の51コミットと conflict。次ラウンドで解消する」と記録した。**その解消を実行した。** 生出力は[第148ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND148_CONFLICT_RESOLUTION_LOST_TEXT_2026-12-05/README.md)にある。
 ### 実測: main に載っている私の記録はごく一部
