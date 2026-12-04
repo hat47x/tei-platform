@@ -59,21 +59,32 @@ behaviour, physics, time scale or tick rate, and writes only the path it is told
 | `godot-run-event-stop.jsonl` | `7b0d22c6a8306765b870312834bf16630007a420c5a9de48c08e94f48b3a7177` | stated in the runner (`event_stop`) | 19 ticks, stops on `event` |
 | `godot-run-scheduler-requested.jsonl` | `e25e74bb69a851626e72c82bbdac49e06070bcc1f4e16b3a4b26094038ab1eae` | stated in the runner (`--scheduler-case=requested`) | 0 ticks, stops on `requested` |
 | `godot-run-scheduler-error.jsonl` | `32ee5d1bd169ed810c117952a51a40276ff0c49bc02f85e5eb34528456870823` | stated in the runner (`--scheduler-case=error`) | 0 ticks, stops on `error` |
+| `godot-run-transitions.jsonl` | `0dc2bee90ef41c64dede7e1bd6bc4d6e897a3446325d29bdcaa8a6199805a4a3` | stated in the runner (`--scheduler-case=transitions`) | 4 phase records across one step |
 
-**The last two runs do not go through a scenario.** No scenario can ask the
+**The last three runs do not go through a scenario.** No scenario can ask the
 scheduler to cancel or to advance with nothing pending, so those two stop reasons
-are unreachable through the scenario path. The runner drives `BotStepScheduler`
-directly, the way the game's own scheduler runner does
-(`tests/bot_step_scheduler_runner.gd`):
+are unreachable through the scenario path, and no scenario records the phases a
+step passes through. The runner drives `BotStepScheduler` directly, the way the
+game's own scheduler runner does (`tests/bot_step_scheduler_runner.gd`):
 
 - `requested`: enqueue a step, then call `cancel()`. The scheduler reports
   `"requested"` and runs no ticks.
 - `error`: call `advance()` with no pending step. The scheduler's own guard
   reports `"error"` and runs no ticks.
+- `transitions`: observe the scheduler before a step, after enqueueing, and after
+  the step. This records the phases `paused -> pending -> paused`, with the tick
+  advancing 0 -> 4 and the revision 0 -> 1 -> 2.
 
-Both records carry `"source": "tei_step_observation_runner/scheduler"`, which the
-scenario runs do not, so a reader can tell which path produced a record instead of
-inferring it from the shape.
+**The phase names are the probe's derivation, not the scheduler's words.** The
+scheduler exposes flags (`pending`, `paused`, `completion_pending`), not a state
+name. The probe derives a name from them and **records the flags beside the name**,
+so a reader can disagree with the derivation without needing the original run. The
+derivation is stated in the observation tool, and `TestThePhaseDerivationFollowsFromTheFlags`
+re-checks it from the flags rather than trusting the name.
+
+Both scheduler records carry `"source": "tei_step_observation_runner/scheduler"`,
+which the scenario runs do not, so a reader can tell which path produced a record
+instead of inferring it from the shape.
 
 **With these, the probe holds data for all four stop reasons the scheduler
 accepts** — `outcome`, `event`, `requested`, `error`. That is the record and the

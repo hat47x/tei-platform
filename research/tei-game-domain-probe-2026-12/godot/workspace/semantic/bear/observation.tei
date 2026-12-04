@@ -83,11 +83,41 @@ capability bear.run.record_step {
     effect create bear.step_observation
 }
 
-// One phase of a run, and why it stopped. This is what a run-level record
-// looks like; the probe does not read one from the game today, so no rule is
-// declared over it.
+// The phases the scheduler passes through. The scheduler exposes flags, not a
+// state name; this enumeration is the probe's derivation from those flags, and
+// the derivation is stated in the observation tool:
+//
+//	configured=false              -> unconfigured
+//	completion_pending=true       -> completion-pending
+//	pending=true, paused=true     -> pending
+//	pending=false, paused=true    -> paused
+//	paused=false                  -> advancing
+//
+// A name taken from a derivation is not the game's own word for the state. If
+// the game ever names its phases, this declaration should follow that name, not
+// this one.
+type RunPhaseName from std.code values {
+    "unconfigured"
+    "completion-pending"
+    "pending"
+    "paused"
+    "advancing"
+}
+
+// One observed phase of a run: the derived name, the flags it was derived from,
+// and the stop reason the scheduler reported at that moment.
+//
+// The flags are recorded beside the name so a reader can disagree with the
+// derivation without needing the original run. Without them the name would be an
+// unreviewable claim about what the game was doing.
 data RunPhase {
-    attribute phaseName type std.identifier required immutable
+    attribute order type std.integer required immutable
+    attribute phaseName type bear.run_phase_name required
+    attribute tick type std.integer required
+    attribute revision type std.integer required
+    attribute pending type std.boolean required
+    attribute paused type std.boolean required
+    attribute completionPending type std.boolean required
     attribute stoppedBy type bear.stop_reason
 }
 
