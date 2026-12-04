@@ -1492,6 +1492,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | `dataDataCrossReference.directed` | `bool` + `omitempty` | **キーが丸ごと消える** | キー集合に `directed` が無い |
 | `ValidationReport.diagnostics` | `[]Diagnostic`（omitempty なし） | **キーは在り、値が `null`** | `"diagnostics": null` |
 
+上の `diagnostics: null` は2026-12-02時点の観測である。[#7120](https://github.com/hat47x/tei-platform/pull/7120) の統合後、`validate` の診断が0件の場合はキーが在り、値は `[]` になる。
+
 **モデルには、どちらを意味するかを書く欄が無い。** Consumer にとってこの2つは別物である:
 
 - **キーが無い** — その欄を持たない版の可能性がある（未知の拡張。古い Consumer は気づけない）
