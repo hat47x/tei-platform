@@ -78,21 +78,20 @@ type DerivedOperationRunValue struct {
 // ExecuteDerivedOperation runs the write the derived surface named for one
 // operation of one application.
 //
-// The order of checks is deliberate. An absent ExecutionService is answered
-// before the workspace is loaded, so a Host that composes no writer does not
-// pay for a load and cannot accidentally appear to have tried. Then the
+// The order of checks is deliberate. The workspace allowlist is checked first,
+// because it is the boundary every other entrance also respects. Then the write
+// service is resolved, so a Host that composes no writer does not pay for a
+// workspace load and cannot accidentally appear to have tried. Then the
 // operation must be one the surface derives: a caller cannot reach a capability
 // the screen never showed.
 func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) DerivedOperationRunResponse {
-	if h.Execution == nil {
-		return DerivedOperationRunResponse{Failure: businessRejection(
-			"EXECUTION_UNSERVICEABLE",
-			"this host composes no write execution service; a derived write cannot run here",
-		)}
-	}
 	root, denied := h.workspace(workspaceID)
 	if denied != nil {
 		return DerivedOperationRunResponse{Failure: denied}
+	}
+	service, failure := h.executionFor(root)
+	if failure != nil {
+		return DerivedOperationRunResponse{Failure: failure}
 	}
 	trimmedApplication := strings.TrimSpace(applicationID)
 	trimmedOperation := strings.TrimSpace(operationID)
@@ -145,7 +144,7 @@ func (h *ReadOnly) ExecuteDerivedOperation(workspaceID, applicationID, operation
 		)}
 	}
 
-	result, err := h.Execution.Invoke(
+	result, err := service.Invoke(
 		context.Background(),
 		core.CanonicalID(trimmedApplication),
 		core.CanonicalID(named.Binding),
@@ -185,6 +184,35 @@ func executionFailureFor(err error) *Failure {
 		EffectUnknown: true,
 	}
 	return failure
+}
+
+// executionFor resolves the write service for one trusted root.
+//
+// A per-root service in RootServices takes precedence over the host-level
+// ReadOnly.Execution: a Host that treats one workspace as writable and another
+// as read-only must not have a single composed writer reach the read-only one.
+// When neither is present the entrance answers EXECUTION_UNSERVICEABLE, which is
+// the honest state of a Studio build that was not given a database.
+func (h *ReadOnly) executionFor(root string) (ExecutionService, *Failure) {
+	if h.services != nil {
+		// A factory error is a failure to compose this root, not a refusal of the
+		// write: the Host said it serves this root and then could not. That is a
+		// technical failure, and the effect is known-empty because nothing ran.
+		services, err := h.services(root)
+		if err != nil {
+			return nil, commandFailure("root services could not be composed", "execution-composition", err.Error(), err)
+		}
+		if services.Execution != nil {
+			return services.Execution, nil
+		}
+	}
+	if h.Execution != nil {
+		return h.Execution, nil
+	}
+	return nil, businessRejection(
+		"EXECUTION_UNSERVICEABLE",
+		"this host composes no write execution service; a derived write cannot run here",
+	)
 }
 
 // stringMapToAny widens the string map a renderer can send into the
