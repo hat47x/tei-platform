@@ -1,0 +1,25 @@
+namespace etl
+
+// RateRow is the meaning of one row of the conversion table. The design (§W1)
+// requires the rate table's effective period, source digest and undeclared
+// currencies to be fixed independently of the code, so the table is declared
+// data read through a Data, not a Go literal.
+//
+// The attribute symbols are the rate file's column names, and the role names
+// follow the vocabulary internal/currencyrate already reads
+// (currency-rate-currency / -fiscal-year / -month-sequence / -middle), so this
+// slice reads the same measured rows through the same declaration style instead
+// of inventing a second rate format.
+data RateRow {
+    attribute currency type std.identifier role currency-rate-currency
+    attribute fiscal_year type std.integer role currency-rate-fiscal-year
+    attribute month_sequence type std.integer role currency-rate-month-sequence
+    attribute rate type std.decimal role currency-rate-middle
+    attribute base_currency type std.identifier
+    candidate-key business_period_line {
+        field etl.rate_row.currency
+        field etl.rate_row.fiscal_year
+        field etl.rate_row.month_sequence
+        field etl.rate_row.base_currency
+    }
+}

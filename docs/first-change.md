@@ -6,7 +6,31 @@
 
 ## 用意するもの
 
-Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けで、WindowsではWSLなどの環境で実行する。PowerShell上での実行は未確認である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
+Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。**WindowsのPowerShellからも手順0〜5を実行できるが、`>`による書き出しだけは書き換える必要がある**（私はWindowsの実PostgreSQL 17で手順0〜5を通して確かめた）。
+
+**PowerShellの`>`はUTF-16LEで書く。** そのため手順0の
+
+```powershell
+./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > schema.sql
+```
+
+は、`psql`が読む時点で
+
+```text
+psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
+```
+
+で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。**手順0だけ次の形に置き換える:**
+
+```powershell
+$schema = Join-Path $env:TEMP 'schema.sql'
+$sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
+[System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
+Remove-Item $schema
+```
+
+**`Join-Path $env:TEMP`の一時ファイルは、POSIX側の`mktemp`と同じ役割**である（終了時に消す）。**手順1〜4の`tei`の呼び出しはそのまま動く**（`export`を`$env:NAME = '...'`に置き換え、`$TEI_FIRST_WORKSPACE`を`$env:TEI_FIRST_WORKSPACE`にする）。**手順5の`go run`も同じ形で起動でき、私はHTTP 200と画面の描画まで確かめた。**リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
 
 ```bash
 go build -o tei ./cmd/tei

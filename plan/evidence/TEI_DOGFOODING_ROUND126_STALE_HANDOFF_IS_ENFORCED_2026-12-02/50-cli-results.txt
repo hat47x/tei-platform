@@ -1,0 +1,19 @@
+Round 125's claim:
+  model changed after the handoff -> ok:true "docs の契約通り"
+
+Why it was wrong:
+  the script did s.replace('    attribute amount type std.number\n', '', 1)
+  but order.tei has "    attribute total type std.money" instead.
+  The replace was a NO-OP; the model never changed; the handoff was never stale.
+
+Correct measurement (main 92e13f8e67, CLI sha256:bfafca79...):
+
+  fresh handoff                ok=True status=qualified-for-disclosure
+  remove one attribute line
+  disclose with old handoff    ok=False
+                               builder review disclosure rejects stale handoff:
+                               supplied=sha256:ba17416b...
+                               current=sha256:596ae787...
+  fresh handoff after change   ok=True
+
+So boundary 4 IS enforced, and both fingerprints are named.

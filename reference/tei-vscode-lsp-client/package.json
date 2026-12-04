@@ -1,0 +1,70 @@
+{
+  "name": "tei-readonly-lsp",
+  "displayName": "TEI (read-only language service)",
+  "description": "TEIの読み取り専用Language Serverへ接続し、診断・定義・参照・シンボル・補完をVS Codeで読む",
+  "version": "0.1.0",
+  "publisher": "hat47x",
+  "private": true,
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onLanguage:tei"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "tei",
+        "aliases": [
+          "TEI",
+          "tei"
+        ],
+        "extensions": [
+          ".tei",
+          ".tei.md"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configuration": {
+      "title": "TEI read-only language service",
+      "properties": {
+        "tei.lsp.serverPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "`tei-lsp` 実行ファイルの絶対パス。設定すると `go run` をせずにこれを起動する。"
+        },
+        "tei.lsp.sourceRoot": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "`go run` で起動する場合のリポジトリのチェックアウトの絶対パス。`tei.lsp.serverPath` を設定した場合は不要。"
+        },
+        "tei.lsp.workspace": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "TEI Workspaceの絶対パス。サーバはこのパスを起動時に固定し、ここから外の文書は扱わない。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "test": "node --test extension.test.mjs",
+    "test:editor": "node run-in-editor.mjs",
+    "test:all": "npm run compile && node --test extension.test.mjs && node run-in-editor.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^3.1.0",
+    "typescript": "^5.4.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  }
+}
