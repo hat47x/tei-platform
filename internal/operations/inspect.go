@@ -153,6 +153,12 @@ func inspectSubject(root string, subject sourceindex.Subject) (SubjectInspection
 var InspectionSubjectKinds = []string{
 	"semantic", "semantic-type", "semantic-data", "semantic-attribute", "semantic-relation",
 	"semantic-candidate-key", "semantic-functional-dependency", "semantic-capability", "semantic-validation",
+	// A period, calendar, effect rule and run plan are declared semantic elements
+	// the Workspace parses, anchors and validates. Without them a designer could
+	// declare a closed period, a fiscal calendar, an effect rule or a run plan
+	// and then read none of them back: inspect answered UNSUPPORTED_SUBJECT_KIND
+	// for a declaration validation had just accepted (#1130).
+	"semantic-period", "semantic-calendar", "semantic-effect-rule", "semantic-run-plan",
 	"application", "application-pattern", "query",
 	// The delivery layer. Without these a designer could validate a migration or
 	// a release plan and then have no way to read it back (#4128). A release
@@ -250,6 +256,38 @@ func inspectCanonical(world ir.World, subject sourceindex.Subject) (json.RawMess
 	case "semantic-validation":
 		for _, namespace := range world.Semantics {
 			for _, item := range namespace.Validations {
+				if string(item.ID) == subject.ID {
+					matches = append(matches, item)
+				}
+			}
+		}
+	case "semantic-period":
+		for _, namespace := range world.Semantics {
+			for _, item := range namespace.Periods {
+				if string(item.ID) == subject.ID {
+					matches = append(matches, item)
+				}
+			}
+		}
+	case "semantic-calendar":
+		for _, namespace := range world.Semantics {
+			for _, item := range namespace.Calendars {
+				if string(item.ID) == subject.ID {
+					matches = append(matches, item)
+				}
+			}
+		}
+	case "semantic-effect-rule":
+		for _, namespace := range world.Semantics {
+			for _, item := range namespace.EffectRules {
+				if string(item.ID) == subject.ID {
+					matches = append(matches, item)
+				}
+			}
+		}
+	case "semantic-run-plan":
+		for _, namespace := range world.Semantics {
+			for _, item := range namespace.RunPlans {
 				if string(item.ID) == subject.ID {
 					matches = append(matches, item)
 				}

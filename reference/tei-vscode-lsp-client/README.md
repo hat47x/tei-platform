@@ -44,45 +44,52 @@ code --extensionDevelopmentPath=<このディレクトリ> <Workspace>/semantic/
 
 ## 実測した範囲（E1）
 
-二つの検査を、実在の `code`（1.148.0）バイナリに対して実行します。
+三つの検査を、実在のエディタに対して実行します。
 
-### その1：拡張がエディタ内で**起動する**（`e1_activation_check.py`）
+### その1：エディタが持つ診断を、エディタ自身に聞く（`run-in-editor.mjs`）
 
-隔離した user-data / extensions ディレクトリで実エディタを起動し、`.tei` ファイルを開き、**エディタ自身が書くログ**から起動を確認します。
+`@vscode/test-electron` で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、`vscode.languages.getDiagnostics` でエディタが実際に保持している診断を読みます。これがE1の中心です。
 
 ```text
-server built: tei-lsp.exe
-log lines mentioning the extension: 1
-    2026-12-04 01:59:09.141 [info] ExtensionService#_doActivateExtension hat47x.tei-readonly-lsp, startup: false, activationEvent: 'onLanguage:tei'
-activation lines: 1
-extension-host errors: 0
-PASS: VS Code activated hat47x.tei-readonly-lsp on a .tei file
-      (activationEvent: 'onLanguage:tei') with no extension-host error
+E1-EDITOR-INFO extensionFound=true folders=...\ws languageId=tei serverPath=...\tei-lsp.exe workspace=...\ws
+E1-EDITOR-INFO activated the extension explicitly
+E1-EDITOR-PASS diagnostics=1 code=PARSE_ERROR range=5:0-5:8
+E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published
 ```
 
-`activationEvent: 'onLanguage:tei'` は、`.tei` を開いたことで拡張が実際に有効化されたという**エディタ側の記録**です。判定はこのログ行で行い、推測しません。`vscode-languageclient` が出す `url.parse()` の DeprecationWarning は、拡張の読み込み失敗ではないため除外しています（含めると毎回誤検知になる）。
+`diagnostics=1 code=PARSE_ERROR` は、**TEIサーバが返した診断が、実エディタの診断コレクションに入っている**という意味です。「サーバが答えた」でも「拡張が起動した」でもなく、**エディタが保持している**ことを、エディタのAPIで確かめています。入力には意図的なパースエラーを入れてあり、診断0件では通りません。
 
-### その2：拡張が解決するコマンドが**答える**（`e1_editor_check.py`）
+### その2：拡張がエディタ内で**起動する**（`e1_activation_check.py`）
+
+隔離した user-data で実エディタを起動し、`.tei` を開き、**エディタが自分で書くログ**から起動を読む。
 
 ```text
-stage A: code --list-extensions exit: 0
-stage A: launch exit: 0
+ExtensionService#_doActivateExtension hat47x.tei-readonly-lsp, startup: false, activationEvent: 'onLanguage:tei'
+activation lines: 1 / extension-host errors: 0
+```
+
+### その3：拡張が解決するコマンドが**答える**（`e1_editor_check.py`）
+
+```text
 stage B: resolved command: go ['run', './tools/reference-lsp-readonly-adapter'] ...
 server exit: 0 | initialize answered: True | diagnostics: 1
     PARSE_ERROR {'end': {'line': 6, 'character': 8}, 'start': {'line': 6, 'character': 0}}
-PASS
 ```
 
-- **stage A**：実VS Codeが拡張パッケージを受け付け、起動できること。
-- **stage B**：拡張が実際に解決する起動コマンド（`src/command.ts` の `resolveServerOptions` を同じTypeScriptからコンパイルしたもの）を**そのまま実行**し、`initialize` に答え、構文エラーのあるファイルに対して**位置付きの診断**を返すこと。診断0件で通らないよう、入力には意図的にパースエラーを入れてある（きれいなWorkspaceだと「診断の経路が壊れていても0件で通る」ため）。
+### これらの検査が見つけて直したもの
 
-### この検査が見つけて直したバグ
+検査を実際に動かしたことで、**動かない原因が4つ**見つかりました。いずれも「コマンド文字列がそれらしい」「拡張が受け付けられた」だけでは見えなかったものです。
 
-`go run ./tools/...` はカレントディレクトリからパッケージを解決するため、cwdにWorkspaceを渡すとサーバが起動しませんでした。チェックを入れる前は「コマンド文字列がそれらしい」だけで通っていました。修正後は `sourceRoot`（リポジトリ）をcwdにし、`command.ts` の試験でも `cwd != workspace` を固定しています。
+| 見つかったこと | 直した内容 |
+| --- | --- |
+| `go run ./tools/...` はカレントディレクトリからパッケージを解決するため、cwdにWorkspaceを渡すと起動しない | `sourceRoot` をcwdにし、`cwd != workspace` を試験で固定 |
+| テスト用エディタで `ELECTRON_RUN_AS_NODE=1` が継承され、VS Codeが素のNodeとして起動して全フラグを拒否する | ランチャーでこの環境変数を消す（エージェント環境が設定している場合がある） |
+| `@vscode/test-electron` は自前の user-data を使うため、そこへ書いた `settings.json` が読まれず設定が空になる | 開くフォルダ内の `.vscode/settings.json` に書く |
+| `vscode-languageclient` v12 は VS Code ^1.91.0 を要求するが、試験が 1.90.0 を固定していた | 試験の版と `engines.vscode` を 1.91.0 に揃える |
 
 ## 確かめていないこと
 
-- **画面に診断が描画されること**。拡張がエディタ内で起動したこと（エディタのログ）と、拡張が解決するコマンドが位置付きの診断を返すこと（stdio）は確かめた。**その診断がVS CodeのUIに実際に表示されることは、画面を見ていないため未確認**である。
+- **人間の目にどう見えるか（下線の色・余白・折返し）**。診断がエディタの診断コレクションに入ったことはエディタのAPIで確かめたが、**スクリーンショットで描画を確認したわけではない**。描画の良し悪しは別の受入である。
 - **段階E2（改名・Code Action・未保存バッファの診断）**。このクライアントは読み取り専用で、サーバも書込みを持ちません。
 - **UTF-16でしか話せないクライアントとの整合**。サーバは `positionEncoding: "utf-8"` を宣言します。宣言を尊重しないクライアントでは非ASCII行で位置がずれ、その場合は未検証です。
 - **Eclipse LSP4E等、VS Code以外のクライアント**。
@@ -91,11 +98,14 @@ PASS
 ## 試験
 
 ```bash
-npx tsc -p .
-node --test extension.test.mjs
-python e1_editor_check.py       # stage A/B: 実エディタが受け付け、解決コマンドが答える
-python e1_activation_check.py   # 実エディタ内で拡張が起動する（ログで判定）
+npm run compile
+node --test extension.test.mjs   # 10件。VS Codeを起動しない
+npm run test:editor              # 実VS Codeの拡張ホストで、エディタが診断を持つことを確認（約2分）
+python e1_editor_check.py        # 実エディタが受け付け、解決コマンドが答える
+python e1_activation_check.py    # 実エディタ内で拡張が起動する（ログで判定）
 ```
+
+`test:editor` は初回に約130MBのVS Codeを `.vscode-test/` へ取得します（`.gitignore` 済み）。`ELECTRON_RUN_AS_NODE` が設定された環境でも動くよう、ランチャーがこれを消してから起動します。
 
 `extension.test.mjs` は10件で、VS Codeを起動せずに次を固定します。
 
@@ -110,6 +120,8 @@ python e1_activation_check.py   # 実エディタ内で拡張が起動する（�
 | --- | --- |
 | `src/command.ts` | 純粋関数（起動コマンドの解決、位置の単位変換）。VS Codeに依存しない |
 | `src/extension.ts` | VS Codeへの配線。`vscode` を import するため単体試験の対象外 |
+| `src/e1-editor.test.ts` | 拡張ホスト内で走る試験。`vscode.languages.getDiagnostics` でエディタの保持する診断を読む |
+| `run-in-editor.mjs` | `@vscode/test-electron` で実VS Codeを起動し、上の試験を走らせる |
 | `extension.test.mjs` | `src/command.ts` の試験 |
 | `e1_editor_check.py` | 実 `code` バイナリが拡張を受け付けること、解決コマンドが診断を返すこと |
 | `e1_activation_check.py` | 実エディタ内で拡張が起動したことをエディタのログで確認する |

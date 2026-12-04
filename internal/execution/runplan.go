@@ -105,12 +105,24 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 // whether this landed" is operation-specific: a command lifecycle, a receipt,
 // a business reading. Inventing a general one would be a second rule.
 func RunPlanWithResolution(ctx context.Context, plan semantic.RunPlan, keyValues []string, journal Journal, step StepFunc, preconditions PreconditionFunc, resolve StepResolver) (runlog.Decision, []StepResult, error) {
+	return RunPlanBound(ctx, plan, keyValues, journal, step, preconditions, resolve, runlog.Binding{})
+}
+
+// RunPlanBound is RunPlanWithResolution with the declaration the attempt runs
+// under. The binding is compared with the recorded attempt's: a plan or source
+// change since the earlier attempt refuses the resume, because "continue after
+// step N" then describes a sequence the earlier steps did not run.
+//
+// The binding is also written into the record, so the next attempt can make the
+// same comparison. An empty binding claims nothing and keeps the previous
+// behaviour.
+func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string, journal Journal, step StepFunc, preconditions PreconditionFunc, resolve StepResolver, binding runlog.Binding) (runlog.Decision, []StepResult, error) {
 	runKey := runlog.RunKey(string(plan.ID), keyValues)
 	last, found, err := journal.Last(runKey)
 	if err != nil {
 		return runlog.Decision{}, nil, err
 	}
-	decision := runlog.Decide(plan.Resume, last, found)
+	decision := runlog.DecideFor(plan.Resume, last, found, binding)
 	if decision.Action == runlog.Refuse {
 		return decision, nil, nil
 	}
@@ -122,14 +134,16 @@ func RunPlanWithResolution(ctx context.Context, plan semantic.RunPlan, keyValues
 	}
 
 	record := runlog.Record{
-		RunKey:     runKey,
-		PlanID:     string(plan.ID),
-		Key:        append([]string(nil), keyValues...),
-		Attempt:    decision.Attempt,
-		FenceEpoch: decision.FenceEpoch,
-		Status:     runlog.Running,
-		Steps:      append([]string(nil), done...),
-		Unresolved: append([]string(nil), unresolved...),
+		RunKey:         runKey,
+		PlanID:         string(plan.ID),
+		Key:            append([]string(nil), keyValues...),
+		Attempt:        decision.Attempt,
+		FenceEpoch:     decision.FenceEpoch,
+		Status:         runlog.Running,
+		Steps:          append([]string(nil), done...),
+		Unresolved:     append([]string(nil), unresolved...),
+		PlanRevision:   binding.PlanRevision,
+		SourceRevision: binding.SourceRevision,
 	}
 	if err := journal.Append(record); err != nil {
 		return decision, nil, err
