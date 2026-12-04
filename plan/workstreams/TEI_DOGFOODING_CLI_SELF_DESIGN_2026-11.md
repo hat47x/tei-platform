@@ -4835,6 +4835,49 @@ docs（`business-system-design-reading-guide.md:366`・`:378`）が「引き継�
 
 **「引き継ぎを開示へ渡す」という信頼境界の5つの穴を実測した回**である。5つすべてが塞がり、かつ **改竄・対象違いは「渡された値」と「期待する値」の両方を名指し**していた。docs と実装が矛盾していないことも確認した。
 
+## 127. 第126ラウンド（2026-12-02）: 古い引き継ぎは捨てられる（第125ラウンドの私の誤りを正す）
+
+第125ラウンドの「境界4: モデルが変わった後の古いhandoff → ok:true（docs の契約通り）」は**誤り**だった。生出力は[第126ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND126_STALE_HANDOFF_IS_ENFORCED_2026-12-02/README.md)にある。
+
+### 誤りの原因（測定ミス）
+
+第125ラウンドの検査は `s.replace('    attribute amount type std.number\n', '', 1)` を使ったが、**この文字列は存在しません。** `semantic/sales/order.tei` の該当行は `attribute total type std.money`。つまり **replace は no-op で、モデルは一度も変わらなかった。** 古くない引き継ぎに `ok:true` を返すのは正しい動作であり、私は「古い引き継ぎが通る」と誤読した。
+
+```text
+$ grep -F '    attribute amount type std.number' semantic/sales/order.tei
+（不一致 — 存在しない）
+```
+
+### 正しい実測
+
+正しくモデルを変えて測り直した:
+
+```text
+fresh handoff                ok=True status=qualified-for-disclosure
+remove one attribute line
+disclose with old handoff    ok=False
+                             builder review disclosure rejects stale handoff:
+                             supplied=sha256:ba17416b...
+                             current=sha256:596ae787...
+fresh handoff after change   ok=True
+```
+
+**「渡された指紋」と「現在の指紋」の両方が名指しされ、古い引き継ぎは拒否される。**
+
+### 訂正した内容
+
+第125ラウンドの README・plan・evidence index の「境界4」を、この実測結果に置き換えた。docs（`:366`）の「引き継ぎの照合値も開示内容の最新性を証明しない」は**開示結果の指紋の使い方**についてであり、*入力*の引き継ぎが古いかどうかの検査とは別である。私はこの2つを混同した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI（gpt-6.1-terra / gpt-6.2-sol）: 2タスク並列で依頼したが usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**自分の誤った測定を、後続ラウンドで自力で見つけて正した回**である。同じセッションで4回目の測定ミスであり、**共通の教訓は「変更が実際に起きたことを、変更後の証拠で確認する」**である。今回は `grep -F` で置換対象の存在を確認することで原因を特定した。
+
+**第125ラウンドの「5つの境界すべて成立」という結論自体は、この訂正によってより強くなった。** 境界4も正しく塞がっていた。
+
 ## 128. 第127ラウンド（2026-12-02）: `recipes` の契約行不足・`stock-ledger` の例一覧不足・`implementationForm` の同名衝突を直した
 
 第126ラウンドの docs PR（#6632）の CI が `repository-health` で失敗した。**docs のみの PR が Go の失敗で落ちる**ため、原因を追った。生出力は[第127ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND127_INDEX_AND_DUPLICATE_NAME_2026-12-02/README.md)にある。
@@ -5159,6 +5202,58 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **前ラウンドで起票した欠陥を、同じセッション内で実装解消した回**である。**新しい停止規則を足さず、既存の `unresolved` の仕組みへ語を1つ足すだけで済ませた**のは、既存の設計が既に正しい形をしていたからである。
 
 **「既存試験が何を固定しているかを読んでから直した」**のも要点だった。`TestBuilderReviewPlanFingerprintTracksRoutingNotKnowledgeContent` が「内容ではなく経路を映す」と明示していたため、**知識の内容を照合値へ混ぜずに済んだ。**
+
+## 136. 第135ラウンド（2026-12-03）: 自分を赤くした2つのチェックは、どちらも main で赤い
+
+PR [#6781](https://github.com/hat47x/tei-platform/pull/6781) が赤い。**自分の変更を疑う前に、main が同じように赤いかを測った。** 生出力は[第135ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND135_RED_CHECKS_ARE_MAIN_2026-12-03/README.md)にある。
+
+### 赤いチェック1: `repository-health` — 私の変更に由来するが改善
+
+```text
+diagnostic_code_coverage_test.go:75: SAVE_PG_DELETE_ON_CREATE has no test that mentions it
+... 13件
+```
+
+**clean main `1c08f220a` で 28件、PR head で 13件。** このチェックは**main でも赤く**、私の PR は 28 → 13 に減らしたが 0 にはできていない。**許可リストのラチェットが上限5を強制し main は既に5件のため、13件を追記して緑にすることは構造的にできない。**
+
+### 赤いチェック2: `postgres-suites` — 私の変更とは無関係、main で赤い
+
+```text
+$ gh run list --workflow tei-postgres-unrun-suites-ci.yml --limit 12
+    failure      fix/saveunit-diagnostic-codes
+    failure      main
+    failure      main
+```
+
+**main の run が2件とも `failure`。** 私のブランチの `failure` はその並びに含まれるだけである。
+
+この workflow の「SKIPとFAILの検証」ステップは、**実 PostgreSQL を要する試験が DSN を与えたのに SKIP した**場合と **FAIL した**場合に落とす。**main で赤いということは、この門が main の時点で既に鳴っている**ということである。私の追加試験は**DB を一切使わない**ので、この門には触れない。
+
+### 重複作業の発見
+
+並行セッションが同じ問題に着手していた。
+
+| PR | 減らした量 |
+| --- | --- |
+| [#6800](https://github.com/hat47x/tei-platform/pull/6800) | 28 → 26（2件） |
+| **[#6781](https://github.com/hat47x/tei-platform/pull/6781)（本ラウンドの作業）** | **28 → 13（15件）** |
+
+**両方とも許可リストは増やしていない。** 両 PR に相互参照のコメントを残した。
+
+### #6713 の解消を確認して close
+
+前ラウンドの PR [#6740](https://github.com/hat47x/tei-platform/pull/6740) が **merge `6c0b4a99c` で統合済み**。main で `builder_review.go` の fold・`context.go` の Context field・試験ファイル・証拠・計画 §134 のすべてを確認し、[#6713](https://github.com/hat47x/tei-platform/issues/6713) を close した。
+
+### 委任
+
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+
+### 位置付け
+
+**「自分の PR が赤いとき、まず main が赤いかを見る」を実行した回**である。**2つの赤のうち1つは私の変更に由来するが改善であり、もう1つは main 由来で私の変更とは無関係**だった。
+
+**「赤い＝自分のせい」と決め込むと、main の不備を直す代わりに自分の変更を歪めることになる。** 逆に「赤い＝main のせい」と決め込むと、28 → 13 の改善を緑と偽ることになる。**両方を実測で切り分けた。**
+
 
 ## 137. 第136ラウンド（2026-12-03）: 「宣言されている」を確かめる試験は「到達できる」を保証しない（変異試験で証明）
 
