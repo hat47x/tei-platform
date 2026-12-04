@@ -27,6 +27,7 @@ type browseReadDOMObservation struct {
 	MetaViewport       string   `json:"metaViewport"`
 	CoverageText       string   `json:"coverageText"`
 	NotAskedText       []string `json:"notAskedText"`
+	OmittedText        *string  `json:"omittedText"`
 	PageErrors         []string `json:"pageErrors"`
 	Headers            []string `json:"headers"`
 	Rows               []struct {
@@ -38,10 +39,20 @@ type browseReadDOMObservation struct {
 // browserBinary returns the browser the check should drive. Naming it is the
 // caller's job: a test that silently falls back would make "no observation" look
 // like "observed and fine".
+//
+// The value may be a bare name from PATH (CI sets google-chrome) or an absolute
+// path; playwright launches a file, not a PATH lookup, so a bare name is
+// resolved here before it reaches the adapter.
 func browserBinary(t *testing.T) string {
 	t.Helper()
 	if named := os.Getenv("TEI_VIEW_BROWSER_BINARY"); named != "" {
-		return named
+		if filepath.IsAbs(named) {
+			return named
+		}
+		if resolved, err := exec.LookPath(named); err == nil {
+			return resolved
+		}
+		return named // let the adapter fail with the name the caller chose
 	}
 	for _, candidate := range []string{
 		`C:\Program Files\Google\Chrome\Application\chrome.exe`,
@@ -76,14 +87,16 @@ func observeBrowsePageInBrowser(t *testing.T, pagePath string, width, height int
 	pageURL := "file:///" + strings.ReplaceAll(filepath.ToSlash(absolutePage), " ", "%20")
 	command := exec.Command("node", adapter, browser, pageURL, playwrightRoot,
 		strconv.Itoa(width), strconv.Itoa(height))
-	raw, err := command.Output()
-	if err != nil {
-		stderr := ""
-		if exit, ok := err.(*exec.ExitError); ok {
-			stderr = string(exit.Stderr)
-		}
-		t.Fatalf("the browser adapter failed: %v\n%s", err, stderr)
+	var stdout, stderr strings.Builder
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		// Both streams matter: the adapter writes its reason to stderr, and
+		// without it a CI failure said only "exit status 1".
+		t.Fatalf("the browser adapter failed: %v\nstdout:\n%s\nstderr:\n%s",
+			err, stdout.String(), stderr.String())
 	}
+	raw := []byte(stdout.String())
 	var observation browseReadDOMObservation
 	if err := json.Unmarshal(raw, &observation); err != nil {
 		t.Fatalf("the browser adapter did not answer with JSON: %v\n%s", err, raw)
@@ -260,6 +273,65 @@ func TestBrowseListPageShowsTheRealRowsInARealBrowser(t *testing.T) {
 				t.Fatalf("narrow page row %d shows key %q, expected independently %q",
 					index, seen.Rows[index].Key, want)
 			}
+		}
+		// Three rows fit the default cap with room to spare, so the page must
+		// not warn about an omission here.
+		if seen.OmittedText != nil {
+			t.Fatalf("the page warns about an omission that did not happen: %q", *seen.OmittedText)
+		}
+	})
+
+	t.Run("a list beyond the cap shows the notice in the browser", func(t *testing.T) {
+		// 300 more orders make 303, which is beyond the documented default cap
+		// of 200. The numbers in the notice are arithmetic on the Seed, not a
+		// copy of the page.
+		for i := 0; i < 300; i++ {
+			if _, err := db.Exec(`insert into public.orders (order_id, customer_id, ordered_at, status, total_amount)
+				values ($1, 11, $2, 'draft', 100.00)`,
+				9000+i, "2026-01-02T00:00:00Z"); err != nil {
+				t.Fatalf("cannot add a row beyond the cap: %v", err)
+			}
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec("delete from public.orders where order_id >= 9000"); err != nil {
+				t.Errorf("cannot remove the extra rows: %v", err)
+			}
+		})
+
+		rendered := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", workspace,
+			"-application", "order_entry",
+			"-pattern", "order_entry.recent_orders",
+			"-environment", "development",
+			"-input", "from=2026-01-01T00:00:00Z",
+			"-format", "html")
+		if rendered.code != 0 {
+			t.Fatalf("the CLI did not render the capped list: code=%d stderr=%s", rendered.code, rendered.stderr)
+		}
+		cappedPath := filepath.Join(t.TempDir(), "capped.html")
+		if err := os.WriteFile(cappedPath, []byte(rendered.stdout), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		seen := observeBrowsePageInBrowser(t, cappedPath, 1280, 800)
+		if len(seen.PageErrors) != 0 {
+			t.Fatalf("the page raised script errors: %v", seen.PageErrors)
+		}
+		if seen.OmittedText == nil {
+			t.Fatal("the page printed only part of the list without saying so")
+		}
+		for _, want := range []string{
+			// 303 read, 200 printed => 103 not printed.
+			"103 of 303 rows are not printed",
+			"keeps 200 rows",
+			"limit 200",
+		} {
+			if !strings.Contains(*seen.OmittedText, want) {
+				t.Fatalf("the omission notice does not say %q: %q", want, *seen.OmittedText)
+			}
+		}
+		if len(seen.Rows) != 200 {
+			t.Fatalf("the page shows %d rows, the cap keeps 200", len(seen.Rows))
 		}
 	})
 }
