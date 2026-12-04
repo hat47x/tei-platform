@@ -6,9 +6,33 @@
    extra day in a leap year. Refusing 2026-02-30 is the point. Moving it to
    2026-03-02 would decide a rule about a day the author did not write. */
 
+/* The leap rule is written without division. A Cortex-M0 has no divide
+   instruction, so `year % 100` and `year % 400` become calls to the compiler's
+   division helper (__aeabi_uidivmod), which a freestanding target does not
+   link. Subtraction loops are slower per call but need nothing but ALU
+   instructions, and a calendar year is a small number.
+
+   The 100 and 400 checks are the same rule: a year divisible by 4 is a leap
+   year unless it is divisible by 100 and not by 400. */
+static bool tei_date_divides(uint16_t year, uint16_t divisor)
+{
+    uint16_t remainder = year;
+
+    while (remainder >= divisor) {
+        remainder = (uint16_t)(remainder - divisor);
+    }
+    return remainder == 0u;
+}
+
 static bool tei_date_is_leap(uint16_t year)
 {
-    return (year % 4u == 0u && year % 100u != 0u) || year % 400u == 0u;
+    if (!tei_date_divides(year, 4u)) {
+        return false;
+    }
+    if (!tei_date_divides(year, 100u)) {
+        return true;
+    }
+    return tei_date_divides(year, 400u);
 }
 
 static uint8_t tei_date_month_length(uint16_t year, uint8_t month)
