@@ -88,6 +88,10 @@ type Result struct {
 	// a definition, but which owner holds its values is a separate decision.
 	SettingsSheets        []SettingsSheet
 	pendingSettingsSheets []pendingSettingsSheet
+	// MessageTables are the message tables of the Workspace. They are not part
+	// of the World: a display text is not a business rule, and a translation
+	// change must not read as a model change.
+	MessageTables []MessageTable
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.

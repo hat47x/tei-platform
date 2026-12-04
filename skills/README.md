@@ -42,6 +42,8 @@ python3 -B skills/check-skill-references.py --skill skills/yi-tei-realization-sc
 エージェントがそれに従ったか。リンクが解決しても、別の文書を指していれば通ります。
 回帰試験は `skills/tests/` にあり、CI の `tei-product-skill-qualification` が実行します。
 
+`skills/tests/` は **Skill の試験置き場であり、Skill そのものではありません**。`SKILL.md` を持たず、この一覧の表にも載せません。`skills/` 直下のディレクトリは原則として Skill とみなし、`SKILL.md` の有無を `tools/repository-plan-check` の試験が検査します。共有の置き場を増やす場合は、その試験の除外一覧へ理由つきで加えてください。
+
 ## 関連する文書
 
 - [開発エージェント共通規約](../AGENTS.md)：すべての開発エージェントが最初に読む入口
