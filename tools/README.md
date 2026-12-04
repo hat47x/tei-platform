@@ -32,6 +32,7 @@
 | [`reference-browse-read/`](reference-browse-read/) | 一つのbrowse Patternを、Environment束縛を経て、明示確認した使い捨てPostgreSQLの読取専用トランザクションで実行し、Function Data ContextをJSONで返す参照入口（`tei` CLIではない）。束縛はhost申告、被覆は常に`unestablished`、RLS・マスクされたNULLは判別不能のまま。実PG試験は`TEI_BROWSE_READ_PG_*`が揃ったときだけ実行し、未設定はNOT RUN（[#2586](https://github.com/hat47x/tei-platform/issues/2586)） |
 | [`reference-cli-trace-benchmark/`](reference-cli-trace-benchmark/) | 合成Workspaceによるtraceの処理段別の時間・メモリ計測と出力不変の確認 |
 | [`reference-mcp-readonly-adapter/`](reference-mcp-readonly-adapter/) | 既存の読み取り操作（model catalog・inspect・trace・validate）をMCPのtoolとして公開する参照Adapter。Workspaceは起動時に固定し、CLIと同じ `internal/operations` を呼ぶ（#3400） |
+| [`reference-dialogue-ui/`](reference-dialogue-ui/) | 操作契約から導出した材料だけで自然言語入口が組めることを確かめる参照実装。Data・スロット・促し文を持たず、索引の句へ完全一致で照合して会話状態を進め、操作は実行しない（[設計](../plan/design/OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md)） |
 | [`reference-lsp-readonly-adapter/`](reference-lsp-readonly-adapter/) | 既存の読み取り操作（validate・Source Index・inspect・catalog）をLSP（stdio、`Content-Length` フレーミング）として公開する最小の参照Adapter。Workspaceは起動時に固定し、診断・definition・references・documentSymbol・hover・補完（宣言済みIDの接頭辞一致のみ）を返す。`positionEncoding: "utf-8"`を宣言する（#3400、[設計](../plan/design/EDITOR_IDE_LANGUAGE_SERVICE_AND_LEGACY_PROJECT_ADOPTION_2026-12.md)） |
 | [`reference-change-packet/`](reference-change-packet/) | 変更範囲・危険度・検証・停止条件をJSONで宣言し、範囲確認と検証実行・証拠記録を行う参照（#2017） |
 | [`reference-cache-full-vs-incremental-verification/`](reference-cache-full-vs-incremental-verification/) | キャッシュ・増分処理の結果が全体処理と一致するかをread-onlyで照合し、差分の入力・依存・キャッシュ項目・成果物を示す参照 |
