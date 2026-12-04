@@ -87,6 +87,11 @@ type Binding struct {
 	HighNumber  uint32
 	HighAsZero  bool
 	LowText     string
+	// ComparedAttr and ComparedNumber name the second date of a not-after
+	// rule, which has no low constant and no absent-as-zero mapping.
+	ComparedAttr   core.CanonicalID
+	ComparedNumber uint32
+	IfPresent      bool
 }
 
 // Err joins the diagnostics into one error, or returns nil.
@@ -116,6 +121,15 @@ var standardReading string
 //go:embed internal/stdpart/within.c
 var standardWithin string
 
+//go:embed internal/stdpart/date.h
+var standardDateHeader string
+
+//go:embed internal/stdpart/date.c
+var standardDate string
+
+//go:embed internal/stdpart/date_reading.c
+var standardDateReading string
+
 var (
 	prefixPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	decimalPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
@@ -125,6 +139,11 @@ var (
 type compiledRule struct {
 	Binding
 	lowLiteral string
+	// SubjectAttr and ComparedAttr are the two dates a not-after rule
+	// compares, in the order the evaluator reads them.
+	SubjectAttr  core.CanonicalID
+	ComparedAttr core.CanonicalID
+	IfPresent    bool
 }
 
 func canonical(id core.CanonicalID) bool {
@@ -231,11 +250,30 @@ func Emit(input Input) Output {
 			}
 		case v.Kind == semantic.ValidationOperator && rule.Within != nil:
 			b.Kind = "within"
+		case v.Kind == semantic.ValidationNotAfter:
+			// A not-after rule compares two dates of one record. The
+			// evaluator decides it from the two date readings and their
+			// states; the C below follows the same order of checks.
+			b.Kind = "not-after"
+			if !canonical(v.Attribute) || !canonical(v.Compared) || v.Relation != "" {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"not-after rule %s requires one canonical attribute to compare with and no relation", v.ID)
+				continue
+			}
+			b.SubjectAttr, b.ComparedAttr, b.IfPresent = v.Attribute, v.Compared, v.IfPresent
+			b.ComparedAttr, b.IfPresent = v.Compared, v.IfPresent
 		default:
 			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses unsupported kind or operator %q", v.ID, v.Kind)
 			continue
 		}
-		if rule.AttributeType != "std.decimal" || (b.Kind == "within" && rule.Within.HighAttributeType != "std.decimal") {
+		if b.Kind == "not-after" {
+			if rule.AttributeType != "std.date" || rule.ComparedType != "std.date" {
+				report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID,
+					"not-after rule %s requires resolved std.date attributes on both sides", v.ID)
+				continue
+			}
+		} else if rule.AttributeType != "std.decimal" ||
+			(b.Kind == "within" && rule.Within.HighAttributeType != "std.decimal") {
 			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID, "rule %s requires resolved std.decimal attributes", v.ID)
 			continue
 		}
@@ -267,7 +305,10 @@ func Emit(input Input) Output {
 			report("NAME_RESERVED", diag.FixerDeveloper, v.ID, "rule %s uses a C name reserved by a standard part", v.ID)
 			continue
 		}
-		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr} {
+		// Every attribute the rule reads gets a number, including the second
+		// date of a not-after rule. A date rule reads two attributes, and a
+		// number missing from the header would make the reader receive zero.
+		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr, b.ComparedAttr} {
 			if id == "" {
 				continue
 			}
@@ -297,6 +338,9 @@ func Emit(input Input) Output {
 	for i := range accepted {
 		b := &accepted[i]
 		b.ValueNumber, b.HighNumber = numbers[b.ValueAttr], numbers[b.HighAttr]
+		// A not-after rule's binding records the compared date as well; for a
+		// decimal rule the field stays empty and nothing changes.
+		b.ComparedNumber = numbers[b.ComparedAttr]
 		out.Bindings = append(out.Bindings, b.Binding)
 	}
 	out.writeFiles(basename, scale, accepted)
