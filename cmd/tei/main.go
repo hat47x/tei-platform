@@ -359,6 +359,9 @@ func main() {
 	pluginPlanTargetLock := fs.String("target-lock", "", "plugin-plan: target resolved plugin lock JSON (update)")
 	pluginPlanSourceIndex := fs.String("source-index", "", "plugin-plan: optional source-index file whose fingerprint binds the plan snapshot")
 	pluginPackageVerifyPath := fs.String("package", "", "plugin-package-verify: exact SB-1 package bytes to verify")
+	materializeIntentPath := fs.String("build-intent", "", "plugin-package-materialize: BuildIntent JSON that names the plugin and its sources")
+	materializeCatalogPath := fs.String("build-catalog", "", "plugin-package-materialize: build catalog JSON; its directory is the source root")
+	materializeWrite := fs.Bool("write", true, "plugin-package-materialize: write -out; false is a dry run that still re-reads and verifies")
 	pluginPackageExpectedPlan := fs.String("expected-build-plan-fingerprint", "", "plugin-package-verify: build plan fingerprint the package must declare")
 	pluginPackageExpectedDefinition := fs.String("expected-definition-fingerprint", "", "plugin-package-verify: definition fingerprint the package must declare")
 	pluginPackageExpectedDigest := fs.String("expected-artifact-digest", "", "plugin-package-verify: sha256 digest the package bytes must have")
@@ -483,6 +486,16 @@ func main() {
 	if command == "plugin-dependency-closure" {
 		code, err := pluginDependencyClosureJSON(os.Stdout, *pluginPackageVerifyPath,
 			*workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-package-materialize" {
+		code, err := pluginPackageMaterializeJSON(os.Stdout,
+			*materializeIntentPath, *materializeCatalogPath, *artifactOutDir,
+			*materializeWrite, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
