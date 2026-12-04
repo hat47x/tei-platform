@@ -199,6 +199,13 @@ func printSession(session operations.DialogueSession) {
 		fmt.Printf("  次のターン: %s\n", session.Next.Prompt)
 	}
 	if session.Complete() {
+		// An operation with no slots (a list) is complete as soon as it starts.
+		// Say so rather than printing an empty input table and a bare `tei view`,
+		// which reads like a command with no arguments.
+		if len(session.Inputs) == 0 {
+			fmt.Printf("  入力は要らない（スロットが無い）\n")
+			return
+		}
 		fmt.Printf("  実行に渡す入力:\n")
 		names := make([]string, 0, len(session.Inputs))
 		for name := range session.Inputs {
@@ -208,7 +215,9 @@ func printSession(session operations.DialogueSession) {
 		for _, name := range names {
 			fmt.Printf("    %s = %s\n", name, session.Inputs[name])
 		}
-		fmt.Printf("  cli: tei view %s\n", session.CommandLine())
+		if line := session.CommandLine(); line != "" {
+			fmt.Printf("  cli: tei view %s\n", line)
+		}
 	}
 }
 
