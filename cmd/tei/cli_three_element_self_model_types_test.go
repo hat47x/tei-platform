@@ -84,6 +84,11 @@ var selfModelTypes = map[string]any{
 	"MergeReview":       threeelement.MergeReview{},
 	"ReviewDecision":    threeelement.ReviewDecision{},
 	"ExtraDecision":     threeelement.ExtraDecision{},
+	// The claim-check response types are reachable under `claims`.
+	"ClaimReport":   threeelement.ClaimReport{},
+	"EditScope":     threeelement.EditScope{},
+	"Claim":         threeelement.Claim{},
+	"ClaimConflict": threeelement.ClaimConflict{},
 	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},

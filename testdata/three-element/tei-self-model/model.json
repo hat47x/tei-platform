@@ -1471,6 +1471,148 @@
       ]
     },
     {
+      "id": "claimReport",
+      "name": "Claim report",
+      "description": "ClaimReport: where declared edit scopes overlap. It reports rather than enforces, and an overlap is not resolved.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "actors",
+          "name": "Actors",
+          "type": "list"
+        },
+        {
+          "id": "conflicts",
+          "name": "Conflicts",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "overlappedIdentities",
+          "name": "Overlapped identities",
+          "type": "number"
+        },
+        {
+          "id": "conflictedClaims",
+          "name": "Conflicted claims",
+          "type": "number"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "editScope",
+      "name": "Edit scope",
+      "description": "EditScope: one actor declared intent to change identities. Actor names the person or agent; the claims are the identities.",
+      "attributes": [
+        {
+          "id": "actor",
+          "name": "Actor",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "claims",
+          "name": "Claims",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "actor"
+      ]
+    },
+    {
+      "id": "claim",
+      "name": "Claim",
+      "description": "Claim: one identity an actor intends to change. Change is one of the diff kinds, so an overlap between different intents is visible.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "change",
+          "name": "Change",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "claimConflict",
+      "name": "Claim conflict",
+      "description": "ClaimConflict: an identity two actors both intend to write, or one actor intends to write while the merge says it is unresolved.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "actors",
+          "name": "Actors",
+          "type": "list"
+        },
+        {
+          "id": "changes",
+          "name": "Changes",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id",
+        "kind"
+      ]
+    },
+    {
       "id": "reviewAggregation",
       "name": "Review aggregation",
       "description": "ReviewAggregation: what several reviewers said about each conflicted identity of one merge proposal. A unanimous answer is a proposal; a split and an unreviewed conflict are kept as they are.",
@@ -2263,6 +2405,34 @@
       ]
     },
     {
+      "id": "claims",
+      "name": "three-element claims",
+      "type": "cli-subcommand",
+      "description": "Checks whether several actors declared edit scopes overlap before anything is written.",
+      "operations": [
+        {
+          "dataId": "claimReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "editScope",
+          "operations": "R"
+        },
+        {
+          "dataId": "claim",
+          "operations": "R"
+        },
+        {
+          "dataId": "claimConflict",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "reaIntake",
       "name": "three-element rea-intake",
       "type": "cli-subcommand",
@@ -2361,6 +2531,7 @@
             "crossReference",
             "diff",
             "merge",
+            "claims",
             "reviewAggregate",
             "reaIntake",
             "reaCandidates",
@@ -2522,6 +2693,13 @@
       "id": "crud-merge-result",
       "functionId": "merge",
       "dataId": "mergeResult",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-claim-report",
+      "functionId": "claims",
+      "dataId": "claimReport",
       "read": true,
       "source": "declared"
     },
