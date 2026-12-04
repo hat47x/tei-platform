@@ -1,6 +1,9 @@
 package threeelement
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 // gapFixture is a model where one function-to-data reference exists and the CRUD
 // cell covering it can be varied, so each expectation below is written from the
@@ -90,8 +93,23 @@ func TestCRUDGapsReportNothingWhenEveryReferenceIsCovered(t *testing.T) {
 		{ID: "crud-browse-customer", FunctionID: "browse", DataID: "customer",
 			Read: true, Source: "declared"},
 	}
-	if gaps := GenerateCRUDGaps(model); len(gaps) != 0 {
+	gaps := GenerateCRUDGaps(model)
+	if len(gaps) != 0 {
 		t.Fatalf("covered references were reported as gaps: %+v", gaps)
+	}
+	// The projection promises a non-nil slice: an absent array would encode
+	// "the comparison did not run" while an empty one says it ran and found no
+	// declared gap. Marshalling a nil slice emits literal null, which a consumer
+	// branching on the type's own comment would read as unknown (#7003).
+	if gaps == nil {
+		t.Fatal("the comparison ran but returned a nil slice; it marshals to null")
+	}
+	encoded, err := json.Marshal(gaps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != "[]" {
+		t.Fatalf("the empty result marshals to %s, want []", encoded)
 	}
 }
 
