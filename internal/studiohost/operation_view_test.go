@@ -169,6 +169,79 @@ func TestOperationFormCarriesTheContractFieldsAndNoAuthority(t *testing.T) {
 	assertAuthorityLimit(t, form.AuthorityLimits, "form-is-not-execution-authority")
 }
 
+// The derivation must be a function of the World, not of the order-entry domain.
+// A second, unrelated business application (stock ledger) is declared in
+// examples/stock-ledger, and the same two entrances must answer for it with no
+// Studio change: that is what "derive the screen from the standard types" means.
+// The expectation is written from that app's declarations, not from this one.
+func TestOperationEntrancesAnswerASecondBusinessDomain(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "examples", "stock-ledger"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := NewReadOnly([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	surface := host.ViewOperationSurface("workspace-1", "")
+	if !surface.OK || surface.Value == nil {
+		t.Fatalf("surface=%+v", surface)
+	}
+	// The stock ledger declares one Application over both warehouse relations
+	// (stock and movements), so the unfiltered surface must reach it, and the
+	// operations must target the stock Data the declarations name.
+	applications := map[string]bool{}
+	operations := map[string]string{}
+	for _, operation := range surface.Value.Operations {
+		applications[strings.SplitN(operation.ID, ".", 2)[0]] = true
+		operations[operation.ID] = operation.Kind
+		if !strings.HasPrefix(operation.Target, "stock.") {
+			t.Fatalf("%s targets %q, which this Workspace does not declare", operation.ID, operation.Target)
+		}
+	}
+	for _, want := range []string{"stock_ledger"} {
+		if !applications[want] {
+			t.Fatalf("the surface does not reach application %q: %v", want, sortedKeys(applications))
+		}
+	}
+	// The standard CRUD derivation applies unchanged: each declared Data with a
+	// persistence mapping gets list/read/create/update.
+	for _, want := range []string{
+		"stock_ledger.list.stock.stock_item",
+		"stock_ledger.read.stock.stock_item",
+		"stock_ledger.create.stock.stock_item",
+		"stock_ledger.update.stock.stock_item",
+		"stock_ledger.list.stock.movement",
+		"stock_ledger.read.stock.movement",
+	} {
+		if _, ok := operations[want]; !ok {
+			t.Fatalf("the surface is missing %s: it did not derive this domain the way it derives order_entry", want)
+		}
+	}
+
+	// The form for one of this domain's operations resolves against this
+	// Workspace's own attributes, with controls driven by the declared types.
+	form := host.ViewOperationForm("workspace-1", "stock_ledger", "stock_ledger.create.stock.stock_item")
+	if !form.OK || form.Value == nil {
+		t.Fatalf("form=%+v", form)
+	}
+	if form.Value.Kind != "create" || form.Value.Target != "stock.stock_item" {
+		t.Fatalf("kind=%q target=%q", form.Value.Kind, form.Value.Target)
+	}
+	if len(form.Value.Fields) == 0 {
+		t.Fatal("the form for a second-domain create asks for nothing")
+	}
+	for _, field := range form.Value.Fields {
+		if field.Name == "" || field.Control == "" {
+			t.Fatalf("field %+v has no name or control", field)
+		}
+		if strings.HasPrefix(string(field.Type), "sales.") || strings.HasPrefix(string(field.Type), "customer.") {
+			t.Fatalf("field %s has type %q, which belongs to the order domain", field.Name, field.Type)
+		}
+	}
+	assertAuthorityLimit(t, form.Value.AuthorityLimits, "form-is-not-execution-authority")
+}
+
 func TestOperationFormRefusesAnOperationTheSurfaceDoesNotDerive(t *testing.T) {
 	host, err := NewReadOnly([]string{referenceWorkspace(t)})
 	if err != nil {
@@ -371,6 +444,111 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// The screen classifies an operation by its kind: a kind that declares an effect
+// must never be reported as running without a person. That classification is only
+// as good as the vocabulary it is written against, and the earlier version of
+// OPERATION_KINDS spelled the collection kind "save-collection" while the
+// derivation emits "save_collection". The screen would have called a real
+// collection save an unknown kind. This reads both sources so the spelling cannot
+// drift again.
+//
+// The derivation names an operation kind in exactly one place: the operationID
+// call that builds the ID. Reading that call is what makes the expected set the
+// derivation's, not a second list kept beside it.
+func TestTheScreenClassifiesEveryOperationKindTheDerivationEmits(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitted := operationKindsInGo(t, filepath.Join(root, "internal", "operations"))
+	if len(emitted) == 0 {
+		t.Fatal("no operation kind found in the derivation: the reader is broken, not the contract")
+	}
+	mapped := kindsInMJS(t, filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs"), "OPERATION_KINDS")
+	writes := kindsInMJS(t, filepath.Join(root, "cmd", "tei-studio", "assets", "operation-form.mjs"), "WRITE_KINDS")
+
+	for _, kind := range emitted {
+		if !mapped[kind] {
+			t.Errorf("the derivation emits operation kind %q and OPERATION_KINDS does not list it: the screen would call a real operation unknown", kind)
+		}
+	}
+	for kind := range mapped {
+		if !contains(emitted, kind) {
+			t.Errorf("OPERATION_KINDS lists %q that the derivation does not emit", kind)
+		}
+	}
+	// A write kind the derivation emits must be classified as a write, and a read
+	// kind must not be: the whole point of WRITE_KINDS is the unattended check.
+	for kind := range writes {
+		if !mapped[kind] {
+			t.Errorf("WRITE_KINDS lists %q that OPERATION_KINDS does not", kind)
+		}
+	}
+	for _, kind := range emitted {
+		switch kind {
+		case "list", "read":
+			if writes[kind] {
+				t.Errorf("WRITE_KINDS classifies read kind %q as a write", kind)
+			}
+		default:
+			if !writes[kind] {
+				t.Errorf("the derivation emits operation kind %q and WRITE_KINDS does not classify it as a write: an effect-declaring operation would be allowed to look unattended", kind)
+			}
+		}
+	}
+}
+
+// operationKindsInGo reads the kind literal from every operationID call in the
+// operations package.
+func operationKindsInGo(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") ||
+			strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range matchQuoted(t, body, `operationID\(app\.ID,\s+"([a-z_]+)"`) {
+			if seen[kind] {
+				continue
+			}
+			seen[kind] = true
+			out = append(out, kind)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// kindsInMJS reads one closed vocabulary list from the screen's mapping module.
+func kindsInMJS(t *testing.T, path, name string) map[string]bool {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := `(?s)` + regexp.QuoteMeta(name) + `\s*=\s*Object\.freeze\(\[(.*?)\]\)`
+	out := map[string]bool{}
+	for _, match := range regexp.MustCompile(pattern).FindAllSubmatch(body, -1) {
+		for _, value := range matchQuoted(t, match[1], `"([a-z_-]+)"`) {
+			out[value] = true
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("%s is not readable from assets/operation-form.mjs", name)
+	}
+	return out
 }
 
 func sortedKeys(values map[string]bool) []string {

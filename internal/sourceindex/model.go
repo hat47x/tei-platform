@@ -19,6 +19,11 @@ const (
 	RoleAuthoring      Role = "authoring"
 	RoleImplementation Role = "implementation"
 	RoleDerived        Role = "derived"
+	// RoleUsage marks a reference to a subject declared elsewhere: the exact
+	// place another declaration reads it. It is not the subject's own
+	// declaration, so a consumer counting definitions must not count it, and a
+	// caller asking "where is this used" must not miss it.
+	RoleUsage Role = "usage"
 )
 
 type Artifact struct {

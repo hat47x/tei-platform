@@ -41,12 +41,15 @@ func RealizeDesiredWithUnresolved(mappings []Mapping, databaseID string, policy 
 }
 
 // modelPhysicalType asks the policy for the physical type of one column,
-// using the declared decimal width when there is one and the plain storage
-// type otherwise. The physical type stays derived from the declaration; this
+// using the declared width when there is one and the plain storage type
+// otherwise. The physical type stays derived from the declaration; this
 // function adds no second table of types.
 func modelPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (string, error) {
 	if precision, scale, ok := column.DecimalWidth(); ok {
 		return policy.DecimalType(precision, scale)
+	}
+	if maxLength, ok := column.VarcharWidth(); ok {
+		return policy.VarcharType(maxLength)
 	}
 	return policy.PhysicalType(column.Storage)
 }
@@ -68,6 +71,7 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 		schema, table := splitQualified(m.Table)
 		t := physical.Table{Schema: schema, Name: table, Kind: physical.TableKindTable}
 		columnByAttribute := columnNamesByAttribute(m)
+		constraintColumnByAttribute := ConstraintColumnsByAttribute(m)
 		for i, c := range m.Columns {
 			if err := c.ValidateDecimalWidth(); err != nil {
 				return physical.SchemaSnapshot{}, fmt.Errorf("mapping %s column %s: %w", m.ID, c.Column, err)
@@ -91,7 +95,7 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 			t.PrimaryKey = append(t.PrimaryKey, name)
 		}
 		for _, constraint := range m.UniqueConstraints {
-			uc, err := realizeUniqueConstraint(m, constraint, columnByAttribute)
+			uc, err := realizeUniqueConstraint(m, constraint, constraintColumnByAttribute)
 			if err != nil {
 				return physical.SchemaSnapshot{}, err
 			}
@@ -104,7 +108,7 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 				return physical.SchemaSnapshot{}, fmt.Errorf("mapping %s declares duplicate index name %q", m.ID, idx.Name)
 			}
 			seenIndexNames[name] = struct{}{}
-			pi, err := realizeIndex(m, idx, columnByAttribute, policy)
+			pi, err := realizeIndex(m, idx, constraintColumnByAttribute, policy)
 			if err != nil {
 				return physical.SchemaSnapshot{}, err
 			}
@@ -307,6 +311,38 @@ func columnNamesByAttribute(m Mapping) map[core.CanonicalID]string {
 	out := make(map[core.CanonicalID]string, len(m.Columns))
 	for _, c := range m.Columns {
 		out[c.Attribute] = c.Column
+	}
+	return out
+}
+
+// ConstraintColumnsByAttribute resolves the attributes a unique constraint or an
+// index may name. It holds every mapped column and, in addition, each Relation
+// Storage component whose source attribute names exactly one physical column of
+// this table. The second part lets a constraint be scoped to the parent of a
+// relation: `(warehouse_id, sku)` names the parent key that Relation Storage
+// owns, not a column of the target Data.
+//
+// A source attribute that is also a mapped column, or that two components store
+// in different columns, is left out: choosing one would be a guess, so the
+// constraint stays unresolved and realization reports it.
+func ConstraintColumnsByAttribute(m Mapping) map[core.CanonicalID]string {
+	out := columnNamesByAttribute(m)
+	componentColumns := map[core.CanonicalID]map[string]bool{}
+	for _, storage := range m.RelationStorage {
+		for _, component := range storage.Components {
+			if componentColumns[component.SourceAttribute] == nil {
+				componentColumns[component.SourceAttribute] = map[string]bool{}
+			}
+			componentColumns[component.SourceAttribute][component.Column] = true
+		}
+	}
+	for attribute, columns := range componentColumns {
+		if _, mapped := out[attribute]; mapped || len(columns) != 1 {
+			continue
+		}
+		for column := range columns {
+			out[attribute] = column
+		}
 	}
 	return out
 }

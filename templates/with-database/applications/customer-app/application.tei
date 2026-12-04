@@ -1,0 +1,3 @@
+application customer_app {
+    uses semantic change_me
+}

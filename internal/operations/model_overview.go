@@ -374,7 +374,7 @@ func newCatalogTree(catalog ModelCatalog, world ir.World, diagnostics []validati
 			t.warnings[*diagnostic.Subject]++
 		}
 	}
-	for _, link := range declaredLinks(world, t.entries) {
+	for _, link := range declaredLinks(world, t.entries, t.ambiguous) {
 		if link.Resolved {
 			continue
 		}

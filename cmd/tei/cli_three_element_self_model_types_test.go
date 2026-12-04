@@ -40,6 +40,10 @@ var selfModelWrapperFields = map[string]map[string]string{
 		"structuralOk":       "the CLI wrapper's structural verdict from the same snapshot",
 		"crudConflictStatus": "the CLI wrapper's CRUD conflict verdict from the same snapshot",
 	},
+	// impact carries the same structural verdict beside the projection.
+	"ImpactAnalysis": {
+		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -61,10 +65,23 @@ var selfModelTypes = map[string]any{
 	"DiffResult":        threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
-	"DiffEntry":                      threeelement.DiffEntry{},
-	"AmbiguousIdentity":              threeelement.AmbiguousIdentity{},
-	"NotCoveredReason":               threeelement.NotCoveredReason{},
-	"DiffInputProblem":               threeelement.DiffInputProblem{},
+	"DiffEntry":         threeelement.DiffEntry{},
+	"AmbiguousIdentity": threeelement.AmbiguousIdentity{},
+	"NotCoveredReason":  threeelement.NotCoveredReason{},
+	"DiffInputProblem":  threeelement.DiffInputProblem{},
+	// The merge response types are reachable in CLI output under `merge`.
+	"MergeResult":     threeelement.MergeResult{},
+	"MergeConflict":   threeelement.MergeConflict{},
+	"MergeResolution": threeelement.MergeResolution{},
+	// The review-aggregation response types are reachable under `review-aggregate`.
+	"ReviewAggregation": threeelement.ReviewAggregation{},
+	"IdentityReview":    threeelement.IdentityReview{},
+	"MergeReview":       threeelement.MergeReview{},
+	"ReviewDecision":    threeelement.ReviewDecision{},
+	"ExtraDecision":     threeelement.ExtraDecision{},
+	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
+	// the structural verdict, the same way the CRUD projections add theirs.
+	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
 	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
 	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},

@@ -32,12 +32,17 @@ export const CONTROL_KINDS = Object.freeze([
 export const FIELD_ROLES = Object.freeze(["detail-set", "detail-digest"]);
 
 // OPERATION_KINDS is the closed set of derived operation kinds.
+//
+// It is exactly what `internal/operations` builds an operation ID for:
+// operationID(app.ID, "<kind>", ...). "delete" is deliberately absent: the
+// derivation emits a `retire` GAP for a lifecycle-declaring Data, not a delete
+// operation, and listing a kind nothing produces would make this list a claim
+// rather than a contract. A test reads both sources and fails if they disagree.
 export const OPERATION_KINDS = Object.freeze([
   "list",
   "read",
   "create",
   "update",
-  "delete",
   "save_collection",
 ]);
 
@@ -47,7 +52,7 @@ export const AUTONOMY_CLASSES = Object.freeze(["unattended", "attended"]);
 
 // WRITE_KINDS are the operation kinds that declare an effect. A derived
 // operation of one of these kinds must never be classified unattended.
-export const WRITE_KINDS = Object.freeze(["create", "update", "delete", "save_collection"]);
+export const WRITE_KINDS = Object.freeze(["create", "update", "save_collection"]);
 
 const FORM_AUTHORITY_LIMIT = "form-is-not-execution-authority";
 const SURFACE_AUTHORITY_LIMIT = "operation-surface-is-not-execution-authority";
@@ -85,6 +90,7 @@ export function planOperationSurface(surface) {
   if (!surface || typeof surface !== "object") {
     return {ok: false, problems: ["MISSING_SURFACE"], targets: [], gaps: [], summary: null, limits: []};
   }
+  if (valueOf(surface.effect) !== "read-only") problems.push("SURFACE_CLAIMS_EFFECT");
   const operations = Array.isArray(surface.operations) ? surface.operations : [];
   const gaps = Array.isArray(surface.gaps) ? surface.gaps : [];
 
@@ -238,6 +244,7 @@ export function planOperationForm(form) {
     // Required applies to the entire detail set, not to a scalar widget.
     fields.push({
       name,
+      attribute: valueOf(raw.attribute),
       label: valueOf(raw.label) || name,
       type: valueOf(raw.type),
       control,
@@ -310,4 +317,66 @@ export function describeField(field) {
   if (field.readOnly) parts.push("参照のみ");
   if (field.role === "detail-set") parts.push("明細集合");
   return parts.join(" / ");
+}
+
+// Compose the declared screen without deriving new operations or transitions.
+export function planApplicationScreen(screen) {
+  const problems = [], screens = [], navigation = [], unplaced = [];
+  const ids = new Set(), targets = new Set();
+  if (!screen || typeof screen !== "object") {
+    return {ok: false, problems: ["MISSING_SCREEN"], screens, navigation, unplaced};
+  }
+  if (screen.effect !== "read-only") problems.push("SCREEN_CLAIMS_EFFECT");
+  const limits = strings(screen.authorityLimits);
+  for (const limit of ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"]) {
+    if (!limits.includes(limit)) problems.push("MISSING_SCREEN_LIMIT:" + limit);
+  }
+  if (!Array.isArray(screen.screens)) problems.push("INVALID_SCREENS");
+  for (const entry of Array.isArray(screen.screens) ? screen.screens : []) {
+    const target = valueOf(entry?.target), kind = valueOf(entry?.kind);
+    if (!target || targets.has(target)) problems.push("INVALID_SCREEN_TARGET:" + target);
+    targets.add(target);
+    if (!["collection", "maintenance", "read-only", "record"].includes(kind)) problems.push("UNKNOWN_SCREEN_KIND:" + kind);
+    const operations = [];
+    if (!Array.isArray(entry?.operations) || !entry.operations.length) problems.push("EMPTY_SCREEN:" + target);
+    for (const placement of Array.isArray(entry?.operations) ? entry.operations : []) {
+      const id = valueOf(placement?.id), form = planOperationForm(placement?.form);
+      if (!id || ids.has(id)) problems.push("INVALID_PLACEMENT_ID:" + id);
+      ids.add(id);
+      if (id !== form.operation || placement?.kind !== form.kind || target !== form.target) problems.push("PLACEMENT_MISMATCH:" + id);
+      for (const problem of form.problems) problems.push(id + ":" + problem);
+      operations.push({id, kind: valueOf(placement?.kind), binding: valueOf(placement?.binding), form});
+    }
+    // The screen kind is a reader-facing claim: "read-only" tells a reader that
+    // no write exists here, and "maintenance" tells them one does. The
+    // composition computes the kind from the operations it places, but this
+    // projection must not carry a label that disagrees with what it shows. The
+    // rule below is the composition's own (collection if a collection save is
+    // placed, maintenance if any write is, read-only if a list is, else record),
+    // restated here so a producer that mislabels a screen is reported instead of
+    // rendered.
+    const expected = expectedScreenKind(operations.map((operation) => operation.kind));
+    if (kind && expected !== kind) problems.push("SCREEN_KIND_MISMATCH:" + target + ":" + kind + "!=" + expected);
+    screens.push({target, kind, title: valueOf(entry?.title), operations});
+  }
+  for (const edge of Array.isArray(screen.navigation) ? screen.navigation : []) {
+    if (!ids.has(edge?.from) || !ids.has(edge?.to)) problems.push("UNPLACED_TRANSITION");
+    navigation.push({from: valueOf(edge?.from), to: valueOf(edge?.to), kind: valueOf(edge?.kind), label: valueOf(edge?.label)});
+  }
+  for (const gap of Array.isArray(screen.unplaced) ? screen.unplaced : []) {
+    if (!gap?.reason) problems.push("UNPLACED_WITHOUT_REASON");
+    unplaced.push({operation: valueOf(gap?.operation), kind: valueOf(gap?.kind), reason: valueOf(gap?.reason)});
+  }
+  return {ok: problems.length === 0, problems, application: valueOf(screen.application), effect: valueOf(screen.effect), screens, navigation, unplaced, limits};
+}
+
+// expectedScreenKind restates the composition's own rule
+// (internal/operations/application_screen.go: screenKind) from the kinds a screen
+// actually places. It exists so a screen label that disagrees with its contents
+// is reported; it does not decide which operations are placed.
+function expectedScreenKind(kinds) {
+  if (kinds.includes("save_collection")) return "collection";
+  if (kinds.some((kind) => WRITE_KINDS.includes(kind))) return "maintenance";
+  if (kinds.includes("list")) return "read-only";
+  return "record";
 }

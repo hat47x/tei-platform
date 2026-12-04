@@ -903,11 +903,23 @@ func assertDestinationChromeDOMFromPostgres(
 	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Headless Chrome's own start-up is most of this budget on a loaded runner.
+	// Measured locally on Windows: a trivial file:// page took ~15 s wall clock
+	// for one headless launch, and the earlier 30 s deadline killed Chrome mid
+	// render — CI reported that as "signal: killed" and the trusted read failed
+	// although the page was fine. The two Chrome readers in
+	// tools/reference-first-web-target give themselves 45 s; this one renders a
+	// larger page after a real PostgreSQL read, so it allows more.
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	// A private profile per run. The two Chrome readers in
+	// tools/reference-first-web-target already do this; without it two tests that
+	// run in the same package (or a job that runs them back to back) can contend
+	// for one profile and Chrome exits killed rather than rendering the page.
 	cmd := exec.CommandContext(ctx, browser,
 		"--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-		"--no-first-run", "--dump-dom", "file://"+filepath.ToSlash(path))
+		"--no-first-run", "--user-data-dir="+t.TempDir(),
+		"--dump-dom", "file://"+filepath.ToSlash(path))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("real Chrome failed to open the generated page: %v", err)
