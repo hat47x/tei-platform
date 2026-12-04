@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"go/format"
 	"sort"
-	"strings"
 
 	"tei/internal/codegen/goemit"
 )
@@ -27,22 +26,17 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
 	// One entry per Rule, in the sorted order Select produced.
-	type entry struct {
-		Rule  Rule
-		Check string
-		Kind  string
-	}
 	byElement := make(map[string]goemit.Trace, len(out.Trace))
 	for _, trace := range out.Trace {
 		byElement[string(trace.Element)] = trace
 	}
-	entries := make([]entry, 0, len(rules))
+	entries := make([]callerEntry, 0, len(rules))
 	for _, rule := range rules {
 		trace, ok := byElement[rule.ID]
 		if !ok {
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
-		entries = append(entries, entry{Rule: rule, Check: trace.Check, Kind: string(rule.Kind)})
+		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Kind: string(rule.Kind)})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Rule.ID < entries[j].Rule.ID })
 
@@ -55,6 +49,7 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("import (\n")
 	b.WriteString("\t\"encoding/json\"\n")
 	b.WriteString("\t\"fmt\"\n")
+	b.WriteString("\t\"math/big\"\n")
 	b.WriteString("\t\"os\"\n")
 	b.WriteString("\t\"sort\"\n")
 	b.WriteString(")\n\n")
@@ -130,7 +125,12 @@ func (r record) number(attribute string) (*big.Rat, string) {
 	}
 	return value, "present"
 }
-
+`)
+	// The within helper names a type the generated within rules declare. Only
+	// an application that lowered one can compile it, so it is written only
+	// then: a positive-only application must not refer to an absent type.
+	if hasWithin(entries) {
+		b.WriteString(`
 // readWithin reads the attributes a generated within check binds and evaluates
 // it with a known Read Attempt.
 func readWithin(row record, check func(func(string) (WithinReading, error)) (Result, string, error)) string {
@@ -144,13 +144,27 @@ func readWithin(row record, check func(func(string) (WithinReading, error)) (Res
 	}
 	return string(result)
 }
-
-var _ = strings.TrimSpace
 `)
-	// The caller uses big.Rat and strings; declare the imports it needs.
-	body := b.String()
-	body = strings.Replace(body,
-		"import (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n)",
-		"import (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strings\"\n)", 1)
-	return format.Source([]byte(body))
+	}
+	// The caller names big.Rat for every rule. Nothing else is conditional:
+	// the within helper only adds a function, not an import.
+	return format.Source([]byte(b.String()))
+}
+
+// hasWithin reports whether the application lowered an operator rule, whose
+// generated check takes the WithinReading reader.
+func hasWithin(entries []callerEntry) bool {
+	for _, entry := range entries {
+		if entry.Kind != "positive" {
+			return true
+		}
+	}
+	return false
+}
+
+// callerEntry is one Rule the generated caller asks about.
+type callerEntry struct {
+	Rule  Rule
+	Check string
+	Kind  string
 }
