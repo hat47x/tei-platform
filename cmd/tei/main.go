@@ -1187,7 +1187,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unknown database %s\n", *databaseID)
 			os.Exit(2)
 		}
-		snap, err := realization.RealizeDesired(w.Persistence, *databaseID, pid)
+		// The meaning layer states the length; the Persistence Mapping states
+		// the physical column. Fill a width the mapping left open from the
+		// attribute it realizes, so a declared max-length reaches the DDL.
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		snap, err := realization.RealizeDesired(desiredMappings, *databaseID, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1238,7 +1242,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
 			os.Exit(2)
 		}
-		desired, err := realization.RealizeDesired(w.Persistence, string(dbid), pid)
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		desired, err := realization.RealizeDesired(desiredMappings, string(dbid), pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1289,7 +1294,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
 			os.Exit(2)
 		}
-		desired, err := realization.RealizeDesired(w.Persistence, string(dbid), pid)
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		desired, err := realization.RealizeDesired(desiredMappings, string(dbid), pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
