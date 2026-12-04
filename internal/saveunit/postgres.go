@@ -12,6 +12,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
+	"tei/internal/failure"
 	"tei/internal/semantic"
 )
 
@@ -837,6 +838,15 @@ func (s *PostgresStore) insertChange(ctx context.Context, tx *sql.Tx, entry Post
 	for name := range values {
 		names = append(names, name)
 	}
+	// A create that names no column at all has nothing to insert. Saying so
+	// directly is clearer than letting an empty INSERT reach the database, whose
+	// error would name the syntax rather than the caller's missing input.
+	if len(names) == 0 {
+		return &SaveError{
+			Code:    "SAVE_PG_EMPTY_INSERT",
+			Message: fmt.Sprintf("%s create names no column", change.Data),
+		}
+	}
 	sort.Strings(names)
 	quoted := make([]string, 0, len(names))
 	placeholders := make([]string, 0, len(names))
@@ -927,6 +937,21 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		return err
 	}
 	args = append(args, keyArgs...)
+
+	// The expected-state guard is part of the same WHERE clause, so the comparison
+	// and the write are one statement inside one transaction. A caller that read
+	// the row, then another writer changed it, gets zero affected rows: a business
+	// conflict, not a silent overwrite. Doing the comparison in a second statement
+	// would leave a window between the read and the write.
+	guard, guardArgs, err := s.expectedStateCondition(change, len(args)+1)
+	if err != nil {
+		return err
+	}
+	if guard != "" {
+		where += " and " + guard
+		args = append(args, guardArgs...)
+	}
+
 	statement := "update " + table + " set " + strings.Join(assignments, ", ") + " where " + where
 	result, err := tx.ExecContext(ctx, statement, args...)
 	if err != nil {
@@ -934,9 +959,25 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
+	return s.updateMatchedRow(ctx, tx, change, guard, affected)
+}
+
+// updateMatchedRow turns how many rows an update changed into the save result.
+// Drivers report the count separately from the statement's success, so a driver
+// that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
+// that matched nothing is a missing row.
+//
+// `guard` is the expected-state condition this update carried ("" when the caller
+// did not ask for one). With a guard, zero rows means either the row is gone or
+// its stored value moved; both are the caller's stale state, and the answer names
+// which one the store can prove by re-reading under the same transaction.
+func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change EntityChange, guard string, affected int64) error {
 	if affected == 0 {
+		if guard != "" {
+			return s.expectedStateConflict(ctx, tx, change)
+		}
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
 			Cause:   &ReferenceFailure{Code: ReferenceRecordMissing, Message: fmt.Sprintf("%s %s is not stored", change.Data, change.Key)},
@@ -944,6 +985,113 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 		}
 	}
 	return nil
+}
+
+// ExpectedStateConflict is the business refusal a guarded save returns when the
+// stored value is not the one the caller read. It is a business rejection: the
+// same request sent again answers the same way until the caller re-reads.
+type ExpectedStateConflict struct {
+	Data     core.CanonicalID
+	Key      string
+	Missing  bool
+	Expected map[core.CanonicalID]string
+	Stored   map[string]*string
+}
+
+func (e *ExpectedStateConflict) Error() string {
+	if e.Missing {
+		return fmt.Sprintf("%s %s is no longer stored", e.Data, e.Key)
+	}
+	return fmt.Sprintf("%s %s changed since it was read", e.Data, e.Key)
+}
+
+// FailureCode returns the machine-readable failure code.
+func (e *ExpectedStateConflict) FailureCode() string { return "SAVE_EXPECTED_STATE_CONFLICT" }
+
+// FailureMessage returns the human-readable failure message.
+func (e *ExpectedStateConflict) FailureMessage() string { return e.Error() }
+
+// FailureCause returns nil: the conflict is the store's own answer.
+func (e *ExpectedStateConflict) FailureCause() error { return nil }
+
+// Kind classifies the conflict as a business rejection.
+func (e *ExpectedStateConflict) Kind() failure.Kind { return failure.BusinessRejection }
+
+// Retryable reports that the same request must not be resent unchanged.
+func (e *ExpectedStateConflict) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+
+// HasEffectUnknown reports that nothing was written.
+func (e *ExpectedStateConflict) HasEffectUnknown() bool { return false }
+
+var _ failure.Failure = (*ExpectedStateConflict)(nil)
+
+// expectedStateCondition builds "col = $n and ..." for the attributes the caller
+// stated an expectation for. An empty expectation yields no condition, which is
+// the honest cursor: the store does not invent a comparison the caller did not ask
+// for, and the save's result therefore does not claim one happened.
+func (s *PostgresStore) expectedStateCondition(change EntityChange, firstPlaceholder int) (string, []any, error) {
+	if len(change.ExpectedState) == 0 {
+		return "", nil, nil
+	}
+	entry, err := s.mappingFor(change.Data)
+	if err != nil {
+		return "", nil, err
+	}
+	attributes := make([]core.CanonicalID, 0, len(change.ExpectedState))
+	for attribute := range change.ExpectedState {
+		attributes = append(attributes, attribute)
+	}
+	sort.Slice(attributes, func(i, j int) bool { return attributes[i] < attributes[j] })
+
+	parts := make([]string, 0, len(attributes))
+	args := make([]any, 0, len(attributes))
+	for i, attribute := range attributes {
+		mapped, ok := columnForAttribute(entry.Mapping, attribute)
+		if !ok {
+			return "", nil, &SaveError{
+				Code: "SAVE_PG_UNKNOWN_FIELD",
+				Message: fmt.Sprintf("%s states an expected value for %s, which its mapping does not store",
+					change.Data, attribute),
+			}
+		}
+		quoted, err := quotePostgresIdentifier(mapped.Column)
+		if err != nil {
+			return "", nil, err
+		}
+		bound, err := postgresValue(mapped, change.ExpectedState[attribute])
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, fmt.Sprintf("%s = $%d", quoted, firstPlaceholder+i))
+		args = append(args, bound)
+	}
+	return strings.Join(parts, " and "), args, nil
+}
+
+// expectedStateConflict tells "the row is gone" from "the row changed" by
+// re-reading under the same transaction, so the caller learns which stale fact it
+// holds. A read failure is reported as a read failure rather than guessed.
+func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, change EntityChange) error {
+	snapshot, err := s.readSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}}, func(query string, args []any) rowScanner {
+		return tx.QueryRow(query, args...)
+	})
+	if err != nil {
+		return err
+	}
+	row, stored := snapshot[EntityKey{Data: change.Data, Key: change.Key}]
+	conflict := &ExpectedStateConflict{
+		Data:     change.Data,
+		Key:      change.Key,
+		Expected: change.ExpectedState,
+		Stored:   map[string]*string{},
+	}
+	if !stored {
+		conflict.Missing = true
+	}
+	for attribute, value := range row {
+		conflict.Stored[attribute] = value
+	}
+	return conflict
 }
 
 func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange) error {
@@ -961,7 +1109,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
 		return &SaveError{
