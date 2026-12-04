@@ -959,24 +959,29 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+	}
+	if affected == 0 && guard != "" {
+		// With a guard, zero rows means either the row is gone or its stored
+		// value moved. Both are the caller's stale state, and the answer names
+		// which one the store can prove: it re-reads under the same transaction
+		// to tell them apart, because "gone" and "changed" lead to different
+		// caller actions.
+		return s.expectedStateConflict(ctx, tx, change)
 	}
 	return updateMatchedRow(change, affected)
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
 // Drivers report the count separately from the statement's success, so a driver
-// that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
+// that cannot answer is a write failure (SAVE_PG_WRITE_FAILED), and a statement
 // that matched nothing is a missing row.
+//
+// A guarded update decides a different thing about zero rows (gone versus
+// changed), so its caller answers that case before reaching this function; the
+// guard's transaction is not in scope here.
 func updateMatchedRow(change EntityChange, affected int64) error {
 	if affected == 0 {
-		// With a guard, zero rows means either the row is gone or its stored value
-		// moved. Both are the caller's stale state, and the answer names which one
-		// the store can prove: it re-reads under the same transaction to tell them
-		// apart, because "gone" and "changed" lead to different caller actions.
-		if guard != "" {
-			return s.expectedStateConflict(ctx, tx, change)
-		}
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
 			Cause:   &ReferenceFailure{Code: ReferenceRecordMissing, Message: fmt.Sprintf("%s %s is not stored", change.Data, change.Key)},
@@ -1108,7 +1113,7 @@ func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry Post
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
+		return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
 	}
 	if affected == 0 {
 		return &SaveError{
