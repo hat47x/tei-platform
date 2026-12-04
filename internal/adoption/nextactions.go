@@ -204,9 +204,10 @@ func ownerForGate(kind GateKind, aspect, object string) []OwnerHandoff {
 			Carries:       "the accepted Data whose business key the Owner has not yet named",
 			DoesNotCarry:  "the decision itself; naming the business key is the Owner's",
 			Prerequisite: &HandoffPrerequisite{
-				Command:  commandKnowledgeContext,
-				Produces: "-data-design-candidate-fingerprint",
-				Why:      "the review command accepts a candidate only by fingerprint, and this plan does not compute candidate fingerprints",
+				Command:          commandKnowledgeContext,
+				Produces:         "-data-design-candidate-fingerprint",
+				Why:              "no CLI command publishes this fingerprint: knowledge-context computes the business-identity candidates but emits only dataDesign.fingerprint, so this handoff cannot be completed from the CLI alone",
+				ReachableFromCLI: false,
 			},
 			Followable: false,
 		}}
