@@ -86,7 +86,7 @@ def symbol(elf: Path, name: str, toolchain: str) -> int:
     raise SystemExit(f"symbol {name} not found in {elf}")
 
 
-def run(image: bytes, results_address: int, magic_address: int, slot_count: int,
+def run(image: bytes, results_address: int, magic_address: int, magic: int, slot_count: int,
         slot_size: int) -> list[dict]:
     from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UcError
     from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_PC
@@ -103,19 +103,36 @@ def run(image: bytes, results_address: int, magic_address: int, slot_count: int,
     machine.reg_write(UC_ARM_REG_SP, stack_top)
     machine.reg_write(UC_ARM_REG_PC, reset)
 
-    def poll_magic(machine, address, size, user_data):
-        if int.from_bytes(machine.mem_read(magic_address, 4), "little") == MAGIC:
+    # The driver ends in an idle loop, so the magic word is written once and
+    # then never changes. A per-instruction poll costs a Python callback per
+    # step, which turned a few thousand instructions into a two-minute run.
+    #
+    # The stop happens in the memory-write hook that sees the magic value, not
+    # in a block hook: stopping from a block hook before the write is visible
+    # leaves the word unset, and the run then looks like a driver that never
+    # finished. The block hook only raises a count so a runaway loop is
+    # reported as such instead of looking like a missing answer.
+    blocks = {"count": 0}
+
+    def on_memory_write(machine, access, address, size, value, user_data):
+        if address == magic_address and value == magic:
             machine.emu_stop()
             return True
         return True
 
-    machine.hook_add(4, poll_magic)  # UC_HOOK_CODE: once per instruction
+    def on_block(machine, address, size, user_data):
+        blocks["count"] += 1
+        return True
+
+    machine.hook_add(8, on_block)            # UC_HOOK_BLOCK
+    machine.hook_add(2048, on_memory_write)  # UC_HOOK_MEM_WRITE
     try:
         machine.emu_start(reset, 0, count=20_000_000)
     except UcError as error:
         raise SystemExit(f"emulation stopped: {error}")
-    if int.from_bytes(machine.mem_read(magic_address, 4), "little") != MAGIC:
-        raise SystemExit("the driver did not finish: the magic word was not written")
+    if int.from_bytes(machine.mem_read(magic_address, 4), "little") != magic:
+        raise SystemExit(
+            f"the driver did not finish after {blocks['count']} blocks: the magic word was not written")
 
     raw = machine.mem_read(results_address, slot_size * slot_count)
     slots = []
@@ -136,14 +153,19 @@ def run(image: bytes, results_address: int, magic_address: int, slot_count: int,
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--toolchain", required=True)
-    parser.add_argument("--object", required=True, help="cross-compiled tei_rules.o")
-    parser.add_argument("--adapter", required=True, help="cross-compiled adapter.o")
+    parser.add_argument("--object", required=True, help="cross-compiled rules object")
+    parser.add_argument("--adapter", default="", help="cross-compiled adapter object, when the bundle has one")
     parser.add_argument("--driver", required=True)
     parser.add_argument("--linker", required=True)
     parser.add_argument("--work", required=True)
     parser.add_argument("--cpu", default="cortex-m0plus")
     parser.add_argument("--slots", type=int, default=24)
     parser.add_argument("--slot-size", type=int, default=32)
+    # The magic word belongs to the driver, not to this script. Two drivers in
+    # the same repository once used different words and the run looked like a
+    # driver that never finished. Passing it in makes the pair explicit.
+    parser.add_argument("--magic", type=lambda text: int(text, 0), default=MAGIC,
+                        help="the value the driver writes when it has finished")
     args = parser.parse_args()
 
     try:
@@ -155,15 +177,20 @@ def main() -> int:
     work = Path(args.work)
     work.mkdir(parents=True, exist_ok=True)
     driver = build_driver(Path(args.driver), work, args.toolchain, args.cpu)
-    elf = link(work, [Path(args.object), Path(args.adapter), driver],
-               Path(args.linker), args.toolchain)
+    objects = [Path(args.object)]
+    if args.adapter:
+        objects.append(Path(args.adapter))
+    objects.append(driver)
+    elf = link(work, objects, Path(args.linker), args.toolchain)
     image = emit_binary(elf, work, args.toolchain)
     results_address = symbol(elf, "tei_results", args.toolchain)
     magic_address = symbol(elf, "tei_magic", args.toolchain)
-    slots = run(image, results_address, magic_address, args.slots, args.slot_size)
+    slots = run(image, results_address, magic_address, args.magic, args.slots, args.slot_size)
     print(json.dumps(slots))
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
