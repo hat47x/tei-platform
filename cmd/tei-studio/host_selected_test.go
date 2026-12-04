@@ -30,7 +30,12 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	// surface from growing without anyone saying so. The derived operation
 	// surface, form, and application screen are read projections over the
 	// same World the CLI reads (#1127). The screen has no panel consumer yet.
-	if reflect.TypeOf(bridge).NumMethod() != 19 {
+	// 20 while the registration-list check counts 20: SettingsProjection was added
+	// to the bridge without this tripwire being updated, so the surface grew while
+	// the count still said 19 (#7024). The number is deliberately a literal: a
+	// surface change has to be reviewed here as well as classified in
+	// server_bridge_surface_test.go.
+	if reflect.TypeOf(bridge).NumMethod() != 20 {
 		t.Fatal("Studio Bridge exported surface changed")
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")
