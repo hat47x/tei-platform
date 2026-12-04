@@ -39,6 +39,22 @@ type DecisionTable struct {
 	// is not a priority: under unique, a second matching row is a finding
 	// whatever the order.
 	Rows []DecisionTableRow
+	// Domains state, per input, the records the decision claims to answer for.
+	// A table with no domain answers only what its rows say, so the gap
+	// analysis proves nothing below the lowest bound the rows write.
+	Domains []DecisionDomain
+}
+
+// DecisionDomain is one bound a decision states on the records it answers for.
+type DecisionDomain struct {
+	// Input is the name of the input the bound speaks about.
+	Input string
+	// Range is the bound, in the input's kind.
+	Range syntax.DecisionRange
+	// Written is the bound as the author wrote it.
+	Written string
+	// Range is where the bound is written.
+	At sourceindex.Range
 }
 
 // DecisionInput is one condition column resolved to a declared operator input.
@@ -189,6 +205,44 @@ func resolveDecisionTables(r *Result) error {
 			continue
 		}
 
+		// A bound in the mark belongs to one of the table's own columns. A
+		// bound on an input the table does not read, and a bound on a text or
+		// truth input, are refused at the mark: the first would say nothing
+		// about the records the table answers, and the second writes an order
+		// on a kind that has none.
+		domainOf := map[string]bool{}
+		for _, domain := range table.Domains {
+			column, known := decisionInputByName(resolved.Inputs, domain.Input)
+			if !known {
+				if err := reject(domain.Span, fmt.Sprintf("the decision bounds input %q, but it has no column for it; a bound names one of the table's inputs", domain.Input)); err != nil {
+					return err
+				}
+				continue
+			}
+			if column.Input.Type != semantic.OperatorInputNumber {
+				if err := reject(domain.Span, fmt.Sprintf("the decision bounds input %q as a range, but it reads that input as %s; only a number has an order to bound", domain.Input, column.Input.Type)); err != nil {
+					return err
+				}
+				continue
+			}
+			if domainOf[domain.Input] {
+				if err := reject(domain.Span, fmt.Sprintf("the decision bounds input %q more than once; one input has one bound", domain.Input)); err != nil {
+					return err
+				}
+				continue
+			}
+			domainOf[domain.Input] = true
+			resolved.Domains = append(resolved.Domains, DecisionDomain{
+				Input:   domain.Input,
+				Range:   domain.Range,
+				Written: domain.Written,
+				At:      sourceRange(domain.Span),
+			})
+		}
+		if rejected {
+			continue
+		}
+
 		for rowIndex, row := range table.Rows {
 			resolvedRow := DecisionTableRow{
 				Answer:      row.Answer,
@@ -281,4 +335,14 @@ func sortStringsForDiagnostic(names []string) {
 			names[j], names[j-1] = names[j-1], names[j]
 		}
 	}
+}
+
+// decisionInputByName finds the column of a name.
+func decisionInputByName(inputs []DecisionInput, name string) (DecisionInput, bool) {
+	for _, input := range inputs {
+		if input.Name == name {
+			return input, true
+		}
+	}
+	return DecisionInput{}, false
 }
