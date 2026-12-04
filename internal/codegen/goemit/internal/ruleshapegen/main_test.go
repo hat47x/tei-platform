@@ -6,10 +6,57 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 const definition = "../../../../../reference/tei-rule-shape/definition"
+
+func TestRunRejectsMissingSelectionBeforeReplacingArtifacts(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(definition)); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	manifest := filepath.Join(out, "manifest.json")
+	if err := run(root, out, "ruleshape", manifest); err != nil {
+		t.Fatal(err)
+	}
+	ruleFile := filepath.Join(out, "relation_id_is_not_stated_presence.go")
+	original := make(map[string]string)
+	for _, path := range []string{ruleFile, manifest} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original[path] = string(raw)
+	}
+
+	selection := filepath.Join(root, "tei.workspace.yaml")
+	raw, err := os.ReadFile(selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const entry = "  - operator: tei.rule_shape.not_stated\n    use: tei.presence.is-absent\n"
+	normalized := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	mutated := strings.Replace(normalized, entry, "", 1)
+	if normalized == mutated {
+		t.Fatal("fixture does not contain the selection")
+	}
+	if err := os.WriteFile(selection, []byte(mutated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = run(root, out, "ruleshape", manifest)
+	if err == nil || !strings.Contains(err.Error(), "tei.positive_validation.relation_id_is_not_stated") {
+		t.Fatalf("expected the omitted rule to be reported, got %v", err)
+	}
+	for path, want := range original {
+		raw, err := os.ReadFile(path)
+		if err != nil || string(raw) != want {
+			t.Fatalf("failed generation changed %s: %v", path, err)
+		}
+	}
+}
 
 // The manifest names every file written and the digest of its bytes; a stale
 // Go file left by a removed rule is deleted, and a file that is not Go is kept.
