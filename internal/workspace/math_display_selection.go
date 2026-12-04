@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"tei/internal/sourceindex"
 )
@@ -48,6 +49,35 @@ type ExplicitMathPreview struct {
 // This is not a general Markdown math tokenizer; selecting code/quoted text
 // explicitly grants only a read-only preview, never definition authority.
 func SelectExplicitMathPreview(root string, loaded Result, request ExplicitMathPreviewRequest) (ExplicitMathPreview, error) {
+	return selectExplicitMathPreview(root, loaded, request, false)
+}
+
+// ExplicitMathPreviewUTF16Request is for an editor using UTF-16 code-unit
+// offsets. EditorSourceFingerprint must be computed from the UTF-8 encoding
+// of the exact text whose offsets the editor reports, not copied from a
+// previously observed Source Index. A normalized editor buffer is not the
+// saved Source unless it has exactly the same bytes.
+type ExplicitMathPreviewUTF16Request struct {
+	Path                    string
+	EditorSourceFingerprint string
+	StartUTF16              int
+	EndUTF16                int
+}
+
+// SelectExplicitMathPreviewUTF16 uses the same selected Load snapshot and
+// Source Index as the byte-based entry. It converts positions only after
+// confirming the document fingerprint, and never guesses a mapping from a
+// normalized or unsaved buffer. It grants no write or semantic authority.
+func SelectExplicitMathPreviewUTF16(root string, loaded Result, request ExplicitMathPreviewUTF16Request) (ExplicitMathPreview, error) {
+	return selectExplicitMathPreview(root, loaded, ExplicitMathPreviewRequest{
+		Path:              request.Path,
+		SourceFingerprint: request.EditorSourceFingerprint,
+		StartOffset:       request.StartUTF16,
+		EndOffset:         request.EndUTF16,
+	}, true)
+}
+
+func selectExplicitMathPreview(root string, loaded Result, request ExplicitMathPreviewRequest, utf16Offsets bool) (ExplicitMathPreview, error) {
 	var empty ExplicitMathPreview
 	realRoot, err := canonicalWorkspaceRoot(root)
 	if err != nil {
@@ -92,6 +122,13 @@ func SelectExplicitMathPreview(root string, loaded Result, request ExplicitMathP
 	if !found || request.SourceFingerprint == "" || request.SourceFingerprint != identity {
 		return empty, fmt.Errorf("math preview source fingerprint is missing, stale, or unbound")
 	}
+	if utf16Offsets {
+		start, end, err := mathPreviewUTF16ByteRange(source, request.StartOffset, request.EndOffset)
+		if err != nil {
+			return empty, err
+		}
+		request.StartOffset, request.EndOffset = start, end
+	}
 	if request.StartOffset < 0 || request.EndOffset > len(source) || request.StartOffset >= request.EndOffset {
 		return empty, fmt.Errorf("math preview has an invalid source byte range")
 	}
@@ -134,4 +171,38 @@ func SelectExplicitMathPreview(root string, loaded Result, request ExplicitMathP
 		Display:           display,
 		TeX:               body,
 	}, nil
+}
+
+// mathPreviewUTF16ByteRange maps a non-empty half-open UTF-16 selection onto
+// the original UTF-8 bytes. Supplementary runes occupy two code units;
+// a position between those units has no corresponding byte boundary.
+// BOM and CRLF count as authored; no Unicode or newline normalization occurs.
+func mathPreviewUTF16ByteRange(source []byte, start, end int) (int, int, error) {
+	if start < 0 || end <= start || !utf8.Valid(source) {
+		return 0, 0, fmt.Errorf("math preview has an invalid UTF-16 selection or non-UTF-8 source")
+	}
+	startByte, endByte := -1, -1
+	units := 0
+	for offset := 0; ; {
+		if units == start {
+			startByte = offset
+		}
+		if units == end {
+			endByte = offset
+			break
+		}
+		if units > end || offset == len(source) {
+			break
+		}
+		r, size := utf8.DecodeRune(source[offset:])
+		units++
+		if r > 0xffff {
+			units++
+		}
+		offset += size
+	}
+	if startByte < 0 || endByte < 0 {
+		return 0, 0, fmt.Errorf("math preview UTF-16 selection is outside source or splits a surrogate pair")
+	}
+	return startByte, endByte, nil
 }
