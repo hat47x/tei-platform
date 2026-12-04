@@ -37,6 +37,13 @@ var unreachableExports = map[string]string{
 	"MergeConflictKinds":      "a read accessor for the merge conflict vocabulary; called by the package tests only",
 	"MergeResolutionStatuses": "a read accessor for the merge resolution vocabulary; called by the package tests only",
 	"MergeStatuses":           "a read accessor for the merge status vocabulary; called by the package tests only",
+	// RevisionFingerprints names the three versions a merge combined; the
+	// base-guard test calls it, and no product path reports fingerprints this way.
+	"RevisionFingerprints": "called by the base-guard test only; the CLI reports the merge result instead",
+	// The review vocabularies are read accessors too: the aggregation carries the
+	// values, and a consumer that branches on them reads the set here.
+	"ReviewChoices":     "a read accessor for the review choice vocabulary; called by the package tests only",
+	"ReviewConsensuses": "a read accessor for the review consensus vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

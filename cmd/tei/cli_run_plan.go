@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"tei/internal/execution"
 	"tei/internal/ir"
@@ -13,6 +16,7 @@ import (
 	"tei/internal/periodstate"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -60,6 +64,19 @@ type runPlanInputs struct {
 	Periods    string
 	PeriodFile string
 	RunLogPath string
+	// BusinessDate derives the key values from a business date instead of
+	// reading them from -input. A scheduler knows the date it is firing for,
+	// not the fiscal month and sequence that date identifies; the calendar
+	// declaration is what turns one into the other.
+	BusinessDate string
+	// Holidays is the path to a JSON array of dates the calendar excludes.
+	// The holiday set is business data, so a caller supplies it: the
+	// derivation does not read a table.
+	Holidays string
+	// TimeZone is the IANA name the business date is read in. Required when
+	// -business-date is given, because the zone decides which date an instant
+	// is.
+	TimeZone string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -96,7 +113,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			fmt.Errorf("%w; %s", err, declaredPlanSentence(loaded.World))), 2)
 	}
 
-	keyValues, err := execution.KeyValuesFromInputs(plan, parseRunPlanInputs(inputs.Inputs))
+	keyValues, err := runPlanKeyValues(loaded.World, plan, inputs)
 	if err != nil {
 		return resultInvalidArgument(out, "run-plan", err.Error())
 	}
@@ -118,11 +135,24 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		execution.EffectPreconditions(declaredEffectRules(loaded.World), nil),
 	)
 
+	// The revisions this preflight reads are the ones the answer is based on.
+	// The plan revision is the plan declaration alone, so an unrelated edit
+	// elsewhere does not refuse a resume; the source revision covers the whole
+	// source, because an operation's definition changing is exactly the case
+	// where continuing would apply different rules.
+	planRevision, err := runPlanRevision(plan)
+	if err != nil {
+		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
+	}
 	preflight, err := execution.PreflightRun(execution.PreflightRequest{
 		Plan:          plan,
 		KeyValues:     keyValues,
 		Journal:       journal,
 		Preconditions: preconditions,
+		Binding: runlog.Binding{
+			PlanRevision:   planRevision,
+			SourceRevision: sourceFingerprint,
+		},
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
@@ -136,6 +166,89 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		SourceIndexFingerprint: sourceFingerprint,
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
+}
+
+// runPlanKeyValues answers the plan's key values from one of two inputs: the
+// values themselves (-input), or the business date they identify
+// (-business-date). Exactly one is required, because allowing both would leave
+// a caller unable to tell which one the run key came from.
+func runPlanKeyValues(world ir.World, plan semantic.RunPlan, inputs runPlanInputs) ([]string, error) {
+	hasInputs := len(inputs.Inputs) > 0
+	hasDate := strings.TrimSpace(inputs.BusinessDate) != ""
+	switch {
+	case hasInputs && hasDate:
+		return nil, fmt.Errorf("-input and -business-date both identify the run; give one")
+	case !hasInputs && !hasDate:
+		return nil, fmt.Errorf("run-plan requires -input or -business-date to identify the run")
+	case hasDate:
+		return runPlanKeyValuesFromDate(world, plan, inputs)
+	default:
+		return execution.KeyValuesFromInputs(plan, parseRunPlanInputs(inputs.Inputs))
+	}
+}
+
+// runPlanKeyValuesFromDate turns a business date into the plan's key values by
+// the calendar and period the Workspace declares.
+func runPlanKeyValuesFromDate(world ir.World, plan semantic.RunPlan, inputs runPlanInputs) ([]string, error) {
+	zone := strings.TrimSpace(inputs.TimeZone)
+	if zone == "" {
+		return nil, fmt.Errorf("-business-date requires -time-zone, because the zone decides which date an instant is")
+	}
+	locale, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, fmt.Errorf("-time-zone %q: %w", zone, err)
+	}
+	date, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(inputs.BusinessDate), locale)
+	if err != nil {
+		return nil, fmt.Errorf("-business-date %q is not a YYYY-MM-DD date", inputs.BusinessDate)
+	}
+	holidays, err := readHolidays(inputs.Holidays, locale)
+	if err != nil {
+		return nil, err
+	}
+	values, err := execution.ScheduleKey(world, plan, date, holidays, locale)
+	if err != nil {
+		return nil, err
+	}
+	return execution.KeyValuesFromInputs(plan, values)
+}
+
+// readHolidays reads the holiday set a calendar excludes. The set is business
+// data, so a caller supplies it; without -holidays the calendar has no
+// exclusions, which is stated rather than assumed to be an empty table.
+func readHolidays(path string, locale *time.Location) ([]time.Time, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("-holidays %s: %w", path, err)
+	}
+	var dates []string
+	if err := json.Unmarshal(raw, &dates); err != nil {
+		return nil, fmt.Errorf("-holidays %s: expected a JSON array of YYYY-MM-DD dates: %w", path, err)
+	}
+	out := make([]time.Time, 0, len(dates))
+	for _, date := range dates {
+		parsed, err := time.ParseInLocation("2006-01-02", date, locale)
+		if err != nil {
+			return nil, fmt.Errorf("-holidays %s: %q is not a YYYY-MM-DD date", path, date)
+		}
+		out = append(out, parsed)
+	}
+	return out, nil
+}
+
+// runPlanRevision fingerprints one plan declaration. Resuming depends on the
+// plan's own sequence, so the fingerprint covers the plan and nothing else: an
+// unrelated edit elsewhere in the Workspace must not refuse a resume, and a
+// changed operation list must.
+func runPlanRevision(plan semantic.RunPlan) (string, error) {
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		return "", fmt.Errorf("fingerprint run plan %s: %w", plan.ID, err)
+	}
+	return sourceindex.Fingerprint(raw), nil
 }
 
 // renderedPeriodStates stringifies the states for the payload. An empty map is

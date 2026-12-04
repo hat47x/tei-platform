@@ -383,6 +383,76 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("an expected state that no longer holds is a business conflict", func(t *testing.T) {
+		// This subtest sets up its own row so it can run alone. Sharing a row with
+		// the earlier subtests made the test pass only in declaration order, which
+		// is not a property of the store.
+		if _, err := db.ExecContext(ctx, `insert into public.sl_order (order_id, status, customer) values (900, 'open', null)
+			on conflict (order_id) do update set status = excluded.status, customer = excluded.customer`); err != nil {
+			t.Fatalf("seed order 900: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.ExecContext(context.Background(), `delete from public.sl_order where order_id = 900`)
+		})
+
+		// The caller read status=open. A guarded update that states a different
+		// stored value is refused with SAVE_EXPECTED_STATE_CONFLICT and writes
+		// nothing.
+		stale := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=900",
+				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
+				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "confirmed"},
+			}},
+		}
+		_, err := saver.Save(ctx, stale)
+		var conflict *saveunit.ExpectedStateConflict
+		if !errors.As(err, &conflict) {
+			t.Fatalf("err=%v, expected SAVE_EXPECTED_STATE_CONFLICT", err)
+		}
+		if conflict.FailureCode() != "SAVE_EXPECTED_STATE_CONFLICT" {
+			t.Fatalf("code=%s", conflict.FailureCode())
+		}
+		if !failure.IsBusinessRejection(err) {
+			t.Fatal("a stale expected state was not classified as a business rejection")
+		}
+		if conflict.Missing {
+			t.Fatal("the row exists, so the conflict must not report it as missing")
+		}
+		// The row was not written.
+		assertRow(t, db, "select status from public.sl_order where order_id = 900", "open")
+
+		// The same request with the correct expectation applies.
+		fresh := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=900",
+				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
+				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
+			}},
+		}
+		if _, err := saver.Save(ctx, fresh); err != nil {
+			t.Fatalf("a matching expected state was refused: %v", err)
+		}
+		assertRow(t, db, "select status from public.sl_order where order_id = 900", "closed")
+
+		// A guarded change against a row that is gone says "missing", which is a
+		// different caller action from "changed".
+		gone := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=901",
+				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
+				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
+			}},
+		}
+		_, err = saver.Save(ctx, gone)
+		if !errors.As(err, &conflict) || !conflict.Missing {
+			t.Fatalf("err=%v, expected a missing-row conflict", err)
+		}
+	})
+
 	t.Run("the snapshot reads the header and its rows through the declared keys", func(t *testing.T) {
 		snap, err := store.ReadSnapshot([]saveunit.EntityKey{
 			{Data: "sales.order", Key: "order=1"},
@@ -396,8 +466,13 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			t.Fatalf("snapshot has %d rows, expected 2 stored rows", len(snap))
 		}
 		order := snap[saveunit.EntityKey{Data: "sales.order", Key: "order=1"}]
+		// The explicit-NULL subtest moved customer to NULL and nothing after it
+		// touched order 1, so the snapshot must show the last written status.
 		if order == nil || order["sales.order.status"] == nil || *order["sales.order.status"] != "confirmed" {
 			t.Fatalf("order row=%v", order)
+		}
+		if order["sales.order.customer"] != nil {
+			t.Fatalf("customer=%v, expected NULL after the explicit SetNull", order["sales.order.customer"])
 		}
 		line := snap[saveunit.EntityKey{Data: "sales.line", Key: "order=1/line=2"}]
 		if line == nil || line["sales.line.product"] == nil || *line["sales.line.product"] != "B" {

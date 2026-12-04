@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,6 +21,7 @@ import (
 	"tei/internal/hook"
 	"tei/internal/operations"
 	"tei/internal/periodstate"
+	"tei/internal/reportmedia"
 	"tei/internal/semantic"
 	"tei/internal/workspace"
 )
@@ -149,11 +151,12 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	lifecycleOwner := fs.String("lifecycle-owner", "cli", "owner recorded in the lifecycle state")
 	lifecycleGeneration := fs.Int("lifecycle-generation", 1, "generation recorded in the lifecycle state")
 	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown, before running it under -lifecycle-owner and -lifecycle-generation")
+	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
 	fs.Var(&inputPairs, "input", "command input as name=value; repeatable")
-	format := fs.String("format", "text", "text or json")
+	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "view")
@@ -206,8 +209,9 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	if *execute && *format != "text" && *format != "json" {
 		return fail("INVALID_ARGUMENT", "view -execute supports -format text or json", 2)
 	}
-	if *format != "text" && *format != "json" && *format != "html" && *format != "print" {
-		return fail("INVALID_ARGUMENT", "view -format must be text, json, html, or print", 2)
+	if !slices.Contains(viewFormats, *format) {
+		return fail("INVALID_ARGUMENT",
+			"view -format must be one of "+strings.Join(viewFormats, ", "), 2)
 	}
 
 	loaded, err := workspace.Load(*root)
@@ -566,8 +570,8 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		}
 		result = view
 	case application.PatternCommand:
-		if *format == "html" || *format == "print" {
-			return fail("INVALID_ARGUMENT", "view -format html/print does not support command patterns", 2)
+		if isDocumentFormat(*format) || *format == "html" || *format == "print" {
+			return fail("INVALID_ARGUMENT", "view -format html/print/xlsx/pdf does not support command patterns", 2)
 		}
 		view, err := applicationview.BuildCommandPattern(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID))
 		if err != nil {
@@ -576,6 +580,43 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		result = view
 	default:
 		return fail("VIEW_UNSUPPORTED", fmt.Sprintf("view does not support pattern kind %s", kind), 1)
+	}
+	// -report-book selects a layout of the PDF medium. A workbook has no page
+	// sequence, so accepting the flag there would ignore it without saying so.
+	if *reportBook && *format != "pdf" {
+		return fail("INVALID_ARGUMENT", "view -report-book requires -format pdf", 2)
+	}
+	if isDocumentFormat(*format) {
+		// The medium renderers work from the neutral document the adapters
+		// derive from these same views, so a workbook or a PDF cannot hold a
+		// value the HTML/print surfaces do not. The refusal below names the
+		// medium, not the view: today the PDF writer carries only the standard
+		// faces, so Japanese text is refused rather than replaced.
+		//
+		// The render runs before report.OK is set. A successful envelope that
+		// also carries an error is not a shape any caller can branch on, and a
+		// reader that trusted OK would take a refused render for a produced
+		// file (#6652-adjacent).
+		document, err := viewDocument(result)
+		if err != nil {
+			return fail("VIEW_FAILED", err.Error(), 1)
+		}
+		rendered, err := reportmedia.RenderWithOptions(context.Background(), document, *format,
+			reportmedia.LayoutOptions{Book: *reportBook}, reportmedia.DefaultMaxBytes)
+		if errors.Is(err, reportmedia.ErrUnsupportedCharacter) {
+			return failWithFailure(err, "VIEW_MEDIUM_UNSUPPORTED_TEXT",
+				"view -format "+*format+" "+err.Error(), 1)
+		}
+		if err != nil {
+			return fail("VIEW_FAILED", err.Error(), 1)
+		}
+		// Success writes the bytes and nothing else. The JSON envelope is the
+		// contract of the JSON form and of failures; a medium that also wrapped
+		// its bytes in one envelope would not be a file a reader can open.
+		if _, err := out.Write(rendered.Bytes); err != nil {
+			return 2, err
+		}
+		return 0, nil
 	}
 	report.OK = true
 	report.Result = result
@@ -766,6 +807,16 @@ func writeDestinationReadText(out io.Writer, read destinationRead) (int, error) 
 			line += " (" + reason + ")"
 		}
 		if _, err := fmt.Fprintf(out, "%s\n", line); err != nil {
+			return 2, err
+		}
+	}
+	notAsked := make([]string, 0, len(read.NotAsked))
+	for rule := range read.NotAsked {
+		notAsked = append(notAsked, rule)
+	}
+	sort.Strings(notAsked)
+	for _, rule := range notAsked {
+		if _, err := fmt.Fprintf(out, "%s not-asked (%s)\n", rule, read.NotAsked[rule]); err != nil {
 			return 2, err
 		}
 	}
