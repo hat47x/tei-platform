@@ -40,7 +40,8 @@ func dispatchedSubcommandNames() []string {
 	return []string{
 		"validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell",
 		"cross-reference", "diff", "obligations", "impact", "merge",
-		"review-aggregate", "claims", "rea-intake", "rea-candidates", "rea-compare",
+		"review-aggregate", "claims",
+		"rea-intake", "rea-candidates", "rea-compare",
 	}
 }
 
