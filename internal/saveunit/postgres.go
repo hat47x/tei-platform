@@ -961,20 +961,20 @@ func (s *PostgresStore) updateChange(ctx context.Context, tx *sql.Tx, entry Post
 	if err != nil {
 		return &SaveError{Code: "SAVE_PG_ROWS_AFFECTED", Message: err.Error(), Cause: err}
 	}
-	return updateMatchedRow(change, affected)
+	return s.updateMatchedRow(ctx, tx, change, affected, guard != "")
 }
 
 // updateMatchedRow turns how many rows an update changed into the save result.
 // Drivers report the count separately from the statement's success, so a driver
 // that cannot answer is its own fault (SAVE_PG_ROWS_AFFECTED), and a statement
 // that matched nothing is a missing row.
-func updateMatchedRow(change EntityChange, affected int64) error {
+func (s *PostgresStore) updateMatchedRow(ctx context.Context, tx *sql.Tx, change EntityChange, affected int64, guarded bool) error {
 	if affected == 0 {
 		// With a guard, zero rows means either the row is gone or its stored value
 		// moved. Both are the caller's stale state, and the answer names which one
 		// the store can prove: it re-reads under the same transaction to tell them
 		// apart, because "gone" and "changed" lead to different caller actions.
-		if guard != "" {
+		if guarded {
 			return s.expectedStateConflict(ctx, tx, change)
 		}
 		return &SaveError{
