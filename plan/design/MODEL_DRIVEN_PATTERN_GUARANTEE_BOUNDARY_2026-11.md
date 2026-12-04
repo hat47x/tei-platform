@@ -74,6 +74,8 @@
 
 22. **宣言された外部接続の意図は、効果規則から読める。ただし接続の作法は読めない。** `tei integration-surface` が、宣言済みの`effect-rule`を接続の一覧へ投影する（`tei.operations.integration-surface/v0`）。各接続は**トリガとなる能力・段階（`before-write`/`with-write`/`after-commit`）・効果の種類と対象・委譲先の能力・失敗時の扱い**を持つ（`TestIntegrationSurfaceNamesTheDeclaredConnection`）。**宛先・本文形式・認証・再試行・冪等キー・配信確認は、効果規則の宣言に無いので`not-derived`とし、推測で埋めない**（`TestIntegrationSurfaceInventsNoConnectionBehaviour`）。トリガや委譲先が宣言に無い規則は落とさず、`unattributedRules`／`unresolved`として理由つきで並べる（`TestIntegrationSurfaceStatesWhatItCannotPlace`）。参照Workspaceは効果規則を0件しか宣言していないため、投影は空と件数0を返し、**「接続が無い」と「何も調べていない」を件数で区別する**（`TestIntegrationSurfaceReadsAnEmptyWorkspaceWithoutClaimingNothingExists`）。**宣言された効果は送信されたMessageではない。ローカルの確定は外部の受領ではない。** この投影は外部へ何も送らず、呼出しの権限も与えない。
 
+23. **外部APIの仕様は読める。ただし読んだ仕様は、受理でも接続でもない。** `tei external-contract` が、外部のOpenAPI文書を1つ読み、**経路・動詞・経路/クエリ/ヘッダのパラメータ・状態コードごとの要求/応答スキーマ名・宣言された認証方式**を返す（`TestExternalContractReadsFullOperationObjects`）。**版は文書の宣言をそのまま写す**（`TestExternalContractCarriesTheDeclaredEditionVerbatim`）。**読めなかったものは落とさず理由つきで並べる**：マップしていない経路項目のキー（`callbacks`など）、スキーマを持たない状態コード、保持用fixtureが元から省いている要求/応答スキーマ（`TestExternalContractReportsUnmappedPathItemKeys`・`TestExternalContractMarksARetainedDeclarationAsIncomplete`）。**文書が認証方式を宣言していないことは、認証が不要という意味ではない**（`TestExternalContractDoesNotEquateNoSecurityWithNoAuthentication`）。この入口はファイルを読むだけで、取得・認証・送信を一切しない（`TestExternalContractRejectsWhatIsNotAnOpenAPIDocument`）。
+
 ## 4. 保証できない範囲（未対応条件）
 
 以下は「実装が無い」ではなく、**現行の宣言・導出・契約が表現していない**ため、この経路では主張しない条件である。IDは参照実装のREADMEと対応する。
@@ -93,6 +95,7 @@
 | U11 | 明細の同時変更の検出 | ヘッダの期待状態だけでは、ヘッダ値を変えない並行の明細変更を検出できない（`TestCollectionSaveHeaderOnlyGuardCannotSeeDetailOnlyChange`）。**呼出し側が明細集合のダイジェストを提示すれば検出できる**（`TestDetailSetDigestDetectsAConcurrentDetailOnlyChange`）。ダイジェストはDBが同一トランザクション内で計算する。**宣言の無い一括保存は`tei validate`が`DETAIL_GUARD_UNDECLARED`として警告する**（`TestDetailGuardDeclarationIsNamedWhenMissing`）——必須にはせず、弱い保証を黙って選ばせない | ダイジェストは版番号ではないので、変更の前後関係や順序は分からない。提示しない呼出しはヘッダだけの比較に戻る | ダイジェストを必須にするか、明細の行版を持たせるか |
 | U13 | 外部APIとしての公開 | `tei operation-api`が操作契約からJSON Schema付きのOpenAPI 3.1形文書を導出する（§3.20）。**入出力の型・業務キー・更新範囲・結末語彙までは写せる。経路・動詞・状態コード・認証方式・メディア型は、契約のどこにも宣言が無いため`not-derived`として明示し、`paths`を空にする**（`TestOperationAPINamesNoHTTPRoute`） | 外部形式への写像は契約から導ける。**配備されたEndpointの存在、OpenAPI適合、TLS・認証・流量制御、実Clientの受領は、この文書から何も導けない** | 経路と認証をどの宣言へ載せるかを決め、載るまでは`not-derived`を維持する。G68の入力契約（OpenAPI/AsyncAPI原本の版保持）とは別の段階として扱う |
 | U14 | 外部システムとの接続の作法 | `tei integration-surface`が宣言済み`effect-rule`を接続の一覧へ投影し、トリガ能力・段階・効果・委譲先・失敗時の扱いを返す（§3.22）。**宛先・本文形式・認証・再試行・冪等キー・配信確認は`not-derived`**（`TestIntegrationSurfaceInventsNoConnectionBehaviour`） | 接続の**意図**は宣言から読める。**実際に誰へ送るか、どう認証するか、失敗したとき何を再送してよいか、相手が受け取ったかを、この投影から何も導けない** | 宛先と作法をどの宣言へ載せるか（effect ruleの拡張か、別のProvider契約か）を決める。イベントの受信側（Webhook）と送信側（outbox）は別の受入として測る |
+| U15 | 外部API仕様の取り込み | `tei external-contract`が外部OpenAPI文書を読み、経路・動詞・パラメータ・状態コードごとのスキーマ名・認証方式を返す（§3.23）。読めない欄は`unresolved`に理由つきで並べる | **仕様の読み取りはできた。意味の受理・Provider選択・実呼出し・応答の検証はいずれも別の問いで、この投影から何も導けない。** 文書のスキーマとTEIの意味型を対応づける規則も未決 | OpenAPIのスキーマをTEIのFunction/Capabilityへどう写すかを決める（G68の次段）。その後に一要求・一応答の契約例と独立Expectedを照合する |
 | U12 | 内容が変わった再送 | OperationIDは**一つのリクエスト**を識別する。同じIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらない。元の内容は引き続き`replayed`になる（`TestAggregateOperationIDCannotBeReusedForChangedContent`） | 内容が変わった再送は**新しいOperationID**を要する。IDを再利用して別内容を適用する経路は無い | 内容由来のID生成を参照実装から標準の規約へ昇格するか |
 
 **これらを「未実装」と混同しない。** U2・U3・U5 は、正しい実装を足しても宣言・契約の意味が変わらない限り保証へ進めない。
@@ -138,5 +141,6 @@
 10. **U12**: 差し替えの冪等性。同一内容の再送は`replayed`で二重適用にならない（`TestAggregateSaveCarriesIdentityAndSurvivesRetry`）。**同じOperationIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらず、元の内容は引き続き`replayed`になる**（`TestAggregateOperationIDCannotBeReusedForChangedContent`）。内容が変わった再送は新しいOperationIDを要する。残るのは、この規約を標準へ昇格するかと、明細の版を期待状態に含めるか（U11）である。
 11. **U13**: 外部公開の宣言をどこへ置くかを決める。`tei operation-api`（操作一件）と`tei application-api`（Application全体）は入出力の型までは契約から写せるが、経路・動詞・認証方式は宣言が無いため`not-derived`のままである。**次は、経路・動詞・認証を既存のどの宣言（Pattern／Application／Environment／Plugin）へ載せるかを決め、載るまで`not-derived`を維持する。** 文書からのClient生成と実Clientの受領は、その後に別の受入として測る。
 12. **U14**: 外部システムとの接続の作法をどこへ載せるかを決める。`tei integration-surface`は`effect-rule`から接続の**意図**（トリガ能力・段階・効果・委譲先）を読めるが、宛先・本文形式・認証・再試行・冪等キー・配信確認は宣言が無いため`not-derived`である。**次は、これらを`effect-rule`の拡張として持つのか、別のProvider契約（送信先・受信確認の契約）として持つのかを決め、載るまで`not-derived`を維持する。** 送信側（outbox）と受信側（Webhook）は、その後に別々の受入として測る。
+13. **U15**: 外部API仕様のスキーマを、TEIのどの意味へ写すかを決める。`tei external-contract`は外部OpenAPI文書の経路・動詞・パラメータ・スキーマ名・認証方式まで読めるが、**外部のスキーマとTEIの意味型の対応は未決**であり、読めたことを受理にも実接続にも昇格させない。次は、一つの外部Operationを一つのTEI Capabilityへ写す最小の対応を決め、契約例と独立Expectedで照合する。実HTTPの送信と応答の検証は、その後に別の受入として測る。
 
 補足（2026-11-29の追加観測）: U4の既定分離水準での同時更新、および同一トランザクション内の確定記録失敗による全ロールバックは観測済みである（§2の6・7）。**未実測のまま残るのは、他の分離水準、途中切断、3接続以上、読取りスナップショットとの整合**である。
