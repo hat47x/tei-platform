@@ -294,6 +294,14 @@ func main() {
 	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
 	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
 	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
+	// graph -edit is the read-only edit-session surface. A semantic edit is only
+	// ever a proposal; a presentation edit is applied to the placement the caller
+	// supplies. The CLI cannot keep a session between invocations, so the caller
+	// carries the placement.
+	graphPlacementPath := fs.String("placement", "", "graph -edit: placement document as `tei graph -layout` emits")
+	graphLayoutOps := fs.String("layout-ops", "", "graph -edit: file holding a JSON array of layout operations to apply")
+	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
+	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -302,6 +310,9 @@ func main() {
 	// an empty operation ID would print a contract that reads like "nothing is
 	// declared", so it is a required argument of that command (#1127).
 	operationFlag := fs.String("operation", "", "operation-contract/operation-form/operation-dialogue/operation-api: derived operation ID")
+	// external-contract reads a file, never a URL: fetching an external API
+	// document is a separate decision from reading one.
+	externalDocumentPath := fs.String("document", "", "external-contract: path to the external API document (read, never fetched)")
 	// The form's output format is its own flag: the CLI already uses -format for
 	// desired-schema's SQL rendering, and one flag for two commands would make
 	// `desired-schema -format html` silently accepted.
@@ -408,6 +419,20 @@ func main() {
 	parseErr := fs.Parse(os.Args[2:])
 	if errors.Is(parseErr, flag.ErrHelp) {
 		printHelp(os.Stdout, fs, command)
+		return
+	}
+
+	// external-contract reads one external API document without loading a
+	// workspace or a derived World: the document is a file on disk.
+	if command == "external-contract" {
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "external-contract accepts no positional arguments")
+			os.Exit(2)
+		}
+		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -909,6 +934,17 @@ func main() {
 	// below: that branch serves the shared -workspace/-environment/-plugin-lock
 	// set and would answer "unsupported command graph".
 	if command == "graph" {
+		if *graphEditMode {
+			code, err := graphEditJSON(os.Stdout, graphEditArgs{
+				PlacementPath: *graphPlacementPath,
+				LayoutOpsPath: *graphLayoutOps,
+				IntentPath:    *graphSemanticIntent,
+			})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			os.Exit(code)
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
@@ -1122,6 +1158,13 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "external-contract":
+		// Reads a document, so it needs neither a Workspace nor a derived World.
+		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "grants":
 		if err := runGrantsCommand(*workspacePath, *applicationID, *grantsOut); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1219,7 +1262,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unknown database %s\n", *databaseID)
 			os.Exit(2)
 		}
-		snap, err := realization.RealizeDesired(w.Persistence, *databaseID, pid)
+		// The meaning layer states the length; the Persistence Mapping states
+		// the physical column. Fill a width the mapping left open from the
+		// attribute it realizes, so a declared max-length reaches the DDL.
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		snap, err := realization.RealizeDesired(desiredMappings, *databaseID, pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1270,7 +1317,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
 			os.Exit(2)
 		}
-		desired, err := realization.RealizeDesired(w.Persistence, string(dbid), pid)
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		desired, err := realization.RealizeDesired(desiredMappings, string(dbid), pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -1321,7 +1369,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "unsupported concrete database provider %q\n", pid)
 			os.Exit(2)
 		}
-		desired, err := realization.RealizeDesired(w.Persistence, string(dbid), pid)
+		desiredMappings := realization.WithSemanticVarcharWidths(w.Persistence, realization.SemanticAttributeIndex(w))
+		desired, err := realization.RealizeDesired(desiredMappings, string(dbid), pid)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
