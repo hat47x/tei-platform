@@ -237,6 +237,100 @@ func TestCustomSubmitDiagnosticJSONIsBoundedAndStatesOmission(t *testing.T) {
 	}
 }
 
+// A read with more detail rows than the page prints must say how many it did
+// not print. Measured on a real-PostgreSQL read at 860d3a2f with 20,000 detail
+// rows: the page was 14,138,733 bytes and 14,133,860 (99.97%) were the row
+// table. The rows and their answers stay joined by position, so the prefix
+// length is the same for both and an omission is stated rather than the rest
+// being dropped silently.
+func TestCustomSubmitBoundsPrintedRowsAndStatesTheOmission(t *testing.T) {
+	if customSubmitRenderedRowLimit <= 0 {
+		t.Fatalf("the printed-row bound must be positive, got %d", customSubmitRenderedRowLimit)
+	}
+
+	// A read inside the bound prints every row and states nothing.
+	small := &readScenarioResult{
+		OrderLineRows: make([]semanticRowProjection, customSubmitRenderedRowLimit),
+		RowAnswers:    make([]rowAnswerProjection, customSubmitRenderedRowLimit),
+	}
+	for i := range small.RowAnswers {
+		small.RowAnswers[i] = rowAnswerProjection{RowIndex: i}
+	}
+	rows, answers, omission := customSubmitRenderedRows(small)
+	if len(rows) != customSubmitRenderedRowLimit || len(answers) != customSubmitRenderedRowLimit {
+		t.Fatalf("a read inside the bound was truncated: rows=%d answers=%d", len(rows), len(answers))
+	}
+	if omission != "" {
+		t.Fatalf("a read inside the bound stated an omission: %q", omission)
+	}
+
+	// A read beyond the bound prints the prefix and states the rest.
+	const total = customSubmitRenderedRowLimit*3 + 7
+	large := &readScenarioResult{
+		OrderLineRows: make([]semanticRowProjection, total),
+		RowAnswers:    make([]rowAnswerProjection, total),
+	}
+	for i := range large.RowAnswers {
+		large.RowAnswers[i] = rowAnswerProjection{RowIndex: i}
+	}
+	rows, answers, omission = customSubmitRenderedRows(large)
+	if len(rows) != customSubmitRenderedRowLimit {
+		t.Fatalf("printed rows=%d want=%d", len(rows), customSubmitRenderedRowLimit)
+	}
+	// The positional join is what makes a printed answer belong to a printed
+	// row, so the answer prefix must have the same length.
+	if len(answers) != len(rows) {
+		t.Fatalf("answer prefix=%d does not match row prefix=%d", len(answers), len(rows))
+	}
+	for i := range answers {
+		if answers[i].RowIndex != i {
+			t.Fatalf("answer at position %d belongs to position %d", i, answers[i].RowIndex)
+		}
+	}
+	wantOmitted := strconv.Itoa(total-customSubmitRenderedRowLimit) + " of " + strconv.Itoa(total)
+	if !strings.Contains(omission, wantOmitted) ||
+		!strings.Contains(omission, strconv.Itoa(customSubmitRenderedRowLimit)) {
+		t.Fatalf("the omission does not state what was left out: %q", omission)
+	}
+
+	// The page, not just the helper, has to print the statement.
+	custom, _, err := referenceScenarioTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &webTargetServer{customSubmit: custom}
+	read := &readScenarioResult{
+		OrderLineRows: large.OrderLineRows,
+		RowAnswers:    large.RowAnswers,
+		ReadIdentity: readIdentityProjection{
+			SelectedOrderKey: "1001",
+			Environment:      "development",
+			Pattern:          "order_entry.order_lines",
+			Database:         "sales_core",
+			Contract:         "sales_core.order_line",
+			Query:            "find_by_order",
+			InputOrderID:     "1001",
+			RowCount:         total,
+		},
+	}
+	response := httptest.NewRecorder()
+	server.renderCustomSubmit(response, http.StatusOK, customSubmitPageData{
+		Result: &commandScenarioResult{Stage: "completed", Read: read},
+	})
+	page := response.Body.String()
+	if !strings.Contains(page, `id="order-lines-omitted"`) || !strings.Contains(page, wantOmitted) {
+		t.Fatalf("the page did not state which rows it left out: %q", page)
+	}
+	if printed := strings.Count(page, "<strong>Line "); printed != customSubmitRenderedRowLimit {
+		t.Fatalf("the page printed %d rows, want %d", printed, customSubmitRenderedRowLimit)
+	}
+	// The read identity still reports the whole read, so a reader can tell the
+	// printed rows are a prefix of it and not the whole relation.
+	if !strings.Contains(page, "<td>"+strconv.Itoa(total)+"</td>") {
+		t.Fatal("the page hid the read's own row count")
+	}
+}
+
 func TestCustomSubmitUIGetIsPresentationOnlyAndContainsNoPresetCredential(t *testing.T) {
 	loaded, err := workspace.Load(referenceWorkspacePath(t))
 	if err != nil {

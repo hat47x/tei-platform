@@ -19,8 +19,55 @@ type customSubmitPageData struct {
 	// how large it was and where the same bytes can be read, so a reader is never
 	// left thinking the page showed the whole result.
 	ResultJSONOmitted string
-	InputError        string
-	Error             string
+	// RenderedLineRows is the prefix of Result.Read.OrderLineRows the page
+	// prints, and OmittedLineRows is set when there are more. The answers are
+	// joined to the rows by position, so the two are always taken together and
+	// the omitted count is stated rather than the rest being silently dropped.
+	RenderedLineRows []semanticRowProjection
+	RenderedAnswers  []rowAnswerProjection
+	LineRowsOmitted  string
+	InputError       string
+	Error            string
+}
+
+// customSubmitRenderedRowLimit bounds how many order lines the page prints.
+//
+// Measured on a real-PostgreSQL read at 860d3a2f with 20,000 detail rows: the
+// page was 14,138,733 bytes and 14,133,860 of those (99.97%) were the order-line
+// table. The diagnostic copy is already bounded, so this table is what is left.
+// A page is something a person reads; the same rows are available from the JSON
+// endpoint for the same read, so the page prints a bounded prefix and states how
+// many rows it did not print.
+//
+// The limit is a bound on the page, not on the query: every row is still read
+// and every rule is still decided for every row. Only the printing is bounded,
+// so a reader must not take the printed rows as the whole relation — the stated
+// omission and the "Row count" in the read identity both say otherwise.
+const customSubmitRenderedRowLimit = 200
+
+// customSubmitRenderedRows splits the read's rows and answers into the prefix
+// the page prints and a statement of what was not printed.
+//
+// Rows and answers stay joined by position: the caller passes both, and the
+// same prefix length is applied to each. The read's own alignment check has
+// already refused a read whose answers do not match its rows.
+func customSubmitRenderedRows(read *readScenarioResult) (rows []semanticRowProjection, answers []rowAnswerProjection, omission string) {
+	if read == nil {
+		return nil, nil, ""
+	}
+	total := len(read.OrderLineRows)
+	if total <= customSubmitRenderedRowLimit {
+		return read.OrderLineRows, read.RowAnswers, ""
+	}
+	printed := customSubmitRenderedRowLimit
+	var printedAnswers []rowAnswerProjection
+	if len(read.RowAnswers) >= printed {
+		printedAnswers = read.RowAnswers[:printed]
+	}
+	return read.OrderLineRows[:printed], printedAnswers, fmt.Sprintf(
+		"%d of %d order lines are not printed on this page; it prints the first %d. The same rows, and every rule answer for them, are available from the JSON endpoint for this read.",
+		total-printed, total, printed,
+	)
 }
 
 // customSubmitDiagnosticJSONLimit bounds the indented copy of the Scenario result
@@ -184,6 +231,13 @@ func (s *webTargetServer) renderCustomSubmit(
 			http.Error(w, "cannot attribute row answers: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+		// The page prints a bounded prefix of the rows. The choice is made here,
+		// after the two checks above have run on the WHOLE read, so a page can
+		// never print a prefix of a read whose answers did not match its rows.
+		// It is set here rather than by the caller because every path that
+		// renders a page goes through this function, including the tests that
+		// build page data directly.
+		data.RenderedLineRows, data.RenderedAnswers, data.LineRowsOmitted = customSubmitRenderedRows(read)
 	}
 	// Complete template rendering before committing the HTTP status or body.
 	// A failed template must not leave a partial page carrying a success status.
@@ -351,12 +405,13 @@ Reference専用UIです。credentialはruntime inputとしてのみ使い、結�
 
 <article class="subcard" id="order-lines">
 <h3>Order lines</h3>
-{{range $index, $row := .Result.Read.OrderLineRows}}
+{{if .LineRowsOmitted}}<p class="notice" id="order-lines-omitted">{{.LineRowsOmitted}}</p>{{end}}
+{{range $index, $row := .RenderedLineRows}}
 <p><strong>Line {{$index}}</strong></p>
 <table>
 {{range $row.Attributes}}<tr><th><code>{{.Attribute}}</code></th><td>{{.Value}}</td></tr>{{end}}
 </table>
-{{with index $.Result.Read.RowAnswers $index}}
+{{with index $.RenderedAnswers $index}}
 {{range .Answers}}<p class="status-line"><code>{{.Rule}}</code> <span class="pill">{{.Result}}</span>{{if .Reason}} <span class="muted">{{.Reason}}</span>{{end}}</p>{{end}}
 {{end}}
 {{else}}<p class="muted">No order-line rows.</p>{{end}}
