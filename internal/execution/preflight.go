@@ -111,6 +111,12 @@ type PreflightRequest struct {
 	// Preconditions is the unattended stop condition. A nil value means no
 	// check is configured, which for an unattended plan is not enough to run.
 	Preconditions PreconditionFunc
+	// Binding is the declaration this preflight is asking about. When it names
+	// a plan or source revision and the recorded attempt names a different one,
+	// the answer is "refuse": resuming would continue a declaration the earlier
+	// attempt did not run under. An empty value claims nothing and keeps the
+	// older behaviour.
+	Binding runlog.Binding
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -159,7 +165,7 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		}
 	}
 
-	decision := runlog.Decide(plan.Resume, last, found)
+	decision := runlog.DecideFor(plan.Resume, last, found, req.Binding)
 	out.Action = string(decision.Action)
 	out.Attempt = decision.Attempt
 	out.FenceEpoch = decision.FenceEpoch
@@ -180,9 +186,10 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		return out, nil
 	}
 
-	var settled []string
+	var settled, unresolved []string
 	if decision.Action == runlog.Resume {
 		settled = append([]string{}, last.Steps...)
+		unresolved = append([]string{}, last.Unresolved...)
 	}
 	out.PreconditionsChecked = plan.Autonomy == "unattended"
 
@@ -203,6 +210,19 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 				Operation: string(operation),
 				Status:    StepNotReached,
 			})
+			continue
+		}
+		// An unresolved effect is a stop condition of its own and it is
+		// checked before the unattended conditions: the run would stop here
+		// whatever the period says, because reprocessing a write that may have
+		// landed is what the recovery rule forbids.
+		if containsStep(unresolved, string(operation)) {
+			out.Steps = append(out.Steps, PreflightStep{
+				Operation: string(operation),
+				Status:    StepBlocked,
+				Detail:    reasonUnresolvedEffect,
+			})
+			out.StopAt = string(operation)
 			continue
 		}
 		if out.PreconditionsChecked {
