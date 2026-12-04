@@ -191,6 +191,72 @@ type HandoffPrerequisite struct {
 	ReachableFromCLI bool `json:"reachableFromCLI"`
 }
 
+// GateEvidence is the concrete observation that would close a gate, stated as
+// things a caller can look for in a later read. It is not an evaluation: this
+// report never decides that a gate is closed, because the observation it was
+// computed from is the one where the object was still waiting. What it can say is
+// which facts would have to change, so a caller knows what to look for instead of
+// re-reading and guessing.
+type GateEvidence struct {
+	// Kind is the gate this evidence is about.
+	Kind GateKind `json:"kind"`
+	// WouldCloseIf lists, as machine-checkable names, the facts that must hold
+	// for a later observation to satisfy this gate.
+	WouldCloseIf []string `json:"wouldCloseIf"`
+	// ObservableByRead is true when re-reading the database after the missing
+	// declaration exists could reveal the gate as satisfied. It is false for gates
+	// that need an Owner decision, where no read can ever answer.
+	ObservableByRead bool `json:"observableByRead"`
+}
+
+// gateEvidenceFor states what would close one gate. The facts are the same ones
+// the coverage planner computed to place the object, so this names them rather
+// than adding a second judgement.
+func gateEvidenceFor(kind GateKind) GateEvidence {
+	switch kind {
+	case GateAcceptedDataAndMapping:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"an accepted Data exists for this table", "a Persistence Mapping claims this table"},
+			ObservableByRead: true,
+		}
+	case GateColumnsReconciled:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"the mapping's declared columns equal the observed columns"},
+			ObservableByRead: true,
+		}
+	case GateAcceptedBusinessKey:
+		return GateEvidence{
+			Kind: kind,
+			WouldCloseIf: []string{
+				"the accepted Data declares a candidate key",
+				"the Owner has decided that key is the business key",
+			},
+			ObservableByRead: false,
+		}
+	case GateAcceptedRelationAndStorage:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"an accepted Relation declares this foreign key", "the mapping stores the relation columns"},
+			ObservableByRead: true,
+		}
+	case GateAcceptedRelationDeclared:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"an accepted Data declares this relation"},
+			ObservableByRead: true,
+		}
+	case GateRelationStored:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"the mapping stores the relation columns"},
+			ObservableByRead: true,
+		}
+	}
+	return GateEvidence{Kind: kind}
+}
+
 // MappingsWithoutTable names a Mapping whose declared table the catalog did not
 // observe. It is the inverse of an unmapped column: a declaration with no
 // physical home. The plan reports it and does not drop it.
