@@ -73,6 +73,7 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		}},
 		{"merge", []string{"merge", "-base", fixture, "-ours", fixture, "-theirs", fixture}},
 		{"review-aggregate", []string{"review-aggregate", "-merge", mergeResponsePath(t)}},
+		{"history", []string{"history", "-model", fixture, "-model", fixture}},
 		{"crud-cell", []string{
 			"crud-cell", "-model", fixture,
 			"-expected-fingerprint", modelFingerprintOf(t, fixture),

@@ -84,6 +84,11 @@ var selfModelTypes = map[string]any{
 	"MergeReview":       threeelement.MergeReview{},
 	"ReviewDecision":    threeelement.ReviewDecision{},
 	"ExtraDecision":     threeelement.ExtraDecision{},
+	// The history response types are reachable in CLI output under `history`.
+	"History":          threeelement.History{},
+	"HistoryEvent":     threeelement.HistoryEvent{},
+	"HistoryRevision":  threeelement.HistoryRevision{},
+	"HistoryAmbiguity": threeelement.HistoryAmbiguity{},
 	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},

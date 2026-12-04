@@ -1471,6 +1471,159 @@
       ]
     },
     {
+      "id": "history",
+      "name": "History",
+      "description": "History: the ordered revisions, the per-identity events between adjacent revisions, and the snapshots that declare an identity twice. It records the snapshots it is given; it does not decide which were accepted.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions",
+          "type": "list"
+        },
+        {
+          "id": "events",
+          "name": "Events",
+          "type": "list"
+        },
+        {
+          "id": "ambiguities",
+          "name": "Ambiguities",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "historyEvent",
+      "name": "History event",
+      "description": "HistoryEvent: one change to one identity between two adjacent snapshots. FromRevision and ToRevision name the pair.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "event",
+          "name": "Event",
+          "type": "text"
+        },
+        {
+          "id": "fromRevision",
+          "name": "From revision",
+          "type": "number"
+        },
+        {
+          "id": "toRevision",
+          "name": "To revision",
+          "type": "number"
+        },
+        {
+          "id": "before",
+          "name": "Before",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "after",
+          "name": "After",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id",
+        "fromRevision",
+        "toRevision"
+      ]
+    },
+    {
+      "id": "historyRevision",
+      "name": "History revision",
+      "description": "HistoryRevision: one snapshot in the sequence, with its position, declared model id, and content fingerprint.",
+      "attributes": [
+        {
+          "id": "index",
+          "name": "Index",
+          "type": "number",
+          "key": true
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "index"
+      ]
+    },
+    {
+      "id": "historyAmbiguity",
+      "name": "History ambiguity",
+      "description": "HistoryAmbiguity: a snapshot that declares one identity more than once, so a change cannot be attributed to one declaration.",
+      "attributes": [
+        {
+          "id": "revision",
+          "name": "Revision",
+          "type": "number",
+          "key": true
+        },
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text"
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "id": "count",
+          "name": "Count",
+          "type": "number"
+        }
+      ],
+      "compositeKey": [
+        "revision",
+        "category",
+        "id"
+      ]
+    },
+    {
       "id": "reviewAggregation",
       "name": "Review aggregation",
       "description": "ReviewAggregation: what several reviewers said about each conflicted identity of one merge proposal. A unanimous answer is a proposal; a split and an unreviewed conflict are kept as they are.",
@@ -2263,6 +2416,34 @@
       ]
     },
     {
+      "id": "history",
+      "name": "three-element history",
+      "type": "cli-subcommand",
+      "description": "Records what happened to each element identity across an ordered sequence of model snapshots.",
+      "operations": [
+        {
+          "dataId": "history",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyEvent",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyRevision",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyAmbiguity",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "reaIntake",
       "name": "three-element rea-intake",
       "type": "cli-subcommand",
@@ -2361,6 +2542,7 @@
             "crossReference",
             "diff",
             "merge",
+            "history",
             "reviewAggregate",
             "reaIntake",
             "reaCandidates",
@@ -2522,6 +2704,13 @@
       "id": "crud-merge-result",
       "functionId": "merge",
       "dataId": "mergeResult",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-history",
+      "functionId": "history",
+      "dataId": "history",
       "read": true,
       "source": "declared"
     },
