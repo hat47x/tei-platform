@@ -252,6 +252,38 @@ examples/xtea-lowcode/applications/order-entry/patterns/order-record.tei
 
 Command Patternの宣言が無い能力は、そもそもCLIから実行できない。その場合は対応表を返さず、`cli`の対応可否が`unsupported`になる。
 
+## 7.1 会話の状態を持ち、実行入力まで渡す
+
+チャネル・ターン計画・値の束縛が揃っても、**集めた値をどの名前で実行経路へ渡すか**を持つ状態が無ければ、入口は自前で集めるしかない。そこで会話の状態（`tei.operations.dialogue-session/v0`）を導く。
+
+```console
+$ tei operation-dialogue-session -workspace reference/model-driven-pattern/workspace \
+    -application roster -operation roster.read.school.class \
+    -dialogue-channel natural-language -dialogue-answer class_id=C1 -dialogue-format text
+roster.read.school.class / natural-language
+  effect: read-only
+  答えた:
+    - class_id = C1
+  次のターン: confirm [confirm]
+    prompt: 入力した条件で読み取ります。よろしいですか
+  実行に渡す入力:
+    - class_id = C1
+  cli: -input class_id=C1
+```
+
+| 規則 | 理由 |
+| --- | --- |
+| 拒否された値は保持しない | `Accepted` を無視した呼び手が誤った値で走らない |
+| 二度目の答えは上書きせず拒否 | 最初に言った値を失わない |
+| 尋ねていないスロットへの答えはエラー | 別のスロットへ束縛されたことになる |
+| 全スロットが揃うまで`inputs`を返さない | 部分集合は実行可能な要求ではない |
+| `unsupported`のチャネルでは開始しない | 送れないもののために値を集めない |
+| **操作を実行しない** | `inputs`は既存コマンド経路へ渡すもの。新しい経路を作らない |
+
+対応表（§7）は、全スロットが揃ったときに`inputs`へ適用する。`customer_id`→`customer`の組があれば、`inputs`には`customer`が載る。
+
+**起動時索引（§6.3）の各項目も対応表を運ぶ。** 索引から起動した呼び手が、値をCLIへ渡す名前を知るためにもう一度チャネルを導出し直さずに済む。
+
 ## 8. 防ぐ失敗
 
 | 失敗 | この設計での扱い |
