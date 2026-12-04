@@ -76,9 +76,47 @@ def touching(paths):
     return 1
 
 
+def recent(paths, days=3):
+    """Report commits that already changed the given paths on origin/main.
+
+    This answers the question BEFORE the one `--touching` answers: not "is
+    somebody working on it", but "did main already receive a fix here, and did I
+    miss it". Measured four times between 2026-12-02 and 2026-12-05: a red check
+    was analysed and fixed in a worktree while main had already moved past the
+    same defect, and the finished work had to be thrown away (#6815 after
+    #6811; the `crud-gaps` fix after #6974; the `internal/operations` and
+    `cmd/tei` three-element fixes after the main-side repairs). In each case the
+    answer was one `git log origin/main -<n> -- <path>` away.
+    """
+    wanted = [p.strip().lstrip("./") for p in paths if p.strip()]
+    if not wanted:
+        print("no paths given; pass the files or the directory you are about to fix")
+        return 2
+    # `gh` has no log command; this one is plain git. It needs the local
+    # origin/main ref, so the caller fetches first (the advice says so).
+    proc = subprocess.run(
+        ["git", "log", f"--since={days} days ago", "--oneline", "origin/main", "--", *wanted],
+        capture_output=True)
+    out = proc.stdout.decode("utf-8", "replace")
+    lines = [l for l in out.split("\n") if l.strip()]
+    print(f"paths checked: {len(wanted)}; commits on origin/main in the last {days} days: {len(lines)}")
+    if not lines:
+        print("origin/main has not changed these paths recently; the red is yours to fix")
+        return 0
+    for line in lines:
+        print("  ", line[:120])
+    print("\nmain already moved these paths. Read the commits above before writing a fix: "
+          "the red may already be repaired on main, and a second copy has to be thrown away.")
+    print("Also fetch and merge origin/main first, then re-run the failing check; "
+          "a red seen on an older tree may not exist on the current one.")
+    return 1
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--touching":
         return touching(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "--recent":
+        return recent(sys.argv[2:])
     raw = gh("pr", "list", "--state", "open", "--limit", "50",
              "--json", "number,title,headRefName,files,createdAt,mergeStateStatus")
     prs = json.loads(raw)
