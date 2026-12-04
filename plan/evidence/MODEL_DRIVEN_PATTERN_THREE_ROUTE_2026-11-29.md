@@ -577,6 +577,57 @@ the detail set is not detected and the save behaves as last-write-wins for those
 
 `TestDetailGuardDeclarationIsNamedWhenMissing` が警告の有無と深刻度を、`TestDetailGuardWarningNeedsARealMultiLevelSave` が「ヘッダ単独の更新を巻き込まない」ことを固定した。
 
+### 7.23 規則の計画を、適用しない文として描く（2026-12-04 追加）
+
+```text
+$ go run ./cmd/tei rule-constraint-plan -workspace reference/workspace -format sql
+{
+  "schemaVersion": "tei.validation.rule-constraint-sql/v0",
+  "effect": "read-only",
+  "statements": [{
+    "rule": "sales.order.lines.line_number_unique",
+    "mapping": "sales_core.order_line",
+    "statement": "ALTER TABLE \"public\".\"order_lines\" ADD CONSTRAINT \"uq_order_lines_order_id_line_number\" UNIQUE (\"order_id\", \"line_number\");",
+    "why": "all rule attributes are stored as required columns and Relation Storage keeps the parent key in this table; ... unique within each parent as the rule says"
+  }]
+}
+```
+
+**描くが、適用しない。** `-format sql` は提案を文にするだけで、TEIはDBへ流さない。文が在ることは制約が在ることの証拠にならない。
+
+| 計画の状態 | 文 | 理由 |
+| --- | --- | --- |
+| `proposed` | **1文** | 安全な提案が作れた |
+| `enforced` | なし | 既に制約がある |
+| `blocked` | **なし** | 安全でない提案に文を与えると安全に見える |
+| `proposed`だが名前・列・表が無い | なし（`blocked`へ落とす） | 不完全な文を出さない |
+
+**Relation Storage の親キーを先頭に置く。** 関係一意は親の中での一意であり、規則列だけの一意制約は「別の親で同じ値」も拒否してしまう。生成された文は`(order_id, line_number)`の順で、規則が言う「親の中で一意」と一致する。
+
+### 7.24 処分の全集合と、結末への対応を読める表にする（2026-12-05 追加）
+
+U6 の残りは「`replayed`を成功と同じ結末としてよいか」という**業務判断**である。判断を先取りせず、判断の材料を読める形にした。
+
+```text
+$ go test ./internal/security/effectcommit/submit -run TestOutcomeMapping -v
+--- PASS: TestOutcomeMappingKeepsEveryDispositionVisible
+--- PASS: TestOutcomeMappingRefusesAnUndeclaredOutcome
+--- PASS: TestDispositionsCoverBothEntries
+```
+
+| 処分 | 書いたか | 効果が既知か | 読み |
+| --- | --- | --- | --- |
+| `committed` | はい | はい | この呼出しが書き、Commitが承認された |
+| `replayed` | いいえ | はい | 同じ操作が既に確定していた。この呼出しは書いていない |
+| `not-committed` | いいえ | はい | Runnerが拒否した。`status`が理由を言う |
+| `uncertain` | いいえ | **いいえ** | Commitの答えが失われた。効果の有無は不明 |
+| `failed` | いいえ | **いいえ** | 業務語彙の外の失敗。結末として読まない |
+| `not-recorded` | いいえ | はい | 照会でreceiptが見つからない |
+
+**入口ごとに答え得る集合が違う。** `Lookup`は書かないので`committed`も`uncertain`も返さない。`ExecuteDispositions`と`LookupDispositions`がそれを明示する。
+
+**対応表は「現在の読み」であり、承認ではない。** `BuildOutcomeMapping`は宣言済みの結末名と処分の対応を受け取り、対応の無い処分を`unmapped`として並べる。表は`the-table-records-the-current-reading-not-an-owner-approval`を必ず含む。`uncertain`と`failed`は業務結末にしない。**`replayed`を成功と同じ結末にするか別にするかは未決**であり、この表はその判断を事実に基づいて行えるようにするだけである。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:

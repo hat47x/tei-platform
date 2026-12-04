@@ -1,6 +1,7 @@
 package plugin_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -164,6 +165,57 @@ func TestSearchCatalogTextMatchesIDAndCapabilityID(t *testing.T) {
 	none := plugin.SearchCatalog(catalog, plugin.CatalogSearchInput{Text: "no-such-thing"})
 	if none.TotalMatched != 0 {
 		t.Fatalf("unmatched text matched %d", none.TotalMatched)
+	}
+}
+
+// An empty result must marshal as an empty array, not `null`. A caller reading
+// `matches[]` cannot tell a null apart from a missing field, and the command is
+// documented as returning a list (#6895 の実CLI観測で見つけた穴).
+func TestSearchCatalogEmptyMatchesMarshalAsAnArray(t *testing.T) {
+	got := plugin.SearchCatalog(plugin.Catalog{}, plugin.CatalogSearchInput{
+		CapabilityKind: string(plugin.CapabilityObservationProvider),
+	})
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded struct {
+		Matches json.RawMessage `json:"matches"`
+	}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if string(decoded.Matches) != "[]" {
+		t.Fatalf("matches marshalled as %s, want []", decoded.Matches)
+	}
+}
+
+// The echoed query uses the same camelCase keys as the rest of the surface and
+// omits unset selectors, so a reader is not shown eleven zero values.
+func TestSearchCatalogQueryEchoUsesTheContractKeys(t *testing.T) {
+	got := plugin.SearchCatalog(plugin.Catalog{}, plugin.CatalogSearchInput{
+		CapabilityKind: string(plugin.CapabilityObservationProvider),
+	})
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded struct {
+		Query map[string]any `json:"query"`
+	}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(decoded.Query) != 1 {
+		t.Fatalf("query echoed %d selectors, want only the one that was set: %v", len(decoded.Query), decoded.Query)
+	}
+	if _, ok := decoded.Query["capabilityKind"]; !ok {
+		t.Fatalf("query is missing the capabilityKind key: %v", decoded.Query)
+	}
+	for _, forbidden := range []string{"ID", "CapabilityKind", "CompatibleMajor"} {
+		if _, ok := decoded.Query[forbidden]; ok {
+			t.Fatalf("query carries the Go field name %q instead of the contract key: %v", forbidden, decoded.Query)
+		}
 	}
 }
 

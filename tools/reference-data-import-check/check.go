@@ -103,11 +103,11 @@ func Check(world ir.World, dataID string, r io.Reader) (Report, error) {
 		h = strings.TrimSpace(h)
 		a, ok := byName[h]
 		if !ok {
-			rep.add(0, "", "unknown-column")
+			rep.add(0, "", CodeUnknownColumn)
 			continue
 		}
 		if seen[string(a.ID)] {
-			rep.add(0, a.Symbol, "duplicate-column")
+			rep.add(0, a.Symbol, CodeDuplicateColumn)
 			continue
 		}
 		seen[string(a.ID)] = true
@@ -117,7 +117,7 @@ func Check(world ir.World, dataID string, r io.Reader) (Report, error) {
 	}
 	for _, k := range rep.Key {
 		if _, ok := byID[k]; !ok {
-			rep.add(0, k, "missing-key-column")
+			rep.add(0, k, CodeMissingKeyColumn)
 		}
 	}
 
@@ -127,7 +127,7 @@ func Check(world ir.World, dataID string, r io.Reader) (Report, error) {
 	for n, rec := range rows {
 		row := n + 2 // header is line 1
 		if len(rec) != len(header) {
-			rep.add(row, "", "field-count-mismatch")
+			rep.add(row, "", CodeFieldCountMismatch)
 			continue
 		}
 		for i, cell := range rec {
@@ -148,7 +148,7 @@ func Check(world ir.World, dataID string, r io.Reader) (Report, error) {
 			i, ok := byID[k]
 			if !ok || rec[i] == "" {
 				if ok {
-					rep.add(row, byName[k].Symbol, "missing-key-value")
+					rep.add(row, byName[k].Symbol, CodeMissingKeyValue)
 				}
 				complete = false
 				continue
@@ -160,7 +160,7 @@ func Check(world ir.World, dataID string, r io.Reader) (Report, error) {
 		}
 		fingerprint, _ := json.Marshal(parts)
 		if first, dup := keys[string(fingerprint)]; dup {
-			rep.add(row, "", fmt.Sprintf("duplicate-key-of-row-%d", first))
+			rep.add(row, "", DuplicateKeyCode(first))
 		} else {
 			keys[string(fingerprint)] = row
 		}
@@ -205,32 +205,32 @@ func checkValue(rootType, cell string) string {
 	switch rootType {
 	case "std.integer":
 		if _, err := strconv.ParseInt(cell, 10, 64); err != nil {
-			return "type-mismatch"
+			return CodeTypeMismatch
 		}
 	case "std.decimal", "std.money":
 		f, err := strconv.ParseFloat(cell, 64)
 		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || strings.ContainsAny(cell, "eE") {
-			return "type-mismatch"
+			return CodeTypeMismatch
 		}
 	case "std.boolean":
 		if cell != "true" && cell != "false" {
-			return "type-mismatch"
+			return CodeTypeMismatch
 		}
 	case "std.date":
 		if _, err := time.Parse("2006-01-02", cell); err != nil {
-			return "type-mismatch"
+			return CodeTypeMismatch
 		}
 	case "std.datetime":
 		if _, err := time.Parse(time.RFC3339, cell); err != nil {
-			return "type-mismatch"
+			return CodeTypeMismatch
 		}
 	case "std.time":
 		if _, err := time.Parse("15:04:05", cell); err != nil {
-			return "type-mismatch"
+			return CodeTypeMismatch
 		}
 	case "std.json":
 		if !json.Valid([]byte(cell)) {
-			return "type-mismatch"
+			return CodeTypeMismatch
 		}
 	}
 	return ""

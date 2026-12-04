@@ -347,6 +347,16 @@ export function planApplicationScreen(screen) {
       for (const problem of form.problems) problems.push(id + ":" + problem);
       operations.push({id, kind: valueOf(placement?.kind), binding: valueOf(placement?.binding), form});
     }
+    // The screen kind is a reader-facing claim: "read-only" tells a reader that
+    // no write exists here, and "maintenance" tells them one does. The
+    // composition computes the kind from the operations it places, but this
+    // projection must not carry a label that disagrees with what it shows. The
+    // rule below is the composition's own (collection if a collection save is
+    // placed, maintenance if any write is, read-only if a list is, else record),
+    // restated here so a producer that mislabels a screen is reported instead of
+    // rendered.
+    const expected = expectedScreenKind(operations.map((operation) => operation.kind));
+    if (kind && expected !== kind) problems.push("SCREEN_KIND_MISMATCH:" + target + ":" + kind + "!=" + expected);
     screens.push({target, kind, title: valueOf(entry?.title), operations});
   }
   for (const edge of Array.isArray(screen.navigation) ? screen.navigation : []) {
@@ -358,4 +368,15 @@ export function planApplicationScreen(screen) {
     unplaced.push({operation: valueOf(gap?.operation), kind: valueOf(gap?.kind), reason: valueOf(gap?.reason)});
   }
   return {ok: problems.length === 0, problems, application: valueOf(screen.application), effect: valueOf(screen.effect), screens, navigation, unplaced, limits};
+}
+
+// expectedScreenKind restates the composition's own rule
+// (internal/operations/application_screen.go: screenKind) from the kinds a screen
+// actually places. It exists so a screen label that disagrees with its contents
+// is reported; it does not decide which operations are placed.
+function expectedScreenKind(kinds) {
+  if (kinds.includes("save_collection")) return "collection";
+  if (kinds.some((kind) => WRITE_KINDS.includes(kind))) return "maintenance";
+  if (kinds.includes("list")) return "read-only";
+  return "record";
 }

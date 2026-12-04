@@ -21,7 +21,7 @@
 
 `on_hand_non_negative` は、`positive` 述語ではなく、**宣言した Operator** `stock.non_negative` と、その実装 `tei.number.non-negative` の選択で表現する。`positive` は「0 より大きい」であり、手持ち 0 を不成立にしてしまうため使わない。
 
-```text
+```tei
 namespace stock
 
 operator stock.non_negative:
@@ -33,18 +33,37 @@ rule stock.stock_item.on_hand_non_negative:
 
 `tei.workspace.yaml` の `implementations:` が、この Operator に `tei.number.non-negative` を選ぶ。実装の選択は Workspace 側の判断であり、規則の意味は Operator の宣言に書く。
 
-## 一つの Application、二つの Pattern
+## 二つの Application
 
-倉庫の業務を一つの Application `stock_ledger` にまとめ、関係ごとに header-detail Pattern を一つずつ持つ。
+同じ `stock.warehouse` の関係を、**答える規則の集合によって二つの Application に分ける**。
 
-| Pattern | 読む関係 | 答える規則 |
-| --- | --- | --- |
-| `stock_ledger.warehouse_stock` | `stock.warehouse.stock`（在庫行） | 手持ちの非負、SKU の一意 |
-| `stock_ledger.warehouse_movements` | `stock.warehouse.movements`（入出庫） | 数量は正、入出庫日は棚卸基準日より後でない |
+- `stock_ledger` — 在庫行（`stock.warehouse.stock`）を読み、手持ちの規則と SKU の一意を答える。
+- `stock_movements` — 入出庫（`stock.warehouse.movements`）を読み、数量の規則を答える。
 
-Application が使う規則のうち、読んだ行についての規則だけを答える。ほかの規則は答えず、`notAsked` に理由を付けて返す（`-format text` では `not-asked`、`-format html` では「尋ねなかった規則」）。たとえば在庫行の読取りでは、入出庫の2規則が `notAsked` に入る。
 
-`tei validate` が `HEADER_DETAIL_BINDING_RULE_OTHER_RELATION` を出すのは、関係についての規則を、Application のどの header-detail Binding も読まない場合だけである。その規則はどの読取りからも答えられないためである。
+**これは製品の制約から来ている。** `tei validate` は、Application が使う規則が、その Application のすべての header-detail Binding の関係から答えられることを要求する（`HEADER_DETAIL_BINDING_RULE_OTHER_RELATION`）。一つの Application に両方の関係を入れると、どちらかの規則が他方の関係では答えられないと判定される。規則の対象関係ごとに Application を分けるのが、現在の標準機構での正しい形である。
+
+## 一覧（browse）と明細（header-detail）
+
+同じ入出庫を、二つの Pattern 種別で読む。
+
+| Pattern | 種別 | 入力 | 被覆 | 答える規則 |
+| --- | --- | --- | --- | --- |
+| `stock_ledger.warehouse_movements` | header-detail | 倉庫1件 | `complete` | 関係の明細行の規則 |
+| `stock_ledger.warehouse_movements_list` | browse | 倉庫1件 | **常に `partial`** | 返した頁の行の規則 |
+
+**一覧は「関係の全行」を主張しない。** browse Query は `WHERE` と `ORDER BY` を著者が書き、この読み取りはその SQL を関係の保存定義と照合しない。だから `coverage: partial` とその理由を返す。関係全体の規則（`relation-unique` など）は尋ねず、`notAsked` に理由を付す。頁に反例が無いことを「関係が満たす」と読ませないためである。
+
+`stock_ledger` の Application は在庫行の規則（`stock.stock_item.on_hand_non_negative`・`stock.warehouse.stock.sku_unique`）も `uses` しているが、一覧が返す行は入出庫であり、それらの属性は入出庫の項目ではない。**これらの規則も `notAsked` に理由付きで出る。** Application の規則を全部答えようとして別の Data の行に答えを付けることはしない。
+
+一覧の実例:
+
+```json
+{"application":"stock_ledger","pattern":"stock_ledger.warehouse_movements_list","coverage":"partial",
+ "rows":[{"key":"101"},{"key":"102"},{"key":"104"},{"key":"103"}],
+ "perRow":{"102":{"stock.movement.quantity_positive":"not-satisfied"}, ...},
+ "notAsked":{"stock.stock_item.on_hand_non_negative":"...not an item of stock.movement..."}}
+```
 
 ## 物理
 
@@ -59,22 +78,16 @@ Application が使う規則のうち、読んだ行についての規則だけ�
 
 `stock.warehouse.stock` と `stock.warehouse.movements` の親キー列（`warehouse_id`）は、Persistence Mapping ではなく Relation Storage が持つ。これは参照Workspaceの `sales.order.lines` と同じ形である。
 
-## 物理制約による強制
+## 物理制約で強制していない規則（未解決）
 
-`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、データベースも重複を拒否する。`stock-item.tei` の Persistence Mapping が次の複合一意制約を持つ。
+`stock.warehouse.stock.sku_unique`（倉庫の中で SKU が一意）は、**宣言だけで、データベースは重複を拒否しない**。`tei validate` が `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED` の警告でこの状態を示す。
 
-```text
-unique stock_items_warehouse_sku_key {
-    attribute stock.warehouse.warehouse_id
-    attribute stock.stock_item.sku
-}
-```
+強制できない理由は二つある。
 
-倉庫の列（`warehouse_id`）は Persistence Mapping の列ではなく、Relation Storage が持つ。一意制約は Relation Storage の元の属性（`stock.warehouse.warehouse_id`）で名指す。`tei desired-schema` はこれを `UNIQUE ("warehouse_id", "sku")` にする。
+1. 倉庫の列（`warehouse_id`）は Relation Storage が持ち、Persistence Mapping の列ではない。TEI の物理一意制約は Persistence Mapping の属性にしか付けられない。
+2. `internal/validation/rule_physical_enforcement.go` の `constraintCovers` は、規則の属性集合と**完全に同じ**集合の一意制約だけを強制済みと認める。`(warehouse_id, sku)` の複合一意制約を付けられても、この判定は「過剰」として受理しない。
 
-`tei validate` は、規則の属性だけの一意制約か、規則の関係について Relation Storage が持つ親キーと規則の属性を合わせた一意制約を、強制済みと認める。それ以外の列を足した制約は認めない。
-
-SKU 単独の一意制約は付けない。別の倉庫にある同じ SKU を拒否してしまい、規則より厳しくなるからである。`tei rule-constraint-plan` も、親キーを先頭に置いた `(warehouse_id, sku)` を提案する。
+SKU 単独の一意制約を付けると、別の倉庫に同じ SKU を持つ正しいデータを拒否してしまう。**意味より厳しい制約を付けてはならない**ので、この規則は未強制のまま残す。参照Workspaceの `sales.order.lines.line_number_unique` も同じ警告を受けており、既知の制約である。
 
 ## 受入
 
@@ -110,11 +123,14 @@ DSNを設定しない場合、試験は `TEI_VIEW_PG_DSN is unset; the stock led
 
 DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `psql` へ渡します。CLIの使い方は[TEIを動かす](../../docs/getting-started.md)の「PostgreSQLで期待状態と実際の状態を比較する」を参照してください。
 
-## 発見した不足と、その後
+## 使っていない標準機構（発見した不足）
 
-この例の実装で見つけた標準機構の不足は [#6630](https://github.com/hat47x/tei-platform/issues/6630) に記録した。
+- ~~**一覧（browse Pattern）の実DB読み取り**~~ **解消。** `tei view -environment` が browse Pattern も読むようになった（PR #6817）。`stock_ledger.warehouse_movements_list` がその実例である。一覧の被覆は常に `partial` で、関係全体の規則は尋ねない。
+- **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
+- **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
 
-- **一覧（browse Pattern）の実DB読み取り**: 解消した（#6817）。`tei view -environment` が browse Pattern も読む。
-- **Relation Storage の列を含む複合一意制約**: 解消した（#6865）。上記の `(warehouse_id, sku)` を強制済みと認める。
-- **一つの Application で複数の関係を読む**: 解消した。上記のとおり、各読取りは自分の関係の規則だけを答え、ほかは `notAsked` で返す。
-- **`not-after` の `if present`**: 未着手。値が無いときに `satisfied` と答える書き方と、`undecided` と答える書き方を、規則の作者が選ぶ必要がある。
+## この例を作る中で直した製品側の不足（PR #6817）
+
+- **browse Query の宣言型入力が束縛できなかった。** `internal/driver` の browse 経路は入力を `std.datetime`・`std.date` の**型名の完全一致**でしか束縛せず、Workspace が宣言した型（`stock.warehouse_id` = `std.identifier` の別名）を拒否していた。整数で表される値を整数として受け取れるようにした。宣言した型の意味は変えていない。
+- **CLI の入力値の束縛が型名の対応表だった。** `cmd/tei` の browse 読み取りは、入力の型を Persistence Mapping の storage（int64・date・datetime・varchar）へ辿って値を読むようにした。header-detail の経路が既に使っている規則と同じであり、Workspace ごとの型名を CLI が知る必要がない。
+

@@ -59,6 +59,9 @@ var fixers = map[string]string{
 type Rule struct {
 	Validation    semantic.Validation
 	AttributeType core.CanonicalID
+	// ComparedType is the resolved type of Validation.Compared, for the kinds
+	// that name a second Attribute. It is empty when the kind has none.
+	ComparedType core.CanonicalID
 	// Within supplies the resolved operator and upper-bound type for built-in within.
 	Within *WithinBinding
 	// Presence supplies the resolved operator and built-in presence

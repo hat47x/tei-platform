@@ -223,6 +223,13 @@ type ReadOnly struct {
 	// in this store; the other ExecuteCommand methods keep their in-memory
 	// behaviour.
 	CommandLifecycle command.StageLifecycle
+
+	// Execution is composed by the host. When set, ExecuteDerivedOperation can
+	// run a derived write operation through it. When nil, that entrance answers
+	// EXECUTION_UNSERVICEABLE instead of pretending a write ran: every Studio
+	// entrance in this package is a read projection, and a write needs a Host
+	// that supplies an adapter for the binding.
+	Execution ExecutionService
 }
 
 func NewReadOnly(paths []string) (*ReadOnly, error) {

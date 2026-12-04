@@ -1,299 +1,299 @@
-# �v���O�C���Ɣz�z�ꎮ
+# プラグインと配布一式
 
-> **�\���Ɋւ��锻�f**�F[ADR-0032](../plan/adr/0032-composition-kernel-replacement.md)�͌_�񒆐S�̍���������܂��B�㑱��[ADR-0043](../plan/adr/0043-target-native-artifacts-without-tei-host.md)�ɂ��ATEI�Ǝ��̋���Host�̍\�z�͑O�񂩂�O��܂����B���̕����̌Œ肳�ꂽ`CapabilityKind`�A������Plugin���s�E�Œ�@�\�A`Host`�Ƃ����������͌��s�����E�Q�ƌo�H�̐���ł��B
+> **構成に関する判断**：[ADR-0032](../plan/adr/0032-composition-kernel-replacement.md)は契約中心の合成を扱います。後続の[ADR-0043](../plan/adr/0043-target-native-artifacts-without-tei-host.md)により、TEI独自の共通Hostの構築は前提から外れました。この文書の固定された`CapabilityKind`、既存のPlugin実行・固定機構、`Host`という実装名は現行実装・参照経路の説明です。
 >
-> `internal/composition/`�̎����A���ׂĂ̐��ʕ��ɕK�{�̖{�Ԏ��s��ՂƂ݂͂Ȃ��܂���B�����̌����E����p�E���ʓ`�d�̌��؏؋��́A���̐ڑ��͈͂Ɍ����ėL���ł��B
+> `internal/composition/`の試作を、すべての成果物に必須の本番実行基盤とはみなしません。既存の権限・副作用・結果伝播の検証証拠は、その接続範囲に限って有効です。
 
 
-TEI�ł́A�v���O�C����Ɩ���̈Ӗ���\���ŏ��P�ʂƂ͂����A**�@�\�̎�����z�z����P��**�Ƃ��Ĉ����܂��B
+TEIでは、プラグインを業務上の意味を表す最小単位とはせず、**機能の実装を配布する単位**として扱います。
 
-�v���O�C���̎��������ƍœK�����������Ƃ��́A[Target�ʂ̎����E�œK���v���i2026-11�A�݌v���j](../plan/design/PLUGIN_REALIZATION_AND_OPTIMIZATION_REQUIREMENTS_2026-11.md)��Q�Ƃ��܂��BContract/Provider�I��A����Artifact�A���s����Authority�A���\�����ʁX�Ɋm�F���A�������E�����s�̒�Ă���sRuntime�̕ۏ؂Ƃ݂Ȃ��܂���B
+プラグインの実現方式と最適化を検討するときは、[Target別の実現・最適化要件（2026-11、設計候補）](../plan/design/PLUGIN_REALIZATION_AND_OPTIMIZATION_REQUIREMENTS_2026-11.md)を参照します。Contract/Provider選択、物理Artifact、実行時のAuthority、性能測定を別々に確認し、未実装・未実行の提案を現行Runtimeの保証とみなしません。
 
-> **���O��Ԃ̐݌v���i2026-10-26�j**�F�\�񃋁[�g��`tei.*`�Ƃ��A`tei.std.*`�E`tei.experimental.*`�E`tei.contrib.*`���ʂ���Ă�[�݌v���](../plan/design/PLUGIN_NAMESPACE_AND_OPTIONAL_COMPOSITION_2026-10.md)�ɐ������Ă��܂��B����͌��s��`std.*`��`tei.migration.*`�̎���ID��ύX�����񍐂ł͂���܂���B����ID�ALock�AConsumer�̈ڍs�͖����{�ŁA�_��E���J�����̐��{�͈�������#951�EADR-0032�̋��E�ɏ]���܂��B
+> **名前空間の設計候補（2026-10-26）**：予約ルートを`tei.*`とし、`tei.std.*`・`tei.experimental.*`・`tei.contrib.*`を区別する案を[設計候補](../plan/design/PLUGIN_NAMESPACE_AND_OPTIONAL_COMPOSITION_2026-10.md)に整理しています。これは現行の`std.*`や`tei.migration.*`の実装IDを変更した報告ではありません。既存ID、Lock、Consumerの移行は未実施で、契約・公開権限の正本は引き続き#951・ADR-0032の境界に従います。
 
-## ���ʎq�𕪂���
+## 識別子を分ける
 
-���̎O�̎��ʎq�́A���ꂼ��قȂ��̂�\���܂��B
+次の三つの識別子は、それぞれ異なるものを表します。
 
-- �Ɩ���̈Ӗ�����ʂ���l�B��F`sales.order`
-- �@�\����ʂ���l�B��F`migration.atlas`
-- �v���O�C���̃p�b�P�[�W����ʂ���l�B��F`tei.migration.atlas`
+- 業務上の意味を識別する値。例：`sales.order`
+- 機能を識別する値。例：`migration.atlas`
+- プラグインのパッケージを識別する値。例：`tei.migration.atlas`
 
-���ł́A�K�v�ȋ@�\�Ƃ��̎�����Ή��t���܂��B�Ɩ����f���ɓ���̃p�b�P�[�W���𖄂ߍ��ނ��Ƃ͂��܂���B
+環境では、必要な機能とその実装を対応付けます。業務モデルに特定のパッケージ名を埋め込むことはしません。
 
-## �v���O�C���̎�����Œ肷��
+## プラグインの実装を固定する
 
-�����v������v���O�C����z�z�ꎮ�ɂ��āA�݊����̂��郁�W���[�o�[�W�������������I�т܂��B�v���O�C���̎����Œ���ɂ́A�����ȃo�[�W�����ƋL�q���̏ƍ��l��L�^���܂��B
+環境が要求するプラグインや配布一式について、互換性のあるメジャーバージョンから実装を選びます。プラグインの実装固定情報には、厳密なバージョンと記述情報の照合値を記録します。
 
-�J�����Ɩ{�Ԋ��ŁA�Ӑ}�����ʂ̎������I�΂�邱�Ƃ�h���܂��B
+開発時と本番環境で、意図せず別の実装が選ばれることを防ぎます。
 
-�����Œ��񂪒�߂�̂́A���s���ɗ��p����v���O�C���ł��B�\�[�X����č\�z����ۂɕK�v�ȓ��͂܂ŁA�������ɂ܂Ƃ߂܂���B
+実装固定情報が定めるのは、実行時に利用するプラグインです。ソースから再構築する際に必要な入力まで、同じ情報にまとめません。
 
-�����̌`��2�ł́A�v���O�C���̃o�[�W�����A�L�q���̏ƍ��l�A�K�v�ɉ����Đ��ʕ��̏ƍ��l��Œ肵�܂��B�\�[�X����\�z�������s�p�̎�����̗p����ꍇ�́A���m�ȍ\�z�v��̏ƍ��l������Œ���ɒǉ����A�\�z�����ǐՂł���`��3�ֈڍs���܂��B
+既存の形式2では、プラグインのバージョン、記述情報の照合値、必要に応じて成果物の照合値を固定します。ソースから構築した実行用の実装を採用する場合は、正確な構築計画の照合値を実装固定情報に追加し、構築履歴を追跡できる形式3へ移行します。
 
-�\�z�v��Ɋ܂܂��\�[�X�ꎮ�A�\�z��A�ˑ��֌W�A�����̏ڍׂ�`BuildArtifactLock`���Ɏc���܂��B���s���̎����Œ���ɂ�`buildPlanFingerprint`��`artifactDigest`��������A�I�������������g�p�����\�z����܂ŒǐՂł���悤�ɂ��܂��B�����̘_���I�ȃv���O�C�������������I�Ȑ��ʕ�����L���Ă�A�e�v���O�C���̍\�z�v��̏ƍ��l�͕ێ����܂��B
+構築計画に含まれるソース一式、構築器、依存関係、引数の詳細は`BuildArtifactLock`側に残します。実行時の実装固定情報には`buildPlanFingerprint`と`artifactDigest`を持たせ、選択した実装から使用した構築条件まで追跡できるようにします。複数の論理的なプラグインが同じ物理的な成果物を共有しても、各プラグインの構築計画の照合値は保持します。
 
-�`��2�Ƃ̓ǂݎ��݊����͈ێ����܂��B�`��3�ֈڍs���������ŁA�\�z����̂Ȃ������v���O�C���܂Ŏ��ȍ\�z�ς݂Ƃ݂͂Ȃ��܂���B
+形式2との読み取り互換性は維持します。形式3へ移行しただけで、構築履歴のない既存プラグインまで自己構築済みとはみなしません。
 
-## ���p����@�\�̉��
+## 利用する機能の解決
 
-���݂̍\�����؂ł́A�f�[�^�x�[�X�̐ڑ��A�ڍs�A�z���̎��s�A��Ԃ̊ϑ��A���؍����̎擾�ASQL�̉�͂Ȃǂɗp����@�\�̒񋟎�����A�����I�ɑI�т܂��B
+現在の構成検証では、データベースの接続、移行、配備の実行、状態の観測、検証根拠の取得、SQLの解析などに用いる機能の提供実装を、明示的に選びます。
 
-��₪������Ȃ��ꍇ��A�����D��x�̌�₪��������ꍇ�́A�����őI�΂��G���[�Ƃ��܂��B
+候補が見つからない場合や、同じ優先度の候補が複数ある場合は、推測で選ばずエラーとします。
 
-��������͈͂́A�����錾���錋�ѕt���i�z�����s�E��Ԋϑ��E���؍����E�f�[�^�x�[�X�C���X�^���X�E�ڍs�E�@�\�j���ƂɌ��܂�܂��B���̂���**���̋@�\�́A���� `editor.sql_analysis` ������\�͂Ɠ˂����킹�Ă��܂�**�B`editor.database_workbench` �͊��m�̋@�\�Ƃ��Ď󗝂���܂����A�Ή�����\�͂������Ă�f�f�͏o�܂���B���̍���[���s�L�^](../plan/evidence/FEATURE_SELECTION_CHECK_ASYMMETRY_2026-11-08/README.md)�ɂ���܂��B������L���邩�ǂ����͖����ł��B
+検査する範囲は、環境が宣言する結び付け（配備実行・状態観測・検証根拠・データベースインスタンス・移行・機能）ごとに決まります。このうち**環境の機能は、いま `editor.sql_analysis` だけを能力と突き合わせています**。`editor.database_workbench` は既知の機能として受理されますが、対応する能力が無くても診断は出ません。この差は[実行記録](../plan/evidence/FEATURE_SELECTION_CHECK_ASYMMETRY_2026-11-08/README.md)にあります。検査を広げるかどうかは未決です。
 
-## �z�z�ꎮ
+## 配布一式
 
-�z�z�ꎮ�́A�݊����̂���v���O�C���̗v����܂Ƃ߂邽�߂̒P�ʂł��B�z�z�ꎮ���̂�̂�A�Ӗ���������j�̐V�����T�O��ʂɂ͂��܂���B
+配布一式は、互換性のあるプラグインの要求をまとめるための単位です。配布一式そのものを、意味を扱う中核の新しい概念種別にはしません。
 
-�z�z�ꎮ��v���O�C���̘_���I�Ȏ��ʎq��A�����I�Ȑ��ʕ��A�v���Z�X�AWasm���W���[���̒P�ʂƈ�v������K�v�͂���܂���B��̎��s��������ʕ��ɕ����̃v���O�C��������܂Ƃ߂���A��̐��ʕ��𕡐��̘_���I�ȃv���O�C������Q�Ƃ�����ł���\����ۂ��܂��B
+配布一式やプラグインの論理的な識別子を、物理的な成果物、プロセス、Wasmモジュールの単位と一致させる必要はありません。一つの実行先向け成果物に複数のプラグイン実装をまとめたり、一つの成果物を複数の論理的なプラグインから参照したりできる構造を保ちます。
 
-���s�悲�Ƃ̔z�z�`�Ԃł́A�Ӗ���@�\�̎��ʁA�o�[�W�����A�Œ肳�ꂽ�\���A�o����ۂ��܂��B���̂����ŁA���g�p�����̏��O�A�Ώۊ������ɒ񋟂���Runtime�E���C�u�����̗��p�A���ʕ��̏d���r���A�ÓI�����N�AWasm�ւ̓����A�K�v���̓ǂݍ��݂Ȃǂ�I�ׂ�\����ڎw���܂��B
+実行先ごとの配布形態では、意味や機能の識別、バージョン、固定された構成、出所を保ちます。そのうえで、未使用実装の除外、対象環境が既に提供するRuntime・ライブラリの利用、成果物の重複排除、静的リンク、Wasmへの統合、必要時の読み込みなどを選べる構造を目指します。
 
-������܂Ƃ߂Ă�A�v���O�C���Ԃ̘_���I�ȋ��E�͎c��܂��B�f�f���ʁA���؍����A�ύX�̉e���A�����ɂ��ẮA�œK�������̃v���O�C����@�\�܂ŒǐՂł���K�v������܂��B
+実装をまとめても、プラグイン間の論理的な境界は残ります。診断結果、検証根拠、変更の影響、権限については、最適化後も元のプラグインや機能まで追跡できる必要があります。
 
 ## SQL Dialect Plugin
 
-`internal/database/sqlgen` �́A�f�[�^�x�[�X���Ƃ�SQL��������ʌ_��ֈڐA����Q�Ǝ����ł��B
+`internal/database/sqlgen` は、データベースごとのSQL方言を共通契約へ移植する参照実装です。
 
-### ���p���@
+### 利用方法
 
 - `DialectRegistry` から `postgres` / `sqlite` を取得できます。**`mysql` は既定の registry には登録されません** — `internal/database/sqlgen/mysql` に adapter は在りますが、`NewDialectRegistry` が選ぶのは PostgreSQL と SQLite だけで、MySQL を使うには呼出し側が `Register` する必要があります（`SampleMySQLPlugin.Register` がその形を示します）。移行SQLの描画も PostgreSQL 以外を明示的に拒否します（#2561）。**この文は `TestTheDefaultRegistryRegistersExactlyPostgresAndSQLite` が機械で照合します。**
 - 各 adapter は `PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` を提供し、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。
 
-### �g�����@
+### 拡張方法
 
-1. `internal/database/sqlgen/<dialect>/<dialect>.go` ��������A`Dialect` �C���^�t�F�[�X�𖞂����܂��B
-2. `DialectRegistry.Register(name, dialect)` �Œǉ����܂��B����API�̕ύX�͕s�v�ł��B
+1. `internal/database/sqlgen/<dialect>/<dialect>.go` を実装し、`Dialect` インタフェースを満たします。
+2. `DialectRegistry.Register(name, dialect)` で追加します。既存APIの変更は不要です。
 
-## �r���h�ƃZ���t�r���h
+## ビルドとセルフビルド
 
-�v���O�C���̋L�q����TEI�Œ�`�ł��邱�ƂƁA�v���O�C���̎������̂�̂�TEI�ōč\�z�ł��邱�Ƃ͕ʂł��B
+プラグインの記述情報をTEIで定義できることと、プラグインの実装そのものをTEIで再構築できることは別です。
 
-���s��`artifact`�ł́A�����������ʕ��̏ƍ��l�A�����A�o����L�q�ł��܂��B�������A���ꂾ���ł͍\�z�Ɏg�����\�[�X�A�\�z��A�ˑ��֌W�A���s��A��������|�W�g������Č��ł��܂���B
+現行の`artifact`では、完成した成果物の照合値、署名、出所を記述できます。ただし、それだけでは構築に使ったソース、構築器、依存関係、実行先、引数をリポジトリから再現できません。
 
-�v���O�C���̎��ȍ\�z�ł́A���̌o�H��Ɨ������\�z�_��Ƃ��Ĉ����܂��B
+プラグインの自己構築では、次の経路を独立した構築契約として扱います。
 
 ```text
-�v���O�C�� / �����̃\�[�X
-  -> �\�z�ɕK�v�ȓ���
-  -> �\�z��iBuilder�j
-  -> �\�z�̌��؍����iBuild Evidence�j
-  -> ���ʕ�
-  -> �v���O�C���̎����Œ���iPlugin Lock�j
-  -> ���s���iRuntime�j
+プラグイン / 実装のソース
+  -> 構築に必要な入力
+  -> 構築器（Builder）
+  -> 構築の検証根拠（Build Evidence）
+  -> 成果物
+  -> プラグインの実装固定情報（Plugin Lock）
+  -> 実行環境（Runtime）
 ```
 
-���s���ɕK�v�Ȉˑ��֌W�ƁA�\�z���ɕK�v�Ȉˑ��֌W������܂��B�R���p�C���A������A�J���p�̓���Ȃǂ�`requires plugin`�ɍ����A���s���ɕs�v�Ȉˑ��֌W�܂Ŏc���݌v�ɂ͂��܂���B
+実行時に必要な依存関係と、構築時に必要な依存関係も分けます。コンパイラ、生成器、開発用の道具などを`requires plugin`に混ぜ、実行時に不要な依存関係まで残す設計にはしません。
 
-���ȍ\�z�͎O�̒i�K�ɕ����ĕ]�����܂��B
+自己構築は三つの段階に分けて評価します。
 
-- SB-1�FTEI�̃\�[�X����v���O�C���̃p�b�P�[�W��č\�z�ł���
-- SB-2�F�v���O�C���̎��s�p���ʕ���č\�z�ł���
-- SB-3�F�����\�z�p�̊���������TEI���g�̍\�z�����A���̍\�z��ōč\�z���Ď�����m���߂���
+- SB-1：TEIのソースからプラグインのパッケージを再構築できる
+- SB-2：プラグインの実行用成果物を再構築できる
+- SB-3：初期構築用の基底実装からTEI自身の構築器を作り、その構築器で再構築して収束を確かめられる
 
-�����\�z�Ɏg������������B���܂���B���̎��ʏ��ƐM���̋��E��\�z�̌��؍����Ɏc���܂��B
+初期構築に使った基底実装を隠しません。その識別情報と信頼の境界を構築の検証根拠に残します。
 
-TEI�Ŏ��������v���O�C����D�悵�ĎQ�Ǝ���ɂ��܂����AGo�ARust�AJavaScript�AWebAssembly�Ȃǂɂ�������F�߂܂��B���ꂲ�Ƃɕʂ̃v���O�C�����f�����炸�A�\�z��ւ̐ڑ����i��؂�ւ��āA�����\�[�X�E�\�z�E���ʕ��̌_���g���܂��B
+TEIで実装したプラグインを優先して参照事例にしますが、Go、Rust、JavaScript、WebAssemblyなどによる実装も認めます。言語ごとに別のプラグインモデルを作らず、構築器への接続部品を切り替えて、同じソース・構築・成果物の契約を使います。
 
-�\�z�ɐ����������ƁA���ʕ���󗝍ς݂̃v���O�C���̎����Œ���֍̗p�ł��邱�ƁA���s���ɋ@�\��Ăяo���邱�Ƃ́A���ꂼ��قȂ錠���Ɋ�Â��܂��B�\�z�̐�����A�̗p�̏��F����s����������ꂽ���ƂƂ݂Ȃ��܂���B
+構築に成功したこと、成果物を受理済みのプラグインの実装固定情報へ採用できること、実行時に機能を呼び出せることは、それぞれ異なる権限に基づきます。構築の成功を、採用の承認や実行権限が得られたこととみなしません。
 
-### SB-1�p�b�P�[�W�\�z�̓��͂̎󗝌_��
+### SB-1パッケージ構築の入力の受理契約
 
-�v���O�C���̋L�q���ɂ́A`provides`�A`requires`�A`externalRequirements`�A`runtime.args`�A�@�\���Ƃ�`actions`�E`observations`�E`evidence`�E`databaseProviders`�E`migrationTools`�E`features`�E`permissions`�Ƃ����A��̂Ƃ��ɏȗ������z�񂪂���܂��BGo�̎����ł́A����炪nil�ł��̔z��ł�A�����L�q���A�����ƍ��l�A�����p�b�P�[�W�̃o�C�g��ɂȂ�܂��B
+プラグインの記述情報には、`provides`、`requires`、`externalRequirements`、`runtime.args`、機能ごとの`actions`・`observations`・`evidence`・`databaseProviders`・`migrationTools`・`features`・`permissions`という、空のときに省略される配列があります。Goの実装では、これらがnilでも空の配列でも、同じ記述情報、同じ照合値、同じパッケージのバイト列になります。
 
-TEI�ŏ������\�z��i`plugin-package-v1.transform.json`�j�́A���͂�JSON�Ɍ���鍀�ڂ̗L���Ə�������̂܂܎g���ċL�q���̏ƍ��l��Čv�Z���A�\�z�v��̒l�Əƍ����܂��B���̂��߁A���̂Ƃ��舵���܂��B
+TEIで書いた構築器（`plugin-package-v1.transform.json`）は、入力のJSONに現れる項目の有無と順序をそのまま使って記述情報の照合値を再計算し、構築計画の値と照合します。そのため、次のとおり扱います。
 
-- �󗝂�����͂́A��̔z���Ȃ��AGo��`json.Marshal`�Ɠ������ڏ��ŏ�������̂ł��BGo�̌o�H�́Anil�A��̔z��A�ȗ��̂����ꂩ�������o�C�g���o���܂��B
-- `"provides":[]`�̂悤�ɋ�̔z��𖾎��������͂́A��̏\�ꍀ�ڂ̂ǂ�ɂ��Ă�A�ƍ��l�̕s��v�i`assert-equal failed`�j�ŋ��ۂ��܂��B�o�͍͂���܂���B
-- ���ڏ��������قȂ���͂�A�������R�ŋ��ۂ��܂��B
-- �����̕s��v��A�\�z�킪�ق��ĕ␳���邱�Ƃ͂���܂���B
+- 受理する入力は、空の配列を省き、Goの`json.Marshal`と同じ項目順で書いたものです。Goの経路は、nil、空の配列、省略のいずれからも同じバイト列を出します。
+- `"provides":[]`のように空の配列を明示した入力は、上の十一項目のどれについても、照合値の不一致（`assert-equal failed`）で拒否します。出力は作られません。
+- 項目順だけが異なる入力も、同じ理由で拒否します。
+- これらの不一致を、構築器が黙って補正することはありません。
 
-��̔z���Ȃ��ėp�̉��Z�𑫂��ĈӖ��𑵂�����@�́A�����_�ł͍̂�܂���B�Œ肳�ꂽ�Z���t�r���h�̎��s�G���W���́A���m�̉��Z����s�O�ɋ��ۂ��܂��B�܂��A�\�z��̃\�[�X�����������ƁA���̃\�[�X�̏ƍ��l�ƁA�ߋ���SB-3�̌��؍������w���\�z�킪�ς�邽�߂ł��B�K�v�ɂȂ����ꍇ�́A�V�����v���t�@�C���܂��͎��s�G���W���̔łɑ����������K���Ƃ��āA���ł̌��؂�ۂ����܂ܓ������܂��B���̐��K���͂܂��������Ă��܂���B�󗝁E���ۂ̑Ή��́A`internal/plugin/transform/plugin_empty_array_input_matrix_test.go`������̂܂܌Œ肵�Ă��܂��B
+空の配列を省く汎用の演算を足して意味を揃える方法は、現時点では採りません。固定されたセルフビルドの実行エンジンは、未知の演算を実行前に拒否します。また、構築器のソースを書き換えると、そのソースの照合値と、過去のSB-3の検証根拠が指す構築器が変わるためです。必要になった場合は、新しいプロファイルまたは実行エンジンの版に束縛した正規化として、旧版の検証を保ったまま導入します。この正規化はまだ実装していません。受理・拒否の対応は、`internal/plugin/transform/plugin_empty_array_input_matrix_test.go`が現状のまま固定しています。
 
-���s�ł��錟�ؗ�ƁA���݊m�F�ł��Ă���͈͂�[�v���O�C���̎��ȍ\�z�̎Q�Ǝ���](../reference/plugin-self-build/README.md)��Q�Ƃ��Ă��������B
+実行できる検証例と、現在確認できている範囲は[プラグインの自己構築の参照事例](../reference/plugin-self-build/README.md)を参照してください。
 
-### �R�}���h������s����
+### コマンドから実行する
 
-��̌o�H��`tei self-build`�ň�x�������s���A���̎��s������ϑ���������JSON�Ŏ󂯎��܂��B�܂�`tei self-build -h`�Ŏ��ۂ̕��@����Ă��������B
+上の経路は`tei self-build`で一度だけ実行し、その試行が何を観測したかをJSONで受け取れます。まず`tei self-build -h`で実際の文法を見てください。
 
 ```bash
 tei self-build \
   -workspace <workspace> \
-  -intent-file <�錾.json> \
+  -intent-file <宣言.json> \
   -build-catalog <catalog.json> \
-  -build-catalog-digest sha256:<catalog��digest> \
-  -build-source-root <�錾��source�Q�Ƃ������鍪> \
-  -child <�\�z��̎��s��> \
+  -build-catalog-digest sha256:<catalogのdigest> \
+  -build-source-root <宣言のsource参照を解決する根> \
+  -child <構築器の実行物> \
   -child-arg '["-plan","<plan.json>"]' \
-  -state <�u��state> \
-  -output <���ʕ��̃p�X>
+  -state <隔離state> \
+  -output <成果物のパス>
 ```
 
-�v��̓��o�͓�o�H����A**�Ăю肪���w��������������**�g���܂��Bresolver child��N������`-intent-resolver`���Acatalog�𖼎w������TEI���g������`-build-catalog`�E`-build-catalog-digest`�E`-build-source-root`��3�_�Z�b�g�ł��B�����͎w��ł��܂���B
+計画の導出は二経路あり、**呼び手が名指しした方を一つだけ**使います。resolver childを起動する`-intent-resolver`か、catalogを名指ししてTEI自身が導く`-build-catalog`・`-build-catalog-digest`・`-build-source-root`の3点セットです。両方は指定できません。
 
-**�ǂ��炩����͕K�{�ł��B** �ǂ����n���Ȃ��ƁA���s��`ok:false`�E�I���R�[�h1�ŏI���A`l2b.unmet`�̐擪��`no plan was derived for this attempt`�ɂȂ�܂��i�����j�B�錾�͂����Ă�A��������v��𓱂���i���������߂ł��B
+**どちらか一方は必須です。** どちらも渡さないと、試行は`ok:false`・終了コード1で終わり、`l2b.unmet`の先頭が`no plan was derived for this attempt`になります（実測）。宣言はあっても、そこから計画を導く手段が無いためです。
 
-`-strong`�́A�Č��̊m�F��L���ɂ��A**in-process�o�H�icatalog 3�_�Z�b�g�j��v��**���܂��B�o�H��������**�I���R�[�h2**�ŋ��ۂ��AJSON���|�[�g��o���܂���i�����j�B**�݌v������4.34�́u`-strong`�͍̂�Ȃ��v�ƋL�^���Ă���A�����ƐH������Ă��܂�**�i[�݌v](../plan/design/SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md)�̓��߂̒ǋL��Q�Ɓj�B`-strong`��n���Ȃ��Ă�Acatalog�𖼎w������Γ��ڂ�build�͊���ő���܂��i��4.30�j�B
+`-strong`は、再現の確認を有効にし、**in-process経路（catalog 3点セット）を要求**します。経路が無いと**終了コード2**で拒否し、JSONレポートを出しません（実測）。**設計文書§4.34は「`-strong`は採らない」と記録しており、実装と食い違っています**（[設計](../plan/design/SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md)の同節の追記を参照）。`-strong`を渡さなくても、catalogを名指しすれば二回目のbuildは既定で走ります（§4.30）。
 
-`-expected-plan-fingerprint`��n���ƁA���o�����v���`planFingerprint`�����̒l�ƈ�v���邱�Ƃ�v���ł��܂��B**�茳�ɕʌo�H�œ����v�悪����A���̌v��ł����\�z�������Ƃ�**�Ɏg���܂��B
+`-expected-plan-fingerprint`を渡すと、導出した計画の`planFingerprint`がその値と一致することを要求できます。**手元に別経路で得た計画があり、その計画でだけ構築したいとき**に使います。
 
-��v���Ȃ��Ƃ��́A���s��**�I���R�[�h2**�Ŏ~�܂�A`error.code`��`SELF_BUILD_PLAN_MISMATCH`�A`error.message`��`the plan derived in this process differs from the caller-declared expectation`�ɂȂ�܂��i�����j�B**���̏ꍇ`l2b`�̗��͏o�͂���܂���**??�\�z�̊ϑ��܂Ői��ł��Ȃ����߂ł��B
+一致しないときは、試行は**終了コード2**で止まり、`error.code`は`SELF_BUILD_PLAN_MISMATCH`、`error.message`は`the plan derived in this process differs from the caller-declared expectation`になります（実測）。**この場合`l2b`の欄は出力されません**——構築の観測まで進んでいないためです。
 
-`-build-catalog`��n���ƁA**���ڂ̍\�z������ōs���܂�**�i`-rebuild-check=false`�Œf��܂��j�B���̐��ʕ��������o�C�g��ɂȂ����Ƃ������A���̌v�悪���̐��ʕ��𐶂񂾂Ƃ����ϑ����������܂��B
+`-build-catalog`を渡すと、**二回目の構築が既定で行われます**（`-rebuild-check=false`で断れます）。二回の成果物が同じバイト列になったときだけ、その計画がその成果物を生んだという観測が成立します。
 
-�o�͂̂����A���̒i�K�̎咣��S���͎̂��̗��ł��B
+出力のうち、この段階の主張を担うのは次の欄です。
 
-| �� | �Ӗ� |
+| 欄 | 意味 |
 | --- | --- |
-| `l2b.claimed` | �܂̏����**���ׂ�**���������Ƃ�����`true` |
-| `l2b.unmet` | �������Ȃ����������**���ׂ�**�񋓂��� |
-| `l2b.boundary` | ���̎咣��**�����Ă��Ȃ�����** |
+| `l2b.claimed` | 五つの条件が**すべて**成立したときだけ`true` |
+| `l2b.unmet` | 成立しなかった条件を**すべて**列挙する |
+| `l2b.boundary` | この主張が**言っていないこと** |
 
-`qualified`�͏��`false`�ł��B**�\�z�������������ƁA�󗝂��ꂽ���ƁA���s�����𓾂����Ƃ͕�**�ł���A`l2b.claimed`��`true`�ł�󗝂�Ӗ����܂���B���f�̒��g��[���ȍ\�z�̍ē���_��](../plan/design/SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md)��Q�Ƃ��Ă��������B
+`qualified`は常に`false`です。**構築が成功したこと、受理されたこと、実行権限を得たことは別**であり、`l2b.claimed`が`true`でも受理を意味しません。判断の中身は[自己構築の再入場契約](../plan/design/SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md)を参照してください。
 
-�ϑ������̂�`linux/amd64`�inative�j�E`windows/amd64`�E`linux/arm64`�iqemu�ɂ��G�~�����[�V�����j�ł��B**`arm64`�͎��@�ł͂Ȃ��G�~�����[�V�����ł���A`l2b.claimed=true`�ɓ��B���邱�Ƃ�������Ă��܂�**�i[�L�^](../plan/evidence/TEI_GO_SELF_BUILD_ARM64_L2B_CHAIN_2026-11-10.md)�j�B**`darwin`�͖��ϑ��ł�**�imacOS�̎��s���������j�B
+観測したのは`linux/amd64`（native）・`windows/amd64`・`linux/arm64`（qemuによるエミュレーション）です。**`arm64`は実機ではなくエミュレーションであり、`l2b.claimed=true`に到達することを実測しています**（[記録](../plan/evidence/TEI_GO_SELF_BUILD_ARM64_L2B_CHAIN_2026-11-10.md)）。**`darwin`は未観測です**（macOSの実行環境が無い）。
 
-### �z�z���ꂽ�p�b�P�[�W��󂯎��O�Ɋm���߂�
+### 配布されたパッケージを受け取る前に確かめる
 
-`plugin-package-verify`�́A**�茳�ɂ�����o�C�g�񂪐��K��SB-1�p�b�P�[�W��**������ϑ����܂��B�󂯎����JSON��MaterializePluginPackage��������`������̂Ɠ������K�o�C�g�񂩁Amanifest���錾����w�䂪�����̒�`�ƈ�v���邩�A�Ăю肪���Ɏ����Ă�����Ғl�ƈ�v���邩��A���̏��Ŋm���߂܂��B
+`plugin-package-verify`は、**手元にある実バイト列が正規のSB-1パッケージか**だけを観測します。受け取ったJSONをMaterializePluginPackageが同じ定義から作るのと同じ正規バイト列か、manifestが宣言する指紋が同梱の定義と一致するか、呼び手が既に持っている期待値と一致するかを、次の順で確かめます。
 
 ```bash
 tei plugin-package-verify \
-  -package <�p�b�P�[�W�̃p�X> \
-  -expected-build-plan-fingerprint <�˗����Ɏ󂯎�����l> \
-  -expected-definition-fingerprint <�˗����Ɏ󂯎�����l> \
-  -expected-artifact-digest sha256:<�p�b�P�[�W��digest>
+  -package <パッケージのパス> \
+  -expected-build-plan-fingerprint <依頼時に受け取った値> \
+  -expected-definition-fingerprint <依頼時に受け取った値> \
+  -expected-artifact-digest sha256:<パッケージのdigest>
 ```
 
-���ʂ�`verified`�E`findings[]`�E`checked[]`�E`deferred[]`�E`notEstablished[]`�ŕԂ�܂��B**�p�b�P�[�W���̂����ۂ���Ă�I���R�[�h��0**�ł��B�o�C�g��͓ǂ߂āA���̓�e����ۂ����Ƃ����ϑ�������ł��B`ok:true`��`verified:false`�𕪂��ēǂ݁A`findings[].code`�i`PACKAGE_*`�j�ŗ��R�𔻕ʂ��܂��B`expected-*`��n�����̂Ƀo�C�g�񂪐�ɋ��ۂ��ꂽ�ꍇ�A���̊��Ғl��`checked[]`�ł͂Ȃ�`deferred[]`�ɍڂ�܂��B**�m���߂Ă��Ȃ����Ғl��A�m���߂��悤�Ɉ����܂���B**
+結果は`verified`・`findings[]`・`checked[]`・`deferred[]`・`notEstablished[]`で返ります。**パッケージ自体が拒否されても終了コードは0**です。バイト列は読めて、その内容を拒否したという観測だからです。`ok:true`と`verified:false`を分けて読み、`findings[].code`（`PACKAGE_*`）で理由を判別します。`expected-*`を渡したのにバイト列が先に拒否された場合、その期待値は`checked[]`ではなく`deferred[]`に載ります。**確かめていない期待値を、確かめたように扱いません。**
 
-`notEstablished[]`�́A���̃R�}���h��**�����Ă��Ȃ�����**�𖈉�񋓂��܂��B�����_�ł́A�\�z�����s���ꂽ���ƁA�\��Source�Ǝ�Build���͂̑Ή��A���J�E�o���APublisher�̏����A�_��̈Ӗ��I�ȓK���AConsumer�̗̍p�A���s�����A�����E�L�����̂������܂݂܂���B`verified:true`�́u�����̎��i����v�Ƃ����Ӗ��ł͂���܂���B
+`notEstablished[]`は、このコマンドが**言っていないこと**を毎回列挙します。現時点では、構築が実行されたこと、申告Sourceと実Build入力の対応、公開・出所、Publisherの署名、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化のいずれも含みません。`verified:true`は「これらの資格を持つ」という意味ではありません。
 
-�ˑ��֌W�Ɣł̌݊��́A���̃R�}���h�ł͉�����܂���B�p�b�P�[�W��`requires`�͐錾�Ƃ��Č��ʂɎʂ������ł��B���ۂɑI�ׂ邩��`tei plugin-resolve`��`tei plugin-plan`�̊����̉�����ʂŊm�F���Ă��������B**���̓������Ȃ�����**���A�z�z���̎󂯎��Ǝ��s���I���ʂ̎��i�Ƃ��ĕۂ��E�ł��B
+依存関係と版の互換は、このコマンドでは解決しません。パッケージの`requires`は宣言として結果に写すだけです。実際に選べるかは`tei plugin-resolve`と`tei plugin-plan`の既存の解決結果で確認してください。**この二つを混ぜないこと**が、配布物の受け取りと実行時選択を別の資格として保つ境界です。
 
-### �z�z���ꂽ�p�b�P�[�W��A�����̊��֓����ł��邩�m���߂�
+### 配布されたパッケージを、自分の環境へ導入できるか確かめる
 
-�o�C�g�񂪐��K�ł�A���̃p�b�P�[�W������̊��֓����ł���Ƃ͌���܂���B`plugin-package-adoption`�́A**���̃p�b�P�[�W��Catalog�֑������������Resolver���܂�������邩**�ƁA**�������̃p�b�P�[�W�̐錾���錠������ɕt�^���Ă��邩**��A�ǎ���p�ŕԂ��܂��B
+バイト列が正規でも、そのパッケージを自分の環境へ導入できるとは限りません。`plugin-package-adoption`は、**そのパッケージをCatalogへ足したら既存のResolverがまだ解決するか**と、**環境がそのパッケージの宣言する権限を既に付与しているか**を、読取り専用で返します。
 
 ```bash
 tei plugin-package-adoption \
-  -package <�p�b�P�[�W�̃p�X> \
-  -workspace <��Ɨ̈�> \
+  -package <パッケージのパス> \
+  -workspace <作業領域> \
   -environment development
 ```
 
-���ʂ�`verification`��`adoption`��**�ʁX�̗�**�ŕԂ�܂��B`verification`�͏��`plugin-package-verify`�Ɠ����o�C�g��̊ϑ��A`adoption`�͓����ۂ̔���ł��B**����̐^�U�l�ւ܂Ƃ߂܂���B** �o�C�g�񂪐��K��`verified:true`�ł�A`adoption.adoptable`��`false`�ɂȂ邱�Ƃ͂���܂��B
+結果は`verification`と`adoption`の**別々の欄**で返ります。`verification`は上の`plugin-package-verify`と同じバイト列の観測、`adoption`は導入可否の判定です。**二つを一つの真偽値へまとめません。** バイト列が正規で`verified:true`でも、`adoption.adoptable`が`false`になることはあります。
 
-`adoption.blockers[]`�͎���`ADOPTION_*`�̕����l�ŗ��R��Ԃ��܂��B
+`adoption.blockers[]`は次の`ADOPTION_*`の閉じた値で理由を返します。
 
-| �R�[�h | �Ӗ� |
+| コード | 意味 |
 | --- | --- |
-| `ADOPTION_PACKAGE_REFUSED` | �o�C�g�񂪌��؂�ʂ�Ȃ������̂ŁA���̒�`���牽������Ȃ� |
-| `ADOPTION_PACKAGE_ALREADY_DECLARED` | ����ID�E�ł�����Catalog�ɂ���B�ǂ����̂邩�͂��̌��������߂Ȃ� |
-| `ADOPTION_ENVIRONMENT_DOES_NOT_SELECT` | ��������ID��I��ł��Ȃ��B�p�b�P�[�W�𑫂��Ă����ς��Ȃ� |
-| `ADOPTION_MAJOR_INCOMPATIBLE` | �����v�����郁�W���[�ƃp�b�P�[�W�̔ł�����Ȃ� |
-| `ADOPTION_DEPENDENCY_UNRESOLVED` | �ˑ��̌�₪������Ȃ� |
-| `ADOPTION_DEPENDENCY_CYCLE` | �ˑ����z���Ă��� |
-| `ADOPTION_TRANSITIVE_INCOMPATIBLE` | ���ړI�Ȉˑ����A���Ɋm�肵���ʂ̃��W���[�ƏՓ˂��� |
-| `ADOPTION_REQUIREMENT_INVALID` | �ˑ��錾���̂�̂��s�� |
-| `ADOPTION_PERMISSION_NOT_GRANTED` | �錾��������������t�^���Ă��Ȃ� |
-| `ADOPTION_RUNTIME_UNSUPPORTED` | �錾�������s���������Host������Ȃ� |
+| `ADOPTION_PACKAGE_REFUSED` | バイト列が検証を通らなかったので、その定義から何も導かない |
+| `ADOPTION_PACKAGE_ALREADY_DECLARED` | 同じID・版が既にCatalogにある。どちらを採るかはこの検査が決めない |
+| `ADOPTION_ENVIRONMENT_DOES_NOT_SELECT` | 環境がそのIDを選んでいない。パッケージを足しても何も変わらない |
+| `ADOPTION_MAJOR_INCOMPATIBLE` | 環境が要求するメジャーとパッケージの版が合わない |
+| `ADOPTION_DEPENDENCY_UNRESOLVED` | 依存の候補が見つからない |
+| `ADOPTION_DEPENDENCY_CYCLE` | 依存が循環している |
+| `ADOPTION_TRANSITIVE_INCOMPATIBLE` | 推移的な依存が、既に確定した別のメジャーと衝突する |
+| `ADOPTION_REQUIREMENT_INVALID` | 依存宣言そのものが不正 |
+| `ADOPTION_PERMISSION_NOT_GRANTED` | 宣言した権限を環境が付与していない |
+| `ADOPTION_RUNTIME_UNSUPPORTED` | 宣言した実行方式をこのHostが扱わない |
 
-Resolver���Ԃ������ۂ�`blockers[].resolverCode`��**���̂܂�**���ׂ܂��B�����ۂ̌�b�Ɖ���̌�b��������A�ǂ������������܂���B
+Resolverが返した拒否は`blockers[].resolverCode`に**そのまま**並べます。導入可否の語彙と解決の語彙を混ぜず、どちらも書き換えません。
 
-`adoption.notChecked[]`�́A���̃R�}���h��**���ׂĂ��Ȃ�**�͈͂𖈉�񋓂��܂��B�����_�ł�`provider-binding-coverage`�iDatabase Instance�EFeature�EExecutor�EProvider�̌��ѕt���j��`workspace-declaration`��܂݂܂��B**�O�҂�Workspace���؂̋K���ł���A�����ōē��o����Ƒ��̋K���G���W���ɂȂ邽�߁A�Ӑ}�I�ɕ]�����܂���B** ���ۂɃv���O�C����Workspace�֐錾���A`tei validate`�Ŋm�F���Ă��������B
+`adoption.notChecked[]`は、このコマンドが**調べていない**範囲を毎回列挙します。現時点では`provider-binding-coverage`（Database Instance・Feature・Executor・Providerの結び付け）と`workspace-declaration`を含みます。**前者はWorkspace検証の規則であり、ここで再導出すると第二の規則エンジンになるため、意図的に評価しません。** 実際にプラグインをWorkspaceへ宣言し、`tei validate`で確認してください。
 
-`adoption.notEstablished[]`�́A`build-execution`�E`publication-or-origin`�E`publisher-signature`�E`contract-conformance`�E`consumer-adoption`�E`runtime-authority`�E`install-or-enable`�𖈉񋓂��܂��B`adoptable:true`�́u�����ł��錩���݂�����v�ł���A**���������E�L���������E���s��������A�̂�����ł����܂���B**
+`adoption.notEstablished[]`は、`build-execution`・`publication-or-origin`・`publisher-signature`・`contract-conformance`・`consumer-adoption`・`runtime-authority`・`install-or-enable`を毎回挙げます。`adoptable:true`は「導入できる見込みがある」であり、**導入した・有効化した・実行を許可した、のいずれでもありません。**
 
-## ���s���̈���
+## 実行時の扱い
 
-�ʃv���Z�X�œ��삷��v���O�C���ɂ́A�����Œ��񂾂��łȂ��A���s���A�����̑Ή��t���A�u�����̐ݒ�A�����̗��p���A���s�Ǘ��҂̏��L���Ɛ���m�F�Ȃǂ̋��E��K�p���܂��B
+別プロセスで動作するプラグインには、実装固定情報だけでなく、実行許可、資源の対応付け、隔離環境の設定、資源の利用権、実行管理者の所有権と世代確認などの境界も適用します。
 
-�ʃv���Z�X�ł̎��s�͎��������̈�ł���A�v���O�C�������������Ńv���Z�X�������K�v�ɂȂ�킯�ł͂���܂���B�u���E�U�Ȃǃv���Z�X���s���ł��Ȃ����ł́A�g���݁E�����N�ςݎ����A�u���E�U�Ή���WebAssembly�AJavaScript�ɂ����s���Ƃ̘A�g�ȂǁA���̎��s��ŗ��p�ł��������I�ׂ�K�v������܂��B���s�悪�K�v�Ƃ���@�\�𖞂����Ȃ��ꍇ�́A�ʕ����ֈÖقɐ؂�ւ��ĈӖ���ς��܂���B�\�z�⏀�����m�F�̒i�K�ŁA������܂��͔�Ή��Ƃ��Ĉ����܂��B
+別プロセスでの実行は実現方式の一つであり、プラグイン化しただけでプロセス分離が必要になるわけではありません。ブラウザなどプロセス実行ができない環境では、組込み・リンク済み実装、ブラウザ対応のWebAssembly、JavaScriptによる実行環境との連携など、その実行先で利用できる方式を選べる必要があります。実行先が必要とする機能を満たせない場合は、別方式へ暗黙に切り替えて意味を変えません。構築や準拠性確認の段階で、未解決または非対応として扱います。
 
-�ėp�I�ȋ@�\�_���A�v���P�[�V�����̎��s��ՂŎg���ꍇ��A�����̑I��@�\���̂�̂ɂ͎��s������^���܂���B�Q�Ǝ���ł́A�ėp�I�Ȓ񋟎���������̊��v��ɂ���@�\�֖����I�ɑΉ��t���A���ۂ̌ďo���͖{�ԗp���s��Ղ̓o�^�@�\�֖߂��܂��B���̍\���ɂ���āA�ėp�I�Ȍďo��������s���A�����̗��p���A���ʕ��̌��؁A�u�����Ȃǂ̊����̋��E��I��ł��Ȃ����Ƃ���؂��Ă��܂��B
+汎用的な機能契約をアプリケーションの実行基盤で使う場合も、実装の選択機構そのものには実行権限を与えません。参照事例では、汎用的な提供実装を既存の環境計画にある機能へ明示的に対応付け、実際の呼出しは本番用実行基盤の登録機構へ戻します。この構成によって、汎用的な呼出しから実行許可、資源の利用権、成果物の検証、隔離環境などの既存の境界を迂回できないことを検証しています。
 
-���̐ڑ��͈ڍs�p�̎Q�Ǝ���ł���A�{�Ԋ���`CapabilityKind`��u����������̂ł͂���܂���B�܂��A�{�Ԃ̎��s��Ղ��Ԃ��ďo���̗����A�ėp�I�Ȍďo���̋��ʂ̌��؍����Ƃ��ēn���d�g�݂͖��m��ł��B
+この接続は移行用の参照事例であり、本番環境の`CapabilityKind`を置き換えたものではありません。また、本番の実行基盤が返す呼出しの来歴を、汎用的な呼出しの共通の検証根拠として渡す仕組みは未確定です。
 
-�ėp�I�ȋ@�\�̌ďo������ۂ̒ʐM��i�֍ڂ���ۂ�A�v���Z�X�Ԃ̒ʐM�K�����ׂĂ̎����ɋ��ʂ���o�C�i���K��Ƃ͂��܂���B�ۑ�`ISSUE-000086`�̎Q�Ǝ���ł́A�����̃v���Z�X�N���@�\�ƁA�����������[�J����HTTP�ʐM�Ƃ�����̕�����p���܂��B�ǂ���ł�A�_��A�񋟎����A���s��A�f�[�^�`���̎��ʂ�ʐM��i����Ɨ����ĕۂĂ邩�m�F���Ă��܂��B
+汎用的な機能の呼出しを実際の通信手段へ載せる際も、プロセス間の通信規約をすべての実装に共通するバイナリ規約とはしません。課題`ISSUE-000086`の参照事例では、既存のプロセス起動機構と、合成したローカルのHTTP通信という二つの方式を用います。どちらでも、契約、提供実装、実行先、データ形式の識別を通信手段から独立して保てるか確認しています。
 
-�ʐM�@�\���v����̎��ʏ�����̂܂܌����̍����Ƃ��Ȃ��悤�A�������Ƃ�㗬��`TransportDispatchPlan`�Ƒ��M���̎��ʏ���ƍ����܂��B��v���Ȃ��ꍇ�́A�v���Z�X�N����HTTP���M�̑O�ɒ�~���܂��B��̋L�^�ɂ͌v��̏ƍ��l��c���܂��B�������A�v�悻�̂�̂�@�\�̏���������s�����̍����Ƃ͂��܂���B
+通信機構が要求内の識別情報をそのまま権限の根拠としないよう、両方式とも上流の`TransportDispatchPlan`と送信時の識別情報を照合します。一致しない場合は、プロセス起動やHTTP送信の前に停止します。受領記録には計画の照合値を残します。ただし、計画そのものを機能の準拠性や実行権限の根拠とはしません。
 
-���s�̃v���Z�X�Ԃ̗v���E�����ł́A�ŏ�ʂ̎��ʏ��Ƃ��ď]����`CapabilityKind`��`CapabilityID`��O��Ƃ��Ă��܂��BHTTP�ɂ��Q�Ǝ���ɂ�{�ԗp���s��Ղ̌����͂���܂���B�㗬�ŋ@�\��I����A���s������m�F���Ă���v��𓱏o�����A�̏�����A�܂����؂��Ă��܂���B���̂��߁A�ėp�I�ȋ@�\��{�Ԃ̒ʐM�@�\�֓����ł����Ƃ݂͂Ȃ��܂���B
+現行のプロセス間の要求・応答では、最上位の識別情報として従来の`CapabilityKind`と`CapabilityID`を前提としています。HTTPによる参照事例にも本番用実行基盤の権限はありません。上流で機能を選択し、実行権限を確認してから計画を導出する一連の処理も、まだ実証していません。そのため、汎用的な機能を本番の通信機構へ統合できたとはみなしません。
 
-�ڂ�����[���S���ƐM���̋��E](security.md)��Q�Ƃ��Ă��������B
+詳しくは[安全性と信頼の境界](security.md)を参照してください。
 
 
-### �ł�؂�ւ���O�ɁA�����ς�邩�m���߂�
+### 版を切り替える前に、何が変わるか確かめる
 
-�V�����ł̃p�b�P�[�W���ɓ���Ă�A�؂�ւ��Ă悢���͕ʂ̖₢�ł��B`plugin-package-switch`�́A**���݂̃p�b�P�[�W����Ώۂ̃p�b�P�[�W�֊���ڂ����牽���ς�邩**��A�ǎ���p�ŕԂ��܂��B�����̃o�C�g�����؂��������ŁA�Ώۑ�������̓����ی����֒ʂ��A�錾�̍�������ׂ܂��B
+新しい版のパッケージを手に入れても、切り替えてよいかは別の問いです。`plugin-package-switch`は、**現在のパッケージから対象のパッケージへ環境を移したら何が変わるか**を、読取り専用で返します。両方のバイト列を検証したうえで、対象側を既存の導入可否検査へ通し、宣言の差分を並べます。
 
 ```bash
 tei plugin-package-switch \
-  -current <���݂̃p�b�P�[�W> \
-  -target <�Ώۂ̃p�b�P�[�W> \
-  -workspace <��Ɨ̈�> \
+  -current <現在のパッケージ> \
+  -target <対象のパッケージ> \
+  -workspace <作業領域> \
   -environment development
 ```
 
-���ʂ�`current`�E`target`�i�e�o�C�g��̊ϑ��j�E`targetAdoption`�i�����ہj�E`switch`�i�����j��**�ʁX�̗�**�ł��B`switch.switchable`�͍����̔���ł���A�ؑւ���s�����Ӗ��ł͂���܂���B
+結果は`current`・`target`（各バイト列の観測）・`targetAdoption`（導入可否）・`switch`（差分）の**別々の欄**です。`switch.switchable`は差分の判定であり、切替を実行した意味ではありません。
 
-`switch.findings[]`��`SWITCH_*`�̕���12�l�Ŏ�����Ԃ��܂��B`blocking`��`true`�̂�̂͐ؑւ�~�߂鎖���A`false`�̂�̂͋L�^���ׂ������ł��B
+`switch.findings[]`は`SWITCH_*`の閉じた12値で事実を返します。`blocking`が`true`のものは切替を止める事実、`false`のものは記録すべき事実です。
 
-| �R�[�h | �Ӗ� | �~�߂邩 |
+| コード | 意味 | 止めるか |
 | --- | --- | --- |
-| `SWITCH_CURRENT_REFUSED` | ���݂̃p�b�P�[�W�����؂�ʂ�Ȃ��B��r�̊���s�� | �͂� |
-| `SWITCH_TARGET_REFUSED` | �Ώۂ̃p�b�P�[�W�����؂�ʂ�Ȃ��B�M���ł���ؑ֐悪���� | �͂� |
-| `SWITCH_SAME_BYTES` | ��̃p�b�P�[�W�������o�C�g��B�؂�ւ���悪���� | �͂� |
-| `SWITCH_IDENTITY_CHANGED` | �ʂ̃v���O�C����w���Ă���B�ł̐ؑւł͂Ȃ� | �͂� |
-| `SWITCH_TARGET_NOT_ADOPTABLE` | �Ώۂ���̊��֓����ł��Ȃ��i���R��`targetAdoption.blockers[]`�j | �͂� |
-| `SWITCH_CAPABILITY_LOST` | ���ݔł��񋟂��A�Ώ۔ł��񋟂��Ȃ��@�\������ | �͂� |
-| `SWITCH_PERMISSION_ADDED` | �Ώ۔ł��V���ɗv�����錠�������� | ������ |
-| `SWITCH_DEPENDENCY_CHANGED` | ���s���̈ˑ��錾���ς�� | ������ |
-| `SWITCH_PROVIDER_CHANGED` | �@�\�̒񋟌��̐錾���ς�� | ������ |
-| `SWITCH_RESTART_REQUIRED` | �g�ݍ��ݎ�����Host�ċN���܂ŗL���ɂȂ�Ȃ� | ������ |
-| `SWITCH_REGENERATION_REQUIRED` | �\�z���͂��������̂ōĐ�����v�� | ������ |
-| `SWITCH_DOWNGRADE` | �Ώۂ����ݔł��O�̔łł��� | ������ |
+| `SWITCH_CURRENT_REFUSED` | 現在のパッケージが検証を通らない。比較の基準が不明 | はい |
+| `SWITCH_TARGET_REFUSED` | 対象のパッケージが検証を通らない。信頼できる切替先が無い | はい |
+| `SWITCH_SAME_BYTES` | 二つのパッケージが同じバイト列。切り替える先が無い | はい |
+| `SWITCH_IDENTITY_CHANGED` | 別のプラグインを指している。版の切替ではない | はい |
+| `SWITCH_TARGET_NOT_ADOPTABLE` | 対象をこの環境へ導入できない（理由は`targetAdoption.blockers[]`） | はい |
+| `SWITCH_CAPABILITY_LOST` | 現在版が提供し、対象版が提供しない機能がある | はい |
+| `SWITCH_PERMISSION_ADDED` | 対象版が新たに要求する権限がある | いいえ |
+| `SWITCH_DEPENDENCY_CHANGED` | 実行時の依存宣言が変わる | いいえ |
+| `SWITCH_PROVIDER_CHANGED` | 機能の提供元の宣言が変わる | いいえ |
+| `SWITCH_RESTART_REQUIRED` | 組み込み実装はHost再起動まで有効にならない | いいえ |
+| `SWITCH_REGENERATION_REQUIRED` | 構築入力が動いたので再生成も要る | いいえ |
+| `SWITCH_DOWNGRADE` | 対象が現在版より前の版である | いいえ |
 
-`switch.rollback`�́A**���ݔł֖߂��Ƃ��ɉ����c�邩**�𕪂��ĕԂ��܂��B`declarationReversible`�͐錾�̐����Ŗ߂��邱�Ƃ���������܂��B`capabilitiesLostOnRollback[]`�͑Ώ۔ł��ǉ�����@�\�ł���A�߂��Ǝ����܂��B`rollback.notChecked[]`�́A�Ώ۔ł��������񂾃f�[�^�A�K�p�����ڍs�A�N�������O����p�ł���A**���̓��e����͊ϑ��ł��Ȃ����ߔ��肵�܂���**�B
+`switch.rollback`は、**現在版へ戻すときに何が残るか**を分けて返します。`declarationReversible`は宣言の水準で戻せることだけを言います。`capabilitiesLostOnRollback[]`は対象版が追加する機能であり、戻すと失われます。`rollback.notChecked[]`は、対象版が書き込んだデータ、適用した移行、起こした外部作用であり、**この投影からは観測できないため判定しません**。
 
-**�ؑւ́A�ؑւ̑O��Ői�s���̏������ǂ���̔łŊ������邩����߂܂���**�i#6075�j�B�K�p�ς݂̈ڍs��߂��邩����߂܂���i#6076�j�B�ǂ����`switch.notEstablished[]`�ɍڂ�܂��B`switchable:true`�́u�錾�Ɖ���̐����Őؑւ�W���鎖����������Ȃ������v�ł���A�ؑւ���s�����E�ċN�������E�߂���A�̂�����ł����܂���B
+**切替は、切替の前後で進行中の処理がどちらの版で完了するかを決めません**（#6075）。適用済みの移行を戻せるかも決めません（#6076）。どちらも`switch.notEstablished[]`に載ります。`switchable:true`は「宣言と解決の水準で切替を妨げる事実が見つからなかった」であり、切替を実行した・再起動した・戻せる、のいずれでもありません。
 
 
-### �̗p����O�ɁA�����錾����Ă��邩��T��
+### 採用する前に、何が宣言されているかを探す
 
-�O����҂̃v���O�C����܂߁A�ǂ̃v���O�C��������錾���Ă��邩��T��������`plugin-catalog-search`�ł��B**�T���̂͐錾�ł���A���̊��őI�΂�邩�ł͂���܂���B** �I���`plugin-resolve`�A�ύX�v���`plugin-plan`�̐Ӗ��̂܂܂ł��B
+外部作者のプラグインを含め、どのプラグインが何を宣言しているかを探す入口が`plugin-catalog-search`です。**探すのは宣言であり、その環境で選ばれるかではありません。** 選択は`plugin-resolve`、変更計画は`plugin-plan`の責務のままです。
 
 ```bash
-tei plugin-catalog-search -workspace <��Ɨ̈�>
-tei plugin-catalog-search -workspace <��Ɨ̈�> -capability-kind database-provider
-tei plugin-catalog-search -workspace <��Ɨ̈�> -database-provider postgres -runtime builtin
-tei plugin-catalog-search -workspace <��Ɨ̈�> -requires-plugin tei.database.postgres
-tei plugin-catalog-search -workspace <��Ɨ̈�> -term executor -catalog-limit 5
+tei plugin-catalog-search -workspace <作業領域>
+tei plugin-catalog-search -workspace <作業領域> -capability-kind database-provider
+tei plugin-catalog-search -workspace <作業領域> -database-provider postgres -runtime builtin
+tei plugin-catalog-search -workspace <作業領域> -requires-plugin tei.database.postgres
+tei plugin-catalog-search -workspace <作業領域> -term executor -catalog-limit 5
 ```
 
-�I�ׂ����͎��̂Ƃ���ł��B�w�肵������͂��ׂē����ɖ�������̂������Ԃ�܂��i�a�W���ł͂���܂���j�B
+選べる条件は次のとおりです。指定した条件はすべて同時に満たすものだけが返ります（和集合ではありません）。
 
-| ��� | �Ӗ� |
+| 条件 | 意味 |
 | --- | --- |
-| `-plugin` | �v���O�C��ID�̊��S��v |
-| `-version` | �ł̊��S��v |
-| `-capability-kind` / `-capability-id` | ���̋@�\��ʁ^ID��錾���Ă��� |
-| `-plugin-feature` | ���̊��@�\��錾���Ă��� |
-| `-database-provider` | ����DB�񋟌���錾���Ă��� |
-| `-permission-kind` | ���̎�ʂ̌�����錾���Ă��� |
-| `-runtime` | ���̎��s������錾���Ă��� |
-| `-requires-plugin` | ����ID�ւ̈ˑ���錾���Ă��� |
-| `-term` | �v���O�C��ID�Ƌ@�\ID�ɑ΂���啶�����������ʂ��Ȃ�������v |
-| `-catalog-limit` | �Ԃ������̏�� |
+| `-plugin` | プラグインIDの完全一致 |
+| `-version` | 版の完全一致 |
+| `-capability-kind` / `-capability-id` | その機能種別／IDを宣言している |
+| `-plugin-feature` | その環境機能を宣言している |
+| `-database-provider` | そのDB提供元を宣言している |
+| `-permission-kind` | その種別の権限を宣言している |
+| `-runtime` | その実行方式を宣言している |
+| `-requires-plugin` | そのIDへの依存を宣言している |
+| `-term` | プラグインIDと機能IDに対する大文字小文字を区別しない部分一致 |
+| `-catalog-limit` | 返す件数の上限 |
 
-`matches[]`�̊e�s��`id`�E`version`�E`runtime`�E`artifactBound`�E`capabilities[]`�E`requires[]`�E`external[]`�E`permissions[]`�E`providesFeatures[]`�E`providesDatabaseProviders[]`������܂��B**�錾�𕽒R��������̂ŁA�󗝂�I��ł͂���܂���B**
+`matches[]`の各行は`id`・`version`・`runtime`・`artifactBound`・`capabilities[]`・`requires[]`・`external[]`・`permissions[]`・`providesFeatures[]`・`providesDatabaseProviders[]`を持ちます。**宣言を平坦化したもので、受理や選択ではありません。**
 
-`catalog-limit`�Ő؂����ꍇ��A`totalMatched`�͐؂�O�̈�v������ۂ��A`omitted`���Ԃ��Ȃ���������������܂��B**�ł�S�̂Ɠǂ݈Ⴆ�Ȃ��悤�ɂ��邽�߂ł��B** ��v0���͐��������ł���A���s�ł͂���܂���BWorkspace�������Ȃ����������ł��B
+`catalog-limit`で切った場合も、`totalMatched`は切る前の一致件数を保ち、`omitted`が返さなかった件数を示します。**頁を全体と読み違えないようにするためです。** 一致0件は成功応答であり、失敗ではありません。Workspaceが動かなかっただけです。
 
-`notEstablished[]`�́A���̌����������Ă��Ȃ����Ɓi���I��E�ˑ�����E�񋟌��̔핢�E�\�z�E���J�E�����E�K���E�̗p�E���s�����E�����j�𖈉�񋓂��܂��B
+`notEstablished[]`は、この検索が言っていないこと（環境選択・依存解決・提供元の被覆・構築・公開・署名・適合・採用・実行権限・導入）を毎回列挙します。
 
 
 ## 外部で作ったプラグインを渡す・受け取る
@@ -321,3 +321,89 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 五つの入口は、どれも**実行権限を発行しません**。署名の検証、実Build入力との対応、公開・readback、契約の意味的な適合、Consumerの採用、実行権限、導入・有効化は、それぞれ別のOwner（#2589・#1104・#1105・#2604・#951・#2044 S2〜S5）に属します。**`verified:true`・`adoptable:true`・`switchable:true`は、これらの資格の代わりになりません。**
 
 入口の分担と語彙の境界は[プラグイン管理の共通契約 §11](../plan/design/PLUGIN_MANAGEMENT_CONTRACT_2026-11.md)に定めています。
+
+
+### 四つの段を一度に確かめる（適合性レポート）
+
+ここまでの入口を一つずつ呼ぶ代わりに、**この一つのパッケージが、この環境で、宣言どおり使えるか**を段の順で返す入口が`plugin-package-conformance`です。新しい規則は足さず、既にある投影を順に呼んで並べるだけです。
+
+```bash
+tei plugin-package-conformance \
+  -package <パッケージのパス> \
+  -workspace <作業領域> \
+  -environment development
+# 版を切り替える場合は、比較の基準になる現在のパッケージも渡す
+tei plugin-package-conformance \
+  -package <新しいパッケージ> -current <現在のパッケージ> \
+  -workspace <作業領域> -environment development
+```
+
+`stages[]`は次の順で返ります。**上から読み、最初に`failed`になった段を直します。** それが`firstFailure`です。
+
+| 段 | 確かめること | 拒否コードの出所 |
+| --- | --- | --- |
+| `bytes` | 正規のSB-1直列化か、指紋が同梱定義と合うか | `PACKAGE_*` |
+| `declaration` | 宣言と依存が、このCatalogで解決するか | `ADOPTION_*`のうち宣言・解決に関するもの |
+| `environment` | この環境が選んでいるか、権限を付与しているか | `ADOPTION_*`のうち選択・権限に関するもの |
+| `comparison` | 現在のパッケージから切り替えると機能を失わないか | `SWITCH_*`のうち止めるもの |
+
+**各段の`verdict`は`passed`・`failed`・`not-attempted`・`not-applicable`のいずれかです。** 認められなかった段より下は**導出しません**。バイト列が拒否されたら`declaration`と`environment`は`not-attempted`になり、`notChecked[]`に名前が残ります。現在のパッケージを渡さなければ`comparison`は`not-applicable`です。**空の成功応答を「全部確かめた」と読ませないための区別です。**
+
+`codes[]`は既存の語彙をそのまま持ちます。**第五の拒否語彙を作らないこと**が、入口を増やしても語彙が増えない境界です。`notEstablished[]`は合成した投影の天井の和集合で、公開・署名・意味適合・採用・実行権限・導入を含みます。
+
+
+### 依存の閉包を、導入前に全部見る
+
+`plugin-package-adoption`は「この環境で解決するか」を答え、最初の拒否で歩みを止めます。導入を決める前に**足りない依存を全部知りたい**ときは`plugin-dependency-closure`を使います。
+
+```bash
+tei plugin-dependency-closure -package <パッケージのパス> -workspace <作業領域>
+```
+
+結果は`closure.nodes[]`に、そのパッケージが宣言する依存の閉包を**幅優先の順**で返します。各行は次の欄を持ちます。
+
+| 欄 | 意味 |
+| --- | --- |
+| `plugin` / `major` | 要求しているIDとメジャー |
+| `state` | `satisfied`／`missing`／`ambiguous`／`incompatible`／`cycle`／`invalid` |
+| `version` | Catalogが選んだ版（選ばれた場合） |
+| `requiredBy` | その要求を宣言したプラグイン（直接の要求なら空） |
+| `depth` | 根からの距離。1が直接の依存 |
+| `resolverCode` | 拒否したときのResolver自身のコード |
+| `message` | Resolver自身の文言（書き換えない） |
+
+**版の選択は既存Resolverの`resolvePlugin`をそのまま使います。** 第二の選択アルゴリズムを作らず、ここで選ばれた版は環境解決でも同じ版が選ばれます。この入口が足すのは**歩み方**だけです。Resolverは最初の拒否でエラーを返しますが、導入を決める読み手には**満たされない要求をすべて同時に**見せる必要があります。
+
+`state`が`incompatible`の行は、別の経路が先に同じIDの版を確定したため、この要求のメジャーを満たせないことを示します。`message`が確定済みの版を名指しします。`cycle`は循環、`ambiguous`は同じIDと版の宣言が複数ある状態です。
+
+`missing[]`はCatalogに存在しないIDの一覧です。**`complete:true`は「宣言された閉包がこのCatalogで満たされた」という意味だけ**で、環境選択・提供元の被覆・公開・署名・適合・実行権限の資格ではありません。`notEstablished[]`にその天井を毎回列挙します。
+
+パッケージのバイト列が拒否された場合、閉包は歩きません。結果は`closure`を持たず、`reason`で理由を示します。**拒否されたバイト列から依存を読まない**ためです。
+
+
+### 版が合うかを、軸ごとに確かめる
+
+プラグインの「版」は一つではありません。SB-1パッケージの形式、同梱する定義、BuildPlanの形式、Builderの契約、実行方式がそれぞれ別に版を持ちます。`plugin-version-compatibility`は、**そのパッケージが主張する版を、このビルドが扱える版と軸ごとに比べます**。
+
+```bash
+tei plugin-version-compatibility -package <パッケージのパス>
+```
+
+`rows[]`は次の6軸を、宣言した順で返します。
+
+| 軸 | 確かめること | 規則 |
+| --- | --- | --- |
+| `package-format` | SB-1の形式版 | ホストの形式版と**一致**すること |
+| `payload-definition` | 同梱するプラグイン定義の版 | ホスト比較の対象外（環境が選ぶ事実） |
+| `builder-contract` | 構築したBuilderの契約版 | — |
+| `build-plan-format` | BuildPlanの形式版 | — |
+| `runtime-kind` | 宣言する実行方式 | ホストが**その種類を扱える**こと |
+| `environment-major` | 環境が要求するメジャー | ホスト比較の対象外（選択の事実） |
+
+各行は`axis`・`packageSide`・`hostSide`・`verdict`・`rule`・`message`を持ちます。`verdict`は`compatible`・`incompatible`・`unknown`・`not-applicable`のいずれかです。**軸ごとに規則が違うので、一つの「版判定」に畳みません。** 形式版は一致が必要、実行方式は集合への所属、というように直し方も違います。
+
+`builder-contract`と`build-plan-format`は、**SB-1のmanifestがその欄を持たないため`not-applicable`**になります。これは「互換である」でも「不明である」でもありません。manifestが指紋しか運ばない以上、比べる対象が無いのです。`notChecked[]`に名前が残ります。**持っていない欄を「合格」と読ませないため**の区別です。
+
+`unknown`は、値は在るが読めなかった場合に限ります。パッケージのバイト列が拒否されれば、版の軸は`unknown`になり`compatible:false`です。
+
+`notEstablished[]`は、この投影が言っていないこと（構築の実行・Source対応・公開・署名・契約の意味適合・採用・実行権限・導入）を毎回列挙します。
