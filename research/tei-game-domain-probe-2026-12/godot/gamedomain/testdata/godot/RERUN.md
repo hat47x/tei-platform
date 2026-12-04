@@ -33,6 +33,14 @@ Run it once per scenario, and copy each output over the matching file here:
 | `tests/fixtures/bot_scenario_external.json` | `godot-run-external.jsonl` |
 | `event_stop` (stated in the runner, copied from `tests/bot_cli_host_runner.gd:161`) | `godot-run-event-stop.jsonl` |
 
+Two stop reasons cannot be reached through a scenario, so they have their own
+mode. Use `--scheduler-case=<name>` instead of `--scenario=`:
+
+| Scheduler case | Output file here |
+| --- | --- |
+| `--scheduler-case=requested` (enqueue, then `cancel()`) | `godot-run-scheduler-requested.jsonl` |
+| `--scheduler-case=error` (advance with nothing pending) | `godot-run-scheduler-error.jsonl` |
+
 ## What to expect
 
 - The four file-based runs exit 0 and write two observations each, all stopping
@@ -40,7 +48,10 @@ Run it once per scenario, and copy each output over the matching file here:
 - The event-stop run writes **one** observation that stops with `event` after 19
   ticks, before its 60-tick budget. A result of 60 ticks would mean the stop
   condition did not fire.
-- The run is reproducible: running the same scenario twice writes the same bytes.
+- Both scheduler runs write **one** observation each, with 0 ticks: `requested`
+  and `error` stop before the world advances.
+- Together the seven runs cover all four stop reasons the scheduler accepts.
+- The run is reproducible: running the same case twice writes the same bytes.
   This was measured on 2026-12-04 — two smoke runs hashed identically, and two
   event-stop runs hashed identically.
 - The timeline and external runs produce the same bytes as each other, because

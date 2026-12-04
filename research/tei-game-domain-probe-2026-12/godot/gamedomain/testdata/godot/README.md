@@ -57,21 +57,42 @@ behaviour, physics, time scale or tick rate, and writes only the path it is told
 | `godot-run-conformance.jsonl` | `90537b11df0eb59aa62dc77a5885d7c4b7359942c6ec2ad7b52ebff054020ad0` | `bot_scenario_conformance.json` | 30+30 ticks |
 | `godot-run-external.jsonl` | `668845996d762a502a336c13b04132e1f898813dd1f20df97768a18f2bf2291b` | `bot_scenario_external.json` | 30+30 ticks |
 | `godot-run-event-stop.jsonl` | `7b0d22c6a8306765b870312834bf16630007a420c5a9de48c08e94f48b3a7177` | stated in the runner (`event_stop`) | 19 ticks, stops on `event` |
+| `godot-run-scheduler-requested.jsonl` | `e25e74bb69a851626e72c82bbdac49e06070bcc1f4e16b3a4b26094038ab1eae` | stated in the runner (`--scheduler-case=requested`) | 0 ticks, stops on `requested` |
+| `godot-run-scheduler-error.jsonl` | `32ee5d1bd169ed810c117952a51a40276ff0c49bc02f85e5eb34528456870823` | stated in the runner (`--scheduler-case=error`) | 0 ticks, stops on `error` |
 
-**The event-stop run is the only one whose step did not stop with `outcome`.** It
-is the game's own event-stop case (`tests/bot_cli_host_runner.gd:161`): the actor
-is dropped until the `stop_when` condition holds, and the scheduler then reports
-`stop_reason "event"` after 19 of its 60 budgeted ticks. The game does not ship
-this scenario as a fixture file, so the runner states it; its values are copied
-from that test.
+**The last two runs do not go through a scenario.** No scenario can ask the
+scheduler to cancel or to advance with nothing pending, so those two stop reasons
+are unreachable through the scenario path. The runner drives `BotStepScheduler`
+directly, the way the game's own scheduler runner does
+(`tests/bot_step_scheduler_runner.gd`):
 
-**The declared rule names only `"outcome"`, so it answers `not-satisfied` for
-this run.** That is the correct answer to the question the rule asks, and it is
-**not** a statement that the run is wrong: `"event"` is one of the four reasons
-the scheduler accepts. The probe's runs now cover two of those four values.
+- `requested`: enqueue a step, then call `cancel()`. The scheduler reports
+  `"requested"` and runs no ticks.
+- `error`: call `advance()` with no pending step. The scheduler's own guard
+  reports `"error"` and runs no ticks.
+
+Both records carry `"source": "tei_step_observation_runner/scheduler"`, which the
+scenario runs do not, so a reader can tell which path produced a record instead of
+inferring it from the shape.
+
+**With these, the probe holds data for all four stop reasons the scheduler
+accepts** — `outcome`, `event`, `requested`, `error`. That is the record and the
+data meeting completely, for this field.
+
+**The event-stop run is the only scenario run whose step did not stop with
+`outcome`.** It is the game's own event-stop case
+(`tests/bot_cli_host_runner.gd:161`): the actor is dropped until the `stop_when`
+condition holds, and the scheduler then reports `stop_reason "event"` after 19 of
+its 60 budgeted ticks. The game does not ship this scenario as a fixture file, so
+the runner states it; its values are copied from that test.
+
+**The declared rule names only `"outcome"`, so it answers `not-satisfied` for the
+other three reasons.** That is the correct answer to the question the rule asks,
+and it is **not** a statement that those runs are wrong: all four are reasons the
+scheduler accepts.
 
 **A run is not a corpus.** The transcribed files can be re-checked against
-upstream and can go stale; a run is a single observation that was true once. Five
+upstream and can go stale; a run is a single observation that was true once. Seven
 runs show that data crosses from a live engine into the declarations for five
 scenarios; they do not show that every run does. The digests fix the bytes so a
 change is visible; they do not make the runs representative.
