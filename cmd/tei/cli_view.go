@@ -153,6 +153,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	lifecycleGeneration := fs.Int("lifecycle-generation", 1, "generation recorded in the lifecycle state")
 	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown, before running it under -lifecycle-owner and -lifecycle-generation")
 	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
+	reportFont := fs.String("report-font", "", "with -format pdf, a TrueType font file (.ttf) to embed for text the built-in faces cannot carry; the caller is responsible for the font license")
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
@@ -628,13 +629,30 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
-		rendered, err := reportmedia.RenderWithOptions(context.Background(), document, *format,
-			reportmedia.LayoutOptions{Book: *reportBook}, reportmedia.DefaultMaxBytes)
-		if errors.Is(err, reportmedia.ErrUnsupportedCharacter) {
+		layout := reportmedia.LayoutOptions{Book: *reportBook}
+		if *reportFont != "" {
+			if *format != "pdf" {
+				return fail("INVALID_ARGUMENT", "view -report-font requires -format pdf", 2)
+			}
+			// The font is read as the caller's file. It is not discovered from the
+			// environment, so the bytes embedded are exactly the bytes named here.
+			fontBytes, err := os.ReadFile(*reportFont)
+			if err != nil {
+				return fail("INVALID_ARGUMENT", "view -report-font: "+err.Error(), 2)
+			}
+			layout.Font = fontBytes
+		}
+		rendered, err := reportmedia.RenderWithOptions(context.Background(), document, *format, layout, reportmedia.DefaultMaxBytes)
+		// The three refusals name different fixes: an unusable font file, a
+		// character the face does not carry, and anything else.
+		switch {
+		case errors.Is(err, reportmedia.ErrUnsupportedFont):
+			return failWithFailure(err, "VIEW_MEDIUM_UNSUPPORTED_FONT",
+				"view -format "+*format+" "+err.Error(), 1)
+		case errors.Is(err, reportmedia.ErrUnsupportedCharacter):
 			return failWithFailure(err, "VIEW_MEDIUM_UNSUPPORTED_TEXT",
 				"view -format "+*format+" "+err.Error(), 1)
-		}
-		if err != nil {
+		case err != nil:
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}
 		// Success writes the bytes and nothing else. The JSON envelope is the
