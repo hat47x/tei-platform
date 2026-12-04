@@ -135,6 +135,12 @@ func renderOperationDialogueText(channel operations.DialogueChannel) string {
 			}
 			fmt.Fprintf(&out, "%s\n", line)
 			fmt.Fprintf(&out, "      prompt: %s\n", slot.Prompt)
+			// The CLI's -input names the capability parameter, which can differ
+			// from the slot name. Say which one to pass rather than letting a
+			// caller hand over the slot name and be refused.
+			if parameter, ok := channel.ParameterNames[slot.Name]; ok {
+				fmt.Fprintf(&out, "      cli -input: %s（スロット名 %s とは異なる）\n", parameter, slot.Name)
+			}
 		}
 	}
 	if len(channel.Utterances) > 0 {

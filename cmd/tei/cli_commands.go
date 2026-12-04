@@ -63,6 +63,7 @@ var acceptedCommands = []string{
 	"operation-contract",
 	"operation-dialogue",
 	"operation-dialogue-index",
+	"operation-dialogue-session",
 	"operation-form",
 	"application-screen",
 	"operations",
