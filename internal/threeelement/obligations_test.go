@@ -3,6 +3,7 @@ package threeelement
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -152,27 +153,32 @@ func TestObligationsSkipAManualActivity(t *testing.T) {
 	}
 }
 
-// A read-only model that declares a write CRUD obligation is the model
-// contradicting itself, and the projection says so instead of staying silent.
-func TestObligationsReportAWriteUnderAReadOnlyEffect(t *testing.T) {
+// The model document's `effect` says how the file is to be read (this package
+// only ever produces a read-only projection), not what the modelled business
+// system may do. A CRUD definition that claims a write is therefore not in
+// conflict with it: the shipped order-system fixture declares `read-only` and
+// describes a system that creates and cancels orders.
+//
+// An obligation that tied the two fired five false positives on that clean
+// fixture, so the projection must not derive one.
+func TestObligationsDoNotTieCRUDWritesToTheDocumentEffect(t *testing.T) {
 	model := NewThreeElementModel("probe", "Probe")
+	model.Effect = EffectReadOnly
 	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
-	model.FunctionElements = []FunctionElement{
-		{ID: "submit", Name: "Submit"},
-		{ID: "read", Name: "Read"},
-	}
+	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
 	model.CRUDDefinitions = []CRUDDefinition{
-		{ID: "writes", FunctionID: "submit", DataID: "order", Create: true, Source: CRUDSourceDeclared},
-		{ID: "reads", FunctionID: "read", DataID: "order", Read: true, Source: CRUDSourceDeclared},
+		{ID: "writes", FunctionID: "submit", DataID: "order", Create: true, Update: true, Delete: true, Source: CRUDSourceDeclared},
 	}
 
 	report := DiscoverObligations(model)
-	if !hasObligation(report, ObligationCRUDMatchesEffect, ObligationStated, "crud", "writes", "C") {
-		t.Errorf("a write under a read-only effect produced no obligation: %v", obligationKeys(report))
+	// The CRUD definition still obliges its resolution check; it must not oblige a
+	// write-versus-effect check.
+	if !hasObligation(report, ObligationCRUDResolves, ObligationStated, "crud", "writes", "submit/order") {
+		t.Errorf("the CRUD definition's resolution is not stated: %v", obligationKeys(report))
 	}
 	for _, obligation := range report.Obligations {
-		if obligation.Kind == ObligationCRUDMatchesEffect && obligation.SubjectID == "reads" {
-			t.Fatalf("a read-only CRUD definition was reported as contradicting the effect")
+		if strings.Contains(obligation.Kind, "effect") {
+			t.Fatalf("the projection tied a CRUD write to the document effect: %+v", obligation)
 		}
 	}
 }
@@ -188,8 +194,8 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	for _, status := range ObligationStatuses() {
 		publishedStatuses[status] = true
 	}
-	if len(publishedKinds) != 7 {
-		t.Fatalf("ObligationKinds has %d values, want 7", len(publishedKinds))
+	if len(publishedKinds) != 6 {
+		t.Fatalf("ObligationKinds has %d values, want 6", len(publishedKinds))
 	}
 	if len(publishedStatuses) != 3 {
 		t.Fatalf("ObligationStatuses has %d values, want 3", len(publishedStatuses))
@@ -197,7 +203,7 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 
 	// A model that exercises every kind: keys, relations (resolved and dangling),
 	// operations (resolved and dangling), activities, CRUD (resolved, dangling and
-	// a write under read-only).
+	// resolved and dangling).
 	model := NewThreeElementModel("probe", "Probe")
 	model.DataElements = []DataElement{
 		{ID: "order", Name: "Order", CompositeKey: []string{"orderId"},
