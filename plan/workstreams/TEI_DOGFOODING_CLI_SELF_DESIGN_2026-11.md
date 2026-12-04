@@ -5466,3 +5466,37 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「close されている」と「直っている」は別なので、実測で確かめた回**である。**修復は完了していた。**
 **そして「直っている」の中に、直っていない前提（BOM）が1つ残っていた。ただしそれは文字化けとは無関係で、pre-existing であり、今は壊れる検査が無い。起票しない判断と、記録する判断を分けた。**
 **「見つけたものは全部起票する」は規律ではない。** 起票の閾値は「今、誰かが困っているか」または「将来の作業を確実に妨げるか」である。
+## 146. 第149ラウンド（2026-12-05）: `view -format bogus` が案内した値を、案内した本人が拒否する
+**(a)** 42の enveloped コマンドすべてが広告した `schemaVersion` を実際に出すかを機械的に照合し、**(b)** 閉じた集合の案内が実際に受け付ける値と一致するかを確かめた。生出力は[第149ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND149_FORMAT_GUIDANCE_CONTRADICTS_2026-12-05/README.md)にある。
+### (a) schemaVersion の照合 — 42/42 一致
+```text
+matched=42 mismatched=0
+```
+**最初の実行では2件（`version`・`validate`）が `NOJSON` になった。** どちらも `Output: "text; json when -json"` と書かれており、**既定はテキストで `-json` のときだけ封筒**である。私の probe が `-json` を付けていなかったのが原因で、**欠陥ではない。**
+**教訓: 「広告された schemaVersion」を測るときは、「広告された呼び方」で打たなければならない。**
+### (b) 閉じた集合の案内 — 矛盾を発見
+`-application order_entry` に対して:
+| 入力 | exit | 応答 |
+| --- | --- | --- |
+| `-format text` / `json` | 0 | 成功 |
+| `-format html` / `print` / `xlsx` / `pdf` | 2 | **`view -application supports -format text or json`** |
+| `-format bogus` | 2 | **`view -format must be one of text, json, html, print, xlsx, pdf`** |
+**`bogus` の案内は6値を並べ、そのうち4つは実際にはこの経路で拒否される。**
+### 3箇所が独立に値を書いている
+1. `tei commands` の `-format` 記述 — **文脈依存**で正しく書かれている
+2. `must be one of text, json, html, print, xlsx, pdf` — **全体集合**（文脈を見ていない）
+3. `view -application supports -format text or json` — **その文脈の部分集合**
+**1 は正しい。2 が文脈を見ておらず、2段目の検証で必ず落ちる値を案内してしまう。**
+**影響: `bogus` を打った呼び手は「html も使える」と受け取り、次に `html` を打って拒否される。2回続けて拒否される。**
+### 起票
+[#7043](https://github.com/hat47x/tei-platform/issues/7043) に、実測・3箇所の食い違い・提案（`bogus` の案内を文脈の部分集合にする／3箇所が同じ集合を指すことを試験で固定する）を書いた。
+### 委任
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+### NOT RUN
+- 修正と正負試験（本ラウンドは起票のみ）。
+- `-environment`・record・header-detail・browse の各文脈での `-format` 集合（**`-application` のみ測定**）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+### 位置付け
+**「案内が、案内した本人に拒否される」という自己矛盾を見つけた回**である。
+**これは第123ラウンドの `rea-compare`（同じ欠陥が1文に統合されていた）や第144ラウンドの `validate`（null が none と absent を混同）と同じ族** —— **読者に「できる」と言いながら、実際にはできない。** ただし今回は**値の列挙そのものが嘘**であり、より直接的である。
+**そして (a) では、私の probe が「広告された呼び方」を守っていなかったために2件を誤って `NOJSON` と報告した。測り方の前提（既定はテキスト）を、広告から読むべきだった。**
