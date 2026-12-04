@@ -74,6 +74,10 @@ tr.answer-satisfied td:first-child{font-weight:600}
 {{end}}</tbody>
 </table>
 {{end}}
+{{if .NotAsked}}
+<h2>尋ねなかった規則</h2>
+<ul>{{range .NotAsked}}<li><code>{{.Rule}}</code>: {{.Reason}}</li>{{end}}</ul>
+{{end}}
 </main>
 </body>
 </html>
@@ -87,6 +91,7 @@ type destinationReadPage struct {
 	Rows            []destinationReadRowPage
 	RelationAnswers []destinationReadAnswerPage
 	Declaration     string
+	NotAsked        []browseReadPageNotAsked
 }
 
 type destinationReadRowPage struct {
@@ -140,6 +145,14 @@ func destinationReadPageOf(read destinationRead) destinationReadPage {
 		})
 	}
 	page.RelationAnswers = destinationReadAnswers(read.PerRelation, read.PerRelationUndecided)
+	notAsked := make([]string, 0, len(read.NotAsked))
+	for id := range read.NotAsked {
+		notAsked = append(notAsked, id)
+	}
+	sort.Strings(notAsked)
+	for _, id := range notAsked {
+		page.NotAsked = append(page.NotAsked, browseReadPageNotAsked{Rule: id, Reason: read.NotAsked[id]})
+	}
 	return page
 }
 

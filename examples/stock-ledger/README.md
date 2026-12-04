@@ -33,14 +33,18 @@ rule stock.stock_item.on_hand_non_negative:
 
 `tei.workspace.yaml` の `implementations:` が、この Operator に `tei.number.non-negative` を選ぶ。実装の選択は Workspace 側の判断であり、規則の意味は Operator の宣言に書く。
 
-## 二つの Application
+## 一つの Application、二つの Pattern
 
-同じ `stock.warehouse` の関係を、**答える規則の集合によって二つの Application に分ける**。
+倉庫の業務を一つの Application `stock_ledger` にまとめ、関係ごとに header-detail Pattern を一つずつ持つ。
 
-- `stock_ledger` — 在庫行（`stock.warehouse.stock`）を読み、手持ちの規則と SKU の一意を答える。
-- `stock_movements` — 入出庫（`stock.warehouse.movements`）を読み、数量の規則を答える。
+| Pattern | 読む関係 | 答える規則 |
+| --- | --- | --- |
+| `stock_ledger.warehouse_stock` | `stock.warehouse.stock`（在庫行） | 手持ちの非負、SKU の一意 |
+| `stock_ledger.warehouse_movements` | `stock.warehouse.movements`（入出庫） | 数量は正、入出庫日は棚卸基準日より後でない |
 
-**これは製品の制約から来ている。** `tei validate` は、Application が使う規則が、その Application のすべての header-detail Binding の関係から答えられることを要求する（`HEADER_DETAIL_BINDING_RULE_OTHER_RELATION`）。一つの Application に両方の関係を入れると、どちらかの規則が他方の関係では答えられないと判定される。規則の対象関係ごとに Application を分けるのが、現在の標準機構での正しい形である。
+Application が使う規則のうち、読んだ行についての規則だけを答える。ほかの規則は答えず、`notAsked` に理由を付けて返す（`-format text` では `not-asked`、`-format html` では「尋ねなかった規則」）。たとえば在庫行の読取りでは、入出庫の2規則が `notAsked` に入る。
+
+`tei validate` が `HEADER_DETAIL_BINDING_RULE_OTHER_RELATION` を出すのは、関係についての規則を、Application のどの header-detail Binding も読まない場合だけである。その規則はどの読取りからも答えられないためである。
 
 ## 物理
 
@@ -106,8 +110,11 @@ DSNを設定しない場合、試験は `TEI_VIEW_PG_DSN is unset; the stock led
 
 DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `psql` へ渡します。CLIの使い方は[TEIを動かす](../../docs/getting-started.md)の「PostgreSQLで期待状態と実際の状態を比較する」を参照してください。
 
-## 使っていない標準機構（発見した不足）
+## 発見した不足と、その後
 
-- **一覧（browse Pattern）の実DB読み取り**: `tei view -environment` は header-detail Pattern だけを読み、browse Pattern は `Pattern ... は header-detail ではありません: browse` で拒否する。一覧を実DBから読む製品CLI経路は無く、参照ツール（`tools/reference-browse-read`）と第一Web Target だけが持つ。
-- **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
-- **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
+この例の実装で見つけた標準機構の不足は [#6630](https://github.com/hat47x/tei-platform/issues/6630) に記録した。
+
+- **一覧（browse Pattern）の実DB読み取り**: 解消した（#6817）。`tei view -environment` が browse Pattern も読む。
+- **Relation Storage の列を含む複合一意制約**: 解消した（#6865）。上記の `(warehouse_id, sku)` を強制済みと認める。
+- **一つの Application で複数の関係を読む**: 解消した。上記のとおり、各読取りは自分の関係の規則だけを答え、ほかは `notAsked` で返す。
+- **`not-after` の `if present`**: 未着手。値が無いときに `satisfied` と答える書き方と、`undecided` と答える書き方を、規則の作者が選ぶ必要がある。
