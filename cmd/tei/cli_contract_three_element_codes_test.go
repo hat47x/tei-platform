@@ -24,8 +24,20 @@ const (
 // their failure writers, read from the command sources.
 func literalFailureCodes(t *testing.T) map[string]bool {
 	t.Helper()
+	codes, _ := literalAndForwardedFailureCodes(t)
+	return codes
+}
+
+// literalAndForwardedFailureCodes returns every code the subcommands can emit, and
+// separately the subset that comes from internal/reacandidate's refusal generator.
+// The distinction matters: the contract legitimately declines to enumerate the
+// generator's codes one by one, but that statement must not excuse an unlisted code
+// from any OTHER family (#6113).
+func literalAndForwardedFailureCodes(t *testing.T) (map[string]bool, map[string]bool) {
+	t.Helper()
 	pattern := regexp.MustCompile(`(?:failThreeElement|failReaIntake|failREACandidates|failREACompare|refuseReaEvidence)\(\s*"([A-Z_]+)"`)
 	codes := map[string]bool{}
+	forwarded := map[string]bool{}
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -62,9 +74,10 @@ func literalFailureCodes(t *testing.T) map[string]bool {
 		}
 		for _, match := range generator.FindAllStringSubmatch(string(raw), -1) {
 			codes[match[1]] = true
+			forwarded[match[1]] = true
 		}
 	}
-	return codes
+	return codes, forwarded
 }
 
 // The contract says the command uses only exit codes 0 and 2, and does not promise
@@ -141,12 +154,16 @@ func TestThreeElementCodesAreNamedInTheContract(t *testing.T) {
 	// The generator's refusal codes are not enumerated one by one in the contract
 	// (there are too many and they belong to internal/reacandidate); the contract
 	// says the rea commands surface the generator's own refusal codes. Accept that
-	// statement instead of demanding every name.
+	// statement ONLY for codes that generator can actually return.
+	//
+	// The first version of this test skipped EVERY non-EVIDENCE_ code when that
+	// sentence was present, so when `impact` added IMPACT_SUBJECT_KIND_UNSUPPORTED
+	// and IMPACT_SUBJECT_NOT_FOUND with no contract entry, the test passed. The
+	// escape hatch has to be as narrow as its reason (#6113).
 	generatorStatement := strings.Contains(row, "拒否コード") || strings.Contains(row, "refusal")
+	emitted, forwarded := literalAndForwardedFailureCodes(t)
 
-	// The contract groups the rea codes as `EVIDENCE_*`; accept that wildcard for
-	// any EVIDENCE_-prefixed code instead of demanding each name.
-	for code := range literalFailureCodes(t) {
+	for code := range emitted {
 		if strings.Contains(row, "`"+code+"`") {
 			continue
 		}
@@ -156,10 +173,9 @@ func TestThreeElementCodesAreNamedInTheContract(t *testing.T) {
 		if code == "INVALID_ARGUMENT" || code == "MODEL_LOAD_FAILED" {
 			continue // named as the general exit-2 codes
 		}
-		// A generator refusal code is covered by the contract's statement that the
-		// rea commands forward the generator's own refusal code; that is the whole
-		// point of forwarding it unchanged.
-		if generatorStatement && !strings.HasPrefix(code, "EVIDENCE_") {
+		// Only a code the reacandidate generator itself can return is covered by the
+		// contract's statement that rea commands forward the generator's refusal code.
+		if generatorStatement && forwarded[code] {
 			continue
 		}
 		t.Errorf("three-element emits %q, which the contract does not name", code)
