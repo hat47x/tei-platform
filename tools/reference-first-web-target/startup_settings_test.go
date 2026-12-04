@@ -98,8 +98,8 @@ func TestStartupSettingsWithNoEnvironmentSheet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a Workspace with no environment sheet was refused: %v", err)
 	}
-	if settings.Declared != 0 {
-		t.Fatalf("declared=%d, want 0", settings.Declared)
+	if settings.Startup.EnvironmentSheets != 0 {
+		t.Fatalf("declared=%d, want 0", settings.Startup.EnvironmentSheets)
 	}
 }
 
@@ -123,10 +123,10 @@ func TestStartupSettingsResolvesACompleteDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a complete deployment was refused: %v", err)
 	}
-	if settings.Declared != 1 {
-		t.Fatalf("declared=%d, want 1", settings.Declared)
+	if settings.Startup.EnvironmentSheets != 1 {
+		t.Fatalf("declared=%d, want 1", settings.Startup.EnvironmentSheets)
 	}
-	url, ok := settings.Resolved.Lookup("db.url")
+	url, ok := settings.Startup.Environment.Lookup("db.url")
 	if !ok || url.Value != "postgres://localhost/sales" {
 		t.Fatalf("url=%+v ok=%v", url, ok)
 	}

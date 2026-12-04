@@ -3,15 +3,18 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"tei/internal/settingsenv"
+	"tei/internal/settingstartup"
 	"tei/internal/workspace"
 )
 
-// startupSettings is the settings a generated application resolves before it
-// starts serving.
+// This file adapts the reference Web Target to the generic settings startup
+// check in internal/settingstartup. The check itself lives in that package so
+// every generator answers the same question the same way; this file supplies
+// only what is Target-specific: the deployment source and the Workspace
+// observation.
 //
 // The design's settings sheets split three ways (see
 // plan/design/SETTINGS_TABLE_AND_OPERATION_DELEGATION_2026-12.md):
@@ -22,55 +25,28 @@ import (
 //   - environment: the value belongs to the deployment and must be present
 //     before the application can serve anything.
 //
-// This file performs only the last check. It does so *before* the server binds
-// a port, because an application that starts listening and then discovers it
-// cannot reach its database has told the caller it is healthy when it is not.
-//
-// What it deliberately does not do:
-//
-//   - It does not read an operation-owned value. Those are read per operation
-//     through internal/settingsop, and their absence is reported when the
-//     operation runs, not at startup.
-//   - It does not pick a source for the environment values. The caller names
-//     the source, so this function cannot silently invent a configuration.
-//   - It does not verify a value's declared type. That belongs to the type
-//     reader, and doing it twice would create a second type system.
+// Only the last is a startup condition, and that is what settingstartup checks.
+
+// startupSettings is the reference Target's view of the generic result. It
+// exists so the startup function keeps a named type rather than threading the
+// generic one through its signature.
 type startupSettings struct {
-	// Resolved is every environment-owned value this deployment supplied.
-	Resolved settingsenv.Result
-	// Declared is how many environment-owned sheets the Workspace declares.
-	// Zero means this application has nothing the deployment must supply.
-	Declared int
+	Startup settingstartup.Result
 }
 
-// resolveStartupSettings reads the deployment's environment-owned values and
-// refuses to start when one is missing or is a secret collected through a
-// channel the design forbids.
+// resolveStartupSettings runs the generic check against one loaded Workspace.
 //
-// source may be nil when the Workspace declares no environment-owned sheet: an
-// application with nothing to read from the deployment should not be forced to
-// build a source it will never consult.
+// A frozen-World build has no Workspace and passes an empty Result; the generic
+// package reports that as un-checked rather than as a pass.
 func resolveStartupSettings(loaded workspace.Result, source settingsenv.Source, allowSecrets bool) (startupSettings, error) {
-	sheets := loaded.EnvironmentSheets()
-	settings := startupSettings{Declared: len(sheets)}
-	if len(sheets) == 0 {
-		// Nothing to resolve. A nil source is correct here; passing one would
-		// imply the application has configuration it does not have.
-		return settings, nil
-	}
-	if source == nil {
-		return startupSettings{}, fmt.Errorf(
-			"this application declares %d environment-owned settings sheet(s), but no deployment source was supplied",
-			len(sheets))
-	}
-	resolved, err := settingsenv.Resolve(sheets, source, settingsenv.Options{
+	result, err := settingstartup.Run(loaded, settingstartup.Options{
+		Source:            source,
 		AllowSecretValues: allowSecrets,
 	})
 	if err != nil {
 		return startupSettings{}, err
 	}
-	settings.Resolved = resolved
-	return settings, nil
+	return startupSettings{Startup: result}, nil
 }
 
 // environmentSourceFromProcess reads the deployment's values from the process
@@ -85,10 +61,6 @@ func resolveStartupSettings(loaded workspace.Result, source settingsenv.Source, 
 // with dots turned into underscores, so `db.url` is `DB_URL`. That mapping is
 // stated here rather than inferred at every call site.
 func environmentSourceFromProcess(names []string) settingsenv.Source {
-	wanted := make(map[string]string, len(names))
-	for _, name := range names {
-		wanted[envVariableFor(name)] = name
-	}
 	return settingsenv.SourceFunc(func(name string) (settingsenv.Value, bool) {
 		text, ok := os.LookupEnv(envVariableFor(name))
 		if !ok {
