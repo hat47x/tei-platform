@@ -11,8 +11,7 @@
 - [永続化の列対応の参照グラフ辺](CLI_COLUMN_MAPPING_EDGES_2026-11-10.md)（column A -> Bの列対応を索引が捨て投影も参照せず、属性のincomingが0件に見えた件。semantic-data --maps-column--> semantic-attributeの辺にし、列名はAliasで運ぶ。incomingを持つ属性が3件から12件へ。残る8件は列対応が未宣言）
 - [読めないqualification-requirementsの符号](CLI_QUALIFY_REQUIREMENTS_ERROR_2026-11-10.md)（存在しないパスや形の違うJSONを渡すと`KNOWLEDGE_BUILD_FAILED`になり、引数の誤りとモデルの問題を区別できなかったため`INVALID_ARGUMENT`へ分離。読めるrequirements＋読めないWorkspaceは構築失敗のまま。requirementsのスキーマ広告は未実施）
 - [製品要求と実証状況の照合](PRODUCT_REQUIREMENT_GAP_AUDIT.md)
-- [読まれないTEIソースを警告する（2026-11-11・第72ラウンド）](TEI_DOGFOODING_ROUND72_UNREAD_SOURCE_2026-11-11/README.md)（配置の誤りで読まれない.teiを
-alidateが警告するようにし、3ワークスペースで誤検出ゼロを確認）
+- [読まれないTEIソースを警告する（2026-11-11・第72ラウンド）](TEI_DOGFOODING_ROUND72_UNREAD_SOURCE_2026-11-11/README.md)（配置の誤りで読まれない.teiをalidateが警告するようにし、3ワークスペースで誤検出ゼロを確認）
 - [訂正機能と期間制約の衝突の解消と確認（2026-11）](XTEA_LOWCODE_PERIOD_CORRECTION_EXEMPT_2026-11.md)（checkPeriodの訂正免除を対象に、period_correction_exempt_test.goで確認）
 - [依存に基づくキャッシュ無効化](DEPENDENCY_BASED_CACHE_INVALIDATION_2026-11.md)（フル処理と増分処理の一致を、依存・キャッシュ項目・artifactの診断として確認する設計。キャッシュ再利用による偽陽性の検出までを対象にし、実測はNOT RUN）
 - [Plugin-firstのCLI/Studio共通InspectorへのD1 Fit/Gap](PLUGIN_FIRST_D1_AUTHORING_ROUTE_FIT_GAP_2026-11.md)（現行Go経路の静的監査と具体的な検証計画。実Provider二Consumerは未実証）
@@ -204,8 +203,7 @@ alidateが警告するようにし、3ワークスペースで誤検出ゼロを
 - [database-providerの選択を技術名ではなく能力で解決する](PLUGIN_CAPABILITY_COVERAGE_TECHNOLOGY_RESOLUTION_2026-11-08/README.md)（先行記録では instance の提供技術名を能力IDと文字列比較していたため database-provider 2件を数えなかった。既存の validation と同じ Capability.SupportsDatabaseProvider で解決すると両方が selected になり、未選択は6件から4件に減る。先行記録は履歴として残し、訂正しない）- [操作面は宣言されたPatternを読んでいるか](OPERATION_SURFACE_DECLARED_PATTERN_GAP_2026-11-07/README.md)（受注Workspaceと見積もり候補の重ねで`tei operations`を比較し、World指紋は変わるのに操作面8件と`summary.declared=0`が不変であることを記録。W3未着手の設計記述と一致し、AのOperationとBの業務ActionをA側で結ぶ手掛かりが現状無いことを示す。権限・意味の受理は示さない）
 - [環境のBindingを、能力の対応表で一括して解決する](PLUGIN_SELECTION_MATRIX_REFERENCE_2026-11-08/README.md)（`tools/reference-plugin-selection-matrix` で6種類のBindingを既存の `Supports*` だけで解決し、参照Workspaceの24件のうち22件が selected・2件が missing・ambiguous 0件を記録。missing は `editor.database_workbench` の2件で、現行の検証が機能のうち `editor.sql_analysis` だけを能力と突き合わせるための差であり、製品の診断ではないと明記）
 
-- [構成検証の選択規則はBindingの形ごとに揃っているか](PLUGIN_SELECTION_RULE_SURVEY_2026-11-08/README.md)（internal/validation を走査し、6つのBinding形式すべてに対応なし・複数・能力非対応の診断があることを確認。ただし環境の機能だけは 
-eature == environment.FeatureSQLAnalysis の分岐で対象が1つに限られ、editor.database_workbench は Known() の検査だけを受けて能力との突き合わせを受けない。docs/plugins.md の記述は6形式に当てはまり誤っていない）
+- [構成検証の選択規則はBindingの形ごとに揃っているか](PLUGIN_SELECTION_RULE_SURVEY_2026-11-08/README.md)（internal/validation を走査し、6つのBinding形式すべてに対応なし・複数・能力非対応の診断があることを確認。ただし環境の機能だけは eature == environment.FeatureSQLAnalysis の分岐で対象が1つに限られ、editor.database_workbench は Known() の検査だけを受けて能力との突き合わせを受けない。docs/plugins.md の記述は6形式に当てはまり誤っていない）
 - [環境の機能は、すべて選択を検査されるか](FEATURE_SELECTION_CHECK_ASYMMETRY_2026-11-08/README.md)（受理済みWorkspaceを3つ複製し、有効な機能だけを変えて実行。プラグインも能力も無い条件で、editor.sql_analysis は ENVIRONMENT_FEATURE_PLUGIN_MISSING で終了コード1、editor.database_workbench は診断0件で終了コード0。受理済みの複製も0件で終わり、この差が受理済みでは見えないことを示す。検査を足すべきかは示さない）
 - [DSH外部HarnessからのTEI read-only CLI実起動](DSH_H2_TOOL_ONLY_READ_ONLY_2026-11-07/README.md)（#2509。外部AIハーネスの1実Sessionで固定実行物の実起動・実引数・実出力を同一ログで突合。H3・四Session比較・正答採点・Egressは未実施）
 - [DSH実HarnessでのH2/H3四Session実行](DSH_H2_H3_FOUR_SESSION_2026-11-07/README.md)（#2509・TAI #168。H2→H3→H3→H2を同一Taskで実行し、H3のSkill実Load byteを確認。回答採点・Skill効果の因果・Egressは未確認）
@@ -363,6 +361,8 @@ eature == environment.FeatureSQLAnalysis の分岐で対象が1つに限られ�
 - [Dependency-based cache invalidation reference](DEPENDENCY_BASED_CACHE_INVALIDATION_2026-11.md)（`tools/reference-cache-invalidation/`の参照実装。関連Issue #2595・#2600・#3267、ADR-0045・ADR-0041。並行作業で入った記録で、索引に載っていなかったため追加した）
 - [catalogを名指しすれば`-rebuild-check`を書かなくてもClaimが立つ](TEI_GO_SELF_BUILD_INPROCESS_DEFAULT_EVIDENCE_2026-11-09.md)（§4.25が保留した既定経路の強化を、**一つの場合に限って**決めた。`-build-catalog`を渡した試行は`-rebuild-check`を明示しなくても二回目のbuildを行う（`-rebuild-check=false`で断れる）。catalogを渡すことが既に「強い経路を選ぶ」表明であり、費用と便益が同じ側にあるため。child経路と何も渡さない試行は変えない（Claimが立たない経路に費用を足さない）。実測では`-rebuild-check`を書かずに`l2b.claimed=true`・`unmet`空、`=false`では`unperformed`で理由が「the caller turned off the second build」。**既定の導出経路はchildのまま**で、`qualified`も`false`。SB-C0 §4.30 / #2831）
 - [`tei self-build -h`が実際の文法を示すようになった](TEI_GO_SELF_BUILD_HELP_DISCOVERY_2026-11-10.md)（§4で足したflagが`-h`に出ておらず、catalog経路は設計文書を読まないと見つからなかった。原因は`helpText`が`self-build`のflagを**手書き**していて、後から足した分に追随していなかったこと。手書きをやめ、§4形式のFlagSetから`self-build`用の一覧を作って共通の描画関数で出すようにしたので、flagを足せば自動で追随する。出力は11個から**20個**になり、`-rebuild-check`の§4.30の既定も見える。利用者向けの手引きも`reference/plugin-self-build/README.md`へ追加。SB-C0 §4.6 / #2831）
+- [traceの継続トークンが2つの同名欄に分かれている](TEI_DOGFOODING_ROUND11_TRACE_CONTINUATION_2026-11-09/README.md)（#3625・#3420 T06。同名の`snapshotFingerprint`が2つあり、継続に使えるのは外側だけ。`nextOffset`の隣の値を渡すと`STALE_SNAPSHOT`になることを修正前に実測した）
+- [mainのtrace継続トークンを実測](TEI_DOGFOODING_ROUND12_CONTINUATION_MAIN_2026-11-09/README.md)（#3625。`e75d599ba`で`graphFingerprint`への改名と`continuation`が入り、`continuation.fingerprint`で継続でき、`graphFingerprint`は拒否されることを確認）
 - [設計変更の影響範囲をCLIだけで答えられるか](TEI_DOGFOODING_ROUND13_DESIGN_IMPACT_2026-11-09/README.md)（#3149 D-9・#2619・#2621。モデル要素の定義箇所は`inspect`で分かるが、設計文書の中の名前はsubjectにならず`SUBJECT_NOT_FOUND`。改名の影響範囲は`grep`が要る。リポジトリ全体はWorkspaceにできない）
 - [CLIとMCP参照Adapterの一致と厳密入力](TEI_DOGFOODING_ROUND5_CLI_MCP_2026-11-09/README.md)（#3400・#3420。4操作の成功応答と2つの失敗はCLIと一致し、未知の引数だけMCPが無視する。`main` `4f97c86cf` のCLI・MCP実行物で実測）
 - [AIが使うknowledge-*連鎖の端から端までの実測](TEI_DOGFOODING_ROUND14_KNOWLEDGE_CHAIN_2026-11-09/README.md)（#3149・#3186・#3419。context→plan→handoff→disclose→qualify→review-discloseが通り、古い指紋と別subjectのhandoffは拒否される。要件ファイルの形だけCLIの応答から辿れない）
@@ -387,10 +387,8 @@ eature == environment.FeatureSQLAnalysis の分岐で対象が1つに限られ�
 - [traceの未解決2欄の意味](CLI_TRACE_UNRESOLVED_MEANING_2026-11-10.md)（`trace.unresolved`が常に0、`projectionUnresolved`は全subjectで同一の17件＝グラフ全体、と実測し、`unresolved:0`を「未解決なし」と誤読できないよう契約へ明記。issue6値のうち到達不能な3値も明記。欄の改名・統合は未実施）
 - [MCPのsubjectKind列挙の欠落](CLI_MCP_SUBJECTKIND_ENUM_2026-11-10.md)（`inputSchema.subjectKind`だけが閉じた集合を宣言せず、CLIの12値/10値と食い違っていたため、操作の集合を直接参照するenumを追加。広告した22値すべての受理と、enum外の拒否を実バイナリで確認。実Host・認可・外部送出はNOT RUN）
 - [traceのoffset/limitの値域宣言](CLI_MCP_TRACE_PAGING_BOUNDS_2026-11-10.md)（`tei_trace`の`offset`・`limit`だけが値域を宣言せず、0が有効で負値が拒否されることをclientが読めなかったため`minimum:0`を追加。`model locate`の1..500とは意図的に異なるので各々が宣言する。宣言と実挙動の一致をdispatch経由で固定）
-- [CLIのhelpが受理しないflagを並べていた件](CLI_HELP_GRAMMAR_2026-11-10.md)（	ei validate -h等が共有FlagSetの70個を出し、実際に受け付けるのは3個だった件。ExitOnErrorのコマンドは
-s.Parse前に絞り込みhelpを返すよう修正。全コマンドで-hのflag数が受理範囲と一致。実行時の受理範囲は不変）
-- [validateの受理しないflagの広告](CLI_CATALOGUE_VALIDATE_FLAGS_2026-11-10.md)（	ei commandsが
-alidateに-analysis等4個を広告していたが実際は全て拒否。共有FlagSetの所属を取り違えた広告を削除し、catalogueが名指すflagは受理されるflagでなければならないことを単体で固定）
+- [CLIのhelpが受理しないflagを並べていた件](CLI_HELP_GRAMMAR_2026-11-10.md)（	ei validate -h等が共有FlagSetの70個を出し、実際に受け付けるのは3個だった件。ExitOnErrorのコマンドはs.Parse前に絞り込みhelpを返すよう修正。全コマンドで-hのflag数が受理範囲と一致。実行時の受理範囲は不変）
+- [validateの受理しないflagの広告](CLI_CATALOGUE_VALIDATE_FLAGS_2026-11-10.md)（	ei commandsがalidateに-analysis等4個を広告していたが実際は全て拒否。共有FlagSetの所属を取り違えた広告を削除し、catalogueが名指すflagは受理されるflagでなければならないことを単体で固定）
 - [realize束縛の参照グラフ辺](CLI_TRACE_REALIZE_EDGES_2026-11-10.md)（`realize X with custom go`が索引にあるのに投影が辺にせず`trace`で実装者が辿れなかった件。`application -realizes-> semantic-capability`の辺にし、adapterのファイル名はノードにしない。4宣言中3件が辿れ、残る1件は宣言側の欠落として`unmaterialized-to`で観測できるようにした）
 - [viewの-inputが-command無しで黙って捨てられていた](TEI_DOGFOODING_ROUND20_VIEW_INPUT_2026-11-09/README.md)（#3778・#3420。`-input`は`-command`と組だが、無い場合に値が捨てられて成功していた。両方向の変異を検出する試験を追加。起票時の誤診と既存試験による発覚も記録）
 - [view -executeの失敗符号が潰れていた](TEI_DOGFOODING_ROUND21_VIEW_EXECUTE_2026-11-09/README.md)（#3797・#3419。入力不正と認可拒否がどちらも`COMMAND_FAILED`に潰れ、理由がmessageの先頭にしかなかった。既知7符号を`error.code`に出す。`-operation-log`の上書き挙動は未決）
@@ -411,8 +409,7 @@ alidateに-analysis等4個を広告していたが実際は全て拒否。共有
 - [2つの試験が対象0件のまま常に成功していた](TEI_DOGFOODING_ROUND35_VACUOUS_CHECKS_2026-11-09/README.md)（#3931。`plan/issue`に番号付き文書が無く、一意性と6値の試験が0件を走査。空入力を拒否し、6値試験はSKIPで可視化。3ラウンド連続で同じ型）
 - [空回りする検査を1箇所に集約して可視化した](TEI_DOGFOODING_ROUND36_SCOPE_NONEMPTY_2026-11-09/README.md)（#3931。全スコープを計測し空は`plan/issue`のみと確認。`TestEveryCheckScopeIsNonEmpty`で0件を検出。私の初版ガードがディレクトリ件数を見て除外分岐が未実行だったことも記録）
 
-- [能力宣言に版付けの余地が無いことの実測](TEI_GO_SELF_BUILD_DECLARATION_VERSIONING_2026-11-10.md)（§7の「必要になった時点で決める」を検証。\
-ormatVersion\を足した宣言は\json: unknown field\で**拒否される**——版を名乗る手段が導入時点で使えない。D-1/D-2/D-3を比較し、D-2が最も安い理由を示すが**判断はしない**。 #2831）
+- [能力宣言に版付けの余地が無いことの実測](TEI_GO_SELF_BUILD_DECLARATION_VERSIONING_2026-11-10.md)（§7の「必要になった時点で決める」を検証。\ormatVersion\を足した宣言は\json: unknown field\で**拒否される**——版を名乗る手段が導入時点で使えない。D-1/D-2/D-3を比較し、D-2が最も安い理由を示すが**判断はしない**。 #2831）
 - [能力宣言に版を付けない（配るのはcatalogだから）](TEI_GO_SELF_BUILD_DECLARATION_VERSIONING_DECISION_2026-11-10.md)（先行記録が「版付けは必要になった時点では決められない」と実測したのを受け、未決を**「宣言を誰に配るか」**として決めた。**配るのはcatalogで、catalogは既に`formatVersion`を持ち未知の版を拒否する**（`unsupported build catalog format 2`）。宣言はツールと同じリポジトリで変わるので版を名指す相手がいない。実測：版を書かない宣言は通り、`formatVersion`を足した宣言は`json: unknown field`で拒否される。**宣言を配ることになったら配る前に版を足す**。これで§7の未チェックは`darwin`/`arm64`の1項目だけになった。SB-C0 §4.35 / #2831）
 - [再現の記録が「同じbuilder」を確かめていなかった](TEI_GO_SELF_BUILD_REPRODUCIBILITY_BUILDER_2026-11-10.md)（§4.21の再現は「同じchild実行物を二回」だが、`artifactReproducibility.secondChildDigest`に**entry自身（`tei`）のdigest**が入っており、childは`invoked.executableDigest`にあった。さらに**二回のbuilderが同じだったことを比較する検査が無かった**。`firstChildDigest`を足して両方をchildのdigestに直し、`reproducibilityBuilderVerdict`で比較する（**違えば不成立、未記録も不成立**＝SC0-18と同じ規則、理由は`mismatchReason`）。実測で`reproduced`のとき両digestがchildと一致しentryとは一致しないことを固定した。主張は弱めず、二回の間に実行物が差し替わった試行が`reproduced`になり得た穴を塞ぐ。SB-C0 §4.21 / #2831）
 - [再現の「別state」も確かめていなかった](TEI_GO_SELF_BUILD_REPRODUCIBILITY_STATE_2026-11-10.md)（§4.21の境界は「same child … **in separate state directories**」だが、entryは二回目に新しい`-state`を**渡すだけ**で、childが使ったかは見ていなかった。`-state`を無視すれば二回は同じstateを共有し、同じ観測の繰り返しになる。参照childは`stateDir`を申告するので、`reproducibilityStateVerdict`で**渡した先と一致することを検査**し、**申告が無ければ不成立**（SC0-18と同じ規則）。二つの擬似childが`-state`を無視していたため、実childの文法に追随させた。主張は「childがそう申告した」までで、申告どおりに使ったことの証明ではない。SB-C0 §4.21 / #2831）
@@ -465,8 +462,7 @@ ormatVersion\を足した宣言は\json: unknown field\で**拒否される**—
 - [CLI_MISSING_ARGUMENT_CODE_2026-11-09](CLI_MISSING_ARGUMENT_CODE_2026-11-09.md)（引数が足りない場合に `INVALID_ARGUMENT` と `MISSING_ARGUMENT` が混在していたため、1つの符号へ寄せたことの記録）
 - [TEI_GO_SELF_BUILD_REBUILD_COST_2026-11-09](TEI_GO_SELF_BUILD_REBUILD_COST_2026-11-09.md)（同一planの2回目ビルドに要した時間を実測し、再現確認を既定にしたときの費用を記録）
 - [語彙診断の第2弾と未検証だった疑問の解消](TEI_DOGFOODING_ROUND54_VOCABULARY_BATCH2_2026-11-10/README.md)（#4094。ownership/type kind/cardinality/application-release accessの4件を追加修正し残り13件。capability/data/interactionは既に語彙を列挙しており、私の一般化が過度だったと確認）
-- [view -formatの形式別制限の広告](CLI_VIEW_FORMAT_ADVERTISEMENT_2026-11-11.md)（
-iewのcatalogueが-formatの和集合だけを広告し、-application単独や-packageではhtml/printが拒否されることを伝えていなかった件。optionalに形式ごとの受理集合を書く。browse -patternでは実際にHTML/printを描画することを試験で固定）
+- [view -formatの形式別制限の広告](CLI_VIEW_FORMAT_ADVERTISEMENT_2026-11-11.md)（iewのcatalogueが-formatの和集合だけを広告し、-application単独や-packageではhtml/printが拒否されることを伝えていなかった件。optionalに形式ごとの受理集合を書く。browse -patternでは実際にHTML/printを描画することを試験で固定）
 - [語彙診断の第3弾、plugin系統5件](TEI_DOGFOODING_ROUND55_VOCABULARY_PLUGIN_2026-11-10/README.md)（#4094。runtime/sandbox/capability kind/external scope/external kindの5件を追加修正し残り8件。sandboxは空も受理するため一覧に載せず省略可能と明記。5件ともCLIから到達可、変異3種で確認）
 - [語彙診断の第4弾、migrationとrelease planの6件](TEI_DOGFOODING_ROUND56_VOCABULARY_MIGRATION_RELEASE_2026-11-10/README.md)（#4094。migration recovery/step kind、data readiness、solution step kind/phase、rollout strategyの6件を修正。#4094は17→2件（残りは構造検証で対象外）。step kindは構文エラーが先で到達不能と実測）
 - [CLI契約の整合性スイープ第2回](CLI_CONTRACT_CONSISTENCY_SWEEP_2026-11-11.md)（`schemaVersion`14/14一致・`argumentDefaults`3/3一致・引数/読み込みエラーの符号一致を実測し、封筒を出さない`validate`/`world`は文書化されたtextモードだと確認。`workspace.Load`は各コマンド1回。`#1177`の段分解測定手順と`reference/workspace`の基準値を記録し、この規模では性能差が判定できないことを示した）
@@ -604,11 +600,11 @@ iewのcatalogueが-formatの和集合だけを広告し、-application単独や-
 - [#6948 の文字化け修復を実測で検証し、直っていない前提の発見を1つ記録した](TEI_DOGFOODING_ROUND141_PLUGINS_MD_REPAIR_VERIFIED_2026-12-04/README.md)（close済みの#6948を「closeと直っているは別」として実測検証。壊れた版6b029b3f3でU+FFFD=7734・166行、修復後HEADでU+FFFD=0・半角カナ0・CJK8445・厳格UTF-8 decode成功。修復はd27c8ec94で完了。一方docs/plugins.mdがdocs/*.mdで唯一UTF-8 BOMを持ち、H1が"# "で始まらないことを発見。ただしBOMは66aa7647dからpre-existingで修復が持ち込んだものではない。今は壊れる検査が無いため起票せず記録のみ。起票の閾値は「今誰かが困っているか」または「将来の作業を確実に妨げるか」）
 - [私の8つの PR を赤くしているのは tei-studio の未分類の公開メソッドだった](TEI_DOGFOODING_ROUND146_STUDIO_BRIDGE_UNCLASSIFIED_2026-12-04/README.md)（第145で「失敗が1つも無い」と記録したがsettle後に8つすべてが失敗。pendingは未確定であって成功ではない。赤の正体はcmd/tei-studioの3試験で、新公開メソッドSettingsProjectionが公開範囲の分類を持たない（server_bridge_surface_test.go:64）・READMEのメソッド数が19で実体20（bridge_parity_test.go:160）。repository-healthの他6ステージはPASS。私の8PRはcmd/tei-studioを1行も触っていない。#7005はcrud.goの1行、他7つはdocsのみ。ローカルはwebkitgtk/gtk4不足で再現不可。起票 #7024）
 - [8つの docs PR の conflict を解消し、その途中で「main の版を採ると自分の本文が消える」ことを実測した](TEI_DOGFOODING_ROUND148_CONFLICT_RESOLUTION_LOST_TEXT_2026-12-05/README.md)（mainにある私の記録はROUND145のみで139〜144・146・147は0件、planのセクションも132/133/134/136/137/145のみ。#7026のconflictをgit checkout --theirsで解消したら自分の本文が丸ごと消え（grep -cが0）、セクション番号を正規表現で機械的に求めて145の次=146として再追加した。教訓:--theirsは解決ではなく置換である。失ったことを測ったから復旧できた。docsのみ165行追加、behind=0、リンク検査2種ok）
+- [私が起票した2件（#7003・#7024）がどちらも別の PR で解消され、私は自分の PR を引っ込めた](TEI_DOGFOODING_ROUND147_BOTH_FIXES_LANDED_2026-12-05/README.md)（mainで実測。#7003はPR #7005（私のPR）でmergeされ、crud-gapsは"gaps":[]を返す。#7024は#7029で解消（4台帳すべてにSettingsProjection）。私の#7028は#7029が12分早く統合し範囲も広かったためclose。私の指摘の1つ「READMEが19」は誤りで、CIのエラーメッセージを現在の状態として信じたのが原因（READMEは既に20で#6997が直していた）。教訓:CIのエラーメッセージは「そのrunの時点」を語る。並行作業で負けたのは範囲の広さ）
 - [同じ欠陥に main も独立に到達し、main の修正の方が強かった（2026-12-04、第139ラウンド）](TEI_DOGFOODING_ROUND139_ADOPTION_CONVERGED_2026-12-04/README.md)
 - [「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）](TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)
 - [私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）](TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)
 - [`graph -graph-op degrees` が `-direction` を受けけて応答に書きながら両方向を数える（2026-12-04、第143ラウンド）](TEI_DOGFOODING_ROUND143_GRAPH_DEGREES_DIRECTION_2026-12-04/README.md)
-- [私が起票した2件（#7003・#7024）がどちらも別の PR で解消され、私は自分の PR を引っ込めた（2026-12-05、第147ラウンド）](TEI_DOGFOODING_ROUND147_BOTH_FIXES_LANDED_2026-12-05/README.md)
 - [`view -format bogus` が案内した値を、案内した本人が拒否する（2026-12-05、第149ラウンド）](TEI_DOGFOODING_ROUND149_FORMAT_GUIDANCE_CONTRADICTS_2026-12-05/README.md)
 - [main が動き続ける前提で自分の記録を載せ直す手順を作り、その手順自体のバグを数で見つけた（2026-12-05、第150ラウンド）](TEI_DOGFOODING_ROUND150_REAPPEND_AUTOMATION_BUG_2026-12-05/README.md)
 - [`WORKSPACE_LOAD_FAILED` が Workspace 以外のファイルの open 失敗にも使われている（2026-12-05、第151ラウンド）](TEI_DOGFOODING_ROUND151_WORKSPACE_LOAD_CODE_MISUSED_2026-12-05/README.md)
@@ -616,8 +612,6 @@ iewのcatalogueが-formatの和集合だけを広告し、-application単独や-
 - [`trace` と `inspect-rule-dependencies` を初測定し、ページ分割の保存則が成立していることを確かめた（2026-12-05、第153ラウンド）](TEI_DOGFOODING_ROUND153_TRACE_PAGINATION_SWEEP_2026-12-05/README.md)
 - [docs のみの PR でも最も重い健全性確認が走り、記録を残すたびに待たされる（2026-12-05、第154ラウンド）](TEI_DOGFOODING_ROUND154_CI_FANOUT_BLOCKS_RECORDS_2026-12-05/README.md)
 - [計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）](TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)
-- [第11ラウンド: trace の継続トークンが2つの同名欄に分かれている](TEI_DOGFOODING_ROUND11_TRACE_CONTINUATION_2026-11-09/README.md)
-- [第12ラウンド: main の trace 継続トークンを実測](TEI_DOGFOODING_ROUND12_CONTINUATION_MAIN_2026-11-09/README.md)
 - [commands の広告と -h の実体が両方向で一致することを224個のフラグで確かめた](TEI_DOGFOODING_ROUND156_FLAG_CATALOGUE_PARITY_2026-12-05/README.md)（44のenvelopedコマンドについてcommandsのrequiredFlags/optionalFlagsと各コマンドの-hを両方向で照合。方向1は広告された全フラグが-hに存在（checked=224・missing=0）、方向2は-hの全フラグが広告済み（unannounced=0）。requiredFlags/optionalFlagsは裸の名前でrequired/optionalは説明文つきという形の分離も確認。plain/rawとサブコマンド単位は未測定。欠陥ゼロで、この面では広告が実体から独立していないことを示した）
 - [validate -json が失敗時に "diagnostics": [] を返し、「検査して0件」と「検査が走らなかった」を区別できない](TEI_DOGFOODING_ROUND157_VALIDATE_DIAGNOSTICS_AMBIGUOUS_2026-12-05/README.md)（#7053の修正が統合後mainで効いていることを実測して閉じた（packageはINPUT_LOAD_FAILED・workspaceはWORKSPACE_LOAD_FAILEDのまま）。同じ面でvalidate -jsonの成功時はdiagnosticsが4件、失敗時はdiagnosticsが空配列（検査が走っていない）を返すことを発見。ok:falseと空配列が同居し、errorを見ない呼び手はクリーンと誤読する。文書は成功時の欄のみ・失敗時の形を固定する試験も無い。提案はomitemptyで欄を省く（#7007と同じ方針）。起票 #7082）
 - [契約は5コマンドの成功応答が workspace を持つと書くが、置き場所が揃っていない](TEI_DOGFOODING_ROUND158_WORKSPACE_FIELD_PLACEMENT_2026-12-05/README.md)（契約CLI_JSON_OUTPUT_CONTRACT:83はvalidate -json・model catalog・inspect・trace・workspace-filesの成功応答がworkspaceを持つと書く。実測すると5つともok:trueだが、validateは最上位に、他4つはresult内に置いており1対4に割れている。validateはresultを包まない形のため。d.workspaceを読む呼び手は4つでundefinedを得る。提案は契約を形ごとに分けて書き、位置を試験で固定する（形を揃えるのは互換性判断でOwner領域）。起票 #7107。併せて#7074と#7097をclose（#7077が先に統合済みで、mainの§146は1つ・plan-check ok・gofmt clean））

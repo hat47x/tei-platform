@@ -423,6 +423,20 @@ func main() {
 		return
 	}
 
+	// #7099: a flag the command does not accept must be reported as that, before
+	// any command-specific required-flag check runs. Nine commands return early
+	// (below) and never reached the envelope reporting further down, so `-bogus`
+	// came back as "requires -package" and the caller added the missing flag
+	// without learning the unknown one had been dropped. This block was already
+	// here, further down; it runs here too so the early-return commands see it.
+	if isResultEnvelopeCommand(command) && parseErr != nil {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
+	}
+
 	// external-contract reads one external API document without loading a
 	// workspace or a derived World: the document is a file on disk.
 	if command == "external-contract" {
