@@ -5503,3 +5503,48 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「見つけたものは全部起票する」は規律ではない。** 起票の閾値は「今、誰かが困っているか」または「将来の作業を確実に妨げるか」である。
 **「pending を『失敗が無い』と読んだ」のが誤りだった回**である。前ラウンドは `0 fail` を見て「緑へ向かった」と書いたが、**pending は未確定であって成功ではない。**
 **第131ラウンドで「`ok:true` は成功とは限らない」を学び、第140ラウンドで「形が違う＝欠陥とは限らない」を学び、今回は「pending は成功とは限らない」** —— **同じ形の誤りを3度繰り返している。** 共通する教訓は **「観測した状態が、期待する状態と同じ名前でも中身が違う」**。
+## 147. 第148ラウンド（2026-12-05）: 8つの docs PR の conflict を解消し、その途中で「main の版を採ると自分の本文が消える」ことを実測した
+第147ラウンドで「8つの docs PR が main の51コミットと conflict。次ラウンドで解消する」と記録した。**その解消を実行した。** 生出力は[第148ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND148_CONFLICT_RESOLUTION_LOST_TEXT_2026-12-05/README.md)にある。
+### 実測: main に載っている私の記録はごく一部
+| ラウンド | main の evidence ディレクトリ |
+| --- | --- |
+| 139〜144 | **0** |
+| 145 | 1 |
+| 146・147 | **0** |
+**plan のセクション番号も `132`・`133`・`134`・`136`・`137`・`145` のみ。8つの docs PR が未着のため、私の記録の大半は main に存在しない。**
+### conflict の解消（#7026 で実行）
+```bash
+git merge --no-edit origin/main       # conflict: plan/evidence/README.md と plan/workstreams/...
+git checkout --theirs <両ファイル>      # main の版を採る
+# → 自分の本文を再追加
+```
+**`git checkout --theirs` で main の版を採ると、私の本文が丸ごと消えた。**
+```text
+=== my plan section 146 text still in the file? ===
+  occurrences: 0
+```
+**当然である。`--theirs` はファイル全体を main の版で置き換えるので、私が加えたセクションも索引行も失われる。conflict の「自分の追加分」だけを残す機能ではない。**
+### 再追加
+**plan のセクション番号を機械的に調べ**（`## N.` を正規表現で拾い最大値を取る）、**145 の次である 146 として再追加した。** 索引行も再追加した。
+### 結果
+```text
+=== my diff vs main ===
+  5 files changed, 165 insertions(+)
+  behind=0, conflict=0
+TestMarkdownRelativeLinksResolve            ok
+TestReadmeLinksResolveToSomethingThatExists ok
+```
+**docs のみ、165行追加、conflict なし。**
+### 教訓
+**`git checkout --theirs` は「conflict を解決する」ではなく「相手の版で置き換える」である。** 自分が加えた行は失われる。
+**失った後に「本文が消えた」ことを測った**（`grep -c` が 0）ので、**再追加できた。** 測らずに commit していたら、**記録の本文が無いのに索引行だけある PR** ができていた。
+**そして、計画のセクション番号を機械的に求めた。** 記憶で「146 のはず」と決めると、main が先に 146 を使っていた場合に重複する。
+### 委任
+Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で未実行。Codex CLI: usage limit で未取得。委任結果は事実として使っていない。
+### NOT RUN
+- 残り7つの docs PR（#6980・#6985・#6993・#6996・#7000・#7010・#7039）の conflict 解消（**本ラウンドでは #7026 のみ**）。
+- `cmd/tei-studio` のローカル試験（**GUI ライブラリ不足で不可**）。
+- 実DB・実Provider・実Host、HTTP・Desktop。
+### 位置付け
+**「conflict の解消は、本文を失う操作であり得る」ことを実測した回**である。
+**`--theirs` は解決ではなく置換である。** そして**失ったことを測ったから復旧できた。** **測らずに commit すれば、索引行だけあって本文が無い PR ができていた** —— それは `TestReadmeLinksResolveToSomethingThatExists` を通り、**読者だけが困る**種類の壊れ方である。

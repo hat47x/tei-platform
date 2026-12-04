@@ -176,7 +176,7 @@ func TestPluginPackageVerifyCLI(t *testing.T) {
 	// and refused.
 	stdout, _ = run(2, "plugin-package-verify", "-package", filepath.Join(t.TempDir(), "absent.json"))
 	envelope = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing package file: %+v", envelope)
 	}
 
