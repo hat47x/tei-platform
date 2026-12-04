@@ -61,6 +61,12 @@ func pluginResolveFailure(code string, cause error) *cliFailure {
 const (
 	resultCodeInvalidArgument     = "INVALID_ARGUMENT"
 	resultCodeWorkspaceLoadFailed = "WORKSPACE_LOAD_FAILED"
+	// resultCodeInputLoadFailed is for a single input file the caller named
+	// (a package, an intent, a draft) that could not be opened. It is not
+	// resultCodeWorkspaceLoadFailed: that code says the workspace itself
+	// could not be loaded, and a caller that sees it looks at the workspace
+	// rather than at the path it passed (#7053).
+	resultCodeInputLoadFailed     = "INPUT_LOAD_FAILED"
 	resultCodeSourceIndexFailed   = "SOURCE_INDEX_FAILED"
 	resultCodeValidationFailed    = "WORKSPACE_VALIDATION_FAILED"
 	resultCodePluginLockFailed    = "PLUGIN_LOCK_FAILED"
@@ -181,6 +187,13 @@ func resultInvalidArgument(out io.Writer, command, message string) (int, error) 
 
 func resultLoadFailure(out io.Writer, command string, cause error) (int, error) {
 	return emitResult(out, resultFailure(command, resultCodeWorkspaceLoadFailed, cause), 2)
+}
+
+// resultInputLoadFailure reports an input file the caller named that could not
+// be opened. It exists so the envelope distinguishes "the workspace is broken"
+// from "the path you passed is not there" (#7053).
+func resultInputLoadFailure(out io.Writer, command string, cause error) (int, error) {
+	return emitResult(out, resultFailure(command, resultCodeInputLoadFailed, cause), 2)
 }
 
 // resultValidationFailure keeps the pre-envelope exit semantics of
