@@ -178,6 +178,7 @@ func TestAdvertisedSubcommandOutputsAreTheDocumentedVersions(t *testing.T) {
 		"impact":           "tei.cli.three-element.impact/v0",
 		"merge":            "tei.cli.three-element.merge/v0",
 		"review-aggregate": "tei.cli.three-element.review-aggregate/v0",
+		"history":          "tei.cli.three-element.history/v0",
 		"claims":           "tei.cli.three-element.claims/v0",
 		"rea-intake":       "tei.cli.three-element.rea-intake/v0",
 		"rea-candidates":   "tei.cli.three-element.rea-candidates/v0",
