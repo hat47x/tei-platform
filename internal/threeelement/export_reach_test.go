@@ -12,9 +12,10 @@ import (
 // The package's exported API is part of TEI's own Function model: a function that
 // exists but nothing calls is a declaration the implementation does not honour,
 // just as an unemitted vocabulary value is. Two exports in this package are called
-// by nothing at all (SortedDiagnostics, CopyDiagnostics) and one more only by its
-// own test (GenerateCRUDGaps). AnalyzeImpact used to be on this list: it now has a
-// caller (AnalyzeChangeImpact) and a subcommand that projects it.
+// by nothing at all (SortedDiagnostics, CopyDiagnostics). GenerateCRUDGaps used to
+// be on this list because only its own test called it; the `crud-gaps` subcommand
+// now projects it, so a declared gap is reachable from the product. AnalyzeImpact
+// left the list the same way: AnalyzeChangeImpact and `impact` project it.
 //
 // This expectation records the current reach of every exported function and fails
 // when a new export is added with no reach, so the table cannot silently grow.
@@ -27,7 +28,6 @@ var unreachableExports = map[string]string{
 	"SortedDiagnostics": "no caller in this package, cmd/ or tools; kept for API symmetry with Diagnostic sorting",
 	"CopyDiagnostics":   "no caller in this package, cmd/ or tools; a copy helper nothing asks for",
 	// Called only by their own tests (or by nothing).
-	"GenerateCRUDGaps": "called only by crud_test.go; CRUDGap is not reachable from any subcommand",
 	// Published for consumers; the CLI tests call it, no product code does yet.
 	"OKScopes":             "a read accessor for the okScope vocabulary; called by the CLI tests only",
 	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
