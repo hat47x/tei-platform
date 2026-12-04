@@ -1,0 +1,37 @@
+main 454d8b584, CLI sha256:26d0ff12...
+
+graph surface, first measurement. Flags named:
+  graph requires -workspace
+  graph requires -figure or -graph-op
+  graph -graph-op neighborhood requires -from
+  graph requires -figure to be one of network, hierarchy, matrix, table, sequence
+
+Five figures share one source fingerprint and differ by figure/losses:
+  network    fp sha256:f391023f...  nodes=81 edges=107 losses=0
+  hierarchy  same fp               nodes=81 edges=65  losses=42
+  matrix     same fp               nodes=81 edges=22  losses=85
+  table      same fp               nodes=81 edges=0   losses=107
+  sequence   same fp               nodes=81 edges=106 losses=1
+
+Edge conservation holds for every figure:
+  drawn + losses = 107  (network 107+0, hierarchy 65+42, matrix 22+85,
+                          table 0+107, sequence 106+1)
+
+Each figure names what it cannot draw:
+  hierarchy second-parent, matrix relation-not-in-matrix,
+  table edge-not-drawable, sequence parallel-edge
+
+Degree invariant holds:
+  sum(in)=107 sum(out)=107 selfLoops=0
+  sum(in)+sum(out)+2*selfLoops = 214 = 2*edges  MATCHES
+
+DEFECT found: degrees accepts and echoes -direction but counts both ways.
+  -direction incoming -> exit 0, reported "incoming", sum(in)=107 sum(out)=107
+  -direction outgoing -> exit 0, reported "outgoing", sum(in)=107 sum(out)=107
+  -direction both     -> exit 0, reported "both",     sum(in)=107 sum(out)=107
+
+  internal/modelref/graphops.go:477 Degrees() has no direction parameter.
+  cmd/tei/cli_graph.go:248 sets Direction unconditionally for every operation;
+  only neighborhood/reachable/paths pass direction (lines 266/274/281).
+
+Filed: https://github.com/hat47x/tei-platform/issues/6999

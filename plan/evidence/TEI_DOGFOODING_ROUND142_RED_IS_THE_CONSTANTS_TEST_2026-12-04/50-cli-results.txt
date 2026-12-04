@@ -1,0 +1,28 @@
+main befd5b209
+
+My three docs PRs (#6980, #6985, #6993) each had repository-health failing.
+
+1) clean main fails the same test:
+   $ go test ./tools/repository-plan-check
+     --- FAIL: TestExportedStringConstantsHaveATestOrAnEntry
+
+2) the failure's content, from the CI log (run 47338249929):
+   internal/settingsenv/resolve.go/FailureDuplicate ...
+   internal/settingsenv/resolve.go/FailureMissingRequired ...
+   internal/settingsenv/resolve.go/FailureSecretStatedNonSecretly ...
+   internal/settingsenv/resolve.go/FailureUndeclared ...
+   internal/syntax/message_table_authoring.go/MessageColumnKind ...
+   internal/syntax/message_table_authoring.go/MessageColumnText ...
+
+   counted: "declared word that no test mentions" = 6
+            "has no test that mentions it" (diagnostic codes) = 0
+
+3) PR #6981's diff names exactly those six identifiers.
+
+So the red is another session's in-flight work, not mine. I did not duplicate it.
+
+4) All three docs PRs were 2 commits behind main and merged cleanly:
+   #6980  links ok / readme-links ok
+   #6985  links ok / readme-links ok
+   #6993  links ok / readme-links ok
+   Each now: 1 pass / 1 pending (the pending one is repository-health).
