@@ -1,6 +1,6 @@
 # 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
-- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v3、`unreached` と `next` を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
+- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v4、`unreached`・`next`・`proposals` を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
 - 前提: [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](OPERATION_SURFACE_DESIGN_2026-11.md)（特に §14 W3 と「追記（2026-11-07）」）、[Application Pattern v1](APPLICATION_PATTERN_V1_DESIGN.md)、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
 - 参照実装: [操作とPatternの突き合わせ](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)（W3の対応表を試した記録）
@@ -110,6 +110,33 @@ Capabilityが `effect` を宣言していない `command` は、この投影で�
 | `capability-without-effect` | `effect` | そのCapability、それが既に挙げている入力・出力のData（重複は畳む） |
 | `relation-unresolved` | `relation` | そのRelation。**targetは発明しない**（`elements` は空） |
 | `missing-semantics` / `unsupported-kind` | （なし） | 対象が決まらないため付けない |
+
+### 3.5.2 `proposals` は「書くべき宣言の数」を返す
+
+`unreached` と `next` だけでは、設計者の問いに答えられない。**「宣言をいくつ書けばよいか」**である。同じ宣言が複数のApplicationの宣言を同時に届かせることがあるため、`unreached` の件数は残作業の件数ではない。
+
+参照Workspaceでは `unreached` が3件、`next` も3件あるが、**実際に書く宣言は2つ**である。`customer.customer` へのpersistence mappingは `order_entry` と `repair_intake` の両方の宣言を同時に届かせる。
+
+```json
+"proposals": [
+  { "kind": "effect", "subject": "sales.order.submit", "where": "sales",
+    "clears": ["order_entry/order_entry.submit_order"], "applications": ["order_entry"] },
+  { "kind": "persistence", "subject": "customer.customer", "where": "master_data",
+    "clears": ["order_entry/order_entry.customer_reference",
+               "repair_intake/repair_intake.customer_reference"],
+    "applications": ["order_entry", "repair_intake"] }
+],
+"summary": { "unreached": 3, "proposals": 2 }
+```
+
+`proposals` は次を守る。
+
+| 規則 | 意味 |
+| --- | --- |
+| **同一宣言は一つに畳む** | 同じ `kind`・`subject`・`where` の三つ組は同じ宣言である。`clears` に全対象を、`applications` に重複を除いたApplicationを並べる |
+| **場所が違えば畳まない** | `where` が違えば別の宣言である。あるデータベースのmappingは、別のデータベースを必要とする宣言を届かせない |
+| **`unreached` を置き換えない** | `proposals` は `unreached` の要約ではなく、別の欄である。どちらも読める。`next` の無い宣言は `proposals` に現れない |
+| **数えるのは宣言だけ** | `summary.proposals` は残作業の件数（宣言の数）であり、`unreached`（宣言の状態）とは別の数である |
 
 ### 3.6 状態は実行可否ではない
 

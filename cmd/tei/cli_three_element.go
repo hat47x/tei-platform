@@ -61,6 +61,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return runThreeElementCrossReference(args[1:], out)
 	case "diff":
 		return runThreeElementDiff(args[1:], out)
+	case "obligations":
+		// #4134 P0-A: the verification obligations one model states.
+		return runThreeElementObligations(args[1:], out)
 	case "impact":
 		// The package's AnalyzeImpact had no caller at all (#6113, §35.3). This
 		// subcommand projects the declared edges that name one subject.
@@ -68,6 +71,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	case "merge":
 		// Three-way merge of two parallel edits against their ancestor.
 		return runThreeElementMerge(args[1:], out)
+	case "claims":
+		// Declared edit scopes, checked for overlap before anything is written.
+		return runThreeElementClaims(args[1:], out)
 	case "review-aggregate":
 		// Several reviews of one merge proposal, aggregated without resolving it.
 		return runThreeElementReviewAggregate(args[1:], out)

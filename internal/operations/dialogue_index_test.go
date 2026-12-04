@@ -241,3 +241,39 @@ func TestDialogueIndexPhrasesIdentifyOneOperation(t *testing.T) {
 		})
 	}
 }
+
+// TestDialogueIndexCarriesTheParameterNames fixes the boot path: a caller that
+// learns what it can say from the index must also learn the name the CLI accepts
+// for each differing slot, or it has to derive every channel again to translate.
+func TestDialogueIndexCarriesTheParameterNames(t *testing.T) {
+	index, err := BuildDialogueIndex(dialogueBoundCommandWorld(), "app", "cli")
+	if err != nil {
+		t.Fatalf("build the index: %v", err)
+	}
+	var entry *DialogueIndexEntry
+	for i := range index.Entries {
+		if index.Entries[i].Operation == "app.create.sales.customer" {
+			entry = &index.Entries[i]
+		}
+	}
+	if entry == nil {
+		t.Fatalf("the bound create is not indexed: %+v", index.Entries)
+	}
+	if got := entry.ParameterNames["customer_id"]; got != "customer" {
+		t.Fatalf("customer_id -> %q, want customer (map=%v)", got, entry.ParameterNames)
+	}
+	if _, has := entry.ParameterNames["name"]; has {
+		t.Fatalf("an agreeing name is carried: %v", entry.ParameterNames)
+	}
+	// An index entry for a world with no command binding carries no map, so the
+	// empty value keeps meaning "the names agree".
+	plain, err := BuildDialogueIndex(contractWorld(), "app", "cli")
+	if err != nil {
+		t.Fatalf("build the plain index: %v", err)
+	}
+	for _, candidate := range plain.Entries {
+		if candidate.ParameterNames != nil {
+			t.Fatalf("an entry with no command binding carries a parameter map: %v", candidate.ParameterNames)
+		}
+	}
+}
