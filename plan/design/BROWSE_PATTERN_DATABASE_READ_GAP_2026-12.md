@@ -88,4 +88,4 @@ $ TEI_VIEW_PG_DSN=<隔離DB> TEI_VIEW_PG_CONFIRM_ISOLATED=<DB名> \
 
 - **browse に `covers` 相当の資格判定を足すかは決めていない。** 足すなら「Query の WHERE が関係のどの条件に当たるか」を宣言する形が要り、それは ADR と Issue の範囲である。
 - **第一Web Target が browse を投影しないことが正しいかは判断していない。** 事実として投影しない、と記録するだけである。
-- **`notAsked` に出す規則の範囲**（他の Data の規則をすべて出すのか、Application が使う規則だけか）は、実装を読んで確かめていない。
+- **`notAsked` の範囲（実装を読んで確かめた。2026年12月5日）。** 対象は **`Application` が使う規則の集合**（`resolver.ResolveApplicationValidations(appID)` が返すもの）であり、**Workspace のすべての規則ではない。** そのうち、次のどちらかに当たる規則だけが `notAsked` に入る——(1) **規則が名指す属性が、読んだ行の Data の属性でない**（他の Data についての規則）、(2) **規則が名指す関係が、この Pattern が読む関係と違う**（`rule.Relation != relation.ID`）。**「関係の全行について」の規則はこれとは別に `notAsked` へ入る**（`detail.Decide` が `decisions.Relation` を返す場合。理由は「ページの行では関係全体を答えられない」）。**それ以外の規則は行ごとに答える**（`perRow`）か、`perRowUndecided` に理由付きで残る。実装は `cmd/tei/cli_view_rule_scope.go` の `ruleNotAskedReason` と `cli_view_browse.go`。
