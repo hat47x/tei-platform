@@ -448,6 +448,7 @@ go run ./examples/runtime-reattach
 | `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
+| `obligations` | `-model` | そのモデルが課す検証義務の候補（由来の宣言・出所・状態つき）。値域・件数上下限・二宣言の組合せ・実行時状態は `notCovered` |
 | `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否） |
 | `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（`references`／`referenced-by` の両方向）。**宣言された参照を1段だけ返し、推移閉包ではない**。**辺はEffectの見積もりではなく、「その編集が何を壊すか」も言わない**。対象外は `notCovered`（`transitive-dependencies`・`runtime-consumers`・`source-references`・`owner-acceptance`） |
 | `merge` | `-base` `-ours` `-theirs` | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す） |
@@ -460,6 +461,7 @@ go run ./examples/runtime-reattach
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud-gaps -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element obligations -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element impact -model testdata/three-element/order-system/model.json -subject-kind data -subject-id order
 ```
 
@@ -472,7 +474,7 @@ go run ./cmd/tei three-element impact -model testdata/three-element/order-system
 
 `gaps` が空のときは `emptyMeans` が付きます。**「空だから問題なし」ではありません。** 「宣言された参照にはすべて read を持つ CRUD セルがある」ことだけを言い、モデルの完全性・実装の有無・Function の実呼出し・Owner の受理は判定しません（`notCovered` と `authorityLimits` が値で並びます）。
 
-### 読み方で取り違えやすい9点
+### 読み方で取り違えやすい10点
 
 1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`crud-gaps`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は5値の閉集合**で、値は `OKScopes()` から読めます。`merge` は `merge-proposed-only`（マージ案を作っただけ。両側が一致したとは言わず、`result.status` が `conflicted` なら競合した識別子は `merged` から除かれています）。
 2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
@@ -483,7 +485,8 @@ go run ./cmd/tei three-element impact -model testdata/three-element/order-system
 6. **`cross-reference` は宣言された `crossReferences` から導きません。** 4つの配列は `Function.Operations`・`BusinessElement.Activities.FunctionIDs`・`DataElement.Relations` から導出します。**宣言したのに投影に出ない相互参照は `DECLARED_CROSS_REF_NOT_PROJECTED`（warning）で名指しされます。****辺は投影で出るのに、宣言した `role` が導出値と食い違う場合は `DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED`（warning）で両方の値が並びます**（投影は導出のままです）。 図（`tei model document-draft -document-kind three-element-diagram`）は逆に**宣言をそのまま写す**ので、同じモデルでも2つの投影の辺の集合は異なります。
 7. **`crud-cell` は古い指紋を拒否します。** `-expected-fingerprint` は表示していたスナップショットのものでなければならず、`functionId`・`dataId` だけでは過去のスナップショットを資格づけられません。古い値は `STALE_SNAPSHOT` で返ります。
 8. **応答の欄は「キーが無い」と「値が `null`」の2通りで欠けます。** `omitempty` が付いた欄は**ゼロ値のときキーごと消えます**（bool なら false、list なら空）。`omitempty` が無い欄は**キーが残り値が `null`** になります。**この2つは別物です** — 前者は「その欄を持たない版かもしれない」、後者は「欄は在るが値が無い」。バージョンを判定するときはキーの有無を、空かどうかは値を見てください。この区別はモデルに書く欄が無いため（[§34.2b](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)、#6676）、**Consumer 側で読み分ける必要があります。**
-9. **`impact` の一覧は「影響の大きさ」ではなく「宣言された参照」です。** 三要素モデルに載っている辺だけを、両方向に返します。`direction` は `referenced-by`（その要素が対象を参照している）か `references`（対象がその要素を参照している）で、**どちらの宣言から出た辺か**を言います。`impact` は `relation`・`cross-reference`・`crud-definition`・`operation`・`invoke`・`activity` の閉集合です。**空の一覧は「依存が無い」の証明ではありません**（`emptyMeans` がそう書きます）。推移的な依存、Source の位置、実行時の利用者（Consumer）は判定しません（`notCovered`）。対象の種別は `data`・`function`・`business` だけで、それ以外や未宣言の ID は `IMPACT_SUBJECT_KIND_UNSUPPORTED`／`IMPACT_SUBJECT_NOT_FOUND` で拒否されます。
+9. **`obligations` は「検証義務の候補」であって、受理された要求ではありません。** モデルが宣言していること（キー・関係・操作・活動・CRUD）から、テストが確かめるべきことを1件ずつ導きます。各候補は `subjectKind`/`subjectId` で由来の宣言を名指し、`source` で読んだ欄を示し、`status` が `stated`（モデルだけで判定できる）・`needs-data`（行の事実が要る）・`blocked`（宣言先が無い）のいずれかを言います。**一覧に無い義務が不要とは限らず、一覧があることはモデルの完全性の証明ではありません。**値域・件数の上下限・二宣言間の組合せ・実行時の状態は導きません（`notCovered`）。テストケースの生成も実装の選択もしません。
+10. **`impact` の一覧は「影響の大きさ」ではなく「宣言された参照」です。** 三要素モデルに載っている辺だけを、両方向に返します。`direction` は `referenced-by`（その要素が対象を参照している）か `references`（対象がその要素を参照している）で、**どちらの宣言から出た辺か**を言います。`impact` は `relation`・`cross-reference`・`crud-definition`・`operation`・`invoke`・`activity` の閉集合です。**空の一覧は「依存が無い」の証明ではありません**（`emptyMeans` がそう書きます）。推移的な依存、Source の位置、実行時の利用者（Consumer）は判定しません（`notCovered`）。対象の種別は `data`・`function`・`business` だけで、それ以外や未宣言の ID は `IMPACT_SUBJECT_KIND_UNSUPPORTED`／`IMPACT_SUBJECT_NOT_FOUND` で拒否されます。
 
 ### この CLI が示さないこと
 
