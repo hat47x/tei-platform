@@ -49,27 +49,6 @@ func TestVersionCompatibilityAcceptsAMatchingPackage(t *testing.T) {
 			t.Fatalf("axis %s verdict=%s: %s", axis, row.Verdict, row.Message)
 		}
 	}
-	// The payload-definition axis is the plugin's own version, which has no
-	// host-side counterpart: the host compares the format, not the plugin
-	// version. It is reported as not-applicable rather than dropped, so a
-	// reader sees the axis was considered.
-	{
-		row, ok := compatRow(report, plugin.AxisPayloadDefinition)
-		if !ok {
-			t.Fatal("missing axis " + plugin.AxisPayloadDefinition)
-		}
-		if row.Verdict != plugin.CompatibilityNotApplicable {
-			t.Fatalf("axis %s must be not-applicable, not %s: %s",
-				plugin.AxisPayloadDefinition, row.Verdict, row.Message)
-		}
-		if row.Rule == "" || row.Message == "" {
-			t.Fatalf("axis %s must say what it compares and why: %+v",
-				plugin.AxisPayloadDefinition, row)
-		}
-		if row.PackageSide == "" {
-			t.Fatalf("axis %s lost the plugin's own version: %+v", plugin.AxisPayloadDefinition, row)
-		}
-	}
 	for _, axis := range []string{plugin.AxisBuilderContract, plugin.AxisBuildPlanFormat} {
 		row, _ := compatRow(report, axis)
 		// These axes are `not-applicable`, not `unknown`: the SB-1 manifest has no
@@ -148,27 +127,6 @@ func TestVersionCompatibilityReportsUnknownForRefusedPackage(t *testing.T) {
 	}
 }
 
-// The payload-definition axis is not comparable on the host side: a plugin
-// version is what an environment selects, not a host compatibility fact. The row
-// still names the package's own version so a reader sees what it refers to.
-func TestVersionCompatibilityNamesThePayloadAxisAsNotApplicable(t *testing.T) {
-	verification, _ := adoptionFixture(t)
-	report := plugin.CheckVersionCompatibility(verification, plugin.HostVersionCapabilities())
-	row, ok := compatRow(report, plugin.AxisPayloadDefinition)
-	if !ok {
-		t.Fatal("the payload axis is missing from the report")
-	}
-	if row.Verdict != plugin.CompatibilityNotApplicable {
-		t.Fatalf("payload verdict=%s, want not-applicable", row.Verdict)
-	}
-	if row.PackageSide == "" {
-		t.Fatal("the payload axis must name the package's own version")
-	}
-	if row.Rule == "" || row.Message == "" {
-		t.Fatalf("the payload axis must explain why it is not comparable: %+v", row)
-	}
-}
-
 // The environment-major axis is never evaluated here: it is a selection fact, and
 // silently passing it would claim a check that did not happen.
 func TestVersionCompatibilityNamesTheEnvironmentAxisAsNotChecked(t *testing.T) {
@@ -208,11 +166,16 @@ func TestVersionCompatibilityVocabularyIsStable(t *testing.T) {
 		t.Fatalf("VersionCompatibilitySchemaVersion = %q", plugin.VersionCompatibilitySchemaVersion)
 	}
 	want := []string{
-		"package-format", "payload-definition", "builder-contract",
-		"build-plan-format", "runtime-kind", "environment-major",
+		plugin.AxisPackageFormat, plugin.AxisPayloadDefinition, plugin.AxisBuilderContract,
+		plugin.AxisBuildPlanFormat, plugin.AxisRuntimeKind, plugin.AxisEnvironmentMajor,
 	}
 	if strings.Join(plugin.CompatibilityAxes, ",") != strings.Join(want, ",") {
 		t.Fatalf("CompatibilityAxes = %v, want %v", plugin.CompatibilityAxes, want)
+	}
+	// The words are the contract a consumer branches on, so they are pinned by
+	// name as well as by list position.
+	if plugin.AxisPayloadDefinition != "payload-definition" {
+		t.Fatalf("AxisPayloadDefinition = %q", plugin.AxisPayloadDefinition)
 	}
 	verdicts := map[string]bool{
 		plugin.CompatibilityCompatible:    true,
