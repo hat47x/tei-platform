@@ -68,6 +68,13 @@ func ProjectDiagnosticsWithLoadedDuplicates(diagnostics []validation.Diagnostic,
 			return out
 		}
 		for _, anchor := range parsed.Anchors {
+			if anchor.Usage {
+				// A validation rule reading an attribute is a reference to
+				// that attribute, not a second declaration of it. Counting it
+				// as a duplicate candidate would report every rule's subject
+				// as doubly declared.
+				continue
+			}
 			if !duplicateCandidateKind(anchor.Kind) {
 				continue
 			}

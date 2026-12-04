@@ -1,0 +1,10 @@
+header-detail-contract-query-binding {
+    application enrollments
+    pattern enrollments.course_enrollments
+    datasource school
+    database school_core
+    contract school_core.course
+    query enrollments_of
+    input school.course.course_id to course_id
+    covers school.course.enrollments
+}
