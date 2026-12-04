@@ -1,0 +1,6 @@
+workspace: change-me
+formatVersion: 1
+sources:
+  - semantic
+  - databases
+  - applications

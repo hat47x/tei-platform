@@ -3,6 +3,9 @@ package main
 import (
 	"flag"
 	"io"
+	"strings"
+
+	"tei/internal/threeelement"
 )
 
 // Each `tei three-element` subcommand parses its own FlagSet. These builders are
@@ -29,9 +32,10 @@ type threeElementDiffArgs struct {
 
 // threeElementMergeArgs is the grammar of `tei three-element merge`.
 type threeElementMergeArgs struct {
-	base   string
-	ours   string
-	theirs string
+	base                    string
+	ours                    string
+	theirs                  string
+	expectedBaseFingerprint string
 }
 
 // threeElementREACandidatesArgs is the grammar of `tei three-element rea-candidates`.
@@ -45,6 +49,13 @@ type threeElementREACandidatesArgs struct {
 type threeElementREACompareArgs struct {
 	before string
 	after  string
+}
+
+// threeElementImpactArgs is the grammar of `tei three-element impact`.
+type threeElementImpactArgs struct {
+	model       string
+	subjectID   string
+	subjectKind string
 }
 
 // threeElementModelFlagSet is the grammar of the subcommands whose only input is
@@ -83,6 +94,8 @@ func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.Fl
 	fs.StringVar(&a.base, "base", "", "path to the common ancestor model JSON")
 	fs.StringVar(&a.ours, "ours", "", "path to our model JSON")
 	fs.StringVar(&a.theirs, "theirs", "", "path to their model JSON")
+	fs.StringVar(&a.expectedBaseFingerprint, "expected-base-fingerprint", "",
+		"fingerprint of the base version the caller read; a moved base is refused")
 	return fs
 }
 
@@ -106,6 +119,17 @@ func threeElementREACompareFlagSet(command string, a *threeElementREACompareArgs
 	return fs
 }
 
+// threeElementImpactFlagSet binds the model and the subject one impact question
+// is about.
+func threeElementImpactFlagSet(command string, a *threeElementImpactArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.subjectID, "subject-id", "", "exact ID of the element that would change")
+	fs.StringVar(&a.subjectKind, "subject-kind", "", "one of "+strings.Join(threeelement.ImpactSubjectKinds(), "|"))
+	return fs
+}
+
 // threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
 // caller that needs the grammar (help, discovery) reads the same declaration
 // the command reads. It returns nil for a name that is not a subcommand.
@@ -120,9 +144,16 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diff":
 		var args threeElementDiffArgs
 		return threeElementDiffFlagSet("three-element diff", &args)
+	case "impact":
+		var args threeElementImpactArgs
+		return threeElementImpactFlagSet("three-element impact", &args)
 	case "merge":
 		var args threeElementMergeArgs
 		return threeElementMergeFlagSet("three-element merge", &args)
+	case "review-aggregate":
+		var mergePath string
+		var reviewPaths repeatedStrings
+		return threeElementReviewAggregateFlagSet(&mergePath, &reviewPaths)
 	case "rea-intake":
 		var args reaIntakeArgs
 		return reaIntakeFlagSet(&args)

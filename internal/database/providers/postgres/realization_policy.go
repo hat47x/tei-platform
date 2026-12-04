@@ -50,6 +50,22 @@ func (RealizationPolicy) DecimalType(precision, scale int) (string, error) {
 	return fmt.Sprintf("pg_catalog.numeric(%d,%d)", precision, scale), nil
 }
 
+// VarcharType renders a declared maximum length as PostgreSQL's varchar(n).
+// PostgreSQL accepts a length up to 10485760 on a varchar; a declaration past
+// that is refused here rather than being truncated to something the database
+// would accept, because a silently narrower column is a constraint the Source
+// never stated.
+func (RealizationPolicy) VarcharType(maxLength int) (string, error) {
+	if maxLength < 1 || maxLength > maxPostgresVarcharLength {
+		return "", fmt.Errorf("varchar length %d is outside 1..%d for PostgreSQL", maxLength, maxPostgresVarcharLength)
+	}
+	return fmt.Sprintf("pg_catalog.varchar(%d)", maxLength), nil
+}
+
+// maxPostgresVarcharLength is the largest length PostgreSQL accepts on a
+// varchar declaration.
+const maxPostgresVarcharLength = 10485760
+
 func (RealizationPolicy) IndexDefaults() persistence.IndexDefaults {
 	return persistence.IndexDefaults{
 		Method:              "btree",

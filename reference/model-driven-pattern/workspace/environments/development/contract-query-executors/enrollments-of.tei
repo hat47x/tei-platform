@@ -1,0 +1,8 @@
+contract-query-executor-binding {
+    environment development
+    instance school_core.dev
+    database school_core
+    contract school_core.course
+    query enrollments_of
+    executor database.query.postgres
+}

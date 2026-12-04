@@ -947,7 +947,11 @@ func decideRowScopedOperator(rule semantic.Validation, contract semantic.Operato
 	if err != nil {
 		return Decision{}, fmt.Errorf("operator %s could not decide semantic validation %s: %w", rule.Operator, rule.ID, err)
 	}
-	return decideRowScoped(rule, coverage, contract.RefutesOnSomeRows, answer, reason)
+	partialWrite, err := partialWriteOf(contract)
+	if err != nil {
+		return Decision{}, err
+	}
+	return decideRowScoped(rule, coverage, partialWrite, answer, reason)
 }
 
 // withAbsentMapping rewrites the rows that hold no value under the mapping the

@@ -1,0 +1,5 @@
+database note_core {
+    kind relational
+    ownership managed-here
+    uses semantic change_me
+}

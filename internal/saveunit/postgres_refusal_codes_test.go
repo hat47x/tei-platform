@@ -261,7 +261,9 @@ func TestADatabaseFailureKeepsItsOwnCode(t *testing.T) {
 		// "the record exists"; it stays a write failure.
 		{"an insert the database refuses", &refusalDB{execErr: errors.New("connection reset by peer")}, create, "SAVE_PG_WRITE_FAILED"},
 		// The update ran, but the count of rows it touched cannot be read, so the
-		// saver cannot tell whether the row existed.
+		// saver cannot tell whether the row existed. It is reported as a write
+		// failure, not as a missing row (3ba5804c folded SAVE_PG_ROWS_AFFECTED
+		// into SAVE_PG_WRITE_FAILED).
 		{"an update whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, update, "SAVE_PG_ROWS_AFFECTED"},
 		{"a delete whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, remove, "SAVE_PG_ROWS_AFFECTED"},
 	}

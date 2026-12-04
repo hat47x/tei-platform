@@ -513,3 +513,188 @@ func TestStandardRecipesOneDeclarationBuysOneFunction(t *testing.T) {
 		t.Fatalf("operations %d -> %d, want exactly two more", before.Summary.Operations, after.Summary.Operations)
 	}
 }
+
+// An unreached declaration is a diagnosis; the next proposal turns it into the
+// one declaration that would clear it. The expectations below are written from
+// the fixture's declarations: the quote capability has an input and an output on
+// sales.order and declares no effect, and customer.customer has no persistence
+// mapping while master_data already declares the customer namespace.
+func TestStandardRecipesProposeTheNextDeclaration(t *testing.T) {
+	world := recipeWorld()
+	// A capability that names its Data but declares no effect, and a command that
+	// uses it. This is the shape the reference Workspace's submit_order has.
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
+		ID: "sales.order.quote", Symbol: "quote",
+		Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+		Output: "sales.order",
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.preview_quote", Kind: application.PatternCommand, Capability: "sales.order.quote",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+
+	// capability-without-effect: propose an effect on the capability, naming the
+	// Data the capability already mentions. The same Data appears as an input
+	// and as an output, so it must be named once, not twice.
+	effect := unreachedOf(t, report, "order_entry.preview_quote")
+	if effect.Next == nil {
+		t.Fatalf("preview_quote has no next declaration: %+v", effect)
+	}
+	if effect.Next.Kind != "effect" || effect.Next.Subject != "sales.order.quote" {
+		t.Fatalf("effect proposal = %+v, want an effect on sales.order.quote", effect.Next)
+	}
+	if !reflect.DeepEqual(effect.Next.Elements, []string{"sales.order"}) {
+		t.Fatalf("effect elements = %v, want the one Data the capability mentions, deduplicated", effect.Next.Elements)
+	}
+	if effect.Next.Where != "sales" {
+		t.Fatalf("effect where = %q, want the namespace sales", effect.Next.Where)
+	}
+	if effect.Next.Detail == "" || effect.Next.Basis == "" {
+		t.Fatalf("effect proposal states no detail or basis: %+v", effect.Next)
+	}
+}
+
+// The proposal never invents an element. A persistence proposal names only a
+// Data the declaration already named and a database the Workspace already
+// declares; when no database declares the Data's namespace, Where stays empty
+// rather than inventing a name.
+func TestStandardRecipesNextProposalNamesOnlyExistingElements(t *testing.T) {
+	world := recipeWorld()
+	// Orphan data: declared, no persistence mapping, and no database claims its
+	// namespace, so the projection must not invent a database name.
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "unowned.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "unowned.thing.id", Attributes: []core.CanonicalID{"unowned.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "unowned.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+
+	report := DeriveStandardRecipes(world, "order_entry")
+	proposal := unreachedOf(t, report, "order_entry.thing_reference").Next
+	if proposal == nil {
+		t.Fatal("thing_reference has no next declaration")
+	}
+	if proposal.Kind != "persistence" || proposal.Subject != "unowned.thing" {
+		t.Fatalf("proposal = %+v, want a persistence mapping for unowned.thing", proposal)
+	}
+	if proposal.Where != "" {
+		t.Fatalf("proposal invented a database %q for a namespace no database declares", proposal.Where)
+	}
+	// Every element it names is a subject the fixture already declares.
+	for _, element := range proposal.Elements {
+		if element != "unowned.thing" {
+			t.Fatalf("proposal named %q, which the proposal is not entitled to name", element)
+		}
+	}
+}
+
+// A relation proposal cannot invent a target, so it names the relation the
+// declaration already used and leaves the target to the author.
+func TestStandardRecipesRelationProposalDoesNotInventATarget(t *testing.T) {
+	world := recipeWorld()
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.gone_relation", Kind: application.PatternReference, Relation: "sales.order.gone", Datasource: "master",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+	proposal := unreachedOf(t, report, "order_entry.gone_relation").Next
+	if proposal == nil {
+		t.Fatal("gone_relation has no next declaration")
+	}
+	if proposal.Kind != "relation" || proposal.Subject != "sales.order.gone" {
+		t.Fatalf("proposal = %+v, want a relation proposal for sales.order.gone", proposal)
+	}
+	if len(proposal.Elements) != 0 {
+		t.Fatalf("relation proposal named elements %v, but no target exists to name", proposal.Elements)
+	}
+}
+
+// A declaration that names nothing, or a Kind this rule does not read, gets no
+// proposal: there is no single declaration to name until the author decides what
+// it is about. The absence is explicit rather than a guessed proposal.
+func TestStandardRecipesDoNotProposeForUndecidableDeclarations(t *testing.T) {
+	world := recipeWorld()
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
+		application.Pattern{ID: "order_entry.no_data", Kind: application.PatternBrowse},
+		application.Pattern{ID: "order_entry.unread_kind", Kind: application.PatternKind("dashboard"), Data: "sales.order"},
+	)
+	report := DeriveStandardRecipes(world, "order_entry")
+	for _, pattern := range []string{"order_entry.no_data", "order_entry.unread_kind"} {
+		if proposal := unreachedOf(t, report, pattern).Next; proposal != nil {
+			t.Fatalf("%s got the proposal %+v, want none", pattern, proposal)
+		}
+	}
+}
+
+// Applying a proposal must do what the proposal says it does. This closes the
+// loop the projection exists for: take the ONE declaration `next` names, write
+// it against the subjects `next` named, and check that the unreached declaration
+// becomes a usable composition and the report says nothing is left unplaced.
+//
+// The expectation is derived from the proposal's own words (kind=persistence,
+// subject=customer.customer, where=master_data), not from a run of the
+// projection: the test writes the mapping and then re-reads the report.
+func TestStandardRecipesApplyingTheProposalClearsTheGap(t *testing.T) {
+	const reference = "../../reference/workspace"
+	copied := t.TempDir()
+	if err := os.CopyFS(copied, os.DirFS(reference)); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Unreached) != 1 || before.Unreached[0].Next == nil {
+		t.Fatalf("before: want one unreached declaration with a proposal, got %+v", before.Unreached)
+	}
+	proposal := before.Unreached[0].Next
+	// The test only applies a proposal it can follow mechanically. A proposal
+	// that named no subject or no place could not be applied this way, which is
+	// itself the property worth pinning.
+	if proposal.Kind != "persistence" || proposal.Subject != "customer.customer" || proposal.Where != "master_data" {
+		t.Fatalf("proposal = %+v, want persistence/customer.customer/master_data", proposal)
+	}
+
+	// Write exactly the declaration the proposal named, in the database it named.
+	dir := filepath.Join(copied, "databases", "master-data", "persistence")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mapping := `persist master_data.customer {
+    database master_data
+    semantic customer.customer
+    table public.customer
+
+    column customer.customer.customer_id -> customer_id storage int64 required
+    column customer.customer.name -> name storage varchar required
+
+    primary-key customer.customer.customer_id
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "customer.tei"), []byte(mapping), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Unreached) != 0 {
+		t.Fatalf("after applying the proposal: unreached = %+v, want none", after.Unreached)
+	}
+	if len(after.Compositions) != 1 {
+		t.Fatalf("after applying the proposal: compositions = %+v, want one", after.Compositions)
+	}
+	composition := after.Compositions[0]
+	if composition.Data != "customer.customer" || composition.State != CompositionUsable {
+		t.Fatalf("after applying the proposal: composition = %+v", composition)
+	}
+	if len(composition.Declarations) != 1 ||
+		composition.Declarations[0].Pattern != "repair_intake.customer_reference" {
+		t.Fatalf("after applying the proposal: declarations = %+v, want the original reference placed", composition.Declarations)
+	}
+}

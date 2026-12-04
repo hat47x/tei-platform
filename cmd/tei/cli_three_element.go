@@ -57,9 +57,16 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return runThreeElementCrossReference(args[1:], out)
 	case "diff":
 		return runThreeElementDiff(args[1:], out)
+	case "impact":
+		// The package's AnalyzeImpact had no caller at all (#6113, §35.3). This
+		// subcommand projects the declared edges that name one subject.
+		return runThreeElementImpact(args[1:], out)
 	case "merge":
 		// Three-way merge of two parallel edits against their ancestor.
 		return runThreeElementMerge(args[1:], out)
+	case "review-aggregate":
+		// Several reviews of one merge proposal, aggregated without resolving it.
+		return runThreeElementReviewAggregate(args[1:], out)
 	case "rea-intake":
 		// The legacy intake remains independent and fails closed on -before.
 		return runThreeElementReaIntake(args[1:], out)

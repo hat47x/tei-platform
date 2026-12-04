@@ -4,6 +4,7 @@ import (
 	"tei/internal/knowledgecontext"
 	"tei/internal/modelref"
 	"tei/internal/operations"
+	"tei/internal/reportmedia"
 )
 
 // Closed value sets advertised by `tei commands` (#3242). They point at the
@@ -17,8 +18,11 @@ var (
 	traceSubjectKinds = operations.TraceSubjectKinds
 	traceDirections   = modelref.TraceDirections
 	traceModes        = modelref.TraceModes
-	// view renders text, json, and the two HTML documents.
-	viewFormats = []string{"text", "json", "html", "print"}
+	// view renders text, json, the two HTML documents, and the two media the
+	// neutral report document is rendered into (XLSX, PDF). The renderers live
+	// in internal/reportmedia; this list is the one the command gates on and
+	// `tei commands` advertises, so the two cannot disagree.
+	viewFormats = []string{"text", "json", "html", "print", reportmedia.FormatXLSX, reportmedia.FormatPDF}
 	// discloses are the Knowledge sections a disclosure call may select.
 	discloses = knowledgecontext.SelectableDisclosureSections
 	// candidateKinds are the two Data Design candidate families.

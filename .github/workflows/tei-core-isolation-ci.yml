@@ -161,7 +161,12 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$(gofmt -l plugins/reference-order-quote/*.go tools/reference-capability-transport/*.go)"
-          go test -count=1 -timeout 120s -run '^TestIndependentBusinessQuoteOverExistingGenericProcessTransport$' ./tools/reference-capability-transport
+          # Every test in this reference implementation, not one by name: the
+          # dispatch-plan, receipt, transport-identity and semantic-parity
+          # expectations are what state the boundary, and a -run that selects
+          # one name leaves the others free to drift. Measured on 2026-12-04:
+          # the whole package takes about 8 seconds, well inside the 120s cap.
+          go test -count=1 -timeout 120s ./tools/reference-capability-transport
           go vet ./tools/reference-capability-transport
 
       - name: 実プロセスプラグインとの接続を検証
