@@ -42,6 +42,7 @@ import (
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
 	"tei/internal/ir"
+	"tei/internal/operations"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -334,6 +335,19 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("create of %s carries no value the persistence mapping stores", mapping.SemanticData)
 	}
 
+	// BOTH outcome words are checked BEFORE the write runs, for the same reason
+	// the update path gives: a duplicate is only discovered while writing, so a
+	// vocabulary mistake would otherwise surface after the row had already been
+	// inserted and silently dropped.
+	createdWord, err := a.declaredOutcome(declaration, words.Created, OutcomeCreated)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	duplicateWord, err := a.declaredOutcome(declaration, words.Duplicate, OutcomeDuplicate)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	statement, err := a.Dialect.Insert(ctx, sqlgen.InsertOptions{Table: mapping.Table, Columns: columns, Values: bound})
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build insert for %s: %w", mapping.Table, err)
@@ -342,24 +356,16 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 		if a.Dialect.IsUniqueViolation(err) {
 			// A duplicate key is a declared business outcome, not a failure:
 			// the operation completed and refused the second row.
-			word, wordErr := a.declaredOutcome(declaration, words.Duplicate, OutcomeDuplicate)
-			if wordErr != nil {
-				return capabilityinvoke.BusinessResult{}, wordErr
-			}
 			return capabilityinvoke.BusinessResult{
 				Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
-				Outcome: word, Payload: map[string]any{"table": mapping.Table},
+				Outcome: duplicateWord, Payload: map[string]any{"table": mapping.Table},
 			}, nil
 		}
 		return capabilityinvoke.BusinessResult{}, err
 	}
-	word, err := a.declaredOutcome(declaration, words.Created, OutcomeCreated)
-	if err != nil {
-		return capabilityinvoke.BusinessResult{}, err
-	}
 	return capabilityinvoke.BusinessResult{
 		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
-		Outcome: word, Payload: map[string]any{"table": mapping.Table, "columns": args},
+		Outcome: createdWord, Payload: map[string]any{"table": mapping.Table, "columns": args},
 	}, nil
 }
 
@@ -369,7 +375,39 @@ func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, m
 // expected current value - that value too, so a stale caller sees zero affected
 // rows instead of overwriting a change it never read. That is the contract's
 // `concurrency: expected-state` expressed as SQL rather than assumed.
+//
+// WHAT IT MAY CHANGE is not "every column the caller sent". The operation contract
+// derives an updateScope, and P-1127-02 requires the update to use only the
+// operation's declared inputs. Two measured cases in the reference workspace
+// differ: `roster.update.school.student` derives scope `[school.student.status]`,
+// while `courses.update.school.student` derives NO scope at all
+// (updateScope.derived=false with the reason "no required Contract of the target
+// Datasource declares a writable attribute of this Data that the persistence
+// mapping stores").
+//
+// Writing the second case's arbitrary columns would let a screen change a field
+// the model never declared writable - exactly the silent widening the contract
+// refuses to express. So when no scope is derived this adapter refuses the update
+// instead of inferring one from the input.
 func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
+	scope, err := a.updateScopeForCapability(declaration.ID)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	if scope == nil || !scope.Derived {
+		reason := "the operation contract derives no writable scope"
+		if scope != nil && scope.Reason != "" {
+			reason = scope.Reason
+		}
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+			"capability %s updates %s, but %s; this adapter will not infer a write scope from the caller's input",
+			declaration.ID, mapping.SemanticData, reason)
+	}
+	allowed := make(map[core.CanonicalID]bool, len(scope.Attributes))
+	for _, attribute := range scope.Attributes {
+		allowed[attribute] = true
+	}
+
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
@@ -384,6 +422,14 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		// delete plus a create, which this adapter does not pretend to do.
 		if isPrimaryKey(mapping, column.Attribute) {
 			continue
+		}
+		// Only the derived scope may change. A column outside it is refused rather
+		// than silently dropped, because dropping would report success for a write
+		// the caller asked for and did not get.
+		if !allowed[column.Attribute] {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+				"update of %s names %s, which the derived update scope does not include (scope: %s)",
+				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
 		}
 		assignments[column.Column] = value
 	}
@@ -401,6 +447,20 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
 	}
 
+	// BOTH outcome words are checked BEFORE the write runs. The adapter can
+	// finish either way - a row may match or not - so validating only the word it
+	// happens to need afterwards would let an undeclared vocabulary be discovered
+	// after the row already changed. That was a real defect: a misplaced word
+	// refused the answer while the write had already applied.
+	updatedWord, err := a.declaredOutcome(declaration, words.Updated, OutcomeUpdated)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	conflictWord, err := a.declaredOutcome(declaration, words.Conflict, OutcomeConflict)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	statement, err := a.Dialect.Update(ctx, sqlgen.UpdateOptions{Table: mapping.Table, Assignments: assignments, Where: where})
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
@@ -413,23 +473,66 @@ func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, m
 		// Zero rows means the key is gone or the expected value moved. Both are
 		// the caller's stale state, and the outcome names it without guessing
 		// which one the database can prove.
-		word, wordErr := a.declaredOutcome(declaration, words.Conflict, OutcomeConflict)
-		if wordErr != nil {
-			return capabilityinvoke.BusinessResult{}, wordErr
-		}
 		return capabilityinvoke.BusinessResult{
 			Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
-			Outcome: word, Payload: map[string]any{"table": mapping.Table},
+			Outcome: conflictWord, Payload: map[string]any{"table": mapping.Table},
 		}, nil
-	}
-	word, err := a.declaredOutcome(declaration, words.Updated, OutcomeUpdated)
-	if err != nil {
-		return capabilityinvoke.BusinessResult{}, err
 	}
 	return capabilityinvoke.BusinessResult{
 		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
-		Outcome: word, Payload: map[string]any{"table": mapping.Table, "affected": affected},
+		Outcome: updatedWord, Payload: map[string]any{"table": mapping.Table, "affected": affected},
 	}, nil
+}
+
+// updateScopeForCapability finds the operation contract bound to this capability
+// and returns its derived update scope.
+//
+// The binding is what links the two: the contract carries `binding`, so the
+// operation whose binding is this capability is the one whose scope governs this
+// write. Several operations can share one capability (three applications in the
+// reference workspace bind `school.student.save`), and they may derive different
+// scopes - `roster` derives one, `courses` does not. Therefore this resolves the
+// NARROWEST derived scope across all operations bound to the capability: a write
+// that satisfies the strictest caller cannot widen another caller's contract.
+//
+// A capability bound to no operation returns a scope with Derived=false, so the
+// caller refuses rather than inventing one.
+func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operations.UpdateScope, error) {
+	var narrowest *operations.UpdateScope
+	for _, app := range a.World.Applications {
+		surface := operations.DeriveOperationSurface(a.World, string(app.ID))
+		for i := range surface.Operations {
+			operation := surface.Operations[i]
+			if operation.Binding != string(capability) {
+				continue
+			}
+			contract, err := operations.BuildOperationContract(a.World, app.ID, core.CanonicalID(operation.ID))
+			if err != nil {
+				// A contract that cannot be built is not a licence to write: the
+				// scope is unknown, and an unknown scope is treated as none.
+				continue
+			}
+			if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+				continue
+			}
+			if narrowest == nil || len(contract.UpdateScope.Attributes) < len(narrowest.Attributes) {
+				narrowest = contract.UpdateScope
+			}
+		}
+	}
+	return narrowest, nil
+}
+
+// scopeAttributesText lists the scope for a message a reader can act on.
+func scopeAttributesText(attributes []core.CanonicalID) string {
+	if len(attributes) == 0 {
+		return "(none)"
+	}
+	names := make([]string, 0, len(attributes))
+	for _, attribute := range attributes {
+		names = append(names, string(attribute))
+	}
+	return strings.Join(names, ", ")
 }
 
 // keyConditions builds the WHERE clause from the mapping's primary key.
