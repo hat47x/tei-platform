@@ -196,6 +196,42 @@ func TestDecisionReportDoesNotChangeTheSource(t *testing.T) {
 	}
 }
 
+// A decision that states the range it answers for shows that range on the page,
+// so a reader sees the scope the analysis proved against.
+func TestDecisionReportShowsTheStatedDomain(t *testing.T) {
+	markdown := "# discount\n\n" + `<!-- tei: decision of sales.rate unique within purchase_amount 0 .. -->
+| purchase_amount | answer |
+| --- | --- |
+| 0 .. | 0 |
+`
+	root := t.TempDir()
+	for _, file := range []struct{ path, content string }{
+		{"tei.workspace.yaml", domainManifest},
+		{"semantic/sales/order.tei", domainNative},
+		{"semantic/sales/operators.tei.md", domainOperators},
+		{"semantic/sales/decisions.tei.md", markdown},
+	} {
+		full := filepath.Join(root, filepath.FromSlash(file.path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(file.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded, err := Load(root)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	page := RenderDecisionReports(loaded)[0].Markdown
+	if !strings.Contains(page, "答える範囲") {
+		t.Fatalf("the page does not show the stated domain:\n%s", page)
+	}
+	if !strings.Contains(page, "`purchase_amount 0 ..`") {
+		t.Fatalf("the page does not write the domain as the table writes it:\n%s", page)
+	}
+}
+
 // Every decision of a Load gets a page, in the order the Load read them.
 func TestDecisionReportsRenderEveryTable(t *testing.T) {
 	const twoTables = reportTable + `

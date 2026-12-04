@@ -331,11 +331,14 @@ func configPtr(value string) *string { return &value }
 // success. A driver that cannot answer is a technical fault of the write, and
 // the store names it rather than reporting a missing row.
 func TestPostgresUpdateNamesADriverThatCannotCountRows(t *testing.T) {
-	err := updateMatchedRow(EntityChange{Data: "sales.order", Key: "orderId=A-1"}, 1)
+	// No guard: the helper only needs the store for the guarded path, and this
+	// case asserts the unguarded one, where a zero-row update is a missing record.
+	var store *PostgresStore
+	err := store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, "", 1)
 	if err != nil {
 		t.Fatalf("a matched update: %v", err)
 	}
-	err = updateMatchedRow(EntityChange{Data: "sales.order", Key: "orderId=A-1"}, 0)
+	err = store.updateMatchedRow(t.Context(), nil, EntityChange{Data: "sales.order", Key: "orderId=A-1"}, "", 0)
 	var saveErr *SaveError
 	if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_APPLY_FAILED" {
 		t.Fatalf("an update that matched no row: %v", err)

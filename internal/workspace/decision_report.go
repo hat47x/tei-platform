@@ -39,6 +39,16 @@ func RenderDecisionReport(table DecisionTable) DecisionReport {
 	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
 	fmt.Fprintf(&page, "- 定義: `%s`\n", table.File)
 	fmt.Fprintf(&page, "- 一致方針: `%s`（一つの記録に当たる行はちょうど一つ）\n", table.HitPolicy)
+	if len(table.Domains) != 0 {
+		// The domain is the business's own statement of scope. A reader has to
+		// see it beside the rows, because the analysis proves a gap against it
+		// and nothing below it.
+		parts := make([]string, 0, len(table.Domains))
+		for _, domain := range table.Domains {
+			parts = append(parts, fmt.Sprintf("`%s %s`", domain.Input, domain.Written))
+		}
+		fmt.Fprintf(&page, "- 答える範囲: %s\n", strings.Join(parts, "、"))
+	}
 	page.WriteString("\n")
 
 	page.WriteString("## 読む値\n\n")

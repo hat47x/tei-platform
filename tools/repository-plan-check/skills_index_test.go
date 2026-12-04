@@ -25,8 +25,19 @@ func TestSkillsReadmeMentionsEverySkill(t *testing.T) {
 	}
 }
 
-// skillEntryDocumentsMissing returns one message per directory directly under
-// skills/ that has no SKILL.md.
+// sharedSkillDirectories are directories under skills/ that hold material for the
+// skills rather than being a skill themselves.
+//
+// skills/tests/ is the shared regression suite (skills/README.md names it), so it
+// has no SKILL.md and is not a skill. Listing it here keeps the "every skill has a
+// SKILL.md" check about skills, rather than about every directory that happens to
+// sit beside them.
+var sharedSkillDirectories = map[string]bool{
+	"tests": true,
+}
+
+// skillEntryDocumentsMissing returns one message per skill directory directly
+// under skills/ that has no SKILL.md.
 //
 // The front matter of SKILL.md is what states when a skill applies. A skill
 // directory without one cannot be selected by its description, and the index
@@ -38,7 +49,7 @@ func skillEntryDocumentsMissing(dir string) ([]string, error) {
 	}
 	var missing []string
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || sharedSkillDirectories[entry.Name()] {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(dir, entry.Name(), "SKILL.md")); err != nil {
