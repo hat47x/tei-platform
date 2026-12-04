@@ -6230,3 +6230,39 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **#7053 は `WORKSPACE_LOAD_FAILED` の意味のずれだった。今回は `diagnostics` の「空」の意味のずれである。** **どちらも「同じ値が2つの意味を持つ」形** —— **第131ラウンドの「`ok:true` は成功とは限らない」以来、この族を繰り返し見つけている。**
 
 **そして、今回は「文書にも試験にも支えられていない」ことを確かめた。実装がそう動いているだけ、という状態は、直すべき根拠になる。**
+
+## 167. 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
+
+catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
+
+生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
+
+## 168. 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
+
+私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
+
+生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
+
+## 169. 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
+
+第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
+
+生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
+
+## 170. 第140ラウンド（記録の要約）: 「封筒で答えるはず」という私の前提が誤りだった（3つの契約の形）（2026-12-04、第140ラウンド）
+
+catalogue が32 → 45 に増えたので、**新しく載った11コマンドを総なめした。**
+
+生出力は[第140ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND140_PLAIN_CONTRACT_2026-12-04/README.md)にある。
+
+## 171. 第142ラウンド（記録の要約）: 私の3つの PR を赤くしているのは、#6981 が直す「6つの定数」だけだった（2026-12-04、第142ラウンド）
+
+私の3つの docs PR（#6980・#6985・#6993）が `repository-health` で赤い。**自分の変更を疑う前に、main が同じように赤いか、そして失敗の中身が何かを測った。**
+
+生出力は[第142ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND142_RED_IS_THE_CONSTANTS_TEST_2026-12-04/README.md)にある。
+
+## 172. 第155ラウンド（記録の要約）: 計画文書の §146 の重複を除き、main の plan-check を緑へ戻した（2026-12-05、第155ラウンド）
+
+第154ラウンドで CI の構成を測った。その過程で `go test ./tools/repository-plan-check` を単独で走らせたところ、**`TestPlanDocumentsHaveNoDuplicateSectionNumbers` が落ちた。** 自分の記録が原因だったので直した。
+
+生出力は[第155ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND155_DUPLICATE_SECTION_FIX_2026-12-05/README.md)にある。
