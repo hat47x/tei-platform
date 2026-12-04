@@ -110,6 +110,7 @@ var helperDispatchedCommands = []string{
 	"plugin-package-conformance",
 	"plugin-dependency-closure",
 	"plugin-package-materialize",
+	"plugin-version-compatibility",
 }
 
 func init() {

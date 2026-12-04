@@ -502,6 +502,14 @@ func main() {
 		os.Exit(code)
 	}
 
+	if command == "plugin-version-compatibility" {
+		code, err := pluginVersionCompatibilityJSON(os.Stdout, *pluginPackageVerifyPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
 	// db-introspect observes a database directly. Like dbcheck it does not
 	// require a TEI Workspace or a derived World. The optional semantic
 	// projection is a candidate view of physical schema, not accepted meaning.
