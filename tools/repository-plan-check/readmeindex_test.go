@@ -22,6 +22,22 @@ func TestPlanReadmesMentionEveryEntry(t *testing.T) {
 	}
 }
 
+// reference/README.md now states that it lists the entry of every subdirectory.
+// That claim is what makes the directory navigable: it holds 73 subdirectories,
+// and before this index existed the README linked four of them, so a reader had
+// to list the directory to find the rest. A subdirectory added later must not
+// silently fall outside the index, so the same check that guards plan/ guards
+// this claim.
+func TestReferenceReadmeMentionsEverySubdirectory(t *testing.T) {
+	problems, err := CheckReadmeMentionsEntries(filepath.Join("..", "..", "reference"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) > 0 {
+		t.Errorf("reference/README.md が載せていないサブディレクトリがある:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
 // tools/README.md states that its table lists every directory here and every
 // executable file directly under tools/. The claim drifted twice (#2333 then
 // #3683) because nothing checked it, so it is checked now.
