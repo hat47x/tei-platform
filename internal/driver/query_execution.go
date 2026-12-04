@@ -95,10 +95,10 @@ func (r Resolver) ExecuteBrowseQuery(
 // this Browse path has an explicit mapping. An input's domain type declaration is
 // not authority to infer a Go value or coerce a string to a timestamp.
 //
-// In particular, std.datetime and std.date are a time.Time, and std.decimal is
-// its decimal text, supplied by the caller. The decimal binding was checked
-// against real PostgreSQL rows (the stock ledger's low-stock list, compared with
-// a numeric column). NULL,
+// In particular, std.datetime and std.date are a time.Time, std.integer is an
+// int64, and std.decimal is its decimal text, supplied by the caller. The
+// decimal and integer bindings were checked against real PostgreSQL rows (the
+// stock ledger's low-stock list, compared with a numeric column). NULL,
 // absent values and undeclared names are not silently interpreted as defaults.
 // The current Query/Input model does not declare optional or nullable inputs.
 // Other semantic types stay unsupported until their own type-specific contract
@@ -151,6 +151,14 @@ func validateBrowseQueryParameters(q query.EmbeddedSQL, parameters map[string]an
 			// to guess how to parse; the value is passed through unchanged.
 			if _, ok := value.(time.Time); !ok {
 				return fmt.Errorf("Query %s input %s requires %s (time.Time)", q.ID, name, in.Type)
+			}
+		case "std.integer":
+			// A whole number crosses the boundary as int64, the value the CLI
+			// parses from -input. Other Go integer kinds and numeric text are
+			// refused rather than converted, so no caller-side guess decides
+			// what number the database compares with.
+			if _, ok := value.(int64); !ok {
+				return fmt.Errorf("Query %s input %s requires %s (int64)", q.ID, name, in.Type)
 			}
 		case "std.decimal":
 			// A decimal crosses the boundary as its decimal text, never as a

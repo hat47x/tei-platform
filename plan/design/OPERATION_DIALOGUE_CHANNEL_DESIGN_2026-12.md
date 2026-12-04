@@ -121,7 +121,7 @@ type ChannelProjection struct {
 | --- | --- | --- | --- |
 | `gui-form` | `tei operation-form -operation <id>` | derived | 既存の画面材料 |
 | `cli` | `tei view -command <id> -input <name>=<value>` | derived。書込みで束縛された能力が無ければ unsupported | 既存の実行入口。能力が無い書込みは受信者が居ない |
-| `http-api` | 操作ID | derived。CLI と同じ条件で unsupported | route/methodは未決（ADR-0048 §7）。共有するのは名前だけ |
+| `http-api` | 操作ID | derived。CLI と同じ条件で unsupported | **要求・応答のスキーマは`tei operation-api`が同じ契約から導出済み**。route/methodは未決（ADR-0048 §7）で、両投影がそれを明記する |
 | `natural-language` | 発話テンプレート | derived | 集合・ダイジェストは画面へ委ねる（`deferredSlots`） |
 | `voice` | 発話テンプレート | 条件付き | 集合・ダイジェストを1件でも持つなら`unsupported`。書込みで確定結果が宣言されていなければ`unsupported` |
 
@@ -152,7 +152,6 @@ type ChannelProjection struct {
 **unsupportedチャネルには計画を作らない。** 送れないもののために入力を集めさせない。`-dialogue-channel voice`で明細付き一括保存を指定すると、実CLIでは`channel "voice" cannot drive ...: a voice channel cannot supply detail_digest, enrollments; use the screen for those slots`で停止する。
 
 ## 6.2 生の値をスロットへ束縛する
-
 発話やフォームから来た生の値は、そのまま実行入力にはならない。**スロットの宣言に照らして受け入れるか拒否するか**を返す（`tei.operations.dialogue-binding/v0`）。
 
 | 条件 | 結果 |
@@ -168,6 +167,44 @@ type ChannelProjection struct {
 **値を強制変換しない。** `4.2` を整数スロットへ丸めたり、`yes` を `true` と読んだりしない。束縛は「その値がそのスロットの値になり得るか」だけを言い、業務規則の充足（`rules`）は読み書きの時点で既存の評価が決める。
 
 **尋ねていないスロットへの答えはエラー。** `nextDialogueTurn`は、計画に無いスロット名を無視せず拒否する。誰も尋ねていない答えを保持すると、別のスロットへ束縛されたことになる。
+
+## 6.3 入口が起動時に読む索引（アプリケーション単位）
+
+操作一件のチャネルだけでは、対話入口を起動できない。人はまず発話し、そのあとに操作が決まる。ところが操作一件の導出は**操作IDを引数に要求する**ので、「何が言えるか」を先に知る手段が無かった。
+
+そこで、アプリケーション一つとチャネル一つの組合せに対して索引（`tei.operations.dialogue-index/v0`）を導く。
+
+| 欄 | 内容 |
+| --- | --- |
+| `entries[]` | このチャネルが駆動できる操作。`phrase`（その操作の言い方）、`slots`、画面供給の`deferredSlots` |
+| `ambiguousTargets[]` | 同じ対象を複数の操作が名指す場合。対象・操作一覧・種類一覧・解決手段 |
+| `unsupported[]` | このチャネルが駆動できない操作と、チャネルが既に述べた理由 |
+
+**曖昧なのは文ではなく対象である。** 実測した。`reference/model-driven-pattern/workspace` の `roster` と `courses` で、自然言語・音声の両チャネルとも**完全一致の文の衝突は0件**だった（2アプリ×2チャネルで、句は操作と1対1: 15/15・14/14・15/15・14/14）。発話は種別と対象から作られ、操作IDも種別＋対象なので、**句の衝突は構造的に起きない**。したがって句から操作を引いてよい。
+
+一方で**対象は共有される**: `school.student` には4操作（list・read・create・update）、`school.course` には3操作（list・read・save_collection）が名指す。索引は**対象が同じこと**を曖昧として示し、「どの種類か」を解決手段として名指す。
+
+**発話を持たない入口の句は空にしない。** `cli`・`gui-form`・`http-api` は発話を持たないので `phrase` が空になるが、空文字を「句」として扱うと全件が同じ句に見え、句から操作を引く呼び手が誤って一致する。`phraseDerived: false` で「この入口は発話を持たない」と明示する。
+
+**言えないことも索引に残す。** 同じ `roster` で、自然言語チャネルは15操作を駆動でき、10操作を駆動できない（全て束縛能力の無いcreate/update）。索引がこれを落とすと、「このアプリケーションは15操作しかない」と読まれる。
+
+```console
+$ tei operation-dialogue-index -workspace reference/model-driven-pattern/workspace \
+    -application roster -dialogue-channel natural-language -dialogue-format text
+roster / natural-language
+  effect: read-only
+  言えること:
+    - roster.read.school.class
+      phrase: キー class_id で school.class を表示する
+      slots: class_id
+  ...
+  曖昧な対象:
+    - school.student <- create, list, read, update
+      operations: roster.create.school.student, roster.list.school.student, ...
+      resolve by: the operation kind (list, read, create, update, save_collection) or the operation ID
+  言えないこと:
+    - roster.create.school.class (create): no declared capability binds this write, so no channel can execute it yet
+```
 
 ## 7. 入口の間で名前を一つにする（ただしCLIは別名を使う）
 
@@ -267,7 +304,7 @@ $ tei view -workspace examples/first-capability-effect -application request_log 
 
 ## 11. 未決
 
-1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。
+1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。**要求・応答のスキーマは`tei operation-api`（`tei.operations.operation-api/v0`）が同じ契約から導出しており、`http-api`の理由文はそこを指す。** スキーマが導出済みであることと、routeが決まっていることを混同しない。
 2. **発話テンプレートの多言語化**。現在は日本語の固定文。`std.message`のメッセージIDへ移すか、入口側の翻訳に委ねるかは未決。
 3. **実音声・実NLUの接合**。どのASR/TTS/NLUを前提にするかを決めていない。決めるまでは、この文書の`voice`対応は「発話で渡せるか」の判定に留まる。
 4. **入口間の同値性の受入**。ADR-0048 §5のT01〜T13を、この対話チャネルに対してどう適用するかは、実HTTP Adapterと実音声入口ができてから決める。
@@ -280,5 +317,6 @@ $ tei view -workspace examples/first-capability-effect -application request_log 
 | [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md) | 契約の型（入力・業務キー・規則・更新範囲・確定結果）の正本 |
 | [保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md) | U8（画面生成）は未接続のまま。この文書は画面の配置ではなく、入口をまたぐ名前と対応可否を扱う |
 | [ADR-0048](../adr/0048-shared-application-api-and-transport-adapters.md) | 共通アプリケーションAPIの方針。この文書はその「発見と拡張」を、対話入口まで具体化する |
+| [`operation-api`](../../internal/operations/operation_api.go)（`tei.operations.operation-api/v0`） | 同じ契約からOpenAPI形の要求・応答スキーマを導出する別の消費者。routeは導出せず、`x-tei-transport`がその理由を明記する。`http-api`の理由文はこの投影を指す |
 | [標準表現型と媒体時間軸](STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md) | 音声を表現媒体として扱う条件（軸・変換・同期）。この文書はその入力側の名前だけを扱う |
 | [Semantic Action Affordance](SEMANTIC_CONTEXT_ACTION_AFFORDANCE_2026-11.md) | UI表示と実行許可の分離。`unsupported`は表示の可否であり、実行可否ではない |
