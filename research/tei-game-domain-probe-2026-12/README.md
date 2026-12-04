@@ -64,7 +64,7 @@ go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/worl
 
 ## 確かめたこと・確かめていないこと
 
-確かめたことは、2つのWorkspaceの`Load`と`validate`（1・2例目は宣言49件・6規則、3例目は宣言25件・2規則）、**73件のGo試験**（うち上流照合3件はチェックアウトがある環境でのみ走る）、規則の例の照合（行集合の例3件を含む）、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、写した実データ4件のSHA-256一致、`go test ./tools/repository-plan-check`です。
+確かめたことは、2つのWorkspaceの`Load`と`validate`（1・2例目は宣言49件・6規則、3例目は宣言25件・2規則）、**76件のGo試験**（うち上流照合3件はチェックアウトがある環境でのみ走る）、規則の例の照合（行集合の例3件を含む）、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、写した実データ4件のSHA-256一致、`go test ./tools/repository-plan-check`です。
 
 確かめていないことは、**実ゲームプレイの観測**（実エンジンの起動とheadless実行からのデータ取り込みは3例目で実施済み）、性能、エンジン側の規則との一致、C#／Blueprint／GDScript生成です。
 

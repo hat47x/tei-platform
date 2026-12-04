@@ -36,6 +36,34 @@ copied, not a claim about what the upstream repository holds today.
 Two of these files carry CRLF upstream. `.gitattributes` marks this directory
 `-text` so a checkout keeps their bytes; without that, git would rewrite the line
 endings and the digests would describe bytes that no longer exist.
+## A real file the game uses for scene identity (GAME-12)
+
+`stage_catalog.gd` is copied whole from `core/scenario/stage_catalog.gd`, not
+transcribed value by value. The values the probe needs (`const IDS`, the twenty
+stage tokens) sit beside literals it does not (the forest scatter), and copying
+only the wanted part would be a transcription with no source to check.
+
+**This is the probe's first scene data from a real engine project.** It is scene
+data in the game's sense: a named stage the encounter runs in. It is **not** a
+Godot `.tscn` resource. This game's `scenes/main.tscn` is a thin wrapper around
+one script, so treating the `.tscn` file as "the scene" would have modelled the
+engine's packaging rather than the game's world.
+
+| File | SHA-256 | Source |
+| --- | --- | --- |
+| `stage_catalog.gd` | `39db5030c4288231a39fbb9ab26982c9cdf9dcee97a1657977233f3c28247c71` | `core/scenario/stage_catalog.gd` |
+
+**The twenty tokens are the game's own.** `TestTheStageDeclarationListsTheGamesOwnTokens`
+reads the `const IDS` list from the copied file and compares it with the
+Workspace's `bear.stage_id` declaration, element by element. A token the game
+added would be a stage the probe cannot name; a token the probe invented would be
+a stage the game does not have. The test was shown to fail by adding `forest.v11`
+to the declaration.
+
+**The catalog is copied whole, so it can go stale.** The digest fixes the bytes;
+re-checking against the game is the same separate step the other transcribed files
+use.
+
 ## Runs the engine produced (GAME-07, GAME-08)
 
 The four `godot-run-*.jsonl` files are different from the four above: **they are

@@ -125,3 +125,50 @@ capability bear.run.close_phase {
     input phase bear.run_phase
     output bear.run_phase
 }
+// A stage the game can run. The identifiers are the game's own tokens, read from
+// core/scenario/stage_catalog.gd `const IDS`; the token is the identity and the
+// version suffix is part of it, not a separate field.
+//
+// The catalog calls these "scene tokens": each names a place the encounter can
+// happen in. The declaration records the token set and nothing else. Geometry,
+// spawn rules and atmosphere stay in that file and are not copied here.
+type StageId from std.code values {
+    "ring"
+    "forest.v1"
+    "rural_edge.v1"
+    "town.v1"
+    "forest.v2"
+    "town.v2"
+    "forest.v3"
+    "town.v3"
+    "rural_edge.v2"
+    "forest.v4"
+    "rural_edge.v3"
+    "town.v4"
+    "forest.v5"
+    "forest.v6"
+    "rural_edge.v4"
+    "town.v5"
+    "forest.v7"
+    "forest.v8"
+    "forest.v9"
+    "forest.v10"
+}
+
+// One stage of one run. A run happens in one stage; the tick span is the part of
+// the run recorded in that stage.
+//
+// The span's completeness is not stateable: the declaration cannot say that the
+// recorded ticks are every tick of the run, or that the stage's spans do not
+// overlap when a run revisits one. The probe reports what it can see.
+data StageRun {
+    attribute runId type std.identifier required immutable
+    attribute stage type bear.stage_id required
+    attribute firstTick type std.integer required
+    attribute lastTick type std.integer
+}
+
+capability bear.run.enter_stage {
+    input stage bear.stage_run
+    output bear.stage_run
+}
