@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/ir"
 )
 
 // TestDialogueChannelIsAConsumerOfTheContract fixes the rule that a dialogue
@@ -360,4 +362,81 @@ func TestTheHTTPChannelPointsAtTheDerivedAPISchemas(t *testing.T) {
 	if api.Effect != "read-only" {
 		t.Fatalf("operation-api effect=%q", api.Effect)
 	}
+}
+
+// TestDialogueChannelCarriesTheCapabilityParameterNames fixes the gap a caller
+// hits when it hands a collected slot value to the CLI. The slot is named after
+// the ATTRIBUTE (`order_id`); `tei view -input` names the CAPABILITY's parameter
+// (`order`). A command pattern declares the binding between them, and a real
+// workspace in this repository binds a different name:
+//
+//	examples/xtea-lowcode/.../patterns/order-record.tei
+//	  input order sales.order.order_id
+//
+// So the channel carries the differing pairs instead of assuming the names are
+// equal. A parameter named exactly like the attribute is omitted, because an
+// empty map means "the names are the same" — which is the measured common case.
+func TestDialogueChannelCarriesTheCapabilityParameterNames(t *testing.T) {
+	world := dialogueBoundCommandWorld()
+	channel, err := BuildDialogueChannel(world, "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	if channel.Binding == "" {
+		t.Fatalf("the fixture lost its bound capability: %+v", channel)
+	}
+	// The differing pair is carried under the slot name.
+	if got := channel.ParameterNames["customer_id"]; got != "customer" {
+		t.Fatalf("customer_id -> %q, want customer (map=%v)", got, channel.ParameterNames)
+	}
+	// The agreeing pair is not carried: the map stays quiet when the names agree.
+	if got, has := channel.ParameterNames["name"]; has {
+		t.Fatalf("name is carried as %q even though the names agree", got)
+	}
+	// Every carried key must be a slot of this channel, so a caller cannot
+	// translate a name the channel never asks for.
+	slots := map[string]bool{}
+	for _, slot := range channel.Slots {
+		slots[slot.Name] = true
+	}
+	for slotName := range channel.ParameterNames {
+		if !slots[slotName] {
+			t.Fatalf("parameter map names %q, which is not a slot of %s", slotName, channel.Operation)
+		}
+	}
+}
+
+// TestDialogueChannelOmitsTheParameterMapWhenNamesAgree fixes the quiet side: a
+// capability with no command binding, or one whose parameters are named like
+// their attributes, carries no map rather than a map full of identity pairs.
+func TestDialogueChannelOmitsTheParameterMapWhenNamesAgree(t *testing.T) {
+	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	if err != nil {
+		t.Fatalf("build the dialogue channel: %v", err)
+	}
+	if channel.ParameterNames != nil {
+		t.Fatalf("a fixture with no command binding carries a parameter map: %v", channel.ParameterNames)
+	}
+}
+
+// dialogueBoundCommandWorld is contractWorld plus a record pattern whose command
+// binds the capability parameter `customer` to the attribute
+// `sales.customer.customer_id`, and `name` to the attribute of the same name.
+func dialogueBoundCommandWorld() ir.World {
+	world := contractWorld()
+	world.Applications[0].Patterns = []application.Pattern{{
+		ID:   "app.customer_record",
+		Kind: application.PatternRecord,
+		Data: "sales.customer",
+		Interaction: &application.Interaction{
+			Commands: []application.InteractionCommand{{
+				Capability: "sales.customer.register",
+				Inputs: []application.CommandInputBinding{
+					{Name: "customer", Attribute: "sales.customer.customer_id"},
+					{Name: "name", Attribute: "sales.customer.name"},
+				},
+			}},
+		},
+	}}
+	return world
 }
