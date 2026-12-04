@@ -949,3 +949,58 @@ sales.rate	unique	semantic/sales/decisions.tei.md
 2. **実PostgreSQLのCI経路**：`TEI_VIEW_PG_DSN` のスイートから決定表を起動し、行ごとの答えを独立Expectedと照合する。
 3. **`tei view` への行ごとの答え**：既存の行別表示へ決定の答えを並べる。
 4. **hit policy の追加**：必要が実証された場合だけ。
+## 56. 決定表を業務専門家が共有できる一枚のページにする（2026-12-04、試験だけ）
+
+第54節の一覧は端末で読む形だった。同じ内容を**そのまま配れるMarkdownのページ**として出す `tei decisions -format markdown` を足した。**状態は「試験だけ」**。
+
+### 56.1 何を出すか
+
+```markdown
+# sales.rate
+
+- 定義: `semantic/sales/decisions.tei.md`
+- 一致方針: `unique`（一つの記録に当たる行はちょうど一つ）
+
+## 読む値
+
+| 入力 | 型 |
+| --- | --- |
+| member_class | text |
+| purchase_amount | number |
+
+## 判定表
+
+| 行 | member_class | purchase_amount | 答え |
+| --- | --- | --- | --- |
+| 1 | member_class "standard" | purchase_amount 0 ..< 10000 | 0 |
+| 2 | member_class "standard" | purchase_amount 10000 .. | 5 |
+| 3 | member_class "premium" | purchase_amount 0 .. | 10 |
+
+## 検査結果
+...
+```
+
+- 表そのもの（入力・行・答え）と、解析の結果を一枚にまとめる。条件セルは表の書き方のまま（`purchase_amount 0 ..< 10000`）。
+- 指摘には**反例の記録**（`member_class = "standard", purchase_amount = 4500`）と関係する行を添える。
+- 指摘が無いときは「証明できた重複も漏れもありません」と書き、**続けて「これは表が正しいという意味ではありません」**と書く。解析が見ていない範囲（実DBの行、他の規則との一致、Ownerの受理）を同じ段落で名指す。
+- 解析が決められないときは「この解析では決められない」の節を出す。黙って何も書かない、をしない。
+- ページは投影であって正本ではない。ページを編集しても決定は変わらない（Sourceだけが決定を書く場所）。試験でSourceのbyte不変を固定した。
+
+### 56.2 固定した独立Expected
+
+`internal/workspace/decision_report_test.go` と `cmd/tei/cli_decisions_test.go`。期待値は表と解析から手で書き、レンダラの出力を読み返していない。
+
+| 確かめたこと | 期待 |
+| --- | --- |
+| 表のページ | 演算子・Source・一致方針・入力・全行・全答えを含む |
+| 重複のある表 | 見出し・メッセージ・反例・関係する行を含む |
+| 指摘の無い表 | 「証明できた重複も漏れもありません」と「表が正しいという意味ではありません」を併記 |
+| 決められない表 | 「この解析では決められない」を出す |
+| ページの生成 | Sourceのbyteが変わらない |
+| 複数の決定 | 各決定に一枚ずつ、Loadの順 |
+
+### 56.3 主張しないこと
+
+- ページは業務の答えを受理したものではない。Ownerの受理、実DBの行への適用、生成Goへの投影は別資格。
+- ページの見た目（レイアウト・強調）は意味ではない。強調を変えても決定は変わらない。
+- 実DBの取得範囲・RLS・未取得は、この解析の対象外（第52節）。
