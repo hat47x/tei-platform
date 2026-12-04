@@ -50,8 +50,13 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ExecuteCommandWithPeriods":        "reference command",
 		"ExecuteCommandWithPolicy":         "reference command; client allowed list is not Host grant",
 		"ExecuteCommandWithReferenceStore": "reference command with memory effect",
-		"OpenShoDocument":                  "external child process / file path",
-		"ResumeShoDocument":                "external child process / file path",
+		// ExecuteDerivedOperation runs a DERIVED write against a real database,
+		// not the in-memory reference executor. It is the first entrance here that
+		// can change durable data, so it is classified apart from the reference
+		// commands above.
+		"ExecuteDerivedOperation": "derived write against a composed execution service",
+		"OpenShoDocument":         "external child process / file path",
+		"ResumeShoDocument":       "external child process / file path",
 	}
 	found := map[string]bool{}
 	// Reflection inspects the effective Go method set, including methods

@@ -47,6 +47,9 @@ var unreachableExports = map[string]string{
 	// The claim vocabularies are read accessors too.
 	"ClaimConflictKinds": "a read accessor for the claim conflict vocabulary; called by the package tests only",
 	"ClaimStatuses":      "a read accessor for the claim status vocabulary; called by the package tests only",
+	// The history event vocabulary is a closed set too; the package test
+	// reads the set to prove it is closed and that the accessor copies it.
+	"HistoryEventKinds": "a read accessor for the history event vocabulary; called by the package tests only",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

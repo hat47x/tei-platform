@@ -180,3 +180,31 @@ func TestDialogueSessionCommandLineIsEmptyUntilComplete(t *testing.T) {
 		t.Fatalf("a partial session renders a command line: %q", line)
 	}
 }
+
+// TestDialogueSessionDoesNotConfirmAnOperationWithNoInput fixes the nonsense a
+// listener would hear: a list takes no value, so "入力した条件で読み取ります" asks
+// about input that was never given. The session reports the operation as ready
+// instead of a confirmation turn whose premise is false.
+func TestDialogueSessionDoesNotConfirmAnOperationWithNoInput(t *testing.T) {
+	session, err := StartDialogueSession(contractWorld(), "app", "app.list.sales.customer", "natural-language")
+	if err != nil {
+		t.Fatalf("start the session: %v", err)
+	}
+	if !session.Complete() {
+		t.Fatalf("a list with no slots is not complete: remaining=%v", session.Remaining)
+	}
+	if session.Next != nil {
+		t.Fatalf("a list with no input produced a turn: %+v", session.Next)
+	}
+	if len(session.Inputs) != 0 {
+		t.Fatalf("a list with no input produced inputs: %v", session.Inputs)
+	}
+	// A read DOES take a key, so it keeps its confirmation turn.
+	read, err := StartDialogueSession(contractWorld(), "app", "app.read.sales.customer", "natural-language")
+	if err != nil {
+		t.Fatalf("start the read session: %v", err)
+	}
+	if read.Next == nil || read.Next.Kind != dialogueTurnAsk {
+		t.Fatalf("a read does not ask for its key: %+v", read.Next)
+	}
+}
