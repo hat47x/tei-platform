@@ -266,7 +266,7 @@ func TestPluginPackageMaterializeCLI(t *testing.T) {
 	stdout, _ = run(2, "plugin-package-materialize",
 		"-build-intent", intentPath, "-build-catalog", filepath.Join(root, "absent.json"), "-out", outPath)
 	envelope, _ = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing catalog: %+v", envelope)
 	}
 
