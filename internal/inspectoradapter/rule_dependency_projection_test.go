@@ -162,3 +162,56 @@ func TestRuleDependencyProjectionDoesNotInferCurrentSourceQualification(t *testi
 		t.Fatalf("qualified implementation did not retain the current projection: %+v %+v", again, failure)
 	}
 }
+
+func TestReadRuleDependencyProjectionRejectsInconsistentSnapshot(t *testing.T) {
+	root := filepath.Join("..", "..", "reference", "workspace")
+	id := core.CanonicalID("sales.order.lines.line_number_unique")
+	host, err := NewLocalInspectorHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := host.BindRuleDependencies(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := reader.Read(id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := baseline.Inspection.SnapshotFingerprint
+	if expected == "" {
+		t.Fatal("missing baseline snapshot")
+	}
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{"empty", ""},
+		{"malformed", "PRIVATE_SENTINEL"},
+		{"different canonical", operations.InspectionSnapshotFingerprint("different-world", "different-index")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.value == expected {
+				t.Fatal("mutation did not change the snapshot")
+			}
+			for _, requested := range []string{"", expected} {
+				calls := 0
+				forged := projectionTestReader(func(got core.CanonicalID, snapshot string) (operations.RuleDependencyInspection, error) {
+					calls++
+					if got != id || snapshot != requested {
+						t.Fatal("consumer changed the request")
+					}
+					value := baseline
+					value.Inspection.SnapshotFingerprint = tc.value
+					return value, nil
+				})
+				value, failure := ReadRuleDependencyProjection(forged, id, requested)
+				if calls != 1 || value != nil || failure == nil ||
+					failure.Code != "INSPECTION_PROVIDER_INVALID" ||
+					failure.Message != "rule dependency service returned an inconsistent projection" {
+					t.Fatalf("inconsistent snapshot admitted: calls=%d value=%+v failure=%+v", calls, value, failure)
+				}
+			}
+		})
+	}
+}
