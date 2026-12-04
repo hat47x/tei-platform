@@ -87,7 +87,6 @@ var selfModelTypes = map[string]any{
 	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
-	"CRUDGap":                        threeelement.CRUDGap{},
 	"Obligation":                     threeelement.Obligation{},
 	"ObligationReport":               threeelement.ObligationReport{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
