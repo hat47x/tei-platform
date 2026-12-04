@@ -19,34 +19,34 @@ const CatalogSearchSchemaVersion = "tei.plugin-catalog.search/v0"
 // picks a provider and never claims a candidate is usable in any environment.
 type CatalogSearchInput struct {
 	// ID matches a plugin id by exact equality when set.
-	ID string
+	ID string `json:"id,omitempty"`
 	// Version matches an exact version when set.
-	Version string
+	Version string `json:"version,omitempty"`
 	// CompatibleMajor matches plugins whose major equals this value.
-	CompatibleMajor int
+	CompatibleMajor int `json:"compatibleMajor,omitempty"`
 	// CapabilityKind matches plugins that declare at least one capability of
 	// this kind.
-	CapabilityKind string
+	CapabilityKind string `json:"capabilityKind,omitempty"`
 	// CapabilityID matches plugins that declare at least one capability with
 	// this id.
-	CapabilityID string
+	CapabilityID string `json:"capabilityId,omitempty"`
 	// Feature matches plugins that declare this environment feature.
-	Feature string
+	Feature string `json:"feature,omitempty"`
 	// DatabaseProvider matches plugins that declare this database provider.
-	DatabaseProvider string
+	DatabaseProvider string `json:"databaseProvider,omitempty"`
 	// PermissionKind matches plugins that declare at least one permission of
 	// this kind.
-	PermissionKind string
+	PermissionKind string `json:"permissionKind,omitempty"`
 	// Runtime matches an exact runtime kind.
-	Runtime string
+	Runtime string `json:"runtime,omitempty"`
 	// RequiresPlugin matches plugins that declare a dependency on this id.
-	RequiresPlugin string
+	RequiresPlugin string `json:"requiresPlugin,omitempty"`
 	// Text is a case-insensitive substring match over the plugin id and the
 	// declared capability ids. It is a convenience for a human reader, not a
 	// replacement for the typed selectors above.
-	Text string
+	Text string `json:"text,omitempty"`
 	// Limit caps the number of returned entries. Zero means no cap.
-	Limit int
+	Limit int `json:"limit,omitempty"`
 }
 
 // CatalogSearchEntry is one declared plugin, projected for a reader who is
@@ -117,6 +117,11 @@ func SearchCatalog(catalog Catalog, in CatalogSearchInput) CatalogSearch {
 			continue
 		}
 		matched = append(matched, projectCatalogEntry(definition))
+	}
+	// A nil slice marshals to `null`, which a caller reading `matches[]` cannot
+	// tell apart from a missing field. An empty result must be an empty array.
+	if matched == nil {
+		matched = []CatalogSearchEntry{}
 	}
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].ID != matched[j].ID {
