@@ -439,14 +439,14 @@ go run ./examples/runtime-reattach
 
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
-| `validate` | `-model` | 構造診断・`unusedData`・`notCovered`・`notCoveredReasons` |
+| `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
 | `crud` | `-model` | 宣言と派生から導いた CRUD 表 |
 | `crud-snapshot` | `-model` | CRUD 表と、その元宣言を同じスナップショットから |
 | `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
-| `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（両方向） |
-| `merge` | `-base` `-ours` `-theirs` | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す） |
+| `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（`references`／`referenced-by` の両方向）。**宣言された参照を1段だけ返し、推移閉包ではない**。**辺はEffectの見積もりではなく、「その編集が何を壊すか」も言わない**。対象外は `notCovered`（`transitive-dependencies`・`runtime-consumers`・`source-references`・`owner-acceptance`） |
+| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否） |
 | `history` | `-model`（並べた順に版） | 要素識別子ごとの変更履歴（版間の追加・削除・変更） |
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |

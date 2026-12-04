@@ -48,6 +48,14 @@ type recipesReport struct {
 		Subject     string `json:"subject"`
 		Reason      string `json:"reason"`
 		Detail      string `json:"detail"`
+		Next        *struct {
+			Kind     string   `json:"kind"`
+			Subject  string   `json:"subject"`
+			Elements []string `json:"elements"`
+			Where    string   `json:"where"`
+			Detail   string   `json:"detail"`
+			Basis    string   `json:"basis"`
+		} `json:"next"`
 	} `json:"unreached"`
 	Summary struct {
 		Compositions int `json:"compositions"`
@@ -227,6 +235,16 @@ func TestRecipesCommand(t *testing.T) {
 		}
 		if report.Summary.Unreached != 1 || report.Summary.Compositions != 0 {
 			t.Fatalf("summary = %+v", report.Summary)
+		}
+		// The diagnosis is paired with the one declaration that would clear it,
+		// derived from declarations already in the Workspace: master_data already
+		// declares the customer namespace, so the proposal names it rather than
+		// inventing a database.
+		if got.Next == nil {
+			t.Fatalf("unreached = %+v, want a next declaration", got)
+		}
+		if got.Next.Kind != "persistence" || got.Next.Subject != "customer.customer" || got.Next.Where != "master_data" {
+			t.Fatalf("next = %+v, want a persistence mapping for customer.customer in master_data", got.Next)
 		}
 	})
 

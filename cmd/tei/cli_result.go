@@ -93,6 +93,9 @@ const (
 	resultModeAdoptionTables    = "tables"
 	resultModeAdoptionRelations = "relations"
 	resultModeAdoptionStages    = "stages"
+	resultModeAdoptionProgress  = "progress"
+	resultModeAdoptionActions   = "next-actions"
+	resultModeAdoptionOverview  = "overview"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
@@ -106,11 +109,14 @@ func isResultEnvelopeCommand(command string) bool {
 	switch command {
 	case "workspace-files", "source-index", "requirements",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch", "run-plan",
+		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
+		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
+		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
-		"rea-evidence", "recipes", "adoption-plan":
+		"rea-evidence", "recipes", "adoption-plan", "graph",
+		"settings-sheets":
 		return true
 	}
 	return false

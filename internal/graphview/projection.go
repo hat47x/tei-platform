@@ -528,8 +528,28 @@ func mostCommonRelation(edges []modelref.Edge, shown map[modelref.Key]string, sh
 	return best
 }
 
+// Figures is the closed set of figures, advertised so a caller can list them
+// instead of keeping a second copy. A new figure must be added here and to
+// validFigure together; a test keeps the two in agreement.
+var Figures = []Figure{FigureNetwork, FigureHierarchy, FigureMatrix, FigureTable, FigureSequence}
+
+// ValidFigure reports whether a figure is in the closed set. A CLI or a Host
+// adapter must check this before reading a Workspace, so an unknown figure is
+// an argument error rather than a load failure.
+func ValidFigure(figure Figure) bool { return validFigure(figure) == nil }
+
+// FigureNames returns the figure names as strings, for a usage line or an
+// argument error. The order is the order of Figures.
+func FigureNames() []string {
+	names := make([]string, 0, len(Figures))
+	for _, figure := range Figures {
+		names = append(names, string(figure))
+	}
+	return names
+}
+
 func validFigure(figure Figure) error {
-	for _, known := range []Figure{FigureNetwork, FigureHierarchy, FigureMatrix, FigureTable, FigureSequence} {
+	for _, known := range Figures {
 		if figure == known {
 			return nil
 		}

@@ -40,8 +40,79 @@ type StageEntry struct {
 	// Gate is what must be observed before NextStage can be entered. It is a
 	// required-evidence sentence, not a pass.
 	Gate string `json:"gate,omitempty"`
+	// GateKind names the gate in a closed vocabulary, so a caller can test which
+	// gate an entry is waiting on instead of matching prose.
+	//
+	// An entry that names a NextStage is waiting on its gate by construction: if
+	// the gate were satisfied the object would already be in the next stage. So
+	// this report does not carry a "gate met" boolean, which would always be
+	// false and would invite a reader to treat it as a check that ran. What a
+	// caller actually needs is whether re-reading the database could ever help,
+	// which is GateNeedsOwnerDecision below.
+	GateKind GateKind `json:"gateKind,omitempty"`
+	// GateNeedsOwnerDecision is true when no catalog read can satisfy this gate.
+	// A caller that sees it should stop re-reading and ask the Owner, because the
+	// gate is a decision rather than an observation.
+	GateNeedsOwnerDecision bool `json:"gateNeedsOwnerDecision"`
 	// Reasons explains the stage in the order it was decided.
 	Reasons []string `json:"reasons"`
+}
+
+// GateKind is the closed set of things that must be observed before an object
+// can leave its current stage. It is a name, not a promise: an entry carries the
+// kind so a caller can ask a specific question, and GateNeedsOwnerDecision says
+// whether re-reading could ever answer it.
+type GateKind string
+
+const (
+	// GateAcceptedDataAndMapping: an accepted Data and a Persistence Mapping
+	// must both exist.
+	GateAcceptedDataAndMapping GateKind = "accepted-data-and-mapping"
+	// GateColumnsReconciled: the declared and observed columns must agree.
+	GateColumnsReconciled GateKind = "columns-reconciled"
+	// GateAcceptedBusinessKey: the Owner must name a business key.
+	GateAcceptedBusinessKey GateKind = "accepted-business-key"
+	// GateAcceptedRelationAndStorage: an accepted Relation and its relation
+	// storage must both exist.
+	GateAcceptedRelationAndStorage GateKind = "accepted-relation-and-storage"
+	// GateAcceptedRelationDeclared: an accepted Data must declare the Relation.
+	GateAcceptedRelationDeclared GateKind = "accepted-relation-declared"
+	// GateRelationStored: the Mapping must store the relation.
+	GateRelationStored GateKind = "relation-stored"
+)
+
+// gatesRequiringAnOwnerDecision reports whether only an Owner decision can
+// satisfy a gate, so that re-reading the database will never close it.
+//
+// Only GateAcceptedBusinessKey qualifies: it asks whether a structural candidate
+// is the business key, which is a decision about meaning. The other gates are
+// all answerable by observation — writing a Mapping or relation storage, fixing
+// a declaration that drifted, or declaring a Relation all change what the next
+// read sees. A caller that re-reads after those gates can therefore advance,
+// which is why this predicate is not "everything still waiting".
+func gatesRequiringAnOwnerDecision(kind GateKind) bool {
+	return kind == GateAcceptedBusinessKey
+}
+
+// GateKinds lists every gate in report order, so a consumer can enumerate the
+// vocabulary without hard-coding it.
+func GateKinds() []GateKind {
+	return []GateKind{
+		GateAcceptedDataAndMapping,
+		GateColumnsReconciled,
+		GateAcceptedBusinessKey,
+		GateAcceptedRelationAndStorage,
+		GateAcceptedRelationDeclared,
+		GateRelationStored,
+	}
+}
+
+// GateNeedsAnOwnerDecision reports whether only an Owner decision can satisfy
+// the gate. It is the exported form of the rule this report applies, so a caller
+// can ask the same question about a gate it received instead of duplicating the
+// judgement.
+func GateNeedsAnOwnerDecision(kind GateKind) bool {
+	return gatesRequiringAnOwnerDecision(kind)
 }
 
 // StageTotals counts entries per stage. The counts sum to Entries.
@@ -60,6 +131,9 @@ type StageReport struct {
 	SchemaVersion string           `json:"schemaVersion"`
 	Effect        string           `json:"effect"`
 	Database      core.CanonicalID `json:"database"`
+	// ObservedFingerprint is the catalog read this report was computed from, so a
+	// before/after comparison can say which two observations it answers for.
+	ObservedFingerprint string `json:"observedFingerprint,omitempty"`
 	// Entries covers every table and every foreign key in the observation, so a
 	// caller can see the whole existing system in one list.
 	Entries []StageEntry `json:"entries"`
@@ -137,12 +211,13 @@ func BuildStages(w ir.World, observed physical.SchemaSnapshot) StageReport {
 	relations := BuildRelations(w, observed)
 
 	out := StageReport{
-		SchemaVersion:   StageSchemaVersion,
-		Effect:          "read-only",
-		Database:        tables.Database,
-		Entries:         []StageEntry{},
-		StageMeaning:    append([]StageMeaning(nil), stageMeanings...),
-		AuthorityLimits: append([]string(nil), stageAuthorityLimits...),
+		SchemaVersion:       StageSchemaVersion,
+		Effect:              "read-only",
+		Database:            tables.Database,
+		ObservedFingerprint: tables.ObservedFingerprint,
+		Entries:             []StageEntry{},
+		StageMeaning:        append([]StageMeaning(nil), stageMeanings...),
+		AuthorityLimits:     append([]string(nil), stageAuthorityLimits...),
 	}
 	for _, row := range tables.Tables {
 		out.Entries = append(out.Entries, stageForTable(row))
@@ -180,11 +255,15 @@ func stageForTable(row TableAdoption) StageEntry {
 		entry.Stage = releaseplan.PhaseExpand
 		entry.NextStage = releaseplan.PhasePopulate
 		entry.Gate = "an accepted Data and a Persistence Mapping must exist before this table leaves expand"
+		entry.GateKind = GateAcceptedDataAndMapping
+		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
 		entry.Reasons = append(entry.Reasons, "nothing-accepted-claims-this-table")
 	case CoverageMappedWithDrift:
 		entry.Stage = releaseplan.PhaseTransition
 		entry.NextStage = releaseplan.PhaseContract
 		entry.Gate = "the declared and observed columns must be reconciled and the mapping re-read before this table leaves transition"
+		entry.GateKind = GateColumnsReconciled
+		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
 		entry.Reasons = append(entry.Reasons, "declared-and-observed-columns-disagree")
 	case CoverageUnexplained:
 		entry.Stage = releaseplan.PhaseVerify
@@ -194,6 +273,9 @@ func stageForTable(row TableAdoption) StageEntry {
 			entry.Stage = releaseplan.PhasePopulate
 			entry.NextStage = releaseplan.PhaseContract
 			entry.Gate = "the Owner must name a business key before this table leaves populate"
+			entry.GateKind = GateAcceptedBusinessKey
+			entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
+			// No catalog read can satisfy this gate; only an Owner decision can.
 			entry.Reasons = append(entry.Reasons, "mapping-complete-but-no-accepted-business-key")
 			return entry
 		}
@@ -216,16 +298,22 @@ func stageForRelation(row RelationAdoption) StageEntry {
 		entry.Stage = releaseplan.PhaseExpand
 		entry.NextStage = releaseplan.PhasePopulate
 		entry.Gate = "an accepted Relation and its relation storage must exist before this relation leaves expand"
+		entry.GateKind = GateAcceptedRelationAndStorage
+		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
 		entry.Reasons = append(entry.Reasons, "physical-foreign-key-only")
 	case RelationStoredNotAccepted:
 		entry.Stage = releaseplan.PhasePopulate
 		entry.NextStage = releaseplan.PhaseContract
 		entry.Gate = "an accepted Data must declare this relation before it leaves populate"
+		entry.GateKind = GateAcceptedRelationDeclared
+		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
 		entry.Reasons = append(entry.Reasons, "stored-but-not-declared")
 	case RelationAcceptedNotStored:
 		entry.Stage = releaseplan.PhasePopulate
 		entry.NextStage = releaseplan.PhaseContract
 		entry.Gate = "the mapping must store the relation before it leaves populate"
+		entry.GateKind = GateRelationStored
+		entry.GateNeedsOwnerDecision = gatesRequiringAnOwnerDecision(entry.GateKind)
 		entry.Reasons = append(entry.Reasons, "declared-but-not-stored")
 	case RelationUnexplained:
 		entry.Stage = releaseplan.PhaseVerify

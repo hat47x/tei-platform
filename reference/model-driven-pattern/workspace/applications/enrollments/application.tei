@@ -1,0 +1,13 @@
+application enrollments {
+    uses semantic school
+    uses validation school.enrollment.grade_positive
+    uses validation school.enrollment.grades.unique
+
+    database school {
+        target school_core
+        access read-write
+        requires {
+            contract school_core.course ^1
+        }
+    }
+}

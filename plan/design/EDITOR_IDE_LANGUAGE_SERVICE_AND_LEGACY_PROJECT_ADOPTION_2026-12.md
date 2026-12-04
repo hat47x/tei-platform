@@ -1,4 +1,14 @@
 # 既存開発環境への統合：言語サービス・デバッグ・既存Java/C#プロジェクトへの導入
+- [`reference/tei-vscode-lsp-client/`](../../reference/tei-vscode-lsp-client/README.md) E1のVS Codeクライアント
+- [`internal/executionobservation/`](../../internal/executionobservation/README.md) D0の読取り専用投影
+- **動く（E1、診断のみ）**：`reference/tei-vscode-lsp-client/`について、`run-in-editor.mjs`が`@vscode/test-electron`で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、`vscode.languages.getDiagnostics`で**エディタが実際に保持している診断**を読む。実測は`diagnostics=1 code=PARSE_ERROR range=5:0-5:8`で、**TEIサーバの診断が実エディタの診断コレクションに入っている**ことをエディタのAPIで確かめた。入力には意図的なパースエラーを入れてあり、診断0件では通らない。補助として`e1_activation_check.py`（エディタのログで`activationEvent: 'onLanguage:tei'`を確認）と`e1_editor_check.py`（解決コマンドの応答）も残している。
+- **この一連の検査が実際に見つけて直したもの**：`go run ./tools/...`のcwd誤り（Workspaceを渡すと起動しない）、エージェント環境由来の`ELECTRON_RUN_AS_NODE`でVS CodeがNodeとして起動してしまうこと、`@vscode/test-electron`が自前の user-data を使うため`settings.json`が読まれないこと、`vscode-languageclient` v12がVS Code ^1.91.0を要求すること。**「コマンド文字列がそれらしい」「拡張が受け付けられた」だけでは、いずれも見えなかった。**
+- **未実装**：E1の残り（definition等の他能力を実エディタで読むこと、描画の見た目、Eclipse LSP4E、UTF-16クライアントとの整合）・E2・E3の委譲と生成・C#。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
+
+E1の次の一歩は、**診断以外の能力を同じ実エディタで読むこと**である。いま実エディタで確かめたのは診断だけで、definition・references・documentSymbol・補完はサーバ単体の試験までである。同じ`run-in-editor.mjs`の枠組みで`vscode.commands.executeCommand("vscode.executeDefinitionProvider", ...)`を呼べば、エディタ経由の定義移動を同じ形で確かめられる。
+
+D0の次の一歩は、**Stepで読んだ値を観測に載せること**である。いまは「どのStepが完走したか」までで、「そのStepがどの値を読み、どう判定したか」は返さない。ただし`execution.RunPlan`には製品側の呼出し元がまだ無く、値を載せても合成試験だけになる。先に実呼出し元を作るか、既に実入力を持つ経路へ観測を接続するかを選ぶ必要がある。
+# 既存開発環境への統合：言語サービス・デバッグ・既存Java/C#プロジェクトへの導入
 
 - **文書の役割**：設計本文。複数の課題にまたがる「既存の開発環境（Eclipse・VS Code 等）へTEIを統合する」ための段階構成、各段階の受入条件、現在地をまとめる。
 - **正本との関係**：作業の進行と完了条件はGitHubの課題、採用した設計判断はADR、現在の実装状況は[実装状況](../../docs/status.md)が正本。本文書はそれらを一つにまとめた設計本文であり、課題・ADR・実装状況の代わりにはならない。本文書の記述だけで新しい受理・権限・製品資格を発行しない。
@@ -25,7 +35,7 @@ TEIは独自の常駐Hostを必須にしない。設計判断[ADR-0048](../adr/0
 | 段階 | 内容 | 状態 | 受入の要旨 |
 | --- | --- | --- | --- |
 | **E0** 読み取り専用の言語サービス | 保存済みWorkspaceを読み、診断・definition・references・documentSymbol・hover・補完をLSPで返す参照Adapter | **動く**（参照Adapter。`tools/reference-lsp-readonly-adapter/`） | 実プロセスとのstdioハンドシェイクで診断と定義位置が返ること。CLIと同じ操作を呼び、第二の解釈を持たないこと |
-| **E1** 実IDEでの接続確認 | E0を一つの実クライアント（VS Code拡張、またはEclipse LSP4E）から起動し、同じ対象で同じ診断・定義を読む | **未実装** | 実クライアントの実画面で、CLIと同値の診断・定義が出ること。クライアント名・版・設定を記録する |
+| **E1** 実IDEでの接続確認 | E0を一つの実クライアント（VS Code拡張、またはEclipse LSP4E）から起動し、同じ対象で同じ診断・定義を読む | **動く（VS Code、診断のみ）**。`reference/tei-vscode-lsp-client/`について、`@vscode/test-electron`で**本物のVS Codeの拡張ホスト内で試験を走らせ**、`vscode.languages.getDiagnostics`が**エディタの保持する診断**を返すことを確認した（`diagnostics=1 code=PARSE_ERROR range=5:0-5:8`）。**definition等の他能力と、描画の見た目は未確認** | 実クライアントの実画面で、CLIと同値の診断・定義が出ること。クライアント名・版・設定を記録する |
 | **E2** 変更提案の編集入口への接続 | 一件の論理識別子について参照集合・変更候補・影響を返し、適用は既存のSource編集・共有受理へ渡す | **未実装**（設計は[#3788](https://github.com/hat47x/tei-platform/issues/3788)のED-01〜09） | 参照集合を確定できないとき停止すること。適用範囲と復旧方法が分かること。改名の応答を受理済みSource変更と同一視しないこと |
 | **E3** 既存Java/C#プロジェクトへの導入 | 既存資産の隣にTEIのSourceを置き、段階的に意味へ写像する | **一部動く（Java併存のみ）**。`examples/legacy-java-adoption/`が、既存Javaコードを変更せずにTEIの検査とJavaの判定が一致することを実行で確かめる。委譲・生成・C#は未実装 | 既存ビルドを壊さずに併存できること。写像していない範囲を「未対応」として示すこと |
 | **D0** 実行観測のデバッグ相当 | Scenario実行の途中状態（どのStepの、どの規則が、どの値で、どう判定したか）を読む | **一部動く**（実行記録の読取り専用投影 `internal/executionobservation/`。停止・再開、値と規則の観測は未実装） | ブレークポイント相当は「そのStepで止める」ではなく「そのStepの観測を読む」として実装すること。実DBの状態を変更して止める機構は別の受入 |
@@ -144,11 +154,13 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 - **動く**：E0の参照Adapter（診断・definition・references・documentSymbol・hover・補完、stdio、起動時Workspace固定）。E3のJava併存例（`examples/legacy-java-adoption/`）。
 - **試験だけ**：E0の各能力は上の受入1〜7をテストと実プロセスで確認済み。ただし実IDE・UTF-16クライアント・複数Workspaceは未検証。Java併存例はjavac/javaが使える環境でのみ実行され、.NET SDKの無いこの環境ではC#側を確かめていない。
 - **一部動く（D0）**：`internal/executionobservation/`が、既存の実行記録（`internal/runlog`）を読み取り専用で投影する。Runごとの最新試行・完走したStep・全試行の履歴と、`running`／`completed`／`blocked`／`failed`の区別を返す。**`blocked`を失敗と混同しない。** 記録が無いことと読めていないことを`Complete`で区別する。
-- **未実装**：E1・E2・E3の委譲と生成・C#。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
+- **動く（E1、診断のみ）**：`reference/tei-vscode-lsp-client/`について、`run-in-editor.mjs`が`@vscode/test-electron`で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、`vscode.languages.getDiagnostics`で**エディタが実際に保持している診断**を読む。実測は`diagnostics=1 code=PARSE_ERROR range=5:0-5:8`で、**TEIサーバの診断が実エディタの診断コレクションに入っている**ことをエディタのAPIで確かめた。入力には意図的なパースエラーを入れてあり、診断0件では通らない。補助として`e1_activation_check.py`（エディタのログで起動を確認）と`e1_editor_check.py`（解決コマンドの応答）も残している。
+- **この一連の検査が実際に見つけて直したもの**：`go run ./tools/...`のcwd誤り（Workspaceを渡すと起動しない）、エージェント環境由来の`ELECTRON_RUN_AS_NODE`でVS CodeがNodeとして起動してしまうこと、`@vscode/test-electron`が自前の user-data を使うため`settings.json`が読まれないこと、`vscode-languageclient` v12がVS Code ^1.91.0を要求すること。**「コマンド文字列がそれらしい」「拡張が受け付けられた」だけでは、いずれも見えなかった。**
+- **未実装**：E1の残り（definition等の他能力を実エディタで読むこと、描画の見た目、Eclipse LSP4E、UTF-16クライアントとの整合）・E2・E3の委譲と生成・C#。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
 
-D0の次の一歩は、**Stepで読んだ値を観測に載せること**である。いまは「どのStepが完走したか」までで、「そのStepがどの値を読み、どう判定したか」は返さない。これはDAPの変数相当にあたり、既存の三値表現（成立・不成立・判定できない、値なし、未読）をそのまま運ぶ形にする。実行を止める機構は、実DBのトランザクションを開いたまま待つ危険があるため、その後でもよい。
+E1の次の一歩は、**診断以外の能力を同じ実エディタで読むこと**である。いま実エディタで確かめたのは診断だけで、definition・references・documentSymbol・補完はサーバ単体の試験までである。同じ`run-in-editor.mjs`の枠組みで`vscode.commands.executeCommand("vscode.executeDefinitionProvider", ...)`を呼べば、エディタ経由の定義移動を同じ形で確かめられる。
 
-次の一歩はE1である。E0の応答を、実在する一つのクライアントから読む。VS Codeを使う場合、`positionEncoding`宣言を尊重する版かどうかを先に確かめ、尊重しない版なら位置のずれをnegative caseとして記録する。
+D0の次の一歩は、**Stepで読んだ値を観測に載せること**である。いまは「どのStepが完走したか」までで、そのStepが読んだ値は返さない。ただし`execution.RunPlan`には製品側の呼出し元がまだ無く、値を載せても合成試験だけになる。先に実呼出し元を作るか、既に実入力を持つ経路へ観測を接続するかを選ぶ必要がある。
 
 ## 7. 関連
 
@@ -163,3 +175,4 @@ D0の次の一歩は、**Stepで読んだ値を観測に載せること**であ�
 - [`tools/reference-lsp-readonly-adapter/`](../../tools/reference-lsp-readonly-adapter/README.md) E0の実装
 - [`examples/legacy-java-adoption/`](../../examples/legacy-java-adoption/README.md) E3のJava併存例
 - [`internal/executionobservation/`](../../internal/executionobservation/README.md) D0の読取り専用投影
+- [`reference/tei-vscode-lsp-client/`](../../reference/tei-vscode-lsp-client/README.md) E1のVS Codeクライアント
