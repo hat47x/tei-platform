@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +139,10 @@ func TestScheduleKeyRefusesAKeyThatIsNoBusinessDate(t *testing.T) {
 
 // TestScheduleKeyRefusesAnAmbiguousBusinessDate is the pair case: two periods
 // claiming the same business date must not resolve to whichever came first.
+//
+// The message must also say the date is claimed twice. Reporting "no declared
+// period has that business date" would send a reader looking for a missing
+// period instead of a conflicting one, and the two answers need different fixes.
 func TestScheduleKeyRefusesAnAmbiguousBusinessDate(t *testing.T) {
 	world := scheduleWorld(0)
 	world.Semantics[0].Periods = append(world.Semantics[0].Periods, semantic.Period{
@@ -147,9 +152,38 @@ func TestScheduleKeyRefusesAnAmbiguousBusinessDate(t *testing.T) {
 		Calendar:     "sales.fiscal",
 	})
 	plan := world.Semantics[0].RunPlans[0]
-	if _, err := execution.ScheduleKey(world, plan,
-		time.Date(2026, time.October, 15, 0, 0, 0, 0, tokyo(t)), nil, tokyo(t)); err == nil {
+	_, err := execution.ScheduleKey(world, plan,
+		time.Date(2026, time.October, 15, 0, 0, 0, 0, tokyo(t)), nil, tokyo(t))
+	if err == nil {
 		t.Fatal("two periods claiming one business date resolved by declaration order")
+	}
+	for _, period := range []string{"sales.month", "sales.half"} {
+		if !strings.Contains(err.Error(), period) {
+			t.Fatalf("the refusal does not name %q, so a reader cannot find the conflict: %v", period, err)
+		}
+	}
+	if strings.Contains(err.Error(), "not the business date of any declared period") {
+		t.Fatalf("a conflict was reported as a missing period: %v", err)
+	}
+}
+
+// TestScheduleKeyNamesAMissingBusinessDate is the other half of that
+// distinction: a key no period governs still says so, rather than borrowing the
+// conflict wording.
+func TestScheduleKeyNamesAMissingBusinessDate(t *testing.T) {
+	world := scheduleWorld(0)
+	plan := semantic.RunPlan{
+		ID:         "sales.monthly_close",
+		Operations: []core.CanonicalID{"sales.close"},
+		Key:        []core.CanonicalID{"sales.order.customer"},
+	}
+	_, err := execution.ScheduleKey(world, plan,
+		time.Date(2026, time.October, 15, 0, 0, 0, 0, tokyo(t)), nil, tokyo(t))
+	if !errors.Is(err, execution.ErrNoScheduleKey) {
+		t.Fatalf("err=%v; want ErrNoScheduleKey", err)
+	}
+	if !strings.Contains(err.Error(), "not the business date of any declared period") {
+		t.Fatalf("a missing period is not reported as missing: %v", err)
 	}
 }
 
