@@ -304,7 +304,6 @@ func TestMathPreviewUTF16ByteRangeRejectsInvalidUTF8(t *testing.T) {
 	}
 }
 
-
 // Editor identity is content identity, not a monotonic edit-session revision.
 // A fresh Load must refuse an older editor buffer after an edit, even if the
 // selected TeX itself has not changed. Restoring A allows a NEW selection;
