@@ -6,7 +6,7 @@
   "publisher": "hat47x",
   "private": true,
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages",
@@ -54,11 +54,14 @@
   },
   "scripts": {
     "compile": "tsc -p .",
-    "test": "node --test extension.test.mjs"
+    "test": "node --test extension.test.mjs",
+    "test:editor": "node run-in-editor.mjs",
+    "test:all": "npm run compile && node --test extension.test.mjs && node run-in-editor.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^3.1.0",
     "typescript": "^5.4.0"
   },
   "dependencies": {

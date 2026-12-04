@@ -595,3 +595,169 @@ func dedupeStrings(values []string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// ApplicationAPISchemaVersion identifies the API-facing projection of a whole
+// application: every operation the standard derivation carries for it, in the
+// same document. It is not a second meaning either — each entry is the same
+// per-operation projection, and the operation set is the surface's.
+const ApplicationAPISchemaVersion = "tei.operations.application-api/v0"
+
+// ApplicationAPI is one application's operations as a single document an
+// integrator can hand to a client generator, plus the gaps the derivation could
+// not express.
+//
+// Two things this document deliberately does NOT do. It does not invent routes:
+// `paths` is empty for the same reason the per-operation document's is, and
+// every operation says so in its own `x-tei-transport`. And it does not
+// renumber the business outcomes into HTTP status codes: an outcome named
+// `conflict` is a business refusal, and a consumer that mapped it to 409 would
+// have invented a transport contract TEI never declared.
+type ApplicationAPI struct {
+	SchemaVersion string        `json:"schemaVersion"`
+	Effect        string        `json:"effect"`
+	OpenAPI       string        `json:"openapi"`
+	Application   string        `json:"application"`
+	Info          APIInfo       `json:"info"`
+	Paths         apiPaths      `json:"paths"`
+	Components    APIComponents `json:"components"`
+	// Operations lists each derived operation's projection, in the surface's
+	// order, so the document and the surface cannot disagree about which
+	// operations exist.
+	Operations []APIOperationEntry `json:"x-tei-operations"`
+	// Gaps carries the surface's own gaps verbatim: an operation that could not
+	// be derived at all is stated here rather than silently missing.
+	Gaps            []SurfaceGap    `json:"x-tei-gaps,omitempty"`
+	Unresolved      []APIUnresolved `json:"unresolved,omitempty"`
+	AuthorityLimits []string        `json:"authorityLimits"`
+}
+
+// APIOperationEntry is one operation inside an application document, with the
+// detail an integrator needs to tell them apart.
+type APIOperationEntry struct {
+	Operation string `json:"operation"`
+	Kind      string `json:"kind"`
+	Target    string `json:"target"`
+	// RequestSchema and ResponseSchema name the component schemas this entry
+	// published, so a reader does not have to reconstruct the naming rule.
+	RequestSchema  string       `json:"requestSchema"`
+	ResponseSchema string       `json:"responseSchema"`
+	Transport      APITransport `json:"x-tei-transport"`
+}
+
+// ApplicationAPIAuthorityLimits is the fixed set of statements this projection
+// makes about its own authority, for the application-level document.
+func ApplicationAPIAuthorityLimits() []string {
+	return []string{
+		"application-api-is-derived-from-the-operation-surface-and-contracts",
+		"openapi-document-is-not-execution-authority",
+		"http-path-and-method-are-not-derived",
+		"document-is-not-a-deployment-or-conformance-claim",
+		"document-is-not-owner-meaning-acceptance",
+		"business-outcomes-are-not-http-status-codes",
+	}
+}
+
+// BuildApplicationAPI derives one application's operations as a single document.
+// The application must declare at least one derived operation: an application
+// with none gets an error, because an empty document would read like "this
+// application exposes nothing" when in fact nothing could be derived.
+func BuildApplicationAPI(world ir.World, applicationID core.CanonicalID) (ApplicationAPI, error) {
+	surface := DeriveOperationSurface(world, string(applicationID))
+	if surface.Application == "" || surface.Application != string(applicationID) {
+		return ApplicationAPI{}, &ValidationFailure{
+			Stage: StageLoad,
+			Err:   fmt.Errorf("application %s is not declared, so no document can be derived for it", applicationID),
+		}
+	}
+	if len(surface.Operations) == 0 {
+		return ApplicationAPI{}, &ValidationFailure{
+			Stage: StageLoad,
+			Err:   fmt.Errorf("application %s derives no operation, so an empty document would read as 'exposes nothing'", applicationID),
+		}
+	}
+
+	out := ApplicationAPI{
+		SchemaVersion: ApplicationAPISchemaVersion,
+		Effect:        "read-only",
+		OpenAPI:       OperationAPIOpenAPIVersion,
+		Application:   string(applicationID),
+		Info: APIInfo{
+			Title:       "operations of " + string(applicationID),
+			Version:     ApplicationAPISchemaVersion,
+			Description: "Derived from the operation surface and one contract per operation. The request and response schemas are derived; the HTTP route is not.",
+			XTeiSource: APISourceShape{
+				ContractSchemaVersion: OperationContractSchemaVersion,
+				SurfaceRule:           operationSurfaceRuleID + "/" + operationSurfaceRuleVersion,
+			},
+		},
+		Components:      APIComponents{Schemas: map[string]any{}},
+		Gaps:            append([]SurfaceGap(nil), surface.Gaps...),
+		AuthorityLimits: ApplicationAPIAuthorityLimits(),
+	}
+
+	for _, operation := range surface.Operations {
+		// Every operation the surface lists is expected to have a contract. A
+		// missing one is stated as a gap, not skipped: a document that silently
+		// omitted it would look complete.
+		doc, err := BuildOperationAPI(world, applicationID, core.CanonicalID(operation.ID))
+		if err != nil {
+			out.Unresolved = append(out.Unresolved, APIUnresolved{
+				Subject: operation.ID,
+				Reason:  "contract-unavailable",
+				Detail:  "the surface lists this operation but no contract could be derived for it, so it has no schema in this document",
+			})
+			continue
+		}
+		for name, schema := range doc.Components.Schemas {
+			if _, exists := out.Components.Schemas[name]; exists {
+				// Two operations publishing one schema name would make one
+				// overwrite the other. Refusing keeps the document's schemas
+				// and the operations that reference them in agreement.
+				return ApplicationAPI{}, fmt.Errorf(
+					"two operations of %s publish the component schema %q; a document cannot hold both",
+					applicationID, name,
+				)
+			}
+			out.Components.Schemas[name] = schema
+		}
+		out.Operations = append(out.Operations, APIOperationEntry{
+			Operation:      doc.Operation,
+			Kind:           doc.XTeiOperation.Kind,
+			Target:         string(doc.XTeiOperation.Target),
+			RequestSchema:  "#/components/schemas/" + doc.Operation + apiRequestSchemaSuffix,
+			ResponseSchema: "#/components/schemas/" + doc.Operation + apiResponseSchemaSuffix,
+			Transport:      doc.XTeiTransport,
+		})
+		out.Unresolved = append(out.Unresolved, doc.Unresolved...)
+	}
+	if len(out.Unresolved) == 0 {
+		out.Unresolved = nil
+	}
+	return out, nil
+}
+
+// ApplicationAPIWorkspace reads a Workspace root and derives one application's
+// document, adding the same fingerprints the other read-only commands publish.
+func ApplicationAPIWorkspace(root, applicationID string) (ApplicationAPI, error) {
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return ApplicationAPI{}, &ValidationFailure{Stage: StageLoad, Err: err}
+	}
+	idx, err := workspace.BuildSourceIndex(root, loaded)
+	if err != nil {
+		return ApplicationAPI{}, &ValidationFailure{Stage: StageSourceIndex, Err: err}
+	}
+	out, err := BuildApplicationAPI(loaded.World, core.MustCanonicalID(applicationID))
+	if err != nil {
+		return ApplicationAPI{}, err
+	}
+	worldFP, _, fpErr := workspaceProjectionFingerprints(loaded.World, idx)
+	if fpErr != nil {
+		return ApplicationAPI{}, fpErr
+	}
+	identity := loaded.Identity()
+	out.Info.XTeiSource.WorldFingerprint = worldFP
+	out.Info.XTeiSource.ModelRevision = sourceindex.ModelRevision(idx)
+	out.Info.XTeiSource.Workspace = &identity
+	return out, nil
+}
