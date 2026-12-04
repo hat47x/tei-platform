@@ -1,0 +1,13 @@
+query stock_list.movements_of_warehouse {
+    input warehouse_id stock.warehouse_id
+    datasource stock
+    sql postgres file "movements-of-warehouse.sql"
+    result {
+        column movement_id -> stock.movement.movement_id
+        column sku -> stock.movement.sku
+        column quantity -> stock.movement.quantity
+        column direction -> stock.movement.direction
+        column moved_on -> stock.movement.moved_on
+        column counted_on -> stock.movement.counted_on
+    }
+}

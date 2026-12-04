@@ -1,0 +1,4 @@
+pattern stock_list.movements browse {
+    data stock.movement
+    query stock_list.movements_of_warehouse
+}
