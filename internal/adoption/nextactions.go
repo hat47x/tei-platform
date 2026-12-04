@@ -206,8 +206,8 @@ func ownerForGate(kind GateKind, aspect, object string) []OwnerHandoff {
 			Prerequisite: &HandoffPrerequisite{
 				Command:          commandKnowledgeContext,
 				Produces:         "-data-design-candidate-fingerprint",
-				Why:              "no CLI command publishes this fingerprint: knowledge-context computes the business-identity candidates but emits only dataDesign.fingerprint, so this handoff cannot be completed from the CLI alone",
-				ReachableFromCLI: false,
+				Why:              "the review command accepts a candidate only by fingerprint; run knowledge-context with -disclose data-design to read the candidate fingerprints and their evidenceRequirementFingerprint",
+				ReachableFromCLI: true,
 			},
 			Followable: false,
 		}}
