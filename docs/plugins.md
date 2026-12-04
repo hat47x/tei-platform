@@ -261,6 +261,41 @@ tei plugin-package-switch \
 
 **切替は、切替の前後で進行中の処理がどちらの版で完了するかを決めません**（#6075）。適用済みの移行を戻せるかも決めません（#6076）。どちらも`switch.notEstablished[]`に載ります。`switchable:true`は「宣言と解決の水準で切替を妨げる事実が見つからなかった」であり、切替を実行した・再起動した・戻せる、のいずれでもありません。
 
+
+### 採用する前に、何が宣言されているかを探す
+
+外部作者のプラグインを含め、どのプラグインが何を宣言しているかを探す入口が`plugin-catalog-search`です。**探すのは宣言であり、その環境で選ばれるかではありません。** 選択は`plugin-resolve`、変更計画は`plugin-plan`の責務のままです。
+
+```bash
+tei plugin-catalog-search -workspace <作業領域>
+tei plugin-catalog-search -workspace <作業領域> -capability-kind database-provider
+tei plugin-catalog-search -workspace <作業領域> -database-provider postgres -runtime builtin
+tei plugin-catalog-search -workspace <作業領域> -requires-plugin tei.database.postgres
+tei plugin-catalog-search -workspace <作業領域> -term executor -catalog-limit 5
+```
+
+選べる条件は次のとおりです。指定した条件はすべて同時に満たすものだけが返ります（和集合ではありません）。
+
+| 条件 | 意味 |
+| --- | --- |
+| `-plugin` | プラグインIDの完全一致 |
+| `-version` | 版の完全一致 |
+| `-capability-kind` / `-capability-id` | その機能種別／IDを宣言している |
+| `-plugin-feature` | その環境機能を宣言している |
+| `-database-provider` | そのDB提供元を宣言している |
+| `-permission-kind` | その種別の権限を宣言している |
+| `-runtime` | その実行方式を宣言している |
+| `-requires-plugin` | そのIDへの依存を宣言している |
+| `-term` | プラグインIDと機能IDに対する大文字小文字を区別しない部分一致 |
+| `-catalog-limit` | 返す件数の上限 |
+
+`matches[]`の各行は`id`・`version`・`runtime`・`artifactBound`・`capabilities[]`・`requires[]`・`external[]`・`permissions[]`・`providesFeatures[]`・`providesDatabaseProviders[]`を持ちます。**宣言を平坦化したもので、受理や選択ではありません。**
+
+`catalog-limit`で切った場合も、`totalMatched`は切る前の一致件数を保ち、`omitted`が返さなかった件数を示します。**頁を全体と読み違えないようにするためです。** 一致0件は成功応答であり、失敗ではありません。Workspaceが動かなかっただけです。
+
+`notEstablished[]`は、この検索が言っていないこと（環境選択・依存解決・提供元の被覆・構築・公開・署名・適合・採用・実行権限・導入）を毎回列挙します。
+
+
 ## 外部で作ったプラグインを渡す・受け取る
 
 TEIの外でプラグインを作る作者と、それを受け取る利用者の手順を、**同じ五つの入口**で揃えます。どれも読取り専用で、結果は許可ではありません。
