@@ -32,21 +32,35 @@ func verifyNativeCasePatternReadProbe(t *testing.T, loaded workspace.Result) {
 	exec := postgresquery.Executor{DB: db, Database: "org_store"}
 
 	// The Browse path validates a declared input's runtime representation before
-	// any provider is called (driver/query_execution.go, c9596c5e2). A domain
-	// type such as organization.case_record_id has no binding — the gate accepts
-	// std.datetime only — so a call is refused rather than coerced from a string.
-	// The fixture declares the domain type, so the refusal is what happens today
-	// and it is asserted first: a refusal that silently reached the connector
-	// would be the worse defect.
+	// any provider is called (driver/query_execution.go). The fixture declares
+	// organization.case_record_id, a Workspace type declared as an alias of
+	// std.identifier; the gate follows the alias to the standard type it names,
+	// so an identifier reaches the Executor as itself (int64 or text) and
+	// nothing is coerced from an unrelated shape.
+	//
+	// What is still refused, and is asserted first, is a value of a shape the
+	// declared type does not have. A value the gate cannot place must not reach
+	// the connector: a refusal that silently called the database would be the
+	// worse defect.
 	if _, err := resolver.ExecuteBrowseQuery(context.Background(), "org_view",
-		patternID, exec, map[string]any{"case_id": "C1"}); err == nil {
-		t.Fatal("a domain-typed input was accepted without a runtime binding")
-	} else if !strings.Contains(err.Error(), "unsupported runtime binding") {
-		t.Fatalf("the refusal must name the missing binding: %v", err)
+		patternID, exec, map[string]any{"case_id": struct{ X int }{X: 1}}); err == nil {
+		t.Fatal("an input of a shape the declared type does not have was accepted")
+	} else if !strings.Contains(err.Error(), "organization.case_record_id") {
+		t.Fatalf("the refusal must name the declared type it could not bind: %v", err)
 	}
 	if probe.statement != "" {
 		t.Fatalf("the refused call reached the SQL connector: %q", probe.statement)
 	}
+
+	// The domain-typed input is bound through its alias to the identifier
+	// representation the declaration names. This is the path the probe exists
+	// for: Resolver -> Executor -> Mapper, using the Workspace's own type rather
+	// than a rewritten Query.
+	if _, err := resolver.ExecuteBrowseQuery(context.Background(), "org_view",
+		patternID, exec, map[string]any{"case_id": "C1"}); err != nil {
+		t.Fatalf("the domain-typed input was not bound through its alias: %v", err)
+	}
+	probe.statement = ""
 
 	// The path this probe exists for — Resolver -> Executor -> Mapper — needs a
 	// declared input the gate can bind. std.datetime is the only one, and it is
