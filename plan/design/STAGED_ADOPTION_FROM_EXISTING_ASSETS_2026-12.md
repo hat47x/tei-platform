@@ -111,6 +111,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
 | `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
 
+`arguments`が、その行が知っているフラグと値を順に並べる。値を渡せないフラグは`valueFrom`で読み先を名指す（例: `-data-design-candidate-fingerprint` は `knowledge-context -disclose data-design → businessIdentityCandidates[].fingerprint`）。**値を推測しない**のが要点で、物理表名しか分からない行では `-subject-id` を入れない（表名から semantic-data の id を推測すると存在しない subject を名指すことになる）。
+
 **宛先は「そのまま実行できるか」まで言う。** `followable`が偽なら`prerequisite`が「先に何をすればよいか」（コマンド・取り出す値・なぜ本計画が渡せないか）を名指す。実測で `tei knowledge-data-design-candidate-review` は `-data-design-candidate-fingerprint` を要求し、本計画は候補fingerprintを計算しないため、宛先どおりに叩くと `INVALID_ARGUMENT` で失敗していた。逃げ道の無い参照は参照が無いより悪い。
 
 実測した到達可能: `tei knowledge-context -disclose data-design` は `businessIdentityCandidates` を fingerprint と `evidenceRequirementFingerprint` つきで出力し、その fingerprint を review に渡すと `mode=review` の票が返る（round-trip 実測）。したがって `prerequisite` は「`-disclose data-design` を付けて候補 fingerprint を読む」という**到達可能な**手順を名指し、`reachableFromCLI` は真になる。**`-disclose` を落とした応答だけを見て「経路が無い」と結論したのが誤りだった**（起票した #6907 は取り下げ済み）。
