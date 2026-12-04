@@ -1,4 +1,4 @@
-﻿# プラグインと配布一式
+# プラグインと配布一式
 
 > **構成に関する判断**：[ADR-0032](../plan/adr/0032-composition-kernel-replacement.md)は契約中心の合成を扱います。後続の[ADR-0043](../plan/adr/0043-target-native-artifacts-without-tei-host.md)により、TEI独自の共通Hostの構築は前提から外れました。この文書の固定された`CapabilityKind`、既存のPlugin実行・固定機構、`Host`という実装名は現行実装・参照経路の説明です。
 >
@@ -379,3 +379,31 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 `missing[]`はCatalogに存在しないIDの一覧です。**`complete:true`は「宣言された閉包がこのCatalogで満たされた」という意味だけ**で、環境選択・提供元の被覆・公開・署名・適合・実行権限の資格ではありません。`notEstablished[]`にその天井を毎回列挙します。
 
 パッケージのバイト列が拒否された場合、閉包は歩きません。結果は`closure`を持たず、`reason`で理由を示します。**拒否されたバイト列から依存を読まない**ためです。
+
+
+### 版が合うかを、軸ごとに確かめる
+
+プラグインの「版」は一つではありません。SB-1パッケージの形式、同梱する定義、BuildPlanの形式、Builderの契約、実行方式がそれぞれ別に版を持ちます。`plugin-version-compatibility`は、**そのパッケージが主張する版を、このビルドが扱える版と軸ごとに比べます**。
+
+```bash
+tei plugin-version-compatibility -package <パッケージのパス>
+```
+
+`rows[]`は次の6軸を、宣言した順で返します。
+
+| 軸 | 確かめること | 規則 |
+| --- | --- | --- |
+| `package-format` | SB-1の形式版 | ホストの形式版と**一致**すること |
+| `payload-definition` | 同梱するプラグイン定義の版 | ホスト比較の対象外（環境が選ぶ事実） |
+| `builder-contract` | 構築したBuilderの契約版 | — |
+| `build-plan-format` | BuildPlanの形式版 | — |
+| `runtime-kind` | 宣言する実行方式 | ホストが**その種類を扱える**こと |
+| `environment-major` | 環境が要求するメジャー | ホスト比較の対象外（選択の事実） |
+
+各行は`axis`・`packageSide`・`hostSide`・`verdict`・`rule`・`message`を持ちます。`verdict`は`compatible`・`incompatible`・`unknown`・`not-applicable`のいずれかです。**軸ごとに規則が違うので、一つの「版判定」に畳みません。** 形式版は一致が必要、実行方式は集合への所属、というように直し方も違います。
+
+`builder-contract`と`build-plan-format`は、**SB-1のmanifestがその欄を持たないため`not-applicable`**になります。これは「互換である」でも「不明である」でもありません。manifestが指紋しか運ばない以上、比べる対象が無いのです。`notChecked[]`に名前が残ります。**持っていない欄を「合格」と読ませないため**の区別です。
+
+`unknown`は、値は在るが読めなかった場合に限ります。パッケージのバイト列が拒否されれば、版の軸は`unknown`になり`compatible:false`です。
+
+`notEstablished[]`は、この投影が言っていないこと（構築の実行・Source対応・公開・署名・契約の意味適合・採用・実行権限・導入）を毎回列挙します。
