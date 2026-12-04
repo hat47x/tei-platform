@@ -31,6 +31,7 @@ var subcommandResultData = map[string][]string{
 	"rea-intake":       {"attemptEvidence"},
 	"rea-candidates":   {"attemptEvidence"},
 	"rea-compare":      {"candidateSet"},
+	"crud-gaps":        {"crudGapProjection"},
 }
 
 // functionIDForSubcommand turns a subcommand name into the fixture's Function id.

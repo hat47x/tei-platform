@@ -1879,6 +1879,50 @@
         "subjectKind",
         "subjectId"
       ]
+    },
+    {
+      "id": "crudGapProjection",
+      "name": "CRUD gap projection",
+      "description": "CRUDGapProjection plus the wrapper the CLI adds: schemaVersion and structuralOk come from the envelope and the same loaded model. Gaps is never null, and emptyMeans states what an empty list does and does not establish: every declared function-to-data reference has a CRUD definition with a read, not that the model is complete or the access is implemented.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean",
+          "nullable": true
+        }
+      ]
     }
   ],
   "functionElements": [
@@ -2157,6 +2201,22 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Lists the declared function-to-data references that no CRUD cell covers, with the reference that implies each one. It reports the missing cell that `three-element crud` cannot show, because a missing cell is not a row.",
+      "operations": [
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "crudGapProjection",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2185,7 +2245,8 @@
             "reaIntake",
             "reaCandidates",
             "reaCompare",
-            "impact"
+            "impact",
+            "crudGaps"
           ]
         }
       ]

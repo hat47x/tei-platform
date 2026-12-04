@@ -44,6 +44,13 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"ImpactAnalysis": {
 		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
 	},
+	// crud-gaps wraps CRUDGapProjection the same way crud-snapshot does:
+	// the result repeats the CLI schema version and the structural verdict
+	// from the same loaded model.
+	"CRUDGapProjection": {
+		"schemaVersion": "the CLI envelope's schema version, repeated inside the result",
+		"structuralOk":  "the CLI wrapper's structural verdict from the same loaded model",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -62,6 +69,7 @@ var selfModelTypes = map[string]any{
 	"Diagnostic":        threeelement.Diagnostic{},
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
+	"CRUDGapProjection": threeelement.CRUDGapProjection{},
 	"DiffResult":        threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
