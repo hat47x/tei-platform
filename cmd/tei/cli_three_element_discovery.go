@@ -93,6 +93,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.review-aggregate/v0",
 	},
 	{
+		Name:          "history",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.history/v0",
+	},
+	{
 		Name:          "claims",
 		RequiredFlags: []string{"scope"},
 		OptionalFlags: []string{"merge"},
