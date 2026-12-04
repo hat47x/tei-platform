@@ -21,9 +21,14 @@ import { pathToFileURL } from "node:url";
 const [chromePath, fileURL, playwrightRoot, widthArg, heightArg] = process.argv.slice(2);
 const width = Number(widthArg);
 const height = Number(heightArg);
-if (!path.isAbsolute(chromePath ?? "") || !fileURL?.startsWith("file://") ||
-    !path.isAbsolute(playwrightRoot ?? "") || !Number.isInteger(width) || !Number.isInteger(height)) {
-  throw new Error("expected an absolute Chrome path, a file URL, an absolute playwright root, a width and a height");
+// Each argument is named in its own failure. The check below used to require an
+// absolute browser path, but CI passes a PATH name (google-chrome); the
+// resolution further down handles both.
+if (!chromePath) throw new Error("missing the browser path");
+if (!fileURL?.startsWith("file://")) throw new Error(`the page argument is not a file URL: ${fileURL}`);
+if (!playwrightRoot) throw new Error("missing the playwright root");
+if (!Number.isInteger(width) || !Number.isInteger(height)) {
+  throw new Error(`bad viewport: width=${widthArg} height=${heightArg}`);
 }
 
 const entrypoint = path.join(playwrightRoot, "node_modules", "playwright-core", "index.mjs");
@@ -35,12 +40,13 @@ const { chromium } = await import(pathToFileURL(entrypoint).href);
 // the browser rather than about a missing path.
 let executable = chromePath;
 if (!path.isAbsolute(executable)) {
+  // Windows gives an executable an extension; POSIX (CI) does not.
+  const suffixes = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
   const found = (process.env.PATH ?? "")
     .split(path.delimiter)
-    .map((dir) => path.join(dir, executable))
-    .find((candidate) => {
-      try { return existsSync(candidate); } catch { return false; }
-    });
+    .filter(Boolean)
+    .flatMap((dir) => suffixes.map((suffix) => path.join(dir, executable + suffix)))
+    .find((candidate) => existsSync(candidate));
   if (!found) throw new Error(`the browser ${executable} is not on PATH`);
   executable = found;
 }
