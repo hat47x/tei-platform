@@ -484,3 +484,18 @@ KaTeXの自動認識を先行させず、現在の製品Readerが実際に読み
 次の順序は、(1) 明示範囲を実Studioへ読み取り専用で渡す、(2) Macros・Renderer版・CSP・CSS/fontsと固定KaTeXでHTML+MathMLを生成する、(3) 明示的に選択されたMath occurrenceの自動分類が必要かをMarkdown Reader Ownerと判断する、(4) SHO/MMIの各Targetを別検収する、という順とする。**Studio Stage1→Stage2および通常CLI実ProviderのP0は維持**し、数式機能をHard Dependencyにしない。
 
 **検収の範囲**：本節はコード差分と同時に計画へ加える。対象HEADのGo/CI成功は実行ログで別途確認する。KaTeX実描画・Wailsの数式表示・Writer/Grant・数学的Claim・PDF/DOCXは未実施。
+
+
+#### 10.19.1 編集器の文字位置を原文のバイト位置へ対応付ける（2026-12-04）
+
+StudioやSHOで選択した数式を原文へ戻せるようにするには、JavaScript系の編集器が使うUTF-16コード単位の位置と、TEIのSource Indexが使うUTF-8のバイト位置を区別する必要がある。文字列の見た目が同じという理由で位置を対応付けてはならない。
+
+既存の `SelectExplicitMathPreview` と同じ選択済みReader・Load時原文・Source Indexの照合を通る `SelectExplicitMathPreviewUTF16` を追加する。呼出側は、**選択位置を測った編集器の文字列そのもの**をUTF-8へ符号化したフィンガープリントを渡す。以前のSource Indexから転記したハッシュでは、編集器との同一性を証明できない。この照合は書込み権限や信頼できない呼出側の証明ではなく、正しく実装された編集器との読み取り契約である。
+
+既存KTEI-02/08の具体例として、BOM・日本語・補助文字（絵文字）・CRLFを含む原文で同じ式を二度選ぶ。UTF-16の半開区間 [7,14)、[17,24) がそれぞれUTF-8の [15,22)、[27,34) となることを固定期待値とし、既存byte指定の結果と一致することを検査する。原文の正規化、未保存編集、サロゲートペア途中、範囲外、不正UTF-8を受け入れない。保存済み原文は変更しない。
+
+SHO [#60](https://github.com/hat47x/sho-composer/pull/60) の未保存原文の暫定Reader試験は、保存済みSourceの資格とは別である。未保存バッファを直接描画する場合は編集セッションと版を明記し、保存済みSource Indexの参照を返さない。将来正規化を伴う編集器に対応する場合も、明示的な位置対応が必要となる。版がA→B→Aと戻る場合の遅延応答は、別途UI側の表示要求IDで排除し、同じ原文ハッシュを現行要求の代用にしない（KTEI-09）。
+
+Studioの正式保存・次世代Desktop生成 [#6845](https://github.com/hat47x/tei-platform/pull/6845) は本追補時点で統合前である。そのブランチのBridgeや生成済みUIを変更せず、共通Workspace層の位置変換を先に検証する。次の段階で、既存の許可済みWorkspace選択・読取Serviceを通じて接続し、未対応Providerから組込み経路へ暗黙に切り替えない。CLI/Shell/MCPが共有する意味評価やBuildPlanには表示用TeXを流さない。優先順位の正本は `plan/NOW.md` とし、数式表示をセルフビルドの必須条件にしない。
+
+今回の対象はGoの選択処理と回帰試験までであり、CI実行結果は対象HEADで確認する。実編集器での位置計測、Wails Bridge、非同期描画失効、KaTeX実描画・Macro隔離、SHO出力、正式保存は別の検収項目として残す。
