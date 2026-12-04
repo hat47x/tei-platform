@@ -28,6 +28,7 @@ package typemapping
 
 import (
 	"sort"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -352,18 +353,40 @@ func Preferred(std StdType) (persistence.StorageType, bool) {
 }
 
 // Table is the whole correspondence for the standard types and the storage types
-// this program accepts.
+// this program accepts. It answers both directions:
+//
+//   - Pairs and Projections are the semantic -> storage direction (what storage
+//     carries a meaning, and what this program proposes);
+//   - PhysicalTypes is the storage -> semantic direction (what a column
+//     describes, and whether a reader takes it back).
+//
+// The two are stated in one table on purpose. A proposal is only worth making if
+// the projection can read it back, and the cycle law that ties them
+// (TestTheProjectionIsARetraction) is the reason this table exists at all.
 type Table struct {
 	SchemaVersion string                    `json:"schemaVersion"`
 	Effect        string                    `json:"effect"`
 	StdTypes      []StdType                 `json:"stdTypes"`
 	StorageTypes  []persistence.StorageType `json:"storageTypes"`
 	Pairs         []Pair                    `json:"pairs"`
+	// Projections is the reverse direction, one row per physical type.
+	Projections []Projection `json:"projections"`
 	// Hazards names the meaning losses a reader must know before trusting a
 	// column: the table states them once, in sentences, because they are the
 	// part a per-pair classification cannot say.
 	Hazards         []string `json:"hazards"`
 	AuthorityLimits []string `json:"authorityLimits"`
+}
+
+// Projection is one physical type: what meaning it describes, the storage type
+// it realises when one exists, and how a reader takes a value back.
+type Projection struct {
+	PhysicalType string                  `json:"physicalType"`
+	StdType      StdType                 `json:"stdType"`
+	Storage      persistence.StorageType `json:"storage,omitempty"`
+	// ReadBack is empty when the column has no storage type (`bytea`): there is
+	// no storage to read a value back as.
+	ReadBack ReadBack `json:"readBack,omitempty"`
 }
 
 // Correspondence returns the whole table. It is deterministic: the same
@@ -395,6 +418,7 @@ func Correspondence() Table {
 		StdTypes:      stdTypes,
 		StorageTypes:  storageTypes,
 		Pairs:         pairs,
+		Projections:   projectionsOf(),
 		Hazards: []string{
 			"std.money has no storage that carries the currency unit: decimal keeps the amount exactly and still cannot say 1000 JPY or 1000 USD, so a reader must find the unit in the declaration or in a second column",
 			"std.datetime has a storage (datetime-tz), but the rule evaluator reads no moment kind: a rule cannot be decided from a datetime column today",
@@ -411,6 +435,27 @@ func Correspondence() Table {
 	}
 }
 
+// projectionsOf builds the reverse direction from the physical table, in table
+// order, so the JSON a caller reads has one row per physical type.
+func projectionsOf() []Projection {
+	out := make([]Projection, 0, len(PhysicalTypes))
+	for _, entry := range PhysicalTypes {
+		std, ok := SemanticTypeForPhysicalType(entry.Name)
+		if !ok {
+			continue
+		}
+		projection := Projection{PhysicalType: entry.Name, StdType: std, Storage: entry.Storage}
+		if entry.Storage != "" {
+			readBack, known := ReadBackFor(std, entry.Storage)
+			if known {
+				projection.ReadBack = readBack
+			}
+		}
+		out = append(out, projection)
+	}
+	return out
+}
+
 // PairFor returns the one pair for (std, storage).
 func PairFor(std StdType, storage persistence.StorageType) (Pair, bool) {
 	answer, ok := classify(std, storage)
@@ -425,6 +470,261 @@ func PairFor(std StdType, storage persistence.StorageType) (Pair, bool) {
 		RefusalCode: answer.code,
 		Note:        answer.note,
 	}, true
+}
+
+// ReadBack records whether a reader in this program takes a stored value back
+// as the declared type. It is separate from Meaning on purpose: a column can
+// carry the meaning exactly (a `datetime-tz` column keeps the instant) while no
+// rule evaluator reads a moment yet, and a column can be lossy and still be
+// read.
+type ReadBack string
+
+const (
+	// ReadBackExact means a reader takes the value back with no conversion the
+	// declaration has to state.
+	ReadBackExact ReadBack = "exact"
+	// ReadBackConversion means a reader takes the value back only after a stated
+	// conversion (a `date` column arrives as a `time.Time` and is turned into
+	// YYYY-MM-DD text; a truth spelled in text is parsed).
+	ReadBackConversion ReadBack = "conversion"
+	// ReadBackUnsupported means no reader in this program takes the value back
+	// as the declared type.
+	ReadBackUnsupported ReadBack = "unsupported"
+)
+
+// ReadBacks lists every read-back value once, in report order.
+var ReadBacks = []ReadBack{ReadBackExact, ReadBackConversion, ReadBackUnsupported}
+
+// Known reports whether the value is one this table may return.
+func (r ReadBack) Known() bool {
+	for _, known := range ReadBacks {
+		if r == known {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadBackFor reports how a reader takes a value back for the pair. The pair
+// itself must exist; an unknown pair is not a read-back answer.
+func ReadBackFor(std StdType, storage persistence.StorageType) (ReadBack, bool) {
+	pair, ok := PairFor(std, storage)
+	if !ok {
+		return "", false
+	}
+	switch {
+	case pair.Meaning == MeaningUnrepresented:
+		return ReadBackUnsupported, true
+	case pair.Verdict == VerdictRefused:
+		return ReadBackUnsupported, true
+	case storage == persistence.StorageDate && (std == StdDate || std == StdDatetime):
+		// The PostgreSQL runner turns a `date` column into YYYY-MM-DD text
+		// before the reader sees it (queryruntime/postgres/calendar_day_column.go).
+		return ReadBackConversion, true
+	case std == StdDatetime:
+		// No OperatorInput names a moment, so a rule cannot read one. Storage
+		// and read-back for a person or a generated page are separate questions.
+		return ReadBackUnsupported, true
+	case storage == persistence.StorageText || storage == persistence.StorageVarchar:
+		// Text spellings are parsed back by the readers that accept them.
+		return ReadBackConversion, true
+	case storage == persistence.StorageJSON:
+		return ReadBackConversion, true
+	default:
+		return ReadBackExact, true
+	}
+}
+
+// PhysicalType is one physical type a provider states for a column, what it
+// realises as a storage type, and — separately — what meaning it describes.
+type PhysicalType struct {
+	// Provider names the provider that states the type, or "" for a spelling
+	// every provider may report.
+	Provider string
+	// Name is the type as the catalog states it, lowercased and without a
+	// schema qualifier or a length. A caller normalises before looking up.
+	Name string
+	// Storage is the storage type the name realises, or empty when the column
+	// has no storage type in TEI's vocabulary. A name with no storage still
+	// describes a meaning when Describes is set.
+	Storage persistence.StorageType
+	// Describes is the standard type the column holds, when the description is
+	// known but no storage type re-declares it. `bytea` is the case: the column
+	// is binary, and TEI has no binary storage type, so a projection can say
+	// what the column is without proposing a way to write it back.
+	//
+	// Describes and Storage answer different questions. Conflating them would
+	// either hide that a `bytea` column is binary (Storage empty, so
+	// `db.unknown`) or claim a storage type that does not exist (Describes
+	// empty, so `std.binary` with a `text` storage that would corrupt bytes).
+	Describes StdType
+}
+
+// PhysicalTypes is the reverse table: every physical type this program knows,
+// what storage it realises, and what meaning it describes. It is the one place
+// a column's physical type is read, so the projection cannot state a storage the
+// forward table does not have.
+//
+// A floating-point type appears in neither column on purpose. A
+// `real`/`float4`/`float8` column holds a binary float, and the number reader
+// refuses one (`a binary floating point value is not an exact decimal`). Naming
+// it `std.decimal` made the projection produce an attribute a rule could not
+// read. The entry is absent, so the projection says `db.unknown` and a reader
+// sees "seen, not describable" instead of a false exactness.
+var PhysicalTypes = []PhysicalType{
+	{Name: "integer", Storage: persistence.StorageInt64},
+	{Name: "int", Storage: persistence.StorageInt64},
+	{Name: "int2", Storage: persistence.StorageInt64},
+	{Name: "int4", Storage: persistence.StorageInt64},
+	{Name: "int8", Storage: persistence.StorageInt64},
+	{Name: "smallint", Storage: persistence.StorageInt64},
+	{Name: "bigint", Storage: persistence.StorageInt64},
+	{Name: "numeric", Storage: persistence.StorageDecimal},
+	{Name: "decimal", Storage: persistence.StorageDecimal},
+	{Name: "money", Storage: persistence.StorageDecimal},
+	// varchar and text are different storage types in the vocabulary, so they
+	// are different rows here. Conflating them made the `std.code` proposal
+	// (`varchar`) unreadable: the projection answered `std.text`.
+	{Name: "varchar", Storage: persistence.StorageVarchar},
+	{Name: "character varying", Storage: persistence.StorageVarchar},
+	{Name: "nvarchar", Storage: persistence.StorageVarchar},
+	{Name: "nvarchar2", Storage: persistence.StorageVarchar},
+	{Name: "varchar2", Storage: persistence.StorageVarchar},
+	{Name: "text", Storage: persistence.StorageText},
+	{Name: "char", Storage: persistence.StorageText},
+	{Name: "bpchar", Storage: persistence.StorageText},
+	{Name: "string", Storage: persistence.StorageText},
+	{Name: "name", Storage: persistence.StorageText},
+	{Name: "citext", Storage: persistence.StorageText},
+	{Name: "clob", Storage: persistence.StorageText},
+	{Name: "boolean", Storage: persistence.StorageBoolean},
+	{Name: "bool", Storage: persistence.StorageBoolean},
+	{Name: "date", Storage: persistence.StorageDate},
+	{Name: "timestamp", Storage: persistence.StorageDateTimeTZ},
+	{Name: "timestamp without time zone", Storage: persistence.StorageDateTimeTZ},
+	{Name: "timestamptz", Storage: persistence.StorageDateTimeTZ},
+	{Name: "timestamp with time zone", Storage: persistence.StorageDateTimeTZ},
+	{Name: "datetime", Storage: persistence.StorageDateTimeTZ},
+	{Name: "json", Storage: persistence.StorageJSON},
+	{Name: "jsonb", Storage: persistence.StorageJSON},
+	// Binary: the column is binary, and no storage type carries it. A
+	// projection says so; a proposal has nothing to offer.
+	{Name: "bytea", Describes: StdBinary},
+	{Name: "blob", Describes: StdBinary},
+	{Name: "binary", Describes: StdBinary},
+}
+
+// StorageForPhysicalType returns the storage type a physical type realises.
+// The name is normalised the way the introspector states it: lowercased,
+// without a schema qualifier and without a parenthesised length. A name the
+// table does not hold, or one with no storage type, is reported as unknown, and
+// the caller must not read that as "an exact decimal" or any other type.
+func StorageForPhysicalType(physicalType string) (persistence.StorageType, bool) {
+	entry, ok := physicalTypeEntry(physicalType)
+	if !ok || entry.Storage == "" {
+		return "", false
+	}
+	return entry.Storage, true
+}
+
+func physicalTypeEntry(physicalType string) (PhysicalType, bool) {
+	normalized := normalizePhysicalTypeName(physicalType)
+	for _, entry := range PhysicalTypes {
+		if entry.Name == normalized {
+			return entry, true
+		}
+	}
+	return PhysicalType{}, false
+}
+
+// PhysicalTypeNamesForStorage lists the physical spellings that realise one
+// storage type, in table order. It is the inverse of StorageForPhysicalType and
+// lets a caller check that a proposal can be read back: a storage type with no
+// spelling here is one the projection could never name.
+func PhysicalTypeNamesForStorage(storage persistence.StorageType) []string {
+	var out []string
+	for _, entry := range PhysicalTypes {
+		if entry.Storage == storage {
+			out = append(out, entry.Name)
+		}
+	}
+	return out
+}
+
+// SemanticTypeForPhysicalType answers the projection's question: what meaning
+// does this column describe? A column whose description is known but whose
+// storage type does not exist (`bytea`) still answers: the projection says what
+// the column is, and a reader learns that no storage type writes it back.
+//
+// For a column with a storage type, the answer is the standard type whose
+// proposal is that storage (Preferred's inverse), with two rules:
+//
+//   - the chosen standard type must carry the storage at least as a declared
+//     convention, never as `lossy` or `unrepresented` — a column that loses the
+//     meaning is not a declaration of it;
+//   - a storage type that several standard types claim is resolved by
+//     Preferred, so the projection and the proposal agree. `decimal` is
+//     `std.decimal` (not `std.money`: the unit is not in the column).
+//
+// A physical type the table does not hold, or a storage type no standard type
+// proposes, is reported as unknown.
+func SemanticTypeForPhysicalType(physicalType string) (StdType, bool) {
+	entry, ok := physicalTypeEntry(physicalType)
+	if !ok {
+		return "", false
+	}
+	if entry.Describes != "" {
+		return entry.Describes, true
+	}
+	if entry.Storage == "" {
+		return "", false
+	}
+	return SemanticTypeForStorage(entry.Storage)
+}
+
+// SemanticTypeForStorage answers the projection's question for one storage type:
+// which meaning does a column of this storage describe? The answer is the most
+// general meaning the storage carries, stated once per storage type, because the
+// forward direction is not injective.
+//
+// The cycle is deliberately not injective: `varchar` is a proposal for both
+// `std.code` and `std.identifier`, and `decimal` for both `std.decimal` and
+// `std.money`. A column does not say which of them it holds, so the projection
+// answers the general one (`std.text`, `std.decimal`) and a reader who needs the
+// narrower meaning declares it. Picking the first type in report order instead
+// would answer `std.code` for every varchar column, which is a meaning the
+// column never stated.
+func SemanticTypeForStorage(storage persistence.StorageType) (StdType, bool) {
+	general, ok := canonicalMeaningOfStorage[storage]
+	if !ok {
+		return "", false
+	}
+	return general, true
+}
+
+// canonicalMeaningOfStorage is the projection's one answer per storage type. A
+// storage type absent here has no meaning this program states (there is none:
+// every storage type carries one).
+var canonicalMeaningOfStorage = map[persistence.StorageType]StdType{
+	persistence.StorageInt64:      StdInteger,
+	persistence.StorageVarchar:    StdText,
+	persistence.StorageText:       StdText,
+	persistence.StorageDateTimeTZ: StdDatetime,
+	persistence.StorageDate:       StdDate,
+	persistence.StorageDecimal:    StdDecimal,
+	persistence.StorageJSON:       StdJSON,
+	persistence.StorageBoolean:    StdBoolean,
+}
+
+func normalizePhysicalTypeName(physicalType string) string {
+	normalized := strings.ToLower(strings.TrimSpace(physicalType))
+	if dot := strings.LastIndex(normalized, "."); dot >= 0 {
+		normalized = normalized[dot+1:]
+	}
+	if open := strings.Index(normalized, "("); open >= 0 {
+		normalized = normalized[:open]
+	}
+	return strings.TrimSpace(normalized)
 }
 
 // ResolveStdType follows an attribute's TypeRef through the alias chain to the

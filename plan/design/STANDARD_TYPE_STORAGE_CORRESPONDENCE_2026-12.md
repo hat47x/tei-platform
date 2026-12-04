@@ -110,9 +110,46 @@ Workspace 形式の応答は属性ごとに次を持つ。
 
 この表を main へ合わせ直したとき（main `c5e5a564` が native の `boolean` を足した後）、**日付を `boolean` で保存する組**で表と Validator が食い違った。表は `PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER` で拒否されると述べ、Validator は黙っていた。同じ規則（日付は数でも真偽でもない）の適用漏れであり、Validator の側を直した。**表は Validator の写しではないが、全組の突き合わせは Validator の穴を見つける。** これは表を置いた理由の一つである。
 
+## 7.2 逆向き：物理型から意味型へ（同じ表が両方向を答える）
+
+同じ表が逆方向も答える。物理型（`pg_catalog.varchar` など）→ 保存の型 → 意味型 の順に引き、三つを一列ずつ返す。
+
+| 列 | 何を答えるか | 例 |
+| --- | --- | --- |
+| `stdType` | その列が表す意味 | `bytea` → `std.binary` |
+| `storage` | その列が実現する保存の型。無いこともある | `bytea` は空 |
+| `readBack` | このプログラムの読み手が値を取り戻せるか（`exact`・`conversion`・`unsupported`） | `date` 列は `conversion`（実行器が YYYY-MM-DD にする） |
+
+### 逆向きが受け入れる非単射
+
+順方向は単射でない。`varchar` は `std.code` と `std.identifier` と `std.text` の提案であり、`decimal` は `std.decimal` と `std.money` の提案である。**列はどれを保持しているかを言わない。** 逆向きはその保存の型が運ぶ最も一般的な意味（`varchar` → `std.text`、`decimal` → `std.decimal`）を答え、狭い意味が要る読み手は宣言する。
+
+往復の法則は全単射ではなく引き戻しとして試験で固定する（`TestTheProjectionIsARetraction`）。
+
+1. 提案の保存の型は、その意味を `lossy`・`unrepresented` で運ばない。
+2. 引き戻した意味は、その保存の型が実際に運ぶ意味である。
+3. 引き戻した意味の提案をもう一度引き戻すと同じ意味へ戻る（不動点）。振動も漂流もしない。
+
+### 逆向きが見つけた過大主張：浮動小数
+
+この逆向きを書く前、`schematosemantic` は `real`・`float4`・`float8`・`double precision` を **`std.decimal`** と答えていた。数の読み手は二進浮動小数を拒否する（`a binary floating point value is not an exact decimal`）。射影は規則が読めない属性を作っていた。逆向きの表からその四つを外し、射影は `db.unknown`（見えたが記述できない）と答える。`numeric`・`decimal`・`money` は `std.decimal` のままである。
+
+### 逆向きが見つけた非対称：binary
+
+`bytea` 列はバイナリである。しかし TEI の保存の型の語彙にバイナリ型は無い。二つの問いを一つの列に押し込むと、どちらかが嘘になる。
+
+- 保存の型が無いことを「記述できない」と混ぜると、`bytea` が `db.unknown` になり、列がバイナリである事実が消える。
+- 意味が無いことを「`text` で保存できる」と混ぜると、バイト列を壊す。
+
+表は `Describes`（意味）と `Storage`（保存の型）を別の欄にした。`bytea` は `std.binary` を記述し、保存の型を持たない。射影は列が何であるかを言い、提案は書戻しの方法を持たない。
+
+### 射影の一箇所化
+
+`schematosemantic.mapPhysicalType` は自前の switch を捨て、`typemapping.SemanticTypeForPhysicalType` を呼ぶ。物理型の解釈は一箇所だけになり、順方向と逆向きが同じ列に対して違う答えを名乗れない。
+
 ## 8. 次に名指しする変更
 
 1. **`std.integer` の `decimal` を `exact` と書かないことの確認**を実 DB で行う：`decimal` 列に `1.5` を保存し、`std.integer` の属性として読み戻すと規則が拒否するか、それとも通るか。表の `declared-convention` はここで確定する。
 2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
-3. **規則の評価器に瞬間（`std.datetime`）の入力種別を足すか**。足さない限り、危険 2 は残る。
+3. **`readBack` の `unsupported` を、使う側でどう扱うか**を決める。`std.datetime` は保存と読み戻しの意味では `exact` だが、規則の評価器に瞬間の入力種別が無いため `unsupported` である。入力種別を足さない限り、危険 2 は残る。
 4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。

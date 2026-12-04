@@ -121,6 +121,54 @@ func TestTypeStorageWritesTheWorkspaceAnswerToOut(t *testing.T) {
 	}
 }
 
+// TestTypeStorageAnswersBothDirections pins that one answer carries the two
+// directions of the correspondence. A caller that has to guess which command
+// reads physical types would not know the projection and the proposal are the
+// same table.
+func TestTypeStorageAnswersBothDirections(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "both.json")
+	if err := runTypeStorageCommand("", "", outPath); err != nil {
+		t.Fatalf("type-storage: %v", err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer storageProposal
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		t.Fatalf("not JSON: %v", err)
+	}
+	if len(answer.Correspondence.Pairs) == 0 {
+		t.Fatal("the semantic -> storage direction is empty")
+	}
+	if len(answer.Correspondence.Projections) == 0 {
+		t.Fatal("the physical -> semantic direction is empty")
+	}
+	// The binary column is described and has no storage: that asymmetry is the
+	// reason the two directions are separate.
+	var bytea *typemapping.Projection
+	for i := range answer.Correspondence.Projections {
+		if answer.Correspondence.Projections[i].PhysicalType == "bytea" {
+			bytea = &answer.Correspondence.Projections[i]
+		}
+	}
+	if bytea == nil {
+		t.Fatal("bytea is not projected")
+	}
+	if bytea.StdType != typemapping.StdBinary || bytea.Storage != "" || bytea.ReadBack != "" {
+		t.Fatalf("bytea projection: %+v", bytea)
+	}
+	// A floating-point column is not described at all, because no exact meaning
+	// matches it and a binary float is refused by the number reader.
+	for _, projection := range answer.Correspondence.Projections {
+		switch projection.PhysicalType {
+		case "real", "float4", "float8", "double precision":
+			t.Fatalf("%q is projected as %s; a binary float is not an exact decimal",
+				projection.PhysicalType, projection.StdType)
+		}
+	}
+}
+
 // TestTypeStorageRefusesAnUnknownStandardType pins that a typo is an error
 // naming the values, not an empty table.
 func TestTypeStorageRefusesAnUnknownStandardType(t *testing.T) {

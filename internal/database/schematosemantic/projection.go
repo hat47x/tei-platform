@@ -10,6 +10,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/physical"
 	"tei/internal/semantic"
+	"tei/internal/typemapping"
 )
 
 // Provenance tracks the origin and derivation basis of a generated semantic
@@ -387,42 +388,19 @@ func ComputeDiffImpact(oldSnap, newSnap physical.SchemaSnapshot) SchemaDiffImpac
 // A physical type with no semantic counterpart still answers `db.unknown`: the
 // projection then says the column was seen and could not be described, rather
 // than naming a type the catalog does not hold.
+// mapPhysicalType turns a column's physical type into the `std.*` type a
+// Workspace can declare. It reads the one reverse table in `internal/typemapping`
+// instead of keeping its own switch: the forward table (semantic type -> storage)
+// and this direction then cannot name different answers for the same column.
+//
+// A physical type the table does not hold answers `db.unknown`: the projection
+// says the column was seen and could not be described. A floating-point type is
+// in that group on purpose — the number reader refuses a binary float, so
+// naming it `std.decimal` would produce an attribute a rule cannot read.
 func mapPhysicalType(physicalType string) string {
-	normalized := strings.ToLower(strings.TrimSpace(physicalType))
-	// A server may qualify the type with its schema. Keep the part after the
-	// last dot, which is the type's own name.
-	if dot := strings.LastIndex(normalized, "."); dot >= 0 {
-		normalized = normalized[dot+1:]
-	}
-	// PostgreSQL states a character type with its length (`varchar(255)`), so
-	// the parenthesized part is not part of the name.
-	if open := strings.Index(normalized, "("); open >= 0 {
-		normalized = normalized[:open]
-	}
-	switch normalized {
-	case "integer", "int", "int2", "int4", "int8", "smallint", "bigint":
-		return "std.integer"
-	case "real", "double precision", "float", "float4", "float8", "numeric", "decimal":
-		return "std.decimal"
-	case "money":
-		return "std.money"
-	case "text", "varchar", "char", "bpchar", "string", "name", "citext":
-		return "std.text"
-	case "boolean", "bool":
-		return "std.boolean"
-	case "date":
-		return "std.date"
-	case "timestamp", "timestamp without time zone", "timestamptz",
-		"timestamp with time zone", "datetime":
-		return "std.datetime"
-	case "blob", "bytea", "binary":
-		return "std.binary"
-	case "json", "jsonb":
-		return "std.json"
-	default:
-		// A type with no semantic counterpart stays explicitly unknown. The name
-		// is what the projection states, so a reader sees that the column was
-		// seen and could not be described, rather than a type it does not have.
+	std, ok := typemapping.SemanticTypeForPhysicalType(physicalType)
+	if !ok {
 		return "db.unknown"
 	}
+	return string(std)
 }
