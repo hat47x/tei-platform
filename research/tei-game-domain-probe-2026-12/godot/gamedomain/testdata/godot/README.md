@@ -36,30 +36,41 @@ copied, not a claim about what the upstream repository holds today.
 Two of these files carry CRLF upstream. `.gitattributes` marks this directory
 `-text` so a checkout keeps their bytes; without that, git would rewrite the line
 endings and the digests would describe bytes that no longer exist.
-## One run the engine produced (GAME-07)
+## Runs the engine produced (GAME-07, GAME-08)
 
-`godot-run-observations.jsonl` is different from the four above: **it is the
-output of an actual run**, not a file the repository already held. It was written
-by
+The four `godot-run-*.jsonl` files are different from the four above: **they are
+the output of actual runs**, not files the repository already held. Each was
+written by
 
     godot --headless --path <vs-bear-simulator> \
       --script res://tests/tei_step_observation_runner.gd \
-      -- --scenario=res://tests/fixtures/bot_scenario_conformance.json --out=<file>
+      -- --scenario=res://tests/fixtures/<scenario> --out=<file>
 
 with Godot `4.7.2.stable.official.ed1daf0bf`. The runner is a read-only
 observation tool added to that repository for this probe; it changes no product
 behaviour, physics, time scale or tick rate, and writes only the path it is told.
 
-| File | SHA-256 | What it is |
-| --- | --- | --- |
-| `godot-run-observations.jsonl` | `90537b11df0eb59aa62dc77a5885d7c4b7359942c6ec2ad7b52ebff054020ad0` | Two step observations a real headless run produced |
+| File | SHA-256 | Scenario | Steps |
+| --- | --- | --- | --- |
+| `godot-run-smoke.jsonl` | `1fa95d68b40db69514c67a1931bb329924fdd6e3b1b1583d031cd9fb9e03126d` | `bot_scenario_smoke.json` | 20+15 ticks |
+| `godot-run-timeline.jsonl` | `668845996d762a502a336c13b04132e1f898813dd1f20df97768a18f2bf2291b` | `bot_scenario_timeline.json` | 30+30 ticks |
+| `godot-run-conformance.jsonl` | `90537b11df0eb59aa62dc77a5885d7c4b7359942c6ec2ad7b52ebff054020ad0` | `bot_scenario_conformance.json` | 30+30 ticks |
+| `godot-run-external.jsonl` | `668845996d762a502a336c13b04132e1f898813dd1f20df97768a18f2bf2291b` | `bot_scenario_external.json` | 30+30 ticks |
 
 **A run is not a corpus.** The transcribed files can be re-checked against
-upstream and can go stale; a run is a single observation that was true once. It
-shows that data can cross from a live engine into the declarations, and it does
-not show that every run does. The digest fixes the bytes so a change is visible;
-it does not make the run representative.
+upstream and can go stale; a run is a single observation that was true once. Four
+runs show that data crosses from a live engine into the declarations for four
+scenarios; they do not show that every run does. The digests fix the bytes so a
+change is visible; they do not make the runs representative.
 
-To reproduce it, the runner must be present in the game checkout. This probe
-does not carry a copy of it, because a copy in two places would drift; the
-command above names the file it needs.
+**Two of the four runs hash identically.** The timeline and external scenarios
+drive the same schedules for the same number of ticks, so they produce the same
+bytes. That is evidence the run is reproducible — it does **not** mean the two
+scenarios are the same. They differ in how the host is driven.
+
+**Reproducibility was measured, not assumed.** On 2026-12-04 two smoke runs
+written to different paths hashed identically.
+
+To reproduce a run, the runner must be present in the game checkout. This probe
+does not carry a copy of it, because a copy in two places would drift; see
+[`RERUN.md`](RERUN.md) for the full procedure.

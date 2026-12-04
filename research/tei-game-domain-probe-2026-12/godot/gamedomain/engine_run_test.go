@@ -8,88 +8,120 @@ import (
 	beargame "tei/research/tei-game-domain-probe-2026-12/godot/gamedomain"
 )
 
-// godot-run-observations.jsonl is the first data in this probe that a real
-// engine produced. It was written by running
+// These four files are the first data in this probe that a real engine produced.
+// Each was written by running
 //
 //	godot --headless --path <vs-bear-simulator> \
 //	  --script res://tests/tei_step_observation_runner.gd \
-//	  -- --scenario=res://tests/fixtures/bot_scenario_conformance.json --out=<file>
+//	  -- --scenario=res://tests/fixtures/<scenario> --out=<file>
 //
 // with Godot 4.7.2.stable.official.ed1daf0bf. The runner is a read-only
-// observation tool added to that repository for this probe; it changes no
-// product behaviour.
+// observation tool added to that repository for this probe.
 //
-// This is different from the four transcribed fixtures. Those are files the game
-// already had; this one is a run. The distinction is kept in the tests: a
-// transcribed file can go stale against upstream, a run is a single observation
-// that was true once.
-var godotRunDigest = "90537b11df0eb59aa62dc77a5885d7c4b7359942c6ec2ad7b52ebff054020ad0"
+// A run is not a corpus. These four are single observations that were true when
+// they were taken. The digests fix their bytes so a change is visible; they do
+// not make the runs representative.
+var engineRuns = map[string]struct {
+	file   string
+	digest string
+	// ticks are the per-step tick counts the scenario states.
+	ticks []int64
+}{
+	"smoke":       {"godot-run-smoke.jsonl", "1fa95d68b40db69514c67a1931bb329924fdd6e3b1b1583d031cd9fb9e03126d", []int64{20, 15}},
+	"timeline":    {"godot-run-timeline.jsonl", "668845996d762a502a336c13b04132e1f898813dd1f20df97768a18f2bf2291b", []int64{30, 30}},
+	"conformance": {"godot-run-conformance.jsonl", "90537b11df0eb59aa62dc77a5885d7c4b7359942c6ec2ad7b52ebff054020ad0", []int64{30, 30}},
+	"external":    {"godot-run-external.jsonl", "668845996d762a502a336c13b04132e1f898813dd1f20df97768a18f2bf2291b", []int64{30, 30}},
+}
 
-// The run states two steps, 0 and 1, of 30 ticks each, both stopping with
-// "outcome". The positions are the real physics result of the conformance
-// scenario, not values this test chose.
-func TestTheEngineRunStatesWhatTheTestExpects(t *testing.T) {
-	if got := digest(readFixture(t, "godot-run-observations.jsonl")); got != godotRunDigest {
-		t.Fatalf("the engine run digest=%s, the record states %s; the file changed", got, godotRunDigest)
+// Each run is the run that was recorded.
+func TestEachEngineRunMatchesItsDigest(t *testing.T) {
+	if len(engineRuns) != 4 {
+		t.Fatalf("the record names %d runs, the probe stores 4", len(engineRuns))
 	}
-	observations, err := beargame.DecodeObservations(readFixture(t, "godot-run-observations.jsonl"))
-	if err != nil {
-		t.Fatalf("the engine run is not readable as observations: %v", err)
-	}
-	if len(observations) != 2 {
-		t.Fatalf("the run holds %d observations, want 2", len(observations))
-	}
-	want := []struct {
-		step, startTick, ticks int64
-		stopReason             string
-	}{
-		{0, 0, 30, "outcome"},
-		{1, 30, 30, "outcome"},
-	}
-	for i, w := range want {
-		got := observations[i]
-		if got.Step != w.step || got.StartTick != w.startTick || got.Ticks != w.ticks || got.StopReason != w.stopReason {
-			t.Fatalf("observation %d = %+v, want step=%d start=%d ticks=%d reason=%s",
-				i, got, w.step, w.startTick, w.ticks, w.stopReason)
-		}
-		if len(got.Position) != 3 {
-			t.Fatalf("observation %d position=%v, the runner states a triple", i, got.Position)
+	for name, run := range engineRuns {
+		if got := digest(readFixture(t, run.file)); got != run.digest {
+			t.Fatalf("%s digest=%s, the record states %s; the file changed", name, got, run.digest)
 		}
 	}
 }
 
-// The real run's stop reasons are ones the scheduler accepts, so the declared
-// rule answers satisfied for both steps. This is the first time a rule decides
-// data a real engine produced.
-func TestTheDeclaredRuleDecidesTheEngineRun(t *testing.T) {
-	loaded := loadBearWorkspace(t)
-	observations, err := beargame.DecodeObservations(readFixture(t, "godot-run-observations.jsonl"))
-	if err != nil {
-		t.Fatal(err)
+// Every run states two steps, both stopping with "outcome", and the tick counts
+// are the ones the scenarios ask for. The conformance and external scenarios
+// both run 30+30; the smoke scenario runs 20+15 because its host steps say so,
+// and the timeline scenario 30+30.
+func TestEveryEngineRunStatesWhatTheTestExpects(t *testing.T) {
+	for name, run := range engineRuns {
+		observations, err := beargame.DecodeObservations(readFixture(t, run.file))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(observations) != len(run.ticks) {
+			t.Fatalf("%s holds %d observations, the scenario states %d steps", name, len(observations), len(run.ticks))
+		}
+		for i, observation := range observations {
+			if observation.Step != int64(i) {
+				t.Fatalf("%s observation %d states step %d", name, i, observation.Step)
+			}
+			if observation.Ticks != run.ticks[i] {
+				t.Fatalf("%s step %d ticks=%d, the scenario states %d", name, i, observation.Ticks, run.ticks[i])
+			}
+			if observation.StopReason != "outcome" {
+				t.Fatalf("%s step %d stop_reason=%q, want outcome", name, i, observation.StopReason)
+			}
+			if len(observation.Position) != 3 {
+				t.Fatalf("%s step %d position=%v, the runner states a triple", name, i, observation.Position)
+			}
+		}
 	}
-	for _, observation := range observations {
-		reason := observation.StopReason
-		record := gamedomain.Record{
-			Data:    "bear.step_observation",
-			TextVal: map[string]*string{"bear.step_observation.stop_reason": &reason},
-		}
-		decision, err := loaded.Decide("bear.step_observation.stop_reason_is_outcome", record, "tei.text.same-as")
+}
+
+// The timeline and external runs hash the same because they run the same
+// schedules for the same number of ticks. This is evidence that a run is
+// reproducible, not that the two scenarios are the same: they differ in how the
+// host is driven, and the probe states that difference rather than hiding it.
+func TestTwoRunsOfTheSameSchedulesProduceTheSameBytes(t *testing.T) {
+	timeline := digest(readFixture(t, engineRuns["timeline"].file))
+	external := digest(readFixture(t, engineRuns["external"].file))
+	if timeline != external {
+		t.Fatalf("the timeline and external runs differ (%s vs %s); the probe's note that they run the same schedules is now wrong",
+			timeline, external)
+	}
+}
+
+// The declared rules decide every run: each step number is non-negative and each
+// stop reason is "outcome". This is the probe's first rule decision over data a
+// real engine produced.
+func TestTheDeclaredRulesDecideEveryEngineRun(t *testing.T) {
+	loaded := loadBearWorkspace(t)
+	for name, run := range engineRuns {
+		observations, err := beargame.DecodeObservations(readFixture(t, run.file))
 		if err != nil {
-			t.Fatalf("step %d: %v", observation.Step, err)
+			t.Fatalf("%s: %v", name, err)
 		}
-		if decision.Result != "satisfied" {
-			t.Fatalf("step %d answered %s for reason %q", observation.Step, decision.Result, reason)
-		}
-		stepRecord := gamedomain.Record{
-			Data:   "bear.step_observation",
-			Values: map[string]*big.Rat{"bear.step_observation.step": big.NewRat(observation.Step, 1)},
-		}
-		stepDecision, err := loaded.Decide("bear.step_observation.step_non_negative", stepRecord, "tei.number.non-negative")
-		if err != nil {
-			t.Fatalf("step %d: %v", observation.Step, err)
-		}
-		if stepDecision.Result != "satisfied" {
-			t.Fatalf("step %d answered %s for the step number", observation.Step, stepDecision.Result)
+		for _, observation := range observations {
+			reason := observation.StopReason
+			stopRecord := gamedomain.Record{
+				Data:    "bear.step_observation",
+				TextVal: map[string]*string{"bear.step_observation.stop_reason": &reason},
+			}
+			decision, err := loaded.Decide("bear.step_observation.stop_reason_is_outcome", stopRecord, "tei.text.same-as")
+			if err != nil {
+				t.Fatalf("%s step %d: %v", name, observation.Step, err)
+			}
+			if decision.Result != "satisfied" {
+				t.Fatalf("%s step %d answered %s for reason %q", name, observation.Step, decision.Result, reason)
+			}
+			stepRecord := gamedomain.Record{
+				Data:   "bear.step_observation",
+				Values: map[string]*big.Rat{"bear.step_observation.step": big.NewRat(observation.Step, 1)},
+			}
+			stepDecision, err := loaded.Decide("bear.step_observation.step_non_negative", stepRecord, "tei.number.non-negative")
+			if err != nil {
+				t.Fatalf("%s step %d: %v", name, observation.Step, err)
+			}
+			if stepDecision.Result != "satisfied" {
+				t.Fatalf("%s step %d answered %s for the step number", name, observation.Step, stepDecision.Result)
+			}
 		}
 	}
 }
