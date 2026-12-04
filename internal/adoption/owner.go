@@ -54,12 +54,22 @@ func OwnerCommands() []string {
 // projection that does not exist in the World yet: naming it as a subject would
 // send the caller to an id the target command cannot resolve.
 func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHandoff {
-	// The review command requires a candidate fingerprint this plan cannot
-	// produce, so the handoff names the step that does.
+	// The review command accepts a candidate only by fingerprint, and no CLI
+	// command publishes that fingerprint: `tei knowledge-context` computes the
+	// business-identity candidates internally but its JSON carries only
+	// dataDesign.fingerprint, which is a different value. Measured: passing the
+	// dataDesign fingerprint, or any other, answers
+	// "candidate business-identity <fp> is not present in current Context".
+	//
+	// So the honest prerequisite is not another command to run: it is that the
+	// fingerprint has to come from the context read's internals, which means the
+	// handoff is not followable from the CLI alone. Naming a command that does not
+	// produce the value would send the caller in a circle.
 	reviewPrerequisite := &HandoffPrerequisite{
-		Command:  commandKnowledgeContext,
-		Produces: "-data-design-candidate-fingerprint",
-		Why:      "the review command accepts a candidate only by fingerprint, and this plan does not compute candidate fingerprints",
+		Command:          commandKnowledgeContext,
+		Produces:         "-data-design-candidate-fingerprint",
+		Why:              "no CLI command publishes this fingerprint: knowledge-context computes the business-identity candidates but emits only dataDesign.fingerprint, so this handoff cannot be completed from the CLI alone",
+		ReachableFromCLI: false,
 	}
 	switch step {
 	case StepAuthorCandidateKey:
@@ -115,9 +125,10 @@ func ownerForRelationStep(step RelationNextStep) []OwnerHandoff {
 	// The same prerequisite as the table handoff: the review command takes a
 	// candidate by fingerprint, which this plan does not compute.
 	reviewPrerequisite := &HandoffPrerequisite{
-		Command:  commandKnowledgeContext,
-		Produces: "-data-design-candidate-fingerprint",
-		Why:      "the review command accepts a candidate only by fingerprint, and this plan does not compute candidate fingerprints",
+		Command:          commandKnowledgeContext,
+		Produces:         "-data-design-candidate-fingerprint",
+		Why:              "no CLI command publishes this fingerprint: knowledge-context computes the business-identity candidates but emits only dataDesign.fingerprint, so this handoff cannot be completed from the CLI alone",
+		ReachableFromCLI: false,
 	}
 	switch step {
 	case RelationStepDeclareRelation, RelationStepDeclareAndStore:

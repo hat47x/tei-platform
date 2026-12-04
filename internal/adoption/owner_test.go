@@ -251,6 +251,15 @@ func TestEveryHandoffIsFollowableOrNamesItsPrerequisite(t *testing.T) {
 			handoff.Prerequisite.Why == "" {
 			t.Fatalf("%q has an incomplete prerequisite: %+v", handoff.Command, *handoff.Prerequisite)
 		}
+		// A prerequisite that is not reachable from the CLI must say so. Claiming
+		// reachability for a value no command emits sends the caller in a circle,
+		// which is the defect this field was added for.
+		if !handoff.Prerequisite.ReachableFromCLI {
+			if !strings.Contains(handoff.Prerequisite.Why, "no CLI command publishes") {
+				t.Fatalf("%q: prerequisite is unreachable but does not say why: %q",
+					handoff.Command, handoff.Prerequisite.Why)
+			}
+		}
 		// The prerequisite must not itself need a prerequisite: two levels of
 		// indirection would leave the caller unable to start.
 		if strings.Contains(handoff.Prerequisite.Command, "candidate-review") {
@@ -282,6 +291,16 @@ func TestReviewHandoffNeedsAFingerprintPrerequisite(t *testing.T) {
 	}
 	if !strings.Contains(handoff.Prerequisite.Produces, "fingerprint") {
 		t.Fatalf("prerequisite produces=%q, want the candidate fingerprint", handoff.Prerequisite.Produces)
+	}
+	// Measured: knowledge-context computes the business-identity candidates but
+	// emits only dataDesign.fingerprint, so the fingerprint the review command
+	// needs is not reachable from the CLI. The handoff must say so rather than
+	// claim a path that does not exist.
+	if handoff.Prerequisite.ReachableFromCLI {
+		t.Fatal("prerequisite claims the candidate fingerprint is reachable from the CLI, but no command publishes it")
+	}
+	if !strings.Contains(handoff.Prerequisite.Why, "no CLI command publishes") {
+		t.Fatalf("prerequisite does not state the shortfall: %q", handoff.Prerequisite.Why)
 	}
 }
 
