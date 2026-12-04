@@ -78,22 +78,14 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	// environment values are this deployment's. Only the last is a startup
 	// condition.
 	//
-	// A frozen-World build has no Workspace to inspect, so it has no settings
-	// sheets to resolve. The loader signals that by returning both findings as
-	// empty. That is reported rather than treated as "nothing to check",
-	// because a frozen build that silently skipped the check would look
-	// identical to one that passed it.
-	if len(loaded.ManagedFiles) > 0 || len(loaded.SettingsSheets) > 0 {
-		settings, err := resolveStartupSettings(loaded, startupEnvironmentSource(loaded), false)
-		if err != nil {
-			return fmt.Errorf("resolve deployment settings: %w", err)
-		}
-		if settings.Declared > 0 {
-			log.Printf("TEI %s: %d environment-owned settings sheet(s) resolved from the deployment", application, settings.Declared)
-		}
-	} else {
-		log.Printf("TEI %s: frozen-World build has no Workspace, so no deployment settings were resolved", application)
+	// A frozen-World build has no Workspace to inspect, so the generic check
+	// reports FrozenWorld rather than a silent pass. A failed check stops the
+	// process before the listener binds.
+	settings, err := resolveStartupSettings(loaded, startupEnvironmentSource(loaded), false)
+	if err != nil {
+		return fmt.Errorf("resolve deployment settings: %w", err)
 	}
+	log.Printf("TEI %s: %s", application, settings.Startup.Summary())
 	projection, err := buildWebTargetProjection(world, projectionConfig{
 		HandoverBaselineID:         *baselineID,
 		BaselineRepositoryRevision: *baselineRev,

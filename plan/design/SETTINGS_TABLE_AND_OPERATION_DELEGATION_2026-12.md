@@ -197,13 +197,14 @@
 - 環境持ち主の値を起動時に解決する（`internal/settingsenv`）。必須の不在を一つの拒否として返し、平文の経路から集めた秘密を拒否し、値をエラーへ含めない。`workspace.Result.EnvironmentSheets()` は環境持ち主の表だけを投影する。
 - 運用持ち主の値をストアから読む（`internal/settingsop`）。`refresh` を `ReadMode` と間隔へ解決し、必須の不在・ストアの失敗・古さを別の拒否として返す。古さは1間隔以内を新、2間隔超を `stale` として拒否する。`workspace.Result.OperationSheets()` は運用持ち主の表だけを投影し、`ResolveOperation` が一読取りになる。
 - 再読取りの判定（`DueFor`・`DueAll`・`FreshnessFor`・`FreshnessAll`）。「期限が来た」と「古すぎる」を別に返し、時計を持つ呼出し側が1つの ticker で全シートを賄える。時計に載らないモードは落とさず `Unschedulable` として報告する。
+- 起動時検査（`internal/settingstartup`）。設計・運用・環境の三種を数え、環境持ち主だけを解決する。frozen-World build は `FrozenWorld` として「検査しなかった」を返す。要約は件数だけで値を含まない。**任意の生成器が同じ検査を呼べる**（参照 Target は既に呼んでいる）。
 - `tei validate` が通り、`tools/reference-golden` の Golden は変わらない（設定の表もメッセージ表も World の定義ではないため）。`reference/workspace` は変更していない。
 - 試験：パーサの正例・負例、Workspace の Load、CLI の投影、環境値の解決、運用値の読取りと古さの境界、再読取りの判定を固定した。
 
 **まだ動かない。**
 
 - 委譲した値・本文の DB 表・保守画面・初期行の移行は生成していない。
-- **環境持ち主の起動時検査は、参照Web Targetの起動関数に接続した**（`tools/reference-first-web-target/startup_settings.go`）。ポートを開く前に展開先の環境値を解決し、必須不足・経路を保証しない秘密で起動しない。ただしこれは**参照 Target の一実装**であり、任意の生成器が同じ検査を出す汎用の接続点は未整備である。
+- **環境持ち主の起動時検査は `internal/settingstartup` にあり、参照Web Targetの起動関数が使っている**。ポートを開く前に展開先の環境値を解決し、必須不足・経路を保証しない秘密で起動しない。**任意の生成器が同じ検査を呼べる形になった**が、参照 Target 以外の生成器はまだ呼んでいない。frozen-World build は Workspace を持たないため `FrozenWorld` として「検査しなかった」を返す（黙って飛ばすと「合格した」と見分けがつかない）。
 - 稼働中の値の読取りは `internal/settingsop` で動くが、**それを参照 Target の起動関数へ接続する経路はまだない**（環境持ち主のみ接続済み）。再読取りの**判定**（`DueFor`・`DueAll`・`FreshnessFor`・`FreshnessAll`）も動くが、**タイマー・goroutine・停止経路は未実装**である（Host の持ち物であり、このパッケージは何も実行しない）。
 - 稼働中の**本文**（メッセージの翻訳）を読む経路は未実装である。
 - 宣言された型に対する環境値の実際の型検査は未実装である（意味モデルの型読者を使う別の作業）。起動時検査は存在と経路だけを見る。
