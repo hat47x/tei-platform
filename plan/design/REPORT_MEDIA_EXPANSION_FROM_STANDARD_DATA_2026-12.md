@@ -100,7 +100,7 @@ tei view -workspace reference/workspace -application order_entry \
 | PDFが投影の文字を運び、二回で同じバイト列になる | `TestPDFCarriesTheDocumentText` |
 | 5行を2行ごとに分ける宣言が3面になり、2面目以降に見出しが繰り返る | `TestPDFHonoursTheDeclaredPageBreakAndRepeatedHeader` |
 | 宣言が無ければ1面のまま | `TestPDFWithoutAPageBreakDoesNotSplit` |
-| 書籍版が表���と目次を足し、目次が各節の頁番号を持つ | `TestPDFBookAddsACoverAndContentsWithPageNumbers` |
+| 書籍版が表表紙と目次を足し、目次が各節の頁番号を持つ | `TestPDFBookAddsACoverAndContentsWithPageNumbers` |
 | 書体が運べない日本語は拒否し、置換しない | `TestPDFRefusesJapaneseTextTheFaceCannotEncode` |
 | 未取得のセルと空文字の値が、紙の上で同じにならない | `TestNotFetchedAndEmptyValueStayDistinguishable` |
 | 行集合を持たない一覧が「未読」であって「0件」ではないと述べる | `TestBrowseDocumentSaysItsRowsWereNotFetched` |
