@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/decisiontable"
 	"tei/internal/semantic"
 )
 
@@ -57,28 +58,34 @@ import (
 // DecisionHitPolicy is the rule for selecting a row among those whose
 // conditions hold. Only one policy is read; a second is added when a business
 // statement needs it, not before.
-type DecisionHitPolicy string
+// The decision-table vocabularies are defined in internal/decisiontable, so the
+// fixed-World API build (which must not link this package) shares one
+// definition with the authoring side instead of keeping a second copy. These
+// aliases keep every name this package published.
+type DecisionHitPolicy = decisiontable.DecisionHitPolicy
+
+const DecisionHitPolicyUnique = decisiontable.DecisionHitPolicyUnique
+
+type DecisionCellKind = decisiontable.DecisionCellKind
 
 const (
-	// DecisionHitPolicyUnique states that exactly one row applies to one
-	// record. No row and more than one row are findings, never an implicit
-	// answer.
-	DecisionHitPolicyUnique DecisionHitPolicy = "unique"
+	DecisionCellNumberRange = decisiontable.DecisionCellNumberRange
+	DecisionCellExactValue  = decisiontable.DecisionCellExactValue
 )
 
+type DecisionRange = decisiontable.DecisionRange
+
+type DecisionAnswerKind = decisiontable.DecisionAnswerKind
+
+const (
+	DecisionAnswerNumber = decisiontable.DecisionAnswerNumber
+	DecisionAnswerText   = decisiontable.DecisionAnswerText
+	DecisionAnswerTruth  = decisiontable.DecisionAnswerTruth
+)
+
+// DecisionCell is one condition cell, read and kept with where it is written.
 // DecisionDomain is the set of records a decision claims to answer for, when
-// the table states more than its own rows. The gap analysis can prove a record
-// uncovered only inside the domain the decision claims: a number line is
-// unbounded, and whether a record below the lowest written bound is out of
-// scope is the business's statement, not the analysis's.
-//
-// A domain is written in the mark after the hit policy:
-//
-//	<!-- tei: decision of sales.rate unique within 0 .. -->
-//
-// The writing is the same range writing a condition cell uses. An input may
-// have at most one bound. A domain with no bound states nothing and is refused,
-// because it would read as "every record" while the author wrote nothing.
+// the table states more than its own rows.
 type DecisionDomain struct {
 	// Input is the column the domain speaks about.
 	Input string
@@ -89,28 +96,6 @@ type DecisionDomain struct {
 	// Span is the bytes of the range.
 	Span Anchor
 }
-
-type DecisionCellKind string
-
-const (
-	// DecisionCellNumberRange is a range of one number, closed or open at
-	// each end.
-	DecisionCellNumberRange DecisionCellKind = "number-range"
-	// DecisionCellExactValue is one value a text or truth input equals.
-	DecisionCellExactValue DecisionCellKind = "exact-value"
-)
-
-// DecisionRange is a range of numbers as one condition cell writes it. Lower
-// and Upper are exact decimals; a nil bound is open on that side. LowerClosed
-// and UpperClosed say whether the written bound belongs to the range.
-type DecisionRange struct {
-	Lower       *big.Rat
-	LowerClosed bool
-	Upper       *big.Rat
-	UpperClosed bool
-}
-
-// DecisionCell is one condition cell, read and kept with where it is written.
 type DecisionCell struct {
 	// Kind is what the cell states.
 	Kind DecisionCellKind
@@ -148,6 +133,12 @@ type DecisionAuthoring struct {
 	// A table with no domain answers only what its rows say; the gap analysis
 	// then proves nothing below the lowest bound the rows write.
 	Domains []DecisionDomain
+	// AnswerKind is the kind every answer cell is written as. It is empty when
+	// the mark states none; the table then keeps each cell as written and
+	// nothing checks it.
+	AnswerKind DecisionAnswerKind
+	// AnswerKindSpan is where the answer kind is written.
+	AnswerKindSpan Anchor
 	// Inputs are the condition columns, in table order.
 	Inputs []MarkdownCell
 	// Rows are the body rows, in table order. The row order is the table's own
@@ -169,66 +160,82 @@ const decisionAnswerHeader = "answer"
 // parseDecisionDomains reads the bounds a decision's mark states after the hit
 // policy. Each bound is written `<input> <range>`, with the range in the same
 // writing a condition cell uses.
-func parseDecisionDomains(words []MarkdownCell, mark Anchor) ([]DecisionDomain, error) {
+// parseDecisionMarkTail reads what a decision's mark states after the hit
+// policy: the bounds on the records the decision answers for, and the kind its
+// answers are written as.
+//
+//	within <input> <range>   the records the decision claims to answer for
+//	answers <kind>           number, text or truth; every answer cell must be one
+//
+// The two may appear in either order, and `within` may appear once per input.
+// The words of a range are one cell in a table but several words here, so the
+// reader takes the range as every word up to the next `within` or `answers`.
+func parseDecisionMarkTail(words []MarkdownCell, mark Anchor) ([]DecisionDomain, DecisionAnswerKind, Anchor, error) {
 	if len(words) == 0 {
-		return nil, nil
+		return nil, "", Anchor{}, nil
 	}
 	markError := func(message string) error {
 		return &ParseError{Pos: mark.Start, End: mark.End, Msg: message}
 	}
-	if words[0].Text != "within" {
-		return nil, cellError(words[0], fmt.Sprintf("after the hit policy, write within <input> <range>, not %q", words[0].Text))
-	}
-	rest := words[1:]
-	if len(rest) < 2 {
-		return nil, markError("within names an input and a range: <!-- tei: decision of <operator> unique within 0 .. -->")
-	}
 	var domains []DecisionDomain
+	var answerKind DecisionAnswerKind
+	var answerKindSpan Anchor
 	seen := map[string]bool{}
-	// The words come in the order the author wrote them. A range's own bounds
-	// are one cell in a table but several words here, so the range is the rest
-	// of the words until the next input name. An input name is a word that is
-	// one of the table's headers, which this reader does not know yet; it
-	// therefore reads each pair as `input range`, where the range is every
-	// word up to the next word that looks like an input name followed by a
-	// range. That rule would guess, so instead the mark states one domain per
-	// `within`, and a second `within` starts the next one.
 	i := 0
-	for i < len(rest) {
-		if rest[i].Text == "within" {
-			i++
-			continue
+	for i < len(words) {
+		switch words[i].Text {
+		case "answers":
+			if answerKind != "" {
+				return nil, "", Anchor{}, cellError(words[i], "the answer kind is stated more than once; one table has one answer kind")
+			}
+			if i+1 >= len(words) {
+				return nil, "", Anchor{}, markError("answers names a kind: answers number, answers text or answers truth")
+			}
+			kindCell := words[i+1]
+			switch DecisionAnswerKind(kindCell.Text) {
+			case DecisionAnswerNumber, DecisionAnswerText, DecisionAnswerTruth:
+				answerKind, answerKindSpan = DecisionAnswerKind(kindCell.Text), kindCell.Anchor
+			default:
+				return nil, "", Anchor{}, cellError(kindCell, fmt.Sprintf("answer kind %q is not one this tei reads; write number, text or truth", kindCell.Text))
+			}
+			i += 2
+		case "within":
+			if i+1 >= len(words) {
+				return nil, "", Anchor{}, markError("within names an input and a range: <!-- tei: decision of <operator> unique within 0 .. -->")
+			}
+			name := words[i+1].Text
+			if seen[name] {
+				return nil, "", Anchor{}, cellError(words[i+1], fmt.Sprintf("input %q is bounded more than once; one input has one domain", name))
+			}
+			seen[name] = true
+			i += 2
+			start := i
+			for i < len(words) && words[i].Text != "within" && words[i].Text != "answers" {
+				i++
+			}
+			if start == i {
+				return nil, "", Anchor{}, markError(fmt.Sprintf("within %s states no range", name))
+			}
+			written := joinDecisionWords(words[start:i])
+			cell := MarkdownCell{Text: written, Anchor: anchorOf(words[start], words[i-1])}
+			condition, err := parseDecisionCell(cell)
+			if err != nil {
+				return nil, "", Anchor{}, err
+			}
+			if condition.Kind != DecisionCellNumberRange {
+				return nil, "", Anchor{}, cellError(cell, fmt.Sprintf("the domain of input %s is %q; a domain bounds a number with a range", name, written))
+			}
+			domains = append(domains, DecisionDomain{
+				Input:   name,
+				Range:   condition.Range,
+				Written: written,
+				Span:    cell.Anchor,
+			})
+		default:
+			return nil, "", Anchor{}, cellError(words[i], fmt.Sprintf("after the hit policy, write within <input> <range> or answers <kind>, not %q", words[i].Text))
 		}
-		name := rest[i].Text
-		if seen[name] {
-			return nil, cellError(rest[i], fmt.Sprintf("input %q is bounded more than once; one input has one domain", name))
-		}
-		seen[name] = true
-		i++
-		start := i
-		for i < len(rest) && rest[i].Text != "within" {
-			i++
-		}
-		if start == i {
-			return nil, markError(fmt.Sprintf("within %s states no range", name))
-		}
-		written := joinDecisionWords(rest[start:i])
-		cell := MarkdownCell{Text: written, Anchor: anchorOf(rest[start], rest[i-1])}
-		condition, err := parseDecisionCell(cell)
-		if err != nil {
-			return nil, err
-		}
-		if condition.Kind != DecisionCellNumberRange {
-			return nil, cellError(cell, fmt.Sprintf("the domain of input %s is %q; a domain bounds a number with a range", name, written))
-		}
-		domains = append(domains, DecisionDomain{
-			Input:   name,
-			Range:   condition.Range,
-			Written: written,
-			Span:    cell.Anchor,
-		})
 	}
-	return domains, nil
+	return domains, answerKind, answerKindSpan, nil
 }
 
 // joinDecisionWords writes a range the way the author wrote it, with single
@@ -280,11 +287,12 @@ func ParseDecisionTable(table MarkdownTable) (DecisionAuthoring, error) {
 	// policy: `within <input> <range>`, and a second `within` for a second
 	// input. The bound keeps the bytes the author wrote and is read the way a
 	// condition cell is, so a reader learns one range writing rather than two.
-	domains, err := parseDecisionDomains(words[4:], table.Mark)
+	domains, answerKind, answerKindSpan, err := parseDecisionMarkTail(words[4:], table.Mark)
 	if err != nil {
 		return out, err
 	}
 	out.Domains = domains
+	out.AnswerKind, out.AnswerKindSpan = answerKind, answerKindSpan
 	if len(table.Header) < 2 {
 		return out, markError("a decision table needs at least one condition column and the answer column")
 	}

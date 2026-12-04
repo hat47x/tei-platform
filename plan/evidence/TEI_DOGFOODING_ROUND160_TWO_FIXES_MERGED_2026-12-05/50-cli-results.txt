@@ -1,0 +1,29 @@
+main f02e73e4d (both fixes merged)
+
+#7099 (unknown flag swallowed) - PR #7104 merged as 81ed87aa4.
+  tei plugin-package-verify -bogus        -> INVALID_ARGUMENT | flag provided but not defined: -bogus
+  tei plugin-package-conformance -bogus   -> same
+  tei rea-evidence -bogus                 -> same
+  tei plugin-version-compatibility -bogus -> same
+  tei plugin-catalog-search -bogus        -> same
+  tei plugin-package-adoption -bogus      -> same
+  (42/42 enveloped commands name -bogus; 0 still swallow)
+
+#7043 (view -format guidance) - PR #7089 merged as f02e73e4d.
+  -application order_entry -format bogus
+    -> view -format must be one of text, json
+  -application order_entry -pattern ... -environment local -format bogus
+    -> view -format must be one of text, json, html
+
+Merge procedure used for both:
+  mergeStateStatus=CLEAN -> re-fetch head/base -> exact diff -> squash merge
+  -> confirm landing with git show origin/main:<path>
+  -> rebuild the CLI from merged main and measure the behaviour
+  -> close the issue with the measurement
+"Merged" alone was not treated as "works".
+
+Also opened PR #7120 for #7007 (three-element validate null arrays), with mutation
+tests in both directions:
+  M1 remove the diagnostics nil fix (shipped state) -> FAIL (marshals to null)
+  M2 always empty unusedData (erase entries)        -> FAIL (orphan element lost)
+M2 is the mutation an empty-only test would miss.

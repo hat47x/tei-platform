@@ -144,12 +144,19 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diff":
 		var args threeElementDiffArgs
 		return threeElementDiffFlagSet("three-element diff", &args)
+	case "obligations":
+		var modelPath string
+		return threeElementModelFlagSet("three-element obligations", &modelPath)
 	case "impact":
 		var args threeElementImpactArgs
 		return threeElementImpactFlagSet("three-element impact", &args)
 	case "merge":
 		var args threeElementMergeArgs
 		return threeElementMergeFlagSet("three-element merge", &args)
+	case "claims":
+		var mergePath string
+		var scopePaths repeatedStrings
+		return threeElementClaimsFlagSet(&mergePath, &scopePaths)
 	case "review-aggregate":
 		var mergePath string
 		var reviewPaths repeatedStrings

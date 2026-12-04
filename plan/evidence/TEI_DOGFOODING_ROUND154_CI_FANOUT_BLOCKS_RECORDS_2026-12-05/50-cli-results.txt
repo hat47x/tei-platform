@@ -1,0 +1,31 @@
+main 799c1b608
+
+Why my PRs sat pending:
+
+Workflow distribution:
+  total workflow files          69
+  trigger on pull_request       63
+  have paths / paths-ignore     63
+  have neither                   1
+
+  PR workflows WITHOUT a path filter: 1
+
+That one is .github/workflows/tei-repository-health-ci.yml ("TEI PR・main 健全性確認"):
+  on: pull_request (branches main, types opened/reopened/synchronize/ready_for_review)
+  no paths filter -> fires for plan/evidence edits too
+  checkout with fetch-depth: 0
+  go test -count=1 -timeout 60m ./...
+  plus nested modules (cmd/tei-studio) with GUI libraries
+
+Observed queue at one point:
+  repo-wide 17 pending, 35 queued, 8 completed in the last-40 window
+  oldest queued 3.7 min, but my #7063 run created 17:16Z was still queued 20+ min later
+  my docs-only PR #7042 had repository-health pending
+
+So: the cheapest work (writing a record) waits behind the most expensive check.
+
+Filed: https://github.com/hat47x/tei-platform/issues/7070
+
+Limit stated in the issue: I measured that MY docs-only PR used that slot. I did NOT
+measure that it delayed other PRs; the queue also held other sessions' PRs and I
+could not isolate the contribution.

@@ -1,0 +1,36 @@
+main 5838e1b7a, CLI sha256:f0721e20...
+
+Six knowledge-* commands swept for the first time.
+
+Required flags named:
+  knowledge-context requires -workspace
+  knowledge-qualify requires -workspace and does not accept -world
+  knowledge-review-plan requires -subject-kind and -subject-id
+Closed set enumerated:
+  unknown knowledge disclosure section "bogus"; supported sections:
+    data-design, definition, dependencies, source
+
+knowledge-review-plan (semantic-data sales.order):
+  projectionRevision tei.knowledge.builder-review-plan/v1
+  purpose design-change
+  reviewSequence 11, stopRules 12, authorityLimits 11
+  recommendedDisclosureSections: source, definition, data-design, dependencies
+
+Unknown subject-kind frobnicate: ok=true but
+  reviewSequence 7 (from 11), stopRules 11 (from 12),
+  unresolved ["source-reference-unavailable"]
+This is the round-131 sanctioned pattern, not a defect.
+
+purpose is a result value, not a flag:
+  -purpose -> "flag provided but not defined: -purpose"
+
+knowledge-context with the four recommended sections:
+  status=complete, disclosedSections=4, availableSections=4
+  projectionRevision=tei.knowledge.disclosure/v1
+
+My own measurement error:
+  I passed result.fingerprint (the disclosure fingerprint) to
+  -expected-data-design-fingerprint and read the KNOWLEDGE_BUILD_FAILED as a
+  failure. The flag names the Data Design object; result.dataDesign.fingerprint
+  is sha256:1683d298..., and pinning that succeeds (ok=true, mode=disclosure).
+  I should have read the flag name before suspecting the command.
