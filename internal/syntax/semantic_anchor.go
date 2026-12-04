@@ -599,6 +599,16 @@ func semanticAttributeOptionAnchors(lx *Lexer, id core.CanonicalID) ([]SubjectAn
 			}
 		case "required", "immutable":
 			_, _ = lx.Next()
+		case "max-length":
+			// The width belongs to the attribute, so the anchor pass has to read
+			// it even though it carries no subject of its own. Leaving it out
+			// made every workspace that states a width fail to load with
+			// "unexpected semantic data member", while the semantic parser
+			// accepted the same text: the two passes disagreed about the grammar.
+			_, _ = lx.Next()
+			if err := expectLexerKind(lx, TokenIdent, "semantic attribute max-length"); err != nil {
+				return nil, err
+			}
 		case "role":
 			_, _ = lx.Next()
 			roleTok, err := expectLexerIdent(lx, "semantic attribute role")
