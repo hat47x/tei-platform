@@ -48,7 +48,7 @@ func run(root, out, pkg, manifest string) error {
 	if root == "" || out == "" {
 		return fmt.Errorf("-workspace and -out are required")
 	}
-	files, err := workspaceinput.GeneratePresencePackage(root, pkg)
+	files, err := workspaceinput.GenerateCompletePresencePackage(root, pkg)
 	if err != nil {
 		return err
 	}
