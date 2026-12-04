@@ -5442,6 +5442,39 @@ startswith BOM + "# ": True
 2. **壊れている検査が今は無い。**
 3. **「将来の検査が壊れ得る」だけでは、起票の優先度を正当化できない。**
 **記録として残すのは、次に「H1 が `# ` で始まる」検査を書く人が、この1ファイルで詰まらないようにするためである。**
+## 146. 第146ラウンド（2026-12-04）: 私の8つの PR を赤くしているのは `tei-studio` の未分類の公開メソッドだった
+前ラウンドで「main の `TestExportedStringConstantsHaveATestOrAnEntry` が解消し、7つの PR から失敗が消えた」と記録した。**その後の CI settle で8つすべてが `repository-health` で失敗したため、原因を測り直した。** 起票: [#7024](https://github.com/hat47x/tei-platform/issues/7024)。生出力は[第146ラウンドの記録](../evidence/TEI_DOGFOODING_ROUND146_STUDIO_BRIDGE_UNCLASSIFIED_2026-12-04/README.md)にある。
+### 実測: 赤の正体は `tei-studio` の3試験
+```text
+--- FAIL: TestStudioReadmeBridgeMethodCountMatchesTheService
+    README.md says 19 StudioBridge methods and main.go declares 20 ([... SettingsProjection ...])
+--- FAIL: TestNormalStudioBridgeUsesHostSelectedLocalInspector
+    Studio Bridge exported surface changed
+--- FAIL: TestServerBridgeExportedMethodInventoryRequiresReview
+    new Wails Server exported method "SettingsProjection" has no exposure classification;
+      review before adding it to the shared-host surface
+```
+**`repository-health` の6ステージは PASS。落ちたのは `nested Go modules are declared and verified` の1ステージだけ。**
+### 前ラウンドの記録は誤りだった
+前ラウンドは「**失敗が1つも無い**」と書いた（`0 fail`）。**その時点では本当に pending だけで失敗が無かった。しかし settle 後に8つすべてが失敗した。**
+**原因の認識が誤っていたわけではない。「pending の間に『失敗が無い』と書いた」のが早すぎた。pending は「まだ判らない」であって「失敗しない」ではない。**
+### 私の変更とは無関係であることの確認
+| PR | 変更 |
+| --- | --- |
+| #7005 | `internal/threeelement/crud.go` の1行（`var gaps` → `gaps := []CRUDGap{}`） |
+| #7017・#7010・#7000・#6996・#6993・#6985・#6980 | docs のみ |
+**`cmd/tei-studio` を1行も触っていない。**
+### ローカルで再現できない理由
+`cmd/tei-studio` は**入れ子の Go module** であり、かつ **GUI のシステムライブラリを要する**:
+```text
+No package 'webkitgtk-6.0' found / Package 'gtk4' was not found
+Package 'libsoup-3.0' was not found / Package 'gio-unix-2.0' was not found
+FAIL	tei/cmd/tei-studio [build failed]
+```
+**したがって CI の値だけが根拠である。** この制約は記録に残す。
+### 起票
+[#7024](https://github.com/hat47x/tei-platform/issues/7024) に、3試験の実測・`SettingsProjection` が分類を持たないこと・README の数（19 対 20）・提案（分類へ登録／README 更新／`host_selected_test.go:34` を名指しへ強化）を書いた。
+**`server_bridge_surface_test.go:85` の `NOT PUBLIC-QUALIFIED`（`ExecuteCommand` 系・`OpenShoDocument`・`ResumeShoDocument`・`PlanCommand`）は `SettingsProjection` とは別の、既存の指摘である**ことも区別して書いた。
 
 ### 委任
 
@@ -5453,6 +5486,8 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 - #6981 の扱い（放棄された PR の close は Owner 判断）。
 - BOM を除去した場合に既存の検査が全て通るかの検証（**除去はしていない**）。
 - 修復コミットの再発防止検査が BOM も見るか（**見ていないことを確認済み**）。
+- 修正と再検証（本ラウンドは起票のみ）。
+- ローカルでの `cmd/tei-studio` 試験（**GUI ライブラリ不足で不可**）。
 - 実DB・実Provider・実Host、HTTP・Desktop。
 
 ### 位置付け
@@ -5466,3 +5501,5 @@ Step Code（Step 3.7 Flash / Step 5 Preview）: API キーファイル消失で�
 **「close されている」と「直っている」は別なので、実測で確かめた回**である。**修復は完了していた。**
 **そして「直っている」の中に、直っていない前提（BOM）が1つ残っていた。ただしそれは文字化けとは無関係で、pre-existing であり、今は壊れる検査が無い。起票しない判断と、記録する判断を分けた。**
 **「見つけたものは全部起票する」は規律ではない。** 起票の閾値は「今、誰かが困っているか」または「将来の作業を確実に妨げるか」である。
+**「pending を『失敗が無い』と読んだ」のが誤りだった回**である。前ラウンドは `0 fail` を見て「緑へ向かった」と書いたが、**pending は未確定であって成功ではない。**
+**第131ラウンドで「`ok:true` は成功とは限らない」を学び、第140ラウンドで「形が違う＝欠陥とは限らない」を学び、今回は「pending は成功とは限らない」** —— **同じ形の誤りを3度繰り返している。** 共通する教訓は **「観測した状態が、期待する状態と同じ名前でも中身が違う」**。
