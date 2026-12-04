@@ -251,3 +251,91 @@ func TestTheEntranceDoesNotClaimAnEffectItCannotKnow(t *testing.T) {
 		t.Fatal("an execution error must report that its effect is unknown")
 	}
 }
+
+// TestAPerRootExecutionTakesPrecedenceOverTheHostOne fixes the resolution order:
+// a Host that composes one service per workspace must not have a shared writer
+// reach a workspace it did not intend to serve. The host-level service is present
+// and working; the per-root service must win.
+func TestAPerRootExecutionTakesPrecedenceOverTheHostOne(t *testing.T) {
+	hostService := &recordingExecution{result: capabilityinvoke.BusinessResult{
+		Capability: "sales.order.register", Mode: capabilityinvoke.ResultOutcome, Outcome: "created",
+	}}
+	rootService := &recordingExecution{result: capabilityinvoke.BusinessResult{
+		Capability: "sales.order.register", Mode: capabilityinvoke.ResultOutcome, Outcome: "created",
+	}}
+	host, err := NewReadOnlyWithFactoryAndObserver([]string{standardCRDWorkspace(t)},
+		func(string) (RootServices, error) {
+			return RootServices{Execution: rootService}, nil
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Execution = hostService
+
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
+		map[string]string{"sales.order.order_id": "1"})
+	if !r.OK {
+		t.Fatalf("the derived create did not run: %+v", r)
+	}
+	if !rootService.ran {
+		t.Fatal("the per-root service must be used when it is composed")
+	}
+	if hostService.ran {
+		t.Fatal("the host-level service must not be used when a per-root service exists")
+	}
+}
+
+// TestAReadOnlyRootRefusesItsOwnWrites fixes the other direction: a workspace
+// whose root services compose no Execution must refuse a write even when the
+// host has a writer for a different workspace. This is what makes "read-only for
+// this workspace" expressible.
+func TestAReadOnlyRootRefusesItsOwnWrites(t *testing.T) {
+	host, err := NewReadOnlyWithFactoryAndObserver([]string{standardCRDWorkspace(t)},
+		func(string) (RootServices, error) {
+			// This root deliberately composes no execution service.
+			return RootServices{}, nil
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order",
+		map[string]string{"sales.order.order_id": "1"})
+	if r.OK || r.Failure == nil || r.Failure.Code != "EXECUTION_UNSERVICEABLE" {
+		t.Fatalf("a root composing no writer answered a write: %+v", r)
+	}
+}
+
+// TestACompositionFailureIsATechnicalFailure fixes that a factory error is not a
+// business refusal: the Host said it serves the root and then could not, so the
+// effect is unknown rather than "the write was refused".
+func TestACompositionFailureIsATechnicalFailure(t *testing.T) {
+	host, err := NewReadOnlyWithFactoryAndObserver([]string{standardCRDWorkspace(t)},
+		func(string) (RootServices, error) {
+			return RootServices{}, errors.New("write database unreachable at composition")
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := host.ExecuteDerivedOperation("workspace-1", "ledger", "ledger.create.sales.order", nil)
+	if r.OK || r.Failure == nil {
+		t.Fatalf("a composition failure was answered as success: %+v", r)
+	}
+	if r.Failure.Kind != "technical_failure" {
+		t.Fatalf("kind=%q, want technical_failure", r.Failure.Kind)
+	}
+}
+
+// TestTheAllowlistIsCheckedBeforeTheService fixes the order: a workspace the host
+// never accepted is refused as such, so a caller cannot probe the write path to
+// learn which workspaces exist.
+func TestTheAllowlistIsCheckedBeforeTheService(t *testing.T) {
+	service := &recordingExecution{}
+	host := hostWithExecution(t, service)
+	r := host.ExecuteDerivedOperation("workspace-2", "ledger", "ledger.create.sales.order", nil)
+	if r.OK || r.Failure == nil || r.Failure.Code != "WORKSPACE_NOT_ALLOWED" {
+		t.Fatalf("an unallowlisted workspace was answered: %+v", r)
+	}
+	if service.ran {
+		t.Fatal("an unallowlisted workspace reached the execution service")
+	}
+}
