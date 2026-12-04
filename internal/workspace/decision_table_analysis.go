@@ -127,6 +127,13 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 
 	column := numberColumns[0]
 	findings = append(findings, decisionGaps(table, column)...)
+	// A decision that states the records it answers for lets the analysis prove
+	// the part below the lowest bound the rows write, which it otherwise leaves
+	// alone. The domain is the business's statement about scope; the analysis
+	// only repeats it.
+	if domain, declared := decisionNumberDomain(table, column); declared {
+		findings = append(findings, decisionDomainGaps(table, column, domain)...)
+	}
 	if decisionHasUnwrittenGroupValues(table, column) {
 		findings = append(findings, DecisionFinding{
 			Kind:    DecisionFindingUnproved,
@@ -135,6 +142,17 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 		})
 	}
 	return findings
+}
+
+// decisionNumberDomain returns the declared bound of one number column.
+func decisionNumberDomain(table DecisionTable, column int) (DecisionDomain, bool) {
+	name := table.Inputs[column].Name
+	for _, domain := range table.Domains {
+		if domain.Input == name {
+			return domain, true
+		}
+	}
+	return DecisionDomain{}, false
 }
 
 // decisionNumberColumns lists the columns whose input reads a number.
@@ -161,6 +179,74 @@ func decisionHasUnwrittenGroupValues(table DecisionTable, numberColumn int) bool
 		}
 	}
 	return false
+}
+
+// decisionDomainGaps reports the records the decision's stated domain includes
+// but no row answers, outside the part the rows themselves bound.
+//
+// The domain is a statement by the business: "this decision answers every
+// amount from zero". The analysis compares that statement with the rows. A
+// domain that reaches below the lowest bound the rows write leaves the records
+// between the domain's start and the rows' start uncovered, unless a row
+// already reaches there.
+func decisionDomainGaps(table DecisionTable, column int, domain DecisionDomain) []DecisionFinding {
+	intervals := make([]decisionInterval, 0, len(table.Rows))
+	for rowIndex, row := range table.Rows {
+		condition := row.Conditions[column]
+		if condition.Kind != syntax.DecisionCellNumberRange {
+			return nil
+		}
+		intervals = append(intervals, decisionInterval{
+			from: condition.RangeValue,
+			row:  rowIndex + 1,
+			at:   condition.Range,
+		})
+	}
+	if len(intervals) == 0 {
+		return nil
+	}
+	// The rows must not leave a hole of their own between the domain's start
+	// and their span: that is the gap the table-level analysis already
+	// reports, and reporting it twice would name one defect twice.
+	var lowest *big.Rat
+	for _, interval := range intervals {
+		if interval.from.Lower == nil {
+			// A row already reaches below every bound, so the domain adds
+			// nothing.
+			return nil
+		}
+		if lowest == nil || interval.from.Lower.Cmp(lowest) < 0 {
+			lowest = interval.from.Lower
+		}
+	}
+	if lowest == nil || domain.Range.Lower == nil {
+		return nil
+	}
+	// A domain whose lower bound is at or after the rows' lowest bound adds
+	// nothing the rows did not already state.
+	comparison := domain.Range.Lower.Cmp(lowest)
+	if comparison >= 0 {
+		return nil
+	}
+	// The records between the domain's start and the rows' start.
+	upperClosed := domain.Range.LowerClosed
+	point := new(big.Rat).Set(domain.Range.Lower)
+	if upperClosed {
+		// The domain's own first record is included; a point above it is the
+		// witness, so the record below the rows is named exactly.
+		point = new(big.Rat).Add(point, big.NewRat(1, 1))
+	}
+	// A row that already reaches below the rows' lowest bound would cover this
+	// point; the lowest bound was computed from the rows, so the point is
+	// below every row's lower bound and no row covers it.
+	return []DecisionFinding{{
+		Kind: DecisionFindingGap,
+		Message: fmt.Sprintf(
+			"the decision says it answers from %s, but its rows start at %s; a record between them is not answered",
+			renderDecisionBound(domain.Range.Lower), renderDecisionBound(lowest)),
+		Witness: []DecisionWitnessValue{{Input: table.Inputs[column].Name, Value: renderDecisionRat(point)}},
+		Ranges:  []sourceindex.Range{domain.At, intervals[0].at},
+	}}
 }
 
 // decisionOverlaps reports every pair of rows that accept a common record.
