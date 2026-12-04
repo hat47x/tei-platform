@@ -30,6 +30,10 @@ h2{font-size:1.05rem;margin-top:2rem}
 .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.35rem 1.25rem;margin:1rem 0}
 .meta span{color:#666;font-variant-numeric:tabular-nums}
 .coverage{border-left:4px solid #b8860b;padding:.5rem .9rem;margin:1rem 0;background:rgba(184,134,11,.08)}
+/* A list can be wider than a telephone. The wrapper scrolls the table
+   sideways instead of letting the whole page grow, so the header, the
+   coverage statement and the page title stay where the reader put them. */
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{width:100%;border-collapse:collapse;margin-top:.75rem}
 th,td{border:1px solid #bbb;padding:.35rem .6rem;text-align:left;vertical-align:top;font-size:.9rem}
 th{background:rgba(127,127,127,.12)}
@@ -38,6 +42,12 @@ th{background:rgba(127,127,127,.12)}
 .answer-undecided{color:#7d6608;font-weight:600}
 .empty{color:#666;font-style:italic}
 .reason{display:block;color:#666;font-size:.8rem}
+@media (max-width:640px){
+main{padding:1rem .75rem 3rem}
+h1{font-size:1.2rem}
+.meta{grid-template-columns:1fr;gap:.2rem}
+th,td{padding:.3rem .45rem;font-size:.85rem}
+}
 </style>
 </head>
 <body>
@@ -51,14 +61,16 @@ th{background:rgba(127,127,127,.12)}
 <span>relation: {{.Read.Relation}}</span>
 <span>rows: {{len .Read.Rows}}</span>
 </div>
-<div class="coverage"><strong>coverage: {{.Read.Coverage}}</strong> 窶・{{.Read.CoverageWhy}}</div>
+<div class="coverage"><strong>coverage: {{.Read.Coverage}}</strong> — {{.Read.CoverageWhy}}</div>
 {{if .Read.Rows}}
+<div class="scroll">
 <table>
 <thead><tr><th>key</th>{{range .Rules}}<th>{{.}}</th>{{end}}</tr></thead>
 <tbody>
 {{range .Rows}}<tr><td>{{.Key}}</td>{{range .Answers}}<td class="answer-{{.Class}}">{{.Answer}}{{if .Reason}}<span class="reason">{{.Reason}}</span>{{end}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
+</div>
 {{else}}<p class="empty">No rows.</p>{{end}}
 {{if .NotAsked}}
 <h2>Not asked</h2>

@@ -53,18 +53,47 @@ func OwnerCommands() []string {
 // row has one. They are empty for a candidate-only table, whose Data is a
 // projection that does not exist in the World yet: naming it as a subject would
 // send the caller to an id the target command cannot resolve.
+// reviewArgumentsForObject is reviewArguments for a caller that has the object
+// name but not a resolved subject. The stage report names tables by their
+// physical name, so the subject flags are left for the caller to fill: guessing
+// a semantic-data id from a table name would name a subject that may not exist.
+func reviewArgumentsForObject(object string) []HandoffArgument {
+	return append(reviewArguments("", ""),
+		HandoffArgument{
+			Flag:      "-subject-kind",
+			Value:     "semantic-data",
+			ValueFrom: "",
+		})
+}
+
+// reviewArguments lists the flags a review call needs, split into the values this
+// row knows and the one it does not. A caller can concatenate the known ones and
+// read the rest from the prerequisite, instead of re-deriving the whole grammar.
+func reviewArguments(subjectKind, subjectID string) []HandoffArgument {
+	args := []HandoffArgument{
+		{Flag: "-data-design-candidate-kind", Value: "business-identity"},
+	}
+	if subjectKind != "" && subjectID != "" {
+		args = append(args,
+			HandoffArgument{Flag: "-subject-kind", Value: subjectKind},
+			HandoffArgument{Flag: "-subject-id", Value: subjectID})
+	}
+	// The fingerprint is the one value this plan cannot supply; it names where to
+	// read it rather than leaving the caller to guess.
+	return append(args, HandoffArgument{
+		Flag:      "-data-design-candidate-fingerprint",
+		ValueFrom: "knowledge-context -disclose data-design → businessIdentityCandidates[].fingerprint",
+	})
+}
 func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHandoff {
-	// The review command accepts a candidate only by fingerprint, and no CLI
-	// command publishes that fingerprint: `tei knowledge-context` computes the
-	// business-identity candidates internally but its JSON carries only
-	// dataDesign.fingerprint, which is a different value. Measured: passing the
-	// dataDesign fingerprint, or any other, answers
-	// "candidate business-identity <fp> is not present in current Context".
+	// The review command accepts a candidate only by fingerprint. That fingerprint
+	// is published: `tei knowledge-context -disclose data-design` emits
+	// businessIdentityCandidates, each with a fingerprint and an
+	// evidenceRequirementFingerprint, and passing one to the review returns a
+	// review packet. Measured round-trip.
 	//
-	// So the honest prerequisite is not another command to run: it is that the
-	// fingerprint has to come from the context read's internals, which means the
-	// handoff is not followable from the CLI alone. Naming a command that does not
-	// produce the value would send the caller in a circle.
+	// So the prerequisite is a real step the caller can run, and this row names it
+	// rather than claiming the path does not exist.
 	reviewPrerequisite := &HandoffPrerequisite{
 		Command:          commandKnowledgeContext,
 		Produces:         "-data-design-candidate-fingerprint",
@@ -82,6 +111,7 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 			SubjectID:     subjectID,
 			Prerequisite:  reviewPrerequisite,
 			Followable:    false,
+			Arguments:     reviewArguments(subjectKind, subjectID),
 		}}
 	case StepModelTable:
 		return []OwnerHandoff{
@@ -92,6 +122,7 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 				DoesNotCarry:  "acceptance of the projection; a candidate is evidence, not a decision",
 				Prerequisite:  reviewPrerequisite,
 				Followable:    false,
+				Arguments:     reviewArguments("", ""),
 			},
 			{
 				Command:      commandThreeElementReaIntake,

@@ -354,7 +354,10 @@ type CRUDGap struct {
 // invent a gap. Reporting R is safe because a function that reads no data cannot
 // be the reader side of a declared function-to-data reference.
 func GenerateCRUDGaps(model ThreeElementModel) []CRUDGap {
-	var gaps []CRUDGap
+	// A non-nil empty slice is what the projection promises: an absent array would
+	// encode "the comparison did not run", while an empty one says it ran and found
+	// no declared gap (#7003).
+	gaps := []CRUDGap{}
 	dataByID, fnByID, _ := model.Index()
 
 	// Build explicit CRUD lookup.
