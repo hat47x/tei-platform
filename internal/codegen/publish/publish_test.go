@@ -93,6 +93,52 @@ func TestPublishWritesTheGenerationAndItsRecords(t *testing.T) {
 	}
 }
 
+func TestReadPreviousRequiresTheInputNamedByTheManifest(t *testing.T) {
+	gen := generation(t, map[string]string{"main.go": "package main\n"}, "sales.order_line.quantity_positive")
+	for _, tc := range []struct {
+		name string
+		edit func(string) error
+	}{
+		{"changed bytes", func(path string) error {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(path, append(raw, '\n'), 0o600)
+		}},
+		{"missing input", os.Remove},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "published")
+			if _, err := publish.Publish(dir, gen); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.edit(filepath.Join(dir, publish.InputRecordName)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := publish.ReadPrevious(dir); err == nil {
+				t.Fatal("readback accepted a directory without the exact input bytes")
+			}
+		})
+	}
+}
+
+func TestReadPreviousAllowsALegacyManifestWithoutAnInputReference(t *testing.T) {
+	dir := t.TempDir()
+	m := record.NewManifest("", []record.FileContent{{Path: "main.go", Content: []byte("package main\n")}}, "goemit", "")
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, publish.ManifestName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, input, exists, err := publish.ReadPrevious(dir)
+	if err != nil || !exists || got.Input != "" || input.Schema != "" {
+		t.Fatalf("legacy readback: exists=%t manifest=%+v input=%+v err=%v", exists, got, input, err)
+	}
+}
+
 // Republishing the same generation must succeed and report no change; a
 // generation whose output changed must be reported as changed.
 func TestPublishReportsTheDifference(t *testing.T) {
