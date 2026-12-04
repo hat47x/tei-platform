@@ -29,6 +29,19 @@ python3 -B tools/reference-pr-duplicate-scan/scan.py
 | **DUPLICATE** | 小さい方の集合の 80% 以上を共有し、**Jaccard も 80% 以上** | 同じ仕事を2本のPRで進めている。**片方を残して片方を閉じる判断が要る** |
 | **SHARED-FILE** | 小さい方の集合の 50% 以上を共有（Jaccard は問わない） | 1ファイルだけ重なる別々の仕事。**重複ではない**。矛盾しないことと統合順を確かめる |
 
+### 赤を直す前に: `--touching`
+
+```bash
+python3 -B tools/reference-pr-duplicate-scan/scan.py --touching <直そうとしているパス>...
+```
+
+**main の検査が赤いとき、その修正を書き始める前に走らせます。** 開いている PR が同じファイルを既に触っていれば、**同じ修正を2本目として書く前に**その PR を読む（または待つ）のが安い。
+
+実測（2026-12-04）: `plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md` と
+`testdata/three-element/tei-self-model/model.json` を渡すと、**開いている PR が両方を触っている**ことが1回で分かった（`fix/crud-gaps-contract-*`）。その PR を先に見ていれば、`crud-gaps` の修正を作り直す作業は不要だった。
+
+終了コード: 触っている PR があれば 1、無ければ 0、パス未指定は 2。
+
 終了コード: DUPLICATE があれば 1、無ければ 0（CI では使わないので、コードは判断材料）。
 
 ```text
