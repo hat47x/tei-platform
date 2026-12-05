@@ -195,7 +195,18 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 | `TestAdoptionPlanExternalEvidenceRefusesACandidateSetWhoseFingerprintDoesNotMatch` | 内容とfingerprintが一致しない候補集合は拒否する（緩いreaderを足さない） |
 | `TestAdoptionPlanExternalEvidenceRefusesAnUnsupportedCandidateSetSchema` | 受理するschemaVersion以外を読み飛ばさない |
 
-この入口は**合成の入力だけ**を確かめている（候補集合は手書き、観測スナップショットはJSON）。実DBの実カタログと実解析器の出力 조합での通しは**未実施**（§6.5）。
+この入口は**合成の入力だけ**を確かめている（候補集合は手書き、観測スナップショットはJSON）。実DBの実カタログとの结合は §5.3 のとおり確かめた。
+
+### 5.3 実DBの実カタログと解析器パイプラインの出力の结合（2026-12-06）
+
+`cmd/tei/cli_adoption_plan_evidence_pipeline_test.go`は、**境界をまたぐ2つの実物**を突き合わせる。
+
+- **実DBの実カタログ**: 使い捨てのSQLiteファイルを作り、`tei db-introspect`と同じ`provider.Introspect`で読む。表名・主キーはSQLiteのカタログから来る。
+- **解析器パイプラインの実出力**: REA出力**形式**に書いた文書を、実コマンド`tei three-element rea-candidates`で**候補集合ファイル**へ変換し、そのファイルを`adoption-plan -aspect external-evidence`が読む。
+
+期待は手で書いたもの（表ごとの`present`1件／`ambiguous`2件／`none`0件、件数一致、そして**観測に無い表を指す候補が1件も落とされない**こと。`unmatched`の期待は**生産者自身のファイル**から取るので、添付の実装の出力から期待を作っていない）。
+
+**未実施**: **REAそのものの実行は無い**（文書はREAの出力**形式**に合わせて書いたもので、解析器は走っていない）。よって「既存のソースコードの解析結果がDBの表に載る」ことは**形式とパイプラインと対応付けの規則**までしか確かめていない。**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**のは次の受入である。
 
 ### 5.1 実DBのカタログから端まで通したこと（2026-12-02）
 
@@ -220,7 +231,7 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
 5. **設計資料からのモデル構築**：外部Evidenceの添付（`AttachExternalEvidence`）まで実装した。`reacandidate`の候補集合を観測済みの表ごとに`none`／`present`／`ambiguous`で添え、`unmatched`で観測に無い表を指す候補を報告する。**外部候補は採用状態もゲートも変えない**（試験で不変を固定）。**CLIの入口も足した**（`-aspect external-evidence -candidate-set`）ので、解析器の候補集合とDBの観測が**同じ表の行**に載る。設計資料（`*.tei.md`）と既存ソースの解析を実際に流し込む経路は未実装。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
-   - 残るもの：①**候補集合を解析器から得る実経路の通し**（手書きの候補集合で確かめただけ。実解析器の出力を使う通しと、実DBの実カタログとの組み合わせは未実施）。②**候補を既存のレビュー票へ実際に流す経路**（`owner`は参照のままで、受理は出ていない）。③**表の行と候補の対応をOwnerが見る画面**（Studioは未実装）。
+   - 残るもの：①**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**（§5.3で確かめたのは「REA出力形式の文書→実コマンド`rea-candidates`→実DBの実カタログ」まで。REAそのものの実行は無い）。②**候補を既存のレビュー票へ実際に流す経路**（`owner`は参照のままで、受理は出ていない）。③**表の行と候補の対応をOwnerが見る画面**（Studioは未実装）。
 
 ## 7. 停止条件
 
