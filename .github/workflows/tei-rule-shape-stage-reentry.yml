@@ -1,0 +1,128 @@
+name: TEI rule-shape Stage1 to Stage2 generation
+
+# #2831 M3. goemit's positive-rule shape check is generated from the TEI
+# definition in reference/tei-rule-shape. This job changes one word of that
+# definition in a scratch same-HEAD worktree and shows that the Rule→Go
+# generator each TEI Stage builds, with Stage2 driven by the Stage1 TEI, swaps
+# its decisions exactly as written by hand. A second run changes the Source but
+# does not regenerate and must be judged false. No Owner acceptance, Seed Trust
+# or Runtime Authority is claimed.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - .github/workflows/tei-rule-shape-stage-reentry.yml
+      - reference/tei-rule-shape/**
+      - internal/codegen/goemit/**
+      - internal/codegen/workspaceinput/**
+      - tools/reference-rule-go-generator/**
+      - tools/reference-rule-shape-stage-reentry/**
+      - tools/reference-go-build-with-supply/**
+      - cmd/tei/cli_self_build.go
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rule-shape-stage-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rule-shape-stage-reentry:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: off
+    steps:
+      - name: Checkout exact candidate Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Go from the candidate module
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      - name: Judgement self-test and generator tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          py="$(command -v python || command -v python3)"
+          "$py" -B tools/reference-rule-shape-stage-reentry/stage_reentry.py --self-test
+          go test -count=1 ./tools/reference-rule-go-generator/ ./internal/codegen/goemit/ ./internal/codegen/workspaceinput/
+
+      - name: Stage1 and Stage2 generate from the changed definition
+        shell: bash
+        run: |
+          set -euo pipefail
+          py="$(command -v python || command -v python3)"
+          go mod download
+          supply="$(go env GOMODCACHE)/cache/download"
+          report="$RUNNER_TEMP/rule-shape-stage.json"
+          if ! "$py" -B tools/reference-rule-shape-stage-reentry/stage_reentry.py \
+              --repo . --supply "$supply" --work "$RUNNER_TEMP/rule-shape-stage" > "$report"; then
+            "$py" -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))['judgement'], indent=2))" "$report" || true
+            echo "the next TEI generation did not use the changed definition" >&2
+            exit 1
+          fi
+          "$py" - "$report" "$(git rev-parse HEAD)" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          j = r["judgement"]
+          assert r["sources"]["repoHead"] == sys.argv[2], "attempt Source revision mismatch"
+          assert j["nextGenerationUsesChangedDefinition"] is True
+          assert j["stage1TeiArtifactIsStage2Invoker"] is True
+          assert j["repositorySourcesUntouched"] is True
+          for stage in ("stage1", "stage2"):
+              assert all(j[stage].values()), (stage, j[stage])
+              after = r[stage]["probesAfter"]
+              assert after["without-relation"]["outcome"] == "refused"
+              assert after["without-relation"]["refusedBy"] == "tei.positive_validation.relation_id_is_not_stated"
+              assert after["with-relation"]["outcome"] == "generated"
+          print("Stage2 generation from the changed rule-shape definition: PASS at", sys.argv[2])
+          PY
+
+      - name: Negative control - a changed Source that is not regenerated is refused
+        shell: bash
+        run: |
+          set -euo pipefail
+          py="$(command -v python || command -v python3)"
+          supply="$(go env GOMODCACHE)/cache/download"
+          report="$RUNNER_TEMP/rule-shape-stage-negative.json"
+          if "$py" -B tools/reference-rule-shape-stage-reentry/stage_reentry.py --skip-regeneration \
+              --repo . --supply "$supply" --work "$RUNNER_TEMP/rule-shape-stage-negative" > "$report"; then
+            echo "an unregenerated definition change was judged as used" >&2
+            exit 1
+          fi
+          "$py" - "$report" <<'PY'
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          j = r["judgement"]
+          assert r["negativeControl"] is True and j["nextGenerationUsesChangedDefinition"] is False
+          for stage in ("stage1", "stage2"):
+              assert j[stage]["afterMatchesExpected"] is False, stage
+              assert r[stage]["probesAfter"]["without-relation"]["outcome"] == "generated", stage
+          print("unregenerated change refused: PASS")
+          PY
+
+      - name: Save the observation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rule-shape-stage-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/rule-shape-stage.json
+            ${{ runner.temp }}/rule-shape-stage-negative.json
+          if-no-files-found: warn

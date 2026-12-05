@@ -71,6 +71,9 @@ var packageNames = map[string]bool{
 	"notDecimal":         true,
 	"DecideNumberWithin": true,
 	"WithinReading":      true,
+	"PresenceRules":      true,
+	"PresenceReading":    true,
+	"checkPresence":      true,
 }
 
 // ruleNames are the Go names of one rule.

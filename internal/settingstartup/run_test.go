@@ -12,10 +12,10 @@ import (
 )
 
 // settingsWorkspace writes a Workspace with the given settings document and
-// returns the Load result. It deliberately does not use reference/workspace:
+// returns the startup Input made from the Load result. It deliberately does not use reference/workspace:
 // that Workspace's Model Revision is pinned by historical fixtures, and a
 // settings document would move it for a reason unrelated to those fixtures.
-func settingsWorkspace(t *testing.T, document string) workspace.Result {
+func settingsWorkspace(t *testing.T, document string) settingstartup.Input {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]string{}
@@ -37,7 +37,7 @@ func settingsWorkspace(t *testing.T, document string) workspace.Result {
 	if err != nil {
 		t.Fatalf("the settings Workspace did not load: %v", err)
 	}
-	return loaded
+	return loaded.SettingsStartupInput()
 }
 
 const designOnly = "# 設定\n\n" +
@@ -138,15 +138,15 @@ func TestRunCountsOperationSheetsWithoutReadingThem(t *testing.T) {
 	}
 }
 
-// A frozen-World caller passes an empty Result and is told the check did not
+// A frozen-World caller passes a zero Input and is told the check did not
 // run, rather than that it passed.
 func TestRunReportsAFrozenWorldAsUnchecked(t *testing.T) {
-	result, err := settingstartup.Run(workspace.Result{}, settingstartup.Options{})
+	result, err := settingstartup.Run(settingstartup.Input{}, settingstartup.Options{})
 	if err != nil {
-		t.Fatalf("an empty Result was refused: %v", err)
+		t.Fatalf("a zero Input was refused: %v", err)
 	}
 	if !result.FrozenWorld {
-		t.Fatal("an empty Result is not reported as a frozen World")
+		t.Fatal("a zero Input is not reported as a frozen World")
 	}
 	if result.Checked() {
 		t.Fatal("a frozen World is reported as checked")

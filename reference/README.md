@@ -71,6 +71,7 @@
 | [`sui-reference/`](sui-reference/README.md) | SUI参照のCanonical定義（M2） |
 | [`table-lifecycle/`](table-lifecycle/README.md) | Table lifecycle / consequence 最小Reference（#1129） |
 | [`tei-md-graph-reader/`](tei-md-graph-reader/README.md) | Graph表のread-only Reader実証 |
+| [`tei-rule-shape/`](tei-rule-shape/README.md) | 正値判定の規則定義が満たすべき形（TEI定義） |
 | [`tei-studio-command/`](tei-studio-command/README.md) | コマンド・診断表示部品（PoC C / #5） |
 | [`tei-studio-editor/`](tei-studio-editor/README.md) | Studio共通テキストエディター部品（PoC C / #1824 / #4） |
 | [`tei-studio-evidence-view/`](tei-studio-evidence-view/README.md) | EV-R0 — Studio four-lane synthetic Evidence display |

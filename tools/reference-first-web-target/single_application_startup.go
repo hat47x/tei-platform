@@ -65,7 +65,7 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	if err != nil {
 		return err
 	}
-	world, loaded, err := loadSingleApplicationWorkspace(*workspacePath, *baselineID, *baselineRev, *targetRev)
+	world, startup, err := loadSingleApplicationWorkspace(*workspacePath, *baselineID, *baselineRev, *targetRev)
 	if err != nil {
 		return fmt.Errorf("load reference Application model: %w", err)
 	}
@@ -81,7 +81,7 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	// A frozen-World build has no Workspace to inspect, so the generic check
 	// reports FrozenWorld rather than a silent pass. A failed check stops the
 	// process before the listener binds.
-	settings, err := resolveStartupSettings(loaded, startupEnvironmentSource(loaded), false)
+	settings, err := resolveStartupSettings(startup, startupEnvironmentSource(startup), false)
 	if err != nil {
 		return fmt.Errorf("resolve deployment settings: %w", err)
 	}

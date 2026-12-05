@@ -1,6 +1,6 @@
 # ADR-0022: AI ProposalとCanonical受入境界を分離する
 
-- 状態: 採用
+- 状態: 採用（2026-12-05に改訂。設計変更の統合を、人が決めたリポジトリの統合規則で決めることにし、変更ごとの受理を要件から外した。[#7153](https://github.com/hat47x/tei-platform/issues/7153)）
 - 日付: 2026-09-04
 
 ## 背景
@@ -82,6 +82,17 @@ reload / conformance
 
 この順序を一つの固定APIや単一processとして実装することまでは要求しません。対象となるauthoring sourceや変更種類に必要な検査を省略せず、AI経路だけが近道にならないことを要求します。
 
+### 受理は統合規則で決め、TEIの状態にしない（2026-12-05改訂）
+
+Shared Acceptance Boundaryは、TEIが持つ状態や承認の流れではありません。[ADR-0031](0031-tool-neutral-git-native-development.md)のAとBの二経路が、同じloader、Validation、指紋の照合を通る統合点です。
+
+- 上の図のacceptance policyは、人がリポジトリの統合規則として決めたもの（branch protection、CODEOWNERS、必須のCI、[ADR-0035](0035-autonomy-levels-and-verification-packets.md)の作業票の範囲）を指します。
+- AIの出力が共有のSourceに入る条件は、この統合規則を満たすことです。条件は人とAIで同じです。変更ごとの人の承認は要件にしません。
+- TEIのEditor、CLI、生成器は、利用者が明示した操作のときだけ作業ツリーへ書きます。AI coding agentの編集はADR-0031のBのとおりです。
+- 受理待ち、候補、保留などの状態は持ちません。検証の誤りは、その診断で失敗します。
+
+「AIの出力を、人が決めた規則を経ずに共有のSourceへ入れない」という判断は維持します。変えたのは、その規則を変更ごとの受理の操作ではなく、統合規則として決める点です。
+
 ### staleなProposalを黙って適用しない
 
 interactiveなEditor / AI支援では、Proposal作成後にauthoritative sourceやCanonical Worldが変更される可能性があります。
@@ -89,6 +100,8 @@ interactiveなEditor / AI支援では、Proposal作成後にauthoritative source
 Proposalには、必要に応じて`baseModelRevision`等の基準revisionを持たせ、受理時に現在revisionと比較できる構造を採用します。
 
 基準が古い場合は、自動的に最新状態へ上書き適用せず、再生成、再base、明示的なconflict解消等へ進みます。
+
+ADR-0031のB（Git-native）の経路では、統合後の木でValidationをやり直して検出します。行は衝突しないが意味が衝突する変更（片方がEntityを変え、もう片方がそれを参照するRuleを足す）は、Gitの競合だけでは見つからないためです。
 
 revisionの具体形式はGate C後のReferenceで決めます。
 
@@ -134,7 +147,7 @@ secret、credential、不要なprivate dataをPrompt / Evidence / Durable artifa
 
 TEIの設計・Authoring支援では、自然言語から生成した内容をそのままRuntime操作や生成コードの実行へ接続することを標準経路にはしません。
 
-設計変更はProposal / Acceptanceを経由します。
+設計変更は、Source（Gitの作業ツリーのファイル）の編集として行います。共有のSourceへの統合はADR-0031のA（Structured Proposal）かB（Git-native）で行い、どちらも必須にしません（2026-12-05改訂。改訂前の文は「設計変更はProposal / Acceptanceを経由します」）。
 
 実行要求が必要な場合も、既存のSemantic Capability、Authorization、Runtime Binding、Resource、Business Result / Execution Error / Observation境界を利用し、AI tool callをauthority modelの代替にはしません。
 
