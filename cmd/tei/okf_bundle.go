@@ -29,6 +29,10 @@ type okfBundleValue struct {
 	Diagnostics  []okf.Diagnostic  `json:"diagnostics"`
 	NotEvaluated okf.NotEvaluated  `json:"notEvaluated"`
 	Options      okf.Options       `json:"options"`
+	// Projection is present only with -project: TEI structure candidates and the
+	// loss manifest of the bundle that was just read (the whole bundle, also in
+	// mode=concept). It carries the read's completeness and never an acceptance.
+	Projection *okf.Projection `json:"projection,omitempty"`
 }
 
 // newOKFBundleValue projects the reader's result. Every slice is non-nil so an
@@ -64,6 +68,7 @@ func okfBundleJSON(
 	out io.Writer,
 	rootPath, conceptID, expectedRevision, workspacePath, worldPath string,
 	maxFileBytes, maxBundleBytes, maxConcepts int64,
+	project bool,
 	extraArgs int,
 ) (int, error) {
 	const command = "okf-bundle"
@@ -116,6 +121,10 @@ func okfBundleJSON(
 
 	mode := resultModeBundle
 	value := newOKFBundleValue(bundle)
+	if project {
+		projection := okf.Project(bundle)
+		value.Projection = &projection
+	}
 	if conceptID != "" {
 		mode = resultModeConcept
 		var selected *okf.Concept
