@@ -312,13 +312,13 @@ func readExternalSchema(name string, raw json.RawMessage) (*ExternalSchemaFields
 		// A component that is not an object (a bare alias, an array) has no
 		// property list to shape.
 		return &ExternalSchemaFields{
-			Schema: name,
-			Type:   body.Type,
-		}, append(gaps, ExternalUnresolved{
-			Subject: "schema " + name,
-			Reason:  "not-an-object",
-			Detail:  "the component declares type \"" + body.Type + "\", so it has no property list; its fields are not listed",
-		})
+				Schema: name,
+				Type:   body.Type,
+			}, append(gaps, ExternalUnresolved{
+				Subject: "schema " + name,
+				Reason:  "not-an-object",
+				Detail:  "the component declares type \"" + body.Type + "\", so it has no property list; its fields are not listed",
+			})
 	}
 
 	fields := &ExternalSchemaFields{
