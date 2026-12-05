@@ -350,7 +350,7 @@ reconcileは候補をビルド・実行・選抜しません。再生成した�
 - **Target artifact**: 評価結果のGoソース。`GenerateFromTransformSource`が`main.go`と`candidate.json`として書き、既存の`Select`が通常の候補と同じ手順で選抜します。
 - **independent Expected**: `fixtures.json`。手で書いた期待値で、生成器・評価器・候補からは作りません。
 
-Generator Sourceのdigestは、`Lineage`ではなく`Generation`の`promptDigest`（Sourceを`generator.transform.json`として同梱）に記録します。`Lineage`の検証はGo製の生成器を再実行する作りで、Transform Sourceを受け入れられないためです。`Select`は同梱ファイルをdigestで確認します。Sourceから`main.go`が再現できるかは`VerifyTransformCandidate`が再評価して確認しますが、`Select`は呼びません。
+Generator Sourceのdigestは、`Lineage`ではなく`Generation`の`promptDigest`（Sourceを`generator.transform.json`として同梱）に記録します。`Lineage`の検証はGo製の生成器を再実行する作りで、Transform Sourceを受け入れられないためです。`Select`は同梱ファイルをdigestで確認します。`VerifyTransformCandidate` は、同じバイトの契約でSourceを再評価し、実際に渡した入力が同梱の `generator-input.json` と一致すること、生成した `main.go` が記録の指紋と実ファイルに一致することを確認します。`Select` は保存済みの指紋と期待例を使って候補を検査します。
 
 **ロック付き生成の実証。** `TransformGeneratorOptions.LockedGenerator` に生成器のID・版とロックファイルのパスを渡す。`formatVersion: 4` のPlugin Lockが `generators` に生成器の `id`、`version`、`sourceDigest` を持つ。`sourceDigest` は `sha256:` と小文字64桁の16進数で表す。照合した同じSourceバイトを評価器へ渡し、ID・版・指紋が一致しなければ評価前に拒否する。 同じLockの `generationInputs` には、実際に原文を読んだ様式の `authoring` と、評価に使った契約の `target-contract` を置く。どちらも `kind`、`id`、`version`、`digest` を持つ。前者の指紋は `AuthoringLanguageBinding`（言語ID、契約版、実装IDの順のGo JSON表現）、後者は契約ファイルの実バイトを対象とする。いずれも照合に失敗すれば評価を始めない。
 

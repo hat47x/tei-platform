@@ -12,6 +12,7 @@ on:
       - reference/world.json
       - reference/business-system-design/order-entry-business-procedure.json
       - tools/reference-shared-acceptance/**
+      - tools/sharedacceptance/**
       - cmd/tei/**
       - internal/application/**
       - internal/core/**
@@ -45,6 +46,7 @@ on:
       - reference/world.json
       - reference/business-system-design/order-entry-business-procedure.json
       - tools/reference-shared-acceptance/**
+      - tools/sharedacceptance/**
       - cmd/tei/**
       - internal/application/**
       - internal/core/**
