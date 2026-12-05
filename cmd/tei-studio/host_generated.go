@@ -3,6 +3,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"tei/internal/inspectoradapter"
 	"tei/internal/studiohost"
 	"tei/internal/studiohost/staticservices"
@@ -18,6 +20,21 @@ var (
 )
 
 func newStudioHost(paths []string) (*studiohost.ReadOnly, error) {
+	return newStudioHostWithWriteService(context.Background(), paths, "")
+}
+
+// newStudioHostWithWriteService is newStudioHost plus an opt-in write
+// composition.
+//
+// The generated build does NOT compose a write service. Its Catalog and
+// Validation come from the generated staticservices package, and the write path
+// needs a database pool plus a standardadapter, neither of which this variant
+// imports. Accepting the flag and refusing to honour it would be worse than
+// refusing the configuration, so a non-empty DSN is rejected with the reason.
+func newStudioHostWithWriteService(_ context.Context, paths []string, writeDSN string) (*studiohost.ReadOnly, error) {
+	if writeDSN != "" {
+		return nil, errors.New("the studio_generated build does not compose a write service; rebuild without the studio_generated tag to use -write-dsn")
+	}
 	inspector, err := inspectoradapter.NewLocalInspectorHost()
 	if err != nil {
 		return nil, err

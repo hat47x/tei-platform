@@ -4,14 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
 
+	"tei/internal/application"
 	"tei/internal/core"
+	"tei/internal/database"
 	"tei/internal/database/persistence"
 	sqlitedialect "tei/internal/database/sqlgen/sqlite"
 	"tei/internal/ir"
+	"tei/internal/realization"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 	"tei/internal/standardadapter"
@@ -29,8 +33,34 @@ import (
 // testWorld declares one Data with a primary key and two effects. It is written
 // by hand, not loaded from a fixture, so the test states what it expects rather
 // than borrowing another file's assumptions.
+// testWorld declares one Application whose Database Contract writes exactly one
+// attribute of the Data, one create capability, one update capability bound to
+// that application, and one persistence mapping.
+//
+// The Database Contract matters: an update's writable scope is derived from
+// `write <attribute>` in the Contract the Application requires, not from what a
+// caller happens to send. This world mirrors the reference workspace's `roster`
+// application, which is the only one there that derives a scope (writing
+// `school.student.status`); its `courses` and `enrollments` neighbours derive
+// none and must therefore be refused.
+//
+// The Status attribute is the writable one; FullName and Score are stored but
+// not writable, so a test can prove the adapter refuses to change them.
 func testWorld() ir.World {
 	return ir.World{
+		Applications: []application.Application{{
+			ID:           "roster",
+			SemanticUses: []core.CanonicalID{"school"},
+			Databases: []application.DatabaseRequirement{{
+				Alias:          "school",
+				TargetDatabase: "school_core",
+				Access:         "read-write",
+				RequiredContracts: []database.ContractRequirement{{
+					ContractID:      "school_core.student",
+					CompatibleMajor: 1,
+				}},
+			}},
+		}},
 		Semantics: []semantic.Namespace{{
 			ID: "school",
 			Data: []semantic.Data{{
@@ -39,6 +69,7 @@ func testWorld() ir.World {
 					{ID: "school.student.student_id", TypeRef: "std.identifier"},
 					{ID: "school.student.full_name", TypeRef: "std.text"},
 					{ID: "school.student.score", TypeRef: "std.integer"},
+					{ID: "school.student.status", TypeRef: "std.code"},
 				},
 			}},
 			Capabilities: []semantic.Capability{
@@ -47,10 +78,25 @@ func testWorld() ir.World {
 					Effect: &semantic.DataEffect{Kind: semantic.DataEffectCreate, Data: "school.student"},
 				},
 				{
-					ID:     "school.student.save",
+					ID: "school.student.save",
+					// The surface binds a capability to this Data only when the
+					// capability names it in an input or output. Without this the
+					// derivation leaves binding empty and the adapter refuses.
+					Inputs: []semantic.Parameter{{Name: "student", Type: "school.student"}},
 					Effect: &semantic.DataEffect{Kind: semantic.DataEffectUpdate, Data: "school.student"},
 				},
 			},
+		}},
+		// The Contract is what declares the writable attribute. Without it the
+		// derivation reports updateScope.derived=false and the adapter refuses.
+		Databases: []database.Database{{
+			ID: "school_core",
+			Contracts: []database.Contract{{
+				ID:      "school_core.student",
+				Version: database.ContractVersion{Major: 1},
+				Reads:   []core.CanonicalID{"school.student"},
+				Writes:  []core.CanonicalID{"school.student.status"},
+			}},
 		}},
 		Persistence: []persistence.Mapping{{
 			ID:           "school_core.student",
@@ -61,8 +107,13 @@ func testWorld() ir.World {
 				{Attribute: "school.student.student_id", Column: "student_id", Storage: persistence.StorageInt64, Nullability: persistence.Required},
 				{Attribute: "school.student.full_name", Column: "full_name", Storage: persistence.StorageVarchar, Nullability: persistence.Required},
 				{Attribute: "school.student.score", Column: "score", Storage: persistence.StorageInt64, Nullability: persistence.Optional},
+				{Attribute: "school.student.status", Column: "status", Storage: persistence.StorageVarchar, Nullability: persistence.Optional},
 			},
 			PrimaryKey: []core.CanonicalID{"school.student.student_id"},
+		}},
+		Bindings: []realization.CustomGoBinding{{
+			Application: "roster",
+			Capability:  "school.student.save",
 		}},
 	}
 }
@@ -94,7 +145,8 @@ func openTestDatabase(t *testing.T) (writer, reader *sql.DB, path string) {
 	if _, err := writer.Exec(`CREATE TABLE students (
 		student_id INTEGER PRIMARY KEY,
 		full_name TEXT NOT NULL,
-		score INTEGER
+		score INTEGER,
+		status TEXT
 	)`); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
@@ -132,8 +184,9 @@ func TestCreateWritesTheRowTheMappingDeclares(t *testing.T) {
 	// its values are the ones the caller supplied, not a default or a zero.
 	var fullName string
 	var score int64
-	if err := reader.QueryRow(`SELECT full_name, score FROM students WHERE student_id = 1`).
-		Scan(&fullName, &score); err != nil {
+	var status sql.NullString
+	if err := reader.QueryRow(`SELECT full_name, score, status FROM students WHERE student_id = 1`).
+		Scan(&fullName, &score, &status); err != nil {
 		t.Fatalf("independent read after create: %v", err)
 	}
 	if fullName != "Ada Lovelace" || score != 91 {
@@ -193,9 +246,12 @@ func TestUpdateChangesTheNamedColumnAndIsObserved(t *testing.T) {
 		t.Fatalf("seed create: %v", err)
 	}
 
+	// Only school.student.status is writable: the Application's Database Contract
+	// declares `write school.student.status`. The expectation comes from that
+	// declaration, not from what the adapter happens to accept.
 	result, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
 		"school.student.student_id": int64(1),
-		"school.student.score":      int64(95),
+		"school.student.status":     "active",
 	})
 	if err != nil {
 		t.Fatalf("update must complete: %v", err)
@@ -206,16 +262,47 @@ func TestUpdateChangesTheNamedColumnAndIsObserved(t *testing.T) {
 
 	var fullName string
 	var score int64
-	if err := reader.QueryRow(`SELECT full_name, score FROM students WHERE student_id = 1`).
-		Scan(&fullName, &score); err != nil {
+	var status sql.NullString
+	if err := reader.QueryRow(`SELECT full_name, score, status FROM students WHERE student_id = 1`).
+		Scan(&fullName, &score, &status); err != nil {
 		t.Fatalf("independent read after update: %v", err)
 	}
-	// The named column changed; the column the input did not name did not.
-	if score != 95 {
-		t.Fatalf("score=%d, want 95", score)
+	// The writable column changed; the columns the input did not name did not.
+	if !status.Valid || status.String != "active" {
+		t.Fatalf("status=%v, want active", status)
+	}
+	if score != 91 {
+		t.Fatalf("score=%d, want the seeded 91", score)
 	}
 	if fullName != "Ada Lovelace" {
 		t.Fatalf("an unnamed column changed: full_name=%q", fullName)
+	}
+}
+
+// TestAColumnOutsideTheDerivedScopeIsRefused is the conformance check this
+// contract makes necessary. The Application writes only `school.student.status`,
+// so a caller that sends `score` is asking to change a field the model never
+// declared writable. Reporting success there would be a silent widening.
+func TestAColumnOutsideTheDerivedScopeIsRefused(t *testing.T) {
+	writer, _, _ := openTestDatabase(t)
+	adapter := newAdapter(t, writer)
+	if _, err := adapter.Invoke(context.Background(), "school.student.register", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.full_name":  "Ada Lovelace",
+		"school.student.score":      int64(91),
+	}); err != nil {
+		t.Fatalf("seed create: %v", err)
+	}
+	_, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
+		"school.student.student_id": int64(1),
+		"school.student.score":      int64(95), // outside the derived scope
+	})
+	if err == nil {
+		t.Fatal("a column outside the derived update scope must be refused")
+	}
+	if !strings.Contains(err.Error(), "outside the derived update scope") &&
+		!strings.Contains(err.Error(), "does not include") {
+		t.Fatalf("the refusal must name the scope: %v", err)
 	}
 }
 
@@ -235,19 +322,19 @@ func TestUpdateWithExpectedStateRefusesAStaleCaller(t *testing.T) {
 		t.Fatalf("seed create: %v", err)
 	}
 
-	// A second writer moves the value.
+	// A second writer moves the writable value.
 	if _, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
 		"school.student.student_id": int64(1),
-		"school.student.score":      int64(97),
+		"school.student.status":     "active",
 	}); err != nil {
 		t.Fatalf("second writer: %v", err)
 	}
 
-	// The stale caller still believes it read 91. It must not overwrite 97.
+	// The stale caller still believes it read nothing there. It must not overwrite.
 	result, err := adapter.Invoke(context.Background(), "school.student.save", map[string]any{
-		"school.student.student_id":     int64(1),
-		"school.student.score":          int64(80),
-		"expected:school.student.score": int64(91),
+		"school.student.student_id":      int64(1),
+		"school.student.status":          "archived",
+		"expected:school.student.status": "pending",
 	})
 	if err != nil {
 		t.Fatalf("a stale expectation is an outcome, not an execution error: %v", err)
@@ -255,19 +342,19 @@ func TestUpdateWithExpectedStateRefusesAStaleCaller(t *testing.T) {
 	if result.Outcome != standardadapter.OutcomeConflict {
 		t.Fatalf("stale update outcome=%s, want %s", result.Outcome, standardadapter.OutcomeConflict)
 	}
-	var score int64
-	if err := reader.QueryRow(`SELECT score FROM students WHERE student_id = 1`).Scan(&score); err != nil {
+	var status sql.NullString
+	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil {
 		t.Fatalf("independent read after stale update: %v", err)
 	}
-	if score != 97 {
-		t.Fatalf("a refused stale update changed the row: score=%d, want 97", score)
+	if !status.Valid || status.String != "active" {
+		t.Fatalf("a refused stale update changed the row: status=%v, want active", status)
 	}
 
 	// The caller that states the value it actually read is applied.
 	result, err = adapter.Invoke(context.Background(), "school.student.save", map[string]any{
-		"school.student.student_id":     int64(1),
-		"school.student.score":          int64(80),
-		"expected:school.student.score": int64(97),
+		"school.student.student_id":      int64(1),
+		"school.student.status":          "archived",
+		"expected:school.student.status": "active",
 	})
 	if err != nil {
 		t.Fatalf("matching expectation: %v", err)
@@ -275,11 +362,11 @@ func TestUpdateWithExpectedStateRefusesAStaleCaller(t *testing.T) {
 	if result.Outcome != standardadapter.OutcomeUpdated {
 		t.Fatalf("matching expected state outcome=%s, want %s", result.Outcome, standardadapter.OutcomeUpdated)
 	}
-	if err := reader.QueryRow(`SELECT score FROM students WHERE student_id = 1`).Scan(&score); err != nil {
+	if err := reader.QueryRow(`SELECT status FROM students WHERE student_id = 1`).Scan(&status); err != nil {
 		t.Fatalf("independent read after matching update: %v", err)
 	}
-	if score != 80 {
-		t.Fatalf("matching expected state was not applied: score=%d, want 80", score)
+	if !status.Valid || status.String != "archived" {
+		t.Fatalf("matching expected state was not applied: status=%v, want archived", status)
 	}
 }
 
