@@ -1535,6 +1535,28 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
+### 34.7 `authorityLimits` が投影ごとに言うこと（6投影・27件）
+
+各投影の `result.authorityLimits` は、**その応答を何に使ってはいけないか**を
+散文で並べる。Consumer はこれを読んで判断を保留するので、**値が実装と食い違うと
+保留の判断そのものが誤る**。**この一覧が正本**であり
+`TestAuthorityLimitsInventoryMatchesTheRuntime` が実際の応答と突き合わせる。
+
+**合計27件**（`validate` 4・`crud-gaps` 3・`obligations` 5・`impact` 6・`diff` 3・`merge` 6）。
+**`this-projection-does-not-assert-owner-acceptance` は4投影で共通**なので、
+重複を除いた異なり値は23件。
+
+- **`validate`**（4件）: `self-description-is-a-read-only-projection-of-the-implementation`・`declaring-an-element-does-not-authorize-a-write`・`this-model-does-not-assert-owner-acceptance`・`read-only-describes-the-model-and-the-non-output-paths-the-rea-subcommands-write-only-when-output-is-given`
+- **`crud-gaps`**（3件）: `gaps-are-derived-from-declared-cross-references-only`・`a-covered-cell-is-not-proof-of-implementation`・`this-projection-does-not-assert-owner-acceptance`
+- **`obligations`**（5件）: `obligations-are-candidates-derived-from-the-model-not-accepted-requirements`・`a-listed-obligation-does-not-say-the-model-is-complete`・`an-unlisted-obligation-may-still-be-required-by-someone-the-model-does-not-record`・`this-projection-does-not-write-test-cases-and-does-not-choose-an-implementation`・`this-projection-does-not-assert-owner-acceptance`
+- **`impact`**（6件）: `impact-lists-the-model-documents-declared-references-only`・`impact-is-not-a-transitive-closure`・`an-edge-is-not-an-effect-estimate-and-its-direction-names-which-declaration-carries-it`・`a-declared-reference-is-not-a-runtime-consumer`・`a-referenced-by-edge-does-not-say-what-the-edit-would-break`・`this-projection-does-not-assert-owner-acceptance`
+- **`diff`**（3件）: `diff-is-read-only-comparison`・`identical-fingerprints-are-not-guaranteed-by-empty-diff`・`input-problems-are-named-not-repaired`
+- **`merge`**（6件）: `merge-produces-a-proposal-not-a-source-write`・`merge-does-not-accept-owner-meaning`・`conflicted-identities-are-omitted-not-resolved`・`clean-merge-is-not-semantic-equivalence`・`merge-compares-one-common-ancestor-not-a-history`・`merged-fingerprint-identifies-the-proposal-not-authority`
+
+> **値を足す・変えるときは、この一覧と検査を同時に更新する。** 散文の文字列は
+> Consumer がそのまま表示し得るので、**「何を言わないか」を実装より弱く書くと、
+> 利用者は根拠の無い結論を導く**。
+
 ### 34.6 `validate` が返し得る診断コードの全一覧（42件）
 
 `validate` の `diagnostics[]` は Consumer が分岐して読む欄だが、**どのコードが
