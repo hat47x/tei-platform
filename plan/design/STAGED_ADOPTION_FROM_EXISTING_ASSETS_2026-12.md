@@ -1,6 +1,6 @@
 # 既存資産からTEIモデルを作り、段階的に移行する機構（設計・初回切片）
 
-- **状態**：初回切片を実装。`internal/adoption` と `tei adoption-plan` が動く。Owner意味受理・実DB接続・Source書込み・移行適用は**未実装**。
+- **状態**：初回切片を実装。`internal/adoption` と `tei adoption-plan` が動く。外部Evidenceの添付もCLIから読める（`-aspect external-evidence -candidate-set`、合成の手書き候補集合で確かめただけ）。Owner意味受理・実DB接続・Source書込み・移行適用は**未実装**。
 - **対応課題**：[#6584](https://github.com/hat47x/tei-platform/issues/6584)（移行5段階の進行条件）、[#5877](https://github.com/hat47x/tei-platform/issues/5877)（移行の完了判定）、[#4125](https://github.com/hat47x/tei-platform/issues/4125)（Expand/Backfill/Validate/Cutover/Contract）、[#3394](https://github.com/hat47x/tei-platform/issues/3394)（外部Evidence→候補→三要素レビュー）。
 - **実装**：[`internal/adoption/`](../../internal/adoption/)、[`cmd/tei/cli_adoption_plan.go`](../../cmd/tei/cli_adoption_plan.go)。
 - **再利用した既存機構**：`internal/database/physical`（観測スナップショット）、`internal/database/persistence.Mapping`（受容済みの物理対応）、`internal/database/schematosemantic.Project`（物理→意味の候補投影）、`internal/ir.World`（受容済みモデル）、`internal/workspace.Load`。**新しい正本・第二Registry・Gate Engineは作らない。**
@@ -96,7 +96,19 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 観測に無い表を名指す候補は`unmatched`として報告し、落とさない。照合は`externalIdentity`が修飾済み表名（または一意に解決できる非修飾名）と一致するときだけで、**名前の一致はポインタであって、その候補がこの表を記述している証拠ではない**。
 
+**この照合が効く範囲は狭い。** 照合が成り立つのは、候補の`externalIdentity`が**観測された表名そのもの**のときだけである。ソースを逆解析した解析器が名指すのは**コード要素**（`orders.Order`のような名前）であって、DBの表名ではない。よって**実際の解析器の出力の多くは、どの表にも一つも付かない**。添付はそれを隠さず、「この表を名指す候補は無い」と「表ではないものを名指す候補は=`unmatched`」に分ける。推測で付けない。
+
+**対応付けの機構は未実装である。** 既存のシステムを実際に採用するには、解析器の要素と物理表を**対応付け**なければならない（ソース位置で、宣言のpathで、あるいは明示的な対応表で）。このリポジトリにはその機構が無く、添付もそれを冒充しない。**何を根拠で結ぶか**は[#7232](https://github.com/hat47x/tei-platform/issues/7232)が持つ。
+
 **外部Evidenceは採用状態もゲートも変えない。** 試験で`Build`の`totals`／`state`／`nextStep`が添付の前後で不変であること、`BuildStages`の各エントリが不変であることを固定している。
+
+**CLIの入口（この切片で足したもの）。** `tei adoption-plan -aspect external-evidence -candidate-set <CandidateSet/v0 JSON>`が、観測スナップショットと解析器の候補集合を**同じ表ごと**に突き合わせる。読み込む候補集合は、既存の型付き reader（`tei three-element rea-compare`が読むものと同じ契約：schemaVersion・effect・試行の来歴・内容fingerprint・権限限界・候補の同一性）を通す。**このコマンド専用の緩いreaderは作らない**——同じファイルに2つの契約があることになる。
+
+- `-aspect external-evidence`は`-candidate-set`を**必須**にする。無いのに「外部証拠は無い」と答えるのは誤りだからである。
+- `-candidate-set`は他のaspectでは**拒否**する。読まないファイルを渡したのに読んだと信じられる状態を避ける。
+- 応答は封筒`tei.cli.adoption-plan/v0`の`mode: external-evidence`で、報告自身は`tei.adoption.external-evidence/v0`。
+
+これで「DBの観測」と「ソース・設計資料の解析」の**両方の成果物が、同じ表の行に載る**。既存の解析器が候補集合を書き（`tei three-element rea-candidates -output`）、そのファイルをこのコマンドが読む。**候補のレビュー票へ実際に流す経路は依然として未実装**（§6.2／§6.5）。
 
 ### 2.6 次の一手の宛先（`owner`）
 
@@ -191,13 +203,41 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 
 `schematosemantic.TableDataID`を追加した。表→Data IDの規則は投影側が持ち、`adoption`が同じ規則を書き直して乖離しないようにするためである。
 
+### 5.2 外部EvidenceのCLI入口の独立期待（2026-12-06）
+
+`cmd/tei/cli_adoption_plan_evidence_test.go`は、**解析器の候補集合を手で書き**、その添付結果も手で書いた期待と照合する。候補集合のfingerprintだけは、入力format自身のchecksumなので契約の関数で埋める（添付の実装の出力ではない）。
+
+| 試験 | 固定する事実 |
+| --- | --- |
+| `TestAdoptionPlanExternalEvidenceAttachesAnalyzerCandidatesPerTable` | 1件の候補が名指す表は`present`、複数が名指す表は`ambiguous`（選ばない）、名指す候補の無い表は`none`。`unmatched`は観測に無い表を指す候補を落とさない。件数は表数と一致する |
+| `TestAdoptionPlanExternalEvidenceRequiresTheCandidateSet` | `-candidate-set`無しでは「外部証拠が無い」と答えず、拒否する |
+| `TestAdoptionPlanRefusesACandidateSetOutsideTheEvidenceAspect` | 他のaspectは`-candidate-set`を受けない（読まないファイルを渡したのに読んだと読ませない） |
+| `TestAdoptionPlanExternalEvidenceRefusesACandidateSetWhoseFingerprintDoesNotMatch` | 内容とfingerprintが一致しない候補集合は拒否する（緩いreaderを足さない） |
+| `TestAdoptionPlanExternalEvidenceRefusesAnUnsupportedCandidateSetSchema` | 受理するschemaVersion以外を読み飛ばさない |
+
+この入口は**合成の入力だけ**を確かめている（候補集合は手書き、観測スナップショットはJSON）。実DBの実カタログとの結合は §5.3 のとおり確かめた。
+
+### 5.3 実DBの実カタログと解析器パイプラインの出力の結合（2026-12-06）
+
+`cmd/tei/cli_adoption_plan_evidence_pipeline_test.go`は、**境界をまたぐ2つの実物**を突き合わせる。
+
+- **実DBの実カタログ**: 使い捨てのSQLiteファイルを作り、`tei db-introspect`と同じ`provider.Introspect`で読む。表名・主キーはSQLiteのカタログから来る。
+- **解析器パイプラインの実出力**: REA出力**形式**に書いた文書を、実コマンド`tei three-element rea-candidates`で**候補集合ファイル**へ変換し、そのファイルを`adoption-plan -aspect external-evidence`が読む。
+
+期待は手で書いたもの（表ごとの`present`1件／`ambiguous`2件／`none`0件、件数一致、そして**観測に無い表を指す候補が1件も落とされない**こと。`unmatched`の期待は**生産者自身のファイル**から取るので、添付の実装の出力から期待を作っていない）。
+
+同じファイルの別試験`TestAdoptionPlanExternalEvidenceMatchesOnlyWhenTheAnalyzerNamesTheTable`は、**照合が効く範囲**を固定する。解析器のノード名をコード要素名（`customers.Customer`）にすると**全表が`none`、全候補が`unmatched`**になる。推測で付けないことを固定し、§2.5の「照合が効く範囲は狭い」という記述を裏づける。
+
+**未実施**: **REAそのものの実行は無い**（文書はREAの出力**形式**に合わせて書いたもので、解析器は走っていない）。よって「既存のソースコードの解析結果がDBの表に載る」ことは**形式とパイプラインと対応付けの規則**までしか確かめていない。**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**のは次の受入である。
+
 ## 6. この切片が次に要るもの（順序）
 
 1. **観測の入口**：`-observed`は保存済みsnapshotを読む。`tei db-introspect -provider -dsn`が既にそのJSONを出すので、実DBからの一気通貫は**呼出しの連結だけ**で足りる。ただしそれは実DB接続の検収ではない（DSNと権限が要る）。
 2. **候補のレビュー接続**：各`nextStep`が`owner`として既存の窓口（`tei knowledge-data-design-candidate-review`／`tei three-element rea-intake`／`tei db-introspect`）を名指すところまで実装した。**新しい候補型・第二のレビュー票は作らない**。`owner`は参照であって回答ではなく、`doesNotCarry`が「この参照が引き受けないもの」を明示する。実際に候補を流し込んで受理する経路は未実装。
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
-5. **設計資料からのモデル構築**：外部Evidenceの添付（`AttachExternalEvidence`）まで実装した。`reacandidate`の候補集合を観測済みの表ごとに`none`／`present`／`ambiguous`で添え、`unmatched`で観測に無い表を指す候補を報告する。**外部候補は採用状態もゲートも変えない**（試験で不変を固定）。設計資料（`*.tei.md`）と既存ソースの解析を実際に流し込む経路は未実装。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
+5. **設計資料からのモデル構築**：外部Evidenceの添付（`AttachExternalEvidence`）まで実装した。`reacandidate`の候補集合を観測済みの表ごとに`none`／`present`／`ambiguous`で添え、`unmatched`で観測に無い表を指す候補を報告する。**外部候補は採用状態もゲートも変えない**（試験で不変を固定）。**CLIの入口も足した**（`-aspect external-evidence -candidate-set`）ので、解析器の候補集合とDBの観測が**同じ表の行**に載る。設計資料（`*.tei.md`）と既存ソースの解析を実際に流し込む経路は未実装。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
+   - 残るもの：①**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**（§5.3で確かめたのは「REA出力形式の文書→実コマンド`rea-candidates`→実DBの実カタログ」まで。REAそのものの実行は無い）。②**候補を既存のレビュー票へ実際に流す経路**（`owner`は参照のままで、受理は出ていない）。③**表の行と候補の対応をOwnerが見る画面**（Studioは未実装）。
 
 ## 7. 停止条件
 
