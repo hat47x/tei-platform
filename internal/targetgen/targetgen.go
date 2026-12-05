@@ -289,18 +289,22 @@ func Generate(opts Options) (Application, error) {
 		}
 	}
 	// The input record comes from the same Load the Rules were lowered from.
-	one := chosen[0]
-	input, err := inputrecord.FromLoad(loaded, inputrecord.Options{
+	recordOptions := inputrecord.Options{
 		Root: opts.Root,
-		Rule: one.ID,
 		Generator: record.GeneratorPin{
 			ID: Generation, Version: "1.0.0",
-			SourceDigest: record.Fingerprint([]byte(Generation)),
 		},
 		Target:  record.TargetPin{Language: "go", Package: opts.PackageName},
 		Commit:  opts.Checkout.Commit,
 		Changes: opts.Checkout.Changes,
-	})
+	}
+	// The built-in path knows its identity, but has not observed its own
+	// Source bytes. Use the record format that represents that distinction.
+	recordOptions.Rules = make([]string, 0, len(chosen))
+	for _, rule := range chosen {
+		recordOptions.Rules = append(recordOptions.Rules, rule.ID)
+	}
+	input, err := inputrecord.FromLoad(loaded, recordOptions)
 	if err != nil {
 		return Application{}, fmt.Errorf("record the inputs of this generation: %w", err)
 	}

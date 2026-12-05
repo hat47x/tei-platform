@@ -172,9 +172,9 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 成果物を書き替える前に、入力で確定した各要素と生成側の追跡記録を照合し、欠落・対象外・割当の重複を検出する。規則 ID の集合で対象を照合し、各要素に必要な出力は役割ごとに照合する。Go の現行 Trace は一規則に `decision` と `check` を記録するため、この二行は正当な対応である。複数の成果物を必要とする Target は、生成計画で指定した要素・役割・出力先の対応に照らす。未対応の要素が残る場合は、規則 ID と理由を示して候補の発行を止め、既存の生成ファイルと記録を保持する。旧成果物を今回の生成成功として扱わない。
 
-初回の一規則では、既存の [InputRecord](../../internal/codegen/record/input.go) が Source の位置と指紋を、[Trace と Manifest](../../internal/codegen/goemit/records.go) が生成先の記号・役割・ファイルの指紋を記録する。Trace の記号が実ファイルに存在することも照合する。複数規則を一度に出す場合は、全対象を記録できる形式を別途検討する。現行 InputRecord が持つ規則は一件であり、Plugin の [BuildPlan](../../internal/plugin/build.go) が固定する部品のビルド入力から、要求された意味要素の集合は導けない。
+初回の一規則では、既存の [InputRecord](../../internal/codegen/record/input.go) が Source の位置と指紋を、[Trace と Manifest](../../internal/codegen/goemit/records.go) が生成先の記号・役割・ファイルの指紋を記録する。Trace の記号が実ファイルに存在することも照合する。初版の入力記録が持つ規則は一件であり、Plugin の [BuildPlan](../../internal/plugin/build.go) が固定する部品のビルド入力から、要求された意味要素の集合は導けない。
 
-**複数規則の入力記録（案）。** 現行の [Target 生成](../../internal/targetgen/targetgen.go) は複数規則を一度に下げるが、入力記録には先頭の一件を渡す。発行先の Manifest が指す入力記録に、生成したすべての規則の出現位置が含まれるようにする。方式案は、現行の `draft.1` の一規則記録を読み取れるまま、複数規則用の版を追加すること。全規則の ID・原文位置・内容の指紋を同じ Load から得て、ID 順に固定した一つの記録を発行する。入力順だけを入れ替えた場合は同じ指紋とし、二件目だけの定義変更も記録へ反映する。対象の欠落・重複・別の原文版を拒否し、Manifest が実際に発行した入力記録のバイトを指すことを、生成・発行・再読取りの一巡で確かめる。版の形式と導入順は [#5774](https://github.com/hat47x/tei-platform/issues/5774) でレビューする。
+**複数規則の入力記録（案）。** 従来の [Target 生成](../../internal/targetgen/targetgen.go) は複数規則を一度に下げるが、入力記録には先頭の一件を渡す。発行先の Manifest が指す入力記録に、生成したすべての規則の出現位置が含まれるようにする。方式案は、現行の `draft.1` の一規則記録を読み取れるまま、複数規則用の版を追加すること。全規則の ID・原文位置・内容の指紋を同じ Load から得て、ID 順に固定した一つの記録を発行する。入力順だけを入れ替えた場合は同じ指紋とし、二件目だけの定義変更も記録へ反映する。対象の欠落・重複・別の原文版を拒否し、Manifest が実際に発行した入力記録のバイトを指すことを、生成・発行・再読取りの一巡で確かめる。版の形式と導入順は [#5774](https://github.com/hat47x/tei-platform/issues/5774) でレビューする。
 
 複数規則から一件を削る検収では、ビルドした実行物からも削った規則が消えることを確かめる。現行の [Publish](../../internal/codegen/publish/publish.go) は古いファイルを保持するため、Go Target の検収では [空のディレクトリに展開する Build](../../internal/targetgen/build.go) を使う。Manifest の差分に削除が載ったことと、ビルドの対象から除かれたことは、それぞれ確認する。
 
@@ -280,6 +280,10 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 **書出しと成果物管理（2026-12-02、#5774）。** §10.3の「生成先一式を一時領域に作る」「生成済みファイルが前回Manifestの指紋と合わなければ、上書き前に止め」を、`internal/codegen/publish` として置いた。一回の生成先は、生成物・`input-record.json`・`codegen-manifest.json` の三つ組で、Manifestは最後に書く（途中で止まった生成先が、前回のManifestと半端な生成物という読める状態に留まるため）。公開は次の三つで**止まり、ディレクトリを変更しない**：前回Manifestの部材が今も同じバイトでない（人手の編集）、ディレクトリはあるがManifestが無い（所有を確かめられない）、出力先がディレクトリでない。`Replace` を明示した呼び手だけが編集済みの生成を上書きでき、その事実を `ReplacedEdited` で返す。**辞める部材は消さない。** 削除は破壊的で、古い部材は `Diff.Removed` として返るので、呼び手が報告してから決める。消してはいけない生成先では、新しいディレクトリへ出す。一時領域→一括切替の方式は、稼働中の生成先を置き換える具体例が出た段階で扱う（現行の `tools/reference-generator-selection` は、出力先が既にあれば拒否する既定のまま）。**製品の`tei` CLI・Target Generator・self-buildは、まだこの公開経路を呼んでいない。**
 
 **一巡の実証（2026-12-02、試験）。** `internal/codegen/publish` の試験で、製品fixtureのWorkspace（`tei.rule-authoring/v0`を選択済み）から規則を一件下げ、公開し、実`go build`でアプリを組み、実プロセスで答えるところまで通した。期待は規則本文と入力値から手で決め、実行結果から読み返していない。次にMarkdownの述語を別の属性へ書き換えると、生成物のメンバーが変わり、`Diff.Changed` に現れ、入力記録とManifestの`input`も変わる。書き換えた規則を再び下げて公開し、組み直したアプリが同じく動くことも確かめた。最後に生成物を手で編集してから再生成し、`ErrEdited` で止まり、編集が残ることを確かめた。これは**一規則→一Goパッケージ→一実行ファイル**の範囲であり、`tei self-build`、Target Generatorの選択、Studio、実Hostへの配備はこの試験に含まない。
+
+**複数規則の入力記録（#7139、導入候補）。** 組込み Target は選択した規則が一件の場合も [`tei.codegen.input-record/draft.2`](../../internal/codegen/record/schema/input-record-v2.schema.json) を書く。`rules` は ID 順で、各要素の ID・原文位置・原文ファイルの指紋を、生成に使った同じ `Workspace.Load` から採る。組込み Go Target の発行入口は、入力記録・選択した規則・Trace を照合し、Trace が指す関数と、生成済みファイルおよび呼出し側のコードを検査する。不一致では発行先への書込みを始めない。生成器 Source のバイトを観測できたときに `generator.sourceDigest` を記録する。組込み Target がこのバイトを観測しない経路では欄を省く。
+
+**読み戻しと移行。** 発行済みの `draft.1` と `draft.2` は `internal/codegen/publish` で読み戻せる。Manifest の `input` が記録を参照する場合は、読み戻したファイルのバイトをその指紋と照合する。外部の読み手が `draft.1` のみを受け付ける場合は、新しい出力を使う前に `draft.2` の読取りへ対応する。Reference の `tools/reference-generator-selection` が出す同名ファイルは同ツールのスキーマに従う。実行物と生成器 Source の照合は [#5774](https://github.com/hat47x/tei-platform/issues/5774) に残る。
 
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
 
