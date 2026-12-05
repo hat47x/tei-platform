@@ -53,9 +53,10 @@ type InputRecord struct {
 
 // GeneratorPin names the generator Source and the digest of its bytes.
 type GeneratorPin struct {
-	ID           string `json:"id"`
-	Version      string `json:"version"`
-	SourceDigest string `json:"sourceDigest"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	// SourceDigest is omitted in draft.2 when Source bytes were not observed.
+	SourceDigest string `json:"sourceDigest,omitempty"`
 }
 
 // WorkspacePin is the Workspace manifest the generation's Load read.
@@ -163,13 +164,13 @@ func NewInputRecord(r InputRecord) (InputRecord, error) {
 // Validate reports the first way r breaks the input record schema, or nil.
 func (r InputRecord) Validate() error {
 	switch {
-	case r.Schema != InputRecordSchema && r.Schema != MultiRuleInputRecordSchema:
+	case r.Schema != InputRecordSchema && r.Schema != InputRecordSchemaV2:
 		return fmt.Errorf("unsupported input record schema %q", r.Schema)
 	case r.Generator.ID == "":
 		return fmt.Errorf("input record has no generator ID")
 	case !core.ValidNumericVersion(r.Generator.Version):
 		return fmt.Errorf("input record generator %s: version %q must be major.minor.patch", r.Generator.ID, r.Generator.Version)
-	case !inputDigestPattern.MatchString(r.Generator.SourceDigest):
+	case (r.Schema == InputRecordSchema || r.Generator.SourceDigest != "") && !inputDigestPattern.MatchString(r.Generator.SourceDigest):
 		return fmt.Errorf("input record generator %s: source digest %q is not sha256:<64 lower-case hex>", r.Generator.ID, r.Generator.SourceDigest)
 	case r.Lock != "" && !inputDigestPattern.MatchString(r.Lock):
 		return fmt.Errorf("input record lock %q is not sha256:<64 lower-case hex>", r.Lock)
@@ -206,8 +207,8 @@ func (r InputRecord) validateRules() error {
 		}
 		return r.Rule.validate()
 	}
-	if r.Rule != (SourcePin{}) || len(r.Rules) < 2 {
-		return fmt.Errorf("draft.2 input record requires at least two rules and no singular rule")
+	if r.Rule != (SourcePin{}) || len(r.Rules) == 0 {
+		return fmt.Errorf("draft.2 input record requires a nonempty rules list and no singular rule")
 	}
 	for i, rule := range r.Rules {
 		if err := rule.validate(); err != nil {

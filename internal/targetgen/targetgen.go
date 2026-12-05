@@ -293,19 +293,16 @@ func Generate(opts Options) (Application, error) {
 		Root: opts.Root,
 		Generator: record.GeneratorPin{
 			ID: Generation, Version: "1.0.0",
-			SourceDigest: record.Fingerprint([]byte(Generation)),
 		},
 		Target:  record.TargetPin{Language: "go", Package: opts.PackageName},
 		Commit:  opts.Checkout.Commit,
 		Changes: opts.Checkout.Changes,
 	}
-	if len(chosen) == 1 {
-		recordOptions.Rule = chosen[0].ID
-	} else {
-		recordOptions.Rules = make([]string, 0, len(chosen))
-		for _, rule := range chosen {
-			recordOptions.Rules = append(recordOptions.Rules, rule.ID)
-		}
+	// The built-in path knows its identity, but has not observed its own
+	// Source bytes. Use the record format that represents that distinction.
+	recordOptions.Rules = make([]string, 0, len(chosen))
+	for _, rule := range chosen {
+		recordOptions.Rules = append(recordOptions.Rules, rule.ID)
 	}
 	input, err := inputrecord.FromLoad(loaded, recordOptions)
 	if err != nil {
