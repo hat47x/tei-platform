@@ -386,6 +386,8 @@ jobs:
           $receipt = Get-Content -LiteralPath $receiptFile -Raw | ConvertFrom-Json
           $handoff = $report.sources.savedSourceHandoff
           if ($handoff.sourceFingerprintAtBuildStart -ne $receipt.sourceFingerprint -or
+              $handoff.savedSnapshotFingerprint -ne $receipt.saved.savedSnapshotFingerprint -or
+              $handoff.savedManifestFingerprint -ne $receipt.manifestFingerprint -or
               $handoff.sourcePath -ne 'semantic/studio/inspection-response.tei.md') {
             throw 'Stage1 did not start from the version Studio saved'
           }
