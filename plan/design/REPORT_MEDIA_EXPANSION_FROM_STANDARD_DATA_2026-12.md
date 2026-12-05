@@ -42,13 +42,21 @@ TEIの既存の投影（`tei view`の`record`・`header-detail`・`browse`）は
 
 **行の高さから改ページを推測しない。** 推測すると、宣言と出力が食い違ったときにどちらが正しいか分からなくなる。[#5846](https://github.com/hat47x/tei-platform/issues/5846)の「印刷はPatternの種類ではなく出力投影」という整理に従い、改ページは投影の宣言を写す。
 
-### 2.4 空と未取得を、紙の上でも区別する
+### 2.4 実Readの値を同じ文書へ載せ、値の出どころを一つにする
+
+投影だけの文書は、見出しと行数しか持たない。`tei view -environment`が実PostgreSQLから読んだ行は、同じ投影の構造に載せられる。`reportmedia.ReadRows`がその受け口であり、`FromHeaderDetailRead`と`FromBrowseRead`が、投影の列と実Readの値を一つの文書へ合わせる。
+
+**構造は意味から、値はReadから。** 列・見出し・改ページは解決済みの投影が決め、セルの値はReadが返したものがそのまま入る。媒体は両方を受け取り、どちらも作り直さない。
+
+Readは三つの状態を区別して返し（`present`／`null`／`not-fetched`）、文書もその三つをそのまま持つ。紙の上では `present` は値、`null` は `(null)`、`not-fetched` は `—` である。
+
+### 2.5 空と未取得を、紙の上でも区別する
 
 `Cell.Display()`は未取得を`—`（em dash）で描く。空文字を値として持つセルは空のまま描く。両者を同じ空欄にすると、文書が自分で置いた注記「`—`は値を取得していないセルを指す」が、値が空である場合について嘘になる。PDFの標準書体（WinAnsiEncoding）はem dashを運べるので、この区別は媒体をまたいで保たれる。
 
 一覧（browse）のように**行集合そのものを投影が持たない**表は、`Table.RowsNotFetched`を立て、注記で「ここが空なのは、問合せが0行を返したからではない」と述べる。行を取得していないことと、取得した結果が0件であることは別であり、この二つを同じ空の表で表さない。
 
-### 2.5 媒体ごとの正直な限界を、黙って隠さない
+### 2.6 媒体ごとの正直な限界を、黙って隠さない
 
 | 媒体 | 今できること | 今できないこと（拒否する） |
 | --- | --- | --- |
@@ -57,7 +65,7 @@ TEIの既存の投影（`tei view`の`record`・`header-detail`・`browse`）は
 
 **文字化けを出力しない。** 指定書体に無い文字を`?`や`□`で置き換えると、帳票は「読めないが発行された」ように見える。代わりに描画を止め、`VIEW_MEDIUM_UNSUPPORTED_TEXT`で理由を返す。日本語PDFはフォント埋込み（#5864）を実装するまで開かない。
 
-### 2.6 決定的に出力する
+### 2.7 決定的に出力する
 
 同じ文書からは同じバイト列を作る。
 
@@ -81,7 +89,7 @@ tei view -workspace reference/workspace -application order_entry \
 ```
 
 - 媒体は標準出力へバイト列として書く。成功した媒体の標準出力にはバイト列だけがあり、JSON封筒も診断文も含まれない。失敗した媒体は、他の失敗と同じくJSON封筒（`ok:false`）を標準出力に書く。診断文は標準エラーへ出る。
-- `-application`単独、`-package`、`command`Pattern、`-environment`の実読取りは媒体を受け付けない。文書を持たないからであり、`INVALID_ARGUMENT`で拒否する。
+- `-application`単独、`-package`、`command`Patternは媒体を受け付けない。投影だけで値を持たないからであり、`INVALID_ARGUMENT`で拒否する。`-environment`の実Readは媒体を受け付ける。Readの値がまさに媒体の文書のセルになるためであり、`print`だけは別の判断として拒否する。
 - `-report-book`はPDFの版面を選ぶ。表紙・目次・本文の順に組み、目次には各節が始まる頁番号を載せる。PDF以外の媒体では`INVALID_ARGUMENT`で拒否する（頁の並びを持たない媒体に書籍の版面を黙って無視させない）。
 - `tei commands`と`view -h`が広告する`-format`の集合は、コマンドが受け付ける集合と同じ変数から作る。広告と実装が食い違うと、呼出し元は「広告されたのに拒否される」媒体を踏む。
 
@@ -104,6 +112,12 @@ tei view -workspace reference/workspace -application order_entry \
 | 書体が運べない日本語は拒否し、置換しない | `TestPDFRefusesJapaneseTextTheFaceCannotEncode` |
 | 未取得のセルと空文字の値が、紙の上で同じにならない | `TestNotFetchedAndEmptyValueStayDistinguishable` |
 | 行集合を持たない一覧が「未読」であって「0件」ではないと述べる | `TestBrowseDocumentSaysItsRowsWereNotFetched` |
+| 実Readの三状態が紙の上で三つに分かれる（`null`は`(null)`、未取得は`—`） | `TestReadDocumentKeepsTheThreeCellStatesApart` |
+| 十進数の値がReadの文字のまま載り、`2.500`が`2.5`にならない | `TestReadDocumentKeepsTheThreeCellStatesApart` |
+| Readが返した業務キーが行の先頭列に載る | `TestReadDocumentPrintsTheRowKey` |
+| 行集合を返さないReadと0行のReadを区別する | `TestReadDocumentSeparatesNoRowsFromNotRead` |
+| Readの値がXLSXとPDFの両方に届く | `TestReadDocumentReachesBothMediaWithItsValues` |
+| 実PostgreSQLのSeed値が実CLIのXLSXとPDFに届き、十進数`12500.00`が桁を失わない | `TestReadValuesReachTheMediaFromRealPostgres`（DSN未設定ならSKIP。実行するworkflowはSKIPを失敗にする） |
 | バイト予算を超えた出力は、部分的なバイトを返さず拒否する | `TestRenderBudgetRefusesWithoutPartialBytes` |
 | 同じ文書が二つの媒体で同じ出典を名乗る | `TestBothMediaCarryTheSameSourceIdentification` |
 
@@ -127,10 +141,14 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 ## 5. 次の段階
 
 1. **日本語PDF**：埋込み可能な書体資産と、幅計算と出力で同じ書体を使うこと。#5864の完了条件（代替を許すか止めるか、使用書体を発行結果へ示すか）に接続する。
-2. **実データのセル**：`-environment`の実Readから得た行を、同じ文書のセルへ載せる。読取りの範囲・時点・規則の版を文書の出典として持ち、媒体は値を再計算しない。これにより`not-fetched`が実際に`value`へ変わる。
+2. ~~実データのセル~~ **動く（単体試験）**：`-environment`の実Readから得た行を、同じ文書のセルへ載せる。`ReadRows`が受け口であり、`FromHeaderDetailRead`／`FromBrowseRead`が投影の構造とReadの値を一つの文書にする。三状態（`present`／`null`／`not-fetched`）を保ち、十進数はReadの文字のまま載せる。試験は`TestReadValuesReachTheMediaFromRealPostgres`に置き、実PostgreSQLのSeed値が実CLIのXLSXとPDFに届くことと、十進数の桁が保たれることを確かめる。DSNが無ければSKIPし、実行するworkflowはそのSKIPを失敗にする（SKIPを成功とみなさない）。
 3. **様式資産の取込み**：既存のJRXML・XLSX様式を原形式で保持し、共通化できる版面規則（項目・繰返し・グループ・改ページ・損失の診断）だけを文書の語彙へ写す。#3815の比較試験に接続する。
 4. **発行と再交付**：同じ文書から別媒体を作る操作と、訂正版を新しく発行する操作を分ける。発行識別子・配布の記録・不明時の照会は#5827へ接続し、この文書では持たない。
 5. **書籍**：`PDFOptions{Book:true}`は表紙と目次までである。章番号・索引・奥付・頁番号の付番規則は、帳票の版面契約とは別の契約として設計する。
+
+
+
+
 
 
 
