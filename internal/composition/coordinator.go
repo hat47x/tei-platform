@@ -130,8 +130,10 @@ func (c *Coordinator) stage(ctx context.Context, expected uint64, next Binding, 
 		} else if c.selectedRegistry != nil && c.selectedRegistry != registry {
 			err = ErrSelectionMismatch
 		}
+		registryLocked := false
 		if err == nil && registry != nil {
 			registry.mu.Lock()
+			registryLocked = true
 			err = registry.validateSelectionLocked(selected, next)
 		}
 		if err == nil {
@@ -151,7 +153,7 @@ func (c *Coordinator) stage(ctx context.Context, expected uint64, next Binding, 
 				c.selectedRegistry, c.selected = registry, selected
 			}
 		}
-		if registry != nil {
+		if registryLocked {
 			registry.mu.Unlock()
 		}
 		c.mu.Unlock()
