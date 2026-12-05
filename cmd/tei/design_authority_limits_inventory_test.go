@@ -64,6 +64,7 @@ func TestAuthorityLimitsInventoryMatchesTheRuntime(t *testing.T) {
 		"impact":      {"-model", selfModelPath, "-subject-kind", "data", "-subject-id", "validationReport"},
 		"diff":        {"-before", selfModelPath, "-after", selfModelPath},
 		"merge":       {"-base", selfModelPath, "-ours", selfModelPath, "-theirs", selfModelPath},
+		"history":     {"-model", selfModelPath},
 	}
 
 	for _, block := range blocks {
