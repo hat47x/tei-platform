@@ -587,6 +587,62 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		// rows as the reader hands them over and the answer the contract
 		// states; they are written from the meaning of the comparison, not
 		// carried over from the opposite direction.
+		// The existential duals of the two `day` universals. Each expectation
+		// is the mirror of its universal partner's: what refutes the universal
+		// rule witnesses the existential one, and the empty relation answers
+		// the opposite way (decision section 18).
+		"tei.day.some-before": {
+			{name: "one day before its own deadline", rows: deadlineColumns(
+				[2]string{"2026-03-31", "2026-04-01"}, [2]string{"2026-04-01", "2026-04-01"},
+			), want: validationeval.TriYes},
+			{name: "every day on or after its deadline", rows: deadlineColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriNo},
+			// The per-row comparison is what makes this TriYes: the second row
+			// is before its own late deadline. Comparing it against the first
+			// row's early deadline would not call it a witness at all.
+			{name: "a later deadline on one row", rows: deadlineColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-04-01", "2026-06-01"},
+			), want: validationeval.TriYes},
+			{name: "a row that holds no value", rows: deadlineColumns(
+				[2]string{semantic.RowCellNoValue, "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: deadlineColumns(
+				[2]string{semantic.RowCellNotFetched, "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			// A witnessed answer settles the rule however many other rows were
+			// not read (decision section 8).
+			{name: "a witness among unread rows", rows: deadlineColumns(
+				[2]string{"2026-03-31", "2026-04-02"}, [2]string{"2026-04-01", semantic.RowCellNotFetched},
+			), want: validationeval.TriYes},
+			// The empty relation holds no witness, so "some row is before its
+			// deadline" is refuted.
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "deadline": nil,
+			}, want: validationeval.TriNo},
+		},
+		"tei.day.some-after": {
+			{name: "one day after its own cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-02", "2026-04-01"}, [2]string{"2026-04-01", "2026-04-01"},
+			), want: validationeval.TriYes},
+			{name: "every day on or before its cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: cutoffColumns(
+				[2]string{semantic.RowCellNoValue, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: cutoffColumns(
+				[2]string{semantic.RowCellNotFetched, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			// The per-row comparison is what makes this TriYes: the second row
+			// is after its own early cutoff.
+			{name: "an earlier cutoff on one row", rows: cutoffColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-06-01", "2026-03-01"},
+			), want: validationeval.TriYes},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "cutoff": nil,
+			}, want: validationeval.TriNo},
+		},
 		"tei.day.every-not-after": {
 			{name: "every day not after its cutoff", rows: cutoffColumns(
 				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
@@ -984,6 +1040,19 @@ func cutoffColumns(pairs ...[2]string) map[string][]validationeval.RowValueReadi
 	for _, pair := range pairs {
 		rows["value"] = append(rows["value"], dayCell(pair[0]))
 		rows["cutoff"] = append(rows["cutoff"], dayCell(pair[1]))
+	}
+	return rows
+}
+
+// deadlineColumns is cutoffColumns for the operators whose second input is
+// named `deadline` rather than `cutoff`. The two names are the ones the
+// shipped declarations state, so a test that mixes them would be asking about
+// an input the operator never reads.
+func deadlineColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading {
+	rows := map[string][]validationeval.RowValueReading{}
+	for _, pair := range pairs {
+		rows["value"] = append(rows["value"], dayCell(pair[0]))
+		rows["deadline"] = append(rows["deadline"], dayCell(pair[1]))
 	}
 	return rows
 }

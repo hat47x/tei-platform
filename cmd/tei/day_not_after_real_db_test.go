@@ -54,11 +54,19 @@ const dayNotAfterDocument = "```tei\n" +
 	"  takes cutoff: date\n" +
 	"  refutes on some rows\n" +
 	"\n" +
+	"operator sales.some_shipped_after_april:\n" +
+	"  takes value: date of each row\n" +
+	"  takes cutoff: date\n" +
+	"  confirms on some rows\n" +
+	"\n" +
 	"rule sales.order_line.shipped_not_after_april:\n" +
 	"  sales.order_line.shipped_on is sales.shipped_not_after_april cutoff: 2026-04-01\n" +
 	"\n" +
 	"rule sales.order.lines.every_shipped_not_after_april:\n" +
 	"  sales.order_line.shipped_on is sales.every_shipped_not_after_april cutoff: 2026-04-01 per sales.order.lines\n" +
+	"\n" +
+	"rule sales.order.lines.some_shipped_after_april:\n" +
+	"  sales.order_line.shipped_on is sales.some_shipped_after_april cutoff: 2026-04-01 per sales.order.lines\n" +
 	"```\n"
 
 // dayNotAfterFixture creates the table, seeds the two orders' days, and checks
@@ -136,7 +144,8 @@ func dayNotAfterWorkspace(t *testing.T) string {
 	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
 		"implementations:\n"+
 		"  - operator: sales.shipped_not_after_april\n    use: tei.day.not-after\n"+
-		"  - operator: sales.every_shipped_not_after_april\n    use: tei.day.every-not-after\n")
+		"  - operator: sales.every_shipped_not_after_april\n    use: tei.day.every-not-after\n"+
+		"  - operator: sales.some_shipped_after_april\n    use: tei.day.some-after\n")
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-day-not-after.tei.md"),
 		[]byte(dayNotAfterDocument), 0o644); err != nil {
 		t.Fatal(err)
@@ -150,7 +159,8 @@ func dayNotAfterWorkspace(t *testing.T) string {
 	edited := replaceOnce(t, string(appContent), anchor,
 		anchor+
 			"    uses validation sales.order_line.shipped_not_after_april\n"+
-			"    uses validation sales.order.lines.every_shipped_not_after_april\n")
+			"    uses validation sales.order.lines.every_shipped_not_after_april\n"+
+			"    uses validation sales.order.lines.some_shipped_after_april\n")
 	if err := os.WriteFile(application, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -170,14 +180,16 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 	const (
 		oneRecord = "sales.order_line.shipped_not_after_april"
 		rowRule   = "sales.order.lines.every_shipped_not_after_april"
+		someRule  = "sales.order.lines.some_shipped_after_april"
 	)
 	for _, tc := range []struct {
-		name     string
-		order    string
-		rows     int
-		perRow   map[string]string
-		relation string
-		why      string
+		name      string
+		order     string
+		rows      int
+		perRow    map[string]string
+		relation  string
+		someAfter string
+		why       string
 	}{
 		{
 			name:  "order 2001",
@@ -191,16 +203,18 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 			},
 			// Two of the three rows are past their cut-off, so the relation
 			// refutes the rule even though one row holds.
-			relation: "not-satisfied",
-			why:      "rows 2 and 3 were shipped after the 2026-04-01 cut-off",
+			relation:  "not-satisfied",
+			someAfter: "satisfied",
+			why:       "rows 2 and 3 were shipped after the 2026-04-01 cut-off, which is a witness for 'some row is after'",
 		},
 		{
-			name:     "order 2002",
-			order:    "2002",
-			rows:     2,
-			perRow:   map[string]string{"4": "satisfied", "5": "satisfied"},
-			relation: "satisfied",
-			why:      "2026-04-01 is on the cut-off (inclusive) and 2026-03-15 is before it",
+			name:      "order 2002",
+			order:     "2002",
+			rows:      2,
+			perRow:    map[string]string{"4": "satisfied", "5": "satisfied"},
+			relation:  "satisfied",
+			someAfter: "not-satisfied",
+			why:       "2026-04-01 is on the cut-off (inclusive) and 2026-03-15 is before it, so no row is a witness",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,6 +257,18 @@ func TestTheDayNotAfterImplementationsDecideRealPostgresRows(t *testing.T) {
 			if answer != tc.relation {
 				t.Fatalf("order %s perRelation[%s]=%q, independently expected %q (%s)",
 					tc.order, rowRule, answer, tc.relation, tc.why)
+			}
+			// The existential dual, answered from the same rows in the same
+			// read. Its expectation is the mirror of the universal rule's: a
+			// relation with a late line witnesses "some row is after the
+			// cut-off", and one with no late line refutes it.
+			someAnswer, present := read.PerRelation[someRule]
+			if !present {
+				t.Fatalf("the some-after rule is absent from perRelation: %+v", read.PerRelation)
+			}
+			if someAnswer != tc.someAfter {
+				t.Fatalf("order %s perRelation[%s]=%q, independently expected %q (%s)",
+					tc.order, someRule, someAnswer, tc.someAfter, tc.why)
 			}
 			if len(read.PerRelationUndecided) != 0 {
 				t.Fatalf("undecided answers where every row was read: %v", read.PerRelationUndecided)
