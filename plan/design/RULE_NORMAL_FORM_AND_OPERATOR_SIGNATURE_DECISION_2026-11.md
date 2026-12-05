@@ -1146,3 +1146,39 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
 - 残る型は `any` のみ（∃未実装）、加えて `number` の残り4双対（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）。
 - `some-different-from` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.7 2026年12月5日：`any` 型の量化を完成させる
+
+`any` 型も ∀ を2つ（`every-same-as`・`every-different-from`）持ちながら ∃ を持っていなかった。`number`・`truth`・`day`・`text` と同じ欠落であり、**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.any.every-same-as` | ∀x. x = other | `some-different-from` |
+| `tei.any.every-different-from` | ∀x. x ≠ other | `some-same-as` |
+| `tei.any.some-same-as`（新） | ∃x. x = other | `every-different-from` |
+| `tei.any.some-different-from`（新） | ∃x. x ≠ other | `every-same-as` |
+
+**双対の対応が入れ替わる（六度目）**：`some-same-as` は `every-different-from` の双対であり、`every-same-as` の双対ではない。`some-different-from` は `every-same-as` の双対であり、`every-different-from` の双対ではない。§17.7・§18.1・§18.4・§18.5・§18.6 と同じ罠である。**「some-」に付ける語を反転させるだけでは双対にならない。**
+
+**per-row 比較と共通の比較関数**：各行の `value` を**その行の** `other` と比べる（`every-same-as`／`every-different-from` と同じ）。共通の畳み込み `someAnyComparison` を1つ置き、`wantSame` だけを変えて2つの双対を作る。**同じ比較関数 `sameAnyOperatorValue` を使うので、等値の意味が ∀ 側と ∃ 側で食い違わない**——これは `any` 型で特に重要である。`any` の値は読まれた型を保つので、数値 `100` とテキスト `"100"` は等しくない。この区別が証人・反例の両方で効くことを試験で固定した。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-same-as` 6行・`some-different-from` 5行。`any` の型の違いが効くこと、空の関係で `TriNo`、未読で `TriMaybe`、証人と未読の混在を含む。
+- **実PostgreSQL**：`TestAnyExistentialDualsDecideRealPostgresRows` を新設。
+
+  | 受注 | code_text | `some-same-as` | `some-different-from` |
+  | --- | --- | --- | --- |
+  | 1080 | A-100, A-100 | satisfied | not-satisfied |
+  | 1081 | A-100, B-200 | satisfied | satisfied |
+  | 1082 | B-200, C-300 | not-satisfied | satisfied |
+  | 1083 | 0行 | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**CI 登録で踏んだ検査（二度目）**：`paths` に足したファイルを未追跡のままにすると `TestEveryWorkflowPathFilterMatchesATrackedFile` が FAIL する。前節と同じく `git add` した後に PASS することを確かめた。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残るは **`number` の残り4双対**（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）のみ。これを埋めれば初期ターゲット「量化の束の完成」が達成される。
+- `some-same-as` を使う参照Workspaceの規則は置いていない。
