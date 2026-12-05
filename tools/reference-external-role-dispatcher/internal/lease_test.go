@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,5 +171,62 @@ func TestExpiredLeaseRecovery(t *testing.T) {
 	}
 	if claim.ModelID != "m2" {
 		t.Errorf("ClaimIssue after sweep.ModelID = %s, want m2", claim.ModelID)
+	}
+}
+
+// RunClaimAsync in dry-run must not start a process and must not claim it did.
+//
+// Measured before the fix: DryRun=true, ProcessID=0, but Stdout said
+// "[async] started <cli>" -- a false statement about a worker that never ran.
+// The command is still built, because callers may want to see what WOULD run,
+// so the guard that matters is on the start and on the wording.
+func TestRunClaimAsyncDryRunSpawnsNothing(t *testing.T) {
+	cfg := Config{
+		Schema: Schema,
+		Models: []Model{
+			{ID: "worker", Harness: "step-code", Roles: []string{"implementer"},
+				MaxConcurrent: 1, Enabled: true, Priority: 10},
+		},
+		Roles:  []RoleConfig{{Name: "implementer", ModelIDs: []string{"worker"}}},
+		GitHub: GitHubConfig{Repo: "owner/repo", AllowedRepos: []string{"owner/repo"}},
+		Harness: HarnessConfig{
+			DefaultHarness: "step-code",
+			// A CLI that cannot exist: if it were started, the test would see it.
+			StepCode: StepCodeConfig{CLI: "tei-test-cli-that-does-not-exist", Profile: "p"},
+		},
+		Lease: LeaseConfig{DefaultTTL: "10m", DBPath: t.TempDir() + "/lease.db"},
+	}
+	store, err := NewLeaseStore(cfg.Lease.DBPath)
+	if err != nil {
+		t.Fatalf("NewLeaseStore: %v", err)
+	}
+	defer store.Close()
+
+	gh := NewGitHubAdapter(cfg.GitHub.Repo, "gh", true) // dry-run
+	d := NewDispatcher(cfg, store, gh, NewDSHAdapter("headless", "dsh", true, 5*time.Minute))
+
+	ctx := context.Background()
+	claim, err := store.ClaimIssue(ctx, 11, "implementer", "worker", "step-code", "", 10*time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimIssue: %v", err)
+	}
+	res, err := d.RunClaimAsync(ctx, claim, "do a thing")
+	if err != nil {
+		t.Fatalf("RunClaimAsync: %v", err)
+	}
+	if res == nil {
+		t.Fatal("RunClaimAsync returned no result")
+	}
+	if res.ProcessID != 0 {
+		t.Fatalf("ProcessID = %d, want 0: no process may start in dry-run", res.ProcessID)
+	}
+	if !res.DryRun {
+		t.Fatal("DryRun = false, want true")
+	}
+	if strings.Contains(res.Stdout, "[async] started") {
+		t.Fatalf("Stdout claims the worker started: %q", res.Stdout)
+	}
+	if !strings.Contains(res.Stdout, "would start") {
+		t.Fatalf("Stdout does not say what would happen: %q", res.Stdout)
 	}
 }
