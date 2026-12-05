@@ -108,16 +108,12 @@ func BuildLockedTransformTarget(ctx context.Context, candidateDir, lockPath stri
 		len(manifest.Files) != 1 || manifest.Files[0].Path != "main.go" {
 		return build, fmt.Errorf("Manifest does not bind the input record and main.go")
 	}
-	lockRaw, err := os.ReadFile(lockPath)
+	lock, lockDigest, err := readGenerationLock(lockPath)
 	if err != nil {
 		return build, err
 	}
-	if recorded.LockDigest != digest(lockRaw) {
+	if recorded.LockDigest != lockDigest {
 		return build, fmt.Errorf("build lock differs from the generation lock")
-	}
-	var lock plugin.Lock
-	if err := json.Unmarshal(lockRaw, &lock); err != nil {
-		return build, err
 	}
 	source, err := os.ReadFile(filepath.Join(candidateDir, "main.go"))
 	if err != nil {

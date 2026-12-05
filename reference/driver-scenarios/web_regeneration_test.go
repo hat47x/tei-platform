@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"tei/internal/core"
+	"tei/internal/plugin"
 	"tei/internal/scenariotest"
 	"tei/internal/workspace"
 )
@@ -39,8 +40,13 @@ func qualifyCLIPlanForTest(t *testing.T, scenarioSource []byte, cli scenariotest
 	if err != nil {
 		t.Fatal(err)
 	}
-	lockDigest := sha256.Sum256(lockSource)
-	cli.PluginLockSHA256 = hex.EncodeToString(lockDigest[:])
+	lock, err := plugin.DecodeLock(lockSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cli.PluginLockSHA256, err = plugin.LockSHA256(lock); err != nil {
+		t.Fatal(err)
+	}
 	cli.FixtureSHA256 = make(map[string]string)
 	for _, step := range scenario.Steps {
 		if step.Fixture == "" {

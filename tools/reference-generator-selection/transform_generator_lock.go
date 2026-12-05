@@ -43,13 +43,9 @@ func resolveTransformGenerator(opts TransformGeneratorOptions, loaded workspace.
 		strings.TrimSpace(selection.Identity.Version) == "" {
 		return transformInputRecord{}, fmt.Errorf("locked generation requires a lock path, generator ID, and version")
 	}
-	raw, err := os.ReadFile(selection.LockPath)
+	lock, lockDigest, err := readGenerationLock(selection.LockPath)
 	if err != nil {
-		return transformInputRecord{}, fmt.Errorf("read Generator Source lock: %w", err)
-	}
-	var lock plugin.Lock
-	if err := json.Unmarshal(raw, &lock); err != nil {
-		return transformInputRecord{}, fmt.Errorf("read Generator Source lock: %w", err)
+		return transformInputRecord{}, err
 	}
 	pin, err := plugin.ResolveLockedGenerator(lock, selection.Identity, source)
 	if err != nil {
@@ -62,12 +58,31 @@ func resolveTransformGenerator(opts TransformGeneratorOptions, loaded workspace.
 	}
 	in := transformInputRecord{
 		Schema: transformInputSchema, Generator: pin,
-		LockDigest: digest(raw), Profile: transform.ProfileV1, TargetContract: target,
+		LockDigest: lockDigest, Profile: transform.ProfileV1, TargetContract: target,
 	}
 	if err := in.bindRule(opts.WorkspaceDir, loaded, lock, contract.Validation.ID); err != nil {
 		return transformInputRecord{}, err
 	}
 	return in, nil
+}
+
+// readGenerationLock decodes a Plugin Lock the same way as `tei -plugin-lock`
+// (bare or in the plugin-lock envelope) and returns its canonical digest, so
+// the recorded lock does not depend on how the file was wrapped or formatted.
+func readGenerationLock(path string) (plugin.Lock, string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return plugin.Lock{}, "", fmt.Errorf("read Generator Source lock: %w", err)
+	}
+	lock, err := plugin.DecodeLock(raw)
+	if err != nil {
+		return plugin.Lock{}, "", fmt.Errorf("read Generator Source lock: %w", err)
+	}
+	sum, err := plugin.LockSHA256(lock)
+	if err != nil {
+		return plugin.Lock{}, "", fmt.Errorf("read Generator Source lock: %w", err)
+	}
+	return lock, "sha256:" + sum, nil
 }
 
 // bindRule uses the same Load as the Validation passed to the evaluator.
