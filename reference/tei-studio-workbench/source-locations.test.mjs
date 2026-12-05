@@ -311,5 +311,11 @@ test("Workbench exposes only an explicitly requested unreviewed draft, invalidat
   assert.match(main, /observed\.workspaceRelativePath/);
   assert.match(main, /observed\.artifactFingerprint/);
   assert.match(main, /Source Indexの網羅性・原文照合・書込権限は未確認/);
-  assert.doesNotMatch(html, /id="(accept-required|save-required)"/);
+  // #4583: saving exists only behind a Host Review. Accept starts disabled and
+  // is enabled only for an acceptable Review with an applicable Writer Grant
+  // and no Accept of unknown outcome; there is no other save control.
+  assert.match(html, /id="accept-required" type="button" disabled/);
+  assert.doesNotMatch(html, /id="save-required"/);
+  assert.match(main, /change\.acceptable && change\.writerGrant === "granted" && !unknownAccept/);
+  assert.match(main, /function clearRequiredPreview\(\) \{[\s\S]*?clearRequiredReview\(\)/);
 });

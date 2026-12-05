@@ -40,7 +40,7 @@ TEIの現行`internal/numbering`は、このうち**桁あふれの既定を停�
 - 区切り `reset`（`never` / `yearly` / `monthly` / `daily`）を宣言に置き、比較の基準は**操作が持つ業務日付一つ**にする（時計を読まない）。
 - 日付部分 `date-part`（`year` / `month` / `day`）を宣言に置き、値は同じ業務日付から作る。
 - 桁あふれを業務拒否（理由コード `sequence-exhausted`）として返し、`failure.Kind` の `BusinessRejection` に載せる。構成の誤りは従来どおり構成の失敗として残す。
-- 省略できる二つ（`reset`・`gaps`）は、**方式セット**が名前つきで既定を与える。方式セットは既存の[生成AIネイティブ執筆標準 §10.1](../design/AI_GENERATOR_AUTHORING_STANDARD_2026-11.md)が「対象環境の前提、生成に使う部品、案件が委ねた項目の既定と差替え可能な箇所」を持つ記述としてすでに置いている。採番の既定はこの方式セットの一項目として置け、新しい既定の置き場を作らない。宣言も方式セットも答えを持たなければ設計のエラーにする。
+- ~~省略できる二つ（`reset`・`gaps`）は、方式セットが名前つきで既定を与える。~~ **2026-12-03 に改めた。** `reset`・`gaps` は業務の意味なので宣言で必須とし、方式セットからは補わない。方式セットはカウンタの実現（期ごとの行かシーケンスか）だけを選ぶ。業務のトランザクションへ参加できない実現で `gaps: not-allowed` を宣言すると、設計時に未対応として止める（[§10.2.1](../design/AI_GENERATOR_AUTHORING_STANDARD_2026-11.md)、[#5798](https://github.com/hat47x/tei-platform/issues/5798)）。
 - 番号の幅（接頭辞＋日付部分＋連番の桁数）を契約から計算できるようにし、保存先の桁数と設計時に比較する。
 
 この候補を、参照製品のマニュアルの記述から**独立した期待**で確かめる試作を[`research/tei-numbering-declaration-probe-2026-11/`](../../research/tei-numbering-declaration-probe-2026-11/README.md)に置きました。試作が示すのは「宣言から期待を書けること」であり、製品の`internal/numbering`を置き換えた証拠ではありません。
