@@ -1523,7 +1523,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | SDM-08（自由Instance Text からの型付き値捏造） | 防げる（`value-presence`） |
 | SDM-11（参照検索0件だけで安全削除） | 防げない（安全削除の資格は §29.1 の4行目で、`notCovered` は対応なし） |
 | SDM-04（逆写像候補2件） | 防げない |
-| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない） |
+| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない）。**ただし部分的な防ぎ方を1つ足した**: 参照は「どの層を結ぶか」を `Kind` と両端点の `*Kind` の**二重に宣言**しており、`GenerateCRUDGaps` は `Kind` だけを見て分岐する。両者が食い違うと**同じモデルが gap 1件にも0件にもなる**ため、`CROSS_REF_KIND_CONTRADICTS_ENDPOINTS`（error）で一致を要求するようにした。**候補/正式の区別そのものは依然として防がない** |
 | SDM-09/10（Build/Driver の実行証明） | 防げない（実行の話であり、モデル文書の限界ではない） |
 | SDM-12（表示Profile差し替えで意味変更） | 防げない（投影の話であり、モデル文書の限界ではない） |
 | SDM-01/03（同一化・Identity化） | 防げないが、**正診断**（`DUPLICATE_*_ID`・`SameNameConflicts`）が扱う |
