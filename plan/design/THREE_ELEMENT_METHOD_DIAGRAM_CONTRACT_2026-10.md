@@ -1535,6 +1535,19 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
+### 34.6 `validate` が返し得る診断コードの全一覧（42件）
+
+`validate` の `diagnostics[]` は Consumer が分岐して読む欄だが、**どのコードが
+返り得るかを列挙した一覧がどこにも無かった**（散文に数個の例があるだけ）。
+**この一覧が正本**であり、`TestValidateDiagnosticInventoryMatchesTheSource` が
+実装の `Code:` リテラルと突き合わせる。**Severity は error 23件・warning 19件**。
+
+`COMPOSITE_KEY_MISSING_ATTRIBUTE`（error）、`CROSS_REF_KIND_CONTRADICTS_ENDPOINTS`（error）、`DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED`（warning）、`DECLARED_CROSS_REF_NOT_PROJECTED`（warning）、`DUPLICATE_ATTRIBUTE_ID`（error）、`DUPLICATE_BUSINESS_ID`（error）、`DUPLICATE_CROSS_REF_ID`（error）、`DUPLICATE_CRUD_ID`（error）、`DUPLICATE_DATA_ID`（error）、`DUPLICATE_FUNCTION_ID`（error）、`DUPLICATE_RELATION_ID`（error）、`EMPTY_ACTIVITY_ID`（error）、`EMPTY_ATTRIBUTE_ID`（error）、`EMPTY_ATTRIBUTE_TYPE`（warning）、`EMPTY_BUSINESS_ID`（error）、`EMPTY_BUSINESS_NAME`（warning）、`EMPTY_CROSS_REF_ID`（error）、`EMPTY_CRUD_DEFINITION`（warning）、`EMPTY_DATA_ID`（error）、`EMPTY_DATA_NAME`（warning）、`EMPTY_FUNCTION_ID`（error）、`EMPTY_FUNCTION_NAME`（warning）、`EMPTY_RELATION_ID`（error）、`EMPTY_RELATION_TARGET`（error）、`MANUAL_ACTIVITY_NAMES_FUNCTIONS`（error）、`MISSING_RELATION_KIND`（warning）、`NULLABLE_KEY_ATTRIBUTE`（warning）、`UNKNOWN_ACTIVITY_FUNCTION`（warning）、`UNKNOWN_ATTRIBUTE_TYPE`（warning）、`UNKNOWN_BUSINESS_ROLE`（warning）、`UNKNOWN_CROSS_REF_FROM`（warning）、`UNKNOWN_CROSS_REF_KIND`（error）、`UNKNOWN_CROSS_REF_TO`（warning）、`UNKNOWN_CRUD_DATA`（error）、`UNKNOWN_CRUD_FUNCTION`（error）、`UNKNOWN_CRUD_SOURCE`（warning）、`UNKNOWN_INVOKE_TARGET`（warning）、`UNKNOWN_MODEL_EFFECT`（warning）、`UNKNOWN_OPERATION_LETTER`（error）、`UNKNOWN_OPERATION_TARGET`（error）、`UNKNOWN_RELATION_KIND`（warning）、`UNKNOWN_RELATION_TARGET`（warning）
+
+> **コードを足すときは、この一覧と検査を同時に更新する。** 一覧は「読む側が
+> 何を扱うかを決められる」ために存在し、実装より狭い/広いと Consumer の分岐が
+> 嘘になる。件数・Severity の内訳も同じ検査が数える。
+
 ### 35.1 コーパスの構成
 
 | 層 | 件数 | 内容 |
