@@ -108,6 +108,38 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			}, want: validationeval.TriYes},
 		},
 
+		"tei.number.some-negative": {
+			{name: "one negative value", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-0.01"),
+			}, want: validationeval.TriYes},
+			{name: "every value not negative", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0", "0.5"),
+			}, want: validationeval.TriNo},
+			// A witness that was seen is a witness however many rows around
+			// it were not read, so the certainty is reported (section 8).
+			{name: "a negative row and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(-1, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+			}, want: validationeval.TriYes},
+			// A row that holds no value is not negative, so it leaves the
+			// answer open rather than refuting the rule with a value the
+			// author never wrote.
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// The empty relation refutes "some row is negative": there is no
+			// row that could be a witness. This is the opposite of
+			// every-non-negative's empty answer.
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {},
+			}, want: validationeval.TriNo},
+		},
+
 		"tei.number.every-non-negative": {
 			{name: "every value not negative", rows: map[string][]validationeval.NumberReading{
 				"value": presentRows("1", "0", "0.5"),
@@ -632,6 +664,53 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "NULL is not false", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValueNull}}}, want: validationeval.TriMaybe},
 			{name: "known true refutes despite unread", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValueNotFetched}, truthCell("true")}}, want: validationeval.TriNo},
 			{name: "malformed present row after refutation", rows: map[string][]validationeval.RowValueReading{"value": {truthCell("true"), {State: validationeval.ValuePresent}}}, wantErr: true},
+		},
+		"tei.truth.some-is-true": {
+			{name: "one row holds true", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), truthCell("true")},
+			}, want: validationeval.TriYes},
+			{name: "no row holds true", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), truthCell("false")},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read.
+			{name: "a true row and a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNotFetched}, truthCell("true")},
+			}, want: validationeval.TriYes},
+			// A row that holds no value is not true, so it leaves the answer
+			// open rather than refuting the rule with a value the author
+			// never wrote.
+			{name: "a row that holds no value", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil,
+			}, want: validationeval.TriNo},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{}, wantErr: true},
+		},
+		"tei.truth.some-is-false": {
+			{name: "one row holds false", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), truthCell("false")},
+			}, want: validationeval.TriYes},
+			{name: "no row holds false", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), truthCell("true")},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			{name: "a false row and a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriYes},
+			{name: "a row that holds no value", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil,
+			}, want: validationeval.TriNo},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{}, wantErr: true},
 		},
 		"tei.truth.every-is-true": {
 			{name: "every row holds true", rows: map[string][]validationeval.RowValueReading{
