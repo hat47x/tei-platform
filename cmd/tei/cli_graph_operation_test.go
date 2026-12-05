@@ -82,6 +82,11 @@ func TestGraphDegreesCountsTheReferenceGraph(t *testing.T) {
 	if result["from"] != nil {
 		t.Fatalf("degrees echoed a from selector: %v", result["from"])
 	}
+	// Nor a direction: the count is over both, so a direction field would claim
+	// a walk the operation did not make.
+	if result["direction"] != nil {
+		t.Fatalf("degrees echoed a direction: %v", result["direction"])
+	}
 }
 
 func TestGraphNeighborhoodSelectsFromASubject(t *testing.T) {
@@ -244,6 +249,13 @@ func TestGraphOperationRejectsBadArgumentsBeforeReading(t *testing.T) {
 			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "degrees", Direction: "sideways"},
 			wantMsg: "outgoing, incoming, both",
 		},
+		{
+			// A degree counts both directions; echoing "incoming" back would
+			// read as a directional count.
+			name:    "degrees with a direction",
+			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "degrees", Direction: "incoming"},
+			wantMsg: "degrees counts both directions and takes no -direction",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			envelope, text, code := runGraphOp(t, tc.args)
@@ -298,7 +310,9 @@ func TestGraphDeclaredOperationsAreReachable(t *testing.T) {
 	// Every declared operation actually runs against the reference Workspace.
 	for _, name := range graphOperationNames() {
 		args := referenceOpArgs(name)
-		args.Direction = "both"
+		if name != "degrees" { // a degree count takes no direction
+			args.Direction = "both"
+		}
 		if name == "paths" {
 			args.To = "sales.order"
 			args.MaxDepth = 3
