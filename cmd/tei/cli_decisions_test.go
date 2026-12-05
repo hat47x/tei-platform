@@ -239,6 +239,49 @@ func TestDecisionsTextFormReadsAsTheTable(t *testing.T) {
 	}
 }
 
+// The Markdown form is a page a business reader shares: it names the decision,
+// its rows and the findings, and it says what a missing finding means.
+func TestDecisionsMarkdownFormIsAPageForABusinessReader(t *testing.T) {
+	root := decisionsWorkspace(t, decisionsCoveredTable)
+	var out bytes.Buffer
+	code, err := runDecisionsCommandLine([]string{"-workspace", root, "-format", "markdown"}, &out)
+	if err != nil {
+		t.Fatalf("decisions: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	page := out.String()
+	for _, want := range []string{
+		"# sales.rate",
+		"`unique`",
+		"## 読む値",
+		"## 判定表",
+		"## 検査結果",
+		"| 1 |",
+		"| 3 |",
+		"10",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the Markdown page does not contain %q:\n%s", want, page)
+		}
+	}
+}
+
+// A format the command does not write is refused, and the message names the
+// ones it does.
+func TestDecisionsRefusesAnUnknownFormat(t *testing.T) {
+	root := decisionsWorkspace(t, decisionsCoveredTable)
+	var out bytes.Buffer
+	code, err := runDecisionsCommandLine([]string{"-workspace", root, "-format", "csv"}, &out)
+	if err == nil || code == 0 {
+		t.Fatalf("code = %d err = %v, want a refusal", code, err)
+	}
+	if !strings.Contains(err.Error(), "csv") {
+		t.Fatalf("message = %q, want it to name the format asked for", err.Error())
+	}
+}
+
 // A decision the caller names that the Workspace does not state is refused, and
 // the message names the decision asked for.
 func TestDecisionsRefusesAnUnknownDecision(t *testing.T) {
@@ -287,5 +330,54 @@ func TestDecisionsListsOnlyTheNamedDecision(t *testing.T) {
 	}
 	if len(report.Decisions) != 1 || report.Decisions[0].Operator != "sales.band" {
 		t.Fatalf("decisions = %+v, want only sales.band", report.Decisions)
+	}
+}
+
+// The Mermaid form draws the decisions and their inputs, so a reader can open
+// the shape of the model in any Markdown viewer.
+func TestDecisionsMermaidFormDrawsTheModel(t *testing.T) {
+	root := decisionsWorkspace(t, decisionsCoveredTable)
+	var out bytes.Buffer
+	code, err := runDecisionsCommandLine([]string{"-workspace", root, "-format", "mermaid"}, &out)
+	if err != nil {
+		t.Fatalf("decisions: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	page := out.String()
+	for _, want := range []string{
+		"## 決定グラフ",
+		"```mermaid",
+		"flowchart LR",
+		"sales.rate",
+		"member_class",
+		"purchase_amount",
+		"-->",
+		"この図は表が述べた構造の写しです",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the Mermaid form does not contain %q:\n%s", want, page)
+		}
+	}
+	// The diagram does not draw rows or answers: it is the structure.
+	for _, notWant := range []string{"answer=| 0 |", "行 1"} {
+		if strings.Contains(page, notWant) {
+			t.Fatalf("the diagram names a row or an answer %q:\n%s", notWant, page)
+		}
+	}
+}
+
+// A format the command does not write is refused, and the message names the
+// ones it does.
+func TestDecisionsRefusesAnUnknownFormatForMermaid(t *testing.T) {
+	root := decisionsWorkspace(t, decisionsCoveredTable)
+	var out bytes.Buffer
+	code, err := runDecisionsCommandLine([]string{"-workspace", root, "-format", "graphviz"}, &out)
+	if err == nil || code == 0 {
+		t.Fatalf("code = %d err = %v, want a refusal", code, err)
+	}
+	if !strings.Contains(err.Error(), "mermaid") {
+		t.Fatalf("message = %q, want it to name the formats it writes", err.Error())
 	}
 }

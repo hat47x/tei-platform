@@ -147,6 +147,114 @@ type OwnerHandoff struct {
 	// not exist, which is worse than making the caller supply it.
 	SubjectKind string `json:"subjectKind,omitempty"`
 	SubjectID   string `json:"subjectId,omitempty"`
+	// Prerequisite names a step the caller must take before Command will work,
+	// when the target command needs an argument this plan cannot supply. A
+	// handoff that is not followable is worse than no handoff, because a caller
+	// follows it and fails; this field is how the reference stays honest.
+	Prerequisite *HandoffPrerequisite `json:"prerequisite,omitempty"`
+	// Followable is false when this row cannot give the caller everything the
+	// command needs, so the reference alone will not run. It is stated explicitly
+	// rather than inferred from Prerequisite being present, because a reader
+	// deciding whether to script the handoff needs one field to test.
+	Followable bool `json:"followable"`
+	// Arguments lists the flags this row already knows the value of, in the order
+	// a caller would type them. It is not a complete command line: it is exactly
+	// the values the plan observed, so a caller can build the invocation without
+	// re-deriving them and without guessing the ones it must still supply.
+	Arguments []HandoffArgument `json:"arguments,omitempty"`
+}
+
+// HandoffArgument is one flag and the value this row can supply for it.
+type HandoffArgument struct {
+	// Flag is the flag name including its dash, as the CLI takes it.
+	Flag string `json:"flag"`
+	// Value is the observed value. It is empty when the row knows the flag is
+	// needed but not its value; ValueFrom is set in that case.
+	Value string `json:"value,omitempty"`
+	// ValueFrom names where to read the value, when this row cannot supply it.
+	ValueFrom string `json:"valueFrom,omitempty"`
+}
+
+// HandoffPrerequisite is a step the caller must take before the named command
+// will accept the call. It names the command and what that command produces.
+type HandoffPrerequisite struct {
+	// Command is the CLI command the caller would run first.
+	Command string `json:"command"`
+	// Produces is the argument or value the caller must take from it.
+	Produces string `json:"produces"`
+	// Why is the reason Command cannot supply it.
+	Why string `json:"why"`
+	// ReachableFromCLI is false when running Command does not actually yield
+	// Produces, so the caller cannot complete the handoff from the command line
+	// at all. Naming a command that does not produce the value would send the
+	// caller in a circle, so the shortfall is stated instead of hidden.
+	ReachableFromCLI bool `json:"reachableFromCLI"`
+}
+
+// GateEvidence is the concrete observation that would close a gate, stated as
+// things a caller can look for in a later read. It is not an evaluation: this
+// report never decides that a gate is closed, because the observation it was
+// computed from is the one where the object was still waiting. What it can say is
+// which facts would have to change, so a caller knows what to look for instead of
+// re-reading and guessing.
+type GateEvidence struct {
+	// Kind is the gate this evidence is about.
+	Kind GateKind `json:"kind"`
+	// WouldCloseIf lists, as machine-checkable names, the facts that must hold
+	// for a later observation to satisfy this gate.
+	WouldCloseIf []string `json:"wouldCloseIf"`
+	// ObservableByRead is true when re-reading the database after the missing
+	// declaration exists could reveal the gate as satisfied. It is false for gates
+	// that need an Owner decision, where no read can ever answer.
+	ObservableByRead bool `json:"observableByRead"`
+}
+
+// gateEvidenceFor states what would close one gate. The facts are the same ones
+// the coverage planner computed to place the object, so this names them rather
+// than adding a second judgement.
+func gateEvidenceFor(kind GateKind) GateEvidence {
+	switch kind {
+	case GateAcceptedDataAndMapping:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"an accepted Data exists for this table", "a Persistence Mapping claims this table"},
+			ObservableByRead: true,
+		}
+	case GateColumnsReconciled:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"the mapping's declared columns equal the observed columns"},
+			ObservableByRead: true,
+		}
+	case GateAcceptedBusinessKey:
+		return GateEvidence{
+			Kind: kind,
+			WouldCloseIf: []string{
+				"the accepted Data declares a candidate key",
+				"the Owner has decided that key is the business key",
+			},
+			ObservableByRead: false,
+		}
+	case GateAcceptedRelationAndStorage:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"an accepted Relation declares this foreign key", "the mapping stores the relation columns"},
+			ObservableByRead: true,
+		}
+	case GateAcceptedRelationDeclared:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"an accepted Data declares this relation"},
+			ObservableByRead: true,
+		}
+	case GateRelationStored:
+		return GateEvidence{
+			Kind:             kind,
+			WouldCloseIf:     []string{"the mapping stores the relation columns"},
+			ObservableByRead: true,
+		}
+	}
+	return GateEvidence{Kind: kind}
 }
 
 // MappingsWithoutTable names a Mapping whose declared table the catalog did not

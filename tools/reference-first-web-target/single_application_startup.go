@@ -65,10 +65,27 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	if err != nil {
 		return err
 	}
-	world, err := loadSingleApplicationWorld(*workspacePath, *baselineID, *baselineRev, *targetRev)
+	world, loaded, err := loadSingleApplicationWorkspace(*workspacePath, *baselineID, *baselineRev, *targetRev)
 	if err != nil {
 		return fmt.Errorf("load reference Application model: %w", err)
 	}
+	// Resolve the deployment's environment-owned settings before binding a
+	// port. An application that starts listening and then discovers it cannot
+	// reach its database has told the caller it is healthy when it is not.
+	//
+	// The design's settings sheets split three ways: design values travel with
+	// this binary, operation values are read per operation from the store, and
+	// environment values are this deployment's. Only the last is a startup
+	// condition.
+	//
+	// A frozen-World build has no Workspace to inspect, so the generic check
+	// reports FrozenWorld rather than a silent pass. A failed check stops the
+	// process before the listener binds.
+	settings, err := resolveStartupSettings(loaded, startupEnvironmentSource(loaded), false)
+	if err != nil {
+		return fmt.Errorf("resolve deployment settings: %w", err)
+	}
+	log.Printf("TEI %s: %s", application, settings.Startup.Summary())
 	projection, err := buildWebTargetProjection(world, projectionConfig{
 		HandoverBaselineID:         *baselineID,
 		BaselineRepositoryRevision: *baselineRev,

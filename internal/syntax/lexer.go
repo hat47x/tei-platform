@@ -263,6 +263,29 @@ func (l *Lexer) TryConsumeDecimalWidth() (precision, scale int, ok bool, err err
 	return precision, scale, true, nil
 }
 
+// TryConsumeVarcharWidth reads an optional "(n)" that directly follows the last
+// token the parser consumed, and reports whether one was there. It mirrors
+// TryConsumeDecimalWidth: a Source that never writes a width keeps exactly
+// today's token sequence, and the width is a suffix of one storage declaration
+// rather than a new declaration form.
+func (l *Lexer) TryConsumeVarcharWidth() (maxLength int, ok bool, err error) {
+	l.skipSpaceAndComments()
+	if l.off >= len(l.src) || l.src[l.off] != '(' {
+		return 0, false, nil
+	}
+	start := l.pos()
+	l.advanceByte()
+	maxLength, err = l.readDecimalPart()
+	if err != nil {
+		return 0, false, err
+	}
+	if l.off >= len(l.src) || l.src[l.off] != ')' {
+		return 0, false, l.errAtPosition(start, `varchar width must be "(length)"`)
+	}
+	l.advanceByte()
+	return maxLength, true, nil
+}
+
 // readDecimalPart reads one non-empty run of ASCII digits.
 func (l *Lexer) readDecimalPart() (int, error) {
 	begin := l.off

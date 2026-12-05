@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -71,15 +70,7 @@ func TestScopedCLILockRunsReferenceBuiltinWithoutBusinessModel(t *testing.T) {
 	if err := os.WriteFile(worldPath, w, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(dir, "tei")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", bin, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
+	bin := sharedCLIBinary(t)
 	command := exec.Command(bin, "plugin-lock", "-world", worldPath, "-environment", "reference")
 	var out, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &out, &stderr

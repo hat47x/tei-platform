@@ -28,7 +28,7 @@ func pluginPackageVerifyJSON(out io.Writer, packagePath, expectedPlanFingerprint
 	}
 	raw, err := os.ReadFile(packagePath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-package-verify", err)
+		return resultInputLoadFailure(out, "plugin-package-verify", err)
 	}
 	verification := plugin.VerifyPluginPackage(plugin.PackageVerifyInput{
 		Bytes:                         raw,

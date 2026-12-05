@@ -17,7 +17,7 @@ import {
   WORKBENCH_REQUIRED_EVIDENCE_HEAD, WORKBENCH_REQUIRED_EVIDENCE_MAIN_BLOB,
   WORKBENCH_REQUIRED_EVIDENCE_SOURCE_RELOCATION_HEAD,
   WORKBENCH_FOREGROUND_OPEN_HEAD, WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
-  WORKBENCH_OCCURRENCE_HEAD, WORKBENCH_SNAPSHOT_CLIENT_HEAD,
+  WORKBENCH_OCCURRENCE_HEAD, WORKBENCH_SNAPSHOT_CLIENT_HEAD, WORKBENCH_SETTINGS_DELEGATION_HEAD,
   WORKBENCH_REQUIRED_SAVE_HEAD, WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
 } from './connect-workbench.mjs';
 
@@ -33,11 +33,12 @@ const workbench = 'import { createReadOnlyTextEditor } from "../tei-studio-edito
 
 test('historical Workbench pins and exact PR1 candidate reject unknown revisions', () => {
   const historicalPins = WORKBENCH_PINS.slice(0, 12);
-  assert.equal(WORKBENCH_PINS.length, 15);
+  assert.equal(WORKBENCH_PINS.length, 16);
   assert.deepEqual(historicalPins.map(pin => pin.graphBlob),
     [undefined, undefined, ...Array(10).fill('436c7d07c56802dbbc6d1dfeb1251470fca75cf6')]);
-  const candidate = WORKBENCH_PINS.at(-3);
-  const snapshot = WORKBENCH_PINS.at(-2);
+  const candidate = WORKBENCH_PINS.at(-4);
+  const snapshot = WORKBENCH_PINS.at(-3);
+  const current = WORKBENCH_PINS.at(-2);
   const requiredSave = WORKBENCH_PINS.at(-1);
   assert.equal(requiredSave.head, WORKBENCH_REQUIRED_SAVE_HEAD);
   assert.equal(requiredSave.mainBlob, WORKBENCH_REQUIRED_SAVE_MAIN_BLOB);
@@ -48,6 +49,10 @@ test('historical Workbench pins and exact PR1 candidate reject unknown revisions
   assert.equal(snapshot.mainBlob, candidate.mainBlob);
   assert.equal(snapshot.graphBlob, candidate.graphBlob);
   assert.notEqual(snapshot.closureBlobs['cmd/tei-studio/assets/client.mjs'], candidate.closureBlobs['cmd/tei-studio/assets/client.mjs']);
+  // The new pin differs from the snapshot-client pin in the client source only.
+  assert.equal(current.mainBlob, snapshot.mainBlob);
+  assert.equal(current.graphBlob, snapshot.graphBlob);
+  assert.notEqual(current.closureBlobs['cmd/tei-studio/assets/client.mjs'], snapshot.closureBlobs['cmd/tei-studio/assets/client.mjs']);
   assert.equal(candidate.head, WORKBENCH_OCCURRENCE_HEAD);
   assert.equal(candidate.mainBlob, WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB);
   assert.equal(candidate.graphBlob, 'af8b16e88fd9a065446a2c7663098a15bb0da760');
@@ -139,6 +144,7 @@ test('new generated Inspector closure is qualified separately from historical na
   const foreground = WORKBENCH_PINS.find(value => value.head === WORKBENCH_FOREGROUND_OPEN_HEAD);
   const occurrence = WORKBENCH_PINS.find(value => value.head === WORKBENCH_OCCURRENCE_HEAD);
   const pin = WORKBENCH_PINS.find(value => value.head === WORKBENCH_SNAPSHOT_CLIENT_HEAD);
+  const current = WORKBENCH_PINS.find(value => value.head === WORKBENCH_SETTINGS_DELEGATION_HEAD);
   assert.ok(historical);
   assert.ok(pin);
   assert.equal(historical.mainBlob, WORKBENCH_NATIVE_MAIN_BLOB);
@@ -175,8 +181,10 @@ test('new generated Inspector closure is qualified separately from historical na
   const closureSources = Object.fromEntries(Object.keys(pin.closureBlobs).map(path => [path, currentClosure[path]]));
   for (const name of ['index.html', 'package.json', 'source-locations.test.mjs'])
     closureSources[`reference/tei-studio-workbench/${name}`] = await before(name);
-  assert.equal(pinnedWorkbenchRevision(source), pin);
-  assert.equal(pinnedWorkbenchRevision(source, graphSource), pin);
+  const snapshotClientPath = 'cmd/tei-studio/assets/client.mjs';
+  closureSources[snapshotClientPath] = Buffer.from(await readFile(new URL('./testdata/required-save-before/client.mjs.snapshot.b64', import.meta.url), 'utf8'), 'base64').toString('utf8');
+  assert.equal(pinnedWorkbenchRevision(source), current);
+  assert.equal(pinnedWorkbenchRevision(source, graphSource), current);
   assert.equal(pinnedWorkbenchRevision(source, historicalGraphSource), foreground);
   assert.throws(() => pinnedWorkbenchRevision(source, graphSource + '\n'), /graph_revision_mismatch/);
   const oldClientPath = 'cmd/tei-studio/assets/client.mjs';
@@ -234,7 +242,11 @@ test('new generated Inspector closure is qualified separately from historical na
   assert.throws(() => inspectPinnedDependencies(
     oldEvidencePin, commandSource, responsesSource, historicalGraphSource, oldEvidenceClosure),
     /workbench_closure_revision_mismatch:reference\/tei-studio-workbench\/index\.html/);
-  assert.equal(inspectPinnedDependencies(pin, commandSource, responsesSource, graphSource, closureSources), true);
+  // The working tree is qualified by the newest pin. The snapshot-client pin
+  // recorded the client source before this revision, so it must reject it.
+  assert.equal(inspectPinnedDependencies(current, commandSource, responsesSource, graphSource, closureSources), true);
+  assert.throws(() => inspectPinnedDependencies(pin, commandSource, responsesSource, graphSource, closureSources),
+    /workbench_closure_revision_mismatch:cmd\//);
   // The prior qualified closure cannot silently accept the new editable-draft surface.
   const prior = WORKBENCH_PINS.find(value => value.head === WORKBENCH_PIN_INSPECTION_TESTS_HEAD);
   assert.notEqual(prior.mainBlob, pin.mainBlob);

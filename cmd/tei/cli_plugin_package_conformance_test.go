@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,14 +19,7 @@ import (
 // first-failure pointer and the guarantee that a refused stage stops the report
 // below it.
 func TestPluginPackageConformanceCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	run := func(expectedCode int, args ...string) ([]byte, []byte) {
 		t.Helper()
@@ -223,7 +215,7 @@ func TestPluginPackageConformanceCLI(t *testing.T) {
 	stdout, _ = run(2, "plugin-package-conformance",
 		"-package", filepath.Join(dir, "absent.json"), "-workspace", workspaceDir, "-environment", "development")
 	envelope, _ = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing package file: %+v", envelope)
 	}
 

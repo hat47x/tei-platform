@@ -68,6 +68,11 @@ export const OPERATION_CALLS = Object.freeze({
   surface: "main.StudioBridge.ViewOperationSurface",
   form: "main.StudioBridge.ViewOperationForm",
   screen: "main.StudioBridge.ViewApplicationScreen",
+  // The write entrance. It takes an operation the surface already showed, so a
+  // screen cannot name a capability it never displayed. A host that composes no
+  // write service answers EXECUTION_UNSERVICEABLE, which the panel shows as the
+  // state it is rather than as a failure the caller could retry.
+  execute: "main.StudioBridge.ExecuteDerivedOperation",
 });
 
 function valueOf(value) {
@@ -347,6 +352,16 @@ export function planApplicationScreen(screen) {
       for (const problem of form.problems) problems.push(id + ":" + problem);
       operations.push({id, kind: valueOf(placement?.kind), binding: valueOf(placement?.binding), form});
     }
+    // The screen kind is a reader-facing claim: "read-only" tells a reader that
+    // no write exists here, and "maintenance" tells them one does. The
+    // composition computes the kind from the operations it places, but this
+    // projection must not carry a label that disagrees with what it shows. The
+    // rule below is the composition's own (collection if a collection save is
+    // placed, maintenance if any write is, read-only if a list is, else record),
+    // restated here so a producer that mislabels a screen is reported instead of
+    // rendered.
+    const expected = expectedScreenKind(operations.map((operation) => operation.kind));
+    if (kind && expected !== kind) problems.push("SCREEN_KIND_MISMATCH:" + target + ":" + kind + "!=" + expected);
     screens.push({target, kind, title: valueOf(entry?.title), operations});
   }
   for (const edge of Array.isArray(screen.navigation) ? screen.navigation : []) {
@@ -358,4 +373,91 @@ export function planApplicationScreen(screen) {
     unplaced.push({operation: valueOf(gap?.operation), kind: valueOf(gap?.kind), reason: valueOf(gap?.reason)});
   }
   return {ok: problems.length === 0, problems, application: valueOf(screen.application), effect: valueOf(screen.effect), screens, navigation, unplaced, limits};
+}
+
+// expectedScreenKind restates the composition's own rule
+// (internal/operations/application_screen.go: screenKind) from the kinds a screen
+// actually places. It exists so a screen label that disagrees with its contents
+// is reported; it does not decide which operations are placed.
+function expectedScreenKind(kinds) {
+  if (kinds.includes("save_collection")) return "collection";
+  if (kinds.some((kind) => WRITE_KINDS.includes(kind))) return "maintenance";
+  if (kinds.includes("list")) return "read-only";
+  return "record";
+}
+
+// RUN_OUTCOME_WORDS is the closed set of outcome words a completed derived write
+// may report. The adapter answers with the capability's DECLARED word, so this
+// list is deliberately not the adapter's defaults: it names the words the
+// reference contract actually uses (created/duplicate for create,
+// cancelled/conflict for update) plus the generic updated. A word outside this
+// set means the projection and the contract disagree and must be reported.
+export const RUN_OUTCOME_WORDS = Object.freeze([
+  "created",
+  "duplicate",
+  "updated",
+  "cancelled",
+  "conflict",
+]);
+
+// planDerivedRun turns the Host's answer to ExecuteDerivedOperation into what a
+// panel shows.
+//
+// A business refusal is a VALUE: the operation ran and answered with a declared
+// word. A Failure means it did not run, or ran with an unknown effect, and the
+// plan keeps that distinction instead of flattening both into "error".
+export function planDerivedRun(response) {
+  if (!response || typeof response !== "object") {
+    return {ok: false, problems: ["MISSING_RUN_RESPONSE"], ran: null};
+  }
+  // The Host's envelope: ok=false carries a classified failure.
+  if (response.ok === false) {
+    const failure = response.failure && typeof response.failure === "object" ? response.failure : null;
+    if (!failure || !valueOf(failure.code)) {
+      return {ok: false, problems: ["MISSING_FAILURE_CODE"], ran: null};
+    }
+    // An unknown effect is not a refusal: the caller must look the result up,
+    // not resend. The plan keeps that flag so the panel can say so.
+    return {
+      ok: true,
+      problems: [],
+      ran: {
+        completed: false,
+        code: valueOf(failure.code),
+        message: valueOf(failure.message),
+        kind: valueOf(failure.kind),
+        retryable: valueOf(failure.retryable),
+        effectUnknown: failure.effectUnknown === true,
+      },
+    };
+  }
+  const value = response.value;
+  if (!value || typeof value !== "object") {
+    return {ok: false, problems: ["MISSING_RUN_VALUE"], ran: null};
+  }
+  const problems = [];
+  const operation = valueOf(value.operation);
+  const binding = valueOf(value.binding);
+  const outcome = valueOf(value.outcome);
+  if (!operation) problems.push("RUN_WITHOUT_OPERATION");
+  if (!binding) problems.push("RUN_WITHOUT_BINDING");
+  if (!outcome) {
+    problems.push("RUN_WITHOUT_OUTCOME");
+  } else if (!RUN_OUTCOME_WORDS.includes(outcome)) {
+    // The contract's word is checked by capabilityinvoke before it reaches here;
+    // a value outside this list means the letter of that check was satisfied
+    // while the vocabulary moved, which is worth reporting rather than rendering.
+    problems.push("UNKNOWN_RUN_OUTCOME:" + outcome);
+  }
+  return {
+    ok: problems.length === 0,
+    problems,
+    ran: {
+      completed: true,
+      operation,
+      binding,
+      outcome,
+      payload: value.payload,
+    },
+  };
 }

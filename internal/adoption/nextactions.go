@@ -203,6 +203,14 @@ func ownerForGate(kind GateKind, aspect, object string) []OwnerHandoff {
 			CandidateKind: "business-identity",
 			Carries:       "the accepted Data whose business key the Owner has not yet named",
 			DoesNotCarry:  "the decision itself; naming the business key is the Owner's",
+			Prerequisite: &HandoffPrerequisite{
+				Command:          commandKnowledgeContext,
+				Produces:         "-data-design-candidate-fingerprint",
+				Why:              "the review command accepts a candidate only by fingerprint; run knowledge-context with -disclose data-design to read the candidate fingerprints and their evidenceRequirementFingerprint",
+				ReachableFromCLI: true,
+			},
+			Followable: false,
+			Arguments:  reviewArgumentsForObject(object),
 		}}
 	case GateColumnsReconciled, GateAcceptedDataAndMapping, GateAcceptedRelationAndStorage,
 		GateAcceptedRelationDeclared, GateRelationStored:
@@ -212,6 +220,7 @@ func ownerForGate(kind GateKind, aspect, object string) []OwnerHandoff {
 			Command:      commandObservedSchemaRead,
 			Carries:      "the gate that the next declaration must close, so it can be confirmed by a fresh read",
 			DoesNotCarry: "the declaration itself; this slice never writes one",
+			Followable:   true,
 		}}
 	}
 	return nil

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"tei/internal/knowledgecontext"
@@ -16,14 +15,7 @@ import (
 // #2354: the result envelope commands must expose one machine-readable JSON
 // shape for success and failure, at the real argv/exit/stdout boundary.
 func TestResultEnvelopeCommandsJSONContract(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	runRaw := func(expectedCode int, args ...string) []byte {
 		t.Helper()

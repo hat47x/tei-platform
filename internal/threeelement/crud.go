@@ -339,10 +339,25 @@ type CRUDGap struct {
 }
 
 // GenerateCRUDGaps finds missing CRUD operations based on declared cross-references.
-// This is a conservative checker: it only flags gaps where a cross-reference exists
-// but no CRUD covers the expected direction.
+//
+// Two kinds of gap are reported, and they are different facts:
+//
+//   - "CRUD": a function-to-data cross-reference declares a relationship but no
+//     CRUD definition covers that pair at all.
+//   - a subset of "R"/"C"/"U"/"D": a CRUD definition exists, but the operation
+//     the cross-reference implies is not declared on it.
+//
+// The second kind used to be computed and discarded (the slice was assigned to
+// `_`), so a definition with read:false was silently treated as covered. Only R
+// is derived here: C/U/D need to know whether the function is meant to write,
+// which this model does not state, so inferring them from a reference would
+// invent a gap. Reporting R is safe because a function that reads no data cannot
+// be the reader side of a declared function-to-data reference.
 func GenerateCRUDGaps(model ThreeElementModel) []CRUDGap {
-	var gaps []CRUDGap
+	// A non-nil empty slice is what the projection promises: an absent array would
+	// encode "the comparison did not run", while an empty one says it ran and found
+	// no declared gap (#7003).
+	gaps := []CRUDGap{}
 	dataByID, fnByID, _ := model.Index()
 
 	// Build explicit CRUD lookup.
@@ -375,13 +390,20 @@ func GenerateCRUDGaps(model ThreeElementModel) []CRUDGap {
 			})
 			continue
 		}
-		var missing []string
+		// A definition that exists but declares no read cannot satisfy a
+		// function-to-data reference. Report the cell rather than the whole
+		// CRUD, so a caller can tell "one direction is missing" from "nothing
+		// is declared".
 		if !crud.Read {
-			missing = append(missing, "R")
+			gaps = append(gaps, CRUDGap{
+				FunctionID:   fn.ID,
+				FunctionName: fn.Name,
+				DataID:       data.ID,
+				DataName:     data.Name,
+				Missing:      "R",
+				Message:      fmt.Sprintf("cross-reference %q links function %q to data %q but CRUD %q declares no read", ref.ID, fn.ID, data.ID, crud.ID),
+			})
 		}
-		// Only flag create/update/delete if the function is not clearly read-only.
-		// This is a heuristic: absence of any write flag is not a gap by itself.
-		_ = missing
 	}
 
 	sort.Slice(gaps, func(i, j int) bool {

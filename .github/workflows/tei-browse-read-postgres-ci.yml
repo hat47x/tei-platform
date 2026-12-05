@@ -21,6 +21,8 @@ on:
       - 'internal/semantic/**'
       - 'internal/workspace/**'
       - 'reference/workspace/**'
+      - 'tools/reference-browse-read-dom/**'
+      - 'cmd/tei/browse_read_dom_test.go'
       - 'go.mod'
       - 'go.sum'
 
@@ -33,7 +35,7 @@ concurrency:
 
 jobs:
   browse-read-postgres:
-    name: Exact PR merge HEAD - browse list read from disposable PostgreSQL
+    name: Exact PR merge HEAD - browse list read from disposable PostgreSQL and shown in a real browser
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -85,8 +87,27 @@ jobs:
           set -euo pipefail
           gofmt -d cmd/tei/browse_read_pg_test.go cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_text.go cmd/tei/cli_view_browse_html.go \
+            cmd/tei/cli_view_environment_html.go \
+            cmd/tei/cli_view_read_html_mobile_test.go \
+            cmd/tei/browse_read_dom_test.go \
+            cmd/tei/cli_view_browse_rowlimit_test.go \
             | tee "$RUNNER_TEMP/browse-read-gofmt.diff"
           test ! -s "$RUNNER_TEMP/browse-read-gofmt.diff"
+      - name: Web画面検証用の Chrome と playwright-core を準備
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/browse-read-playwright"
+          node --check tools/reference-browse-read-dom/browse_read_dom.mjs
+          npm install --prefix "$TEI_PLAYWRIGHT_ROOT" \
+            --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
+            playwright-core@1.56.1
+          test -f "$TEI_PLAYWRIGHT_ROOT/node_modules/playwright-core/index.mjs"
+          {
+            echo "TEI_PLAYWRIGHT_ROOT=$TEI_PLAYWRIGHT_ROOT"
+            echo "TEI_VIEW_BROWSER_BINARY=google-chrome"
+          } >> "$GITHUB_ENV"
       - name: 使い捨てデータベースを作成
         shell: bash
         run: |
@@ -102,7 +123,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/browse-read-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$' \
+            -run '^TestBrowsePatternReadsRealPostgresThroughTheProductCLI$|^TestBrowseReadHTMLIsReadableAtNarrowWidths$|^TestHeaderDetailReadHTMLIsReadableAtNarrowWidths$|^TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash$|^TestBrowsePrintedCapacityNeverReservesMoreThanWasRead$|^TestBrowseReadTextStatesTheCut$|^TestBrowseReadTextStaysQuietWhenNothingWasCut$|^TestBrowseReadHTMLStatesTheCut$|^TestBrowseReadHTMLStaysQuietWhenNothingWasCut$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -116,8 +137,33 @@ jobs:
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
             exit 1
           fi
-          grep -q -- '--- PASS: TestBrowsePatternReadsRealPostgresThroughTheProductCLI' "$log"
-          echo "browse read real-PostgreSQL: PASS"
+          for name in \
+            TestBrowsePatternReadsRealPostgresThroughTheProductCLI \
+            TestBrowseReadHTMLIsReadableAtNarrowWidths \
+            TestHeaderDetailReadHTMLIsReadableAtNarrowWidths \
+            TestBrowseReadHTMLSeparatesTheCoverageVerdictWithADash \
+            TestBrowsePrintedCapacityNeverReservesMoreThanWasRead \
+            TestBrowseReadTextStatesTheCut \
+            TestBrowseReadTextStaysQuietWhenNothingWasCut \
+            TestBrowseReadHTMLStatesTheCut \
+            TestBrowseReadHTMLStaysQuietWhenNothingWasCut; do
+            grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
+          done
+          echo "browse read real-PostgreSQL and the narrow-width contract: PASS"
+          # The page the CLI renders from that same database, opened in a real
+          # browser. A skip here would mean the browser never ran; the step
+          # rejects it instead of counting it as a pass.
+          domlog="$RUNNER_TEMP/browse-read-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestBrowseListPageShowsTheRealRowsInARealBrowser$' \
+            ./cmd/tei | tee "$domlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$domlog"; then
+            echo "the browser observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$domlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestBrowseListPageShowsTheRealRowsInARealBrowser' "$domlog"
+          echo "browse list page observed in a real browser: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash

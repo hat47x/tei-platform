@@ -155,6 +155,88 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 
 `go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は未検証です。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
 
+### W5とW7の間に残る隙間（2026-12-05 実測）
+
+W7 の「束縛ありの create・update が能力呼出しを通る」は `internal/driver/bound_write_test.go` で成立しており、実 PostgreSQL の縦検証も `internal/driver/standard_crud_pg_roundtrip_test.go` にある。**しかし、導出した操作を外から実行する入口は無い。** 私は次を実測して、阻害要因が1点に絞られることを確認した。
+
+| 事実 | 確認方法 |
+| --- | --- |
+| `driver.Resolver.InvokeCapability(ctx, applicationID, capabilityID, adapters, input)` は `patternID` を要求しない | `internal/driver/invocation.go` の署名 |
+| 結線を持つ作業領域が実在する（create 3・update 3・save_collection 3 の9件） | `tei operations -workspace reference/model-driven-pattern/workspace` |
+| CLI の全44コマンドに、導出書込みを実行するものが無い | `tei commands`。`run-plan` は「no operation runs」と明記 |
+| Studio の `studiohost.ReadOnly` は実行 Adapter を保持しない | `readonly.go` の構造。Inspector は読取り専用 |
+| **本番の `capabilityinvoke.Adapter` 実装が無い** | `ResolveAdapter` の定義9件を列挙。すべてテスト用か、特定の binding に固定した参照ツール内（`tools/reference-order-entry-persistence` の `submitAdapter` 等） |
+
+`BindingAdapterResolver` は「どの binding をどの実装で動かすか」を Host が決める境界であり、Driver も `realization` も既定実装を持たない。したがって**阻害要因は「任意の導出書込みに応える汎用 Adapter が1つも無い」ことである**。`ExecuteCommand` を拡張しても、Adapter が無ければ書込みは実行できない。
+
+**次のコード変更（Owner判断が要る点）。** この隙間を埋めるには、次のどれを選ぶかを決める必要がある。
+
+1. **汎用 Adapter を1つ実装する。** binding が宣言した `custom go` の identity から、保存先（persistence mapping）と効果（create/update/delete）を読み、SQL を組み立てて実行する。`internal/driver` に置くと Driver が SQL を知ることになるため、`internal/realization` 側の新しい境界が候補になる。
+2. **Host ごとに Adapter を注入する。** 各運用環境が自前の Adapter を供給し、Studio は Host が選んだ Adapter だけを使う。汎用実装を作らない代わりに、Studio から導出書込みを実行するには各 Host の実装が要る。
+3. **書込みを実行しないまま、未結線を表示し続ける。** 現状の Studio 表示（`binding` が空なら「未結線」）を維持し、実行は CLI の別経路に任せる。
+
+いずれも**この文書の停止条件**（操作面を実行可否の判定に使わない・`update` の `concurrency` を落とさない）を守れる。判断は #1127 の Owner が行い、本節はその材料として実測値を残す。**私は採用を決めていない。**
+
+### 選択肢1の実装状況（2026-12-05 実測）
+
+Owner 判断を待たずに確かめられる部分から着手し、**汎用 Adapter を実装した**。ただし実測の結果、**結末の語彙が契約ごとに違う**という、実装だけでは閉じない問題が出た。以下は「実装が適合しているか」の記録であり、**意味受理ではない**。
+
+| 実装 | 状態 | 根拠 |
+| --- | --- | --- |
+| `internal/standardadapter`（汎用 Adapter） | **動く** | `go test ./internal/standardadapter`。create/update を実DBへ1行書く |
+| Driver 連鎖からの到達 | **動く** | `chain_test.go`。`InvokeCapability` → Adapter |
+| Studio の Host 入口 `ExecuteDerivedOperation` | **動く** | `internal/studiohost/derived_operation_run_test.go` |
+| 実 PostgreSQL での create/duplicate/期待状態CAS | **動く** | `postgres_test.go`（17.12、日本語ロケール） |
+| Studio 入口 → 実 PostgreSQL の縦 | **動く** | `internal/studiohost/end_to_end_postgres_test.go` |
+| Studio の `-write-dsn` 合成 | **動く**（起動まで実測） | `cmd/tei-studio/write_composition.go` |
+| Studio の Wails Bridge メソッド | **提案中**（#7122） | `ExecuteDerivedOperation` |
+| **画面（renderer）からの実行** | **未実装** | `main.js` に実行操作が無い |
+| **`save_collection` の実行** | **拒否する**（実装しない） | `declared_requirements_test.go`。`detailGuard`/`receipt` を宣言した能力を拒否 |
+
+**語彙の問題（実測）。** Adapter は結末の語を既定値（`created`/`updated`/`conflict`/`duplicate`）で持ち、Host が上書きできる。しかし実在の契約は語が揃っていない。
+
+| 作業領域 | 能力 | 宣言された語 | Adapter 既定で足りるか |
+| --- | --- | --- | --- |
+| `reference/standard-crud` | `sales.order.register` | `created` / `duplicate` | 足りる |
+| `reference/standard-crud` | `sales.order.cancel` | **`cancelled`** / `conflict` | **足りない**（既定は `updated`） |
+| `reference/model-driven-pattern` | `school.student.register` | `created` / `duplicate` | 足りる |
+| `reference/model-driven-pattern` | `school.student.save` | **`saved`** / `conflict` | **足りない**（既定は `updated`） |
+| `reference/model-driven-pattern` | `school.enrollment.save_all` | `saved` / `conflict` | 実装対象外（`detailGuard`/`receipt`） |
+
+Adapter は**宣言外の語を拒否する**（黙って別の語を返さない）ので、既定のままでは2つの作業領域の update が実行できない。実行には Host が語彙を設定する必要がある。**語彙を宣言から自動で選ぶ実装は未着手**であり、これは「単一の正解語」が無いため設計判断を含む（`saved` と `cancelled` のどちらも業務的には正しい）。
+
+**束縛の実測値。** `reference/model-driven-pattern/workspace` の導出は75操作で、うち結線ありは**9件**（create 3・update 3・save_collection 3、対象は `school.student` と `school.course`）。残る**30件の create/update は未結線**である。したがって「全書込みが未結線」ではなく、**結線済み9件・未結線30件**が現状の正確な記述である。
+### 結線済み9件のうち、契約が実行を許すのは4件（2026-12-05 実測）
+
+選択肢1（汎用 Adapter）を実装した後で測った結果、**「結線されている」と「実行できる」は別**であることが分かった。`reference/model-driven-pattern/workspace` の結線済み9件を、契約が実行を許すかで分類した。
+
+| 操作 | 種別 | 実行 | 阻害する宣言 |
+| --- | --- | --- | --- |
+| `roster.create.school.student` | create | **可** | — |
+| `courses.create.school.student` | create | **可** | — |
+| `enrollments.create.school.student` | create | **可** | — |
+| `roster.update.school.student` | update | **可**（範囲は `school.student.status` のみ） | — |
+| `courses.update.school.student` | update | **不可** | `updateScope.derived=false`（対象 Datasource の必須 Contract が、mapping が保存する書込み可能属性を宣言していない） |
+| `enrollments.update.school.student` | update | **不可** | 同上 |
+| `courses.save_collection.school.course` | save_collection | **不可** | `detailGuard digest` と `receipt required`（明細集合のダイジェスト照合と操作ID／確定結果の記録を要求） |
+| `enrollments.save_collection.school.course` | save_collection | **不可** | 同上 |
+| `roster.save_collection.school.course` | save_collection | **不可** | 同上 |
+
+**したがって「全書込みが未結線」は現状の正確な記述ではない。** 正確には、結線済み9件のうち**4件が契約どおり実行でき、5件はモデル側の宣言が足りないため実行できない**。
+
+### 実行できない5件を実行可能にするには、モデルの変更が要る
+
+これは実装の不足ではなく、**モデルが宣言していないことを実装が勝手に補わない**という正しい振る舞いの結果である。実行可能にする選択肢は、いずれも**モデル（`*.tei`）の変更**を含む。
+
+| 対象 | 必要な宣言 | 意味 |
+| --- | --- | --- |
+| `courses`／`enrollments` の update | 対象 Datasource の必須 Contract に `write <属性>` を足す（例: `school_core.student` に `write school.student.status` を追加、または新 Contract） | このアプリケーションがその属性を変更してよい、と Owner が宣言する |
+| 3件の save_collection | binding 側に明細ダイジェスト照合と操作ID／確定結果の記録を実装する | `detailGuard digest`／`receipt required` を満たす binding を用意する |
+
+**私はどちらも決めていない。** 1つ目は「そのアプリケーションがその属性を変更してよいか」という**意味の判断**であり、2つ目は「明細保存の保証をどう実装するか」という**実装方式の判断**である。どちらも #1127 の Owner のもので、実装の都合で決めてはならない。
+
+**この節が示す実務的な結論。** 導出UIを「操作できる」段階へ持っていくには、実装だけでは足りない。**モデルに書込みの宣言を足す作業が、対象ごとに必ず1回発生する。** その作業を誰がどの単位で行うか（Owner が手で足すか、導出が候補を提示するか）が、次の設計判断になる。
+
 ## 7. 停止条件
 
 - 操作面を実行の可否判定に使い始めた場合は停止する（操作面の設計の15章が未決のため）。

@@ -111,6 +111,12 @@ type PreflightRequest struct {
 	// Preconditions is the unattended stop condition. A nil value means no
 	// check is configured, which for an unattended plan is not enough to run.
 	Preconditions PreconditionFunc
+	// Binding is the declaration this preflight is asking about. When it names
+	// a plan or source revision and the recorded attempt names a different one,
+	// the answer is "refuse": resuming would continue a declaration the earlier
+	// attempt did not run under. An empty value claims nothing and keeps the
+	// older behaviour.
+	Binding runlog.Binding
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -159,7 +165,7 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		}
 	}
 
-	decision := runlog.Decide(plan.Resume, last, found)
+	decision := runlog.DecideFor(plan.Resume, last, found, req.Binding)
 	out.Action = string(decision.Action)
 	out.Attempt = decision.Attempt
 	out.FenceEpoch = decision.FenceEpoch

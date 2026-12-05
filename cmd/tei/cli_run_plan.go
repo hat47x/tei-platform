@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,12 +11,15 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"tei/internal/execution"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/periodstate"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
 
@@ -31,6 +35,10 @@ type runPlanResult struct {
 	// preflight that read no state and one that read "open" can reach the same
 	// answer for different reasons.
 	PeriodState runPlanPeriodState `json:"periodState"`
+	// OutputRows is present only when the caller asked for the row counts with
+	// -output-dsn. Its absence means "not counted", which is different from an
+	// empty list ("counted, nothing declared").
+	OutputRows []execution.OutputResult `json:"outputRows,omitempty"`
 	// WorldFingerprint and SourceIndexFingerprint identify the version this
 	// answer was read from, with the same computation every other read-only
 	// command uses. They are observations of the read version, not proof that
@@ -76,6 +84,11 @@ type runPlanInputs struct {
 	// -business-date is given, because the zone decides which date an instant
 	// is.
 	TimeZone string
+	// OutputDSN, when set, makes the command also count the rows of each
+	// declared output in a real database. It is a separate, opt-in input
+	// because the preflight's authority limit says it reads no business data:
+	// adding the count silently would make that limit false.
+	OutputDSN string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -134,11 +147,24 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		execution.EffectPreconditions(declaredEffectRules(loaded.World), nil),
 	)
 
+	// The revisions this preflight reads are the ones the answer is based on.
+	// The plan revision is the plan declaration alone, so an unrelated edit
+	// elsewhere does not refuse a resume; the source revision covers the whole
+	// source, because an operation's definition changing is exactly the case
+	// where continuing would apply different rules.
+	planRevision, err := runPlanRevision(plan)
+	if err != nil {
+		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
+	}
 	preflight, err := execution.PreflightRun(execution.PreflightRequest{
 		Plan:          plan,
 		KeyValues:     keyValues,
 		Journal:       journal,
 		Preconditions: preconditions,
+		Binding: runlog.Binding{
+			PlanRevision:   planRevision,
+			SourceRevision: sourceFingerprint,
+		},
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
@@ -151,7 +177,41 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		WorldFingerprint:       worldFingerprint,
 		SourceIndexFingerprint: sourceFingerprint,
 	}
+	// Counting the declared outputs is opt-in (-output-dsn). The preflight's
+	// authority limit says it reads no business data; a count read silently
+	// would make that sentence false, so it happens only when the caller
+	// asked for it and is reported as its own field.
+	if strings.TrimSpace(inputs.OutputDSN) != "" {
+		outputs, err := runPlanOutputRows(loaded.World, plan, inputs.OutputDSN)
+		if err != nil {
+			return resultInvalidArgument(out, "run-plan", err.Error())
+		}
+		body.OutputRows = outputs
+	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
+}
+
+// runPlanOutputRows counts the rows of every declared output in the database
+// the caller named. A failure to count is reported in the result rather than
+// stopping the command: one unreadable output must not hide the others, and the
+// count is a projection, not the run's outcome.
+func runPlanOutputRows(world ir.World, plan semantic.RunPlan, dsn string) ([]execution.OutputResult, error) {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("-output-dsn: PostgreSQL connection initialization failed")
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("-output-dsn: PostgreSQL connection failed")
+	}
+	reader := execution.MappedRowReader{
+		Mappings: world.Persistence,
+		Count:    execution.SQLTableRowCounter(db),
+	}
+	return execution.ProjectOutputs(ctx, plan, reader), nil
 }
 
 // runPlanKeyValues answers the plan's key values from one of two inputs: the
@@ -223,6 +283,18 @@ func readHolidays(path string, locale *time.Location) ([]time.Time, error) {
 		out = append(out, parsed)
 	}
 	return out, nil
+}
+
+// runPlanRevision fingerprints one plan declaration. Resuming depends on the
+// plan's own sequence, so the fingerprint covers the plan and nothing else: an
+// unrelated edit elsewhere in the Workspace must not refuse a resume, and a
+// changed operation list must.
+func runPlanRevision(plan semantic.RunPlan) (string, error) {
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		return "", fmt.Errorf("fingerprint run plan %s: %w", plan.ID, err)
+	}
+	return sourceindex.Fingerprint(raw), nil
 }
 
 // renderedPeriodStates stringifies the states for the payload. An empty map is

@@ -1,0 +1,29 @@
+main c16fc28b1, CLI sha256:d9e91e04...
+
+(a) schemaVersion cross-check over the 42 enveloped commands:
+
+  first pass (invoked with no flags):  40 matched, 2 NOJSON
+    version   advertised tei.cli.version/v0   got NOJSON
+    validate  advertised tei.cli.validate/v0  got NOJSON
+  Both advertise Output: "text; json when -json", i.e. the envelope only
+  appears when -json is passed. My probe omitted it. Not a defect.
+
+  second pass (documented invocation):
+    42 matched, 0 mismatched
+
+(b) closed-set guidance contradicts itself for `view -format`:
+
+  -application order_entry
+    -format text   exit 0
+    -format json   exit 0
+    -format html   exit 2  "view -application supports -format text or json"
+    -format print  exit 2  same
+    -format xlsx   exit 2  same
+    -format pdf    exit 2  same
+    -format bogus  exit 2  "view -format must be one of text, json, html, print, xlsx, pdf"
+
+  The bogus guidance names six values; four of them are rejected by the very
+  command that named them. `tei commands` already documents the context-dependent
+  subsets correctly, so the guidance is the part that is wrong.
+
+Filed: https://github.com/hat47x/tei-platform/issues/7043

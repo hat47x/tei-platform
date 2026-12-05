@@ -165,11 +165,83 @@ func TestDiscoveryWriteFlagsMatchObservedFileEffects(t *testing.T) {
 		}
 	})
 
-	// Only view and rea-evidence are qualified here: another command that
-	// writes a named file must not be silently treated as writing nothing.
-	// rea-evidence is skipped while it is not registered, for the reason the
-	// -request-out case above records.
-	qualified := map[string]bool{"view": true}
+	// plugin-package-materialize writes the package it materializes. Prove the
+	// file effect before announcing it: a write flag that creates nothing and a
+	// file write whose flag is not announced both fail this test.
+	t.Run("-out", func(t *testing.T) {
+		root := t.TempDir()
+		write := func(relative, content string) string {
+			path := filepath.Join(root, relative)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}
+		write("plugins/candidate/1.0.0/plugin.tei", `plugin tei.runtime.candidate v1.0.0 {
+    runtime builtin
+}
+`)
+		catalogPath := write("catalog.json", `{
+  "formatVersion": 1,
+  "providers": [{
+    "plugin": "tei.builder.package.author",
+    "version": "1.0.0",
+    "implementation": "package",
+    "contract": "tei.plugin-build",
+    "contractMajor": 1,
+    "authorityScope": "build-tool",
+    "artifactDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "recipeKinds": ["tei-plugin-package"],
+    "targets": ["plugin-package"],
+    "profiles": ["author"]
+  }],
+  "dependencies": [],
+  "targets": [{"target": "plugin-package", "profiles": ["author"]}]
+}
+`)
+		intentPath := write("intent.json", `{
+  "formatVersion": 1,
+  "subject": {"kind": "plugin", "id": "tei.runtime.candidate", "version": "1.0.0", "definitionSource": "declaration"},
+  "sources": [{"kind": "plugin-definition", "id": "declaration", "ref": "plugins/candidate/1.0.0/plugin.tei"}],
+  "builder": {"contract": "tei.plugin-build", "compatibleMajor": 1},
+  "recipe": {"kind": "tei-plugin-package", "entrypoint": "plugins/candidate/1.0.0/plugin.tei"},
+  "outputKind": "plugin-package",
+  "target": "plugin-package",
+  "profile": "author"
+}
+`)
+		outPath := filepath.Join(root, "dist", "package.json")
+		cmd := exec.Command(binary, "plugin-package-materialize",
+			"-build-intent", intentPath, "-build-catalog", catalogPath, "-out", outPath)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) {
+				t.Fatalf("run: %v", err)
+			}
+			t.Fatalf("exit=%d stdout=%q stderr=%q", exit.ExitCode(), stdout.String(), stderr.String())
+		}
+		info, err := os.Stat(outPath)
+		if err != nil {
+			t.Fatalf("-out was announced as a write but the run created nothing: %v", err)
+		}
+		if info.Size() == 0 {
+			t.Fatal("-out created an empty file")
+		}
+		if !containsString(writeFlags["plugin-package-materialize"], "-out") {
+			t.Fatalf("plugin-package-materialize writes %s but discovery does not announce it", outPath)
+		}
+	})
+
+	// Only view, rea-evidence and plugin-package-materialize are qualified here:
+	// another command that writes a named file must not be silently treated as
+	// writing nothing. rea-evidence is skipped while it is not registered, for
+	// the reason the -request-out case above records.
+	qualified := map[string]bool{"view": true, "plugin-package-materialize": true}
 	if commandIsRegistered("rea-evidence") {
 		qualified["rea-evidence"] = true
 	}
