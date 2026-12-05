@@ -73,13 +73,13 @@ func TestRunPlanOutputReportOfNoDeclaredOutputs(t *testing.T) {
 // and TEI_RUN_PLAN_REPORT_PG_CONFIRM_ISOLATED must name the same database, so
 // the count query cannot touch anything the caller did not offer.
 func TestRunPlanOutputReportCarriesTheCountTheDatabaseHas(t *testing.T) {
-	const databaseName = "tei_run_plan_report_e2e"
 	dsn := os.Getenv("TEI_RUN_PLAN_REPORT_PG_DSN")
 	if dsn == "" {
 		t.Skip("real PostgreSQL evidence unavailable: TEI_RUN_PLAN_REPORT_PG_DSN unset")
 	}
-	if os.Getenv("TEI_RUN_PLAN_REPORT_PG_CONFIRM_ISOLATED") != databaseName {
-		t.Fatalf("refusing to count rows without the disposable-database confirmation %q", databaseName)
+	databaseName := os.Getenv("TEI_RUN_PLAN_REPORT_PG_CONFIRM_ISOLATED")
+	if databaseName == "" {
+		t.Fatal("refusing to count rows without the disposable-database confirmation")
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -88,7 +88,7 @@ func TestRunPlanOutputReportCarriesTheCountTheDatabaseHas(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	var actual string
 	if err := db.QueryRow("select current_database()").Scan(&actual); err != nil || actual != databaseName {
-		t.Fatalf("expected %q, got %q: %v", databaseName, actual, err)
+		t.Fatalf("the confirmation %q is not the database %q: %v", databaseName, actual, err)
 	}
 	if _, err := db.Exec(`drop table if exists public.run_plan_report_orders`); err != nil {
 		t.Fatal(err)
@@ -186,7 +186,11 @@ func runPlanReportWorkspace(t *testing.T) string {
 	root := t.TempDir()
 	databaseDir := filepath.Join(root, "databases", "sales_core")
 	persistenceDir := filepath.Join(databaseDir, "persistence")
-	for _, dir := range []string{filepath.Join(root, "semantic"), databaseDir, persistenceDir} {
+	for _, dir := range []string{
+		filepath.Join(root, "semantic", "sales"),
+		databaseDir,
+		persistenceDir,
+	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -226,9 +230,7 @@ run-plan monthly_close {
     autonomy attended
 }
 `,
-		filepath.Join(databaseDir, "database.tei"): `namespace sales_core
-
-database sales_core {
+		filepath.Join(databaseDir, "database.tei"): `database sales_core {
     kind relational
     ownership managed-here
     uses semantic sales
