@@ -109,19 +109,7 @@ func (a *StepCodeAdapter) executeStep(ctx context.Context, task string, modelID 
 		return result, nil
 	}
 
-	args := []string{"--json", "--task", task}
-	if a.profile != "" {
-		args = append(args, "--profile", a.profile)
-	}
-	if a.plan != "" {
-		args = append(args, "--plan", a.plan)
-	}
-	if a.workDir != "" {
-		args = append(args, "--workdir", a.workDir)
-	}
-	if modelID != "" {
-		args = append(args, "--model", modelID)
-	}
+	args := a.stepArgs(task, modelID)
 
 	cmd := exec.CommandContext(ctx, a.cli, args...)
 	out, err := cmd.CombinedOutput()
@@ -152,4 +140,27 @@ func (a *StepCodeAdapter) version(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// stepArgs builds the Step Code CLI arguments for one task.
+//
+// The base CLI accepts: --mode json, --model, --cwd, -p, and the task as a
+// POSITIONAL message. It has no --json, --task, --workdir or --profile; an
+// earlier version built exactly those and every invocation died with
+// "Unknown options: --json, --task" before reaching the API. --plan exists only
+// when an extension registers it, so it is passed only when configured, and
+// --profile has no CLI equivalent: it stays recorded in the result but cannot be
+// sent.
+func (a *StepCodeAdapter) stepArgs(task, modelID string) []string {
+	args := []string{"--mode", "json", "-p"}
+	if modelID != "" {
+		args = append(args, "--model", modelID)
+	}
+	if a.workDir != "" {
+		args = append(args, "--cwd", a.workDir)
+	}
+	if a.plan != "" {
+		args = append(args, "--plan")
+	}
+	return append(args, task)
 }
