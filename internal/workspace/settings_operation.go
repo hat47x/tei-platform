@@ -27,7 +27,7 @@ func (r Result) OperationSheets() ([]settingsop.Sheet, error) {
 		if sheet.Owner != syntax.SettingOwnerOperation {
 			continue
 		}
-		mode, interval, err := settingsop.ParseReadMode(sheet.Refresh)
+		mode, interval, err := settingsop.ParseReadMode(string(sheet.Refresh))
 		if err != nil {
 			// The parser already refused an unreadable refresh, so reaching
 			// here means a caller built a Result without the parser. Refuse

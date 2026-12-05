@@ -7,7 +7,6 @@ import (
 
 	"tei/internal/settingsenv"
 	"tei/internal/settingstartup"
-	"tei/internal/workspace"
 )
 
 // This file adapts the reference Web Target to the generic settings startup
@@ -34,12 +33,12 @@ type startupSettings struct {
 	Startup settingstartup.Result
 }
 
-// resolveStartupSettings runs the generic check against one loaded Workspace.
+// resolveStartupSettings runs the generic check against the declarations of one loaded Workspace.
 //
-// A frozen-World build has no Workspace and passes an empty Result; the generic
+// A frozen-World build has no Workspace and passes a zero Input; the generic
 // package reports that as un-checked rather than as a pass.
-func resolveStartupSettings(loaded workspace.Result, source settingsenv.Source, allowSecrets bool) (startupSettings, error) {
-	result, err := settingstartup.Run(loaded, settingstartup.Options{
+func resolveStartupSettings(in settingstartup.Input, source settingsenv.Source, allowSecrets bool) (startupSettings, error) {
+	result, err := settingstartup.Run(in, settingstartup.Options{
 		Source:            source,
 		AllowSecretValues: allowSecrets,
 	})
@@ -92,9 +91,9 @@ func envVariableFor(name string) string {
 
 // environmentSettingNames collects the names a deployment must supply, so the
 // startup source is asked only for values the application actually declares.
-func environmentSettingNames(loaded workspace.Result) []string {
+func environmentSettingNames(in settingstartup.Input) []string {
 	var names []string
-	for _, sheet := range loaded.EnvironmentSheets() {
+	for _, sheet := range in.EnvironmentSheets {
 		for _, setting := range sheet.Settings {
 			names = append(names, setting.Name)
 		}
@@ -102,11 +101,11 @@ func environmentSettingNames(loaded workspace.Result) []string {
 	return names
 }
 
-// startupEnvironmentSource builds the default deployment source for loaded.
+// startupEnvironmentSource builds the default deployment source for in.
 // It returns nil when the Workspace declares no environment-owned setting, so
 // the caller does not carry a source it never consults.
-func startupEnvironmentSource(loaded workspace.Result) settingsenv.Source {
-	names := environmentSettingNames(loaded)
+func startupEnvironmentSource(in settingstartup.Input) settingsenv.Source {
+	names := environmentSettingNames(in)
 	if len(names) == 0 {
 		return nil
 	}

@@ -255,7 +255,7 @@ func TestParseReadModeResolvesTheDesignWord(t *testing.T) {
 		{syntax.SettingRefresh("2h"), settingsop.ReadModeInterval, 2 * time.Hour},
 	}
 	for _, tc := range cases {
-		mode, interval, err := settingsop.ParseReadMode(tc.word)
+		mode, interval, err := settingsop.ParseReadMode(string(tc.word))
 		if err != nil {
 			t.Fatalf("%q was rejected: %v", tc.word, err)
 		}
@@ -268,7 +268,7 @@ func TestParseReadModeResolvesTheDesignWord(t *testing.T) {
 // An unreadable refresh is refused rather than treated as "no cadence".
 func TestParseReadModeRefusesBadWords(t *testing.T) {
 	for _, word := range []string{"", "0m", "5", "5x", "m", "-5m"} {
-		if _, _, err := settingsop.ParseReadMode(syntax.SettingRefresh(word)); err == nil {
+		if _, _, err := settingsop.ParseReadMode(word); err == nil {
 			t.Errorf("refresh %q was accepted", word)
 		}
 	}
