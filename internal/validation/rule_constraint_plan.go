@@ -142,6 +142,85 @@ func PlanRulePhysicalEnforcement(w ir.World) RuleConstraintPlanTable {
 			out.Plans = append(out.Plans, plan)
 		}
 	}
+	// A `required-if` rule states an implication: if the trigger attribute
+	// holds a value, the required attribute must hold one too. It differs from
+	// the uniqueness rules above in one important way: whether a physical
+	// column constraint already enforces it depends on the nullability of the
+	// two columns, not on a constraint somebody declared.
+	//
+	//   - The required column being NOT NULL makes the consequent always true,
+	//     so the implication holds however the trigger turns out.
+	//   - The trigger column being NOT NULL makes the antecedent always true,
+	//     so the implication reduces to "the required column is NOT NULL",
+	//     which the required column's own NOT NULL then enforces.
+	//
+	// When both columns are nullable, no column constraint enforces the rule:
+	// a row could hold a trigger value and no required value. A CHECK
+	// constraint would express it, but this plan never writes one, so the rule
+	// is reported as blocked rather than proposed. Saying "proposed" without a
+	// constraint to propose would claim an enforcement that does not exist.
+	for _, namespace := range w.Semantics {
+		for _, rule := range namespace.Validations {
+			if rule.Kind != semantic.ValidationRequiredIf {
+				continue
+			}
+			if rule.Attribute == "" || rule.Compared == "" {
+				continue
+			}
+			// A required-if rule constrains two attributes of one record, so
+			// both must belong to the same Data. That Data is the table whose
+			// columns could enforce the implication.
+			dataID, shared := dataOwningBoth(w, rule.Attribute, rule.Compared)
+			if !shared {
+				continue
+			}
+			mappings := mappingsByData[dataID]
+			if len(mappings) == 0 {
+				continue
+			}
+			plan := RuleConstraintPlan{
+				Rule: rule.ID, Kind: string(rule.Kind), Data: dataID,
+				Attributes: []core.CanonicalID{rule.Compared, rule.Attribute},
+			}
+			if len(mappings) != 1 {
+				plan.Status = "blocked"
+				plan.Reason = fmt.Sprintf("Data %s has %d persistence mappings; the plan does not choose one", dataID, len(mappings))
+				out.Plans = append(out.Plans, plan)
+				continue
+			}
+			mapping := mappings[0]
+			plan.Database, plan.Mapping, plan.Table = mapping.Database, mapping.ID, mapping.Table
+			triggerColumn, triggerFound := columnForAttribute(mapping, rule.Compared)
+			requiredColumn, requiredFound := columnForAttribute(mapping, rule.Attribute)
+			if !triggerFound || !requiredFound {
+				plan.Status = "blocked"
+				plan.Reason = fmt.Sprintf(
+					"attribute %s or %s is not stored by mapping %s; a column constraint cannot speak about an attribute the table does not hold",
+					rule.Compared, rule.Attribute, mapping.ID)
+				out.Plans = append(out.Plans, plan)
+				continue
+			}
+			plan.Columns = []string{triggerColumn.Column, requiredColumn.Column}
+			switch {
+			case requiredColumn.Nullability == persistence.Required:
+				plan.Status = "enforced"
+				plan.Reason = fmt.Sprintf(
+					"column %s is required, so the required attribute holds a value whether or not the trigger %s does; the implication always holds",
+					requiredColumn.Column, triggerColumn.Column)
+			case triggerColumn.Nullability == persistence.Required:
+				plan.Status = "enforced"
+				plan.Reason = fmt.Sprintf(
+					"column %s is required, so the trigger always holds a value and the rule reduces to %s being required, which its own NOT NULL enforces",
+					triggerColumn.Column, requiredColumn.Column)
+			default:
+				plan.Status = "blocked"
+				plan.Reason = fmt.Sprintf(
+					"columns %s and %s are both optional; a row could hold a trigger value and no required value, so no column constraint enforces the rule. A CHECK constraint would express it, but this plan does not propose one",
+					triggerColumn.Column, requiredColumn.Column)
+			}
+			out.Plans = append(out.Plans, plan)
+		}
+	}
 	sort.Slice(out.Plans, func(i, j int) bool {
 		if out.Plans[i].Rule != out.Plans[j].Rule {
 			return out.Plans[i].Rule < out.Plans[j].Rule
@@ -149,6 +228,35 @@ func PlanRulePhysicalEnforcement(w ir.World) RuleConstraintPlanTable {
 		return out.Plans[i].Mapping < out.Plans[j].Mapping
 	})
 	return out
+}
+
+// dataOwningBoth reports the Data that declares both attributes, and whether
+// one Data declares both. A rule about two attributes of one record can only be
+// physically constrained where both are stored by the same table, so a pair
+// that spans two Data is not this plan's business.
+func dataOwningBoth(w ir.World, first, second core.CanonicalID) (core.CanonicalID, bool) {
+	for _, namespace := range w.Semantics {
+		for _, data := range namespace.Data {
+			owns := map[core.CanonicalID]bool{}
+			for _, attribute := range data.Attributes {
+				owns[attribute.ID] = true
+			}
+			if owns[first] && owns[second] {
+				return data.ID, true
+			}
+		}
+	}
+	return "", false
+}
+
+// columnForAttribute returns the column that stores attribute in the mapping.
+func columnForAttribute(mapping persistence.Mapping, attribute core.CanonicalID) (persistence.ColumnMapping, bool) {
+	for _, column := range mapping.Columns {
+		if column.Attribute == attribute {
+			return column, true
+		}
+	}
+	return persistence.ColumnMapping{}, false
 }
 
 func sortedAttributeIDs(set map[core.CanonicalID]bool) []core.CanonicalID {
