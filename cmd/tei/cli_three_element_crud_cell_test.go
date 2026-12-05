@@ -120,3 +120,47 @@ func TestThreeElementCRUDCellCLIRefusesMissingAndUnknownSelection(t *testing.T) 
 		t.Fatalf("missing pair not rejected: exit=%d err=%v body=%s", exit, err, out.String())
 	}
 }
+
+func TestThreeElementCRUDCellCLIReportsMissingEndpointWithoutLosingOrigins(t *testing.T) {
+	model := threeelement.NewThreeElementModel("dangling", "Dangling")
+	model.FunctionElements = []threeelement.FunctionElement{{ID: "shared", Name: "Function"}}
+	model.CRUDDefinitions = []threeelement.CRUDDefinition{
+		{ID: "declared", FunctionID: "shared", DataID: "shared", Read: true},
+	}
+	raw, err := json.Marshal(model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "model.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	exit, err := runThreeElementCommand([]string{
+		"crud-cell", "-model", path, "-expected-fingerprint", threeelement.ModelFingerprint(model),
+		"-function", "shared", "-data", "shared",
+	}, &out)
+	if err != nil || exit != 0 {
+		t.Fatalf("diagnostic inspection exit=%d err=%v response=%s", exit, err, out.String())
+	}
+	var got struct {
+		OK      bool   `json:"ok"`
+		OKScope string `json:"okScope"`
+		Result  struct {
+			FunctionPresent *bool                             `json:"functionPresent"`
+			DataPresent     *bool                             `json:"dataPresent"`
+			StructuralOK    *bool                             `json:"structuralOk"`
+			Facts           []threeelement.CRUDFactOccurrence `json:"facts"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.OK || got.OKScope != "model-snapshot-cell-inspected-only" ||
+		got.Result.FunctionPresent == nil || !*got.Result.FunctionPresent ||
+		got.Result.DataPresent == nil || *got.Result.DataPresent ||
+		got.Result.StructuralOK == nil || *got.Result.StructuralOK ||
+		len(got.Result.Facts) != 1 || got.Result.Facts[0].DefinitionID != "declared" {
+		t.Fatalf("missing endpoint was hidden or diagnostic evidence lost: %s", out.String())
+	}
+}
