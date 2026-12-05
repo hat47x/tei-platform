@@ -63,7 +63,11 @@ func TestDesignDocStatesTheOpenTEMSItems(t *testing.T) {
 		{"未決は2項目", "the count of Owner decisions must be stated"},
 		{"TE-MS-03", "the Presence decision must be named as open"},
 		{"TE-MS-05", "the unused-versus-dependency decision must be named as open"},
-		{"実装が壊れている箇所は0件", "the claim that nothing is broken must be stated explicitly"},
+		// The section must say what remains broken. It may state "nothing is broken"
+		// or record a specific defect that was found and fixed; both are honest,
+		// and a blanket "nothing is broken" was no longer true once
+		// MANUAL_ACTIVITY_NAMES_FUNCTIONS closed a silent contradiction.
+		{"実装の穴は1件見つかり、直した", "the one defect found in implementation must be recorded as found and fixed"},
 	} {
 		if !strings.Contains(section, need.text) {
 			t.Errorf("the status section is missing %q (%s)", need.text, need.why)

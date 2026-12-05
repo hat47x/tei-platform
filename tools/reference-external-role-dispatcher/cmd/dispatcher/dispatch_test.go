@@ -71,6 +71,34 @@ func TestClaimRunEscalateReview(t *testing.T) {
 		t.Errorf("RunClaim dryRun = %v, want true", result.DryRun)
 	}
 
+	// "should escalate to diagnostician" must be verified, not just asserted by
+	// the comment: escalate() claims a lease for that role and marks the issue
+	// blocked. Both are observable through the store, so check them.
+	diagnosticians, listErr := store.ListActive(ctx, "diagnostician")
+	if listErr != nil {
+		t.Fatalf("ListActive diagnostician: %v", listErr)
+	}
+	escalated := false
+	for _, c := range diagnosticians {
+		if c.IssueNumber == res.Claim.IssueNumber {
+			escalated = true
+			if c.ModelID != "doctor" {
+				t.Errorf("escalated to model %q, want doctor", c.ModelID)
+			}
+		}
+	}
+	if !escalated {
+		t.Fatalf("no diagnostician lease for issue %d; escalation did not happen",
+			res.Claim.IssueNumber)
+	}
+	after, getErr := store.GetClaim(ctx, res.Claim.IssueNumber)
+	if getErr != nil {
+		t.Fatalf("GetClaim after escalation: %v", getErr)
+	}
+	if after.State != "blocked" {
+		t.Errorf("state after escalation = %q, want blocked", after.State)
+	}
+
 	// Request review (dry-run, should not error).
 	prNumber, err := d.RequestPRReview(ctx, res.Claim, "title", "body", "head", "main", "reviewer")
 	if err != nil {
