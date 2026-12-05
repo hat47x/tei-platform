@@ -1295,6 +1295,90 @@ func BuiltinImplementations() []NamedImplementation {
 				return TriFold(TriNo, TriOr, answers), nil
 			},
 		},
+		{
+			// tei.truth.some-is-true decides "some row's truth holds". It is the
+			// existential dual of every-is-false, which states ∀x. x = false:
+			// the dual is ∃x. ¬(x = false), that is ∃x. x = true.
+			//
+			// It is NOT "some row's truth does not hold" (that would be
+			// ∃x. x = false, which is tei.truth.some-is-false). Reading the
+			// name as the negation of every-is-true would answer the other
+			// question (decision section 17.7).
+			//
+			// A row that holds true is the witness and answers TriYes; a row
+			// that holds false is a counterexample and answers TriNo. A row
+			// that holds no value or was not read answers TriMaybe, so the
+			// row's own reason is reported unless a witness was seen. The fold
+			// is the disjunction, and the empty relation refutes "some row is
+			// true".
+			ID:    "tei.truth.some-is-true",
+			Input: semantic.OperatorInputTruth,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-is-true reads an input named \"value\"; the rule supplied no value input")
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputTruth {
+						return TriMaybe, fmt.Errorf("some-is-true reads row %d as present without a truth", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					value := values[index]
+					switch {
+					case value.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case *value.Value.Truth:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
+		{
+			// tei.truth.some-is-false decides "some row's truth does not
+			// hold". It is the existential dual of every-is-true, which states
+			// ∀x. x = true: the dual is ∃x. ¬(x = true), that is
+			// ∃x. x = false.
+			//
+			// It is NOT "some row's truth holds" (that is
+			// tei.truth.some-is-true), and it is not the negation of
+			// every-is-false either. The name says which question it answers.
+			//
+			// A row that holds false is the witness and answers TriYes; a row
+			// that holds true is a counterexample and answers TriNo. A row
+			// that holds no value or was not read answers TriMaybe. The empty
+			// relation refutes "some row is false".
+			ID:    "tei.truth.some-is-false",
+			Input: semantic.OperatorInputTruth,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-is-false reads an input named \"value\"; the rule supplied no value input")
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputTruth {
+						return TriMaybe, fmt.Errorf("some-is-false reads row %d as present without a truth", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					value := values[index]
+					switch {
+					case value.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case *value.Value.Truth:
+						answers = append(answers, TriNo)
+					default:
+						answers = append(answers, TriYes)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
 	}
 }
 
