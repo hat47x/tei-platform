@@ -277,7 +277,7 @@ oracle/migration-rendering	unsupported: the migration renderer switches on the p
 oracle/relation-query-execution	unsupported: no oracle relation-query executor is composed
 sqlite/contract-query-execution	unsupported: the Contract Query SQL executor is composed for postgres and oracle only; sqlite composes the relation-query executor
 sqlite/desired-schema	unsupported: physical realization policy is not implemented for sqlite
-sqlite/migration-rendering	unsupported: migration SQL rendering is not implemented for sqlite
+sqlite/migration-rendering	supported: the renderer emits the statements SQLite implements and refuses the rest by name
 …
 ```
 
