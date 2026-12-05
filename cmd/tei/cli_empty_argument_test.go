@@ -37,6 +37,7 @@ func TestEmptyStringArgumentsAreRejected(t *testing.T) {
 		"trace":             {"mode", "direction", "expected-fingerprint", "scope", "subject-kind", "subject-id"},
 		"inspect":           {"subject-kind", "subject-id"},
 		"source-index":      {"subject-kind"},
+		"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision"},
 		"knowledge-context": {"disclose"},
 		"plugin-lock":       {"environment"},
 	}
