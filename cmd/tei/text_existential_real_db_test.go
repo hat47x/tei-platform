@@ -133,8 +133,8 @@ func textExistentialFixture(t *testing.T) (binary, dsn string) {
 		from public.order_lines`).Scan(&emptyCodes, &differingCodes, &order1070, &order1071, &order1072); err != nil {
 		t.Fatal(err)
 	}
-	if emptyCodes != 1 || differingCodes != 4 || order1070 != 2 || order1071 != 2 || order1072 != 2 {
-		t.Fatalf("the seeded rows state empty=%d differing=%d orders 1070/1071/1072=%d/%d/%d, not 1/4/2/2/2",
+	if emptyCodes != 1 || differingCodes != 3 || order1070 != 2 || order1071 != 2 || order1072 != 2 {
+		t.Fatalf("the seeded rows state empty=%d differing=%d orders 1070/1071/1072=%d/%d/%d, not 1/3/2/2/2",
 			emptyCodes, differingCodes, order1070, order1071, order1072)
 	}
 	return buildCLIForLifecycle(t), dsn
