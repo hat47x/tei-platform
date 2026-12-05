@@ -153,7 +153,15 @@ func (r Result) Validate() error {
 			return fmt.Errorf("an unknown execution must be looked up before a retry")
 		}
 	case ExecutionNotStarted:
-		return fmt.Errorf("an accepted input must start execution")
+		// An accepted request that never ran: a batch stopped before this
+		// order's unit. It has no decision and must say why and whether it
+		// may be sent again.
+		if r.Business.State != BusinessNotAttempted {
+			return fmt.Errorf("an execution that did not start has no business decision, got %q", r.Business.State)
+		}
+		if r.Execution.Code == "" || r.Execution.Retry == "" {
+			return fmt.Errorf("an accepted request that did not start must say why and whether it may be retried")
+		}
 	default:
 		return fmt.Errorf("unknown execution state %q", r.Execution.State)
 	}
@@ -179,7 +187,7 @@ func (r Result) ExitCode() int {
 		return ExitInputRefused
 	case r.Execution.State == ExecutionUnknown:
 		return ExitOutcomeUnknown
-	case r.Execution.State == ExecutionTechnicalFailure:
+	case r.Execution.State == ExecutionTechnicalFailure, r.Execution.State == ExecutionNotStarted:
 		return ExitTechnicalFailure
 	case r.Business.State == BusinessRejected:
 		return ExitBusinessRejected
@@ -196,6 +204,8 @@ func (r Result) Diagnostic() string {
 		return fmt.Sprintf("input refused: %s: %s", r.Input.Code, r.Input.Message)
 	case r.Execution.State == ExecutionUnknown:
 		return fmt.Sprintf("outcome unknown: %s: look the order up before retrying", r.Execution.Message)
+	case r.Execution.State == ExecutionNotStarted:
+		return fmt.Sprintf("not started (%s): %s", r.Execution.Retry, r.Execution.Message)
 	case r.Execution.State == ExecutionTechnicalFailure:
 		return fmt.Sprintf("technical failure (%s): %s", r.Execution.Retry, r.Execution.Message)
 	case r.Business.State == BusinessRejected:
