@@ -375,3 +375,15 @@ func TestOKFBundleThroughTheBinary(t *testing.T) {
 		t.Fatalf("err=%v stdout=%s", err, stdout.String())
 	}
 }
+
+// On a partial read an unread concept must not be reported as nonexistent.
+func TestOKFBundleCLIUnknownConceptOnPartialRead(t *testing.T) {
+	dir := t.TempDir()
+	writeWorkspaceFile(t, dir, "a.md", okfMinimalConcept)
+	writeWorkspaceFile(t, dir, "big.md", "---\ntype: B\n---\n\n"+strings.Repeat("x", 300))
+	envelope, code, raw := runOKFBundle(t, dir, "big", "", "", "", 100)
+	message := requireOKFInvalidArgument(t, envelope, code, raw)
+	if !strings.Contains(message, "incomplete") || strings.Contains(message, "no concept") {
+		t.Fatalf("message = %q, want an incomplete-read message", message)
+	}
+}
