@@ -86,6 +86,8 @@ const (
 	resultModePlan          = "plan"
 	resultModeHandoff       = "handoff"
 	resultModeReview        = "review"
+	resultModeBundle        = "bundle"
+	resultModeConcept       = "concept"
 	// resultModeInventoryDetail selects one plugin's row plus the report-level
 	// context; resultModeInventoryDiagnose restricts the report to rows that
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
@@ -113,7 +115,7 @@ const (
 // separate contract decision recorded on #2354.
 func isResultEnvelopeCommand(command string) bool {
 	switch command {
-	case "workspace-files", "source-index", "requirements",
+	case "workspace-files", "source-index", "requirements", "okf-bundle",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
 		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",

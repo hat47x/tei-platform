@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"flag"
 	"fmt"
@@ -27,7 +28,38 @@ func (w *workspaces) Set(value string) error {
 // StudioBridge is a Wails-only surface. Semantics and authorization are not
 // reimplemented here; the preconfigured read-only host is the sole delegate.
 // Keep the exported method set intentionally small.
-type StudioBridge struct{ host *studiohost.ReadOnly }
+type StudioBridge struct {
+	host *studiohost.ReadOnly
+	// save is the one-cell Source change. It is nil-safe: without a
+	// -source-write-grant every Accept is refused as not configured.
+	save *studioSourceSave
+}
+
+// PlanRequiredCellChange asks the selected Inspector Provider for a one-cell
+// required change at the caller's previous snapshot and returns the Shared
+// Acceptance Review. Nothing is written.
+func (b *StudioBridge) PlanRequiredCellChange(workspaceID, dataID, attributeID, snapshotFingerprint string, required bool) RequiredCellChangeResponse {
+	return sourceSaveOf(b).Plan(workspaceID, dataID, attributeID, snapshotFingerprint, required)
+}
+
+// AcceptRequiredCellChange saves a reviewed candidate through Shared
+// Acceptance after re-checking Workspace, Provider, snapshot and Writer Grant.
+func (b *StudioBridge) AcceptRequiredCellChange(workspaceID, candidateFingerprint, reviewFingerprint string) RequiredCellAcceptanceResponse {
+	return sourceSaveOf(b).Accept(workspaceID, candidateFingerprint, reviewFingerprint)
+}
+
+// LookupRequiredCellChange is the result inquiry for an Accept whose outcome
+// is unknown. It never writes.
+func (b *StudioBridge) LookupRequiredCellChange(workspaceID, candidateFingerprint string) RequiredCellAcceptanceResponse {
+	return sourceSaveOf(b).Lookup(workspaceID, candidateFingerprint)
+}
+
+func sourceSaveOf(b *StudioBridge) *studioSourceSave {
+	if b.save == nil {
+		b.save = &studioSourceSave{host: b.host, pending: map[pendingKey]*pendingChange{}}
+	}
+	return b.save
+}
 
 func (b *StudioBridge) ListWorkspaces() studiohost.ListResponse {
 	return b.host.ListWorkspaces()
@@ -153,8 +185,16 @@ func main() {
 	var paths workspaces
 	var port int
 	var webviewDebugPort int
+	// -write-dsn is opt-in for the same reason the CLI's -output-dsn is: a
+	// write changes business data, so the Host must be told which database to
+	// reach rather than discovering one. Without it every Studio entrance stays
+	// a read projection and a derived write answers EXECUTION_UNSERVICEABLE.
+	var writeDSN string
 	flag.Var(&paths, "workspace", "read-only allowed workspace directory (repeatable)")
+	flag.StringVar(&writeDSN, "write-dsn", "", "write-dsn: PostgreSQL DSN for derived writes; when set, the Studio can execute a bound create/update (changes business data, so it is opt-in; requires exactly one -workspace)")
 	flag.IntVar(&port, "port", 43123, "loopback HTTP port for server build")
+	var sourceWriteGrant string
+	flag.StringVar(&sourceWriteGrant, "source-write-grant", "", "operator-issued grant file (outside every workspace) that lets Studio save listed Sources")
 	flag.IntVar(&webviewDebugPort, "webview-debug-port", 0, "loopback WebView2 debugging port for desktop smoke checks")
 	flag.Parse()
 	// Wails server mode honors WAILS_SERVER_HOST over ServerOptions.Host.
@@ -171,14 +211,18 @@ func main() {
 	if err := validateBuildConfiguration(); err != nil {
 		log.Fatal(err)
 	}
-	host, err := newStudioHost(paths)
+	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN)
 	if err != nil {
 		log.Fatal(err)
 	}
 	// The HTTP route is local-only and opt-in. The existing Wails Bridge
 	// remains available without an API token; neither entrance shells out
 	// to the CLI or supplies a new workspace/meaning authority.
-	services := []application.Service{application.NewService(&StudioBridge{host: host})}
+	save, err := newStudioSourceSave(host, sourceWriteGrant, host.TrustedRoots())
+	if err != nil {
+		log.Fatal(err)
+	}
+	services := []application.Service{application.NewService(&StudioBridge{host: host, save: save})}
 	if token, set := os.LookupEnv(inspectionHTTPTokenEnv); set {
 		api, err := newInspectionHTTPService(host, token)
 		if err != nil {

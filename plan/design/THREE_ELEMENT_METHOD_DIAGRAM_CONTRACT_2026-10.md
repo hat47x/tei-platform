@@ -1492,6 +1492,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | `dataDataCrossReference.directed` | `bool` + `omitempty` | **キーが丸ごと消える** | キー集合に `directed` が無い |
 | `ValidationReport.diagnostics` | `[]Diagnostic`（omitempty なし） | **キーは在り、値が `null`** | `"diagnostics": null` |
 
+上の `diagnostics: null` は2026-12-02時点の観測である。[#7120](https://github.com/hat47x/tei-platform/pull/7120) の統合後、`validate` の診断が0件の場合はキーが在り、値は `[]` になる。
+
 **モデルには、どちらを意味するかを書く欄が無い。** Consumer にとってこの2つは別物である:
 
 - **キーが無い** — その欄を持たない版の可能性がある（未知の拡張。古い Consumer は気づけない）
@@ -1521,7 +1523,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | SDM-08（自由Instance Text からの型付き値捏造） | 防げる（`value-presence`） |
 | SDM-11（参照検索0件だけで安全削除） | 防げない（安全削除の資格は §29.1 の4行目で、`notCovered` は対応なし） |
 | SDM-04（逆写像候補2件） | 防げない |
-| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない） |
+| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない）。**ただし部分的な防ぎ方を1つ足した**: 参照は「どの層を結ぶか」を `Kind` と両端点の `*Kind` の**二重に宣言**しており、`GenerateCRUDGaps` は `Kind` だけを見て分岐する。両者が食い違うと**同じモデルが gap 1件にも0件にもなる**ため、`CROSS_REF_KIND_CONTRADICTS_ENDPOINTS`（error）で一致を要求するようにした。**候補/正式の区別そのものは依然として防がない** |
 | SDM-09/10（Build/Driver の実行証明） | 防げない（実行の話であり、モデル文書の限界ではない） |
 | SDM-12（表示Profile差し替えで意味変更） | 防げない（投影の話であり、モデル文書の限界ではない） |
 | SDM-01/03（同一化・Identity化） | 防げないが、**正診断**（`DUPLICATE_*_ID`・`SameNameConflicts`）が扱う |
@@ -1533,12 +1535,48 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
+### 34.7 `authorityLimits` が投影ごとに言うこと（7投影・32件）
+
+各投影の `result.authorityLimits` は、**その応答を何に使ってはいけないか**を
+散文で並べる。Consumer はこれを読んで判断を保留するので、**値が実装と食い違うと
+保留の判断そのものが誤る**。**この一覧が正本**であり
+`TestAuthorityLimitsInventoryMatchesTheRuntime` が実際の応答と突き合わせる。
+
+**合計32件**（`validate` 4・`crud-gaps` 3・`obligations` 5・`impact` 6・`diff` 3・`merge` 6・`history` 5）。
+**`this-projection-does-not-assert-owner-acceptance` は4投影で共通**なので、
+重複を除いた異なり値は23件。
+
+- **`validate`**（4件）: `self-description-is-a-read-only-projection-of-the-implementation`・`declaring-an-element-does-not-authorize-a-write`・`this-model-does-not-assert-owner-acceptance`・`read-only-describes-the-model-and-the-non-output-paths-the-rea-subcommands-write-only-when-output-is-given`
+- **`crud-gaps`**（3件）: `gaps-are-derived-from-declared-cross-references-only`・`a-covered-cell-is-not-proof-of-implementation`・`this-projection-does-not-assert-owner-acceptance`
+- **`obligations`**（5件）: `obligations-are-candidates-derived-from-the-model-not-accepted-requirements`・`a-listed-obligation-does-not-say-the-model-is-complete`・`an-unlisted-obligation-may-still-be-required-by-someone-the-model-does-not-record`・`this-projection-does-not-write-test-cases-and-does-not-choose-an-implementation`・`this-projection-does-not-assert-owner-acceptance`
+- **`impact`**（6件）: `impact-lists-the-model-documents-declared-references-only`・`impact-is-not-a-transitive-closure`・`an-edge-is-not-an-effect-estimate-and-its-direction-names-which-declaration-carries-it`・`a-declared-reference-is-not-a-runtime-consumer`・`a-referenced-by-edge-does-not-say-what-the-edit-would-break`・`this-projection-does-not-assert-owner-acceptance`
+- **`diff`**（3件）: `diff-is-read-only-comparison`・`identical-fingerprints-are-not-guaranteed-by-empty-diff`・`input-problems-are-named-not-repaired`
+- **`merge`**（6件）: `merge-produces-a-proposal-not-a-source-write`・`merge-does-not-accept-owner-meaning`・`conflicted-identities-are-omitted-not-resolved`・`clean-merge-is-not-semantic-equivalence`・`merge-compares-one-common-ancestor-not-a-history`・`merged-fingerprint-identifies-the-proposal-not-authority`
+- **`history`**（5件）: `history-records-the-snapshots-it-is-given`・`history-does-not-decide-which-snapshots-were-accepted`・`history-does-not-accept-owner-meaning`・`fingerprint-equality-is-not-an-empty-history`・`history-is-read-only-and-writes-no-source`
+
+> **値を足す・変えるときは、この一覧と検査を同時に更新する。** 散文の文字列は
+> Consumer がそのまま表示し得るので、**「何を言わないか」を実装より弱く書くと、
+> 利用者は根拠の無い結論を導く**。
+
+### 34.6 `validate` が返し得る診断コードの全一覧（42件）
+
+`validate` の `diagnostics[]` は Consumer が分岐して読む欄だが、**どのコードが
+返り得るかを列挙した一覧がどこにも無かった**（散文に数個の例があるだけ）。
+**この一覧が正本**であり、`TestValidateDiagnosticInventoryMatchesTheSource` が
+実装の `Code:` リテラルと突き合わせる。**Severity は error 23件・warning 19件**。
+
+`COMPOSITE_KEY_MISSING_ATTRIBUTE`（error）、`CROSS_REF_KIND_CONTRADICTS_ENDPOINTS`（error）、`DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED`（warning）、`DECLARED_CROSS_REF_NOT_PROJECTED`（warning）、`DUPLICATE_ATTRIBUTE_ID`（error）、`DUPLICATE_BUSINESS_ID`（error）、`DUPLICATE_CROSS_REF_ID`（error）、`DUPLICATE_CRUD_ID`（error）、`DUPLICATE_DATA_ID`（error）、`DUPLICATE_FUNCTION_ID`（error）、`DUPLICATE_RELATION_ID`（error）、`EMPTY_ACTIVITY_ID`（error）、`EMPTY_ATTRIBUTE_ID`（error）、`EMPTY_ATTRIBUTE_TYPE`（warning）、`EMPTY_BUSINESS_ID`（error）、`EMPTY_BUSINESS_NAME`（warning）、`EMPTY_CROSS_REF_ID`（error）、`EMPTY_CRUD_DEFINITION`（warning）、`EMPTY_DATA_ID`（error）、`EMPTY_DATA_NAME`（warning）、`EMPTY_FUNCTION_ID`（error）、`EMPTY_FUNCTION_NAME`（warning）、`EMPTY_RELATION_ID`（error）、`EMPTY_RELATION_TARGET`（error）、`MANUAL_ACTIVITY_NAMES_FUNCTIONS`（error）、`MISSING_RELATION_KIND`（warning）、`NULLABLE_KEY_ATTRIBUTE`（warning）、`UNKNOWN_ACTIVITY_FUNCTION`（warning）、`UNKNOWN_ATTRIBUTE_TYPE`（warning）、`UNKNOWN_BUSINESS_ROLE`（warning）、`UNKNOWN_CROSS_REF_FROM`（warning）、`UNKNOWN_CROSS_REF_KIND`（error）、`UNKNOWN_CROSS_REF_TO`（warning）、`UNKNOWN_CRUD_DATA`（error）、`UNKNOWN_CRUD_FUNCTION`（error）、`UNKNOWN_CRUD_SOURCE`（warning）、`UNKNOWN_INVOKE_TARGET`（warning）、`UNKNOWN_MODEL_EFFECT`（warning）、`UNKNOWN_OPERATION_LETTER`（error）、`UNKNOWN_OPERATION_TARGET`（error）、`UNKNOWN_RELATION_KIND`（warning）、`UNKNOWN_RELATION_TARGET`（warning）
+
+> **コードを足すときは、この一覧と検査を同時に更新する。** 一覧は「読む側が
+> 何を扱うかを決められる」ために存在し、実装より狭い/広いと Consumer の分岐が
+> 嘘になる。件数・Severity の内訳も同じ検査が数える。
+
 ### 35.1 コーパスの構成
 
 | 層 | 件数 | 内容 |
 | --- | --- | --- |
-| Data | 48 | モデル文書の型（`ThreeElementModel`・`DataElement`/`Attribute`/`Relation`・`FunctionElement`/`Operation`・`BusinessElement`/`Activity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`/`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`・`ImpactAnalysis`）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`・`DiffInputProblem`）。**すべて実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
-| Function | 15 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`impact`・`merge`・`claims`・`review-aggregate`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
+| Data | 48 | モデル文書の型（`ThreeElementModel`・`DataElement`・`DataAttribute`・`DataRelation`・`FunctionElement`・`FunctionOperation`・`BusinessElement`・`BusinessActivity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`・`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`・`ImpactAnalysis`/`ModelChangeImpact`・**`CRUDGapProjection`/`CRUDGap`**・**`ObligationReport`/`Obligation`**・**`History`/`HistoryRevision`/`HistoryEvent`/`HistoryAmbiguity`**・**`ClaimReport`/`EditScope`/`Claim`/`ClaimConflict`**・**`MergeResult`/`MergeConflict`/`MergeResolution`**・**`ReviewAggregation`/`IdentityReview`/`MergeReview`/`ReviewDecision`/`ExtraDecision`**）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`・`DiffInputProblem`）。**48件すべてが実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
+| Function | 16 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-gaps`・`crud-cell`・`cross-reference`・`diff`・`merge`・`review-aggregate`・`claims`・`rea-intake`・`rea-candidates`・`rea-compare`・`impact`・`obligations`・`history`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
 実測（`origin/main` `9650409db3` へ統合した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **67 nodes / 21 edges（DataRelation 11 + CrossReference 10）/ 11 cruds**、モデル指紋 `sha256:3ffbc8cd2825e8988335895d34466705d49100e3ff6885c7069fbb6c01442e9b`。
@@ -1552,7 +1590,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | 項目 | 現在地 | 実測 |
 | --- | --- | --- |
 | **TE-MS-01** 語彙の閉集合 | **満たされている** | 5語彙すべてが語彙外の値に診断を返す: `DataRelation.Kind`→`UNKNOWN_RELATION_KIND`、`DataAttribute.Type`→`UNKNOWN_ATTRIBUTE_TYPE`、`CrossReference.Kind`→`UNKNOWN_CROSS_REF_KIND`、`CRUDDefinition.Source`→`UNKNOWN_CRUD_SOURCE`、`BusinessElement.Role`→`UNKNOWN_BUSINESS_ROLE`（PR #6268・#6333 系） |
-| **TE-MS-02** `manual` でない活動 | **意味を明文化した（挙動は据え置き）** | `functionIds: []` の活動は `missingBusinessMapping` に載る（診断ではなく配列で答える設計）。**`manual` の活動はこの配列に出ない**。欄の意味とその限定を CLI 契約へ書いた（PR #6616）。「不足」と呼ぶか別名にするかは Owner |
+| **TE-MS-02** `manual` でない活動 | **意味を明文化し、矛盾する宣言を拒否するようにした** | `functionIds: []` の活動は `missingBusinessMapping` に載る（診断ではなく配列で答える設計）。**`manual` の活動はこの配列に出ない**。欄の意味とその限定を CLI 契約へ書いた（PR #6616）。**`manual: true` と `functionIds` を同時に宣言した活動は `MANUAL_ACTIVITY_NAMES_FUNCTIONS`（error）で拒否する**: 人がシステム無しで行う活動が Function に対応づくという2つの宣言は両立しない（§35.1 の「人の判断は `manual: true` の活動とし、Function に対応させない」）。**それまでは `ok:true` で無診断のまま受理されていた**（矛盾がどちらの主張も問われずに通っていた）。「不足」と呼ぶか別名にするかは Ow
 | **TE-MS-03** Presence と出典位置 | **方向は決定済み・実装待ち** | モデルに `presence` 欄は無く、`"presence": "observed"` を書いた JSON は `MODEL_LOAD_FAILED`（`json: unknown field "presence"`・終了コード2）で**黙って落とさず拒否する**。§34.2〜34.3 が `not-representable` として「欄が無いので誰も書けない」と記録している。**受入資料 §2 の2026-11-29追記（#6113）が「モデルへ欄を足すのではなく、型付きインスタンス／読取の層（`PresenceReading`／`ValueState` と #1131）へ属する」と決めている**ので、モデルへ欄を足す案は採らない。残るのはその層での実装 |
 | **TE-MS-04** 平行 Relation の識別 | **満たされている** | 自己記述の `dataDataCrossReference` が `relationId` を持つ（PR #6286） |
 | **TE-MS-05** 未使用と依存の定義 | **未決（2つの面が別の問いに答える）** | `UnusedData` は「宣言された参照から見て未使用」、`AnalyzeImpact` は「変更の依存先」。**同じ Relation について一方が「未使用」・他方が「依存」と言い得る**。ただし `AnalyzeImpact` は**どのサブコマンドからも到達しない**（`export_reach_test.go` が理由付きで記録）。1つの定義に揃えるか2つを分けるかは Owner |
@@ -1560,11 +1598,11 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **TE-MS-07** `tei commands` のサブコマンド表 | **満たされている** | 9件を返し、各件が `name`・`requiredFlags`・`optionalFlags`・`output` を持つ。`TestAdvertisedSubcommandOutputsAreTheDocumentedVersions` と `TestAdvertisedVersionsAreTheWrittenOnes`（**広告と実書きの一致**、PR #6533）が固定する |
 | **TE-MS-08** `go vet` の対象 | **満たされている** | `go vet ./internal/threeelement ./cmd/tei` が出力なしで通る |
 
-**未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装が壊れている箇所は0件**。
+**未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装の穴は1件見つかり、直した**: `manual: true` と `functionIds` を同時に宣言した活動が無診断で受理されていた（`MANUAL_ACTIVITY_NAMES_FUNCTIONS` を追加）。これ以外の実装は壊れていない。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
-期待値はコーパスの出力から作らず、**実装の契約から手で書いた**（§33.4）。次の24ファイルの**77件**が次を固定する（自己記述そのものの検査と、その記述・投影・文書を実装へ突き合わせる検査を含む）: `cmd/tei/cli_three_element_self_model_test.go`（16件）、`cmd/tei/cli_three_element_self_model_types_test.go`（5件）、`cmd/tei/cli_three_element_self_model_reads_test.go`（4件）、`cmd/tei/cli_three_element_self_model_constituents_test.go`（3件）、`cmd/tei/cli_three_element_self_model_omitted_test.go`（1件）、`cmd/tei/cli_three_element_self_model_described_test.go`（1件）、`cmd/tei/cli_three_element_self_model_writes_test.go`（2件）、`cmd/tei/cli_three_element_ok_scope_test.go`（3件）、`cmd/tei/getting_started_three_element_test.go`（3件）、`cmd/tei/getting_started_three_element_rules_test.go`（2件）、`cmd/tei/getting_started_two_kinds_of_absence_test.go`（2件）、`cmd/tei/design_corpus_counts_test.go`（5件）、`cmd/tei/design_corpus_citations_test.go`（2件）、`cmd/tei/design_corpus_tems_status_test.go`（3件）、`cmd/tei/cli_contract_three_element_test.go`（2件）、`cmd/tei/cli_contract_three_element_codes_test.go`（3件）、`cmd/tei/cli_contract_unprojected_warning_test.go`（2件）、`cmd/tei/cli_contract_two_absences_test.go`（2件）、`cmd/tei/cli_three_element_projection_agreement_test.go`（1件）、`cmd/tei/cli_three_element_diagram_projection_test.go`（4件）、`cmd/tei/cli_three_element_crud_output_compat_test.go`（4件）、`cmd/tei/cli_three_element_crossref_limit_test.go`（3件）、`cmd/tei/cli_three_element_crossref_fixtures_test.go`（1件）、`cmd/tei/acceptance_items_three_element_test.go`（3件）。**件数そのものを数える `cmd/tei/design_corpus_counts_test.go` は、自分自身を数えないよう一覧から除いている**（各ファイルの件数と合計の両方を `TestDesignTestCountMatchesTheTestFiles` が照合する）。
+期待値はコーパスの出力から作らず、**実装の契約から手で書いた**（§33.4）。次の38ファイルの**108件**が次を固定する（自己記述そのものの検査と、その記述・投影・文書を実装へ突き合わせる検査を含む）: `cmd/tei/cli_three_element_self_model_test.go`（16件）、`cmd/tei/cli_three_element_self_model_types_test.go`（5件）、`cmd/tei/cli_three_element_self_model_reads_test.go`（4件）、`cmd/tei/cli_three_element_self_model_constituents_test.go`（3件）、`cmd/tei/cli_three_element_self_model_omitted_test.go`（1件）、`cmd/tei/cli_three_element_self_model_described_test.go`（1件）、`cmd/tei/cli_three_element_self_model_writes_test.go`（2件）、`cmd/tei/cli_three_element_ok_scope_test.go`（3件）、`cmd/tei/getting_started_three_element_test.go`（3件）、`cmd/tei/getting_started_three_element_rules_test.go`（2件）、`cmd/tei/getting_started_two_kinds_of_absence_test.go`（2件）、`cmd/tei/getting_started_validate_row_test.go`（2件）、`cmd/tei/getting_started_impact_limits_test.go`（2件）、`cmd/tei/design_corpus_counts_test.go`（5件）、`cmd/tei/design_corpus_citations_test.go`（2件）、`cmd/tei/design_corpus_tems_status_test.go`（3件）、`cmd/tei/ok_scope_doc_count_test.go`（2件）、`cmd/tei/status_three_element_row_test.go`（3件）、`cmd/tei/unreachable_claims_test.go`（2件）、`cmd/tei/cli_contract_three_element_test.go`（2件）、`cmd/tei/cli_contract_three_element_codes_test.go`（3件）、`cmd/tei/cli_contract_unprojected_warning_test.go`（2件）、`cmd/tei/cli_contract_two_absences_test.go`（2件）、`cmd/tei/cli_contract_recipes_test.go`（3件）、`cmd/tei/cli_contract_validate_fields_test.go`（2件）、`cmd/tei/cli_contract_subcommand_versions_test.go`（3件）、`cmd/tei/cli_contract_row_uniqueness_test.go`（2件）、`cmd/tei/cli_contract_history_test.go`（2件）、`cmd/tei/cli_contract_crud_gaps_test.go`（2件）、`cmd/tei/cli_contract_obligations_test.go`（2件）、`cmd/tei/cli_contract_crud_snapshot_test.go`（2件）、`cmd/tei/cli_three_element_projection_agreement_test.go`（1件）、`cmd/tei/cli_three_element_diagram_projection_test.go`（4件）、`cmd/tei/cli_three_element_crud_output_compat_test.go`（4件）、`cmd/tei/cli_three_element_crossref_limit_test.go`（3件）、`cmd/tei/cli_three_element_crossref_fixtures_test.go`（1件）、`cmd/tei/acceptance_items_three_element_test.go`（3件）、`cmd/tei/acceptance_items_crossref_test.go`（2件）。
 
 > **件数は追記のたびに確かめる。** この節を書いた時点では9件だった。その後、REA の読取り（PR #6273）、CLI wrapper（PR #6291）、投影出力型（PR #6286）、属性と Go 型の機械照合（PR #6317）、利用者向け文書と実装の照合（PR #6328）を足して24件になった。**古い件数を残すと、文書が「何が検査されているか」について嘘をつく**（§35.1 と同じ理由）。
 
@@ -1611,9 +1649,9 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **「read-only」の範囲**。モデルの `effect` は `read-only` で、Function の `Operations` も R だけを宣言する。しかし `rea-intake` と `rea-candidates` は `-output` を渡されたときだけ**ファイルを書く**（review packet と candidate set。実装は `os.WriteFile` と create-only の拒否）。`FunctionOperation` は C/R/U/D の4文字しか表せないので、ファイル出力を C として書くと**モデルデータの作成**と取り違えられる。限界として記録し、モデル直下の `authorityLimits` と説明文に「read-only はこの2経路の出力を除く」と書いた（PR #6434）。
 
 
-- **CLI から到達しない公開関数は、到達しないまま記録する。** 型だけでなく**関数**も同じ問題を持つ。`SortedDiagnostics` と `CopyDiagnostics` はこのパッケージ・`cmd/`・`tools/` のどこからも呼ばれない（テストからも呼ばれない）。`GenerateCRUDGaps` はテストだけが呼ぶ。`OKScopes()` は CLI のテストだけが呼ぶ。**これらは tests か table に載っていなければならない**（`export_reach_test.go`）。新しい export を到達不能のまま足すと落ちる。表は縮む一方で、呼び手を得た export は表から外す必要がある。**`AnalyzeImpact` はこの表から外れた**：`impact` サブコマンドが `AnalyzeChangeImpact` 経由で呼ぶ（#6113 §35.3 の未達項目を閉じた）。
+- **CLI から到達しない公開関数は、到達しないまま記録する。** 型だけでなく**関数**も同じ問題を持つ。`SortedDiagnostics` と `CopyDiagnostics` はこのパッケージ・`cmd/`・`tools/` のどこからも呼ばれない（テストからも呼ばれない）。`GenerateCRUDGaps` は `crud-gaps` サブコマンドが呼ぶ（下の型の段落を参照）。`OKScopes()` は CLI のテストだけが呼ぶ。**これらは tests か table に載っていなければならない**（`export_reach_test.go`）。新しい export を到達不能のまま足すと落ちる。表は縮む一方で、呼び手を得た export は表から外す必要がある。**`AnalyzeImpact` はこの表から外れた**：`impact` サブコマンドが `AnalyzeChangeImpact` 経由で呼ぶ（#6113 §35.3 の未達項目を閉じた）。
 
-- **CLI から到達しない型は記述しない。** `CRUDGap`（`GenerateCRUDGaps`）は `internal/threeelement` の公開型だが、**非テストコードから呼ばれておらず、どのサブコマンドもそれを出さない**。到達しない型を自己記述に足すと、製品の面を偽って広げることになる。到達させる変更（サブコマンド・投影）が入ったときに、型照合テストが登録を要求する。**`ModelChangeImpact` はこの状態を抜けた**：`impact` サブコマンドが `ImpactAnalysis` の `impacts[]` として返すので、自己記述の Data `changeImpact` が記述する（#6113 §35.3 の未達項目を閉じた）。**型を到達させたので、記述しなければ `cli_three_element_self_model_types_test.go` が落ちる。**
+- **CLI から到達しない型は記述しない。** かつて `CRUDGap`（`GenerateCRUDGaps`）は `internal/threeelement` の公開型だが**非テストコードから呼ばれておらず、どのサブコマンドもそれを出さなかった**。到達しない型を自己記述に足すと、製品の面を偽って広げることになる。**その後 `crud-gaps` サブコマンドが `GenerateCRUDGaps` を公開面に接続し、`CRUDGapProjection` の `gaps[]` として返すようになったので、自己記述の Data `crudGapProjection` が記述する**（型を到達させたので、記述しなければ `cli_three_element_self_model_types_test.go` が落ちる）。**`ModelChangeImpact` はこの状態を抜けた**：`impact` サブコマンドが `ImpactAnalysis` の `impacts[]` として返すので、自己記述の Data `changeImpact` が記述する（#6113 §35.3 の未達項目を閉じた）。**型を到達させたので、記述しなければ `cli_three_element_self_model_types_test.go` が落ちる。**
 
 - **`AnalyzeImpact` の辺の集合は、`UnusedData` が数える参照と同じでなければならない。** 以前の `AnalyzeImpact` は Function→Data と Business→Function の一部しか歩かず、`Function.Operations`・Data 以外を端点とする `CrossReferences`・解決しない `Invokes` を落としていた。同じモデルで `unusedData` が「使用済み」と言い、`impact` が「依存なし」と言う状態である（#6113 が `UnusedData` 側で直したのと同じ矛盾の、反対側）。歩く辺を6種（`relation`・`cross-reference`・`crud-definition`・`operation`・`invoke`・`activity`）に揃え、`direction`（`referenced-by`／`references`）で**どちらの宣言から出た辺か**を明示した。解決しない参照は辺にせず `Validate` に任せる。`internal/threeelement/impact_test.go` の `TestUnusedDataAndImpactAgreeAboutWhichReferencesCount` が両者の一致を、`TestImpactKindsAreAClosedSetAndEveryEmittedValueIsAMember` が6値の閉集合と全値の実発行を固定する。
 

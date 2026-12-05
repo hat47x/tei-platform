@@ -162,6 +162,15 @@ func (d *Dispatcher) escalate(ctx context.Context, claim *Claim, cause error) er
 	if mErr != nil {
 		return fmt.Errorf("escalate: %w", mErr)
 	}
+	// The failing worker's claim is still active, and ClaimIssue refuses an
+	// issue that is already claimed. Release it first: ClaimIssue removes
+	// terminal rows, so the diagnostician claim can then be taken. Without this
+	// the escalation never happened at all -- every failure came back as
+	// "escalate claim failed: issue already claimed" while the README promised
+	// 失敗時のエスカレーション.
+	if rErr := d.store.Release(ctx, claim.IssueNumber); rErr != nil {
+		return fmt.Errorf("escalate release failed: %w", rErr)
+	}
 	escTTL := FallbackLeaseTTL(d.cfg)
 	if _, cErr := d.store.ClaimIssue(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, "", escTTL); cErr != nil {
 		return fmt.Errorf("escalate claim failed: %w", cErr)
@@ -192,8 +201,8 @@ func (d *Dispatcher) RunClaimAsync(ctx context.Context, claim *Claim, task strin
 	}
 	executionID := fmt.Sprintf("exec-%d-%d", claim.IssueNumber, time.Now().UnixNano())
 
-	// Update lease with execution metadata
-	_ = d.store.UpdateHeadSHA(ctx, claim.IssueNumber, "")
+	// Execution metadata. The head SHA is recorded when a PR exists
+	// (RequestPRReview); writing "" here only created an empty column.
 	_ = d.store.UpdateState(ctx, claim.IssueNumber, "working")
 
 	result := &RunResult{
@@ -201,12 +210,19 @@ func (d *Dispatcher) RunClaimAsync(ctx context.Context, claim *Claim, task strin
 		ModelID:   claim.ModelID,
 		DryRun:    d.github.IsDryRun(),
 		SessionID: executionID,
-		Stdout:    fmt.Sprintf("[async] started %s for issue %d in %s", cmd.Path, claim.IssueNumber, workDir),
 	}
 
+	// Say what actually happened. The previous message claimed the worker had
+	// started even when the dry-run guard returned before cmd.Start(), so a
+	// caller reading Stdout believed a process was running.
 	if d.github.IsDryRun() {
+		result.DryRun = true
+		result.Stdout = fmt.Sprintf("[async dry-run] would start %s for issue %d in %s",
+			cmd.Path, claim.IssueNumber, workDir)
 		return result, nil
 	}
+	result.Stdout = fmt.Sprintf("[async] started %s for issue %d in %s",
+		cmd.Path, claim.IssueNumber, workDir)
 
 	if err := cmd.Start(); err != nil {
 		result.ErrorMessage = fmt.Sprintf("failed to start async worker: %v", err)
@@ -219,7 +235,10 @@ func (d *Dispatcher) RunClaimAsync(ctx context.Context, claim *Claim, task strin
 }
 
 func buildAsyncCommand(cfg Config, claim *Claim, task string) *exec.Cmd {
-	// For now, only build async commands when not in dry-run mode.
+	// The command is built even in dry-run; RunClaimAsync guards the actual
+	// start with the GitHub adapter's dry-run flag, so building here cannot
+	// launch anything. Keeping the build unconditional lets callers see which
+	// command WOULD run without changing behaviour between modes.
 	if cfg.Harness.DefaultHarness == "" || cfg.GitHub.Repo == "" {
 		return nil
 	}
@@ -274,6 +293,11 @@ func (d *Dispatcher) RequestPRReview(ctx context.Context, claim *Claim, title, b
 	}
 	if prNumber > 0 {
 		_ = d.store.UpdatePR(ctx, claim.IssueNumber, prNumber)
+	}
+	// The head SHA belongs to the claim that produced the PR. Without this the
+	// column stayed empty and Claim.HeadSHA carried no information.
+	if head != "" {
+		_ = d.store.UpdateHeadSHA(ctx, claim.IssueNumber, head)
 	}
 	if err := d.github.RequestReview(ctx, prNumber, reviewRole); err != nil {
 		return prNumber, fmt.Errorf("request review: %w", err)

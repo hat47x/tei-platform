@@ -72,6 +72,8 @@
 | [`reference-studio-host-qualification/`](reference-studio-host-qualification/) | TEI StudioでCLI・Go共通操作・Host結果の意味を比較する検査（#1824） |
 | [`reference-studio-static-composition/`](reference-studio-static-composition/) | TEI Studioの静的合成の最小参照実装（#1824） |
 | [`reference-studio-part-generator/`](reference-studio-part-generator/) | Studioの読取り専用Inspector reader一つを、契約Sourceから既存の決定論transform実行機構で生成する`tei self-build`用child。生成物は実Wails Desktopへ収録され、使用を独立に観測する。Stage1のTEI実プロセスによるStage2再生成の観測手順を含む（#1824・#2831） |
+| [`reference-rule-go-generator/`](reference-rule-go-generator/) | 生成入力（`goemit.Input`）の規則をgoemitでGoへ下ろし、生成したか拒否したかを受領記録に書く生成器。TEIの各Stageが `tei self-build` で構築・起動する（[#2831](https://github.com/hat47x/tei-platform/issues/2831) M3） |
+| [`reference-rule-shape-stage-reentry/`](reference-rule-shape-stage-reentry/) | 規則形のTEI定義を一語変え、Stage1→Stage2の各TEIが再生成と生成器の構築・実行を行い、判定が手書きの期待どおりに入れ替わることを確かめる観測（[#2831](https://github.com/hat47x/tei-platform/issues/2831) M3） |
 | [`reference-studio-plugin-inventory/`](reference-studio-plugin-inventory/) | Studioのプラグインについて、導入・有効・権限・版対応・提供元・読取り可否を別の値として整理し、未完了の走査や過去の件数を現在の0件・確認済みにせず、無効プラグインを起動せずに診断する参照（#2045） |
 | [`reference-studio-plugin-disable/`](reference-studio-plugin-disable/) | Studioのプラグインの無効化・削除・再有効化について、必須依存の追加候補、明示確定、設定版・宣言・ソース指紋・権限の再検査、設定更新と拡張起動の分離、設計ソースのバイト保持を判定する参照（#2046） |
 | [`reference-studio-plugin-data-lifecycle/`](reference-studio-plugin-data-lifecycle/) | Studioの生ソース保存と明示的なデータ削除について、プラグイン不在でも保存できること、受理・実行との分離、外部編集との競合、プラグイン削除とデータ削除の区別、共有・不明領域の扱い、保持不能時の全体拒否、変換規則の適用を判定する参照（#2047） |
@@ -114,6 +116,7 @@
 | [`reference-generated-code-connection/`](reference-generated-code-connection/) | 生成コードをTEIの契約境界へ接続できるかの判定と、部分的なモデル化と保持の参照 |
 | [`reference-generation-graph/`](reference-generation-graph/) | phase付き変換グラフのEffect漏れ・型契約・循環・未確定伝播を合成入力で判定する読取り専用の参照（#1063） |
 | [`reference-shared-acceptance/`](reference-shared-acceptance/) | 人・画面・AIに共通する変更受入れ処理の参照実装 |
+| [`sharedacceptance/`](sharedacceptance/) | 共通受理（Shared Acceptance）の実装本体。`reference-shared-acceptance`のCLIと製品Studioの一セル保存（#4583）が同じ実装を呼ぶためのpackage。受理の規則はここだけに置く |
 | [`reference-standard-function-candidates/`](reference-standard-function-candidates/) | データ定義から実行前の標準機能候補と不足する契約を提示 |
 | [`reference-spec-review/`](reference-spec-review/) | 仕様書の不足・曖昧さ・矛盾の検討支援 |
 | [`reference-procedure-expansion/`](reference-procedure-expansion/) | 受理済み手順を非画面・画面・外部・AIの実現先へ展開し、実行可能範囲を分ける参照 |
@@ -215,7 +218,7 @@
 | [`reference-cache-full-vs-incremental-verification/`](reference-cache-full-vs-incremental-verification/) | フルビルドと増分ビルドの所要時間を同一条件で測り、検証フレームワークの入力を比べる（#4277） |
 | [`reference-external-role-dispatcher/`](reference-external-role-dispatcher/) | ロール別の作業取得・モデル選択・排他 lease・エスカレーション・PR レビューを一つの CLI で確認（#4218。DSH adapter は dry-run 既定で、実際の自動起動は行わない） |
 | [`reference-month-end-close-correction/`](reference-month-end-close-correction/) | 技術検証用サンプル`month-end-close-correction`の工程1〜6。版つきの営業日カレンダーから締め日・ジョブの予定・支払期日を確定して改訂の影響を記録し、CP932の固定長ファイルを宣言した仕様で取り込んで模擬のメッセージと一つの事象に照合し、対象月を業務キーとする締めジョブをDBの時計による貸与とDB側のフェンシングトークン検査で実行する。締めの後に順不同で届く事象を版と方針で受け付け、有効時点と記録時点の二つの軸の単価で赤黒の伝票を計上し、請求書単位・税率別の税額をPostgreSQL、Go、SQLiteで比べて締め時点の帳票をバイト単位で再出力する(PostgreSQLの一つのインスタンス。合成のファイル、模擬のメッセージ、合成の事象。SQLiteはPythonの標準モジュールでのメモリ上の計算) |
-| [`reference-order-confirm-slice/`](reference-order-confirm-slice/) | 受注確定一件を実PostgreSQLで行い、操作の文脈（業務日付を一度だけ固定し時計を読まない）、採番の確定単位（`gaps: not-allowed`は業務と同じトランザクション、`allowed`は別の短いトランザクション）、結果の三軸（入力・実行・業務）とCLIの終了コード・標準エラーへの投影を同じ試行で確かめる（#5798・#1129・#5821の最初の縦の検証）。宣言は`*.tei.md`から読まず、生成コードではない |
+| [`reference-order-confirm-slice/`](reference-order-confirm-slice/) | 受注確定一件を実PostgreSQLで行い、操作の文脈（業務日付を一度だけ固定し時計を読まない）、採番の確定単位（`gaps: not-allowed`は業務と同じトランザクション、`allowed`は別の短いトランザクション）、結果の三軸（入力・実行・業務）とCLIの終了コード・標準エラーへの投影を同じ試行で確かめる（#5798・#1129・#5821の最初の縦の検証）。`-mode confirm-batch`は同じ確定を注文の集合へ広げ、対象集合の一度だけの固定、宣言した確定単位（`whole`／`per-customer`／`per-order`、既定なし）、単位ごとの結果の集約と部分成功の導出を確かめる（#1130の二つ目の縦の検証）。宣言は`*.tei.md`から読まず、生成コードではない |
 | [`reference-stock-movement-slice/`](reference-stock-movement-slice/) | 第2の業務アプリケーション（`examples/stock-ledger`）の入出庫を、製品の正式な effect-commit 境界（`internal/security/effectcommit`）へ通して使い捨て実PostgreSQLへ書き、入力・実行・業務の三軸で結果を返す。業務規則（数量は正・入出庫日は棚卸基準日より後でない）は所有者のルーチンが同じ取引の中で判定し、拒否・資源競合・入力誤りを別の信号にする。再送は再書込みせず受領を返し、不明時は照会で確かめる。**参照ツールであり製品の実装ではない。在庫の現在高は更新せず、並行実行も確かめていない**（#1129・#5821） |
 | [`reference-order-entry-persistence/`](reference-order-entry-persistence/) | `order_entry`の注文を、Persistence Mappingから導いたDDLの使い捨てPostgreSQLへ書き込み、別プロセスが読み戻す確認（#1127）。実行前に物理schemaとSource revisionを別々に確かめ、書込み直前の許可確認を経て更新する。Source・Host許可は合成で、通常のWeb経路・生成CRUD・人的受理・製品E2は対象外 |
 | [`reference-order-assist-provider-offline/`](reference-order-assist-provider-offline/) | 技術検証用サンプル`order-assist-provider`の拡張工程7・8と複合シナリオC5。見積の規則の第2世代を、端末(JavaScript)、サーバ(実行体)、一括の見直し(WASI)へ配布する途中で旧版の実行先を判定から外し、オフラインの模擬端末(`reference-offline-storage`に保存)から操作単位で同期して項目単位の競合と旧単価を再検証で止め、旧世代の端末の未知の項目を保つ。値引きの承認を見積の照合値と規程の版に固定し、期間つきの代理、差戻し、規程の移行を扱い、別プロセスの模擬の外部与信の結果不明を照会で確定し、補償の途中で止めた作業者を収束させる(PostgreSQLの一つのインスタンス、同じ機械の上の模擬の端末と外部与信) |

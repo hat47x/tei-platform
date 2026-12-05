@@ -104,6 +104,7 @@ func TestTextDefaultsDoNotEmitTheJSONEnvelope(t *testing.T) {
 		{"inspect"},
 		{"trace"},
 		{"source-index"},
+		{"okf-bundle"},
 		{"plugin-lock"},
 	} {
 		stdout, code := run(args...)
