@@ -554,12 +554,12 @@ func TestSQLiteProviderCapabilitiesNameTheRemainingGap(t *testing.T) {
 	if row := support["sqlite/contract-query-execution"]; row.Supported {
 		t.Fatalf("sqlite contract-query-execution is reported supported although no composition binds it: %#v", row)
 	}
-	// A migration renderer does exist now, so its refusal text must describe the
-	// per-change limit rather than claim nothing is composed.
-	if row := support["sqlite/migration-rendering"]; row.Supported {
-		t.Fatalf("sqlite migration-rendering is reported supported although the renderer refuses most changes: %#v", row)
-	} else if !strings.Contains(row.Reason, "ALTER COLUMN TYPE") {
-		t.Fatalf("the migration-rendering reason does not name the missing statement form: %#v", row)
+	// A migration renderer is composed, and `tei plan-migration -provider sqlite`
+	// returns runnable statements, so the row must say supported. The
+	// per-change limits it cannot perform are the renderer's own refusals, the
+	// same way PostgreSQL's are, so a supported row carries no caveat.
+	if row := support["sqlite/migration-rendering"]; !row.Supported {
+		t.Fatalf("sqlite migration-rendering is reported unsupported although the renderer is composed: %#v", row)
 	}
 }
 func TestSQLiteAddColumnAndIndexApplyToARealTable(t *testing.T) {
