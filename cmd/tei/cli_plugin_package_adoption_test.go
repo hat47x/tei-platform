@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -25,14 +24,7 @@ import (
 // test, and the environment is built from the reference Workspace shape, so the
 // command cannot pass by agreeing with itself.
 func TestPluginPackageAdoptionCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	run := func(expectedCode int, args ...string) ([]byte, []byte) {
 		t.Helper()

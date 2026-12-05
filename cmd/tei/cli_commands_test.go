@@ -7,8 +7,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -68,14 +66,7 @@ func TestAcceptedCommandsMatchDispatch(t *testing.T) {
 // same unknown name must be rejected the same way with or without a flag, and
 // the exit code stays 2.
 func TestUnknownCommandRejectionIgnoresFlags(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	run := func(args ...string) (int, string, string) {
 		t.Helper()
 		cmd := exec.Command(binary, args...)

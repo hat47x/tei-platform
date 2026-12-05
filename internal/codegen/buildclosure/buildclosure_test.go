@@ -123,6 +123,19 @@ func TestClosureNamesTheBuildOfAGeneratedApplication(t *testing.T) {
 	if !strings.Contains(string(raw), `"schema":"tei.codegen.build-closure/draft.1"`) {
 		t.Fatalf("closure bytes: %s", raw)
 	}
+
+	// The built application still contains the first message. Editing its
+	// Source afterward must not attach the new bytes to that executable.
+	changed := strings.Replace(files["main.go"], "hi", "changed", 1)
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = buildclosure.Observe(buildclosure.Options{
+		Dir: dir, Target: closure.Target, Sources: sources, Toolchain: tc, Binary: binary,
+	})
+	if err == nil || !strings.Contains(err.Error(), "main.go") {
+		t.Fatalf("an edited Source was associated with the previously built executable: %v", err)
+	}
 }
 
 // A module that requires a third-party module is refused: this record does not

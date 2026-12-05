@@ -26,6 +26,16 @@ var (
 	crossReferenceKindList = []string{"business-to-function", "function-to-data", "data-to-data", "business-to-data"}
 	crossReferenceKinds    = sliceToSet(crossReferenceKindList)
 
+	// crossReferenceKindLayers says which two layers each Kind connects. A
+	// reference's Kind and its endpoints are two declarations of the same fact, so
+	// Validate requires them to agree (CROSS_REF_KIND_CONTRADICTS_ENDPOINTS).
+	crossReferenceKindLayers = map[string]struct{ from, to string }{
+		"business-to-function": {"business", "function"},
+		"function-to-data":     {"function", "data"},
+		"data-to-data":         {"data", "data"},
+		"business-to-data":     {"business", "data"},
+	}
+
 	// modelEffects is the closed vocabulary of a model's Effect. A model
 	// document can only declare that it is a read-only projection; no reader in
 	// this package grants or evaluates a write authority, so a value claiming
@@ -580,6 +590,15 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 					diags = append(diags, Diagnostic{Code: "UNKNOWN_ACTIVITY_FUNCTION", Severity: SeverityWarning, Message: fmt.Sprintf("business activity %q references unknown function %q", act.ID, fid), SubjectIDs: []string{e.ID, act.ID, fid}})
 				}
 			}
+			// `manual` means a person performs the activity WITHOUT the system, so it
+			// cannot also name Functions: the two claims contradict. The method contract
+			// states this (§35.1: 「人の判断は manual: true の活動とし、Function に対応させない」),
+			// and MissingBusinessFunctionMapping already treats the second claim as what
+			// makes an activity mapped. Acceptance without a diagnostic let a model
+			// assert both at once and have neither claim questioned.
+			if act.Manual && len(act.FunctionIDs) > 0 {
+				diags = append(diags, Diagnostic{Code: "MANUAL_ACTIVITY_NAMES_FUNCTIONS", Severity: SeverityError, Message: fmt.Sprintf("business activity %q is marked manual but names %d Function(s) (%s); a manual activity is performed without the system, so it cannot also map to Functions", act.ID, len(act.FunctionIDs), strings.Join(act.FunctionIDs, ", ")), SubjectIDs: []string{e.ID, act.ID}})
+			}
 		}
 	}
 
@@ -597,6 +616,28 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		}
 		if _, ok := resolveSubject(ref.ToKind, ref.ToID, dataByID, fnByID, busByID); !ok {
 			diags = append(diags, Diagnostic{Code: "UNKNOWN_CROSS_REF_TO", Severity: SeverityWarning, Message: fmt.Sprintf("cross-reference %q to unknown %s/%s", ref.ID, ref.ToKind, ref.ToID), SubjectIDs: []string{ref.ID, ref.ToID}})
+		}
+		// Kind says which two layers the reference connects, and GenerateCRUDGaps
+		// BRANCHES on it: it reads only the references whose Kind is
+		// "function-to-data". A reference whose endpoints are function/data but whose
+		// Kind says something else is therefore silently ineligible for the gap rule,
+		// and the same model reports a gap or no gap depending only on the spelling.
+		// The endpoints and the Kind are two declarations of the same fact, so they
+		// must agree.
+		if fromLayer, fromOK := subjectLayer(ref.FromKind); fromOK {
+			if toLayer, toOK := subjectLayer(ref.ToKind); toOK {
+				if want, hasMapping := crossReferenceKindLayers[ref.Kind]; hasMapping {
+					if want.from != fromLayer || want.to != toLayer {
+						diags = append(diags, Diagnostic{
+							Code:     "CROSS_REF_KIND_CONTRADICTS_ENDPOINTS",
+							Severity: SeverityError,
+							Message: fmt.Sprintf("cross-reference %q declares kind %q (which connects %s to %s) but its endpoints are %s/%s and %s/%s",
+								ref.ID, ref.Kind, want.from, want.to, ref.FromKind, ref.FromID, ref.ToKind, ref.ToID),
+							SubjectIDs: []string{ref.ID, ref.FromID, ref.ToID},
+						})
+					}
+				}
+			}
 		}
 	}
 	// A declared cross-reference that the derived projection does not show is a
@@ -702,6 +743,16 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 		return diags[i].Code < diags[j].Code
 	})
 	return diags
+}
+
+// subjectLayer returns the layer a subject kind names, for comparing a reference's
+// Kind with its endpoints.
+func subjectLayer(kind string) (string, bool) {
+	switch kind {
+	case "data", "function", "business":
+		return kind, true
+	}
+	return "", false
 }
 
 func resolveSubject(kind, id string, data map[string]DataElement, fn map[string]FunctionElement, bus map[string]BusinessElement) (string, bool) {

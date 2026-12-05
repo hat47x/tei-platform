@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"tei/internal/settingsenv"
+	"tei/internal/settingstartup"
 	"tei/internal/workspace"
 )
 
 // settingsWorkspace writes a Workspace with one environment-owned sheet and
-// returns the Load result. It deliberately does not use reference/workspace:
+// returns the startup Input made from the Load result. It deliberately does not use reference/workspace:
 // that Workspace's Model Revision is pinned by historical fixtures.
-func settingsWorkspace(t *testing.T, document string) workspace.Result {
+func settingsWorkspace(t *testing.T, document string) settingstartup.Input {
 	t.Helper()
 	root := t.TempDir()
 	files := map[string]string{
@@ -37,7 +38,7 @@ func settingsWorkspace(t *testing.T, document string) workspace.Result {
 	if err != nil {
 		t.Fatalf("the settings Workspace did not load: %v", err)
 	}
-	return loaded
+	return loaded.SettingsStartupInput()
 }
 
 const environmentSheetDocument = "# 設定\n\n" +

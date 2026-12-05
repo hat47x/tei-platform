@@ -299,3 +299,78 @@ func TestSelectedStageRejectsRevokedHostAuthority(t *testing.T) {
 	}
 	lease.Release()
 }
+
+func TestCoordinatorRejectsDifferentRegistryWithoutLosingBinding(t *testing.T) {
+	registry, selected, c := selectedFixture(t)
+	ctx := context.Background()
+	if err := c.ReplaceSelected(ctx, registry, selected, 1, selectedBinding(2, "v2"), validLifecycle()); err != nil {
+		t.Fatal(err)
+	}
+	other, otherSelection, _ := selectedFixture(t)
+	cleaned := 0
+	lc := lifecycle(func(s *Scope) error {
+		return s.Track(func() error { cleaned++; return nil })
+	}, func(Binding) error { return nil })
+	if err := c.ReplaceSelected(ctx, other, otherSelection, 2, selectedBinding(3, "v2"), lc); !errors.Is(err, ErrSelectionMismatch) {
+		t.Fatalf("different registry: %v", err)
+	}
+	if cleaned != 1 || c.PendingRetirements() != 1 {
+		t.Fatalf("unexpected cleanup or retirement: %d / %d", cleaned, c.PendingRetirements())
+	}
+	lease, err := c.Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	if lease.Binding.Generation != 2 || lease.Binding.ProviderID != "v2" {
+		t.Fatalf("previous binding changed: %+v", lease.Binding)
+	}
+	if _, err := other.Select("v2", "tenant-A"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCoordinatorRejectsRestoreFromDifferentRegistry(t *testing.T) {
+	registry, selected, c := selectedFixture(t)
+	ctx := context.Background()
+	if err := c.ReplaceSelected(ctx, registry, selected, 1, selectedBinding(2, "v2"), validLifecycle()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Withdraw(2); err != nil {
+		t.Fatal(err)
+	}
+	other, otherSelection, _ := selectedFixture(t)
+	cleaned := 0
+	lc := lifecycle(func(s *Scope) error {
+		return s.Track(func() error { cleaned++; return nil })
+	}, func(Binding) error { return nil })
+	if err := c.RestoreSelected(ctx, other, otherSelection, 2, selectedBinding(3, "v2"), lc); !errors.Is(err, ErrSelectionMismatch) {
+		t.Fatalf("different registry restore: %v", err)
+	}
+	if cleaned != 1 || c.PendingRetirements() != 2 {
+		t.Fatalf("unexpected cleanup or retirement: %d / %d", cleaned, c.PendingRetirements())
+	}
+	if lease, err := c.Acquire(); !errors.Is(err, ErrUnbound) {
+		if lease != nil {
+			lease.Release()
+		}
+		t.Fatalf("withdrawn service became available: %v", err)
+	}
+	if _, err := other.Select("v2", "tenant-A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RestoreSelected(ctx, registry, selected, 2, selectedBinding(3, "v2"), validLifecycle()); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := c.Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.Release()
+	if lease.Binding.Generation != 3 || lease.Binding.ProviderID != "v2" {
+		t.Fatalf("unexpected restored binding: %+v", lease.Binding)
+	}
+	if err := c.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

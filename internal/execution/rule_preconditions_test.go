@@ -111,11 +111,14 @@ func TestRulePreconditionsSaysNothingWithoutDeclaredRules(t *testing.T) {
 	}
 }
 
-// With no decision source at all, nothing is added. This is the same
-// "nobody asked" reading as the unimplemented-function case.
-func TestRulePreconditionsSaysNothingWithoutASource(t *testing.T) {
-	check := execution.RulePreconditions(nil)
-	if reason := check("sales.close"); reason != "" {
-		t.Fatalf("reason=%q, want none without a decision source", reason)
+// With no decision source at all, the adapter is nil, not a check that answers
+// "met". Nobody checked, so an unattended run must stop for lack of a check.
+func TestRulePreconditionsIsNilWithoutASource(t *testing.T) {
+	if check := execution.RulePreconditions(nil); check != nil {
+		t.Fatal("RulePreconditions(nil) must be nil: an empty reason would read as \"every rule holds\"")
+	}
+	// Alone, it must reach the run plan as "no check configured".
+	if execution.CombinePreconditions(execution.RulePreconditions(nil)) != nil {
+		t.Fatal("a source-less rule check alone must leave the run plan with no precondition check")
 	}
 }

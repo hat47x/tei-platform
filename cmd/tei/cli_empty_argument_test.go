@@ -7,7 +7,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -38,6 +37,7 @@ func TestEmptyStringArgumentsAreRejected(t *testing.T) {
 		"trace":             {"mode", "direction", "expected-fingerprint", "scope", "subject-kind", "subject-id"},
 		"inspect":           {"subject-kind", "subject-id"},
 		"source-index":      {"subject-kind"},
+		"okf-bundle":        {"root", "concept", "workspace", "expected-bundle-revision"},
 		"knowledge-context": {"disclose"},
 		"plugin-lock":       {"environment"},
 	}
@@ -138,13 +138,7 @@ func TestEmptyStringArgumentsInBuiltProcess(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
 	}
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	run := func(args ...string) (code int, stdout string) {
 		t.Helper()
 		command := exec.Command(binary, args...)

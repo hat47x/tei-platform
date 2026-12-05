@@ -3,6 +3,9 @@ package dispatch
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,5 +173,190 @@ func TestExpiredLeaseRecovery(t *testing.T) {
 	}
 	if claim.ModelID != "m2" {
 		t.Errorf("ClaimIssue after sweep.ModelID = %s, want m2", claim.ModelID)
+	}
+}
+
+// RunClaimAsync in dry-run must not start a process and must not claim it did.
+//
+// Measured before the fix: DryRun=true, ProcessID=0, but Stdout said
+// "[async] started <cli>" -- a false statement about a worker that never ran.
+// The command is still built, because callers may want to see what WOULD run,
+// so the guard that matters is on the start and on the wording.
+func TestRunClaimAsyncDryRunSpawnsNothing(t *testing.T) {
+	cfg := Config{
+		Schema: Schema,
+		Models: []Model{
+			{ID: "worker", Harness: "step-code", Roles: []string{"implementer"},
+				MaxConcurrent: 1, Enabled: true, Priority: 10},
+		},
+		Roles:  []RoleConfig{{Name: "implementer", ModelIDs: []string{"worker"}}},
+		GitHub: GitHubConfig{Repo: "owner/repo", AllowedRepos: []string{"owner/repo"}},
+		Harness: HarnessConfig{
+			DefaultHarness: "step-code",
+			// A CLI that cannot exist: if it were started, the test would see it.
+			StepCode: StepCodeConfig{CLI: "tei-test-cli-that-does-not-exist", Profile: "p"},
+		},
+		Lease: LeaseConfig{DefaultTTL: "10m", DBPath: t.TempDir() + "/lease.db"},
+	}
+	store, err := NewLeaseStore(cfg.Lease.DBPath)
+	if err != nil {
+		t.Fatalf("NewLeaseStore: %v", err)
+	}
+	defer store.Close()
+
+	gh := NewGitHubAdapter(cfg.GitHub.Repo, "gh", true) // dry-run
+	d := NewDispatcher(cfg, store, gh, NewDSHAdapter("headless", "dsh", true, 5*time.Minute))
+
+	ctx := context.Background()
+	claim, err := store.ClaimIssue(ctx, 11, "implementer", "worker", "step-code", "", 10*time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimIssue: %v", err)
+	}
+	res, err := d.RunClaimAsync(ctx, claim, "do a thing")
+	if err != nil {
+		t.Fatalf("RunClaimAsync: %v", err)
+	}
+	if res == nil {
+		t.Fatal("RunClaimAsync returned no result")
+	}
+	if res.ProcessID != 0 {
+		t.Fatalf("ProcessID = %d, want 0: no process may start in dry-run", res.ProcessID)
+	}
+	if !res.DryRun {
+		t.Fatal("DryRun = false, want true")
+	}
+	if strings.Contains(res.Stdout, "[async] started") {
+		t.Fatalf("Stdout claims the worker started: %q", res.Stdout)
+	}
+	if !strings.Contains(res.Stdout, "would start") {
+		t.Fatalf("Stdout does not say what would happen: %q", res.Stdout)
+	}
+}
+
+// The Step Code adapter's arguments must be ones the real CLI accepts.
+//
+// Measured with the installed CLI:
+//
+//	step --json --task "x"  -> Error: Unknown options: --json, --task
+//	step --mode json -p "x" -> runs (JSON session output)
+//
+// The adapter built the first shape, so no invocation could ever reach the API.
+// These assertions pin the accepted shape and forbid the rejected flags.
+func TestStepCodeArgsMatchTheRealCLI(t *testing.T) {
+	a := NewStepCodeAdapter(StepCodeConfig{CLI: "step", WorkDir: "/tmp/w", Plan: "p"}, time.Minute)
+	got := a.stepArgs("do the thing", "step-3.7-flash")
+
+	joined := strings.Join(got, " ")
+	for _, forbidden := range []string{"--json", "--task", "--workdir", "--profile"} {
+		for _, arg := range got {
+			if arg == forbidden {
+				t.Fatalf("argument %q is rejected by the real CLI: %v", forbidden, got)
+			}
+		}
+		_ = joined
+	}
+
+	// The accepted flags, and the task last as a positional message.
+	if got[0] != "--mode" || got[1] != "json" || got[2] != "-p" {
+		t.Fatalf("args do not open with --mode json -p: %v", got)
+	}
+	if got[len(got)-1] != "do the thing" {
+		t.Fatalf("the task is not the last positional argument: %v", got)
+	}
+	var sawModel, sawCwd bool
+	for i, arg := range got {
+		switch arg {
+		case "--model":
+			sawModel = i+1 < len(got) && got[i+1] == "step-3.7-flash"
+		case "--cwd":
+			sawCwd = i+1 < len(got) && got[i+1] == "/tmp/w"
+		}
+	}
+	if !sawModel {
+		t.Fatalf("--model with its value missing: %v", got)
+	}
+	if !sawCwd {
+		t.Fatalf("--cwd with its value missing: %v", got)
+	}
+
+	// Without a workdir, no --cwd is emitted.
+	bare := NewStepCodeAdapter(StepCodeConfig{CLI: "step"}, time.Minute)
+	for _, arg := range bare.stepArgs("t", "") {
+		if arg == "--cwd" || arg == "--model" {
+			t.Fatalf("unset options were emitted anyway: %v", bare.stepArgs("t", ""))
+		}
+	}
+}
+
+// RequestPRReview must record the head SHA it was given.
+//
+// The claim's head SHA column was written only as "" (an empty value) and
+// GithubAdapter.GetHeadSHA had no caller, so the field carried nothing while the
+// PR head was dropped on the floor. A fake gh CLI makes the real path runnable:
+// CreatePR shells out to it, and NewGitHubAdapter accepts any CLI path.
+func TestRequestPRReviewRecordsTheHeadSHA(t *testing.T) {
+	dir := t.TempDir()
+	// A gh that reports a PR URL and accepts any review request.
+	var fake string
+	if runtime.GOOS == "windows" {
+		// A batch file is the executable form on Windows; a extensionless shell
+		// script is not runnable there.
+		fake = filepath.Join(dir, "gh.cmd")
+		script := "@echo off\r\n" +
+			"if \"%1\"==\"pr\" (echo https://github.com/owner/repo/pull/42 & exit /b 0)\r\n" +
+			"exit /b 0\r\n"
+		if err := os.WriteFile(fake, []byte(script), 0o644); err != nil {
+			t.Fatalf("write fake gh: %v", err)
+		}
+	} else {
+		fake = filepath.Join(dir, "gh")
+		script := "#!/bin/sh\n" +
+			"case \"$1\" in\n" +
+			"  pr) echo \"https://github.com/owner/repo/pull/42\" ;;\n" +
+			"esac\n" +
+			"exit 0\n"
+		if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake gh: %v", err)
+		}
+	}
+
+	cfg := Config{
+		Schema: Schema,
+		Models: []Model{
+			{ID: "worker", Harness: "dsh", Roles: []string{"implementer"},
+				MaxConcurrent: 1, Enabled: true, Priority: 10},
+		},
+		Roles:   []RoleConfig{{Name: "implementer", ModelIDs: []string{"worker"}}},
+		GitHub:  GitHubConfig{Repo: "owner/repo", AllowedRepos: []string{"owner/repo"}},
+		Harness: HarnessConfig{DefaultHarness: "dsh"},
+		Lease:   LeaseConfig{DefaultTTL: "10m", DBPath: dir + "/lease.db"},
+	}
+	store, err := NewLeaseStore(cfg.Lease.DBPath)
+	if err != nil {
+		t.Fatalf("NewLeaseStore: %v", err)
+	}
+	defer store.Close()
+
+	// dryRun=false so CreatePR shells out to the fake.
+	gh := NewGitHubAdapter(cfg.GitHub.Repo, fake, false)
+	d := NewDispatcher(cfg, store, gh, NewDSHAdapter("headless", "dsh", true, time.Minute))
+
+	ctx := context.Background()
+	claim, err := store.ClaimIssue(ctx, 31, "implementer", "worker", "dsh", "", 10*time.Minute)
+	if err != nil {
+		t.Fatalf("ClaimIssue: %v", err)
+	}
+	if _, err := d.RequestPRReview(ctx, claim, "title", "body", "feature-branch", "main", "reviewer"); err != nil {
+		t.Fatalf("RequestPRReview: %v", err)
+	}
+	after, err := store.GetClaim(ctx, 31)
+	if err != nil {
+		t.Fatalf("GetClaim: %v", err)
+	}
+	if after.HeadSHA != "feature-branch" {
+		t.Fatalf("HeadSHA = %q, want feature-branch", after.HeadSHA)
+	}
+	if after.PRNumber == nil || *after.PRNumber != 42 {
+		t.Fatalf("PRNumber = %v, want 42", after.PRNumber)
 	}
 }
