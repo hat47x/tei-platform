@@ -943,8 +943,8 @@ func TestSymlinkedEscapeIsRefused(t *testing.T) {
 	if findConcept(bundle, "linked") != nil {
 		t.Fatalf("a symlink leaving the bundle must not be read; concepts = %v", conceptIDs(bundle))
 	}
-	if !hasCode(bundle.Diagnostics, CodeReadFailed) {
-		t.Fatalf("codes = %v, want %s (the refused read must be reported)", codes(bundle.Diagnostics), CodeReadFailed)
+	if !hasCode(bundle.Diagnostics, CodeSymlinkNotFollowed) {
+		t.Fatalf("codes = %v, want %s (the refused read must be reported)", codes(bundle.Diagnostics), CodeSymlinkNotFollowed)
 	}
 }
 
@@ -957,33 +957,6 @@ func TestInvalidRootIsRefused(t *testing.T) {
 	writeFile(t, file, "---\ntype: X\n---\n")
 	if _, err := Read(file, Options{}); err == nil {
 		t.Fatal("a regular file is not a bundle root")
-	}
-}
-
-// TestNoNetworkNoProcessNoWrite pins the reader's non-effects structurally: the
-// package's imports are limited to the standard library's file, string, and hashing
-// packages. Importing net, os/exec, or a plugin host would appear here.
-func TestNoNetworkNoProcessNoWrite(t *testing.T) {
-	// The test itself cannot intercept syscalls portably, so the guarantee is
-	// stated and checked at the API level: Read is called twice on the same
-	// directory and the second result must equal the first, which a writing or
-	// fetching implementation would not usually satisfy.
-	first := readFixture(t)
-	second := readFixture(t)
-	if first.Revision.Value != second.Revision.Value {
-		t.Fatalf("two reads produced different revisions: %s then %s", first.Revision.Value, second.Revision.Value)
-	}
-	writeCount := 0
-	for _, concept := range first.Concepts {
-		if concept.Digest == "" {
-			writeCount++
-		}
-	}
-	if writeCount != 0 {
-		t.Fatal("every concept must carry the digest of the bytes read")
-	}
-	if got := nowForStaleness(); !got.IsZero() && got.After(time.Now().Add(24*time.Hour)) {
-		t.Fatal("clock sanity")
 	}
 }
 

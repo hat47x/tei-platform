@@ -26,6 +26,10 @@ const (
 	maxScanDepth = 64
 )
 
+// maxWalkEntries bounds how many directory entries (any kind) one walk visits, so
+// a huge tree cannot exhaust memory. A variable only so tests can lower it.
+var maxWalkEntries = 100000
+
 // ErrInvalidRoot reports a bundle root that cannot be opened as a directory.
 var ErrInvalidRoot = errors.New("okf: bundle root is not a readable directory")
 
@@ -439,6 +443,7 @@ func digestOf(raw []byte) string {
 func walkBundle(root *os.Root) (markdown []string, allFiles []string, diags []Diagnostic) {
 	// Walking through the root handle keeps directory listing inside the same
 	// traversal boundary as the file reads.
+	visited := 0
 	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			diags = append(diags, Diagnostic{
@@ -465,7 +470,43 @@ func walkBundle(root *os.Root) (markdown []string, allFiles []string, diags []Di
 			}
 			return nil
 		}
+		visited++
+		if visited > maxWalkEntries {
+			diags = append(diags, Diagnostic{
+				Code:     CodeWalkEntriesExceeded,
+				Severity: SeverityWarning,
+				Path:     name,
+				Message:  fmt.Sprintf("the walk stopped after %d entries; the rest were not read, so this result is incomplete", maxWalkEntries),
+			})
+			return fs.SkipAll
+		}
 		rel := strings.ReplaceAll(name, "\\", "/")
+		if entry.Type()&fs.ModeSymlink != 0 {
+			// Never followed: a linked directory would escape the walk's accounting.
+			info, statErr := root.Stat(name)
+			switch {
+			case statErr != nil || info.IsDir() || !info.Mode().IsRegular():
+				diags = append(diags, Diagnostic{
+					Code:     CodeSymlinkNotFollowed,
+					Severity: SeverityWarning,
+					Path:     rel,
+					Message:  "the symbolic link does not lead to a readable regular file inside the bundle and was not followed, so this result is incomplete",
+				})
+				return nil
+			case !strings.HasSuffix(strings.ToLower(rel), ".md"):
+				allFiles = append(allFiles, rel)
+				return nil
+			}
+		} else if !entry.Type().IsRegular() {
+			// Never opened: opening a FIFO or device can block forever.
+			diags = append(diags, Diagnostic{
+				Code:     CodeNonRegularEntry,
+				Severity: SeverityWarning,
+				Path:     rel,
+				Message:  "the entry is not a regular file or directory and was not opened, so this result is incomplete",
+			})
+			return nil
+		}
 		allFiles = append(allFiles, rel)
 		if strings.HasSuffix(strings.ToLower(rel), ".md") {
 			markdown = append(markdown, rel)
