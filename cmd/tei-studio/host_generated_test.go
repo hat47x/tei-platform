@@ -30,6 +30,7 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 	want := []string{
 		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
 		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore",
+		"ExecuteDerivedOperation",
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "ObserveXead", "OpenShoDocument",
 		"PlanCommand", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
