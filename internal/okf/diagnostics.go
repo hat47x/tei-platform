@@ -52,6 +52,10 @@ const (
 	CodeReadFailed            = "READ_FAILED"
 	// CodeWalkDepthExceeded は深さ制限での打切り。F0 ではなく Completeness に効く。
 	CodeWalkDepthExceeded = "WALK_DEPTH_EXCEEDED"
+	// 以下も打切り・未読の理由(Warning)。F0 の判定は変えない。
+	CodeWalkEntriesExceeded = "WALK_ENTRIES_EXCEEDED"
+	CodeNonRegularEntry     = "NON_REGULAR_ENTRY"
+	CodeSymlinkNotFollowed  = "SYMLINK_NOT_FOLLOWED"
 )
 
 // F1 observation codes. None of these changes the F0 verdict.
