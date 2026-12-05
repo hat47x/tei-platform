@@ -230,3 +230,58 @@ func TestRunClaimAsyncDryRunSpawnsNothing(t *testing.T) {
 		t.Fatalf("Stdout does not say what would happen: %q", res.Stdout)
 	}
 }
+
+// The Step Code adapter's arguments must be ones the real CLI accepts.
+//
+// Measured with the installed CLI:
+//
+//	step --json --task "x"  -> Error: Unknown options: --json, --task
+//	step --mode json -p "x" -> runs (JSON session output)
+//
+// The adapter built the first shape, so no invocation could ever reach the API.
+// These assertions pin the accepted shape and forbid the rejected flags.
+func TestStepCodeArgsMatchTheRealCLI(t *testing.T) {
+	a := NewStepCodeAdapter(StepCodeConfig{CLI: "step", WorkDir: "/tmp/w", Plan: "p"}, time.Minute)
+	got := a.stepArgs("do the thing", "step-3.7-flash")
+
+	joined := strings.Join(got, " ")
+	for _, forbidden := range []string{"--json", "--task", "--workdir", "--profile"} {
+		for _, arg := range got {
+			if arg == forbidden {
+				t.Fatalf("argument %q is rejected by the real CLI: %v", forbidden, got)
+			}
+		}
+		_ = joined
+	}
+
+	// The accepted flags, and the task last as a positional message.
+	if got[0] != "--mode" || got[1] != "json" || got[2] != "-p" {
+		t.Fatalf("args do not open with --mode json -p: %v", got)
+	}
+	if got[len(got)-1] != "do the thing" {
+		t.Fatalf("the task is not the last positional argument: %v", got)
+	}
+	var sawModel, sawCwd bool
+	for i, arg := range got {
+		switch arg {
+		case "--model":
+			sawModel = i+1 < len(got) && got[i+1] == "step-3.7-flash"
+		case "--cwd":
+			sawCwd = i+1 < len(got) && got[i+1] == "/tmp/w"
+		}
+	}
+	if !sawModel {
+		t.Fatalf("--model with its value missing: %v", got)
+	}
+	if !sawCwd {
+		t.Fatalf("--cwd with its value missing: %v", got)
+	}
+
+	// Without a workdir, no --cwd is emitted.
+	bare := NewStepCodeAdapter(StepCodeConfig{CLI: "step"}, time.Minute)
+	for _, arg := range bare.stepArgs("t", "") {
+		if arg == "--cwd" || arg == "--model" {
+			t.Fatalf("unset options were emitted anyway: %v", bare.stepArgs("t", ""))
+		}
+	}
+}
