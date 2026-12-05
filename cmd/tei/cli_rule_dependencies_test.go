@@ -7,7 +7,6 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -195,13 +194,7 @@ func TestRuleDependencyCLIRejectsPrivateSourcePath(t *testing.T) {
 }
 
 func TestRuleDependencyCLIProcessAndDiscovery(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	run := func(args ...string) (int, string, string) {
 		t.Helper()
 		cmd := exec.Command(binary, args...)

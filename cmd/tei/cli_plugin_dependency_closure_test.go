@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,14 +19,7 @@ import (
 // path that reached each requirement and the guarantee that one run reports every
 // unsatisfied requirement rather than stopping at the first.
 func TestPluginDependencyClosureCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	run := func(expectedCode int, args ...string) ([]byte, []byte) {
 		t.Helper()

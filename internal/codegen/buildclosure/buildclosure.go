@@ -15,6 +15,7 @@
 package buildclosure
 
 import (
+	"bytes"
 	"debug/buildinfo"
 	"fmt"
 	"os"
@@ -42,9 +43,9 @@ type Closure struct {
 	// built in a module the receiving project supplies, so its digest is part
 	// of the closure and not an assumption.
 	Module Module `json:"module"`
-	// Sources are the files the build read, sorted by path, each with the
-	// digest of the bytes it read. This is the generated source set, not every
-	// file the toolchain opened.
+	// Sources are the generated files supplied by the caller whose bytes
+	// matched the build directory at observation time, sorted by path.
+	// This does not enumerate the files the toolchain opened.
 	Sources []Source `json:"sources"`
 	// Requirements are the module requirements the build declared. An empty
 	// list means the module required nothing, which is what a standard-library
@@ -104,7 +105,8 @@ type Options struct {
 	Dir string
 	// Target is the language and package the sources declare.
 	Target record.TargetPin
-	// Sources are the files the build read, relative to Dir.
+	// Sources are the expected generated files, relative to Dir, with the
+	// exact contents the caller provided to the build.
 	Sources []record.FileContent
 	// Toolchain is the toolchain the caller pinned before building.
 	Toolchain Toolchain
@@ -121,9 +123,8 @@ type Options struct {
 //   - the module declares a requirement, because this package does not verify
 //     a module graph's contents and a closure it cannot account for must not
 //     read as complete;
-//   - the sources include a file that is not committed to the closure (a file
-//     the build reads but the caller did not name, or a named file that is
-//     missing);
+//   - a named source is missing or its current bytes differ from what the
+//     caller provided to the build;
 //   - the binary's build info names a different toolchain, platform or module
 //     than the closure records.
 func Observe(opts Options) (Closure, error) {
@@ -147,6 +148,9 @@ func Observe(opts Options) (Closure, error) {
 		content, err := os.ReadFile(filepath.Join(opts.Dir, filepath.FromSlash(file.Path)))
 		if err != nil {
 			return Closure{}, fmt.Errorf("read source %s: %w", file.Path, err)
+		}
+		if !bytes.Equal(content, file.Content) {
+			return Closure{}, fmt.Errorf("source %s differs from the bytes supplied to the build", file.Path)
 		}
 		sources = append(sources, Source{Path: file.Path, SHA256: record.DigestHex(content)})
 	}
