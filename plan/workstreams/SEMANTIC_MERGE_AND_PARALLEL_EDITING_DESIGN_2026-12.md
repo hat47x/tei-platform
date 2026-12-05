@@ -12,7 +12,7 @@
 | 問い | 正本 | 今の状態 |
 | --- | --- | --- |
 | 二つのモデルの**意味上の差**は何か | `threeelement.DiffModels`（`tei three-element diff`） | 動く（読取り専用・合成試験のみ。実Source編集との接続は未実装） |
-| 二つの並行編集を**一緒にできるか** | `threeelement.MergeModels`（`tei three-element merge`） | 動く（合成モデル文書のみ）。**2026-12-06: 提案は依拠した三版を `revisions` として持ち、`threeelement.QualifyMergeProposal` がその版を現在の三文書と照合する（Go API。CLI には未公開）** |
+| 二つの並行編集を**一緒にできるか** | `threeelement.MergeModels`（`tei three-element merge`） | 動く（合成モデル文書のみ）。**2026-12-06: 提案は依拠した三版を `revisions` として持ち、`tei three-element merge-currentness` がその版を現在の三文書と照合する（`current`／`stale`と動いた側）** |
 | ある要素の**変更履歴**は何か | `threeelement.BuildHistory`（`tei three-element history`）と Source Index の版・再照合 | 一部（版の列から識別子ごとの履歴を作る経路は main に実装済み。**履歴の保存・列挙は未実装**） |
 | 誰の編集が**現在の書き込み資格**を持つか | [#4558](https://github.com/hat47x/tei-platform/issues/4558)、`source_accept_lock.go`の協調ロック | 一部（協調するAccept間だけ。協調しないWriterの検出は保証しない）。**2026-12-06: マージ提案の「どの版の上に立つか」判定は `QualifyMergeProposal` として用意した（版が動けば提案は stale と答える。書き込み資格そのものは別問題）** |
 | 複数のAI／人間の**レビュー**をどう集約するか | `threeelement.AggregateReviews`（`tei three-element review-aggregate`）と既存Acceptance | 一部（マージの競合識別子に対する集約は main に実装済み。**誰がレビューできるかの権限と、集約結果の適用は未実装**） |
@@ -61,7 +61,7 @@
 版の話は、正本のSourceの版（三要素分析モデルなら`ModelFingerprint`）と、**編集が依拠した版**の二つに分かれる。今まで目立っていなかったのは後者だった。
 
 - `merge`の応答は`revisions`（`side`・`modelId`・`fingerprint`）を持つ。**提案は自分がどの三版から計算されたかを名指す。** これが無いと、提案を保存した後の読み手は、その提案が今どのファイルの上に立つか、判断する材料が無かった。
-- `threeelement.QualifyMergeProposal(proposal, base, ours, theirs)` は、その記録を現在の三文書と照合し、`current`／`stale`と**動いた側**（`base`／`ours`／`theirs`）を返す。読取専用で、入力も提案も変えない。
+- `threeelement.QualifyMergeProposal(proposal, base, ours, theirs)` は、その記録を現在の三文書と照合し、`current`／`stale`と**動いた側**（`base`／`ours`／`theirs`）を返す。読取専用で、入力も提案も変えない。CLI からは `tei three-element merge-currentness -proposal <merge.json> -base <base.json> -ours <ours.json> -theirs <theirs.json>` で問える（保存した提案は CLI封筒でも素の `MergeResult` でも読める）。
 - 版を記録しない提案は**判定を拒否**する。三版が揃わないまま「動いたと言えない」は、動いた側を当てにいくことになるため。
 - この判定が**言わない**こと（`authorityLimits`に書いてある）：現在であることは受理でも意味受理でもなく、`stale`は解決ではなく「新しい祖先でマージし直す」こと、同一の指紋は同一の構造内容であって同一の意味ではないこと、**版を記録しないWriterはここでは検出できない**こと（#4558の境界）。
 
@@ -75,14 +75,14 @@
 
 ## 5. まだ無いもの（状態）
 
-- **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決、**マージ提案の現在資格を問うCLIサブコマンド**（`QualifyMergeProposal` は Go API のみ）。
+- **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
 - **PRレビュー中**：なし。**変更履歴（[#6785](https://github.com/hat47x/tei-platform/pull/6785)）と複数レビューの集約（[#6807](https://github.com/hat47x/tei-platform/pull/6807)）はどちらも unmerged で closed**で、実装は別の PR で main に入った（`history`: `5db01729a2`、`review-aggregate`: `c604b0cc0b`、`claims`: `f13ca9919a`）。main を基準に読むこと。
 - **試験だけ**：マージ規則・履歴・集約・提案の現在資格（いずれも合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
-- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`QualifyMergeProposal` がその版を現在の三文書と照合する（Go API。CLI には未公開）。**
+- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`tei three-element merge-currentness` が保存した提案の現在資格（`current`／`stale`と動いた側）を答える。**
 
 ## 6. 次の変更
 
-1. **提案の現在資格を CLI に出す**（2026-12-06 に Go API だけ入った）。`tei three-element merge-currentness -proposal <merge.json> -base <base.json> -ours <ours.json> -theirs <theirs.json>` の形が最小で、提案を読んだ側が「今この版の上に立つか」を命令なしで判定できる。CLI に入れるときは自己記述fixture（Function/Data）と`docs/status.md`・`CLI_JSON_OUTPUT_CONTRACT`・設計§35.1の件数を同時に追随させる。
+1. **~~提案の現在資格を CLI に出す~~（2026-12-06 実装）**：`tei three-element merge-currentness -proposal <merge.json> -base <base.json> -ours <ours.json> -theirs <theirs.json>` で、保存した提案が「いまの三文書の上の提案か」を命令なしで判定できる。**残るのは、判定結果を既存のAcceptance／Writer資格へ繋ぐ入口**（書込み権限そのものは別問題）。
 2. マージ結果と集約結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。**注意: `documentdraft`の再照合は構造指紋（`modelFingerprint`）とSourceバイト指紋（`sourceFingerprint`）を見る別物なので、三要素モデル側の指紋と対応づけるときも、単純に「同じ版」と読まない。**
 3. 変更履歴の**保存と列挙**を、既存のSource Index・`documentdraft`の再照合と重複しない一経路として設計する。受理された版だけを履歴にする境界を独立Expectedで固定する。
 4. レビューの**権限**（誰がどのロールで答えられるか）と、**集約結果を既存Acceptanceの入力へ写す**経路を設計する。`ReviewPacket`に新しい欄を足すのではなく、既存の受理の入口へ寄せる。
