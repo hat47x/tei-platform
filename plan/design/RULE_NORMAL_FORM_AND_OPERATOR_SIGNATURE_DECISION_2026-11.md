@@ -1295,8 +1295,9 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 **`partial`（一部しか読めていない）経路**で、既存の実DB試験は全て
 `coverage: complete` の読みだった。
 
-そこで `internal/driver/validationread/rowscope_existential_real_db_test.go` を足した。
-実DBが返した行で、
+そこで `internal/driver/validationread` に二つの試験を足した。
+`rowscope_existential_real_db_test.go`（SQLite の経路）と
+`rowscope_existential_postgres_test.go`（PostgreSQL の経路）が、**同じ行**で
 
 - 証人（witness）が見えたとき、`confirms on some rows` の宣言があれば **partial でも
   成立に決まる**（読めなかった行が何であれ、証人は取り消せない）、
@@ -1305,11 +1306,24 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - complete でも、行が値を持たないなら**その行の理由のまま**（不成立を主張するには
   すべての行に答えを出す必要がある）
 
-ことを確かめる。**`refutes on some rows` 側が既に同じ行で実DBから決められていた
-ので、双対が同じ行で同じ結論になることが観察できる**。
+ことを確かめる。**`refutes on some rows` 側が既に同じ行で決められていたので、双対が
+同じ行で同じ結論になることが観察できる**。
 
-**この試験が効くことを変異で確かめた**：`confirms on some rows` の宣言を外すと、
-証人を見た partial の読みが `undecided: relation-partially-read` になり落ちる。
+**どちらのデータベースでも確かめた理由**：このパッケージは SQL方言ごとに試験が分か
+れていて、同じ行をSQLiteの経路とPostgreSQLの経路が別々に読む。片方で確かめて他方で
+仮定すると、一方の方言でだけ成り立つ答えを両方に広めてしまう。**同じ
+問いを両方のデータベースで観測した**ので、「方言によらず同じ答えになる」ことが
+分かった。
+
+**この試験が効くことを変異で確かめた**：両方の試験について、`confirms on some rows`
+の宣言を外すと、証人を見た partial の読みが `undecided: relation-partially-read` に
+なり落ちる。PostgreSQL 側は実DB（隔離DB `tei_validation_read_e2e`）で同じ変異が落ちる
+ことを確かめた。
+
+**CI への登録**：`.github/workflows/tei-postgres-unrun-suites-ci.yml` に、隔離DB
+`tei_validation_read_e2e` の作成・DSN・空DSNの拒否・`go test -run`・`required=` を足し
+た。**この suite は DSN が無ければ SKIP して終了コード0になる**ので、DSNが空なら
+落とすことを先に確かめている。
 
 **確かめていないこと**：
 - **`partial` のときの4つの ∃ は、実DBの行の**宣言**ごとにはまだ確かめていない。** 上の
