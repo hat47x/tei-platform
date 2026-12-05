@@ -70,6 +70,16 @@ run_step() {
 
 gofmt_clean() {
   local drift
+  # Say which gofmt this is. gofmt is a STANDALONE binary with no --version flag,
+  # so GOTOOLCHAIN does not change it; a local run and a CI run can therefore
+  # differ for the same commit with no visible clue. Only the resolved path is
+  # reported: `go env GOROOT` names the *go* installation, which can be a
+  # different one than the gofmt found on PATH (measured with a 1.26.11 gofmt
+  # symlinked ahead of a 1.27 go), so printing GOROOT would misidentify the
+  # formatter this check actually used. The toolchain directory in the path
+  # carries the version, which is what main #7150 needed.
+  printf 'gofmt: %s\n' \
+    "$(command -v gofmt 2>/dev/null || echo not-found)" >&2
   drift="$(gofmt -l . 2>&1)"
   if [[ -n "$drift" ]]; then
     printf 'gofmt drift in:\n%s\n' "$drift" >&2
