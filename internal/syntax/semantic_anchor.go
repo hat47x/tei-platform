@@ -341,7 +341,7 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 					return nil, err
 				}
 			}
-			next, err := skipSemanticRelationKeys(lx)
+			next, err := semanticRelationKeys(lx, &anchors)
 			if err != nil {
 				return nil, err
 			}
@@ -373,7 +373,22 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 // Subject Anchorを増やさずに読み飛ばす。key対応はrelation自身の複合キーを表す修飾であり、
 // 新しいanchor付きsubjectを導入しないため、attribute/relation/capability/validationと同じ扱いにしない。
 // 呼び出し側はこの関数が返す次のsemantic data memberトークンをそのまま処理へ回す。
-func skipSemanticRelationKeys(lx *Lexer) (Token, error) {
+// semanticRelationKeys walks the key mappings that follow a relation
+// declaration and records both attribute tokens as *usage* anchors.
+//
+// A relation's `key a -> b` names two attributes that are declared elsewhere.
+// The value parser reads them into semantic.Relation.Keys (see
+// parseSemanticRelationKeys); this pass used to read past them with
+// skipSemanticRelationKeys, which discarded both tokens. The Source Index
+// therefore knew where an attribute is declared and where a rule reads it, but
+// not where a relation joins on it — and a rename of either side of the join
+// would have had no use site to update.
+//
+// The two sides are recorded with the same kind and the same role as a
+// validation body's attribute. They are different facts (this is the source of
+// the join, this is its target), and the caller can tell them apart by the
+// surrounding Source, which the anchor's byte range names exactly.
+func semanticRelationKeys(lx *Lexer, anchors *[]SubjectAnchor) (Token, error) {
 	for {
 		t, err := lx.Next()
 		if err != nil {
@@ -382,15 +397,29 @@ func skipSemanticRelationKeys(lx *Lexer) (Token, error) {
 		if t.Kind != TokenIdent || t.Text != "key" {
 			return t, nil
 		}
-		if _, err := expectLexerIdent(lx, "semantic relation key source attribute"); err != nil {
+		sourceTok, err := expectLexerIdent(lx, "semantic relation key source attribute")
+		if err != nil {
 			return Token{}, err
+		}
+		source, err := core.ParseCanonicalID(sourceTok.Text)
+		if err != nil {
+			return Token{}, fmt.Errorf("semantic relation key source %s: %w", sourceTok.Text, err)
 		}
 		if err := expectLexerKind(lx, TokenArrow, "semantic relation key arrow"); err != nil {
 			return Token{}, err
 		}
-		if _, err := expectLexerIdent(lx, "semantic relation key target attribute"); err != nil {
+		targetTok, err := expectLexerIdent(lx, "semantic relation key target attribute")
+		if err != nil {
 			return Token{}, err
 		}
+		target, err := core.ParseCanonicalID(targetTok.Text)
+		if err != nil {
+			return Token{}, fmt.Errorf("semantic relation key target %s: %w", targetTok.Text, err)
+		}
+		*anchors = append(*anchors,
+			SubjectAnchor{Kind: "semantic-attribute", ID: string(source), Anchor: tokenAnchor(sourceTok), Usage: true},
+			SubjectAnchor{Kind: "semantic-attribute", ID: string(target), Anchor: tokenAnchor(targetTok), Usage: true},
+		)
 	}
 }
 
