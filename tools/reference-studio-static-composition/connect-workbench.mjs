@@ -144,6 +144,13 @@ const WORKBENCH_SETTINGS_DELEGATION_CLOSURE = Object.freeze({
   'cmd/tei-studio/assets/client.mjs': 'a5fe8c6d9e2510ba769ed1e5127aa0712637d886',
 });
 
+// Combined required-cell save and settings-delegation sources.
+export const WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD = '9c36492796eff9e35631a9d45439399c1648a727';
+const WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE = Object.freeze({
+  ...WORKBENCH_REQUIRED_SAVE_CLOSURE,
+  'cmd/tei-studio/assets/client.mjs': 'a5fe8c6d9e2510ba769ed1e5127aa0712637d886',
+});
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -245,6 +252,13 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_REQUIRED_SAVE_CLOSURE}),
+  Object.freeze({head: WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD,
+    mainBlob: WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';
