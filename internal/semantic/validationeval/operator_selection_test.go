@@ -696,6 +696,58 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no rows", rows: map[string][]validationeval.RowValueReading{"value": nil}, want: validationeval.TriYes},
 			{name: "an empty string", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Text: textValue("")}}}}, want: validationeval.TriNo},
 		},
+		// The existential duals of the two `text` universals. Each expectation
+		// is the mirror of its universal partner's: the row that refutes the
+		// universal rule witnesses the existential one, and the empty relation
+		// answers the opposite way (decision section 18).
+		"tei.text.some-empty": {
+			{name: "one row's text is empty", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), textCell("\"\"")},
+			}, want: validationeval.TriYes},
+			{name: "every row's text is not empty", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), textCell("\"B-2\"")},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read.
+			{name: "an empty row and a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNotFetched}, textCell("\"\"")},
+			}, want: validationeval.TriYes},
+			// A row that holds no value is not the empty text: it is a value
+			// the author never wrote, so it leaves the answer open.
+			{name: "a row that holds no value", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			// The empty relation holds no witness.
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{"value": nil}, want: validationeval.TriNo},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{}, wantErr: true},
+		},
+		"tei.text.some-different-from": {
+			{name: "one row's texts differ", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-3\""},
+			), want: validationeval.TriYes},
+			{name: "every row's texts are the same", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-2\""},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{semantic.RowCellNotFetched, "\"B-3\""},
+			), want: validationeval.TriMaybe},
+			{name: "a differing row and a row nobody read", rows: textColumns(
+				[2]string{semantic.RowCellNotFetched, "\"A-100\""}, [2]string{"\"B-2\"", "\"B-3\""},
+			), want: validationeval.TriYes},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "other": nil,
+			}, want: validationeval.TriNo},
+			{name: "columns of different lengths", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), textCell("\"B-2\"")},
+				"other": {textCell("\"A-100\"")},
+			}, wantErr: true},
+			{name: "no other input", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\"")},
+			}, wantErr: true},
+		},
 		"tei.text.every-same-as": {
 			{name: "every row's texts are the same", rows: textColumns(
 				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-2\""},
@@ -790,6 +842,52 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "unread pair", rows: anyColumns([2]string{semantic.RowCellNotFetched, "100"}), want: validationeval.TriMaybe},
 			{name: "equal pair refutes despite unread", rows: anyColumns([2]string{semantic.RowCellNotFetched, "100"}, [2]string{"100", "100"}), want: validationeval.TriNo},
 			{name: "unequal column lengths", rows: map[string][]validationeval.RowValueReading{"value": {anyCell("100")}, "other": nil}, wantErr: true},
+		},
+		// The existential duals of the two `any` universals. Each expectation
+		// is the mirror of its universal partner's, and the two must not be
+		// confused: some-same-as is the dual of every-different-from, and
+		// some-different-from is the dual of every-same-as (decision section
+		// 18). A relation where every row's values are the same therefore
+		// satisfies every-same-as, refutes some-different-from, refutes
+		// every-different-from, and has a witness for some-same-as.
+		"tei.any.some-same-as": {
+			{name: "one row's values are the same", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"200", "100"},
+			), want: validationeval.TriYes},
+			{name: "every row's values differ", rows: anyColumns(
+				[2]string{"100", "\"100\""}, [2]string{"200", "100"},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: anyColumns(
+				[2]string{"100", "\"100\""}, [2]string{semantic.RowCellNotFetched, "100"},
+			), want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read.
+			{name: "a same row and a row nobody read", rows: anyColumns(
+				[2]string{semantic.RowCellNotFetched, "100"}, [2]string{"100", "100"},
+			), want: validationeval.TriYes},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "other": nil,
+			}, want: validationeval.TriNo},
+			{name: "no other input", rows: map[string][]validationeval.RowValueReading{
+				"value": {anyCell("100")},
+			}, wantErr: true},
+		},
+		"tei.any.some-different-from": {
+			{name: "one row's values differ", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"200", "100"},
+			), want: validationeval.TriYes},
+			{name: "a number and a text are not the same", rows: anyColumns(
+				[2]string{"100", "\"100\""},
+			), want: validationeval.TriYes},
+			{name: "every row's values are the same", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"\"100\"", "\"100\""},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{semantic.RowCellNotFetched, "200"},
+			), want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "other": nil,
+			}, want: validationeval.TriNo},
 		},
 		"tei.any.every-same-as": {
 			{name: "every row's values are the same", rows: anyColumns(
