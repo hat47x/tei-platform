@@ -407,3 +407,28 @@ tei plugin-version-compatibility -package <パッケージのパス>
 `unknown`は、値は在るが読めなかった場合に限ります。パッケージのバイト列が拒否されれば、版の軸は`unknown`になり`compatible:false`です。
 
 `notEstablished[]`は、この投影が言っていないこと（構築の実行・Source対応・公開・署名・契約の意味適合・採用・実行権限・導入）を毎回列挙します。
+
+
+### 依存が何を連れてくるかを見る
+
+`requires plugin <id> ^<major>` は **IDを名指しする一形式**しかありません（依存宣言の形は [#5877](https://github.com/hat47x/tei-platform/issues/5877) の課題に属する）。そのIDが提供する能力の集合ごと、そのベンダーに結び付きます。`plugin-dependency-coupling`は、**その結び付きの大きさを測れるようにします**。
+
+```bash
+tei plugin-dependency-coupling -package <パッケージのパス> -workspace <作業領域>
+```
+
+結果は`closure`（依存の閉包）と`coupling`（各依存が何を持ち込むか）の**別欄**です。`coupling.rows[]`の各行が、解決された依存1件について次を返します。
+
+| 欄 | 意味 |
+| --- | --- |
+| `plugin` / `version` | 解決された依存（**Resolverが選んだ版**） |
+| `state` | 閉包での状態 |
+| `depth` / `requiredBy` | 直接依存か推移的か、誰が要求したか |
+| `capabilities[]` | **その依存が提供する能力の集合**（`kind id`） |
+| `externalRequirements[]` | その依存が外部に要求するもの |
+
+`capabilityCount`は解決された依存が持ち込む**能力の種類数**です。この数が大きいほど、一つのIDを名指しすることで受け入れる範囲が広いことを示します。
+
+`unresolvedRows[]`は解決できなかった依存です。**版が決まっていない依存について「何を提供するか」を書くと、選ばれなかった定義を説明することになる**ため、`rows[]`とは分けています。未解決の依存は`capabilities[]`を空で返し、`capabilityCount`にも数えません。
+
+**この投影は能力依存の宣言を提案しません。** 宣言言語は今も一形式で、能力依存は未実装です（`coupling.notEstablished[]`の`capability-requirement-declaration`）。この入口がするのは、現在の形が何を縛るかを**測れるようにする**ことだけです。
