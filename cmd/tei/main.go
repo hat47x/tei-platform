@@ -261,6 +261,12 @@ func main() {
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
+	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
+	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
+	okfExpectedRevision := fs.String("expected-bundle-revision", "", "okf-bundle: expected bundle revision; the command fails on mismatch")
+	okfMaxFileBytes := fs.Int64("max-file-bytes", 0, "okf-bundle: per-file byte limit; 0 uses the reader default")
+	okfMaxBundleBytes := fs.Int64("max-bundle-bytes", 0, "okf-bundle: total byte limit; 0 uses the reader default")
+	okfMaxConcepts := fs.Int64("max-concepts", 0, "okf-bundle: concept count limit; 0 uses the reader default")
 	traceScope := fs.String("scope", "", "scope for typed modelref trace projection")
 	// The CLI flag default, `tei commands` and the MCP adapter read these two
 	// values from modelref instead of each keeping a copy (#3605).
@@ -784,6 +790,17 @@ func main() {
 		}
 		return
 	}
+	if command == "okf-bundle" {
+		code, err := okfBundleJSON(os.Stdout, *okfRoot, *okfConcept, *okfExpectedRevision,
+			*workspacePath, *worldPath, *okfMaxFileBytes, *okfMaxBundleBytes, *okfMaxConcepts, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "workspace-files" {
 		code, err := workspaceFilesJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
 		if err != nil {
@@ -987,11 +1004,18 @@ func main() {
 			}
 			os.Exit(code)
 		}
+		// Pass the direction only when the caller named one: the flag's default
+		// is advertised for trace, and graph must tell "both by default" from an
+		// explicit -direction (a degrees count takes none).
+		graphDirectionArg := ""
+		if traceDirection.set {
+			graphDirectionArg = traceDirection.value
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
 			ExtraArgs: fs.NArg(),
-			Operation: *graphOperation, Direction: traceDirection.value,
+			Operation: *graphOperation, Direction: graphDirectionArg,
 			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
 		})
