@@ -26,6 +26,7 @@ var implementationEvidence = map[string]string{
 	"tei.number.within":             "TestACrossSourceAssignmentIsReadByTheEvaluator",
 	"tei.number.every-within":       "TestAnEveryWithinRowRuleIsAnsweredFromPostgres",
 	"tei.number.every-non-negative": "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
+	"tei.number.some-negative":      "TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres",
 	"tei.number.every-non-zero":     "TestAnEveryNonZeroRowRuleIsAnsweredFromPostgres",
 	"tei.number.every-at-most":      "TestAbsentPriceIsReadAsZeroOnTheProductPath",
 	"tei.day.not-before":            "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",

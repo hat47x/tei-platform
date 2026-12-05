@@ -997,3 +997,50 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 **実DBで確かめた。** 既存の `TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows` に、欠如側の二規則（`some-absent` を `confirms on some rows`、`every-absent` を `refutes on some rows` で使う）を足し、同じ隔離PostgreSQLの受注1041・1042・1043 から四つの規則を**同じRead**で判定する。1041（値あり1行・値なし1行）で `some-absent` は成立、1042（全行値なし）でも成立、1043（0行）で不成立——`every-absent` が 1041・1042 で不成立、1043 で成立となるのと対になる。期待は Seed の行から手で決め、実装の出力を読み返していない。
 
 `partial` のときの `some-absent` は合成試験で固定しただけで、実DBでは未実行である（§17.6 と同じ制約）。
+
+
+## 18. 2026年12月5日：量化の束を型ごとに完成させる
+
+- **状態**：実装の第一歩（`internal/semantic/validationeval`・`cmd/tei`）。§17 で確立した四つの量化の組を、`presence` 型の外へ広げ始める。
+- **測った欠落**：出荷済み演算子を型と量化で数えると次の表になる（`operator_selection.go` の `ID:` を数えた実測）。
+
+  | 型 | 単一レコード | ∀（`every-`） | ∃（`some-`） |
+  | --- | --- | --- | --- |
+  | `number` | 5 | 5 | **0** |
+  | `day` | 2 | 2 | **0** |
+  | `text` | 2 | 2 | **0** |
+  | `truth` | 2 | 2 | **0** |
+  | `any` | 2 | 2 | **0** |
+  | `presence` | 2 | 2 | 2 |
+
+  **17個の量化演算子のうち13個が ∀ のみで、∃ は `presence` の2個だけである。** §17.7 で「四つの量化を独立に持つ必要がある」と定めたのに、実装は一つの型でしか満たしていない。これが本節の動機である。
+
+### 18.1 最初の一対：`tei.number.some-negative`
+
+`tei.number.every-non-negative` は ∀x. x ≥ 0 を問う。その双対は ∃x. ¬(x ≥ 0)、すなわち **∃x. x < 0** である。`tei.number.some-negative` をその意味で出荷した。
+
+**双対を取り違えないこと。** 名前に引きずられて `some-non-negative`（∃x. x ≥ 0）を作ると、これは `every-non-negative` の否定ではなく**別の問い**になる。§17.7 で `some-absent` と `some-present` について示したのと同じ罠である。`some-negative` という名前は「∃x. x < 0」を指す。
+
+| 行の状態 | `every-non-negative`（∀x≥0） | `some-negative`（∃x<0） |
+| --- | --- | --- |
+| 負の値 | TriNo（反例） | TriYes（証人） |
+| 非負の値 | TriYes | TriNo（反例） |
+| 値がない | TriMaybe | TriMaybe |
+| 読んでいない | TriMaybe | TriMaybe |
+| 行が無い | TriYes | **TriNo** |
+
+畳み込みは `TriFold(TriNo, TriOr, ...)`。空の関係で TriNo になるのが ∃ の印である。
+
+**`absent as zero` を読まない理由**：`every-non-negative` は `absent as zero` を読む（宣言が `zero` を述べ、規則がそれを名指したときだけ）。0 は非負なので、その読み替えは ∀x≥0 を成立させる側に働く。`some-negative` が同じ読み替えをすると、値のない行が 0 になり、0 は負でないので、**その行が ∃ の反例になる**。作者が書いていない値を規則の側へ持ち込むことになるため、この実装は読み替えを受けない（`Absent` が常に `nil, false`）。
+
+### 18.2 独立Expectedで固定したこと
+
+- `operator_selection_test.go` に6行（証人・全非負・証人と未読・値なし・未読・空の関係）を、行の状態から手で書いた。
+- **実PostgreSQL**：`TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres` に ∃ の規則を足し、受注1050（10, 0, 2.5）と 1051（10, -0.01）を**同じRead**で判定する。1050 で `every-non-negative` は成立・`some-negative` は不成立、1051 で逆になる。期待は Seed の行から手で決め、CLI の出力を読み返していない。`tei validate` が演算子の例と実装を照合するところも通している。
+
+### 18.3 確かめていないこと
+
+- **`partial` のときの `some-negative` は実DBで確かめていない。** 実DB試験は `coverage: complete` の読みである。`partial` 経路は合成試験で固定しただけで「試験だけ」にあたる。
+- **残る4型（`day`・`text`・`truth`・`any`）の ∃ は未実装である。** 同じ型の ∀ 演算子それぞれについて双対を決める必要があり、名前の取り違え（`some-non-X` と `some-X`）を一つずつ判断しなければならない。
+- **∃ の規則を使う参照Workspaceの規則は置いていない。** 既存の `tei view` 出力の期待が変わるため、試験専用のWorkspaceで確かめた。
+- 演算子の連言・選言を DSL で書けるようにするかは、まだ判断していない（§18 の範囲外）。
