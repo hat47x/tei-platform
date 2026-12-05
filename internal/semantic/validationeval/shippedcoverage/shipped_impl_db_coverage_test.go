@@ -51,6 +51,8 @@ var implementationEvidence = map[string]string{
 	"tei.any.different-from":        "TestTypedValuePredicatesReadRealPostgres",
 	"tei.any.every-same-as":         "TestARowScopedTypedTextRuleDecidesRealPostgresRows",
 	"tei.any.every-different-from":  "TestTypedValuePredicatesReadRealPostgres",
+	"tei.any.some-same-as":          "TestAnyExistentialDualsDecideRealPostgresRows",
+	"tei.any.some-different-from":   "TestAnyExistentialDualsDecideRealPostgresRows",
 	"tei.presence.is-present":       "TestARowScopedPresenceRuleDecidesRealPostgresRows",
 	"tei.presence.is-absent":        "TestPresenceAbsencePredicatesReadRealPostgres",
 	"tei.presence.every-present":    "TestARowScopedPresenceRuleDecidesRealPostgresRows",

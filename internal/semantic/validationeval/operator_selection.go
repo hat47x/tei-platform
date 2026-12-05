@@ -1318,6 +1318,27 @@ func BuiltinImplementations() []NamedImplementation {
 			ValueRows: everyAnyDifferent,
 		},
 		{
+			// tei.any.some-same-as decides "some row's value is exactly the
+			// other value". It is the existential dual of
+			// every-different-from (∀x. x != other): the dual is
+			// ∃x. x = other.
+			//
+			// It is NOT "some row's value differs" — that is
+			// tei.any.some-different-from, the dual of every-same-as. The
+			// two answer different questions (decision section 17.7).
+			ID:        "tei.any.some-same-as",
+			Input:     semantic.OperatorInputAny,
+			ValueRows: someAnySame,
+		},
+		{
+			// tei.any.some-different-from decides "some row's value differs
+			// from the other value". It is the existential dual of
+			// every-same-as (∀x. x = other): the dual is ∃x. x != other.
+			ID:        "tei.any.some-different-from",
+			Input:     semantic.OperatorInputAny,
+			ValueRows: someAnyDifferent,
+		},
+		{
 			// tei.any.same-as decides "the value holds exactly the other
 			// value", for inputs declared `any`. A value of an `any` input
 			// keeps the type it was read as, so the comparison reads the kind
