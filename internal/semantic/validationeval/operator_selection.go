@@ -604,6 +604,213 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.number.some-zero decides "some row's value is zero". It is
+			// the existential dual of every-non-zero, which states
+			// ∀x. x != 0: the dual is ∃x. ¬(x != 0), that is ∃x. x = 0.
+			//
+			// It is NOT "some row's value is not zero" (that would be
+			// ∃x. x != 0, which is a different question; decision section
+			// 17.7). The name says which question it answers: zero is the
+			// witness.
+			//
+			// A row whose value is zero is the witness and answers TriYes; a
+			// row whose value is not zero is a counterexample and answers
+			// TriNo. A row that holds no value or was not read answers
+			// TriMaybe, so the row's own reason is reported unless a witness
+			// was seen. The empty relation refutes "some row is zero".
+			ID:    "tei.number.some-zero",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-zero reads an input named \"value\"; the rule supplied no value input")
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("some-zero reads row %d as present without a value", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					row := values[index]
+					switch {
+					case row.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case row.Value.Sign() == 0:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+			// A declaration may state how an absent value is read.
+			// `absent as zero` would turn a row the author never wrote into
+			// the witness itself, so this implementation reads no mapping.
+			Absent: func(mapping string) (*big.Rat, bool) { return nil, false },
+		},
+		{
+			// tei.number.some-below decides "some row's value is below its
+			// floor". It is the existential dual of every-at-least, which
+			// states ∀x. x >= floor: the dual is ∃x. ¬(x >= floor), that is
+			// ∃x. x < floor.
+			//
+			// It is NOT "some row's value is at least its floor". The name
+			// says which question it answers, and the inequality turns over.
+			//
+			// A row whose value is below its floor is the witness and answers
+			// TriYes; a row on or above its floor is a counterexample and
+			// answers TriNo. A row that holds no value or was not read
+			// answers TriMaybe. The empty relation refutes "some row is
+			// below".
+			ID:    "tei.number.some-below",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-below reads an input named \"value\"; the rule supplied no value input")
+				}
+				floors, ok := rows["floor"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-below reads an input named \"floor\"; the rule supplied no floor input")
+				}
+				if len(values) != len(floors) {
+					return TriMaybe, fmt.Errorf("some-below reads %d value rows and %d floor rows; both are columns of the same rows", len(values), len(floors))
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("some-below reads row %d as present without a value", index)
+					}
+					if floors[index].State == ValuePresent && floors[index].Value == nil {
+						return TriMaybe, fmt.Errorf("some-below reads row %d as present without a floor", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					value, floor := values[index], floors[index]
+					switch {
+					case value.State != ValuePresent || floor.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case value.Value.Cmp(floor.Value) < 0:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+			Absent: func(mapping string) (*big.Rat, bool) { return nil, false },
+		},
+		{
+			// tei.number.some-above decides "some row's value is above its
+			// limit". It is the existential dual of every-at-most, which
+			// states ∀x. x <= limit: the dual is ∃x. ¬(x <= limit), that is
+			// ∃x. x > limit.
+			//
+			// A row whose value is above its limit is the witness and answers
+			// TriYes; a row on or below its limit is a counterexample. The
+			// empty relation refutes "some row is above".
+			ID:    "tei.number.some-above",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-above reads an input named \"value\"; the rule supplied no value input")
+				}
+				limits, ok := rows["limit"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-above reads an input named \"limit\"; the rule supplied no limit input")
+				}
+				if len(values) != len(limits) {
+					return TriMaybe, fmt.Errorf("some-above reads %d value rows and %d limit rows; both are columns of the same rows", len(values), len(limits))
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("some-above reads row %d as present without a value", index)
+					}
+					if limits[index].State == ValuePresent && limits[index].Value == nil {
+						return TriMaybe, fmt.Errorf("some-above reads row %d as present without a limit", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					value, limit := values[index], limits[index]
+					switch {
+					case value.State != ValuePresent || limit.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case value.Value.Cmp(limit.Value) > 0:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+			Absent: func(mapping string) (*big.Rat, bool) { return nil, false },
+		},
+		{
+			// tei.number.some-outside decides "some row's value is outside
+			// its range". It is the existential dual of every-within, which
+			// states ∀x. low <= x <= high: the dual is
+			// ∃x. ¬(low <= x <= high), that is ∃x. x < low or x > high.
+			//
+			// The bounds run in one direction: a value outside the closed
+			// range is the witness. A low above its high is the same wrong
+			// range specification every-within refuses, so it is reported as
+			// an error before any row is compared rather than turned into a
+			// decided answer.
+			ID:    "tei.number.some-outside",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-outside reads an input named \"value\"; the rule supplied no value input")
+				}
+				lows, ok := rows["low"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-outside reads an input named \"low\"; the rule supplied no low input")
+				}
+				highs, ok := rows["high"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-outside reads an input named \"high\"; the rule supplied no high input")
+				}
+				if len(values) != len(lows) || len(values) != len(highs) {
+					return TriMaybe, fmt.Errorf("some-outside reads %d value rows, %d low rows and %d high rows; all are columns of the same rows",
+						len(values), len(lows), len(highs))
+				}
+				for index := range values {
+					for name, column := range map[string][]NumberReading{"value": values, "low": lows, "high": highs} {
+						if column[index].State == ValuePresent && column[index].Value == nil {
+							return TriMaybe, fmt.Errorf("some-outside reads row %d as present without a %s", index, name)
+						}
+					}
+				}
+				for index := range values {
+					if lows[index].State != ValuePresent || highs[index].State != ValuePresent {
+						continue
+					}
+					if lows[index].Value.Cmp(highs[index].Value) > 0 {
+						return TriMaybe, fmt.Errorf("some-outside: row %d states low (%s) above high (%s); the range specification is wrong",
+							index, lows[index].Value.RatString(), highs[index].Value.RatString())
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					value, low, high := values[index], lows[index], highs[index]
+					switch {
+					case value.State != ValuePresent || low.State != ValuePresent || high.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case value.Value.Cmp(low.Value) < 0 || value.Value.Cmp(high.Value) > 0:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+			Absent: func(mapping string) (*big.Rat, bool) { return nil, false },
+		},
+		{
 			// tei.day.not-before decides "the value's day is not before the
 			// deadline's day". Both inputs are calendar days, and a day is
 			// read as a day: the reader reports which day each attribute
