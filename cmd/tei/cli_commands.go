@@ -43,6 +43,7 @@ var acceptedCommands = []string{
 	"deployment-status",
 	"external-candidates",
 	"external-contract",
+	"event-envelope",
 	"desired-schema",
 	"graph",
 	"grants",
@@ -378,6 +379,15 @@ func helpText(fs *flag.FlagSet, command string) string {
 		if command == "external-candidates" {
 			var args externalCandidatesCLIArgs
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
+			return out.String()
+		}
+		if command == "event-envelope" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
 			return out.String()
 		}
 		if command == "self-build" {
