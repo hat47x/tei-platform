@@ -19,6 +19,8 @@ type authoringBinding struct {
 	SourcePath           string   `json:"sourcePath"`
 	SourceFingerprint    string   `json:"sourceFingerprint"`
 	ModelRevision        string   `json:"modelRevision"`
+	SnapshotFingerprint  string   `json:"snapshotFingerprint"`
+	ManifestFingerprint  string   `json:"manifestFingerprint"`
 	RequiredAttributeIDs []string `json:"requiredAttributeIds"`
 	InputContractDigest  string   `json:"inputContractDigest"`
 }
@@ -208,8 +210,14 @@ func bindAuthoringData(root, dataID string, contractRaw []byte) ([]byte, *author
 	if err != nil {
 		return nil, nil, err
 	}
+	worldFP, indexFP, err := operations.WorkspaceProjectionFingerprints(loaded.World, index)
+	if err != nil {
+		return nil, nil, fmt.Errorf("fingerprint authoring Workspace: %w", err)
+	}
 	return effective, &authoringBinding{
-		DataID: dataID, SourcePath: sourcePath, SourceFingerprint: sourceFingerprint,
+		SnapshotFingerprint: operations.InspectionSnapshotFingerprint(worldFP, indexFP),
+		ManifestFingerprint: loaded.ManifestIdentity().SHA256,
+		DataID:              dataID, SourcePath: sourcePath, SourceFingerprint: sourceFingerprint,
 		ModelRevision: sourceindex.ModelRevision(index), RequiredAttributeIDs: requiredIDs,
 		InputContractDigest: digest(contractRaw),
 	}, nil
