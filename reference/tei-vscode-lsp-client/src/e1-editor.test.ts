@@ -1,15 +1,18 @@
-// In-editor check: does the diagnostic an LSP client receives actually appear
-// in VS Code's own diagnostics collection?
+// In-editor checks: does what the TEI language server answers actually reach
+// the editor's own state?
 //
-// This runs *inside* the VS Code extension host (launched by
-// `@vscode/test-electron` from run-in-editor.mjs), so it can ask the editor
-// itself what it holds. The previous checks stopped at "the server answered"
-// and "the extension activated"; neither proves the editor rendered anything.
+// These run *inside* the VS Code extension host (launched by
+// `@vscode/test-electron` from run-in-editor.mjs). Earlier checks stopped at
+// "the server answered over stdio" and "the extension activated"; neither shows
+// the editor holds anything. These ask the editor itself.
 //
-// What this proves: a `.tei` file opened in the real editor ends up with the
-// diagnostic the TEI server produced, at the range the server reported.
-// What it does NOT prove: that a human-facing squiggle was painted (that needs
-// a screenshot) or that the file is sound (the input has a deliberate error).
+// Two capabilities are checked, because they exercise different paths:
+//   - diagnostics: the server pushes them, the editor stores them;
+//   - definition:  the editor asks the server, and must get a real location back.
+//
+// What these do NOT prove: that a human-facing rendering was painted (that
+// needs a screenshot), or that the Workspace is sound (the input has a
+// deliberate parse error).
 
 import * as assert from "node:assert/strict";
 import * as path from "node:path";
@@ -41,15 +44,19 @@ export async function run(): Promise<void> {
 
   // The folder is opened by the launcher's launchArgs, not here: calling
   // `vscode.openFolder` from inside the test reloads the window and the
-  // extension host restarts, which drops the running test. The launcher passes
-  // the folder as a positional argument, which is what a user does.
-  const target = vscode.Uri.file(path.join(workspace, "semantic", "order.tei"));
+  // extension host restarts, which drops the running test.
+  const target = vscode.Uri.file(path.join(workspace, "semantic", "sales", "order.tei"));
+  const validation = vscode.Uri.file(path.join(workspace, "semantic", "sales", "validation.tei"));
 
   const document = await vscode.workspace.openTextDocument(target);
   await vscode.window.showTextDocument(document);
+  // Opening the validation file is what makes the server publish the warning
+  // about the undeclared physical unique constraint. The Workspace stays
+  // loadable, so the definition check below has a Source Index to answer from.
+  await vscode.workspace.openTextDocument(validation);
 
   // Report what the editor thinks before waiting, so a failure says *where* it
-  // stopped instead of only that no diagnostic arrived.
+  // stopped instead of only that nothing arrived.
   const teiExtension = vscode.extensions.getExtension("hat47x.tei-readonly-lsp");
   const config = vscode.workspace.getConfiguration("tei");
   console.log(
@@ -57,56 +64,87 @@ export async function run(): Promise<void> {
       `active=${teiExtension ? teiExtension.isActive : "n/a"} ` +
       `folders=${vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath).join(",") ?? "none"} ` +
       `languageId=${document.languageId} ` +
-      `serverPath=${String(config.get("lsp.serverPath"))} ` +
-      `workspace=${String(config.get("lsp.workspace"))}`,
+      `serverPath=${String(config.get("lsp.serverPath"))}`,
   );
   if (String(config.get("lsp.serverPath")) === "" || String(config.get("lsp.workspace")) === "") {
     throw new Error(
       "the TEI settings did not reach the extension: tei.lsp.serverPath and tei.lsp.workspace are empty. " +
-        "The launcher must write them where this editor reads them (see .vscode/settings.json in the folder, " +
-        "or TEI_E1_SERVER / TEI_E1_WORKSPACE env vars consumed by the extension).",
+        "The launcher must write them where this editor reads them (.vscode/settings.json in the opened folder).",
     );
   }
   if (teiExtension && !teiExtension.isActive) {
-    try {
-      await teiExtension.activate();
-      console.log("E1-EDITOR-INFO activated the extension explicitly");
-    } catch (error) {
-      console.log(`E1-EDITOR-INFO activate() threw: ${String(error)}`);
-    }
+    await teiExtension.activate();
+    console.log("E1-EDITOR-INFO activated the extension explicitly");
   }
 
-  // The language server is started by the extension's activate(). Give it time
-  // to initialise, receive didOpen, validate the Workspace and publish.
-  const diagnostics = await waitForDiagnostics(target, 90_000);
-
+  // ---- 1. diagnostics: server pushes, editor stores ----------------------
+  const diagnostics = await waitForDiagnostics(validation, 90_000);
   assert.ok(
     diagnostics.length > 0,
     `VS Code holds no diagnostics for ${target.fsPath}; the server's answer did not reach the editor`,
   );
-
   const codes = diagnostics.map((d) => String(d.code ?? ""));
   assert.ok(
-    codes.some((code) => code.includes("PARSE_ERROR")),
-    `expected a PARSE_ERROR diagnostic, got ${JSON.stringify(codes)}`,
+    codes.some((code) => code.includes("RULE_PHYSICAL_ENFORCEMENT_UNDECLARED")),
+    `expected the undeclared physical enforcement warning, got ${JSON.stringify(codes)}`,
   );
-
-  const diagnostic = diagnostics.find((d) => String(d.code ?? "").includes("PARSE_ERROR"))!;
-  // The server reports a byte-based range; the editor stores 0-based lines and
-  // the range it received. The check is that a real range arrived, not that a
-  // particular column is right (that is covered by the adapter's own tests).
-  assert.ok(
-    diagnostic.range.start.line >= 0,
-    `the diagnostic has no usable range: ${JSON.stringify(diagnostic.range)}`,
-  );
+  const diagnostic = diagnostics.find(
+    (d) => String(d.code ?? "").includes("RULE_PHYSICAL_ENFORCEMENT_UNDECLARED"),
+  )!;
   assert.ok(
     diagnostic.range.end.line >= diagnostic.range.start.line,
     `the diagnostic range is inverted: ${JSON.stringify(diagnostic.range)}`,
   );
-
   console.log(
     `E1-EDITOR-PASS diagnostics=${diagnostics.length} code=${String(diagnostic.code)} ` +
       `range=${diagnostic.range.start.line}:${diagnostic.range.start.character}-` +
       `${diagnostic.range.end.line}:${diagnostic.range.end.character}`,
+  );
+
+  // ---- 2. definition: editor asks, server must answer with a location ----
+  //
+  // This is the navigation half. `vscode.executeDefinitionProvider` goes
+  // through the same language client the user's "Go to Definition" uses, so a
+  // result here means the editor can navigate, not merely that the server
+  // would answer if asked directly.
+  //
+  // The probe position is the `sales.order` declaration in order.tei, found by
+  // searching the document for its text rather than hard-coding a line: the
+  // fixture may gain or lose a line above it without breaking the check.
+  const orderLine = document
+    .getText()
+    .split("\n")
+    .findIndex((line) => line.trim().startsWith("data Order"));
+  assert.ok(orderLine >= 0, "the fixture no longer declares `data Order`; the check cannot probe it");
+  const orderColumn = document.lineAt(orderLine).text.indexOf("Order");
+  assert.ok(orderColumn >= 0, "`data Order` has no identifier to probe");
+
+  const definitions = await vscode.commands.executeCommand<vscode.Location[]>(
+    "vscode.executeDefinitionProvider",
+    target,
+    new vscode.Position(orderLine, orderColumn),
+  );
+  assert.ok(
+    definitions && definitions.length > 0,
+    `the editor got no definition for sales.order at ${orderLine}:${orderColumn}; ` +
+      `the definition provider did not answer through the editor`,
+  );
+  const definition = definitions[0];
+  assert.equal(
+    definition.uri.fsPath,
+    target.fsPath,
+    `the definition points at another file: ${definition.uri.fsPath}`,
+  );
+  // `sales.order` is declared by `data Order`, so the location must cover the
+  // identifier on that same line, not an unrelated place in the file.
+  assert.equal(
+    definition.range.start.line,
+    orderLine,
+    `the definition points at line ${definition.range.start.line}, but the declaration is on ${orderLine}`,
+  );
+  console.log(
+    `E1-EDITOR-PASS definition=${definition.uri.fsPath}:` +
+      `${definition.range.start.line}:${definition.range.start.character}-` +
+      `${definition.range.end.line}:${definition.range.end.character}`,
   );
 }
