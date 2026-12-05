@@ -136,7 +136,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		emit(map[string]any{"role": *role, "model": m.ID, "harness": m.Harness, "priority": m.Priority})
+		emit(modelReport(*role, m, cfg, *harness))
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", command)
 		os.Exit(2)
@@ -197,5 +197,30 @@ func sanitizeResult(r *dispatch.RunResult) map[string]any {
 		"stdout":       r.Stdout,
 		"stderr":       r.Stderr,
 		"errorMessage": r.ErrorMessage,
+	}
+}
+
+// modelReport is the JSON the `model` command prints.
+//
+// -harness names the RUNNER, not a different model: report the harness that
+// claim/run would actually use, falling back to the config's default and then to
+// the model's own harness. Printing the model's harness unconditionally made the
+// flag silently ineffective for the one command an operator uses to learn which
+// harness will execute the task, while claim/run honoured it through
+// buildHarness. Both values are reported so the difference stays visible.
+func modelReport(role string, m *dispatch.Model, cfg dispatch.Config, harnessOverride string) map[string]any {
+	harnessForRun := strings.TrimSpace(strings.ToLower(harnessOverride))
+	if harnessForRun == "" {
+		harnessForRun = strings.TrimSpace(strings.ToLower(cfg.Harness.DefaultHarness))
+	}
+	if harnessForRun == "" {
+		harnessForRun = m.Harness
+	}
+	return map[string]any{
+		"role":         role,
+		"model":        m.ID,
+		"harness":      harnessForRun,
+		"modelHarness": m.Harness,
+		"priority":     m.Priority,
 	}
 }
