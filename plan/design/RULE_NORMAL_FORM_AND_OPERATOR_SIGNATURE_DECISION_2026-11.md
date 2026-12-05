@@ -1108,3 +1108,77 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
 - `some-before` は**実DBで動かしていない**。実DB試験に足したのは `some-after` だけで、`some-before` は合成試験のみ（「試験だけ」）。理由は、既存の実DB試験が `not-after` の形（cutoff 側）で組まれており、`some-before` を同じ試行に混ぜると Workspace と規則が二倍になり、この変更の範囲を超えるため。次に `not-before` 側の実DB試験を足すときに一緒に確かめる。
 - 残る2型（`text`・`any`）の ∃ と、`number` の残り4双対は未実装。
+
+
+### 18.6 2026年12月5日：`text` 型の量化を完成させる
+
+`text` 型も ∀ を2つ（`every-non-empty`・`every-same-as`）持ちながら ∃ を持っていなかった。`number`・`truth`・`day` と同じ欠落であり、**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.text.every-non-empty` | ∀x. x ≠ "" | `some-empty` |
+| `tei.text.every-same-as` | ∀x. x = other | `some-different-from` |
+| `tei.text.some-empty`（新） | ∃x. x = "" | `every-non-empty` |
+| `tei.text.some-different-from`（新） | ∃x. x ≠ other | `every-same-as` |
+
+**双対の取り違え（五度目）**：`every-non-empty`（x ≠ ""）の否定は ∃x. x = "" であり、`some-non-empty`（∃x. x ≠ ""）ではない。`every-same-as`（x = other）の否定は ∃x. x ≠ other であり、`some-same-as` ではない。§17.7・§18.1・§18.4・§18.5 と同じ罠である。「some-」に置き換えるだけでは双対にならない。
+
+**`some-different-from` は per-row で比較する。** `every-same-as` と同じく、各行の `value` を**その行の** `other` と比べる。隣の行の `other` と比べる実装にすると、列の対応が崩れたときに誤った答えを出す。試験にも per-row 比較を固定する行を置いた。
+
+**`absent` を読まない理由**：`every-same-as` は `empty` の読み替えを読むが、`some-empty` が同じ読み替えをすると値のない行が空文字になり、**その行が「空の行がある」の証人になってしまう**。作者が書いていない値を規則の側へ持ち込むことになるので、∃ 側は読み替えを受け取らない。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-empty` 7行・`some-different-from` 7行。空の関係で `TriNo`、未読で `TriMaybe`、証人と未読の混在、列長不一致と入力欠落のエラーを含む。
+- **実PostgreSQL**：`TestTextExistentialDualsDecideRealPostgresRows` を新設。`code_text`・`expected_code` の2列を持つ `public.order_lines` に4受注を入れる。
+
+  | 受注 | code_text | expected_code | `some-empty` | `some-different-from` |
+  | --- | --- | --- | --- | --- |
+  | 1070 | A-100, "" | A-100, A-100 | satisfied | satisfied |
+  | 1071 | A-100, A-100 | A-100, A-100 | not-satisfied | satisfied |
+  | 1072 | B-200, C-300 | A-100, A-100 | not-satisfied | satisfied |
+  | 1073 | 0行 | — | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**CI 登録で踏んだ検査**：`paths` に足したファイルを未追跡のままにすると `TestEveryWorkflowPathFilterMatchesATrackedFile` が FAIL する（「paths が何にも一致しない workflow は起動しない」）。`git add` した後に PASS することを確かめた。この検査は前ゴールでも別の登録漏れを捕まえており、workflow を触る変更では必ず通すべきものである。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残る型は `any` のみ（∃未実装）、加えて `number` の残り4双対（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）。
+- `some-different-from` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.7 2026年12月5日：`any` 型の量化を完成させる
+
+`any` 型も ∀ を2つ（`every-same-as`・`every-different-from`）持ちながら ∃ を持っていなかった。`number`・`truth`・`day`・`text` と同じ欠落であり、**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.any.every-same-as` | ∀x. x = other | `some-different-from` |
+| `tei.any.every-different-from` | ∀x. x ≠ other | `some-same-as` |
+| `tei.any.some-same-as`（新） | ∃x. x = other | `every-different-from` |
+| `tei.any.some-different-from`（新） | ∃x. x ≠ other | `every-same-as` |
+
+**双対の対応が入れ替わる（六度目）**：`some-same-as` は `every-different-from` の双対であり、`every-same-as` の双対ではない。`some-different-from` は `every-same-as` の双対であり、`every-different-from` の双対ではない。§17.7・§18.1・§18.4・§18.5・§18.6 と同じ罠である。**「some-」に付ける語を反転させるだけでは双対にならない。**
+
+**per-row 比較と共通の比較関数**：各行の `value` を**その行の** `other` と比べる（`every-same-as`／`every-different-from` と同じ）。共通の畳み込み `someAnyComparison` を1つ置き、`wantSame` だけを変えて2つの双対を作る。**同じ比較関数 `sameAnyOperatorValue` を使うので、等値の意味が ∀ 側と ∃ 側で食い違わない**——これは `any` 型で特に重要である。`any` の値は読まれた型を保つので、数値 `100` とテキスト `"100"` は等しくない。この区別が証人・反例の両方で効くことを試験で固定した。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-same-as` 6行・`some-different-from` 5行。`any` の型の違いが効くこと、空の関係で `TriNo`、未読で `TriMaybe`、証人と未読の混在を含む。
+- **実PostgreSQL**：`TestAnyExistentialDualsDecideRealPostgresRows` を新設。
+
+  | 受注 | code_text | `some-same-as` | `some-different-from` |
+  | --- | --- | --- | --- |
+  | 1080 | A-100, A-100 | satisfied | not-satisfied |
+  | 1081 | A-100, B-200 | satisfied | satisfied |
+  | 1082 | B-200, C-300 | not-satisfied | satisfied |
+  | 1083 | 0行 | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**CI 登録で踏んだ検査（二度目）**：`paths` に足したファイルを未追跡のままにすると `TestEveryWorkflowPathFilterMatchesATrackedFile` が FAIL する。前節と同じく `git add` した後に PASS することを確かめた。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残るは **`number` の残り4双対**（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）のみ。これを埋めれば初期ターゲット「量化の束の完成」が達成される。
+- `some-same-as` を使う参照Workspaceの規則は置いていない。

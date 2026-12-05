@@ -67,6 +67,74 @@ func everyAnyDifferent(rows map[string][]RowValueReading) (Tri, error) {
 	return answer, nil
 }
 
+// someAnySame decides "some row's value is exactly the other value", the
+// existential dual of every-different-from (decision section 18).
+//
+// every-different-from states ∀x. x != other, so its dual is
+// ∃x. ¬(x != other), that is ∃x. x = other. It is NOT
+// "some row's value differs" — that is someAnyDifferent, the dual of
+// every-same-as, and the two answer different questions.
+//
+// A row whose two values are the same is the witness and answers TriYes; a
+// row whose values differ is a counterexample and answers TriNo. A row whose
+// values were not read answers TriMaybe, so the row's own reason is reported
+// unless a witness was seen. The empty relation refutes "some row is the
+// same".
+func someAnySame(rows map[string][]RowValueReading) (Tri, error) {
+	return someAnyComparison(rows, true)
+}
+
+// someAnyDifferent decides "some row's value differs from the other value",
+// the existential dual of every-same-as.
+//
+// every-same-as states ∀x. x = other, so its dual is ∃x. ¬(x = other), that
+// is ∃x. x != other.
+//
+// A row whose two values differ is the witness and answers TriYes; a row
+// whose values are the same is a counterexample and answers TriNo. A row
+// whose values were not read answers TriMaybe. The empty relation refutes
+// "some row differs".
+func someAnyDifferent(rows map[string][]RowValueReading) (Tri, error) {
+	return someAnyComparison(rows, false)
+}
+
+// someAnyComparison is the shared fold of both existential duals. wantSame
+// states which answer the witness is: the same value or a different one.
+//
+// The two duals must ask the question per row rather than across rows: a row's
+// value is compared with that row's other value, exactly as the universal
+// forms do, so a column whose rows were reordered cannot pair values that do
+// not belong together.
+func someAnyComparison(rows map[string][]RowValueReading, wantSame bool) (Tri, error) {
+	values, hasValues := rows["value"]
+	others, hasOthers := rows["other"]
+	if !hasValues || !hasOthers || len(values) != len(others) {
+		return TriMaybe, fmt.Errorf("some-same-as and some-different-from require value and other columns of the same length")
+	}
+	answers := make([]Tri, 0, len(values))
+	for i, value := range values {
+		other := others[i]
+		if (value.State == ValuePresent && value.Value.Kind() != semantic.OperatorInputAny) ||
+			(other.State == ValuePresent && other.Value.Kind() != semantic.OperatorInputAny) {
+			return TriMaybe, fmt.Errorf("some-same-as and some-different-from received an invalid value in row %d", i)
+		}
+		if value.State != ValuePresent || other.State != ValuePresent {
+			answers = append(answers, TriMaybe)
+			continue
+		}
+		same, err := sameAnyOperatorValue(value.Value, other.Value)
+		if err != nil {
+			return TriMaybe, err
+		}
+		if same == wantSame {
+			answers = append(answers, TriYes)
+			continue
+		}
+		answers = append(answers, TriNo)
+	}
+	return TriFold(TriNo, TriOr, answers), nil
+}
+
 // sameAnyOperatorValue compares two values of an `any` input as the values they
 // were read as, so a number and a text that spell the same characters are
 // different values and are never the same. It is the comparison both the one
