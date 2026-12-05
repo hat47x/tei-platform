@@ -128,7 +128,13 @@ func okfBundleJSON(
 		}
 		if selected == nil {
 			// The caller asked for one concept and there is none: an argument
-			// problem, not an empty success.
+			// problem, not an empty success. When the read was partial the
+			// concept may exist but be unread, so say that instead of "absent".
+			if !bundle.Completeness.Complete {
+				return resultInvalidArgument(out, command, fmt.Sprintf(
+					"okf-bundle: concept %q was not found, but the read was incomplete (%d reason(s)), so it may exist unread; run without -concept to see completeness.reasons",
+					conceptID, len(bundle.Completeness.Reasons)))
+			}
 			return resultInvalidArgument(out, command, fmt.Sprintf("okf-bundle: no concept %q in this bundle", conceptID))
 		}
 		value.Concept = selected
