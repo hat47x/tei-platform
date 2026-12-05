@@ -297,6 +297,15 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 			m.BusinessElements = []BusinessElement{{ID: "b1", Name: "B1", Role: "not-a-role"}}
 			return m
 		}},
+		{"CROSS_REF_KIND_CONTRADICTS_ENDPOINTS", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.FunctionElements = []FunctionElement{{ID: "f1", Name: "F1", Description: "a function"}}
+			m.DataElements = []DataElement{{ID: "d1", Name: "D1"}}
+			// function -> data endpoints, but the Kind claims business -> function.
+			m.CrossReferences = []CrossReference{{ID: "x1", Kind: "business-to-function",
+				FromKind: "function", FromID: "f1", ToKind: "data", ToID: "d1"}}
+			return m
+		}},
 		{"MANUAL_ACTIVITY_NAMES_FUNCTIONS", func() ThreeElementModel {
 			m := NewThreeElementModel("probe", "Probe")
 			m.FunctionElements = []FunctionElement{{ID: "f1", Name: "F1", Description: "a function"}}
