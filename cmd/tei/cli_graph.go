@@ -199,6 +199,13 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	if err != nil {
 		return resultInvalidArgument(out, graphCommandName, err.Error())
 	}
+	// A degree is the count of edges in and out of a subject. It has no
+	// direction to narrow by, so naming one is refused rather than echoed
+	// back as if the count had been directional.
+	if GraphOperation(args.Operation) == GraphOperationDegrees && args.Direction != "" {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph -graph-op degrees counts both directions and takes no -direction")
+	}
 	if args.Depth < 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -depth")
 	}
@@ -261,7 +268,7 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	switch operation {
 	case GraphOperationDegrees:
 		report.Result = adjacency.Degrees()
-		report.From, report.To = "", ""
+		report.From, report.To, report.Direction = "", "", ""
 	case GraphOperationNeighborhood:
 		subgraph, err := adjacency.Neighborhood([]modelref.Key{fromKey}, direction, args.Depth)
 		if err != nil {

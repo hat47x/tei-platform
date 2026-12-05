@@ -806,6 +806,110 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.day.some-before decides "some row's day is before its
+			// deadline". It is the existential dual of every-not-before,
+			// which states ∀x. x >= deadline: the dual is ∃x. ¬(x >= deadline),
+			// that is ∃x. x < deadline.
+			//
+			// It is NOT "some row's day is not before its deadline" (that
+			// would be ∃x. x >= deadline, a different question with a
+			// different answer; decision section 17.7).
+			//
+			// A row whose day is before its deadline is the witness and
+			// answers TriYes; a row on or after its deadline is a
+			// counterexample and answers TriNo. A row that holds no day or was
+			// not read answers TriMaybe, so the row's own reason is reported
+			// unless a witness was seen. The empty relation refutes "some row
+			// is before its deadline".
+			ID:    "tei.day.some-before",
+			Input: semantic.OperatorInputDate,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-before reads an input named \"value\"; the rule supplied no value input")
+				}
+				deadlines, ok := rows["deadline"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-before reads an input named \"deadline\"; the rule supplied no deadline input")
+				}
+				if len(values) != len(deadlines) {
+					return TriMaybe, fmt.Errorf("some-before reads %d value rows and %d deadline rows; both are columns of the same rows", len(values), len(deadlines))
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("some-before reads row %d as present without a day", index)
+					}
+					if deadlines[index].State == ValuePresent && deadlines[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("some-before reads row %d as present without a deadline day", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					value, deadline := values[index], deadlines[index]
+					switch {
+					case value.State != ValuePresent || deadline.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case value.Value.Date.Compare(*deadline.Value.Date) < 0:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
+		{
+			// tei.day.some-after decides "some row's day is after its cutoff".
+			// It is the existential dual of every-not-after, which states
+			// ∀x. x <= cutoff: the dual is ∃x. ¬(x <= cutoff), that is
+			// ∃x. x > cutoff.
+			//
+			// It is NOT "some row's day is not after its cutoff". The name
+			// says which question it answers.
+			//
+			// A row whose day is after its cutoff is the witness and answers
+			// TriYes; a row on or before its cutoff is a counterexample and
+			// answers TriNo. A row that holds no day or was not read answers
+			// TriMaybe. The empty relation refutes "some row is after its
+			// cutoff".
+			ID:    "tei.day.some-after",
+			Input: semantic.OperatorInputDate,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-after reads an input named \"value\"; the rule supplied no value input")
+				}
+				cutoffs, ok := rows["cutoff"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-after reads an input named \"cutoff\"; the rule supplied no cutoff input")
+				}
+				if len(values) != len(cutoffs) {
+					return TriMaybe, fmt.Errorf("some-after reads %d value rows and %d cutoff rows; both are columns of the same rows", len(values), len(cutoffs))
+				}
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("some-after reads row %d as present without a day", index)
+					}
+					if cutoffs[index].State == ValuePresent && cutoffs[index].Value.Kind() != semantic.OperatorInputDate {
+						return TriMaybe, fmt.Errorf("some-after reads row %d as present without a cutoff day", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					value, cutoff := values[index], cutoffs[index]
+					switch {
+					case value.State != ValuePresent || cutoff.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case value.Value.Date.Compare(*cutoff.Value.Date) > 0:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
+		{
 			ID:    "tei.text.non-empty",
 			Input: semantic.OperatorInputText,
 			Values: func(values map[string]semantic.OperatorValue) (bool, error) {
