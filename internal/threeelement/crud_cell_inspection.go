@@ -24,6 +24,9 @@ type CRUDCellInspection struct {
 	Row                 CRUDTable            `json:"row"`
 	Facts               []CRUDFactOccurrence `json:"facts"`
 	SourceQualification string               `json:"sourceQualification"`
+	// Presence is model-local and says nothing about Source or write authority.
+	FunctionPresent bool `json:"functionPresent"`
+	DataPresent     bool `json:"dataPresent"`
 }
 
 // InspectCRUDCellAtSnapshot performs the first consumer-side join against one
@@ -94,5 +97,7 @@ func InspectCRUDCellAtSnapshot(model ThreeElementModel, expectedFingerprint, fun
 		Row:                 *row,
 		Facts:               facts,
 		SourceQualification: "model-local-only",
+		FunctionPresent:     functionCount == 1,
+		DataPresent:         dataCount == 1,
 	}, nil
 }
