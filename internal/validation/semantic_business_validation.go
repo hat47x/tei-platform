@@ -80,6 +80,57 @@ func subjectAttributeTypeIssue(input semantic.OperatorInput, attrType core.Canon
 	return ""
 }
 
+// semanticValidationSignature is the meaning a rule states, as a value two
+// rules can be compared by. Two rules with the same signature check the same
+// thing, so the second is redundant.
+//
+// The operator is part of the signature because an operator rule's meaning is
+// the operator, and two different operators over the same attribute are two
+// different checks. The relation and group-by are part of it because a rule
+// over one relation's rows says nothing about another relation's.
+//
+// A rule whose kind or attribute is missing has no signature: it is already
+// reported as malformed, and comparing it with another malformed rule would
+// produce a second diagnostic about the same defect.
+func semanticValidationSignature(rule semantic.Validation) string {
+	if rule.Kind == "" || rule.Kind == semantic.ValidationRelationUnique && rule.Relation == "" {
+		return ""
+	}
+	if rule.Attribute == "" && rule.Kind != semantic.ValidationNoOverlap {
+		return ""
+	}
+	return strings.Join([]string{
+		string(rule.Kind),
+		string(rule.Attribute),
+		string(rule.Compared),
+		string(rule.Relation),
+		string(rule.GroupBy),
+		string(rule.Operator),
+	}, "\x1f")
+}
+
+// semanticValidationSignatureTail is the part of a signature a reader needs to
+// see to tell two rules apart, written for the diagnostic message.
+func semanticValidationSignatureTail(rule semantic.Validation) string {
+	var parts []string
+	if rule.Compared != "" {
+		parts = append(parts, "compared with "+string(rule.Compared))
+	}
+	if rule.Relation != "" {
+		parts = append(parts, "per "+string(rule.Relation))
+	}
+	if rule.GroupBy != "" {
+		parts = append(parts, "grouped by "+string(rule.GroupBy))
+	}
+	if rule.Operator != "" {
+		parts = append(parts, "operator "+string(rule.Operator))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
 // validateSemanticBusinessValidationsは、Semanticに置かれた業務Validationが
 // 既存のData / Attribute / Relationと矛盾していないかを検査する。
 // 業務ruleの評価そのものはここでは行わず、authoringされた意味の参照整合性だけを扱う。
@@ -577,6 +628,9 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 	}
 
 	seenValidationIDs := map[core.CanonicalID]core.CanonicalID{}
+	// seenValidationSignatures maps the meaning a rule states to the first rule
+	// that stated it, so a second statement of the same thing is reported.
+	seenValidationSignatures := map[string]core.CanonicalID{}
 	for _, ns := range w.Semantics {
 		for _, rule := range ns.Validations {
 			ruleSubject := subject.Subject{Kind: "semantic-validation", ID: string(rule.ID)}
@@ -602,6 +656,35 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					rule.ID,
 					prior,
 				))
+			}
+
+			// Two rules with different IDs can state the same thing: the same
+			// kind over the same attribute and the same compared attribute. The
+			// second one adds nothing to the meaning, and a reader cannot tell
+			// which of the two a later change is meant to edit.
+			//
+			// The signature is the kind plus the attributes the kind reads. It
+			// is not the rule's ID (that is the check above) and not the
+			// operator (two operators with the same ID cannot exist). The
+			// relation and group-by are included because a unique rule over one
+			// relation says nothing about another relation's rows.
+			signature := semanticValidationSignature(rule)
+			if signature != "" {
+				if prior, exists := seenValidationSignatures[signature]; exists && prior != rule.ID {
+					out = append(out, errFor(
+						ruleSubject,
+						"REDUNDANT_SEMANTIC_VALIDATION",
+						"semantic validation %s states the same thing as %s: kind %q over attribute %s%s; "+
+							"one of the two can be removed without changing what is checked",
+						rule.ID,
+						prior,
+						rule.Kind,
+						rule.Attribute,
+						semanticValidationSignatureTail(rule),
+					))
+				} else if !exists {
+					seenValidationSignatures[signature] = rule.ID
+				}
 			}
 
 			if !strings.HasPrefix(string(rule.ID), string(ns.ID)+".") {
