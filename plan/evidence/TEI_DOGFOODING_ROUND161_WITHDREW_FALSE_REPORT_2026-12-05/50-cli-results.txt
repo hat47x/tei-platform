@@ -1,0 +1,36 @@
+main beec07f94
+
+Attempted #7082 (validate -json emits `diagnostics: []` on failure). Implemented
+omitempty on WorkspaceValidationReport.Diagnostics plus a nil failure path.
+
+Measured as intended:
+  failure: top keys ['error','ok','schemaVersion']; diagnostics present: False
+  success: diagnostics present: True len=4
+
+Three EXISTING tests failed:
+  --- FAIL: TestValidateWorkspaceJSONValid
+  --- FAIL: TestValidateWorkspaceJSONLoadFailure
+  --- FAIL: TestValidateWorkspaceJSONFingerprintsChangeWithContent
+      cli_validation_test.go:22: invalid CLI result: {... Diagnostics:[] ...}
+
+cli_validation_test.go:19 pins `report.Diagnostics == nil` as a failure, from
+e57ab2be7 ("feat(cli): add bounded read-only discovery and JSON validation
+contract (#1155)").
+
+Then read the contract, plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md:95:
+
+  "validate -json の失敗JSONは diagnostics を常に空配列として持ち、
+   error.code と error.message のみで種別を伝える。"
+
+and :155:
+
+  | キーは在り値が null | omitempty が無く nil | ValidationReport.diagnostics
+    ("diagnostics": null) | 欄は在るが値が無い（空集合） |
+
+So the shipped behaviour IS the contract. My report was wrong.
+
+Reverted with git checkout; worktree clean; the three tests pass again
+(ok tei/cmd/tei 0.079s). Commented the reason on #7082 and closed it.
+
+#7007 (three-element validate null arrays) is a different contract: crud_gaps.go:17
+states "Gaps is never null", and PR #7120 follows that rule. Unaffected.
