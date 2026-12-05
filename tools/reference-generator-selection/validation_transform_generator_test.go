@@ -349,7 +349,7 @@ func TestTransformCandidateBindsGeneratorSourceDigest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if receipt.Passed || len(receipt.Candidates) != 1 || !strings.Contains(receipt.Candidates[0].RejectReason, "generation file verification failed") {
+		if receipt.Passed || len(receipt.Candidates) != 1 || !strings.Contains(receipt.Candidates[0].RejectReason, "transform verification failed") {
 			t.Fatalf("tampered Generator Source was not rejected: %+v", receipt)
 		}
 		if err := VerifyTransformCandidate(candidateDir, p.workspace, p.contract); err == nil {
@@ -357,7 +357,7 @@ func TestTransformCandidateBindsGeneratorSourceDigest(t *testing.T) {
 		}
 	})
 
-	t.Run("Target artifact edited with matching digests is caught only by re-evaluation", func(t *testing.T) {
+	t.Run("Target artifact edited after generation is rejected", func(t *testing.T) {
 		mainPath := filepath.Join(candidateDir, "main.go")
 		original, err := os.ReadFile(mainPath)
 		if err != nil {
@@ -471,4 +471,45 @@ func TestVerifyTransformCandidateBindsTheEvaluationInputs(t *testing.T) {
 			t.Fatalf("re-evaluation accepted a different input with matching declared digest: %v", err)
 		}
 	})
+}
+
+func TestSelectionReplaysTransformBeforeQualifyingTarget(t *testing.T) {
+	p := validationTestPaths(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "go-positive")
+	manifest := generateValidationCandidate(t, p, "go-positive", dir)
+	targetPath := filepath.Join(dir, manifest.Source)
+	target, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This comment leaves every fixture result the same but changes what
+	// the manifest claims was emitted by the recorded Generator Source.
+	target = append(target, []byte("\n// A comment added after generation.\n")...)
+	manifest.SourceDigest = digest(target)
+	manifest.Generation.OutputDigest = manifest.SourceDigest
+	if err := os.WriteFile(targetPath, target, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifestRaw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "candidate.json"), manifestRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	receipt, err := Select(context.Background(), p.workspace, p.contract, p.fixtures, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(receipt.Candidates) != 1 {
+		t.Fatalf("got %d candidates, want one", len(receipt.Candidates))
+	}
+	if receipt.Passed || !strings.Contains(receipt.Candidates[0].RejectReason, "candidate source does not match") {
+		t.Fatalf("selection passed=%v, reject reason=%q", receipt.Passed, receipt.Candidates[0].RejectReason)
+	}
+	if len(receipt.Candidates[0].Results) != 0 {
+		t.Fatal("selection executed fixtures before verifying Transform provenance")
+	}
 }
