@@ -81,6 +81,8 @@ var selfModelTypes = map[string]any{
 	// The proposal's version record is reachable under `merge` too: it says
 	// which three versions the proposal was computed from.
 	"MergeProposalRevision": threeelement.MergeProposalRevision{},
+	// The currentness verdict is reachable under `merge-currentness`.
+	"MergeProposalCurrentness": threeelement.MergeProposalCurrentness{},
 	// The review-aggregation response types are reachable under `review-aggregate`.
 	"ReviewAggregation": threeelement.ReviewAggregation{},
 	"IdentityReview":    threeelement.IdentityReview{},

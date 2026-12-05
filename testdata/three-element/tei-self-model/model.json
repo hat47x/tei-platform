@@ -1915,6 +1915,49 @@
       ]
     },
     {
+      "id": "mergeProposalCurrentness",
+      "name": "Merge proposal currentness",
+      "description": "MergeProposalCurrentness: whether a saved merge proposal still stands on the versions it was computed from. Recorded and Observed are the three sides as the proposal saw them and as they are now; MovedSides names the sides that moved.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "recorded",
+          "name": "Recorded versions",
+          "type": "list"
+        },
+        {
+          "id": "observed",
+          "name": "Observed versions",
+          "type": "list"
+        },
+        {
+          "id": "movedSides",
+          "name": "Moved sides",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "status"
+      ]
+    },
+    {
       "id": "mergeConflict",
       "name": "Merge conflict",
       "description": "MergeConflict: one identity the merge refused to resolve. Kind names the disagreement, Base/Ours/Theirs summarize the three values, and Detail states what was not decided.",
@@ -2542,6 +2585,26 @@
       ]
     },
     {
+      "id": "mergeCurrentness",
+      "name": "three-element merge-currentness",
+      "type": "cli-subcommand",
+      "description": "Says whether a saved merge proposal still stands on the three versions it was computed from.",
+      "operations": [
+        {
+          "dataId": "mergeProposalCurrentness",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        }
+      ]
+    },
+    {
       "id": "reviewAggregate",
       "name": "three-element review-aggregate",
       "type": "cli-subcommand",
@@ -2728,6 +2791,7 @@
             "crossReference",
             "diff",
             "merge",
+            "mergeCurrentness",
             "claims",
             "reviewAggregate",
             "reaIntake",
