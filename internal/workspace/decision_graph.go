@@ -127,9 +127,17 @@ func decisionCycles(edges []DecisionDependencyEdge) [][]core.CanonicalID {
 	}
 	sort.Slice(decisions, func(i, j int) bool { return decisions[i] < decisions[j] })
 
+	// Only the decisions a cycle is reachable from are walked. A graph with no
+	// cycle is answered without walking a path per decision, so a Workspace
+	// with many decisions in a row does not cost more as it grows.
+	canReachCycle := decisionsReachingACycle(edges)
+
 	var cycles [][]core.CanonicalID
 	reported := map[string]bool{}
 	for _, start := range decisions {
+		if !canReachCycle[start] {
+			continue
+		}
 		var path []core.CanonicalID
 		onPath := map[core.CanonicalID]bool{}
 		var visit func(core.CanonicalID)
@@ -153,6 +161,9 @@ func decisionCycles(edges []DecisionDependencyEdge) [][]core.CanonicalID {
 			onPath[current] = true
 			path = append(path, current)
 			for _, following := range next[current] {
+				if !canReachCycle[following] {
+					continue
+				}
 				visit(following)
 			}
 			path = path[:len(path)-1]
@@ -161,6 +172,138 @@ func decisionCycles(edges []DecisionDependencyEdge) [][]core.CanonicalID {
 		visit(start)
 	}
 	return cycles
+}
+
+// decisionsReachingACycle names the decisions from which a cycle is reachable.
+//
+// The decisions that are on a cycle are the ones in a group of two or more
+// that reach each other, and a decision that reaches itself. The decisions
+// that can reach such a decision are the ones a cycle is reachable from.
+//
+// The groups are found in two passes over the edges and the reachability in
+// one more, so the answer costs time proportional to the edges rather than to
+// the number of paths through them.
+func decisionsReachingACycle(edges []DecisionDependencyEdge) map[core.CanonicalID]bool {
+	forward := map[core.CanonicalID][]core.CanonicalID{}
+	backward := map[core.CanonicalID][]core.CanonicalID{}
+	nodes := map[core.CanonicalID]bool{}
+	for _, edge := range edges {
+		forward[edge.From] = append(forward[edge.From], edge.To)
+		backward[edge.To] = append(backward[edge.To], edge.From)
+		nodes[edge.From] = true
+		nodes[edge.To] = true
+	}
+
+	onCycle := map[core.CanonicalID]bool{}
+	for _, group := range decisionGroups(forward, backward, nodes) {
+		if len(group) > 1 {
+			for _, id := range group {
+				onCycle[id] = true
+			}
+			continue
+		}
+		for _, following := range forward[group[0]] {
+			if following == group[0] {
+				onCycle[group[0]] = true
+			}
+		}
+	}
+
+	canReach := map[core.CanonicalID]bool{}
+	queue := make([]core.CanonicalID, 0, len(onCycle))
+	for id := range onCycle {
+		canReach[id] = true
+		queue = append(queue, id)
+	}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, previous := range backward[current] {
+			if canReach[previous] {
+				continue
+			}
+			canReach[previous] = true
+			queue = append(queue, previous)
+		}
+	}
+	return canReach
+}
+
+// decisionGroups partitions the decisions into the groups that reach each
+// other: two decisions are in one group when each can be reached from the
+// other. A decision that reaches no decision is a group of one.
+//
+// The groups are found in two passes over the edges: one that records the
+// order the decisions finish in, and one that walks the edges backwards in
+// that order. The order the groups come out in does not matter to the
+// question asked here, so the decisions are visited in a fixed order to keep
+// the answer the same for the same edges.
+func decisionGroups(
+	forward map[core.CanonicalID][]core.CanonicalID,
+	backward map[core.CanonicalID][]core.CanonicalID,
+	nodes map[core.CanonicalID]bool,
+) [][]core.CanonicalID {
+	ordered := make([]core.CanonicalID, 0, len(nodes))
+	for id := range nodes {
+		ordered = append(ordered, id)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
+
+	// The order the decisions finish in.
+	type frame struct {
+		id   core.CanonicalID
+		next int
+	}
+	var finished []core.CanonicalID
+	visited := map[core.CanonicalID]bool{}
+	for _, start := range ordered {
+		if visited[start] {
+			continue
+		}
+		visited[start] = true
+		stack := []frame{{id: start}}
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			if top.next < len(forward[top.id]) {
+				following := forward[top.id][top.next]
+				top.next++
+				if !visited[following] {
+					visited[following] = true
+					stack = append(stack, frame{id: following})
+				}
+				continue
+			}
+			finished = append(finished, top.id)
+			stack = stack[:len(stack)-1]
+		}
+	}
+
+	// The groups, walking the edges backwards from the last decision to finish.
+	var groups [][]core.CanonicalID
+	assigned := map[core.CanonicalID]bool{}
+	for i := len(finished) - 1; i >= 0; i-- {
+		start := finished[i]
+		if assigned[start] {
+			continue
+		}
+		assigned[start] = true
+		group := []core.CanonicalID{}
+		stack := []core.CanonicalID{start}
+		for len(stack) > 0 {
+			current := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			group = append(group, current)
+			for _, previous := range backward[current] {
+				if assigned[previous] {
+					continue
+				}
+				assigned[previous] = true
+				stack = append(stack, previous)
+			}
+		}
+		groups = append(groups, group)
+	}
+	return groups
 }
 
 // cycleKey names a cycle the same way whichever decision it starts at: the
