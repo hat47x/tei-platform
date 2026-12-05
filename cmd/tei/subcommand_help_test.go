@@ -20,15 +20,11 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -60,36 +56,10 @@ func readMainGo() (string, error) {
 	return string(raw), nil
 }
 
-// buildProbeCLI builds the CLI once per test binary and returns its path. `go
-// build -o <path>` appends ".exe" on Windows when <path> has no extension, so the
-// name carries the suffix there; without it exec reports "file not found".
-var probeCLIOnce sync.Once
-var probeCLIPath string
-var probeCLIErr error
-
+// buildProbeCLI returns the CLI built once per test binary (kept for its callers).
 func buildProbeCLI(t *testing.T) string {
 	t.Helper()
-	probeCLIOnce.Do(func() {
-		name := "tei-probe"
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		dir, err := os.MkdirTemp("", "tei-probe")
-		if err != nil {
-			probeCLIErr = err
-			return
-		}
-		probeCLIPath = filepath.Join(dir, name)
-		build := exec.Command("go", "build", "-o", probeCLIPath, ".")
-		build.Dir = "."
-		if out, err := build.CombinedOutput(); err != nil {
-			probeCLIErr = fmt.Errorf("build failed: %w\n%s", err, out)
-		}
-	})
-	if probeCLIErr != nil {
-		t.Fatal(probeCLIErr)
-	}
-	return probeCLIPath
+	return sharedCLIBinary(t)
 }
 
 // TestEverySubcommandAnswersHelp builds the CLI and asks every dispatched

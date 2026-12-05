@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,7 +17,7 @@ import (
 // The expected flag names are written from the flags the command actually
 // parses, not from the help text.
 func TestDesiredSchemaHelpNamesItsOwnFlags(t *testing.T) {
-	binary := buildCLIForHelpTest(t)
+	binary := sharedCLIBinary(t)
 	out, err := exec.Command(binary, "desired-schema", "-h").CombinedOutput()
 	// -h exits non-zero through flag.ExitOnError, which is fine: the text is
 	// what this test reads.
@@ -49,7 +48,7 @@ func TestDesiredSchemaHelpNamesItsOwnFlags(t *testing.T) {
 // The command still works after stating its flags, so the help change did not
 // alter what it accepts.
 func TestDesiredSchemaStillWorksAfterStatingItsFlags(t *testing.T) {
-	binary := buildCLIForHelpTest(t)
+	binary := sharedCLIBinary(t)
 	root := filepath.Join("..", "..", "reference", "workspace")
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(binary, "desired-schema", "-workspace", root,
@@ -62,17 +61,4 @@ func TestDesiredSchemaStillWorksAfterStatingItsFlags(t *testing.T) {
 	if !strings.Contains(stdout.String(), "CREATE TABLE") {
 		t.Fatalf("-format sql did not print statements: %s", stdout.String())
 	}
-}
-
-func buildCLIForHelpTest(t *testing.T) string {
-	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
-	return binary
 }
