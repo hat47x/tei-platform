@@ -9,8 +9,8 @@ import (
 	"tei/internal/semantic/validationeval"
 )
 
-// The partial-read policy has two duals, and only one of them was decided on
-// rows a real database produced.
+// The partial-read policy has two duals, and only one of them was decided over
+// the rows a database produced.
 //
 // `refutes on some rows` says a seen counterexample settles the rule whatever
 // else was not read; `confirms on some rows` says a seen witness does. They are
@@ -18,8 +18,8 @@ import (
 // refutation (TriNo) and for `some row holds` it is the witness (TriYes), so the
 // policy that settles one settles the other.
 //
-// The universal side is decided from real rows in the test beside this one. The
-// existential side was decided only in synthetic tests, so the claim that the
+// The universal side is decided over those rows in the test beside this one.
+// The existential side was decided only in synthetic tests, so the claim that the
 // two are duals was never observed on the same rows.
 //
 // The rows are the same membership rows:
@@ -32,7 +32,13 @@ import (
 // limit 0, the rows '1' and '0.5' are above it, so a witness was read and the
 // answer is TriYes.
 //
-// The expectations are decided from the seed rows, not from the run.
+// The expectations are decided from the seeded rows, not from the run.
+//
+// **Which database this reaches.** `membershipExecutor` is the SQLite path (see
+// sqlite_path_test.go), so this test decides the question over rows a real
+// SQLite database returned, not over PostgreSQL rows. The PostgreSQL path has
+// its own file and its own answer for the same rows; the dual claim is observed
+// on both, separately, rather than on one and assumed for the other.
 func allocationSomeAbove(limit *big.Rat) validationeval.OperatorImplementation {
 	return validationeval.OperatorImplementation{
 		Operator: "organization.some_above_limit",
@@ -103,7 +109,7 @@ func someRelationAnswer(t *testing.T, detail *validationread.Detail, limit *big.
 
 // A witness that was read settles the rule whatever else was not read, and the
 // same rows without a witness cannot be settled by a partly read relation.
-func TestAnExistentialRowRuleIsDecidedFromRealRowsUnderPartialRead(t *testing.T) {
+func TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead(t *testing.T) {
 	executor := membershipExecutor(t)
 
 	// The first page of D1: the rows '1', '0.5', '0' and null, but the read
