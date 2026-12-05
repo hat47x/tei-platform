@@ -61,13 +61,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go vet ./tools/reference-order-confirm-slice
+          go vet ./tools/reference-order-confirm-slice ./research/tei-numbering-declaration-probe-2026-11
+          go test -count=1 ./research/tei-numbering-declaration-probe-2026-11
           go test -count=1 -v ./tools/reference-order-confirm-slice | tee "$RUNNER_TEMP/go-test.log"
           ! grep -q -- '--- SKIP' "$RUNNER_TEMP/go-test.log"
           for name in TestRealPostgresConfirmUsesTheOneBusinessDate TestRealPostgresYearlyResetFollowsTheBusinessDate \
                       TestRealPostgresExhaustionIsABusinessRejection TestRealPostgresNotAllowedRollsTheCounterBackWithTheOrder \
                       TestRealPostgresAllowedLeavesTheDeclaredGap TestRealPostgresConcurrentConfirmsWaitOnTheCounterRow \
-                      TestRealPostgresCLIProjection                       TestRealPostgresBatchTargetSetIsFixedOnce TestRealPostgresBatchRejectionReachesTheDeclaredUnit                       TestRealPostgresBatchAllowedGapsSurviveAWholeRollback TestRealPostgresBatchStopsAtATechnicalFailure                       TestRealPostgresBatchUnknownCommitMustBeLookedUp TestRealPostgresBatchCLIProjection; do
+                      TestRealPostgresCLIProjection \
+                      TestRealPostgresBatchTargetSetIsFixedOnce TestRealPostgresBatchRejectionReachesTheDeclaredUnit \
+                      TestRealPostgresBatchAllowedGapsSurviveAWholeRollback TestRealPostgresBatchStopsAtATechnicalFailure \
+                      TestRealPostgresBatchUnknownCommitMustBeLookedUp TestRealPostgresBatchCLIProjection; do
             grep -q -- "--- PASS: $name " "$RUNNER_TEMP/go-test.log"
           done
       - name: 別processのCLIで確定・二度目の拒否・入力不備・読取り
