@@ -360,3 +360,36 @@ func TestRequestPRReviewRecordsTheHeadSHA(t *testing.T) {
 		t.Fatalf("PRNumber = %v, want 42", after.PRNumber)
 	}
 }
+
+// The DSH adapter's arguments must be ones the real CLI accepts.
+//
+// Measured:
+//
+//	dsh --profile headless --json --task "x"       -> unknown option '--task'
+//	dsh --profile headless --json --model foo "x"  -> unknown option '--model'
+//	dsh --profile headless --json "x"              -> runs, emits JSON events
+//
+// The adapter built the first shape, and DSH is the harness that ships enabled in
+// config.example.json, so the default worker could not start at all.
+func TestDSHArgsMatchTheRealCLI(t *testing.T) {
+	a := NewDSHAdapter("headless", "dsh", true, time.Minute)
+	got := a.dshArgs("do the thing")
+
+	for _, arg := range got {
+		if arg == "--task" || arg == "--model" {
+			t.Fatalf("argument %q is rejected by the real CLI: %v", arg, got)
+		}
+	}
+	if len(got) < 3 || got[0] != "--profile" || got[1] != "headless" || got[2] != "--json" {
+		t.Fatalf("args do not open with --profile <name> --json: %v", got)
+	}
+	if got[len(got)-1] != "do the thing" {
+		t.Fatalf("the task is not the last positional argument: %v", got)
+	}
+	// No model flag may be invented: the profile chooses the model.
+	for _, arg := range got {
+		if arg == "--model" {
+			t.Fatal("--model is not a dsh option")
+		}
+	}
+}
