@@ -268,25 +268,36 @@ func dialogueProjections(channel DialogueChannel) []ChannelProjection {
 		Name:    "tei operation-form -operation " + channel.Operation,
 		Support: dialogueChannelDerived,
 	}
-	// The CLI route for an operation that still has a source is the existing
+	// The CLI route for an operation that needs a capability is the existing
 	// `view -pattern -command` form, whose -input names are the CAPABILITY's
 	// parameter names. A derived operation ID is not accepted by that command:
 	// measured on reference/model-driven-pattern, `view -command
 	// roster.create.school.class` fails and `-input request=...` names the
 	// capability parameter, not the attribute. So the CLI projection names the
-	// capability when there is one, and says plainly that the derived operation
-	// has no CLI route of its own.
+	// capability when there is one, and says plainly that the derived write has
+	// no CLI route of its own.
+	//
+	// A READ is different, and the difference is measured: `tei view -pattern
+	// roster.class_roster` answers from the granted datasource without any
+	// capability, because a read resolves a pattern or a Database Contract Query
+	// directly. Refusing a read here would claim a limitation the CLI does not
+	// have — the reference workspace has 25 derived operations and only 3 of
+	// them need a capability.
 	cli := ChannelProjection{
 		Channel: dialogueChannelCLI,
 		Name:    channel.Operation,
 		Support: dialogueChannelDerived,
 	}
-	if channel.Binding != "" {
+	switch {
+	case channel.Binding != "":
 		cli.Name = "tei view -command " + channel.Binding + " -input <parameter>=<value>"
 		cli.Reason = "the -input names are the capability's parameter names, not the slot names; the operation ID is a derivation, and the CLI runs the capability"
-	} else {
+	case !isWriteKind(channel.Kind):
+		cli.Name = "tei view -pattern <pattern> -format json"
+		cli.Reason = "a read runs through the existing view route, which needs no capability; which pattern reads this Data is the caller's choice"
+	default:
 		cli.Support = dialogueChannelUnsupported
-		cli.Reason = "the derived operation names no capability, so no channel can execute it yet; the CLI runs capabilities rather than derived operation IDs"
+		cli.Reason = "the derived write names no capability, so no channel can execute it yet; the CLI runs capabilities rather than derived operation IDs"
 	}
 	httpAPI := ChannelProjection{
 		Channel: dialogueChannelHTTPAPI,
