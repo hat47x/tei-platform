@@ -25,15 +25,13 @@ import (
 //
 // What the graph does NOT contain today, and why:
 //
-//   - No decision-to-decision edge. A decision table's condition columns name
-//     inputs of its operator; neither the operator signature nor the mark names
-//     another decision. A cycle claim would need a way to write that reference,
-//     and inventing one here would be a second meaning surface. The analysis
-//     therefore reports no cycle, and says so: no cycle is a consequence of the
-//     syntax, not a proof that no decision depends on another.
 //   - No rule edge. A rule and a decision may speak about the same record, but
 //     neither declares the other. Whether they agree is a question for an
 //     evaluation that reads data, not for the graph of the tables.
+//
+// A decision-to-decision edge is not one of these: the mark writes it
+// (`after <operator>`), so the graph carries it as an edge and reports the
+// chains that come back to their start as cycles.
 
 // DecisionGraphNodeKind is what one node of the decision graph is.
 type DecisionGraphNodeKind string
@@ -198,14 +196,17 @@ func DecisionGraphFindings(graph DecisionGraph) []DecisionFinding {
 	// questions this analysis cannot answer.
 	for _, cycle := range graph.Cycles {
 		names := make([]string, 0, len(cycle))
+		decisions := make([]core.CanonicalID, 0, len(cycle))
 		for _, decision := range cycle {
 			names = append(names, string(decision))
+			decisions = append(decisions, decision)
 		}
 		findings = append(findings, DecisionFinding{
 			Kind: DecisionFindingUnproved,
 			Message: fmt.Sprintf(
 				"the decisions wait for each other: %s; a decision in a cycle cannot be decided from the tables alone",
 				strings.Join(names, " -> ")),
+			Decisions: decisions,
 		})
 	}
 	kinds := map[string]map[semantic.OperatorInput][]DecisionGraphNode{}
@@ -245,16 +246,19 @@ func DecisionGraphFindings(graph DecisionGraph) []DecisionFinding {
 		})
 		parts := make([]string, 0, len(entries))
 		var ranges []sourceindex.Range
-		var decisions []string
+		named := make([]core.CanonicalID, 0, len(entries))
 		for _, entry := range entries {
 			parts = append(parts, fmt.Sprintf("%s reads %s as %s", entry.node.Decision, name, entry.kind))
 			ranges = append(ranges, entry.node.At)
-			decisions = append(decisions, string(entry.node.Decision))
+			named = append(named, entry.node.Decision)
 		}
 		findings = append(findings, DecisionFinding{
 			Kind:    DecisionFindingUnproved,
 			Message: fmt.Sprintf("the decisions do not agree on the kind of input %q: %s; one name would carry two different values", name, strings.Join(parts, ", ")),
 			Ranges:  ranges,
+			// The decisions are named in the order the entries are sorted by,
+			// so the first one is the same for two Loads of the same tables.
+			Decisions: named,
 		})
 	}
 	return findings
