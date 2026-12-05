@@ -26,8 +26,9 @@ const (
 	maxScanDepth = 64
 )
 
-// maxWalkEntries bounds how many directory entries (any kind) one walk visits, so
-// a huge tree cannot exhaust memory. A variable only so tests can lower it.
+// maxWalkEntries bounds how many non-directory entries one walk visits, so a
+// huge tree cannot exhaust memory. Directories are bounded by maxScanDepth, not
+// by this count. A variable only so tests can lower it.
 var maxWalkEntries = 100000
 
 // ErrInvalidRoot reports a bundle root that cannot be opened as a directory.
