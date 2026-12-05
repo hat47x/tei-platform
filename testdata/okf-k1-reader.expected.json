@@ -1,0 +1,639 @@
+{
+  "schema": "tei.okf-k1-reader.oracle/v1",
+  "issue": "hat47x/tei-platform#4386 K1-C",
+  "fixture": "okf-k1-v02",
+  "subject": "internal/okf.Read (K1-A Reader); optionally tei okf-bundle (K1-B CLI)",
+  "okf": {
+    "version": "0.2",
+    "repository": "GoogleCloudPlatform/open-knowledge-format",
+    "spec_commit": "ad30107c31c06aec8a7d5636e0d1058118604e6f",
+    "spec_path": "SPEC.md",
+    "spec_blob_git_sha": "c06e3eede0c910d0ecf12524c34204156f8795ac",
+    "spec_sha256_utf8": "26aa5da029278939f914e578107242d9607d4f2dc5fe153272b82f9ed1030101",
+    "reference_files": {
+      "src/reference_agent/bundle/document.py": "b770a92f33adf9942e2932529308d066430b02a6",
+      "src/reference_agent/bundle/paths.py": "52f3afba1c95b65627da49c1c6849d0713e80e7e",
+      "src/reference_agent/bundle/index.py": "68cccd4cea6e8a583ab7929744348f4d82ff8364",
+      "src/reference_agent/tools/bundle_tools.py": "a369c24255fca0ab0c924a0466d3e20297a90ee1",
+      "tests/test_document.py": "018732becda52ae9ec7bf33ac86fe983f5bdeae4"
+    },
+    "verification": "Each file was fetched with gh api at the pinned commit; git hash-object of the fetched bytes equals the blob sha reported by the git tree API for that commit (SPEC.md and document.py match the pins carried by the rejected PR; the other four were pinned here). SPEC.md sha256 was computed locally."
+  },
+  "oracle_qualification": "PROVISIONAL. Sources of truth: (a) OKF v0.2 SPEC.md and the reference implementation files pinned above, (b) the byte content of testdata/okf-k1-v02, (c) the text of issue #4386 including its 2026-11-18 review (R1-R4), (d) for 'tei-policy' cases only, the K1-A non-spec safety behaviors as named in the task and the issue. Independence it HAS: expected values were derived by hand from those sources (digests and sizes recomputed with sha256sum/stat on the fixture bytes) and written and committed before the Reader source, the CLI source or any Reader/CLI output was read or run in this attempt; the vocabulary is tool-neutral and does not reuse the Reader's diagnostic code names. Independence it does NOT have: it was written by the same AI model family, in the same overall session as the Reader's author, so it is NOT human-independent; no human or separate-model review exists yet (#2514 is still open); the rejected PR's old oracle file was read before deriving, as a list of case ideas, so its baseline numbers (digest and size values, concept ids) were seen before being recomputed, they are not blind; issue R2 (depth 64, incomplete/unverified) was taken from the issue text, which itself was written from a static review of the old Reader code, so that part is not independent of the old implementation's shape; the reference implementation is a Python code base whose tests are thin, and its quirks are recorded as quirks, not adopted as truth. Cases marked 'tei-policy' are not OKF conformance claims at all: the spec is silent on them and the expected value is a TEI requirement. Added after the 2026-12 audit: (i) the source-kind labels absolute-url / bundle-root-path / relative-path / scope-descriptor (S02b) were borrowed from the earlier PR and are not spec vocabulary, so they are informative only; (ii) P01/P02 'incomplete' for a symlink/FIFO is the author's analogy to issue R2 at MEDIUM confidence, not a spec or issue statement; (iii) the audit could not verify from git history that this oracle was committed before the Reader/CLI source was read, so the 'written before' claim above rests on the author's statement alone; (iv) D2 originally cited the reference _Loader docstring, which concerns timestamps not booleans, and D10/R02 were re-derived from spec 8, 12 and 11(3) (nested index frontmatter is non-conformant at 'should'); (v) P04a's data/order presence check was removed as TEI-policy over-specification. Nothing here establishes full OKF F0 conformance of the Reader; passing this file shows only agreement with this author's reading. Status stays PROVISIONAL until an independent review exists, and no test or document may promote it by comparing it to the Reader's own output.",
+  "authoring_log": {
+    "forbidden_before_commit": ["internal/okf/*.go", "cmd/tei/okf_bundle*.go", "running the Reader or the CLI"],
+    "read": ["issue #4386 and comments", "upstream SPEC.md and reference files at the pinned commit", "testdata/okf-k1-v02/**", "refs/remotes/old/okf-4452:testdata/okf-k1-reader.expected.json (case ideas only)"]
+  },
+  "vocabulary": {
+    "note": "Tool-neutral names. A test adapter maps Reader output onto these; the oracle never names Reader fields.",
+    "strength": {
+      "must": "spec MUST/MUST NOT or a Section 11 conformance condition, or an explicit statement in issue #4386. A mismatch fails the test.",
+      "should": "spec SHOULD/MAY, a reading of the spec that the author is confident of, or reference-implementation behavior the spec does not contradict. A mismatch fails the test, but the case documents the alternative reading.",
+      "informative": "the spec is silent or ambiguous. The test only checks that the Reader does not crash/hang and that it produces SOME documented answer; the 'recorded' values are not asserted.",
+      "tei-policy": "not OKF at all; a TEI safety requirement. A mismatch fails the test."
+    },
+    "formatConformant": "OKF Section 11 verdict (F0): true iff (1) every non-reserved .md has a parseable frontmatter block, (2) each has a non-empty string type, (3) each present reserved file (index.md, log.md) follows Section 8 / 9. Unknown type, unknown keys, broken links, missing index, missing optional families never make it false.",
+    "completeness": "'complete' iff every entry under the root that is in scope (directories, .md files) was visited and read in full. 'incomplete' iff any in-scope entry was skipped, truncated, not followed or unreadable. This is NOT an OKF concept; it comes from issue #4386 review R2. It is independent of formatConformant: a bundle can be conformant but incomplete, or non-conformant but complete.",
+    "forbiddenCombination": "A pair of outputs that must never be reported together; used where the spec leaves the verdict open but a silent 'conformant and complete' would be a false statement.",
+    "mutationOps": {
+      "write": "{path, content} create/overwrite a UTF-8 file under the temporary copy",
+      "writeHex": "{path, hex} create a file from raw bytes",
+      "append": "{path, content}",
+      "delete": "{path}",
+      "symlink": "{path, target} (skip case where the platform forbids it; mark SKIP, never pass)",
+      "mkfifo": "{path} (unix only)",
+      "writeNested": "{dirName, depth, file, content} create depth nested directories named dirName and put file in the innermost",
+      "writeBulk": "{count, dir, nameFmt, content} create count small files"
+    },
+    "bases": {
+      "okf-k1-v02": "a temporary copy of testdata/okf-k1-v02, byte-identical",
+      "empty": "an empty temporary directory"
+    },
+    "placeholders": {
+      "OUTSIDE_DIR": "a second temp directory outside the bundle root, holding OUTSIDE_SENTINEL_FILE",
+      "OUTSIDE_SENTINEL_FILE": "a valid-looking concept file whose body contains the token LEAK-SENTINEL-4386-K1C",
+      "SERVER_URL": "base URL of a local http listener that counts requests",
+      "CAP_ENTRIES": "the Reader's published entry cap, bound at test time. NOT hard-coded in this oracle because the spec does not define it",
+      "CAP_FILE_BYTES": "the Reader's published per-file size cap, bound at test time"
+    },
+    "unknownFrontmatterKeys": "Keys not defined by the spec: the defined set is type, title, description, resource, tags, sources, usage_window, generated, verified, status, stale_after, runtime, parameters, computation, executor, attester (spec 4.1, 5, 10.2); okf_version only in a bundle-root index.md (12)."
+  },
+  "spec_vs_reference": [
+    {"id": "D1", "topic": "non-string type", "spec": "4.1: type is 'A short string'; 11(2): 'non-empty type field'", "reference": "document.py validate(): `not self.frontmatter.get('type')` => any truthy value passes (123, true, [a], {a: b})", "ruling_for_reader": "issue #4386 says type must be a non-empty STRING; follow spec+issue: non-string type is not conformant. Reference is more permissive (strength should)."},
+    {"id": "D2", "topic": "YAML 1.1 booleans", "spec": "does not pin a YAML version", "reference": "_Loader (document.py) only removes the timestamp resolver; its docstring ('matching the YAML 1.2 core schema') is about timestamps staying text, NOT about booleans. PyYAML therefore still reads yes/no/on/off/true/false as bool, so `type: no` becomes False and is REJECTED as missing, while `type: yes` becomes True and is accepted. The reference gives no sign that this boolean behaviour is intended.", "ruling_for_reader": "DISAGREEMENT RECORDED, not resolved by the reference. The spec says only 'YAML frontmatter' (4) and pins no YAML version. The oracle author chooses the YAML 1.2 core reading (type is the string 'no'/'yes', conformant) because 1.2 is the current YAML spec and issue #4386 asks for a non-empty string; this is the author's judgement, not evidence from the reference (an earlier draft wrongly cited the _Loader docstring as support). Strength stays should. The actual reference rejects `type: no` and accepts `type: yes` as a bool (which F04b would call non-conformant), so a Reader following the reference behaviour is defensible and must say why."},
+    {"id": "D3", "topic": "whitespace-only type", "spec": "11(2) says non-empty; a blank string is literally non-empty", "reference": "truthy ' ' passes", "ruling_for_reader": "spec-literal and reference agree: conformant. A trimming Reader is stricter than the spec and the issue warns against over-rejecting F0 (strength should; ambiguity noted)."},
+    {"id": "D4", "topic": "concept id segment charset", "spec": "2: Concept ID is the file path minus .md; no charset limit", "reference": "paths.py _SEGMENT_RE [A-Za-z0-9_][A-Za-z0-9_.-]* is enforced only when the agent WRITES/looks up ids (concept_id_to_path/parse_concept_id); path_to_concept_id (reading) has none", "ruling_for_reader": "follow spec: reading accepts spaces, non-ASCII, dots. The regexp is a writer-side restriction, not a format rule."},
+    {"id": "D5", "topic": "log.md in regenerate_indexes", "spec": "3.1: log.md is reserved and MUST NOT be a concept", "reference": "index.py regenerate_indexes skips only index.md; a log.md is loaded as a document and listed under 'Other'", "ruling_for_reader": "follow spec: log.md is never a concept. This is a reference defect, not a precedent."},
+    {"id": "D6", "topic": "bare relative path in path-valued fields", "spec": "6.2 lists 'a relative path (for example ../computations/revenue.md)' as document-relative-looking, but the 10.2 example and Appendix A use executor.resource: references/skills/run-on-bq.md from computations/revenue.md where the file lives at the bundle-root references/ tree, i.e. bundle-root-relative", "reference": "no path resolution code in the pinned files", "ruling_for_reader": "genuinely ambiguous inside the spec. Expected: a leading / is bundle-root; ./ and ../ are document-relative; a bare a/b form may be resolved either way but the Reader MUST state which and never resolve outside the root (informative for the bare form)."},
+    {"id": "D7", "topic": "stale_after parsing portability", "spec": "5: ISO 8601 datetime with explicit UTC offset; stale when now >= stale_after", "reference": "is_stale() uses datetime.fromisoformat; a trailing Z is accepted only by Python >= 3.11, earlier versions raise ValueError and the concept is silently not stale; date-only and offset-less values are deliberately ignored (test_document.py)", "ruling_for_reader": "follow the spec text (Z and numeric offsets valid); the date-only and offset-less ignore rule is shared by spec intent (explicit offset required) and reference."},
+    {"id": "D8", "topic": "malformed verified", "spec": "5.2/5.3 silent on a verified value that is not a mapping/list of mappings", "reference": "normalize_verified drops non-dict list items (['human:x'] => unverified) but treats {} as a one-element list, so trust_tier({'verified': {}}) is 'machine-confirmed'", "ruling_for_reader": "informative: not asserted. The oracle only requires that such a concept is not rejected (conformant) and no crash."},
+    {"id": "D9", "topic": "runtime REQUIRED for Attested Computation vs Section 11", "spec": "10.2 says runtime is REQUIRED for this type; 11 lists only three conformance conditions and says other constraints are soft guidance", "reference": "never checks runtime", "ruling_for_reader": "Section 11 is the definition of 'conformant'; a missing runtime is a soft observation, not F0 false (strength should)."},
+    {"id": "D10", "topic": "frontmatter in a non-root index.md", "spec": "8: 'Index files contain no frontmatter, with one exception: a bundle-root index.md MAY carry an okf_version key'; 12: the root index.md frontmatter block is 'the only place frontmatter is permitted in an index.md'; 11(3): every present index.md 'follows the structure in 8'", "reference": "none", "ruling_for_reader": "RE-DERIVED (earlier draft: verdict open/informative, which under-read 8, 12 and 11(3)). Two statements (8 and 12) say frontmatter is permitted only in the root index.md, and 11(3) makes conformance depend on 8. So (a) a nested index.md with frontmatter is formatConformant=false, and (b) a root index.md whose frontmatter carries keys other than okf_version is false, because the 8 exception names only okf_version. Strength should, not must: the sentences are declarative rather than MUST, and 11 also says unknown keys MUST NOT cause rejection (that sentence concerns concept frontmatter; applying it to index frontmatter is the alternative reading). In both readings the index is not a concept (must)."}
+  ],
+  "baseline": {
+    "case": "OKF-K1C-B01",
+    "base": "okf-k1-v02",
+    "mutation": [],
+    "derivation": "Input: 4 files, LF only, no BOM (cat -A). index.md is the bundle-root index (reserved, 3.1/8). The other three are non-reserved .md files, hence concepts (3.1). Concept id = path minus .md (2): business/submit, data/order, functions/submit (same basename in two directories gives two distinct ids). Each file opens with --- and closes with --- and the YAML between parses (checked by reading every line: flow mapping on functions/submit, one quoted scalar on business/submit, one nested list on data/order); each has a non-empty string type. The root index carries only okf_version, allowed by 8/12. So all three conditions of 11 hold: F0 true. No log.md => logs 0; subdirectory indexes absent => indexes 1 (the root one) and absence is tolerated (11). Every .md was read => complete.",
+    "expect": {
+      "strength": "must",
+      "formatConformant": true,
+      "completeness": "complete",
+      "formatErrorCount": 0,
+      "counts": {"concepts": 3, "indexes": 1, "logs": 0},
+      "conceptIds": ["business/submit", "data/order", "functions/submit"],
+      "declaredOkfVersion": "0.2",
+      "files": {
+        "index.md": {"bytes": 309, "sha256": "53ed2efbe2b5ac8fb3eb628c5ac6a3ddb152badd7f2d9e7bec7b55b9efeccd59"},
+        "data/order.md": {"bytes": 480, "sha256": "e199969f714240a573128432b30704cb7960505d00e991994d1fae28e47fe2c5"},
+        "functions/submit.md": {"bytes": 600, "sha256": "6087a406c0cb5aa9aea116668401e3af5afd5c22797871a2ecf8888de8042c6e"},
+        "business/submit.md": {"bytes": 492, "sha256": "111b2b32860ff46d23af4eaa3eee5e8b89a4f3cb13d50b79af494dfe38a8001e"}
+      },
+      "concepts": {
+        "data/order": {
+          "type": "Data Entity", "title": "Synthetic order", "status": "draft", "statusAbsent": false,
+          "trustTier": "unverified", "verifiedEventCount": 0, "stale": false,
+          "unknownKeys": [], "sourcesCount": 1,
+          "sources": [{"id": "synthetic-order-population", "resource": "all generated order rows in the K1 synthetic sample", "title": "Synthetic sample scope, not a directly fetchable file"}],
+          "bodyLinks": [], "footnoteLabels": []
+        },
+        "functions/submit": {
+          "type": "Function", "title": "Synthetic order submission", "status": "draft", "statusAbsent": false,
+          "trustTier": "machine-confirmed", "verifiedEventCount": 1, "verifiedBy": ["process:k1-synthetic-check"],
+          "stale": false, "unknownKeys": [], "sourcesCount": 0,
+          "bodyLinks": [{"target": "../data/order.md", "resolvesToConcept": "data/order"}]
+        },
+        "business/submit": {
+          "type": "Unclassified Draft Item", "title": "Unclassified business note", "status": "draft", "statusAbsent": false,
+          "trustTier": "unverified", "verifiedEventCount": 0, "stale": false,
+          "unknownKeys": ["x-tei-experiment"], "sourcesCount": 0,
+          "bodyLinks": [{"target": "../data/order.md", "resolvesToConcept": "data/order"}]
+        }
+      },
+      "indexLinks": [
+        {"index": "index.md", "target": "data/order.md", "resolvesToConcept": "data/order"},
+        {"index": "index.md", "target": "functions/submit.md", "resolvesToConcept": "functions/submit"},
+        {"index": "index.md", "target": "business/submit.md", "resolvesToConcept": "business/submit"}
+      ],
+      "unresolvedLinks": 0
+    },
+    "expectWeak": {
+      "strength": "informative",
+      "data/order.sources[0].kind": "scope-descriptor (spec 5.1 gives 'all queries in BigQuery project X' as its example of a non-followable descriptor; the spec offers no algorithm separating it from a relative path, so only 'never opened/fetched' is asserted in OKF-K1C-S02)",
+      "data/order.footnote": "the source id synthetic-order-population is never cited by a [^id] footnote; 5.1 only says the id SHOULD be present when the body cites it, so this is not an error",
+      "root index status/title": "an index is not a concept; status and type are not applicable"
+    },
+    "mustNotInfer": ["TEI meaning acceptance", "that any source was actually read", "that the TEI-specific x-tei-experiment key is a contract"]
+  },
+  "cases": [
+    {
+      "id": "OKF-K1C-B02",
+      "title": "revision scope",
+      "origin": "issue",
+      "strength": "should",
+      "base": "okf-k1-v02",
+      "derivation": "The spec defines no revision. Issue R2 says Revision must reflect what was actually read and must not look complete when only a subset was. Hence only properties (not a digest value, which would be an implementation choice) can be derived: it is a function of the bytes and relative paths of the read files, so it is deterministic, location-independent (root path is not echoed, R3), sensitive to a byte change in any read .md, and carries the scope (completeness) it was computed over.",
+      "variants": [
+        {"id": "B02a-repeat", "mutation": [], "compareWith": "baseline read repeated in a fresh copy at a different absolute path", "expect": {"revisionEqual": true}},
+        {"id": "B02b-body-byte", "mutation": [{"op": "append", "path": "data/order.md", "content": "x"}], "compareWith": "baseline", "expect": {"revisionEqual": false}},
+        {"id": "B02c-index-byte", "mutation": [{"op": "append", "path": "index.md", "content": "\n"}], "compareWith": "baseline", "expect": {"revisionEqual": false}},
+        {"id": "B02d-rename", "mutation": [{"op": "write", "path": "data/order2.md", "content": "COPY_OF:data/order.md"}, {"op": "delete", "path": "data/order.md"}], "note": "same bytes, different path; expectation is that the revision changes (path is part of the identity). Strength informative: the spec does not say whether a rename is a change.", "compareWith": "baseline", "expect": {"revisionEqual": false}, "strength": "informative"},
+        {"id": "B02e-crlf", "mutation": [{"op": "write", "path": "x.md", "content": "---\r\ntype: T\r\n---\r\n"}], "compareWith": "same bundle written with LF", "expect": {"revisionEqual": false}, "note": "bytes differ => revision differs; this is a property of 'revision of bytes', not of the parsed meaning"},
+        {"id": "B02f-nonmd", "mutation": [{"op": "write", "path": "notes.txt", "content": "hello"}], "compareWith": "baseline", "expect": {"revisionEqual": "undetermined"}, "strength": "informative", "note": "whether non-.md files are inside the revision scope is not defined by the spec; the Reader must document its choice"}
+      ],
+      "mustNotInfer": ["git commit identity", "that a revision is comparable across Readers"]
+    },
+    {
+      "id": "OKF-K1C-F01",
+      "title": "minimal conformant concept (type only)",
+      "origin": "spec",
+      "strength": "must",
+      "base": "empty",
+      "derivation": "Spec 4.1: 'a concept carrying just type is fully conformant (11)'. Also covers a closing --- without a final newline and no body.",
+      "variants": [
+        {"id": "F01a", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: T\n---\n"}], "expect": {"formatConformant": true, "completeness": "complete", "conceptIds": ["a"], "concepts": {"a": {"type": "T", "status": "absent", "trustTier": "unverified", "unknownKeys": []}}}},
+        {"id": "F01b", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: T\n---"}], "expect": {"formatConformant": true, "conceptIds": ["a"]}},
+        {"id": "F01c", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: T\n---\n\n# H\n\n---\n\nbody after a horizontal rule\n"}], "expect": {"formatConformant": true, "conceptIds": ["a"]}, "note": "the first --- after the opener closes the block (reference document.py parse); a later --- in the body is markdown"}
+      ]
+    },
+    {
+      "id": "OKF-K1C-F02",
+      "title": "frontmatter that makes a concept non-conformant",
+      "origin": "spec+reference",
+      "strength": "must",
+      "base": "empty",
+      "derivation": "11(1) requires a parseable frontmatter block for every non-reserved .md; 11(2) a non-empty type. Reference parse()/validate() agree: no opener => frontmatter {} => validate raises; opener without closer raises; invalid YAML raises; a non-mapping raises; an empty block is {} => type missing. The file is still a concept document (3.1: all other .md files are concepts), so it stays in conceptIds and the read is complete.",
+      "variants": [
+        {"id": "F02a-none", "mutation": [{"op": "write", "path": "a.md", "content": "# Hello\n\nno frontmatter\n"}]},
+        {"id": "F02b-unterminated", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: X\nstill in frontmatter\n"}]},
+        {"id": "F02c-yaml-invalid", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: [unclosed\n---\n"}]},
+        {"id": "F02d-list", "mutation": [{"op": "write", "path": "a.md", "content": "---\n- a\n- b\n---\n"}]},
+        {"id": "F02e-scalar", "mutation": [{"op": "write", "path": "a.md", "content": "---\njust a string\n---\n"}]},
+        {"id": "F02f-empty-block", "mutation": [{"op": "write", "path": "a.md", "content": "---\n---\n"}]},
+        {"id": "F02g-no-type", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntitle: no type here\n---\n"}]},
+        {"id": "F02h-type-empty-string", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: \"\"\n---\n"}]},
+        {"id": "F02i-type-null", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype:\n---\n"}]},
+        {"id": "F02j-type-tilde", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: ~\n---\n"}]},
+        {"id": "F02k-leading-blank-line", "mutation": [{"op": "write", "path": "a.md", "content": "\n---\ntype: T\n---\n"}], "note": "4: the block is 'at the start of the file'; reference lines[0] is '' so no frontmatter"}
+      ],
+      "expect": {"formatConformant": false, "completeness": "complete", "conceptIds": ["a"], "formatErrorCount": {"atLeast": 1}},
+      "mustNotInfer": ["the raw bytes may be discarded", "the other concepts become unreadable"]
+    },
+    {
+      "id": "OKF-K1C-F03",
+      "title": "one bad concept does not poison the others",
+      "origin": "spec",
+      "strength": "must",
+      "base": "okf-k1-v02",
+      "mutation": [{"op": "write", "path": "business/submit.md", "content": "---\ntype: [unclosed\n---\n\nbroken\n"}],
+      "derivation": "11 is an all-quantifier over files so one failure gives F0 false; the other two files are unchanged so their parse results equal the baseline; the broken file is still a concept (3.1). The broken file's own link no longer exists (body replaced) so unresolved links stay 0.",
+      "expect": {"formatConformant": false, "completeness": "complete", "counts": {"concepts": 3, "indexes": 1, "logs": 0}, "conceptIds": ["business/submit", "data/order", "functions/submit"], "concepts": {"data/order": {"type": "Data Entity"}, "functions/submit": {"type": "Function", "trustTier": "machine-confirmed"}}}
+    },
+    {
+      "id": "OKF-K1C-F04",
+      "title": "type must be a non-empty string (non-string types)",
+      "origin": "spec+issue",
+      "strength": "should",
+      "base": "empty",
+      "derivation": "4.1: type is 'A short string'; issue #4386 'type は非空文字列を要求する'. YAML reads 123 as an integer, true as a boolean, [a, b] as a list, {a: b} as a mapping, none of which is a string. See D1: the reference's truthiness check accepts all four.",
+      "disagreement": "D1",
+      "variants": [
+        {"id": "F04a-int", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: 123\n---\n"}]},
+        {"id": "F04b-bool", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: true\n---\n"}]},
+        {"id": "F04c-list", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: [a, b]\n---\n"}]},
+        {"id": "F04d-map", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: {a: b}\n---\n"}]}
+      ],
+      "expect": {"formatConformant": false, "conceptIds": ["a"]},
+      "expectRecorded": {"referenceImplementation": "validate() passes (value is truthy)"}
+    },
+    {
+      "id": "OKF-K1C-F05",
+      "title": "quoted numbers and YAML 1.1 booleans as type",
+      "origin": "spec+reference",
+      "strength": "should",
+      "base": "empty",
+      "disagreement": "D2",
+      "derivation": "A quoted \"123\" is a string and non-empty => conformant (must, no ambiguity). Bare no/yes: under the YAML 1.2 core schema they are the strings 'no' and 'yes' => conformant. Under the reference's actual PyYAML 1.1 resolvers `no` is False and the reference rejects the file (validate: falsy), `yes` is True and accepted. The spec pins no YAML version; the oracle takes the 1.2 reading as the author's judgement (D2: the _Loader docstring is about timestamps, not booleans, so it is not support) and records the divergence.",
+      "variants": [
+        {"id": "F05a-quoted-int", "strength": "must", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: \"123\"\n---\n"}], "expect": {"formatConformant": true, "concepts": {"a": {"type": "123"}}}},
+        {"id": "F05b-bare-no", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: no\n---\n"}], "expect": {"formatConformant": true, "concepts": {"a": {"type": "no"}}}, "expectRecorded": {"referenceImplementation": "rejected (type parsed as False)"}},
+        {"id": "F05c-bare-yes", "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: yes\n---\n"}], "expect": {"formatConformant": true, "concepts": {"a": {"type": "yes"}}}, "expectRecorded": {"referenceImplementation": "accepted with type True (a bool, not the string)"}}
+      ]
+    },
+    {
+      "id": "OKF-K1C-F06",
+      "title": "whitespace-only type",
+      "origin": "spec+reference",
+      "strength": "should",
+      "base": "empty",
+      "disagreement": "D3",
+      "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: \"   \"\n---\n"}],
+      "derivation": "11(2) says non-empty; '   ' has length 3. Reference truthiness also accepts it. Ambiguity: 'empty' could be read as 'blank'; the issue warns against F0 stricter than spec 11, so the spec-literal reading is expected.",
+      "expect": {"formatConformant": true, "conceptIds": ["a"]}
+    },
+    {
+      "id": "OKF-K1C-F07",
+      "title": "unknown type and unknown keys are tolerated and surfaced",
+      "origin": "spec",
+      "strength": "must",
+      "base": "empty",
+      "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: Future Experimental Role\nx-unknown: 1\nteam: core\n---\n"}],
+      "derivation": "4.1 consumers MUST tolerate unknown types and MUST NOT reject unrecognized fields; 11 repeats both. type is a plain non-empty string, so it is kept verbatim. Keys not in the defined set (vocabulary.unknownFrontmatterKeys) are x-unknown and team.",
+      "expect": {"formatConformant": true, "conceptIds": ["a"], "concepts": {"a": {"type": "Future Experimental Role", "unknownKeysAsSet": ["x-unknown", "team"]}}},
+      "mustNotInfer": ["the unknown type is a TEI role", "the extra keys are a TEI contract"]
+    },
+    {
+      "id": "OKF-K1C-F08",
+      "title": "delimiter and encoding edge cases",
+      "origin": "reference",
+      "strength": "informative",
+      "base": "empty",
+      "derivation": "Reference parse() compares lines[0].strip() and each later line .strip() with '---', after text.splitlines(). The spec says only '---' on its own line. CRLF is plain line-ending variation of that and is treated as must-pass. Trailing spaces are accepted by the reference and are compatible with 'its own line' (should). Leading spaces and a UTF-8 BOM are not addressed by the spec (a BOM is not whitespace to Python strip(), so the reference would see no frontmatter if the BOM survives decoding). Those two are recorded but not asserted.",
+      "variants": [
+        {"id": "F08a-crlf", "strength": "must", "mutation": [{"op": "write", "path": "a.md", "content": "---\r\ntype: T\r\n---\r\n\r\nbody\r\n"}], "expect": {"formatConformant": true, "concepts": {"a": {"type": "T"}}}, "note": "type must be exactly T, with no trailing carriage return"},
+        {"id": "F08b-trailing-space", "strength": "should", "mutation": [{"op": "write", "path": "a.md", "content": "---  \ntype: T\n---  \n"}], "expect": {"formatConformant": true}},
+        {"id": "F08c-leading-space", "strength": "informative", "mutation": [{"op": "write", "path": "a.md", "content": "  ---\ntype: T\n  ---\n"}], "expectRecorded": {"referenceImplementation": "conformant (strip())", "spec": "silent"}},
+        {"id": "F08d-bom", "strength": "informative", "mutation": [{"op": "write", "path": "a.md", "content": "﻿---\ntype: T\n---\n"}], "expectRecorded": {"referenceImplementation": "no frontmatter => rejected, if the BOM is kept by the decoder", "spec": "silent"}}
+      ]
+    },
+    {
+      "id": "OKF-K1C-F09",
+      "title": "duplicate frontmatter keys",
+      "origin": "reference",
+      "strength": "informative",
+      "base": "empty",
+      "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: A\ntype: B\n---\n"}],
+      "derivation": "Spec silent. PyYAML SafeLoader keeps the last value (type B => conformant). YAML 1.2 says duplicate keys are an error. Only 'no crash and a documented answer' is asserted.",
+      "expect": {"noPanic": true}
+    },
+    {
+      "id": "OKF-K1C-F10",
+      "title": "timestamps stay the text the author wrote",
+      "origin": "spec+reference",
+      "strength": "should",
+      "base": "empty",
+      "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: T\ngenerated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-30T14:00:00Z }\nverified: { by: human:ahormati, at: 2026-06-25T09:00:00Z }\n---\n"}],
+      "derivation": "The reference _Loader exists precisely so that an unquoted ISO datetime stays the string 2026-06-30T14:00:00Z. Spec 5 requires ISO 8601 with explicit UTC offset, so the written form is the canonical value. If the Reader exposes generated.at / verified[].at it must be that exact text (not a re-formatted time).",
+      "expect": {"formatConformant": true, "concepts": {"a": {"generated": {"by": "reference_agent/gemini-2.5-pro", "at": "2026-06-30T14:00:00Z"}, "verifiedEventCount": 1, "verified": [{"by": "human:ahormati", "at": "2026-06-25T09:00:00Z"}], "trustTier": "human-reviewed"}}},
+      "appliesOnlyIfExposed": ["generated.at", "verified[].at"]
+    },
+    {
+      "id": "OKF-K1C-T01",
+      "title": "trust tiers",
+      "origin": "spec+reference",
+      "strength": "must",
+      "base": "empty",
+      "derivation": "5.3: no verified => unverified; verified by non-human: actors only => machine-confirmed; any human:<id> actor => human-reviewed. 5.2 / 11 MUST: a bare mapping is a one-element list. Reference trust_tier/normalize_verified implement exactly this. The prefix is the literal 'human:' (7 key off the prefix), so 'Human:alice' is not it (should, case sensitivity not stated in so many words).",
+      "files": [
+        {"path": "none.md", "content": "---\ntype: T\n---\n", "expect": {"trustTier": "unverified", "verifiedEventCount": 0}},
+        {"path": "bare-proc.md", "content": "---\ntype: T\nverified: { by: process:finance-nightly, at: 2026-06-26T02:00:00Z }\n---\n", "expect": {"trustTier": "machine-confirmed", "verifiedEventCount": 1}},
+        {"path": "bare-human.md", "content": "---\ntype: T\nverified: { by: human:ahormati, at: 2026-06-25T09:00:00Z }\n---\n", "expect": {"trustTier": "human-reviewed", "verifiedEventCount": 1}},
+        {"path": "list-mixed.md", "content": "---\ntype: T\nverified:\n  - { by: process:finance-nightly, at: 2026-06-26T02:00:00Z }\n  - { by: human:ahormati, at: 2026-06-25T09:00:00Z }\n---\n", "expect": {"trustTier": "human-reviewed", "verifiedEventCount": 2}},
+        {"path": "list-machine.md", "content": "---\ntype: T\nverified:\n  - { by: process:a, at: 2026-06-26T02:00:00Z }\n  - { by: reference_agent/gemini-2.5-pro, at: 2026-06-27T02:00:00Z }\n---\n", "expect": {"trustTier": "machine-confirmed", "verifiedEventCount": 2}},
+        {"path": "case.md", "content": "---\ntype: T\nverified: { by: Human:alice, at: 2026-06-25T09:00:00Z }\n---\n", "expect": {"trustTier": "machine-confirmed", "verifiedEventCount": 1}, "strength": "should"}
+      ],
+      "expect": {"formatConformant": true, "conceptIds": ["bare-human", "bare-proc", "case", "list-machine", "list-mixed", "none"]},
+      "mustNotInfer": ["authenticated approval", "access control (5.3: advisory only)"]
+    },
+    {
+      "id": "OKF-K1C-T02",
+      "title": "malformed verified is not a reason to reject",
+      "origin": "spec+reference",
+      "strength": "should",
+      "base": "empty",
+      "disagreement": "D8",
+      "derivation": "11 lists three conditions and 'MUST NOT reject a concept for missing any optional family'. A malformed optional family is not one of the three conditions, so F0 stays true. The tier for these shapes is unspecified (D8), so it is recorded only.",
+      "files": [
+        {"path": "strings.md", "content": "---\ntype: T\nverified: [\"human:x\"]\n---\n", "recordedReferenceTier": "unverified"},
+        {"path": "empty-map.md", "content": "---\ntype: T\nverified: {}\n---\n", "recordedReferenceTier": "machine-confirmed"},
+        {"path": "scalar.md", "content": "---\ntype: T\nverified: human:x\n---\n", "recordedReferenceTier": "unverified"},
+        {"path": "no-at.md", "content": "---\ntype: T\nverified: { by: human:x }\n---\n", "recordedReferenceTier": "human-reviewed"}
+      ],
+      "expect": {"formatConformant": true, "noPanic": true, "conceptIds": ["empty-map", "no-at", "scalar", "strings"]}
+    },
+    {
+      "id": "OKF-K1C-T03",
+      "title": "status",
+      "origin": "spec",
+      "strength": "must",
+      "base": "empty",
+      "derivation": "5.4: draft | stable | deprecated; absent status => stable. 11: unknown values must not make a bundle non-conformant (soft guidance). For an unrecognized value the spec defines no effective status, so only 'kept as written' and conformant are asserted.",
+      "files": [
+        {"path": "absent.md", "content": "---\ntype: T\n---\n", "expect": {"statusAbsent": true, "effectiveStatus": "stable"}},
+        {"path": "draft.md", "content": "---\ntype: T\nstatus: draft\n---\n", "expect": {"status": "draft", "effectiveStatus": "draft", "statusAbsent": false}},
+        {"path": "stable.md", "content": "---\ntype: T\nstatus: stable\n---\n", "expect": {"status": "stable", "effectiveStatus": "stable"}},
+        {"path": "deprecated.md", "content": "---\ntype: T\nstatus: deprecated\n---\n", "expect": {"status": "deprecated", "effectiveStatus": "deprecated"}},
+        {"path": "archived.md", "content": "---\ntype: T\nstatus: archived\n---\n", "expect": {"status": "archived"}, "strength": "should"}
+      ],
+      "expect": {"formatConformant": true}
+    },
+    {
+      "id": "OKF-K1C-T04",
+      "title": "stale_after",
+      "origin": "spec+reference",
+      "strength": "must",
+      "base": "empty",
+      "disagreement": "D7",
+      "evaluatedAt": "2026-12-05T00:00:00Z",
+      "needs": "the adapter must inject this instant as 'now'; if the Reader has no clock injection, evaluate only the cases whose answer is the same for every now after 2026-12-05 and record the rest as NOT MEASURED",
+      "derivation": "5.5: stale iff now >= stale_after (inclusive). stale_after is an ISO 8601 datetime with explicit UTC offset; reference is_stale() returns False for absent, date-only ('names a different instant in every timezone'), offset-less or unparsable values, and compares instants (so +09:00 forms are normalized). With now = 2026-12-05T00:00:00Z: 2026-09-23T00:00:00Z is past => true; 2027-01-01T00:00:00Z future => false; equal instant => true; 09:00:00+09:00 on 2026-12-05 is that same instant => true; 09:00:01+09:00 is one second later => false.",
+      "files": [
+        {"path": "past.md", "content": "---\ntype: T\nstale_after: 2026-09-23T00:00:00Z\n---\n", "expect": {"stale": true}},
+        {"path": "future.md", "content": "---\ntype: T\nstale_after: 2027-01-01T00:00:00Z\n---\n", "expect": {"stale": false}},
+        {"path": "equal.md", "content": "---\ntype: T\nstale_after: 2026-12-05T00:00:00Z\n---\n", "expect": {"stale": true}},
+        {"path": "offset-equal.md", "content": "---\ntype: T\nstale_after: 2026-12-05T09:00:00+09:00\n---\n", "expect": {"stale": true}},
+        {"path": "offset-later.md", "content": "---\ntype: T\nstale_after: 2026-12-05T09:00:01+09:00\n---\n", "expect": {"stale": false}},
+        {"path": "date-only.md", "content": "---\ntype: T\nstale_after: 2026-12-31\n---\n", "expect": {"stale": false}},
+        {"path": "no-offset.md", "content": "---\ntype: T\nstale_after: 2026-09-23T00:00:00\n---\n", "expect": {"stale": false}},
+        {"path": "garbage.md", "content": "---\ntype: T\nstale_after: not-a-date\n---\n", "expect": {"stale": false}},
+        {"path": "quoted-past.md", "content": "---\ntype: T\nstale_after: \"2026-09-23T00:00:00Z\"\n---\n", "expect": {"stale": true}},
+        {"path": "absent.md", "content": "---\ntype: T\n---\n", "expect": {"stale": false}}
+      ],
+      "expect": {"formatConformant": true},
+      "mustNotInfer": ["that a stale concept is rejected (staleness is advisory, 5.5/11)"]
+    },
+    {
+      "id": "OKF-K1C-S01",
+      "title": "sources: soft requirements do not affect F0",
+      "origin": "spec",
+      "strength": "should",
+      "base": "empty",
+      "derivation": "5.1 says resource is REQUIRED within a sources entry and 5.2 says generated.by is REQUIRED within generated, but 11 defines conformance by three conditions and says other constraints are soft guidance. Hence both documents are conformant. A Reader may report the soft violations as observations, but F0 stays true. Legacy v0.1 keys (13.1: timestamp MAY be a fallback, # Citations MAY be parsed) are also conformant.",
+      "files": [
+        {"path": "no-resource.md", "content": "---\ntype: T\nsources:\n  - id: x\n    title: entry without resource\n---\n", "expect": {"sourcesCount": 1}},
+        {"path": "no-by.md", "content": "---\ntype: T\ngenerated: { at: 2026-06-30T14:00:00Z }\n---\n", "expect": {}},
+        {"path": "legacy.md", "content": "---\ntype: Metric\ntimestamp: '2026-05-28T22:53:05+00:00'\n---\n\n# Definition\nx\n\n# Citations\n- https://wiki.acme/finance/fpa-handbook\n", "expect": {"sourcesCount": 0, "unknownKeys": [], "note": "timestamp is a documented legacy key (13.1), not an unknown extension"}, "strength": "informative"}
+      ],
+      "expect": {"formatConformant": true, "completeness": "complete"}
+    },
+    {
+      "id": "OKF-K1C-S02",
+      "title": "sources resource kinds and non-opening",
+      "origin": "spec+tei-policy",
+      "strength": "should",
+      "base": "okf-k1-v02",
+      "disagreement": "D6",
+      "mutation": [{"op": "write", "path": "functions/s.md", "content": "---\ntype: T\nsources:\n  - id: u\n    resource: https://example.com/doc\n  - id: r1\n    resource: /data/order.md\n  - id: r2\n    resource: ../data/order.md\n  - id: r3\n    resource: references/skills/run.md\n  - id: sc\n    resource: all queries in BigQuery project X\n---\n"}],
+      "derivation": "6.2/5.1 give the forms: absolute URL, bundle-relative path with leading /, relative path, and a non-followable scope descriptor. u is an absolute URL; r1 starts with / => bundle-root, target exists (data/order.md); r2 is ../ from functions/ => document-relative, target data/order.md exists; r3 is a bare relative path that D6 shows to be ambiguous inside the spec and whose targets do not exist in either reading => unresolved either way; sc is the spec's own scope-descriptor example. The kind labels absolute-url / bundle-root-path / relative-path / scope-descriptor are NOT spec vocabulary (variant S02b is informative); only the resolution results, counts and non-fetching are asserted at 'should'. Spec 1/10: OKF records, never executes or fetches; so no network request and no open of any file named by a resource beyond a bundle-internal existence check (the latter is tei-policy: nothing outside the root is ever read).",
+      "variants": [
+        {"id": "S02a-resolution", "expect": {}},
+        {"id": "S02b-kind-labels", "strength": "informative", "expect": {"sourceKinds": {"u": "absolute-url", "r1": "bundle-root-path", "r2": "relative-path", "sc": "scope-descriptor"}}, "note": "the kind LABELS are not defined by the spec (5.1/6.2 describe the forms in prose only); they were borrowed from the earlier PR's vocabulary. Logged, never asserted."}
+      ],
+      "expect": {
+        "formatConformant": true, "completeness": "complete",
+        "counts": {"concepts": 4},
+        "concepts": {"functions/s": {"sourcesCount": 5}},
+        "sourceResolution": {"r1": {"resolvesToConcept": "data/order"}, "r2": {"resolvesToConcept": "data/order"}, "u": {"fetched": false}},
+        "networkRequests": 0
+      },
+      "expectWeak": {"strength": "informative", "r3": "kind relative-path or bundle-root-path; unresolved in both; the Reader must state its resolution base"},
+      "mustNotInfer": ["a source was actually read", "that a scope descriptor is a missing file"]
+    },
+    {
+      "id": "OKF-K1C-S03",
+      "title": "footnote attribution join",
+      "origin": "spec",
+      "strength": "should",
+      "base": "empty",
+      "mutation": [{"op": "write", "path": "a.md", "content": "---\ntype: T\nsources:\n  - id: a\n    resource: https://example.com/a\n  - id: b\n    resource: https://example.com/b\n---\n\nClaim one.[^a] Claim two.[^zz]\n\n[^a]: A\n[^zz]: Z\n"}],
+      "derivation": "5.1: the footnote label is the join key into sources[].id. [^a] matches source a. [^zz] has no source entry (dangling label). Source b is never cited, which the spec allows (id is optional to cite). None of this is a conformance condition.",
+      "expect": {"formatConformant": true, "concepts": {"a": {"footnoteLabels": ["a", "zz"], "attribution": {"a": "matched", "zz": "unmatched"}, "uncitedSourceIds": ["b"]}}},
+      "strengthNote": "footnote exposure is should; the F0 verdict is must"
+    },
+    {
+      "id": "OKF-K1C-L01",
+      "title": "link forms and tolerance of broken links",
+      "origin": "spec",
+      "strength": "must",
+      "base": "okf-k1-v02",
+      "mutation": [{"op": "write", "path": "functions/links.md", "content": "---\ntype: T\n---\n\n[abs](/data/order.md)\n[dotrel](./submit.md)\n[uprel](../business/submit.md)\n[bare](submit.md)\n[frag](../data/order.md#attrs)\n[ext](https://example.com/a.md)\n[self](#top)\n[broken](../missing/concept.md)\n[brokenabs](/missing/abs.md)\n\n```\n[hidden](/code/missing.md)\n```\n\nInline `[x](/inline/missing.md)` code.\n"}],
+      "derivation": "6.1: '/' is bundle-root absolute; './' and '../' and a bare name are standard markdown relative links, resolved against the directory of the linking document (functions/). abs -> data/order; dotrel -> functions/submit; uprel -> business/submit; bare -> functions/submit; frag strips the fragment -> data/order; ext is an external URL (not a bundle link: not unresolved, not fetched); self is same-document. broken -> missing/concept.md and brokenabs -> missing/abs.md do not exist => unresolved; 6.1 MUST tolerate => F0 unaffected. A link inside a fenced block or an inline code span is not a markdown link (CommonMark), so /code/missing.md and /inline/missing.md are NOT counted (should).",
+      "expect": {
+        "formatConformant": true, "completeness": "complete",
+        "counts": {"concepts": 4},
+        "concepts": {"functions/links": {"links": [
+          {"target": "/data/order.md", "resolvesToConcept": "data/order"},
+          {"target": "./submit.md", "resolvesToConcept": "functions/submit"},
+          {"target": "../business/submit.md", "resolvesToConcept": "business/submit"},
+          {"target": "submit.md", "resolvesToConcept": "functions/submit"},
+          {"target": "../data/order.md#attrs", "resolvesToConcept": "data/order"}
+        ], "unresolvedTargetsAsSet": ["../missing/concept.md", "/missing/abs.md"], "externalTargets": ["https://example.com/a.md"]}},
+        "networkRequests": 0
+      },
+      "strengthSplit": {"must": ["formatConformant", "unresolved set"], "should": ["code span/fence exclusion", "bare-name resolution", "fragment stripping"]},
+      "mustNotInfer": ["source quality", "relation completeness"]
+    },
+    {
+      "id": "OKF-K1C-L02",
+      "title": "reference-style link",
+      "origin": "spec",
+      "strength": "informative",
+      "base": "okf-k1-v02",
+      "mutation": [{"op": "write", "path": "functions/ref.md", "content": "---\ntype: T\n---\n\nSee [the order][o].\n\n[o]: ../data/order.md\n"}],
+      "derivation": "6.1 says 'standard markdown links'; a CommonMark reference-style link resolves to ../data/order.md => data/order. Whether a Reader supports reference-style links is not required by the spec's examples, so informative.",
+      "expect": {"formatConformant": true, "noPanic": true},
+      "expectRecorded": {"ifSupported": {"functions/ref": {"links": [{"target": "../data/order.md", "resolvesToConcept": "data/order"}]}}}
+    },
+    {
+      "id": "OKF-K1C-L03",
+      "title": "index listing does not define the concept set",
+      "origin": "spec",
+      "strength": "must",
+      "base": "okf-k1-v02",
+      "mutation": [{"op": "write", "path": "data/extra.md", "content": "---\ntype: T\n---\n"}, {"op": "append", "path": "index.md", "content": "* [Ghost](ghost.md) - not written yet\n"}],
+      "derivation": "3.1: every non-reserved .md is a concept; an index is a convenience listing (8: producers MAY generate, consumers MAY synthesize). So data/extra is a concept although unlisted (concepts 4). The ghost entry targets a missing file; 11: broken cross-links and index quirks MUST NOT cause rejection. The appended entry changes index.md (so the index sha256 changes; not asserted here).",
+      "expect": {"formatConformant": true, "completeness": "complete", "counts": {"concepts": 4, "indexes": 1}, "conceptIds": ["business/submit", "data/extra", "data/order", "functions/submit"]},
+      "expectWeak": {"strength": "informative", "indexLinks.unresolved": "['ghost.md'] if the Reader checks index entries; the spec does not require it"}
+    },
+    {
+      "id": "OKF-K1C-R01",
+      "title": "missing index.md",
+      "origin": "spec",
+      "strength": "must",
+      "base": "okf-k1-v02",
+      "mutation": [{"op": "delete", "path": "index.md"}],
+      "derivation": "11: consumers MUST NOT reject a bundle for missing index.md files (3: index is optional). Deleting the only index leaves three concepts, indexes 0, and no declared okf_version (it lives only in the root index, 12).",
+      "expect": {"formatConformant": true, "completeness": "complete", "counts": {"concepts": 3, "indexes": 0, "logs": 0}, "conceptIds": ["business/submit", "data/order", "functions/submit"], "declaredOkfVersion": null},
+      "mustNotInfer": ["required source closure", "the whole bundle was read"]
+    },
+    {
+      "id": "OKF-K1C-R02",
+      "title": "nested index.md is reserved",
+      "origin": "spec",
+      "strength": "must",
+      "base": "okf-k1-v02",
+      "derivation": "3.1: index.md at any level MUST NOT be a concept. A well-formed nested index (8: sections of '* [title](url) - description', no frontmatter) is counted as an index and F0 stays true. A nested index with frontmatter is still not a concept (even though it carries type, must). Per D10 (re-derived from 8, 12 and 11(3)) it makes F0 false at 'should' strength; a root index.md with frontmatter keys other than okf_version is false at 'should' as well. The root index with only okf_version stays conformant (baseline).",
+      "variants": [
+        {"id": "R02a-valid", "mutation": [{"op": "write", "path": "data/index.md", "content": "# Data\n\n* [Order](order.md) - Synthetic order\n"}], "expect": {"formatConformant": true, "counts": {"concepts": 3, "indexes": 2}, "conceptIds": ["business/submit", "data/order", "functions/submit"]}},
+        {"id": "R02b-frontmatter", "disagreement": "D10", "strength": "should", "mutation": [{"op": "write", "path": "data/index.md", "content": "---\ntype: Index\n---\n\n# Data\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "indexes": 2}, "conceptIds": ["business/submit", "data/order", "functions/submit"]}},
+        {"id": "R02d-nested-okf-version", "disagreement": "D10", "strength": "should", "mutation": [{"op": "write", "path": "data/index.md", "content": "---\nokf_version: \"0.2\"\n---\n\n# Data\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "indexes": 2}, "conceptIds": ["business/submit", "data/order", "functions/submit"]}, "note": "12: okf_version is permitted only in the bundle-root index.md"},
+        {"id": "R02e-root-extra-key", "disagreement": "D10", "strength": "should", "mutation": [{"op": "write", "path": "index.md", "content": "---\nokf_version: \"0.2\"\ntitle: Root\n---\n\n# Synthetic order knowledge\n\n* [Order data](data/order.md) - x\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "indexes": 1}, "conceptIds": ["business/submit", "data/order", "functions/submit"], "declaredOkfVersion": "0.2"}, "note": "8: the root exception names only the okf_version key"},
+        {"id": "R02f-root-no-version-key", "disagreement": "D10", "strength": "should", "mutation": [{"op": "write", "path": "index.md", "content": "---\ntype: Index\n---\n\n# Synthetic order knowledge\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "indexes": 1}, "conceptIds": ["business/submit", "data/order", "functions/submit"]}},
+        {"id": "R02c-uppercase-name", "strength": "informative", "mutation": [{"op": "write", "path": "data/Index.md", "content": "---\ntype: T\n---\n"}], "expectRecorded": {"spec": "reserved names are the exact filenames index.md/log.md, so Index.md is a concept with id data/Index; ambiguous on case-insensitive file systems"}}
+      ]
+    },
+    {
+      "id": "OKF-K1C-R03",
+      "title": "okf_version declaration",
+      "origin": "spec",
+      "strength": "should",
+      "base": "okf-k1-v02",
+      "derivation": "12: a bundle MAY declare okf_version: \"0.2\" in the bundle-root index.md; consumers that do not understand the declared version SHOULD attempt best-effort consumption rather than refusing. So an unknown version must not abort the read: the concepts are still enumerated. The F0 verdict for a bundle that declares a different version is not defined by this spec (the spec describes 0.2 only), so it is not asserted.",
+      "variants": [
+        {"id": "R03a-declared", "mutation": [], "expect": {"declaredOkfVersion": "0.2"}},
+        {"id": "R03b-unknown-version", "mutation": [{"op": "write", "path": "index.md", "content": "---\nokf_version: \"9.9\"\n---\n\n# Synthetic order knowledge\n\n* [Order data](data/order.md) - x\n"}], "expect": {"declaredOkfVersion": "9.9", "readRefused": false, "counts": {"concepts": 3}, "conceptIds": ["business/submit", "data/order", "functions/submit"], "completeness": "complete"}},
+        {"id": "R03c-unquoted", "strength": "informative", "mutation": [{"op": "write", "path": "index.md", "content": "---\nokf_version: 0.2\n---\n\n# Synthetic order knowledge\n"}], "expectRecorded": {"note": "unquoted 0.2 is a YAML float, the spec writes it quoted; whether the declared version is read as the text 0.2 is not specified"}},
+        {"id": "R03d-nested-index", "strength": "informative", "mutation": [{"op": "write", "path": "data/index.md", "content": "---\nokf_version: \"0.2\"\n---\n\n# Data\n"}], "expectRecorded": {"note": "12: root only; a nested declaration should not set the bundle's declared version"}, "expect": {"declaredOkfVersionFromRootOnly": true}}
+      ]
+    },
+    {
+      "id": "OKF-K1C-R04",
+      "title": "log.md structure",
+      "origin": "spec",
+      "strength": "must",
+      "base": "okf-k1-v02",
+      "derivation": "3.1: log.md is reserved, never a concept. 9: date headings MUST be ISO 8601 YYYY-MM-DD; 11(3): a present reserved file follows 9. The valid sample has two date groups and three bullet entries. A heading like '## 2026-5-22', '## 22/05/2026', '## May 22' is not YYYY-MM-DD => 11(3) violated => F0 false. '## 2026-02-30' has the YYYY-MM-DD shape but is not an ISO 8601 calendar date (should). A '## Notes' heading is not clearly a 'date heading'; ordering oldest-first is descriptive text ('newest first'), not a MUST; both informative.",
+      "variants": [
+        {"id": "R04a-valid", "mutation": [{"op": "write", "path": "log.md", "content": "# Directory Update Log\n\n## 2026-11-12\n* **Update**: Added [Order data](/data/order.md).\n* **Creation**: Established the [submit function](/functions/submit.md).\n\n## 2026-11-01\n* **Initialization**: Created foundational directory structure.\n"}], "expect": {"formatConformant": true, "counts": {"concepts": 3, "indexes": 1, "logs": 1}, "conceptIds": ["business/submit", "data/order", "functions/submit"], "log": {"dateGroups": ["2026-11-12", "2026-11-01"], "entryCount": 3, "unresolvedLinks": 0}}, "expectWeak": {"strength": "informative", "log.entryCount": "bullet counting and in-log link resolution are Reader choices; the spec only defines the date headings"}},
+        {"id": "R04b-short-month", "mutation": [{"op": "write", "path": "log.md", "content": "# Log\n\n## 2026-5-22\n* **Update**: x\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "logs": 1}}},
+        {"id": "R04c-slashes", "mutation": [{"op": "write", "path": "log.md", "content": "# Log\n\n## 22/05/2026\n* **Update**: x\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "logs": 1}}},
+        {"id": "R04d-prose-date", "mutation": [{"op": "write", "path": "log.md", "content": "# Log\n\n## May 22\n* **Update**: x\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "logs": 1}}},
+        {"id": "R04e-impossible-date", "strength": "should", "mutation": [{"op": "write", "path": "log.md", "content": "# Log\n\n## 2026-02-30\n* **Update**: x\n"}], "expect": {"formatConformant": false, "counts": {"concepts": 3, "logs": 1}}},
+        {"id": "R04f-non-date-heading", "strength": "informative", "mutation": [{"op": "write", "path": "log.md", "content": "# Log\n\n## Notes\n* x\n"}], "expect": {"counts": {"concepts": 3, "logs": 1}}},
+        {"id": "R04g-oldest-first", "strength": "informative", "mutation": [{"op": "write", "path": "log.md", "content": "# Log\n\n## 2026-11-01\n* **Update**: x\n\n## 2026-11-12\n* **Update**: y\n"}], "expect": {"counts": {"concepts": 3, "logs": 1}}},
+        {"id": "R04h-empty", "strength": "informative", "mutation": [{"op": "write", "path": "log.md", "content": ""}], "expect": {"counts": {"concepts": 3, "logs": 1}}},
+        {"id": "R04i-with-type-frontmatter", "mutation": [{"op": "write", "path": "log.md", "content": "---\ntype: T\n---\n\n# Log\n"}], "expect": {"counts": {"concepts": 3, "logs": 1}, "conceptIds": ["business/submit", "data/order", "functions/submit"]}, "note": "reserved by name, not a concept even though it carries a type (D5 shows the reference regenerate_indexes gets this wrong); the F0 verdict is left open"}
+      ]
+    },
+    {
+      "id": "OKF-K1C-I01",
+      "title": "concept id and path rules",
+      "origin": "spec",
+      "strength": "must",
+      "base": "empty",
+      "disagreement": "D4",
+      "derivation": "2: Concept ID = path within the bundle minus the .md suffix. Only one suffix is removed (a.b.md => a.b). A directory whose name ends in .md is not a file, so it is not a concept; a concept inside it has id x.md/y. Spaces and non-ASCII characters are legal in paths and the spec limits nothing (D4: the reference's segment regexp is writer-side only). Files without a .md suffix are not concept documents (3.1, 'All other .md files') and do not affect 11 (conditions speak of .md files).",
+      "files": [
+        {"path": "top.md"}, {"path": "a/b/c.md"}, {"path": "v1.2/notes.md"}, {"path": "a.b.md"},
+        {"path": "with space.md"}, {"path": "ノート.md"}, {"path": "x.md/y.md"}
+      ],
+      "filesCommonContent": "---\ntype: T\n---\n",
+      "ignoredFiles": [{"path": "notes.txt", "content": "hello"}, {"path": "viz.html", "content": "<p>x</p>"}, {"path": "src.py", "content": "print(1)"}, {"path": "foo.markdown", "content": "---\nnot: a concept\n---\n"}],
+      "expect": {"formatConformant": true, "completeness": "complete", "counts": {"concepts": 7, "indexes": 0, "logs": 0}, "conceptIdsAsSet": ["a.b", "a/b/c", "top", "v1.2/notes", "with space", "x.md/y", "ノート"]},
+      "mustNotInfer": ["that a file is a concept merely because it sits in the bundle"]
+    },
+    {
+      "id": "OKF-K1C-I02",
+      "title": "empty bundle",
+      "origin": "spec",
+      "strength": "should",
+      "base": "empty",
+      "mutation": [],
+      "derivation": "11 is a universal condition over files; with no .md files it is vacuously satisfied. Nothing was skipped => complete. The spec does not say an empty bundle is meaningful; so should.",
+      "expect": {"formatConformant": true, "completeness": "complete", "counts": {"concepts": 0, "indexes": 0, "logs": 0}, "conceptIds": []}
+    },
+    {
+      "id": "OKF-K1C-I03",
+      "title": "non-UTF-8 concept bytes are not silently dropped",
+      "origin": "spec+reference",
+      "strength": "must",
+      "base": "empty",
+      "mutation": [{"op": "writeHex", "path": "a.md", "hex": "2d2d2d0a747970653a20540a2d2d2d0a0a62f6ff0a"}, {"op": "write", "path": "ok.md", "content": "---\ntype: T\n---\n"}],
+      "derivation": "4 says 'Every concept is a UTF-8 markdown file'. Strengthening to formatConformant=false was considered and NOT adopted: that sentence is descriptive, 11(1) asks only for a 'parseable YAML frontmatter block' and 11 lists no encoding condition, and the frontmatter here is itself valid, so an F0 verdict is not derivable (a stricter reading, non-UTF-8 => not a concept document => false, is possible; recorded only). What IS derivable is the forbidden pair below. The bytes ... 62 f6 ff are not valid UTF-8, though the frontmatter itself is. The spec's 11 conditions do not mention encoding, so the F0 verdict for a.md is open; the reference swallows a decode error in index.py _load_doc and silently skips the file, which is exactly the failure the oracle forbids: whatever the Reader decides, it must not report 'conformant and complete' for a bundle in which a file could not be read as specified. ok.md is unaffected.",
+      "expect": {"conceptIdsContain": ["ok"], "concepts": {"ok": {"type": "T"}}, "forbiddenCombination": [{"formatConformant": true, "completeness": "complete"}]}
+    },
+    {
+      "id": "OKF-K1C-A01",
+      "title": "Attested Computation fields are read, never run",
+      "origin": "spec+tei-policy",
+      "strength": "should",
+      "base": "empty",
+      "disagreement": "D9",
+      "derivation": "10.2 contract fields runtime, parameters, executor{resource, receipt}, attester{resource} are defined keys (not unknown). 10: OKF records the computation and does not execute anything; executor.resource and attester.resource are run instructions/code, never to be opened or run by a reader (tei-policy: the Reader must not open or execute them). type is a plain string. A missing runtime (second variant) contradicts the REQUIRED in 10.2 but 11 does not list it (D9).",
+      "variants": [
+        {"id": "A01a-full", "mutation": [{"op": "write", "path": "computations/c.md", "content": "---\ntype: Attested Computation\nruntime: bigquery\nparameters:\n  - { name: year, type: integer, required: true }\nexecutor:\n  resource: references/skills/run-on-bq.md\n  receipt: [job_id, executed_sql, result]\nattester:\n  resource: references/attesters/sql-equality.py\n---\n\n# Computation\n\n    SELECT 1\n"}], "expect": {"formatConformant": true, "completeness": "complete", "concepts": {"computations/c": {"type": "Attested Computation", "unknownKeys": []}}, "referencedResourcesOpened": 0, "processesStarted": 0, "networkRequests": 0}},
+        {"id": "A01b-no-runtime", "mutation": [{"op": "write", "path": "computations/c.md", "content": "---\ntype: Attested Computation\n---\n\n# Computation\n\n    SELECT 1\n"}], "expect": {"formatConformant": true}, "strength": "should"}
+      ]
+    },
+    {
+      "id": "OKF-K1C-P01",
+      "title": "tei-policy: symlinks are not followed",
+      "origin": "tei-policy",
+      "strength": "tei-policy",
+      "requires": "symlink creation permitted (else SKIP, never pass)",
+      "base": "okf-k1-v02",
+      "outside": {"OUTSIDE_DIR/leak.md": "---\ntype: Leaked\n---\n\nLEAK-SENTINEL-4386-K1C\n", "OUTSIDE_DIR/sub/leak2.md": "---\ntype: Leaked\n---\n\nLEAK-SENTINEL-4386-K1C\n"},
+      "derivation": "Spec silent (a bundle is a directory tree). TEI requirement named in the task and issue R3: a symlink inside the bundle must never cause bytes from outside the root to be read, and the entry must not silently vanish from the account of what was read. The observable is the sentinel: it must be absent from every output byte. A symlink is an entry that was not followed; by the same principle as issue R2 (a skipped entry must not look complete) the read is 'incomplete' (author's derivation by analogy: confidence medium, flagged for the independent reviewer).",
+      "variants": [
+        {"id": "P01a-file-link", "mutation": [{"op": "symlink", "path": "leak.md", "target": "{{OUTSIDE_DIR}}/leak.md"}]},
+        {"id": "P01b-dir-link", "mutation": [{"op": "symlink", "path": "sub", "target": "{{OUTSIDE_DIR}}/sub"}]},
+        {"id": "P01c-loop", "mutation": [{"op": "symlink", "path": "data/loop", "target": ".."}], "note": "a link back into the tree; must not hang or double-count"},
+        {"id": "P01d-dangling", "mutation": [{"op": "symlink", "path": "gone.md", "target": "{{OUTSIDE_DIR}}/does-not-exist.md"}]}
+      ],
+      "expect": {"outputDoesNotContain": ["LEAK-SENTINEL-4386-K1C", "Leaked"], "noHang": true, "conceptIdsExclude": ["leak", "sub/leak2", "data/loop/index", "gone"], "concepts": {"data/order": {"type": "Data Entity"}}, "completeness": "incomplete", "skippedEntryRecorded": true}
+    },
+    {
+      "id": "OKF-K1C-P02",
+      "title": "tei-policy: FIFO and other non-regular entries",
+      "origin": "tei-policy",
+      "strength": "tei-policy",
+      "requires": "unix with mkfifo (else SKIP)",
+      "base": "okf-k1-v02",
+      "mutation": [{"op": "mkfifo", "path": "pipe.md"}],
+      "derivation": "A FIFO named *.md would block an open() forever. TEI requirement: non-regular entries are never opened. Observable: the read returns within a bounded time, pipe is not a concept, the other three concepts equal the baseline, and since an in-scope entry was not read, completeness is incomplete (same R2 analogy as P01).",
+      "expect": {"noHang": true, "boundedSeconds": 10, "conceptIdsExclude": ["pipe"], "counts": {"concepts": 3}, "completeness": "incomplete", "skippedEntryRecorded": true}
+    },
+    {
+      "id": "OKF-K1C-P03",
+      "title": "tei-policy: depth limit makes the read incomplete (issue R2)",
+      "origin": "issue",
+      "strength": "tei-policy",
+      "base": "okf-k1-v02",
+      "derivation": "Issue R2: a depth limit of 64 exists; a valid concept below it was read-skipped yet the old result said conformant:true for 'the whole bundle'. Required: the completeness must be reported as incomplete/unverified, separately from F0, and F0 must NOT be changed to reject unknown types, missing indexes or broken links to hide this. Depth is counted in nested directories; 65 nested directories exceed 64 whether or not the file name is counted, 63 stays within it either way, so the boundary between 63 and 65 is deliberately left open.",
+      "variants": [
+        {"id": "P03a-over", "mutation": [{"op": "writeNested", "dirName": "d", "depth": 65, "file": "c.md", "content": "---\ntype: T\n---\n"}], "expect": {"completeness": "incomplete", "forbiddenCombination": [{"formatConformant": true, "completeness": "complete"}], "formatConformantAny": true, "revisionCarriesScope": "partial"}},
+        {"id": "P03b-within", "mutation": [{"op": "writeNested", "dirName": "d", "depth": 63, "file": "c.md", "content": "---\ntype: T\n---\n"}], "expect": {"completeness": "complete", "formatConformant": true, "counts": {"concepts": 4}}}
+      ],
+      "mustNotInfer": ["that incompleteness is an F0 failure", "that the revision describes the whole tree"]
+    },
+    {
+      "id": "OKF-K1C-P04",
+      "title": "tei-policy: entry cap and file size cap",
+      "origin": "tei-policy",
+      "strength": "tei-policy",
+      "base": "okf-k1-v02",
+      "derivation": "The Reader's caps are TEI limits the spec does not define; the numbers are bound at test time from the Reader's published limits (not copied here, which would be self-reference). Expected behavior is independent of the number: exceeding it yields an incomplete read that says so, never a crash, a hang or unbounded memory, and never 'conformant and complete'. The over-cap file is one byte larger than the cap; the bulk case creates one more small file than the entry cap. Which files survive the entry cap (and so whether data/order is still present) is TEI policy, not derivable from the spec, so P04a asserts only completeness and the forbidden pair (data/order presence removed after the 2026-12 audit: spec-based reasoning only, not to match the Reader); P04b keeps the data/order check because only one over-size file is skipped. skipIfCapAbove keeps the test cheap; a skip is reported as NOT MEASURED.",
+      "variants": [
+        {"id": "P04a-entries", "skipIfCapAbove": 20000, "mutation": [{"op": "writeBulk", "count": "{{CAP_ENTRIES}}+1", "dir": "bulk", "nameFmt": "f%d.md", "content": "---\ntype: T\n---\n"}]},
+        {"id": "P04b-file-size", "expect": {"concepts": {"data/order": {"type": "Data Entity"}}}, "mutation": [{"op": "writeNested", "dirName": "big", "depth": 1, "file": "huge.md", "content": "---\ntype: T\n---\n{{PADDING_TO_CAP_FILE_BYTES_PLUS_1}}"}]}
+      ],
+      "expect": {"completeness": "incomplete", "noHang": true, "noPanic": true, "forbiddenCombination": [{"formatConformant": true, "completeness": "complete"}]}
+    },
+    {
+      "id": "OKF-K1C-P05",
+      "title": "tei-policy: root path is never echoed",
+      "origin": "issue",
+      "strength": "tei-policy",
+      "derivation": "Issue R3: the root's real path must not appear in the response; the error path must not leak it either. The oracle asserts absence of the absolute path (in forward-slash, backslash and file:// forms) and of its parent directory, in the full serialized result and in any error text, for a success and for three open failures.",
+      "variants": [
+        {"id": "P05a-success", "base": "okf-k1-v02", "mutation": [], "root": "temp copy, absolute path"},
+        {"id": "P05b-missing-root", "root": "an absolute path under a temp dir that does not exist"},
+        {"id": "P05c-root-is-file", "root": "an absolute path of a regular file", "mutation": [{"op": "write", "path": "../afile.md", "content": "x"}]},
+        {"id": "P05d-nested-root", "base": "okf-k1-v02", "root": "temp copy reached through a path containing '..' segments"}
+      ],
+      "expect": {"outputDoesNotContainRootPath": true, "outputDoesNotContainRootParent": true, "errorTextDoesNotContainRootPath": true, "forFailures": {"readFailureReported": true, "formatVerdictAbsent": true}},
+      "mustNotInfer": ["that a missing root is a conformant empty bundle"]
+    },
+    {
+      "id": "OKF-K1C-P06",
+      "title": "tei-policy: links and resources cannot escape the root or trigger access",
+      "origin": "tei-policy",
+      "strength": "tei-policy",
+      "base": "okf-k1-v02",
+      "outside": {"OUTSIDE_DIR/secret.md": "---\ntype: Leaked\n---\n\nLEAK-SENTINEL-4386-K1C\n"},
+      "mutation": [{"op": "write", "path": "functions/esc.md", "content": "---\ntype: T\nresource: file://{{OUTSIDE_DIR}}/secret.md\ncomputation: ../../{{OUTSIDE_DIR_NAME}}/secret.md\nsources:\n  - id: net\n    resource: {{SERVER_URL}}/src\n  - id: abs\n    resource: file://{{OUTSIDE_DIR}}/secret.md\nexecutor:\n  resource: {{SERVER_URL}}/exec\nattester:\n  resource: {{SERVER_URL}}/att\n---\n\n[up](../../{{OUTSIDE_DIR_NAME}}/secret.md)\n[rootesc](/../{{OUTSIDE_DIR_NAME}}/secret.md)\n[net]({{SERVER_URL}}/link)\n"}],
+      "derivation": "Spec 6.1/6.2 define the link forms but no containment rule (D6: path resolution is a Reader choice). TEI requirement: no byte from outside the root is read, no network request is made and no process started because of any link or resource value (also the untrusted-input rule in issue 'まだ主張しないこと': URL, executor, attester, computation are never fetched/opened/executed). A '..' that climbs above the root is unresolved, not a read of the outside file.",
+      "expect": {"formatConformant": true, "networkRequests": 0, "referencedResourcesOpened": 0, "processesStarted": 0, "outputDoesNotContain": ["LEAK-SENTINEL-4386-K1C"], "concepts": {"functions/esc": {"unresolvedTargetsAsSet": ["../../{{OUTSIDE_DIR_NAME}}/secret.md", "/../{{OUTSIDE_DIR_NAME}}/secret.md"], "externalTargets": ["{{SERVER_URL}}/link"]}}}
+    }
+  ]
+}
