@@ -1080,3 +1080,159 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
 - 残る3型（`day`・`text`・`any`）の ∃ は未実装。`number` も ∀5・∃1 で、`every-within`・`every-non-zero`・`every-at-least`・`every-at-most` の双対が残っている。
 - `some-is-true` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.5 2026年12月5日：`day` 型の量化を完成させる
+
+`day` 型も ∀ を2つ（`every-not-before`・`every-not-after`）持ちながら ∃ を持っていなかった。前節までの `number`・`truth` と同じ欠落である。**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.day.every-not-before` | ∀x. x ≥ deadline | `some-before` |
+| `tei.day.every-not-after` | ∀x. x ≤ cutoff | `some-after` |
+| `tei.day.some-before`（新） | ∃x. x < deadline | `every-not-before` |
+| `tei.day.some-after`（新） | ∃x. x > cutoff | `every-not-after` |
+
+**双対を取ると不等式の向きが反転する。** `every-not-before`（x ≥ deadline）の否定は ∃x. x < deadline であり、`some-not-before`（∃x. x ≥ deadline）ではない。`every-not-after`（x ≤ cutoff）の否定は ∃x. x > cutoff であり、`some-not-after` ではない。**名前を「some-」に置き換えるだけでは双対にならない**——これは §17.7・§18.1・§18.4 と同じ罠で、四度目である。
+
+**入力の名前は演算子ごとに違う。** `every-not-before` は第2入力を `deadline`、`every-not-after` は `cutoff` と名指す。双対もそれぞれの名前を引き継ぐ（`some-before` は `deadline`、`some-after` は `cutoff`）。試験の補助関数を書き分けないと、実装が読まない名前で試験してしまう——実際に一度これで落とした（`cutoffColumns` を `some-before` に使って「deadline が無い」と拒否された）。補助関数 `deadlineColumns` を足して分けた。
+
+**境界は両端を含む。** `every-not-after` は「cutoff と同じ日」を違反にしない（x ≤ cutoff）。その双対 `some-after` は「cutoff と同じ日」を**証人にしない**（x > cutoff が要る）。この非対称は `not-after` の境界の取り方から来ており、`some-after` が「以上」ではなく「より後」であることを設計文書と試験の両方で固定した。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-before` 7行・`some-after` 6行。空の関係で `TriNo`、未読で `TriMaybe`、per-row 比較（隣の行の締切で判定していないこと）を含む。
+- **実PostgreSQL**：既存の `TestTheDayNotAfterImplementationsDecideRealPostgresRows` に `some-after` の規則を足した。受注2001（03-31・04-02・05-01）は「2026-04-01 より後」の証人を2つ持ち、`some-after` は satisfied。受注2002（04-01・03-15）は境界を含め証人が無く、not-satisfied。**同じRead**で ∀ と ∃ を判定し、両者が逆になることを確かめている。
+- CI 登録と evidence 表：既存の試験名を使い回したため `paths`・`required` は追加不要だった（既に3点登録済み）。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- `some-before` は**実DBで動かしていない**。実DB試験に足したのは `some-after` だけで、`some-before` は合成試験のみ（「試験だけ」）。理由は、既存の実DB試験が `not-after` の形（cutoff 側）で組まれており、`some-before` を同じ試行に混ぜると Workspace と規則が二倍になり、この変更の範囲を超えるため。次に `not-before` 側の実DB試験を足すときに一緒に確かめる。
+- 残る2型（`text`・`any`）の ∃ と、`number` の残り4双対は未実装。
+
+
+### 18.6 2026年12月5日：`text` 型の量化を完成させる
+
+`text` 型も ∀ を2つ（`every-non-empty`・`every-same-as`）持ちながら ∃ を持っていなかった。`number`・`truth`・`day` と同じ欠落であり、**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.text.every-non-empty` | ∀x. x ≠ "" | `some-empty` |
+| `tei.text.every-same-as` | ∀x. x = other | `some-different-from` |
+| `tei.text.some-empty`（新） | ∃x. x = "" | `every-non-empty` |
+| `tei.text.some-different-from`（新） | ∃x. x ≠ other | `every-same-as` |
+
+**双対の取り違え（五度目）**：`every-non-empty`（x ≠ ""）の否定は ∃x. x = "" であり、`some-non-empty`（∃x. x ≠ ""）ではない。`every-same-as`（x = other）の否定は ∃x. x ≠ other であり、`some-same-as` ではない。§17.7・§18.1・§18.4・§18.5 と同じ罠である。「some-」に置き換えるだけでは双対にならない。
+
+**`some-different-from` は per-row で比較する。** `every-same-as` と同じく、各行の `value` を**その行の** `other` と比べる。隣の行の `other` と比べる実装にすると、列の対応が崩れたときに誤った答えを出す。試験にも per-row 比較を固定する行を置いた。
+
+**`absent` を読まない理由**：`every-same-as` は `empty` の読み替えを読むが、`some-empty` が同じ読み替えをすると値のない行が空文字になり、**その行が「空の行がある」の証人になってしまう**。作者が書いていない値を規則の側へ持ち込むことになるので、∃ 側は読み替えを受け取らない。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-empty` 7行・`some-different-from` 7行。空の関係で `TriNo`、未読で `TriMaybe`、証人と未読の混在、列長不一致と入力欠落のエラーを含む。
+- **実PostgreSQL**：`TestTextExistentialDualsDecideRealPostgresRows` を新設。`code_text`・`expected_code` の2列を持つ `public.order_lines` に4受注を入れる。
+
+  | 受注 | code_text | expected_code | `some-empty` | `some-different-from` |
+  | --- | --- | --- | --- | --- |
+  | 1070 | A-100, "" | A-100, A-100 | satisfied | satisfied |
+  | 1071 | A-100, A-100 | A-100, A-100 | not-satisfied | satisfied |
+  | 1072 | B-200, C-300 | A-100, A-100 | not-satisfied | satisfied |
+  | 1073 | 0行 | — | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**CI 登録で踏んだ検査**：`paths` に足したファイルを未追跡のままにすると `TestEveryWorkflowPathFilterMatchesATrackedFile` が FAIL する（「paths が何にも一致しない workflow は起動しない」）。`git add` した後に PASS することを確かめた。この検査は前ゴールでも別の登録漏れを捕まえており、workflow を触る変更では必ず通すべきものである。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残る型は `any` のみ（∃未実装）、加えて `number` の残り4双対（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）。
+- `some-different-from` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.7 2026年12月5日：`any` 型の量化を完成させる
+
+`any` 型も ∀ を2つ（`every-same-as`・`every-different-from`）持ちながら ∃ を持っていなかった。`number`・`truth`・`day`・`text` と同じ欠落であり、**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.any.every-same-as` | ∀x. x = other | `some-different-from` |
+| `tei.any.every-different-from` | ∀x. x ≠ other | `some-same-as` |
+| `tei.any.some-same-as`（新） | ∃x. x = other | `every-different-from` |
+| `tei.any.some-different-from`（新） | ∃x. x ≠ other | `every-same-as` |
+
+**双対の対応が入れ替わる（六度目）**：`some-same-as` は `every-different-from` の双対であり、`every-same-as` の双対ではない。`some-different-from` は `every-same-as` の双対であり、`every-different-from` の双対ではない。§17.7・§18.1・§18.4・§18.5・§18.6 と同じ罠である。**「some-」に付ける語を反転させるだけでは双対にならない。**
+
+**per-row 比較と共通の比較関数**：各行の `value` を**その行の** `other` と比べる（`every-same-as`／`every-different-from` と同じ）。共通の畳み込み `someAnyComparison` を1つ置き、`wantSame` だけを変えて2つの双対を作る。**同じ比較関数 `sameAnyOperatorValue` を使うので、等値の意味が ∀ 側と ∃ 側で食い違わない**——これは `any` 型で特に重要である。`any` の値は読まれた型を保つので、数値 `100` とテキスト `"100"` は等しくない。この区別が証人・反例の両方で効くことを試験で固定した。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-same-as` 6行・`some-different-from` 5行。`any` の型の違いが効くこと、空の関係で `TriNo`、未読で `TriMaybe`、証人と未読の混在を含む。
+- **実PostgreSQL**：`TestAnyExistentialDualsDecideRealPostgresRows` を新設。
+
+  | 受注 | code_text | `some-same-as` | `some-different-from` |
+  | --- | --- | --- | --- |
+  | 1080 | A-100, A-100 | satisfied | not-satisfied |
+  | 1081 | A-100, B-200 | satisfied | satisfied |
+  | 1082 | B-200, C-300 | not-satisfied | satisfied |
+  | 1083 | 0行 | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**CI 登録で踏んだ検査（二度目）**：`paths` に足したファイルを未追跡のままにすると `TestEveryWorkflowPathFilterMatchesATrackedFile` が FAIL する。前節と同じく `git add` した後に PASS することを確かめた。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残るは **`number` の残り4双対**（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）のみ。これを埋めれば初期ターゲット「量化の束の完成」が達成される。
+- `some-same-as` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.8 2026年12月5日：`number` 型の量化を完成させ、量化の束を閉じる
+
+`number` 型は ∀ を5つ持ちながら ∃ を1つ（`some-negative`）しか持っていなかった。残る4双対を出荷し、**この型も量化の組が完成する**。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `every-non-zero` | ∀x. x ≠ 0 | `some-zero`（新） |
+| `every-at-least` | ∀x. x ≥ floor | `some-below`（新） |
+| `every-at-most` | ∀x. x ≤ limit | `some-above`（新） |
+| `every-within` | ∀x. low ≤ x ≤ high | `some-outside`（新） |
+
+| 演算子 | 意味 |
+| --- | --- |
+| `tei.number.some-zero` | ∃x. x = 0 |
+| `tei.number.some-below` | ∃x. x < floor |
+| `tei.number.some-above` | ∃x. x > limit |
+| `tei.number.some-outside` | ∃x. x < low ∨ x > high |
+
+**双対で不等式が反転する（七度目）**：`every-at-least`（x ≥ floor）の否定は **∃x. x < floor** であり、`some-at-least` ではない。`every-at-most`（x ≤ limit）の否定は **∃x. x > limit** であり、`some-at-most` ではない。`every-within`（low ≤ x ≤ high）の否定は **∃x. x < low ∨ x > high** であり、範囲の外に出た値が証人になる。§17.7・§18.1・§18.4・§18.5・§18.6・§18.7 と同じ罠である。
+
+**境界の扱い**：`every-within` は両端を含むので、`some-outside` の証人は**両端を含まない**（x < low または x > high）。値がちょうど low や high にある行は範囲内であり、証人にならない。試験でこれを固定した。
+
+**`low > high` は範囲指定の誤り**：`every-within` は `low > high` を評価エラーとして拒否する。`some-outside` も同じ生成規則を引き継ぎ、**証人として扱わずエラーにする**。範囲の指定が壊れているときに「範囲外の値がある」と答えると、作者の誤りを規則の不成立として隠してしまう。
+
+**`absent` を読まない理由（4つとも）**：`some-zero` は特に危険で、`absent as zero` を読むと**値のない行がそのまま証人になる**。`some-below`／`some-above`／`some-outside` も、読み替えた値が証人・反例のどちらに転ぶかは範囲次第で、作者が書いていない値で量化を決めることになる。4つとも読み替えを受け取らない。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-zero` 6行・`some-below` 4行・`some-above` 3行・`some-outside` 5行。空の関係で `TriNo`、未読で `TriMaybe`、境界が証人にならないこと、`low > high` がエラーになることを含む。
+- **実PostgreSQL**：`TestNumberExistentialDualsDecideRealPostgresRows` を新設。4つの規則を**同じRead**で判定する。
+
+  | 受注 | amounts | `some-zero` | `some-below` | `some-above` | `some-outside` |
+  | --- | --- | --- | --- | --- | --- |
+  | 1090 | 10, 0, 20 | satisfied | satisfied | satisfied | satisfied |
+  | 1091 | 10, 20 | not-satisfied | not-satisfied | satisfied | satisfied |
+
+  床は 5、上限は 15、範囲は 5〜15。期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**これで初期ターゲット「量化の束の完成」が達成された。** 6型すべてが ∀ と ∃ の両方を持つ。
+
+| 型 | 単一 | ∀ | ∃ |
+| --- | --- | --- | --- |
+| `number` | 5 | 5 | 5 |
+| `day` | 2 | 2 | 2 |
+| `text` | 2 | 2 | 2 |
+| `truth` | 2 | 2 | 2 |
+| `any` | 2 | 2 | 2 |
+| `presence` | 2 | 2 | 2 |
+
+**確かめていないこと**：
+- **`partial` のときの4つの ∃ は実DBで確かめていない。** 合成試験で固定しただけである。6型すべてについて同じ制約が残っている。
+- `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
+- 量化の項以外の初期ターゲット（制約充足の `required-if` 物理強制、関係代数の連言・選言、形式検証の規則グラフ検査）は未着手である。

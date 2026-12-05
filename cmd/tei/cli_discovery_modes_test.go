@@ -170,6 +170,8 @@ func TestDiscoveryAdvertisesEveryModeAResponseCanCarry(t *testing.T) {
 		{args: []string{"knowledge-review-handoff", "-workspace", reference, "-subject-kind", "semantic-data", "-subject-id", "sales.order", "-qualification-requirements", requirementsPath}, want: resultModeHandoff},
 		{args: []string{"knowledge-review-disclose", "-workspace", reference, "-subject-kind", "semantic-data", "-subject-id", "sales.order", "-review-handoff", handoffPath}, want: resultModeDisclosure},
 		{args: []string{"knowledge-data-design-candidate-review", "-workspace", reference, "-subject-kind", "semantic-data", "-subject-id", "sales.order_line", "-data-design-candidate-kind", "functional-dependency", "-data-design-candidate-fingerprint", candidateFingerprint}, want: resultModeReview},
+		{args: []string{"okf-bundle", "-root", "../../testdata/okf-k1-v02"}, want: resultModeBundle},
+		{args: []string{"okf-bundle", "-root", "../../testdata/okf-k1-v02", "-concept", "data/order"}, want: resultModeConcept},
 		{args: []string{"plugin-lock", "-workspace", reference}, mustAbsent: true},
 		{args: []string{"plugin-lock", "-workspace", reference, "-environment", "development"}, want: "environment"},
 		{args: []string{"plugin-resolve", "-workspace", reference, "-environment", "development"}, mustAbsent: true},
@@ -235,6 +237,7 @@ func TestDiscoveryModesAreAClosedAdvertisedSet(t *testing.T) {
 		resultModeIndex: true, resultModeSubject: true, resultModeContext: true,
 		resultModeDisclosure: true, resultModeQualification: true, resultModePlan: true,
 		resultModeHandoff: true, resultModeReview: true, "environment": true,
+		resultModeBundle: true, resultModeConcept: true,
 		"unvalidated-candidates": true, "": true,
 		// rea-evidence names which optional inputs the response carries; the
 		// shape really does change with them (a receipt alone, plus a request
