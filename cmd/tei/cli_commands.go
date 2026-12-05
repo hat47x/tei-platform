@@ -61,6 +61,7 @@ var acceptedCommands = []string{
 	"model",
 	"normalize-postgres-plan",
 	"observed-index",
+	"okf-bundle",
 	"operation-api",
 	"operation-contract",
 	"operation-dialogue",
