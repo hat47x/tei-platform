@@ -71,15 +71,22 @@ func TestAdoptionPlanRejectsArgumentsFromTheRealBinary(t *testing.T) {
 }
 
 // TestAdoptionPlanAspectIsAdvertisedAndAcceptedFromTheRealBinary pins that the
-// three aspects are reachable through dispatch, one call each.
+// aspects are reachable through dispatch, one call each.
 func TestAdoptionPlanAspectIsAdvertisedAndAcceptedFromTheRealBinary(t *testing.T) {
 	binary := buildCLIForLifecycle(t)
 	root := writeAdoptionWorkspace(t)
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
-	for _, aspect := range []string{"tables", "relations", "stages"} {
-		command := exec.Command(binary, "adoption-plan",
-			"-workspace", root, "-observed", observed, "-aspect", aspect)
+	for _, aspect := range []string{"tables", "relations", "stages", "external-evidence"} {
+		args := []string{"adoption-plan",
+			"-workspace", root, "-observed", observed, "-aspect", aspect}
+		if aspect == "external-evidence" {
+			// The attachment aspect reads one more file. It is added here so the
+			// real FlagSet is exercised with it: a flag that only the unit test
+			// passes would leave the command unreachable from the binary.
+			args = append(args, "-candidate-set", writeCandidateSet(t, legacyAnalyzerCandidateSet()))
+		}
+		command := exec.Command(binary, args...)
 		var stdout, stderr bytes.Buffer
 		command.Stdout, command.Stderr = &stdout, &stderr
 		if err := command.Run(); err != nil {
