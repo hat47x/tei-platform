@@ -301,7 +301,7 @@ test("form plan carries a derived update scope as the editable attributes", () =
     updateScope: {derived: true, attributes: ["sales.order.status"]},
     fields: [
       {name: "order_id", label: "orderId", control: "text", required: true, readOnly: true, key: true},
-      {name: "status", label: "status", control: "text"},
+      {name: "status", attribute: "sales.order.status", label: "status", control: "text"},
     ],
   }));
   assert.equal(plan.ok, true, plan.problems);
@@ -558,4 +558,18 @@ test("a malformed answer is reported rather than rendered", () => {
 test("every vocabulary word is reachable from a declared outcome", () => {
   // Guards against a word being added to the list that no contract declares.
   assert.deepEqual([...RUN_OUTCOME_WORDS].sort(), ["cancelled", "conflict", "created", "duplicate", "updated"]);
+});
+
+test("update scope refuses foreign, missing and key identities without local-name fallback", () => {
+  const base = {name: "status", attribute: "sales.order.status", control: "text"};
+  const plan = field => planOperationForm(createForm({
+    kind: "update",
+    updateScope: {derived: true, attributes: ["sales.order.status"]},
+    fields: [field],
+  }));
+  assert.equal(plan(base).ok, true);
+  for (const field of [{...base, attribute: "other.order.status"}, {...base, attribute: ""}, {...base, key: true}]) {
+    assert.ok(plan(field).problems.includes("EDIT_OUTSIDE_SCOPE:status"));
+  }
+  assert.equal(plan({...base, attribute: "other.order.status", readOnly: true}).ok, true);
 });
