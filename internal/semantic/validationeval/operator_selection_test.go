@@ -36,6 +36,93 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		// tei.number.within asks of one record: low <= value <= high, read by
 		// the three input names. Its expectations are the rows and the answer the
 		// contract states for them.
+		// The four existential duals of the remaining `number` universals.
+		// Each expectation is the mirror of its universal partner's: the row
+		// that refutes the universal rule witnesses the existential one, and
+		// the empty relation answers the opposite way (decision section 18).
+		"tei.number.some-zero": {
+			{name: "one value is zero", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0"),
+			}, want: validationeval.TriYes},
+			{name: "no value is zero", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2"),
+			}, want: validationeval.TriNo},
+			{name: "a zero row and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValueNotFetched},
+					{State: validationeval.ValuePresent, Value: big.NewRat(0, 1)},
+				},
+			}, want: validationeval.TriYes},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{"value": {}}, want: validationeval.TriNo},
+		},
+		"tei.number.some-below": {
+			{name: "one value below its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-1"),
+				"floor": presentRows("0", "0"),
+			}, want: validationeval.TriYes},
+			{name: "every value on or above its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0", "5"),
+				"floor": presentRows("0", "5"),
+			}, want: validationeval.TriNo},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "floor": {},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValueNotFetched},
+					{State: validationeval.ValuePresent, Value: big.NewRat(5, 1)},
+				},
+				"floor": presentRows("0", "0"),
+			}, want: validationeval.TriMaybe},
+		},
+		"tei.number.some-above": {
+			{name: "one value above its limit", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "11"),
+				"limit": presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			{name: "every value on or below its limit", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("10", "5"),
+				"limit": presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "limit": {},
+			}, want: validationeval.TriNo},
+		},
+		"tei.number.some-outside": {
+			{name: "one value below its low", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-1"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			{name: "one value above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "11"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			// A value on either bound is inside, so it is not a witness: the
+			// bounds are the same inclusive ones every-within uses.
+			{name: "every value on its bounds", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0", "10"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "low": {}, "high": {},
+			}, want: validationeval.TriNo},
+			// A low above its high is a wrong range specification, not a
+			// witness, so it is reported as an error.
+			{name: "a low above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("5"),
+				"low":   presentRows("10"),
+				"high":  presentRows("0"),
+			}, wantErr: true},
+		},
 		"tei.number.every-within": {
 			{name: "every value within its range", rows: map[string][]validationeval.NumberReading{
 				"value": presentRows("1", "5"),
