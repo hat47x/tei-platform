@@ -70,6 +70,14 @@ run_step() {
 
 gofmt_clean() {
   local drift
+  # Say which gofmt this is. gofmt is a STANDALONE binary with no --version flag,
+  # so GOTOOLCHAIN does not change it; a local run and a CI run can therefore
+  # differ for the same commit with no visible clue. The binary path and GOROOT
+  # name the toolchain it came from, which is what makes a drift report
+  # actionable (main #7150 was fixed only after this was measured).
+  printf 'gofmt: %s (GOROOT %s)\n' \
+    "$(command -v gofmt 2>/dev/null || echo not-found)" \
+    "$(go env GOROOT 2>/dev/null || echo unknown)" >&2
   drift="$(gofmt -l . 2>&1)"
   if [[ -n "$drift" ]]; then
     printf 'gofmt drift in:\n%s\n' "$drift" >&2
