@@ -267,7 +267,7 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **一巡の実証（2026-12-02、試験）。** `internal/codegen/publish` の試験で、製品fixtureのWorkspace（`tei.rule-authoring/v0`を選択済み）から規則を一件下げ、公開し、実`go build`でアプリを組み、実プロセスで答えるところまで通した。期待は規則本文と入力値から手で決め、実行結果から読み返していない。次にMarkdownの述語を別の属性へ書き換えると、生成物のメンバーが変わり、`Diff.Changed` に現れ、入力記録とManifestの`input`も変わる。書き換えた規則を再び下げて公開し、組み直したアプリが同じく動くことも確かめた。最後に生成物を手で編集してから再生成し、`ErrEdited` で止まり、編集が残ることを確かめた。これは**一規則→一Goパッケージ→一実行ファイル**の範囲であり、`tei self-build`、Target Generatorの選択、Studio、実Hostへの配備はこの試験に含まない。
 
-**複数規則の入力記録（#7139、導入候補）。** 組込み Target は選択した規則が一件の場合も [`tei.codegen.input-record/draft.2`](../../internal/codegen/record/schema/input-record-v2.schema.json) を書く。`rules` は ID 順で、各要素の ID・原文位置・原文ファイルの指紋を、生成に使った同じ `Workspace.Load` から採る。Go 出力の発行前には、記録した規則の集合を Trace と照合し、Trace が指す関数が生成ファイルにあることを検査する。生成器 Source のバイトを観測できたときに `generator.sourceDigest` を記録する。組込み Target がこのバイトを観測しない経路では欄を省く。
+**複数規則の入力記録（#7139、導入候補）。** 組込み Target は選択した規則が一件の場合も [`tei.codegen.input-record/draft.2`](../../internal/codegen/record/schema/input-record-v2.schema.json) を書く。`rules` は ID 順で、各要素の ID・原文位置・原文ファイルの指紋を、生成に使った同じ `Workspace.Load` から採る。組込み Go Target の発行入口は、入力記録・選択した規則・Trace を照合し、Trace が指す関数と、生成済みファイルおよび呼出し側のコードを検査する。不一致では発行先への書込みを始めない。生成器 Source のバイトを観測できたときに `generator.sourceDigest` を記録する。組込み Target がこのバイトを観測しない経路では欄を省く。
 
 **読み戻しと移行。** 発行済みの `draft.1` と `draft.2` は `internal/codegen/publish` で読み戻せる。Manifest の `input` が記録を参照する場合は、読み戻したファイルのバイトをその指紋と照合する。外部の読み手が `draft.1` のみを受け付ける場合は、新しい出力を使う前に `draft.2` の読取りへ対応する。Reference の `tools/reference-generator-selection` が出す同名ファイルは同ツールのスキーマに従う。実行物と生成器 Source の照合は [#5774](https://github.com/hat47x/tei-platform/issues/5774) に残る。
 
