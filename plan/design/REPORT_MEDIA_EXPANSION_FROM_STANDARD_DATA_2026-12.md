@@ -63,7 +63,11 @@ Readは三つの状態を区別して返し（`present`／`null`／`not-fetched`
 | XLSX | UTF-8の文字をそのまま運ぶ。日本語の項目名・注記も入る。値はすべて文字列セル | 数式・書式資産・グラフ・画像・複数シート。数値セルとして書かないのは、十進数の桁を表計算ソフトの保存で失わないため |
 | PDF | 標準のHelvetica系書体で、ASCIIの文書を組む。表・改ページ・頁番号・表紙・目次 | **ASCII外の文字は`ErrUnsupportedCharacter`で拒否する。** 日本語の項目名を含む文書はPDFにならない |
 
-**文字化けを出力しない。** 指定書体に無い文字を`?`や`□`で置き換えると、帳票は「読めないが発行された」ように見える。代わりに描画を止め、`VIEW_MEDIUM_UNSUPPORTED_TEXT`で理由を返す。日本語PDFはフォント埋込み（#5864）を実装するまで開かない。
+**文字化けを出力しない。** 指定書体に無い文字を`?`や`□`で置き換えると、帳票は「読めないが発行された」ように見える。代わりに描画を止め、`VIEW_MEDIUM_UNSUPPORTED_TEXT`で理由を返す。
+
+**日本語PDFは、呼出し元が書体を渡したときだけ開く**（`-report-font <file.ttf>`）。埋込みはTrueType輪郭（`glyf`）の書体に限り、`Identity-H`で文字を自分のglyph indexへ対応付け、幅も同じ書体から測る。測る書体と描く書体が一致するので、折返しと切詰めが実際の版面とずれない。
+
+**TEIは書体を同梱せず、OSからも選ばない。** 書体はライセンスが一つずつ異なる資産であり、どの書体を使うかは発行する側の判断だからである。だから埋込むバイトは、呼出し元が名指ししたファイルのバイトそのものである。ライセンスの確認は呼出し元の責任であり、`-report-font`の広告にもそう書く。
 
 ### 2.7 決定的に出力する
 
@@ -136,12 +140,14 @@ CLI境界の試験（`cmd/tei/view_report_media_test.go`）は、実バイナリ
 | 頁の並びを持たない媒体には`-report-book`を拒否する | `TestReportBookIsRefusedForXLSX` |
 
 **未確認**：生成したXLSXを実際のExcel／LibreOfficeで開いて印刷した結果、生成したPDFをPDF閲覧器と実プリンタで出した結果、実業務データを載せた帳票の値の正しさ。これらは「実Consumerの受領」であり、この文書の主張に含めない。
+**日本語PDFの独立した確認**：実CLIで`-report-font C:\Windows\Fonts\yumin.ttf`を渡して`reference/workspace`のheader-detailをPDFにし（13.4MB、`YuMincho-Regular`を埋込み）、別の復号器で次を確かめた。(1) xrefの全14エントリが対応するオブジェクトヘッダを指す。(2) 埋込んだ書体のcmapから逆引き表を作り、ページ本文の`Identity-H`のglyph列を文字へ戻すと、`order_entry.order_lines`・`Header`・`Detail`・`Notes`・項目名・`—`が元の日本語と一致する。(3) 3面（表紙・目次・本文）が意図どおりの順で入る。これは「PDFとして読め、文字が戻る」ことの確認であり、実プリンタでの版面一致ではない。
+
 **確認した範囲（実Consumerの読取り）**：`examples/xtea-lowcode`（`page-break 3 repeat-header`を宣言）から生成したXLSXを独立した表計算ライブラリで開き、日本語の見出しが化けずに読め、改ページが宣言どおりに入り、印刷時の繰返し行が列見出し行（13行目）を指し、題名行（1行目）を指さないことを確かめた。これは「ファイルを解釈できる」ことの確認であり、Excelでの印刷結果や版面の一致ではない。
 
 ## 5. 次の段階
 
-1. **日本語PDF**：埋込み可能な書体資産と、幅計算と出力で同じ書体を使うこと。#5864の完了条件（代替を許すか止めるか、使用書体を発行結果へ示すか）に接続する。
-2. ~~実データのセル~~ **動く（単体試験）**：`-environment`の実Readから得た行を、同じ文書のセルへ載せる。`ReadRows`が受け口であり、`FromHeaderDetailRead`／`FromBrowseRead`が投影の構造とReadの値を一つの文書にする。三状態（`present`／`null`／`not-fetched`）を保ち、十進数はReadの文字のまま載せる。試験は`TestReadValuesReachTheMediaFromRealPostgres`に置き、実PostgreSQLのSeed値が実CLIのXLSXとPDFに届くことと、十進数の桁が保たれることを確かめる。DSNが無ければSKIPし、実行するworkflowはそのSKIPを失敗にする（SKIPを成功とみなさない）。
+1. ~~日本語PDF~~ **動く（単体試験・実CLI）**：呼出し元が`.ttf`を渡すと、その書体を埋込んで日本語を含むPDFを組む。幅計算と描画が同じ書体を通り、書体が運べない文字は`VIEW_MEDIUM_UNSUPPORTED_TEXT`で拒否する。**残り**：書体の代替を許すか止めるかの既定、使用書体を発行結果へどう示すか、埋込みを許すライセンス条件の運用（#5864）。
+2. ~~実データのセル~~ **動く（単体試験・実PostgreSQLのCIジョブ）**：`-environment`の実Readから得た行を、同じ文書のセルへ載せる。`ReadRows`が受け口であり、`FromHeaderDetailRead`／`FromBrowseRead`が投影の構造とReadの値を一つの文書にする。三状態（`present`／`null`／`not-fetched`）を保ち、十進数はReadの文字のまま載せる。使い捨てPostgreSQLのCIジョブで、Seed値が実CLIのXLSXとPDFに届くことを照合する（`TestReadValuesReachTheMediaFromRealPostgres`）。
 3. **様式資産の取込み**：既存のJRXML・XLSX様式を原形式で保持し、共通化できる版面規則（項目・繰返し・グループ・改ページ・損失の診断）だけを文書の語彙へ写す。#3815の比較試験に接続する。
 4. **発行と再交付**：同じ文書から別媒体を作る操作と、訂正版を新しく発行する操作を分ける。発行識別子・配布の記録・不明時の照会は#5827へ接続し、この文書では持たない。
 5. **書籍**：`PDFOptions{Book:true}`は表紙と目次までである。章番号・索引・奥付・頁番号の付番規則は、帳票の版面契約とは別の契約として設計する。
