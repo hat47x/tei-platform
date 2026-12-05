@@ -311,14 +311,16 @@ func readExternalSchema(name string, raw json.RawMessage) (*ExternalSchemaFields
 	if body.Type != "" && body.Type != "object" {
 		// A component that is not an object (a bare alias, an array) has no
 		// property list to shape.
-		return &ExternalSchemaFields{
+		fields := &ExternalSchemaFields{
 			Schema: name,
 			Type:   body.Type,
-		}, append(gaps, ExternalUnresolved{
+		}
+		gaps = append(gaps, ExternalUnresolved{
 			Subject: "schema " + name,
 			Reason:  "not-an-object",
 			Detail:  "the component declares type \"" + body.Type + "\", so it has no property list; its fields are not listed",
 		})
+		return fields, gaps
 	}
 
 	fields := &ExternalSchemaFields{
