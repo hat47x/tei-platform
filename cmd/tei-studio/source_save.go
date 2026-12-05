@@ -489,7 +489,7 @@ func reloadSaved(workspaceID, root, dataID, attributeID string, required bool) (
 			saved.SourceFingerprint = a.Fingerprint
 		}
 	}
-	inspection, err := operations.InspectSubject(root, sourceindex.Subject{Kind: "semantic-data", ID: dataID})
+	inspection, err := operations.InspectionFromLoad(loaded, idx, sourceindex.Subject{Kind: "semantic-data", ID: dataID})
 	if err == nil {
 		saved.SnapshotFingerprint = inspection.SnapshotFingerprint
 	}
