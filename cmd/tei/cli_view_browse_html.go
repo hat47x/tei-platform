@@ -30,6 +30,7 @@ h2{font-size:1.05rem;margin-top:2rem}
 .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.35rem 1.25rem;margin:1rem 0}
 .meta span{color:#666;font-variant-numeric:tabular-nums}
 .coverage{border-left:4px solid #b8860b;padding:.5rem .9rem;margin:1rem 0;background:rgba(184,134,11,.08)}
+.omitted{border-left:4px solid #a93226;padding:.5rem .9rem;margin:1rem 0;background:rgba(169,50,38,.08)}
 /* A list can be wider than a telephone. The wrapper scrolls the table
    sideways instead of letting the whole page grow, so the header, the
    coverage statement and the page title stay where the reader put them. */
@@ -62,6 +63,10 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 <span>rows: {{len .Read.Rows}}</span>
 </div>
 <div class="coverage"><strong>coverage: {{.Read.Coverage}}</strong> — {{.Read.CoverageWhy}}</div>
+{{if .Read.RowsOmitted}}
+<div class="omitted" id="rows-omitted"><strong>{{.Read.RowsOmitted}} of {{.Read.RowsRead}} rows are not printed</strong> — this page keeps {{.Read.RowsPrinted}} rows (limit {{.Read.RowLimit}}). The rows the Query returned were read; only their printing is capped.</div>
+{{end}}
+
 {{if .Read.Rows}}
 <div class="scroll">
 <table>

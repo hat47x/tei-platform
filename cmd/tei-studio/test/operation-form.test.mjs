@@ -13,6 +13,8 @@ import {
   OPERATION_KINDS,
   WRITE_KINDS,
   describeField,
+  planDerivedRun,
+  RUN_OUTCOME_WORDS,
   planApplicationScreen,
   planOperationForm,
   planOperationSurface,
@@ -448,4 +450,112 @@ test("application screen refuses a kind that disagrees with the operations it pl
   const save = createForm({kind: "save_collection", operation: "app.save_collection.sales.order", target: "sales.order"});
   assert.ok(planApplicationScreen({...base, screens: [{target: "sales.order", kind: "maintenance", title: "Order", operations: [{id: save.operation, kind: "save_collection", form: save}]}]}).problems
     .includes("SCREEN_KIND_MISMATCH:sales.order:maintenance!=collection"));
+});
+
+// Independent expectations for the derived-write run plan.
+//
+// The fixtures below are written from the contract vocabulary the reference
+// workspace declares (`created`/`duplicate` for create, `cancelled`/`conflict`
+// for update), not from the Host's answer, so a run plan that starts accepting
+// a word outside that vocabulary fails here instead of rendering it.
+//
+// The distinction this fixes: a completed write that answered "no" (duplicate,
+// conflict) is NOT a failure - the operation ran and the contract carried the
+// refusal. A Failure means the operation did not run, or ran with an unknown
+// effect. Flattening those would make a caller resend a write that already
+// happened.
+
+test("a completed write carries the declared outcome word", () => {
+  const plan = planDerivedRun({
+    ok: true,
+    value: {
+      operation: "ledger.create.sales.order",
+      binding: "sales.order.register",
+      outcome: "created",
+      payload: {table: "public.orders"},
+    },
+  });
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.problems, []);
+  assert.equal(plan.ran.completed, true);
+  assert.equal(plan.ran.binding, "sales.order.register");
+  assert.equal(plan.ran.outcome, "created");
+});
+
+test("a business refusal is a completed run, not a failure", () => {
+  for (const outcome of ["duplicate", "conflict"]) {
+    const plan = planDerivedRun({
+      ok: true,
+      value: {operation: "ledger.update.sales.order", binding: "sales.order.cancel", outcome},
+    });
+    assert.equal(plan.ok, true, outcome + " must be a completed run");
+    assert.equal(plan.ran.completed, true);
+    assert.equal(plan.ran.outcome, outcome);
+  }
+});
+
+test("the fixture's update word is accepted", () => {
+  // sales.order.cancel declares `cancelled`, which is NOT the adapter's default
+  // `updated`. A hard-coded vocabulary would reject the real contract here.
+  const plan = planDerivedRun({
+    ok: true,
+    value: {operation: "ledger.update.sales.order", binding: "sales.order.cancel", outcome: "cancelled"},
+  });
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.problems, []);
+});
+
+test("an outcome outside the vocabulary is reported", () => {
+  const plan = planDerivedRun({
+    ok: true,
+    value: {operation: "ledger.create.sales.order", binding: "sales.order.register", outcome: "accepted"},
+  });
+  assert.equal(plan.ok, false);
+  assert.deepEqual(plan.problems, ["UNKNOWN_RUN_OUTCOME:accepted"]);
+});
+
+test("a completed run without its identity is reported", () => {
+  const plan = planDerivedRun({ok: true, value: {outcome: "created"}});
+  assert.equal(plan.ok, false);
+  assert.deepEqual(plan.problems, ["RUN_WITHOUT_OPERATION", "RUN_WITHOUT_BINDING"]);
+});
+
+test("a failure keeps its unknown effect visible", () => {
+  const plan = planDerivedRun({
+    ok: false,
+    failure: {
+      code: "DERIVED_OPERATION_EXECUTION_FAILED",
+      message: "connection lost mid-statement",
+      kind: "technical_failure",
+      retryable: "lookup_first",
+      effectUnknown: true,
+    },
+  });
+  // ok:true means "the answer was understood", NOT "the write succeeded".
+  assert.equal(plan.ok, true);
+  assert.equal(plan.ran.completed, false);
+  assert.equal(plan.ran.code, "DERIVED_OPERATION_EXECUTION_FAILED");
+  assert.equal(plan.ran.effectUnknown, true);
+});
+
+test("an unbound write names why nothing ran", () => {
+  const plan = planDerivedRun({
+    ok: false,
+    failure: {code: "OPERATION_UNBOUND", message: "no execution binding"},
+  });
+  assert.equal(plan.ran.code, "OPERATION_UNBOUND");
+  // The flag is always a boolean so a reader never has to tell "absent" from
+  // "false": a refusal that did not run has a known (empty) effect.
+  assert.equal(plan.ran.effectUnknown, false);
+});
+
+test("a malformed answer is reported rather than rendered", () => {
+  assert.deepEqual(planDerivedRun(null).problems, ["MISSING_RUN_RESPONSE"]);
+  assert.deepEqual(planDerivedRun({ok: true}).problems, ["MISSING_RUN_VALUE"]);
+  assert.deepEqual(planDerivedRun({ok: false}).problems, ["MISSING_FAILURE_CODE"]);
+});
+
+test("every vocabulary word is reachable from a declared outcome", () => {
+  // Guards against a word being added to the list that no contract declares.
+  assert.deepEqual([...RUN_OUTCOME_WORDS].sort(), ["cancelled", "conflict", "created", "duplicate", "updated"]);
 });

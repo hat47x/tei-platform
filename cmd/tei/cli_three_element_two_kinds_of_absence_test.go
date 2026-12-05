@@ -90,17 +90,14 @@ func TestOmitemptyBoolIsAbsentNotNUll(t *testing.T) {
 	}
 }
 
-// A nil slice without omitempty is present with a null value.
-func TestNilSliceWithoutOmitemptyIsPresentAsNull(t *testing.T) {
+// A completed validation with no findings returns a present, empty list.
+func TestValidationWithoutFindingsReturnsAnEmptyDiagnosticsArray(t *testing.T) {
 	path := probeModel(t)
 	result := runProbe(t, "validate", "-model", path)
 
-	value, present := result["diagnostics"]
-	if !present {
-		t.Fatalf("diagnostics is absent; a nil slice without omitempty must be present as null, which is the behaviour #6676 records")
-	}
-	if value != nil {
-		t.Fatalf("diagnostics is %v; the probe declares no diagnostics, so a nil slice must decode as null", value)
+	value, ok := result["diagnostics"].([]any)
+	if !ok || len(value) != 0 {
+		t.Fatalf("diagnostics=%#v; want a present, empty JSON array", result["diagnostics"])
 	}
 }
 
