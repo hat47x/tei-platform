@@ -159,3 +159,38 @@ func TestRequestReviewRejection(t *testing.T) {
 		t.Errorf("RequestPRReview prNumber = %d, want -1 on failure", prNumber)
 	}
 }
+
+// The `model` command must report the harness that claim/run would actually use.
+//
+// The flag is declared and documented as an override, and buildHarness applies it
+// for claim/run; printing only the model's own harness made it silently
+// ineffective for the one command an operator uses to learn which harness will
+// execute the task. Both cases are pinned so a regression fails here rather than
+// surprising an operator later.
+func TestModelReportsTheHarnessOverride(t *testing.T) {
+	model := &dispatch.Model{ID: "worker", Harness: "dsh", Priority: 10}
+	cfg := dispatch.Config{
+		Schema:  dispatch.Schema,
+		Models:  []dispatch.Model{*model},
+		Harness: dispatch.HarnessConfig{DefaultHarness: "dsh"},
+	}
+
+	// With the override, the report names the override.
+	got := modelReport("implementer", model, cfg, "step-code")
+	if got["harness"] != "step-code" {
+		t.Fatalf("harness = %v, want step-code (the override)", got["harness"])
+	}
+	// The model's own harness stays visible so the two cannot be confused.
+	if got["modelHarness"] != "dsh" {
+		t.Fatalf("modelHarness = %v, want dsh", got["modelHarness"])
+	}
+	if got["model"] != "worker" {
+		t.Fatalf("model = %v, want worker", got["model"])
+	}
+
+	// Without an override, the config default is reported.
+	plain := modelReport("implementer", model, cfg, "")
+	if plain["harness"] != "dsh" {
+		t.Fatalf("harness = %v, want the config default dsh", plain["harness"])
+	}
+}

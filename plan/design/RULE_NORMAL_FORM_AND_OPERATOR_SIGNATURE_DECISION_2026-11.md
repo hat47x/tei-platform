@@ -1182,3 +1182,57 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
 - 残るは **`number` の残り4双対**（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）のみ。これを埋めれば初期ターゲット「量化の束の完成」が達成される。
 - `some-same-as` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.8 2026年12月5日：`number` 型の量化を完成させ、量化の束を閉じる
+
+`number` 型は ∀ を5つ持ちながら ∃ を1つ（`some-negative`）しか持っていなかった。残る4双対を出荷し、**この型も量化の組が完成する**。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `every-non-zero` | ∀x. x ≠ 0 | `some-zero`（新） |
+| `every-at-least` | ∀x. x ≥ floor | `some-below`（新） |
+| `every-at-most` | ∀x. x ≤ limit | `some-above`（新） |
+| `every-within` | ∀x. low ≤ x ≤ high | `some-outside`（新） |
+
+| 演算子 | 意味 |
+| --- | --- |
+| `tei.number.some-zero` | ∃x. x = 0 |
+| `tei.number.some-below` | ∃x. x < floor |
+| `tei.number.some-above` | ∃x. x > limit |
+| `tei.number.some-outside` | ∃x. x < low ∨ x > high |
+
+**双対で不等式が反転する（七度目）**：`every-at-least`（x ≥ floor）の否定は **∃x. x < floor** であり、`some-at-least` ではない。`every-at-most`（x ≤ limit）の否定は **∃x. x > limit** であり、`some-at-most` ではない。`every-within`（low ≤ x ≤ high）の否定は **∃x. x < low ∨ x > high** であり、範囲の外に出た値が証人になる。§17.7・§18.1・§18.4・§18.5・§18.6・§18.7 と同じ罠である。
+
+**境界の扱い**：`every-within` は両端を含むので、`some-outside` の証人は**両端を含まない**（x < low または x > high）。値がちょうど low や high にある行は範囲内であり、証人にならない。試験でこれを固定した。
+
+**`low > high` は範囲指定の誤り**：`every-within` は `low > high` を評価エラーとして拒否する。`some-outside` も同じ生成規則を引き継ぎ、**証人として扱わずエラーにする**。範囲の指定が壊れているときに「範囲外の値がある」と答えると、作者の誤りを規則の不成立として隠してしまう。
+
+**`absent` を読まない理由（4つとも）**：`some-zero` は特に危険で、`absent as zero` を読むと**値のない行がそのまま証人になる**。`some-below`／`some-above`／`some-outside` も、読み替えた値が証人・反例のどちらに転ぶかは範囲次第で、作者が書いていない値で量化を決めることになる。4つとも読み替えを受け取らない。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-zero` 6行・`some-below` 4行・`some-above` 3行・`some-outside` 5行。空の関係で `TriNo`、未読で `TriMaybe`、境界が証人にならないこと、`low > high` がエラーになることを含む。
+- **実PostgreSQL**：`TestNumberExistentialDualsDecideRealPostgresRows` を新設。4つの規則を**同じRead**で判定する。
+
+  | 受注 | amounts | `some-zero` | `some-below` | `some-above` | `some-outside` |
+  | --- | --- | --- | --- | --- | --- |
+  | 1090 | 10, 0, 20 | satisfied | satisfied | satisfied | satisfied |
+  | 1091 | 10, 20 | not-satisfied | not-satisfied | satisfied | satisfied |
+
+  床は 5、上限は 15、範囲は 5〜15。期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**これで初期ターゲット「量化の束の完成」が達成された。** 6型すべてが ∀ と ∃ の両方を持つ。
+
+| 型 | 単一 | ∀ | ∃ |
+| --- | --- | --- | --- |
+| `number` | 5 | 5 | 5 |
+| `day` | 2 | 2 | 2 |
+| `text` | 2 | 2 | 2 |
+| `truth` | 2 | 2 | 2 |
+| `any` | 2 | 2 | 2 |
+| `presence` | 2 | 2 | 2 |
+
+**確かめていないこと**：
+- **`partial` のときの4つの ∃ は実DBで確かめていない。** 合成試験で固定しただけである。6型すべてについて同じ制約が残っている。
+- `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
+- 量化の項以外の初期ターゲット（制約充足の `required-if` 物理強制、関係代数の連言・選言、形式検証の規則グラフ検査）は未着手である。
