@@ -67,18 +67,18 @@ func anyExistentialExamples() string {
 		"| value | other |\n| --- | --- |\n\n" +
 		"<!-- tei: cases of sales.some_code_is_expected expecting satisfied -->\n" +
 		"| value | other |\n| --- | --- |\n" +
-		"| B-200 | A-100 |\n| A-100 | A-100 |\n\n" +
+		"| \"B-200\" | \"A-100\" |\n| \"A-100\" | \"A-100\" |\n\n" +
 		"<!-- tei: cases of sales.some_code_is_expected expecting not-satisfied -->\n" +
 		"| value | other |\n| --- | --- |\n" +
-		"| B-200 | A-100 |\n| C-300 | A-100 |\n\n" +
+		"| \"B-200\" | \"A-100\" |\n| \"C-300\" | \"A-100\" |\n\n" +
 		"<!-- tei: cases of sales.some_code_differs expecting not-satisfied over no rows -->\n" +
 		"| value | other |\n| --- | --- |\n\n" +
 		"<!-- tei: cases of sales.some_code_differs expecting satisfied -->\n" +
 		"| value | other |\n| --- | --- |\n" +
-		"| A-100 | A-100 |\n| B-200 | A-100 |\n\n" +
+		"| \"A-100\" | \"A-100\" |\n| \"B-200\" | \"A-100\" |\n\n" +
 		"<!-- tei: cases of sales.some_code_differs expecting not-satisfied -->\n" +
 		"| value | other |\n| --- | --- |\n" +
-		"| A-100 | A-100 |\n| A-100 | A-100 |\n"
+		"| \"A-100\" | \"A-100\" |\n| \"A-100\" | \"A-100\" |\n"
 }
 
 // anyExistentialFixture seeds the two text columns and returns the CLI binary
