@@ -1004,11 +1004,18 @@ func main() {
 			}
 			os.Exit(code)
 		}
+		// Pass the direction only when the caller named one: the flag's default
+		// is advertised for trace, and graph must tell "both by default" from an
+		// explicit -direction (a degrees count takes none).
+		graphDirectionArg := ""
+		if traceDirection.set {
+			graphDirectionArg = traceDirection.value
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
 			ExtraArgs: fs.NArg(),
-			Operation: *graphOperation, Direction: traceDirection.value,
+			Operation: *graphOperation, Direction: graphDirectionArg,
 			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
 		})
