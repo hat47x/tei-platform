@@ -1080,3 +1080,31 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
 - 残る3型（`day`・`text`・`any`）の ∃ は未実装。`number` も ∀5・∃1 で、`every-within`・`every-non-zero`・`every-at-least`・`every-at-most` の双対が残っている。
 - `some-is-true` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.5 2026年12月5日：`day` 型の量化を完成させる
+
+`day` 型も ∀ を2つ（`every-not-before`・`every-not-after`）持ちながら ∃ を持っていなかった。前節までの `number`・`truth` と同じ欠落である。**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.day.every-not-before` | ∀x. x ≥ deadline | `some-before` |
+| `tei.day.every-not-after` | ∀x. x ≤ cutoff | `some-after` |
+| `tei.day.some-before`（新） | ∃x. x < deadline | `every-not-before` |
+| `tei.day.some-after`（新） | ∃x. x > cutoff | `every-not-after` |
+
+**双対を取ると不等式の向きが反転する。** `every-not-before`（x ≥ deadline）の否定は ∃x. x < deadline であり、`some-not-before`（∃x. x ≥ deadline）ではない。`every-not-after`（x ≤ cutoff）の否定は ∃x. x > cutoff であり、`some-not-after` ではない。**名前を「some-」に置き換えるだけでは双対にならない**——これは §17.7・§18.1・§18.4 と同じ罠で、四度目である。
+
+**入力の名前は演算子ごとに違う。** `every-not-before` は第2入力を `deadline`、`every-not-after` は `cutoff` と名指す。双対もそれぞれの名前を引き継ぐ（`some-before` は `deadline`、`some-after` は `cutoff`）。試験の補助関数を書き分けないと、実装が読まない名前で試験してしまう——実際に一度これで落とした（`cutoffColumns` を `some-before` に使って「deadline が無い」と拒否された）。補助関数 `deadlineColumns` を足して分けた。
+
+**境界は両端を含む。** `every-not-after` は「cutoff と同じ日」を違反にしない（x ≤ cutoff）。その双対 `some-after` は「cutoff と同じ日」を**証人にしない**（x > cutoff が要る）。この非対称は `not-after` の境界の取り方から来ており、`some-after` が「以上」ではなく「より後」であることを設計文書と試験の両方で固定した。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-before` 7行・`some-after` 6行。空の関係で `TriNo`、未読で `TriMaybe`、per-row 比較（隣の行の締切で判定していないこと）を含む。
+- **実PostgreSQL**：既存の `TestTheDayNotAfterImplementationsDecideRealPostgresRows` に `some-after` の規則を足した。受注2001（03-31・04-02・05-01）は「2026-04-01 より後」の証人を2つ持ち、`some-after` は satisfied。受注2002（04-01・03-15）は境界を含め証人が無く、not-satisfied。**同じRead**で ∀ と ∃ を判定し、両者が逆になることを確かめている。
+- CI 登録と evidence 表：既存の試験名を使い回したため `paths`・`required` は追加不要だった（既に3点登録済み）。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- `some-before` は**実DBで動かしていない**。実DB試験に足したのは `some-after` だけで、`some-before` は合成試験のみ（「試験だけ」）。理由は、既存の実DB試験が `not-after` の形（cutoff 側）で組まれており、`some-before` を同じ試行に混ぜると Workspace と規則が二倍になり、この変更の範囲を超えるため。次に `not-before` 側の実DB試験を足すときに一緒に確かめる。
+- 残る2型（`text`・`any`）の ∃ と、`number` の残り4双対は未実装。
