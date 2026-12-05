@@ -187,6 +187,8 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		"DUPLICATE_DATA_ID", "DUPLICATE_FUNCTION_ID", "DUPLICATE_BUSINESS_ID",
 		"UNKNOWN_ATTRIBUTE_TYPE", "UNKNOWN_BUSINESS_ROLE", "UNKNOWN_CRUD_SOURCE",
 		"DECLARED_CROSS_REF_NOT_PROJECTED",
+		"MANUAL_ACTIVITY_NAMES_FUNCTIONS",
+		"CROSS_REF_KIND_CONTRADICTS_ENDPOINTS",
 	}
 	covered := map[string]bool{}
 	for _, code := range declared {
@@ -195,7 +197,7 @@ func TestValidateDeclaresOnlyTheCodesThisTestReaches(t *testing.T) {
 		}
 		covered[code] = true
 	}
-	if len(covered) != 39 {
+	if len(covered) != 41 {
 		t.Fatalf("this test lists %d codes; update it when Validate gains one", len(covered))
 	}
 }
