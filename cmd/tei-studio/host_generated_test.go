@@ -29,7 +29,7 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 	// yet, and this guard is what keeps the surface from growing silently.
 	want := []string{
 		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
-		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore",
+		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore", "ExecuteDerivedOperation",
 		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "ObserveXead", "OpenShoDocument",
 		"PlanCommand", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",

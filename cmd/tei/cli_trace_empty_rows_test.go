@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -98,13 +96,7 @@ func TestTraceFullWritesRowsInTheBuiltProcess(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
 	}
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	root := writeRelationlessWorkspace(t)
 
 	for _, tc := range []struct {
