@@ -319,6 +319,65 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.number.some-negative decides "some row's value is negative".
+			// It is the existential dual of every-non-negative, which states
+			// ∀x. x >= 0: the dual is ∃x. ¬(x >= 0), that is ∃x. x < 0, and
+			// this operator answers exactly that question. It is NOT
+			// "some row's value is not negative" — that would be
+			// ∃x. x >= 0, a different question with a different answer
+			// (decision section 17.7).
+			//
+			// A row whose value is negative is the witness, so it answers
+			// TriYes; a row whose value is non-negative is a counterexample
+			// to "some row is negative" and answers TriNo. A row that holds
+			// no value or was not read leaves TriMaybe, so the row's own
+			// reason is reported unless a witness was seen.
+			//
+			// The fold is the disjunction: TriYes as soon as one row is
+			// negative, TriNo only when every row was read and none is. The
+			// empty relation refutes "some row is negative", which is why the
+			// identity is TriNo and why this answer is the opposite of
+			// every-non-negative's.
+			ID:    "tei.number.some-negative",
+			Input: semantic.OperatorInputNumber,
+			NumberRows: func(rows map[string][]NumberReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-negative reads an input named \"value\"; the rule supplied no value input")
+				}
+				// A row the reader reports as present without a value is a
+				// contract violation, not a row that holds none. It is
+				// reported before any row is compared, so a known witness
+				// cannot hide it.
+				for index := range values {
+					if values[index].State == ValuePresent && values[index].Value == nil {
+						return TriMaybe, fmt.Errorf("some-negative reads row %d as present without a value", index)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for index := range values {
+					row := values[index]
+					switch {
+					case row.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case row.Value.Sign() < 0:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+			// A declaration may state how an absent value is read. This
+			// implementation reads no mapping: "absent is zero" would answer
+			// the question with a value the author never wrote, and zero is
+			// non-negative, so it would also refute "some row is negative"
+			// on a row that states nothing.
+			Absent: func(mapping string) (*big.Rat, bool) {
+				return nil, false
+			},
+		},
+		{
 			// tei.number.every-non-zero decides "every row's value is not zero".
 			// It is the row form of tei.number.non-zero, which already ships for
 			// one record; without it a rule about a column of amounts could not
