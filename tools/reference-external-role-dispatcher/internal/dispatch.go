@@ -162,6 +162,15 @@ func (d *Dispatcher) escalate(ctx context.Context, claim *Claim, cause error) er
 	if mErr != nil {
 		return fmt.Errorf("escalate: %w", mErr)
 	}
+	// The failing worker's claim is still active, and ClaimIssue refuses an
+	// issue that is already claimed. Release it first: ClaimIssue removes
+	// terminal rows, so the diagnostician claim can then be taken. Without this
+	// the escalation never happened at all -- every failure came back as
+	// "escalate claim failed: issue already claimed" while the README promised
+	// 失敗時のエスカレーション.
+	if rErr := d.store.Release(ctx, claim.IssueNumber); rErr != nil {
+		return fmt.Errorf("escalate release failed: %w", rErr)
+	}
 	escTTL := FallbackLeaseTTL(d.cfg)
 	if _, cErr := d.store.ClaimIssue(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, "", escTTL); cErr != nil {
 		return fmt.Errorf("escalate claim failed: %w", cErr)
