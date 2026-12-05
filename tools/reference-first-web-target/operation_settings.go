@@ -9,7 +9,6 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/settingsop"
-	"tei/internal/workspace"
 )
 
 // operationSettings holds the reference Target's operation-owned settings and
@@ -37,6 +36,9 @@ import (
 //   - It does not write. The generated maintenance screen owns the write path.
 //   - It does not check a value's declared type. That belongs to the type
 //     reader.
+//   - It does not import the Workspace loader. The sheets arrive as the leaf
+//     type internal/settingsop declares, so a frozen-World build that excludes
+//     the loader can still carry this reader (#6871).
 type operationSettings struct {
 	sheets []settingsop.Sheet
 	store  settingsop.Store
@@ -46,21 +48,17 @@ type operationSettings struct {
 	loaded bool
 }
 
-// newOperationSettings builds the reader for one loaded Workspace.
+// newOperationSettings builds the reader for the operation-owned sheets.
 //
-// It returns nil when the Workspace declares no operation-owned sheet: the Target
-// then has nothing to read from a store, and carrying an empty reader would
-// make "no operation settings" indistinguishable from "not yet read".
+// It returns nil when there are no operation-owned sheets: the Target then has
+// nothing to read from a store, and carrying an empty reader would make "no
+// operation settings" indistinguishable from "not yet read".
 //
-// A Workspace that declares one but supplies no store is refused. The Target has
-// no store of its own; a deployment that wants operation-owned values supplies
-// one here. Refusing is better than serving an application whose values are
-// permanently absent.
-func newOperationSettings(loaded workspace.Result, store settingsop.Store) (*operationSettings, error) {
-	sheets, err := loaded.OperationSheets()
-	if err != nil {
-		return nil, err
-	}
+// A design that declares operation-owned sheets but supplies no store is
+// refused. The Target has no store of its own; a deployment that wants
+// operation-owned values supplies one here. Refusing is better than serving an
+// application whose values are permanently absent.
+func newOperationSettings(sheets []settingsop.Sheet, store settingsop.Store) (*operationSettings, error) {
 	if len(sheets) == 0 {
 		return nil, nil
 	}

@@ -3,63 +3,38 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tei/internal/core"
 	"tei/internal/settingsop"
-	"tei/internal/workspace"
+	"tei/internal/settingstartup"
 )
 
-// operationSettingsWorkspace writes a Workspace with one operation-owned sheet
-// and returns the Load result.
-//
-// It deliberately does not use reference/workspace: that Workspace's Model
-// Revision is pinned by historical fixtures, and a settings document would move
-// it for a reason unrelated to those fixtures.
-func operationSettingsWorkspace(t *testing.T, document string) workspace.Result {
-	t.Helper()
-	root := t.TempDir()
-	files := map[string]string{
-		"tei.workspace.yaml": "workspace: target_operation_settings\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\n",
+// operationSheet is one operation-owned sheet in the leaf shape the reader
+// takes. It is built here rather than read from a Workspace, because the
+// reader must not depend on the Workspace loader: a frozen-World build excludes
+// it (#6871).
+func operationSheet(name string, mode settingsop.ReadMode, interval time.Duration, settings ...settingsop.Setting) settingsop.Sheet {
+	return settingsop.Sheet{
+		Sheet:           core.CanonicalID(name),
+		Mode:            mode,
+		Interval:        interval,
+		DeclaredRefresh: interval.String(),
+		Settings:        settings,
 	}
-	if document != "" {
-		files["semantic/sales/settings.tei.md"] = document
-	}
-	for name, content := range files {
-		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatalf("the Workspace did not load: %v", err)
-	}
-	return loaded
 }
 
-const operationSheetDocument = "# 設定\n\n" +
-	"<!-- tei: settings sales.return_reason owner=operation refresh=1h -->\n" +
-	"| setting | type | required | initial |\n" +
-	"| --- | --- | --- | --- |\n" +
-	"| damaged | std.text | yes | 破損 |\n" +
-	"| other | std.text | no | その他 |\n"
-
-// A Workspace with no operation-owned sheet produces a nil reader, so "no
-// operation settings" is distinguishable from "not yet read".
+// A reader with no operation-owned sheet is nil, so "no operation settings" is
+// distinguishable from "not yet read".
 func TestNewOperationSettingsIsNilWithoutSheets(t *testing.T) {
-	operation, err := newOperationSettings(operationSettingsWorkspace(t, ""), nil)
+	operation, err := newOperationSettings(nil, nil)
 	if err != nil {
-		t.Fatalf("an empty Workspace was refused: %v", err)
+		t.Fatalf("an empty declaration was refused: %v", err)
 	}
 	if operation != nil {
-		t.Fatal("a reader was built for a Workspace with no operation sheet")
+		t.Fatal("a reader was built for no operation sheet")
 	}
 	// A nil reader answers without error: there is nothing to read.
 	if _, err := operation.ValueForOperation(); err != nil {
@@ -67,10 +42,16 @@ func TestNewOperationSettingsIsNilWithoutSheets(t *testing.T) {
 	}
 }
 
-// A Workspace that declares an operation-owned sheet and has no store is a
-// refusal: the application would compute with no value at all.
+// A design that declares operation-owned sheets but supplies no store is
+// refused. The Target has no store of its own; a deployment that wants
+// operation-owned values supplies one. Refusing is better than serving an
+// application whose values are permanently absent.
 func TestNewOperationSettingsRefusesAMissingStore(t *testing.T) {
-	_, err := newOperationSettings(operationSettingsWorkspace(t, operationSheetDocument), nil)
+	sheets := []settingsop.Sheet{
+		operationSheet("sales.return_reason", settingsop.ReadModeInterval, time.Hour,
+			settingsop.Setting{Name: "damaged", Type: "std.text", Required: true}),
+	}
+	_, err := newOperationSettings(sheets, nil)
 	if err == nil {
 		t.Fatal("a missing store was accepted")
 	}
@@ -82,9 +63,14 @@ func TestNewOperationSettingsRefusesAMissingStore(t *testing.T) {
 // One operation reads the store once and uses the same value for its whole
 // duration.
 func TestValueForOperationReadsOnceWithinACadence(t *testing.T) {
-	loaded := operationSettingsWorkspace(t, operationSheetDocument)
+	sheets := []settingsop.Sheet{
+		operationSheet("sales.return_reason", settingsop.ReadModeInterval, time.Hour,
+			settingsop.Setting{Name: "damaged", Type: "std.text", Required: true},
+			settingsop.Setting{Name: "other", Type: "std.text"},
+		),
+	}
 	store := &countingStore{values: map[string]string{"damaged": "破損", "other": "その他"}}
-	operation, err := newOperationSettings(loaded, store)
+	operation, err := newOperationSettings(sheets, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,9 +99,14 @@ func TestValueForOperationReadsOnceWithinACadence(t *testing.T) {
 
 // The declared value is returned by name.
 func TestValueForOperationReturnsTheDeclaredValue(t *testing.T) {
-	loaded := operationSettingsWorkspace(t, operationSheetDocument)
+	sheets := []settingsop.Sheet{
+		operationSheet("sales.return_reason", settingsop.ReadModeInterval, time.Hour,
+			settingsop.Setting{Name: "damaged", Type: "std.text", Required: true},
+			settingsop.Setting{Name: "other", Type: "std.text"},
+		),
+	}
 	store := settingsop.MapStore{"sales.return_reason": {"damaged": "破損", "other": "その他"}}
-	operation, err := newOperationSettings(loaded, store)
+	operation, err := newOperationSettings(sheets, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +117,34 @@ func TestValueForOperationReturnsTheDeclaredValue(t *testing.T) {
 	// A setting the sheet does not declare is not found.
 	if _, ok := operation.value("sales.return_reason", "nosuch"); ok {
 		t.Fatal("an undeclared setting was found")
+	}
+}
+
+// The reader takes the leaf declaration type, so a frozen-World build that
+// excludes the Workspace loader can still carry it.
+func TestOperationReaderNeedsNoWorkspaceLoader(t *testing.T) {
+	// The declaration the reader takes is exactly what the startup input
+	// carries, so a caller never has to reach back into the loader.
+	input := settingstartup.Input{
+		Loaded:          true,
+		OperationSheets: 1,
+		OperationDeclarations: []settingsop.Sheet{
+			operationSheet("sales.return_reason", settingsop.ReadModeInterval, time.Hour,
+				settingsop.Setting{Name: "damaged", Type: "std.text", Required: true}),
+		},
+	}
+	operation, err := newOperationSettings(input.OperationDeclarations,
+		settingsop.MapStore{"sales.return_reason": {"damaged": "破損"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := operation.ValueForOperation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, ok := result.Lookup("sales.return_reason", "damaged")
+	if !ok || value.Text != "破損" {
+		t.Fatalf("value=%+v ok=%v", value, ok)
 	}
 }
 
