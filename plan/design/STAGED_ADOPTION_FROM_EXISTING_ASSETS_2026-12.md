@@ -96,16 +96,16 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 観測に無い表を名指す候補は`unmatched`として報告し、落とさない。照合は`externalIdentity`が修飾済み表名（または一意に解決できる非修飾名）と一致するときだけで、**名前の一致はポインタであって、その候補がこの表を記述している証拠ではない**。
 
-**この照合が効く範囲は狭い。** 照合が成り立つのは、候補の`externalIdentity`が**観測された表名そのもの**のときだけである。ソースを逆解析した解析器が名指すのは**コード要素**（`orders.Order`のような名前）であって、DBの表名ではない。よって**実際の解析器の出力の多くは、どの表にも一天も付かない**。添付はそれを隠さず、「この表を名指す候補は無い」と「表ではないものを名指す候補は=`unmatched`」に分ける。推測で付けない。
+**この照合が効く範囲は狭い。** 照合が成り立つのは、候補の`externalIdentity`が**観測された表名そのもの**のときだけである。ソースを逆解析した解析器が名指すのは**コード要素**（`orders.Order`のような名前）であって、DBの表名ではない。よって**実際の解析器の出力の多くは、どの表にも一つも付かない**。添付はそれを隠さず、「この表を名指す候補は無い」と「表ではないものを名指す候補は=`unmatched`」に分ける。推測で付けない。
 
-**対応付けの機構は未実装である。** 既存のシステムを実際に採用するには、解析器の要素と物理表を**対応付け**なければならない（ソース位置で、宣言のpathで、あるいは明示的な対応表で）。このリポジトリにはその機構が無く、添付もそれを冒充しない。
+**対応付けの機構は未実装である。** 既存のシステムを実際に採用するには、解析器の要素と物理表を**対応付け**なければならない（ソース位置で、宣言のpathで、あるいは明示的な対応表で）。このリポジトリにはその機構が無く、添付もそれを冒充しない。**何を根拠で結ぶか**は[#7232](https://github.com/hat47x/tei-platform/issues/7232)が持つ。
 
 **外部Evidenceは採用状態もゲートも変えない。** 試験で`Build`の`totals`／`state`／`nextStep`が添付の前後で不変であること、`BuildStages`の各エントリが不変であることを固定している。
 
 **CLIの入口（この切片で足したもの）。** `tei adoption-plan -aspect external-evidence -candidate-set <CandidateSet/v0 JSON>`が、観測スナップショットと解析器の候補集合を**同じ表ごと**に突き合わせる。読み込む候補集合は、既存の型付き reader（`tei three-element rea-compare`が読むものと同じ契約：schemaVersion・effect・試行の来歴・内容fingerprint・権限限界・候補の同一性）を通す。**このコマンド専用の緩いreaderは作らない**——同じファイルに2つの契約があることになる。
 
 - `-aspect external-evidence`は`-candidate-set`を**必須**にする。無いのに「外部証拠は無い」と答えるのは誤りだからである。
-- `-candidate-set`は他のaspectでは**拒否**する。読まないファイルを渡したのに読んだと unbelievable状態を避ける。
+- `-candidate-set`は他のaspectでは**拒否**する。読まないファイルを渡したのに読んだと信じられる状態を避ける。
 - 応答は封筒`tei.cli.adoption-plan/v0`の`mode: external-evidence`で、報告自身は`tei.adoption.external-evidence/v0`。
 
 これで「DBの観測」と「ソース・設計資料の解析」の**両方の成果物が、同じ表の行に載る**。既存の解析器が候補集合を書き（`tei three-element rea-candidates -output`）、そのファイルをこのコマンドが読む。**候補のレビュー票へ実際に流す経路は依然として未実装**（§6.2／§6.5）。
@@ -187,31 +187,6 @@ Relation側は`internal/adoption/relations_test.go`が、4状態が別の語と�
 
 CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計画自身の`schemaVersion`が**別物**であること、未知のDatabaseを**拒否**すること（「移行0件」と読み違えさせない）、実Workspaceで`candidate-only`へ到達することを固定する。
 
-### 5.2 外部EvidenceのCLI入口の独立期待（2026-12-06）
-
-`cmd/tei/cli_adoption_plan_evidence_test.go`は、**解析器の候補集合を手で書き**、その添付結果も手で書いた期待と照合する。候補集合のfingerprintだけは、入力format自身のchecksumなので契約の関数で埋める（添付の実装の出力ではない）。
-
-| 試験 | 固定する事実 |
-| --- | --- |
-| `TestAdoptionPlanExternalEvidenceAttachesAnalyzerCandidatesPerTable` | 1件の候補が名指す表は`present`、複数が名指す表は`ambiguous`（選ばない）、名指す候補の無い表は`none`。`unmatched`は観測に無い表を指す候補を落とさない。件数は表数と一致する |
-| `TestAdoptionPlanExternalEvidenceRequiresTheCandidateSet` | `-candidate-set`無しでは「外部証拠が無い」と答えず、拒否する |
-| `TestAdoptionPlanRefusesACandidateSetOutsideTheEvidenceAspect` | 他のaspectは`-candidate-set`を受けない（読まないファイルを渡したのに読んだと読ませない） |
-| `TestAdoptionPlanExternalEvidenceRefusesACandidateSetWhoseFingerprintDoesNotMatch` | 内容とfingerprintが一致しない候補集合は拒否する（緩いreaderを足さない） |
-| `TestAdoptionPlanExternalEvidenceRefusesAnUnsupportedCandidateSetSchema` | 受理するschemaVersion以外を読み飛ばさない |
-
-この入口は**合成の入力だけ**を確かめている（候補集合は手書き、観測スナップショットはJSON）。実DBの実カタログとの结合は §5.3 のとおり確かめた。
-
-### 5.3 実DBの実カタログと解析器パイプラインの出力の结合（2026-12-06）
-
-`cmd/tei/cli_adoption_plan_evidence_pipeline_test.go`は、**境界をまたぐ2つの実物**を突き合わせる。
-
-- **実DBの実カタログ**: 使い捨てのSQLiteファイルを作り、`tei db-introspect`と同じ`provider.Introspect`で読む。表名・主キーはSQLiteのカタログから来る。
-- **解析器パイプラインの実出力**: REA出力**形式**に書いた文書を、実コマンド`tei three-element rea-candidates`で**候補集合ファイル**へ変換し、そのファイルを`adoption-plan -aspect external-evidence`が読む。
-
-期待は手で書いたもの（表ごとの`present`1件／`ambiguous`2件／`none`0件、件数一致、そして**観測に無い表を指す候補が1件も落とされない**こと。`unmatched`の期待は**生産者自身のファイル**から取るので、添付の実装の出力から期待を作っていない）。
-
-**未実施**: **REAそのものの実行は無い**（文書はREAの出力**形式**に合わせて書いたもので、解析器は走っていない）。よって「既存のソースコードの解析結果がDBの表に載る」ことは**形式とパイプラインと対応付けの規則**までしか確かめていない。**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**のは次の受入である。
-
 ### 5.1 実DBのカタログから端まで通したこと（2026-12-02）
 
 `cmd/tei/cli_adoption_plan_real_db_test.go`は、**実SQLiteファイル**に既存システムの3表を作り、`tei db-introspect`と同じ`provider.Introspect`で実カタログを読んでから計画を計算する。
@@ -227,6 +202,33 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 `adoption-plan`は`isResultEnvelopeCommand`へ登録した。登録しないと引数誤りがstderrへ出て、封筒の`schemaVersion`を確かめる`TestEveryAdvertisedSchemaVersionIsTheEmittedOne`が失敗する（mainで実際に落ちた）。
 
 `schematosemantic.TableDataID`を追加した。表→Data IDの規則は投影側が持ち、`adoption`が同じ規則を書き直して乖離しないようにするためである。
+
+### 5.2 外部EvidenceのCLI入口の独立期待（2026-12-06）
+
+`cmd/tei/cli_adoption_plan_evidence_test.go`は、**解析器の候補集合を手で書き**、その添付結果も手で書いた期待と照合する。候補集合のfingerprintだけは、入力format自身のchecksumなので契約の関数で埋める（添付の実装の出力ではない）。
+
+| 試験 | 固定する事実 |
+| --- | --- |
+| `TestAdoptionPlanExternalEvidenceAttachesAnalyzerCandidatesPerTable` | 1件の候補が名指す表は`present`、複数が名指す表は`ambiguous`（選ばない）、名指す候補の無い表は`none`。`unmatched`は観測に無い表を指す候補を落とさない。件数は表数と一致する |
+| `TestAdoptionPlanExternalEvidenceRequiresTheCandidateSet` | `-candidate-set`無しでは「外部証拠が無い」と答えず、拒否する |
+| `TestAdoptionPlanRefusesACandidateSetOutsideTheEvidenceAspect` | 他のaspectは`-candidate-set`を受けない（読まないファイルを渡したのに読んだと読ませない） |
+| `TestAdoptionPlanExternalEvidenceRefusesACandidateSetWhoseFingerprintDoesNotMatch` | 内容とfingerprintが一致しない候補集合は拒否する（緩いreaderを足さない） |
+| `TestAdoptionPlanExternalEvidenceRefusesAnUnsupportedCandidateSetSchema` | 受理するschemaVersion以外を読み飛ばさない |
+
+この入口は**合成の入力だけ**を確かめている（候補集合は手書き、観測スナップショットはJSON）。実DBの実カタログとの結合は §5.3 のとおり確かめた。
+
+### 5.3 実DBの実カタログと解析器パイプラインの出力の結合（2026-12-06）
+
+`cmd/tei/cli_adoption_plan_evidence_pipeline_test.go`は、**境界をまたぐ2つの実物**を突き合わせる。
+
+- **実DBの実カタログ**: 使い捨てのSQLiteファイルを作り、`tei db-introspect`と同じ`provider.Introspect`で読む。表名・主キーはSQLiteのカタログから来る。
+- **解析器パイプラインの実出力**: REA出力**形式**に書いた文書を、実コマンド`tei three-element rea-candidates`で**候補集合ファイル**へ変換し、そのファイルを`adoption-plan -aspect external-evidence`が読む。
+
+期待は手で書いたもの（表ごとの`present`1件／`ambiguous`2件／`none`0件、件数一致、そして**観測に無い表を指す候補が1件も落とされない**こと。`unmatched`の期待は**生産者自身のファイル**から取るので、添付の実装の出力から期待を作っていない）。
+
+同じファイルの別試験`TestAdoptionPlanExternalEvidenceMatchesOnlyWhenTheAnalyzerNamesTheTable`は、**照合が効く範囲**を固定する。解析器のノード名をコード要素名（`customers.Customer`）にすると**全表が`none`、全候補が`unmatched`**になる。推測で付けないことを固定し、§2.5の「照合が効く範囲は狭い」という記述を裏づける。
+
+**未実施**: **REAそのものの実行は無い**（文書はREAの出力**形式**に合わせて書いたもので、解析器は走っていない）。よって「既存のソースコードの解析結果がDBの表に載る」ことは**形式とパイプラインと対応付けの規則**までしか確かめていない。**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**のは次の受入である。
 
 ## 6. この切片が次に要るもの（順序）
 
