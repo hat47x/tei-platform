@@ -201,8 +201,8 @@ func (d *Dispatcher) RunClaimAsync(ctx context.Context, claim *Claim, task strin
 	}
 	executionID := fmt.Sprintf("exec-%d-%d", claim.IssueNumber, time.Now().UnixNano())
 
-	// Update lease with execution metadata
-	_ = d.store.UpdateHeadSHA(ctx, claim.IssueNumber, "")
+	// Execution metadata. The head SHA is recorded when a PR exists
+	// (RequestPRReview); writing "" here only created an empty column.
 	_ = d.store.UpdateState(ctx, claim.IssueNumber, "working")
 
 	result := &RunResult{
@@ -293,6 +293,11 @@ func (d *Dispatcher) RequestPRReview(ctx context.Context, claim *Claim, title, b
 	}
 	if prNumber > 0 {
 		_ = d.store.UpdatePR(ctx, claim.IssueNumber, prNumber)
+	}
+	// The head SHA belongs to the claim that produced the PR. Without this the
+	// column stayed empty and Claim.HeadSHA carried no information.
+	if head != "" {
+		_ = d.store.UpdateHeadSHA(ctx, claim.IssueNumber, head)
 	}
 	if err := d.github.RequestReview(ctx, prNumber, reviewRole); err != nil {
 		return prNumber, fmt.Errorf("request review: %w", err)
