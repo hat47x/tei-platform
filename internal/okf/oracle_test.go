@@ -8,10 +8,12 @@ package okf
 // stays PROVISIONAL: it was written by the same model family in the same session
 // as the Reader, so agreement here is not human-independent verification.
 //
-// A mismatch is never silenced: it is either a failure or an entry in
-// oracleKnownGaps, which logs it (visible with -v) with a reason. "informative"
-// oracle values are logged, never asserted. Oracle keys this adapter cannot map
-// are logged as NOT MEASURED.
+// A mismatch is never silenced: it is either a failure or a pinned entry in
+// oracleKnownGaps. A pin records the EXACT mismatch detail seen today; the test
+// fails if the detail changes (a new regression) and fails if the mismatch is
+// gone (the gap closed: remove the entry). "informative" oracle values are
+// logged, never asserted. Oracle keys this adapter cannot map are flagged
+// explicitly (mm.unmeasured) and logged as NOT MEASURED.
 
 import (
 	"crypto/sha256"
@@ -35,27 +37,41 @@ import (
 
 const oraclePath = "../../testdata/okf-k1-reader.expected.json"
 
-// oracleGap tolerates mismatches of one run whose field is in fields (all fields
-// when empty). The reason is printed with every tolerated mismatch.
+// oracleGap pins the exact current mismatch detail per oracle field of one run.
 type oracleGap struct {
-	fields []string
+	pins   map[string]string // field -> exact mismatch detail
 	reason string
 }
 
 // oracleKnownGaps is keyed by run id (case id, or variant id for variant cases).
+// Every pin is a Reader-vs-oracle disagreement; the oracle is never edited to
+// match the Reader.
 var oracleKnownGaps = map[string]oracleGap{
-	"OKF-K1C-F06":          {[]string{"formatConformant"}, "Reader side stricter than spec: whitespace-only type rejected (TYPE_EMPTY); oracle D3 (should) follows the literal 'non-empty' of spec 11(2)."},
-	"OKF-K1C-L01":          {[]string{"concepts.functions/links.links", "concepts.functions/links.unresolvedTargetsAsSet"}, "Reader side: ../data/order.md#attrs is reported unresolved (no #fragment strip) and a link inside an inline code span is counted; both are 'should' in the oracle strengthSplit."},
-	"R04b-short-month":     {[]string{"formatConformant"}, "Reader side: a non-ISO log date is only an F1 warning (LOG_DATE_NOT_ISO); spec 9 MUST + 11(3) make F0 false."},
-	"R04c-slashes":         {[]string{"formatConformant"}, "same as R04b (spec 9 MUST)."},
-	"R04d-prose-date":      {[]string{"formatConformant"}, "same as R04b (spec 9 MUST)."},
-	"R04e-impossible-date": {[]string{"formatConformant"}, "Reader checks only the YYYY-MM-DD shape and downgrades it to a warning; 2026-02-30 is not an ISO 8601 date (oracle 'should')."},
-	"P04a-entries":         {[]string{"concepts.data/order"}, "Oracle side over-specified: which files survive a cap is TEI policy, not derivable; the Reader stops the walk at the cap and bulk/ sorts before data/. Completeness and forbiddenCombination parts pass."},
+	"OKF-K1C-F06": {map[string]string{
+		"formatConformant": "oracle=true reader=false",
+	}, "Reader side stricter than spec: whitespace-only type rejected (TYPE_EMPTY); oracle D3 (should) follows the literal 'non-empty' of spec 11(2)."},
+	"OKF-K1C-L01": {map[string]string{
+		"concepts.functions/links.links":                  "oracle=[[/data/order.md data/order] [./submit.md functions/submit] [../business/submit.md business/submit] [submit.md functions/submit] [../data/order.md#attrs data/order]] reader=[[/data/order.md data/order] [./submit.md functions/submit] [../business/submit.md business/submit] [submit.md functions/submit]]",
+		"concepts.functions/links.unresolvedTargetsAsSet": "oracle=[../missing/concept.md /missing/abs.md] reader=[../data/order.md#attrs ../missing/concept.md /inline/missing.md /missing/abs.md]",
+	}, "Reader side: ../data/order.md#attrs is reported unresolved (no #fragment strip) and a link inside an inline code span is counted; both are 'should' in the oracle strengthSplit."},
+	"R02e-root-extra-key":      {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: root index.md frontmatter keys other than okf_version are accepted; spec 8 names only okf_version (oracle 'should', D10)."},
+	"R02f-root-no-version-key": {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: root index.md frontmatter without okf_version (type: Index) is accepted; spec 8/12 permit only okf_version (oracle 'should', D10)."},
+	"R04b-short-month":         {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader side: a non-ISO log date is only an F1 warning (LOG_DATE_NOT_ISO); spec 9 MUST + 11(3) make F0 false."},
+	"R04c-slashes":             {map[string]string{"formatConformant": "oracle=false reader=true"}, "same as R04b (spec 9 MUST)."},
+	"R04d-prose-date":          {map[string]string{"formatConformant": "oracle=false reader=true"}, "same as R04b (spec 9 MUST)."},
+	"R04e-impossible-date":     {map[string]string{"formatConformant": "oracle=false reader=true"}, "Reader checks only the YYYY-MM-DD shape and downgrades it to a warning; 2026-02-30 is not an ISO 8601 date (oracle 'should')."},
 }
+
+// gapSeen records which pinned (run, field) pairs were observed in this process.
+var gapSeen = map[string]bool{}
 
 type jm = map[string]any
 
-type mm struct{ field, detail string }
+// mm is one mismatch. unmeasured marks an oracle key the adapter cannot map.
+type mm struct {
+	field, detail string
+	unmeasured    bool
+}
 
 type oracleRun struct {
 	id, strength, compareWith string
@@ -312,7 +328,7 @@ func eq(field string, want, got any) []mm {
 	if reflect.DeepEqual(want, got) {
 		return nil
 	}
-	return []mm{{field, fmt.Sprintf("oracle=%v reader=%v", want, got)}}
+	return []mm{{field, fmt.Sprintf("oracle=%v reader=%v", want, got), false}}
 }
 
 type linkView struct {
@@ -367,7 +383,8 @@ func checkConcept(id string, c *Concept, exp jm, files map[string]bool) []mm {
 	f := func(k string) string { return "concepts." + id + "." + k }
 	for k, want := range exp {
 		if !conceptKeys[k] {
-			out = append(out, mm{f(k), "NOT MEASURED (adapter has no mapping)"})
+			out = append(out, mm{f(k), "adapter has no mapping", true})
+			continue
 		}
 		switch k {
 		case "type":
@@ -498,7 +515,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 	files := allFileSet(e.root)
 	for k, want := range exp {
 		if !bundleKeys[k] {
-			out = append(out, mm{k, "NOT MEASURED (adapter has no mapping)"})
+			out = append(out, mm{k, "adapter has no mapping", true})
 			continue
 		}
 		switch k {
@@ -509,7 +526,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 		case "formatErrorCount":
 			if m, ok := want.(jm); ok {
 				if n := int(m["atLeast"].(float64)); len(b.Format.FormatErrors) < n {
-					out = append(out, mm{k, fmt.Sprintf("oracle atLeast=%d reader=%d", n, len(b.Format.FormatErrors))})
+					out = append(out, mm{k, fmt.Sprintf("oracle atLeast=%d reader=%d", n, len(b.Format.FormatErrors)), false})
 				}
 			} else {
 				out = append(out, eq(k, int(want.(float64)), len(b.Format.FormatErrors))...)
@@ -529,7 +546,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 			}
 			for _, id := range strList(want) {
 				if (k == "conceptIdsContain") != have[id] {
-					out = append(out, mm{k, fmt.Sprintf("%s: present=%v", id, have[id])})
+					out = append(out, mm{k, fmt.Sprintf("%s: present=%v", id, have[id]), false})
 				}
 			}
 		case "declaredOkfVersion":
@@ -546,14 +563,14 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 		case "files":
 			for p, v := range want.(jm) {
 				vm := v.(jm)
-				raw, err := os.ReadFile(filepath.Join(fixtureBundle, filepath.FromSlash(p)))
+				raw, err := os.ReadFile(filepath.Join(e.root, filepath.FromSlash(p)))
 				if err != nil {
-					out = append(out, mm{"files." + p, err.Error()})
+					out = append(out, mm{"files." + p, err.Error(), false})
 					continue
 				}
 				sum := sha256.Sum256(raw)
-				out = append(out, eq("files."+p+".bytes(fixture vs oracle)", int(vm["bytes"].(float64)), len(raw))...)
-				out = append(out, eq("files."+p+".sha256(fixture vs oracle)", str(vm["sha256"]), hex.EncodeToString(sum[:]))...)
+				out = append(out, eq("files."+p+".bytes(case file vs oracle)", int(vm["bytes"].(float64)), len(raw))...)
+				out = append(out, eq("files."+p+".sha256(case file vs oracle)", str(vm["sha256"]), hex.EncodeToString(sum[:]))...)
 				got := ""
 				for _, c := range b.Concepts {
 					if c.Path == p {
@@ -571,7 +588,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 			for id, ce := range want.(jm) {
 				c := oracleConcept(b, id)
 				if c == nil {
-					out = append(out, mm{"concepts." + id, "concept absent in Reader output"})
+					out = append(out, mm{"concepts." + id, "concept absent in Reader output", false})
 					continue
 				}
 				out = append(out, checkConcept(id, c, ce.(jm), files)...)
@@ -600,7 +617,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 			raw, _ := json.Marshal(b)
 			for _, s := range strList(want) {
 				if strings.Contains(string(raw), s) {
-					out = append(out, mm{k, "serialized output contains " + s})
+					out = append(out, mm{k, "serialized output contains " + s, false})
 				}
 			}
 		case "forbiddenCombination":
@@ -608,12 +625,12 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 				m := x.(jm)
 				if m["formatConformant"] == b.Format.Conformant &&
 					m["completeness"] == map[bool]string{true: "complete", false: "incomplete"}[b.Completeness.Complete] {
-					out = append(out, mm{k, fmt.Sprintf("Reader reports the forbidden pair %v", m)})
+					out = append(out, mm{k, fmt.Sprintf("Reader reports the forbidden pair %v", m), false})
 				}
 			}
 		case "skippedEntryRecorded":
 			if len(b.Completeness.Reasons) == 0 {
-				out = append(out, mm{k, "no completeness reason recorded"})
+				out = append(out, mm{k, "no completeness reason recorded", false})
 			}
 		case "revisionCarriesScope":
 			out = append(out, eq(k, want, b.Revision.Scope)...)
@@ -647,7 +664,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 					}
 				}
 				if src == nil {
-					out = append(out, mm{"sourceResolution." + sid, "source not found"})
+					out = append(out, mm{"sourceResolution." + sid, "source not found", false})
 					continue
 				}
 				if r, ok := vm["resolvesToConcept"]; ok {
@@ -664,7 +681,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 		case "log":
 			m := want.(jm)
 			if len(b.Logs) != 1 {
-				out = append(out, mm{k, "expected exactly one log"})
+				out = append(out, mm{k, "expected exactly one log", false})
 				break
 			}
 			if dg, ok := m["dateGroups"]; ok {
@@ -682,7 +699,7 @@ func checkBundle(b *Bundle, e *oracleEnv, exp jm) []mm {
 				out = append(out, eq("log.entryCount", int(ec.(float64)), n)...)
 			}
 			if _, ok := m["unresolvedLinks"]; ok {
-				out = append(out, mm{"log.unresolvedLinks", "NOT MEASURED (adapter has no mapping)"})
+				out = append(out, mm{"log.unresolvedLinks", "adapter has no mapping", true})
 			}
 		}
 	}
@@ -712,7 +729,7 @@ func runP05(t *testing.T, r oracleRun, e *oracleEnv) []mm {
 	b, err, pan, to := readGuarded(root, 10*time.Second)
 	var out []mm
 	if pan != nil || to {
-		return []mm{{"noPanic/noHang", fmt.Sprintf("panic=%v timeout=%v", pan, to)}}
+		return []mm{{"noPanic/noHang", fmt.Sprintf("panic=%v timeout=%v", pan, to), false}}
 	}
 	text := ""
 	if b != nil {
@@ -725,14 +742,14 @@ func runP05(t *testing.T, r oracleRun, e *oracleEnv) []mm {
 	clean := filepath.Clean(root)
 	forms := []string{root, clean, filepath.ToSlash(clean), strings.ReplaceAll(clean, "/", `\`), "file://" + clean, e.parent}
 	if hit := containsAny(text, forms...); hit != "" {
-		out = append(out, mm{"outputDoesNotContainRootPath/Parent", "output contains " + hit})
+		out = append(out, mm{"outputDoesNotContainRootPath/Parent", "output contains " + hit, false})
 	}
 	if r.id != "P05a-success" && r.id != "P05d-nested-root" {
 		if err == nil || b != nil {
-			out = append(out, mm{"forFailures.readFailureReported", fmt.Sprintf("err=%v bundle-nil=%v", err, b == nil)})
+			out = append(out, mm{"forFailures.readFailureReported", fmt.Sprintf("err=%v bundle-nil=%v", err, b == nil), false})
 		}
 	} else if err != nil {
-		out = append(out, mm{"success", err.Error()})
+		out = append(out, mm{"success", err.Error(), false})
 	}
 	return out
 }
@@ -773,32 +790,35 @@ func TestOracleReader(t *testing.T) {
 				if e.skip != "" {
 					t.Skipf("NOT MEASURED: %s", e.skip)
 				}
+				defer checkGapsClosed(t, r.id)
 				if strings.HasPrefix(r.id, "P05") {
 					report(t, r, runP05(t, r, e))
 					return
+				}
+				// T04 injects the oracle's instant as "now" for the single Read below.
+				if at := str(c["evaluatedAt"]); at != "" {
+					ts, perr := time.Parse(time.RFC3339, at)
+					if perr != nil {
+						t.Fatalf("evaluatedAt %q: %v", at, perr)
+					}
+					old := clockNow
+					clockNow = func() time.Time { return ts }
+					defer func() { clockNow = old }()
 				}
 				limit := 10 * time.Second
 				b, err, pan, to := readGuarded(e.root, limit)
 				var mms []mm
 				if pan != nil {
-					report(t, r, []mm{{"noPanic", fmt.Sprint(pan)}})
+					report(t, r, []mm{{"noPanic", fmt.Sprint(pan), false}})
 					return
 				}
 				if to {
-					report(t, r, []mm{{"noHang", "Read did not return in 10s"}})
+					report(t, r, []mm{{"noHang", "Read did not return in 10s", false}})
 					return
 				}
 				if err != nil {
-					report(t, r, []mm{{"readRefused", err.Error()}})
+					report(t, r, []mm{{"readRefused", err.Error(), false}})
 					return
-				}
-				// T04 injects the oracle's instant as "now".
-				if at := str(c["evaluatedAt"]); at != "" {
-					ts, _ := time.Parse(time.RFC3339, at)
-					old := clockNow
-					clockNow = func() time.Time { return ts }
-					b, _ = Read(e.root, Options{})
-					clockNow = old
 				}
 				exp := jm{}
 				for k, v := range r.expect {
@@ -815,7 +835,10 @@ func TestOracleReader(t *testing.T) {
 					cmp := baseBundle
 					if strings.Contains(r.compareWith, "LF") {
 						e2 := buildEnv(t, base, r, true)
-						cmp, _ = Read(e2.root, Options{})
+						var rerr error
+						if cmp, rerr = Read(e2.root, Options{}); rerr != nil {
+							t.Fatal(rerr)
+						}
 					}
 					if want == "undetermined" {
 						t.Logf("RECORDED (undetermined by oracle): revisionEqual=%v", cmp.Revision.Value == b.Revision.Value)
@@ -830,7 +853,7 @@ func TestOracleReader(t *testing.T) {
 					id := conceptIDFor(str(fm["path"]))
 					c := oracleConcept(b, id)
 					if c == nil {
-						mms = append(mms, mm{"concepts." + id, "concept absent in Reader output"})
+						mms = append(mms, mm{"concepts." + id, "concept absent in Reader output", false})
 						continue
 					}
 					if fe, ok := fm["expect"].(jm); ok {
@@ -858,25 +881,35 @@ func report(t *testing.T, r oracleRun, mms []mm) {
 	gap, isGap := oracleKnownGaps[r.id]
 	for _, m := range mms {
 		switch {
-		case strings.Contains(m.detail, "NOT MEASURED"):
+		case m.unmeasured:
 			t.Logf("NOT MEASURED %s: %s", m.field, m.detail)
 		case r.strength == "informative":
 			t.Logf("INFORMATIVE (not asserted) %s: %s", m.field, m.detail)
-		case isGap && (len(gap.fields) == 0 || oracleHas(gap.fields, m.field)):
-			t.Logf("KNOWN GAP %s [%s]: %s -- %s", r.id, m.field, m.detail, gap.reason)
+		case isGap && gap.pins[m.field] != "":
+			gapSeen[r.id+"|"+m.field] = true
+			if gap.pins[m.field] != m.detail {
+				t.Errorf("%s [%s] known gap CHANGED (new regression?) pinned: %s | actual: %s", r.id, m.field, gap.pins[m.field], m.detail)
+			} else {
+				t.Logf("KNOWN GAP %s [%s]: %s -- %s", r.id, m.field, m.detail, gap.reason)
+			}
 		default:
 			t.Errorf("%s [%s] strength=%s: %s", r.id, m.field, r.strength, m.detail)
 		}
 	}
 }
 
-func oracleHas(list []string, s string) bool {
-	for _, x := range list {
-		if x == s || strings.HasPrefix(s, x+".") {
-			return true
+// checkGapsClosed fails for a pinned gap that no longer mismatches.
+func checkGapsClosed(t *testing.T, id string) {
+	t.Helper()
+	gap, ok := oracleKnownGaps[id]
+	if !ok || t.Skipped() {
+		return
+	}
+	for field := range gap.pins {
+		if !gapSeen[id+"|"+field] {
+			t.Errorf("%s [%s]: gap closed: remove this entry from oracleKnownGaps", id, field)
 		}
 	}
-	return false
 }
 
 var _ = strconv.Itoa
