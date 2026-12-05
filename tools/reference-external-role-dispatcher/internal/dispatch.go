@@ -210,12 +210,19 @@ func (d *Dispatcher) RunClaimAsync(ctx context.Context, claim *Claim, task strin
 		ModelID:   claim.ModelID,
 		DryRun:    d.github.IsDryRun(),
 		SessionID: executionID,
-		Stdout:    fmt.Sprintf("[async] started %s for issue %d in %s", cmd.Path, claim.IssueNumber, workDir),
 	}
 
+	// Say what actually happened. The previous message claimed the worker had
+	// started even when the dry-run guard returned before cmd.Start(), so a
+	// caller reading Stdout believed a process was running.
 	if d.github.IsDryRun() {
+		result.DryRun = true
+		result.Stdout = fmt.Sprintf("[async dry-run] would start %s for issue %d in %s",
+			cmd.Path, claim.IssueNumber, workDir)
 		return result, nil
 	}
+	result.Stdout = fmt.Sprintf("[async] started %s for issue %d in %s",
+		cmd.Path, claim.IssueNumber, workDir)
 
 	if err := cmd.Start(); err != nil {
 		result.ErrorMessage = fmt.Sprintf("failed to start async worker: %v", err)
@@ -228,7 +235,10 @@ func (d *Dispatcher) RunClaimAsync(ctx context.Context, claim *Claim, task strin
 }
 
 func buildAsyncCommand(cfg Config, claim *Claim, task string) *exec.Cmd {
-	// For now, only build async commands when not in dry-run mode.
+	// The command is built even in dry-run; RunClaimAsync guards the actual
+	// start with the GitHub adapter's dry-run flag, so building here cannot
+	// launch anything. Keeping the build unconditional lets callers see which
+	// command WOULD run without changing behaviour between modes.
 	if cfg.Harness.DefaultHarness == "" || cfg.GitHub.Repo == "" {
 		return nil
 	}
