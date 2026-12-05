@@ -1523,7 +1523,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | SDM-08（自由Instance Text からの型付き値捏造） | 防げる（`value-presence`） |
 | SDM-11（参照検索0件だけで安全削除） | 防げない（安全削除の資格は §29.1 の4行目で、`notCovered` は対応なし） |
 | SDM-04（逆写像候補2件） | 防げない |
-| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない） |
+| SDM-07（候補Edge／図上Edge／受理済みRelationの混在） | 防げない（`UNKNOWN_CROSS_REF_*` は未知ID検査であって候補/正式の区別ではない）。**ただし部分的な防ぎ方を1つ足した**: 参照は「どの層を結ぶか」を `Kind` と両端点の `*Kind` の**二重に宣言**しており、`GenerateCRUDGaps` は `Kind` だけを見て分岐する。両者が食い違うと**同じモデルが gap 1件にも0件にもなる**ため、`CROSS_REF_KIND_CONTRADICTS_ENDPOINTS`（error）で一致を要求するようにした。**候補/正式の区別そのものは依然として防がない** |
 | SDM-09/10（Build/Driver の実行証明） | 防げない（実行の話であり、モデル文書の限界ではない） |
 | SDM-12（表示Profile差し替えで意味変更） | 防げない（投影の話であり、モデル文書の限界ではない） |
 | SDM-01/03（同一化・Identity化） | 防げないが、**正診断**（`DUPLICATE_*_ID`・`SameNameConflicts`）が扱う |
@@ -1540,7 +1540,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | 層 | 件数 | 内容 |
 | --- | --- | --- |
 | Data | 48 | モデル文書の型（`ThreeElementModel`・`DataElement`・`DataAttribute`・`DataRelation`・`FunctionElement`・`FunctionOperation`・`BusinessElement`・`BusinessActivity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`・`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`・`ImpactAnalysis`/`ModelChangeImpact`・**`CRUDGapProjection`/`CRUDGap`**・**`ObligationReport`/`Obligation`**・**`History`/`HistoryRevision`/`HistoryEvent`/`HistoryAmbiguity`**・**`ClaimReport`/`EditScope`/`Claim`/`ClaimConflict`**・**`MergeResult`/`MergeConflict`/`MergeResolution`**・**`ReviewAggregation`/`IdentityReview`/`MergeReview`/`ReviewDecision`/`ExtraDecision`**）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`・`DiffInputProblem`）。**48件すべてが実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
-| Function | 15 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`・`diff`・`impact`・`merge`・`claims`・`review-aggregate`・`rea-intake`・`rea-candidates`・`rea-compare`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
+| Function | 16 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-gaps`・`crud-cell`・`cross-reference`・`diff`・`merge`・`review-aggregate`・`claims`・`rea-intake`・`rea-candidates`・`rea-compare`・`impact`・`obligations`・`history`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
 実測（`origin/main` `9650409db3` へ統合した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **67 nodes / 21 edges（DataRelation 11 + CrossReference 10）/ 11 cruds**、モデル指紋 `sha256:3ffbc8cd2825e8988335895d34466705d49100e3ff6885c7069fbb6c01442e9b`。
@@ -1554,7 +1554,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | 項目 | 現在地 | 実測 |
 | --- | --- | --- |
 | **TE-MS-01** 語彙の閉集合 | **満たされている** | 5語彙すべてが語彙外の値に診断を返す: `DataRelation.Kind`→`UNKNOWN_RELATION_KIND`、`DataAttribute.Type`→`UNKNOWN_ATTRIBUTE_TYPE`、`CrossReference.Kind`→`UNKNOWN_CROSS_REF_KIND`、`CRUDDefinition.Source`→`UNKNOWN_CRUD_SOURCE`、`BusinessElement.Role`→`UNKNOWN_BUSINESS_ROLE`（PR #6268・#6333 系） |
-| **TE-MS-02** `manual` でない活動 | **意味を明文化した（挙動は据え置き）** | `functionIds: []` の活動は `missingBusinessMapping` に載る（診断ではなく配列で答える設計）。**`manual` の活動はこの配列に出ない**。欄の意味とその限定を CLI 契約へ書いた（PR #6616）。「不足」と呼ぶか別名にするかは Owner |
+| **TE-MS-02** `manual` でない活動 | **意味を明文化し、矛盾する宣言を拒否するようにした** | `functionIds: []` の活動は `missingBusinessMapping` に載る（診断ではなく配列で答える設計）。**`manual` の活動はこの配列に出ない**。欄の意味とその限定を CLI 契約へ書いた（PR #6616）。**`manual: true` と `functionIds` を同時に宣言した活動は `MANUAL_ACTIVITY_NAMES_FUNCTIONS`（error）で拒否する**: 人がシステム無しで行う活動が Function に対応づくという2つの宣言は両立しない（§35.1 の「人の判断は `manual: true` の活動とし、Function に対応させない」）。**それまでは `ok:true` で無診断のまま受理されていた**（矛盾がどちらの主張も問われずに通っていた）。「不足」と呼ぶか別名にするかは Ow
 | **TE-MS-03** Presence と出典位置 | **方向は決定済み・実装待ち** | モデルに `presence` 欄は無く、`"presence": "observed"` を書いた JSON は `MODEL_LOAD_FAILED`（`json: unknown field "presence"`・終了コード2）で**黙って落とさず拒否する**。§34.2〜34.3 が `not-representable` として「欄が無いので誰も書けない」と記録している。**受入資料 §2 の2026-11-29追記（#6113）が「モデルへ欄を足すのではなく、型付きインスタンス／読取の層（`PresenceReading`／`ValueState` と #1131）へ属する」と決めている**ので、モデルへ欄を足す案は採らない。残るのはその層での実装 |
 | **TE-MS-04** 平行 Relation の識別 | **満たされている** | 自己記述の `dataDataCrossReference` が `relationId` を持つ（PR #6286） |
 | **TE-MS-05** 未使用と依存の定義 | **未決（2つの面が別の問いに答える）** | `UnusedData` は「宣言された参照から見て未使用」、`AnalyzeImpact` は「変更の依存先」。**同じ Relation について一方が「未使用」・他方が「依存」と言い得る**。ただし `AnalyzeImpact` は**どのサブコマンドからも到達しない**（`export_reach_test.go` が理由付きで記録）。1つの定義に揃えるか2つを分けるかは Owner |
@@ -1562,7 +1562,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | **TE-MS-07** `tei commands` のサブコマンド表 | **満たされている** | 9件を返し、各件が `name`・`requiredFlags`・`optionalFlags`・`output` を持つ。`TestAdvertisedSubcommandOutputsAreTheDocumentedVersions` と `TestAdvertisedVersionsAreTheWrittenOnes`（**広告と実書きの一致**、PR #6533）が固定する |
 | **TE-MS-08** `go vet` の対象 | **満たされている** | `go vet ./internal/threeelement ./cmd/tei` が出力なしで通る |
 
-**未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装が壊れている箇所は0件**。
+**未決は2項目（TE-MS-02 の呼び名・TE-MS-05 の定義）**で、いずれも「どちらが正しいか」ではなく「どちらを正本にするか」の判断である。**実装の穴は1件見つかり、直した**: `manual: true` と `functionIds` を同時に宣言した活動が無診断で受理されていた（`MANUAL_ACTIVITY_NAMES_FUNCTIONS` を追加）。これ以外の実装は壊れていない。
 
 ### 35.2 コーパスが主張し、テストが拒否するもの
 
