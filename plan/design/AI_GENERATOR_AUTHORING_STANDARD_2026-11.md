@@ -267,11 +267,12 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **一巡の実証（2026-12-02、試験）。** `internal/codegen/publish` の試験で、製品fixtureのWorkspace（`tei.rule-authoring/v0`を選択済み）から規則を一件下げ、公開し、実`go build`でアプリを組み、実プロセスで答えるところまで通した。期待は規則本文と入力値から手で決め、実行結果から読み返していない。次にMarkdownの述語を別の属性へ書き換えると、生成物のメンバーが変わり、`Diff.Changed` に現れ、入力記録とManifestの`input`も変わる。書き換えた規則を再び下げて公開し、組み直したアプリが同じく動くことも確かめた。最後に生成物を手で編集してから再生成し、`ErrEdited` で止まり、編集が残ることを確かめた。これは**一規則→一Goパッケージ→一実行ファイル**の範囲であり、`tei self-build`、Target Generatorの選択、Studio、実Hostへの配備はこの試験に含まない。
 
+**生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
+
 ## 11. 未解決
 
 - decimalをJSON数値で受け取る場合の扱い。指数表記、分数表記、先頭の`+`も独立Expectedで固定していない。
 - Generator Sourceのdigestを載せる欄の整理（`Lineage`と`GenerationProvenance`のどちらへ寄せるか）。
-- `reference-generator-context`が出す文脈に、`validation`契約のID・kind・入力keyが入らない。生成AIへ渡す文脈としては不足している。
 - `relation-unique`の生成対象（入力が集合になるため、空集合と部分取得の扱いを先に決める必要がある。#4359の調査が示す`EmptyPolicy`の語彙を使う）。
 - 方式Bの生成器に対する、実読込byteの束縛と隔離（#2595、#2515）。
 - メタ生成の深さの上限を、誰がどの単位で決めるか（ADR-0045の未決を引き継ぐ）。

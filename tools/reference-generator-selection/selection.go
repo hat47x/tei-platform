@@ -505,6 +505,15 @@ func findAttribute(world ir.World, id string) (semantic.Attribute, bool) {
 	return semantic.Attribute{}, false
 }
 
+// CheckContract checks the generator contract and its bindings to an already loaded World.
+// It does not select a generator or grant acceptance.
+func CheckContract(contract Contract, world ir.World) error {
+	if err := validateContract(contract); err != nil {
+		return err
+	}
+	return validateAgainstWorkspace(contract, world)
+}
+
 func validateAgainstWorkspace(contract Contract, world ir.World) error {
 	types := typeIndex(world)
 	for _, input := range contract.Inputs {

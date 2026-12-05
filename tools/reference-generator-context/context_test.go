@@ -5,7 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	generatorselection "tei/tools/reference-generator-selection"
 )
 
 func repoRoot(t *testing.T) string {
@@ -89,5 +92,74 @@ func TestBuildRejectsFixtureContractMismatch(t *testing.T) {
 	}
 	if _, _, err := Build(workspaceDir, contract, path, 32768); err == nil {
 		t.Fatal("fixture contract mismatch was accepted")
+	}
+}
+
+func TestBuildIncludesValidationBoundToTheWorkspace(t *testing.T) {
+	workspace, contract, fixtures := paths(t)
+	base := filepath.Join(filepath.Dir(filepath.Dir(contract)), "validation-positive")
+	contract, fixtures = filepath.Join(base, "contract.json"), filepath.Join(base, "fixtures.json")
+
+	value, raw, err := Build(workspace, contract, fixtures, 32768)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serialized Context
+	if err := json.Unmarshal(raw, &serialized); err != nil {
+		t.Fatal(err)
+	}
+	spec := serialized.Contract.Validation
+	if spec == nil || spec.ID != "sales.order_line.quantity_positive" || spec.Kind != "positive" || spec.Input != "quantity" {
+		t.Fatalf("unexpected validation in model context: %+v", spec)
+	}
+	if len(raw) != value.ActualBytes || len(raw) != serialized.ActualBytes {
+		t.Fatalf("reported lengths do not match %d emitted bytes", len(raw))
+	}
+}
+
+func TestBuildRejectsUnboundOrInvalidValidation(t *testing.T) {
+	workspace, contract, _ := paths(t)
+	base := filepath.Join(filepath.Dir(filepath.Dir(contract)), "validation-positive")
+	raw, err := os.ReadFile(filepath.Join(base, "contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, reason string
+		edit         func(*generatorselection.Contract)
+	}{
+		{"missing rule", "was not found in the Workspace", func(c *generatorselection.Contract) {
+			c.Validation.ID = "sales.order_line.absent_rule"
+		}},
+		{"wrong attribute", "applies to", func(c *generatorselection.Contract) {
+			c.Inputs[0].Attribute = "sales.order_line.unit_price"
+			c.Inputs[0].Primitive = "std.money"
+		}},
+		{"missing key", "validation input key", func(c *generatorselection.Contract) {
+			c.Validation.Input = ""
+		}},
+		{"unsupported kind", "validation kind", func(c *generatorselection.Contract) {
+			c.Validation.Kind = "within"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var candidate generatorselection.Contract
+			if err := json.Unmarshal(raw, &candidate); err != nil {
+				t.Fatal(err)
+			}
+			tc.edit(&candidate)
+			changed, err := json.Marshal(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "contract.json")
+			if err := os.WriteFile(path, changed, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, context, err := Build(workspace, path, filepath.Join(base, "fixtures.json"), 32768)
+			if err == nil || !strings.Contains(err.Error(), tc.reason) || context != nil {
+				t.Fatalf("expected %q and no context, got %v", tc.reason, err)
+			}
+		})
 	}
 }
