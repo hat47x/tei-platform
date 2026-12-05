@@ -41,7 +41,6 @@ import (
 	"time"
 
 	"tei/internal/core"
-	"tei/internal/syntax"
 )
 
 // ReadMode is the design's `refresh=` word, resolved into the three cases the
@@ -242,14 +241,14 @@ func (r Result) Lookup(sheet core.CanonicalID, name string) (Value, bool) {
 // ParseReadMode turns the design's `refresh=` word into a ReadMode and an
 // interval. It accepts the same two words and the same interval spelling the
 // parser accepts, and refuses anything else rather than guessing.
-func ParseReadMode(refresh syntax.SettingRefresh) (ReadMode, time.Duration, error) {
+func ParseReadMode(refresh string) (ReadMode, time.Duration, error) {
 	switch refresh {
-	case syntax.SettingRefreshRestart:
+	case string(ReadModeRestart):
 		return ReadModeRestart, 0, nil
-	case syntax.SettingRefreshImmediate:
+	case string(ReadModeImmediate):
 		return ReadModeImmediate, 0, nil
 	}
-	interval, err := parseInterval(string(refresh))
+	interval, err := parseInterval(refresh)
 	if err != nil {
 		return "", 0, err
 	}

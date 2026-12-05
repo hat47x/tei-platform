@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -318,13 +317,7 @@ func TestOperationsTimelineHelpListsItsOwnFlags(t *testing.T) {
 // The command is reachable from the process boundary: dispatch, exit code and
 // one JSON envelope. This is the check an in-process call cannot make.
 func TestOperationsTimelineRunsAtTheProcessBoundary(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	path := writeOperationsJournal(t, dir, "runs.jsonl",
 		`{"runKey":"k","planId":"sales.monthly_close","attempt":1,"fenceEpoch":1,"status":"completed"}`+"\n")

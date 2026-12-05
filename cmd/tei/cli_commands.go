@@ -61,6 +61,7 @@ var acceptedCommands = []string{
 	"model",
 	"normalize-postgres-plan",
 	"observed-index",
+	"okf-bundle",
 	"operation-api",
 	"operation-contract",
 	"operation-dialogue",
@@ -444,11 +445,28 @@ func helpText(fs *flag.FlagSet, command string) string {
 		}
 		// This command is dispatched but is not in the discovery catalogue, so
 		// "run `tei commands`" would send the caller to a list that does not
-		// contain it. Say that instead of pointing at a page without it
-		// (#5494). The flags are not printed here: the shared FlagSet holds
-		// every command's flags, and dumping them would answer a different
-		// question than the one asked.
-		fmt.Fprintf(&out, "%s is not in the read-only discovery catalogue; `tei commands` does not list it, and no per-command flag listing is published for it\n", command)
+		// contain it. Say that, but still list the flags the command reads
+		// (#6612): the shared FlagSet holds every command's flags, so dumping
+		// all of them would answer a different question than the one asked,
+		// while saying nothing at all leaves the caller unable to call the
+		// command. sharedFlagNamesForDispatch case names the flags that case
+		// dereferences, and the listing is derived from that map rather than
+		// restated here.
+		wanted, listed := sharedFlagNamesForDispatch[command]
+		if !listed {
+			fmt.Fprintf(&out, "%s is not in the read-only discovery catalogue, and its flags are not derived from the dispatch table; `tei commands` does not list it\n", command)
+			return out.String()
+		}
+		fmt.Fprintf(&out, "dispatched but absent from the read-only discovery catalogue; the flags below are the ones its dispatch reads\n")
+		if len(wanted) == 0 {
+			fmt.Fprintf(&out, "  (this command reads none of the shared flags)\n")
+			return out.String()
+		}
+		allow := make(map[string]bool, len(wanted))
+		for _, name := range wanted {
+			allow[name] = true
+		}
+		writeFlagHelp(&out, fs, command, allow)
 		return out.String()
 	}
 	wanted := make(map[string]bool, len(allowed))
@@ -479,4 +497,59 @@ func requestedHelp(args []string) bool {
 // diagnosis, and no command ran.
 func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 	io.WriteString(out, helpText(fs, command))
+}
+
+// sharedFlagNamesForDispatch states, for each command the dispatcher handles,
+// which flags of the shared FlagSet that command's case reads. `tei <command>
+// -h` lists exactly these, so a command that is absent from the read-only
+// discovery catalogue can still say what it accepts (#6612): before this map
+// the fallback answered 29 of 39 dispatched commands with "no per-command flag
+// listing is published", which left the caller unable to call the command at
+// all while naming it in the usage line.
+//
+// The map is derived from the dispatch table: a case reads the flag variables
+// it dereferences, and the shared FlagSet binds each variable to one name.
+// cmd/tei/shared_flag_names_test.go re-derives the same answers from main.go
+// and fails when the two disagree, so a newly dispatched command or a
+// changed dereference cannot leave this map behind.
+var sharedFlagNamesForDispatch = map[string][]string{
+	"application-api":            {"application", "out", "workspace"},
+	"application-screen":         {"application", "out", "workspace"},
+	"artifacts":                  {"application", "check", "out", "verification-output", "workspace"},
+	"consumer-impact":            {"database", "deployment", "version"},
+	"database-compatibility":     {"application", "deployment"},
+	"database-reconcile":         {"actual", "database", "history", "provider"},
+	"dbcheck":                    {"dsn"},
+	"deployment-abort":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-pause":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-provider-plan":   {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-ready-commands":  {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-reconcile":       {"deployment", "expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-record-attempt":  {"attempt", "expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-recovery":        {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "strategy", "target-solution", "target-version", "version"},
+	"deployment-resume":          {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-retry":           {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-simulate":        {"deployment", "solution", "version"},
+	"deployment-start":           {"deployment", "plugin-lock", "run-id", "solution", "version"},
+	"deployment-start-recovery":  {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
+	"desired-schema":             {"database", "format", "provider"},
+	"external-contract":          {"document", "out"},
+	"grants":                     {"application", "grants-out", "workspace"},
+	"index":                      {},
+	"integration-surface":        {"application", "out", "workspace"},
+	"migration-fingerprint":      {"database", "version"},
+	"operation-api":              {"application", "operation", "out", "workspace"},
+	"operation-contract":         {"application", "operation", "out", "workspace"},
+	"operation-dialogue":         {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-dialogue-index":   {"application", "dialogue-channel", "dialogue-format", "out", "workspace"},
+	"operation-dialogue-session": {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-form":             {"application", "operation", "out", "workspace"},
+	"operations":                 {"application", "out", "workspace"},
+	"periods":                    {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
+	"plan-migration":             {"actual", "database", "provider", "version"},
+	"relation-query":             {},
+	"rule-constraint-plan":       {"format", "out", "workspace"},
+	"run-plan":                   {"business-date", "holidays", "output-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"solution-release-graph":     {"deployment", "solution", "version"},
+	"validate":                   {},
 }
