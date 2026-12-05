@@ -40,6 +40,7 @@ var acceptedCommands = []string{
 	"deployment-simulate",
 	"deployment-start",
 	"deployment-start-recovery",
+	"deployment-status",
 	"external-candidates",
 	"external-contract",
 	"desired-schema",
@@ -68,6 +69,7 @@ var acceptedCommands = []string{
 	"operation-form",
 	"application-screen",
 	"operations",
+	"operations-timeline",
 	"rule-constraint-plan",
 	"run-plan",
 	"periods",
@@ -387,6 +389,28 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// without a second edit — restating them by hand is what left the
 			// catalog flags missing from -h.
 			writeFlagHelp(&out, selfBuildHelpFlags(), command, nil)
+			return out.String()
+		}
+		if command == "operations-timeline" {
+			// The command parses its own FlagSet before the shared one exists, so
+			// the listing is derived from the same FlagSet that parses the
+			// arguments. The prose after it states the three things a reader
+			// cannot infer from the flags: what an unnamed record means, that the
+			// cross-record order is unknown, and that a diagnosed state is an
+			// answer rather than an exit code.
+			var args operationsTimelineArgs
+			writeFlagHelp(&out, operationsTimelineFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nevery record is optional and at least one must be named. A record that was not\nnamed is reported as not-supplied, which is not the same as an empty record: it\nmeans nothing was asked about it.\n\n-operation-log reads a different shape: the reference operation log is one JSON\narray, not JSON Lines, and its events are numbered by entry rather than by\nphysical line. It is the one record that carries both a business operation's\nrequest and the effect the executor reported.\n\nnone of the named records records when a decision was made, so the order inside\none record is its own order and the order between two records is unknown. The\nresult states this in timeline.ordering rather than leaving the field order to be\nread as a chronology.\n\na diagnosed state is an answer, not a process failure: a refusal and an unknown\neffect exit 0, a partial read exits 1, and an argument error exits 2.\n")
+			return out.String()
+		}
+		if command == "deployment-status" {
+			// The command parses its own FlagSet, so the listing is derived from the
+			// same FlagSet that parses the arguments. The prose after it states what
+			// the command does not do, because a status read that looked like a
+			// health check would be a claim its inputs cannot support.
+			var args deploymentStatusArgs
+			writeFlagHelp(&out, deploymentStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it joins the durable run, the environment declaration and\nthe routing between them, and writes nothing. A ready action that resolves to no\nexecutor, or to more than one, is reported as a configuration defect rather than\na failed deployment: nothing ran and the fix is in the declaration.\n\nwith -current the run's last observation is compared with a fresh one, and the\ndifferences are reported one by one. A database or application that disappeared is\ndrift, not 'nothing to compare': comparing only the keys both sides have would call\na removed database unchanged. A run that recorded no observation has no baseline,\nand every facet is reported as unobserved rather than as equal. The comparison\ndoes not decide whether a difference is an incident.\n\nstatus.unchecked names what this read did not verify: whether a bound executor is\nreachable, whether a provider answers, and whether the recorded observation is\nstill current. An exit code of 0 means the declaration and the run were read, not\nthat the environment is healthy; a caller that wants to fail on an unconfigured\nenvironment reads configuration.gaps.\n")
 			return out.String()
 		}
 		if command == "business-procedure" {

@@ -146,9 +146,15 @@ func TestAPlainCapabilityIsStillAccepted(t *testing.T) {
 				},
 			}},
 			Capabilities: []semantic.Capability{{
-				ID:       "school.course.register",
-				Effect:   &semantic.DataEffect{Kind: semantic.DataEffectCreate, Data: "school.course"},
-				Outcomes: []semantic.Outcome{{Name: OutcomeCreated, Payload: "school.course"}},
+				ID:     "school.course.register",
+				Effect: &semantic.DataEffect{Kind: semantic.DataEffectCreate, Data: "school.course"},
+				// Both words the create path can answer are declared: the adapter
+				// now validates them before writing, so a declaration missing one
+				// is refused rather than discovered after the row changed.
+				Outcomes: []semantic.Outcome{
+					{Name: OutcomeCreated, Payload: "school.course"},
+					{Name: OutcomeDuplicate, Payload: "school.course"},
+				},
 			}},
 		}},
 		Persistence: []persistence.Mapping{{
