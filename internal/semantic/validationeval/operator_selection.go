@@ -953,6 +953,98 @@ func BuiltinImplementations() []NamedImplementation {
 			},
 		},
 		{
+			// tei.text.some-empty decides "some row's text is empty". It is the
+			// existential dual of every-non-empty, which states ∀x. x != "": the
+			// dual is ∃x. ¬(x != ""), that is ∃x. x = "".
+			//
+			// It is NOT "some row's text is not empty" (that would be
+			// ∃x. x != "", a different question with a different answer;
+			// decision section 17.7). The name says which question it answers:
+			// an empty text is the witness.
+			//
+			// A row whose text is empty is the witness and answers TriYes; a
+			// row whose text is not empty is a counterexample and answers
+			// TriNo. A row that holds no value or was not read answers
+			// TriMaybe, so the row's own reason is reported unless a witness
+			// was seen. The empty relation refutes "some row is empty".
+			ID:    "tei.text.some-empty",
+			Input: semantic.OperatorInputText,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-empty reads an input named \"value\"; the rule supplied no value input")
+				}
+				for i := range values {
+					if values[i].State == ValuePresent && values[i].Value.Kind() != semantic.OperatorInputText {
+						return TriMaybe, fmt.Errorf("some-empty reads row %d as present without a text", i)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for _, value := range values {
+					switch {
+					case value.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case *value.Value.Text == "":
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
+		{
+			// tei.text.some-different-from decides "some row's text differs
+			// from the other text". It is the existential dual of
+			// every-same-as, which states ∀x. x = other: the dual is
+			// ∃x. ¬(x = other), that is ∃x. x != other.
+			//
+			// It is NOT "some row's text is not the same as the other" read
+			// the other way round — the question is asked per row, against
+			// the row's own `other` value, exactly as every-same-as is.
+			//
+			// A row whose texts differ is the witness and answers TriYes; a
+			// row whose texts are the same is a counterexample and answers
+			// TriNo. A row whose texts were not read, or holds no text,
+			// answers TriMaybe. The empty relation refutes "some row differs".
+			ID:    "tei.text.some-different-from",
+			Input: semantic.OperatorInputText,
+			ValueRows: func(rows map[string][]RowValueReading) (Tri, error) {
+				values, ok := rows["value"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-different-from reads an input named \"value\"; the rule supplied no value input")
+				}
+				others, ok := rows["other"]
+				if !ok {
+					return TriMaybe, fmt.Errorf("some-different-from reads an input named \"other\"; the rule supplied no other input")
+				}
+				if len(values) != len(others) {
+					return TriMaybe, fmt.Errorf("some-different-from reads %d value rows and %d other rows; both are columns of the same rows", len(values), len(others))
+				}
+				for i := range values {
+					if values[i].State == ValuePresent && values[i].Value.Kind() != semantic.OperatorInputText {
+						return TriMaybe, fmt.Errorf("some-different-from reads row %d as present without a text", i)
+					}
+					if others[i].State == ValuePresent && others[i].Value.Kind() != semantic.OperatorInputText {
+						return TriMaybe, fmt.Errorf("some-different-from reads row %d as present without an other text", i)
+					}
+				}
+				answers := make([]Tri, 0, len(values))
+				for i := range values {
+					value, other := values[i], others[i]
+					switch {
+					case value.State != ValuePresent || other.State != ValuePresent:
+						answers = append(answers, TriMaybe)
+					case *value.Value.Text != *other.Value.Text:
+						answers = append(answers, TriYes)
+					default:
+						answers = append(answers, TriNo)
+					}
+				}
+				return TriFold(TriNo, TriOr, answers), nil
+			},
+		},
+		{
 			// tei.text.every-same-as decides "every row's text is exactly the
 			// other text". It is the row form of tei.text.same-as: the same two
 			// texts, asked of every row of a relation instead of of one record.

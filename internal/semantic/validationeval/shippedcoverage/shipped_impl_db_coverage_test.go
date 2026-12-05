@@ -39,6 +39,8 @@ var implementationEvidence = map[string]string{
 	"tei.text.every-non-empty":      "TestTypedValuePredicatesReadRealPostgres",
 	"tei.text.same-as":              "TestATypedCrossSourceAssignmentIsReadByTheEvaluator",
 	"tei.text.every-same-as":        "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
+	"tei.text.some-empty":           "TestTextExistentialDualsDecideRealPostgresRows",
+	"tei.text.some-different-from":  "TestTextExistentialDualsDecideRealPostgresRows",
 	"tei.truth.is-true":             "TestATruthAndAnyCrossSourceInputIsReadFromRealPostgresRows",
 	"tei.truth.is-false":            "TestTypedValuePredicatesReadRealPostgres",
 	"tei.truth.every-is-true":       "TestATextAndTruthRowScopedAbsentMappingDecidesRealPostgresRows",
