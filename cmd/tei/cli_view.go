@@ -154,6 +154,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	lifecycleTakeover := fs.Bool("lifecycle-takeover", false, "claim a command whose outcome is unknown, before running it under -lifecycle-owner and -lifecycle-generation")
 	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
 	reportFont := fs.String("report-font", "", "with -format pdf, a TrueType font file (.ttf) to embed for text the built-in faces cannot carry; the caller is responsible for the font license")
+	reportIssuedAt := fs.String("report-issued-at", "", "record the issuance of the rendered medium at this moment (RFC 3339); the issued bytes carry the issuance identity")
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
@@ -539,7 +540,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				if err != nil {
 					return fail("VIEW_FAILED", err.Error(), 1)
 				}
-				return writeReadMedium(out, document, *format, *reportBook)
+				return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
 			}
 			return writeBrowseReadText(out, browse)
 		}
@@ -569,7 +570,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
-			return writeReadMedium(out, document, *format, *reportBook)
+			return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
 		}
 		return writeDestinationReadText(out, result)
 	}
@@ -658,7 +659,22 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// Success writes the bytes and nothing else. The JSON envelope is the
 		// contract of the JSON form and of failures; a medium that also wrapped
 		// its bytes in one envelope would not be a file a reader can open.
-		if _, err := out.Write(rendered.Bytes); err != nil {
+		content := rendered.Bytes
+		if *reportIssuedAt != "" {
+			issuance, err := reportmedia.NewIssuance(
+				reportmedia.IssuanceInitial,
+				document.Source.Pattern,
+				*format,
+				content,
+				*reportIssuedAt,
+				nil,
+			)
+			if err != nil {
+				return fail("VIEW_FAILED", err.Error(), 1)
+			}
+			content = append(issuanceEnvelope(issuance), content...)
+		}
+		if _, err := out.Write(content); err != nil {
 			return 2, err
 		}
 		return 0, nil
