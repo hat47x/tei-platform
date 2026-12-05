@@ -116,6 +116,7 @@
 | [`reference-generated-code-connection/`](reference-generated-code-connection/) | 生成コードをTEIの契約境界へ接続できるかの判定と、部分的なモデル化と保持の参照 |
 | [`reference-generation-graph/`](reference-generation-graph/) | phase付き変換グラフのEffect漏れ・型契約・循環・未確定伝播を合成入力で判定する読取り専用の参照（#1063） |
 | [`reference-shared-acceptance/`](reference-shared-acceptance/) | 人・画面・AIに共通する変更受入れ処理の参照実装 |
+| [`sharedacceptance/`](sharedacceptance/) | 共通受理（Shared Acceptance）の実装本体。`reference-shared-acceptance`のCLIと製品Studioの一セル保存（#4583）が同じ実装を呼ぶためのpackage。受理の規則はここだけに置く |
 | [`reference-standard-function-candidates/`](reference-standard-function-candidates/) | データ定義から実行前の標準機能候補と不足する契約を提示 |
 | [`reference-spec-review/`](reference-spec-review/) | 仕様書の不足・曖昧さ・矛盾の検討支援 |
 | [`reference-procedure-expansion/`](reference-procedure-expansion/) | 受理済み手順を非画面・画面・外部・AIの実現先へ展開し、実行可能範囲を分ける参照 |
