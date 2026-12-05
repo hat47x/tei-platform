@@ -52,10 +52,16 @@
         <div id="editor" class="editor"></div>
         <section class="required-preview" aria-labelledby="required-preview-heading">
           <h2 id="required-preview-heading">必須指定の変更候補</h2>
-          <p class="hint">現在のData属性から候補を作ります。ここではSourceの編集・審査・保存を行いません。</p>
+          <p class="hint">現在のData属性から候補を作ります。Reviewを取得しても保存はされず、「受理して保存」を押したときだけ元の定義資産へ書き込みます。</p>
           <button id="preview-required" type="button" disabled>必須にする候補を表示</button>
           <p id="required-preview-status" class="hint" role="status" aria-live="polite">Data属性をInspectしてから、候補を作成できます。</p>
           <pre id="required-preview-json" hidden></pre>
+          <p class="hint">保存は、Hostが選んだProviderの計画とShared AcceptanceのReviewを確認したうえで、起動時に与えられた書込許可がある場合だけ行います。</p>
+          <button id="review-required" type="button" disabled>必須にする変更のReviewを取得</button>
+          <button id="accept-required" type="button" disabled>受理して保存</button>
+          <button id="lookup-required" type="button" hidden>保存結果を照会</button>
+          <pre id="required-review" hidden></pre>
+          <p id="required-save-status" class="hint" role="status" aria-live="polite"></p>
         </section>
         <div class="graph-head">
           <h2>親子関係</h2>

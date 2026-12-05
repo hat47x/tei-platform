@@ -195,6 +195,32 @@ func main() {
 		}
 		return
 	}
+	if command == "operations-timeline" {
+		// This command reads records named by path and needs no Workspace, so it
+		// parses its own FlagSet before the shared one exists. The records are the
+		// ones TEI already writes; this command adds no store.
+		code, err := runOperationsTimelineCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "deployment-status" {
+		// deployment-status reads one environment declaration and, optionally, one
+		// durable run against it. It parses its own FlagSet because it needs no
+		// solution release and shares none of the durable-run flags.
+		code, err := runDeploymentStatusCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "commands" {
 		if len(os.Args) == 3 && (os.Args[2] == "-h" || os.Args[2] == "-help") {
 			io.WriteString(os.Stdout, "usage: tei commands\n\tdiscovery of the selected read-only commands; no arguments\n")
@@ -235,6 +261,12 @@ func main() {
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
+	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
+	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
+	okfExpectedRevision := fs.String("expected-bundle-revision", "", "okf-bundle: expected bundle revision; the command fails on mismatch")
+	okfMaxFileBytes := fs.Int64("max-file-bytes", 0, "okf-bundle: per-file byte limit; 0 uses the reader default")
+	okfMaxBundleBytes := fs.Int64("max-bundle-bytes", 0, "okf-bundle: total byte limit; 0 uses the reader default")
+	okfMaxConcepts := fs.Int64("max-concepts", 0, "okf-bundle: concept count limit; 0 uses the reader default")
 	traceScope := fs.String("scope", "", "scope for typed modelref trace projection")
 	// The CLI flag default, `tei commands` and the MCP adapter read these two
 	// values from modelref instead of each keeping a copy (#3605).
@@ -421,6 +453,20 @@ func main() {
 	if errors.Is(parseErr, flag.ErrHelp) {
 		printHelp(os.Stdout, fs, command)
 		return
+	}
+
+	// #7099: a flag the command does not accept must be reported as that, before
+	// any command-specific required-flag check runs. Nine commands return early
+	// (below) and never reached the envelope reporting further down, so `-bogus`
+	// came back as "requires -package" and the caller added the missing flag
+	// without learning the unknown one had been dropped. This block was already
+	// here, further down; it runs here too so the early-return commands see it.
+	if isResultEnvelopeCommand(command) && parseErr != nil {
+		code, writeErr := emitResult(os.Stdout, resultFailure(command, resultCodeInvalidArgument, parseErr), 2)
+		if writeErr != nil {
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+		os.Exit(code)
 	}
 
 	// external-contract reads one external API document without loading a
@@ -744,6 +790,17 @@ func main() {
 		}
 		return
 	}
+	if command == "okf-bundle" {
+		code, err := okfBundleJSON(os.Stdout, *okfRoot, *okfConcept, *okfExpectedRevision,
+			*workspacePath, *worldPath, *okfMaxFileBytes, *okfMaxBundleBytes, *okfMaxConcepts, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "workspace-files" {
 		code, err := workspaceFilesJSON(os.Stdout, *workspacePath, *worldPath, fs.NArg())
 		if err != nil {
@@ -947,11 +1004,18 @@ func main() {
 			}
 			os.Exit(code)
 		}
+		// Pass the direction only when the caller named one: the flag's default
+		// is advertised for trace, and graph must tell "both by default" from an
+		// explicit -direction (a degrees count takes none).
+		graphDirectionArg := ""
+		if traceDirection.set {
+			graphDirectionArg = traceDirection.value
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
 			ExtraArgs: fs.NArg(),
-			Operation: *graphOperation, Direction: traceDirection.value,
+			Operation: *graphOperation, Direction: graphDirectionArg,
 			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
 		})

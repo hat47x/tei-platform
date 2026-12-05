@@ -3,6 +3,7 @@
 package workspace_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -91,8 +92,18 @@ func TestRuleAuthoringRowExampleColumnsMatchDeclaredInputs(t *testing.T) {
 				}
 			}
 			// The diagnostic points into the source, not at the file start.
-			if !strings.Contains(err.Error(), "probe.tei.md:") {
+			// Matching only "probe.tei.md:" would accept 1:1, which is what the
+			// comment above rules out, so the line is checked to be past the
+			// first line of the fenced block.
+			position := sourcePositionOf(err.Error())
+			if position == "" {
 				t.Fatalf("the refusal carries no source position: %v", err)
+			}
+			// A dropped span renders as 0:0 or 1:1; both say "no real position",
+			// and the offending table is never on the first line of the file.
+			line, _ := strconv.Atoi(strings.Split(position, ":")[0])
+			if line <= 1 {
+				t.Fatalf("the refusal points at %s, not at the offending table: %v", position, err)
 			}
 			// One direction must not be reported as the other, judged by which
 			// sentence the loader chose rather than by word overlap.
@@ -101,4 +112,35 @@ func TestRuleAuthoringRowExampleColumnsMatchDeclaredInputs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sourcePositionOf returns the "line:col" the loader rendered, or "".
+//
+// The loader renders "<path>:<line>:<col>: <message>". The path can itself hold
+// colons (a Windows drive) and spaces, so the position is taken from the END of
+// the prefix: the two integer groups immediately before the ": " that begins the
+// message.
+func sourcePositionOf(message string) string {
+	index := strings.Index(message, ": ")
+	if index < 0 {
+		return ""
+	}
+	prefix := message[:index]
+	last := strings.LastIndex(prefix, ":")
+	if last < 0 {
+		return ""
+	}
+	col := prefix[last+1:]
+	if _, err := strconv.Atoi(col); err != nil {
+		return ""
+	}
+	prev := strings.LastIndex(prefix[:last], ":")
+	if prev < 0 {
+		return ""
+	}
+	line := prefix[prev+1 : last]
+	if _, err := strconv.Atoi(line); err != nil {
+		return ""
+	}
+	return line + ":" + col
 }

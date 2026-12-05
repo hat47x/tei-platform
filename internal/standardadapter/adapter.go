@@ -35,12 +35,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/database/sqlgen"
 	postgresdialect "tei/internal/database/sqlgen/postgres"
 	"tei/internal/ir"
+	"tei/internal/operations"
 	"tei/internal/semantic"
 	"tei/internal/semantic/capabilityinvoke"
 )
@@ -57,15 +60,53 @@ type Dialect interface {
 	IsUniqueViolation(err error) bool
 }
 
-// Outcome vocabulary this adapter can report. They are the declared outcome
-// words the surrounding capability contract carries; an adapter that returns a
-// word outside the declaration would make an undeclared result look accepted.
+// Outcome vocabulary this adapter can report.
+//
+// These words are NOT business meaning the adapter may choose. A capability
+// declares its own outcome vocabulary (`outcome created sales.order`), and
+// capabilityinvoke refuses a result whose word the declaration does not carry.
+// The real reference fixture makes the distinction concrete: its update
+// capability declares `cancelled`, not `updated`. An adapter that hard-coded its
+// own word would therefore fail at the point where it matters most - inside the
+// execution chain - while passing every direct call.
+//
+// So the words below are only defaults. Invoke checks each word against the
+// capability's declaration and refuses when the model states a different one,
+// naming the mismatch instead of emitting a word nothing accepted.
 const (
 	OutcomeCreated   core.LocalName = "created"
 	OutcomeUpdated   core.LocalName = "updated"
 	OutcomeConflict  core.LocalName = "conflict"
 	OutcomeDuplicate core.LocalName = "duplicate"
 )
+
+// Outcomes is the vocabulary a Host configures for this adapter. A deployment
+// whose capability contract names different words sets them here rather than
+// editing the package. An unset field keeps its default.
+type Outcomes struct {
+	Created   core.LocalName
+	Updated   core.LocalName
+	Conflict  core.LocalName
+	Duplicate core.LocalName
+}
+
+// withDefaults fills the unset words with the package defaults, so a Host that
+// only needs to change one word does not have to restate the others.
+func (o Outcomes) withDefaults() Outcomes {
+	if o.Created == "" {
+		o.Created = OutcomeCreated
+	}
+	if o.Updated == "" {
+		o.Updated = OutcomeUpdated
+	}
+	if o.Conflict == "" {
+		o.Conflict = OutcomeConflict
+	}
+	if o.Duplicate == "" {
+		o.Duplicate = OutcomeDuplicate
+	}
+	return o
+}
 
 // Adapter executes one derived write capability against a real database.
 //
@@ -82,6 +123,9 @@ type Adapter struct {
 	// stored more than once. Empty means "the unique mapping for the Data",
 	// and ambiguity is refused rather than guessed.
 	Database core.CanonicalID
+	// OutcomeWords is the vocabulary this deployment's capabilities declare.
+	// Unset words default to the package constants.
+	OutcomeWords Outcomes
 }
 
 // New builds an adapter and fails closed on a missing dependency, so a Host
@@ -97,6 +141,31 @@ func New(world ir.World, writer *sql.DB, dialect Dialect, database core.Canonica
 		return nil, errors.New("standard adapter requires a World with persistence mappings")
 	}
 	return &Adapter{World: world, Writer: writer, Dialect: dialect, Database: database}, nil
+}
+
+// OpenPostgres opens the PostgreSQL pool a Host writes through.
+//
+// It lives here, in the root module, rather than in a Host that imports the
+// package: the Studio is a nested module whose go.mod does not list the driver,
+// and a Host should not have to add a database dependency just to pass a DSN
+// through. The pool is checked with a Ping before it is returned, so a
+// misconfigured DSN fails where the Host composes it instead of at the first
+// write.
+//
+// The caller owns the returned pool and must close it.
+func OpenPostgres(ctx context.Context, dsn string) (*sql.DB, error) {
+	if dsn == "" {
+		return nil, errors.New("opening the write database requires a DSN")
+	}
+	pool, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open the write database: %w", err)
+	}
+	if err := pool.PingContext(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connect to the write database: %w", err)
+	}
+	return pool, nil
 }
 
 // PostgresDialect is the dialect a PostgreSQL-backed Host uses. It is a
@@ -116,10 +185,14 @@ func (a *Adapter) Invoke(ctx context.Context, capability core.CanonicalID, input
 	if a == nil || a.Writer == nil || a.Dialect == nil {
 		return capabilityinvoke.BusinessResult{}, errors.New("standard adapter is not composed")
 	}
-	effect, err := a.effectOf(capability)
+	declaration, err := a.declarationOf(capability)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
 	}
+	if declaration.Effect == nil {
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf("capability %s declares no effect; the adapter has nothing to write", capability)
+	}
+	effect := *declaration.Effect
 	mapping, err := a.mappingFor(effect.Data)
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, err
@@ -128,12 +201,13 @@ func (a *Adapter) Invoke(ctx context.Context, capability core.CanonicalID, input
 	if !ok || len(values) == 0 {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("standard adapter needs a map[string]any input for %s", capability)
 	}
+	words := a.OutcomeWords.withDefaults()
 
 	switch effect.Kind {
 	case semantic.DataEffectCreate:
-		return a.create(ctx, capability, mapping, values)
+		return a.create(ctx, declaration, mapping, values, words)
 	case semantic.DataEffectUpdate:
-		return a.update(ctx, capability, mapping, values)
+		return a.update(ctx, declaration, mapping, values, words)
 	default:
 		// delete is a declared effect kind the derivation does not produce
 		// today. Refusing it here is honest: this adapter has no delete
@@ -147,18 +221,95 @@ func (a *Adapter) Invoke(ctx context.Context, capability core.CanonicalID, input
 // there is nothing to write, and guessing create-or-update from the input would
 // invent an intent the model never stated.
 func (a *Adapter) effectOf(capability core.CanonicalID) (semantic.DataEffect, error) {
+	declaration, err := a.declarationOf(capability)
+	if err != nil {
+		return semantic.DataEffect{}, err
+	}
+	if declaration.Effect == nil {
+		return semantic.DataEffect{}, fmt.Errorf("capability %s declares no effect; the adapter has nothing to write", capability)
+	}
+	return *declaration.Effect, nil
+}
+
+// declarationOf returns the Capability a binding names. Resolution is exact: the
+// adapter does not pick the first similarly-named capability, because writing
+// under the wrong declaration would apply an intent nobody stated.
+//
+// It also refuses a capability whose declaration this adapter cannot honour.
+// That check belongs here rather than at the write because a save_collection
+// capability states requirements on the BINDING, and a single-row writer is the
+// wrong binding for it:
+//
+//   - `detailGuard digest` requires the caller to state the digest of the detail
+//     set it read, and the save applies only while that set is unchanged. This
+//     adapter writes one row and never reads a detail set, so it cannot compare
+//     a digest and would silently overwrite a concurrent change.
+//   - `receipt required` requires the binding to carry an operation identity and
+//     a confirmed-result record a later retry can consult. This adapter records
+//     neither, so a retry would resend a write it cannot prove happened.
+//
+// Refusing is the honest answer: the model asked for a guarantee this adapter
+// does not provide. A deployment that needs save_collection supplies a binding
+// that implements those requirements.
+func (a *Adapter) declarationOf(capability core.CanonicalID) (semantic.Capability, error) {
 	for _, namespace := range a.World.Semantics {
 		for _, candidate := range namespace.Capabilities {
 			if candidate.ID != capability {
 				continue
 			}
-			if candidate.Effect == nil {
-				return semantic.DataEffect{}, fmt.Errorf("capability %s declares no effect; the adapter has nothing to write", capability)
+			if candidate.DetailGuard != "" {
+				return semantic.Capability{}, fmt.Errorf(
+					"capability %s declares detailGuard %q, which requires the binding to compare a detail-set digest; this single-row adapter does not read a detail set",
+					candidate.ID, candidate.DetailGuard)
 			}
-			return *candidate.Effect, nil
+			if candidate.Receipt != "" {
+				return semantic.Capability{}, fmt.Errorf(
+					"capability %s declares receipt %q, which requires the binding to record an operation identity and a confirmed result; this adapter records neither",
+					candidate.ID, candidate.Receipt)
+			}
+			return candidate, nil
 		}
 	}
-	return semantic.DataEffect{}, fmt.Errorf("capability %s is not declared in this World", capability)
+	return semantic.Capability{}, fmt.Errorf("capability %s is not declared in this World", capability)
+}
+
+// declaredOutcome picks the word this adapter will answer with, and refuses when
+// the capability does not declare it.
+//
+// This is the check that keeps the adapter from inventing business meaning. The
+// reference fixture is the proof it matters: its update capability declares
+// `cancelled`, while an adapter with a hard-coded vocabulary would answer
+// `updated` and be refused by capabilityinvoke inside the execution chain - the
+// one place a Host cannot recover from. Checking at the adapter makes the
+// mismatch a clear configuration error instead.
+//
+// When the capability declares no outcomes at all, the word is returned
+// unchecked: the surrounding capabilityinvoke still refuses a capability with no
+// result contract, so an undeclared capability cannot silently pass.
+func (a *Adapter) declaredOutcome(declaration semantic.Capability, configured, fallback core.LocalName) (core.LocalName, error) {
+	if configured == "" {
+		configured = fallback
+	}
+	if len(declaration.Outcomes) == 0 {
+		return configured, nil
+	}
+	for _, outcome := range declaration.Outcomes {
+		if outcome.Name == configured {
+			return configured, nil
+		}
+	}
+	return "", fmt.Errorf("capability %s does not declare outcome %q; its declared outcomes are %s (set Outcomes on this adapter or fix the declaration)",
+		declaration.ID, configured, outcomeNames(declaration.Outcomes))
+}
+
+// outcomeNames lists the declared words in declaration order, for a message a
+// reader can act on.
+func outcomeNames(outcomes []semantic.Outcome) string {
+	names := make([]string, 0, len(outcomes))
+	for _, outcome := range outcomes {
+		names = append(names, string(outcome.Name))
+	}
+	return strings.Join(names, ", ")
 }
 
 // mappingFor resolves the unique Persistence Mapping of one Data. When the
@@ -190,7 +341,7 @@ func (a *Adapter) mappingFor(data core.CanonicalID) (persistence.Mapping, error)
 // create inserts one row. The columns are the ones the mapping declares and the
 // input actually carries, in mapping order, so the statement does not depend on
 // map iteration order.
-func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mapping persistence.Mapping, values map[string]any) (capabilityinvoke.BusinessResult, error) {
+func (a *Adapter) create(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
 	columns := make([]string, 0, len(mapping.Columns))
 	args := make([]string, 0, len(mapping.Columns))
 	bound := make(map[string]any, len(mapping.Columns))
@@ -210,6 +361,19 @@ func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mappi
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("create of %s carries no value the persistence mapping stores", mapping.SemanticData)
 	}
 
+	// BOTH outcome words are checked BEFORE the write runs, for the same reason
+	// the update path gives: a duplicate is only discovered while writing, so a
+	// vocabulary mistake would otherwise surface after the row had already been
+	// inserted and silently dropped.
+	createdWord, err := a.declaredOutcome(declaration, words.Created, OutcomeCreated)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	duplicateWord, err := a.declaredOutcome(declaration, words.Duplicate, OutcomeDuplicate)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	statement, err := a.Dialect.Insert(ctx, sqlgen.InsertOptions{Table: mapping.Table, Columns: columns, Values: bound})
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build insert for %s: %w", mapping.Table, err)
@@ -219,15 +383,15 @@ func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mappi
 			// A duplicate key is a declared business outcome, not a failure:
 			// the operation completed and refused the second row.
 			return capabilityinvoke.BusinessResult{
-				Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-				Outcome: OutcomeDuplicate, Payload: map[string]any{"table": mapping.Table},
+				Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+				Outcome: duplicateWord, Payload: map[string]any{"table": mapping.Table},
 			}, nil
 		}
 		return capabilityinvoke.BusinessResult{}, err
 	}
 	return capabilityinvoke.BusinessResult{
-		Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-		Outcome: OutcomeCreated, Payload: map[string]any{"table": mapping.Table, "columns": args},
+		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+		Outcome: createdWord, Payload: map[string]any{"table": mapping.Table, "columns": args},
 	}, nil
 }
 
@@ -237,7 +401,39 @@ func (a *Adapter) create(ctx context.Context, capability core.CanonicalID, mappi
 // expected current value - that value too, so a stale caller sees zero affected
 // rows instead of overwriting a change it never read. That is the contract's
 // `concurrency: expected-state` expressed as SQL rather than assumed.
-func (a *Adapter) update(ctx context.Context, capability core.CanonicalID, mapping persistence.Mapping, values map[string]any) (capabilityinvoke.BusinessResult, error) {
+//
+// WHAT IT MAY CHANGE is not "every column the caller sent". The operation contract
+// derives an updateScope, and P-1127-02 requires the update to use only the
+// operation's declared inputs. Two measured cases in the reference workspace
+// differ: `roster.update.school.student` derives scope `[school.student.status]`,
+// while `courses.update.school.student` derives NO scope at all
+// (updateScope.derived=false with the reason "no required Contract of the target
+// Datasource declares a writable attribute of this Data that the persistence
+// mapping stores").
+//
+// Writing the second case's arbitrary columns would let a screen change a field
+// the model never declared writable - exactly the silent widening the contract
+// refuses to express. So when no scope is derived this adapter refuses the update
+// instead of inferring one from the input.
+func (a *Adapter) update(ctx context.Context, declaration semantic.Capability, mapping persistence.Mapping, values map[string]any, words Outcomes) (capabilityinvoke.BusinessResult, error) {
+	scope, err := a.updateScopeForCapability(declaration.ID)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	if scope == nil || !scope.Derived {
+		reason := "the operation contract derives no writable scope"
+		if scope != nil && scope.Reason != "" {
+			reason = scope.Reason
+		}
+		return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+			"capability %s updates %s, but %s; this adapter will not infer a write scope from the caller's input",
+			declaration.ID, mapping.SemanticData, reason)
+	}
+	allowed := make(map[core.CanonicalID]bool, len(scope.Attributes))
+	for _, attribute := range scope.Attributes {
+		allowed[attribute] = true
+	}
+
 	assignments := map[string]any{}
 	where, err := a.keyConditions(mapping, values)
 	if err != nil {
@@ -252,6 +448,14 @@ func (a *Adapter) update(ctx context.Context, capability core.CanonicalID, mappi
 		// delete plus a create, which this adapter does not pretend to do.
 		if isPrimaryKey(mapping, column.Attribute) {
 			continue
+		}
+		// Only the derived scope may change. A column outside it is refused rather
+		// than silently dropped, because dropping would report success for a write
+		// the caller asked for and did not get.
+		if !allowed[column.Attribute] {
+			return capabilityinvoke.BusinessResult{}, fmt.Errorf(
+				"update of %s names %s, which the derived update scope does not include (scope: %s)",
+				mapping.SemanticData, column.Attribute, scopeAttributesText(scope.Attributes))
 		}
 		assignments[column.Column] = value
 	}
@@ -269,6 +473,20 @@ func (a *Adapter) update(ctx context.Context, capability core.CanonicalID, mappi
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("update of %s names no column to change", mapping.SemanticData)
 	}
 
+	// BOTH outcome words are checked BEFORE the write runs. The adapter can
+	// finish either way - a row may match or not - so validating only the word it
+	// happens to need afterwards would let an undeclared vocabulary be discovered
+	// after the row already changed. That was a real defect: a misplaced word
+	// refused the answer while the write had already applied.
+	updatedWord, err := a.declaredOutcome(declaration, words.Updated, OutcomeUpdated)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+	conflictWord, err := a.declaredOutcome(declaration, words.Conflict, OutcomeConflict)
+	if err != nil {
+		return capabilityinvoke.BusinessResult{}, err
+	}
+
 	statement, err := a.Dialect.Update(ctx, sqlgen.UpdateOptions{Table: mapping.Table, Assignments: assignments, Where: where})
 	if err != nil {
 		return capabilityinvoke.BusinessResult{}, fmt.Errorf("build update for %s: %w", mapping.Table, err)
@@ -282,14 +500,65 @@ func (a *Adapter) update(ctx context.Context, capability core.CanonicalID, mappi
 		// the caller's stale state, and the outcome names it without guessing
 		// which one the database can prove.
 		return capabilityinvoke.BusinessResult{
-			Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-			Outcome: OutcomeConflict, Payload: map[string]any{"table": mapping.Table},
+			Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+			Outcome: conflictWord, Payload: map[string]any{"table": mapping.Table},
 		}, nil
 	}
 	return capabilityinvoke.BusinessResult{
-		Capability: capability, Mode: capabilityinvoke.ResultOutcome,
-		Outcome: OutcomeUpdated, Payload: map[string]any{"table": mapping.Table, "affected": affected},
+		Capability: declaration.ID, Mode: capabilityinvoke.ResultOutcome,
+		Outcome: updatedWord, Payload: map[string]any{"table": mapping.Table, "affected": affected},
 	}, nil
+}
+
+// updateScopeForCapability finds the operation contract bound to this capability
+// and returns its derived update scope.
+//
+// The binding is what links the two: the contract carries `binding`, so the
+// operation whose binding is this capability is the one whose scope governs this
+// write. Several operations can share one capability (three applications in the
+// reference workspace bind `school.student.save`), and they may derive different
+// scopes - `roster` derives one, `courses` does not. Therefore this resolves the
+// NARROWEST derived scope across all operations bound to the capability: a write
+// that satisfies the strictest caller cannot widen another caller's contract.
+//
+// A capability bound to no operation returns a scope with Derived=false, so the
+// caller refuses rather than inventing one.
+func (a *Adapter) updateScopeForCapability(capability core.CanonicalID) (*operations.UpdateScope, error) {
+	var narrowest *operations.UpdateScope
+	for _, app := range a.World.Applications {
+		surface := operations.DeriveOperationSurface(a.World, string(app.ID))
+		for i := range surface.Operations {
+			operation := surface.Operations[i]
+			if operation.Binding != string(capability) {
+				continue
+			}
+			contract, err := operations.BuildOperationContract(a.World, app.ID, core.CanonicalID(operation.ID))
+			if err != nil {
+				// A contract that cannot be built is not a licence to write: the
+				// scope is unknown, and an unknown scope is treated as none.
+				continue
+			}
+			if contract.UpdateScope == nil || !contract.UpdateScope.Derived {
+				continue
+			}
+			if narrowest == nil || len(contract.UpdateScope.Attributes) < len(narrowest.Attributes) {
+				narrowest = contract.UpdateScope
+			}
+		}
+	}
+	return narrowest, nil
+}
+
+// scopeAttributesText lists the scope for a message a reader can act on.
+func scopeAttributesText(attributes []core.CanonicalID) string {
+	if len(attributes) == 0 {
+		return "(none)"
+	}
+	names := make([]string, 0, len(attributes))
+	for _, attribute := range attributes {
+		names = append(names, string(attribute))
+	}
+	return strings.Join(names, ", ")
 }
 
 // keyConditions builds the WHERE clause from the mapping's primary key.
