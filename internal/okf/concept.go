@@ -8,7 +8,7 @@ import (
 
 // knownFrontmatterKeys are the keys OKF v0.2 standardizes. Everything else is a
 // producer extension: the reader keeps it and lists it, and does not reject it
-// (OKF v0.2 ・ゑｽｧ4.1).
+// (OKF v0.2 §4.1).
 var knownFrontmatterKeys = map[string]bool{
 	"type": true, "title": true, "description": true, "resource": true, "tags": true,
 	"generated": true, "verified": true, "status": true, "stale_after": true,
@@ -16,7 +16,7 @@ var knownFrontmatterKeys = map[string]bool{
 	"runtime": true, "parameters": true, "computation": true, "executor": true, "attester": true,
 }
 
-// statusValues is OKF v0.2 ・ゑｽｧ5.4's closed set. A value outside it is an
+// statusValues is OKF v0.2 §5.4's closed set. A value outside it is an
 // observation, not a format error: the format does not forbid producer values,
 // but a consumer cannot read an unknown status as any of the three.
 var statusValues = map[string]bool{
@@ -145,7 +145,7 @@ func readTags(parsed *parsedDocument) []string {
 	return tags
 }
 
-// readType reads `type` as OKF v0.2 ・ゑｽｧ4.1 requires: a short non-empty string. The
+// readType reads `type` as OKF v0.2 §4.1 requires: a short non-empty string. The
 // upstream reference accepts any truthy value, which the specification does not;
 // this reader follows the specification and records the difference, because a
 // consumer that routes on a list or a mapping cannot route at all.
@@ -158,7 +158,7 @@ func readType(doc rawDoc, diags *[]Diagnostic) (string, string) {
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
 			Line:      1,
-			Message:   "OKF v0.2 ・ゑｽｧ11 requires a non-empty `type`; the frontmatter has no type key",
+			Message:   "OKF v0.2 §11 requires a non-empty `type`; the frontmatter has no type key",
 		})
 		return "", "missing"
 	}
@@ -181,7 +181,7 @@ func readType(doc rawDoc, diags *[]Diagnostic) (string, string) {
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
 			Line:      field.Line,
-			Message:   "OKF v0.2 ・ゑｽｧ4.1 defines `type` as a short string, but the value is " + yamlKindName(n.Kind),
+			Message:   "OKF v0.2 §4.1 defines `type` as a short string, but the value is " + yamlKindName(n.Kind),
 		})
 		return "", "not-string"
 	}
@@ -192,7 +192,7 @@ func readType(doc rawDoc, diags *[]Diagnostic) (string, string) {
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
 			Line:      field.Line,
-			Message:   "`type` is null; OKF v0.2 ・ゑｽｧ11 requires a non-empty value",
+			Message:   "`type` is null; OKF v0.2 §11 requires a non-empty value",
 		})
 		return "", "empty"
 	}
@@ -206,7 +206,7 @@ func readType(doc rawDoc, diags *[]Diagnostic) (string, string) {
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
 			Line:      field.Line,
-			Message:   "OKF v0.2 ・ゑｽｧ4.1 defines `type` as a string; the value carries the YAML tag " + n.Tag,
+			Message:   "OKF v0.2 §4.1 defines `type` as a string; the value carries the YAML tag " + n.Tag,
 		})
 		return n.Value, "not-string"
 	}
@@ -225,7 +225,7 @@ func readType(doc rawDoc, diags *[]Diagnostic) (string, string) {
 	return value, "string"
 }
 
-// readStatus reports the lifecycle value. Absent status is `stable` per ・ゑｽｧ5.4, and
+// readStatus reports the lifecycle value. Absent status is `stable` per §5.4, and
 // the absence is recorded so a reader does not lose the difference.
 func readStatus(doc rawDoc, diags *[]Diagnostic) (string, bool) {
 	field := doc.document.field("status")
@@ -235,7 +235,7 @@ func readStatus(doc rawDoc, diags *[]Diagnostic) (string, bool) {
 			Severity:  SeverityInfo,
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
-			Message:   "`status` is absent; OKF v0.2 ・ゑｽｧ5.4 defines that as stable",
+			Message:   "`status` is absent; OKF v0.2 §5.4 defines that as stable",
 		})
 		return "stable", true
 	}
@@ -304,7 +304,7 @@ func readStaleness(doc rawDoc, diags *[]Diagnostic) (string, string) {
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
 			Line:      field.Line,
-			Message:   "OKF v0.2 ・ゑｽｧ5 requires an explicit UTC offset; " + quoteKey(text) + " names a different instant in every zone, so staleness is unknown",
+			Message:   "OKF v0.2 §5 requires an explicit UTC offset; " + quoteKey(text) + " names a different instant in every zone, so staleness is unknown",
 		})
 		return text, "unknown"
 	}
@@ -315,7 +315,7 @@ func readStaleness(doc rawDoc, diags *[]Diagnostic) (string, string) {
 }
 
 // readGenerated reports the `generated` mapping. Its `by` is REQUIRED within the
-// mapping (・ゑｽｧ5.2); a missing `by` is an observation because the document is still
+// mapping (§5.2); a missing `by` is an observation because the document is still
 // readable, and the reader does not invent an actor.
 func readGenerated(doc rawDoc, diags *[]Diagnostic) *Generation {
 	field := doc.document.field("generated")
@@ -348,7 +348,7 @@ func readGenerated(doc rawDoc, diags *[]Diagnostic) *Generation {
 			Path:      doc.path,
 			ConceptID: conceptIDFor(doc.path),
 			Line:      field.Line,
-			Message:   "OKF v0.2 ・ゑｽｧ5.2 requires `generated.by`; the mapping has no actor",
+			Message:   "OKF v0.2 §5.2 requires `generated.by`; the mapping has no actor",
 		})
 	}
 	if generation.At == "" {
@@ -364,8 +364,8 @@ func readGenerated(doc rawDoc, diags *[]Diagnostic) *Generation {
 	return generation
 }
 
-// readVerified normalizes `verified` to a list of events (・ゑｽｧ5.2 requires treating a
-// bare mapping as a one-element list) and derives the advisory trust tier (・ゑｽｧ5.3).
+// readVerified normalizes `verified` to a list of events (§5.2 requires treating a
+// bare mapping as a one-element list) and derives the advisory trust tier (§5.3).
 // Neither the tier nor any `human:` label is an identity check, a review record, or
 // an acceptance.
 func readVerified(doc rawDoc, diags *[]Diagnostic) ([]Verification, string) {
@@ -431,7 +431,7 @@ func readVerified(doc rawDoc, diags *[]Diagnostic) ([]Verification, string) {
 	return events, trustTierLabel(events)
 }
 
-// trustTierLabel applies OKF v0.2 ・ゑｽｧ5.3. The tier is advisory (the specification
+// trustTierLabel applies OKF v0.2 §5.3. The tier is advisory (the specification
 // says so explicitly) and must not be surfaced as access control or acceptance.
 func trustTierLabel(events []Verification) string {
 	if len(events) == 0 {
@@ -563,7 +563,7 @@ func readComputationFamily(doc rawDoc, existed map[string]bool, diags *[]Diagnos
 
 // readSources reads the `sources` family and resolves each entry's resource. A
 // missing `resource` is reported; a scope descriptor is recorded as unfetchable
-// rather than as an error, because OKF v0.2 ・ゑｽｧ5.1 allows it explicitly.
+// rather than as an error, because OKF v0.2 §5.1 allows it explicitly.
 func readSources(doc rawDoc, existed map[string]bool, diags *[]Diagnostic) ([]Source, []ResolvedRef) {
 	sources := []Source{}
 	var refs []ResolvedRef
@@ -621,7 +621,7 @@ func readSources(doc rawDoc, existed map[string]bool, diags *[]Diagnostic) ([]So
 				Path:      doc.path,
 				ConceptID: conceptIDFor(doc.path),
 				Line:      field.Line,
-				Message:   "OKF v0.2 ・ゑｽｧ5.1 requires `resource` within a sources entry; this entry has none",
+				Message:   "OKF v0.2 §5.1 requires `resource` within a sources entry; this entry has none",
 			})
 			sources = append(sources, source)
 			continue
@@ -650,7 +650,7 @@ func readSources(doc rawDoc, existed map[string]bool, diags *[]Diagnostic) ([]So
 				Path:      doc.path,
 				ConceptID: conceptIDFor(doc.path),
 				Line:      field.Line,
-				Message:   "the source names a population or scope; OKF v0.2 ・ゑｽｧ5.1 permits this and the reader cannot follow it",
+				Message:   "the source names a population or scope; OKF v0.2 §5.1 permits this and the reader cannot follow it",
 			})
 		default:
 			source.ResourceKind = "bundle-path"
@@ -664,7 +664,7 @@ func readSources(doc rawDoc, existed map[string]bool, diags *[]Diagnostic) ([]So
 }
 
 // footnoteSourceJoin checks that a `sources[].id` and the body footnotes agree in
-// both directions. OKF v0.2 ・ゑｽｧ5.1 makes the footnote label the join key; a label
+// both directions. OKF v0.2 §5.1 makes the footnote label the join key; a label
 // with no entry, or an entry no claim cites, is a quality observation.
 func footnoteSourceJoin(path string, concept Concept) []Diagnostic {
 	if len(concept.Footnotes) == 0 && len(concept.Sources) == 0 {
@@ -687,7 +687,7 @@ func footnoteSourceJoin(path string, concept Concept) []Diagnostic {
 				Path:      path,
 				ConceptID: concept.ConceptID,
 				Line:      footnote.Line,
-				Message:   "footnote " + quoteKey(footnote.Label) + " does not match any `sources[].id`; OKF v0.2 ・ゑｽｧ5.1 makes the label the join key",
+				Message:   "footnote " + quoteKey(footnote.Label) + " does not match any `sources[].id`; OKF v0.2 §5.1 makes the label the join key",
 			})
 		}
 		if !footnote.Defined {
@@ -740,11 +740,11 @@ func readerAbstentions(path string, concept Concept) []Diagnostic {
 }
 
 // unresolvedDiagnostic turns a failed path resolution into an observation. The
-// severity is Warning, never Error: OKF v0.2 ・ゑｽｧ6.1 says a broken link "is not
+// severity is Warning, never Error: OKF v0.2 §6.1 says a broken link "is not
 // malformed".
 func unresolvedDiagnostic(path, conceptID, kind, target string, ref ResolvedRef) Diagnostic {
 	code := CodeLinkUnresolved
-	message := "the " + kind + " reference " + quoteKey(target) + " matches no file in the bundle; OKF v0.2 ・ゑｽｧ6.1 tolerates this"
+	message := "the " + kind + " reference " + quoteKey(target) + " matches no file in the bundle; OKF v0.2 §6.1 tolerates this"
 	switch {
 	case escapesBundle(path, target):
 		code = CodePathEscapesBundle
