@@ -1813,7 +1813,7 @@
     {
       "id": "mergeResult",
       "name": "Merge result",
-      "description": "MergeResult: the proposal, the status, the per-identity resolutions, and the conflicts the merge refused to resolve. Merged is a proposal; it is not written.",
+      "description": "MergeResult: the proposal, the status, the per-identity resolutions, the conflicts the merge refused to resolve, and the three input versions the proposal was computed from. Merged is a proposal; it is not written.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -1834,6 +1834,12 @@
           "id": "theirsId",
           "name": "Theirs id",
           "type": "text"
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions",
+          "type": "list",
+          "nullable": true
         },
         {
           "id": "status",
@@ -1879,6 +1885,33 @@
         "baseId",
         "oursId",
         "theirsId"
+      ]
+    },
+    {
+      "id": "mergeProposalRevision",
+      "name": "Merge proposal revision",
+      "description": "MergeProposalRevision: one input version a merge proposal was computed from. Side names which of the three inputs it is, and Fingerprint is the model fingerprint of that version.",
+      "attributes": [
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "identifier",
+          "nullable": true
+        },
+        {
+          "id": "fingerprint",
+          "name": "Fingerprint",
+          "type": "identifier"
+        }
+      ],
+      "compositeKey": [
+        "side"
       ]
     },
     {
@@ -2500,6 +2533,10 @@
         },
         {
           "dataId": "diffInputProblem",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
           "operations": "R"
         }
       ]
