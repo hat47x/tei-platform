@@ -65,7 +65,11 @@ capability sales.order.submit {
 	}
 }
 
-func TestSemanticAnchorsSkipRelationKeyClauseWithoutExtraAnchor(t *testing.T) {
+// A relation key clause must not become a Subject of its own: the key is a
+// modifier of the relation, not a declaration. The attributes it names ARE
+// anchored, as usages (see semantic_anchor_relation_key_test.go), so this test
+// only fixes that no "semantic-relation-key" Subject appears.
+func TestSemanticAnchorsDoNotMakeARelationKeyItsOwnSubject(t *testing.T) {
 	src := `namespace sales
 
 data Order {
@@ -106,7 +110,9 @@ data Order {
 	}
 }
 
-func TestSemanticAnchorsSkipMultipleRelationKeyClauses(t *testing.T) {
+// Several key clauses under one relation must not hide the relation's own
+// anchor. Each clause's attributes are anchored separately as usages.
+func TestSemanticAnchorsKeepTheRelationAnchorAfterMultipleKeyClauses(t *testing.T) {
 	src := `namespace sales
 
 data OrderLine {
