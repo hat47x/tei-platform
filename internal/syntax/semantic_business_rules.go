@@ -143,10 +143,27 @@ func (p *Parser) parseSemanticFunctionalDependency(dataID core.CanonicalID) (sem
 	return fd, nil
 }
 
-// skipSemanticBusinessRuleBody walks the same bounded nested block grammar
-// for source anchors. The canonical parser has already checked attribute
-// identity, duplicates, and the mandatory determinant/dependent sets.
-func skipSemanticBusinessRuleBody(lx *Lexer, kind string) error {
+// semanticBusinessRuleBody walks the same bounded nested block grammar for
+// source anchors, and records the attribute identities it names as *usage*
+// anchors.
+//
+// A candidate-key's `field` and a functional-dependency's `determinant` /
+// `dependent` name attributes that are declared elsewhere. The canonical parser
+// reads them into semantic.CandidateKey.Attributes and
+// semantic.FunctionalDependency.Determinants/Dependents; this pass used to read
+// past them with skipSemanticBusinessRuleBody, which discarded the tokens. The
+// Source Index therefore knew where an attribute is declared, where a rule
+// reads it, and where a relation joins on it, but not where a business rule
+// constrains it — and a rename of such an attribute had no use site to update.
+//
+// The anchor pass mirrors the value parser's grammar rather than a looser one:
+// the same member keywords, the same order constraint (determinants precede
+// dependents), and the same duplicate check. The parser has already accepted
+// the source by the time this runs, so the checks here are for the case where
+// the anchor pass is called on its own.
+func semanticBusinessRuleBody(lx *Lexer, kind string, anchors *[]SubjectAnchor) error {
+	seen := map[string]bool{}
+	sawDependent := false
 	for {
 		t, err := lx.Next()
 		if err != nil {
@@ -167,11 +184,32 @@ func skipSemanticBusinessRuleBody(lx *Lexer, kind string) error {
 			if t.Kind != TokenIdent || (t.Text != "determinant" && t.Text != "dependent") {
 				return fmt.Errorf("expected functional-dependency determinant or dependent at %d:%d", t.Start.Line, t.Start.Column)
 			}
+			if t.Text == "determinant" && sawDependent {
+				return fmt.Errorf("determinants must precede dependents at %d:%d", t.Start.Line, t.Start.Column)
+			}
+			if t.Text == "dependent" {
+				sawDependent = true
+			}
 		default:
 			return fmt.Errorf("unsupported rule kind %s", kind)
 		}
-		if _, err := expectLexerIdent(lx, "business rule attribute identity"); err != nil {
+		attrTok, err := expectLexerIdent(lx, "business rule attribute identity")
+		if err != nil {
 			return err
 		}
+		id, err := core.ParseCanonicalID(attrTok.Text)
+		if err != nil {
+			return fmt.Errorf("%s attribute %s: %w", kind, attrTok.Text, err)
+		}
+		if seen[string(id)] {
+			return fmt.Errorf("duplicate rule attribute %s", id)
+		}
+		seen[string(id)] = true
+		*anchors = append(*anchors, SubjectAnchor{
+			Kind:   "semantic-attribute",
+			ID:     string(id),
+			Anchor: tokenAnchor(attrTok),
+			Usage:  true,
+		})
 	}
 }
