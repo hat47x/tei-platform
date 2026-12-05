@@ -79,6 +79,27 @@ var unplannedKindReasons = map[semantic.ValidationKind]string{
 	semantic.ValidationNoOverlap: "non-overlapping periods need an exclusion constraint, which the persistence model does not express",
 }
 
+// UnplannedKindReasons returns the reason this plan gives for not answering a
+// validation kind, and whether it gives a specific one.
+//
+// Every kind the language knows must be answered in one of two ways: the plan
+// answers for it (plannedKinds) or it states why not (unplannedKindReasons).
+// The second half is exposed so a test can require a specific reason for every
+// kind, rather than accepting the generic fallback the planner uses at run
+// time. The fallback keeps the report readable when a World declares a kind
+// this build has no entry for; it must not be how a kind shipped.
+func UnplannedKindReasons() (map[string]string, []string) {
+	reasons := make(map[string]string, len(unplannedKindReasons))
+	for kind, reason := range unplannedKindReasons {
+		reasons[string(kind)] = reason
+	}
+	planned := make([]string, 0, len(plannedKinds))
+	for _, kind := range plannedKinds {
+		planned = append(planned, string(kind))
+	}
+	return reasons, planned
+}
+
 // PlanRulePhysicalEnforcement reports what is enforced and what could be added.
 // It never changes a mapping and never renders executable DDL. A proposal is made
 // only when every constrained attribute is stored by exactly one mapping and all
