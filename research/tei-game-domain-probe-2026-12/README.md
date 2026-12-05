@@ -10,11 +10,12 @@ Unity・Unreal Engine形のエクスポートと、**実在するGodotゲーム�
 | 1 | Unity形・Unreal形のエクスポート | 合成 | `gamedomain/` |
 | 2 | 遷移・イベント列・シーン | 合成fixture | `gamedomain/` |
 | 3 | **VS Bear Simulator（Godot 4.7.2）** | **実在プロジェクトの実データ** | `godot/` |
+| 4 | **3エンジン（Unity・Unreal・Godot）の同値** | 同じゲームを各エンジンの綴りで書いたもの | `gamedomain/` |
 
 ## このprobeがすること
 
 - 1つのTEI Workspaceを製品の`Load`で読み、宣言された規則と例の表を`tei validate`で照合する。
-- Unity形・Unreal形の2つのエクスポートを読み、**スタミナ区間の規則1本**について、同じゲームの同じ記録から同じ答えが出ることを確かめる。イベント・シーン・ダメージ規則の答えが2エンジンで一致することは試験していない。
+- **同じゲーム（農場の一ラン）をUnity・Unreal・Godotの3エンジン形で書き、3つすべてが同一の規則解答を出すことを確かめる。** 位置の単位はUnityとGodotがメートル、Unrealがセンチメートル。イベント・シーン・ダメージ規則の答えも3エンジンで一致することを確かめた（以前はスタミナ区間の規則1本のみ）。
 - スナップショット（状態）・イベント列・シーン範囲を読み、TEIが決められない問いを`Finding`として報告する。
 - 規則の境界値を変える変異試験で、答えが**宣言から来ている**ことを示す。
 - 実在のGodotゲームから手で写した実データ（シナリオ2件・観測ストリーム）を、上流のコードが示す列挙と照合する。写したバイトはSHA-256で固定する。
@@ -38,7 +39,7 @@ Unity・Unreal Engine形のエクスポートと、**実在するGodotゲーム�
 | `world/workspace/semantic/game/game-rule-examples.tei.md` | 規則が返すと著者が決めた答え（実装から写さない） |
 | `gamedomain/export.go` | エクスポートの読み取り、エンジン別プロファイル、`Finding` |
 | `gamedomain/workspace.go` | 製品`Load`と既存Evaluatorへの読み取り境界（単一値・行集合・`any`） |
-| `gamedomain/testdata/` | Unity形・Unreal形のエクスポート、遷移4件、run 3件 |
+| `gamedomain/testdata/` | Unity形・Unreal形・Godot形のエクスポート（同じゲームの同じ記録）、遷移4件、run 3件 |
 
 ## エンジンとの境界（何がどちら向きに渡るか）
 
@@ -64,7 +65,7 @@ go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/worl
 
 ## 確かめたこと・確かめていないこと
 
-確かめたことは、2つのWorkspaceの`Load`と`validate`（1・2例目は宣言49件・6規則、3例目は宣言25件・2規則）、**76件のGo試験**（うち上流照合3件はチェックアウトがある環境でのみ走る）、規則の例の照合（行集合の例3件を含む）、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、写した実データ4件のSHA-256一致、`go test ./tools/repository-plan-check`です。
+確かめたことは、2つのWorkspaceの`Load`と`validate`（1・2例目は宣言49件・6規則、3例目は宣言39件・2規則）、**81件のGo試験**（うち上流照合3件はチェックアウトがある環境でのみ走る）、規則の例の照合（行集合の例3件を含む）、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、写した実データ4件のSHA-256一致、`go test ./tools/repository-plan-check`です。
 
 確かめていないことは、**実ゲームプレイの観測**（実エンジンの起動とheadless実行からのデータ取り込みは3例目で実施済み）、性能、エンジン側の規則との一致、C#／Blueprint／GDScript生成です。
 

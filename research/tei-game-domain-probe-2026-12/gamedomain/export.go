@@ -125,6 +125,21 @@ var UnrealProfile = EngineProfile{
 	ExportsLastTick:  true,
 }
 
+// GodotProfile describes a Godot export as the probe reads it. Godot's 2D and 3D
+// spaces are metre-based, so a position needs no conversion.
+//
+// The attribute names are the names the VS Bear Simulator uses for the same
+// concepts (cognition/bear/typed_decision.gd and local_typed_state_encoder.gd
+// carry stamina; the motion feedback carries health). They are recorded here so
+// a finding can name the engine-side value it is about.
+var GodotProfile = EngineProfile{
+	Engine:           "Godot",
+	PositionToMetres: big.NewRat(1, 1),
+	StaminaAttribute: "BearTypedDecision.stamina",
+	HealthAttribute:  "BearMotionFeedback.health",
+	ExportsLastTick:  true,
+}
+
 // DecodeExport reads one export document and checks that it says what engine
 // produced it.
 func DecodeExport(data []byte, want EngineProfile) (Export, error) {
@@ -180,6 +195,11 @@ const (
 	// converted to metres by the profile.
 	FindingPositionUnconvertible = "POSITION_UNCONVERTIBLE"
 )
+
+// SortFindings orders findings by code then subject, so two reads of the same
+// data produce the same list. It is exported because a caller comparing
+// findings across engines has to order them the way the probe does.
+func SortFindings(findings []Finding) []Finding { return sortFindings(findings) }
 
 // Decode findings are ordered by subject so two exports of the same content
 // produce the same list.
