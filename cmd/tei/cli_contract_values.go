@@ -60,6 +60,13 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 	case "view":
 		return map[string][]string{"format": viewFormats},
 			map[string]string{"format": "string"}
+	case "operations-timeline":
+		// The vocabulary must be stated by whoever looks an identifier up: the
+		// same text can name a run key in one record and a capability in
+		// another, and matching across them would assert an identity no record
+		// establishes.
+		return map[string][]string{"find-kind": correlationKindNames()},
+			map[string]string{"find-kind": "string"}
 	case "knowledge-context":
 		return map[string][]string{"disclose": discloses},
 			map[string]string{"disclose": "comma-separated string"}

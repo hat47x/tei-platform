@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,14 +19,7 @@ import (
 // path that reached each requirement and the guarantee that one run reports every
 // unsatisfied requirement rather than stopping at the first.
 func TestPluginDependencyClosureCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	run := func(expectedCode int, args ...string) ([]byte, []byte) {
 		t.Helper()
@@ -235,7 +227,7 @@ func TestPluginDependencyClosureCLI(t *testing.T) {
 	stdout, _ = run(2, "plugin-dependency-closure",
 		"-package", filepath.Join(dir, "absent.json"), "-workspace", workspaceDir)
 	envelope, _ = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing package file: %+v", envelope)
 	}
 

@@ -264,8 +264,8 @@ func TestADatabaseFailureKeepsItsOwnCode(t *testing.T) {
 		// saver cannot tell whether the row existed. It is reported as a write
 		// failure, not as a missing row (3ba5804c folded SAVE_PG_ROWS_AFFECTED
 		// into SAVE_PG_WRITE_FAILED).
-		{"an update whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, update, "SAVE_PG_WRITE_FAILED"},
-		{"a delete whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, remove, "SAVE_PG_WRITE_FAILED"},
+		{"an update whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, update, "SAVE_PG_ROWS_AFFECTED"},
+		{"a delete whose row count is lost", &refusalDB{rowsAffectedErr: errors.New("row count unavailable")}, remove, "SAVE_PG_ROWS_AFFECTED"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -89,18 +89,25 @@ func TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows(t *testing.T) 
 
 	const someRule = "sales.order.lines.some_price_stated"
 	const everyRule = "sales.order.lines.every_price_stated"
+	const someAbsentRule = "sales.order.lines.some_price_missing"
+	const everyAbsentRule = "sales.order.lines.every_price_missing"
 	for _, tc := range []struct {
-		order string
-		rows  int
-		some  string
-		every string
-		why   string
+		order       string
+		rows        int
+		some        string
+		every       string
+		someAbsent  string
+		everyAbsent string
+		why         string
 	}{
 		{order: "1041", rows: 2, some: "satisfied", every: "not-satisfied",
+			someAbsent: "satisfied", everyAbsent: "not-satisfied",
 			why: "one line holds a price and one holds none, so each rule is settled by the row the other rule's statement is about"},
 		{order: "1042", rows: 2, some: "not-satisfied", every: "not-satisfied",
-			why: "no line holds a price, so there is no witness for the existential rule"},
+			someAbsent: "satisfied", everyAbsent: "satisfied",
+			why: "no line holds a price, so there is no witness for the existential rule and every line is a witness for it"},
 		{order: "1043", rows: 0, some: "not-satisfied", every: "satisfied",
+			someAbsent: "not-satisfied", everyAbsent: "satisfied",
 			why: "the empty relation holds no witness but also no counterexample, which is the one case where the duals disagree"},
 	} {
 		t.Run("order_"+tc.order, func(t *testing.T) {
@@ -123,7 +130,15 @@ func TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows(t *testing.T) 
 			}
 			for _, want := range []struct {
 				rule, answer string
-			}{{someRule, tc.some}, {everyRule, tc.every}} {
+			}{
+				{someRule, tc.some}, {everyRule, tc.every},
+				// The absence duals, answered from the same rows in the same
+				// read. Their expectations are the mirror of the presence
+				// pair's: a row with no price witnesses "some row holds no
+				// value", and only a relation where every row holds one
+				// refutes it.
+				{someAbsentRule, tc.someAbsent}, {everyAbsentRule, tc.everyAbsent},
+			} {
 				answer, present := read.PerRelation[want.rule]
 				if !present {
 					t.Fatalf("order=%s: %s is absent from perRelation: %+v", tc.order, want.rule, read.PerRelation)
@@ -160,6 +175,16 @@ func installExistentialRowPresenceRule(t *testing.T, root string) {
 		"  refutes on some rows\n\n" +
 		"rule sales.order.lines.every_price_stated:\n" +
 		"  sales.order_line.unit_price is sales.every_price_stated per sales.order.lines\n\n" +
+		"operator sales.some_price_missing:\n" +
+		"  takes value: presence of each row\n" +
+		"  confirms on some rows\n\n" +
+		"rule sales.order.lines.some_price_missing:\n" +
+		"  sales.order_line.unit_price is sales.some_price_missing per sales.order.lines\n\n" +
+		"operator sales.every_price_missing:\n" +
+		"  takes value: presence of each row\n" +
+		"  refutes on some rows\n\n" +
+		"rule sales.order.lines.every_price_missing:\n" +
+		"  sales.order_line.unit_price is sales.every_price_missing per sales.order.lines\n\n" +
 		"```\n"
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-row-presence-exists.tei.md"), []byte(document), 0o644); err != nil {
 		t.Fatal(err)
@@ -169,6 +194,8 @@ func installExistentialRowPresenceRule(t *testing.T, root string) {
 		"implementations:\n"+
 		"  - operator: sales.some_price_stated\n    use: tei.presence.some-present\n"+
 		"  - operator: sales.every_price_stated\n    use: tei.presence.every-present\n"+
+		"  - operator: sales.some_price_missing\n    use: tei.presence.some-absent\n"+
+		"  - operator: sales.every_price_missing\n    use: tei.presence.every-absent\n"+
 		"")
 	application := filepath.Join(root, "applications", "order-entry", "application.tei")
 	appContent, err := os.ReadFile(application)
@@ -181,7 +208,9 @@ func installExistentialRowPresenceRule(t *testing.T, root string) {
 	}
 	edited := strings.Replace(string(appContent), anchor,
 		anchor+"    uses validation sales.order.lines.some_price_stated\n"+
-			"    uses validation sales.order.lines.every_price_stated\n", 1)
+			"    uses validation sales.order.lines.every_price_stated\n"+
+			"    uses validation sales.order.lines.some_price_missing\n"+
+			"    uses validation sales.order.lines.every_price_missing\n", 1)
 	if err := os.WriteFile(application, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}

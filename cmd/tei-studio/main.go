@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"flag"
 	"fmt"
@@ -117,6 +118,14 @@ func (b *StudioBridge) ViewPackage(workspaceID, applicationID, packageID string)
 	return b.host.ViewPackage(workspaceID, applicationID, packageID)
 }
 
+// SettingsProjection serves the declared settings structure, the value owner of
+// each sheet, and the message tables with their delegated language columns. It
+// reads no current value, no deployment configuration and no secret: Studio is a
+// design surface, and a value shown there would read as the design.
+func (b *StudioBridge) SettingsProjection(workspaceID string) studiohost.SettingsProjectionResponse {
+	return b.host.SettingsProjection(workspaceID)
+}
+
 // ViewOperationSurface and ViewOperationForm expose the derived operation
 // surface and one operation's screen form. Both are the same read-only
 // projections the CLI prints (`tei operations`, `tei operation-form`), so the
@@ -130,6 +139,23 @@ func (b *StudioBridge) ViewOperationForm(workspaceID, applicationID, operationID
 }
 func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) studiohost.ApplicationScreenResponse {
 	return b.host.ViewApplicationScreen(workspaceID, applicationID)
+}
+
+// ExecuteDerivedOperation runs the write the derived surface named for one
+// operation of one application.
+//
+// This is the Studio's first entrance that can change data. It is deliberately
+// shaped like the projections above it: the caller names an operation the
+// surface already showed, and the Host reads the binding from the same
+// derivation. A caller cannot supply a capability, so a screen cannot invoke one
+// it never displayed.
+//
+// The Host answers EXECUTION_UNSERVICEABLE when it composes no write service,
+// which is the state every unbound write is in. A business refusal (duplicate,
+// stale expected state) is a value with an outcome word, not a Failure: the
+// operation ran and said no.
+func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) studiohost.DerivedOperationRunResponse {
+	return b.host.ExecuteDerivedOperation(workspaceID, applicationID, operationID, inputs)
 }
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)
@@ -159,7 +185,13 @@ func main() {
 	var paths workspaces
 	var port int
 	var webviewDebugPort int
+	// -write-dsn is opt-in for the same reason the CLI's -output-dsn is: a
+	// write changes business data, so the Host must be told which database to
+	// reach rather than discovering one. Without it every Studio entrance stays
+	// a read projection and a derived write answers EXECUTION_UNSERVICEABLE.
+	var writeDSN string
 	flag.Var(&paths, "workspace", "read-only allowed workspace directory (repeatable)")
+	flag.StringVar(&writeDSN, "write-dsn", "", "write-dsn: PostgreSQL DSN for derived writes; when set, the Studio can execute a bound create/update (changes business data, so it is opt-in; requires exactly one -workspace)")
 	flag.IntVar(&port, "port", 43123, "loopback HTTP port for server build")
 	var sourceWriteGrant string
 	flag.StringVar(&sourceWriteGrant, "source-write-grant", "", "operator-issued grant file (outside every workspace) that lets Studio save listed Sources")
@@ -179,7 +211,7 @@ func main() {
 	if err := validateBuildConfiguration(); err != nil {
 		log.Fatal(err)
 	}
-	host, err := newStudioHost(paths)
+	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN)
 	if err != nil {
 		log.Fatal(err)
 	}

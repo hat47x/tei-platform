@@ -47,11 +47,11 @@ func pluginPackageSwitchJSON(out io.Writer, currentPath, targetPath, workspacePa
 	}
 	currentRaw, err := os.ReadFile(currentPath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-package-switch", err)
+		return resultInputLoadFailure(out, "plugin-package-switch", err)
 	}
 	targetRaw, err := os.ReadFile(targetPath)
 	if err != nil {
-		return resultLoadFailure(out, "plugin-package-switch", err)
+		return resultInputLoadFailure(out, "plugin-package-switch", err)
 	}
 	w, identity, err := loadWorldWithIdentity(worldPath, workspacePath)
 	if err != nil {

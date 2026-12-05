@@ -91,6 +91,40 @@ type ColumnMapping struct {
 	// the JSON of an existing Source does not change.
 	Precision *int `json:"precision,omitempty"`
 	Scale     *int `json:"scale,omitempty"`
+	// MaxLength carries the declared varchar width, for `varchar(20)`. It stays
+	// nil for every other storage type and for a bare `varchar`, so the JSON of
+	// an existing Source does not change.
+	MaxLength *int `json:"maxLength,omitempty"`
+}
+
+// VarcharWidth reports the declared maximum length for a varchar column. A bare
+// `varchar` has no declared width, so ok is false.
+func (c ColumnMapping) VarcharWidth() (maxLength int, ok bool) {
+	if c.Storage != StorageVarchar || c.MaxLength == nil {
+		return 0, false
+	}
+	return *c.MaxLength, true
+}
+
+// MaxVarcharLength is the widest varchar width this mapping accepts. It is the
+// smallest of the limits the supported providers carry (PostgreSQL allows
+// 10485760, Oracle 4000), so a declaration is refused rather than silently
+// narrowed when a provider could not hold it.
+const MaxVarcharLength = 4000
+
+// ValidateVarcharWidth refuses a width that is not a positive whole number or
+// that no supported provider can carry.
+func (c ColumnMapping) ValidateVarcharWidth() error {
+	if c.MaxLength == nil {
+		return nil
+	}
+	if c.Storage != StorageVarchar {
+		return fmt.Errorf("storage %q cannot carry a varchar length", c.Storage)
+	}
+	if *c.MaxLength < 1 || *c.MaxLength > MaxVarcharLength {
+		return fmt.Errorf("varchar length %d is outside 1..%d", *c.MaxLength, MaxVarcharLength)
+	}
+	return nil
 }
 
 // DecimalWidth reports the declared precision and scale for a decimal column.

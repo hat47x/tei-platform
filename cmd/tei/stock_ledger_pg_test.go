@@ -458,4 +458,64 @@ func TestStockLedgerReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		}
 	})
 
+	// The same list with its threshold declared as a whole number. The CLI
+	// parses -input as int64 and the driver hands that value to PostgreSQL,
+	// which compares it with the numeric on_hand column. The rows are the ones
+	// the decimal threshold "50" selects, because 50 and 50.0 are the same
+	// number.
+	t.Run("a whole-number threshold reads the same rows", func(t *testing.T) {
+		want := expected.LowStock
+		if want.Below != "50" {
+			t.Fatalf("this subtest assumes the expected threshold is the whole number 50, got %q", want.Below)
+		}
+		root := t.TempDir()
+		copyTreeForDestination(t, workspace, root)
+		file := filepath.Join(root, "applications", "stock-ledger", "queries", "low_stock.tei")
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const decl = "input below std.decimal"
+		if strings.Count(string(raw), decl) != 1 {
+			t.Fatalf("%q was not found once in %s", decl, file)
+		}
+		if err := os.WriteFile(file, []byte(strings.Replace(string(raw), decl, "input below std.integer", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := func(below string) cliProcessStreams {
+			return runCLIProcessWithStreams(t, binary,
+				"view", "-workspace", root,
+				"-application", "stock_ledger",
+				"-pattern", "stock_ledger.low_stock",
+				"-environment", "development",
+				"-input", "below="+below,
+				"-format", "json",
+			)
+		}
+		got := run("50")
+		if got.code != 0 {
+			t.Fatalf("CLI failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+		}
+		var report struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				Rows []struct{ Key string } `json:"rows"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &report); err != nil || !report.OK {
+			t.Fatalf("err=%v stdout=%s", err, got.stdout)
+		}
+		var keys []string
+		for _, row := range report.Result.Rows {
+			keys = append(keys, row.Key)
+		}
+		if !reflect.DeepEqual(keys, want.Keys) {
+			t.Fatalf("rows=%v, want %v", keys, want.Keys)
+		}
+		// A fraction is not a whole number: it is refused before any read.
+		if refused := run("49.5"); refused.code == 0 || !strings.Contains(refused.stdout+refused.stderr, "must be an integer") {
+			t.Fatalf("49.5 was not refused as an integer: code=%d %s%s", refused.code, refused.stdout, refused.stderr)
+		}
+	})
+
 }

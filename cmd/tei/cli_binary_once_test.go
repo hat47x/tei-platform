@@ -46,3 +46,13 @@ func sharedCLIBinary(t *testing.T) string {
 	}
 	return cliBinaryPath
 }
+
+// TestMain removes the shared CLI binary after the run, so each `go test` of
+// this package does not leave a copy of the CLI in the temp directory.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if cliBinaryPath != "" {
+		os.RemoveAll(filepath.Dir(cliBinaryPath))
+	}
+	os.Exit(code)
+}

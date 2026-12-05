@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -24,14 +23,7 @@ import (
 // test, and the expectations are computed here from the plan, so the CLI cannot
 // pass by agreeing with itself.
 func TestPluginPackageVerifyCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	run := func(expectedCode int, args ...string) ([]byte, []byte) {
 		t.Helper()
@@ -176,7 +168,7 @@ func TestPluginPackageVerifyCLI(t *testing.T) {
 	// and refused.
 	stdout, _ = run(2, "plugin-package-verify", "-package", filepath.Join(t.TempDir(), "absent.json"))
 	envelope = decode(stdout)
-	if envelope.Error == nil || envelope.Error.Code != "WORKSPACE_LOAD_FAILED" {
+	if envelope.Error == nil || envelope.Error.Code != "INPUT_LOAD_FAILED" {
 		t.Fatalf("missing package file: %+v", envelope)
 	}
 

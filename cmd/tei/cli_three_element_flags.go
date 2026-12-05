@@ -135,7 +135,7 @@ func threeElementImpactFlagSet(command string, a *threeElementImpactArgs) *flag.
 // the command reads. It returns nil for a name that is not a subcommand.
 func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	switch subcommand {
-	case "validate", "crud", "crud-snapshot", "cross-reference":
+	case "validate", "crud", "crud-snapshot", "crud-gaps", "cross-reference":
 		var modelPath string
 		return threeElementModelFlagSet("three-element "+subcommand, &modelPath)
 	case "crud-cell":
@@ -144,12 +144,26 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diff":
 		var args threeElementDiffArgs
 		return threeElementDiffFlagSet("three-element diff", &args)
+	case "obligations":
+		var modelPath string
+		return threeElementModelFlagSet("three-element obligations", &modelPath)
 	case "impact":
 		var args threeElementImpactArgs
 		return threeElementImpactFlagSet("three-element impact", &args)
 	case "merge":
 		var args threeElementMergeArgs
 		return threeElementMergeFlagSet("three-element merge", &args)
+	case "claims":
+		var mergePath string
+		var scopePaths repeatedStrings
+		return threeElementClaimsFlagSet(&mergePath, &scopePaths)
+	case "history":
+		var models repeatedStrings
+		return threeElementHistoryFlagSet(&models)
+	case "review-aggregate":
+		var mergePath string
+		var reviewPaths repeatedStrings
+		return threeElementReviewAggregateFlagSet(&mergePath, &reviewPaths)
 	case "rea-intake":
 		var args reaIntakeArgs
 		return reaIntakeFlagSet(&args)

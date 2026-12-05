@@ -55,7 +55,17 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
 | `unexplained` | `verify` | この観測だけでは段階を決められない |
 
-### 2.3 誰が次に動くか（`-aspect next-actions`）
+### 2.3 既存システムが複数DBにまたがるとき（`-aspect overview`）
+
+既存システムは1つのDBに収まらないことが多い。1つずつ報告すると「このDBはどこまで進んだか」は答えられても「システム全体でどこまで進んだか」を答えられず、呼び出し側は全部見たかどうかも分からない。
+
+`-aspect overview` は `-observed` を**繰り返し**受け取り、DBごとに計画して集計する。
+
+- **DBは混ぜない。** 表名はDBをまたいで対象を識別しないので、DBごとの件数を1つの表一覧へ統合しない。
+- **管理外のDBは落とさず報告する。** Workspaceが宣言していない、または `managed-here` 以外の所有権で宣言しているDBは `unmanaged` として表数つきで報告し、**合計から除外する**。TEIの責任に見せないことが共存の表現である。
+- `-observed` の繰り返しは `-aspect overview` だけ。他の aspect は1つのDBを記述するので、複数渡すと引数エラーにする（「最初の1つを使う」と黙って解釈しない）。
+
+### 2.4 誰が次に動くか（`-aspect next-actions`）
 
 段階報告は「次は何が足りないか」を言うが、「その作業は誰のものか」を言わない。呼び出し側が作業を予定へ入れるかを決めるには、自分の作業か Owner の決定かが要る。
 
@@ -72,7 +82,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 この切片は**順序を発明しない**。影響度で並べるには業務上の重要度が要るが、その観測をこのリポジトリは持たない。
 
-### 2.4 データベースの外にあるEvidence（`AttachExternalEvidence`）
+### 2.5 データベースの外にあるEvidence（`AttachExternalEvidence`）
 
 計画の被覆状態はWorldとカタログだけから決まる。既存システムには、解析器等が出した**外部の構造候補**（`reacandidate`の`data-element`／`cross-reference`）もある。それを黙っていると、読み手は「未採用の表には根拠が何も無い」と結論する。
 
@@ -88,7 +98,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 **外部Evidenceは採用状態もゲートも変えない。** 試験で`Build`の`totals`／`state`／`nextStep`が添付の前後で不変であること、`BuildStages`の各エントリが不変であることを固定している。
 
-### 2.5 次の一手の宛先（`owner`）
+### 2.6 次の一手の宛先（`owner`）
 
 表もRelationも、`nextStep`が作業を要するときは`owner`に**既存の窓口**を名指す。この機構はレビューを持たず、第二の受理正本も作らない。
 
@@ -101,9 +111,17 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
 | `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
 
+`arguments`が、その行が知っているフラグと値を順に並べる。値を渡せないフラグは`valueFrom`で読み先を名指す（例: `-data-design-candidate-fingerprint` は `knowledge-context -disclose data-design → businessIdentityCandidates[].fingerprint`）。**値を推測しない**のが要点で、物理表名しか分からない行では `-subject-id` を入れない（表名から semantic-data の id を推測すると存在しない subject を名指すことになる）。
+
+**宛先は「そのまま実行できるか」まで言う。** `followable`が偽なら`prerequisite`が「先に何をすればよいか」（コマンド・取り出す値・なぜ本計画が渡せないか）を名指す。実測で `tei knowledge-data-design-candidate-review` は `-data-design-candidate-fingerprint` を要求し、本計画は候補fingerprintを計算しないため、宛先どおりに叩くと `INVALID_ARGUMENT` で失敗していた。逃げ道の無い参照は参照が無いより悪い。
+
+実測した到達可能: `tei knowledge-context -disclose data-design` は `businessIdentityCandidates` を fingerprint と `evidenceRequirementFingerprint` つきで出力し、その fingerprint を review に渡すと `mode=review` の票が返る（round-trip 実測）。したがって `prerequisite` は「`-disclose data-design` を付けて候補 fingerprint を読む」という**到達可能な**手順を名指し、`reachableFromCLI` は真になる。**`-disclose` を落とした応答だけを見て「経路が無い」と結論したのが誤りだった**（起票した #6907 は取り下げ済み）。
+
 `nextStep`が`none`の行は`owner`を空にする。「残りの作業は無い」と「作業はあるが宛先を知らない」を同じ表現にしない。宛先のコマンド名は参照であって束縛ではないので、名前が変われば陳腐化する。**名指したコマンドが実在することは試験で固定している。**
 
-各関門は閉じた語彙の`gateKind`（`accepted-data-and-mapping`／`columns-reconciled`／`accepted-business-key`／`accepted-relation-and-storage`／`accepted-relation-declared`／`relation-stored`）で名指し、`gateNeedsOwnerDecision`が「再読取では閉じられない関門か」を表す。真になるのは`accepted-business-key`だけである（他の関門はMappingを書く・宣言を直す・Relationを宣言する変更で次の読み取りが変わるので、再読取で進める）。**「関門を満たしたか」の真偽値は持たせない**。`nextStage`を持つ行は定義上まだ関門を待っているので常に偽になり、「検査が走った」と誤読させるため。
+各関門は閉じた語彙の`gateKind`（`accepted-data-and-mapping`／`columns-reconciled`／`accepted-business-key`／`accepted-relation-and-storage`／`accepted-relation-declared`／`relation-stored`）で名指し、`gateNeedsOwnerDecision`が「再読取では閉じられない関門か」を表す。真になるのは`accepted-business-key`だけである（他の関門はMappingを書く・宣言を直す・Relationを宣言する変更で次の読み取りが変わるので、再読取で進める）。`gateEvidence`が関門ごとに`wouldCloseIf`（満たすために必要な事実の一覧）と`observableByRead`（再読取で分かるか）を返す。**これは判定ではない** — この報告が基づく観測は「まだ待っている」観測なので、閉じたとは言えない。言えるのは「何が変われば閉じるか」だけである。`observableByRead`と`gateNeedsOwnerDecision`は必ず逆になる（同じ問いに2つの欄が別の答えを返すと、どちらを信じるか分からなくなる）。
+
+**「関門を満たしたか」の真偽値は持たせない**。`nextStage`を持つ行は定義上まだ関門を待っているので常に偽になり、「検査が走った」と誤読させるため。
 
 **段階は位置であって、実行された証拠ではない。** `authorityLimits`が「段階は計画上の位置であり、段階が実行された証拠ではない」「段階ラベルはDDL・DML・Owner受理を許可しない」を常に表明する。`stageMeaning`が、報告が使う各段階について「何を意味するか」と「何を意味しないか」を固定する（`releaseplan.Phases`の全値を網羅することを試験で固定している）。
 

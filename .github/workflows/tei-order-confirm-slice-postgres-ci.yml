@@ -1,7 +1,8 @@
 name: TEI 受注確定の縦の検証（実PostgreSQL・検証専用）
 
 # #5798・#1129・#5821: 受注確定一件で、業務日付の固定、採番の確定単位、
-# 結果の三軸とCLIへの投影を実PostgreSQLで確かめる。生成コード・*.tei.md の宣言・
+# 結果の三軸とCLIへの投影を実PostgreSQLで確かめる。#1130: 同じ確定を集合へ広げ、
+# 対象集合の固定、宣言した確定単位、単位ごとの結果の集約を確かめる。生成コード・*.tei.md の宣言・
 # 製品E2は対象外。
 on:
   pull_request:
@@ -66,7 +67,7 @@ jobs:
           for name in TestRealPostgresConfirmUsesTheOneBusinessDate TestRealPostgresYearlyResetFollowsTheBusinessDate \
                       TestRealPostgresExhaustionIsABusinessRejection TestRealPostgresNotAllowedRollsTheCounterBackWithTheOrder \
                       TestRealPostgresAllowedLeavesTheDeclaredGap TestRealPostgresConcurrentConfirmsWaitOnTheCounterRow \
-                      TestRealPostgresCLIProjection; do
+                      TestRealPostgresCLIProjection                       TestRealPostgresBatchTargetSetIsFixedOnce TestRealPostgresBatchRejectionReachesTheDeclaredUnit                       TestRealPostgresBatchAllowedGapsSurviveAWholeRollback TestRealPostgresBatchStopsAtATechnicalFailure                       TestRealPostgresBatchUnknownCommitMustBeLookedUp TestRealPostgresBatchCLIProjection; do
             grep -q -- "--- PASS: $name " "$RUNNER_TEMP/go-test.log"
           done
       - name: 別processのCLIで確定・二度目の拒否・入力不備・読取り
@@ -100,4 +101,38 @@ jobs:
           ensure(nodate == 2 and c["input"]["state"] == "refused" and c["execution"]["state"] == "not-started", "missing business date")
           ensure(r["status"] == "confirmed" and r["orderNumber"] == "SO-2026110001" and r["businessDate"] == "2026-11-24", "independent read")
           print(json.dumps({"first": first, "second": second, "missingBusinessDate": nodate, "orderNumber": r["orderNumber"]}, sort_keys=True))
+          PY
+      - name: 別processのCLIで一括確定（顧客ごと・一部拒否）と独立読取り
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ocs-batch"
+          mkdir -p "$out"
+          go build -o "$out/ocs" ./tools/reference-order-confirm-slice
+          ocs() { "$out/ocs" "$@"; }
+          common=(-business-date 2026-11-24 -actor clerk-1 -tenant tenant-a -numbering-gaps not-allowed -numbering-reset yearly)
+          ocs -mode prepare
+          ocs -mode confirm -order 1003 "${common[@]}" > "$out/single.json"
+          set +e
+          ocs -mode confirm-batch -orders 1001,1002,1003,1004,1005,1006 -batch-unit per-customer "${common[@]}" > "$out/batch.json" 2> "$out/batch.err"; batch=$?
+          ocs -mode confirm-batch -select pending "${common[@]}" > "$out/nounit.json" 2> "$out/nounit.err"; nounit=$?
+          set -e
+          for id in 1001 1004 1006; do ocs -mode read -order "$id" > "$out/read-$id.json"; done
+          ocs -mode cleanup
+          python3 - "$out" "$batch" "$nounit" <<'PY'
+          import json, pathlib, sys
+          out = pathlib.Path(sys.argv[1]); batch, nounit = map(int, sys.argv[2:4])
+          def load(name): return json.loads((out / name).read_text())
+          def ensure(cond, what):
+              if not cond: raise SystemExit("order confirm batch slice: " + what)
+          b, n = load("batch.json"), load("nounit.json")
+          ensure(batch == 3 and b["summary"] == {"orders": 6, "confirmed": 4, "rejected": 2, "notAttempted": 0, "undetermined": 0, "outcome": "partial"}, "partial batch")
+          ensure([u["key"] for u in b["units"]] == ["customer:cust-a", "customer:cust-b", "customer:cust-c"], "units in key order")
+          reasons = {o["business"]["orderId"]: o["business"].get("reason") for u in b["units"] for o in u["orders"]}
+          ensure(reasons[1003] == "order-not-pending" and reasons[1004] == "unit-rejected", "rejection reaches the unit")
+          ensure(len((out / "batch.err").read_text().splitlines()) == 1, "one stderr line")
+          ensure(nounit == 2 and n["input"]["code"] == "batch-unit-undeclared" and n["units"] == [], "commit unit has no default")
+          r1, r4, r6 = (load(f"read-{i}.json") for i in (1001, 1004, 1006))
+          ensure(r1["orderNumber"] == "SO-2026110002" and r4["status"] == "pending" and r6["orderNumber"] == "SO-2026110005", "independent read")
+          print(json.dumps({"batch": batch, "missingCommitUnit": nounit, "summary": b["summary"]}, sort_keys=True))
           PY

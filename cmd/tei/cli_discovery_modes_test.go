@@ -245,6 +245,7 @@ func TestDiscoveryModesAreAClosedAdvertisedSet(t *testing.T) {
 		// different result type, so the mode is part of the contract (#6813).
 		resultModeAdoptionTables: true, resultModeAdoptionRelations: true, resultModeAdoptionStages: true,
 		resultModeAdoptionProgress: true, resultModeAdoptionActions: true,
+		resultModeAdoptionOverview: true,
 	}
 	for _, record := range commandCatalog().Commands {
 		for _, mode := range record.Modes {
