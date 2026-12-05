@@ -176,3 +176,18 @@ func TestRequiredCellAcceptReloadsTheWrittenSource(t *testing.T) {
 		t.Fatal("the written Workspace does not state the planned required value")
 	}
 }
+
+// A plan that cannot be made (here: the Data has no such attribute) is a
+// refusal with its own code, and nothing is written.
+func TestRequiredCellAcceptRefusesAnUnplannableChange(t *testing.T) {
+	root, before := requiredPreviewWorkspace(t)
+	snapshot := snapshotOf(t, root)
+	got := AcceptRequiredCell(root, requiredPreviewDataID, "studio.inspection_response.no_such_attribute", snapshot, true, granted())
+	if got.Outcome != RequiredCellRefused || got.Code != "REQUIRED_CELL_PLAN_REFUSED" {
+		t.Fatalf("want REQUIRED_CELL_PLAN_REFUSED, got %+v", got)
+	}
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(requiredPreviewPath)))
+	if err != nil || !bytes.Equal(content, before) {
+		t.Fatalf("Source changed although the plan was refused: %v", err)
+	}
+}

@@ -2,7 +2,7 @@
   "schema": "tei.critical-path-evidence/v0",
   "claim": "E1",
   "contract": {
-    "producerPath": "tools/reference-shared-acceptance/practical_validation_loop_test.go",
+    "producerPath": "tools/sharedacceptance/practical_validation_loop_test.go",
     "consumerPath": "tools/reference-first-web-target/practical_business_rule_test.go",
     "positiveTest": "TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection",
     "negativeTest": "TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList",

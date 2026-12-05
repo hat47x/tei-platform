@@ -266,6 +266,8 @@ func run(args []string, stdout io.Writer) error {
 	stateDir := fs.String("state", "", "state directory named by the entry; reported back, not used")
 	authoringRoot := fs.String("authoring-root", "", "Workspace root for selected tei.authoring/v1 Data required fields")
 	authoringData := fs.String("authoring-data", "", "exact canonical Data ID to bind to the Reader contract")
+	expectedSnapshot := fs.String("authoring-expected-snapshot", "", "Inspection Snapshot of the saved Workspace")
+	expectedManifest := fs.String("authoring-expected-manifest", "", "manifest fingerprint of the saved Workspace")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -280,6 +282,10 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read contract Source: %w", err)
 	}
+	if (*expectedSnapshot == "") != (*expectedManifest == "") ||
+		(*expectedSnapshot != "" && (*authoringRoot == "" || *authoringData == "")) {
+		return errors.New("saved authoring requires both fingerprints and an authoring selection")
+	}
 	var authoring *authoringBinding
 	if *authoringRoot != "" || *authoringData != "" {
 		if *authoringRoot == "" || *authoringData == "" {
@@ -289,6 +295,9 @@ func run(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+	}
+	if *expectedSnapshot != "" && (authoring.SnapshotFingerprint != *expectedSnapshot || authoring.ManifestFingerprint != *expectedManifest) {
+		return errors.New("the authoring Workspace differs from the saved snapshot or manifest")
 	}
 	artifact, result, err := generate(transformRaw, contractRaw)
 	if err != nil {

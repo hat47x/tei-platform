@@ -92,7 +92,7 @@ node reference/studio-authoring/cli.mjs inspect \
 }
 ```
 
-この追加フィールドは上記の`add-validation`編集入力へ組み合わせる部分指定です。単体のJSONとして提出するものではありません。生成される`delta`は既存の`add-validation`と`add-application-validation-use`の2操作になります。TEI既存実装`tools/reference-shared-acceptance/practical_validation_loop_test.go`と同じ契約を利用し、別の書込み器やRule実行器を追加しません。
+この追加フィールドは上記の`add-validation`編集入力へ組み合わせる部分指定です。単体のJSONとして提出するものではありません。生成される`delta`は既存の`add-validation`と`add-application-validation-use`の2操作になります。TEI既存実装`tools/sharedacceptance/practical_validation_loop_test.go`と同じ契約を利用し、別の書込み器やRule実行器を追加しません。
 
 `placement`は呼出し側が**正本で確認したApplication定義の位置**を指定します。Bridgeはパスの大まかな形式とSemantic namespace利用を確認しますが、source ownership・型検査・二重宣言・書込み可否はShared AcceptanceのPreview/Reviewが最終確認します。Application側の明示的選択が受理済みであることも、実Target・Providerで規則が実行された証拠ではありません。
 
