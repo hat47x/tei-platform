@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -84,13 +83,7 @@ func TestValidateReportsSyntaxErrorsInIndependentFiles(t *testing.T) {
 	if !strings.Contains(textOut.String(), "意味検証は実行していません") {
 		t.Fatalf("text output must state that semantic validation was not run: %s", &textOut)
 	}
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	for _, args := range [][]string{{"validate", "-workspace", root}, {"validate", "-workspace", root, "-json"}} {
 		cmd := exec.Command(binary, args...)
 		var stdout, stderr bytes.Buffer

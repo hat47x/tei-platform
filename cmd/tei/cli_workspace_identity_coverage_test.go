@@ -13,14 +13,7 @@ import (
 // the same stdout/exit boundary a caller does.
 func runCLICommand(t *testing.T, args ...string) []byte {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if os.PathSeparator == '\\' {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	cmd := exec.Command(binary, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -37,14 +30,7 @@ func runCLICommand(t *testing.T, args ...string) []byte {
 // name the Workspace, so a caller can iterate the index and tell which
 // Workspace produced it (#3455, #3456).
 func TestSourceIndexWholeIndexUsesArraysAndIdentity(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if os.PathSeparator == '\\' {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "semantic"), 0o755); err != nil {

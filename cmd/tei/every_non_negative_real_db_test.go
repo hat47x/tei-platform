@@ -37,10 +37,25 @@ const nonNegativeDocument = "```tei\n" +
 	"\n" +
 	"rule sales.order.lines.every_amount_at_least_zero:\n" +
 	"  sales.order_line.unit_price is sales.every_amount_at_least_zero per sales.order.lines\n" +
+	"\n" +
+	"operator sales.some_amount_negative:\n" +
+	"  takes value: number of each row\n" +
+	"  confirms on some rows\n" +
+	"\n" +
+	"rule sales.order.lines.some_amount_negative:\n" +
+	"  sales.order_line.unit_price is sales.some_amount_negative per sales.order.lines\n" +
 	"```\n"
 
 // nonNegativeExamples states the empty relation and the two orders this test
-// asks about, so `tei validate` checks the implementation before any row is read.
+// asks about, so `tei validate` checks the implementations before any row is
+// read.
+//
+// The existential dual's examples are the mirror of the universal one's: the
+// relation that satisfies "every row is not negative" refutes "some row is
+// negative", and the relation that refutes the universal rule holds the
+// witness for the existential one. The empty relation is the sharpest pair —
+// the universal form holds of no rows and the existential form is refuted by
+// no rows.
 func nonNegativeExamples() string {
 	return "# 単価の例\n\n" +
 		"<!-- tei: cases of sales.every_amount_at_least_zero expecting satisfied over no rows -->\n" +
@@ -50,7 +65,15 @@ func nonNegativeExamples() string {
 		"| 10 |\n| 0 |\n| 2.5 |\n\n" +
 		"<!-- tei: cases of sales.every_amount_at_least_zero expecting not-satisfied -->\n" +
 		"| value |\n| --- |\n" +
-		"| 10 |\n| -0.01 |\n"
+		"| 10 |\n| -0.01 |\n\n" +
+		"<!-- tei: cases of sales.some_amount_negative expecting not-satisfied over no rows -->\n" +
+		"| value |\n| --- |\n\n" +
+		"<!-- tei: cases of sales.some_amount_negative expecting satisfied -->\n" +
+		"| value |\n| --- |\n" +
+		"| 10 |\n| -0.01 |\n\n" +
+		"<!-- tei: cases of sales.some_amount_negative expecting not-satisfied -->\n" +
+		"| value |\n| --- |\n" +
+		"| 10 |\n| 0 |\n| 2.5 |\n"
 }
 
 func nonNegativeWorkspace(t *testing.T) string {
@@ -64,7 +87,9 @@ func nonNegativeWorkspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	addAuthoringManifestSections(t, manifest, "languages:\n  - tei.authoring/v1\n"+
-		"implementations:\n  - operator: sales.every_amount_at_least_zero\n    use: tei.number.every-non-negative\n")
+		"implementations:\n"+
+		"  - operator: sales.every_amount_at_least_zero\n    use: tei.number.every-non-negative\n"+
+		"  - operator: sales.some_amount_negative\n    use: tei.number.some-negative\n")
 	if err := os.WriteFile(filepath.Join(root, "semantic", "sales", "zz-every-non-negative.tei.md"),
 		[]byte(nonNegativeDocument+"\n"+nonNegativeExamples()), 0o644); err != nil {
 		t.Fatal(err)
@@ -81,7 +106,8 @@ func nonNegativeWorkspace(t *testing.T) string {
 		t.Fatalf("application.tei does not hold %q exactly once", anchor)
 	}
 	edited := strings.Replace(string(content), anchor,
-		anchor+"    uses validation sales.order.lines.every_amount_at_least_zero\n", 1)
+		anchor+"    uses validation sales.order.lines.every_amount_at_least_zero\n"+
+			"    uses validation sales.order.lines.some_amount_negative\n", 1)
 	if err := os.WriteFile(application, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +153,18 @@ func TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres(t *testing.T) {
 	}
 
 	const ruleID = "sales.order.lines.every_amount_at_least_zero"
+	const someRuleID = "sales.order.lines.some_amount_negative"
 	for _, tc := range []struct {
 		order  string
 		lines  int
 		answer string
+		some   string
 		why    string
 	}{
-		{order: "1050", lines: 3, answer: "satisfied", why: "amounts 10, 0 and 2.5 are all not negative"},
-		{order: "1051", lines: 2, answer: "not-satisfied", why: "line 2 holds -0.01, which refutes the rule"},
+		{order: "1050", lines: 3, answer: "satisfied", some: "not-satisfied",
+			why: "amounts 10, 0 and 2.5 are all not negative, so no row is a witness for the existential dual"},
+		{order: "1051", lines: 2, answer: "not-satisfied", some: "satisfied",
+			why: "line 2 holds -0.01, which refutes the universal rule and is the witness for the existential one"},
 	} {
 		t.Run("order "+tc.order, func(t *testing.T) {
 			report, got := runRowScopedProductView(t, binary, root, tc.order)
@@ -151,13 +181,17 @@ func TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres(t *testing.T) {
 			if len(read.Rows) != tc.lines {
 				t.Fatalf("rows=%d, want %d", len(read.Rows), tc.lines)
 			}
-			answer, present := read.PerRelation[ruleID]
-			if !present {
-				t.Fatalf("the every-non-negative rule is absent from perRelation: %+v", read.PerRelation)
-			}
-			if answer != tc.answer {
-				t.Fatalf("order=%s perRelation=%q, independently expected %q (%s)",
-					tc.order, answer, tc.answer, tc.why)
+			for _, want := range []struct {
+				rule, answer string
+			}{{ruleID, tc.answer}, {someRuleID, tc.some}} {
+				answer, present := read.PerRelation[want.rule]
+				if !present {
+					t.Fatalf("%s is absent from perRelation: %+v", want.rule, read.PerRelation)
+				}
+				if answer != want.answer {
+					t.Fatalf("order=%s %s=%q, independently expected %q (%s)",
+						tc.order, want.rule, answer, want.answer, tc.why)
+				}
 			}
 		})
 	}
