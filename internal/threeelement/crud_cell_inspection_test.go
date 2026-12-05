@@ -97,3 +97,63 @@ func TestInspectCRUDCellAtSnapshotRejectsAmbiguousKindIdentity(t *testing.T) {
 		t.Fatalf("duplicated Data identity was silently accepted: %v", err)
 	}
 }
+
+func TestInspectCRUDCellAtSnapshotDistinguishesMissingEndpoints(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		functionPresent bool
+		dataPresent     bool
+	}{
+		{"both present", true, true},
+		{"missing data", true, false},
+		{"missing function", false, true},
+		{"both missing", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := NewThreeElementModel("endpoint-presence", "Endpoint presence")
+			// Same spelling across kinds must not satisfy the other endpoint.
+			if tc.functionPresent {
+				model.FunctionElements = []FunctionElement{{ID: "shared", Name: "Function"}}
+			}
+			if tc.dataPresent {
+				model.DataElements = []DataElement{{ID: "shared", Name: "Data"}}
+			}
+			model.CRUDDefinitions = []CRUDDefinition{
+				{ID: "declared", FunctionID: "shared", DataID: "shared", Read: true},
+			}
+			got, err := InspectCRUDCellAtSnapshot(model, ModelFingerprint(model), "shared", "shared")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.FunctionPresent != tc.functionPresent || got.DataPresent != tc.dataPresent {
+				t.Fatalf("incorrect model-local endpoint presence: %+v", got)
+			}
+			if !got.Row.Read || len(got.Facts) != 1 || got.Facts[0].DefinitionID != "declared" ||
+				got.SourceQualification != "model-local-only" {
+				t.Fatalf("lost diagnostic evidence or overstated qualification: %+v", got)
+			}
+		})
+	}
+}
+
+func TestInspectCRUDCellAtSnapshotPresenceIsLocalToSelectedPair(t *testing.T) {
+	model := NewThreeElementModel("local", "Local")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{
+		ID: "submit", Name: "Submit",
+		Operations: []FunctionOperation{
+			{DataID: "order", Operations: "R"},
+			{DataID: "missing", Operations: "U"},
+		},
+	}}
+	fp := ModelFingerprint(model)
+	good, err := InspectCRUDCellAtSnapshot(model, fp, "submit", "order")
+	if err != nil || !good.FunctionPresent || !good.DataPresent {
+		t.Fatalf("unrelated broken operation contaminated selected pair: %+v, %v", good, err)
+	}
+	broken, err := InspectCRUDCellAtSnapshot(model, fp, "submit", "missing")
+	if err != nil || !broken.FunctionPresent || broken.DataPresent ||
+		len(broken.Facts) != 1 || broken.Facts[0].OperationPosition != 2 {
+		t.Fatalf("missing operation endpoint or origin not exposed: %+v, %v", broken, err)
+	}
+}
