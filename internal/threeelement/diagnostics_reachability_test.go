@@ -297,6 +297,13 @@ func TestEveryDiagnosticCodeIsReachable(t *testing.T) {
 			m.BusinessElements = []BusinessElement{{ID: "b1", Name: "B1", Role: "not-a-role"}}
 			return m
 		}},
+		{"MANUAL_ACTIVITY_NAMES_FUNCTIONS", func() ThreeElementModel {
+			m := NewThreeElementModel("probe", "Probe")
+			m.FunctionElements = []FunctionElement{{ID: "f1", Name: "F1", Description: "a function"}}
+			m.BusinessElements = []BusinessElement{{ID: "b1", Name: "B1", Role: "actor",
+				Activities: []BusinessActivity{{ID: "a1", Name: "A1", Manual: true, FunctionIDs: []string{"f1"}}}}}
+			return m
+		}},
 		{"UNKNOWN_CRUD_SOURCE", func() ThreeElementModel {
 			m := NewThreeElementModel("probe", "Probe")
 			m.DataElements = []DataElement{{ID: "d1", Name: "D1"}}

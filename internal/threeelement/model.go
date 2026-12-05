@@ -580,6 +580,15 @@ func (m ThreeElementModel) Validate() []Diagnostic {
 					diags = append(diags, Diagnostic{Code: "UNKNOWN_ACTIVITY_FUNCTION", Severity: SeverityWarning, Message: fmt.Sprintf("business activity %q references unknown function %q", act.ID, fid), SubjectIDs: []string{e.ID, act.ID, fid}})
 				}
 			}
+			// `manual` means a person performs the activity WITHOUT the system, so it
+			// cannot also name Functions: the two claims contradict. The method contract
+			// states this (§35.1: 「人の判断は manual: true の活動とし、Function に対応させない」),
+			// and MissingBusinessFunctionMapping already treats the second claim as what
+			// makes an activity mapped. Acceptance without a diagnostic let a model
+			// assert both at once and have neither claim questioned.
+			if act.Manual && len(act.FunctionIDs) > 0 {
+				diags = append(diags, Diagnostic{Code: "MANUAL_ACTIVITY_NAMES_FUNCTIONS", Severity: SeverityError, Message: fmt.Sprintf("business activity %q is marked manual but names %d Function(s) (%s); a manual activity is performed without the system, so it cannot also map to Functions", act.ID, len(act.FunctionIDs), strings.Join(act.FunctionIDs, ", ")), SubjectIDs: []string{e.ID, act.ID}})
+			}
 		}
 	}
 
