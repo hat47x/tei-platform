@@ -87,6 +87,11 @@ type LayoutOptions struct {
 	Book bool
 	// Landscape widens a PDF page for a wide table.
 	Landscape bool
+	// Font is a TrueType font program the caller supplies for text the built-in
+	// faces cannot encode. TEI bundles no font and reads none from the operating
+	// system on its own: the caller chooses the face and answers for its licence.
+	// An empty value keeps the built-in Latin faces.
+	Font []byte
 }
 
 // RenderWithOptions renders one document into one medium with explicit layout
@@ -99,7 +104,7 @@ func RenderWithOptions(ctx context.Context, document Document, format string, op
 		return Rendered{}, fmt.Errorf("a positive byte budget is required")
 	}
 	if format == FormatPDF {
-		bytes, err := PDFWithOptions(document, PDFOptions{Book: options.Book, Landscape: options.Landscape})
+		bytes, err := PDFWithOptions(document, PDFOptions{Book: options.Book, Landscape: options.Landscape, Font: options.Font})
 		if err != nil {
 			return Rendered{}, err
 		}

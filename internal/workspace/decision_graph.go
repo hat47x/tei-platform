@@ -71,7 +71,20 @@ type DecisionEdge struct {
 // DecisionGraph is every decision table of one Load and the edges between them.
 type DecisionGraph struct {
 	Nodes []DecisionGraphNode
+	// Edges are the inputs each decision reads.
 	Edges []DecisionEdge
+	// DecisionEdges are the `after` declarations between decisions.
+	DecisionEdges []DecisionDependencyEdge
+	// Cycles are the chains of `after` declarations that come back to their
+	// start. A decision in a cycle cannot be decided from the tables alone.
+	Cycles [][]core.CanonicalID
+}
+
+// DecisionDependencyEdge is one decision applied after another.
+type DecisionDependencyEdge struct {
+	From core.CanonicalID
+	To   core.CanonicalID
+	At   sourceindex.Range
 }
 
 // BuildDecisionGraph reads the decisions and inputs one Load holds.
@@ -90,8 +103,85 @@ func BuildDecisionGraph(loaded Result) DecisionGraph {
 				From: table.Operator, To: input.Name, Type: input.Input.Type, At: input.HeaderRange,
 			})
 		}
+		for _, after := range table.After {
+			graph.DecisionEdges = append(graph.DecisionEdges, DecisionDependencyEdge{
+				From: table.Operator, To: after.Operator, At: after.At,
+			})
+		}
 	}
+	graph.Cycles = decisionCycles(graph.DecisionEdges)
 	return graph
+}
+
+// decisionCycles finds the chains of `after` edges that come back to their
+// start. A cycle is returned once, named from its smallest decision, so the
+// same ring reported from three different starts is one finding.
+func decisionCycles(edges []DecisionDependencyEdge) [][]core.CanonicalID {
+	next := map[core.CanonicalID][]core.CanonicalID{}
+	var decisions []core.CanonicalID
+	seen := map[core.CanonicalID]bool{}
+	for _, edge := range edges {
+		next[edge.From] = append(next[edge.From], edge.To)
+		if !seen[edge.From] {
+			seen[edge.From] = true
+			decisions = append(decisions, edge.From)
+		}
+	}
+	sort.Slice(decisions, func(i, j int) bool { return decisions[i] < decisions[j] })
+
+	var cycles [][]core.CanonicalID
+	reported := map[string]bool{}
+	for _, start := range decisions {
+		var path []core.CanonicalID
+		onPath := map[core.CanonicalID]bool{}
+		var visit func(core.CanonicalID)
+		visit = func(current core.CanonicalID) {
+			if onPath[current] {
+				from := 0
+				for i, id := range path {
+					if id == current {
+						from = i
+						break
+					}
+				}
+				cycle := append([]core.CanonicalID(nil), path[from:]...)
+				key := cycleKey(cycle)
+				if len(cycle) >= 2 && !reported[key] {
+					reported[key] = true
+					cycles = append(cycles, cycle)
+				}
+				return
+			}
+			onPath[current] = true
+			path = append(path, current)
+			for _, following := range next[current] {
+				visit(following)
+			}
+			path = path[:len(path)-1]
+			delete(onPath, current)
+		}
+		visit(start)
+	}
+	return cycles
+}
+
+// cycleKey names a cycle the same way whichever decision it starts at: the
+// smallest decision first, then the ring in its edge order.
+func cycleKey(cycle []core.CanonicalID) string {
+	if len(cycle) == 0 {
+		return ""
+	}
+	start := 0
+	for i, id := range cycle {
+		if id < cycle[start] {
+			start = i
+		}
+	}
+	parts := make([]string, 0, len(cycle))
+	for i := 0; i < len(cycle); i++ {
+		parts = append(parts, string(cycle[(start+i)%len(cycle)]))
+	}
+	return strings.Join(parts, " -> ")
 }
 
 // DecisionGraphFindings states what the graph proves about the tables.
@@ -101,6 +191,23 @@ func BuildDecisionGraph(loaded Result) DecisionGraph {
 // text by another is two different values under one name, and a reader that
 // keeps the name alone would mix them.
 func DecisionGraphFindings(graph DecisionGraph) []DecisionFinding {
+	var findings []DecisionFinding
+	// A cycle is a statement about the tables, not a failure to read them: the
+	// tables are readable, and what they say is that the chain has no first
+	// decision. It is reported as unproved, in the same place as the other
+	// questions this analysis cannot answer.
+	for _, cycle := range graph.Cycles {
+		names := make([]string, 0, len(cycle))
+		for _, decision := range cycle {
+			names = append(names, string(decision))
+		}
+		findings = append(findings, DecisionFinding{
+			Kind: DecisionFindingUnproved,
+			Message: fmt.Sprintf(
+				"the decisions wait for each other: %s; a decision in a cycle cannot be decided from the tables alone",
+				strings.Join(names, " -> ")),
+		})
+	}
 	kinds := map[string]map[semantic.OperatorInput][]DecisionGraphNode{}
 	var names []string
 	for _, node := range graph.Nodes {
@@ -115,7 +222,6 @@ func DecisionGraphFindings(graph DecisionGraph) []DecisionFinding {
 	}
 	sort.Strings(names)
 
-	var findings []DecisionFinding
 	for _, name := range names {
 		byKind := kinds[name]
 		if len(byKind) < 2 {
