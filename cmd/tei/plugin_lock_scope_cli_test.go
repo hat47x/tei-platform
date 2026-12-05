@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,15 +16,7 @@ import (
 
 func TestPluginLockExplicitEnvironmentReferenceCLI(t *testing.T) {
 	repo := testRepositoryRoot(t)
-	bin := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", bin, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
+	bin := sharedCLIBinary(t)
 	workspace := filepath.Join(repo, "reference", "workspace")
 	run := func(exit int, args ...string) cliResultEnvelope {
 		t.Helper()

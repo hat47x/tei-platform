@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,14 +19,7 @@ import (
 // that an axis the package format does not carry is named as not-compared rather
 // than reported as compatible.
 func TestPluginVersionCompatibilityCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	run := func(expectedCode int, args ...string) ([]byte, []byte) {
 		t.Helper()
@@ -224,13 +216,7 @@ func TestPluginVersionCompatibilityCLI(t *testing.T) {
 // loaded stays WORKSPACE_LOAD_FAILED. The two ask a caller to look in different
 // places, so one code for both makes a correct caller act on the wrong object.
 func TestLoadFailureCodesDistinguishInputFromWorkspace(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	run := func(args ...string) (int, []byte) {
 		t.Helper()

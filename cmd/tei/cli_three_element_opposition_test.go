@@ -152,17 +152,7 @@ func TestThreeElementCLIProcessEnvelopeIsScoped(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("no child process support")
 	}
-	bin := filepath.Join(t.TempDir(), "tei-test.exe")
-	if runtime.GOOS != "windows" {
-		bin = filepath.Join(t.TempDir(), "tei-test")
-	}
-	build := exec.Command("go", "build", "-o", bin, ".")
-	build.Stderr = os.Stderr
-	if err := build.Run(); err != nil {
-		// A build failure is not evidence about the envelope. Fail rather than
-		// skip so a broken build cannot quietly remove the real-process check.
-		t.Fatalf("cannot build the CLI binary: %v", err)
-	}
+	bin := sharedCLIBinary(t)
 
 	model := threeelement.NewThreeElementModel("cli-process", "Process envelope")
 	model.DataElements = []threeelement.DataElement{{ID: "order", Name: "Order"}}
