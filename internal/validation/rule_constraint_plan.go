@@ -40,10 +40,43 @@ type RuleConstraintPlan struct {
 
 // RuleConstraintPlanTable is the deterministic report for a whole World.
 type RuleConstraintPlanTable struct {
-	SchemaVersion   string               `json:"schemaVersion"`
-	Effect          string               `json:"effect"`
-	Plans           []RuleConstraintPlan `json:"plans"`
-	AuthorityLimits []string             `json:"authorityLimits"`
+	SchemaVersion string               `json:"schemaVersion"`
+	Effect        string               `json:"effect"`
+	Plans         []RuleConstraintPlan `json:"plans"`
+	// PlannedKinds names the validation kinds this plan looks at. A kind that is
+	// not named here is not reported at all, so a rule of that kind is absent
+	// from Plans — which must not be read as "that rule needs no constraint".
+	PlannedKinds []string `json:"plannedKinds"`
+	// UnplannedKinds names the validation kinds a rule in this World declares
+	// that this plan does not look at, with the reason it does not. Without this
+	// list an absent rule is indistinguishable from a rule the plan never
+	// considered.
+	UnplannedKinds  []UnplannedKind `json:"unplannedKinds,omitempty"`
+	AuthorityLimits []string        `json:"authorityLimits"`
+}
+
+// UnplannedKind is one validation kind the plan does not report, and why.
+type UnplannedKind struct {
+	Kind   string `json:"kind"`
+	Reason string `json:"reason"`
+}
+
+// plannedKinds lists the validation kinds PlanRulePhysicalEnforcement answers
+// for. A kind added here must also be handled in that function; the two are
+// kept together so the report cannot claim to cover a kind it skips.
+var plannedKinds = []semantic.ValidationKind{
+	semantic.ValidationRelationUnique,
+	semantic.ValidationRequiredIf,
+}
+
+// unplannedKindReasons says why the remaining kinds are not answered. The
+// reason is a fact about what the persistence model can express today, not a
+// judgement that the rule is unimportant.
+var unplannedKindReasons = map[semantic.ValidationKind]string{
+	semantic.ValidationPositive:  "a positive value is enforced by a CHECK constraint, and the persistence model has no CHECK constraint to propose",
+	semantic.ValidationOperator:  "an operator rule is decided by an implementation, not by a column constraint; no column or constraint expresses it",
+	semantic.ValidationNotAfter:  "a date comparison is enforced by a CHECK constraint, and the persistence model has no CHECK constraint to propose",
+	semantic.ValidationNoOverlap: "non-overlapping periods need an exclusion constraint, which the persistence model does not express",
 }
 
 // PlanRulePhysicalEnforcement reports what is enforced and what could be added.
@@ -51,17 +84,43 @@ type RuleConstraintPlanTable struct {
 // only when every constrained attribute is stored by exactly one mapping and all
 // of those columns are required: a nullable column does not enforce relational
 // uniqueness under the usual NULL semantics.
+//
+// The report names the kinds it looks at and, for every other kind a rule in the
+// World declares, why it does not. An absent rule is then a stated gap instead
+// of a silent one.
 func PlanRulePhysicalEnforcement(w ir.World) RuleConstraintPlanTable {
 	out := RuleConstraintPlanTable{
 		SchemaVersion: RuleConstraintPlanSchemaVersion,
 		Effect:        "read-only",
 		Plans:         []RuleConstraintPlan{},
+		PlannedKinds:  make([]string, 0, len(plannedKinds)),
 		AuthorityLimits: []string{
 			"plan-is-read-only-and-does-not-change-the-world-or-database",
 			"proposed-is-a-suggestion-for-the-database-owner-not-a-canonical-element",
 			"a-plan-is-not-evidence-that-a-constraint-was-applied",
+			"a-kind-not-named-in-planned-kinds-is-not-reported-at-all",
 		},
 	}
+	planned := make(map[semantic.ValidationKind]bool, len(plannedKinds))
+	for _, kind := range plannedKinds {
+		out.PlannedKinds = append(out.PlannedKinds, string(kind))
+		planned[kind] = true
+	}
+	seenUnplanned := make(map[semantic.ValidationKind]bool)
+	for _, namespace := range w.Semantics {
+		for _, rule := range namespace.Validations {
+			if planned[rule.Kind] || seenUnplanned[rule.Kind] {
+				continue
+			}
+			seenUnplanned[rule.Kind] = true
+			reason := unplannedKindReasons[rule.Kind]
+			if reason == "" {
+				reason = "this plan has no answer for this validation kind"
+			}
+			out.UnplannedKinds = append(out.UnplannedKinds, UnplannedKind{Kind: string(rule.Kind), Reason: reason})
+		}
+	}
+	sort.Slice(out.UnplannedKinds, func(i, j int) bool { return out.UnplannedKinds[i].Kind < out.UnplannedKinds[j].Kind })
 	relationTarget := map[core.CanonicalID]core.CanonicalID{}
 	for _, namespace := range w.Semantics {
 		for _, data := range namespace.Data {

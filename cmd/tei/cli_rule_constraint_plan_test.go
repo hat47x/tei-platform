@@ -108,6 +108,15 @@ func TestRuleConstraintPlanNamesARequiredIfRule(t *testing.T) {
 	if plan.Effect != "read-only" {
 		t.Fatalf("effect=%q, want read-only", plan.Effect)
 	}
+	// The report names what it covers, so a rule of another kind being absent
+	// from Plans is a stated gap rather than a silent one.
+	planned := map[string]bool{}
+	for _, kind := range plan.PlannedKinds {
+		planned[kind] = true
+	}
+	if !planned["required-if"] || !planned["relation-unique"] {
+		t.Fatalf("plannedKinds=%v, want both kinds this plan answers for", plan.PlannedKinds)
+	}
 
 	var found *validation.RuleConstraintPlan
 	for i := range plan.Plans {
