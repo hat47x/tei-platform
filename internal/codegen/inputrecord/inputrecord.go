@@ -24,7 +24,7 @@ type Options struct {
 	Root string
 	// Rule is the Canonical ID of the design element the generation lowered.
 	Rule string
-	// Rules names all lowered elements for a multi-rule generation.
+	// Rules names all lowered elements for a draft.2 generation.
 	Rules []string
 	// Generator pins the generator Source. Required.
 	Generator record.GeneratorPin
@@ -73,8 +73,8 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 			return record.InputRecord{}, fmt.Errorf("input record needs the rule Canonical ID that was lowered")
 		}
 		ids = []string{opts.Rule}
-	} else if opts.Rule != "" || len(ids) < 2 {
-		return record.InputRecord{}, fmt.Errorf("input record needs either one rule or at least two rules")
+	} else if opts.Rule != "" || len(ids) == 0 {
+		return record.InputRecord{}, fmt.Errorf("input record needs either a singular rule or a nonempty rules list")
 	}
 	if len(loaded.Imports) != 0 {
 		// An imported Workspace contributes semantics whose bytes are not
@@ -103,10 +103,10 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 		if err != nil {
 			return record.InputRecord{}, err
 		}
-		if len(ids) == 1 {
+		if opts.Rules == nil {
 			input.Rule = pin
 		} else {
-			input.Schema = record.MultiRuleInputRecordSchema
+			input.Schema = record.InputRecordSchemaV2
 			input.Rules = append(input.Rules, pin)
 		}
 	}

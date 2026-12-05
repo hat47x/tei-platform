@@ -35,11 +35,11 @@ func TestShippedReferenceWorkspaceBecomesARunnableApplication(t *testing.T) {
 		t.Fatalf("selected rules %+v", app.Rules)
 	}
 	// The record names the artifact that actually declares the rule.
-	if !strings.HasSuffix(app.Input.Rule.ArtifactPath, "semantic/sales/validation.tei") {
-		t.Fatalf("the input record names %q", app.Input.Rule.ArtifactPath)
+	if len(app.Input.Rules) != 1 {
+		t.Fatalf("the input record has %d rules, want one", len(app.Input.Rules))
 	}
-	if app.Input.Rule.Subject.ID != ruleID {
-		t.Fatalf("the input record names rule %q", app.Input.Rule.Subject.ID)
+	if pin := app.Input.Rules[0]; !strings.HasSuffix(pin.ArtifactPath, "semantic/sales/validation.tei") || pin.Subject.ID != ruleID {
+		t.Fatalf("the input record names %+v", pin)
 	}
 
 	built, err := targetgen.Build(targetgen.BuildOptions{

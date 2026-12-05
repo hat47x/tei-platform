@@ -168,7 +168,7 @@ func TestPublishedInputRecordsEveryGeneratedRule(t *testing.T) {
 		return app
 	}
 	app := generate(second, first)
-	if app.Input.Schema != record.MultiRuleInputRecordSchema || len(app.Input.Rules) != 2 ||
+	if app.Input.Schema != record.InputRecordSchemaV2 || len(app.Input.Rules) != 2 ||
 		app.Input.Rules[0].Subject.ID != first || app.Input.Rules[1].Subject.ID != second {
 		t.Fatalf("input does not name the two rules in order: %+v", app.Input)
 	}
@@ -208,6 +208,10 @@ func TestPublishedInputRecordsEveryGeneratedRule(t *testing.T) {
 	var wire map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &wire); err != nil || wire["rule"] != nil {
 		t.Fatalf("multi-rule wire format has a singular rule or is invalid: %s", raw)
+	}
+	var generator map[string]json.RawMessage
+	if err := json.Unmarshal(wire["generator"], &generator); err != nil || generator["sourceDigest"] != nil {
+		t.Fatalf("built-in generator must omit its unobserved Source digest: %s", wire["generator"])
 	}
 	if _, err := app.Emitted.ManifestFor(input, "targetgen"); err != nil {
 		t.Fatal(err)
@@ -337,7 +341,8 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if third.Input.Rule.Digest == first.Input.Rule.Digest {
+	if len(first.Input.Rules) != 1 || len(third.Input.Rules) != 1 ||
+		third.Input.Rules[0].Digest == first.Input.Rules[0].Digest {
 		t.Fatal("the input record did not follow the edited Source")
 	}
 	want, err := third.Input.ManifestInput()
@@ -360,8 +365,8 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	if err != nil || !exists {
 		t.Fatal(err)
 	}
-	if manifest.Input != firstOutcome.Manifest.Input || input.Schema != record.InputRecordSchema ||
-		len(input.Rules) != 0 || input.Rule.Digest != first.Input.Rule.Digest {
+	if manifest.Input != firstOutcome.Manifest.Input || input.Schema != record.InputRecordSchemaV2 ||
+		len(input.Rules) != 1 || input.Rules[0].Digest != first.Input.Rules[0].Digest || input.Generator.SourceDigest != "" {
 		t.Fatal("the first directory changed after a later generation")
 	}
 	_ = want
