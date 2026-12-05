@@ -64,18 +64,18 @@ func textExistentialExamples() string {
 		"| value |\n| --- |\n\n" +
 		"<!-- tei: cases of sales.some_empty_code expecting satisfied -->\n" +
 		"| value |\n| --- |\n" +
-		"| A-100 |\n| \"\" |\n\n" +
+		"| \"A-100\" |\n| \"\" |\n\n" +
 		"<!-- tei: cases of sales.some_empty_code expecting not-satisfied -->\n" +
 		"| value |\n| --- |\n" +
-		"| A-100 |\n| B-200 |\n\n" +
+		"| \"A-100\" |\n| \"B-200\" |\n\n" +
 		"<!-- tei: cases of sales.some_other_code expecting not-satisfied over no rows -->\n" +
 		"| value | other |\n| --- | --- |\n\n" +
 		"<!-- tei: cases of sales.some_other_code expecting satisfied -->\n" +
 		"| value | other |\n| --- | --- |\n" +
-		"| B-200 | A-100 |\n\n" +
+		"| \"B-200\" | \"A-100\" |\n\n" +
 		"<!-- tei: cases of sales.some_other_code expecting not-satisfied -->\n" +
 		"| value | other |\n| --- | --- |\n" +
-		"| A-100 | A-100 |\n"
+		"| \"A-100\" | \"A-100\" |\n"
 }
 
 // textExistentialFixture seeds the two text columns and returns the CLI binary
@@ -114,7 +114,7 @@ func textExistentialFixture(t *testing.T) (binary, dsn string) {
 			(1, 1070, 1, 'A-100', 2, 100, 'A-100', 'A-100'),
 			(2, 1070, 2, 'B-200', 1, 250, '',      'A-100'),
 			(3, 1071, 1, 'A-100', 2, 100, 'A-100', 'A-100'),
-			(4, 1071, 2, 'B-200', 1, 250, 'A-100', 'A-100'),
+			(4, 1071, 2, 'B-200', 1, 250, 'A-100', 'B-200'),
 			(5, 1072, 1, 'A-100', 2, 100, 'B-200', 'A-100'),
 			(6, 1072, 2, 'B-200', 1, 250, 'C-300', 'A-100')
 	`); err != nil {
