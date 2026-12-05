@@ -40,11 +40,15 @@ type RuleDecisions func(capabilityID core.CanonicalID) []RuleDecision
 //
 // The answer is the same for every capability the plan names, so a rule id that
 // the surface does not carry for this capability is not consulted.
+//
+// Without a decision source the answer is nil, not a function that returns an
+// empty reason: an empty reason means "met", and nobody has checked. A nil
+// PreconditionFunc is "nothing is known", which an unattended run stops on.
 func RulePreconditions(decisions RuleDecisions) PreconditionFunc {
+	if decisions == nil {
+		return nil
+	}
 	return func(capabilityID core.CanonicalID) string {
-		if decisions == nil {
-			return ""
-		}
 		found := decisions(capabilityID)
 		if len(found) == 0 {
 			return ""
