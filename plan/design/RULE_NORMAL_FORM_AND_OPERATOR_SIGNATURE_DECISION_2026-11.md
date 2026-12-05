@@ -1044,3 +1044,39 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 - **残る4型（`day`・`text`・`truth`・`any`）の ∃ は未実装である。** 同じ型の ∀ 演算子それぞれについて双対を決める必要があり、名前の取り違え（`some-non-X` と `some-X`）を一つずつ判断しなければならない。
 - **∃ の規則を使う参照Workspaceの規則は置いていない。** 既存の `tei view` 出力の期待が変わるため、試験専用のWorkspaceで確かめた。
 - 演算子の連言・選言を DSL で書けるようにするかは、まだ判断していない（§18 の範囲外）。
+
+
+### 18.4 2026年12月5日：`truth` 型の量化を完成させる
+
+`truth` 型は ∀ を2つ（`every-is-true`・`every-is-false`）持ちながら ∃ を一つも持っていなかった。§18.1 の `number` と同じ欠落である。**この型は今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.truth.every-is-true` | ∀x. x = true | `some-is-false` |
+| `tei.truth.every-is-false` | ∀x. x = false | `some-is-true` |
+| `tei.truth.some-is-true`（新） | ∃x. x = true | `every-is-false` |
+| `tei.truth.some-is-false`（新） | ∃x. x = false | `every-is-true` |
+
+**双対の対応を取り違えないこと。** `every-is-true`（∀x. x=true）の否定は ∃x. x≠true、すなわち **∃x. x=false** であり、これは `some-is-false` である。名前の見た目で `every-is-true` の双対を `some-is-true` とすると、同じ語を二度言うだけで否定にならない。§17.7・§18.1 と同じ罠であり、表で一対一に対応づけてから実装した。
+
+**`absent as false` を持たない理由**：`every-is-true` は `false` の読み替えを読む（値のない行は true でないので、∀ を不成立にする側に働く）。`some-is-true` が同じ読み替えをすると、値のない行が `false` になり、**その行が ∃ の反例になる**。作者が書いていない値で存在量化を反証することになるので、∃ 側は読み替えを受けない（`some-is-false` も同様で、`true` の読み替えを受けると反例を作る）。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に各7行（証人・全反対・未読・証人と未読・値なし・空の関係・入力欠落）。空の関係で `TriNo` になることを含む。
+- **実PostgreSQL**：`TestTruthExistentialDualsDecideRealPostgresRows` を新設。`settled boolean` 列を持つ `public.order_lines` に4つの受注を入れ、両方の ∃ 規則を**同じRead**で判定する。
+
+  | 受注 | 行 | `some-is-true` | `some-is-false` |
+  | --- | --- | --- | --- |
+  | 1060 | true, false | satisfied | satisfied |
+  | 1061 | true, true | satisfied | not-satisfied |
+  | 1062 | false, false | not-satisfied | satisfied |
+  | 1063 | 0行 | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。`tei validate` が演算子の例と実装を照合するところも通している（例の表に空の関係・証人あり・証人なしの三通りを書いた）。
+
+- CI 登録4点（`paths` 2箇所・整形・実行・`required`）と `shippedcoverage` の evidence 表を更新した。`TestWorkflowRequiredNamesAreStartedByTheirPaths` が通ることも確かめた（前回この検査に CI の登録漏れを捕まえられている）。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残る3型（`day`・`text`・`any`）の ∃ は未実装。`number` も ∀5・∃1 で、`every-within`・`every-non-zero`・`every-at-least`・`every-at-most` の双対が残っている。
+- `some-is-true` を使う参照Workspaceの規則は置いていない。
