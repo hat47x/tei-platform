@@ -17,3 +17,27 @@ go test -count=1 ./tools/repository-dependency-report/inventory
 - Go import・モジュールやbuild tag、実行履歴、外部利用、実装完成度・保守判断は未観測です。候補のない資産を未使用とはみなしません。
 
 次の増分で、既存の依存解析・モジュール範囲検査を利用して、観測された関係の種類と条件を追加します。生成した台帳をリポジトリに定期保存する必要はありません。
+
+### Goモジュールの物理境界（S0-A2の第一増分）
+
+`goModulePaths` は同じ固定コミットの全treeから通常ファイルとして追跡された go.mod のパスを列挙します。symlink・submoduleは含めません。fixtureやvendor内の候補も含み、実効モジュール・宣言の妥当性・import解決・検証対象は判定しません。検証条件の正本は repository-module-scope のままです。既存JSON項目は維持し、新規項目のみ追加します。
+
+`goSources` は同じtreeの通常の追跡 `.go` ファイルを列挙し、最も近い祖先ディレクトリの通常の `go.mod` を `moduleFile` として記録します。該当しない場合は省略します。`test` は `_test.go` の名前による分類だけです。vendor、testdata、build tag付きファイルも含み、実際のpackage選択・module宣言・import解決は未観測です。
+
+### Go import構文の追加観測（任意）
+
+```sh
+go run ./tools/repository-dependency-report/inventory -root . -go-imports > /tmp/tei-tool-imports.json
+```
+
+`goImports` は明示指定時だけ出力します。固定treeが指す通常のGo blobを `git cat-file --batch` で一括取得し、Go標準パーサの ImportsOnly でimport文字列と物理行を記録します。`//line`による行の読み替えは行いません。各sourceは `parsed-imports` または `parse-error` を持ち、後者を「参照なし」と解釈しません。Git読取り失敗は全体のエラーです。現実装は一括取得したblobをメモリに置くため、大規模repoのピークメモリと時間は未計測です。Goモジュール宣言・実効解決・build tag・go:embed・配布物からの物理除外・実行利用はまだ観測しません。CLI/MCP/Studioの共通投影や既存architecture-checkを置き換えるものではありません。
+
+### モジュール名の候補
+
+`goModuleNameCandidates` は固定コミットの通常の go.mod から単一行の module 宣言を限定的に抽出します。引用符付き表記にも対応し、`literal-candidate`、`not-found`、`unsupported`、`ambiguous` を区別します。go.mod全体の文法検証ではなく、ブロック内の記述なども誤候補になり得ます。実効的なモジュール解決は引き続き未観測です。新規依存ライブラリは追加しません。
+
+`-go-imports` は `goImportCandidates` も出力します。モジュール名候補と所属ディレクトリの相対パスから構成した名前をimport文字列と完全一致で照合し、通常の非test Goファイルがあるディレクトリを列挙します。同名候補はすべて保持し、候補なしは外部依存・未使用の確定ではありません。vendor/testdata、build条件、package名、replace、workspaceは未解決です。構文解析失敗は元のgoImportsで確認します。
+
+### tools資産間の参照候補集約
+
+`toolImportCandidateEdges` は `-go-imports` 指定時のみ出力します。tools内は直下資産、外部はソースディレクトリ単位で、少なくとも片端がtools内の異なるノード間のimport候補を集約します。同じimport箇所から同一資産への複数候補は一度だけ数え、非test・test・複数候補の箇所数を保持します。非testは本番利用の証明ではありません。自己参照、候補なし、解析失敗はこの集約には含まれず、元の観測結果で確認します。削除や移管の自動判定には使いません。

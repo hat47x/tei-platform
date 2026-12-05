@@ -28,13 +28,19 @@ type reference struct {
 }
 
 type inventory struct {
-	Schema        string      `json:"schema"`
-	Commit        string      `json:"commit"`
-	Scope         string      `json:"scope"`
-	NotObserved   []string    `json:"notObserved"`
-	WorkflowFiles int         `json:"workflowFiles"`
-	Assets        []asset     `json:"assets"`
-	References    []reference `json:"references"`
+	Schema        string             `json:"schema"`
+	Commit        string             `json:"commit"`
+	Scope         string             `json:"scope"`
+	NotObserved   []string           `json:"notObserved"`
+	GoModules     []string           `json:"goModulePaths"`
+	ModuleNames   []moduleName       `json:"goModuleNameCandidates"`
+	GoSources     []goSource         `json:"goSources"`
+	GoImports     *[]goImportFile    `json:"goImports,omitempty"`
+	GoCandidates  *[]importCandidate `json:"goImportCandidates,omitempty"`
+	ToolEdges     *[]toolEdge        `json:"toolImportCandidateEdges,omitempty"`
+	WorkflowFiles int                `json:"workflowFiles"`
+	Assets        []asset            `json:"assets"`
+	References    []reference        `json:"references"`
 }
 
 func git(root string, args ...string) (string, error) {
@@ -56,6 +62,10 @@ func pathChar(c byte) bool {
 }
 
 func collect(root string) (inventory, error) {
+	return collectWithImports(root, false)
+}
+
+func collectWithImports(root string, includeImports bool) (inventory, error) {
 	prefix, err := git(root, "rev-parse", "--show-prefix")
 	if err != nil {
 		return inventory{}, err
@@ -72,11 +82,22 @@ func collect(root string) (inventory, error) {
 	if err != nil {
 		return inventory{}, err
 	}
+	modules, sources, blobs, err := modulePaths(root, head)
+	if err != nil {
+		return inventory{}, err
+	}
+	moduleNames, err := observeModuleNames(root, head, modules)
+	if err != nil {
+		return inventory{}, err
+	}
 	r := inventory{
+		ModuleNames: moduleNames,
+		GoModules:   modules,
+		GoSources:   sources,
 		Schema:      "tei.repository.tool-inventory/v1",
 		Commit:      head,
-		Scope:       "committed Git tree (replacement objects disabled); tools top-level entries; relative README table-link targets; direct workflow YAML literal path candidates",
-		NotObserved: []string{"runtime invocation", "workflow execution and path-filter semantics", "Go import and module selection", "dynamic or external consumers", "product maturity and lifecycle decisions"},
+		Scope:       "committed Git tree (replacement objects disabled); tools top-level entries; relative README table-link targets; direct workflow YAML literal path candidates; regular tracked go.mod paths, module name candidates and lexical Go source ownership",
+		NotObserved: []string{"runtime invocation", "workflow execution and path-filter semantics", "Go import and effective module selection", "dynamic or external consumers", "product maturity and lifecycle decisions"},
 		Assets:      []asset{},
 		References:  []reference{},
 	}
@@ -147,17 +168,31 @@ func collect(root string) (inventory, error) {
 			}
 		}
 	}
+	if includeImports {
+		imports, err := observeImports(root, sources, blobs)
+		if err != nil {
+			return inventory{}, err
+		}
+		r.GoImports = &imports
+		candidates := matchImportCandidates(moduleNames, sources, imports)
+		r.GoCandidates = &candidates
+		edges := aggregateToolEdges(sources, candidates)
+		r.ToolEdges = &edges
+		r.Scope += "; Go package/import syntax from tracked regular source blobs"
+		r.NotObserved[2] = "effective Go import resolution, full module syntax validation and build selection"
+	}
 	return r, nil
 }
 
 func main() {
 	root := flag.String("root", ".", "Git repository root; reads committed HEAD only")
+	includeImports := flag.Bool("go-imports", false, "observe Go import syntax from committed source blobs")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "unexpected positional arguments")
 		os.Exit(2)
 	}
-	r, err := collect(*root)
+	r, err := collectWithImports(*root, *includeImports)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
