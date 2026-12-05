@@ -32,6 +32,12 @@ func TestRedundantValidationSignatureIgnoresTheID(t *testing.T) {
 		t.Fatalf("two rules with the same kind and attribute were accepted: %#v",
 			validateSemanticBusinessValidations(world))
 	}
+	// It is a warning, not an error: a redundant rule is still a valid
+	// declaration, and refusing it would stop a Workspace that is merely
+	// repetitive from being read at all.
+	if d.Severity != Warning {
+		t.Fatalf("severity=%v, want a warning; a redundant rule is still valid meaning", d.Severity)
+	}
 	// The second rule is the one reported, and the message names the first.
 	assertSemanticValidationSubject(t, d, second.ID)
 	if !strings.Contains(d.Message, string(first.ID)) {
@@ -39,6 +45,56 @@ func TestRedundantValidationSignatureIgnoresTheID(t *testing.T) {
 	}
 	if !strings.Contains(d.Message, "positive") || !strings.Contains(d.Message, "sales.order_line.quantity") {
 		t.Fatalf("the message does not name what is duplicated: %q", d.Message)
+	}
+}
+
+// TestRulesThatBindTheSameOperatorDifferentlyAreNotRedundant fixes the case
+// that the first version of this check got wrong.
+//
+// Two rules may name the same operator over the same attribute and still check
+// different things, because one may bind an input to an absent mapping and the
+// other may not. The reference Workspace carries exactly that pair — a `within`
+// rule whose `high` input reads an absent value as zero, and a `strict` one
+// whose `high` input does not — and calling the second one redundant was
+// wrong. The first version of this check compared the operator ID alone and
+// reported both of them; the repository's own tests caught it.
+func TestRulesThatBindTheSameOperatorDifferentlyAreNotRedundant(t *testing.T) {
+	world := validSemanticBusinessValidationWorld()
+	base := semantic.Validation{
+		ID:        "sales.order_line.quantity_within_limit",
+		Symbol:    "quantity_within_limit",
+		Kind:      semantic.ValidationOperator,
+		Attribute: "sales.order_line.quantity",
+		Operator:  "sales.within",
+		Inputs: []semantic.ValidationInputAssignment{
+			{Name: "high", Value: "sales.order_line.max_quantity", AbsentAs: "zero"},
+			{Name: "low", Value: "0"},
+		},
+	}
+	strict := base
+	strict.ID = "sales.order_line.quantity_within_limit_strict"
+	strict.Symbol = "quantity_within_limit_strict"
+	strict.Inputs = []semantic.ValidationInputAssignment{
+		{Name: "high", Value: "sales.order_line.max_quantity"},
+		{Name: "low", Value: "0"},
+	}
+	world.Semantics[1].Validations = []semantic.Validation{base, strict}
+	if d := semanticValidationDiagnosticByCode(validateSemanticBusinessValidations(world), "REDUNDANT_SEMANTIC_VALIDATION"); d != nil {
+		t.Fatalf("rules that bind the same operator differently were called redundant: %+v", d)
+	}
+
+	// The order the author wrote the bindings in does not make the rules
+	// different.
+	reordered := base
+	reordered.ID = "sales.order_line.quantity_within_limit_reordered"
+	reordered.Symbol = "quantity_within_limit_reordered"
+	reordered.Inputs = []semantic.ValidationInputAssignment{
+		{Name: "low", Value: "0"},
+		{Name: "high", Value: "sales.order_line.max_quantity", AbsentAs: "zero"},
+	}
+	world.Semantics[1].Validations = []semantic.Validation{base, reordered}
+	if d := semanticValidationDiagnosticByCode(validateSemanticBusinessValidations(world), "REDUNDANT_SEMANTIC_VALIDATION"); d == nil {
+		t.Fatalf("two rules with the same bindings were accepted: %#v", validateSemanticBusinessValidations(world))
 	}
 }
 
