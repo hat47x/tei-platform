@@ -142,6 +142,15 @@ func TestManifestForRefusesAnotherRule(t *testing.T) {
 	}
 }
 
+func TestManifestForRefusesATraceWithoutItsGeneratedSymbol(t *testing.T) {
+	out := emitted(t)
+	r := inputRecordFor(t, out)
+	out.Trace[0].Check = "MissingGeneratedCheck"
+	if _, err := out.ManifestFor(r, goemit.Writer); err == nil {
+		t.Fatal("a record was attached to a manifest that does not contain the traced check")
+	}
+}
+
 // A record naming a package the files do not declare must be refused, or the
 // manifest would name a target the output was not written for.
 func TestManifestForRefusesAnotherTarget(t *testing.T) {

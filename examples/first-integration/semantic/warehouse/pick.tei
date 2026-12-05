@@ -1,0 +1,59 @@
+namespace warehouse
+
+data Pick {
+    attribute pick_id type std.identifier
+    attribute order_ref type std.identifier
+    attribute quantity type std.integer
+}
+
+data Stock {
+    attribute item_code type std.code
+    attribute on_hand type std.integer
+}
+
+// The operation whose execution raises the downstream effects. It declares the
+// business intent (create a pick) and nothing about how anything is reached.
+capability warehouse.pick.confirm {
+    input pick warehouse.pick
+    output warehouse.pick
+    effect create warehouse.pick
+}
+
+// The operation that moves stock. An effect rule may delegate to it.
+capability warehouse.stock.consume {
+    input item warehouse.stock
+    output warehouse.stock
+    effect update warehouse.stock
+}
+
+// The operation that records the movement for a downstream reader.
+capability warehouse.movement.record {
+    input item warehouse.stock
+    output warehouse.stock
+    effect create warehouse.stock
+}
+
+// One declared external connection: when a pick is confirmed, the stock effect
+// runs after the confirming transaction commits, and the stock-consuming
+// capability carries it.
+//
+// The rule says WHAT runs, WHEN, and THROUGH WHICH capability. It says nothing
+// about a destination, a payload format, a credential, a retry rule or a
+// delivery receipt  Ethat is the gap `tei integration-surface` states rather
+// than fills.
+effect-rule warehouse.pick.moves_stock {
+    on capability warehouse.pick.confirm
+    stage after-commit
+    effect update warehouse.stock
+    via capability warehouse.stock.consume
+    on-failure compensate
+}
+
+// A second connection on the same trigger. Two rules on one capability is normal,
+// so the projection must list both rather than collapse them into one.
+effect-rule warehouse.pick.records_movement {
+    on capability warehouse.pick.confirm
+    stage after-commit
+    effect create warehouse.stock
+    via capability warehouse.movement.record
+}

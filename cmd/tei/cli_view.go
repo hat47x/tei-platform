@@ -140,6 +140,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	applicationID := fs.String("application", "", "exact application ID")
 	patternID := fs.String("pattern", "", "exact application pattern ID")
 	environmentID := fs.String("environment", "", "explicit read-only runtime environment for a Contract Query")
+	rowLimit := fs.Int("row-limit", 200, "browse read: how many rows the report keeps; rows beyond it are counted, not kept (0 = keep every row)")
 	packageID := fs.String("package", "", "exact application package ID")
 	commandID := fs.String("command", "", "command capability to plan")
 	execute := fs.Bool("execute", false, "reference execution of the planned command")
@@ -198,6 +199,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	// runtime Contract Query. Static views must not silently drop it (#3778).
 	case len(inputPairs) > 0 && *commandID == "" && *environmentID == "":
 		return fail("INVALID_ARGUMENT", "view -input requires -command or -environment", 2)
+	case *rowLimit < 0:
+		return fail("INVALID_ARGUMENT", "view -row-limit must not be negative", 2)
+	case *rowLimit != 200 && !(*environmentID != "" && *patternID != ""):
+		return fail("INVALID_ARGUMENT", "view -row-limit applies only to -environment with a browse -pattern", 2)
 	case *root != strings.TrimSpace(*root) ||
 		*applicationID != strings.TrimSpace(*applicationID) ||
 		*patternID != strings.TrimSpace(*patternID) ||
@@ -210,8 +215,11 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		return fail("INVALID_ARGUMENT", "view -execute supports -format text or json", 2)
 	}
 	if !slices.Contains(viewFormats, *format) {
+		// Name only the values this invocation's shape accepts: the shapes below
+		// narrow -format further, and naming the wide set here told a caller that
+		// html/print/xlsx/pdf worked for a shape that refuses them (#7043).
 		return fail("INVALID_ARGUMENT",
-			"view -format must be one of "+strings.Join(viewFormats, ", "), 2)
+			"view -format must be one of "+strings.Join(viewFormatsForShape(*patternID, *packageID, *commandID, *environmentID, *execute), ", "), 2)
 	}
 
 	loaded, err := workspace.Load(*root)
@@ -479,9 +487,13 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// same page is a separate decision. html is accepted by the general
 		// format gate above for the static views, so this mode must refuse what
 		// it does not render instead of falling through to text (#5396).
-		if *format != "text" && *format != "json" && *format != "html" {
+		// The runtime read answers text, json and html. It also feeds the two
+		// media, because the read result is what the medium document needs: the
+		// values, with the three states the read decided. print stays out — a
+		// printed page of the same read is a separate decision (#5846).
+		if *format != "text" && *format != "json" && *format != "html" && !isDocumentFormat(*format) {
 			return fail("INVALID_ARGUMENT",
-				fmt.Sprintf("view -environment supports -format text, json, or html, not %q", *format), 2)
+				fmt.Sprintf("view -environment supports -format text, json, html, xlsx, or pdf, not %q", *format), 2)
 		}
 		values, err := parseInputPairs(inputPairs)
 		if err != nil {
@@ -502,6 +514,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			browse, err := readBrowseRows(
 				loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID),
 				core.CanonicalID(*environmentID), values,
+				*rowLimit,
 				// The Workspace's choice is carried unchanged; the read resolves
 				// it to what this binary carries before any row is read.
 				scenarioImplementationSelections(loaded.OperatorImplementations),
@@ -519,6 +532,13 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			if *format == "html" {
 				return writeBrowseReadHTML(out, browse)
+			}
+			if isDocumentFormat(*format) {
+				document, err := browseDocumentOf(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), readRowsFromBrowse(browse))
+				if err != nil {
+					return fail("VIEW_FAILED", err.Error(), 1)
+				}
+				return writeReadMedium(out, document, *format, *reportBook)
 			}
 			return writeBrowseReadText(out, browse)
 		}
@@ -542,6 +562,13 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		}
 		if *format == "html" {
 			return writeDestinationReadHTML(out, result)
+		}
+		if isDocumentFormat(*format) {
+			document, err := headerDetailDocumentOf(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), readRowsFromDestination(result))
+			if err != nil {
+				return fail("VIEW_FAILED", err.Error(), 1)
+			}
+			return writeReadMedium(out, document, *format, *reportBook)
 		}
 		return writeDestinationReadText(out, result)
 	}
@@ -821,6 +848,29 @@ func writeDestinationReadText(out io.Writer, read destinationRead) (int, error) 
 		}
 	}
 	return 0, nil
+}
+
+// viewFormatsForShape returns the -format values the selected view shape accepts.
+// The shapes are the same ones the branches below enforce, so naming the set here
+// cannot drift from what those branches do: a shape that accepts only text and
+// json says so, and a shape that accepts the wide set says that.
+func viewFormatsForShape(patternID, packageID, commandID, environmentID string, execute bool) []string {
+	narrow := []string{"text", "json"}
+	switch {
+	case execute:
+		return narrow
+	case environmentID != "" && patternID != "" && packageID == "" && commandID == "":
+		// -environment with -pattern renders: text, json and html.
+		return []string{"text", "json", "html"}
+	case patternID == "" && packageID == "" && commandID == "":
+		// -application alone is a text or json projection.
+		return narrow
+	case packageID != "" || commandID != "":
+		return narrow
+	default:
+		// A record, header-detail or browse view keeps the wide set.
+		return viewFormats
+	}
 }
 
 func writeViewReport(out io.Writer, report cliViewReport, exitCode int) (int, error) {

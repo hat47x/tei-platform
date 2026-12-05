@@ -16,6 +16,12 @@ on:
       - reference/studio-authoring/bridge.mjs
       - reference/studio-authoring/cli.mjs
       - tools/reference-shared-acceptance/**
+      - tools/sharedacceptance/**
+      - cmd/tei-studio/test/studio_required_save.mjs
+      - cmd/tei-studio/source_save.go
+      - cmd/tei-studio/main.go
+      - internal/studiohost/required_cell.go
+      - internal/inspectoradapter/**
   workflow_dispatch:
 
 permissions:
@@ -203,7 +209,14 @@ jobs:
             --authoring-root $source --authoring-data studio.inspection_response `
             --visible-before-root $before `
             --bundle-reader --stage-desktop-bundle --desktop-smoke > $reportFile
-          if ($LASTEXITCODE -ne 0) { throw 'TEI-driven changed Data -> new Stage2 Desktop -> WebView2 failed' }
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path -LiteralPath $reportFile) {
+              $failed = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json
+              $failed.judgement | ConvertTo-Json | Write-Host
+              $failed.stage2Desktop.smoke | Select-Object exitCode, result, stderrTail | ConvertTo-Json | Write-Host
+            }
+            throw 'TEI-driven changed Data -> new Stage2 Desktop -> WebView2 failed'
+          }
           $report = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json
           $acceptReceipt = Join-Path $env:RUNNER_TEMP 'tei-studio-source-accept-receipt.json'
           $accepted = Get-Content -LiteralPath $acceptReceipt -Raw | ConvertFrom-Json
@@ -258,5 +271,155 @@ jobs:
             ${{ runner.temp }}/tei-studio-stage-required-edit.json
             ${{ runner.temp }}/tei-studio-stage-required-candidate.json
             ${{ runner.temp }}/tei-studio-generated-desktop-stage/stage2-desktop-smoke/**
+          retention-days: 7
+          if-no-files-found: warn
+
+  product-studio-save-to-stage2-desktop:
+    # #4583: the product Studio (Wails Desktop built from this checkout) edits
+    # one required cell of Studio's own definition asset and saves it through
+    # Shared Acceptance with an operator grant. Stage1 -> Stage2 then build the
+    # next Desktop from exactly that saved Source, and a fresh WebView2 shows
+    # the change. Nothing here writes the Source except Studio's Accept.
+    runs-on: windows-2022
+    timeout-minutes: 65
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: off
+    steps:
+      - name: Checkout exact candidate Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Go from the candidate module
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.21.0'
+          check-latest: false
+
+      - name: Prepare Go supply and esbuild
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location cmd/tei-studio
+          try { go mod download; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
+          Push-Location reference/tei-studio-workbench
+          try { npm ci --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
+
+      - name: Product Studio saves one required cell into its own definition
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CGO_ENABLED = '0'
+          $studio = Join-Path $env:RUNNER_TEMP 'stage0-studio.exe'
+          Push-Location cmd/tei-studio
+          try { go build -mod=readonly -trimpath -o $studio .; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
+          $definition = (Resolve-Path reference/tei-studio-workbench/definition).Path
+          $before = Join-Path $env:RUNNER_TEMP 'studio-definition-before'
+          Copy-Item -Recurse -LiteralPath $definition -Destination $before
+          $save = Join-Path $env:RUNNER_TEMP 'studio-save'
+          node cmd/tei-studio/test/studio_required_save.mjs --studio $studio --workspace $definition --work $save
+          if ($LASTEXITCODE -ne 0) { throw 'Product Studio did not save the required cell' }
+          $receipt = Get-Content -LiteralPath (Join-Path $save 'studio-save-receipt.json') -Raw | ConvertFrom-Json
+          if ($receipt.transport -ne 'webview2-devtools-mouse-input' -or $receipt.sourceIsExpected -ne $true -or
+              $receipt.untouched -ne $true -or $receipt.reportedMatchesDisk -ne $true -or
+              $receipt.decisionRecordExists -ne $true -or $receipt.acceptDisabledAfterSave -ne $true) {
+            throw 'Studio save receipt is incomplete'
+          }
+          git diff --exit-code -- . ':(exclude)reference/tei-studio-workbench/definition/semantic/studio/inspection-response.tei.md'
+          if ($LASTEXITCODE -ne 0) { throw 'A tracked file other than the saved Source changed' }
+
+      - name: A Source changed after the save never reaches Stage1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tampered = Join-Path $env:RUNNER_TEMP 'studio-definition-tampered'
+          Copy-Item -Recurse -LiteralPath reference/tei-studio-workbench/definition -Destination $tampered
+          Add-Content -LiteralPath (Join-Path $tampered 'semantic/studio/inspection-response.tei.md') -Value '' -NoNewline:$false
+          $supply = Join-Path ((go env GOMODCACHE).Trim()) 'cache/download'
+          $work = Join-Path $env:RUNNER_TEMP 'tampered-stage'
+          $out = python -B tools/reference-studio-part-generator/stage_reentry.py `
+            --repo . --supply $supply --work $work `
+            --authoring-root $tampered --authoring-data studio.inspection_response --bundle-reader `
+            --saved-source-receipt (Join-Path $env:RUNNER_TEMP 'studio-save/studio-save-receipt.json') 2>&1
+          if ($LASTEXITCODE -eq 0) { throw 'A Source edited after the save was built' }
+          if (-not (($out | Out-String) -match 'changed after Studio saved it')) { throw "Unexpected refusal: $out" }
+          if (Test-Path (Join-Path $work 'stage1')) { throw 'Stage1 started for an edited Source' }
+          # The refusal above is the expected outcome; do not let its exit code end the step.
+          $global:LASTEXITCODE = 0
+
+      - name: Stage1 and Stage2 build the next Desktop from the saved Source and show it in WebView2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B tools/reference-studio-part-generator/stage_reentry.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $definition = (Resolve-Path reference/tei-studio-workbench/definition).Path
+          $before = Join-Path $env:RUNNER_TEMP 'studio-definition-before'
+          $receiptFile = Join-Path $env:RUNNER_TEMP 'studio-save/studio-save-receipt.json'
+          $supply = Join-Path ((go env GOMODCACHE).Trim()) 'cache/download'
+          $reportFile = Join-Path $env:RUNNER_TEMP 'product-studio-stage2-evidence.json'
+          python -B tools/reference-studio-part-generator/stage_reentry.py `
+            --repo . --supply $supply --work (Join-Path $env:RUNNER_TEMP 'product-studio-stage') `
+            --authoring-root $definition --authoring-data studio.inspection_response `
+            --saved-source-receipt $receiptFile --visible-before-root $before `
+            --bundle-reader --stage-desktop-bundle --desktop-smoke > $reportFile
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path -LiteralPath $reportFile) {
+              $failed = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json
+              $failed.judgement | ConvertTo-Json | Write-Host
+              $failed.stage2Desktop.smoke | Select-Object exitCode, result, stderrTail | ConvertTo-Json | Write-Host
+            }
+            throw 'Saved Source -> Stage1 -> Stage2 Desktop -> WebView2 failed'
+          }
+          $report = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json
+          $receipt = Get-Content -LiteralPath $receiptFile -Raw | ConvertFrom-Json
+          $handoff = $report.sources.savedSourceHandoff
+          if ($handoff.sourceFingerprintAtBuildStart -ne $receipt.sourceFingerprint -or
+              $handoff.savedSnapshotFingerprint -ne $receipt.saved.savedSnapshotFingerprint -or
+              $handoff.savedManifestFingerprint -ne $receipt.manifestFingerprint -or
+              $handoff.sourcePath -ne 'semantic/studio/inspection-response.tei.md') {
+            throw 'Stage1 did not start from the version Studio saved'
+          }
+          if ($report.sources.authoringInputDigest -ne $report.sources.authoringInputDigestAfter) {
+            throw 'The saved Source changed during the Stage attempt'
+          }
+          foreach ($name in @(
+            'reentryObserved', 'stage1TeiArtifactIsStage2Invoker', 'eachBundleCarriesItsOwnGeneratedReader',
+            'bundlesWereMadeByTheRecordedNodeChild', 'stage2PartChangedFromCommittedPart',
+            'authoringSourceStableAcrossStages', 'eachDesktopUsedItsStageGeneratedBundle',
+            'stage2DesktopEmbedsGeneratedBundle', 'generatedDesktopExcludesCommittedBundle',
+            'generatedDesktopCarriesReaderContract', 'stage2DesktopUsedGeneratedReaderInNewProcess',
+            'visibleBeforeSourceUnchanged', 'sameNativeWebViewDisplaysChangedCanonical'
+          )) {
+            if ($report.judgement.$name -ne $true) { throw "Missing Stage2 acceptance: $name" }
+          }
+          if ($report.stage2Desktop.embedded.inputMode -ne 'stage-generated') { throw 'Committed Bundle used instead of the generated one' }
+          if ($report.sources.repoHead -ne (git rev-parse HEAD).Trim()) { throw 'Attempt Source revision mismatch' }
+          $shown = $report.stage2Desktop.smoke.visibleAuthoring
+          if ($shown.before.snapshotRequired -ne $false -or $shown.after.snapshotRequired -ne $true) {
+            throw 'Stage2 WebView2 did not show the saved required change'
+          }
+          Write-Host "Product Studio save -> Stage1 -> Stage2 Desktop -> WebView2: PASS"
+
+      - name: Keep product Studio save evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tei-product-studio-save-stage2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/studio-save/studio-save-receipt.json
+            ${{ runner.temp }}/product-studio-stage2-evidence.json
+            ${{ runner.temp }}/product-studio-stage/stage2-desktop-smoke/**
           retention-days: 7
           if-no-files-found: warn

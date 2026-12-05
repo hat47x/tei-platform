@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,7 +19,7 @@ import (
 // real binary: an unknown value must be refused even when nothing else about
 // the invocation is wrong.
 func TestDesiredSchemaRefusesAnUnknownFormat(t *testing.T) {
-	binary := buildCLIForFormatTest(t)
+	binary := sharedCLIBinary(t)
 	for _, format := range []string{"bogus", "SQL", "text", "html"} {
 		t.Run(format, func(t *testing.T) {
 			cmd := exec.Command(binary,
@@ -57,7 +56,7 @@ func TestDesiredSchemaRefusesAnUnknownFormat(t *testing.T) {
 // The two accepted values keep working, so the guard is a narrowing and not a
 // break.
 func TestDesiredSchemaStillAcceptsJSONAndSQL(t *testing.T) {
-	binary := buildCLIForFormatTest(t)
+	binary := sharedCLIBinary(t)
 	root := filepath.Join("..", "..", "reference", "workspace")
 
 	jsonCmd := exec.Command(binary, "desired-schema", "-workspace", root,
@@ -85,7 +84,7 @@ func TestDesiredSchemaStillAcceptsJSONAndSQL(t *testing.T) {
 // Persistence Mapping is distinguishable from one whose mappings yield no
 // table. Both used to render as {"database": ...} because `tables` is omitempty.
 func TestDesiredSchemaJSONCarriesMappingCount(t *testing.T) {
-	binary := buildCLIForFormatTest(t)
+	binary := sharedCLIBinary(t)
 	root := filepath.Join("..", "..", "reference", "workspace")
 
 	out, err := exec.Command(binary, "desired-schema", "-workspace", root,
@@ -144,17 +143,4 @@ func TestDesiredSchemaJSONCarriesMappingCount(t *testing.T) {
 	if len(empty.Tables) != 0 {
 		t.Errorf("a database with no mapping should not list tables: %s", out)
 	}
-}
-
-func buildCLIForFormatTest(t *testing.T) string {
-	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
-	return binary
 }

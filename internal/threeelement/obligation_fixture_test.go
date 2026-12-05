@@ -73,34 +73,38 @@ func TestObligationFixtureMatchesTheHandWrittenExpectation(t *testing.T) {
 	}
 
 	report := DiscoverObligations(model)
-	got := map[string]bool{}
-	for _, obligation := range report.Obligations {
-		got[obligationRow(obligation)] = true
+	if diff := obligationDiff(report.Obligations, expected.Obligations); len(diff) > 0 {
+		t.Errorf("the projection and the hand-written expectation disagree: %v", diff)
 	}
-	want := map[string]bool{}
-	for _, obligation := range expected.Obligations {
-		want[obligationRow(obligation)] = true
+}
+
+// obligationDiff renders the differences between a projection and the hand-written
+// expectation in both directions. It is the single comparison both the positive
+// case and the mutation controls use, so a mutant is only claimed detected when it
+// fails the same check the real implementation passes.
+func obligationDiff(got, want []Obligation) []string {
+	gotRows := map[string]bool{}
+	for _, obligation := range got {
+		gotRows[obligationRow(obligation)] = true
+	}
+	wantRows := map[string]bool{}
+	for _, obligation := range want {
+		wantRows[obligationRow(obligation)] = true
 	}
 
-	var onlyStated, onlyExpected []string
-	for row := range got {
-		if !want[row] {
-			onlyStated = append(onlyStated, row)
+	var diff []string
+	for row := range gotRows {
+		if !wantRows[row] {
+			diff = append(diff, "only-stated:"+row)
 		}
 	}
-	for row := range want {
-		if !got[row] {
-			onlyExpected = append(onlyExpected, row)
+	for row := range wantRows {
+		if !gotRows[row] {
+			diff = append(diff, "only-expected:"+row)
 		}
 	}
-	sort.Strings(onlyStated)
-	sort.Strings(onlyExpected)
-	if len(onlyStated) > 0 {
-		t.Errorf("the model states obligations the expectation does not name: %v", onlyStated)
-	}
-	if len(onlyExpected) > 0 {
-		t.Errorf("the expectation names obligations the model does not state: %v", onlyExpected)
-	}
+	sort.Strings(diff)
+	return diff
 }
 
 // A Data element with no declared key obliges nothing. The fixture's `orphan`

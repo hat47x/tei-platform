@@ -101,6 +101,42 @@ def authoring_source_digest(root: Path) -> str:
     return "sha256:" + digest.hexdigest()
 
 
+SAVED_SOURCE_RECEIPT = "tei.reference.studio-required-save/v0"
+
+
+def saved_source_handoff(root: Path, receipt: dict) -> dict:
+    """Refuse to build unless the authoring Source is exactly what Studio saved.
+
+    The receipt is the product Studio's save (Shared Acceptance Accept, reload
+    and Decision record). A Source edited after that save, a receipt for some
+    other file, or a failed save never reaches Stage1.
+    """
+    if receipt.get("schema") != SAVED_SOURCE_RECEIPT or receipt.get("ok") is not True:
+        raise RuntimeError("the Studio save receipt does not record a completed save")
+    saved = receipt.get("saved") or {}
+    rel, fingerprint = receipt.get("sourcePath"), receipt.get("sourceFingerprint")
+    if (not isinstance(rel, str) or not isinstance(fingerprint, str) or
+            saved.get("savedSourcePath") != rel or saved.get("savedSourceFingerprint") != fingerprint):
+        raise RuntimeError("the Studio save receipt is inconsistent")
+    snapshot = saved.get("savedSnapshotFingerprint")
+    manifest = receipt.get("manifestFingerprint")
+    if any(not isinstance(value, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", value)
+           for value in (snapshot, manifest)):
+        raise RuntimeError("the Studio save receipt must identify the snapshot and manifest")
+    if digest_file(root / "tei.workspace.yaml") != manifest:
+        raise RuntimeError("the Workspace manifest changed after Studio saved it; refusing to build")
+    path = (root / rel).resolve()
+    if root.resolve() not in path.parents or not path.is_file():
+        raise RuntimeError("the saved Source is not inside the authoring Workspace")
+    actual = digest_file(path)
+    if actual != fingerprint:
+        raise RuntimeError("the authoring Source changed after Studio saved it; refusing to build")
+    return {"sourcePath": rel, "savedSourceFingerprint": fingerprint,
+            "sourceFingerprintAtBuildStart": actual,
+            "savedSnapshotFingerprint": snapshot, "savedManifestFingerprint": manifest,
+            "decisionRecord": saved.get("decisionRecord")}
+
+
 def git_head(root: Path) -> str:
     result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
                             capture_output=True, text=True, encoding="utf-8", check=True)
@@ -131,7 +167,8 @@ def drive(tei: Path, child: Path, child_args: list[str], artifact: Path) -> dict
 def run_stage(tei: Path, go_child: Path, repo: Path, supply: Path, work: Path,
               studio_desktop: bool = False, node_child: Path | None = None,
               authoring_root: Path | None = None, authoring_data: str | None = None,
-              stage_desktop_bundle: bool = False, expected_head: str | None = None) -> dict:
+              stage_desktop_bundle: bool = False, expected_head: str | None = None,
+              saved_handoff: dict | None = None) -> dict:
     work.mkdir(parents=True)
 
     def go_build(package: str, name: str, module: Path = repo) -> tuple[Path, dict]:
@@ -147,6 +184,9 @@ def run_stage(tei: Path, go_child: Path, repo: Path, supply: Path, work: Path,
     authoring_args = (["-authoring-root", str(authoring_root),
                        "-authoring-data", str(authoring_data)]
                       if authoring_root is not None else [])
+    if saved_handoff is not None:
+        authoring_args += ["-authoring-expected-snapshot", saved_handoff["savedSnapshotFingerprint"],
+                           "-authoring-expected-manifest", saved_handoff["savedManifestFingerprint"]]
     generation = (
         drive(tei, generator, [
             "-transform", str(repo / TRANSFORM), "-contract", str(repo / CONTRACT),
@@ -155,6 +195,8 @@ def run_stage(tei: Path, go_child: Path, repo: Path, supply: Path, work: Path,
         ], part)
         if generator.is_file() else {"failureCause": "the generator was not built"}
     )
+    if saved_handoff is not None and (generation.get("invokedExitCode") != 0 or not part.is_file()):
+        raise RuntimeError(f"the generator did not produce a Reader from the saved Workspace: {generation}")
     stage = {
         "invokerPath": str(tei),
         "invokerOnDisk": digest_file(tei),
@@ -457,6 +499,9 @@ def desktop_smoke(repo: Path, desktop: Path, evidence: Path,
     return {
         "exitCode": completed.returncode,
         "result": result_lines[-1] if result_lines else None,
+        # The smoke reports its own failure on stderr; keep the end of it so a
+        # failed attempt can be diagnosed from the report alone.
+        "stderrTail": completed.stderr[-4000:] if completed.returncode != 0 else None,
         "evidenceDir": str(evidence),
         **observed,
     }
@@ -678,7 +723,44 @@ def self_test() -> None:
                 {"symbol": "snapshotFingerprint", "required": False}]})
         assert not judge(changed_desktop_stage("tei0"), changed_desktop_stage("tei1"),
                          "part", invalid)["reentryObserved"], name
-    print("self-test: 43 judgements behaved as specified")
+    handoff_self_test()
+    print("self-test: 43 judgements and 7 saved-Source handoffs behaved as specified")
+
+
+def handoff_self_test() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "semantic" / "a.tei.md"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"saved")
+        manifest = root / "tei.workspace.yaml"
+        manifest.write_bytes(b"manifest")
+        receipt = {"schema": SAVED_SOURCE_RECEIPT, "ok": True, "sourcePath": "semantic/a.tei.md",
+                   "sourceFingerprint": digest_bytes(b"saved"),
+                   "manifestFingerprint": digest_bytes(b"manifest"),
+                   "saved": {"savedSourcePath": "semantic/a.tei.md",
+                             "savedSnapshotFingerprint": digest_bytes(b"snapshot"),
+                             "savedSourceFingerprint": digest_bytes(b"saved")}}
+        assert saved_source_handoff(root, receipt)["sourceFingerprintAtBuildStart"] == digest_bytes(b"saved")
+        refused = []
+        for name, mutate in (
+            ("edited-after-save", lambda r: source.write_bytes(b"edited")),
+            ("changed-manifest", lambda r: manifest.write_bytes(b"edited")),
+            ("missing-snapshot", lambda r: r["saved"].pop("savedSnapshotFingerprint")),
+            ("failed-save", lambda r: r.update(ok=False)),
+            ("inconsistent", lambda r: r["saved"].update(savedSourceFingerprint="sha256:" + "0" * 64)),
+            ("outside-root", lambda r: (r.update(sourcePath="../x"), r["saved"].update(savedSourcePath="../x"))),
+        ):
+            source.write_bytes(b"saved")
+            manifest.write_bytes(b"manifest")
+            candidate = json.loads(json.dumps(receipt))
+            mutate(candidate)
+            try:
+                saved_source_handoff(root, candidate)
+            except RuntimeError:
+                refused.append(name)
+        assert len(refused) == 6, refused
 
 
 def main() -> int:
@@ -703,6 +785,9 @@ def main() -> int:
     parser.add_argument("--stage-desktop-bundle", action="store_true",
                         help="build staged Windows Desktop with the newly generated Bundle "
                              "and verify it in a fresh WebView2 process (requires authoring Data)")
+    parser.add_argument("--saved-source-receipt", type=Path,
+                        help="product Studio save receipt; the authoring Source must still be "
+                             "exactly the saved version when the build starts")
     parser.add_argument("--visible-before-root", type=Path,
                         help="read before/after Data in one native WebView2; requires "
                              "--stage-desktop-bundle and uses --authoring-root as after")
@@ -735,6 +820,12 @@ def main() -> int:
     expected_head = git_head(repo)
     authoring_root = args.authoring_root.resolve() if args.authoring_root else None
     authoring_before = authoring_source_digest(authoring_root) if authoring_root else None
+    handoff = None
+    if args.saved_source_receipt:
+        if authoring_root is None:
+            parser.error("--saved-source-receipt requires --authoring-root")
+        handoff = saved_source_handoff(authoring_root, json.loads(
+            args.saved_source_receipt.read_text(encoding="utf-8")))
     visible_before_root = args.visible_before_root.resolve() if args.visible_before_root else None
     visible_before_digest = authoring_source_digest(visible_before_root) if visible_before_root else None
     if visible_before_root is not None and (
@@ -769,7 +860,7 @@ def main() -> int:
     stage1 = run_stage(
         tei0, go_child, repo, supply, work / "stage1", args.studio_desktop,
         node_child, authoring_root, args.authoring_data, args.stage_desktop_bundle,
-        expected_head)
+        expected_head, handoff)
     tei1 = Path(stage1["teiArtifactPath"])
     if not tei1.is_file():
         raise RuntimeError(f"stage1 did not produce a TEI binary: {stage1['teiBuild'].get('failureCause')}")
@@ -777,7 +868,7 @@ def main() -> int:
     stage2 = run_stage(
         tei1, go_child, repo, supply, work / "stage2", args.studio_desktop,
         node_child, authoring_root, args.authoring_data, args.stage_desktop_bundle,
-        expected_head)
+        expected_head, handoff)
     authoring_after = authoring_source_digest(authoring_root) if authoring_root else None
     visible_before_after = authoring_source_digest(visible_before_root) if visible_before_root else None
     if visible_before_digest != visible_before_after:
@@ -848,6 +939,7 @@ def main() -> int:
                  "authoringInputDigestAfter": authoring_after,
                  "authoringData": args.authoring_data}
                if authoring_root is not None else {}),
+            **({"savedSourceHandoff": handoff} if handoff is not None else {}),
             **({"visibleBeforeSourceDigest": visible_before_digest,
                  "visibleBeforeSourceAfterDigest": visible_before_after}
                if visible_before_root is not None else {}),

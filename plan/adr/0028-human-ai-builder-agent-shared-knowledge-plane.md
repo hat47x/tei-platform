@@ -1,6 +1,6 @@
 # ADR-0028: TEI成果物を人間・AI Builder・AI Business Actorの共通知識面として扱う
 
-- 状態: 採用
+- 状態: 採用（2026-12-05に「ADR-0022との関係」をADR-0022の改訂に合わせた。[#7153](https://github.com/hat47x/tei-platform/issues/7153)）
 - 日付: 2026-09-18
 - 関連: ADR-0022 / ADR-0023 / RQ-015 / RQ-018〜RQ-020 / RQ-025 / RQ-027〜RQ-030
 
@@ -290,9 +290,9 @@ Human ProjectionもCanonical sourceではないが、人間の認知帯域を保
 
 ## ADR-0022との関係
 
-ADR-0022は変更しない。
+本ADRはADR-0022を変更しない（ADR-0022は2026-12-05に自ら改訂した）。
 
-「AIがCanonical変更を行う場合はProposal / Acceptanceを通す」という判断は維持する。
+「AIがCanonical変更を行う場合も、人が決めた統合規則を満たして共有のSourceへ統合する」という判断は維持する。統合の経路はADR-0031のAかBで、変更ごとの人の承認は要件にしない。
 
 本ADRで追加するのは、
 

@@ -367,3 +367,38 @@ func TestDialogueTurnPlanIsDeterministic(t *testing.T) {
 		t.Fatalf("two derivations of one plan differ:\nfirst=%+v\nsecond=%+v", first, second)
 	}
 }
+
+// TestDialogueTurnPlanHasNoConfirmForASlotlessOperation keeps the plan and the
+// session consistent: a list takes no value, so neither asks for one nor
+// confirms one. A confirmation turn would describe input that was never given.
+func TestDialogueTurnPlanHasNoConfirmForASlotlessOperation(t *testing.T) {
+	plan, err := BuildDialogueTurnPlan(contractWorld(), "app", "app.list.sales.customer", "natural-language")
+	if err != nil {
+		t.Fatalf("build the list turn plan: %v", err)
+	}
+	for _, turn := range plan.Turns {
+		if turn.Kind == dialogueTurnAsk {
+			t.Fatalf("a slotless list asks for a value: %+v", turn)
+		}
+		if turn.Kind == dialogueTurnConfirm {
+			t.Fatalf("a slotless list confirms input it never asked for: %+v", turn)
+		}
+	}
+	// A read keeps its ask and confirm turns.
+	read, err := BuildDialogueTurnPlan(contractWorld(), "app", "app.read.sales.customer", "natural-language")
+	if err != nil {
+		t.Fatalf("build the read turn plan: %v", err)
+	}
+	var asks, confirms int
+	for _, turn := range read.Turns {
+		switch turn.Kind {
+		case dialogueTurnAsk:
+			asks++
+		case dialogueTurnConfirm:
+			confirms++
+		}
+	}
+	if asks != 1 || confirms != 1 {
+		t.Fatalf("the read plan lost its turns: asks=%d confirms=%d", asks, confirms)
+	}
+}
