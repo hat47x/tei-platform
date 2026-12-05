@@ -1,6 +1,6 @@
 # 標準データ型と保存の型の対応：意味の保存と、保存の型の自動提案（2026-12-02）
 
-- **状態**：**試験だけ**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**実データベースで列を作って往復した確認はない**。提案は適用されておらず、適用されたかの確認もしていない。
+- **状態**：**実PostgreSQLで往復を観測済み**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**さらに実PostgreSQL 17.12 で、12種の物理型の列を持つ実表の読み取りと、TEI の生成 DDL の適用→読み戻しの往復を観測した**（[記録](../plan/evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。**規則（`tei view`）が実DBの列から判定を出すこと、Oracle・SQLite での往復、意味の受理は未確認**。提案は適用されておらず、適用されたかの確認もしていない。
 - **対象**：`std.binary`・`std.boolean`・`std.code`・`std.date`・`std.datetime`・`std.decimal`・`std.identifier`・`std.integer`・`std.json`・`std.money`・`std.text`・`std.time`（`internal/stdlib/semantic.go`）と、保存の型 `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean`（`internal/database/persistence/model.go`）。
 - **責務**：本資料は**説明と提案**の設計を扱う。意味の受理、物理表の変更、Provider の能力、実 DB での確認は既存の Owner（[#4359](https://github.com/hat47x/tei-platform/issues/4359) の道⑤、[#1127](https://github.com/hat47x/tei-platform/issues/1127)、[#2497](https://github.com/hat47x/tei-platform/issues/2497)）に留める。第二の Validator・第二の物理投影・第二の型 Registry は作らない。
 
@@ -146,6 +146,18 @@ Workspace 形式の応答は属性ごとに次を持つ。
 ### 射影の一箇所化
 
 `schematosemantic.mapPhysicalType` は自前の switch を捨て、`typemapping.SemanticTypeForPhysicalType` を呼ぶ。物理型の解釈は一箇所だけになり、順方向と逆向きが同じ列に対して違う答えを名乗れない。
+
+## 7.3 実PostgreSQL 17.12 での往復（2026-12-05）
+
+対応表は「試験だけ」から「実環境で観測」へ進んだ。使い捨てDBを2個作って測った（記録は[別紙](../plan/evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。
+
+**逆向きを実表で読む**：12種の物理型の列を持つ実表を作り、`tei db-introspect -semantic` で読んだ。`int8`→`std.integer`・`date`→`std.date`・`timestamptz`→`std.datetime`・`numeric(12,3)`→`std.decimal`・`money`→`std.decimal`・`boolean`→`std.boolean`・`varchar(255)`→`std.text`・`text`→`std.text`・`jsonb`→`std.json`・`bytea`→`std.binary` が期待どおりで、**`float8`・`real` は `db.unknown`** となった。
+
+**これが修正の実環境での確認である。** 修正前は浮動小数を `std.decimal` と答えていたが、数の読み手は二進浮動小数を拒否する。つまり射影は、規則が読めない属性を作っていた。**`db.unknown` は「見えたが記述できない」という正直な答え**であり、偽の正確さより正しい。
+
+**意味型→物理型→意味型を実DDLで往復する**：参照 Workspace から DDL を生成して実DBへ適用し、同じDBを読み戻した。読み戻した14属性すべてが `std.*` で、`db.unknown` は0件だった。
+
+**往復は同一視ではない。** `std.money`（`total_amount`・`unit_price`）は `std.decimal` へ一般化されて戻る。表が `std.money` を `declared-convention`（通貨単位は列に無い）と書いていることと一致する。**単位は往復で戻らない**ので、これを「往復で意味が保存された」とは言わない。
 
 ## 8. 次に名指しする変更
 
