@@ -88,6 +88,7 @@ func (o Output) Manifest(writer string) record.Manifest {
 //   - the output must trace at least one rule, and every traced element must
 //     be that rule, so a record cannot be attached to a generation that wrote
 //     files for a different design;
+//   - the emitted files must declare the functions named by the trace;
 //   - every emitted Go file must declare package r.Target.Package, so a
 //     record cannot name a target the output was not written for.
 //
@@ -111,6 +112,9 @@ func (o Output) ManifestFor(r record.InputRecord, writer string) (record.Manifes
 		if string(trace.Element) != r.Rule.Subject.ID {
 			return record.Manifest{}, fmt.Errorf("output traces %s, but the input record names %s", trace.Element, r.Rule.Subject.ID)
 		}
+	}
+	if _, err := o.TraceLines(writer); err != nil {
+		return record.Manifest{}, err
 	}
 	for _, file := range o.Files {
 		if !strings.HasSuffix(file.Path, ".go") {

@@ -258,6 +258,125 @@ func TestBrowsePatternReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 		}
 	})
 
+	// A list can be larger than a person can read. The read keeps the first
+	// rows up to the cap and says how many it saw and did not print. The Seed
+	// above puts three orders in; this test adds 300 more, so the numbers below
+	// follow from arithmetic on the fixtures, not from the output.
+	t.Run("a list beyond the cap says how many rows were not printed", func(t *testing.T) {
+		for i := 0; i < 300; i++ {
+			if _, err := db.Exec(`insert into public.orders (order_id, customer_id, ordered_at, status, total_amount)
+				values ($1, 11, $2, 'draft', 100.00)`,
+				9000+i, "2026-01-02T00:00:00Z"); err != nil {
+				t.Fatalf("cannot add a row beyond the cap: %v", err)
+			}
+		}
+		t.Cleanup(func() {
+			if _, err := db.Exec("delete from public.orders where order_id >= 9000"); err != nil {
+				t.Errorf("cannot remove the extra rows: %v", err)
+			}
+		})
+
+		got := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", workspace,
+			"-application", "order_entry",
+			"-pattern", "order_entry.recent_orders",
+			"-environment", "development",
+			"-input", "from=2026-01-01T00:00:00Z",
+			"-format", "json",
+		)
+		if got.code != 0 {
+			t.Fatalf("browse read failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+		}
+		var report struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				RowsRead    int `json:"rowsRead"`
+				RowsPrinted int `json:"rowsPrinted"`
+				RowsOmitted int `json:"rowsOmitted"`
+				RowLimit    int `json:"rowLimit"`
+				Rows        []struct {
+					Key string `json:"key"`
+				} `json:"rows"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &report); err != nil {
+			t.Fatalf("invalid CLI JSON: %v (%s)", err, got.stdout)
+		}
+		// 3 seeded orders + 300 added = 303 read; the default cap is 200.
+		if report.Result.RowsRead != 303 {
+			t.Fatalf("rowsRead=%d, the Seed plus the added rows is 303", report.Result.RowsRead)
+		}
+		if report.Result.RowLimit != 200 {
+			t.Fatalf("rowLimit=%d, the documented default is 200", report.Result.RowLimit)
+		}
+		if report.Result.RowsPrinted != 200 || len(report.Result.Rows) != 200 {
+			t.Fatalf("rowsPrinted=%d rows=%d, want 200", report.Result.RowsPrinted, len(report.Result.Rows))
+		}
+		if report.Result.RowsOmitted != 103 {
+			t.Fatalf("rowsOmitted=%d, 303 read minus 200 printed is 103", report.Result.RowsOmitted)
+		}
+		// The kept rows are the first rows of the Query's own order, not an
+		// arbitrary subset: the newest order is 1001 and the oldest 1003.
+		if report.Result.Rows[0].Key != "1001" {
+			t.Fatalf("the first kept row is %q, want 1001 (the newest order)", report.Result.Rows[0].Key)
+		}
+
+		// The page must say the same thing, before the table.
+		page := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", workspace,
+			"-application", "order_entry",
+			"-pattern", "order_entry.recent_orders",
+			"-environment", "development",
+			"-input", "from=2026-01-01T00:00:00Z",
+			"-format", "html",
+		)
+		if page.code != 0 {
+			t.Fatalf("HTML render failed: code=%d stderr=%s", page.code, page.stderr)
+		}
+		for _, want := range []string{
+			`id="rows-omitted"`,
+			"103 of 303 rows are not printed",
+			"this page keeps 200 rows (limit 200)",
+		} {
+			if !strings.Contains(page.stdout, want) {
+				t.Fatalf("the page does not contain %q", want)
+			}
+		}
+		if strings.Index(page.stdout, `id="rows-omitted"`) > strings.Index(page.stdout, "<table>") {
+			t.Fatal("the omission notice comes after the table")
+		}
+
+		// Asking for every row keeps them all and prints no notice.
+		all := runCLIProcessWithStreams(t, binary,
+			"view", "-workspace", workspace,
+			"-application", "order_entry",
+			"-pattern", "order_entry.recent_orders",
+			"-environment", "development",
+			"-input", "from=2026-01-01T00:00:00Z",
+			"-row-limit", "0",
+			"-format", "json",
+		)
+		if all.code != 0 {
+			t.Fatalf("browse read with -row-limit 0 failed: code=%d stderr=%s", all.code, all.stderr)
+		}
+		var unlimited struct {
+			Result struct {
+				RowsRead    int `json:"rowsRead"`
+				RowsPrinted int `json:"rowsPrinted"`
+				RowsOmitted int `json:"rowsOmitted"`
+				RowLimit    int `json:"rowLimit"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(all.stdout), &unlimited); err != nil {
+			t.Fatalf("invalid CLI JSON: %v (%s)", err, all.stdout)
+		}
+		if unlimited.Result.RowLimit != 0 || unlimited.Result.RowsPrinted != 303 || unlimited.Result.RowsOmitted != 0 {
+			t.Fatalf("-row-limit 0 kept %d of %d rows with limit %d and %d omitted",
+				unlimited.Result.RowsPrinted, unlimited.Result.RowsRead,
+				unlimited.Result.RowLimit, unlimited.Result.RowsOmitted)
+		}
+	})
+
 	// Refusals must happen before the database is touched where they can, and
 	// must never be reported as an empty successful list.
 	t.Run("undeclared and missing inputs are refused", func(t *testing.T) {

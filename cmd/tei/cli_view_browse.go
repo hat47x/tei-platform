@@ -54,6 +54,20 @@ type browseRead struct {
 	// rule about every row of a relation over a page of rows would answer
 	// about the page.
 	NotAsked map[string]string `json:"notAsked,omitempty"`
+	// RowsRead is how many rows the Query returned. It is the number the
+	// provider handed back on this one read, not the relation's row count.
+	RowsRead int `json:"rowsRead"`
+	// RowsPrinted is how many of those rows this report kept. RowsRead minus
+	// RowsPrinted is how many were seen and not printed.
+	RowsPrinted int `json:"rowsPrinted"`
+	// RowLimit is the cap that was in force, or 0 when the caller asked to
+	// keep every row. It is reported so that "printed == read" can be read
+	// against the cap that produced it.
+	RowLimit int `json:"rowLimit"`
+	// RowsOmitted is RowsRead - RowsPrinted. It exists as its own number so a
+	// reader does not have to subtract, and so a zero is a positive statement
+	// ("nothing was omitted") rather than a missing field.
+	RowsOmitted int `json:"rowsOmitted"`
 }
 
 // readBrowseRows runs one browse Pattern's Application Query against the
@@ -73,8 +87,12 @@ func readBrowseRows(
 	world ir.World,
 	appID, patternID, envID core.CanonicalID,
 	inputs map[string]string,
+	rowLimit int,
 	selections []validationeval.ImplementationSelection,
 ) (browseRead, error) {
+	if rowLimit < 0 {
+		return browseRead{}, fmt.Errorf("%w: -row-limit must not be negative", errViewEnvironmentInput)
+	}
 	resolver := driver.NewResolver(world)
 	resolved, err := resolver.ResolvePattern(appID, patternID)
 	if err != nil {
@@ -170,10 +188,13 @@ func readBrowseRows(
 		KeyAttributes: keyAttributes,
 		Coverage:      string(validationeval.CoveragePartial),
 		CoverageWhy:   "a browse Query may restrict or limit the rows it returns; this read does not compare the Query's SQL with the relation storage, so it does not claim every row",
-		Rows:          make([]destinationRow, 0, len(rows)),
+		Rows:          make([]destinationRow, 0, browsePrintedCapacity(rowLimit, len(rows))),
 		PerRow:        map[string]map[string]string{},
+		RowsRead:      len(rows),
+		RowLimit:      rowLimit,
 	}
 	ids := make([]string, 0, len(rows))
+	printed := 0
 	for _, row := range rows {
 		key, err := environmentRowKeyValue(row.Attributes, keyAttributes)
 		if err != nil {
@@ -183,7 +204,16 @@ func readBrowseRows(
 			return browseRead{}, fmt.Errorf("the browse Query returned two rows with the key %s", key)
 		}
 		ids = append(ids, key)
+		// The answer maps need an entry for every observed row: a rule is
+		// decided per row, and dropping a row here would silently drop its
+		// answers from the count the rule path is about to check.
 		result.PerRow[key] = map[string]string{}
+		// Only the rows within the cap are kept for the report. A row beyond
+		// it was read and is counted, never reprinted.
+		if rowLimit > 0 && printed >= rowLimit {
+			continue
+		}
+		printed++
 		item := destinationRow{Key: key, Fields: map[string]destinationField{}}
 		for _, attribute := range resolved.Data.Attributes {
 			value, held := row.Attributes[attribute.ID]
@@ -198,6 +228,11 @@ func readBrowseRows(
 			item.Fields[string(attribute.ID)] = field
 		}
 		result.Rows = append(result.Rows, item)
+	}
+	result.RowsPrinted = len(result.Rows)
+	result.RowsOmitted = result.RowsRead - result.RowsPrinted
+	if result.RowsOmitted < 0 {
+		return browseRead{}, fmt.Errorf("the browse read printed more rows than it read")
 	}
 	for _, rule := range rules {
 		// A rule is asked only when it speaks about the rows this read
@@ -331,6 +366,17 @@ func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[strin
 		values[name] = value
 	}
 	return values, nil
+}
+
+// browsePrintedCapacity is how much room the report reserves for the rows it
+// keeps. It never reserves more than was read, so a small list does not
+// allocate as if it were the cap, and a list beyond the cap does not allocate
+// as if every row were going to be kept.
+func browsePrintedCapacity(rowLimit, rowsRead int) int {
+	if rowLimit <= 0 || rowLimit > rowsRead {
+		return rowsRead
+	}
+	return rowLimit
 }
 
 // browseDecimalText is a plain decimal: an optional sign, digits and an
