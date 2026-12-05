@@ -7,7 +7,7 @@
 
 ## なぜEvidenceではなく選択変更か
 
-既存 `tools/reference-shared-acceptance/candidate.go` の意味fingerprintは
+既存 `tools/sharedacceptance/candidate.go` の意味fingerprintは
 `baseModelRevision` と `delta` に由来する。
 `Evidence`、`Origin`、`Intent` はそのfingerprintを変えない。
 外部業務知識を案件で採用する対象（論理Scope、型付きNamespace ID、Alias、
