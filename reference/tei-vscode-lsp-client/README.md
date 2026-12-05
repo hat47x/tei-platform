@@ -46,18 +46,23 @@ code --extensionDevelopmentPath=<このディレクトリ> <Workspace>/semantic/
 
 三つの検査を、実在のエディタに対して実行します。
 
-### その1：エディタが持つ診断を、エディタ自身に聞く（`run-in-editor.mjs`）
+### その1：エディタが持つ診断と、定義への移動を、エディタ自身に聞く（`run-in-editor.mjs`）
 
-`@vscode/test-electron` で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、`vscode.languages.getDiagnostics` でエディタが実際に保持している診断を読みます。これがE1の中心です。
+`@vscode/test-electron` で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、エディタのAPIで**実際に保持しているもの**を読みます。E1の中心です。
 
 ```text
-E1-EDITOR-INFO extensionFound=true folders=...\ws languageId=tei serverPath=...\tei-lsp.exe workspace=...\ws
-E1-EDITOR-INFO activated the extension explicitly
-E1-EDITOR-PASS diagnostics=1 code=PARSE_ERROR range=5:0-5:8
-E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published
+E1-EDITOR-INFO extensionFound=true active=true folders=...\editor languageId=tei serverPath=...\tei-lsp.exe
+E1-EDITOR-PASS diagnostics=1 code=RULE_PHYSICAL_ENFORCEMENT_UNDECLARED range=6:11-6:47
+E1-EDITOR-PASS definition=...\reference\workspace\semantic\sales\order.tei:6:5-6:10
+E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published, and navigation through the editor reaches the declaration
 ```
 
-`diagnostics=1 code=PARSE_ERROR` は、**TEIサーバが返した診断が、実エディタの診断コレクションに入っている**という意味です。「サーバが答えた」でも「拡張が起動した」でもなく、**エディタが保持している**ことを、エディタのAPIで確かめています。入力には意図的なパースエラーを入れてあり、診断0件では通りません。
+二つの経路を、**別々**に確かめています。
+
+- **診断**：`vscode.languages.getDiagnostics` が返す配列を読む。TEIサーバが返した診断が**実エディタの診断コレクションに入っている**ことを意味する。「サーバが答えた」（stdio）でも「拡張が起動した」（ログ）でもなく、エディタが保持している。
+- **定義への移動**：`vscode.commands.executeCommand("vscode.executeDefinitionProvider", uri, position)` を呼ぶ。これは利用者が「定義へ移動」を押した時と同じ道を通る。返ってきた `Location` が `sales.order` の宣言位置を指すことを確かめる。
+
+対象はリポジトリ自身の `reference/workspace`（読み取り専用。**この検査はそこに何も書かない**）。診断は `RULE_PHYSICAL_ENFORCEMENT_UNDECLARED`（既知のwarning）、定義は `semantic/sales/order.tei` の `sales.order` 宣言。
 
 ### その2：拡張がエディタ内で**起動する**（`e1_activation_check.py`）
 
@@ -89,6 +94,7 @@ server exit: 0 | initialize answered: True | diagnostics: 1
 
 ## 確かめていないこと
 
+- **references・documentSymbol・補完を実エディタで読むこと**。定義への移動は実エディタ経由で確認済みだが、残る三つの能力はサーバ単体の試験までである。
 - **人間の目にどう見えるか（下線の色・余白・折返し）**。診断がエディタの診断コレクションに入ったことはエディタのAPIで確かめたが、**スクリーンショットで描画を確認したわけではない**。描画の良し悪しは別の受入である。
 - **段階E2（改名・Code Action・未保存バッファの診断）**。このクライアントは読み取り専用で、サーバも書込みを持ちません。
 - **UTF-16でしか話せないクライアントとの整合**。サーバは `positionEncoding: "utf-8"` を宣言します。宣言を尊重しないクライアントでは非ASCII行で位置がずれ、その場合は未検証です。
