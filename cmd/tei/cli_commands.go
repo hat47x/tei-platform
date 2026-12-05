@@ -545,6 +545,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"deployment-start-recovery":  {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
 	"desired-schema":             {"database", "format", "provider"},
 	"external-contract":          {"document", "out"},
+	"event-envelope":             {"application", "out", "workspace"},
 	"grants":                     {"application", "grants-out", "workspace"},
 	"index":                      {},
 	"integration-surface":        {"application", "out", "workspace"},
