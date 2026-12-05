@@ -19,7 +19,7 @@ const okfMinimalConcept = "---\ntype: Note\n---\n\nbody\n"
 func runOKFBundle(t *testing.T, root, concept, expectedRevision, workspacePath, worldPath string, maxFile int64) (map[string]any, int, string) {
 	t.Helper()
 	var out bytes.Buffer
-	code, err := okfBundleJSON(&out, root, concept, expectedRevision, workspacePath, worldPath, maxFile, 0, 0, 0)
+	code, err := okfBundleJSON(&out, root, concept, expectedRevision, workspacePath, worldPath, maxFile, 0, 0, false, 0)
 	if err != nil {
 		t.Fatalf("okfBundleJSON: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestOKFBundleCLIArgumentErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			code, err := okfBundleJSON(&out, tc.root, tc.concept, tc.rev, "", tc.world, 0, 0, 0, tc.extra)
+			code, err := okfBundleJSON(&out, tc.root, tc.concept, tc.rev, "", tc.world, 0, 0, 0, false, tc.extra)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -344,7 +344,7 @@ func TestOKFBundleIsAdvertised(t *testing.T) {
 	if len(record.WriteFlags) != 0 {
 		t.Fatalf("writeFlags = %v, want none", record.WriteFlags)
 	}
-	if got := selectedReadOnlyFlagAllowlist["okf-bundle"]; len(got) != 7 {
+	if got := selectedReadOnlyFlagAllowlist["okf-bundle"]; len(got) != 8 {
 		t.Fatalf("accepted flags = %v", got)
 	}
 }

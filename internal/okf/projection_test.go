@@ -1,0 +1,269 @@
+package okf
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// These tests derive their expectations by hand from the text of
+// testdata/okf-k1-v02 and from OKF v0.2 (e.g. section 5.3: a verifier that is not
+// "human:" gives "machine-confirmed"). They do not read any expected-output file and
+// are not an independent oracle for the Reader; they check the Projection rules.
+
+func lossesOf(p Projection, conceptID string) []string {
+	var out []string
+	for _, l := range p.Losses {
+		if l.ConceptID == conceptID {
+			out = append(out, l.Information)
+		}
+	}
+	return out
+}
+
+func hasLoss(p Projection, conceptID, fragment string) bool {
+	for _, info := range lossesOf(p, conceptID) {
+		if strings.Contains(info, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+// Fixture, by hand: 3 concepts -> 3 subjects; data/order has one source
+// (id synthetic-order-population) -> 1 source; functions/submit and business/submit
+// each link ../data/order.md -> 2 relations; no runtime/executor/attester -> 0
+// computation. Total 6.
+func TestProjectFixtureCandidates(t *testing.T) {
+	p := Project(readFixture(t))
+	want := []string{
+		"candidate:business/submit->data/order",
+		"candidate:business/submit",
+		"candidate:data/order",
+		"candidate:data/order#synthetic-order-population",
+		"candidate:functions/submit->data/order",
+		"candidate:functions/submit",
+	}
+	var got []string
+	for _, c := range p.Candidates {
+		got = append(got, c.ProposedID)
+		if c.Admission != "candidate" || len(c.RequiresReview) == 0 || c.Basis == "" || c.Source.Digest == "" {
+			t.Errorf("candidate %s is not a fully qualified proposal: %+v", c.ProposedID, c)
+		}
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("candidates:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if p.Admission != "candidate" || p.Profile != ProjectionProfile || len(p.NotProposed) == 0 {
+		t.Fatalf("projection head = %+v", p)
+	}
+	if !p.Completeness.Complete || !p.CandidateSetComplete || p.Revision.Scope != "complete" {
+		t.Fatalf("fixture projection must be complete: %+v", p.Completeness)
+	}
+}
+
+// Losses by hand: prose x3; status draft x3; source metadata (title) on data/order;
+// verified event + machine-confirmed tier on functions/submit; unknown key
+// x-tei-experiment on business/submit; one bundle-level index loss. 3+3+1+2+1+1 = 11.
+// (The old PR counted 10: it had no source-metadata loss.)
+func TestProjectFixtureLosses(t *testing.T) {
+	p := Project(readFixture(t))
+	if len(p.Losses) != 11 {
+		t.Fatalf("losses = %d, want 11: %+v", len(p.Losses), p.Losses)
+	}
+	for _, id := range []string{"business/submit", "data/order", "functions/submit"} {
+		if !hasLoss(p, id, "body prose") || !hasLoss(p, id, "lifecycle status draft") {
+			t.Errorf("%s lacks prose or status loss: %v", id, lossesOf(p, id))
+		}
+	}
+	checks := map[string]string{
+		"data/order":       "source metadata",
+		"functions/submit": "OKF trust tier machine-confirmed",
+		"business/submit":  "x-tei-experiment",
+	}
+	for id, fragment := range checks {
+		if !hasLoss(p, id, fragment) {
+			t.Errorf("%s lacks loss %q: %v", id, fragment, lossesOf(p, id))
+		}
+	}
+	if !hasLoss(p, "functions/submit", "verification events (1)") || !hasLoss(p, "", "index structure") {
+		t.Fatal("missing verification or bundle-level loss")
+	}
+	for _, l := range p.Losses {
+		if l.Reason == "" || l.ReturnTo == "" {
+			t.Errorf("loss %q lacks reason or return path", l.Information)
+		}
+	}
+}
+
+// A partial read (big.md exceeds MaxFileBytes) must stay visibly partial in
+// the projection and explain, in the Loss manifest, what was not reached.
+func TestProjectPartialReadStaysPartial(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"a.md":   "---\ntype: Note\n---\n\nbody\n",
+		"big.md": "---\ntype: Note\n---\n\n" + strings.Repeat("x", 400),
+	})
+	bundle, err := Read(dir, Options{MaxFileBytes: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Completeness.Complete {
+		t.Fatal("setup: read must be incomplete")
+	}
+	p := Project(bundle)
+	if p.Completeness.Complete || p.CandidateSetComplete || p.Revision.Scope != "partial" {
+		t.Fatalf("projection must be partial: %+v scope=%s", p.Completeness, p.Revision.Scope)
+	}
+	if !hasCode(p.Completeness.Reasons, CodeFileTooLarge) {
+		t.Fatalf("reasons = %v", codes(p.Completeness.Reasons))
+	}
+	if !strings.Contains(p.Note, "incomplete") {
+		t.Fatalf("note = %q", p.Note)
+	}
+	if len(p.Candidates) != 1 || p.Candidates[0].ProposedID != "candidate:a" {
+		t.Fatalf("candidates = %+v, want only the file that was read", p.Candidates)
+	}
+	found := false
+	for _, l := range p.Losses {
+		if strings.Contains(l.Information, CodeFileTooLarge) && strings.Contains(l.Reason, "incomplete") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("losses must name the unread file: %+v", p.Losses)
+	}
+}
+
+// The root path the caller typed must not appear anywhere in the serialized
+// projection (relative or absolute), and the type has no root field.
+func TestProjectNeverCarriesTheRootPath(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"a.md": "---\ntype: Note\n---\n\nbody\n"})
+	bundle, err := Read(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(Project(bundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, needle := range []string{dir, strings.ReplaceAll(dir, "\\", "/"), strings.ReplaceAll(dir, "\\", "\\\\")} {
+		if strings.Contains(text, needle) {
+			t.Fatalf("projection contains the root path %q", needle)
+		}
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := fields["root"]; present {
+		t.Fatal("projection must not have a root field")
+	}
+}
+
+// A link becomes a relation only when it resolves to a concept; the rest are counted
+// in the Loss manifest instead of being dropped silently.
+func TestProjectUnresolvedAndExternalLinksAreLosses(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"a.md": "---\ntype: Note\n---\n\n[b](b.md) [gone](missing.md) [web](https://example.invalid/x)\n",
+		"b.md": "---\ntype: Note\n---\n\nbody\n",
+	})
+	bundle, err := Read(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Project(bundle)
+	relations := 0
+	for _, c := range p.Candidates {
+		if c.Kind == CandidateRelation {
+			relations++
+			if c.Source.Target != "b.md" {
+				t.Fatalf("unexpected relation target %q", c.Source.Target)
+			}
+		}
+	}
+	if relations != 1 {
+		t.Fatalf("relations = %d, want 1", relations)
+	}
+	if !hasLoss(p, "a", "body links not projected (2)") {
+		t.Fatalf("losses = %v", lossesOf(p, "a"))
+	}
+}
+
+// Computation: only the declared runtime is proposed; executor/attester/computation
+// declarations are reported as not opened. Nothing executes (Project takes no root).
+func TestProjectAttestedComputationKeepsDeclarationsUnopened(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"c.md": "---\ntype: Attested Computation\ntitle: Revenue\nruntime: python\n" +
+			"parameters:\n  - { name: year, type: integer, required: true }\n" +
+			"executor:\n  resource: run.md\n  receipt: [job_id]\n" +
+			"attester:\n  resource: att.md\n---\n\n# Computation\n\n    SELECT 1\n",
+		"run.md": "---\ntype: Skill\n---\n\nrun\n",
+		"att.md": "---\ntype: Attester\n---\n\ncheck\n",
+	})
+	bundle, err := Read(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Project(bundle)
+	n := 0
+	for _, c := range p.Candidates {
+		if c.Kind == CandidateComputation {
+			n++
+			if c.Source.ConceptID != "c" || !strings.Contains(c.Basis, "python") {
+				t.Fatalf("computation candidate = %+v", c)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("computation candidates = %d, want 1 (only c declares one)", n)
+	}
+	if !hasLoss(p, "c", "computation parameters and computation/executor/attester declarations") {
+		t.Fatalf("losses = %v", lossesOf(p, "c"))
+	}
+}
+
+// Trust, staleness and status are document labels and belong in Loss, not in a
+// candidate basis.
+func TestProjectLabelsAreLossesNotBasis(t *testing.T) {
+	dir := mutateFixture(t, map[string]string{
+		"data/order.md": replaceInFile(t, "data/order.md", "status: draft",
+			"status: deprecated\nverified: { by: human:someone, at: 2026-06-25T09:00:00Z }\nstale_after: 2026-01-01T00:00:00Z"),
+	})
+	p := Project(readFixture(t, dir))
+	for _, c := range p.Candidates {
+		for _, label := range []string{"human-reviewed", "deprecated", "stale"} {
+			if strings.Contains(c.Basis, label) {
+				t.Fatalf("label %q leaked into basis %q", label, c.Basis)
+			}
+		}
+	}
+	for _, fragment := range []string{"OKF trust tier human-reviewed", "staleness", "lifecycle status deprecated"} {
+		if !hasLoss(p, "data/order", fragment) {
+			t.Errorf("missing loss %q: %v", fragment, lossesOf(p, "data/order"))
+		}
+	}
+}
+
+func TestProjectIsDeterministicAndEmptyBundleHasNonNilSlices(t *testing.T) {
+	a, _ := json.Marshal(Project(readFixture(t)))
+	b, _ := json.Marshal(Project(readFixture(t)))
+	if string(a) != string(b) {
+		t.Fatal("projection of the same bytes must be identical")
+	}
+	dir := t.TempDir()
+	bundle, err := Read(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(Project(bundle))
+	for _, key := range []string{`"candidates":[]`, `"reasons":[]`} {
+		if !strings.Contains(string(raw), key) {
+			t.Errorf("empty bundle projection lacks %s: %s", key, raw)
+		}
+	}
+}
