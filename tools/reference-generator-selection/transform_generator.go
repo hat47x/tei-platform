@@ -7,6 +7,7 @@ package generatorselection
 //   - independent Expected: 手書きのfixture。このファイルは読まない。
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"go/parser"
@@ -280,12 +281,12 @@ func writeTransformDirectory(out string, writes []transformOutputFile) error {
 	return os.Rename(staged, out)
 }
 
-// VerifyTransformCandidate re-evaluates the Generator Source stored in a
-// candidate directory on the accepted Validation and requires the Target
-// artifact to be byte-identical. Select does not call it: Select only checks
-// the stored Source by digest.
+// VerifyTransformCandidate re-evaluates the recorded Generator Source against
+// the accepted Validation. The contract, evaluation input and Target artifact
+// must match the candidate's recorded bytes. Select checks the stored digests
+// and fixture results without replaying the generator.
 func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
-	contract, _, validation, _, err := loadValidationContract(workspaceDir, contractPath)
+	contract, contractRaw, validation, _, err := loadValidationContract(workspaceDir, contractPath)
 	if err != nil {
 		return err
 	}
@@ -293,26 +294,56 @@ func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
 	if _, err := readJSON(filepath.Join(dir, "candidate.json"), &manifest); err != nil {
 		return err
 	}
-	if manifest.Generation == nil || manifest.Generation.PromptPath != transformSourceFile {
-		return fmt.Errorf("candidate does not record a transform Generator Source")
+	generation := manifest.Generation
+	if manifest.Schema != CandidateSchema || manifest.Origin != TransformOrigin ||
+		generation == nil || generation.PromptPath != transformSourceFile || generation.ContextPath != transformInputFile {
+		return fmt.Errorf("candidate does not record a transform Generator Source and its evaluation input")
 	}
-	sourceRaw, err := os.ReadFile(filepath.Join(dir, transformSourceFile))
+	if err := validateGeneration(generation); err != nil {
+		return err
+	}
+	if digest(contractRaw) != generation.ContractDigest {
+		return fmt.Errorf("generation contract digest mismatch")
+	}
+	sourcePath, err := candidateSourcePath(dir, transformSourceFile)
 	if err != nil {
 		return err
 	}
-	if actual := digest(sourceRaw); actual != manifest.Generation.PromptDigest {
-		return fmt.Errorf("Generator Source digest mismatch: declared %s, actual %s", manifest.Generation.PromptDigest, actual)
-	}
-	target, _, err := evaluateValidationGenerator(sourceRaw, validation, contract.Validation.Input)
+	sourceRaw, err := os.ReadFile(sourcePath)
 	if err != nil {
 		return err
 	}
-	stored, err := os.ReadFile(filepath.Join(dir, manifest.Source))
+	if actual := digest(sourceRaw); actual != generation.PromptDigest {
+		return fmt.Errorf("Generator Source digest mismatch: declared %s, actual %s", generation.PromptDigest, actual)
+	}
+
+	target, input, err := evaluateValidationGenerator(sourceRaw, validation, contract.Validation.Input)
 	if err != nil {
 		return err
 	}
-	if string(stored) != string(target) {
-		return fmt.Errorf("candidate source does not match the Generator Source evaluation")
+	inputPath, err := candidateSourcePath(dir, transformInputFile)
+	if err != nil {
+		return err
+	}
+	storedInput, err := os.ReadFile(inputPath)
+	if err != nil {
+		return err
+	}
+	if digest(storedInput) != generation.ContextDigest || !bytes.Equal(storedInput, input) {
+		return fmt.Errorf("candidate evaluation input does not match the recorded digest and accepted Validation")
+	}
+
+	targetPath, err := candidateSourcePath(dir, manifest.Source)
+	if err != nil {
+		return err
+	}
+	stored, err := os.ReadFile(targetPath)
+	if err != nil {
+		return err
+	}
+	targetDigest := digest(stored)
+	if targetDigest != manifest.SourceDigest || targetDigest != generation.OutputDigest || !bytes.Equal(stored, target) {
+		return fmt.Errorf("candidate source does not match the recorded digests and Generator Source evaluation")
 	}
 	return nil
 }
