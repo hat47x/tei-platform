@@ -286,10 +286,39 @@ func appendIfOwned(journal Journal, record runlog.Record, results []StepResult) 
 		return fmt.Errorf("attempt %d (fence %d) no longer owns run %s: recorded attempt %d (fence %d) took it over",
 			record.Attempt, record.FenceEpoch, record.RunKey, last.Attempt, last.FenceEpoch)
 	}
+	// Mirror what each operation answered into the record, so the journal
+	// carries the answers a reader of the observation needs. The answer is
+	// what the runner said, not a proof that an effect landed; the outcome is
+	// carried through and the detail is what the runner said about it.
+	//
+	// A step that finished in an earlier attempt is reported as resolved with
+	// that as the detail, so the answers and the finished steps stay in step.
+	record.StepResults = stepResultsFrom(results)
 	if err := journal.Append(record); err != nil {
 		return err
 	}
 	return nil
+}
+
+// stepResultsFrom projects the runner's answers into the journal's form.
+//
+// The outcome is carried through unchanged: the runner's three-valued answer
+// is the same vocabulary the observation reports. An outcome the runner did
+// not say fails the whole record when it is read, because reporting a made-up
+// outcome would state something the attempt did not.
+func stepResultsFrom(results []StepResult) []runlog.StepResult {
+	if len(results) == 0 {
+		return nil
+	}
+	out := make([]runlog.StepResult, 0, len(results))
+	for _, result := range results {
+		out = append(out, runlog.StepResult{
+			Operation: result.Operation,
+			Outcome:   result.Status,
+			Detail:    result.Detail,
+		})
+	}
+	return out
 }
 
 // containsStep reports whether an operation already finished in this run.

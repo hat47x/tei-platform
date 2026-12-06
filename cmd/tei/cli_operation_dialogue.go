@@ -163,6 +163,12 @@ func renderOperationDialogueText(channel operations.DialogueChannel) string {
 				line += " (" + projection.Reason + ")"
 			}
 			fmt.Fprintf(&out, "%s\n", line)
+			// The declared reading patterns are the concrete commands a caller
+			// can paste; a placeholder name without them sent the caller to
+			// hunt through the application files.
+			for _, pattern := range projection.ViewPatterns {
+				fmt.Fprintf(&out, "        view: %s\n", pattern)
+			}
 		}
 	}
 	return out.String()

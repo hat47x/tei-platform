@@ -169,7 +169,7 @@ func (d *Dispatcher) escalate(ctx context.Context, claim *Claim, cause error) er
 	// take the issue, and before any of this the escalation did not happen at
 	// all (#7184).
 	escTTL := FallbackLeaseTTL(d.cfg)
-	if _, cErr := d.store.EscalateClaim(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, escTTL); cErr != nil {
+	if _, cErr := d.store.EscalateClaim(ctx, claim.IssueNumber, claim.Role, claim.ModelID, escRole, escModel.ID, escModel.Harness, escTTL); cErr != nil {
 		return fmt.Errorf("escalate claim failed: %w", cErr)
 	}
 	_ = d.store.UpdateState(ctx, claim.IssueNumber, "blocked")

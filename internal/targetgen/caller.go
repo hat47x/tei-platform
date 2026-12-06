@@ -50,6 +50,7 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\"encoding/json\"\n")
 	b.WriteString("\t\"fmt\"\n")
 	b.WriteString("\t\"math/big\"\n")
+	b.WriteString("\t\"net/http\"\n")
 	b.WriteString("\t\"os\"\n")
 	b.WriteString("\t\"sort\"\n")
 	b.WriteString(")\n\n")
@@ -57,8 +58,16 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("// map does not hold was not fetched; a null value is held as null.\n")
 	b.WriteString("type record map[string]*string\n\n")
 	b.WriteString("func main() {\n")
+	b.WriteString("\t// -serve runs the same evaluation as the command line, once per\n")
+	b.WriteString("\t// request. It is the development server: a caller posts one record and\n")
+	b.WriteString("\t// reads back the rules' answers, so a UI can talk to the generated\n")
+	b.WriteString("\t// application without rebuilding it.\n")
+	b.WriteString("\tif len(os.Args) == 2 && os.Args[1] == \"-serve\" {\n")
+	b.WriteString("\t\tserve()\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
 	b.WriteString("\tif len(os.Args) != 2 {\n")
-	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>\")\n")
+	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>, or app -serve\")\n")
 	b.WriteString("\t\tos.Exit(2)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\traw, err := os.ReadFile(os.Args[1])\n")
@@ -96,6 +105,47 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	}
 	b.WriteString("\treturn results\n")
 	b.WriteString("}\n\n")
+	b.WriteString(`// serve answers one POST /evaluate with the rules' answers for the record
+// in the body, and GET /healthz with a fixed line. The port is TEI_TARGET_ADDR
+// and defaults to 127.0.0.1:8099; a caller that binds another interface says so.
+//
+// A record that is not a JSON object is a 400, and a rule that cannot be
+// evaluated is not reported as satisfied: the same evaluate the command line
+// uses answers here.
+func serve() {
+	addr := os.Getenv("TEI_TARGET_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8099"
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "ok")
+	})
+	mux.HandleFunc("/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "use POST with one record as the JSON body", http.StatusMethodNotAllowed)
+			return
+		}
+		var row record
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&row); err != nil {
+			http.Error(w, "record is not a JSON object: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		encoder := json.NewEncoder(w)
+		if err := encoder.Encode(evaluate(row)); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	})
+	fmt.Fprintln(os.Stderr, "serving on", addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+`)
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
 // A value the record does not hold, or holds as null, is undecided; so is a
 // value the declared type cannot carry.
