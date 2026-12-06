@@ -81,6 +81,9 @@ go run ./cmd/tei validate -workspace reference/workspace -json
 | C1 | `inspect`／`trace`／`diff` を整理 | Canonical、Source Index、三視点の既存Projection | LLMが対象を絞り、根拠へ戻れる |
 | C2 | 変更候補と`preview` | 既存Shared Acceptance／設計Workspace | 仮説、候補、受理済みの区別 |
 | C3 | 制約付き変更と安全な業務Action | Application Driver、Permission、Runtime Authority | stale revision拒否、権限拒否、外部作用の再実行防止 |
+| C4（生成） | `target` でWorkspaceの規則をGoのアプリへ下げ、`-build` で依存閉包を記録する | Target Generator、goemit、inputrecord、buildclosure、publish（[#7260](https://github.com/hat47x/tei-platform/pull/7260)、[#7241](https://github.com/hat47x/tei-platform/pull/7241)） | 入力記録が読んだものを名指す、差分が前回世代を説明する、人手編集を置換の同意なしに上書きしない |
+| C5（移行） | `plan-migration` の計画を `migration-apply` で実PostgreSQLへ適用する | `migration.Plan`／`ApplyPostgresWithFreshObservation`、postgres.Provider（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | -confirm と計画の database が一致する、適用直前の再観測が計画の文と一致しなければ一文も実行しない、DROPを含む計画は明示同意が要る |
+| C6（実行） | 生成アプリを `-serve` で開発サーバとして起動し、1レコードずつHTTPで問い合わせる | targetgenの呼出側、`net/http`（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | コマンドラインと同じ `evaluate` が答える、値なしはundecidedに留まる、公開interfaceへ出す想定でないことを結果が言う |
 | W0（設計） | Web APIと画面のAdapter契約 | Web構成キット、Authentication、Driver | CLI固有のargv／exitを持ち込まない |
 | D0（設計） | デスクトップIPC／ローカルWorkspace入口 | Wails/WebView候補、Go service | Host権限と業務権限を混同しない |
 
@@ -261,3 +264,20 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 [統合設計](STUDIO_CLI_BACKEND_PROCESS_DISTRIBUTION_UPDATE_2026-11.md)で、DesktopのWails親→ローカル子BackendのIPCを将来候補として、CLIでも同じWails非依存Backendの自己子起動を第一候補として比較する。CLIのversion/help/更新・復旧入口に子Server・ネットワーク・Pluginの正常起動を強制しない。Remote CLIは接続先を明示し、Server側のPlugin選択・実行資格を使用する。CLI本体のWails依存、暗黙のRemote→Local fallback、第二Resolverは採らない。
 
 **採用境界**：現在のDesktop P0は同一Process方式Aを基準とする。本項は実装前の比較計画であり、ADR-0048のローカルCLIプロセス内既定を変更しない。短命子Backend／直接呼出し／再利用Sessionを同一Fixtureで比較し、実測とOwner判断を経て必要な場合にADRを更新する。初回の検証は既存#1158/#3419〜#3421とStudio #1824に引き渡し、Stage1→Stage2セルフビルドを遅らせない。
+
+## 13. 移行の表し方を一つにする（2026-12-06、#7154）
+
+移行を表す経路が三つあった。**どれが正本か**を決め、他の二つをその投影として扱う。
+
+| 経路 | 何を出すか | 位置づけ |
+| --- | --- | --- |
+| `desired-schema -format sql` | 空の観測との差分から CREATE 文 | **初回作成の投影**。適用はしない。0→1 の一方向だけを扱うので「移行」ではない |
+| `plan-migration` | 実DBの観測との差分から migration Definition（JSON） | **正本**。差分・fingerprint・段・文を持つ。`-actual` の観測に基づく |
+| Source に宣言した移行 | `migration-fingerprint`／`database-reconcile` が読む | **宣言された意図の正本**。計画はこの意図と実DBの観測から作る |
+
+`migration-apply` が実行するのは `plan-migration` の Definition だけである。`desired-schema` の SQL を直接流す経路は初回作成に限り、適用の経路ではない。手順書の `psql` へ流す記述は初回作成の説明として読む。
+
+**適用の一経路。** `migration.ApplyPostgresWithFreshObservation` が適用直前の再観測を行い、観測を踏まえた描画が計画の文と一致することを要求する。`migration-apply` はこの検査を緩めない。**適用の経路を増やすときは、この検査を通すこと**を条件にする。
+
+**未解決。** 三つの経路が同じ差分区間を別々に計算している事実は残る。一本化には、初回作成を `plan-migration` の特殊形として表すか、`desired-schema` を「観測が空であることを要求する plan」へ寄せるかの判断が要る。この節は**どれが正本か**を決めただけで、計算の重複は解いていない。
+
