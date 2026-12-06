@@ -78,6 +78,8 @@
 
 24. **イベントが運ぶものは、hookの宣言から読める。ただし配信の作法は読めない。** `tei event-envelope` が、アプリケーションのPatternが宣言するhookを、**どのPatternが・どの段階に・何を運ぶか（`produces`）・どの能力を介すか（`uses`）・何を読み decides するか（`reads`）・失敗をどう扱うか**として投影する（`TestEventEnvelopeNamesWhatEachHookProduces`）。**hookが出力先を宣言しないので、channel・宛先・本文形式・配信確認は導出せず`not-derived`とする**（`TestEventEnvelopeInventsNoTransport`）。**`produces`の無いhookはイベントとして数えず、`hooksWithoutOutput`に置く**——動くと宣言されているが、何を運ぶかは宣言が語っていない（`TestEventEnvelopeTellsAHookWithoutOutputFromAnEvent`）。**宣言にない能力を`uses`するhookは、落とさず`unresolved`として名指す**（`TestEventEnvelopeReportsUnresolvableDeclarations`）。出荷済みの例（`examples/xtea-lowcode`）のhookを実測で固定している（`TestXteaLowcodeHookIsReadAsAnEvent`）。**宣言されたイベントは配信されたMessageではない。** この投影は発行も購読もしない。
 
+25. **データがどこに在るかは、宣言から読める。ただし、いま選ばれているProviderは読めない。** `tei data-linkage` が、アプリケーションの`database`別名がどのDataに届くかを、**別名・アクセス mode・対象Database・Data・表・必要contract・contractの被覆・契約が書込みを宣言する範囲**として投影する（`TestDataLinkageNamesWhereEachDataLives`）。**別名は、その別名が必要とするcontractが被覆するDataにだけ届く。** Databaseが持つ全Dataを並べれば、読取り専用の別名が持たない権限を読めることになる（`TestDataLinkageApplicationFilterNarrowsTheAnswer` と合成Worldの被覆検査）。**contractが書込みを宣言するのはData一件か属性一件かで意味が違う。** 両方をそのまま持ち、どちらを宣言したかを見せる（`TestDataLinkageNamesWhereEachDataLives`）。**満たされない必要contractは、別名が何にも届かない場合でも別名の位置で名指す**（`TestDataLinkageNamesAnUnmetContractRequirement`）。**どの別名も格納しないDataは`unlinkedData`に置き、落とさない**（`TestDataLinkageNamesDataNoAliasStores`）。**選ばれているProvider・host・到達性は`not-derived`とする。** 宣言は格納先を述べるが、いま選ばれているProviderも、DBが到達可能であることも述べていない（`TestDataLinkageInventsNoProvider`）。
+
 ## 4. 保証できない範囲（未対応条件）
 
 以下は「実装が無い」ではなく、**現行の宣言・導出・契約が表現していない**ため、この経路では主張しない条件である。IDは参照実装のREADMEと対応する。
@@ -99,6 +101,7 @@
 | U14 | 外部システムとの接続の作法 | `tei integration-surface`が宣言済み`effect-rule`を接続の一覧へ投影し、トリガ能力・段階・効果・委譲先・失敗時の扱いを返す（§3.22）。**宛先・本文形式・認証・再試行・冪等キー・配信確認は`not-derived`**（`TestIntegrationSurfaceInventsNoConnectionBehaviour`） | 接続の**意図**は宣言から読める。**実際に誰へ送るか、どう認証するか、失敗したとき何を再送してよいか、相手が受け取ったかを、この投影から何も導けない** | 宛先と作法をどの宣言へ載せるか（effect ruleの拡張か、別のProvider契約か）を決める。イベントの受信側（Webhook）と送信側（outbox）は別の受入として測る |
 | U15 | 外部API仕様の取り込み | `tei external-contract`が外部OpenAPI文書を読み、経路・動詞・パラメータ・状態コードごとのスキーマ名・認証方式を返す（§3.23）。読めない欄は`unresolved`に理由つきで並べる | **仕様の読み取りはできた。意味の受理・Provider選択・実呼出し・応答の検証はいずれも別の問いで、この投影から何も導けない。** 文書のスキーマとTEIの意味型を対応づける規則も未決 | OpenAPIのスキーマをTEIのFunction/Capabilityへどう写すかを決める（G68の次段）。その後に一要求・一応答の契約例と独立Expectedを照合する |
 | U16 | イベント連携の作法 | `tei event-envelope`が宣言済みhookを投影し、トリガPattern・段階・運ぶもの・使う能力・読むもの・失敗時を返す（§3.24）。channel・宛先・本文形式・配信確認は`not-derived` | **イベントが運ぶものは宣言から読める。** **誰がこのイベントを購読し、どのchannelで、どのcredentialで、再送してもよいか、相手が受け取ったかを、この投影から何も導けない** | 購読の宣言と配信確認の契約をどこへ置くかを決める。送信側（outbox）と受信側（Webhook）は別の受入として測る |
+| U17 | データ連携の作法 | `tei data-linkage`が、アプリの`database`別名からData・表・contract・書込み宣言までを投影する（§3.25）。別名の被覆はcontractから読み、読取り専用の別名に権限を広げない | **Dataがどこに在るかは宣言から読める。** **いま選ばれているProvider・host・到達性・実読取り結果を、この投影からは何も導けない** | Provider選択と到達性の宣言をどこへ置くかを決める。実接続と実読取りは別の受入として測る |
 | U12 | 内容が変わった再送 | OperationIDは**一つのリクエスト**を識別する。同じIDで内容を変えると`conflict`になり、ヘッダ・明細は変わらない。元の内容は引き続き`replayed`になる（`TestAggregateOperationIDCannotBeReusedForChangedContent`） | 内容が変わった再送は**新しいOperationID**を要する。IDを再利用して別内容を適用する経路は無い | 内容由来のID生成を参照実装から標準の規約へ昇格するか |
 
 **これらを「未実装」と混同しない。** U2・U3・U5 は、正しい実装を足しても宣言・契約の意味が変わらない限り保証へ進めない。
@@ -146,5 +149,6 @@
 12. **U14**: 外部システムとの接続の作法をどこへ載せるかを決める。`tei integration-surface`は`effect-rule`から接続の**意図**（トリガ能力・段階・効果・委譲先）を読めるが、宛先・本文形式・認証・再試行・冪等キー・配信確認は宣言が無いため`not-derived`である。**次は、これらを`effect-rule`の拡張として持つのか、別のProvider契約（送信先・受信確認の契約）として持つのかを決め、載るまで`not-derived`を維持する。** 送信側（outbox）と受信側（Webhook）は、その後に別々の受入として測る。
 13. **U15**: 外部API仕様のスキーマを、TEIのどの意味へ写すかを決める。`tei external-contract`は外部OpenAPI文書の経路・動詞・パラメータ・スキーマ名・認証方式まで読めるが、**外部のスキーマとTEIの意味型の対応は未決**であり、読めたことを受理にも実接続にも昇格させない。次は、一つの外部Operationを一つのTEI Capabilityへ写す最小の対応を決め、契約例と独立Expectedで照合する。実HTTPの送信と応答の検証は、その後に別の受入として測る。
 14. **U16**: イベント連携の作法をどこへ載せるかを決める。`tei event-envelope`はhookの宣言から「何が運ぶか・どの能力を使うか」を読めるが、購読先・channel・credential・再試行・配信確認は宣言が無いため`not-derived`である。**次は、購読の宣言と配信確認の契約をどこへ置くか（hookの拡張か、別のProvider契約か）を決め、載るまで`not-derived`を維持する。** 送信側（outbox）と受信側（Webhook）は、その後に別々の受入として測る。
+15. **U17**: データ連携の作法をどこへ載せるかを決める。`tei data-linkage`は宣言から「どのDataがどの表・contractに結ばれるか」を読めるが、選ばれているProvider・host・到達性は宣言が無いため`not-derived`である。**次は、Provider選択と到達性の宣言をどこへ置くか（Database宣言の拡張か、別のProvider契約か）を決め、載るまで`not-derived`を維持する。** 実接続と実読取りは、その後に別々の受入として測る。
 
 補足（2026-11-29の追加観測）: U4の既定分離水準での同時更新、および同一トランザクション内の確定記録失敗による全ロールバックは観測済みである（§2の6・7）。**未実測のまま残るのは、他の分離水準、途中切断、3接続以上、読取りスナップショットとの整合**である。
