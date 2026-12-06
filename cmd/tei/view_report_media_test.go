@@ -184,13 +184,17 @@ func TestViewPDFBookAddsACoverAndContents(t *testing.T) {
 		t.Fatalf("stdout is not a PDF: %q", string(stdout[:minInt(len(stdout), 40)]))
 	}
 	// Count the stream ends, not the stream starts: "endstream" contains
-	// "stream", so counting the start token counts every page twice.
+	// "stream", so counting the start token counts every page twice. The book
+	// is cover + contents + body + colophon.
 	pages := strings.Count(string(stdout), "\nendstream")
-	if pages != 3 {
-		t.Fatalf("pages = %d, want cover + contents + body", pages)
+	if pages != 4 {
+		t.Fatalf("pages = %d, want cover + contents + body + colophon", pages)
 	}
 	if !strings.Contains(string(stdout), "Contents") || !strings.Contains(string(stdout), "List") {
 		t.Fatal("the book build has no contents page naming the sections")
+	}
+	if !strings.Contains(string(stdout), "Colophon") || !strings.Contains(string(stdout), "rendered from meaning") {
+		t.Fatal("the book build has no colophon naming the meaning it was rendered from")
 	}
 }
 
