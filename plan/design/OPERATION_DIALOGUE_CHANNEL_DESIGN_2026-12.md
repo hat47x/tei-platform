@@ -422,6 +422,7 @@ roster アプリケーションは command pattern を1件も宣言していな�
 | `TestDialogueChannelNamesTheSameThingOnEveryChannel` | 5つの入口の固定順、CLI名に能力ID、API名が操作ID、自然言語と音声が`derived` |
 | `TestDialogueChannelNamesAnUnboundWriteAsAGap` | 束縛能力の無い書込みで、実行を伴う四入口が`unsupported`と理由を返し、`gui-form`は`derived`のままであること |
 | `TestTheCLIProjectionDoesNotRequireACapabilityForARead` | **読み取りは能力なしで`derived`**（`tei view`はpatternを直接解決する）、束縛の無い書込みは`unsupported`のままであること |
+| `TestTheCLIProjectionDemandsACommandPatternForAWrite` | **束縛された能力に command pattern が無い書込みは`unsupported`**（`view -command`は能力をpatternを通じて走らせる）。走らないコマンドを発行させない |
 | `TestDialogueChannelCarriesTheCapabilityParameterNames` / `...OmitsTheParameterMapWhenNamesAgree` | 名前が食い違う組だけを対応表に載せ、一致する組は省くこと |
 | `TestDialogueChannelStatesAVoiceGapForADetailSet` | 明細集合を持つ一括保存で、音声が`unsupported`、自然言語が`deferredSlots`に明細を挙げること |
 | `TestDialogueChannelIsDeterministic` / `...RejectsAnUnknownOperation` | 決定性と、未知の操作を空の答えにしないこと |
