@@ -384,6 +384,12 @@ func main() {
 	var dialogueAnswers inputFlag
 	fs.Var(&dialogueAnswers, "dialogue-answer", "operation-dialogue-session: a slot answer as name=value; repeatable")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
+	// plan-migration writes one JSON document, which migration-apply reads.
+	// Without a path the plan exists only on stdout, so the shell that
+	// redirects it decides the encoding: on Windows, PowerShell's ">" writes
+	// UTF-16LE and migration-apply cannot read the plan back. The flag lets
+	// the producer control the bytes it hands to the consumer.
+	planMigrationOutPath := fs.String("plan-out", "", "plan-migration: write the Definition here instead of stdout")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
 	stdTypeFlag := fs.String("std-type", "", "type-storage: one standard type (std.date, std.money, ...) to show instead of the whole correspondence")
@@ -1502,7 +1508,22 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		writeJSON(m)
+		if *planMigrationOutPath == "" {
+			writeJSON(m)
+			return
+		}
+		// migration-apply reads this file, so the bytes are written here rather
+		// than left to the shell's redirection: a plan redirected with
+		// PowerShell's ">" is UTF-16LE, and the consumer refuses it.
+		raw, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if err := os.WriteFile(*planMigrationOutPath, append(raw, '\n'), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	case "migration-fingerprint":
 		validateOrExit(w)
 		if *databaseID == "" || *migrationVersion == "" {

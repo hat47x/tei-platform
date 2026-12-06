@@ -125,6 +125,11 @@ func Validate(w ir.World) []Diagnostic {
 	// is a warning: the mapping wins for the DDL, and a reader must not assume
 	// the two numbers are one bound.
 	out = append(out, ValidateVarcharWidthCorrespondence(w)...)
+	// A decimal column that declares precision and scale rounds values beyond
+	// that width without an error, and the attribute states no width to compare
+	// it with. Measured on PostgreSQL 17.12: numeric(6,2) stores 1.2345 as
+	// 1.23. It is a warning for the same reason as the varchar case.
+	out = append(out, ValidateDecimalWidthRounding(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
