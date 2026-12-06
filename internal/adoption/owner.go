@@ -116,10 +116,29 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 	case StepModelTable:
 		return []OwnerHandoff{
 			{
+				// The candidate that exists for an unadopted table is the
+				// projection of the observed catalog. It is not in the World and
+				// was never written, so the review surface does NOT hold it: a
+				// candidate there comes from the Workspace's own knowledge
+				// context. This handoff therefore names the surface that holds
+				// the projection, so a caller following it can read the model
+				// TEI would declare before authoring anything.
+				Command:      commandObservedSchemaRead,
+				Carries:      "the projected candidate model of the observed tables (`db-introspect -observed <snapshot> -semantic-source`), so the caller can read what TEI would declare for this table",
+				DoesNotCarry: "acceptance of that model; a projection is a candidate, and writing or accepting it is a separate act",
+				Followable:   true,
+				Arguments: []HandoffArgument{
+					{
+						Flag:      "-observed",
+						ValueFrom: "the saved schema snapshot path this plan was computed from",
+					},
+				},
+			},
+			{
 				Command:       commandKnowledgeDataDesignReview,
 				CandidateKind: "business-identity",
-				Carries:       "the projected candidate Data for an unadopted table, for an Owner to review as a candidate",
-				DoesNotCarry:  "acceptance of the projection; a candidate is evidence, not a decision",
+				Carries:       "the review surface where a business-identity candidate is decided; a table the projection could describe has no candidate there until one is authored",
+				DoesNotCarry:  "the projected candidate itself; the projection is not in the World, and acceptance of a projection is not a decision",
 				Prerequisite:  reviewPrerequisite,
 				Followable:    false,
 				Arguments:     reviewArguments("", ""),
