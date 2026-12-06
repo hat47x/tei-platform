@@ -1,0 +1,74 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"io"
+	"strconv"
+	"strings"
+
+	"tei/internal/threeelement"
+)
+
+// runThreeElementCheckRows closes the #4134 loop: it generates a candidate row set
+// from the model and judges it against the obligations a row can settle.
+//
+// Without this, the generator and the obligation list were two facts that never
+// met: a developer had rows and a list of things to check, and nothing said whether
+// the rows satisfied the parts of the list a row can decide.
+//
+// The subcommand says so when the set it checked is its own output, because a
+// uniqueness verdict on generator output is vacuous: the generator made the keys
+// distinct.
+func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
+	fs := flag.NewFlagSet("three-element check-rows", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	modelPath := fs.String("model", "", "path to three-element model JSON")
+	rows := fs.String("rows", "3", "how many candidate rows per Data element to generate and check")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(out, fs, "three-element check-rows")
+			return 0, nil
+		}
+		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+	}
+	if strings.TrimSpace(*modelPath) == "" {
+		return failThreeElement("INVALID_ARGUMENT",
+			"three-element check-rows requires -model", 2, out)
+	}
+	rowCount, err := strconv.Atoi(strings.TrimSpace(*rows))
+	if err != nil {
+		return failThreeElement("INVALID_ARGUMENT",
+			"three-element check-rows -rows must be an integer", 2, out)
+	}
+	model, err := loadThreeElementModel(*modelPath)
+	if err != nil {
+		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+	}
+	dataset, err := threeelement.GenerateTestData(model, rowCount)
+	if err != nil {
+		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+	}
+	report := threeelement.CheckRows(model, dataset)
+
+	described := make([]string, 0, len(report.Findings))
+	for _, finding := range report.Findings {
+		described = append(described, threeelement.DescribeRowFinding(finding))
+	}
+	return writeThreeElementResponse(out, threeElementResponse{
+		SchemaVersion: "tei.cli.three-element.check-rows/v0",
+		// The judgement was produced. It says nothing about whether the rows mean
+		// what the business means, and a satisfied uniqueness verdict on this
+		// generator's own output is vacuous.
+		OK:      true,
+		OKScope: threeelement.OKScopeComparisonProducedOnly,
+		Result: struct {
+			threeelement.RowCheckReport
+			// Described is the same findings as one line each.
+			Described []string `json:"described"`
+		}{
+			RowCheckReport: report,
+			Described:      described,
+		},
+	}, 0)
+}
