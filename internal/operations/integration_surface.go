@@ -124,7 +124,7 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 	}
 
 	capabilities := semanticCapabilityIndex(world)
-	declaredData := integrationSurfaceDataIndex(world)
+	declaredData := semanticDataIndex(world)
 	appCapabilities := capabilities
 	if applicationFilter != "" {
 		appCapabilities = capabilitiesOfApplication(world, core.CanonicalID(applicationFilter))
@@ -250,26 +250,6 @@ func semanticCapabilityIndex(world ir.World) map[core.CanonicalID]semantic.Capab
 				continue
 			}
 			out[capability.ID] = capability
-		}
-	}
-	return out
-}
-
-// integrationSurfaceDataIndex indexes every declared Data, so an effect rule's
-// target is resolved against the World rather than assumed to exist.
-//
-// The index deliberately holds only Data, not attributes: an effect rule
-// declares an effect on a Data ("create sales.order"), not on one of its
-// attributes, so resolving an attribute here would answer a question the
-// declaration does not ask.
-func integrationSurfaceDataIndex(world ir.World) map[core.CanonicalID]semantic.Data {
-	out := map[core.CanonicalID]semantic.Data{}
-	for _, namespace := range world.Semantics {
-		for _, data := range namespace.Data {
-			if _, exists := out[data.ID]; exists {
-				continue
-			}
-			out[data.ID] = data
 		}
 	}
 	return out
