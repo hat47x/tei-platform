@@ -282,7 +282,7 @@ tei db-introspect -provider postgres -dsn ... -semantic-source     # モデル�
 | `TestDBIntrospectFromASavedSnapshotRendersSourceThatLoads` | 保存済みsnapshotから描画したsourceは、**`tei validate`に受け入れられる**。かつ「live-introspection」と名乗らない |
 | `TestDBIntrospectRefusesAmbiguousInputs` | 接続とsnapshotの両方は**拒否**、投影の無いsnapshotは**拒否**、読めないsnapshotは**拒否** |
 
-**未実施**：**実PostgreSQLでの往復は未実施**（実SQLiteの実カタログで確かめた）。**採用計画の行とモデル候補の行を並べて見せる入口は未実装**（二つの報告が別々のJSONで、共通する表の行に並べる仕組みが無い）。
+**未実施**：**実PostgreSQLでの往復は未実施**（実SQLiteの実カタログで確かめた）。計画と候補を並べて見せる入口は**§5.6で実装した**（`-aspect model-candidate`）。
 
 ### 5.6 採用計画と同じ観測から、モデル候補を1つの報告に並べる（2026-12-06）
 
@@ -307,7 +307,7 @@ tei db-introspect -provider postgres -dsn ... -semantic-source     # モデル�
 ## 6. この切片が次に要るもの（順序）
 
 1. **観測の入口**：`-observed`は保存済みsnapshotを読む。`tei db-introspect -provider -dsn`が既にそのJSONを出すので、実DBからの一気通貫は**呼出しの連結だけ**で足りる。ただしそれは実DB接続の検収ではない（DSNと権限が要る）。
-   - **観測の入口**：**保存済みsnapshotからTEIのモデル候補を作る入口も足した**（`tei db-introspect -observed <snapshot.json> [-semantic|-semantic-source]`）。接続とsnapshotは排他で、来歴は観測の種別を名指す（§5.5）。**残るもの**：**採用計画（表ごと）とモデル候補（表ごと）を並べて見せる入口**は未実装。二つの報告が別々のJSONで、共通する表の行に並べる仕組みが無い。
+   - **観測の入口**：**保存済みsnapshotからTEIのモデル候補を作る入口も足した**（`tei db-introspect -observed <snapshot.json> [-semantic|-semantic-source]`）。接続とsnapshotは排他で、来歴は観測の種別を名指す（§5.5）。**計画と候補を並べて見せる入口も足した**（`tei adoption-plan -aspect model-candidate`、§5.6）。**残るもの**：**実PostgreSQLでの往復**（実SQLiteの実カタログで確かめた）。
 2. **候補のレビュー接続**：各`nextStep`が`owner`として既存の窓口（`tei knowledge-data-design-candidate-review`／`tei three-element rea-intake`／`tei db-introspect`）を名指すところまで実装した。**新しい候補型・第二のレビュー票は作らない**。`owner`は参照であって回答ではなく、`doesNotCarry`が「この参照が引き受けないもの」を明示する。実際に候補を流し込んで受理する経路は未実装。
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
