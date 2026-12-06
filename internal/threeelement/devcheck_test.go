@@ -1,0 +1,297 @@
+package threeelement
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+// The dev check runs the whole development-support cycle on one model. These
+// expectations are written from what a gate a team runs repeatedly needs — a clear
+// verdict, a reason for it, and an honest list of what it did not judge — not from
+// the function's output.
+
+// A sound model runs every step and reports clean.
+func TestDevCheckRunsEveryStepOnASoundModel(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if len(report.Steps) != len(DevCheckSteps()) {
+		t.Fatalf("%d step(s), want %d", len(report.Steps), len(DevCheckSteps()))
+	}
+	// The steps run in cycle order, so a reader knows what happened in what order.
+	for i, step := range DevCheckSteps() {
+		if report.Steps[i].Step != step {
+			t.Fatalf("step %d is %q, want %q", i, report.Steps[i].Step, step)
+		}
+	}
+	for _, step := range report.Steps {
+		if !step.OK {
+			t.Fatalf("a sound model failed the %s step: %s", step.Step, step.Detail)
+		}
+		if step.Detail == "" {
+			t.Fatalf("the %s step states no detail", step.Step)
+		}
+	}
+	if !report.Clean {
+		t.Fatalf("a sound model is not reported as clean")
+	}
+	if report.ErrorFindings != 0 || report.RowViolations != 0 {
+		t.Fatalf("errorFindings %d, rowViolations %d, want 0 each",
+			report.ErrorFindings, report.RowViolations)
+	}
+	if report.SchemaVersion == "" {
+		t.Fatalf("the report names no schema version")
+	}
+}
+
+// A model with an error makes the gate fail, and the failing step is named.
+func TestDevCheckFailsOnAModelWithAnError(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{ID: "place", Name: "Place",
+		Operations: []FunctionOperation{{DataID: "ghost", Operations: "C"}}}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.Clean {
+		t.Fatalf("a model with an unresolvable operation target is reported as clean")
+	}
+	if report.ErrorFindings == 0 {
+		t.Fatalf("the error is not counted")
+	}
+	// The validate step is the one that carries the error verdict.
+	for _, step := range report.Steps {
+		if step.Step != DevCheckStepValidate {
+			continue
+		}
+		if step.OK {
+			t.Fatalf("validate reports OK on a model with an error")
+		}
+	}
+}
+
+// The row step runs on the generator's own output, so it proves nothing about
+// uniqueness, and the report says so rather than counting it as a pass.
+func TestDevCheckSaysTheRowStepProvesNothing(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	var rowStep *DevCheckStepResult
+	for i := range report.Steps {
+		if report.Steps[i].Step == DevCheckStepCheckRows {
+			rowStep = &report.Steps[i]
+		}
+	}
+	if rowStep == nil {
+		t.Fatalf("the check-rows step did not run")
+	}
+	if !rowStep.ProvesNothing {
+		t.Fatalf("the row step on a generated set is marked as proving something")
+	}
+	// And the run's limits say the clean flag rests on validation alone.
+	stated := false
+	for _, limit := range report.AuthorityLimits {
+		if limit == "the-row-step-proved-nothing-about-uniqueness-so-clean-rests-on-validation-alone" {
+			stated = true
+		}
+	}
+	if !stated {
+		t.Fatalf("the run does not say the row step proved nothing: %v", report.AuthorityLimits)
+	}
+}
+
+// A blocked obligation is counted separately: it is a declaration that needs data,
+// not a structural defect, so it must not clear the clean flag on its own.
+func TestDevCheckCountsBlockedObligationsSeparately(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order", Relations: []DataRelation{
+			{ID: "r", TargetID: "ghost", Kind: "many-to-one"},
+		},
+	}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	// The dangling relation is a warning, not an error, so the gate stays clean; the
+	// blocked obligation is reported separately.
+	if report.ErrorFindings != 0 {
+		t.Fatalf("errorFindings = %d, want 0 (a dangling relation is a warning)",
+			report.ErrorFindings)
+	}
+	if report.BlockedObligations == 0 {
+		t.Fatalf("a dangling relation produced no blocked obligation")
+	}
+}
+
+// Every step must be recorded even when a later step could not run: the report is
+// all-or-nothing on error, so a caller never sees a half-run that looks complete.
+func TestDevCheckRefusesANonPositiveRowCount(t *testing.T) {
+	for _, count := range []int{0, -1} {
+		if _, err := RunDevCheck(NewThreeElementModel("probe", "Probe"), count); err == nil {
+			t.Fatalf("row count %d was accepted", count)
+		}
+	}
+}
+
+// The limits are stated as data, so a caller can compare two runs without prose.
+func TestDevCheckStatesItsLimits(t *testing.T) {
+	report, err := RunDevCheck(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	published := DevCheckNotCoveredValues()
+	if len(report.NotCovered) != len(published) {
+		t.Fatalf("notCovered = %v, want %d values", report.NotCovered, len(published))
+	}
+	for _, want := range published {
+		found := false
+		for _, stated := range report.NotCovered {
+			if stated == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("notCovered does not name %q", want)
+		}
+	}
+	// The claim that matters most, named by its literal.
+	if DevCheckNotCoveredMeaning != "model-meaning" {
+		t.Fatalf("unexpected meaning limit %q", DevCheckNotCoveredMeaning)
+	}
+	if DevCheckNotCoveredTestExecution != "test-execution" {
+		t.Fatalf("unexpected test-execution limit %q", DevCheckNotCoveredTestExecution)
+	}
+	if DevCheckNotCoveredRuntime != "runtime-state" {
+		t.Fatalf("unexpected runtime limit %q", DevCheckNotCoveredRuntime)
+	}
+	if DevCheckNotCoveredRowEvidence != "row-evidence-from-real-data" {
+		t.Fatalf("unexpected row-evidence limit %q", DevCheckNotCoveredRowEvidence)
+	}
+	if DevCheckNotCoveredNonKeyObligations != "declaration-obligations" {
+		t.Fatalf("unexpected non-key limit %q", DevCheckNotCoveredNonKeyObligations)
+	}
+	if len(report.AuthorityLimits) == 0 {
+		t.Fatalf("the run states no authority limit")
+	}
+}
+
+// The cycle's own document version is pinned by its literal.
+func TestDevCheckDocumentVersionIsPinned(t *testing.T) {
+	report, err := RunDevCheck(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.SchemaVersion != "tei.three-element.dev-check/v0" {
+		t.Fatalf("schemaVersion = %q", report.SchemaVersion)
+	}
+}
+
+// The step vocabulary is closed and every step is run.
+func TestDevCheckStepsAreClosedAndAllRun(t *testing.T) {
+	published := map[string]bool{}
+	for _, step := range DevCheckSteps() {
+		published[step] = true
+	}
+	if len(published) != 5 {
+		t.Fatalf("DevCheckSteps has %d values, want 5", len(published))
+	}
+	// The five literals, named so a rename is visible.
+	if DevCheckStepValidate != "validate" || DevCheckStepDiagnose != "diagnose" ||
+		DevCheckStepObligations != "obligations" || DevCheckStepTestData != "test-data" ||
+		DevCheckStepCheckRows != "check-rows" {
+		t.Fatalf("unexpected step vocabulary")
+	}
+
+	report, err := RunDevCheck(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, step := range report.Steps {
+		if !published[step.Step] {
+			t.Errorf("emitted step %q is not in DevCheckSteps()", step.Step)
+		}
+		seen[step.Step] = true
+	}
+	for _, step := range DevCheckSteps() {
+		if !seen[step] {
+			t.Errorf("published step %q never ran", step)
+		}
+	}
+}
+
+// The steps are an array on the wire, and the report is deterministic across runs.
+func TestDevCheckIsDeterministicAndArraysAreArrays(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	first, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	second, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if first.Clean != second.Clean || first.ErrorFindings != second.ErrorFindings ||
+		first.RowViolations != second.RowViolations {
+		t.Fatalf("two runs disagree: %+v vs %+v", first, second)
+	}
+	if len(first.Steps) != len(second.Steps) {
+		t.Fatalf("two runs disagree in step count")
+	}
+
+	encoded, err := json.Marshal(first)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	list, ok := decoded["steps"].([]any)
+	if !ok || len(list) != len(first.Steps) {
+		t.Fatalf("steps is %v, want an array of %d", decoded["steps"], len(first.Steps))
+	}
+}
+
+// The check does not modify the model it reads.
+func TestDevCheckLeavesTheModelUnchanged(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	before := ModelFingerprint(model)
+	if _, err := RunDevCheck(model, 2); err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if after := ModelFingerprint(model); after != before {
+		t.Fatalf("the model changed: %s -> %s", before, after)
+	}
+}
