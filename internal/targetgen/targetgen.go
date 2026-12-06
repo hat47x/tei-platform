@@ -67,8 +67,17 @@ type Rule struct {
 	Kind semantic.ValidationKind
 	// Attribute is the value the Rule constrains.
 	Attribute string
+	// AttributeType is the resolved numeric type of that Attribute: the
+	// root type, not an alias of one. It tells the generated caller which
+	// parser reads the value, so a value the type cannot carry is refused
+	// instead of being rounded into the Rule.
+	AttributeType string
 	// HighAttribute is the upper bound of a within Rule.
 	HighAttribute string
+	// HighAttributeType is the resolved numeric type of that upper bound.
+	// It may differ from AttributeType, so the generated caller reads each
+	// with its own parser.
+	HighAttributeType string
 	// File is the generated Go file, relative to the output directory.
 	File string
 }
@@ -91,6 +100,7 @@ type Application struct {
 type Resources struct {
 	rules           map[core.CanonicalID]semantic.Validation
 	types           map[core.CanonicalID]core.CanonicalID
+	aliases         map[core.CanonicalID]core.CanonicalID
 	implementations map[core.CanonicalID]string
 	operators       map[core.CanonicalID]semantic.Operator
 }
@@ -102,10 +112,20 @@ func Resolve(loaded workspace.Result) (Resources, error) {
 	res := Resources{
 		rules:           map[core.CanonicalID]semantic.Validation{},
 		types:           map[core.CanonicalID]core.CanonicalID{},
+		aliases:         map[core.CanonicalID]core.CanonicalID{},
 		implementations: map[core.CanonicalID]string{},
 		operators:       map[core.CanonicalID]semantic.Operator{},
 	}
 	for _, ns := range loaded.World.Semantics {
+		for _, typ := range ns.Types {
+			if typ.Kind != semantic.TypeAlias {
+				continue
+			}
+			if prior, ok := res.aliases[typ.ID]; ok && prior != typ.Underlying {
+				return Resources{}, fmt.Errorf("Workspace gives type %s two underlying types: %s and %s", typ.ID, prior, typ.Underlying)
+			}
+			res.aliases[typ.ID] = typ.Underlying
+		}
 		for _, rule := range ns.Validations {
 			if prior, ok := res.rules[rule.ID]; ok && !sameValidation(prior, rule) {
 				return Resources{}, fmt.Errorf("Workspace declares Rule %s twice with different content", rule.ID)
@@ -175,11 +195,13 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 			continue
 		}
 		chosen = append(chosen, Rule{
-			ID:            string(rule.ID),
-			Kind:          rule.Kind,
-			Attribute:     string(rule.Attribute),
-			HighAttribute: string(highAttributeOf(rule)),
-			File:          "",
+			ID:                string(rule.ID),
+			Kind:              rule.Kind,
+			Attribute:         string(rule.Attribute),
+			AttributeType:     string(loweredRule.AttributeType),
+			HighAttribute:     string(highAttributeOf(rule)),
+			HighAttributeType: string(highTypeOf(loweredRule)),
+			File:              "",
 		})
 		lowered = append(lowered, loweredRule)
 	}
@@ -189,13 +211,41 @@ func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
 	return chosen, lowered, nil
 }
 
+// highTypeOf returns the resolved type of a within Rule's upper bound, or the
+// empty name when the Rule has no upper bound.
+func highTypeOf(rule goemit.Rule) core.CanonicalID {
+	if rule.Within == nil {
+		return ""
+	}
+	return rule.Within.HighAttributeType
+}
+
+// rootType follows a type alias to the type it stands for. An alias of a
+// numeric root is that root, so a Rule about an aliased integer is lowered
+// as an integer rather than refused for naming an alias. A cycle or an
+// unknown type is left as it is: the caller then sees a type the generator
+// does not lower, and says so.
+func (r Resources) rootType(id core.CanonicalID) core.CanonicalID {
+	seen := map[core.CanonicalID]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		underlying, ok := r.aliases[id]
+		if !ok {
+			return id
+		}
+		id = underlying
+	}
+	return id
+}
+
 // lower turns one Rule into a goemit Rule, resolving the type of its
 // Attribute and, for a within Rule, its upper bound.
 func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
-	attributeType, ok := r.types[rule.Attribute]
+	declared, ok := r.types[rule.Attribute]
 	if !ok {
 		return goemit.Rule{}, fmt.Errorf("Rule %s constrains Attribute %s, which the Workspace does not declare", rule.ID, rule.Attribute)
 	}
+	attributeType := r.rootType(declared)
 	switch rule.Kind {
 	case semantic.ValidationPositive:
 		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
@@ -235,7 +285,7 @@ func (r Resources) withinBinding(rule semantic.Validation) (*goemit.WithinBindin
 		Operator:          operator,
 		Implementation:    implementation,
 		HighAttribute:     high,
-		HighAttributeType: highType,
+		HighAttributeType: r.rootType(highType),
 	}, nil
 }
 
