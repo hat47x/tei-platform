@@ -629,7 +629,7 @@
           "id": "modelId",
           "name": "Model id",
           "type": "text",
-          "nullable": true
+          "key": true
         },
         {
           "id": "modelFingerprint",
@@ -692,7 +692,7 @@
         }
       ],
       "compositeKey": [
-        "ok"
+        "modelId"
       ],
       "relations": [
         {
