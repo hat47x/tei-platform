@@ -2776,6 +2776,111 @@
       "compositeKey": [
         "modelId"
       ]
+    },
+    {
+      "id": "rowFinding",
+      "name": "Row finding",
+      "description": "RowFinding: one obligation's verdict for one Data element. Verdict is satisfied, violated or not-evaluable; Rows names the violating row indices and is empty for the other two verdicts.",
+      "attributes": [
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "obligation",
+          "name": "Obligation",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "verdict",
+          "name": "Verdict",
+          "type": "text"
+        },
+        {
+          "id": "rows",
+          "name": "Rows",
+          "type": "list"
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "dataId",
+        "obligation"
+      ]
+    },
+    {
+      "id": "rowCheckReport",
+      "name": "Row check report",
+      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "findings",
+          "name": "Findings",
+          "type": "list"
+        },
+        {
+          "id": "violated",
+          "name": "Violated",
+          "type": "number"
+        },
+        {
+          "id": "satisfied",
+          "name": "Satisfied",
+          "type": "number"
+        },
+        {
+          "id": "notEvaluable",
+          "name": "Not evaluable",
+          "type": "number"
+        },
+        {
+          "id": "generatorOutput",
+          "name": "Generator output",
+          "type": "boolean"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "described",
+          "name": "Described",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -3262,6 +3367,26 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "checkRows",
+      "name": "three-element check-rows",
+      "type": "cli-subcommand",
+      "description": "Check rows: generate a candidate set from the model and judge it against the obligations a row can settle (key present, key unique).",
+      "operations": [
+        {
+          "dataId": "rowCheckReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "rowFinding",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -3299,7 +3424,8 @@
             "history",
             "obligationRegression",
             "diagnose",
-            "testData"
+            "testData",
+            "checkRows"
           ]
         }
       ]
@@ -3453,6 +3579,15 @@
       "toKind": "data",
       "toId": "generatedDataset",
       "directed": true
+    },
+    {
+      "id": "xref-check-rows",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "checkRows",
+      "toKind": "data",
+      "toId": "rowCheckReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -3551,6 +3686,13 @@
       "id": "crud-test-data",
       "functionId": "testData",
       "dataId": "generatedDataset",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-check-rows",
+      "functionId": "checkRows",
+      "dataId": "rowCheckReport",
       "read": true,
       "source": "declared"
     }
