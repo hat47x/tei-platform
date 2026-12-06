@@ -42,6 +42,23 @@ func TestClassifyScratchDirectory(t *testing.T) {
 	}
 }
 
+// The sanctioned scratch directory is not a violation. Without this exemption
+// the command reported .scratch/ itself and told the reader to move it into
+// .scratch/, which cannot be followed.
+func TestClassifyTheScratchDirectoryIsNotAViolation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), scratchDirectory)
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := classify(path, true, map[string]bool{}, map[string]bool{})
+	if got.Kind != kindScratch {
+		t.Fatalf("kind = %q, want %q", got.Kind, kindScratch)
+	}
+	if got.violation() {
+		t.Fatalf("the scratch directory was reported as a violation: %s", got.Reason)
+	}
+}
+
 // A registered worktree of the TEI checkout is not a violation: it is the
 // sanctioned way to work on a second branch.
 func TestClassifyRegisteredWorktree(t *testing.T) {
