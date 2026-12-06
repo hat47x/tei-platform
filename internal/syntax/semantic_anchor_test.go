@@ -42,6 +42,12 @@ capability sales.order.submit {
 		"semantic-attribute-type:sales.order.customer_id": "customer.customer_id",
 		"semantic-relation:sales.order.customer":          "customer",
 		"semantic-capability:sales.order.submit":          "sales.order.submit",
+		// The capability's input type and output type are references to
+		// subjects declared elsewhere, so they are anchored as usages. The
+		// canonical writer cannot tell a type ID from a Data ID by its text,
+		// so the anchor records the raw identity and the Source Index
+		// resolves the kind from the World.
+		"semantic-capability-type:sales.order": "sales.order",
 	}
 	seen := map[string]bool{}
 	for _, item := range got.Anchors {
