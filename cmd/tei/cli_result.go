@@ -75,6 +75,14 @@ const (
 	resultCodeUnknownEnvironment  = "UNKNOWN_ENVIRONMENT"
 	resultCodeInvalidPluginLock   = "INVALID_PLUGIN_LOCK"
 	resultCodeKnowledgeFailed     = "KNOWLEDGE_BUILD_FAILED"
+	// resultCodeTargetBuildFailed is for a generation whose build did not
+	// finish. It is not resultCodeWorkspaceLoadFailed: the workspace was
+	// read, and the failure is in the build of what was lowered.
+	resultCodeTargetBuildFailed = "TARGET_BUILD_FAILED"
+	// resultCodeTargetPublishFailed is for a generation that was lowered but
+	// could not be written, for instance because the published files were
+	// changed after they were written.
+	resultCodeTargetPublishFailed = "TARGET_PUBLISH_FAILED"
 )
 
 const (
@@ -131,7 +139,7 @@ func isResultEnvelopeCommand(command string) bool {
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
 		"rea-evidence", "recipes", "adoption-plan", "graph",
-		"settings-sheets", "messages":
+		"settings-sheets", "messages", "target":
 		return true
 	}
 	return false
