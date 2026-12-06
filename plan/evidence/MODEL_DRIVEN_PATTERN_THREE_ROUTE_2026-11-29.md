@@ -628,6 +628,31 @@ $ go test ./internal/security/effectcommit/submit -run TestOutcomeMapping -v
 
 **対応表は「現在の読み」であり、承認ではない。** `BuildOutcomeMapping`は宣言済みの結末名と処分の対応を受け取り、対応の無い処分を`unmapped`として並べる。表は`the-table-records-the-current-reading-not-an-owner-approval`を必ず含む。`uncertain`と`failed`は業務結末にしない。**`replayed`を成功と同じ結末にするか別にするかは未決**であり、この表はその判断を事実に基づいて行えるようにするだけである。
 
+### 7.25 配置から、実際に操作できるHTML画面を生成する（2026-12-05 追加）
+
+```text
+$ go run ./cmd/tei application-screen -workspace reference/model-driven-pattern/workspace -application roster -format html
+<h1>Application roster</h1>
+<nav><a href="#roster.read.school.class">Classを一つ開く</a>…</nav>
+<section><h2>Course</h2>
+  <h3>create school.course</h3>
+  <form method="post" action="#roster.create.school.course" id="roster.create.school.course">…</form>
+  <p class="outcomes">確定結果: <code>saved</code> <code>conflict</code></p>
+</section>
+```
+
+**生成の3層を分けた。**
+
+| 層 | 何を決めるか | 何をしないか |
+| --- | --- | --- |
+| `application-screen` | Dataごとの配置、固定順、遷移 | 控件の種類やラベル |
+| `screen-markup` | フォームのmethod・action・控件・確定結果・規則 | 見た目 |
+| HTMLテンプレート | マークアップの配置 | **新しい意味** |
+
+**書き込みはPOST、読み込みはGET。** METHODは操作の種別から決まり、他の前提を置かない。明細集合はスカラー入力ではなく`textarea`として描く。**配置できなかった操作は画面に出して理由を書く**（`unplaced`）。
+
+**生成した画面は実行経路ではない。** フォームの送信先は操作の識別子であり、動作可能なエンドポイントの存在を意味しない。この区別は文書にも`authorityLimits`にも明記した。
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
