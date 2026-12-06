@@ -81,7 +81,9 @@ type ProviderCapabilityTable struct {
 // holds. Its migration renderer emits the statements SQLite implements and
 // refuses the rest by name, so `tei plan-migration -provider sqlite` produces a
 // plan whose statements run, and a change SQLite cannot perform incrementally
-// is refused instead of being approximated.
+// is refused instead of being approximated. Its Contract Query executor binds
+// the realization's named parameters and runs the native SQL, so a Database
+// Contract Query answers from a real SQLite database.
 func ProviderCapabilitiesOf() ProviderCapabilityTable {
 	rows := []ProviderCapabilitySupport{
 		{Provider: environment.ProviderPostgres, Capability: CapabilityDesiredSchema, Supported: true},
@@ -101,8 +103,7 @@ func ProviderCapabilitiesOf() ProviderCapabilityTable {
 
 		{Provider: environment.ProviderSQLite, Capability: CapabilityDesiredSchema, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityMigrationRendering, Supported: true},
-		{Provider: environment.ProviderSQLite, Capability: CapabilityContractQueryExecution, Supported: false,
-			Reason: "the Contract Query SQL executor is composed for postgres and oracle only; sqlite composes the relation-query executor"},
+		{Provider: environment.ProviderSQLite, Capability: CapabilityContractQueryExecution, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityRelationQueryExecution, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityIntrospection, Supported: true},
 	}
