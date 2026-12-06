@@ -59,6 +59,12 @@ type Options struct {
 	// GenerateRelationsFromFK creates semantic Relations for every foreign key.
 	// When false, FKs are recorded but no Relations are emitted.
 	GenerateRelationsFromFK bool
+
+	// Source names where the observation came from, and it is carried into the
+	// projection's provenance. A projection of a saved schema snapshot is not a
+	// live introspection, and saying it was would be a false claim about the
+	// moment the model describes. Empty means the default.
+	Source string
 }
 
 // DefaultOptions returns the default projection options.
@@ -66,8 +72,24 @@ func DefaultOptions() Options {
 	return Options{
 		RequireOwnerAcceptance:  true,
 		GenerateRelationsFromFK: true,
+		Source:                  "live-introspection",
 	}
 }
+
+// liveIntrospectionSource names the observation a projection of a database read
+// through a provider makes. A projection of a saved snapshot names something
+// else, because the two describe different moments.
+const liveIntrospectionSource = "live-introspection"
+
+// savedSnapshotSource names the observation a projection of a saved schema
+// snapshot makes.
+const savedSnapshotSource = "saved-schema-snapshot"
+
+// SavedSnapshotSource is the provenance name for a projection of a saved
+// schema snapshot. It is exported because the command that reads a saved
+// snapshot chooses it, and a projection must not claim a live introspection it
+// did not make.
+const SavedSnapshotSource = savedSnapshotSource
 
 // Project converts a physical schema snapshot into a TEI semantic model namespace.
 // It does not mutate the input snapshot.
@@ -78,8 +100,12 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 		return ProjectionResult{}, fmt.Errorf("schema fingerprint: %w", err)
 	}
 
+	source := strings.TrimSpace(opts.Source)
+	if source == "" {
+		source = liveIntrospectionSource
+	}
 	provenance := Provenance{
-		Source:             "live-introspection",
+		Source:             source,
 		CapturedAt:         normalized.CapturedAt,
 		ContentFingerprint: fp,
 		ReasoningBasis:     "primary-key-and-unique-constraint-to-candidate-key",
