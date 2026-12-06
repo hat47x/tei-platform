@@ -96,6 +96,25 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 
 **この描画は `plan-migration` の経路に接續している（2026-12-06 実測）。** `tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite` は `main` を持つ表の `CREATE TABLE` と `CREATE INDEX` を含む文を返す。`tei provider-capabilities` の `sqlite/migration-rendering` も `supported` になった。型変更・制約追加削除・主キー変更という **変更種別ごとの制限**は、この行ではなく描画側の拒否と §4c の表が担う（PostgreSQL の行も同じ扱い）。
 
+## 4d. SQLite の Contract Query 実行（2026-12-06 実測）
+
+`internal/driver/queryruntime/sqlite.Runner` が `sqlquery.Runner` を実装し、`sqlquery.Executor` 経由で Database Contract Query を実行する。実装は `internal/database/providers/sqlite/query_parameters.go` の束縛に乗る。
+
+**SQL 文は書き換えない。** SQLite 自身が `:name` を解釈するので、この層が決めるのは「どの `:name` が parameter か」と「その値をどの順で渡すか」だけである。書き換えると SQLite の読み方と食い違いうる。
+
+SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま返り、クエリは実行された）は parameter として扱わない:
+
+| 場所 | 実測 |
+| --- | --- |
+| 単一引用符文字列 `':v'` | `:v` がそのまま返る |
+| 二重引用符識別子 `":v"` / `[…]` / `` `…` `` | 識別子であり parameter ではない |
+| `--` 行コメント / `/* */` block コメント | 無視される（block コメントは**入れ子にしない**） |
+| blob リテラル `x'…'` | リテラル |
+
+**同一名の再出現は1つの値に束ねる。** `WHERE id = :id OR id = :id` に `id` を1つ渡すと両方が束縛される（実測）。**名前無しの `?` と混在したら拒否する**（位置で値が決まり、呼出し側が宣言した対応と食い違う）。**値の無い `:name` と、SQL が読まない値は名指しで拒否する**（どちらも「どのクエリを呼んでいるか」の食い違いであり、SQLite の文言や黙った破棄に任せない）。
+
+**主張しないこと**: 実業務DBの Contract Query、`?` 形 realization の実行、複数接続下での同時実行。
+
 ## 4d. 実DBでの往復検証（2026-12-02 実測）
 
 `internal/database/providers/sqlite/migration_sql_test.go` が、実 SQLite（3.46.0、`modernc.org/sqlite`）に対して次を固定する。期待値は Mapping と SQLite の仕様から手で書き、Desired（オフライン生成）と Actual（実DB読取り）の**別々に得た2つの事実**と突き合わせる。renderer の出力を期待値にしない。
