@@ -61,11 +61,26 @@ func (p *Parser) ParseQueryAuthoring(owner core.CanonicalID) (QueryAuthoring, er
 			if err != nil {
 				return out, err
 			}
+			// `optional` is a marker after the type, not a type of its own. An
+			// input line that names it in place of a type is refused here, so
+			// the author hears the mistake at the line it is on.
+			if typeTok.Text == "optional" {
+				return out, p.errAt(typeTok, "input needs a type before `optional`; write `input "+string(name)+" <type> optional`")
+			}
 			typ, err := core.ParseCanonicalID(typeTok.Text)
 			if err != nil {
 				return out, p.errAt(typeTok, err.Error())
 			}
-			out.Value.Inputs = append(out.Value.Inputs, query.Input{Name: name, Type: typ})
+			input := query.Input{Name: name, Type: typ}
+			// `optional` after the type marks an input the caller may leave
+			// out. It is a marker, not a type: an input line that names it in
+			// place of a type has already been refused by the type check
+			// above.
+			if marker, err := p.peek(); err == nil && marker.Kind == TokenIdent && marker.Text == "optional" {
+				_, _ = p.next()
+				input.Optional = true
+			}
+			out.Value.Inputs = append(out.Value.Inputs, input)
 		case "datasource":
 			_, _ = p.next()
 			v, err := p.expect(TokenIdent)
