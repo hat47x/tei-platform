@@ -168,6 +168,16 @@ tei self-build \
 
 **`plugin-lock` と `plugin-inventory` は同じ問いに別の深さで答えます。** **`plugin-lock` は「固定は何か」、`plugin-inventory` は「環境から見て何が宣言され・選ばれ・検証済みか」です。** **`plugin-inventory` の `reasonCodes` は検証が足りなかった理由であり、実行権限の granted ではありません。**
 
+
+**私は `plugin-runtime-plan` の正常系を実測しました。**`plugin-lock` の出力を`-plugin-lock`へ渡すと、`result`は3つの欄に分かれます。
+- **`pluginLockFingerprint`** — 渡した Lock の指紋（私の実測では `c30e5404…`）。
+- **`runtimePolicyFingerprint`** — 実行方針の指紋（`6c3e7e92…`）。
+- **`plugins[]`** — 固定された各プラグインの `plugin`（`id`・`version`）・`descriptorFingerprint`・`boundary`（`in-process` 等）・`trust`（`host-trusted` 等）・`artifact`。
+
+**この三つは、後の実行が照合する値です。** **`plugin-runtime-plan` は計画を返すだけで、実行の許可も資源の対応付けも行いません**（計画そのものを実行権限の根拠としない、という本文書 §実行時の扱い の原則と同じです）。
+
+**`plugin-package-materialize` の実出力は、私は合成の試験 fixture でしか見ていません。****実 Workspace には `-build-intent`・`-build-catalog` の実例がありません**（私は `reference/workspace` とリポジトリ全体を走査して確かめました）。**従って文書には、契約が言うこと（`-write=false` は dry run、「書き込んだバイト列を独立に読み直して検証する」）だけを書き、実測した応答の形は書きません。**
+
 **`plugin-runtime-plan` は `plugin-lock` の出力を `-plugin-lock` に受け取ります。** **先に固定を得てから、その固定を渡すのがこの三つの順序です。**
 
 ### 配布されたパッケージを受け取る前に確かめる
