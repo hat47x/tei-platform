@@ -98,6 +98,7 @@ var nextActions = map[string]string{
 	"MISSING_RELATION_KIND":                     "dataElements[].relations[].kind: state the kind",
 	"EMPTY_RELATION_ID":                         "dataElements[].relations[].id: state an id",
 	"EMPTY_RELATION_TARGET":                     "dataElements[].relations[].targetId: state the target",
+	"UNKNOWN_RELATION_TARGET":                   "dataElements[].relations[].targetId: it names a Data element the model does not declare",
 	"DUPLICATE_RELATION_ID":                     "dataElements[].relations[].id: two relations of one Data share this id",
 	"UNKNOWN_INVOKE_TARGET":                     "functionElements[].invokes: it names a Function the model does not declare",
 	"UNKNOWN_OPERATION_LETTER":                  "functionElements[].operations[].operations: use only C, R, U and D",
