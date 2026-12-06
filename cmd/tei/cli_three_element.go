@@ -61,6 +61,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return runThreeElementCrossReference(args[1:], out)
 	case "diff":
 		return runThreeElementDiff(args[1:], out)
+	case "obligation-regression":
+		// #4134: which obligations a model change adds, removes or re-statuses.
+		return runThreeElementObligationRegression(args[1:], out)
 	case "obligations":
 		// #4134 P0-A: the verification obligations one model states.
 		return runThreeElementObligations(args[1:], out)
