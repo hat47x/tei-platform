@@ -38,7 +38,6 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 // keeps the two in agreement. `model catalog` is not listed here because it
 // parses its own arguments instead of the shared FlagSet.
 var selectedReadOnlyFlagAllowlist = map[string][]string{
-	"target":                       {"workspace", "out", "rule", "module", "build", "replace"},
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
 	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest"},
