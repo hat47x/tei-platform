@@ -132,7 +132,10 @@ CREATE TABLE oapo.approval_case (
   stage text,
   status text NOT NULL CHECK (status IN ('pending','approved','rejected')),
   opened_seq bigint NOT NULL,
-  history jsonb NOT NULL DEFAULT '[]'
+  history jsonb NOT NULL DEFAULT '[]',
+  -- The principal who opened the case. A delegate must never decide a case
+  -- whose applicant is themselves, whatever their current delegation says.
+  applicant text REFERENCES oapo.principal(principal_id)
 );
 CREATE TABLE oapo.approval_action (
   action_id bigserial PRIMARY KEY,

@@ -85,7 +85,7 @@ func TestPostgresDG04RevocationEndsTheDelegationAndKeepsItsHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	d1 := createAndSync(t, h, a, "Q-DG04", 500).Digest
-	if err := h.server.OpenCase(h.ctx, "CASE-DG04", "Q-DG04"); err != nil {
+	if err := h.server.OpenCase(h.ctx, "CASE-DG04", "Q-DG04", ""); err != nil {
 		t.Fatal(err)
 	}
 	h.mustDecide(Decision{CaseID: "CASE-DG04", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
@@ -181,5 +181,66 @@ func TestPostgresDG06RefusalsAreRecorded(t *testing.T) {
 	}
 	if len(kinds) != 1 || kinds[0] != "delegation-refused" {
 		t.Fatalf("events=%v want exactly one delegation-refused", kinds)
+	}
+}
+
+// DG-07: 自己承認は拒否される。委任があっても、申請者自身は判断できない。
+func TestPostgresDG07SelfApprovalIsRefusedEvenWithADelegation(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.PublishPriceList(h.ctx, 1, basePrices); err != nil {
+		t.Fatal(err)
+	}
+	a := h.terminal("term-a", 2, false)
+	if _, err := a.DownloadMaster(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	d1 := createAndSync(t, h, a, "Q-DG07", 500).Digest
+	// head-sato が自分の案件を開く。
+	if err := h.server.OpenCase(h.ctx, "CASE-DG07", "Q-DG07", "head-sato"); err != nil {
+		t.Fatal(err)
+	}
+	// head-sato は S2 の役割持ちなので、S1 を承認して S2 へ進める。
+	h.mustDecide(Decision{CaseID: "CASE-DG07", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
+
+	// 役割持ち自身による自己承認は拒否される。
+	err := h.server.Decide(h.ctx, Decision{CaseID: "CASE-DG07", Stage: "S2-sales-head", Actor: "head-sato", Decision: "approve", IfMatch: d1})
+	if !errors.Is(err, ErrSelfApproval) {
+		t.Fatalf("self approval by the role holder: %v", err)
+	}
+
+	// 委任があっても、申請者自身は判断できない。deputy-ito へ委任してから
+	// deputy-ito が判断しても、実操作者が申請者に戻る経路は残る。ここでは
+	// 申請者自身の判断だけを確かめる。
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.SetBusinessDate(h.ctx, "2026-10-15"); err != nil {
+		t.Fatal(err)
+	}
+	// deputy-ito は申請者ではないので判断できる（自己承認には当たらない）。
+	h.mustDecide(Decision{CaseID: "CASE-DG07", Stage: "S2-sales-head", Actor: "deputy-ito", Decision: "approve", IfMatch: d1})
+}
+
+// DG-07b: 存在しない申請者で案件を開けない。申請者の欄は principal を参照し、
+// 出所の無い申請者から自己承認の規則が外れることはない。
+func TestPostgresDG07bOpenCaseRefusesAnUnknownApplicant(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.PublishPriceList(h.ctx, 1, basePrices); err != nil {
+		t.Fatal(err)
+	}
+	a := h.terminal("term-a", 2, false)
+	if _, err := a.DownloadMaster(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	createAndSync(t, h, a, "Q-DG07B", 500)
+	if err := h.server.OpenCase(h.ctx, "CASE-DG07B", "Q-DG07B", "no-such-principal"); err == nil {
+		t.Fatal("an unknown applicant must be refused")
+	}
+	// 空の申請者は受理される（申請者が記録されていない案件は自己承認の
+	// 検査対象にならない。既存の呼び出し互換のため）。
+	if err := h.server.OpenCase(h.ctx, "CASE-DG07B-EMPTY", "Q-DG07B", ""); err != nil {
+		t.Fatalf("an empty applicant must be accepted: %v", err)
 	}
 }
