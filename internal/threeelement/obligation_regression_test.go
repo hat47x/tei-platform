@@ -260,6 +260,15 @@ func TestRegressionSummaryIsDerivedFromTheList(t *testing.T) {
 	}
 }
 
+// The projection's own document version is what a stored report names, so it is
+// pinned here by its literal; the CLI envelope carries a different version.
+func TestRegressionDocumentVersionIsPinned(t *testing.T) {
+	regression := CompareObligations(NewThreeElementModel("a", "A"), NewThreeElementModel("b", "B"))
+	if regression.SchemaVersion != "tei.three-element.obligation-regression/v0" {
+		t.Fatalf("schemaVersion = %q, want tei.three-element.obligation-regression/v0", regression.SchemaVersion)
+	}
+}
+
 // The comparison states what it does not judge.
 func TestRegressionStatesItsLimits(t *testing.T) {
 	regression := CompareObligations(NewThreeElementModel("a", "A"), NewThreeElementModel("b", "B"))
