@@ -240,7 +240,31 @@ semantic/projected.tei:14:14	error	UNKNOWN_SEMANTIC_RELATION_KEY_TARGET_ATTRIBUT
 | `TestRenderedProjectionLoadsWhenTheProviderReportsNoReferencedSchema` | 参照スキーマの無い形でも、**生成されたsourceがWorkspaceとして読めるところまで**行く（loaderの答えで判定する） |
 | `TestDBIntrospectSemanticSourceLoadsAsAWorkspaceSource` | **実SQLite**のカタログから作ったsourceが**実Workspaceとして読めるところまで**行く（`tei validate`が読めるとフラグの説明が言っていることの実測） |
 
-**未実施・残るもの**：モデル候補を作る入口は**実DBに接続することしかできない**。採用計画は保存済みsnapshotで計算するのに、モデル候補は「いまのDB」でしか作れないため、**両者が別の瞬間を表す**。同じ観測から両方を作る入口は**未実装**（§6.1）。
+### 5.5 同じ観測から、モデル候補も作る（2026-12-06）
+
+§5.4で、**モデル候補が読めるところまで**直した。残る穴は、**入口が実DBに接続することしかできない**ことだった。
+
+```
+tei db-introspect -provider postgres -dsn ... > observed.json     # 観測（実DBに接続）
+tei adoption-plan -workspace ws -observed observed.json            # 採用計画（保存済みsnapshot）
+tei db-introspect -provider postgres -dsn ... -semantic-source     # モデル候補（もう一度実DBに接続）
+```
+
+3行目のsnapshotは**1行目と別物**であり得る。限定された環境で観測したsnapshotから採用計画を作っても、モデル候補は**いまのDB**からしか作れない。**計画が指す表と、モデル候補が表す表が、別の瞬間を表す**ことがある。既存資産と共存しながら1表ずつ採用する手順としては、ここが弱点である。
+
+そこで**同じコマンドに`-observed`を足した**。接続とsnapshotは**排他**で、両方を渡すと拒否する（どちらを読んだか曖昧にしない）。snapshotだけなら**投影が無いと拒否**する（ファイルの写し返しに答える是无意味）。
+
+**投影の実装は増やさない。** `schematosemantic.Project`と`RenderSource`をそのまま使い、第二の投影規則を作らない。違うのは**来歴**だけである。
+
+**来歴は観測の種別を名指す。** 投影の`Provenance.Source`は`live-introspection`で固定されていたが、保存済みsnapshotの投影がそう名乗ることは、**モデルが表す瞬間についての嘘**になる。よって`Options.Source`で観測の種別を渡せるようにし、保存済みsnapshotの投影は`saved-schema-snapshot`と名乗る。描画されるコメントもそれに続く（liveの文言は変えない）。
+
+| 試験 | 固定する事実 |
+| --- | --- |
+| `TestDBIntrospectFromASavedSnapshotMatchesTheLiveProjection` | 保存済みsnapshotの投影は、**そのsnapshotを作ったDBの投影と同じモデル**になる（来歴だけが違う）。内容fingerprintも同じ |
+| `TestDBIntrospectFromASavedSnapshotRendersSourceThatLoads` | 保存済みsnapshotから描画したsourceは、**`tei validate`に受け入れられる**。かつ「live-introspection」と名乗らない |
+| `TestDBIntrospectRefusesAmbiguousInputs` | 接続とsnapshotの両方は**拒否**、投影の無いsnapshotは**拒否**、読めないsnapshotは**拒否** |
+
+**未実施**：**実PostgreSQLでの往復は未実施**（実SQLiteの実カタログで確かめた）。**採用計画の行とモデル候補の行を並べて見せる入口は未実装**（二つの報告が別々のJSONで、共通する表の行に並べる仕組みが無い）。
 
 
 `cmd/tei/cli_adoption_plan_evidence_pipeline_test.go`は、**境界をまたぐ2つの実物**を突き合わせる。
@@ -257,7 +281,7 @@ semantic/projected.tei:14:14	error	UNKNOWN_SEMANTIC_RELATION_KEY_TARGET_ATTRIBUT
 ## 6. この切片が次に要るもの（順序）
 
 1. **観測の入口**：`-observed`は保存済みsnapshotを読む。`tei db-introspect -provider -dsn`が既にそのJSONを出すので、実DBからの一気通貫は**呼出しの連結だけ**で足りる。ただしそれは実DB接続の検収ではない（DSNと権限が要る）。
-   - **残るもの**：**保存済みsnapshotからTEIのモデル候補を作る入口**（`tei db-introspect -semantic-source`）は**実DBに接続することしかできない**。つまり採用計画は「観測したスナップショット」で計算するのに、モデル候補は「いまのDB」でしか作れず、両者が別の瞬間を表す。§5.4。
+   - **観測の入口**：**保存済みsnapshotからTEIのモデル候補を作る入口も足した**（`tei db-introspect -observed <snapshot.json> [-semantic|-semantic-source]`）。接続とsnapshotは排他で、来歴は観測の種別を名指す（§5.5）。**残るもの**：**採用計画（表ごと）とモデル候補（表ごと）を並べて見せる入口**は未実装。二つの報告が別々のJSONで、共通する表の行に並べる仕組みが無い。
 2. **候補のレビュー接続**：各`nextStep`が`owner`として既存の窓口（`tei knowledge-data-design-candidate-review`／`tei three-element rea-intake`／`tei db-introspect`）を名指すところまで実装した。**新しい候補型・第二のレビュー票は作らない**。`owner`は参照であって回答ではなく、`doesNotCarry`が「この参照が引き受けないもの」を明示する。実際に候補を流し込んで受理する経路は未実装。
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
