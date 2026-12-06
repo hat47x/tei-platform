@@ -335,6 +335,8 @@ func main() {
 	graphLayoutOps := fs.String("layout-ops", "", "graph -edit: file holding a JSON array of layout operations to apply")
 	graphSemanticIntent := fs.String("intent", "", "graph -edit: file holding a JSON semantic intent to propose")
 	graphEditMode := fs.Bool("edit", false, "graph: answer an edit (needs -placement plus -layout-ops or -intent)")
+
+	schemaObservationPath := fs.String("observation", "", "change-classification/database-reconcile: PostgreSQL schema observation JSON whose existing-row counts answer the data question")
 	providerName := fs.String("provider", "", "database provider")
 	desiredSchemaFormat := fs.String("format", "json", "desired-schema: json for the schema snapshot, sql for the statements that create it")
 	migrationVersion := fs.String("version", "", "migration version/id")
@@ -1151,6 +1153,17 @@ func main() {
 		writeJSON(d)
 		return
 	}
+	if command == "change-classification" {
+		if *desiredPath == "" || *actualPath == "" {
+			fmt.Fprintln(os.Stderr, "-desired and -actual are required")
+			os.Exit(2)
+		}
+		if err := runChangeClassification(os.Stdout, *desiredPath, *actualPath, *schemaObservationPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		return
+	}
 	if command == "provider-capabilities" {
 		if err := runProviderCapabilitiesCommand(*artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1514,7 +1527,18 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		writeJSON(reconcile.Build(dbid, hc, diff))
+		// The compatibility verdict needs the existing-row observations a
+		// database read supplies. Without -observation the verdict is
+		// "unknown", not "compatible": a reconciliation that never looked at
+		// the rows cannot say an old consumer survives.
+		facts, _, err := loadChangeClassFacts(*schemaObservationPath, diff)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		result := reconcile.Build(dbid, hc, diff).
+			WithCompatibility(reconcile.BuildCompatibility(diff, facts))
+		writeJSON(result)
 	case "database-compatibility":
 		validateOrExit(w)
 		if *applicationID == "" {

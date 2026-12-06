@@ -1,0 +1,124 @@
+# データモデルと物理DBの往復：差分・移行・逆解析・互換性の設計
+
+- **役割**: 複数のIssueにまたがる機能設計。データモデル（受理済みの意味）と物理DBのあいだを往復する五つの作業——差分検出、スキーマ変更、データ移行、既存DBの逆解析、互換性検査——を、どの層が何を決めるかという境界として定める。
+- **正本との関係**: 本書は設計の本文であり、状態の正本ではない。作業の進行はIssue、採用した設計判断はADR、現行実装の構成は[アーキテクチャ](../../docs/architecture.md)、実装状況は[実装状況](../../docs/status.md)が正本である。段階的な移行の語彙は[意味の変更に伴う既存データの移行設計](SEMANTIC_CHANGE_DATA_EVOLUTION_DESIGN_2026-10.md)を先例として参照し、本書はその語彙を実装の層へ落とす。
+- **状態**: 実装前設計と実装済みの現行基線の混在。§3〜§7の各節は、実装済みの入口と、まだ無い判定を分けて記す。
+- **対象範囲**: TEIが扱う物理スキーマ（PostgreSQLを主対象）について、望ましい状態・実際の状態・差分・未確定・変更の段階・既存行の影響・既存の利用側への互換性・観測から意味候補への読み替えを扱う。業務データの値そのものの変換規則の構文、本番CDC、異種DB間の移行、Ownerによる意味受理は扱わない。
+- **根拠**: `internal/database/schemadiff`、`internal/database/changeclass`、`internal/database/migration`、`internal/database/reconcile`、`internal/database/schematosemantic`、`internal/releaseplan`、`internal/syntax`、`cmd/tei` の実装と試験。関連課題は[#4125](https://github.com/hat47x/tei-platform/issues/4125)（移行互換性ゲート）、[#5877](https://github.com/hat47x/tei-platform/issues/5877)（変更の互換性・DB移行を既存手順で確認する）、[#1126](https://github.com/hat47x/tei-platform/issues/1126)（業務キー・PK・履歴）、[#1192](https://github.com/hat47x/tei-platform/issues/1192)。
+- **結論を出していない範囲**: §8に記す。
+
+## 1. なぜ五つを一つの設計として扱うか
+
+五つの作業は、同じ一つの問いに別の側から答える。**このデータモデルとこの物理DBは、同じものを指しているか。** 差分検出は「どこが違うか」を、スキーマ変更は「どう一致させるか」を、データ移行は「揃えるために既存の値を書く必要があるか」を、逆解析は「DBから読んだ形がモデルの候補になるか」を、互換性検査は「揃える途中で古い利用側が壊れないか」を答える。
+
+これらを別々に設計すると、同じ失敗が五つの入口から入る。**構造は一致したが既存行が制約を満たさない**、**DDLは適用できたがデータ手順が黙って捨てられた**、**候補モデルは読めたが列の型が往復しない**、**差分は小さいが古いReaderが参照する列が消える**。どれも「成功」と表示される経路から入る。
+
+本書が定める境界は一つである。**各層は、自分が判定したことと判定していないことを、応答の中に書き分ける。** 空の結果、空の一覧、`ok`、`compatible` は、それだけでは安全の証明にしない。
+
+## 2. 五つの層と、それぞれが決めること
+
+| 層 | 入力 | 決めること | 決めないこと |
+| --- | --- | --- | --- |
+| 差分検出（`schemadiff`） | 望ましい物理スナップショット、実際の物理スナップショット | 構造として何が違うか。比較できないものは`Unresolved`として変更にしない | その差が安全か、どの段階で行うか、既存行が満たすか |
+| 変更の分類（`changeclass`） | 差分、既存行の観測（任意） | 各変更を、既存の利用側から見てどの段階（expand/populate/contract）が運ぶか。既存行を書く必要があるか。値を失うか | 適用してよいか。SQL、順序、トランザクション |
+| スキーマ変更（`migration`） | 差分、観測、Definition | どうSQLにするか。適用直前の再観測と一致するか。破壊的変更の前提が揃うか | データの変換規則の意味、既存行の完全性 |
+| データ移行（`migration`のdata/verify） | Definition のdata手順とverify手順 | データ手順を実行したか。verifyの測定値が宣言した期待と一致するか | 変換が業務的に正しいか。取り消しの可否 |
+| 逆解析（`schematosemantic`） | 実際の物理スナップショット | どんな意味モデルの候補になるか。その候補が何を引き継ぎ、何を落としたか。型が往復するか | 受理済みの意味。業務キー。値 |
+| 互換性検査（`reconcile`） | 差分、既存行の観測（任意） | その差分を適用すると古いReader/Writerが動き続けるか | 古い利用側が実在するか。契約版の互換（`database/release`が別に答える） |
+
+**一つの語彙を共有する。** 変更の分類は`releaseplan.ChangeClassification`として段階名（`expand`/`populate`/`contract`/`undetermined`）を使う。新しい段階の梯子を作らない。段階の正本は`releaseplan.Phase`のままである。
+
+**一つの観測を共有する。** 既存行の件数は`postgres.ConstraintDataCheck`が持ち、`changeclass.ConstraintRowCounts`へ写して分類と互換性の両方が読む。観測を二度作らない。観測が無いことを「0件」と読まない規則も一箇所に置く。
+
+## 3. 差分検出：比較できないものを変更にしない
+
+`schemadiff.Compare`は、プロバイダ式のテキスト差や識別子の継承差を**変更にせず**`Unresolved`へ送る。理由は、テキストが違うことが意味の違いである証拠にならないからである。`Unresolved`がある差分は、SQL化の入口（`migration.Render`、`migration.Plan`）が拒否する。**未確定を変更として数えないので、未確定があるまま適用へ進む経路が無い。**
+
+差分は既存の変更種別（`create-table`から`index-state-drift`まで）だけを出す。種別を増やすときは、§4の分類表にも答えを書く。分類が無い種別は`undetermined`になり、expandへは落ちない。
+
+## 4. 変更の分類：段階とデータの必要を別々に答える
+
+`changeclass.Classify`は変更ごとに三つを返す。
+
+1. **段階**（`class`）: その変更を、古い利用側から見てどの段階が運ぶか。
+2. **データ移行の必要**（`dataMigration`）: 既存行を書かないと成立しないか。`not-required`/`required`/`undetermined`。
+3. **値の損失**（`destructiveness`）: 適用すると保存済みの値が失われ得るか。
+
+**この三つを一つの値にまとめない。** 一意制約の追加は、既存行が全て満たしていても**古いWriterにとっては制限の追加**である（段階は`contract`、データは`not-required`）。逆に既定値付きの必須列の追加は、既存行へ既定値を書くので**データの決定**である（段階は`populate`、データは`required`）。一つの値にまとめると、どちらかの答えが消える。
+
+判定の規則:
+
+| 変更 | 段階 | データ | 値 |
+| --- | --- | --- | --- |
+| 表の作成、同一差分が作る表への列・制約 | expand | not-required | keeps |
+| 任意列の追加 | expand | not-required | keeps |
+| 既定値付きの必須列の追加 | populate | required | keeps |
+| 既定値の無い必須列の追加 | contract | undetermined（表が空かの観測が無い） | keeps |
+| 列・表の削除 | contract | not-required | loses |
+| 任意化（required→optional） | expand | not-required | keeps |
+| 必須化（optional→required） | undetermined（既存NULL件数の観測が無い） | undetermined | keeps |
+| 型の変更 | contract | not-required | undetermined（拡大か縮小か未観測） |
+| 既定値の変更・削除 | contract | not-required | keeps |
+| 主キーの追加（既存表） | contract（`populate`でなく） | 既存行の件数で決める | keeps |
+| 主キーの置換・削除 | contract | — | keeps |
+| 一意制約・外部キーの追加（既存表） | contract | 既存行の件数で決める | keeps |
+| 一意制約・外部キーの削除 | expand | not-required | keeps |
+| 制約名の変更 | expand（観測が古ければ undetermined） | not-required | keeps |
+| 索引の追加・削除・状態の修復 | expand | not-required | keeps |
+| 未知の種別 | undetermined | not-required | undetermined |
+
+**既存行の件数は、観測が無ければ`undetermined`にする。** 件数0は「観測して0だった」ときだけ0と読む。観測に失敗した理由は応答に残す。これは[意味の変更に伴う既存データの移行設計](SEMANTIC_CHANGE_DATA_EVOLUTION_DESIGN_2026-10.md)§2の「観測できない場合は`unresolved`とし、件数ゼロとはみなさない」を、実装の型で表したものである。
+
+## 5. スキーマ変更とデータ移行：適用境界を二つに分ける
+
+PostgreSQLの適用境界は二つの関数に分かれる。
+
+- `ApplyPostgresWithFreshObservation` はスキーマ側。適用直前にスナップショットを再観測し、計画時のSQLと一致しなければ実行しない。破壊的な表削除には、パーティション観測の完全性と既存行の制約充足を要求する。
+- `ApplyDataSteps` はデータ側。`data`手順と`verify`手順をDefinitionの順に実行する。**別のプロバイダのSQL、空のSQL、期待件数を宣言しない`verify`は拒否として返し、黙って飛ばさない。** 実行済みの手順と拒否した手順を分けて報告する。
+
+**分ける理由は二つある。** 第一に、スキーマ変更とデータ変換を同じトランザクションに混ぜると、PostgreSQLでは遅延トリガーの処理と衝突して失敗し得る。第二に、権限が違う。スキーマ変更の権限だけを持つ呼出し元が、データ手順を実行してはならない。
+
+**verify手順は期待件数を宣言する。** DSLでは`verify sql postgres expect 0 { ... }`と書く。測定値を0と比較するのは、0を期待したと宣言した場合だけである。`expect`句は任意なので、句より前に書かれたSourceはそのまま読める。
+
+**宣言が無い`verify`は二箇所で扱いが違う。** 適用境界（`ApplyDataSteps`）は拒否する。実行しても比較する相手が無いためで、これは手順の実行を止める強い拒否である。`tei validate`は警告（`MIGRATION_VERIFY_EXPECTATION_UNDECLARED`）にする。**警告に留めるのは、句より前に書かれたSourceが検証を通り続ける必要があるからである** — 参照Workspaceの移行がまさにその形で、errorにすると製品の入口の`tei validate`が自分の受理済みSourceで落ちる。Sourceの互換性と適用の安全を同じ強さで扱わない。
+
+**データ手順は取り消さない。** 適用境界はデータを書いた後に巻き戻さない。戻すのはDefinitionが宣言した回復方針（`forward-fix`/`explicit-rollback`/`not-reversible`）の仕事であり、境界が推測する仕事ではない。
+
+## 6. 逆解析：候補モデルと、引き継げなかったものの報告
+
+`schematosemantic.Project`は物理スナップショットを意味モデルの**候補**へ写す。候補であることは型と応答で示す（候補キーは`_structural_candidate`を付す）。
+
+`schematosemantic.AssessCoverage`は、その候補が何を引き継ぎ、何を落としたかを報告する。
+
+- **ギャップは件数ではなく対象ごとに返す。** 「3件落とした」では、どの列を古いReaderが参照しているか分からない。
+- **列ごとに往復を確かめる。** 観測した物理型を保存型へ読み、提供元の実現ポリシーが書き戻す型と比べる。`pg_catalog.int8`のような名前空間付きの型を読み、`numeric(12,3)`の桁数を運ぶ。桁数を落とすと`numeric`になり、**別の列を作り直すことになる**。
+- **引き継げないものは理由付きで残す。** 保存型の無い物理型（`bool`、`jsonb`等）、候補モデルに宣言が無い索引。
+- **観測・推論・未観測を応答の中で分ける。** 「表がDataであること」は推論であり、「列の値」は観測していない。
+
+**逆解析の完全性は、受理済みの意味ではない。** 網羅率が`complete`であることは、構造を全て説明できたことだけを言う。業務キー、ドメイン上の任意性、表がDataであることはOwnerの判断である。
+
+## 7. 互換性検査：既存の利用側が動き続けるか
+
+`reconcile.BuildCompatibility`は差分から判定を返す。
+
+- `no-changes`: 差分が空。
+- `compatible`: 全ての変更が追加的で、既存行を書く必要が無い。
+- `needs-data-migration`: 古い利用側を壊す変更は無いが、既存行を書く必要がある変更がある。
+- `breaks-old-consumers`: 古いReader/Writerが使う構造を消すか置き換える変更がある。
+- `unknown`: 判定できない変更があり、より悪い判定が無い。
+
+**判定は一番悪い変更が決める。** 一つの破壊的変更は、他の変更が何であっても古い利用側を壊す。
+
+**観測の無い実行は`unknown`にする。** `reconcile.Build`は互換性を判定しない。判定を付けるのは`WithCompatibility`を呼んだ場合だけで、付けなかった結果は`unknown`である。「互換性を見ていない」が「互換」と読まれる経路を作らない。
+
+**契約版の互換性とは別である。** `internal/database/release`の`CheckApplication`は宣言された契約の版を比べる。**契約版が適合していても、古いReaderが参照する列の削除で壊れる。** 二つは別の問いであり、片方を他方の代わりにしない。
+
+## 8. 結論を出していない範囲
+
+- **変換規則の構文。** `data`手順はSQLを書けるが、既存値から新しい値をどう決めるかの宣言形式（対応表、冪等性、分割実行の上限）は決めていない。
+- **実データでの検証。** 実装した入口のうち、実PostgreSQLで通したのは既存の参照Workspaceと既存の試験範囲である。`ApplyDataSteps`と`AssessCoverage`の実DB経路は、本書では合成試験で固定した範囲を超えない。
+- **古い利用側の実在。** 互換性検査は「古い利用側がいたら壊れる」までを言う。実際に誰が読んでいるかは読まない。
+- **ビュー・トリガー・CHECK制約。** カタログ投影が読む範囲の外にある。逆解析のギャップとして数えていない。
+- **PostgreSQL以外。** 分類の規則は提供元に依存しないが、SQL化・適用・観測はPostgreSQLの実装だけを持つ。
+- **本番CDC、異種DB、Ownerによる意味受理。** [#4125](https://github.com/hat47x/tei-platform/issues/4125)のG3〜G5は未実施である。
+- **移行の完了。** データ手順が通りverifyが合格したことは、業務上の移行完了の証明ではない。移行後の独立した再読取とOwnerの判断が別に要る。

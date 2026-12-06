@@ -655,6 +655,24 @@ func Validate(w ir.World) []Diagnostic {
 					out = append(out, errd("MIGRATION_SQL_REQUIRED", "migration %s step %d has empty SQL", m.ID, i+1))
 				}
 			}
+			// A verify step is a check: it compares the number its query
+			// measures with a declared expectation. Without the declaration
+			// there is nothing to compare against, and the apply boundary
+			// refuses it — so the migration cannot run as written.
+			//
+			// This is reported as a warning rather than an error because a
+			// Source that validated before must keep validating: the reference
+			// Workspace's own migration has a verify step written before the
+			// clause existed, and turning that into `ok:false` would make the
+			// product's opening `tei validate` fail on its own accepted Source.
+			// The hard refusal stays where it belongs, at apply time.
+			if step.Kind == migration.StepVerify {
+				if _, ok := migration.ParseExpectedRows(step.Description); !ok {
+					out = append(out, warnd("MIGRATION_VERIFY_EXPECTATION_UNDECLARED",
+						"migration %s step %d is a verify step with no expected row count; the apply boundary refuses it, so write `verify sql <provider> expect <count> { ... }`",
+						m.ID, i+1))
+				}
+			}
 		}
 	}
 	for _, m := range w.Migrations {

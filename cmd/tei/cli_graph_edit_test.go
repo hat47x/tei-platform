@@ -75,21 +75,6 @@ func editFixture(t *testing.T) (string, graphview.Projection) {
 	return path, projection
 }
 
-// writeJSONFile writes one JSON document and returns its path. It writes no BOM:
-// a BOM is not JSON, and PowerShell's Set-Content adds one on this host.
-func writeJSONFile(t *testing.T, name string, value any) string {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 // runEdit invokes the edit surface and decodes the envelope.
 func runEdit(t *testing.T, args graphEditArgs) (map[string]any, string, int) {
 	t.Helper()
@@ -107,7 +92,7 @@ func runEdit(t *testing.T, args graphEditArgs) (map[string]any, string, int) {
 
 func TestGraphEditAppliesLayoutWithoutChangingTheView(t *testing.T) {
 	placementPath, _ := editFixture(t)
-	opsPath := writeJSONFile(t, "ops.json", []graphedit.LayoutOp{
+	opsPath := writeJSONFile(t, "", "ops.json", []graphedit.LayoutOp{
 		{Kind: graphedit.LayoutAlignLeft, Reason: "align"},
 	})
 	envelope, text, code := runEdit(t, graphEditArgs{
@@ -151,7 +136,7 @@ func TestGraphEditAppliesLayoutWithoutChangingTheView(t *testing.T) {
 func TestGraphEditProposesWithoutWritingOrAccepting(t *testing.T) {
 	placementPath, projection := editFixture(t)
 	origin := projection.Nodes[0]
-	intentPath := writeJSONFile(t, "intent.json", graphedit.Intent{
+	intentPath := writeJSONFile(t, "", "intent.json", graphedit.Intent{
 		Operation:   graphedit.SemanticRenameSymbol,
 		Origin:      origin.ID,
 		From:        origin.Key,
@@ -195,7 +180,7 @@ func TestGraphEditProposesWithoutWritingOrAccepting(t *testing.T) {
 // changes. A script can read `blocked` without treating it as a failure.
 func TestGraphEditBlockedProposalIsAWellFormedAnswer(t *testing.T) {
 	placementPath, _ := editFixture(t)
-	intentPath := writeJSONFile(t, "intent.json", graphedit.Intent{
+	intentPath := writeJSONFile(t, "", "intent.json", graphedit.Intent{
 		Operation:   graphedit.SemanticRenameSymbol,
 		Origin:      "edit-cli-v1/data/not_shown",
 		From:        modelref.Key{Scope: "edit-cli-v1", Subject: subject.Subject{Kind: "data", ID: "not_shown"}},
@@ -222,8 +207,8 @@ func TestGraphEditBlockedProposalIsAWellFormedAnswer(t *testing.T) {
 
 func TestGraphEditRejectsBadArguments(t *testing.T) {
 	placementPath, _ := editFixture(t)
-	opsPath := writeJSONFile(t, "ops.json", []graphedit.LayoutOp{{Kind: graphedit.LayoutAlignLeft}})
-	intentPath := writeJSONFile(t, "intent.json", graphedit.Intent{Operation: graphedit.SemanticRenameSymbol})
+	opsPath := writeJSONFile(t, "", "ops.json", []graphedit.LayoutOp{{Kind: graphedit.LayoutAlignLeft}})
+	intentPath := writeJSONFile(t, "", "intent.json", graphedit.Intent{Operation: graphedit.SemanticRenameSymbol})
 
 	for _, tc := range []struct {
 		name    string
@@ -252,7 +237,7 @@ func TestGraphEditRejectsBadArguments(t *testing.T) {
 		},
 		{
 			name:    "unknown layout op",
-			args:    graphEditArgs{PlacementPath: placementPath, LayoutOpsPath: writeJSONFile(t, "bad.json", []graphedit.LayoutOp{{Kind: "teleport"}})},
+			args:    graphEditArgs{PlacementPath: placementPath, LayoutOpsPath: writeJSONFile(t, "", "bad.json", []graphedit.LayoutOp{{Kind: "teleport"}})},
 			wantMsg: "unknown layout op",
 		},
 	} {
@@ -294,9 +279,9 @@ func TestGraphEditRejectsAMalformedPlacement(t *testing.T) {
 		t.Fatalf("fixture has %d points, need at least 2", len(points))
 	}
 	placement["points"] = points[:1]
-	badPath := writeJSONFile(t, "bad-placement.json", placement)
+	badPath := writeJSONFile(t, "", "bad-placement.json", placement)
 
-	opsPath := writeJSONFile(t, "ops.json", []graphedit.LayoutOp{{Kind: graphedit.LayoutAlignLeft}})
+	opsPath := writeJSONFile(t, "", "ops.json", []graphedit.LayoutOp{{Kind: graphedit.LayoutAlignLeft}})
 	envelope, text, code := runEdit(t, graphEditArgs{
 		PlacementPath: badPath, LayoutOpsPath: opsPath,
 	})
@@ -334,7 +319,7 @@ func TestGraphEditWorksOnTheReferenceWorkspace(t *testing.T) {
 	if err := os.WriteFile(placementPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	opsPath := writeJSONFile(t, "ops.json", []graphedit.LayoutOp{{Kind: graphedit.LayoutAlignLeft}})
+	opsPath := writeJSONFile(t, "", "ops.json", []graphedit.LayoutOp{{Kind: graphedit.LayoutAlignLeft}})
 	envelope, text, code := runEdit(t, graphEditArgs{
 		PlacementPath: placementPath, LayoutOpsPath: opsPath,
 	})
