@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -776,7 +777,7 @@ func TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces(t *testing.T)
 		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "shared.thing", Reason: UnreachedNoPersistence,
 			Next: &NextDeclaration{Kind: "persistence", Subject: "shared.thing", Where: "db_two", Detail: "d"}},
 	}
-	proposals := groupProposals(unreached)
+	proposals := groupProposals(unreached, "")
 	if len(proposals) != 2 {
 		t.Fatalf("proposals = %+v, want two: different places are different declarations", proposals)
 	}
@@ -789,7 +790,7 @@ func TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces(t *testing.T)
 			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
 		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "s", Reason: UnreachedNoPersistence,
 			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
-	})
+	}, "")
 	if len(merged) != 1 {
 		t.Fatalf("proposals = %+v, want one merged declaration", merged)
 	}
@@ -915,5 +916,56 @@ func TestStandardRecipesStateAnEmptyProposalList(t *testing.T) {
 	}
 	if len(report.Unreached) == 0 && len(report.Proposals) != 0 {
 		t.Fatalf("no unreached declarations but %d proposals", len(report.Proposals))
+	}
+}
+
+// A filtered report ranks within the filter. The same declaration that is rank
+// 1 workspace-wide with two clears is rank 1 with ONE clear in a report
+// filtered to a single application, and its basis must say so: a reader who
+// takes the filtered rank for a workspace-wide one would overstate the
+// declaration's reach.
+func TestStandardRecipesRankBasisStatesTheReportScope(t *testing.T) {
+	world := recipeWorld()
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "shared.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "shared.thing.id", Attributes: []core.CanonicalID{"shared.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "shared.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+	world.Applications = append(world.Applications, application.Application{
+		ID: "claims",
+		Databases: []application.DatabaseRequirement{
+			{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+		},
+		Patterns: []application.Pattern{
+			{ID: "claims.thing_reference", Kind: application.PatternReference,
+				Relation: "sales.order.thing", Datasource: "master"},
+		},
+	})
+
+	wide := DeriveStandardRecipes(world, "")
+	if wide.Summary.Proposals != 1 {
+		t.Fatalf("proposals = %+v, want one shared mapping", wide.Proposals)
+	}
+	if wide.Proposals[0].Basis == "" || !strings.Contains(wide.Proposals[0].Basis,
+		"The counts cover every application in this Workspace") {
+		t.Fatalf("wide basis = %q, want the workspace-wide scope", wide.Proposals[0].Basis)
+	}
+
+	narrow := DeriveStandardRecipes(world, "order_entry")
+	if narrow.Summary.Proposals != 1 {
+		t.Fatalf("proposals = %+v, want one", narrow.Proposals)
+	}
+	if !strings.Contains(narrow.Proposals[0].Basis, "cover application order_entry only") {
+		t.Fatalf("narrow basis = %q, want the filter scope", narrow.Proposals[0].Basis)
+	}
+	// The filtered counts are smaller, and the basis says the reach may be
+	// larger outside the filter.
+	if strings.Contains(narrow.Proposals[0].Basis, "in 2 application(s)") {
+		t.Fatalf("a filtered report must not claim the workspace-wide reach: %q", narrow.Proposals[0].Basis)
 	}
 }
