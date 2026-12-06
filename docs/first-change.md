@@ -235,6 +235,69 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 
 さらに[#5715](https://github.com/hat47x/tei-platform/pull/5715)・[#5719](https://github.com/hat47x/tei-platform/pull/5719)では、この試行の終了時に実PostgreSQLの受注3件（受注ID・顧客ID・受注日時・状態・金額）と明細5行（明細ID・受注ID・明細番号・品目・数量・単価）を、あらかじめ定めたSeedの値と独立SQLで照合した。**確認できたのは、検査対象の2表が終了時点でSeedと一致することだけ**である。途中の変更と復元、DB全体への副作用、実際の受注確定やCommit・Receiptを確かめたものではない。
 
+## 6. CLIのコマンドだけで移行を適用する
+
+手順0では`desired-schema -format sql`の出力を`psql`へ流している。これは
+**空の観測から作る初回作成**の道であり、既にある表との差分を埋める道では
+ない。既存のデータベースを相手にするときは、計画と適用を`tei`の中で
+行う。
+
+計画は、そのとき観測したスキーマとの差分から作る。`-actual`には
+`db-introspect`が書いた観測を渡す。
+
+```bash
+./tei db-introspect -provider postgres -dsn "$TEI_VIEW_PG_DSN" \
+  -out observed.json
+./tei plan-migration -workspace reference/workspace \
+  -database sales_core -provider postgres \
+  -actual observed.json -version 1 -plan-out plan.json
+```
+
+`-plan-out`は必須ではないが、**付けることを勧める**。付けないと計画は
+標準出力にしか出ず、シェルのリダイレクトが選んだ符号化で書かれる。Windows
+のPowerShellの`>`はUTF-16LEで書くため、次の`migration-apply`が
+`INPUT_LOAD_FAILED`で計画を読めない。`-plan-out`は生成側が渡すバイトを
+決める。
+
+適用は、計画が名指すデータベースを`-confirm`で言い直してから実行する。
+`-apply`を省くと、**何を実行するかを報告するだけで、接続もしない**。
+
+```bash
+./tei migration-apply -plan plan.json -confirm sales_core
+./tei migration-apply -plan plan.json -confirm sales_core \
+  -apply -dsn "$TEI_VIEW_PG_DSN"
+```
+
+適用の直前に、`migration-apply`は**同じ接続でスキーマを観測し直し、
+観測を踏まえた描画が計画の文と一致することを要求する**。計画を立てた後に
+誰かが表を変えていれば、**一文も実行せずに**`MIGRATION_PRECONDITION_FAILED`
+で止まる。この検査は緩められない。
+
+`DROP`・`TRUNCATE`・`DELETE`を含む計画は、`-allow-destructive`を明示する
+まで拒否される（`MIGRATION_SCOPE_REFUSED`、何も実行しない）。計画だけでは
+現在の行がその操作を生き残るか分からないためである。
+
+失敗の語彙は、データベースが変わったかどうかで分かれる。
+
+| コード | 意味 | 変わったか |
+| --- | --- | --- |
+| `INVALID_ARGUMENT` | 引数の不足・未知 | いいえ |
+| `INPUT_LOAD_FAILED` | 計画を読めない | いいえ |
+| `INVALID_PLUGIN_LOCK` | 計画が database・ID・provider・realizationを名指していない | いいえ |
+| `MIGRATION_SCOPE_REFUSED` | `-confirm`の不一致・非PostgreSQL・破壊的計画に同意が無い | いいえ |
+| `MIGRATION_PRECONDITION_FAILED` | 適用直前の再観測が計画と一致しない | **いいえ** |
+| `MIGRATION_APPLY_FAILED` | 文の実行が途中で失敗した | **一部の可能性あり** |
+
+**移行の正本は`plan-migration`のDefinitionだけである。**
+`desired-schema`のSQLは初回作成の投影であり、適用の経路ではない。Sourceに
+宣言した移行の意図は`migration-fingerprint`と`database-reconcile`が読む。
+三つの経路が同じ差分区間を別々に計算している事実は残っており、一本化は
+未着手である（[CLI_FIRST_INTERFACE_DESIGN §13](plan/design/CLI_FIRST_INTERFACE_DESIGN.md)）。
+
+実測（2026-12-07、使い捨てPostgreSQL 17）: 空の観測から作った計画の19文を
+`migration-apply -apply`で実行し、`information_schema`を直接読んで
+`orders`・`order_lines`の2表14列が宣言どおりの型で作られたことを確認した。
+
 ## 初回利用者による完走の受入
 
 自動Chrome試験が成功しても、初回利用者が公開手順を実行できることの証明にはならない。初めてTEIを使う検収者が、空の検証用PostgreSQLデータベースと新しい作業領域を使い、このページの手順0〜5を同じシェルで順に進める。開発者によるコマンドの修正や、事前に編集したWorkspace・起動済みWebを使った代行は、完走として数えない。手順の不明点や失敗箇所も記録し、途中で追加の説明が必要になった場合は未完了とする。
