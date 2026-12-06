@@ -48,6 +48,10 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"ObligationReport": {
 		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
 	},
+	// the regression's CLI result adds one described line per change.
+	"ObligationRegression": {
+		"described": "the CLI wrapper's one line per change, built from the same change list",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -98,6 +102,8 @@ var selfModelTypes = map[string]any{
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
 	"Obligation":                     threeelement.Obligation{},
+	"ObligationChange":               threeelement.ObligationChange{},
+	"ObligationRegression":           threeelement.ObligationRegression{},
 	"ObligationReport":               threeelement.ObligationReport{},
 	"History":                        threeelement.History{},
 	"HistoryRevision":                threeelement.HistoryRevision{},
