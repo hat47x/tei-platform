@@ -50,14 +50,19 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 	if format == "markdown" {
 		// The Markdown form is the page a business reader shares: one section per
 		// decision, with the rows and the findings. It is a projection of the
-		// same table and analysis the other forms read.
+		// same table and analysis the other forms read. The findings about the
+		// decisions as a whole (two tables that wait for each other) belong to
+		// every page they name, so a shared page does not claim that the
+		// analysis proved everything about a decision in a ring.
+		graphFindings := workspace.DecisionGraphFindings(workspace.BuildDecisionGraph(loaded))
 		for i, table := range decisions {
 			if i != 0 {
 				if _, err := fmt.Fprintln(out); err != nil {
 					return err
 				}
 			}
-			if _, err := fmt.Fprint(out, workspace.RenderDecisionReport(table).Markdown); err != nil {
+			findings := workspace.DecisionFindingsAbout(graphFindings, table.Operator)
+			if _, err := fmt.Fprint(out, workspace.RenderDecisionReport(table, findings).Markdown); err != nil {
 				return err
 			}
 		}
