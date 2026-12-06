@@ -448,3 +448,114 @@ func TestGeneratorKnowsADatesCardinality(t *testing.T) {
 			beyond.Summary.ExhaustedKeyTypes)
 	}
 }
+
+// The generator emits the flat table, and copying it back through the loader gives
+// the same rows. Without this a developer who generates a starting point has to
+// transform it by hand before -rows-file accepts it, which defeats the point of
+// emitting it.
+func TestGeneratedFlatTableRoundTripsThroughTheLoader(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes: []DataAttribute{
+			{ID: "customerId", Name: "Customer ID", Type: "text", Key: true},
+			{ID: "name", Name: "Name", Type: "text"},
+		},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if dataset.Flat == nil {
+		t.Fatalf("the generator emitted no flat table")
+	}
+	if len(dataset.Flat["customer"]) != 2 {
+		t.Fatalf("the flat table has %d customer row(s), want 2", len(dataset.Flat["customer"]))
+	}
+
+	// Encode just the flat table, read it back, and check it judges the same.
+	encoded, err := json.Marshal(dataset.Flat)
+	if err != nil {
+		t.Fatalf("marshal flat: %v", err)
+	}
+	decoded, err := DecodeRowSetForModel(encoded, "roundtrip", model)
+	if err != nil {
+		t.Fatalf("decode flat round trip: %v", err)
+	}
+	if len(decoded.Rows) != len(dataset.Rows) {
+		t.Fatalf("round trip has %d row(s), rows have %d", len(decoded.Rows), len(dataset.Rows))
+	}
+	// The flat table carries no generator schema version, so its verdict is evidence.
+	report := CheckRows(model, decoded)
+	if report.GeneratorOutput {
+		t.Fatalf("a document built from the flat table is marked as generator output")
+	}
+	if report.Violated != 0 {
+		t.Fatalf("the generated rows violate their own key: %+v", report.Findings)
+	}
+}
+
+// The flat table is derived from the rows, so the two cannot disagree.
+func TestFlatTableOfAgreesWithTheRows(t *testing.T) {
+	rows := []GeneratedRow{
+		{DataID: "a", Index: 0, Values: []GeneratedValue{
+			{Attribute: "x", Value: "1"}, {Attribute: "y", Value: "2"}}},
+		{DataID: "b", Index: 0, Values: []GeneratedValue{{Attribute: "z", Value: "3"}}},
+	}
+	table := FlatTableOf(rows)
+	if len(table["a"]) != 1 {
+		t.Fatalf("a has %d row(s), want 1", len(table["a"]))
+	}
+	if table["a"][0]["x"] != "1" || table["a"][0]["y"] != "2" {
+		t.Fatalf("a row = %+v", table["a"][0])
+	}
+	if table["b"][0]["z"] != "3" {
+		t.Fatalf("b row = %+v", table["b"][0])
+	}
+	// No rows means no table, not an empty object: an empty object would decode as
+	// a flat table with zero rows and settle nothing.
+	if FlatTableOf(nil) != nil {
+		t.Fatalf("no rows produced a non-nil table")
+	}
+}
+
+// Every value of the generated rows appears in the flat table, so a developer
+// editing the table is editing the same data.
+func TestGeneratedFlatTableCarriesEveryValue(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "a", Name: "A", Attributes: []DataAttribute{
+			{ID: "x", Name: "X", Type: "text"},
+			{ID: "y", Name: "Y", Type: "number"},
+		}},
+		{ID: "b", Name: "B", Attributes: []DataAttribute{
+			{ID: "z", Name: "Z", Type: "bolean-and-invalid"},
+		}},
+	}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	// Every row's every value must be present in the flat table at the same index
+	// and attribute.
+	byElement := map[string][]GeneratedRow{}
+	for _, row := range dataset.Rows {
+		byElement[row.DataID] = append(byElement[row.DataID], row)
+	}
+	for dataID, rows := range byElement {
+		flatRows := dataset.Flat[dataID]
+		if len(flatRows) != len(rows) {
+			t.Fatalf("%s: flat has %d row(s), rows have %d", dataID, len(flatRows), len(rows))
+		}
+		for i, row := range rows {
+			for _, value := range row.Values {
+				if flatRows[i][value.Attribute] != value.Value {
+					t.Fatalf("%s row %d attribute %s: flat %q, row %q",
+						dataID, i, value.Attribute, flatRows[i][value.Attribute], value.Value)
+				}
+			}
+		}
+	}
+}
