@@ -25,6 +25,14 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 			if cmd.SchemaVersion != "tei.cli."+strings.ReplaceAll(cmd.Name, " ", "-")+"/v0" && cmd.SchemaVersion != "tei.cli.model/v0" {
 				t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
 			}
+		case "plain":
+			// A plain contract writes JSON with no envelope when the caller
+			// asks for it, so the schema version has no envelope to travel in
+			// but is still a promise about the result's shape. It keeps the
+			// same naming rule as an enveloped command.
+			if cmd.SchemaVersion != "tei.cli."+strings.ReplaceAll(cmd.Name, " ", "-")+"/v0" {
+				t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
+			}
 		case "raw":
 			if cmd.SchemaVersion != "" {
 				t.Fatalf("%s is outside the JSON contract but advertises %q", cmd.Name, cmd.SchemaVersion)

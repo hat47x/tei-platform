@@ -83,6 +83,15 @@ type Result struct {
 	// Data, the items or the rules are.
 	DecisionTables        []DecisionTable
 	pendingDecisionTables []pendingDecisionTable
+	// SettingsSheets are the settings tables of the Workspace, resolved against
+	// the World's types. They are not part of the World: a sheet's structure is
+	// a definition, but which owner holds its values is a separate decision.
+	SettingsSheets        []SettingsSheet
+	pendingSettingsSheets []pendingSettingsSheet
+	// MessageTables are the message tables of the Workspace. They are not part
+	// of the World: a display text is not a business rule, and a translation
+	// change must not read as a model change.
+	MessageTables []MessageTable
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.
@@ -399,6 +408,9 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		return Result{}, err
 	}
 	if err := resolveDecisionTables(&r); err != nil {
+		return Result{}, err
+	}
+	if err := resolveSettingsSheets(&r); err != nil {
 		return Result{}, err
 	}
 	if r.syntaxErrors != nil && len(r.syntaxErrors.Errors) > 0 {
@@ -757,6 +769,23 @@ func loadSemantics(root string, r *Result) error {
 		}
 		for _, validation := range ns.Validations {
 			r.Sources["semantic-validation:"+string(validation.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		// Periods, calendars, effect rules and run plans are declared semantic
+		// elements. The loader parsed and validated them but recorded no source
+		// for them, so the Source Index could not place them and inspect
+		// reported them as `not-indexed` with no sources, even though the
+		// declaration is in a file the Workspace already read (#1130).
+		for _, period := range ns.Periods {
+			r.Sources["semantic-period:"+string(period.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		for _, calendar := range ns.Calendars {
+			r.Sources["semantic-calendar:"+string(calendar.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		for _, rule := range ns.EffectRules {
+			r.Sources["semantic-effect-rule:"+string(rule.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		for _, plan := range ns.RunPlans {
+			r.Sources["semantic-run-plan:"+string(plan.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
 		}
 	}
 	return nil

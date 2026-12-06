@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/syntax"
@@ -52,9 +53,14 @@ const (
 	DecisionOverlapCode = "DECISION_OVERLAP"
 	// DecisionGapCode: a record in the region the rows state matches no row.
 	DecisionGapCode = "DECISION_GAP"
+	// DecisionDuplicateCode: two rows write the same conditions.
+	DecisionDuplicateCode = "DECISION_DUPLICATE"
 	// DecisionUnprovedCode: the analysis cannot decide this table, and says so
 	// rather than reporting agreement.
 	DecisionUnprovedCode = "DECISION_UNPROVED"
+	// DecisionCycleCode: two or more decisions wait for each other. The tables
+	// are readable; what they say is that the chain has no first decision.
+	DecisionCycleCode = "DECISION_CYCLE"
 )
 
 // DecisionFindingKind is what one finding proves.
@@ -69,7 +75,26 @@ const (
 	// DecisionFindingUnproved: this analysis cannot decide this part of the
 	// question.
 	DecisionFindingUnproved DecisionFindingKind = "unproved"
+	// DecisionFindingDuplicate: two rows write the same conditions. Under unique
+	// this is always an overlap, but it is a different defect from two different
+	// conditions that happen to intersect: the author wrote one statement twice,
+	// which is usually a paste left behind rather than a business conflict.
+	DecisionFindingDuplicate DecisionFindingKind = "duplicate"
+	// DecisionFindingCycle: two or more decisions wait for each other. This is
+	// a defect the analysis proves, not a question it cannot decide: the tables
+	// say so. What cannot be decided is the answer of a decision in the ring.
+	DecisionFindingCycle DecisionFindingKind = "cycle"
 )
+
+// DecisionFindingSource is one place the author can act: the file the words
+// are in, and the range of those words.
+//
+// A finding about one table uses Ranges, whose file is the table's. A finding
+// about several tables may point into more than one file, so it uses Sources.
+type DecisionFindingSource struct {
+	Path  string
+	Range sourceindex.Range
+}
 
 // DecisionFinding is one finding about one decision table.
 type DecisionFinding struct {
@@ -84,6 +109,15 @@ type DecisionFinding struct {
 	Rows []int
 	// Ranges are where the author can act: the cells the finding is about.
 	Ranges []sourceindex.Range
+	// Decisions are the decisions this finding is about. A finding about one
+	// table names that table; a finding about two decisions names both, so a
+	// reader can attach it to a decision the finding is really about instead of
+	// to whichever decision happens to come first in a list.
+	Decisions []core.CanonicalID
+	// Sources are the places the author can act when the finding is about more
+	// than one table: each is a file and a range in it. A finding about one
+	// table leaves this empty and uses Ranges, whose file is the table's.
+	Sources []DecisionFindingSource
 }
 
 // DecisionWitnessValue is one value of the witness record.
@@ -103,7 +137,8 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 		}}
 	}
 
-	findings := decisionOverlaps(table)
+	findings := decisionDuplicates(table)
+	findings = append(findings, decisionOverlaps(table)...)
 
 	numberColumns := decisionNumberColumns(table)
 	if len(numberColumns) == 0 {
@@ -127,6 +162,13 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 
 	column := numberColumns[0]
 	findings = append(findings, decisionGaps(table, column)...)
+	// A decision that states the records it answers for lets the analysis prove
+	// the part below the lowest bound the rows write, which it otherwise leaves
+	// alone. The domain is the business's statement about scope; the analysis
+	// only repeats it.
+	if domain, declared := decisionNumberDomain(table, column); declared {
+		findings = append(findings, decisionDomainGaps(table, column, domain)...)
+	}
 	if decisionHasUnwrittenGroupValues(table, column) {
 		findings = append(findings, DecisionFinding{
 			Kind:    DecisionFindingUnproved,
@@ -135,6 +177,17 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 		})
 	}
 	return findings
+}
+
+// decisionNumberDomain returns the declared bound of one number column.
+func decisionNumberDomain(table DecisionTable, column int) (DecisionDomain, bool) {
+	name := table.Inputs[column].Name
+	for _, domain := range table.Domains {
+		if domain.Input == name {
+			return domain, true
+		}
+	}
+	return DecisionDomain{}, false
 }
 
 // decisionNumberColumns lists the columns whose input reads a number.
@@ -163,6 +216,74 @@ func decisionHasUnwrittenGroupValues(table DecisionTable, numberColumn int) bool
 	return false
 }
 
+// decisionDomainGaps reports the records the decision's stated domain includes
+// but no row answers, outside the part the rows themselves bound.
+//
+// The domain is a statement by the business: "this decision answers every
+// amount from zero". The analysis compares that statement with the rows. A
+// domain that reaches below the lowest bound the rows write leaves the records
+// between the domain's start and the rows' start uncovered, unless a row
+// already reaches there.
+func decisionDomainGaps(table DecisionTable, column int, domain DecisionDomain) []DecisionFinding {
+	intervals := make([]decisionInterval, 0, len(table.Rows))
+	for rowIndex, row := range table.Rows {
+		condition := row.Conditions[column]
+		if condition.Kind != syntax.DecisionCellNumberRange {
+			return nil
+		}
+		intervals = append(intervals, decisionInterval{
+			from: condition.RangeValue,
+			row:  rowIndex + 1,
+			at:   condition.Range,
+		})
+	}
+	if len(intervals) == 0 {
+		return nil
+	}
+	// The rows must not leave a hole of their own between the domain's start
+	// and their span: that is the gap the table-level analysis already
+	// reports, and reporting it twice would name one defect twice.
+	var lowest *big.Rat
+	for _, interval := range intervals {
+		if interval.from.Lower == nil {
+			// A row already reaches below every bound, so the domain adds
+			// nothing.
+			return nil
+		}
+		if lowest == nil || interval.from.Lower.Cmp(lowest) < 0 {
+			lowest = interval.from.Lower
+		}
+	}
+	if lowest == nil || domain.Range.Lower == nil {
+		return nil
+	}
+	// A domain whose lower bound is at or after the rows' lowest bound adds
+	// nothing the rows did not already state.
+	comparison := domain.Range.Lower.Cmp(lowest)
+	if comparison >= 0 {
+		return nil
+	}
+	// The records between the domain's start and the rows' start.
+	upperClosed := domain.Range.LowerClosed
+	point := new(big.Rat).Set(domain.Range.Lower)
+	if upperClosed {
+		// The domain's own first record is included; a point above it is the
+		// witness, so the record below the rows is named exactly.
+		point = new(big.Rat).Add(point, big.NewRat(1, 1))
+	}
+	// A row that already reaches below the rows' lowest bound would cover this
+	// point; the lowest bound was computed from the rows, so the point is
+	// below every row's lower bound and no row covers it.
+	return []DecisionFinding{{
+		Kind: DecisionFindingGap,
+		Message: fmt.Sprintf(
+			"the decision says it answers from %s, but its rows start at %s; a record between them is not answered",
+			renderDecisionBound(domain.Range.Lower), renderDecisionBound(lowest)),
+		Witness: []DecisionWitnessValue{{Input: table.Inputs[column].Name, Value: renderDecisionRat(point)}},
+		Ranges:  []sourceindex.Range{domain.At, intervals[0].at},
+	}}
+}
+
 // decisionOverlaps reports every pair of rows that accept a common record.
 //
 // Two rows overlap when, for every input, their conditions share at least one
@@ -174,6 +295,12 @@ func decisionOverlaps(table DecisionTable) []DecisionFinding {
 	var findings []DecisionFinding
 	for i := 0; i < len(table.Rows); i++ {
 		for j := i + 1; j < len(table.Rows); j++ {
+			// A row that repeats another one's conditions is a paste, not a
+			// business conflict: it is reported as a duplicate and left out of
+			// the overlap findings, so one defect is named once.
+			if sameDecisionConditions(table.Rows[i], table.Rows[j]) {
+				continue
+			}
 			witness, ok := sharedDecisionRecord(table, table.Rows[i], table.Rows[j])
 			if !ok {
 				continue
@@ -545,4 +672,50 @@ func renderDecisionRat(value *big.Rat) string {
 		return ""
 	}
 	return value.RatString()
+}
+
+// decisionDuplicates reports every pair of rows that write the same conditions.
+// Under unique such a pair always overlaps, but the defect is not an
+// intersection of two different statements: the author wrote one statement
+// twice, and the second row can never be the one that applies on its own.
+func decisionDuplicates(table DecisionTable) []DecisionFinding {
+	var findings []DecisionFinding
+	for i := 0; i < len(table.Rows); i++ {
+		for j := i + 1; j < len(table.Rows); j++ {
+			if !sameDecisionConditions(table.Rows[i], table.Rows[j]) {
+				continue
+			}
+			finding := DecisionFinding{
+				Kind: DecisionFindingDuplicate,
+				Message: fmt.Sprintf(
+					"row %d and row %d write the same conditions; under unique one statement is written once",
+					i+1, j+1),
+				Rows: []int{i + 1, j + 1},
+			}
+			for column := range table.Rows[i].Conditions {
+				finding.Ranges = append(finding.Ranges,
+					table.Rows[i].Conditions[column].Range,
+					table.Rows[j].Conditions[column].Range)
+			}
+			if table.Rows[i].Answer != table.Rows[j].Answer {
+				finding.Message += fmt.Sprintf(" (their answers differ: %q and %q)", table.Rows[i].Answer, table.Rows[j].Answer)
+			}
+			findings = append(findings, finding)
+		}
+	}
+	return findings
+}
+
+// sameDecisionConditions reports whether two rows write the same conditions in
+// every column.
+func sameDecisionConditions(a, b DecisionTableRow) bool {
+	if len(a.Conditions) != len(b.Conditions) {
+		return false
+	}
+	for i := range a.Conditions {
+		if a.Conditions[i].Written != b.Conditions[i].Written {
+			return false
+		}
+	}
+	return true
 }

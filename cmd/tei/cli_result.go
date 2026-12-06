@@ -61,6 +61,12 @@ func pluginResolveFailure(code string, cause error) *cliFailure {
 const (
 	resultCodeInvalidArgument     = "INVALID_ARGUMENT"
 	resultCodeWorkspaceLoadFailed = "WORKSPACE_LOAD_FAILED"
+	// resultCodeInputLoadFailed is for a single input file the caller named
+	// (a package, an intent, a draft) that could not be opened. It is not
+	// resultCodeWorkspaceLoadFailed: that code says the workspace itself
+	// could not be loaded, and a caller that sees it looks at the workspace
+	// rather than at the path it passed (#7053).
+	resultCodeInputLoadFailed     = "INPUT_LOAD_FAILED"
 	resultCodeSourceIndexFailed   = "SOURCE_INDEX_FAILED"
 	resultCodeValidationFailed    = "WORKSPACE_VALIDATION_FAILED"
 	resultCodePluginLockFailed    = "PLUGIN_LOCK_FAILED"
@@ -80,11 +86,29 @@ const (
 	resultModePlan          = "plan"
 	resultModeHandoff       = "handoff"
 	resultModeReview        = "review"
+	resultModeBundle        = "bundle"
+	resultModeConcept       = "concept"
 	// resultModeInventoryDetail selects one plugin's row plus the report-level
 	// context; resultModeInventoryDiagnose restricts the report to rows that
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
 	resultModeInventoryDetail   = "detail"
 	resultModeInventoryDiagnose = "diagnose"
+	// resultModeAdoptionTables, resultModeAdoptionRelations and
+	// resultModeAdoptionStages name the three shapes `adoption-plan -aspect`
+	// selects. They are named constants, not literals at the call site, because
+	// the discovery check requires every advertised mode to be a name the
+	// catalogue and a test can share (#6813).
+	resultModeAdoptionTables    = "tables"
+	resultModeAdoptionRelations = "relations"
+	resultModeAdoptionStages    = "stages"
+	resultModeAdoptionProgress  = "progress"
+	resultModeAdoptionActions   = "next-actions"
+	resultModeAdoptionOverview  = "overview"
+	// resultModeAdoptionEvidence names the report that attaches the external
+	// structural candidates an analyzer produced. It is separate from the
+	// coverage aspects because the evidence lives outside the database and
+	// changes no coverage state.
+	resultModeAdoptionEvidence = "external-evidence"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
@@ -96,13 +120,18 @@ const (
 // separate contract decision recorded on #2354.
 func isResultEnvelopeCommand(command string) bool {
 	switch command {
-	case "workspace-files", "source-index", "requirements",
+	case "workspace-files", "source-index", "requirements", "okf-bundle",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan", "run-plan",
+		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
+		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
+		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
+		"plugin-candidate-set",
+		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
-		"rea-evidence", "recipes":
+		"rea-evidence", "recipes", "adoption-plan", "graph",
+		"settings-sheets", "messages":
 		return true
 	}
 	return false
@@ -166,6 +195,13 @@ func resultInvalidArgument(out io.Writer, command, message string) (int, error) 
 
 func resultLoadFailure(out io.Writer, command string, cause error) (int, error) {
 	return emitResult(out, resultFailure(command, resultCodeWorkspaceLoadFailed, cause), 2)
+}
+
+// resultInputLoadFailure reports an input file the caller named that could not
+// be opened. It exists so the envelope distinguishes "the workspace is broken"
+// from "the path you passed is not there" (#7053).
+func resultInputLoadFailure(out io.Writer, command string, cause error) (int, error) {
+	return emitResult(out, resultFailure(command, resultCodeInputLoadFailed, cause), 2)
 }
 
 // resultValidationFailure keeps the pre-envelope exit semantics of

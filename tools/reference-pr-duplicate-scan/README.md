@@ -29,6 +29,48 @@ python3 -B tools/reference-pr-duplicate-scan/scan.py
 | **DUPLICATE** | 小さい方の集合の 80% 以上を共有し、**Jaccard も 80% 以上** | 同じ仕事を2本のPRで進めている。**片方を残して片方を閉じる判断が要る** |
 | **SHARED-FILE** | 小さい方の集合の 50% 以上を共有（Jaccard は問わない） | 1ファイルだけ重なる別々の仕事。**重複ではない**。矛盾しないことと統合順を確かめる |
 
+### 赤を直す前に: `--touching`
+
+```bash
+python3 -B tools/reference-pr-duplicate-scan/scan.py --touching <直そうとしているパス>...
+```
+
+**main の検査が赤いとき、その修正を書き始める前に走らせます。** 開いている PR が同じファイルを既に触っていれば、**同じ修正を2本目として書く前に**その PR を読む（または待つ）のが安い。
+
+実測（2026-12-04）: `plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md` と
+`testdata/three-element/tei-self-model/model.json` を渡すと、**開いている PR が両方を触っている**ことが1回で分かった（`fix/crud-gaps-contract-*`）。その PR を先に見ていれば、`crud-gaps` の修正を作り直す作業は不要だった。
+
+終了コード: 触っている PR があれば 1、無ければ 0、パス未指定は 2。
+
+### さらにその前に: `--recent`
+
+```bash
+git fetch origin main
+python3 -B tools/reference-pr-duplicate-scan/scan.py --recent <直そうとしているパス>...
+```
+
+`--touching` が「**誰かが今そのPRを開いているか**」を答えるのに対し、こちらは**その前の問い**に答えます。**main は既にその修正を受け取っていないか**（自分が見落としていただけではないか）。
+
+実測（2026-12-02〜05、**4回続けて**）: 赤を解析して worktree で直している間に、**main が同じ欠陥の先へ進んでいた**。
+
+| 日付 | 捨てた作業 | main 側の修正 |
+| --- | --- | --- |
+| 2026-12-02 | #6815（LSP テストの URI） | #6811（製品コード側で根本修正） |
+| 2026-12-04 | `crud-gaps` の契約・自己記述 | #6974（同じ4件） |
+| 2026-12-05 | `internal/operations` の別名束縛 | main 側の修正済み |
+| 2026-12-05 | `cmd/tei` 三要素の件数・コード6件 | `481904d524`・`b6a3db154d` |
+
+**4回とも、答えは `git log origin/main -<n> -- <path>` の1回で出ていました。**
+
+実測（2026-12-05）: 最後の事案のパス（`testdata/three-element`・
+`plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md`）を渡すと、3日以内の68コミットに
+**`b6a3db154d docs(cli): three-element が返す8つの拒否コードを契約表へ書き、検査と一致させる`**
+が並び、**まさに作り直していた修正**だと分かった。
+
+終了コード: 直近の変更があれば 1、無ければ 0、パス未指定は 2。
+
+**順序**: `git fetch origin main` → `--recent`（main は既に直したか）→ `--touching`（誰かが今直しているか）→ それでも残るなら自分で直す。
+
 終了コード: DUPLICATE があれば 1、無ければ 0（CI では使わないので、コードは判断材料）。
 
 ```text

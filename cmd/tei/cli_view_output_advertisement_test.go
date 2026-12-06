@@ -32,7 +32,7 @@ func TestViewAdvertisesEveryFormatItAccepts(t *testing.T) {
 		accepted[value] = true
 	}
 	// The catalogue must still name the four formats this command accepts.
-	for _, want := range []string{"text", "json", "html", "print"} {
+	for _, want := range []string{"text", "json", "html", "print", "xlsx", "pdf"} {
 		if !accepted[want] {
 			t.Errorf("view does not accept %q, which the output column describes", want)
 		}
@@ -49,12 +49,13 @@ func TestViewAdvertisesEveryFormatItAccepts(t *testing.T) {
 	}
 
 	// A generic format list cannot imply that every format works in every
-	// mode: the environment-backed read supports html but must refuse print.
+	// mode: the environment-backed read supports html and the two media but
+	// must refuse print.
 	optional := strings.Join(view.Optional, "\n")
 	for _, want := range []string{
-		"text|json|html for -environment with -pattern",
-		"print rejected",
-		"text|json|html|print for a browse -pattern",
+		"text|json|html|xlsx|pdf for -environment with -pattern",
+		"print rejected; the media carry the read values",
+		"text|json|html|print|xlsx|pdf for a record, header-detail or browse -pattern",
 		"text|json for a command -pattern",
 	} {
 		if !strings.Contains(optional, want) {

@@ -24,6 +24,45 @@
 - 実行するコマンドは、実際に動かして確かめたものだけを書きます。動かしていないコマンドには、その旨を添えます。
 - この一覧の表にも一行足してください。一覧と実体のずれは `tools/repository-plan-check` の試験が検査します（`examples/` と同じ仕組みです）。
 
+## Skill の参照が実在するかを検査する
+
+Skill は読み手を他の文書へ送ります。移送先が動くと、**Skill は今も読み込めて、リンクだけが切れます**。
+読み込めるので、道具は何も失敗しません。だから別に検査します。
+
+```bash
+python3 -B skills/check-skill-references.py                # すべての Skill
+python3 -B skills/check-skill-references.py --skill skills/yi-tei-realization-scope
+```
+
+確かめるのは、相対リンク・コードスパンで名指したリポジトリのパスが**追跡された実在のパス**へ解決すること、
+リポジトリの外へ出ないことです。値をパスと誤認しないよう、`tei.cli.discovery/v0` や `subject.kind/id` のような
+**スキーマID・欄の書き方は対象外**にしています（初回の実行で6件の偽陽性が出たため）。
+
+**この検査が示さないこと**：その参照先が Skill の指す問いに答えているか、Skill の助言が正しいか、
+エージェントがそれに従ったか。リンクが解決しても、別の文書を指していれば通ります。
+回帰試験は `skills/tests/` にあり、CI の `tei-product-skill-qualification` が実行します。
+
+### 参照先が動いたとき、検査は走るか
+
+上の検査は **CIの `tei-product-skill-qualification` が起動したときだけ** 走ります。
+そのworkflowは `paths:` で起動する変更を選んでいるので、**Skillが参照するファイルが `paths:` に無いと、
+そのファイルを改名・削除しても検査が走らないまま壊れたSkillが統合されます**。
+
+2026-12-06の実測で、Skillが名指すリポジトリのパスは12件、`paths:` で覆っていたのは6件でした
+（`plan/design/AI_GENERATOR_AUTHORING_STANDARD_2026-11.md` など6件が外れていました）。
+`tools/repository-architecture-check` が **Skillが名指すパスが `paths:` に無いと落とす** 検査を持ちます。
+
+Skillが参照するパスの一覧は、上の検査自身が出力します（判定は検査側が出し、パスの一覧はstdoutへ出ます）。
+
+```bash
+python3 -B skills/check-skill-references.py --list-references
+```
+
+**Skill参照が「何参照しているか」の正本は、この検査自身**です。別の検査が同じ判定を別の実装で
+書き直すと、両者が別の集合について正しくなりえます。だから別の検査はこの一覧を読みます。
+
+`skills/tests/` は **Skill の試験置き場であり、Skill そのものではありません**。`SKILL.md` を持たず、この一覧の表にも載せません。`skills/` 直下のディレクトリは原則として Skill とみなし、`SKILL.md` の有無を `tools/repository-plan-check` の試験が検査します。共有の置き場を増やす場合は、その試験の除外一覧へ理由つきで加えてください。
+
 ## 関連する文書
 
 - [開発エージェント共通規約](../AGENTS.md)：すべての開発エージェントが最初に読む入口

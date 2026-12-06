@@ -5,7 +5,7 @@ Issue [#1824](https://github.com/hat47x/tei-platform/issues/1824)、担当#2。�
 ## 現在の構成
 
 - `internal/studiohost`: Wailsに依存しない薄いHost allowlist。Workspace rootは起動時の`-workspace`でのみ指定し、Rendererの入力では選ばせない。Canonical product operationsを呼び出し、Studio限定のsource observerには許可済みWorkspaceから上限付きで読み取ったバイト列だけを渡します。
-- `cmd/tei-studio/main.go`：Wails Serviceへ手登録する`StudioBridge`の**18メソッド**。内訳はread-onlyの6操作（`ListWorkspaces`・`CatalogWorkspace`・`ValidateWorkspace`・`InspectSubject`・`InspectSubjectAtSnapshot`・`ObserveXead`）、`assets/client.mjs`から呼べる表示・Commandの10操作（`ViewPattern`・`ViewApplication`・`ViewPackage`・`ViewOperationSurface`・`ViewOperationForm`・`PlanCommand`・`ExecuteCommand`・`ExecuteCommandWithPeriods`・`ExecuteCommandWithPolicy`・`ExecuteCommandWithReferenceStore`）、SHO子プロセス連携の2操作（`OpenShoDocument`・`ResumeShoDocument`）。#4295以前には表示・Commandの7操作が未登録で失敗していたが、**現行の登録状態は当該時点と異なる**。`bridge_parity_test.go`は`client.mjs`の15名とGo Service登録の対応を検査する。SHOの**SaveはStudioBridgeにない**（`cmd/tei-studio/sho_document.go`）。
+- `cmd/tei-studio/main.go`：Wails Serviceへ手登録する`StudioBridge`の**24メソッド**。内訳は、`assets/client.mjs`が名前を書く**15**操作（read-onlyの5：`ListWorkspaces`・`CatalogWorkspace`・`ValidateWorkspace`・`InspectSubject`・`ObserveXead`、表示・Command・設定の10：`ViewPattern`・`ViewApplication`・`ViewPackage`・`PlanCommand`・`ExecuteCommand`・`ExecuteCommandWithPeriods`・`ExecuteCommandWithPolicy`・`ExecuteCommandWithReferenceStore`・`SettingsProjection`・`InspectSubjectAtSnapshot`）、`assets/main.js`が`OPERATION_CALLS`経由で直接呼ぶ**4**操作（`ViewOperationSurface`・`ViewOperationForm`・`ViewApplicationScreen`・`ExecuteDerivedOperation`）、SHO子プロセス連携の**2**操作（`OpenShoDocument`・`ResumeShoDocument`）、一セル必須指定の計画・保存・結果照会の**3**操作（`PlanRequiredCellChange`・`AcceptRequiredCellChange`・`LookupRequiredCellChange`、#4583）。#4295以前には表示・Commandの7操作が未登録で失敗していたが、**現行の登録状態は当該時点と異なる**。`bridge_parity_test.go`は`client.mjs`の15名とGo Service登録の対応を、`main.js`を通る呼出しとの対応も分類して検査する。SHOの**SaveはStudioBridgeにない**（`cmd/tei-studio/sho_document.go`）。
 - `cmd/tei-studio/window_{desktop,server}.go`: 同じGo serviceをWeb（`-tags server`）とDesktopで使用。Webは`127.0.0.1`固定です。環境変数`WAILS_SERVER_HOST`が明示された場合、値が`127.0.0.1`以外なら起動を拒否します。
 - `cmd/tei-studio/xead_observer.go`: `internal/xeadsource`を使うStudio専用の読取り・投影adapter。nested moduleの外へこのadapter依存を広げず、`internal/operations`から分離します。
 - `cmd/tei-studio/assets`: Go側へ埋め込むbootstrapとWorkbench画面。Desktopは`/workbench/`を初期表示し、Serverの既定ページは従来どおりbootstrapです。Workbenchは既存の読取り専用5操作と8つの投影・Command操作を使うStudioの開発・作成Host画面であり、生成Desktop Application Targetや正式な業務アプリではありません。
@@ -49,14 +49,14 @@ go build -mod=readonly -o tei-studio .
 ./tei-studio -workspace ../../reference/workspace
 ```
 
-Go検査はリポジトリrootで`go test -count=1 ./internal/workspace ./internal/operations ./internal/studiohost`、JS検査は`node --test cmd/tei-studio/test/*.test.mjs`を実行します。`cmd/tei-studio`はnested Go moduleのため、rootのGoテストはrootへ戻してから実行してください。Wails CLIと版を一致させる場合の指定は `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.29`。PoCだけをnested Go moduleに隔離し、rootの全体CIでCGO/OS WebView依存を無条件に増やしません（ADR-0033の恒久的なsubproject構成決定ではありません）。最初の表示は生成bindingを使用せず、公式の`Call.ByName`を直接呼ぶbootstrapです。#3のTypeScript UIが整い次第、`client.mjs`が公開する13操作から公式生成bindingへ移します（`bridge_parity_test.go`が`assets/client.mjs`の呼出名と登録メソッドの一致を検査します）。
+Go検査はリポジトリrootで`go test -count=1 ./internal/workspace ./internal/operations ./internal/studiohost`、JS検査は`node --test cmd/tei-studio/test/*.test.mjs`を実行します。`cmd/tei-studio`はnested Go moduleのため、rootのGoテストはrootへ戻してから実行してください。Wails CLIと版を一致させる場合の指定は `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.29`。PoCだけをnested Go moduleに隔離し、rootの全体CIでCGO/OS WebView依存を無条件に増やしません（ADR-0033の恒久的なsubproject構成決定ではありません）。最初の表示は生成bindingを使用せず、公式の`Call.ByName`を直接呼ぶbootstrapです。#3のTypeScript UIが整い次第、`client.mjs`が公開する14操作から公式生成bindingへ移します（`bridge_parity_test.go`が`assets/client.mjs`の呼出名と登録メソッドの一致を検査します）。
 StudioのGo検査は`cmd/tei-studio`内で`go test -mod=readonly -count=1 -tags server .`を実行します。
 
 ## #3への引継ぎ：bootstrapと正式UIの交換点
 
 - **#2が所有するHost側登録点**：`cmd/tei-studio/main.go`の`application.NewService(&StudioBridge{host: host})`。`//go:embed assets`で埋め込む`cmd/tei-studio/assets/`を`application.AssetFileServerFS(assets)`で配信する。Server/Desktop双方のGo Operationはここで同じものを使用する。
 - **交換する資産（#3所有の構成出力）**：`assets/index.html`と`assets/main.js`が仮の一覧/検証/参照UI。#3のfrontend composition rootで生成するHTML/JS/CSSを、統合検査専用snapshotの同配信位置へ配置する。#3が#2の原branchを直接変更する必要はない。正式なbuild入力/配布layoutは#3のroot提出後に合意する。
-- **維持するHost-neutral Port**：`assets/client.mjs`の`createReadOnlyClient(callByName)`は15操作（読取り専用5・投影とCommand 10）を提供するHost adapter用port。`assets/main.js`が`/wails/runtime.js`の`Call.ByName`を注入する。#3のUI部品（Editor/Graph/Command）はWailsに直接依存せず、必要なOperation結果をStudio固有Presenter経由で使用する。
+- **維持するHost-neutral Port**：`assets/client.mjs`の`createReadOnlyClient(callByName)`は14操作（読取り専用5・投影とCommand 9）を提供するHost adapter用port。`assets/main.js`が`/wails/runtime.js`の`Call.ByName`を注入する。#3のUI部品（Editor/Graph/Command）はWailsに直接依存せず、必要なOperation結果をStudio固有Presenter経由で使用する。
 - **現在のbootstrapが使用する1行の接続例**：`const studioHost = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));`。呼出名は`main.StudioBridge.*`、戻りは本README下記の`{ok,value}`/`{ok:false,failure}`。画面の成功表示をValidation合格や編集権限と取り違えない。
 - **#1への手登録比較基準**：PoC B builderはこの手登録Hostと#3のUI出力を対照とし、生成物は検証snapshotで接続する。#1/#3からこのbranchの`main.go`を同時編集しない。
 
@@ -68,6 +68,11 @@ StudioのGo検査は`cmd/tei-studio`内で`go test -mod=readonly -count=1 -tags 
 | --- | --- | --- |
 | `ViewOperationSurface(workspaceID, applicationID)` | 操作面：操作ID・種別・対象・由来・効果・入力・前提・期間・結末の語彙・形。導出できなかった操作とその理由、`summary`の件数、`authorityLimits` | どの標準操作が導出できるか。`autonomy`の`unattended`は**分類であって実行許可ではない** |
 | `ViewOperationForm(workspaceID, applicationID, operationID)` | 1操作の入力項目：`control`・`required`・`readOnly`・`key`・`values`・`role`、業務キー、更新範囲、確定結果、規則、`authorityLimits` | どんな control で何を尋ねるか。表面が更新範囲を導出していない`update`は全項目`readOnly` |
+| `ViewApplicationScreen(workspaceID, applicationID)` | 画面構成：対象Dataごとの画面（`target`・`title`・`kind`・置かれた操作と**それぞれの形**）、画面間の遷移、置けなかった操作と理由、`authorityLimits` | どの操作をどの画面にどの縦順で置くか、どの画面からどの画面へ移れるか。`binding`の無い書込み操作は**未結線**として表示し、実行できると読ませない |
+
+`ViewApplicationScreen`は`tei application-screen`と同じ合成を返す3つ目の入口である。**配置は権限ではない**（`placement-does-not-create-an-operation`）。未宣言のApplicationは`APPLICATION_NOT_DECLARED`（`business_rejection`／`not_retryable`／`effectUnknown:false`）で拒否し、**空の画面を返さない**——「このApplicationには操作が無い」と読めてしまうため。
+
+**画面構成は「画面構成」ボタンから呼べる。** `assets/main.js`が`OPERATION_CALLS.screen`で`ViewApplicationScreen`を呼び、対象Dataごとの表（操作・種別・入力項目・確定結果・規則・**実行結線**）と、遷移表、未配置の表、制限一覧を描く。`binding`の無い書込み操作は**未結線**と表示し、実行できると読ませない。
 
 **導出されない操作には形を返さない。** 未知の操作は`OPERATION_NOT_DERIVED`（`business_rejection`／`not_retryable`／`effectUnknown:false`）、識別子の欠落は`INVALID_ARGUMENT`で拒否する。空の形を返すと「何も要らない」と読めるため。
 
@@ -80,7 +85,7 @@ StudioのGo検査は`cmd/tei-studio`内で`go test -mod=readonly -count=1 -tags 
 
 ## #3/#6/#10への固定でない接続申し送り
 
-Wails JavaScript service名（初期bootstrap）：`main.StudioBridge`。初期bootstrapで扱った5操作に加え、現行のGo Serviceには表示・Commandの8操作とSHOのOpen/Resumeの2操作があり、合計15操作です（`client.mjs`から直接呼ぶのは13操作）。`ObserveXead`は許可済みWorkspace内の単一`.xead`ファイルを読み、境界付きprojectionを返します。ファイル内容や内部例外はfailure messageへ含めません。
+Wails JavaScript service名（初期bootstrap）：`main.StudioBridge`。初期bootstrapで扱った5操作に加え、現行のGo Serviceには表示・Command・設定の10操作とSHOのOpen/Resumeの2操作があり、`main.js`が直接呼ぶ導出操作4件と一セル必須指定の計画・保存・結果照会3件を加えて合計24操作です（`client.mjs`から直接呼ぶのは15操作）。`ObserveXead`は許可済みWorkspace内の単一`.xead`ファイルを読み、境界付きprojectionを返します。ファイル内容や内部例外はfailure messageへ含めません。
 
 ### SHO 文書編集部品の子プロセス起動（#3394連携）
 
@@ -119,7 +124,7 @@ Wails Server BuildはEvent broadcastとService singletonを持ちます。本PoC
 
 ## PoC B生成GoサービスをHost内部で利用する固定実装（#1833連携）
 
-通常の `go build` は`host_default.go`から`NewReadOnlyWithXeadObserver`を使い、通常Operation経路とStudio限定のXEAD observerを同じWorkspace allowlist配下へ接続する。`studio_generated` ビルドタグ指定時だけ、`host_generated.go` が #1833の出力した `staticservices.NewCatalogService` / `NewValidateService` をコンパイル時の型検査付きでHostの `ServiceFactory` に注入する。Wailsのサービス登録は `StudioBridge` の15操作のみ。生成サービスをWailsへ登録しない。
+通常の `go build` は`host_default.go`から`NewReadOnlyWithXeadObserver`を使い、通常Operation経路とStudio限定のXEAD observerを同じWorkspace allowlist配下へ接続する。`studio_generated` ビルドタグ指定時だけ、`host_generated.go` が #1833の出力した `staticservices.NewCatalogService` / `NewValidateService` をコンパイル時の型検査付きでHostの `ServiceFactory` に注入する。Wailsのサービス登録は `StudioBridge` の24操作のみ。生成サービスをWailsへ登録しない。
 
 `internal/studiohost.ReadOnly` がRendererのWorkspace IDを起動時allowlistに照合し、許可済みrootを確定させてからだけFactoryへ渡す。**allowlistは名前だけでなく物理rootの同一性を保証する**。起動時に`EvalSymlinks`で実体rootを解決して`os.FileInfo`を保持し、各操作の前に`os.Stat`＋`os.SameFile`で同一性を再検査する（`WORKSPACE_ROOT_CHANGED`）。設定したaliasだけを置換しても、起動時に固定した実体rootは変わらない。root自体のrename・置換はfail closedになる。生成サービスは `Catalog(namespace)` / `Validate()` のみ担当し、List/Inspectは従来どおり。通常経路はFactory=nilで直接Operation呼出し。Factory構築失敗、サービス欠落、Operation失敗は従来のHost failure envelopeへ変換し、非分類の内部エラー/絶対パスは公開しない。
 

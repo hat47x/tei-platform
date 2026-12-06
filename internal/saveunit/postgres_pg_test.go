@@ -316,6 +316,143 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("a non-key column value the declared type cannot carry is refused", func(t *testing.T) {
+		// The mapping declares qty as int64. A value that is not one is refused
+		// before the statement is sent, instead of becoming a database type error
+		// the caller would have to interpret.
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry",
+			Pattern:     "order_entry.order_edit",
+			World:       world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=1/line=50",
+				Fields: saveunit.PatchSet{
+					"sales.line.product": {Value: ptr("A")},
+					"sales.line.qty":     {Value: ptr("not-a-number")},
+				},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_VALUE_TYPE" {
+			t.Fatalf("err=%v, expected SAVE_PG_VALUE_TYPE", err)
+		}
+		assertInt(t, db, "select count(*) from public.sl_line where order_id = 1 and line_no = 50", 0)
+	})
+
+	t.Run("a database refusal that is not a key collision is a write failure", func(t *testing.T) {
+		// The line references order 999, which the foreign key refuses. The
+		// refusal is NOT the business answer "the record exists"; it is a fault of
+		// the write and must keep that classification so a caller does not read it
+		// as a business condition it can resolve by changing the request.
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry",
+			Pattern:     "order_entry.order_edit",
+			World:       world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.line", Kind: saveunit.ChangeKindCreate, Key: "order=999/line=1",
+				Fields: saveunit.PatchSet{
+					"sales.line.product": {Value: ptr("A")},
+					"sales.line.qty":     {Value: ptr("1")},
+				},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_WRITE_FAILED" {
+			t.Fatalf("err=%v, expected SAVE_PG_WRITE_FAILED for a foreign key refusal", err)
+		}
+		var reference *saveunit.ReferenceFailure
+		if errors.As(err, &reference) {
+			t.Fatalf("a foreign key refusal was classified as the reference refusal %q", reference.Code)
+		}
+		assertInt(t, db, "select count(*) from public.sl_line where order_id = 999", 0)
+	})
+
+	t.Run("a snapshot read that fails is reported as a read failure", func(t *testing.T) {
+		// The snapshot is read through the caller's own query function here, so a
+		// database error other than "no rows" reaches the read failure path instead
+		// of being swallowed as an absent row.
+		_, err := store.ReadSnapshot([]saveunit.EntityKey{
+			{Data: "sales.order", Key: "order=1"},
+			{Data: "sales.order", Key: "order=1/x=2"},
+		})
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_KEY_MISMATCH" {
+			t.Fatalf("err=%v, expected the malformed key to be refused", err)
+		}
+	})
+
+	t.Run("an expected state that no longer holds is a business conflict", func(t *testing.T) {
+		// This subtest sets up its own row so it can run alone. Sharing a row with
+		// the earlier subtests made the test pass only in declaration order, which
+		// is not a property of the store.
+		if _, err := db.ExecContext(ctx, `insert into public.sl_order (order_id, status, customer) values (900, 'open', null)
+			on conflict (order_id) do update set status = excluded.status, customer = excluded.customer`); err != nil {
+			t.Fatalf("seed order 900: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.ExecContext(context.Background(), `delete from public.sl_order where order_id = 900`)
+		})
+
+		// The caller read status=open. A guarded update that states a different
+		// stored value is refused with SAVE_EXPECTED_STATE_CONFLICT and writes
+		// nothing.
+		stale := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=900",
+				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
+				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "confirmed"},
+			}},
+		}
+		_, err := saver.Save(ctx, stale)
+		var conflict *saveunit.ExpectedStateConflict
+		if !errors.As(err, &conflict) {
+			t.Fatalf("err=%v, expected SAVE_EXPECTED_STATE_CONFLICT", err)
+		}
+		if conflict.FailureCode() != "SAVE_EXPECTED_STATE_CONFLICT" {
+			t.Fatalf("code=%s", conflict.FailureCode())
+		}
+		if !failure.IsBusinessRejection(err) {
+			t.Fatal("a stale expected state was not classified as a business rejection")
+		}
+		if conflict.Missing {
+			t.Fatal("the row exists, so the conflict must not report it as missing")
+		}
+		// The row was not written.
+		assertRow(t, db, "select status from public.sl_order where order_id = 900", "open")
+
+		// The same request with the correct expectation applies.
+		fresh := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=900",
+				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
+				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
+			}},
+		}
+		if _, err := saver.Save(ctx, fresh); err != nil {
+			t.Fatalf("a matching expected state was refused: %v", err)
+		}
+		assertRow(t, db, "select status from public.sl_order where order_id = 900", "closed")
+
+		// A guarded change against a row that is gone says "missing", which is a
+		// different caller action from "changed".
+		gone := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=901",
+				Fields:        saveunit.PatchSet{"sales.order.status": {Value: ptr("closed")}},
+				ExpectedState: map[core.CanonicalID]string{"sales.order.status": "open"},
+			}},
+		}
+		_, err = saver.Save(ctx, gone)
+		if !errors.As(err, &conflict) || !conflict.Missing {
+			t.Fatalf("err=%v, expected a missing-row conflict", err)
+		}
+	})
+
 	t.Run("the snapshot reads the header and its rows through the declared keys", func(t *testing.T) {
 		snap, err := store.ReadSnapshot([]saveunit.EntityKey{
 			{Data: "sales.order", Key: "order=1"},
@@ -329,8 +466,13 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			t.Fatalf("snapshot has %d rows, expected 2 stored rows", len(snap))
 		}
 		order := snap[saveunit.EntityKey{Data: "sales.order", Key: "order=1"}]
+		// The explicit-NULL subtest moved customer to NULL and nothing after it
+		// touched order 1, so the snapshot must show the last written status.
 		if order == nil || order["sales.order.status"] == nil || *order["sales.order.status"] != "confirmed" {
 			t.Fatalf("order row=%v", order)
+		}
+		if order["sales.order.customer"] != nil {
+			t.Fatalf("customer=%v, expected NULL after the explicit SetNull", order["sales.order.customer"])
 		}
 		line := snap[saveunit.EntityKey{Data: "sales.line", Key: "order=1/line=2"}]
 		if line == nil || line["sales.line.product"] == nil || *line["sales.line.product"] != "B" {
@@ -340,6 +482,226 @@ func TestPostgresSaveUnitAgainstIsolatedPostgres(t *testing.T) {
 			t.Fatal("a row that is not stored appeared in the snapshot")
 		}
 	})
+
+	// The remaining refusals are the ones the generic route must state instead of
+	// silently doing something else. Each is a caller mistake, and each names
+	// itself so a reader can tell them apart.
+	t.Run("an update that names no column is refused", func(t *testing.T) {
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
+				Fields: saveunit.PatchSet{},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_EMPTY_UPDATE" {
+			t.Fatalf("err=%v, expected SAVE_PG_EMPTY_UPDATE", err)
+		}
+	})
+
+	t.Run("a field the mapping does not store is refused", func(t *testing.T) {
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
+				Fields: saveunit.PatchSet{"sales.order.no_such_column": {Value: ptr("x")}},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_UNKNOWN_FIELD" {
+			t.Fatalf("err=%v, expected SAVE_PG_UNKNOWN_FIELD", err)
+		}
+	})
+
+	t.Run("a local field name that matches two columns is refused rather than guessed", func(t *testing.T) {
+		// The mapping above stores sales.line.order_id and sales.line.line_no.
+		// A bare "line_no" resolves; a bare name that matched two stored columns
+		// would not, and this states that the store refuses instead of picking one.
+		ambiguousWorld, ambiguousMappings := ambiguousStore(t, db)
+		store2, err := saveunit.NewPostgresStore(db, ambiguousWorld, ambiguousMappings)
+		if err != nil {
+			t.Fatalf("build ambiguous store: %v", err)
+		}
+		// The table exists so the refusal under test is reached: the before-snapshot
+		// read of a save runs first, and a missing table would be a different (also
+		// real) refusal.
+		if _, err := db.ExecContext(ctx, `create table if not exists public.lines (order_id bigint, dup_a text, dup_b text)`); err != nil {
+			t.Fatalf("create lines: %v", err)
+		}
+		t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `drop table if exists public.lines`) })
+		saver2 := saveunit.NewSaver(saveunit.WithStore(store2), saveunit.WithUnitOfWork(store2.UnitOfWork()))
+		_, err = saver2.Save(ctx, &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: ambiguousWorld,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.line", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
+				Fields: saveunit.PatchSet{"dup": {Value: ptr("x")}},
+			}},
+		})
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_FIELD_AMBIGUOUS" {
+			t.Fatalf("err=%v, expected SAVE_PG_FIELD_AMBIGUOUS", err)
+		}
+	})
+
+	t.Run("a create that names a key column twice with different values is refused", func(t *testing.T) {
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=5",
+				Fields: saveunit.PatchSet{
+					"sales.order.order_id": {Value: ptr("6")},
+					"sales.order.status":   {Value: ptr("open")},
+				},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_KEY_CONFLICT" {
+			t.Fatalf("err=%v, expected SAVE_PG_KEY_CONFLICT", err)
+		}
+	})
+
+	t.Run("an update of a key column is refused as a delete plus a create", func(t *testing.T) {
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
+				Fields: saveunit.PatchSet{"sales.order.order_id": {Value: ptr("2")}},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_KEY_UPDATE_UNSUPPORTED" {
+			t.Fatalf("err=%v, expected SAVE_PG_KEY_UPDATE_UNSUPPORTED", err)
+		}
+	})
+
+	t.Run("a create with a field delete is refused", func(t *testing.T) {
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=7",
+				Fields: saveunit.PatchSet{
+					"sales.order.status":   {Value: ptr("open")},
+					"sales.order.customer": {Delete: true},
+				},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_DELETE_ON_CREATE" {
+			t.Fatalf("err=%v, expected SAVE_PG_DELETE_ON_CREATE", err)
+		}
+	})
+
+	t.Run("an update that deletes a column is refused", func(t *testing.T) {
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindUpdate, Key: "order=1",
+				Fields: saveunit.PatchSet{"sales.order.customer": {Delete: true}},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_DELETE_UNSUPPORTED" {
+			t.Fatalf("err=%v, expected SAVE_PG_DELETE_UNSUPPORTED", err)
+		}
+	})
+
+	t.Run("a create that leaves out a required column is refused", func(t *testing.T) {
+		unit := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.order", Kind: saveunit.ChangeKindCreate, Key: "order=8",
+				Fields: saveunit.PatchSet{"sales.order.customer": {Value: ptr("C-8")}},
+			}},
+		}
+		_, err := saver.Save(ctx, unit)
+		var saveErr *saveunit.SaveError
+		if !errors.As(err, &saveErr) || saveErr.Code != "SAVE_PG_MISSING_REQUIRED" {
+			t.Fatalf("err=%v, expected SAVE_PG_MISSING_REQUIRED", err)
+		}
+	})
+
+	t.Run("a Data with no PostgreSQL mapping is refused", func(t *testing.T) {
+		// sales.customer is declared in no mapping; the store names that instead of
+		// guessing a table.
+		unmapped := &saveunit.SaveUnit{
+			Application: "order_entry", Pattern: "order_entry.order_edit", World: world,
+			Changes: []saveunit.EntityChange{{
+				Data: "sales.customer", Kind: saveunit.ChangeKindUpdate, Key: "customer=1",
+				Fields: saveunit.PatchSet{"sales.customer.name": {Value: ptr("x")}},
+			}},
+		}
+		_, err := saver.Save(ctx, unmapped)
+		var config *saveunit.ConfigError
+		if !errors.As(err, &config) || config.Code != "SAVE_PG_NO_MAPPING_FOR_DATA" {
+			t.Fatalf("err=%v, expected SAVE_PG_NO_MAPPING_FOR_DATA", err)
+		}
+	})
+
+	t.Run("a snapshot read against a dropped table is a read failure", func(t *testing.T) {
+		// The store reads on the pool, so a database error other than "no rows"
+		// reaches the read failure path instead of being read as an absent row.
+		broken, err := saveunit.NewPostgresStore(db, world, []saveunit.PostgresStoreMapping{
+			{
+				Mapping: persistence.Mapping{
+					ID:           "sl_core.order",
+					Database:     "sl_core",
+					SemanticData: "sales.order",
+					Table:        "public.table_that_was_dropped",
+					Columns: []persistence.ColumnMapping{
+						{Attribute: "sales.order.order_id", Column: "order_id", Storage: persistence.StorageInt64, Nullability: persistence.Required},
+					},
+				},
+				Key: []saveunit.KeyPart{{Label: "order", Attribute: "sales.order.order_id"}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("build broken store: %v", err)
+		}
+		_, readErr := broken.ReadSnapshot([]saveunit.EntityKey{{Data: "sales.order", Key: "order=1"}})
+		var saveErr *saveunit.SaveError
+		if !errors.As(readErr, &saveErr) || saveErr.Code != "SAVE_PG_READ_FAILED" {
+			t.Fatalf("err=%v, expected SAVE_PG_READ_FAILED", readErr)
+		}
+	})
+}
+
+// ambiguousStore declares a mapping whose two columns share a local name but
+// belong to different attributes, so a bare field name matches both. It exists to
+// pin the refusal, not to model a sensible mapping.
+func ambiguousStore(t *testing.T, db *sql.DB) (saveunit.SemanticWorld, []saveunit.PostgresStoreMapping) {
+	t.Helper()
+	_ = db
+	world := &testWorld{semantics: []semantic.Namespace{{
+		Data: []semantic.Data{{
+			ID: "sales.line",
+			Attributes: []semantic.Attribute{
+				{ID: "sales.line.order_id", TypeRef: "std.identifier"},
+				{ID: "sales.dup", TypeRef: "std.text"},
+				{ID: "audit.dup", TypeRef: "std.text"},
+			},
+		}},
+	}}}
+	return world, []saveunit.PostgresStoreMapping{{
+		Mapping: persistence.Mapping{
+			ID:           "dup.line",
+			Database:     "dup",
+			SemanticData: "sales.line",
+			Table:        "public.lines",
+			Columns: []persistence.ColumnMapping{
+				{Attribute: "sales.line.order_id", Column: "order_id", Storage: persistence.StorageInt64},
+				{Attribute: "sales.dup", Column: "dup_a", Storage: persistence.StorageText},
+				{Attribute: "audit.dup", Column: "dup_b", Storage: persistence.StorageText},
+			},
+		},
+		Key: []saveunit.KeyPart{{Label: "order", Attribute: "sales.line.order_id"}},
+	}}
 }
 
 func saveUnitWorld() saveunit.SemanticWorld {

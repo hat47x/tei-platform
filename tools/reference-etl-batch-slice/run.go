@@ -17,12 +17,15 @@ import (
 const PlanID = "etl.first-slice"
 
 // Request is one invocation of the slice. It is the whole grammar: a Workspace
-// that declares the meaning, the fixed input bytes, and a directory to publish
-// into. There is no flag for a second Filter, Convert or Aggregate.
+// that declares the meaning, the fixed input bytes, the declared conversion
+// table with its business period, and a directory to publish into. There is no
+// flag for a second Filter, Convert or Aggregate.
 type Request struct {
 	Workspace   string
 	Input       []byte
 	InputPath   string
+	Rates       []byte
+	RateOptions RateOptions
 	OutDir      string
 	ReadOptions ReadOptions
 }
@@ -45,11 +48,11 @@ func (r Response) Complete() bool {
 	return r.Record.Verdict == VComplete
 }
 
-// MeaningRevision fingerprints the Data declaration the input is read through.
-// It is the meaning's revision for this slice: the same bytes read through a
-// changed declaration are a different input revision.
-func MeaningRevision(data any) (string, error) {
-	encoded, err := json.Marshal(data)
+// MeaningRevision fingerprints the Data declarations the run reads through: the
+// input row's meaning and the conversion table's meaning. The same bytes read
+// through a changed declaration are a different input revision.
+func MeaningRevision(declarations ...any) (string, error) {
+	encoded, err := json.Marshal(declarations)
 	if err != nil {
 		return "", err
 	}
@@ -72,17 +75,27 @@ func LoadWorld(root string) (ir.World, string, error) {
 // manifest are still written for a partial run when OutDir is set, because the
 // record is how the partial result is read.
 func Run(world ir.World, workspaceManifestDigest string, request Request, identity artifact.CLIBuildIdentity) (Response, error) {
-	data, err := DataOf(world, DefaultContract().DataID)
+	spec := DefaultContractSpec()
+	data, err := DataOf(world, spec.DataID)
 	if err != nil {
 		return Response{}, err
 	}
-	contract := DefaultContract()
-	meaningRevision, err := MeaningRevision(*data)
+	rateData, err := DataOf(world, RateDataID)
+	if err != nil {
+		return Response{}, err
+	}
+	rates, err := ReadRateTable(rateData, TypesOf(world.Semantics), request.Rates, request.RateOptions)
+	if err != nil {
+		return Response{}, fmt.Errorf("read the conversion table: %w", err)
+	}
+	contract := DefaultContract(rates)
+	ratesVersion := ratesVersionOf(rates.SourceRevision, rates)
+	meaningRevision, err := MeaningRevision(*data, *rateData)
 	if err != nil {
 		return Response{}, err
 	}
 	inputDigest := sourceindex.Fingerprint(request.Input)
-	revision := InputRevision(inputDigest, meaningRevision, contract.Convert.RatesVersion, RulesVersion)
+	revision := InputRevision(inputDigest, meaningRevision, ratesVersion, RulesVersion)
 	decision := StartDecision()
 
 	reading, err := Read(data, TypesOf(world.Semantics), request.Input, request.ReadOptions)
@@ -95,7 +108,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		// Nothing usable was read. This is unavailable, not an empty complete
 		// input: the two are different claims (N-11).
 		record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
-			reading.SourceRevision, decision, VUnavailable, "the input could not be read to its end",
+			reading.SourceRevision, rates, ratesVersion, decision, VUnavailable, "the input could not be read to its end",
 			reading.Counts, identity, reading.Unchecked)
 		response.Record = record
 		return response, nil
@@ -107,7 +120,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		if ok := asUnsupported(err, &unsupported); ok {
 			counts := reading.Counts
 			record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
-				reading.SourceRevision, decision, VPartial, unsupported.Error(), counts, identity,
+				reading.SourceRevision, rates, ratesVersion, decision, VPartial, unsupported.Error(), counts, identity,
 				append(append([]string(nil), reading.Unchecked...), "unsupported:"+unsupported.What))
 			response.Record = record
 			return response, nil
@@ -140,7 +153,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 
 	record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
-		reading.SourceRevision, decision, verdict, reason, transformed.Counts, identity, unchecked)
+		reading.SourceRevision, rates, ratesVersion, decision, verdict, reason, transformed.Counts, identity, unchecked)
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary

@@ -1,0 +1,30 @@
+main b910333a9
+
+PR #6804's test as written:
+  func TestPostgresDiagnosticCodesAreDeclared
+    reads postgres.go with os.ReadFile, checks strings.Contains(source, `"CODE"`)
+    for 28 SAVE_PG_* literals.
+
+Mutation A (delete the literal):
+  - return &ConfigError{Code: "SAVE_PG_NO_DATA", ...}
+  + return &ConfigError{Code: "SAVE_PG_NO_COLUMNS", ...}
+  -> FAIL: postgres.go no longer declares SAVE_PG_NO_DATA
+  (the test catches removal/rename)
+
+Mutation B (keep the literal, make the branch dead):
+  - if entry.Mapping.SemanticData == "" {
+  + if false && entry.Mapping.SemanticData == "" {
+      return &ConfigError{Code: "SAVE_PG_NO_DATA", ...}
+  literal still present: 1
+  -> ok   tei/internal/saveunit   0.007s
+  (the test PASSES on a code that can never be emitted)
+
+The repository's own comment on this check:
+  "A code that no test mentions cannot be shown to be reachable, and the
+   run-time value then means less than its name suggests (#4032)."
+
+So the check asks for reachability; #6804's test provides "the text contains it".
+
+PR #6804 admits this in its own body:
+  "各コードが実際に到達可能かは検証していません。
+   この試験が固定するのは「宣言されていること」です。"

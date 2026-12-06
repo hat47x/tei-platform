@@ -1,5 +1,5 @@
 // Package etlbatchslice is the reference implementation of the first vertical
-// ETL/Batch slice (#4410, design §12 and §14 W1/W2/W3/W5).
+// ETL/Batch slice (#4410, design ・ゑｽｧ12 and ・ゑｽｧ14 W1/W2/W3/W5).
 //
 // It reads a fixed TSV as typed rows declared by one semantic.Data, applies one
 // Filter, one Convert and one Aggregate, and writes a deterministic summary
@@ -14,12 +14,12 @@ package etlbatchslice
 
 import (
 	"fmt"
-	"math/big"
 
 	"tei/internal/ir"
 	"tei/internal/runlog"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	dataimportcheck "tei/tools/reference-data-import-check"
 )
 
 const (
@@ -31,13 +31,11 @@ const (
 	// recorded digest can be traced back to the rules that produced it.
 	RulesVersion = "etl-first-slice-rules/v0"
 
-	// RatesVersion pins the conversion table. A rate table that changes without
-	// a version bump would make the same input produce a different amount with
-	// no trace, so the version is part of the input revision.
-	RatesVersion = "rates-v1"
-
 	// DefaultDataID is the Data declaration the fixed input is read through.
 	DefaultDataID = "etl.order_row"
+
+	// RateDataID is the Data declaration the conversion table is read through.
+	RateDataID = "etl.rate_row"
 )
 
 // Verdict is the whole-run answer. It deliberately has no "success": a run is
@@ -75,7 +73,7 @@ const (
 )
 
 // RowOutcome locates a row and names its reason codes. It carries no cell value:
-// a rejected row's value never leaves the reader (design §W1).
+// a rejected row's value never leaves the reader (design ・ゑｽｧW1).
 type RowOutcome struct {
 	Row    int      `json:"row"`
 	Status Outcome  `json:"status"`
@@ -84,11 +82,14 @@ type RowOutcome struct {
 
 // Finding locates a problem in the header or in one row without carrying the
 // value that caused it.
-type Finding struct {
-	Row    int    `json:"row,omitempty"`
-	Column string `json:"column,omitempty"`
-	Code   string `json:"code"`
-}
+// Finding locates a problem in the header or in one row without carrying the
+// value that caused it.
+//
+// It is the read check's own type, not a second one: tools/reference-data-import-check
+// already defines a Finding and the vocabulary of codes a reader branches on,
+// and this slice reads the same kind of file. Declaring a parallel type here
+// would let the two drift, so the alias keeps one shape and one code set.
+type Finding = dataimportcheck.Finding
 
 // Cell is one read value. Present distinguishes "the TSV cell was empty" from
 // "the value was the empty string": a TSV cell has no way to spell the latter,
@@ -150,14 +151,17 @@ type Filter struct {
 }
 
 // Convert turns a row amount into JPY. The product order is fixed:
-// quantity × unit_price × rate. No row-level rounding happens: the exact
+// quantity ・・・unit_price ・・・rate. No row-level rounding happens: the exact
 // rational is carried into the aggregate and rounded once when rendered.
+//
+// The rate table is declared data with its own Source revision and business
+// period (see RateTable), not a Go literal, so a run records which bytes
+// converted its amounts.
 type Convert struct {
 	QuantityAttribute string
 	AmountAttribute   string
 	CurrencyAttribute string
-	RatesVersion      string
-	Rates             map[string]*big.Rat
+	Rates             RateTable
 	Scale             int
 }
 
@@ -174,8 +178,28 @@ type Output struct {
 	Columns []string
 }
 
-// DefaultContract is the fixed contract of examples/etl-first-slice.
-func DefaultContract() Contract {
+// ContractSpec is the fixed part of the contract: which attributes the three
+// operations read, and the output shape. The rate table is supplied separately
+// because it is read from declared data at run time and carries the run's
+// business period.
+type ContractSpec struct {
+	DataID    string
+	Filter    Filter
+	Aggregate Aggregate
+	Output    Output
+	// Convert names the attributes; its Rates field is filled per run.
+	Convert Convert
+}
+
+// DefaultContract returns the fixed contract of examples/etl-first-slice.
+func DefaultContract(rates RateTable) Contract {
+	contract := DefaultContractSpec()
+	contract.Convert.Rates = rates
+	return contract
+}
+
+// DefaultContractSpec is the contract without a rate table.
+func DefaultContractSpec() Contract {
 	return Contract{
 		DataID: DefaultDataID,
 		Filter: Filter{Attribute: "status", Value: "accepted"},
@@ -183,13 +207,7 @@ func DefaultContract() Contract {
 			QuantityAttribute: "quantity",
 			AmountAttribute:   "unit_price",
 			CurrencyAttribute: "currency",
-			RatesVersion:      RatesVersion,
-			Rates: map[string]*big.Rat{
-				"JPY": big.NewRat(1, 1),
-				"USD": big.NewRat(150, 1),
-				"EUR": big.NewRat(160, 1),
-			},
-			Scale: 3,
+			Scale:             3,
 		},
 		Aggregate: Aggregate{GroupAttribute: "customer"},
 		Output: Output{
@@ -197,6 +215,13 @@ func DefaultContract() Contract {
 			Columns:  []string{"customer", "quantity", "amount_jpy"},
 		},
 	}
+}
+
+// DefaultRateOptions is the business period the fixed example applies. It is a
+// declared input, not the wall clock: 2026-04 is the period the fixed input's
+// amounts are converted in.
+func DefaultRateOptions() RateOptions {
+	return RateOptions{BaseCurrency: "JPY", FiscalYear: 2026, MonthSequence: 4}
 }
 
 // InputRevision is the one revision every published member is bound to. It

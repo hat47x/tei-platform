@@ -12,8 +12,10 @@ import (
 // The package's exported API is part of TEI's own Function model: a function that
 // exists but nothing calls is a declaration the implementation does not honour,
 // just as an unemitted vocabulary value is. Two exports in this package are called
-// by nothing at all (SortedDiagnostics, CopyDiagnostics) and two more only by their
-// own tests or not at all (GenerateCRUDGaps, AnalyzeImpact).
+// by nothing at all (SortedDiagnostics, CopyDiagnostics). GenerateCRUDGaps used to
+// be on this list because only its own test called it; the `crud-gaps` subcommand
+// now projects it, so a declared gap is reachable from the product. AnalyzeImpact
+// left the list the same way: AnalyzeChangeImpact and `impact` project it.
 //
 // This expectation records the current reach of every exported function and fails
 // when a new export is added with no reach, so the table cannot silently grow.
@@ -26,8 +28,6 @@ var unreachableExports = map[string]string{
 	"SortedDiagnostics": "no caller in this package, cmd/ or tools; kept for API symmetry with Diagnostic sorting",
 	"CopyDiagnostics":   "no caller in this package, cmd/ or tools; a copy helper nothing asks for",
 	// Called only by their own tests (or by nothing).
-	"GenerateCRUDGaps": "called only by crud_test.go; CRUDGap is not reachable from any subcommand",
-	"AnalyzeImpact":    "no caller; ModelChangeImpact is not reachable from any subcommand",
 	// Published for consumers; the CLI tests call it, no product code does yet.
 	"OKScopes":             "a read accessor for the okScope vocabulary; called by the CLI tests only",
 	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
@@ -37,6 +37,28 @@ var unreachableExports = map[string]string{
 	"MergeConflictKinds":      "a read accessor for the merge conflict vocabulary; called by the package tests only",
 	"MergeResolutionStatuses": "a read accessor for the merge resolution vocabulary; called by the package tests only",
 	"MergeStatuses":           "a read accessor for the merge status vocabulary; called by the package tests only",
+	// RevisionFingerprints names the three versions a merge combined; the
+	// base-guard test calls it, and no product path reports fingerprints this way.
+	"RevisionFingerprints": "called by the base-guard test only; the CLI reports the merge result instead",
+	// The review vocabularies are read accessors too: the aggregation carries the
+	// values, and a consumer that branches on them reads the set here.
+	"ReviewChoices":     "a read accessor for the review choice vocabulary; called by the package tests only",
+	"ReviewConsensuses": "a read accessor for the review consensus vocabulary; called by the package tests only",
+	// The claim vocabularies are read accessors too.
+	"ClaimConflictKinds": "a read accessor for the claim conflict vocabulary; called by the package tests only",
+	"ClaimStatuses":      "a read accessor for the claim status vocabulary; called by the package tests only",
+	// The history event vocabulary is a closed set too; the package test
+	// reads the set to prove it is closed and that the accessor copies it.
+	"HistoryEventKinds": "a read accessor for the history event vocabulary; called by the package tests only",
+	// The merge proposal's side and status vocabularies are read accessors. The
+	// package tests call them; no product path branches on them yet, so they are
+	// recorded here rather than left unexplained.
+	"MergeProposalSides":    "a read accessor for the merge proposal side vocabulary; called by the package tests only",
+	"MergeProposalStatuses": "a read accessor for the merge proposal currentness vocabulary; called by the package tests only",
+	// The resolution turns unanimous reviews into a candidate model. The package
+	// tests call it; no product path applies reviews yet, so it is recorded here
+	// rather than left unexplained.
+	"ResolveReviews": "called by the package tests only; no product path applies the unanimous reviews yet",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

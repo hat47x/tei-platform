@@ -12,6 +12,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/driver"
 	postgresquery "tei/internal/driver/queryruntime/postgres"
+	"tei/internal/query"
 	"tei/internal/workspace"
 )
 
@@ -32,34 +33,54 @@ func verifyNativeCasePatternReadProbe(t *testing.T, loaded workspace.Result) {
 	exec := postgresquery.Executor{DB: db, Database: "org_store"}
 
 	// The Browse path validates a declared input's runtime representation before
-	// any provider is called (driver/query_execution.go, c9596c5e2). A domain
-	// type such as organization.case_record_id has no binding — the gate accepts
-	// std.datetime only — so a call is refused rather than coerced from a string.
-	// The fixture declares the domain type, so the refusal is what happens today
-	// and it is asserted first: a refusal that silently reached the connector
-	// would be the worse defect.
+	// any provider is called (driver/query_execution.go). A Workspace type that
+	// is an alias of a standard type is followed to that standard type
+	// (013f63104b), so organization.case_record_id — declared in this fixture as
+	// `type CaseRecordId from std.identifier` — is bound as an identifier: an
+	// int64 or a text token, passed through unchanged. A text identifier is
+	// therefore accepted, and the call reaches the SQL connector.
+	//
+	// What the gate must still refuse is a value whose Go representation does
+	// not match the standard type: a float, a bool or a nil for an identifier.
+	// Those are asserted here, so "the alias is followed" is not mistaken for
+	// "any Go value is accepted".
 	if _, err := resolver.ExecuteBrowseQuery(context.Background(), "org_view",
-		patternID, exec, map[string]any{"case_id": "C1"}); err == nil {
-		t.Fatal("a domain-typed input was accepted without a runtime binding")
-	} else if !strings.Contains(err.Error(), "unsupported runtime binding") {
-		t.Fatalf("the refusal must name the missing binding: %v", err)
+		patternID, exec, map[string]any{"case_id": "C1"}); err != nil {
+		t.Fatalf("a text identifier bound to a std.identifier alias was refused: %v", err)
 	}
-	if probe.statement != "" {
-		t.Fatalf("the refused call reached the SQL connector: %q", probe.statement)
+	if probe.statement == "" {
+		t.Fatal("the accepted call did not reach the SQL connector")
+	}
+	if _, err := resolver.ExecuteBrowseQuery(context.Background(), "org_view",
+		patternID, exec, map[string]any{"case_id": 1.5}); err == nil {
+		t.Fatal("a float was accepted for an identifier")
+	} else if !strings.Contains(err.Error(), "int64 or a text identifier") {
+		t.Fatalf("the refusal must name the identifier binding: %v", err)
 	}
 
-	// The path this probe exists for — Resolver -> Executor -> Mapper — needs a
-	// declared input the gate can bind. std.datetime is the only one, and it is
-	// what the driver's own tests use. Binding the fixture that way keeps the
-	// remaining assertions about the Pattern/Query/Database/Data resolution and
-	// the raw-to-mapped projection under test.
+	// The path this probe exists for — Resolver -> Executor -> Mapper — also
+	// binds the input as std.datetime, which keeps the remaining assertions about
+	// the Pattern/Query/Database/Data resolution and the raw-to-mapped projection
+	// under test independent of the identifier case above.
+	//
+	// The rewrite must not leak into `loaded`: a caller reuses the same World for
+	// the opt-in PostgreSQL check with a text case_id, and a std.datetime there
+	// would be refused before any SQL. `World` holds Queries by slice, so a value
+	// copy still shares them; clone the Queries and each rewritten Inputs slice
+	// before changing a type.
 	boundWorld := loaded.World
+	boundWorld.Queries = make([]query.EmbeddedSQL, len(loaded.World.Queries))
+	copy(boundWorld.Queries, loaded.World.Queries)
 	for i := range boundWorld.Queries {
-		for j := range boundWorld.Queries[i].Inputs {
-			if boundWorld.Queries[i].Inputs[j].Name == "case_id" {
-				boundWorld.Queries[i].Inputs[j].Type = "std.datetime"
+		inputs := loaded.World.Queries[i].Inputs
+		rewritten := make([]query.Input, len(inputs))
+		copy(rewritten, inputs)
+		for j := range rewritten {
+			if rewritten[j].Name == "case_id" {
+				rewritten[j].Type = "std.datetime"
 			}
 		}
+		boundWorld.Queries[i].Inputs = rewritten
 	}
 	boundResolver := driver.NewResolver(boundWorld)
 	at := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)

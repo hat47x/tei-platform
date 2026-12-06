@@ -1,6 +1,8 @@
 package main
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -50,28 +52,19 @@ func TestGettingStartedRuleCountMatchesTheHeading(t *testing.T) {
 	numbered := 0
 	for _, line := range strings.Split(rest, "\n") {
 		trimmed := strings.TrimLeft(line, " ")
-		if strings.HasPrefix(trimmed, "1. ") || strings.HasPrefix(trimmed, "2. ") ||
-			strings.HasPrefix(trimmed, "3. ") || strings.HasPrefix(trimmed, "4. ") ||
-			strings.HasPrefix(trimmed, "5. ") || strings.HasPrefix(trimmed, "6. ") ||
-			strings.HasPrefix(trimmed, "7. ") || strings.HasPrefix(trimmed, "8. ") ||
-			strings.HasPrefix(trimmed, "9. ") {
+		if regexp.MustCompile(`^[1-9][0-9]*\. `).MatchString(trimmed) {
 			// Only top-level numbers count; nested bullets are indented and have no
 			// number.
 			numbered++
 		}
 	}
-	var want int
-	switch declared {
-	case "5":
-		want = 5
-	case "6":
-		want = 6
-	case "7":
-		want = 7
-	case "8":
-		want = 8
-	default:
-		t.Fatalf("the heading states %q, which this test does not know", declared)
+	// The declared count is parsed rather than listed: a switch listing the accepted
+	// numbers only moved the hard-coded list from the heading into this test, and it
+	// had to be edited every time a rule was added (which is the same drift the
+	// heading count is meant to catch).
+	want, err := strconv.Atoi(declared)
+	if err != nil {
+		t.Fatalf("the heading states %q, which is not a number", declared)
 	}
 	if numbered != want {
 		t.Fatalf("the heading says %d rules; the section has %d numbered lines", want, numbered)

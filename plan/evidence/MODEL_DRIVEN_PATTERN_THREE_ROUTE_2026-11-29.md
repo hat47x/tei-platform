@@ -277,7 +277,7 @@ oracle/migration-rendering	unsupported: the migration renderer switches on the p
 oracle/relation-query-execution	unsupported: no oracle relation-query executor is composed
 sqlite/contract-query-execution	unsupported: the Contract Query SQL executor is composed for postgres and oracle only; sqlite composes the relation-query executor
 sqlite/desired-schema	unsupported: physical realization policy is not implemented for sqlite
-sqlite/migration-rendering	unsupported: migration SQL rendering is not implemented for sqlite
+sqlite/migration-rendering	supported: the renderer emits the statements SQLite implements and refuses the rest by name
 …
 ```
 
@@ -554,6 +554,104 @@ $ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
 **`Lookup`はreceiptを読む前に権限を再確認する。** そのため失効後は`not-recorded`ではなく`denied`を返す。これは正しい区別である——「記録が無い」と言うには権限が要り、失効した主体には「何も起きなかった」と答えてはならない。receipt自体は失効で消えない（独立接続で1件を確認）。
 
 **未実測のまま残るもの**: 権限の正本が効果とは別のDBにある場合の線形化。今回は同じDBの行を`FOR UPDATE`した。
+
+### 7.21 明細の防具を宣言しないことを、黙認せず警告する（2026-12-03 追加）
+
+U11 の残る判断「ダイジェストを必須にするか」に対し、**必須にはしないが黙認もしない**形で答えた。
+
+```text
+$ go run ./cmd/tei validate -workspace <root>
+warning  DETAIL_GUARD_UNDECLARED  capability school.enrollment.save_all saves school.course and its
+detail set school.course.enrollments but declares no detailGuard; without one a concurrent change to
+the detail set is not detected and the save behaves as last-write-wins for those rows. Declare
+`detailGuard digest` to require the caller to state the digest, or accept the weaker guarantee explicitly
+```
+
+| 宣言 | 診断 | 意味 |
+| --- | --- | --- |
+| `detailGuard digest` あり | なし | 明細の同時変更を検出できる |
+| なし（一括保存） | **警告** | 後勝ちとして振る舞うことを名指す |
+| なし（ヘッダ単独の更新） | なし | 一括保存ではないので対象外 |
+
+**必須化しない理由。** 必須にすると「他より弱いだけの宣言」を拒否することになる。それは所有者の判断であり、導出の判断ではない。一方で、防具が無いことを黙って通すと、読み手は「明細が守られている」と誤読する。**警告はその中間**であり、弱い保証を選ぶ自由を残しつつ、選んだことを可視にする。
+
+`TestDetailGuardDeclarationIsNamedWhenMissing` が警告の有無と深刻度を、`TestDetailGuardWarningNeedsARealMultiLevelSave` が「ヘッダ単独の更新を巻き込まない」ことを固定した。
+
+### 7.23 規則の計画を、適用しない文として描く（2026-12-04 追加）
+
+```text
+$ go run ./cmd/tei rule-constraint-plan -workspace reference/workspace -format sql
+{
+  "schemaVersion": "tei.validation.rule-constraint-sql/v0",
+  "effect": "read-only",
+  "statements": [{
+    "rule": "sales.order.lines.line_number_unique",
+    "mapping": "sales_core.order_line",
+    "statement": "ALTER TABLE \"public\".\"order_lines\" ADD CONSTRAINT \"uq_order_lines_order_id_line_number\" UNIQUE (\"order_id\", \"line_number\");",
+    "why": "all rule attributes are stored as required columns and Relation Storage keeps the parent key in this table; ... unique within each parent as the rule says"
+  }]
+}
+```
+
+**描くが、適用しない。** `-format sql` は提案を文にするだけで、TEIはDBへ流さない。文が在ることは制約が在ることの証拠にならない。
+
+| 計画の状態 | 文 | 理由 |
+| --- | --- | --- |
+| `proposed` | **1文** | 安全な提案が作れた |
+| `enforced` | なし | 既に制約がある |
+| `blocked` | **なし** | 安全でない提案に文を与えると安全に見える |
+| `proposed`だが名前・列・表が無い | なし（`blocked`へ落とす） | 不完全な文を出さない |
+
+**Relation Storage の親キーを先頭に置く。** 関係一意は親の中での一意であり、規則列だけの一意制約は「別の親で同じ値」も拒否してしまう。生成された文は`(order_id, line_number)`の順で、規則が言う「親の中で一意」と一致する。
+
+### 7.24 処分の全集合と、結末への対応を読める表にする（2026-12-05 追加）
+
+U6 の残りは「`replayed`を成功と同じ結末としてよいか」という**業務判断**である。判断を先取りせず、判断の材料を読める形にした。
+
+```text
+$ go test ./internal/security/effectcommit/submit -run TestOutcomeMapping -v
+--- PASS: TestOutcomeMappingKeepsEveryDispositionVisible
+--- PASS: TestOutcomeMappingRefusesAnUndeclaredOutcome
+--- PASS: TestDispositionsCoverBothEntries
+```
+
+| 処分 | 書いたか | 効果が既知か | 読み |
+| --- | --- | --- | --- |
+| `committed` | はい | はい | この呼出しが書き、Commitが承認された |
+| `replayed` | いいえ | はい | 同じ操作が既に確定していた。この呼出しは書いていない |
+| `not-committed` | いいえ | はい | Runnerが拒否した。`status`が理由を言う |
+| `uncertain` | いいえ | **いいえ** | Commitの答えが失われた。効果の有無は不明 |
+| `failed` | いいえ | **いいえ** | 業務語彙の外の失敗。結末として読まない |
+| `not-recorded` | いいえ | はい | 照会でreceiptが見つからない |
+
+**入口ごとに答え得る集合が違う。** `Lookup`は書かないので`committed`も`uncertain`も返さない。`ExecuteDispositions`と`LookupDispositions`がそれを明示する。
+
+**対応表は「現在の読み」であり、承認ではない。** `BuildOutcomeMapping`は宣言済みの結末名と処分の対応を受け取り、対応の無い処分を`unmapped`として並べる。表は`the-table-records-the-current-reading-not-an-owner-approval`を必ず含む。`uncertain`と`failed`は業務結末にしない。**`replayed`を成功と同じ結末にするか別にするかは未決**であり、この表はその判断を事実に基づいて行えるようにするだけである。
+
+### 7.25 配置から、実際に操作できるHTML画面を生成する（2026-12-05 追加）
+
+```text
+$ go run ./cmd/tei application-screen -workspace reference/model-driven-pattern/workspace -application roster -format html
+<h1>Application roster</h1>
+<nav><a href="#roster.read.school.class">Classを一つ開く</a>…</nav>
+<section><h2>Course</h2>
+  <h3>create school.course</h3>
+  <form method="post" action="#roster.create.school.course" id="roster.create.school.course">…</form>
+  <p class="outcomes">確定結果: <code>saved</code> <code>conflict</code></p>
+</section>
+```
+
+**生成の3層を分けた。**
+
+| 層 | 何を決めるか | 何をしないか |
+| --- | --- | --- |
+| `application-screen` | Dataごとの配置、固定順、遷移 | 控件の種類やラベル |
+| `screen-markup` | フォームのmethod・action・控件・確定結果・規則 | 見た目 |
+| HTMLテンプレート | マークアップの配置 | **新しい意味** |
+
+**書き込みはPOST、読み込みはGET。** METHODは操作の種別から決まり、他の前提を置かない。明細集合はスカラー入力ではなく`textarea`として描く。**配置できなかった操作は画面に出して理由を書く**（`unplaced`）。
+
+**生成した画面は実行経路ではない。** フォームの送信先は操作の識別子であり、動作可能なエンドポイントの存在を意味しない。この区別は文書にも`authorityLimits`にも明記した。
 
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 

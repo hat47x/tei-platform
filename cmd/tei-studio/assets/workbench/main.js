@@ -18749,10 +18749,12 @@ var names = Object.freeze({
   catalog: "main.StudioBridge.CatalogWorkspace",
   validate: "main.StudioBridge.ValidateWorkspace",
   inspect: "main.StudioBridge.InspectSubject",
+  inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
   viewPattern: "main.StudioBridge.ViewPattern",
   viewApplication: "main.StudioBridge.ViewApplication",
   viewPackage: "main.StudioBridge.ViewPackage",
+  settingsProjection: "main.StudioBridge.SettingsProjection",
   planCommand: "main.StudioBridge.PlanCommand",
   executeCommand: "main.StudioBridge.ExecuteCommand",
   executeCommandWithPeriods: "main.StudioBridge.ExecuteCommandWithPeriods",
@@ -18777,10 +18779,13 @@ function createReadOnlyClient(callByName) {
     catalogWorkspace: (workspaceID, namespace = "") => call("catalog", workspaceID, namespace),
     validateWorkspace: (workspaceID) => call("validate", workspaceID),
     inspectSubject: (workspaceID, kind, subjectID) => call("inspect", workspaceID, kind, subjectID),
+    // A snapshot match only requalifies a read; it is never a Writer Grant.
+    inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) => call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath2) => call("observeXead", workspaceID, relativePath2),
     viewPattern: (workspaceID, applicationID, patternID) => call("viewPattern", workspaceID, applicationID, patternID),
     viewApplication: (workspaceID, applicationID) => call("viewApplication", workspaceID, applicationID),
     viewPackage: (workspaceID, applicationID, packageID) => call("viewPackage", workspaceID, applicationID, packageID),
+    settingsProjection: (workspaceID) => call("settingsProjection", workspaceID),
     planCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("planCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommand: (workspaceID, applicationID, patternID, capabilityID, inputs) => call("executeCommand", workspaceID, applicationID, patternID, capabilityID, inputs),
     executeCommandWithPeriods: (workspaceID, applicationID, patternID, capabilityID, inputs, periods) => call("executeCommandWithPeriods", workspaceID, applicationID, patternID, capabilityID, inputs, periods),
@@ -19301,6 +19306,58 @@ function previewRequiredEditDraft(inspection, selected2, catalog, workspaceHint,
   };
 }
 
+// source-save.ts
+var SOURCE_SAVE_CALLS = Object.freeze({
+  plan: "main.StudioBridge.PlanRequiredCellChange",
+  accept: "main.StudioBridge.AcceptRequiredCellChange",
+  lookup: "main.StudioBridge.LookupRequiredCellChange"
+});
+function envelope(result) {
+  const r = result;
+  if (r === null || typeof r !== "object" || typeof r.ok !== "boolean" || r.ok && !Object.hasOwn(r, "value") || !r.ok && (!r.failure || typeof r.failure.code !== "string"))
+    return { ok: false, failure: { code: "INVALID_HOST_RESPONSE", message: "Host returned an invalid envelope" } };
+  return r;
+}
+function createSourceSaveClient(callByName) {
+  if (typeof callByName !== "function") throw new TypeError("callByName must be a function");
+  async function call(name2, ...args) {
+    try {
+      return envelope(await callByName(name2, ...args));
+    } catch {
+      return { ok: false, failure: { code: "HOST_TRANSPORT_FAILURE", message: "Wails service is unavailable", effectUnknown: true } };
+    }
+  }
+  return Object.freeze({
+    plan: (workspaceID, dataID, attributeID, snapshot, required) => call(SOURCE_SAVE_CALLS.plan, workspaceID, dataID, attributeID, snapshot, required),
+    accept: (workspaceID, candidateFingerprint, reviewFingerprint) => call(SOURCE_SAVE_CALLS.accept, workspaceID, candidateFingerprint, reviewFingerprint),
+    lookup: (workspaceID, candidateFingerprint) => call(SOURCE_SAVE_CALLS.lookup, workspaceID, candidateFingerprint)
+  });
+}
+function requiredChangeTarget(catalog, selected2) {
+  if (selected2.kind !== "semantic-attribute" || !selected2.id)
+    throw Error("REQUIRED_CHANGE_NEEDS_ATTRIBUTE");
+  const matches = catalog.entries.filter(
+    (e) => e.subject.kind === selected2.kind && e.subject.id === selected2.id
+  );
+  if (matches.length !== 1 || matches[0].ambiguous)
+    throw Error("REQUIRED_CHANGE_ATTRIBUTE_NOT_UNIQUE");
+  const parent = matches[0].parent;
+  if (!parent || parent.kind !== "semantic-data" || !parent.id)
+    throw Error("REQUIRED_CHANGE_OWNER_UNRESOLVED");
+  return { dataID: parent.id, attributeID: selected2.id };
+}
+function inspectedSnapshot(inspection) {
+  const value = inspection?.snapshotFingerprint;
+  if (typeof value !== "string" || !/^sha256:[0-9a-f]{64}$/.test(value))
+    throw Error("REQUIRED_CHANGE_SNAPSHOT_MISSING");
+  return value;
+}
+function describeFailure(failure) {
+  if (!failure) return "\u4E0D\u660E\u306A\u5931\u6557";
+  const lookup = failure.effectUnknown || failure.retryable === "lookup_first" ? "\uFF08\u7D50\u679C\u304C\u4E0D\u660E\u3067\u3059\u3002\u518D\u9001\u305B\u305A\u3001\u7D50\u679C\u3092\u7167\u4F1A\u3057\u3066\u304F\u3060\u3055\u3044\uFF09" : "";
+  return `${failure.code}${failure.message ? "\uFF1A" + failure.message : ""}${lookup}`;
+}
+
 // main.ts
 var element = (id) => document.getElementById(id);
 var workspace = element("workspace");
@@ -19322,8 +19379,114 @@ var pinnedCatalogIdentity = null;
 var pinnedCatalogMatches = () => pinnedCatalogIdentity !== null && pinnedCatalogIdentity === catalogIdentity(catalogSnapshot);
 var commandContext = 0;
 var requiredPreviewContext = null;
+var saveClient = null;
+var reviewedChange = null;
+var unknownAccept = null;
+function currentRequiredContext() {
+  const current = requiredPreviewContext;
+  if (!current || disposed || current.workspaceID !== workspace.value || current.workspaceEpoch !== workspaceEpoch || current.inspectionEpoch !== inspectionEpoch || current.catalog !== catalogSnapshot || !selected || subjectKey(current.subject) !== subjectKey(selected)) return null;
+  return current;
+}
+function clearRequiredReview() {
+  reviewedChange = null;
+  element("accept-required").disabled = true;
+  const review = element("required-review");
+  review.hidden = true;
+  review.textContent = "";
+}
+function showSaveStatus(text, state) {
+  const status = element("required-save-status");
+  status.textContent = text;
+  status.dataset.state = state;
+}
+async function reviewRequired() {
+  const current = currentRequiredContext();
+  clearRequiredReview();
+  if (!current || !saveClient) {
+    clearRequiredPreview();
+    return;
+  }
+  let target, snapshot;
+  try {
+    target = requiredChangeTarget(current.catalog, current.subject);
+    snapshot = inspectedSnapshot(current.inspection);
+  } catch (error) {
+    showSaveStatus("Review\u3092\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\uFF1A" + (error instanceof Error ? error.message : "INVALID"), "refused");
+    return;
+  }
+  showSaveStatus("Shared Acceptance\u306EReview\u3092\u53D6\u5F97\u3057\u3066\u3044\u307E\u3059\u3002", "pending");
+  const reply = await saveClient.plan(current.workspaceID, target.dataID, target.attributeID, snapshot, true);
+  if (currentRequiredContext() !== current) return;
+  if (!reply.ok || !reply.value) {
+    showSaveStatus("Review\u3092\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), "refused");
+    return;
+  }
+  const change = reply.value;
+  reviewedChange = { context: current, change };
+  const review = element("required-review");
+  review.textContent = `${change.sourcePath}: ${change.before} \u2192 ${change.after}\uFF08Provider ${change.providerId}\uFF09
+\u66F8\u8FBC\u8A31\u53EF: ${change.writerGrant}
+
+${change.reviewText}`;
+  review.hidden = false;
+  const ready = change.acceptable && change.writerGrant === "granted" && !unknownAccept;
+  element("accept-required").disabled = !ready;
+  showSaveStatus(ready ? "Review\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002\u5185\u5BB9\u3092\u78BA\u8A8D\u3057\u3066\u300C\u53D7\u7406\u3057\u3066\u4FDD\u5B58\u300D\u3092\u62BC\u3059\u3068\u3001\u5143\u306E\u5B9A\u7FA9\u8CC7\u7523\u3078\u4FDD\u5B58\u3057\u307E\u3059\u3002" : "\u3053\u306EReview\u306F\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF08\u53D7\u7406\u4E0D\u53EF\u3001\u66F8\u8FBC\u8A31\u53EF\u306A\u3057\u3001\u307E\u305F\u306F\u7D50\u679C\u4E0D\u660E\u306E\u4FDD\u5B58\u304C\u3042\u308A\u307E\u3059\uFF09\u3002", ready ? "reviewed" : "refused");
+}
+function showAccepted(result) {
+  const saved = result.saved;
+  const status = element("required-save-status");
+  status.dataset.savedSourcePath = saved.sourcePath;
+  status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
+  status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
+  status.dataset.decisionRecord = result.decisionRecord ?? "";
+  showSaveStatus(
+    `\u4FDD\u5B58\u3057\u307E\u3057\u305F\uFF1A${saved.sourcePath}\uFF08${saved.attributeId} required=${saved.required}\uFF09\u3002\u518D\u8AAD\u8FBC\u3057\u305FSource\u306E\u6307\u7D0B ${saved.sourceFingerprint}\u3001Snapshot ${saved.snapshotFingerprint}\u3002`,
+    "saved"
+  );
+}
+async function acceptRequired() {
+  const reviewed = reviewedChange;
+  if (!reviewed || !saveClient || unknownAccept) return;
+  element("accept-required").disabled = true;
+  showSaveStatus("Shared Acceptance\u3067\u53D7\u7406\u3057\u3066\u3044\u307E\u3059\u3002", "pending");
+  const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
+  const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
+  reviewedChange = null;
+  if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
+    showAccepted(reply.value);
+    await loadWorkspace();
+    return;
+  }
+  if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
+    unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
+    element("lookup-required").hidden = false;
+  }
+  showSaveStatus("\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
+}
+async function lookupRequired() {
+  const pending = unknownAccept;
+  if (!pending || !saveClient) return;
+  const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
+  if (!reply.ok || !reply.value) {
+    showSaveStatus("\u7167\u4F1A\u3067\u304D\u307E\u305B\u3093\uFF1A" + describeFailure(reply.failure), "unknown");
+    return;
+  }
+  if (reply.value.state === "accepted" && reply.value.saved) {
+    unknownAccept = null;
+    element("lookup-required").hidden = true;
+    showAccepted(reply.value);
+    await loadWorkspace();
+    return;
+  }
+  unknownAccept = null;
+  element("lookup-required").hidden = true;
+  showSaveStatus("\u4FDD\u5B58\u306F\u8A18\u9332\u3055\u308C\u3066\u3044\u307E\u305B\u3093\u3002Source\u3092\u89B3\u6E2C\u3057\u76F4\u3057\u3066\u304B\u3089\u3001\u6539\u3081\u3066Review\u3092\u53D6\u5F97\u3057\u3066\u304F\u3060\u3055\u3044\u3002", "refused");
+}
 function clearRequiredPreview() {
   requiredPreviewContext = null;
+  clearRequiredReview();
+  element("review-required").disabled = true;
   element("preview-required").disabled = true;
   element("required-preview-status").textContent = "Data\u5C5E\u6027\u3092Inspect\u3057\u3066\u304B\u3089\u3001\u5019\u88DC\u3092\u4F5C\u6210\u3067\u304D\u307E\u3059\u3002";
   const output = element("required-preview-json");
@@ -19674,6 +19837,7 @@ async function inspect(subject3) {
         inspection: raw
       };
       element("preview-required").disabled = false;
+      element("review-required").disabled = saveClient === null;
       element("required-preview-status").textContent = "\u73FE\u5728\u306EInspect\u7D50\u679C\u304B\u3089\u3001\u672A\u5BE9\u67FB\u306E\u5019\u88DC\u3092\u4F5C\u6210\u3067\u304D\u307E\u3059\u3002";
     }
     editor.setDocument({
@@ -19878,6 +20042,9 @@ element("inspect-pinned").addEventListener("click", () => {
 renderPin();
 search.addEventListener("input", renderList);
 element("preview-required").addEventListener("click", showRequiredPreview);
+element("review-required").addEventListener("click", () => void reviewRequired());
+element("accept-required").addEventListener("click", () => void acceptRequired());
+element("lookup-required").addEventListener("click", () => void lookupRequired());
 element("validate").addEventListener(
   "click",
   () => void panel.execute("validate")
@@ -19902,6 +20069,9 @@ async function connect() {
   if (typeof runtime.Call?.ByName !== "function")
     throw Error("WAILS_RUNTIME_UNAVAILABLE");
   client = createReadOnlyClient(
+    (name2, ...args) => runtime.Call.ByName(name2, ...args)
+  );
+  saveClient = createSourceSaveClient(
     (name2, ...args) => runtime.Call.ByName(name2, ...args)
   );
   const refs = unwrap(await client.listWorkspaces());

@@ -97,6 +97,10 @@ type destinationRead struct {
 	PerRelation          map[string]string            `json:"perRelation"`
 	PerRowUndecided      map[string]map[string]string `json:"perRowUndecided,omitempty"`
 	PerRelationUndecided map[string]string            `json:"perRelationUndecided,omitempty"`
+	// NotAsked names the rules of the Application that this read did not ask,
+	// with the reason: rules about other Data, or about the rows of another
+	// relation that another Pattern of the Application reads.
+	NotAsked map[string]string `json:"notAsked,omitempty"`
 }
 
 // postgresPhysicalReadAllowsComplete verifies that the physical table used by
@@ -184,6 +188,18 @@ func readEnvironmentRows(
 	appID, patternID, envID core.CanonicalID,
 	inputs map[string]string,
 	selections []validationeval.ImplementationSelection,
+) (destinationRead, error) {
+	return readEnvironmentRowsWithDecider(world, appID, patternID, envID, inputs, selections, (*validationread.Detail).Decide)
+}
+
+// An already selected consumer can supply its rule decision function at this
+// boundary. The CLI entry always uses the Workspace-selected evaluator.
+func readEnvironmentRowsWithDecider(
+	world ir.World,
+	appID, patternID, envID core.CanonicalID,
+	inputs map[string]string,
+	selections []validationeval.ImplementationSelection,
+	decide func(*validationread.Detail, semantic.Validation, validationeval.Operators) (validationread.Decisions, error),
 ) (destinationRead, error) {
 	resolver := driver.NewResolver(world)
 	prepared, err := resolver.ResolveHeaderDetailContractQuery(appID, patternID)
@@ -385,7 +401,17 @@ func readEnvironmentRows(
 		result.Rows = append(result.Rows, item)
 	}
 	for _, rule := range rules {
-		decisions, err := detail.Decide(rule, operators)
+		// An Application may read several relations, one header-detail
+		// Pattern each. A rule is asked only of the read whose rows it is
+		// about; the others report it as not asked, never as decided.
+		if reason := ruleNotAskedReason(rule, execution.Execution.Resolution.Relation.Target, prepared.Relation.Relation, "header-detail"); reason != "" {
+			if result.NotAsked == nil {
+				result.NotAsked = map[string]string{}
+			}
+			result.NotAsked[string(rule.ID)] = reason
+			continue
+		}
+		decisions, err := decide(detail, rule, operators)
 		if err != nil {
 			return destinationRead{}, fmt.Errorf("cannot decide rule %s: %w", rule.ID, err)
 		}

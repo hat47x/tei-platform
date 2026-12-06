@@ -1,0 +1,3 @@
+pattern enrollments.course_enrollments header-detail {
+    relation school.course.enrollments
+}

@@ -1,0 +1,4 @@
+pattern stock_ledger.low_stock browse {
+    data stock.stock_item
+    query stock_ledger.low_stock
+}

@@ -209,6 +209,51 @@ func TestValidateHeaderDetailContractQueryBindingsRefusesARuleOverAnotherRelatio
 	}
 }
 
+// One Application may read several relations, one header-detail Pattern each
+// (#6630). A rule over the second relation is answered by the second Pattern's
+// read and not asked by the first, so it is not a finding: no read of the
+// Application is left unable to answer it. Removing the second binding brings
+// the finding back, because then no read can answer it.
+func TestValidateHeaderDetailContractQueryBindingsAcceptsARuleReadByAnotherBindingOfTheApplication(t *testing.T) {
+	world := headerDetailContractQueryBindingWorld()
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.lines_copy", Symbol: "linesCopy",
+		Target: "sales.order_line", Cardinality: semantic.CardinalityMany,
+	})
+	world.Semantics[0].Validations = []semantic.Validation{{
+		ID: "sales.order_line.line_number_unique", Symbol: "line_number_unique",
+		Kind:      semantic.ValidationRelationUnique,
+		Attribute: "sales.order_line.order_line_id",
+		Relation:  "sales.order.lines_copy",
+	}}
+	world.Applications[0].Validations = []core.CanonicalID{"sales.order_line.line_number_unique"}
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.order_lines_copy", Kind: application.PatternHeaderDetail, Relation: "sales.order.lines_copy",
+	})
+	second := world.HeaderDetailContractQueryBindings[0]
+	second.Pattern = "order_entry.order_lines_copy"
+	second.Inputs = append([]realization.HeaderDetailContractQueryInputBinding(nil), second.Inputs...)
+	world.HeaderDetailContractQueryBindings = append(world.HeaderDetailContractQueryBindings, second)
+
+	for _, diagnostic := range Validate(world) {
+		if diagnostic.Code == "HEADER_DETAIL_BINDING_RULE_OTHER_RELATION" {
+			t.Fatalf("a rule another binding of the Application reads was refused: %s", diagnostic.Message)
+		}
+	}
+
+	// Without the second binding, no read of the Application answers the rule.
+	world.HeaderDetailContractQueryBindings = world.HeaderDetailContractQueryBindings[:1]
+	found := false
+	for _, diagnostic := range Validate(world) {
+		if diagnostic.Code == "HEADER_DETAIL_BINDING_RULE_OTHER_RELATION" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("a rule no binding of the Application reads was not reported once the second binding was removed")
+	}
+}
+
 func TestValidateHeaderDetailContractQueryBindingsAcceptsKeylessManyRelation(t *testing.T) {
 	world := headerDetailContractQueryBindingWorld()
 	if len(world.Semantics[0].Data[0].Relations[0].Keys) != 0 {

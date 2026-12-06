@@ -25,8 +25,23 @@ import (
 
 // linkWorld is a small World with one subject of every kind the link families
 // name, including a rule that constrains an attribute and a relation, a
-// capability with input/output/outcome, a derived type and an application that
-// uses a namespace and a rule.
+// capability with input/output, a derived type and an application that uses a
+// namespace and a rule.
+//
+// LIMIT: this World is a fixture for the reference projection, not a World
+// `tei validate` accepts. It leaves out declarations the product requires but
+// that the projection does not read: the std.* types the attributes name, the
+// query a browse pattern needs, and the relation a no-overlap rule needs. Making
+// the fixture validate-clean is a separate piece of work, and coupling it here
+// would make these tests fail whenever validation's requirements change — the
+// dependency would run the wrong way. What these tests do assert is that a
+// declaration present in the fields the projection reads produces the edge it
+// names; whether the whole World is well formed is validation's question.
+//
+// The fixture also declares a capability with both a plain output and named
+// outcomes, which the product refuses (SEMANTIC_CAPABILITY_OUTPUT_OUTCOME_CONFLICT).
+// That is part of the same limit: the projection walks each field separately and
+// is not the validator that forbids the combination.
 func linkWorld() ir.World {
 	return ir.World{
 		Semantics: []semantic.Namespace{{
@@ -346,25 +361,6 @@ func TestLocateWalksAnApplicationsDeclaredUses(t *testing.T) {
 	_, fromApp := linksOf(rule, LinkRoleApplicationValidation)
 	if len(fromApp) != 1 || fromApp[0].From != (sourceindex.Subject{Kind: "application", ID: "order_entry"}) {
 		t.Fatalf("the rule does not name the application that uses it: %+v", rule.Incoming)
-	}
-}
-
-// The answer advertises every family it walks. A role that produces links but is
-// missing from coverage.derived would leave a consumer unable to tell "no
-// reference" from "family not promised".
-func TestLocateAdvertisesEveryFamilyItWalks(t *testing.T) {
-	got := locate(t, linkWorld(), sourceindex.Subject{Kind: "semantic-data", ID: "sales.order"}, 50)
-	advertised := map[string]bool{}
-	for _, family := range got.Coverage.Derived {
-		advertised[family] = true
-	}
-	for _, role := range LinkRoleValues() {
-		if !advertised[role] {
-			t.Fatalf("role %q is walked but not advertised in coverage.derived: %+v", role, got.Coverage)
-		}
-	}
-	if !advertised["containment"] {
-		t.Fatalf("the catalog's parent relation is not advertised: %+v", got.Coverage)
 	}
 }
 

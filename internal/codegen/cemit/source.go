@@ -17,22 +17,64 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 	guard := "TEI_GENERATED_" + strings.ToUpper(basename) + "_H"
 	fmt.Fprintf(&header, "%s#ifndef %s\n#define %s\n\n", generated, guard, guard)
 	fmt.Fprintf(&header, "#define TEI_DECIMAL_SCALE %d\n\n", scale)
+	// Whether each standard part is needed is decided once, before either file
+	// is written, and both files use the same answer.
+	var hasDate, hasDecimal, hasPresence bool
+	for _, rule := range rules {
+		switch rule.Kind {
+		case "not-after":
+			hasDate = true
+		case "required-if":
+			hasPresence = true
+		default:
+			hasDecimal = true
+		}
+	}
+	if len(rules) == 0 {
+		// An empty bundle still carries the decimal part: it is the default
+		// representation, and a caller that emits no rules yet still gets a
+		// header it can compile.
+		hasDecimal = true
+	}
+	// The declarations are C. A C++ host, such as an Arduino sketch, includes
+	// this header too, and without the guard its compiler would look for
+	// mangled C++ symbols the generated object does not define.
+	header.WriteString("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
 	header.WriteString(standardAPI)
+	// The date types build on the value state and status the API declares, so
+	// they come after it. A bundle of decimal rules does not carry a calendar
+	// it never consults.
+	if hasDate {
+		header.WriteString("\n")
+		header.WriteString(standardDateHeader)
+	}
 	for _, attr := range o.Attributes {
 		fmt.Fprintf(&header, "#define %s UINT32_C(%d)\n", attr.CName, attr.Number)
 	}
 	fmt.Fprintf(&source, "%s#include %q\n\n", generated, headerPath)
-	source.WriteString(standardDecimal)
-	if len(rules) != 0 {
-		source.WriteString("\n")
-		source.WriteString(standardReading)
-	}
-	for _, rule := range rules {
-		if rule.Kind == "within" {
+	if hasDecimal {
+		source.WriteString(standardDecimal)
+		if len(rules) != 0 {
 			source.WriteString("\n")
-			source.WriteString(standardWithin)
-			break
+			source.WriteString(standardReading)
 		}
+		for _, rule := range rules {
+			if rule.Kind == "within" {
+				source.WriteString("\n")
+				source.WriteString(standardWithin)
+				break
+			}
+		}
+	}
+	if hasDate {
+		source.WriteString("\n")
+		source.WriteString(standardDate)
+		source.WriteString("\n")
+		source.WriteString(standardDateReading)
+	}
+	if hasPresence {
+		source.WriteString("\n")
+		source.WriteString(standardPresence)
 	}
 
 	line := strings.Count(source.String(), "\n")
@@ -60,13 +102,30 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 				fmt.Sprintf("tei_result %s(tei_decimal value)", rule.Decision),
 				"    return tei_decimal_is_positive(value) ? TEI_SATISFIED : TEI_NOT_SATISFIED;\n")
 			body = fmt.Sprintf(positiveCheck, attributeName(rule.ValueAttr), rule.Decision)
+		} else if rule.Kind == "not-after" {
+			// A date rule's check takes the two attributes as arguments
+			// rather than embedding them, so one body serves every such
+			// rule and the emitted text shows which attributes it reads.
+			body = fmt.Sprintf(notAfterCheck,
+				attributeName(rule.SubjectAttr), attributeName(rule.ComparedAttr), rule.IfPresent)
+			emit(rule, rule.Check, "check",
+				fmt.Sprintf("tei_status %s(tei_date_read_fn read, void *ctx, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), body)
+			continue
+		} else if rule.Kind == "required-if" {
+			// A presence rule's check has the same shape, with its own
+			// reader: the rule asks whether a value is there.
+			body = fmt.Sprintf(requiredIfCheck,
+				attributeName(rule.SubjectAttr), attributeName(rule.ComparedAttr))
+			emit(rule, rule.Check, "check",
+				fmt.Sprintf("tei_status %s(tei_presence_read_fn read, void *ctx, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), body)
+			continue
 		} else {
 			body = fmt.Sprintf(withinCheck, rule.lowLiteral, attributeName(rule.ValueAttr), attributeName(rule.HighAttr), rule.HighAsZero)
 		}
 		emit(rule, rule.Check, "check",
 			fmt.Sprintf("tei_status %s(tei_read_fn read, void *ctx, tei_result *result, tei_reason *reason)", rule.Check), body)
 	}
-	fmt.Fprint(&header, "\n#endif\n")
+	fmt.Fprint(&header, "\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n")
 	o.Files = []goemit.File{
 		{Path: headerPath, Content: []byte(header.String())},
 		{Path: sourcePath, Content: []byte(source.String())},
@@ -86,6 +145,20 @@ const positiveCheck = `    tei_reading value;
     *result = value.state == TEI_PRESENT ? %s(value.value) : TEI_UNDECIDED;
     *reason = TEI_REASON_NONE;
     return TEI_OK;
+`
+
+// notAfterCheck is the rule body. The two attributes and the `if present`
+// declaration are the rule's own facts and go into the call; the order of the
+// checks lives in the standard part, where the evaluator's order is written
+// once and a reader can compare the two.
+const notAfterCheck = `    return tei_check_not_after(read, ctx, %s, %s, %t, result, reason, about);
+`
+
+// requiredIfCheck is the rule body. The two attributes are the rule's own
+// facts and go into the call; the order of the checks lives in the standard
+// part, where the evaluator's order is written once and a reader can compare
+// the two.
+const requiredIfCheck = `    return tei_check_required_if(read, ctx, %s, %s, result, reason, about);
 `
 
 const withinCheck = `    static const tei_decimal low = %s;

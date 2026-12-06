@@ -12,6 +12,12 @@ type SubjectAnchor struct {
 	Kind   string
 	ID     string
 	Anchor Anchor
+	// Usage marks a reference to a subject declared elsewhere (for example the
+	// attribute a validation rule reads) rather than the subject's own
+	// declaration. A declaration anchor answers "where is this defined"; a
+	// usage anchor answers "where is it referenced", and a rename needs both.
+	// An anchor with Usage=false is a declaration.
+	Usage bool
 }
 
 type SemanticAnchored struct {
@@ -85,9 +91,24 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if _, err := expectLexerText(lx, "from"); err != nil {
 				return nil, err
 			}
-			if _, err := expectLexerIdent(lx, "semantic type underlying type"); err != nil {
+			// The alias names the type it is derived from. That type is
+			// declared elsewhere, so the token is a reference to it. The
+			// canonical writer cannot tell a type ID from a Data ID by its
+			// text, so the anchor records the raw identity and the consumer
+			// that resolves it decides the kind.
+			underlyingTok, err := expectLexerIdent(lx, "semantic type underlying type")
+			if err != nil {
 				return nil, err
 			}
+			underlyingID, err := core.ParseCanonicalID(underlyingTok.Text)
+			if err != nil {
+				return nil, fmt.Errorf("semantic type underlying type %s: %w", underlyingTok.Text, err)
+			}
+			anchors = append(anchors, SubjectAnchor{
+				Kind:   "semantic-type-underlying",
+				ID:     string(underlyingID),
+				Anchor: tokenAnchor(underlyingTok),
+			})
 			// A value-restricted alias ends with `values { "a" "b" }`.
 			// The anchor scan only needs the subject identity, so skip the
 			// restriction instead of failing the whole Source Index build
@@ -126,7 +147,7 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if err := expectLexerKind(lx, TokenLBrace, "semantic capability body"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticCapabilityBody(lx); err != nil {
+			if err := semanticCapabilityBody(lx, &anchors); err != nil {
 				return nil, err
 			}
 		case "validation":
@@ -145,7 +166,12 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if err := expectLexerKind(lx, TokenLBrace, "semantic validation body"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticValidationBody(lx); err != nil {
+			// The body names the attribute and relation the rule reads. Those
+			// tokens are references to subjects declared elsewhere, not new
+			// declarations, so they are recorded as usage anchors. Without them
+			// the Source Index knows where an attribute is declared but not
+			// where it is used, and a rename plan could not list its use sites.
+			if err := semanticValidationBody(lx, id, &anchors); err != nil {
 				return nil, err
 			}
 		case "period":
@@ -314,9 +340,24 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 			if _, err := expectLexerText(lx, "to"); err != nil {
 				return nil, err
 			}
-			if _, err := expectLexerIdent(lx, "semantic relation target"); err != nil {
+			// The relation names the Data it points at. That Data is declared
+			// elsewhere, so the token is a reference to it, not a second
+			// declaration. The canonical writer cannot tell a Data ID from a
+			// type ID by its text, so the anchor records the raw identity and
+			// the consumer that resolves it decides the kind.
+			targetTok, err := expectLexerIdent(lx, "semantic relation target")
+			if err != nil {
 				return nil, err
 			}
+			targetID, err := core.ParseCanonicalID(targetTok.Text)
+			if err != nil {
+				return nil, fmt.Errorf("semantic relation target %s: %w", targetTok.Text, err)
+			}
+			anchors = append(anchors, SubjectAnchor{
+				Kind:   "semantic-relation-target",
+				ID:     string(targetID),
+				Anchor: tokenAnchor(targetTok),
+			})
 			if _, err := expectLexerIdent(lx, "semantic relation cardinality"); err != nil {
 				return nil, err
 			}
@@ -330,7 +371,7 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 					return nil, err
 				}
 			}
-			next, err := skipSemanticRelationKeys(lx)
+			next, err := semanticRelationKeys(lx, &anchors)
 			if err != nil {
 				return nil, err
 			}
@@ -349,7 +390,7 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 			if err := expectLexerKind(lx, TokenLBrace, "semantic business rule block"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticBusinessRuleBody(lx, t.Text); err != nil {
+			if err := semanticBusinessRuleBody(lx, t.Text, &anchors); err != nil {
 				return nil, err
 			}
 		default:
@@ -362,7 +403,22 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 // Subject Anchorを増やさずに読み飛ばす。key対応はrelation自身の複合キーを表す修飾であり、
 // 新しいanchor付きsubjectを導入しないため、attribute/relation/capability/validationと同じ扱いにしない。
 // 呼び出し側はこの関数が返す次のsemantic data memberトークンをそのまま処理へ回す。
-func skipSemanticRelationKeys(lx *Lexer) (Token, error) {
+// semanticRelationKeys walks the key mappings that follow a relation
+// declaration and records both attribute tokens as *usage* anchors.
+//
+// A relation's `key a -> b` names two attributes that are declared elsewhere.
+// The value parser reads them into semantic.Relation.Keys (see
+// parseSemanticRelationKeys); this pass used to read past them with
+// skipSemanticRelationKeys, which discarded both tokens. The Source Index
+// therefore knew where an attribute is declared and where a rule reads it, but
+// not where a relation joins on it — and a rename of either side of the join
+// would have had no use site to update.
+//
+// The two sides are recorded with the same kind and the same role as a
+// validation body's attribute. They are different facts (this is the source of
+// the join, this is its target), and the caller can tell them apart by the
+// surrounding Source, which the anchor's byte range names exactly.
+func semanticRelationKeys(lx *Lexer, anchors *[]SubjectAnchor) (Token, error) {
 	for {
 		t, err := lx.Next()
 		if err != nil {
@@ -371,19 +427,49 @@ func skipSemanticRelationKeys(lx *Lexer) (Token, error) {
 		if t.Kind != TokenIdent || t.Text != "key" {
 			return t, nil
 		}
-		if _, err := expectLexerIdent(lx, "semantic relation key source attribute"); err != nil {
+		sourceTok, err := expectLexerIdent(lx, "semantic relation key source attribute")
+		if err != nil {
 			return Token{}, err
+		}
+		source, err := core.ParseCanonicalID(sourceTok.Text)
+		if err != nil {
+			return Token{}, fmt.Errorf("semantic relation key source %s: %w", sourceTok.Text, err)
 		}
 		if err := expectLexerKind(lx, TokenArrow, "semantic relation key arrow"); err != nil {
 			return Token{}, err
 		}
-		if _, err := expectLexerIdent(lx, "semantic relation key target attribute"); err != nil {
+		targetTok, err := expectLexerIdent(lx, "semantic relation key target attribute")
+		if err != nil {
 			return Token{}, err
 		}
+		target, err := core.ParseCanonicalID(targetTok.Text)
+		if err != nil {
+			return Token{}, fmt.Errorf("semantic relation key target %s: %w", targetTok.Text, err)
+		}
+		*anchors = append(*anchors,
+			SubjectAnchor{Kind: "semantic-attribute", ID: string(source), Anchor: tokenAnchor(sourceTok), Usage: true},
+			SubjectAnchor{Kind: "semantic-attribute", ID: string(target), Anchor: tokenAnchor(targetTok), Usage: true},
+		)
 	}
 }
 
-func skipSemanticCapabilityBody(lx *Lexer) error {
+// semanticCapabilityBody walks a capability body and records the type each
+// member names as a *usage* anchor.
+//
+// A capability's `input <name> <type>`, `output <type>` and
+// `outcome <name> <type>` name types that are declared elsewhere. The value
+// parser reads them into semantic.Capability.Inputs/Output/Outcomes; this pass
+// used to read past them with skipSemanticCapabilityBody, which discarded the
+// tokens. The Source Index therefore knew where a type is declared, where a
+// rule reads an attribute, where a relation joins on it, and where a business
+// rule constrains it — but not where a capability's contract names it.
+//
+// The parameter and outcome NAMES are local names, not subjects, so they are
+// read and discarded; only the type identity becomes an anchor.
+//
+// The anchor pass mirrors the value parser's grammar rather than a looser one,
+// so a source the parser rejects is not accepted by the anchor pass alone.
+func semanticCapabilityBody(lx *Lexer, anchors *[]SubjectAnchor) error {
 	for {
 		t, err := lx.Next()
 		if err != nil {
@@ -400,21 +486,36 @@ func skipSemanticCapabilityBody(lx *Lexer) error {
 		}
 		switch t.Text {
 		case "input":
+			// The first token is the parameter's local name; it is not a
+			// subject, so it is read and dropped.
 			if _, err := expectLexerIdent(lx, "semantic capability input name"); err != nil {
 				return err
 			}
-			if _, err := expectLexerIdent(lx, "semantic capability input type"); err != nil {
+			typeTok, err := expectLexerIdent(lx, "semantic capability input type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, typeTok); err != nil {
 				return err
 			}
 		case "output":
-			if _, err := expectLexerIdent(lx, "semantic capability output type"); err != nil {
+			typeTok, err := expectLexerIdent(lx, "semantic capability output type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, typeTok); err != nil {
 				return err
 			}
 		case "outcome":
+			// The outcome's name is local; its payload type is a subject.
 			if _, err := expectLexerIdent(lx, "semantic capability outcome name"); err != nil {
 				return err
 			}
-			if _, err := expectLexerIdent(lx, "semantic capability outcome payload type"); err != nil {
+			payloadTok, err := expectLexerIdent(lx, "semantic capability outcome payload type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, payloadTok); err != nil {
 				return err
 			}
 		case "receipt":
@@ -429,13 +530,46 @@ func skipSemanticCapabilityBody(lx *Lexer) error {
 			if _, err := expectLexerIdent(lx, "semantic capability effect kind"); err != nil {
 				return err
 			}
-			if _, err := expectLexerIdent(lx, "semantic capability effect data type"); err != nil {
+			effectTok, err := expectLexerIdent(lx, "semantic capability effect data type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, effectTok); err != nil {
 				return err
 			}
 		default:
 			return fmt.Errorf("unexpected semantic capability member %q at %d:%d", t.Text, t.Start.Line, t.Start.Column)
 		}
 	}
+}
+
+// appendCapabilityTypeAnchor records one type a capability names.
+//
+// A capability's input, output, outcome payload and effect data name a type,
+// but the canonical writer cannot tell a type ID from a Data ID by its text. The
+// anchor therefore records the identity under a kind of its own, the same way
+// an attribute's type reference is recorded under "semantic-attribute-type":
+// as a place a typed edit can replace exactly this token, not as a Source
+// Index subject.
+//
+// It is deliberately NOT a Source Index reference. The Source Index carries the
+// capability's own declaration and the references the World already declares
+// (model locate walks the capability's input/output/outcome edges separately),
+// and a subject kind that no command can resolve would be a dead end for a
+// reader. The kind names the token's ROLE ("this capability names that
+// identity"), and the consumer that resolves it — a typed edit — decides what
+// the identity is.
+func appendCapabilityTypeAnchor(anchors *[]SubjectAnchor, tok Token) error {
+	id, err := core.ParseCanonicalID(tok.Text)
+	if err != nil {
+		return fmt.Errorf("semantic capability type %s: %w", tok.Text, err)
+	}
+	*anchors = append(*anchors, SubjectAnchor{
+		Kind:   "semantic-capability-type",
+		ID:     string(id),
+		Anchor: tokenAnchor(tok),
+	})
+	return nil
 }
 
 func skipSemanticValidationBody(lx *Lexer) error {
@@ -456,6 +590,56 @@ func skipSemanticValidationBody(lx *Lexer) error {
 		if _, err := expectLexerIdent(lx, "semantic validation reference"); err != nil {
 			return err
 		}
+	}
+}
+
+// semanticValidationBody walks a validation body and records the attribute and
+// relation tokens as *usage* anchors.
+//
+// A usage anchor has Kind "semantic-attribute" or "semantic-relation" like a
+// declaration anchor, but it is not where the subject is declared: it is one
+// place the rule reads it. The distinction matters to every consumer that asks
+// "where is this identifier used", which is what a rename must answer before it
+// can claim completeness. Recording only declarations made the Source Index
+// answer "declared here" and say nothing about use sites.
+//
+// The body is a closed surface: `attribute <id>` and `relation <id>`, each at
+// most once. The value parser enforces that; this pass mirrors it so the anchor
+// set is read from the same tokens the parser accepted rather than from a
+// second, looser reading.
+func semanticValidationBody(lx *Lexer, ruleID core.CanonicalID, anchors *[]SubjectAnchor) error {
+	seen := map[string]bool{}
+	for {
+		t, err := lx.Next()
+		if err != nil {
+			return err
+		}
+		if t.Kind == TokenRBrace {
+			return nil
+		}
+		if t.Kind == TokenEOF {
+			return fmt.Errorf("unterminated semantic validation body")
+		}
+		if t.Kind != TokenIdent || (t.Text != "attribute" && t.Text != "relation") {
+			return fmt.Errorf("unexpected semantic validation member %q at %d:%d", t.Text, t.Start.Line, t.Start.Column)
+		}
+		if seen[t.Text] {
+			return fmt.Errorf("%s is declared more than once at %d:%d", t.Text, t.Start.Line, t.Start.Column)
+		}
+		seen[t.Text] = true
+		refTok, err := expectLexerIdent(lx, "semantic validation reference")
+		if err != nil {
+			return err
+		}
+		id, err := core.ParseCanonicalID(refTok.Text)
+		if err != nil {
+			return fmt.Errorf("semantic validation %s %s: %w", t.Text, refTok.Text, err)
+		}
+		kind := "semantic-attribute"
+		if t.Text == "relation" {
+			kind = "semantic-relation"
+		}
+		*anchors = append(*anchors, SubjectAnchor{Kind: kind, ID: string(id), Anchor: tokenAnchor(refTok), Usage: true})
 	}
 }
 
@@ -538,6 +722,16 @@ func semanticAttributeOptionAnchors(lx *Lexer, id core.CanonicalID) ([]SubjectAn
 			}
 		case "required", "immutable":
 			_, _ = lx.Next()
+		case "max-length":
+			// The width belongs to the attribute, so the anchor pass has to read
+			// it even though it carries no subject of its own. Leaving it out
+			// made every workspace that states a width fail to load with
+			// "unexpected semantic data member", while the semantic parser
+			// accepted the same text: the two passes disagreed about the grammar.
+			_, _ = lx.Next()
+			if err := expectLexerKind(lx, TokenIdent, "semantic attribute max-length"); err != nil {
+				return nil, err
+			}
 		case "role":
 			_, _ = lx.Next()
 			roleTok, err := expectLexerIdent(lx, "semantic attribute role")

@@ -16,14 +16,19 @@ import (
 // is not reported as an unknown command.
 var acceptedCommands = []string{
 	"application-release-compatibility",
+	"adoption-plan",
+	"application-api",
 	"artifacts",
 	"business-procedure",
 	"commands",
 	"consumer-impact",
+	"data-linkage",
 	"database-compatibility",
 	"database-reconcile",
 	"db-introspect",
 	"dbcheck",
+	"decide",
+	"decisions",
 	"deployment-abort",
 	"deployment-pause",
 	"deployment-provider-plan",
@@ -36,11 +41,16 @@ var acceptedCommands = []string{
 	"deployment-simulate",
 	"deployment-start",
 	"deployment-start-recovery",
+	"deployment-status",
 	"external-candidates",
+	"external-contract",
+	"event-envelope",
 	"desired-schema",
+	"graph",
 	"grants",
 	"index",
 	"inspect",
+	"integration-surface",
 	"inspect-rule-dependencies",
 	"issue-grant",
 	"knowledge-context",
@@ -53,11 +63,16 @@ var acceptedCommands = []string{
 	"model",
 	"normalize-postgres-plan",
 	"observed-index",
+	"okf-bundle",
 	"operation-api",
 	"operation-contract",
+	"operation-dialogue",
+	"operation-dialogue-index",
+	"operation-dialogue-session",
 	"operation-form",
 	"application-screen",
 	"operations",
+	"operations-timeline",
 	"rule-constraint-plan",
 	"run-plan",
 	"periods",
@@ -69,10 +84,13 @@ var acceptedCommands = []string{
 	"scenario",
 	"schema-diff",
 	"self-build",
+	"settings-sheets",
+	"messages",
 	"solution-release-graph",
 	"source-index",
 	"three-element",
 	"trace",
+	"type-storage",
 	"validate",
 	"version",
 	"view",
@@ -92,6 +110,16 @@ var helperDispatchedCommands = []string{
 	"plugin-runtime-plan",
 	"plugin-inventory",
 	"plugin-plan",
+	"plugin-package-verify",
+	"plugin-package-adoption",
+	"plugin-package-switch",
+	"plugin-catalog-search",
+	"plugin-package-conformance",
+	"plugin-dependency-closure",
+	"plugin-package-materialize",
+	"plugin-version-compatibility",
+	"plugin-dependency-coupling",
+	"plugin-candidate-set",
 }
 
 func init() {
@@ -288,6 +316,18 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -semantic\n    \tconvert the physical schema to a TEI semantic namespace\n")
 			return out.String()
 		}
+		if command == "type-storage" {
+			// type-storage is dispatched but deliberately absent from the
+			// read-only discovery catalogue, so it cannot carry an allowlist
+			// entry and "run `tei commands`" would point at a list without it.
+			// Its flags are stated here, and its response shape is the same
+			// question the catalogue answers for the listed commands.
+			fmt.Fprintf(&out, "  -std-type string\n    \tone standard type (std.date, std.money, ...) to show instead of the whole correspondence\n")
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory; with it, the answer proposes a storage for every declared attribute\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the answer here instead of stdout\n")
+			fmt.Fprintf(&out, "\nthe answer is read-only: it states which storage types carry which standard\nmeaning, which pairs `tei validate` refuses, and what storage this program would\npropose. A proposal is an answer to a database owner, not a changed column, and\na pair validation is silent about is not evidence that the meaning survives.\n")
+			return out.String()
+		}
 		if command == "desired-schema" {
 			// desired-schema is dispatched but deliberately absent from the
 			// read-only discovery catalog, so it has no allowlist entry and
@@ -307,9 +347,58 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -dsn string\n    \tdbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)\n")
 			return out.String()
 		}
+		if command == "operation-api" || command == "application-api" ||
+			command == "operation-contract" || command == "operation-form" ||
+			command == "integration-surface" {
+			// These are dispatched but absent from the read-only discovery
+			// catalogue, so they carry no allowlist entry and the fallback
+			// below would answer with a pointer to a page that omits them.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			if command == "integration-surface" {
+				fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the rules to the namespaces it uses\n")
+			} else {
+				fmt.Fprintf(&out, "  -application string\n    \tapplication canonical ID\n")
+			}
+			if command == "operation-api" || command == "operation-contract" || command == "operation-form" {
+				fmt.Fprintf(&out, "  -operation string\n    \tderived operation ID (for example order_entry.update.sales.order)\n")
+			}
+			fmt.Fprintf(&out, "  -out string\n    \twrite the document here instead of stdout\n")
+			if command == "integration-surface" {
+				fmt.Fprintf(&out, "\nthe projection is read-only and derived from the declared `effect-rule`s. It names\nwhich capability raises which effect, at which stage, and through which capability.\nIt does NOT derive a destination, payload format, credential, retry rule,\nidempotency key or delivery receipt: an effect rule declares what runs around a\ncapability, not how a third party is reached. A local commit is not an external\nreceipt, and the projection grants no authority to call anything.\n")
+				return out.String()
+			}
+			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
+			return out.String()
+		}
+		if command == "external-contract" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -document string\n    \tpath to the external API document; it is read, never fetched\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nreads one external OpenAPI document and states what it declares: each path/method\npair, its path/query/header parameters, its request and response schemas by status\ncode, and the security schemes it names. What the reader could not map is listed\nwith a reason rather than dropped.\nReading a document is NOT accepting it: a parsed schema is not Accepted Meaning, a\ndeclared endpoint is not a currently callable Provider, and nothing here fetches,\nauthenticates or sends a request.\n")
+			return out.String()
+		}
+		if command == "data-linkage" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
+			return out.String()
+		}
 		if command == "external-candidates" {
 			var args externalCandidatesCLIArgs
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
+			return out.String()
+		}
+		if command == "event-envelope" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
 			return out.String()
 		}
 		if command == "self-build" {
@@ -323,6 +412,28 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// without a second edit — restating them by hand is what left the
 			// catalog flags missing from -h.
 			writeFlagHelp(&out, selfBuildHelpFlags(), command, nil)
+			return out.String()
+		}
+		if command == "operations-timeline" {
+			// The command parses its own FlagSet before the shared one exists, so
+			// the listing is derived from the same FlagSet that parses the
+			// arguments. The prose after it states the three things a reader
+			// cannot infer from the flags: what an unnamed record means, that the
+			// cross-record order is unknown, and that a diagnosed state is an
+			// answer rather than an exit code.
+			var args operationsTimelineArgs
+			writeFlagHelp(&out, operationsTimelineFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nevery record is optional and at least one must be named. A record that was not\nnamed is reported as not-supplied, which is not the same as an empty record: it\nmeans nothing was asked about it.\n\n-operation-log reads a different shape: the reference operation log is one JSON\narray, not JSON Lines, and its events are numbered by entry rather than by\nphysical line. It is the one record that carries both a business operation's\nrequest and the effect the executor reported.\n\nnone of the named records records when a decision was made, so the order inside\none record is its own order and the order between two records is unknown. The\nresult states this in timeline.ordering rather than leaving the field order to be\nread as a chronology.\n\na diagnosed state is an answer, not a process failure: a refusal and an unknown\neffect exit 0, a partial read exits 1, and an argument error exits 2.\n")
+			return out.String()
+		}
+		if command == "deployment-status" {
+			// The command parses its own FlagSet, so the listing is derived from the
+			// same FlagSet that parses the arguments. The prose after it states what
+			// the command does not do, because a status read that looked like a
+			// health check would be a claim its inputs cannot support.
+			var args deploymentStatusArgs
+			writeFlagHelp(&out, deploymentStatusFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nthe read is derived: it joins the durable run, the environment declaration and\nthe routing between them, and writes nothing. A ready action that resolves to no\nexecutor, or to more than one, is reported as a configuration defect rather than\na failed deployment: nothing ran and the fix is in the declaration.\n\nwith -current the run's last observation is compared with a fresh one, and the\ndifferences are reported one by one. A database or application that disappeared is\ndrift, not 'nothing to compare': comparing only the keys both sides have would call\na removed database unchanged. A run that recorded no observation has no baseline,\nand every facet is reported as unobserved rather than as equal. The comparison\ndoes not decide whether a difference is an incident.\n\nstatus.unchecked names what this read did not verify: whether a bound executor is\nreachable, whether a provider answers, and whether the recorded observation is\nstill current. An exit code of 0 means the declaration and the run were read, not\nthat the environment is healthy; a caller that wants to fail on an unconfigured\nenvironment reads configuration.gaps.\n")
 			return out.String()
 		}
 		if command == "business-procedure" {
@@ -356,11 +467,28 @@ func helpText(fs *flag.FlagSet, command string) string {
 		}
 		// This command is dispatched but is not in the discovery catalogue, so
 		// "run `tei commands`" would send the caller to a list that does not
-		// contain it. Say that instead of pointing at a page without it
-		// (#5494). The flags are not printed here: the shared FlagSet holds
-		// every command's flags, and dumping them would answer a different
-		// question than the one asked.
-		fmt.Fprintf(&out, "%s is not in the read-only discovery catalogue; `tei commands` does not list it, and no per-command flag listing is published for it\n", command)
+		// contain it. Say that, but still list the flags the command reads
+		// (#6612): the shared FlagSet holds every command's flags, so dumping
+		// all of them would answer a different question than the one asked,
+		// while saying nothing at all leaves the caller unable to call the
+		// command. sharedFlagNamesForDispatch case names the flags that case
+		// dereferences, and the listing is derived from that map rather than
+		// restated here.
+		wanted, listed := sharedFlagNamesForDispatch[command]
+		if !listed {
+			fmt.Fprintf(&out, "%s is not in the read-only discovery catalogue, and its flags are not derived from the dispatch table; `tei commands` does not list it\n", command)
+			return out.String()
+		}
+		fmt.Fprintf(&out, "dispatched but absent from the read-only discovery catalogue; the flags below are the ones its dispatch reads\n")
+		if len(wanted) == 0 {
+			fmt.Fprintf(&out, "  (this command reads none of the shared flags)\n")
+			return out.String()
+		}
+		allow := make(map[string]bool, len(wanted))
+		for _, name := range wanted {
+			allow[name] = true
+		}
+		writeFlagHelp(&out, fs, command, allow)
 		return out.String()
 	}
 	wanted := make(map[string]bool, len(allowed))
@@ -391,4 +519,61 @@ func requestedHelp(args []string) bool {
 // diagnosis, and no command ran.
 func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 	io.WriteString(out, helpText(fs, command))
+}
+
+// sharedFlagNamesForDispatch states, for each command the dispatcher handles,
+// which flags of the shared FlagSet that command's case reads. `tei <command>
+// -h` lists exactly these, so a command that is absent from the read-only
+// discovery catalogue can still say what it accepts (#6612): before this map
+// the fallback answered 29 of 39 dispatched commands with "no per-command flag
+// listing is published", which left the caller unable to call the command at
+// all while naming it in the usage line.
+//
+// The map is derived from the dispatch table: a case reads the flag variables
+// it dereferences, and the shared FlagSet binds each variable to one name.
+// cmd/tei/shared_flag_names_test.go re-derives the same answers from main.go
+// and fails when the two disagree, so a newly dispatched command or a
+// changed dereference cannot leave this map behind.
+var sharedFlagNamesForDispatch = map[string][]string{
+	"application-api":            {"application", "out", "workspace"},
+	"application-screen":         {"application", "out", "workspace"},
+	"artifacts":                  {"application", "check", "out", "verification-output", "workspace"},
+	"consumer-impact":            {"database", "deployment", "version"},
+	"data-linkage":               {"application", "out", "workspace"},
+	"database-compatibility":     {"application", "deployment"},
+	"database-reconcile":         {"actual", "database", "history", "provider"},
+	"dbcheck":                    {"dsn"},
+	"deployment-abort":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-pause":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-provider-plan":   {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-ready-commands":  {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-reconcile":       {"deployment", "expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-record-attempt":  {"attempt", "expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-recovery":        {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "strategy", "target-solution", "target-version", "version"},
+	"deployment-resume":          {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-retry":           {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-simulate":        {"deployment", "solution", "version"},
+	"deployment-start":           {"deployment", "plugin-lock", "run-id", "solution", "version"},
+	"deployment-start-recovery":  {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
+	"desired-schema":             {"database", "format", "provider"},
+	"external-contract":          {"document", "out"},
+	"event-envelope":             {"application", "out", "workspace"},
+	"grants":                     {"application", "grants-out", "workspace"},
+	"index":                      {},
+	"integration-surface":        {"application", "out", "workspace"},
+	"migration-fingerprint":      {"database", "version"},
+	"operation-api":              {"application", "operation", "out", "workspace"},
+	"operation-contract":         {"application", "operation", "out", "workspace"},
+	"operation-dialogue":         {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-dialogue-index":   {"application", "dialogue-channel", "dialogue-format", "out", "workspace"},
+	"operation-dialogue-session": {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-form":             {"application", "operation", "out", "workspace"},
+	"operations":                 {"application", "out", "workspace"},
+	"periods":                    {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
+	"plan-migration":             {"actual", "database", "provider", "version"},
+	"relation-query":             {},
+	"rule-constraint-plan":       {"format", "out", "workspace"},
+	"run-plan":                   {"business-date", "holidays", "output-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"solution-release-graph":     {"deployment", "solution", "version"},
+	"validate":                   {},
 }
