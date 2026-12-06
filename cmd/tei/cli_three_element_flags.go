@@ -187,6 +187,25 @@ func threeElementTestDataFlagSet(command string, a *threeElementTestDataArgs) *f
 	return fs
 }
 
+// threeElementCheckRowsArgs is the grammar of `tei three-element check-rows`. It
+// carries one flag test-data does not: `-rows-file`, the way to check data the
+// developer wrote rather than data this package generated.
+type threeElementCheckRowsArgs struct {
+	model    string
+	rows     string
+	rowsFile string
+}
+
+// threeElementCheckRowsFlagSet binds the model, the row count and the row set path.
+func threeElementCheckRowsFlagSet(command string, a *threeElementCheckRowsArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.rows, "rows", "3", "how many candidate rows per Data element to generate and check")
+	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
+	return fs
+}
+
 // threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
 // caller that needs the grammar (help, discovery) reads the same declaration
 // the command reads. It returns nil for a name that is not a subcommand.
@@ -196,8 +215,8 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 		var modelPath string
 		return threeElementModelFlagSet("three-element diagnose", &modelPath)
 	case "check-rows":
-		var args threeElementTestDataArgs
-		return threeElementTestDataFlagSet("three-element check-rows", &args)
+		var args threeElementCheckRowsArgs
+		return threeElementCheckRowsFlagSet("three-element check-rows", &args)
 	case "test-data":
 		var args threeElementTestDataArgs
 		return threeElementTestDataFlagSet("three-element test-data", &args)

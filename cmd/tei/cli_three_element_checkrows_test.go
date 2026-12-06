@@ -34,6 +34,7 @@ type checkRowsEnvelope struct {
 		NotCovered       []string                  `json:"notCovered"`
 		AuthorityLimits  []string                  `json:"authorityLimits"`
 		Described        []string                  `json:"described"`
+		RowSetSource     string                    `json:"rowSetSource"`
 	} `json:"result"`
 }
 
@@ -209,5 +210,122 @@ func TestCheckRowsIsAdvertised(t *testing.T) {
 	}
 	if record.Output != "tei.cli.three-element.check-rows/v0" {
 		t.Fatalf("advertised output = %q", record.Output)
+	}
+}
+
+// Supplying a row set the developer wrote checks data the generator did not
+// produce, so the uniqueness verdict is real evidence. This is the difference the
+// subcommand's own generated set cannot give.
+func TestCheckRowsChecksASuppliedRowSet(t *testing.T) {
+	dir := t.TempDir()
+	rowsPath := dir + "/rows.json"
+	document := `{
+  "schemaVersion": "hand-written",
+  "modelId": "customer",
+  "rows": [
+    {"dataId": "customer", "index": 0, "values": [{"attribute": "customerId", "type": "text", "value": "c-1"}]},
+    {"dataId": "customer", "index": 1, "values": [{"attribute": "customerId", "type": "text", "value": "c-1"}]}
+  ]
+}`
+	if err := os.WriteFile(rowsPath, []byte(document), 0o600); err != nil {
+		t.Fatalf("write rows: %v", err)
+	}
+	modelPath := dir + "/model.json"
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "customer",
+  "name": "Customer model",
+  "dataElements": [
+    {"id": "customer", "name": "Customer",
+     "attributes": [{"id": "customerId", "name": "Customer ID", "type": "text", "key": true}],
+     "compositeKey": ["customerId"]}
+  ]
+}`
+	if err := os.WriteFile(modelPath, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+
+	envelope, code := runCheckRows(t, "-model", modelPath, "-rows-file", rowsPath)
+	if code != 0 || !envelope.OK {
+		t.Fatalf("exited %d: %+v", code, envelope)
+	}
+	r := envelope.Result
+	// The supplied set is not the generator's, so the verdict is evidence.
+	if r.GeneratorOutput {
+		t.Fatalf("a supplied set is marked as generator output, so its verdict would read as vacuous")
+	}
+	if r.Violated != 1 {
+		t.Fatalf("a duplicate key in a supplied set reported %d violation(s): %+v", r.Violated, r.Findings)
+	}
+	for _, finding := range r.Findings {
+		if finding.Obligation != "declared-key-is-unique" {
+			continue
+		}
+		if finding.Verdict != "violated" {
+			t.Fatalf("uniqueness verdict = %q", finding.Verdict)
+		}
+		if len(finding.Rows) != 2 {
+			t.Fatalf("violated rows = %v, want both rows", finding.Rows)
+		}
+	}
+	// The answer names the provenance, so a reader learns it from the report.
+	if !strings.Contains(r.RowSetSource, "hand-written") {
+		t.Fatalf("rowSetSource does not name the schema: %q", r.RowSetSource)
+	}
+}
+
+// Passing both -rows and -rows-file is ambiguous, so it is refused rather than
+// silently preferring one.
+func TestCheckRowsRefusesBothRowSources(t *testing.T) {
+	dir := t.TempDir()
+	rowsPath := dir + "/rows.json"
+	if err := os.WriteFile(rowsPath, []byte(`{"schemaVersion":"hand-written","rows":[]}`), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	envelope, code := runCheckRows(t,
+		"-model", "../../testdata/three-element/order-system/model.json",
+		"-rows", "2", "-rows-file", rowsPath)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("error = %+v", envelope.Error)
+	}
+}
+
+// A row set that cannot be read keeps its own refusal code, distinct from a
+// model-load failure, so a caller can tell which input was wrong.
+func TestCheckRowsReportsAnUnreadableRowSet(t *testing.T) {
+	envelope, code := runCheckRows(t,
+		"-model", "../../testdata/three-element/order-system/model.json",
+		"-rows-file", "../../testdata/three-element/no-such-rows.json")
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "ROWS_LOAD_FAILED" {
+		t.Fatalf("error = %+v, want ROWS_LOAD_FAILED", envelope.Error)
+	}
+}
+
+// The advertised surface names the optional row set path, so a caller can find it.
+func TestCheckRowsAdvertisesTheRowSetFlag(t *testing.T) {
+	var record *cliSubcommandRecord
+	for i := range threeElementSubcommands {
+		if threeElementSubcommands[i].Name == "check-rows" {
+			record = &threeElementSubcommands[i]
+		}
+	}
+	if record == nil {
+		t.Fatalf("the discovery table has no check-rows subcommand")
+	}
+	seen := false
+	for _, name := range record.OptionalFlags {
+		if name == "rows-file" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("the advertisement does not list -rows-file as optional: %v", record.OptionalFlags)
 	}
 }
