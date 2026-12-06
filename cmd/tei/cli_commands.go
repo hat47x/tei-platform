@@ -50,6 +50,7 @@ var acceptedCommands = []string{
 	"graph",
 	"grants",
 	"index",
+	"init",
 	"inspect",
 	"integration-surface",
 	"inspect-rule-dependencies",
@@ -200,6 +201,8 @@ func entryHelpText() string {
 	out.WriteString("`tei commands` lists the read-only commands this CLI advertises,\n")
 	out.WriteString("with each one's required flags and output shape.\n")
 	out.WriteString("\n")
+	out.WriteString("To start a new workspace from a template, run `tei init -h`.\n")
+	out.WriteString("\n")
 	out.WriteString("A command name this CLI does not dispatch is refused.\n")
 	return out.String()
 }
@@ -306,6 +309,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
 			fmt.Fprintf(&out, "  -draft string\n    \tpath to the stored draft JSON\n")
 			fmt.Fprintf(&out, "\nthe comparison is read-only. It names which occurrences need\nreconfirmation and never updates the draft, the document or a Source.\n")
+			return out.String()
+		}
+		if command == "init" {
+			// init is dispatched but deliberately absent from the read-only
+			// discovery catalogue: it writes files, so a read-only list is the
+			// wrong place to advertise it (#6612 C). Its flags are stated
+			// here, and the shapes it writes are the shipped templates.
+			fmt.Fprintf(&out, "  -template string\n    \tworkspace template: minimal|with-database|with-plugin (default minimal)\n")
+			fmt.Fprintf(&out, "  -out string\n    \tdirectory to create; it must not exist yet\n")
+			fmt.Fprintf(&out, "\nwrites the template's files and nothing else: no database is contacted, no\nSource is accepted and nothing is validated. Validate what it wrote with\n`tei validate -workspace <out>`; the three templates all validate as shipped.\n")
 			return out.String()
 		}
 		if command == "db-introspect" {
@@ -570,6 +583,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"event-envelope":                    {"application", "out", "workspace"},
 	"grants":                            {"application", "grants-out", "workspace"},
 	"index":                             {},
+	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
 	"migration-fingerprint":             {"database", "version"},

@@ -195,6 +195,23 @@ func main() {
 		}
 		return
 	}
+	if command == "init" {
+		// init writes a workspace template into a new directory. It parses its
+		// own FlagSet before the shared one exists, because its whole point is
+		// to create the workspace the shared flags would name: a first-time
+		// caller has no -workspace yet (#6612 C). A help request is answered
+		// with the same listing the dedicated help branch writes.
+		err := runInitCommand(os.Args[2:], os.Stdout)
+		if errors.Is(err, errInitHelp) {
+			fmt.Fprint(os.Stdout, helpText(nil, "init"))
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		return
+	}
 	if command == "operations-timeline" {
 		// This command reads records named by path and needs no Workspace, so it
 		// parses its own FlagSet before the shared one exists. The records are the
