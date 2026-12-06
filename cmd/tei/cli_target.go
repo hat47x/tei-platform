@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"tei/internal/codegen/buildclosure"
-	"tei/internal/codegen/publish"
 	"tei/internal/codegen/record"
 	"tei/internal/targetgen"
 )
@@ -25,8 +24,7 @@ type targetCLIArgs struct {
 	rules     stringList
 	build     bool
 	replace   bool
-	// atomic replaces the published directory as a whole, so a reader sees the
-	// previous generation or the new one rather than a mix.
+	// atomic stages the whole generation. The destination can briefly be absent.
 	atomic bool
 	// noCheckout turns off the checkout observation. The record then names
 	// no commit, which a caller outside a repository may want.
@@ -54,7 +52,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.Var(&args.rules, "rule", "rule to lower; repeatable; default is every rule the target can realize")
 	fs.BoolVar(&args.build, "build", false, "build the generated application and record its dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
-	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation, then replace the published directory instead of writing members one at a time")
+	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation before replacing the published directory; the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	return fs
 }
@@ -144,7 +142,6 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
 	}
-	files := app.Files
 	var closure *buildclosure.Closure
 	var binaryDigest string
 	if cli.build {
@@ -152,10 +149,15 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		// published generation is the output directory, and a build area
 		// inside it would make the directory hold files the manifest does
 		// not describe.
-		buildDir := filepath.Join(filepath.Dir(filepath.Clean(cli.out)), ".tei-target-build")
-		if err := os.RemoveAll(buildDir); err != nil {
+		parent := filepath.Dir(filepath.Clean(cli.out))
+		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
+		buildDir, err := os.MkdirTemp(parent, ".tei-target-build-")
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
+		}
+		defer os.RemoveAll(buildDir)
 		built, err := targetgen.Build(targetgen.BuildOptions{
 			Generation: app,
 			Dir:        buildDir,
@@ -164,30 +166,12 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		defer os.RemoveAll(buildDir)
 		closure = &built.Closure
 		binaryDigest = built.BinaryDigest
-		closureRaw, err := built.Closure.Bytes()
-		if err != nil {
-			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
-		}
-		files = append(files, record.FileContent{Path: "build-closure.json", Content: append(closureRaw, '\n')})
 	}
-	outcome, err := func() (publish.Outcome, error) {
-		gen := publish.Generation{
-			Files:   files,
-			Input:   app.Input,
-			Writer:  targetgen.Generation,
-			Replace: cli.replace,
-		}
-		if cli.atomic {
-			// An atomic publish prepares every member before replacing the
-			// published directory, so a reader sees the previous generation
-			// or the new one rather than a mix.
-			return publish.PublishAtomically(cli.out, gen)
-		}
-		return publish.Publish(cli.out, gen)
-	}()
+	outcome, err := app.PublishWithOptions(cli.out, targetgen.PublicationOptions{
+		Replace: cli.replace, Atomic: cli.atomic, Closure: closure,
+	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
 	}

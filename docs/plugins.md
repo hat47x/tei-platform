@@ -60,7 +60,11 @@ TEIでは、プラグインを業務上の意味を表す最小単位とはせ�
 ### 利用方法
 
 - `DialectRegistry` から `postgres` / `sqlite` を取得できます。**`mysql` は既定の registry には登録されません** — `internal/database/sqlgen/mysql` に adapter は在りますが、`NewDialectRegistry` が選ぶのは PostgreSQL と SQLite だけで、MySQL を使うには呼出し側が `Register` する必要があります（`SampleMySQLPlugin.Register` がその形を示します）。移行SQLの描画も PostgreSQL 以外を明示的に拒否します（#2561）。**この文は `TestTheDefaultRegistryRegistersExactlyPostgresAndSQLite` が機械で照合します。**
-- 各 adapter は `PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` を提供し、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。
+- 各 adapter は `Dialect` インタフェースを満たし、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。**`Dialect` が要求するのは次の 13 メソッドです**（私は `internal/database/sqlgen/dialect.go` の `type Dialect interface` を読んで数えました）。
+  - **`Dialect` 自身の 7 つ**: `PlaceholderStyle`・`Name`・`BeginTransaction`・`IsUniqueViolation`・`IsForeignKeyViolation`・`IsNullViolation`・`IsCheckViolation`。
+  - **埋め込まれた `TypeMapper` の 2 つ**: `PhysicalType`・`CanStore`。
+  - **埋め込まれた `SQLBuilder` の 4 つ**: `Select`・`Insert`・`Update`・`Delete`。
+  **`PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` の 6 つだけを実装すると、`Dialect` を満たしません** — **残る 7 つが足りないため、`DialectRegistry.Register` へ渡すコードはコンパイルできません。**
 
 ### 拡張方法
 
@@ -182,7 +186,7 @@ tei self-build \
 
 **この三つは、後の実行が照合する値です。** **`plugin-runtime-plan` は計画を返すだけで、実行の許可も資源の対応付けも行いません**（計画そのものを実行権限の根拠としない、という本文書 §実行時の扱い の原則と同じです）。
 
-**`plugin-package-materialize` の実出力は、私は合成の試験 fixture でしか見ていません。****実 Workspace には `-build-intent`・`-build-catalog` の実例がありません**（私は `reference/workspace` とリポジトリ全体を走査して確かめました）。**従って文書には、契約が言うこと（`-write=false` は dry run、「書き込んだバイト列を独立に読み直して検証する」）だけを書き、実測した応答の形は書きません。**
+`examples/first-plugin` の `build-intent.json` と `build-catalog.json` で、SB-1 の生成と読み戻し検証を試せます。生成した SB-1 は `plugin-candidate-set` の入力に使えます。
 
 **`plugin-runtime-plan` は `plugin-lock` の出力を `-plugin-lock` に受け取ります。** **先に固定を得てから、その固定を渡すのがこの三つの順序です。**
 
@@ -489,5 +493,37 @@ tei plugin-candidate-set -package <パッケージのパス> -workspace <作業�
 | `missing` | 候補が一つもない |
 
 **IDによる要求と機能による要求で、曖昧の意味が違います。** IDによる要求の候補が複数でも、**版が違うなら新しい版が選ばれる**ので曖昧ではありません（`resolvePlugin`と同じ規則）。同じ版が二つあるときだけ曖昧です。機能による要求では、**版が違う別々のベンダーが候補になる**ため、最新版という規則が意味を持ちません。**どちらのベンダーを選ぶかは、その規則がまだ無いため、曖昧のまま残します。**
+
+次のコマンドで、候補が一つある場合、候補がない場合、依存を宣言していない場合を確認できます。リポジトリのルートで実行してください。
+
+```bash
+dir=$(mktemp -d)
+tei plugin-package-materialize \
+  -build-intent examples/first-plugin/build-intent.json \
+  -build-catalog examples/first-plugin/build-catalog.json -out "$dir/memo.sb1"
+tei plugin-candidate-set -package "$dir/memo.sb1" -workspace reference/workspace \
+  -capability-kind database-provider -capability-id database.postgres
+tei plugin-candidate-set -package "$dir/memo.sb1" -workspace reference/workspace \
+  -capability-kind database-provider -capability-id database.any
+tei plugin-candidate-set -package "$dir/memo.sb1" -workspace reference/workspace
+```
+
+**能力による要求（`-capability-kind database-provider -capability-id database.postgres`）は、候補1件を返しました:**
+```
+plugin:      database.postgres
+major:       0
+capability:  database-provider database.postgres
+candidates:  [{plugin: tei.database.postgres, version: 1.0.0,
+               fingerprint: c65392bbeaeb2a69…,
+               provides: [contract-query-executor database.query.postgres,
+                          database-provider database.postgres]}]
+ambiguous:   false
+missing:     false
+```
+**候補が一つ見つかった場合、`missing` も `ambiguous` も false です。** **`provides[]` はその候補が提供する能力の全てで、要求した能力だけではありません** — **`tei.database.postgres` は要求された `database-provider database.postgres` に加えて `contract-query-executor database.query.postgres` も提供します。**
+
+**存在しない能力を要求すると `missing: true`・`candidates: []` になります。** **私は `database.any` と `database.memo` で実測しました**（**`reference/workspace` にはどちらを提供するプラグインも無いため**）。
+
+**パッケージが依存を宣言していない場合、`requirements[]` は空です。** **私は `examples/first-plugin` から `plugin-package-materialize` で作った SB-1 パッケージで実測しました**（**`requirements` 0件・`ambiguousRequirements` 0件・`missingRequirements` 0件**）。**この場合でも `notEstablished[]` は 9 語を返します**（**`environment-selection`・`provider-binding-coverage`・`build-execution`・`publication-or-origin`・`publisher-signature`・`contract-conformance`・`consumer-adoption`・`runtime-authority`・`install-or-enable`**）。**つまり「候補を出した」ことは、環境選択も構築も公開も適合も導入も実行権限も済んだ、という意味ではありません。**
 
 この投影は**何も選びません**。解決は既存のResolverが担い、候補の提示はこの入口が担います。**選ぶ場所は一つ増やさない**ための分離です。解決済みの集合（`ResolvedSet`）とは別の型なので、既存の呼び出し元は候補が複数という状態に晒されません。
