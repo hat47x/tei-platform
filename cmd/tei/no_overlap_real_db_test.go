@@ -275,7 +275,7 @@ func noOverlapFixture(t *testing.T) (binary, dsn string) {
 		t.Fatalf("expected %q, got %q: %v", noOverlapDatabase, actual, err)
 	}
 	createOrderLinesTable(t, db, orderLinesTableSpec{
-		Extra: []string{"period_start date", "period_end date"},
+		Extra: []string{"period_start date", "period_end date", "period_group varchar"},
 	})
 	// The seeded periods, written from the meaning of "overlap":
 	//	1200: 04-01..04-30 and 04-15..05-31   -> share days      (overlap)
@@ -292,24 +292,28 @@ func noOverlapFixture(t *testing.T) (binary, dsn string) {
 	//	1207: M-100 04-01..04-30, M-100 04-15..05-31 -> same code, share days
 	if _, err := db.Exec(`insert into public.order_lines
 			(order_line_id, order_id, line_number, item_code, quantity, unit_price,
-			 shipped_on, period_start, period_end)
+			 shipped_on, period_start, period_end, period_group)
 		values
-			(1, 1200, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
-			(2, 1200, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31'),
-			(3, 1201, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
-			(4, 1201, 2, 'M-100', 1, 20, null, '2026-04-30', '2026-05-31'),
-			(5, 1202, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
-			(6, 1202, 2, 'M-100', 1, 20, null, '2026-05-01', '2026-05-31'),
-			(7, 1203, 1, 'M-100', 1, 10, null, '2026-04-01', null),
-			(8, 1203, 2, 'M-100', 1, 20, null, '2026-05-01', '2026-05-31'),
-			(9, 1204, 1, 'M-100', 1, 10, null, '2026-04-01', null),
-			(10, 1204, 2, 'M-100', 1, 20, null, '2026-05-01', null),
-			(11, 1205, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
-			(12, 1205, 2, 'M-100', 1, 20, null, '2026-05-01', null),
-			(13, 1206, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
-			(14, 1206, 2, 'N-200', 1, 20, null, '2026-04-15', '2026-05-31'),
-			(15, 1207, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
-			(16, 1207, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31')
+			(1, 1200, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30', null),
+			(2, 1200, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31', null),
+			(3, 1201, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30', null),
+			(4, 1201, 2, 'M-100', 1, 20, null, '2026-04-30', '2026-05-31', null),
+			(5, 1202, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30', null),
+			(6, 1202, 2, 'M-100', 1, 20, null, '2026-05-01', '2026-05-31', null),
+			(7, 1203, 1, 'M-100', 1, 10, null, '2026-04-01', null, null),
+			(8, 1203, 2, 'M-100', 1, 20, null, '2026-05-01', '2026-05-31', null),
+			(9, 1204, 1, 'M-100', 1, 10, null, '2026-04-01', null, null),
+			(10, 1204, 2, 'M-100', 1, 20, null, '2026-05-01', null, null),
+			(11, 1205, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30', null),
+			(12, 1205, 2, 'M-100', 1, 20, null, '2026-05-01', null, null),
+			(13, 1206, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30', null),
+			(14, 1206, 2, 'N-200', 1, 20, null, '2026-04-15', '2026-05-31', null),
+			(15, 1207, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30', null),
+			(16, 1207, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31', null),
+			(17, 1208, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30', null),
+			(18, 1208, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31', null),
+			(19, 1209, 1, 'M-100', 1, 10, null, '2026-04-01', null, null),
+			(20, 1209, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31', null)
 	`); err != nil {
 		t.Fatalf("cannot seed the period rows: %v", err)
 	}
