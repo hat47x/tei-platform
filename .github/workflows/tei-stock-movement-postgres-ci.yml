@@ -140,6 +140,36 @@ jobs:
           do
             grep -q -- "--- PASS: $name" "$RUNNER_TEMP/stock-movement-contract.log"
           done
+      - name: 棚卸の記録を実PostgreSQLで確かめる
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/stock-count-go-test.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestStockCountRecordAgainstRealPostgres$' \
+            ./tools/reference-stock-movement-slice | tee "$log"
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_STOCK_MOVEMENT_PG_DSN' "$log"; then
+            echo "the stock count test skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "the stock count test failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          # Every subtest must be present by name: a test whose cases were
+          # removed would still exit 0.
+          for name in \
+            a_positive_count_is_recorded \
+            a_count_of_zero_is_recorded_\(an_empty_shelf_is_a_fact\) \
+            a_negative_count_is_refused_\(it_is_not_a_measurement\) \
+            a_count_of_a_SKU_the_warehouse_does_not_hold_is_refused \
+            a_replayed_count_is_not_written_twice
+          do
+            grep -q -- "--- PASS: TestStockCountRecordAgainstRealPostgres/$name" "$log"
+          done
+          echo "stock count real-PostgreSQL write: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash

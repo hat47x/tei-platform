@@ -50,6 +50,13 @@ func fixtureStatements(schema string) []string {
 		"CREATE TABLE " + schema + ".stock_items (" +
 			"warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, on_hand NUMERIC NOT NULL, reserved NUMERIC NOT NULL, " +
 			"PRIMARY KEY (warehouse_id, sku))",
+		// The stock counts. Its shape is the stock ledger's persistence
+		// mapping for stock.stock_count. A count is a fact about a moment:
+		// it is never rewritten, and a second count for the same id is a
+		// conflict.
+		"CREATE TABLE " + schema + ".stock_counts (" +
+			"stock_count_id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, " +
+			"counted_quantity NUMERIC NOT NULL, counted_on DATE NOT NULL)",
 		// The Provider locks the authority row through a definer function, so a
 		// least-privilege effect writer never needs the authority table's own
 		// grant. This is the shape the boundary's integration fixture installs;
@@ -58,6 +65,7 @@ func fixtureStatements(schema string) []string {
 		"REVOKE ALL ON FUNCTION " + schema +
 			".lock_authority(TEXT,TEXT,TEXT,TEXT,TEXT,TEXT,BIGINT,BIGINT,BIGINT) FROM PUBLIC",
 		ownerRoutine(schema),
+		stockCountRoutine(schema),
 	}
 }
 
@@ -122,6 +130,16 @@ func ownerRoutine(schema string) string {
 			-- number. (Measured: using -1/-2/-3 for three rules made the
 			-- third read as "invalid input" and the Provider raised.)
 			--
+			-- A stock count is a different resource, so its own rules apply.
+			-- Dispatching on the resource keeps one deployment-owned routine
+			-- per schema, which is what the boundary's contract names. The
+			-- schema is qualified because this routine's search_path is pinned
+			-- to pg_catalog and pg_temp, so an unqualified name would not
+			-- resolve to it.
+			IF p_resource = 'stock.stock_count' THEN
+				RETURN ` + schema + `.apply_stock_count(p_application, p_resource, p_expected, p_payload, p_operation);
+			END IF;
+
 			-- stock.movement.quantity_positive: 0 and negative are refused.
 			IF v_quantity <= 0 THEN RETURN -1; END IF;
 			-- The direction is one of the two the business names.
@@ -195,18 +213,110 @@ type authorityRow struct {
 // seedStatements install the subject, its grant, and the resource version row
 // the movement write starts from.
 func seedStatements(schema string, subject string, grant authorityRow, resourceVersion int64) []string {
+	// The subject is inserted once per schema. A second call with the same
+	// subject would violate the primary key, so the caller must pass the
+	// subject rows it needs without repeating this one.
 	return []string{
-		"INSERT INTO " + schema + ".subjects(subject, role) VALUES ('" + subject + "', 'stock-clerk')",
 		"INSERT INTO " + schema + ".authority(application, capability, subject, action, resource, source, subject_link, membership, policy, enabled) VALUES (" +
 			quote(grant.Application) + "," + quote(grant.Capability) + "," + quote(grant.Subject) + "," + quote(grant.Action) + "," +
 			quote(grant.Resource) + "," + quote(grant.Source) + "," + itoa(grant.SubjectLink) + "," + itoa(grant.Membership) + "," +
 			itoa(grant.Policy) + ", TRUE)",
 		"INSERT INTO " + schema + ".objects(application, resource, version, value) VALUES (" +
 			quote(grant.Application) + "," + quote(grant.Resource) + "," + itoa(resourceVersion) + ",'{}')",
-		// The stock items the movements move. The on hand starts at 100 so an
-		// incoming movement of 30 leaves 130 and an outgoing one of 12 leaves
-		// 88; a withdrawal of more than the on hand is refused.
+	}
+}
+
+// stockItemStatements insert the stock items the movements move. They are
+// separate from the grant rows because the items exist once per schema, while
+// the grants are one row per capability and resource. The on hand starts at
+// 100 so an incoming movement of 30 leaves 130 and an outgoing one of 12
+// leaves 88; a withdrawal of more than the on hand is refused.
+func stockItemStatements(schema string) []string {
+	return []string{
 		"INSERT INTO " + schema + ".stock_items(warehouse_id, sku, on_hand, reserved) VALUES (1,'SKU-A',100,0),(1,'SKU-B',50,0),(2,'SKU-D',80,0)",
+	}
+}
+
+// stockCountRoutine is the deployment-owned apply function for the stock
+// counts. The boundary's Provider calls it through the same
+// apply_owner_effect name, so the dispatch to this body happens inside the
+// routine: the resource names the branch.
+//
+// The business rules it decides are the ones the stock ledger declares:
+//
+//   - the counted quantity is not negative (a count of zero is a fact, so it
+//     is accepted; only a negative count is refused);
+//   - the stock item the count is about must exist. A count of a SKU the
+//     warehouse does not hold is refused rather than creating a row, for the
+//     same reason the movements do not create one.
+//
+// The on hand is NOT changed here. Recording a count is recording what was
+// measured. Adjusting the on hand to match the count is a separate decision
+// the reader makes from the recorded facts, so this routine leaves it alone.
+// That separation is why the effect rule
+// stock.stock_count.adjusts_on_hand names a separate capability
+// (stock.stock_item.adjust_to_count) to carry the adjustment.
+func stockCountRoutine(schema string) string {
+	return `CREATE FUNCTION ` + schema + `.apply_stock_count(
+		p_application TEXT, p_resource TEXT, p_expected BIGINT, p_payload BYTEA, p_operation TEXT)
+		RETURNS BIGINT LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $count$
+		DECLARE
+			v_version BIGINT;
+			v_body JSONB;
+			v_count_id BIGINT;
+			v_warehouse_id BIGINT;
+			v_sku TEXT;
+			v_counted NUMERIC;
+			v_counted_on DATE;
+		BEGIN
+			v_body := convert_from(p_payload, 'UTF8')::JSONB;
+			v_count_id := (v_body->>'stockCountId')::BIGINT;
+			v_warehouse_id := (v_body->>'warehouseId')::BIGINT;
+			v_sku := v_body->>'sku';
+			v_counted := (v_body->>'countedQuantity')::NUMERIC;
+			v_counted_on := (v_body->>'countedOn')::DATE;
+
+			-- A negative count is not a measurement; refuse it. A count of zero
+			-- is a fact (the shelf is empty), so it is accepted.
+			IF v_counted < 0 THEN RETURN -1; END IF;
+
+			-- The count id is the business identity. A second write for the
+			-- same id is a conflict, not a new count.
+			INSERT INTO ` + schema + `.stock_counts
+				(stock_count_id, warehouse_id, sku, counted_quantity, counted_on)
+				VALUES (v_count_id, v_warehouse_id, v_sku, v_counted, v_counted_on)
+				ON CONFLICT (stock_count_id) DO NOTHING;
+			IF NOT FOUND THEN RETURN 0; END IF;
+
+			-- The stock item must exist: a count of a SKU the warehouse does
+			-- not hold is refused rather than creating a row, the same way the
+			-- movements do not create one.
+			IF NOT EXISTS (
+				SELECT 1 FROM ` + schema + `.stock_items
+				WHERE warehouse_id = v_warehouse_id AND sku = v_sku
+			) THEN
+				-- The count row was inserted but the stock item is unknown. The
+				-- transaction rolls back, so no count survives.
+				RETURN -1;
+			END IF;
+
+			UPDATE ` + schema + `.objects SET value=p_payload, version=version+1
+				WHERE application=p_application AND resource=p_resource AND version=p_expected
+				RETURNING version INTO v_version;
+			IF NOT FOUND THEN
+				RETURN 0;
+			END IF;
+			RETURN v_version;
+		END $count$`
+}
+
+// subjectStatements insert the clerk. They are separate from the grant rows
+// because one subject holds several grants: the movement's grant and the stock
+// count's grant are two rows in the boundary's authority table, and the subject
+// must exist before either of them.
+func subjectStatements(schema, subject string) []string {
+	return []string{
+		"INSERT INTO " + schema + ".subjects(subject, role) VALUES ('" + subject + "', 'stock-clerk')",
 	}
 }
 
