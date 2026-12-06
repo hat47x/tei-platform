@@ -197,3 +197,27 @@ func TestQueryShapesThatMayDropARowArePartialOnRealRows(t *testing.T) {
 		})
 	}
 }
+
+// noOverlapUnionAllWorkspace is the UNION workspace with `UNION ALL`, which
+// repeats the rows instead of de-duplicating them. It exists so the order of the
+// coverage judgement and the product's key rule can be observed: the read must
+// reach the row-collecting step (coverage accepted as partial) and then stop on
+// the repeated key.
+func noOverlapUnionAllWorkspace(t *testing.T) string {
+	t.Helper()
+	root := noOverlapUnionWorkspace(t)
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	sqlText, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const plain = "UNION\n"
+	if strings.Count(string(sqlText), plain) != 1 {
+		t.Fatalf("unexpected UNION form: %s", sqlText)
+	}
+	all := replaceOnce(t, string(sqlText), plain, "UNION ALL\n")
+	if err := os.WriteFile(sqlPath, []byte(all), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
