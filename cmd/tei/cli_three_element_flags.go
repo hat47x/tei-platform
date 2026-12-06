@@ -38,6 +38,15 @@ type threeElementMergeArgs struct {
 	expectedBaseFingerprint string
 }
 
+// threeElementMergeCurrentnessArgs is the grammar of
+// `tei three-element merge-currentness`.
+type threeElementMergeCurrentnessArgs struct {
+	proposal string
+	base     string
+	ours     string
+	theirs   string
+}
+
 // threeElementREACandidatesArgs is the grammar of `tei three-element rea-candidates`.
 type threeElementREACandidatesArgs struct {
 	evidence   string
@@ -99,6 +108,18 @@ func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.Fl
 	return fs
 }
 
+// threeElementMergeCurrentnessFlagSet binds the saved proposal and the three
+// models as they are now.
+func threeElementMergeCurrentnessFlagSet(command string, a *threeElementMergeCurrentnessArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.proposal, "proposal", "", "path to the saved merge proposal JSON (response envelope or bare result)")
+	fs.StringVar(&a.base, "base", "", "path to the current common ancestor model JSON")
+	fs.StringVar(&a.ours, "ours", "", "path to the current our model JSON")
+	fs.StringVar(&a.theirs, "theirs", "", "path to the current their model JSON")
+	return fs
+}
+
 // threeElementREACandidatesFlagSet binds the saved-evidence reader.
 func threeElementREACandidatesFlagSet(command string, a *threeElementREACandidatesArgs) *flag.FlagSet {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -153,6 +174,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "merge":
 		var args threeElementMergeArgs
 		return threeElementMergeFlagSet("three-element merge", &args)
+	case "merge-currentness":
+		var args threeElementMergeCurrentnessArgs
+		return threeElementMergeCurrentnessFlagSet("three-element merge-currentness", &args)
 	case "claims":
 		var mergePath string
 		var scopePaths repeatedStrings

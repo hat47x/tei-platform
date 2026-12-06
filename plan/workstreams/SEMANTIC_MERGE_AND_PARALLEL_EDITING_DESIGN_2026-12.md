@@ -1,7 +1,7 @@
 # 設計情報の並行編集：三方向マージと共同編集の設計
 
-- 状態：**設計と実装の一角。** 意味的差分（`diff`）と三方向マージ（`merge`）は main に統合済み。変更履歴（`history`）と複数レビューの集約（`review-aggregate`）は設計・実装済みで PR レビュー中（[#6785](https://github.com/hat47x/tei-platform/pull/6785)・[#6807](https://github.com/hat47x/tei-platform/pull/6807)）。並行編集の**書き込み**はまだ一部で、下の「まだ無いもの」に分けて書く。
-- 更新日：2026-12-03
+- 状態：**設計と実装の一角。** 意味的差分（`diff`）と三方向マージ（`merge`）は main に統合済み。変更履歴（`history`）、書き込み前の変更意図の重なり（`claims`）、複数レビューの集約（`review-aggregate`）も **2026-12-06 時点で main に乗っている**（[#6785](https://github.com/hat47x/tei-platform/pull/6785)・[#6807](https://github.com/hat47x/tei-platform/pull/6807) は unmerged で closed。実装は別の PR で main に入った）。並行編集の**書き込み**はまだ一部で、下の「まだ無いもの」に分けて書く。
+- 更新日：2026-12-06
 - 対象Issue：[#2505](https://github.com/hat47x/tei-platform/issues/2505)（版間の意味対応と多粒度Coverage）、[#4558](https://github.com/hat47x/tei-platform/issues/4558)（編集の現在資格）、[#4533](https://github.com/hat47x/tei-platform/issues/4533)（逆編集の安全性）、[#5859](https://github.com/hat47x/tei-platform/issues/5859)（同一文書の複数ビューと未保存編集）、[#1124](https://github.com/hat47x/tei-platform/issues/1124)（Modeler）
 - 関連設計：[`HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md`](../design/HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md)、[`THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md`](../design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)、[`CLI_JSON_OUTPUT_CONTRACT_2026-10.md`](../design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md)
 
@@ -12,10 +12,10 @@
 | 問い | 正本 | 今の状態 |
 | --- | --- | --- |
 | 二つのモデルの**意味上の差**は何か | `threeelement.DiffModels`（`tei three-element diff`） | 動く（読取り専用・合成試験のみ。実Source編集との接続は未実装） |
-| 二つの並行編集を**一緒にできるか** | `threeelement.MergeModels`（`tei three-element merge`） | 動く（今回追加。合成モデル文書のみ） |
-| ある要素の**変更履歴**は何か | `threeelement.BuildHistory`（`tei three-element history`）と Source Index の版・再照合 | 一部（版の列から識別子ごとの履歴を作る経路は実装済み（PR #6785）。**履歴の保存・列挙は未実装**） |
-| 誰の編集が**現在の書き込み資格**を持つか | [#4558](https://github.com/hat47x/tei-platform/issues/4558)、`source_accept_lock.go`の協調ロック | 一部（協調するAccept間だけ。協調しないWriterの検出は保証しない） |
-| 複数のAI／人間の**レビュー**をどう集約するか | `threeelement.AggregateReviews`（`tei three-element review-aggregate`）と既存Acceptance | 一部（マージの競合識別子に対する集約は実装済み（PR #6807）。**誰がレビューできるかの権限と、集約結果の適用は未実装**） |
+| 二つの並行編集を**一緒にできるか** | `threeelement.MergeModels`（`tei three-element merge`） | 動く（合成モデル文書のみ）。**2026-12-06: 提案は依拠した三版を `revisions` として持ち、`tei three-element merge-currentness` がその版を現在の三文書と照合する（`current`／`stale`と動いた側）** |
+| ある要素の**変更履歴**は何か | `threeelement.BuildHistory`（`tei three-element history`）と Source Index の版・再照合 | 一部（版の列から識別子ごとの履歴を作る経路は main に実装済み。**履歴の保存・列挙は未実装**） |
+| 誰の編集が**現在の書き込み資格**を持つか | [#4558](https://github.com/hat47x/tei-platform/issues/4558)、`source_accept_lock.go`の協調ロック | 一部（協調するAccept間だけ。協調しないWriterの検出は保証しない）。**2026-12-06: マージ提案の「どの版の上に立つか」判定は `QualifyMergeProposal` として用意した（版が動けば提案は stale と答える。書き込み資格そのものは別問題）** |
+| 複数のAI／人間の**レビュー**をどう集約するか | `threeelement.AggregateReviews`（`tei three-element review-aggregate`）と既存Acceptance | 一部（マージの競合識別子に対する集約は main に実装済み。**誰がレビューできるかの権限と、集約結果の適用は未実装**） |
 | どの版から**次の成果物**を作るか | Build Intent／`tei.authoring/v1`、Stage1→Stage2 | 一部（版の識別はある。並行編集の統合後の版を入力にする経路は未検証） |
 
 本設計は、上の表の上二段（差分とマージ）を同じ語彙・同じ独立Expectedの規律で揃え、残り四段への接続点を名指す。新しいHost、Task Registry、Meaning Store、Approval Engine、Agent Loopは作らない。
@@ -56,6 +56,33 @@
 - 一つの版の`merged`は提案であり、履歴に書くのは提案ではなく**受理された版**だけにする。提案を履歴に混ぜると、誰も採用していない値が「あった変更」になる。
 - 履歴の各項目は、その時点の`ModelFingerprint`と、どの識別子がどの規則（union・override・manual）で決まったかを持つ。**マージ結果の`resolutions`がそのまま記録の材料になる。**
 
+### 3.1 提案が依拠した版の記録（2026-12-06 実装）
+
+版の話は、正本のSourceの版（三要素分析モデルなら`ModelFingerprint`）と、**編集が依拠した版**の二つに分かれる。今まで目立っていなかったのは後者だった。
+
+- `merge`の応答は`revisions`（`side`・`modelId`・`fingerprint`）を持つ。**提案は自分がどの三版から計算されたかを名指す。** これが無いと、提案を保存した後の読み手は、その提案が今どのファイルの上に立つか、判断する材料が無かった。
+- `threeelement.QualifyMergeProposal(proposal, base, ours, theirs)` は、その記録を現在の三文書と照合し、`current`／`stale`と**動いた側**（`base`／`ours`／`theirs`）を返す。読取専用で、入力も提案も変えない。CLI からは `tei three-element merge-currentness -proposal <merge.json> -base <base.json> -ours <ours.json> -theirs <theirs.json>` で問える（保存した提案は CLI封筒でも素の `MergeResult` でも読める）。
+- 版を記録しない提案は**判定を拒否**する。三版が揃わないまま「動いたと言えない」は、動いた側を当てにいくことになるため。
+- この判定が**言わない**こと（`authorityLimits`に書いてある）：現在であることは受理でも意味受理でもなく、`stale`は解決ではなく「新しい祖先でマージし直す」こと、同一の指紋は同一の構造内容であって同一の意味ではないこと、**版を記録しないWriterはここでは検出できない**こと（#4558の境界）。
+
+### 3.2 再照合との対応づけ（2026-12-06 実装）
+
+`documentdraft`の再照合は「記録したDraftの前提が今もRealityか」を答える。三要素分析図のDraftは**二つの指紋**を記録する。
+
+| 指紋 | 見ているもの | 動いたとき |
+| --- | --- | --- |
+| `modelFingerprint` | モデルの**構造**（要素・属性・関係・CRUD） | 図の内容が変わる。`merged` の意味が変わる |
+| `sourceFingerprint` | モデル**ファイルのバイト** | 構造が同じでもファイルが別物になった |
+
+マージ提案の現在資格（`merge-currentness`）が使うのは**構造の指紋だけ**である。だから二つの検査は答えが食い違うことがある。
+
+- 構造が変わった（要素名を変えた）: 再照合は `modelFingerprint` の差で stale、提案の現在資格も `stale`（動いた側を名指す）。**両者が一致する。**
+- バイトだけ変わった（整形だけ変えた）: 再照合は `sourceFingerprint` の差で stale、提案の現在資格は **`current` のまま**。構造が同じなら、提案が依拠した意味構造は動いていない。
+
+**この差を「同じ検査」に読み替えてはいけない。** 提案の `current` は「ファイルが動いていない」ではない（バイトは動いている可能性がある）。再照合の `stale` は「意味が変わった」ではない（構造は変わっていない可能性がある）。この区別は `internal/documentdraft/three_element_currentness_test.go` が固定する（一致する局面と食い違う局面の両方）。
+
+**まだ無いもの**: 再照合の `stale` を受け取り、提案を「新しい祖先でマージし直す」手順へ繋ぐ入口。
+
 ## 4. 共同編集・レビューとの接続点
 
 並行編集を「同時に書ける」と「安全に統合できる」は別である。本設計が言えるのは後者のうち**意味要素の三方向マージ**までである。
@@ -64,16 +91,47 @@
 - **レビュー**：`conflicts`はレビューに必要な最小情報（カテゴリ・識別子・種別・base/ours/theirsの値・決めなかったこと）を持つ。複数のAI／人間のレビューを集約する仕組みは未実装で、既存の`reacandidate.ReviewPacket`とAcceptanceへどう接続するかは別Issueで決める。
 - **現在資格**：`merge`は「どの版の上での編集か」を`baseId`・`oursId`・`theirsId`で名指すが、その版が現在も有効かは判定しない。#4558の現在資格（主張ごとの束縛）と組み合わせて初めて「古い版を混ぜていない」と言える。
 
+### 4.1 書き込み側と意味側を一つにつなぐ合成試験（2026-12-06 実装）
+
+`tools/sharedacceptance/parallel_editing_test.go` が、並行編集の二つの境界を**一つのシナリオ**でつなぐ。二人が同じ識別子を変える、という状況を両側で見て、**書き込み側の競合が拒否されること**と**意味側が解決せずに報告すること**が同時に成立することを固定する。
+
+| 局面 | 書き込み側（`tools/sharedacceptance`） | 意味側（`internal/threeelement`） |
+| --- | --- | --- |
+| 同じ識別子を二人で変える | 協調ロックは**create-only**で、保持中の書き込みは `SOURCE_ACCEPT_BUSY` で拒否され、Sourceは変わらない | `claims`は重なりを**報告**する（`same-identity`）。解決はしない |
+| 統合 | ロック解放後の書き込みは通る | `merge`は提案を返し、競合した識別子は `merged` から**除かれる**（当てにしない） |
+| レビュー | 受理は既存のAcceptance契約のまま | `review-aggregate`は回答を**集計**する。未レビューは同意ではなく、分裂は選択にならない |
+| 版が動いた | 別の版の上の書き込みは拒否される | `merge-currentness`は提案を `stale` と答え、動いた側を名指す |
+
+**この試験が言わないこと**：三要素分析モデルとWorkspaceのSourceは別の対象である（この試験は一つのシナリオで両方の境界を動かしただけで、三要素モデルがWorkspaceにあるとは主張しない）。`claims`は宣言であり、**これを参照しないWriterは排除されない**（拒否するのは協調ロックで、協調するactorsどうしに限る）。**意味受理は無い**（意味側は提案と報告、書き込み側は既存Acceptance契約の範囲）。
+
+### 4.2 レビュー集約を候補案へ書く（2026-12-06 実装）
+
+`review-aggregate` は「レビューたちが何を言ったか」を**集計**する。合意した答え（`unanimous-keep-ours`／`unanimous-keep-theirs`／`unanimous-omit`）は、その識別子のどちらの宣言を取るかを实质的に 말っている。`threeelement.ResolveReviews` はその答えを**候補モデル**へ書く。
+
+| 集約の答え | 結果 | 根拠 |
+| --- | --- | --- |
+| `unanimous-keep-ours` | 我々の側の宣言を候補モデルへ入れる | 値は**競合の要約ではなく、その側のモデル**から取る（要約から要素は作れない） |
+| `unanimous-keep-theirs` | 彼らの側の宣言を入れる | 同上 |
+| `unanimous-omit` | 入れない（競合は「未解決」ではなく「閉じられた」と記録） | マージ案は既にその識別子を除いている |
+| `split`／`deferred`／`unreviewed` | **開いたまま**（候補モデルに含めない） | 合意ではない |
+| 集約が触れていない識別子 | **開いたまま** | 誰もレビューしていない識別子を閉じない |
+| 採る側が同じ識別子を2回宣言 | **開いたまま**（`the-side-declares-it-more-than-once`） | どちらの宣言への変更か決められない |
+
+**この関数も提案であり、書き込みではない**（`authorityLimits`に書いてある）。Ownerの意味受理は無く、正本への適用は既存Acceptance／Writer資格の領域。
+
+**まだ無いもの**: この候補案を既存Acceptanceの入力へ写す経路（候補の`baseModelRevision`・`Evidence`・`Delta`との対応づけを含む）。CLIにも未公開。
+
 ## 5. まだ無いもの（状態）
 
 - **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
-- **PRレビュー中**：変更履歴（[#6785](https://github.com/hat47x/tei-platform/pull/6785)）、複数レビューの集約（[#6807](https://github.com/hat47x/tei-platform/pull/6807)）。どちらも独立ExpectedとCLIの応答まで実装済みで、mainへの統合待ち。
-- **試験だけ**：マージ規則・履歴・集約（いずれも合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
-- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。
+- **PRレビュー中**：なし。**変更履歴（[#6785](https://github.com/hat47x/tei-platform/pull/6785)）と複数レビューの集約（[#6807](https://github.com/hat47x/tei-platform/pull/6807)）はどちらも unmerged で closed**で、実装は別の PR で main に入った（`history`: `5db01729a2`、`review-aggregate`: `c604b0cc0b`、`claims`: `f13ca9919a`）。main を基準に読むこと。
+- **試験だけ**：マージ規則・履歴・集約・提案の現在資格（いずれも合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
+- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`tei three-element merge-currentness` が保存した提案の現在資格（`current`／`stale`と動いた側）を答える。**
 
 ## 6. 次の変更
 
-1. マージ結果と集約結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。
-2. 変更履歴の**保存と列挙**を、既存のSource Index・`documentdraft`の再照合と重複しない一経路として設計する。受理された版だけを履歴にする境界を独立Expectedで固定する。
-3. レビューの**権限**（誰がどのロールで答えられるか）と、**集約結果を既存Acceptanceの入力へ写す**経路を設計する。`ReviewPacket`に新しい欄を足すのではなく、既存の受理の入口へ寄せる。
-4. **並行する書き込み**の側（[#4558](https://github.com/hat47x/tei-platform/issues/4558)の現在資格、`source_accept_lock.go`の協調ロック）と上の三つを、一つの合成試験で結ぶ。統合・レビューだけが揃っても、書き込みの競合を拒否できなければ「並行編集に対応した」とは言えない。
+1. **~~提案の現在資格を CLI に出す~~（2026-12-06 実装）**：`tei three-element merge-currentness -proposal <merge.json> -base <base.json> -ours <ours.json> -theirs <theirs.json>` で、保存した提案が「いまの三文書の上の提案か」を命令なしで判定できる。**残るのは、判定結果を既存のAcceptance／Writer資格へ繋ぐ入口**（書込み権限そのものは別問題）。
+2. マージ結果と集約結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。**2026-12-06: 接続は `internal/documentdraft/three_element_currentness_test.go` として実装（§3.2）。** 注意: `documentdraft`の再照合は構造指紋（`modelFingerprint`）とSourceバイト指紋（`sourceFingerprint`）を見る別物なので、三要素モデル側の指紋と対応づけるときも、単純に「同じ版」と読まない。**残るのは、再照合の stale を受け取って提案を新しい祖先でマージし直す手順**。
+3. 変更履歴の**保存と列挙**を、既存のSource Index・`documentdraft`の再照合と重複しない一経路として設計する。受理された版だけを履歴にする境界を独立Expectedで固定する。
+4. レビューの**権限**（誰がどのロールで答えられるか）と、**集約結果を既存Acceptanceの入力へ写す**経路を設計する。`ReviewPacket`に新しい欄を足すのではなく、既存の受理の入口へ寄せる。**2026-12-06: 集約を候補案へ書く部分は `threeelement.ResolveReviews` として実装（§4.2）。** 残るのは (a) 誰がどのロールで答えられるか（権限の語彙は Owner 判断）、(b) その候補案を既存Acceptanceの`baseModelRevision`・`Evidence`・`Delta`へ対応づける経路、(c) CLI への公開。
+5. **並行する書き込み**の側（[#4558](https://github.com/hat47x/tei-platform/issues/4558)の現在資格、`source_accept_lock.go`の協調ロック）と上の三つを、一つの合成試験で結ぶ（**2026-12-06: `tools/sharedacceptance/parallel_editing_test.go` で結んだ。§4.1**）。統合・レビューだけが揃っても、書き込みの競合を拒否できなければ「並行編集に対応した」とは言えない。**残るのは、意味側の判定を既存Acceptance／Writer資格の入口へ繋ぐ経路**（適用そのものは別Issue）。

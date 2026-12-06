@@ -57,6 +57,12 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ExecuteDerivedOperation": "derived write against a composed execution service",
 		"OpenShoDocument":         "external child process / file path",
 		"ResumeShoDocument":       "external child process / file path",
+		// #4583: the only Source-writing entrance. It writes only after Shared
+		// Acceptance accepts, and only when the operator started Studio with a
+		// -source-write-grant file outside every Workspace naming the Source.
+		"PlanRequiredCellChange":   "source write plan + Shared Acceptance review (no write)",
+		"AcceptRequiredCellChange": "source write through Shared Acceptance; operator grant required",
+		"LookupRequiredCellChange": "decision ledger read for an unknown Accept outcome",
 	}
 	found := map[string]bool{}
 	// Reflection inspects the effective Go method set, including methods

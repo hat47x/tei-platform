@@ -151,9 +151,40 @@ node tools/dsh-session-evidence/inventory-sessions.mjs --active-within 0
 | `3` | キャッシュを読めない、または**1件も読めなかった**（空のworkspaceではない） |
 | `4` | 一部だけ読めた。表は出るが、**欠けた行を「無い」と読ませない** |
 
+`--cwd` で作業ディレクトリが**読めない**Sessionは、このworkspaceとも別のworkspaceとも
+決められない。読めないまま黙って除外すると、一部分だけの一覧が完全な一覧に見える。
+そのため **`cwd-filter-unattributed`** として件数を報告し、終了コードも `4` にする
+（`counts.unattributed` で機械的に取れる）。作業ディレクトリが**読めていて**別の
+directoryにあるSessionは、除外はするが読取失敗とは呼ばない（`cwd-filter-unattributed`
+には数えない）。`cwd-filter-excluded-all` は「読めたSessionが1件も一致しなかった」場合
+で、**照合できた件数**（読めなかったSessionを除いた数）をメッセージに書く。
+読めなかったSessionがあるときは「照合できたN件の中に一致はなかった／M件は照合できなかった」
+と分けて出す（読めなかったSessionまで「一致しなかった」と数えない）。
+
 `--home`の取り違えは3で「空のworkspace」と区別します。`present`・`absent`・`unreadable`の
 3語で「対象が無い」と「自分が読めていない」を分けるのも同じ理由です。潰すと
 「静かなworkspace」に見えます（[開発知識 §4](../../docs/agent-knowledge.md#4-再利用知識の索引)）。
+
+### ゴール行の「形」
+
+`goal` 行は3つの状態を区別します（`goalStateFor`）。
+
+| `rows.goal.val` | 読む状態 | 意味 |
+| --- | --- | --- |
+| `current` が `null` | `absent` | DSHが「ゴールなし」と記録した。事実 |
+| `current` が `goal.objective` を持つオブジェクト | `present` | ゴールがあり、この読み手が説明できる |
+| `current` がそれ以外（`{}`・`{goal: null}`・文字列・`objective` が読めないゴール） | `unreadable` | 読み手が解釈できない形。**「ゴールなし」とは言えない** |
+
+`current` キーの**存在**だけでは十分でない。`current` が `{}` や `{goal: null}` のときに
+「ゴールなし」と出して Exit 0 になると、workspace全体にゴールが無いように見える
+（2026-12-06実測の合成反例。修正前は4例すべて `absent` になっていた）。同じ理由で
+`goal.objective` が読めないゴールは `present` ではなく `unreadable` にする
+（`present` のまま `objective: null` では「ゴールがある」と言いながら本文を出せない）。
+
+実測（2026-12-06、projectionキャッシュ938件）: 全件 `version: 7`、`goal.val` は全件で
+`current` を持つ、`current` は793件が `null`・145件がゴールオブジェクト、145件すべてが
+`objective` を空でない文字列で持っていた。**つまり現在のDSHが書く形を厳密に読んでも
+何も失わない**（失うのは、まだ書かれていない形だけ）。
 
 このツールが示すのは**DSHが最後に記録した内容**だけです。Sessionが idle か、終わったか、
 健全かは判定しません。作業の重複を防ぐには、この一覧と開いているPR・Issueを突き合わせます

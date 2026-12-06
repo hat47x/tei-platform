@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -214,14 +215,13 @@ func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error)
 		if err := input.Validate(); err != nil {
 			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s: %w", InputRecordName, dir, err)
 		}
-		want, err := input.ManifestInput()
-		if err != nil {
-			return record.Manifest{}, record.InputRecord{}, false, err
-		}
-		if manifest.Input != want {
+		if manifest.Input != record.DigestHex(rawInput) {
 			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s does not name the input record beside it", ManifestName, dir)
 		}
 	case os.IsNotExist(err):
+		if manifest.Input != "" {
+			return record.Manifest{}, record.InputRecord{}, false, fmt.Errorf("%s in %s names a missing input record: %w", ManifestName, dir, err)
+		}
 		// A generation written before the input record existed. Verify
 		// still works; the caller learns that the record is missing from
 		// the zero value.
@@ -231,13 +231,22 @@ func readPrevious(dir string) (record.Manifest, record.InputRecord, bool, error)
 	return manifest, input, true, nil
 }
 
-// unmarshalStrict reads one record, refusing an unknown field. A reader that
-// silently dropped a field would report a digest of bytes it did not
-// understand.
+// unmarshalStrict reads exactly one record and refuses unknown fields.
 func unmarshalStrict(raw []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	switch err := decoder.Decode(&extra); {
+	case err == io.EOF:
+		return nil
+	case err != nil:
+		return err
+	default:
+		return fmt.Errorf("unexpected data after the first JSON record")
+	}
 }
 
 func reader(dir string) func(string) ([]byte, error) {

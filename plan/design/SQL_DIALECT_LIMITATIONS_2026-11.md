@@ -75,7 +75,11 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 - **`decimal(N,S)` の幅宣言は拒否する。** SQLite に正確な小数型が無く、幅を運ぶ宣言型が存在しないため。幅を落として成功させると Workspace が列を制約付きと誤認する。同じ Mapping は PostgreSQL では通る（試験で両方を固定）。
 - **索引の既定値は `Method: "sqlite"`。** PostgreSQL の `"btree"` を既定にすると、Desired と観測が同じ索引でも毎回差が出る。SQLite の索引実装は一つで、別の方法を選ぶ構文も無い。
 - **`NULLS FIRST/LAST` は宣言できない。** 3.46.0 で `CREATE INDEX ... (x NULLS LAST)` は `unsupported use of NULLS LAST` で失敗する。NULL の位置は並び方向に従う（ASC は NULL が先、DESC は後）。その2通りは既定として畳み、表現できない2通り（ASC NULLS LAST / DESC NULLS FIRST）は残して renderer が拒否する。
-- **修飾なしの表名には `main` を補う（`persistence.TableNameDefaultingPolicy`）。** SQLite のカタログは常に `main.<name>` を返すため、補わないと Desired が `order_lines`、Actual が `main.order_lines` になり、正しいスキーマが毎回「drop + create」と差分になる。PostgreSQL／Oracle はこのフックを実装しないので宣言名をそのまま使う。
+- **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。参照Workspace は `table public.orders` と書く（PostgreSQL 向けの宣言）なので、宣言された名前空間をどう解釈するかを **provider 自身の規則**として決め、SQLite は `main` へ解決する。規則は provider ごとのもので、persistence 層は他 provider の名前を知らない。修飾なしの表名も同じ規則で「provider の既定の名前空間」になる。
+- **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** 上の `DefaultTableName` は修飾なしの名前の話であり、**修飾あり**の名前の話ではない。参照Workspace は `table public.orders` と書く（PostgreSQL 向け）。SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。そのため SQLite は **宣言された名前空間を持つ将自己的规则**で `main` へ解決する。解決は provider ごとにOwn であり、persistence 層が他 provider の名前を知っているわけではない。
+  - **名前空間が 2 つ以上なら拒否する。** 1 つの名前空間は SQLite が持てる 1 つの場所へ写すだけで足りるが、2 つは「表を分けて置きたい」という宣言なので、`main` へ潰すのは宣言を失う。どちらの名前空間だったかを名指しで拒否する（`TestSQLiteRefusesTwoNamespacesItCannotHold`）。
+  - 修飾なしの表名は「provider の既定の名前空間」を意味するので、名前空間の衝突件数には数えない（宣言された名前空間だけを数える）。
+  - PostgreSQL／Oracle はこのフックを実装しないので、宣言された名前空間をそのまま使う（既存挙動は変わらない）。
 
 ## 4c. SQLite の移行SQL描画（`migration.Render` → `providers/sqlite.RenderMigrationSQL`）
 
@@ -88,9 +92,9 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | `DROP COLUMN` / `DROP TABLE` | 出す | |
 | `CREATE INDEX` / `DROP INDEX` | 出す | **索引名はスキーマ修飾、`ON` の表名は非修飾**。3.46.0 で `CREATE INDEX i ON "main"."t"(c)` と `ON other.t(c)` は構文誤り、`CREATE INDEX other.i ON t(c)` は通る |
 | `ALTER COLUMN TYPE` / 主キー変更 / UNIQUE・FK の追加削除 / 制約名変更 | **拒否**（変更種別を名指し） | SQLite に増分の構文が無く、唯一の忠実な形は表の再構築。再構築は rowid を変えるため、この層が独断で決めない |
-| `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。参照Workspace の `public.*` は PostgreSQL 向けの宣言であり SQLite へは移らない。接続時に `ATTACH` すれば同名スキーマは作れる（実測）が、**カタログ読取りが `main` 固定**（`sqlite_master` と `Schema: "main"` 決め打ち）なので `tei db-introspect` は attached schema を報告できず、Desired と観測が一致しない |
+| `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。解決されるのは **Desired を作る段階**（§4b の `NamespaceResolutionPolicy`）で、この描画段へ到達する Desired は既に `main` を持つ。手書きで `public` を持つ快照を渡せば拒否する（安全網）。接続時に `ATTACH` すれば同名スキーマは作れる（実測）が、**カタログ読取りが `main` 固定**（`sqlite_master` と `Schema: "main"` 決め打ち）なので `tei db-introspect` は attached schema を報告できず、Desired と観測が一致しない |
 
-**この描画はまだ `plan-migration`・`migration` の CLI 経路に接続していない。** `tei provider-capabilities` の `sqlite/migration-rendering` は `unsupported` のままで、理由は「変更種別ごとの制限」を述べる。
+**この描画は `plan-migration` の経路に接續している（2026-12-06 実測）。** `tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite` は `main` を持つ表の `CREATE TABLE` と `CREATE INDEX` を含む文を返す。`tei provider-capabilities` の `sqlite/migration-rendering` も `supported` になった。型変更・制約追加削除・主キー変更という **変更種別ごとの制限**は、この行ではなく描画側の拒否と §4c の表が担う（PostgreSQL の行も同じ扱い）。
 
 ## 4d. 実DBでの往復検証（2026-12-02 実測）
 
@@ -102,7 +106,7 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 - `decimal(12,3)` の拒否と、同じ Mapping が PostgreSQL では通ること。
 - 増分変更の拒否（型変更・主キー・制約）と、`ADD COLUMN`／`CREATE INDEX` が実表に適用され読み戻せること。
 
-**主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、表再構築の実装、SQLite 以外の異種DBとの同値、`plan-migration` の製品経路、複数接続・WAL・同時実行下での適用。
+**主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、表再構築の実装、SQLite 以外の異種DBとの同値、`plan-migration` の **適用**（文を出すところまで）、複数接続・WAL・同時実行下での適用。
 
 ## 5. 既知の制限（呼出し側の契約）
 

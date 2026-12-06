@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -275,4 +276,62 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// `-report-font` embeds the caller's font, so a document with Japanese labels
+// the built-in faces cannot carry becomes a PDF. The font file is named by the
+// caller: TEI ships none and does not search the system, so the bytes embedded
+// are the bytes at that path.
+func TestViewPDFEmbedsACallerSuppliedFont(t *testing.T) {
+	fontPath := `C:\Windows\Fonts\yumin.ttf`
+	if info, err := os.Stat(fontPath); err != nil || info.Size() == 0 {
+		t.Skip("no standalone Japanese TrueType font on this machine; the -report-font path was not exercised")
+	}
+	stdout, code, stderr := runViewMedium(t,
+		"-application", "order_entry", "-pattern", "order_entry.order_lines",
+		"-format", "pdf", "-report-font", fontPath)
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+	if !bytes.HasPrefix(stdout, []byte("%PDF-")) {
+		t.Fatalf("stdout is not a PDF: %q", string(stdout[:minInt(len(stdout), 40)]))
+	}
+	text := string(stdout)
+	for _, want := range []string{"/FontFile2", "/Identity-H", "/CIDFontType2"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the PDF has no %s entry", want)
+		}
+	}
+}
+
+// The flag names a font file; a path that is not a font is an argument error, and
+// it is refused before a half-built PDF reaches stdout.
+func TestViewReportFontRefusesANonFontFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-a-font.txt")
+	if err := os.WriteFile(path, []byte("this is not a font"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, code, _ := runViewMedium(t,
+		"-application", "order_entry", "-pattern", "order_entry.order_lines",
+		"-format", "pdf", "-report-font", path)
+	gotCode, _ := viewEnvelopeError(t, stdout)
+	if code == 0 || gotCode != "VIEW_MEDIUM_UNSUPPORTED_FONT" {
+		t.Fatalf("exit=%d code=%q, want a refusal: %s", code, gotCode, stdout)
+	}
+	// The refusal is the JSON envelope, not partial PDF bytes.
+	if bytes.HasPrefix(stdout, []byte("%PDF-")) {
+		t.Fatal("a refused font produced partial PDF bytes")
+	}
+}
+
+// -report-font is a PDF option, so a medium with no font program refuses it
+// instead of ignoring it.
+func TestViewReportFontIsRefusedForXLSX(t *testing.T) {
+	stdout, code, _ := runViewMedium(t,
+		"-application", "order_entry", "-pattern", "order_entry.order_lines",
+		"-format", "xlsx", "-report-font", "C:\\Windows\\Fonts\\yumin.ttf")
+	gotCode, _ := viewEnvelopeError(t, stdout)
+	if code != 2 || gotCode != "INVALID_ARGUMENT" {
+		t.Fatalf("exit=%d code=%q, want 2 / INVALID_ARGUMENT: %s", code, gotCode, stdout)
+	}
 }

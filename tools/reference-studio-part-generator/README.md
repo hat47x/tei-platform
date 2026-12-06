@@ -134,7 +134,9 @@ python -B tools/reference-studio-part-generator/stage_reentry.py `
 
 ここで検証するのは、あらかじめ用意した二つのSourceを**実Studioが読み分け、画面に反映すること**です。同じStudio上で編集して保存したわけではありません。
 
-**ここでStudioの実編集を証明したことにはなりません。** Sourceは外部に用意した変更後のテスト用Workspaceであり、Studio Editorによる保存・再読込、Ownerの業務意味受理、正式Build Intentによる完全な依存閉包・Builder適格性、納品物の実行認可は別の受入事項です。既存のWails HostやGenerator、DSLは追加していません。
+**外部で用意した変更後Workspaceを使う上記の例は、読取りと生成を検証します。** Sourceは外部に用意した変更後のテスト用Workspaceであり、Studio Editorによる保存・再読込、Ownerの業務意味受理、正式Build Intentによる完全な依存閉包・Builder適格性、納品物の実行認可は別の受入事項です。既存のWails HostやGenerator、DSLは追加していません。
+
+製品Studioの一セル保存から試す場合は、WebView2で保存した試験が出す記録を `--saved-source-receipt` で渡します。試験は選択したSourceの指紋、保存後にStudioが読み戻したInspection Snapshot、保存前後で同じだったWorkspaceマニフェストの指紋を受け渡します。各段の生成器は、生成に使うLoadとSource IndexからSnapshotを導き、そのLoadが読んだマニフェストとともに照合してからReaderを書きます。保存したセルのファイルが同じでも、別の管理対象Sourceやマニフェストの変更を検出するとReaderの生成を拒否します。全ファイルの開始前後の指紋は、試行中の変化を検出する別の検査です。
 
 ### Stage2でStudio Desktopそのものを構築し、新しいプロセスとして使う（Windows）
 

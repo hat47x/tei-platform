@@ -112,3 +112,50 @@ func TestAnIssuanceAloneEstablishesNoState(t *testing.T) {
 		t.Fatalf("findings=%+v, want the issuance and its basis", diagnosis.Findings)
 	}
 }
+
+// An access record that cannot be read establishes neither an allowance nor a
+// refusal. Folding it into either is the same mistake as treating a missing
+// journal as an empty one: a read failure becomes a clean check.
+func TestAnUnreadableAccessRecordIsNotReadAsNoRefusal(t *testing.T) {
+	dir := t.TempDir()
+	// The first line is valid JSON but not an access record: `allowed` is a
+	// string where the record expects a bool. The read stops there, and the
+	// diagnosis must say the answer is short rather than call the check clean.
+	path := writeJournal(t, dir, "access.jsonl",
+		`{"capability":"cap.a","allowed":"yes"}`+"\n"+
+			`{"capability":"cap.a","allowed":false}`+"\n")
+	timeline, err := opstimeline.Read(opstimeline.Paths{AccessJournal: path})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	diagnosis := timeline.Diagnose(opstimeline.CorrelationCapability, "cap.a")
+	// The state must not be "refused" from a record that was never read, and must
+	// not be "completed" from an unreadable one either.
+	if diagnosis.State == opstimeline.StateRefused {
+		t.Fatalf("a refusal was reported from a record that was not read: %+v", diagnosis)
+	}
+	// The unreadable record is named as a gap in the answer, not hidden.
+	if !strings.Contains(strings.Join(diagnosis.Gaps, "|"), "access-journal") {
+		t.Fatalf("gaps=%v do not name the access journal", diagnosis.Gaps)
+	}
+}
+
+// A readable refusal alongside an allowance wins: a refusal is the answer an
+// operator must respect, and one allowance does not cancel it.
+func TestARefusalWinsOverAnAllowance(t *testing.T) {
+	dir := t.TempDir()
+	path := writeJournal(t, dir, "access.jsonl",
+		`{"capability":"cap.a","allowed":true}`+"\n"+
+			`{"capability":"cap.a","allowed":false}`+"\n")
+	timeline, err := opstimeline.Read(opstimeline.Paths{AccessJournal: path})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	diagnosis := timeline.Diagnose(opstimeline.CorrelationCapability, "cap.a")
+	if len(diagnosis.Findings) != 2 {
+		t.Fatalf("findings=%+v, want both records", diagnosis.Findings)
+	}
+	if diagnosis.State != opstimeline.StateRefused {
+		t.Fatalf("state=%q, want refused when a refusal is recorded", diagnosis.State)
+	}
+}

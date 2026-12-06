@@ -1385,3 +1385,8 @@ func errFor(s subject.Subject, code, format string, args ...any) Diagnostic {
 func warnd(code, format string, args ...any) Diagnostic {
 	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...)}
 }
+
+// warnFor is a warning that names the subject it is about.
+func warnFor(s subject.Subject, code, format string, args ...any) Diagnostic {
+	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...), Subject: &s}
+}

@@ -15,9 +15,9 @@ import (
 // implementation: each case states what a reader of the numbering declaration would
 // predict, and the test compares that with what the package returns.
 
-func mustResolve(t *testing.T, declaration numberingprobe.Declaration, defaults numberingprobe.Defaults) numberingprobe.Contract {
+func mustResolve(t *testing.T, declaration numberingprobe.Declaration) numberingprobe.Contract {
 	t.Helper()
-	contract, err := numberingprobe.Resolve(declaration, defaults)
+	contract, err := numberingprobe.Resolve(declaration)
 	if err != nil {
 		t.Fatalf("resolve %+v: %v", declaration, err)
 	}
@@ -32,7 +32,7 @@ func TestExhaustionIsABusinessRefusal(t *testing.T) {
 		Digits: 2,
 		Reset:  numberingprobe.ResetNever,
 		Gaps:   numberingprobe.GapsNotAllowed,
-	}, numberingprobe.Defaults{})
+	})
 	businessDate := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 	_, state, err := contract.Next(numbering.State{Current: 99}, businessDate)
@@ -61,14 +61,14 @@ func TestExhaustionIsABusinessRefusal(t *testing.T) {
 }
 
 // TestWrappingIsNotOffered checks that a declaration cannot ask for the counter to
-// wrap to 1. The reference product did that and reissued used numbers.
+// wrap to 1: wrapping reissues numbers that are already used.
 func TestWrappingIsNotOffered(t *testing.T) {
 	contract := mustResolve(t, numberingprobe.Declaration{
 		Rule:   "order-number",
 		Digits: 1,
 		Reset:  numberingprobe.ResetNever,
 		Gaps:   numberingprobe.GapsAllowed,
-	}, numberingprobe.Defaults{})
+	})
 	if _, _, err := contract.Next(numbering.State{Current: 9}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)); err == nil {
 		t.Fatal("the counter wrapped instead of refusing")
 	}
@@ -92,8 +92,8 @@ func TestResetRestartsAtThePeriodBoundary(t *testing.T) {
 			Rule:   "order-number",
 			Digits: 3,
 			Reset:  testCase.reset,
-			Gaps:   numberingprobe.GapsNotAllowed,
-		}, numberingprobe.Defaults{})
+			Gaps:   numberingprobe.GapsAllowed,
+		})
 		store := numbering.NewMemoryCounterStore()
 		prepared, err := numberingprobe.Prepare(contract, store)
 		if err != nil {
@@ -135,8 +135,8 @@ func TestResetNeverDoesNotRestart(t *testing.T) {
 		Rule:   "order-number",
 		Digits: 3,
 		Reset:  numberingprobe.ResetNever,
-		Gaps:   numberingprobe.GapsNotAllowed,
-	}, numberingprobe.Defaults{})
+		Gaps:   numberingprobe.GapsAllowed,
+	})
 	store := numbering.NewMemoryCounterStore()
 	prepared, err := numberingprobe.Prepare(contract, store)
 	if err != nil {
@@ -173,8 +173,8 @@ func TestDatePartComesFromTheOperationDate(t *testing.T) {
 		Prefix:   "INV-",
 		DatePart: numberingprobe.DatePartMonth,
 		Reset:    numberingprobe.ResetMonthly,
-		Gaps:     numberingprobe.GapsNotAllowed,
-	}, numberingprobe.Defaults{})
+		Gaps:     numberingprobe.GapsAllowed,
+	})
 	store := numbering.NewMemoryCounterStore()
 	prepared, err := numberingprobe.Prepare(contract, store)
 	if err != nil {
@@ -214,7 +214,7 @@ func TestGapAllowedKeepsTheNumberAfterAFailure(t *testing.T) {
 		Digits: 3,
 		Reset:  numberingprobe.ResetNever,
 		Gaps:   numberingprobe.GapsAllowed,
-	}, numberingprobe.Defaults{})
+	})
 	store := numbering.NewMemoryCounterStore()
 	prepared, err := numberingprobe.Prepare(contract, store)
 	if err != nil {
@@ -254,15 +254,33 @@ func TestGapAllowedKeepsTheNumberAfterAFailure(t *testing.T) {
 
 // TestGapNotAllowedReleasesTheNumber checks the other side: a business operation
 // that fails returns the counter, so no gap is left when nothing moved in between.
-func TestGapNotAllowedReleasesTheNumber(t *testing.T) {
+func TestPeriodRowSelectionCannotAuthorizeIssuanceOutsideTheBusinessTransaction(t *testing.T) {
+	contract, err := numberingprobe.ResolveUnder(
+		numberingprobe.Declaration{Rule: "order-number", Digits: 3, Reset: numberingprobe.ResetNever, Gaps: numberingprobe.GapsNotAllowed},
+		numberingprobe.StyleSet{Name: "postgres", Counter: numberingprobe.CounterPeriodRow},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := numbering.NewMemoryCounterStore()
+	if _, err := numberingprobe.Prepare(contract, store); err == nil {
+		t.Fatal("accepted an independent store for a no-gap declaration")
+	}
+	attempt := numberingprobe.Prepared{Contract: contract, Store: store}
+	if _, err := attempt.Issue(context.Background(), time.Time{}); err == nil {
+		t.Fatal("issued a number without sharing the caller's transaction")
+	}
+}
+
+func TestCompensationProbeReleasesTheNumberWhenThereIsNoCompetitor(t *testing.T) {
 	contract := mustResolve(t, numberingprobe.Declaration{
 		Rule:   "order-number",
 		Digits: 3,
 		Reset:  numberingprobe.ResetNever,
 		Gaps:   numberingprobe.GapsNotAllowed,
-	}, numberingprobe.Defaults{})
+	})
 	store := numbering.NewMemoryCounterStore()
-	prepared, err := numberingprobe.Prepare(contract, store)
+	prepared, err := numberingprobe.PrepareCompensationProbe(contract, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,9 +325,9 @@ func TestReleaseRefusesWhenTheCounterMovedOn(t *testing.T) {
 		Digits: 3,
 		Reset:  numberingprobe.ResetNever,
 		Gaps:   numberingprobe.GapsNotAllowed,
-	}, numberingprobe.Defaults{})
+	})
 	store := numbering.NewMemoryCounterStore()
-	prepared, err := numberingprobe.Prepare(contract, store)
+	prepared, err := numberingprobe.PrepareCompensationProbe(contract, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,63 +348,76 @@ func TestReleaseRefusesWhenTheCounterMovedOn(t *testing.T) {
 	}
 }
 
-// TestMissingDeclarationIsRefusedBeforeAnIssuance checks that a design that states
-// neither answer nor a default is refused when it is read, not when a number is
-// wanted.
+// TestMissingDeclarationIsRefusedBeforeAnIssuance checks that a design that leaves
+// gaps or reset unstated is refused when it is read, not when a number is wanted.
 func TestMissingDeclarationIsRefusedBeforeAnIssuance(t *testing.T) {
-	_, err := numberingprobe.Resolve(numberingprobe.Declaration{Rule: "order-number", Digits: 3}, numberingprobe.Defaults{})
-	if err == nil {
-		t.Fatal("a declaration with no reset and no default was accepted")
+	if _, err := numberingprobe.Resolve(numberingprobe.Declaration{Rule: "order-number", Digits: 3, Gaps: numberingprobe.GapsAllowed}); err == nil {
+		t.Fatal("a declaration with no reset was accepted")
 	}
-	_, err = numberingprobe.Resolve(numberingprobe.Declaration{Rule: "order-number", Digits: 3}, numberingprobe.Defaults{Reset: numberingprobe.ResetNever})
-	if err == nil {
-		t.Fatal("a declaration with no gaps policy and no default was accepted")
+	if _, err := numberingprobe.Resolve(numberingprobe.Declaration{Rule: "order-number", Digits: 3, Reset: numberingprobe.ResetNever}); err == nil {
+		t.Fatal("a declaration with no gaps policy was accepted")
 	}
 }
 
-// TestStyleSetSuppliesTheDefaults checks that the omitted answers come from the set
-// and that the resolved contract says which set it used.
-func TestStyleSetSuppliesTheDefaults(t *testing.T) {
-	set := numberingprobe.StyleSet{
-		Name:     "sales-standard",
-		Defaults: numberingprobe.Defaults{Reset: numberingprobe.ResetYearly, Gaps: numberingprobe.GapsNotAllowed},
+// TestStyleSetCannotSupplyBusinessMeaning checks that resolving under a style set
+// still refuses a declaration that leaves gaps or reset unstated: the set chooses
+// how the counter is kept, not whether numbers may go missing or when they restart.
+func TestStyleSetCannotSupplyBusinessMeaning(t *testing.T) {
+	set := numberingprobe.StyleSet{Name: "sales-standard", Counter: numberingprobe.CounterPeriodRow}
+	for name, declaration := range map[string]numberingprobe.Declaration{
+		"no reset": {Rule: "order-number", Digits: 3, Gaps: numberingprobe.GapsNotAllowed},
+		"no gaps":  {Rule: "order-number", Digits: 3, Reset: numberingprobe.ResetYearly},
+		"neither":  {Rule: "order-number", Digits: 3},
+	} {
+		if _, err := numberingprobe.ResolveUnder(declaration, set); err == nil {
+			t.Errorf("%s: the style set filled in business meaning", name)
+		}
 	}
-	contract, err := numberingprobe.ResolveUnder(numberingprobe.Declaration{Rule: "order-number", Digits: 3}, set)
+}
+
+// TestStyleSetChoosesOnlyTheRealization checks that the resolved contract keeps the
+// declaration's answers and names the set and the realization it was resolved under.
+func TestStyleSetChoosesOnlyTheRealization(t *testing.T) {
+	declaration := numberingprobe.Declaration{Rule: "order-number", Digits: 4, Reset: numberingprobe.ResetYearly, Gaps: numberingprobe.GapsNotAllowed}
+	contract, err := numberingprobe.ResolveUnder(declaration, numberingprobe.StyleSet{Name: "sales-standard", Counter: numberingprobe.CounterPeriodRow})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if contract.Reset != numberingprobe.ResetYearly || contract.Gaps != numberingprobe.GapsNotAllowed {
-		t.Fatalf("the set's answers were not used: %+v", contract)
+		t.Fatalf("the declaration's answers changed: %+v", contract)
 	}
-	if contract.StyleSet != "sales-standard" {
-		t.Fatalf("the resolved contract does not name the set it used: %q", contract.StyleSet)
+	if contract.StyleSet != "sales-standard" || contract.Realization != numberingprobe.CounterPeriodRow {
+		t.Fatalf("the contract does not name the set and realization it used: %+v", contract)
 	}
-	// A set without a name cannot be referenced, so it is refused instead of leaving
-	// the resolved contract unable to say where its defaults came from.
-	unnamed := numberingprobe.StyleSet{Defaults: numberingprobe.Defaults{Reset: numberingprobe.ResetNever, Gaps: numberingprobe.GapsAllowed}}
-	if _, err := numberingprobe.ResolveUnder(numberingprobe.Declaration{Rule: "order-number", Digits: 3}, unnamed); err == nil {
-		t.Fatal("an unnamed style set was accepted")
+	for name, set := range map[string]numberingprobe.StyleSet{
+		"unnamed":             {Counter: numberingprobe.CounterPeriodRow},
+		"no realization":      {Name: "sales-standard"},
+		"unknown realization": {Name: "sales-standard", Counter: "hi-lo"},
+	} {
+		if _, err := numberingprobe.ResolveUnder(declaration, set); err == nil {
+			t.Errorf("%s: the style set was accepted", name)
+		}
 	}
 }
 
-// TestStatedAnswersWinOverTheSet checks that a declaration that states its own
-// answers is not overridden by the style set.
-func TestStatedAnswersWinOverTheSet(t *testing.T) {
-	set := numberingprobe.StyleSet{
-		Name:     "sales-standard",
-		Defaults: numberingprobe.Defaults{Reset: numberingprobe.ResetYearly, Gaps: numberingprobe.GapsNotAllowed},
+// TestRealizationThatCannotJoinIsUnsupported checks the design-time refusal: a
+// sequence advances outside the business transaction, so it can realize
+// gaps: allowed but not gaps: not-allowed. The refusal comes at resolution, not as
+// a compensation at runtime.
+func TestRealizationThatCannotJoinIsUnsupported(t *testing.T) {
+	sequence := numberingprobe.StyleSet{Name: "sequence-backed", Counter: numberingprobe.CounterSequence}
+	notAllowed := numberingprobe.Declaration{Rule: "order-number", Digits: 4, Reset: numberingprobe.ResetNever, Gaps: numberingprobe.GapsNotAllowed}
+	if _, err := numberingprobe.ResolveUnder(notAllowed, sequence); err == nil {
+		t.Fatal("gaps: not-allowed was accepted with a counter that cannot join the business transaction")
 	}
-	contract, err := numberingprobe.ResolveUnder(numberingprobe.Declaration{
-		Rule:   "serial-number",
-		Digits: 4,
-		Reset:  numberingprobe.ResetNever,
-		Gaps:   numberingprobe.GapsAllowed,
-	}, set)
+	allowed := notAllowed
+	allowed.Gaps = numberingprobe.GapsAllowed
+	contract, err := numberingprobe.ResolveUnder(allowed, sequence)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if contract.Reset != numberingprobe.ResetNever || contract.Gaps != numberingprobe.GapsAllowed {
-		t.Fatalf("the set overrode stated answers: %+v", contract)
+	if !contract.GapsRequiresOwnTransaction() || contract.Realization != numberingprobe.CounterSequence {
+		t.Fatalf("contract = %+v", contract)
 	}
 }
 
@@ -400,17 +431,17 @@ func TestNumberWidthIsComparable(t *testing.T) {
 		shape    string
 	}{
 		{
-			contract: mustResolve(t, numberingprobe.Declaration{Rule: "a", Digits: 5, Reset: numberingprobe.ResetNever, Gaps: numberingprobe.GapsNotAllowed}, numberingprobe.Defaults{}),
+			contract: mustResolve(t, numberingprobe.Declaration{Rule: "a", Digits: 5, Reset: numberingprobe.ResetNever, Gaps: numberingprobe.GapsNotAllowed}),
 			width:    5,
 			shape:    "<5 digits>",
 		},
 		{
-			contract: mustResolve(t, numberingprobe.Declaration{Rule: "b", Digits: 3, Prefix: "ORD-", DatePart: numberingprobe.DatePartMonth, Reset: numberingprobe.ResetMonthly, Gaps: numberingprobe.GapsAllowed}, numberingprobe.Defaults{}),
+			contract: mustResolve(t, numberingprobe.Declaration{Rule: "b", Digits: 3, Prefix: "ORD-", DatePart: numberingprobe.DatePartMonth, Reset: numberingprobe.ResetMonthly, Gaps: numberingprobe.GapsAllowed}),
 			width:    13,
 			shape:    "ORD-202611<3 digits>",
 		},
 		{
-			contract: mustResolve(t, numberingprobe.Declaration{Rule: "c", Digits: 4, Prefix: "J", DatePart: numberingprobe.DatePartDay, Reset: numberingprobe.ResetDaily, Gaps: numberingprobe.GapsNotAllowed}, numberingprobe.Defaults{}),
+			contract: mustResolve(t, numberingprobe.Declaration{Rule: "c", Digits: 4, Prefix: "J", DatePart: numberingprobe.DatePartDay, Reset: numberingprobe.ResetDaily, Gaps: numberingprobe.GapsNotAllowed}),
 			width:    13,
 			shape:    "J20261124<4 digits>",
 		},
@@ -440,7 +471,7 @@ func TestYearDatePartIsFourCharacters(t *testing.T) {
 		DatePart: numberingprobe.DatePartYear,
 		Reset:    numberingprobe.ResetYearly,
 		Gaps:     numberingprobe.GapsNotAllowed,
-	}, numberingprobe.Defaults{})
+	})
 	if got, want := contract.DatePartWidth(), 4; got != want {
 		t.Fatalf("width=%d want %d", got, want)
 	}
@@ -471,7 +502,7 @@ func TestUnsupportedValuesAreRefusedWhileReading(t *testing.T) {
 		{Rule: "e", Digits: 3, DatePart: "quarter", Reset: numberingprobe.ResetNever, Gaps: numberingprobe.GapsNotAllowed},
 	}
 	for _, declaration := range cases {
-		if _, err := numberingprobe.Resolve(declaration, numberingprobe.Defaults{}); err == nil {
+		if _, err := numberingprobe.Resolve(declaration); err == nil {
 			t.Fatalf("declaration %+v was accepted", declaration)
 		}
 	}

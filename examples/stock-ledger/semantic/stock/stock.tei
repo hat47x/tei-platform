@@ -1,4 +1,4 @@
-﻿namespace stock
+namespace stock
 
 type WarehouseId from std.identifier
 type StockItemId from std.identifier
@@ -66,4 +66,31 @@ capability stock.movement.record {
     outcome recorded stock.movement
     outcome refused stock.movement
     effect create stock.movement
+}
+
+// 在庫の現在高を更新する能力。入出庫の記録とは別の能力にしてある。
+//
+// 一つの能力が持てる effect は一つ（`effect create stock.movement` だけ）なので、
+// 「記録」と「現在高の更新」を同じ能力の二つの effect としては書けない。二つ目は
+// 能力として宣言し、effect-rule で「記録が成立したときに、どの能力を介して」を
+// 宣言する。在庫が負になるのを拒む判定はこの能力の実装（所有者の処理）が持つ。
+capability stock.stock_item.apply_movement {
+    input movement stock.movement
+    outcome applied stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+// 入出庫の記録が成立したとき、同じ取引の中で在庫の現在高を更新する。
+//
+// `stage in-transaction` は、記録の書込みと同じ取引の中で更新するという宣言で
+// ある。別の取引にすると、記録だけ残って現在高が動かない（またはその逆の）状態が
+// 起き得る。どの能力を介するかを `via capability` で名指し、失敗したら記録ごと
+// 取り消す（`on-failure reject`）。
+effect-rule stock.movement.records_on_hand {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.apply_movement
+    on-failure reject
 }

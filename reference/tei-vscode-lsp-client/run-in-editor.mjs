@@ -1,4 +1,4 @@
-﻿// Launcher for the in-editor check: starts a real VS Code with the extension
+// Launcher for the in-editor check: starts a real VS Code with the extension
 // under test, against a prepared Workspace, and runs src/e1-editor.test.ts
 // inside that editor's extension host.
 //
@@ -26,27 +26,18 @@ async function main() {
   const repoRoot = path.resolve(extensionRoot, "..", "..");
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tei-e1-editor-"));
-  const workspace = path.join(tmp, "ws");
-  fs.mkdirSync(path.join(workspace, "semantic"), { recursive: true });
-  fs.writeFileSync(
-    path.join(workspace, "tei.workspace.yaml"),
-    "workspace: e1_editor\nformatVersion: 1\nsources:\n  - semantic\n",
-  );
-  // A declaration the parser rejects, so "no diagnostic" cannot pass by accident.
-  fs.writeFileSync(
-    path.join(workspace, "semantic", "order.tei"),
-    [
-      "namespace sales",
-      "",
-      "data Order {",
-      "    attribute orderId type std.identifier",
-      "}",
-      "relation OrderLines {",
-      "    from OrderLine",
-      "}",
-      "",
-    ].join("\n"),
-  );
+  // Use the repository's own reference Workspace rather than a synthetic
+  // fixture. Two reasons, both found by trying the synthetic one first:
+  //
+  //   - A Workspace with a *parse error* has no Source Index, so the server
+  //     cannot answer `textDocument/definition` at all. The diagnostics and
+  //     the navigation both need the same Workspace to be loadable.
+  //   - The reference Workspace carries a real warning
+  //     (RULE_PHYSICAL_ENFORCEMENT_UNDECLARED on semantic/sales/validation.tei),
+  //     so the diagnostics check does not pass on a clean Workspace.
+  //
+  // The reference Workspace is read-only here; nothing is written to it.
+  const workspace = path.join(repoRoot, "reference", "workspace");
 
   // Build the server so the extension is configured with a real binary and
   // does not depend on `go run` resolving from inside the editor.
@@ -63,13 +54,16 @@ async function main() {
   const userDataDir = path.join(tmp, "user-data");
   fs.mkdirSync(path.join(userDataDir, "User"), { recursive: true });
 
-  // `@vscode/test-electron` runs the editor with ITS OWN user-data directory,
-  // so a settings.json written to <tmp>/user-data/User is never read (observed:
-  // the extension saw empty tei.lsp.serverPath). Workspace settings inside the
-  // opened folder are read, so they are written there.
-  fs.mkdirSync(path.join(workspace, ".vscode"), { recursive: true });
+
+  // The settings must live in a folder the editor opens, but that folder must
+  // NOT be the reference Workspace itself: writing .vscode/settings.json into
+  // the repository would modify a tracked area. So the editor opens a small
+  // scratch folder, and the TEI Workspace it points the server at is the
+  // reference one. The document under test is opened by absolute path.
+  const openedFolder = path.join(tmp, "editor");
+  fs.mkdirSync(path.join(openedFolder, ".vscode"), { recursive: true });
   fs.writeFileSync(
-    path.join(workspace, ".vscode", "settings.json"),
+    path.join(openedFolder, ".vscode", "settings.json"),
     JSON.stringify(
       {
         "tei.lsp.serverPath": serverPath,
@@ -79,7 +73,6 @@ async function main() {
       2,
     ),
   );
-
   process.env.TEI_E1_WORKSPACE = workspace;
 
   try {
@@ -93,9 +86,12 @@ async function main() {
       // document by URI, and the server reads the fixed Workspace from
       // `tei.lsp.workspace`, so the editor's notion of "open folder" is
       // irrelevant to what is being checked.
-      launchArgs: [workspace],
+      launchArgs: [openedFolder],
     });
-    console.log("E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published");
+    console.log(
+      "E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published," +
+        " and navigation, references, the outline and completion all work through the editor",
+    );
     process.exit(0);
   } catch (error) {
     console.error("E1-EDITOR-FAIL:", error && error.message ? error.message : error);

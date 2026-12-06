@@ -387,6 +387,20 @@ func (s *server) handle(request rpcRequest) (*rpcResponse, []notification) {
 			return response, nil
 		}
 		response.Result = result
+	case "textDocument/prepareRename":
+		result, err := s.prepareRename(request.Params)
+		if err != nil {
+			response.Error = invalidParams(err)
+			return response, nil
+		}
+		response.Result = result
+	case "textDocument/rename":
+		result, err := s.rename(request.Params)
+		if err != nil {
+			response.Error = invalidParams(err)
+			return response, nil
+		}
+		response.Result = result
 	case "textDocument/completion":
 		result, err := s.completion(request.Params)
 		if err != nil {
@@ -460,6 +474,13 @@ func (s *server) initializeResult(params json.RawMessage) map[string]any {
 			"referencesProvider":     true,
 			"documentSymbolProvider": true,
 			"hoverProvider":          true,
+			// The rename provider answers with a *plan*, not a WorkspaceEdit:
+			// the adapter is read-only and never asks the editor to apply a
+			// rename. prepareProvider is on because prepareRename answers which
+			// text would be renamed.
+			"renameProvider": map[string]any{
+				"prepareProvider": true,
+			},
 			"completionProvider": map[string]any{
 				"triggerCharacters": []string{"."},
 				"resolveProvider":   false,
