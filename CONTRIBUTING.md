@@ -185,6 +185,8 @@ go run ./tools/reference-workspace-layout -strict
 | `scratch` | Git管理外、またはremoteの無いGit | **違反**（`.scratch/` へ移す） |
 | `file` | 直下のばらけたファイル | **違反**（`.scratch/` へ移す） |
 
+**`.scratch/` ディレクトリ自体は違反にしません。** 他のscratchの移動先だからです。
+
 片付けは、**中身がmainにあることを確認してから**行います。`git worktree remove` は未コミット変更を失うため、`tools/reference-worktree-inventory` で `REMOVABLE` を確認してから消してください（[worktree 一覧](tools/reference-worktree-inventory/README.md)）。
 
 ### この規則が判定しないこと

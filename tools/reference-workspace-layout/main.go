@@ -52,6 +52,12 @@ const (
 	kindFile     = "file"
 )
 
+// scratchDirectory is the one place a scratch entry may live at the workspace
+// root. Without this exemption the command reports .scratch/ itself as a
+// scratch entry and tells the reader to move it into .scratch/, which is
+// advice that cannot be followed.
+const scratchDirectory = ".scratch"
+
 // entry is one root entry and what it is.
 type entry struct {
 	Name string `json:"name"`
@@ -79,6 +85,11 @@ func classify(path string, isDir bool, teiRemotes map[string]bool, registered ma
 			Kind:   kindFile,
 			Reason: "a loose file at the workspace root; scratch files belong under .scratch/",
 		}
+	}
+	// The sanctioned scratch directory is where the other scratch entries are
+	// supposed to go, so it is not itself out of place.
+	if name == scratchDirectory {
+		return entry{Name: name, Kind: kindScratch}
 	}
 
 	gitDir := filepath.Join(path, ".git")

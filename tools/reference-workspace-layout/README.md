@@ -39,6 +39,8 @@ go run ./tools/reference-workspace-layout -workspace D:/GIT/other
 
 **`other` を違反にしない理由。** 別プロジェクトはDetritusではなく、そのプロジェクトのものだからです。人が置くかどうかを決めます。
 
+**`.scratch/` 自体は違反にしません。** 他のscratchを移す先だからです（この免除が無いと、`.scratch/` を `.scratch/` へ移せという実行できない助言になります）。
+
 判定は origin URL を正規化して比べるため、HTTPS と SSH のどちらのcloneも同じリポジトリとして認識します（`-json` の `remote` で確認できます）。
 
 ## 片付けの手順
