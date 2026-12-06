@@ -60,6 +60,7 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		subcommand string
 		args       []string
 	}{
+		{"check-rows", []string{"check-rows", "-model", fixture}},
 		{"test-data", []string{"test-data", "-model", fixture}},
 		{"diagnose", []string{"diagnose", "-model", fixture}},
 		{"validate", []string{"validate", "-model", fixture}},

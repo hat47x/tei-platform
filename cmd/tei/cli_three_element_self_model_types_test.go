@@ -52,6 +52,10 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"ObligationRegression": {
 		"described": "the CLI wrapper's one line per change, built from the same change list",
 	},
+	// the row check's CLI result adds one described line per finding.
+	"RowCheckReport": {
+		"described": "the CLI wrapper's one line per finding, built from the same finding list",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -71,6 +75,8 @@ var selfModelTypes = map[string]any{
 	"Diagnosis":         threeelement.Diagnosis{},
 	"DiagnosisReport":   threeelement.DiagnosisReport{},
 	"GeneratedRow":      threeelement.GeneratedRow{},
+	"RowFinding":        threeelement.RowFinding{},
+	"RowCheckReport":    threeelement.RowCheckReport{},
 	"GeneratedDataset":  threeelement.GeneratedDataset{},
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
