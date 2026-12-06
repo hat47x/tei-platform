@@ -241,4 +241,4 @@ INSERT INTO probe VALUES (3, 0.005, 0.005);
 2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
 3. **`readBack` の `unsupported` を、使う側でどう扱うか**を決める。`std.datetime` は保存と読み戻しの意味では `exact` だが、規則の評価器に瞬間の入力種別が無いため `unsupported` である。入力種別を足さない限り、危険 2 は残る。
 4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。
-5. **位取りを超える小数を、宣言の側で先に止めるか**（第 7.5 節）。実測では `numeric(6,2)` が `1.2345` を黙って `1.23` にする。TEI は今その値を拒否も警告もしない。列が静かに丸める前に `validate` が名指しすべきかは未判断。
+5. ~~位取りを超える小数を、宣言の側で先に止めるか~~ **決めて実装した（2026-12-06）**：`validate` が `DECIMAL_WIDTH_ROUNDS_VALUES` の**警告**で名指しする。`varchar` の幅ずれ（`VARCHAR_WIDTH_CORRESPONDENCE`・`MAX_LENGTH_NOT_CARRIED_BY_STORAGE`）と同じ形にした。**エラーにはしない**：固定幅は遺産テーブル・Provider の上限・帳票の固定layoutなど正当な選択であり、DDL では Mapping が勝つ。警告が言うのは「その幅が丸め規則を導入したことを、宣言は言っていない」だけである。実測（第 7.5 節）が根拠。
