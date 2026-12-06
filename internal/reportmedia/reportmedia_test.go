@@ -441,8 +441,8 @@ func TestPDFBookAddsACoverAndContentsWithPageNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	pages := pdfPages(t, rendered)
-	if len(pages) != 5 {
-		t.Fatalf("pages = %d, want cover + contents + three body pages", len(pages))
+	if len(pages) != 6 {
+		t.Fatalf("pages = %d, want cover + contents + three body pages + colophon", len(pages))
 	}
 	contents := pdfTextOfPage(t, pages[1])
 	for _, want := range []string{"Contents", "Header", "Detail", "Aggregates", "Notes"} {
@@ -452,6 +452,11 @@ func TestPDFBookAddsACoverAndContentsWithPageNumbers(t *testing.T) {
 	}
 	if !strings.Contains(contents, "3") {
 		t.Fatalf("the contents page carries no page number:\n%s", contents)
+	}
+	// The colophon is the last page and repeats what the book was made from.
+	colophon := pdfTextOfPage(t, pages[len(pages)-1])
+	if !strings.Contains(colophon, "Colophon") || !strings.Contains(colophon, "rendered from meaning") {
+		t.Fatalf("the last page is not a colophon:\n%s", colophon)
 	}
 }
 
