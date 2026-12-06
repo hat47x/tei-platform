@@ -172,6 +172,21 @@ func threeElementImpactFlagSet(command string, a *threeElementImpactArgs) *flag.
 	return fs
 }
 
+// threeElementTestDataArgs is the grammar of `tei three-element test-data`.
+type threeElementTestDataArgs struct {
+	model string
+	rows  string
+}
+
+// threeElementTestDataFlagSet binds the model and the row count.
+func threeElementTestDataFlagSet(command string, a *threeElementTestDataArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.rows, "rows", "3", "how many candidate rows per Data element")
+	return fs
+}
+
 // threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
 // caller that needs the grammar (help, discovery) reads the same declaration
 // the command reads. It returns nil for a name that is not a subcommand.
@@ -180,6 +195,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diagnose":
 		var modelPath string
 		return threeElementModelFlagSet("three-element diagnose", &modelPath)
+	case "test-data":
+		var args threeElementTestDataArgs
+		return threeElementTestDataFlagSet("three-element test-data", &args)
 	case "validate", "crud", "crud-snapshot", "crud-gaps", "cross-reference":
 		var modelPath string
 		return threeElementModelFlagSet("three-element "+subcommand, &modelPath)

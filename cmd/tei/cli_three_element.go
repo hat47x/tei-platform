@@ -45,6 +45,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return 0, nil
 	}
 	switch sub {
+	case "test-data":
+		// Candidate rows from the declared attribute types only.
+		return runThreeElementTestData(args[1:], out)
 	case "diagnose":
 		// Each finding with the declarations it is about and the field to look at.
 		return runThreeElementDiagnose(args[1:], out)
