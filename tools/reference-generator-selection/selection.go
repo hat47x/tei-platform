@@ -626,12 +626,9 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	if err != nil {
 		return Receipt{}, fmt.Errorf("build Source Index: %w", err)
 	}
-	contractRaw, err := os.ReadFile(contractPath)
-	if err != nil {
-		return Receipt{}, err
-	}
 	var contract Contract
-	if _, err := readJSON(contractPath, &contract); err != nil {
+	contractRaw, err := readJSON(contractPath, &contract)
+	if err != nil {
 		return Receipt{}, err
 	}
 	if err := validateContract(contract); err != nil {
@@ -639,6 +636,11 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	}
 	if err := validateAgainstWorkspace(contract, loaded.World); err != nil {
 		return Receipt{}, err
+	}
+	selection := selectionContract{path: contractPath, digest: digest(contractRaw)}
+	if contract.Validation != nil {
+		selection.validation, _ = findValidation(loaded.World, contract.Validation.ID)
+		selection.validationInput = contract.Validation.Input
 	}
 	var registry *Registry
 	if registryPath != "" {
@@ -690,7 +692,7 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	}
 	sort.Strings(directories)
 	for _, name := range directories {
-		candidate, err := evaluateCandidate(ctx, filepath.Join(candidatesDir, name), fixture, contractPath, digest(contractRaw), registry, allowed, execution)
+		candidate, err := evaluateCandidate(ctx, filepath.Join(candidatesDir, name), fixture, selection, registry, allowed, execution)
 		if err != nil {
 			return Receipt{}, err
 		}
@@ -709,7 +711,14 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	return receipt, nil
 }
 
-func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contractPath, contractDigest string, registry *Registry, allowed map[string]bool, executionOptions ExecutionOptions) (CandidateReceipt, error) {
+type selectionContract struct {
+	path            string
+	digest          string
+	validation      semantic.Validation
+	validationInput string
+}
+
+func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selection selectionContract, registry *Registry, allowed map[string]bool, executionOptions ExecutionOptions) (CandidateReceipt, error) {
 	var manifest CandidateManifest
 	if _, err := readJSON(filepath.Join(dir, "candidate.json"), &manifest); err != nil {
 		return CandidateReceipt{}, err
@@ -777,7 +786,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if manifest.Generator.ID == "" || manifest.Generator.Version == "" || manifest.Generator.Strategy == "" {
 			return reject("generator provenance is incomplete")
 		}
-		if manifest.Generator.ContractDigest != contractDigest {
+		if manifest.Generator.ContractDigest != selection.digest {
 			return reject("generator contract digest mismatch")
 		}
 		if manifest.Generator.Language != "" && manifest.Generator.Language != language {
@@ -791,7 +800,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if err := validateGeneration(manifest.Generation); err != nil {
 			return reject(err.Error())
 		}
-		if manifest.Generation.ContractDigest != contractDigest {
+		if manifest.Generation.ContractDigest != selection.digest {
 			return reject("generation contract digest mismatch")
 		}
 	}
@@ -827,7 +836,11 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 	if manifest.Generation != nil && manifest.Generation.OutputDigest != actualDigest {
 		return reject("generation output digest does not match the candidate source")
 	}
-	if manifest.Generation != nil {
+	if manifest.Origin == TransformOrigin {
+		if err := verifyTransformEvaluation(dir, manifest, selection.validation, selection.validationInput, selection.digest, source); err != nil {
+			return reject("transform verification failed: " + err.Error())
+		}
+	} else if manifest.Generation != nil {
 		if err := verifyGenerationFiles(dir, manifest.Generation); err != nil {
 			return reject("generation file verification failed: " + err.Error())
 		}
@@ -836,7 +849,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if len(executionOptions.CommandPrefix) > 0 {
 			return reject("lineage execution is unsupported with a command wrapper")
 		}
-		if err := verifyLineage(ctx, dir, contractPath, manifest.Lineage, source); err != nil {
+		if err := verifyLineage(ctx, dir, selection.path, manifest.Lineage, source); err != nil {
 			return reject("generator lineage verification failed: " + err.Error())
 		}
 	}
@@ -845,7 +858,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if declared.Language == "" {
 			declared.Language = language
 		}
-		rendered, err := renderCandidateVersion(contractPath, declared.Strategy, declared.Version)
+		rendered, err := renderCandidateVersion(selection.path, declared.Strategy, declared.Version)
 		if err != nil {
 			return reject("generator provenance cannot be reproduced: " + err.Error())
 		}

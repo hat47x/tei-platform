@@ -51,7 +51,7 @@ Generator Sourceを生成する過程（生成AIの呼出し）と、Generator S
 | Build Artifact | Target成果物のsource digestとbinary digest | 選抜receiptのbuild記録。build計画が要る規模では`BuildPlan`（#2831） |
 | Conformance | 契約digest、fixture、候補ごとの全caseの期待値と実際の値 | 選抜receipt |
 
-**注**：既存の`Lineage`の検証は、Goで書かれた生成器をbuildして再実行する。Transform Sourceはこの検証に載らないため、最小実証では`GenerationProvenance`の`promptDigest`へGenerator Sourceのdigestを、`contextDigest`へ入力のdigestを入れ、候補directoryへ両方のbytesを複製した。選抜は両方をdigestで照合する。Sourceを再評価して候補と一致するかどうかは`VerifyTransformCandidate`が確かめる。「prompt」という欄名はTransform Sourceの実態と合っておらず、欄の整理は10章の未解決に残す。
+**注**：既存の`Lineage`の検証は、Goで書かれた生成器をbuildして再実行する。Transform Sourceはこの検証に載らないため、最小実証では`GenerationProvenance`の`promptDigest`へGenerator Sourceのdigestを、`contextDigest`へ入力のdigestを入れ、候補directoryへ両方のbytesを複製した。選抜は同梱したSourceと評価入力を照合し、再評価したTargetのバイトとも一致した候補を独立fixtureで検証する。再評価だけを行う入口は`VerifyTransformCandidate`とする。「prompt」という欄名はTransform Sourceの実態と合っておらず、欄の整理は10章の未解決に残す。
 
 Conformanceが示すのは、「この契約、このfixture、このTarget成果物の組で、全caseが一致した」ことだけである。次のものは示さない。
 
