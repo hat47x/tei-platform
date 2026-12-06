@@ -295,6 +295,102 @@ func TestGraphInducedHandlesNodeListEdges(t *testing.T) {
 	})
 }
 
+// -subject-kind picks one kind when an ID is declared by several. The
+// reference graph carries two such IDs, so the resolution is exercised on real
+// data: without the flag the ID is refused, with the right kind it resolves to
+// exactly that subject, and with a kind the graph does not declare it is
+// refused rather than silently addressing another subject.
+func TestGraphSubjectKindResolvesAnAmbiguousID(t *testing.T) {
+	t.Run("ambiguous without the flag", func(t *testing.T) {
+		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"order_entry.recent_orders"}}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2: %s", code, text)
+		}
+		failure, _ := envelope["error"].(map[string]any)
+		if failure["code"] != "INVALID_ARGUMENT" {
+			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+		}
+		message, _ := failure["message"].(string)
+		if !strings.Contains(message, "declared by several kinds") {
+			t.Fatalf("message %q does not name the ambiguity", message)
+		}
+	})
+	t.Run("the named kind resolves exactly one subject", func(t *testing.T) {
+		args := graphArgs{
+			Workspace: graphTestWorkspace, Operation: "induced",
+			Nodes: []string{"order_entry.recent_orders"}, SubjectKind: "query",
+		}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 0 || envelope["ok"] != true {
+			t.Fatalf("exit=%d ok=%v: %s", code, envelope["ok"], text)
+		}
+		sub := walkResult(t, envelope)
+		graph, _ := sub["graph"].(map[string]any)
+		nodes, _ := graph["nodes"].([]any)
+		if len(nodes) != 1 {
+			t.Fatalf("selected nodes = %d, want 1: %s", len(nodes), text)
+		}
+		node, _ := nodes[0].(map[string]any)
+		key, _ := node["key"].(map[string]any)
+		subject, _ := key["subject"].(map[string]any)
+		if subject["kind"] != "query" || subject["id"] != "order_entry.recent_orders" {
+			t.Fatalf("resolved subject = %+v, want query order_entry.recent_orders", subject)
+		}
+	})
+	t.Run("a kind the ID is not declared as is refused", func(t *testing.T) {
+		args := graphArgs{
+			Workspace: graphTestWorkspace, Operation: "induced",
+			Nodes: []string{"sales.order"}, SubjectKind: "query",
+		}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2: %s", code, text)
+		}
+		failure, _ := envelope["error"].(map[string]any)
+		if failure["code"] != "INVALID_ARGUMENT" {
+			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+		}
+		message, _ := failure["message"].(string)
+		if !strings.Contains(message, "not as query") {
+			t.Fatalf("message %q does not name the kind mismatch", message)
+		}
+	})
+	t.Run("an unknown kind is refused before the read", func(t *testing.T) {
+		args := graphArgs{
+			Workspace: graphTestWorkspace, Operation: "induced",
+			Nodes: []string{"sales.order"}, SubjectKind: "not-a-kind",
+		}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2: %s", code, text)
+		}
+		failure, _ := envelope["error"].(map[string]any)
+		if failure["code"] != "INVALID_ARGUMENT" {
+			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+		}
+		message, _ := failure["message"].(string)
+		if !strings.Contains(message, "subject-kind") {
+			t.Fatalf("message %q does not name the flag", message)
+		}
+	})
+	t.Run("a kind without any ID is refused", func(t *testing.T) {
+		args := graphArgs{Workspace: graphTestWorkspace, Operation: "degrees", SubjectKind: "query"}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2: %s", code, text)
+		}
+		failure, _ := envelope["error"].(map[string]any)
+		if failure["code"] != "INVALID_ARGUMENT" {
+			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+		}
+		message, _ := failure["message"].(string)
+		if !strings.Contains(message, "requires -from, -to or -nodes") {
+			t.Fatalf("message %q does not name the missing ID", message)
+		}
+	})
+}
+
 func TestGraphReachableReportsCycles(t *testing.T) {
 	args := referenceOpArgs("reachable")
 	args.Direction = "both"

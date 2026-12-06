@@ -353,6 +353,9 @@ func main() {
 	// separated by commas, and repeating -nodes appends more.
 	var graphNodes graphNodeList
 	fs.Var(&graphNodes, "nodes", "graph -graph-op induced: subject IDs to select, comma separated; repeatable")
+	// graph reuses the shared -subject-kind flag (already registered for the
+	// Source Index commands): a shared FlagSet rejects a second registration.
+	// The vocabulary is the projection's own kind set, which trace also uses.
 	// graph -edit is the read-only edit-session surface. A semantic edit is only
 	// ever a proposal; a presentation edit is applied to the placement the caller
 	// supplies. The CLI cannot keep a session between invocations, so the caller
@@ -1111,7 +1114,7 @@ func main() {
 			From: *graphFrom, To: *graphTo, Depth: graphDepthArg,
 			DepthSet:  graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
-			Nodes: []string(graphNodes),
+			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
