@@ -22,6 +22,56 @@ import (
 // The expectations are written from the seeded rows and the rules' meaning, not
 // read back from the run.
 
+// noOverlapUnionWorkspace puts a syntactically valid UNION under the detail
+// Query. The synthetic test in internal/driver writes a UNION whose second
+// SELECT lists five columns against the first's six, so PostgreSQL would reject
+// it before the shape matcher ever saw it — which is why this shape could not be
+// taken to real rows by copying that case. Here the second SELECT lists the same
+// eight columns the reference Query returns (six from the reference plus the two
+// period columns the no-overlap workspace adds) over the same table, so
+// PostgreSQL runs it and the matcher is what refuses the read.
+//
+// `UNION ALL` is used so the clause cannot be confused with set de-duplication:
+// the shape refusal is about a second SELECT existing at all.
+func noOverlapUnionWorkspace(t *testing.T) string {
+	t.Helper()
+	root := noOverlapWorkspace(t)
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	sqlText, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tail = "ORDER BY line_number, order_line_id;"
+	if strings.Count(string(sqlText), tail) != 1 {
+		t.Fatalf("unexpected Query tail: %s", sqlText)
+	}
+	// PostgreSQL requires the ORDER BY to be on the whole UNION, not on the first
+	// SELECT, so the reference tail (which carries it) is replaced without one and
+	// the ordering goes after the second SELECT.
+	//
+	// Plain `UNION` rather than `UNION ALL`: the second SELECT returns the same
+	// rows, so `UNION ALL` would repeat each key and the product refuses a read
+	// that returns two rows with one key before the shape is ever judged.
+	union := "UNION\n" +
+		"SELECT\n" +
+		"    order_line_id,\n" +
+		"    line_number,\n" +
+		"    item_code,\n" +
+		"    quantity,\n" +
+		"    unit_price,\n" +
+		"    shipped_on,\n" +
+		"    period_start,\n" +
+		"    period_end\n" +
+		"FROM public.order_lines\n" +
+		"WHERE order_id = :order_id\n" +
+		"ORDER BY line_number, order_line_id;"
+	edited := replaceOnce(t, string(sqlText), tail, union)
+	if err := os.WriteFile(sqlPath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 // noOverlapShapeWorkspace puts the given clause into the detail Query before its
 // semicolon. `before` is inserted between `ORDER BY line_number, order_line_id`
 // and `;`, and `leading` replaces the SELECT list's opening word when a clause
@@ -96,6 +146,12 @@ func TestQueryShapesThatMayDropARowArePartialOnRealRows(t *testing.T) {
 			order: "1200", rows: 1,
 			answer: "undecided",
 			why:    "FETCH FIRST 1 keeps one row, the same as OFFSET for this purpose",
+		},
+		{
+			name: "a union", build: noOverlapUnionWorkspace,
+			order: "1200", rows: 2,
+			answer: "not-satisfied",
+			why:    "plain UNION returns the same two rows once (it de-duplicates), and their periods share April, so a seen overlap settles the rule",
 		},
 		{
 			name: "distinct", build: noOverlapDistinctWorkspace,
