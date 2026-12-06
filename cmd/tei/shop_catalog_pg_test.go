@@ -186,7 +186,7 @@ func TestShopCatalogReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 	}
 
 	t.Run("the public catalog lists the listed products", func(t *testing.T) {
-		codes, prices, stock, priceAnswers, stockAnswers := read(t, "ALL")
+		codes, prices, stock, priceAnswers, stockAnswers := read(t, "")
 		if !reflect.DeepEqual(codes, expected.AllCategories.Codes) {
 			t.Fatalf("the catalog lists %v, expected independently %v (listed rows, ordered by code)",
 				codes, expected.AllCategories.Codes)
@@ -238,7 +238,7 @@ func TestShopCatalogReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			"-application", "shop_catalog",
 			"-pattern", "shop_catalog.catalog",
 			"-environment", "development",
-			"-input", "category=ALL",
+			"-input", "category=",
 			"-format", "html")
 		if page.code != 0 {
 			t.Fatalf("HTML render failed: code=%d stderr=%s", page.code, page.stderr)
