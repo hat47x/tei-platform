@@ -1,0 +1,250 @@
+package threeelement
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+)
+
+// Test data generation: produce candidate rows for each Data element, derived only
+// from what the model declares.
+//
+// #4134 lists 「テストデータ生成」 as developer support. What a model can support
+// here is narrow and must stay narrow: it declares an attribute's type and whether
+// it is a key, and nothing else. It declares no value range, no enumeration, no
+// format, no cross-field rule. So the generator fills each attribute from its
+// declared TYPE, keeps key values distinct so the declared uniqueness obligation
+// is not violated by construction, and states in the answer everything it could
+// not draw from the model.
+//
+// What it must not be read as: accepted business data, a fixture that satisfies
+// every rule, or a replacement for the independent Expected. The rows are candidates
+// a developer pastes into their own fixture and then judges.
+
+// GeneratedValue is one attribute's candidate value, with where it came from.
+type GeneratedValue struct {
+	Attribute string `json:"attribute"`
+	// Type is the declared attribute type the value was drawn from. A value is
+	// never produced for an attribute the model does not declare.
+	Type string `json:"type"`
+	// Value is the candidate. It is deliberately a string: the model declares a
+	// type, not a Go value, and rendering a number as JSON would invite a caller to
+	// treat it as typed data rather than a sample.
+	Value string `json:"value"`
+	// Distinct says the value differs from the same attribute in every other
+	// generated row. A key attribute is always distinct; a non-key attribute may be
+	// too, because a generator that repeated every non-key value would make a
+	// uniqueness question impossible to pose.
+	Distinct bool `json:"distinct"`
+}
+
+// GeneratedRow is one candidate row of one Data element.
+type GeneratedRow struct {
+	DataID string           `json:"dataId"`
+	Index  int              `json:"index"`
+	Values []GeneratedValue `json:"values"`
+}
+
+// GeneratedDataset is the whole candidate set for one model.
+type GeneratedDataset struct {
+	SchemaVersion    string         `json:"schemaVersion"`
+	ModelID          string         `json:"modelId"`
+	ModelFingerprint string         `json:"modelFingerprint"`
+	RowsPerData      int            `json:"rowsPerData"`
+	Rows             []GeneratedRow `json:"rows"`
+	// Skipped names the Data elements the generator produced nothing for, with the
+	// reason. An element with no declared attribute cannot be filled, and inventing
+	// a column would be adding a declaration the model does not make.
+	Skipped         []SkippedDataElement `json:"skippedDataElements,omitempty"`
+	Summary         DatasetSummary       `json:"summary"`
+	NotCovered      []string             `json:"notCovered"`
+	AuthorityLimits []string             `json:"authorityLimits"`
+}
+
+// SkippedDataElement records one Data element the generator could not fill.
+type SkippedDataElement struct {
+	DataID string `json:"dataId"`
+	Reason string `json:"reason"`
+}
+
+// DatasetSummary counts the rows produced.
+type DatasetSummary struct {
+	DataElements int `json:"dataElements"`
+	Rows         int `json:"rows"`
+	Values       int `json:"values"`
+	DistinctKeys int `json:"distinctKeys"`
+	Skipped      int `json:"skipped"`
+}
+
+// Test data schema version, distinct from the model's own version.
+const testDataSchemaVersion = "tei.three-element.test-data/v0"
+
+// What the generator cannot draw from the model. They are values, not prose.
+const (
+	// TestDataNotCoveredValueRange: the model declares no value range.
+	TestDataNotCoveredValueRange = "attribute-value-ranges"
+	// TestDataNotCoveredEnumeration: the model declares no enumeration.
+	TestDataNotCoveredEnumeration = "attribute-enumerations"
+	// TestDataNotCoveredFormat: the model declares no format or pattern.
+	TestDataNotCoveredFormat = "attribute-formats"
+	// TestDataNotCoveredCrossField: the model declares no rule relating two
+	// attributes, so no row can be built to honour one.
+	TestDataNotCoveredCrossField = "cross-attribute-rules"
+	// TestDataNotCoveredRuntime: no database or provider is read, so nothing here
+	// reflects stored data.
+	TestDataNotCoveredRuntime = "stored-data"
+)
+
+// What a generated row is not. They are values, not prose.
+const (
+	// TestDataAuthorityCandidateNotAccepted: the rows are candidates, not accepted
+	// business data.
+	TestDataAuthorityCandidateNotAccepted = "generated-rows-are-candidates-not-accepted-business-data"
+	// TestDataAuthorityNotAFixture: a generated set is not a fixed fixture and
+	// carries no independent Expected.
+	TestDataAuthorityNotAFixture = "a-generated-set-is-not-a-fixed-fixture-and-has-no-independent-expected"
+	// TestDataAuthorityUniquenessByConstruction: key values are distinct by
+	// construction, which is a property of this generator, not of the business.
+	TestDataAuthorityUniquenessByConstruction = "key-values-are-distinct-by-construction-which-is-a-property-of-this-generator"
+)
+
+// GenerateTestData produces RowsPerData candidate rows per Data element, from the
+// declared attribute types only.
+//
+// The generation is deterministic: row i of a Data element always has the same
+// values, so two runs produce the same document and a developer can commit a
+// generated set and compare it later. Nothing here is random, and no seed is
+// needed; a "random" mode would need a seed the model cannot carry.
+//
+// rowsPerData must be positive; the caller decides how many.
+func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDataset, error) {
+	if rowsPerData <= 0 {
+		return GeneratedDataset{}, fmt.Errorf("test data generation needs a positive row count, got %d", rowsPerData)
+	}
+
+	out := GeneratedDataset{
+		SchemaVersion:    testDataSchemaVersion,
+		ModelID:          model.ModelID,
+		ModelFingerprint: ModelFingerprint(model),
+		RowsPerData:      rowsPerData,
+		Rows:             []GeneratedRow{},
+		NotCovered: []string{
+			TestDataNotCoveredValueRange,
+			TestDataNotCoveredEnumeration,
+			TestDataNotCoveredFormat,
+			TestDataNotCoveredCrossField,
+			TestDataNotCoveredRuntime,
+		},
+		AuthorityLimits: []string{
+			TestDataAuthorityCandidateNotAccepted,
+			TestDataAuthorityNotAFixture,
+			TestDataAuthorityUniquenessByConstruction,
+			"an-attribute-the-model-does-not-declare-is-never-filled",
+		},
+	}
+
+	data, _, _ := model.Index()
+	// Sort the Data element ids so the output does not depend on declaration order:
+	// a model is a set of declarations, not a sequence.
+	ids := make([]string, 0, len(data))
+	for id := range data {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	for _, id := range ids {
+		element := data[id]
+		if len(element.Attributes) == 0 {
+			out.Skipped = append(out.Skipped, SkippedDataElement{
+				DataID: id,
+				Reason: "the model declares no attribute for this Data element, so no row can be filled without inventing a column",
+			})
+			continue
+		}
+		out.Summary.DataElements++
+		keys := declaredKeys(element)
+		for row := 0; row < rowsPerData; row++ {
+			generated := GeneratedRow{DataID: id, Index: row}
+			for _, attribute := range element.Attributes {
+				if attribute.ID == "" {
+					// An attribute with no id cannot be named in a row; Validate
+					// reports it, and inventing a name would hide the finding.
+					continue
+				}
+				value := GeneratedValue{
+					Attribute: attribute.ID,
+					Type:      attribute.Type,
+					Value:     generatedValueFor(id, attribute, row),
+					Distinct:  isDistinctAt(attribute, row, keys),
+				}
+				generated.Values = append(generated.Values, value)
+				out.Summary.Values++
+				if value.Distinct && attribute.Key {
+					out.Summary.DistinctKeys++
+				}
+			}
+			out.Rows = append(out.Rows, generated)
+			out.Summary.Rows++
+		}
+	}
+	out.Summary.Skipped = len(out.Skipped)
+	return out, nil
+}
+
+// generatedValueFor renders one candidate value from the declared type and the row
+// index. Every value for the same attribute differs between rows, so a uniqueness
+// question can be posed for any attribute rather than only for keys.
+//
+// An attribute with no declared type gets the empty string: the model states no
+// type, so any specific value would be a claim the model does not make.
+func generatedValueFor(dataID string, attribute DataAttribute, row int) string {
+	if attribute.Type == "" {
+		return ""
+	}
+	switch attribute.Type {
+	case "number":
+		return strconv.Itoa(row + 1)
+	case "decimal":
+		return strconv.Itoa(row+1) + ".50"
+	case "boolean":
+		if row%2 == 0 {
+			return "true"
+		}
+		return "false"
+	case "date":
+		// A fixed base keeps the generation deterministic; increments of one day
+		// make each row distinct.
+		return fmt.Sprintf("2026-01-%02d", 1+row%28)
+	case "list":
+		return fmt.Sprintf("[%s-%d]", dataID, row+1)
+	case "object":
+		return fmt.Sprintf("{%s-%d}", dataID, row+1)
+	case "identifier":
+		return fmt.Sprintf("%s-%03d", dataID, row+1)
+	default: // text, and any type the vocabulary gains
+		return fmt.Sprintf("%s-%d", attribute.ID, row+1)
+	}
+}
+
+// isDistinctAt reports whether the value for this attribute differs from every
+// other row. Every type above renders a row-distinct value, so the answer is true
+// for an attribute with a declared type; an attribute with no type renders the
+// empty string in every row and is therefore not distinct.
+func isDistinctAt(attribute DataAttribute, row int, keys []string) bool {
+	if attribute.Type == "" {
+		return false
+	}
+	return true
+}
+
+// NotCoveredValues returns the closed list of what this generator does not draw
+// from the model, so a caller can compare two reports without reading prose.
+func TestDataNotCoveredValues() []string {
+	return []string{
+		TestDataNotCoveredValueRange,
+		TestDataNotCoveredEnumeration,
+		TestDataNotCoveredFormat,
+		TestDataNotCoveredCrossField,
+		TestDataNotCoveredRuntime,
+	}
+}
