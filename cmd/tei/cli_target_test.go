@@ -134,7 +134,10 @@ func TestTargetGeneratesAnApplicationFromTheShippedWorkspace(t *testing.T) {
 // With -build the command compiles the generated application and records its
 // dependency closure beside it.
 func TestTargetBuildsAndRecordsTheClosure(t *testing.T) {
-	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
+	workspaceRoot, err := filepath.Abs(filepath.Join("..", "..", "reference", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(workspaceRoot, "tei.workspace.yaml")); err != nil {
 		t.Skipf("the reference Workspace is unavailable: %v", err)
 	}
@@ -148,9 +151,10 @@ func TestTargetBuildsAndRecordsTheClosure(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("existing sibling"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(parent)
 	code, envelope := runTargetFailure(t,
 		"-workspace", workspaceRoot,
-		"-out", outDir,
+		"-out", "app",
 		"-rule", "sales.order_line.line_number_positive",
 		"-module", "example.com/generated-app",
 		"-build",
