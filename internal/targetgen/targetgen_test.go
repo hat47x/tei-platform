@@ -264,6 +264,28 @@ func TestPublishedInputRecordsEveryGeneratedRule(t *testing.T) {
 		})
 	}
 
+	t.Run("atomic publication refuses a foreign build record", func(t *testing.T) {
+		other := generate(first)
+		built, err := targetgen.Build(targetgen.BuildOptions{
+			Generation: other, Dir: t.TempDir(), ModulePath: "example.com/tei-other-application",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = app.PublishWithOptions(dir, targetgen.PublicationOptions{
+			Replace: true, Atomic: true, Closure: &built.Closure,
+		})
+		if err == nil || !strings.Contains(err.Error(), "build closure does not match") {
+			t.Fatalf("publishing with another application's closure returned %v", err)
+		}
+		for name, before := range original {
+			after, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("refusal changed %s: %v", name, err)
+			}
+		}
+	})
+
 	pinned := input.Rules[1]
 	path := filepath.Join(root, filepath.FromSlash(pinned.ArtifactPath))
 	source, err := os.ReadFile(path)
