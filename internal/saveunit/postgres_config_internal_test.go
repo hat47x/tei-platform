@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/semantic"
@@ -198,6 +200,59 @@ func TestPostgresStoreClassifiesAWriteRefusal(t *testing.T) {
 	other := classifyPostgresWriteError(errors.New("connection reset"), change)
 	if !errors.As(other, &saveErr) || saveErr.Code != "SAVE_PG_WRITE_FAILED" {
 		t.Fatalf("other write refusal: %v", other)
+	}
+}
+
+// A unique violation is recognised by SQLSTATE, not by the language of the
+// message. Measured on PostgreSQL 17 with lc_messages=ja_JP.utf8: the duplicate
+// key refusal reads "重複したキー値は一意性制約...違反となります", which the English
+// phrase match did not classify, so the business refusal arrived as a technical
+// SAVE_PG_WRITE_FAILED.
+func TestPostgresStoreClassifiesALocalisedUniqueViolationBySQLSTATE(t *testing.T) {
+	change := EntityChange{Data: "sales.order", Key: "orderId=A-1"}
+	err := &pgconn.PgError{
+		Code:    "23505",
+		Message: `重複したキー値は一意性制約"pg_exec_orders_pkey"違反となります`,
+	}
+	got := classifyPostgresWriteError(err, change)
+	var saveErr *SaveError
+	if !errors.As(got, &saveErr) || saveErr.Code != "SAVE_APPLY_FAILED" {
+		t.Fatalf("localised unique violation: %v", got)
+	}
+	var reference *ReferenceFailure
+	if !errors.As(got, &reference) || reference.Code != ReferenceRecordExists {
+		t.Fatalf("localised unique violation did not keep the business refusal: %v", got)
+	}
+}
+
+// A localised message with no SQLSTATE still classifies, so a driver that
+// surfaces only the text does not lose the business refusal.
+func TestPostgresStoreClassifiesALocalisedMessageWithoutSQLSTATE(t *testing.T) {
+	change := EntityChange{Data: "sales.order", Key: "orderId=A-1"}
+	got := classifyPostgresWriteError(
+		errors.New(`重複したキー値は一意性制約"sl_order_pkey"違反となります`), change)
+	var reference *ReferenceFailure
+	if !errors.As(got, &reference) || reference.Code != ReferenceRecordExists {
+		t.Fatalf("localised message without SQLSTATE: %v", got)
+	}
+}
+
+// A different SQLSTATE stays a technical failure even when its message happens
+// to mention a constraint: the code decides, not the wording.
+func TestPostgresStoreKeepsANonUniqueSQLSTATEAsATechnicalFailure(t *testing.T) {
+	change := EntityChange{Data: "sales.order", Key: "orderId=A-1"}
+	// 23503 is foreign-key violation; its message also names a constraint.
+	got := classifyPostgresWriteError(&pgconn.PgError{
+		Code:    "23503",
+		Message: `insert or update on table "x" violates foreign key constraint "y"`,
+	}, change)
+	var saveErr *SaveError
+	if !errors.As(got, &saveErr) || saveErr.Code != "SAVE_PG_WRITE_FAILED" {
+		t.Fatalf("foreign key violation: %v", got)
+	}
+	var reference *ReferenceFailure
+	if errors.As(got, &reference) {
+		t.Fatalf("foreign key violation kept a business refusal: %v", got)
 	}
 }
 

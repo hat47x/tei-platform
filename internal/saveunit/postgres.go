@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/failure"
@@ -1137,9 +1139,16 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 // A unique violation is the business refusal a caller can act on; every other
 // refusal (NOT NULL, check, foreign key, connection) is a technical failure of the
 // write and stays one.
+//
+// The unique violation is recognised by its SQLSTATE (23505), not by the wording
+// of the message. The server localises the message, so matching an English
+// phrase classified a Japanese-language server's duplicate-key refusal as a
+// technical failure: measured on PostgreSQL 17 with lc_messages=ja_JP.utf8,
+// a duplicate key returned SAVE_PG_WRITE_FAILED instead of RECORD_EXISTS. The
+// message text is still accepted as a fallback for drivers that surface no
+// SQLSTATE.
 func classifyPostgresWriteError(err error, change EntityChange) error {
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "unique constraint") || strings.Contains(message, "duplicate key") {
+	if isPostgresUniqueViolation(err) {
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
 			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, change.Key)},
@@ -1147,4 +1156,21 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+}
+
+// isPostgresUniqueViolation reports whether err is SQLSTATE 23505.
+//
+// A message fallback keeps the previous behaviour for errors that carry no
+// SQLSTATE, so a caller does not lose the classification when the driver wraps
+// the error without the code.
+func isPostgresUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "unique constraint") ||
+		strings.Contains(message, "duplicate key") ||
+		strings.Contains(message, "重複したキー値") ||
+		strings.Contains(message, "一意性制約")
 }
