@@ -73,6 +73,10 @@ type Step struct {
 	Change      *schemadiff.Change `json:"change,omitempty"`
 	SQL         *SQLStep           `json:"sql,omitempty"`
 	Description string             `json:"description,omitempty"`
+	// Declarations are the properties a data step declares about the write it
+	// performs (idempotent, batch <n>, reversible). They are optional; the
+	// zero value declares nothing. See DataStepDeclarations.
+	Declarations DataStepDeclarations `json:"declarations,omitempty"`
 }
 
 type SQLStep struct {

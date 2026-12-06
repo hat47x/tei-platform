@@ -164,3 +164,65 @@ func TestExpectedRowsDeclarationRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+// A data step may declare how its write behaves after the provider. The
+// declarations are optional and each may appear at most once; the parsed
+// values are carried on the Step for the apply boundary to report.
+func TestParseMigrationReadsDataStepDeclarations(t *testing.T) {
+	src := `migration 20261207_010 {
+        database sales_core
+        recovery forward-fix
+        data sql postgres idempotent batch 500 reversible {
+            UPDATE public.orders SET note = '' WHERE note IS NULL
+        }
+    }`
+	definition, err := syntax.NewParser(src).ParseMigration()
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(definition.Steps) != 1 {
+		t.Fatalf("steps=%d", len(definition.Steps))
+	}
+	declared := definition.Steps[0].Declarations
+	if !declared.Idempotent || declared.BatchLimit != 500 || !declared.Reversible {
+		t.Fatalf("declarations=%+v", declared)
+	}
+	// The SQL block is still read whole, including a semicolon the
+	// declaration must not swallow.
+	if !strings.Contains(definition.Steps[0].SQL.Source, "UPDATE public.orders") {
+		t.Fatalf("sql=%q", definition.Steps[0].SQL.Source)
+	}
+
+	// A step with no declaration parses as before.
+	plain := `migration 20261207_011 {
+        database sales_core
+        data sql postgres {
+            DELETE FROM public.orders WHERE order_id IS NULL
+        }
+    }`
+	definition, err = syntax.NewParser(plain).ParseMigration()
+	if err != nil {
+		t.Fatalf("parse plain: %v", err)
+	}
+	if !definition.Steps[0].Declarations.Empty() {
+		t.Fatalf("an undeclared step produced declarations: %+v", definition.Steps[0].Declarations)
+	}
+}
+
+// An unknown declaration word is refused with the word itself, so the author
+// sees what the parser stopped at.
+func TestParseMigrationRefusesAnUnknownDataDeclaration(t *testing.T) {
+	src := `migration 20261207_012 {
+        database sales_core
+        data sql postgres eventually {
+            UPDATE public.orders SET note = ''
+        }
+    }`
+	_, err := syntax.NewParser(src).ParseMigration()
+	if err == nil {
+		t.Fatal("an unknown declaration word was accepted")
+	}
+	if !strings.Contains(err.Error(), "eventually") {
+		t.Fatalf("the refusal does not name the word: %v", err)
+	}
+}
