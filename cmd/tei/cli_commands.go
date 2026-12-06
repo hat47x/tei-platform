@@ -584,6 +584,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"external-utilization":              {"document", "out"},
 	"grants":                            {"application", "grants-out", "workspace"},
 	"index":                             {},
+	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
 	"migration-apply":                   {"allow-destructive", "apply", "confirm", "dsn", "plan"},
