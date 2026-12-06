@@ -235,10 +235,36 @@ INSERT INTO probe VALUES (3, 0.005, 0.005);
 
 **残る問い**：`std.money` の「金額は正確に保つ」という備考は、保存の型 `decimal` については正しい（`numeric(12,3)` は額を保つ）。ただし**通貨単位は列に無い**（第 1 節からの危険）ので、「正確」は額の話であって意味の話ではない。この区別は表の備考に既に書いてある。
 
+## 7.7 瞬間を規則の入力にする境界（2026-12-06）
+
+第 8 節第 3 項（`readBack` の `unsupported` を使う側でどう扱うか）を、まず**測って**境界を確定した。表は `std.datetime` × `datetime-tz` を、保存と読み戻しの意味では `exact`、**規則**では `unsupported` と書いている。この二つがどう違うかを、読み手の側で固定した（`internal/driver/validationread/moment_readback_boundary_test.go`）。
+
+**測ったこと（合成の行、読み手の側）**
+
+| 入力と読取方法 | 結果 |
+| --- | --- |
+| `ReadDate` に `2026-04-01T23:30Z` を渡す | 拒否。**「その属性は暦日として宣言されていない」** |
+| `ReadDate` に `2026-04-01T00:00Z` を渡す | 拒否。同じ理由 |
+| 瞬間を `ReadNumber`・`ReadTruth` で読む | 拒否 |
+
+**拒否は値より先に来る。** `std.datetime` は読み手の種類（`kindOther`）に落ちるので、読み手は**属性の宣言を見て止まる**。値が真夜中かどうかは問わない。だから「値がたまたま真夜中なら暦日として読める」という抜け道は無い。
+
+**これが `unsupported` の意味である。** 瞬間は保存でき、読み戻せる（表の `exact` はこの話）。しかし**規則の入力種別に瞬間が無い**（`semantic.OperatorInput` は number・date・text・truth・any・presence の6つ）。だから規則は瞬間を判定に使えない。この区別を「保存はできるが規則は読めない」と一箇所に書いた。
+
+**なぜ今は直さないか**：瞬間の入力種別を足すのは、**演算子の署名の語彙**を変えることである。規則の設計判断（[規則の正規形と Operator の署名](../design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) §3）がその語彙を固定しており、読み手の不具合ではなく Owner の判断である。設計文書の第 8 節第 3 項に、足す場合に何が要るかを名指しで残す。
+
+**足す場合に要ること（未実施）**
+
+1. `semantic.OperatorInput` に瞬間の種別を足し、閉じた語彙の一覧（`.Valid()`）と試験を追随させる。
+2. 例の表（`*.tei.md`）で瞬間をどう書くかを決める。今の値の綴りは number・date・text・truth の4つで、瞬間の綴りが無い。
+3. 読み手が `time.Time` を瞬間として受ける道を作る。今は属性が暦日でない時点で止まる。
+4. 三値判定・行集合形・`absent as` のそれぞれで、瞬間の欠落をどう扱うかを決める。
+5. 決定表・規則の例の照合（`tei validate` が例と実装を比べる経路）へ瞬間を通す。
+
 ## 8. 次に名指しする変更
 
 1. ~~`std.integer` を `decimal` で保存して `exact` と書いてよいかの確認~~ **済（2026-12-06、第 7.4 節）**：実 PostgreSQL 17.12 で、`decimal` 列は `1.5` を受けて `1.500` で保存し、`int8` 列は `1.5` を受けて**黙って `2` にする**ことを測った。読み手は `std.integer` を `std.decimal` と同じ数の種類として扱うので `1.5` は数のまま通る。したがって `int64`・`decimal` はどちらも `declared-convention` であり、**`int64` の `exact` は過大主張だった**（表を直した）。
 2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
-3. **`readBack` の `unsupported` を、使う側でどう扱うか**を決める。`std.datetime` は保存と読み戻しの意味では `exact` だが、規則の評価器に瞬間の入力種別が無いため `unsupported` である。入力種別を足さない限り、危険 2 は残る。
+3. ~~`readBack` の `unsupported` を使う側でどう扱うか~~ **境界を測って固定した（2026-12-06、第 7.7 節）**：読み手は `std.datetime` を暦日の入力として読む要求を、**値を見る前に**拒否する（「その属性は暦日として宣言されていない」）。真夜中の瞬間でも同じで、値の偶然で暦日になる道は無い。**残るのは Owner の判断**：規則の入力種別に瞬間を足すかどうか。足すと演算子の署名の語彙（決定 §3）が変わる。足す場合に要る5点は第 7.7 節に列挙した。
 4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。
 5. ~~位取りを超える小数を、宣言の側で先に止めるか~~ **決めて実装した（2026-12-06）**：`validate` が `DECIMAL_WIDTH_ROUNDS_VALUES` の**警告**で名指しする。`varchar` の幅ずれ（`VARCHAR_WIDTH_CORRESPONDENCE`・`MAX_LENGTH_NOT_CARRIED_BY_STORAGE`）と同じ形にした。**エラーにはしない**：固定幅は遺産テーブル・Provider の上限・帳票の固定layoutなど正当な選択であり、DDL では Mapping が勝つ。警告が言うのは「その幅が丸め規則を導入したことを、宣言は言っていない」だけである。実測（第 7.5 節）が根拠。
