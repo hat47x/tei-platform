@@ -281,6 +281,15 @@ func noOverlapFixture(t *testing.T) (binary, dsn string) {
 	//	1200: 04-01..04-30 and 04-15..05-31   -> share days      (overlap)
 	///	1201: 04-01..04-30 and 04-30..05-31   -> share 04-30      (overlap)
 	///	1202: 04-01..04-30 and 05-01..05-31   -> share no day     (apart)
+	// Orders 1203..1205 exercise `or open`: a NULL last day is a period that
+	// never ends. Orders 1206..1207 exercise `for each`: the same two kinds of
+	// overlap, one across item codes and one within a code.
+	//
+	//	1203: 04-01..open and 05-01..05-31  -> the open period covers May
+	//	1204: 04-01..open and 05-01..open    -> both never end
+	//	1205: 04-01..04-30 and 05-01..open   -> the open one starts after the closed one
+	//	1206: M-100 04-01..04-30, N-200 04-15..05-31 -> different codes, share days
+	//	1207: M-100 04-01..04-30, M-100 04-15..05-31 -> same code, share days
 	if _, err := db.Exec(`insert into public.order_lines
 			(order_line_id, order_id, line_number, item_code, quantity, unit_price,
 			 shipped_on, period_start, period_end)
@@ -290,7 +299,17 @@ func noOverlapFixture(t *testing.T) (binary, dsn string) {
 			(3, 1201, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
 			(4, 1201, 2, 'M-100', 1, 20, null, '2026-04-30', '2026-05-31'),
 			(5, 1202, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
-			(6, 1202, 2, 'M-100', 1, 20, null, '2026-05-01', '2026-05-31')
+			(6, 1202, 2, 'M-100', 1, 20, null, '2026-05-01', '2026-05-31'),
+			(7, 1203, 1, 'M-100', 1, 10, null, '2026-04-01', null),
+			(8, 1203, 2, 'M-100', 1, 20, null, '2026-05-01', '2026-05-31'),
+			(9, 1204, 1, 'M-100', 1, 10, null, '2026-04-01', null),
+			(10, 1204, 2, 'M-100', 1, 20, null, '2026-05-01', null),
+			(11, 1205, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
+			(12, 1205, 2, 'M-100', 1, 20, null, '2026-05-01', null),
+			(13, 1206, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
+			(14, 1206, 2, 'N-200', 1, 20, null, '2026-04-15', '2026-05-31'),
+			(15, 1207, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
+			(16, 1207, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31')
 	`); err != nil {
 		t.Fatalf("cannot seed the period rows: %v", err)
 	}
