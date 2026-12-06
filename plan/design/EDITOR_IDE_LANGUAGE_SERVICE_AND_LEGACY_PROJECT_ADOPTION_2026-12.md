@@ -139,6 +139,40 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 2. TEIのWorkspaceを隣に置いても、`dotnet build`の入力が変わらないこと。
 3. `TeiFailure`相当の失敗契約をC#へ写したとき、業務拒否と技術障害が別の軸で出ること（Java側の`TeiFailure.java.tmpl`と同じ四軸）。
 
+#### 5.4.1 失敗契約のC#への写し方（設計・未検証）
+
+Java側の`TeiFailure.java.tmpl`は四軸を一つの型に持つ。C#へ写すとき、**例外ではなくレコード**で写す。理由は二つある。
+
+**C#の例外は制御の流れであり、契約ではない。** Java版が`RuntimeException`を継ぐのは、Javaの例外階層に乗るためである。C#では、呼出し側が`catch`で四軸を受け取る代わりに、戻り値として受け取る。業務拒否は呼出し側が次に何をするか決めることなので、制御の流れとして例外に載せるより、値として渡す方が、呼出し側が四軸を見てから決められる。
+
+**wire名はJava側と同じにする。** Java版が`toJson()`で`{"code","kind","retryable","effectUnknown"}`を出すのは、境界の両側が一つの名前の集合で分岐できるためである。C#の`record`はJSONへ同じ形で出せる。
+
+```csharp
+// 未検証：この環境ではdotnet buildを実行できないため、コンパイルすら確かめていない。
+// Java側 TeiFailure.java.tmpl と同じ四軸・同じwire名。値は文字列の集合で受け渡す。
+public sealed record TeiFailure(
+    string Code,
+    string Kind,        // business_rejection | technical_failure | partial_success
+    string RetryPolicy, // retryable | not_retryable | lookup_first
+    bool EffectUnknown,
+    string Message)
+{
+    // Java版の二つの不変条件を同じ意味で守る:
+    //  - 業務拒否は再試行不可能で、効果不明を持たない（何も変える前に拒まれた）
+    //  - 効果が適用されたかもしれない技術障害は盲目的に再試行不可能（同じidentityで照会してから）
+    public static bool IsValid(TeiFailure failure) => failure switch
+    {
+        { Kind: "business_rejection" } => failure.RetryPolicy == "not_retryable" && !failure.EffectUnknown,
+        { Kind: "technical_failure", EffectUnknown: true } => failure.RetryPolicy == "lookup_first",
+        _ => true,
+    };
+}
+```
+
+写すときにJavaと変えるのは**継承の有無**だけである。Java版が業務拒否と技術障害を別の例外クラスに分けるのは、Javaの`catch`の型で区別するためである。C#の上の形は一つの型に四軸を持つので、分岐は`switch`で書く。**分岐の位���が変わるだけで、軸の意味はJavaと同じ**である。
+
+実行する環境が用意できたとき、最初に確かめるのは**コンパイル**である。次に、`IsValid`の三つの分岐に対応する三つの負例を書き、Java側の`TeiFailure.java.tmpl`の試験と同じ結果になることを確かめる。ここまでで併存方式の第5.3節の第5手（両方の答えの一致）へ進める。
+
 ## 6. 現在地と次の一歩
 
 - **動く**：E0の参照Adapter（診断・definition・references・documentSymbol・hover・補完、stdio、起動時Workspace固定）。E3のJava併存例（`examples/legacy-java-adoption/`）。
