@@ -2999,6 +2999,108 @@
         "beforeModelId",
         "afterModelId"
       ]
+    },
+    {
+      "id": "devCheckStep",
+      "name": "Dev check step",
+      "description": "DevCheckStep: one step's outcome. Step names which step; OK says the step ran; ProvesNothing says it completed but established nothing, which is the row check on a generated set.",
+      "attributes": [
+        {
+          "id": "step",
+          "name": "Step",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "ok",
+          "name": "OK",
+          "type": "boolean"
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text"
+        },
+        {
+          "id": "provesNothing",
+          "name": "Proves nothing",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "step"
+      ]
+    },
+    {
+      "id": "devCheckReport",
+      "name": "Dev check report",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, Steps, ErrorFindings, BlockedObligations, RowViolations, Clean, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key; it does not mean the model is accepted.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "rowsPerData",
+          "name": "Rows per data",
+          "type": "number"
+        },
+        {
+          "id": "steps",
+          "name": "Steps",
+          "type": "list"
+        },
+        {
+          "id": "errorFindings",
+          "name": "Error findings",
+          "type": "number"
+        },
+        {
+          "id": "blockedObligations",
+          "name": "Blocked obligations",
+          "type": "number"
+        },
+        {
+          "id": "rowViolations",
+          "name": "Row violations",
+          "type": "number"
+        },
+        {
+          "id": "clean",
+          "name": "Clean",
+          "type": "boolean"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "described",
+          "name": "Described",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -3525,6 +3627,26 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "devCheck",
+      "name": "three-element dev-check",
+      "type": "cli-subcommand",
+      "description": "Dev check: runs the development-support cycle on one model (validate, diagnose, obligations, test data, row check) and reports what each step found and what none of them can judge.",
+      "operations": [
+        {
+          "dataId": "devCheckReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "devCheckStep",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -3564,7 +3686,8 @@
             "diagnose",
             "testData",
             "checkRows",
-            "diagnoseProgress"
+            "diagnoseProgress",
+            "devCheck"
           ]
         }
       ]
@@ -3736,6 +3859,15 @@
       "toKind": "data",
       "toId": "diagnosisComparison",
       "directed": true
+    },
+    {
+      "id": "xref-dev-check",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "devCheck",
+      "toKind": "data",
+      "toId": "devCheckReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -3848,6 +3980,13 @@
       "id": "crud-diagnose-progress",
       "functionId": "diagnoseProgress",
       "dataId": "diagnosisComparison",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-dev-check",
+      "functionId": "devCheck",
+      "dataId": "devCheckReport",
       "read": true,
       "source": "declared"
     }

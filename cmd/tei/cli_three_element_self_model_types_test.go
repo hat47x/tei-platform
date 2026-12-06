@@ -60,6 +60,9 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"DiagnosisComparison": {
 		"described": "the CLI wrapper's one line per progress entry, built from the same progress list",
 	},
+	"DevCheckReport": {
+		"described": "the CLI wrapper's one line per step, built from the same step list",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -80,6 +83,8 @@ var selfModelTypes = map[string]any{
 	"DiagnosisReport":     threeelement.DiagnosisReport{},
 	"DiagnosisProgress":   threeelement.DiagnosisProgress{},
 	"DiagnosisComparison": threeelement.DiagnosisComparison{},
+	"DevCheckReport":      threeelement.DevCheckReport{},
+	"DevCheckStep":        threeelement.DevCheckStepResult{},
 	"GeneratedRow":        threeelement.GeneratedRow{},
 	"RowFinding":          threeelement.RowFinding{},
 	"RowCheckReport":      threeelement.RowCheckReport{},
