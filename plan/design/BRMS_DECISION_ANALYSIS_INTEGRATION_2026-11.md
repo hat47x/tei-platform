@@ -1516,7 +1516,7 @@ $ tei decide -operator sales.final_rate  -values "purchase_amount=500"   → row
 
 第52節で `validationread.Detail.ApplyDecision` を作ったが、出荷CLIの `tei view -environment` はその答えを出していなかった。読んだ行と同じ画面に決定の答えを並べ、業務専門家が「この行はどの行で答えられ、どの行で答えられないか」を一度に見られるようにした。**状態は「試験だけ」**（実PostgreSQLのCI経路では未検証）。
 
-### 62.1 何を足したか
+### 65.1 何を足したか
 
 `tei view -environment -format json` の結果に二つを足した。
 
@@ -1529,17 +1529,17 @@ $ tei decide -operator sales.final_rate  -values "purchase_amount=500"   → row
 
 **行の位置ではなく業務主キーで指す。** 行番号は読み取りの並びで変わり得るが、主キーは業務の同一性である。
 
-### 62.2 適用する表と、しない表
+### 65.2 適用する表と、しない表
 
 - 表のすべての入力が、**その行が持つ項目**に解決できたときだけ適用する。
 - 解決できない表は**スキップ**し、読み取りを失敗させない。別のDataについての決定表は、この行についての決定ではない。
 - 適用した表は `decisionTables` に載るので、何を適用し何を適用しなかったかが読める。
 
-### 62.3 読取の資格を混ぜない
+### 65.3 読取の資格を混ぜない
 
 `decisionPerRow` の答えは、**その読み取りが返した行について**の答えである。`Coverage` が `partial` の読み取りでは、答えもその行だけについてであり、「業務に当てはまる記録が無い」へ昇格しない（第32節の非対称性）。
 
-### 62.4 固定した独立Expected
+### 65.4 固定した独立Expected
 
 `cmd/tei/cli_view_decision_test.go`。期待値は表から手で書き、読み取りの出力を読み返していない。
 
@@ -1551,7 +1551,15 @@ $ tei decide -operator sales.final_rate  -values "purchase_amount=500"   → row
 | 適用した表 | 演算子・Source・一致方針・解決済みの入力項目を名指す |
 | 既存の読み取り | `readEnvironmentRows` の既存呼出しと試験が変わらず通る |
 
-### 62.5 主張しないこと
+### 65.5 実PostgreSQLの試験を用意し、実行は未実施と記す
+
+`cmd/tei/decision_real_postgres_test.go` が、使い捨て PostgreSQL の明細行に決定表を当てて、独立 Expected と照合する。
+
+- 期待値は Seed と表から手で書く。`order 1001` の明細は数量 `2`, `0`、`order 1002` は `1`, `1` で、表は `0 ..< 10` に `small`、`10 ..` に `large` を答える。すべて 10 未満なので、すべての行が `small` になる。
+- DSN が無いときはスキップする。**スキップは合格ではない。** この環境では PostgreSQL のバイナリが PATH に無く、DSN を設定して実行していない。CI の使い捨て DB で走らせた結果を、この節へ追記する。
+- 報告する欄は `decisionTables`（適用した表と解決済みの入力項目）と `decisionPerRow`（業務主キーごとの答え）であり、行の位置では指さない。
+
+### 65.6 主張しないこと
 
 - 実PostgreSQLのCI経路でこの欄が出ることは、まだ確かめていない。試験は合成Workspaceと型の射影を固定する。
 - `decisionPerRow` に答えがあることは、決定が業務として正しいことも、Ownerが受理したことも意味しない。
