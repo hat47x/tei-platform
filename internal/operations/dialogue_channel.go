@@ -93,6 +93,13 @@ type ChannelProjection struct {
 	Support       string   `json:"support"`
 	Reason        string   `json:"reason,omitempty"`
 	DeferredSlots []string `json:"deferredSlots,omitempty"`
+	// ViewPatterns names the patterns the Workspace declares as reading the
+	// target Data, in pattern-ID order. A read runs through `tei view
+	// -pattern`, so these are the concrete commands the CLI projection's name
+	// may take. The field is on the projection, not the channel, because it
+	// matters to the entries that run a command (cli), and it is empty unless
+	// at least one declared pattern reads the Data.
+	ViewPatterns []string `json:"viewPatterns,omitempty"`
 }
 
 const (
@@ -176,7 +183,7 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	}
 	sort.Slice(out.Outcomes, func(i, j int) bool { return out.Outcomes[i].Outcome < out.Outcomes[j].Outcome })
 
-	out.Projections = dialogueProjections(out)
+	out.Projections = dialogueProjections(out, dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)))
 	return out, nil
 }
 
@@ -274,7 +281,12 @@ func dialogueUtterance(channel, template string, slots []string) DialogueUtteran
 // dialogueProjections states, for every channel, whether it can drive the
 // operation and what it calls it by. The order is fixed so two derivations of
 // the same contract compare equal.
-func dialogueProjections(channel DialogueChannel) []ChannelProjection {
+//
+// viewPatterns carries the patterns the Workspace declares as reading the
+// target Data, in pattern-ID order. A read has no input of its own to run the
+// Data: the pattern is the concrete command, and the derivation names the
+// declared ones instead of leaving the choice to the caller.
+func dialogueProjections(channel DialogueChannel, viewPatterns []string) []ChannelProjection {
 	deferred := deferredSlots(channel.Slots)
 
 	gui := ChannelProjection{
@@ -307,8 +319,14 @@ func dialogueProjections(channel DialogueChannel) []ChannelProjection {
 		cli.Name = "tei view -command " + channel.Binding + " -input <parameter>=<value>"
 		cli.Reason = "the -input names are the capability's parameter names, not the slot names; the operation ID is a derivation, and the CLI runs the capability"
 	case !isWriteKind(channel.Kind):
-		cli.Name = "tei view -pattern <pattern> -format json"
-		cli.Reason = "a read runs through the existing view route, which needs no capability; which pattern reads this Data is the caller's choice"
+		if len(viewPatterns) > 0 {
+			cli.Name = "tei view -pattern " + viewPatterns[0] + " -format json"
+			cli.ViewPatterns = append([]string(nil), viewPatterns...)
+			cli.Reason = "a read runs through the existing view route, which needs no capability; the patterns declared as reading this Data are named, and each is a concrete command"
+		} else {
+			cli.Name = "tei view -pattern <pattern> -format json"
+			cli.Reason = "a read runs through the existing view route, which needs no capability; no declared pattern reads this Data, so the caller picks a route outside this derivation"
+		}
 	default:
 		cli.Support = dialogueChannelUnsupported
 		cli.Reason = "the derived write names no capability, so no channel can execute it yet; the CLI runs capabilities rather than derived operation IDs"
@@ -430,6 +448,55 @@ func dialogueParameterNames(world ir.World, applicationID core.CanonicalID, capa
 		return nil
 	}
 	return out
+}
+
+// dialogueViewPatterns returns the pattern IDs the application declares as
+// reading one Data, in pattern-ID order.
+//
+// A browse pattern names its Data directly (`pattern X browse { data D }`); a
+// record pattern reads one Data through its interaction; a header-detail
+// pattern reads the Data its relation points at. The CLI's read route is
+// `tei view -pattern <id>`, so naming the declared patterns turns the old
+// "the caller picks a pattern" into the concrete commands the derivation can
+// already see. A Data no declared pattern reads returns nothing, which the
+// projection reports as a gap rather than inventing a pattern.
+func dialogueViewPatterns(world ir.World, applicationID, dataID core.CanonicalID) []string {
+	var out []string
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			reads := pattern.Data == dataID
+			if pattern.Relation != "" && relationTargetsTo(world, pattern.Relation, dataID) {
+				reads = true
+			}
+			if reads {
+				out = append(out, string(pattern.ID))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// relationTargetsTo reports whether one relation of one Data points at
+// dataID. A header-detail pattern declares the relation, and the relation's
+// target is the Data the pattern reads.
+func relationTargetsTo(world ir.World, relationID, dataID core.CanonicalID) bool {
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID != dataID {
+				continue
+			}
+			for _, relation := range data.Relations {
+				if relation.ID == relationID {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // attributeLocalName is the last dot-separated segment of an attribute ID, the

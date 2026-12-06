@@ -334,7 +334,27 @@ $ tei view -pattern roster.class_roster -format json
 
 未解決の型は「証拠でない」として扱う。既存の規則（未知の型に文法を発明して拒否しない）を変えない。未解決のときは画面も text を出し、音声も検査しない。
 
-受入は `TestEveryChannelReadsTheSameTypeDefinition`（`internal/operations/probe_type_shape_test.go`）。宣言型が `std.integer` の別名である属性について、画面のcontrolが `number` になり、音声が `forty` を拒否して `3` を受理することを、3入口を同じWorldから導出して確かめる。`TestTheDeclaredTypeStaysTheDeclaredType` は��解決が**別名を置き換えない**ことを固定する（置き換えるとWorkspaceの語彙が消える）。
+受入は `TestEveryChannelReadsTheSameTypeDefinition`（`internal/operations/probe_type_shape_test.go`）。宣言型が `std.integer` の別名である属性について、画面のcontrolが `number` になり、音声が `forty` を拒否して `3` を受理することを、3入口を同じWorldから導出して確かめる。`TestTheDeclaredTypeStaysTheDeclaredType` は解決が**別名を置き換えない**ことを固定する（置き換えるとWorkspaceの語彙が消える）。
+
+## 7.4 読み取りが使う画面（pattern）も宣言から名指す
+
+読み取りは `tei view -pattern <id>` で走り、能力を必要としない（§7.2）。しかしチャネル導出は当初、`cli`の名前に `<pattern>` というプレースホルダーを置き、理由に「どのpatternで読むかは呼び手の選択」と書いていた。**これは共通化の残りだった。** Workspaceは既に、どのpatternがどのDataを読むかを宣言している:
+
+```text
+reference/model-driven-pattern/workspace/applications/roster/patterns/ranked-students.tei
+  pattern roster.ranked_students browse { data school.student ... }
+```
+
+だから導出は、**対象Dataを読むと宣言されたpatternを、pattern-ID順で名指す**（`ChannelProjection.viewPatterns`）。実測:
+
+| 操作 | 導出したviewPatterns | 根拠の宣言 |
+| --- | --- | --- |
+| `roster.list.school.student` | `roster.ranked_students` | browse patternの`data` |
+| `roster.list.school.class` | `roster.class_roster` | header-detail patternの`relation`（`school.class.students`が`school.student`へ向く） |
+
+**名指したpatternは実在して走る。** 上の2件を `tei view -pattern <導出値> -application roster` で実行すると、どちらも `ok:true` で view を返す。プレースホルダーだった `name` は、1件目の宣言patternを載せる。宣言が無いDataは理由に「この導出の外で選ぶ」と書き、patternを発明しない。
+
+受入は `TestTheCLIProjectionNamesTheDeclaredReadingPatterns`・`TestTheCLIProjectionReadsThroughThePatternName`・`TestAReadWithoutADeclaredPatternSaysSo`（`internal/operations/dialogue_view_patterns_test.go`）。
 
 ## 8. 防ぐ失敗
 
