@@ -154,6 +154,12 @@ func TestQueryShapesThatMayDropARowArePartialOnRealRows(t *testing.T) {
 			why:    "the repeated condition keeps every row, so both periods are returned and share April",
 		},
 		{
+			name: "an or", build: noOverlapOrConditionWorkspace,
+			order: "1200", rows: 2,
+			answer: "not-satisfied",
+			why:    "the disjunction still returns both rows (it can only add), and their periods share April",
+		},
+		{
 			name: "a union", build: noOverlapUnionWorkspace,
 			order: "1200", rows: 2,
 			answer: "not-satisfied",
@@ -248,6 +254,32 @@ func noOverlapRepeatedConditionWorkspace(t *testing.T) string {
 	repeated := replaceOnce(t, string(sqlText), condition,
 		condition+" AND order_id = :order_id")
 	if err := os.WriteFile(sqlPath, []byte(repeated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// noOverlapOrConditionWorkspace widens the condition with an OR:
+// `WHERE order_id = :order_id OR order_id = :order_id`. The matcher refuses it
+// ("the SQL of %s is not a plain read ...: %q is not read as a name") because a
+// disjunction can only ever ADD rows, which is the opposite of what the "may
+// drop a line" reason is named for — and still partial, because the read is not
+// the one-condition read the coverage claim describes.
+func noOverlapOrConditionWorkspace(t *testing.T) string {
+	t.Helper()
+	root := noOverlapClauseWorkspace(t, "")
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	sqlText, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const condition = "WHERE order_id = :order_id"
+	if strings.Count(string(sqlText), condition) != 1 {
+		t.Fatalf("unexpected Query condition: %s", sqlText)
+	}
+	disjoined := replaceOnce(t, string(sqlText), condition,
+		condition+" OR order_id = :order_id")
+	if err := os.WriteFile(sqlPath, []byte(disjoined), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return root

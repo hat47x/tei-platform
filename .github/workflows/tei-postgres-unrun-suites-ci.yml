@@ -681,6 +681,7 @@ jobs:
             'TestALimitThatKeepsBothRowsStillReadsPartly'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/the_same_column_compared_twice'
+            'TestQueryShapesThatMayDropARowArePartialOnRealRows/an_or'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/an_offset'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/a_fetch'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/a_union'
