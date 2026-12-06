@@ -206,3 +206,120 @@ func TestDevCheckIsAdvertised(t *testing.T) {
 		t.Fatalf("advertised output = %q", record.Output)
 	}
 }
+
+// Supplying a row set makes the row step evidence, so the gate can fail on data a
+// developer wrote. Without this the gate's row step was vacuous by construction.
+func TestDevCheckChecksASuppliedRowSet(t *testing.T) {
+	dir := t.TempDir()
+	rowsPath := dir + "/rows.json"
+	document := `{
+  "schemaVersion": "hand-written",
+  "modelId": "customer",
+  "rows": [
+    {"dataId": "customer", "index": 0, "values": [{"attribute": "customerId", "type": "text", "value": "c-1"}]},
+    {"dataId": "customer", "index": 1, "values": [{"attribute": "customerId", "type": "text", "value": "c-1"}]}
+  ]
+}`
+	if err := os.WriteFile(rowsPath, []byte(document), 0o600); err != nil {
+		t.Fatalf("write rows: %v", err)
+	}
+	modelPath := dir + "/model.json"
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "customer",
+  "name": "Customer model",
+  "dataElements": [
+    {"id": "customer", "name": "Customer",
+     "attributes": [{"id": "customerId", "name": "Customer ID", "type": "text", "key": true}],
+     "compositeKey": ["customerId"]}
+  ]
+}`
+	if err := os.WriteFile(modelPath, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+
+	envelope, code := runDevCheck(t, "-model", modelPath, "-rows-file", rowsPath)
+	if code != 0 || !envelope.OK {
+		t.Fatalf("exited %d: %+v", code, envelope)
+	}
+	r := envelope.Result
+	// The supplied set has a duplicate key, so the gate must fail on it.
+	if r.Clean {
+		t.Fatalf("a supplied set with a duplicate key passes the gate")
+	}
+	if r.RowViolations == 0 {
+		t.Fatalf("the duplicate key is not counted")
+	}
+	// The row step judged real data, so it is not marked vacuous.
+	for _, step := range r.Steps {
+		if step.Step != "check-rows" {
+			continue
+		}
+		if step.ProvesNothing {
+			t.Fatalf("the row step on a supplied set is marked as proving nothing")
+		}
+	}
+	// The test-data step says it read a supplied set.
+	for _, step := range r.Steps {
+		if step.Step != "test-data" {
+			continue
+		}
+		if !strings.Contains(step.Detail, "supplied") {
+			t.Fatalf("the test-data step does not say the set was supplied: %q", step.Detail)
+		}
+	}
+}
+
+// Passing both -rows and -rows-file is ambiguous and refused.
+func TestDevCheckRefusesBothRowSources(t *testing.T) {
+	dir := t.TempDir()
+	rowsPath := dir + "/rows.json"
+	if err := os.WriteFile(rowsPath, []byte(`{"schemaVersion":"hand-written","rows":[]}`), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	envelope, code := runDevCheck(t,
+		"-model", "../../testdata/three-element/order-system/model.json",
+		"-rows", "2", "-rows-file", rowsPath)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("error = %+v", envelope.Error)
+	}
+}
+
+// An unreadable row set keeps its own refusal code.
+func TestDevCheckReportsAnUnreadableRowSet(t *testing.T) {
+	envelope, code := runDevCheck(t,
+		"-model", "../../testdata/three-element/order-system/model.json",
+		"-rows-file", "../../testdata/three-element/no-such-rows.json")
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "ROWS_LOAD_FAILED" {
+		t.Fatalf("error = %+v, want ROWS_LOAD_FAILED", envelope.Error)
+	}
+}
+
+// The advertised surface names the row set path.
+func TestDevCheckAdvertisesTheRowSetFlag(t *testing.T) {
+	var record *cliSubcommandRecord
+	for i := range threeElementSubcommands {
+		if threeElementSubcommands[i].Name == "dev-check" {
+			record = &threeElementSubcommands[i]
+		}
+	}
+	if record == nil {
+		t.Fatalf("the discovery table has no dev-check subcommand")
+	}
+	seen := false
+	for _, name := range record.OptionalFlags {
+		if name == "rows-file" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("the advertisement does not list -rows-file: %v", record.OptionalFlags)
+	}
+}

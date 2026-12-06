@@ -221,8 +221,8 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 		var args threeElementCheckRowsArgs
 		return threeElementCheckRowsFlagSet("three-element check-rows", &args)
 	case "dev-check":
-		var args threeElementTestDataArgs
-		return threeElementTestDataFlagSet("three-element dev-check", &args)
+		var args threeElementCheckRowsArgs
+		return threeElementCheckRowsFlagSet("three-element dev-check", &args)
 	case "test-data":
 		var args threeElementTestDataArgs
 		return threeElementTestDataFlagSet("three-element test-data", &args)
