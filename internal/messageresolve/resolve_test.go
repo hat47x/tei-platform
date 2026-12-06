@@ -6,26 +6,25 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/messageresolve"
-	"tei/internal/workspace"
 )
 
-// table builds one message table with the given languages and messages.
-func table(sheet string, languages []string, messages ...workspace.MessageDefinition) workspace.MessageTable {
-	out := workspace.MessageTable{Sheet: core.CanonicalID(sheet)}
+// table builds one messageresolve.Message table with the given languages and messages.
+func table(sheet string, languages []string, messages ...messageresolve.Message) messageresolve.Table {
+	out := messageresolve.Table{Sheet: core.CanonicalID(sheet)}
 	for _, tag := range languages {
-		out.Languages = append(out.Languages, workspace.MessageLanguage{Tag: tag})
+		out.Languages = append(out.Languages, messageresolve.Language{Tag: tag})
 	}
 	out.Messages = append(out.Messages, messages...)
 	return out
 }
 
-func message(id, kind string, texts map[string]string) workspace.MessageDefinition {
-	return workspace.MessageDefinition{ID: core.CanonicalID(id), Kind: kind, Texts: texts}
+func message(id, kind string, texts map[string]string) messageresolve.Message {
+	return messageresolve.Message{ID: core.CanonicalID(id), Kind: kind, Texts: texts}
 }
 
 // messages is one table with two languages and two messages.
-func messages() []workspace.MessageTable {
-	return []workspace.MessageTable{
+func messages() []messageresolve.Table {
+	return []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			message("sales.out_of_stock", "rejected", map[string]string{
 				"ja": "在庫が{shortage}個足りません",
@@ -39,7 +38,7 @@ func messages() []workspace.MessageTable {
 	}
 }
 
-// The requested language is returned when the message states it.
+// The requested language is returned when the messageresolve.Message states it.
 func TestResolveReturnsTheRequestedLanguage(t *testing.T) {
 	resolved, err := messageresolve.Resolve(messages(), messageresolve.Request{
 		Sheet: "sales.messages", Message: "sales.out_of_stock",
@@ -58,7 +57,7 @@ func TestResolveReturnsTheRequestedLanguage(t *testing.T) {
 
 // An explicit fallback language is tried, in order, and the outcome says so.
 func TestResolveUsesAnExplicitFallback(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			message("sales.only_ja", "info", map[string]string{"ja": "日本語のみ"}),
 		),
@@ -82,7 +81,7 @@ func TestResolveUsesAnExplicitFallback(t *testing.T) {
 // The source fallback is a separate outcome, and it is reported as such: the
 // text is Japanese and the caller can see it is not en-GB.
 func TestResolveDoesNotGuessANearbyLanguage(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			message("sales.only_ja", "info", map[string]string{"ja": "日本語のみ"}),
 		),
@@ -103,10 +102,10 @@ func TestResolveDoesNotGuessANearbyLanguage(t *testing.T) {
 	}
 }
 
-// A critical message never falls back to the source language: a rejection the
+// A critical messageresolve.Message never falls back to the source language: a rejection the
 // user cannot read is worse than a refusal.
 func TestResolveRefusesSourceFallbackForACriticalMessage(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			// The row states only Japanese, and the kind is a rejection.
 			message("sales.rejected", "rejected", map[string]string{"ja": "拒否されました"}),
@@ -117,7 +116,7 @@ func TestResolveRefusesSourceFallbackForACriticalMessage(t *testing.T) {
 		Locale: "en", AllowSourceFallback: true,
 	})
 	if err == nil {
-		t.Fatal("a critical message fell back to the source language")
+		t.Fatal("a critical messageresolve.Message fell back to the source language")
 	}
 	refusal, ok := err.(*messageresolve.Refusal)
 	if !ok {
@@ -127,14 +126,14 @@ func TestResolveRefusesSourceFallbackForACriticalMessage(t *testing.T) {
 		t.Fatalf("code=%q", refusal.Failure.Code)
 	}
 	if !strings.Contains(err.Error(), "critical") {
-		t.Fatalf("error=%q does not say the message is critical", err)
+		t.Fatalf("error=%q does not say the messageresolve.Message is critical", err)
 	}
 }
 
-// A non-critical message may fall back to the source when the request allows
+// A non-critical messageresolve.Message may fall back to the source when the request allows
 // it, and the outcome says the text is the source.
 func TestResolveFallsBackToTheSourceForANonCriticalMessage(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			message("sales.info", "info", map[string]string{"ja": "お知らせ"}),
 		),
@@ -154,9 +153,9 @@ func TestResolveFallsBackToTheSourceForANonCriticalMessage(t *testing.T) {
 	}
 }
 
-// Without AllowSourceFallback, a message with no requested language refuses.
+// Without AllowSourceFallback, a messageresolve.Message with no requested language refuses.
 func TestResolveRefusesWithoutSourceFallback(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			message("sales.info", "info", map[string]string{"ja": "お知らせ"}),
 		),
@@ -172,7 +171,7 @@ func TestResolveRefusesWithoutSourceFallback(t *testing.T) {
 
 // An empty text is not a stated text: the row says nothing for that language.
 func TestResolveTreatsAnEmptyTextAsUnstated(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			message("sales.info", "info", map[string]string{"ja": "お知らせ", "en": ""}),
 		),
@@ -186,7 +185,7 @@ func TestResolveTreatsAnEmptyTextAsUnstated(t *testing.T) {
 	}
 }
 
-// An unknown sheet and an unknown message are different refusals.
+// An unknown sheet and an unknown messageresolve.Message are different refusals.
 func TestResolveDistinguishesUnknownSheetFromUnknownMessage(t *testing.T) {
 	_, err := messageresolve.Resolve(messages(), messageresolve.Request{
 		Sheet: "nosuch.sheet", Message: "sales.out_of_stock", Locale: "ja",
@@ -202,7 +201,7 @@ func TestResolveDistinguishesUnknownSheetFromUnknownMessage(t *testing.T) {
 		Sheet: "sales.messages", Message: "sales.nosuchmessage", Locale: "ja",
 	})
 	if err == nil {
-		t.Fatal("an unknown message was accepted")
+		t.Fatal("an unknown messageresolve.Message was accepted")
 	}
 	if err.(*messageresolve.Refusal).Failure.Code != messageresolve.FailureUnknownMessage {
 		t.Fatalf("code=%q", err.(*messageresolve.Refusal).Failure.Code)
@@ -210,10 +209,10 @@ func TestResolveDistinguishesUnknownSheetFromUnknownMessage(t *testing.T) {
 }
 
 // A repeated fallback language is a caller error, not a second chance. The
-// message must state nothing in the requested language for the fallback list to
+// messageresolve.Message must state nothing in the requested language for the fallback list to
 // be walked at all.
 func TestResolveRefusesARepeatedFallback(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja", "en"},
 			message("sales.only_ja", "info", map[string]string{"ja": "日本語のみ"}),
 		),
@@ -232,7 +231,7 @@ func TestResolveRefusesARepeatedFallback(t *testing.T) {
 
 // A sheet declared twice is refused rather than silently picking one.
 func TestResolveRefusesAnAmbiguousSheet(t *testing.T) {
-	tables := []workspace.MessageTable{
+	tables := []messageresolve.Table{
 		table("sales.messages", []string{"ja"}, message("a.one", "info", map[string]string{"ja": "x"})),
 		table("sales.messages", []string{"ja"}, message("a.one", "info", map[string]string{"ja": "y"})),
 	}
@@ -285,7 +284,7 @@ func TestEveryFailureCodeIsDistinct(t *testing.T) {
 	}
 }
 
-// A Failure names the message, the sheet and the locale, and never a text.
+// A Failure names the messageresolve.Message, the sheet and the locale, and never a text.
 func TestFailureNamesItsSubject(t *testing.T) {
 	failure := messageresolve.Failure{
 		Code:  messageresolve.FailureMissingResource,

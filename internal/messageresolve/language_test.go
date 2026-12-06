@@ -3,21 +3,19 @@ package messageresolve
 import (
 	"strings"
 	"testing"
-
-	"tei/internal/workspace"
 )
 
 // languageTable builds a table whose columns declare English and two Chinese
 // written forms, so the language-match tests can name real tag pairs.
-func languageTable() *workspace.MessageTable {
-	return &workspace.MessageTable{
+func languageTable() *Table {
+	return &Table{
 		Sheet: "sales.messages",
-		Languages: []workspace.MessageLanguage{
+		Languages: []Language{
 			{Tag: "en", Editable: false},
 			{Tag: "zh-Hans", Editable: false},
 			{Tag: "zh-Hant", Editable: false},
 		},
-		Messages: []workspace.MessageDefinition{
+		Messages: []Message{
 			{
 				ID:   "sales.hello",
 				Kind: "info",
@@ -33,7 +31,7 @@ func languageTable() *workspace.MessageTable {
 
 // An exact tag match is the best answer, and the outcome says so.
 func TestResolveForLanguageMatchesAnExactTag(t *testing.T) {
-	resolved, err := ResolveForLanguage([]workspace.MessageTable{*languageTable()}, Request{
+	resolved, err := ResolveForLanguage([]Table{*languageTable()}, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale: "en",
 	})
@@ -48,7 +46,7 @@ func TestResolveForLanguageMatchesAnExactTag(t *testing.T) {
 // A regional variant of a declared language is answered from the declared
 // column, and the outcome says it is not the exact regional variant.
 func TestResolveForLanguageAnswersARegionalVariant(t *testing.T) {
-	resolved, err := ResolveForLanguage([]workspace.MessageTable{*languageTable()}, Request{
+	resolved, err := ResolveForLanguage([]Table{*languageTable()}, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale: "en-GB",
 	})
@@ -67,7 +65,7 @@ func TestResolveForLanguageAnswersARegionalVariant(t *testing.T) {
 // one. A simplified request is answered from the simplified column, and the
 // traditional column is never silently substituted for it.
 func TestResolveForLanguageKeepsChineseWrittenFormsApart(t *testing.T) {
-	tables := []workspace.MessageTable{*languageTable()}
+	tables := []Table{*languageTable()}
 	simplified, err := ResolveForLanguage(tables, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale: "zh-CN",
@@ -93,7 +91,7 @@ func TestResolveForLanguageKeepsChineseWrittenFormsApart(t *testing.T) {
 // A language the sheet does not declare at all is refused, without falling back
 // to the source when the request did not allow it.
 func TestResolveForLanguageRefusesAnUndeclaredLanguage(t *testing.T) {
-	_, err := ResolveForLanguage([]workspace.MessageTable{*languageTable()}, Request{
+	_, err := ResolveForLanguage([]Table{*languageTable()}, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale: "fr",
 	})
@@ -108,7 +106,7 @@ func TestResolveForLanguageRefusesAnUndeclaredLanguage(t *testing.T) {
 // A malformed requested tag is refused, not silently unmatched. A typo would
 // otherwise resolve to nothing and look like a missing message.
 func TestResolveForLanguageRefusesAMalformedTag(t *testing.T) {
-	_, err := ResolveForLanguage([]workspace.MessageTable{*languageTable()}, Request{
+	_, err := ResolveForLanguage([]Table{*languageTable()}, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale: "not a tag",
 	})
@@ -126,7 +124,7 @@ func TestResolveForLanguageRefusesAMalformedTag(t *testing.T) {
 // A malformed fallback tag is refused too, so a typo in the fallback list is
 // visible rather than skipped.
 func TestResolveForLanguageRefusesAMalformedFallback(t *testing.T) {
-	_, err := ResolveForLanguage([]workspace.MessageTable{*languageTable()}, Request{
+	_, err := ResolveForLanguage([]Table{*languageTable()}, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale:   "en",
 		Fallback: []string{"also not a tag"},
@@ -142,7 +140,7 @@ func TestResolveForLanguageRefusesAMalformedFallback(t *testing.T) {
 // An exact match in a fallback list beats a sublanguage match in the requested
 // language: the fallback states a more specific answer.
 func TestResolveForLanguagePrefersAnExactFallbackOverASublanguage(t *testing.T) {
-	tables := []workspace.MessageTable{*languageTable()}
+	tables := []Table{*languageTable()}
 	resolved, err := ResolveForLanguage(tables, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale:   "en-GB",
@@ -163,20 +161,20 @@ func TestResolveForLanguagePrefersAnExactFallbackOverASublanguage(t *testing.T) 
 // different regions are not this case: the requested tag picks the exact one
 // and the other is a sublanguage.
 func TestResolveForLanguageRefusesTwoIdenticalColumns(t *testing.T) {
-	table := &workspace.MessageTable{
+	table := &Table{
 		Sheet: "sales.messages",
-		Languages: []workspace.MessageLanguage{
+		Languages: []Language{
 			{Tag: "en", Editable: false},
 			{Tag: "en", Editable: false},
 		},
-		Messages: []workspace.MessageDefinition{
+		Messages: []Message{
 			{
 				ID: "sales.hello", Kind: "info",
 				Texts: map[string]string{"en": "Hello"},
 			},
 		},
 	}
-	_, err := ResolveForLanguage([]workspace.MessageTable{*table}, Request{
+	_, err := ResolveForLanguage([]Table{*table}, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale: "en",
 	})
@@ -191,20 +189,20 @@ func TestResolveForLanguageRefusesTwoIdenticalColumns(t *testing.T) {
 // Two columns for the same language with different regions are not ambiguous:
 // the requested tag picks the exact one.
 func TestResolveForLanguagePicksTheExactRegionalColumn(t *testing.T) {
-	table := &workspace.MessageTable{
+	table := &Table{
 		Sheet: "sales.messages",
-		Languages: []workspace.MessageLanguage{
+		Languages: []Language{
 			{Tag: "en", Editable: false},
 			{Tag: "en-US", Editable: false},
 		},
-		Messages: []workspace.MessageDefinition{
+		Messages: []Message{
 			{
 				ID: "sales.hello", Kind: "info",
 				Texts: map[string]string{"en": "Hello", "en-US": "Howdy"},
 			},
 		},
 	}
-	resolved, err := ResolveForLanguage([]workspace.MessageTable{*table}, Request{
+	resolved, err := ResolveForLanguage([]Table{*table}, Request{
 		Sheet: "sales.messages", Message: "sales.hello",
 		Locale: "en-US",
 	})
@@ -219,9 +217,9 @@ func TestResolveForLanguagePicksTheExactRegionalColumn(t *testing.T) {
 // An exact match beats a sublanguage match when both exist for different
 // languages of the request.
 func TestBestMatchPrefersExactOverSublanguage(t *testing.T) {
-	table := &workspace.MessageTable{
+	table := &Table{
 		Sheet: "sales.messages",
-		Languages: []workspace.MessageLanguage{
+		Languages: []Language{
 			{Tag: "en-GB", Editable: false},
 			{Tag: "en", Editable: false},
 		},
@@ -236,12 +234,12 @@ func TestBestMatchPrefersExactOverSublanguage(t *testing.T) {
 	// A sublanguage match is what the regional-variant resolution reports: an
 	// en-GB request answered from an en column is not exact, and the outcome
 	// names it so the caller can tell the user the variant differs.
-	resolved, err := ResolveForLanguage([]workspace.MessageTable{{
+	resolved, err := ResolveForLanguage([]Table{{
 		Sheet: "sales.messages",
-		Languages: []workspace.MessageLanguage{
+		Languages: []Language{
 			{Tag: "en", Editable: false},
 		},
-		Messages: []workspace.MessageDefinition{
+		Messages: []Message{
 			{
 				ID: "sales.hello", Kind: "info",
 				Texts: map[string]string{"en": "Hello"},
