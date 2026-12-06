@@ -48,6 +48,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.test-data/v0",
 	},
 	{
+		Name:          "diagnose-progress",
+		RequiredFlags: []string{"before", "after"},
+		Output:        "tei.cli.three-element.diagnose-progress/v0",
+	},
+	{
 		Name:          "diagnose",
 		RequiredFlags: []string{"model"},
 		Output:        "tei.cli.three-element.diagnose/v0",

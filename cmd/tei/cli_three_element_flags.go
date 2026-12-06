@@ -211,6 +211,9 @@ func threeElementCheckRowsFlagSet(command string, a *threeElementCheckRowsArgs) 
 // the command reads. It returns nil for a name that is not a subcommand.
 func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	switch subcommand {
+	case "diagnose-progress":
+		var args threeElementDiffArgs
+		return threeElementDiffFlagSet("three-element diagnose-progress", &args)
 	case "diagnose":
 		var modelPath string
 		return threeElementModelFlagSet("three-element diagnose", &modelPath)
