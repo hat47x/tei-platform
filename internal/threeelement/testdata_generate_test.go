@@ -1,0 +1,295 @@
+package threeelement
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// The generator fills an attribute from its declared type and nothing else. These
+// expectations are written from what a model can support — a type and a key —
+// not from the function's output.
+
+// A row carries one value per declared attribute, and the value comes from the
+// declared type.
+func TestGeneratedRowFillsEveryDeclaredAttributeFromItsType(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+			{ID: "shipped", Name: "Shipped", Type: "date"},
+		},
+	}}
+
+	dataset, err := GenerateTestData(model, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Rows) != 3 {
+		t.Fatalf("got %d rows, want 3", len(dataset.Rows))
+	}
+	for _, row := range dataset.Rows {
+		if len(row.Values) != 3 {
+			t.Fatalf("row %d has %d values, want one per declared attribute", row.Index, len(row.Values))
+		}
+		for _, value := range row.Values {
+			if value.Type == "" {
+				t.Fatalf("value %q has no declared type", value.Attribute)
+			}
+			if value.Value == "" {
+				t.Fatalf("value for %q is empty although the type is declared", value.Attribute)
+			}
+			// The type is echoed, so a caller can see which declaration the value
+			// came from rather than guessing.
+			switch value.Attribute {
+			case "orderId":
+				if value.Type != "text" {
+					t.Errorf("orderId type = %q", value.Type)
+				}
+			case "amount":
+				if value.Type != "number" {
+					t.Errorf("amount type = %q", value.Type)
+				}
+			case "shipped":
+				if value.Type != "date" {
+					t.Errorf("shipped type = %q", value.Type)
+				}
+			}
+		}
+	}
+}
+
+// Key values differ from row to row, so the declared uniqueness obligation is not
+// violated by construction. A generator that repeated a key would produce a set
+// that fails the very check it exists to exercise.
+func TestGeneratedKeyValuesDifferBetweenRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	dataset, err := GenerateTestData(model, 4)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, row := range dataset.Rows {
+		for _, value := range row.Values {
+			if value.Attribute != "customerId" {
+				continue
+			}
+			if !value.Distinct {
+				t.Fatalf("a key value is not marked distinct: %+v", value)
+			}
+			if seen[value.Value] {
+				t.Fatalf("two rows share the key value %q", value.Value)
+			}
+			seen[value.Value] = true
+		}
+	}
+}
+
+// A Data element with no declared attribute produces no row, and the reason is
+// stated. Inventing a column would be adding a declaration the model does not
+// make.
+func TestGeneratorSkipsADataElementWithNoAttribute(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "memo", Name: "Memo"},
+	}
+
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Rows) != 0 {
+		t.Fatalf("an element with no attribute produced %d rows", len(dataset.Rows))
+	}
+	if len(dataset.Skipped) != 1 || dataset.Skipped[0].DataID != "memo" {
+		t.Fatalf("skipped = %+v, want memo with a reason", dataset.Skipped)
+	}
+	if dataset.Skipped[0].Reason == "" {
+		t.Fatalf("the skip carries no reason")
+	}
+}
+
+// The generation is deterministic: the same model and row count produce the same
+// document, so a developer can commit a set and compare it later.
+func TestGeneratorIsDeterministic(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "b", Name: "B", Attributes: []DataAttribute{{ID: "x", Name: "X", Type: "number"}}},
+		{ID: "a", Name: "A", Attributes: []DataAttribute{{ID: "y", Name: "Y", Type: "text"}}},
+	}
+
+	first, err := GenerateTestData(model, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	second, err := GenerateTestData(model, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if !reflect.DeepEqual(first.Rows, second.Rows) {
+		t.Fatalf("two runs disagree:\n%+v\n%+v", first.Rows, second.Rows)
+	}
+	// The Data element order in the output is the sorted order, not the declared
+	// order, so a model is treated as a set of declarations.
+	if len(first.Rows) > 0 && first.Rows[0].DataID != "a" {
+		t.Fatalf("the first row is for %q, want the sorted-first element", first.Rows[0].DataID)
+	}
+}
+
+// An attribute the model declares with no type gets no value, and is not marked
+// distinct: the model states no type, so any value would be a claim it does not
+// make.
+func TestGeneratorLeavesAnUndeclaredTypeEmpty(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{{ID: "note", Name: "Note"}},
+	}}
+
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	for _, row := range dataset.Rows {
+		for _, value := range row.Values {
+			if value.Type != "" {
+				t.Fatalf("an attribute with no declared type reports type %q", value.Type)
+			}
+			if value.Value != "" {
+				t.Fatalf("an attribute with no declared type got value %q", value.Value)
+			}
+			if value.Distinct {
+				t.Fatalf("an attribute with no declared type is marked distinct")
+			}
+		}
+	}
+}
+
+// The answer states what it could not draw from the model, so a consumer that
+// reads only the rows still learns the limits.
+func TestGeneratorStatesWhatItCannotDerive(t *testing.T) {
+	dataset, err := GenerateTestData(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	published := map[string]bool{}
+	for _, value := range TestDataNotCoveredValues() {
+		published[value] = true
+	}
+	for _, value := range dataset.NotCovered {
+		if !published[value] {
+			t.Errorf("notCovered names an unregistered value %q", value)
+		}
+		// Every published limit must appear: a report that dropped one would let a
+		// consumer assume it was judged.
+	}
+	missing := map[string]bool{}
+	for value := range published {
+		missing[value] = true
+	}
+	for _, value := range dataset.NotCovered {
+		delete(missing, value)
+	}
+	for value := range missing {
+		t.Errorf("notCovered does not name %q", value)
+	}
+	// The candidate status is stated as data, not left to prose.
+	joined := strings.Join(dataset.AuthorityLimits, " ")
+	for _, want := range []string{
+		TestDataAuthorityCandidateNotAccepted,
+		TestDataAuthorityNotAFixture,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("authorityLimits does not state %q", want)
+		}
+	}
+	if len(dataset.AuthorityLimits) == 0 {
+		t.Fatalf("the answer states no authority limit")
+	}
+}
+
+// The rows are an array on the wire even when empty, so a caller can tell "no
+// rows" from "not read".
+func TestGeneratorEmptyRowsIsAnEmptyArray(t *testing.T) {
+	dataset, err := GenerateTestData(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Rows) != 0 {
+		t.Fatalf("an empty model produced %d rows", len(dataset.Rows))
+	}
+	encoded, err := json.Marshal(dataset)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	list, ok := decoded["rows"].([]any)
+	if !ok || len(list) != 0 {
+		t.Fatalf("rows is %v, want an empty array", decoded["rows"])
+	}
+}
+
+// A row count of zero or less is refused: the caller decides how many rows, and a
+// silent zero would look like a model with no Data element.
+func TestGeneratorRefusesANonPositiveRowCount(t *testing.T) {
+	for _, count := range []int{0, -1} {
+		if _, err := GenerateTestData(NewThreeElementModel("probe", "Probe"), count); err == nil {
+			t.Fatalf("row count %d was accepted", count)
+		}
+	}
+}
+
+// The generator does not modify the model it reads.
+func TestGeneratorLeavesTheModelUnchanged(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order",
+		Attributes: []DataAttribute{{ID: "amount", Name: "Amount", Type: "number"}}}}
+	before := ModelFingerprint(model)
+	if _, err := GenerateTestData(model, 2); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if after := ModelFingerprint(model); after != before {
+		t.Fatalf("the model changed: %s -> %s", before, after)
+	}
+}
+
+// The summary is derived from the rows, so the two cannot disagree.
+func TestGeneratorSummaryIsDerivedFromTheRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "a", Name: "A", Attributes: []DataAttribute{
+			{ID: "x", Name: "X", Type: "text", Key: true},
+			{ID: "y", Name: "Y", Type: "number"},
+		}},
+		{ID: "b", Name: "B"},
+	}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if dataset.Summary.Rows != len(dataset.Rows) {
+		t.Fatalf("summary rows %d, list %d", dataset.Summary.Rows, len(dataset.Rows))
+	}
+	values := 0
+	for _, row := range dataset.Rows {
+		values += len(row.Values)
+	}
+	if dataset.Summary.Values != values {
+		t.Fatalf("summary values %d, counted %d", dataset.Summary.Values, values)
+	}
+	if dataset.Summary.Skipped != len(dataset.Skipped) {
+		t.Fatalf("summary skipped %d, list %d", dataset.Summary.Skipped, len(dataset.Skipped))
+	}
+}
