@@ -456,6 +456,11 @@ export function collectSession(logText, options = {}) {
       resultSha256: sha256hex(buf),
       cwd: e.data?.meta?.cwd ?? null,
       unknownTool: unknownToolMatch ? unknownToolMatch[1] : null,
+      // The first line of an error result is what names the failure family
+      // ("cannot modify ...: file has not been read", a usage refusal, an
+      // ENOENT). Kept for every error so a classifier does not need the raw
+      // session log to group them.
+      errorHead: msg.isError === true ? text.trim().split("\n")[0].slice(0, 160) : null,
       text,
     });
   }
@@ -479,6 +484,7 @@ export function collectSession(logText, options = {}) {
       resultSeq: r ? r.seq : null, resultReceived: r !== null,
       resultBytes: r ? r.resultBytes : null, resultSha256: r ? r.resultSha256 : null,
       resultIsError: r ? r.isError : null,
+      errorHead: r ? r.errorHead : null,
       argumentsParseError: c.argumentsParseError,
     };
     if (c.tool === "pwsh" && c.arguments && typeof c.arguments.command === "string") {
@@ -579,6 +585,17 @@ export function collectSession(logText, options = {}) {
   // replies, dominated by `pwctl` (843) and `pwash` (193) — both intended as
   // `pwsh`. The counts are observations about the harness, not a claim about
   // the work done.
+  // Error results grouped by their first line with digits blanked, so the same
+  // failure (a path, a row number) groups together. This is what turned the
+  // 2026-12-05 measurement into one actionable finding: 71.7% of a session's
+  // errors were the single "read before editing" shape.
+  const errorFamilies = {};
+  for (const row of calls) {
+    if (!row.resultIsError || !row.errorHead) continue;
+    const key = row.errorHead.replace(/[0-9]+/g, "N").slice(0, 120);
+    errorFamilies[key] = (errorFamilies[key] || 0) + 1;
+  }
+
   const unknownTools = {};
   for (const row of callsOut) {
     const tool = resultByCall.get(row.callId)?.unknownTool;
@@ -662,6 +679,7 @@ export function collectSession(logText, options = {}) {
       steps: steps.length,
     },
     unknownToolNames: unknownTools,
+    errorFamilies,
     pairing: {
       unpairedCallIds: unpairedCalls,
       orphanResultCallIds: orphanResults,

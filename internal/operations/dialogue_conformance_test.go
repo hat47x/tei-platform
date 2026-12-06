@@ -142,6 +142,41 @@ func TestEveryChannelDerivesFromTheSameContract(t *testing.T) {
 	}
 }
 
+// TestTheDriveCountsMatchTheDesignDocument pins the measured drive counts the
+// design document reports (§7.2). The numbers are written in the document and
+// in docs/status.md as observations, not invariants — but a change that
+// silently shifts them would leave both documents lying. This test fails when
+// the derivation drifts from what the documents say, so the person who changes
+// the derivation is sent to re-measure and update both.
+//
+// The expectations were measured on reference/model-driven-pattern, roster,
+// after the command-pattern check: gui-form 25/0, cli 12/13,
+// http-api 15/10, natural-language 15/10, voice 14/11.
+func TestTheDriveCountsMatchTheDesignDocument(t *testing.T) {
+	loaded, err := workspace.Load("../../reference/model-driven-pattern/workspace")
+	if err != nil {
+		t.Fatalf("load the reference workspace: %v", err)
+	}
+	want := map[string][2]int{
+		"gui-form":         {25, 0},
+		"cli":              {12, 13},
+		"http-api":         {15, 10},
+		"natural-language": {15, 10},
+		"voice":            {14, 11},
+	}
+	for _, name := range []string{"gui-form", "cli", "http-api", "natural-language", "voice"} {
+		index, err := BuildDialogueIndex(loaded.World, "roster", name)
+		if err != nil {
+			t.Fatalf("build the %s index: %v", name, err)
+		}
+		got := [2]int{len(index.Entries), len(index.Unsupported)}
+		if got != want[name] {
+			t.Fatalf("%s drives %d and refuses %d, the design document (§7.2) says %d and %d; re-measure and update §7.2 and docs/status.md together",
+				name, got[0], got[1], want[name][0], want[name][1])
+		}
+	}
+}
+
 // TestTheExecutingChannelsRefuseExactlyTheUnboundWrites pins WHY the executing
 // channels refuse what they refuse. On the reference workspace the ten refused
 // operations are exactly the create/update operations whose capability is not
