@@ -249,6 +249,7 @@ func TestDiscoveryModesAreAClosedAdvertisedSet(t *testing.T) {
 		resultModeAdoptionTables: true, resultModeAdoptionRelations: true, resultModeAdoptionStages: true,
 		resultModeAdoptionProgress: true, resultModeAdoptionActions: true,
 		resultModeAdoptionOverview: true, resultModeAdoptionEvidence: true,
+		resultModeAdoptionModel: true,
 	}
 	for _, record := range commandCatalog().Commands {
 		for _, mode := range record.Modes {
