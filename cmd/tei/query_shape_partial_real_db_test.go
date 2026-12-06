@@ -160,6 +160,12 @@ func TestQueryShapesThatMayDropARowArePartialOnRealRows(t *testing.T) {
 			why:    "the disjunction still returns both rows (it can only add), and their periods share April",
 		},
 		{
+			name: "a group by", build: noOverlapGroupByWorkspace,
+			order: "1200", rows: 2,
+			answer: "not-satisfied",
+			why:    "order_line_id is unique, so each row is its own group and both rows come back; their periods still share April",
+		},
+		{
 			name: "a union", build: noOverlapUnionWorkspace,
 			order: "1200", rows: 2,
 			answer: "not-satisfied",
@@ -280,6 +286,33 @@ func noOverlapOrConditionWorkspace(t *testing.T) string {
 	disjoined := replaceOnce(t, string(sqlText), condition,
 		condition+" OR order_id = :order_id")
 	if err := os.WriteFile(sqlPath, []byte(disjoined), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// noOverlapGroupByWorkspace appends `GROUP BY order_line_id`. The selected
+// columns are the same and every row is its own group (order_line_id is the
+// primary key), so PostgreSQL returns the same rows — but `group` is read as a
+// reserved word by the matcher, so the read is refused even though the result is
+// unchanged for this table shape. That is the same point the repeated-condition
+// and OR cases make: partial is about the SQL's shape, not about how many rows
+// happened to come back.
+func noOverlapGroupByWorkspace(t *testing.T) string {
+	t.Helper()
+	root := noOverlapClauseWorkspace(t, "GROUP BY order_line_id")
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	sqlText, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ORDER BY has to follow the GROUP BY for PostgreSQL.
+	const bad = "ORDER BY line_number, order_line_id GROUP BY order_line_id;"
+	const good = "GROUP BY order_line_id ORDER BY line_number, order_line_id;"
+	if strings.Count(string(sqlText), bad) != 1 {
+		t.Fatalf("unexpected Query tail: %s", sqlText)
+	}
+	if err := os.WriteFile(sqlPath, []byte(replaceOnce(t, string(sqlText), bad, good)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return root
