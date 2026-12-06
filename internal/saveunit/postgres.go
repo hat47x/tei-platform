@@ -1164,6 +1164,87 @@ func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, c
 	return conflict
 }
 
+// CandidateKeyConflict refuses a create whose fully-named candidate key already
+// appears on a different stored row.
+//
+// The reference executor refuses this. A route that skipped it would accept a
+// different set of business changes for the same accepted Application, which
+// the parity principle forbids
+// (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+//
+// A semantic candidate key is not a physical unique constraint: `desired-schema`
+// derives constraints only from the persistence Mapping, so the declared
+// candidate key never reaches the database. The check therefore reads the table
+// itself. A candidate key that is not fully named says nothing about uniqueness
+// and is skipped.
+func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, key string, values map[core.CanonicalID]*string, candidates [][]core.CanonicalID) error {
+	if len(candidates) == 0 || s.db == nil {
+		return nil
+	}
+	entry, err := s.mappingFor(data)
+	if err != nil {
+		return nil // a mapping that does not exist is reported by the save itself
+	}
+	table, err := quotePostgresTable(entry.Mapping.Table)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range candidates {
+		if len(candidate) == 0 {
+			continue
+		}
+		conditions := make([]string, 0, len(candidate))
+		args := make([]any, 0, len(candidate))
+		complete := true
+		for _, attribute := range candidate {
+			value, named := values[attribute]
+			if !named || value == nil {
+				complete = false
+				break
+			}
+			column, found := columnForAttribute(entry.Mapping, attribute)
+			if !found {
+				complete = false
+				break
+			}
+			quoted, err := quotePostgresIdentifier(column.Column)
+			if err != nil {
+				return err
+			}
+			args = append(args, *value)
+			conditions = append(conditions, fmt.Sprintf("%s = $%d", quoted, len(args)))
+		}
+		if !complete {
+			continue
+		}
+		// The row being changed must not match itself. Every write this store
+		// applies names the row by its key, so the key condition identifies it.
+		exclude, excludeArgs, err := s.keyConditionFromKey(data, key, len(args)+1)
+		if err != nil {
+			return err
+		}
+		query := "select 1 from " + table + " where " + strings.Join(conditions, " and ") +
+			" and not (" + exclude + ") limit 1"
+		var probe int
+		err = s.db.QueryRow(query, append(args, excludeArgs...)...).Scan(&probe)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		return &SaveError{
+			Code: "SAVE_APPLY_FAILED",
+			Cause: &ReferenceFailure{
+				Code:    ReferenceCandidateKeyDuplicated,
+				Message: fmt.Sprintf("%s candidate key is already stored", data),
+			},
+			Message: fmt.Sprintf("%s candidate key is already stored", data),
+		}
+	}
+	return nil
+}
+
 func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange) error {
 	table, err := quotePostgresTable(entry.Mapping.Table)
 	if err != nil {
