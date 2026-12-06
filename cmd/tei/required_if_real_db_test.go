@@ -258,3 +258,60 @@ func requiredIfFixture(t *testing.T) (binary, dsn string) {
 	}
 	return buildCLIForLifecycle(t), dsn
 }
+
+// TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead fixes the undecided
+// path of the same rule: when the trigger's value was not fetched and the required
+// attribute holds nothing, neither "the rule does not apply" nor "the rule is
+// broken" can be said. The trigger might hold a value (making it a violation) or
+// it might not (making the rule silent), and the read does not say which.
+//
+// This is the one case of decideRequiredIf the four seeded orders do not reach.
+// It is made by leaving the trigger out of the Query, which is the product's own
+// distinction between "the table holds a value" and "the read brought it back".
+func TestARequiredIfRuleIsUndecidedWhenTheTriggerWasNotRead(t *testing.T) {
+	binary, _ := requiredIfFixture(t)
+	root := requiredIfWorkspace(t)
+	removeQueryColumn(t, root, "unit_price", "sales.order_line.unit_price")
+	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
+		t.Fatalf("the Workspace whose read omits the trigger did not validate: %s%s",
+			validated.stdout, validated.stderr)
+	}
+	// Order 1302's second row holds a reason and a discount; with the discount
+	// unread it satisfies by the required value, which is the first case. Order
+	// 1303's rows hold neither: with the discount unread, whether the rule speaks
+	// is unknown.
+	report, got := runRowScopedProductView(t, binary, root, "1303")
+	if got.code != 0 || !report.OK || report.Error != nil || report.Result == nil {
+		t.Fatalf("CLI failed: code=%d stdout=%s stderr=%s", got.code, got.stdout, got.stderr)
+	}
+	read := report.Result
+	if len(read.PerRow) != 2 {
+		t.Fatalf("perRow holds %d rows, want 2", len(read.PerRow))
+	}
+	for key, rowAnswers := range read.PerRow {
+		answer, present := rowAnswers[requiredIfRuleID]
+		if !present {
+			t.Fatalf("row %s has no answer for %s: %+v", key, requiredIfRuleID, rowAnswers)
+		}
+		if answer != "undecided" {
+			t.Fatalf("row %s answer=%q, want undecided: the trigger was not read and the required value is absent",
+				key, answer)
+		}
+	}
+
+	// The same rows with the trigger read answer satisfied: the rule is silent
+	// because the trigger holds nothing. That contrast is what shows the
+	// undecided answer above comes from the unread trigger and not from some
+	// other reason the read could give.
+	readRoot := requiredIfWorkspace(t)
+	reportRead, gotRead := runRowScopedProductView(t, binary, readRoot, "1303")
+	if gotRead.code != 0 || reportRead.Result == nil {
+		t.Fatalf("CLI failed on the fully read Workspace: %s%s", gotRead.stdout, gotRead.stderr)
+	}
+	for key, rowAnswers := range reportRead.Result.PerRow {
+		if answer := rowAnswers[requiredIfRuleID]; answer != "satisfied" {
+			t.Fatalf("row %s answer=%q with the trigger read, want satisfied: no trigger means the rule is silent",
+				key, answer)
+		}
+	}
+}
