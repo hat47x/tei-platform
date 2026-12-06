@@ -1021,6 +1021,16 @@
           "type": "text"
         },
         {
+          "id": "functionPresent",
+          "name": "Function present",
+          "type": "boolean"
+        },
+        {
+          "id": "dataPresent",
+          "name": "Data present",
+          "type": "boolean"
+        },
+        {
           "id": "structuralOk",
           "name": "Structural ok",
           "type": "boolean"
