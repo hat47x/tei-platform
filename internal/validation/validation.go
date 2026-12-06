@@ -177,6 +177,25 @@ func Validate(w ir.World) []Diagnostic {
 		if err := plugin.ValidateRequirementValues(p.Requires); err != nil {
 			out = append(out, errd("INVALID_PLUGIN_REQUIREMENT", "plugin %s: %v", p.ID, err))
 		}
+		for _, capability := range p.RequiresCapabilities {
+			// The requirement is validated by the resolver: a kind this host does
+			// not model cannot be filled, and a malformed id cannot name a need.
+			// Both are declaration defects the author can fix.
+			if !capability.Kind.Valid() {
+				out = append(out, errFor(
+					subject.Subject{Kind: "plugin", ID: string(p.ID) + "@" + p.Version},
+					"INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND",
+					"plugin %s requires capability %s; valid kinds are %s",
+					p.ID, capability.Key(), validValues(plugin.CapabilityKinds)))
+			}
+			if _, err := core.ParseCanonicalID(string(capability.ID)); err != nil {
+				out = append(out, errFor(
+					subject.Subject{Kind: "plugin", ID: string(p.ID) + "@" + p.Version},
+					"INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID",
+					"plugin %s requires capability %s: %v",
+					p.ID, capability.Key(), err))
+			}
+		}
 		if err := plugin.ValidateUniqueCapabilities(p.Provides); err != nil {
 			out = append(out, errd("DUPLICATE_PLUGIN_CAPABILITY", "plugin %s: %v", p.ID, err))
 		}
