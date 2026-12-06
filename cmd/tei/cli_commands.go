@@ -91,6 +91,7 @@ var acceptedCommands = []string{
 	"three-element",
 	"trace",
 	"type-storage",
+	"target",
 	"validate",
 	"version",
 	"view",
@@ -399,6 +400,17 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
 			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
+			return out.String()
+		}
+		if command == "target" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose after it
+			// states what the command does not do, because a generation that
+			// wrote files could be mistaken for a deployed application or an
+			// accepted meaning.
+			var args targetCLIArgs
+			writeFlagHelp(&out, targetFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
 			return out.String()
 		}
 		if command == "self-build" {
