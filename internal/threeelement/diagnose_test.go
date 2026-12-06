@@ -249,3 +249,43 @@ func TestDiagnosisLeavesTheModelUnchanged(t *testing.T) {
 		t.Fatalf("the model changed: %s -> %s", before, after)
 	}
 }
+
+// The projection's own document version is what a stored report names, so it is
+// pinned here by its literal; the CLI envelope carries a different version.
+func TestDiagnosisDocumentVersionIsPinned(t *testing.T) {
+	report := DiagnoseModel(NewThreeElementModel("probe", "Probe"))
+	if report.SchemaVersion != "tei.three-element.diagnoses/v0" {
+		t.Fatalf("schemaVersion = %q, want tei.three-element.diagnoses/v0", report.SchemaVersion)
+	}
+}
+
+// Every limit the report states is named here, so a consumer that reads only the
+// notCovered list learns the same four facts the report claims.
+func TestDiagnosisNamesEveryLimitItDoesNotJudge(t *testing.T) {
+	report := DiagnoseModel(NewThreeElementModel("probe", "Probe"))
+	for _, want := range []string{
+		DiagnosisNotCoveredFix,
+		DiagnosisNotCoveredIntent,
+		DiagnosisNotCoveredRuntime,
+		DiagnosisNotCoveredSemantics,
+	} {
+		found := false
+		for _, value := range report.NotCovered {
+			if value == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("notCovered does not name %q: %v", want, report.NotCovered)
+		}
+	}
+	// The intent limit says the projection cannot know whether the developer means
+	// to rename, remove or add.
+	if DiagnosisNotCoveredIntent != "the-developers-intent" {
+		t.Fatalf("DiagnosisNotCoveredIntent = %q", DiagnosisNotCoveredIntent)
+	}
+	// And the runtime limit says no database or provider is read.
+	if DiagnosisNotCoveredRuntime != "runtime-state" {
+		t.Fatalf("DiagnosisNotCoveredRuntime = %q", DiagnosisNotCoveredRuntime)
+	}
+}
