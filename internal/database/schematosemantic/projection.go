@@ -214,7 +214,17 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		for i := range fk.Columns {
 			rel.Keys = append(rel.Keys, semantic.RelationKey{
 				SourceAttribute: sanitizeAttributeID(table.QualifiedName(), fk.Columns[i]),
-				TargetAttribute: sanitizeAttributeID(fk.ReferencedSchema+"."+fk.ReferencedTable, fk.ReferencedColumns[i]),
+				// The target attribute is named by the same rule every projected
+				// attribute is named with: the RESOLVED target table's qualified
+				// name. The raw referenced fields do not carry it when the
+				// provider reports no referenced schema — SQLite reports none —
+				// and the key then names an attribute that does not exist. I
+				// measured the consequence on a real SQLite catalog: the
+				// rendered source stated `… -> sqlite.customers.customers_customer_id`
+				// and `tei validate` refused it with
+				// UNKNOWN_SEMANTIC_RELATION_KEY_TARGET_ATTRIBUTE, so the model
+				// built from an existing database could not be read back.
+				TargetAttribute: sanitizeAttributeID(targetName, fk.ReferencedColumns[i]),
 			})
 		}
 	} else {
@@ -225,12 +235,15 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		})
 	}
 
-	// Check if referenced table exists in snapshot
-	if _, ok := snapshot.Table(fk.ReferencedSchema + "." + fk.ReferencedTable); !ok {
+	// Check if referenced table exists in snapshot. The resolved name is the one
+	// to look up: with no referenced schema the raw fields spell ".customers",
+	// which no snapshot holds, and every valid foreign key was reported as
+	// dangling.
+	if _, ok := snapshot.Table(targetName); !ok {
 		diagnostics = append(diagnostics, Diagnostic{
 			Code:    "dangling-foreign-key",
 			Table:   table.QualifiedName(),
-			Message: fmt.Sprintf("foreign key %s references %s.%s which is not in the schema snapshot", fk.Name, fk.ReferencedSchema, fk.ReferencedTable),
+			Message: fmt.Sprintf("foreign key %s references %s which is not in the schema snapshot", fk.Name, targetName),
 		})
 	}
 
