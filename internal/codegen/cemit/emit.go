@@ -130,6 +130,9 @@ var standardDate string
 //go:embed internal/stdpart/date_reading.c
 var standardDateReading string
 
+//go:embed internal/stdpart/presence.c
+var standardPresence string
+
 var (
 	prefixPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	decimalPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
@@ -139,8 +142,8 @@ var (
 type compiledRule struct {
 	Binding
 	lowLiteral string
-	// SubjectAttr and ComparedAttr are the two dates a not-after rule
-	// compares, in the order the evaluator reads them.
+	// SubjectAttr and ComparedAttr are the two attributes a date or presence
+	// rule reads, in the order the evaluator reads them.
 	SubjectAttr  core.CanonicalID
 	ComparedAttr core.CanonicalID
 	IfPresent    bool
@@ -262,6 +265,18 @@ func Emit(input Input) Output {
 			}
 			b.SubjectAttr, b.ComparedAttr, b.IfPresent = v.Attribute, v.Compared, v.IfPresent
 			b.ComparedAttr, b.IfPresent = v.Compared, v.IfPresent
+		case v.Kind == semantic.ValidationRequiredIf:
+			// A required-if rule constrains presence, not a value. It has
+			// its own reader, so no type has to be resolved: any value of
+			// the required attribute satisfies it.
+			b.Kind = "required-if"
+			if !canonical(v.Attribute) || !canonical(v.Compared) || v.Relation != "" {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"required-if rule %s requires one canonical attribute and the attribute that makes it required", v.ID)
+				continue
+			}
+			b.SubjectAttr, b.ComparedAttr = v.Attribute, v.Compared
+			b.ComparedAttr = v.Compared
 		default:
 			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses unsupported kind or operator %q", v.ID, v.Kind)
 			continue
@@ -272,6 +287,9 @@ func Emit(input Input) Output {
 					"not-after rule %s requires resolved std.date attributes on both sides", v.ID)
 				continue
 			}
+		} else if b.Kind == "required-if" {
+			// A presence rule resolves no type: it asks whether a value is
+			// there, and any value answers that.
 		} else if rule.AttributeType != "std.decimal" ||
 			(b.Kind == "within" && rule.Within.HighAttributeType != "std.decimal") {
 			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID, "rule %s requires resolved std.decimal attributes", v.ID)

@@ -277,7 +277,7 @@ oracle/migration-rendering	unsupported: the migration renderer switches on the p
 oracle/relation-query-execution	unsupported: no oracle relation-query executor is composed
 sqlite/contract-query-execution	unsupported: the Contract Query SQL executor is composed for postgres and oracle only; sqlite composes the relation-query executor
 sqlite/desired-schema	unsupported: physical realization policy is not implemented for sqlite
-sqlite/migration-rendering	unsupported: migration SQL rendering is not implemented for sqlite
+sqlite/migration-rendering	supported: the renderer emits the statements SQLite implements and refuses the rest by name
 …
 ```
 
@@ -627,6 +627,51 @@ $ go test ./internal/security/effectcommit/submit -run TestOutcomeMapping -v
 **入口ごとに答え得る集合が違う。** `Lookup`は書かないので`committed`も`uncertain`も返さない。`ExecuteDispositions`と`LookupDispositions`がそれを明示する。
 
 **対応表は「現在の読み」であり、承認ではない。** `BuildOutcomeMapping`は宣言済みの結末名と処分の対応を受け取り、対応の無い処分を`unmapped`として並べる。表は`the-table-records-the-current-reading-not-an-owner-approval`を必ず含む。`uncertain`と`failed`は業務結末にしない。**`replayed`を成功と同じ結末にするか別にするかは未決**であり、この表はその判断を事実に基づいて行えるようにするだけである。
+
+### 7.25 配置から、実際に操作できるHTML画面を生成する（2026-12-05 追加）
+
+```text
+$ go run ./cmd/tei application-screen -workspace reference/model-driven-pattern/workspace -application roster -format html
+<h1>Application roster</h1>
+<nav><a href="#roster.read.school.class">Classを一つ開く</a>…</nav>
+<section><h2>Course</h2>
+  <h3>create school.course</h3>
+  <form method="post" action="#roster.create.school.course" id="roster.create.school.course">…</form>
+  <p class="outcomes">確定結果: <code>saved</code> <code>conflict</code></p>
+</section>
+```
+
+**生成の3層を分けた。**
+
+| 層 | 何を決めるか | 何をしないか |
+| --- | --- | --- |
+| `application-screen` | Dataごとの配置、固定順、遷移 | 控件の種類やラベル |
+| `screen-markup` | フォームのmethod・action・控件・確定結果・規則 | 見た目 |
+| HTMLテンプレート | マークアップの配置 | **新しい意味** |
+
+**書き込みはPOST、読み込みはGET。** METHODは操作の種別から決まり、他の前提を置かない。明細集合はスカラー入力ではなく`textarea`として描く。**配置できなかった操作は画面に出して理由を書く**（`unplaced`）。
+
+**生成した画面は実行経路ではない。** フォームの送信先は操作の識別子であり、動作可能なエンドポイントの存在を意味しない。この区別は文書にも`authorityLimits`にも明記した。
+
+### 7.26 一括保存の2経路を応答で区別し、ダイジェストの版限界を測る（2026-12-06 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification \
+      -run 'TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute|TestDetailDigestCannotDistinguishHistoryFixesTheVersionLimit' -count=1 -v
+--- PASS: TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute (2.35s)
+--- PASS: TestDetailDigestCannotDistinguishHistoryFixesTheVersionLimit (1.34s)
+```
+
+**U9: 2経路が応答で区別できる。** 素のトランザクション経路の`saved`は`receipt: false`と理由を応答に載せる。receiptを持つ経路は操作の識別子で確定記録を残す。応答の`receipt`と保存先のreceipt件数が一致すること（素の経路0件、receipt経路1件）を独立接続で確認した。
+
+**U11: ダイジェストの版限界を実測。** 別の集合へ動かして元の行（同一identity・同一値）へ戻すと、動かなかった集合と**同じダイジェスト**になる。ダイジェストは行内容の関数であって履歴ではない。したがって:
+
+| 選択肢 | 守れるもの | 守れないもの |
+| --- | --- | --- |
+| ダイジェスト必須 | 読取から保存までの窓 | 窓より前の変更の履歴、誰がいつ変えたか |
+| 行版を持たせる | 窓に加えて版の前後関係 | 行ごとの正本保管と、既存呼出しとの互換 |
 
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 

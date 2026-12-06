@@ -369,6 +369,9 @@ func readJSON(path string, into any) ([]byte, error) {
 	if err := decoder.Decode(into); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if len(bytes.Trim(raw[decoder.InputOffset():], " \t\r\n")) != 0 {
+		return nil, fmt.Errorf("%s: trailing content after JSON document", path)
+	}
 	return raw, nil
 }
 
@@ -647,12 +650,9 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 		}
 		registry = &loadedRegistry
 	}
-	fixtureRaw, err := os.ReadFile(fixturePath)
-	if err != nil {
-		return Receipt{}, err
-	}
 	var fixture Fixture
-	if _, err := readJSON(fixturePath, &fixture); err != nil {
+	fixtureRaw, err := readJSON(fixturePath, &fixture)
+	if err != nil {
 		return Receipt{}, err
 	}
 	if err := validateFixture(fixture, contract); err != nil {

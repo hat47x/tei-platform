@@ -78,6 +78,15 @@ var selfModelTypes = map[string]any{
 	"MergeResult":     threeelement.MergeResult{},
 	"MergeConflict":   threeelement.MergeConflict{},
 	"MergeResolution": threeelement.MergeResolution{},
+	// The proposal's version record is reachable under `merge` too: it says
+	// which three versions the proposal was computed from.
+	"MergeProposalRevision": threeelement.MergeProposalRevision{},
+	// The currentness verdict is reachable under `merge-currentness`.
+	"MergeProposalCurrentness": threeelement.MergeProposalCurrentness{},
+	// The resolution is reachable under `review-resolve`.
+	"ReviewResolution": threeelement.ReviewResolution{},
+	"AppliedReview":    threeelement.AppliedReview{},
+	"UnresolvedReview": threeelement.UnresolvedReview{},
 	// The review-aggregation response types are reachable under `review-aggregate`.
 	"ReviewAggregation": threeelement.ReviewAggregation{},
 	"IdentityReview":    threeelement.IdentityReview{},
