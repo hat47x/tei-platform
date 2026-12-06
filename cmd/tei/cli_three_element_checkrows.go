@@ -54,7 +54,7 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 
 	var dataset threeelement.GeneratedDataset
 	if strings.TrimSpace(*rowsFile) != "" {
-		dataset, err = threeelement.LoadRowSet(*rowsFile)
+		dataset, err = threeelement.DecodeRowSetFile(*rowsFile, model)
 		if err != nil {
 			return failThreeElement("ROWS_LOAD_FAILED", err.Error(), 2, out)
 		}
