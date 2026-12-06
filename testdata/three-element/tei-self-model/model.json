@@ -2780,7 +2780,7 @@
     {
       "id": "rowFinding",
       "name": "Row finding",
-      "description": "RowFinding: one obligation's verdict for one Data element. Verdict is satisfied, violated or not-evaluable; Rows names the violating row indices and is empty for the other two verdicts.",
+      "description": "RowFinding: one obligation's verdict for one Data element. Verdict is satisfied, violated or not-evaluable; Rows names the violating row indices and is empty for the other two verdicts; KeyValue names the duplicated key tuple or the absent key attribute, so a developer does not have to open the data to learn which value caused the violation.",
       "attributes": [
         {
           "id": "dataId",
@@ -2803,6 +2803,12 @@
           "id": "rows",
           "name": "Rows",
           "type": "list"
+        },
+        {
+          "id": "keyValue",
+          "name": "Key value",
+          "type": "text",
+          "nullable": true
         },
         {
           "id": "detail",
