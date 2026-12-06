@@ -75,6 +75,27 @@ func TestResolveReviewsAppliesAUnanimousAnswer(t *testing.T) {
 	}
 }
 
+// The resolution names the schema it is written as, so a consumer can tell a
+// review-resolution payload from the aggregation it was derived from.
+func TestResolveReviewsNamesItsSchemaVersion(t *testing.T) {
+	merge, ours, theirs := resolutionScenario(t)
+	aggregation, err := AggregateReviews(merge, []MergeReview{
+		reviewFor("human", ReviewChoiceKeepOurs),
+		reviewFor("ai", ReviewChoiceKeepOurs),
+	})
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	resolution, err := ResolveReviews(merge, ours, theirs, aggregation)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	const want = "tei.three-element.review-resolution/v0"
+	if resolution.SchemaVersion != want {
+		t.Fatalf("schemaVersion = %q, want %q", resolution.SchemaVersion, want)
+	}
+}
+
 // The same rule with their side: the applied value is that side's declaration,
 // taken from that side's model.
 func TestResolveReviewsAppliesTheOtherSideWhenThatIsWhatWasAgreed(t *testing.T) {
