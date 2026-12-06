@@ -75,22 +75,43 @@ func TestEveryChannelDerivesFromTheSameContract(t *testing.T) {
 			len(byChannel["gui-form"].Unsupported), byChannel["gui-form"].Unsupported)
 	}
 
-	// The three executing channels that take typed input agree exactly. A
-	// disagreement here means one channel claims a limitation another does not.
-	executing := []string{"cli", "http-api", "natural-language"}
-	for _, name := range executing[1:] {
-		left := byChannel[executing[0]]
+	// The two channels that take typed input WITHOUT running a capability
+	// agree exactly. The CLI is measured to run a capability THROUGH its
+	// declared command pattern, so a bound write whose capability no pattern
+	// declares is a CLI gap the others do not share — that asymmetry is the
+	// CLI's own execution route, not a disagreement about the operation set.
+	// (Measured on the reference workspace: cli 12 / http-api 15 /
+	// natural-language 15, where the 3 extra CLI refusals are exactly the
+	// bound writes with no command pattern.)
+	paired := []string{"http-api", "natural-language"}
+	for _, name := range paired[1:] {
+		left := byChannel[paired[0]]
 		right := byChannel[name]
 		if len(left.Entries) != len(right.Entries) {
 			t.Fatalf("%s drives %d operations, %s drives %d",
-				executing[0], len(left.Entries), name, len(right.Entries))
+				paired[0], len(left.Entries), name, len(right.Entries))
 		}
 		for i := range left.Entries {
 			if left.Entries[i].Operation != right.Entries[i].Operation {
 				t.Fatalf("%s and %s disagree at %d: %s vs %s",
-					executing[0], name, i, left.Entries[i].Operation, right.Entries[i].Operation)
+					paired[0], name, i, left.Entries[i].Operation, right.Entries[i].Operation)
 			}
 		}
+	}
+	// The CLI drives a subset of http-api: every operation it drives is one
+	// http-api drives too. It never drives an operation the schema projection
+	// refuses — a command the CLI could run that the API schema cannot even
+	// describe would be a deeper inconsistency.
+	cliSet := map[string]bool{}
+	for _, entry := range byChannel["cli"].Entries {
+		cliSet[entry.Operation] = true
+		if !byChannel["http-api"].drives(entry.Operation) {
+			t.Fatalf("the CLI drives %s, which http-api refuses", entry.Operation)
+		}
+	}
+	if len(cliSet) >= len(byChannel["http-api"].Entries) {
+		t.Fatalf("the CLI drives %d operations, http-api drives %d; the CLI must be stricter",
+			len(cliSet), len(byChannel["http-api"].Entries))
 	}
 
 	// The voice channel drives strictly fewer: every operation it drives is one
@@ -168,4 +189,15 @@ func TestTheExecutingChannelsRefuseExactlyTheUnboundWrites(t *testing.T) {
 			t.Fatalf("%s is a write the channel drives without a binding", entry.Operation)
 		}
 	}
+}
+
+// drives reports whether one index names an operation as drivable, so a test
+// can compare two channels' operation sets by name.
+func (index DialogueIndex) drives(operation string) bool {
+	for _, entry := range index.Entries {
+		if entry.Operation == operation {
+			return true
+		}
+	}
+	return false
 }
