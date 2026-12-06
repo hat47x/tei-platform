@@ -48,6 +48,14 @@ var selfModelWrapperFields = map[string]map[string]string{
 	"ObligationReport": {
 		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
 	},
+	// the regression's CLI result adds one described line per change.
+	"ObligationRegression": {
+		"described": "the CLI wrapper's one line per change, built from the same change list",
+	},
+	// the row check's CLI result adds one described line per finding.
+	"RowCheckReport": {
+		"described": "the CLI wrapper's one line per finding, built from the same finding list",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
@@ -64,6 +72,12 @@ var selfModelTypes = map[string]any{
 	"CrossReference":    threeelement.CrossReference{},
 	"CRUDDefinition":    threeelement.CRUDDefinition{},
 	"Diagnostic":        threeelement.Diagnostic{},
+	"Diagnosis":         threeelement.Diagnosis{},
+	"DiagnosisReport":   threeelement.DiagnosisReport{},
+	"GeneratedRow":      threeelement.GeneratedRow{},
+	"RowFinding":        threeelement.RowFinding{},
+	"RowCheckReport":    threeelement.RowCheckReport{},
+	"GeneratedDataset":  threeelement.GeneratedDataset{},
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
 	"CRUDGapProjection": threeelement.CRUDGapProjection{},
@@ -102,6 +116,8 @@ var selfModelTypes = map[string]any{
 	// the structural verdict, the same way the CRUD projections add theirs.
 	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
 	"Obligation":                     threeelement.Obligation{},
+	"ObligationChange":               threeelement.ObligationChange{},
+	"ObligationRegression":           threeelement.ObligationRegression{},
 	"ObligationReport":               threeelement.ObligationReport{},
 	"History":                        threeelement.History{},
 	"HistoryRevision":                threeelement.HistoryRevision{},

@@ -60,11 +60,15 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 		subcommand string
 		args       []string
 	}{
+		{"check-rows", []string{"check-rows", "-model", fixture}},
+		{"test-data", []string{"test-data", "-model", fixture}},
+		{"diagnose", []string{"diagnose", "-model", fixture}},
 		{"validate", []string{"validate", "-model", fixture}},
 		{"crud", []string{"crud", "-model", fixture}},
 		{"crud-snapshot", []string{"crud-snapshot", "-model", fixture}},
 		{"cross-reference", []string{"cross-reference", "-model", fixture}},
 		{"diff", []string{"diff", "-before", fixture, "-after", fixture}},
+		{"obligation-regression", []string{"obligation-regression", "-before", fixture, "-after", fixture}},
 		{"obligations", []string{"obligations", "-model", fixture}},
 		{"impact", []string{
 			"impact", "-model", fixture,
