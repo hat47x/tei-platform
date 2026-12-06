@@ -406,6 +406,67 @@ func TestRemoveEdgeProposesTheShownEdge(t *testing.T) {
 	}
 }
 
+// A line whose evidence records several declarations does not map back to one
+// source statement, so removing it cannot be proposed: the picture cannot tell
+// which of the declarations the editor meant (the design contract's T03
+// irreversibility). The refusal is a blocked proposal with no changes, the
+// same shape as every other refusal in this package.
+func TestRemoveEdgeRefusesACompositeLine(t *testing.T) {
+	graph := editGraph()
+	graph.Edges[0].Evidence = []modelref.Evidence{
+		{Authority: "source-observation", Context: "first declaration"},
+		{Authority: "source-observation", Context: "second declaration"},
+	}
+	projection, err := graphview.Project(graphview.Request{Figure: graphview.FigureNetwork, Graph: graph})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compositeID string
+	for _, edge := range projection.Edges {
+		if edge.DeclarationCount == 2 {
+			compositeID = edge.ID
+		}
+	}
+	if compositeID == "" {
+		t.Fatal("the fixture's composite edge is not shown with a declaration count")
+	}
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection, Layout: "grid",
+		Bounds: graphview.Bounds{Width: 300, Height: 200, Padding: 20},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := graphedit.Open(projection, placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := session.Propose(graphedit.Intent{Operation: graphedit.SemanticRemoveEdge, Origin: compositeID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proposal.Blocked != "composite-edge-represents-several-declarations" {
+		t.Fatalf("blocked = %q, want the composite refusal", proposal.Blocked)
+	}
+	if len(proposal.Changes) != 0 {
+		t.Fatalf("changes = %+v, want none", proposal.Changes)
+	}
+	// The refusal does not touch the session: the projection and the undo
+	// stack stay as they were, and a single-declaration edge is still
+	// proposable.
+	single := session.Projection.Edges[0]
+	if single.DeclarationCount == 2 {
+		single = session.Projection.Edges[1]
+	}
+	ok, err := session.Propose(graphedit.Intent{Operation: graphedit.SemanticRemoveEdge, Origin: single.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok.Blocked != "" || len(ok.Changes) != 1 {
+		t.Fatalf("a single-declaration edge must stay proposable: blocked=%q changes=%d", ok.Blocked, len(ok.Changes))
+	}
+}
+
 func TestStalenessRefusesProposalsButNotLayout(t *testing.T) {
 	session := openSession(t)
 	// A projection of a different graph is stale.

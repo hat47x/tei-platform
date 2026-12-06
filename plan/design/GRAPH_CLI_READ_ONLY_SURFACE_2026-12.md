@@ -87,8 +87,8 @@ CLI にコマンドを一つ足すと、複数の契約面が同時に動く。�
 | 面 | 変更 |
 | --- | --- |
 | `cmd/tei/cli_commands.go` | `acceptedCommands` に `graph` を追加 |
-| `cmd/tei/main.go` | フラグ定義（`-figure`／`-layout`／`-width`／`-height`／`-padding`／`-graph-op`／`-from`／`-to`／`-direction`／`-depth`／`-max-depth`／`-max-paths`）と、汎用の封筒分岐より前でのディスパッチ |
-| `cmd/tei/cli_graph.go` | コマンド本体（投影と4演算） |
+| `cmd/tei/main.go` | フラグ定義（`-figure`／`-layout`／`-width`／`-height`／`-padding`／`-graph-op`／`-from`／`-to`／`-direction`／`-depth`（set-aware。名指されたかを運ぶ）／`-max-depth`／`-max-paths`／`-nodes`）と、汎用の封筒分岐より前でのディスパッチ |
+| `cmd/tei/cli_graph.go` | コマンド本体（投影と5演算。`induced` は `graphNodeList` で `-nodes` を受ける） |
 | `cmd/tei/cli_contract.go` | `tei.cli.graph/v0` のカタログ行 |
 | `cmd/tei/cli_flag_contract.go` | 許可フラグ・位置引数なし・1値フラグの3表 |
 | `plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md` | 契約表の1行 |
@@ -105,18 +105,18 @@ CLI にコマンドを一つ足すと、複数の契約面が同時に動く。�
   - `-layout` 無しでは `placement` を返さないこと。
   - `-layout` 有りでは点がノード数と一致し、キャンバス内にあり、`bounds` が要求値であり、**投影指紋が変わらない**こと。
   - 5 図法すべてが到達可能で、`losses` を常に持つこと。
-  - 4 演算すべてが実 Workspace で動き、`degrees` が全ノードの次数を qualified key つきで返し、`neighborhood` が誘導部分グラフ（両端点が表示ノード）を返し、`reachable` が循環を名指し、`paths` が反復なしで `truncated` を正しく立てること。
-  - 7 通りの引数エラーが終了コード 2・`INVALID_ARGUMENT` で返ること（workspace 無し、figure 無し、未知図法、キャンバス無しの layout、負の padding、位置引数、未知 layout）に加え、演算側の 7 通り（未知演算、root 無し、target 無し、limits 無し、負の depth、未知 direction、存在しない subject）。
+  - 5 演算すべてが実 Workspace で動き、`degrees` が全ノードの次数を qualified key つきで返し、`neighborhood` が誘導部分グラフ（両端点が表示ノード）を返し、`reachable` が循環を名指し、`paths` が反復なしで `truncated` を正しく立てること。`induced` は名指した集合を正しく選び、echo に方向やウォークの根を書かず、`omittedEdges` と `boundary` を返すこと（`TestGraphInducedSelectsExactlyTheNamedSubjects`・`TestGraphInducedRejectsWalkSelectors`・`TestGraphInducedHandlesNodeListEdges`）。
+  - 7 通りの引数エラーが終了コード 2・`INVALID_ARGUMENT` で返ること（workspace 無し、figure 無し、未知図法、キャンバス無しの layout、負の padding、位置引数、未知 layout）に加え、演算側の 7 通り（未知演算、root 無し、target 無し、limits 無し、負の depth、未知 direction、存在しない subject）と induced 独自の 5 通り（direction、from、to、明示 depth、nodes 無し）。
   - `FigureNames` と `GraphOperations` が閉じた集合と一致し、宣言した演算がすべて実際に走ること。
-- 実測（`reference/workspace`）：5 図法すべてが 81 ノードを表示し、辺と Loss が表のとおり。4 演算も上記のとおり動く。
+- 実測（`reference/workspace`）：5 図法すべてが 81 ノードを表示し、辺と Loss が表のとおり。5 演算も上記のとおり動く（`induced` の実測は §5.3 に記載）。
 - `go test -count=1 ./cmd/tei`（契約・発見・ヘルプの既存試験を含む）：`decide`／`decisions` の 2 件を除いて成功。この 2 件は **main の未改変 worktree でも同じく落ちる**ことを確認済み（別セッションの作業中、`jsonContract: "plain"` が未対応）。
 - **未確認**：Studio、実ブラウザ、実運用Workspace、複数 scope の Workspace、巨大グラフでの時間・サイズ。
 
 ## 5. 次に決めること
 
-1. **`-scope`。** 現状は固定値。`trace` と同じ既定に寄せるか、明示必須にするか。固定のままなら、別 scope の Workspace で誤解を招かないよう §2.3 のエラー文をさらに具体化する。
-2. **subject の kind 指定。** 同じ ID を複数の kind が宣言している場合は今は拒否する。`-subject-kind` を足して選べるようにするかは未決。
-3. **選択の指定の残り。** 明示ノード集合（`Induced`）は Go パッケージにあり、CLI には出していない。
+1. **`-scope`。** ~~現状は固定値。`trace` と同じ既定に寄せるか、明示必須にするか。固定のままなら、別 scope の Workspace で誤解を招かないよう §2.3 のエラー文をさらに具体化する。~~ **公開した（2026-12-06）。** `tei graph -scope <scope>` を足した。**既定は指定なしで `reference-observation`**（trace が文書化している同じ値）であり、明示必須にはしなかった——初回の図の確認で旗を強制すると、scope が文脈のラベルであることを知らない利用者が止まる。代わりに**応答が `result.scope` を必ず返す**ので、鍵の `scope` 欄を既定と読み違える余地がない。scope は鍵の同一性の一部（`modelref.Key` の欄）であり、派生索引そのものには影響しない（`derivedbridge.FromIndex` は同じ索引を任意の scope で投影する）ため、**別の scope を名指した読み取りは同じ内容を別の鍵で返す**。これは trace の `-scope` の文書化された意味（「関係図を作る際の文脈を識別する値。作業領域名や所属名前空間、受理の状態、認可の範囲を証明しない」）と同じである。`-scope` は Source Index 系コマンドと同じ共有旗を再利用する（共有 FlagSet は同名の二度登録を panic させる）。投影と演算の**両方**が scope を echo し、`WorkspaceGraph`（既定 scope の旧入口）は `WorkspaceGraphWithScope(root, "")` へ寄せた。**実測（`reference/workspace`、2026-12-06）**：旗なしは `scope: reference-observation`、`-scope reference-observation` は同じ指紋、`-scope some-other-scope` は同じ構造を `some-other-scope` の鍵で返す（`ok=true`。空のグラフでもエラーにしない——scope は文脈のラベルであり、内容は変わらないため）。
+2. **subject の kind 指定。** ~~同じ ID を複数の kind が宣言している場合は今は拒否する。`-subject-kind` を足して選べるようにするかは未決。~~ **公開した（2026-12-06）。** `tei graph -subject-kind <kind>` を足した。語彙は `trace` と同じ `operations.TraceSubjectKinds`（投影自身の kind 集合であり、2枚目の写しを作らない）。**曖昧な ID に対して名指された kind を1つ選び、名指されなかった種類の宣言は拒否する**——kind が宣言と一致しなければ `SUBJECT_NOT_FOUND`（終了コード2）で、黙って別の subject を辿らない。未知の kind は Workspace を読む前に `INVALID_ARGUMENT`。kind を名指しても ID を名指さない要求も `INVALID_ARGUMENT`（解決の対象が無い）。共有 FlagSet のため `-subject-kind` は trace と同じ登録を再利用し（同じ名前の二度登録は panic する）、graph は読み取り時に解決へ渡すだけである。**実測（`reference/workspace`、2026-12-06）**：`order_entry.recent_orders` は `application-pattern` と `query` の両方で宣言され（`repair_intake` も `application` と `semantic`）、kind 無しは `SUBJECT_AMBIGUOUS`、`-subject-kind query` は query の1ノードへ解決、`sales.order -subject-kind query` は「semantic-data として宣言されており query ではない」で拒否、`not-a-kind` は読込み前の `INVALID_ARGUMENT`。
+3. **選択の指定の残り。** ~~明示ノード集合（`Induced`）は Go パッケージにあり、CLI には出していない。~~ **公開した（2026-12-06）。** `tei graph -graph-op induced -nodes <id[,id...]>` として出した。反復もカンマ区切りも受理し、空の項は `INVALID_ARGUMENT` で拒む。各 ID は他の演算の `-from`／`-to` と同じ解決（未知 ID・曖昧 ID は `INVALID_ARGUMENT`、Workspace を読む前に）。**選択は名指した集合そのものであり、方向でも深さでもない**ため、`-direction`・`-from`・`-to`・明示した `-depth` は拒否する（`-depth` は neighborhood の旗で advertised default が 1 であり、flag パッケージは省略と既定を区別しないため、`setStringFlag` の形で「名指されたか」を運び、**明示されたときだけ**「induced は深さを取らない」と答える）。応答は `result.nodes` に呼出し側が名指した ID を**与えた順**で echo し、`result.result` は `modelref.Subgraph`（選択ノード、両端が選択内の辺、`omittedEdges`、`boundary`）。`direction` は echo しない——`Induced` が返す Subgraph の `direction: "both"` は移動の向きではなく membership による構成の結果であり、echo すると「方向で絞った」と読まれる。**実測（`reference/workspace`、2026-12-06）**：`-nodes "sales.order.customer,sales.order"` は選択ノード 2・辺 0（この2つは直接の辺を持たない）・`omittedEdges` 14・`boundary` 2。重複した名指し（`sales.order` を2回）は1ノードへ畳む。未知 ID は `INVALID_ARGUMENT`。
 4. **編集の面。** `graph -edit` として公開済み。`-placement`（配置文書）と、`-layout-ops`（配置の操作列）または `-intent`（意味の提案）のファイルパスを取る。**提案は `sourceWrites: []`・`accepted: false` のまま JSON 境界を越え、受理フローへは届かない。** 受理フローとの接続は未実施。
 5. **Studio 接続。** `result.placement` を `reference/tei-studio-graph` の入力へ写す変換は未接続。
 
