@@ -119,6 +119,11 @@ test("the reference Workspace is projected from the real CLI without being modif
   // workspace-wide test below, which is where two Applications both appear.
   assert.deepEqual(reference.applications, ["order_entry"]);
   assert.deepEqual(reference.clears, ["order_entry/order_entry.customer_reference"]);
+  // A filtered report ranks within the filter, and its basis must say so: the
+  // same declaration reaches two entries workspace-wide, so a filtered rank of
+  // 1 with one clear must not read as the workspace-wide reach.
+  assert.match(reference.basis, /cover application order_entry only/);
+  assert.match(reference.basis, /may reach more entries in other applications/);
 
   // `usable` is a derivation reading, never an execution permission.
   assert.ok(projected.authorityLimits.includes("composition-status-is-not-execution-authority"));
