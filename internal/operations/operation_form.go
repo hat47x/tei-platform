@@ -29,6 +29,12 @@ type OperationForm struct {
 	Actions       []FormAction     `json:"actions,omitempty"`
 	Messages      []FormMessage    `json:"messages,omitempty"`
 	BusinessKey   []core.LocalName `json:"businessKey,omitempty"`
+	// Binding is the capability that executes this operation, when the
+	// workspace declares one. It is carried unchanged from the contract so a
+	// screen can tell a write it may offer to run from one with no executor.
+	// The form itself stays a read projection: the binding says who WOULD run,
+	// not that running is authorised.
+	Binding string `json:"binding,omitempty"`
 	// UpdateScope is carried unchanged from the contract so a screen cannot
 	// present an editable form for an update whose scope was never derived.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
@@ -97,6 +103,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 		Kind:          contract.Kind,
 		Target:        contract.Target,
 		BusinessKey:   keyNames,
+		Binding:       contract.Binding,
 		UpdateScope:   contract.UpdateScope,
 		DetailSet:     contract.DetailSet,
 		AuthorityLimits: []string{
