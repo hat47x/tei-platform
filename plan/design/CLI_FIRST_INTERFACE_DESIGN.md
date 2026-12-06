@@ -314,3 +314,15 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 生成アプリは HTTP の本文で1レコードずつ受け取る。両者を繋ぐのは別の変更で
 ある。また、実Chromeでの表示はこの実測に含まない。
 
+**実Chromeの確認が塞がっている理由（2026-12-07、実測）。** 第一Web Target は
+`TEI_WEB_READ_PG_DSN` を設定して起動すると、閲覧を公開する前に
+`SOURCE_ACCEPTANCE_READER_REQUIRED` で止まる。これは**設計された境界**で
+あり、欠陥ではない: Web が現在の Source を読者（署名済みの受理）で確かめ
+なければ、画面は公開されない。`tei` のコマンド一覧にも Source を受理する
+ものは無く、受理は Owner と Host の行為である。
+
+したがって「CLIだけで実Chromeまで」は、**CLI の側に足りないのではなく、
+受理の行為が CLI の権限でないこと**で止まる。CLI だけで回せる範囲は、
+計画・移行・読取り（`view` の JSON／HTML 投影）までである。実Chromeで
+規則の答えを見る経路は、Host が受理 Reader を差し込む既存の手順
+（`tools/reference-first-web-target` の `-host-acceptance-store`）で通す。
