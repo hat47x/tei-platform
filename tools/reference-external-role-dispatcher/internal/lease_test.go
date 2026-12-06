@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -433,5 +434,48 @@ func TestAsyncCommandUsesTheAcceptedFlags(t *testing.T) {
 			t.Fatalf("%s: the task is not the last positional argument: %v",
 				harness, cmd.Args)
 		}
+	}
+}
+
+// EscalateClaim must hand an ACTIVE claim to the diagnostician in one
+// transaction, and refuse when nothing is actively claimed.
+//
+// The Release-then-Claim pair it replaced left a moment where a concurrent
+// claimer could take the issue between the two calls (flagged in #7184's
+// NOT RUN). The atomic rewrite leaves no released row to race through.
+func TestEscalateClaimRewritesAnActiveClaim(t *testing.T) {
+	store, _, cleanup := setupLeaseStore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	if _, err := store.ClaimIssue(ctx, 77, "implementer", "worker", "dsh", "", 10*time.Minute); err != nil {
+		t.Fatalf("ClaimIssue: %v", err)
+	}
+
+	got, err := store.EscalateClaim(ctx, 77, "diagnostician", "doctor", "dsh", 10*time.Minute)
+	if err != nil {
+		t.Fatalf("EscalateClaim on an active claim: %v", err)
+	}
+	if got.Role != "diagnostician" || got.ModelID != "doctor" {
+		t.Fatalf("escalated claim = %s/%s, want diagnostician/doctor", got.Role, got.ModelID)
+	}
+	after, err := store.GetClaim(ctx, 77)
+	if err != nil {
+		t.Fatalf("GetClaim: %v", err)
+	}
+	if after.State != "working" {
+		t.Fatalf("state after escalation = %q, want working", after.State)
+	}
+	if after.Role != "diagnostician" {
+		t.Fatalf("stored role = %q, want diagnostician", after.Role)
+	}
+
+	// EscalateClaim refuses when nothing is actively claimed: Release the
+	// claim first, then the rewrite must fail instead of resurrecting it.
+	if err := store.Release(ctx, 77); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if _, err := store.EscalateClaim(ctx, 77, "diagnostician", "doctor", "dsh", 10*time.Minute); !errors.Is(err, ErrAlreadyClaimed) {
+		t.Fatalf("EscalateClaim without an active claim: err = %v, want ErrAlreadyClaimed", err)
 	}
 }
