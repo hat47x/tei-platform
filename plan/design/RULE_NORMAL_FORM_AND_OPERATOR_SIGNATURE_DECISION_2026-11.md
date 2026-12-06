@@ -890,6 +890,31 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **要件／条件**：実DB（SQLite/PostgreSQL）を要するもの（reader・製品）と合成で足りるもの（validationeval・構文）を上記で分離する。independent expected は実装とは別に手で決める。
 
+**実施状況（2026-12-06 実測）**：`covers some` は `cmd/tei/covers_some_partial_real_db_test.go`、`LIMIT` は `cmd/tei/limit_partial_real_db_test.go` が実PostgreSQLの行で確かめる。両方とも、反例を読んだ側は `not-satisfied` で確定し、読まなかった側は `undecided: relation-partially-read` になることを、seed の行から手で決めた期待で固定した。
+
+`LIMIT` 側には**行数と coverage が別である**ことを示す対を置いた。`LIMIT 2` が表の2行をたまたま全部返しても coverage は partial のままであり、行数だけを数える試験なら complete と誤る。同時に返った2行が重なるので規則は `not-satisfied` で確定する——partial でも見た反例は確定させる。
+
+`driver.Resolver.QualifyHeaderDetailCoverage` が `partial(...)` を返す箇所は17ある。その一つであるSQL形状の検査を複数の問い合わせで試しているため、表の例の数と実装の分岐数は異なる。
+
+| 理由 | 実DBの行で観測した試験 |
+| --- | --- |
+| `covers some` | `cmd/tei/covers_some_partial_real_db_test.go` |
+| `LIMIT` | `cmd/tei/limit_partial_real_db_test.go` |
+| `OFFSET` | `cmd/tei/query_shape_partial_real_db_test.go` |
+| `FETCH` | 同上 |
+| `UNION` | 同上 |
+| `DISTINCT` | 同上 |
+| 同じ列を2度比較 | 同上 |
+| `OR` で条件を広げる | 同上 |
+| `GROUP BY` | 同上 |
+| `HAVING` | 同上 |
+
+`UNION` の試験では二つの `SELECT` の列を揃え、PostgreSQLが返した二行で `partial` と規則の `not-satisfied` を確認する。`UNION ALL` は同じキーを重ねて返すため、`cmd/tei/union_all_order_probe_test.go` ではCLIが重複キーを報告して失敗することを確認する。
+
+**2文目（`; DELETE ...` 等）は実DBで観測できない。** 合成試験は `head + "; DELETE FROM public.order_lines"` を partial の例に挙げるが、実DBで流すと PostgreSQL ドライバが複文を受け付けず `VIEW_EXECUTION_FAILED` になる（実測）。**形状の判定に到達する前に実行が止まる**ため、「形が partial と判定される」ことを実DBの行で観測できない。破壊的な `DELETE` を使わない `; SELECT 1` でも同じ結果だった——拒否は文の内容ではなく複文であること自体による。この理由は**合成試験でしか確かめられない**ままである。
+
+SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
