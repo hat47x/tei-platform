@@ -284,6 +284,58 @@ roster.read.school.class / natural-language
 
 **起動時索引（§6.3）の各項目も対応表を運ぶ。** 索引から起動した呼び手が、値をCLIへ渡す名前を知るためにもう一度チャネルを導出し直さずに済む。
 
+## 7.2 五つの入口が同じ契約から導かれることの実測
+
+「共通化」は、五つの入口が**同じ操作集合を知り、制約の分だけ違う**ことで確かめる。参照Workspace（`reference/model-driven-pattern`、application `roster`、導出25操作）で測った。
+
+| チャネル | 駆動 | 拒否 | 駆動する種別 |
+| --- | --- | --- | --- |
+| `gui-form` | **25** | 0 | list 6・read 6・create 6・update 6・save_collection 1 |
+| `cli` | 15 | 10 | list 6・read 6・create 1・update 1・save_collection 1 |
+| `http-api` | 15 | 10 | 同上 |
+| `natural-language` | 15 | 10 | 同上 |
+| `voice` | 14 | 11 | save_collection が外れる |
+
+**読み方。**
+
+- `gui-form` は0件拒否する。**表示は実行の主張ではない**ので、まだ実行できない操作の入力材料も出せる。
+- 実行を伴う3チャネル（`cli`・`http-api`・`natural-language`）は**完全に一致**する。片方だけが制約を名乗る状態は、実装の不足か過剰拒否である。
+- `voice` は1件少ない。`save_collection` が明細集合とダイジェストを要求し、音声では渡せないため（§6）。
+- 拒否10件はすべて**束縛能力の無い書込み**（create/update）。理由に「この書込みを束縛する能力が宣言されていない」と書く。
+
+### 実装で見つけた過剰拒否
+
+当初の`cli`は「能力が無ければ実行できない」と判定し、**25操作中3しか駆動できない**と報告していた。しかし実測すると:
+
+```console
+$ tei view -pattern roster.class_roster -format json
+{"ok":true, "result":{...}}          ← 能力なしで応答する
+```
+
+**読み取りは能力を必要としない。** pattern や Database Contract Query を直接解決するからである。能力が要るのは書込みだけ。この誤りを直した結果、`cli`は3→15になり、他2チャネルと一致した。
+
+**この種の過剰拒否は、入口の実装ではなく導出の誤りである。** 導出が「実行できない」と言えば、入口は正しく従ってしまう。だから整合を測る試験を置く（§9）。
+
+## 7.3 型定義も一つの読み方にそろえる
+
+**宣言された型（`type AttemptCount from std.integer` など、primitiveへの別名）は、入口ごとに解決の仕方が違った。** これは実測で見つけた共通化の欠落である。
+
+`operation-api` は別名連鎖を primitive まで辿って JSON Schema を出す（`internal/operations/operation_api.go` の `primitiveOf`）。一方、画面の control と音声の綴り検査は**宣言された型をそのまま** switch していた。その結果、`std.integer` の別名である `customer.attempt_count` は:
+
+| 入口 | 別名を見たときの読み |
+| --- | --- |
+| `operation-api` | `integer`（別名連鎖を解決済み） |
+| `operation-form`（画面） | `text`（フリーテキスト入力） |
+| 音声の値束縛 | 検査なし（`"forty"` が受理される） |
+
+同じ型定義から、入口ごとに異なる意味ができていた。**これは「入口ごとに別の意味ができる」の型版である。**
+
+だから、解決を一箇所にそろえる。`controlFor` と `dialogueSlotFor` は、`operation-api` が使うのと同じ `primitiveOf` で宣言型を primitive まで解決してから読む。別名であっても、画面は number 入力を出し、音声は数値の綴りを検査し、APIは integer を出す。**逆に、宣言された型そのもの（`DialogueSlot.Type`・`FormField.Type`）は別名のまま残す。** 別名はWorkspaceが書いた業務上の意味であり、入口がそれを primitive に読み替えるのは追加の読みであって、意味の置き換えではない。
+
+未解決の型は「証拠でない」として扱う。既存の規則（未知の型に文法を発明して拒否しない）を変えない。未解決のときは画面も text を出し、音声も検査しない。
+
+受入は `TestEveryChannelReadsTheSameTypeDefinition`（`internal/operations/probe_type_shape_test.go`）。宣言型が `std.integer` の別名である属性について、画面のcontrolが `number` になり、音声が `forty` を拒否して `3` を受理することを、3入口を同じWorldから導出して確かめる。`TestTheDeclaredTypeStaysTheDeclaredType` は��解決が**別名を置き換えない**ことを固定する（置き換えるとWorkspaceの語彙が消える）。
+
 ## 8. 防ぐ失敗
 
 | 失敗 | この設計での扱い |
@@ -297,36 +349,46 @@ roster.read.school.class / natural-language
 
 ## 9. 参照実装と試験
 
-`internal/operations/dialogue_channel.go`（チャネル導出）、`internal/operations/dialogue_turn.go`（ターン計画・値の束縛）、`cmd/tei/cli_operation_dialogue.go`（`tei operation-dialogue -workspace <root> -application <id> -operation <id> [-dialogue-channel <channel>] [-dialogue-format json|text] [-out <file>]`）。
+`internal/operations/dialogue_channel.go`（チャネル導出）、`internal/operations/dialogue_turn.go`（ターン計画・値の束縛）、`internal/operations/dialogue_session.go`（会話の状態）、`internal/operations/dialogue_index.go`（起動時索引）、`cmd/tei/cli_operation_dialogue*.go`（`tei operation-dialogue` / `-index` / `-session`）、`tools/reference-dialogue-ui`（自然言語入口の参照実装）。
 
 | 試験 | 固定する内容 |
 | --- | --- |
 | `TestDialogueChannelIsAConsumerOfTheContract` | スキーマ版・effect・スロット名と必須/キー・促し文・確定結果・authorityLimitsが契約の消費者であること |
-| `TestDialogueChannelNamesTheSameThingOnEveryChannel` | 5つの入口の固定順、CLI名に操作ID、API名が操作ID、自然言語と音声が`derived` |
+| `TestDialogueChannelNamesTheSameThingOnEveryChannel` | 5つの入口の固定順、CLI名に能力ID、API名が操作ID、自然言語と音声が`derived` |
 | `TestDialogueChannelNamesAnUnboundWriteAsAGap` | 束縛能力の無い書込みで、実行を伴う四入口が`unsupported`と理由を返し、`gui-form`は`derived`のままであること |
+| `TestTheCLIProjectionDoesNotRequireACapabilityForARead` | **読み取りは能力なしで`derived`**（`tei view`はpatternを直接解決する）、束縛の無い書込みは`unsupported`のままであること |
+| `TestDialogueChannelCarriesTheCapabilityParameterNames` / `...OmitsTheParameterMapWhenNamesAgree` | 名前が食い違う組だけを対応表に載せ、一致する組は省くこと |
 | `TestDialogueChannelStatesAVoiceGapForADetailSet` | 明細集合を持つ一括保存で、音声が`unsupported`、自然言語が`deferredSlots`に明細を挙げること |
-| `TestDialogueChannelIsDeterministic` | 同じWorldから2回導出して等しいこと |
-| `TestDialogueChannelRejectsAnUnknownOperation` | 導出されない操作IDを空の答えにせずエラーにすること |
-| `TestDialogueTurnPlanAsksOneSlotPerTurn` | 1ターン1スロット、チャネルの順、確認の後に報告、実行ターンが無いこと |
+| `TestDialogueChannelIsDeterministic` / `...RejectsAnUnknownOperation` | 決定性と、未知の操作を空の答えにしないこと |
+| `TestEveryChannelDerivesFromTheSameContract` | **5入口が同じ操作集合を知り、実行3チャネルが完全一致し、voiceが真部分集合であること**（§7.2の実測値を期待として置く） |
+| `TestTheExecutingChannelsRefuseExactlyTheUnboundWrites` | 実行チャネルの拒否が束縛能力の無い書込みだけであり、駆動する書込みは必ず束縛を持つこと |
+| `TestDialogueTurnPlanAsksOneSlotPerTurn` / `...HasNoConfirmForASlotlessOperation` | 1ターン1スロット、確認の後に報告、実行ターンが無いこと。スロットの無い`list`は確認ターンも持たないこと |
 | `TestDialogueTurnPlanRefusesAnUnsupportedChannel` / `...RefusesAnUnknownChannel` | 送れないチャネルに計画を作らないこと |
 | `TestNextDialogueTurnRefusesAnUnknownSlot` / `...MovesToConfirmWhenEverySlotIsFilled` | 尋ねていない答え・二重回答を拒否し、全スロット充足後に確認へ移ること |
-| `TestBuildDialogueBindingRefusesAValueItCannotBind` | 画面供給・読み取り専用・必須空値・未知スロットの拒否と、理由が名指しされていること |
-| `TestBuildDialogueBindingChecksTheDeclaredPrimitiveType` | 整数・小数・真偽の綴り検査、未知型を拒否しないこと、任意スロットの空値を受理すること |
-| `TestDialogueTurnPlanConfirmsAReadAsAQuestion` | 読み取りの確認文が「実行します」にならないこと |
-| `TestDialogueTurnPlanIsDeterministic` | 同じWorldから2回導出して等しいこと |
-| `TestOperationDialogueCommandRequiresItsSelectors` / `...RefusesAnUnknownFormat` | 引数の拒否 |
-| `TestOperationDialogueTextNamesSlotsAndChannels` / `TestRenderDialogueTurnPlanTextNamesEachTurn` | テキスト表示がスロット・ターン・入口を名指すこと |
+| `TestBuildDialogueBindingRefusesAValueItCannotBind` / `...ChecksTheDeclaredPrimitiveType` | 画面供給・読み取り専用・必須空値・値集合外・型の綴り不一致の拒否と理由、未知型を拒否しないこと |
+| `TestDialogueTurnPlanConfirmsAReadAsAQuestion` / `...IsDeterministic` | 読み取りの確認文が「実行します」にならないこと、決定性 |
+| `TestDialogueSession*`（7件） | 拒否値を保持しない・二重回答を拒否・部分集合で入力を返さない・対応表を適用すること・スロット無しは開始直後に完了 |
+| `TestDialogueIndex*`（7件） | 起動時に何が言えるか、対象レベルの曖昧さ、言えない操作の保持、句の一意性、対応表の運搬 |
+| `tools/reference-dialogue-ui` の4件 | 導出が公開した全句がその句を公開した操作へ一致すること、未知の句を代案つきで拒否すること、チャネルごとの句が別であり混ざらないこと |
 
 **参照Workspaceでの観測（合成ではない）。** `reference/model-driven-pattern/workspace`の`roster`に対して実CLIを実行し、次を確認した。
 
 - `roster.save_collection.school.course`: `detail-set`と`detail-digest`を持つため`voice: unsupported`（理由に両スロット名）・`natural-language: derived`（`deferredSlots`に両スロット）・`gui-form`/`cli`/`http-api: derived`
 - `roster.create.school.class`: 束縛能力が無いため実行を伴う四入口が`unsupported`、`voice`は確定結果の宣言が無いことも理由
 - `roster.read.school.class -dialogue-channel natural-language`: スロット1件のask、続いて読み取りの確認ターン。書込みの「実行します」は出ない
+- `roster.list.school.class`: スロットが無いのでターンも確認も持たない
 - `roster.save_collection.school.course -dialogue-channel voice`: `channel "voice" cannot drive ...; use the screen for those slots` で停止し、計画を作らない
+- 5チャネルの駆動数: `gui-form` 25・`cli`/`http-api`/`natural-language` 15・`voice` 14（§7.2）
+
+**参照実装での観測。** `tools/reference-dialogue-ui` を実Workspaceに対して動かし、次を確認した。
+
+- 索引の句を言うと、会話が始まり、スロットを尋ね、答えを受けて、既存経路の入力を表示する
+- 知らない句は代案つきで拒否する
+- 音声チャネルでは `save_collection` が**自動的に**出ない（参照実装はこれをコーディングしていない）
 
 **これは実PostgreSQL・実音声・実HTTPを経由した観測ではない。**
 
-これらは**合成のWorld**に対する局所試験である。実PostgreSQL・実音声・実NLU・実画面での一致は、この文書の成果ではない。
+これらは**合成のWorld**または**参照Workspaceの実CLI**に対する局所試験である。実PostgreSQL・実音声・実NLU・実画面での一致は、この文書の成果ではない。
 
 ## 10. 効果仮説と撤回条件
 
