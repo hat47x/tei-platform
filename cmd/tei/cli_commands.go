@@ -22,6 +22,7 @@ var acceptedCommands = []string{
 	"business-procedure",
 	"commands",
 	"consumer-impact",
+	"data-linkage",
 	"database-compatibility",
 	"database-reconcile",
 	"db-introspect",
@@ -43,6 +44,7 @@ var acceptedCommands = []string{
 	"deployment-status",
 	"external-candidates",
 	"external-contract",
+	"external-utilization",
 	"event-envelope",
 	"desired-schema",
 	"graph",
@@ -369,12 +371,29 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
 			return out.String()
 		}
+		if command == "external-utilization" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -document string\n    \tpath to the external API document; it is read, never fetched\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates what consuming one imported external operation would require: the method and\npath the document declares, and on top of that a base URL, a credential, a transport,\na timeout, a retry rule and an idempotency key that no declaration states. Each gap\nis reported as not-derived with the reason it is missing.\nA blocking gap (base URL, credential) means the fragment can never be called; the\nother four make a call unspecified rather than impossible.\nNothing here builds a request, contacts a host or reads a credential.\n")
+			return out.String()
+		}
 		if command == "external-contract" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
 			fmt.Fprintf(&out, "  -document string\n    \tpath to the external API document; it is read, never fetched\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
 			fmt.Fprintf(&out, "\nreads one external OpenAPI document and states what it declares: each path/method\npair, its path/query/header parameters, its request and response schemas by status\ncode, and the security schemes it names. What the reader could not map is listed\nwith a reason rather than dropped.\nReading a document is NOT accepting it: a parsed schema is not Accepted Meaning, a\ndeclared endpoint is not a currently callable Provider, and nothing here fetches,\nauthenticates or sends a request.\n")
+			return out.String()
+		}
+		if command == "data-linkage" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
 			return out.String()
 		}
 		if command == "external-candidates" {
