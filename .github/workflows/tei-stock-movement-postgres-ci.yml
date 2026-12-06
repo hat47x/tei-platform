@@ -161,8 +161,8 @@ jobs:
           # Every subtest must be present by name: a test whose cases were
           # removed would still exit 0.
           for name in \
-            a_positive_count_is_recorded \
-            a_count_of_zero_is_recorded_\(an_empty_shelf_is_a_fact\) \
+            a_positive_count_is_recorded_and_adjusts_the_on_hand \
+            a_count_of_zero_adjusts_the_on_hand_to_zero \
             a_negative_count_is_refused_\(it_is_not_a_measurement\) \
             a_count_of_a_SKU_the_warehouse_does_not_hold_is_refused \
             a_replayed_count_is_not_written_twice
