@@ -10,8 +10,6 @@ import (
 	"testing"
 
 	_ "modernc.org/sqlite"
-
-	"tei/internal/workspace"
 )
 
 // TestDBIntrospectSemanticSourceLoadsAsAWorkspaceSource fixes the claim the
@@ -65,8 +63,10 @@ func TestDBIntrospectSemanticSourceLoadsAsAWorkspaceSource(t *testing.T) {
 		t.Fatalf("the rendered key does not name the declared target attribute:\n%s", rendered)
 	}
 
-	// Load the rendered text as a Workspace: the claim is about the loader, not
-	// about the text.
+	// Validate the rendered text the way the flag's own description names:
+	// `tei validate` has to accept it. The workspace loader alone is not the
+	// contract — the relation-key check that rejected the file lives in the
+	// validation layer, so loading is not enough to show the claim holds.
 	root := t.TempDir()
 	writeWorkspaceFile(t, root, "tei.workspace.yaml",
 		"workspace: introspect_source\nformatVersion: 1\nsources:\n  - semantic\n")
@@ -76,7 +76,12 @@ func TestDBIntrospectSemanticSourceLoadsAsAWorkspaceSource(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "semantic", "projected.tei"), []byte(rendered), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := workspace.Load(root); err != nil {
-		t.Fatalf("the rendered source does not load as a Workspace source:\n%s\n\n%v", rendered, err)
+	var report bytes.Buffer
+	code, err := validateWorkspace(&report, root)
+	if err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("tei validate refused the rendered source (exit %d):\n%s\n\n%s", code, report.String(), rendered)
 	}
 }
