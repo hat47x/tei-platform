@@ -37,7 +37,12 @@ var unreachableExports = map[string]string{
 	// TestDataNotCoveredValues is the same shape for the generator: the package tests
 	// call it, and GenerateTestData carries the same list in its answer.
 	"TestDataNotCoveredValues": "a read accessor for the test-data vocabulary; called by the package tests only",
-	"CRUDConflictStatuses":     "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
+	// LoadRowSet decodes either row set shape without knowing the model. The
+	// commands use DecodeRowSetFile, which also checks the keys against the model,
+	// so this stays as the model-free entry for a caller that has no model yet. The
+	// package tests call it; no product code does.
+	"LoadRowSet":           "a model-free loader kept for callers without a model; called by the package tests only",
+	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
 	// The merge vocabularies are read accessors too: the merge result carries the
 	// values, and a consumer that must branch on them reads the set here. The
 	// package and CLI tests call them; no product code does yet.
