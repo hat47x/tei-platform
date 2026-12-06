@@ -163,26 +163,28 @@ func normalizeRemote(url string) string {
 }
 
 // registeredWorktrees returns the absolute paths the TEI checkout registers as
-// worktrees, excluding the main worktree itself.
+// worktrees, **including the main worktree**.
+//
+// The main worktree has to be listed: this check is run from a worktree, and
+// `git worktree list` states the main worktree first. Excluding it made the
+// repository's own main checkout be classified as a separate clone and
+// reported as a violation from inside every worktree (measured on
+// 2026-12-06: `tei-platform` was reported as a clone while it was the
+// registered main worktree). A check that condemns the canonical checkout
+// cannot be the rule it claims to enforce.
 func registeredWorktrees(repoRoot string) (map[string]bool, error) {
 	out, err := exec.Command("git", "-C", repoRoot, "worktree", "list", "--porcelain").Output()
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list: %w", err)
 	}
-	main := ""
 	paths := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
 		if !strings.HasPrefix(line, "worktree ") {
 			continue
 		}
 		path := strings.TrimPrefix(line, "worktree ")
-		if main == "" {
-			main = path
-			continue
-		}
 		paths[filepath.ToSlash(filepath.Clean(path))] = true
 	}
-	_ = main
 	return paths, nil
 }
 
