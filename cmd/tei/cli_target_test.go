@@ -317,6 +317,83 @@ func TestTargetAtomicallyReplacesThePublishedDirectory(t *testing.T) {
 	}
 }
 
+// Self-build witness: TEI's own shipped reference Workspace declares two
+// positive rules over two numeric types (a decimal and an integer). The
+// command lowers both through the product CLI, builds the application, and
+// the built executable answers for both rules. This is the generator running
+// on TEI's own rules, not on a fixture.
+func TestTargetSelfBuildsTheShippedRulesIntoOneApplication(t *testing.T) {
+	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
+	if _, err := os.Stat(filepath.Join(workspaceRoot, "tei.workspace.yaml")); err != nil {
+		t.Skipf("the reference Workspace is unavailable: %v", err)
+	}
+	outDir := filepath.Join(t.TempDir(), "app")
+	code, envelope := runTarget(t,
+		"-workspace", workspaceRoot,
+		"-out", outDir,
+		"-rule", "sales.order_line.quantity_positive",
+		"-rule", "sales.order_line.line_number_positive",
+		"-module", "example.com/tei-self-build",
+		"-build",
+	)
+	if code != 0 || !envelope.OK {
+		t.Fatalf("the self-build generation failed: code=%d error=%v", code, envelope.Error)
+	}
+	// Both rules were lowered, each with the type its Attribute declares.
+	types := map[string]string{}
+	for _, rule := range envelope.Result.Rules {
+		types[rule.ID] = rule.Type
+	}
+	if types["sales.order_line.quantity_positive"] != "std.decimal" ||
+		types["sales.order_line.line_number_positive"] != "std.integer" {
+		t.Fatalf("the lowered rules do not name their types: %v", types)
+	}
+	if envelope.Result.Closure == nil || len(envelope.Result.Closure.Requirements) != 0 {
+		t.Fatalf("the self-build closure is not standard-library only: %+v", envelope.Result.Closure)
+	}
+	// The closure names both generated rule files among the sources it read.
+	named := map[string]bool{}
+	for _, source := range envelope.Result.Closure.Sources {
+		named[source.Path] = true
+	}
+	if !named["quantity_is_positive.go"] || !named["line_number_is_positive.go"] {
+		t.Fatalf("the closure does not name both rule files: %v", named)
+	}
+
+	binary := filepath.Join(t.TempDir(), "app")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if err := os.WriteFile(binary, []byte{}, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Build the published generation with the module the command named.
+	if err := os.WriteFile(filepath.Join(outDir, "go.mod"), []byte("module example.com/tei-self-build\n\ngo 1.23\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-trimpath", "-o", binary, ".")
+	build.Dir = outDir
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("the self-build application did not build: %v\n%s", err, output)
+	}
+	// One record holds both attributes; the application answers for both rules.
+	recordPath := filepath.Join(t.TempDir(), "record.json")
+	row := `{"sales.order_line.quantity":"5","sales.order_line.line_number":"3"}`
+	if err := os.WriteFile(recordPath, []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command(binary, recordPath)
+	output, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the self-build application did not run: %v\n%s", err, output)
+	}
+	const want = "sales.order_line.line_number_positive:satisfied\nsales.order_line.quantity_positive:satisfied\n"
+	if string(output) != want {
+		t.Fatalf("the self-build application answered %q, want %q", output, want)
+	}
+}
+
 // The command is dispatched by name and explained by -h, like every other
 // command this CLI offers.
 func TestTargetIsDispatchedAndExplained(t *testing.T) {
