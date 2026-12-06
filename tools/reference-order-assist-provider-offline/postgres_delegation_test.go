@@ -244,3 +244,61 @@ func TestPostgresDG07bOpenCaseRefusesAnUnknownApplicant(t *testing.T) {
 		t.Fatalf("an empty applicant must be accepted: %v", err)
 	}
 }
+
+// DG-08: 委任期間は**閉区間**である。初日と末日は有効、その前後は無効。
+//
+// P-WF-01 は末日（2026-10-20）の有効を既に固定している。この試験は四つの
+// 境界を一つの表で固定し、規則が意図的なものであることを、実DBで確かめる。
+// 半開区間（NotAfter ちょうどは失効）は identitylink の時刻精度のための規則
+// であり、日��精度の業務委任には採用しない。境界の扱いを変える判断は
+// #5875 のOwnerにある。
+func TestPostgresDG08DelegationTermIsAClosedIntervalOnFourBoundaries(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.PublishPriceList(h.ctx, 1, basePrices); err != nil {
+		t.Fatal(err)
+	}
+	a := h.terminal("term-a", 2, false)
+	if _, err := a.DownloadMaster(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	d1 := createAndSync(t, h, a, "Q-DG08", 500).Digest
+
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 判断は案件を進める。各境界日付に独立した案件を用意し、それぞれ S2 で
+	// 判断させる。
+	cases := []struct {
+		date string
+		want error
+	}{
+		{date: "2026-10-09", want: ErrDelegationOutOfTerm}, // 前日
+		{date: "2026-10-10", want: nil},                    // 初日
+		{date: "2026-10-20", want: nil},                    // 末日
+		{date: "2026-10-21", want: ErrDelegationOutOfTerm}, // 翌日
+	}
+	for _, tt := range cases {
+		t.Run(tt.date, func(t *testing.T) {
+			caseID := "CASE-DG08-" + tt.date
+			if err := h.server.OpenCase(h.ctx, caseID, "Q-DG08", ""); err != nil {
+				t.Fatal(err)
+			}
+			h.mustDecide(Decision{CaseID: caseID, Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
+			if err := h.server.SetBusinessDate(h.ctx, tt.date); err != nil {
+				t.Fatal(err)
+			}
+			err := h.server.Decide(h.ctx, Decision{CaseID: caseID, Stage: "S2-sales-head", Actor: "deputy-ito", Decision: "approve", IfMatch: d1})
+			if tt.want == nil {
+				if err != nil {
+					t.Fatalf("boundary %s: %v", tt.date, err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("boundary %s: %v", tt.date, err)
+			}
+		})
+	}
+}
