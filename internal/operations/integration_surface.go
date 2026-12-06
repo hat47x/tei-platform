@@ -124,6 +124,7 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 	}
 
 	capabilities := semanticCapabilityIndex(world)
+	declaredData := integrationSurfaceDataIndex(world)
 	appCapabilities := capabilities
 	if applicationFilter != "" {
 		appCapabilities = capabilitiesOfApplication(world, core.CanonicalID(applicationFilter))
@@ -144,6 +145,17 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				Reason:  "unknown-trigger",
 				Detail:  "the rule names capability " + string(rule.OnCapability) + ", which the World does not declare",
 			})
+			// The effect target is checked here too. A rule nobody can attach
+			// still names Data, and a target that does not exist is a defect in
+			// the declaration that fixing the trigger would not remove. Listing
+			// only the trigger would hide it.
+			if _, ok := declaredData[rule.EffectData]; !ok {
+				out.UnattributedRules = append(out.UnattributedRules, IntegrationGap{
+					Subject: string(rule.ID),
+					Reason:  "unknown-effect-data",
+					Detail:  "the rule declares an effect on " + string(rule.EffectData) + ", which the World does not declare as Data",
+				})
+			}
 			continue
 		}
 		connection := IntegrationConnection{
@@ -178,6 +190,17 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				Subject: string(rule.ID),
 				Reason:  "no-via-capability",
 				Detail:  "the rule declares no capability to carry the effect, so nothing is declared to perform it",
+			})
+		}
+		// The effect's Data is resolved the same way the trigger and the
+		// via-capability are. A rule naming Data nobody declares would
+		// otherwise project as a clean connection, which is the silent pass the
+		// other checks exist to prevent.
+		if _, ok := declaredData[rule.EffectData]; !ok {
+			connection.Unresolved = append(connection.Unresolved, IntegrationGap{
+				Subject: string(rule.ID),
+				Reason:  "unknown-effect-data",
+				Detail:  "the rule declares an effect on " + string(rule.EffectData) + ", which the World does not declare as Data",
 			})
 		}
 		out.Connections = append(out.Connections, connection)
@@ -227,6 +250,26 @@ func semanticCapabilityIndex(world ir.World) map[core.CanonicalID]semantic.Capab
 				continue
 			}
 			out[capability.ID] = capability
+		}
+	}
+	return out
+}
+
+// integrationSurfaceDataIndex indexes every declared Data, so an effect rule's
+// target is resolved against the World rather than assumed to exist.
+//
+// The index deliberately holds only Data, not attributes: an effect rule
+// declares an effect on a Data ("create sales.order"), not on one of its
+// attributes, so resolving an attribute here would answer a question the
+// declaration does not ask.
+func integrationSurfaceDataIndex(world ir.World) map[core.CanonicalID]semantic.Data {
+	out := map[core.CanonicalID]semantic.Data{}
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if _, exists := out[data.ID]; exists {
+				continue
+			}
+			out[data.ID] = data
 		}
 	}
 	return out

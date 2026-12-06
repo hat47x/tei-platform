@@ -1,11 +1,11 @@
 -- 公開カタログの一覧。
 --
--- 掲載されている商品だけを、分類で絞って（分類が ALL なら全部）、商品コード順に見せる。
+-- 掲載されている商品だけを、分類で絞って（分類を渡さなければ全部）、商品コード順に見せる。
 -- 注文や在庫の履歴を結合していないので、行の重複（fan-out）は起こらない。
 --
--- 分類に「絞りなし」を表す値として ALL を置いてあるのは、Query の入力に
--- 「省略可」「既定値」の宣言が無く、空文字を渡すと「値が未指定」として
--- 拒否されるためである（この例_README の「確かめていないこと」を参照）。
+-- 分類は省略できる入力（optional）である。渡さなければ NULL が束縛され、
+-- NULL との比較はどの行も選ばないので、`:category IS NULL` が「絞りなし」になる。
+-- 分類の値が NULL の商品は、どのみち比較でも選ばれない。
 SELECT
     product_id,
     code,
@@ -15,5 +15,5 @@ SELECT
     category
 FROM public.products
 WHERE listed
-  AND (category = :category OR :category = 'ALL')
+  AND (category = :category OR :category IS NULL)
 ORDER BY code
