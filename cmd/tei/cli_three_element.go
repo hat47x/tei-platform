@@ -51,6 +51,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	case "test-data":
 		// Candidate rows from the declared attribute types only.
 		return runThreeElementTestData(args[1:], out)
+	case "dev-check":
+		// One command that runs the whole development-support cycle.
+		return runThreeElementDevCheck(args[1:], out)
 	case "diagnose-progress":
 		// Which findings an edit fixed, left and introduced.
 		return runThreeElementDiagnoseProgress(args[1:], out)

@@ -1,0 +1,80 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"io"
+	"strconv"
+	"strings"
+
+	"tei/internal/threeelement"
+)
+
+// runThreeElementDevCheck runs the whole development-support cycle on one model and
+// reports, once, what each step found and what none of them can judge.
+//
+// It exists so a team has one command to run repeatedly rather than four commands
+// and four documents. It is a gate, not a verdict: a clean run means validation
+// found no error and the candidate rows violated no key, and the answer states the
+// five things that leaves unjudged.
+//
+// The row step runs on this command's own generated candidates, so its uniqueness
+// verdict is vacuous. The report records that as "proves nothing" rather than as a
+// pass.
+func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
+	fs := flag.NewFlagSet("three-element dev-check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	modelPath := fs.String("model", "", "path to three-element model JSON")
+	rows := fs.String("rows", "3", "how many candidate rows per Data element to generate and check")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(out, fs, "three-element dev-check")
+			return 0, nil
+		}
+		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+	}
+	if strings.TrimSpace(*modelPath) == "" {
+		return failThreeElement("INVALID_ARGUMENT",
+			"three-element dev-check requires -model", 2, out)
+	}
+	rowCount, err := strconv.Atoi(strings.TrimSpace(*rows))
+	if err != nil {
+		return failThreeElement("INVALID_ARGUMENT",
+			"three-element dev-check -rows must be an integer", 2, out)
+	}
+	model, err := loadThreeElementModel(*modelPath)
+	if err != nil {
+		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+	}
+	report, err := threeelement.RunDevCheck(model, rowCount)
+	if err != nil {
+		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+	}
+
+	described := make([]string, 0, len(report.Steps))
+	for _, step := range report.Steps {
+		line := step.Step + ": " + step.Detail
+		if step.ProvesNothing {
+			line += " (proves nothing)"
+		}
+		if !step.OK {
+			line += " (failed)"
+		}
+		described = append(described, line)
+	}
+	return writeThreeElementResponse(out, threeElementResponse{
+		SchemaVersion: "tei.cli.three-element.dev-check/v0",
+		// The gate ran. `clean` is derived from the steps, and the five limits state
+		// what a clean run does not establish.
+		OK:      true,
+		OKScope: threeelement.OKScopeProjectionProducedOnly,
+		Result: struct {
+			threeelement.DevCheckReport
+			// Described is the same steps as one line each.
+			Described []string `json:"described"`
+		}{
+			DevCheckReport: report,
+			Described:      described,
+		},
+	}, 0)
+}
