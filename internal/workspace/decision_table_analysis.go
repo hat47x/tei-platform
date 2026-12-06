@@ -58,6 +58,9 @@ const (
 	// DecisionUnprovedCode: the analysis cannot decide this table, and says so
 	// rather than reporting agreement.
 	DecisionUnprovedCode = "DECISION_UNPROVED"
+	// DecisionCycleCode: two or more decisions wait for each other. The tables
+	// are readable; what they say is that the chain has no first decision.
+	DecisionCycleCode = "DECISION_CYCLE"
 )
 
 // DecisionFindingKind is what one finding proves.
@@ -77,7 +80,21 @@ const (
 	// conditions that happen to intersect: the author wrote one statement twice,
 	// which is usually a paste left behind rather than a business conflict.
 	DecisionFindingDuplicate DecisionFindingKind = "duplicate"
+	// DecisionFindingCycle: two or more decisions wait for each other. This is
+	// a defect the analysis proves, not a question it cannot decide: the tables
+	// say so. What cannot be decided is the answer of a decision in the ring.
+	DecisionFindingCycle DecisionFindingKind = "cycle"
 )
+
+// DecisionFindingSource is one place the author can act: the file the words
+// are in, and the range of those words.
+//
+// A finding about one table uses Ranges, whose file is the table's. A finding
+// about several tables may point into more than one file, so it uses Sources.
+type DecisionFindingSource struct {
+	Path  string
+	Range sourceindex.Range
+}
 
 // DecisionFinding is one finding about one decision table.
 type DecisionFinding struct {
@@ -97,6 +114,10 @@ type DecisionFinding struct {
 	// reader can attach it to a decision the finding is really about instead of
 	// to whichever decision happens to come first in a list.
 	Decisions []core.CanonicalID
+	// Sources are the places the author can act when the finding is about more
+	// than one table: each is a file and a range in it. A finding about one
+	// table leaves this empty and uses Ranges, whose file is the table's.
+	Sources []DecisionFindingSource
 }
 
 // DecisionWitnessValue is one value of the witness record.

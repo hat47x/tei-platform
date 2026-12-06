@@ -83,6 +83,9 @@ type DecisionDependencyEdge struct {
 	From core.CanonicalID
 	To   core.CanonicalID
 	At   sourceindex.Range
+	// File is the file the order is written in. A ring may span files, so a
+	// reader is sent to the file each word is in rather than to one of them.
+	File string
 }
 
 // BuildDecisionGraph reads the decisions and inputs one Load holds.
@@ -103,7 +106,7 @@ func BuildDecisionGraph(loaded Result) DecisionGraph {
 		}
 		for _, after := range table.After {
 			graph.DecisionEdges = append(graph.DecisionEdges, DecisionDependencyEdge{
-				From: table.Operator, To: after.Operator, At: after.At,
+				From: table.Operator, To: after.Operator, At: after.At, File: table.File,
 			})
 		}
 	}
@@ -325,6 +328,26 @@ func cycleKey(cycle []core.CanonicalID) string {
 	return strings.Join(parts, " -> ")
 }
 
+// cycleSources returns the places the author wrote the order that makes the
+// ring. The cycle is written in edge order, so the word that closes it is the
+// one from the last decision of the ring back to the first.
+func cycleSources(graph DecisionGraph, cycle []core.CanonicalID) []DecisionFindingSource {
+	at := map[string]DecisionDependencyEdge{}
+	for _, edge := range graph.DecisionEdges {
+		at[string(edge.From)+"\x00"+string(edge.To)] = edge
+	}
+	sources := make([]DecisionFindingSource, 0, len(cycle))
+	for i, from := range cycle {
+		to := cycle[(i+1)%len(cycle)]
+		edge, ok := at[string(from)+"\x00"+string(to)]
+		if !ok {
+			continue
+		}
+		sources = append(sources, DecisionFindingSource{Path: edge.File, Range: edge.At})
+	}
+	return sources
+}
+
 // DecisionGraphFindings states what the graph proves about the tables.
 //
 // One finding is proved today: two decisions read an input under the same name
@@ -345,11 +368,14 @@ func DecisionGraphFindings(graph DecisionGraph) []DecisionFinding {
 			decisions = append(decisions, decision)
 		}
 		findings = append(findings, DecisionFinding{
-			Kind: DecisionFindingUnproved,
+			Kind: DecisionFindingCycle,
 			Message: fmt.Sprintf(
 				"the decisions wait for each other: %s; a decision in a cycle cannot be decided from the tables alone",
 				strings.Join(names, " -> ")),
 			Decisions: decisions,
+			// The words the author wrote for the order that makes the ring, so
+			// a reader is sent to them and not to the table as a whole.
+			Sources: cycleSources(graph, cycle),
 		})
 	}
 	kinds := map[string]map[semantic.OperatorInput][]DecisionGraphNode{}
