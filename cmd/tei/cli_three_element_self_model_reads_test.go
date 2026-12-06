@@ -22,6 +22,7 @@ var subcommandResultData = map[string][]string{
 	"check-rows":            {"rowCheckReport", "rowFinding"},
 	"test-data":             {"generatedDataset", "generatedRow"},
 	"diagnose":              {"diagnosisReport", "diagnosis"},
+	"diagnose-progress":     {"diagnosisComparison", "diagnosisProgress"},
 	"validate":              {"validationReport", "notCoveredReason", "diagnosticDeclaration"},
 	"crud":                  {"crudTableRow"},
 	"crud-gaps":             {"crudGapProjection"},
