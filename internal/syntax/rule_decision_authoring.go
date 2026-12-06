@@ -66,6 +66,9 @@ type DecisionHitPolicy = decisiontable.DecisionHitPolicy
 
 const DecisionHitPolicyUnique = decisiontable.DecisionHitPolicyUnique
 
+// DecisionHitPolicyFirst is the first row in table order that applies.
+const DecisionHitPolicyFirst = decisiontable.DecisionHitPolicyFirst
+
 type DecisionCellKind = decisiontable.DecisionCellKind
 
 const (
@@ -319,8 +322,10 @@ func ParseDecisionTable(table MarkdownTable) (DecisionAuthoring, error) {
 	switch DecisionHitPolicy(policyCell.Text) {
 	case DecisionHitPolicyUnique:
 		out.HitPolicy = DecisionHitPolicyUnique
+	case DecisionHitPolicyFirst:
+		out.HitPolicy = DecisionHitPolicyFirst
 	default:
-		return out, cellError(policyCell, fmt.Sprintf("hit policy %q is not one this tei reads; write unique", policyCell.Text))
+		return out, cellError(policyCell, fmt.Sprintf("hit policy %q is not one this tei reads; write unique or first", policyCell.Text))
 	}
 	// The mark may bound the records the decision answers for, after the hit
 	// policy: `within <input> <range>`, and a second `within` for a second

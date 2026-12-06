@@ -129,7 +129,7 @@ type DecisionWitnessValue struct {
 // AnalyzeDecisionTable states what can be proved about one resolved decision
 // table.
 func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
-	if table.HitPolicy != syntax.DecisionHitPolicyUnique {
+	if table.HitPolicy != syntax.DecisionHitPolicyUnique && table.HitPolicy != syntax.DecisionHitPolicyFirst {
 		return []DecisionFinding{{
 			Kind:    DecisionFindingUnproved,
 			Message: fmt.Sprintf("hit policy %q is not one this analysis decides", table.HitPolicy),
@@ -137,6 +137,11 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 		}}
 	}
 
+	// Both policies are analysed. Under `first` an overlap is not a wrong
+	// answer -- the order selects one row -- but it is still reported: two rows
+	// that both apply mean the answer depends on the order, so a reader must be
+	// told which pair competes. The finding says which rows, not that the
+	// answer is unknown.
 	findings := decisionDuplicates(table)
 	findings = append(findings, decisionOverlaps(table)...)
 
