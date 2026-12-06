@@ -81,7 +81,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
 	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
-	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "from", "to", "direction", "depth", "max-depth", "max-paths", "edit", "placement", "layout-ops", "intent"},
+	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "from", "to", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
 	"decide":        {"workspace", "operator", "values", "records", "format"},
@@ -90,7 +90,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"requirements":  {"workspace", "world"},
 	"run-plan": {
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
-		"business-date", "time-zone", "holidays", "output-dsn",
+		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle",
 	},
 	"plugin-lock":         {"workspace", "world", "environment"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
@@ -156,7 +156,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"model document-draft":                   {"section": true},
 	"business-procedure":                     {},
 	"adoption-plan":                          {"observed": true},
-	"graph":                                  {},
+	"graph":                                  {"nodes": true},
 	"run-plan":                               {"input": true},
 }
 
@@ -332,13 +332,14 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 		"workspace": true, "figure": true, "layout": true,
 		"width": true, "height": true, "padding": true,
 		"graph-op": true, "from": true, "to": true, "direction": true,
-		"depth": true, "max-depth": true, "max-paths": true,
+		"depth": true, "max-depth": true, "max-paths": true, "nodes": true,
+		"subject-kind": true, "scope": true, "diagram": true,
 		"edit": true, "placement": true, "layout-ops": true, "intent": true,
 	},
 	"run-plan": {
 		"workspace": true, "run-plan": true, "input": true,
 		"period-states": true, "period-state-file": true, "run-log": true,
-		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true,
+		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true,
 	},
 	"plugin-lock": {"workspace": true, "environment": true},
 	"plugin-resolve": {
