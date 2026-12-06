@@ -594,7 +594,15 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "bigint", Storage: persistence.StorageInt64},
 	{Name: "numeric", Storage: persistence.StorageDecimal},
 	{Name: "decimal", Storage: persistence.StorageDecimal},
-	{Name: "money", Storage: persistence.StorageDecimal},
+	// PostgreSQL's `money` type is NOT `decimal`. Measured on 17.12: a money
+	// column stores 1234.5678 as 1,235 and 0.005 as 0, so it drops the fraction
+	// entirely, and its printed form includes the server's currency symbol and
+	// grouping (lc_monetary decides both). Mapping it to `decimal` made the
+	// projection call a column `std.decimal` whose decimals are gone. The column
+	// still describes an amount, and TEI has no storage type that carries a
+	// money column's own behaviour, so it describes the meaning without naming a
+	// storage.
+	{Name: "money", Describes: StdMoney},
 	// varchar and text are different storage types in the vocabulary, so they
 	// are different rows here. Conflating them made the `std.code` proposal
 	// (`varchar`) unreadable: the projection answered `std.text`.
