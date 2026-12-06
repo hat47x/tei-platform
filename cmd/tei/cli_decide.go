@@ -228,6 +228,16 @@ func writeDecisionPredecessor(out io.Writer, predecessor workspace.DecisionPrede
 			predecessor.Operator, predecessor.Inference.Answer, predecessor.Inference.Row, predecessor.Input)
 		return report, err
 	}
+	if predecessor.Inference.Outcome == workspace.DecisionMatched {
+		if predecessor.Input != "" {
+			_, err := fmt.Fprintf(out, "before: %s answered %s (row %d), could not feed %s\n",
+				predecessor.Operator, predecessor.Inference.Answer, predecessor.Inference.Row, predecessor.Input)
+			return report, err
+		}
+		_, err := fmt.Fprintf(out, "before: %s answered %s (row %d)\n",
+			predecessor.Operator, predecessor.Inference.Answer, predecessor.Inference.Row)
+		return report, err
+	}
 	_, err := fmt.Fprintf(out, "before: %s did not answer (%s)\n",
 		predecessor.Operator, predecessor.Inference.Outcome)
 	return report, err

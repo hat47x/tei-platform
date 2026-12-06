@@ -219,6 +219,24 @@ func TestOrderedDecisionRefusesABindingToAnUnstatedPredecessor(t *testing.T) {
 	}
 }
 
+func TestOrderedDecisionDoesNotReuseCallerValueForAnUnansweredBinding(t *testing.T) {
+	tables := strings.Replace(orderTables, "| 0 ..< 10000 | 1 |", "| 0 ..< 1000 | 1 |", 1)
+	loaded, err := Load(orderWorkspace(t, tables))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := DecisionRecord{"purchase_amount": numberValue(t, "5000"), "band": numberValue(t, "1")}
+	got, err := ApplyOrderedDecision(loaded, "sales.final_rate", record, []DecisionAnswerBinding{
+		{From: "sales.rate", To: "band"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Inference.Outcome != DecisionUndecided || len(got.Inference.Unread) != 1 || got.Inference.Unread[0] != "band" {
+		t.Fatalf("inference = %+v, want undecided with band unread", got.Inference)
+	}
+}
+
 // A chain that comes back to its start supplies no answer, so the decisions in
 // it read the bound input as not fetched and the inference says undecided. The
 // order does not invent a value for a decision that cannot be decided.

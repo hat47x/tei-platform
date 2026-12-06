@@ -122,6 +122,7 @@ func applyOrderedDecision(
 	// The bindings are checked against this decision first, so a caller statement
 	// the table cannot honour is refused before any predecessor is decided.
 	boundTo := map[string]core.CanonicalID{}
+	boundFrom := map[core.CanonicalID]string{}
 	stated := map[core.CanonicalID]bool{}
 	for _, after := range table.After {
 		stated[after.Operator] = true
@@ -152,7 +153,11 @@ func applyOrderedDecision(
 				table.Operator, binding.To,
 			)
 		}
+		if _, duplicate := boundFrom[binding.From]; duplicate {
+			return DecisionOrderedInference{}, fmt.Errorf("decision %s feeds more than one input from %s", table.Operator, binding.From)
+		}
 		boundTo[binding.To] = binding.From
+		boundFrom[binding.From] = binding.To
 	}
 
 	// This decision is being decided. A predecessor that names it, directly or
@@ -161,9 +166,12 @@ func applyOrderedDecision(
 	defer delete(onCycle, table.Operator)
 
 	out := DecisionOrderedInference{Operator: table.Operator}
-	// The record the decision reads is the caller's record with the answers the
-	// predecessors offered. Nothing else is added: an input a predecessor could
-	// not answer stays as the caller left it.
+	// Each predecessor reads the original record. Only the final decision reads
+	// the record augmented with the bindings.
+	targetRecord := make(DecisionRecord, len(record)+len(bindings))
+	for name, value := range record {
+		targetRecord[name] = value
+	}
 	for _, after := range table.After {
 		predecessor, err := findDecision(loaded, after.Operator)
 		if err != nil {
@@ -184,17 +192,21 @@ func applyOrderedDecision(
 			}
 			entry.Inference = nested.Inference
 		}
-		if input, bound := boundToInput(boundTo, after.Operator); bound {
+		if input, bound := boundFrom[after.Operator]; bound {
 			entry.Input = input
+			targetRecord[input] = DecisionInputValue{State: DecisionValueNotFetched}
 			if entry.Inference.Outcome == DecisionMatched {
-				entry.Offered = true
-				record = withBoundInput(record, table, input, entry.Inference.Answer)
+				declared, _ := inputDeclaration(table, input)
+				if value, ok := readAnswerAsInput(declared, entry.Inference.Answer); ok {
+					entry.Offered = true
+					targetRecord[input] = value
+				}
 			}
 		}
 		out.Predecessors = append(out.Predecessors, entry)
 	}
 
-	inference, err := ApplyDecisionTable(table, record)
+	inference, err := ApplyDecisionTable(table, targetRecord)
 	if err != nil {
 		return DecisionOrderedInference{}, err
 	}
@@ -203,44 +215,6 @@ func applyOrderedDecision(
 	// rather than as missing, which is what the inference already means.
 	out.Inference = inference
 	return out, nil
-}
-
-// boundToInput returns the input a predecessor's answer feeds, if any.
-func boundToInput(boundTo map[string]core.CanonicalID, predecessor core.CanonicalID) (string, bool) {
-	for input, from := range boundTo {
-		if from == predecessor {
-			return input, true
-		}
-	}
-	return "", false
-}
-
-// withBoundInput returns the record with the answer written into the input.
-//
-// The answer is offered as the cell the predecessor wrote: a number is read as
-// a number and a text as the text without its quotes (§57). The input's declared
-// type decides the reading, so a predecessor that answers a text for a number
-// input leaves the value unreadable rather than converted: the record then holds
-// nothing for that input, which is a fact about the answer and not a guess.
-func withBoundInput(record DecisionRecord, table DecisionTable, input string, answer string) DecisionRecord {
-	bound := make(DecisionRecord, len(record)+1)
-	for name, value := range record {
-		bound[name] = value
-	}
-	declared, found := inputDeclaration(table, input)
-	if !found {
-		return bound
-	}
-	value, ok := readAnswerAsInput(declared, answer)
-	if !ok {
-		// The answer did not read as the input's type. The caller's record left
-		// the input as it was, so the inference states what it can: the input is
-		// still not a value this decision can use.
-		bound[input] = DecisionInputValue{State: DecisionValueNotFetched}
-		return bound
-	}
-	bound[input] = value
-	return bound
 }
 
 // inputDeclaration returns the declared input of the table by name.
