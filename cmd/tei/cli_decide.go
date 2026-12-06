@@ -23,7 +23,7 @@ import (
 // It does not read a database and it does not write anything: the record is the
 // one the caller wrote on the command line, so the answer is about that record
 // and no other.
-func runDecideCommand(workspacePath, operatorID, values string, format string, out io.Writer) error {
+func runDecideCommand(workspacePath, operatorID, values string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
 	if workspacePath == "" {
 		return fmt.Errorf("decide requires -workspace")
 	}
@@ -42,12 +42,21 @@ func runDecideCommand(workspacePath, operatorID, values string, format string, o
 	if err != nil {
 		return err
 	}
-	inference, err := workspace.ApplyDecisionTable(decision, record)
+	// The order is stated on the table, so the evaluation decides the
+	// predecessors first and offers their answers to the inputs the caller
+	// bound. With no bindings this is the same inference as before.
+	ordered, err := workspace.ApplyOrderedDecision(loaded, decision.Operator, record, bindings)
 	if err != nil {
 		return err
 	}
+	for _, predecessor := range ordered.Predecessors {
+		if _, err := writeDecisionPredecessor(out, predecessor, format); err != nil {
+			return err
+		}
+	}
+	inference := ordered.Inference
 	if format == "json" {
-		return writeDecisionJSON(out, decision, inference)
+		return writeDecisionJSONWithPredecessors(out, decision, inference, ordered.Predecessors)
 	}
 	writeDecisionText(out, decision, inference)
 	return nil
@@ -172,6 +181,10 @@ type decisionReport struct {
 	// Reasons says why each row applies or does not, so a reader can check the
 	// answer without running the table again.
 	Reasons []decisionRowReasonReport `json:"reasons,omitempty"`
+	// Predecessors are the earlier decisions whose answers fed this decision,
+	// in the order they were decided. They are stated by the table's `after` and
+	// the caller's -feed binding.
+	Predecessors []decisionPredecessorReport `json:"predecessors,omitempty"`
 }
 
 // decisionRowReasonReport is why one row applies or does not.
@@ -187,6 +200,69 @@ type decisionConditionReport struct {
 	Stated  string `json:"stated"`
 	Held    string `json:"held"`
 	Matched bool   `json:"matched"`
+}
+
+type decisionPredecessorReport struct {
+	Operator string `json:"operator"`
+	Outcome  string `json:"outcome"`
+	Row      int    `json:"row,omitempty"`
+	Answer   string `json:"answer,omitempty"`
+	Input    string `json:"input,omitempty"`
+	Offered  bool   `json:"offered"`
+}
+
+func writeDecisionPredecessor(out io.Writer, predecessor workspace.DecisionPredecessorAnswer, format string) (*decisionPredecessorReport, error) {
+	report := &decisionPredecessorReport{
+		Operator: string(predecessor.Operator),
+		Outcome:  string(predecessor.Inference.Outcome),
+		Row:      predecessor.Inference.Row,
+		Answer:   predecessor.Inference.Answer,
+		Input:    predecessor.Input,
+		Offered:  predecessor.Offered,
+	}
+	if format == "json" {
+		return report, nil
+	}
+	if predecessor.Offered {
+		_, err := fmt.Fprintf(out, "before: %s answered %s (row %d), fed %s\n",
+			predecessor.Operator, predecessor.Inference.Answer, predecessor.Inference.Row, predecessor.Input)
+		return report, err
+	}
+	_, err := fmt.Fprintf(out, "before: %s did not answer (%s)\n",
+		predecessor.Operator, predecessor.Inference.Outcome)
+	return report, err
+}
+
+func writeDecisionJSONWithPredecessors(
+	out io.Writer,
+	decision workspace.DecisionTable,
+	inference workspace.DecisionInference,
+	predecessors []workspace.DecisionPredecessorAnswer,
+) error {
+	report := decisionReport{
+		Operator: string(decision.Operator),
+		File:     decision.File,
+		Outcome:  string(inference.Outcome),
+		Row:      inference.Row,
+		Answer:   inference.Answer,
+		Rows:     inference.Rows,
+		Missing:  inference.Missing,
+		Unread:   inference.Unread,
+		Reasons:  decideReasonReports(inference.Reasons),
+	}
+	for _, predecessor := range predecessors {
+		entry, err := writeDecisionPredecessor(out, predecessor, "json")
+		if err != nil {
+			return err
+		}
+		report.Predecessors = append(report.Predecessors, *entry)
+	}
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(encoded))
+	return err
 }
 
 func writeDecisionJSON(out io.Writer, decision workspace.DecisionTable, inference workspace.DecisionInference) error {
@@ -271,6 +347,7 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	workspacePath := fs.String("workspace", "", "decide: the Workspace to read")
 	operatorID := fs.String("operator", "", "decide: the decision to apply, named by its operator")
 	values := fs.String("values", "", "decide: the record, as name=value pairs separated by commas")
+	feeds := fs.String("feed", "", "decide: how a predecessor's answer reaches an input, as <operator>=<input> pairs separated by commas")
 	recordsPath := fs.String("records", "", "decide: a JSON file of records, each an object of name to value")
 	format := fs.String("format", "text", "decide: text, json or markdown")
 	if err := fs.Parse(args); err != nil {
@@ -291,10 +368,47 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		}
 		return 0, nil
 	}
-	if err := runDecideCommand(*workspacePath, *operatorID, *values, *format, out); err != nil {
+	bindings, err := parseDecisionFeeds(*feeds)
+	if err != nil {
+		return 2, fmt.Errorf("decide: %w", err)
+	}
+	if err := runDecideCommand(*workspacePath, *operatorID, *values, bindings, *format, out); err != nil {
 		return 1, err
 	}
 	return 0, nil
+}
+
+// parseDecisionFeeds reads `-feed` as pairs of a predecessor's operator and the
+// input its answer feeds.
+//
+// The spelling is the board's own: a predecessor and an input, joined by `=`.
+// The order itself is written on the table (§61.1); this flag states only which
+// input the answer reaches, because the table writes no binding (§67.2).
+func parseDecisionFeeds(feeds string) ([]workspace.DecisionAnswerBinding, error) {
+	if strings.TrimSpace(feeds) == "" {
+		return nil, nil
+	}
+	var bindings []workspace.DecisionAnswerBinding
+	seen := map[string]bool{}
+	for _, pair := range strings.Split(feeds, ",") {
+		from, to, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if !ok {
+			return nil, fmt.Errorf("-feed %q is not written operator=input", strings.TrimSpace(pair))
+		}
+		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+		if from == "" || to == "" {
+			return nil, fmt.Errorf("-feed %q names no predecessor or no input", strings.TrimSpace(pair))
+		}
+		if seen[from] {
+			return nil, fmt.Errorf("-feed names %s more than once", from)
+		}
+		seen[from] = true
+		bindings = append(bindings, workspace.DecisionAnswerBinding{
+			From: core.CanonicalID(from),
+			To:   to,
+		})
+	}
+	return bindings, nil
 }
 
 // decideRecordFile is the JSON shape of the records file: an array of objects,
