@@ -132,7 +132,7 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if err := expectLexerKind(lx, TokenLBrace, "semantic capability body"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticCapabilityBody(lx); err != nil {
+			if err := semanticCapabilityBody(lx, &anchors); err != nil {
 				return nil, err
 			}
 		case "validation":
@@ -423,7 +423,23 @@ func semanticRelationKeys(lx *Lexer, anchors *[]SubjectAnchor) (Token, error) {
 	}
 }
 
-func skipSemanticCapabilityBody(lx *Lexer) error {
+// semanticCapabilityBody walks a capability body and records the type each
+// member names as a *usage* anchor.
+//
+// A capability's `input <name> <type>`, `output <type>` and
+// `outcome <name> <type>` name types that are declared elsewhere. The value
+// parser reads them into semantic.Capability.Inputs/Output/Outcomes; this pass
+// used to read past them with skipSemanticCapabilityBody, which discarded the
+// tokens. The Source Index therefore knew where a type is declared, where a
+// rule reads an attribute, where a relation joins on it, and where a business
+// rule constrains it — but not where a capability's contract names it.
+//
+// The parameter and outcome NAMES are local names, not subjects, so they are
+// read and discarded; only the type identity becomes an anchor.
+//
+// The anchor pass mirrors the value parser's grammar rather than a looser one,
+// so a source the parser rejects is not accepted by the anchor pass alone.
+func semanticCapabilityBody(lx *Lexer, anchors *[]SubjectAnchor) error {
 	for {
 		t, err := lx.Next()
 		if err != nil {
@@ -440,21 +456,36 @@ func skipSemanticCapabilityBody(lx *Lexer) error {
 		}
 		switch t.Text {
 		case "input":
+			// The first token is the parameter's local name; it is not a
+			// subject, so it is read and dropped.
 			if _, err := expectLexerIdent(lx, "semantic capability input name"); err != nil {
 				return err
 			}
-			if _, err := expectLexerIdent(lx, "semantic capability input type"); err != nil {
+			typeTok, err := expectLexerIdent(lx, "semantic capability input type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, typeTok); err != nil {
 				return err
 			}
 		case "output":
-			if _, err := expectLexerIdent(lx, "semantic capability output type"); err != nil {
+			typeTok, err := expectLexerIdent(lx, "semantic capability output type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, typeTok); err != nil {
 				return err
 			}
 		case "outcome":
+			// The outcome's name is local; its payload type is a subject.
 			if _, err := expectLexerIdent(lx, "semantic capability outcome name"); err != nil {
 				return err
 			}
-			if _, err := expectLexerIdent(lx, "semantic capability outcome payload type"); err != nil {
+			payloadTok, err := expectLexerIdent(lx, "semantic capability outcome payload type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, payloadTok); err != nil {
 				return err
 			}
 		case "receipt":
@@ -469,13 +500,46 @@ func skipSemanticCapabilityBody(lx *Lexer) error {
 			if _, err := expectLexerIdent(lx, "semantic capability effect kind"); err != nil {
 				return err
 			}
-			if _, err := expectLexerIdent(lx, "semantic capability effect data type"); err != nil {
+			effectTok, err := expectLexerIdent(lx, "semantic capability effect data type")
+			if err != nil {
+				return err
+			}
+			if err := appendCapabilityTypeAnchor(anchors, effectTok); err != nil {
 				return err
 			}
 		default:
 			return fmt.Errorf("unexpected semantic capability member %q at %d:%d", t.Text, t.Start.Line, t.Start.Column)
 		}
 	}
+}
+
+// appendCapabilityTypeAnchor records one type a capability names.
+//
+// A capability's input, output, outcome payload and effect data name a type,
+// but the canonical writer cannot tell a type ID from a Data ID by its text. The
+// anchor therefore records the identity under a kind of its own, the same way
+// an attribute's type reference is recorded under "semantic-attribute-type":
+// as a place a typed edit can replace exactly this token, not as a Source
+// Index subject.
+//
+// It is deliberately NOT a Source Index reference. The Source Index carries the
+// capability's own declaration and the references the World already declares
+// (model locate walks the capability's input/output/outcome edges separately),
+// and a subject kind that no command can resolve would be a dead end for a
+// reader. The kind names the token's ROLE ("this capability names that
+// identity"), and the consumer that resolves it — a typed edit — decides what
+// the identity is.
+func appendCapabilityTypeAnchor(anchors *[]SubjectAnchor, tok Token) error {
+	id, err := core.ParseCanonicalID(tok.Text)
+	if err != nil {
+		return fmt.Errorf("semantic capability type %s: %w", tok.Text, err)
+	}
+	*anchors = append(*anchors, SubjectAnchor{
+		Kind:   "semantic-capability-type",
+		ID:     string(id),
+		Anchor: tokenAnchor(tok),
+	})
+	return nil
 }
 
 func skipSemanticValidationBody(lx *Lexer) error {
