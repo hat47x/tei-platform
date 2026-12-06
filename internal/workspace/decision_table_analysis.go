@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/syntax"
@@ -91,6 +92,11 @@ type DecisionFinding struct {
 	Rows []int
 	// Ranges are where the author can act: the cells the finding is about.
 	Ranges []sourceindex.Range
+	// Decisions are the decisions this finding is about. A finding about one
+	// table names that table; a finding about two decisions names both, so a
+	// reader can attach it to a decision the finding is really about instead of
+	// to whichever decision happens to come first in a list.
+	Decisions []core.CanonicalID
 }
 
 // DecisionWitnessValue is one value of the witness record.
