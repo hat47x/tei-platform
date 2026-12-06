@@ -33,6 +33,7 @@ import (
 	"fmt"
 
 	"tei/internal/settingsenv"
+	"tei/internal/settingsop"
 )
 
 // Result is what a generated application learned about its settings before it
@@ -85,6 +86,15 @@ type Input struct {
 	OperationSheets   int
 	OperationError    error // set when an operation sheet's refresh could not be read
 	EnvironmentSheets []settingsenv.Sheet
+	// OperationDeclarations carries the operation-owned sheets themselves, so a
+	// caller that reads an operator's value later does not need the Workspace
+	// loader. The count above is what the startup check reports; this list is
+	// what the runtime reader needs.
+	//
+	// It is the leaf type internal/settingsop declares, not the Workspace's own
+	// sheet, so a frozen-World build that excludes the loader can still carry
+	// the reader (#6871).
+	OperationDeclarations []settingsop.Sheet
 }
 
 // Run performs the settings check for one loaded Workspace's declarations.
