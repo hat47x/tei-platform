@@ -266,6 +266,24 @@ func TestQualifyMergeProposalTreatsObservationOnlyChangesAsTheSameVersion(t *tes
 	}
 }
 
+// The verdict names the contract it answers with, so a reader can tell it apart
+// from the merge result it reads.
+func TestQualifyMergeProposalNamesItsContract(t *testing.T) {
+	base := currentnessFixture("base", dataElement("order", "Order"))
+	ours := currentnessFixture("base", dataElement("order", "Order (ours)"))
+	theirs := currentnessFixture("base", dataElement("order", "Order"))
+	proposal := proposalFor(t, base, ours, theirs)
+
+	verdict, err := QualifyMergeProposal(proposal, base, ours, theirs)
+	if err != nil {
+		t.Fatalf("the qualification refused the proposal: %v", err)
+	}
+	if verdict.SchemaVersion != "tei.three-element.merge-proposal-currentness/v0" {
+		t.Errorf("schemaVersion = %q, want %q",
+			verdict.SchemaVersion, "tei.three-element.merge-proposal-currentness/v0")
+	}
+}
+
 // The vocabularies are closed sets, and a verdict only uses their values.
 func TestMergeProposalVocabulariesAreClosed(t *testing.T) {
 	statuses := MergeProposalStatuses()

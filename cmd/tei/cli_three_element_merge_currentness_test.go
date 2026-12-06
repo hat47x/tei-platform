@@ -109,6 +109,10 @@ func TestMergeCurrentnessCommandReportsACurrentProposal(t *testing.T) {
 	if response.Result.Status != threeelement.MergeProposalCurrent {
 		t.Errorf("status = %q, want %q", response.Result.Status, threeelement.MergeProposalCurrent)
 	}
+	if response.Result.SchemaVersion != "tei.three-element.merge-proposal-currentness/v0" {
+		t.Errorf("result schemaVersion = %q, want %q",
+			response.Result.SchemaVersion, "tei.three-element.merge-proposal-currentness/v0")
+	}
 	if len(response.Result.MovedSides) != 0 {
 		t.Errorf("moved sides = %v, want none", response.Result.MovedSides)
 	}
