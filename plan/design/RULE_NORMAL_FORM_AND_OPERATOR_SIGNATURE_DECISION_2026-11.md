@@ -894,7 +894,7 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 `LIMIT` 側には**行数と coverage が別である**ことを示す対を置いた。`LIMIT 2` が表の2行をたまたま全部返しても coverage は partial のままであり、行数だけを数える試験なら complete と誤る。同時に返った2行が重なるので規則は `not-satisfied` で確定する——partial でも見た反例は確定させる。
 
-**coverage が partial になる理由は17ある**（`driver.(Resolver).QualifyHeaderDetailCoverage` の `partial(...)` を数えた）。実DBの行で観測したのは次の5つである。
+**coverage が partial になる理由は17ある**（`driver.(Resolver).QualifyHeaderDetailCoverage` の `partial(...)` を数えた）。実DBの行で観測したのは次の6つである。
 
 | 理由 | 実DBの行で観測した試験 |
 | --- | --- |
@@ -903,8 +903,9 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 | `OFFSET` | `cmd/tei/query_shape_partial_real_db_test.go` |
 | `FETCH` | 同上 |
 | `DISTINCT` | 同上 |
+| 同じ列を2度比較 | 同上 |
 
-残る12（SQL realization の不在・重複、persistence mapping の不在・重複、SQL の対象表の不一致、列の重複比較、比較列数の不一致、`UNION`、パラメータの未束縛・未対応など）は**合成試験でしか確かめていない**。
+残る11（SQL realization の不在・重複、persistence mapping の不在・重複、SQL の対象表の不一致、列の重複比較、比較列数の不一致、`UNION`、パラメータの未束縛・未対応など）は**合成試験でしか確かめていない**。
 
 **`UNION` は実DBで確かめていない。** 合成試験の `UNION` は列数が合わない形で、そのまま流すと PostgreSQL が構文エラーを返す。意味のある `UNION` を作るには列を揃えた別の問い合わせが要り、**partial の理由（形状の拒否）と実行結果（行が返る）のどちらを観測するのかを決める必要がある。**
 

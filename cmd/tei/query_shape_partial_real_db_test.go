@@ -148,6 +148,12 @@ func TestQueryShapesThatMayDropARowArePartialOnRealRows(t *testing.T) {
 			why:    "FETCH FIRST 1 keeps one row, the same as OFFSET for this purpose",
 		},
 		{
+			name: "the same column compared twice", build: noOverlapRepeatedConditionWorkspace,
+			order: "1200", rows: 2,
+			answer: "not-satisfied",
+			why:    "the repeated condition keeps every row, so both periods are returned and share April",
+		},
+		{
 			name: "a union", build: noOverlapUnionWorkspace,
 			order: "1200", rows: 2,
 			answer: "not-satisfied",
@@ -217,6 +223,31 @@ func noOverlapUnionAllWorkspace(t *testing.T) string {
 	}
 	all := replaceOnce(t, string(sqlText), plain, "UNION ALL\n")
 	if err := os.WriteFile(sqlPath, []byte(all), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// noOverlapRepeatedConditionWorkspace compares the same column with the same
+// parameter twice: `WHERE order_id = :order_id AND order_id = :order_id`. The
+// matcher refuses it ("the SQL compares column %s twice") because a repeated
+// condition is not the single-condition read the coverage claim describes, even
+// though PostgreSQL runs it and returns the same rows.
+func noOverlapRepeatedConditionWorkspace(t *testing.T) string {
+	t.Helper()
+	root := noOverlapClauseWorkspace(t, "")
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	sqlText, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const condition = "WHERE order_id = :order_id"
+	if strings.Count(string(sqlText), condition) != 1 {
+		t.Fatalf("unexpected Query condition: %s", sqlText)
+	}
+	repeated := replaceOnce(t, string(sqlText), condition,
+		condition+" AND order_id = :order_id")
+	if err := os.WriteFile(sqlPath, []byte(repeated), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return root
