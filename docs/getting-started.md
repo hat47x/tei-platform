@@ -91,7 +91,7 @@ data RuleCandidate {
 
 この2ファイルで `go run ./cmd/tei validate -workspace my-workspace -json` は `ok:true`、`declarationCounts` は `namespaces:1`・`data:1`・`attributes:1`・`total:3` になります（`types` は `std` しか無いため0）。`model catalog` の `entries` には `semantic` / `scn`・`semantic-data` / `scn.rule_candidate`（`symbol:RuleCandidate`）・`semantic-attribute` / `scn.rule_candidate.source_version`（`symbol:sourceVersion`）が出ます。標準定義の `std` は `prelude:true` で印を付けます。
 
-**書き出す手段が要る場合**は、複製して使える形のひな形を[案件を始めるためのテンプレート](../templates/README.md)に置いています。意味だけの最小形、データベースまで含む形、プラグインと環境まで含む形の三つで、どれも複製したまま `tei validate` が通ります。
+**書き出す手段が要る場合**は、`tei init` がひな形を書き出します。`tei init -template minimal -out my-workspace` のように使い、意味だけの最小形（`minimal`）、データベースまで含む形（`with-database`）、プラグインと環境まで含む形（`with-plugin`）の三つから選べます。どれも書き出したまま `tei validate -workspace <out>` が通ります。ひな形の中身と、名前を置き換える規則は[案件を始めるためのテンプレート](../templates/README.md)にあります。`tei init` はファイルを書くだけで、検証も受理もしません。
 
 **宣言名はCanonical IDへ変換されます。** identifier（namespace・data・attributeなど）は、宣言した `symbol` ではなく、次の規則で作ったCanonical IDを `subject.id` として持ちます（`core/identity`）。
 
