@@ -408,3 +408,49 @@ func TestRowVerdictsAreClosedAndEmitted(t *testing.T) {
 		}
 	}
 }
+
+// Every limit and authority the report states is named here, so a consumer that
+// reads only the list learns the same facts the report claims.
+func TestRowCheckNamesEveryLimitAndAuthority(t *testing.T) {
+	// The four limits, each named by its literal.
+	if RowCheckNotCoveredRuntime != "runtime-state" {
+		t.Fatalf("RowCheckNotCoveredRuntime = %q", RowCheckNotCoveredRuntime)
+	}
+	if RowCheckNotCoveredSemantics != "meaning-acceptance" {
+		t.Fatalf("RowCheckNotCoveredSemantics = %q", RowCheckNotCoveredSemantics)
+	}
+	if RowCheckNotCoveredValueRules != "attribute-value-ranges-and-formats" {
+		t.Fatalf("RowCheckNotCoveredValueRules = %q", RowCheckNotCoveredValueRules)
+	}
+	// The authority that says the check reads values, not intent.
+	if RowCheckAuthorityRowsOnly !=
+		"the-check-reads-row-values-and-cannot-tell-whether-they-mean-what-the-business-means" {
+		t.Fatalf("RowCheckAuthorityRowsOnly = %q", RowCheckAuthorityRowsOnly)
+	}
+
+	report := CheckRows(NewThreeElementModel("a", "A"), GeneratedDataset{})
+	for _, want := range []string{
+		RowCheckNotCoveredNonKeyObligations,
+		RowCheckNotCoveredRuntime,
+		RowCheckNotCoveredSemantics,
+		RowCheckNotCoveredValueRules,
+	} {
+		found := false
+		for _, stated := range report.NotCovered {
+			if stated == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("notCovered does not name %q", want)
+		}
+	}
+	// And the rows-only authority is stated in the answer.
+	joined := ""
+	for _, limit := range report.AuthorityLimits {
+		joined += limit + " "
+	}
+	if !contains(joined, RowCheckAuthorityRowsOnly) {
+		t.Fatalf("authorityLimits does not state RowCheckAuthorityRowsOnly: %v", report.AuthorityLimits)
+	}
+}
