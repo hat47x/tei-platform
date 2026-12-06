@@ -218,3 +218,87 @@ func TestDogfoodObligationFixtureKeepsOneUnkeyedElement(t *testing.T) {
 		}
 	}
 }
+
+// The development-support gate is part of TEI's own test run: every shipped model
+// must pass `dev-check`.
+//
+// This is the 適用 step at its most direct. dev-check existed and could be run by
+// hand, but nothing in this repository required it to pass, so a fixture edit that
+// broke one of the five steps would land without a failing test. Running the gate
+// here makes the cycle's own exit condition part of TEI's build.
+//
+// The expectation is measured, not asserted into existence: the counts below were
+// taken from a run on each shipped fixture, and an edit that changes them
+// deliberately must re-measure.
+func TestDogfoodShippedFixturesPassDevCheck(t *testing.T) {
+	// The three-element fixture directory holds two models the package documents
+	// itself with, and one built to exercise an unkeyed Data element. All three are
+	// shipped, so all three are gated.
+	for _, fixture := range []struct {
+		name string
+		path string
+		// wantBlocked is the number of obligations the model states but cannot settle.
+		// It is measured per fixture because the obligation fixture declares an unkeyed
+		// element on purpose.
+		wantBlocked int
+	}{
+		{"order-system", "../../testdata/three-element/order-system/model.json", 0},
+		{"tei-self-model", "../../testdata/three-element/tei-self-model/model.json", 0},
+		{"obligation-fixture", "../../testdata/three-element/obligation-fixture/model.json", 0},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			model, err := loadThreeElementModel(fixture.path)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			report, err := threeelement.RunDevCheck(model, 2)
+			if err != nil {
+				t.Fatalf("dev check: %v", err)
+			}
+			if !report.Clean {
+				for _, step := range report.Steps {
+					if !step.OK {
+						t.Errorf("%s: the %s step failed: %s", fixture.name, step.Step, step.Detail)
+					}
+				}
+				t.Fatalf("%s: a shipped model does not pass dev-check (errors %d, rowViolations %d)",
+					fixture.name, report.ErrorFindings, report.RowViolations)
+			}
+			if report.ErrorFindings != 0 {
+				t.Errorf("%s: %d error finding(s) on a shipped model", fixture.name, report.ErrorFindings)
+			}
+			if report.RowViolations != 0 {
+				t.Errorf("%s: %d row violation(s) on a shipped model", fixture.name, report.RowViolations)
+			}
+			if report.BlockedObligations != fixture.wantBlocked {
+				t.Errorf("%s: %d blocked obligation(s), want %d",
+					fixture.name, report.BlockedObligations, fixture.wantBlocked)
+			}
+			// Every step recorded, so a reader of the report sees the whole cycle.
+			if len(report.Steps) != len(threeelement.DevCheckSteps()) {
+				t.Fatalf("%s: %d step(s), want %d",
+					fixture.name, len(report.Steps), len(threeelement.DevCheckSteps()))
+			}
+		})
+	}
+}
+
+// A fixture that is deliberately broken must fail the same gate, so the gate is not
+// passing because it checks nothing.
+func TestDogfoodDevCheckFailsADeliberatelyBrokenModel(t *testing.T) {
+	model := threeelement.NewThreeElementModel("probe", "Probe")
+	model.DataElements = []threeelement.DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []threeelement.FunctionElement{{ID: "place", Name: "Place",
+		Operations: []threeelement.FunctionOperation{{DataID: "ghost", Operations: "C"}}}}
+
+	report, err := threeelement.RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.Clean {
+		t.Fatalf("a model with an unresolvable operation target passes the gate")
+	}
+	if report.ErrorFindings == 0 {
+		t.Fatalf("the gate reports no error on a model with one")
+	}
+}
