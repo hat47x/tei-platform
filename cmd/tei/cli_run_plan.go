@@ -14,6 +14,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/execution"
+	"tei/internal/executionobservation"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/periodstate"
@@ -49,6 +50,13 @@ type runPlanResult struct {
 	// the Workspace is valid.
 	WorldFingerprint       string `json:"worldFingerprint"`
 	SourceIndexFingerprint string `json:"sourceIndexFingerprint"`
+	// RunObservation is present only when -run-log named a journal. It is the
+	// observation of what that journal recorded for this run key: the steps
+	// that finished, the answers each operation gave, the operations whose
+	// effect is unconfirmed, and the revisions the earlier attempt ran under.
+	// It is a reading of the journal, not a proof that the recorded values are
+	// correct or that an effect landed.
+	RunObservation *executionobservation.Run `json:"runObservation,omitempty"`
 }
 
 // runPlanSummary is one declared plan, as a caller needs to name it.
@@ -176,6 +184,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 
 	body := runPlanResult{
 		Preflight:              preflight,
+		RunObservation:         runPlanObservation(inputs.RunLogPath, preflight.RunKey),
 		Plans:                  runPlanSummaries(loaded.World),
 		PeriodState:            runPlanPeriodState{Source: source, States: renderedPeriodStates(states)},
 		WorldFingerprint:       worldFingerprint,
@@ -197,6 +206,31 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		body.OutputReport = execution.RenderOutputs(plan, outputs)
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
+}
+
+// runPlanObservation reads what the journal recorded for one run key.
+//
+// It is a reading, not a proof: the recorded values are what the earlier
+// attempt wrote, and an uncovered place the plan would leave behind is not
+// shown here. A journal that cannot be read is reported as nil, because the
+// preflight above already answers what it can; hiding the preflight behind a
+// broken observation would be worse than answering without it.
+func runPlanObservation(runLogPath, runKey string) *executionobservation.Run {
+	if strings.TrimSpace(runLogPath) == "" {
+		return nil
+	}
+	observation, err := executionobservation.Observe(runLogPath)
+	if err != nil {
+		return nil
+	}
+	if !observation.Complete {
+		return nil
+	}
+	run, found := observation.Lookup(runKey)
+	if !found || !observation.Complete {
+		return nil
+	}
+	return &run
 }
 
 // runPlanOutputRows counts the rows of every declared output in the database
