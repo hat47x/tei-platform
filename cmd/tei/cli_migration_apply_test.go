@@ -235,6 +235,24 @@ func TestMigrationApplyNeedsADSNToApply(t *testing.T) {
 	}
 }
 
+// The envelope names its schema, so a caller can branch on the version before
+// reading the result (#7341). The literal is written out here rather than
+// derived from the constant: a test that only used the constant would agree
+// with the source even if the source renamed the schema.
+func TestMigrationApplyNamesItsSchemaVersion(t *testing.T) {
+	path := writePlan(t, postgresPlan("sales_core", []string{`CREATE TABLE "public"."t" ("a" text)`}))
+	code, envelope := runMigrationApply(t, "-plan", path, "-confirm", "sales_core")
+	if code != 0 {
+		t.Fatalf("the report-only run failed: code=%d", code)
+	}
+	if got, _ := envelope["schemaVersion"].(string); got != "tei.cli.migration-apply/v0" {
+		t.Fatalf("schemaVersion=%q, want %q", got, "tei.cli.migration-apply/v0")
+	}
+	if mode, _ := envelope["mode"].(string); mode != "plan" {
+		t.Fatalf("mode=%q, want plan for a run without -apply", mode)
+	}
+}
+
 // The command is dispatched by name and explained by -h.
 func TestMigrationApplyIsDispatchedAndExplained(t *testing.T) {
 	if !isAcceptedCommand("migration-apply") {
