@@ -1,0 +1,30 @@
+namespace shop
+
+type OrderId from std.identifier
+
+// Order is one purchase a customer placed in the public shop.
+//
+// An order is recorded once and is not rewritten: a change the customer asks
+// for after the fact is a new order that cancels the old one, which is the
+// same rule the stock ledger's movements follow.
+data Order {
+    candidate-key OrderKey {
+        field shop.order.order_id
+    }
+    attribute orderId type shop.order_id
+    attribute productCode type std.code
+    attribute quantity type std.integer
+    attribute unitPrice type std.money
+    attribute orderedAt type std.datetime
+}
+
+capability shop.order.submit {
+    input order shop.order
+    outcome submitted shop.order
+    outcome refused shop.order
+    effect create shop.order
+}
+
+validation shop.order.quantity_positive positive {
+    attribute shop.order.quantity
+}
