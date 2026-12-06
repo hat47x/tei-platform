@@ -176,6 +176,7 @@ export function projectRecipes(envelope) {
   // one declaration can clear entries in several Applications. The CLI already
   // grouped them; this reads and checks the grouping rather than forming a
   // second one.
+  const envelopeApplication = result.application ?? "";
   const proposals = requireArray(result.proposals ?? [], "result.proposals").map((entry, i) => {
     const where = "result.proposals[" + i + "]";
     if (!isObject(entry)) fail(where + " must be an object");
@@ -197,6 +198,17 @@ export function projectRecipes(envelope) {
       fail(where + ".rank must be a positive integer");
     }
     requireText(entry.basis, where + ".basis");
+    // The basis must state its scope. A filtered report counts only the entries
+    // the filter kept, so a basis that claims a workspace-wide reach while the
+    // report names one application would let a reader promote a filtered rank
+    // into a global one.
+    if (envelopeApplication !== "" && !entry.basis.includes("cover application " + envelopeApplication + " only")) {
+      fail(where + ".basis does not state that its counts cover application " +
+        envelopeApplication + " only: " + entry.basis);
+    }
+    if (envelopeApplication === "" && !entry.basis.includes("cover every application")) {
+      fail(where + ".basis does not state that its counts cover every application: " + entry.basis);
+    }
     return {
       kind: entry.kind,
       subject: entry.subject,

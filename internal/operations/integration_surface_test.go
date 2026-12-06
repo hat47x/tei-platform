@@ -18,6 +18,23 @@ func integrationWorld() ir.World {
 	return ir.World{
 		Semantics: []semantic.Namespace{{
 			ID: "sales",
+			// The Data the effect rules name. A World with rules on Data has to
+			// declare that Data, or the projection cannot tell a resolved target
+			// from an unknown one.
+			Data: []semantic.Data{
+				{
+					ID: "sales.order",
+					Attributes: []semantic.Attribute{
+						{ID: "sales.order.id", TypeRef: "std.identifier"},
+					},
+				},
+				{
+					ID: "sales.stock",
+					Attributes: []semantic.Attribute{
+						{ID: "sales.stock.on_hand", TypeRef: "std.integer"},
+					},
+				},
+			},
 			Capabilities: []semantic.Capability{
 				{ID: "sales.order.submit", Output: "sales.order"},
 				{ID: "sales.stock.decrement", Output: "sales.stock"},
@@ -143,8 +160,21 @@ func TestIntegrationSurfaceInventsNoConnectionBehaviour(t *testing.T) {
 func TestIntegrationSurfaceStatesWhatItCannotPlace(t *testing.T) {
 	surface := DeriveIntegrationSurface(integrationWorld(), "")
 
-	if len(surface.UnattributedRules) != 1 {
+	// The ghost rule has two independent gaps: its trigger does not exist, and
+	// the Data it declares an effect on does not exist either. Both are
+	// reported, so a reader is not left thinking fixing the trigger would make
+	// the rule runnable.
+	ghostReasons := map[string]bool{}
+	for _, gap := range surface.UnattributedRules {
+		if gap.Subject == "sales.order.ghost" {
+			ghostReasons[gap.Reason] = true
+		}
+	}
+	if !ghostReasons["unknown-trigger"] {
 		t.Fatalf("unattributedRules=%+v, want the ghost trigger", surface.UnattributedRules)
+	}
+	if !ghostReasons["unknown-effect-data"] {
+		t.Fatalf("unattributedRules=%+v, want unknown-effect-data for sales.nowhere", surface.UnattributedRules)
 	}
 	if surface.UnattributedRules[0].Subject != "sales.order.ghost" ||
 		surface.UnattributedRules[0].Reason != "unknown-trigger" {
@@ -162,8 +192,18 @@ func TestIntegrationSurfaceStatesWhatItCannotPlace(t *testing.T) {
 	if audit == nil {
 		t.Fatalf("the rule with the missing delegate was dropped: %+v", surface.Connections)
 	}
-	if len(audit.Unresolved) != 1 || audit.Unresolved[0].Reason != "unknown-via-capability" {
+	// The rule has two independent gaps: the capability it delegates to does
+	// not exist, and the Data it declares an effect on does not exist either.
+	// Both are reported, because fixing one does not make the other go away.
+	auditReasons := map[string]bool{}
+	for _, gap := range audit.Unresolved {
+		auditReasons[gap.Reason] = true
+	}
+	if !auditReasons["unknown-via-capability"] {
 		t.Fatalf("unresolved=%+v, want unknown-via-capability", audit.Unresolved)
+	}
+	if !auditReasons["unknown-effect-data"] {
+		t.Fatalf("unresolved=%+v, want unknown-effect-data for sales.audit", audit.Unresolved)
 	}
 }
 
