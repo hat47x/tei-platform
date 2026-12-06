@@ -53,7 +53,7 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 	}
 	var report threeelement.DevCheckReport
 	if strings.TrimSpace(*rowsFile) != "" {
-		supplied, loadErr := threeelement.LoadRowSet(*rowsFile)
+		supplied, loadErr := threeelement.DecodeRowSetFile(*rowsFile, model)
 		if loadErr != nil {
 			return failThreeElement("ROWS_LOAD_FAILED", loadErr.Error(), 2, out)
 		}
