@@ -576,3 +576,40 @@ func TestTheStepSetIsClosed(t *testing.T) {
 	// The executor re-export is only a forward; nothing here should shadow it.
 	var _ executor.Command
 }
+
+// A declaration that binds only one observation kind names the other kind's gap:
+// a run whose actions wait for application-runtime cannot be reconciled by a
+// database-state observer, and the declaration says so before a run is loaded.
+func TestConfiguredNamesTheMissingObservationKind(t *testing.T) {
+	env := configuredEnvironment(t)
+	env.ObservationProviders = []environment.ObservationProviderBinding{
+		{Kind: deployment.ObservationDatabaseState, Provider: mustID(t, "db_observer")},
+	}
+	config := deploystatus.Configured(env)
+	// The count alone is not the answer: one binding exists, but one kind is gone.
+	if config.Observations != 1 {
+		t.Fatalf("observations=%d, want 1", config.Observations)
+	}
+	found := false
+	for _, gap := range config.Gaps {
+		if strings.Contains(gap, string(deployment.ObservationApplicationRuntime)) {
+			found = true
+		}
+		if strings.Contains(gap, string(deployment.ObservationDatabaseState)) {
+			t.Fatalf("the bound kind was reported as a gap: %q", gap)
+		}
+	}
+	if !found {
+		t.Fatalf("gaps=%v do not name the missing %q kind", config.Gaps, deployment.ObservationApplicationRuntime)
+	}
+}
+
+// A declaration with both kinds bound names neither as a gap.
+func TestConfiguredDoesNotNameBoundObservationKinds(t *testing.T) {
+	config := deploystatus.Configured(configuredEnvironment(t))
+	for _, gap := range config.Gaps {
+		if strings.Contains(gap, "observation provider is bound for") {
+			t.Fatalf("a bound observation kind was named as a gap: %q", gap)
+		}
+	}
+}
