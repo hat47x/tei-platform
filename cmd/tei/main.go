@@ -405,6 +405,7 @@ func main() {
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
+	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -1047,16 +1048,17 @@ func main() {
 	// would answer `unsupported command run-plan`.
 	if command == "run-plan" {
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:    *workspacePath,
-			Plan:         *runPlanID,
-			Inputs:       runPlanInputPairs,
-			Periods:      *periodStates,
-			PeriodFile:   *periodStatePath,
-			RunLogPath:   *runPlanLogPath,
-			BusinessDate: *runPlanBusinessDate,
-			TimeZone:     *runPlanTimeZone,
-			Holidays:     *runPlanHolidays,
-			OutputDSN:    *runPlanOutputDSN,
+			Workspace:     *workspacePath,
+			Plan:          *runPlanID,
+			Inputs:        runPlanInputPairs,
+			Periods:       *periodStates,
+			PeriodFile:    *periodStatePath,
+			RunLogPath:    *runPlanLogPath,
+			BusinessDate:  *runPlanBusinessDate,
+			TimeZone:      *runPlanTimeZone,
+			Holidays:      *runPlanHolidays,
+			OutputDSN:     *runPlanOutputDSN,
+			LifecyclePath: *runPlanLifecyclePath,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1360,16 +1362,17 @@ func main() {
 		// Dispatched earlier, before the shared result-envelope branch: its
 		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:    *workspacePath,
-			Plan:         *runPlanID,
-			Inputs:       runPlanInputPairs,
-			Periods:      *periodStates,
-			PeriodFile:   *periodStatePath,
-			RunLogPath:   *runPlanLogPath,
-			BusinessDate: *runPlanBusinessDate,
-			TimeZone:     *runPlanTimeZone,
-			Holidays:     *runPlanHolidays,
-			OutputDSN:    *runPlanOutputDSN,
+			Workspace:     *workspacePath,
+			Plan:          *runPlanID,
+			Inputs:        runPlanInputPairs,
+			Periods:       *periodStates,
+			PeriodFile:    *periodStatePath,
+			RunLogPath:    *runPlanLogPath,
+			BusinessDate:  *runPlanBusinessDate,
+			TimeZone:      *runPlanTimeZone,
+			Holidays:      *runPlanHolidays,
+			OutputDSN:     *runPlanOutputDSN,
+			LifecyclePath: *runPlanLifecyclePath,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
