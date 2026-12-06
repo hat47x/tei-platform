@@ -19,11 +19,14 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 	fmt.Fprintf(&header, "#define TEI_DECIMAL_SCALE %d\n\n", scale)
 	// Whether each standard part is needed is decided once, before either file
 	// is written, and both files use the same answer.
-	var hasDate, hasDecimal bool
+	var hasDate, hasDecimal, hasPresence bool
 	for _, rule := range rules {
-		if rule.Kind == "not-after" {
+		switch rule.Kind {
+		case "not-after":
 			hasDate = true
-		} else {
+		case "required-if":
+			hasPresence = true
+		default:
 			hasDecimal = true
 		}
 	}
@@ -69,6 +72,10 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 		source.WriteString("\n")
 		source.WriteString(standardDateReading)
 	}
+	if hasPresence {
+		source.WriteString("\n")
+		source.WriteString(standardPresence)
+	}
 
 	line := strings.Count(source.String(), "\n")
 	emit := func(rule compiledRule, symbol, role, signature, body string) {
@@ -104,6 +111,14 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 			emit(rule, rule.Check, "check",
 				fmt.Sprintf("tei_status %s(tei_date_read_fn read, void *ctx, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), body)
 			continue
+		} else if rule.Kind == "required-if" {
+			// A presence rule's check has the same shape, with its own
+			// reader: the rule asks whether a value is there.
+			body = fmt.Sprintf(requiredIfCheck,
+				attributeName(rule.SubjectAttr), attributeName(rule.ComparedAttr))
+			emit(rule, rule.Check, "check",
+				fmt.Sprintf("tei_status %s(tei_presence_read_fn read, void *ctx, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), body)
+			continue
 		} else {
 			body = fmt.Sprintf(withinCheck, rule.lowLiteral, attributeName(rule.ValueAttr), attributeName(rule.HighAttr), rule.HighAsZero)
 		}
@@ -137,6 +152,13 @@ const positiveCheck = `    tei_reading value;
 // checks lives in the standard part, where the evaluator's order is written
 // once and a reader can compare the two.
 const notAfterCheck = `    return tei_check_not_after(read, ctx, %s, %s, %t, result, reason, about);
+`
+
+// requiredIfCheck is the rule body. The two attributes are the rule's own
+// facts and go into the call; the order of the checks lives in the standard
+// part, where the evaluator's order is written once and a reader can compare
+// the two.
+const requiredIfCheck = `    return tei_check_required_if(read, ctx, %s, %s, result, reason, about);
 `
 
 const withinCheck = `    static const tei_decimal low = %s;
