@@ -1473,6 +1473,39 @@ sales.rate	row 1	answer 0
 
 **このセッションでは選ばない。** どれを採るかはOwnerの判断であり、**実DBや実画面に触れない判断**なので、実走で確かめても答えが出ない。**未解決のまま記録する。**
 
+#### 64.4.1 Owner判断のための実測（2026-12-06 追補）
+
+循環の中の**両方**の決定へ `tei decide` を実行した。答えは**表の行からだけ**導かれ、`after` の順序は評価に一切効いていない。JSONの `reasons` がそれを示す。
+
+```text
+$ tei decide -operator sales.rate        -values "purchase_amount=500"   → row 1, answer 0
+$ tei decide -operator sales.final_rate  -values "purchase_amount=500"   → row 1, answer 10
+```
+
+```json
+{
+  "outcome": "matched", "row": 1, "answer": "0",
+  "reasons": [{"row": 1, "applies": true,
+    "conditions": [{"input": "purchase_amount", "stated": "[0, +inf)", "held": "500", "matched": true}]}]
+}
+```
+
+確かめた入力状態と結果：
+
+| 入力状態 | `tei decide` の返し | 読めること |
+| --- | --- | --- |
+| 値がある（`500`） | `matched`、答え、理由つき | 表の行が当たったとだけ述べる。循環への言及は**無い** |
+| 値がNULL（`null`） | `undecided (no value: purchase_amount)` | 値がないことは正直に返す。ここでも循環への言及は**無い** |
+| 別の決定（`final_rate`） | `matched`、答え10 | 循環の中の**どの**決定でも同じ。答えは出る |
+
+**Owner判断に効く事実は三つ。**
+
+1. **答えの根拠は完全に表の内側にある。** `reasons` は行の条件と記録の値だけを述べ、`after` の先の決定の答えは使っていない。つまり案2（答えと循環の併記）は、現在の意味論と**矛盾しない**。
+2. **`undecided` の経路はすでに「答えられない理由」を返す形を持つ。** 値がないときは `(no value: purchase_amount)` と返す。循環を「答えられない理由」として同じ形に載せるなら、案1は既存の出力契約に**自然に**収まる。
+3. **入口ごとの言葉の差は読者に届く。** 同じWorkspaceで、`tei decisions` は「cannot be decided」、`tei validate` は `DECISION_CYCLE`、共有ページは「循環」と書き、`tei decide` だけが黙って答える。四つの入口のうち三つが警告し、一つが答える。
+
+**案1と案2の差は「答えを消すか」であり、実測で決められない。** 業務専門家が「決まっている」と誤読するかどうかは、実利用の観察が必要である。**判断はOwnerに残す。**
+
 ### 64.5 主張しないこと
 
 - `DECISION_CYCLE` は**循環がある**ことを報告する。**循環が無い**ことは「決定どうしが独立」の証明ではない（`after` を書かなければ辺は無い、第61.5節）。
