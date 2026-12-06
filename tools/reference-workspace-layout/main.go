@@ -58,6 +58,13 @@ const (
 // advice that cannot be followed.
 const scratchDirectory = ".scratch"
 
+// orientationFile names the workspace's own README. It sits beside the
+// repositories so an agent that has just arrived can tell which directory is
+// a checkout before it has opened one, and a file that does that is not
+// detritus. The name is the convention a reader already knows from the inside
+// of each repository.
+const orientationFile = "README.md"
+
 // entry is one root entry and what it is.
 type entry struct {
 	Name string `json:"name"`
@@ -80,6 +87,12 @@ func (e entry) violation() bool {
 func classify(path string, isDir bool, teiRemotes map[string]bool, registered map[string]bool) entry {
 	name := filepath.Base(path)
 	if !isDir {
+		// The workspace's orientation README is the one file that earns its
+		// place at the root: it tells a reader which directory is a checkout
+		// before they have opened one.
+		if name == orientationFile {
+			return entry{Name: name, Kind: kindFile}
+		}
 		return entry{
 			Name:   name,
 			Kind:   kindFile,
@@ -163,26 +176,28 @@ func normalizeRemote(url string) string {
 }
 
 // registeredWorktrees returns the absolute paths the TEI checkout registers as
-// worktrees, excluding the main worktree itself.
+// worktrees, **including the main worktree**.
+//
+// The main worktree has to be listed: this check is run from a worktree, and
+// `git worktree list` states the main worktree first. Excluding it made the
+// repository's own main checkout be classified as a separate clone and
+// reported as a violation from inside every worktree (measured on
+// 2026-12-06: `tei-platform` was reported as a clone while it was the
+// registered main worktree). A check that condemns the canonical checkout
+// cannot be the rule it claims to enforce.
 func registeredWorktrees(repoRoot string) (map[string]bool, error) {
 	out, err := exec.Command("git", "-C", repoRoot, "worktree", "list", "--porcelain").Output()
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list: %w", err)
 	}
-	main := ""
 	paths := map[string]bool{}
 	for _, line := range strings.Split(string(out), "\n") {
 		if !strings.HasPrefix(line, "worktree ") {
 			continue
 		}
 		path := strings.TrimPrefix(line, "worktree ")
-		if main == "" {
-			main = path
-			continue
-		}
 		paths[filepath.ToSlash(filepath.Clean(path))] = true
 	}
-	_ = main
 	return paths, nil
 }
 

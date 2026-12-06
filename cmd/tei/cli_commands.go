@@ -44,6 +44,7 @@ var acceptedCommands = []string{
 	"deployment-status",
 	"external-candidates",
 	"external-contract",
+	"external-utilization",
 	"event-envelope",
 	"desired-schema",
 	"graph",
@@ -91,6 +92,7 @@ var acceptedCommands = []string{
 	"three-element",
 	"trace",
 	"type-storage",
+	"target",
 	"validate",
 	"version",
 	"view",
@@ -370,6 +372,14 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
 			return out.String()
 		}
+		if command == "external-utilization" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -document string\n    \tpath to the external API document; it is read, never fetched\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates what consuming one imported external operation would require: the method and\npath the document declares, and on top of that a base URL, a credential, a transport,\na timeout, a retry rule and an idempotency key that no declaration states. Each gap\nis reported as not-derived with the reason it is missing.\nA blocking gap (base URL, credential) means the fragment can never be called; the\nother four make a call unspecified rather than impossible.\nNothing here builds a request, contacts a host or reads a credential.\n")
+			return out.String()
+		}
 		if command == "external-contract" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -399,6 +409,17 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
 			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
+			return out.String()
+		}
+		if command == "target" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose after it
+			// states what the command does not do, because a generation that
+			// wrote files could be mistaken for a deployed application or an
+			// accepted meaning.
+			var args targetCLIArgs
+			writeFlagHelp(&out, targetFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
 			return out.String()
 		}
 		if command == "self-build" {
@@ -557,6 +578,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"deployment-start-recovery":  {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
 	"desired-schema":             {"database", "format", "provider"},
 	"external-contract":          {"document", "out"},
+	"external-utilization":       {"document", "out"},
 	"event-envelope":             {"application", "out", "workspace"},
 	"grants":                     {"application", "grants-out", "workspace"},
 	"index":                      {},

@@ -6,7 +6,7 @@ import {runInNewContext} from "node:vm";
 import {createReadOnlyClient} from "../assets/client.mjs";
 import {createPreviewScope} from "../assets/preview-scope.mjs";
 import {summarizeView} from "../assets/view-format.mjs";
-import {describeField, OPERATION_CALLS, planApplicationScreen, planOperationForm, planOperationSurface} from "../assets/operation-form.mjs";
+import {describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "../assets/operation-form.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -71,7 +71,7 @@ async function boot() {
   // an injected Wails bridge and a minimal deterministic DOM.
   await runInNewContext("(async () => {\n" + src + "\n})()", {
     document, Call, createReadOnlyClient, createPreviewScope, summarizeView,
-    describeField, OPERATION_CALLS, planApplicationScreen, planOperationForm, planOperationSurface,
+    describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS,
   });
   return {
     calls,
