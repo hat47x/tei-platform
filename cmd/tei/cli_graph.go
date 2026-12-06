@@ -1,12 +1,17 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 
+	"tei/internal/documentdraft"
 	"tei/internal/graphview"
 	"tei/internal/modelref"
+	"tei/internal/modelref/diagrambridge"
 	"tei/internal/operations"
 )
 
@@ -185,18 +190,33 @@ type graphArgs struct {
 	// the documented default, which the answer echoes so the caller does not
 	// have to assume it.
 	Scope string
+	// DiagramPath names a document draft carrying a three-element diagram. The
+	// graph is then read from the draft's Diagram content instead of a
+	// Workspace, and -workspace must not be given.
+	DiagramPath string
 }
 
-// graphCommand validates the arguments, reads the Workspace once, and answers.
+// graphCommand validates the arguments, reads the graph source once, and answers.
 func graphCommand(out io.Writer, args graphArgs) (int, error) {
-	if args.Workspace == "" {
-		return resultInvalidArgument(out, graphCommandName, "graph requires -workspace")
+	if args.Workspace == "" && args.DiagramPath == "" {
+		return resultInvalidArgument(out, graphCommandName, "graph requires -workspace or -diagram")
+	}
+	if args.Workspace != "" && args.DiagramPath != "" {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph reads one graph source; give -workspace or -diagram, not both")
 	}
 	if args.ExtraArgs != 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph does not accept positional arguments")
 	}
 	if args.Operation != "" {
 		return graphOperationJSON(out, args)
+	}
+	if args.DiagramPath != "" && (args.Figure != "" || args.Layout != "") {
+		// The figure surface reads a Workspace projection; a converted diagram
+		// offers only the walks so far. The edit surface is a separate argument
+		// struct (graphEditArgs) and cannot be combined here anyway.
+		return resultInvalidArgument(out, graphCommandName,
+			"graph -diagram answers -graph-op only; -figure and -edit read a Workspace")
 	}
 	if args.Figure == "" {
 		return resultInvalidArgument(out, graphCommandName, "graph requires -figure or -graph-op")
@@ -237,6 +257,9 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 // Every argument problem is refused before the Workspace is read, so a typo in an
 // operation name does not read as a broken Workspace.
 func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
+	if args.DiagramPath != "" {
+		return graphDiagramOperationJSON(out, args)
+	}
 	if !validGraphOperation(args.Operation) {
 		return resultInvalidArgument(out, graphCommandName,
 			"graph requires -graph-op to be one of "+strings.Join(graphOperationNames(), ", "))
@@ -316,6 +339,15 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	if err != nil {
 		return resultLoadFailure(out, graphCommandName, err)
 	}
+	return graphOperationAnswer(out, args, operation, direction, usedScope, graph)
+}
+
+// graphOperationAnswer runs one already-validated operation over the given
+// graph and emits the walk report. The Workspace path and the diagram path
+// share it: the operation semantics do not depend on where the graph came
+// from, and only the report's authority limits differ (a diagram graph is a
+// projection of a separate artifact, not of this Workspace).
+func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperation, direction, usedScope string, graph modelref.Graph) (int, error) {
 	fingerprint, err := modelref.GraphFingerprint(graph)
 	if err != nil {
 		return resultLoadFailure(out, graphCommandName, err)
@@ -403,6 +435,121 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		report.Skipped = subgraph.Skipped
 	}
 	return emitResult(out, resultEnvelope(graphCommandName, "", report), 0)
+}
+
+// graphDiagramOperationJSON answers one walk over the typed graph converted
+// from a document draft's three-element diagram (the diagrambridge path).
+//
+// The draft is a JSON document; the diagram content lives in the first
+// occurrence whose content carries one. The scope is required: a diagram names
+// its model but not the context it is read in, and a silent default would let
+// a Workspace graph and a diagram graph share keys the caller never compared.
+// The figure surface is not offered here: a figure of a diagram graph is the
+// next acceptance step, and the walk operations are the read this entry
+// certifies first.
+func graphDiagramOperationJSON(out io.Writer, args graphArgs) (int, error) {
+	if args.Workspace != "" {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph -diagram reads the draft's diagram and takes no -workspace")
+	}
+	if !validGraphOperation(args.Operation) {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph requires -graph-op to be one of "+strings.Join(graphOperationNames(), ", "))
+	}
+	if args.Scope == "" {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph -diagram requires -scope: the draft names its model but not the reading context")
+	}
+	// The Workspace path validates the direction inside graphOperationJSON; the
+	// diagram path answers through graphOperationAnswer directly, so it
+	// validates here.
+	direction, err := graphDirection(args.Direction)
+	if err != nil {
+		return resultInvalidArgument(out, graphCommandName, err.Error())
+	}
+	draft, err := readDiagramDraft(args.DiagramPath)
+	if err != nil {
+		return resultLoadFailure(out, graphCommandName, err)
+	}
+	graph, unresolved, err := diagrambridge.DiagramGraph(draft.content, args.Scope)
+	if err != nil {
+		return resultLoadFailure(out, graphCommandName, err)
+	}
+	if len(graph.Nodes) == 0 {
+		return resultLoadFailure(out, graphCommandName,
+			fmt.Errorf("graph -diagram: the draft %s carries no mappable diagram node (unresolved: %v)", args.DiagramPath, unresolved))
+	}
+	code, err := graphOperationAnswer(out, args, GraphOperation(args.Operation), direction, args.Scope, graph)
+	if err != nil {
+		return code, err
+	}
+	return code, nil
+}
+
+// diagramOccurrence is one occurrence of a draft, decoded only as far as the
+// diagram read needs.
+type diagramOccurrence struct {
+	Content struct {
+		Diagram *documentdraft.DiagramContent `json:"diagram"`
+	} `json:"content"`
+}
+
+// diagramDraft is the part of a document draft this entry reads. It decodes
+// only what the conversion needs, so a draft schema extension does not break
+// the read. Both the bare draft and the envelope `model document-draft`
+// writes are accepted; the envelope carries the draft itself under result.
+type diagramDraft struct {
+	Occurrences []diagramOccurrence `json:"occurrences"`
+	// Result is the envelope's draft slot: the CLI answer wraps the draft in
+	// {ok, result}, and result IS the draft object. Ok is checked when the
+	// envelope shape is used.
+	Result  *diagramEnvelope `json:"result,omitempty"`
+	content documentdraft.DiagramContent
+}
+
+// diagramEnvelope is the CLI answer shape whose result slot holds the draft.
+type diagramEnvelope struct {
+	Ok *bool `json:"ok"`
+	// The draft fields the envelope carries, decoded as a diagramDraft without
+	// recursing into the envelope again.
+	Occurrences []diagramOccurrence `json:"occurrences"`
+}
+
+// draftOccurrences returns the occurrence list from whichever shape the file
+// uses: the bare draft, or the CLI envelope around it.
+func (d *diagramDraft) draftOccurrences() []diagramOccurrence {
+	if d.Result != nil {
+		return d.Result.Occurrences
+	}
+	return d.Occurrences
+}
+
+// readDiagramDraft reads a draft document and takes the first occurrence whose
+// content carries a diagram. Both the bare draft and the `model
+// document-draft` CLI envelope are accepted; an envelope that reports
+// ok=false is refused rather than mined for a diagram. A draft without a
+// diagram occurrence is a load failure, not an empty graph: "no diagram" and
+// "a diagram with no nodes" are different answers.
+func readDiagramDraft(path string) (diagramDraft, error) {
+	var draft diagramDraft
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return diagramDraft{}, fmt.Errorf("graph -diagram: %w", err)
+	}
+	if err := json.Unmarshal(raw, &draft); err != nil {
+		return diagramDraft{}, fmt.Errorf("graph -diagram: the draft is not a document draft JSON: %w", err)
+	}
+	if draft.Result != nil && draft.Result.Ok != nil && !*draft.Result.Ok {
+		return diagramDraft{}, fmt.Errorf("graph -diagram: the draft document reports ok=false")
+	}
+	occurrences := draft.draftOccurrences()
+	for _, occurrence := range occurrences {
+		if occurrence.Content.Diagram != nil {
+			draft.content = *occurrence.Content.Diagram
+			return draft, nil
+		}
+	}
+	return diagramDraft{}, fmt.Errorf("graph -diagram: the draft carries no diagram occurrence")
 }
 
 // graphNodeList collects the -nodes values of an induced selection. One value

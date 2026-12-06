@@ -359,6 +359,10 @@ func main() {
 	// graph -scope reuses the shared -scope flag the same way: the typed graph
 	// is read in the scope the caller names, and an omitted one takes the
 	// documented default the answer echoes.
+	// graph -diagram reads a document draft's three-element diagram instead of
+	// a Workspace: the walk operations then answer over the model the draft
+	// declares, in the scope the caller names.
+	graphDiagramPath := fs.String("diagram", "", "graph: document draft JSON carrying a three-element diagram; answers -graph-op over it instead of -workspace")
 	// graph -edit is the read-only edit-session surface. A semantic edit is only
 	// ever a proposal; a presentation edit is applied to the placement the caller
 	// supplies. The CLI cannot keep a session between invocations, so the caller
@@ -1118,7 +1122,7 @@ func main() {
 			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
 			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
-			Scope: *traceScope,
+			Scope: *traceScope, DiagramPath: *graphDiagramPath,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
