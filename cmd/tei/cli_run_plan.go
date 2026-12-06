@@ -83,6 +83,11 @@ type runPlanInputs struct {
 	Periods    string
 	PeriodFile string
 	RunLogPath string
+	// LifecyclePath, when set with -lifecycle, names the command lifecycle
+	// state file to read. With it the preflight can answer what a lookup of an
+	// unresolved operation would conclude; without it such operations stay
+	// blocked and the preflight says a lookup is needed.
+	LifecyclePath string
 	// BusinessDate derives the key values from a business date instead of
 	// reading them from -input. A scheduler knows the date it is firing for,
 	// not the fiscal month and sequence that date identifies; the calendar
@@ -177,6 +182,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			PlanRevision:   planRevision,
 			SourceRevision: sourceFingerprint,
 		},
+		Resolve: runPlanResolver(inputs.LifecyclePath),
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
