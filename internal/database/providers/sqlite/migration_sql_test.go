@@ -548,11 +548,12 @@ func TestSQLiteProviderCapabilitiesNameTheRemainingGap(t *testing.T) {
 	if row := support["sqlite/desired-schema"]; !row.Supported {
 		t.Fatalf("sqlite desired-schema is reported unsupported although a policy exists: %#v", row)
 	}
-	// The same executor shape exists for SQLite, but no composition binds it:
-	// `tei view -environment` builds the executor with ProviderPostgres only.
-	// The row must keep saying so.
-	if row := support["sqlite/contract-query-execution"]; row.Supported {
-		t.Fatalf("sqlite contract-query-execution is reported supported although no composition binds it: %#v", row)
+	// A Contract Query executor is composed for SQLite, and the validation-read
+	// path runs through it, so the row must say supported. The per-query limits
+	// the binding cannot honour are its own refusals, so a supported row carries
+	// no caveat.
+	if row := support["sqlite/contract-query-execution"]; !row.Supported {
+		t.Fatalf("sqlite contract-query-execution is reported unsupported although the executor is composed: %#v", row)
 	}
 	// A migration renderer is composed, and `tei plan-migration -provider sqlite`
 	// returns runnable statements, so the row must say supported. The
