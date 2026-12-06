@@ -87,6 +87,11 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 		}
 		return map[string][]string{"aspect": aspects},
 			map[string]string{"aspect": "string"}
+	case "graph":
+		// The vocabulary is the projection's own kind set: a kind outside it
+		// would resolve to nothing and read as "no such subject".
+		return map[string][]string{"subject-kind": graphSubjectKinds},
+			map[string]string{"subject-kind": "string"}
 	}
 	return nil, nil
 }
