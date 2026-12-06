@@ -90,10 +90,18 @@ func TestDecisionTableAnswersRealPostgresRows(t *testing.T) {
 		t.Fatalf("the Workspace with the decision table did not validate: %s%s", validated.stdout, validated.stderr)
 	}
 
-	// The two orders and their seeded quantities, read off the Seed.
+	// The seeded lines of each order, read off testdata/destination-order-change/seed.sql.
+	// The key is order_line_id, which is the primary key the Workspace declares;
+	// the value is the quantity the table reads.
+	//
+	//	order 1001: line 1 quantity 2, line 2 quantity 0, line 3 quantity 5
+	//	order 1002: line 4 quantity 3, line 5 quantity 12
+	//
+	// The table answers `small` below 10 and `large` from 10, so every line but
+	// order 1002's line 5 answers `small`, and that one answers `large`.
 	wantQuantity := map[string]map[string]string{
-		"1001": {"1": "2", "2": "0"},
-		"1002": {"1": "1", "2": "1"},
+		"1001": {"1": "2", "2": "0", "3": "5"},
+		"1002": {"4": "3", "5": "12"},
 	}
 
 	var sawTable bool
@@ -121,14 +129,20 @@ func TestDecisionTableAnswersRealPostgresRows(t *testing.T) {
 			}
 			// The expectation is written from the table and the Seed: every
 			// seeded quantity is below 10, so the answer is `small`.
+			// The expectation follows from the Seed and the table: below 10 the
+			// first row answers `small`, from 10 the second row answers `large`.
+			wantAnswer, wantRow := `"small"`, 1
+			if quantity == "12" {
+				wantAnswer, wantRow = `"large"`, 2
+			}
 			if got, want := answer.Outcome, "matched"; got != want {
 				t.Fatalf("order %s key %s (quantity %s): outcome = %q, want %q", order, key, quantity, got, want)
 			}
-			if got, want := answer.Answer, `"small"`; got != want {
+			if got, want := answer.Answer, wantAnswer; got != want {
 				t.Fatalf("order %s key %s (quantity %s): answer = %q, want %q", order, key, quantity, got, want)
 			}
-			if answer.Row != 1 {
-				t.Fatalf("order %s key %s: row = %d, want the first row (0 ..< 10)", order, key, answer.Row)
+			if answer.Row != wantRow {
+				t.Fatalf("order %s key %s (quantity %s): row = %d, want %d", order, key, quantity, answer.Row, wantRow)
 			}
 		}
 	}
