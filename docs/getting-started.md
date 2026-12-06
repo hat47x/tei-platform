@@ -441,6 +441,7 @@ go run ./examples/runtime-reattach
 
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
+| `diagnose` | `-model` | 各診断の対象宣言の種別と、次に見る欄（修正の証明ではない） |
 | `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
 | `crud` | `-model` | 宣言と派生から導いた CRUD 表 |
 | `crud-snapshot` | `-model` | CRUD 表と、その元宣言を同じスナップショットから |

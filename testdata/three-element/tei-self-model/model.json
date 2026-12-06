@@ -2594,6 +2594,103 @@
         "beforeId",
         "afterId"
       ]
+    },
+    {
+      "id": "diagnosis",
+      "name": "Diagnosis",
+      "description": "Diagnosis: one validation finding with its subjects resolved and a next action. Subjects carry the element kind the model declares and whether the id is declared at all, so a dangling reference is not mistaken for a declaration.",
+      "attributes": [
+        {
+          "id": "code",
+          "name": "Code",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "severity",
+          "name": "Severity",
+          "type": "text"
+        },
+        {
+          "id": "message",
+          "name": "Message",
+          "type": "text"
+        },
+        {
+          "id": "subjects",
+          "name": "Subjects",
+          "type": "list"
+        },
+        {
+          "id": "nextAction",
+          "name": "Next action",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "code"
+      ]
+    },
+    {
+      "id": "diagnosisReport",
+      "name": "Diagnosis report",
+      "description": "DiagnosisReport: ModelId, ModelFingerprint, OK, the two counts, Diagnoses, ByCode, NotCovered and AuthorityLimits. The counts and ByCode are derived from the list.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "ok",
+          "name": "OK",
+          "type": "boolean"
+        },
+        {
+          "id": "errorCount",
+          "name": "Error count",
+          "type": "number"
+        },
+        {
+          "id": "warningCount",
+          "name": "Warning count",
+          "type": "number"
+        },
+        {
+          "id": "diagnoses",
+          "name": "Diagnoses",
+          "type": "list"
+        },
+        {
+          "id": "byCode",
+          "name": "By code",
+          "type": "object"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -3040,6 +3137,26 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "diagnose",
+      "name": "three-element diagnose",
+      "type": "cli-subcommand",
+      "description": "Diagnose: each validation finding with the declarations it is about and the field to look at next.",
+      "operations": [
+        {
+          "dataId": "diagnosisReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "diagnosis",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -3075,7 +3192,8 @@
             "crudGaps",
             "obligations",
             "history",
-            "obligationRegression"
+            "obligationRegression",
+            "diagnose"
           ]
         }
       ]
@@ -3211,6 +3329,15 @@
       "toKind": "data",
       "toId": "obligationRegressionReport",
       "directed": true
+    },
+    {
+      "id": "xref-diagnose-report",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "diagnose",
+      "toKind": "data",
+      "toId": "diagnosisReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -3295,6 +3422,13 @@
       "id": "crud-obligation-regression",
       "functionId": "obligationRegression",
       "dataId": "obligationRegressionReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-diagnose",
+      "functionId": "diagnose",
+      "dataId": "diagnosisReport",
       "read": true,
       "source": "declared"
     }

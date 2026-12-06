@@ -38,7 +38,7 @@ func subcommandHelpFlagNames(t *testing.T, subcommand string) []string {
 // between two independent statements, not between a table and itself.
 func dispatchedSubcommandNames() []string {
 	return []string{
-		"validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell",
+		"diagnose", "validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell",
 		"cross-reference", "diff", "obligation-regression", "obligations", "impact", "merge",
 		"merge-currentness", "review-aggregate", "review-resolve", "history", "claims", "rea-intake", "rea-candidates", "rea-compare",
 	}
@@ -166,6 +166,7 @@ func TestAdvertisedOptionalSubcommandFlagsAreReadable(t *testing.T) {
 // can tell a subcommand's response apart before running it.
 func TestAdvertisedSubcommandOutputsAreTheDocumentedVersions(t *testing.T) {
 	want := map[string]string{
+		"diagnose":              "tei.cli.three-element.diagnose/v0",
 		"validate":              "tei.cli.three-element.validate/v0",
 		"crud":                  "tei.cli.three-element.crud/v0",
 		"crud-snapshot":         "tei.cli.three-element.crud-snapshot/v0",
