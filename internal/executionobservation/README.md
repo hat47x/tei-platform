@@ -13,6 +13,18 @@ run, found := observation.Lookup(runKey)
 - 実行の`PlanID`・`Key`・`Attempt`・`FenceEpoch`・`Status`・`Steps`は、そのキーの**最新レコード**から取ります。`Records`は行数、`History`は全行を`RecordSummary`（試行・状態・段階数）として**ファイル順**に並べたものです。
 - ファイルが無い場合は空として読み、`Complete`は`true`です。
 
+## Runが返す項目
+
+`Run`は、そのキーの**最新レコード**の項目を返します。
+
+| 項目 | 意味 |
+| --- | --- |
+| `steps` | その試行が完走させた操作 |
+| `unresolved` | 前の試行が「効果が適用されたか分からない」まま終えた操作。**完走したstepと混ぜません**。runnerは、照会が答えるまでこれを繰り返しません（適用されたかもしれない書込みを繰り返すのが重複の作り方です） |
+| `planRevision` | その試行が動いた宣言の版。記録していない呼出し元では空 |
+| `sourceRevision` | その試行が読んだSource Indexの版。記録していない呼出し元では空 |
+| `history` | そのキーの全行（試行・状態・段階数）を**ファイル順**に並べたもの |
+
 ## 五つの進捗値
 
 `Progress`は最新レコードの`Status`から決まります。

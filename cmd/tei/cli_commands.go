@@ -530,6 +530,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
 	"artifacts":                         {"application", "check", "out", "verification-output", "workspace"},
 	"consumer-impact":                   {"database", "deployment", "version"},
+	"data-linkage":                      {"application", "out", "workspace"},
 	"database-compatibility":            {"application", "deployment", "state"},
 	"database-reconcile":                {"actual", "database", "history", "provider"},
 	"dbcheck":                           {"dsn"},
