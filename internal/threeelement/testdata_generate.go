@@ -60,10 +60,19 @@ type GeneratedDataset struct {
 	// Skipped names the Data elements the generator produced nothing for, with the
 	// reason. An element with no declared attribute cannot be filled, and inventing
 	// a column would be adding a declaration the model does not make.
-	Skipped         []SkippedDataElement `json:"skippedDataElements,omitempty"`
-	Summary         DatasetSummary       `json:"summary"`
-	NotCovered      []string             `json:"notCovered"`
-	AuthorityLimits []string             `json:"authorityLimits"`
+	Skipped []SkippedDataElement `json:"skippedDataElements,omitempty"`
+	Summary DatasetSummary       `json:"summary"`
+	// Flat is the same rows in the table shape a real source produces:
+	// Data element id → array of attribute→value objects. It is emitted so a
+	// developer can copy the part they want to edit and hand it back with
+	// -rows-file without transforming it by hand.
+	//
+	// The flat form carries no schema version of its own, so a document built from
+	// it is not mistaken for the generator's output: CheckRows reads the schema
+	// version of the document it is given, and that document is the developer's.
+	Flat            map[string][]map[string]string `json:"flat,omitempty"`
+	NotCovered      []string                       `json:"notCovered"`
+	AuthorityLimits []string                       `json:"authorityLimits"`
 }
 
 // SkippedDataElement records one Data element the generator could not fill.
@@ -217,7 +226,29 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 		}
 	}
 	out.Summary.Skipped = len(out.Skipped)
+
+	// The flat table is derived from the rows, so it cannot disagree with them.
+	out.Flat = FlatTableOf(out.Rows)
 	return out, nil
+}
+
+// FlatTableOf renders rows as the flat table shape: Data element id → array of
+// attribute→value objects, in row order. It is exported because a caller may hold
+// rows from somewhere else and want the same table, and because a test needs to
+// prove the table and the rows agree.
+func FlatTableOf(rows []GeneratedRow) map[string][]map[string]string {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := map[string][]map[string]string{}
+	for _, row := range rows {
+		values := map[string]string{}
+		for _, value := range row.Values {
+			values[value.Attribute] = value.Value
+		}
+		out[row.DataID] = append(out[row.DataID], values)
+	}
+	return out
 }
 
 // generatedValueFor renders one candidate value from the declared type and the row
