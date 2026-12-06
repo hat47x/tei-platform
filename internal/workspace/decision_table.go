@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/decisiontable"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/syntax"
@@ -442,4 +443,40 @@ func dependencyAnchor(at sourceindex.Range) syntax.Anchor {
 		Start: syntax.Position{Offset: at.Start.Offset, Line: at.Start.Line, Column: at.Start.Column},
 		End:   syntax.Position{Offset: at.End.Offset, Line: at.End.Line, Column: at.End.Column},
 	}
+}
+
+// AsDecisionTable returns the table as the shared decisiontable package holds
+// it, so a reader that applies a decision to rows gets the same conditions the
+// Workspace resolved.
+//
+// The Workspace carries source positions and the `after` order beside the
+// meaning; the shared type carries the meaning alone. The conversion drops the
+// positions deliberately: a reader that decides a row does not need to point at
+// the cell that stated the condition, and keeping a source range in the type a
+// consumer uses would make every consumer carry the syntax package.
+func (t DecisionTable) AsDecisionTable() decisiontable.DecisionTable {
+	out := decisiontable.DecisionTable{
+		Operator:   t.Operator,
+		HitPolicy:  decisiontable.DecisionHitPolicy(t.HitPolicy),
+		AnswerKind: decisiontable.DecisionAnswerKind(t.AnswerKind),
+	}
+	for _, input := range t.Inputs {
+		out.Inputs = append(out.Inputs, decisiontable.DecisionInput{
+			Name:  input.Name,
+			Input: input.Input,
+		})
+	}
+	for _, row := range t.Rows {
+		converted := decisiontable.DecisionTableRow{Answer: row.Answer}
+		for _, condition := range row.Conditions {
+			converted.Conditions = append(converted.Conditions, decisiontable.DecisionCellValue{
+				Written:    condition.Written,
+				Kind:       decisiontable.DecisionCellKind(condition.Kind),
+				RangeValue: decisiontable.DecisionRange(condition.RangeValue),
+				ExactValue: condition.ExactValue,
+			})
+		}
+		out.Rows = append(out.Rows, converted)
+	}
+	return out
 }
