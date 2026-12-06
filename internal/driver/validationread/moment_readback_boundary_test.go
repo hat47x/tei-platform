@@ -1,6 +1,7 @@
 package validationread_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -21,8 +22,8 @@ import (
 // the operator signature vocabulary that the rule decision fixes (§3), which is
 // an Owner decision, not a reader bug. What this file does is make the current
 // boundary measured rather than assumed: a moment handed to a date input is
-// refused with a message naming the time of day, and the refusal is what stops
-// a rule from silently reading the machine's day.
+// refused with a message naming the attribute, before its value can be read as
+// a date in the machine's time zone.
 const momentAttribute core.CanonicalID = "sales.order.ordered_at"
 
 var momentData = semantic.Data{
@@ -78,34 +79,26 @@ func TestAMomentIsNotReadAsACalendarDate(t *testing.T) {
 	}
 	// The refusal names the attribute and says it is not a calendar date, so a
 	// reader learns which declaration to change.
-	if !contains(err.Error(), "not declared as a calendar date") {
+	if !strings.Contains(err.Error(), "not declared as a calendar date") {
 		t.Fatalf("the refusal does not say the attribute is not a calendar date: %v", err)
 	}
 }
 
 // TestAMomentAtMidnightIsAlsoRefused pins that the refusal is not about a
-// non-midnight time. A `timestamptz` value always carries a zone, so even a
-// midnight moment is a moment, and turning it into a day would pick the day of
-// whatever zone happened to be in effect.
+// non-midnight time. Turning a moment into a calendar date requires a time
+// zone. Even a moment at midnight UTC can fall on a different date elsewhere.
 func TestAMomentAtMidnightIsAlsoRefused(t *testing.T) {
 	detail := momentDetail(t, time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))
 	one, err := detail.Row(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := one.ReadDate(momentAttribute); err == nil {
-		// A midnight moment passes the reader's own check because it has no
-		// time of day in the clock sense. That is exactly the gap the
-		// `unsupported` read-back names: the moment can be turned into a day,
-		// but only by choosing a zone, and the reader must not choose one
-		// silently on a caller's behalf.
-		t.Logf("a midnight moment is read as a day: the zone is not in the record, which is why the rule layer marks this unsupported")
+	if _, err := one.ReadDate(momentAttribute); err == nil || !strings.Contains(err.Error(), "not declared as a calendar date") {
+		t.Fatalf("ReadDate at midnight: %v, want the calendar-date declaration error", err)
 	}
 }
 
-// TestAMomentIsReadAsANumberOrTextOnly pins what a moment column CAN be read as
-// today, so the boundary is stated in one place: not a date, and not a truth.
-func TestAMomentIsReadAsANumberOrTextOnly(t *testing.T) {
+func TestAMomentIsRefusedAsNumberAndTruth(t *testing.T) {
 	detail := momentDetail(t, time.Date(2026, 4, 1, 23, 30, 0, 0, time.UTC))
 	one, err := detail.Row(0)
 	if err != nil {
@@ -117,13 +110,4 @@ func TestAMomentIsReadAsANumberOrTextOnly(t *testing.T) {
 	if _, err := one.ReadTruth(momentAttribute); err == nil {
 		t.Fatal("a moment was read as a truth")
 	}
-}
-
-func contains(haystack, needle string) bool {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }
