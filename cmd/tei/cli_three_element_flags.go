@@ -47,6 +47,15 @@ type threeElementMergeCurrentnessArgs struct {
 	theirs   string
 }
 
+// threeElementReviewResolveArgs is the grammar of
+// `tei three-element review-resolve`.
+type threeElementReviewResolveArgs struct {
+	merge   string
+	ours    string
+	theirs  string
+	reviews repeatedStrings
+}
+
 // threeElementREACandidatesArgs is the grammar of `tei three-element rea-candidates`.
 type threeElementREACandidatesArgs struct {
 	evidence   string
@@ -120,6 +129,18 @@ func threeElementMergeCurrentnessFlagSet(command string, a *threeElementMergeCur
 	return fs
 }
 
+// threeElementReviewResolveFlagSet binds the saved merge, the two sides and the
+// reviews of the conflicts.
+func threeElementReviewResolveFlagSet(command string, a *threeElementReviewResolveArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.merge, "merge", "", "path to the saved merge proposal JSON (response envelope or bare result)")
+	fs.StringVar(&a.ours, "ours", "", "path to our model JSON")
+	fs.StringVar(&a.theirs, "theirs", "", "path to their model JSON")
+	fs.Var(&a.reviews, "review", "path to one reviewer's review JSON; repeat for each reviewer")
+	return fs
+}
+
 // threeElementREACandidatesFlagSet binds the saved-evidence reader.
 func threeElementREACandidatesFlagSet(command string, a *threeElementREACandidatesArgs) *flag.FlagSet {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -180,6 +201,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "merge-currentness":
 		var args threeElementMergeCurrentnessArgs
 		return threeElementMergeCurrentnessFlagSet("three-element merge-currentness", &args)
+	case "review-resolve":
+		var args threeElementReviewResolveArgs
+		return threeElementReviewResolveFlagSet("three-element review-resolve", &args)
 	case "claims":
 		var mergePath string
 		var scopePaths repeatedStrings

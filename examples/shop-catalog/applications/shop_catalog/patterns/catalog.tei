@@ -1,0 +1,4 @@
+pattern shop_catalog.catalog browse {
+    data shop.product
+    query shop_catalog.catalog
+}

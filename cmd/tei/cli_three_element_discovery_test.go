@@ -40,8 +40,7 @@ func dispatchedSubcommandNames() []string {
 	return []string{
 		"validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell",
 		"cross-reference", "diff", "obligation-regression", "obligations", "impact", "merge",
-		"merge-currentness", "review-aggregate", "history", "claims",
-		"rea-intake", "rea-candidates", "rea-compare",
+		"merge-currentness", "review-aggregate", "review-resolve", "history", "claims", "rea-intake", "rea-candidates", "rea-compare",
 	}
 }
 
@@ -180,6 +179,7 @@ func TestAdvertisedSubcommandOutputsAreTheDocumentedVersions(t *testing.T) {
 		"merge":                 "tei.cli.three-element.merge/v0",
 		"merge-currentness":     "tei.cli.three-element.merge-currentness/v0",
 		"review-aggregate":      "tei.cli.three-element.review-aggregate/v0",
+		"review-resolve":        "tei.cli.three-element.review-resolve/v0",
 		"history":               "tei.cli.three-element.history/v0",
 		"claims":                "tei.cli.three-element.claims/v0",
 		"rea-intake":            "tei.cli.three-element.rea-intake/v0",
