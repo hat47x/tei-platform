@@ -41,13 +41,85 @@ func TestReferenceReadmeMentionsEverySubdirectory(t *testing.T) {
 // tools/README.md states that its table lists every directory here and every
 // executable file directly under tools/. The claim drifted twice (#2333 then
 // #3683) because nothing checked it, so it is checked now.
+//
+// The README was split into an index plus one file per category (244 entries,
+// 349 lines) because a reader looking for one tool had to scan the whole file.
+// The index no longer repeats the entry names; it links to the category files,
+// and the check reads the names from there.
 func TestToolsReadmeMentionsEveryEntry(t *testing.T) {
-	problems, err := CheckReadmeMentionsEntries(filepath.Join("..", "..", "tools"))
+	problems, err := CheckReadmeIndexMentionsEntries(filepath.Join("..", "..", "tools"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(problems) > 0 {
-		t.Errorf("tools/README.md が載せていないエントリがある:\n%s", strings.Join(problems, "\n"))
+		t.Errorf("tools/README.md（と索引の節）が載せていないエントリがある:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// A new directory that no category file lists must still fail, even though the
+// index itself does not name entries: the names are read from the linked
+// section files, so an entry absent from every one of them is absent.
+func TestToolsReadmeIndexDetectsAMissingEntry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "reference-new-tool"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sections"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# 索引\n\n- [分類A](sections/a.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sections", "a.md"), []byte("| [`existing/`](existing/) | x |\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeIndexMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "reference-new-tool") {
+		t.Fatalf("a directory absent from the index and its sections was not reported: %v", problems)
+	}
+}
+
+// An index that links to a section file which does not exist must fail. A dead
+// link in an index is the failure a split introduces.
+func TestToolsReadmeIndexDetectsADeadSectionLink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# 索引\n\n- [分類A](sections/missing.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeIndexMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "sections/missing.md") {
+		t.Fatalf("a dead section link was not reported: %v", problems)
+	}
+}
+
+// A name split across a hyphen is not the same name: a section that writes
+// `reference-build` must not satisfy `reference-build-artifact`.
+func TestToolsReadmeIndexDoesNotAcceptASubstring(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "reference-build-artifact"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sections"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# 索引\n\n- [分類A](sections/a.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sections", "a.md"), []byte("`reference-build` のみ\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := CheckReadmeIndexMentionsEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "reference-build-artifact") {
+		t.Fatalf("a substring was accepted as the entry name: %v", problems)
 	}
 }
 
