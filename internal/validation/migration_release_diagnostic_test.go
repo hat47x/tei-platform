@@ -164,3 +164,36 @@ func TestMigrationVerifyStepWithoutExpectationIsReported(t *testing.T) {
 		}
 	}
 }
+
+// A data step that declares reversible while the Definition's recovery
+// strategy says not-reversible contradicts itself: the step claims an undo the
+// migration refuses to have. No execution order can make both true, so this is
+// an error rather than a warning.
+func TestMigrationDataStepReversibilityContradictionIsReported(t *testing.T) {
+	world := ir.World{
+		Databases: []database.Database{{ID: "sales_core", Kind: "relational", Ownership: database.OwnershipManagedHere}},
+		Migrations: []migration.Definition{{
+			ID: "probe", Database: "sales_core", Recovery: migration.RecoveryNotReversible,
+			Steps: []migration.Step{{
+				Kind:         migration.StepData,
+				SQL:          &migration.SQLStep{Provider: "postgres", Source: "DELETE FROM t"},
+				Declarations: migration.DataStepDeclarations{Reversible: true},
+			}},
+		}},
+	}
+	message := diagnosticMessage(t, world, "MIGRATION_DATA_STEP_REVERSIBILITY_CONTRADICTION")
+	for _, must := range []string{"step 1", "not-reversible"} {
+		if !strings.Contains(message, must) {
+			t.Errorf("the message does not name %q: %s", must, message)
+		}
+	}
+
+	// A reversible declaration under a recovery strategy that can undo is
+	// accepted, so the check narrows instead of refusing every declaration.
+	world.Migrations[0].Recovery = migration.RecoveryForwardFix
+	for _, d := range Validate(world) {
+		if string(d.Code) == "MIGRATION_DATA_STEP_REVERSIBILITY_CONTRADICTION" {
+			t.Fatalf("a reversible step under forward-fix was refused: %s", d.Message)
+		}
+	}
+}

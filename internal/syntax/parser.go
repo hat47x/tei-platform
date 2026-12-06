@@ -922,6 +922,39 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 				return m, err
 			}
 			provider := environment.DatabaseProvider(pv.Text)
+			// A data step may declare how its write behaves with
+			// `idempotent`, `batch <count>` and `reversible` after the
+			// provider. The declarations are optional and each may appear at
+			// most once; an unknown word is refused with the word itself, so
+			// an author sees what the parser stopped at.
+			var declarationTokens []string
+			if kindTok == "data" {
+				for {
+					next, err := p.peek()
+					if err != nil {
+						return m, err
+					}
+					if next.Kind != TokenIdent {
+						break
+					}
+					if next.Text != "idempotent" && next.Text != "reversible" && next.Text != "batch" {
+						break
+					}
+					declarationTokens = append(declarationTokens, next.Text)
+					_, _ = p.next()
+					if next.Text == "batch" {
+						countTok, err := p.expect(TokenIdent)
+						if err != nil {
+							return m, err
+						}
+						declarationTokens = append(declarationTokens, countTok.Text)
+					}
+				}
+			}
+			declarations, _, err := migration.ParseDataStepDeclarations(declarationTokens)
+			if err != nil {
+				return m, p.errAt(t, err.Error())
+			}
 			// A verify step may declare the row count it compares against with
 			// `expect <count>`. The clause is optional so every Source that
 			// parsed before still parses; a verify step without it is refused
@@ -959,7 +992,7 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 			} else if kindTok == "verify" {
 				kind = migration.StepVerify
 			}
-			m.Steps = append(m.Steps, migration.Step{Kind: kind, SQL: &migration.SQLStep{Provider: provider, Source: strings.TrimSpace(body)}, Description: description})
+			m.Steps = append(m.Steps, migration.Step{Kind: kind, SQL: &migration.SQLStep{Provider: provider, Source: strings.TrimSpace(body)}, Description: description, Declarations: declarations})
 		default:
 			return m, p.errAt(t, "expected database, parent, recovery, schema, data, or verify")
 		}
