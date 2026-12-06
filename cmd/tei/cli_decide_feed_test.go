@@ -173,11 +173,17 @@ func TestDecideRefusesAMalformedFeed(t *testing.T) {
 	}
 }
 
-func TestDecideRefusesFeedInBatchMode(t *testing.T) {
+// -feed means the same thing in both modes (§69.1, §70.2). An argument error
+// names the missing Workspace, not the flag: the flag is read once, before the
+// single-record and batch paths part.
+func TestDecideFeedIsAcceptedInBatchMode(t *testing.T) {
 	var out strings.Builder
 	code, err := runDecideCommandLine([]string{"-records", "unused.json", "-feed", "sales.rate=band"}, &out)
-	if code != 2 || err == nil || !strings.Contains(err.Error(), "-feed") || !strings.Contains(err.Error(), "-records") {
-		t.Fatalf("code=%d, error=%v, want an argument error naming both flags", code, err)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "-workspace") {
+		t.Fatalf("code=%d, error=%v, want the missing -workspace named and no complaint about -feed", code, err)
+	}
+	if strings.Contains(err.Error(), "-feed is only supported") {
+		t.Fatalf("the batch path refused -feed, which it now reads: %v", err)
 	}
 }
 
