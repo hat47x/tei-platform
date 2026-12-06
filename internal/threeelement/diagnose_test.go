@@ -86,10 +86,22 @@ func TestEveryEmittedDiagnosticHasANextAction(t *testing.T) {
 			t.Errorf("no next action is registered for %q", code)
 		}
 	}
-	// And the runtime check agrees: an empty and a minimal model exercise the
-	// codes Validate emits for those shapes.
-	if codes := UnregisteredDiagnosticCodes(); len(codes) > 0 {
-		t.Fatalf("DiagnoseModel has no next action for %v", codes)
+	// The helper answers the same question for the codes a real model emits, and
+	// the report records the answer, so an unregistered code is visible in the
+	// diagnosis rather than only in this test.
+	for _, model := range []ThreeElementModel{
+		{},
+		NewThreeElementModel("probe", "Probe"),
+	} {
+		report := DiagnoseModel(model)
+		if codes := UnregisteredDiagnosticCodes(); len(codes) > 0 {
+			t.Fatalf("DiagnoseModel has no next action for %v", codes)
+		}
+		for _, diagnosis := range report.Diagnoses {
+			if _, ok := nextActions[diagnosis.Code]; !ok {
+				t.Fatalf("a diagnosis for %q has no registered action", diagnosis.Code)
+			}
+		}
 	}
 }
 
