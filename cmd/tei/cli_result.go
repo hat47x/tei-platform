@@ -129,6 +129,10 @@ const (
 	// coverage aspects because the evidence lives outside the database and
 	// changes no coverage state.
 	resultModeAdoptionEvidence = "external-evidence"
+	// resultModeAdoptionModel names the report that states the candidate model
+	// the projection derives for each observed table, from the same snapshot
+	// the plan reads.
+	resultModeAdoptionModel = "model-candidate"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the

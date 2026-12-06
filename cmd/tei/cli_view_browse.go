@@ -341,6 +341,7 @@ func browseRowsOf(mapped queryresult.MappedResult) []driver.ContractQueryRow {
 // runs. A Query is never handed a value its own declaration did not name.
 func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[string]string) (map[string]any, error) {
 	declared := map[string]core.CanonicalID{}
+	optional := map[string]bool{}
 	names := make([]string, 0, len(q.Inputs))
 	for _, in := range q.Inputs {
 		name := string(in.Name)
@@ -351,6 +352,7 @@ func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[strin
 			return nil, fmt.Errorf("Query %s declares input %s more than once", q.ID, name)
 		}
 		declared[name] = in.Type
+		optional[name] = in.Optional
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -363,6 +365,14 @@ func browseQueryInputValues(world ir.World, q query.EmbeddedSQL, given map[strin
 	for _, name := range names {
 		raw, ok := given[name]
 		if !ok || raw == "" {
+			// A left-out optional input is not an argument error: the Driver
+			// binds it as SQL NULL, and the Query's own SQL decides what an
+			// absent value means. A left-out required input stays an argument
+			// error of the caller; it is never filled with a value the caller
+			// did not write.
+			if optional[name] {
+				continue
+			}
 			return nil, fmt.Errorf("Query %s needs -input %s=<value>; its inputs are %v", q.ID, name, names)
 		}
 		value, err := browseInputValue(world, declared[name], raw)
