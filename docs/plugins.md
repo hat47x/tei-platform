@@ -186,7 +186,7 @@ tei self-build \
 
 **この三つは、後の実行が照合する値です。** **`plugin-runtime-plan` は計画を返すだけで、実行の許可も資源の対応付けも行いません**（計画そのものを実行権限の根拠としない、という本文書 §実行時の扱い の原則と同じです）。
 
-**`plugin-package-materialize` の実出力は、私は合成の試験 fixture でしか見ていません。****実 Workspace には `-build-intent`・`-build-catalog` の実例がありません**（私は `reference/workspace` とリポジトリ全体を走査して確かめました）。**従って文書には、契約が言うこと（`-write=false` は dry run、「書き込んだバイト列を独立に読み直して検証する」）だけを書き、実測した応答の形は書きません。**
+`examples/first-plugin` の `build-intent.json` と `build-catalog.json` で、SB-1 の生成と読み戻し検証を試せます。生成した SB-1 は `plugin-candidate-set` の入力に使えます。
 
 **`plugin-runtime-plan` は `plugin-lock` の出力を `-plugin-lock` に受け取ります。** **先に固定を得てから、その固定を渡すのがこの三つの順序です。**
 
@@ -494,7 +494,19 @@ tei plugin-candidate-set -package <パッケージのパス> -workspace <作業�
 
 **IDによる要求と機能による要求で、曖昧の意味が違います。** IDによる要求の候補が複数でも、**版が違うなら新しい版が選ばれる**ので曖昧ではありません（`resolvePlugin`と同じ規則）。同じ版が二つあるときだけ曖昧です。機能による要求では、**版が違う別々のベンダーが候補になる**ため、最新版という規則が意味を持ちません。**どちらのベンダーを選ぶかは、その規則がまだ無いため、曖昧のまま残します。**
 
-**私はこの二つの例を実測しました。**
+次のコマンドで、候補が一つある場合、候補がない場合、依存を宣言していない場合を確認できます。リポジトリのルートで実行してください。
+
+```bash
+dir=$(mktemp -d)
+tei plugin-package-materialize \
+  -build-intent examples/first-plugin/build-intent.json \
+  -build-catalog examples/first-plugin/build-catalog.json -out "$dir/memo.sb1"
+tei plugin-candidate-set -package "$dir/memo.sb1" -workspace reference/workspace \
+  -capability-kind database-provider -capability-id database.postgres
+tei plugin-candidate-set -package "$dir/memo.sb1" -workspace reference/workspace \
+  -capability-kind database-provider -capability-id database.any
+tei plugin-candidate-set -package "$dir/memo.sb1" -workspace reference/workspace
+```
 
 **能力による要求（`-capability-kind database-provider -capability-id database.postgres`）は、候補1件を返しました:**
 ```
