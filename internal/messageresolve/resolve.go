@@ -94,6 +94,16 @@ const (
 	// name, which the Load refuses; this code exists so a caller that built
 	// tables by hand cannot silently pick one.
 	FailureAmbiguousSheet FailureCode = "ambiguous-sheet"
+	// FailureNotDelegated is a request for a delegated text of a column the
+	// design did not delegate. The design's text is the only one there is;
+	// asking the store for it would let an operator change a text the design
+	// fixed.
+	FailureNotDelegated FailureCode = "not-delegated"
+	// FailureReadFailed is a store error on a delegated text. The caller must
+	// not fall back to the design's initial text silently: the operator's
+	// correction would be invisible, and the message shown would be the one the
+	// operator replaced.
+	FailureReadFailed FailureCode = "read-failed"
 )
 
 // Failure names why a text could not be resolved. It never carries a text.

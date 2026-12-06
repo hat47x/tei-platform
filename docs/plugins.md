@@ -166,6 +166,12 @@ tei self-build \
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
 
+
+**`plugin-inventory` は三つの形を持ちます。私は `reference/workspace` の `development` で実測しました。**
+- **既定（`mode` 空）** — `rows[]` が全プラグインを1行ずつ返します（**実測: 8行**）。
+- **`-diagnose`（`mode: diagnose`）** — **`reasonCodes` を持つ行だけに絞ります。** **実測: この例の8行は全て `grant-unverified` と `runtime-unverified` を持つため、絞っても8行**です。**絞り込みが効くのは、理由コードを持たない行が混ざったときです。**
+- **`-plugin <id>`（`mode: detail`）** — **`rows[]` ではなく `row`（単数）を返し、`remediation`・`impact`・`recheck`・`evidence`・`notModelled` と `documentReadPreflight` を伴います。** **`documentReadPreflight` は `selectionStatus`（実測 `lock-unknown`）・`resolvedVersion`・`lockPinned`・`sourceBinding`（実測 `unbound`）・`disclosure`（実測 `not-checked`）・`readEligibility`（実測 `not-assessed`）で、「この行を読む前なら何が分かるか」を答えます。** **`notModelled` はこの投影が扱わない語（`install`・`enable`・`init-failure`・`optional-dependency`・`retained-data`・`invocation`・`effect`・`settings-version`）を列挙します。**
+
 **`plugin-lock` と `plugin-inventory` は同じ問いに別の深さで答えます。** **`plugin-lock` は「固定は何か」、`plugin-inventory` は「環境から見て何が宣言され・選ばれ・検証済みか」です。** **`plugin-inventory` の `reasonCodes` は検証が足りなかった理由であり、実行権限の granted ではありません。**
 
 

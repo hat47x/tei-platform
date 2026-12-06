@@ -1249,6 +1249,18 @@ func (p *Parser) ParsePlugin() (plugin.Definition, error) {
 			}
 			if next.Kind == TokenIdent && next.Text == "capability" {
 				_, _ = p.next()
+				// `optional` marks a need the package can run without. It changes
+				// what the resolver does with the requirement (an unsatisfied one
+				// is not an error), not how the requirement is read.
+				optional := false
+				after, err := p.peek()
+				if err != nil {
+					return d, err
+				}
+				if after.Kind == TokenIdent && after.Text == "optional" {
+					_, _ = p.next()
+					optional = true
+				}
 				kindTok, err := p.expect(TokenIdent)
 				if err != nil {
 					return d, err
@@ -1266,8 +1278,9 @@ func (p *Parser) ParsePlugin() (plugin.Definition, error) {
 					return d, p.errAt(idTok, err.Error())
 				}
 				d.RequiresCapabilities = append(d.RequiresCapabilities, plugin.CapabilityRequirement{
-					Kind: kind,
-					ID:   capID,
+					Kind:     kind,
+					ID:       capID,
+					Optional: optional,
 				})
 				break
 			}

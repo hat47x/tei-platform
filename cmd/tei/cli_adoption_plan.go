@@ -30,6 +30,12 @@ const (
 	// already have a candidate behind them, and never changes a coverage
 	// state, satisfies a gate or becomes accepted meaning.
 	adoptionAspectEvidence adoptionAspect = resultModeAdoptionEvidence
+	// adoptionAspectModel reports the candidate model the projection derives
+	// for each observed table, from the same snapshot the plan reads. It is
+	// the plan's candidate half made concrete: what TEI WOULD declare for the
+	// table, with the provenance the projection itself states, and nothing in
+	// it accepted or written.
+	adoptionAspectModel adoptionAspect = resultModeAdoptionModel
 )
 
 // adoptionAspects lists the accepted values in report order. `stages` projects
@@ -37,7 +43,7 @@ const (
 // caller can see where each object sits in a migration instead of only whether
 // it is adopted.
 func adoptionAspects() []adoptionAspect {
-	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations, adoptionAspectStages, adoptionAspectProgress, adoptionAspectActions, adoptionAspectOverview, adoptionAspectEvidence}
+	return []adoptionAspect{adoptionAspectTables, adoptionAspectRelations, adoptionAspectStages, adoptionAspectProgress, adoptionAspectActions, adoptionAspectOverview, adoptionAspectEvidence, adoptionAspectModel}
 }
 
 // adoptionAspectNames lists the accepted -aspect values as the caller types
@@ -159,6 +165,8 @@ func adoptionPlanJSON(
 				"adoption-plan: cannot read -candidate-set %s: %v", candidateSetPath, err))
 		}
 		result = adoption.AttachExternalEvidence(observed, set)
+	case adoptionAspectModel:
+		result = adoption.BuildModelCandidate(loaded.World, observed)
 	case adoptionAspectProgress:
 		// progress compares two observations, so it reads the earlier snapshot as
 		// well. Without it there is nothing to compare and the caller gets an
