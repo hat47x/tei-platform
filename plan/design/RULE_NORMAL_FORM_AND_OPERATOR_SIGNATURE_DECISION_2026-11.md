@@ -1373,9 +1373,33 @@ Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読
 名指されていないと落ちる**（`TestDSNGatedTestsAreNamedByAWorkflow`）——登録前に
 実際に落ちて、登録後に PASS した。
 
+**`partial` のときの ∃ を、`presence` 型でも実DBの行から確かめた（2026年12月6日）**：
+`cmd/tei/presence_row_partial_real_db_test.go` が、§18.6 の四つの presence 演算子
+（`some-present`・`every-present`・`some-absent`・`every-absent`）を、**`covers` 宣言を
+外した Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読み、**coverage
+が `partial` に下がる**。
+
+期待は Seed から手で決めた：
+
+| 受注 | unit_price | `some-present` | `every-present` | `some-absent` | `every-absent` |
+| --- | --- | --- | --- | --- | --- |
+| 1041 | NULL, 0 | satisfied | not-satisfied | satisfied | not-satisfied |
+| 1042 | NULL, NULL | undecided（relation-partially-read） | not-satisfied | satisfied | undecided（同） |
+
+**証人も反例も読めた受注は4問とも partial でも決まり、反例だけ読めた受注は、反証の
+宣言が付いた2問だけが決まり、証人の宣言が付いた2問は決まらない。** number 型と同じ
+結果である。
+
+**試験が効くことを変異で確かめた**：受注1042の `some-absent` の期待を undecided へ
+変えると落ちる（NULL の行が証人として読めたので、partial でも成立に決まるから
+である）。
+
+**CI への登録**：`tei-postgres-unrun-suites-ci.yml` の4か所（`paths:`・整形・実行・
+`required=`）へ足した。
+
 **確かめていないこと**：
-- **`partial` のときの ∃ は、`number` の四つだけで確かめている。** 残る5型
-  （`day`・`text`・`truth`・`any`・`presence`）の ∃ の宣言が `partial` で同じ答えを
+- **`partial` のときの ∃ は、`number` と `presence` の六つだけで確かめている。** 残る4型
+  （`day`・`text`・`truth`・`any`）の ∃ の宣言が `partial` で同じ答えを
   返すことは、同じ評価経路を通るので同じはずだが、**実DBの行で確かめていない**。
 - `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
 - 量化の項以外の初期ターゲット（形式検証の規則グラフ検査）は未着手である。
