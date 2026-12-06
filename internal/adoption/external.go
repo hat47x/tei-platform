@@ -43,6 +43,35 @@ const (
 	ExternalEvidenceAmbiguous ExternalEvidenceState = "ambiguous"
 )
 
+// ExternalEvidenceMatch is one candidate's attachment to one observed table,
+// with the basis the match rests on. The basis is part of the answer: a
+// correspondence made on a qualified name and one made on an unqualified name
+// the snapshot happened to resolve uniquely are different strengths of
+// evidence, and a reader who cannot tell them apart cannot weigh the row.
+type ExternalEvidenceMatch struct {
+	// CandidateID is the external candidate that was matched.
+	CandidateID string `json:"candidateId"`
+	// ExternalIdentity is the name the candidate itself carries, verbatim. It
+	// is what the basis was tested against.
+	ExternalIdentity string `json:"externalIdentity"`
+	// MatchBasis names the rule the match rests on. The closed vocabulary is:
+	// qualified-table-name (the identity is the table's qualified name), and
+	// unqualified-table-name (the identity is an unqualified name the snapshot
+	// resolves to exactly one table). No other basis exists, and a name match
+	// on either basis is a pointer, not proof.
+	MatchBasis string `json:"matchBasis"`
+}
+
+// ExternalEvidenceMatchBasis values are the closed vocabulary of match bases.
+const (
+	// MatchBasisQualifiedName means the candidate's external identity is the
+	// observed table's qualified name.
+	MatchBasisQualifiedName = "qualified-table-name"
+	// MatchBasisUnqualifiedName means the candidate's external identity is an
+	// unqualified name the snapshot resolves to exactly one table.
+	MatchBasisUnqualifiedName = "unqualified-table-name"
+)
+
 // ExternalEvidenceAttachment is one observed table's external evidence.
 type ExternalEvidenceAttachment struct {
 	// Table is the qualified observed table name.
@@ -55,6 +84,9 @@ type ExternalEvidenceAttachment struct {
 	Candidates []string `json:"candidates,omitempty"`
 	// CandidateKinds lists the kinds of those candidates, once each, sorted.
 	CandidateKinds []string `json:"candidateKinds,omitempty"`
+	// Matches state, per candidate, the basis the match rests on. Every entry
+	// in Candidates has exactly one entry here, in the same order.
+	Matches []ExternalEvidenceMatch `json:"matches,omitempty"`
 	// Reasons explains the state in the order it was decided.
 	Reasons []string `json:"reasons"`
 }
@@ -98,6 +130,13 @@ var externalEvidenceAuthorityLimits = []string{
 	"attaching-evidence-is-not-evidence-that-a-migration-was-applied",
 }
 
+// matchRecord is one candidate matched to one observed table, with the basis
+// the match rests on.
+type matchRecord struct {
+	candidate reacandidate.StructureCandidate
+	basis     string
+}
+
 // AttachExternalEvidence reports, per observed table, which external structural
 // candidates refer to it. The match is on the external identity naming the
 // observed table: a candidate whose ExternalIdentity equals the qualified table
@@ -120,77 +159,102 @@ func AttachExternalEvidence(
 		AuthorityLimits:         append([]string(nil), externalEvidenceAuthorityLimits...),
 	}
 
-	// Index candidates by the observed table their external identity names.
-	byTable := map[string][]reacandidate.StructureCandidate{}
+	// Index candidates by the observed table their external identity names,
+	// recording the basis each match rests on.
+	byTable := map[string][]matchRecord{}
 	var unmatched []string
 	for _, candidate := range set.Candidates {
-		table, ok := resolveExternalIdentity(normalized, candidate.Facts.ExternalIdentity)
+		table, basis, ok := resolveExternalIdentityWithBasis(normalized, candidate.Facts.ExternalIdentity)
 		if !ok {
 			unmatched = append(unmatched, candidate.CandidateID)
 			continue
 		}
-		byTable[table] = append(byTable[table], candidate)
+		byTable[table] = append(byTable[table], matchRecord{candidate: candidate, basis: basis})
 	}
 	sort.Strings(unmatched)
 	out.Unmatched = unmatched
 
 	for _, table := range normalized.Tables {
 		name := table.QualifiedName()
-		candidates := byTable[name]
+		records := byTable[name]
 		row := ExternalEvidenceAttachment{
 			Table:   name,
 			Reasons: []string{},
 		}
-		switch len(candidates) {
+		switch len(records) {
 		case 0:
 			row.State = ExternalEvidenceNone
 			row.Reasons = append(row.Reasons, "no-external-candidate-names-this-table")
 			row.Reasons = append(row.Reasons, "absence-of-evidence-is-not-evidence-of-absence")
 		case 1:
 			row.State = ExternalEvidencePresent
-			row.Candidates = []string{candidates[0].CandidateID}
-			row.CandidateKinds = []string{candidates[0].Kind}
+			row.Candidates = []string{records[0].candidate.CandidateID}
+			row.CandidateKinds = []string{records[0].candidate.Kind}
+			row.Matches = []ExternalEvidenceMatch{{
+				CandidateID:      records[0].candidate.CandidateID,
+				ExternalIdentity: records[0].candidate.Facts.ExternalIdentity,
+				MatchBasis:       records[0].basis,
+			}}
 			row.Reasons = append(row.Reasons, "one-external-candidate-names-this-table")
+			row.Reasons = append(row.Reasons, "the-match-rests-on:"+records[0].basis)
 		default:
 			row.State = ExternalEvidenceAmbiguous
-			row.Candidates = make([]string, 0, len(candidates))
-			for _, candidate := range candidates {
-				row.Candidates = append(row.Candidates, candidate.CandidateID)
+			row.Candidates = make([]string, 0, len(records))
+			row.Matches = make([]ExternalEvidenceMatch, 0, len(records))
+			for _, record := range records {
+				row.Candidates = append(row.Candidates, record.candidate.CandidateID)
+				row.Matches = append(row.Matches, ExternalEvidenceMatch{
+					CandidateID:      record.candidate.CandidateID,
+					ExternalIdentity: record.candidate.Facts.ExternalIdentity,
+					MatchBasis:       record.basis,
+				})
 			}
 			row.Reasons = append(row.Reasons, "several-external-candidates-name-this-table")
 			row.Reasons = append(row.Reasons, "the-report-does-not-choose-between-them")
+			for _, record := range records {
+				row.Reasons = append(row.Reasons, "the-match-rests-on:"+record.basis)
+			}
 		}
-		row.CandidateKinds = sortedKinds(candidates)
+		row.CandidateKinds = sortedKindsOf(records)
 		out.Tables = append(out.Tables, row)
 	}
 	out.Totals = countExternalEvidence(out.Tables)
 	return out
 }
 
-// resolveExternalIdentity maps an external identity onto a qualified observed
-// table name. It accepts the qualified name directly, or an unqualified name the
-// snapshot resolves uniquely. Anything else is unmatched rather than guessed.
-func resolveExternalIdentity(observed physical.SchemaSnapshot, identity string) (string, bool) {
+// resolveExternalIdentityWithBasis maps an external identity onto a qualified
+// observed table name and names the basis the match rests on. It accepts the
+// qualified name directly, or an unqualified name the snapshot resolves
+// uniquely. Anything else is unmatched rather than guessed, so no third basis
+// exists.
+func resolveExternalIdentityWithBasis(observed physical.SchemaSnapshot, identity string) (string, string, bool) {
 	identity = strings.TrimSpace(identity)
 	if identity == "" {
-		return "", false
+		return "", "", false
+	}
+	if strings.Contains(identity, ".") {
+		if table, ok := observed.Table(identity); ok {
+			return table.QualifiedName(), MatchBasisQualifiedName, true
+		}
+		return "", "", false
 	}
 	if table, ok := observed.Table(identity); ok {
-		return table.QualifiedName(), true
+		return table.QualifiedName(), MatchBasisUnqualifiedName, true
 	}
-	return "", false
+	return "", "", false
 }
 
-// sortedKinds returns the distinct candidate kinds, sorted.
-func sortedKinds(candidates []reacandidate.StructureCandidate) []string {
+// sortedKindsOf returns the distinct candidate kinds of the matched records,
+// sorted.
+func sortedKindsOf(records []matchRecord) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, candidate := range candidates {
-		if seen[candidate.Kind] {
+	for _, record := range records {
+		if seen[record.candidate.Kind] {
 			continue
 		}
-		seen[candidate.Kind] = true
-		out = append(out, candidate.Kind)
+		seen[record.candidate.Kind] = true
+		out = append(out, record.candidate.Kind)
 	}
 	sort.Strings(out)
 	return out
