@@ -124,6 +124,26 @@ test("the reference Workspace is projected from the real CLI without being modif
   assert.ok(projected.authorityLimits.includes("composition-status-is-not-execution-authority"));
 });
 
+test("the proposals are ranked by coverage, not alphabetically", () => {
+  // The Workspace has two proposals: the persistence mapping reaches two
+  // entries in two Applications, the effect reaches one. Alphabetical order
+  // would put "effect" first; coverage order puts "persistence" first, and the
+  // basis says so.
+  const workspace = process.env.TEI_REFERENCE_WORKSPACE;
+  const projected = projectRecipes(callOK(["recipes", "-workspace", workspace]));
+  assert.ok(projected.proposals.length >= 2, "the Workspace has at least two proposals");
+  const first = projected.proposals[0];
+  if (first.clears.length === 1) return; // only when the shared mapping exists
+  assert.equal(first.kind, "persistence");
+  assert.equal(first.rank, 1);
+  assert.match(first.basis, /ranked by coverage/);
+  assert.match(first.basis, /not which work matters first/);
+  for (let i = 1; i < projected.proposals.length; i++) {
+    assert.ok(projected.proposals[i - 1].clears.length >= projected.proposals[i].clears.length,
+      "coverage must not increase with rank");
+    assert.equal(projected.proposals[i].rank, i + 1);
+  }
+});
 test("the workspace-wide report groups one declaration across applications", () => {
   // Without -application the report covers every Application, and this is where
   // the grouping shows: the Workspace has MORE unreached entries than

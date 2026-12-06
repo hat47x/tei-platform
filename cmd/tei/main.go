@@ -141,6 +141,16 @@ func main() {
 		}
 		return
 	}
+	if command == "target" {
+		code, err := runTargetCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "three-element" {
 		code, err := runThreeElementCommand(os.Args[2:], os.Stdout)
 		if err != nil {
@@ -1181,6 +1191,17 @@ func main() {
 	}
 	// graph is dispatched above, before the generic envelope branch, because its
 	// arguments are not the shared -workspace/-environment/-plugin-lock set.
+	// external-utilization reads one document, so it is dispatched before the
+	// shared workspace-or-world guard for the same reason external-contract is:
+	// that guard's stderr sentence would answer "which of -workspace and -world"
+	// to a command that reads neither.
+	if command == "external-utilization" {
+		if err := runExternalUtilizationCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
@@ -1272,6 +1293,14 @@ func main() {
 		return
 	case "integration-surface":
 		if err := runIntegrationSurfaceCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "external-utilization":
+		// Reads a document, like external-contract, so it needs neither a
+		// Workspace nor a derived World.
+		if err := runExternalUtilizationCommand(*externalDocumentPath, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

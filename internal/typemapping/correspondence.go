@@ -229,7 +229,13 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdDecimal:
 		switch storage {
 		case persistence.StorageDecimal:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: numeric(6,2) stores 1.2345 as 1.23
+			// with no error, while a value above the declared precision is
+			// refused with an overflow error. So a decimal column keeps the
+			// value the declaration admits, not every value the type can
+			// name: calling it `exact` was an over-claim, and this label is the
+			// correction.
+			return convention("a decimal column keeps only what its declared precision and scale admit: numeric(6,2) stores 1.2345 as 1.23 with no error, and a value above the declared precision is refused as an overflow (measured on PostgreSQL 17.12); a bare numeric keeps 1.2345 as written"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a decimal is kept only as its exact spelling; the reader refuses a binary float and an exponent"), true
 		case persistence.StorageInt64:
@@ -428,6 +434,7 @@ func Correspondence() Table {
 			"std.money has no storage that carries the currency unit: decimal keeps the amount exactly and still cannot say 1000 JPY or 1000 USD, so a reader must find the unit in the declaration or in a second column",
 			"std.datetime has a storage (datetime-tz), but the rule evaluator reads no moment kind: a rule cannot be decided from a datetime column today",
 			"std.time and std.binary have no storage type of their own: time can only be spelled in text, and binary cannot be stored in this vocabulary at all; std.boolean does have one (boolean), while spelling a truth in text is a convention that is kept",
+			"a decimal column keeps only what its declared precision and scale admit: numeric(6,2) stores 1.2345 as 1.23 with no error, and a value above the declared precision is refused as an overflow (measured on PostgreSQL 17.12); std.decimal is therefore a convention on the declared width, not an exact type",
 			"a calendar day in varchar or text is read only in the form YYYY-MM-DD; another convention is refused rather than converted",
 			"varchar is bounded by the provider (Oracle's VARCHAR2(255)); a longer text is refused, not truncated, so text-to-varchar is a convention with a limit",
 			"an integer column refuses no fraction: a caller that writes 1.5 into int8 gets 2 back with no error (measured on PostgreSQL 17.12), and a decimal column stores it as 1.500; std.integer is therefore a convention on the written form, not an exact type",

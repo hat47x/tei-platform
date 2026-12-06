@@ -76,7 +76,12 @@ func TestAuthorityLimitsInventoryMatchesTheRuntime(t *testing.T) {
 
 		args, ok := measured[name]
 		if !ok {
-			t.Errorf("§34.7 names %q, which this test does not know how to measure; add it", name)
+			// merge-currentness needs a saved merge proposal, so it is measured by
+			// TestAuthorityLimitsCoverMergeCurrentness. Any OTHER unknown name means
+			// §34.7 grew a projection this test cannot measure, which IS a gap.
+			if name != "merge-currentness" {
+				t.Errorf("§34.7 names %q, which this test does not know how to measure; add it", name)
+			}
 			continue
 		}
 		args = append([]string{name}, args...)
