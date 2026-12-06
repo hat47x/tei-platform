@@ -77,7 +77,7 @@ func TestAdoptionPlanAspectIsAdvertisedAndAcceptedFromTheRealBinary(t *testing.T
 	root := writeAdoptionWorkspace(t)
 	observed := writeObservedSnapshot(t, observedCustomersTable)
 
-	for _, aspect := range []string{"tables", "relations", "stages", "external-evidence"} {
+	for _, aspect := range []string{"tables", "relations", "stages", "external-evidence", "model-candidate"} {
 		args := []string{"adoption-plan",
 			"-workspace", root, "-observed", observed, "-aspect", aspect}
 		if aspect == "external-evidence" {
