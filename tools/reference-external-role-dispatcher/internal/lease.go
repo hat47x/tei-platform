@@ -134,7 +134,7 @@ func (s *LeaseStore) GetClaim(ctx context.Context, issueNumber int64) (*Claim, e
 // concurrent claimer could in principle take the issue. This method refuses
 // unless the issue is actively claimed, then rewrites the same row in place to
 // the diagnostician role -- no released row ever exists to slip through.
-func (s *LeaseStore) EscalateClaim(ctx context.Context, issueNumber int64, role, modelID, harness string, ttl time.Duration) (*Claim, error) {
+func (s *LeaseStore) EscalateClaim(ctx context.Context, issueNumber int64, fromRole, fromModelID string, toRole, toModelID, toHarness string, ttl time.Duration) (*Claim, error) {
 	now := time.Now()
 	expires := now.Add(ttl)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -146,9 +146,14 @@ func (s *LeaseStore) EscalateClaim(ctx context.Context, issueNumber int64, role,
 	// read followed by a write can hit SQLITE_BUSY_SNAPSHOT when another
 	// process commits between them, even with the busy timeout set. RowsAffected
 	// then tells an active claim (1) from none (0).
+	// Match the FAILING worker's lease, not merely any active claim on the
+	// issue: if that lease was swept and another worker already reclaimed the
+	// issue, overwriting by issue alone would steal the replacement's lease.
+	// Matching fromRole/fromModelID makes this UPDATE rewrite 0 rows instead,
+	// and the caller then sees ErrNoActiveClaim.
 	res, err := tx.ExecContext(ctx,
-		`UPDATE claims SET role=?, model_id=?, harness=?, session_id='', pr_number=NULL, head_sha='', state='working', lease_expires=?, heartbeat_at=?, updated_at=datetime('now') WHERE issue_number=? AND state IN ('ready','working','review','blocked')`,
-		role, modelID, harness, expires.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), issueNumber)
+		`UPDATE claims SET role=?, model_id=?, harness=?, session_id='', pr_number=NULL, head_sha='', state='working', lease_expires=?, heartbeat_at=?, updated_at=datetime('now') WHERE issue_number=? AND role=? AND model_id=? AND state IN ('ready','working','review','blocked')`,
+		toRole, toModelID, toHarness, expires.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), issueNumber, fromRole, fromModelID)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("hand over claim: %w", err)
@@ -167,9 +172,9 @@ func (s *LeaseStore) EscalateClaim(ctx context.Context, issueNumber int64, role,
 	}
 	return &Claim{
 		IssueNumber:  issueNumber,
-		Role:         role,
-		ModelID:      modelID,
-		Harness:      harness,
+		Role:         toRole,
+		ModelID:      toModelID,
+		Harness:      toHarness,
 		LeaseExpires: expires,
 		HeartbeatAt:  now,
 		State:        "working",

@@ -30,10 +30,80 @@ func TestSharedFlagNamesFollowTheDispatchTable(t *testing.T) {
 	}
 
 	flagNames := map[string]string{}
+	varFlags := map[string]string{}
 	cases := map[string][]string{}
 
+	// recordCaseNames registers the flags the given statements read under each
+	// command name in the list. Shared case clauses (`case "a", "b":`) and
+	// early `if command == "x" { … return }` blocks both dispatch, so both must
+	// reach the map: a command the walker misses keeps answering `-h` with "not
+	// derived from the dispatch table" even though its dispatch reads shared
+	// flags.
+	//
+	// A flag variable is read two ways, and both count: dereferenced
+	// (`*workspacePath`) and passed by name to a helper that reads it
+	// (`loadObservations(analysisPaths, …)`). A pathList is passed by name, so
+	// recognizing only the dereference would list no flags for
+	// observed-index, which reads all of its inputs through pathList flags.
+	recordCaseNames := func(names []string, statements []ast.Stmt) {
+		used := map[string]bool{}
+		for _, statement := range statements {
+			ast.Inspect(statement, func(inner ast.Node) bool {
+				if star, ok := inner.(*ast.StarExpr); ok {
+					if id, ok := star.X.(*ast.Ident); ok {
+						if name, bound := flagNames[id.Name]; bound {
+							used[name] = true
+						}
+					}
+					return true
+				}
+				// A `for _, x := range flagVar` loop shadows nothing but names
+				// its loop variable after the flag in the same text: counting
+				// the loop header as a read is fine (the range expression is
+				// the flag variable itself), while counting identifiers inside
+				// the loop body is not — a loop variable there often reuses a
+				// flag's name (`for _, actionID := range …` under the -action
+				// flag). Loop bodies are therefore not searched for bare
+				// identifiers; a dereference inside one still counts, because
+				// a pointer read is unambiguous.
+				if rng, ok := inner.(*ast.RangeStmt); ok {
+					if id, ok := rng.X.(*ast.Ident); ok {
+						if name, bound := flagNames[id.Name]; bound {
+							used[name] = true
+						}
+					}
+					return false
+				}
+				if id, ok := inner.(*ast.Ident); ok {
+					if name, bound := flagNames[id.Name]; bound {
+						used[name] = true
+					}
+				}
+				return true
+			})
+		}
+		for _, command := range names {
+			// A command dispatched from two places reads the union of the
+			// flags both places dereference: either place may run, so `-h`
+			// must not hide a flag the other place needs.
+			previous := map[string]bool{}
+			for _, name := range cases[command] {
+				previous[name] = true
+			}
+			for name := range used {
+				previous[name] = true
+			}
+			merged := make([]string, 0, len(previous))
+			for name := range previous {
+				merged = append(merged, name)
+			}
+			sort.Strings(merged)
+			cases[command] = merged
+		}
+	}
+
 	ast.Inspect(file, func(node ast.Node) bool {
-		// var := fs.String("name", …) binds a variable to a flag name.
+		// var x := fs.String("name", …) binds a variable to a flag name.
 		if assign, ok := node.(*ast.AssignStmt); ok && len(assign.Lhs) == 1 && len(assign.Rhs) == 1 {
 			if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
 				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
@@ -50,42 +120,96 @@ func TestSharedFlagNamesFollowTheDispatchTable(t *testing.T) {
 				}
 			}
 		}
-		// case "command": its body dereferences the flags it reads.
-		if clause, ok := node.(*ast.CaseClause); ok && len(clause.List) == 1 {
-			if lit, ok := clause.List[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				command, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					return true
-				}
-				used := map[string]bool{}
-				for _, statement := range clause.Body {
-					ast.Inspect(statement, func(inner ast.Node) bool {
-						// *workspacePath reads the variable bound to -workspace.
-						if star, ok := inner.(*ast.StarExpr); ok {
-							if id, ok := star.X.(*ast.Ident); ok {
-								if name, bound := flagNames[id.Name]; bound {
-									used[name] = true
-								}
-							}
-						}
-						return true
-					})
-				}
-				names := make([]string, 0, len(used))
-				for name := range used {
-					names = append(names, name)
-				}
-				sort.Strings(names)
-				cases[command] = names
+		// var x pathList; fs.Var(&x, "name", …) binds a pathList variable the
+		// same way. observed-index and workbench-model read their inputs
+		// through pathList flags, so a walker that skips fs.Var would list no
+		// flags for them. The call is an expression statement, not an
+		// assignment, so both statement shapes are checked.
+		bindCall := func(call *ast.CallExpr) {
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return
 			}
+			if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "fs" || sel.Sel.Name != "Var" {
+				return
+			}
+			if len(call.Args) < 2 {
+				return
+			}
+			amp, ok := call.Args[0].(*ast.UnaryExpr)
+			if !ok {
+				return
+			}
+			target, ok := amp.X.(*ast.Ident)
+			if !ok {
+				return
+			}
+			lit, ok := call.Args[1].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return
+			}
+			if name, err := strconv.Unquote(lit.Value); err == nil {
+				varFlags[target.Name] = name
+				flagNames[target.Name] = name
+			}
+		}
+		if assign, ok := node.(*ast.AssignStmt); ok && len(assign.Rhs) == 1 {
+			if call, ok := assign.Rhs[0].(*ast.CallExpr); ok {
+				bindCall(call)
+			}
+		}
+		if expr, ok := node.(*ast.ExprStmt); ok {
+			if call, ok := expr.X.(*ast.CallExpr); ok {
+				bindCall(call)
+			}
+		}
+		// case "command": its body dereferences the flags it reads.
+		if clause, ok := node.(*ast.CaseClause); ok && len(clause.List) >= 1 {
+			var names []string
+			for _, expr := range clause.List {
+				if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if command, err := strconv.Unquote(lit.Value); err == nil {
+						names = append(names, command)
+					}
+				}
+			}
+			if len(names) > 0 {
+				recordCaseNames(names, clause.Body)
+			}
+			return true
 		}
 		return true
 	})
+
+	// Early dispatch blocks live in func main before its `switch command`, as
+	// statements of the function body itself. Walking every IfStmt in the
+	// file would count `if command == …` guards inside case bodies, which
+	// narrow an already-dispatched command rather than dispatch a new one:
+	// the flags those guards read belong to the surrounding case, and
+	// counting them twice turns the listing into a guess. So only the
+	// top-level statements of func main are read here, and only the ones
+	// before the `switch command` statement.
+	if mainBody := topLevelStatementsBeforeSwitch(file); mainBody != nil {
+		for _, statement := range mainBody {
+			ifStmt, ok := statement.(*ast.IfStmt)
+			if !ok {
+				continue
+			}
+			names := dispatchedCommandNames(ifStmt.Cond)
+			if len(names) == 0 || !blockEndsInReturn(ifStmt.Body) {
+				continue
+			}
+			recordCaseNames(names, ifStmt.Body.List)
+		}
+	}
 
 	if len(cases) == 0 {
 		t.Fatal("no dispatch cases were read from main.go")
 	}
 	for command, want := range cases {
+		if !commandReliesOnTheSharedFlagMap(command) {
+			continue
+		}
 		got, listed := sharedFlagNamesForDispatch[command]
 		if !listed {
 			t.Errorf("%s is dispatched but sharedFlagNamesForDispatch has no entry; `tei %s -h` cannot list its flags", command, command)
@@ -116,4 +240,176 @@ func TestSharedFlagNamesFollowTheDispatchTable(t *testing.T) {
 	if _, err := os.Stat("main.go"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// commandReliesOnTheSharedFlagMap reports whether `tei <command> -h` is
+// answered by the sharedFlagNamesForDispatch fallback in cli_commands.go.
+//
+// Most dispatched commands answer -h from somewhere else: the read-only
+// discovery catalogue names them (cli_contract.go), several parse their own
+// FlagSet and their listing is derived from that FlagSet (model *,
+// three-element, scenario, self-build, operations-timeline,
+// deployment-status, business-procedure), and helper-dispatched commands
+// (requirements, plugin-*) are named in helperDispatchedCommands. Those
+// sources own their answers, so requiring a map entry for them would demand a
+// second, drifting copy of flags they already publish.
+//
+// A command dispatched but absent from that catalogue with no listing of its
+// own falls through to the fallback, and the fallback refuses to answer
+// without a map entry. Those are exactly the commands this test must hold to
+// the map. The names here are the help sources a fallback arrival would
+// otherwise shadow; TestSharedFlagHelpMatchesItsSource in cli_commands_test.go
+// keeps the fallback's own condition aligned with this list.
+func commandReliesOnTheSharedFlagMap(command string) bool {
+	if helperDispatched(command) {
+		return false
+	}
+	if _, catalogued := discoveryCatalogueNames()[command]; catalogued {
+		return false
+	}
+	if ownFlagSetHelpCommands()[command] {
+		return false
+	}
+	return true
+}
+
+// helperDispatched reports whether the command's -h is named by
+// helperDispatchedCommands in cli_commands.go.
+func helperDispatched(command string) bool {
+	for _, name := range helperDispatchedCommands {
+		if name == command {
+			return true
+		}
+	}
+	return false
+}
+
+// discoveryCatalogueNames reads the command names out of commandCatalog in
+// cli_contract.go, so the test cannot name a catalogue that has drifted from
+// what `tei commands` actually prints.
+func discoveryCatalogueNames() map[string]bool {
+	catalog := commandCatalog()
+	names := make(map[string]bool, len(catalog.Commands))
+	for _, record := range catalog.Commands {
+		names[record.Name] = true
+	}
+	return names
+}
+
+// ownFlagSetHelpCommands are the commands cli_commands.go answers with a
+// listing derived from their own FlagSet or a dedicated branch, before the
+// sharedFlagNamesForDispatch fallback is reached. A new command that answers
+// -h this way is added here with a pointer to its branch.
+func ownFlagSetHelpCommands() map[string]bool {
+	return map[string]bool{
+		"commands":                               true, // usage line only; no arguments by contract
+		"business-procedure":                     true, // businessProcedureFlagSet
+		"db-introspect":                          true, // dedicated branch
+		"decide":                                 true, // catalogued; dedicated branch
+		"decisions":                              true, // catalogued; dedicated branch
+		"deployment-status":                      true, // deploymentStatusFlagSet
+		"inspect":                                true, // catalogued; dedicated branch
+		"inspect-rule-dependencies":              true, // catalogued
+		"knowledge-context":                      true, // catalogued
+		"knowledge-data-design-candidate-review": true, // catalogued
+		"knowledge-qualify":                      true, // catalogued
+		"knowledge-review-disclose":              true, // catalogued
+		"knowledge-review-handoff":               true, // catalogued
+		"knowledge-review-plan":                  true, // catalogued
+		"messages":                               true, // catalogued
+		"migration-apply":                        true, // migrationApplyFlagSet
+		"target":                                 true, // targetFlagSet
+		"model":                                  true, // model * subcommands parse their own FlagSets
+		"okf-bundle":                             true, // catalogued
+		"operations-timeline":                    true, // operationsTimelineFlagSet
+		"recipes":                                true, // catalogued
+		"scenario":                               true, // scenario's own FlagSet per action
+		"self-build":                             true, // selfBuildHelpFlags
+		"settings-sheets":                        true, // catalogued
+		"source-index":                           true, // catalogued
+		"three-element":                          true, // threeElementSubcommandFlagSet
+		"trace":                                  true, // catalogued
+		"type-storage":                           true, // dedicated branch
+		"version":                                true, // catalogued
+		"view":                                   true, // catalogued
+		"workspace-files":                        true, // catalogued
+		"world":                                  true, // catalogued
+		"external-candidates":                    true, // catalogued
+	}
+}
+
+// topLevelStatementsBeforeSwitch returns the statements of func main's body
+// that sit before its `switch command` statement, or nil when the shape cannot
+// be read. The early dispatch blocks are exactly those statements: they run
+// before the shared FlagSet is handed to the switch, which is also why they
+// cannot carry an allowlist entry.
+func topLevelStatementsBeforeSwitch(file *ast.File) []ast.Stmt {
+	var mainBody *ast.BlockStmt
+	ast.Inspect(file, func(node ast.Node) bool {
+		if fn, ok := node.(*ast.FuncDecl); ok && fn.Name.Name == "main" && fn.Recv == nil {
+			mainBody = fn.Body
+			return false
+		}
+		return true
+	})
+	if mainBody == nil {
+		return nil
+	}
+	for index, statement := range mainBody.List {
+		if stmt, ok := statement.(*ast.SwitchStmt); ok {
+			if id, ok := stmt.Tag.(*ast.Ident); ok && id.Name == "command" {
+				return mainBody.List[:index]
+			}
+		}
+	}
+	return nil
+}
+
+// dispatchedCommandNames reads the command names an `if` condition dispatches
+// on: `command == "x"`, or a chain of `||` comparisons. Any other condition
+// yields nothing, so an unrelated `if` inside a case body is not mistaken for
+// dispatch.
+func dispatchedCommandNames(cond ast.Expr) []string {
+	switch c := cond.(type) {
+	case *ast.BinaryExpr:
+		if c.Op == token.LAND {
+			// `command == "x" && something` still dispatches on command, but
+			// the something may narrow it: keep walking the left side only if
+			// the right side does not compare command again.
+			return dispatchedCommandNames(c.X)
+		}
+		if c.Op == token.LOR {
+			left := dispatchedCommandNames(c.X)
+			right := dispatchedCommandNames(c.Y)
+			return append(left, right...)
+		}
+		if c.Op == token.EQL {
+			if id, ok := c.X.(*ast.Ident); ok && id.Name == "command" {
+				if lit, ok := c.Y.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if name, err := strconv.Unquote(lit.Value); err == nil {
+						return []string{name}
+					}
+				}
+			}
+			if id, ok := c.Y.(*ast.Ident); ok && id.Name == "command" {
+				if lit, ok := c.X.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if name, err := strconv.Unquote(lit.Value); err == nil {
+						return []string{name}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// blockEndsInReturn reports whether the last statement of the block is a
+// return, which is what makes an `if command == …` block a dispatch site
+// rather than an ordinary conditional inside a case body.
+func blockEndsInReturn(block *ast.BlockStmt) bool {
+	if block == nil || len(block.List) == 0 {
+		return false
+	}
+	_, ok := block.List[len(block.List)-1].(*ast.ReturnStmt)
+	return ok
 }

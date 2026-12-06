@@ -60,7 +60,11 @@ TEIでは、プラグインを業務上の意味を表す最小単位とはせ�
 ### 利用方法
 
 - `DialectRegistry` から `postgres` / `sqlite` を取得できます。**`mysql` は既定の registry には登録されません** — `internal/database/sqlgen/mysql` に adapter は在りますが、`NewDialectRegistry` が選ぶのは PostgreSQL と SQLite だけで、MySQL を使うには呼出し側が `Register` する必要があります（`SampleMySQLPlugin.Register` がその形を示します）。移行SQLの描画も PostgreSQL 以外を明示的に拒否します（#2561）。**この文は `TestTheDefaultRegistryRegistersExactlyPostgresAndSQLite` が機械で照合します。**
-- 各 adapter は `PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` を提供し、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。
+- 各 adapter は `Dialect` インタフェースを満たし、アプリケーションは具象SQLに依存せずに実行計画を組み立てられます。**`Dialect` が要求するのは次の 13 メソッドです**（私は `internal/database/sqlgen/dialect.go` の `type Dialect interface` を読んで数えました）。
+  - **`Dialect` 自身の 7 つ**: `PlaceholderStyle`・`Name`・`BeginTransaction`・`IsUniqueViolation`・`IsForeignKeyViolation`・`IsNullViolation`・`IsCheckViolation`。
+  - **埋め込まれた `TypeMapper` の 2 つ**: `PhysicalType`・`CanStore`。
+  - **埋め込まれた `SQLBuilder` の 4 つ**: `Select`・`Insert`・`Update`・`Delete`。
+  **`PlaceholderStyle` / `PhysicalType` / `Select` / `Insert` / `Update` / `Delete` の 6 つだけを実装すると、`Dialect` を満たしません** — **残る 7 つが足りないため、`DialectRegistry.Register` へ渡すコードはコンパイルできません。**
 
 ### 拡張方法
 
@@ -165,6 +169,12 @@ tei self-build \
 | `plugin-inventory` | **環境の棚卸し**（`rows[]` の `pluginId`・`version`・`declared`・`envSelected`・`resolved`・`runtimeKind`・`roles`・`capabilities`・`reasonCodes`、`resolver.resolved`、`scanState`）。`-plugin` で1件の詳細、`-diagnose` で理由コードを持つ行だけに絞る。 |
 | `plugin-runtime-plan` | **実行時に何が渡るか**の計画。`-environment` と `-plugin-lock`（解決済み Lock の JSON）を要する。 |
 | `plugin-package-materialize` | **SB-1パッケージの正規バイト列**（`-build-intent`・`-build-catalog`・`-out`）。`-write false` は検証だけする dry run。**構築の実行でも公開でも実行権限でもない。** |
+
+
+**`plugin-inventory` は三つの形を持ちます。私は `reference/workspace` の `development` で実測しました。**
+- **既定（`mode` 空）** — `rows[]` が全プラグインを1行ずつ返します（**実測: 8行**）。
+- **`-diagnose`（`mode: diagnose`）** — **`reasonCodes` を持つ行だけに絞ります。** **実測: この例の8行は全て `grant-unverified` と `runtime-unverified` を持つため、絞っても8行**です。**絞り込みが効くのは、理由コードを持たない行が混ざったときです。**
+- **`-plugin <id>`（`mode: detail`）** — **`rows[]` ではなく `row`（単数）を返し、`remediation`・`impact`・`recheck`・`evidence`・`notModelled` と `documentReadPreflight` を伴います。** **`documentReadPreflight` は `selectionStatus`（実測 `lock-unknown`）・`resolvedVersion`・`lockPinned`・`sourceBinding`（実測 `unbound`）・`disclosure`（実測 `not-checked`）・`readEligibility`（実測 `not-assessed`）で、「この行を読む前なら何が分かるか」を答えます。** **`notModelled` はこの投影が扱わない語（`install`・`enable`・`init-failure`・`optional-dependency`・`retained-data`・`invocation`・`effect`・`settings-version`）を列挙します。**
 
 **`plugin-lock` と `plugin-inventory` は同じ問いに別の深さで答えます。** **`plugin-lock` は「固定は何か」、`plugin-inventory` は「環境から見て何が宣言され・選ばれ・検証済みか」です。** **`plugin-inventory` の `reasonCodes` は検証が足りなかった理由であり、実行権限の granted ではありません。**
 

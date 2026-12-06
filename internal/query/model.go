@@ -13,6 +13,12 @@ import (
 type Input struct {
 	Name core.LocalName   `json:"name"`
 	Type core.CanonicalID `json:"type"`
+	// Optional marks an input the caller may leave out. A left-out optional
+	// input binds as SQL NULL, so the Query's own SQL decides what an absent
+	// value means (a filter that matches everything, a default, or an empty
+	// result). A required input that is left out is an argument error of the
+	// caller; it is never filled with a value the caller did not write.
+	Optional bool `json:"optional,omitempty"`
 }
 
 type ResultColumnMapping struct {
