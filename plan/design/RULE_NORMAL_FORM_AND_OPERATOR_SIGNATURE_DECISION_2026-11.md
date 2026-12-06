@@ -890,6 +890,15 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **要件／条件**：実DB（SQLite/PostgreSQL）を要するもの（reader・製品）と合成で足りるもの（validationeval・構文）を上記で分離する。independent expected は実装とは別に手で決める。
 
+**実施状況（2026-12-06 実測）**：`covers some` は `cmd/tei/covers_some_partial_real_db_test.go`、`LIMIT` は `cmd/tei/limit_partial_real_db_test.go` が実PostgreSQLの行で確かめる。両方とも、反例を読んだ側は `not-satisfied` で確定し、読まなかった側は `undecided: relation-partially-read` になることを、seed の行から手で決めた期待で固定した。
+
+`LIMIT` 側には**行数と coverage が別である**ことを示す対を置いた。`LIMIT 2` が表の2行をたまたま全部返しても coverage は partial のままであり、行数だけを数える試験なら complete と誤る。同時に返った2行が重なるので規則は `not-satisfied` で確定する——partial でも見た反例は確定させる。
+
+**coverage が partial になる理由は17ある**（`driver.(Resolver).QualifyHeaderDetailCoverage` の `partial(...)` を数えた）。うち実DB試験が名前を出すのは `covers some` と `parameter %s is not an input of %s` の2つだけである。残る15（SQL realization の不在・重複、persistence mapping の不在・重複、SQL 形状の不一致、列の重複比較、`OFFSET`・`FETCH`・`DISTINCT`・`UNION` 等）は**合成試験でしか確かめていない**。`LIMIT` だけを実DBで代表させたのは、設計文書が名指しした項目だからであって、他の16が等価に確かめられたわけではない。
+
+**したがって次の担当へ**：残る15の partial 理由を実DBで確かめる作業は未実施である。うち「`OFFSET`/`FETCH`/`DISTINCT`/`UNION`」は SQL 形状の解析で partial になるもので、`LIMIT` と同じ形で実DBへ流せる。設定不備に由来するもの（realization 不在・mapping 重複）は、Workspace を壊して確かめる形になるため、製品の受理診断との切り分けを先に決める必要がある。
+
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
