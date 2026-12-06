@@ -121,7 +121,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `nextStep` | 窓口 | 引き受けるもの | 引き受けないもの |
 | --- | --- | --- | --- |
 | `author-candidate-key` | `tei knowledge-data-design-candidate-review`（`business-identity`） | 業務キーが構造的候補のままの受容済みDataと、候補になり得る物理制約 | その候補が業務キーであるという決定 |
-| `model-table` | `tei db-introspect -observed <snapshot> -semantic-source`（投影を持つ面）＋`tei knowledge-data-design-candidate-review`（`business-identity`）＋`tei three-element rea-intake` | **未採用表の投影候補**（観測したカタログの投影。`-observed`に読む）+ 業務キーの決定をする面 + 外部根拠がある場合の受領 | 投影の受理。候補は根拠であって決定ではない |
+| `model-table` | `tei adoption-plan -aspect model-candidate`（計画自身の候補報告。同じsnapshotから状態と候補を並べる）＋`tei db-introspect -observed <snapshot> -semantic-source`（同じ候補をSourceの言語で描画）＋`tei knowledge-data-design-candidate-review`（`business-identity`）＋`tei three-element rea-intake` | **未採用表の投影候補**（観測したカタログの投影。状態と並べて読む）+ 同じ候補のSource形式の描画 + 業務キーの決定をする面 + 外部根拠がある場合の受領 | 投影の受理。候補は根拠であって決定ではない。描画は著述ではない |
 | `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実 | どちらが正しいかの決定 |
 | `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
@@ -135,7 +135,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 
 `nextStep`が`none`の行は`owner`を空にする。「残りの作業は無い」と「作業はあるが宛先を知らない」を同じ表現にしない。宛先のコマンド名は参照であって束縛ではないので、名前が変われば陳腐化する。**名指したコマンドが実在することは試験で固定している。**
 
-**宛先は「候補を持つ面」を名指す。** `model-table`の行が持つ候補は**観測したカタログの投影**であって、Worldの宣言ではない（投影はSourceへ書かれたことがない）。候補レビュー面の候補は**Workspaceのknowledge context**が持つものだから、**未採用表の投影はそこに無い**。そのため`model-table`の宛先は**投影を持つ面**（`tei db-introspect -observed <snapshot> -semantic-source`）を先に名指し、`-observed`の値は「その計画を作ったsnapshotのパス」（呼び出し側のもの）と読む場所を名指す。**存在しない候補のある面だけを名指すと、呼び出し側は答えの無い場所へ行ってしまう。**
+**宛先は「候補を持つ面」を名指す。** `model-table`の行が持つ候補は**観測したカタログの投影**であって、Worldの宣言ではない（投影はSourceへ書かれたことがない）。候補レビュー面の候補は**Workspaceのknowledge context**が持つものだから、**未採用表の投影はそこに無い**。そのため`model-table`の宛先は**投影を持つ面**を先に名指す。第一は**計画自身の報告**（`tei adoption-plan -aspect model-candidate`）：同じsnapshotから、計画の被覆状態と投影の候補モデルを1つの報告に並べる（§5.6）。第二は同じ候補を**Sourceの言語で描画した面**（`tei db-introspect -observed <snapshot> -semantic-source`）。どちらも`-observed`の値は「その計画を作ったsnapshotのパス」（呼び出し側のもの）と読む場所を名指す。**存在しない候補のある面だけを名指すと、呼び出し側は答えの無い場所へ行ってしまう。**
 
 各関門は閉じた語彙の`gateKind`（`accepted-data-and-mapping`／`columns-reconciled`／`accepted-business-key`／`accepted-relation-and-storage`／`accepted-relation-declared`／`relation-stored`）で名指し、`gateNeedsOwnerDecision`が「再読取では閉じられない関門か」を表す。真になるのは`accepted-business-key`だけである（他の関門はMappingを書く・宣言を直す・Relationを宣言する変更で次の読み取りが変わるので、再読取で進める）。`gateEvidence`が関門ごとに`wouldCloseIf`（満たすために必要な事実の一覧）と`observableByRead`（再読取で分かるか）を返す。**これは判定ではない** — この報告が基づく観測は「まだ待っている」観測なので、閉じたとは言えない。言えるのは「何が変われば閉じるか」だけである。`observableByRead`と`gateNeedsOwnerDecision`は必ず逆になる（同じ問いに2つの欄が別の答えを返すと、どちらを信じるか分からなくなる）。
 
