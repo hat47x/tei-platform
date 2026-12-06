@@ -37,10 +37,14 @@ type startupSettings struct {
 //
 // A frozen-World build has no Workspace and passes a zero Input; the generic
 // package reports that as un-checked rather than as a pass.
-func resolveStartupSettings(in settingstartup.Input, source settingsenv.Source, allowSecrets bool) (startupSettings, error) {
+//
+// delivery names the channel through which the source delivers secrets. The
+// process-environment source this Target uses by default is plain, so its caller
+// passes the empty value: a secret there is visible in a process listing.
+func resolveStartupSettings(in settingstartup.Input, source settingsenv.Source, delivery settingsenv.SecretDelivery) (startupSettings, error) {
 	result, err := settingstartup.Run(in, settingstartup.Options{
-		Source:            source,
-		AllowSecretValues: allowSecrets,
+		Source:         source,
+		SecretDelivery: delivery,
 	})
 	if err != nil {
 		return startupSettings{}, err
@@ -52,9 +56,10 @@ func resolveStartupSettings(in settingstartup.Input, source settingsenv.Source, 
 // environment by setting name.
 //
 // It is the default source a generated application uses, and it is deliberately
-// the *plain* one: AllowSecretValues must stay false when it is used, because a
-// secret in a process environment is visible in a process listing. A deployment
-// that needs to supply a secret uses a different source.
+// the *plain* one: the caller must not declare the process environment as a
+// channel that may carry secrets, because a secret there is visible in a
+// process listing. A deployment that needs to supply a secret uses a different
+// source and names its channel.
 //
 // The mapping is the setting name itself as the variable name, upper-cased and
 // with dots turned into underscores, so `db.url` is `DB_URL`. That mapping is
