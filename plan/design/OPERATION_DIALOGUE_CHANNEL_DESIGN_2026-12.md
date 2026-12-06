@@ -286,22 +286,23 @@ roster.read.school.class / natural-language
 
 ## 7.2 五つの入口が同じ契約から導かれることの実測
 
-「共通化」は、五つの入口が**同じ操作集合を知り、制約の分だけ違う**ことで確かめる。参照Workspace（`reference/model-driven-pattern`、application `roster`、導出25操作）で測った。
+「共通化」は、五つの入口が**同じ操作集合を知り、制約の分だけ違う**ことで確かめる。参照Workspace（`reference/model-driven-pattern`、application `roster`、導出25操作）で測った。**§7.6（command pattern の要否）の修正後に再測した値である。**
 
 | チャネル | 駆動 | 拒否 | 駆動する種別 |
 | --- | --- | --- | --- |
 | `gui-form` | **25** | 0 | list 6・read 6・create 6・update 6・save_collection 1 |
-| `cli` | 15 | 10 | list 6・read 6・create 1・update 1・save_collection 1 |
-| `http-api` | 15 | 10 | 同上 |
+| `cli` | **12** | 13 | list 6・read 6 |
+| `http-api` | 15 | 10 | list 6・read 6・create 1・update 1・save_collection 1 |
 | `natural-language` | 15 | 10 | 同上 |
 | `voice` | 14 | 11 | save_collection が外れる |
 
 **読み方。**
 
 - `gui-form` は0件拒否する。**表示は実行の主張ではない**ので、まだ実行できない操作の入力材料も出せる。
-- 実行を伴う3チャネル（`cli`・`http-api`・`natural-language`）は**完全に一致**する。片方だけが制約を名乗る状態は、実装の不足か過剰拒否である。
-- `voice` は1件少ない。`save_collection` が明細集合とダイジェストを要求し、音声では渡せないため（§6）。
-- 拒否10件はすべて**束縛能力の無い書込み**（create/update）。理由に「この書込みを束縛する能力が宣言されていない」と書く。
+- `http-api` と `natural-language` は**完全に一致**する（15）。片方だけが制約を名乗る状態は、実装の不足か過剰拒否である。
+- `cli` は3件少ない（12）。実測した追加の拒否は、**束縛された能力に command pattern が無い**書込み3件（`school.student.register`/`save`/`school.enrollment.save_all`）である。`tei view -command` は能力を宣言された pattern を通じて走らせるので、pattern が無い書込みに「実行できる」と報告するのは過剰な derived である（§7.6）。
+- `voice` は save_collection が外れる。明細集合とダイジェストを要求し、音声では渡せないため（§6）。
+- `http-api`/`natural-language` の拒否10件はすべて**束縛能力の無い書込み**（create/update）。`cli` の拒否13件は、この10件＋pattern が無い3件である。
 
 ### 実装で見つけた過剰拒否
 
@@ -373,7 +374,32 @@ $ reference-dialogue-ui ... -say "school.student を登録" \
   報告: created (Student)
 ```
 
-未完了では `the conversation is not complete; score is still to answer` で停止する。**これは実音声・実NLU・実行の観測ではなく、導出された言葉の往復である。**
+未完了では `the conversation is not complete; score is still to answer` で停止する。**これは実音声・実NLU・実実行の観測ではなく、導出された言葉の往復である。**
+
+## 7.6 書込みの実行経路（command pattern）も宣言から確かめる
+
+書込みの `cli` 投影は、**能力が束縛されていれば** `tei view -command <capability>` を名指していた。しかし実測すると、`tei view -command` は能力を**宣言された command pattern を通じて**走らせる（`view -command requires -pattern`）:
+
+```console
+$ tei view -workspace reference/model-driven-pattern/workspace -application roster \
+    -command school.student.register -input student=... -format json
+{"ok":false,"error":{"code":"INVALID_ARGUMENT",
+ "message":"view -command requires -pattern: a command is read within its pattern"}}
+```
+
+roster アプリケーションは command pattern を1件も宣言していない。つまり `roster.create.school.student` は能力 `school.student.register` に束縛されていても、**CLIから実行する経路が宣言されていない**。この状態で `derived` と報告するのは、§7.2が直した「過剰拒否」の逆の**過剰な derived** である。走らないコマンドを発行させる点で同じ失敗パターンである。
+
+だから、束縛に加えて**実行経路の宣言**を確かめる:
+
+| 条件 | `cli` 投影 |
+| --- | --- |
+| 束縛あり + command pattern が能力を宣言 | `derived`。`-command <capability>` を名指す |
+| 束縛あり + command pattern が無い | `unsupported`。理由に能力IDと「宣言された実行経路が無い」 |
+| 束縛なし | `unsupported`（従来どおり） |
+
+**この制約はCLI固有である。** `http-api` は要求・応答スキーマの導出であり route は未決、`natural-language` は発話と材料の導出であり、どちらも command pattern を要求しない。だから3実行チャネルの完全一致は崩れ、§7.2の実測は `cli` 12・`http-api`/`natural-language` 15 になる。**これは入口ごとの実行到達性の違いであり、操作集合の不一致ではない**（整合の試験は cli ⊆ http-api を固定する）。
+
+受入は `TestTheCLIProjectionDemandsACommandPatternForAWrite`（`internal/operations/dialogue_command_pattern_test.go`）。実測した駆動数（§7.2）はこの修正後に再測した値である。
 
 ## 8. 防ぐ失敗
 
