@@ -894,7 +894,7 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 `LIMIT` 側には**行数と coverage が別である**ことを示す対を置いた。`LIMIT 2` が表の2行をたまたま全部返しても coverage は partial のままであり、行数だけを数える試験なら complete と誤る。同時に返った2行が重なるので規則は `not-satisfied` で確定する——partial でも見た反例は確定させる。
 
-**coverage が partial になる理由は17ある**（`driver.(Resolver).QualifyHeaderDetailCoverage` の `partial(...)` を数えた）。実DBの行で観測したのは次の7つである。
+`driver.Resolver.QualifyHeaderDetailCoverage` が `partial(...)` を返す箇所は17ある。その一つであるSQL形状の検査を複数の問い合わせで試しているため、表の例の数と実装の分岐数は異なる。
 
 | 理由 | 実DBの行で観測した試験 |
 | --- | --- |
@@ -902,19 +902,14 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 | `LIMIT` | `cmd/tei/limit_partial_real_db_test.go` |
 | `OFFSET` | `cmd/tei/query_shape_partial_real_db_test.go` |
 | `FETCH` | 同上 |
+| `UNION` | 同上 |
 | `DISTINCT` | 同上 |
 | 同じ列を2度比較 | 同上 |
 | `OR` で条件を広げる | 同上 |
 
-残る10（SQL realization の不在・重複、persistence mapping の不在・重複、SQL の対象表の不一致、列の重複比較、比較列数の不一致、`UNION`、パラメータの未束縛・未対応など）は**合成試験でしか確かめていない**。
+`UNION` の試験では二つの `SELECT` の列を揃え、PostgreSQLが返した二行で `partial` と規則の `not-satisfied` を確認する。`UNION ALL` は同じキーを重ねて返すため、`cmd/tei/union_all_order_probe_test.go` ではCLIが重複キーを報告して失敗することを確認する。
 
-**`UNION` は実DBで確かめていない。** 合成試験の `UNION` は列数が合わない形で、そのまま流すと PostgreSQL が構文エラーを返す。意味のある `UNION` を作るには列を揃えた別の問い合わせが要り、**partial の理由（形状の拒否）と実行結果（行が返る）のどちらを観測するのかを決める必要がある。**
-
-**したがって次の担当へ**：残る12の partial 理由を実DBで確かめる作業は未実施である。SQL 形状系（`UNION`）は上記の判断が先に要る。設定不備に由来するもの（realization 不在・mapping 重複）は Workspace を壊して確かめる形になるが、**製品の受理診断が先に止めるため、どこまでが「partial の理由」として観測できるかは未判断**である。
-
-
-**したがって次の担当へ**：残る15の partial 理由を実DBで確かめる作業は未実施である。うち「`OFFSET`/`FETCH`/`DISTINCT`/`UNION`」は SQL 形状の解析で partial になるもので、`LIMIT` と同じ形で実DBへ流せる。設定不備に由来するもの（realization 不在・mapping 重複）は、Workspace を壊して確かめる形になるため、製品の受理診断との切り分けを先に決める必要がある。
-
+SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
 
 ### 15.6 変換時の拒否を維持するか
 
