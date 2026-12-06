@@ -120,3 +120,17 @@ func (d *Detail) decisionValue(index int, input decisiontable.DecisionInput, att
 	}
 	return decisiontable.DecisionInputValue{}, fmt.Errorf("input %s reads a %s, which a decision over the rows does not decide", input.Name, input.Input.Type)
 }
+
+// HoldsItem reports whether the rows this Detail holds carry an item. It is the
+// question a caller asks before applying a decision: a decision over an item
+// these rows do not have is a decision about another Data, so the caller skips
+// it rather than failing the whole read.
+func (d *Detail) HoldsItem(attribute core.CanonicalID) bool {
+	_, known := d.kinds[attribute]
+	return known
+}
+
+// TargetData returns the Data the rows are records of.
+func (d *Detail) TargetData() core.CanonicalID {
+	return d.relation.Target
+}
