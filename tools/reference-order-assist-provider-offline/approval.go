@@ -136,9 +136,12 @@ var (
 	ErrCaseClosed          = errors.New("case is closed")
 	ErrNotAuthorized       = errors.New("actor holds neither the role nor a delegation for it")
 	ErrDelegationOutOfTerm = errors.New("delegation does not cover the business date")
-	ErrCreditNotReady      = errors.New("external credit is not consumed for this quote digest")
-	ErrNoSendback          = errors.New("stage declares no sendback target")
-	ErrUnmappedStage       = errors.New("case is at a stage the migration does not map")
+	// ErrSelfApproval is a decision on the actor's own case. A delegation
+	// does not cure it: the interest conflict stands whoever holds the pen.
+	ErrSelfApproval   = errors.New("the actor is the case's own applicant")
+	ErrCreditNotReady = errors.New("external credit is not consumed for this quote digest")
+	ErrNoSendback     = errors.New("stage declares no sendback target")
+	ErrUnmappedStage  = errors.New("case is at a stage the migration does not map")
 )
 
 // Delegation-granting errors. Each is a design rule from
@@ -303,7 +306,12 @@ func loadPolicyTx(ctx context.Context, tx pgx.Tx, version string) (Policy, strin
 }
 
 // OpenCase opens an approval case for a valid quote under the active policy.
-func (s *Server) OpenCase(ctx context.Context, caseID, quoteID string) error {
+//
+// applicant records who is asking for the approval. It is optional (empty
+// means "unknown"), but when it names a principal, no one — neither that
+// principal themselves nor anyone acting on their behalf — may decide the
+// case. 自己承認は委任があっても拒否する。
+func (s *Server) OpenCase(ctx context.Context, caseID, quoteID, applicant string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var status, digest string
 		if err := tx.QueryRow(ctx, `SELECT status, digest FROM oapo.quote WHERE quote_id=$1 FOR SHARE`, quoteID).Scan(&status, &digest); err != nil {
@@ -320,12 +328,21 @@ func (s *Server) OpenCase(ctx context.Context, caseID, quoteID string) error {
 		if err != nil {
 			return err
 		}
-		seq, err := recordEvent(ctx, tx, "case-opened", quoteID, caseID, map[string]any{"policy": version, "policyDigest": pd, "quoteDigest": digest})
+		if applicant != "" {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oapo.principal WHERE principal_id=$1)`, applicant).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return fmt.Errorf("the case applicant %q holds no principal record", applicant)
+			}
+		}
+		seq, err := recordEvent(ctx, tx, "case-opened", quoteID, caseID, map[string]any{"policy": version, "policyDigest": pd, "quoteDigest": digest, "applicant": applicant})
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO oapo.approval_case(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq)
-			VALUES ($1,$2,$3,$4,$5,$6,'pending',$7)`, caseID, quoteID, digest, version, pd, p.Stages[0].ID, seq)
+		_, err = tx.Exec(ctx, `INSERT INTO oapo.approval_case(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq, applicant)
+			VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,NULLIF($8,''))`, caseID, quoteID, digest, version, pd, p.Stages[0].ID, seq, applicant)
 		return err
 	})
 }
@@ -411,12 +428,18 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		return cause
 	}
 	var c CaseState
-	if err := tx.QueryRow(ctx, `SELECT quote_id, quote_digest, policy_version, coalesce(stage,''), status FROM oapo.approval_case WHERE case_id=$1 FOR UPDATE`,
-		d.CaseID).Scan(&c.QuoteID, &c.QuoteDigest, &c.PolicyVersion, &c.Stage, &c.Status); err != nil {
+	var applicant *string
+	if err := tx.QueryRow(ctx, `SELECT quote_id, quote_digest, policy_version, coalesce(stage,''), status, applicant FROM oapo.approval_case WHERE case_id=$1 FOR UPDATE`,
+		d.CaseID).Scan(&c.QuoteID, &c.QuoteDigest, &c.PolicyVersion, &c.Stage, &c.Status, &applicant); err != nil {
 		return err
 	}
 	if c.Status != "pending" {
 		return refuse(ErrCaseClosed, map[string]any{"status": c.Status})
+	}
+	// 自己承認の拒否。委任の有無とは独立に、actor が案件の申請者自身であれば
+	// 判断できない。利益相反は、誰がペンを持っていても利益相反である。
+	if applicant != nil && *applicant != "" && *applicant == d.Actor {
+		return refuse(ErrSelfApproval, map[string]any{"applicant": *applicant})
 	}
 	var qStatus, qDigest, bizDate string
 	if err := tx.QueryRow(ctx, `SELECT status, digest FROM oapo.quote WHERE quote_id=$1 FOR SHARE`, c.QuoteID).Scan(&qStatus, &qDigest); err != nil {
