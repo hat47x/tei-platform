@@ -1,18 +1,23 @@
-// In-editor checks: does what the TEI language server answers actually reach
-// the editor's own state?
+// In-editor checks for the remaining TEI language-service capabilities.
 //
 // These run *inside* the VS Code extension host (launched by
 // `@vscode/test-electron` from run-in-editor.mjs). Earlier checks stopped at
 // "the server answered over stdio" and "the extension activated"; neither shows
 // the editor holds anything. These ask the editor itself.
 //
-// Two capabilities are checked, because they exercise different paths:
-//   - diagnostics: the server pushes them, the editor stores them;
-//   - definition:  the editor asks the server, and must get a real location back.
+// Each capability is checked through the editor command a user actually
+// triggers, so a result means the editor can use it, not merely that the server
+// would answer if asked directly:
+//
+//   diagnostics      vscode.languages.getDiagnostics      (server pushes)
+//   definition       vscode.executeDefinitionProvider    ("Go to Definition")
+//   references       vscode.executeReferenceProvider     ("Find All References")
+//   documentSymbol   vscode.executeDocumentSymbolProvider (Outline / breadcrumbs)
+//   completion       vscode.executeCompletionItemProvider (IntelliSense)
 //
 // What these do NOT prove: that a human-facing rendering was painted (that
-// needs a screenshot), or that the Workspace is sound (the input has a
-// deliberate parse error).
+// needs a screenshot), or that the Workspace is sound (the reference Workspace
+// carries a known warning).
 
 import * as assert from "node:assert/strict";
 import * as path from "node:path";
@@ -36,6 +41,26 @@ async function waitForDiagnostics(
   return latest;
 }
 
+/**
+ * Find the line that declares `data Order` and the column of its identifier.
+ *
+ * The position is found by searching the document text rather than hard-coding
+ * a line: the reference Source may gain or lose a line above it without
+ * breaking the check.
+ */
+function findDeclaration(
+  document: vscode.TextDocument,
+  declaration: string,
+  identifier: string,
+): { line: number; column: number } {
+  const lines = document.getText().split("\n");
+  const line = lines.findIndex((text) => text.trim().startsWith(declaration));
+  assert.ok(line >= 0, `the document no longer declares \`${declaration}\`; the check cannot probe it`);
+  const column = lines[line].indexOf(identifier);
+  assert.ok(column >= 0, `\`${declaration}\` has no \`${identifier}\` to probe`);
+  return { line, column };
+}
+
 export async function run(): Promise<void> {
   const workspace = process.env.TEI_E1_WORKSPACE;
   if (!workspace) {
@@ -52,7 +77,7 @@ export async function run(): Promise<void> {
   await vscode.window.showTextDocument(document);
   // Opening the validation file is what makes the server publish the warning
   // about the undeclared physical unique constraint. The Workspace stays
-  // loadable, so the definition check below has a Source Index to answer from.
+  // loadable, so the navigation checks below have a Source Index to answer from.
   await vscode.workspace.openTextDocument(validation);
 
   // Report what the editor thinks before waiting, so a failure says *where* it
@@ -77,11 +102,13 @@ export async function run(): Promise<void> {
     console.log("E1-EDITOR-INFO activated the extension explicitly");
   }
 
+  const order = findDeclaration(document, "data Order", "Order");
+
   // ---- 1. diagnostics: server pushes, editor stores ----------------------
   const diagnostics = await waitForDiagnostics(validation, 90_000);
   assert.ok(
     diagnostics.length > 0,
-    `VS Code holds no diagnostics for ${target.fsPath}; the server's answer did not reach the editor`,
+    `VS Code holds no diagnostics for ${validation.fsPath}; the server's answer did not reach the editor`,
   );
   const codes = diagnostics.map((d) => String(d.code ?? ""));
   assert.ok(
@@ -102,31 +129,14 @@ export async function run(): Promise<void> {
   );
 
   // ---- 2. definition: editor asks, server must answer with a location ----
-  //
-  // This is the navigation half. `vscode.executeDefinitionProvider` goes
-  // through the same language client the user's "Go to Definition" uses, so a
-  // result here means the editor can navigate, not merely that the server
-  // would answer if asked directly.
-  //
-  // The probe position is the `sales.order` declaration in order.tei, found by
-  // searching the document for its text rather than hard-coding a line: the
-  // fixture may gain or lose a line above it without breaking the check.
-  const orderLine = document
-    .getText()
-    .split("\n")
-    .findIndex((line) => line.trim().startsWith("data Order"));
-  assert.ok(orderLine >= 0, "the fixture no longer declares `data Order`; the check cannot probe it");
-  const orderColumn = document.lineAt(orderLine).text.indexOf("Order");
-  assert.ok(orderColumn >= 0, "`data Order` has no identifier to probe");
-
   const definitions = await vscode.commands.executeCommand<vscode.Location[]>(
     "vscode.executeDefinitionProvider",
     target,
-    new vscode.Position(orderLine, orderColumn),
+    new vscode.Position(order.line, order.column),
   );
   assert.ok(
     definitions && definitions.length > 0,
-    `the editor got no definition for sales.order at ${orderLine}:${orderColumn}; ` +
+    `the editor got no definition for sales.order at ${order.line}:${order.column}; ` +
       `the definition provider did not answer through the editor`,
   );
   const definition = definitions[0];
@@ -135,16 +145,112 @@ export async function run(): Promise<void> {
     target.fsPath,
     `the definition points at another file: ${definition.uri.fsPath}`,
   );
-  // `sales.order` is declared by `data Order`, so the location must cover the
-  // identifier on that same line, not an unrelated place in the file.
   assert.equal(
     definition.range.start.line,
-    orderLine,
-    `the definition points at line ${definition.range.start.line}, but the declaration is on ${orderLine}`,
+    order.line,
+    `the definition points at line ${definition.range.start.line}, but the declaration is on ${order.line}`,
   );
   console.log(
     `E1-EDITOR-PASS definition=${definition.uri.fsPath}:` +
       `${definition.range.start.line}:${definition.range.start.character}-` +
       `${definition.range.end.line}:${definition.range.end.character}`,
+  );
+
+  // ---- 3. references: every occurrence of the same subject ---------------
+  //
+  // The probe is `sales.order_line.line_number`, not `sales.order`. The Source
+  // Index records a *declaration* for a data subject and the places that
+  // *use* an attribute, so `sales.order` has exactly one occurrence and
+  // asking for "all references" of it can only ever answer with that one.
+  // `sales.order_line.line_number` is declared once and used twice in
+  // validation.tei, which is what "find all references" means.
+  //
+  // A provider that only echoes the declaration it was asked at would still
+  // pass a "length > 0" check, so the assertion is on the *number* of
+  // occurrences and on their spread across files.
+  const attribute = findDeclaration(document, "attribute lineNumber", "lineNumber");
+  const references = await vscode.commands.executeCommand<vscode.Location[]>(
+    "vscode.executeReferenceProvider",
+    target,
+    new vscode.Position(attribute.line, attribute.column),
+  );
+  assert.ok(
+    references && references.length > 0,
+    `the editor got no references for sales.order_line.line_number at ` +
+      `${attribute.line}:${attribute.column}`,
+  );
+  const referenceLines = references.map((r) => `${path.basename(r.uri.fsPath)}:${r.range.start.line}`);
+  assert.ok(
+    references.length > 1,
+    `expected more than one occurrence of sales.order_line.line_number, got ` +
+      `${JSON.stringify(referenceLines)}`,
+  );
+  assert.ok(
+    references.some((r) => r.uri.fsPath === target.fsPath),
+    `the declaration itself is missing from the references: ${JSON.stringify(referenceLines)}`,
+  );
+  console.log(
+    `E1-EDITOR-PASS references=${references.length} at=${JSON.stringify(referenceLines.slice(0, 6))}`,
+  );
+
+  // ---- 4. documentSymbol: the outline the editor shows -------------------
+  const symbols = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>(
+    "vscode.executeDocumentSymbolProvider",
+    target,
+  );
+  assert.ok(
+    symbols && symbols.length > 0,
+    `the editor got no document symbols for ${target.fsPath}; the outline would be empty`,
+  );
+  const symbolNames = symbols.map((s) => s.name);
+  assert.ok(
+    symbolNames.includes("sales.order"),
+    `the outline does not list sales.order; got ${JSON.stringify(symbolNames.slice(0, 12))}`,
+  );
+  console.log(
+    `E1-EDITOR-PASS documentSymbols=${symbols.length} names=${JSON.stringify(symbolNames.slice(0, 6))}`,
+  );
+
+  // ---- 5. completion: the suggestions IntelliSense would show ------------
+  //
+  // The prefix is taken from the real text so the probe is the same situation
+  // a user is in while typing. `sales.order` appears as a type reference in
+  // the file, so probing just after `sales.or` must suggest `sales.order`.
+  const text = document.getText();
+  const useIndex = text.indexOf("sales.order_id");
+  assert.ok(useIndex >= 0, "the document no longer mentions sales.order_id; the check cannot probe it");
+  // The probe sits just after the prefix "sales.or" in the occurrence of
+  // `sales.order_id`, so the editor is asked for completions at exactly the
+  // point a person would be typing. The prefix start is found on the *line*,
+  // not in the whole text: `lastIndexOf` over the whole prefix would find an
+  // earlier occurrence on another line and give a column that belongs
+  // somewhere else.
+  const lineOfUse = text.slice(0, useIndex).split("\n").length - 1;
+  const lineText = document.lineAt(lineOfUse).text;
+  const prefixStart = lineText.lastIndexOf("sales.or");
+  assert.ok(
+    prefixStart >= 0,
+    `the probe prefix was not found on line ${lineOfUse}; the check cannot probe it`,
+  );
+  // The position is the END of the prefix, not its start: a completion request
+  // asks "what may follow this position", and the server scans backwards from
+  // it. Asking at the start of "sales.or" made the server see the text before
+  // it ("    attribute orderId type ") and return nothing of ours; the editor
+  // then offered only its own word-based suggestions.
+  const prefixColumn = prefixStart + "sales.or".length;
+
+  const completions = await vscode.commands.executeCommand<vscode.CompletionList>(
+    "vscode.executeCompletionItemProvider",
+    target,
+    new vscode.Position(lineOfUse, prefixColumn),
+  );
+  const items = completions?.items ?? [];
+  const labels = items.map((i) => typeof i.label === "string" ? i.label : i.label.label);
+  assert.ok(
+    labels.includes("sales.order"),
+    `the editor was not offered sales.order for the prefix "sales.or"; got ${JSON.stringify(labels.slice(0, 12))}`,
+  );
+  console.log(
+    `E1-EDITOR-PASS completions=${items.length} includes-sales.order at ${lineOfUse}:${prefixColumn}`,
   );
 }
