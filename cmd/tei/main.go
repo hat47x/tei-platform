@@ -1521,6 +1521,12 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(reconcile.Build(dbid, hc, diff))
+	case "data-linkage":
+		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "database-compatibility":
 		validateOrExit(w)
 		if *applicationID == "" {

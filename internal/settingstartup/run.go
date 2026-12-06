@@ -71,10 +71,12 @@ type Options struct {
 	// Workspace declares no environment-owned sheet: an application with
 	// nothing to read should not be forced to build a source.
 	Source settingsenv.Source
-	// AllowSecretValues must stay false when Source reads a plain channel such
-	// as a process environment map or an unsealed file. A secret there is
-	// visible to anything that can list processes or read the file.
-	AllowSecretValues bool
+	// SecretDelivery names the channel through which Source delivers secrets.
+	// It is the vocabulary the environment's resource bindings already use, so a
+	// deployment states the channel once. The empty value means no secret may
+	// be collected; a Source built from a plain environment variable map must
+	// leave it empty, because a secret there is visible in a process listing.
+	SecretDelivery settingsenv.SecretDelivery
 }
 
 // Input is the copy of the declarations that Run reads. It does not depend on
@@ -127,7 +129,7 @@ func Run(in Input, options Options) (Result, error) {
 			len(sheets))
 	}
 	resolved, err := settingsenv.Resolve(sheets, options.Source, settingsenv.Options{
-		AllowSecretValues: options.AllowSecretValues,
+		SecretDelivery: options.SecretDelivery,
 	})
 	if err != nil {
 		return Result{}, err

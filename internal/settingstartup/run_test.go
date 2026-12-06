@@ -175,7 +175,7 @@ func TestRunRefusesAPlainSecret(t *testing.T) {
 	}
 	// The same deployment resolves when the caller vouches for the source.
 	if _, err := settingstartup.Run(settingsWorkspace(t, document), settingstartup.Options{
-		Source: source, AllowSecretValues: true,
+		Source: source, SecretDelivery: settingsenv.SecretDeliveryHandle,
 	}); err != nil {
 		t.Fatalf("a vouchd secret was refused: %v", err)
 	}
