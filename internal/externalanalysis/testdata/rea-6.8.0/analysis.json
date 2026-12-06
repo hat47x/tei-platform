@@ -1,1 +1,58 @@
-{"ok":true,"data":{"evidence_id":"ev_a88c70bcd066b2f04fdf97cb349369f0779b9c68cc4ac6c0e5f38f3539477a93","operation":"analyze_javascript_application","predicate_type":"application_structure","subject":{"name":"rea-t005","format":"javascript-application","local_path":"C:\\rea\\t005","digest":{"sha256":"000d9d6f7f73531725d781c5742c685611c36a74d6f2c29b73c36d5c61c53b54"}},"provider":{"id":"rea-javascript-application","name":"REA JavaScript Application","version":"6.8.0"},"analysis_profile":{},"parameters":{},"raw_result":{},"normalized_result":{},"confidence":"observed","authority":"shipped-artifact","environment":{},"limitations":[],"relationship_coverage":{},"locations":[{"kind":"artifact-path","path":"index.js","start_offset":0,"end_offset":120}],"evidence_links":[]},"meta":{"command":"analyze-javascript-application"}}
+{
+    "ok":  true,
+    "data":  {
+                 "evidence_id":  "ev_a88c70bcd066b2f04fdf97cb349369f0779b9c68cc4ac6c0e5f38f3539477a93",
+                 "operation":  "analyze_javascript_application",
+                 "predicate_type":  "application_structure",
+                 "subject":  {
+                                 "name":  "rea-t005",
+                                 "format":  "javascript-application",
+                                 "local_path":  "C:\\rea\\t005",
+                                 "digest":  {
+                                                "sha256":  "000d9d6f7f73531725d781c5742c685611c36a74d6f2c29b73c36d5c61c53b54"
+                                            }
+                             },
+                 "provider":  {
+                                  "id":  "rea-javascript-application",
+                                  "name":  "REA JavaScript Application",
+                                  "version":  "6.8.0"
+                              },
+                 "analysis_profile":  {
+
+                                      },
+                 "parameters":  {
+
+                                },
+                 "raw_result":  {
+
+                                },
+                 "normalized_result":  {
+
+                                       },
+                 "confidence":  "observed",
+                 "authority":  "shipped-artifact",
+                 "environment":  {
+
+                                 },
+                 "limitations":  [
+
+                                 ],
+                 "relationship_coverage":  {
+
+                                           },
+                 "locations":  [
+                                   {
+                                       "kind":  "artifact-path",
+                                       "path":  "index.js",
+                                       "start_offset":  0,
+                                       "end_offset":  120
+                                   }
+                               ],
+                 "evidence_links":  [
+
+                                    ]
+             },
+    "meta":  {
+                 "command":  "analyze-javascript-application"
+             }
+}
