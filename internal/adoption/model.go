@@ -106,6 +106,13 @@ type TableAdoption struct {
 	// CandidateKeyCount is how many candidate keys the projection derives. A
 	// non-zero count with no accepted key is the work the first increment names.
 	CandidateKeyCount int `json:"candidateKeyCount,omitempty"`
+	// CandidateDiagnostics lists the codes the projection itself reported for
+	// this table (no-candidate-key, dangling-foreign-key, and so on). They are
+	// facts about the candidate, not accepted findings: a candidate that
+	// reported a problem is still only a candidate, and the plan neither
+	// resolves nor dismisses the problems it names. Empty when the projection
+	// reported nothing about the table.
+	CandidateDiagnostics []string `json:"candidateDiagnostics,omitempty"`
 	// AcceptedCandidateKeys lists the candidate keys the accepted Data declares.
 	AcceptedCandidateKeys []core.CanonicalID `json:"acceptedCandidateKeys,omitempty"`
 	// MappedColumns lists the columns the Mapping declares for the table.

@@ -162,17 +162,14 @@ func (d *Dispatcher) escalate(ctx context.Context, claim *Claim, cause error) er
 	if mErr != nil {
 		return fmt.Errorf("escalate: %w", mErr)
 	}
-	// The failing worker's claim is still active, and ClaimIssue refuses an
-	// issue that is already claimed. Release it first: ClaimIssue removes
-	// terminal rows, so the diagnostician claim can then be taken. Without this
-	// the escalation never happened at all -- every failure came back as
-	// "escalate claim failed: issue already claimed" while the README promised
-	// 失敗時のエスカレーション.
-	if rErr := d.store.Release(ctx, claim.IssueNumber); rErr != nil {
-		return fmt.Errorf("escalate release failed: %w", rErr)
-	}
+	// The failing worker's claim is still active. ClaimIssue refuses an issue
+	// that is already claimed, so the handover is done by EscalateClaim, which
+	// rewrites the same row to the diagnostician in ONE transaction. The earlier
+	// Release-then-Claim pair left a moment where a concurrent claimer could
+	// take the issue, and before any of this the escalation did not happen at
+	// all (#7184).
 	escTTL := FallbackLeaseTTL(d.cfg)
-	if _, cErr := d.store.ClaimIssue(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, "", escTTL); cErr != nil {
+	if _, cErr := d.store.EscalateClaim(ctx, claim.IssueNumber, escRole, escModel.ID, escModel.Harness, escTTL); cErr != nil {
 		return fmt.Errorf("escalate claim failed: %w", cErr)
 	}
 	_ = d.store.UpdateState(ctx, claim.IssueNumber, "blocked")
