@@ -18,14 +18,14 @@ const StandardRecipeSchemaVersion = "tei.operations.standard-recipes/v0"
 
 const (
 	standardRecipeRuleID      = "tei.operations.standard-recipes"
-	standardRecipeRuleVersion = "v5"
+	standardRecipeRuleVersion = "v6"
 )
 
 // standardRecipeRulePolicy is covered by the rule fingerprint. Changing how a
 // composition is read without changing this text or the version must fail
 // review: the fingerprint is what lets a consumer tell that two reports were
 // produced by the same rules.
-const standardRecipeRulePolicy = `standard-recipes/v5
+const standardRecipeRulePolicy = `standard-recipes/v6
 one composition per Data an Application reaches through a database alias and a persistence mapping
 operations: the kinds the standard derivation produced for that Data, read from the
             same operation surface and never derived a second time
@@ -55,6 +55,9 @@ proposals: the same declarations grouped by the declaration they name, so one
            unreached entries first, then the one reaching the most Applications, then
            kind/subject/where. The rank states how much a declaration reaches in this
            Workspace; it is never a business priority, which is the Owner's judgement
+           the rank counts cover the reported set: a filtered report counts only the
+           entries the filter kept, and its basis says so, so a filtered rank is
+           never read as a workspace-wide one
 a declared Pattern is reported beside the derivation; this projection does not
 decide whether a declaration replaces a derived operation`
 
@@ -342,7 +345,7 @@ func DeriveStandardRecipes(world ir.World, applicationFilter string) StandardRec
 		report.Unreached[i].Next = nextFor(world, report.Unreached[i])
 	}
 	sortUnreached(report.Unreached)
-	report.Proposals = groupProposals(report.Unreached)
+	report.Proposals = groupProposals(report.Unreached, report.Application)
 	report.Summary = summarizeCompositions(report.Compositions, report.Summary.Applications)
 	report.Summary.Unreached = len(report.Unreached)
 	report.Summary.Proposals = len(report.Proposals)
@@ -358,7 +361,7 @@ func DeriveStandardRecipes(world ir.World, applicationFilter string) StandardRec
 // declaration that names no place (where empty) groups only with another
 // proposal that also names no place, which is correct: the same kind on the same
 // subject in an unnamed place is the same declaration.
-func groupProposals(unreached []UnreachedDeclaration) []RecipeProposal {
+func groupProposals(unreached []UnreachedDeclaration, scope string) []RecipeProposal {
 	type key struct{ kind, subject, where string }
 	order := []key{}
 	byKey := map[key]*RecipeProposal{}
@@ -418,18 +421,30 @@ func groupProposals(unreached []UnreachedDeclaration) []RecipeProposal {
 	})
 	for i := range out {
 		out[i].Rank = i + 1
-		out[i].Basis = proposalRankBasis(out[i])
+		out[i].Basis = proposalRankBasis(out[i], scope)
 	}
 	return out
 }
 
 // proposalRankBasis states, in the report's own terms, why a proposal has the
-// rank it has. It names the counts the order used, so a reader can see that the
-// order is a coverage order and not a judgement about the business.
-func proposalRankBasis(proposal RecipeProposal) string {
-	return "ranked by coverage: this declaration reaches " + itoa(len(proposal.Clears)) +
+// rank it has. It names the counts the order used and the scope those counts
+// cover, so a reader can see that the order is a coverage order within this
+// report and not a judgement about the business.
+//
+// The scope matters: a filtered report counts only the entries the filter kept,
+// so rank 1 there may not be rank 1 in the workspace-wide report. Saying so
+// stops a reader from promoting a filtered rank into a global one.
+func proposalRankBasis(proposal RecipeProposal, scope string) string {
+	ranked := "ranked by coverage: this declaration reaches " + itoa(len(proposal.Clears)) +
 		" unreached declaration(s) in " + itoa(len(proposal.Applications)) +
-		" application(s). The order is how much each declaration reaches in this Workspace, " +
+		" application(s)"
+	if scope != "" {
+		ranked += ". The counts cover application " + scope + " only, because the report was filtered to it; " +
+			"the same declaration may reach more entries in other applications"
+	} else {
+		ranked += ". The counts cover every application in this Workspace"
+	}
+	return ranked + ". The order is how much each declaration reaches in this report, " +
 		"not which work matters first; that is the Owner's judgement"
 }
 
