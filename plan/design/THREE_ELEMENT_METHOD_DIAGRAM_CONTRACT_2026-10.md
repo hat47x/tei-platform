@@ -1535,14 +1535,14 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
-### 34.7 `authorityLimits` が投影ごとに言うこと（7投影・32件）
+### 34.7 `authorityLimits` が投影ごとに言うこと（8投影・38件）
 
 各投影の `result.authorityLimits` は、**その応答を何に使ってはいけないか**を
 散文で並べる。Consumer はこれを読んで判断を保留するので、**値が実装と食い違うと
 保留の判断そのものが誤る**。**この一覧が正本**であり
 `TestAuthorityLimitsInventoryMatchesTheRuntime` が実際の応答と突き合わせる。
 
-**合計32件**（`validate` 4・`crud-gaps` 3・`obligations` 5・`impact` 6・`diff` 3・`merge` 6・`history` 5）。
+**合計38件**（`validate` 4・`crud-gaps` 3・`obligations` 5・`impact` 6・`diff` 3・`merge` 6・`history` 5・`merge-currentness` 6）。
 **`this-projection-does-not-assert-owner-acceptance` は4投影で共通**なので、
 重複を除いた異なり値は23件。
 
@@ -1553,6 +1553,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **`diff`**（3件）: `diff-is-read-only-comparison`・`identical-fingerprints-are-not-guaranteed-by-empty-diff`・`input-problems-are-named-not-repaired`
 - **`merge`**（6件）: `merge-produces-a-proposal-not-a-source-write`・`merge-does-not-accept-owner-meaning`・`conflicted-identities-are-omitted-not-resolved`・`clean-merge-is-not-semantic-equivalence`・`merge-compares-one-common-ancestor-not-a-history`・`merged-fingerprint-identifies-the-proposal-not-authority`
 - **`history`**（5件）: `history-records-the-snapshots-it-is-given`・`history-does-not-decide-which-snapshots-were-accepted`・`history-does-not-accept-owner-meaning`・`fingerprint-equality-is-not-an-empty-history`・`history-is-read-only-and-writes-no-source`
+- **`merge-currentness`**（6件）: `currentness-compares-versions-not-meaning`・`a-current-proposal-is-not-owner-accepted-meaning`・`a-stale-proposal-must-be-merged-again-not-patched`・`equal-fingerprints-are-equal-structural-content-not-equal-meaning`・`currentness-does-not-detect-a-writer-that-recorded-no-version`・`currentness-is-read-only-and-writes-no-source`
 
 > **値を足す・変えるときは、この一覧と検査を同時に更新する。** 散文の文字列は
 > Consumer がそのまま表示し得るので、**「何を言わないか」を実装より弱く書くと、
