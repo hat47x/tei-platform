@@ -1556,7 +1556,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | Function | 16 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-gaps`・`crud-cell`・`cross-reference`・`diff`・`merge`・`review-aggregate`・`claims`・`rea-intake`・`rea-candidates`・`rea-compare`・`impact`・`obligations`・`history`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
 | Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
 
-実測（`origin/main` `9650409db3` へ統合した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **67 nodes / 21 edges（DataRelation 11 + CrossReference 10）/ 11 cruds**、モデル指紋 `sha256:3ffbc8cd2825e8988335895d34466705d49100e3ff6885c7069fbb6c01442e9b`。
+実測（`origin/main` `9650409db3` へ統合した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **67 nodes / 21 edges（DataRelation 11 + CrossReference 10）/ 11 cruds**、モデル指紋 `sha256:3f149a230caa9e4f9cbf154374c438943e1293bbc06d69e562d76097fa7d384d`。
 
 > **件数は自己記述の成長に追随させる。** 上の節を書いた時点では Data 14・28 nodes だった。出力型（PR #6286）と CLI wrapper（PR #6291）で Data 24・36 nodes、応答の入れ子型3つ（PR #6333）で Data 27・39 nodes、diff の入力問題型（PR #6371 の欄を記述）で Data 28・40 nodes になった。三方向マージの結果型・競合型・解決型（`merge` の追加）で Data 31・44 nodes・7 cruds になった。`impact` サブコマンドと `ImpactAnalysis` の追加で Data 32・46 nodes・8 cruds になった。**古い実測値をそのまま残すと、文書が実装について嘘をつく**（自己記述そのものが「書いた時点の事実」を固定するのと同じ問題）。
 

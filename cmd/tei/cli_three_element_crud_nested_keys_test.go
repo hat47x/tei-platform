@@ -70,6 +70,8 @@ func TestCRUDCellResultKeysMatchTheFixture(t *testing.T) {
 			Row                 map[string]any   `json:"row"`
 			Facts               []map[string]any `json:"facts"`
 			SourceQualification string           `json:"sourceQualification"`
+			FunctionPresent     bool             `json:"functionPresent"`
+			DataPresent         bool             `json:"dataPresent"`
 			StructuralOK        bool             `json:"structuralOk"`
 			CRUDConflictStatus  string           `json:"crudConflictStatus"`
 		} `json:"result"`
@@ -86,6 +88,8 @@ func TestCRUDCellResultKeysMatchTheFixture(t *testing.T) {
 		"row":                 true,
 		"facts":               true,
 		"sourceQualification": true,
+		"functionPresent":     true,
+		"dataPresent":         true,
 		"structuralOk":        true,
 		"crudConflictStatus":  true,
 		"schemaVersion":       true,
