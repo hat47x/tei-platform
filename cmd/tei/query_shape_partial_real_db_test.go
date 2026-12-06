@@ -160,6 +160,12 @@ func TestQueryShapesThatMayDropARowArePartialOnRealRows(t *testing.T) {
 			why:    "the disjunction still returns both rows (it can only add), and their periods share April",
 		},
 		{
+			name: "a having", build: noOverlapHavingWorkspace,
+			order: "1200", rows: 2,
+			answer: "not-satisfied",
+			why:    "HAVING count(*) >= 1 lets every per-row group through, so both rows come back and their periods share April",
+		},
+		{
 			name: "a group by", build: noOverlapGroupByWorkspace,
 			order: "1200", rows: 2,
 			answer: "not-satisfied",
@@ -309,6 +315,34 @@ func noOverlapGroupByWorkspace(t *testing.T) string {
 	// The ORDER BY has to follow the GROUP BY for PostgreSQL.
 	const bad = "ORDER BY line_number, order_line_id GROUP BY order_line_id;"
 	const good = "GROUP BY order_line_id ORDER BY line_number, order_line_id;"
+	if strings.Count(string(sqlText), bad) != 1 {
+		t.Fatalf("unexpected Query tail: %s", sqlText)
+	}
+	if err := os.WriteFile(sqlPath, []byte(replaceOnce(t, string(sqlText), bad, good)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// noOverlapHavingWorkspace adds `GROUP BY order_line_id HAVING count(*) >= 1`.
+// order_line_id is the primary key, so each row is its own group and every group
+// satisfies `count(*) >= 1`: the same two rows come back. `having` is read as a
+// reserved word by the matcher, so the read is refused anyway.
+//
+// HAVING is the shape that can DROP rows while the SELECT list is unchanged —
+// unlike the repeated condition and the plain GROUP BY, which keep every row.
+// Writing `count(*) >= 1` rather than `count(*) > 1` is deliberate: the point is
+// that the shape is refused whatever the condition lets through.
+func noOverlapHavingWorkspace(t *testing.T) string {
+	t.Helper()
+	root := noOverlapClauseWorkspace(t, "GROUP BY order_line_id HAVING count(*) >= 1")
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	sqlText, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bad = "ORDER BY line_number, order_line_id GROUP BY order_line_id HAVING count(*) >= 1;"
+	const good = "GROUP BY order_line_id HAVING count(*) >= 1 ORDER BY line_number, order_line_id;"
 	if strings.Count(string(sqlText), bad) != 1 {
 		t.Fatalf("unexpected Query tail: %s", sqlText)
 	}

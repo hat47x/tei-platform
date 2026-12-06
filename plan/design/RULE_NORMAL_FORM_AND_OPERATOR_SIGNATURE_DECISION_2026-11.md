@@ -907,6 +907,7 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 | 同じ列を2度比較 | 同上 |
 | `OR` で条件を広げる | 同上 |
 | `GROUP BY` | 同上 |
+| `HAVING` | 同上 |
 
 `UNION` の試験では二つの `SELECT` の列を揃え、PostgreSQLが返した二行で `partial` と規則の `not-satisfied` を確認する。`UNION ALL` は同じキーを重ねて返すため、`cmd/tei/union_all_order_probe_test.go` ではCLIが重複キーを報告して失敗することを確認する。
 
