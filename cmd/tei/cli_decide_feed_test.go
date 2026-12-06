@@ -173,6 +173,14 @@ func TestDecideRefusesAMalformedFeed(t *testing.T) {
 	}
 }
 
+func TestDecideRefusesFeedInBatchMode(t *testing.T) {
+	var out strings.Builder
+	code, err := runDecideCommandLine([]string{"-records", "unused.json", "-feed", "sales.rate=band"}, &out)
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "-feed") || !strings.Contains(err.Error(), "-records") {
+		t.Fatalf("code=%d, error=%v, want an argument error naming both flags", code, err)
+	}
+}
+
 // parseFeedForTest reads the same spelling the flag reads, so the test states the
 // binding once.
 func parseFeedForTest(t *testing.T, feeds string) []workspace.DecisionAnswerBinding {

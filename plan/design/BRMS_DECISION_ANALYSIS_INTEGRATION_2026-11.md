@@ -1696,7 +1696,7 @@ tei decide -workspace <ws> -operator sales.final_rate \
   -values purchase_amount=5000 -feed sales.rate=band
 ```
 
-- `-feed <先の演算子>=<この決定の入力>` をカンマ区切りで書ける。
+- 1件の判定では `-feed <先の演算子>=<この決定の入力>` をカンマ区切りで書ける。複数件を読む `-records` と併用すると引数エラーになる。
 - `-feed` を書かなければ、その入力は「誰も読まなかった」ままになる（`undecided`）。**順序を書くだけでは値は来ない**、という第67.3節の主張をそのまま実装した。
 
 ### 69.2 何をするか

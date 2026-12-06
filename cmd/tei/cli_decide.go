@@ -363,6 +363,9 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		return 2, fmt.Errorf("decide: -format is text or json, not %q", *format)
 	}
 	if *recordsPath != "" {
+		if strings.TrimSpace(*feeds) != "" {
+			return 2, fmt.Errorf("decide: -feed is only supported in single-record mode; omit -records")
+		}
 		if err := runDecideRecordsCommand(*workspacePath, *operatorID, *recordsPath, *format, out); err != nil {
 			return 1, err
 		}
