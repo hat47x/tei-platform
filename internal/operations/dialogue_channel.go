@@ -7,6 +7,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 )
 
 // DialogueChannelSchemaVersion identifies the channel-facing read model derived
@@ -55,6 +56,13 @@ type DialogueSlot struct {
 	Values   []string `json:"values,omitempty"`
 	Role     string   `json:"role,omitempty"`
 	Prompt   string   `json:"prompt"`
+	// Primitive is the primitive the declared Type denotes, following the
+	// alias chain the type definition states. It is the same resolution the
+	// screen's control and the API's schema read, so the three entries agree
+	// on what kind of value the slot takes. It is absent when the declared
+	// type does not resolve: an unresolved type is a gap the channels report,
+	// never a licence to guess a shape.
+	Primitive string `json:"primitive,omitempty"`
 }
 
 // DialogueUtterance is one canonical way to say the operation. Template holds
@@ -135,7 +143,7 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	}
 
 	for _, field := range form.Fields {
-		out.Slots = append(out.Slots, dialogueSlotFor(field))
+		out.Slots = append(out.Slots, dialogueSlotFor(field, semanticTypeIndex(world)))
 	}
 	sort.Slice(out.Slots, func(i, j int) bool { return out.Slots[i].Name < out.Slots[j].Name })
 
@@ -175,7 +183,10 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 // dialogueSlotFor turns one contract field into the slot every channel asks
 // for. The prompt is fixed wording, not a new vocabulary: it says whether the
 // value is chosen from a declared set, typed in, or supplied from the screen.
-func dialogueSlotFor(field FormField) DialogueSlot {
+// The declared type resolves to the primitive it denotes — the same resolution
+// the screen's control reads — so a voice channel can tell an integer from a
+// free-text value without a second type table.
+func dialogueSlotFor(field FormField, declared map[core.CanonicalID]semantic.Type) DialogueSlot {
 	slot := DialogueSlot{
 		Name:     string(field.Name),
 		Label:    field.Label,
@@ -185,6 +196,9 @@ func dialogueSlotFor(field FormField) DialogueSlot {
 		Key:      field.Key,
 		Values:   append([]string(nil), field.Values...),
 		Role:     field.Role,
+	}
+	if primitive, ok := primitiveOf(field.Type, declared); ok {
+		slot.Primitive = string(primitive)
 	}
 	label := slot.Label
 	if label == "" {

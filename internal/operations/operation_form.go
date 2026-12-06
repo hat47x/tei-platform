@@ -87,6 +87,11 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 // same contract value instead of deriving the surface twice.
 func formForContract(world ir.World, contract OperationContract) OperationForm {
 	labels, values, types := attributeLabelsAndValues(world)
+	// The declared type of each field resolves to the primitive it denotes, so
+	// an alias gets the same control as the primitive it names. This is the
+	// same resolution the API projection reads, which is what keeps the screen
+	// and the API from disagreeing on what one declared type means.
+	declared := semanticTypeIndex(world)
 	keyNames := namesFor(contract.BusinessKey)
 
 	out := OperationForm{
@@ -128,7 +133,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 			Name:      name,
 			Label:     labels[input.Attribute],
 			Type:      input.Type,
-			Control:   controlFor(input.Type),
+			Control:   controlFor(input.Type, declared),
 			Required:  input.Required,
 			Key:       keyed[input.Attribute],
 			Values:    values[input.Type],
@@ -181,7 +186,7 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 				Name:      name,
 				Label:     labels[attributeID],
 				Type:      attributeTypeOf(types, attributeID),
-				Control:   controlFor(attributeTypeOf(types, attributeID)),
+				Control:   controlFor(attributeTypeOf(types, attributeID), declared),
 				Values:    values[attributeTypeOf(types, attributeID)],
 			}
 			emit(field)
@@ -251,7 +256,15 @@ func localNameFor(attributeID core.CanonicalID) (core.LocalName, bool) {
 	return core.LocalName(raw[index+1:]), true
 }
 
-func controlFor(typeRef core.CanonicalID) string {
+// controlFor maps one declared type to the input control a screen renders. The
+// declared type is resolved to the primitive it denotes first, so an alias of
+// std.integer gets a number input instead of a free-text box. A type that does
+// not resolve falls back to the raw reference, which keeps the behaviour a
+// Workspace declared for its own vocabulary.
+func controlFor(typeRef core.CanonicalID, declared map[core.CanonicalID]semantic.Type) string {
+	if primitive, ok := primitiveOf(typeRef, declared); ok {
+		typeRef = primitive
+	}
 	switch typeRef {
 	case "std.boolean":
 		return "checkbox"
