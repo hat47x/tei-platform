@@ -53,8 +53,13 @@ type RowFinding struct {
 	// Rows names the row indices that violate the obligation. It is empty for a
 	// satisfied or not-evaluable verdict, so a caller never reads an empty list as
 	// "checked and clean" when nothing was checked.
-	Rows   []int  `json:"rows"`
-	Detail string `json:"detail,omitempty"`
+	Rows []int `json:"rows"`
+	// KeyValue is the declared key tuple that the named rows share, or the attribute
+	// whose value is absent. Without it a developer who reads "rows [0, 1] violated
+	// uniqueness" still has to open the data to learn which value duplicated, which
+	// is the one fact they need to fix it.
+	KeyValue string `json:"keyValue,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // RowCheckReport is the read-only judgement of one row set.
@@ -168,10 +173,14 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 
 		// Present: every declared key attribute of every row has a non-empty value.
 		absent := []int{}
+		absentAttribute := ""
 		for _, row := range rows {
 			for _, key := range keys {
 				if rowValue(row, key) == "" {
 					absent = append(absent, row.Index)
+					if absentAttribute == "" {
+						absentAttribute = key
+					}
 					break
 				}
 			}
@@ -179,12 +188,18 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		// Unique: no two rows share the same key tuple.
 		duplicates := []int{}
 		seen := map[string]int{}
+		// duplicateValue is the first tuple two rows shared. Naming it is what turns
+		// "rows 0 and 1 collide" into "both say customerId c-1".
+		duplicateValue := ""
 		for _, row := range rows {
 			tuple := keyTuple(row, keys)
 			if first, ok := seen[tuple]; ok {
 				// Both rows are named: the later one repeats an earlier key, and the
 				// earlier one is what it repeats.
 				duplicates = append(duplicates, first, row.Index)
+				if duplicateValue == "" {
+					duplicateValue = keyTupleDisplay(row, keys)
+				}
 				continue
 			}
 			seen[tuple] = row.Index
@@ -192,8 +207,10 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		duplicates = dedupeInts(duplicates)
 
 		out.Findings = append(out.Findings,
-			findingFor(id, ObligationKeyPresent, rows, absent, "every declared key attribute must be present in every row"),
-			findingFor(id, ObligationKeyUnique, rows, duplicates, "no two rows may share the declared key"),
+			findingFor(id, ObligationKeyPresent, rows, absent, absentAttribute,
+				"every declared key attribute must be present in every row"),
+			findingFor(id, ObligationKeyUnique, rows, duplicates, duplicateValue,
+				"no two rows may share the declared key"),
 		)
 		// An empty row list settles nothing: neither obligation is satisfied by
 		// having no rows to check.
@@ -241,7 +258,7 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 }
 
 // findingFor builds one verdict, keeping the violated-row list short and sorted.
-func findingFor(dataID, obligation string, rows []GeneratedRow, bad []int, detail string) RowFinding {
+func findingFor(dataID, obligation string, rows []GeneratedRow, bad []int, keyValue, detail string) RowFinding {
 	finding := RowFinding{DataID: dataID, Obligation: obligation, Detail: detail}
 	switch {
 	case len(rows) == 0:
@@ -249,6 +266,7 @@ func findingFor(dataID, obligation string, rows []GeneratedRow, bad []int, detai
 	case len(bad) > 0:
 		finding.Verdict = RowVerdictViolated
 		finding.Rows = bad
+		finding.KeyValue = keyValue
 	default:
 		finding.Verdict = RowVerdictSatisfied
 	}
@@ -275,6 +293,16 @@ func keyTuple(row GeneratedRow, keys []string) string {
 	return strings.Join(parts, "\x00")
 }
 
+// keyTupleDisplay renders the declared keys as a reader sees them, so a violation
+// can say "customerId=c-1" rather than only "rows 0 and 1".
+func keyTupleDisplay(row GeneratedRow, keys []string) string {
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+rowValue(row, key))
+	}
+	return strings.Join(parts, ",")
+}
+
 // dedupeInts removes repeated row indices so one row is not named twice.
 func dedupeInts(values []int) []int {
 	sort.Ints(values)
@@ -292,6 +320,10 @@ func dedupeInts(values []int) []int {
 func DescribeRowFinding(finding RowFinding) string {
 	switch finding.Verdict {
 	case RowVerdictViolated:
+		if finding.KeyValue != "" {
+			return fmt.Sprintf("%s %s: violated at row(s) %v on %s",
+				finding.DataID, finding.Obligation, finding.Rows, finding.KeyValue)
+		}
 		return fmt.Sprintf("%s %s: violated at row(s) %v", finding.DataID, finding.Obligation, finding.Rows)
 	case RowVerdictSatisfied:
 		return fmt.Sprintf("%s %s: satisfied", finding.DataID, finding.Obligation)

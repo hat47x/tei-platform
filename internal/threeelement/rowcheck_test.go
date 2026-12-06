@@ -454,3 +454,133 @@ func TestRowCheckNamesEveryLimitAndAuthority(t *testing.T) {
 		t.Fatalf("authorityLimits does not state RowCheckAuthorityRowsOnly: %v", report.AuthorityLimits)
 	}
 }
+
+// A violation names the key value that caused it. Without this a developer reading
+// "rows [0, 1] violated uniqueness" still has to open the data to learn which value
+// duplicated, which is the one fact they need to fix it.
+func TestRowCheckNamesTheDuplicatedKeyValue(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationKeyUnique || finding.Verdict != RowVerdictViolated {
+			continue
+		}
+		if finding.KeyValue != "customerId=c-1" {
+			t.Fatalf("the violation names %q, want customerId=c-1", finding.KeyValue)
+		}
+		return
+	}
+	t.Fatalf("no violated uniqueness finding: %+v", report.Findings)
+}
+
+// A composite key is named as the whole tuple, so a developer sees both parts that
+// collided rather than only the first.
+func TestRowCheckNamesTheDuplicatedCompositeTuple(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "customerId", Name: "Customer ID", Type: "text", Key: true},
+		},
+		CompositeKey: []string{"orderId", "customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"}, {Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "order", Index: 1, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"}, {Attribute: "customerId", Value: "c-1"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationKeyUnique || finding.Verdict != RowVerdictViolated {
+			continue
+		}
+		if finding.KeyValue != "orderId=o-1,customerId=c-1" {
+			t.Fatalf("the violation names %q, want orderId=o-1,customerId=c-1", finding.KeyValue)
+		}
+		return
+	}
+	t.Fatalf("no violated uniqueness finding")
+}
+
+// An absent key names the attribute that is missing, so a developer knows which
+// column to fill rather than only which row.
+func TestRowCheckNamesTheAbsentKeyAttribute(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes: []DataAttribute{
+			{ID: "customerId", Name: "Customer ID", Type: "text", Key: true},
+			{ID: "regionId", Name: "Region ID", Type: "text", Key: true},
+		},
+		CompositeKey: []string{"customerId", "regionId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customerId", Value: "c-1"}, {Attribute: "regionId", Value: "r-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{
+				{Attribute: "customerId", Value: "c-2"}, {Attribute: "regionId", Value: ""}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationKeyPresent || finding.Verdict != RowVerdictViolated {
+			continue
+		}
+		if finding.KeyValue != "regionId" {
+			t.Fatalf("the violation names %q, want regionId", finding.KeyValue)
+		}
+		return
+	}
+	t.Fatalf("no violated presence finding")
+}
+
+// A satisfied or not-evaluable finding names no key value: there is no offending
+// value to name, and inventing one would read as a finding.
+func TestRowCheckNamesNoKeyValueWhenNothingViolated(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-2"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Verdict == RowVerdictViolated {
+			continue
+		}
+		if finding.KeyValue != "" {
+			t.Fatalf("%s has a %q verdict but names key value %q",
+				finding.Obligation, finding.Verdict, finding.KeyValue)
+		}
+	}
+}
