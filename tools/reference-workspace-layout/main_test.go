@@ -117,6 +117,23 @@ func TestClassifyLooseFile(t *testing.T) {
 	}
 }
 
+// The workspace's own README is not a violation. It is how a reader learns
+// which directory is a checkout before opening one, so removing it or moving it
+// into .scratch/ would take away the orientation the rule exists to provide.
+func TestClassifyOrientationReadmeIsNotAViolation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), orientationFile)
+	if err := os.WriteFile(path, []byte("# workspace"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := classify(path, false, map[string]bool{}, map[string]bool{})
+	if got.Kind != kindFile {
+		t.Fatalf("kind = %q, want %q", got.Kind, kindFile)
+	}
+	if got.violation() {
+		t.Fatalf("the workspace README was reported as a violation: %s", got.Reason)
+	}
+}
+
 // Git metadata without an origin is not silently called a repository: it has no
 // remote to compare, so it is reported as something to identify or move.
 func TestClassifyGitDirectoryWithoutRemote(t *testing.T) {
