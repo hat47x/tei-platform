@@ -104,6 +104,11 @@ const (
 	resultModeAdoptionProgress  = "progress"
 	resultModeAdoptionActions   = "next-actions"
 	resultModeAdoptionOverview  = "overview"
+	// resultModeAdoptionEvidence names the report that attaches the external
+	// structural candidates an analyzer produced. It is separate from the
+	// coverage aspects because the evidence lives outside the database and
+	// changes no coverage state.
+	resultModeAdoptionEvidence = "external-evidence"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
