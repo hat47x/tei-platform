@@ -318,8 +318,6 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"knowledge-review-plan":                  true, // catalogued
 		"messages":                               true, // catalogued
 		"migration-apply":                        true, // migrationApplyFlagSet
-		"target":                                 true, // targetFlagSet
-		"migration-apply":                        true, // migrationApplyFlagSet
 		"model":                                  true, // model * subcommands parse their own FlagSets
 		"okf-bundle":                             true, // catalogued
 		"operations-timeline":                    true, // operationsTimelineFlagSet
@@ -328,6 +326,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"self-build":                             true, // selfBuildHelpFlags
 		"settings-sheets":                        true, // catalogued
 		"source-index":                           true, // catalogued
+		"target":                                 true, // targetFlagSet
 		"three-element":                          true, // threeElementSubcommandFlagSet
 		"trace":                                  true, // catalogued
 		"type-storage":                           true, // dedicated branch
