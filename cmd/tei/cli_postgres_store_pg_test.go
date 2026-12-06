@@ -35,17 +35,17 @@ import (
 // It is opt-in and needs a dedicated disposable database. Never point it at a
 // live database: it creates and drops public.xtea_orders.
 //
-//	CREATE DATABASE tei_cli_pg_e2e;
-//	TEI_CLI_STORE_PG_DSN='postgres://.../tei_cli_pg_e2e?sslmode=disable' \
-//	  TEI_CLI_STORE_PG_CONFIRM_ISOLATED=tei_cli_pg_e2e \
+//	CREATE DATABASE tei_command_pg_e2e;
+//	TEI_COMMAND_STORE_PG_DSN='postgres://.../tei_command_pg_e2e?sslmode=disable' \
+//	  TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e \
 //	  go test ./cmd/tei -run TestCLIAppliesADeclaredEffectToRealPostgres -v
 func TestCLIAppliesADeclaredEffectToRealPostgres(t *testing.T) {
-	const databaseName = "tei_cli_pg_e2e"
-	dsn := os.Getenv("TEI_CLI_STORE_PG_DSN")
+	const databaseName = "tei_command_pg_e2e"
+	dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
 	if dsn == "" {
-		t.Skip("real PostgreSQL evidence unavailable: TEI_CLI_STORE_PG_DSN unset")
+		t.Skip("real PostgreSQL evidence unavailable: TEI_COMMAND_STORE_PG_DSN unset")
 	}
-	if os.Getenv("TEI_CLI_STORE_PG_CONFIRM_ISOLATED") != databaseName {
+	if os.Getenv("TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED") != databaseName {
 		t.Fatal("refusing to create public.xtea_orders without the explicit disposable database confirmation")
 	}
 
