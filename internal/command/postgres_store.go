@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -101,13 +102,13 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		saver = saveunit.NewSaver(
 			saveunit.WithStore(e.Store),
 			saveunit.WithUnitOfWork(e.Store.UnitOfWork()),
-			saveunit.WithWorld(worldSemantics{world: e.World}),
+			saveunit.WithWorld(WorldSemantics{World: e.World}),
 		)
 	}
 	unit := &saveunit.SaveUnit{
 		Application: request.Application,
 		Pattern:     request.Pattern,
-		World:       worldSemantics{world: e.World},
+		World:       WorldSemantics{World: e.World},
 		Changes:     []saveunit.EntityChange{*change},
 	}
 	if _, err := saver.Save(ctx, unit); err != nil {
@@ -261,6 +262,70 @@ func localNameMatch(attributes map[core.CanonicalID]semantic.Attribute, name str
 	return found, true
 }
 
+// PostgresPersistenceObserver observes the stored resource after a committed
+// write, so the response can say "persisted" only when a read saw it.
+//
+// The observation is a read of the stored resource's current value. It is not a
+// receipt: nothing here records an operation identity, so the method is a
+// resource observation and the response says so.
+type PostgresPersistenceObserver struct {
+	World ir.World
+	Store *saveunit.PostgresStore
+}
+
+// Observe re-reads the affected row and reports whether it is there.
+func (o PostgresPersistenceObserver) Observe(ctx context.Context, request Request, declared semantic.DataEffect) error {
+	if o.Store == nil {
+		return errors.New("the PostgreSQL store is not configured")
+	}
+	key, err := PostgresEffectKey(o.World, request, &declared)
+	if err != nil {
+		return err
+	}
+	snapshot, err := o.Store.ReadSnapshot([]saveunit.EntityKey{{Data: declared.Data, Key: key}})
+	if err != nil {
+		return err
+	}
+	if _, present := snapshot[saveunit.EntityKey{Data: declared.Data, Key: key}]; !present {
+		return fmt.Errorf("%s %s is not in the store after the commit", declared.Data, key)
+	}
+	return nil
+}
+
+// PostgresEffectKey is the key string one effect addresses, derived from the
+// declaration. It is the same value the executor writes, so an observer reads
+// the row the write named.
+func PostgresEffectKey(world ir.World, request Request, effect *semantic.DataEffect) (string, error) {
+	if effect == nil {
+		return "", fmt.Errorf("the capability declares no effect")
+	}
+	plan, err := applicationview.BuildCommandPlan(world, request.Application, request.Pattern, request.Capability, request.Inputs)
+	if err != nil {
+		return "", err
+	}
+	values, err := postgresAttributeValues(world, plan, effect.Data)
+	if err != nil {
+		return "", err
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return "", fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	keyAttributes := keyAttributesFor(world, effect.Data, mapping)
+	if len(keyAttributes) == 0 {
+		return "", fmt.Errorf("%s declares no candidate key and no primary key, so a row cannot be addressed", effect.Data)
+	}
+	parts := make([]string, 0, len(keyAttributes))
+	for _, attribute := range keyAttributes {
+		value, provided := values[attribute]
+		if !provided {
+			return "", fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s", localAttributeName(attribute), value))
+	}
+	return strings.Join(parts, "/"), nil
+}
+
 // postgresEntityChange は、宣言効果と入力値から保存機構の変更指示を作る。
 //
 // キーの属性は候補キー（無ければ主キー）から導出する。キーの値は入力が
@@ -363,12 +428,14 @@ func localAttributeName(attribute core.CanonicalID) string {
 	return text
 }
 
-// worldSemantics は World を保存機構の最小の.views へameradaptする。
-type worldSemantics struct {
-	world ir.World
+// WorldSemantics は、World を保存機構の最小の views へ合わせる。
+// 呼び出し側が World を渡せるようにするための公开の型である。
+type WorldSemantics struct {
+	World ir.World
 }
 
-func (w worldSemantics) Semantics() []semantic.Namespace { return w.world.Semantics }
+// Semantics は World の意味の並びを返す。
+func (w WorldSemantics) Semantics() []semantic.Namespace { return w.World.Semantics }
 
 // PostgresMappingsFromWorld は、Workspace の宣言から Store のマッピング一覧を
 // 導く。表名・列名は永続化マッピングから、キー属性の並びは候補キー（無ければ
