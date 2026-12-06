@@ -233,7 +233,7 @@ func runPlanObservation(runLogPath, runKey string) *executionobservation.Run {
 		return nil
 	}
 	run, found := observation.Lookup(runKey)
-	if !found || !observation.Complete {
+	if !found {
 		return nil
 	}
 	return &run
