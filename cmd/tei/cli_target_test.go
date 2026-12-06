@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -54,6 +56,7 @@ type targetEnvelope struct {
 			StandardLibrary string `json:"standardLibraryNotFixed"`
 		} `json:"closure"`
 		BinaryDigest string `json:"binaryDigest"`
+		BinaryPath   string `json:"binaryPath"`
 		Boundary     string `json:"boundary"`
 	} `json:"result"`
 }
@@ -391,6 +394,75 @@ func TestTargetSelfBuildsTheShippedRulesIntoOneApplication(t *testing.T) {
 	const want = "sales.order_line.line_number_positive:satisfied\nsales.order_line.quantity_positive:satisfied\n"
 	if string(output) != want {
 		t.Fatalf("the self-build application answered %q, want %q", output, want)
+	}
+}
+
+// With -build the executable is published beside the sources, so the caller
+// can run what the command built. Reporting only a digest of bytes the command
+// discarded would leave the caller to build the application itself.
+func TestTargetPublishesTheBuiltExecutable(t *testing.T) {
+	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
+	if _, err := os.Stat(filepath.Join(workspaceRoot, "tei.workspace.yaml")); err != nil {
+		t.Skipf("the reference Workspace is unavailable: %v", err)
+	}
+	outDir := filepath.Join(t.TempDir(), "app")
+	code, envelope := runTarget(t,
+		"-workspace", workspaceRoot,
+		"-out", outDir,
+		"-rule", "sales.order_line.quantity_positive",
+		"-module", "example.com/published",
+		"-build",
+	)
+	if code != 0 || !envelope.OK {
+		t.Fatalf("the build failed: code=%d error=%v", code, envelope.Error)
+	}
+	if envelope.Result.BinaryPath == "" {
+		t.Fatal("the result names no published executable")
+	}
+	// The named file is in the output directory, and it is the bytes whose
+	// digest the result reports.
+	published := filepath.Join(outDir, envelope.Result.BinaryPath)
+	raw, err := os.ReadFile(published)
+	if err != nil {
+		t.Fatalf("the named executable was not published: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("the published executable is empty")
+	}
+	sum := sha256.Sum256(raw)
+	if got := "sha256:" + hex.EncodeToString(sum[:]); got != envelope.Result.BinaryDigest {
+		t.Fatalf("the published bytes have digest %q, the result names %q", got, envelope.Result.BinaryDigest)
+	}
+	// The manifest describes the executable, so a later publish keeps
+	// verifying it rather than treating it as a stray file.
+	found := false
+	for _, file := range envelope.Result.Files {
+		if file.Path == envelope.Result.BinaryPath {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the manifest does not name the executable %q", envelope.Result.BinaryPath)
+	}
+}
+
+// Without -build the result names no executable, because none was made.
+func TestTargetWithoutBuildNamesNoExecutable(t *testing.T) {
+	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
+	if _, err := os.Stat(filepath.Join(workspaceRoot, "tei.workspace.yaml")); err != nil {
+		t.Skipf("the reference Workspace is unavailable: %v", err)
+	}
+	code, envelope := runTarget(t,
+		"-workspace", workspaceRoot,
+		"-out", filepath.Join(t.TempDir(), "app"),
+		"-rule", "sales.order_line.quantity_positive",
+	)
+	if code != 0 || !envelope.OK {
+		t.Fatalf("the generation failed: code=%d error=%v", code, envelope.Error)
+	}
+	if envelope.Result.BinaryPath != "" || envelope.Result.BinaryDigest != "" {
+		t.Fatalf("a generation without -build named an executable: %q %q",
+			envelope.Result.BinaryPath, envelope.Result.BinaryDigest)
 	}
 }
 

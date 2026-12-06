@@ -77,6 +77,10 @@ type targetResult struct {
 	Closure *buildclosure.Closure `json:"closure,omitempty"`
 	// BinaryDigest is the built executable's digest, when -build was given.
 	BinaryDigest string `json:"binaryDigest,omitempty"`
+	// BinaryPath is the executable's name inside the output directory, when
+	// -build was given. It is a name, not a host path: the generation is the
+	// output directory, so a caller joins it to whatever it passed to -out.
+	BinaryPath string `json:"binaryPath,omitempty"`
 	// Boundary states what this result does not claim.
 	Boundary string `json:"boundary"`
 }
@@ -147,6 +151,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	files := app.Files
 	var closure *buildclosure.Closure
 	var binaryDigest string
+	hasBinary := false
 	if cli.build {
 		// The build happens beside the output directory, not inside it: the
 		// published generation is the output directory, and a build area
@@ -172,6 +177,12 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
 		files = append(files, record.FileContent{Path: "build-closure.json", Content: append(closureRaw, '\n')})
+		// The built executable is published beside the sources, so -build
+		// produces something the caller can run. Without it the command
+		// reports a digest of bytes it threw away, and the caller has to
+		// build again to get an application.
+		files = append(files, record.FileContent{Path: targetBinaryName(), Content: built.Binary})
+		hasBinary = true
 	}
 	outcome, err := func() (publish.Outcome, error) {
 		gen := publish.Generation{
@@ -204,6 +215,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		},
 		Closure:      closure,
 		BinaryDigest: binaryDigest,
+		BinaryPath:   binaryPathIfPresent(hasBinary),
 		Boundary:     targetBoundary,
 	}
 	for _, rule := range app.Rules {
@@ -216,4 +228,20 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		})
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+// targetBinaryName is the name the built executable is published under. It has
+// no extension the platform adds: the manifest names one file, and a caller
+// that needs ".exe" says so when it copies the file.
+func targetBinaryName() string {
+	return "target-app"
+}
+
+// binaryPathIfPresent names the published executable, or nothing when -build
+// was not given.
+func binaryPathIfPresent(present bool) string {
+	if !present {
+		return ""
+	}
+	return targetBinaryName()
 }
