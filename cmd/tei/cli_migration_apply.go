@@ -19,6 +19,11 @@ import (
 	"tei/internal/environment"
 )
 
+// migrationApplySchema is the envelope this command returns. The envelope is
+// assembled by resultSchemaVersion, and the test names this constant, so the
+// contract has one spelling in the source and one in the test.
+const migrationApplySchema = "tei.cli.migration-apply/v0"
+
 // migrationApplyArgs are the flags the command reads.
 type migrationApplyArgs struct {
 	planPath string
