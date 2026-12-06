@@ -1,8 +1,8 @@
 # 外部IdPの主体と業務主体を結ぶ Identity Link の実装境界
 
-- **状態**：設計と限定実装（2026-12-02）。合成Go試験のみ。実IdP・実Directory・実DB・実Host E2Eは**NOT RUN**。
+- **状態**：設計と限定実装（2026-12-06更新）。合成Go試験のみ。実IdP・実Directory・実DB・実Host E2Eは**NOT RUN**。
 - **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路と複数認証方式）、#68（既存認証Compatibility）、#2386（組織・所属の標準意味契約）、#1656（行・列Scope）、#1174（Authority/Effect）、#2516（用途別開示）、#2845（監査記録の保存・保持・署名）。
-- **実装**：`internal/security/identitylink`（`link.go` 解決、`provision.go` 作成・取り消し、`ledger.go` 履歴）、`reference/web-composition/go-host/identity_link_adapter.go`。
+- **実装**：`internal/security/identitylink`（`link.go` 解決、`provision.go` 作成・取り消し、`ledger.go` 履歴）、`reference/web-composition/go-host/identity_link_adapter.go`、`reference/web-composition/go-host/csrf.go`（署名付きCSRF境界、§3.12）。
 - **関連**：[ADR-0019](../adr/0019-authentication-capability-boundary.md)、[ADR-0044](../adr/0044-authentication-not-a-core-concern.md)、[LEGACY_AUTH_V1_DESIGN](LEGACY_AUTH_V1_DESIGN.md)、[WEB_APPLICATION_COMPOSITION_DESIGN](WEB_APPLICATION_COMPOSITION_DESIGN.md)、[ORGANIZATION_STAGED_MODELING_PLAN_2026-11](ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md) §10.13。
 
 ## 1. 何を決め、何を決めないか
@@ -222,6 +222,8 @@ B2Cは組織のMembershipを前提にしない。B2Bの経路（`NewCanonicalAct
 
 **未確認**：Cookie・CSRFは依然として合成（`VerifyCSRF` はテスト用関数）。実ブラウザ、実IdPのトークン、実Sessionストアは**NOT RUN**。#1043 のOwner。
 
+**（2026-12-06更新）** `VerifyCSRF` に**実token方式**を実装した（§3.12）。この節の「合成」は、`VerifySession` 側と組合せた実ブラウザE2Eが未確認、という意味に狭まった。CSRFの機構そのものは合成試験と変異試験で確かめた（**試験だけ**）。実ブラウザ・実IdP・実Sessionストアを伴うE2Eは**NOT RUN**のまま。
+
 ### 3.9 B2Cの一連の経路 — `web-composition/go-host/consumer_handler.go`
 
 `ConsumerHandler` はB2Cの読み取りを**一つのHTTPハンドラ**にする。
@@ -267,6 +269,87 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 
 **未確認**：永続化（PostgreSQL 1表）、組織モデルの実Dataとの照合、HRシステムからの同期、実DB・実Host経路は**NOT RUN**。#2386 のOwner。
 
+### 3.12 署名付きCSRF境界 — `web-composition/go-host/csrf.go`
+
+**このスライスが埋めた穴。** `Dependencies.VerifyCSRF` は Host が埋めるべき関数型だが、**リポジトリに実装が無かった**。既存の呼び出しは全て合成（`X-CSRF-Fixture` や `X-Synthetic-CSRF` という固定文字列の比較）であり、`tools/reference-sui-action-boundary` すら「deployment CSRF policy の代わりではない」と明記していた。§6 の「`VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数」は、**まだ未達**だった。
+
+**方式は署名付きダブルサブミット。** サーバーは乱数 token を発行し、**その token の HMAC だけを HttpOnly cookie に格納する**。token 自体は本文やヘッダで利用者に渡し、次の要求でヘッダから読み戻す。サーバーは cookie の HMAC と、ヘッダの token・検証済み principal・purpose から計算した HMAC を**定数時間**で比べる。
+
+| 保証 | 理由 |
+| --- | --- |
+| cookie に token 自体を格納しない | 別オリジンから cookie を注入して token を固定できる穴を避ける。注入されても、その HMAC を鍵なしで計算できないので拒否される |
+| token は検証済みの principal に結び付く | ProviderID・Issuer・Subject・PrincipalID の四つすべてが署名に含まれる。別セッションの token は別 principal に使えない |
+| 署名の比較は定数時間 | 1バイトずつ比べる実装は、一致した長さを漏らす |
+| 同名の cookie・ヘッダが複数あれば拒否 | 先着を黙って採ると、呼び出し側の混乱や探りを見逃す |
+| 鍵は32バイト以上。短い鍵は構成時に拒否 | 短い鍵は署名の当て推量を許す |
+| cookie は HttpOnly・Secure・SameSite=Strict | JSから読む必要がない（tokenは別に配る）。HTTPS前提を緩めない |
+
+**この層が決めないこと**（既存Ownerの責務を跨がない）：
+
+| 決めないこと | 誰が決めるか |
+| --- | --- |
+| 認証。「誰か」を決める | Host の `VerifySession`（`token_session.go`、§3.8） |
+| 認可。許可を決める | `security.authorize`（#1174） |
+| Origin / Referer による同一性検査 | #1043。**本境界は行わない**。多層防御として配備が加える |
+| 一回限りの使用（token の再利用防止） | 保存先が必要で、その保存先はこの型の外 |
+| 鍵の配布・更新・失効 | #5840 |
+| Session の保存 | この型の外 |
+
+**独立Expected**（`reference/web-composition/go-host/csrf_test.go`）：
+
+| ID | 入力 | 期待 |
+| --- | --- | --- |
+| CS-01 | 発行した token と署名 | 受理される |
+| CS-02 | cookie が無い | 拒否 |
+| CS-03 | ヘッダが無い | 拒否 |
+| CS-04 | token を書き換えた | 拒否 |
+| CS-05 | cookie の署名を書き換えた | 拒否 |
+| CS-06 | 別 principal に発行した token | 拒否 |
+| CS-07 | 別の鍵で発行した token | 拒否 |
+| CS-07b | 別鍵の検証器が、自鍵の token を受理 | 受理される。CS-07 が「何も受理しないから」でないことを確かめる |
+| CS-08 | purpose が其它の token | 拒否 |
+| CS-09 | base64url ではない token | 拒否 |
+| CS-10 | 短すぎる token | 拒否 |
+| CS-11 | ヘッダが空 | 拒否 |
+| CS-12 | 同名の cookie が二つ | 拒否 |
+| CS-13 | 同じ名前のヘッダが二つ | 拒否 |
+| CS-14 | 攻撃者が注入した cookie | 拒否 |
+| CS-15 | principal が不完全 | 拒否。発行も拒否 |
+| CS-16 | cookie の内容 | 署名であって token ではない |
+| CS-17 | cookie の属性 | HttpOnly・Secure・SameSite=Strict・Path |
+| CS-18 | 発行のたび | 違う token。使い回しが無い |
+| CS-19 | 鍵が無い・短すぎる | 発行器も検証器も構成を拒否 |
+| CS-20 | 不完全な principal への発行 | 拒否 |
+| CS-21 | 要求が nil | 拒否 |
+| CS-22 | principal の四項目がそれぞれ違う | すべて拒否 |
+| CS-23 | 実 Host 経路 | 偽の要求は403で止まり、Actionも認可も呼ばれない。検証された要求だけがActionへ届く |
+| CS-24 | 署名鍵 | 要求・応答・監査のどこへも現れない |
+| CS-25 | token の生成 | 32バイトの暗号的乱数。繰り返し無し |
+
+**変異試験。** 7変異がすべてCAUGHTであることを確認した。
+
+| 変異 | 結果 |
+| --- | --- |
+| 署名の比較を常に成功にする | **CAUGHT**（CS-04・CS-05・CS-06・CS-07・CS-08・CS-14・CS-22 が落下） |
+| token を principal に結び付けない | **CAUGHT**（CS-06・CS-22 が落下） |
+| purpose で用途を分けない | **CAUGHT**（CS-08 が落下） |
+| cookie に生 token を入れる | **CAUGHT**（CS-01・CS-16・CS-23・CS-24 が落下） |
+| 同名 cookie を先着で採る | **CAUGHT**（CS-12 が落下） |
+| cookie から HttpOnly を外す | **CAUGHT**（CS-17 が落下） |
+| 短い鍵を受け入れる | **CAUGHT**（CS-19 が落下） |
+
+**実装中に見つけた一つの誤り。** `http.SameSiteDefaultMode` は 1 であり、`http.SameSite` の**零値（0）とは別物**である。「未設定なら Strict」という判定を `== SameSiteDefaultMode` で書いていたため、**実際には SameSite 属性が付かない cookie が出力されていた**。独立Expected（CS-17）がこれを落としたので、零値と明示指定を分けて扱うよう直した。**同じ型の境界を二つ持つ相似の API は、零値の意味が違う。** 実装側ではなく、期待側（CS-17）が先に気づいていて、两侧が一致していた。
+
+**未確認（NOT RUN / NOT ACCEPTED）。**
+
+- **実ブラウザ・実IdP・実Sessionストアを伴うE2Eは NOT RUN**（#1043）。この境界は `httptest` と合成の principal で確かめただけである。実ブラウザが cookie を保存・送-return し、JSが token をヘッダへ載せる一続きは**未確認**。
+- **HTTPS前提の未確認。** cookie は `Secure` 固定であり、実ブラウザでの送出は**NOT RUN**。
+- **Origin / Referer による同一性検査は本境界に無い。** 別の防御層として必要だが、**未実装**（#1043）。
+- **token の一回限り性は無い。** 同じ token は何度でも使える。once-use にするには保存先が必要で、**未実装**。
+- **鍵の配布・更新・失効・旧鍵の猶予は未実装**（#5840）。purpose を変えると既存 token はすべて無効になるが、それは手動の操作である。
+- **配備の移行手順（どの経路で token を配るか）との接続は未構成**である。発行器と検証器は機構として用意されているが、認証後の応答で token を配る経路は配備が決める。
+- **Ownerの意味受理は NOT ACCEPTED。** この方式を採るかは #1043 のOwnerが決める。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -310,6 +393,7 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 - 資格情報の期限・鍵更新・再認証（[#5840](https://github.com/hat47x/tei-platform/issues/5840)）。**未実装**。
 - 委任・再委任の深さと連鎖失効（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。**未実装**。
 - Tenantの決定。この境界はTenantを知らない。TenantはHostが検証済み資格情報から決め、要求本文から決めないという既存方針（[SUI ADR-0063](SUI_MIGRATION_EXTENSION_AND_SPLIT_DESIGN_2026-10.md) D8）のままである。
+- **CSRFの実token方式**（§3.12）。署名付きダブルサブミットを実装し、合成試験（CS-01〜CS-25）と変異試験（7変異すべてCAUGHT）で確かめた（**試験だけ**）。**実ブラウザ・実IdP・実Sessionストアを伴うE2Eは NOT RUN**、**Origin/Referer による同一性検査は未実装**、**token の一回限りの使用は未実装**、**鍵の配布・更新・失効は未実装**（#5840）。発行器と検証器は機構としてあるが、**認証後の応答で token を配る経路は配備が決める**（未構成）。
 
 ## 6. 次の最小差分
 
@@ -317,4 +401,7 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 2. **B2C**: `ConsumerRoute.Read` は `ConsumerHandler` で実HTTP経路へ接続した（§3.9）。次は Owner の scope を実DBの行・列Scope（[#1656](https://github.com/hat47x/tei-platform/issues/1656)）へ繋ぎ、合成のOwnerを実ProviderのReadへ置き換える。**まだ未接続**。
 3. **外部IdP**: 実IdP（またはローカルOSS IdP）で #3412 AP-03 の負例を確認する。JWKSの取得と鍵更新は `oidcjws` の鍵集合を差し替える形で接続する。ここで初めて `Issuer` が「実際に検証された」意味を持つ。
 4. **Cookie/CSRF**: `VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数。#1043。
+   - **（2026-12-06更新）機構は実装した。** `reference/web-composition/go-host/csrf.go` に署名付きダブルサブミット境界を足し（§3.12）、`Dependencies.VerifyCSRF` へ差し込める形にした。合成試験と変異試験で確かめた（**試験だけ**）。
+   - **残りは三つ。** (a) **Origin/Referer による同一性検査**。別の防御層として必要だが**未実装**。(b) **token の一回限りの使用**。保存先が必要で**未実装**。(c) **実ブラウザ・実IdP・実Sessionストアを伴うE2E**。**NOT RUN**。
+   - **鍵の配布・更新・失効・旧鍵の猶予**は #5840 のOwnerであり、この境界は**鍵を持つが鍵を管理しない**。
 5. **組織連携**: `personlink`（§3.10）で認可subject→Personの橋を置いた。次は (a) 永続化を `identitylink/postgres` と同じ形で足す、(b) 解決した `person_id` を `reference/org-headless-workspace` の実Dataと照合して実在を確かめる、(c) 人事の所属をこの結び付きから導出しないことを実Source 1件で固定する。所属は Person の先にある既存認可の判断であり、どちらのlink層も所属を持たない。**まだ未接続**。

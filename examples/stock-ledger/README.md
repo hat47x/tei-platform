@@ -65,6 +65,45 @@ rule stock.stock_item.on_hand_non_negative:
  "notAsked":{"stock.stock_item.on_hand_non_negative":"...not an item of stock.movement..."}}
 ```
 
+## 現在高は入出庫と一緒に動く
+
+在庫の現在高 `on_hand` は、入出庫の記録と**同じ取引の中**で更新される、と宣言している。
+
+```tei
+capability stock.movement.record {
+    input movement stock.movement
+    outcome recorded stock.movement
+    outcome refused stock.movement
+    effect create stock.movement
+}
+
+capability stock.stock_item.apply_movement {
+    input movement stock.movement
+    outcome applied stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.movement.records_on_hand {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.apply_movement
+    on-failure reject
+}
+```
+
+**的能力が二つある理由。** 一つの能力が持てる effect は一つ（`effect create stock.movement` だけ）なので、「記録する」と「現在高を動かす」は一つの能力の二つの effect としては書けない。二つ目は能力として宣言し、effect-rule が「記録が成立したときに、どの能力を介して」を宣言する。
+
+**`stage in-transaction` は読み方である。** 効果-commit 境界の `RunEffect` は `after-commit` と `compensation` だけを扱い、`in-transaction` は拒否する（`which the transaction already covers`）。つまりこの規則は、**能力自身の実装が同じ取引の中で行う**ことを宣言するもので、製品が後から適用するものではない。宣言は次の2つの投影で読める。
+
+- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
+- `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
+
+**実PostgreSQLで確かめた書込み**は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) にある。記録と現在高の更新は同じトランザクションで行われ、片方だけが残ることはない。引出が在庫を超えるときと、在庫にないSKUの入出庫のときは**記録も現在高も残らない**（拒否が全体を取り消す）。
+
+**していないこと。** 現在の実装は原子的な更新である。記録の後で別取引で現在高を動かす派生と、記録は成功したが現在高の更新に失敗したときの補償（取り消し記録）は実装していない。
+
 ## 物理
 
 同じ `stock_core` データベースに4表を持つ。

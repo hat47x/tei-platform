@@ -80,6 +80,90 @@ func subjectAttributeTypeIssue(input semantic.OperatorInput, attrType core.Canon
 	return ""
 }
 
+// semanticValidationSignature is the meaning a rule states, as a value two
+// rules can be compared by. Two rules with the same signature check the same
+// thing, so the second is redundant.
+//
+// The operator is part of the signature because an operator rule's meaning is
+// the operator, and two different operators over the same attribute are two
+// different checks. The relation and group-by are part of it because a rule
+// over one relation's rows says nothing about another relation's.
+//
+// The rule's input assignments are part of it too, and this is not a detail:
+// two rules may name the same operator over the same attribute and still check
+// different things, because one may bind an input to an absent mapping and the
+// other may not. The reference Workspace carries exactly that pair — a `within`
+// rule whose `high` input reads an absent value as zero, and a `strict` one
+// whose `high` input does not — and calling the second one redundant would be
+// wrong.
+//
+// A rule whose kind or attribute is missing has no signature: it is already
+// reported as malformed, and comparing it with another malformed rule would
+// produce a second diagnostic about the same defect.
+func semanticValidationSignature(rule semantic.Validation) string {
+	if rule.Kind == "" || rule.Kind == semantic.ValidationRelationUnique && rule.Relation == "" {
+		return ""
+	}
+	if rule.Attribute == "" && rule.Kind != semantic.ValidationNoOverlap {
+		return ""
+	}
+	return strings.Join([]string{
+		string(rule.Kind),
+		string(rule.Attribute),
+		string(rule.Compared),
+		string(rule.Relation),
+		string(rule.GroupBy),
+		string(rule.Operator),
+		semanticValidationAssignmentsSignature(rule),
+	}, "\x1f")
+}
+
+// semanticValidationAssignmentsSignature is the rule's input bindings, as a
+// value two rules can be compared by. The bindings are sorted by name so the
+// order the author wrote them in does not make two rules look different.
+//
+// Each binding contributes the attribute it names, the value it binds, and the
+// absent mapping it asks for. The mapping is part of it because the mapping
+// changes how an absent value is read, and therefore what the operator
+// concludes.
+func semanticValidationAssignmentsSignature(rule semantic.Validation) string {
+	if len(rule.Inputs) == 0 {
+		return ""
+	}
+	bindings := make([]string, 0, len(rule.Inputs))
+	for _, input := range rule.Inputs {
+		bindings = append(bindings, strings.Join([]string{
+			string(input.Name),
+			string(input.Value),
+			string(input.AbsentAs),
+		}, "\x1e"))
+	}
+	sort.Strings(bindings)
+	return strings.Join(bindings, "\x1d")
+}
+
+// semanticValidationSignatureTail is the part of a signature a reader needs to
+// see to tell two rules apart, written for the diagnostic message.
+func semanticValidationSignatureTail(rule semantic.Validation) string {
+	var parts []string
+	if rule.Compared != "" {
+		parts = append(parts, "compared with "+string(rule.Compared))
+	}
+	if rule.Relation != "" {
+		parts = append(parts, "per "+string(rule.Relation))
+	}
+	if rule.GroupBy != "" {
+		parts = append(parts, "grouped by "+string(rule.GroupBy))
+	}
+	if rule.Operator != "" {
+		parts = append(parts, "operator "+string(rule.Operator))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
 // validateSemanticBusinessValidationsは、Semanticに置かれた業務Validationが
 // 既存のData / Attribute / Relationと矛盾していないかを検査する。
 // 業務ruleの評価そのものはここでは行わず、authoringされた意味の参照整合性だけを扱う。
@@ -577,6 +661,9 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 	}
 
 	seenValidationIDs := map[core.CanonicalID]core.CanonicalID{}
+	// seenValidationSignatures maps the meaning a rule states to the first rule
+	// that stated it, so a second statement of the same thing is reported.
+	seenValidationSignatures := map[string]core.CanonicalID{}
 	for _, ns := range w.Semantics {
 		for _, rule := range ns.Validations {
 			ruleSubject := subject.Subject{Kind: "semantic-validation", ID: string(rule.ID)}
@@ -602,6 +689,48 @@ func validateSemanticBusinessValidations(w ir.World) []Diagnostic {
 					rule.ID,
 					prior,
 				))
+			}
+
+			// Two rules with different IDs can state the same thing: the same
+			// kind over the same attribute, the same compared attribute, and the
+			// same input bindings. The second one adds nothing to the meaning,
+			// and a reader cannot tell which of the two a later change is meant
+			// to edit.
+			//
+			// It is a warning, not an error. A redundant rule is still a valid
+			// declaration: the World says what it says, and refusing it would
+			// stop a Workspace that is merely repetitive from being read at
+			// all. It also has to be a warning because a Workspace may
+			// deliberately carry many rules of the same shape — the shared
+			// acceptance policy exercises exactly that when it builds a delta
+			// larger than the policy allows, and the rules it builds are the
+			// same positive rule over the same attribute under different IDs.
+			// That is a size the policy must judge, not a defect in the rules.
+			//
+			// The signature is the kind plus the attributes the kind reads. It
+			// is not the rule's ID (that is the check above) and not the
+			// operator alone (two operators with the same ID cannot exist). The
+			// relation, group-by and the input bindings are included because a
+			// unique rule over one relation says nothing about another
+			// relation's rows, and two rules naming the same operator may still
+			// bind its inputs differently.
+			signature := semanticValidationSignature(rule)
+			if signature != "" {
+				if prior, exists := seenValidationSignatures[signature]; exists && prior != rule.ID {
+					out = append(out, warnFor(
+						ruleSubject,
+						"REDUNDANT_SEMANTIC_VALIDATION",
+						"semantic validation %s states the same thing as %s: kind %q over attribute %s%s; "+
+							"one of the two can be removed without changing what is checked",
+						rule.ID,
+						prior,
+						rule.Kind,
+						rule.Attribute,
+						semanticValidationSignatureTail(rule),
+					))
+				} else if !exists {
+					seenValidationSignatures[signature] = rule.ID
+				}
 			}
 
 			if !strings.HasPrefix(string(rule.ID), string(ns.ID)+".") {

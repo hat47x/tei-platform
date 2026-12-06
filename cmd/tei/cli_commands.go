@@ -43,6 +43,7 @@ var acceptedCommands = []string{
 	"deployment-status",
 	"external-candidates",
 	"external-contract",
+	"event-envelope",
 	"desired-schema",
 	"graph",
 	"grants",
@@ -117,6 +118,7 @@ var helperDispatchedCommands = []string{
 	"plugin-package-materialize",
 	"plugin-version-compatibility",
 	"plugin-dependency-coupling",
+	"plugin-candidate-set",
 }
 
 func init() {
@@ -380,6 +382,15 @@ func helpText(fs *flag.FlagSet, command string) string {
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
 			return out.String()
 		}
+		if command == "event-envelope" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
+			return out.String()
+		}
 		if command == "self-build" {
 			// self-build is dispatched but deliberately absent from the
 			// read-only discovery catalog, so "run `tei commands`" would point
@@ -535,6 +546,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"deployment-start-recovery":  {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
 	"desired-schema":             {"database", "format", "provider"},
 	"external-contract":          {"document", "out"},
+	"event-envelope":             {"application", "out", "workspace"},
 	"grants":                     {"application", "grants-out", "workspace"},
 	"index":                      {},
 	"integration-surface":        {"application", "out", "workspace"},
