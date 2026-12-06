@@ -58,6 +58,13 @@ const (
 // advice that cannot be followed.
 const scratchDirectory = ".scratch"
 
+// orientationFile names the workspace's own README. It sits beside the
+// repositories so an agent that has just arrived can tell which directory is
+// a checkout before it has opened one, and a file that does that is not
+// detritus. The name is the convention a reader already knows from the inside
+// of each repository.
+const orientationFile = "README.md"
+
 // entry is one root entry and what it is.
 type entry struct {
 	Name string `json:"name"`
@@ -80,6 +87,12 @@ func (e entry) violation() bool {
 func classify(path string, isDir bool, teiRemotes map[string]bool, registered map[string]bool) entry {
 	name := filepath.Base(path)
 	if !isDir {
+		// The workspace's orientation README is the one file that earns its
+		// place at the root: it tells a reader which directory is a checkout
+		// before they have opened one.
+		if name == orientationFile {
+			return entry{Name: name, Kind: kindFile}
+		}
 		return entry{
 			Name:   name,
 			Kind:   kindFile,

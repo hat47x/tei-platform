@@ -1544,7 +1544,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 **合計38件**（`validate` 4・`crud-gaps` 3・`obligations` 5・`impact` 6・`diff` 3・`merge` 6・`history` 5・`merge-currentness` 6）。
 **`this-projection-does-not-assert-owner-acceptance` は4投影で共通**なので、
-重複を除いた異なり値は23件。
+重複を除いた異なり値は36件。
 
 - **`validate`**（4件）: `self-description-is-a-read-only-projection-of-the-implementation`・`declaring-an-element-does-not-authorize-a-write`・`this-model-does-not-assert-owner-acceptance`・`read-only-describes-the-model-and-the-non-output-paths-the-rea-subcommands-write-only-when-output-is-given`
 - **`crud-gaps`**（3件）: `gaps-are-derived-from-declared-cross-references-only`・`a-covered-cell-is-not-proof-of-implementation`・`this-projection-does-not-assert-owner-acceptance`
