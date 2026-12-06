@@ -38,6 +38,12 @@ type DialogueSession struct {
 	// name. It is absent until the conversation is complete, because a partial
 	// set is not an executable request.
 	Inputs map[string]string `json:"inputs,omitempty"`
+	// ParameterNames is the SAME mapping the channel derived: slot name →
+	// capability parameter name, for the pairs whose names differ. A caller
+	// that sees Inputs keyed by a parameter name can explain why the slot it
+	// asked for carried a different name, without deriving the channel again.
+	// It is absent when every name agrees, which is the common case.
+	ParameterNames map[string]string `json:"parameterNames,omitempty"`
 	// AuthorityLimits states that the session does not execute.
 	AuthorityLimits []string `json:"authorityLimits"`
 
@@ -79,10 +85,12 @@ func StartDialogueSession(world ir.World, applicationID, operationID core.Canoni
 		AuthorityLimits: append([]string(nil), dialogueSessionAuthorityLimits...),
 	}
 	// The parameter map is carried with the channel so a caller does not have to
-	// look it up again; the session applies it when it emits Inputs.
+	// look it up again; the session applies it when it emits Inputs, and
+	// publishes it so a caller can explain the name pairs it sees.
 	out.kind = channel.Kind
 	out.outcomes = append([]DialogueOutcome(nil), channel.Outcomes...)
 	out.parameterNames = channel.ParameterNames
+	out.ParameterNames = channel.ParameterNames
 	out.slots = append([]DialogueSlot(nil), channel.Slots...)
 	out.plan = plan
 	out.refresh()
@@ -214,4 +222,28 @@ func (s DialogueSession) planAskTurn(slot string) DialogueTurn {
 		Prompt: slot + " を入力する",
 		Why:    "the plan published no ask turn for this slot",
 	}
+}
+
+// Report returns what a channel may say after the existing route ran the
+// operation and answered with the named outcome. The words are the contract's
+// confirmed outcomes: a channel that reported a result the contract does not
+// declare would be inventing a completion nobody agreed to.
+//
+// This does not run the operation and does not judge which outcome actually
+// happened — the existing command route answers that. It only supplies the
+// words, so every channel reports the same business result in the same words
+// the contract declared.
+func (s DialogueSession) Report(outcomeName string) (DialogueOutcome, error) {
+	for _, outcome := range s.outcomes {
+		if outcome.Outcome == outcomeName {
+			return outcome, nil
+		}
+	}
+	known := make([]string, 0, len(s.outcomes))
+	for _, outcome := range s.outcomes {
+		known = append(known, outcome.Outcome)
+	}
+	return DialogueOutcome{}, fmt.Errorf(
+		"outcome %q is not one the contract declares for %s; the declared outcomes are %s",
+		outcomeName, s.Operation, strings.Join(known, ", "))
 }
