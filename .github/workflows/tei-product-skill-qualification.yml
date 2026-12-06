@@ -3,10 +3,28 @@ on:
   pull_request:
     paths:
       - ".github/workflows/tei-product-skill-qualification.yml"
-      - "skills/yi-tei-modeling/**"
+      - "skills/**"
       - "plan/design/TEI_PRODUCT_SKILL_HARNESS_BINDING_2026-11.md"
+      - "plan/design/DIAGRAM_TO_REALIZATION_STRATEGY_AND_HOOKS_2026-11.md"
+      - "docs/agent-development-guide.md"
       - "cmd/tei/cli_contract.go"
       - "cmd/tei/main.go"
+      # Every file a Skill names has to be listed here. The Skill reference
+      # checker only proves anything when this workflow runs, and this
+      # workflow only runs when one of its paths changes. Measured 2026-12-06:
+      # the Skills name 12 repository paths and this list covered only 6 of
+      # them, so renaming or deleting one of the others started no job and the
+      # broken reference reached main unnoticed.
+      # tools/repository-architecture-check reads the same list through
+      # `skills/check-skill-references.py --list-references`, so this list and
+      # the check cannot drift apart.
+      - "docs/getting-started.md"
+      - "internal/driver/validationread"
+      - "plan/design/AI_GENERATOR_AUTHORING_STANDARD_2026-11.md"
+      - "plan/design/GENERATOR_CONTRACT_BOUNDARIES_DESIGN_2026-10.md"
+      - "plan/design/PLUGIN_RULE_PRODUCT_VERTICAL_SLICE_2026-11.md"
+      - "plan/workstreams/DIAGRAM_REALIZATION_REFERENCE_EXECUTION_2026-11.md"
+      - "reference/workspace"
   push:
     branches:
       - "docs/tei-portable-modeling-skill-*"
@@ -33,8 +51,17 @@ jobs:
           persist-credentials: false
       - name: Test the Product Skill static checker against negative fixtures
         run: python3 -m unittest discover -s skills/yi-tei-modeling/tests -p 'test_*.py' -v
+      - name: Test the Skill reference checker against synthetic roots
+        run: python3 -m unittest discover -s skills/tests -p 'test_*.py' -v
       - name: Verify actual checkout docs against CLI declarations
         run: python3 skills/yi-tei-modeling/verify_skill.py
+      # Every Skill's references must resolve to a tracked path. Measured
+      # 2026-12-04: yi-tei-realization-scope carried 11 relative references and
+      # none of them was checked, because the paths above listed only the
+      # modeling Skill. A Skill that sends a reader to a file nobody can open
+      # still loads cleanly, which is why this needs its own step.
+      - name: Verify every Skill's references resolve to tracked paths
+        run: python3 skills/check-skill-references.py
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod

@@ -109,6 +109,48 @@ const WORKBENCH_FOREGROUND_OPEN_CLOSURE = Object.freeze({
 // pins unchanged. Consumer evidence is checked separately.
 export const WORKBENCH_OCCURRENCE_HEAD = 'e684fb3b27ef118a50b25789c73c1974c63036ba';
 
+// #4583: conditional read client and its regression test are a new candidate.
+export const WORKBENCH_SNAPSHOT_CLIENT_HEAD = '302a7f510699391b9ae2a04883ccd3cf4d3a6851';
+
+// The settings table, value ownership and message delegation were added to the Studio
+// read-only projection. client.mjs changed with them, so this revision needs its own
+// pin; the earlier snapshot-client pin still records exactly what it qualified.
+export const WORKBENCH_SETTINGS_DELEGATION_HEAD = 'b885afecd7b6e063135e4d639d91b11a25d7deb4';
+const WORKBENCH_SNAPSHOT_CLIENT_CLOSURE = Object.freeze({
+  ...WORKBENCH_FOREGROUND_OPEN_CLOSURE,
+  'cmd/tei-studio/assets/client.mjs': '688a7bb2214298355c63608d5565e33d6f727f56',
+  'reference/tei-studio-workbench/package.json': '8bb0a0e49bcfa470b696156f71720e12e1c10625',
+  'reference/tei-studio-workbench/snapshot-client.test.mjs': 'ee652eba3f0ece4911e0d531525a3e945cb61635',
+});
+
+// #4583: Review / Accept / Lookup of one required cell through Shared
+// Acceptance. A new candidate; every earlier pin stays immutable. The
+// closure identifies source bytes, not a Writer Grant (that is the Host's).
+export const WORKBENCH_REQUIRED_SAVE_HEAD = 'd2783db086178ed764501ff8a2c1d56cb2a452ae';
+export const WORKBENCH_REQUIRED_SAVE_MAIN_BLOB = 'dc0e65554936f41c5e2833412a8016243a1b6099';
+const WORKBENCH_REQUIRED_SAVE_CLOSURE = Object.freeze({
+  ...WORKBENCH_SNAPSHOT_CLIENT_CLOSURE,
+  'reference/tei-studio-workbench/package.json': '4759ffd270ac5de732c808f9a186f24943cacc3b',
+  'reference/tei-studio-workbench/source-locations.test.mjs': '1335cb41fbe518a951199477bc925e04a608a65d',
+  'reference/tei-studio-workbench/index.html': 'ba40acc125b99e456542ffd465f49f252b878ee4',
+  'reference/tei-studio-workbench/source-save.ts': '7e51265132e57b99bc1ad39cb6c0cd86b2bf8b4b',
+  'reference/tei-studio-workbench/source-save.test.mjs': '88cb97bb4bb04a7a08998a93485c52930df52ff7',
+});
+
+// The same closure as the snapshot-client candidate, with the client source this
+// revision actually wrote. Nothing else moved, so nothing else is re-pinned.
+const WORKBENCH_SETTINGS_DELEGATION_CLOSURE = Object.freeze({
+  ...WORKBENCH_SNAPSHOT_CLIENT_CLOSURE,
+  'cmd/tei-studio/assets/client.mjs': 'a5fe8c6d9e2510ba769ed1e5127aa0712637d886',
+});
+
+// Combined required-cell save and settings-delegation sources.
+export const WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD = '9c36492796eff9e35631a9d45439399c1648a727';
+const WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE = Object.freeze({
+  ...WORKBENCH_REQUIRED_SAVE_CLOSURE,
+  'cmd/tei-studio/assets/client.mjs': 'a5fe8c6d9e2510ba769ed1e5127aa0712637d886',
+});
+
 export const WORKBENCH_PINS = Object.freeze([
   Object.freeze({head: WORKBENCH_HEAD, mainBlob: WORKBENCH_MAIN_BLOB,
     commandHead: '26f47772ed49f5c4a9e1c50026c335783bc5e153',
@@ -189,6 +231,34 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_FOREGROUND_OPEN_CLOSURE}),
+  Object.freeze({head: WORKBENCH_SNAPSHOT_CLIENT_HEAD,
+    mainBlob: WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_SNAPSHOT_CLIENT_CLOSURE}),
+  Object.freeze({head: WORKBENCH_SETTINGS_DELEGATION_HEAD,
+    mainBlob: WORKBENCH_FOREGROUND_OPEN_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_SETTINGS_DELEGATION_CLOSURE}),
+  Object.freeze({head: WORKBENCH_REQUIRED_SAVE_HEAD,
+    mainBlob: WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_REQUIRED_SAVE_CLOSURE}),
+  Object.freeze({head: WORKBENCH_REQUIRED_SAVE_SETTINGS_HEAD,
+    mainBlob: WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';

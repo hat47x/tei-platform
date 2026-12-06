@@ -127,3 +127,49 @@ func enforcementWorld() ir.World {
 		}},
 	}
 }
+
+// TestRulePhysicalEnforcementAcceptsParentScopedUnique fixes #6630 (2): a
+// relation-unique rule holds within one parent, so a unique constraint over the
+// parent key that Relation Storage keeps in this table plus the rule attribute
+// enforces exactly the rule. Any other extra column still does not.
+func TestRulePhysicalEnforcementAcceptsParentScopedUnique(t *testing.T) {
+	scoped := func(attributes ...core.CanonicalID) ir.World {
+		w := enforcementWorld()
+		w.Persistence[0].RelationStorage = []persistence.RelationStorageMapping{{
+			Relation: "sales.order.lines",
+			Components: []persistence.RelationStorageComponentMapping{{
+				SourceAttribute: "sales.order.order_id", Column: "order_id",
+				Storage: persistence.StorageInt64, Nullability: persistence.Required,
+			}},
+		}}
+		w.Persistence[0].UniqueConstraints = []persistence.UniqueConstraintMapping{{Name: "uq", Attributes: attributes}}
+		return w
+	}
+	if got := validation.ValidateRulePhysicalEnforcement(scoped("sales.order.order_id", "sales.order_line.line_number")); len(got) != 0 {
+		t.Fatalf("(parent key, rule attribute) was not accepted as enforcement: %#v", got)
+	}
+	// Order inside the constraint does not matter.
+	if got := validation.ValidateRulePhysicalEnforcement(scoped("sales.order_line.line_number", "sales.order.order_id")); len(got) != 0 {
+		t.Fatalf("reordered scoped constraint was not accepted: %#v", got)
+	}
+	// Parent key plus an unrelated extra column is still a superset.
+	if got := validation.ValidateRulePhysicalEnforcement(scoped("sales.order.order_id", "sales.order_line.line_number", "sales.order_line.item_code")); len(got) != 1 {
+		t.Fatalf("a superset beyond the parent key was accepted: %#v", got)
+	}
+	// The parent key alone does not enforce anything about line numbers.
+	if got := validation.ValidateRulePhysicalEnforcement(scoped("sales.order.order_id")); len(got) != 1 {
+		t.Fatalf("the parent key alone was accepted: %#v", got)
+	}
+	// Without Relation Storage the parent attribute is just an unknown extra.
+	noStorage := scoped("sales.order.order_id", "sales.order_line.line_number")
+	noStorage.Persistence[0].RelationStorage = nil
+	if got := validation.ValidateRulePhysicalEnforcement(noStorage); len(got) != 1 {
+		t.Fatalf("a parent key the mapping does not store was accepted: %#v", got)
+	}
+	// Relation Storage of another relation does not scope this rule.
+	otherRelation := scoped("sales.order.order_id", "sales.order_line.line_number")
+	otherRelation.Persistence[0].RelationStorage[0].Relation = "sales.order.other_lines"
+	if got := validation.ValidateRulePhysicalEnforcement(otherRelation); len(got) != 1 {
+		t.Fatalf("Relation Storage of another relation scoped the rule: %#v", got)
+	}
+}

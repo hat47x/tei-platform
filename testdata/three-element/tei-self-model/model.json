@@ -1471,9 +1471,349 @@
       ]
     },
     {
+      "id": "claimReport",
+      "name": "Claim report",
+      "description": "ClaimReport: where declared edit scopes overlap. It reports rather than enforces, and an overlap is not resolved.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "actors",
+          "name": "Actors",
+          "type": "list"
+        },
+        {
+          "id": "conflicts",
+          "name": "Conflicts",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "overlappedIdentities",
+          "name": "Overlapped identities",
+          "type": "number"
+        },
+        {
+          "id": "conflictedClaims",
+          "name": "Conflicted claims",
+          "type": "number"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "editScope",
+      "name": "Edit scope",
+      "description": "EditScope: one actor declared intent to change identities. Actor names the person or agent; the claims are the identities.",
+      "attributes": [
+        {
+          "id": "actor",
+          "name": "Actor",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "claims",
+          "name": "Claims",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "actor"
+      ]
+    },
+    {
+      "id": "claim",
+      "name": "Claim",
+      "description": "Claim: one identity an actor intends to change. Change is one of the diff kinds, so an overlap between different intents is visible.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "change",
+          "name": "Change",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "claimConflict",
+      "name": "Claim conflict",
+      "description": "ClaimConflict: an identity two actors both intend to write, or one actor intends to write while the merge says it is unresolved.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "actors",
+          "name": "Actors",
+          "type": "list"
+        },
+        {
+          "id": "changes",
+          "name": "Changes",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id",
+        "kind"
+      ]
+    },
+    {
+      "id": "reviewAggregation",
+      "name": "Review aggregation",
+      "description": "ReviewAggregation: what several reviewers said about each conflicted identity of one merge proposal. A unanimous answer is a proposal; a split and an unreviewed conflict are kept as they are.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "mergeStatus",
+          "name": "Merge status",
+          "type": "text"
+        },
+        {
+          "id": "reviewers",
+          "name": "Reviewers",
+          "type": "list"
+        },
+        {
+          "id": "identities",
+          "name": "Identities",
+          "type": "list"
+        },
+        {
+          "id": "extraDecisions",
+          "name": "Extra decisions",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "unresolved",
+          "name": "Unresolved",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "identityReview",
+      "name": "Identity review",
+      "description": "IdentityReview: the aggregated view of one conflicted identity. Consensus is one of the closed consensus values; Chosen is set only when the answer is unanimous.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text"
+        },
+        {
+          "id": "consensus",
+          "name": "Consensus",
+          "type": "text"
+        },
+        {
+          "id": "chosen",
+          "name": "Chosen",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "answeredBy",
+          "name": "Answered by",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "split",
+          "name": "Split",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "deferredBy",
+          "name": "Deferred by",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "mergeReview",
+      "name": "Merge review",
+      "description": "MergeReview: one reviewer answer about one merge proposal. Reviewer names the person or agent; Role is free text because the implementation does not decide who may review.",
+      "attributes": [
+        {
+          "id": "reviewer",
+          "name": "Reviewer",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "role",
+          "name": "Role",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "decisions",
+          "name": "Decisions",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "reviewer"
+      ]
+    },
+    {
+      "id": "reviewDecision",
+      "name": "Review decision",
+      "description": "ReviewDecision: one reviewer proposal for one conflicted identity. Choice is one of the closed choice values.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "choice",
+          "name": "Choice",
+          "type": "text"
+        },
+        {
+          "id": "note",
+          "name": "Note",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "extraReviewDecision",
+      "name": "Extra review decision",
+      "description": "ExtraDecision: a decision about an identity the merge did not leave in conflict. It is reported instead of dropped, because the reviewer may have looked at a different proposal.",
+      "attributes": [
+        {
+          "id": "reviewer",
+          "name": "Reviewer",
+          "type": "text"
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "text"
+        },
+        {
+          "id": "choice",
+          "name": "Choice",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "reviewer",
+        "category",
+        "id"
+      ]
+    },
+    {
       "id": "mergeResult",
       "name": "Merge result",
-      "description": "MergeResult: the proposal, the status, the per-identity resolutions, and the conflicts the merge refused to resolve. Merged is a proposal; it is not written.",
+      "description": "MergeResult: the proposal, the status, the per-identity resolutions, the conflicts the merge refused to resolve, and the three input versions the proposal was computed from. Merged is a proposal; it is not written.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -1494,6 +1834,12 @@
           "id": "theirsId",
           "name": "Theirs id",
           "type": "text"
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions",
+          "type": "list",
+          "nullable": true
         },
         {
           "id": "status",
@@ -1539,6 +1885,76 @@
         "baseId",
         "oursId",
         "theirsId"
+      ]
+    },
+    {
+      "id": "mergeProposalRevision",
+      "name": "Merge proposal revision",
+      "description": "MergeProposalRevision: one input version a merge proposal was computed from. Side names which of the three inputs it is, and Fingerprint is the model fingerprint of that version.",
+      "attributes": [
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "identifier",
+          "nullable": true
+        },
+        {
+          "id": "fingerprint",
+          "name": "Fingerprint",
+          "type": "identifier"
+        }
+      ],
+      "compositeKey": [
+        "side"
+      ]
+    },
+    {
+      "id": "mergeProposalCurrentness",
+      "name": "Merge proposal currentness",
+      "description": "MergeProposalCurrentness: whether a saved merge proposal still stands on the versions it was computed from. Recorded and Observed are the three sides as the proposal saw them and as they are now; MovedSides names the sides that moved.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "recorded",
+          "name": "Recorded versions",
+          "type": "list"
+        },
+        {
+          "id": "observed",
+          "name": "Observed versions",
+          "type": "list"
+        },
+        {
+          "id": "movedSides",
+          "name": "Moved sides",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "status"
       ]
     },
     {
@@ -1627,6 +2043,336 @@
         "category",
         "id"
       ]
+    },
+    {
+      "id": "changeImpact",
+      "name": "Change impact projection",
+      "description": "ImpactAnalysis: SubjectId and SubjectKind echoed from the question, Impacts as the declared references around it, EmptyMeans when the list is empty, NotCovered and AuthorityLimits. ModelChangeImpact is one edge: Impact is one of relation, cross-reference, crud-definition, operation, invoke or activity, and Direction says whether the reported element is referenced-by the subject or references it.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "impacts",
+          "name": "Impacts",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "subjectKind",
+        "subjectId"
+      ]
+    },
+    {
+      "id": "crudGapProjection",
+      "name": "CRUD gap projection",
+      "description": "CRUDGapProjection: SchemaVersion, ModelFingerprint, Gaps as the function/data cells a declared reference implies and no CRUD definition covers, EmptyMeans when Gaps is empty, NotCovered and AuthorityLimits. It judges coverage of the declared references only; it does not judge whether the model is right.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "gaps",
+          "name": "Gaps",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelFingerprint"
+      ]
+    },
+    {
+      "id": "obligationDeclaration",
+      "name": "Obligation",
+      "description": "Obligation: one verification the model makes checkable. Kind is one of declared-key-is-unique, declared-key-is-present, declared-relation-resolves, declared-activity-function-resolves, declared-operation-resolves, declared-crud-resolves or declared-crud-matches-model-effect; Status is one of stated, needs-data or blocked; SubjectKind and SubjectId name the declaration it came from; Claim and Source state what a test would establish and which field it was read from. Detail names the attribute, target or operation when the subject is a container.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text"
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "claim",
+          "name": "Claim",
+          "type": "text"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text"
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "subjectKind",
+        "subjectId"
+      ]
+    },
+    {
+      "id": "obligationReport",
+      "name": "Obligation report",
+      "description": "ObligationReport: ModelId and ModelFingerprint of the model the list came from, Obligations, a Summary counting them by kind and status, NotCovered naming what was not derived, and AuthorityLimits. The Summary is derived from the list, so the two cannot disagree.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "obligations",
+          "name": "Obligations",
+          "type": "list"
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "type": "object"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "structuralOk",
+          "name": "Structural ok",
+          "type": "boolean"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
+    },
+    {
+      "id": "history",
+      "name": "three-element history report",
+      "description": "History: the change record of each element identity across an ordered sequence of model snapshots, with the ambiguities it cannot attribute and the limits it does not claim.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions",
+          "type": "text"
+        },
+        {
+          "id": "events",
+          "name": "Events",
+          "type": "text"
+        },
+        {
+          "id": "ambiguities",
+          "name": "Ambiguities",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "text",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "historyRevision",
+      "name": "History revision",
+      "description": "HistoryRevision: one snapshot in the ordered sequence the history was built from, named by its index and fingerprint.",
+      "attributes": [
+        {
+          "id": "index",
+          "name": "Index",
+          "type": "number"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text"
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "historyEvent",
+      "name": "History event",
+      "description": "HistoryEvent: one change to one element identity between a named pair of snapshots.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Element id",
+          "type": "text"
+        },
+        {
+          "id": "event",
+          "name": "Event kind",
+          "type": "text"
+        },
+        {
+          "id": "fromRevision",
+          "name": "From revision",
+          "type": "number"
+        },
+        {
+          "id": "toRevision",
+          "name": "To revision",
+          "type": "number"
+        },
+        {
+          "id": "before",
+          "name": "Before",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "after",
+          "name": "After",
+          "type": "text",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "historyAmbiguity",
+      "name": "History ambiguity",
+      "description": "HistoryAmbiguity: an identity a snapshot declared more than once, which the history cannot attribute to one declaration.",
+      "attributes": [
+        {
+          "id": "revision",
+          "name": "Revision",
+          "type": "number"
+        },
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text"
+        },
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text"
+        },
+        {
+          "id": "id",
+          "name": "Element id",
+          "type": "text"
+        },
+        {
+          "id": "count",
+          "name": "Declarations seen",
+          "type": "number"
+        }
+      ]
     }
   ],
   "functionElements": [
@@ -1694,6 +2440,22 @@
         },
         {
           "dataId": "crudFactOccurrence",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "crudGaps",
+      "name": "three-element crud-gaps",
+      "type": "cli-subcommand",
+      "description": "Reports the function/data cells a declared reference implies and no CRUD definition covers, with what the projection does not judge.",
+      "operations": [
+        {
+          "dataId": "crudGapProjection",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
           "operations": "R"
         }
       ]
@@ -1815,6 +2577,90 @@
         {
           "dataId": "diffInputProblem",
           "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "mergeCurrentness",
+      "name": "three-element merge-currentness",
+      "type": "cli-subcommand",
+      "description": "Says whether a saved merge proposal still stands on the three versions it was computed from.",
+      "operations": [
+        {
+          "dataId": "mergeProposalCurrentness",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "reviewAggregate",
+      "name": "three-element review-aggregate",
+      "type": "cli-subcommand",
+      "description": "Aggregates several reviewers decisions about one merge proposal without resolving the conflicts.",
+      "operations": [
+        {
+          "dataId": "reviewAggregation",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        },
+        {
+          "dataId": "identityReview",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeReview",
+          "operations": "R"
+        },
+        {
+          "dataId": "reviewDecision",
+          "operations": "R"
+        },
+        {
+          "dataId": "extraReviewDecision",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "claims",
+      "name": "three-element claims",
+      "type": "cli-subcommand",
+      "description": "Checks whether several actors declared edit scopes overlap before anything is written.",
+      "operations": [
+        {
+          "dataId": "claimReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "editScope",
+          "operations": "R"
+        },
+        {
+          "dataId": "claim",
+          "operations": "R"
+        },
+        {
+          "dataId": "claimConflict",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
         }
       ]
     },
@@ -1857,6 +2703,70 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "impact",
+      "name": "three-element impact",
+      "type": "cli-subcommand",
+      "description": "Impact: the declared references that name one subject, with the direction each declaration carries, plus what the projection does not judge.",
+      "operations": [
+        {
+          "dataId": "changeImpact",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "obligations",
+      "name": "three-element obligations",
+      "type": "cli-subcommand",
+      "description": "Obligations: the verification obligations one model states, each with the declaration it was read from and whether the model alone can settle it.",
+      "operations": [
+        {
+          "dataId": "obligationReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "obligationDeclaration",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "history",
+      "name": "three-element history",
+      "type": "cli-subcommand",
+      "description": "Reports what happened to each element identity across an ordered sequence of model snapshots, and names what that record does not establish.",
+      "operations": [
+        {
+          "dataId": "history",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyRevision",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyEvent",
+          "operations": "R"
+        },
+        {
+          "dataId": "historyAmbiguity",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -1881,9 +2791,16 @@
             "crossReference",
             "diff",
             "merge",
+            "mergeCurrentness",
+            "claims",
+            "reviewAggregate",
             "reaIntake",
             "reaCandidates",
-            "reaCompare"
+            "reaCompare",
+            "impact",
+            "crudGaps",
+            "obligations",
+            "history"
           ]
         }
       ]
@@ -1992,6 +2909,24 @@
       "toKind": "data",
       "toId": "candidateSet",
       "directed": true
+    },
+    {
+      "id": "xref-impact-result",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "impact",
+      "toKind": "data",
+      "toId": "changeImpact",
+      "directed": true
+    },
+    {
+      "id": "xref-obligations-report",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "obligations",
+      "toKind": "data",
+      "toId": "obligationReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -2024,6 +2959,20 @@
       "source": "declared"
     },
     {
+      "id": "crud-claim-report",
+      "functionId": "claims",
+      "dataId": "claimReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-review-aggregation",
+      "functionId": "reviewAggregate",
+      "dataId": "reviewAggregation",
+      "read": true,
+      "source": "declared"
+    },
+    {
       "id": "crud-rea-intake-evidence",
       "functionId": "reaIntake",
       "dataId": "attemptEvidence",
@@ -2041,6 +2990,20 @@
       "id": "crud-rea-compare-set",
       "functionId": "reaCompare",
       "dataId": "candidateSet",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-impact",
+      "functionId": "impact",
+      "dataId": "changeImpact",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-obligations",
+      "functionId": "obligations",
+      "dataId": "obligationReport",
       "read": true,
       "source": "declared"
     }

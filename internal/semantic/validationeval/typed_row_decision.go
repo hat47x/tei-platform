@@ -123,7 +123,11 @@ func decideTypedRowScopedOperator(rule semantic.Validation, contract semantic.Op
 	if err != nil {
 		return Decision{}, fmt.Errorf("operator %s could not decide semantic validation %s: %w", rule.Operator, rule.ID, err)
 	}
-	return decideRowScoped(rule, coverage, contract.RefutesOnSomeRows, answer, reason)
+	partialWrite, err := partialWriteOf(contract)
+	if err != nil {
+		return Decision{}, err
+	}
+	return decideRowScoped(rule, coverage, partialWrite, answer, reason)
 }
 
 // typedRowColumn returns the rows one input's column was read into, or the

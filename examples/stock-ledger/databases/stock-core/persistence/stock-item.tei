@@ -9,4 +9,9 @@ persist stock_core.stock_item {
     column stock.stock_item.reserved -> reserved storage decimal required
 
     primary-key stock.stock_item.stock_item_id
+
+    unique stock_items_warehouse_sku_key {
+        attribute stock.warehouse.warehouse_id
+        attribute stock.stock_item.sku
+    }
 }

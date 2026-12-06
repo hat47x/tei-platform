@@ -1,0 +1,11 @@
+query stock_ledger.low_stock {
+    input below std.decimal
+    datasource stock
+    sql postgres file "low_stock.sql"
+    result {
+        column stock_item_id -> stock.stock_item.stock_item_id
+        column sku -> stock.stock_item.sku
+        column on_hand -> stock.stock_item.on_hand
+        column reserved -> stock.stock_item.reserved
+    }
+}

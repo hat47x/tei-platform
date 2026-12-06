@@ -2,8 +2,6 @@ package main
 
 import (
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -17,7 +15,7 @@ import (
 // text: the command is in acceptedCommands, and it is absent from
 // commandCatalog. The help must say so.
 func TestUnadvertisedCommandHelpDoesNotPointAtTheCatalogue(t *testing.T) {
-	binary := buildCLIForHelpProbe(t)
+	binary := sharedCLIBinary(t)
 	for _, command := range unadvertisedCommands() {
 		t.Run(command, func(t *testing.T) {
 			help := commandHelp(t, binary, command)
@@ -42,7 +40,7 @@ func TestUnadvertisedCommandHelpDoesNotPointAtTheCatalogue(t *testing.T) {
 // An advertised command still names its flags, so the change narrows the
 // fallback and does not remove listings.
 func TestAdvertisedCommandHelpStillNamesFlags(t *testing.T) {
-	binary := buildCLIForHelpProbe(t)
+	binary := sharedCLIBinary(t)
 	for _, command := range []string{"world", "validate", "requirements", "view"} {
 		help := commandHelp(t, binary, command)
 		if !strings.Contains(help, "-") {
@@ -75,17 +73,4 @@ func commandHelp(t *testing.T, binary, command string) string {
 		t.Fatalf("%s -h printed nothing: %v", command, err)
 	}
 	return string(out)
-}
-
-func buildCLIForHelpProbe(t *testing.T) string {
-	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
-	return binary
 }

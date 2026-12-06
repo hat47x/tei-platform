@@ -1,0 +1,21 @@
+main befd5b209
+
+1) main already fixes #6814:
+   $ tei adoption-plan -workspace reference/workspace
+     -> {"ok":false,"error":{"code":"INVALID_ARGUMENT",
+                             "message":"adoption-plan requires -workspace and -observed"}}
+   The fixed commit is 4a4285c0f, whose message names the same root cause:
+     "adoption-plan は isResultEnvelopeCommand に含まれるため、共有ルータ
+      resultCommandJSON が先に受け取り、その switch が adoption-plan を
+      知らないので `unsupported command adoption-plan` を返していた。"
+
+2) The landing state of the parallel work:
+   #6758 closed; saveunit uncovered on main = 0
+   #6804 closed (main uses tests that CALL the code paths, no os.ReadFile)
+   #6810 merged, #6805 merged
+   #6814 closed
+
+3) main's landed saveunit tests:
+   internal/saveunit/postgres_codes_test.go   SAVE_PG=18  os.ReadFile=0
+   -> they call validatePostgresMapping / NewPostgresStore / parseKeyString,
+      which is what round 136 argued a reachability test must do.

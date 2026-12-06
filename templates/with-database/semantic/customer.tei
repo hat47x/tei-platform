@@ -1,0 +1,7 @@
+namespace change_me
+
+data Customer {
+    attribute customerId type std.identifier
+    attribute name type std.text
+    attribute email type std.text
+}

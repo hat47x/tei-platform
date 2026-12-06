@@ -62,10 +62,12 @@
 
 ```text
 go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
-  -workspace reference/workspace \
+  -workspace examples/etl-first-slice/workspace \
   -input examples/etl-first-slice/input/orders.tsv \
   -out <dir>
 ```
+
+**`-workspace` は例の作業領域を指します。** 2026-12-03 までここは `reference/workspace` と書かれていましたが、その作業領域は `etl.order_row` を宣言していないため `Data "etl.order_row" is not defined` で失敗します。
 
 ```text
 go test ./tools/reference-etl-batch-slice -count=1

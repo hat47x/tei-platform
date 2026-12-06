@@ -38,11 +38,31 @@ type recipesReport struct {
 		State string           `json:"state"`
 		Basis string           `json:"basis"`
 	} `json:"compositions"`
+	// Unreached holds the declarations the projection could not place beside a
+	// Data, with the reason. The reference Workspace declares two of them, and
+	// they are written here from its declarations, not from the code's output.
+	Unreached []struct {
+		Application string `json:"application"`
+		Pattern     string `json:"pattern"`
+		Kind        string `json:"kind"`
+		Subject     string `json:"subject"`
+		Reason      string `json:"reason"`
+		Detail      string `json:"detail"`
+		Next        *struct {
+			Kind     string   `json:"kind"`
+			Subject  string   `json:"subject"`
+			Elements []string `json:"elements"`
+			Where    string   `json:"where"`
+			Detail   string   `json:"detail"`
+			Basis    string   `json:"basis"`
+		} `json:"next"`
+	} `json:"unreached"`
 	Summary struct {
 		Compositions int `json:"compositions"`
 		Usable       int `json:"usable"`
 		Partial      int `json:"partial"`
 		Blocked      int `json:"blocked"`
+		Unreached    int `json:"unreached"`
 		Undeclared   int `json:"undeclared"`
 		Declared     int `json:"declared"`
 	} `json:"summary"`
@@ -166,8 +186,65 @@ func TestRecipesCommand(t *testing.T) {
 		if report.Summary.Declared != 2 || report.Summary.Undeclared != 0 {
 			t.Fatalf("summary declared=%d undeclared=%d, want 2 and 0", report.Summary.Declared, report.Summary.Undeclared)
 		}
+		// The two declarations that reach no Data are reported with their reason
+		// rather than dropped. The reference Workspace is why this expectation is
+		// concrete: submit_order's capability declares no effect, and
+		// customer_reference names customer.customer, which has no persistence
+		// mapping in this Workspace.
+		unreached := map[string]string{}
+		for _, declaration := range report.Unreached {
+			unreached[declaration.Pattern] = declaration.Reason + "/" + declaration.Subject
+		}
+		if len(unreached) != 2 {
+			t.Fatalf("unreached = %+v, want the two declarations that reach no Data", report.Unreached)
+		}
+		if got, want := unreached["order_entry.submit_order"], "capability-without-effect/sales.order.submit"; got != want {
+			t.Fatalf("submit_order unreached = %q, want %q", got, want)
+		}
+		if got, want := unreached["order_entry.customer_reference"], "no-persistence/customer.customer"; got != want {
+			t.Fatalf("customer_reference unreached = %q, want %q", got, want)
+		}
+		if report.Summary.Unreached != len(report.Unreached) {
+			t.Fatalf("summary unreached=%d, list=%d", report.Summary.Unreached, len(report.Unreached))
+		}
 		if len(report.AuthorityLimits) == 0 {
 			t.Fatal("report declares no authority limits")
+		}
+	})
+
+	t.Run("declarations that reach no data are explained", func(t *testing.T) {
+		// repair_intake declares one reference through a relation to
+		// customer.customer and has no persistence mapping at all. Before the
+		// unreached list existed this report was an empty composition list with
+		// no reason; now the one declaration is named with its stop point.
+		code, body, stderr := run("recipes", "-workspace", "../../reference/workspace", "-application", "repair_intake")
+		if code != 0 {
+			t.Fatalf("recipes repair_intake: exit=%d stderr=%q", code, stderr)
+		}
+		report := decode(t, body)
+		if len(report.Compositions) != 0 {
+			t.Fatalf("repair_intake composes nothing, but the report has %+v", report.Compositions)
+		}
+		if len(report.Unreached) != 1 {
+			t.Fatalf("unreached = %+v, want the one declared reference", report.Unreached)
+		}
+		got := report.Unreached[0]
+		if got.Pattern != "repair_intake.customer_reference" || got.Reason != "no-persistence" ||
+			got.Subject != "customer.customer" {
+			t.Fatalf("unreached = %+v, want the reference reported with no-persistence", got)
+		}
+		if report.Summary.Unreached != 1 || report.Summary.Compositions != 0 {
+			t.Fatalf("summary = %+v", report.Summary)
+		}
+		// The diagnosis is paired with the one declaration that would clear it,
+		// derived from declarations already in the Workspace: master_data already
+		// declares the customer namespace, so the proposal names it rather than
+		// inventing a database.
+		if got.Next == nil {
+			t.Fatalf("unreached = %+v, want a next declaration", got)
+		}
+		if got.Next.Kind != "persistence" || got.Next.Subject != "customer.customer" || got.Next.Where != "master_data" {
+			t.Fatalf("next = %+v, want a persistence mapping for customer.customer in master_data", got.Next)
 		}
 	})
 

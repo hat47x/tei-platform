@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -18,15 +17,7 @@ import (
 // The workspace and edits are synthetic and isolated; no reference baseline is changed.
 func TestLogicalReferencesAndEnvironmentLockCLI(t *testing.T) {
 	repo := testRepositoryRoot(t)
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	binary := sharedCLIBinary(t)
 	root := t.TempDir()
 	write := func(path, data string) {
 		t.Helper()

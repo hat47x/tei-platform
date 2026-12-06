@@ -3,7 +3,9 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"strconv"
 	"strings"
 
@@ -73,10 +75,37 @@ func (d *Dialect) BeginTransaction(ctx context.Context, db *sql.DB) (*sql.Tx, er
 }
 
 // IsUniqueViolation reports whether err is a unique constraint violation.
+//
+// The SQLSTATE is checked first, and the message text only as a fallback for
+// errors that do not carry one. This matters on a localized server: the
+// PostgreSQL instance this adapter was measured against (17.12, Japanese
+// locale) reported a violation as
+//
+//	重複したキー値は一意性制約"adapter_students_pkey"違反となります (SQLSTATE 23505)
+//
+// which contains none of the English phrases the message match looks for. The
+// SQLSTATE is 23505 in every locale, so a duplicate was being reported as an
+// execution failure on a server whose language is not English. Classifying by
+// code is what makes this provider-independent.
 func (d *Dialect) IsUniqueViolation(err error) bool {
 	if err == nil {
 		return false
 	}
+	// The code is authoritative when present. errors.As walks the wrap chain,
+	// so a violation wrapped by the caller's own context message is still
+	// recognised.
+	var carrier sqlgen.CodeCarrier
+	if errors.As(err, &carrier) && carrier.DatabaseCode() == "23505" {
+		return true
+	}
+	// A driver error that names the SQLSTATE directly, even when it did not
+	// travel through the carrier type, is also a duplicate.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	// Message fallback for an error that carries no code at all. It is
+	// deliberately last: a match here is weaker evidence than a SQLSTATE.
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique constraint") ||
 		strings.Contains(msg, "duplicate key") ||

@@ -1,0 +1,25 @@
+PR #6781 head 9955507d2, main 1c08f220a
+
+repository-health (FAIL):
+  diagnostic_code_coverage_test.go:75: SAVE_PG_* has no test that mentions it  (13 codes)
+  clean main 1c08f220a: 28 uncovered
+  PR head:               13 uncovered
+  -> the check is red on main too; the PR reduces 28 -> 13 but cannot reach 0
+     because the allowlist ratchet caps entries at 5 and main already has 5.
+
+postgres-suites (FAIL):
+  gh run list --workflow tei-postgres-unrun-suites-ci.yml --limit 12
+    failure      fix/saveunit-diagnostic-codes
+    failure      main
+    failure      main
+  -> main's own runs fail. Unrelated to this PR (the added tests use no database).
+
+Pre-existing on clean main:
+  cmd/tei-studio/bridge_parity_test.go in gofmt -l
+  examples/etl-first-slice and legacy-java-adoption missing README / index rows
+  SAVE_PG_* 28 uncovered
+
+Duplicate work noticed:
+  #6800 (test/saveunit-field-codes) 28 -> 26
+  #6781 (this round)                28 -> 13
+  Both add no allowlist entries; cross-referenced comments left on both.

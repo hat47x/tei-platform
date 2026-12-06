@@ -18,9 +18,18 @@ const (
 	fixtureTenant        = "tenant-a"
 )
 
-// fixtureOrderIDs are pending orders of fixtureTenant. Order 9001 belongs to
-// another tenant, so a confirm under fixtureTenant must not see it.
-var fixtureOrderIDs = []int64{1001, 1002, 1003, 1004}
+// fixtureOrders are pending orders of fixtureTenant with the customer each
+// belongs to; the customer is the group key of a per-customer batch. Order
+// 9001 belongs to another tenant, so a confirm under fixtureTenant must not see
+// it, even though it has the same customer as 1001.
+var fixtureOrders = []struct {
+	id       int64
+	customer string
+}{
+	{1001, "cust-a"}, {1002, "cust-a"},
+	{1003, "cust-b"}, {1004, "cust-b"},
+	{1005, "cust-c"}, {1006, "cust-c"},
+}
 
 func checkDedicatedDatabase(ctx context.Context, db *sql.DB) error {
 	var name string
@@ -63,6 +72,7 @@ func prepare(ctx context.Context, db *sql.DB, schema string) error {
 		`CREATE TABLE ` + q + `.orders (
 			order_id bigint PRIMARY KEY,
 			tenant text NOT NULL,
+			customer text NOT NULL,
 			status text NOT NULL CHECK (status IN ('pending', 'confirmed')),
 			order_no text UNIQUE,
 			business_date date,
@@ -75,11 +85,11 @@ func prepare(ctx context.Context, db *sql.DB, schema string) error {
 		)`,
 	}
 	var values []string
-	for _, id := range fixtureOrderIDs {
-		values = append(values, fmt.Sprintf("(%d, '%s', 'pending')", id, fixtureTenant))
+	for _, o := range fixtureOrders {
+		values = append(values, fmt.Sprintf("(%d, '%s', '%s', 'pending')", o.id, fixtureTenant, o.customer))
 	}
-	values = append(values, "(9001, 'tenant-b', 'pending')")
-	statements = append(statements, `INSERT INTO `+q+`.orders (order_id, tenant, status) VALUES `+strings.Join(values, ", "))
+	values = append(values, "(9001, 'tenant-b', 'cust-a', 'pending')")
+	statements = append(statements, `INSERT INTO `+q+`.orders (order_id, tenant, customer, status) VALUES `+strings.Join(values, ", "))
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -157,5 +167,17 @@ func setCounter(ctx context.Context, db *sql.DB, schema, key string, value int) 
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO "`+schema+`".numbering_counters (store_key, current_value) VALUES ($1, $2)
 		 ON CONFLICT (store_key) DO UPDATE SET current_value = EXCLUDED.current_value`, key, value)
+	return err
+}
+
+// insertPendingOrder adds one pending order. Tests use it to add an order after
+// a batch has fixed its target set.
+func insertPendingOrder(ctx context.Context, db *sql.DB, schema string, id int64, tenant, customer string) error {
+	if err := checkDedicatedDatabase(ctx, db); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO "`+schema+`".orders (order_id, tenant, customer, status) VALUES ($1, $2, $3, 'pending')`,
+		id, tenant, customer)
 	return err
 }

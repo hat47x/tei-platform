@@ -75,6 +75,14 @@ func BuildBuilderReviewPlan(ctx Context) BuilderReviewPlan {
 	)
 
 	unresolved := append([]string(nil), ctx.Unresolved...)
+	// A broken model is unresolved knowledge, not an absent one. Folding it in
+	// here is what makes the existing stop rule
+	// "stop-when-required-evidence-or-authority-is-unresolved" fire, and what
+	// keeps a plan pin from agreeing with a model that no longer validates
+	// (#6713).
+	if ctx.Validation != nil && ctx.Validation.ErrorCount > 0 {
+		unresolved = append(unresolved, "model-validation-has-errors")
+	}
 	sort.Strings(unresolved)
 
 	candidateReviewRequired := ctx.DataDesign != nil &&

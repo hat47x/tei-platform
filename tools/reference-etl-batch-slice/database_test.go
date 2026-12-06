@@ -1,0 +1,328 @@
+package etlbatchslice_test
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
+	_ "modernc.org/sqlite"
+
+	"tei/internal/workspace"
+	etlbatchslice "tei/tools/reference-etl-batch-slice"
+)
+
+// This is a REAL database read: rows are inserted into a SQLite file and read
+// back through database/sql, then run through the same Filter 竊・Convert 竊・// Aggregate pipeline the file path uses.
+//
+// The expected summary below is the same hand-computed expectation the fixed TSV
+// produces, because the database is seeded with the same business rows. That is
+// the point: the pipeline's answer does not depend on whether its input came from
+// a file or a database. A second expectation computed differently would be a
+// second rule.
+//
+// SQLite is the repository's "local" provider (plan/NOW.md: 繧ｵ繝ｼ繝舌・縺ｯPostgreSQL縲・// 謇句・縺ｯSQLite). This does not substitute for a real PostgreSQL read; it is the
+// provider that is actually reachable here.
+
+// seedOrders creates a SQLite database holding the same seven orders the fixed
+// TSV holds, in the same values.
+func seedOrders(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "orders.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open the database: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE orders (
+		order_id TEXT PRIMARY KEY,
+		customer TEXT NOT NULL,
+		status TEXT NOT NULL,
+		quantity INTEGER NOT NULL,
+		unit_price TEXT NOT NULL,
+		currency TEXT NOT NULL
+	)`); err != nil {
+		t.Fatalf("create the table: %v", err)
+	}
+	// decimal is stored as TEXT so the exact spelling survives the round trip.
+	// A REAL column would have lost the scale the contract requires, which is
+	// the difference this test would otherwise hide.
+	rows := [][6]string{
+		{"O-1001", "ACME", "accepted", "2", "1500.000", "JPY"},
+		{"O-1002", "ACME", "accepted", "3", "1200.000", "JPY"},
+		{"O-1003", "BETA", "accepted", "1", "10.000", "USD"},
+		{"O-1004", "BETA", "draft", "5", "900.000", "JPY"},
+		{"O-1005", "GAMMA", "accepted", "4", "2500.000", "EUR"},
+		{"O-1006", "ACME", "cancelled", "7", "100.000", "JPY"},
+		{"O-1007", "DELTA", "accepted", "2", "300.000", "USD"},
+	}
+	for _, row := range rows {
+		if _, err := db.Exec(
+			`INSERT INTO orders (order_id, customer, status, quantity, unit_price, currency) VALUES (?, ?, ?, ?, ?, ?)`,
+			row[0], row[1], row[2], row[3], row[4], row[5],
+		); err != nil {
+			t.Fatalf("seed %s: %v", row[0], err)
+		}
+	}
+	return path
+}
+
+// A real database read produces the same summary the hand-computed expectation
+// names, so the pipeline's answer does not depend on the input being a file.
+func TestARealDatabaseReadProducesTheExpectedSummary(t *testing.T) {
+	databasePath := seedOrders(t)
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatalf("load Workspace: %v", err)
+	}
+	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContractSpec().DataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	databaseReading, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite",
+		DSN:    databasePath,
+		// The query selects the declared columns; the order is deliberately
+		// different from the file's header so the header matching is exercised.
+		Query: `SELECT order_id, customer, status, quantity, unit_price, currency FROM orders`,
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatalf("read the database: %v", err)
+	}
+
+	reading := databaseReading.Reading
+	if reading.Completeness != etlbatchslice.VComplete {
+		t.Fatalf("completeness=%s, want complete; findings=%v", reading.Completeness, reading.Findings)
+	}
+	if reading.Counts.InputRows != 7 {
+		t.Fatalf("inputRows=%d, want 7", reading.Counts.InputRows)
+	}
+	// The database read names the query and the database it was given.
+	if databaseReading.QueryDigest == "" {
+		t.Fatal("the read did not name its query")
+	}
+	if databaseReading.DatabaseRevision == "" {
+		t.Fatal("the read did not name its database")
+	}
+
+	// Run the same transform the file path runs.
+	contract := etlbatchslice.DefaultContract(mustRates(t))
+	transformed, err := etlbatchslice.Transform(reading, contract)
+	if err != nil {
+		t.Fatalf("transform: %v", err)
+	}
+	summary := renderGroups(transformed.Groups)
+	if summary != expectedSummary {
+		t.Fatalf("a database read produced:\n%q\nwant:\n%q", summary, expectedSummary)
+	}
+	if transformed.Counts.Accepted != 5 || transformed.Counts.Filtered != 2 {
+		t.Fatalf("counts=%+v, want 5 accepted and 2 filtered", transformed.Counts)
+	}
+}
+
+// The database path and the file path agree about NULL: a NULL cell is an absent
+// value, which makes the row undecided rather than rejected and is never read as
+// zero.
+func TestTheDatabasePathTreatsNullAsAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nulls.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE orders (
+		order_id TEXT PRIMARY KEY, customer TEXT, status TEXT,
+		quantity INTEGER, unit_price TEXT, currency TEXT)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// unit_price is NULL for this row.
+	if _, err := db.Exec(`INSERT INTO orders (order_id, customer, status, quantity, unit_price, currency)
+		VALUES ('O-9001', 'ACME', 'accepted', 2, NULL, 'JPY')`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContractSpec().DataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	databaseReading, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite", DSN: path,
+		Query: `SELECT order_id, customer, status, quantity, unit_price, currency FROM orders`,
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	reading := databaseReading.Reading
+	// The row is undecided (a value is absent) rather than rejected (a value was
+	// the wrong type). NULL is not a type error and not a zero.
+	if reading.Counts.Undecided != 1 {
+		t.Fatalf("undecided=%d, want 1 for the NULL unit_price; outcomes=%+v",
+			reading.Counts.Undecided, reading.Outcomes)
+	}
+	if reading.Counts.Rejected != 0 {
+		t.Fatalf("rejected=%d, want 0: a NULL is not a wrong type", reading.Counts.Rejected)
+	}
+	var thoughtZero bool
+	for _, group := range mustTransform(t, reading).Groups {
+		if group.Key == "ACME" && group.AmountJPY != "0.000" {
+			thoughtZero = true
+		}
+	}
+	if thoughtZero {
+		t.Fatal("a NULL price was converted to an amount; NULL is not zero")
+	}
+}
+
+// A query whose columns do not match the Data reports the same finding the file
+// path reports, because both go through Read.
+func TestADatabaseColumnMismatchUsesTheSameFindings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wrong.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE orders (order_id TEXT, customer TEXT, note TEXT)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContractSpec().DataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	databaseReading, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite", DSN: path,
+		Query: `SELECT order_id, customer, note FROM orders`,
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var unknown, missing int
+	for _, finding := range databaseReading.Reading.Findings {
+		switch finding.Code {
+		case "unknown-column":
+			unknown++
+		case "declared-column-missing":
+			missing++
+		}
+	}
+	if unknown != 1 {
+		t.Fatalf("unknown-column findings=%d, want 1 (note); findings=%v",
+			unknown, databaseReading.Reading.Findings)
+	}
+	if missing == 0 {
+		t.Fatalf("no declared-column-missing finding; findings=%v", databaseReading.Reading.Findings)
+	}
+	// A read whose declared shape did not match is not a complete one.
+	if databaseReading.Reading.Completeness != etlbatchslice.VPartial {
+		t.Fatalf("completeness=%s, want partial after a header mismatch",
+			databaseReading.Reading.Completeness)
+	}
+}
+
+// An unreadable database is an error, not an empty result. "The database would
+// not open" must not become "there were no rows".
+func TestAnUnreadableDatabaseIsAnErrorNotAnEmptyRead(t *testing.T) {
+	_, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite",
+		DSN:    filepath.Join(t.TempDir(), "does", "not", "exist", "x.db"),
+		Query:  "SELECT 1",
+	}, nil, nil, etlbatchslice.ReadOptions{})
+	// A missing directory fails at open or at query time; either is an error.
+	if err == nil {
+		t.Fatal("an unreadable database produced a reading instead of an error")
+	}
+}
+
+// The read names its query, so two reads with the same rows but different SQL are
+// distinguishable.
+func TestTheQueryIsPartOfTheProvenance(t *testing.T) {
+	path := seedOrders(t)
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContractSpec().DataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite", DSN: path,
+		Query: "SELECT order_id, customer, status, quantity, unit_price, currency FROM orders",
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite", DSN: path,
+		Query: "SELECT order_id, customer, status, quantity, unit_price, currency FROM orders WHERE status <> 'draft'",
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.QueryDigest == second.QueryDigest {
+		t.Fatal("two different queries produced the same query digest")
+	}
+}
+
+// mustRates reads the declared conversion table.
+func mustRates(t *testing.T) etlbatchslice.RateTable {
+	t.Helper()
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatalf("load Workspace: %v", err)
+	}
+	rateData, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.RateDataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(ratesInputPath)
+	if err != nil {
+		t.Fatalf("read rates: %v", err)
+	}
+	table, err := etlbatchslice.ReadRateTable(rateData, etlbatchslice.TypesOf(loaded.World.Semantics),
+		content, etlbatchslice.DefaultRateOptions())
+	if err != nil {
+		t.Fatalf("read the rate table: %v", err)
+	}
+	return table
+}
+
+// mustTransform runs the transform over a reading.
+func mustTransform(t *testing.T, reading etlbatchslice.Reading) etlbatchslice.TransformResult {
+	t.Helper()
+	transformed, err := etlbatchslice.Transform(reading, etlbatchslice.DefaultContract(mustRates(t)))
+	if err != nil {
+		t.Fatalf("transform: %v", err)
+	}
+	return transformed
+}
+
+// renderGroups writes the summary the same way the pipeline does, so the
+// comparison is against the pipeline's own rendering and not a second format.
+func renderGroups(groups []etlbatchslice.Group) string {
+	out := "customer\tquantity\tamount_jpy\n"
+	for _, group := range groups {
+		out += group.Key + "\t" + itoa64(group.Quantity) + "\t" + group.AmountJPY + "\n"
+	}
+	return out
+}
+
+func itoa64(value int64) string {
+	if value == 0 {
+		return "0"
+	}
+	var digits []byte
+	for value > 0 {
+		digits = append([]byte{byte('0' + value%10)}, digits...)
+		value /= 10
+	}
+	return string(digits)
+}

@@ -1,0 +1,5 @@
+currency	fiscal_year	month_sequence	rate	base_currency
+JPY	2026	4	1.000000	JPY
+USD	2026	4	150.000000	JPY
+EUR	2026	4	160.000000	JPY
+USD	2026	5	148.000000	JPY

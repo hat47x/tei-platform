@@ -51,6 +51,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.crud-snapshot/v0",
 	},
 	{
+		Name:          "crud-gaps",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.crud-gaps/v0",
+	},
+	{
 		Name:          "crud-cell",
 		RequiredFlags: []string{"model", "expected-fingerprint", "function", "data"},
 		Output:        "tei.cli.three-element.crud-cell/v0",
@@ -66,9 +71,42 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.diff/v0",
 	},
 	{
+		Name:          "obligations",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.obligations/v0",
+	},
+	{
+		Name:          "impact",
+		RequiredFlags: []string{"model", "subject-id", "subject-kind"},
+		Output:        "tei.cli.three-element.impact/v0",
+	},
+	{
 		Name:          "merge",
 		RequiredFlags: []string{"base", "ours", "theirs"},
+		OptionalFlags: []string{"expected-base-fingerprint"},
 		Output:        "tei.cli.three-element.merge/v0",
+	},
+	{
+		Name:          "merge-currentness",
+		RequiredFlags: []string{"proposal", "base", "ours", "theirs"},
+		Output:        "tei.cli.three-element.merge-currentness/v0",
+	},
+	{
+		Name:          "review-aggregate",
+		RequiredFlags: []string{"merge"},
+		OptionalFlags: []string{"review"},
+		Output:        "tei.cli.three-element.review-aggregate/v0",
+	},
+	{
+		Name:          "history",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.history/v0",
+	},
+	{
+		Name:          "claims",
+		RequiredFlags: []string{"scope"},
+		OptionalFlags: []string{"merge"},
+		Output:        "tei.cli.three-element.claims/v0",
 	},
 	{
 		Name:                    "rea-intake",

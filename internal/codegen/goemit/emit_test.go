@@ -485,7 +485,7 @@ func TestRejectedInputGivesItsDiagnosticAndNoFiles(t *testing.T) {
 		{"relation", goemit.Input{PackageName: "main", Rules: []goemit.Rule{relation}},
 			"INVALID_RULE_SHAPE", "positive validation must have an ID, one Attribute, and no Relation"},
 		{"type", goemit.Input{PackageName: "main", Rules: []goemit.Rule{text}},
-			"UNSUPPORTED_TYPE", "requires resolved std.decimal"},
+			"UNSUPPORTED_TYPE", "requires a resolved numeric type"},
 	}
 	// Text written into comments must not end the comment. Each of these
 	// once made Emit panic in format.Source.

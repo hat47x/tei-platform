@@ -1844,7 +1844,8 @@ return {
   previewStatus: document.querySelector('#required-preview-status')?.textContent ?? '',
   editorText: editor?.textContent ?? '',
   editorEditable: editor?.getAttribute('contenteditable') ?? '',
-  acceptButtonPresent: Boolean(document.querySelector('#accept-required, #save-required'))
+  // #4583: Accept exists, but a draft alone never enables it.
+  acceptButtonEnabled: Boolean(document.querySelector('#accept-required:not([disabled]), #save-required'))
 };
 """,
                         "args": [],
@@ -1933,7 +1934,7 @@ return Array.from(document.querySelectorAll('#subjects button.subject'))
                             "Review・保存は行っていません。"))
                         or shown.get("editorText") != before_click.get("editorText")
                         or shown.get("editorEditable") != "false"
-                        or shown.get("acceptButtonPresent") is not False):
+                        or shown.get("acceptButtonEnabled") is not False):
                     raise RuntimeError("Native preview changed read-only Source or claimed Accept")
                 try:
                     candidate = json.loads(shown["previewText"])

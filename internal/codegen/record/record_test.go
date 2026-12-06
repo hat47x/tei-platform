@@ -47,25 +47,31 @@ func loadSchema(t *testing.T, name string) schemaDoc {
 }
 
 var recordTypes = map[string]reflect.Type{
-	"diagnostic":   reflect.TypeFor[diag.Record](),
-	"trace":        reflect.TypeFor[record.TraceLine](),
-	"manifest":     reflect.TypeFor[record.Manifest](),
-	"input-record": reflect.TypeFor[record.InputRecord](),
+	"diagnostic":      reflect.TypeFor[diag.Record](),
+	"trace":           reflect.TypeFor[record.TraceLine](),
+	"manifest":        reflect.TypeFor[record.Manifest](),
+	"input-record":    reflect.TypeFor[record.InputRecord](),
+	"input-record-v2": reflect.TypeFor[record.InputRecord](),
 }
 
 func TestEachSchemaIsDraft2020WithItsID(t *testing.T) {
 	ids := map[string]string{
-		"diagnostic":   record.DiagnosticSchema,
-		"trace":        record.TraceSchema,
-		"manifest":     record.ManifestSchema,
-		"input-record": record.InputRecordSchema,
+		"diagnostic":      record.DiagnosticSchema,
+		"trace":           record.TraceSchema,
+		"manifest":        record.ManifestSchema,
+		"input-record":    record.InputRecordSchema,
+		"input-record-v2": record.InputRecordSchemaV2,
 	}
 	for name, id := range ids {
 		doc := loadSchema(t, name)
 		if doc.Schema != "https://json-schema.org/draft/2020-12/schema" {
 			t.Errorf("%s: $schema %q", name, doc.Schema)
 		}
-		if want := "tei.codegen." + name + "/draft.1"; doc.ID != want || id != want {
+		want := "tei.codegen." + name + "/draft.1"
+		if name == "input-record-v2" {
+			want = "tei.codegen.input-record/draft.2"
+		}
+		if doc.ID != want || id != want {
 			t.Errorf("%s: $id %q, constant %q, want %q", name, doc.ID, id, want)
 		}
 	}
@@ -111,8 +117,15 @@ func compareObject(t *testing.T, where string, doc schemaDoc, node *schemaNode, 
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)
 		tag := strings.Split(field.Tag.Get("json"), ",")
+		// The shared Go type has one version-specific required field on the wire.
+		if (where == "input-record" && tag[0] == "rules") ||
+			(where == "input-record-v2" && tag[0] == "rule") {
+			continue
+		}
 		fields = append(fields, tag[0])
-		if len(tag) == 1 {
+		if len(tag) == 1 || (where == "input-record" && tag[0] == "rule") ||
+			(where == "input-record.generator" && tag[0] == "sourceDigest") ||
+			(where == "input-record-v2" && tag[0] == "rules") {
 			required = append(required, tag[0])
 		}
 		property, ok := node.Properties[tag[0]]

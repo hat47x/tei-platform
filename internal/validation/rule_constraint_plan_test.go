@@ -64,3 +64,39 @@ func TestRuleConstraintPlanSeparatesEnforcedProposedAndBlocked(t *testing.T) {
 		t.Fatalf("unmapped plan=%+v", got)
 	}
 }
+
+// TestRuleConstraintPlanProposesParentScopedUnique fixes #6630 (2): when the
+// table keeps the parent key through Relation Storage, a proposal over the rule
+// column alone would refuse the same value under two parents, which the rule
+// allows. The plan leads with the parent key instead, and a constraint of that
+// shape counts as enforced.
+func TestRuleConstraintPlanProposesParentScopedUnique(t *testing.T) {
+	world := enforcementWorld()
+	world.Persistence[0].RelationStorage = []persistence.RelationStorageMapping{{
+		Relation: "sales.order.lines",
+		Components: []persistence.RelationStorageComponentMapping{{
+			SourceAttribute: "sales.order.order_id", Column: "order_id",
+			Storage: persistence.StorageInt64, Nullability: persistence.Required,
+		}},
+	}}
+	got := validation.PlanRulePhysicalEnforcement(world).Plans[0]
+	if got.Status != "proposed" {
+		t.Fatalf("status=%q reason=%s", got.Status, got.Reason)
+	}
+	if len(got.Columns) != 2 || got.Columns[0] != "order_id" || got.Columns[1] != "line_number" {
+		t.Fatalf("columns=%v; want [order_id line_number]", got.Columns)
+	}
+	if len(got.ScopeAttributes) != 1 || got.ScopeAttributes[0] != "sales.order.order_id" {
+		t.Fatalf("scopeAttributes=%v", got.ScopeAttributes)
+	}
+	if got.SuggestedName != "uq_order_lines_order_id_line_number" {
+		t.Fatalf("suggestedName=%q", got.SuggestedName)
+	}
+
+	world.Persistence[0].UniqueConstraints = []persistence.UniqueConstraintMapping{{
+		Name: "uq", Attributes: []core.CanonicalID{"sales.order.order_id", "sales.order_line.line_number"},
+	}}
+	if got := validation.PlanRulePhysicalEnforcement(world).Plans[0]; got.Status != "enforced" {
+		t.Fatalf("scoped constraint plan=%+v", got)
+	}
+}

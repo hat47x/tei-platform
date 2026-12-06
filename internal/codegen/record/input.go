@@ -32,8 +32,10 @@ type InputRecord struct {
 	// managed Source set that Load observed.
 	Workspace      WorkspacePin `json:"workspace"`
 	SourceRevision string       `json:"sourceRevision"`
-	// Rule is the one design element the generation lowered.
-	Rule SourcePin `json:"rule"`
+	// Rule is the one design element lowered in draft.1.
+	Rule SourcePin `json:"rule,omitzero"`
+	// Rules are the design elements lowered in draft.2, ordered by unique ID.
+	Rules []SourcePin `json:"rules,omitempty"`
 	// Target names where the output was written.
 	Target TargetPin `json:"target"`
 	// Commit is the commit of the checkout the generation ran in, empty
@@ -51,9 +53,10 @@ type InputRecord struct {
 
 // GeneratorPin names the generator Source and the digest of its bytes.
 type GeneratorPin struct {
-	ID           string `json:"id"`
-	Version      string `json:"version"`
-	SourceDigest string `json:"sourceDigest"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	// SourceDigest is omitted in draft.2 when Source bytes were not observed.
+	SourceDigest string `json:"sourceDigest,omitempty"`
 }
 
 // WorkspacePin is the Workspace manifest the generation's Load read.
@@ -134,10 +137,14 @@ var (
 	packagePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// NewInputRecord returns r with its Changes and ExternalInputs sorted, so two
+// NewInputRecord returns r with its rules, changes and external inputs sorted, so two
 // observations of the same inputs give the same bytes whatever order the
 // caller listed them in, and rejects a record that does not validate.
 func NewInputRecord(r InputRecord) (InputRecord, error) {
+	if r.Rules != nil {
+		r.Rules = append([]SourcePin{}, r.Rules...)
+		sort.Slice(r.Rules, func(i, j int) bool { return r.Rules[i].Subject.ID < r.Rules[j].Subject.ID })
+	}
 	r.Changes = append([]ChangedFile(nil), r.Changes...)
 	r.ExternalInputs = append([]ExternalInput(nil), r.ExternalInputs...)
 	if r.Changes == nil {
@@ -157,13 +164,13 @@ func NewInputRecord(r InputRecord) (InputRecord, error) {
 // Validate reports the first way r breaks the input record schema, or nil.
 func (r InputRecord) Validate() error {
 	switch {
-	case r.Schema != InputRecordSchema:
-		return fmt.Errorf("input record schema %q, want %q", r.Schema, InputRecordSchema)
+	case r.Schema != InputRecordSchema && r.Schema != InputRecordSchemaV2:
+		return fmt.Errorf("unsupported input record schema %q", r.Schema)
 	case r.Generator.ID == "":
 		return fmt.Errorf("input record has no generator ID")
 	case !core.ValidNumericVersion(r.Generator.Version):
 		return fmt.Errorf("input record generator %s: version %q must be major.minor.patch", r.Generator.ID, r.Generator.Version)
-	case !inputDigestPattern.MatchString(r.Generator.SourceDigest):
+	case (r.Schema == InputRecordSchema || r.Generator.SourceDigest != "") && !inputDigestPattern.MatchString(r.Generator.SourceDigest):
 		return fmt.Errorf("input record generator %s: source digest %q is not sha256:<64 lower-case hex>", r.Generator.ID, r.Generator.SourceDigest)
 	case r.Lock != "" && !inputDigestPattern.MatchString(r.Lock):
 		return fmt.Errorf("input record lock %q is not sha256:<64 lower-case hex>", r.Lock)
@@ -174,7 +181,7 @@ func (r InputRecord) Validate() error {
 	case !inputDigestPattern.MatchString(r.SourceRevision):
 		return fmt.Errorf("input record source revision %q is not sha256:<64 lower-case hex>", r.SourceRevision)
 	}
-	if err := r.Rule.validate(); err != nil {
+	if err := r.validateRules(); err != nil {
 		return err
 	}
 	switch {
@@ -191,6 +198,27 @@ func (r InputRecord) Validate() error {
 		return err
 	}
 	return validateExternalInputs(r.ExternalInputs)
+}
+
+func (r InputRecord) validateRules() error {
+	if r.Schema == InputRecordSchema {
+		if r.Rules != nil {
+			return fmt.Errorf("draft.1 input record cannot contain a rules list")
+		}
+		return r.Rule.validate()
+	}
+	if r.Rule != (SourcePin{}) || len(r.Rules) == 0 {
+		return fmt.Errorf("draft.2 input record requires a nonempty rules list and no singular rule")
+	}
+	for i, rule := range r.Rules {
+		if err := rule.validate(); err != nil {
+			return err
+		}
+		if i > 0 && r.Rules[i-1].Subject.ID >= rule.Subject.ID {
+			return fmt.Errorf("input record rules must be sorted by ID with no repeats: %s after %s", rule.Subject.ID, r.Rules[i-1].Subject.ID)
+		}
+	}
+	return nil
 }
 
 func (p SourcePin) validate() error {
@@ -273,7 +301,7 @@ func DigestHex(content []byte) string {
 
 // Bytes returns the record as JSON once Validate accepts it. The bytes are
 // canonical: encoding/json writes the fields in declaration order, and
-// NewInputRecord fixes the order of the two lists, so the same observation
+// NewInputRecord fixes the order of the lists, so the same observation
 // always gives the same bytes and the same digest.
 func (r InputRecord) Bytes() ([]byte, error) {
 	if err := r.Validate(); err != nil {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -22,13 +21,7 @@ func TestRequirementsResultShapeDiscoveryChecksActualCLI(t *testing.T) {
 		}
 	}
 
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if raw, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build actual CLI: %v\n%s", err, raw)
-	}
+	binary := sharedCLIBinary(t)
 
 	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
 	raw, err := exec.Command(binary, "requirements", "-workspace", workspaceRoot).CombinedOutput()

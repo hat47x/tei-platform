@@ -1,0 +1,10 @@
+header-detail-contract-query-binding {
+    application stock_ledger
+    pattern stock_ledger.warehouse_movements
+    datasource stock
+    database stock_core
+    contract stock_core.movement
+    query find_by_warehouse
+    input stock.warehouse.warehouse_id to warehouse_id
+    covers stock.warehouse.movements
+}

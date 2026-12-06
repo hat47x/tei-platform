@@ -1,0 +1,187 @@
+# 標準データ型と保存の型の対応：意味の保存と、保存の型の自動提案（2026-12-02）
+
+- **状態**：**実PostgreSQLで往復を観測済み**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**さらに実PostgreSQL 17.12 で、12種の物理型の列を持つ実表の読み取りと、TEI の生成 DDL の適用→読み戻しの往復を観測した**（[記録](../evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。**規則（`tei view`）が実DBの列から判定を出すこと、Oracle・SQLite での往復、意味の受理は未確認**。提案は適用されておらず、適用されたかの確認もしていない。
+- **対象**：`std.binary`・`std.boolean`・`std.code`・`std.date`・`std.datetime`・`std.decimal`・`std.identifier`・`std.integer`・`std.json`・`std.money`・`std.text`・`std.time`（`internal/stdlib/semantic.go`）と、保存の型 `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean`（`internal/database/persistence/model.go`）。
+- **責務**：本資料は**説明と提案**の設計を扱う。意味の受理、物理表の変更、Provider の能力、実 DB での確認は既存の Owner（[#4359](https://github.com/hat47x/tei-platform/issues/4359) の道⑤、[#1127](https://github.com/hat47x/tei-platform/issues/1127)、[#2497](https://github.com/hat47x/tei-platform/issues/2497)）に留める。第二の Validator・第二の物理投影・第二の型 Registry は作らない。
+
+## 1. 二つの問いを分ける
+
+保存の型と意味の型の対応を語るとき、次の二つを同じ語で扱うと必ず過大主張になる。
+
+| 問い | 答えを出すもの | 「答えない」の意味 |
+| --- | --- | --- |
+| `tei validate` はこの組を受け入れるか | `internal/validation` の三つの検査（`PERSISTENCE_CALENDAR_DATE_STORED_AS_MOMENT`・`PERSISTENCE_MOMENT_STORED_AS_DATE`・`PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER`） | **黙っていることは許可でも、意味が残ることの証拠でもない**。検査が無いだけである |
+| この保存の型は宣言された意味を運ぶか | `internal/typemapping` の対応表 | **意味の分類は判定の代わりではない**。表が `lossy` と言っても `validate` が警告しない組がある |
+
+表の各行はこの二つを別の列（`validation` と `meaning`）で答える。**両者が一致しない組が表の存在理由**であり、隠さない。
+
+## 2. 意味の分類（閉じた語彙）
+
+| 語 | 意味 | 例 |
+| --- | --- | --- |
+| `exact` | 値と意味の両方を運び、読み手が宣言の約束なしに取り戻せる。備考を持たない | `std.date` と `date`、`std.decimal` と `decimal`、`std.code` と `varchar` |
+| `declared-convention` | 宣言が綴りか限界を述べたときにだけ値が残る。その条件を備考に書く | `std.date` と `text`（`YYYY-MM-DD` のみ）、`std.boolean` と `text`（`true`/`false` のみ）、`std.money` と `decimal`（金額は正確、通貨単位は列に無い） |
+| `lossy` | 値を置けるが、宣言された意味は運べない。読み戻しで宣言の内容を復元できない | `std.datetime` の多く、`std.datetime` と `date`（時刻も時差も失う）、`std.decimal` と `int64` |
+| `unrepresented` | 閉じた保存の型の語彙に、意味を運ぶ型が無い | `std.binary`（バイナリ型が無い）、`std.time`（時刻型が無い） |
+
+`unknown` は**作らない**。全 12 × 8 の組に答えがある（`TestTheRefusedPairsAreTheOnesValidationRefuses`）。答えられない組を `unknown` で埋めると、「答えていない」と「知らない」と「安全」が一つの語に混ざる。
+
+## 3. 突き合わせ：表は Validator の写しではない
+
+`internal/typemapping/correspondence_test.go` は、実際の標準型の前置き（`stdlib.SemanticNamespace()`）と自称の権威の実装（`internal/semantic`）を使い、**全組について `validation.Validate` を呼んで**次を確かめる。
+
+1. 表が `refused` と述べた組は、`validation` がその `refusalCode` をちょうど一度出す。
+2. 表が `silent` と述べた組は、`validation` が `PERSISTENCE_*` を出さない。
+3. 固定の組み合わせに無関係な診断が混ざっていない（誤った固定を検出する）。
+4. `exact` の組は備考を持たず、それ以外は理由を述べる。
+5. 別名をたどって標準型に解決できる（`std.money` の別名 → `std.money`）。**別名前空間のプリミティブ（`probe.own`）は標準型として読まない**。
+
+**この突き合わせは検証の代わりではない。** 表は「読み手が三つの分岐を逆算しなくてよい一つの文」であり、判定の正本は `internal/validation` のままである。Validator が変われば表の試験が落ちるので、静かに食い違うことはない。
+
+表と Validator が食い違う組を**わざと**使わないのが現状の設計で、`identifier`/`code` の `int64` は最初 `lossy` と書いた。数値の形をした識別子は値を正確に保つので、実際には**宣言された約束（int64 の範囲と十進整数の形）**を伴う `declared-convention` である。参照 Workspace が識別子を `int64` で保存しており、表の側を実装に合わせて直した（第 7 節）。
+
+## 4. 自動提案の語彙と停止
+
+`Preferred(std)` は標準型ごとに一つの保存の型を返す。**意味を運ばない型には提案を返さない**（`std.binary`、`std.time`）。当て推量を提案にすると、読み手が注意ではなく助言として受け取る。
+
+| 標準型 | 提案 | 宣言の必要条件 |
+| --- | --- | --- |
+| `std.date` | `date` | 無し（日型がある DB） |
+| `std.datetime` | `datetime-tz` | 無し |
+| `std.integer` | `int64` | 無し |
+| `std.decimal` | `decimal` | 精度と位取り（`decimal(12,3)`）。確かめないと広げない |
+| `std.money` | `decimal` | **通貨単位を別に宣言する**。列は単価を運ばない |
+| `std.text` | `text` | 無し |
+| `std.identifier` / `std.code` | `varchar` | Provider の長さ上限（Oracle は `VARCHAR2(255)`） |
+| `std.json` | `json` | 無し |
+| `std.boolean` | `boolean` | 無し（boolean 列がある DB） |
+| `std.binary` / `std.time` | **提案しない** | 意味を運ぶ保存の型が無い |
+
+`std.boolean` の `text` は `declared-convention` である（`true`/`false` の綴りに限る）。native の `boolean` 列は `exact` であり、規則が綴りを経ずに真偽を判定できる。
+
+`std.integer` の `decimal` は `exact` ではない。整数を正確に保つが、**列は `1.5` も受け付ける**。宣言した意味（整数）を列が拒まないので、`declared-convention` と書く。この区別を `lossy` と混ぜない。
+
+## 5. コマンド：`tei type-storage`
+
+読み取り専用。World も DB も Source も変えない。応答の `schemaVersion` は `tei.cli.type-storage/v0`。
+
+```text
+tei type-storage                       # 全対応表（12 × 8 = 96 行）と危険
+tei type-storage -std-type std.date    # 一つの標準型だけ
+tei type-storage -workspace <dir>      # 全属性へ提案し、宣言済みの保存と比べる
+tei type-storage -workspace <dir> -out report.json
+```
+
+Workspace 形式の応答は属性ごとに次を持つ。
+
+- `stdType`：`TypeRef` を別名でたどった標準型。解決できなければ空で、`reason` に理由が出る。
+- `proposedStorage`／`proposed`：提案。提案できなければ `reason`。
+- `stored`：唯一の Mapping が宣言している列と保存の型、その組の `meaning`／`validation`／`note`。
+- `storedButNotProposed`：宣言と提案が違う属性。**判定ではなく問い**である。`meaning` と `note` で、その違いは約束か損失かを述べる。
+- `findings`：`validation.Validate` の診断。**提案と拒否を一つの応答で読める**ようにするためであり、判定を二度しない。
+
+提案の効かなさも応答に書く（`authorityLimits`）。「読み取り専用」「提案は DB 所有者への答え」「宣言済みの保存は作者が書いたもので、作られた証拠ではない」「`storedButNotProposed` は問いであって判定ではない」。
+
+`tei commands` には出さない。読み取り専用の Discovery 目録は別の契約（`tei.cli.discovery/v0`）で、`tei rule-constraint-plan`・`tei provider-capabilities` と同じ扱いにする。代わりに `-h` がフラグと意味を述べる（`TestUnadvertisedCommandHelpDoesNotPointAtTheCatalogue` が守る）。
+
+## 6. 意味の保存のために表が明示する危険
+
+1. **`std.money` は通貨単位を運ぶ保存の型を持たない。** `decimal` は金額を正確に保つが、`1000 JPY` と `1000 USD` を区別できない。単位は宣言か別の列に要る。
+2. **`std.datetime` の保存の型はあるが、規則の評価器は瞬間の入力種別を持たない。** `semantic` の入力種別（`OperatorInput`）は number・date・text・truth・any・presence だけで、規則は `datetime` の列から判定できない。表の `exact` は**保存と読み戻し**の話であり、規則で使える話ではない。
+3. **`std.boolean` は `boolean` を持ち、`std.time`・`std.binary` は専用の型を持たない。** time は text に綴ることしかできず、binary はこの語彙に置けない。
+4. **`varchar` は Provider の長さに縛られる。** 長い text は拒否され、切り詰められない（Oracle の `VARCHAR2(255)`）。text→varchar は限界付きの約束である。
+
+## 7. 実測
+
+`tei type-storage -workspace reference/workspace -out <file>` の結果（2026-12-02、Windows、`go build ./cmd/tei`）。参照 Workspace の属性 22 件すべてに答え、4 件が「宣言と提案が違う」として出た。
+
+| 属性 | 標準型 | 宣言 | 提案 | 表の意味 |
+| --- | --- | --- | --- | --- |
+| `sales.order.customer_id` | `std.identifier`（別名） | `int64` | `varchar` | `declared-convention`：十進整数の形に限る |
+| `sales.order.order_id` | `std.identifier`（別名） | `int64` | `varchar` | 同上 |
+| `sales.order_line.order_line_id` | `std.identifier`（別名） | `int64` | `varchar` | 同上 |
+| `sales.order.external_id` | `std.text` | `varchar` | `text` | `declared-convention`：Provider の長さまで |
+
+提案と一致した組の代表は `sales.order_line.quantity`（`std.decimal` を `decimal`、`exact`）である。
+
+**これは判定ではない。** 参照 Workspace の識別子は数値の形をしており、`int64` で意味が失われていない。`storedButNotProposed` は「表の意味論では約束が要る」という問いであり、書き換えを求めていない。**実 DB で列を作って往復した確認はしていない。**
+
+## 7.1 表が先に見つけた、Validator 側の欠け
+
+この表を main へ合わせ直したとき（main `c5e5a564` が native の `boolean` を足した後）、**日付を `boolean` で保存する組**で表と Validator が食い違った。表は `PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER` で拒否されると述べ、Validator は黙っていた。同じ規則（日付は数でも真偽でもない）の適用漏れであり、Validator の側を直した。**表は Validator の写しではないが、全組の突き合わせは Validator の穴を見つける。** これは表を置いた理由の一つである。
+
+## 7.2 逆向き：物理型から意味型へ（同じ表が両方向を答える）
+
+同じ表が逆方向も答える。物理型（`pg_catalog.varchar` など）→ 保存の型 → 意味型 の順に引き、三つを一列ずつ返す。
+
+| 列 | 何を答えるか | 例 |
+| --- | --- | --- |
+| `stdType` | その列が表す意味 | `bytea` → `std.binary` |
+| `storage` | その列が実現する保存の型。無いこともある | `bytea` は空 |
+| `readBack` | このプログラムの読み手が値を取り戻せるか（`exact`・`conversion`・`unsupported`） | `date` 列は `conversion`（実行器が YYYY-MM-DD にする） |
+
+### 逆向きが受け入れる非単射
+
+順方向は単射でない。`varchar` は `std.code` と `std.identifier` と `std.text` の提案であり、`decimal` は `std.decimal` と `std.money` の提案である。**列はどれを保持しているかを言わない。** 逆向きはその保存の型が運ぶ最も一般的な意味（`varchar` → `std.text`、`decimal` → `std.decimal`）を答え、狭い意味が要る読み手は宣言する。
+
+往復の法則は全単射ではなく引き戻しとして試験で固定する（`TestTheProjectionIsARetraction`）。
+
+1. 提案の保存の型は、その意味を `lossy`・`unrepresented` で運ばない。
+2. 引き戻した意味は、その保存の型が実際に運ぶ意味である。
+3. 引き戻した意味の提案をもう一度引き戻すと同じ意味へ戻る（不動点）。振動も漂流もしない。
+
+### 逆向きが見つけた過大主張：浮動小数
+
+この逆向きを書く前、`schematosemantic` は `real`・`float4`・`float8`・`double precision` を **`std.decimal`** と答えていた。数の読み手は二進浮動小数を拒否する（`a binary floating point value is not an exact decimal`）。射影は規則が読めない属性を作っていた。逆向きの表からその四つを外し、射影は `db.unknown`（見えたが記述できない）と答える。`numeric`・`decimal`・`money` は `std.decimal` のままである。
+
+### 逆向きが見つけた非対称：binary
+
+`bytea` 列はバイナリである。しかし TEI の保存の型の語彙にバイナリ型は無い。二つの問いを一つの列に押し込むと、どちらかが嘘になる。
+
+- 保存の型が無いことを「記述できない」と混ぜると、`bytea` が `db.unknown` になり、列がバイナリである事実が消える。
+- 意味が無いことを「`text` で保存できる」と混ぜると、バイト列を壊す。
+
+表は `Describes`（意味）と `Storage`（保存の型）を別の欄にした。`bytea` は `std.binary` を記述し、保存の型を持たない。射影は列が何であるかを言い、提案は書戻しの方法を持たない。
+
+### 射影の一箇所化
+
+`schematosemantic.mapPhysicalType` は自前の switch を捨て、`typemapping.SemanticTypeForPhysicalType` を呼ぶ。物理型の解釈は一箇所だけになり、順方向と逆向きが同じ列に対して違う答えを名乗れない。
+
+## 7.3 実PostgreSQL 17.12 での往復（2026-12-05）
+
+対応表は「試験だけ」から「実環境で観測」へ進んだ。使い捨てDBを2個作って測った（記録は[別紙](../evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。
+
+**逆向きを実表で読む**：12種の物理型の列を持つ実表を作り、`tei db-introspect -semantic` で読んだ。`int8`→`std.integer`・`date`→`std.date`・`timestamptz`→`std.datetime`・`numeric(12,3)`→`std.decimal`・`money`→`std.decimal`・`boolean`→`std.boolean`・`varchar(255)`→`std.text`・`text`→`std.text`・`jsonb`→`std.json`・`bytea`→`std.binary` が期待どおりで、**`float8`・`real` は `db.unknown`** となった。
+
+**これが修正の実環境での確認である。** 修正前は浮動小数を `std.decimal` と答えていたが、数の読み手は二進浮動小数を拒否する。つまり射影は、規則が読めない属性を作っていた。**`db.unknown` は「見えたが記述できない」という正直な答え**であり、偽の正確さより正しい。
+
+**意味型→物理型→意味型を実DDLで往復する**：参照 Workspace から DDL を生成して実DBへ適用し、同じDBを読み戻した。読み戻した14属性すべてが `std.*` で、`db.unknown` は0件だった。
+
+**往復は同一視ではない。** `std.money`（`total_amount`・`unit_price`）は `std.decimal` へ一般化されて戻る。表が `std.money` を `declared-convention`（通貨単位は列に無い）と書いていることと一致する。**単位は往復で戻らない**ので、これを「往復で意味が保存された」とは言わない。
+
+## 7.4 整数を小数で保存する（2026-12-06）
+
+設計文書 第 8 節の第 1 項（`std.integer` を `decimal` で保存して `exact` と書いてよいか）を実測で閉じた。
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+CREATE TABLE probe (id int8 PRIMARY KEY, amount numeric(12,3), whole int8);
+INSERT INTO probe VALUES (1, 1.5, 7);            -- amount = 1.500, whole = 7
+INSERT INTO probe (id, whole) VALUES (2, 1.5);   -- whole = 2
+```
+
+- `decimal` 列は `1.5` を受けて `1.500` で保存する。**列は小数を拒まない。**
+- `int8` 列は `1.5` を受けて**黙って `2` にする**。**エラーも警告も無い。**
+- 読み手は `std.integer` を `std.decimal` と同じ数の種類（`kindNumber`）として扱うので、`1.5` は数のまま通る（`internal/driver/validationread/integer_decimal_reader_test.go`）。二進浮動小数は読み手が拒否する。
+
+**これが直した過大主張**：表は `std.integer` の `int64` を `exact` と書いていた。しかし `int8` 列は小数を黙って丸めるので、**呼び手が整数を書いたときだけ値が保たれる**。`exact` ではなく `declared-convention`（書かれた値の形に条件が付く）である。表の側を直した。`decimal` も同じ理由で `declared-convention` のままである。
+
+**往復の法則への影響**：`Preferred(std.integer) = int64` は変えていない。`int64` がその意味を `lossy` で運ぶわけではない（整数を書けば正確に保つ）ので、引き戻しの法則は保たれる。変えたのは「正確」という主張の強さだけである。
+
+## 8. 次に名指しする変更
+
+1. ~~`std.integer` を `decimal` で保存して `exact` と書いてよいかの確認~~ **済（2026-12-06、第 7.4 節）**：実 PostgreSQL 17.12 で、`decimal` 列は `1.5` を受けて `1.500` で保存し、`int8` 列は `1.5` を受けて**黙って `2` にする**ことを測った。読み手は `std.integer` を `std.decimal` と同じ数の種類として扱うので `1.5` は数のまま通る。したがって `int64`・`decimal` はどちらも `declared-convention` であり、**`int64` の `exact` は過大主張だった**（表を直した）。
+2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
+3. **`readBack` の `unsupported` を、使う側でどう扱うか**を決める。`std.datetime` は保存と読み戻しの意味では `exact` だが、規則の評価器に瞬間の入力種別が無いため `unsupported` である。入力種別を足さない限り、危険 2 は残る。
+4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。

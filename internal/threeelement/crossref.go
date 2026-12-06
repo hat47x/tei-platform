@@ -23,7 +23,10 @@ type BusinessDataCrossReference struct {
 // Function/Data pair.
 func GenerateBusinessDataCrossReference(model ThreeElementModel) []BusinessDataCrossReference {
 	dataByID, fnByID, _ := model.Index()
-	derived := derivedOperationsByPair(model)
+	operationsByPair := map[[2]string]string{}
+	for _, ref := range GenerateFunctionDataCrossReference(model) {
+		operationsByPair[[2]string{ref.FunctionID, ref.DataID}] = ref.Operations
+	}
 
 	type key struct {
 		bus, act, fn, data string
@@ -44,10 +47,7 @@ func GenerateBusinessDataCrossReference(model ThreeElementModel) []BusinessDataC
 					// An explicit declaration takes precedence as a projection
 					// convention; it must not be reported under a different
 					// operation set here than in the Function/Data section.
-					operations := derived[[2]string{fn.ID, op.DataID}]
-					if crud, ok := explicitCRUDFor(model, fn.ID, op.DataID); ok {
-						operations = operationsForCRUD(crud)
-					}
+					operations := operationsByPair[[2]string{fn.ID, op.DataID}]
 					out = append(out, BusinessDataCrossReference{
 						BusinessID:   bus.ID,
 						BusinessName: bus.Name,

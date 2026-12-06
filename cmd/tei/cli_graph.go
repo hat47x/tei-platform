@@ -1,0 +1,370 @@
+package main
+
+import (
+	"io"
+	"sort"
+	"strings"
+
+	"tei/internal/graphview"
+	"tei/internal/modelref"
+	"tei/internal/operations"
+)
+
+// The graph command is the read-only surface of the four view layers: it reads
+// the same typed candidate graph `trace` reads, projects it into one figure, and
+// optionally lays it out. It never writes a Source, never records acceptance and
+// never returns a coordinate as meaning.
+//
+// Three decisions shape the surface:
+//
+//   - The projection is always the whole typed graph. A caller selects what to
+//     see through the figure, not through a second selector that could disagree
+//     with `trace`'s notion of a subject.
+//   - Coordinates are only produced when a layout is requested and a size is
+//     given. Without them the answer is the projection alone, so a caller that
+//     only wants "what would this figure show" does not have to invent a canvas.
+//   - A graph operation is a separate answer, not a different figure. When
+//     -graph-op is given the result carries the operation's own document
+//     (degrees, a closure, paths) instead of the figure projection, because a
+//     walk result is not a view of the whole graph and must not be read as one.
+const graphCommandName = "graph"
+
+// GraphOperation names a read-only walk over the typed graph. The set is closed
+// and each member answers a question the figure projection does not: a figure
+// shows the whole graph, an operation answers from one subject.
+type GraphOperation string
+
+const (
+	// GraphOperationDegrees counts the incoming and outgoing edges per node.
+	GraphOperationDegrees GraphOperation = "degrees"
+	// GraphOperationNeighborhood selects the subjects within a depth of a root.
+	GraphOperationNeighborhood GraphOperation = "neighborhood"
+	// GraphOperationReachable selects the full closure of a root and names the
+	// cycles that close it.
+	GraphOperationReachable GraphOperation = "reachable"
+	// GraphOperationPaths finds simple paths between two subjects.
+	GraphOperationPaths GraphOperation = "paths"
+)
+
+// GraphOperations is the closed set, advertised so a caller can list it
+// instead of keeping a second copy.
+var GraphOperations = []GraphOperation{
+	GraphOperationDegrees, GraphOperationNeighborhood,
+	GraphOperationReachable, GraphOperationPaths,
+}
+
+// graphOperationNames returns the operation names as strings for a usage line.
+func graphOperationNames() []string {
+	names := make([]string, 0, len(GraphOperations))
+	for _, operation := range GraphOperations {
+		names = append(names, string(operation))
+	}
+	return names
+}
+
+// validGraphOperation reports whether an operation is in the closed set.
+func validGraphOperation(operation string) bool {
+	for _, known := range GraphOperations {
+		if string(known) == operation {
+			return true
+		}
+	}
+	return false
+}
+
+// graphReport is the command result. It carries the projection and, when a
+// layout was requested, the placed view. An operation result replaces both: the
+// caller asked a different question.
+type graphReport struct {
+	Projection graphview.Projection `json:"projection"`
+	Placement  *graphview.Placement `json:"placement,omitempty"`
+}
+
+// graphWalkReport is the result of a graph operation. It carries the operation's
+// own document and the selectors it was asked with, so a reader can rebuild the
+// same answer instead of guessing it.
+type graphWalkReport struct {
+	Operation string `json:"operation"`
+	// Direction is the walk direction the caller asked for.
+	Direction string `json:"direction,omitempty"`
+	// From and To are the roots or endpoints, in the scope the graph carries.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// Depth is the depth limit the caller asked for (neighborhood only).
+	Depth int `json:"depth,omitempty"`
+	// GraphFingerprint identifies the typed graph the answer was computed from.
+	// It is not a revision of any Source and not Acceptance evidence.
+	GraphFingerprint string `json:"graphFingerprint"`
+	// Result is the operation's own document: []Degree, Subgraph, Reachable or
+	// Paths. Its shape is named by Operation.
+	Result any `json:"result"`
+	// Skipped names declared edges the walk could not follow, with the reason
+	// and the input position. A walk that dropped an edge says so.
+	Skipped         []modelref.SkippedEdge `json:"skipped,omitempty"`
+	AuthorityLimits []string               `json:"authorityLimits"`
+}
+
+// graphJSON projects a Workspace graph and optionally lays it out, or answers one
+// graph operation over the same graph.
+//
+// The figure is required only for a projection. An operation is required only
+// when the caller wants a walk. The two cannot be combined: a figure shows the
+// whole graph and a walk answers from one subject, so a result that carried both
+// would let a reader mistake the walk for the view.
+func graphJSON(out io.Writer, workspacePath, figure, layout string, width, height, padding float64, extraArgs int) (int, error) {
+	return graphCommand(out, graphArgs{
+		Workspace: workspacePath, Figure: figure, Layout: layout,
+		Width: width, Height: height, Padding: padding, ExtraArgs: extraArgs,
+	})
+}
+
+// graphArgs is the parsed command input. Keeping it a struct means an operation
+// can be added without widening every call site's parameter list again.
+type graphArgs struct {
+	Workspace string
+	Figure    string
+	Layout    string
+	Width     float64
+	Height    float64
+	Padding   float64
+	ExtraArgs int
+	// Operation selects a walk instead of a projection.
+	Operation string
+	Direction string
+	// From and To are subject IDs, not surface IDs: the CLI addresses a subject
+	// the way trace does, so a caller never passes a display name.
+	From  string
+	To    string
+	Depth int
+	// MaxDepth and MaxPaths bound a path search.
+	MaxDepth int
+	MaxPaths int
+}
+
+// graphCommand validates the arguments, reads the Workspace once, and answers.
+func graphCommand(out io.Writer, args graphArgs) (int, error) {
+	if args.Workspace == "" {
+		return resultInvalidArgument(out, graphCommandName, "graph requires -workspace")
+	}
+	if args.ExtraArgs != 0 {
+		return resultInvalidArgument(out, graphCommandName, "graph does not accept positional arguments")
+	}
+	if args.Operation != "" {
+		return graphOperationJSON(out, args)
+	}
+	if args.Figure == "" {
+		return resultInvalidArgument(out, graphCommandName, "graph requires -figure or -graph-op")
+	}
+	if args.Layout != "" {
+		if args.Width <= 0 || args.Height <= 0 {
+			return resultInvalidArgument(out, graphCommandName, "graph requires positive -width and -height when -layout is given")
+		}
+		if args.Padding < 0 {
+			return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -padding")
+		}
+	}
+	if !graphview.ValidFigure(graphview.Figure(args.Figure)) {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph requires -figure to be one of "+strings.Join(graphview.FigureNames(), ", "))
+	}
+	projected, err := operations.ProjectWorkspaceGraph(args.Workspace, graphview.Figure(args.Figure))
+	if err != nil {
+		return resultLoadFailure(out, graphCommandName, err)
+	}
+	report := graphReport{Projection: projected}
+	if args.Layout != "" {
+		placement, err := graphview.Lay(graphview.LayoutRequest{
+			Projection: projected,
+			Layout:     args.Layout,
+			Bounds:     graphview.Bounds{Width: args.Width, Height: args.Height, Padding: args.Padding},
+		})
+		if err != nil {
+			return resultInvalidArgument(out, graphCommandName, err.Error())
+		}
+		report.Placement = &placement
+	}
+	return emitResult(out, resultEnvelope(graphCommandName, "", report), 0)
+}
+
+// graphOperationJSON answers one walk over the typed graph.
+//
+// Every argument problem is refused before the Workspace is read, so a typo in an
+// operation name does not read as a broken Workspace.
+func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
+	if !validGraphOperation(args.Operation) {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph requires -graph-op to be one of "+strings.Join(graphOperationNames(), ", "))
+	}
+	direction, err := graphDirection(args.Direction)
+	if err != nil {
+		return resultInvalidArgument(out, graphCommandName, err.Error())
+	}
+	// A degree is the count of edges in and out of a subject. It has no
+	// direction to narrow by, so naming one is refused rather than echoed
+	// back as if the count had been directional.
+	if GraphOperation(args.Operation) == GraphOperationDegrees && args.Direction != "" {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph -graph-op degrees counts both directions and takes no -direction")
+	}
+	if args.Depth < 0 {
+		return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -depth")
+	}
+	if args.MaxDepth < 0 || args.MaxPaths < 0 {
+		return resultInvalidArgument(out, graphCommandName, "graph requires non-negative -max-depth and -max-paths")
+	}
+	// Each operation needs its own selectors; a missing one is the caller's
+	// argument problem, not an empty answer.
+	operation := GraphOperation(args.Operation)
+	switch operation {
+	case GraphOperationNeighborhood, GraphOperationReachable:
+		if args.From == "" {
+			return resultInvalidArgument(out, graphCommandName, "graph -graph-op "+args.Operation+" requires -from")
+		}
+	case GraphOperationPaths:
+		if args.From == "" || args.To == "" {
+			return resultInvalidArgument(out, graphCommandName, "graph -graph-op paths requires -from and -to")
+		}
+		if args.MaxDepth <= 0 || args.MaxPaths <= 0 {
+			return resultInvalidArgument(out, graphCommandName, "graph -graph-op paths requires positive -max-depth and -max-paths")
+		}
+	}
+	graph, err := operations.WorkspaceGraph(args.Workspace)
+	if err != nil {
+		return resultLoadFailure(out, graphCommandName, err)
+	}
+	fingerprint, err := modelref.GraphFingerprint(graph)
+	if err != nil {
+		return resultLoadFailure(out, graphCommandName, err)
+	}
+	adjacency := modelref.NewAdjacency(graph)
+	// Resolve every selector the operation needs before walking, so a bad ID is
+	// reported once as an argument problem rather than as a partial walk.
+	var fromKey, toKey modelref.Key
+	if args.From != "" {
+		fromKey, err = graphRootKey(graph, args.From)
+		if err != nil {
+			return graphWalkFailure(out, err)
+		}
+	}
+	if args.To != "" {
+		toKey, err = graphRootKey(graph, args.To)
+		if err != nil {
+			return graphWalkFailure(out, err)
+		}
+	}
+	report := graphWalkReport{
+		Operation:        args.Operation,
+		Direction:        direction,
+		From:             args.From,
+		To:               args.To,
+		GraphFingerprint: fingerprint,
+		AuthorityLimits: []string{
+			"walk-result-is-not-a-view-of-the-whole-graph",
+			"walk-result-is-not-acceptance",
+			"skipped-edges-name-what-the-walk-could-not-follow",
+			"subject-ids-are-the-graphs-ids-not-display-names",
+		},
+	}
+	switch operation {
+	case GraphOperationDegrees:
+		report.Result = adjacency.Degrees()
+		report.From, report.To, report.Direction = "", "", ""
+	case GraphOperationNeighborhood:
+		subgraph, err := adjacency.Neighborhood([]modelref.Key{fromKey}, direction, args.Depth)
+		if err != nil {
+			return graphWalkFailure(out, err)
+		}
+		report.Depth = args.Depth
+		report.Result = subgraph
+		report.Skipped = subgraph.Skipped
+	case GraphOperationReachable:
+		reachable, err := adjacency.ReachableFrom([]modelref.Key{fromKey}, direction)
+		if err != nil {
+			return graphWalkFailure(out, err)
+		}
+		report.Result = reachable
+		report.Skipped = reachable.Skipped
+	case GraphOperationPaths:
+		paths, err := adjacency.SimplePaths(fromKey, toKey, direction,
+			modelref.PathLimits{MaxDepth: args.MaxDepth, MaxPaths: args.MaxPaths})
+		if err != nil {
+			return graphWalkFailure(out, err)
+		}
+		report.Result = paths
+		report.Skipped = paths.Skipped
+	}
+	return emitResult(out, resultEnvelope(graphCommandName, "", report), 0)
+}
+
+// graphDirection validates the walk direction, defaulting to both when the
+// caller did not name one. An empty direction is "not specified", not a value,
+// so it takes the default instead of failing.
+func graphDirection(direction string) (string, error) {
+	if direction == "" {
+		return modelref.TraceDefaultDirection, nil
+	}
+	for _, allowed := range modelref.WalkDirections {
+		if direction == allowed {
+			return direction, nil
+		}
+	}
+	return "", &graphArgumentError{"graph requires -direction to be one of " + strings.Join(modelref.WalkDirections, ", ")}
+}
+
+// graphArgumentError is an argument problem that carries its own message, so a
+// helper can refuse without knowing the command name.
+type graphArgumentError struct{ message string }
+
+func (e *graphArgumentError) Error() string { return e.message }
+
+// graphWalkFailure maps a walk error to the envelope. A missing or ambiguous
+// subject is the caller's problem (exit 2); anything else is a load-class
+// failure. The walk never invents a subject to keep going.
+func graphWalkFailure(out io.Writer, err error) (int, error) {
+	if typed, ok := err.(*modelref.TraceError); ok {
+		switch typed.Code {
+		case "SUBJECT_NOT_FOUND", "SUBJECT_AMBIGUOUS", "SUBJECT_REQUIRED",
+			"INVALID_DIRECTION", "INVALID_DEPTH", "INVALID_LIMIT":
+			return resultInvalidArgument(out, graphCommandName, typed.Message)
+		}
+	}
+	return resultLoadFailure(out, graphCommandName, err)
+}
+
+// graphRootKey resolves a subject ID the caller passed to the qualified key the
+// graph declares.
+//
+// A modelref.Key carries a kind as well as an ID, and the CLI does not ask for
+// the kind: a caller says "sales.order.customer", not "semantic-relation
+// sales.order.customer". So the key is resolved by looking the ID up in the
+// graph's own node set, and the resolution refuses rather than guesses when the
+// ID is unknown or matches more than one kind. Guessing a kind would walk a
+// different subject than the caller named.
+func graphRootKey(graph modelref.Graph, subjectID string) (modelref.Key, error) {
+	var found []modelref.Key
+	for _, node := range graph.Nodes {
+		if node.Key.Subject.ID != subjectID {
+			continue
+		}
+		found = append(found, node.Key)
+	}
+	switch len(found) {
+	case 0:
+		return modelref.Key{}, &modelref.TraceError{
+			Code:    "SUBJECT_NOT_FOUND",
+			Message: "the graph declares no subject with ID " + subjectID,
+		}
+	case 1:
+		return found[0], nil
+	}
+	kinds := make([]string, 0, len(found))
+	for _, key := range found {
+		kinds = append(kinds, key.Subject.Kind)
+	}
+	sort.Strings(kinds)
+	return modelref.Key{}, &modelref.TraceError{
+		Code: "SUBJECT_AMBIGUOUS",
+		Message: "the ID " + subjectID + " is declared by several kinds (" +
+			strings.Join(kinds, ", ") + "); the CLI cannot choose one for you",
+	}
+}

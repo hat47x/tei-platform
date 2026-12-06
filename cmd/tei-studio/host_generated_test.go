@@ -20,16 +20,21 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 	bridgeType := reflect.TypeOf(bridge)
 	// The service surface includes the generated services, the projections
 	// assets/client.mjs addresses, and three Go-facing methods (two SHO relays
-	// plus read-only snapshot reinspection). The original seven projections
+	// plus read-only snapshot reinspection). SettingsProjection is the fourth
+	// read projection: the declared settings structure and its value owners.
+	// The original seven projections
 	// were missing from the service (#4295), so this guard
 	// names all of them instead of letting a count of five stand in for the UI's
 	// expectations. The two SHO methods are Go-facing: no bootstrap calls them
 	// yet, and this guard is what keeps the surface from growing silently.
+	// The three RequiredCellChange methods are the Workbench save client's
+	// (#4583); they refuse unless the Host was started with a write grant.
 	want := []string{
+		"AcceptRequiredCellChange",
 		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
-		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore",
-		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "ObserveXead", "OpenShoDocument",
-		"PlanCommand", "ResumeShoDocument", "ValidateWorkspace",
+		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore", "ExecuteDerivedOperation",
+		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "LookupRequiredCellChange", "ObserveXead", "OpenShoDocument",
+		"PlanCommand", "PlanRequiredCellChange", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
 		"ViewPackage", "ViewPattern",
 	}

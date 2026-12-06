@@ -6,22 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestFirstModelChangeCLIEndToEnd(t *testing.T) {
 	repo := testRepositoryRoot(t)
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, "./cmd/tei")
-	build.Dir = repo
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tei CLI: %v\n%s", err, out)
-	}
+	binary := sharedCLIBinary(t)
 
 	const (
 		example = "examples/first-workspace"

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -55,13 +54,7 @@ func TestOmittedModeAppliesTheAdvertisedDefault(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the CLI")
 	}
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	root := filepath.Join(testRepositoryRoot(t), "reference", "workspace")
 	command := exec.Command(binary, "trace", "-workspace", root, "-scope", "s",
 		"-subject-kind", "semantic-relation", "-subject-id", "sales.order.customer")

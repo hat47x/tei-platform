@@ -12,6 +12,7 @@ import (
 
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
+	dataimportcheck "tei/tools/reference-data-import-check"
 )
 
 // Reading is the typed result of reading one fixed input. It answers more than
@@ -117,7 +118,7 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 		outcome := RowOutcome{Row: rowNumber, Status: OutcomeOK}
 		if len(record) != len(header) {
 			outcome.Status = OutcomeRejected
-			outcome.Codes = append(outcome.Codes, "field-count-mismatch")
+			outcome.Codes = append(outcome.Codes, dataimportcheck.CodeFieldCountMismatch)
 			reading.Outcomes = append(reading.Outcomes, outcome)
 			continue
 		}
@@ -148,7 +149,7 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 				if !cell.Present {
 					complete = false
 					outcome.Status = moreSevere(outcome.Status, OutcomeRejected)
-					outcome.Codes = append(outcome.Codes, "missing-key-value:"+attribute)
+					outcome.Codes = append(outcome.Codes, dataimportcheck.CodeMissingKeyValue+":"+attribute)
 					continue
 				}
 				parts = append(parts, cell.Raw)
@@ -157,7 +158,7 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 				fingerprint := strings.Join(parts, "\x1f")
 				if first, duplicate := seen[fingerprint]; duplicate {
 					outcome.Status = moreSevere(outcome.Status, OutcomeRejected)
-					outcome.Codes = append(outcome.Codes, fmt.Sprintf("duplicate-key-of-row-%d", first))
+					outcome.Codes = append(outcome.Codes, dataimportcheck.DuplicateKeyCode(first))
 					reading.Counts.DuplicateKeys++
 				} else {
 					seen[fingerprint] = rowNumber
@@ -211,11 +212,11 @@ func matchHeader(data *semantic.Data, header []string) ([]string, []Finding) {
 		name := strings.TrimSpace(raw)
 		attribute, ok := attributeByName(data, name)
 		if !ok {
-			findings = append(findings, Finding{Column: name, Code: "unknown-column"})
+			findings = append(findings, Finding{Column: name, Code: dataimportcheck.CodeUnknownColumn})
 			continue
 		}
 		if seen[attribute.Symbol] {
-			findings = append(findings, Finding{Column: name, Code: "duplicate-column"})
+			findings = append(findings, Finding{Column: name, Code: dataimportcheck.CodeDuplicateColumn})
 			continue
 		}
 		seen[attribute.Symbol] = true
@@ -223,7 +224,7 @@ func matchHeader(data *semantic.Data, header []string) ([]string, []Finding) {
 	}
 	for _, attribute := range data.Attributes {
 		if !seen[attribute.Symbol] {
-			findings = append(findings, Finding{Column: attribute.Symbol, Code: "declared-column-missing"})
+			findings = append(findings, Finding{Column: attribute.Symbol, Code: dataimportcheck.CodeDeclaredColumnMissing})
 		}
 	}
 	return columns, findings
@@ -273,31 +274,31 @@ func shapeCode(types map[string]semantic.Type, typeRef, value string) string {
 	switch rootType(types, typeRef) {
 	case "std.integer":
 		if _, err := strconv.ParseInt(value, 10, 64); err != nil {
-			return "type-mismatch"
+			return dataimportcheck.CodeTypeMismatch
 		}
 	case "std.decimal", "std.money":
 		if !isDecimal(value) {
-			return "type-mismatch"
+			return dataimportcheck.CodeTypeMismatch
 		}
 	case "std.boolean":
 		if value != "true" && value != "false" {
-			return "type-mismatch"
+			return dataimportcheck.CodeTypeMismatch
 		}
 	case "std.date":
 		if _, err := time.Parse("2006-01-02", value); err != nil {
-			return "type-mismatch"
+			return dataimportcheck.CodeTypeMismatch
 		}
 	case "std.datetime":
 		if _, err := time.Parse(time.RFC3339, value); err != nil {
-			return "type-mismatch"
+			return dataimportcheck.CodeTypeMismatch
 		}
 	case "std.time":
 		if _, err := time.Parse("15:04:05", value); err != nil {
-			return "type-mismatch"
+			return dataimportcheck.CodeTypeMismatch
 		}
 	case "std.json":
 		if !jsonValid(value) {
-			return "type-mismatch"
+			return dataimportcheck.CodeTypeMismatch
 		}
 	}
 	return ""

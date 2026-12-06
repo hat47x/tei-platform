@@ -67,9 +67,11 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   **先頭のJSONが閉じていることで切詰めでないと判定**する。
   実測（2026-12-01、`session-3c915256`の9,434 result）: 旧判定821件 → 新判定22件。
   旧判定の大半は散文を「壊れたJSON」と誤認したもので、証拠がノイズになっていた
+- **証拠は「変化・帰属・理由」の3層で採る**: 権限変更のような事象は、**何が変わったか**（`permission/preset`・`sandbox/mode`・`approval/policy`）、**誰が・何を頼んだか**（`permissionCommands` の `sourceKind`・`args`）、**なぜ要ると言ったか**（`approval/asked` の `reason`）を**別々のイベントが持つ**。1層でも欠けると、レビューで説明できない: 変化だけでは帰属が言えず、帰属だけでは妥当性が言えない（実測 2026-12-01 `session-cb952526`: seq 434/435-437/438 が3つの層に分かれ、seq 425 の `reason` が189バイトで理由を持つ）。**事象を記録するときは、その事象を説明するのに要る層を数え、1つのイベントから採ろうとしない**
 - **承認の理由**: `approval/asked` の `reason` は**依頼者自身の説明**で、「なぜその権限が要るか」を述べる。実測（2026-12-01、`session-cb952526` の seq 425、**189バイト**）: `escalate sandbox to danger-full-access: Issue #2016の作業を隔離ブランチで進めるため、リポジトリの.git参照とworktree管理領域への書き込みが必要です。`**「承認された」だけを残すと、正当な昇格と説明できない昇格をレビューで区別できない。** `approvalEvidence` は `reason` とそのバイト数を記録し、`reason` が無い要求は `null` として残す（黙って落とすと「きれいな承認」に見える）
 - **権限変更の帰属**: セッション途中の `danger-full-access` 昇格は、3つのモードイベント（`permission/preset`・`sandbox/mode`・`approval/policy`）が**何が変わったか**を言うが、**誰が頼んだか**を言わない。実測（2026-12-01、`session-cb952526`）: seq 425 `approval/asked` → 426 `allowed-once`（1回の `worktree add`）、seq 434 `command/run` が `name: permission`・`source.kind: user`・args `danger-full-access`、435/436/437 で3つが同時に反転、438 でモデルへ通知。収集は `permissionCommands`（誰が・何を）・`approvalEvidence`（asked→decided の対と outcome）・`policyNotifications` を記録する。**モードの変化だけを残すと、レビューで「誰が許可したか」を言えない**
 - **prunerの再記録**: DSHの pruner が長い結果の中央を差し替えると、**同じ `msgId` の結果が2回記録される**（1回目は原長、2回目は `[... tool result middle pruned ...]` 入り）。実測（2026-12-01、`session-cb952526`）では**43 call id** が2件の結果を持ち、2件目は**先頭4,096文字と末尾1,024文字が同じ切断版**だった。収集は**最初の記録（完全版）を保持**し、同じidを `duplicateResultCallIds` として報告する（`callResultCountMatch` は false になる）。**「最後を保持」に変えると切り詰め版だけが残る**ので、`collect-session.test.mjs` がその向きを固定する。実測では `toolResults - toolCalls` が `duplicateResultCallIds` の件数と**5セッションすべてで一致**した（43=43・44=44・34=34・33=33・25=25）
+- **エラーは率ではなく型で見る**: 5セッション **62,754 call** の実測では、エラー結果は **697件（1.1%）** で、率だけ見ると健全に見える。1セッション分（343件）を内容で分類すると **246件（71.7%）が「読まずに編集」**（`cannot modify ...: file has not been read`）、21.0% がその他、3.2% が実行ファイルの誤り（`powershell.exe` の ENOENT）、2.3% が引数の型違い、1.7% が編集対象の文字列不一致だった（2026-12-04）。**率を下げるには型を数える**。`calls` は `resultIsError`・`suspectedTruncation`・`argumentsParseError`・`resultReceived` を持つので、分類はそこから始められる（引数の中身は持たないため、型の判定には結果本文が要る）
 - **誤ったTool名**: 存在しないToolを呼ぶと `Error: unknown tool "X"` が返り、
   1往復を空費する。結果本文から名前を取り出し、`unknownToolNames` として
   **名前ごとに数える**（集計だけでは、どの綴りが繰り返されているか分からない）。
@@ -149,9 +151,40 @@ node tools/dsh-session-evidence/inventory-sessions.mjs --active-within 0
 | `3` | キャッシュを読めない、または**1件も読めなかった**（空のworkspaceではない） |
 | `4` | 一部だけ読めた。表は出るが、**欠けた行を「無い」と読ませない** |
 
+`--cwd` で作業ディレクトリが**読めない**Sessionは、このworkspaceとも別のworkspaceとも
+決められない。読めないまま黙って除外すると、一部分だけの一覧が完全な一覧に見える。
+そのため **`cwd-filter-unattributed`** として件数を報告し、終了コードも `4` にする
+（`counts.unattributed` で機械的に取れる）。作業ディレクトリが**読めていて**別の
+directoryにあるSessionは、除外はするが読取失敗とは呼ばない（`cwd-filter-unattributed`
+には数えない）。`cwd-filter-excluded-all` は「読めたSessionが1件も一致しなかった」場合
+で、**照合できた件数**（読めなかったSessionを除いた数）をメッセージに書く。
+読めなかったSessionがあるときは「照合できたN件の中に一致はなかった／M件は照合できなかった」
+と分けて出す（読めなかったSessionまで「一致しなかった」と数えない）。
+
 `--home`の取り違えは3で「空のworkspace」と区別します。`present`・`absent`・`unreadable`の
 3語で「対象が無い」と「自分が読めていない」を分けるのも同じ理由です。潰すと
 「静かなworkspace」に見えます（[開発知識 §4](../../docs/agent-knowledge.md#4-再利用知識の索引)）。
+
+### ゴール行の「形」
+
+`goal` 行は3つの状態を区別します（`goalStateFor`）。
+
+| `rows.goal.val` | 読む状態 | 意味 |
+| --- | --- | --- |
+| `current` が `null` | `absent` | DSHが「ゴールなし」と記録した。事実 |
+| `current` が `goal.objective` を持つオブジェクト | `present` | ゴールがあり、この読み手が説明できる |
+| `current` がそれ以外（`{}`・`{goal: null}`・文字列・`objective` が読めないゴール） | `unreadable` | 読み手が解釈できない形。**「ゴールなし」とは言えない** |
+
+`current` キーの**存在**だけでは十分でない。`current` が `{}` や `{goal: null}` のときに
+「ゴールなし」と出して Exit 0 になると、workspace全体にゴールが無いように見える
+（2026-12-06実測の合成反例。修正前は4例すべて `absent` になっていた）。同じ理由で
+`goal.objective` が読めないゴールは `present` ではなく `unreadable` にする
+（`present` のまま `objective: null` では「ゴールがある」と言いながら本文を出せない）。
+
+実測（2026-12-06、projectionキャッシュ938件）: 全件 `version: 7`、`goal.val` は全件で
+`current` を持つ、`current` は793件が `null`・145件がゴールオブジェクト、145件すべてが
+`objective` を空でない文字列で持っていた。**つまり現在のDSHが書く形を厳密に読んでも
+何も失わない**（失うのは、まだ書かれていない形だけ）。
 
 このツールが示すのは**DSHが最後に記録した内容**だけです。Sessionが idle か、終わったか、
 健全かは判定しません。作業の重複を防ぐには、この一覧と開いているPR・Issueを突き合わせます

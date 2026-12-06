@@ -167,12 +167,21 @@ func TestRowSetExampleNoValueSpellingsAreAnsweredFromPostgres(t *testing.T) {
 	// compared, so the relation is undecided rather than satisfied. This is the
 	// distinction the example table states, on real rows.
 	if answer := report.Result.PerRelation[ruleID]; answer != "undecided" {
-		t.Fatalf("relation answer=%q, want satisfied (lines 4, NULL, 6 against a limit of 10): %+v",
+		t.Fatalf("relation answer=%q, want undecided (lines 4, NULL, 6 against a limit of 10): %+v",
 			answer, report.Result)
 	}
-	// The undecided answer is explained, not silent: the CLI names the rule.
-	if len(report.Result.PerRelationUndecided) != 1 {
+	// The undecided answer is explained, not silent, and the explanation must be
+	// the right one: the row's unit_price is SQL NULL, so the reason is
+	// `value-null`. A reader that reported `value-not-fetched` (the row was not
+	// read) would be a different, wrong statement about the same rows, so the
+	// reason is asserted rather than only counted.
+	reason, held := report.Result.PerRelationUndecided[ruleID]
+	if !held {
 		t.Fatalf("undecided reasons=%v, want one naming %s", report.Result.PerRelationUndecided, ruleID)
+	}
+	if !strings.HasPrefix(reason, "value-null") {
+		t.Fatalf("undecided reason=%q, want value-null (the row holds no value, it was read): %+v",
+			reason, report.Result)
 	}
 	// The rows are still readable: a blank cell is not an unread row.
 	if len(report.Result.PerRow) != 3 {

@@ -41,12 +41,15 @@ func RealizeDesiredWithUnresolved(mappings []Mapping, databaseID string, policy 
 }
 
 // modelPhysicalType asks the policy for the physical type of one column,
-// using the declared decimal width when there is one and the plain storage
-// type otherwise. The physical type stays derived from the declaration; this
+// using the declared width when there is one and the plain storage type
+// otherwise. The physical type stays derived from the declaration; this
 // function adds no second table of types.
 func modelPhysicalType(policy PhysicalRealizationPolicy, column ColumnMapping) (string, error) {
 	if precision, scale, ok := column.DecimalWidth(); ok {
 		return policy.DecimalType(precision, scale)
+	}
+	if maxLength, ok := column.VarcharWidth(); ok {
+		return policy.VarcharType(maxLength)
 	}
 	return policy.PhysicalType(column.Storage)
 }
@@ -61,13 +64,30 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 		mappingByID[m.ID] = m
 	}
 
+	// The namespace is resolved once for the whole database, because a provider
+	// that holds one namespace resolves every table of that database into it.
+	// Resolving per table would let two tables of the same mapping set land in
+	// two different namespaces of a provider that has only one.
+	var databaseMappings []Mapping
 	for _, m := range mappings {
-		if string(m.Database) != databaseID {
-			continue
+		if string(m.Database) == databaseID {
+			databaseMappings = append(databaseMappings, m)
 		}
-		schema, table := splitQualified(m.Table)
+	}
+	resolver, err := namespaceResolver(policy, databaseMappings)
+	if err != nil {
+		return physical.SchemaSnapshot{}, err
+	}
+
+	for _, m := range databaseMappings {
+		declaredSchema, table := splitQualified(m.Table)
+		schema, err := resolver(declaredSchema)
+		if err != nil {
+			return physical.SchemaSnapshot{}, fmt.Errorf("mapping %s table %s: %w", m.ID, m.Table, err)
+		}
 		t := physical.Table{Schema: schema, Name: table, Kind: physical.TableKindTable}
 		columnByAttribute := columnNamesByAttribute(m)
+		constraintColumnByAttribute := ConstraintColumnsByAttribute(m)
 		for i, c := range m.Columns {
 			if err := c.ValidateDecimalWidth(); err != nil {
 				return physical.SchemaSnapshot{}, fmt.Errorf("mapping %s column %s: %w", m.ID, c.Column, err)
@@ -91,7 +111,7 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 			t.PrimaryKey = append(t.PrimaryKey, name)
 		}
 		for _, constraint := range m.UniqueConstraints {
-			uc, err := realizeUniqueConstraint(m, constraint, columnByAttribute)
+			uc, err := realizeUniqueConstraint(m, constraint, constraintColumnByAttribute)
 			if err != nil {
 				return physical.SchemaSnapshot{}, err
 			}
@@ -104,14 +124,14 @@ func realizeDesiredTables(mappings []Mapping, databaseID string, policy Physical
 				return physical.SchemaSnapshot{}, fmt.Errorf("mapping %s declares duplicate index name %q", m.ID, idx.Name)
 			}
 			seenIndexNames[name] = struct{}{}
-			pi, err := realizeIndex(m, idx, columnByAttribute, policy)
+			pi, err := realizeIndex(m, idx, constraintColumnByAttribute, policy)
 			if err != nil {
 				return physical.SchemaSnapshot{}, err
 			}
 			t.Indexes = append(t.Indexes, pi)
 		}
 		for _, fk := range m.ForeignKeys {
-			pfk, err := realizeForeignKey(m, fk, mappingByID, columnByAttribute)
+			pfk, err := realizeForeignKey(m, fk, mappingByID, columnByAttribute, resolver)
 			if err != nil {
 				return physical.SchemaSnapshot{}, err
 			}
@@ -270,7 +290,7 @@ func realizeProviderExpression(source Mapping, indexName, field string, expressi
 	}, nil
 }
 
-func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.CanonicalID]Mapping, sourceColumns map[core.CanonicalID]string) (physical.ForeignKey, error) {
+func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.CanonicalID]Mapping, sourceColumns map[core.CanonicalID]string, resolver namespaceResolverFunc) (physical.ForeignKey, error) {
 	if len(fk.Attributes) == 0 {
 		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s has no source attributes", source.ID, fk.Name)
 	}
@@ -285,7 +305,11 @@ func realizeForeignKey(source Mapping, fk ForeignKeyMapping, mappings map[core.C
 		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s crosses database boundary from %s to %s", source.ID, fk.Name, source.Database, target.Database)
 	}
 	targetColumns := columnNamesByAttribute(target)
-	refSchema, refTable := splitQualified(target.Table)
+	refDeclaredSchema, refTable := splitQualified(target.Table)
+	refSchema, err := resolver(refDeclaredSchema)
+	if err != nil {
+		return physical.ForeignKey{}, fmt.Errorf("mapping %s foreign key %s references %s: %w", source.ID, fk.Name, target.Table, err)
+	}
 	out := physical.ForeignKey{Name: fk.Name, ReferencedSchema: refSchema, ReferencedTable: refTable}
 	for i, attr := range fk.Attributes {
 		name, ok := sourceColumns[attr]
@@ -311,7 +335,83 @@ func columnNamesByAttribute(m Mapping) map[core.CanonicalID]string {
 	return out
 }
 
+// ConstraintColumnsByAttribute resolves the attributes a unique constraint or an
+// index may name. It holds every mapped column and, in addition, each Relation
+// Storage component whose source attribute names exactly one physical column of
+// this table. The second part lets a constraint be scoped to the parent of a
+// relation: `(warehouse_id, sku)` names the parent key that Relation Storage
+// owns, not a column of the target Data.
+//
+// A source attribute that is also a mapped column, or that two components store
+// in different columns, is left out: choosing one would be a guess, so the
+// constraint stays unresolved and realization reports it.
+func ConstraintColumnsByAttribute(m Mapping) map[core.CanonicalID]string {
+	out := columnNamesByAttribute(m)
+	componentColumns := map[core.CanonicalID]map[string]bool{}
+	for _, storage := range m.RelationStorage {
+		for _, component := range storage.Components {
+			if componentColumns[component.SourceAttribute] == nil {
+				componentColumns[component.SourceAttribute] = map[string]bool{}
+			}
+			componentColumns[component.SourceAttribute][component.Column] = true
+		}
+	}
+	for attribute, columns := range componentColumns {
+		if _, mapped := out[attribute]; mapped || len(columns) != 1 {
+			continue
+		}
+		for column := range columns {
+			out[attribute] = column
+		}
+	}
+	return out
+}
+
 func mustDatabaseID(s string) core.CanonicalID { return core.MustCanonicalID(s) }
+
+// namespaceResolverFunc resolves the namespace a mapping declared into the
+// namespace this provider stores it in.
+type namespaceResolverFunc func(declared string) (string, error)
+
+// namespaceResolver builds the resolver for one database.
+//
+// A provider that implements NamespaceResolutionPolicy resolves the namespace
+// itself, and every table of the database lands in the one namespace it names.
+// A provider that does not keeps each declared namespace verbatim, which is what
+// PostgreSQL and Oracle do: their mappings are schema-qualified and their
+// catalogs report the same schema.
+func namespaceResolver(policy PhysicalRealizationPolicy, databaseMappings []Mapping) (namespaceResolverFunc, error) {
+	resolving, ok := policy.(NamespaceResolutionPolicy)
+	if !ok {
+		return func(declared string) (string, error) { return declared, nil }, nil
+	}
+	declared := declaredNamespaces(databaseMappings)
+	resolved, err := resolving.ResolveNamespace(declared)
+	if err != nil {
+		return nil, err
+	}
+	return func(string) (string, error) { return resolved, nil }, nil
+}
+
+// declaredNamespaces lists the distinct namespaces the database's mappings
+// named, in the order they were first seen.
+//
+// A mapping that named no namespace is left out: an unqualified table name says
+// "the provider's default namespace", so it does not ask for a namespace of its
+// own and must not be counted as one that conflicts with a declared name.
+func declaredNamespaces(databaseMappings []Mapping) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range databaseMappings {
+		declared, _ := splitQualified(m.Table)
+		if declared == "" || seen[declared] {
+			continue
+		}
+		seen[declared] = true
+		out = append(out, declared)
+	}
+	return out
+}
 
 func splitQualified(name string) (string, string) {
 	parts := strings.Split(name, ".")

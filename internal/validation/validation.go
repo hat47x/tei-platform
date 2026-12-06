@@ -118,6 +118,13 @@ func Validate(w ir.World) []Diagnostic {
 	// A declared rule that no physical constraint enforces is a warning: the
 	// declaration is valid meaning, but the database does not reject a violation.
 	out = append(out, ValidateRulePhysicalEnforcement(w)...)
+	// A multi-level save without a declared detail guard is a warning: the save
+	// behaves as last-write-wins for the detail rows, and that must be named.
+	out = append(out, ValidateDetailGuardDeclaration(w)...)
+	// A physical varchar width that disagrees with the attribute's max-length
+	// is a warning: the mapping wins for the DDL, and a reader must not assume
+	// the two numbers are one bound.
+	out = append(out, ValidateVarcharWidthCorrespondence(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
@@ -550,8 +557,14 @@ func Validate(w ir.World) []Diagnostic {
 			// a Workspace that stored a date attribute as `decimal` validated, and
 			// the read then failed with VIEW_EXECUTION_FAILED instead of naming
 			// the declaration at its own position (#4359).
+			//
+			// `boolean` joins the group for the same reason: a day is not a
+			// truth, and the reader refuses a bool for a date input. The native
+			// boolean column arrived after this check was written, so the check
+			// has to name it or a date stored as a truth would validate and then
+			// fail at the read.
 			if attribute, known := semanticAttributeByID[c.Attribute]; known &&
-				(c.Storage == persistence.StorageInt64 || c.Storage == persistence.StorageDecimal || c.Storage == persistence.StorageJSON) &&
+				(c.Storage == persistence.StorageInt64 || c.Storage == persistence.StorageDecimal || c.Storage == persistence.StorageJSON || c.Storage == persistence.StorageBoolean) &&
 				semantic.IsCalendarDateType(semanticTypes, attribute.TypeRef) {
 				out = append(out, errd("PERSISTENCE_CALENDAR_DATE_STORED_AS_NUMBER", "persistence mapping %s stores attribute %s, a calendar date, as %s, which is a number and not a day; a calendar date is stored as %s, or as %s or %s in the form YYYY-MM-DD on a database with no day type, or the attribute is declared as std.datetime", m.ID, c.Attribute, c.Storage, persistence.StorageDate, persistence.StorageVarchar, persistence.StorageText))
 			}
@@ -1371,4 +1384,9 @@ func errFor(s subject.Subject, code, format string, args ...any) Diagnostic {
 
 func warnd(code, format string, args ...any) Diagnostic {
 	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...)}
+}
+
+// warnFor is a warning that names the subject it is about.
+func warnFor(s subject.Subject, code, format string, args ...any) Diagnostic {
+	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...), Subject: &s}
 }

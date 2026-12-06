@@ -1,0 +1,29 @@
+main ab9ada454 (merged into the branch as d88f63e64)
+
+What main actually has from my rounds:
+  ROUND139-144 evidence dirs: 0
+  ROUND145: 1
+  ROUND146, 147: 0
+  plan sections present: 132 133 134 136 137 145
+
+So most of my record is not on main; the eight docs PRs carry it.
+
+Resolving #7026's conflict:
+  git merge --no-edit origin/main       -> conflict in plan/evidence/README.md
+                                           and plan/workstreams/...md
+  git checkout --theirs <both>           -> main's whole file
+  grep -c '第146ラウンド' <plan>          -> 0     <- my section was gone
+  re-append the section at the next number (computed from grep, was 145 -> 146)
+  re-append the index line
+
+After:
+  diff vs main: 5 files, 165 insertions, docs only
+  behind=0, conflict=0
+  TestMarkdownRelativeLinksResolve            ok
+  TestReadmeLinksResolveToSomethingThatExists ok
+
+lesson: `git checkout --theirs` replaces the file with theirs; it does not
+"resolve" by keeping your additions. Measuring that the text vanished is what
+made re-appending possible. Committing without that measurement would have left
+an index line pointing at a README whose prose was missing -- a break that passes
+every link check and only hurts the reader.

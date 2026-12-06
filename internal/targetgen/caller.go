@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"go/format"
 	"sort"
-	"strings"
 
 	"tei/internal/codegen/goemit"
 )
@@ -27,22 +26,17 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
 	// One entry per Rule, in the sorted order Select produced.
-	type entry struct {
-		Rule  Rule
-		Check string
-		Kind  string
-	}
 	byElement := make(map[string]goemit.Trace, len(out.Trace))
 	for _, trace := range out.Trace {
 		byElement[string(trace.Element)] = trace
 	}
-	entries := make([]entry, 0, len(rules))
+	entries := make([]callerEntry, 0, len(rules))
 	for _, rule := range rules {
 		trace, ok := byElement[rule.ID]
 		if !ok {
 			return nil, fmt.Errorf("Rule %s was selected but produced no generated function", rule.ID)
 		}
-		entries = append(entries, entry{Rule: rule, Check: trace.Check, Kind: string(rule.Kind)})
+		entries = append(entries, callerEntry{Rule: rule, Check: trace.Check, Kind: string(rule.Kind)})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Rule.ID < entries[j].Rule.ID })
 
@@ -55,6 +49,7 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("import (\n")
 	b.WriteString("\t\"encoding/json\"\n")
 	b.WriteString("\t\"fmt\"\n")
+	b.WriteString("\t\"math/big\"\n")
 	b.WriteString("\t\"os\"\n")
 	b.WriteString("\t\"sort\"\n")
 	b.WriteString(")\n\n")
@@ -94,29 +89,30 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
 		switch e.Kind {
 		case "positive":
-			fmt.Fprintf(&b, "readPositive(%q, row, %s)\n", e.Rule.Attribute, e.Check)
+			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
 		default:
-			fmt.Fprintf(&b, "readWithin(row, %s)\n", e.Check)
+			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
 		}
 	}
 	b.WriteString("\treturn results\n")
 	b.WriteString("}\n\n")
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
-// A value the record does not hold, or holds as null, is undecided.
-func readPositive(attribute string, row record, check func(*big.Rat) Result) string {
-	value, state := row.number(attribute)
+// A value the record does not hold, or holds as null, is undecided; so is a
+// value the declared type cannot carry.
+func readPositive(attribute, attributeType string, row record, check func(*big.Rat) Result) string {
+	value, state := row.number(attribute, attributeType)
 	switch state {
 	case "present":
 		return string(check(value))
-	case "null":
-		return string(Undecided)
 	default:
 		return string(Undecided)
 	}
 }
 
-// number returns the value of attribute and how the record holds it.
-func (r record) number(attribute string) (*big.Rat, string) {
+// number returns the value of attribute and how the record holds it. The
+// declared type decides which parser reads the value, so a value the type
+// cannot carry is not read as another number.
+func (r record) number(attribute, attributeType string) (*big.Rat, string) {
 	cell, ok := r[attribute]
 	if !ok {
 		return nil, "not-fetched"
@@ -124,18 +120,41 @@ func (r record) number(attribute string) (*big.Rat, string) {
 	if cell == nil {
 		return nil, "null"
 	}
-	value, err := ParseDecimal(*cell)
+`)
+	// The integer parser is part of the emitted package only when a rule
+	// reads an integer, so the caller names it only then.
+	if hasInteger(entries) {
+		b.WriteString(`	if attributeType == "std.integer" {
+		value, err := ParseInteger(*cell)
+		if err != nil {
+			return nil, "not-fetched"
+		}
+		return value, "present"
+	}
+`)
+	}
+	b.WriteString(`	value, err := ParseDecimal(*cell)
 	if err != nil {
 		return nil, "not-fetched"
 	}
 	return value, "present"
 }
-
+`)
+	// The within helper names a type the generated within rules declare. Only
+	// an application that lowered one can compile it, so it is written only
+	// then: a positive-only application must not refer to an absent type.
+	if hasWithin(entries) {
+		b.WriteString(`
 // readWithin reads the attributes a generated within check binds and evaluates
-// it with a known Read Attempt.
-func readWithin(row record, check func(func(string) (WithinReading, error)) (Result, string, error)) string {
+// it with a known Read Attempt. The value and its upper bound may have
+// different declared types, so each is read with its own parser.
+func readWithin(valueType, highType, highAttribute string, row record, check func(func(string) (WithinReading, error)) (Result, string, error)) string {
 	read := func(attribute string) (WithinReading, error) {
-		value, state := row.number(attribute)
+		typ := valueType
+		if attribute == highAttribute {
+			typ = highType
+		}
+		value, state := row.number(attribute, typ)
 		return WithinReading{State: state, Value: value, Attempt: "application", AttemptKnown: true}, nil
 	}
 	result, _, err := check(read)
@@ -144,13 +163,39 @@ func readWithin(row record, check func(func(string) (WithinReading, error)) (Res
 	}
 	return string(result)
 }
-
-var _ = strings.TrimSpace
 `)
-	// The caller uses big.Rat and strings; declare the imports it needs.
-	body := b.String()
-	body = strings.Replace(body,
-		"import (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n)",
-		"import (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strings\"\n)", 1)
-	return format.Source([]byte(body))
+	}
+	// The caller names big.Rat for every rule. Nothing else is conditional:
+	// the within helper only adds a function, not an import.
+	return format.Source([]byte(b.String()))
+}
+
+// hasWithin reports whether the application lowered an operator rule, whose
+// generated check takes the WithinReading reader.
+func hasWithin(entries []callerEntry) bool {
+	for _, entry := range entries {
+		if entry.Kind != "positive" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasInteger reports whether the application reads an integer. The integer
+// parser is part of the emitted package only then, so the caller names it
+// only then.
+func hasInteger(entries []callerEntry) bool {
+	for _, entry := range entries {
+		if entry.Rule.AttributeType == "std.integer" {
+			return true
+		}
+	}
+	return false
+}
+
+// callerEntry is one Rule the generated caller asks about.
+type callerEntry struct {
+	Rule  Rule
+	Check string
+	Kind  string
 }

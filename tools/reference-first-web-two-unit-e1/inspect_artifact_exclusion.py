@@ -163,6 +163,41 @@ RUNTIME_EXPECTED = (
     "tei/internal/semantic/derivationref",
     "tei/internal/semantic/validationeval",
     "tei/reference/web-composition/go-host",
+    # web-composition/go-host verifies an identity link itself: it imports
+    # tei/internal/security/identitylink and .../identitylink/oidclogin, so the
+    # API-only build links those and their JWS/claim helpers transitively.
+    # Measured on origin/main befd5b209f: `go list -deps -tags
+    # tei_order_only,tei_api_only ./tools/reference-first-web-target` lists
+    #   tei/internal/security/identitylink
+    #   tei/internal/security/identitylink/oidcclaim
+    #   tei/internal/security/identitylink/oidcjws
+    #   tei/internal/security/identitylink/oidclogin
+    # and go-host is already runtime coverage, so its own verification
+    # dependencies are runtime too. They are listed here rather than in
+    # KNOWN_INTRUSION because they are not build-time or presentation code:
+    # the API uses them to verify an identity link.
+    "tei/internal/security/identitylink",
+    "tei/internal/security/identitylink/oidcclaim",
+    "tei/internal/security/identitylink/oidcjws",
+    "tei/internal/security/identitylink/oidclogin",
+    # The API-only build also links the startup settings closure: the Target's
+    # own startup reads its settings (tools/reference-first-web-target imports
+    # tei/internal/settingsenv and tei/internal/settingstartup directly), and
+    # the Workspace loader pulls settingsenv/settingsop when it loads.
+    # Measured on origin/main 9da7d24d3d: `go list -deps -json -tags
+    # tei_order_only,tei_api_only ./tools/reference-first-web-target` shows
+    #   tei/tools/reference-first-web-target -> tei/internal/settingsenv
+    #   tei/tools/reference-first-web-target -> tei/internal/settingstartup
+    #   tei/internal/settingstartup -> tei/internal/settingsenv
+    # so settingsenv is a direct runtime import of the API unit, not a stray.
+    "tei/internal/settingsenv",
+    "tei/internal/settingstartup",
+    "tei/internal/settingsop",
+    # The decision-table evaluator moved out of internal/workspace into this
+    # leaf package so the frozen-World build stops linking the Workspace loader
+    # (#6871, merged as #7085). internal/driver/validationread imports it, and
+    # the API-only profile answers the same read, so it is runtime coverage.
+    "tei/internal/decisiontable",
     "tei/tools/reference-first-web-target/sharedprojection",
 )
 # Sanity: the binary must really be a linked Go program with the runtime core.

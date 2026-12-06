@@ -6,21 +6,13 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
+// buildCLIForLifecycle is kept for its many callers; the build is shared.
 func buildCLIForLifecycle(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
-	return binary
+	return sharedCLIBinary(t)
 }
 
 func runCLIProcess(t *testing.T, binary string, args ...string) ([]byte, int) {

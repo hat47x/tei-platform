@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/sourceindex"
 	"tei/internal/subject"
 	"tei/internal/validation"
@@ -35,12 +36,36 @@ func CheckDecisionTables(loaded workspace.Result) []workspace.ProjectedDiagnosti
 		return nil
 	}
 	var out []workspace.ProjectedDiagnostic
+	tables := map[core.CanonicalID]workspace.DecisionTable{}
 	for _, table := range loaded.DecisionTables {
+		tables[table.Operator] = table
 		for _, finding := range workspace.AnalyzeDecisionTable(table) {
 			out = append(out, decisionFindingDiagnostic(table, finding))
 		}
 	}
+	// The findings about the decisions as a whole: tables that wait for each
+	// other. They are reported on the first decision they name, because the
+	// finding is about the set and the diagnostics have one Subject each.
+	graph := workspace.BuildDecisionGraph(loaded)
+	for _, finding := range workspace.DecisionGraphFindings(graph) {
+		table, ok := decisionNamedBy(tables, finding.Decisions)
+		if !ok {
+			continue
+		}
+		out = append(out, decisionFindingDiagnostic(table, finding))
+	}
 	return out
+}
+
+// decisionNamedBy finds the first decision the finding is about that the Load
+// holds.
+func decisionNamedBy(tables map[core.CanonicalID]workspace.DecisionTable, named []core.CanonicalID) (workspace.DecisionTable, bool) {
+	for _, candidate := range named {
+		if table, ok := tables[candidate]; ok {
+			return table, true
+		}
+	}
+	return workspace.DecisionTable{}, false
 }
 
 // decisionFindingDiagnostic turns one finding into the diagnostic `tei
@@ -56,6 +81,19 @@ func decisionFindingDiagnostic(table workspace.DecisionTable, finding workspace.
 			Message:  decisionFindingMessage(table, finding),
 			Subject:  &opSubject,
 		},
+	}
+	// A finding about several tables points into the file each word is in, so
+	// a reader is sent to the order the author wrote and not to one table.
+	if len(finding.Sources) > 0 {
+		for _, source := range finding.Sources {
+			diagnostic.Sources = append(diagnostic.Sources, sourceindex.Reference{
+				Subject:      opSubject,
+				ArtifactPath: source.Path,
+				Range:        source.Range,
+				Role:         sourceindex.RoleAuthoring,
+			})
+		}
+		return diagnostic
 	}
 	ranges := finding.Ranges
 	if len(ranges) == 0 {
@@ -75,10 +113,14 @@ func decisionFindingDiagnostic(table workspace.DecisionTable, finding workspace.
 // decisionFindingCode names a finding the way the validate contract prints it.
 func decisionFindingCode(kind workspace.DecisionFindingKind) (string, validation.Severity) {
 	switch kind {
+	case workspace.DecisionFindingDuplicate:
+		return workspace.DecisionDuplicateCode, validation.Warning
 	case workspace.DecisionFindingOverlap:
 		return workspace.DecisionOverlapCode, validation.Warning
 	case workspace.DecisionFindingGap:
 		return workspace.DecisionGapCode, validation.Warning
+	case workspace.DecisionFindingCycle:
+		return workspace.DecisionCycleCode, validation.Warning
 	}
 	return workspace.DecisionUnprovedCode, validation.Warning
 }
