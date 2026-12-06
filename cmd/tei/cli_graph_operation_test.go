@@ -92,7 +92,7 @@ func TestGraphDegreesCountsTheReferenceGraph(t *testing.T) {
 func TestGraphNeighborhoodSelectsFromASubject(t *testing.T) {
 	args := referenceOpArgs("neighborhood")
 	args.Direction = "outgoing"
-	args.Depth = 1
+	args.Depth, args.DepthSet = 1, true
 	envelope, text, code := runGraphOp(t, args)
 	if code != 0 {
 		t.Fatalf("exit=%d: %s", code, text)
@@ -135,6 +135,164 @@ func TestGraphNeighborhoodSelectsFromASubject(t *testing.T) {
 	if !found {
 		t.Fatalf("the walk does not state that it is not a whole-graph view: %v", limits)
 	}
+}
+
+// TestGraphInducedSelectsExactlyTheNamedSubjects runs the induced operation
+// against the reference Workspace. The expected counts come from reading the
+// reference graph by hand, not from running the implementation.
+func TestGraphInducedSelectsExactlyTheNamedSubjects(t *testing.T) {
+	args := graphArgs{
+		Workspace: graphTestWorkspace,
+		Operation: "induced",
+		Nodes:     []string{"sales.order.customer", "sales.order"},
+	}
+	envelope, text, code := runGraphOp(t, args)
+	if code != 0 || envelope["ok"] != true {
+		t.Fatalf("exit=%d ok=%v: %s", code, envelope["ok"], text)
+	}
+	result, _ := envelope["result"].(map[string]any)
+	// The echo names what the caller listed, in the listed order.
+	nodes, _ := result["nodes"].([]any)
+	if len(nodes) != 2 || nodes[0] != "sales.order.customer" || nodes[1] != "sales.order" {
+		t.Fatalf("nodes = %v, want the two listed IDs in order", nodes)
+	}
+	// An induced selection is not a walk: it must not echo a direction or a
+	// walk root, or a reader takes membership for a traversal.
+	if result["direction"] != nil {
+		t.Fatalf("induced echoed a direction: %v", result["direction"])
+	}
+	if result["from"] != nil || result["to"] != nil {
+		t.Fatalf("induced echoed a walk selector: from=%v to=%v", result["from"], result["to"])
+	}
+	sub := walkResult(t, envelope)
+	graph, _ := sub["graph"].(map[string]any)
+	graphNodes, _ := graph["nodes"].([]any)
+	graphEdges, _ := graph["edges"].([]any)
+	// Both named subjects are selected, and nothing else: the reference graph
+	// declares sales.order.customer and sales.order exactly once each, and the
+	// selection is exactly the named set.
+	if len(graphNodes) != 2 {
+		t.Fatalf("selected nodes = %d, want exactly the 2 named subjects: %s", len(graphNodes), text)
+	}
+	// The two subjects are not directly related in the reference graph (the
+	// customer relation points from sales.order to a customer data subject,
+	// not from sales.order.customer back to sales.order), so the induced
+	// subgraph over exactly these two holds no edge between them.
+	if len(graphEdges) != 0 {
+		t.Fatalf("selected edges = %d, want 0 between the two named subjects: %s", len(graphEdges), text)
+	}
+	// Every omitted edge touches one of the selected nodes: the selection
+	// states what it left out rather than looking closed.
+	omitted, _ := sub["omittedEdges"].([]any)
+	if len(omitted) == 0 {
+		t.Fatalf("an open selection reported no omitted edges: %s", text)
+	}
+	// Both selected nodes are boundary nodes: edges leave the selection at
+	// both, so a reader cannot mistake the two-node view for a closed model.
+	boundary, _ := sub["boundary"].([]any)
+	if len(boundary) != 2 {
+		t.Fatalf("boundary = %d, want both selected nodes: %s", len(boundary), text)
+	}
+	// roots name the selection's starting keys in canonical order (scope,
+	// kind, ID): semantic-data sales.order sorts before semantic-relation
+	// sales.order.customer.
+	roots, _ := sub["roots"].([]any)
+	if len(roots) != 2 {
+		t.Fatalf("roots = %d, want 2", len(roots))
+	}
+	first, _ := roots[0].(map[string]any)
+	firstSubject, _ := first["subject"].(map[string]any)
+	if firstSubject["kind"] != "semantic-data" || firstSubject["id"] != "sales.order" {
+		t.Fatalf("first root = %+v, want semantic-data sales.order", firstSubject)
+	}
+}
+
+// An induced selection refuses the selectors of the walk operations, so a
+// caller cannot read membership as a traversal or a traversal root as a
+// membership list.
+func TestGraphInducedRejectsWalkSelectors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mutate  func(args *graphArgs)
+		wantMsg string
+	}{
+		{
+			name:    "direction",
+			mutate:  func(a *graphArgs) { a.Direction = "outgoing" },
+			wantMsg: "takes no -direction",
+		},
+		{
+			name:    "from",
+			mutate:  func(a *graphArgs) { a.From = "sales.order" },
+			wantMsg: "no -from or -to",
+		},
+		{
+			name:    "to",
+			mutate:  func(a *graphArgs) { a.To = "sales.order" },
+			wantMsg: "no -from or -to",
+		},
+		{
+			name:    "depth",
+			mutate:  func(a *graphArgs) { a.DepthSet, a.Depth = true, 2 },
+			wantMsg: "takes no -depth",
+		},
+		{
+			name:    "no nodes",
+			mutate:  func(a *graphArgs) {},
+			wantMsg: "requires -nodes",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced"}
+			tc.mutate(&args)
+			envelope, text, code := runGraphOp(t, args)
+			if code != 2 {
+				t.Fatalf("exit = %d, want 2: %s", code, text)
+			}
+			failure, _ := envelope["error"].(map[string]any)
+			if failure["code"] != "INVALID_ARGUMENT" {
+				t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+			}
+			message, _ := failure["message"].(string)
+			if !strings.Contains(message, tc.wantMsg) {
+				t.Fatalf("message %q does not mention %q", message, tc.wantMsg)
+			}
+		})
+	}
+}
+
+// A -nodes entry that names no declared subject is an argument error, not an
+// empty selection, and a duplicate listing is the same selection as listing it
+// once.
+func TestGraphInducedHandlesNodeListEdges(t *testing.T) {
+	t.Run("unknown subject", func(t *testing.T) {
+		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"definitely.not.a.subject"}}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 2 {
+			t.Fatalf("exit = %d, want 2: %s", code, text)
+		}
+		failure, _ := envelope["error"].(map[string]any)
+		if failure["code"] != "INVALID_ARGUMENT" {
+			t.Fatalf("error.code = %v, want INVALID_ARGUMENT: %s", failure["code"], text)
+		}
+		message, _ := failure["message"].(string)
+		if !strings.Contains(message, "no subject with ID") {
+			t.Fatalf("message %q does not name the missing subject", message)
+		}
+	})
+	t.Run("duplicate listing selects once", func(t *testing.T) {
+		args := graphArgs{Workspace: graphTestWorkspace, Operation: "induced", Nodes: []string{"sales.order", "sales.order"}}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 0 || envelope["ok"] != true {
+			t.Fatalf("exit=%d ok=%v: %s", code, envelope["ok"], text)
+		}
+		sub := walkResult(t, envelope)
+		graph, _ := sub["graph"].(map[string]any)
+		nodes, _ := graph["nodes"].([]any)
+		if len(nodes) != 1 {
+			t.Fatalf("selected nodes = %d, want 1 for a duplicated listing", len(nodes))
+		}
+	})
 }
 
 func TestGraphReachableReportsCycles(t *testing.T) {
@@ -241,7 +399,7 @@ func TestGraphOperationRejectsBadArgumentsBeforeReading(t *testing.T) {
 		},
 		{
 			name:    "negative depth",
-			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "neighborhood", From: "a", Depth: -1},
+			args:    graphArgs{Workspace: graphTestWorkspace, Operation: "neighborhood", From: "a", Depth: -1, DepthSet: true},
 			wantMsg: "non-negative -depth",
 		},
 		{
@@ -301,22 +459,29 @@ func TestGraphDeclaredOperationsAreReachable(t *testing.T) {
 			t.Fatalf("%q is advertised but not accepted", name)
 		}
 	}
-	if len(GraphOperations) != 4 {
-		t.Fatalf("operations = %v, want 4", graphOperationNames())
+	if len(GraphOperations) != 5 {
+		t.Fatalf("operations = %v, want 5", graphOperationNames())
 	}
 	if validGraphOperation("spiral") {
 		t.Fatal("validGraphOperation accepted an undeclared operation")
 	}
 	// Every declared operation actually runs against the reference Workspace.
 	for _, name := range graphOperationNames() {
-		args := referenceOpArgs(name)
-		if name != "degrees" { // a degree count takes no direction
+		args := graphArgs{Workspace: graphTestWorkspace, Operation: name}
+		switch name {
+		case "degrees":
+			// a degree count takes no selector
+		case "neighborhood", "reachable":
+			args.From = "sales.order.customer"
 			args.Direction = "both"
-		}
-		if name == "paths" {
+		case "paths":
+			args.From = "sales.order.customer"
 			args.To = "sales.order"
+			args.Direction = "both"
 			args.MaxDepth = 3
 			args.MaxPaths = 2
+		case "induced":
+			args.Nodes = []string{"sales.order.customer", "sales.order"}
 		}
 		envelope, text, code := runGraphOp(t, args)
 		if code != 0 || envelope["ok"] != true {

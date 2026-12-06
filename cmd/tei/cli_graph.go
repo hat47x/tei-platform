@@ -44,13 +44,18 @@ const (
 	GraphOperationReachable GraphOperation = "reachable"
 	// GraphOperationPaths finds simple paths between two subjects.
 	GraphOperationPaths GraphOperation = "paths"
+	// GraphOperationInduced selects the subgraph on an explicitly given set of
+	// subjects: every listed node and only the edges whose both endpoints are
+	// listed. It is the only operation that answers "show these subjects"
+	// instead of "walk from one subject".
+	GraphOperationInduced GraphOperation = "induced"
 )
 
 // GraphOperations is the closed set, advertised so a caller can list it
 // instead of keeping a second copy.
 var GraphOperations = []GraphOperation{
 	GraphOperationDegrees, GraphOperationNeighborhood,
-	GraphOperationReachable, GraphOperationPaths,
+	GraphOperationReachable, GraphOperationPaths, GraphOperationInduced,
 }
 
 // graphOperationNames returns the operation names as strings for a usage line.
@@ -92,6 +97,9 @@ type graphWalkReport struct {
 	To   string `json:"to,omitempty"`
 	// Depth is the depth limit the caller asked for (neighborhood only).
 	Depth int `json:"depth,omitempty"`
+	// Nodes are the subject IDs an induced selection resolved to, in the order
+	// the caller listed them. Other operations leave it empty.
+	Nodes []string `json:"nodes,omitempty"`
 	// GraphFingerprint identifies the typed graph the answer was computed from.
 	// It is not a revision of any Source and not Acceptance evidence.
 	GraphFingerprint string `json:"graphFingerprint"`
@@ -136,9 +144,17 @@ type graphArgs struct {
 	From  string
 	To    string
 	Depth int
+	// DepthSet records whether the caller named -depth at all. The flag's
+	// advertised default (1) belongs to neighborhood; an operation that takes
+	// no depth must refuse an explicitly named one but accept the untouched
+	// default.
+	DepthSet bool
 	// MaxDepth and MaxPaths bound a path search.
 	MaxDepth int
 	MaxPaths int
+	// Nodes lists the subjects of an induced selection. They are subject IDs
+	// like From and To, resolved the same way and in the order given.
+	Nodes []string
 }
 
 // graphCommand validates the arguments, reads the Workspace once, and answers.
@@ -206,7 +222,24 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		return resultInvalidArgument(out, graphCommandName,
 			"graph -graph-op degrees counts both directions and takes no -direction")
 	}
-	if args.Depth < 0 {
+	// An induced selection takes a set of subjects, not a direction: the edges
+	// it keeps are decided by membership, and an echoed direction would read as
+	// if the selection had been narrowed by it.
+	if GraphOperation(args.Operation) == GraphOperationInduced {
+		if args.Direction != "" {
+			return resultInvalidArgument(out, graphCommandName,
+				"graph -graph-op induced selects by membership and takes no -direction")
+		}
+		if args.From != "" || args.To != "" {
+			return resultInvalidArgument(out, graphCommandName,
+				"graph -graph-op induced takes -nodes and no -from or -to")
+		}
+		if args.DepthSet && args.Depth != 0 {
+			return resultInvalidArgument(out, graphCommandName,
+				"graph -graph-op induced selects the listed subjects exactly and takes no -depth")
+		}
+	}
+	if args.DepthSet && args.Depth < 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph requires a non-negative -depth")
 	}
 	if args.MaxDepth < 0 || args.MaxPaths < 0 {
@@ -226,6 +259,13 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		}
 		if args.MaxDepth <= 0 || args.MaxPaths <= 0 {
 			return resultInvalidArgument(out, graphCommandName, "graph -graph-op paths requires positive -max-depth and -max-paths")
+		}
+	case GraphOperationInduced:
+		// An induced selection without subjects would be an empty graph, which
+		// is indistinguishable from a failed read, so it is refused like the
+		// other selectors before the Workspace is read.
+		if len(args.Nodes) == 0 {
+			return resultInvalidArgument(out, graphCommandName, "graph -graph-op induced requires -nodes")
 		}
 	}
 	graph, err := operations.WorkspaceGraph(args.Workspace)
@@ -292,8 +332,52 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		}
 		report.Result = paths
 		report.Skipped = paths.Skipped
+	case GraphOperationInduced:
+		// Every -nodes entry resolves before anything is selected, so one bad
+		// ID is one argument error, not a partial selection.
+		keys := make([]modelref.Key, 0, len(args.Nodes))
+		for _, node := range args.Nodes {
+			key, err := graphRootKey(graph, node)
+			if err != nil {
+				return graphWalkFailure(out, err)
+			}
+			keys = append(keys, key)
+		}
+		subgraph, err := adjacency.Induced(keys)
+		if err != nil {
+			return graphWalkFailure(out, err)
+		}
+		// Echo the IDs as given. The selection itself is in canonical order;
+		// the echo shows what the caller named. The direction is not echoed:
+		// an induced selection keeps edges by membership, not by walking a
+		// direction, and the subgraph's own direction field is "both" by
+		// construction of Induced, not by a walk the caller asked for.
+		report.Nodes = append([]string(nil), args.Nodes...)
+		report.Direction = ""
+		report.Result = subgraph
+		report.Skipped = subgraph.Skipped
 	}
 	return emitResult(out, resultEnvelope(graphCommandName, "", report), 0)
+}
+
+// graphNodeList collects the -nodes values of an induced selection. One value
+// may carry several subject IDs separated by commas, because subject IDs are
+// dotted names and never contain a comma; repeating -nodes appends more.
+type graphNodeList []string
+
+func (l *graphNodeList) String() string { return strings.Join(*l, ",") }
+
+func (l *graphNodeList) Set(value string) error {
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			// An empty entry cannot name a subject, so it is refused here
+			// instead of becoming a SUBJECT_NOT_FOUND after the read.
+			return &graphArgumentError{"graph -nodes does not accept an empty subject ID"}
+		}
+		*l = append(*l, part)
+	}
+	return nil
 }
 
 // graphDirection validates the walk direction, defaulting to both when the
