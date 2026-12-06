@@ -133,6 +133,13 @@ func (c Catalog) ResolveEnvironmentWithCapabilities(
 		for _, requirement := range definition.RequiresCapabilities {
 			chosen, err := c.resolveCapabilityRequirement(requirement, env.Plugins)
 			if err != nil {
+				// An OPTIONAL dependency that nobody fills is not an error: the
+				// package runs without it, and the caller gains less. A REQUIRED
+				// dependency that nobody fills still stops the whole resolution,
+				// because a package whose need is unfilled cannot run.
+				if requirement.Optional {
+					continue
+				}
 				return ResolvedSet{}, wrapDiagnose(
 					DiagnosticNoCompatiblePlugin, definition.ID, err,
 					"plugin %s requires capability %s: %v", definition.ID, requirement.Key(), err)
