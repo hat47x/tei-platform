@@ -68,6 +68,8 @@ var selfModelTypes = map[string]any{
 	"CrossReference":    threeelement.CrossReference{},
 	"CRUDDefinition":    threeelement.CRUDDefinition{},
 	"Diagnostic":        threeelement.Diagnostic{},
+	"Diagnosis":         threeelement.Diagnosis{},
+	"DiagnosisReport":   threeelement.DiagnosisReport{},
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
 	"CRUDGapProjection": threeelement.CRUDGapProjection{},
