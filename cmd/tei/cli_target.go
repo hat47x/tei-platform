@@ -75,6 +75,10 @@ type targetResult struct {
 	Closure *buildclosure.Closure `json:"closure,omitempty"`
 	// BinaryDigest is the built executable's digest, when -build was given.
 	BinaryDigest string `json:"binaryDigest,omitempty"`
+	// BinaryPath is the executable's name inside the output directory, when
+	// -build was given. It is a name, not a host path: the generation is the
+	// output directory, so a caller joins it to whatever it passed to -out.
+	BinaryPath string `json:"binaryPath,omitempty"`
 	// Boundary states what this result does not claim.
 	Boundary string `json:"boundary"`
 }
@@ -144,6 +148,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	}
 	var closure *buildclosure.Closure
 	var binaryDigest string
+	var binary []byte
 	if cli.build {
 		// The build happens beside the output directory, not inside it: the
 		// published generation is the output directory, and a build area
@@ -168,9 +173,10 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		closure = &built.Closure
 		binaryDigest = built.BinaryDigest
+		binary = built.Binary
 	}
 	outcome, err := app.PublishWithOptions(cli.out, targetgen.PublicationOptions{
-		Replace: cli.replace, Atomic: cli.atomic, Closure: closure,
+		Replace: cli.replace, Atomic: cli.atomic, Closure: closure, Binary: binary,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
@@ -188,6 +194,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		},
 		Closure:      closure,
 		BinaryDigest: binaryDigest,
+		BinaryPath:   targetBinaryPath(len(binary) != 0),
 		Boundary:     targetBoundary,
 	}
 	for _, rule := range app.Rules {
@@ -200,4 +207,13 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		})
 	}
 	return emitResult(out, resultEnvelope(targetCommand, "generate", result), 0)
+}
+
+// targetBinaryPath names the published executable, or nothing when -build was
+// not given.
+func targetBinaryPath(present bool) string {
+	if !present {
+		return ""
+	}
+	return targetgen.BinaryName
 }

@@ -18,11 +18,21 @@ func (app Application) Publish(dir string, replace bool) (publish.Outcome, error
 
 // PublicationOptions selects how the verified application is published.
 // Closure is the optional record returned by building the same application.
+// Binary is the executable that build produced, when the caller built one.
 type PublicationOptions struct {
 	Replace bool
 	Atomic  bool
 	Closure *buildclosure.Closure
+	// Binary is the built executable. When it is not nil it is published
+	// beside the sources, so a caller that built the application receives a
+	// program it can run instead of a digest of bytes the build discarded.
+	Binary []byte
 }
+
+// BinaryName is the name the built executable is published under. It carries
+// no platform extension: the generation names one file, and a caller that needs
+// ".exe" adds it when copying the file out.
+const BinaryName = "target-app"
 
 // PublishWithOptions checks the complete Target output before either write path.
 func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (publish.Outcome, error) {
@@ -83,6 +93,12 @@ func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (
 			return publish.Outcome{}, fmt.Errorf("serialize the build closure: %w", err)
 		}
 		files = append(slices.Clone(files), record.FileContent{Path: "build-closure.json", Content: append(raw, '\n')})
+	}
+	if len(opts.Binary) != 0 {
+		// The executable is a member of the generation, not a side effect: the
+		// manifest names it, so a later publish verifies it instead of
+		// treating it as a file the generation did not write.
+		files = append(files, record.FileContent{Path: BinaryName, Content: opts.Binary})
 	}
 	gen := publish.Generation{Files: files, Input: app.Input, Writer: Generation, Replace: opts.Replace}
 	if opts.Atomic {
