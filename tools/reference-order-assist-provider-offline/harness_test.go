@@ -135,7 +135,15 @@ func roleDSN(t testing.TB, admin, role string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.User = url.User(role)
+	// Keep the admin DSN's password when it has one. CI's PostgreSQL trusts
+	// passwordless logins, but a deployment that authenticates its roles would
+	// otherwise get an unrelated SASL failure instead of running the test.
+	pass, _ := u.User.Password()
+	if pass != "" {
+		u.User = url.UserPassword(role, pass)
+	} else {
+		u.User = url.User(role)
+	}
 	return u.String()
 }
 

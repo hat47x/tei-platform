@@ -136,9 +136,32 @@ var (
 	ErrCaseClosed          = errors.New("case is closed")
 	ErrNotAuthorized       = errors.New("actor holds neither the role nor a delegation for it")
 	ErrDelegationOutOfTerm = errors.New("delegation does not cover the business date")
-	ErrCreditNotReady      = errors.New("external credit is not consumed for this quote digest")
-	ErrNoSendback          = errors.New("stage declares no sendback target")
-	ErrUnmappedStage       = errors.New("case is at a stage the migration does not map")
+	// ErrSelfApproval is a decision on the actor's own case. A delegation
+	// does not cure it: the interest conflict stands whoever holds the pen.
+	ErrSelfApproval   = errors.New("the actor is the case's own applicant")
+	ErrCreditNotReady = errors.New("external credit is not consumed for this quote digest")
+	ErrNoSendback     = errors.New("stage declares no sendback target")
+	ErrUnmappedStage  = errors.New("case is at a stage the migration does not map")
+)
+
+// Delegation-granting errors. Each is a design rule from
+// plan/design/ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md §5.2 and
+// plan/design/ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md §10.13 that this
+// reference turns into a constraint, so the rule is enforced even when the
+// caller is the deployment itself.
+var (
+	// ErrDelegationAmplification: the delegator does not hold the role, so
+	// granting it would give the delegate authority the delegator does not
+	// have. 委任先が元の委任者より広い権限を取得することを認めない。
+	ErrDelegationAmplification = errors.New("delegation would grant a role the delegator does not hold")
+	// ErrDelegationChain: the delegate already holds a delegation of the same
+	// role, so this grant would start a chain. 再委任の連鎖は既定で許可しない。
+	ErrDelegationChain = errors.New("delegation would chain onto a role the delegate already holds by delegation")
+	// ErrDelegationCycle is a self-delegation, the smallest cycle.
+	ErrDelegationCycle = errors.New("delegation cannot name the delegator as its own delegate")
+	// ErrDelegationRevoked is a refused revocation of an already-revoked or
+	// absent delegation.
+	ErrDelegationRevoked = errors.New("delegation is not current")
 )
 
 // InstallPolicy stores a policy version; active makes it the one new cases use.
@@ -168,10 +191,100 @@ func (s *Server) AddPrincipal(ctx context.Context, id, role string) error {
 }
 
 // AddDelegation lets delegate act for delegator's role between two business dates.
+//
+// The grant is refused when it would violate the governance rules this
+// reference is responsible for enforcing:
+//
+//   - the delegator must hold the role themselves (no amplification);
+//   - the delegator must not delegate to themselves (no cycle);
+//   - the delegate must not already hold a delegation of the same role (no
+//     chains, so a holder of delegated authority cannot pass it on).
+//
+// Refusals are recorded as events in their own transaction, so an operator can
+// see who tried to grant what and why it did not happen. The grant itself and
+// its event commit atomically; a refusal records that nothing was granted.
 func (s *Server) AddDelegation(ctx context.Context, delegator, delegate, role, from, to string) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO oapo.delegation(delegator, delegate, role, valid_from, valid_to) VALUES ($1,$2,$3,$4,$5)`,
-		delegator, delegate, role, from, to)
-	return err
+	refuse := func(reason string, err error) error {
+		recordErr := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+			_, err := recordEvent(ctx, tx, "delegation-refused", "", "", map[string]any{
+				"delegator": delegator, "delegate": delegate, "role": role, "reason": reason,
+			})
+			return err
+		})
+		if recordErr != nil {
+			return fmt.Errorf("%w (refusal could not be recorded: %v)", err, recordErr)
+		}
+		return err
+	}
+	if delegator == delegate {
+		return refuse("cycle", fmt.Errorf("%w: delegator and delegate are the same principal %q", ErrDelegationCycle, delegator))
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		// No amplification: the delegator must hold the role themselves. A
+		// delegation sourced from nothing would grant authority nobody has.
+		var delegatorRole string
+		if err := tx.QueryRow(ctx, `SELECT role FROM oapo.principal WHERE principal_id=$1`, delegator).Scan(&delegatorRole); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return refuse("amplification", fmt.Errorf("%w: delegator %q holds no principal record", ErrDelegationAmplification, delegator))
+			}
+			return err
+		}
+		if delegatorRole != role {
+			return refuse("amplification", fmt.Errorf("%w: delegator %q holds %q, not %q", ErrDelegationAmplification, delegator, delegatorRole, role))
+		}
+		// No chains: the delegate must not already be acting for somebody else
+		// in the same role. Chains are the path by which delegated authority
+		// drifts away from whoever is accountable for it.
+		var chainID int64
+		chainErr := tx.QueryRow(ctx,
+			`SELECT delegation_id FROM oapo.delegation WHERE delegate=$1 AND role=$2 AND revoked_at IS NULL`,
+			delegate, role).Scan(&chainID)
+		if chainErr == nil {
+			return refuse("chain", fmt.Errorf("%w: delegate %q already holds a current delegation of %q", ErrDelegationChain, delegate, role))
+		} else if !errors.Is(chainErr, pgx.ErrNoRows) {
+			return chainErr
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO oapo.delegation(delegator, delegate, role, valid_from, valid_to) VALUES ($1,$2,$3,$4,$5)`,
+			delegator, delegate, role, from, to); err != nil {
+			return err
+		}
+		_, err := recordEvent(ctx, tx, "delegation-granted", "", "", map[string]any{
+			"delegator": delegator, "delegate": delegate, "role": role, "validFrom": from, "validTo": to,
+		})
+		return err
+	})
+}
+
+// RevokeDelegation withdraws a current delegation named by its full key
+// (delegator, delegate, role). The revocation is itself a decision: it needs
+// an actor and a basis, and it leaves the row in place with its history, so
+// what was delegated and why it ended stays readable.
+//
+// Repeatedly revoking an already-revoked delegation is refused rather than
+// treated as success: the caller is asserting that a delegation is current
+// when it is not, which is a caller defect worth surfacing instead of hiding.
+func (s *Server) RevokeDelegation(ctx context.Context, delegator, delegate, role, actor, basis string) error {
+	if actor == "" || basis == "" {
+		return errors.New("revoking a delegation needs the revoking actor and a basis")
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE oapo.delegation SET revoked_at=now(), revoked_by=$4, revoked_basis=$5
+			 WHERE delegator=$1 AND delegate=$2 AND role=$3 AND revoked_at IS NULL`,
+			delegator, delegate, role, actor, basis)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("%w: the delegation %q->%q of %q is already revoked or does not exist",
+				ErrDelegationRevoked, delegator, delegate, role)
+		}
+		_, err = recordEvent(ctx, tx, "delegation-revoked", "", "", map[string]any{
+			"delegator": delegator, "delegate": delegate, "role": role, "revokedBy": actor, "basis": basis,
+		})
+		return err
+	})
 }
 
 // SetBusinessDate moves the business date. Delegation periods are judged on
@@ -193,7 +306,12 @@ func loadPolicyTx(ctx context.Context, tx pgx.Tx, version string) (Policy, strin
 }
 
 // OpenCase opens an approval case for a valid quote under the active policy.
-func (s *Server) OpenCase(ctx context.Context, caseID, quoteID string) error {
+//
+// applicant records who is asking for the approval. It is optional (empty
+// means "unknown"), but when it names a principal, no one — neither that
+// principal themselves nor anyone acting on their behalf — may decide the
+// case. 自己承認は委任があっても拒否する。
+func (s *Server) OpenCase(ctx context.Context, caseID, quoteID, applicant string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var status, digest string
 		if err := tx.QueryRow(ctx, `SELECT status, digest FROM oapo.quote WHERE quote_id=$1 FOR SHARE`, quoteID).Scan(&status, &digest); err != nil {
@@ -210,12 +328,21 @@ func (s *Server) OpenCase(ctx context.Context, caseID, quoteID string) error {
 		if err != nil {
 			return err
 		}
-		seq, err := recordEvent(ctx, tx, "case-opened", quoteID, caseID, map[string]any{"policy": version, "policyDigest": pd, "quoteDigest": digest})
+		if applicant != "" {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oapo.principal WHERE principal_id=$1)`, applicant).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return fmt.Errorf("the case applicant %q holds no principal record", applicant)
+			}
+		}
+		seq, err := recordEvent(ctx, tx, "case-opened", quoteID, caseID, map[string]any{"policy": version, "policyDigest": pd, "quoteDigest": digest, "applicant": applicant})
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO oapo.approval_case(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq)
-			VALUES ($1,$2,$3,$4,$5,$6,'pending',$7)`, caseID, quoteID, digest, version, pd, p.Stages[0].ID, seq)
+		_, err = tx.Exec(ctx, `INSERT INTO oapo.approval_case(case_id, quote_id, quote_digest, policy_version, policy_digest, stage, status, opened_seq, applicant)
+			VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,NULLIF($8,''))`, caseID, quoteID, digest, version, pd, p.Stages[0].ID, seq, applicant)
 		return err
 	})
 }
@@ -301,12 +428,18 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		return cause
 	}
 	var c CaseState
-	if err := tx.QueryRow(ctx, `SELECT quote_id, quote_digest, policy_version, coalesce(stage,''), status FROM oapo.approval_case WHERE case_id=$1 FOR UPDATE`,
-		d.CaseID).Scan(&c.QuoteID, &c.QuoteDigest, &c.PolicyVersion, &c.Stage, &c.Status); err != nil {
+	var applicant *string
+	if err := tx.QueryRow(ctx, `SELECT quote_id, quote_digest, policy_version, coalesce(stage,''), status, applicant FROM oapo.approval_case WHERE case_id=$1 FOR UPDATE`,
+		d.CaseID).Scan(&c.QuoteID, &c.QuoteDigest, &c.PolicyVersion, &c.Stage, &c.Status, &applicant); err != nil {
 		return err
 	}
 	if c.Status != "pending" {
 		return refuse(ErrCaseClosed, map[string]any{"status": c.Status})
+	}
+	// 自己承認の拒否。委任の有無とは独立に、actor が案件の申請者自身であれば
+	// 判断できない。利益相反は、誰がペンを持っていても利益相反である。
+	if applicant != nil && *applicant != "" && *applicant == d.Actor {
+		return refuse(ErrSelfApproval, map[string]any{"applicant": *applicant})
 	}
 	var qStatus, qDigest, bizDate string
 	if err := tx.QueryRow(ctx, `SELECT status, digest FROM oapo.quote WHERE quote_id=$1 FOR SHARE`, c.QuoteID).Scan(&qStatus, &qDigest); err != nil {
@@ -341,7 +474,7 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		var who string
 		var id int64
 		err := tx.QueryRow(ctx, `SELECT delegation_id, delegator, $3::date BETWEEN valid_from AND valid_to FROM oapo.delegation
-			WHERE delegate=$1 AND role=$2 ORDER BY ($3::date BETWEEN valid_from AND valid_to) DESC, delegation_id LIMIT 1`,
+			WHERE delegate=$1 AND role=$2 AND revoked_at IS NULL ORDER BY ($3::date BETWEEN valid_from AND valid_to) DESC, delegation_id LIMIT 1`,
 			d.Actor, stage.Role, bizDate).Scan(&id, &who, &inTerm)
 		if err == nil {
 			anyDelegation = true

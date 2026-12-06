@@ -446,7 +446,7 @@ tei plugin-version-compatibility -package <パッケージのパス>
 
 ### 依存が何を連れてくるかを見る
 
-`requires plugin <id> ^<major>` は **IDを名指しする一形式**しかありません（依存宣言の形は [#5877](https://github.com/hat47x/tei-platform/issues/5877) の課題に属する）。そのIDが提供する能力の集合ごと、そのベンダーに結び付きます。`plugin-dependency-coupling`は、**その結び付きの大きさを測れるようにします**。
+`requires plugin <id> ^<major>` は **IDを名指しする形式**です。加えて、**能力による依存**と**任意依存**が書けるようになりました（下の「能力による依存」と「任意依存」）。そのIDが提供する能力の集合ごと、そのベンダーに結び付きます。`plugin-dependency-coupling`は、**その結び付きの大きさを測れるようにします**。
 
 ```bash
 tei plugin-dependency-coupling -package <パッケージのパス> -workspace <作業領域>
@@ -527,3 +527,34 @@ missing:     false
 **パッケージが依存を宣言していない場合、`requirements[]` は空です。** **私は `examples/first-plugin` から `plugin-package-materialize` で作った SB-1 パッケージで実測しました**（**`requirements` 0件・`ambiguousRequirements` 0件・`missingRequirements` 0件**）。**この場合でも `notEstablished[]` は 9 語を返します**（**`environment-selection`・`provider-binding-coverage`・`build-execution`・`publication-or-origin`・`publisher-signature`・`contract-conformance`・`consumer-adoption`・`runtime-authority`・`install-or-enable`**）。**つまり「候補を出した」ことは、環境選択も構築も公開も適合も導入も実行権限も済んだ、という意味ではありません。**
 
 この投影は**何も選びません**。解決は既存のResolverが担い、候補の提示はこの入口が担います。**選ぶ場所は一つ増やさない**ための分離です。解決済みの集合（`ResolvedSet`）とは別の型なので、既存の呼び出し元は候補が複数という状態に晒されません。
+
+
+### 能力による依存
+
+特定のベンダーのIDではなく、**そのプラグインが提供する機能**で依存を書けます。外部作者が「DB提供元の機能を持つプラグインならどれでもよい」と書くための形です。
+
+```text
+requires capability database-provider database.any
+```
+
+- `kind` は `plugin.CapabilityKinds` に挙げられた種類（`database-provider`・`observation-provider` など）でなければなりません
+- `id` は提供側の `provides` が名指す能力のIDです
+- **Resolverがどの実装を選ぶか**は、次の順で決まります。環境が明示的に選んだプラグインがその能力を提供していれば、それに従います。そうでなければ、新しい版を選びます。同じ版が二つ以上あれば停止します。**黙って選びません**
+- 誰もその能力を提供しなければ、解決全体が停止します。必要を満たせないパッケージは動かないためです
+
+解決の結果は、直接名指しされた依存と同じく **プラグインIDとして** Lockに記録されます。Lockの形式と既存の意味は変わりません。
+
+### 任意依存
+
+「あれば使う、無くても動く」依存は `optional` を capability の前に置きます。
+
+```text
+requires capability optional observation-provider observation.extra
+```
+
+- **満たされない任意依存はエラーになりません。** パッケージはそれなしで動き、呼び手は得るものが少ないだけです。解決は続行します
+- 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します
+- 満たされているかは、環境ごとに `plugin-optional-dependency` 相当の投影（`ProjectOptionalDependencies`）で確かめられます。満たされた場合に何を得るかも同じところに現れます
+- `optional` を plugin-ID 依存に付けることはできません。plugin-ID依存の任意依存には、今日のResolverが担える意味が無いためです
+
+validate は、kind が未知のとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND`、IDが正規IDでないとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID` を返します。**任意の要求でも、IDの誤りは拒否されます。** Resolverの許容は環境についてのものであって、作者の綴りについてのものではありません。
