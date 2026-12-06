@@ -1,4 +1,4 @@
-﻿# 検証・参照用ツール
+# 検証・参照用ツール
 
 `tools/`には、構成検査、受入根拠の取得、参照実装、再現可能な実験に使う道具を置きます。製品の再利用可能な実装は`internal/`、入力と期待結果は`reference/`、利用例は`examples/`にあります。
 
@@ -73,6 +73,7 @@
 | [`reference-studio-static-composition/`](reference-studio-static-composition/) | TEI Studioの静的合成の最小参照実装（#1824） |
 | [`reference-studio-part-generator/`](reference-studio-part-generator/) | Studioの読取り専用Inspector reader一つを、契約Sourceから既存の決定論transform実行機構で生成する`tei self-build`用child。生成物は実Wails Desktopへ収録され、使用を独立に観測する。Stage1のTEI実プロセスによるStage2再生成の観測手順を含む（#1824・#2831） |
 | [`reference-rule-go-generator/`](reference-rule-go-generator/) | 生成入力（`goemit.Input`）の規則をgoemitでGoへ下ろし、生成したか拒否したかを受領記録に書く生成器。TEIの各Stageが `tei self-build` で構築・起動する（[#2831](https://github.com/hat47x/tei-platform/issues/2831) M3） |
+| [`reference-rule-c-generator/`](reference-rule-c-generator/) | 生成入力（`cemit.Input`）の規則をcemitでC99へ下ろし、生成したファイルをディスクに書き、生成したか拒否したかを受領記録に書く生成器。Goの実行できない対象（マイクロコントローラ・RTOS・ゲートウェイ）向けの第二の実現方式。設計は[制約環境向けコード生成](../plan/design/CONSTRAINED_TARGET_CODE_GENERATION_2026-12.md) |
 | [`reference-rule-shape-stage-reentry/`](reference-rule-shape-stage-reentry/) | 規則形のTEI定義を一語変え、Stage1→Stage2の各TEIが再生成と生成器の構築・実行を行い、判定が手書きの期待どおりに入れ替わることを確かめる観測（[#2831](https://github.com/hat47x/tei-platform/issues/2831) M3） |
 | [`reference-studio-plugin-inventory/`](reference-studio-plugin-inventory/) | Studioのプラグインについて、導入・有効・権限・版対応・提供元・読取り可否を別の値として整理し、未完了の走査や過去の件数を現在の0件・確認済みにせず、無効プラグインを起動せずに診断する参照（#2045） |
 | [`reference-studio-plugin-disable/`](reference-studio-plugin-disable/) | Studioのプラグインの無効化・削除・再有効化について、必須依存の追加候補、明示確定、設定版・宣言・ソース指紋・権限の再検査、設定更新と拡張起動の分離、設計ソースのバイト保持を判定する参照（#2046） |
