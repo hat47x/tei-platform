@@ -150,6 +150,12 @@ func TestDialogueSessionEmitsTheCapabilityParameterName(t *testing.T) {
 	if strings.Contains(line, "-input customer_id=") {
 		t.Fatalf("command line %q carries the slot name the route would refuse", line)
 	}
+	// The session carries the SAME mapping the channel derived, so a caller
+	// that sees Inputs keyed by `customer` can explain why the slot it asked
+	// for was `customer_id` — without deriving the channel again.
+	if !reflect.DeepEqual(session.ParameterNames, map[string]string{"customer_id": "customer"}) {
+		t.Fatalf("parameterNames=%v, want the channel's own mapping", session.ParameterNames)
+	}
 }
 
 func TestDialogueSessionRefusesAnUnsupportedChannel(t *testing.T) {

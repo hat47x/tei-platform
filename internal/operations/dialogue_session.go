@@ -38,6 +38,12 @@ type DialogueSession struct {
 	// name. It is absent until the conversation is complete, because a partial
 	// set is not an executable request.
 	Inputs map[string]string `json:"inputs,omitempty"`
+	// ParameterNames is the SAME mapping the channel derived: slot name →
+	// capability parameter name, for the pairs whose names differ. A caller
+	// that sees Inputs keyed by a parameter name can explain why the slot it
+	// asked for carried a different name, without deriving the channel again.
+	// It is absent when every name agrees, which is the common case.
+	ParameterNames map[string]string `json:"parameterNames,omitempty"`
 	// AuthorityLimits states that the session does not execute.
 	AuthorityLimits []string `json:"authorityLimits"`
 
@@ -79,10 +85,12 @@ func StartDialogueSession(world ir.World, applicationID, operationID core.Canoni
 		AuthorityLimits: append([]string(nil), dialogueSessionAuthorityLimits...),
 	}
 	// The parameter map is carried with the channel so a caller does not have to
-	// look it up again; the session applies it when it emits Inputs.
+	// look it up again; the session applies it when it emits Inputs, and
+	// publishes it so a caller can explain the name pairs it sees.
 	out.kind = channel.Kind
 	out.outcomes = append([]DialogueOutcome(nil), channel.Outcomes...)
 	out.parameterNames = channel.ParameterNames
+	out.ParameterNames = channel.ParameterNames
 	out.slots = append([]DialogueSlot(nil), channel.Slots...)
 	out.plan = plan
 	out.refresh()
