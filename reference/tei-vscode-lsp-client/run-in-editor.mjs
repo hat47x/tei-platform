@@ -90,7 +90,7 @@ async function main() {
     });
     console.log(
       "E1-EDITOR-PASS: the editor holds the diagnostic the TEI server published," +
-        " and navigation through the editor reaches the declaration",
+        " and navigation, references, the outline and completion all work through the editor",
     );
     process.exit(0);
   } catch (error) {
