@@ -1,0 +1,17 @@
+{
+  "formatVersion": 1,
+  "subject": {
+    "kind": "plugin",
+    "id": "tei.memo.store",
+    "version": "1.0.0",
+    "definitionSource": "declaration"
+  },
+  "sources": [
+    {"kind": "plugin-definition", "id": "declaration", "ref": "plugins/tei-memo-store/1.0.0/plugin.tei"}
+  ],
+  "builder": {"contract": "tei.plugin-build", "compatibleMajor": 1},
+  "recipe": {"kind": "tei-plugin-package", "entrypoint": "plugins/tei-memo-store/1.0.0/plugin.tei"},
+  "outputKind": "plugin-package",
+  "target": "plugin-package",
+  "profile": "author"
+}

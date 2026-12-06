@@ -25,6 +25,12 @@ import (
 // on purpose — a legacy table, a provider limit, a fixed layout — and neither
 // declaration is wrong by itself. What is wrong is letting a reader believe the
 // two are the same number.
+//
+// A declared max-length whose destination cannot carry a width is also reported.
+// A `text` column holds no length, so the database does not enforce the bound
+// this attribute states: a value longer than max-length is stored, and nothing
+// tells the author. Measured: `max-length 20` onto `storage text` gives
+// `pg_catalog.text`, and 21 characters are accepted.
 func ValidateVarcharWidthCorrespondence(w ir.World) []Diagnostic {
 	attributes := map[core.CanonicalID]semantic.Attribute{}
 	for _, namespace := range w.Semantics {
@@ -38,13 +44,30 @@ func ValidateVarcharWidthCorrespondence(w ir.World) []Diagnostic {
 	for _, mapping := range w.Persistence {
 		mappingSubject := subject.Subject{Kind: "persistence-mapping", ID: string(mapping.ID)}
 		for _, column := range mapping.Columns {
-			if column.Storage != persistence.StorageVarchar {
-				continue
-			}
 			attribute, declared := attributes[column.Attribute]
 			if !declared || attribute.MaxLength == nil {
 				// The attribute states no length. "Nobody stated one" is not a
-				// disagreement with whatever the mapping chose.
+				// disagreement with whatever the mapping chose, and it is not a
+				// bound the destination fails to carry.
+				continue
+			}
+			if column.Storage == persistence.StorageText {
+				// A text column holds no length, so the database does not
+				// enforce the bound. This is the one case where the declaration
+				// is silently dropped rather than enforced, so it is reported
+				// even though no two numbers disagree: there is no second
+				// number to compare with.
+				out = append(out, Diagnostic{
+					Code:     "MAX_LENGTH_NOT_CARRIED_BY_STORAGE",
+					Severity: Warning,
+					Message: fmt.Sprintf(
+						"attribute %s states max-length %d but column %s.%s is stored as text, which holds no length: the database does not enforce the declared bound",
+						attribute.ID, *attribute.MaxLength, mapping.Table, column.Column),
+					Subject: &mappingSubject,
+				})
+				continue
+			}
+			if column.Storage != persistence.StorageVarchar {
 				continue
 			}
 			if column.MaxLength == nil {

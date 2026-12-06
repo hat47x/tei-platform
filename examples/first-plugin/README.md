@@ -131,10 +131,48 @@ go run ./cmd/tei plugin-inventory -workspace examples/first-plugin -environment 
 
 `plugin-inventory` は、宣言・環境での選択・解決の結果を一つの表にします。`confirmed: false` と `reasonCodes` の `grant-unverified`・`runtime-unverified` は、まだ確かめていないことを示します。**`resolved: true` は、機能が実際に呼び出せることの証明ではありません。**
 
+## 8. プラグインのパッケージを、自分の手で書き出して確かめる
+
+**この例の `plugins/tei-memo-store/1.0.0/plugin.tei` を入力にして、SB-1パッケージを実際に書き出せます。** **私はこの例の入力で実行し、`verified:true`・`written:true` と、書き出したバイト列の指紋を実測しました。**
+
+入力は二つです。**どちらもこの例のディレクトリに置いてあります。**
+
+```text
+examples/first-plugin/
+  build-catalog.json   … 構築を提供する側（provider）の宣言
+  build-intent.json    … 何を構築するか（この例のプラグイン宣言を指す）
+```
+
+```sh
+go run ./cmd/tei plugin-package-materialize \
+  -build-intent examples/first-plugin/build-intent.json \
+  -build-catalog examples/first-plugin/build-catalog.json \
+  -out /tmp/tei-memo-store-package.json \
+  -write=false
+```
+
+`-write=false` は**検証だけの dry run** です。`-out` のパスに書かずに、導出したバイト列を組み立てて確かめます。
+`-write=false` を外すと実際に書き、**書いたファイルを読み直して照合**します（`verified`）。
+
+**私が実測した応答（`examples/first-plugin` の入力・2026-12-06）:**
+
+| 欄 | 実測値 |
+| --- | --- |
+| `bytesDigest` | `sha256:a9e1d5ec5e91185ec65dd9a7243c7cdd9dbcc868b0005b7ea4d8de357a7ddb53`（**dry run と実書き込みで同じ**） |
+| `bytesLength` | **452** |
+| `planFingerprint` | `b3fe4d6b385e1aeee52db7af4e9c74dc6e4c982cf84914bed98e42edc1b9ba91` |
+| `definitionFingerprint` | `4dd64a6e4f2c16967c93df1d82f2480a0d6e66403f61f40b8a970da52fe2d303` |
+| `verified` / `written` | **`true` / `true`**（`-write=false` では `written:false`） |
+
+**書き出したパッケージ（452バイト）は、`formatVersion`・`plugin`（`tei.memo.store` v1.0.0）・`buildPlanFingerprint`・`pluginDefinitionFingerprint`・`definition` の5欄を持つ JSON でした。**
+
+**`build-catalog.json` の `artifactDigest` は `sha256:1111…` の形のプレースホルダです。** **この例は構築を提供する側の実体を持たないため、`materialize` が確かめるのは「宣言から正規のバイト列を導出し、書いたものを読み直して一致すること」までです。**
+**構築の実行そのものは確かめていません。**
+
 ## この例で確かめられないこと
 
 - PostgreSQLへ接続し、SQLを実行したこと。この例の `provider postgres` は宣言だけです。
-- プラグインの実装（実行ファイル・Wasm・ライブラリ）を構築し、呼び出したこと。この例のプラグインは `runtime builtin` で、成果物を持ちません。
+- プラグインの実装（実行ファイル・Wasm・ライブラリ）を**構築し、呼び出した**こと。**`plugin-package-materialize` で確かめられるのは、宣言から導いたパッケージのバイト列を書き、読み直して一致するところまでです**（節8）。**構築を提供する側の実体を実行したこと・成果物が呼び出せることは、この例では確かめていません。** この例のプラグインは `runtime builtin` です。
 - 署名、権限の付与、隔離、配備。`plugin-inventory` は `grant-unverified` と `runtime-unverified` を残します。
 - 到達点（`plan/NOW.md`）の受注の一変更が通ること。この例は別の業務（メモ）を使った、プラグイン宣言だけの練習です。
 
