@@ -9,6 +9,22 @@ on:
       - "docs/agent-development-guide.md"
       - "cmd/tei/cli_contract.go"
       - "cmd/tei/main.go"
+      # Every file a Skill names has to be listed here. The Skill reference
+      # checker only proves anything when this workflow runs, and this
+      # workflow only runs when one of its paths changes. Measured 2026-12-06:
+      # the Skills name 12 repository paths and this list covered only 6 of
+      # them, so renaming or deleting one of the others started no job and the
+      # broken reference reached main unnoticed.
+      # tools/repository-architecture-check reads the same list through
+      # `skills/check-skill-references.py --list-references`, so this list and
+      # the check cannot drift apart.
+      - "docs/getting-started.md"
+      - "internal/driver/validationread"
+      - "plan/design/AI_GENERATOR_AUTHORING_STANDARD_2026-11.md"
+      - "plan/design/GENERATOR_CONTRACT_BOUNDARIES_DESIGN_2026-10.md"
+      - "plan/design/PLUGIN_RULE_PRODUCT_VERTICAL_SLICE_2026-11.md"
+      - "plan/workstreams/DIAGRAM_REALIZATION_REFERENCE_EXECUTION_2026-11.md"
+      - "reference/workspace"
   push:
     branches:
       - "docs/tei-portable-modeling-skill-*"
