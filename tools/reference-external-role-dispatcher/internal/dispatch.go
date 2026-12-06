@@ -249,13 +249,11 @@ func buildAsyncCommand(cfg Config, claim *Claim, task string) *exec.Cmd {
 		if stepCfg.CLI == "" {
 			stepCfg.CLI = "step"
 		}
-		args := []string{"--json", "--task", task}
-		if stepCfg.Profile != "" {
-			args = append(args, "--profile", stepCfg.Profile)
-		}
-		if stepCfg.Plan != "" {
-			args = append(args, "--plan", stepCfg.Plan)
-		}
+		// Delegate to the adapter's own builder: the accepted shape lives in
+		// exactly one place per CLI (see stepArgs), instead of being written a
+		// second time here with flags the CLI rejects.
+		stepAdapter := NewStepCodeAdapter(stepCfg, 0)
+		args := stepAdapter.stepArgs(task, claim.ModelID)
 		if stepCfg.WorkDir != "" {
 			cmd := exec.Command(stepCfg.CLI, args...)
 			cmd.Dir = stepCfg.WorkDir
@@ -269,10 +267,9 @@ func buildAsyncCommand(cfg Config, claim *Claim, task string) *exec.Cmd {
 		if dshCfg.CLI == "" {
 			dshCfg.CLI = "dsh"
 		}
-		args := []string{"--profile", dshCfg.Profile, "--json", "--task", task}
-		if claim.ModelID != "" {
-			args = append(args, "--model", claim.ModelID)
-		}
+		// Same for dsh: see dshArgs. --task and --model were measured as
+		// rejected by the CLI.
+		args := NewDSHAdapter(dshCfg.Profile, dshCfg.CLI, true, 0).dshArgs(task)
 		if dshCfg.TaskTimeout != "" {
 			if ttl, err := time.ParseDuration(dshCfg.TaskTimeout); err == nil {
 				timeoutCtx, cancel := context.WithTimeout(context.Background(), ttl)

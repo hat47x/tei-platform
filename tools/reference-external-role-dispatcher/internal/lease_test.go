@@ -393,3 +393,45 @@ func TestDSHArgsMatchTheRealCLI(t *testing.T) {
 		}
 	}
 }
+
+// The async path must build the same accepted arguments as the sync path.
+//
+// buildAsyncCommand is a second place that constructs CLI arguments. It kept
+// "--json --task" for step and "--task --model" for dsh after those were fixed
+// in stepArgs/dshArgs -- both measured as rejected by the real CLIs. This pins
+// that the async path delegates, so the accepted shape cannot diverge again.
+func TestAsyncCommandUsesTheAcceptedFlags(t *testing.T) {
+	cfg := Config{
+		Schema: Schema,
+		GitHub: GitHubConfig{Repo: "owner/repo", AllowedRepos: []string{"owner/repo"}},
+		Harness: HarnessConfig{
+			DefaultHarness: "dsh",
+			StepCode:       StepCodeConfig{CLI: "step", Plan: "p"},
+			DSH:            DSHConfig{CLI: "dsh", Profile: "headless"},
+		},
+	}
+
+	for _, harness := range []string{"step-code", "dsh"} {
+		claim := &Claim{Harness: harness, ModelID: "m", IssueNumber: 1}
+		cmd := buildAsyncCommand(cfg, claim, "do the thing")
+		if cmd == nil {
+			t.Fatalf("%s: buildAsyncCommand returned nil", harness)
+		}
+		for _, arg := range cmd.Args {
+			// --task is rejected by both CLIs. --json is the wrong spelling for
+			// step (which takes --mode json). --model is fine for step but not
+			// for dsh, whose profile chooses the model.
+			bad := arg == "--task" ||
+				(arg == "--json" && harness == "step-code") ||
+				(arg == "--model" && harness == "dsh")
+			if bad {
+				t.Fatalf("%s: argument %q is rejected by the real CLI: %v",
+					harness, arg, cmd.Args)
+			}
+		}
+		if cmd.Args[len(cmd.Args)-1] != "do the thing" {
+			t.Fatalf("%s: the task is not the last positional argument: %v",
+				harness, cmd.Args)
+		}
+	}
+}

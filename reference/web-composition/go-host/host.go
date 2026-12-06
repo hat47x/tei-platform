@@ -1,5 +1,11 @@
-// Package webcomposition is an isolated, synthetic HTTP security-boundary reference.
-// It does not provide production authentication, session storage, or CSRF protection.
+// Package webcomposition is an isolated HTTP security-boundary reference.
+// It does not provide production authentication or session storage.
+//
+// It does provide a CSRF boundary (csrf.go): a signed double-submit token
+// bound to the verified principal, which a deployment can plug into
+// Dependencies.VerifyCSRF. That boundary is a mechanism, not a deployment:
+// the key, its distribution, its rotation and serving over HTTPS remain the
+// deployment's responsibility (#5840).
 package webcomposition
 
 import (
@@ -72,10 +78,13 @@ type AuditRecord struct {
 type Dependencies struct {
 	// VerifySession must check authenticity and current validity, not parse an untrusted ID.
 	VerifySession func(*http.Request) (Principal, error)
-	VerifyCSRF    func(*http.Request, Principal) bool
-	Authorize     func(context.Context, Principal, string) (bool, error)
-	Invoke        http.Handler
-	Audit         func(AuditRecord)
+	// VerifyCSRF must reject a request that did not originate from the
+	// authenticated session. CSRFVerifier.VerifyCSRF (csrf.go) is one real
+	// implementation; a deployment may supply its own.
+	VerifyCSRF func(*http.Request, Principal) bool
+	Authorize  func(context.Context, Principal, string) (bool, error)
+	Invoke     http.Handler
+	Audit      func(AuditRecord)
 }
 
 // NewHost creates a single protected Action endpoint. Security steps belong to the

@@ -303,7 +303,7 @@ func main() {
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
 	var adoptionObservedPaths pathList
-	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview")
+	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview. db-introspect: one saved physical schema snapshot JSON to project instead of reading a database")
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
 	adoptionCandidateSetPath := fs.String("candidate-set", "", "adoption-plan -aspect external-evidence: the typed REA CandidateSet/v0 JSON to attach to the observed tables")
@@ -612,9 +612,39 @@ func main() {
 	// db-introspect observes a database directly. Like dbcheck it does not
 	// require a TEI Workspace or a derived World. The optional semantic
 	// projection is a candidate view of physical schema, not accepted meaning.
+	//
+	// It reads either a database (-provider and -dsn) or a SAVED schema
+	// snapshot (-observed). The adoption plan is computed from a saved snapshot,
+	// so the model candidate has to be computable from the same snapshot:
+	// otherwise the plan and the model it points at describe two different
+	// moments of the database. The two inputs are exclusive, so a caller never
+	// wonders which one was read.
 	if command == "db-introspect" {
-		if fs.NArg() != 0 || *providerName == "" || *dbCheckDSNFlag == "" {
-			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn and accepts no positional arguments")
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "db-introspect accepts no positional arguments")
+			os.Exit(2)
+		}
+		observedSnapshot := ""
+		if len(adoptionObservedPaths) > 0 {
+			observedSnapshot = adoptionObservedPaths[0]
+		}
+		switch {
+		case observedSnapshot != "" && (*providerName != "" || *dbCheckDSNFlag != ""):
+			fmt.Fprintln(os.Stderr, "db-introspect reads either -provider and -dsn or -observed, not both")
+			os.Exit(2)
+		case observedSnapshot != "":
+			if len(adoptionObservedPaths) > 1 {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed reads one saved schema snapshot")
+				os.Exit(2)
+			}
+			if err := runDBIntrospectSnapshot(observedSnapshot, os.Stdout,
+				*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case *providerName == "" || *dbCheckDSNFlag == "":
+			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn, or -observed with a saved schema snapshot, and accepts no positional arguments")
 			os.Exit(2)
 		}
 		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout,
@@ -1249,6 +1279,12 @@ func main() {
 	case "external-contract":
 		// Reads a document, so it needs neither a Workspace nor a derived World.
 		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "event-envelope":
+		if err := runEventEnvelopeCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

@@ -92,6 +92,32 @@ func planNowRecordsAcceptCellGap(root string) (bool, error) {
 	return true, nil
 }
 
+// planNowRecordsAcceptCellConnected reports whether plan/NOW.md states that the
+// product path now reaches the one-cell Accept.
+//
+// The guard has two states, and each needs its own wording in the record. A
+// document that says "the product path calls it" while the code has no caller
+// is as misleading as one that says "nothing calls it" while the code has a
+// caller, so this recognises the connected wording separately rather than
+// letting the unreachable wording satisfy both.
+func planNowRecordsAcceptCellConnected(root string) (bool, error) {
+	body, err := os.ReadFile(filepath.Join(root, "plan", "NOW.md"))
+	if err != nil {
+		return false, err
+	}
+	text := string(body)
+	for _, want := range []string{
+		"AcceptRequiredCell",
+		"製品経路から",
+		"接続した",
+	} {
+		if !strings.Contains(text, want) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // The real tree: the gap is real, and NOW records it.
 func TestTheAcceptCellGapAndItsRecordAgree(t *testing.T) {
 	root := filepath.Join("..", "..")
@@ -110,6 +136,18 @@ func TestTheAcceptCellGapAndItsRecordAgree(t *testing.T) {
 	case !unreachable && recorded:
 		t.Fatal("a product path now calls AcceptRequiredCell, but plan/NOW.md still says it is " +
 			"unreachable; update the record instead of leaving a stale gap")
+	case !unreachable:
+		// The product path reaches it, so the record must say so. Checking the
+		// connected wording is what keeps a stale gap from surviving the
+		// change that closed it.
+		connected, err := planNowRecordsAcceptCellConnected(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !connected {
+			t.Fatal("a product path calls AcceptRequiredCell, but plan/NOW.md does not record the " +
+				"connection; a reader would believe the one-cell Accept step is still unreachable")
+		}
 	}
 }
 
