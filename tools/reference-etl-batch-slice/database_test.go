@@ -241,6 +241,110 @@ func TestAnUnreadableDatabaseIsAnErrorNotAnEmptyRead(t *testing.T) {
 	}
 }
 
+// The declared quality gate evaluates the database rows with the same answer it
+// gives the file rows, because both paths run one Read. The expectation is the
+// same 7/0/0 the file path produces: the database is seeded with the same
+// business rows, so a second expectation computed differently would be a second
+// rule.
+func TestTheQualityGateEvaluatesTheDatabaseRowsLikeTheFileRows(t *testing.T) {
+	databasePath := seedOrders(t)
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatalf("load Workspace: %v", err)
+	}
+	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContractSpec().DataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	databaseReading, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite", DSN: databasePath,
+		Query: `SELECT order_id, customer, status, quantity, unit_price, currency FROM orders`,
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatalf("read the database: %v", err)
+	}
+	quality, err := etlbatchslice.Quality(
+		etlbatchslice.NamespaceSourceOf(loaded.World),
+		data,
+		etlbatchslice.RuleIDsOf(etlbatchslice.NamespaceSourceOf(loaded.World), data),
+		databaseReading.Reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate the quality gate: %v", err)
+	}
+	if len(quality.Rules) != 1 {
+		t.Fatalf("rules=%d, want 1", len(quality.Rules))
+	}
+	rule := quality.Rules[0]
+	if rule.Satisfied != 7 || rule.NotSatisfied != 0 || rule.Undecided != 0 {
+		t.Fatalf("satisfied=%d notSatisfied=%d undecided=%d, want 7/0/0",
+			rule.Satisfied, rule.NotSatisfied, rule.Undecided)
+	}
+	if len(quality.Rows) != 7 {
+		t.Fatalf("quality rows=%d, want 7", len(quality.Rows))
+	}
+}
+
+// A zero quantity in the database refuses the declared rule exactly as the file
+// path refuses it: the gate is a property of the rows, not of where the rows
+// came from.
+func TestTheDatabasePathRefusesAZeroQuantityLikeTheFilePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "zero.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE orders (
+		order_id TEXT PRIMARY KEY, customer TEXT, status TEXT,
+		quantity INTEGER, unit_price TEXT, currency TEXT)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO orders (order_id, customer, status, quantity, unit_price, currency)
+		VALUES ('O-7001', 'ACME', 'accepted', 0, '100.000', 'JPY')`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContractSpec().DataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	databaseReading, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "sqlite", DSN: path,
+		Query: `SELECT order_id, customer, status, quantity, unit_price, currency FROM orders`,
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	quality, err := etlbatchslice.Quality(
+		etlbatchslice.NamespaceSourceOf(loaded.World),
+		data,
+		etlbatchslice.RuleIDsOf(etlbatchslice.NamespaceSourceOf(loaded.World), data),
+		databaseReading.Reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate the quality gate: %v", err)
+	}
+	if quality.Rules[0].NotSatisfied != 1 {
+		t.Fatalf("notSatisfied=%d, want 1 for the zero quantity; %+v",
+			quality.Rules[0].NotSatisfied, quality.Rules[0])
+	}
+	var refused bool
+	for _, answer := range quality.Rows {
+		for _, code := range answer.Codes {
+			if code == "quality:etl.order_row.quantity_positive:not-satisfied" {
+				refused = true
+			}
+		}
+	}
+	if !refused {
+		t.Fatalf("no row carries the refusal: %+v", quality.Rows)
+	}
+}
+
 // The read names its query, so two reads with the same rows but different SQL are
 // distinguishable.
 func TestTheQueryIsPartOfTheProvenance(t *testing.T) {
