@@ -11,6 +11,7 @@ Unity・Unreal Engine形のエクスポートと、**実在するGodotゲーム�
 | 2 | 遷移・イベント列・シーン | 合成fixture | `gamedomain/` |
 | 3 | **VS Bear Simulator（Godot 4.7.2）** | **実在プロジェクトの実データ** | `godot/` |
 | 4 | **3エンジン（Unity・Unreal・Godot）の同値** | 同じゲームを各エンジンの綴りで書いたもの | `gamedomain/` |
+| 5 | **執筆ワークフロー（異ジャンル）** | 実在ワークフローの受け渡し記録 | `writing/` |
 
 ## このprobeがすること
 
@@ -65,7 +66,7 @@ go run ./cmd/tei validate -workspace research/tei-game-domain-probe-2026-12/worl
 
 ## 確かめたこと・確かめていないこと
 
-確かめたことは、2つのWorkspaceの`Load`と`validate`（1・2例目は宣言49件・6規則、3例目は宣言39件・2規則）、**81件のGo試験**（うち上流照合3件はチェックアウトがある環境でのみ走る）、規則の例の照合（行集合の例3件を含む）、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、写した実データ4件のSHA-256一致、`go test ./tools/repository-plan-check`です。
+確かめたことは、2つのWorkspaceの`Load`と`validate`（1・2例目は宣言49件・6規則、3例目は宣言39件・2規則）、**87件のGo試験**（うち上流照合3件はチェックアウトがある環境でのみ走る）、規則の例の照合（行集合の例3件を含む）、変異試験（区間の上限を100から50へ変えると、同じ記録の答えが`satisfied`から`not-satisfied`へ変わる）、写した実データ4件のSHA-256一致、`go test ./tools/repository-plan-check`です。
 
 確かめていないことは、**実ゲームプレイの観測**（実エンジンの起動とheadless実行からのデータ取り込みは3例目で実施済み）、性能、エンジン側の規則との一致、C#／Blueprint／GDScript生成です。
 
