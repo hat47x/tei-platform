@@ -66,6 +66,19 @@ export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_shop_catalog_e2e'
 go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' -count=1 -v
 ```
 
+## 注文の確定（shop.order.submit）
+
+客が商品を買う操作を、capability `shop.order.submit` として宣言した。
+
+- 結末は `submitted` と `refused`。効果は `shop.order` の **create**。
+- 明細の数量は正である（`shop.order.quantity_positive`）。
+- 参照実行（`tei view -command -execute`）は、計画が整い、参照executorの確定を
+  報告する。ただし **保存はしない**（`persisted:false`・`persistence:not-applicable`・
+  `durability:none`）。実DBへの書込みは、effect-commit 境界（`internal/security/effectcommit`
+  とそのPostgreSQL参照アダプタ）を通す別の段であり、この例はまだ主張しない。
+- 受入は `cmd/tei/shop_order_submit_test.go` が、宣言から導出される計画（capability・
+  結末・効果・入力の不足）と、参照実行の応答を独立Expectedで照合する。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、

@@ -8,6 +8,7 @@ import (
 
 	"tei/internal/artifact"
 	"tei/internal/ir"
+	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
@@ -38,6 +39,10 @@ type Response struct {
 	Manifest  Manifest
 	Reading   Reading
 	Transform TransformResult
+	// Quality is the declared quality gate's answer for the read rows. It is
+	// present on every run, including partial ones, so the partial result can
+	// be read.
+	Quality QualityResult
 	// Summary is the published summary bytes, or nil when nothing was published.
 	Summary []byte
 }
@@ -67,6 +72,32 @@ func LoadWorld(root string) (ir.World, string, error) {
 	}
 	return loaded.World, loaded.Identity().Manifest.SHA256, nil
 }
+
+// worldNamespaces adapts ir.World to the quality gate's minimal view. It lives
+// beside Run rather than in quality.go so the gate stays testable without a
+// whole World.
+type worldNamespaces struct{ world ir.World }
+
+func (w worldNamespaces) Namespaces() []semantic.Namespace { return w.world.Semantics }
+
+// NamespaceSourceOf exposes the same adapter to tests: the quality gate reads
+// the World through its minimal view, and a test passes the loaded World
+// without constructing one.
+func NamespaceSourceOf(world ir.World) namespaceSource {
+	return worldNamespaces{world: world}
+}
+
+// NamespacesSource adapts already-parsed namespaces to the quality gate's view.
+// It exists so a test can pin the gate's counting with a hand-built namespace
+// instead of a whole Workspace.
+func NamespacesSource(namespaces []semantic.Namespace) namespaceSource {
+	return namespacesSource{namespaces: namespaces}
+}
+
+// namespacesSource is the plain slice form of the gate's minimal view.
+type namespacesSource struct{ namespaces []semantic.Namespace }
+
+func (s namespacesSource) Namespaces() []semantic.Namespace { return s.namespaces }
 
 // Run executes the slice: read, transform, decide the verdict, publish.
 //
@@ -104,12 +135,31 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 	response := Response{Reading: reading}
 
+	// The declared quality gate runs before every early return and before the
+	// verdict: a rule the Workspace declares about this Data is part of what
+	// "complete" means, so a row the gate refused cannot end in a published
+	// summary (N-10's discipline, applied to declared rules). The answer is
+	// carried on every record, including the unavailable and unsupported ones,
+	// so a partial result is readable in one place.
+	qualityRuleIDs := RuleIDsOf(worldNamespaces{world: world}, data)
+	quality, qualityErr := Quality(worldNamespaces{world: world}, data, qualityRuleIDs, reading)
+	if qualityErr != nil {
+		// An unknown rule reference is a configuration refusal, the same
+		// shape as an undeclared currency: the run stops rather than
+		// evaluating fewer rules than declared.
+		return Response{}, fmt.Errorf("evaluate the declared quality rules: %w", qualityErr)
+	}
+	response.Quality = quality
+
 	if reading.Completeness == VPartial && len(reading.Rows) == 0 {
 		// Nothing usable was read. This is unavailable, not an empty complete
 		// input: the two are different claims (N-11).
 		record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 			reading.SourceRevision, rates, ratesVersion, decision, VUnavailable, "the input could not be read to its end",
 			reading.Counts, identity, reading.Unchecked)
+		// No row was evaluated, so the gate's answer is the empty one, with
+		// the same unchecked list: an unavailable read is not a passing gate.
+		record.Quality = quality
 		response.Record = record
 		return response, nil
 	}
@@ -122,6 +172,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 			record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 				reading.SourceRevision, rates, ratesVersion, decision, VPartial, unsupported.Error(), counts, identity,
 				append(append([]string(nil), reading.Unchecked...), "unsupported:"+unsupported.What))
+			record.Quality = quality
 			response.Record = record
 			return response, nil
 		}
@@ -146,6 +197,12 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	case len(reading.Findings) > 0:
 		verdict = VPartial
 		reason = "the input's declared shape did not match the Data"
+	case qualityNotSatisfied(quality) > 0:
+		verdict = VPartial
+		reason = fmt.Sprintf("%d row(s) did not satisfy the declared quality rules", qualityNotSatisfied(quality))
+	case qualityUndecided(quality) > 0:
+		verdict = VPartial
+		reason = fmt.Sprintf("%d row(s) could not be decided against the declared quality rules", qualityUndecided(quality))
 	}
 	unchecked := append([]string(nil), reading.Unchecked...)
 	if request.Workspace != "" && workspaceManifestDigest != "" {
@@ -154,6 +211,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 
 	record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 		reading.SourceRevision, rates, ratesVersion, decision, verdict, reason, transformed.Counts, identity, unchecked)
+	record.Quality = quality
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary
@@ -205,4 +263,26 @@ func ReadInputFile(path string) ([]byte, error) {
 // reads one line.
 func asUnsupported(err error, target **ErrUnsupported) bool {
 	return errors.As(err, target)
+}
+
+// qualityNotSatisfied counts the rows any declared rule refused. One number is
+// reported in the run record's reason instead of one sentence per rule, so a
+// reader that wants the per-rule answer reads the quality result.
+func qualityNotSatisfied(quality QualityResult) int {
+	total := 0
+	for _, rule := range quality.Rules {
+		total += rule.NotSatisfied
+	}
+	return total
+}
+
+// qualityUndecided counts the rows the gate could not decide. Undecided stays
+// beside not-satisfied: the two have different answers to "can this run be
+// repeated" and are never folded into one (N-01).
+func qualityUndecided(quality QualityResult) int {
+	total := 0
+	for _, rule := range quality.Rules {
+		total += rule.Undecided
+	}
+	return total
 }

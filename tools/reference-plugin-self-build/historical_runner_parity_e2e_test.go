@@ -236,9 +236,16 @@ func TestHistoricalProcessPluginRunnerEvidenceParity(t *testing.T) {
 	}
 	const dayStorageLine = "storage date optional"
 	const textStorageLine = "storage varchar optional"
+	// The index on the Relation-owned component column is newer than the pinned
+	// revision too. It has to be removed here as well, or the frozen tree would
+	// carry a declaration this historical runner never saw and the comparison
+	// below would fail for a reason unrelated to the day's storage type.
+	const orderLinesIndexLine = "    index order_lines_order_idx on sales.order.order_id\n"
+	currentWithoutIndex := bytes.Replace(currentPersistence, []byte(orderLinesIndexLine), nil, 1)
 	if !bytes.Contains(currentPersistence, []byte(dayStorageLine)) ||
-		!bytes.Equal(bytes.Replace(currentPersistence, []byte(dayStorageLine), []byte(textStorageLine), 1), oldPersistence) {
-		t.Fatal("the current persistence differs from the pre-day-storage source by more than the day's storage type")
+		!bytes.Contains(currentPersistence, []byte(orderLinesIndexLine)) ||
+		!bytes.Equal(bytes.Replace(currentWithoutIndex, []byte(dayStorageLine), []byte(textStorageLine), 1), oldPersistence) {
+		t.Fatal("the current persistence differs from the pre-day-storage source by more than the day's storage type and the component index")
 	}
 	if err := os.WriteFile(filepath.Join(frozenTree, persistencePath), oldPersistence, 0o644); err != nil {
 		t.Fatalf("restore pinned pre-day-storage persistence in frozen worktree: %v", err)
