@@ -61,6 +61,7 @@ var acceptedCommands = []string{
 	"knowledge-review-disclose",
 	"knowledge-review-handoff",
 	"knowledge-review-plan",
+	"migration-apply",
 	"migration-fingerprint",
 	"model",
 	"normalize-postgres-plan",
@@ -93,6 +94,7 @@ var acceptedCommands = []string{
 	"three-element",
 	"trace",
 	"type-storage",
+	"target",
 	"validate",
 	"version",
 	"view",
@@ -423,6 +425,28 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
 			return out.String()
 		}
+		if command == "target" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose after it
+			// states what the command does not do, because a generation that
+			// wrote files could be mistaken for a deployed application or an
+			// accepted meaning.
+			var args targetCLIArgs
+			writeFlagHelp(&out, targetFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
+			return out.String()
+		}
+		if command == "migration-apply" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose after it
+			// states what the command does not do, because running a plan
+			// changes the database and a reader must not take that change for
+			// an accepted schema.
+			var args migrationApplyArgs
+			writeFlagHelp(&out, migrationApplyFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nreads a migration Definition written by plan-migration, re-observes the\ndatabase named in the plan immediately before running anything, and requires the\nfresh observation-aware rendering to equal the planned statements. A plan made\nagainst a different schema stops before a statement runs.\n\nwithout -apply the command reports what would run and changes nothing. With\n-apply it runs the plan's statements; a statement that fails stops the run and\nthe failure says that the database may have been changed partway.\n\n-confirm must name the database the plan names, so a stale plan cannot change a\ndatabase it was not made for. A plan that drops or narrows something is refused\nunless -allow-destructive is given, because the plan alone does not show whether\nthe current rows survive it.\n\nrunning the statements is not proof that the resulting schema is the one the\ndesign intends.\n")
+			return out.String()
+		}
 		if command == "self-build" {
 			// self-build is dispatched but deliberately absent from the
 			// read-only discovery catalog, so "run `tei commands`" would point
@@ -558,8 +582,8 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
 	"application-api":                   {"application", "out", "workspace"},
-	"application-screen":                {"application", "out", "workspace"},
 	"application-release-compatibility": {"application", "deployment", "state", "version"},
+	"application-screen":                {"application", "out", "workspace"},
 	"artifacts":                         {"application", "check", "out", "verification-output", "workspace"},
 	"consumer-impact":                   {"database", "deployment", "version"},
 	"data-linkage":                      {"application", "out", "workspace"},
@@ -580,12 +604,14 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"deployment-start-recovery":         {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
 	"desired-schema":                    {"database", "format", "provider"},
 	"external-contract":                 {"document", "out"},
+	"external-utilization":              {"document", "out"},
 	"event-envelope":                    {"application", "out", "workspace"},
 	"grants":                            {"application", "grants-out", "workspace"},
 	"index":                             {},
 	"init":                              {},
 	"integration-surface":               {"application", "out", "workspace"},
 	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
+	"migration-apply":                   {"allow-destructive", "apply", "confirm", "dsn", "plan"},
 	"migration-fingerprint":             {"database", "version"},
 	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
 	"observed-index":                    {"analysis", "plan", "schema"},
@@ -597,12 +623,12 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"operation-form":                    {"application", "operation", "out", "workspace"},
 	"operations":                        {"application", "out", "workspace"},
 	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
-	"plan-migration":                    {"actual", "database", "provider", "version"},
+	"plan-migration":                    {"actual", "database", "plan-out", "provider", "version"},
 	"provider-capabilities":             {"out"},
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"business-date", "holidays", "output-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"business-date", "holidays", "lifecycle", "output-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
 	"validate":                          {},

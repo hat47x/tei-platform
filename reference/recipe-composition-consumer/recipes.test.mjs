@@ -23,6 +23,13 @@ const envelope = overrides => {
   return {schemaVersion: "tei.cli.recipes/v0", ok: true, result};
 };
 
+// The scope text the rule writes into every rank basis. A fixture that omits
+// it would fail the consumer's own scope check, so the tests reuse it.
+const rankedBasis = (clears, apps) =>
+  "ranked by coverage: this declaration reaches " + clears + " unreached declaration(s) in " +
+  apps + " application(s). The counts cover every application in this Workspace. " +
+  "The order is how much each declaration reaches in this report, " +
+  "not which work matters first; that is the Owner's judgement";
 const composition = overrides => ({
   application: "app",
   data: "sales.order",
@@ -128,8 +135,8 @@ test("exposes the grouped proposals as the declarations to write", () => {
     ],
     proposals: [
       {kind: "persistence", subject: "customer.customer", where: "master_data",
-        elements: ["customer.customer", "master_data"],
-        clears: ["app/app.reference"], applications: ["app"], detail: "dd"},
+        elements: ["customer.customer", "master_data"], rank: 1,
+        clears: ["app/app.reference"], applications: ["app"], detail: "dd", basis: rankedBasis(1, 1)},
     ],
   }));
   assert.equal(projected.summary.unreached, 2);
@@ -151,8 +158,8 @@ test("one proposal clears entries in several applications", () => {
         next: {kind: "persistence", subject: "shared.thing", where: "db", detail: "d", basis: "b"}},
     ],
     proposals: [
-      {kind: "persistence", subject: "shared.thing", where: "db",
-        clears: ["a/a.ref", "b/b.ref"], applications: ["a", "b"], detail: "d"},
+      {kind: "persistence", subject: "shared.thing", where: "db", rank: 1,
+        clears: ["a/a.ref", "b/b.ref"], applications: ["a", "b"], detail: "d", basis: rankedBasis(2, 2)},
     ],
   }));
   assert.equal(projected.summary.unreached, 2);
@@ -192,10 +199,62 @@ test("refuses a followable entry cleared by two proposals", () => {
         next: {kind: "persistence", subject: "s", where: "db", detail: "d", basis: "b"}},
     ],
     proposals: [
-      {kind: "persistence", subject: "s", where: "db", clears: ["app/app.ref"], applications: ["app"], detail: "d"},
-      {kind: "persistence", subject: "s", where: "db2", clears: ["app/app.ref"], applications: ["app"], detail: "d"},
+      {kind: "persistence", subject: "s", where: "db", rank: 1, clears: ["app/app.ref"], applications: ["app"], detail: "d", basis: rankedBasis(1, 1)},
+      {kind: "persistence", subject: "s", where: "db2", rank: 2, clears: ["app/app.ref"], applications: ["app"], detail: "d", basis: rankedBasis(1, 1)},
     ],
   })), /cleared by 2 proposals/);
+});
+test("refuses ranks that are not 1..n", () => {
+  assert.throws(() => projectRecipes(envelope({
+    proposals: [
+      {kind: "persistence", subject: "s", rank: 2, clears: ["a/a.ref"], applications: ["a"], detail: "d", basis: rankedBasis(1, 1)},
+    ],
+    unreached: [{application: "a", pattern: "a.ref", kind: "reference", reason: "no-persistence", subject: "s",
+      detail: "d", next: {kind: "persistence", subject: "s", where: "", detail: "d", basis: "b"}}],
+  })), /1\.\.n/);
+});
+
+test("refuses a rank order that contradicts the coverage it claims", () => {
+  // rank 1 clears one entry, rank 2 clears two: the wider declaration cannot
+  // come second, so the response's own order lies about its rule.
+  assert.throws(() => projectRecipes(envelope({
+    unreached: [
+      {application: "a", pattern: "a.ref", kind: "reference", reason: "no-persistence", subject: "s",
+        detail: "d", next: {kind: "persistence", subject: "s", where: "db", detail: "d", basis: "b"}},
+      {application: "b", pattern: "b.ref", kind: "reference", reason: "no-persistence", subject: "t",
+        detail: "d", next: {kind: "persistence", subject: "t", where: "db", detail: "d", basis: "b"}},
+    ],
+    proposals: [
+      {kind: "persistence", subject: "s", where: "db", rank: 1, clears: ["a/a.ref"], applications: ["a"], detail: "d", basis: rankedBasis(1, 1)},
+      {kind: "persistence", subject: "t", where: "db", rank: 2, clears: ["b/b.ref", "a/a.ref"], applications: ["a"], detail: "d", basis: rankedBasis(2, 1)},
+    ],
+  })), /contradicts the coverage/);
+});
+
+test("keeps a coverage-ordered response", () => {
+  // rank 1 clears two entries, rank 2 clears one: the order holds.
+  const projected = projectRecipes(envelope({
+    unreached: [
+      {application: "a", pattern: "a.ref", kind: "reference", reason: "no-persistence", subject: "s",
+        detail: "d", next: {kind: "persistence", subject: "s", where: "db", detail: "d", basis: "b"}},
+      {application: "b", pattern: "b.ref", kind: "reference", reason: "no-persistence", subject: "s",
+        detail: "d", next: {kind: "persistence", subject: "s", where: "db", detail: "d", basis: "b"}},
+    ],
+    proposals: [
+      {kind: "persistence", subject: "s", where: "db", rank: 1,
+        clears: ["a/a.ref", "b/b.ref"], applications: ["a", "b"], detail: "d", basis: rankedBasis(2, 2)},
+    ],
+  }));
+  assert.equal(projected.proposals[0].rank, 1);
+  assert.equal(projected.proposals[0].clears.length, 2);
+});
+
+test("refuses a proposal without a basis", () => {
+  // The basis is what tells the reader the rank is a coverage order and not a
+  // business judgement; a response that omits it hides its own rule.
+  assert.throws(() => projectRecipes(envelope({
+    proposals: [{kind: "persistence", subject: "s", rank: 1, clears: ["a/a.ref"], applications: ["a"], detail: "d"}],
+  })), /\.basis/);
 });
 test("refuses a response that is not ok, or carries the wrong envelope schema", () => {
   assert.throws(() => projectRecipes({schemaVersion: "tei.cli.recipes/v0", ok: false}), /not ok/);

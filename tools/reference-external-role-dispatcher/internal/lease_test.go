@@ -451,8 +451,17 @@ func TestEscalateClaimRewritesAnActiveClaim(t *testing.T) {
 	if _, err := store.ClaimIssue(ctx, 77, "implementer", "worker", "dsh", "", 10*time.Minute); err != nil {
 		t.Fatalf("ClaimIssue: %v", err)
 	}
+	// Seed attempt-specific metadata the way RequestPRReview would, so the
+	// handover's reset is actually exercised: with empty fields this test
+	// passes even if the reset is removed.
+	if err := store.UpdatePR(ctx, 77, 42); err != nil {
+		t.Fatalf("UpdatePR: %v", err)
+	}
+	if err := store.UpdateHeadSHA(ctx, 77, "feature-branch"); err != nil {
+		t.Fatalf("UpdateHeadSHA: %v", err)
+	}
 
-	got, err := store.EscalateClaim(ctx, 77, "diagnostician", "doctor", "dsh", 10*time.Minute)
+	got, err := store.EscalateClaim(ctx, 77, "implementer", "worker", "diagnostician", "doctor", "dsh", 10*time.Minute)
 	if err != nil {
 		t.Fatalf("EscalateClaim on an active claim: %v", err)
 	}
@@ -469,13 +478,63 @@ func TestEscalateClaimRewritesAnActiveClaim(t *testing.T) {
 	if after.Role != "diagnostician" {
 		t.Fatalf("stored role = %q, want diagnostician", after.Role)
 	}
+	// The failing worker's PR metadata must not survive onto the
+	// diagnostician's claim: it belongs to the attempt that failed.
+	if after.PRNumber != nil {
+		t.Fatalf("PRNumber = %d on the diagnostician's claim, want cleared", *after.PRNumber)
+	}
+	if after.HeadSHA != "" {
+		t.Fatalf("HeadSHA = %q on the diagnostician's claim, want cleared", after.HeadSHA)
+	}
 
 	// EscalateClaim refuses when nothing is actively claimed: Release the
 	// claim first, then the rewrite must fail instead of resurrecting it.
 	if err := store.Release(ctx, 77); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
-	if _, err := store.EscalateClaim(ctx, 77, "diagnostician", "doctor", "dsh", 10*time.Minute); !errors.Is(err, ErrAlreadyClaimed) {
-		t.Fatalf("EscalateClaim without an active claim: err = %v, want ErrAlreadyClaimed", err)
+	if _, err := store.EscalateClaim(ctx, 77, "implementer", "worker", "diagnostician", "doctor", "dsh", 10*time.Minute); !errors.Is(err, ErrNoActiveClaim) {
+		t.Fatalf("EscalateClaim without an active claim: err = %v, want ErrNoActiveClaim", err)
+	}
+}
+
+// The handover must match the FAILING worker's lease. If that lease was swept
+// and another worker already reclaimed the issue, an escalation that matches by
+// issue alone would overwrite the replacement's lease (found by codex review of
+// the atomic-handover commit). Matching role+model makes this rewrite 0 rows,
+// and the caller sees ErrNoActiveClaim instead of a stolen lease.
+func TestEscalateClaimDoesNotStealAReplacementLease(t *testing.T) {
+	store, _, cleanup := setupLeaseStore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	// The failing worker claimed with a short TTL, its lease expired and was
+	// swept (row deleted as terminal), and a replacement (different model) then
+	// reclaimed the same issue.
+	if _, err := store.ClaimIssue(ctx, 88, "implementer", "worker", "dsh", "", time.Second); err != nil {
+		t.Fatalf("ClaimIssue original: %v", err)
+	}
+	time.Sleep(3 * time.Second)
+	if _, err := store.SweepExpired(ctx); err != nil {
+		t.Fatalf("SweepExpired: %v", err)
+	}
+	if _, err := store.ClaimIssue(ctx, 88, "implementer", "replacement", "dsh", "", 10*time.Minute); err != nil {
+		t.Fatalf("ClaimIssue replacement: %v", err)
+	}
+
+	// The stale escalation targets the ORIGINAL worker's identity.
+	_, err := store.EscalateClaim(ctx, 88, "implementer", "worker", "diagnostician", "doctor", "dsh", 10*time.Minute)
+	if !errors.Is(err, ErrNoActiveClaim) {
+		t.Fatalf("EscalateClaim against a replaced lease: err = %v, want ErrNoActiveClaim", err)
+	}
+	// The replacement's lease is intact.
+	after, err := store.GetClaim(ctx, 88)
+	if err != nil {
+		t.Fatalf("GetClaim: %v", err)
+	}
+	if after.ModelID != "replacement" {
+		t.Fatalf("the replacement's lease was overwritten: model = %q, want replacement", after.ModelID)
+	}
+	if after.State != "working" {
+		t.Fatalf("the replacement's lease state = %q, want working", after.State)
 	}
 }

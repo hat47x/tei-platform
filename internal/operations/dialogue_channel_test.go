@@ -79,7 +79,10 @@ func TestDialogueChannelIsAConsumerOfTheContract(t *testing.T) {
 // read model: the four entry points and the speech channel name the same
 // operation, and the order of the projections does not depend on a map.
 func TestDialogueChannelNamesTheSameThingOnEveryChannel(t *testing.T) {
-	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	// The fixture declares the command pattern the CLI runs the capability
+	// through; a write whose capability no pattern declares is the gap the
+	// command-pattern test fixes.
+	channel, err := BuildDialogueChannel(dialogueBoundCommandWorld(), "app", "app.create.sales.customer")
 	if err != nil {
 		t.Fatalf("build the dialogue channel: %v", err)
 	}
@@ -290,7 +293,9 @@ func dialogueContains(haystack, needle string) bool {
 // attribute local names the slots carry. The read model must name the capability
 // and say so, and must never present the derived operation ID as a CLI command.
 func TestTheCLIProjectionDoesNotPretendTheSlotNamesAreInputNames(t *testing.T) {
-	channel, err := BuildDialogueChannel(contractWorld(), "app", "app.create.sales.customer")
+	// The fixture declares the command pattern the CLI runs the capability
+	// through; a write without it is the gap the command-pattern test fixes.
+	channel, err := BuildDialogueChannel(dialogueBoundCommandWorld(), "app", "app.create.sales.customer")
 	if err != nil {
 		t.Fatalf("build the dialogue channel: %v", err)
 	}

@@ -82,6 +82,7 @@ func PDFWithOptions(document Document, options PDFOptions) ([]byte, error) {
 	sectionPages := layout.body(document, startPage)
 	if options.Book {
 		layout.writeTableOfContents(document, sectionPages, tocPages)
+		layout.writeColophon(document)
 	}
 	return layout.bytes(document)
 }
@@ -180,6 +181,50 @@ func (l *pdfLayout) cover(document Document) {
 		l.text(pdfMargin, l.y, 9, false, false, "semantics "+document.Source.SemanticFingerprint)
 	}
 	l.newPage()
+}
+
+// writeColophon appends the book's colophon: the page that says what the book
+// was made from.
+//
+// A reader who is handed a printed book has no way to open the file it came
+// from, so the colophon repeats the facts a later reader needs to know which
+// revision of the meaning the book was rendered from, and which layout asset
+// and face were used. It is the last page, so it does not disturb the page
+// numbers the contents promised.
+func (l *pdfLayout) writeColophon(document Document) {
+	l.newPage()
+	l.y = l.height * 0.7
+	l.text(pdfMargin, l.y, 12, true, false, "Colophon")
+	l.y -= 20
+	for _, line := range colophonLines(document) {
+		for _, wrapped := range l.wrap(line, l.available(), pdfFontSize) {
+			l.text(pdfMargin, l.y, pdfFontSize, false, false, wrapped)
+			l.y -= pdfLeading
+		}
+	}
+}
+
+// colophonLines lists the facts the colophon carries, in the order a reader
+// asks for them: what it is, which meaning, which layout, which face. A fact
+// the document does not carry is left out rather than filled with a default.
+func colophonLines(document Document) []string {
+	var lines []string
+	lines = append(lines, "report "+document.Source.Pattern)
+	lines = append(lines, "application "+document.Source.Application)
+	if document.Source.SemanticFingerprint != "" {
+		lines = append(lines, "rendered from meaning "+document.Source.SemanticFingerprint)
+	}
+	if template := document.Source.Template; template != nil {
+		line := "layout " + template.Name
+		if template.Fingerprint != "" {
+			line += " " + template.Fingerprint
+		}
+		lines = append(lines, line)
+	}
+	if document.Source.PrintTemplate != "" && document.Source.Template == nil {
+		lines = append(lines, "layout "+document.Source.PrintTemplate+" (declared, no asset)")
+	}
+	return lines
 }
 
 func (l *pdfLayout) tableOfContentsPageCount(document Document) int {

@@ -50,6 +50,15 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	if err != nil {
 		return Result{}, err
 	}
+
+	// A value outside the closed domain its attribute's type declares is a
+	// business refusal. The reference executor refuses it; a route that skipped
+	// it would accept a different set of business values for the same accepted
+	// Application, which the parity principle forbids
+	// (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+	if err := checkValueDomains(e.World, plan); err != nil {
+		return Result{}, err
+	}
 	values, err := postgresAttributeValues(e.World, plan, capability.Effect.Data)
 	if err != nil {
 		return Result{}, err
@@ -58,6 +67,19 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 	change, err := postgresEntityChange(e.World, capability.Effect, values)
 	if err != nil {
 		return Result{}, err
+	}
+
+	// An update must not change an attribute the meaning declares immutable.
+	// The reference executor refuses this (checkImmutableInputs); a route that
+	// skipped it would let the same accepted Application change a different set
+	// of business values depending on which executor ran it, which the parity
+	// principle forbids (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+	// The comparison is against the stored row, read before the save unit is
+	// applied.
+	if capability.Effect.Kind == semantic.DataEffectUpdate {
+		if err := e.Store.CheckImmutableChange(*change); err != nil {
+			return Result{}, err
+		}
 	}
 
 	saver := e.Saver

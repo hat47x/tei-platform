@@ -51,7 +51,7 @@ Generator Sourceを生成する過程（生成AIの呼出し）と、Generator S
 | Build Artifact | Target成果物のsource digestとbinary digest | 選抜receiptのbuild記録。build計画が要る規模では`BuildPlan`（#2831） |
 | Conformance | 契約digest、fixture、候補ごとの全caseの期待値と実際の値 | 選抜receipt |
 
-**注**：既存の`Lineage`の検証は、Goで書かれた生成器をbuildして再実行する。Transform Sourceはこの検証に載らないため、最小実証では`GenerationProvenance`の`promptDigest`へGenerator Sourceのdigestを、`contextDigest`へ入力のdigestを入れ、候補directoryへ両方のbytesを複製した。選抜は両方をdigestで照合する。Sourceを再評価して候補と一致するかどうかは`VerifyTransformCandidate`が確かめる。「prompt」という欄名はTransform Sourceの実態と合っておらず、欄の整理は10章の未解決に残す。
+**注**：既存の`Lineage`の検証は、Goで書かれた生成器をbuildして再実行する。Transform Sourceはこの検証に載らないため、最小実証では`GenerationProvenance`の`promptDigest`へGenerator Sourceのdigestを、`contextDigest`へ入力のdigestを入れ、候補directoryへ両方のbytesを複製した。選抜は同梱したSourceと評価入力を照合し、再評価したTargetのバイトとも一致した候補を独立fixtureで検証する。再評価だけを行う入口は`VerifyTransformCandidate`とする。「prompt」という欄名はTransform Sourceの実態と合っておらず、欄の整理は10章の未解決に残す。
 
 Conformanceが示すのは、「この契約、このfixture、このTarget成果物の組で、全caseが一致した」ことだけである。次のものは示さない。
 
@@ -293,6 +293,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 **複数規則の入力記録（#7139、導入候補）。** 組込み Target は選択した規則が一件の場合も [`tei.codegen.input-record/draft.2`](../../internal/codegen/record/schema/input-record-v2.schema.json) を書く。`rules` は ID 順で、各要素の ID・原文位置・原文ファイルの指紋を、生成に使った同じ `Workspace.Load` から採る。組込み Go Target の発行入口は、入力記録・選択した規則・Trace を照合し、Trace が指す関数と、生成済みファイルおよび呼出し側のコードを検査する。不一致では発行先への書込みを始めない。生成器 Source のバイトを観測できたときに `generator.sourceDigest` を記録する。組込み Target がこのバイトを観測しない経路では欄を省く。
 
 **読み戻しと移行。** 発行済みの `draft.1` と `draft.2` は `internal/codegen/publish` で読み戻せる。Manifest の `input` が記録を参照する場合は、読み戻したファイルのバイトをその指紋と照合する。外部の読み手が `draft.1` のみを受け付ける場合は、新しい出力を使う前に `draft.2` の読取りへ対応する。Reference の `tools/reference-generator-selection` が出す同名ファイルは同ツールのスキーマに従う。実行物と生成器 Source の照合は [#5774](https://github.com/hat47x/tei-platform/issues/5774) に残る。
+
+**利用者向けの発行入口（[#7260](https://github.com/hat47x/tei-platform/pull/7260)）。** `tei target` は、生成した規則と入力記録の指紋、発行物、前回との差分を報告する。`-build` を使うと、発行するGoのパスと指紋をビルド依存記録とも照合する。`-atomic` は一式を準備してからディレクトリを切り替える。切替の途中では同じ出力先が一時的に存在しない場合がある。過去の発行を引き続き参照する利用者には、世代ごとに固定した発行先を使う。読み手が途切れずに同じ世代を参照し続けられる切替の条件は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検収する。
 
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
 

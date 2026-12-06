@@ -66,7 +66,6 @@
 - この判定が**言わない**こと（`authorityLimits`に書いてある）：現在であることは受理でも意味受理でもなく、`stale`は解決ではなく「新しい祖先でマージし直す」こと、同一の指紋は同一の構造内容であって同一の意味ではないこと、**版を記録しないWriterはここでは検出できない**こと（#4558の境界）。
 
 ### 3.2 再照合との対応づけ（2026-12-06 実装）
-
 `documentdraft`の再照合は「記録したDraftの前提が今もRealityか」を答える。三要素分析図のDraftは**二つの指紋**を記録する。
 
 | 指紋 | 見ているもの | 動いたとき |
@@ -81,7 +80,19 @@
 
 **この差を「同じ検査」に読み替えてはいけない。** 提案の `current` は「ファイルが動いていない」ではない（バイトは動いている可能性がある）。再照合の `stale` は「意味が変わった」ではない（構造は変わっていない可能性がある）。この区別は `internal/documentdraft/three_element_currentness_test.go` が固定する（一致する局面と食い違う局面の両方）。
 
-**まだ無いもの**: 再照合の `stale` を受け取り、提案を「新しい祖先でマージし直す」手順へ繋ぐ入口。
+**まだ無いもの**: なし（次節の手順が入口を固定した）。
+
+### 3.3 提案を新しい祖先で作り直す手順（2026-12-06 実装）
+
+stale判定の後の**手順**は、新しい関数を要らない。既存の `MergeModels` と `QualifyMergeProposal` の組合せで閉じる（`internal/threeelement/remerge_scenario_test.go` が固定する）。
+
+1. `merge-currentness` が提案を `stale` と答え、動いた側（`movedSides`）を名指す。
+2. 呼び手は**現在の三文書**（動いた祖先と、actorsが保持している二つの側）で再マージする: `MergeModels(movedBase, ours, theirs)`。
+3. 新しい提案を再判定する: `QualifyMergeProposal(remerged, movedBase, ours, theirs)` → `current`。
+4. **古い提案は古い祖先を指したまま残る。** 手順が古い提案を書き換えることはなく、指紋（`revisions`）で区別できる。監査で「どの祖先に基づく提案だったか」を辿れる。
+
+- **両側が動いても手順は同じ**（各actorが後から仕事を足しただけかもしれないから）。三つの現在の文書で再マージし、再判定する。
+- 競合の形は保たれる: 両側が変えた識別子は再マージ後も競合のまま、`conflicts[].base` は**動いた祖先の値**を載せる。レビュワーは「新しい祖先が何と言っているか」を見る。
 
 ## 4. 共同編集・レビューとの接続点
 
@@ -121,6 +132,17 @@
 
 **まだ無いもの**: この候補案を既存Acceptanceの入力へ写す経路（候補の`baseModelRevision`・`Evidence`・`Delta`との対応づけを含む）。**CLIには2026-12-06に公開済み**: `tei three-element review-resolve -merge <merge.json> -ours <ours.json> -theirs <theirs.json> [-review <review.json> ...]`。
 
+### 4.3 提案の記録台帳（2026-12-06 実装）
+
+§6-3 の「履歴の保存と列挙」のうち、**マージ提案の記録**を実装した（`tools/sharedacceptance/proposal_record.go`）。決定記録（`.tei/decisions`）と同じ形で、`.tei/proposals` に**内容アドレス・create-only**で保存する。
+
+- `RecordProposal(root, proposal, claimStatus, claimedBy, note)` が提案1件を記録し、workspace相対pathを返す。同じ提案を二度記録しても増えない。**版を記録しない提案は拒否する**（後から現在資格を問えないため）。
+- `LoadProposalRecords(root)` が台帳を読む。記録の内容ハッシュがfile名と一致するか検査し、改竄を黙って読まない。
+- **claim（`accepted-claimed`）は申告であって検証された事実ではない。** この台帳は権限を解決しない（#4558が決定記録について unresolved としているのと同じ境界）。読み手は claim を**主張として**読む。
+- 台帳はauthorityではない:消しても受理状態もSourceも変わらない。
+
+**まだ無いもの**: 提案記録を列挙するCLIの出口（`tei three-element` 側ではなく Acceptance 側の出口として設計中）、記録に含めた三文書の現在資格を `merge-currentness` で照合する読み出し経路の接続。
+
 ## 5. まだ無いもの（状態）
 
 - **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
@@ -131,7 +153,8 @@
 ## 6. 次の変更
 
 1. **~~提案の現在資格を CLI に出す~~（2026-12-06 実装）**：`tei three-element merge-currentness -proposal <merge.json> -base <base.json> -ours <ours.json> -theirs <theirs.json>` で、保存した提案が「いまの三文書の上の提案か」を命令なしで判定できる。**残るのは、判定結果を既存のAcceptance／Writer資格へ繋ぐ入口**（書込み権限そのものは別問題）。
-2. マージ結果と集約結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。**2026-12-06: 接続は `internal/documentdraft/three_element_currentness_test.go` として実装（§3.2）。** 注意: `documentdraft`の再照合は構造指紋（`modelFingerprint`）とSourceバイト指紋（`sourceFingerprint`）を見る別物なので、三要素モデル側の指紋と対応づけるときも、単純に「同じ版」と読まない。**残るのは、再照合の stale を受け取って提案を新しい祖先でマージし直す手順**。
-3. 変更履歴の**保存と列挙**を、既存のSource Index・`documentdraft`の再照合と重複しない一経路として設計する。受理された版だけを履歴にする境界を独立Expectedで固定する。
+2. マージ結果と集約結果を`documentdraft`の再照合と接続し、`merged`を使う前に「この提案が基づいた版」の現在性を確認する合成試験を書く（#4558の現在資格と組にする）。**2026-12-06: 接続は `internal/documentdraft/three_element_currentness_test.go` として実装（§3.2）。** 注意: `documentdraft`の再照合は構造指紋（`modelFingerprint`）とSourceバイト指紋（`sourceFingerprint`）を見る別物なので、三要素モデル側の指紋と対応づけるときも、単純に「同じ版」と読まない。**残るのは、再照合の stale を受け取って提案を新しい祖先でマージし直す手順。**
+   **2026-12-06（追加）: その手順は `internal/threeelement/remerge_scenario_test.go` が固定した（§3.3）。** 新しい関数は要らない——手順は「stale判定を受け取ったら、動いた祖先で再マージし、新しい提案を再判定する」であり、既存の `MergeModels`・`QualifyMergeProposal` の組合せで閉じる。古い提案は古い祖先を指したまま残る（指紋で区別できる）。
+3. 変更履歴の**保存と列挙**を、既存のSource Index・`documentdraft`の再照合と重複しない一経路として設計する。受理された版だけを履歴にする境界を独立Expectedで固定する。**2026-12-06（部分実装）: マージ提案の記録台帳は `tools/sharedacceptance/proposal_record.go` として実装（§4.3）。** 残るのは台帳を読む出口と、`merge-currentness` との照合経路。
 4. レビューの**権限**（誰がどのロールで答えられるか）と、**集約結果を既存Acceptanceの入力へ写す**経路を設計する。`ReviewPacket`に新しい欄を足すのではなく、既存の受理の入口へ寄せる。**2026-12-06: 集約を候補案へ書く部分は `threeelement.ResolveReviews` として実装（§4.2）。** 残るのは (a) 誰がどのロールで答えられるか（権限の語彙は Owner 判断）、(b) その候補案を既存Acceptanceの`baseModelRevision`・`Evidence`・`Delta`へ対応づける経路、(c) CLI への公開。
 5. **並行する書き込み**の側（[#4558](https://github.com/hat47x/tei-platform/issues/4558)の現在資格、`source_accept_lock.go`の協調ロック）と上の三つを、一つの合成試験で結ぶ（**2026-12-06: `tools/sharedacceptance/parallel_editing_test.go` で結んだ。§4.1**）。統合・レビューだけが揃っても、書き込みの競合を拒否できなければ「並行編集に対応した」とは言えない。**残るのは、意味側の判定を既存Acceptance／Writer資格の入口へ繋ぐ経路**（適用そのものは別Issue）。

@@ -1535,16 +1535,16 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
-### 34.7 `authorityLimits` が投影ごとに言うこと（8投影・38件）
+### 34.7 `authorityLimits` が投影ごとに言うこと（9投影・44件）
 
 各投影の `result.authorityLimits` は、**その応答を何に使ってはいけないか**を
 散文で並べる。Consumer はこれを読んで判断を保留するので、**値が実装と食い違うと
 保留の判断そのものが誤る**。**この一覧が正本**であり
 `TestAuthorityLimitsInventoryMatchesTheRuntime` が実際の応答と突き合わせる。
 
-**合計38件**（`validate` 4・`crud-gaps` 3・`obligations` 5・`impact` 6・`diff` 3・`merge` 6・`history` 5・`merge-currentness` 6）。
+**合計44件**（`validate` 4・`crud-gaps` 3・`obligations` 5・`impact` 6・`diff` 3・`merge` 6・`history` 5・`merge-currentness` 6・`review-resolve` 6）。
 **`this-projection-does-not-assert-owner-acceptance` は4投影で共通**なので、
-重複を除いた異なり値は23件。
+重複を除いた異なり値は42件。
 
 - **`validate`**（4件）: `self-description-is-a-read-only-projection-of-the-implementation`・`declaring-an-element-does-not-authorize-a-write`・`this-model-does-not-assert-owner-acceptance`・`read-only-describes-the-model-and-the-non-output-paths-the-rea-subcommands-write-only-when-output-is-given`
 - **`crud-gaps`**（3件）: `gaps-are-derived-from-declared-cross-references-only`・`a-covered-cell-is-not-proof-of-implementation`・`this-projection-does-not-assert-owner-acceptance`
@@ -1554,6 +1554,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **`merge`**（6件）: `merge-produces-a-proposal-not-a-source-write`・`merge-does-not-accept-owner-meaning`・`conflicted-identities-are-omitted-not-resolved`・`clean-merge-is-not-semantic-equivalence`・`merge-compares-one-common-ancestor-not-a-history`・`merged-fingerprint-identifies-the-proposal-not-authority`
 - **`history`**（5件）: `history-records-the-snapshots-it-is-given`・`history-does-not-decide-which-snapshots-were-accepted`・`history-does-not-accept-owner-meaning`・`fingerprint-equality-is-not-an-empty-history`・`history-is-read-only-and-writes-no-source`
 - **`merge-currentness`**（6件）: `currentness-compares-versions-not-meaning`・`a-current-proposal-is-not-owner-accepted-meaning`・`a-stale-proposal-must-be-merged-again-not-patched`・`equal-fingerprints-are-equal-structural-content-not-equal-meaning`・`currentness-does-not-detect-a-writer-that-recorded-no-version`・`currentness-is-read-only-and-writes-no-source`
+- **`review-resolve`**（6件）: `resolution-applies-unanimous-reviews-only`・`a-resolved-model-is-a-proposal-not-a-source-write`・`resolution-does-not-accept-owner-meaning`・`an-ambiguous-declaration-is-not-applied`・`an-unresolved-identity-is-absent-from-the-resolved-model`・`resolution-is-read-only-and-writes-no-source`
 
 > **値を足す・変えるときは、この一覧と検査を同時に更新する。** 散文の文字列は
 > Consumer がそのまま表示し得るので、**「何を言わないか」を実装より弱く書くと、
@@ -1578,7 +1579,7 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 | --- | --- | --- |
 | Data | 53 | モデル文書の型（`ThreeElementModel`・`DataElement`・`DataAttribute`・`DataRelation`・`FunctionElement`・`FunctionOperation`・`BusinessElement`・`BusinessActivity`・`CrossReference`・`CRUDDefinition`・`Diagnostic`・`ValidationReport`・`CRUDTable`・`DiffResult`・`AttemptEvidence`・`CandidateSet`）と、**サブコマンドの出力型**（`CRUDSnapshotProjection`・`CRUDCellInspection`・`CRUDFactOccurrence`・`CRUDCellOrigin`・`BusinessFunctionCrossReference`・`FunctionDataCrossReference`・`BusinessDataCrossReference`・`DataDataCrossReference`・`ImpactAnalysis`/`ModelChangeImpact`・**`CRUDGapProjection`/`CRUDGap`**・**`ObligationReport`/`Obligation`**・**`History`/`HistoryRevision`/`HistoryEvent`/`HistoryAmbiguity`**・**`ClaimReport`/`EditScope`/`Claim`/`ClaimConflict`**・**`MergeResult`/`MergeConflict`/`MergeResolution`**・**`MergeProposalRevision`**・**`MergeProposalCurrentness`**・**`ReviewResolution`/`AppliedReview`/`UnresolvedReview`**・**`ReviewAggregation`/`IdentityReview`/`MergeReview`/`ReviewDecision`/`ExtraDecision`**）と、**応答に入れ子で現れる型**（`DiffEntry`・`AmbiguousIdentity`・`NotCoveredReason`・`DiffInputProblem`）。**53件すべてが実在する Go 型と JSON 欄に対応**し、属性の `type` は実装の JSON 型（`text`/`number`/`boolean`/`date`/`list`/`identifier`/`decimal`/`object` の8値、`dataAttributeTypeList`）に合わせた |
 | Function | 18 | **CLI のサブコマンド表そのもの**（`validate`・`crud`・`crud-snapshot`・`crud-gaps`・`crud-cell`・`cross-reference`・`diff`・`merge`・`merge-currentness`・`review-aggregate`・`review-resolve`・`claims`・`rea-intake`・`rea-candidates`・`rea-compare`・`impact`・`obligations`・`history`）。内部関数は入れない（§33.4-3 の「実際に実証した一経路」） |
-| Business | 3 | モデル著者・独立Expected保持者・Owner。人の判断は `manual: true` の活動とし、Function に対応させない |
+| Business | 3 | `modelAuthor`（モデル著者）・`independentExpectedHolder`（独立Expected保持者）・`owner`（Owner）。人の判断は `manual: true` の活動とし、Function に対応させない |
 
 実測（`origin/main` `9650409db3` へ統合した木。`merge` の提案が依拠した三版を記録する `MergeProposalRevision`、その現在資格を答える `merge-currentness`、合意したレビューを候補案へ書く `review-resolve` を追加した木）: `validate` は **ok / errorCount 0 / warningCount 0**、`unusedData` と `unreferencedFunctions` は空、図は **74 nodes / 21 edges（DataRelation 11 + CrossReference 10）/ 11 cruds**、モデル指紋 `sha256:187ca1195040a1cabb3dcd3c4b034825d2dbed296c14a8af5aef31bc85fcc78f`。
 

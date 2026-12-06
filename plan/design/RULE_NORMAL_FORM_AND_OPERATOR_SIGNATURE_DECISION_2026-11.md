@@ -1325,14 +1325,39 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 た。**この suite は DSN が無ければ SKIP して終了コード0になる**ので、DSNが空なら
 落とすことを先に確かめている。
 
+**`partial` のときの4つの ∃ を、number 型で実DBの行から確かめた（2026年12月6日）**：
+`cmd/tei/number_duals_partial_real_db_test.go` が、§18.8 と同じ四つの ∃
+（`some-zero`・`some-below`・`some-above`・`some-outside`）を、**`covers` 宣言を外した
+Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読み、**coverage が
+`partial` に下がる**（製品が約束する唯一の partial の作り方である）。
+
+期待は Seed から手で決めた：
+
+| 受注 | amounts | `some-zero` | `some-below` | `some-above` | `some-outside` |
+| --- | --- | --- | --- | --- | --- |
+| 1090 | 10, 0, 20 | satisfied | satisfied | satisfied | satisfied |
+| 1091 | 10, 20 | undecided（relation-partially-read） | undecided（同） | satisfied | satisfied |
+
+**証人が見えた4問は partial でも決まり、証人が見えなかった2問は partial では決まらない。**
+これが §15.2 の表を ∃ 側から実DBで固定したものである。**試験が効くことを変異で確かめた**：
+受注1090の `some-zero` の期待を undecided へ変えると落ちる（証人が見えた partial の読みは
+成立に決まるからである）。
+
+**CI への登録**：`tei-postgres-unrun-suites-ci.yml` の4か所（`paths:`・整形・実行・
+`required=`）へ足した。**この検査は、DSN-gated の試験がどの workflow にも `-run` で
+名指されていないと落ちる**（`TestDSNGatedTestsAreNamedByAWorkflow`）——登録前に
+実際に落ちて、登録後に PASS した。
+
 **確かめていないこと**：
-- **`partial` のときの4つの ∃ は、実DBの行の**宣言**ごとにはまだ確かめていない。** 上の
-  試験は `partial` の経路を実DBの行で通すが、宣言は一個の演算子（`some_above_limit`）
-  についてのものである。**6型すべての ∃ の宣言が `partial` で同じ答えを返すことは
-  確かめていない**——同じ評価経路を通るので同じはずだが、型ごとの宣言が同じ形を
-  持つことは検査していない。
+- **`partial` のときの ∃ は、`number` の四つだけで確かめている。** 残る5型
+  （`day`・`text`・`truth`・`any`・`presence`）の ∃ の宣言が `partial` で同じ答えを
+  返すことは、同じ評価経路を通るので同じはずだが、**実DBの行で確かめていない**。
 - `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
-- 量化の項以外の初期ターゲット（制約充足の `required-if` 物理強制、関係代数の連言・選言、形式検証の規則グラフ検査）は未着手である。
+- 量化の項以外の初期ターゲット（形式検証の規則グラフ検査）は未着手である。
+  （`required-if` の物理強制は既に実装済みである——
+  `internal/validation` の `PlanRulePhysicalEnforcement` と
+  `rule_constraint_plan_required_if_test.go`。関係代数の連言・選言は §18.9 が
+  意味の判断を先送りした。）
 
 ### 18.9 2026年12月6日：規則の連言・選言を DSL に書くという判断を先送りする理由
 
