@@ -63,6 +63,11 @@ type Source struct {
 	// PrintTemplate is the template the Pattern declared, when it declared one.
 	// It is carried, not applied: this package has no template engine.
 	PrintTemplate string `json:"printTemplate,omitempty"`
+	// Template is the asset the declared template resolved to, when it
+	// resolved. It carries the asset's path and the fingerprint of its bytes,
+	// so a report issued from one version of a layout can be told apart from a
+	// report issued from another that carries the same name.
+	Template *TemplateAsset `json:"template,omitempty"`
 }
 
 // Section is one block of the document in reading order.
