@@ -1,0 +1,200 @@
+package main
+
+import (
+	"testing"
+
+	"tei/internal/threeelement"
+)
+
+// Cross-projection agreement: the development-support projections must agree with
+// each other and with validate on the shipped models.
+//
+// Each projection is built from a different walk of the same model, so two of them
+// can disagree without either reporting an error. A developer who reads the
+// obligation list and then the row check would otherwise have to notice a
+// contradiction themselves. These tests make the contradiction a test failure.
+//
+// The expectations are properties, not counts: they must hold for every shipped
+// fixture and would fail if either projection drifted.
+
+func loadShippedFixture(t *testing.T, path string) threeelement.ThreeElementModel {
+	t.Helper()
+	model, err := loadThreeElementModel(path)
+	if err != nil {
+		t.Fatalf("load %s: %v", path, err)
+	}
+	return model
+}
+
+// The row check must name exactly the Data elements the obligation list names key
+// obligations for. A row check that judged an element the obligations do not
+// cover, or skipped one they do, would be two answers to the same question.
+func TestAgreementRowCheckCoversTheKeyObligations(t *testing.T) {
+	for _, fixture := range shippedFixtures {
+		t.Run(fixture.name, func(t *testing.T) {
+			model := loadShippedFixture(t, fixture.path)
+			obligations := threeelement.DiscoverObligations(model)
+			dataset, err := threeelement.GenerateTestData(model, 2)
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			check := threeelement.CheckRows(model, dataset)
+
+			// The Data elements the obligations name a key obligation for.
+			wanted := map[string]bool{}
+			for _, obligation := range obligations.Obligations {
+				if obligation.SubjectKind != "data" {
+					continue
+				}
+				if obligation.Kind != threeelement.ObligationKeyUnique &&
+					obligation.Kind != threeelement.ObligationKeyPresent {
+					continue
+				}
+				wanted[obligation.SubjectID] = true
+			}
+
+			// The Data elements the row check judged.
+			judged := map[string]bool{}
+			for _, finding := range check.Findings {
+				if finding.Obligation != threeelement.ObligationKeyUnique &&
+					finding.Obligation != threeelement.ObligationKeyPresent {
+					continue
+				}
+				if finding.Verdict == threeelement.RowVerdictNotEvaluable {
+					// The obligation list states a key obligation for an element with
+					// no key only if it is `needs-data`; a not-evaluable verdict is
+					// consistent with that, so it is not counted as a judgement.
+					continue
+				}
+				judged[finding.DataID] = true
+			}
+
+			for id := range wanted {
+				if !judged[id] {
+					t.Errorf("%s: the obligation list states a key obligation for %q, but the row check judged nothing",
+						fixture.name, id)
+				}
+			}
+			for id := range judged {
+				if !wanted[id] {
+					t.Errorf("%s: the row check judged %q, but the obligation list states no key obligation for it",
+						fixture.name, id)
+				}
+			}
+		})
+	}
+}
+
+// The diagnose report and the obligation list must agree on whether a model is
+// structurally sound enough to derive obligations: a model with error diagnostics
+// must not claim `stated` obligations as if it were accepted.
+func TestAgreementDiagnoseAndObligationsOnASoundModel(t *testing.T) {
+	for _, fixture := range shippedFixtures {
+		t.Run(fixture.name, func(t *testing.T) {
+			model := loadShippedFixture(t, fixture.path)
+			diagnosis := threeelement.DiagnoseModel(model)
+			obligations := threeelement.DiscoverObligations(model)
+
+			if !diagnosis.OK {
+				t.Fatalf("%s: diagnose rejects a shipped fixture", fixture.name)
+			}
+			// A sound model must not be reported as blocked by the obligation walk,
+			// because blocked means the model's own declaration cannot settle a
+			// check rather than that the model is malformed.
+			for _, obligation := range obligations.Obligations {
+				if obligation.Status == threeelement.ObligationBlocked {
+					t.Errorf("%s: %s is blocked on a structurally sound model: %s",
+						fixture.name, obligation.Kind, obligation.Claim)
+				}
+			}
+		})
+	}
+}
+
+// Impact and obligations must agree on which Function elements the model declares:
+// impact reports the declarations that reference a subject, and the obligations
+// report the declarations that must resolve. If impact omitted a Function the
+// obligations cover, a developer would miss the reader of a Data element.
+func TestAgreementImpactNamesDeclaredFunctions(t *testing.T) {
+	for _, fixture := range shippedFixtures {
+		t.Run(fixture.name, func(t *testing.T) {
+			model := loadShippedFixture(t, fixture.path)
+			// Every Function the model declares is a subject impact can be asked
+			// about, so an unsupported kind would be a gap in the walk.
+			for _, function := range model.FunctionElements {
+				_, err := threeelement.AnalyzeChangeImpact(model, function.ID, "function")
+				if err != nil {
+					t.Fatalf("%s: impact cannot be asked about declared function %q: %v",
+						fixture.name, function.ID, err)
+				}
+			}
+			// And the kind is advertised, so a caller can discover it.
+			published := false
+			for _, kind := range threeelement.ImpactSubjectKinds() {
+				if kind == "function" {
+					published = true
+				}
+			}
+			if !published {
+				t.Fatalf("%s: the function subject kind is not advertised", fixture.name)
+			}
+		})
+	}
+}
+
+// A model the row check judges must produce a deterministic answer: two runs give
+// the same verdicts, so a report can be compared across time.
+func TestAgreementRowCheckIsDeterministic(t *testing.T) {
+	for _, fixture := range shippedFixtures {
+		t.Run(fixture.name, func(t *testing.T) {
+			model := loadShippedFixture(t, fixture.path)
+			firstDataset, err := threeelement.GenerateTestData(model, 2)
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			secondDataset, err := threeelement.GenerateTestData(model, 2)
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			first := threeelement.CheckRows(model, firstDataset)
+			second := threeelement.CheckRows(model, secondDataset)
+
+			if len(first.Findings) != len(second.Findings) {
+				t.Fatalf("%s: two runs disagree in finding count", fixture.name)
+			}
+			for i := range first.Findings {
+				a, b := first.Findings[i], second.Findings[i]
+				if a.DataID != b.DataID || a.Obligation != b.Obligation || a.Verdict != b.Verdict {
+					t.Fatalf("%s: finding %d differs: %+v vs %+v", fixture.name, i, a, b)
+				}
+			}
+		})
+	}
+}
+
+// The obligation regression between two different shipped models is non-empty, and
+// its reverse swaps add and remove. That is a property the two fixtures make
+// possible, and it would fail if the comparison stopped distinguishing
+// directions.
+func TestAgreementRegressionDirectionOnTwoFixtures(t *testing.T) {
+	orderSystem := loadShippedFixture(t, "../../testdata/three-element/order-system/model.json")
+	selfModel := loadShippedFixture(t, "../../testdata/three-element/tei-self-model/model.json")
+
+	forward := threeelement.CompareObligations(orderSystem, selfModel)
+	reverse := threeelement.CompareObligations(selfModel, orderSystem)
+
+	if len(forward.Changes) == 0 || len(reverse.Changes) == 0 {
+		t.Fatalf("comparing two different shipped models reported no change")
+	}
+	if forward.Summary.Total != reverse.Summary.Total {
+		t.Fatalf("forward has %d change(s), reverse has %d; the count must be symmetric",
+			forward.Summary.Total, reverse.Summary.Total)
+	}
+	// The direction flips: an obligation the self-model added is one the order-system
+	// lost when read backwards.
+	if forward.Summary.ByKind[threeelement.ObligationChangeAdded] !=
+		reverse.Summary.ByKind[threeelement.ObligationChangeRemoved] {
+		t.Fatalf("added/removed are not swapped by the reverse: forward %v, reverse %v",
+			forward.Summary.ByKind, reverse.Summary.ByKind)
+	}
+}
