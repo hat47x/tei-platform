@@ -2,8 +2,6 @@ package threeelement
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -231,23 +229,6 @@ func TestModelAwareLoaderRefusesAnUnrelatedDocument(t *testing.T) {
 	}
 	if len(dataset.Rows) != 1 {
 		t.Fatalf("rows = %d, want 1", len(dataset.Rows))
-	}
-}
-
-// LoadRowSetFlat reads a flat table from a path.
-func TestLoadRowSetFlatFromAFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "rows.json")
-	raw := `{"customer": [{"customerId": "c-1"}]}`
-	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	dataset, err := LoadRowSetFlat(path)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	if len(dataset.Rows) != 1 || dataset.Rows[0].DataID != "customer" {
-		t.Fatalf("rows = %+v", dataset.Rows)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 )
 
@@ -132,22 +131,6 @@ func flatValue(cell any) string {
 		}
 		return string(encoded)
 	}
-}
-
-// LoadRowSetFlat reads a flat row table from a path.
-func LoadRowSetFlat(path string) (GeneratedDataset, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return GeneratedDataset{}, fmt.Errorf("read row set: %w", err)
-	}
-	dataset, ok, err := decodeFlatRowSets(raw)
-	if err != nil {
-		return GeneratedDataset{}, fmt.Errorf("decode flat row set %s: %w", path, err)
-	}
-	if !ok {
-		return GeneratedDataset{}, fmt.Errorf("decode flat row set %s: the document is not a flat row table", path)
-	}
-	return dataset, nil
 }
 
 // readFlatTableKeys returns the top-level keys of a flat row table.
