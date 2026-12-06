@@ -318,6 +318,7 @@ func ownFlagSetHelpCommands() map[string]bool {
 		"knowledge-review-plan":                  true, // catalogued
 		"messages":                               true, // catalogued
 		"target":                                 true, // targetFlagSet
+		"migration-apply":                        true, // migrationApplyFlagSet
 		"model":                                  true, // model * subcommands parse their own FlagSets
 		"okf-bundle":                             true, // catalogued
 		"operations-timeline":                    true, // operationsTimelineFlagSet
