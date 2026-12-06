@@ -156,6 +156,11 @@ type CapabilityRequirement struct {
 	// Kind and ID name the capability that must be provided.
 	Kind CapabilityKind
 	ID   core.CanonicalID
+	// Optional marks a need the package can run without. An unsatisfied optional
+	// dependency is not an error and does not stop the resolution; it only means
+	// the package gains less in that environment. The flag changes what the
+	// resolver does with the requirement, not how it reads the requirement.
+	Optional bool
 }
 
 // Key returns the "kind id" form used to name a capability requirement.
