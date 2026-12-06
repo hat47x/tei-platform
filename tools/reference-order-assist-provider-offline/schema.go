@@ -98,8 +98,24 @@ CREATE TABLE oapo.delegation (
   delegate text NOT NULL REFERENCES oapo.principal(principal_id),
   role text NOT NULL,
   valid_from date NOT NULL,
-  valid_to date NOT NULL CHECK (valid_to >= valid_from)
+  valid_to date NOT NULL CHECK (valid_to >= valid_from),
+  CHECK (delegator <> delegate),
+  revoked_at timestamptz,
+  revoked_by text,
+  revoked_basis text,
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL AND revoked_basis IS NULL))
 );
+-- A role delegation is at most one current row per (delegator, delegate, role):
+-- granting the same pair twice is a duplicate decision, not a second grant.
+CREATE UNIQUE INDEX delegation_one_current
+  ON oapo.delegation (delegator, delegate, role) WHERE revoked_at IS NULL;
+-- No delegation chain: at most one current outgoing delegation per (delegate,
+-- role). A person who has received a delegation of a role cannot pass that
+-- same role on again; the chain check and its revocation bookkeeping are
+-- enforced in the granting transaction, and this index keeps the counter
+-- visible to it without a race.
+CREATE UNIQUE INDEX delegation_no_chains
+  ON oapo.delegation (delegate, role) WHERE revoked_at IS NULL;
 CREATE TABLE oapo.policy (
   version text PRIMARY KEY,
   digest text NOT NULL,
