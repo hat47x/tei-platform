@@ -13,7 +13,7 @@ import (
 // history says, and whether an old consumer survives the schema change. The
 // expectations here are written from the second question.
 
-func writeJSONFile(t *testing.T, dir, name string, value any) string {
+func writeReconcileJSONFile(t *testing.T, dir, name string, value any) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
 	raw, err := json.Marshal(value)
@@ -161,11 +161,11 @@ func reconcileCommandWithObservation(t *testing.T, binary, dir string, actual, h
 		"-workspace", filepath.Join("..", "..", "reference", "workspace"),
 		"-database", "sales_core",
 		"-provider", "postgres",
-		"-actual", writeJSONFile(t, dir, "actual.json", actual),
-		"-history", writeJSONFile(t, dir, "history.json", history),
+		"-actual", writeReconcileJSONFile(t, dir, "actual.json", actual),
+		"-history", writeReconcileJSONFile(t, dir, "history.json", history),
 	}
 	if observation != nil {
-		args = append(args, "-observation", writeJSONFile(t, dir, "observation.json", observation))
+		args = append(args, "-observation", writeReconcileJSONFile(t, dir, "observation.json", observation))
 	}
 	return exec.Command(binary, args...)
 }
