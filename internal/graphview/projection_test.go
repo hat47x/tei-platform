@@ -58,6 +58,49 @@ func lossCodes(projection graphview.Projection) []graphview.LossCode {
 	return out
 }
 
+// A composed graph can carry one line whose evidence records several
+// declarations. The projection surfaces that count so a consumer can see the
+// line is a composite before anyone edits it.
+func TestProjectionCarriesTheDeclarationCountOfACompositeLine(t *testing.T) {
+	graph := modelref.Graph{
+		Schema: "tei.modelref.v0",
+		Nodes: []modelref.Node{
+			{Key: viewKey("a")},
+			{Key: viewKey("b")},
+			{Key: viewKey("c")},
+		},
+		Edges: []modelref.Edge{
+			{From: viewKey("a"), To: viewRef("b"), Relation: "reads", Evidence: []modelref.Evidence{
+				{Authority: "source-observation", Context: "first declaration"},
+				{Authority: "source-observation", Context: "second declaration"},
+			}},
+			{From: viewKey("b"), To: viewRef("c"), Relation: "reads"},
+		},
+	}
+	projected, err := graphview.Project(graphview.Request{Figure: graphview.FigureNetwork, Graph: graph})
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	if len(projected.Edges) != 2 {
+		t.Fatalf("edges = %d, want 2", len(projected.Edges))
+	}
+	// A line without evidence does not claim a count, and the composite line
+	// names its two declarations. The count is not evidence itself: it says
+	// how many entries the edge carried, and nothing about acceptance.
+	for _, edge := range projected.Edges {
+		switch edge.ID {
+		case "edge-0":
+			if edge.DeclarationCount != 2 {
+				t.Fatalf("composite edge declarationCount = %d, want 2", edge.DeclarationCount)
+			}
+		default:
+			if edge.DeclarationCount != 0 {
+				t.Fatalf("plain edge %s declarationCount = %d, want 0", edge.ID, edge.DeclarationCount)
+			}
+		}
+	}
+}
+
 func TestProjectionKeepsQualifiedKeysAndDerivesSurfaceIDs(t *testing.T) {
 	projection, err := graphview.Project(projectviewRequest(graphview.FigureNetwork, viewGraph()))
 	if err != nil {

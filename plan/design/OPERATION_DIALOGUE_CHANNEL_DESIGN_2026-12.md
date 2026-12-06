@@ -481,6 +481,18 @@ roster アプリケーションは command pattern を1件も宣言していな�
 1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。**要求・応答のスキーマは`tei operation-api`（`tei.operations.operation-api/v0`）が同じ契約から導出しており、`http-api`の理由文はそこを指す。** スキーマが導出済みであることと、routeが決まっていることを混同しない。
 2. **発話テンプレートの多言語化**。現在は日本語の固定文。`std.message`のメッセージIDへ移すか、入口側の翻訳に委ねるかは未決。
 3. **実音声・実NLUの接合**。どのASR/TTS/NLUを前提にするかを決めていない。決めるまでは、この文書の`voice`対応は「発話で渡せるか」の判定に留まる。
+
+   **音声チャネル向けの対話を参照CLIで確認した（2026-12-06）。** リポジトリのルートから次のコマンドを実行すると、`roster` の登録操作について、入力値と契約から導出した結果文が表示される。
+
+   ```console
+   $ go run ./tools/reference-dialogue-ui -workspace reference/model-driven-pattern/workspace \
+       -application roster -channel voice -say "school.student を登録" \
+       -answer "student_id=S9,class_id=C1,full_name=Ada,score=80,status=active" -report created
+     cli: tei view -input class_id=C1 -input full_name=Ada -input score=80 -input status=active -input student_id=S9
+     報告: created (Student)
+   ```
+
+   句の照合、スロットの質問、値の束縛、実行に渡す入力、結果文は操作契約から導出する（§10）。この例では `-report created` で結果を与えている。実際の登録、DBへの保存、ASR/TTS/NLUとの接続は引き続き検証対象である。
 4. **入口間の同値性の受入**。ADR-0048 §5のT01〜T13を、この対話チャネルに対してどう適用するかは、実HTTP Adapterと実音声入口ができてから決める。
 
 ## 12. 既存設計との関係

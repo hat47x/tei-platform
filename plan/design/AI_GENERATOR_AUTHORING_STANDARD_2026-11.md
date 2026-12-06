@@ -294,6 +294,8 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **読み戻しと移行。** 発行済みの `draft.1` と `draft.2` は `internal/codegen/publish` で読み戻せる。Manifest の `input` が記録を参照する場合は、読み戻したファイルのバイトをその指紋と照合する。外部の読み手が `draft.1` のみを受け付ける場合は、新しい出力を使う前に `draft.2` の読取りへ対応する。Reference の `tools/reference-generator-selection` が出す同名ファイルは同ツールのスキーマに従う。実行物と生成器 Source の照合は [#5774](https://github.com/hat47x/tei-platform/issues/5774) に残る。
 
+**利用者向けの発行入口（[#7260](https://github.com/hat47x/tei-platform/pull/7260)）。** `tei target` は、生成した規則と入力記録の指紋、発行物、前回との差分を報告する。`-build` を使うと、発行するGoのパスと指紋をビルド依存記録とも照合する。`-atomic` は一式を準備してからディレクトリを切り替える。切替の途中では同じ出力先が一時的に存在しない場合がある。過去の発行を引き続き参照する利用者には、世代ごとに固定した発行先を使う。読み手が途切れずに同じ世代を参照し続けられる切替の条件は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検収する。
+
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
 
 ## 11. 未解決
