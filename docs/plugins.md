@@ -494,4 +494,24 @@ tei plugin-candidate-set -package <パッケージのパス> -workspace <作業�
 
 **IDによる要求と機能による要求で、曖昧の意味が違います。** IDによる要求の候補が複数でも、**版が違うなら新しい版が選ばれる**ので曖昧ではありません（`resolvePlugin`と同じ規則）。同じ版が二つあるときだけ曖昧です。機能による要求では、**版が違う別々のベンダーが候補になる**ため、最新版という規則が意味を持ちません。**どちらのベンダーを選ぶかは、その規則がまだ無いため、曖昧のまま残します。**
 
+**私はこの二つの例を実測しました。**
+
+**能力による要求（`-capability-kind database-provider -capability-id database.postgres`）は、候補1件を返しました:**
+```
+plugin:      database.postgres
+major:       0
+capability:  database-provider database.postgres
+candidates:  [{plugin: tei.database.postgres, version: 1.0.0,
+               fingerprint: c65392bbeaeb2a69…,
+               provides: [contract-query-executor database.query.postgres,
+                          database-provider database.postgres]}]
+ambiguous:   false
+missing:     false
+```
+**候補が一つ見つかった場合、`missing` も `ambiguous` も false です。** **`provides[]` はその候補が提供する能力の全てで、要求した能力だけではありません** — **`tei.database.postgres` は要求された `database-provider database.postgres` に加えて `contract-query-executor database.query.postgres` も提供します。**
+
+**存在しない能力を要求すると `missing: true`・`candidates: []` になります。** **私は `database.any` と `database.memo` で実測しました**（**`reference/workspace` にはどちらを提供するプラグインも無いため**）。
+
+**パッケージが依存を宣言していない場合、`requirements[]` は空です。** **私は `examples/first-plugin` から `plugin-package-materialize` で作った SB-1 パッケージで実測しました**（**`requirements` 0件・`ambiguousRequirements` 0件・`missingRequirements` 0件**）。**この場合でも `notEstablished[]` は 9 語を返します**（**`environment-selection`・`provider-binding-coverage`・`build-execution`・`publication-or-origin`・`publisher-signature`・`contract-conformance`・`consumer-adoption`・`runtime-authority`・`install-or-enable`**）。**つまり「候補を出した」ことは、環境選択も構築も公開も適合も導入も実行権限も済んだ、という意味ではありません。**
+
 この投影は**何も選びません**。解決は既存のResolverが担い、候補の提示はこの入口が担います。**選ぶ場所は一つ増やさない**ための分離です。解決済みの集合（`ResolvedSet`）とは別の型なので、既存の呼び出し元は候補が複数という状態に晒されません。
