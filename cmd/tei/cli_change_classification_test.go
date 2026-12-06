@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -72,7 +71,7 @@ func newChangeClassFixture() changeClassFixture {
 }
 
 func TestChangeClassificationJudgesTheSnapshotPair(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	fixture := newChangeClassFixture()
 	desiredPath := writeSnapshotFile(t, dir, "desired.json", fixture.desired)
@@ -177,7 +176,7 @@ func TestChangeClassificationJudgesTheSnapshotPair(t *testing.T) {
 }
 
 func TestChangeClassificationWithoutObservationDoesNotAssumeEmptyTables(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	fixture := newChangeClassFixture()
 	out, err := exec.Command(binary, "change-classification",
@@ -203,7 +202,7 @@ func TestChangeClassificationWithoutObservationDoesNotAssumeEmptyTables(t *testi
 }
 
 func TestChangeClassificationReadsAnObservation(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	fixture := newChangeClassFixture()
 
@@ -278,7 +277,7 @@ func TestChangeClassificationReadsAnObservation(t *testing.T) {
 }
 
 func TestChangeClassificationRefusesForeignObservationDatabase(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	fixture := newChangeClassFixture()
 
@@ -310,7 +309,7 @@ func TestChangeClassificationRefusesForeignObservationDatabase(t *testing.T) {
 }
 
 func TestChangeClassificationRequiresBothSnapshots(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	fixture := newChangeClassFixture()
 	desiredPath := writeSnapshotFile(t, dir, "desired.json", fixture.desired)
@@ -340,7 +339,7 @@ func TestChangeClassificationRequiresBothSnapshots(t *testing.T) {
 // same bytes, fingerprint included: an answer that a reviewer records must be
 // reproducible.
 func TestChangeClassificationIsDeterministic(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	fixture := newChangeClassFixture()
 	desiredPath := writeSnapshotFile(t, dir, "desired.json", fixture.desired)
@@ -380,16 +379,4 @@ func TestChangeClassificationIsNotInTheDiscoveryCatalogue(t *testing.T) {
 	if !sliceContainsString(acceptedCommands, "change-classification") {
 		t.Fatal("change-classification is not in acceptedCommands, so the CLI rejects it as unknown")
 	}
-}
-
-func buildCLIForChangeClass(t *testing.T) string {
-	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
-	return binary
 }
