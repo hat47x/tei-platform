@@ -50,6 +50,7 @@ var acceptedCommands = []string{
 	"graph",
 	"grants",
 	"index",
+	"init",
 	"inspect",
 	"integration-surface",
 	"inspect-rule-dependencies",
@@ -60,7 +61,6 @@ var acceptedCommands = []string{
 	"knowledge-review-disclose",
 	"knowledge-review-handoff",
 	"knowledge-review-plan",
-	"migration-apply",
 	"migration-fingerprint",
 	"model",
 	"normalize-postgres-plan",
@@ -93,7 +93,6 @@ var acceptedCommands = []string{
 	"three-element",
 	"trace",
 	"type-storage",
-	"target",
 	"validate",
 	"version",
 	"view",
@@ -201,6 +200,8 @@ func entryHelpText() string {
 	out.WriteString("\n")
 	out.WriteString("`tei commands` lists the read-only commands this CLI advertises,\n")
 	out.WriteString("with each one's required flags and output shape.\n")
+	out.WriteString("\n")
+	out.WriteString("To start a new workspace from a template, run `tei init -h`.\n")
 	out.WriteString("\n")
 	out.WriteString("A command name this CLI does not dispatch is refused.\n")
 	return out.String()
@@ -310,6 +311,16 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nthe comparison is read-only. It names which occurrences need\nreconfirmation and never updates the draft, the document or a Source.\n")
 			return out.String()
 		}
+		if command == "init" {
+			// init is dispatched but deliberately absent from the read-only
+			// discovery catalogue: it writes files, so a read-only list is the
+			// wrong place to advertise it (#6612 C). Its flags are stated
+			// here, and the shapes it writes are the shipped templates.
+			fmt.Fprintf(&out, "  -template string\n    \tworkspace template: minimal|with-database|with-plugin (default minimal)\n")
+			fmt.Fprintf(&out, "  -out string\n    \tdirectory to create; it must not exist yet\n")
+			fmt.Fprintf(&out, "\nwrites the template's files and nothing else: no database is contacted, no\nSource is accepted and nothing is validated. Validate what it wrote with\n`tei validate -workspace <out>`; the three templates all validate as shipped.\n")
+			return out.String()
+		}
 		if command == "db-introspect" {
 			// db-introspect is dispatched but deliberately absent from the
 			// read-only discovery catalog, so it cannot carry an allowlist
@@ -410,28 +421,6 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
 			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
 			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
-			return out.String()
-		}
-		if command == "target" {
-			// The command parses its own FlagSet, so the listing is derived from
-			// the same FlagSet that parses the arguments. The prose after it
-			// states what the command does not do, because a generation that
-			// wrote files could be mistaken for a deployed application or an
-			// accepted meaning.
-			var args targetCLIArgs
-			writeFlagHelp(&out, targetFlagSet(&args), command, nil)
-			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
-			return out.String()
-		}
-		if command == "migration-apply" {
-			// The command parses its own FlagSet, so the listing is derived from
-			// the same FlagSet that parses the arguments. The prose after it
-			// states what the command does not do, because running a plan
-			// changes the database and a reader must not take that change for
-			// an accepted schema.
-			var args migrationApplyArgs
-			writeFlagHelp(&out, migrationApplyFlagSet(&args), command, nil)
-			fmt.Fprintf(&out, "\nreads a migration Definition written by plan-migration, re-observes the\ndatabase named in the plan immediately before running anything, and requires the\nfresh observation-aware rendering to equal the planned statements. A plan made\nagainst a different schema stops before a statement runs.\n\nwithout -apply the command reports what would run and changes nothing. With\n-apply it runs the plan's statements; a statement that fails stops the run and\nthe failure says that the database may have been changed partway.\n\n-confirm must name the database the plan names, so a stale plan cannot change a\ndatabase it was not made for. A plan that drops or narrows something is refused\nunless -allow-destructive is given, because the plan alone does not show whether\nthe current rows survive it.\n\nrunning the statements is not proof that the resulting schema is the one the\ndesign intends.\n")
 			return out.String()
 		}
 		if command == "self-build" {
