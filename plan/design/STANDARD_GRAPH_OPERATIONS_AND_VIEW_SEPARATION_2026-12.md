@@ -100,7 +100,7 @@ Canonical / candidate Graph（modelref.Graph, schema tei.modelref.v0）
 ## 6. 次に決めること
 
 1. **CLI に出すか。** 出すなら `tei graph` 系の read-only サブコマンドとして、`tei.commands` のカタログ、schema version、引数契約へ載せる。今は Go パッケージとテストだけに留める。CLI の公開面は既存の `trace`／`inspect` と同程度の証拠（実 Workspace、独立 Expected、実表示）を要求するためである。
-2. **投影の入力粒度。** 現在の `Project` は `modelref.Graph` しか受け取らない。`derivedbridge.Projection` や三要素の `DiagramContent` から同じ型へ落とす変換を誰が所有するかは決めていない。
+2. **投影の入力粒度。** ~~現在の `Project` は `modelref.Graph` しか受け取らない。`derivedbridge.Projection` や三要素の `DiagramContent` から同じ型へ落とす変換を誰が所有するかは決めていない。~~ **半分を決めた（2026-12-06）。** `derivedbridge.Projection` は `modelref.Graph` を**欄として既に持つ**ので、変換は不要（`Project` に `proj.Graph` を渡すだけ。`internal/operations` の `WorkspaceGraph` がまさにそれをしている）。三要素の `DiagramContent` については、新設の `internal/modelref/diagrambridge` が所有する（`derivedbridge` と同じ位置づけ——**modelref への読み取り専用の投影**であり、入力を変えない）。`diagrambridge.DiagramGraph(content, scope)` は、ノードをモデル自身の layer（data | function | business）に応じた閉じた kind 集合 `three-element-data`／`three-element-function`／`three-element-business` へ置く。**Workspace 投影の kind を借用しない**——Function を application-pattern として置くと、モデルが宣言していない意味を読ませることになる。したがって trace はこの種を `UNSUPPORTED_SUBJECT_KIND` で拒否する。これは正直な答えである（三要素モデルは Workspace ではない）。未知の layer はノードごとに `unknown-layer:<id>:<layer>` と名指し、両端点が materializeできない辺は `edge-materializes-no-<side>:<edgeID>` と名指して graph に入れない（derivedbridge と同じ「捨てずに名指す」規約）。scope は必須（図はモデルを名指すが文脈を名指さないため、既定を作らない）。**残る未決**：`tei graph` コマンド面からこの bridge を出す入口（`-diagram <file>` か別コマンドか）、CRUD 欄の扱い。
 3. **図法の追加。** 状態遷移図・時系列・地図などは、それぞれ「表現できないもの」が違う。図法を足すときは Loss の語彙も一緒に足す。
 4. **Studio 接続。** `reference/tei-studio-graph` は座標を Consumer が用意する規約なので、`RendererInput` をそのまま渡せる。実画面での投影の正しさは別の受入である。
 
