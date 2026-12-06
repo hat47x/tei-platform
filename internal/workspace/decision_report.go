@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"tei/internal/core"
 )
 
 // A decision table is written in Markdown so a business reader can read it. The
@@ -34,7 +36,11 @@ type DecisionReport struct {
 
 // RenderDecisionReport writes one decision table as Markdown for a business
 // reader: what it reads, what it answers, and what the analysis proved.
-func RenderDecisionReport(table DecisionTable) DecisionReport {
+//
+// The findings about the decisions as a whole are passed in, because the page
+// must not claim that the analysis proved everything while this decision is in
+// a ring whose answer cannot be decided from the tables alone.
+func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding) DecisionReport {
 	var page strings.Builder
 	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
 	fmt.Fprintf(&page, "- 定義: `%s`\n", table.File)
@@ -81,7 +87,7 @@ func RenderDecisionReport(table DecisionTable) DecisionReport {
 	}
 	page.WriteString("\n")
 
-	findings := AnalyzeDecisionTable(table)
+	findings := append(AnalyzeDecisionTable(table), aboutDecisions...)
 	page.WriteString("## 検査結果\n\n")
 	if len(findings) == 0 {
 		page.WriteString("この解析が証明できた重複も漏れもありません。**これは表が正しいという意味ではありません。**\n")
@@ -119,6 +125,8 @@ func decisionFindingTitle(kind DecisionFindingKind) string {
 		return "同じ記録に二つの行が当たる（重複）"
 	case DecisionFindingGap:
 		return "どの行も当たらない記録がある（漏れ）"
+	case DecisionFindingCycle:
+		return "表どうしが互いを待っている（循環）"
 	}
 	return "この解析では決められない"
 }
@@ -140,10 +148,31 @@ func renderReportWitness(witness []DecisionWitnessValue) string {
 
 // RenderDecisionReports renders every decision table of one Load, in the order
 // the Load read them.
+//
+// Each page carries the findings about the decisions as a whole that name it,
+// so a page for a decision in a ring does not claim that the analysis proved
+// everything.
 func RenderDecisionReports(loaded Result) []DecisionReport {
+	graphFindings := DecisionGraphFindings(BuildDecisionGraph(loaded))
 	reports := make([]DecisionReport, 0, len(loaded.DecisionTables))
 	for _, table := range loaded.DecisionTables {
-		reports = append(reports, RenderDecisionReport(table))
+		reports = append(reports, RenderDecisionReport(table, DecisionFindingsAbout(graphFindings, table.Operator)))
 	}
 	return reports
+}
+
+// DecisionFindingsAbout returns the findings that are about one decision: the
+// ones that name it. A finding about several decisions is about each of them,
+// so a page for any decision of a ring carries it.
+func DecisionFindingsAbout(findings []DecisionFinding, operator core.CanonicalID) []DecisionFinding {
+	var out []DecisionFinding
+	for _, finding := range findings {
+		for _, named := range finding.Decisions {
+			if named == operator {
+				out = append(out, finding)
+				break
+			}
+		}
+	}
+	return out
 }
