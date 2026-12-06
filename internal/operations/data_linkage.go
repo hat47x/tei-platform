@@ -9,7 +9,6 @@ import (
 	"tei/internal/database"
 	"tei/internal/database/persistence"
 	"tei/internal/ir"
-	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
 )
@@ -162,7 +161,7 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 
 	databases := databaseIndex(world)
 	mappings := persistenceIndex(world)
-	declaredData := semanticDataIndexForLinkage(world)
+	declaredData := semanticDataIndex(world)
 	owners := attributeOwners(world)
 
 	applications := append([]application.Application(nil), world.Applications...)
@@ -450,23 +449,6 @@ func aliasCoversData(
 		}
 	}
 	return false
-}
-
-// semanticDataIndexForLinkage indexes the declared Data by canonical ID and
-// records which Data owns each attribute. The ownership comes from the
-// declaration's own structure — the attribute is listed inside the Data — so a
-// workspace that names them differently is still read correctly.
-func semanticDataIndexForLinkage(world ir.World) map[core.CanonicalID]semantic.Data {
-	out := map[core.CanonicalID]semantic.Data{}
-	for _, namespace := range world.Semantics {
-		for _, data := range namespace.Data {
-			if _, exists := out[data.ID]; exists {
-				continue
-			}
-			out[data.ID] = data
-		}
-	}
-	return out
 }
 
 // attributeOwners indexes, for each declared attribute, the Data that owns it.

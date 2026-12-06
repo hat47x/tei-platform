@@ -1,4 +1,4 @@
-# 操作契約から対話チャネルを導出する：GUI・CLI・API・自然言語・音声の共通化（2026-12-02）
+﻿# 操作契約から対話チャネルを導出する：GUI・CLI・API・自然言語・音声の共通化（2026-12-02）
 
 - **状態**：参照実装あり（`internal/operations/dialogue_channel.go`、`tei operation-dialogue`）。合成Worldと参照Workspaceの実CLIで確認済み。**製品受入・実音声・実NLU・実HTTP接続は未実施。**
 - **この文書の役割**：操作一件の契約（`tei.operations.operation-contract/v0`）から、画面・CLI・HTTP API・自然言語・音声の各入口が必要とする材料を**同じ一つの導出**で作る方式を定める。個別の入口実装の設計は各入口の正本へ置き、ここへ複製しない。
@@ -482,15 +482,17 @@ roster アプリケーションは command pattern を1件も宣言していな�
 2. **発話テンプレートの多言語化**。現在は日本語の固定文。`std.message`のメッセージIDへ移すか、入口側の翻訳に委ねるかは未決。
 3. **実音声・実NLUの接合**。どのASR/TTS/NLUを前提にするかを決めていない。決めるまでは、この文書の`voice`対応は「発話で渡せるか」の判定に留まる。
 
-   **導出だけの往復は実測済み（2026-12-06）。** 参照実装（`tools/reference-dialogue-ui`、`-channel voice`）で、音声チャネルの1操作を導出のみで一巡できることを実CLIで確かめた:
+   **音声チャネル向けの対話を参照CLIで確認した（2026-12-06）。** リポジトリのルートから次のコマンドを実行すると、`roster` の登録操作について、入力値と契約から導出した結果文が表示される。
 
    ```console
-   $ reference-dialogue-ui ... -channel voice -say "school.student を登録" \
+   $ go run ./tools/reference-dialogue-ui -workspace reference/model-driven-pattern/workspace \
+       -application roster -channel voice -say "school.student を登録" \
        -answer "student_id=S9,class_id=C1,full_name=Ada,score=80,status=active" -report created
      cli: tei view -input class_id=C1 -input full_name=Ada -input score=80 -input status=active -input student_id=S9
      報告: created (Student)
    ```
 
+   句の照合、スロットの質問、値の束縛、実行に渡す入力、結果文は操作契約から導出する（§10）。この例では `-report created` で結果を与えている。実際の登録、DBへの保存、ASR/TTS/NLUとの接続は引き続き検証対象である。
    句の照合・スロットの質問・値の束縛・実行入力・報告の言葉が、**すべて導出から来て、入口側の業務語彙は0行**である（§10）。だから未決は「ASR/TTS/NLUをどれにするか」に純化した。決めるまでは、この往復を音声入口の材料として使える。
 
    **変換器の選定に先立つ、導出側から課せる契約（2026-12-07）。** どのASR/TTS/NLUを選んでも、対話チャネルが公開する材料を壊してはならない。導出が意味の正本である構造を保つため、音声変換器は次の3つを満たさなければならない:
