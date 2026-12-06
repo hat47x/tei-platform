@@ -281,3 +281,36 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 
 **未解決。** 三つの経路が同じ差分区間を別々に計算している事実は残る。一本化には、初回作成を `plan-migration` の特殊形として表すか、`desired-schema` を「観測が空であることを要求する plan」へ寄せるかの判断が要る。この節は**どれが正本か**を決めただけで、計算の重複は解いていない。
 
+
+## 14. CLIだけで一巡した実測（2026-12-07、実PostgreSQL 17）
+
+手元の使い捨てPostgreSQL 17（`tei_cli_loop`）で、**CLI のコマンドだけで**
+生成・移行・読取りを順に通した。期待は参照Workspaceの宣言と規則本文から
+手で決め、実行結果から読み返していない。
+
+| 段 | 実行 | 実測 |
+| --- | --- | --- |
+| 計画 | `plan-migration -plan-out plan.json`（実際の観測は空） | 19 文の Definition を書いた |
+| 移行 | `migration-apply -plan plan.json -confirm sales_core -apply -dsn ...` | `applied=true`、19 文を実行、`observationFingerprint` を報告 |
+| 検証 | `information_schema` を直接読む | `orders`・`order_lines` の2表、14列。型は宣言どおり（`bigint`・`numeric`・`character varying`・`date`・`timestamp with time zone`） |
+| 読取り | `view -application order_entry -pattern order_entry.order_lines -environment development -input order_id=1001` | 2 行を読み、`coverage: complete` |
+
+規則の答え（明細2行、`quantity` は 2 と 0）:
+
+| 行 | quantity | 期待（positive は 0 より大きい） | 実測 |
+| --- | --- | --- | --- |
+| 1 | 2 | `satisfied` | 一致 |
+| 2 | 0 | `not-satisfied` | 一致 |
+
+`perRelation` の `sales.order.lines.line_number_unique` も `satisfied`。
+
+**この実測が示すこと。** 生成（`target`）を除く計画・移行・読取りの3段が、
+`psql` も `tools/` の別実行ファイルも使わずに `tei` だけで回った。生成の段は
+実ビルドと実HTTP（`-serve`）で別途通しており、`reference/workspace` の
+小数規則と整数規則がそれぞれの型で下がることを確認している。
+
+**この実測が示さないこと。** 実PostgreSQLの行を**生成アプリが直接読む**
+経路はまだ無い。`view` が読むのは既存の Application Driver 経路であり、
+生成アプリは HTTP の本文で1レコードずつ受け取る。両者を繋ぐのは別の変更で
+ある。また、実Chromeでの表示はこの実測に含まない。
+
