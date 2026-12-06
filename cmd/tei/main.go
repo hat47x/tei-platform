@@ -1112,7 +1112,7 @@ func main() {
 			ExtraArgs: fs.NArg(),
 			Operation: *graphOperation, Direction: graphDirectionArg,
 			From: *graphFrom, To: *graphTo, Depth: graphDepthArg,
-			DepthSet:  graphDepthSet,
+			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
 			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
 		})
