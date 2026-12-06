@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 
 	"tei/internal/application"
 	apprelease "tei/internal/application/release"
@@ -341,12 +342,27 @@ func main() {
 	// shared FlagSet rejects a second registration. The selectors are subject IDs,
 	// not display names, and are refused before the Workspace is read when an
 	// operation that needs them does not get them.
-	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable or paths")
+	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable, paths or induced")
 	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
 	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
-	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
+	graphDepth := newSetStringFlag(fs, "depth", "1", "graph -graph-op neighborhood: hop limit from -from")
 	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
 	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
+	// graph -graph-op induced takes an explicit set of subjects. A subject ID
+	// may contain a dot but not a comma, so one -nodes may list several IDs
+	// separated by commas, and repeating -nodes appends more.
+	var graphNodes graphNodeList
+	fs.Var(&graphNodes, "nodes", "graph -graph-op induced: subject IDs to select, comma separated; repeatable")
+	// graph reuses the shared -subject-kind flag (already registered for the
+	// Source Index commands): a shared FlagSet rejects a second registration.
+	// The vocabulary is the projection's own kind set, which trace also uses.
+	// graph -scope reuses the shared -scope flag the same way: the typed graph
+	// is read in the scope the caller names, and an omitted one takes the
+	// documented default the answer echoes.
+	// graph -diagram reads a document draft's three-element diagram instead of
+	// a Workspace: the walk operations then answer over the model the draft
+	// declares, in the scope the caller names.
+	graphDiagramPath := fs.String("diagram", "", "graph: document draft JSON carrying a three-element diagram; answers -graph-op over it instead of -workspace")
 	// graph -edit is the read-only edit-session surface. A semantic edit is only
 	// ever a proposal; a presentation edit is applied to the placement the caller
 	// supplies. The CLI cannot keep a session between invocations, so the caller
@@ -405,6 +421,7 @@ func main() {
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
+	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -1047,16 +1064,17 @@ func main() {
 	// would answer `unsupported command run-plan`.
 	if command == "run-plan" {
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:    *workspacePath,
-			Plan:         *runPlanID,
-			Inputs:       runPlanInputPairs,
-			Periods:      *periodStates,
-			PeriodFile:   *periodStatePath,
-			RunLogPath:   *runPlanLogPath,
-			BusinessDate: *runPlanBusinessDate,
-			TimeZone:     *runPlanTimeZone,
-			Holidays:     *runPlanHolidays,
-			OutputDSN:    *runPlanOutputDSN,
+			Workspace:     *workspacePath,
+			Plan:          *runPlanID,
+			Inputs:        runPlanInputPairs,
+			Periods:       *periodStates,
+			PeriodFile:    *periodStatePath,
+			RunLogPath:    *runPlanLogPath,
+			BusinessDate:  *runPlanBusinessDate,
+			TimeZone:      *runPlanTimeZone,
+			Holidays:      *runPlanHolidays,
+			OutputDSN:     *runPlanOutputDSN,
+			LifecyclePath: *runPlanLifecyclePath,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1089,13 +1107,30 @@ func main() {
 		if traceDirection.set {
 			graphDirectionArg = traceDirection.value
 		}
+		// Pass the depth and whether the caller named it: the flag's advertised
+		// default belongs to neighborhood, and graph must tell "1 by default"
+		// from an explicit -depth (an induced selection takes none).
+		graphDepthArg := 1
+		graphDepthSet := false
+		if graphDepth.set {
+			parsed, parseErr := strconv.Atoi(graphDepth.value)
+			if parseErr != nil {
+				fmt.Fprintf(os.Stderr, "graph: -depth must be a number: %s\n", graphDepth.value)
+				os.Exit(2)
+			}
+			graphDepthArg = parsed
+			graphDepthSet = true
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
 			ExtraArgs: fs.NArg(),
 			Operation: *graphOperation, Direction: graphDirectionArg,
-			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
+			From: *graphFrom, To: *graphTo, Depth: graphDepthArg,
+			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
+			Scope: *traceScope, DiagramPath: *graphDiagramPath,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1360,16 +1395,17 @@ func main() {
 		// Dispatched earlier, before the shared result-envelope branch: its
 		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:    *workspacePath,
-			Plan:         *runPlanID,
-			Inputs:       runPlanInputPairs,
-			Periods:      *periodStates,
-			PeriodFile:   *periodStatePath,
-			RunLogPath:   *runPlanLogPath,
-			BusinessDate: *runPlanBusinessDate,
-			TimeZone:     *runPlanTimeZone,
-			Holidays:     *runPlanHolidays,
-			OutputDSN:    *runPlanOutputDSN,
+			Workspace:     *workspacePath,
+			Plan:          *runPlanID,
+			Inputs:        runPlanInputPairs,
+			Periods:       *periodStates,
+			PeriodFile:    *periodStatePath,
+			RunLogPath:    *runPlanLogPath,
+			BusinessDate:  *runPlanBusinessDate,
+			TimeZone:      *runPlanTimeZone,
+			Holidays:      *runPlanHolidays,
+			OutputDSN:     *runPlanOutputDSN,
+			LifecyclePath: *runPlanLifecyclePath,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
