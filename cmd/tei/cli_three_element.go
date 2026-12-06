@@ -45,6 +45,9 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 		return 0, nil
 	}
 	switch sub {
+	case "check-rows":
+		// Generate a candidate set, then judge it against the key obligations.
+		return runThreeElementCheckRows(args[1:], out)
 	case "test-data":
 		// Candidate rows from the declared attribute types only.
 		return runThreeElementTestData(args[1:], out)

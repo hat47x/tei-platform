@@ -1,0 +1,410 @@
+package threeelement
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+// Checking rows judges them against the obligations a row can settle. These
+// expectations are written from what a row can prove — a key present, a key
+// unique — and from what a passing check must NOT be read as.
+
+// A row set whose keys are present and distinct satisfies both key obligations.
+func TestRowCheckSatisfiesPresentAndUniqueKeys(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset, err := GenerateTestData(model, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+
+	report := CheckRows(model, dataset)
+	if report.Violated != 0 {
+		t.Fatalf("a valid set reported %d violation(s): %+v", report.Violated, report.Findings)
+	}
+	if report.Satisfied != 2 {
+		t.Fatalf("satisfied = %d, want 2 (present and unique)", report.Satisfied)
+	}
+	for _, finding := range report.Findings {
+		if finding.DataID != "customer" {
+			t.Fatalf("finding for %q, want customer", finding.DataID)
+		}
+		if finding.Verdict != RowVerdictSatisfied {
+			t.Fatalf("%s verdict = %q", finding.Obligation, finding.Verdict)
+		}
+		if len(finding.Rows) != 0 {
+			t.Fatalf("a satisfied finding names rows: %v", finding.Rows)
+		}
+	}
+}
+
+// A row with an absent key violates the presence obligation, and the row index is
+// named so a developer can find it.
+func TestRowCheckDetectsAnAbsentKey(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: testDataSchemaVersion,
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customerId", Type: "text", Value: "c-1"}}},
+			// The second row's key is present in the declaration but empty here.
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{
+				{Attribute: "customerId", Type: "text", Value: ""}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	if report.Violated == 0 {
+		t.Fatalf("an absent key was not detected: %+v", report.Findings)
+	}
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationKeyPresent {
+			continue
+		}
+		if finding.Verdict != RowVerdictViolated {
+			t.Fatalf("presence verdict = %q", finding.Verdict)
+		}
+		if len(finding.Rows) != 1 || finding.Rows[0] != 1 {
+			t.Fatalf("violated rows = %v, want [1]", finding.Rows)
+		}
+		return
+	}
+	t.Fatalf("no presence finding in %+v", report.Findings)
+}
+
+// Two rows sharing a key violate the uniqueness obligation, and both rows are
+// named: the later one and the earlier one it repeats.
+func TestRowCheckDetectsADuplicateKeyAndNamesBothRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: testDataSchemaVersion,
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customerId", Type: "text", Value: "same"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{
+				{Attribute: "customerId", Type: "text", Value: "same"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationKeyUnique {
+			continue
+		}
+		if finding.Verdict != RowVerdictViolated {
+			t.Fatalf("uniqueness verdict = %q", finding.Verdict)
+		}
+		if len(finding.Rows) != 2 || finding.Rows[0] != 0 || finding.Rows[1] != 1 {
+			t.Fatalf("violated rows = %v, want [0 1]", finding.Rows)
+		}
+		return
+	}
+	t.Fatalf("no uniqueness finding in %+v", report.Findings)
+}
+
+// A composite key is compared as a tuple, so two rows with the same first
+// attribute but different second attributes are not duplicates.
+func TestRowCheckComparesACompositeKeyAsATuple(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "customerId", Name: "Customer ID", Type: "text", Key: true},
+		},
+		CompositeKey: []string{"orderId", "customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: testDataSchemaVersion,
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Type: "text", Value: "o-1"},
+				{Attribute: "customerId", Type: "text", Value: "c-1"}}},
+			{DataID: "order", Index: 1, Values: []GeneratedValue{
+				{Attribute: "orderId", Type: "text", Value: "o-1"},
+				{Attribute: "customerId", Type: "text", Value: "c-2"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationKeyUnique {
+			continue
+		}
+		// The tuples differ, so no duplicate.
+		if finding.Verdict != RowVerdictSatisfied {
+			t.Fatalf("a distinct composite tuple was reported as %q with rows %v",
+				finding.Verdict, finding.Rows)
+		}
+		return
+	}
+	t.Fatalf("no uniqueness finding")
+}
+
+// A Data element with no declared key has no key obligation, and the verdict says
+// so rather than "satisfied".
+func TestRowCheckReportsNoKeyAsNotEvaluable(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "memo", Name: "Memo",
+		Attributes: []DataAttribute{{ID: "text", Name: "Text", Type: "text"}},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+
+	report := CheckRows(model, dataset)
+	if report.NotEvaluable == 0 {
+		t.Fatalf("an element with no key reported no not-evaluable obligation: %+v", report.Findings)
+	}
+	for _, finding := range report.Findings {
+		if finding.DataID != "memo" {
+			continue
+		}
+		if finding.Verdict != RowVerdictNotEvaluable {
+			t.Fatalf("%s verdict = %q, want not-evaluable", finding.Obligation, finding.Verdict)
+		}
+	}
+}
+
+// An empty row set settles nothing: neither obligation is satisfied by having no
+// rows to check.
+func TestRowCheckOfAnEmptyRowSetSettlesNothing(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{SchemaVersion: testDataSchemaVersion, Rows: []GeneratedRow{}}
+
+	report := CheckRows(model, dataset)
+	if report.Satisfied != 0 {
+		t.Fatalf("an empty set reported %d satisfied obligation(s)", report.Satisfied)
+	}
+	if report.NotEvaluable != 2 {
+		t.Fatalf("notEvaluable = %d, want 2", report.NotEvaluable)
+	}
+}
+
+// Checking the generator's own output makes the uniqueness verdict vacuous, and the
+// report says so instead of letting a pass look like evidence.
+func TestRowCheckSaysAGeneratedSetIsVacuous(t *testing.T) {
+	dataset, err := GenerateTestData(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	generated, err := GenerateTestData(model, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	_ = dataset
+
+	report := CheckRows(model, generated)
+	if !report.GeneratorOutput {
+		t.Fatalf("a generated set is not marked as generator output")
+	}
+	found := false
+	for _, limit := range report.AuthorityLimits {
+		if limit == RowCheckAuthorityVacuousOnGeneratedSet {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the report does not say the uniqueness verdict is vacuous: %v", report.AuthorityLimits)
+	}
+}
+
+// A set a developer wrote is not generator output, so the vacuity note is absent:
+// its uniqueness verdict is real evidence.
+func TestRowCheckOfAHandWrittenSetIsNotVacuous(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-2"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	if report.GeneratorOutput {
+		t.Fatalf("a hand-written set is marked as generator output")
+	}
+	for _, limit := range report.AuthorityLimits {
+		if limit == RowCheckAuthorityVacuousOnGeneratedSet {
+			t.Fatalf("the vacuity note is present for a hand-written set")
+		}
+	}
+}
+
+// The counts are derived from the findings, so they cannot disagree with the list.
+func TestRowCheckCountsAreDerivedFromTheFindings(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "customer", Name: "Customer",
+			Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+			CompositeKey: []string{"customerId"}},
+		{ID: "memo", Name: "Memo",
+			Attributes: []DataAttribute{{ID: "text", Name: "Text", Type: "text"}}},
+	}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "memo", Index: 0, Values: []GeneratedValue{{Attribute: "text", Value: "hello"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	sum := report.Violated + report.Satisfied + report.NotEvaluable
+	if sum != len(report.Findings) {
+		t.Fatalf("counts sum to %d, list has %d", sum, len(report.Findings))
+	}
+}
+
+// The report states what it does not judge.
+func TestRowCheckStatesItsLimits(t *testing.T) {
+	report := CheckRows(NewThreeElementModel("a", "A"), GeneratedDataset{})
+	if len(report.NotCovered) != 4 {
+		t.Fatalf("notCovered = %v, want 4", report.NotCovered)
+	}
+	published := RowCheckNotCoveredValues()
+	for _, value := range published {
+		found := false
+		for _, stated := range report.NotCovered {
+			if stated == value {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("notCovered does not name %q", value)
+		}
+	}
+	if len(report.AuthorityLimits) == 0 {
+		t.Fatalf("the report states no authority limit")
+	}
+	// Presenting a declaration obligation as checked would be inventing a verdict
+	// with no subject, so the report names that it does not.
+	if RowCheckNotCoveredNonKeyObligations != "declaration-obligations-relations-operations-crud-activities" {
+		t.Fatalf("unexpected non-key limit %q", RowCheckNotCoveredNonKeyObligations)
+	}
+}
+
+// The projection's own document version is pinned by its literal.
+func TestRowCheckDocumentVersionIsPinned(t *testing.T) {
+	report := CheckRows(NewThreeElementModel("a", "A"), GeneratedDataset{})
+	if report.SchemaVersion != "tei.three-element.row-check/v0" {
+		t.Fatalf("schemaVersion = %q", report.SchemaVersion)
+	}
+}
+
+// The findings are an array on the wire even when empty.
+func TestRowCheckFindingsAreAlwaysAnArray(t *testing.T) {
+	report := CheckRows(NewThreeElementModel("a", "A"), GeneratedDataset{})
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	list, ok := decoded["findings"].([]any)
+	if !ok {
+		t.Fatalf("findings is %v, want an array", decoded["findings"])
+	}
+	_ = list
+}
+
+// Rows for a Data element the model does not declare are reported, not dropped.
+func TestRowCheckReportsRowsForAnUndeclaredElement(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "ghost", Index: 0, Values: []GeneratedValue{{Attribute: "x", Value: "1"}}},
+		},
+	}
+	report := CheckRows(model, dataset)
+	found := false
+	for _, finding := range report.Findings {
+		if finding.DataID == "ghost" {
+			found = true
+			if finding.Verdict != RowVerdictNotEvaluable {
+				t.Fatalf("undeclared element verdict = %q", finding.Verdict)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("rows for an undeclared element are not reported: %+v", report.Findings)
+	}
+}
+
+// The verdict vocabulary is closed and every value is emitted.
+func TestRowVerdictsAreClosedAndEmitted(t *testing.T) {
+	published := map[string]bool{}
+	for _, verdict := range RowVerdicts() {
+		published[verdict] = true
+	}
+	if len(published) != 3 {
+		t.Fatalf("RowVerdicts has %d values, want 3", len(published))
+	}
+
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "customer", Name: "Customer",
+			Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+			CompositeKey: []string{"customerId"}},
+		{ID: "memo", Name: "Memo",
+			Attributes: []DataAttribute{{ID: "text", Name: "Text", Type: "text"}}},
+	}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "memo", Index: 0, Values: []GeneratedValue{{Attribute: "text", Value: "x"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	seen := map[string]bool{}
+	for _, finding := range report.Findings {
+		if !published[finding.Verdict] {
+			t.Errorf("emitted verdict %q is not in RowVerdicts()", finding.Verdict)
+		}
+		seen[finding.Verdict] = true
+	}
+	for _, verdict := range RowVerdicts() {
+		if !seen[verdict] {
+			t.Errorf("published verdict %q is never emitted: %+v", verdict, report.Findings)
+		}
+	}
+}

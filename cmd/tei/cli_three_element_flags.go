@@ -195,6 +195,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diagnose":
 		var modelPath string
 		return threeElementModelFlagSet("three-element diagnose", &modelPath)
+	case "check-rows":
+		var args threeElementTestDataArgs
+		return threeElementTestDataFlagSet("three-element check-rows", &args)
 	case "test-data":
 		var args threeElementTestDataArgs
 		return threeElementTestDataFlagSet("three-element test-data", &args)

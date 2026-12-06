@@ -162,7 +162,6 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 					Verdict: RowVerdictNotEvaluable,
 					Detail:  "the model declares no key attribute for this Data element, so there is no key obligation to check"},
 			)
-			out.NotEvaluable += 2
 			continue
 		}
 		rows := rowsByData[id]
@@ -226,7 +225,6 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 			DataID: id, Obligation: ObligationKeyPresent, Verdict: RowVerdictNotEvaluable,
 			Detail: "the set carries rows for a Data element the model does not declare, so there is no declaration to check them against",
 		})
-		out.NotEvaluable++
 	}
 
 	for _, finding := range out.Findings {
