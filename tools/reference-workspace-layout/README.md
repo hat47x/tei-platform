@@ -41,6 +41,8 @@ go run ./tools/reference-workspace-layout -workspace D:/GIT/other
 
 **`.scratch/` 自体は違反にしません。** 他のscratchを移す先だからです（この免除が無いと、`.scratch/` を `.scratch/` へ移せという実行できない助言になります）。
 
+**ワークスペース直下の `README.md` も違反にしません。** 到着したエージェントが「どれがリポジトリか」を、1つも開かずに知るための案内だからです。この免除が無いと、案内を `.scratch/` へ移せという助言になり、案内そのものが消えます。
+
 判定は origin URL を正規化して比べるため、HTTPS と SSH のどちらのcloneも同じリポジトリとして認識します（`-json` の `remote` で確認できます）。
 
 ## 片付けの手順
