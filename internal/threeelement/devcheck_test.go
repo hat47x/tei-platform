@@ -295,3 +295,124 @@ func TestDevCheckLeavesTheModelUnchanged(t *testing.T) {
 		t.Fatalf("the model changed: %s -> %s", before, after)
 	}
 }
+
+// A supplied row set makes the row step evidence: it judges data the generator did
+// not produce, so its key verdict is about that data rather than about the
+// generator. This is the difference the generated form cannot give.
+func TestDevCheckOnSuppliedRowsMakesTheRowStepEvidence(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	// A set the developer wrote, with a duplicate key the generator would never make.
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+		},
+	}
+
+	report, err := RunDevCheckOnRows(model, 2, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.RowViolations == 0 {
+		t.Fatalf("a duplicate key in a supplied set was not detected")
+	}
+	if report.Clean {
+		t.Fatalf("a run with a row violation is reported as clean")
+	}
+	// The row step ran and established something: it is NOT marked vacuous.
+	for _, step := range report.Steps {
+		if step.Step != DevCheckStepCheckRows {
+			continue
+		}
+		if step.ProvesNothing {
+			t.Fatalf("a supplied-set row step is marked as proving nothing")
+		}
+	}
+	// The test-data step says it read a supplied set rather than generating one.
+	for _, step := range report.Steps {
+		if step.Step != DevCheckStepTestData {
+			continue
+		}
+		if !containsStr(step.Detail, "supplied") {
+			t.Fatalf("the test-data step does not say the set was supplied: %q", step.Detail)
+		}
+	}
+	// And the limit says which claim the row step now supports.
+	stated := false
+	for _, limit := range report.AuthorityLimits {
+		if limit == "the-row-step-judged-a-supplied-set-so-its-key-verdict-is-evidence-about-that-data" {
+			stated = true
+		}
+	}
+	if !stated {
+		t.Fatalf("the run does not say the row step judged a supplied set: %v", report.AuthorityLimits)
+	}
+}
+
+// Supplying the generator's own output does not launder provenance: the row step
+// remains vacuous, because the generator made the keys distinct.
+func TestDevCheckOnSuppliedGeneratorOutputStaysVacuous(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	generated, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+
+	report, err := RunDevCheckOnRows(model, 2, generated)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	for _, step := range report.Steps {
+		if step.Step != DevCheckStepCheckRows {
+			continue
+		}
+		if !step.ProvesNothing {
+			t.Fatalf("a pasted generator set is marked as proving something")
+		}
+	}
+}
+
+// The supplied form refuses a non-positive row count like the generated form.
+func TestDevCheckOnRowsRefusesANonPositiveRowCount(t *testing.T) {
+	for _, count := range []int{0, -1} {
+		if _, err := RunDevCheckOnRows(NewThreeElementModel("probe", "Probe"), count,
+			GeneratedDataset{}); err == nil {
+			t.Fatalf("row count %d was accepted", count)
+		}
+	}
+}
+
+// A supplied set that settles nothing because it has no rows must not read as clean
+// evidence: the obligations are not evaluable and the report says so.
+func TestDevCheckOnEmptySuppliedSetSettlesNothing(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	report, err := RunDevCheckOnRows(model, 2, GeneratedDataset{SchemaVersion: "hand-written"})
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	for _, step := range report.Steps {
+		if step.Step != DevCheckStepCheckRows {
+			continue
+		}
+		if !containsStr(step.Detail, "0 not evaluable") &&
+			!containsStr(step.Detail, "not evaluable") {
+			t.Fatalf("an empty supplied set does not report not-evaluable obligations: %q", step.Detail)
+		}
+	}
+}

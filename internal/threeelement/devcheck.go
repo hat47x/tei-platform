@@ -111,13 +111,41 @@ func DevCheckNotCoveredValues() []string {
 	}
 }
 
-// RunDevCheck runs the development-support cycle on one model.
+// RunDevCheck runs the development-support cycle on one model, generating
+// rowsPerData candidate rows itself.
 //
 // rowsPerData must be positive: the caller decides how many candidates to make.
+//
+// The generated set makes the row step vacuous, which this function states rather
+// than hides. Use RunDevCheckOnRows to supply data a developer wrote or read — the
+// only way the row step becomes evidence.
 func RunDevCheck(model ThreeElementModel, rowsPerData int) (DevCheckReport, error) {
 	if rowsPerData <= 0 {
 		return DevCheckReport{}, fmt.Errorf("dev check needs a positive row count, got %d", rowsPerData)
 	}
+	dataset, err := GenerateTestData(model, rowsPerData)
+	if err != nil {
+		return DevCheckReport{}, fmt.Errorf("test-data step: %w", err)
+	}
+	return runDevCheckSteps(model, rowsPerData, dataset, false)
+}
+
+// RunDevCheckOnRows runs the cycle on a row set the caller supplies, so the row
+// step judges data the generator did not produce and its verdict is evidence.
+//
+// rowsPerData is carried for the report's own record only; the supplied set's size
+// is what the row step reads. When the supplied set carries the generator's schema
+// version the row step is still marked vacuous: this does not launder provenance.
+func RunDevCheckOnRows(model ThreeElementModel, rowsPerData int, dataset GeneratedDataset) (DevCheckReport, error) {
+	if rowsPerData <= 0 {
+		return DevCheckReport{}, fmt.Errorf("dev check needs a positive row count, got %d", rowsPerData)
+	}
+	return runDevCheckSteps(model, rowsPerData, dataset, true)
+}
+
+// runDevCheckSteps is the shared walk. supplied says the caller provided the row
+// set, which changes only how the test-data step describes itself.
+func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset GeneratedDataset, supplied bool) (DevCheckReport, error) {
 
 	out := DevCheckReport{
 		SchemaVersion:    devCheckSchemaVersion,
@@ -167,15 +195,16 @@ func RunDevCheck(model ThreeElementModel, rowsPerData int) (DevCheckReport, erro
 			len(obligations.Obligations), out.BlockedObligations),
 	})
 
-	// 4. test-data
-	dataset, err := GenerateTestData(model, rowsPerData)
-	if err != nil {
-		return DevCheckReport{}, fmt.Errorf("test-data step: %w", err)
+	// 4. test-data. When the caller supplied the set, this step reports what it read
+	// rather than claiming to have generated it.
+	detailText := fmt.Sprintf("%d row(s), %d value(s)", len(dataset.Rows), dataset.Summary.Values)
+	if supplied {
+		detailText = "supplied: " + detailText
 	}
 	out.Steps = append(out.Steps, DevCheckStepResult{
 		Step:   DevCheckStepTestData,
 		OK:     true,
-		Detail: fmt.Sprintf("%d row(s), %d value(s)", len(dataset.Rows), dataset.Summary.Values),
+		Detail: detailText,
 	})
 
 	// 5. check-rows
@@ -201,6 +230,11 @@ func RunDevCheck(model ThreeElementModel, rowsPerData int) (DevCheckReport, erro
 	if vacuous {
 		out.AuthorityLimits = append(out.AuthorityLimits,
 			"the-row-step-proved-nothing-about-uniqueness-so-clean-rests-on-validation-alone")
+	} else if supplied {
+		// A supplied set makes the row step real evidence, and the report says which
+		// claim it now supports — still not that the data means what the business means.
+		out.AuthorityLimits = append(out.AuthorityLimits,
+			"the-row-step-judged-a-supplied-set-so-its-key-verdict-is-evidence-about-that-data")
 	}
 
 	// Deterministic order: the steps are appended in cycle order, which is stable.
