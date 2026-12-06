@@ -183,7 +183,9 @@ func BuildDialogueChannel(world ir.World, applicationID, operationID core.Canoni
 	}
 	sort.Slice(out.Outcomes, func(i, j int) bool { return out.Outcomes[i].Outcome < out.Outcomes[j].Outcome })
 
-	out.Projections = dialogueProjections(out, dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)))
+	out.Projections = dialogueProjections(out,
+		dialogueViewPatterns(world, applicationID, core.CanonicalID(form.Target)),
+		capabilityHasCommandPattern(world, applicationID, out.Binding))
 	return out, nil
 }
 
@@ -286,7 +288,12 @@ func dialogueUtterance(channel, template string, slots []string) DialogueUtteran
 // target Data, in pattern-ID order. A read has no input of its own to run the
 // Data: the pattern is the concrete command, and the derivation names the
 // declared ones instead of leaving the choice to the caller.
-func dialogueProjections(channel DialogueChannel, viewPatterns []string) []ChannelProjection {
+//
+// hasCommandPattern reports whether a command pattern declares the operation's
+// binding, which is the route `tei view -command` actually runs. A bound
+// write without one has no receiver on the CLI: the projection reports the
+// gap instead of publishing a command that fails.
+func dialogueProjections(channel DialogueChannel, viewPatterns []string, hasCommandPattern bool) []ChannelProjection {
 	deferred := deferredSlots(channel.Slots)
 
 	gui := ChannelProjection{
@@ -315,9 +322,16 @@ func dialogueProjections(channel DialogueChannel, viewPatterns []string) []Chann
 		Support: dialogueChannelDerived,
 	}
 	switch {
-	case channel.Binding != "":
+	case channel.Binding != "" && hasCommandPattern:
 		cli.Name = "tei view -command " + channel.Binding + " -input <parameter>=<value>"
 		cli.Reason = "the -input names are the capability's parameter names, not the slot names; the operation ID is a derivation, and the CLI runs the capability"
+	case channel.Binding != "":
+		// The capability is bound but no command pattern declares it, so
+		// `view -command` has no route to run it through. Publishing the
+		// command anyway would tell a channel to send a request that fails.
+		cli.Support = dialogueChannelUnsupported
+		cli.Name = channel.Operation
+		cli.Reason = "the capability " + channel.Binding + " is bound, but no declared command pattern runs it, so the CLI has no route to this write"
 	case !isWriteKind(channel.Kind):
 		if len(viewPatterns) > 0 {
 			cli.Name = "tei view -pattern " + viewPatterns[0] + " -format json"
@@ -448,6 +462,35 @@ func dialogueParameterNames(world ir.World, applicationID core.CanonicalID, capa
 		return nil
 	}
 	return out
+}
+
+// capabilityHasCommandPattern reports whether a command pattern of one
+// application declares the capability, which is the route `tei view -command`
+// runs the capability through. An empty capability answers false: there is
+// nothing to run.
+func capabilityHasCommandPattern(world ir.World, applicationID core.CanonicalID, capability string) bool {
+	if capability == "" {
+		return false
+	}
+	for _, app := range world.Applications {
+		if app.ID != applicationID {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if pattern.Kind != application.PatternCommand && pattern.Kind != application.PatternRecord {
+				continue
+			}
+			if pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if string(command.Capability) == capability {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // dialogueViewPatterns returns the pattern IDs the application declares as

@@ -74,9 +74,9 @@ func TestDialogueSessionCollectsAndEmitsCommandInputs(t *testing.T) {
 
 // TestDialogueSessionDoesNotKeepARefusedValue fixes the rule that a refused
 // value never becomes an answer, so a caller that ignores Accepted cannot run
-// with it.
+// with it. The CLI channel needs the command pattern the route runs through.
 func TestDialogueSessionDoesNotKeepARefusedValue(t *testing.T) {
-	session, err := StartDialogueSession(contractWorld(), "app", "app.create.sales.customer", "cli")
+	session, err := StartDialogueSession(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("start the session: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestDialogueSessionDoesNotKeepARefusedValue(t *testing.T) {
 // silently replaced: a conversation that overwrites loses the value the person
 // first gave.
 func TestDialogueSessionRefusesASecondAnswer(t *testing.T) {
-	session, err := StartDialogueSession(contractWorld(), "app", "app.create.sales.customer", "cli")
+	session, err := StartDialogueSession(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("start the session: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestDialogueSessionRefusesAnUnsupportedChannel(t *testing.T) {
 }
 
 func TestDialogueSessionCommandLineIsEmptyUntilComplete(t *testing.T) {
-	session, err := StartDialogueSession(contractWorld(), "app", "app.create.sales.customer", "cli")
+	session, err := StartDialogueSession(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("start the session: %v", err)
 	}
