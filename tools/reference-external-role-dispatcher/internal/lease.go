@@ -141,32 +141,26 @@ func (s *LeaseStore) EscalateClaim(ctx context.Context, issueNumber int64, role,
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	var active int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM claims WHERE issue_number=? AND state IN ('ready','working','review','blocked')`,
-		issueNumber).Scan(&active); err != nil {
-		_ = tx.Rollback()
-		return nil, fmt.Errorf("check active: %w", err)
-	}
-	if active == 0 {
-		_ = tx.Rollback()
-		return nil, ErrAlreadyClaimed
-	}
+	var active int64
+	// One conditional UPDATE does the check and the handover together: a
+	// read followed by a write can hit SQLITE_BUSY_SNAPSHOT when another
+	// process commits between them, even with the busy timeout set. RowsAffected
+	// then tells an active claim (1) from none (0).
 	res, err := tx.ExecContext(ctx,
-		`UPDATE claims SET role=?, model_id=?, harness=?, session_id='', state='working', lease_expires=?, heartbeat_at=?, updated_at=datetime('now') WHERE issue_number=?`,
+		`UPDATE claims SET role=?, model_id=?, harness=?, session_id='', pr_number=NULL, head_sha='', state='working', lease_expires=?, heartbeat_at=?, updated_at=datetime('now') WHERE issue_number=? AND state IN ('ready','working','review','blocked')`,
 		role, modelID, harness, expires.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), issueNumber)
 	if err != nil {
 		_ = tx.Rollback()
-		return nil, fmt.Errorf("rewrite claim: %w", err)
+		return nil, fmt.Errorf("hand over claim: %w", err)
 	}
-	n, err := res.RowsAffected()
+	active, err = res.RowsAffected()
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("rows affected: %w", err)
 	}
-	if n != 1 {
+	if active == 0 {
 		_ = tx.Rollback()
-		return nil, fmt.Errorf("rewrote %d rows, want 1", n)
+		return nil, ErrNoActiveClaim
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit escalate: %w", err)
@@ -316,6 +310,11 @@ func scanClaimRow(rows *sql.Rows) (*Claim, error) {
 }
 
 var ErrAlreadyClaimed = errors.New("issue already claimed")
+
+// ErrNoActiveClaim means nothing is actively claimed right now: the lease was
+// released or swept. Unlike ErrAlreadyClaimed ("another worker holds it"), the
+// right response is to reacquire, not to wait.
+var ErrNoActiveClaim = errors.New("no active claim for this issue")
 
 const leaseSchema = `CREATE TABLE IF NOT EXISTS claims (
     issue_number INTEGER PRIMARY KEY,

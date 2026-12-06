@@ -283,8 +283,7 @@ func writeTransformDirectory(out string, writes []transformOutputFile) error {
 
 // VerifyTransformCandidate re-evaluates the recorded Generator Source against
 // the accepted Validation. The contract, evaluation input and Target artifact
-// must match the candidate's recorded bytes. Select checks the stored digests
-// and fixture results without replaying the generator.
+// must match the candidate's recorded bytes.
 func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
 	contract, contractRaw, validation, _, err := loadValidationContract(workspaceDir, contractPath)
 	if err != nil {
@@ -294,6 +293,18 @@ func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
 	if _, err := readJSON(filepath.Join(dir, "candidate.json"), &manifest); err != nil {
 		return err
 	}
+	targetPath, err := candidateSourcePath(dir, manifest.Source)
+	if err != nil {
+		return err
+	}
+	stored, err := os.ReadFile(targetPath)
+	if err != nil {
+		return err
+	}
+	return verifyTransformEvaluation(dir, manifest, validation, contract.Validation.Input, digest(contractRaw), stored)
+}
+
+func verifyTransformEvaluation(dir string, manifest CandidateManifest, validation semantic.Validation, inputKey, contractDigest string, stored []byte) error {
 	generation := manifest.Generation
 	if manifest.Schema != CandidateSchema || manifest.Origin != TransformOrigin ||
 		generation == nil || generation.PromptPath != transformSourceFile || generation.ContextPath != transformInputFile {
@@ -302,7 +313,13 @@ func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
 	if err := validateGeneration(generation); err != nil {
 		return err
 	}
-	if digest(contractRaw) != generation.ContractDigest {
+	if validation.ID == "" {
+		return fmt.Errorf("transform candidate requires a Validation contract")
+	}
+	if generation.Provider != transformProvider || generation.Model != transform.ProfileV1 {
+		return fmt.Errorf("candidate does not identify the Transform evaluator and profile")
+	}
+	if contractDigest != generation.ContractDigest {
 		return fmt.Errorf("generation contract digest mismatch")
 	}
 	sourcePath, err := candidateSourcePath(dir, transformSourceFile)
@@ -317,7 +334,7 @@ func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
 		return fmt.Errorf("Generator Source digest mismatch: declared %s, actual %s", generation.PromptDigest, actual)
 	}
 
-	target, input, err := evaluateValidationGenerator(sourceRaw, validation, contract.Validation.Input)
+	target, input, err := evaluateValidationGenerator(sourceRaw, validation, inputKey)
 	if err != nil {
 		return err
 	}
@@ -333,14 +350,6 @@ func VerifyTransformCandidate(dir, workspaceDir, contractPath string) error {
 		return fmt.Errorf("candidate evaluation input does not match the recorded digest and accepted Validation")
 	}
 
-	targetPath, err := candidateSourcePath(dir, manifest.Source)
-	if err != nil {
-		return err
-	}
-	stored, err := os.ReadFile(targetPath)
-	if err != nil {
-		return err
-	}
 	targetDigest := digest(stored)
 	if targetDigest != manifest.SourceDigest || targetDigest != generation.OutputDigest || !bytes.Equal(stored, target) {
 		return fmt.Errorf("candidate source does not match the recorded digests and Generator Source evaluation")
