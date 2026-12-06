@@ -54,7 +54,7 @@ int main(void)
             continue;
         }
         printf("%s=%s\n", cases[i].text,
-               tei_rules_sales_order_line_quantity_positive_decision(value) == TEI_SATISFIED
+               sensor_rules_sales_order_line_quantity_positive_decision(value) == TEI_SATISFIED
                    ? "satisfied" : "not-satisfied");
     }
     return 0;
