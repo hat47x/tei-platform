@@ -285,3 +285,22 @@ func TestPlanDestructiveDetection(t *testing.T) {
 	}
 	_ = schemadiff.Diff{}
 }
+
+// The envelope names the schema this command answers with, so a consumer can
+// tell a migration-apply report from any other result envelope.
+func TestMigrationApplyNamesItsSchemaVersion(t *testing.T) {
+	path := writePlan(t, postgresPlan("sales_core", []string{
+		`CREATE TABLE "public"."sl_order" ("order_id" text)`,
+	}))
+	code, envelope := runMigrationApply(t, "-plan", path, "-confirm", "sales_core")
+	if code != 0 {
+		t.Fatalf("the report-only run failed: code=%d envelope=%+v", code, envelope)
+	}
+	got, _ := envelope["schemaVersion"].(string)
+	if got != migrationApplySchema {
+		t.Fatalf("schemaVersion = %q, want %q", got, migrationApplySchema)
+	}
+	if migrationApplySchema != "tei.cli.migration-apply/v0" {
+		t.Fatalf("the constant drifted from the contract: %q", migrationApplySchema)
+	}
+}
