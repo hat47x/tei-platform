@@ -149,10 +149,15 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		// published generation is the output directory, and a build area
 		// inside it would make the directory hold files the manifest does
 		// not describe.
-		buildDir := filepath.Join(filepath.Dir(filepath.Clean(cli.out)), ".tei-target-build")
-		if err := os.RemoveAll(buildDir); err != nil {
+		parent := filepath.Dir(filepath.Clean(cli.out))
+		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
+		buildDir, err := os.MkdirTemp(parent, ".tei-target-build-")
+		if err != nil {
+			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
+		}
+		defer os.RemoveAll(buildDir)
 		built, err := targetgen.Build(targetgen.BuildOptions{
 			Generation: app,
 			Dir:        buildDir,
@@ -161,7 +166,6 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return emitResult(out, resultFailure(targetCommand, resultCodeTargetBuildFailed, err), 1)
 		}
-		defer os.RemoveAll(buildDir)
 		closure = &built.Closure
 		binaryDigest = built.BinaryDigest
 	}

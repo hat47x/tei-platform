@@ -92,7 +92,10 @@ func Build(opts BuildOptions) (Built, error) {
 	if goVersion == "" {
 		goVersion = strings.TrimPrefix(target.GoVersion, "go")
 	}
-	dir := opts.Dir
+	dir, err := filepath.Abs(opts.Dir)
+	if err != nil {
+		return Built{}, fmt.Errorf("resolve the build directory: %w", err)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Built{}, err
 	}
