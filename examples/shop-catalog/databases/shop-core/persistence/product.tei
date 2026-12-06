@@ -1,0 +1,18 @@
+persist shop_core.product {
+    database shop_core
+    semantic shop.product
+    table public.products
+
+    column shop.product.product_id -> product_id storage int64 required
+    column shop.product.code -> code storage varchar required
+    column shop.product.name -> name storage varchar required
+    column shop.product.price -> price storage decimal required
+    column shop.product.stock -> stock storage int64 required
+    column shop.product.category -> category storage varchar required
+    column shop.product.listed -> listed storage boolean required
+
+    primary-key shop.product.product_id
+    unique shop_products_code_key {
+        attribute shop.product.code
+    }
+}
