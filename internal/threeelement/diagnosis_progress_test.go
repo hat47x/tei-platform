@@ -183,6 +183,17 @@ func TestDiagnosisProgressKindsAreClosedAndEmitted(t *testing.T) {
 	if len(published) != 3 {
 		t.Fatalf("DiagnosisProgressKinds has %d values, want 3", len(published))
 	}
+	// The three words a reader acts on, named by their literals so a rename is a
+	// visible change to the vocabulary rather than a silent one.
+	if DiagnosisProgressFixed != "fixed" {
+		t.Fatalf("DiagnosisProgressFixed = %q", DiagnosisProgressFixed)
+	}
+	if DiagnosisProgressRemaining != "remaining" {
+		t.Fatalf("DiagnosisProgressRemaining = %q", DiagnosisProgressRemaining)
+	}
+	if DiagnosisProgressIntroduced != "introduced" {
+		t.Fatalf("DiagnosisProgressIntroduced = %q", DiagnosisProgressIntroduced)
+	}
 
 	// Before: a dangling relation on `a` (will be fixed) and a note attribute with
 	// a warning that stays. After: the relation resolves, the note warning remains,
