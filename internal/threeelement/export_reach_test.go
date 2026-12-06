@@ -55,6 +55,10 @@ var unreachableExports = map[string]string{
 	// recorded here rather than left unexplained.
 	"MergeProposalSides":    "a read accessor for the merge proposal side vocabulary; called by the package tests only",
 	"MergeProposalStatuses": "a read accessor for the merge proposal currentness vocabulary; called by the package tests only",
+	// The resolution turns unanimous reviews into a candidate model. The package
+	// tests call it; no product path applies reviews yet, so it is recorded here
+	// rather than left unexplained.
+	"ResolveReviews": "called by the package tests only; no product path applies the unanimous reviews yet",
 }
 
 // exportedFunctions returns the exported function and method names declared in the

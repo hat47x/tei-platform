@@ -39,6 +39,10 @@ type runPlanResult struct {
 	// -output-dsn. Its absence means "not counted", which is different from an
 	// empty list ("counted, nothing declared").
 	OutputRows []execution.OutputResult `json:"outputRows,omitempty"`
+	// OutputReport renders the same counts as a report body. It is present
+	// exactly when OutputRows is, and comes from the same results: two reads
+	// could disagree, one read rendered two ways cannot.
+	OutputReport string `json:"outputReport,omitempty"`
 	// WorldFingerprint and SourceIndexFingerprint identify the version this
 	// answer was read from, with the same computation every other read-only
 	// command uses. They are observations of the read version, not proof that
@@ -187,6 +191,10 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			return resultInvalidArgument(out, "run-plan", err.Error())
 		}
 		body.OutputRows = outputs
+		// Render the same results as a report body, so the declared outputs
+		// have one reachable form that is not JSON fields. It is derived from
+		// the results above, not read again: two reads could disagree.
+		body.OutputReport = execution.RenderOutputs(plan, outputs)
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
 }

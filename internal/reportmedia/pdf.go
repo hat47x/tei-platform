@@ -245,6 +245,17 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 		l.text(pdfMargin, l.y, 9, false, false, "semantics "+document.Source.SemanticFingerprint)
 		l.y -= 10
 	}
+	// The template asset the report was rendered from. Its fingerprint, not its
+	// name, is what identifies the layout: the same name can point at different
+	// bytes after the asset is edited.
+	if template := document.Source.Template; template != nil {
+		line := "template " + template.Name
+		if template.Fingerprint != "" {
+			line += " " + template.Fingerprint
+		}
+		l.text(pdfMargin, l.y, 9, false, false, line)
+		l.y -= 10
+	}
 	l.y -= 8
 
 	for _, section := range document.Sections {

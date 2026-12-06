@@ -48,6 +48,12 @@ capability sales.order.submit {
 		// so the anchor records the raw identity and the Source Index
 		// resolves the kind from the World.
 		"semantic-capability-type:sales.order": "sales.order",
+		// A relation names the Data it points at, and an alias names the type
+		// it derives from. Both are references to subjects declared
+		// elsewhere, anchored under a kind that names the token's role.
+		"semantic-relation-target:customer.customer": "customer.customer",
+		"semantic-type-underlying:std.identifier":    "std.identifier",
+		"semantic-type-underlying:std.code":          "std.code",
 	}
 	seen := map[string]bool{}
 	for _, item := range got.Anchors {
