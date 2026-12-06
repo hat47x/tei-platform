@@ -424,7 +424,18 @@ func PersistenceIndexIdentifierAnchor(src, expectedMappingID, expectedIndexName 
 	for depth > 0 {
 		t, err := lx.Next()
 		if err != nil {
-			return Anchor{}, err
+			// The lexer covers the persistence grammar's structural tokens, not
+			// every value a column declaration may carry. Measured at
+			// 07cf72a838: a Mapping that declares `storage decimal(12,3)` — the
+			// form the first-change Workspace uses for its amounts — could be
+			// loaded and validated, but this anchor failed on the '(' before it
+			// reached the index, so a Workspace with any index was refused at
+			// 9:65. The anchor only has to name the index identifier, so a byte
+			// it cannot tokenize is skipped rather than treated as a broken
+			// declaration. Reaching the end of the file without finding the
+			// index is still an error below.
+			lx.advanceByte()
+			continue
 		}
 		switch t.Kind {
 		case TokenLBrace:

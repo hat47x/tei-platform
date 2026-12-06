@@ -11,4 +11,5 @@ persist sales_core.order_line {
     column sales.order_line.shipped_on -> shipped_on storage date optional
 
     primary-key sales.order_line.order_line_id
+    index order_lines_order_idx on sales.order.order_id
 }

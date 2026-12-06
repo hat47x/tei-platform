@@ -1283,6 +1283,14 @@
       ],
       "primaryKey": [
         "sales.order_line.order_line_id"
+      ],
+      "indexes": [
+        {
+          "name": "order_lines_order_idx",
+          "attributes": [
+            "sales.order.order_id"
+          ]
+        }
       ]
     }
   ],
