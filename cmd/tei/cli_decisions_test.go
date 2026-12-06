@@ -104,10 +104,11 @@ type decisionsJSON struct {
 			Answer     string   `json:"answer"`
 		} `json:"rows"`
 		Findings []struct {
-			Kind    string `json:"kind"`
-			Message string `json:"message"`
-			Witness string `json:"witness"`
-			Rows    []int  `json:"rows"`
+			Kind      string   `json:"kind"`
+			Decisions []string `json:"decisions"`
+			Message   string   `json:"message"`
+			Witness   string   `json:"witness"`
+			Rows      []int    `json:"rows"`
 		} `json:"findings"`
 	} `json:"decisions"`
 }

@@ -12,7 +12,7 @@ func (h *harness) caseAtDirector(term *Terminal, id string) (caseID, digest stri
 	h.t.Helper()
 	st := createAndSync(h.t, h, term, "Q-"+id, 500)
 	caseID = "CASE-" + id
-	if err := h.server.OpenCase(h.ctx, caseID, "Q-"+id); err != nil {
+	if err := h.server.OpenCase(h.ctx, caseID, "Q-"+id, ""); err != nil {
 		h.t.Fatal(err)
 	}
 	h.approveThrough(caseID, h.policyV1, "S3-director")

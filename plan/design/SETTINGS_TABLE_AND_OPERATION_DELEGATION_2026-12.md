@@ -147,7 +147,7 @@
 | --- | --- |
 | 必須の存在 | 必須の設定に値が無ければ起動できない。`MissingRequiredError` 一つの拒否として返し、部分的な結果を起動可能と読み違えさせない |
 | 値の有無 | 空文字は「値がある」、未設定は「値がない」。必須の設定はこの二つを区別する |
-| 秘密の経路 | 秘密は、呼出し側が経路を保証した場合だけ受け取る。平文の環境変数マップから集めた秘密は拒否し、**エラーに値も含めない** |
+| 秘密の経路 | 秘密は、配置先が宣言した**配送の経路**が運べる場合だけ受け取る。経路の語彙は環境の資源束縛が既に使う三つ（`handle`・`environment`・`file`）であり、配置先は二度書かない。**プロセス環境は秘密を運べない**（プロセス一覧に見えるため）。**エラーに値も含めない**。診断はどの経路が宣言されたかを名指しする（経路なし・プロセス環境・未知の経路を区別する） |
 | 型 | 検査しない。型は意味モデルの持ち物であり、ここに第二の型体系を作らない |
 
 `workspace.Result.EnvironmentSheets()` は環境持ち主の表だけを投影する。設計持ち主・運用持ち主の表を含めない（配置先が設計の固定値を上書きできては困る）。
@@ -205,11 +205,12 @@
 
 - 委譲した値・本文の DB 表・保守画面・初期行の移行は生成していない。
 - **環境持ち主の起動時検査は `internal/settingstartup` にあり、参照Web Targetの起動関数が使っている**。ポートを開く前に展開先の環境値を解決し、必須不足・経路を保証しない秘密で起動しない。**任意の生成器が同じ検査を呼べる形になった**が、参照 Target 以外の生成器はまだ呼んでいない。frozen-World build は Workspace を持たないため `FrozenWorld` として「検査しなかった」を返す（黙って飛ばすと「合格した」と見分けがつかない）。
-- 稼働中の値の読取りは `internal/settingsop` で動くが、**それを参照 Target の起動関数へ接続する経路はまだない**（環境持ち主のみ接続済み）。再読取りの**判定**（`DueFor`・`DueAll`・`FreshnessFor`・`FreshnessAll`）も動くが、**タイマー・goroutine・停止経路は未実装**である（Host の持ち物であり、このパッケージは何も実行しない）。
-- 稼働中の**本文**（メッセージの翻訳）を読む経路は未実装である。
+- 稼働中の値の読取りは `internal/settingsop` で動く。参照 Target 側には**操作単位のリーダー**（`tools/reference-first-web-target/operation_settings.go`）があり、**一つの操作の間は同じ時点の値を返す**。期限内に再読取りせず、期限が来たときだけ読み直す。**health 経路は、この値を読めなければ `503` を返す**（値を配給できないまま「健康」と答えるのは、呼出し側に嘘をつくことになるため）。リーダーは **leaf 型**（`internal/settingsop.Sheet`）を受け取るので、Workspace ローダーを除外した固定World build にも載る（#6871 と同じ形）。再読取りの**判定**（`DueFor`・`DueAll`・`FreshnessFor`・`FreshnessAll`）も動くが、**タイマー・goroutine・停止経路は未実装**である（Host の持ち物であり、このパッケージは何も実行しない）。
+- 稼働中の**本文**（委譲した言語列の現在の本文）を読む経路は `internal/messageresolve` で動く。`CurrentText` は**設計が委譲した列だけ**をストアから読み、委譲していない列をストアに読ませない（運用担当が設計の固定値を変えられては困る）。`DisplayText` は言語解決と委譲本文の置換えを結ぶ。**設計が初期本文を表示し続けることは、運用担当の訂正を見えなくすることになるため、ストアの失敗は表示を止める**。ただし参照 Target の HTTP 経路への接続はまだない。
+- **`messageresolve` を参照 Target の HTTP 経路へ接続するには leaf 化が必要**（次の担当への引継ぎ）。`internal/messageresolve` は `workspace.MessageTable` を直接受けるため `internal/workspace`（と構文パーサ）を import している。固定World build はこの二つを閉包から除外する（`build_frozen_json_api.sh` の `go list -deps` 検査）。実測：`go list -deps -tags=tei_order_only,tei_api_only,tei_frozen_world ./tools/reference-first-web-target/` に `tei/internal/messageresolve` は含まれない。接続するには、`workspace.MessageTable` を leaf 型へ投影する経路（`OperationDeclarations` と同じ形）を足し、resolver を leaf 型で受けるようにする。言語照合・委譲本文の両方がこの投影に乗る。
 - 宣言された型に対する環境値の実際の型検査は未実装である（意味モデルの型読者を使う別の作業）。起動時検査は存在と経路だけを見る。
 - 秘密の実際の配送（secret manager・ファイル注入）とその監査は未実装である。`settingsenv` は経路の保証を受け取るだけで、配送はしない。
-- 言語資源の代替（`en-GB` の要求に `en` を返す等）と、確認状態（未承認の訳文を表示しない）は未実装である。`reference/message-localization` と `reference/multilingual-resources` の参照実装はあるが、この表と接続していない。
+- 言語資源の**言語タグの照合**は `internal/messageresolve/language.go` で動く。要求タグを BCP 47 の規則で宣言列と照合し、一致の程度を三つに分ける（`exact`／`sublanguage`／不一致）。**文字体系（`zh-Hans` と `zh-Hant`）は sublanguage ではなく別の言語**として扱う。書き方が違うのではなく、書かれた形が違うため。`ResolveForLanguage` がこの照合を使い、`sublanguage` の答えには `OutcomeSublanguage` を付ける（呼出し側が「完全には要求どおりでない」を利用者に示せるように）。壊れたタグは `bad-language` で拒否する（typo が黙って「見つからない」にならないように）。同じ言語に二つの列があれば拒否する（どちらか一方を選ぶ規則がない）。確認状態（未承認の訳文を表示しない）は未実装である。
 - Studio の画面（設定の表の図表、持ち主の印、運用の値との比較、初期の値への取り込み、言語列の編集）は未着手である。
 - 形B（行を持つ関係的な表）は未着手である。
 - 既存の `Environment` 宣言（接続先・権限・資源の束縛）と、この設定の表の環境持ち主との重複を整理していない。設定の表は**アプリケーションが読む値**、`Environment` は**TEI の構成が読む値**という区別を確定する必要がある。

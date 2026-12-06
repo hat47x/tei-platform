@@ -45,16 +45,50 @@ type Observation struct {
 // Run is one run key as the journal recorded it: the fields of the latest
 // record for that key, plus every line the journal holds for it.
 type Run struct {
-	RunKey     string          `json:"runKey"`
-	PlanID     string          `json:"planId"`
-	Key        []string        `json:"key,omitempty"`
-	Attempt    int             `json:"attempt"`
-	FenceEpoch int             `json:"fenceEpoch"`
-	Status     string          `json:"status"`
-	Steps      []string        `json:"steps,omitempty"`
-	Progress   string          `json:"progress"`
-	Records    int             `json:"records"`
-	History    []RecordSummary `json:"history,omitempty"`
+	RunKey     string   `json:"runKey"`
+	PlanID     string   `json:"planId"`
+	Key        []string `json:"key,omitempty"`
+	Attempt    int      `json:"attempt"`
+	FenceEpoch int      `json:"fenceEpoch"`
+	Status     string   `json:"status"`
+	Steps      []string `json:"steps,omitempty"`
+	// StepResults are the answers each operation gave in the latest attempt,
+	// in the order the plan declared them. The outcome is the runner's
+	// three-valued answer carried through, and the detail is what the runner
+	// said about it. A step in Steps with no entry here was recorded before
+	// this field existed, which is "not recorded", not a success.
+	StepResults []StepResult `json:"stepResults,omitempty"`
+	// Unresolved lists the operations whose earlier attempt ended without
+	// saying whether its effect was applied. A reader of this answer must not
+	// read them as finished, and a runner must not repeat them until a lookup
+	// answers the question: repeating a write that may have landed makes a
+	// duplicate.
+	Unresolved []string `json:"unresolved,omitempty"`
+	// PlanRevision is the declaration the latest attempt ran under, when the
+	// journal recorded one. An empty value means the caller did not record it,
+	// which is not the same as "the plan had no revision".
+	PlanRevision string `json:"planRevision,omitempty"`
+	// SourceRevision is the Source Index revision the latest attempt read, when
+	// the journal recorded one. An empty value means the caller did not record
+	// it.
+	SourceRevision string          `json:"sourceRevision,omitempty"`
+	Progress       string          `json:"progress"`
+	Records        int             `json:"records"`
+	History        []RecordSummary `json:"history,omitempty"`
+}
+
+// StepResult is what one operation answered in the latest attempt.
+//
+// It is a fact about the attempt, not a statement about the world: the
+// outcome is what the runner said, not a proof that an effect landed.
+type StepResult struct {
+	// Operation is the operation the answer is about.
+	Operation string `json:"operation"`
+	// Outcome is the runner's three-valued answer: "resolved", "blocked" or
+	// "failed". A value outside these fails the whole record when it is read.
+	Outcome string `json:"outcome"`
+	// Detail is what the runner said about the answer, when it said anything.
+	Detail string `json:"detail,omitempty"`
 }
 
 // RecordSummary is one journal line for a run.
@@ -64,6 +98,44 @@ type RecordSummary struct {
 	// Steps counts the steps the record lists, so a resumed attempt's carried-over
 	// steps are counted with the ones it finished itself.
 	Steps int `json:"steps"`
+}
+
+// The vocabulary a step answer uses. It is the runner's three-valued answer,
+// which is not the record's status vocabulary: a step answers "resolved"
+// where a record says "running", so the two cannot be validated with one
+// list.
+const (
+	stepOutcomeResolved = "resolved"
+	stepOutcomeBlocked  = "blocked"
+	stepOutcomeFailed   = "failed"
+)
+
+// isStepOutcome reports whether the value is one a runner can answer with.
+func isStepOutcome(outcome string) bool {
+	switch outcome {
+	case stepOutcomeResolved, stepOutcomeBlocked, stepOutcomeFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// stepResultsFrom projects the journal's step answers into the answer this
+// package returns. The outcome is carried through unchanged; the vocabulary
+// was already checked by the caller, so a wrong value cannot reach here.
+func stepResultsFrom(records []runlog.StepResult) []StepResult {
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]StepResult, 0, len(records))
+	for _, record := range records {
+		out = append(out, StepResult{
+			Operation: record.Operation,
+			Outcome:   record.Outcome,
+			Detail:    record.Detail,
+		})
+	}
+	return out
 }
 
 // Observe reads the journal at path and reports what it recorded.
@@ -100,6 +172,23 @@ func Observe(path string) (Observation, error) {
 		run.FenceEpoch = record.FenceEpoch
 		run.Status = string(record.Status)
 		run.Steps = append([]string(nil), record.Steps...)
+		run.Unresolved = append([]string(nil), record.Unresolved...)
+		run.PlanRevision = record.PlanRevision
+		run.SourceRevision = record.SourceRevision
+		// The answers are read with the runner's own vocabulary, which is not
+		// the record's status vocabulary: a step answers "resolved", "blocked"
+		// or "failed", while a record says "running", "completed", "blocked"
+		// or "failed". Mixing the two would let a step answer be validated
+		// against words it can never say.
+		for _, step := range record.StepResults {
+			if !isStepOutcome(step.Outcome) {
+				return failedObservation(), fmt.Errorf(
+					"run journal %s: record %d for run %s has step %s with outcome %q, which is not one of %s, %s, %s",
+					path, index+1, record.RunKey, step.Operation, step.Outcome,
+					stepOutcomeResolved, stepOutcomeBlocked, stepOutcomeFailed)
+			}
+		}
+		run.StepResults = stepResultsFrom(record.StepResults)
 		run.Progress = progress
 		run.Records++
 		run.History = append(run.History, RecordSummary{

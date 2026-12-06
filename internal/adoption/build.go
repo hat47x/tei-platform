@@ -201,6 +201,11 @@ func adoptTable(
 	if projected.Present {
 		row.CandidateData = projected.Data
 		row.CandidateKeyCount = projected.CandidateKeys
+		// The projection's own diagnostics about this table travel with the
+		// candidate: a caller deciding whether to review the candidate should
+		// see what the projection itself could not decide or could not name.
+		// They are facts about the candidate, never findings about the plan.
+		row.CandidateDiagnostics = append([]string(nil), projected.Diagnostics...)
 	}
 
 	row.MappingCount = len(claims)

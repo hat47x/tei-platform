@@ -1,6 +1,7 @@
 package targetgen_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -77,9 +78,7 @@ func TestPositiveWorkspaceBecomesARunnableApplication(t *testing.T) {
 		t.Fatalf("selected rules %+v", app.Rules)
 	}
 	outDir := filepath.Join(t.TempDir(), "app")
-	if _, err := publish.Publish(outDir, publish.Generation{
-		Files: app.Files, Input: app.Input, Writer: targetgen.Generation,
-	}); err != nil {
+	if _, err := app.Publish(outDir, false); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	// quantity 5, maxQuantity 10, record holds both: the Rule asks 0 <= 5 <= 10.
@@ -155,6 +154,178 @@ func TestAllRealizableRulesAreSelected(t *testing.T) {
 	}
 }
 
+func TestPublishedInputRecordsEveryGeneratedRule(t *testing.T) {
+	root := fixtureRoot(t, "within")
+	const first = "sales.order_line.quantity_within_limit"
+	const second = "sales.order_line.quantity_within_limit_strict"
+	generate := func(rules ...string) targetgen.Application {
+		t.Helper()
+		app, err := targetgen.Generate(targetgen.Options{Root: root, Rules: rules})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return app
+	}
+	app := generate(second, first)
+	if app.Input.Schema != record.InputRecordSchemaV2 || len(app.Input.Rules) != 2 ||
+		app.Input.Rules[0].Subject.ID != first || app.Input.Rules[1].Subject.ID != second {
+		t.Fatalf("input does not name the two rules in order: %+v", app.Input)
+	}
+	reordered := generate(first, second)
+	digest, err := app.Input.ManifestInput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reordered.Input.ManifestInput(); err != nil || got != digest {
+		t.Fatalf("request order changed the input digest: %q, %v", got, err)
+	}
+	for _, rule := range app.Input.Rules {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rule.ArtifactPath)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rule.Digest != record.Fingerprint(raw) ||
+			string(raw[rule.Range.Start.Offset:rule.Range.End.Offset]) != rule.Subject.ID {
+			t.Fatalf("bad Source pin for %s", rule.Subject.ID)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "published")
+	if _, err := app.Publish(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	m, input, exists, err := publish.ReadPrevious(dir)
+	if err != nil || !exists || len(input.Rules) != 2 || m.Input != digest {
+		t.Fatalf("read back: exists=%t input=%+v manifest=%+v err=%v", exists, input, m, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, publish.InputRecordName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.DigestHex(raw) != m.Input {
+		t.Fatal("manifest does not bind the exact published input record")
+	}
+	var wire map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &wire); err != nil || wire["rule"] != nil {
+		t.Fatalf("multi-rule wire format has a singular rule or is invalid: %s", raw)
+	}
+	var generator map[string]json.RawMessage
+	if err := json.Unmarshal(wire["generator"], &generator); err != nil || generator["sourceDigest"] != nil {
+		t.Fatalf("built-in generator must omit its unobserved Source digest: %s", wire["generator"])
+	}
+	// Use the actual publication entry point and verify that a refused update
+	// leaves every previously published byte in place.
+	original := make(map[string][]byte, len(m.Files)+1)
+	for _, file := range m.Files {
+		original[file.Path], err = os.ReadFile(filepath.Join(dir, file.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	original[publish.InputRecordName] = raw
+	original[publish.ManifestName], err = os.ReadFile(filepath.Join(dir, publish.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		edit func(*targetgen.Application)
+	}{
+		{"missing input rule", func(a *targetgen.Application) { a.Input.Rules = a.Input.Rules[:1] }},
+		{"additional input rule", func(a *targetgen.Application) {
+			extra := a.Input.Rules[1]
+			extra.Subject.ID += "_unexpected"
+			a.Input.Rules = append(a.Input.Rules, extra)
+		}},
+		{"same ID with another subject kind", func(a *targetgen.Application) {
+			a.Input.Rules[1].Subject.Kind = "semantic-data"
+		}},
+		{"missing trace", func(a *targetgen.Application) { a.Emitted.Trace = a.Emitted.Trace[:1] }},
+		{"duplicate trace", func(a *targetgen.Application) { a.Emitted.Trace[1] = a.Emitted.Trace[0] }},
+		{"unselected rule", func(a *targetgen.Application) { a.Rules = a.Rules[:1] }},
+		{"missing generated file", func(a *targetgen.Application) { a.Files = a.Files[1:] }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			modified := generate(first, second)
+			tc.edit(&modified)
+			if _, err := modified.Publish(dir, true); err == nil {
+				t.Fatal("inconsistent application was republished")
+			}
+			for name, before := range original {
+				after, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil || !bytes.Equal(before, after) {
+					t.Fatalf("refusal changed %s: %v", name, err)
+				}
+			}
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != len(original) {
+				t.Fatalf("refusal changed the file set: %v, %v", files, err)
+			}
+		})
+	}
+
+	t.Run("atomic publication refuses a foreign build record", func(t *testing.T) {
+		other := generate(first)
+		built, err := targetgen.Build(targetgen.BuildOptions{
+			Generation: other, Dir: t.TempDir(), ModulePath: "example.com/tei-other-application",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = app.PublishWithOptions(dir, targetgen.PublicationOptions{
+			Replace: true, Atomic: true, Closure: &built.Closure,
+		})
+		if err == nil || !strings.Contains(err.Error(), "build closure does not match") {
+			t.Fatalf("publishing with another application's closure returned %v", err)
+		}
+		for name, before := range original {
+			after, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("refusal changed %s: %v", name, err)
+			}
+		}
+	})
+
+	pinned := input.Rules[1]
+	path := filepath.Join(root, filepath.FromSlash(pinned.ArtifactPath))
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strictBody := string(source[pinned.Range.End.Offset:])
+	if !strings.Contains(strictBody, "low: 0") {
+		t.Fatal("strict rule fixture has no lower bound to edit")
+	}
+	changedSource := string(source[:pinned.Range.End.Offset]) + strings.Replace(strictBody, "low: 0", "low: 1", 1)
+	if err := os.WriteFile(path, []byte(changedSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed := generate(first, second)
+	if got, err := changed.Input.ManifestInput(); err != nil || got == digest || changed.Input.Rules[1].Digest == pinned.Digest {
+		t.Fatalf("edit to the second rule was not recorded: digest=%s err=%v", got, err)
+	}
+
+	row := map[string]any{"sales.order_line.quantity": "2", "sales.order_line.max_quantity": "3"}
+	if got := runApp(t, dir, row); got != first+":satisfied\n"+second+":satisfied\n" {
+		t.Fatalf("two-rule application reported %q", got)
+	}
+	prefix, _, ok := strings.Cut(changedSource, "rule "+second+":")
+	if !ok {
+		t.Fatal("strict rule fixture has no declaration to remove")
+	}
+	if err := os.WriteFile(path, []byte(prefix+"```\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remaining := generate()
+	fresh := filepath.Join(t.TempDir(), "after-removal")
+	if _, err := remaining.Publish(fresh, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := runApp(t, fresh, row); got != first+":satisfied\n" {
+		t.Fatalf("application after deleting the second rule reported %q", got)
+	}
+}
+
 // A Rule the Workspace does not declare must be refused, not skipped: silently
 // generating an application without a requested Rule is worse than failing.
 func TestAnUnknownRuleIsRefused(t *testing.T) {
@@ -186,14 +357,13 @@ func TestAnUnsupportedRuleKindIsRefused(t *testing.T) {
 // regenerating from an identical Workspace reports no change.
 func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	root := fixtureRoot(t, "within")
-	first, err := targetgen.Generate(targetgen.Options{Root: root})
+	opts := targetgen.Options{Root: root, Rules: []string{"sales.order_line.quantity_within_limit"}}
+	first, err := targetgen.Generate(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	outDir := filepath.Join(t.TempDir(), "app")
-	firstOutcome, err := publish.Publish(outDir, publish.Generation{
-		Files: first.Files, Input: first.Input, Writer: targetgen.Generation,
-	})
+	firstOutcome, err := first.Publish(outDir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,13 +371,11 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 		t.Fatal("the manifest names no input record")
 	}
 
-	second, err := targetgen.Generate(targetgen.Options{Root: root})
+	second, err := targetgen.Generate(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondOutcome, err := publish.Publish(outDir, publish.Generation{
-		Files: second.Files, Input: second.Input, Writer: targetgen.Generation,
-	})
+	secondOutcome, err := second.Publish(outDir, false)
 	if err != nil {
 		t.Fatalf("republishing an identical generation failed: %v", err)
 	}
@@ -230,11 +398,12 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	if err := os.WriteFile(ruleFile, []byte(edited+"\n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	third, err := targetgen.Generate(targetgen.Options{Root: root})
+	third, err := targetgen.Generate(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if third.Input.Rule.Digest == first.Input.Rule.Digest {
+	if len(first.Input.Rules) != 1 || len(third.Input.Rules) != 1 ||
+		third.Input.Rules[0].Digest == first.Input.Rules[0].Digest {
 		t.Fatal("the input record did not follow the edited Source")
 	}
 	want, err := third.Input.ManifestInput()
@@ -248,16 +417,15 @@ func TestPublishedRecordsTrackTheWorkspace(t *testing.T) {
 	if len(thirdFiles) == 0 {
 		t.Fatal("the regenerated application is empty")
 	}
-	if _, err := publish.Publish(filepath.Join(t.TempDir(), "app"), publish.Generation{
-		Files: third.Files, Input: third.Input, Writer: targetgen.Generation,
-	}); err != nil {
+	if _, err := third.Publish(filepath.Join(t.TempDir(), "app"), false); err != nil {
 		t.Fatal(err)
 	}
 	manifest, input, exists, err := publish.ReadPrevious(outDir)
 	if err != nil || !exists {
 		t.Fatal(err)
 	}
-	if manifest.Input != firstOutcome.Manifest.Input || input.Rule.Digest != first.Input.Rule.Digest {
+	if manifest.Input != firstOutcome.Manifest.Input || input.Schema != record.InputRecordSchemaV2 ||
+		len(input.Rules) != 1 || input.Rules[0].Digest != first.Input.Rules[0].Digest || input.Generator.SourceDigest != "" {
 		t.Fatal("the first directory changed after a later generation")
 	}
 	_ = want
@@ -272,9 +440,7 @@ func TestRegenerationRefusesToOverwriteAnEditedApplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	outDir := filepath.Join(t.TempDir(), "app")
-	if _, err := publish.Publish(outDir, publish.Generation{
-		Files: app.Files, Input: app.Input, Writer: targetgen.Generation,
-	}); err != nil {
+	if _, err := app.Publish(outDir, false); err != nil {
 		t.Fatal(err)
 	}
 	callerPath := filepath.Join(outDir, "app.go")
@@ -290,9 +456,7 @@ func TestRegenerationRefusesToOverwriteAnEditedApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = publish.Publish(outDir, publish.Generation{
-		Files: again.Files, Input: again.Input, Writer: targetgen.Generation,
-	})
+	_, err = again.Publish(outDir, false)
 	if err == nil || !errors.Is(err, publish.ErrEdited) {
 		t.Fatalf("an edited application was replaced: %v", err)
 	}
