@@ -42,10 +42,16 @@ func TestRunPlanOutputReportIsAbsentWithoutADSN(t *testing.T) {
 // comments promise: one is present exactly when the other is. A report without
 // counts, or counts without a report, would mean the two were produced at
 // different times.
+//
+// The success half of the invariant needs a database that answers the count, so
+// it is fixed in the real-PostgreSQL test below
+// (TestRunPlanOutputReportCarriesTheCountTheDatabaseHas). This test fixes the
+// failure half, which needs no database: an unreadable database must not leave
+// one field without the other.
 func TestRunPlanOutputReportAndRowsTravelTogether(t *testing.T) {
 	root := runPlanCalendarWorkspace(t)
 	// An unreachable DSN fails before either field is set, which is the
-	// first half of "together": neither appears on a failed count.
+	// failure half of "together": neither appears on a failed count.
 	code, envelope := runRunPlan(t, runPlanInputs{
 		Workspace:    root,
 		Plan:         "monthly_close",
@@ -224,7 +230,17 @@ func TestRunPlanOutputReportCarriesTheCountTheDatabaseHas(t *testing.T) {
 	if !ok {
 		t.Fatalf("the response carries no result: %v", envelope)
 	}
-	// The count the JSON carries is the count the database has, as a number.
+	// The success half of "one is present exactly when the other is": a
+	// successful count carries both fields. (The failure half is fixed in
+	// TestRunPlanOutputReportAndRowsTravelTogether.)
+	_, hasRows := result["outputRows"]
+	report, hasReport := result["outputReport"].(string)
+	if hasRows != hasReport {
+		t.Fatalf("outputRows present=%v but outputReport present=%v; the two must travel together", hasRows, hasReport)
+	}
+	if !hasReport {
+		t.Fatal("a successful count carries neither outputRows nor outputReport")
+	} // The count the JSON carries is the count the database has, as a number.
 	rows, ok := result["outputRows"].([]any)
 	if !ok || len(rows) != 1 {
 		t.Fatalf("outputRows=%v", result["outputRows"])
@@ -247,7 +263,6 @@ func TestRunPlanOutputReportCarriesTheCountTheDatabaseHas(t *testing.T) {
 	// The report the response carries is rendered from those same results, so
 	// it names the output and the count the database has. The count is read
 	// from the rendered row, not from a bare "3" anywhere in the text.
-	report, _ := result["outputReport"].(string)
 	if report == "" {
 		t.Fatal("outputReport is absent although outputRows is present")
 	}
