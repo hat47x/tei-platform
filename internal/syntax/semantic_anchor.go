@@ -360,7 +360,7 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 			if err := expectLexerKind(lx, TokenLBrace, "semantic business rule block"); err != nil {
 				return nil, err
 			}
-			if err := skipSemanticBusinessRuleBody(lx, t.Text); err != nil {
+			if err := semanticBusinessRuleBody(lx, t.Text, &anchors); err != nil {
 				return nil, err
 			}
 		default:
