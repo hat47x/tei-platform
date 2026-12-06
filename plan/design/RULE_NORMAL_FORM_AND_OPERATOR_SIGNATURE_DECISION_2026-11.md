@@ -911,6 +911,8 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 `UNION` の試験では二つの `SELECT` の列を揃え、PostgreSQLが返した二行で `partial` と規則の `not-satisfied` を確認する。`UNION ALL` は同じキーを重ねて返すため、`cmd/tei/union_all_order_probe_test.go` ではCLIが重複キーを報告して失敗することを確認する。
 
+**2文目（`; DELETE ...` 等）は実DBで観測できない。** 合成試験は `head + "; DELETE FROM public.order_lines"` を partial の例に挙げるが、実DBで流すと PostgreSQL ドライバが複文を受け付けず `VIEW_EXECUTION_FAILED` になる（実測）。**形状の判定に到達する前に実行が止まる**ため、「形が partial と判定される」ことを実DBの行で観測できない。破壊的な `DELETE` を使わない `; SELECT 1` でも同じ結果だった——拒否は文の内容ではなく複文であること自体による。この理由は**合成試験でしか確かめられない**ままである。
+
 SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
 
 ### 15.6 変換時の拒否を維持するか
