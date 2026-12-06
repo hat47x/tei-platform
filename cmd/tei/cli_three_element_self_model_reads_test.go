@@ -31,6 +31,7 @@ var subcommandResultData = map[string][]string{
 	"merge":             {"mergeResult", "mergeConflict", "mergeResolution", "mergeProposalRevision", "ambiguousIdentity", "diffInputProblem", "threeElementModel"},
 	"merge-currentness": {"mergeProposalCurrentness", "mergeProposalRevision", "mergeResult"},
 	"review-aggregate":  {"reviewAggregation", "identityReview", "mergeReview", "reviewDecision", "extraReviewDecision", "mergeResult"},
+	"review-resolve":    {"reviewResolution", "appliedReview", "unresolvedReview", "mergeReview", "reviewDecision", "mergeResult"},
 	"history":           {"history", "historyRevision", "historyEvent", "historyAmbiguity"},
 	"claims":            {"claimReport", "editScope", "claim", "claimConflict", "mergeResult"},
 	"rea-intake":        {"attemptEvidence"},

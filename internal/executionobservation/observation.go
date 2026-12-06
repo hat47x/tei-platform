@@ -45,16 +45,30 @@ type Observation struct {
 // Run is one run key as the journal recorded it: the fields of the latest
 // record for that key, plus every line the journal holds for it.
 type Run struct {
-	RunKey     string          `json:"runKey"`
-	PlanID     string          `json:"planId"`
-	Key        []string        `json:"key,omitempty"`
-	Attempt    int             `json:"attempt"`
-	FenceEpoch int             `json:"fenceEpoch"`
-	Status     string          `json:"status"`
-	Steps      []string        `json:"steps,omitempty"`
-	Progress   string          `json:"progress"`
-	Records    int             `json:"records"`
-	History    []RecordSummary `json:"history,omitempty"`
+	RunKey     string   `json:"runKey"`
+	PlanID     string   `json:"planId"`
+	Key        []string `json:"key,omitempty"`
+	Attempt    int      `json:"attempt"`
+	FenceEpoch int      `json:"fenceEpoch"`
+	Status     string   `json:"status"`
+	Steps      []string `json:"steps,omitempty"`
+	// Unresolved lists the operations whose earlier attempt ended without
+	// saying whether its effect was applied. A reader of this answer must not
+	// read them as finished, and a runner must not repeat them until a lookup
+	// answers the question: repeating a write that may have landed makes a
+	// duplicate.
+	Unresolved []string `json:"unresolved,omitempty"`
+	// PlanRevision is the declaration the latest attempt ran under, when the
+	// journal recorded one. An empty value means the caller did not record it,
+	// which is not the same as "the plan had no revision".
+	PlanRevision string `json:"planRevision,omitempty"`
+	// SourceRevision is the Source Index revision the latest attempt read, when
+	// the journal recorded one. An empty value means the caller did not record
+	// it.
+	SourceRevision string          `json:"sourceRevision,omitempty"`
+	Progress       string          `json:"progress"`
+	Records        int             `json:"records"`
+	History        []RecordSummary `json:"history,omitempty"`
 }
 
 // RecordSummary is one journal line for a run.
@@ -100,6 +114,9 @@ func Observe(path string) (Observation, error) {
 		run.FenceEpoch = record.FenceEpoch
 		run.Status = string(record.Status)
 		run.Steps = append([]string(nil), record.Steps...)
+		run.Unresolved = append([]string(nil), record.Unresolved...)
+		run.PlanRevision = record.PlanRevision
+		run.SourceRevision = record.SourceRevision
 		run.Progress = progress
 		run.Records++
 		run.History = append(run.History, RecordSummary{
