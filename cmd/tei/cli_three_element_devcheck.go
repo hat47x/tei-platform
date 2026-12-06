@@ -26,6 +26,7 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 	fs.SetOutput(io.Discard)
 	modelPath := fs.String("model", "", "path to three-element model JSON")
 	rows := fs.String("rows", "3", "how many candidate rows per Data element to generate and check")
+	rowsFile := fs.String("rows-file", "", "path to a row set JSON to check instead of generating one")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element dev-check")
@@ -37,6 +38,10 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 		return failThreeElement("INVALID_ARGUMENT",
 			"three-element dev-check requires -model", 2, out)
 	}
+	if strings.TrimSpace(*rowsFile) != "" && *rows != "3" {
+		return failThreeElement("INVALID_ARGUMENT",
+			"three-element dev-check accepts -rows or -rows-file, not both", 2, out)
+	}
 	rowCount, err := strconv.Atoi(strings.TrimSpace(*rows))
 	if err != nil {
 		return failThreeElement("INVALID_ARGUMENT",
@@ -46,7 +51,16 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 	if err != nil {
 		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
 	}
-	report, err := threeelement.RunDevCheck(model, rowCount)
+	var report threeelement.DevCheckReport
+	if strings.TrimSpace(*rowsFile) != "" {
+		supplied, loadErr := threeelement.LoadRowSet(*rowsFile)
+		if loadErr != nil {
+			return failThreeElement("ROWS_LOAD_FAILED", loadErr.Error(), 2, out)
+		}
+		report, err = threeelement.RunDevCheckOnRows(model, rowCount, supplied)
+	} else {
+		report, err = threeelement.RunDevCheck(model, rowCount)
+	}
 	if err != nil {
 		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
 	}
