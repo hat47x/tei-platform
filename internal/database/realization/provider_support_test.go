@@ -76,8 +76,8 @@ func TestProviderCapabilitiesMatchWhatTheCompositionImplements(t *testing.T) {
 
 	// The specific gaps observed before this table existed.
 	mustBeUnsupported := map[string]bool{
-		"sqlite/contract-query-execution": true,
-		"oracle/migration-rendering":      true,
+
+		"oracle/migration-rendering": true,
 	}
 	for pair := range mustBeUnsupported {
 		if !falseRows[pair] {
@@ -91,6 +91,7 @@ func TestProviderCapabilitiesMatchWhatTheCompositionImplements(t *testing.T) {
 		"postgres/migration-rendering":      true,
 		"sqlite/desired-schema":             true,
 		"sqlite/migration-rendering":        true,
+		"sqlite/contract-query-execution":   true,
 		"sqlite/relation-query-execution":   true,
 		"sqlite/introspection":              true,
 		"oracle/desired-schema":             true,

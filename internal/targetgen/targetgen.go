@@ -21,11 +21,13 @@
 package targetgen
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	"tei/internal/codegen/checkout"
 	"tei/internal/codegen/goemit"
 	"tei/internal/codegen/inputrecord"
 	"tei/internal/codegen/record"
@@ -51,6 +53,12 @@ type Options struct {
 	// Checkout describes the checkout the generation runs in, when the caller
 	// knows it. It is passed through to the input record.
 	Checkout Checkout
+	// ObserveCheckout makes Generate observe the checkout itself, with
+	// checkout.Observe. It fills Options.Checkout from the Workspace path,
+	// so the input record names the commit and the uncommitted changes
+	// without the caller having to read Git. A caller that already observed
+	// the checkout leaves this false and passes Options.Checkout instead.
+	ObserveCheckout bool
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -314,6 +322,13 @@ func Generate(opts Options) (Application, error) {
 	}
 	if opts.PackageName == "" {
 		opts.PackageName = "main"
+	}
+	if opts.ObserveCheckout {
+		observation, err := checkout.Observe(context.Background(), opts.Root)
+		if err != nil {
+			return Application{}, fmt.Errorf("observe the checkout: %w", err)
+		}
+		opts.Checkout = Checkout{Commit: observation.Commit, Changes: observation.Changes}
 	}
 	loaded, err := workspace.Load(opts.Root)
 	if err != nil {

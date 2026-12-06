@@ -424,6 +424,18 @@ func Configured(env environment.Environment) EnvironmentConfiguration {
 	if config.Instances == 0 {
 		config.Gaps = append(config.Gaps, "no database instance is declared, so an application database binding has nothing to point at")
 	}
+	// Each action kind names the observation surface that reconciles it
+	// (deployment.ObservationForAction). A declaration that binds only one kind
+	// cannot reconcile a run whose actions need the other, so the kind-level gap
+	// is stated here, before a run is loaded: an operator reading the declaration
+	// learns what it can support without first building a run.
+	if config.Observations > 0 {
+		for _, kind := range []deployment.ObservationKind{deployment.ObservationApplicationRuntime, deployment.ObservationDatabaseState} {
+			if _, err := observationBinding(env, kind); err != nil {
+				config.Gaps = append(config.Gaps, fmt.Sprintf("no observation provider is bound for %s, so a run whose actions wait for it cannot be reconciled", kind))
+			}
+		}
+	}
 	return config
 }
 
