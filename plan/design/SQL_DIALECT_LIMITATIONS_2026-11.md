@@ -127,6 +127,25 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 **主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、表再構築の実装、SQLite 以外の異種DBとの同値、`plan-migration` の **適用**（文を出すところまで）、複数接続・WAL・同時実行下での適用。
 
+## 4e. D1 — 同一業務要件の SQLite・PostgreSQL 比較（2026-12-07 実測）
+
+`internal/driver/validationread/cross_db_conformance_test.go` が、出荷する参照 Workspace の `find_by_order`（受注明細の読み）を2つの provider で実現し、答えを比較する。計画 [DPC の D1](DATA_PROVIDER_CROSS_DB_CONFORMANCE_2026-11.md) の実装である。
+
+**SQLite 側（実測 PASS）**: 参照 Workspace を写して4か所を変える（instance の provider、SQLite の capability plugin ��� bundle 登録、executor binding、SQL realization の provider と名前空間）。mapping・rule・contract・query は1バイトも変わらない。実 SQLite ファイルへ seed し、`sqlitequery.Runner` で読み、Rule の三値を独立 Expected と照合する。
+
+**PostgreSQL 側（opt-in、本環境では NOT RUN）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**両側を実際に観測した同値の確定は、`tei-postgres-unrun-suites-ci.yml` が DSN を設定する環境で行われる（この PR で -run 式へ登録済み）。
+
+実測で名指しできた方言差:
+
+| 項目 | SQLite | PostgreSQL | D1 の扱い |
+| --- | --- | --- | --- |
+| decimal の保持 | TEXT に正確な桁（`2.5`） | numeric(12,3) は宣言 scale で返す（`2.500`） | **値は等しい、表記は違う。** 比較対象は値であって表記ではない |
+| 日付 | TEXT（moment 型に読めない） | date → time.Time | 型差。Rule の判定には影響しない |
+| 名前空間 | `main` に解決される（§4b） | 宣言どおり `public` | Desired と Actual が同じ綴りになる |
+| SQL 文 | realization が SQLite 向け | realization が PostgreSQL 向け | **共通 SQL は存在しない。** 各 provider に1つの realization — 「共通 SQL の存在だけで Equivalent としない」はこの形で実測される |
+
+**主張しないこと**: 両DBを実際に観測した同値の確定（実 PostgreSQL のある環境でのみ行える）、CTE・JOIN fanout・COUNT の比較（参照 Workspace の要件が単一の header-detail 読みであるため）、実業務DBでの適用。
+
 ## 5. 既知の制限（呼出し側の契約）
 
 - **識別子は呼出し側が検証済みのものを渡す。** 表名・列名・別名はそのまま文字列へ埋め込む。この契約はSQL本文の検証境界ではなく、`Condition.Expression` が生のSQL fragmentを受け取る設計とも一致する。未知の入力から組み立てる経路では、native SQL realization を使う。
