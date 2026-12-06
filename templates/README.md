@@ -14,16 +14,21 @@
 
 ## 使い方
 
-テンプレートを複製し、`change-me` を自分の名前へ置き換えます。
+**`tei init` が複製を兼ねます。** テンプレート名と作り先を渡すと、そのテンプレートのファイル一式を新しいディレクトリへ書き出します。書き出したまま `tei validate` が通ることは、`cmd/tei` の試験が確かめています。
 
 ```sh
-cp -R templates/with-database /tmp/my-workspace
-cd /tmp/my-workspace
+tei init -template with-database -out /tmp/my-workspace
+tei validate -workspace /tmp/my-workspace
 ```
 
 ```powershell
-Copy-Item -Path templates/with-database -Destination "$env:TEMP/my-workspace" -Recurse
+tei init -template with-database -out "$env:TEMP/my-workspace"
+tei validate -workspace "$env:TEMP/my-workspace"
 ```
+
+リポジトリの `templates/<名前>/` を直接複製しても同じものが得られます。**両者は同じバイト列であることを `cmd/tei` の試験が両方向で検査します**（`tei init` が古いひな形を書く、または`templates/` にだけ新しいファイルがある、というずれを防ぐため）。
+
+テンプレートを複製したら、`change-me` を自分の名前へ置き換えます。
 
 置き換えるのは次の三つです。**すべてを一括で置換せず、一つずつ確かめてください。**
 
