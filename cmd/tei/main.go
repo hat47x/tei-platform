@@ -303,9 +303,10 @@ func main() {
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
 	var adoptionObservedPaths pathList
-	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview")
+	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview. db-introspect: one saved physical schema snapshot JSON to project instead of reading a database")
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
+	adoptionCandidateSetPath := fs.String("candidate-set", "", "adoption-plan -aspect external-evidence: the typed REA CandidateSet/v0 JSON to attach to the observed tables")
 	// graph is the read-only surface of the four view layers. The figure is
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
@@ -587,12 +588,63 @@ func main() {
 		os.Exit(code)
 	}
 
+	if command == "plugin-dependency-coupling" {
+		code, err := pluginDependencyCouplingJSON(os.Stdout, *pluginPackageVerifyPath,
+			*workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-candidate-set" {
+		// -capability-kind and -capability-id are shared with plugin-catalog-search:
+		// both ask about a capability, so one name keeps one meaning.
+		code, err := pluginCandidateSetJSON(os.Stdout, *pluginPackageVerifyPath,
+			*catalogSearchCapabilityKind, *catalogSearchCapabilityID,
+			*workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
 	// db-introspect observes a database directly. Like dbcheck it does not
 	// require a TEI Workspace or a derived World. The optional semantic
 	// projection is a candidate view of physical schema, not accepted meaning.
+	//
+	// It reads either a database (-provider and -dsn) or a SAVED schema
+	// snapshot (-observed). The adoption plan is computed from a saved snapshot,
+	// so the model candidate has to be computable from the same snapshot:
+	// otherwise the plan and the model it points at describe two different
+	// moments of the database. The two inputs are exclusive, so a caller never
+	// wonders which one was read.
 	if command == "db-introspect" {
-		if fs.NArg() != 0 || *providerName == "" || *dbCheckDSNFlag == "" {
-			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn and accepts no positional arguments")
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "db-introspect accepts no positional arguments")
+			os.Exit(2)
+		}
+		observedSnapshot := ""
+		if len(adoptionObservedPaths) > 0 {
+			observedSnapshot = adoptionObservedPaths[0]
+		}
+		switch {
+		case observedSnapshot != "" && (*providerName != "" || *dbCheckDSNFlag != ""):
+			fmt.Fprintln(os.Stderr, "db-introspect reads either -provider and -dsn or -observed, not both")
+			os.Exit(2)
+		case observedSnapshot != "":
+			if len(adoptionObservedPaths) > 1 {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed reads one saved schema snapshot")
+				os.Exit(2)
+			}
+			if err := runDBIntrospectSnapshot(observedSnapshot, os.Stdout,
+				*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case *providerName == "" || *dbCheckDSNFlag == "":
+			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn, or -observed with a saved schema snapshot, and accepts no positional arguments")
 			os.Exit(2)
 		}
 		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout,
@@ -1121,7 +1173,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, fs.NArg())
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1227,6 +1279,12 @@ func main() {
 	case "external-contract":
 		// Reads a document, so it needs neither a Workspace nor a derived World.
 		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "event-envelope":
+		if err := runEventEnvelopeCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -1463,6 +1521,12 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(reconcile.Build(dbid, hc, diff))
+	case "data-linkage":
+		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "database-compatibility":
 		validateOrExit(w)
 		if *applicationID == "" {

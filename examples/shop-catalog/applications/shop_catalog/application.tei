@@ -1,0 +1,13 @@
+application shop_catalog {
+    uses semantic shop
+    uses validation shop.product.price_non_negative
+    uses validation shop.product.stock_non_negative
+
+    database shop {
+        target shop_core
+        access read
+        requires {
+            contract shop_core.product ^1
+        }
+    }
+}

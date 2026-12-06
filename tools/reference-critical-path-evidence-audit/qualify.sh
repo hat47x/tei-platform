@@ -74,7 +74,7 @@ unformatted="$(gofmt -l tools/reference-critical-path-evidence-audit/*.go)"
 GOENV=off GOWORK=off GOFLAGS= go test -race -count=1 ./tools/reference-critical-path-evidence-audit
 GOENV=off GOWORK=off GOFLAGS= go vet ./tools/reference-critical-path-evidence-audit
 # Reuse the existing acceptance/Driver conformance suites; no second runtime.
-GOENV=off GOWORK=off GOFLAGS= go test -count=1 ./tools/reference-shared-acceptance \
+GOENV=off GOWORK=off GOFLAGS= go test -count=1 ./tools/sharedacceptance \
   -run '^TestPracticalRuleChange(PreviewsAndAcceptsBothMeaningAndApplicationSelection|RejectsBrokenOrRepeatedDeltaWithoutChangingSource|RefusesStaleReviewBeforeWritingEitherSource)$'
 GOENV=off GOWORK=off GOFLAGS= go test -count=1 ./tools/reference-first-web-target \
   -run '^(TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList|TestReferenceCommandScenarioRejectsMissingValuesAcrossAllLines)$'

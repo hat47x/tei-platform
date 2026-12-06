@@ -1813,7 +1813,7 @@
     {
       "id": "mergeResult",
       "name": "Merge result",
-      "description": "MergeResult: the proposal, the status, the per-identity resolutions, and the conflicts the merge refused to resolve. Merged is a proposal; it is not written.",
+      "description": "MergeResult: the proposal, the status, the per-identity resolutions, the conflicts the merge refused to resolve, and the three input versions the proposal was computed from. Merged is a proposal; it is not written.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -1834,6 +1834,12 @@
           "id": "theirsId",
           "name": "Theirs id",
           "type": "text"
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions",
+          "type": "list",
+          "nullable": true
         },
         {
           "id": "status",
@@ -1879,6 +1885,76 @@
         "baseId",
         "oursId",
         "theirsId"
+      ]
+    },
+    {
+      "id": "mergeProposalRevision",
+      "name": "Merge proposal revision",
+      "description": "MergeProposalRevision: one input version a merge proposal was computed from. Side names which of the three inputs it is, and Fingerprint is the model fingerprint of that version.",
+      "attributes": [
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "identifier",
+          "nullable": true
+        },
+        {
+          "id": "fingerprint",
+          "name": "Fingerprint",
+          "type": "identifier"
+        }
+      ],
+      "compositeKey": [
+        "side"
+      ]
+    },
+    {
+      "id": "mergeProposalCurrentness",
+      "name": "Merge proposal currentness",
+      "description": "MergeProposalCurrentness: whether a saved merge proposal still stands on the versions it was computed from. Recorded and Observed are the three sides as the proposal saw them and as they are now; MovedSides names the sides that moved.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "recorded",
+          "name": "Recorded versions",
+          "type": "list"
+        },
+        {
+          "id": "observed",
+          "name": "Observed versions",
+          "type": "list"
+        },
+        {
+          "id": "movedSides",
+          "name": "Moved sides",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "status"
       ]
     },
     {
@@ -2501,6 +2577,30 @@
         {
           "dataId": "diffInputProblem",
           "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "mergeCurrentness",
+      "name": "three-element merge-currentness",
+      "type": "cli-subcommand",
+      "description": "Says whether a saved merge proposal still stands on the three versions it was computed from.",
+      "operations": [
+        {
+          "dataId": "mergeProposalCurrentness",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
         }
       ]
     },
@@ -2691,6 +2791,7 @@
             "crossReference",
             "diff",
             "merge",
+            "mergeCurrentness",
             "claims",
             "reviewAggregate",
             "reaIntake",

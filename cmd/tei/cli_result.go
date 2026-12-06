@@ -104,6 +104,11 @@ const (
 	resultModeAdoptionProgress  = "progress"
 	resultModeAdoptionActions   = "next-actions"
 	resultModeAdoptionOverview  = "overview"
+	// resultModeAdoptionEvidence names the report that attaches the external
+	// structural candidates an analyzer produced. It is separate from the
+	// coverage aspects because the evidence lives outside the database and
+	// changes no coverage state.
+	resultModeAdoptionEvidence = "external-evidence"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
@@ -119,7 +124,8 @@ func isResultEnvelopeCommand(command string) bool {
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
 		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
-		"plugin-package-materialize", "plugin-version-compatibility",
+		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
+		"plugin-candidate-set",
 		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",

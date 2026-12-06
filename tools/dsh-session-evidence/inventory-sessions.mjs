@@ -113,6 +113,49 @@ export function goalShapeUnderstood(goalRow) {
 }
 
 /**
+ * Decide what the `goal` row actually says, without collapsing three different
+ * situations into one word.
+ *
+ * The `current` slot is where DSH keeps the active goal. It has been observed
+ * in three shapes, and they must not be read as one:
+ *
+ *   - `current` is `null` → DSH recorded "there is no goal". ABSENT.
+ *   - `current` holds an object whose `goal` carries a readable `objective`
+ *     → a goal exists and this reader can describe it. PRESENT.
+ *   - `current` holds anything else → the slot exists but its content is not a
+ *     goal this reader understands. UNREADABLE.
+ *
+ * The third case is the one that used to be silent. Before this distinction
+ * existed, a `current` holding `{}`, `{goal: null}` or a string took the same
+ * path as `current: null` and was reported as "(no goal)" — the tool stated
+ * as a fact that DSH had recorded no goal, when in fact it had recorded a
+ * shape the reader could not interpret. A whole workspace could then look
+ * goal-less while the CLI exited 0.
+ *
+ * The same reasoning applies one level deeper. `current.goal` carrying an
+ * `id` but no readable `objective` means the reader cannot describe the goal,
+ * so it is UNREADABLE rather than PRESENT with a null objective. The presence
+ * of a key does not guarantee the meaning of the value under it.
+ *
+ * Measured 2026-12-06 against the live projection cache: 938 projections, all
+ * version 7; `goal.val` carried `current` in every one; `current` was `null`
+ * in 793 and a goal object in 145; all 145 goals carried `objective` as a
+ * non-empty string. So the strict reading does not reject anything the
+ * installed DSH actually writes.
+ */
+export function goalStateFor(goalRow) {
+  if (!goalShapeUnderstood(goalRow)) return UNREADABLE;
+  const current = goalRow.value.current;
+  if (current === null) return ABSENT;
+  if (!current || typeof current !== "object" || Array.isArray(current)) return UNREADABLE;
+  const goal = current.goal;
+  if (!goal || typeof goal !== "object" || Array.isArray(goal)) return UNREADABLE;
+  // An objective the reader cannot quote is not a goal it can describe.
+  if (typeof goal.objective !== "string" || goal.objective.length === 0) return UNREADABLE;
+  return PRESENT;
+}
+
+/**
  * Summarize one projection document. Returns null when the document is not a
  * Session projection at all, so the caller can count it as unreadable rather
  * than inventing a Session.
@@ -137,8 +180,9 @@ export function summarizeProjection(doc, fileName = "") {
   const modelRow = readRow(rows, "modelSelection");
   const todosRow = readRow(rows, "todos");
 
-  const currentGoal = goalRow.state === PRESENT ? goalRow.value?.current ?? null : null;
-  const goal = currentGoal && currentGoal.goal
+  const goalState = goalStateFor(goalRow);
+  const currentGoal = goalState === PRESENT ? goalRow.value.current : null;
+  const goal = goalState === PRESENT
     ? {
       state: PRESENT,
       id: asString(currentGoal.goal.id),
@@ -148,22 +192,28 @@ export function summarizeProjection(doc, fileName = "") {
       maxGoalRounds: Number.isInteger(currentGoal.goal.maxGoalRounds) ? currentGoal.goal.maxGoalRounds : null,
       updatedAt: Number.isFinite(currentGoal.updatedAt) ? currentGoal.updatedAt : null,
     }
-    // The `goal` row exists but holds no current goal. Two very different
-    // situations land here, and flattening them is the failure this whole
-    // module is built to avoid:
+    // The `goal` row exists, but what it holds is not a goal this reader can
+    // describe. Two very different situations land here, and flattening them
+    // is the failure this whole module is built to avoid:
     //
     //   - `current` is present and `null`  → DSH recorded "there is no goal".
     //     That is a fact, and `absent` is the right word.
-    //   - `current` is missing, or holds something that is not a goal
-    //     (`{ goal: {...} }` without `current`, or a renamed field) → this
-    //     reader does not understand the row. That is `unreadable`.
+    //   - `current` is present but holds something that is not a goal this
+    //     reader understands (`{}`, `{goal: null}`, a string, a goal without a
+    //     readable `objective`) → this reader does not understand the row.
+    //     That is `unreadable`.
     //
     // Measured 2026-12-02: with the version unchanged at 7 and `rows.goal.val`
     // reshaped to `{ active: { goal: {…} } }`, the earlier code reported
     // `(no goal)` and exited 0 — a whole workspace would look goal-less. The
     // version check cannot catch that, because the version did not change.
+    //
+    // Measured 2026-12-06: the same silent path was still open one level in.
+    // A `current` holding `{}` or `{goal: null}` was read as "no goal" for the
+    // same reason — the reader asked only whether the slot was null, not
+    // whether it held something it could interpret.
     : {
-      state: goalShapeUnderstood(goalRow) ? ABSENT : UNREADABLE,
+      state: goalState,
       id: null, objective: null, phase: null, roundsStarted: null, maxGoalRounds: null, updatedAt: null,
     };
 
@@ -292,15 +342,44 @@ export function inventorySessions({
   const lastActivityMs = (s) => s.lastMessageAt ?? s.cacheMtimeMs ?? null;
 
   let shown = sessions;
+  let unattributed = 0;
   if (cwdFilter) {
     const wanted = path.resolve(cwdFilter);
     const before = shown.length;
-    shown = shown.filter((s) => s.cwd !== null && path.resolve(s.cwd) === wanted);
+    // A Session whose working directory this reader could not read cannot be
+    // placed in this workspace OR in any other one. Dropping it silently
+    // would let a partial list pass for a complete one, which is the same
+    // failure as the goal states above: "I could not read it" must not be
+    // reported as "it is not there". Sessions whose working directory IS
+    // readable but different are excluded on purpose and are not a problem.
+    const kept = [];
+    for (const s of shown) {
+      if (s.cwd === null) {
+        unattributed += 1;
+        continue;
+      }
+      if (path.resolve(s.cwd) === wanted) kept.push(s);
+    }
+    shown = kept;
+    if (unattributed > 0) {
+      problems.push({
+        kind: "cwd-filter-unattributed",
+        path: cwdFilter,
+        message: `${unattributed} projection(s) parsed but their working directory could not be read; they are not in the list and may belong to this workspace`,
+      });
+    }
     if (shown.length === 0 && before > 0) {
+      // Two facts, reported separately: the filter matched nothing, and how
+      // many projections could actually be compared against the path. Saying
+      // "none had this working directory" about projections whose working
+      // directory was unreadable would claim a comparison that never happened.
+      const comparable = before - unattributed;
       problems.push({
         kind: "cwd-filter-excluded-all",
         path: cwdFilter,
-        message: `${before} projections parsed, none with this working directory`,
+        message: unattributed > 0
+          ? `none of the ${comparable} projection(s) with a readable working directory had this one; ${unattributed} could not be checked`
+          : `${before} projections parsed, none with this working directory`,
       });
     }
   }
@@ -323,6 +402,12 @@ export function inventorySessions({
       parsed: sessions.length,
       unparsed,
       shown: shown.length,
+      // Sessions that were parsed but could not be attributed to a working
+      // directory while `--cwd` was in effect. They are absent from `shown`
+      // because this reader cannot place them, not because they were shown to
+      // be elsewhere. A caller that needs "how complete is this list" reads
+      // this number rather than comparing `shown` with `parsed`.
+      unattributed,
       // Kept apart from `unparsed` so a caller can tell "this reader is too old
       // for the cache" from "these files are broken". The two need different
       // repairs: one is an upgrade, the other is a bug report.
@@ -410,7 +495,8 @@ Exit codes:
   0  every projection was read
   2  usage error
   3  the cache could not be read, or nothing in it could be read
-  4  only some projections were read; the table is incomplete`;
+  4  only some projections were read, or some could not be attributed to a
+     working directory; the table is incomplete`;
 
 async function main() {
   let args;
@@ -480,6 +566,11 @@ async function main() {
   }
   if (inventory.counts.unparsed > 0) {
     console.error(`\n${inventory.counts.unparsed} projection(s) unparsed; those Sessions are NOT in the list above.`);
+  }
+  if (inventory.counts.unattributed > 0) {
+    console.error(`\n${inventory.counts.unattributed} projection(s) had an unreadable working directory; those Sessions are NOT in the list above and may belong to this workspace.`);
+  }
+  if (inventory.counts.unparsed > 0 || inventory.counts.unattributed > 0) {
     // A partial list is not a complete answer to "what are the other Sessions
     // doing". Exit non-zero so a script cannot read the missing rows as absence.
     process.exit(4);

@@ -40,6 +40,12 @@ type PDFOptions struct {
 	// Landscape widens the page for wide tables. It is a layout choice, not a
 	// change to the document.
 	Landscape bool
+	// Font is a TrueType font program the caller supplies, used for every
+	// character the built-in faces cannot encode. TEI does not bundle a font and
+	// does not read one from the operating system by itself: a font is a licensed
+	// asset, so the caller chooses it and answers for its terms. When Font is
+	// empty, text outside the built-in faces is refused as before.
+	Font []byte
 }
 
 // PDF renders the document with the default layout.
@@ -55,6 +61,13 @@ func PDFWithOptions(document Document, options PDFOptions) ([]byte, error) {
 		width, height = height, width
 	}
 	layout := newPDFLayout(width, height)
+	if len(options.Font) > 0 {
+		font, err := trueTypeFont(options.Font)
+		if err != nil {
+			return nil, err
+		}
+		layout.font = font
+	}
 	if options.Book {
 		layout.cover(document)
 	}
@@ -98,6 +111,9 @@ type pdfLayout struct {
 	y             float64
 	toc           *pdfPage
 	tocEntries    []tocEntry
+	// font is the caller-supplied face, when one was supplied. It is nil for the
+	// built-in Latin faces, which is the default and needs no font program.
+	font *embeddedFont
 }
 
 type tocEntry struct {
@@ -132,6 +148,26 @@ func (l *pdfLayout) line(x1, y1, x2, y2 float64) {
 }
 
 func (l *pdfLayout) available() float64 { return l.width - 2*pdfMargin }
+
+// measure returns the width of text at size, in points, using the face that will
+// draw it. Measuring with one face and drawing with another is how a report ends
+// up wrapping or truncating in the wrong place, so the two go through one call.
+func (l *pdfLayout) measure(text string, size float64) float64 {
+	if l.font != nil {
+		return l.font.Measure(text) * size
+	}
+	return textWidth(text, size)
+}
+
+// wrap breaks text into lines that fit width, measured with the page's face.
+func (l *pdfLayout) wrap(text string, width, size float64) []string {
+	return wrapWith(text, width, func(candidate string) float64 { return l.measure(candidate, size) })
+}
+
+// truncateTo cuts text to width, measured with the page's face.
+func (l *pdfLayout) truncateTo(text string, width, size float64) string {
+	return truncateWith(text, width, func(candidate string) float64 { return l.measure(candidate, size) })
+}
 
 // cover writes a title page.
 func (l *pdfLayout) cover(document Document) {
@@ -183,7 +219,7 @@ func (l *pdfLayout) writeTableOfContents(document Document, sectionPages map[str
 		page := sectionPages[section.Heading]
 		l.text(pdfMargin, l.y, pdfFontSize, false, false, section.Heading)
 		number := strconv.Itoa(page)
-		l.text(l.width-pdfMargin-textWidth(number, pdfFontSize), l.y, pdfFontSize, false, false, number)
+		l.text(l.width-pdfMargin-l.measure(number, pdfFontSize), l.y, pdfFontSize, false, false, number)
 		l.y -= pdfLeading
 	}
 	l.page = previous
@@ -209,6 +245,17 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 		l.text(pdfMargin, l.y, 9, false, false, "semantics "+document.Source.SemanticFingerprint)
 		l.y -= 10
 	}
+	// The template asset the report was rendered from. Its fingerprint, not its
+	// name, is what identifies the layout: the same name can point at different
+	// bytes after the asset is edited.
+	if template := document.Source.Template; template != nil {
+		line := "template " + template.Name
+		if template.Fingerprint != "" {
+			line += " " + template.Fingerprint
+		}
+		l.text(pdfMargin, l.y, 9, false, false, line)
+		l.y -= 10
+	}
 	l.y -= 8
 
 	for _, section := range document.Sections {
@@ -223,7 +270,7 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 		for _, field := range section.Fields {
 			label := field.Label
 			value := field.Value.Display()
-			for _, line := range wrapText(label+": "+value, l.available(), pdfFontSize) {
+			for _, line := range l.wrap(label+": "+value, l.available(), pdfFontSize) {
 				l.ensureSpace(pdfLeading)
 				l.text(pdfMargin, l.y, pdfFontSize, false, false, line)
 				l.y -= pdfLeading
@@ -233,7 +280,7 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 			l.table(section.Table)
 		}
 		for _, note := range section.Notes {
-			for _, line := range wrapText(note, l.available(), pdfFontSize) {
+			for _, line := range l.wrap(note, l.available(), pdfFontSize) {
 				l.ensureSpace(pdfLeading)
 				l.text(pdfMargin, l.y, pdfFontSize-1, false, true, line)
 				l.y -= pdfLeading
@@ -249,7 +296,7 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 // drawn again on it; both are the Pattern's declarations, not a guess from row
 // heights.
 func (l *pdfLayout) table(table *Table) {
-	widths := tableWidths(table, l.available())
+	widths := l.tableWidths(table, l.available())
 	rowHeight := pdfLeading
 	// drawHeader draws the column names and returns the height it consumed. The
 	// caller decides whether there is room for it plus a row, so the header is
@@ -258,7 +305,7 @@ func (l *pdfLayout) table(table *Table) {
 		height := rowHeight
 		x := pdfMargin
 		for i, column := range table.Columns {
-			for _, line := range wrapText(column, widths[i]-4, pdfFontSize) {
+			for _, line := range l.wrap(column, widths[i]-4, pdfFontSize) {
 				l.text(x+2, l.y, pdfFontSize, true, false, line)
 				l.y -= rowHeight
 				height += rowHeight
@@ -294,7 +341,7 @@ func (l *pdfLayout) table(table *Table) {
 			if j >= len(widths) {
 				break
 			}
-			l.text(x+2, l.y, pdfFontSize, false, false, truncate(cell.Display(), widths[j]-4, pdfFontSize))
+			l.text(x+2, l.y, pdfFontSize, false, false, l.truncateTo(cell.Display(), widths[j]-4, pdfFontSize))
 			x += widths[j]
 		}
 		l.y -= rowHeight
@@ -304,16 +351,16 @@ func (l *pdfLayout) table(table *Table) {
 	}
 }
 
-func tableWidths(table *Table, available float64) []float64 {
+func (l *pdfLayout) tableWidths(table *Table, available float64) []float64 {
 	widths := make([]float64, len(table.Columns))
 	total := 0.0
 	for i, column := range table.Columns {
-		width := textWidth(column, pdfFontSize) + 8
+		width := l.measure(column, pdfFontSize) + 8
 		for _, row := range table.Rows {
 			if i >= len(row) {
 				continue
 			}
-			if candidate := textWidth(row[i].Display(), pdfFontSize) + 8; candidate > width {
+			if candidate := l.measure(row[i].Display(), pdfFontSize) + 8; candidate > width {
 				width = candidate
 			}
 		}
@@ -341,25 +388,28 @@ func sum(values []float64) float64 {
 	return total
 }
 
-// truncate cuts text that does not fit a cell. It cuts at a character boundary
-// and marks the cut, so a shortened value is visible as shortened.
-func truncate(text string, width, size float64) string {
-	if textWidth(text, size) <= width {
+// truncateWith cuts text that does not fit a cell, measuring with measure. It
+// cuts at a character boundary and marks the cut, so a shortened value is
+// visible as shortened.
+func truncateWith(text string, width float64, measure func(string) float64) string {
+	if measure(text) <= width {
 		return text
 	}
 	runes := []rune(text)
 	for len(runes) > 0 {
 		runes = runes[:len(runes)-1]
-		if textWidth(string(runes)+"…", size) <= width {
+		if measure(string(runes)+"…") <= width {
 			return string(runes) + "…"
 		}
 	}
 	return ""
 }
 
-// wrapText breaks text into lines that fit width. A word longer than the line
-// is split rather than allowed to overflow.
-func wrapText(text string, width, size float64) []string {
+// wrapWith breaks text into lines that fit width, measuring with measure. Text
+// without spaces — Japanese, for one — is broken between characters rather than
+// allowed to overflow, because a report that silently runs off the page is worse
+// than one that breaks mid-word.
+func wrapWith(text string, width float64, measure func(string) float64) []string {
 	if text == "" {
 		return []string{""}
 	}
@@ -371,7 +421,7 @@ func wrapText(text string, width, size float64) []string {
 		if current != "" {
 			candidate = current + " " + word
 		}
-		if textWidth(candidate, size) <= width {
+		if measure(candidate) <= width {
 			current = candidate
 			continue
 		}
@@ -379,13 +429,14 @@ func wrapText(text string, width, size float64) []string {
 			lines = append(lines, current)
 			current = ""
 		}
-		for textWidth(word, size) > width && len(word) > 1 {
-			cut := len(word) - 1
-			for cut > 1 && textWidth(word[:cut], size) > width {
+		for measure(word) > width && len([]rune(word)) > 1 {
+			runes := []rune(word)
+			cut := len(runes) - 1
+			for cut > 1 && measure(string(runes[:cut])) > width {
 				cut--
 			}
-			lines = append(lines, word[:cut])
-			word = word[cut:]
+			lines = append(lines, string(runes[:cut]))
+			word = string(runes[cut:])
 		}
 		current = word
 	}
@@ -503,6 +554,18 @@ func (l *pdfLayout) bytes(document Document) ([]byte, error) {
 	fontBold := add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
 	fontItalic := add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>")
 	_ = fontItalic
+	// An embedded font adds four objects. The first is the font file; it is
+	// written before the others, so the descriptor's /FontFile2 1 0 R is a
+	// reference to an object that already exists.
+	embedded := 0
+	if l.font != nil {
+		for _, body := range fontObjects(l.font) {
+			id := add(body)
+			if embedded == 0 {
+				embedded = id
+			}
+		}
+	}
 
 	// The contents pages were reserved before the body, so the page order in
 	// the file is cover, contents, body.
@@ -516,15 +579,19 @@ func (l *pdfLayout) bytes(document Document) ([]byte, error) {
 	total := len(ordered)
 	pageIDs := make([]int, 0, total)
 	for i, page := range ordered {
-		stream, err := pageStream(page, i+1, total, document)
+		stream, err := pageStream(page, i+1, total, document, l.font)
 		if err != nil {
 			return nil, err
 		}
 		contentID := add(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(stream), stream))
+		fontResources := fmt.Sprintf("/F1 %d 0 R /F2 %d 0 R /F3 %d 0 R", fontRegular, fontBold, fontItalic)
+		if embedded != 0 {
+			fontResources += fmt.Sprintf(" /F4 %d 0 R", embedded)
+		}
 		pageID := add(fmt.Sprintf(
 			"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] "+
-				"/Resources << /Font << /F1 %d 0 R /F2 %d 0 R /F3 %d 0 R >> >> /Contents %d 0 R >>",
-			pageTree, l.width, l.height, fontRegular, fontBold, fontItalic, contentID))
+				"/Resources << /Font << %s >> >> /Contents %d 0 R >>",
+			pageTree, l.width, l.height, fontResources, contentID))
 		pageIDs = append(pageIDs, pageID)
 	}
 
@@ -569,29 +636,39 @@ func documentID(document Document, pages []*pdfPage) string {
 
 // pageStream draws one page. The footer carries the source pattern and the page
 // number, so a sheet separated from the file can still say where it came from.
-func pageStream(page *pdfPage, number, total int, document Document) (string, error) {
+func pageStream(page *pdfPage, number, total int, document Document, font *embeddedFont) (string, error) {
 	var out strings.Builder
 	for _, line := range page.lines {
 		fmt.Fprintf(&out, "%.2f w %.2f %.2f m %.2f %.2f l S\n", line.width, line.x1, line.y1, line.x2, line.y2)
 	}
 	for _, text := range page.texts {
-		encoded, err := pdfString(text.text)
+		encoded, err := drawString(text.text, font)
 		if err != nil {
 			return "", err
 		}
-		font := "F1"
+		if font != nil {
+			// Identity-H addresses glyphs, so one font serves bold and regular:
+			// the face that was supplied is the face that is drawn.
+			fmt.Fprintf(&out, "BT /F4 %.2f Tf %.2f %.2f Td <%s> Tj ET\n", text.size, text.x, text.y, encoded)
+			continue
+		}
+		name := "F1"
 		if text.bold {
-			font = "F2"
+			name = "F2"
 		}
 		if text.italic {
-			font = "F3"
+			name = "F3"
 		}
-		fmt.Fprintf(&out, "BT /%s %.2f Tf %.2f %.2f Td %s Tj ET\n", font, text.size, text.x, text.y, encoded)
+		fmt.Fprintf(&out, "BT /%s %.2f Tf %.2f %.2f Td %s Tj ET\n", name, text.size, text.x, text.y, encoded)
 	}
 	footer := document.Source.Pattern + "  " + strconv.Itoa(number) + " / " + strconv.Itoa(total)
-	encoded, err := pdfString(footer)
+	encoded, err := drawString(footer, font)
 	if err != nil {
 		return "", err
+	}
+	if font != nil {
+		fmt.Fprintf(&out, "BT /F4 8 Tf %.2f 24 Td <%s> Tj ET\n", pdfMargin, encoded)
+		return out.String(), nil
 	}
 	fmt.Fprintf(&out, "BT /F1 8 Tf %.2f 24 Td %s Tj ET\n", pdfMargin, encoded)
 	return out.String(), nil

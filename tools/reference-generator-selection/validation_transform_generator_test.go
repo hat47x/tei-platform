@@ -429,3 +429,46 @@ func TestFixtureAgreesWithValidationEvalOnExpressibleCases(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyTransformCandidateBindsTheEvaluationInputs(t *testing.T) {
+	p := validationTestPaths(t)
+	t.Run("contract bytes", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "candidate")
+		generateValidationCandidate(t, p, "go-positive", dir)
+		changed := filepath.Join(t.TempDir(), "contract.json")
+		raw, err := os.ReadFile(p.contract)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(changed, append(raw, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifyTransformCandidate(dir, p.workspace, changed); err == nil || !strings.Contains(err.Error(), "contract digest mismatch") {
+			t.Fatalf("re-evaluation accepted different contract bytes: %v", err)
+		}
+	})
+	t.Run("self-consistent edited input", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "candidate")
+		manifest := generateValidationCandidate(t, p, "go-positive", dir)
+		inputPath := filepath.Join(dir, transformInputFile)
+		raw, err := os.ReadFile(inputPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, '\n')
+		if err := os.WriteFile(inputPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		manifest.Generation.ContextDigest = digest(raw)
+		encoded, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "candidate.json"), encoded, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := VerifyTransformCandidate(dir, p.workspace, p.contract); err == nil || !strings.Contains(err.Error(), "evaluation input") {
+			t.Fatalf("re-evaluation accepted a different input with matching declared digest: %v", err)
+		}
+	})
+}

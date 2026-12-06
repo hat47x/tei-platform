@@ -9,6 +9,66 @@
 - **Consumer**：[Markdown/Source #2621](https://github.com/hat47x/tei-platform/issues/2621)、[Facet/Law #2544](https://github.com/hat47x/tei-platform/issues/2544)、[Product Skill #2605](https://github.com/hat47x/tei-platform/issues/2605)、[将来Skill #2614](https://github.com/hat47x/tei-platform/issues/2614)、[構造保存 #2497](https://github.com/hat47x/tei-platform/issues/2497)、[Studio #1124](https://github.com/hat47x/tei-platform/issues/1124)、[Context #2516](https://github.com/hat47x/tei-platform/issues/2516)。
 - **系列の先行計画**：[Draft PR #2610](https://github.com/hat47x/tei-platform/pull/2610)／[#2619 EI-01〜08](https://github.com/hat47x/tei-platform/issues/2619)。本書は**EI-01の上流にある役割記述自体のBootstrapの実証差分**に限る。別の統合受入Gateではない。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。欄外の節は追補として同じ文書に続きます。
+
+- [1. 自己記述可能性と自己実行可能性を分離する](#1-自己記述可能性と自己実行可能性を分離する)
+- [2. 循環を二種類に分ける](#2-循環を二種類に分ける)
+- [3. 構文糖衣の同一性をBootstrapの証拠へ還元する](#3-構文糖衣の同一性をbootstrapの証拠へ還元する)
+- [4. 独立Reference：RB-01〜RB-24（有界合成の実行済み、実TEI試験はNOT RUN）](#4-独立referencerb-01rb-24有界合成の実行済み実tei試験はnot-run)
+- [5. 最短の既存TEIへの接続](#5-最短の既存teiへの接続)
+- [6. 2026-11-05 横断統合：自己解釈の必要閉包・観測同値・独立Oracle（設計／NOT RUN）](#6-2026-11-05-横断統合自己解釈の必要閉包観測同値独立oracle設計not-run)
+- [7. 2026-11-05 自己記述定義の改版・移行・自己更新の受入契約（計画／NOT RUN）](#7-2026-11-05-自己記述定義の改版移行自己更新の受入契約計画not-run)
+- [8. 2026-11-05 自己記述の最初の「実接続」試験票：AI生成拡張とClaim上限（計画／未実行）](#8-2026-11-05-自己記述の最初の実接続試験票ai生成拡張とclaim上限計画未実行)
+- [9. 2026-11-05 実Go Product Loader→Source Index→Language Reference最初の接続（テスト追加・CI結果は別）](#9-2026-11-05-実go-product-loadersource-indexlanguage-reference最初の接続テスト追加ci結果は別)
+- [10. 2026-11-06 自己記述の非自己証明契約：義務の出所・実読込・実Interpreterを分ける（限定実証＋未実証）](#10-2026-11-06-自己記述の非自己証明契約義務の出所実読込実interpreterを分ける限定実証未実証)
+- [11. 2026-11-06 同一Source読込の検査契約と段階的な利用資格](#11-2026-11-06-同一source読込の検査契約と段階的な利用資格)
+- [12. 2026-11-06 横断統合：自己記述RoleのAuthoring投影と安全な編集逆写像（設計・NOT RUN）](#12-2026-11-06-横断統合自己記述roleのauthoring投影と安全な編集逆写像設計not-run)
+- [13. 2026-11-06 Role記述の衝突と候補化による情報落ち（実Go Parser特性＋計画）](#13-2026-11-06-role記述の衝突と候補化による情報落ち実go-parser特性計画)
+- [14. 2026-11-06 実Source編集のFit/Gap：下書き保存と受理済みモデルへの昇格を二経路に分ける](#14-2026-11-06-実source編集のfitgap下書き保存と受理済みモデルへの昇格を二経路に分ける)
+- [15. 2026-11-06 SyntaxでのRole重複停止と読取り専用Option Anchor（横断コード接合、Draft／CI別確認）](#15-2026-11-06-syntaxでのrole重複停止と読取り専用option-anchor横断コード接合draftci別確認)
+- [16. 2026-11-06 観測不能なRoleを「存在しない」にしない：実Loader／公開Sliceとの境界（横断実装Fit/Gap）](#16-2026-11-06-観測不能なroleを存在しないにしない実loader公開sliceとの境界横断実装fitgap)
+- [17. 2026-11-08 横断統合：自己記述をAuthoring Providerの実消費・独立Requiredへ接合（設計・NOT RUN）](#17-2026-11-08-横断統合自己記述をauthoring-providerの実消費独立requiredへ接合設計not-run)
+- [18. 2026-11-08：Raw Item・複数Role・表現Occurrence・実行Variantを自己記述の独立関係として検証する](#18-2026-11-08raw-item複数role表現occurrence実行variantを自己記述の独立関係として検証する)
+- [19. 2026-11-08 実Source読取の最初の結節：Raw Document Inventory、11 CLI Reply、用途相対Claim（最小コード試行）](#19-2026-11-08-実source読取の最初の結節raw-document-inventory11-cli-reply用途相対claim最小コード試行)
+- [20. 2026-11-08：自己記述Roleの最初の成立条件を「必要閉包×選択階層×実消費」に限定する（横断P0接続）](#20-2026-11-08自己記述roleの最初の成立条件を必要閉包選択階層実消費に限定する横断p0接続)
+- [21. 2026-11-08：実Roleを使う業務規則・Ontology判断根拠・外部REA候補の受理境界（実Go差分とO0計画）](#21-2026-11-08実roleを使う業務規則ontology判断根拠外部rea候補の受理境界実go差分とo0計画)
+- [22. 2026-11-08：Role定義・行観測・原資料改訂の三つの時計を実Workspaceで分離](#22-2026-11-08role定義行観測原資料改訂の三つの時計を実workspaceで分離)
+- [23. 2026-11-12：標準型Preludeの自己記述と、Import/実Provider/Consumerの根拠連鎖を段階接合](#23-2026-11-12標準型preludeの自己記述とimport実providerconsumerの根拠連鎖を段階接合)
+- [24. 2026-11-12：自己記述の合格を「同名の定義」から「一用途で実消費した証拠」へ進める](#24-2026-11-12自己記述の合格を同名の定義から一用途で実消費した証拠へ進める)
+- [24. 2026-11-13 横断統合：自己記述の製品価値・適格性・第二の意味正本を作らない実証順](#24-2026-11-13-横断統合自己記述の製品価値適格性第二の意味正本を作らない実証順)
+- [25. 2026-11-13 横断深化：自己記述と生成AIによる生成器生成を接続する](#25-2026-11-13-横断深化自己記述と生成aiによる生成器生成を接続する)
+- [26. 2026-11-13 製品縦断への収束：自己記述・生成器・Function起動・セルフビルドを結ぶ](#26-2026-11-13-製品縦断への収束自己記述生成器function起動セルフビルドを結ぶ)
+- [27. 2026-11-13 Desktop自己構築を最優先にする実装計画と最小自己記述](#27-2026-11-13-desktop自己構築を最優先にする実装計画と最小自己記述)
+- [28. 2026-11-13 Generated Desktopを最初の接合対象とする：既存CIの断線を最小化](#28-2026-11-13-generated-desktopを最初の接合対象とする既存ciの断線を最小化)
+- [29. 2026-11-13 最初の実装PR：生成Workbenchを実Windows Wails Desktopで使用する](#29-2026-11-13-最初の実装pr生成workbenchを実windows-wails-desktopで使用する)
+- [30. 2026-11-13 横断更新：部品再入と生成Desktopを実Build Intentへ接合する](#30-2026-11-13-横断更新部品再入と生成desktopを実build-intentへ接合する)
+- [31. 2026-11-13 同一HEAD生成Desktop検収：B0実証とB1の実入力断線](#31-2026-11-13-同一head生成desktop検収b0実証とb1の実入力断線)
+- [32. 2026-11-14 横断統合：DSL文法・意味・Studio・実Buildの自己記述を一つの受渡し計画へ（設計のみ）](#32-2026-11-14-横断統合dsl文法意味studio実buildの自己記述を一つの受渡し計画へ設計のみ)
+- [33. 2026-11-14 言語自己記述の有限核とStudio実行配置の分離（横断設計・未実装）](#33-2026-11-14-言語自己記述の有限核とstudio実行配置の分離横断設計未実装)
+- [34. 2026-11-14 DSL自己記述の次の接合：評価意味・Trait義務・検証義務・製品入口（設計・NOT RUN）](#34-2026-11-14-dsl自己記述の次の接合評価意味trait義務検証義務製品入口設計not-run)
+- [35. 2026-11-14 自己記述DSLの版互換・安全な編集・DBとStudioの時点資格を接続（計画／NOT RUN）](#35-2026-11-14-自己記述dslの版互換安全な編集dbとstudioの時点資格を接続計画not-run)
+- [36. 2026-11-14 自己記述からStudio実受領までの最小実証票と実行配置の独立（計画と限定CI資格）](#36-2026-11-14-自己記述からstudio実受領までの最小実証票と実行配置の独立計画と限定ci資格)
+- [37. 2026-11-14 自己記述の製品受入：宣言・選抜・実行・実読取・Consumer受領を分ける（横断統合）](#37-2026-11-14-自己記述の製品受入宣言選抜実行実読取consumer受領を分ける横断統合)
+- [38. 2026-11-14 Current／Frozenの版別自己記述とReader実行主体の資格を分離する（横断設計・限定CI観測）](#38-2026-11-14-currentfrozenの版別自己記述とreader実行主体の資格を分離する横断設計限定ci観測)
+- [39. 2026-11-14 自己記述の実装境界を四軸に収束：意味同一性・段階別Contribution・読取被覆・Toolchain実体（実装引継ぎ）](#39-2026-11-14-自己記述の実装境界を四軸に収束意味同一性段階別contribution読取被覆toolchain実体実装引継ぎ)
+- [40. 2026-11-14 自己記述DSLの第一製品診断：四層の拒否位置と独立Expectedを実装する（設計・実装引渡し）](#40-2026-11-14-自己記述dslの第一製品診断四層の拒否位置と独立expectedを実装する設計実装引渡し)
+- [41. 2026-11-14 外部の宣言を読みやすく投影し、安全に編集するための実装順](#41-2026-11-14-外部の宣言を読みやすく投影し安全に編集するための実装順)
+- [42. 2026-11-14 業務の意味から説明・図解・実行を展開する：自己記述DSLの最小実装境界](#42-2026-11-14-業務の意味から説明図解実行を展開する自己記述dslの最小実装境界)
+- [43. 2026-11-14 意味を保つ対応付けを、最初の小さな実装と受入へ収束する](#43-2026-11-14-意味を保つ対応付けを最初の小さな実装と受入へ収束する)
+- [44. 2026-11-14 CLIを起点とする意味あるコード生成とPluginの自己構築](#44-2026-11-14-cliを起点とする意味あるコード生成とpluginの自己構築)
+- [45. 2026-11-15 自己記述を「読める仕様」から「再構築できる実装」へ接続する最小契約（計画・実証待ち）](#45-2026-11-15-自己記述を読める仕様から再構築できる実装へ接続する最小契約計画実証待ち)
+- [46. 2026-11-15 自己記述の製品入口をGraphとWindowで比較し、共通契約だけを固定する（実装引継ぎ）](#46-2026-11-15-自己記述の製品入口をgraphとwindowで比較し共通契約だけを固定する実装引継ぎ)
+- [47. 2026-11-15 自己記述を「説明できる」「公開できる」「実行できる」に分けて検収する](#47-2026-11-15-自己記述を説明できる公開できる実行できるに分けて検収する)
+- [48. 2026-11-15 自己記述を「仕様の説明」から「手書き意味処理の置換」へ進める（実装引継ぎ・未検証）](#48-2026-11-15-自己記述を仕様の説明から手書き意味処理の置換へ進める実装引継ぎ未検証)
+- [49. 2026-11-15 自己記述を宣言・実装選択・実呼出しの一貫性へ接続する（横断設計）](#49-2026-11-15-自己記述を宣言実装選択実呼出しの一貫性へ接続する横断設計)
+- [50. 2026-11-15 自己記述を実契約・実装の適合・製品実消費へ進める（第49節の次段）](#50-2026-11-15-自己記述を実契約実装の適合製品実消費へ進める第49節の次段)
+- [51. 2026-11-15 自己記述への実装移管を、独立基線・原文消費・開示の三点から絞り込む](#51-2026-11-15-自己記述への実装移管を独立基線原文消費開示の三点から絞り込む)
+- [52. 2026-11-15 TEIでTEIの検査規則を記述する最小実験と、その意味上の限界](#52-2026-11-15-teiでteiの検査規則を記述する最小実験とその意味上の限界)
+- [53. 2026-11-15 自己記述した実装義務を、抽象経路と状態不変条件で検収する（横断統合）](#53-2026-11-15-自己記述した実装義務を抽象経路と状態不変条件で検収する横断統合)
+- [54. 2026-11-15 生成関数名が変わっても、自己記述した義務の同一性を保つ](#54-2026-11-15-生成関数名が変わっても自己記述した義務の同一性を保つ)
+
 ## 1. 自己記述可能性と自己実行可能性を分離する
 
 「Everything is Data」は、Role Definition・Rule・Function・Syntax Pluginの説明を同じデータ構造で記述できることを目指す。ただし任意の記述を、それ自身の「これを信頼せよ」指示によって読み込み／実行することはしない。
@@ -138,13 +198,13 @@ Runtime側の `Registry.InvokeWithProvenance` は選択したCapability、Plugin
 
 **読み取り専用の比較経路**：Reference toolの `compare-application-membership -before DIR -after DIR` は、二つのWorkspaceから厳密なApplication差分と利用集合の候補差分を別々に表示する。片方でもValidation errorがあれば既定では元診断を返し候補を表示しない。明示的な `-include-unvalidated-candidates` では、差分が計算可能な場合に限って元診断と `workspaceValidationPassed: false` を添え、終了1のまま候補を表示する。SourceやDecisionは書かず、既存のPreview・Review・Acceptanceの計算にも接続しない。候補はTargetの表示順や依存網羅性の検証ではなく、異なる時点の読込み間の原子性も保証しない。実利用者がこの比較で負担を減らせるかは未測定。
 
-**編集から選択までの対照**：`tools/reference-shared-acceptance/definition_plugin_workflow_test.go` は一時Workspaceと実CLIで、Applicationの名前空間利用順と業務Data属性を2ファイルで変更した。2件の型参照と1件のPlugin Lockは変更せず、通常の検証とPlugin解決が成功した。Application利用集合の候補は空でも業務属性は追加されているため、比較コマンドに既存のSemantic subject差分を別欄で表示し、候補側にもSemanticなどが対象外と明記する。未定義型に変えた負例では通常Plugin解決と比較が停止し、明示的なPlugin診断だけが元診断・未検証候補を非成功で返す。この件数は合成例の変更ファイル・参照・Lockの観測であり、実利用者の入力時間や全影響を測ったものではない。
+**編集から選択までの対照**：`tools/sharedacceptance/definition_plugin_workflow_test.go` は一時Workspaceと実CLIで、Applicationの名前空間利用順と業務Data属性を2ファイルで変更した。2件の型参照と1件のPlugin Lockは変更せず、通常の検証とPlugin解決が成功した。Application利用集合の候補は空でも業務属性は追加されているため、比較コマンドに既存のSemantic subject差分を別欄で表示し、候補側にもSemanticなどが対象外と明記する。未定義型に変えた負例では通常Plugin解決と比較が停止し、明示的なPlugin診断だけが元診断・未検証候補を非成功で返す。この件数は合成例の変更ファイル・参照・Lockの観測であり、実利用者の入力時間や全影響を測ったものではない。
 
 **定義Sourceの置き場所と注記**：現行Referenceの複製で `semantic/sales/order.tei` と `plugins/tei-health-reference/1.0.0/plugin.tei` をサブディレクトリへ移し、移動後のPlugin定義へ注記を1行追記した。`validate`、移動前に作ったLockによる `plugin-resolve`、再生成した `plugin-lock` はすべて通り、Lockの出力は移動前とバイト単位で同一だった。逆に移動した意味定義を削除すると検証は停止する。定義の同一性が置き場所や注記ではなく内容と宣言に基づくことの限定例であり、他のToolやEditorが同じ手順で編集できること、別Workspaceでの再現、実利用者の編集時間は示さない。
 
 **読み込み時のBOM**：WindowsのEditorが付け得るUTF-8 BOMは、読み込み境界で削ると `sourceSnapshot`、Source Index、バイト位置で編集する経路の基準が3バイトずれる。そこで字句解析だけが先頭の1個を無視し、`Offset` は元のbyte列に保つ。Referenceの複製で `semantic/sales/order.tei` の先頭へBOMを付けると `validate`、`plugin-resolve`、`plugin-lock` が通り、Lockは付与前と同一、`compare-application-membership` のWorld集合差分は空だった。末尾へNULを加えると `validate` は停止し、途中のBOMと2個目のBOMは字句解析で拒否する。同じ複製でapplication・database・contract・environment・plugin・release・header-detail Binding・Executor Binding・SQL realization・bundle・migration・persistenceの代表ファイルへ個別にBOMを付けても、`validate`、Lock不変、World差分なしが成立し、BOMを除いた末尾NULは各経路で拒否された。現行Referenceのこれら12経路では挙動の差は見られなかった。実Providerの実行、他ToolがBOMを保存する場合の編集往復、実利用者の負担は示さない。
 
-**既存Reference Workspaceの複製での対照**：`tools/reference-shared-acceptance/reference_workspace_value_workflow_test.go` は現在の `reference/workspace` を二つの一時Workspaceへ複製し、片方の `sales.order` に文字列属性を追加する。1ファイルの編集で検証が通り、development環境の選択済みPlugin定義8件は元のLockで解決でき、Lockの再生成結果も同一だった。実CLIのSemantic差分は追加属性1件、Application利用差分は0件で、既存の影響分析は所有Dataへの1辺とDriver／Target未評価の2項目を返した。新属性の型を未定義に変えると `plugin-lock`、通常の `plugin-resolve`、`plugin-runtime-plan` と比較コマンドは停止し、明示的なPlugin診断は元のエラーと未検証候補を返した。Workspace全体のValidationは正式なPlan・実行の境界として維持し、編集途中の情報取得を止める範囲のみ候補として検討する。対象Pluginは選択しただけで実行しておらず、入力回数・時間、実利用者、影響の網羅性は測定していない。固定されたGate B/C版ではなく複製時点のReferenceであり、元Sourceは変更しない。
+**既存Reference Workspaceの複製での対照**：`tools/sharedacceptance/reference_workspace_value_workflow_test.go` は現在の `reference/workspace` を二つの一時Workspaceへ複製し、片方の `sales.order` に文字列属性を追加する。1ファイルの編集で検証が通り、development環境の選択済みPlugin定義8件は元のLockで解決でき、Lockの再生成結果も同一だった。実CLIのSemantic差分は追加属性1件、Application利用差分は0件で、既存の影響分析は所有Dataへの1辺とDriver／Target未評価の2項目を返した。新属性の型を未定義に変えると `plugin-lock`、通常の `plugin-resolve`、`plugin-runtime-plan` と比較コマンドは停止し、明示的なPlugin診断は元のエラーと未検証候補を返した。Workspace全体のValidationは正式なPlan・実行の境界として維持し、編集途中の情報取得を止める範囲のみ候補として検討する。対象Pluginは選択しただけで実行しておらず、入力回数・時間、実利用者、影響の網羅性は測定していない。固定されたGate B/C版ではなく複製時点のReferenceであり、元Sourceは変更しない。
 
 同じ複製の別ケースでは、`order_entry` の意味名前空間の利用宣言を1ファイル内で並べ替えた。既存LockでPluginを解決でき、厳密なApplication差分は1件、利用集合の候補は0件だった。Validationの宣言順も変えると候補は1件となり、順序の意味を消さない。存在しない名前空間に変えた負例では通常比較とPlugin解決が停止し、明示的な診断では元診断と未検証状態を残して候補を確認できた。これはSourceの表示順やTargetが不変という証拠ではなく、既存の受理条件も変更しない。
 

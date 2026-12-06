@@ -360,3 +360,78 @@ func TestRequestPRReviewRecordsTheHeadSHA(t *testing.T) {
 		t.Fatalf("PRNumber = %v, want 42", after.PRNumber)
 	}
 }
+
+// The DSH adapter's arguments must be ones the real CLI accepts.
+//
+// Measured:
+//
+//	dsh --profile headless --json --task "x"       -> unknown option '--task'
+//	dsh --profile headless --json --model foo "x"  -> unknown option '--model'
+//	dsh --profile headless --json "x"              -> runs, emits JSON events
+//
+// The adapter built the first shape, and DSH is the harness that ships enabled in
+// config.example.json, so the default worker could not start at all.
+func TestDSHArgsMatchTheRealCLI(t *testing.T) {
+	a := NewDSHAdapter("headless", "dsh", true, time.Minute)
+	got := a.dshArgs("do the thing")
+
+	for _, arg := range got {
+		if arg == "--task" || arg == "--model" {
+			t.Fatalf("argument %q is rejected by the real CLI: %v", arg, got)
+		}
+	}
+	if len(got) < 3 || got[0] != "--profile" || got[1] != "headless" || got[2] != "--json" {
+		t.Fatalf("args do not open with --profile <name> --json: %v", got)
+	}
+	if got[len(got)-1] != "do the thing" {
+		t.Fatalf("the task is not the last positional argument: %v", got)
+	}
+	// No model flag may be invented: the profile chooses the model.
+	for _, arg := range got {
+		if arg == "--model" {
+			t.Fatal("--model is not a dsh option")
+		}
+	}
+}
+
+// The async path must build the same accepted arguments as the sync path.
+//
+// buildAsyncCommand is a second place that constructs CLI arguments. It kept
+// "--json --task" for step and "--task --model" for dsh after those were fixed
+// in stepArgs/dshArgs -- both measured as rejected by the real CLIs. This pins
+// that the async path delegates, so the accepted shape cannot diverge again.
+func TestAsyncCommandUsesTheAcceptedFlags(t *testing.T) {
+	cfg := Config{
+		Schema: Schema,
+		GitHub: GitHubConfig{Repo: "owner/repo", AllowedRepos: []string{"owner/repo"}},
+		Harness: HarnessConfig{
+			DefaultHarness: "dsh",
+			StepCode:       StepCodeConfig{CLI: "step", Plan: "p"},
+			DSH:            DSHConfig{CLI: "dsh", Profile: "headless"},
+		},
+	}
+
+	for _, harness := range []string{"step-code", "dsh"} {
+		claim := &Claim{Harness: harness, ModelID: "m", IssueNumber: 1}
+		cmd := buildAsyncCommand(cfg, claim, "do the thing")
+		if cmd == nil {
+			t.Fatalf("%s: buildAsyncCommand returned nil", harness)
+		}
+		for _, arg := range cmd.Args {
+			// --task is rejected by both CLIs. --json is the wrong spelling for
+			// step (which takes --mode json). --model is fine for step but not
+			// for dsh, whose profile chooses the model.
+			bad := arg == "--task" ||
+				(arg == "--json" && harness == "step-code") ||
+				(arg == "--model" && harness == "dsh")
+			if bad {
+				t.Fatalf("%s: argument %q is rejected by the real CLI: %v",
+					harness, arg, cmd.Args)
+			}
+		}
+		if cmd.Args[len(cmd.Args)-1] != "do the thing" {
+			t.Fatalf("%s: the task is not the last positional argument: %v",
+				harness, cmd.Args)
+		}
+	}
+}
