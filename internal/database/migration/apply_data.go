@@ -44,6 +44,10 @@ type DataStepOutcome struct {
 	Provider environment.DatabaseProvider `json:"provider,omitempty"`
 	// Description is copied from the step; it is prose, not a contract.
 	Description string `json:"description,omitempty"`
+	// Declarations repeats the properties the step declared (idempotent,
+	// batch <n>, reversible). An empty struct means the step declared nothing,
+	// which is not the same claim as "the write is safe to repeat".
+	Declarations DataStepDeclarations `json:"declarations,omitempty"`
 	// StatementsRun is the number of statements executed for a data step.
 	StatementsRun int `json:"statementsRun,omitempty"`
 	// RowsAffected is the sum of the executor's reported row counts. It is an
@@ -145,8 +149,14 @@ func hasVerifyStep(definition Definition) bool {
 }
 
 // runDataStep executes one data step and reports what it did.
+//
+// A step that declares idempotent is run the same way as any other step: the
+// declaration is recorded in the outcome so a reader can see the claim, and a
+// caller that re-runs the Definition can use it to decide to re-run. This
+// boundary does not verify the idempotence claim by re-executing the step; a
+// claim the database proves is a different, future question.
 func runDataStep(ctx context.Context, ordinal int, step Step, provider environment.DatabaseProvider, execute MigrationStatementExecutor) (DataStepOutcome, error) {
-	outcome := DataStepOutcome{Step: ordinal, Kind: StepData, Description: step.Description}
+	outcome := DataStepOutcome{Step: ordinal, Kind: StepData, Description: step.Description, Declarations: step.Declarations}
 	if step.SQL == nil {
 		return outcome, fmt.Errorf("the data step carries no sql block")
 	}
@@ -187,7 +197,7 @@ func runDataStep(ctx context.Context, ordinal int, step Step, provider environme
 // checkVerifyStep reads the number a verify step measures and compares it with
 // the expectation the step declares.
 func checkVerifyStep(ctx context.Context, ordinal int, step Step, provider environment.DatabaseProvider, query MigrationQueryFunc) (DataStepOutcome, error) {
-	outcome := DataStepOutcome{Step: ordinal, Kind: StepVerify, Description: step.Description}
+	outcome := DataStepOutcome{Step: ordinal, Kind: StepVerify, Description: step.Description, Declarations: step.Declarations}
 	if step.SQL == nil {
 		return outcome, fmt.Errorf("the verify step carries no sql block")
 	}
