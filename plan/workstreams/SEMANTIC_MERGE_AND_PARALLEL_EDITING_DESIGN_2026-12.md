@@ -119,7 +119,7 @@
 
 **この関数も提案であり、書き込みではない**（`authorityLimits`に書いてある）。Ownerの意味受理は無く、正本への適用は既存Acceptance／Writer資格の領域。
 
-**まだ無いもの**: この候補案を既存Acceptanceの入力へ写す経路（候補の`baseModelRevision`・`Evidence`・`Delta`との対応づけを含む）。CLIにも未公開。
+**まだ無いもの**: この候補案を既存Acceptanceの入力へ写す経路（候補の`baseModelRevision`・`Evidence`・`Delta`との対応づけを含む）。**CLIには2026-12-06に公開済み**: `tei three-element review-resolve -merge <merge.json> -ours <ours.json> -theirs <theirs.json> [-review <review.json> ...]`。
 
 ## 5. まだ無いもの（状態）
 

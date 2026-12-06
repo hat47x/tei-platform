@@ -75,9 +75,9 @@ func TestBrowseReadDoesNotClaimAReader(t *testing.T) {
 		}
 	}
 	// The fields it does report are the ones a reader can act on: what was
-	// read, which rows, how complete, and what was not asked.
+	// read, which rows and which columns, how complete, and what was not asked.
 	want := []string{
-		"application", "coverage", "coverageWhy", "data", "environment",
+		"application", "columns", "coverage", "coverageWhy", "data", "environment",
 		"keyAttributes", "notAsked", "pattern", "perRow", "query", "relation",
 		"rowLimit", "rows", "rowsOmitted", "rowsPrinted", "rowsRead",
 	}

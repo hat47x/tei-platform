@@ -206,19 +206,19 @@ func (l *pdfLayout) writeTableOfContents(document Document, sectionPages map[str
 	if pages == 0 {
 		return
 	}
+	// The numbering is computed once, from the document, and the contents and
+	// the body both use it: a reader who quotes "2. Header" and a reader who
+	// reads the contents page see the same text.
+	numbering := BookNumberingOf(document, sectionPages, pages)
 	l.toc = &pdfPage{}
 	previous := l.page
 	l.page = l.toc
 	l.y = l.height - pdfMargin
 	l.text(pdfMargin, l.y, 16, true, false, "Contents")
 	l.y -= 24
-	for _, section := range document.Sections {
-		if section.Heading == "" {
-			continue
-		}
-		page := sectionPages[section.Heading]
-		l.text(pdfMargin, l.y, pdfFontSize, false, false, section.Heading)
-		number := strconv.Itoa(page)
+	for _, chapter := range numbering.Chapters {
+		l.text(pdfMargin, l.y, pdfFontSize, false, false, ChapterHeading(chapter.Number, chapter.Heading))
+		number := strconv.Itoa(chapter.Page)
 		l.text(l.width-pdfMargin-l.measure(number, pdfFontSize), l.y, pdfFontSize, false, false, number)
 		l.y -= pdfLeading
 	}
@@ -258,13 +258,21 @@ func (l *pdfLayout) body(document Document, startPage int) map[string]int {
 	}
 	l.y -= 8
 
+	// The chapter numbers follow the document's order and are shared with the
+	// contents page, so a reader who quotes "2. Header" and a reader who reads
+	// the contents page see the same text.
+	numbering := BookNumberingOf(document, sectionPages, 0)
+	chapterOf := make(map[string]int, len(numbering.Chapters))
+	for _, chapter := range numbering.Chapters {
+		chapterOf[chapter.Heading] = chapter.Number
+	}
 	for _, section := range document.Sections {
 		if section.Heading != "" {
 			l.ensureSpace(2 * pdfLeading)
 			if _, seen := sectionPages[section.Heading]; !seen {
 				sectionPages[section.Heading] = startPage + len(l.pages) - bodyStart
 			}
-			l.text(pdfMargin, l.y, 12, true, false, section.Heading)
+			l.text(pdfMargin, l.y, 12, true, false, ChapterHeading(chapterOf[section.Heading], section.Heading))
 			l.y -= pdfLeading + 2
 		}
 		for _, field := range section.Fields {
