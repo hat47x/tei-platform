@@ -10,21 +10,26 @@ import (
 	"tei/internal/threeelement"
 )
 
-// runThreeElementCheckRows closes the #4134 loop: it generates a candidate row set
-// from the model and judges it against the obligations a row can settle.
+// runThreeElementCheckRows closes the #4134 loop: it judges a row set against the
+// obligations a row can settle.
 //
 // Without this, the generator and the obligation list were two facts that never
 // met: a developer had rows and a list of things to check, and nothing said whether
 // the rows satisfied the parts of the list a row can decide.
 //
-// The subcommand says so when the set it checked is its own output, because a
-// uniqueness verdict on generator output is vacuous: the generator made the keys
-// distinct.
+// Two ways to supply the set:
+//   - `-rows n` generates n candidate rows per Data element and checks them,
+//   - `-rows-file path` checks a document the developer wrote or read elsewhere.
+//
+// The second form is the one that yields evidence. A uniqueness verdict on the
+// generator's own output is vacuous, because the generator made the keys distinct;
+// the report says so, and it says which form was used.
 func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("three-element check-rows", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	modelPath := fs.String("model", "", "path to three-element model JSON")
 	rows := fs.String("rows", "3", "how many candidate rows per Data element to generate and check")
+	rowsFile := fs.String("rows-file", "", "path to a row set JSON to check instead of generating one")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element check-rows")
@@ -36,19 +41,35 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 		return failThreeElement("INVALID_ARGUMENT",
 			"three-element check-rows requires -model", 2, out)
 	}
-	rowCount, err := strconv.Atoi(strings.TrimSpace(*rows))
-	if err != nil {
+	// Supplying both is ambiguous, so it is refused rather than silently preferring
+	// one: a caller who passes both does not know which was checked.
+	if strings.TrimSpace(*rowsFile) != "" && *rows != "3" {
 		return failThreeElement("INVALID_ARGUMENT",
-			"three-element check-rows -rows must be an integer", 2, out)
+			"three-element check-rows accepts -rows or -rows-file, not both", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
 		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
 	}
-	dataset, err := threeelement.GenerateTestData(model, rowCount)
-	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+
+	var dataset threeelement.GeneratedDataset
+	if strings.TrimSpace(*rowsFile) != "" {
+		dataset, err = threeelement.LoadRowSet(*rowsFile)
+		if err != nil {
+			return failThreeElement("ROWS_LOAD_FAILED", err.Error(), 2, out)
+		}
+	} else {
+		rowCount, convErr := strconv.Atoi(strings.TrimSpace(*rows))
+		if convErr != nil {
+			return failThreeElement("INVALID_ARGUMENT",
+				"three-element check-rows -rows must be an integer", 2, out)
+		}
+		dataset, err = threeelement.GenerateTestData(model, rowCount)
+		if err != nil {
+			return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		}
 	}
+
 	report := threeelement.CheckRows(model, dataset)
 
 	described := make([]string, 0, len(report.Findings))
@@ -58,7 +79,7 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 	return writeThreeElementResponse(out, threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.check-rows/v0",
 		// The judgement was produced. It says nothing about whether the rows mean
-		// what the business means, and a satisfied uniqueness verdict on this
+		// what the business means, and a satisfied uniqueness verdict on the
 		// generator's own output is vacuous.
 		OK:      true,
 		OKScope: threeelement.OKScopeComparisonProducedOnly,
@@ -66,9 +87,13 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 			threeelement.RowCheckReport
 			// Described is the same findings as one line each.
 			Described []string `json:"described"`
+			// RowSetSource says who produced the set, so a reader learns the
+			// provenance from the answer rather than from the invocation.
+			RowSetSource string `json:"rowSetSource"`
 		}{
 			RowCheckReport: report,
 			Described:      described,
+			RowSetSource:   threeelement.DescribeRowSetSource(dataset),
 		},
 	}, 0)
 }
