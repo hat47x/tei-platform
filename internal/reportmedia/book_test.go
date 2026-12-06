@@ -117,3 +117,41 @@ func TestRenderedBookContentsCarryTheNumberedHeadings(t *testing.T) {
 		}
 	}
 }
+
+// The chapter numbers are shared between the contents page and the body: the
+// number the contents prints for a section is the number the section's own
+// heading carries. Two numbering schemes would make "see 2. Header" ambiguous.
+func TestRenderedBookNumbersTheBodyAndTheContentsAlike(t *testing.T) {
+	document := reportmedia.Document{
+		SchemaVersion: reportmedia.DocumentSchema,
+		Title:         "book",
+		Source:        reportmedia.Source{Pattern: "p"},
+		Sections: []reportmedia.Section{
+			{Heading: "Header"},
+			{Heading: "Detail"},
+			{Heading: "Notes"},
+		},
+	}
+	rendered, err := reportmedia.PDFWithOptions(document, reportmedia.PDFOptions{Book: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := pdfPages(t, rendered)
+	if len(pages) < 3 {
+		t.Fatalf("pages = %d, want at least cover + contents + body", len(pages))
+	}
+	contents := pdfTextOfPage(t, pages[1])
+	// The contents names the sections with their numbers.
+	for _, want := range []string{"1. Header", "2. Detail", "3. Notes"} {
+		if !strings.Contains(contents, want) {
+			t.Fatalf("the contents page does not list %q:\n%s", want, contents)
+		}
+	}
+	// The body carries the same numbered headings.
+	body := pdfTextOfPage(t, pages[2]) + pdfTextOfPage(t, pages[len(pages)-1])
+	for _, want := range []string{"1. Header", "3. Notes"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the body does not carry the numbered heading %q:\n%s", want, body)
+		}
+	}
+}
