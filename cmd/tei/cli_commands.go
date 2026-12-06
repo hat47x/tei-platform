@@ -547,7 +547,7 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // and fails when the two disagree, so a newly dispatched command or a
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
-	"target":                     {"workspace", "out", "rule", "module", "build", "replace", "no-checkout"},
+	"target":                     {"workspace", "out", "rule", "module", "build", "replace", "atomic", "no-checkout"},
 	"application-api":            {"application", "out", "workspace"},
 	"application-screen":         {"application", "out", "workspace"},
 	"artifacts":                  {"application", "check", "out", "verification-output", "workspace"},

@@ -25,6 +25,9 @@ type targetCLIArgs struct {
 	rules     stringList
 	build     bool
 	replace   bool
+	// atomic replaces the published directory as a whole, so a reader sees the
+	// previous generation or the new one rather than a mix.
+	atomic bool
 	// noCheckout turns off the checkout observation. The record then names
 	// no commit, which a caller outside a repository may want.
 	noCheckout bool
@@ -51,6 +54,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.Var(&args.rules, "rule", "rule to lower; repeatable; default is every rule the target can realize")
 	fs.BoolVar(&args.build, "build", false, "build the generated application and record its dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
+	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation, then replace the published directory instead of writing members one at a time")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	return fs
 }
@@ -169,12 +173,21 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		}
 		files = append(files, record.FileContent{Path: "build-closure.json", Content: append(closureRaw, '\n')})
 	}
-	outcome, err := publish.Publish(cli.out, publish.Generation{
-		Files:   files,
-		Input:   app.Input,
-		Writer:  targetgen.Generation,
-		Replace: cli.replace,
-	})
+	outcome, err := func() (publish.Outcome, error) {
+		gen := publish.Generation{
+			Files:   files,
+			Input:   app.Input,
+			Writer:  targetgen.Generation,
+			Replace: cli.replace,
+		}
+		if cli.atomic {
+			// An atomic publish prepares every member before replacing the
+			// published directory, so a reader sees the previous generation
+			// or the new one rather than a mix.
+			return publish.PublishAtomically(cli.out, gen)
+		}
+		return publish.Publish(cli.out, gen)
+	}()
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
 	}
