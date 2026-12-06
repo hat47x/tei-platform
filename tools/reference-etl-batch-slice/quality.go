@@ -248,4 +248,3 @@ func Quality(world namespaceSource, data *semantic.Data, ruleIDs []string, readi
 	sort.SliceStable(result.Rows, func(i, j int) bool { return result.Rows[i].Row < result.Rows[j].Row })
 	return result, nil
 }
-
