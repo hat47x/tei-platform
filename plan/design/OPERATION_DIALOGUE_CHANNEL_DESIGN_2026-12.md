@@ -481,6 +481,17 @@ roster アプリケーションは command pattern を1件も宣言していな�
 1. **HTTP route/method**。`http-api`の`Name`を操作IDに留めている。routeを決めるのはADR-0048 §7の未決であり、この文書は決めない。**要求・応答のスキーマは`tei operation-api`（`tei.operations.operation-api/v0`）が同じ契約から導出しており、`http-api`の理由文はそこを指す。** スキーマが導出済みであることと、routeが決まっていることを混同しない。
 2. **発話テンプレートの多言語化**。現在は日本語の固定文。`std.message`のメッセージIDへ移すか、入口側の翻訳に委ねるかは未決。
 3. **実音声・実NLUの接合**。どのASR/TTS/NLUを前提にするかを決めていない。決めるまでは、この文書の`voice`対応は「発話で渡せるか」の判定に留まる。
+
+   **導出だけの往復は実測済み（2026-12-06）。** 参照実装（`tools/reference-dialogue-ui`、`-channel voice`）で、音声チャネルの1操作を導出のみで一巡できることを実CLIで確かめた:
+
+   ```console
+   $ reference-dialogue-ui ... -channel voice -say "school.student を登録" \
+       -answer "student_id=S9,class_id=C1,full_name=Ada,score=80,status=active" -report created
+     cli: tei view -input class_id=C1 -input full_name=Ada -input score=80 -input status=active -input student_id=S9
+     報告: created (Student)
+   ```
+
+   句の照合・スロットの質問・値の束縛・実行入力・報告の言葉が、**すべて導出から来て、入口側の業務語彙は0行**である（§10）。だから未決は「ASR/TTS/NLUをどれにするか」に純化した。決めるまでは、この往復を音声入口の材料として使える。
 4. **入口間の同値性の受入**。ADR-0048 §5のT01〜T13を、この対話チャネルに対してどう適用するかは、実HTTP Adapterと実音声入口ができてから決める。
 
 ## 12. 既存設計との関係
