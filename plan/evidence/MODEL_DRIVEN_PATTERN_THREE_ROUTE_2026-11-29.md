@@ -653,6 +653,26 @@ $ go run ./cmd/tei application-screen -workspace reference/model-driven-pattern/
 
 **生成した画面は実行経路ではない。** フォームの送信先は操作の識別子であり、動作可能なエンドポイントの存在を意味しない。この区別は文書にも`authorityLimits`にも明記した。
 
+### 7.26 一括保存の2経路を応答で区別し、ダイジェストの版限界を測る（2026-12-06 追加）
+
+```text
+$ TEI_MDP_PG_DSN='postgres://…/tei_mdp_e2e?sslmode=disable' \
+  TEI_MDP_PG_CONFIRM_ISOLATED=tei_mdp_e2e \
+  go test ./reference/model-driven-pattern/verification \
+      -run 'TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute|TestDetailDigestCannotDistinguishHistoryFixesTheVersionLimit' -count=1 -v
+--- PASS: TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute (2.35s)
+--- PASS: TestDetailDigestCannotDistinguishHistoryFixesTheVersionLimit (1.34s)
+```
+
+**U9: 2経路が応答で区別できる。** 素のトランザクション経路の`saved`は`receipt: false`と理由を応答に載せる。receiptを持つ経路は操作の識別子で確定記録を残す。応答の`receipt`と保存先のreceipt件数が一致すること（素の経路0件、receipt経路1件）を独立接続で確認した。
+
+**U11: ダイジェストの版限界を実測。** 別の集合へ動かして元の行（同一identity・同一値）へ戻すと、動かなかった集合と**同じダイジェスト**になる。ダイジェストは行内容の関数であって履歴ではない。したがって:
+
+| 選択肢 | 守れるもの | 守れないもの |
+| --- | --- | --- |
+| ダイジェスト必須 | 読取から保存までの窓 | 窓より前の変更の履歴、誰がいつ変えたか |
+| 行版を持たせる | 窓に加えて版の前後関係 | 行ごとの正本保管と、既存呼出しとの互換 |
+
 ### 7.2 設計レビューの指摘（Step 5 Preview・反証役、2026-11-30）
 
 独立した2つのレビューを並行で依頼し、材料（旧製品の観測・TEIの検収結果）だけを根拠に評価させた。反映した点:
