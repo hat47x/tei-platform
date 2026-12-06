@@ -453,6 +453,74 @@ type rowScanner interface {
 
 // ReadSnapshot reads the current stored values of the requested entities through
 // the pool, so a before-hook of a save sees the stored state and not a value the
+// CheckImmutableChange refuses an update that changes a column whose semantic
+// attribute is declared immutable.
+//
+// The comparison is against the stored row, read before the save unit is
+// applied. That is what makes the refusal business-meaningful: it answers "does
+// this value differ from what the table holds", not "does it differ from what an
+// earlier caller remembered".
+//
+// A column the patch does not address is not compared. A row that is not stored
+// yet has nothing to change, and a value the table holds as NULL is not a
+// declared value, so neither is refused — the reference executor treats
+// "not carried" the same way.
+func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
+	if change.Kind != ChangeKindUpdate || len(change.Fields) == 0 {
+		return nil
+	}
+	immutable := s.immutableAttributes(change.Data)
+	if len(immutable) == 0 {
+		return nil
+	}
+	if _, err := s.mappingFor(change.Data); err != nil {
+		return nil // a mapping that does not exist is reported by the save itself
+	}
+	snapshot, err := s.ReadSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}})
+	if err != nil {
+		return err
+	}
+	stored, ok := snapshot[EntityKey{Data: change.Data, Key: change.Key}]
+	if !ok {
+		return nil
+	}
+	for attribute := range immutable {
+		patch, named := change.Fields[string(attribute)]
+		if !named || patch.Unchanged || patch.Delete || patch.SetNull || patch.Value == nil {
+			continue
+		}
+		// The snapshot is keyed by attribute, not by column: the store projects
+		// one value per mapped attribute.
+		old, held := stored[string(attribute)]
+		if !held || old == nil {
+			continue
+		}
+		if *old != *patch.Value {
+			return &UnchangedField{Data: change.Data, Field: attribute, Key: change.Key}
+		}
+	}
+	return nil
+}
+
+// immutableAttributes collects the attributes of one Data that the meaning
+// declares immutable.
+func (s *PostgresStore) immutableAttributes(data core.CanonicalID) map[core.CanonicalID]bool {
+	out := map[core.CanonicalID]bool{}
+	for _, namespace := range s.world.Semantics() {
+		for _, d := range namespace.Data {
+			if d.ID != data {
+				continue
+			}
+			for _, attribute := range d.Attributes {
+				if attribute.Immutable {
+					out[attribute.ID] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
 // unit is about to write.
 func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 	return s.readSnapshot(keys, func(query string, args []any) rowScanner {
