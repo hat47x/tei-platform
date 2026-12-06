@@ -279,6 +279,15 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **書出しと成果物管理（2026-12-02、#5774）。** §10.3の「生成先一式を一時領域に作る」「生成済みファイルが前回Manifestの指紋と合わなければ、上書き前に止め」を、`internal/codegen/publish` として置いた。一回の生成先は、生成物・`input-record.json`・`codegen-manifest.json` の三つ組で、Manifestは最後に書く（途中で止まった生成先が、前回のManifestと半端な生成物という読める状態に留まるため）。公開は次の三つで**止まり、ディレクトリを変更しない**：前回Manifestの部材が今も同じバイトでない（人手の編集）、ディレクトリはあるがManifestが無い（所有を確かめられない）、出力先がディレクトリでない。`Replace` を明示した呼び手だけが編集済みの生成を上書きでき、その事実を `ReplacedEdited` で返す。**辞める部材は消さない。** 削除は破壊的で、古い部材は `Diff.Removed` として返るので、呼び手が報告してから決める。消してはいけない生成先では、新しいディレクトリへ出す。一時領域→一括切替の方式は、稼働中の生成先を置き換える具体例が出た段階で扱う（現行の `tools/reference-generator-selection` は、出力先が既にあれば拒否する既定のまま）。**製品の`tei` CLI・Target Generator・self-buildは、まだこの公開経路を呼んでいない。**
 
+**型を問わない規則 lowering（2026-12-06）。** goemit は「正値規則は `std.decimal` だけ」と拒んでいたが、**意味の検証側は `std.integer`・`std.decimal`・`std.money` のどれでも正値規則を受け付ける**（`internal/validation` の `isNumericType`）。生成器の意味より狭かったため、出荷済み `reference/workspace` の整数規則（`line_number`）を下げられなかった。今後は同じ集合を受ける。
+
+- 判定そのものは型に依存しない（評価器はどの数も `*big.Rat` で運ぶ）。**型が効くのは読み方**で、その責は生成された**呼出側**にある。
+- `std.integer` の規則には整数パーサ（`ParseInteger`）を同伴させ、整数型が運べない値（小数など）を**丸めずに拒否**する。`std.money` は小数部を持てるので十進パーサで読む。
+- 整数型規則の下限定数は `ParseInteger` で読む。整数規則に小数の下限は書けない。
+- 型別名（`type X alias std.integer`）は root 型まで辿って整数として下げる。
+
+**一巡の実証（2026-12-06、試験）。** 出荷済み `reference/workspace` の**整数**規則（`sales.order_line.line_number_positive`）を生成し、**実 `go build`** でアプリを組み、**実プロセス**で 5 ケース（7→satisfied、0→not-satisfied、-2→not-satisfied、値なし→undecided、**1.5→undecided**）を確認した。`1.5` が undecided であることは、整数型が運べない値を丸めて規則へ入れていないことを示す。
+
 **一巡の実証（2026-12-02、試験）。** `internal/codegen/publish` の試験で、製品fixtureのWorkspace（`tei.rule-authoring/v0`を選択済み）から規則を一件下げ、公開し、実`go build`でアプリを組み、実プロセスで答えるところまで通した。期待は規則本文と入力値から手で決め、実行結果から読み返していない。次にMarkdownの述語を別の属性へ書き換えると、生成物のメンバーが変わり、`Diff.Changed` に現れ、入力記録とManifestの`input`も変わる。書き換えた規則を再び下げて公開し、組み直したアプリが同じく動くことも確かめた。最後に生成物を手で編集してから再生成し、`ErrEdited` で止まり、編集が残ることを確かめた。これは**一規則→一Goパッケージ→一実行ファイル**の範囲であり、`tei self-build`、Target Generatorの選択、Studio、実Hostへの配備はこの試験に含まない。
 
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
