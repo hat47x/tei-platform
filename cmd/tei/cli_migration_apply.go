@@ -19,9 +19,6 @@ import (
 	"tei/internal/environment"
 )
 
-// migrationApplySchema is the envelope this command returns.
-const migrationApplySchema = "tei.cli.migration-apply/v0"
-
 // migrationApplyArgs are the flags the command reads.
 type migrationApplyArgs struct {
 	planPath string
