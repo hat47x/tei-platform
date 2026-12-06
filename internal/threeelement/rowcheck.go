@@ -1,0 +1,304 @@
+package threeelement
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Row checking: evaluate a candidate row set against the obligations that a row
+// can actually settle.
+//
+// #4134's モデル駆動テスト loop is: the model states obligations, a dataset is
+// produced, and the dataset is judged against them. GenerateTestData and
+// DiscoverObligations supply the first two; this closes the loop for the only
+// obligations a row can settle — the declared key is present, and the declared
+// key is unique.
+//
+// Why only those two: every other obligation is about the MODEL's declarations
+// resolving (a relation has a target, an operation names a Data element, an
+// activity names a Function, a CRUD definition names both). A row cannot violate
+// them and cannot satisfy them; they hold or fail before any data exists. Reporting
+// them here would be inventing a verdict with no subject.
+//
+// What must not be read as evidence: checking a set GenerateTestData produced is
+// vacuous for uniqueness, because the generator makes key values distinct by
+// construction. That is a property of this generator, not of the business, and the
+// report says so rather than letting a passing run look like a proof. To get real
+// evidence a developer must check data they wrote.
+
+// RowVerdict is the closed vocabulary of a check result.
+const (
+	// RowVerdictSatisfied: every row of this Data element satisfies the obligation.
+	RowVerdictSatisfied = "satisfied"
+	// RowVerdictViolated: at least one row does not, and Rows names them.
+	RowVerdictViolated = "violated"
+	// RowVerdictNotEvaluable: the model states no key for this Data element, so no
+	// obligation about row keys exists to check.
+	RowVerdictNotEvaluable = "not-evaluable"
+)
+
+var rowVerdictList = []string{RowVerdictSatisfied, RowVerdictViolated, RowVerdictNotEvaluable}
+
+// RowVerdicts returns the closed set of verdicts.
+func RowVerdicts() []string {
+	return append([]string(nil), rowVerdictList...)
+}
+
+// RowFinding is one obligation's verdict for one Data element.
+type RowFinding struct {
+	DataID     string `json:"dataId"`
+	Obligation string `json:"obligation"` // one of ObligationKinds()
+	Verdict    string `json:"verdict"`    // one of RowVerdicts()
+	// Rows names the row indices that violate the obligation. It is empty for a
+	// satisfied or not-evaluable verdict, so a caller never reads an empty list as
+	// "checked and clean" when nothing was checked.
+	Rows   []int  `json:"rows"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// RowCheckReport is the read-only judgement of one row set.
+type RowCheckReport struct {
+	SchemaVersion    string       `json:"schemaVersion"`
+	ModelID          string       `json:"modelId"`
+	ModelFingerprint string       `json:"modelFingerprint"`
+	Findings         []RowFinding `json:"findings"`
+	// Violated counts the findings with verdict violated, so a caller can tell
+	// "all satisfied" from "nothing evaluated".
+	Violated     int `json:"violated"`
+	Satisfied    int `json:"satisfied"`
+	NotEvaluable int `json:"notEvaluable"`
+	// GeneratorOutput is true when the set carries the generator's own schema
+	// version. The report then states that a satisfied uniqueness verdict is
+	// vacuous, because the generator made the keys distinct.
+	GeneratorOutput bool     `json:"generatorOutput"`
+	NotCovered      []string `json:"notCovered"`
+	AuthorityLimits []string `json:"authorityLimits"`
+}
+
+// Row check schema version, distinct from the model's own version.
+const rowCheckSchemaVersion = "tei.three-element.row-check/v0"
+
+// What checking rows does not judge. They are values, not prose.
+const (
+	// RowCheckNotCoveredNonKeyObligations: every obligation that is about the
+	// model's declarations rather than about a row.
+	RowCheckNotCoveredNonKeyObligations = "declaration-obligations-relations-operations-crud-activities"
+	// RowCheckNotCoveredRuntime: no database or provider is read.
+	RowCheckNotCoveredRuntime = "runtime-state"
+	// RowCheckNotCoveredSemantics: a passing set is not accepted business data.
+	RowCheckNotCoveredSemantics = "meaning-acceptance"
+	// RowCheckNotCoveredValueRules: the model declares no value range or format,
+	// so no row can be judged against one.
+	RowCheckNotCoveredValueRules = "attribute-value-ranges-and-formats"
+)
+
+// What a passing check is not. They are values, not prose.
+const (
+	// RowCheckAuthorityVacuousOnGeneratedSet: checking the generator's own output
+	// proves nothing about uniqueness.
+	RowCheckAuthorityVacuousOnGeneratedSet = "a-satisfied-uniqueness-verdict-on-a-generated-set-is-vacuous-because-the-generator-made-keys-distinct"
+	// RowCheckAuthorityRowsOnly: the check reads values, not intent.
+	RowCheckAuthorityRowsOnly = "the-check-reads-row-values-and-cannot-tell-whether-they-mean-what-the-business-means"
+)
+
+// RowCheckNotCoveredValues returns the closed list of what checking does not judge.
+func RowCheckNotCoveredValues() []string {
+	return []string{
+		RowCheckNotCoveredNonKeyObligations,
+		RowCheckNotCoveredRuntime,
+		RowCheckNotCoveredSemantics,
+		RowCheckNotCoveredValueRules,
+	}
+}
+
+// CheckRows evaluates one generated set against the obligations a row can settle.
+//
+// The dataset's own schema version decides whether the report must say the
+// uniqueness verdict is vacuous: a set the generator produced satisfies it by
+// construction, and a report that stayed silent would let that pass as evidence.
+func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport {
+	out := RowCheckReport{
+		SchemaVersion:    rowCheckSchemaVersion,
+		ModelID:          model.ModelID,
+		ModelFingerprint: ModelFingerprint(model),
+		Findings:         []RowFinding{},
+		GeneratorOutput:  dataset.SchemaVersion == testDataSchemaVersion,
+		NotCovered:       RowCheckNotCoveredValues(),
+		AuthorityLimits: []string{
+			RowCheckAuthorityRowsOnly,
+			"only-the-key-obligations-can-be-settled-by-a-row",
+			"an-empty-row-list-settles-nothing",
+		},
+	}
+	if out.GeneratorOutput {
+		out.AuthorityLimits = append(out.AuthorityLimits, RowCheckAuthorityVacuousOnGeneratedSet)
+	}
+
+	// Group the rows by Data element. A row for a Data element the model does not
+	// declare is not checked: there is no declaration to check it against, and
+	// inventing one would hide the mismatch.
+	rowsByData := map[string][]GeneratedRow{}
+	for _, row := range dataset.Rows {
+		rowsByData[row.DataID] = append(rowsByData[row.DataID], row)
+	}
+
+	data, _, _ := model.Index()
+	ids := make([]string, 0, len(data))
+	for id := range data {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	for _, id := range ids {
+		element := data[id]
+		keys := declaredKeys(element)
+		if len(keys) == 0 {
+			out.Findings = append(out.Findings,
+				RowFinding{DataID: id, Obligation: ObligationKeyPresent,
+					Verdict: RowVerdictNotEvaluable,
+					Detail:  "the model declares no key attribute for this Data element, so there is no key obligation to check"},
+				RowFinding{DataID: id, Obligation: ObligationKeyUnique,
+					Verdict: RowVerdictNotEvaluable,
+					Detail:  "the model declares no key attribute for this Data element, so there is no key obligation to check"},
+			)
+			out.NotEvaluable += 2
+			continue
+		}
+		rows := rowsByData[id]
+
+		// Present: every declared key attribute of every row has a non-empty value.
+		absent := []int{}
+		for _, row := range rows {
+			for _, key := range keys {
+				if rowValue(row, key) == "" {
+					absent = append(absent, row.Index)
+					break
+				}
+			}
+		}
+		// Unique: no two rows share the same key tuple.
+		duplicates := []int{}
+		seen := map[string]int{}
+		for _, row := range rows {
+			tuple := keyTuple(row, keys)
+			if first, ok := seen[tuple]; ok {
+				// Both rows are named: the later one repeats an earlier key, and the
+				// earlier one is what it repeats.
+				duplicates = append(duplicates, first, row.Index)
+				continue
+			}
+			seen[tuple] = row.Index
+		}
+		duplicates = dedupeInts(duplicates)
+
+		out.Findings = append(out.Findings,
+			findingFor(id, ObligationKeyPresent, rows, absent, "every declared key attribute must be present in every row"),
+			findingFor(id, ObligationKeyUnique, rows, duplicates, "no two rows may share the declared key"),
+		)
+		// An empty row list settles nothing: neither obligation is satisfied by
+		// having no rows to check.
+		if len(rows) == 0 {
+			for i := range out.Findings {
+				if out.Findings[i].DataID == id {
+					out.Findings[i].Verdict = RowVerdictNotEvaluable
+					out.Findings[i].Rows = nil
+					out.Findings[i].Detail = "the set carries no row for this Data element, so nothing was checked"
+				}
+			}
+		}
+	}
+
+	// A row for an undeclared Data element is reported rather than dropped.
+	declared := map[string]bool{}
+	for id := range data {
+		declared[id] = true
+	}
+	undeclared := make([]string, 0)
+	for id := range rowsByData {
+		if !declared[id] {
+			undeclared = append(undeclared, id)
+		}
+	}
+	sort.Strings(undeclared)
+	for _, id := range undeclared {
+		out.Findings = append(out.Findings, RowFinding{
+			DataID: id, Obligation: ObligationKeyPresent, Verdict: RowVerdictNotEvaluable,
+			Detail: "the set carries rows for a Data element the model does not declare, so there is no declaration to check them against",
+		})
+		out.NotEvaluable++
+	}
+
+	for _, finding := range out.Findings {
+		switch finding.Verdict {
+		case RowVerdictViolated:
+			out.Violated++
+		case RowVerdictSatisfied:
+			out.Satisfied++
+		case RowVerdictNotEvaluable:
+			out.NotEvaluable++
+		}
+	}
+	return out
+}
+
+// findingFor builds one verdict, keeping the violated-row list short and sorted.
+func findingFor(dataID, obligation string, rows []GeneratedRow, bad []int, detail string) RowFinding {
+	finding := RowFinding{DataID: dataID, Obligation: obligation, Detail: detail}
+	switch {
+	case len(rows) == 0:
+		finding.Verdict = RowVerdictNotEvaluable
+	case len(bad) > 0:
+		finding.Verdict = RowVerdictViolated
+		finding.Rows = bad
+	default:
+		finding.Verdict = RowVerdictSatisfied
+	}
+	return finding
+}
+
+// rowValue returns the generated value for one attribute.
+func rowValue(row GeneratedRow, attribute string) string {
+	for _, value := range row.Values {
+		if value.Attribute == attribute {
+			return value.Value
+		}
+	}
+	return ""
+}
+
+// keyTuple joins the declared key attributes' values, so two rows are compared on
+// the whole key rather than on one attribute.
+func keyTuple(row GeneratedRow, keys []string) string {
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+rowValue(row, key))
+	}
+	return strings.Join(parts, "\x00")
+}
+
+// dedupeInts removes repeated row indices so one row is not named twice.
+func dedupeInts(values []int) []int {
+	sort.Ints(values)
+	out := values[:0]
+	for i, value := range values {
+		if i > 0 && value == values[i-1] {
+			continue
+		}
+		out = append(out, value)
+	}
+	return out
+}
+
+// describeRowFinding renders one finding for a human reader.
+func DescribeRowFinding(finding RowFinding) string {
+	switch finding.Verdict {
+	case RowVerdictViolated:
+		return fmt.Sprintf("%s %s: violated at row(s) %v", finding.DataID, finding.Obligation, finding.Rows)
+	case RowVerdictSatisfied:
+		return fmt.Sprintf("%s %s: satisfied", finding.DataID, finding.Obligation)
+	case RowVerdictNotEvaluable:
+		return fmt.Sprintf("%s %s: not evaluable (%s)", finding.DataID, finding.Obligation, finding.Detail)
+	}
+	return ""
+}
