@@ -3,8 +3,8 @@
                  {
                      "evidence_id":  "ev_c9d5026bb51c7e100892eb076ebb4b812ea0f4a7874dcf4c835d33098ba9fb85",
                      "version":  "6.7.0",
-                     "bytes":  2262,
-                     "sha256":  "sha256:11c4eed2fcb2eb7d1127edd64abe08695794757bf78538b6fb03d8b3a9d56151",
+                     "bytes":  2204,
+                     "sha256":  "sha256:77fad72a04f04d84346d799dcf26136442755761967057b255b81691400baf10",
                      "kind":  "analyze",
                      "stdout":  "rea-6.7.0/analysis.json"
                  },
@@ -19,8 +19,8 @@
                  {
                      "evidence_id":  "ev_a88c70bcd066b2f04fdf97cb349369f0779b9c68cc4ac6c0e5f38f3539477a93",
                      "version":  "6.8.0",
-                     "bytes":  2262,
-                     "sha256":  "sha256:aca245d6113e07eabdd6c2b9c627b3b2f87febcea80c3390d7ca5e8111e594ef",
+                     "bytes":  2204,
+                     "sha256":  "sha256:7da149242463fa9088daf08afb4653a3cf64d46d781def87295a64ccf92b3159",
                      "kind":  "analyze",
                      "stdout":  "rea-6.8.0/analysis.json"
                  },
