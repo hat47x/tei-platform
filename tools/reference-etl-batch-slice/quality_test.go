@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/semantic"
 	"tei/internal/workspace"
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
 )
@@ -173,6 +174,108 @@ func TestAnUnknownQualityRuleIsRefused(t *testing.T) {
 	)
 	if err == nil {
 		t.Fatalf("an unknown rule was accepted")
+	}
+}
+
+// fixtureNamespaces carries two positive rules over two attributes of one Data,
+// so the multi-rule counting is pinned without loading a second Workspace.
+func fixtureNamespaces() []semantic.Namespace {
+	return []semantic.Namespace{{
+		ID: "etl",
+		Data: []semantic.Data{{
+			ID: "etl.order_row",
+			Attributes: []semantic.Attribute{
+				{ID: "etl.order_row.quantity", Symbol: "quantity"},
+				{ID: "etl.order_row.unit_price", Symbol: "unit_price"},
+			},
+		}},
+		Validations: []semantic.Validation{
+			{ID: "etl.order_row.quantity_positive", Kind: semantic.ValidationPositive, Attribute: "etl.order_row.quantity"},
+			{ID: "etl.order_row.price_positive", Kind: semantic.ValidationPositive, Attribute: "etl.order_row.unit_price"},
+		},
+	}}
+}
+
+// With two declared rules, each rule counts its rows on its own: a row that
+// satisfies one rule and refuses the other is one not-satisfied for the refused
+// rule and one satisfied for the other, never a merged answer.
+func TestTwoRulesCountTheirRowsIndependently(t *testing.T) {
+	// quantity is 2 (satisfies) and unit_price is 0 (refuses) on the same row.
+	reading := etlbatchslice.Reading{
+		Columns: []string{"quantity", "unit_price"},
+		Rows: []etlbatchslice.Row{
+			{Row: 2, Cells: map[string]etlbatchslice.Cell{
+				"quantity":   {Present: true, Raw: "2"},
+				"unit_price": {Present: true, Raw: "0"},
+			}},
+		},
+		Completeness: etlbatchslice.VComplete,
+	}
+	quality, err := etlbatchslice.Quality(
+		etlbatchslice.NamespacesSource(fixtureNamespaces()),
+		&fixtureNamespaces()[0].Data[0],
+		[]string{"etl.order_row.quantity_positive", "etl.order_row.price_positive"},
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if len(quality.Rules) != 2 {
+		t.Fatalf("rules=%d, want 2", len(quality.Rules))
+	}
+	byID := map[string]etlbatchslice.QualityRule{}
+	for _, rule := range quality.Rules {
+		byID[rule.ID] = rule
+	}
+	quantity := byID["etl.order_row.quantity_positive"]
+	price := byID["etl.order_row.price_positive"]
+	if quantity.Satisfied != 1 || quantity.NotSatisfied != 0 {
+		t.Fatalf("quantity rule: %+v, want satisfied 1 / notSatisfied 0", quantity)
+	}
+	if price.NotSatisfied != 1 || price.Satisfied != 0 {
+		t.Fatalf("price rule: %+v, want notSatisfied 1 / satisfied 0", price)
+	}
+	if len(quality.Rows) != 1 || quality.Rows[0].Satisfied {
+		t.Fatalf("row answer: %+v, want one unsatisfied row", quality.Rows)
+	}
+	if !containsCode(quality.Rows[0].Codes, "quality:etl.order_row.price_positive:not-satisfied") {
+		t.Fatalf("codes=%v, want only the price refusal", quality.Rows[0].Codes)
+	}
+}
+
+// A row the read already refused is not evaluated by the gate: the read owns
+// the row's problem, and the gate must not double-report it as a rule refusal.
+func TestTheGateDoesNotDoubleReportAReadRefusedRow(t *testing.T) {
+	// The read rejected row 2 for a type mismatch and dropped it from Rows; the
+	// outcome list still names it.
+	reading := etlbatchslice.Reading{
+		Columns: []string{"quantity"},
+		Rows: []etlbatchslice.Row{
+			{Row: 3, Cells: map[string]etlbatchslice.Cell{
+				"quantity": {Present: true, Raw: "5"},
+			}},
+		},
+		Outcomes: []etlbatchslice.RowOutcome{
+			{Row: 2, Status: etlbatchslice.OutcomeRejected, Codes: []string{"type-mismatch:quantity"}},
+			{Row: 3, Status: etlbatchslice.OutcomeOK},
+		},
+		Completeness: etlbatchslice.VComplete,
+	}
+	quality, err := etlbatchslice.Quality(
+		etlbatchslice.NamespacesSource(fixtureNamespaces()),
+		&fixtureNamespaces()[0].Data[0],
+		[]string{"etl.order_row.quantity_positive"},
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	// Only the row that survived the read was evaluated.
+	if len(quality.Rows) != 1 || quality.Rows[0].Row != 3 {
+		t.Fatalf("quality rows=%+v, want only row 3", quality.Rows)
+	}
+	if quality.Rules[0].Satisfied != 1 {
+		t.Fatalf("satisfied=%d, want 1", quality.Rules[0].Satisfied)
 	}
 }
 

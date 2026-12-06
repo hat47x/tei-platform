@@ -87,6 +87,18 @@ func NamespaceSourceOf(world ir.World) namespaceSource {
 	return worldNamespaces{world: world}
 }
 
+// NamespacesSource adapts already-parsed namespaces to the quality gate's view.
+// It exists so a test can pin the gate's counting with a hand-built namespace
+// instead of a whole Workspace.
+func NamespacesSource(namespaces []semantic.Namespace) namespaceSource {
+	return namespacesSource{namespaces: namespaces}
+}
+
+// namespacesSource is the plain slice form of the gate's minimal view.
+type namespacesSource struct{ namespaces []semantic.Namespace }
+
+func (s namespacesSource) Namespaces() []semantic.Namespace { return s.namespaces }
+
 // Run executes the slice: read, transform, decide the verdict, publish.
 //
 // Publishing is skipped unless the verdict is complete, so a partial run cannot
