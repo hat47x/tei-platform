@@ -27,7 +27,10 @@ import (
 // A missing DSN skips the test. A skip is not a pass, and the workflow that
 // runs this file rejects a skip that names the DSN.
 func TestDecisionTableAnswersRealPostgresRows(t *testing.T) {
-	const databaseName = "tei_destination_order_e2e"
+	// The job that sets this DSN creates tei_browse_read_e2e and confirms it as
+	// the disposable database, so this test asks for the same name. A test that
+	// named a different database would refuse the environment it was given.
+	const databaseName = "tei_browse_read_e2e"
 	dsn := os.Getenv("TEI_VIEW_PG_DSN")
 	if dsn == "" {
 		t.Skip("TEI_VIEW_PG_DSN is unset; the decision real PostgreSQL read was not run")
