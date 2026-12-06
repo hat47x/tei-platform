@@ -25,6 +25,12 @@ const (
 	// snapshot this plan consumes. It is the handoff for a gap that needs a fresh
 	// observation rather than a decision.
 	commandObservedSchemaRead = "tei db-introspect"
+	// commandAdoptionPlanModelCandidate is this plan's own candidate-model
+	// report: the same snapshot the plan was computed from, with each table's
+	// coverage state beside the projection's candidate model. It is the
+	// surface that holds the candidate of an unadopted table, one invocation
+	// from the arguments this row knows.
+	commandAdoptionPlanModelCandidate = "tei adoption-plan -aspect model-candidate"
 	// commandKnowledgeContext is the existing context read. The candidate-review
 	// command requires a candidate fingerprint, and this is the surface that
 	// produces one; a handoff to the review without naming this step would not be
@@ -41,6 +47,7 @@ func OwnerCommands() []string {
 		commandKnowledgeDataDesignReview,
 		commandThreeElementReaIntake,
 		commandObservedSchemaRead,
+		commandAdoptionPlanModelCandidate,
 		commandKnowledgeContext,
 	}
 }
@@ -120,12 +127,28 @@ func ownerForStep(step NextStepKind, subjectKind, subjectID string) []OwnerHando
 				// projection of the observed catalog. It is not in the World and
 				// was never written, so the review surface does NOT hold it: a
 				// candidate there comes from the Workspace's own knowledge
-				// context. This handoff therefore names the surface that holds
-				// the projection, so a caller following it can read the model
-				// TEI would declare before authoring anything.
-				Command:      commandObservedSchemaRead,
-				Carries:      "the projected candidate model of the observed tables (`db-introspect -observed <snapshot> -semantic-source`), so the caller can read what TEI would declare for this table",
+				// context. This handoff names the plan's own candidate-model
+				// report, which reads the same snapshot this plan was computed
+				// from and puts each table's coverage state beside what TEI
+				// would declare — one invocation, no second observation.
+				Command:      commandAdoptionPlanModelCandidate,
+				Carries:      "the candidate model of the observed tables beside their coverage state, from the same snapshot this plan was computed from (`-aspect model-candidate -observed <snapshot>`)",
 				DoesNotCarry: "acceptance of that model; a projection is a candidate, and writing or accepting it is a separate act",
+				Followable:   true,
+				Arguments: []HandoffArgument{
+					{
+						Flag:      "-observed",
+						ValueFrom: "the saved schema snapshot path this plan was computed from",
+					},
+				},
+			},
+			{
+				// The same projection rendered as Workspace source text, for a
+				// caller who wants to read it in the language a Source is
+				// written in rather than as a report.
+				Command:      commandObservedSchemaRead,
+				Carries:      "the projection rendered as Workspace source text (`-observed <snapshot> -semantic-source`), stating the same candidate in the language a Source is written in",
+				DoesNotCarry: "acceptance of that source text, or a write of it; rendering is not authoring",
 				Followable:   true,
 				Arguments: []HandoffArgument{
 					{

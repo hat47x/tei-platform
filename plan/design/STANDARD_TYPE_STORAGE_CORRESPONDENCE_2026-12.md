@@ -261,7 +261,35 @@ INSERT INTO probe VALUES (3, 0.005, 0.005);
 4. 三値判定・行集合形・`absent as` のそれぞれで、瞬間の欠落をどう扱うかを決める。
 5. 決定表・規則の例の照合（`tei validate` が例と実装を比べる経路）へ瞬間を通す。
 
+## 7.8 JSON の列は文書を書いたとおりに返さない（2026-12-07）
+
+第 7.6 節までで `std.money` の過大主張を直したあと、残る `exact` の主張を実測で点検した。**`std.json` にも過大主張があった。**
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+SELECT '{"b":1,"a":2}'::json  AS json_text;    -- {"b":1,"a":2}   書いたとおり
+SELECT '{"a":1,"a":2}'::json  AS json_dupes;   -- {"a":1,"a":2}   重複キーも残る
+SELECT '{"b":1,"a":2}'::jsonb AS jsonb_text;   -- {"a": 2, "b": 1} キーを並べ替える
+SELECT '{"a":1,"a":2}'::jsonb AS jsonb_dupes;  -- {"a": 2}        重複キーを落とす
+```
+
+**PostgreSQL は JSON の列型を2つ持ち、返す文書が違う。**
+
+| 物理型 | キーの順序 | 重複キー |
+| --- | --- | --- |
+| `json` | 書いたとおり | 残る |
+| `jsonb` | **並べ替える** | **落とす** |
+
+**これが直した過大主張**：表は `std.json` × `json` を `exact` と書いていた。しかし **どちらの物理型を Provider が選んだかで、文書が書いたとおりに戻るかが決まる**。宣言はどちらを選ぶかを言わない。`exact` ではなく `declared-convention` である。
+
+**逆向きの扱い**：`json` と `jsonb` は**別の文書を返すが、同じ意味の種類**なので、どちらも `std.json` を記述し、どちらも保存の型 `json` を実現する。表は差を消さずに、分類の備考へ実測を書いた。第二の保存の型を発明しない。
+
+**`varchar` の幅は正しかった**（点検して確認）：`varchar(255)` に 300 文字を入れようとすると `値は型character varying(255)としては長すぎます` で**拒否され、切り詰められない**。表の `declared-convention`（「長い text は拒否され、切り詰められない」）と一致する。
+
 ## 8. 次に名指しする変更
+
+0. **残る `exact` の主張のうち、まだ実測していないものを点検する。** 第 7.8 節までに `int64`・`decimal`・`money`・`json` の4つが実測で覆った。残る `exact` は `std.date`×`date`・`std.datetime`×`datetime-tz`・`std.text`×`text`・`std.identifier`×`varchar`・`std.code`×`varchar`・`std.boolean`×`boolean` の6つである。`varchar` の幅は点検して正しかった。残りも同じやり方で測る。
 
 1. ~~`std.integer` を `decimal` で保存して `exact` と書いてよいかの確認~~ **済（2026-12-06、第 7.4 節）**：実 PostgreSQL 17.12 で、`decimal` 列は `1.5` を受けて `1.500` で保存し、`int8` 列は `1.5` を受けて**黙って `2` にする**ことを測った。読み手は `std.integer` を `std.decimal` と同じ数の種類として扱うので `1.5` は数のまま通る。したがって `int64`・`decimal` はどちらも `declared-convention` であり、**`int64` の `exact` は過大主張だった**（表を直した）。
 2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。

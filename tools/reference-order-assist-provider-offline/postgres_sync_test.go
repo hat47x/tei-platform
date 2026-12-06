@@ -105,7 +105,7 @@ func TestPostgresPMIX02OfflineSyncConflictAndReprice(t *testing.T) {
 	if _, err := h.server.Quote(h.ctx, "Q-MIX02"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.server.OpenCase(h.ctx, "CASE-STALE", "Q-MIX02"); !errors.Is(err, ErrQuoteNotValid) {
+	if err := h.server.OpenCase(h.ctx, "CASE-STALE", "Q-MIX02", ""); !errors.Is(err, ErrQuoteNotValid) {
 		t.Fatalf("a quote on an old price was accepted for approval: %v", err)
 	}
 
@@ -212,7 +212,7 @@ func TestPostgresPMIX02OfflineSyncConflictAndReprice(t *testing.T) {
 		len(frv.Judgment.Used) != 2 || len(frv.Judgment.Excluded) != 0 {
 		t.Fatalf("final: %s %+v", final.Status, frv)
 	}
-	if err := h.server.OpenCase(h.ctx, "CASE-MIX02", "Q-MIX02"); err != nil {
+	if err := h.server.OpenCase(h.ctx, "CASE-MIX02", "Q-MIX02", ""); err != nil {
 		t.Fatal(err)
 	}
 	observed(t, "pmix02", map[string]any{"opsSent": len(sent), "opsOnServer": len(ops), "lost": lost, "conflictPaths": paths,
