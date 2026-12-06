@@ -372,18 +372,17 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	if *format != "text" && *format != "json" {
 		return 2, fmt.Errorf("decide: -format is text or json, not %q", *format)
 	}
-	if *recordsPath != "" {
-		if strings.TrimSpace(*feeds) != "" {
-			return 2, fmt.Errorf("decide: -feed is only supported in single-record mode; omit -records")
-		}
-		if err := runDecideRecordsCommand(*workspacePath, *operatorID, *recordsPath, *format, out); err != nil {
-			return 1, err
-		}
-		return 0, nil
-	}
+	// The bindings are parsed once, before either path: the flag means the
+	// same thing whether the caller offers one record or a file of them.
 	bindings, err := parseDecisionFeeds(*feeds)
 	if err != nil {
 		return 2, fmt.Errorf("decide: %w", err)
+	}
+	if *recordsPath != "" {
+		if err := runDecideRecordsCommand(*workspacePath, *operatorID, *recordsPath, bindings, *format, out); err != nil {
+			return 1, err
+		}
+		return 0, nil
 	}
 	if err := runDecideCommand(*workspacePath, *operatorID, *values, bindings, *format, out); err != nil {
 		return 1, err
@@ -395,8 +394,8 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 // input its answer feeds.
 //
 // The spelling is the board's own: a predecessor and an input, joined by `=`.
-// The order itself is written on the table (§61.1); this flag states only which
-// input the answer reaches, because the table writes no binding (§67.2).
+// The order itself is written on the table (ﾂｧ61.1); this flag states only which
+// input the answer reaches, because the table writes no binding (ﾂｧ67.2).
 func parseDecisionFeeds(feeds string) ([]workspace.DecisionAnswerBinding, error) {
 	if strings.TrimSpace(feeds) == "" {
 		return nil, nil
@@ -439,7 +438,7 @@ func parseDecisionFeeds(feeds string) ([]workspace.DecisionAnswerBinding, error)
 type decideRecordFile []map[string]any
 
 // runDecideRecordsCommand applies one decision table to every record in a file.
-func runDecideRecordsCommand(workspacePath, operatorID, recordsPath, format string, out io.Writer) error {
+func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
 	if workspacePath == "" {
 		return fmt.Errorf("decide requires -workspace")
 	}
@@ -458,14 +457,17 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath, format stri
 	if err != nil {
 		return err
 	}
-	batch, err := workspace.ApplyDecisionTableToRecords(decision, records)
+	// The order is stated on the table and the bindings are the caller's, so a
+	// batch asks the same ordered question of every record independently. A
+	// predecessor's answer for one record never feeds another.
+	ordered, err := workspace.ApplyOrderedDecisionToRecords(loaded, decision.Operator, records, bindings)
 	if err != nil {
 		return err
 	}
 	if format == "json" {
-		return writeDecideBatchJSON(out, decision, batch)
+		return writeDecideOrderedBatchJSON(out, decision, ordered)
 	}
-	writeDecideBatchText(out, decision, batch)
+	writeDecideOrderedBatchText(out, decision, ordered)
 	return nil
 }
 
@@ -546,6 +548,58 @@ type decideBatchRecordReport struct {
 	Rows    []int    `json:"rows,omitempty"`
 	Missing []string `json:"missing,omitempty"`
 	Unread  []string `json:"unread,omitempty"`
+	// Predecessors are the earlier decisions whose answers fed this record,
+	// in the order they were decided. They are stated by the table's `after`
+	// and the caller's -feed binding.
+	Predecessors []decisionPredecessorReport `json:"predecessors,omitempty"`
+}
+
+// decideOrderedBatchRecordReport is one record of a batch, with the earlier
+// answers that fed it.
+func writeDecideOrderedBatchJSON(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionOrderedBatch) error {
+	report := decideBatchReport{
+		Operator: string(decision.Operator),
+		File:     decision.File,
+		Counts:   batch.Counts(),
+	}
+	for _, record := range batch.Records {
+		entry := decideBatchRecordReport{
+			Index:   record.Index,
+			Outcome: string(record.Ordered.Inference.Outcome),
+			Row:     record.Ordered.Inference.Row,
+			Answer:  record.Ordered.Inference.Answer,
+			Rows:    record.Ordered.Inference.Rows,
+			Missing: record.Ordered.Inference.Missing,
+			Unread:  record.Ordered.Inference.Unread,
+		}
+		for _, predecessor := range record.Ordered.Predecessors {
+			entry.Predecessors = append(entry.Predecessors, decisionPredecessorReport{
+				Operator: string(predecessor.Operator),
+				Outcome:  string(predecessor.Inference.Outcome),
+				Row:      predecessor.Inference.Row,
+				Answer:   predecessor.Inference.Answer,
+				Input:    predecessor.Input,
+				Offered:  predecessor.Offered,
+			})
+		}
+		report.Records = append(report.Records, entry)
+	}
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(encoded))
+	return err
+}
+
+// writeDecideOrderedBatchText writes a batch, one line per record.
+func writeDecideOrderedBatchText(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionOrderedBatch) {
+	counts := batch.Counts()
+	fmt.Fprintf(out, "%s\t%d records\tmatched %d\tno-match %d\tconflict %d\tundecided %d\n",
+		decision.Operator, len(batch.Records), counts.Matched, counts.NoMatch, counts.Conflict, counts.Undecided)
+	for _, record := range batch.Records {
+		writeDecisionTextFor(out, decision, record.Index, record.Ordered.Inference)
+	}
 }
 
 func writeDecideBatchJSON(out io.Writer, decision workspace.DecisionTable, batch workspace.DecisionBatch) error {

@@ -82,6 +82,20 @@ func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Res
 		}
 	}
 
+	// A create whose candidate-key values already appear on another stored row
+	// is refused here too. The reference executor refuses it; the declared
+	// candidate key is not a physical unique constraint (`desired-schema`
+	// derives constraints only from the persistence Mapping), so the table has
+	// to be read rather than trusting the server to refuse the row.
+	if capability.Effect.Kind == semantic.DataEffectCreate {
+		if err := e.Store.CandidateKeyConflict(
+			capability.Effect.Data, change.Key,
+			candidateKeyValues(change.Fields), candidateKeyAttributes(e.World, capability.Effect.Data),
+		); err != nil {
+			return Result{}, err
+		}
+	}
+
 	saver := e.Saver
 	if saver == nil {
 		saver = saveunit.NewSaver(
@@ -126,6 +140,40 @@ func findCapability(world ir.World, id core.CanonicalID) *semantic.Capability {
 		}
 	}
 	return nil
+}
+
+// candidateKeyValues turns the patch into the attribute-to-value map the
+// candidate-key check reads. A field the patch does not state is absent, which
+// is how a partially named candidate key is recognised and skipped.
+func candidateKeyValues(fields saveunit.PatchSet) map[core.CanonicalID]*string {
+	out := make(map[core.CanonicalID]*string, len(fields))
+	for name, field := range fields {
+		if field.Value == nil {
+			continue
+		}
+		attribute := core.CanonicalID(name)
+		value := field.Value
+		out[attribute] = value
+	}
+	return out
+}
+
+// candidateKeyAttributes collects the attribute lists of the candidate keys one
+// Data declares. An empty result means the meaning declares no candidate key,
+// so no uniqueness is claimed and nothing is checked.
+func candidateKeyAttributes(world ir.World, data core.CanonicalID) [][]core.CanonicalID {
+	var out [][]core.CanonicalID
+	for _, namespace := range world.Semantics {
+		for _, d := range namespace.Data {
+			if d.ID != data {
+				continue
+			}
+			for _, candidate := range d.CandidateKeys {
+				out = append(out, candidate.Attributes)
+			}
+		}
+	}
+	return out
 }
 
 // postgresAttributeValues は、解決済みの入力-plan を「属性→値」の形にする。
