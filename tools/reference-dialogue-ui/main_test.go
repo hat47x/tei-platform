@@ -148,3 +148,51 @@ func TestParseAnswersIsStrict(t *testing.T) {
 		t.Fatalf("an empty answer string: %v %v", got, err)
 	}
 }
+
+// TestReferenceDialogueUIReportsOnlyAfterCompletion fixes the last turn's
+// honesty: the words for a completed run are spoken only after every slot is
+// answered. Reporting before that would read as if the run had happened, when
+// the reference UI never runs the operation.
+func TestReferenceDialogueUIReportsOnlyAfterCompletion(t *testing.T) {
+	loaded, err := workspace.Load("../../reference/model-driven-pattern/workspace")
+	if err != nil {
+		t.Fatalf("load workspace: %v", err)
+	}
+	app := core.CanonicalID("roster")
+	session, err := operations.StartDialogueSession(loaded.World, app, "roster.create.school.student", "voice")
+	if err != nil {
+		t.Fatalf("start the session: %v", err)
+	}
+	// An incomplete conversation has no report to give.
+	if session.Complete() {
+		t.Fatal("the create started out complete; the fixture is wrong")
+	}
+	// Answering every slot completes it, and then the declared outcome's words
+	// are available.
+	for _, pair := range [][2]string{
+		{"student_id", "S9"}, {"class_id", "C1"}, {"full_name", "Ada"},
+		{"score", "80"}, {"status", "active"},
+	} {
+		binding, err := session.Answer(pair[0], pair[1])
+		if err != nil {
+			t.Fatalf("answer %s: %v", pair[0], err)
+		}
+		if !binding.Accepted {
+			t.Fatalf("%s=%s refused: %s", pair[0], pair[1], binding.Reason)
+		}
+	}
+	if !session.Complete() {
+		t.Fatalf("the conversation is not complete: %v", session.Remaining)
+	}
+	report, err := session.Report("created")
+	if err != nil {
+		t.Fatalf("report the declared outcome: %v", err)
+	}
+	if !strings.Contains(report.Message, "created") {
+		t.Fatalf("report %q does not carry the outcome", report.Message)
+	}
+	// An undeclared outcome is refused even after completion.
+	if _, err := session.Report("vanished"); err == nil {
+		t.Fatal("an undeclared outcome was reported after completion")
+	}
+}

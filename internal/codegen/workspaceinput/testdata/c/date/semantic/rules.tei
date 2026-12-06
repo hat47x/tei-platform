@@ -1,0 +1,6 @@
+﻿namespace stock
+
+data Movement {
+	attribute movedOn type std.date
+	attribute countedOn type std.date
+}
