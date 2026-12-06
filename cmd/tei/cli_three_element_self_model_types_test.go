@@ -70,6 +70,8 @@ var selfModelTypes = map[string]any{
 	"Diagnostic":        threeelement.Diagnostic{},
 	"Diagnosis":         threeelement.Diagnosis{},
 	"DiagnosisReport":   threeelement.DiagnosisReport{},
+	"GeneratedRow":      threeelement.GeneratedRow{},
+	"GeneratedDataset":  threeelement.GeneratedDataset{},
 	"ValidationReport":  threeelement.ValidationReport{},
 	"CRUDTable":         threeelement.CRUDTable{},
 	"CRUDGapProjection": threeelement.CRUDGapProjection{},

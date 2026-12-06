@@ -2691,6 +2691,91 @@
       "compositeKey": [
         "modelId"
       ]
+    },
+    {
+      "id": "generatedRow",
+      "name": "Generated row",
+      "description": "GeneratedRow: one candidate row of one Data element. Each value names the attribute, the declared type it was drawn from, the value and whether it differs between rows.",
+      "attributes": [
+        {
+          "id": "dataId",
+          "name": "Data id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "index",
+          "name": "Index",
+          "type": "number",
+          "key": true
+        },
+        {
+          "id": "values",
+          "name": "Values",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "dataId",
+        "index"
+      ]
+    },
+    {
+      "id": "generatedDataset",
+      "name": "Generated dataset",
+      "description": "GeneratedDataset: ModelId, ModelFingerprint, RowsPerData, Rows, SkippedDataElements with reasons, a Summary, NotCovered and AuthorityLimits. The rows are candidates, not accepted business data.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Model fingerprint",
+          "type": "text"
+        },
+        {
+          "id": "rowsPerData",
+          "name": "Rows per data",
+          "type": "number"
+        },
+        {
+          "id": "rows",
+          "name": "Rows",
+          "type": "list"
+        },
+        {
+          "id": "skippedDataElements",
+          "name": "Skipped data elements",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "type": "object"
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "modelId"
+      ]
     }
   ],
   "functionElements": [
@@ -3157,6 +3242,26 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "testData",
+      "name": "three-element test-data",
+      "type": "cli-subcommand",
+      "description": "Test data: candidate rows for each Data element, filled from the declared attribute types only, with what the model cannot supply stated.",
+      "operations": [
+        {
+          "dataId": "generatedDataset",
+          "operations": "R"
+        },
+        {
+          "dataId": "generatedRow",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -3193,7 +3298,8 @@
             "obligations",
             "history",
             "obligationRegression",
-            "diagnose"
+            "diagnose",
+            "testData"
           ]
         }
       ]
@@ -3338,6 +3444,15 @@
       "toKind": "data",
       "toId": "diagnosisReport",
       "directed": true
+    },
+    {
+      "id": "xref-test-data",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "testData",
+      "toKind": "data",
+      "toId": "generatedDataset",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -3429,6 +3544,13 @@
       "id": "crud-diagnose",
       "functionId": "diagnose",
       "dataId": "diagnosisReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-test-data",
+      "functionId": "testData",
+      "dataId": "generatedDataset",
       "read": true,
       "source": "declared"
     }
