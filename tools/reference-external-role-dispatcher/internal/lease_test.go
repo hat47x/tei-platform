@@ -475,7 +475,7 @@ func TestEscalateClaimRewritesAnActiveClaim(t *testing.T) {
 	if err := store.Release(ctx, 77); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
-	if _, err := store.EscalateClaim(ctx, 77, "diagnostician", "doctor", "dsh", 10*time.Minute); !errors.Is(err, ErrAlreadyClaimed) {
-		t.Fatalf("EscalateClaim without an active claim: err = %v, want ErrAlreadyClaimed", err)
+	if _, err := store.EscalateClaim(ctx, 77, "diagnostician", "doctor", "dsh", 10*time.Minute); !errors.Is(err, ErrNoActiveClaim) {
+		t.Fatalf("EscalateClaim without an active claim: err = %v, want ErrNoActiveClaim", err)
 	}
 }
