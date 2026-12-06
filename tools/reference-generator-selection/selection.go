@@ -634,14 +634,14 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	if err := validateAgainstWorkspace(contract, loaded.World); err != nil {
 		return Receipt{}, err
 	}
-	selection := selectionContract{path: contractPath, digest: digest(contractRaw)}
+	selection := selectionContract{path: contractPath, contract: contract, digest: digest(contractRaw)}
 	if contract.Validation != nil {
 		selection.validation, _ = findValidation(loaded.World, contract.Validation.ID)
 		selection.validationInput = contract.Validation.Input
 	}
 	var registry *Registry
 	if registryPath != "" {
-		loadedRegistry, err := LoadRegistry(registryPath, contractPath)
+		loadedRegistry, err := loadRegistryForContract(registryPath, selection.path, selection.contract, selection.digest)
 		if err != nil {
 			return Receipt{}, err
 		}
@@ -712,6 +712,7 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 }
 
 type selectionContract struct {
+	contract        Contract
 	path            string
 	digest          string
 	validation      semantic.Validation
@@ -858,7 +859,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		if declared.Language == "" {
 			declared.Language = language
 		}
-		rendered, err := renderCandidateVersion(selection.path, declared.Strategy, declared.Version)
+		rendered, err := renderFixedCandidate(selection.contract, selection.digest, declared.Strategy, declared.Version)
 		if err != nil {
 			return reject("generator provenance cannot be reproduced: " + err.Error())
 		}
