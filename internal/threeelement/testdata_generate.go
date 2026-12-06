@@ -32,10 +32,15 @@ type GeneratedValue struct {
 	// treat it as typed data rather than a sample.
 	Value string `json:"value"`
 	// Distinct says the value differs from the same attribute in every other
-	// generated row. A key attribute is always distinct; a non-key attribute may be
-	// too, because a generator that repeated every non-key value would make a
-	// uniqueness question impossible to pose.
+	// generated row. It is the truth about this value, not a goal: a boolean renders
+	// only two values, so from the third row on it repeats and Distinct is false.
+	// Claiming "keys are distinct by construction" without that limit would assert
+	// a property the type cannot have.
 	Distinct bool `json:"distinct"`
+	// Saturated says the declared type cannot render another distinct value at this
+	// row, so the value necessarily repeats an earlier one. A caller must see this
+	// rather than infer it from a violated verdict.
+	Saturated bool `json:"saturated,omitempty"`
 }
 
 // GeneratedRow is one candidate row of one Data element.
@@ -74,6 +79,12 @@ type DatasetSummary struct {
 	Values       int `json:"values"`
 	DistinctKeys int `json:"distinctKeys"`
 	Skipped      int `json:"skipped"`
+	// ExhaustedKeyTypes names the key attributes whose declared type cannot
+	// render as many distinct values as rows were asked for, so uniqueness is
+	// impossible for that Data element at this row count. It is stated because a
+	// violated uniqueness verdict would otherwise look like a data problem rather
+	// than a limit of the declared type.
+	ExhaustedKeyTypes []string `json:"exhaustedKeyTypes,omitempty"`
 }
 
 // Test data schema version, distinct from the model's own version.
@@ -176,6 +187,7 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 					Type:      attribute.Type,
 					Value:     generatedValueFor(id, attribute, row),
 					Distinct:  isDistinctAt(attribute, row, keys),
+					Saturated: isSaturatedAt(attribute, row),
 				}
 				generated.Values = append(generated.Values, value)
 				out.Summary.Values++
@@ -185,6 +197,23 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 			}
 			out.Rows = append(out.Rows, generated)
 			out.Summary.Rows++
+		}
+		// A key whose type cannot render as many distinct values as rows were asked
+		// for makes uniqueness impossible here, and the answer must say why rather
+		// than let a violated verdict look like a data problem. This is stated once
+		// per Data element, not once per row.
+		for _, key := range keys {
+			for _, attribute := range element.Attributes {
+				if attribute.ID != key {
+					continue
+				}
+				cardinality := typeCardinality(attribute.Type)
+				if cardinality > 0 && rowsPerData > cardinality {
+					out.Summary.ExhaustedKeyTypes = append(out.Summary.ExhaustedKeyTypes,
+						fmt.Sprintf("%s.%s: type %q renders at most %d distinct values, so at least one of %d rows must repeat",
+							id, attribute.ID, attribute.Type, cardinality, rowsPerData))
+				}
+			}
 		}
 	}
 	out.Summary.Skipped = len(out.Skipped)
@@ -231,10 +260,45 @@ func generatedValueFor(dataID string, attribute DataAttribute, row int) string {
 // for an attribute with a declared type; an attribute with no type renders the
 // empty string in every row and is therefore not distinct.
 func isDistinctAt(attribute DataAttribute, row int, keys []string) bool {
-	if attribute.Type == "" {
+	_ = keys
+	cardinality := typeCardinality(attribute.Type)
+	if cardinality == 0 {
 		return false
 	}
-	return true
+	if cardinality < 0 {
+		return true
+	}
+	return row < cardinality
+}
+
+// typeCardinality is how many distinct values this type can render from the row
+// index alone. A boolean has two. A date renders 28 distinct days before it
+// repeats. Every other declared type renders an unbounded number.
+//
+// A cardinality of 0 means "no declared type", which renders the empty string in
+// every row and so is never distinct.
+func typeCardinality(attributeType string) int {
+	switch attributeType {
+	case "":
+		return 0
+	case "boolean":
+		return 2
+	case "date":
+		// The date renders 2026-01-01 .. 2026-01-28, then repeats.
+		return 28
+	default:
+		return -1 // unbounded
+	}
+}
+
+// isSaturatedAt reports whether the declared type cannot render another distinct
+// value at this row, so the value necessarily repeats an earlier one.
+func isSaturatedAt(attribute DataAttribute, row int) bool {
+	cardinality := typeCardinality(attribute.Type)
+	if cardinality <= 0 {
+		return false
+	}
+	return row >= cardinality
 }
 
 // NotCoveredValues returns the closed list of what this generator does not draw

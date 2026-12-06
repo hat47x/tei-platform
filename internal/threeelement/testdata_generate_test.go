@@ -344,3 +344,107 @@ func TestTestDataNamesEveryLimitAndAuthority(t *testing.T) {
 		t.Fatalf("authorityLimits does not state the uniqueness authority: %v", dataset.AuthorityLimits)
 	}
 }
+
+// A type with a small cardinality cannot keep a key distinct, and the generator
+// must say so rather than claim distinctness it cannot deliver. This is not
+// hypothetical: TEI's own self-model declared a report's composite key as a
+// boolean, and three generated rows necessarily repeated. The dogfooding test
+// found it, and this pins the reason.
+func TestGeneratorKnowsABooleansCardinality(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "report", Name: "Report",
+		Attributes:   []DataAttribute{{ID: "ok", Name: "Ok", Type: "boolean", Key: true}},
+		CompositeKey: []string{"ok"},
+	}}
+
+	for _, rowCount := range []int{2, 3} {
+		dataset, err := GenerateTestData(model, rowCount)
+		if err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		// Two rows can be told apart by a boolean; three cannot.
+		if rowCount == 2 {
+			for _, row := range dataset.Rows {
+				for _, value := range row.Values {
+					if !value.Distinct {
+						t.Fatalf("row %d is not distinct although two booleans suffice", row.Index)
+					}
+				}
+			}
+			if len(dataset.Summary.ExhaustedKeyTypes) != 0 {
+				t.Fatalf("a two-row boolean key is reported as exhausted")
+			}
+			continue
+		}
+		// From the third row the type is exhausted, and the answer says why.
+		if len(dataset.Summary.ExhaustedKeyTypes) != 1 {
+			t.Fatalf("a three-row boolean key is not reported as exhausted: %v",
+				dataset.Summary.ExhaustedKeyTypes)
+		}
+		if !contains(dataset.Summary.ExhaustedKeyTypes[0], "boolean") {
+			t.Fatalf("the exhausted reason does not name the type: %q",
+				dataset.Summary.ExhaustedKeyTypes[0])
+		}
+		// The third row's value necessarily repeats, and Distinct says so.
+		sawRepeat := false
+		for _, row := range dataset.Rows {
+			if row.Index < 2 {
+				continue
+			}
+			for _, value := range row.Values {
+				if value.Saturated && !value.Distinct {
+					sawRepeat = true
+				}
+			}
+		}
+		if !sawRepeat {
+			t.Fatalf("the third row does not report a saturated, non-distinct value")
+		}
+	}
+}
+
+// A type with an unbounded cardinality reports no exhaustion, so the note is not
+// emitted for every model.
+func TestGeneratorDoesNotReportExhaustionForAnUnboundedType(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset, err := GenerateTestData(model, 10)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Summary.ExhaustedKeyTypes) != 0 {
+		t.Fatalf("a text key is reported as exhausted: %v", dataset.Summary.ExhaustedKeyTypes)
+	}
+}
+
+// A date renders 28 distinct days; asking for 29 rows forces a repeat and the
+// answer says so. The boundary is pinned because an off-by-one here would either
+// hide a repeat or invent one.
+func TestGeneratorKnowsADatesCardinality(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "day", Name: "Day",
+		Attributes:   []DataAttribute{{ID: "date", Name: "Date", Type: "date", Key: true}},
+		CompositeKey: []string{"date"},
+	}}
+	atLimit, err := GenerateTestData(model, 28)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(atLimit.Summary.ExhaustedKeyTypes) != 0 {
+		t.Fatalf("28 rows are reported as exhausted for a date")
+	}
+	beyond, err := GenerateTestData(model, 29)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(beyond.Summary.ExhaustedKeyTypes) != 1 {
+		t.Fatalf("29 rows are not reported as exhausted for a date: %v",
+			beyond.Summary.ExhaustedKeyTypes)
+	}
+}
