@@ -86,13 +86,57 @@ func TestAttributeWithoutMaxLengthIsNotAMismatch(t *testing.T) {
 	}
 }
 
-// The check speaks about varchar columns only. A text column carries no width,
-// so a declared max-length on its attribute is not a disagreement here.
-func TestNonVarcharColumnIsNotChecked(t *testing.T) {
+// A text column carries no width, so the database cannot enforce the bound the
+// attribute states. Measured: `max-length 20` onto `storage text` gives
+// `pg_catalog.text`, and a 21-character value is stored. This is the case where
+// the declaration is silently dropped, so it must be reported even though no two
+// numbers disagree — there is no second number to compare with.
+func TestMaxLengthOnATextColumnIsReported(t *testing.T) {
 	world := varcharWorld(widthPtr(20), widthPtr(50))
+	world.Persistence[0].Columns[0].Storage = persistence.StorageText
+	got := validation.ValidateVarcharWidthCorrespondence(world)
+	if len(got) != 1 {
+		t.Fatalf("diagnostics=%v, want one", codesOf(got))
+	}
+	if got[0].Code != "MAX_LENGTH_NOT_CARRIED_BY_STORAGE" {
+		t.Fatalf("code=%q", got[0].Code)
+	}
+	if got[0].Severity != validation.Warning {
+		t.Fatalf("severity=%v, want a warning", got[0].Severity)
+	}
+	// The message must name both the declared bound and the storage that drops
+	// it, so the author knows which of the two to change.
+	if !strings.Contains(got[0].Message, "max-length 20") ||
+		!strings.Contains(got[0].Message, "text") {
+		t.Fatalf("message=%q, want the bound and the storage named", got[0].Message)
+	}
+}
+
+// A text column whose attribute states no length is the ordinary case: no bound
+// was declared, so nothing was dropped. It must stay silent.
+func TestTextColumnWithoutMaxLengthIsSilent(t *testing.T) {
+	world := varcharWorld(nil, nil)
 	world.Persistence[0].Columns[0].Storage = persistence.StorageText
 	if got := validation.ValidateVarcharWidthCorrespondence(world); len(got) != 0 {
 		t.Fatalf("diagnostics=%v, want none", codesOf(got))
+	}
+}
+
+// The dropped-bound warning reaches the aggregate validation output too, so
+// `tei validate` reports it rather than leaving it to whoever calls this
+// function directly.
+func TestDroppedMaxLengthReachesTheAggregateValidation(t *testing.T) {
+	world := varcharWorld(widthPtr(20), widthPtr(50))
+	world.Persistence[0].Columns[0].Storage = persistence.StorageText
+	found := false
+	for _, diagnostic := range validation.Validate(world) {
+		if diagnostic.Code == "MAX_LENGTH_NOT_CARRIED_BY_STORAGE" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("the dropped max-length did not reach the aggregate validation output")
 	}
 }
 

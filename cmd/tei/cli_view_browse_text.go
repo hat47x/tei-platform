@@ -49,6 +49,9 @@ func writeBrowseReadText(out io.Writer, read browseRead) (int, error) {
 		}
 	} else {
 		header := "key"
+		for _, column := range read.Columns {
+			header += "\t" + string(column)
+		}
 		for _, rule := range rules {
 			header += "\t" + string(rule)
 		}
@@ -57,6 +60,11 @@ func writeBrowseReadText(out io.Writer, read browseRead) (int, error) {
 		}
 		for _, row := range read.Rows {
 			line := row.Key
+			// The columns the Query selected come before the answers, in the
+			// order the Query declared them.
+			for _, column := range read.Columns {
+				line += "\t" + browseCellText(row.Fields[string(column)])
+			}
 			for _, rule := range rules {
 				answer := read.PerRow[row.Key][string(rule)]
 				if reason := read.PerRowUndecided[row.Key][string(rule)]; reason != "" {
@@ -85,6 +93,29 @@ func writeBrowseReadText(out io.Writer, read browseRead) (int, error) {
 		}
 	}
 	return wrote, nil
+}
+
+// browseCellText renders one value of a row for the text form. A field the row
+// does not hold is written as such, and a field that holds no value is written
+// as NULL: neither is the empty string, and a list that shows an empty cell
+// for both would let a reader believe a value it never saw.
+func browseCellText(field destinationField) string {
+	switch field.State {
+	case "not-fetched":
+		return "not fetched"
+	case "null":
+		return "NULL"
+	}
+	switch value := field.Value.(type) {
+	case nil:
+		return "NULL"
+	case string:
+		return value
+	case []byte:
+		return string(value)
+	default:
+		return fmt.Sprint(value)
+	}
 }
 
 // browseReadRuleIDs is every rule the read answered, sorted, so the text form

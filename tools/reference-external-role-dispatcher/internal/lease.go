@@ -128,6 +128,54 @@ func (s *LeaseStore) GetClaim(ctx context.Context, issueNumber int64) (*Claim, e
 }
 
 // Release marks a claim as released.
+// EscalateClaim hands an active claim to another role in ONE transaction.
+//
+// escalate() used to Release() and then ClaimIssue(); between those two calls a
+// concurrent claimer could in principle take the issue. This method refuses
+// unless the issue is actively claimed, then rewrites the same row in place to
+// the diagnostician role -- no released row ever exists to slip through.
+func (s *LeaseStore) EscalateClaim(ctx context.Context, issueNumber int64, role, modelID, harness string, ttl time.Duration) (*Claim, error) {
+	now := time.Now()
+	expires := now.Add(ttl)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	var active int64
+	// One conditional UPDATE does the check and the handover together: a
+	// read followed by a write can hit SQLITE_BUSY_SNAPSHOT when another
+	// process commits between them, even with the busy timeout set. RowsAffected
+	// then tells an active claim (1) from none (0).
+	res, err := tx.ExecContext(ctx,
+		`UPDATE claims SET role=?, model_id=?, harness=?, session_id='', pr_number=NULL, head_sha='', state='working', lease_expires=?, heartbeat_at=?, updated_at=datetime('now') WHERE issue_number=? AND state IN ('ready','working','review','blocked')`,
+		role, modelID, harness, expires.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), issueNumber)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("hand over claim: %w", err)
+	}
+	active, err = res.RowsAffected()
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("rows affected: %w", err)
+	}
+	if active == 0 {
+		_ = tx.Rollback()
+		return nil, ErrNoActiveClaim
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit escalate: %w", err)
+	}
+	return &Claim{
+		IssueNumber:  issueNumber,
+		Role:         role,
+		ModelID:      modelID,
+		Harness:      harness,
+		LeaseExpires: expires,
+		HeartbeatAt:  now,
+		State:        "working",
+	}, nil
+}
+
 func (s *LeaseStore) Release(ctx context.Context, issueNumber int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE claims SET state='released', updated_at=datetime('now') WHERE issue_number=? AND state IN ('ready','working','review','blocked')`, issueNumber)
 	if err != nil {
@@ -262,6 +310,11 @@ func scanClaimRow(rows *sql.Rows) (*Claim, error) {
 }
 
 var ErrAlreadyClaimed = errors.New("issue already claimed")
+
+// ErrNoActiveClaim means nothing is actively claimed right now: the lease was
+// released or swept. Unlike ErrAlreadyClaimed ("another worker holds it"), the
+// right response is to reacquire, not to wait.
+var ErrNoActiveClaim = errors.New("no active claim for this issue")
 
 const leaseSchema = `CREATE TABLE IF NOT EXISTS claims (
     issue_number INTEGER PRIMARY KEY,
