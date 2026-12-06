@@ -2373,6 +2373,124 @@
           "type": "number"
         }
       ]
+    },
+    {
+      "id": "obligationChange",
+      "name": "Obligation change",
+      "description": "ObligationChange: one difference between two models' obligation lists. Kind is one of added, removed or status-changed; ObligationKind names the checked obligation; SubjectKind and SubjectId name the declaration; BeforeStatus and AfterStatus are present for a status change only.",
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectKind",
+          "name": "Subject kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subjectId",
+          "name": "Subject id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "detail",
+          "name": "Detail",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "obligationKind",
+          "name": "Obligation kind",
+          "type": "text"
+        },
+        {
+          "id": "beforeStatus",
+          "name": "Before status",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "afterStatus",
+          "name": "After status",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "claim",
+          "name": "Claim",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "kind",
+        "subjectKind",
+        "subjectId"
+      ]
+    },
+    {
+      "id": "obligationRegressionReport",
+      "name": "Obligation regression report",
+      "description": "ObligationRegression: BeforeId, AfterId, Changes, a Summary counting them by kind, NotCovered and AuthorityLimits. The CLI result adds Described, one line per change.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "beforeId",
+          "name": "Before id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "afterId",
+          "name": "After id",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "changes",
+          "name": "Changes",
+          "type": "list"
+        },
+        {
+          "id": "summary",
+          "name": "Summary",
+          "type": "object"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Empty means",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "notCovered",
+          "name": "Not covered",
+          "type": "list"
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list"
+        },
+        {
+          "id": "described",
+          "name": "Described",
+          "type": "list"
+        }
+      ],
+      "compositeKey": [
+        "beforeId",
+        "afterId"
+      ]
     }
   ],
   "functionElements": [
@@ -2767,6 +2885,26 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "obligationRegression",
+      "name": "three-element obligation-regression",
+      "type": "cli-subcommand",
+      "description": "Obligation regression: how the obligation list changed between two models, named per declaration, so a lost check is visible.",
+      "operations": [
+        {
+          "dataId": "obligationRegressionReport",
+          "operations": "R"
+        },
+        {
+          "dataId": "obligationChange",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -2800,7 +2938,8 @@
             "impact",
             "crudGaps",
             "obligations",
-            "history"
+            "history",
+            "obligationRegression"
           ]
         }
       ]
@@ -2927,6 +3066,15 @@
       "toKind": "data",
       "toId": "obligationReport",
       "directed": true
+    },
+    {
+      "id": "xref-obligation-regression",
+      "kind": "function-to-data",
+      "fromKind": "function",
+      "fromId": "obligationRegression",
+      "toKind": "data",
+      "toId": "obligationRegressionReport",
+      "directed": true
     }
   ],
   "crudDefinitions": [
@@ -3004,6 +3152,13 @@
       "id": "crud-obligations",
       "functionId": "obligations",
       "dataId": "obligationReport",
+      "read": true,
+      "source": "declared"
+    },
+    {
+      "id": "crud-obligation-regression",
+      "functionId": "obligationRegression",
+      "dataId": "obligationRegressionReport",
       "read": true,
       "source": "declared"
     }
