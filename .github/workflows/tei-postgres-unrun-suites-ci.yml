@@ -679,6 +679,7 @@ jobs:
             'TestQueryShapesThatMayDropARowArePartialOnRealRows'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/an_offset'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/a_fetch'
+            'TestQueryShapesThatMayDropARowArePartialOnRealRows/a_union'
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/distinct'
             'TestNumberExistentialDualsDecideRealPostgresRows'
             'TestNumberExistentialDualsDecidePartialReadsFromPostgres'
