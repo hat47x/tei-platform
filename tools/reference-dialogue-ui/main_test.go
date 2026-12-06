@@ -196,3 +196,82 @@ func TestReferenceDialogueUIReportsOnlyAfterCompletion(t *testing.T) {
 		t.Fatal("an undeclared outcome was reported after completion")
 	}
 }
+
+// TestTheReferenceSpeechEntryKeepsTheConverterContract fixes, in one place,
+// the three conditions §11.3 of the design document states for any speech
+// converter. The reference entry point is the model a real ASR/TTS/NLU adapter
+// would have to keep:
+//
+//  1. it passes the value through unmodified (the binding, not the entry,
+//     accepts or refuses it);
+//  2. it never assigns a phrase to an operation by approximation (exact
+//     match only, and refusals name the alternatives);
+//  3. it speaks the contract's own report words (the session, not the entry,
+//     owns the message).
+//
+// A future speech entry point that violates one of the three would break this
+// test first, and the design document names which condition failed.
+func TestTheReferenceSpeechEntryKeepsTheConverterContract(t *testing.T) {
+	loaded, err := workspace.Load("../../reference/model-driven-pattern/workspace")
+	if err != nil {
+		t.Fatalf("load workspace: %v", err)
+	}
+	app := core.CanonicalID("roster")
+	index, err := operations.BuildDialogueIndex(loaded.World, app, "voice")
+	if err != nil {
+		t.Fatalf("build the voice index: %v", err)
+	}
+	session, err := operations.StartDialogueSession(loaded.World, app, "roster.create.school.student", "voice")
+	if err != nil {
+		t.Fatalf("start the session: %v", err)
+	}
+
+	// Condition 1 — the value passes through unmodified: the entry hands the
+	// raw string to the binding, and the binding's decision is the only
+	// acceptance there is.
+	raw := "  80  "
+	binding, err := session.Answer("score", raw)
+	if err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	if !binding.Accepted {
+		t.Fatalf("a raw number was refused by the binding: %s", binding.Reason)
+	}
+	if session.Filled["score"] != raw {
+		t.Fatalf("the entry normalized the value: %q", session.Filled["score"])
+	}
+
+	// Condition 2 — no approximate phrase assignment: a phrase the index does
+	// not publish is refused with the published vocabulary, never mapped to a
+	// near operation.
+	if _, err := matchUtterance(index, "生徒を登録して"); err == nil {
+		t.Fatal("an unpublished phrase was matched by approximation")
+	}
+	if matched, err := matchUtterance(index, "school.student を登録"); err != nil {
+		t.Fatalf("the published phrase was refused: %v", err)
+	} else if matched.Operation != "roster.create.school.student" {
+		t.Fatalf("the published phrase matched %s", matched.Operation)
+	}
+
+	// Condition 3 — the report words come from the contract: the entry prints
+	// what the session returns, which is the declared outcome's own message.
+	for _, pair := range [][2]string{
+		{"student_id", "S9"}, {"class_id", "C1"}, {"full_name", "Ada"}, {"status", "active"},
+	} {
+		if b, err := session.Answer(pair[0], pair[1]); err != nil || !b.Accepted {
+			t.Fatalf("answer %s: %v %+v", pair[0], err, b)
+		}
+	}
+	if !session.Complete() {
+		t.Fatalf("the conversation is not complete: %v", session.Remaining)
+	}
+	report, err := session.Report("created")
+	if err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	// The message is the contract's own wording; the entry adds no phrasing
+	// of its own beyond printing it.
+	if report.Message != "created (Student)" {
+		t.Fatalf("the report message was reworded: %q", report.Message)
+	}
+}
