@@ -117,6 +117,7 @@ var helperDispatchedCommands = []string{
 	"plugin-package-materialize",
 	"plugin-version-compatibility",
 	"plugin-dependency-coupling",
+	"plugin-candidate-set",
 }
 
 func init() {
