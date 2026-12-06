@@ -165,6 +165,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "diff":
 		var args threeElementDiffArgs
 		return threeElementDiffFlagSet("three-element diff", &args)
+	case "obligation-regression":
+		var args threeElementDiffArgs
+		return threeElementDiffFlagSet("three-element obligation-regression", &args)
 	case "obligations":
 		var modelPath string
 		return threeElementModelFlagSet("three-element obligations", &modelPath)
