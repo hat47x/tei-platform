@@ -22,6 +22,7 @@ var acceptedCommands = []string{
 	"business-procedure",
 	"commands",
 	"consumer-impact",
+	"data-linkage",
 	"database-compatibility",
 	"database-reconcile",
 	"db-introspect",
@@ -377,6 +378,15 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nreads one external OpenAPI document and states what it declares: each path/method\npair, its path/query/header parameters, its request and response schemas by status\ncode, and the security schemes it names. What the reader could not map is listed\nwith a reason rather than dropped.\nReading a document is NOT accepting it: a parsed schema is not Accepted Meaning, a\ndeclared endpoint is not a currently callable Provider, and nothing here fetches,\nauthenticates or sends a request.\n")
 			return out.String()
 		}
+		if command == "data-linkage" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
+			return out.String()
+		}
 		if command == "external-candidates" {
 			var args externalCandidatesCLIArgs
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
@@ -529,6 +539,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"application-screen":         {"application", "out", "workspace"},
 	"artifacts":                  {"application", "check", "out", "verification-output", "workspace"},
 	"consumer-impact":            {"database", "deployment", "version"},
+	"data-linkage":               {"application", "out", "workspace"},
 	"database-compatibility":     {"application", "deployment"},
 	"database-reconcile":         {"actual", "database", "history", "provider"},
 	"dbcheck":                    {"dsn"},

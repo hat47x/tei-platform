@@ -49,13 +49,13 @@ def write_skill(root: Path, body: str) -> None:
     (root / "skills" / "probe-skill" / "SKILL.md").write_text(body, encoding="utf-8")
 
 
-def run_checker(root: Path) -> tuple[int, str, str]:
+def run_checker(root: Path, *extra: str) -> tuple[int, str, str]:
     """Invoke the checker as the workflow does, capturing both streams."""
     import io
     import contextlib
 
     out, err = io.StringIO(), io.StringIO()
-    argv = ["check-skill-references.py", "--root", str(root)]
+    argv = ["check-skill-references.py", "--root", str(root), *extra]
     import sys
 
     saved = sys.argv
@@ -160,6 +160,50 @@ class SkillReferenceCheckTest(unittest.TestCase):
         code, _, err = run_checker(self.root)
         self.assertEqual(code, 1)
         self.assertIn("no Skill directory", err)
+
+    def test_list_references_names_the_paths_the_skill_sends_a_reader_to(self) -> None:
+        # The list is what another check reads to ask whether the workflow
+        # running this checker is started when a referenced file changes. It
+        # has to name the resolved repository paths, not the links as written.
+        write_skill(
+            self.root,
+            "# probe\n\n"
+            "[decision](../../plan/design/decision.md)\n"
+            "[doc](../../docs/real.md)\n"
+            "See `plan/design/decision.md` for the rule.\n",
+        )
+        code, out, err = run_checker(self.root, "--list-references")
+        self.assertEqual(code, 0, err)
+        listed = [line for line in out.splitlines() if line.strip()]
+        self.assertIn("plan/design/decision.md", listed)
+        self.assertIn("docs/real.md", listed)
+        # The summary line is not a path.
+        self.assertNotIn("skill references: ok (1 Skill(s), 1 file(s))", listed)
+        # A duplicate reference is listed once.
+        self.assertEqual(listed.count("plan/design/decision.md"), 1)
+
+    def test_list_references_reports_a_broken_reference_and_still_fails(self) -> None:
+        # Listing the references must not turn the check into a report that
+        # passes while a reference is broken: the exit code still says FAIL.
+        write_skill(self.root, "# probe\n\n[gone](../../plan/design/missing.md)\n")
+        code, _, err = run_checker(self.root, "--list-references")
+        self.assertEqual(code, 1)
+        self.assertIn("link target does not exist", err)
+
+    def test_list_references_does_not_treat_schema_ids_as_paths(self) -> None:
+        # The same false positives the reference check avoids must not appear
+        # in the list either, or a check reading it would demand paths for
+        # schema ids.
+        write_skill(
+            self.root,
+            "# probe\n\n"
+            "The report uses `tei.cli.discovery/v0` and `subject.kind/id`.\n"
+            "Rows end up `unavailable/unsupported/not-run`.\n",
+        )
+        code, out, err = run_checker(self.root, "--list-references")
+        self.assertEqual(code, 0, err)
+        listed = [line for line in out.splitlines() if line.strip()]
+        self.assertEqual(listed, [], f"unexpected references: {listed}")
 
 
 if __name__ == "__main__":

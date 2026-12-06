@@ -211,9 +211,14 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdInteger:
 		switch storage {
 		case persistence.StorageInt64:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: inserting 1.5 into an int8 column is
+			// accepted and silently stored as 2. So the column keeps an integer
+			// only when its caller writes one; when the caller writes a
+			// fraction the value changes with no error. Calling that `exact`
+			// was an over-claim, and this label is the correction.
+			return convention("an integer column refuses no fraction: a caller that writes 1.5 gets back 2 with no error (measured on PostgreSQL 17.12), so only a caller that writes a whole number keeps its value"), true
 		case persistence.StorageDecimal:
-			return convention("a decimal column keeps an integer exactly, but it also admits a fraction the integer meaning forbids; nothing at the column rejects 1.5"), true
+			return convention("a decimal column keeps an integer exactly, but it also admits a fraction the integer meaning forbids; nothing at the column rejects 1.5 (measured on PostgreSQL 17.12: 1.5 is stored as 1.500)"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("an integer is kept as its exact decimal spelling, which the number reader accepts"), true
 		case persistence.StorageJSON:
@@ -425,6 +430,7 @@ func Correspondence() Table {
 			"std.time and std.binary have no storage type of their own: time can only be spelled in text, and binary cannot be stored in this vocabulary at all; std.boolean does have one (boolean), while spelling a truth in text is a convention that is kept",
 			"a calendar day in varchar or text is read only in the form YYYY-MM-DD; another convention is refused rather than converted",
 			"varchar is bounded by the provider (Oracle's VARCHAR2(255)); a longer text is refused, not truncated, so text-to-varchar is a convention with a limit",
+			"an integer column refuses no fraction: a caller that writes 1.5 into int8 gets 2 back with no error (measured on PostgreSQL 17.12), and a decimal column stores it as 1.500; std.integer is therefore a convention on the written form, not an exact type",
 		},
 		AuthorityLimits: []string{
 			"the-table-describes-meaning-and-validation-it-does-not-change-a-mapping",

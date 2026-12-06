@@ -539,6 +539,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 				if err != nil {
 					return fail("VIEW_FAILED", err.Error(), 1)
 				}
+				document, err = applyDeclaredTemplate(*root, loaded, document)
+				if err != nil {
+					return fail("VIEW_FAILED", err.Error(), 1)
+				}
 				return writeReadMedium(out, document, *format, *reportBook, *reportIssuedAt)
 			}
 			return writeBrowseReadText(out, browse)
@@ -567,6 +571,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		}
 		if isDocumentFormat(*format) {
 			document, err := headerDetailDocumentOf(loaded.World, core.CanonicalID(*applicationID), core.CanonicalID(*patternID), readRowsFromDestination(result))
+			if err != nil {
+				return fail("VIEW_FAILED", err.Error(), 1)
+			}
+			document, err = applyDeclaredTemplate(*root, loaded, document)
 			if err != nil {
 				return fail("VIEW_FAILED", err.Error(), 1)
 			}
@@ -627,6 +635,10 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// reader that trusted OK would take a refused render for a produced
 		// file (#6652-adjacent).
 		document, err := viewDocument(result)
+		if err != nil {
+			return fail("VIEW_FAILED", err.Error(), 1)
+		}
+		document, err = applyDeclaredTemplate(*root, loaded, document)
 		if err != nil {
 			return fail("VIEW_FAILED", err.Error(), 1)
 		}

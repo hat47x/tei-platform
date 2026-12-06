@@ -159,9 +159,29 @@ Workspace 形式の応答は属性ごとに次を持つ。
 
 **往復は同一視ではない。** `std.money`（`total_amount`・`unit_price`）は `std.decimal` へ一般化されて戻る。表が `std.money` を `declared-convention`（通貨単位は列に無い）と書いていることと一致する。**単位は往復で戻らない**ので、これを「往復で意味が保存された」とは言わない。
 
+## 7.4 整数を小数で保存する（2026-12-06）
+
+設計文書 第 8 節の第 1 項（`std.integer` を `decimal` で保存して `exact` と書いてよいか）を実測で閉じた。
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+CREATE TABLE probe (id int8 PRIMARY KEY, amount numeric(12,3), whole int8);
+INSERT INTO probe VALUES (1, 1.5, 7);            -- amount = 1.500, whole = 7
+INSERT INTO probe (id, whole) VALUES (2, 1.5);   -- whole = 2
+```
+
+- `decimal` 列は `1.5` を受けて `1.500` で保存する。**列は小数を拒まない。**
+- `int8` 列は `1.5` を受けて**黙って `2` にする**。**エラーも警告も無い。**
+- 読み手は `std.integer` を `std.decimal` と同じ数の種類（`kindNumber`）として扱うので、`1.5` は数のまま通る（`internal/driver/validationread/integer_decimal_reader_test.go`）。二進浮動小数は読み手が拒否する。
+
+**これが直した過大主張**：表は `std.integer` の `int64` を `exact` と書いていた。しかし `int8` 列は小数を黙って丸めるので、**呼び手が整数を書いたときだけ値が保たれる**。`exact` ではなく `declared-convention`（書かれた値の形に条件が付く）である。表の側を直した。`decimal` も同じ理由で `declared-convention` のままである。
+
+**往復の法則への影響**：`Preferred(std.integer) = int64` は変えていない。`int64` がその意味を `lossy` で運ぶわけではない（整数を書けば正確に保つ）ので、引き戻しの法則は保たれる。変えたのは「正確」という主張の強さだけである。
+
 ## 8. 次に名指しする変更
 
-1. **`std.integer` の `decimal` を `exact` と書かないことの確認**を実 DB で行う：`decimal` 列に `1.5` を保存し、`std.integer` の属性として読み戻すと規則が拒否するか、それとも通るか。表の `declared-convention` はここで確定する。
+1. ~~`std.integer` を `decimal` で保存して `exact` と書いてよいかの確認~~ **済（2026-12-06、第 7.4 節）**：実 PostgreSQL 17.12 で、`decimal` 列は `1.5` を受けて `1.500` で保存し、`int8` 列は `1.5` を受けて**黙って `2` にする**ことを測った。読み手は `std.integer` を `std.decimal` と同じ数の種類として扱うので `1.5` は数のまま通る。したがって `int64`・`decimal` はどちらも `declared-convention` であり、**`int64` の `exact` は過大主張だった**（表を直した）。
 2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
 3. **`readBack` の `unsupported` を、使う側でどう扱うか**を決める。`std.datetime` は保存と読み戻しの意味では `exact` だが、規則の評価器に瞬間の入力種別が無いため `unsupported` である。入力種別を足さない限り、危険 2 は残る。
 4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。
