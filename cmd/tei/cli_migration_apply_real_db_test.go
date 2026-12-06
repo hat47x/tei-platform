@@ -11,6 +11,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/database/migration"
+	"tei/internal/database/physical"
 	"tei/internal/database/schemadiff"
 	"tei/internal/environment"
 )
@@ -52,24 +53,45 @@ func realMigrationApplyDatabase(t *testing.T) *sql.DB {
 }
 
 // A plan that adds a table is applied, and the table is there afterwards. The
-// expected column set comes from the statements the test wrote, not from the
+// expected column set is the one the desired snapshot declares, not the
 // command's report.
+//
+// The plan is built the way plan-migration builds one: a desired snapshot is
+// compared with an observation of the database and rendered. A hand-written
+// CREATE TABLE is not accepted by the apply, because the apply re-renders from
+// the Definition and requires the fresh rendering to equal the planned
+// statements; writing the statement by hand would be a plan that no database
+// warrants.
 func TestMigrationApplyRunsAPlanAgainstRealPostgres(t *testing.T) {
 	db := realMigrationApplyDatabase(t)
-	const table = "public.migration_apply_probe"
-	if _, err := db.Exec("drop table if exists " + table); err != nil {
+	const table = "migration_apply_probe"
+	if _, err := db.Exec("drop table if exists public." + table); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.Exec("drop table if exists " + table) })
+	t.Cleanup(func() { _, _ = db.Exec("drop table if exists public." + table) })
 
-	statement := `CREATE TABLE "public"."migration_apply_probe" ("probe_id" text NOT NULL, "probe_value" integer)`
-	definition := migration.Definition{
-		ID:       "tei_fixture.1",
+	desired := physical.SchemaSnapshot{
 		Database: core.CanonicalID(migrationApplyRealDBName),
-		Realizations: []migration.Realization{{
-			Provider:   environment.ProviderPostgres,
-			Statements: []string{statement},
+		Tables: []physical.Table{{
+			Schema: "public",
+			Name:   table,
+			Kind:   physical.TableKindTable,
+			Columns: []physical.Column{
+				{Name: "probe_id", PhysicalType: "text", Nullable: false, Ordinal: 1},
+				{Name: "probe_value", PhysicalType: "integer", Nullable: true, Ordinal: 2},
+			},
 		}},
+	}
+	// The database has no such table, so the actual observation is empty for
+	// this table. The diff is computed from the desired snapshot alone.
+	diff, err := schemadiff.Compare(desired.Normalize(), physical.SchemaSnapshot{Database: desired.Database}.Normalize())
+	if err != nil {
+		t.Fatalf("compare: %v", err)
+	}
+	definition, err := migration.Plan("tei_fixture.1", core.CanonicalID(migrationApplyRealDBName),
+		"", diff, environment.ProviderPostgres)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
 	}
 	planPath := writePlan(t, definition)
 	dsn := os.Getenv("TEI_TEST_POSTGRES_DSN")
@@ -90,8 +112,8 @@ func TestMigrationApplyRunsAPlanAgainstRealPostgres(t *testing.T) {
 		t.Fatal("the apply named no observation fingerprint")
 	}
 
-	// The table is there, with the columns the statement declared. This is
-	// read from the catalogue, not from the command's answer.
+	// The table is there, with the columns the desired snapshot declared. This
+	// is read from the catalogue, not from the command's answer.
 	var columns int
 	if err := db.QueryRow(`
 		select count(*) from information_schema.columns
