@@ -141,7 +141,7 @@ func main() {
 		}
 		return
 	}
-	if command == targetCommand {
+	if command == "target" {
 		code, err := runTargetCommand(os.Args[2:], os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

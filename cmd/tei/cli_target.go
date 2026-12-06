@@ -25,6 +25,9 @@ type targetCLIArgs struct {
 	rules     stringList
 	build     bool
 	replace   bool
+	// noCheckout turns off the checkout observation. The record then names
+	// no commit, which a caller outside a repository may want.
+	noCheckout bool
 }
 
 // stringList collects a repeatable flag.
@@ -48,6 +51,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.Var(&args.rules, "rule", "rule to lower; repeatable; default is every rule the target can realize")
 	fs.BoolVar(&args.build, "build", false, "build the generated application and record its dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
+	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	return fs
 }
 
@@ -127,6 +131,11 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:  cli.workspace,
 		Rules: cli.rules,
+		// The command observes the checkout itself: the input record it
+		// writes names the commit and the changes that were not committed,
+		// which is what makes a generation from a working tree distinguishable
+		// from one from a committed revision.
+		ObserveCheckout: !cli.noCheckout,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
