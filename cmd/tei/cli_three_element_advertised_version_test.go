@@ -62,6 +62,7 @@ func TestAdvertisedVersionsAreTheWrittenOnes(t *testing.T) {
 	}{
 		{"check-rows", []string{"check-rows", "-model", fixture}},
 		{"test-data", []string{"test-data", "-model", fixture}},
+		{"diagnose-progress", []string{"diagnose-progress", "-before", fixture, "-after", fixture}},
 		{"diagnose", []string{"diagnose", "-model", fixture}},
 		{"validate", []string{"validate", "-model", fixture}},
 		{"crud", []string{"crud", "-model", fixture}},
