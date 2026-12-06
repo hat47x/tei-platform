@@ -1,0 +1,185 @@
+package orderassistoffline
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+)
+
+// requireDSNは、実PostgreSQLが無い環境でこの試験をSKIPさせる。
+// SKIPは証拠ではない。このスライスの資格は、実DBで走った試験だけにある。
+func requireDSN(t *testing.T) {
+	t.Helper()
+	if os.Getenv(adminDSNEnv) == "" {
+		t.Skip("requires a dedicated PostgreSQL database; skip is not a pass")
+	}
+}
+
+// DG-01: 委任元がその役割を持たなければ、委任は拒否される。
+// 委任先が元の委任者より広い権限を取得することを認めない。
+func TestPostgresDG01DelegationRefusesAmplification(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+
+	// sales-a は role "sales" を持つ。sales-head を委任すると、委任先は
+	// 委任元が持たない権限を得る。
+	err := h.server.AddDelegation(h.ctx, "sales-a", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20")
+	if !errors.Is(err, ErrDelegationAmplification) {
+		t.Fatalf("amplification: %v", err)
+	}
+}
+
+// DG-01b: 存在しない委任元も増幅と同じ拒否になる。委任の出所が無い権限は、
+// 誰も持っていない権限である。
+func TestPostgresDG01bDelegationRefusesAnUnknownDelegator(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	err := h.server.AddDelegation(h.ctx, "no-such-principal", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20")
+	if !errors.Is(err, ErrDelegationAmplification) {
+		t.Fatalf("unknown delegator: %v", err)
+	}
+}
+
+// DG-02: 自己委任は拒否される。最小の循環である。
+func TestPostgresDG02DelegationRefusesSelfDelegation(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	err := h.server.AddDelegation(h.ctx, "head-sato", "head-sato", "sales-head", "2026-10-10", "2026-10-20")
+	if !errors.Is(err, ErrDelegationCycle) {
+		t.Fatalf("self delegation: %v", err)
+	}
+}
+
+// DG-03: 委任先が同じ役割の委任を既に持っていれば、連鎖として拒否される。
+// 委任された権限は、委任された本人がさらに渡せない。
+func TestPostgresDG03DelegationRefusesAChain(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+		t.Fatal(err)
+	}
+	// 連鎖は役割ごとに閉じる。deputy-ito が sales-head の委任を持っていても、
+	// dir-mori（director持ち）から director を受けるのは合法である。連鎖の
+	// 拒否は「同じ役割」についてだけ働く。
+	if err := h.server.AddDelegation(h.ctx, "dir-mori", "deputy-ito", "director", "2026-10-10", "2026-10-20"); err != nil {
+		t.Fatalf("a different role must not be read as a chain: %v", err)
+	}
+	// 連鎖そのもの: deputy-ito が sales-head の委任を持つ状態で、
+	// sales-head を deputy-ito へ渡す二件目を作る。
+	err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-11-01", "2026-11-10")
+	if !errors.Is(err, ErrDelegationChain) || !strings.Contains(err.Error(), "already holds") {
+		t.Fatalf("chain: %v", err)
+	}
+}
+
+// DG-04: 取り消しが次の判断から効く。委任は残り、誰が取り消したかが読める。
+func TestPostgresDG04RevocationEndsTheDelegationAndKeepsItsHistory(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.PublishPriceList(h.ctx, 1, basePrices); err != nil {
+		t.Fatal(err)
+	}
+	a := h.terminal("term-a", 2, false)
+	if _, err := a.DownloadMaster(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	d1 := createAndSync(t, h, a, "Q-DG04", 500).Digest
+	if err := h.server.OpenCase(h.ctx, "CASE-DG04", "Q-DG04"); err != nil {
+		t.Fatal(err)
+	}
+	h.mustDecide(Decision{CaseID: "CASE-DG04", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
+
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.SetBusinessDate(h.ctx, "2026-10-15"); err != nil {
+		t.Fatal(err)
+	}
+	// 取り消し前は、委任先が判断できる。
+	h.mustDecide(Decision{CaseID: "CASE-DG04", Stage: "S2-sales-head", Actor: "deputy-ito", Decision: "approve", IfMatch: d1})
+
+	// 案件を S3 へ進めてから差し戻し、同じ段 S2 へ戻す。差し戻しの権限は
+	// S3-director が持つ（S3 の sendbackTo は S2-sales-head）。
+	h.mustDecide(Decision{CaseID: "CASE-DG04", Stage: "S3-director", Actor: "dir-mori", Decision: "sendback", IfMatch: d1})
+
+	// 取り消しは決定であり、actor と basis を要求する。
+	if err := h.server.RevokeDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "", ""); err == nil {
+		t.Fatal("a revocation without an actor and a basis must be refused")
+	}
+	if err := h.server.RevokeDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "hr-sync-job", "leaver-2026-12-0042"); err != nil {
+		t.Fatalf("revocation: %v", err)
+	}
+	// 取り消しの再送は、成功ではなく拒否である。
+	if err := h.server.RevokeDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "hr-sync-job", "leaver-2026-12-0042"); !errors.Is(err, ErrDelegationRevoked) {
+		t.Fatalf("re-sent revocation: %v", err)
+	}
+	// 取り消し後は、委任先は判断できない。
+	if err := h.server.Decide(h.ctx, Decision{CaseID: "CASE-DG04", Stage: "S2-sales-head", Actor: "deputy-ito", Decision: "approve", IfMatch: d1}); !errors.Is(err, ErrNotAuthorized) {
+		t.Fatalf("after revocation: %v", err)
+	}
+	// 履歴は残る。行は消えず、誰が取り消したかが読める。
+	var rows, revoked int
+	var by, basis string
+	if err := h.server.Pool.QueryRow(h.ctx,
+		`SELECT count(*) FILTER (WHERE true), count(*) FILTER (WHERE revoked_at IS NOT NULL),
+		 max(revoked_by), max(revoked_basis) FROM oapo.delegation`).Scan(&rows, &revoked, &by, &basis); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || revoked != 1 {
+		t.Fatalf("rows=%d revoked=%d want 1/1: the revoked row must be kept", rows, revoked)
+	}
+	if by != "hr-sync-job" || basis != "leaver-2026-12-0042" {
+		t.Fatalf("revocation provenance lost: by=%q basis=%q", by, basis)
+	}
+}
+
+// DG-05: 取り消した後は、同じ (delegator, delegate, role) の委任を再び作れる。
+// 履歴は残り、二件目が現行になる。
+func TestPostgresDG05ARevokedDelegationFreesTheSlot(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.RevokeDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "hr-sync-job", "re-delegation-2026-12"); err != nil {
+		t.Fatalf("revocation: %v", err)
+	}
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-11-01", "2026-11-10"); err != nil {
+		t.Fatalf("a fresh delegation after revocation: %v", err)
+	}
+	// 取り消された行は残っており、現行はちょうど一件である。
+	var total, current int
+	if err := h.server.Pool.QueryRow(h.ctx,
+		`SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL) FROM oapo.delegation`).Scan(&total, &current); err != nil {
+		t.Fatal(err)
+	}
+	if total != 2 || current != 1 {
+		t.Fatalf("total=%d current=%d want 2/1", total, current)
+	}
+}
+
+// DG-06: 拒否は記録として残る。委任を作れなかった理由は、後から読める。
+func TestPostgresDG06RefusalsAreRecorded(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.AddDelegation(h.ctx, "sales-a", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err == nil {
+		t.Fatal("an amplification must be refused")
+	}
+	var kinds []string
+	rows, err := h.server.Pool.Query(h.ctx, `SELECT kind FROM oapo.event WHERE kind LIKE 'delegation-%' ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			t.Fatal(err)
+		}
+		kinds = append(kinds, kind)
+	}
+	if len(kinds) != 1 || kinds[0] != "delegation-refused" {
+		t.Fatalf("events=%v want exactly one delegation-refused", kinds)
+	}
+}
