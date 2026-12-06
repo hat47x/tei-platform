@@ -151,6 +151,25 @@ node tools/dsh-session-evidence/inventory-sessions.mjs --active-within 0
 | `3` | キャッシュを読めない、または**1件も読めなかった**（空のworkspaceではない） |
 | `4` | 一部だけ読めた。表は出るが、**欠けた行を「無い」と読ませない** |
 
+**`1` と 0/2/3/4 以外の終了コードは、このツールの終了コードではない。** 表を
+`| Select-Object -First N` や `head` で切って読むと、下流が読み終えた時点で
+**上流のこのツールは強制終了される**（PowerShellは `Select-Object -First` で
+パイプラインを打ち切る。Unixの `head` も SIGPIPE で書き手を終わらせる）。
+実測（2026-12-07、978件のprojection・出力49行）:
+
+| 読み方 | 観測 |
+| --- | --- |
+| `node … \| Select-Object -First 5`（PowerShellのパイプ） | 終了コード **1**、stderr空。表の先頭は出る |
+| `node … \| Out-Null`（最後まで読む） | 終了コード **0** |
+| node から spawn して stdout を初回チャンク後に destroy（`head`相当） | 終了コード **0**。EPIPEは起きるが **Nodeは死なない** |
+| パイプなしで直接実行 | 終了コード **0** |
+
+つまり **exit 1 は、このツールが失敗したのではなく、シェルが上流を止めた**
+ことによるもの。Node自身は EPIPE（書き込み先が閉じる）でも死なないので、
+`main().catch` の exit 1 はここでは出ない。**先頭だけ見たいときは
+`--active-within <分>` か `--json` で絞ってから読む**。切って読んだ `1` を
+「ツールが壊れた」としてはいけない。
+
 `--cwd` で作業ディレクトリが**読めない**Sessionは、このworkspaceとも別のworkspaceとも
 決められない。読めないまま黙って除外すると、一部分だけの一覧が完全な一覧に見える。
 そのため **`cwd-filter-unattributed`** として件数を報告し、終了コードも `4` にする
