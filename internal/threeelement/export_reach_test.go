@@ -34,7 +34,10 @@ var unreachableExports = map[string]string{
 	// call it, and DiagnoseModel records the same answer in the report. No product
 	// code read it directly yet, so it stays recorded rather than assumed reachable.
 	"UnregisteredDiagnosticCodes": "a read accessor for the diagnose vocabulary; called by the package tests only",
-	"CRUDConflictStatuses":        "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
+	// TestDataNotCoveredValues is the same shape for the generator: the package tests
+	// call it, and GenerateTestData carries the same list in its answer.
+	"TestDataNotCoveredValues": "a read accessor for the test-data vocabulary; called by the package tests only",
+	"CRUDConflictStatuses":     "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
 	// The merge vocabularies are read accessors too: the merge result carries the
 	// values, and a consumer that must branch on them reads the set here. The
 	// package and CLI tests call them; no product code does yet.

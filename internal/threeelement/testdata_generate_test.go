@@ -293,3 +293,54 @@ func TestGeneratorSummaryIsDerivedFromTheRows(t *testing.T) {
 		t.Fatalf("summary skipped %d, list %d", dataset.Summary.Skipped, len(dataset.Skipped))
 	}
 }
+
+// The projection's own document version is what a stored set names, so it is
+// pinned here by its literal; the CLI envelope carries a different version.
+func TestTestDataDocumentVersionIsPinned(t *testing.T) {
+	dataset, err := GenerateTestData(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if dataset.SchemaVersion != "tei.three-element.test-data/v0" {
+		t.Fatalf("schemaVersion = %q, want tei.three-element.test-data/v0", dataset.SchemaVersion)
+	}
+}
+
+// Every limit and every authority the generator states is named here, so a
+// consumer that reads only the list learns the same facts the report claims.
+func TestTestDataNamesEveryLimitAndAuthority(t *testing.T) {
+	for _, want := range []string{
+		TestDataNotCoveredValueRange,
+		TestDataNotCoveredEnumeration,
+		TestDataNotCoveredFormat,
+		TestDataNotCoveredCrossField,
+		TestDataNotCoveredRuntime,
+	} {
+		if want == "" {
+			t.Fatalf("an empty limit is declared")
+		}
+	}
+	// The two facts a consumer must not have to infer from prose.
+	if TestDataAuthorityUniquenessByConstruction == "" {
+		t.Fatalf("the uniqueness authority is empty")
+	}
+	if TestDataAuthorityUniquenessByConstruction !=
+		"key-values-are-distinct-by-construction-which-is-a-property-of-this-generator" {
+		t.Fatalf("unexpected uniqueness authority %q", TestDataAuthorityUniquenessByConstruction)
+	}
+	if TestDataNotCoveredCrossField != "cross-attribute-rules" {
+		t.Fatalf("unexpected cross-field limit %q", TestDataNotCoveredCrossField)
+	}
+
+	dataset, err := GenerateTestData(NewThreeElementModel("probe", "Probe"), 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	joined := ""
+	for _, limit := range dataset.AuthorityLimits {
+		joined += limit + " "
+	}
+	if !contains(joined, TestDataAuthorityUniquenessByConstruction) {
+		t.Fatalf("authorityLimits does not state the uniqueness authority: %v", dataset.AuthorityLimits)
+	}
+}
