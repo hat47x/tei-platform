@@ -1,4 +1,4 @@
-﻿// Package studiohost is the small, host-neutral read-only entry point for
+// Package studiohost is the small, host-neutral read-only entry point for
 // TEI Studio PoC A. It delegates meaning to internal/operations.
 package studiohost
 
@@ -557,4 +557,3 @@ func commandFailure(code, stage, message string, err error) *Failure {
 	// than none, so this entrance cannot emit an unclassified failure either.
 	return f.classify()
 }
-
