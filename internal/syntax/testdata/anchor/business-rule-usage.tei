@@ -1,0 +1,17 @@
+namespace sales
+
+data Order {
+    attribute orderId type std.identifier
+    attribute customerId type std.identifier
+    attribute total type std.decimal
+
+    candidate-key orderIdKey {
+        field sales.order.order_id
+        field sales.order.customer_id
+    }
+
+    functional-dependency customerDeterminesTotal {
+        determinant sales.order.customer_id
+        dependent sales.order.total
+    }
+}

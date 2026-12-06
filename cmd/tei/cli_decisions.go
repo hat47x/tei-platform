@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/workspace"
 )
 
@@ -104,10 +105,14 @@ type decisionRowEntry struct {
 
 // decisionFindingView is one finding of the analysis.
 type decisionFindingView struct {
-	Kind    string `json:"kind"`
-	Message string `json:"message"`
-	Witness string `json:"witness,omitempty"`
-	Rows    []int  `json:"rows,omitempty"`
+	Kind string `json:"kind"`
+	// Decisions are the decisions the finding is about, when it is about more
+	// than the decision it is listed under. A reader of the JSON can tell
+	// which decisions a finding concerns without reading the message.
+	Decisions []string `json:"decisions,omitempty"`
+	Message   string   `json:"message"`
+	Witness   string   `json:"witness,omitempty"`
+	Rows      []int    `json:"rows,omitempty"`
 }
 
 // decisionsReport builds the list from the tables and the analysis.
@@ -142,17 +147,49 @@ func buildDecisionsReport(loaded workspace.Result, tables []workspace.DecisionTa
 		report.Decisions = append(report.Decisions, entry)
 	}
 	// A finding about two decisions belongs to the list rather than to one
-	// table, so it is attached to the first decision it names.
+	// table, so it is attached to the first decision it names that the list
+	// holds. A finding that names no listed decision is not attached to one:
+	// it is about decisions this listing is not about, and putting it under an
+	// unrelated decision would say something false about that decision.
 	for _, finding := range graphFindings {
-		if len(report.Decisions) == 0 {
-			break
+		entry := decisionNamedBy(report.Decisions, finding.Decisions)
+		if entry == nil {
+			continue
 		}
-		report.Decisions[0].Findings = append(report.Decisions[0].Findings, decisionFindingView{
-			Kind:    string(finding.Kind),
-			Message: finding.Message,
+		entry.Findings = append(entry.Findings, decisionFindingView{
+			Kind:      string(finding.Kind),
+			Decisions: decisionNames(finding.Decisions),
+			Message:   finding.Message,
 		})
 	}
 	return report
+}
+
+// decisionNamedBy finds the first decision the finding is about that the list
+// holds. The finding names the decisions it concerns, so it is attached to one
+// of them and not to whichever decision happens to come first in the list.
+func decisionNamedBy(decisions []decisionEntry, named []core.CanonicalID) *decisionEntry {
+	for _, candidate := range named {
+		for i := range decisions {
+			if decisions[i].Operator == string(candidate) {
+				return &decisions[i]
+			}
+		}
+	}
+	return nil
+}
+
+// decisionNames writes the decisions a finding is about the way a reader names
+// them.
+func decisionNames(named []core.CanonicalID) []string {
+	if len(named) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(named))
+	for _, decision := range named {
+		names = append(names, string(decision))
+	}
+	return names
 }
 
 // renderDecisionCondition writes one condition the way the table writes it.

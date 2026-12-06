@@ -157,6 +157,9 @@ Cの生成では、コメントの文面を根拠にしない。次の三つを�
 | `internal/codegen/cemit/budget_test.go` | `sizeof` と `-fstack-usage` による静的予算の測定 |
 | `internal/codegen/cemit/arm_test.go` | Cortex-M0+ へのクロスコンパイルと未定義シンボル・コード量の検査 |
 | `internal/codegen/constrainedadapter/internal/stdpart/adapter.c/.h` | ホストのメッセージを生成規則の読取りへつなぐCアダプタ。Goパッケージ直下に`.c`を置くとcgo扱いになり`go vet`と脆弱性検査が通らないため、Goのツールが無視するディレクトリに置き`go:embed`で取り込む |
+| `internal/codegen/constrainedadapter/internal/ros2/ros2_rule_adapter.c/.h` | ROS 2のノードから生成規則を呼ぶ契約とコールバック。判断そのものなのでROS 2に依存しない |
+| `internal/codegen/constrainedadapter/internal/ros2/ros2_rule_node.c` | rclcを触る部分。購読を作り、コールバックと規則の状態をexecutorへ渡す |
+| `internal/codegen/constrainedadapter/internal/ros2/stub/` | rclcの宣言のスタブ。試験用であり、上流のヘッダから写了もの |
 | `internal/codegen/constrainedadapter/cortex_m_test.go` | 対象向け命令列をエミュレータで実行し、手書きの期待と照合する |
 | `internal/codegen/constrainedadapter/testdata/cortex_m_driver.c` | エミュレータ用ドライバ。入力表だけを持ち、期待値を持たない |
 | `internal/codegen/constrainedadapter/testdata/run_on_cortex_m.py` | Unicorn でリンク済みイメージを実行する試験補助 |
@@ -195,10 +198,33 @@ ArduinoのスケッチはC++である。生成ヘッダとアダプタのヘッ�
 - スケッチは固定長バッファに値を受け取り、`tei_decimal_from_text` で変換し、`tei_adapter_evaluate_decision` で判定する。ヒープ確保もコアの文字列型も使わない。
 - Arduinoコアはシムで置き換えている。**実Arduinoコアでのビルドは未実施**であり、`<Arduino.h>` を使うスケッチが通ることの根拠にはならない。
 
+**実Arduinoコアでのビルドは別途確かめた。** `arduino-cli compile --fqbn arduino:avr:uno`で、Arduino AVRコア 1.8.8 とそのツールチェーン（avr-gcc 7.3.0）で、スケッチと生成規則を一緒にビルドし、プログラム画像（`.hex`）が生成されることを確認した。生成規則はスケッチと同じソースディレクトリに置かれ、同じビルドに入る。
+
+ここで**シムの試験では出ない不具合**が一つ見つかった。スケッチはC++で、宣言に `extern "C"` が無く定義には有ったため、コンパイラは二つの関数だと判断してリンクに失敗した。宣言と定義の両方に `extern "C"` を置いて直した。C++のコンパイラと `g++` は同じ規則で動かないためで、実コアでビルドする価値はここにある。
+
+**未実施**: 実機への書き込みと動作。他コア（ESP32など）でのビルド。実時間・消費電力・スタックの実測。
+
+### 9.2 ROS 2ホスト（rclc）から使う
+
+ROS 2のノードは、購読したメッセージから規則を呼ぶ。参照実装を`internal/codegen/constrainedadapter/internal/ros2`に置いた。
+
+**責務を三つに分ける。** ノードはメッセージ型・QoS・トピック名・違反の意味を持ち、TEIは規則と三値と理由を持ち、アダプタはメッセージと規則をつなぐ。判断そのものはROS 2を知らずに済むので、**rclcを触るのはノード部分だけ**にした。この分離のおかげで、ROS 2が入っていない環境でも規則がどう答えるかを試験できる。
+
+**rclcのAPIは記憶ではなく上流のヘッダから書いた。** [ros2/rclc](https://github.com/ros2/rclc) の branch rolling の `rclc/subscription.h`、`rclc/executor.h`、`rclc/executor_handle.h` を使う面は三つで、`rclc_subscription_callback_with_context_t` は `void (*)(const void *, void *)` である。
+
+**一つのメッセージは一つの読み取りである。** ノードは受け取ったメッセージごとにattempt番号を増やし、そのメッセージのすべての属性に同じ番号を渡す。属性ごとにattemptを与えると、比べる規則はすべてのメッセージで「混在」と判断して何も答えない。
+
+この性質はROS 2経路に固有である。共有表には「attempt不明」と「attemptが混在」という二件があるが、購読はどちらも起こせない（一つのメッセージが一つの読み取りなので、attemptは常に知られ、常に同じ）。ROS 2経路の試験はこの二件を**理由ごと外しており**、外した理由はコードに残している。
+
+**浮動小数点は渡さない。** ROS 2のメッセージは多くの場合 `float64` を運ぶが、二進浮動小数点から十進への変換は丸めの判断を含む。アダプタはテキストをそのまま渡す形にしてあり、`float64` を使う場合は変換と丸めの判断はノード側の責任になる。生成規則は表現できない値を `TEI_DECIMAL_INEXACT` で拒否するので、規則の背後で丸めは起きない。
+
+**未実施**: 実ROS 2のインストールへのコンパイルと、DDS上での通信。`internal/ros2/stub/` にrclcの宣言を写した物を使ってコンパイルしているが、これは上流のヘッダの形の話であって、実ビルドや通信の証拠ではない。
+
 ## 10. 次に確かめること
 
 1. **実機での特性**: Cortex-M0+向けのクロスコンパイル・静的計測・エミュレータ実行（十進経路）は済んだ。残るのは実機でのスタック実測、判定1回の実行時間・消費電力、割込みとの相互作用である。エミュレータの実行は「対象命令列が正しい答えを出す」ことまでを示し、「実時間で間に合う」ことの根拠にはならない。
 2. **日付経路のエミュレータ実行**: 日付規則はネイティブ実行と静的形成の確認までで、Cortex-M上での実行はまだである。十進経路と同じ形のドライバを足せば確かめられる。
 3. **残る規則種別**: `no-overlap`（期間の重なり）と`required-if`（有無の規則）を、同じ三値と理由の形でCへ写せるか。`no-overlap`は行集合を扱うため、関係全体の読み取り契約が要る。
-4. **実ROS 2・実Arduinoとの結合**: アダプタのヘッダ契約とスケッチ形の試験はある。次は`rclc`のサブスクリプションハンドラから`tei_adapter_evaluate`を呼ぶ参照ノードと、`<Arduino.h>`を使う実際のスケッチのビルドである。
+4. **実ROS 2のインストールへのビルド**: ROS 2のノード形（rclcの購読とコールバック）は参照実装と試験まである。rclcの宣言は上流のヘッダから写了もので、**実ROS 2へのビルドとDDS上での通信**はまだである。
+5. **実機への書き込みと他コアでのビルド**: Arduino AVRコアでのビルドは済んだ。残るは実機への書き込みと動作、ESP32など他コアでのビルド、そして実時間・消費電力・スタックの実測である。
 5. **生成の入口**: 現時点はGoのAPIから呼ぶだけである。`tei` CLIから`-target c`のような形で出すかは、Go経路のBuild IntentとManifestへどう結ぶかを決めてからにする。
