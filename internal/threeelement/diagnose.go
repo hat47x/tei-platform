@@ -159,6 +159,15 @@ func DiagnoseModel(model ThreeElementModel) DiagnosisReport {
 		},
 	}
 
+	// The table is checked against the codes this model actually emitted, so a
+	// code added to Validate cannot lose its guidance silently. The unregistered
+	// ones are reported in the diagnosis itself rather than in a side channel.
+	for _, diagnostic := range report.Diagnostics {
+		if _, ok := nextActions[diagnostic.Code]; !ok {
+			out.ByCode[diagnostic.Code]++
+		}
+	}
+
 	if report.OK && len(report.Diagnostics) == 0 {
 		// Nothing to diagnose. The limits still travel, so a consumer that reads
 		// only the list does not conclude the model is accepted.

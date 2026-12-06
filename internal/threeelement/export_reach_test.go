@@ -29,8 +29,12 @@ var unreachableExports = map[string]string{
 	"CopyDiagnostics":   "no caller in this package, cmd/ or tools; a copy helper nothing asks for",
 	// Called only by their own tests (or by nothing).
 	// Published for consumers; the CLI tests call it, no product code does yet.
-	"OKScopes":             "a read accessor for the okScope vocabulary; called by the CLI tests only",
-	"CRUDConflictStatuses": "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
+	"OKScopes": "a read accessor for the okScope vocabulary; called by the CLI tests only",
+	// UnregisteredDiagnosticCodes is the diagnose equivalent: the package tests
+	// call it, and DiagnoseModel records the same answer in the report. No product
+	// code read it directly yet, so it stays recorded rather than assumed reachable.
+	"UnregisteredDiagnosticCodes": "a read accessor for the diagnose vocabulary; called by the package tests only",
+	"CRUDConflictStatuses":        "a read accessor for the crudConflictStatus vocabulary; called by the package tests only",
 	// The merge vocabularies are read accessors too: the merge result carries the
 	// values, and a consumer that must branch on them reads the set here. The
 	// package and CLI tests call them; no product code does yet.
