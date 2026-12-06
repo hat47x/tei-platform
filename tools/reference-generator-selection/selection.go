@@ -322,7 +322,7 @@ func verifyGenerationFiles(dir string, g *GenerationProvenance) error {
 	return nil
 }
 
-func verifyLineage(ctx context.Context, dir, contractPath string, lineage *Lineage, source []byte) error {
+func verifyLineage(ctx context.Context, dir string, lineage *Lineage, contractRaw, source []byte) error {
 	if lineage.Depth != 1 {
 		return fmt.Errorf("generator lineage depth %d is not supported; only depth 1 is allowed", lineage.Depth)
 	}
@@ -345,11 +345,7 @@ func verifyLineage(ctx context.Context, dir, contractPath string, lineage *Linea
 	if actual := digest(generatorSource); actual != lineage.GeneratorSourceDigest {
 		return fmt.Errorf("generator source digest mismatch: declared %s, actual %s", lineage.GeneratorSourceDigest, actual)
 	}
-	absoluteContract, err := filepath.Abs(contractPath)
-	if err != nil {
-		return err
-	}
-	generated, err := runMetaGenerator(ctx, generatorSource, absoluteContract, 2*time.Minute)
+	generated, err := runMetaGenerator(ctx, generatorSource, contractRaw, 2*time.Minute)
 	if err != nil {
 		return err
 	}
@@ -634,7 +630,7 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	if err := validateAgainstWorkspace(contract, loaded.World); err != nil {
 		return Receipt{}, err
 	}
-	selection := selectionContract{path: contractPath, contract: contract, digest: digest(contractRaw)}
+	selection := selectionContract{path: contractPath, contract: contract, raw: contractRaw, digest: digest(contractRaw)}
 	if contract.Validation != nil {
 		selection.validation, _ = findValidation(loaded.World, contract.Validation.ID)
 		selection.validationInput = contract.Validation.Input
@@ -715,6 +711,7 @@ type selectionContract struct {
 	contract        Contract
 	path            string
 	digest          string
+	raw             []byte
 	validation      semantic.Validation
 	validationInput string
 }
@@ -850,7 +847,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		if len(executionOptions.CommandPrefix) > 0 {
 			return reject("lineage execution is unsupported with a command wrapper")
 		}
-		if err := verifyLineage(ctx, dir, selection.path, manifest.Lineage, source); err != nil {
+		if err := verifyLineage(ctx, dir, manifest.Lineage, selection.raw, source); err != nil {
 			return reject("generator lineage verification failed: " + err.Error())
 		}
 	}
