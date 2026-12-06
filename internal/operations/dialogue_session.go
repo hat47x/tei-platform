@@ -215,3 +215,27 @@ func (s DialogueSession) planAskTurn(slot string) DialogueTurn {
 		Why:    "the plan published no ask turn for this slot",
 	}
 }
+
+// Report returns what a channel may say after the existing route ran the
+// operation and answered with the named outcome. The words are the contract's
+// confirmed outcomes: a channel that reported a result the contract does not
+// declare would be inventing a completion nobody agreed to.
+//
+// This does not run the operation and does not judge which outcome actually
+// happened — the existing command route answers that. It only supplies the
+// words, so every channel reports the same business result in the same words
+// the contract declared.
+func (s DialogueSession) Report(outcomeName string) (DialogueOutcome, error) {
+	for _, outcome := range s.outcomes {
+		if outcome.Outcome == outcomeName {
+			return outcome, nil
+		}
+	}
+	known := make([]string, 0, len(s.outcomes))
+	for _, outcome := range s.outcomes {
+		known = append(known, outcome.Outcome)
+	}
+	return DialogueOutcome{}, fmt.Errorf(
+		"outcome %q is not one the contract declares for %s; the declared outcomes are %s",
+		outcomeName, s.Operation, strings.Join(known, ", "))
+}

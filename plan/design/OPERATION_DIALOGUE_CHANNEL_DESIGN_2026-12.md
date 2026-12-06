@@ -356,6 +356,25 @@ reference/model-driven-pattern/workspace/applications/roster/patterns/ranked-stu
 
 受入は `TestTheCLIProjectionNamesTheDeclaredReadingPatterns`・`TestTheCLIProjectionReadsThroughThePatternName`・`TestAReadWithoutADeclaredPatternSaysSo`（`internal/operations/dialogue_view_patterns_test.go`）。
 
+## 7.5 実行後の報告の言葉も契約から読む
+
+ターン計画は `report:<outcome>` を持つ（§6.1）が、**入口が実行後に「何と言えばよいか」を読む道が無かった。** セッションは確認済み入力で止まり、実行は既存経路が持つ。実行の答え（`created`・`duplicate` など）を入口が受け取った後、その言葉を契約から読むAPIが要る。
+
+だからセッションに `Report(outcome)` を置く。**契約の確定結果だけを返し、宣言の無い結末は語彙とともに拒否する。** 宣言の無い「完了しました」を言うのは、契約に無い確定を発明することである（§6）。実行の成否を判定するのは既存経路であり、`Report` は言葉を供給するだけである。
+
+**参照実装では、報告は会話の完了後に限る。** 未完了の会話で報告の言葉を言うと、実行が起きたかのように聞こえる。参照UIは実行しないので、全スロットが埋まるまで `-report` を拒否する（`TestReferenceDialogueUIReportsOnlyAfterCompletion`）。
+
+実測（`reference/model-driven-pattern/workspace` の `roster.create.school.student`、音声チャネル）:
+
+```console
+$ reference-dialogue-ui ... -say "school.student を登録" \
+    -answer "student_id=S9,class_id=C1,full_name=Ada,score=80,status=active" -report created
+  cli: tei view -input class_id=C1 -input full_name=Ada -input score=80 -input status=active -input student_id=S9
+  報告: created (Student)
+```
+
+未完了では `the conversation is not complete; score is still to answer` で停止する。**これは実音声・実NLU・実行の観測ではなく、導出された言葉の往復である。**
+
 ## 8. 防ぐ失敗
 
 | 失敗 | この設計での扱い |
@@ -388,8 +407,9 @@ reference/model-driven-pattern/workspace/applications/roster/patterns/ranked-stu
 | `TestBuildDialogueBindingRefusesAValueItCannotBind` / `...ChecksTheDeclaredPrimitiveType` | 画面供給・読み取り専用・必須空値・値集合外・型の綴り不一致の拒否と理由、未知型を拒否しないこと |
 | `TestDialogueTurnPlanConfirmsAReadAsAQuestion` / `...IsDeterministic` | 読み取りの確認文が「実行します」にならないこと、決定性 |
 | `TestDialogueSession*`（7件） | 拒否値を保持しない・二重回答を拒否・部分集合で入力を返さない・対応表を適用すること・スロット無しは開始直後に完了 |
+| `TestDialogueSessionReportsTheDeclaredOutcome` / `...RefusesAnUndeclaredOutcome` | 実行後に**契約が宣言した報告の言葉**を返すこと、宣言の無い結末を報告しないこと |
 | `TestDialogueIndex*`（7件） | 起動時に何が言えるか、対象レベルの曖昧さ、言えない操作の保持、句の一意性、対応表の運搬 |
-| `tools/reference-dialogue-ui` の4件 | 導出が公開した全句がその句を公開した操作へ一致すること、未知の句を代案つきで拒否すること、チャネルごとの句が別であり混ざらないこと |
+| `tools/reference-dialogue-ui` の5件 | 導出が公開した全句がその句を公開した操作へ一致すること、未知の句を代案つきで拒否すること、チャネルごとの句が別であり混ざらないこと、**報告は会話完了後のみで、契約の結末語彙から出ること** |
 
 **参照Workspaceでの観測（合成ではない）。** `reference/model-driven-pattern/workspace`の`roster`に対して実CLIを実行し、次を確認した。
 
