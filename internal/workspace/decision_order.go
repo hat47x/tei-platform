@@ -262,3 +262,74 @@ func readAnswerAsInput(declared semantic.OperatorInputDeclaration, answer string
 		return DecisionInputValue{State: DecisionValuePresent, Text: text}, true
 	}
 }
+
+// DecisionOrderedBatch is what applying an ordered decision to a set of records
+// established.
+type DecisionOrderedBatch struct {
+	// Decision is the operator the table is of.
+	Decision core.CanonicalID
+	// Records holds one ordered inference per record, in the order they were
+	// offered.
+	Records []DecisionOrderedBatchRecord
+}
+
+// DecisionOrderedBatchRecord is one record and the decisions that answered it.
+type DecisionOrderedBatchRecord struct {
+	// Index is the zero-based position of the record in the call, so a caller
+	// can match the answer to the record it offered without relying on a key.
+	Index int
+	// Ordered is what the later decision, and the predecessors it read, made of
+	// the record.
+	Ordered DecisionOrderedInference
+}
+
+// ApplyOrderedDecisionToRecords applies an ordered decision to every record.
+//
+// Each record is decided independently: a predecessor's answer for one record
+// never feeds another. The order is about deciding one record, so a batch of
+// records is a batch of the same question asked many times, not a chain across
+// them.
+//
+// OnCycle is reset per record, because a cycle is a property of the decisions
+// and is reached the same way for every record. Reusing one map across records
+// would let a record's visit hide the next record's cycle.
+func ApplyOrderedDecisionToRecords(
+	loaded Result,
+	operator core.CanonicalID,
+	records []DecisionRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedBatch, error) {
+	if _, err := findDecision(loaded, operator); err != nil {
+		return DecisionOrderedBatch{}, err
+	}
+	batch := DecisionOrderedBatch{
+		Decision: operator,
+		Records:  make([]DecisionOrderedBatchRecord, 0, len(records)),
+	}
+	for index, record := range records {
+		ordered, err := ApplyOrderedDecision(loaded, operator, record, bindings)
+		if err != nil {
+			return DecisionOrderedBatch{}, fmt.Errorf("record %d: %w", index, err)
+		}
+		batch.Records = append(batch.Records, DecisionOrderedBatchRecord{Index: index, Ordered: ordered})
+	}
+	return batch, nil
+}
+
+// Counts counts the outcomes of the later decision, one per record.
+func (b DecisionOrderedBatch) Counts() DecisionBatchCounts {
+	var counts DecisionBatchCounts
+	for _, record := range b.Records {
+		switch record.Ordered.Inference.Outcome {
+		case DecisionMatched:
+			counts.Matched++
+		case DecisionNoMatch:
+			counts.NoMatch++
+		case DecisionConflict:
+			counts.Conflict++
+		case DecisionUndecided:
+			counts.Undecided++
+		}
+	}
+	return counts
+}

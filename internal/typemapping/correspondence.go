@@ -317,7 +317,14 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdJSON:
 		switch storage {
 		case persistence.StorageJSON:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: the `json` type keeps the document
+			// as written ({"b":1,"a":2} stays in that order and duplicate keys
+			// stay), but `jsonb` normalizes it ({"a": 2, "b": 1}, duplicate keys
+			// dropped). Both project to `std.json` and both are stored as the
+			// `json` storage type, so the table cannot call the pair `exact`:
+			// which physical type the provider chose decides whether the
+			// document comes back as written. This label is the correction.
+			return convention("a json column keeps the document only if the provider chose the text-preserving type: PostgreSQL's `json` returns {\"b\":1,\"a\":2} as written, but `jsonb` returns {\"a\": 2, \"b\": 1} and drops duplicate keys (measured on PostgreSQL 17.12), and the declaration does not say which one the provider will pick"), true
 		case persistence.StorageText:
 			return convention("JSON is kept as its text and is read back only as text"), true
 		case persistence.StorageVarchar:
@@ -438,6 +445,7 @@ func Correspondence() Table {
 			"a calendar day in varchar or text is read only in the form YYYY-MM-DD; another convention is refused rather than converted",
 			"varchar is bounded by the provider (Oracle's VARCHAR2(255)); a longer text is refused, not truncated, so text-to-varchar is a convention with a limit",
 			"an integer column refuses no fraction: a caller that writes 1.5 into int8 gets 2 back with no error (measured on PostgreSQL 17.12), and a decimal column stores it as 1.500; std.integer is therefore a convention on the written form, not an exact type",
+			"a json column does not return the document as written when the provider chose the normalizing type: PostgreSQL's `jsonb` reorders keys and drops duplicate keys (measured on PostgreSQL 17.12), while `json` keeps the text; since both realize the same storage type, a declaration cannot say which one it will get",
 		},
 		AuthorityLimits: []string{
 			"the-table-describes-meaning-and-validation-it-does-not-change-a-mapping",
