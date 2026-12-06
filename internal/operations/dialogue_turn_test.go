@@ -142,7 +142,7 @@ func TestDialogueTurnPlanRefusesAnUnknownChannel(t *testing.T) {
 // TestNextDialogueTurnRefusesAnUnknownSlot fixes the binding direction: an
 // answer nobody asked for is an error, not a value silently kept.
 func TestNextDialogueTurnRefusesAnUnknownSlot(t *testing.T) {
-	plan, err := BuildDialogueTurnPlan(contractWorld(), "app", "app.create.sales.customer", "cli")
+	plan, err := BuildDialogueTurnPlan(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("build the turn plan: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestNextDialogueTurnRefusesAnUnknownSlot(t *testing.T) {
 // the channel depends on: the confirmation turn comes only after every slot,
 // and the report turns only after the confirmation.
 func TestNextDialogueTurnMovesToConfirmWhenEverySlotIsFilled(t *testing.T) {
-	plan, err := BuildDialogueTurnPlan(contractWorld(), "app", "app.create.sales.customer", "cli")
+	plan, err := BuildDialogueTurnPlan(dialogueBoundCommandWorld(), "app", "app.create.sales.customer", "cli")
 	if err != nil {
 		t.Fatalf("build the turn plan: %v", err)
 	}
