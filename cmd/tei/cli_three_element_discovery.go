@@ -36,6 +36,12 @@ type cliSubcommandRecord struct {
 // The order is the dispatch order in runThreeElementCommand.
 var threeElementSubcommands = []cliSubcommandRecord{
 	{
+		Name:          "test-data",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"rows"},
+		Output:        "tei.cli.three-element.test-data/v0",
+	},
+	{
 		Name:          "diagnose",
 		RequiredFlags: []string{"model"},
 		Output:        "tei.cli.three-element.diagnose/v0",
