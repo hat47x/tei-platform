@@ -1,0 +1,3 @@
+pattern shop_catalog.submit_order command {
+    capability shop.order.submit
+}
