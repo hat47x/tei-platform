@@ -156,11 +156,14 @@ func formForContract(world ir.World, contract OperationContract) OperationForm {
 	}
 	// A declared digest guard requires one more input. The form asks for it under
 	// the same name the contract publishes, so a screen cannot silently omit the
-	// guard's input and still look complete.
+	// guard's input and still look complete. No declaration gives the digest a
+	// display name (it is not an attribute), so the label is the input name
+	// itself, the same last resort fallbackLabel uses; where the value comes from
+	// is carried by DetailSet.DigestSource, which the form passes on unchanged.
 	if contract.DetailSet != nil && contract.DetailSet.Guard == "digest" && contract.DetailSet.DigestInput != "" {
 		emit(FormField{
 			Name:     contract.DetailSet.DigestInput,
-			Label:    "明細ダイジェスト",
+			Label:    string(contract.DetailSet.DigestInput),
 			Control:  "text",
 			Required: true,
 			ReadOnly: true,
