@@ -13,6 +13,10 @@ on:
       - 'tools/reference-stock-movement-slice/**'
       - 'internal/security/effectcommit/**'
       - 'examples/stock-ledger/**'
+      # The capability contract test reads the Workspace's declaration, so a
+      # change to the command Pattern or the custom-go binding must start this
+      # job too.
+      - 'internal/operations/stock_ledger_example_test.go'
       # The on-hand effect rule is declared in the stock ledger, and the
       # projection test reads that Workspace, so a change there must start this
       # job too.
@@ -125,6 +129,17 @@ jobs:
             grep -q -- "--- PASS: TestStockMovementRecordAgainstRealPostgres/$name" "$log"
           done
           echo "stock movement real-PostgreSQL write: PASS"
+      - name: 宣言と実書込みが同じ能力を指しているかを確かめる
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 -v -timeout 5m             -run '^TestStockLedger(DeclaresTheCapabilityTheSliceInvokes|AppliesTheOnHandEffectRule)$'             ./tools/reference-stock-movement-slice | tee "$RUNNER_TEMP/stock-movement-contract.log"
+          for name in \
+            TestStockLedgerDeclaresTheCapabilityTheSliceInvokes \
+            TestStockLedgerAppliesTheOnHandEffectRule
+          do
+            grep -q -- "--- PASS: $name" "$RUNNER_TEMP/stock-movement-contract.log"
+          done
       - name: 検証後の変更を検出
         if: always()
         shell: bash

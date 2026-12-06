@@ -105,6 +105,36 @@ go test -count=1 -v ./tools/reference-stock-movement-slice
 - **負例（現在高）**: 引出の符号を反転させて（`CASE WHEN 'in' THEN q ELSE -q END` → `q`）実行すると、在庫を超える引出が `business=recorded` になり、行数と資源版も **FAIL** する。**現在高の期待が実装の写しでないことを固定した。**
 - 記録された数量は、書込み側の報告ではなく**独立した別の読取り**（`quantity::text`）で照合する。
 
+## 宣言と実書込みは同じ能力を指している（縦断）
+
+スライスが呼ぶ能力は、在庫台帳が宣言する能力と**名前も effect も**同じでなければならない。ずれても他の試験は通ってしまう（どれも Workspace を読まないため）ので、`capability_contract_test.go` が読む。
+
+| 読めるもの | 期待 |
+| --- | --- |
+| `stock.movement.record` の宣言 | `effect create stock.movement` |
+| command Pattern | `stock_ledger.record_movement` が `stock.movement.record` を指す |
+| custom-go binding | `stock_ledger` → `stock.movement.record` がある（Host が実装を供給する口） |
+| effect rule | `stock.movement.records_on_hand` が `in-transaction`・`via stock.stock_item.apply_movement`・`on-failure reject` |
+
+**負例**: Workspace の能力名を書き換えると、この試験は `the Workspace does not declare capability stock.movement.record` で **FAIL** する。宣言と書込みがつながっていることを固定している。
+
+## 縦断の到哪里か（dynamics）
+
+```
+宣言    stock.movement.record（能力）
+        └ effect-rule stock.movement.records_on_hand（in-transaction）
+          └ via capability stock.stock_item.apply_movement
+投影    tei operations      → create.stock.movement が effectRules を持つ
+        tei integration-surface → stage / via / on-failure を持つ接続
+        tei view             → command Pattern の capability・入力・outcomes・effect
+書込み  tools/reference-stock-movement-slice
+        └ effectcommit.Runner → apply_owner_effect（記録と現在高を同じ取引で）
+```
+
+**途切れているのは1箇所だけ**: 製品CLIの `view -execute` は**参照モード**で、書込み先がない（実測: `persisted: false`・`persistence: not-applicable`・`authorizationMode: reference-allow-all`）。実DBへの書込みは、**Host が `realize X with custom go` に対して供給するアダプター**が行う。だからこのスライスは、そのアダプター役として `effectcommit.Runner` を直接呼ぶ。
+
+**派生（別取引での更新）と補償（成功後の取り消し）は実装していない。** 現在の実装は原子的な更新である。
+
 ## 実行（CLI として）
 
 ```sh
