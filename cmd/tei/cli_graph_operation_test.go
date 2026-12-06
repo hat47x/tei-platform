@@ -391,6 +391,66 @@ func TestGraphSubjectKindResolvesAnAmbiguousID(t *testing.T) {
 	})
 }
 
+// The typed graph is read in the scope the caller names, and an omitted one
+// takes the documented default. Every answer echoes the scope it used, so a
+// reader can attribute the qualified keys without assuming the default.
+func TestGraphEchoesTheScopeItRead(t *testing.T) {
+	t.Run("omitted scope takes the documented default", func(t *testing.T) {
+		args := referenceOpArgs("degrees")
+		envelope, text, code := runGraphOp(t, args)
+		if code != 0 || envelope["ok"] != true {
+			t.Fatalf("exit=%d ok=%v: %s", code, envelope["ok"], text)
+		}
+		result, _ := envelope["result"].(map[string]any)
+		if result["scope"] != "reference-observation" {
+			t.Fatalf("scope = %v, want the documented default", result["scope"])
+		}
+	})
+	t.Run("named scope is echoed and marks every key", func(t *testing.T) {
+		args := graphArgs{
+			Workspace: graphTestWorkspace, Operation: "induced",
+			Nodes: []string{"sales.order"}, Scope: "caller-context",
+		}
+		envelope, text, code := runGraphOp(t, args)
+		if code != 0 || envelope["ok"] != true {
+			t.Fatalf("exit=%d ok=%v: %s", code, envelope["ok"], text)
+		}
+		result, _ := envelope["result"].(map[string]any)
+		if result["scope"] != "caller-context" {
+			t.Fatalf("scope = %v, want the named scope echoed", result["scope"])
+		}
+		sub := walkResult(t, envelope)
+		graph, _ := sub["graph"].(map[string]any)
+		nodes, _ := graph["nodes"].([]any)
+		if len(nodes) != 1 {
+			t.Fatalf("selected nodes = %d, want 1: %s", len(nodes), text)
+		}
+		node, _ := nodes[0].(map[string]any)
+		key, _ := node["key"].(map[string]any)
+		if key["scope"] != "caller-context" {
+			t.Fatalf("key scope = %v, want the named scope", key["scope"])
+		}
+	})
+	t.Run("projection echoes the scope too", func(t *testing.T) {
+		var out bytes.Buffer
+		code, err := graphJSON(&out, graphTestWorkspace, "network", "", 0, 0, 0, 0)
+		if err != nil {
+			t.Fatalf("graph returned a process error: %v", err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+			t.Fatalf("graph did not write JSON: %v", err)
+		}
+		if code != 0 {
+			t.Fatalf("exit = %d: %s", code, out.String())
+		}
+		result, _ := decoded["result"].(map[string]any)
+		if result["scope"] != "reference-observation" {
+			t.Fatalf("projection scope = %v, want the documented default", result["scope"])
+		}
+	})
+}
+
 func TestGraphReachableReportsCycles(t *testing.T) {
 	args := referenceOpArgs("reachable")
 	args.Direction = "both"
