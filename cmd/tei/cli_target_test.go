@@ -138,7 +138,16 @@ func TestTargetBuildsAndRecordsTheClosure(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workspaceRoot, "tei.workspace.yaml")); err != nil {
 		t.Skipf("the reference Workspace is unavailable: %v", err)
 	}
-	outDir := filepath.Join(t.TempDir(), "app")
+	parent := t.TempDir()
+	outDir := filepath.Join(parent, "app")
+	existing := filepath.Join(parent, ".tei-target-build")
+	if err := os.Mkdir(existing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(existing, "keep.txt")
+	if err := os.WriteFile(marker, []byte("existing sibling"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	code, envelope := runTargetFailure(t,
 		"-workspace", workspaceRoot,
 		"-out", outDir,
@@ -148,6 +157,18 @@ func TestTargetBuildsAndRecordsTheClosure(t *testing.T) {
 	)
 	if code != 0 || !envelope.OK {
 		t.Fatalf("the command did not succeed: code=%d envelope=%+v error=%v", code, envelope, envelope.Error)
+	}
+	if content, err := os.ReadFile(marker); err != nil || string(content) != "existing sibling" {
+		t.Fatalf("build changed the existing sibling: content=%q err=%v", content, err)
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".tei-target-build-") {
+			t.Fatalf("build left a working directory: %s", entry.Name())
+		}
 	}
 	if envelope.Result.Closure == nil {
 		t.Fatal("the result carries no closure")
