@@ -447,3 +447,31 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 `unresolvedRows[]`は解決できなかった依存です。**版が決まっていない依存について「何を提供するか」を書くと、選ばれなかった定義を説明することになる**ため、`rows[]`とは分けています。未解決の依存は`capabilities[]`を空で返し、`capabilityCount`にも数えません。
 
 **この投影は能力依存の宣言を提案しません。** 宣言言語は今も一形式で、能力依存は未実装です（`coupling.notEstablished[]`の`capability-requirement-declaration`）。この入口がするのは、現在の形が何を縛るかを**測れるようにする**ことだけです。
+
+
+### まだ選んでいない選択肢を見る
+
+依存の候補は、**選ぶ前の状態**と**選んだ後の状態**で別の問いです。`plugin-candidate-set`は「選ぶ前」を見ます。
+
+```bash
+# このパッケージの宣言した依存に、どのプラグインが候補になるか
+tei plugin-candidate-set -package <パッケージのパス> -workspace <作業領域>
+
+# ある機能を提供するプラグインは，どれがあるか
+tei plugin-candidate-set -package <パッケージのパス> -workspace <作業領域> \
+  -capability-kind database-provider -capability-id database.any
+```
+
+`requirements[]`の各行が、要求1件について次を返します。
+
+| 欄 | 意味 |
+| --- | --- |
+| `plugin` / `major` | IDで指定された要求なら、そのIDと要求メジャー |
+| `capability` | 機能による要求なら、その `kind id` |
+| `candidates[]` | 候補（プラグイン・版・指紋。機能要求なら提供機能つき） |
+| `ambiguous` | 候補が複数残っていて、版を選べない |
+| `missing` | 候補が一つもない |
+
+**IDによる要求と機能による要求で、曖昧の意味が違います。** IDによる要求の候補が複数でも、**版が違うなら新しい版が選ばれる**ので曖昧ではありません（`resolvePlugin`と同じ規則）。同じ版が二つあるときだけ曖昧です。機能による要求では、**版が違う別々のベンダーが候補になる**ため、最新版という規則が意味を持ちません。**どちらのベンダーを選ぶかは、その規則がまだ無いため、曖昧のまま残します。**
+
+この投影は**何も選びません**。解決は既存のResolverが担い、候補の提示はこの入口が担います。**選ぶ場所は一つ増やさない**ための分離です。解決済みの集合（`ResolvedSet`）とは別の型なので、既存の呼び出し元は候補が複数という状態に晒されません。
