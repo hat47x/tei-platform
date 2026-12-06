@@ -356,6 +356,9 @@ func main() {
 	// graph reuses the shared -subject-kind flag (already registered for the
 	// Source Index commands): a shared FlagSet rejects a second registration.
 	// The vocabulary is the projection's own kind set, which trace also uses.
+	// graph -scope reuses the shared -scope flag the same way: the typed graph
+	// is read in the scope the caller names, and an omitted one takes the
+	// documented default the answer echoes.
 	// graph -edit is the read-only edit-session surface. A semantic edit is only
 	// ever a proposal; a presentation edit is applied to the placement the caller
 	// supplies. The CLI cannot keep a session between invocations, so the caller
@@ -1115,6 +1118,7 @@ func main() {
 			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
 			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
+			Scope: *traceScope,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

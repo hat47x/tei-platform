@@ -96,6 +96,10 @@ func validGraphOperation(operation string) bool {
 // layout was requested, the placed view. An operation result replaces both: the
 // caller asked a different question.
 type graphReport struct {
+	// Scope names the scope the typed graph was read in. The projection's
+	// display keys derive from qualified keys in this scope; echoing it keeps
+	// a caller from assuming which scope a key belongs to.
+	Scope      string               `json:"scope"`
 	Projection graphview.Projection `json:"projection"`
 	Placement  *graphview.Placement `json:"placement,omitempty"`
 }
@@ -118,6 +122,9 @@ type graphWalkReport struct {
 	// GraphFingerprint identifies the typed graph the answer was computed from.
 	// It is not a revision of any Source and not Acceptance evidence.
 	GraphFingerprint string `json:"graphFingerprint"`
+	// Scope names the scope the typed graph was read in, so the qualified keys
+	// in the answer can be attributed to a scope without assuming the default.
+	Scope string `json:"scope"`
 	// Result is the operation's own document: []Degree, Subgraph, Reachable or
 	// Paths. Its shape is named by Operation.
 	Result any `json:"result"`
@@ -174,6 +181,10 @@ type graphArgs struct {
 	// a caller that names one must mean that kind, so a kind that does not
 	// match the resolution is refused rather than silently overriding it.
 	SubjectKind string
+	// Scope names the scope the typed graph is read in. An empty value takes
+	// the documented default, which the answer echoes so the caller does not
+	// have to assume it.
+	Scope string
 }
 
 // graphCommand validates the arguments, reads the Workspace once, and answers.
@@ -202,11 +213,11 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 		return resultInvalidArgument(out, graphCommandName,
 			"graph requires -figure to be one of "+strings.Join(graphview.FigureNames(), ", "))
 	}
-	projected, err := operations.ProjectWorkspaceGraph(args.Workspace, graphview.Figure(args.Figure))
+	projected, usedScope, err := operations.ProjectWorkspaceGraphInScope(args.Workspace, graphview.Figure(args.Figure), args.Scope)
 	if err != nil {
 		return resultLoadFailure(out, graphCommandName, err)
 	}
-	report := graphReport{Projection: projected}
+	report := graphReport{Scope: usedScope, Projection: projected}
 	if args.Layout != "" {
 		placement, err := graphview.Lay(graphview.LayoutRequest{
 			Projection: projected,
@@ -301,7 +312,7 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 			return resultInvalidArgument(out, graphCommandName, "graph -graph-op induced requires -nodes")
 		}
 	}
-	graph, err := operations.WorkspaceGraph(args.Workspace)
+	graph, usedScope, err := operations.WorkspaceGraphWithScope(args.Workspace, args.Scope)
 	if err != nil {
 		return resultLoadFailure(out, graphCommandName, err)
 	}
@@ -331,6 +342,7 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		From:             args.From,
 		To:               args.To,
 		GraphFingerprint: fingerprint,
+		Scope:            usedScope,
 		AuthorityLimits: []string{
 			"walk-result-is-not-a-view-of-the-whole-graph",
 			"walk-result-is-not-acceptance",
