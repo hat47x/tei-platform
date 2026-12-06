@@ -407,7 +407,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
-			lock, err := plugin.ReissueLock(catalog, environments, previous)
+			// The CLI has no Generator Source or generation input to read, so
+			// a lock with generation pins is refused rather than re-emitted
+			// with pins nobody verified.
+			lock, err := plugin.ReissueLock(catalog, environments, previous, nil)
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}

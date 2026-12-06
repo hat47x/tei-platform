@@ -354,9 +354,11 @@ Generator Sourceのdigestは、`Lineage`ではなく`Generation`の`promptDigest
 
 **ロック付き生成の実証。** `TransformGeneratorOptions.LockedGenerator` に生成器のID・版とロックファイルのパスを渡す。`formatVersion: 4` のPlugin Lockが `generators` に生成器の `id`、`version`、`sourceDigest` を持つ。`sourceDigest` は `sha256:` と小文字64桁の16進数で表す。照合した同じSourceバイトを評価器へ渡し、ID・版・指紋が一致しなければ評価前に拒否する。 同じLockの `generationInputs` には、実際に原文を読んだ様式の `authoring` と、評価に使った契約の `target-contract` を置く。どちらも `kind`、`id`、`version`、`digest` を持つ。前者の指紋は `AuthoringLanguageBinding`（言語ID、契約版、実装IDの順のGo JSON表現）、後者は契約ファイルの実バイトを対象とする。いずれも照合に失敗すれば評価を始めない。
 
+ロックファイルは `tei -plugin-lock` と同じく、素のロックでも `tei plugin-lock` が書く結果の包み（`tei.cli.plugin-lock/v0`）でも読む。入力記録の `lockDigest` はファイルのバイトではなく、読み取ったロックを正規化したJSON（欄は定義順、空白なし）の指紋である。包みの有無、キー順、空白では変わらない。
+
 候補ディレクトリの `input-record.json` に生成器と解決済みの入力指定、評価Profile、同じWorkspace読取りで得た規則の原文位置と指紋を記録する。[Referenceの入力記録 v2 のJSON Schema](schema/transform-input-v2.schema.json)で形を確認できる。指紋が実際のファイルと一致するかは、生成時の照合とManifestで確認する。`codegen-manifest.json` は入力記録のバイトと生成した `main.go` を既存のManifest形式で結ぶ。生成器の固定にはPlugin Lockを使い、入力と出力のJSONはReferenceの付随記録として書く。ロック指定のない既存呼出しは従来どおり動く。確認には `go test -run ^TestLockedTransform ./tools/reference-generator-selection` を使う。
 
-**既存ロックと生成先の扱い。** `tei plugin-lock -plugin-lock <既存ロック>` は、同じ環境範囲を指定して再解決したRuntimeの固定内容が既存ロックと一致する場合、既存のロックを返す。生成指定、Build Plan指紋、未知の最上位の任意欄を保持する。Runtimeの固定内容や環境範囲が変わる場合はエラーを返す。CLIは結果を標準出力に書くため、結果は入力と異なるパスへ受け取り、終了状態を確認してから利用する。
+**既存ロックと生成先の扱い。** `tei plugin-lock -plugin-lock <既存ロック>` は、同じ環境範囲を指定して再解決したRuntimeの固定内容が既存ロックと一致する場合、既存のロックを返す。Build Plan指紋は保持する。生成指定（`generators`・`generationInputs`）は、`plugin.ReissueLock` に渡した実際のSourceで指紋を照合できた場合だけ保持する。CLIは生成器のSourceも生成入力も読まないため、生成指定を持つロックはエラーとし、何も出力しない。対応する版のロックに未知の最上位欄があれば、保持せずに拒否する。Runtimeの固定内容や環境範囲が変わる場合はエラーを返す。CLIは結果を標準出力に書くため、結果は入力と異なるパスへ受け取り、終了状態を確認してから利用する。
 
 生成結果は出力先と同じ親ディレクトリに一式を準備し、書込みが完了した時点で未使用のパスへ移す。選抜は予約接頭辞を持つ一時領域を候補一覧から除外する。書込みに失敗したときは出力先を作らず、既存の出力先があるときはそのまま残して終了する。稼働中の生成先を更新する場合は、利用側の参照まで含めた切替手順が必要になる。
 

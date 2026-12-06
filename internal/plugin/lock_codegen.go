@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -57,6 +56,44 @@ func validateCodegenPins(lock Lock) error {
 		seen[pin.Identity] = true
 	}
 	return validateGenerationInputs(lock.GenerationInputs)
+}
+
+// GenerationPinSource supplies the actual bytes behind the generation pins of
+// a lock: the Generator Source for a generator, and for a generation input the
+// content its Kind defines (see LockedGenerationInput).
+type GenerationPinSource interface {
+	GeneratorSource(Identity) ([]byte, error)
+	GenerationInput(kind GenerationInputKind, id, version string) ([]byte, error)
+}
+
+// verifyGenerationPins checks every generation pin of lock against sources.
+func verifyGenerationPins(lock Lock, sources GenerationPinSource) error {
+	if len(lock.Generators) == 0 && len(lock.GenerationInputs) == 0 {
+		return nil
+	}
+	if sources == nil {
+		return lockMismatch("plugin lock has %d generator and %d generation input pins that cannot be verified without their Sources",
+			len(lock.Generators), len(lock.GenerationInputs))
+	}
+	for _, pin := range lock.Generators {
+		source, err := sources.GeneratorSource(pin.Identity)
+		if err != nil {
+			return lockMismatch("read Generator Source for %s@%s: %s", pin.ID, pin.Version, err)
+		}
+		if _, err := ResolveLockedGenerator(lock, pin.Identity, source); err != nil {
+			return err
+		}
+	}
+	for _, pin := range lock.GenerationInputs {
+		content, err := sources.GenerationInput(pin.Kind, pin.ID, pin.Version)
+		if err != nil {
+			return lockMismatch("read %s input %s@%s: %s", pin.Kind, pin.ID, pin.Version, err)
+		}
+		if _, err := ResolveLockedGenerationInput(lock, pin.Kind, pin.ID, pin.Version, content); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type GenerationInputKind string
@@ -120,44 +157,4 @@ func ResolveLockedGenerationInput(lock Lock, kind GenerationInputKind, id, versi
 		return pin, nil
 	}
 	return LockedGenerationInput{}, lockMismatch("%s input %s@%s is not in the lock", kind, id, version)
-}
-
-type lockJSON Lock
-
-// UnmarshalJSON retains optional fields at the top level for later re-encoding.
-func (lock *Lock) UnmarshalJSON(raw []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
-	var decoded lockJSON
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return err
-	}
-	for name := range fields {
-		switch strings.ToLower(name) {
-		case "formatversion", "environments", "generators", "generationinputs":
-			delete(fields, name)
-		}
-	}
-	if len(fields) != 0 {
-		decoded.extensions = fields
-	}
-	*lock = Lock(decoded)
-	return nil
-}
-
-func (lock Lock) MarshalJSON() ([]byte, error) {
-	raw, err := json.Marshal(lockJSON(lock))
-	if err != nil || len(lock.extensions) == 0 {
-		return raw, err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	for name, value := range lock.extensions {
-		fields[name] = value
-	}
-	return json.Marshal(fields)
 }

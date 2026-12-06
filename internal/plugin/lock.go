@@ -44,7 +44,6 @@ type Lock struct {
 	Environments     []EnvironmentLock       `json:"environments"`
 	Generators       []LockedGenerator       `json:"generators,omitempty"`
 	GenerationInputs []LockedGenerationInput `json:"generationInputs,omitempty"`
-	extensions       map[string]json.RawMessage
 }
 
 func DefinitionFingerprint(d Definition) string {
@@ -76,9 +75,15 @@ func BuildLock(c Catalog, envs []environment.Environment) (Lock, error) {
 }
 
 // ReissueLock checks that regeneration would select the same Runtime pins
-// before returning the existing lock, including any build or generation
-// evidence. Changed Runtime selections require an explicit lock update.
-func ReissueLock(c Catalog, envs []environment.Environment, previous Lock) (Lock, error) {
+// before returning the existing lock, including any build evidence. Changed
+// Runtime selections require an explicit lock update.
+//
+// Generation pins are not recreated by a Runtime rebuild, so they are kept
+// only after each one is checked against the bytes that sources returns, with
+// the same ResolveLockedGenerator and ResolveLockedGenerationInput used at
+// generation time. A lock with generation pins and a nil sources is refused:
+// returning it would present pins nobody verified as a fresh lock.
+func ReissueLock(c Catalog, envs []environment.Environment, previous Lock, sources GenerationPinSource) (Lock, error) {
 	if err := validatePluginLock(previous); err != nil {
 		return Lock{}, err
 	}
@@ -99,6 +104,9 @@ func ReissueLock(c Catalog, envs []environment.Environment, previous Lock) (Lock
 		}) {
 			return Lock{}, lockMismatch("regeneration would change Runtime pins for %s", current.Environment)
 		}
+	}
+	if err := verifyGenerationPins(previous, sources); err != nil {
+		return Lock{}, err
 	}
 	return previous, nil
 }

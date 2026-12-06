@@ -16,6 +16,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/driver"
+	"tei/internal/plugin"
 	"tei/internal/scenariotest"
 	"tei/internal/semantic/validationeval"
 	"tei/internal/workspace"
@@ -333,12 +334,16 @@ func runScenarioCommand(args []string, output io.Writer) error {
 	}
 	worldDigest := sha256.Sum256(worldBytes)
 	plan.WorldSHA256 = hex.EncodeToString(worldDigest[:])
-	lockSource, err := os.ReadFile(filepath.Join(*workspacePath, ".tei", "plugin-lock.json"))
+	// The pin covers the decoded lock, not its file bytes, so reformatting the
+	// lock or storing it in the plugin-lock envelope does not change it.
+	workspaceLock, err := decodePluginLockFile(filepath.Join(*workspacePath, ".tei", "plugin-lock.json"))
 	if err != nil {
 		return fmt.Errorf("pin Workspace plugin lock: %w", err)
 	}
-	lockDigest := sha256.Sum256(lockSource)
-	plan.PluginLockSHA256 = hex.EncodeToString(lockDigest[:])
+	plan.PluginLockSHA256, err = plugin.LockSHA256(workspaceLock)
+	if err != nil {
+		return fmt.Errorf("pin Workspace plugin lock: %w", err)
+	}
 	// The selected Operator implementations are not Canonical World or
 	// Plugin Lock. They require a separate pin before any generated run.
 	plan.OperatorSelectionSHA256, err = fingerprintScenarioOperatorSelection(loaded.OperatorImplementations)
