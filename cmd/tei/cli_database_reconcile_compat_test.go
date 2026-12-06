@@ -28,7 +28,7 @@ func writeReconcileJSONFile(t *testing.T, dir, name string, value any) string {
 }
 
 func TestDatabaseReconcileReportsCompatibilityWithoutObservation(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 
 	// The actual snapshot names a table the workspace does not declare, so the
@@ -89,7 +89,7 @@ func TestDatabaseReconcileReportsCompatibilityWithoutObservation(t *testing.T) {
 }
 
 func TestDatabaseReconcileCompatibilityChangesWithObservation(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 
 	// The actual snapshot drops the note column the workspace declares, which
@@ -127,7 +127,7 @@ func TestDatabaseReconcileCompatibilityChangesWithObservation(t *testing.T) {
 }
 
 func TestDatabaseReconcileRefusesAForeignObservation(t *testing.T) {
-	binary := buildCLIForChangeClass(t)
+	binary := sharedCLIBinary(t)
 	dir := t.TempDir()
 	actual := map[string]any{
 		"database": "sales_core",
