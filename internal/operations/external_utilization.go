@@ -319,7 +319,7 @@ func externalRequirements(operation ExternalOperation, document ExternalDocument
 		{
 			Kind:     "base-url",
 			Source:   ExternalUtilizationNotDerived,
-			Detail:   "the document declares servers, not the base URL TEI would send to; choosing one is a decision, and a document's server list is not a selection",
+			Detail:   "the document states no base URL TEI would send to; a declared server list is not a selected base URL, because choosing one from it is a decision TEI has no place for",
 			Blocking: true,
 		},
 		{
