@@ -270,6 +270,53 @@ func TestTargetRejectsBadArguments(t *testing.T) {
 	}
 }
 
+// With -atomic the published directory is replaced as a whole, so a member
+// the new generation no longer writes does not survive.
+func TestTargetAtomicallyReplacesThePublishedDirectory(t *testing.T) {
+	workspaceRoot := filepath.Join("..", "..", "reference", "workspace")
+	if _, err := os.Stat(filepath.Join(workspaceRoot, "tei.workspace.yaml")); err != nil {
+		t.Skipf("the reference Workspace is unavailable: %v", err)
+	}
+	outDir := filepath.Join(t.TempDir(), "app")
+	// The first generation writes two rules; the second writes one.
+	if code, _ := runTarget(t,
+		"-workspace", workspaceRoot, "-out", outDir,
+		"-rule", "sales.order_line.quantity_positive",
+		"-rule", "sales.order_line.line_number_positive",
+	); code != 0 {
+		t.Fatal("the first generation failed")
+	}
+	code, envelope := runTarget(t,
+		"-workspace", workspaceRoot, "-out", outDir,
+		"-rule", "sales.order_line.quantity_positive",
+		"-atomic",
+	)
+	if code != 0 || !envelope.OK {
+		t.Fatalf("the atomic generation failed: code=%d error=%v", code, envelope.Error)
+	}
+	// The retired rule's file is gone: the whole set was replaced.
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), "line_number") {
+			t.Fatalf("an atomic publish kept the retired member %s", entry.Name())
+		}
+	}
+	// No staging directory was left in the parent.
+	parent := filepath.Dir(outDir)
+	parentEntries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range parentEntries {
+		if strings.HasPrefix(entry.Name(), ".tei-publish-") {
+			t.Fatalf("an atomic publish left %s behind", entry.Name())
+		}
+	}
+}
+
 // The command is dispatched by name and explained by -h, like every other
 // command this CLI offers.
 func TestTargetIsDispatchedAndExplained(t *testing.T) {
