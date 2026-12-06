@@ -217,7 +217,31 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 
 この入口は**合成の入力だけ**を確かめている（候補集合は手書き、観測スナップショットはJSON）。実DBの実カタログとの結合は §5.3 のとおり確かめた。
 
-### 5.3 実DBの実カタログと解析器パイプラインの出力の結合（2026-12-06）
+### 5.4 既存DBから作ったモデル候補が読めるところまで（2026-12-06）
+
+「既存DBからTEIのモデルを作る」入口は`tei db-introspect -semantic-source`で、**そのフラグの説明は「`tei validate`が読み込めるWorkspaceのsourceテキスト」**と書いている。**この文面を固定する試験が無く、測定すると成り立っていなかった。**
+
+実SQLiteの実カタログで測ったところ、外部キーを持つ表で**生成されたsourceが`tei validate`に拒否された**。
+
+```
+semantic/projected.tei:14:14	error	UNKNOWN_SEMANTIC_RELATION_KEY_TARGET_ATTRIBUTE
+  relation sqlite.orders.fk_orders_0 refers to unknown target attribute sqlite.customers.customers_customer_id
+```
+
+原因は投影の**規則の不一致**である。投影は属性のIDを「修飾済み表名＋列名」で名指す（`main.customers`の`customer_id`は`main_customers_customer_id`）。一方、外部キーの**参照先属性**だけは、外部キーの生フィールド（`ReferencedSchema`＋`"."`＋`ReferencedTable`）から名指していた。**SQLiteのカタログは参照スキーマを持たない**（`internal/database/providers/sqlite/catalog.go`の`ReferencedSchema: ""`）ので、参照先は`customers_customer_id`となり、**どのDataも持たない属性**を指していた。同じ誤りは**診断にも出ていた**。参照先をスナップショットで解決しきれないときだけ`dangling-foreign-key`を出すつもりだったが、生フィールドで引いていたため、**正しい外部キーでも全部「参照先が無い」**と報告されていた。
+
+直したのは投影の1か所である。**参照先は、解決した修飾済み表名で名指す**（Dataのtargetと同じ規則）。診断の引き当ても同じ名前で行う。
+
+| 試験 | 固定する事実 |
+| --- | --- |
+| `TestProjectNamesTheResolvedTargetAttributeOfAForeignKey` | 参照スキーマの無い外部キーの**参照先属性ID**は、投影が名指す属性ID（`main_parent_id`）そのもの |
+| `TestProjectDoesNotCallAValidForeignKeyDangling` | 正しい外部キーは`dangling-foreign-key`に**されない**。診断が「.parent」のような空スキーマの名を名指さない |
+| `TestProjectStillReportsAForeignKeyToAMissingTable` | カタログに無い表を指す外部キーは**依然として**報告される（意味のある診断を消さない） |
+| `TestRenderedProjectionLoadsWhenTheProviderReportsNoReferencedSchema` | 参照スキーマの無い形でも、**生成されたsourceがWorkspaceとして読めるところまで**行く（loaderの答えで判定する） |
+| `TestDBIntrospectSemanticSourceLoadsAsAWorkspaceSource` | **実SQLite**のカタログから作ったsourceが**実Workspaceとして読めるところまで**行く（`tei validate`が読めるとフラグの説明が言っていることの実測） |
+
+**未実施・残るもの**：モデル候補を作る入口は**実DBに接続することしかできない**。採用計画は保存済みsnapshotで計算するのに、モデル候補は「いまのDB」でしか作れないため、**両者が別の瞬間を表す**。同じ観測から両方を作る入口は**未実装**（§6.1）。
+
 
 `cmd/tei/cli_adoption_plan_evidence_pipeline_test.go`は、**境界をまたぐ2つの実物**を突き合わせる。
 
@@ -233,6 +257,7 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 ## 6. この切片が次に要るもの（順序）
 
 1. **観測の入口**：`-observed`は保存済みsnapshotを読む。`tei db-introspect -provider -dsn`が既にそのJSONを出すので、実DBからの一気通貫は**呼出しの連結だけ**で足りる。ただしそれは実DB接続の検収ではない（DSNと権限が要る）。
+   - **残るもの**：**保存済みsnapshotからTEIのモデル候補を作る入口**（`tei db-introspect -semantic-source`）は**実DBに接続することしかできない**。つまり採用計画は「観測したスナップショット」で計算するのに、モデル候補は「いまのDB」でしか作れず、両者が別の瞬間を表す。§5.4。
 2. **候補のレビュー接続**：各`nextStep`が`owner`として既存の窓口（`tei knowledge-data-design-candidate-review`／`tei three-element rea-intake`／`tei db-introspect`）を名指すところまで実装した。**新しい候補型・第二のレビュー票は作らない**。`owner`は参照であって回答ではなく、`doesNotCarry`が「この参照が引き受けないもの」を明示する。実際に候補を流し込んで受理する経路は未実装。
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
