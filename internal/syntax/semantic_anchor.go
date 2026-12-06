@@ -91,9 +91,24 @@ func semanticSubjectAnchors(src string, namespace core.CanonicalID) ([]SubjectAn
 			if _, err := expectLexerText(lx, "from"); err != nil {
 				return nil, err
 			}
-			if _, err := expectLexerIdent(lx, "semantic type underlying type"); err != nil {
+			// The alias names the type it is derived from. That type is
+			// declared elsewhere, so the token is a reference to it. The
+			// canonical writer cannot tell a type ID from a Data ID by its
+			// text, so the anchor records the raw identity and the consumer
+			// that resolves it decides the kind.
+			underlyingTok, err := expectLexerIdent(lx, "semantic type underlying type")
+			if err != nil {
 				return nil, err
 			}
+			underlyingID, err := core.ParseCanonicalID(underlyingTok.Text)
+			if err != nil {
+				return nil, fmt.Errorf("semantic type underlying type %s: %w", underlyingTok.Text, err)
+			}
+			anchors = append(anchors, SubjectAnchor{
+				Kind:   "semantic-type-underlying",
+				ID:     string(underlyingID),
+				Anchor: tokenAnchor(underlyingTok),
+			})
 			// A value-restricted alias ends with `values { "a" "b" }`.
 			// The anchor scan only needs the subject identity, so skip the
 			// restriction instead of failing the whole Source Index build
@@ -325,9 +340,24 @@ func semanticDataAnchors(lx *Lexer, dataID core.CanonicalID) ([]SubjectAnchor, e
 			if _, err := expectLexerText(lx, "to"); err != nil {
 				return nil, err
 			}
-			if _, err := expectLexerIdent(lx, "semantic relation target"); err != nil {
+			// The relation names the Data it points at. That Data is declared
+			// elsewhere, so the token is a reference to it, not a second
+			// declaration. The canonical writer cannot tell a Data ID from a
+			// type ID by its text, so the anchor records the raw identity and
+			// the consumer that resolves it decides the kind.
+			targetTok, err := expectLexerIdent(lx, "semantic relation target")
+			if err != nil {
 				return nil, err
 			}
+			targetID, err := core.ParseCanonicalID(targetTok.Text)
+			if err != nil {
+				return nil, fmt.Errorf("semantic relation target %s: %w", targetTok.Text, err)
+			}
+			anchors = append(anchors, SubjectAnchor{
+				Kind:   "semantic-relation-target",
+				ID:     string(targetID),
+				Anchor: tokenAnchor(targetTok),
+			})
 			if _, err := expectLexerIdent(lx, "semantic relation cardinality"); err != nil {
 				return nil, err
 			}

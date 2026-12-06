@@ -59,6 +59,12 @@ type Options struct {
 	// GenerateRelationsFromFK creates semantic Relations for every foreign key.
 	// When false, FKs are recorded but no Relations are emitted.
 	GenerateRelationsFromFK bool
+
+	// Source names where the observation came from, and it is carried into the
+	// projection's provenance. A projection of a saved schema snapshot is not a
+	// live introspection, and saying it was would be a false claim about the
+	// moment the model describes. Empty means the default.
+	Source string
 }
 
 // DefaultOptions returns the default projection options.
@@ -66,8 +72,24 @@ func DefaultOptions() Options {
 	return Options{
 		RequireOwnerAcceptance:  true,
 		GenerateRelationsFromFK: true,
+		Source:                  "live-introspection",
 	}
 }
+
+// liveIntrospectionSource names the observation a projection of a database read
+// through a provider makes. A projection of a saved snapshot names something
+// else, because the two describe different moments.
+const liveIntrospectionSource = "live-introspection"
+
+// savedSnapshotSource names the observation a projection of a saved schema
+// snapshot makes.
+const savedSnapshotSource = "saved-schema-snapshot"
+
+// SavedSnapshotSource is the provenance name for a projection of a saved
+// schema snapshot. It is exported because the command that reads a saved
+// snapshot chooses it, and a projection must not claim a live introspection it
+// did not make.
+const SavedSnapshotSource = savedSnapshotSource
 
 // Project converts a physical schema snapshot into a TEI semantic model namespace.
 // It does not mutate the input snapshot.
@@ -78,8 +100,12 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 		return ProjectionResult{}, fmt.Errorf("schema fingerprint: %w", err)
 	}
 
+	source := strings.TrimSpace(opts.Source)
+	if source == "" {
+		source = liveIntrospectionSource
+	}
 	provenance := Provenance{
-		Source:             "live-introspection",
+		Source:             source,
 		CapturedAt:         normalized.CapturedAt,
 		ContentFingerprint: fp,
 		ReasoningBasis:     "primary-key-and-unique-constraint-to-candidate-key",
@@ -214,7 +240,17 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		for i := range fk.Columns {
 			rel.Keys = append(rel.Keys, semantic.RelationKey{
 				SourceAttribute: sanitizeAttributeID(table.QualifiedName(), fk.Columns[i]),
-				TargetAttribute: sanitizeAttributeID(fk.ReferencedSchema+"."+fk.ReferencedTable, fk.ReferencedColumns[i]),
+				// The target attribute is named by the same rule every projected
+				// attribute is named with: the RESOLVED target table's qualified
+				// name. The raw referenced fields do not carry it when the
+				// provider reports no referenced schema — SQLite reports none —
+				// and the key then names an attribute that does not exist. I
+				// measured the consequence on a real SQLite catalog: the
+				// rendered source stated `… -> sqlite.customers.customers_customer_id`
+				// and `tei validate` refused it with
+				// UNKNOWN_SEMANTIC_RELATION_KEY_TARGET_ATTRIBUTE, so the model
+				// built from an existing database could not be read back.
+				TargetAttribute: sanitizeAttributeID(targetName, fk.ReferencedColumns[i]),
 			})
 		}
 	} else {
@@ -225,12 +261,15 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		})
 	}
 
-	// Check if referenced table exists in snapshot
-	if _, ok := snapshot.Table(fk.ReferencedSchema + "." + fk.ReferencedTable); !ok {
+	// Check if referenced table exists in snapshot. The resolved name is the one
+	// to look up: with no referenced schema the raw fields spell ".customers",
+	// which no snapshot holds, and every valid foreign key was reported as
+	// dangling.
+	if _, ok := snapshot.Table(targetName); !ok {
 		diagnostics = append(diagnostics, Diagnostic{
 			Code:    "dangling-foreign-key",
 			Table:   table.QualifiedName(),
-			Message: fmt.Sprintf("foreign key %s references %s.%s which is not in the schema snapshot", fk.Name, fk.ReferencedSchema, fk.ReferencedTable),
+			Message: fmt.Sprintf("foreign key %s references %s which is not in the schema snapshot", fk.Name, targetName),
 		})
 	}
 
