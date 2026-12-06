@@ -3,7 +3,9 @@ package targetgen
 import (
 	"bytes"
 	"fmt"
+	"slices"
 
+	"tei/internal/codegen/buildclosure"
 	"tei/internal/codegen/publish"
 	"tei/internal/codegen/record"
 )
@@ -11,6 +13,19 @@ import (
 // Publish verifies the Target-specific correspondence between the selected
 // Rules, their input record and the application before writing any file.
 func (app Application) Publish(dir string, replace bool) (publish.Outcome, error) {
+	return app.PublishWithOptions(dir, PublicationOptions{Replace: replace})
+}
+
+// PublicationOptions selects how the verified application is published.
+// Closure is the optional record returned by building the same application.
+type PublicationOptions struct {
+	Replace bool
+	Atomic  bool
+	Closure *buildclosure.Closure
+}
+
+// PublishWithOptions checks the complete Target output before either write path.
+func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (publish.Outcome, error) {
 	if _, err := app.Emitted.ManifestFor(app.Input, Generation); err != nil {
 		return publish.Outcome{}, fmt.Errorf("validate generated Rules before publishing: %w", err)
 	}
@@ -43,6 +58,17 @@ func (app Application) Publish(dir string, replace bool) (publish.Outcome, error
 	if len(app.Files) != len(expected) {
 		return publish.Outcome{}, fmt.Errorf("the application file set does not match its generated Rules and caller")
 	}
+	if opts.Closure != nil {
+		if opts.Closure.Target != app.Input.Target || len(opts.Closure.Sources) != len(expected) {
+			return publish.Outcome{}, fmt.Errorf("the build closure does not match the application target and file set")
+		}
+		for _, source := range opts.Closure.Sources {
+			content, ok := expected[source.Path]
+			if !ok || source.SHA256 != record.DigestHex(content) {
+				return publish.Outcome{}, fmt.Errorf("build closure source %s does not match the application", source.Path)
+			}
+		}
+	}
 	for _, file := range app.Files {
 		content, ok := expected[file.Path]
 		if !ok || !bytes.Equal(content, file.Content) {
@@ -50,7 +76,17 @@ func (app Application) Publish(dir string, replace bool) (publish.Outcome, error
 		}
 		delete(expected, file.Path)
 	}
-	return publish.Publish(dir, publish.Generation{
-		Files: app.Files, Input: app.Input, Writer: Generation, Replace: replace,
-	})
+	files := app.Files
+	if opts.Closure != nil {
+		raw, err := opts.Closure.Bytes()
+		if err != nil {
+			return publish.Outcome{}, fmt.Errorf("serialize the build closure: %w", err)
+		}
+		files = append(slices.Clone(files), record.FileContent{Path: "build-closure.json", Content: append(raw, '\n')})
+	}
+	gen := publish.Generation{Files: files, Input: app.Input, Writer: Generation, Replace: opts.Replace}
+	if opts.Atomic {
+		return publish.PublishAtomically(dir, gen)
+	}
+	return publish.Publish(dir, gen)
 }
