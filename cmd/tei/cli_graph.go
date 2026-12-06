@@ -58,6 +58,21 @@ var GraphOperations = []GraphOperation{
 	GraphOperationReachable, GraphOperationPaths, GraphOperationInduced,
 }
 
+// graphSubjectKinds is the closed kind set a -subject-kind may name. It is the
+// projection's own list, not a second copy: a kind the typed graph cannot carry
+// would resolve to nothing and read as "no such subject".
+var graphSubjectKinds = operations.TraceSubjectKinds
+
+// validGraphSubjectKind reports whether a kind is in the closed set.
+func validGraphSubjectKind(kind string) bool {
+	for _, known := range graphSubjectKinds {
+		if known == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // graphOperationNames returns the operation names as strings for a usage line.
 func graphOperationNames() []string {
 	names := make([]string, 0, len(GraphOperations))
@@ -155,6 +170,10 @@ type graphArgs struct {
 	// Nodes lists the subjects of an induced selection. They are subject IDs
 	// like From and To, resolved the same way and in the order given.
 	Nodes []string
+	// SubjectKind narrows the resolution of an ambiguous ID. It is optional:
+	// a caller that names one must mean that kind, so a kind that does not
+	// match the resolution is refused rather than silently overriding it.
+	SubjectKind string
 }
 
 // graphCommand validates the arguments, reads the Workspace once, and answers.
@@ -245,6 +264,20 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	if args.MaxDepth < 0 || args.MaxPaths < 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph requires non-negative -max-depth and -max-paths")
 	}
+	// A subject kind narrows an ambiguous ID, so it is only meaningful where an
+	// ID is named. An unknown kind would silently resolve to nothing, which a
+	// reader would take for "no such subject"; refuse it before any read.
+	if args.SubjectKind != "" && !validGraphSubjectKind(args.SubjectKind) {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph requires -subject-kind to be one of "+strings.Join(graphSubjectKinds, ", "))
+	}
+	// A subject kind narrows an ambiguous ID, so it is only meaningful where an
+	// ID is named. Refusing it where no ID is named keeps the resolution of
+	// every selector inside one helper.
+	if args.SubjectKind != "" && args.From == "" && args.To == "" && len(args.Nodes) == 0 {
+		return resultInvalidArgument(out, graphCommandName,
+			"graph -subject-kind narrows an ID and requires -from, -to or -nodes")
+	}
 	// Each operation needs its own selectors; a missing one is the caller's
 	// argument problem, not an empty answer.
 	operation := GraphOperation(args.Operation)
@@ -281,13 +314,13 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	// reported once as an argument problem rather than as a partial walk.
 	var fromKey, toKey modelref.Key
 	if args.From != "" {
-		fromKey, err = graphRootKey(graph, args.From)
+		fromKey, err = graphRootKey(graph, args.From, args.SubjectKind)
 		if err != nil {
 			return graphWalkFailure(out, err)
 		}
 	}
 	if args.To != "" {
-		toKey, err = graphRootKey(graph, args.To)
+		toKey, err = graphRootKey(graph, args.To, args.SubjectKind)
 		if err != nil {
 			return graphWalkFailure(out, err)
 		}
@@ -337,7 +370,7 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		// ID is one argument error, not a partial selection.
 		keys := make([]modelref.Key, 0, len(args.Nodes))
 		for _, node := range args.Nodes {
-			key, err := graphRootKey(graph, node)
+			key, err := graphRootKey(graph, node, args.SubjectKind)
 			if err != nil {
 				return graphWalkFailure(out, err)
 			}
@@ -419,12 +452,17 @@ func graphWalkFailure(out io.Writer, err error) (int, error) {
 // graph declares.
 //
 // A modelref.Key carries a kind as well as an ID, and the CLI does not ask for
-// the kind: a caller says "sales.order.customer", not "semantic-relation
-// sales.order.customer". So the key is resolved by looking the ID up in the
-// graph's own node set, and the resolution refuses rather than guesses when the
-// ID is unknown or matches more than one kind. Guessing a kind would walk a
-// different subject than the caller named.
-func graphRootKey(graph modelref.Graph, subjectID string) (modelref.Key, error) {
+// the kind by default: a caller says "sales.order.customer", not
+// "semantic-relation sales.order.customer". So the key is resolved by looking
+// the ID up in the graph's own node set, and the resolution refuses rather than
+// guesses when the ID is unknown or matches more than one kind. Guessing a kind
+// would walk a different subject than the caller named.
+//
+// wantKind is the optional -subject-kind the caller named to pick one of those
+// kinds. An unknown kind is refused earlier; a kind that names none of the ID's
+// declarations is refused here, because it would address a different subject
+// than the one the graph declares.
+func graphRootKey(graph modelref.Graph, subjectID, wantKind string) (modelref.Key, error) {
 	var found []modelref.Key
 	for _, node := range graph.Nodes {
 		if node.Key.Subject.ID != subjectID {
@@ -439,11 +477,28 @@ func graphRootKey(graph modelref.Graph, subjectID string) (modelref.Key, error) 
 			Message: "the graph declares no subject with ID " + subjectID,
 		}
 	case 1:
+		if wantKind != "" && found[0].Subject.Kind != wantKind {
+			return modelref.Key{}, &modelref.TraceError{
+				Code: "SUBJECT_NOT_FOUND",
+				Message: "the ID " + subjectID + " is declared as " + found[0].Subject.Kind +
+					", not as " + wantKind + "; the graph declares no such subject",
+			}
+		}
 		return found[0], nil
 	}
 	kinds := make([]string, 0, len(found))
 	for _, key := range found {
+		if wantKind != "" && key.Subject.Kind == wantKind {
+			return key, nil
+		}
 		kinds = append(kinds, key.Subject.Kind)
+	}
+	if wantKind != "" {
+		return modelref.Key{}, &modelref.TraceError{
+			Code: "SUBJECT_NOT_FOUND",
+			Message: "the ID " + subjectID + " is declared by several kinds (" +
+				strings.Join(kinds, ", ") + ") but as none named " + wantKind,
+		}
 	}
 	sort.Strings(kinds)
 	return modelref.Key{}, &modelref.TraceError{
