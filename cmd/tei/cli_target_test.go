@@ -289,10 +289,16 @@ func TestTargetAtomicallyReplacesThePublishedDirectory(t *testing.T) {
 	code, envelope := runTarget(t,
 		"-workspace", workspaceRoot, "-out", outDir,
 		"-rule", "sales.order_line.quantity_positive",
-		"-atomic",
+		"-atomic", "-build", "-module", "example.com/tei-atomic-target",
 	)
 	if code != 0 || !envelope.OK {
 		t.Fatalf("the atomic generation failed: code=%d error=%v", code, envelope.Error)
+	}
+	if envelope.Result.Closure == nil {
+		t.Fatal("atomic publication omitted the build closure")
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "build-closure.json")); err != nil {
+		t.Fatalf("atomic publication did not write the build closure: %v", err)
 	}
 	// The retired rule's file is gone: the whole set was replaced.
 	entries, err := os.ReadDir(outDir)
