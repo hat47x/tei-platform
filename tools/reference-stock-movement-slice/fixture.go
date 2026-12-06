@@ -44,6 +44,12 @@ func fixtureStatements(schema string) []string {
 		"CREATE TABLE " + schema + ".stock_movements (" +
 			"movement_id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, " +
 			"quantity NUMERIC NOT NULL, direction VARCHAR NOT NULL, moved_on DATE NOT NULL, counted_on DATE)",
+		// The stock items the movements move. Its shape is the stock ledger's
+		// persistence mapping for stock.stock_item: the on hand and the
+		// reserved amount, keyed by the warehouse and the SKU.
+		"CREATE TABLE " + schema + ".stock_items (" +
+			"warehouse_id BIGINT NOT NULL, sku VARCHAR NOT NULL, on_hand NUMERIC NOT NULL, reserved NUMERIC NOT NULL, " +
+			"PRIMARY KEY (warehouse_id, sku))",
 		// The Provider locks the authority row through a definer function, so a
 		// least-privilege effect writer never needs the authority table's own
 		// grant. This is the shape the boundary's integration fixture installs;
@@ -97,6 +103,7 @@ func ownerRoutine(schema string) string {
 			v_direction TEXT;
 			v_moved_on DATE;
 			v_counted_on DATE;
+			v_on_hand NUMERIC;
 		BEGIN
 			v_body := convert_from(p_payload, 'UTF8')::JSONB;
 			v_movement_id := (v_body->>'movementId')::BIGINT;
@@ -131,6 +138,33 @@ func ownerRoutine(schema string) string {
 				VALUES (v_movement_id, v_warehouse_id, v_sku, v_quantity, v_direction, v_moved_on, v_counted_on)
 				ON CONFLICT (movement_id) DO NOTHING;
 			IF NOT FOUND THEN RETURN 0; END IF;
+
+			-- The on hand moves with the movement, in THIS transaction. This is
+			-- what the effect rule
+			--   effect-rule stock.movement.records_on_hand
+			--     on capability stock.movement.record
+			--     stage in-transaction
+			--     effect update stock.stock_item
+			--     via capability stock.stock_item.apply_movement
+			-- declares: the recording and the on-hand update belong to one
+			-- transaction, so a failure of either leaves neither applied.
+			--
+			-- The stock item must exist: a movement for a SKU the warehouse does
+			-- not hold is refused rather than creating a row with no business
+			-- identity.
+			UPDATE ` + schema + `.stock_items
+				SET on_hand = on_hand + CASE WHEN v_direction = 'in' THEN v_quantity ELSE -v_quantity END
+				WHERE warehouse_id = v_warehouse_id AND sku = v_sku
+				RETURNING on_hand INTO v_on_hand;
+			IF NOT FOUND THEN
+				-- The movement row was inserted but the stock item is unknown.
+				-- The transaction rolls back, so no movement survives.
+				RETURN -1;
+			END IF;
+			-- The on hand must not go negative. A withdrawal larger than what is
+			-- held is a business refusal, and the movement is rolled back with
+			-- it.
+			IF v_on_hand < 0 THEN RETURN -1; END IF;
 
 			UPDATE ` + schema + `.objects SET value=p_payload, version=version+1
 				WHERE application=p_application AND resource=p_resource AND version=p_expected
@@ -169,6 +203,10 @@ func seedStatements(schema string, subject string, grant authorityRow, resourceV
 			itoa(grant.Policy) + ", TRUE)",
 		"INSERT INTO " + schema + ".objects(application, resource, version, value) VALUES (" +
 			quote(grant.Application) + "," + quote(grant.Resource) + "," + itoa(resourceVersion) + ",'{}')",
+		// The stock items the movements move. The on hand starts at 100 so an
+		// incoming movement of 30 leaves 130 and an outgoing one of 12 leaves
+		// 88; a withdrawal of more than the on hand is refused.
+		"INSERT INTO " + schema + ".stock_items(warehouse_id, sku, on_hand, reserved) VALUES (1,'SKU-A',100,0),(1,'SKU-B',50,0),(2,'SKU-D',80,0)",
 	}
 }
 

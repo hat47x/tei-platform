@@ -25,6 +25,55 @@
 | `stock.movement.quantity_positive` | `quantity <= 0` を拒否 |
 | 方向は2つ | `direction` が `in` / `out` 以外を拒否（入力の誤り） |
 | `stock.movement.moved_on_not_after_counted_on` | `counted_on` があるとき `moved_on > counted_on` を拒否。無いときは受理（一覧の読みは「判定しない」と答える） |
+| `stock.stock_item.on_hand_non_negative` | 在庫の現在高が負になる引出を拒否（引出は在庫のないSKU・量を越えたとき） |
+| 在庫を維持する | 記録した倉庫・SKUの在庫行が存在しないときは拒否（行を作らない） |
+
+## 現在高（on_hand）も動く：in-transaction の effect rule
+
+在庫台帳は、入出庫の記録と**在庫の現在高の更新を同じ取引の中**で行うと宣言している。
+
+```tei
+capability stock.movement.record {
+    input movement stock.movement
+    outcome recorded stock.movement
+    outcome refused stock.movement
+    effect create stock.movement
+}
+
+capability stock.stock_item.apply_movement {
+    input movement stock.movement
+    outcome applied stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.movement.records_on_hand {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.apply_movement
+    on-failure reject
+}
+```
+
+**なぜ能力が二つあるか。** 一つの能力が持てる effect は一つ（`effect create stock.movement` だけ）なので、「記録する」と「現在高を動かす」を一つの能力の二つの effect としては書けない。二つ目は能力として宣言し、effect-rule が「記録が成立したときに、どの能力を介して」を宣言する。
+
+**`stage in-transaction` は読み方である。** 効果-commit 境界の `RunEffect` は `after-commit` と `compensation` だけを扱い、`in-transaction` は**拒否する**（`which the transaction already covers`）。つまり `in-transaction` の規則は、**能力自身の実装が同じ取引の中で行う**ことを宣言するもので、製品が後から適用するものではない。このスライスの所有者の処理は、記録の行と現在高の更新を**同じ `pgx.Tx` の中**で行っている。片方だけが残ることは（トランザクションがロールバックするので）ない。
+
+**宣言が実際に読めることを確かめている。**
+
+```
+$ tei operations -workspace examples/stock-ledger -application stock_ledger
+  stock_ledger.create.stock.movement | effectRules= ["stock.movement.records_on_hand"] | binding= stock.movement.record
+
+$ tei integration-surface -workspace examples/stock-ledger
+  connections: [{"ruleId":"stock.movement.records_on_hand","stage":"in-transaction",
+                 "effectKind":"update","effectData":"stock.stock_item",
+                 "viaCapability":"stock.stock_item.apply_movement","onFailure":"reject",
+                 "delivery":{"destination":"not-derived", ...}}]
+```
+
+`internal/operations/stock_ledger_example_test.go` が、この2つの投影を固定する。
 
 **ルーチンの戻り値は符号付きの信号である。** `> 0` は新しい資源版、`0` は資源の競合、`-1` は業務の拒否、`-2` は入力の誤り。それ以外の負値は契約違反として実行エラーになる。**業務の拒否はすべて `-1`** にし、理由は拒否の側で運ぶ（実測: 3つの規則を `-1`/`-2`/`-3` に割り当てると、3つ目が「入力の誤り」と読まれて Provider が例外にした）。
 
@@ -39,18 +88,21 @@ go test -count=1 -v ./tools/reference-stock-movement-slice
 
 | 事例 | 期待（規則の意味から手で決めた） | 結果 |
 | --- | --- | --- |
-| 数量 30・基準日内 | 記録 | PASS |
-| 数量 0 | 拒否（`positive` は0を許さない）。**行が残らない** | PASS |
-| 数量 -5 | 拒否 | PASS |
-| 基準日より後の入出庫 | 拒否 | PASS |
-| 基準日と同じ日 | 記録 | PASS |
-| 基準日なし | 記録（日付の規則は判定しない） | PASS |
+| 数量 30・基準日内 | 記録。現在高 100→**130** | PASS |
+| 数量 0 | 拒否（`positive` は0を許さない）。**行も現在高も残らない** | PASS |
+| 数量 -5 | 拒否。現在高は 130 のまま | PASS |
+| 基準日より後の入出庫 | 拒否。現在高は 130 のまま | PASS |
+| 基準日と同じ日 | 記録。現在高 130→**145** | PASS |
+| 基準日なし | 記録（日付の規則は判定しない）。現在高 80→**85** | PASS |
+| 在庫を超える引出 | 拒否。現在高は 50 のまま。**記録も残らない** | PASS |
+| 在庫にないSKUの入出庫 | 拒否。**在庫行を作らない** | PASS |
 | 資源版 | 適用した3件だけを数える（`= 3`） | PASS |
-| 同じ要求の再送 | 再書込みせず `replayed`。行数不変 | PASS |
+| 同じ要求の再送 | 再書込みせず `replayed`。行数・現在高とも不変 | PASS |
 | 記録済みの照会 | 受領を返し、書込みなし | PASS |
 | 未記録の照会 | `not-recorded`（失敗ではない） | PASS |
 
-- **負例**: 所有者のルーチンの判定を弱めて（`quantity <= 0` → `quantity < -1000`）実行すると、数量0の事例が `business=recorded` になって **FAIL** する。数量 -5 の事例は行数不一致で FAIL する。**期待が実装の写しでないことを固定した。**
+- **負例**: 所有者のルーチンの判定を弱めて（`quantity <= 0` → `quantity < -1000`）実行すると、数量0の事例が `business=recorded` になって **FAIL** する。数量 -5 の事例は行数不一致で FAIL する。
+- **負例（現在高）**: 引出の符号を反転させて（`CASE WHEN 'in' THEN q ELSE -q END` → `q`）実行すると、在庫を超える引出が `business=recorded` になり、行数と資源版も **FAIL** する。**現在高の期待が実装の写しでないことを固定した。**
 - 記録された数量は、書込み側の報告ではなく**独立した別の読取り**（`quantity::text`）で照合する。
 
 ## 実行（CLI として）
@@ -75,7 +127,8 @@ TEI_STOCK_MOVEMENT_PG_DSN='...' ./sms -mode record -movement 201 -warehouse 1 \
 ## していないこと・確かめていないこと
 
 - **製品のCLI・Studio・Webからの書込みではない。** このスライスは `effectcommit.Runner` を直接呼ぶ参照ツールである。
-- **在庫の現在高を更新しない。** `stock_items.on_hand` を減らす／増やす処理は無い。入出庫を記録するだけである。現在高への反映は別の後続（`effect rule` の派生・補償）で扱う。
+- **在庫の現在高の更新は、所有者の処理が行う。** 製品CLI・Studioが `in-transaction` の effect rule を適用する経路は無い（`RunEffect` は `after-commit`／`compensation` だけを扱い、`in-transaction` は拒否する）。宣言は読め、投影もされるが、実行は能力の実装が同じ取引の中で行う——このスライスの所有者の処理がそうしている。
+- **派生と補償の両方ではない。** 現在の実装は「記録と現在高を同じ取引で書き、失敗すれば両方とも戻す」**原子的な更新**である。`after-commit` のように記録の後で別取引で現在高を動かす派生や、記録=":成功"だが現在高の更新が失敗したときの補償（取り消し記録）は実装していない。
 - **本番の権限・認可・耐久性を確かめていない。** 所有者のルーチンは固定フィクスチャで、配備先が設置・検証するもの。`Grant` の実値もこのスライスが渡す。
 - **並行実行を確かめていない。** 1接続・逐次のみ。
 - **`stock.movement.record` を製品のApplication Pattern（command）として接続していない。** 能力の宣言と実書込みの間に、製品の command 経路を置く作業が残っている。
