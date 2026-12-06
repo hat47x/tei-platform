@@ -587,7 +587,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"consumer-impact":            {"database", "deployment", "version"},
 	"data-linkage":               {"application", "out", "workspace"},
 	"database-compatibility":     {"application", "deployment"},
-	"database-reconcile":         {"actual", "database", "history", "provider"},
+	"database-reconcile":         {"actual", "database", "history", "observation", "provider"},
 	"dbcheck":                    {"dsn"},
 	"deployment-abort":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
 	"deployment-pause":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
