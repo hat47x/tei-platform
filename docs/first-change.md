@@ -235,6 +235,7 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 
 さらに[#5715](https://github.com/hat47x/tei-platform/pull/5715)・[#5719](https://github.com/hat47x/tei-platform/pull/5719)では、この試行の終了時に実PostgreSQLの受注3件（受注ID・顧客ID・受注日時・状態・金額）と明細5行（明細ID・受注ID・明細番号・品目・数量・単価）を、あらかじめ定めたSeedの値と独立SQLで照合した。**確認できたのは、検査対象の2表が終了時点でSeedと一致することだけ**である。途中の変更と復元、DB全体への副作用、実際の受注確定やCommit・Receiptを確かめたものではない。
 
+
 ## 6. CLIのコマンドだけで移行を適用する
 
 手順0では`desired-schema -format sql`の出力を`psql`へ流している。これは
@@ -248,7 +249,7 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 ```bash
 ./tei db-introspect -provider postgres -dsn "$TEI_VIEW_PG_DSN" \
   -out observed.json
-./tei plan-migration -workspace reference/workspace \
+./tei plan-migration -workspace "$TEI_FIRST_WORKSPACE" \
   -database sales_core -provider postgres \
   -actual observed.json -version 1 -plan-out plan.json
 ```
@@ -292,11 +293,12 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 `desired-schema`のSQLは初回作成の投影であり、適用の経路ではない。Sourceに
 宣言した移行の意図は`migration-fingerprint`と`database-reconcile`が読む。
 三つの経路が同じ差分区間を別々に計算している事実は残っており、一本化は
-未着手である（[CLI_FIRST_INTERFACE_DESIGN §13](plan/design/CLI_FIRST_INTERFACE_DESIGN.md)）。
+未着手である（[CLI_FIRST_INTERFACE_DESIGN §13](../plan/design/CLI_FIRST_INTERFACE_DESIGN.md)）。
 
 実測（2026-12-07、使い捨てPostgreSQL 17）: 空の観測から作った計画の19文を
 `migration-apply -apply`で実行し、`information_schema`を直接読んで
 `orders`・`order_lines`の2表14列が宣言どおりの型で作られたことを確認した。
+
 
 ## 初回利用者による完走の受入
 
@@ -308,5 +310,6 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 
 - 異なる属性集合を持つ**さらに別の**業務モデル。**列構成・主キー・Query入力が異なるモデルは通った**（`testdata/destination-order-change/alternate-model/`・`cmd/tei/destination_order_alternate_pg_case_test.go`・#5362）。
 - 行を落とすQueryや宣言のない束縛から、一意性の「成立」を証明すること。取得範囲が確認できない場合は、理由を残して`undecided`にする。
+
 
 
