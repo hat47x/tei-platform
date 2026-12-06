@@ -456,8 +456,19 @@ func (e ReferenceDataExecutor) checkValueDomains(request Request) error {
 	if err != nil {
 		return nil
 	}
+	return checkValueDomains(e.World, plan)
+}
+
+// checkValueDomains refuses an input whose value is outside the closed value
+// domain its attribute's type declares.
+//
+// It is a package function rather than a method so both executors answer the
+// same way: a value outside the declared domain is a business refusal, and
+// whether it is refused must not depend on which executor applied the change
+// (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+func checkValueDomains(world ir.World, plan applicationview.CommandPlan) error {
 	attributes := map[core.CanonicalID]semantic.Attribute{}
-	for _, namespace := range e.World.Semantics {
+	for _, namespace := range world.Semantics {
 		for _, data := range namespace.Data {
 			for _, attribute := range data.Attributes {
 				attributes[attribute.ID] = attribute
@@ -465,7 +476,7 @@ func (e ReferenceDataExecutor) checkValueDomains(request Request) error {
 		}
 	}
 	types := map[core.CanonicalID]semantic.Type{}
-	for _, namespace := range e.World.Semantics {
+	for _, namespace := range world.Semantics {
 		for _, typ := range namespace.Types {
 			types[typ.ID] = typ
 		}
