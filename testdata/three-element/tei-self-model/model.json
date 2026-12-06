@@ -2723,7 +2723,7 @@
     {
       "id": "generatedDataset",
       "name": "Generated dataset",
-      "description": "GeneratedDataset: ModelId, ModelFingerprint, RowsPerData, Rows, SkippedDataElements with reasons, a Summary, NotCovered and AuthorityLimits. The rows are candidates, not accepted business data.",
+      "description": "GeneratedDataset: ModelId, ModelFingerprint, RowsPerData, Rows, Flat, SkippedDataElements with reasons, a Summary, NotCovered and AuthorityLimits. The rows are candidates, not accepted business data. Flat is the same rows in the table shape a real source produces, so a developer can edit it and hand it back without transforming it.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -2750,6 +2750,12 @@
           "id": "rows",
           "name": "Rows",
           "type": "list"
+        },
+        {
+          "id": "flat",
+          "name": "Flat",
+          "type": "object",
+          "nullable": true
         },
         {
           "id": "skippedDataElements",
