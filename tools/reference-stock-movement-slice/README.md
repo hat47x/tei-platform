@@ -105,6 +105,52 @@ go test -count=1 -v ./tools/reference-stock-movement-slice
 - **負例（現在高）**: 引出の符号を反転させて（`CASE WHEN 'in' THEN q ELSE -q END` → `q`）実行すると、在庫を超える引出が `business=recorded` になり、行数と資源版も **FAIL** する。**現在高の期待が実装の写しでないことを固定した。**
 - 記録された数量は、書込み側の報告ではなく**独立した別の読取り**（`quantity::text`）で照合する。
 
+## 棚卸（stock count）も同じ形で書ける
+
+第2の書込み経路である。在庫台帳が宣言する `stock.stock_count.record` を、同じ effect-commit 境界へ通す。
+
+```tei
+capability stock.stock_count.record {
+    input count stock.stock_count
+    outcome recorded stock.stock_count
+    outcome refused stock.stock_count
+    effect create stock.stock_count
+}
+
+capability stock.stock_item.adjust_to_count {
+    input count stock.stock_count
+    outcome adjusted stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.stock_count.adjusts_on_hand {
+    on capability stock.stock_count.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.adjust_to_count
+    on-failure reject
+}
+```
+
+**記録と訂正を分けた理由。** 棚卸は「何を測ったか」を記録する行為である。実地数量が現在高と同じとは限らず、差異があれば現在高を実地に合わせるのは**棚卸の結果として後から決めること**である。だから記録する能力（`stock.stock_count.record`）と訂正する能力（`stock.stock_item.adjust_to_count`）を分け、effect rule が「記録が成立したときに、どの能力を介して訂正するか」を宣言する。
+
+**訂正は同じ取引の中で行われる。** effect rule が `in-transaction` を宣言しているので、記録だけして現在高を動かさない実装は宣言に反する。このスライスの所有者の処理は、棚卸の行の挿入と現在高の実地数量への更新を**同じ `pgx.Tx` の中**で行っている。棚卸を記録すれば現在高は実地に揃い、拒否されれば両方とも残らない。
+
+**実測（実PostgreSQL 17.12・使い捨てDB）:**
+
+| 事例 | 期待（規則の意味から手で決めた） | 結果 |
+| --- | --- | --- |
+| 数量97の棚卸 | 記録。**現在高は 100→97 に訂正される** | PASS |
+| 数量0の棚卸 | 記録（**空の棚も事実である**）。現在高は 97→**0** に訂正される | PASS |
+| 数量-3の棚卸 | 拒否（負の数は測定ではない）。**行も現在高も残らない** | PASS |
+| 在庫にないSKUの棚卸 | 拒否。**行を作らない** | PASS |
+| 同じ棚卸の再送 | 再書込みせず `replayed`。行数不変 | PASS |
+
+- **負例（判定）**: ルーチンの判定を弱めて（`v_counted < 0` → `v_counted <= 0`）実行すると、数量0の棚卸が `business=refused` になり **FAIL** する。
+- **負例（訂正）**: 現在高の訂正を省いて実行すると、`after recording the count the on hand of 1/SKU-A is 100, want 97` で **FAIL** する。**宣言（in-transaction の訂正）と実装が一致していることを、独立した読み取りで固定した。**
+- **実装で踏んだ契約**: 所有者のルーチンは `search_path` を `pg_catalog, pg_temp` に固定するため、**同じスキーマ内の関数を呼ぶときもスキーマ名で修飾しなければならない**。修飾せずに呼ぶと `function apply_stock_count(...) does not exist` で実行エラーになった（実測）。この固定は境界の契約そのものであり、修飾するのが正しい。
+
 ## 宣言と実書込みは同じ能力を指している（縦断）
 
 スライスが呼ぶ能力は、在庫台帳が宣言する能力と**名前も effect も**同じでなければならない。ずれても他の試験は通ってしまう（どれも Workspace を読まないため）ので、`capability_contract_test.go` が読む。
