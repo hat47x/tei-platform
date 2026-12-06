@@ -61,6 +61,7 @@ var acceptedCommands = []string{
 	"knowledge-review-disclose",
 	"knowledge-review-handoff",
 	"knowledge-review-plan",
+	"migration-apply",
 	"migration-fingerprint",
 	"model",
 	"normalize-postgres-plan",
@@ -93,6 +94,7 @@ var acceptedCommands = []string{
 	"three-element",
 	"trace",
 	"type-storage",
+	"target",
 	"validate",
 	"version",
 	"view",
@@ -382,6 +384,17 @@ func helpText(fs *flag.FlagSet, command string) string {
 				return out.String()
 			}
 			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
+			return out.String()
+		}
+		if command == "target" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose after it
+			// states what the command does not do, because a generation that
+			// wrote files could be mistaken for a deployed application or an
+			// accepted meaning.
+			var args targetCLIArgs
+			writeFlagHelp(&out, targetFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
 			return out.String()
 		}
 		if command == "external-utilization" {
