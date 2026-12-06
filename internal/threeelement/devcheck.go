@@ -1,0 +1,208 @@
+package threeelement
+
+import (
+	"fmt"
+)
+
+// Developer check: one report that runs the development-support cycle on one model.
+//
+// #4134's cycle is: the model states obligations, a candidate dataset is produced,
+// that dataset is judged against the obligations a row can settle, and the model is
+// diagnosed. Each step exists as its own projection, so a developer who wants the
+// whole picture had to run four commands and read four documents. This runs all of
+// them and states, once, what each step found and what none of them can judge.
+//
+// What it must not be read as: a verdict that the model is correct. The check is a
+// gate a team can run repeatedly; it does not accept the model's meaning, it does
+// not run a real test, and its row verdict on its own generated set is vacuous.
+//
+// The one thing this changes in substance: `check-rows` on a generated set is
+// vacuous for uniqueness, so this report says that step proved nothing rather than
+// counting it as a pass. A gate that silently counted a vacuous step as green would
+// be worse than no gate.
+
+// DevCheckStep is the closed vocabulary of the steps the check runs.
+const (
+	// DevCheckStepValidate: structural validation.
+	DevCheckStepValidate = "validate"
+	// DevCheckStepDiagnose: each finding with the field to look at.
+	DevCheckStepDiagnose = "diagnose"
+	// DevCheckStepObligations: the checks the model states.
+	DevCheckStepObligations = "obligations"
+	// DevCheckStepTestData: candidate rows produced from the declared types.
+	DevCheckStepTestData = "test-data"
+	// DevCheckStepCheckRows: the candidate rows judged against key obligations.
+	DevCheckStepCheckRows = "check-rows"
+)
+
+var devCheckStepList = []string{
+	DevCheckStepValidate, DevCheckStepDiagnose, DevCheckStepObligations,
+	DevCheckStepTestData, DevCheckStepCheckRows,
+}
+
+// DevCheckSteps returns the closed set of steps.
+func DevCheckSteps() []string {
+	return append([]string(nil), devCheckStepList...)
+}
+
+// DevCheckStepResult is one step's outcome.
+type DevCheckStepResult struct {
+	Step string `json:"step"` // one of DevCheckSteps()
+	// OK says the step itself completed. It is NOT a verdict about the model: a
+	// diagnose step with findings still reports OK=true, because the step ran.
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	// ProvesNothing is true when the step completed but established nothing. The
+	// row check on a generated set is the case that matters: its uniqueness verdict
+	// is vacuous because the generator made the keys distinct.
+	ProvesNothing bool `json:"provesNothing"`
+}
+
+// DevCheckReport is the whole cycle's outcome for one model.
+type DevCheckReport struct {
+	SchemaVersion    string               `json:"schemaVersion"`
+	ModelID          string               `json:"modelId"`
+	ModelFingerprint string               `json:"modelFingerprint"`
+	RowsPerData      int                  `json:"rowsPerData"`
+	Steps            []DevCheckStepResult `json:"steps"`
+	// ErrorFindings is the number of error diagnostics, so a gate can branch on it
+	// without reading the diagnose document.
+	ErrorFindings int `json:"errorFindings"`
+	// BlockedObligations is the number of obligations the model states but cannot
+	// settle. A nonzero count is not a structural defect; it is a declaration that
+	// needs data.
+	BlockedObligations int `json:"blockedObligations"`
+	// RowViolations is the number of key obligations the candidate set violates.
+	// Together with ProvesNothing it tells a reader whether that number means
+	// anything.
+	RowViolations int `json:"rowViolations"`
+	// Clean is true when no step found an error and no row violated a key. It does
+	// NOT mean the model is accepted; NotCovered and AuthorityLimits say what is
+	// outside the check.
+	Clean           bool     `json:"clean"`
+	NotCovered      []string `json:"notCovered"`
+	AuthorityLimits []string `json:"authorityLimits"`
+}
+
+// Dev check schema version, distinct from the model's own version.
+const devCheckSchemaVersion = "tei.three-element.dev-check/v0"
+
+// What one run of the cycle does not establish. They are values, not prose.
+const (
+	// DevCheckNotCoveredMeaning: a clean run does not mean the model is right.
+	DevCheckNotCoveredMeaning = "model-meaning"
+	// DevCheckNotCoveredTestExecution: nothing here runs the tests the obligations
+	// describe.
+	DevCheckNotCoveredTestExecution = "test-execution"
+	// DevCheckNotCoveredRuntime: no database or provider is read.
+	DevCheckNotCoveredRuntime = "runtime-state"
+	// DevCheckNotCoveredRowEvidence: the row verdict is about generated candidates,
+	// not about data a developer supplied.
+	DevCheckNotCoveredRowEvidence = "row-evidence-from-real-data"
+	// DevCheckNotCoveredNonKeyObligations: the obligations a row cannot settle.
+	DevCheckNotCoveredNonKeyObligations = "declaration-obligations"
+)
+
+// DevCheckNotCoveredValues returns the closed list of what one run does not judge.
+func DevCheckNotCoveredValues() []string {
+	return []string{
+		DevCheckNotCoveredMeaning, DevCheckNotCoveredTestExecution, DevCheckNotCoveredRuntime,
+		DevCheckNotCoveredRowEvidence, DevCheckNotCoveredNonKeyObligations,
+	}
+}
+
+// RunDevCheck runs the development-support cycle on one model.
+//
+// rowsPerData must be positive: the caller decides how many candidates to make.
+func RunDevCheck(model ThreeElementModel, rowsPerData int) (DevCheckReport, error) {
+	if rowsPerData <= 0 {
+		return DevCheckReport{}, fmt.Errorf("dev check needs a positive row count, got %d", rowsPerData)
+	}
+
+	out := DevCheckReport{
+		SchemaVersion:    devCheckSchemaVersion,
+		ModelID:          model.ModelID,
+		ModelFingerprint: ModelFingerprint(model),
+		RowsPerData:      rowsPerData,
+		Steps:            []DevCheckStepResult{},
+		NotCovered:       DevCheckNotCoveredValues(),
+		AuthorityLimits: []string{
+			"a-clean-run-does-not-mean-the-model-is-accepted",
+			"the-row-check-runs-on-generated-candidates-so-its-uniqueness-verdict-is-vacuous",
+			"the-obligations-a-row-cannot-settle-are-not-judged-here",
+			"this-is-a-gate-a-team-runs-repeatedly-not-a-verdict",
+		},
+	}
+
+	// 1. validate
+	validation := ValidateModel(model)
+	out.ErrorFindings = validation.ErrorCount
+	detail := fmt.Sprintf("errorCount %d, warningCount %d",
+		validation.ErrorCount, validation.WarningCount)
+	ok := validation.OK
+	// A validation step "failed" only when it reports errors; a warning is a finding,
+	// not a failure of the step.
+	out.Steps = append(out.Steps, DevCheckStepResult{
+		Step: DevCheckStepValidate, OK: ok, Detail: detail,
+	})
+
+	// 2. diagnose
+	diagnosis := DiagnoseModel(model)
+	out.Steps = append(out.Steps, DevCheckStepResult{
+		Step:   DevCheckStepDiagnose,
+		OK:     true,
+		Detail: fmt.Sprintf("%d finding(s)", len(diagnosis.Diagnoses)),
+	})
+
+	// 3. obligations
+	obligations := DiscoverObligations(model)
+	for _, obligation := range obligations.Obligations {
+		if obligation.Status == ObligationBlocked {
+			out.BlockedObligations++
+		}
+	}
+	out.Steps = append(out.Steps, DevCheckStepResult{
+		Step: DevCheckStepObligations, OK: true,
+		Detail: fmt.Sprintf("%d obligation(s), %d blocked",
+			len(obligations.Obligations), out.BlockedObligations),
+	})
+
+	// 4. test-data
+	dataset, err := GenerateTestData(model, rowsPerData)
+	if err != nil {
+		return DevCheckReport{}, fmt.Errorf("test-data step: %w", err)
+	}
+	out.Steps = append(out.Steps, DevCheckStepResult{
+		Step:   DevCheckStepTestData,
+		OK:     true,
+		Detail: fmt.Sprintf("%d row(s), %d value(s)", len(dataset.Rows), dataset.Summary.Values),
+	})
+
+	// 5. check-rows
+	rows := CheckRows(model, dataset)
+	out.RowViolations = rows.Violated
+	// The step ran; whether it established anything is a different field. On a
+	// generated set its uniqueness verdict is vacuous, and this report says so.
+	vacuous := rows.GeneratorOutput
+	out.Steps = append(out.Steps, DevCheckStepResult{
+		Step: DevCheckStepCheckRows, OK: true,
+		Detail: fmt.Sprintf("%d satisfied, %d violated, %d not evaluable",
+			rows.Satisfied, rows.Violated, rows.NotEvaluable),
+		ProvesNothing: vacuous,
+	})
+
+	// The cycle is clean when validation found no error and no candidate violated a
+	// key. A blocked obligation is a declaration that needs data, not a defect, so it
+	// does not clear the flag; it is counted separately for a gate that wants it.
+	out.Clean = validation.ErrorCount == 0 && rows.Violated == 0
+
+	// A vacuous step cannot make the run clean-by-row-evidence. Say so in the limits
+	// when it happened, so a reader of the flag learns why.
+	if vacuous {
+		out.AuthorityLimits = append(out.AuthorityLimits,
+			"the-row-step-proved-nothing-about-uniqueness-so-clean-rests-on-validation-alone")
+	}
+
+	// Deterministic order: the steps are appended in cycle order, which is stable.
+	return out, nil
+}
