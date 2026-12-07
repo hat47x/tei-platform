@@ -235,14 +235,27 @@ func TestHarnessForRunNormalisesLikeBuildHarness(t *testing.T) {
 		Harness: dispatch.HarnessConfig{DefaultHarness: ""},
 	}
 
-	if got := harnessForRun(cfg, "step"); got != "step-code" {
-		t.Fatalf("harnessForRun(step) = %q, want the step-code adapter's name", got)
+	// The resolver and buildHarness share ONE target selection: an override
+	// passes through verbatim (the runner's switch is case-sensitive on
+	// purpose), so "step" reports as "step" -- the same string the switch
+	// receives -- and an unknown value is echoed for the runner to reject.
+	if got := harnessForRun(cfg, "step"); got != "step" {
+		t.Fatalf("harnessForRun(step) = %q, want the verbatim override (buildHarness's contract)", got)
 	}
+	if got := harnessForRun(cfg, "mystery"); got != "mystery" {
+		t.Fatalf("harnessForRun(mystery) = %q, want the raw value back", got)
+	}
+	// An empty override falls back to the configured default, then to DSH --
+	// never to the model's own harness.
 	if got := harnessForRun(cfg, ""); got != "dsh" {
 		t.Fatalf("harnessForRun(empty) = %q, want dsh (buildHarness's fallback)", got)
 	}
-	// An unknown override is echoed so the runner's own rejection is visible.
-	if got := harnessForRun(cfg, "mystery"); got != "mystery" {
-		t.Fatalf("harnessForRun(mystery) = %q, want the raw value back", got)
+	withDefault := dispatch.Config{
+		Schema:  dispatch.Schema,
+		Models:  []dispatch.Model{*model},
+		Harness: dispatch.HarnessConfig{DefaultHarness: "step-code"},
+	}
+	if got := harnessForRun(withDefault, ""); got != "step-code" {
+		t.Fatalf("harnessForRun(default step-code) = %q, want step-code", got)
 	}
 }
