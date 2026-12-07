@@ -913,6 +913,10 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **2文目（`; DELETE ...` 等）は実DBで観測できない。** 合成試験は `head + "; DELETE FROM public.order_lines"` を partial の例に挙げるが、実DBで流すと PostgreSQL ドライバが複文を受け付けず `VIEW_EXECUTION_FAILED` になる（実測）。**形状の判定に到達する前に実行が止まる**ため、「形が partial と判定される」ことを実DBの行で観測できない。破壊的な `DELETE` を使わない `; SELECT 1` でも同じ結果だった——拒否は文の内容ではなく複文であること自体による。この理由は**合成試験でしか確かめられない**ままである。
 
+**SQL が別の表を読む分岐は到達する（実測）。** `cmd/tei/table_mismatch_partial_real_db_test.go` が確かめる。`FROM public.order_lines` を `FROM public.order_lines_archive` に変え、mapping は `public.order_lines` のままにすると、読み取りは **partial** になり理由も `is stored in` を名指す。**ただし実行が成功していることが条件である**——アーカイブ表が無いと `VIEW_EXECUTION_FAILED` で実行段階に止まり、coverage に到達しない（実測）。同じ列を持つ表を作ってから走らせると到達する。
+
+**これは realization の不在・重複とは違う結果である。** 不在は実行で止まり、重複はロードで止まる。**この分岐だけが coverage に到達する**——realization が存在し、実行も成功し得るためである。前ラウンドで「到達する可能性がある」と書いた予想は、実測で当たりだった。
+
 SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
 
 ### 15.6 変換時の拒否を維持するか
@@ -1397,10 +1401,26 @@ Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読
 **CI への登録**：`tei-postgres-unrun-suites-ci.yml` の4か所（`paths:`・整形・実行・
 `required=`）へ足した。
 
+**`partial` のときの ∃ を、残る4型でも実DBの行から確かめた（2026年12月7日）**：
+`number` と `presence` に続き、`day`・`text`・`truth`・`any` の ∃ の宣言が
+`partial` の読みで同じ答えを返すことを、実DBの行で確かめる試験が `cmd/tei` に揃った。
+
+| 型 | 試験 |
+| --- | --- |
+| `day` | `TestDayExistentialDualsDecidePartialReadsFromPostgres`（`day_existential_partial_real_db_test.go`） |
+| `text` | `TestTextExistentialDualsDecidePartialReadsFromPostgres`（`text_existential_partial_real_db_test.go`） |
+| `truth` | `TestTruthExistentialDualsDecidePartialReadsFromPostgres`（`truth_existential_partial_real_db_test.go`） |
+| `any` | `TestAnyExistentialDualsDecidePartialReadsFromPostgres`（`any_existential_partial_real_db_test.go`） |
+
+どれも同じ作り方である——**`covers` 宣言を外した Workspace** で、同じQueryに同じ行を
+読ませ、coverage が `partial` に下がることを確認してから、証人が読めた問いは
+成立に決まること、証人が読めなかった問いは `relation-partially-read` の理由つきで
+判定不能になることを、Seedから手で決めた期待と照合する。
+
+**これで「量化の束の完成」に伴う ∃ の partial 経路が、6型すべてで実DBの行に
+固定された。**
+
 **確かめていないこと**：
-- **`partial` のときの ∃ は、`number` と `presence` の六つだけで確かめている。** 残る4型
-  （`day`・`text`・`truth`・`any`）の ∃ の宣言が `partial` で同じ答えを
-  返すことは、同じ評価経路を通るので同じはずだが、**実DBの行で確かめていない**。
 - `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
 - 量化の項以外の初期ターゲット（形式検証の規則グラフ検査）は未着手である。
   （`required-if` の物理強制は既に実装済みである——

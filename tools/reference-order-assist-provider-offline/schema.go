@@ -100,6 +100,17 @@ CREATE TABLE oapo.delegation (
   valid_from date NOT NULL,
   valid_to date NOT NULL CHECK (valid_to >= valid_from),
   CHECK (delegator <> delegate),
+  -- A delegation may cap the amount the delegate may decide on. NULL means
+  -- no cap. The cap is a business rule the delegate inherits; it can never
+  -- exceed what the delegator's role could itself decide.
+  amount_cap_minor bigint,
+  -- A delegation may be scoped to a single case. NULL means the delegation
+  -- covers every case the role could act on. A scoped delegation does not
+  -- travel to another case, whoever asks for it. The case existence is
+  -- checked when the delegation is granted; no foreign key here, because the
+  -- case table is created after this one and the grant already refuses an
+  -- unknown case.
+  case_scope text,
   revoked_at timestamptz,
   revoked_by text,
   revoked_basis text,

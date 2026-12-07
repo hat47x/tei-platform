@@ -162,6 +162,15 @@ var (
 	// ErrDelegationRevoked is a refused revocation of an already-revoked or
 	// absent delegation.
 	ErrDelegationRevoked = errors.New("delegation is not current")
+	// ErrDelegationOverCap: the amount the delegate is deciding on exceeds the
+	// delegation's amount cap. A Host Grant does not lift it. The cap is part
+	// of the delegation itself, and the delegate inherits the cap, not the
+	// delegator's whole authority.
+	ErrDelegationOverCap = errors.New("the decided amount exceeds the delegation's amount cap")
+	// ErrDelegationOutOfScope: the delegation is scoped to a different case.
+	// A case-scoped delegation does not travel, and a Host Grant does not move
+	// it. 対象すり替えを拒否する。
+	ErrDelegationOutOfScope = errors.New("the delegation is scoped to a different case")
 )
 
 // InstallPolicy stores a policy version; active makes it the one new cases use.
@@ -190,7 +199,12 @@ func (s *Server) AddPrincipal(ctx context.Context, id, role string) error {
 	return err
 }
 
-// AddDelegation lets delegate act for delegator's role between two business dates.
+// AddDelegation lets delegate act for delegator's role between two business
+// dates. amountCapMinor caps the amount the delegate may decide on; 0 means
+// no cap. caseScope scopes the delegation to a single case; empty means the
+// delegation covers every case the role could act on. The cap and the scope
+// are part of the delegation: the delegate inherits the constraint, never the
+// delegator's whole authority. A Host Grant does not lift either.
 //
 // The grant is refused when it would violate the governance rules this
 // reference is responsible for enforcing:
@@ -203,7 +217,7 @@ func (s *Server) AddPrincipal(ctx context.Context, id, role string) error {
 // Refusals are recorded as events in their own transaction, so an operator can
 // see who tried to grant what and why it did not happen. The grant itself and
 // its event commit atomically; a refusal records that nothing was granted.
-func (s *Server) AddDelegation(ctx context.Context, delegator, delegate, role, from, to string) error {
+func (s *Server) AddDelegation(ctx context.Context, delegator, delegate, role, from, to string, amountCapMinor int64, caseScope string) error {
 	refuse := func(reason string, err error) error {
 		recordErr := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 			_, err := recordEvent(ctx, tx, "delegation-refused", "", "", map[string]any{
@@ -244,13 +258,22 @@ func (s *Server) AddDelegation(ctx context.Context, delegator, delegate, role, f
 		} else if !errors.Is(chainErr, pgx.ErrNoRows) {
 			return chainErr
 		}
+		if caseScope != "" {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oapo.approval_case WHERE case_id=$1)`, caseScope).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return refuse("case-scope", fmt.Errorf("%w: the scoped case %q does not exist", ErrDelegationOutOfScope, caseScope))
+			}
+		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO oapo.delegation(delegator, delegate, role, valid_from, valid_to) VALUES ($1,$2,$3,$4,$5)`,
-			delegator, delegate, role, from, to); err != nil {
+			`INSERT INTO oapo.delegation(delegator, delegate, role, valid_from, valid_to, amount_cap_minor, case_scope) VALUES ($1,$2,$3,$4,$5,NULLIF($6,0),NULLIF($7,''))`,
+			delegator, delegate, role, from, to, amountCapMinor, caseScope); err != nil {
 			return err
 		}
 		_, err := recordEvent(ctx, tx, "delegation-granted", "", "", map[string]any{
-			"delegator": delegator, "delegate": delegate, "role": role, "validFrom": from, "validTo": to,
+			"delegator": delegator, "delegate": delegate, "role": role, "validFrom": from, "validTo": to, "amountCapMinor": amountCapMinor, "caseScope": caseScope,
 		})
 		return err
 	})
@@ -473,9 +496,11 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		var inTerm, anyDelegation bool
 		var who string
 		var id int64
-		err := tx.QueryRow(ctx, `SELECT delegation_id, delegator, $3::date BETWEEN valid_from AND valid_to FROM oapo.delegation
+		var cap *int64
+		var scope *string
+		err := tx.QueryRow(ctx, `SELECT delegation_id, delegator, $3::date BETWEEN valid_from AND valid_to, amount_cap_minor, case_scope FROM oapo.delegation
 			WHERE delegate=$1 AND role=$2 AND revoked_at IS NULL ORDER BY ($3::date BETWEEN valid_from AND valid_to) DESC, delegation_id LIMIT 1`,
-			d.Actor, stage.Role, bizDate).Scan(&id, &who, &inTerm)
+			d.Actor, stage.Role, bizDate).Scan(&id, &who, &inTerm, &cap, &scope)
 		if err == nil {
 			anyDelegation = true
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -486,6 +511,24 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		}
 		if !inTerm {
 			return refuse(ErrDelegationOutOfTerm, map[string]any{"businessDate": bizDate, "delegationId": id, "delegator": who})
+		}
+		// The case scope is part of the delegation. A scoped delegation does
+		// not travel to another case, whoever asks for it.
+		if scope != nil && *scope != d.CaseID {
+			return refuse(ErrDelegationOutOfScope, map[string]any{"caseScope": *scope, "requestedCase": d.CaseID, "delegationId": id, "delegator": who})
+		}
+		// The amount cap is part of the delegation. It is checked only when the
+		// decision is an approval; a sendback or a reject decides nothing about
+		// money, so the cap does not bound it.
+		if d.Decision == "approve" && cap != nil {
+			var net int64
+			if err := tx.QueryRow(ctx, `SELECT coalesce((revalidation->'judgment'->'result'->>'netMinor')::bigint, 0) FROM oapo.quote WHERE quote_id=$1`,
+				c.QuoteID).Scan(&net); err != nil {
+				return err
+			}
+			if net > *cap {
+				return refuse(ErrDelegationOverCap, map[string]any{"netMinor": net, "amountCapMinor": *cap, "delegationId": id, "delegator": who})
+			}
 		}
 		onBehalf, delegationID = &who, &id
 	}

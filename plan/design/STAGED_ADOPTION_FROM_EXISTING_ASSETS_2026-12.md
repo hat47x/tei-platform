@@ -1,6 +1,6 @@
 # 既存資産からTEIモデルを作り、段階的に移行する機構（設計・初回切片）
 
-- **状態**：初回切片を実装。`internal/adoption` と `tei adoption-plan` が動く。外部Evidenceの添付もCLIから読める（`-aspect external-evidence -candidate-set`、合成の手書き候補集合で確かめただけ）。Owner意味受理・実DB接続・Source書込み・移行適用は**未実装**。
+- **状態**：初回切片を実装。`internal/adoption` と `tei adoption-plan` が動く。外部Evidenceの添付もCLIから読める（`-aspect external-evidence -candidate-set`、各行が照合の根拠を名指す）。計画と同じ観測からモデル候補を1つの報告に並べる面もある（`-aspect model-candidate`、§5.6）。保存済みsnapshotからモデル候補を作る入口もある（`tei db-introspect -observed`、§5.5）。Owner意味受理・Source書込み・移行適用は**未実装**。
 - **対応課題**：[#6584](https://github.com/hat47x/tei-platform/issues/6584)（移行5段階の進行条件）、[#5877](https://github.com/hat47x/tei-platform/issues/5877)（移行の完了判定）、[#4125](https://github.com/hat47x/tei-platform/issues/4125)（Expand/Backfill/Validate/Cutover/Contract）、[#3394](https://github.com/hat47x/tei-platform/issues/3394)（外部Evidence→候補→三要素レビュー）。
 - **実装**：[`internal/adoption/`](../../internal/adoption/)、[`cmd/tei/cli_adoption_plan.go`](../../cmd/tei/cli_adoption_plan.go)。
 - **再利用した既存機構**：`internal/database/physical`（観測スナップショット）、`internal/database/persistence.Mapping`（受容済みの物理対応）、`internal/database/schematosemantic.Project`（物理→意味の候補投影）、`internal/ir.World`（受容済みモデル）、`internal/workspace.Load`。**新しい正本・第二Registry・Gate Engineは作らない。**
@@ -57,6 +57,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
 | `unexplained` | `verify` | この観測だけでは段階を決められない |
 
+**段階の行は、投影自身の診断も運ぶ**（`candidateDiagnostics`）。計画が観測ごとに走らせる投影が表ごとに報告した診断コード（`no-candidate-key`、`dangling-foreign-key`など）を、表の行にそのまま載せる。**診断は候補についての事実であって、段階や関門についての発見ではない**。段階と関門は診断なしに決まり、診断は読み手に「投影自身が名指せなかったこと」を知らせるだけである。Relationの行は運ばない（Relationの候補は投影されたDataではなく物理的な外部キーだから）。
+
 ### 2.3 既存システムが複数DBにまたがるとき（`-aspect overview`）
 
 既存システムは1つのDBに収まらないことが多い。1つずつ報告すると「このDBはどこまで進んだか」は答えられても「システム全体でどこまで進んだか」を答えられず、呼び出し側は全部見たかどうかも分からない。
@@ -79,6 +81,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `author` | Owner の決定なしに宣言を書ける | 書く権限、書いた内容が正しいこと |
 | `ask-owner` | 意味についての決定が次に要る。再読取では閉じられない | Owner が決定したこと |
 | `none` | この対象に残る採用作業は無い | 対象が正しい・試験済み・移行済みであること |
+
+**再読取の輪は、戻り先まで名指す。** `next-actions`が`author`／`observe`の宛先として名指す`tei db-introspect`は、呼び出し可能だが以前は空中で終わっていた。この計画が読むのは保存済みsnapshotなので、新鮮な読取は**その出力を`tei adoption-plan -observed <snapshot>`へ戻して初めて輪が閉じる**。`owner[].carries`が戻り先を述べ、`owner[].arguments`が`-observed`を読み先つきで運ぶ（呼び出し側は鎖を自分で導出し直さないでよい）。`ask-owner`の宛先にはこの輪を名指さない。再読取では業務キーは決まらないからである。
 
 **`ask-owner` になるのは `accepted-business-key` だけ**である（他の関門は宣言を書けば閉じる）。`verify`（配置できなかった）は `none` ではなく **`observe`** とする — 次段階も関門も持たないが、それは「残作業が無い」ではなく「この観測では決められない」だからである。この区別を間違えると、決められなかった対象を完了として報告してしまう（実装時にこの誤りを試験が検出した）。
 
@@ -122,7 +126,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | --- | --- | --- | --- |
 | `author-candidate-key` | `tei knowledge-data-design-candidate-review`（`business-identity`） | 業務キーが構造的候補のままの受容済みDataと、候補になり得る物理制約 | その候補が業務キーであるという決定 |
 | `model-table` | `tei adoption-plan -aspect model-candidate`（計画自身の候補報告。同じsnapshotから状態と候補を並べる）＋`tei db-introspect -observed <snapshot> -semantic-source`（同じ候補をSourceの言語で描画）＋`tei knowledge-data-design-candidate-review`（`business-identity`）＋`tei three-element rea-intake` | **未採用表の投影候補**（観測したカタログの投影。状態と並べて読む）+ 同じ候補のSource形式の描画 + 業務キーの決定をする面 + 外部根拠がある場合の受領 | 投影の受理。候補は根拠であって決定ではない。描画は著述ではない |
-| `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実 | どちらが正しいかの決定 |
+| `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実。**再読取の出力は`tei adoption-plan -observed`へ戻す**（この計画が読むのは保存済みsnapshotなので、戻して初めて輪が閉じる） | どちらが正しいかの決定 |
 | `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
 | `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |

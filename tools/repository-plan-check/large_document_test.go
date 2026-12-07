@@ -21,11 +21,15 @@ var largeDocumentAllowlist = []string{
 	// Its entry was removed here in the same change, as the deferral required.
 	// Design and plan documents whose sections are still being appended to.
 	`plan/design/ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md`,
-	"plan/workstreams/PRODUCT_COMPLETION_PLAN.md",
+	// PRODUCT_COMPLETION_PLAN was split on 2026-12-07: three heavy sections
+	// (80/99/82 KB) moved to their own files, leaving 209 KB here. Its entry
+	// was removed in the same change.
 	"plan/workstreams/TEI_DOGFOODING_CLI_SELF_DESIGN_2026-11.md",
 	"plan/research/TECH_RESEARCH_INTEGRATION_2026-10.md",
 	`plan/design/ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_2026-11.md`,
-	`plan/design/ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11.md`,
+	// ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11 was split on 2026-12-07: §15 (the
+	// 2026-11-13 cross-cutting integration, 165 KB) moved to its own file,
+	// leaving 161 KB here. Its entry was removed in the same change.
 	`plan/design/TECH_VALIDATION_SAMPLES_2026-10.md`,
 }
 

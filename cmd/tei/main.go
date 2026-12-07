@@ -433,17 +433,26 @@ func main() {
 	// run-plan reads its own grammar values from these; -input is repeatable.
 	var runPlanInputPairs pathList
 	fs.Var(&runPlanInputPairs, "input", "run-plan: name=value for one declared key; repeatable")
+	var runPlanOperationPairs pathList
+	fs.Var(&runPlanOperationPairs, "operation-input", "run-plan: with -execute, name=value for one operation input (the capability's input names); repeatable")
 	runPlanID := fs.String("run-plan", "", "run-plan: the declared plan ID, or its short name")
 	runPlanBusinessDate := fs.String("business-date", "", "run-plan: derive the key values from this business date (YYYY-MM-DD) instead of -input")
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
 	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
+	runPlanExecute := fs.Bool("execute", false, "run-plan: with -run-log and -application, run the plan through the command boundary after the preflight says it is runnable")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
 	dbIntrospectSemanticFlag := fs.Bool("semantic", false, "db-introspect: project physical schema to semantic candidates (not accepted meaning)")
 	dbIntrospectSourceFlag := fs.Bool("semantic-source", false, "db-introspect: render the semantic projection as Workspace source text that `tei validate` can load (implies -semantic)")
+	// db-introspect writes the snapshot plan-migration reads as -actual. Without
+	// a path it exists only on stdout, so the shell that redirects it decides
+	// the encoding: on Windows, PowerShell's ">" writes UTF-16LE and
+	// plan-migration refuses it. The flag lets the producer control the bytes
+	// it hands to the consumer, the same reason plan-migration has -plan-out.
+	dbIntrospectOutPath := fs.String("snapshot-out", "", "db-introspect: write the observed snapshot here instead of stdout")
 	grantsOut := fs.String("grants-out", "", "grants: write the grants document here instead of stdout")
 	grantCapability := fs.String("grant-capability", "", "issue-grant: the capability the grant is issued to")
 	grantKind := fs.String("grant-kind", "filesystem", "issue-grant: permission kind")
@@ -707,7 +716,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn, or -observed with a saved schema snapshot, and accepts no positional arguments")
 			os.Exit(2)
 		}
-		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout,
+		if err := runDBIntrospectTo(context.Background(), *providerName, *dbCheckDSNFlag, *dbIntrospectOutPath, *databaseID,
 			*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -1081,17 +1090,20 @@ func main() {
 	// would answer `unsupported command run-plan`.
 	if command == "run-plan" {
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:     *workspacePath,
-			Plan:          *runPlanID,
-			Inputs:        runPlanInputPairs,
-			Periods:       *periodStates,
-			PeriodFile:    *periodStatePath,
-			RunLogPath:    *runPlanLogPath,
-			BusinessDate:  *runPlanBusinessDate,
-			TimeZone:      *runPlanTimeZone,
-			Holidays:      *runPlanHolidays,
-			OutputDSN:     *runPlanOutputDSN,
-			LifecyclePath: *runPlanLifecyclePath,
+			Workspace:       *workspacePath,
+			Plan:            *runPlanID,
+			Inputs:          runPlanInputPairs,
+			Periods:         *periodStates,
+			PeriodFile:      *periodStatePath,
+			RunLogPath:      *runPlanLogPath,
+			BusinessDate:    *runPlanBusinessDate,
+			TimeZone:        *runPlanTimeZone,
+			Holidays:        *runPlanHolidays,
+			OutputDSN:       *runPlanOutputDSN,
+			LifecyclePath:   *runPlanLifecyclePath,
+			Execute:         *runPlanExecute,
+			OperationInputs: runPlanOperationPairs,
+			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1412,17 +1424,20 @@ func main() {
 		// Dispatched earlier, before the shared result-envelope branch: its
 		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:     *workspacePath,
-			Plan:          *runPlanID,
-			Inputs:        runPlanInputPairs,
-			Periods:       *periodStates,
-			PeriodFile:    *periodStatePath,
-			RunLogPath:    *runPlanLogPath,
-			BusinessDate:  *runPlanBusinessDate,
-			TimeZone:      *runPlanTimeZone,
-			Holidays:      *runPlanHolidays,
-			OutputDSN:     *runPlanOutputDSN,
-			LifecyclePath: *runPlanLifecyclePath,
+			Workspace:       *workspacePath,
+			Plan:            *runPlanID,
+			Inputs:          runPlanInputPairs,
+			Periods:         *periodStates,
+			PeriodFile:      *periodStatePath,
+			RunLogPath:      *runPlanLogPath,
+			BusinessDate:    *runPlanBusinessDate,
+			TimeZone:        *runPlanTimeZone,
+			Holidays:        *runPlanHolidays,
+			OutputDSN:       *runPlanOutputDSN,
+			LifecyclePath:   *runPlanLifecyclePath,
+			Execute:         *runPlanExecute,
+			OperationInputs: runPlanOperationPairs,
+			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

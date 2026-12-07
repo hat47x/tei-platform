@@ -39,6 +39,29 @@ type StepResult struct {
 	// reprocessing", and repeating a write that may have landed makes a
 	// duplicate.
 	EffectUnknown bool `json:"effectUnknown,omitempty"`
+	// Reads are the declared inputs the step read, and the value each had when
+	// it was read. They are what the DAP would show as variables. A step that
+	// read nothing, or whose runner did not record what it read, leaves this
+	// nil: an absent list is "not recorded", not "no inputs".
+	Reads []ReadValue `json:"reads,omitempty"`
+}
+
+// ReadValue is one declared input as the step read it.
+//
+// The value is carried as a string, because the wire for the observation is
+// text: the reader that knows the input's type reads the value, and the
+// answer records what was read. A value that was not read at all is recorded
+// as Unread, which is a different statement from a value that was read as
+// empty.
+type ReadValue struct {
+	// Name is the declared input's name.
+	Name string `json:"name"`
+	// Value is what the step read, when it read something.
+	Value string `json:"value,omitempty"`
+	// Unread is true when the step did not read this input. "Not read" is a
+	// different state from a value that was read as empty, and the design
+	// keeps the two apart.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // StepFunc performs one operation. A failure is reported in the result, not as
@@ -312,11 +335,22 @@ func stepResultsFrom(results []StepResult) []runlog.StepResult {
 	}
 	out := make([]runlog.StepResult, 0, len(results))
 	for _, result := range results {
-		out = append(out, runlog.StepResult{
+		journal := runlog.StepResult{
 			Operation: result.Operation,
 			Outcome:   result.Status,
 			Detail:    result.Detail,
-		})
+		}
+		// The reads are carried through with the answer: a reader of the
+		// observation sees the value each declared input had when the step
+		// read it, not only that the step answered.
+		for _, read := range result.Reads {
+			journal.Reads = append(journal.Reads, runlog.ReadValue{
+				Name:   read.Name,
+				Value:  read.Value,
+				Unread: read.Unread,
+			})
+		}
+		out = append(out, journal)
 	}
 	return out
 }

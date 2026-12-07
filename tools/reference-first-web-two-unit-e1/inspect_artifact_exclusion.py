@@ -198,6 +198,20 @@ RUNTIME_EXPECTED = (
     # (#6871, merged as #7085). internal/driver/validationread imports it, and
     # the API-only profile answers the same read, so it is runtime coverage.
     "tei/internal/decisiontable",
+    # The display-text route answers a message in the language the user asked
+    # for. The leaf table shape (messagedecl) travels in the startup input, and
+    # the resolver (messageresolve) matches the requested tag and substitutes a
+    # delegated column's current text. Both are runtime coverage of the API
+    # unit: the Target imports messageresolve for the route, and messagedecl is
+    # the shape both the loader's projection and the resolver read. Measured on
+    # feat/display-text-route f0c3bf8a19: `go list -deps -tags
+    # tei_order_only,tei_api_only ./tools/reference-first-web-target` shows
+    #   tei/tools/reference-first-web-target -> tei/internal/messageresolve
+    #   tei/internal/messageresolve -> tei/internal/messagedecl
+    # Neither pulls the Workspace loader or the syntax parser: the frozen-World
+    # closure check (tei/internal/(workspace|syntax) absent) still passes.
+    "tei/internal/messagedecl",
+    "tei/internal/messageresolve",
     "tei/tools/reference-first-web-target/sharedprojection",
 )
 # Sanity: the binary must really be a linked Go program with the runtime core.

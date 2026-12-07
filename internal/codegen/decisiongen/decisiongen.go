@@ -68,8 +68,8 @@ func Generate(table workspace.DecisionTable, packageName string) ([]byte, error)
 	if packageName == "" || packageName == "_" {
 		return nil, fmt.Errorf("a package name is required")
 	}
-	if table.HitPolicy != syntax.DecisionHitPolicyUnique {
-		return nil, fmt.Errorf("decision %s has hit policy %q; this generator lowers unique only", table.Operator, table.HitPolicy)
+	if table.HitPolicy != syntax.DecisionHitPolicyUnique && table.HitPolicy != syntax.DecisionHitPolicyFirst {
+		return nil, fmt.Errorf("decision %s has hit policy %q; this generator lowers unique and first only", table.Operator, table.HitPolicy)
 	}
 	if len(table.Rows) == 0 {
 		return nil, fmt.Errorf("decision %s states no rows", table.Operator)
@@ -180,11 +180,22 @@ func Generate(table workspace.DecisionTable, packageName string) ([]byte, error)
 			conditions = append(conditions, condition)
 		}
 		file.WriteString(fmt.Sprintf("\tif %s {\n", strings.Join(conditions, " && ")))
-		file.WriteString("\t\tif matched != 0 {\n")
-		file.WriteString("\t\t\treturn DecisionAnswer{Outcome: DecisionConflict}, nil\n")
-		file.WriteString("\t\t}\n")
-		file.WriteString(fmt.Sprintf("\t\tmatched = %d\n", i+1))
-		file.WriteString(fmt.Sprintf("\t\tanswer = %q\n", row.Answer))
+		if table.HitPolicy == syntax.DecisionHitPolicyFirst {
+			// Under first the table's order is a priority: an earlier row
+			// already answered, so a later row that also applies does not make
+			// the answer a conflict. The generated function therefore keeps the
+			// first row it saw.
+			file.WriteString("\t\tif matched == 0 {\n")
+			file.WriteString(fmt.Sprintf("\t\t\tmatched = %d\n", i+1))
+			file.WriteString(fmt.Sprintf("\t\t\tanswer = %q\n", row.Answer))
+			file.WriteString("\t\t}\n")
+		} else {
+			file.WriteString("\t\tif matched != 0 {\n")
+			file.WriteString("\t\t\treturn DecisionAnswer{Outcome: DecisionConflict}, nil\n")
+			file.WriteString("\t\t}\n")
+			file.WriteString(fmt.Sprintf("\t\tmatched = %d\n", i+1))
+			file.WriteString(fmt.Sprintf("\t\tanswer = %q\n", row.Answer))
+		}
 		file.WriteString("\t}\n")
 	}
 	file.WriteString("\tif matched == 0 {\n")
