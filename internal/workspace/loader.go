@@ -63,6 +63,10 @@ type Result struct {
 	// running tei carries the named implementation is decided where a rule is
 	// evaluated, not by Load.
 	OperatorImplementations []OperatorImplementationSelection
+	// Limits are the `limits:` section of the manifest, exactly as written.
+	// The loader attaches no meaning to the numbers: a generator decides
+	// whether a limit applies to its output and what an unset one means.
+	Limits WorkspaceLimits
 
 	// Exact declaration ranges recorded by the Load-time parse of sources whose
 	// language is not the native .tei grammar. Keyed like Sources.
@@ -232,6 +236,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 	var imports []WorkspaceImport
 	var languages []AuthoringLanguageSelection
 	var operatorImplementations []OperatorImplementationSelection
+	var manifestLimits WorkspaceLimits
 	var manifestID ManifestIdentity
 	var manifestRaw []byte
 	manifestName := ""
@@ -260,6 +265,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		manifestName = manifest.Name
 		roots, imports, languages = manifest.Sources, manifest.Imports, manifest.Languages
 		operatorImplementations = manifest.OperatorImplementations
+		manifestLimits = manifest.Limits
 		manifestID = ManifestIdentity{Path: "tei.workspace.yaml", SHA256: sourceindex.Fingerprint(src)}
 		manifestRaw = append([]byte(nil), src...)
 	} else if src, legacyErr := readPinnedWorkspaceFile(sourceRoot, "tei.workspace.tei"); legacyErr == nil {
@@ -435,6 +441,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		return Result{}, fmt.Errorf("%s: %w", manifestYAML, err)
 	}
 	r.OperatorImplementations = operatorImplementations
+	r.Limits = manifestLimits
 	markManagedFilesReadByLoader(&r)
 	// Only now is ReadByLoader known, so the unread-source report has to come
 	// after the marking rather than with the other managed-file findings.
