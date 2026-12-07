@@ -484,3 +484,10 @@ InvokeCapability(ctx, applicationID, capabilityID, adapters BindingAdapterResolv
 **現時点の停止線**: `StepFunc` を「推測で」実装しません。無人実行の実経路は、上記の3点を既存 Owner（Application 選択は案件・環境の宣言、入力は操作面の導出、型付き受渡しは既存の Invocation 契約）へ返したうえで接続します。**この設計の範囲では、実行前判定・同定・回復規則・出力の件数までを確定し、実行の起動は未着手のままにします。**
 
 **示さないこと**: この節は「無人実行が動く」とは言いません。`RunPlan` は依然として**本番未接続**です。上の3点を決めずに `StepFunc` を書くと、動かないより悪い「動いたように見える」状態になります。
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/syntax/run_plan.go`
+> - `internal/validation/run_plan.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

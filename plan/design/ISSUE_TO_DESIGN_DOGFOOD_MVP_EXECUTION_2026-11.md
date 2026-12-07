@@ -865,3 +865,9 @@ R2では、`GeneratePositive(rule, attributeType, packageName)`の戻りbyteだ�
 | 正規化 | Manifestの実装選択一覧の順番だけなら識別値の集合が同一であるため、同じPinを再生成する | リストの並び順を意味変更と誤認 |
 
 これは**選択識別値の現在性だけ**を証明する。実装バイナリのbyte、Plugin Lockの厳密な実装受理、Providerの実Invocation、Host Grant／Effect／Receipt、Ownerの業務意味受理は別の資格である。Source A→B→Aで過去の受理票が自動復活しないことも、同じ選択指紋だけでは保証できず、Source RevisionとAttempt IDの管理を引き続き必要とする。追加のResolver、Registry、Evaluator、意味Storeは作らない。正式R2-PのSource→Generator→Build Intent同一試行と、R3の公開Function→Provider実Call、Windows Stage1→Stage2は優先順位を維持する。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+> - `internal/workspace/tei_md_source_guard.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->
