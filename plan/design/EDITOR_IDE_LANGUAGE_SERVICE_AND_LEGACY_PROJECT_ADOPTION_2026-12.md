@@ -53,7 +53,7 @@ Adapterが持つのはプロトコルの状態（開いている文書、版、C
 
 宣言しないまま実装だけbyte基準にすると、LSP既定のUTF-16を前提にしたクライアントが非ASCII行で位置を取り違える。宣言することと、実装が実際にその単位で数えることは別の性質であり、両方を試験で固定する。
 
-UTF-16しか話さないクライアントとの整合は、**実エディタで確かめた**（§6。VS Codeは `utf-8` 宣言を尊重した）。**宣言を無視するクライアント**との整合は、それぞれの実装次第であり、未検証である。検証しない限り、その組み合わせで正しいとは書かない。
+UTF-16しか話さないクライアントとの整合は、**実エディタで確かめた**（§6。VS Codeは `utf-8` 宣言を尊重した）。**宣言を無視するクライアント**との整合は、それぞれの実装次第であり、未検証である。検証しない限り、その組み合わせで正しいとは書かない。**BMP外の絵文字**（UTF-16で2符号、UTF-8で4バイト）についても、実エディタで確かめた（§6。絵文字が上にあっても位置がずれない）。
 
 ### 3.3 E0の受入で確かめること
 
@@ -183,7 +183,8 @@ public sealed record TeiFailure(
 - **一部動く（E2、改名計画の算出と読み取り専用での提示）**：`internal/sourceedit`が計画を作り、`tools/reference-lsp-readonly-adapter`が`textDocument/prepareRename`（名指すべき文字列と範囲）と`textDocument/rename`（**WorkspaceEditではなく計画**）で答える。対象は**名前ではなくSubject**で選び、宣言と使用を同じ計画に載せる。参照集合が確定できないときは`complete: false`と未収載の場所を出して、人が判断できるようにする。実データで確かめたところ、Source Indexは全出行を載せるのでなく、**永続化マッピングとSQL書き換えが書く場所も未収載になる**（参照Workspaceで3件）。このため、計画の完全性は断言できない。
 - **動く（E1、F2とquick fixの経路）**：`e1-editor.test.ts`が、エディタ自身の `executeDocumentRenameProvider`（F2が押す道）と `executeCodeActionProvider`（quick fixが押す道）を呼び、**読み取り専用の境界そのもの**を確かめた。実測は`rename-path=not-applicable`（改名計画は提供され、何も適用されない）と`codeActions=0`（Adapterが宣言しないので、0件が正しい答え）である。もし改名経路がWorkspaceEditを返していたら、Adapterが読み取り専用の境界を破っており、試験がFAILする。
 - **動く（E1、非ASCII行の整合）**：`e1-editor.test.ts`が、**日本語の見出しを持つ**`predicates.tei.md`の`sales.code_non_empty`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。VS CodeはAdapterが宣言した `positionEncoding: "utf-8"` を尊重した。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**、絵文字を含む行の実エディタ経由の確認）・E2の適用・E3の委譲と生成・C#の実行。D0のうち、停止と再開、Stepが読んだ入力の**型**と判定の中身（DAPの変数・スタック相当の残り）、ブレークポイント相当の記録対象指定。
+- **動く（E1、絵文字行の整合）**：`e1-editor.test.ts`が、**BMP外の絵文字（😀）を日本語の見出しに含む**`emoji-probe.tei.md`の`sales.emoji_probe`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。fixtureはlauncherが作る一時copyへ置く。**tracked な `reference/workspace` に置くと、受理baselineを固定している定数が壊れる**（実測： CIの`tagged-target-binaries`が赤になった）。確かめ用のfixtureは共有の対象ではなく、各自の一時copyに置く。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用・E3の委譲と生成・C#の実行。D0のうち、停止と再開、Stepが読んだ入力の**型**と判定の中身（DAPの変数・スタック相当の残り）、ブレークポイント相当の記録対象指定。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 
