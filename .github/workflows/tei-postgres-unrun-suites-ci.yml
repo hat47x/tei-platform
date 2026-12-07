@@ -1,4 +1,4 @@
-﻿name: TEI 実PostgreSQL未実行スイートの検証
+name: TEI 実PostgreSQL未実行スイートの検証
 
 # #3681: 実PostgreSQLを前提にしながら、どのworkflowからも環境変数を設定されて
 # いなかった4系統を、使い捨てのservice containerで実行する。
@@ -13,6 +13,7 @@ on:
       - 'internal/command/**'
       - 'internal/driver/**'
       - 'internal/saveunit/**'
+      - 'internal/targetgen/**'
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
       - 'internal/saveunit/**'
@@ -139,6 +140,7 @@ on:
     branches: [main]
     paths:
       - 'internal/saveunit/**'
+      - 'internal/targetgen/**'
       - 'internal/command/lifecyclepg/**'
       - 'internal/command/**'
       - 'internal/driver/**'
