@@ -319,13 +319,13 @@ func externalRequirements(operation ExternalOperation, document ExternalDocument
 		{
 			Kind:     "base-url",
 			Source:   ExternalUtilizationNotDerived,
-			Detail:   "the document declares servers, not the base URL TEI would send to; choosing one is a decision, and a document's server list is not a selection",
+			Detail:   "the document states no base URL TEI would send to; a declared server list is not a selected base URL, because choosing one from it is a decision TEI has no place for",
 			Blocking: true,
 		},
 		{
 			Kind:     "credential",
 			Source:   ExternalUtilizationNotDerived,
-			Detail:   "the document names a security scheme, not a secret; a declared scheme is not a credential and never a permission to call",
+			Detail:   "the document states no credential; a security scheme names how a caller authenticates, never the secret itself, and a scheme's absence is not a statement that no authentication is needed",
 			Blocking: true,
 		},
 		{
@@ -363,6 +363,19 @@ func externalRequirements(operation ExternalOperation, document ExternalDocument
 			requirements[i].Detail = "the document declares " +
 				strings.Join(document.Servers, ",") +
 				"; a server list is not a selected base URL, because choosing one from it is a decision TEI has no place for"
+		}
+	}
+	// The same distinction for the credential: naming a scheme and naming none
+	// are different facts, and only one of them can be said of this operation.
+	// A scheme still never supplies the secret, so the gap stays either way.
+	if len(operation.Security) > 0 {
+		for i := range requirements {
+			if requirements[i].Kind != "credential" {
+				continue
+			}
+			requirements[i].Detail = "the document names the security scheme(s) " +
+				strings.Join(operation.Security, ",") +
+				", but a scheme names how a caller authenticates; it is never the secret, and never a permission to call"
 		}
 	}
 	return requirements
