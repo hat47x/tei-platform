@@ -131,7 +131,7 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 `internal/driver/validationread/cross_db_conformance_test.go` が、出荷する参照 Workspace の `find_by_order`（受注明細の読み）を2つの provider で実現し、答えを比較する。計画 [DPC の D1](DATA_PROVIDER_CROSS_DB_CONFORMANCE_2026-11.md) の実装である。
 
-**SQLite 側（実測 PASS）**: 参照 Workspace を写して4か所を変える（instance の provider、SQLite の capability plugin ��� bundle 登録、executor binding、SQL realization の provider と名前空間）。mapping・rule・contract・query は1バイトも変わらない。実 SQLite ファイルへ seed し、`sqlitequery.Runner` で読み、Rule の三値を独立 Expected と照合する。
+**SQLite 側（実測 PASS）**: 参照 Workspace を写して4か所を変える（instance の provider、SQLite の capability plugin を bundle へ登録、executor binding、SQL realization の provider と名前空間）。mapping・rule・contract・query は1バイトも変わらない。実 SQLite ファイルへ seed し、`sqlitequery.Runner` で読み、Rule の三値を独立 Expected と照合する。
 
 **PostgreSQL 側（opt-in、本環境では NOT RUN）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**両側を実際に観測した同値の確定は、`tei-postgres-unrun-suites-ci.yml` が DSN を設定する環境で行われる（この PR で -run 式へ登録済み）。
 
