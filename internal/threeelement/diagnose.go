@@ -217,6 +217,7 @@ func DiagnoseModel(model ThreeElementModel) DiagnosisReport {
 // exist under more than one kind, so the answer names the first kind found and
 // leaves ambiguity to Validate, which reports duplicate identities.
 func elementKindOf(model ThreeElementModel, id string) (string, bool) {
+	// Top-level elements first: an id that is an element is named as one.
 	for _, data := range model.DataElements {
 		if data.ID == id {
 			return "data", true
@@ -232,7 +233,42 @@ func elementKindOf(model ThreeElementModel, id string) (string, bool) {
 			return "business", true
 		}
 	}
+	// Then the declarations a diagnostic also names: an attribute of any Data, a
+	// relation, a CRUD definition, an activity of any Business. Reporting these as
+	// undeclared was a false negative — the model declares them, as parts of a
+	// container — so it told a developer to add something that already exists.
+	for _, data := range model.DataElements {
+		for _, attribute := range data.Attributes {
+			if attribute.ID == id {
+				return "attribute", true
+			}
+		}
+		for _, relation := range data.Relations {
+			if relation.ID == id {
+				return "relation", true
+			}
+		}
+	}
+	for _, crud := range model.CRUDDefinitions {
+		if crud.ID == id {
+			return "crud", true
+		}
+	}
+	for _, business := range model.BusinessElements {
+		for _, activity := range business.Activities {
+			if activity.ID == id {
+				return "activity", true
+			}
+		}
+	}
 	return "", false
+}
+
+// DiagnosisSubjectKinds returns the closed set of kinds a diagnosis subject can
+// resolve to. An id the model does not declare resolves to none of them and keeps
+// an empty kind.
+func DiagnosisSubjectKinds() []string {
+	return []string{"data", "function", "business", "attribute", "relation", "crud", "activity"}
 }
 
 // subjectKey renders subjects for the stable sort.
