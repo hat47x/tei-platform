@@ -559,3 +559,89 @@ func TestGeneratedFlatTableCarriesEveryValue(t *testing.T) {
 		}
 	}
 }
+
+// A saturated key ATTRIBUTE does not by itself make a composite key collide. A
+// composite key of (text, boolean) still has unbounded distinct tuples, because the
+// text part differs every row. The note must say which part saturates and whether that
+// makes the key repeat, because claiming "uniqueness is impossible" for a composite key
+// is false and would make a reader distrust a correct verdict.
+func TestGeneratorExhaustionNoteDistinguishesSingleFromCompositeKey(t *testing.T) {
+	// Composite key: one attribute saturates, the tuple stays unique.
+	composite := NewThreeElementModel("probe", "Probe")
+	composite.DataElements = []DataElement{{
+		ID: "row", Name: "Row", CompositeKey: []string{"a", "b"},
+		Attributes: []DataAttribute{
+			{ID: "a", Name: "A", Type: "text", Key: true},
+			{ID: "b", Name: "B", Type: "boolean", Key: true},
+		},
+	}}
+	dataset, err := GenerateTestData(composite, 4)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Summary.ExhaustedKeyTypes) != 1 {
+		t.Fatalf("exhausted notes = %v, want one for the boolean attribute",
+			dataset.Summary.ExhaustedKeyTypes)
+	}
+	note := dataset.Summary.ExhaustedKeyTypes[0]
+	if !containsStr(note, "may still be unique") {
+		t.Fatalf("the composite-key note does not say the key may still be unique: %q", note)
+	}
+	// And the tuple really is unique, so the note matches the data.
+	seen := map[string]bool{}
+	for _, row := range dataset.Rows {
+		tuple := ""
+		for _, value := range row.Values {
+			tuple += value.Attribute + "=" + value.Value + "\x00"
+		}
+		if seen[tuple] {
+			t.Fatalf("the composite tuple repeats although the generator said it may not: %q", tuple)
+		}
+		seen[tuple] = true
+	}
+
+	// Single-attribute key: saturation does make the key repeat, and the note says so.
+	single := NewThreeElementModel("probe", "Probe")
+	single.DataElements = []DataElement{{
+		ID: "flag", Name: "Flag", CompositeKey: []string{"ok"},
+		Attributes: []DataAttribute{{ID: "ok", Name: "Ok", Type: "boolean", Key: true}},
+	}}
+	dataset, err = GenerateTestData(single, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Summary.ExhaustedKeyTypes) != 1 {
+		t.Fatalf("exhausted notes = %v, want one", dataset.Summary.ExhaustedKeyTypes)
+	}
+	note = dataset.Summary.ExhaustedKeyTypes[0]
+	if !containsStr(note, "the key repeats too") {
+		t.Fatalf("the single-key note does not say the key repeats: %q", note)
+	}
+	// And the row check agrees with it.
+	report := CheckRows(single, dataset)
+	if report.Violated == 0 {
+		t.Fatalf("the single boolean key did not collide, so the note contradicts the data")
+	}
+}
+
+// A key whose type has enough cardinality is not reported as exhausted at all.
+func TestGeneratorDoesNotReportExhaustionWhenRowsFit(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "flag", Name: "Flag", CompositeKey: []string{"ok"},
+		Attributes: []DataAttribute{{ID: "ok", Name: "Ok", Type: "boolean", Key: true}},
+	}}
+	// Two rows, two boolean values: the type is exactly sufficient.
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Summary.ExhaustedKeyTypes) != 0 {
+		t.Fatalf("two rows over a boolean key are reported as exhausted: %v",
+			dataset.Summary.ExhaustedKeyTypes)
+	}
+	report := CheckRows(model, dataset)
+	if report.Violated != 0 {
+		t.Fatalf("two distinct booleans collided: %+v", report.Findings)
+	}
+}
