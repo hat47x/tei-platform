@@ -359,7 +359,7 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	values := fs.String("values", "", "decide: the record, as name=value pairs separated by commas")
 	feeds := fs.String("feed", "", "decide: how a predecessor's answer reaches an input, as <operator>=<input> pairs separated by commas")
 	recordsPath := fs.String("records", "", "decide: a JSON file of records, each an object of name to value")
-	format := fs.String("format", "text", "decide: text, json or markdown")
+	format := fs.String("format", "text", "decide: text or json")
 	if err := fs.Parse(args); err != nil {
 		return 2, fmt.Errorf("decide: %w", err)
 	}
