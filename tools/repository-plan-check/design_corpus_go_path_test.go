@@ -7,15 +7,14 @@ import (
 )
 
 // knownStaleDesignCitations is the number of Go source citations the design
-// corpus carried when this check was added, after brace groups are expanded.
+// corpus carries that no update note acknowledges.
 //
-// The corpus already carried them: files were renamed and deleted while the
-// documents kept naming the old paths. Fixing 28 citations across a dozen design
-// documents is its own change, and a check that arrives red is a check that gets
-// disabled. This number ratchets: it may fall as citations are fixed, and it may
-// not rise. A new citation of a file that does not exist fails the build, which
-// is the behaviour that keeps this class from growing again.
-const knownStaleDesignCitations = 28
+// It is zero: the 28 citations that existed when this check was added have each
+// been acknowledged in their document with a dated note that names the missing
+// path, so a reader who follows one is told before opening it that the file is
+// gone. A new citation of a file that does not exist, in a document without such
+// a note, now fails the build.
+const knownStaleDesignCitations = 0
 
 // The design corpus must not cite more Go source files that do not exist than it
 // already did.
@@ -132,6 +131,28 @@ func TestDesignCorpusGoPathCheckExpandsBraceGroups(t *testing.T) {
 	}
 	if !containsString(problems[0], "internal/hook/reach.go") {
 		t.Fatalf("problem=%q, want the missing expansion named", problems[0])
+	}
+}
+
+// A document that carries the acknowledgement note is not reported. The note
+// exists to tell a reader that the file a citation names is gone; a document that
+// says so has addressed the defect this check is for. Without this, the only way
+// to satisfy the check would be to delete a claim that was true when written.
+func TestDesignCorpusGoPathCheckHonoursTheAcknowledgementNote(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "plan", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := "cites `internal/hook/gone.go`\n\n" + staleCitationNoteMarker + "\n"
+	if err := os.WriteFile(filepath.Join(root, "plan", "design", "NOTED.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := designCorpusGoPathProblems(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("problems=%v, want none: the document acknowledges the citation", problems)
 	}
 }
 
