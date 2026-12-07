@@ -10,6 +10,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 
+	"tei/internal/semantic"
 	"tei/internal/workspace"
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
 )
@@ -540,5 +541,205 @@ func TestTheQualityGateAnswersARealPostgreSQLReadLikeTheOtherPaths(t *testing.T)
 	}
 	if !refused {
 		t.Fatalf("the zero row was not refused: %+v", quality.Rows)
+	}
+}
+
+// The conversion table's declared quality rule answers the same over a REAL
+// PostgreSQL read as it does over the file bytes: the gate is a property of the
+// rows, not of where they came from. The table is seeded into the same
+// disposable database and read back through pgx, then judged by
+// ReadRateTableWithQuality. Hand-computed expectation: the fixed rates file's
+// four rows are all positive, so 4/0/0.
+func TestTheRateTableQualityRuleAnswersARealPostgreSQLRead(t *testing.T) {
+	const databaseName = "tei_etl_quality_e2e"
+	dsn := os.Getenv("TEI_ETL_QUALITY_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_ETL_QUALITY_PG_DSN is unset; the real PostgreSQL rate-table quality read was not run")
+	}
+	if os.Getenv("TEI_ETL_QUALITY_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatalf("load Workspace: %v", err)
+	}
+	rateData, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.RateDataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE IF EXISTS etl_probe_rates`); err != nil {
+		t.Fatalf("cannot reset etl_probe_rates: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE etl_probe_rates (
+		currency TEXT, fiscal_year INTEGER, month_sequence INTEGER,
+		rate TEXT, base_currency TEXT)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Exec(`DROP TABLE IF EXISTS etl_probe_rates`); err != nil {
+			t.Errorf("cannot clean up etl_probe_rates: %v", err)
+		}
+	})
+	// The same four rows the fixed rates.tsv holds. Decimal is TEXT so the
+	// exact spelling survives the round trip.
+	rateRows := [][5]string{
+		{"JPY", "2026", "4", "1.000000", "JPY"},
+		{"USD", "2026", "4", "150.000000", "JPY"},
+		{"EUR", "2026", "4", "160.000000", "JPY"},
+		{"USD", "2026", "5", "148.000000", "JPY"},
+	}
+	for _, row := range rateRows {
+		if _, err := db.Exec(
+			`INSERT INTO etl_probe_rates (currency, fiscal_year, month_sequence, rate, base_currency)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			row[0], row[1], row[2], row[3], row[4],
+		); err != nil {
+			t.Fatalf("seed %s: %v", row[0], err)
+		}
+	}
+	databaseReading, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "pgx", DSN: dsn,
+		Query: `SELECT currency, fiscal_year, month_sequence, rate, base_currency FROM etl_probe_rates`,
+	}, rateData, etlbatchslice.TypesOf(loaded.World.Semantics), etlbatchslice.ReadOptions{})
+	if err != nil {
+		t.Fatalf("read the rate table from the database: %v", err)
+	}
+	if databaseReading.Reading.Completeness != etlbatchslice.VComplete {
+		t.Fatalf("completeness=%s, want complete; findings=%v",
+			databaseReading.Reading.Completeness, databaseReading.Reading.Findings)
+	}
+	quality, err := etlbatchslice.Quality(
+		etlbatchslice.NamespaceSourceOf(loaded.World),
+		rateData,
+		etlbatchslice.RuleIDsOf(etlbatchslice.NamespaceSourceOf(loaded.World), rateData),
+		databaseReading.Reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate the rate table's quality gate: %v", err)
+	}
+	if len(quality.Rules) != 1 {
+		t.Fatalf("rules=%d, want 1", len(quality.Rules))
+	}
+	rule := quality.Rules[0]
+	if rule.ID != "etl.rate_row.rate_positive" {
+		t.Fatalf("rule=%q, want etl.rate_row.rate_positive", rule.ID)
+	}
+	if rule.Satisfied != 4 || rule.NotSatisfied != 0 || rule.Undecided != 0 {
+		t.Fatalf("satisfied=%d notSatisfied=%d undecided=%d, want 4/0/0",
+			rule.Satisfied, rule.NotSatisfied, rule.Undecided)
+	}
+}
+
+// A relation-unique rule answers the same over a REAL PostgreSQL read: the
+// duplicate the read refuses still enters the relation, because the observation
+// was kept before the exclusion. The fixture Data's relation resolves to the
+// order Data read here only through the observations, so this pins the
+// observation path over a real database — the same hand-computed expectation
+// the fixture test pins over a hand-built Reading.
+func TestTheRelationUniqueRuleSeesARefusedDuplicateInARealPostgreSQLRead(t *testing.T) {
+	const databaseName = "tei_etl_quality_e2e"
+	dsn := os.Getenv("TEI_ETL_QUALITY_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_ETL_QUALITY_PG_DSN is unset; the real PostgreSQL relation-unique read was not run")
+	}
+	if os.Getenv("TEI_ETL_QUALITY_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatal("refusing to modify a database without explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the isolated PostgreSQL database")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var actualName string
+	if err := db.QueryRow("select current_database()").Scan(&actualName); err != nil || actualName != databaseName {
+		t.Fatalf("isolated PostgreSQL database check failed: actual=%q err=%v", actualName, err)
+	}
+	loaded, err := workspace.Load(workspaceRoot)
+	if err != nil {
+		t.Fatalf("load Workspace: %v", err)
+	}
+	data, err := etlbatchslice.DataOf(loaded.World, etlbatchslice.DefaultContractSpec().DataID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE IF EXISTS etl_probe_skus`); err != nil {
+		t.Fatalf("cannot reset etl_probe_skus: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE etl_probe_skus (
+		order_id TEXT, customer TEXT, status TEXT,
+		quantity INTEGER, unit_price TEXT, currency TEXT)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Exec(`DROP TABLE IF EXISTS etl_probe_skus`); err != nil {
+			t.Errorf("cannot clean up etl_probe_skus: %v", err)
+		}
+	})
+	// Two rows whose order_id repeats: the read refuses the second as a
+	// duplicate key. The relation-unique rule over order_id must still see
+	// both values — the refused row is a row of the relation.
+	skuRows := [][6]string{
+		{"O-8001", "ACME", "accepted", "2", "100.000", "JPY"},
+		{"O-8001", "BETA", "accepted", "1", "50.000", "JPY"},
+	}
+	for _, row := range skuRows {
+		if _, err := db.Exec(
+			`INSERT INTO etl_probe_skus (order_id, customer, status, quantity, unit_price, currency)
+			 VALUES ($1, $2, $3, $4, $5, $6)`,
+			row[0], row[1], row[2], row[3], row[4], row[5],
+		); err != nil {
+			t.Fatalf("seed %s: %v", row[0], err)
+		}
+	}
+	databaseReading, err := etlbatchslice.ReadDatabase(context.Background(), etlbatchslice.DatabaseSource{
+		Driver: "pgx", DSN: dsn,
+		Query: `SELECT order_id, customer, status, quantity, unit_price, currency FROM etl_probe_skus`,
+	}, data, etlbatchslice.TypesOf(loaded.World.Semantics),
+		etlbatchslice.ReadOptions{ObserveAttribute: "order_id"})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	// The read refused the second row as a duplicate of the first.
+	if databaseReading.Reading.Counts.DuplicateKeys != 1 {
+		t.Fatalf("duplicateKeys=%d, want 1", databaseReading.Reading.Counts.DuplicateKeys)
+	}
+	// The relation fixture aims its rule at a relation resolving to the read
+	// Data; the observations the real read kept are the relation's rows.
+	namespaces := relationFixtureNamespaces()
+	// The fixture rule reads sku; the real table's repeated column is
+	// order_id, so the rule is re-aimed at the observed attribute. The slice
+	// element is written through its index: a local copy would leave the
+	// declared rule reading sku and the gate would refuse it as unobserved.
+	namespaces[0].Validations[0].Attribute = "etl.item.order_id"
+	namespaces[0].Data[0].Attributes = []semantic.Attribute{
+		{ID: "etl.item.order_id", Symbol: "order_id"},
+	}
+	result, err := etlbatchslice.QualityRelationRules(
+		etlbatchslice.NamespacesSource(namespaces),
+		&namespaces[0].Data[0],
+		[]string{"etl.item.skus_unique"},
+		databaseReading.Reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate the relation-unique rule: %v", err)
+	}
+	if len(result.Rules) != 1 {
+		t.Fatalf("rules=%d, want 1; unchecked=%v", len(result.Rules), result.Unchecked)
+	}
+	if result.Rules[0].State != "not-satisfied" {
+		t.Fatalf("state=%q, want not-satisfied (the refused duplicate is a row of the relation)",
+			result.Rules[0].State)
+	}
+	if result.Rules[0].ObservedKeys != 2 {
+		t.Fatalf("observedKeys=%d, want 2", result.Rules[0].ObservedKeys)
 	}
 }
