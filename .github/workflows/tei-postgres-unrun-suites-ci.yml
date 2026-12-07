@@ -712,6 +712,8 @@ jobs:
             'TestQueryShapesThatMayDropARowArePartialOnRealRows/distinct'
             'TestAUnionAllReadIsPartialAndStopsOnTheRepeatedKey'
             'TestAQueryReadingAnotherTableIsAPartialRead'
+            'TestAQueryReadingAnotherTableIsAPartialRead/no_rows_are_read'
+            'TestAQueryReadingAnotherTableIsAPartialRead/an_overlap_is_read'
             'TestNumberExistentialDualsDecideRealPostgresRows'
             'TestNumberExistentialDualsDecidePartialReadsFromPostgres'
             'TestNumberExistentialDualsDecideRealPostgresRows/order_1090'
