@@ -1,4 +1,4 @@
-﻿# TEIのビジネスルール分析・決定表統合（設計候補）
+# TEIのビジネスルール分析・決定表統合（設計候補）
 
 - 状態：**一般Decision Analysisは未採用の横断設計**。限定的な製品実装として、内蔵Markdown Rule Reader→型付きValidation→Go判断処理生成→通常`tei self-build`による実Binary生成・実行まで進展した。ただし正式な生成元束縛、一般Unique決定表、公開Function→実Provider、Studio Stage1→Stage2は別資格。現在の実装・優先順位は§47〜49を参照。
 - 役割：BRMSの有用な機能を、TEI既存のData Script／Validation／Derivation／Operator／Function／Graph／コード生成へ重ねる横断案。新しい製品要件、Gate、Runtime、権限、Canonical schemaを採用する文書ではない。
@@ -2316,7 +2316,7 @@ sales.final_rate	unique	semantic/sales/decisions.tei.md
 
 第72節は `first` を生成Goへ下げた。そのとき**生成器が `after` を一切見ていない**ことに気づいた。順序を述べる表も、そのまま関数へ下げていた。**黙って順序を落としていた。** 拒否するようにした。状態は「試験だけ」。
 
-### 81.1 何が起きていたか
+### 80.1 何が起きていたか
 
 生成される関数は**一つの記録だけを見る**。Workspace を持たないので、次のどちらもできない。
 
@@ -2329,13 +2329,13 @@ sales.final_rate	unique	semantic/sales/decisions.tei.md
 
 **読者が `takes band` と書いていても、生成物ではその答えは来ない。**表が述べたことが、生成物から黙って消えていた。
 
-### 81.2 なぜ「下げる」ではなく「拒否」か
+### 80.2 なぜ「下げる」ではなく「拒否」か
 
 生成物に順序を下げる道は無い。先の決定を決めるには Workspace が要り、生成関数は記録だけを受け取る形をしている（第53節）。**形を変えて Workspace を渡すのは生成器の範囲を超える。**
 
 黙って落とすより、**「この表は下げられない」と告げる**ほうが正しい。第53節の「下げられないものは拒否する」という立場と同じである。
 
-### 81.3 拒否の言葉
+### 80.3 拒否の言葉
 
 ```
 decision sales.final_rate is applied after sales.rate, and a generated function has no earlier decision to decide or answer to feed; this generator does not lower a table that states an order
@@ -2343,7 +2343,7 @@ decision sales.final_rate is applied after sales.rate, and a generated function 
 
 三つを名指す。**下げられない決定**、**先の決定**、そして**なぜ下げられないか**。
 
-### 81.4 固定した独立Expected
+### 80.4 固定した独立Expected
 
 `internal/codegen/decisiongen/decisiongen_order_test.go`。期待値は印から手で書き、生成物を読み返していない。
 
@@ -2355,7 +2355,7 @@ decision sales.final_rate is applied after sales.rate, and a generated function 
 
 **修正の前にこの試験が落ちることを確かめた。** 生成器は順序のある表を実際に下げていた（`TestGeneratedDecisionRefusesATableWithAnOrderOnly` が「the generator lowered a table with an order and no feed」で落ちた）。
 
-### 81.5 主張しないこと
+### 80.5 主張しないこと
 
 - 生成Goで順序つきの決定を使えるようにしたわけではない。**使えないことを明示した**だけである。
 - 順序つきの決定は、`tei decide` と `tei view`（第69・70・78節）では使える。**生成物だけが使えない**、という非対称が残る。
