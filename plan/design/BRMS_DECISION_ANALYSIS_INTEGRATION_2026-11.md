@@ -2522,18 +2522,69 @@ verdict says lowerable=true but the generator lowered=false
 - 生成Goに出せない理由は載せたが、**なぜ両方の経路があるのか**（`tei decide` では使える）は書いていない。
 - 英語の出力（`no row applies` 等）をそのまま載せている。日本語化は別の作業である。
 
-## 84. 順序の先の答えを、実DBから読んだ行へ渡す（2026-12-08、試験だけ）
+
+## 84. 実DBの読みで、当てなかった決定とその理由を告げる（2026-12-08、試験だけ）
+
+第65.2節は、入力をその行の項目に解決できない決定表を**スキップする**と決めた。スキップ自体は正しい（別のDataについての決定は、この行についての決定ではない）。ところが**スキップが報告されていなかった。** 読者には「その決定が一致した」と読める。**理由を告げるようにした。** 状態は「試験だけ」。
+
+### 84.1 とくに順序つきの決定が、黙って消えていた
+
+`tei view` は決定表ごとに独立に当てる。`after ... takes band` の表が読む `band` は**先の決定の答え**であって、その行が持つ項目ではない（第78節）。だから解決できない。**何も告げずにスキップしていた。**
+
+これは読者にとって最悪の形の沈黙である。答えが出ないだけでなく、「答えが出なかった理由」も出ない。読者は表が壊れているのか、データが足りないのか、順序のせいなのかを知る手段を持たない。
+
+### 84.2 二つの理由を書き分ける
+
+行から見ると同じでも、読者が次にすることが違う。
+
+| 状況 | 報告 | 読者の次の行動 |
+| --- | --- | --- |
+| 入力が**先の決定の答え**（`takes`） | `the input band is fed by the earlier decision sales.rate, and this read decides each table on its own; reading the rows cannot supply it` | 先の決定を別に決める |
+| 入力が**単にその行に無い** | `the rows of order_line do not carry the input band, so this decision was not applied to them` | その入力を読む Data を読む（読めば解決しうる） |
+
+**「読めば解決しうる」と「読んでも解決しない」を区別する**のが要点である。前者は第32節の「読むことで決まることがある」に通じ、後者は「この読みでは決まらない」という別の結論である。
+
+### 84.3 報告の形
+
+| 形式 | 出るもの |
+| --- | --- |
+| JSON | `decisionNotApplied[]`（`operator`・`file`・`input`・`reason`） |
+| テキスト | `decision <演算子> not-applied (<理由>)` |
+| HTML | 未接続 |
+
+テキストでは演算子の順に並べる（一覧の他の節と同じ規律）。
+
+### 84.4 固定した独立Expected
+
+`cmd/tei/cli_view_decision_not_applied_test.go`。理由の組み立てを純粋関数`decisionNotAppliedReason` に切り出したので、DBなしで固定できる。期待値は意味から手で書き、出力を読み返していない。
+
+| 確かめたこと | 期待 |
+| --- | --- |
+| `takes band` の表で `band` が解決できない | 理由に入力名・先の決定・`reading the rows cannot supply it` |
+| 同上 | 「行が持たない」という**他方の理由を含まない** |
+| 順序の無い表で `band` が解決できない | 理由に対象 Data・入力名・`do not carry the input` |
+| 同上 | 「先の決定が供給する」という**他方の理由を含まない** |
+| 二つの `after` があり片方が `takes band` | **供給する方**（`sales.rate`）を名指し、もう一方は名指さない |
+
+### 84.5 主張しないこと
+
+- 順序つきの決定を**実DBの行で決められるようにしたわけではない。** 決められないことを告げるようにしただけである。
+- この報告は**決定が当たらなかった**ことを言う。当たったかどうかは分かっていない。
+- HTML 形式には載せていない。JSON とテキストだけである。
+- 実PostgreSQL の行で新しい欄が出ることは、まだ確かめていない（合成した `Detail` を作れないため、理由の組み立てを純粋関数として固定した）。
+
+## 85. 順序の先の答えを、実DBから読んだ行へ渡す（2026-12-08、試験だけ）
 
 第69節で順序の先の答えを一枚の記録へ渡し、第70節で記録の集まりへ渡し、第78節で束縛を表に書けるようにした。**どれも記録は呼出し側が書いたもの**で、実DBから読んだ行へは届いていなかった（第69.6節・§70.5・§78.6の「実PostgreSQL の行にこの経路を通すことはまだ確かめていない」）。届けた。**状態は「試験だけ」**。
 
-### 84.1 何を足したか
+### 85.1 何を足したか
 
 - **順序付き評価の本体を、共有の `decisiontable` パッケージへ出した**（`ApplyOrderedDecision`／`ApplyOrderedDecisionToRecords`）。評価は表の集合と記録を読むだけで Workspace を読まないので、`ApplyDecisionTable` を共有へ出したとき（第76節の経緯）と同じ理由である。`internal/workspace` の名前は残り、表を共有型へ写して呼ぶ薄い入れ子になった。
 - 共有の表型に `After`（順序と、答えが入る入力 `Takes`）を足した。`AsDecisionTable` が意味として運ぶ。Source 位置は持たない（第65節の変換と同じ原則）。
 - **`validationread.Detail.ApplyOrderedDecision` を足した。** 実DBの行を記録へ写すのは既存の `ApplyDecision` と同じであり、前段の決定の入力が行のどの項目かを、**前段の入力名ごとに**呼出し側が明示する（`predecessorItems`）。Detail は意味IDだけを持ち、作者が書いた記号を持たないため、対応は推測せず引数で受ける（第52節と同じ規則）。
 - 前段の入力で明示が無いものは **not-fetched** として読む。答えを出す代わりに、後段は `undecided` で未読を名指す。
 
-### 84.2 実走
+### 85.2 実走
 
 既存の実DB決定試験と同じ経路（実SQLiteのファイル→製品のSQL Executor→実現→マッピング→`Detail`）で、二つの表を D1 の四行（allocation `1`、`0.5`、`0`、NULL）へ当てた。
 
@@ -2548,7 +2599,7 @@ verdict says lowerable=true but the generator lowered=false
 
 各行の報告は、前段の演算子・この行についての行番号と答え・答えが入った入力（`band`）・`Offered` を名指す。**読者はこの行について前段がどの行から答えたかを検算できる。**
 
-### 84.3 固定した独立Expected
+### 85.3 固定した独立Expected
 
 `internal/driver/validationread/decision_ordered_real_db_test.go`。期待値は表とseedから手で書き、実行結果を読み返していない。
 
@@ -2560,12 +2611,13 @@ verdict says lowerable=true but the generator lowered=false
 | 前段の入力が読めない行の集まり | 全行 `undecided`（allocation が not-fetched） |
 | 呼出し側の束縛が表の `takes` と競合 | 拒否 |
 
-### 84.4 主張しないこと
+### 85.4 主張しないこと
 
 - **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、まだ確かめていない。
 - `tei view` の行別表示（第65節）に順序の先の答えが載ることは、この実走では確かめていない。
 - `takes` は生成Go（第72節）には下げていない。
 - 前段の答えが業務として正しいことでも、決定を受理したことでもない。前段の答えがこの行について何であったかを、検算できる形で返すだけである。
+
 
 
 

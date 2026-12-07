@@ -469,7 +469,7 @@ R1のFile byteが完全でも、業務対象母集団がProvider/OwnerによりC
 
 1. **P0 / #4410 W1/W2**：固定TSVのEOFとClaim-relative Population Completenessを別Assertionにする。N-11の真の空/未取得、N-03のGroup merge、#2593の単位を既存独立Expectedで確認。初回SliceへStream/CDC Engineを足さない。
 2. **P1 / #4410 W3/W5、#2604**：Data Output digest、Run Evidence、R1/R2公開Generationと実Consumer readbackを別資格として比較。新Publisher/Manifestを作らない。
-3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。
+3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。**W7の最初の接線を実装（2026-12-07）**：`tei batch -resume -resume-journal`が、append-onlyなjournal（`runlog.File`そのまま）の最終記録と、この実行が読む版（意味revision＋入力revision）を`DecideResumeFromJournal`で照合する。第一級（純粋変換）のみ。拒否は失敗条件（`run-completed`・`plan-revision`・`source-revision`）を名指し、出力ディレクトリには何も書かない。journalは公開成功のたびに追記する。**残るW7**：失敗回復の照会（Receipt lookup）、冪等書込み・非冪等外部作用・Commit結果不明の三級への判定拡張。
 4. **P2 / #2542/#2593/#4502/#4194**：実Provider/TargetのSnapshot・CDC・Event遅着・Trigger occurrence・EKI Resultを実証した範囲から段階的に接続。外部ACKやWorker CompletedはBusiness Acceptedではない。
 5. **Studio / #1124/#4510**：Dataflow/Temporal Dependency/Publication/Evidenceを型付きGraphの用途相対Projectionとし、未取得/非開示を「図に無いので実際に存在しない」と見せない。Source改版後の旧Preview・旧選択は実編集/Effect資格に昇格させない。
 
