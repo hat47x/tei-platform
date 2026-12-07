@@ -254,16 +254,16 @@ func StartDecision() runlog.Decision {
 // unconditional start decision, exactly as runs have always decided. With it,
 // the journal's last record for this run's key is read through
 // DecideResumeFromJournal: the recorded versions are compared with the ones
-// this attempt would read (the meaning revision of the declarations and the
-// input revision that covers input bytes, meaning, rates and rules), and a
-// mismatch is a refusal naming the failed condition — never a silent restart.
+// this attempt would read, and a mismatch is a refusal naming the failed
+// condition — never a silent restart.
 //
-// The source half of the compared version is the input revision, not the read's
-// own source revision: at decision time the input has not been read yet, and
-// the input revision is the digest that covers the bytes this attempt would
-// read. A journal written by this same runner records the same revision, so
-// like is compared with like.
-func startOrResumeDecision(request Request, meaningRevision, inputRevision string) (runlog.Decision, error) {
+// The compared versions are the ones both sides know at the same moment: the
+// plan half is the meaning revision of the declarations, and the source half is
+// the digest of the input bytes — the same value the read records as its source
+// revision and the journal carries. Comparing the input revision (the compound
+// hash over bytes, meaning, rates and rules) against a recorded source revision
+// would compare two different quantities and refuse every resume.
+func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputRevision string) (runlog.Decision, error) {
 	if strings.TrimSpace(request.ResumeJournal) == "" || !request.Resume {
 		return StartDecision(), nil
 	}
@@ -274,7 +274,7 @@ func startOrResumeDecision(request Request, meaningRevision, inputRevision strin
 		// different batch with a different class, and this decision would not
 		// be the right one for it.
 		Class:   ClassPureConversion,
-		Version: Version{Plan: meaningRevision, Source: inputRevision},
+		Version: Version{Plan: meaningRevision, Source: inputDigest},
 	}
 	decision, err := DecideResumeFromJournal(
 		runlog.File{Path: request.ResumeJournal},
