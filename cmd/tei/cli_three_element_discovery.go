@@ -101,6 +101,7 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "obligation-regression",
 		RequiredFlags: []string{"before", "after"},
+		OptionalFlags: []string{"gate"},
 		Output:        "tei.cli.three-element.obligation-regression/v0",
 	},
 	{

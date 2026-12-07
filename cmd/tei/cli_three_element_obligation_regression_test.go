@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ type obligationRegressionEnvelope struct {
 		Changes         []threeelement.ObligationChange      `json:"changes"`
 		Summary         threeelement.ObligationChangeSummary `json:"summary"`
 		Described       []string                             `json:"described"`
+		GateRefused     bool                                 `json:"gateRefused"`
 		EmptyMeans      string                               `json:"emptyMeans"`
 		NotCovered      []string                             `json:"notCovered"`
 		AuthorityLimits []string                             `json:"authorityLimits"`
@@ -180,5 +182,127 @@ func TestObligationRegressionIsAdvertised(t *testing.T) {
 	}
 	if record.Output != "tei.cli.three-element.obligation-regression/v0" {
 		t.Fatalf("advertised output = %q", record.Output)
+	}
+}
+
+// A gate a CI step can fail on. A removed obligation is a check nobody will run
+// again, so -gate refuses the change; an added obligation is new work, not lost
+// coverage, and is not refused. The default invocation keeps the projection contract.
+func TestObligationRegressionGateRefusesALostObligation(t *testing.T) {
+	dir := t.TempDir()
+	beforePath := dir + "/before.json"
+	// A model with a declared key: two key obligations.
+	before := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "order", "name": "Order", "compositeKey": ["orderId"],
+     "attributes": [{"id": "orderId", "name": "Order ID", "type": "text", "key": true}]}
+  ]
+}`
+	if err := os.WriteFile(beforePath, []byte(before), 0o600); err != nil {
+		t.Fatalf("write before: %v", err)
+	}
+	afterPath := dir + "/after.json"
+	// The same element with the key dropped: both key obligations disappear.
+	after := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "order", "name": "Order",
+     "attributes": [{"id": "orderId", "name": "Order ID", "type": "text"}]}
+  ]
+}`
+	if err := os.WriteFile(afterPath, []byte(after), 0o600); err != nil {
+		t.Fatalf("write after: %v", err)
+	}
+
+	// With -gate the change is refused, because the checks it removed would not run.
+	envelope, code := runObligationRegression(t, "-before", beforePath, "-after", afterPath, "-gate")
+	if code != 3 {
+		t.Fatalf("exited %d, want 3 when a change removes an obligation", code)
+	}
+	if !envelope.Result.GateRefused {
+		t.Fatalf("the payload does not say the gate refused the change")
+	}
+	if envelope.Result.Summary.ByKind["removed"] == 0 {
+		t.Fatalf("the comparison reports no removed obligation")
+	}
+
+	// Without -gate the projection contract is unchanged: exit 0, ok:true.
+	envelope, code = runObligationRegression(t, "-before", beforePath, "-after", afterPath)
+	if code != 0 {
+		t.Fatalf("exited %d without -gate, want 0", code)
+	}
+	if !envelope.OK || envelope.Result.GateRefused {
+		t.Fatalf("the projection did not behave as a projection: ok=%v gateRefused=%v",
+			envelope.OK, envelope.Result.GateRefused)
+	}
+}
+
+// An added obligation is new work, not lost coverage, so -gate does not refuse it.
+func TestObligationRegressionGateAllowsAnAddedObligation(t *testing.T) {
+	dir := t.TempDir()
+	beforePath := dir + "/before.json"
+	before := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [{"id": "order", "name": "Order"}]
+}`
+	if err := os.WriteFile(beforePath, []byte(before), 0o600); err != nil {
+		t.Fatalf("write before: %v", err)
+	}
+	afterPath := dir + "/after.json"
+	after := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "order", "name": "Order", "compositeKey": ["orderId"],
+     "attributes": [{"id": "orderId", "name": "Order ID", "type": "text", "key": true}]}
+  ]
+}`
+	if err := os.WriteFile(afterPath, []byte(after), 0o600); err != nil {
+		t.Fatalf("write after: %v", err)
+	}
+
+	envelope, code := runObligationRegression(t, "-before", beforePath, "-after", afterPath, "-gate")
+	if code != 0 {
+		t.Fatalf("exited %d, want 0: an added obligation is not lost coverage", code)
+	}
+	if envelope.Result.GateRefused {
+		t.Fatalf("the gate refused a change that only added obligations")
+	}
+	if envelope.Result.Summary.ByKind["added"] == 0 {
+		t.Fatalf("the comparison reports no added obligation")
+	}
+}
+
+// The advertisement names -gate, because a caller has to be able to find it.
+func TestObligationRegressionAdvertisesTheGateFlag(t *testing.T) {
+	var record *cliSubcommandRecord
+	for i := range threeElementSubcommands {
+		if threeElementSubcommands[i].Name == "obligation-regression" {
+			record = &threeElementSubcommands[i]
+		}
+	}
+	if record == nil {
+		t.Fatalf("the discovery table has no obligation-regression subcommand")
+	}
+	seen := false
+	for _, name := range record.OptionalFlags {
+		if name == "gate" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("the advertisement does not list -gate: %v", record.OptionalFlags)
 	}
 }
