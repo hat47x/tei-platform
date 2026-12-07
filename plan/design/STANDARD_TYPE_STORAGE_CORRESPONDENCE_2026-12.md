@@ -383,6 +383,46 @@ go test ./cmd/tei/ -run 'TestATypedRuleDecidesRealPostgresRows' -v
 - **言えない（今も未確認）**：Oracle・SQLite での同じ経路。
 
 **この訂正が意味すること**：私は6つの節で同じ「未確認」を繰り返し、それを根拠に「まだ検証が足りない」と述べてきた。**その根拠の一部は、測っていないことではなく、測る手順を知らなかったことだった。** 環境変数を設定して一度走らせるだけで済んだ。以後、この記録に「未確認」と書くときは、**何をすれば確認できるか**を同じ行に書く。
+## 7.13 保存の型は Provider が保証する型ではない（2026-12-07）
+
+第 7.4〜7.11 節で「意味が保たれるか」を実測してきたが、**その測定はすべて PostgreSQL のものだった**。同じ宣言が他の Provider でどう実現されるかを読んだら、**表の主張の適用範囲が見えていなかったことが分かった**。
+
+**測ったこと（各 Provider の実現ポリシーの `PhysicalType` を読んだ）**
+
+| 保存の型 | PostgreSQL | Oracle | SQLite |
+| --- | --- | --- | --- |
+| `int64` | `pg_catalog.int8` | `NUMBER(19)` | `INTEGER` |
+| `varchar` | `pg_catalog.varchar` | `VARCHAR2(255)` | **`TEXT`** |
+| `text` | `pg_catalog.text` | `CLOB` | **`TEXT`** |
+| `datetime-tz` | `pg_catalog.timestamptz` | `TIMESTAMP WITH TIME ZONE` | **`TEXT`** |
+| `date` | `pg_catalog.date` | `DATE` | **`TEXT`** |
+| `decimal` | `pg_catalog.numeric` | `NUMBER` | **`TEXT`** |
+| `json` | `pg_catalog.jsonb` | **`CLOB`** | **`TEXT`** |
+| `boolean` | `pg_catalog.bool` | **`NUMBER(1)`** | **`INTEGER`** |
+
+- **SQLite では 8 種のうち 6 種（`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`）がすべて `TEXT` に落ちる。**
+- **Oracle では `json` が `CLOB`、`boolean` が `NUMBER(1)` に落ちる。**
+- **PostgreSQL だけが 8 種すべてに固有の型を持つ。**
+
+**これが意味すること**：表の `exact`・`declared-convention` は「**その名前の型の列があったとき**」の話である。SQLite で `std.date` を `date` として宣言しても、できる列は `TEXT` であり、**`date` 型の列は存在しない**。表の `std.date` × `date` の `exact` は、SQLite の `TEXT` 列について何も言っていない。
+
+**SQLite の帰結を実測した**（`:memory:`）
+
+```sql
+CREATE TABLE t (amount TEXT);
+INSERT INTO t (amount) VALUES ('10'), ('9');
+SELECT '10' < '9';                       -- true
+SELECT CAST('10' AS NUMERIC) < CAST('9' AS NUMERIC); -- false
+SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
+```
+
+**TEXT では数の比較と順序が壊れる。** `decimal` を `TEXT` に落とす Provider では、数として比べる規則が文字列として比べる。**対応表はこの帰結を書いていない**（保存の型の語彙で書かれており、Provider の実現を含んでいない）。
+
+**検査へ変えた**：`internal/database/realization/storage_type_provider_guarantee_test.go` が、
+- 上の表の該当行（PostgreSQL の `decimal`、Oracle の `decimal`・`boolean`・`json`、SQLite の `decimal`・`boolean`）を固定する。
+- **PostgreSQL は 8 種すべてを別の物理型にする**こと、**他の Provider は少なくとも1組を畳む**ことを固定する。畳んだ組は試験のログに出す（実測で Oracle は `text`+`json`、SQLite は `int64`+`boolean` と6種を畳んだ）。
+
+**未確認**：Oracle・SQLite へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。SQLite の `datetime-tz`・`date`（`TEXT`）で規則が何を答えるかも測っていない。
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。
@@ -392,5 +432,5 @@ go test ./cmd/tei/ -run 'TestATypedRuleDecidesRealPostgresRows' -v
 1. ~~`std.integer` を `decimal` で保存して `exact` と書いてよいかの確認~~ **済（2026-12-06、第 7.4 節）**：実 PostgreSQL 17.12 で、`decimal` 列は `1.5` を受けて `1.500` で保存し、`int8` 列は `1.5` を受けて**黙って `2` にする**ことを測った。読み手は `std.integer` を `std.decimal` と同じ数の種類として扱うので `1.5` は数のまま通る。したがって `int64`・`decimal` はどちらも `declared-convention` であり、**`int64` の `exact` は過大主張だった**（表を直した）。
 2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
 3. ~~`readBack` の `unsupported` を使う側でどう扱うか~~ **境界を測って固定した（2026-12-06、第 7.7 節）**：読み手は `std.datetime` を暦日の入力として読む要求を、**値を見る前に**拒否する（「その属性は暦日として宣言されていない」）。真夜中の瞬間でも同じで、値の偶然で暦日になる道は無い。**残るのは Owner の判断**：規則の入力種別に瞬間を足すかどうか。足すと演算子の署名の語彙（決定 §3）が変わる。足す場合に要る5点は第 7.7 節に列挙した。
-4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。
+4. ~~提案から DDL 候補への接続~~ **測った（2026-12-07）**：`tei desired-schema` の DDL は `RealizationPolicy.PhysicalType` が決めており、`internal/typemapping` の対応表を経由して**いない**。ただし両者は一致している——PostgreSQL の 8 種はすべて対応表が知る物理型名であり、逆向きに読むと同じ保存の型へ戻る（`pg_catalog.int8` は対応表に `int8` として載る）。**第二の経路を作る必要は無い**。本当の差は Provider にある（第 7.13 節）。
 5. ~~位取りを超える小数を、宣言の側で先に止めるか~~ **決めて実装した（2026-12-06）**：`validate` が `DECIMAL_WIDTH_ROUNDS_VALUES` の**警告**で名指しする。`varchar` の幅ずれ（`VARCHAR_WIDTH_CORRESPONDENCE`・`MAX_LENGTH_NOT_CARRIED_BY_STORAGE`）と同じ形にした。**エラーにはしない**：固定幅は遺産テーブル・Provider の上限・帳票の固定layoutなど正当な選択であり、DDL では Mapping が勝つ。警告が言うのは「その幅が丸め規則を導入したことを、宣言は言っていない」だけである。実測（第 7.5 節）が根拠。
