@@ -115,9 +115,14 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	if err != nil {
 		return Response{}, err
 	}
-	rates, err := ReadRateTable(rateData, TypesOf(world.Semantics), request.Rates, request.RateOptions)
+	rates, err := ReadRateTableWithQuality(worldNamespaces{world: world}, rateData, TypesOf(world.Semantics), request.Rates, request.RateOptions)
 	if err != nil {
 		return Response{}, fmt.Errorf("read the conversion table: %w", err)
+	}
+	if rates.Quality == nil {
+		// The gate could not run over the conversion table: the run carries no
+		// answer for it and must not read that as "the table was checked".
+		return Response{}, fmt.Errorf("the conversion table's quality gate did not run")
 	}
 	contract := DefaultContract(rates)
 	ratesVersion := ratesVersionOf(rates.SourceRevision, rates)
@@ -160,6 +165,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		// No row was evaluated, so the gate's answer is the empty one, with
 		// the same unchecked list: an unavailable read is not a passing gate.
 		record.Quality = quality
+		record.RateQuality = rates.Quality
 		response.Record = record
 		return response, nil
 	}
@@ -173,6 +179,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 				reading.SourceRevision, rates, ratesVersion, decision, VPartial, unsupported.Error(), counts, identity,
 				append(append([]string(nil), reading.Unchecked...), "unsupported:"+unsupported.What))
 			record.Quality = quality
+			record.RateQuality = rates.Quality
 			response.Record = record
 			return response, nil
 		}
@@ -212,6 +219,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 		reading.SourceRevision, rates, ratesVersion, decision, verdict, reason, transformed.Counts, identity, unchecked)
 	record.Quality = quality
+	record.RateQuality = rates.Quality
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary
