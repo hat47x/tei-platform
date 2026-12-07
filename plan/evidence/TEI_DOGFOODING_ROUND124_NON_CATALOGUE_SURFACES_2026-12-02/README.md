@@ -1,4 +1,4 @@
-# 未使用の6面（operation-contract・operation-form・consumer-impact・release-graph・solution-release-graph・migration-fingerprint）の必須フラグ・拒否・既知实体を実CLIで検証した（2026-12-02、第124ラウンド）
+# 未使用の6面（operation-contract・operation-form・consumer-impact・release-graph・solution-release-graph・migration-fingerprint）の必須フラグ・拒否・既知実体を実CLIで検証した（2026-12-02、第124ラウンド）
 
 - 判定: **欠陥は見つからなかった。** 実測した主張はすべて成立した
 - 前段: [第123ラウンド](../TEI_DOGFOODING_ROUND123_REA_COMPARE_REFUSAL_VALUES_2026-12-02/README.md)
