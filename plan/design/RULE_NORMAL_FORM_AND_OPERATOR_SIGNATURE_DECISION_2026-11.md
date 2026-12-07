@@ -916,6 +916,13 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 **SQL が別の表を読む分岐は到達する（実測）。** `cmd/tei/table_mismatch_partial_real_db_test.go` が確かめる。`FROM public.order_lines` を `FROM public.order_lines_archive` に変え、mapping は `public.order_lines` のままにすると、読み取りは **partial** になり理由も `is stored in` を名指す。**ただし実行が成功していることが条件である**——アーカイブ表が無いと `VIEW_EXECUTION_FAILED` で実行段階に止まり、coverage に到達しない（実測）。同じ列を持つ表を作ってから走らせると到達する。
 
 **これは realization の不在・重複とは違う結果である。** 不在は実行で止まり、重複はロードで止まる。**この分岐だけが coverage に到達する**——realization が存在し、実行も成功し得るためである。前ラウンドで「到達する可能性がある」と書いた予想は、実測で当たりだった。
+**persistence mapping の「重複」と「不在」は、製品経路では到達不能である（実測）。** どちらも `cmd/tei/cli_view_environment.go` の `environmentRowKey` が「Data はちょうど1つの primary key 付き mapping を持つこと」を要求し、coverage の判定より前に拒否する。行を名指すには主キーが要り、**キーはどの行を報告するかより先に必要**だからである。
+
+- **重複**: mapping を複製すると `validate` は `ok` を通る（index 行を落とした場合）が、読み取りは `found 2` で拒否される。（重複側の試験は別の変更で足す）。
+- **不在**: mapping とその Relation Storage 宣言の両方を削除すると `validate` は `ok` を通るが、読み取りは `found 0` で拒否される。`cmd/tei/missing_mapping_unreachable_real_db_test.go`。
+  mapping **だけ**を削除するとロード段階で `Persistence Mapping ..., where Relation Storage is merged, is not found` となり読み取りより前に止まる（実測）。Relation Storage 宣言も削除する必要があるのはこのため。
+
+いずれも「実DBで確かめていない」ではなく「**製品構成では到達できない（理由も実測）**」である。試験は**どの規則が止めたか**を名指し、`"partial"` が現れないことも確かめる——後で coverage の理由に到達するようになったら FAIL して製品変更を申告させる。
 
 **入力の nullable 宣言は authoring 言語に無く、`may be null` は製品経路で到達不能である（実測）。** `cmd/tei/nullable_input_unreachable_real_db_test.go` が確かめる。realization の `Inputs` を作るパーサは `Input` と `Parameter` だけを書き `Nullable` を設定せず、**リポジトリ全体で `Nullable` に true を代入する非テストコードが無い**（`git grep` で0件）。合成試験は `w.ContractQuerySQLRealizations[i].Inputs[j].Nullable = true` と Go で欄を直接立てて到達させている。
 
