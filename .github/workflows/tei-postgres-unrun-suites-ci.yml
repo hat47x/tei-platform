@@ -18,7 +18,7 @@ on:
       - 'internal/saveunit/**'
       - 'cmd/tei/cli_view.go'
       - 'cmd/tei/realization_unreachable_real_db_test.go'
-      - 'cmd/tei/cli_postgres_store_pg_test.go' 1262a752af (feat(cli): -postgres-store で宣言効果を実PostgreSQLへ適用し、読み戻しで persisted を確かめる)
+      - 'cmd/tei/cli_postgres_store_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
