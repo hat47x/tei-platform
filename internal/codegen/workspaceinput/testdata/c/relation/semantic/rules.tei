@@ -1,10 +1,14 @@
-﻿namespace sales
+namespace sales
+
+data Order {
+	relation lines to sales.order_line many
+}
 
 data OrderLine {
 	attribute name type std.text
 }
 
-validation sales.order_line.name_unique relation-unique {
-	relation sales.order_line
+validation sales.order.lines.name_unique relation-unique {
+	relation sales.order.lines
 	attribute sales.order_line.name
 }
