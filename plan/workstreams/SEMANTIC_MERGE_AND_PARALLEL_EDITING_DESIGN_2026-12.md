@@ -147,6 +147,17 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 **2026-12-07（追補）: 読み出しの出口を実装した。** `reference-shared-acceptance proposals -workspace DIR` が台帳を列挙する（改竄した記録は終了コード1で拒否）。記録した提案は `revisions` を持つので、読み手は `threeelement.QualifyMergeProposal` にそのまま渡して「どの三文書の上に立つ提案か」を問える（`tools/sharedacceptance/proposals_cli_test.go` が固定する）。
 
+### 4.4 二つの版空間は別の検査である（2026-12-07 実装）
+
+並行編集には**二つの版空間**がある。
+
+| 版空間 | 名指すもの | 動いたとき |
+| --- | --- | --- |
+| 意味側 | 分析モデル文書3件の指紋（提案の`revisions`、`merge-currentness`が照合） | 提案が`stale`、動いた側を名指す |
+| 書き込み側 | WorkspaceのSource木のrevision（候補の`BaseModelRevision`、受理境界が照合） | 候補が`stale`で拒否され、黙って適用しない |
+
+両方とも「基準版が動いたら書き込まない」という同じ規律を守る。**しかし片方の基準値をもう片方に代入してはいけない**: 一方は分析モデル文書の指紋、他方はWorkspace全体のsnapshotであり、このReferenceには分析モデルとWorkspaceを結ぶ宣言された対応がない。結び方こそが残るOwner判断である（§4.2の「まだ無いもの」）。結ばれるまでの正直な答えは「**二つの検査は別であり、一方が他方を意味しない**」——これを`tools/sharedacceptance/parallel_editing_test.go`（`TestTheSemanticAndWriteSideBaseChecksAreSeparateBoundaries`）が固定する。
+
 ## 5. まだ無いもの（状態）
 
 - **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。

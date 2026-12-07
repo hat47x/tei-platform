@@ -19,7 +19,7 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 	fmt.Fprintf(&header, "#define TEI_DECIMAL_SCALE %d\n\n", scale)
 	// Whether each standard part is needed is decided once, before either file
 	// is written, and both files use the same answer.
-	var hasDate, hasDecimal, hasPresence, hasUnique bool
+	var hasDate, hasDecimal, hasPresence, hasUnique, hasOverlap bool
 	for _, rule := range rules {
 		switch rule.Kind {
 		case "not-after":
@@ -28,6 +28,8 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 			hasPresence = true
 		case "relation-unique":
 			hasUnique = true
+		case "no-overlap":
+			hasOverlap = true
 		default:
 			hasDecimal = true
 		}
@@ -55,6 +57,10 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 	if hasUnique {
 		header.WriteString("\n")
 		header.WriteString(standardUniqueHeader)
+	}
+	if hasOverlap {
+		header.WriteString("\n")
+		header.WriteString(standardOverlapHeader)
 	}
 	for _, attr := range o.Attributes {
 		fmt.Fprintf(&header, "#define %s UINT32_C(%d)\n", attr.CName, attr.Number)
@@ -87,6 +93,10 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 	if hasUnique {
 		source.WriteString("\n")
 		source.WriteString(standardUnique)
+	}
+	if hasOverlap {
+		source.WriteString("\n")
+		source.WriteString(standardOverlap)
 	}
 
 	line := strings.Count(source.String(), "\n")
@@ -139,6 +149,18 @@ func (o *Output) writeFiles(basename string, scale uint8, rules []compiledRule) 
 			emit(rule, rule.Check, "check",
 				fmt.Sprintf("tei_status %s(tei_unique_relation_read_fn read, void *ctx, uint32_t relation, uint32_t attribute, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), uniqueCheck)
 			continue
+		} else if rule.Kind == "no-overlap" {
+			// A no-overlap rule's check reads the periods of a relation. The
+			// relation, its two dates, the grouping attribute and the rule's
+			// `or open` declaration are the rule's own facts and go into the
+			// call; the order of the checks lives in the standard part.
+			body = fmt.Sprintf(noOverlapCheck,
+				attributeName(rule.RelationAttr), attributeName(rule.SubjectAttr),
+				attributeName(rule.ComparedAttr), attributeName(rule.GroupByAttr),
+				rule.IfPresent, rule.GroupByAttr != "")
+			emit(rule, rule.Check, "check",
+				fmt.Sprintf("tei_status %s(tei_overlap_read_fn read, void *ctx, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), body)
+			continue
 		} else {
 			body = fmt.Sprintf(withinCheck, rule.lowLiteral, attributeName(rule.ValueAttr), attributeName(rule.HighAttr), rule.HighAsZero)
 		}
@@ -186,6 +208,13 @@ const requiredIfCheck = `    return tei_check_required_if(read, ctx, %s, %s, res
 // standard part, where the evaluator's order is written once and a reader can
 // compare the two.
 const uniqueCheck = `    return tei_check_relation_unique(read, ctx, relation, attribute, result, reason, about);
+`
+
+// noOverlapCheck is the rule body. The relation, its two dates, the grouping
+// attribute and the `or open` declaration are the rule's own facts and go
+// into the call; the order of the checks lives in the standard part, where
+// the evaluator's order is written once and a reader can compare the two.
+const noOverlapCheck = `    return tei_check_no_overlap(read, ctx, %s, %s, %s, %s, %t, %t, result, reason, about);
 `
 
 const withinCheck = `    static const tei_decimal low = %s;
