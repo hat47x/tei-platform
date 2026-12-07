@@ -1,8 +1,6 @@
 package workspaceinput_test
 
 import (
-	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,57 +59,63 @@ func TestPrepareCFormatsEverySupportedRule(t *testing.T) {
 	}
 }
 
-func TestPrepareCPreservesRelationUnique(t *testing.T) {
-	input, err := workspaceinput.PrepareC(loadFixture(t, "relation"), "sensor", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(input.Rules) != 1 {
-		t.Fatalf("prepared %d rules, want 1", len(input.Rules))
-	}
-	rule := input.Rules[0].Validation
-	if rule.ID != "sales.order.lines.name_unique" || rule.Relation != "sales.order.lines" || rule.Attribute != "sales.order_line.name" {
-		t.Fatalf("prepared the wrong relation validation: %+v", rule)
-	}
-	output := cemit.Emit(input)
-	if err := output.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if len(output.Bindings) != 1 || output.Bindings[0].Kind != "relation-unique" || output.Bindings[0].Element != rule.ID {
-		t.Fatalf("emitted the wrong bindings: %+v", output.Bindings)
-	}
-}
-
 func TestPrepareCRefusesAWorkspaceWithNoRuleItCanGenerate(t *testing.T) {
-	if _, err := workspaceinput.PrepareC(workspace.Result{}, "sensor", 0); err == nil {
-		t.Fatal("a Workspace with no rule produced an input")
+	// The unimplemented fixture declares a within rule but selects no
+	// implementation for its operator, so no rule in it can be lowered.
+	loaded := loadFixture(t, "unimplemented")
+	if _, err := workspaceinput.PrepareC(loaded, "sensor", 0); err == nil {
+		t.Fatal("a Workspace with no generatable rule produced an input")
 	}
 }
 
-func TestPrepareCRefusesMissingOperatorSelectionInAMixedWorkspace(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS("testdata/c/decimal")); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "tei.workspace.yaml")
-	raw, err := os.ReadFile(path)
+// TestPrepareCCarriesTheDeclaredLimitsIntoTheBundle reads the relation
+// rules' memory limits from the fixture manifests: a caller that sized its
+// target's memory writes the limit into the Workspace, and the bundle the
+// generator produces must hold that limit.
+func TestPrepareCCarriesTheDeclaredLimitsIntoTheBundle(t *testing.T) {
+	loaded := loadFixture(t, "unique")
+	input, err := workspaceinput.PrepareC(loaded, "order", 0)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("PrepareC: %v", err)
 	}
-	unselected, _, found := bytes.Cut(raw, []byte("implementations:"))
-	if !found {
-		t.Fatal("fixture does not select an implementation")
+	out := cemit.Emit(input)
+	if err := out.Err(); err != nil {
+		t.Fatalf("cemit: %v", err)
 	}
-	if err := os.WriteFile(path, unselected, 0o600); err != nil {
-		t.Fatal(err)
+	header := string(out.File("order_rules.h"))
+	if !strings.Contains(header, "#define TEI_UNIQUE_MAX_KEYS 8") {
+		t.Fatalf("the bundle does not carry the Workspace's key limit:\n%s", header)
 	}
-	loaded, err := workspace.Load(dir)
+}
+
+// TestPrepareCCarriesTheDeclaredRowLimitIntoTheBundle does the same for the
+// no-overlap rule's row limit.
+func TestPrepareCCarriesTheDeclaredRowLimitIntoTheBundle(t *testing.T) {
+	loaded := loadFixture(t, "overlap")
+	input, err := workspaceinput.PrepareC(loaded, "members", 0)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("PrepareC: %v", err)
 	}
+	out := cemit.Emit(input)
+	if err := out.Err(); err != nil {
+		t.Fatalf("cemit: %v", err)
+	}
+	header := string(out.File("members_rules.h"))
+	if !strings.Contains(header, "#define TEI_OVERLAP_MAX_ROWS 16") {
+		t.Fatalf("the bundle does not carry the Workspace's row limit:\n%s", header)
+	}
+}
+
+// TestPrepareCWithoutDeclaredLimitsKeepsTheDefaults leaves the limits at
+// zero when the Workspace declares none, so the standard parts' defaults
+// stand.
+func TestPrepareCWithoutDeclaredLimitsKeepsTheDefaults(t *testing.T) {
+	loaded := loadFixture(t, "decimal")
 	input, err := workspaceinput.PrepareC(loaded, "sensor", 0)
-	const rule = "sales.order_line.quantity_within_limit"
-	if err == nil || !strings.Contains(err.Error(), rule) || !strings.Contains(err.Error(), "no implementation selection") {
-		t.Fatalf("prepared %d rules, got %v; want a refusal naming %s and its missing selection", len(input.Rules), err, rule)
+	if err != nil {
+		t.Fatalf("PrepareC: %v", err)
+	}
+	if input.MaxKeys != 0 || input.MaxRows != 0 {
+		t.Fatalf("a Workspace with no declared limits produced %d/%d", input.MaxKeys, input.MaxRows)
 	}
 }

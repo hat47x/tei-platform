@@ -78,4 +78,272 @@ SELECT typeof(amount) FROM t;            -- text
 
 ## 5. 後始末
 
-DB は作っていない（コードを読む測定のみ）。作業用 worktree は削除した。
+第 1〜4 節はコードを読む測定のみで、DB は作っていない。**第 6 節は SQLite の `:memory:` と実 SQLite ファイルを作って測った**（どちらも一時ファイル／メモリで、残していない）。作業用 worktree は削除した。
+
+## 6. SQLite の TEXT 日付列と、読み手の拒否（2026-12-07 の追記）
+
+第 1 節の表は「SQLite では `date` が `TEXT` に落ちる」と書いた。**その列で規則が何を答えるかを測った。**
+
+**測ったこと 1（`:memory:`、値の受け付け）**
+
+```sql
+CREATE TABLE orders (ordered_on TEXT);
+INSERT INTO orders (ordered_on) VALUES ('2026-03-31');
+INSERT INTO orders (ordered_on) VALUES ('2026-03-31T23:30:00Z');
+```
+
+| 何を | 結果 |
+| --- | --- |
+| `'2026-03-31'` の保存と `typeof` | `"2026-03-31"` / `text`（書いたとおり） |
+| ISO 日付の文字列比較 `'2026-03-31' < '2026-04-01'` | 真（**`YYYY-MM-DD` は辞書順＝時系列順なので、日付の比較は壊れない**） |
+| `'2026-03-31T23:30:00Z'`（瞬間）を日付列へ | **受け付ける。拒否しない**（2行とも入る） |
+
+**SQLite は型の所属（affinity）であって制約ではないので、日付列に瞬間を入れても止まらない。** これは実現ポリシーのコメントが「宣言が DB にできること」について書いているとおりである。
+
+**測ったこと 2（読み手の側）**
+
+`semantic.ParseCalendarDate` に、SQLite の TEXT 列が実際に受け付ける値を渡した:
+
+| 値 | 読み手の答え |
+| --- | --- |
+| `2026-03-31` | 2026-03-31 として読む |
+| `2026-03-31T23:30:00Z` | **拒否**「暦日ではない。YYYY-MM-DD で書く」 |
+| `2026-03-31 23:30:00` | **拒否**（同上） |
+| `2026-3-31`（先頭ゼロ無し） | **拒否** |
+| `2026-02-30`（暦に無い日） | **拒否** |
+| `2026-03-31 `（末尾空白） | **拒否** |
+| `2026-03-31\n`（末尾改行） | **拒否** |
+
+**だから何が言えるか**：SQLite の `TEXT` 日付列は、DB が瞬間を入れても止めないが、**TEI の読み手が読む時点で拒否する**。瞬間が暦日として黙って読まれる道は無い。**この意味で、SQLite の `date` → `TEXT` は「意味を保つ」実現である**（DB の強制は無いが、製品の読み手が型の意味を守る）。
+
+**何を言えないか**：DB の側に強制が無いので、**TEI を通らない書き込み**（別のアプリが直接 SQL を書く）は瞬間を入れられる。その行を読むと拒否される（規則は答えを出せない）。**これは「拒否」であって「意味の保存」ではない。**
+
+**測ったこと 3（既に試験されていた）**
+
+`internal/driver/validationread/sqlite_path_test.go` が、実 SQLite ファイルに `starts_on text`・`ends_on text`（日付）と `allocation text`（小数）を持つ表を作り、製品の SQL 実行器と製品の写像を通して規則を判定している。走らせた:
+
+```
+TestWhatSQLiteReturns                          PASS (0.19s)
+TestRulesAreDecidedFromRowsOfARealDatabase     PASS (0.54s)
+TestAFloatingPointColumnIsRefused              PASS (0.11s)
+```
+
+**つまり「SQLite の `TEXT` 列で日付・小数を読むと規則が何を答えるか」は、私が未確認と書いていただけで、既に試験があった。** 第 7.13 節の「未確認」のうち、この項目はこれで閉じる。
+
+## 7. SQLite の `TEXT` 瞬間列では、同じ瞬間が2つの綴りで別の値になる（2026-12-08）
+
+第 6 節で SQLite の `TEXT` **日付**列を測った。残した「瞬間（`datetime-tz`）は測っていない」を測った。**日付より危ない。**
+
+**測ったこと 1（`:memory:`、値の受け付け）**
+
+```sql
+CREATE TABLE probe (ordered_at TEXT);
+INSERT INTO probe VALUES ('2026-03-31T12:34:56Z');
+INSERT INTO probe VALUES ('2026-03-31 12:34:56');
+INSERT INTO probe VALUES ('2026-03-31T12:34:56+09:00');
+INSERT INTO probe VALUES ('2026-03-31');
+```
+
+| 書いた値 | `typeof` | Go の `time.Parse(RFC3339)` |
+| --- | --- | --- |
+| `2026-03-31T12:34:56Z` | `text` | 成功 |
+| `2026-03-31T12:34:56+09:00` | `text` | 成功 |
+| `2026-03-31 12:34:56`（空白区切り） | `text` | **失敗** |
+| `2026-03-31`（日付だけ） | `text` | **失敗** |
+
+**4つの綴りが同じ1列に共存する。** SQLite は型の所属なので、どれも `text` として入る。
+
+**測ったこと 2（順序が壊れること）**
+
+```sql
+SELECT '2026-03-31 12:34:56' < '2026-03-31T12:34:56Z';  -- 真
+SELECT '2026-03-31T12:34:56Z' < '2026-03-31T12:34:57Z';  -- 真
+```
+
+**最初の2つは同じ瞬間である**（`2026-03-31T12:34:56Z` と `2026-03-31 12:34:56` は同じ時刻を指す）。しかし文字列としては別で、**空白区切りの方が「小さい」と判定される**。つまり **`ORDER BY` も比較も、瞬間の順序にならない**。
+
+**測ったこと 3（TEI の側の扱い）**
+
+`internal/driver/validationread` の読み手:
+
+| 要求 | 答え |
+| --- | --- |
+| `ReadDate`（暦日として） | **拒否**「暦日として宣言されていない」（`std.datetime` は `kindOther`） |
+| `ReadAny`（任意の型として） | **通す。値は保存されたテキストそのもの** |
+
+`internal/driver/validationread/sqlite_text_moment_test.go`（新規）で固定した:
+- 瞬間の列は暦日として読まれない（`TestAMomentColumnOnSQLiteIsNotReadAsACalendarDate`）
+- `any` で読むと**保存されたテキストがそのまま規則へ渡る**（`TestAMomentReadAsAnyArrivesAsTheStoredText`、4つの綴りすべてで確認）
+
+**これが意味すること**：SQLite の `datetime-tz` は `TEXT` なので、**瞬間を `any`（または `text`）として読む規則は、瞬間ではなく綴りを比べている**。同じ瞬間が2つの綴りで列にあれば、規則はそれを別の値として扱う。**対応表の `std.datetime` × `datetime-tz` の `exact` は PostgreSQL の話であり、SQLite の `TEXT` 列には当てはまらない。**
+
+**日付（第 6 節）との違い**：日付は `YYYY-MM-DD` の1つの綴りしかなく、辞書順＝時系列順なので比較が壊れなかった。**瞬間は綴りが複数あり、辞書順が時系列順にならない。** だから日付より危ない。
+
+**未確認**：SQLite へ TEI 自身が書き込む経路が綴りを正規化するかは測っていない。`RealizationPolicy` は `datetime-tz`→`TEXT` としか決めておらず、書き込み側の綴りを固定する記述は見つからなかった。**TEI を通した書き込みだけなら綴りが揃う可能性はあるが、確認していない。**
+
+## 8. SQLite へ TEI が瞬間を書くと、Go の `String()` 形式で入る（2026-12-08）
+
+第 7 節で「SQLite へ TEI 自身が書き込む経路が綴りを正規化するかは未確認」と書いた。**測ったら、正規化しない。しかも最も読みにくい形で入る。**
+
+## 1. 測ったこと（`:memory:`、`time.Time` を束縛する）
+
+```go
+CREATE TABLE probe (ordered_at TEXT);
+// 同じ瞬間を、4つの形で束縛する
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, instant)                       // time.Time (UTC)
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, instant.In(JST))               // time.Time (+09:00)
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, instant.Format(time.RFC3339)) // 文字列
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, "2026-03-31 12:34:56")         // 文字列
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, "2026-03-31T12:34:56+09:00")   // 文字列
+```
+
+| 束縛した値 | 列に入った値 | `typeof` |
+| --- | --- | --- |
+| `time.Time`（UTC） | **`2026-03-31 12:34:56 +0000 UTC`** | `text` |
+| `time.Time`（+09:00） | **`2026-03-31 21:34:56 +0900 JST`** | `text` |
+| `string`（RFC3339） | `2026-03-31T12:34:56Z` | `text` |
+| `string`（空白区切り） | `2026-03-31 12:34:56` | `text` |
+| `string`（オフセット付き） | `2026-03-31T12:34:56+09:00` | `text` |
+
+**2つが重大である。**
+
+1. **`time.Time` を束縛すると、Go の `String()` 形式（`2026-03-31 12:34:56 +0000 UTC`）が入る。** これは RFC3339 でも ISO 8601 でもない。**`time.Parse(time.RFC3339, ...)` では読めない。**
+2. **同じ瞬間が UTC と +09:00 で別の文字列になる**（`12:34:56 +0000 UTC` と `21:34:56 +0900 JST`）。**タイムゾーンの名前も文字列に入る。**
+
+**5つの綴りが同じ1列に共存する。** しかも `ORDER BY` は文字列順なので、`2026-03-31 12:34:56 +0000 UTC` は `2026-03-31T12:34:56Z` より前にも後にもなる（`' '` < `'T'` なので前）。
+
+## 2. TEI の書き込み経路は正規化しない
+
+`internal/standardadapter` の `create`・`update` は、呼び手が渡した `values[attribute]` を**そのまま** SQL のパラメータへ渡す（`adapter.go` の 349・443 行）。**`time.Time` を `string` へ直す処理は無い。** `semantic` パッケージにも瞬間の正準綴りを返す関数は無い（`IsMomentType` はあるが、綴りを決める関数は無い）。
+
+**だから、呼び手が `time.Time` を渡すと、上表の第1・第2行が列に入る。**
+
+## 3. 実現ポリシーのコメントが実際より強く書いている
+
+`internal/database/providers/sqlite/realization_policy.go` の 32 行目はこう書いている:
+
+> `datetime-tz and date map to TEXT.` SQLite stores no timezone and no date type; **the reader converts the stored text** (see the PostgreSQL runner's calendar-day handling for the same day/moment distinction).
+
+**「読み手が保存されたテキストを変換する」と書いてあるが、瞬間を変換する読み手は無い。** 暦日の読み手（`semantic.ParseCalendarDate`）はあるが、瞬間の読み手は `kindOther` として素通りする（第 7 節で実測）。**コメントが実装より強い。**
+
+## 4. この記録が言うこと / 言わないこと
+
+**言う**
+- `time.Time` を SQLite の `TEXT` 列へ束縛すると、Go の `String()` 形式が入る（実測）。
+- 同じ瞬間がゾーンによって別の文字列になる（実測）。
+- TEI の書き込み経路（`standardadapter`）は値をそのまま渡し、正規化しない（コードを読んで確認）。
+- SQLite の実現ポリシーのコメントは「読み手が変換する」と書いているが、瞬間を変換する読み手は無い（コードを読んで確認）。
+
+**言わない（未確認）**
+- **TEI の製品経路が実際に `time.Time` を渡すか**は確かめていない。`values` は `map[string]any` なので、呼び手が文字列を渡すこともある。**製品のどの経路がどの型を渡すかは追えていない。**
+- **`standardadapter` を通した実書き込みを実DBで行ってはいない。** 上の表は `time.Time` を直接束縛した測定であり、`standardadapter` を通した測定ではない。
+- Oracle・MySQL での同じ測定はしていない。
+
+## 5. 後始末
+
+DB は `:memory:` のみ。残していない。作業用 worktree は削除した。
+
+## 9. この記録が扱う SQLite の経路は、製品に合成されていない（2026-12-08）
+
+第 1〜8 節は SQLite の実現ポリシーと、その列に何が入るかを測った。**測った対象が製品のどの経路に当たるのかを確かめたら、範囲を書き足す必要があった。**
+
+## 1. 製品に合成されているもの／いないもの
+
+非テストのコードで、SQLite の方言・実行器・標準アダプタがどこで組み合わされているかを探した。
+
+| 何 | 製品での状態 | 根拠 |
+| --- | --- | --- |
+| SQLite の **DDL 生成**（`tei desired-schema -provider sqlite`） | **合成されている** | 実行して DDL が出た（`INTEGER`・`TEXT` の宣言） |
+| SQLite の **行の読み取り**（Contract Query 実行器） | **合成されていない** | `sqlitequery.Runner` を使う非テストのコードが 0 件。使っているのは `contract_query_test.go`・`cross_db_conformance_test.go`・`sqlite_path_test.go` の3つだけ |
+| SQLite への **行の書き込み**（標準アダプタ） | **合成されていない** | `standardadapter.New` に SQLite の方言を渡す非テストのコードが 0 件。製品の合成は `cmd/tei-studio/write_composition.go` の1箇所で、**Postgres の方言**を渡している |
+| SQLite の **方言の登録** | 合成されている | `internal/plugin/database/registry.go` が `ProviderSQLite` を登録する。**登録されているのは PostgreSQL と SQLite の2つだけ**（Oracle は実現ポリシーを持つが、この registry には居ない。試験で実測） |
+
+**`tei view` の実DB読み取りも確かめた**：`-postgres-store` と `-reference-store` はあるが、**SQLite の store は無い**（`-lifecycle-state` の SQLite ファイルはコマンドのライフサイクル記録であり、規則の読み取りではない）。
+
+## 2. だから第 1〜8 節は何を言っているのか
+
+**第 1〜8 節は「SQLite という Provider の性格」を測ったものであり、「いま製品で起きている危険」ではない。**
+
+- 第 1〜5 節（列の型、`money`・`char`・`citext`、`TEXT` の比較と順序）は、**SQLite の DDL を作ったときに何ができるか**を述べている。DDL 生成は製品経路なので、この部分は読者に直接効く。
+- 第 6・7 節（`TEXT` の日付列・瞬間列を規則が読むと何を答えるか）と第 8 節（書き込み時の綴り）は、**行の読み書きが合成されたときに何が起きるか**を述べている。**いまは合成されていないので、製品では起きていない。**
+
+**これは記録の弱体化ではなく、範囲の明確化である。** 「SQLite では瞬間の綴りが揃わない」は真だが、**その経路を製品がまだ持っていない**という事実を書かないと、読者は「いま使うと危ない」と読む。
+
+## 3. この記録が言うこと / 言わないこと（改めて）
+
+**言う**
+- SQLite の実現ポリシーが8種の保存の型をどう落とすか（第 1 節、実測）
+- その列に何が入り得るか（第 3・6・7・8 節、`:memory:` で実測）
+- SQLite の **DDL 生成は製品経路**である（実行して確認）
+- SQLite の **行の読み書きは製品に合成されていない**（非テストの利用箇所を探して確認）
+
+**言わない（未確認）**
+- **SQLite の行の読み書きが将来合成されたとき**に、この記録の測定がそのまま当てはまるかは、合成のされ方（呼び手が `time.Time` を渡すか、文字列を渡すか）に依存する。**合成されてから測る必要がある。**
+- Oracle・MySQL の行の読み書きも、製品に合成されているかは確かめていない（Postgres だけを確かめた）。
+
+## 10. 4つの Provider それぞれで、製品のどこまでが動くか（2026-12-08）
+
+第 9 節で SQLite の範囲を確かめた。**残る Oracle・MySQL も確かめた。**
+
+## 1. 製品コマンドを実際に走らせて測った
+
+```powershell
+tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql   # → DDL が出る
+tei desired-schema -workspace reference/workspace -database sales_core -provider sqlite   -format sql   # → DDL が出る
+tei desired-schema -workspace reference/workspace -database sales_core -provider oracle   -format sql   # → 拒否
+tei desired-schema -workspace reference/workspace -database sales_core -provider mysql    -format sql   # → 拒否
+```
+
+| Provider | `-format sql` | 拒否の言葉 |
+| --- | --- | --- |
+| PostgreSQL | **DDL が出る** | — |
+| SQLite | **DDL が出る** | — |
+| Oracle | **拒否** | `migration SQL rendering is not implemented for provider "oracle"` |
+| MySQL | **拒否** | `physical realization policy is not implemented for provider "mysql"` |
+
+**Oracle と MySQL は、DDL の SQL を出せない。**
+
+## 2. Oracle は「SQL は出せないが、スナップショットは出せる」
+
+`-format json` を試したら**出た**。しかも物理型が解決されている:
+
+```powershell
+tei desired-schema … -provider oracle -format json
+```
+
+```
+order_line_id -> NUMBER(19)
+item_code     -> VARCHAR2(255)
+quantity      -> NUMBER
+shipped_on    -> DATE
+ordered_at    -> TIMESTAMP WITH TIME ZONE
+```
+
+**これは第 1 節の Policy 読み取り（`int64`→`NUMBER(19)`・`varchar`→`VARCHAR2(255)`・`date`→`DATE`・`datetime-tz`→`TIMESTAMP WITH TIME ZONE`・`decimal`→`NUMBER`）と完全に一致する。** 対応表の Oracle の列は、**製品経路で確認できる**（SQL にはならないが、型の解決は動く）。
+
+MySQL は `-format json` も同じ拒否で、**物理型の解決そのものが無い**（`sqlgen/mysql` は方言だけで、実現ポリシーは無い）。
+
+## 3. 4つの Provider × 4つの能力（実測）
+
+| Provider | DDL の SQL | スキーマのスナップショット（物理型） | 行の読み取り | 行の書き込み |
+| --- | --- | --- | --- | --- |
+| PostgreSQL | **動く** | **動く** | **製品経路**（`tei view -environment`） | **製品経路**（Studio の合成） |
+| SQLite | **動く** | **動く** | 試験のみ（第 9 節） | 試験のみ（第 9 節） |
+| Oracle | **拒否** | **動く** | 参照ツールのみ（`tools/reference-oracle-local-fixture`） | 試験のみ |
+| MySQL | **拒否** | **拒否** | 無い | 無い |
+
+**対応表は Provider ごとに列を持つが、4つの能力すべてが揃うのは PostgreSQL だけである。** SQLite は DDL とスナップショットまで、Oracle はスナップショットまで、MySQL は方言だけ。
+
+**Oracle の行の読み取り**：`internal/driver/queryruntime/oracle` は製品コードからは使われていない（非テストの利用は `tools/reference-oracle-local-fixture/observe.go` の1件だけであり、`tools/` は参照ツールである）。
+
+## 4. この記録が言うこと / 言わないこと
+
+**言う**
+- 上の 4×4 の表（製品コマンドを走らせて測った）
+- Oracle の物理型が製品経路（`-format json`）で解決できること、その値が方策の読み取りと一致すること
+- MySQL は実現ポリシーを持たないこと
+
+**言わない（未確認）**
+- **Oracle の実データベースに対する往復**はしていない（Oracle の実インスタンスを用意していない）。
+- **Oracle の行の読み書きが将来製品に合成されたとき**の挙動は測っていない。
+- MySQL を Provider として使う経路（方言だけを持つ状態）が将来どこまで広がるかは分からない。
