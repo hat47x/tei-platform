@@ -525,6 +525,27 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 **この記述は 2026-12-07 に更新されました。** **`fa10f5a154`（#7565）が、四つの製品経路をスコープ付き解決へ切り替えました。**
 
 **私は `git grep` で製品からの呼び出しを数え直しました:**
+**そして呼び出しは `cmd/tei` だけではありません。** **私は最初 `cmd/` だけを検索し、`internal/operations` の経路を見落としました。** **数え直した結果、四つの入口が次のようになっています。**
+
+| 入口 | Scoped を使う箇所 |
+| --- | --- |
+| `plugin-resolve` | `cmd/tei/cli_result.go:390`・`:471` |
+| `plugin-lock` | `cmd/tei/cli_result.go:446`（`BuildLockScoped`） |
+| `plugin-plan` | **`internal/operations/plugin_plan.go:718`**（`activePluginIDs` が `catalog.ResolveEnvironmentScoped(env)` を呼ぶ） |
+| `plugin-runtime-plan` | **`WithLock` のまま**（Lock が固定した実装が正であり、再解決しない） |
+
+**`activePluginIDs` のコメントが理由を述べています:**
+
+```
+// activePluginIDs returns the plugin ids resolved for the environment. It reuses
+// the existing resolver exactly once; when the resolver refuses (a cycle or a
+// version conflict elsewhere) it falls back to the declared selections so the
+// plan can still name the target, and the graph analysis reports the refusal.
+```
+
+**つまり解決が拒否されたときは宣言された選択へ退避し、計画は対象を名指せるようにしています。** **拒否そのものはグラフ分析が報告します。**
+
+
 
 | 関数 | 製品（`cmd/tei`）からの呼び出し |
 | --- | --- |
