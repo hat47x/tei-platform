@@ -913,6 +913,10 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **2文目（`; DELETE ...` 等）は実DBで観測できない。** 合成試験は `head + "; DELETE FROM public.order_lines"` を partial の例に挙げるが、実DBで流すと PostgreSQL ドライバが複文を受け付けず `VIEW_EXECUTION_FAILED` になる（実測）。**形状の判定に到達する前に実行が止まる**ため、「形が partial と判定される」ことを実DBの行で観測できない。破壊的な `DELETE` を使わない `; SELECT 1` でも同じ結果だった——拒否は文の内容ではなく複文であること自体による。この理由は**合成試験でしか確かめられない**ままである。
 
+**SQL が別の表を読む分岐は到達する（実測）。** `cmd/tei/table_mismatch_partial_real_db_test.go` が確かめる。`FROM public.order_lines` を `FROM public.order_lines_archive` に変え、mapping は `public.order_lines` のままにすると、読み取りは **partial** になり理由も `is stored in` を名指す。**ただし実行が成功していることが条件である**——アーカイブ表が無いと `VIEW_EXECUTION_FAILED` で実行段階に止まり、coverage に到達しない（実測）。同じ列を持つ表を作ってから走らせると到達する。
+
+**これは realization の不在・重複とは違う結果である。** 不在は実行で止まり、重複はロードで止まる。**この分岐だけが coverage に到達する**——realization が存在し、実行も成功し得るためである。前ラウンドで「到達する可能性がある」と書いた予想は、実測で当たりだった。
+
 SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
 
 ### 15.6 変換時の拒否を維持するか
