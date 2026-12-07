@@ -1,0 +1,154 @@
+// Command reference-consumer-own-row-deployment assembles the full B2C read
+// stack from real PostgreSQL stores and serves one protected route.
+//
+// It is the deployment wiring that the boundaries alone cannot prove: the
+// identity-link store, the owner table and the row mechanic come from real
+// PostgreSQL schemas, and the four-stage handler runs against them over
+// net/http. The token verifier stays synthetic — a real IdP connection is
+// #3412's P2 and is NOT RUN here.
+//
+//	reference-consumer-own-row-deployment -serve -config CONFIG.json
+//
+// The config names, per store, the fixed schema/table/columns. None of them
+// come from a request. The config is read once at startup; the DSN comes from
+// an environment variable, never from the config file or a request.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	ownerpostgres "tei/internal/security/consumerownrow/postgres"
+	identitylinkpostgres "tei/internal/security/identitylink/postgres"
+)
+
+// configSchema names the configuration document this command reads.
+const configSchema = "tei.reference.consumer-own-row-deployment/v0"
+
+// config is the deployment configuration. Every name is fixed by the
+// deployment; none of them is read from a request.
+type config struct {
+	Schema string `json:"schema"`
+	// IdentityLink is the table the identity-link postgres provider owns. The
+	// provider creates its own table name (schema.identity_link), so only the
+	// schema is configured here.
+	IdentityLink struct{} `json:"identityLink"`
+	// OwnerRow is the table that records which principal owns a resource row.
+	OwnerRow struct {
+		Table          string `json:"table"`
+		ResourceColumn string `json:"resourceColumn"`
+		OwnerColumn    string `json:"ownerColumn"`
+	} `json:"ownerRow"`
+	// ResourceHeader is the one fixed request header that names the resource
+	// row.
+	ResourceHeader string `json:"resourceHeader"`
+}
+
+func readConfig(path string) (config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return config{}, fmt.Errorf("the deployment config could not be read: %w", err)
+	}
+	var c config
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return config{}, fmt.Errorf("the deployment config is not a %s document: %w", configSchema, err)
+	}
+	if c.Schema == "" || c.OwnerRow.Table == "" || c.OwnerRow.ResourceColumn == "" ||
+		c.OwnerRow.OwnerColumn == "" || c.ResourceHeader == "" {
+		return config{}, fmt.Errorf("the deployment config needs schema, ownerRow table/resourceColumn/ownerColumn and resourceHeader")
+	}
+	return c, nil
+}
+
+// assemble opens one pool and builds every store from it. The pool is shared:
+// one connection per store would make one outage look like three.
+func assemble(dsn string, c config) (*pgxpool.Pool, identitylinkpostgres.Provider, ownerpostgres.OwnerTable, error) {
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the deployment database could not be opened: %w", err)
+	}
+	if err := pool.Ping(context.Background()); err != nil {
+		pool.Close()
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the deployment database could not be reached: %w", err)
+	}
+	links, err := identitylinkpostgres.New(pool, c.Schema)
+	if err != nil {
+		pool.Close()
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the identity link store could not be built: %w", err)
+	}
+	owners, err := ownerpostgres.New(pool, c.Schema, c.OwnerRow.Table, c.OwnerRow.ResourceColumn, c.OwnerRow.OwnerColumn)
+	if err != nil {
+		pool.Close()
+		return nil, identitylinkpostgres.Provider{}, ownerpostgres.OwnerTable{}, fmt.Errorf("the owner table could not be built: %w", err)
+	}
+	return pool, links, owners, nil
+}
+
+// schemaSQL collects the SQL every store requires. Applying it is the
+// deployment's migration procedure, not this command's job.
+func schemaSQL(links identitylinkpostgres.Provider) []string {
+	return links.SchemaSQL()
+}
+
+// dsnEnv names the environment variable that carries the PostgreSQL
+// connection string. The connection secret stays out of the config file, out
+// of argv, and out of logs (plan/NOW.md).
+const dsnEnv = "TEI_CONSUMER_OWN_ROW_PG_DSN"
+
+// run parses the flags, assembles the stores, and serves the protected route.
+// It returns an error for every deployment defect; a consumer denial is never
+// an error.
+func run(args []string, stdout, stderr *os.File) error {
+	flags := flag.NewFlagSet("reference-consumer-own-row-deployment", flag.ContinueOnError)
+	var (
+		configPath  = flags.String("config", "", "deployment config JSON (fixed table and column names)")
+		listen      = flags.String("listen", "127.0.0.1:8080", "HTTP listen address")
+		printSchema = flags.Bool("print-schema", false, "print the SQL the stores require and exit; applying it is the deployment's migration procedure")
+	)
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments")
+	}
+	if *configPath == "" {
+		return fmt.Errorf("-config is required")
+	}
+	c, err := readConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	dsn := os.Getenv(dsnEnv)
+	if dsn == "" {
+		return fmt.Errorf("CONSUMER_DATABASE_UNCONFIGURED: -serve requires %s", dsnEnv)
+	}
+	pool, links, owners, err := assemble(dsn, c)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if *printSchema {
+		for _, statement := range schemaSQL(links) {
+			fmt.Fprintln(stdout, statement)
+		}
+		return nil
+	}
+	_ = owners
+	// The protected route itself is assembled in the serve step; see serve.go.
+	return serve(pool, links, owners, c, *listen, stdout, stderr)
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+}
