@@ -149,9 +149,16 @@ func TestCheckRowsJudgesTheShippedFixture(t *testing.T) {
 
 // A broken key obligation is detected through the CLI, so the loop is not merely
 // wired but capable of failing.
+// A violation is detected through the CLI, on data the generator did not produce.
+//
+// The earlier version of this test was named for a violation and then admitted in a
+// comment that it could not show one — the generator makes keys distinct, so a
+// generated set never violates its own key. It passed by asserting zero violations,
+// which is the opposite of its name. With -rows-file the command can check a set a
+// developer wrote, and this test now does what it says.
 func TestCheckRowsDetectsAViolationThroughTheCLI(t *testing.T) {
 	dir := t.TempDir()
-	path := dir + "/dup.json"
+	modelPath := dir + "/model.json"
 	document := `{
   "schemaVersion": "tei.three-element.model/v0",
   "effect": "read-only",
@@ -163,22 +170,47 @@ func TestCheckRowsDetectsAViolationThroughTheCLI(t *testing.T) {
      "compositeKey": ["customerId"]}
   ]
 }`
-	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
+	if err := os.WriteFile(modelPath, []byte(document), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	rowsPath := dir + "/rows.json"
+	rows := `{
+  "schemaVersion": "hand-written",
+  "modelId": "dup",
+  "rows": [
+    {"dataId": "customer", "index": 0, "values": [{"attribute": "customerId", "type": "text", "value": "c-1"}]},
+    {"dataId": "customer", "index": 1, "values": [{"attribute": "customerId", "type": "text", "value": "c-1"}]}
+  ]
+}`
+	if err := os.WriteFile(rowsPath, []byte(rows), 0o600); err != nil {
+		t.Fatalf("write rows: %v", err)
 	}
 
-	// The generator makes keys distinct, so this command cannot show a violation;
-	// what it must show is that a generated set carries the vacuity note. A
-	// violation is demonstrated in the package test against a hand-written set.
-	envelope, code := runCheckRows(t, "-model", path, "-rows", "2")
+	envelope, code := runCheckRows(t, "-model", modelPath, "-rows-file", rowsPath)
 	if code != 0 || !envelope.OK {
 		t.Fatalf("exited %d: %+v", code, envelope)
 	}
-	if envelope.Result.Violated != 0 {
-		t.Fatalf("a generated set reported a violation: %+v", envelope.Result.Findings)
+	r := envelope.Result
+	if r.Violated != 1 {
+		t.Fatalf("a duplicate key was not detected: violated=%d findings=%+v", r.Violated, r.Findings)
 	}
-	if !envelope.Result.GeneratorOutput {
-		t.Fatalf("the set is not marked as generator output")
+	// The set is not the generator's, so the verdict is evidence.
+	if r.GeneratorOutput {
+		t.Fatalf("a supplied set is marked as generator output, so the verdict would read as vacuous")
+	}
+	for _, finding := range r.Findings {
+		if finding.Obligation != "declared-key-is-unique" {
+			continue
+		}
+		if finding.Verdict != "violated" {
+			t.Fatalf("uniqueness verdict = %q", finding.Verdict)
+		}
+		if finding.KeyValue == "" {
+			t.Fatalf("the violation does not name the duplicated key value")
+		}
+		if len(finding.Rows) != 2 {
+			t.Fatalf("violated rows = %v, want both", finding.Rows)
+		}
 	}
 }
 
