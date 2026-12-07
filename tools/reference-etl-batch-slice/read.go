@@ -28,9 +28,36 @@ type Reading struct {
 	Completeness   Verdict      `json:"completeness"`
 	Order          string       `json:"order"`
 	SourceRevision string       `json:"sourceRevision"`
+	// KeyObservations records one observation per well-formed row for the
+	// attribute a relation-scope rule reads, before the row can be excluded.
+	// It exists because a relation-unique rule speaks about every row of the
+	// relation: a row the read refuses for its own reason still contributed its
+	// key to the relation, and dropping it from Rows must not drop it from the
+	// rule's answer. Empty when no relation rule was requested.
+	KeyObservations []KeyObservation `json:"-"`
+	// ObservedAttribute names the attribute the observations are of. It rides
+	// with them so an evaluator can tell which rule they answer for, and is
+	// empty when no observation was kept.
+	ObservedAttribute string `json:"-"`
 	// Unchecked names what this stage cannot decide, so a clean read is not
 	// read as "the data is valid".
 	Unchecked []string `json:"unchecked"`
+}
+
+// KeyObservation is one row's observed value for one relation rule's attribute,
+// kept beside the row number and whether the value was present. It carries the
+// value only for the uniqueness judgment: the same discipline as RelationKeys,
+// "what a column says", not a copy of the row.
+type KeyObservation struct {
+	Row int
+	// Present is false when the row's cell was absent or the row's shape was
+	// too broken to read a value from it (field-count mismatch). Absent and
+	// unreadable are different states and are told apart by HasCells.
+	Present bool
+	// HasCells is false only for a row the reader could not build cells for
+	// (a field-count mismatch): nothing was observed for that row.
+	HasCells bool
+	Value    string
 }
 
 // ReadOptions says how the fixed input is read. Cutting the read short is a
@@ -42,6 +69,12 @@ type ReadOptions struct {
 	TruncateAtRow int
 	// FailAtRow makes the read fail when it reaches this data row (0 = never).
 	FailAtRow int
+	// ObserveAttribute names one attribute whose value is recorded per row
+	// before the row can be excluded. It exists for a relation-scope rule:
+	// uniqueness speaks about every row of the relation, so the value must be
+	// observed even from a row the read refuses for its own reason. Empty
+	// means no observation is kept.
+	ObserveAttribute string
 }
 
 // Read reads TSV bytes as rows of the declared Data.
@@ -101,6 +134,27 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 		keyColumns[attribute] = columnOf(data, columns, attribute)
 	}
 
+	// The relation observation's column. An attribute the header does not
+	// carry is already a declared-column-missing finding; the column lookup
+	// also verifies the attribute is declared on the Data, which the option's
+	// caller must name correctly.
+	if opts.ObserveAttribute != "" {
+		columnOf(data, columns, opts.ObserveAttribute)
+		reading.ObservedAttribute = opts.ObserveAttribute
+	}
+	observe := func(rowNumber int, cells map[string]Cell, hasCells bool) {
+		if opts.ObserveAttribute == "" {
+			return
+		}
+		observation := KeyObservation{Row: rowNumber, HasCells: hasCells}
+		if hasCells {
+			cell := cells[opts.ObserveAttribute]
+			observation.Present = cell.Present
+			observation.Value = cell.Raw
+		}
+		reading.KeyObservations = append(reading.KeyObservations, observation)
+	}
+
 	seen := map[string]int{}
 	rows := records[1:]
 	for index, record := range rows {
@@ -119,6 +173,10 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 		if len(record) != len(header) {
 			outcome.Status = OutcomeRejected
 			outcome.Codes = append(outcome.Codes, dataimportcheck.CodeFieldCountMismatch)
+			// The row's cells were never built, so nothing was observed for
+			// the relation rule: the observation says so rather than inventing
+			// an absent value.
+			observe(rowNumber, nil, false)
 			reading.Outcomes = append(reading.Outcomes, outcome)
 			continue
 		}
@@ -167,6 +225,10 @@ func Read(data *semantic.Data, types map[string]semantic.Type, input []byte, opt
 		}
 		outcome.Codes = unique(outcome.Codes)
 		reading.Outcomes = append(reading.Outcomes, outcome)
+		// The observation happens before the exclusion: a rejected or undecided
+		// row's value still entered the relation, so the relation-scope rule
+		// sees it even though the row never reaches Rows.
+		observe(rowNumber, cells, true)
 		if outcome.Status == OutcomeRejected || outcome.Status == OutcomeUndecided {
 			continue
 		}

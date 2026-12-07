@@ -287,3 +287,224 @@ func containsCode(codes []string, want string) bool {
 	}
 	return false
 }
+
+// relationFixtureNamespaces carries one Data with a self-relation and one
+// relation-unique rule over its sku attribute, so the relation-scope judgment
+// is pinned without loading a second Workspace. The relation's target is the
+// Data itself: the read reads the rows of the relation's target, so a rule
+// over the same Data's attribute is in scope.
+func relationFixtureNamespaces() []semantic.Namespace {
+	data := semantic.Data{
+		ID: "etl.item",
+		Attributes: []semantic.Attribute{
+			{ID: "etl.item.sku", Symbol: "sku"},
+		},
+		Relations: []semantic.Relation{{
+			ID:     "etl.item.items",
+			Target: "etl.item",
+		}},
+	}
+	return []semantic.Namespace{{
+		ID:   "etl",
+		Data: []semantic.Data{data},
+		Validations: []semantic.Validation{
+			{ID: "etl.item.skus_unique", Kind: semantic.ValidationRelationUnique, Relation: "etl.item.items", Attribute: "etl.item.sku"},
+		},
+	}}
+}
+
+func relationFixtureData() *semantic.Data {
+	return &relationFixtureNamespaces()[0].Data[0]
+}
+
+func relationRuleID() []string {
+	return []string{"etl.item.skus_unique"}
+}
+
+// Two present keys that differ satisfy the rule: one answer per rule, over
+// every observation the read kept.
+func TestARelationUniqueRuleSatisfiedByDistinctKeys(t *testing.T) {
+	reading := etlbatchslice.Reading{
+		Columns:           []string{"sku"},
+		Completeness:      etlbatchslice.VComplete,
+		ObservedAttribute: "sku",
+		KeyObservations: []etlbatchslice.KeyObservation{
+			{Row: 2, HasCells: true, Present: true, Value: "A"},
+			{Row: 3, HasCells: true, Present: true, Value: "B"},
+		},
+	}
+	result, err := etlbatchslice.QualityRelationRules(
+		etlbatchslice.NamespacesSource(relationFixtureNamespaces()),
+		relationFixtureData(),
+		relationRuleID(),
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if len(result.Rules) != 1 {
+		t.Fatalf("rules=%d, want 1", len(result.Rules))
+	}
+	if result.Rules[0].State != "satisfied" {
+		t.Fatalf("state=%q, want satisfied", result.Rules[0].State)
+	}
+	if result.Rules[0].ObservedKeys != 2 {
+		t.Fatalf("observedKeys=%d, want 2", result.Rules[0].ObservedKeys)
+	}
+	if len(result.Unchecked) != 0 {
+		t.Fatalf("unchecked=%v, want none", result.Unchecked)
+	}
+}
+
+// Two present keys that are equal refuse the rule — including when one of the
+// two rows was excluded by the read: the observation was kept before the
+// exclusion, so a duplicate the read refused still refuses the relation. This
+// is the case the Codex decision named: judging from Rows alone would let the
+// same run answer satisfied.
+func TestADuplicateTheReadRefusedStillRefusesTheRelation(t *testing.T) {
+	reading := etlbatchslice.Reading{
+		Columns:           []string{"sku"},
+		Completeness:      etlbatchslice.VComplete,
+		ObservedAttribute: "sku",
+		KeyObservations: []etlbatchslice.KeyObservation{
+			{Row: 2, HasCells: true, Present: true, Value: "A"},
+			{Row: 3, HasCells: true, Present: true, Value: "A"}, // refused by the read as a duplicate
+		},
+		Outcomes: []etlbatchslice.RowOutcome{
+			{Row: 2, Status: etlbatchslice.OutcomeOK},
+			{Row: 3, Status: etlbatchslice.OutcomeRejected, Codes: []string{"duplicate-key-of-row-2"}},
+		},
+	}
+	result, err := etlbatchslice.QualityRelationRules(
+		etlbatchslice.NamespacesSource(relationFixtureNamespaces()),
+		relationFixtureData(),
+		relationRuleID(),
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if result.Rules[0].State != "not-satisfied" {
+		t.Fatalf("state=%q, want not-satisfied", result.Rules[0].State)
+	}
+	if result.Rules[0].ObservedKeys != 2 {
+		t.Fatalf("observedKeys=%d, want 2 (the refused row still entered the relation)", result.Rules[0].ObservedKeys)
+	}
+}
+
+// A partial read cannot vouch for the whole relation: the rule stays undecided
+// with the evaluator's own reason, and does not round to satisfied.
+func TestAPartialReadLeavesTheRelationUndecided(t *testing.T) {
+	reading := etlbatchslice.Reading{
+		Columns:           []string{"sku"},
+		Completeness:      etlbatchslice.VPartial,
+		ObservedAttribute: "sku",
+		KeyObservations: []etlbatchslice.KeyObservation{
+			{Row: 2, HasCells: true, Present: true, Value: "A"},
+		},
+	}
+	result, err := etlbatchslice.QualityRelationRules(
+		etlbatchslice.NamespacesSource(relationFixtureNamespaces()),
+		relationFixtureData(),
+		relationRuleID(),
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if result.Rules[0].State != "undecided" {
+		t.Fatalf("state=%q, want undecided", result.Rules[0].State)
+	}
+	if result.Rules[0].Undecided != "relation-partially-read" {
+		t.Fatalf("undecided=%q, want relation-partially-read", result.Rules[0].Undecided)
+	}
+}
+
+// Two NULL keys do not decide the rule either way: whether rows without a
+// value share a key is not stated by the rule, and the gate does not guess.
+func TestTwoNullKeysLeaveTheRelationUndecided(t *testing.T) {
+	reading := etlbatchslice.Reading{
+		Columns:           []string{"sku"},
+		Completeness:      etlbatchslice.VComplete,
+		ObservedAttribute: "sku",
+		KeyObservations: []etlbatchslice.KeyObservation{
+			{Row: 2, HasCells: true, Present: false},
+			{Row: 3, HasCells: true, Present: false},
+		},
+	}
+	result, err := etlbatchslice.QualityRelationRules(
+		etlbatchslice.NamespacesSource(relationFixtureNamespaces()),
+		relationFixtureData(),
+		relationRuleID(),
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if result.Rules[0].State != "undecided" {
+		t.Fatalf("state=%q, want undecided", result.Rules[0].State)
+	}
+	if result.Rules[0].Undecided != "relation-key-null" {
+		t.Fatalf("undecided=%q, want relation-key-null", result.Rules[0].Undecided)
+	}
+}
+
+// A row whose cells were never built (field-count mismatch) was not read: its
+// key is not-fetched, not null, and the rule stays undecided.
+func TestAnUnreadRowLeavesTheRelationUndecided(t *testing.T) {
+	reading := etlbatchslice.Reading{
+		Columns:           []string{"sku"},
+		Completeness:      etlbatchslice.VComplete,
+		ObservedAttribute: "sku",
+		KeyObservations: []etlbatchslice.KeyObservation{
+			{Row: 2, HasCells: true, Present: true, Value: "A"},
+			{Row: 3, HasCells: false}, // field-count mismatch: nothing was observed
+		},
+	}
+	result, err := etlbatchslice.QualityRelationRules(
+		etlbatchslice.NamespacesSource(relationFixtureNamespaces()),
+		relationFixtureData(),
+		relationRuleID(),
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if result.Rules[0].State != "undecided" {
+		t.Fatalf("state=%q, want undecided", result.Rules[0].State)
+	}
+	if result.Rules[0].Undecided != "relation-key-not-fetched" {
+		t.Fatalf("undecided=%q, want relation-key-not-fetched", result.Rules[0].Undecided)
+	}
+}
+
+// A rule whose relation does not resolve to the read Data stays unchecked with
+// its reason, and is never half-decided from rows that are not the relation's.
+func TestARelationThatDoesNotResolveStaysUnchecked(t *testing.T) {
+	namespaces := relationFixtureNamespaces()
+	// The rule now aims at a relation the Data does not declare.
+	namespaces[0].Validations[0].Relation = "etl.item.nowhere"
+	reading := etlbatchslice.Reading{
+		Columns:           []string{"sku"},
+		Completeness:      etlbatchslice.VComplete,
+		ObservedAttribute: "sku",
+		KeyObservations: []etlbatchslice.KeyObservation{
+			{Row: 2, HasCells: true, Present: true, Value: "A"},
+		},
+	}
+	result, err := etlbatchslice.QualityRelationRules(
+		etlbatchslice.NamespacesSource(namespaces),
+		relationFixtureData(),
+		relationRuleID(),
+		reading,
+	)
+	if err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	if len(result.Rules) != 0 {
+		t.Fatalf("rules=%d, want 0 (the rule is not half-decided)", len(result.Rules))
+	}
+	if len(result.Unchecked) != 1 {
+		t.Fatalf("unchecked=%v, want the named reason", result.Unchecked)
+	}
+}
