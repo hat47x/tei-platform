@@ -134,6 +134,21 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
 - 応答の fields に真偽値（`true`/`false`）が現れる。読まない属性の
   not-fetched とは別のものである。
 
+## 商品名の検索（q）
+
+名前の一部で商品を探す入力を、一覧に足した。
+
+- `q` は商品名の部分一致である。大文字小文字を同一視する（ILIKE）。
+- `%` と `_` は SQL の LIKE が持つまさにそのパターンとして読む。
+  QueryのSQLは呼び出し側が書いたパターンを SQL に渡す（解釈し直さない）。
+- `q` は省略できる入力（optional）であり、渡さなければ「絞りなし」。
+  空文字も「絞りなし」として読まれる。
+- 受入は `cmd/tei/shop_catalog_search_pg_test.go` が、名前に含まれる語・
+  含まれない語・分類との重ねがけ・空の語を独立Expectedで照合する。
+- 検索語の型は `std.identifier` である。CLI が束縛できる標準型の種類は
+  現状この3種（identifier・integer・日付時刻）であり、自由なテキストは
+  この型で渡す。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、
