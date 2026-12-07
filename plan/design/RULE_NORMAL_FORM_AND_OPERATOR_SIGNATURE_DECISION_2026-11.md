@@ -938,6 +938,40 @@ SQL realization や persistence mapping の不在・重複など、表で扱っ�
 
 **SQL realization の「不在」と「重複」も coverage には到達しないが、止まる段が違う（実測）。** `cmd/tei/realization_unreachable_real_db_test.go` が確かめる。
 
+### 15.5.1 partial の理由17の分類（実測で確定）
+
+`driver.Resolver.QualifyHeaderDetailCoverage` が返す `partial(...)` は17ある。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
+
+| # | partial の理由 | 到達 | 実測した形 / 止まる段 | 試験 |
+| --- | --- | --- | --- | --- |
+| 1 | `covers some` | **到達** | binding が「一部だけ」と宣言 | `covers_some_partial_real_db_test.go` |
+| 2 | `covers` 宣言が無い | **到達** | binding から `covers` 行を落とす | `existential_partial_real_db_test.go` |
+| 3 | `covers` が別の relation を指す | 到達不能 | **validate** で `HEADER_DETAIL_BINDING_COVERS_OTHER_RELATION` | `covers_other_relation_unreachable_real_db_test.go` |
+| 4 | realization が重複 | 到達不能 | **ロード**で `already defined` | `realization_unreachable_real_db_test.go` |
+| 5 | realization が無い | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | 同上 |
+| 6 | mapping が重複 | 到達不能 | キー規則が先に `found 2` | `duplicate_mapping_partial_real_db_test.go` |
+| 7 | mapping が無い | 到達不能 | キー規則が先に `found 0` | `missing_mapping_unreachable_real_db_test.go` |
+| 8 | storage を2度宣言 | 到達不能 | **パース**で `declared only once` | `storage_duplicate_unreachable_real_db_test.go` |
+| 9 | storage 無し（コンポーネント0） | 到達不能 | **パース**で `requires at least one component` | `no_storage_declared_real_db_test.go` |
+| 10 | storage の対象表が不一致 | **到達** | Query を別表へ（実行成功が条件） | `table_mismatch_partial_real_db_test.go` |
+| 11 | SQL が素直な1表読みでない | **到達** | `LIMIT`・`OFFSET`・`DISTINCT`・`UNION`・`OR`・`GROUP BY`・`HAVING` | `query_shape_partial_real_db_test.go` |
+| 12 | 同じ条件を2度 | **到達** | 同じ列を同じパラメータで2度 | 同上 |
+| 13 | 比較列数が不一致 | **到達** | 条件2つ・storage 1つ | `compare_count_mismatch_real_db_test.go` |
+| 14 | SQL が別の列を比較 | **到達** | 条件数は同じで列を変える | `compare_other_column_real_db_test.go` |
+| 15 | パラメータが nullable | 到達不能 | **authoring 言語に宣言手段が無い** | `nullable_input_unreachable_real_db_test.go` |
+| 16 | パラメータが入力に無い | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | `undeclared_parameter_real_db_test.go` |
+| 17 | 列の入力が別属性由来 | **到達** | 同じ型の別属性を binding が渡す | `unbound_column_real_db_test.go` |
+
+**到達不能の3つの型**（次に読む人が同じ試行を繰り返さないための区別）:
+
+| 型 | 止まる段 | 例 |
+| --- | --- | --- |
+| 製品が拒む（読み取り前） | ロード／パース | 4・5・8・9 |
+| 製品が拒む（読み取り時） | キー規則／実行 | 6・7・16 |
+| **条件を真にできない** | — | **15**（nullable は書けない） |
+
+**17すべてを実測で分類した。** 推測で埋めた行は無い。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
