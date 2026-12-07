@@ -275,24 +275,36 @@ func TestDiagnosisProgressDocumentVersionIsPinned(t *testing.T) {
 	}
 }
 
-// A finding that only changes severity is reported as remaining, with the change
-// stated rather than hidden.
-func TestDiagnosisProgressStatesASeverityChange(t *testing.T) {
-	for _, code := range []string{"UNKNOWN_ATTRIBUTE_TYPE"} {
-		_ = code
+// A finding's severity cannot differ between two models: every diagnostic code is
+// emitted with a fixed severity, so the comparison has no severity-change case to
+// report. This test states that fact rather than pretending to exercise a branch —
+// the earlier version of it was named for a severity change and passed on an
+// unedited model, which is exactly the kind of test that guards nothing.
+func TestDiagnosisProgressHasNoSeverityChangeCase(t *testing.T) {
+	// The same code on both sides is reported as remaining, never as a severity change,
+	// because its severity is fixed at emission.
+	build := func() ThreeElementModel {
+		model := NewThreeElementModel("probe", "Probe")
+		model.DataElements = []DataElement{{
+			ID: "order", Name: "Order",
+			Relations: []DataRelation{{ID: "r", TargetID: "ghost"}},
+		}}
+		return model
 	}
-	// An attribute-type finding is a warning; there is no way to turn it into an
-	// error from the model side, so severity change is exercised through the
-	// reference case: a relation that does not resolve is an error on both sides.
-	before := NewThreeElementModel("probe", "Probe")
-	before.DataElements = []DataElement{
-		{ID: "order", Name: "Order", Relations: []DataRelation{
-			{ID: "r", TargetID: "ghost", Kind: "many-to-one"},
-		}},
-	}
-	comparison := CompareDiagnoses(before, before)
+	comparison := CompareDiagnoses(build(), build())
 	if comparison.Remaining != len(comparison.Progress) {
 		t.Fatalf("an unedited model must report every finding as remaining")
+	}
+	// No progress entry may claim a severity changed, because the vocabulary has no
+	// such kind and the data cannot produce one.
+	for _, progress := range comparison.Progress {
+		if containsStr(progress.NextAction, "severity changed") {
+			t.Fatalf("a progress entry claims a severity change: %+v", progress)
+		}
+	}
+	// And the vocabulary is exactly the three cases the data can produce.
+	if len(DiagnosisProgressKinds()) != 3 {
+		t.Fatalf("DiagnosisProgressKinds has %d values", len(DiagnosisProgressKinds()))
 	}
 }
 

@@ -165,21 +165,13 @@ func CompareDiagnoses(before, after ThreeElementModel) DiagnosisComparison {
 		}
 	}
 	for identity, afterDiagnosis := range afterByIdentity {
-		beforeDiagnosis, ok := beforeByIdentity[identity]
-		if !ok {
+		if _, ok := beforeByIdentity[identity]; !ok {
 			continue
 		}
-		progress := DiagnosisProgress{
+		out.Progress = append(out.Progress, DiagnosisProgress{
 			Kind: DiagnosisProgressRemaining, Code: afterDiagnosis.Code, Severity: afterDiagnosis.Severity,
 			Subjects: afterDiagnosis.Subjects, NextAction: afterDiagnosis.NextAction,
-		}
-		// A finding whose severity changed is still remaining; the change is stated
-		// rather than hidden, because severity decides whether it blocks.
-		if beforeDiagnosis.Severity != afterDiagnosis.Severity {
-			progress.NextAction = "the severity changed from " + beforeDiagnosis.Severity +
-				" to " + afterDiagnosis.Severity + "; " + afterDiagnosis.NextAction
-		}
-		out.Progress = append(out.Progress, progress)
+		})
 	}
 
 	sort.SliceStable(out.Progress, func(i, j int) bool {
