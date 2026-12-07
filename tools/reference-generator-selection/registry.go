@@ -2,6 +2,7 @@ package generatorselection
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 )
@@ -13,6 +14,8 @@ const (
 	// RegistrySchemaV1 adds superseded entries, replacement links, and reasons.
 	// A v1 registry is still only a project-local constraint, not an authority.
 	RegistrySchemaV1 = "tei.reference.generator-registry/v1"
+	// RegistrySchemaV2 lets a project pin the files passed to a Go-family build.
+	RegistrySchemaV2 = "tei.reference.generator-registry/v2"
 	// RegistrySchema is the schema written by new fixtures and tools.
 	RegistrySchema = RegistrySchemaV1
 )
@@ -30,14 +33,15 @@ const (
 )
 
 type RegistryEntry struct {
-	ID           string `json:"id"`
-	Version      string `json:"version"`
-	Status       string `json:"status"`
-	Language     string `json:"language,omitempty"`
-	SourceDigest string `json:"sourceDigest"`
-	Supersedes   string `json:"supersedes,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	Note         string `json:"note,omitempty"`
+	ID            string          `json:"id"`
+	Version       string          `json:"version"`
+	Status        string          `json:"status"`
+	Language      string          `json:"language,omitempty"`
+	SourceDigest  string          `json:"sourceDigest"`
+	GoSourceFiles []GoBuildSource `json:"goSourceFiles,omitempty"`
+	Supersedes    string          `json:"supersedes,omitempty"`
+	Reason        string          `json:"reason,omitempty"`
+	Note          string          `json:"note,omitempty"`
 }
 
 type Registry struct {
@@ -74,9 +78,10 @@ func loadRegistryForContract(registryPath, contractPath string, contract Contrac
 	if _, err := readJSON(registryPath, &registry); err != nil {
 		return Registry{}, err
 	}
-	if registry.Schema != RegistrySchemaV0 && registry.Schema != RegistrySchemaV1 {
-		return Registry{}, fmt.Errorf("registry schema %q is neither %q nor %q",
-			registry.Schema, RegistrySchemaV0, RegistrySchemaV1)
+	switch registry.Schema {
+	case RegistrySchemaV0, RegistrySchemaV1, RegistrySchemaV2:
+	default:
+		return Registry{}, fmt.Errorf("unsupported registry schema %q", registry.Schema)
 	}
 	if registry.ContractID != contract.ID || registry.ContractVersion != contract.Version {
 		return Registry{}, fmt.Errorf("registry targets %s/%s, contract is %s/%s",
@@ -97,7 +102,7 @@ func loadRegistryForContract(registryPath, contractPath string, contract Contrac
 func validateRegistryEntries(registry Registry) error {
 	entries := map[registryKey]RegistryEntry{}
 	active := map[string]int{}
-	v1 := registry.Schema == RegistrySchemaV1
+	replacementHistory := registry.Schema != RegistrySchemaV0
 	for _, entry := range registry.Entries {
 		if strings.TrimSpace(entry.ID) == "" || strings.TrimSpace(entry.Version) == "" {
 			return fmt.Errorf("registry entry id and version are required")
@@ -105,7 +110,7 @@ func validateRegistryEntries(registry Registry) error {
 		switch entry.Status {
 		case RegistryActive, RegistryRevoked:
 		case RegistrySuperseded:
-			if !v1 {
+			if !replacementHistory {
 				return fmt.Errorf("registry entry %s@%s uses status %q; it requires %s",
 					entry.ID, entry.Version, entry.Status, RegistrySchemaV1)
 			}
@@ -115,14 +120,14 @@ func validateRegistryEntries(registry Registry) error {
 		if !digestPattern.MatchString(entry.SourceDigest) {
 			return fmt.Errorf("registry entry %s@%s has no source digest", entry.ID, entry.Version)
 		}
-		if entry.Language != "" && entry.Language != LanguageGo && entry.Language != LanguagePython {
-			return fmt.Errorf("registry entry %s@%s has unsupported language %q", entry.ID, entry.Version, entry.Language)
+		if err := validateRegistryEntrySources(registry.Schema, entry); err != nil {
+			return fmt.Errorf("registry entry %s@%s: %w", entry.ID, entry.Version, err)
 		}
-		if !v1 && (entry.Supersedes != "" || entry.Reason != "") {
+		if !replacementHistory && (entry.Supersedes != "" || entry.Reason != "") {
 			return fmt.Errorf("registry entry %s@%s uses replacement fields; they require %s",
 				entry.ID, entry.Version, RegistrySchemaV1)
 		}
-		if v1 && entry.Status == RegistryRevoked && strings.TrimSpace(entry.Reason) == "" {
+		if replacementHistory && entry.Status == RegistryRevoked && strings.TrimSpace(entry.Reason) == "" {
 			return fmt.Errorf("revoked registry entry %s@%s must state a reason", entry.ID, entry.Version)
 		}
 		key := registryKey{id: entry.ID, version: entry.Version}
@@ -139,7 +144,7 @@ func validateRegistryEntries(registry Registry) error {
 			return fmt.Errorf("generator %s has multiple active versions", id)
 		}
 	}
-	if !v1 {
+	if !replacementHistory {
 		return nil
 	}
 	supersededBy := map[registryKey]registryKey{}
@@ -190,6 +195,49 @@ func validateRegistryEntries(registry Registry) error {
 			}
 			current = successor
 		}
+	}
+	return nil
+}
+
+func validateRegistryEntrySources(schema string, entry RegistryEntry) error {
+	if schema != RegistrySchemaV2 {
+		if entry.GoSourceFiles != nil {
+			return fmt.Errorf("goSourceFiles requires %s", RegistrySchemaV2)
+		}
+		if entry.Language != "" && entry.Language != LanguageGo && entry.Language != LanguagePython {
+			return fmt.Errorf("has unsupported language %q", entry.Language)
+		}
+		return nil
+	}
+
+	switch entry.Language {
+	case LanguageGo, LanguageWasm, LanguageWasi:
+		if entry.Status == RegistryActive && len(entry.GoSourceFiles) == 0 {
+			return fmt.Errorf("an active %s entry needs goSourceFiles", entry.Language)
+		}
+	case LanguagePython:
+		if entry.GoSourceFiles != nil {
+			return fmt.Errorf("goSourceFiles is invalid for %s", entry.Language)
+		}
+	default:
+		return fmt.Errorf("has unsupported language %q", entry.Language)
+	}
+
+	names := make(map[string]bool, len(entry.GoSourceFiles))
+	previous := ""
+	for _, file := range entry.GoSourceFiles {
+		name := strings.ToLower(file.Path)
+		if path.Base(file.Path) != file.Path || path.Ext(name) != ".go" ||
+			strings.ContainsAny(file.Path, "\\:*?\"<>|\x00") || strings.TrimSpace(file.Path) != file.Path {
+			return fmt.Errorf("invalid top-level Go source path %q", file.Path)
+		}
+		if file.Path <= previous || names[name] {
+			return fmt.Errorf("goSourceFiles must contain unique paths in path order: %q", file.Path)
+		}
+		if !digestPattern.MatchString(file.Digest) {
+			return fmt.Errorf("invalid digest for Go source %q", file.Path)
+		}
+		previous, names[name] = file.Path, true
 	}
 	return nil
 }
