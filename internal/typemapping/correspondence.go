@@ -446,6 +446,8 @@ func Correspondence() Table {
 			"varchar is bounded by the provider (Oracle's VARCHAR2(255)); a longer text is refused, not truncated, so text-to-varchar is a convention with a limit",
 			"an integer column refuses no fraction: a caller that writes 1.5 into int8 gets 2 back with no error (measured on PostgreSQL 17.12), and a decimal column stores it as 1.500; std.integer is therefore a convention on the written form, not an exact type",
 			"a json column does not return the document as written when the provider chose the normalizing type: PostgreSQL's `jsonb` reorders keys and drops duplicate keys (measured on PostgreSQL 17.12), while `json` keeps the text; since both realize the same storage type, a declaration cannot say which one it will get",
+			"a blank-padded character column is not a text storage: char(10) reads 'ab  ' back as 'ab' with length 2 because a blank-padded column strips the trailing blanks (measured on PostgreSQL 17.12), while text and varchar keep them; so char and bpchar describe std.text without naming a storage",
+			"a case-insensitive text column is not the text storage: citext keeps 'AbC' as written and compares it case-insensitively, so 'AbC'::citext = 'abc'::citext is true while 'AbC'::text = 'abc'::text is false (measured on PostgreSQL 17.12); a rule that compares text is decided differently, so citext describes std.text without naming a storage",
 		},
 		AuthorityLimits: []string{
 			"the-table-describes-meaning-and-validation-it-does-not-change-a-mapping",
@@ -620,11 +622,27 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "nvarchar2", Storage: persistence.StorageVarchar},
 	{Name: "varchar2", Storage: persistence.StorageVarchar},
 	{Name: "text", Storage: persistence.StorageText},
-	{Name: "char", Storage: persistence.StorageText},
-	{Name: "bpchar", Storage: persistence.StorageText},
+	// `char` is NOT `text`. Measured on PostgreSQL 17.12: char(10) stores
+	// 'ab  ' and reads it back as 'ab' with length 2, because a blank-padded
+	// character column strips the trailing blanks, while text and varchar keep
+	// them (length 4). Mapping it to `text` made the projection call a column
+	// exact whose value has already lost its trailing spaces. The column still
+	// describes text, and TEI has no storage type that carries a char column's
+	// blank padding, so it describes the meaning without naming a storage.
+	{Name: "char", Describes: StdText},
+	{Name: "bpchar", Describes: StdText},
 	{Name: "string", Storage: persistence.StorageText},
 	{Name: "name", Storage: persistence.StorageText},
-	{Name: "citext", Storage: persistence.StorageText},
+	// `citext` is NOT `text`. Measured on PostgreSQL 17.12: a citext column
+	// keeps the value as written ('AbC' stays 'AbC' with length 3, exactly like
+	// text), but it compares case-insensitively: 'AbC'::citext = 'abc'::citext
+	// is true while 'AbC'::text = 'abc'::text is false. So a rule that compares
+	// text would be decided differently on the same stored value, and mapping
+	// citext to the `text` storage type claimed the comparison was the text
+	// one. The column still describes text, and TEI has no storage type that
+	// carries a case-insensitive comparison, so it describes the meaning
+	// without naming a storage.
+	{Name: "citext", Describes: StdText},
 	{Name: "clob", Storage: persistence.StorageText},
 	{Name: "boolean", Storage: persistence.StorageBoolean},
 	{Name: "bool", Storage: persistence.StorageBoolean},

@@ -29,7 +29,7 @@ type MetaOptions struct {
 	Timeout             time.Duration
 }
 
-func runMetaGenerator(ctx context.Context, generatorSource []byte, contractPath string, timeout time.Duration) ([]byte, error) {
+func runMetaGenerator(ctx context.Context, generatorSource, contractRaw []byte, timeout time.Duration) ([]byte, error) {
 	tempDir, err := os.MkdirTemp("", "tei-generator-meta-*")
 	if err != nil {
 		return nil, err
@@ -37,6 +37,10 @@ func runMetaGenerator(ctx context.Context, generatorSource []byte, contractPath 
 	defer os.RemoveAll(tempDir)
 	if err := os.WriteFile(filepath.Join(tempDir, "main.go"), generatorSource, 0o644); err != nil {
 		return nil, err
+	}
+	contractPath := filepath.Join(tempDir, "contract.json")
+	if err := os.WriteFile(contractPath, contractRaw, 0o600); err != nil {
+		return nil, fmt.Errorf("stage generator contract: %w", err)
 	}
 	binaryPath := candidateBinaryPath(filepath.Join(tempDir, "generator"))
 	buildCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -82,14 +86,11 @@ func GenerateWithMetaGenerator(ctx context.Context, opts MetaOptions) (Candidate
 		return CandidateManifest{}, fmt.Errorf("out is required")
 	}
 	var contract Contract
-	if _, err := readJSON(opts.ContractPath, &contract); err != nil {
+	contractRaw, err := readJSON(opts.ContractPath, &contract)
+	if err != nil {
 		return CandidateManifest{}, err
 	}
 	if err := validateContract(contract); err != nil {
-		return CandidateManifest{}, err
-	}
-	contractRaw, err := os.ReadFile(opts.ContractPath)
-	if err != nil {
 		return CandidateManifest{}, err
 	}
 	generatorSource, err := os.ReadFile(opts.GeneratorSourcePath)
@@ -104,15 +105,11 @@ func GenerateWithMetaGenerator(ctx context.Context, opts MetaOptions) (Candidate
 	if err != nil {
 		return CandidateManifest{}, err
 	}
-	absoluteContract, err := filepath.Abs(opts.ContractPath)
-	if err != nil {
-		return CandidateManifest{}, err
-	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
-	source, err := runMetaGenerator(ctx, generatorSource, absoluteContract, timeout)
+	source, err := runMetaGenerator(ctx, generatorSource, contractRaw, timeout)
 	if err != nil {
 		return CandidateManifest{}, err
 	}
