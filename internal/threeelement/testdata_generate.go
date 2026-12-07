@@ -375,23 +375,49 @@ func TestDataNotCoveredValues() []string {
 // independently: without it, every boolean renders the same row%2 and a key of two
 // booleans can never reach its four possible tuples.
 func sameTypeIndex(attributes []DataAttribute, id, targetType string) int {
-	// Count only attributes of the SAME type that appear before this one. Counting
-	// every typed attribute made the digit index and the name disagree: a boolean that
-	// was the second typed attribute but the first boolean got index 1, so its span was
-	// reported as the square of its cardinality when it was really the cardinality.
+	// Count only attributes of the SAME type that will take a LOWER digit than this one.
+	//
+	// Two rules decide the order, and both matter:
+	//
+	//   - Key attributes take the faster digits. A model may declare a non-key boolean
+	//     before the key boolean; ordering by declaration then gave the key only 2
+	//     values over 4 rows while the non-keys varied, and the key collided although
+	//     the generator had room to keep it distinct. Keys cycle fastest.
+	//   - Within one class, declaration order decides, so the output is deterministic.
+	//
+	// Counting every typed attribute (rather than same-typed ones) made the digit index
+	// and the function's name disagree, which understated the span of the second digit.
 	index := 0
 	for _, attribute := range attributes {
 		if attribute.ID == id {
 			break
 		}
-		if attribute.Type == "" {
+		if attribute.Type == "" || attribute.Type != targetType {
 			continue
 		}
-		if attribute.Type == targetType {
+		if takesLowerDigit(attribute, attributes, id) {
 			index++
 		}
 	}
 	return index
+}
+
+// takesLowerDigit reports whether earlier takes a lower mixed-radix digit than the
+// attribute named id. Keys sort before non-keys; within that, declaration order decides.
+func takesLowerDigit(earlier DataAttribute, attributes []DataAttribute, id string) bool {
+	self := DataAttribute{}
+	for _, attribute := range attributes {
+		if attribute.ID == id {
+			self = attribute
+			break
+		}
+	}
+	if earlier.Key == self.Key {
+		// Same class: the earlier one is earlier by declaration, so it gets the lower digit.
+		return true
+	}
+	// A key takes the lower digit.
+	return earlier.Key
 }
 
 // generatedValueForStrided renders one candidate value from the declared type, with a
