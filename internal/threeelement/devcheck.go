@@ -161,7 +161,6 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 		AuthorityLimits: []string{
 			"a-clean-run-does-not-mean-the-model-is-accepted",
 			"clean-means-nothing-blocks-a-merge-not-that-nothing-was-reported",
-			"the-row-check-runs-on-generated-candidates-so-its-uniqueness-verdict-is-vacuous",
 			"the-obligations-a-row-cannot-settle-are-not-judged-here",
 			"this-is-a-gate-a-team-runs-repeatedly-not-a-verdict",
 		},
@@ -239,8 +238,12 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// A vacuous step cannot make the run clean-by-row-evidence. Say so in the limits
 	// when it happened, so a reader of the flag learns why.
 	if vacuous {
+		// The vacuous case. Stated here, where it is decided, rather than
+		// unconditionally — a run that judged a supplied set must not also be told its
+		// row verdict was vacuous.
 		out.AuthorityLimits = append(out.AuthorityLimits,
-			"the-row-step-proved-nothing-about-uniqueness-so-clean-rests-on-validation-alone")
+			"the-row-step-proved-nothing-about-uniqueness-so-clean-rests-on-validation-alone",
+			"the-row-check-ran-on-generated-candidates-so-its-uniqueness-verdict-is-vacuous")
 	} else if supplied {
 		// A supplied set makes the row step real evidence, and the report says which
 		// claim it now supports — still not that the data means what the business means.
