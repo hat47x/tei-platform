@@ -1,0 +1,3 @@
+pattern shop_catalog.order_record header-detail {
+    relation shop.order.lines
+}
