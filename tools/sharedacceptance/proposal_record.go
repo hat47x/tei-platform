@@ -172,3 +172,24 @@ func LoadProposalRecords(root string) (ProposalIndex, error) {
 	}
 	return index, nil
 }
+
+// decodeMergeProposalDocument reads one saved merge proposal. It accepts both
+// the CLI envelope (`result`) and the bare result, because a caller may have
+// saved either; the choice is reported by what is found, not guessed.
+func decodeMergeProposalDocument(raw []byte) (threeelement.MergeResult, error) {
+	var envelope struct {
+		Result *threeelement.MergeResult `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Result != nil &&
+		envelope.Result.SchemaVersion != "" {
+		return *envelope.Result, nil
+	}
+	var bare threeelement.MergeResult
+	if err := json.Unmarshal(raw, &bare); err != nil {
+		return threeelement.MergeResult{}, err
+	}
+	if bare.SchemaVersion == "" {
+		return threeelement.MergeResult{}, errors.New("the file is neither a merge response nor a merge result")
+	}
+	return bare, nil
+}
