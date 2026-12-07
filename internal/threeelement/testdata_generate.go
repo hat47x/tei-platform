@@ -228,6 +228,12 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 						id, attribute.ID, attribute.Type, cardinality, rowsPerData)
 					if len(keys) == 1 {
 						consequence += "; the key is that one attribute, so the key repeats too"
+					} else if tupleSpace := keyTupleSpace(element, keys); tupleSpace >= 0 && rowsPerData > tupleSpace {
+						// The tuple space is bounded too, and the rows exceed it, so the key
+						// definitely repeats. Saying "may still be unique" here would hedge on
+						// a fact the types settle.
+						consequence += fmt.Sprintf(
+							"; the tuple space is %d, so the key repeats at %d rows", tupleSpace, rowsPerData)
 					} else {
 						consequence += "; the key is the whole tuple, so the key may still be unique"
 					}
@@ -386,20 +392,58 @@ func generatedValueForStrided(dataID string, attribute DataAttribute, row, strid
 	if attribute.Type == "" {
 		return ""
 	}
-	if attribute.Type == "boolean" {
-		if stride <= 0 {
-			if row%2 == 0 {
-				return "true"
+	if attribute.Type == "boolean" || attribute.Type == "date" {
+		// A bounded type is rendered from its own DIGIT of the row index
+		// (mixed radix), not from the row index itself. That is what lets a composite
+		// key of bounded types fill its tuple space: with two dates, row 0..783 maps to
+		// (row%28, row/28) and every one of the 784 tuples is reachable.
+		//
+		// The earlier version rendered every attribute from row%cardinality, so two
+		// dates walked the diagonal — 28 reachable tuples out of 784 — and a pair
+		// collided at 30 rows even though the tuple space is large.
+		cardinality := 2
+		if attribute.Type == "date" {
+			cardinality = 28
+		}
+		digit := (row / powInt(cardinality, stride)) % cardinality
+		if attribute.Type == "boolean" {
+			if digit == 0 {
+				return "false"
 			}
-			return "false"
+			return "true"
 		}
-		// Cycle length 2*(stride+1) with an equal run of each value, so siblings at
-		// different strides separate.
-		period := 2 * (stride + 1)
-		if row%period < period/2 {
-			return "false"
-		}
-		return "true"
+		return fmt.Sprintf("2026-01-%02d", digit+1)
 	}
 	return generatedValueFor(dataID, attribute, row)
+}
+
+// keyTupleSpace returns how many distinct tuples the declared keys can form, or -1 when
+// any key type is unbounded. A bounded tuple space lets the exhaustion note say the key
+// definitely repeats rather than hedging.
+func keyTupleSpace(element DataElement, keys []string) int {
+	total := 1
+	for _, key := range keys {
+		for _, attribute := range element.Attributes {
+			if attribute.ID != key {
+				continue
+			}
+			cardinality := typeCardinality(attribute.Type)
+			if cardinality <= 0 {
+				// Unbounded (or no declared type): the tuple space is not bounded either.
+				return -1
+			}
+			total *= cardinality
+		}
+	}
+	return total
+}
+
+// powInt returns base**exp for the small exponents this generator uses. It is local so
+// the package does not import math for one call.
+func powInt(base, exp int) int {
+	out := 1
+	for i := 0; i < exp; i++ {
+		out *= base
+	}
+	return out
 }
