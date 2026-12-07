@@ -87,13 +87,25 @@ func terms(text string) []string {
 // index and any other page-level contract needs it. It is the one place that
 // knows how a document turns into pages, so the index cannot disagree with the
 // renderer about where a page starts.
+//
+// The book's own pages are included: the cover is the first page the layout
+// holds, and the contents page is held apart from the page list, so it is
+// inserted where the reader will see it — after the cover, before the body.
 func PageTexts(document Document, options PDFOptions) ([][]string, error) {
 	layout := newPDFFlattener()
 	if err := layout.flatten(document, options); err != nil {
 		return nil, err
 	}
-	texts := make([][]string, 0, len(layout.layout.pages))
-	for _, page := range layout.layout.pages {
+	l := layout.layout
+	var pages []*pdfPage
+	if l.toc != nil {
+		pages = append(pages, l.pages[0], l.toc)
+		pages = append(pages, l.pages[1:]...)
+	} else {
+		pages = append(pages, l.pages...)
+	}
+	texts := make([][]string, 0, len(pages))
+	for _, page := range pages {
 		var pageTexts []string
 		for _, text := range page.texts {
 			pageTexts = append(pageTexts, text.text)
