@@ -53,6 +53,11 @@ type DataLinkageSurface struct {
 	// alias stores. It is stated rather than dropped: a Data with no storage is
 	// a gap somebody must see, not an absence.
 	UnlinkedData []DataLinkageGap `json:"unlinkedData,omitempty"`
+	// UnlinkedAliases names the aliases that produced no link. It exists so
+	// "this alias reaches nothing" is distinguishable from "this alias was
+	// never examined": the declaration count says how many aliases were read,
+	// and this says which of them reached no Data.
+	UnlinkedAliases []DataLinkageGap `json:"unlinkedAliases,omitempty"`
 	// UnmetRequirements names the contract requirements a database does not
 	// satisfy. They are reported at the alias level, because an alias whose
 	// requirement is unmet may reach nothing at all.
@@ -177,6 +182,7 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 		sort.Slice(aliases, func(i, j int) bool { return aliases[i].Alias < aliases[j].Alias })
 		for _, alias := range aliases {
 			out.Declarations.Aliases++
+			linksBefore := out.Declarations.Links
 
 			target, hasTarget := databases[alias.TargetDatabase]
 			// An unmet requirement is reported even when the alias reaches
@@ -281,6 +287,17 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 				}
 				out.Links = append(out.Links, link)
 				out.Declarations.Links++
+			}
+			// An alias that produced no link is reported. Three aliases
+			// declared and two links emitted leaves a reader unable to tell
+			// whether the third reaches nothing or was never examined; that is
+			// exactly the silent drop this projection exists to prevent.
+			if out.Declarations.Links == linksBefore {
+				out.UnlinkedAliases = append(out.UnlinkedAliases, DataLinkageGap{
+					Subject: string(app.ID) + "/" + string(alias.Alias),
+					Reason:  "alias-reaches-no-data",
+					Detail:  "the alias targets " + string(alias.TargetDatabase) + " but no contract it requires covers a Data that database stores with a persistence mapping",
+				})
 			}
 		}
 
