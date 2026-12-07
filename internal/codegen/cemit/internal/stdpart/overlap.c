@@ -33,7 +33,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 /* The three-valued answers of one comparison. The algebra is the Kleene one:
    one certain counterexample settles it, it is certain only when both sides
@@ -92,8 +91,15 @@ static overlap_tri overlap_starts_by_end(const tei_overlap_row *a, const tei_ove
 
 static bool overlap_group_equal(const tei_overlap_row *a, const tei_overlap_row *b)
 {
-    return a->group_length == b->group_length &&
-           memcmp(a->group_text, b->group_text, a->group_length) == 0;
+    if (a->group_length != b->group_length) {
+        return false;
+    }
+    for (size_t i = 0; i < a->group_length; ++i) {
+        if (a->group_text[i] != b->group_text[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
@@ -103,6 +109,8 @@ tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
                                 uint32_t *about)
 {
     static tei_overlap_row rows[TEI_OVERLAP_MAX_ROWS];
+    /* The final reader call still needs a writable row when rows is full. */
+    tei_overlap_row extra;
     size_t row_count = 0;
     bool coverage = true;
     tei_overlap_read_state state;
@@ -122,12 +130,15 @@ tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
         return TEI_READER_ERROR;
     }
 
-    while ((state = read(ctx, relation, start, end, group, &rows[row_count],
-                         &coverage)) == TEI_OVERLAP_MORE_ROWS) {
+    for (;;) {
+        tei_overlap_row *row = row_count < TEI_OVERLAP_MAX_ROWS ? &rows[row_count] : &extra;
+        state = read(ctx, relation, start, end, group, row, &coverage);
+        if (state != TEI_OVERLAP_MORE_ROWS) {
+            break;
+        }
         if (row_count == TEI_OVERLAP_MAX_ROWS) {
             return TEI_RANGE_INVALID;
         }
-        const tei_overlap_row *row = &rows[row_count];
         /* A reading that contradicts itself is refused, not decided. */
         if ((row->start.state == TEI_PRESENT && overlap_date_is_present(&row->start) == false) ||
             (row->end.state == TEI_PRESENT && overlap_date_is_present(&row->end) == false)) {
