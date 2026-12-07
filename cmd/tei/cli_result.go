@@ -434,7 +434,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
-			lock, err := plugin.ReissueLock(catalog, environments, previous)
+			// The scoped reissue rebuilds through the same resolution that
+			// created the lock, so a lock that recorded a capability
+			// requirement's answer survives reissue.
+			lock, err := catalog.ReissueLockScoped(environments, previous)
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
