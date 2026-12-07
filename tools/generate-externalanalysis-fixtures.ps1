@@ -67,7 +67,11 @@ function Write-AnalysisEnvelope($path, $command, $payload) {
         meta = @{ command = $command }
     }
     $json = $envelope | ConvertTo-Json -Depth 24
-    [System.IO.File]::WriteAllText($path, $json + [Environment]::NewLine, $Utf8NoBom)
+    # LF, not [Environment]::NewLine: .gitattributes forces eol=lf, and a CRLF
+    # here is stored verbatim (58 CRLFs slipped into the committed fixtures).
+    # ConvertTo-Json itself emits CRLF between lines, so normalise that too.
+    $json = $json.Replace("`r`n", "`n")
+    [System.IO.File]::WriteAllText($path, $json + "`n", $Utf8NoBom)
 }
 Write-AnalysisEnvelope (Join-Path $dir67 "analysis.json") "analyze-javascript-application" $analysis67
 [System.IO.File]::WriteAllText((Join-Path $dir67 "view.jsonl"), $view67, $Utf8NoBom)

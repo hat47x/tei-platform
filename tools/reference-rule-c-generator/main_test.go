@@ -113,14 +113,15 @@ func TestARuleIsGeneratedAndWritten(t *testing.T) {
 }
 
 func TestADiagnosticIsReportedAndNoFileIsWritten(t *testing.T) {
-	// A rule whose kind cemit cannot generate is refused.
-	refusedInput := strings.Replace(generatedInput, `"Kind": "positive"`, `"Kind": "relation-unique"`, 1)
+	// A rule whose kind cemit cannot generate is refused. relation-unique is
+	// generated now, so the negative case uses a kind that is still not.
+	refusedInput := strings.Replace(generatedInput, `"Kind": "positive"`, `"Kind": "no-overlap"`, 1)
 	receipt, dir := receiptFor(t, refusedInput, filepath.Join(t.TempDir(), "out"))
 	if receipt.Outcome != "refused" || len(receipt.Files) != 0 || len(receipt.Diagnostics) != 1 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 	d := receipt.Diagnostics[0]
-	if d.Code != "cemit/UNSUPPORTED_KIND" || !strings.Contains(d.Message, "relation-unique") {
+	if d.Code != "cemit/UNSUPPORTED_KIND" || !strings.Contains(d.Message, "no-overlap") {
 		t.Fatalf("diagnostic = %+v", d)
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, "out"))
