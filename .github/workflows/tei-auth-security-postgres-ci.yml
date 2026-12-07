@@ -21,25 +21,14 @@ on:
       - '.github/workflows/tei-auth-security-postgres-ci.yml'
       - 'go.mod'
       - 'go.sum'
-  push:
-    branches: [main]
-    paths:
-      - 'internal/security/orgperson/**'
-      - 'internal/security/consumerownrow/**'
-      - 'internal/security/personresolution/**'
-      - 'tools/reference-order-assist-provider-offline/**'
-      - 'tools/reference-consumer-own-row-deployment/**'
-      - 'reference/web-composition/go-host/**'
-      - '.github/workflows/tei-auth-security-postgres-ci.yml'
-      - 'go.mod'
-      - 'go.sum'
+
 
 permissions:
   contents: read
 
 concurrency:
   group: tei-auth-security-postgres-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   security-stores:
