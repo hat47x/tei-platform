@@ -309,7 +309,35 @@ SELECT '{"a":1,"a":2}'::jsonb AS jsonb_dupes;  -- {"a": 2}        重複キー�
 
 **`timestamptz` の `exact` は「瞬間」の話であって「表示」の話ではない。** セッションの時差で表示文字列は変わるが、同じ瞬間であることは保たれる。表の `exact` はこの意味で正しい。
 
+## 7.10 大文字小文字を区別しない text は text の保存の型ではない（2026-12-07）
+
+第 7.9 節の末尾に残した `citext` の写像を測った。**また過大主張が見つかった。**
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+CREATE TABLE ci (c citext, t text);
+INSERT INTO ci VALUES ('AbC', 'AbC');
+SELECT c, t, length(c) FROM ci;                    -- AbC | AbC | 3   値は同じ
+SELECT c = 'abc', t = 'abc' FROM ci;               -- t   | f       比較が違う
+SELECT 'AbC'::citext = 'abc'::citext AS ci_equal,  -- t
+       'AbC'::text   = 'abc'::text   AS text_equal; -- f
+```
+
+| 型 | 書いた値 | 大文字小文字を無視した比較 |
+| --- | --- | --- |
+| `citext` | `AbC`（長さ3） | **等しい** |
+| `text` | `AbC`（長さ3） | 等しくない |
+
+**値は同じだが、比較の意味が違う。** 逆向きの表は物理型 `citext` を `StorageText` に写像していた。つまり射影は `citext` 列を **`std.text` の保存の型 `text`** と答えていた。**同じ保存値に対して、規則が別の答えを出す**のに、表は「text の比較」だと名乗っていた。
+
+`bytea`・`money`・`char` と同じ形（意味は記述できるが、その振る舞いを運ぶ保存の型が無い）に直した。`citext` は `std.text` を記述し、**保存の型を持たない**。
+
+**`text`・`varchar`・`string`・`name` は保存の型を持つ**（比較は text のもの）。この区別を試験で固定した。
+
 ## 8. 次に名指しする変更
+
+-1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。
 
 0. ~~残る `exact` の主張を点検する~~ **済（2026-12-07、第 7.9 節）**：6つを実測した。`std.date`×`date`・`std.text`×`text`・`std.identifier`×`varchar`・`std.code`×`varchar`・`std.boolean`×`boolean` は一致。`std.datetime`×`datetime-tz` も瞬間としては保たれる（表示の時差だけ変わる）。**`char`・`bpchar` を `text` と読む写像が覆った**（`char(10)` は `'ab  '` を `'ab'` で戻し、末尾の空白を落とす）。`bytea`・`money` と同じ形に直した。
 
