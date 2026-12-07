@@ -129,7 +129,7 @@ type DecisionWitnessValue struct {
 // AnalyzeDecisionTable states what can be proved about one resolved decision
 // table.
 func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
-	if table.HitPolicy != syntax.DecisionHitPolicyUnique {
+	if table.HitPolicy != syntax.DecisionHitPolicyUnique && table.HitPolicy != syntax.DecisionHitPolicyFirst {
 		return []DecisionFinding{{
 			Kind:    DecisionFindingUnproved,
 			Message: fmt.Sprintf("hit policy %q is not one this analysis decides", table.HitPolicy),
@@ -137,6 +137,11 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 		}}
 	}
 
+	// Both policies are analysed. Under `first` an overlap is not a wrong
+	// answer -- the order selects one row -- but it is still reported: two rows
+	// that both apply mean the answer depends on the order, so a reader must be
+	// told which pair competes. The finding says which rows, not that the
+	// answer is unknown.
 	findings := decisionDuplicates(table)
 	findings = append(findings, decisionOverlaps(table)...)
 
@@ -187,6 +192,22 @@ func decisionNumberDomain(table DecisionTable, column int) (DecisionDomain, bool
 		}
 	}
 	return DecisionDomain{}, false
+}
+
+// decisionOverlapWords states why an overlap is reported, in the words of the
+// policy the table states.
+//
+// Under unique two applying rows contradict the table's claim of exactly one.
+// Under first the table does not claim exactly one, and the overlap is still
+// reported because the answer then depends on the order: a reader who cannot
+// see the order cannot verify the answer.
+func decisionOverlapWords(policy syntax.DecisionHitPolicy) string {
+	switch policy {
+	case syntax.DecisionHitPolicyFirst:
+		return "hit policy first answers from the earlier row, so the answer depends on the table's order"
+	default:
+		return "hit policy unique needs exactly one row to apply"
+	}
 }
 
 // decisionNumberColumns lists the columns whose input reads a number.
@@ -307,8 +328,8 @@ func decisionOverlaps(table DecisionTable) []DecisionFinding {
 			finding := DecisionFinding{
 				Kind: DecisionFindingOverlap,
 				Message: fmt.Sprintf(
-					"row %d and row %d both apply to one record; hit policy unique needs exactly one row to apply",
-					i+1, j+1),
+					"row %d and row %d both apply to one record; %s",
+					i+1, j+1, decisionOverlapWords(table.HitPolicy)),
 				Witness: witness,
 				Rows:    []int{i + 1, j + 1},
 			}
