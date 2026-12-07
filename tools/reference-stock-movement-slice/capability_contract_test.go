@@ -56,19 +56,25 @@ func TestStockLedgerDeclaresTheCapabilityTheSliceInvokes(t *testing.T) {
 	// The command Pattern must bind that capability, and the custom-go
 	// realization must bind it to this application. Without the realization the
 	// product has no way to reach the write.
-	var commandCapability core.CanonicalID
+	//
+	// A Workspace can declare several command Patterns (this one declares two:
+	// record a movement, record a stock count), so the test looks for the
+	// Pattern that points at THIS capability rather than taking the last one
+	// it happens to see. Measured: taking the last one made this test fail as
+	// soon as a second command Pattern was added.
+	commandCapabilityFound := false
 	for _, app := range loaded.World.Applications {
 		if app.ID != sliceApplication {
 			continue
 		}
 		for _, pattern := range app.Patterns {
-			if pattern.Kind == "command" {
-				commandCapability = pattern.Capability
+			if pattern.Kind == "command" && pattern.Capability == sliceCapability {
+				commandCapabilityFound = true
 			}
 		}
 	}
-	if commandCapability != sliceCapability {
-		t.Fatalf("the command Pattern points at %q, want %q", commandCapability, sliceCapability)
+	if !commandCapabilityFound {
+		t.Fatalf("no command Pattern points at %q", sliceCapability)
 	}
 
 	bound := false
