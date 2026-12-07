@@ -942,6 +942,17 @@ func writeDestinationReadText(out io.Writer, read destinationRead) (int, error) 
 			return 2, err
 		}
 	}
+	// A decision table this read did not apply is stated, with the reason a
+	// reader can act on. The skip itself is not a failure; saying nothing would
+	// read as "this decision agreed with the rows" (§84).
+	notApplied := make([]destinationDecisionNotApplied, 0, len(read.DecisionNotApplied))
+	notApplied = append(notApplied, read.DecisionNotApplied...)
+	sort.Slice(notApplied, func(i, j int) bool { return notApplied[i].Operator < notApplied[j].Operator })
+	for _, table := range notApplied {
+		if _, err := fmt.Fprintf(out, "decision %s not-applied (%s)\n", table.Operator, table.Reason); err != nil {
+			return 2, err
+		}
+	}
 	return 0, nil
 }
 
