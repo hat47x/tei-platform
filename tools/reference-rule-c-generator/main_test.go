@@ -113,9 +113,12 @@ func TestARuleIsGeneratedAndWritten(t *testing.T) {
 }
 
 func TestADiagnosticIsReportedAndNoFileIsWritten(t *testing.T) {
-	// A rule whose kind cemit cannot generate is refused. Every shipped kind
-	// is generated now, so the negative case is an operator rule with an
-	// operator this generator does not ship.
+	// A rule whose kind cemit cannot generate is refused. Every kind in the
+	// closed vocabulary (positive, relation-unique, operator, not-after,
+	// no-overlap, required-if) is generated now, so the negative case has to
+	// reach the unsupported branch another way: `operator` is generated only
+	// when the rule names a Within binding, so an operator rule without one
+	// falls through to the unsupported-kind report.
 	refusedInput := strings.Replace(generatedInput, `"Kind": "positive"`, `"Kind": "operator"`, 1)
 	receipt, dir := receiptFor(t, refusedInput, filepath.Join(t.TempDir(), "out"))
 	if receipt.Outcome != "refused" || len(receipt.Files) != 0 || len(receipt.Diagnostics) != 1 {
