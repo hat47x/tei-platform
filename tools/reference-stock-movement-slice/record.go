@@ -168,3 +168,121 @@ func lookup(ctx context.Context, runner effectcommit.Runner, m movement, expecte
 	}
 	return out
 }
+
+// The stock-count constants. They are the stock ledger's own declaration: the
+// capability it declares for recording a count, the action the capability
+// performs, and the resource the effect changes. Keeping them next to the
+// movement constants makes the two write paths comparable side by side.
+const (
+	countCapability = "stock.stock_count.record"
+	countResource   = "stock.stock_count"
+)
+
+// stockCount is the business payload of one recorded count. Its field names are
+// the Semantic attributes' local names, which is what the owner routine reads
+// out of the payload.
+type stockCount struct {
+	StockCountID    int64  `json:"stockCountId"`
+	WarehouseID     int64  `json:"warehouseId"`
+	SKU             string `json:"sku"`
+	CountedQuantity string `json:"countedQuantity"`
+	CountedOn       string `json:"countedOn"`
+}
+
+// countRequest builds the effect-commit Request for one stock count.
+//
+// The OperationID is derived from the count's own identity, so a caller that
+// re-sends the same count reaches the same receipt instead of recording it
+// twice. The resource is the stock count's own resource, not the movement's:
+// the two write paths stay apart, and the boundary's authority row is per
+// resource.
+func countRequest(c stockCount, expectedVersion uint64) (effectcommit.Request, error) {
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return effectcommit.Request{}, err
+	}
+	return effectcommit.Request{
+		Scope: effectcommit.Scope{
+			Application: sliceApplication,
+			Capability:  countCapability,
+			Subject:     sliceSubject,
+			Action:      sliceAction,
+			Resource:    countResource,
+		},
+		OperationID:     fmt.Sprintf("stock-count/%d", c.StockCountID),
+		ExpectedVersion: expectedVersion,
+		Payload:         payload,
+	}, nil
+}
+
+// countGrant is the authority the caller holds for the stock-count capability.
+// It is the same subject as the movement's grant, because the same clerk can
+// both record movements and record counts; the boundary's authority row is per
+// capability and resource, so the two grants are separate rows in the fixture.
+func countGrant() legacyauthorization.AuthorizationGrant {
+	return legacyauthorization.AuthorizationGrant{
+		SubjectID: sliceSubject,
+		Action:    sliceAction,
+		Resource:  countResource,
+		Epochs: &legacyauthorization.AuthorityEpochs{
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+	}
+}
+
+// recordCount runs one stock count through the formal Runner.
+//
+// Recording a count is recording what was measured. The on hand is not changed
+// here: adjusting it to match the count is a separate decision the reader makes
+// from the recorded facts, and the Workspace declares that adjustment through a
+// separate capability (stock.stock_item.adjust_to_count) that the effect rule
+// stock.stock_count.adjusts_on_hand names. A count of zero is a fact and is
+// accepted; a negative count is not a measurement and is refused.
+func recordCount(ctx context.Context, runner effectcommit.Runner, c stockCount, expectedVersion uint64) outcome {
+	out := outcome{Input: inputAccepted, MovementID: c.StockCountID}
+	req, err := countRequest(c, expectedVersion)
+	if err != nil {
+		out.Execution = executionTechnicalFailure
+		out.Business = businessNotAttempted
+		out.Message = "the count payload could not be encoded"
+		return out
+	}
+	result, err := runner.Execute(ctx, req, countGrant())
+	if err != nil {
+		// A business denial reached a decision; a fault did not. Keeping them
+		// apart is the reason the outcome has three axes.
+		if errors.Is(err, effectcommit.ErrBusinessDenied) {
+			out.Execution = executionCompleted
+			out.Business = businessRefused
+			out.Message = "the owner routine refused the count"
+			return out
+		}
+		out.Execution = executionTechnicalFailure
+		out.Business = businessNotAttempted
+		out.Message = "the effect-commit boundary failed"
+		return out
+	}
+	out.Execution = executionCompleted
+	switch result.Status {
+	case effectcommit.StatusCommitted:
+		out.Business = businessRecorded
+		out.ResourceVersion = result.Receipt.ResourceVersion
+	case effectcommit.StatusReplayed:
+		out.Business = businessRecorded
+		out.Replayed = true
+		out.ResourceVersion = result.Receipt.ResourceVersion
+	case effectcommit.StatusDenied:
+		out.Business = businessRefused
+		out.Message = "the owner routine refused the count"
+	case effectcommit.StatusConflict:
+		out.Business = businessRefused
+		out.Message = "the count identity or the resource version conflicts"
+	default:
+		out.Business = businessUndetermined
+		out.Message = "the boundary returned an unrecognized status"
+	}
+	return out
+}

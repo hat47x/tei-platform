@@ -1,0 +1,11 @@
+query shop_catalog.order_view {
+    input order_id std.identifier
+    datasource shop
+    sql postgres file "order_view.sql"
+    result {
+        column order_id -> shop.order.order_id
+        column ordered_at -> shop.order.ordered_at
+        column line_count -> shop.order.line_count
+        column order_total -> shop.order.order_total
+    }
+}

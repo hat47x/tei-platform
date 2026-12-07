@@ -1,0 +1,7 @@
+contract shop_core.order_line v1.0 {
+    read shop.order_line
+    query find_by_order {
+        input order_id type shop.order_id
+        result shop.order_line many
+    }
+}
