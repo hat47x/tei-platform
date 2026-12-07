@@ -198,6 +198,58 @@ func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, erro
 	}
 	b.WriteString("\treturn results\n")
 	b.WriteString("}\n\n")
+	if reader != nil {
+		// serve() calls serveRoutes, and the routes it adds differ by whether
+		// this application carries a reader. The variable is emitted here so
+		// serve() stays one template and a program without a reader never
+		// mentions the reader symbols.
+		b.WriteString("// serveRoutes adds the routes this application answers beyond /healthz and\n")
+		b.WriteString("// /evaluate. A program without a declared reader adds none.\n")
+		b.WriteString("var serveRoutes = func(mux *http.ServeMux) {\n")
+		b.WriteString("\t// /read answers one GET by running the Workspace's declared SQL and\n")
+		b.WriteString("\t// evaluating every Rule against each row it returns. The inputs are\n")
+		b.WriteString("\t// query parameters; an input the declaration says may be absent is\n")
+		b.WriteString("\t// bound as SQL NULL when it is not given.\n")
+		b.WriteString("\tmux.HandleFunc(\"/read\", func(w http.ResponseWriter, r *http.Request) {\n")
+		b.WriteString("\t\tif r.Method != http.MethodGet {\n")
+		b.WriteString("\t\t\thttp.Error(w, \"use GET with the declared inputs as query parameters\", http.StatusMethodNotAllowed)\n")
+		b.WriteString("\t\t\treturn\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tvalues := map[string]any{}\n")
+		b.WriteString("\t\tfor _, parameter := range readerInputs {\n")
+		b.WriteString("\t\t\tif given, ok := r.URL.Query()[parameter]; ok && len(given) != 0 {\n")
+		b.WriteString("\t\t\t\tvalues[parameter] = given[len(given)-1]\n")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tnullable := map[string]bool{}\n")
+		b.WriteString("\t\tctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)\n")
+		b.WriteString("\t\tdefer cancel()\n")
+		b.WriteString("\t\tdb, err := openReader(ctx)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusServiceUnavailable)\n")
+		b.WriteString("\t\t\treturn\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdefer db.Close()\n")
+		b.WriteString("\t\trows, err := readRows(ctx, db, values, nullable)\n")
+		b.WriteString("\t\tif err != nil {\n")
+		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusBadGateway)\n")
+		b.WriteString("\t\t\treturn\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tanswers := make([]map[string]string, 0, len(rows))\n")
+		b.WriteString("\t\tfor _, row := range rows {\n")
+		b.WriteString("\t\t\tanswers = append(answers, evaluate(recordOf(row)))\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tw.Header().Set(\"Content-Type\", \"application/json\")\n")
+		b.WriteString("\t\tif err := json.NewEncoder(w).Encode(answers); err != nil {\n")
+		b.WriteString("\t\t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t})\n")
+		b.WriteString("}\n\n")
+	} else {
+		b.WriteString("// serveRoutes adds the routes this application answers beyond /healthz and\n")
+		b.WriteString("// /evaluate. A program without a declared reader adds none.\n")
+		b.WriteString("var serveRoutes = func(mux *http.ServeMux) {}\n\n")
+	}
 	b.WriteString(`// serve answers one POST /evaluate with the rules' answers for the record
 // in the body, and GET /healthz with a fixed line. The port is TEI_TARGET_ADDR
 // and defaults to 127.0.0.1:8099; a caller that binds another interface says so.
@@ -211,6 +263,7 @@ func serve() {
 		addr = "127.0.0.1:8099"
 	}
 	mux := http.NewServeMux()
+	serveRoutes(mux)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "ok")
 	})
