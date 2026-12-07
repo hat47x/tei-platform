@@ -26,6 +26,7 @@ on:
       - 'cmd/tei/compare_other_column_real_db_test.go'
       - 'cmd/tei/unbound_column_real_db_test.go'
       - 'cmd/tei/realization_unreachable_real_db_test.go'
+      - 'cmd/tei/cli_postgres_store_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
@@ -150,6 +151,7 @@ on:
       - 'internal/numbering/**'
       - 'internal/numberingpostgres/**'
       - 'cmd/tei/cli_view.go'
+      - 'cmd/tei/cli_postgres_store_pg_test.go'
       - 'cmd/tei/cli_view_environment.go'
       - 'cmd/tei/cli_view_environment_test.go'
       - 'cmd/tei/cli_view_environment_names_test.go'
@@ -472,10 +474,13 @@ jobs:
           go test -count=1 -v -timeout 10m -run 'TestPostgresSaveUnitAgainstIsolatedPostgres' \
             ./internal/saveunit | tee -a "$log"
           # The product command path: a declared capability's effect applied to a
-          # real database through the generic save mechanism. The database name is
+          # real database through the generic save mechanism, and the CLI entry
+          # that selects this store (-postgres-store). The database name is
           # confirmed before any DDL.
           go test -count=1 -v -timeout 10m -run 'TestPostgresDataExecutorAgainstIsolatedPostgres' \
             ./internal/command | tee -a "$log"
+          go test -count=1 -v -timeout 15m -run 'TestCLIAppliesADeclaredEffectToRealPostgres' \
+            ./cmd/tei | tee -a "$log"
           go test -count=1 -v -timeout 10m -run '^TestPG' \
             ./tools/reference-expected-state-update | tee -a "$log"
           go test -count=1 -v -timeout 10m -run 'TestScopedPostgres|TestScopedTenantPostgres' \
@@ -582,6 +587,7 @@ jobs:
             'TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead'
             'TestPostgresSaveUnitAgainstIsolatedPostgres'
             'TestPostgresDataExecutorAgainstIsolatedPostgres'
+            'TestCLIAppliesADeclaredEffectToRealPostgres'
             'TestPGConflictIsABusinessResultAndKeepsTheFirstUpdate'
             'TestPGTwoConnectionsApplyExactlyOneUpdate'
             'TestPGCommitAcknowledgementLossOverSocket'
