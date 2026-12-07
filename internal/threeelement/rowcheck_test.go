@@ -622,13 +622,23 @@ func TestRowCheckNamesNoKeyValueWhenNothingViolated(t *testing.T) {
 	}
 
 	report := CheckRows(model, dataset)
+	// The loop below skips violated findings, so it must have at least one non-violated
+	// finding to inspect. Without this guard an empty finding list would pass.
+	if len(report.Findings) == 0 {
+		t.Fatalf("the fixture produced no finding, so this test inspects nothing")
+	}
+	inspected := 0
 	for _, finding := range report.Findings {
 		if finding.Verdict == RowVerdictViolated {
 			continue
 		}
+		inspected++
 		if finding.KeyValue != "" {
 			t.Fatalf("%s has a %q verdict but names key value %q",
 				finding.Obligation, finding.Verdict, finding.KeyValue)
 		}
+	}
+	if inspected == 0 {
+		t.Fatalf("every finding is violated, so nothing was inspected for a key value")
 	}
 }
