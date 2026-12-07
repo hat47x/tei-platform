@@ -289,6 +289,14 @@ func JournalVersion(record runlog.Record) *Version {
 	return &Version{Plan: record.PlanRevision, Source: record.SourceRevision}
 }
 
+// VersionForJournal returns the version columns a journal record carries, for
+// a caller outside the package that wants to compare them the way the resume
+// decision does. It is JournalVersion under an exported name, so the CLI and
+// the tests read the same columns instead of re-deriving the mapping.
+func VersionForJournal(record runlog.Record) *Version {
+	return JournalVersion(record)
+}
+
 // DecideResumeFromJournal reads a run's last record from a journal and decides
 // whether the attempt described by req may start, resume, or must be refused.
 //
