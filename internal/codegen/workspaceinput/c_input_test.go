@@ -58,9 +58,29 @@ func TestPrepareCFormatsEverySupportedRule(t *testing.T) {
 	}
 }
 
+func TestPrepareCPreservesRelationUnique(t *testing.T) {
+	input, err := workspaceinput.PrepareC(loadFixture(t, "relation"), "sensor", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input.Rules) != 1 {
+		t.Fatalf("prepared %d rules, want 1", len(input.Rules))
+	}
+	rule := input.Rules[0].Validation
+	if rule.ID != "sales.order.lines.name_unique" || rule.Relation != "sales.order.lines" || rule.Attribute != "sales.order_line.name" {
+		t.Fatalf("prepared the wrong relation validation: %+v", rule)
+	}
+	output := cemit.Emit(input)
+	if err := output.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Bindings) != 1 || output.Bindings[0].Kind != "relation-unique" || output.Bindings[0].Element != rule.ID {
+		t.Fatalf("emitted the wrong bindings: %+v", output.Bindings)
+	}
+}
+
 func TestPrepareCRefusesAWorkspaceWithNoRuleItCanGenerate(t *testing.T) {
-	loaded := loadFixture(t, "relation")
-	if _, err := workspaceinput.PrepareC(loaded, "sensor", 0); err == nil {
-		t.Fatal("a Workspace with no generatable rule produced an input")
+	if _, err := workspaceinput.PrepareC(workspace.Result{}, "sensor", 0); err == nil {
+		t.Fatal("a Workspace with no rule produced an input")
 	}
 }
