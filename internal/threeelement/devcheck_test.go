@@ -416,3 +416,114 @@ func TestDevCheckOnEmptySuppliedSetSettlesNothing(t *testing.T) {
 		}
 	}
 }
+
+// `clean` means nothing blocks a merge, not that nothing was reported. A model with
+// a warning and a blocked obligation is clean by that definition, so the report must
+// disclose both counts — otherwise a consumer reading only the flag believes nothing
+// was found.
+func TestDevCheckDisclosesWhatCleanIgnores(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		// A relation with no target resolves to nothing: a warning, and a blocked
+		// obligation. Neither is an error, so neither clears `clean`.
+		Relations: []DataRelation{{ID: "r", TargetID: "ghost", Kind: "many-to-one"}},
+	}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.ErrorFindings != 0 {
+		t.Fatalf("errorFindings = %d, want 0 (a dangling relation is a warning)", report.ErrorFindings)
+	}
+	if report.WarningFindings == 0 {
+		t.Fatalf("warningFindings = 0, but the model has a warning")
+	}
+	sawValidate := ""
+	for _, step := range report.Steps {
+		if step.Step == DevCheckStepValidate {
+			sawValidate = step.Detail
+		}
+	}
+	if sawValidate == "" {
+		t.Fatalf("the validate step states nothing")
+	}
+	if !report.Clean {
+		t.Fatalf("a model with only a warning and a blocked obligation is not clean; " +
+			"clean is about errors and row violations")
+	}
+	if report.BlockedObligations == 0 {
+		t.Fatalf("blockedObligations = 0, but the model states one")
+	}
+	// The meaning of the flag is stated as data, so a consumer that reads only the
+	// limits learns what it does not cover.
+	stated := false
+	for _, limit := range report.AuthorityLimits {
+		if limit == "clean-means-nothing-blocks-a-merge-not-that-nothing-was-reported" {
+			stated = true
+		}
+	}
+	if !stated {
+		t.Fatalf("the report does not state what clean means: %v", report.AuthorityLimits)
+	}
+}
+
+// A model with an error is not clean, and the error count is what says so.
+func TestDevCheckCleanRestsOnErrorsNotWarnings(t *testing.T) {
+	clean := NewThreeElementModel("clean", "Clean")
+	cleanReport, err := RunDevCheck(clean, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if !cleanReport.Clean || cleanReport.WarningFindings != 0 {
+		t.Fatalf("an empty model: clean=%v warnings=%d", cleanReport.Clean, cleanReport.WarningFindings)
+	}
+
+	broken := NewThreeElementModel("broken", "Broken")
+	broken.FunctionElements = []FunctionElement{{ID: "place", Name: "Place",
+		Operations: []FunctionOperation{{DataID: "ghost", Operations: "C"}}}}
+	brokenReport, err := RunDevCheck(broken, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if brokenReport.Clean {
+		t.Fatalf("a model with an error is clean")
+	}
+	if brokenReport.ErrorFindings == 0 {
+		t.Fatalf("the error is not counted")
+	}
+}
+
+// The two count fields are derived from validate, so they cannot disagree with it.
+func TestDevCheckCountsMatchValidate(t *testing.T) {
+	for _, model := range []ThreeElementModel{
+		NewThreeElementModel("empty", "Empty"),
+		func() ThreeElementModel {
+			m := NewThreeElementModel("warn", "Warn")
+			m.DataElements = []DataElement{{ID: "order", Name: "Order",
+				Relations: []DataRelation{{ID: "r", TargetID: "ghost", Kind: "many-to-one"}}}}
+			return m
+		}(),
+		func() ThreeElementModel {
+			m := NewThreeElementModel("err", "Err")
+			m.FunctionElements = []FunctionElement{{ID: "f", Name: "F",
+				Operations: []FunctionOperation{{DataID: "ghost", Operations: "C"}}}}
+			return m
+		}(),
+	} {
+		report, err := RunDevCheck(model, 2)
+		if err != nil {
+			t.Fatalf("%s: dev check: %v", model.ModelID, err)
+		}
+		validation := ValidateModel(model)
+		if report.ErrorFindings != validation.ErrorCount {
+			t.Errorf("%s: errorFindings %d, validate %d",
+				model.ModelID, report.ErrorFindings, validation.ErrorCount)
+		}
+		if report.WarningFindings != validation.WarningCount {
+			t.Errorf("%s: warningFindings %d, validate %d",
+				model.ModelID, report.WarningFindings, validation.WarningCount)
+		}
+	}
+}
