@@ -16,7 +16,9 @@ var largeDocumentAllowlist = []string{
 	// Splitting them would rewrite a record, so the deferral stands until the
 	// owner decides the record can be archived.
 	"plan/MASTER_PLAN.md",
-	`plan/design/ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md`,
+	// ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10 was split on 2026-12-06
+	// into an index (73 KB) plus three files by date group (238/217/159 KB).
+	// Its entry was removed here in the same change, as the deferral required.
 	// Design and plan documents whose sections are still being appended to.
 	`plan/design/ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md`,
 	"plan/workstreams/PRODUCT_COMPLETION_PLAN.md",
