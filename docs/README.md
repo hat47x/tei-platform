@@ -26,6 +26,7 @@
 | 自分のプログラムや道具から使う | [外から使える入口](public-surface.md) | [実行できる例](../examples/README.md) |
 | 規則を一つ足して答えが変わるのを確かめる | [はじめての一変更](first-change.md) | [いま進めること](../plan/NOW.md) |
 | 出荷する Operator の実装を一つ足す | [Operator 実装の追加手順](adding-an-operator.md) | [規則の正規形とOperator署名](../plan/design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) |
+| 業務の判断を決定表として書き、確かめる | [決定表を書く・読む・確かめる](decision-table-authoring.md) | [BRMS決定表の設計記録](../plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) |
 | 実PostgreSQLの試験をローカルで再現する | [実PostgreSQLスイートのローカル実行](postgres-local-suites.md) | [CIの実PostgreSQL試験](../.github/workflows/tei-postgres-unrun-suites-ci.yml) |
 | 安全性と権限の境界 | [安全性](security.md) | [全体構成の読み方](architecture-reading-guide.md) |
 | 用語と命名 | [TEIの名称と共通用語](naming.md) | [TEIの考え方](overview.md) |

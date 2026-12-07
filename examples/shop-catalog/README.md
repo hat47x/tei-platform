@@ -105,6 +105,35 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
 - Query が読まない属性（`listed`）は、応答の fields に **not-fetched** の
   印付きで現れる。値として無いのではなく、読んでいないことを区別する印である。
 
+## 一覧の頁送り（after と page_size）
+
+一覧の頁送りを、Queryの入力として足した。
+
+- `after` は前の頁で最後に見えた商品コードであり、渡すとそのコードの
+  **次から**を読む（コード順の頁送りを安定させる等しくない比較）。
+- `page_size` は1頁の行数であり、渡さなければ全行を返す（LIMIT なし）。
+- どちらも省略できる入力（optional）であり、既存の「分類を渡さなければ
+  絞りなし」の意味論と同じである。
+- 受入は `cmd/tei/shop_catalog_pager_pg_test.go` が、2行の頁・続きの頁・
+  頁送りの全体（どのコードも二度出ない）を独立Expectedで照合する。
+- LIMIT に省略できる入力を渡すときは、`LIMIT (SELECT CAST(:page_size AS bigint))`
+  と書く（値が NULL のとき PostgreSQL は全行を返す。単独の `LIMIT :page_size`
+  では NULL の型が推定できない）。
+
+## 在庫の有無の告知（orderable）
+
+客が注文できるかの告知を、一覧と単票の両方に足した。
+
+- `orderable` は在庫が正かどうかを SQL 側で読む（採用済みの方針）。
+  **保存する列ではなく、読むときに SQL が作る値**である（persistence mapping
+  には置かない）。
+- 在庫 0 の商品（P-102）は、一覧には出るが注文できない、と告知される。
+  非掲載の商品（P-104）は一覧にも単票にも出ないので、告知も出ない。
+- 受入は `cmd/tei/shop_catalog_orderable_pg_test.go` が、在庫あり・在庫なし・
+  一覧の全行の告知を独立Expectedで照合する。
+- 応答の fields に真偽値（`true`/`false`）が現れる。読まない属性の
+  not-fetched とは別のものである。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、

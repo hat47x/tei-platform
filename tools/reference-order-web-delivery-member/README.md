@@ -1,6 +1,6 @@
 # reference-order-web-delivery-member
 
-技術検証用サンプル[`order-web-delivery`](../../reference/order-web-delivery/README.md)の工程6「会員向けの注文履歴の公開と負荷の分離」を、二つの配備単位(会員向けと社内向けの別プロセス)とPostgreSQLで実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.4節](../../plan/design/TECH_VALIDATION_SAMPLES_2026-10.md#44-未確定の受注の画面での確定から別観測配備単位の分離までorder-web-delivery)です。
+技術検証用サンプル[`order-web-delivery`](../../reference/order-web-delivery/README.md)の工程6「会員向けの注文履歴の公開と負荷の分離」を、二つの配備単位(会員向けと社内向けの別プロセス)とPostgreSQLで実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.4節](../../plan/design/TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md#44-未確定の受注の画面での確定から別観測配備単位の分離までorder-web-delivery)です。
 
 この実装はサンプル固有の処理で、`internal/`の基盤には入れていません。利用者の種類ごとの射影、流量制限、表示用キャッシュの鮮度、権限の版と剥奪の伝播は、基盤に宣言の手段がないため、ここで最小限に作りました(後述の「基盤の不足」)。工程1〜5との受け渡し(受理版R1、工程5の成果物)は未接続です。
 

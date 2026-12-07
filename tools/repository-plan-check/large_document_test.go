@@ -27,14 +27,18 @@ var largeDocumentAllowlist = []string{
 	// was removed in the same change.
 	// TEI_DOGFOODING_CLI_SELF_DESIGN_2026-11 was split on 2026-12-07 at rounds
 	// 49 and 112: 134/171/161 KB. Its entry was removed in the same change.
-	"plan/research/TECH_RESEARCH_INTEGRATION_2026-10.md",
+	// TECH_RESEARCH_INTEGRATION_2026-10 was split on 2026-12-07: §16 (135 KB,
+	// the 2026-11-15 product-return section) moved to its own file, leaving
+	// 233 KB. Its entry was removed in the same change.
 	// ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_2026-11 was split on
 	// 2026-12-07 at §28: 196 KB here, 134 KB in the companion file. Its entry
 	// was removed in the same change.
 	// ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11 was split on 2026-12-07: §15 (the
 	// 2026-11-13 cross-cutting integration, 165 KB) moved to its own file,
 	// leaving 161 KB here. Its entry was removed in the same change.
-	`plan/design/TECH_VALIDATION_SAMPLES_2026-10.md`,
+	// TECH_VALIDATION_SAMPLES_2026-10 was split on 2026-12-07: §4 (180 KB,
+	// the per-sample design) moved to its own file, leaving 137 KB. Its entry
+	// was removed in the same change.
 }
 
 // TestNoNewDocumentCrossesTheLargeSizeLimit reports two things:
