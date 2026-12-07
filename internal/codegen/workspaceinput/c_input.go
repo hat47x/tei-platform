@@ -64,6 +64,17 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 				if !selected {
 					return cemit.Input{}, fmt.Errorf("validation %s uses operator %s with no implementation selection", rule.ID, rule.Operator)
 				}
+				// The built-in non-negative implementation lowers as its own
+				// C kind: it accepts zero, which the positive kind does not.
+				if implementation == "tei.number.non-negative" {
+					if types[rule.Attribute] != "std.decimal" {
+						return input, fmt.Errorf("validation %s is a non-negative rule over %s, which cemit does not generate", rule.ID, types[rule.Attribute])
+					}
+					input.Rules = append(input.Rules, cemit.Rule{
+						Validation: rule, AttributeType: types[rule.Attribute], NonNegative: true,
+					})
+					continue
+				}
 				if implementation != "tei.number.within" {
 					return cemit.Input{}, fmt.Errorf("validation %s selects implementation %s, which cemit does not generate", rule.ID, implementation)
 				}
