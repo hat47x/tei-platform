@@ -89,6 +89,9 @@ jobs:
             cmd/tei/shop_order_history_pg_test.go \
             cmd/tei/shop_order_history_dom_test.go \
             cmd/tei/shop_order_history_xlsx_test.go \
+            cmd/tei/shop_product_detail_pg_test.go \
+            cmd/tei/shop_product_detail_dom_test.go \
+            cmd/tei/shop_catalog_pager_pg_test.go \
             cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_html.go \
             cmd/tei/cli_view_browse_text.go \
@@ -127,7 +130,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/shop-catalog-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$|^TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres$' \
+            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$|^TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres$|^TestShopProductDetailReadsRealPostgresThroughTheProductCLI$|^TestShopCatalogPagesThroughTheListedProducts$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -146,7 +149,9 @@ jobs:
             TestShopOrderRecordReadsRealPostgresThroughTheProductCLI \
             TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres \
             TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI \
-            TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres; do
+            TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres \
+            TestShopProductDetailReadsRealPostgresThroughTheProductCLI \
+            TestShopCatalogPagesThroughTheListedProducts; do
             grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
           done
           echo "public shop catalog read real-PostgreSQL: PASS"
@@ -164,6 +169,20 @@ jobs:
           fi
           grep -q -- '--- PASS: TestShopOrderHistoryPageShowsTheReceiptInARealBrowser' "$domlog"
           echo "shop order history page observed in a real browser: PASS"
+          # The product page the CLI renders from that same database, opened in
+          # a real browser at both widths. A skip here would mean the browser
+          # never ran; the step rejects it instead of counting it as a pass.
+          pdlog="$RUNNER_TEMP/shop-product-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopProductDetailPageShowsTheProductInARealBrowser$' \
+            ./cmd/tei | tee "$pdlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$pdlog"; then
+            echo "the product page observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$pdlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopProductDetailPageShowsTheProductInARealBrowser' "$pdlog"
+          echo "shop product detail page observed in a real browser: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash
