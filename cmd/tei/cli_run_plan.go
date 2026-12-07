@@ -13,6 +13,8 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"tei/internal/command"
+	"tei/internal/core"
 	"tei/internal/execution"
 	"tei/internal/executionobservation"
 	"tei/internal/ir"
@@ -44,6 +46,10 @@ type runPlanResult struct {
 	// exactly when OutputRows is, and comes from the same results: two reads
 	// could disagree, one read rendered two ways cannot.
 	OutputReport string `json:"outputReport,omitempty"`
+	// Run is present only when the caller asked for the plan to run with
+	// -execute. Its absence means the command stayed read-only, which is the
+	// default and the answer a scheduler reads first.
+	Run *execution.PlanRunResult `json:"run,omitempty"`
 	// WorldFingerprint and SourceIndexFingerprint identify the version this
 	// answer was read from, with the same computation every other read-only
 	// command uses. They are observations of the read version, not proof that
@@ -106,6 +112,20 @@ type runPlanInputs struct {
 	// because the preflight's authority limit says it reads no business data:
 	// adding the count silently would make that limit false.
 	OutputDSN string
+	// Execute, when set with -execute, runs the plan through the command
+	// boundary after the preflight says it is runnable. Without it the command
+	// stays read-only, exactly as before.
+	Execute bool
+	// Application is the application the plan runs inside (-application). A
+	// plan names capabilities; the command boundary needs the application that
+	// registers the patterns serving them.
+	Application string
+	// OperationInputs are the input values for the plan's operations
+	// (-operation-input, repeatable name=value). They are keyed by the
+	// capability's input names, which are not the plan's key names: a key
+	// identifies the run, an input is what the operation is called with. One
+	// name can serve both when the caller repeats it under both spellings.
+	OperationInputs []string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -211,7 +231,88 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		// the results above, not read again: two reads could disagree.
 		body.OutputReport = execution.RenderOutputs(plan, outputs)
 	}
+
+	// -execute runs the plan for real, through the command boundary. The
+	// preflight above is the same code the runner consults, so a run only
+	// happens when the answer said it may: runnable=true, no stop, no
+	// unresolved effect left standing.
+	//
+	// The reference configuration is the one `tei view -command -execute`
+	// uses: the reference executor and authorizer, an in-memory unit of work
+	// and recorder. It applies the declared effect to an in-memory reference —
+	// not a database — and the answer says so.
+	if inputs.Execute {
+		if strings.TrimSpace(inputs.RunLogPath) == "" {
+			return resultInvalidArgument(out, "run-plan", "-execute requires -run-log; an executed run records its attempts, and a run nobody recorded cannot be told from one that never happened")
+		}
+		if strings.TrimSpace(inputs.Application) == "" {
+			return resultInvalidArgument(out, "run-plan", "-execute requires -application; a plan names capabilities, and the command boundary needs the application that serves them")
+		}
+		run, runErr := runPlanExecute(runPlanExecuteInputs{
+			World:         loaded.World,
+			Plan:          plan,
+			KeyValues:     keyValues,
+			Values:        parseRunPlanInputs(inputs.OperationInputs),
+			Application:   core.CanonicalID(strings.TrimSpace(inputs.Application)),
+			Journal:       journal,
+			Preconditions: preconditions,
+			Binding: runlog.Binding{
+				PlanRevision:   planRevision,
+				SourceRevision: sourceFingerprint,
+			},
+			Resolve: runPlanResolver(inputs.LifecyclePath),
+		})
+		if runErr != nil {
+			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
+		}
+		body.Run = &run
+	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
+}
+
+// runPlanExecuteInputs is what one executed run needs, gathered from the CLI
+// inputs and the workspace the preflight already read.
+type runPlanExecuteInputs struct {
+	World         ir.World
+	Plan          semantic.RunPlan
+	KeyValues     []string
+	Values        map[string]string
+	Application   core.CanonicalID
+	Journal       execution.Journal
+	Preconditions execution.PreconditionFunc
+	Binding       runlog.Binding
+	Resolve       execution.StepResolver
+}
+
+// runPlanExecute runs the plan through the command boundary with the reference
+// configuration, and records the run in the journal.
+//
+// The same journal is read before and written after: the runner refuses a
+// resume whose recorded revision differs, and every step that runs leaves a
+// record behind, so a later caller can tell the attempt happened.
+func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error) {
+	commands := execution.NewPlanCommands(inputs.World, inputs.Application)
+	invoker := command.Invoker{
+		World:      inputs.World,
+		Executor:   command.ReferenceExecutor{World: inputs.World},
+		Authorizer: command.ReferenceAuthorizer{},
+		UnitOfWork: &command.MemoryUnitOfWork{},
+	}
+	decision, steps, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{
+		Plan:          inputs.Plan,
+		KeyValues:     inputs.KeyValues,
+		Values:        inputs.Values,
+		Commands:      commands,
+		Invoker:       invoker,
+		Journal:       inputs.Journal,
+		Preconditions: inputs.Preconditions,
+		Binding:       inputs.Binding,
+		Resolve:       inputs.Resolve,
+	})
+	if err != nil {
+		return execution.PlanRunResult{}, err
+	}
+	return execution.PlanRunResult{Decision: decision, Steps: steps}, nil
 }
 
 // runPlanObservation reads what the journal recorded for one run key.
