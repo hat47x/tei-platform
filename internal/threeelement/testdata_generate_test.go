@@ -888,3 +888,77 @@ func TestGeneratorExhaustionNoteForABooleanPairStartsAtFiveRows(t *testing.T) {
 		t.Fatalf("five rows: notes = %v, want two", five.Summary.ExhaustedKeyTypes)
 	}
 }
+
+// A key must take a faster digit than a non-key of the same type. Declaration order
+// alone let a non-key declared first occupy the low digit, so the key sat on a slow
+// digit and did not vary at all between rows: two rows collided on `k=false` while the
+// generator had a second value available for the key.
+func TestGeneratorGivesAKeyTheFasterDigit(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row", CompositeKey: []string{"k"},
+		Attributes: []DataAttribute{
+			// Two non-keys declared BEFORE the key, so declaration order would put the
+			// key on the slowest digit.
+			{ID: "a", Name: "A", Type: "boolean"},
+			{ID: "b", Name: "B", Type: "boolean"},
+			{ID: "k", Name: "K", Type: "boolean", Key: true},
+		},
+	}}
+
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	// The key must vary between the two rows.
+	keyValues := map[string]bool{}
+	for _, row := range dataset.Rows {
+		for _, value := range row.Values {
+			if value.Attribute == "k" {
+				keyValues[value.Value] = true
+			}
+		}
+	}
+	if len(keyValues) != 2 {
+		t.Fatalf("the key took %d distinct value(s) over two rows; it is on a digit that "+
+			"does not change between rows", len(keyValues))
+	}
+	// And the row check agrees there is no collision.
+	if report := CheckRows(model, dataset); report.Violated != 0 {
+		t.Fatalf("two rows collided on the key: %+v", report.Findings)
+	}
+}
+
+// The digit order is deterministic: two runs of the same model produce the same rows,
+// so a generated set can be committed and compared.
+func TestGeneratorDigitOrderIsDeterministic(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		Attributes: []DataAttribute{
+			{ID: "a", Name: "A", Type: "boolean"},
+			{ID: "b", Name: "B", Type: "boolean"},
+			{ID: "k", Name: "K", Type: "boolean", Key: true},
+		},
+	}}
+	first, err := GenerateTestData(model, 4)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	second, err := GenerateTestData(model, 4)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(first.Rows) != len(second.Rows) {
+		t.Fatalf("two runs disagree in length")
+	}
+	for i := range first.Rows {
+		for j := range first.Rows[i].Values {
+			a := first.Rows[i].Values[j]
+			b := second.Rows[i].Values[j]
+			if a.Attribute != b.Attribute || a.Value != b.Value {
+				t.Fatalf("row %d attribute %d differs between runs: %+v vs %+v", i, j, a, b)
+			}
+		}
+	}
+}
