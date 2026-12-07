@@ -1288,3 +1288,10 @@ X-TEA Modelerの三つのアスペクトは**データ構成・機能構成・�
 | **TEA-Q51** | 原典対応の一つの照合タスクをGeneric InspectとMethod Viewの両方で実施 | 正答率／誤った不存在断定／Source到達／操作回数・所要時間を同じFixtureで比較。Method Viewの認知負荷低下を根拠なく主張しない（#2514、UX Owner） |
 
 **順序と撤回線**：P0はTEA-Q47の既存Go Witnessを引き継いだ**Workbench Consumerの根拠保持**と、Q48の**合成一経路**での原典図法の情報欠落表。次はX-TEA実Sourceの公開可能な集計比較（#4615）とQ49の操作性へ。Q50は意味Rule/Acceptance、Q51は実UIが使える後に実施し、どれもDesktop Self-build #4583 B1-B→B2→B3、実Function Read #2586のHard Gateにしない。現`/three-view/`は合成fixture向けread-only Draftであり、人の実GUI受入、原典全図面/九観点の忠実性、現Grant、編集、業務実行はNOT RUN/NOT ACCEPTED。新Method Host、強制ワークフロー、新Source truth store、業務意味のAI自動承認は導入しない。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/operations/three_view.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

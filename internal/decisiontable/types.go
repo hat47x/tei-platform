@@ -129,6 +129,16 @@ const (
 	// record. No row and more than one row are findings, never an implicit
 	// answer.
 	DecisionHitPolicyUnique DecisionHitPolicy = "unique"
+	// DecisionHitPolicyFirst states that the first row in table order that
+	// applies is the answer. More than one row may apply; the earlier one wins,
+	// so the table's order is a priority rather than a way of writing rows.
+	//
+	// It is not a licence to overlap by accident: the analysis still reports
+	// an overlap as a finding, because two rows that both apply mean the
+	// answer depends on the order, and a reader who cannot see the order
+	// cannot verify the answer. `first` makes the order meaningful; it does not
+	// make an accidental overlap correct.
+	DecisionHitPolicyFirst DecisionHitPolicy = "first"
 )
 
 // DecisionCellKind is what one condition cell states.

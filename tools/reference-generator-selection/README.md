@@ -137,7 +137,7 @@ go run ./tools/reference-generator-selection/cmd/tei-generator-meta \
   -out /tmp/meta-candidate
 ```
 
-`tei-generator-meta`は、生成器をビルドし、`-contract`を渡して1回だけ実行し、その出力を候補sourceとして記録します。生成器のsourceとdigestは`lineage`へ残します。selectionは生成器を再ビルド・再実行し、候補sourceと一致することを確認します。深さ2以上のメタ生成は拒否します。
+`tei-generator-meta`は、生成器をビルドし、`-contract`を渡して1回だけ実行し、その出力を候補sourceとして記録します。契約の解析と指紋に使ったバイトを作業用ディレクトリの`contract.json`へ複製し、生成器にはそのファイルを渡します。選抜時の再実行も、選抜が読み込んだ契約のバイトを同様に渡します。この手順が固定するのは引数で渡す契約であり、外部生成器が参照する他の入力や実行権限は別に確認が必要です。生成器のsourceとdigestは`lineage`へ残します。selectionは生成器を再ビルド・再実行し、候補sourceと一致することを確認します。深さ2以上のメタ生成は拒否します。
 
 `passed=true`は、少なくとも1つの候補が固定fixtureをすべて満たしたことだけを示します。意味の受理、生成器の採用、権限の付与、実Providerや本番環境の証明ではありません。
 
@@ -234,7 +234,8 @@ Go候補のreceiptには`buildEvidence`を記録します。
 - `sourceDigest`: buildしたsource
 - `binaryDigest`: 得られた実行ファイル
 - `reproducedDigest`: sourceを別directoryへcopyし、`-trimpath -buildvcs=false`でもう一度buildした実行ファイル
-- `buildInputDigest`: build command・source・toolchain・GOOS/GOARCH・CGO・GOFLAGSを結合したdigest
+- `goSourceFiles`: Go・WASM・WASIの候補をビルドするために複製したGoファイルのパスと指紋の一覧。パス順で記録する。
+- `buildInputDigest`: build command・宣言source・toolchain等を結合した指紋。Goファイルが複数ある場合は、従来の指紋と`goSourceFiles`のパス・指紋を`go-source-set/v1`として結合する。一ファイルの既存指紋は維持する。
 - `reproducibility: path-independent-twice`
 
 同じ候補を`go build -trimpath -buildvcs=false`で2回buildします。2回目はGo sourceを別の一時directoryへcopyしてbuildし、`binaryDigest`と`reproducedDigest`が一致する場合だけ合格します。一致しなければ`reproducibility: mismatch`として候補を拒否します。

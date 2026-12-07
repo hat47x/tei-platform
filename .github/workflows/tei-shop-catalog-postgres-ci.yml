@@ -84,9 +84,14 @@ jobs:
         run: |
           set -euo pipefail
           gofmt -d cmd/tei/shop_catalog_pg_test.go \
+            cmd/tei/shop_order_record_pg_test.go \
+            cmd/tei/shop_order_view_pg_test.go \
+            cmd/tei/shop_order_history_pg_test.go \
             cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_html.go \
             cmd/tei/cli_view_browse_text.go \
+            cmd/tei/cli_view_environment_html.go \
+            cmd/tei/cli_view_environment_html_values_test.go \
             cmd/tei/cli_view_browse_columns_test.go \
             | tee "$RUNNER_TEMP/shop-catalog-gofmt.diff"
           test ! -s "$RUNNER_TEMP/shop-catalog-gofmt.diff"
@@ -105,7 +110,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/shop-catalog-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' \
+            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -119,7 +124,13 @@ jobs:
             grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
             exit 1
           fi
-          grep -q -- '--- PASS: TestShopCatalogReadsRealPostgresThroughTheProductCLI' "$log"
+          for name in \
+            TestShopCatalogReadsRealPostgresThroughTheProductCLI \
+            TestShopOrderRecordReadsRealPostgresThroughTheProductCLI \
+            TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres \
+            TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI; do
+            grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
+          done
           echo "public shop catalog read real-PostgreSQL: PASS"
       - name: 検証後の変更を検出
         if: always()

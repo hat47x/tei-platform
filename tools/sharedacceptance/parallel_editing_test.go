@@ -219,6 +219,65 @@ func TestConcurrentEditingNoticesTheAncestorThatMoved(t *testing.T) {
 	}
 }
 
+// The two version spaces of parallel editing.
+//
+// The semantic side names versions of the analysis-model documents: a merge
+// proposal records its three input fingerprints, and merge-currentness answers
+// whether those documents are still the ones the proposal stands on.
+//
+// The write side names versions of the Workspace Source tree: an acceptance
+// candidate carries BaseModelRevision, and a candidate whose base is not the
+// current revision is refused instead of being applied silently.
+//
+// Both refuse to write over a base that moved. Neither one's base value may
+// stand in for the other's: one fingerprints three model documents, the other
+// snapshots the whole Workspace, and no declared mapping between an analysis
+// model and the Workspace exists in this package. Wiring one to the other is
+// the remaining Owner decision the design records; until then the honest
+// answer is that the two checks are separate, not that either implies the
+// other.
+func TestTheSemanticAndWriteSideBaseChecksAreSeparateBoundaries(t *testing.T) {
+	// The semantic side: a proposal over three model documents goes stale when
+	// its ancestor moves.
+	base := parallelEditingModel("Order")
+	ours := parallelEditingModel("Order (ours)")
+	theirs := parallelEditingModel("Order (theirs)")
+	proposal := threeelement.MergeModels(base, ours, theirs)
+
+	semanticCurrent, err := threeelement.QualifyMergeProposal(proposal, base, ours, theirs)
+	if err != nil {
+		t.Fatalf("qualify: %v", err)
+	}
+	if semanticCurrent.Status != threeelement.MergeProposalCurrent {
+		t.Fatalf("semantic status = %q, want %q", semanticCurrent.Status, threeelement.MergeProposalCurrent)
+	}
+
+	// The write side: a candidate over the Workspace states a base revision of
+	// the Workspace, not of the model documents.
+	root := scratchWorkspace(t)
+	before := revisionOfDir(t, root)
+	candidate := unitPriceCandidate(before)
+	if candidate.BaseModelRevision == "" {
+		t.Fatal("the candidate carries no base revision")
+	}
+	// The full accept-and-refuse behavior is covered by the existing acceptance
+	// tests; here the point is only that the two base spaces are distinct, so a
+	// candidate's revision is checked against the Workspace, never against the
+	// model documents.
+
+	// The values live in different spaces: the proposal's ancestor fingerprint
+	// describes three model documents, the candidate's revision describes the
+	// Workspace. Swapping them would be a lie neither side checks.
+	if proposal.Revisions[0].Fingerprint == "" || candidate.BaseModelRevision == "" {
+		t.Fatal("both sides must state a base")
+	}
+	// Neither side's value is derived from the other's input.
+	workspaceRevision := revisionOfDir(t, root)
+	if workspaceRevision == proposal.Revisions[0].Fingerprint {
+		t.Fatal("the Workspace revision coincided with a model-document fingerprint; the fixture is wrong")
+	}
+}
+
 // The check reads: it changes neither the inputs nor the proposal, and a
 // proposal that records no version is refused rather than judged.
 func TestConcurrentEditingCurrentnessChangesNothingAndRefusesUnrecordedProposals(t *testing.T) {
@@ -242,5 +301,80 @@ func TestConcurrentEditingCurrentnessChangesNothingAndRefusesUnrecordedProposals
 	}
 	if !strings.Contains(err.Error(), "does not record") {
 		t.Fatalf("the refusal does not say what is missing: %v", err)
+	}
+}
+
+// The claim an actor declares before writing is the same name the write side
+// records on the candidate's Origin, so the overlap report names the actor a
+// reader will see on the Decision. This ties the pre-write claim vocabulary to
+// the write-side provenance without inventing a new identity scheme.
+//
+// The boundary holds as everywhere else: a claim is a declaration, and the
+// Origin is provenance. Neither is verified, and neither authorizes a write.
+func TestClaimActorsMatchTheCandidateOriginsTheWriteSideRecords(t *testing.T) {
+	// Two actors declare an overlapping scope before writing, as §4.1 does.
+	claimReport, err := threeelement.CheckClaims([]threeelement.EditScope{
+		{Actor: "reviewer-a", Claims: []threeelement.Claim{{
+			Category: threeelement.DiffCategoryData, ID: "sales.order", Change: threeelement.DiffKindChanged}}},
+		{Actor: "reviewer-b", Claims: []threeelement.Claim{{
+			Category: threeelement.DiffCategoryData, ID: "sales.order", Change: threeelement.DiffKindChanged}}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("claim check: %v", err)
+	}
+	if claimReport.OverlappedIdentities != 1 {
+		t.Fatalf("overlapped identities = %d, want 1", claimReport.OverlappedIdentities)
+	}
+	// The overlap names exactly the two actors that will appear on the Origins.
+	overlap := claimReport.Conflicts[0]
+	if overlap.Kind != threeelement.ClaimConflictSameIdentity {
+		t.Fatalf("kind = %q, want %q", overlap.Kind, threeelement.ClaimConflictSameIdentity)
+	}
+	if len(overlap.Actors) != 2 || overlap.Actors[0] != "reviewer-a" || overlap.Actors[1] != "reviewer-b" {
+		t.Fatalf("actors = %v, want [reviewer-a reviewer-b]", overlap.Actors)
+	}
+
+	// The write side records the same names on the candidates' Origins, and the
+	// second write of the same actor pair is refused while the first holds the
+	// Workspace.
+	root := scratchWorkspace(t)
+	before := revisionOfDir(t, root)
+	first := unitPriceCandidate(before)
+	first.Origin = Origin{Kind: "cli", Actor: "reviewer-a"}
+	second := unitPriceCandidate(before)
+	second.Origin = Origin{Kind: "cli", Actor: "reviewer-b"}
+
+	files, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	guard, err := acquireSourceAcceptLock(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDecision, err := accept(root, mustJSON(t, second), acceptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondDecision.Decision != "refused" || secondDecision.SourceChanged ||
+		!hasCode(refusalCodes(secondDecision), "SOURCE_ACCEPT_BUSY") {
+		t.Fatalf("the second actor's write was not refused while the lock was held: %+v", secondDecision)
+	}
+	if actual := revisionOfDir(t, root); actual != before {
+		t.Fatalf("the refused write changed the Source: %s != %s", actual, before)
+	}
+	if err := guard.release(); err != nil {
+		t.Fatal(err)
+	}
+
+	// After the lock is released the first actor's write goes through, and the
+	// accepted Decision carries that actor's name as provenance.
+	accepted, err := accept(root, mustJSON(t, first), acceptOptions{})
+	if err != nil || accepted.Decision != "accepted" {
+		t.Fatalf("the first actor's write failed: %+v, %v", accepted, err)
+	}
+	if accepted.Origin == nil || accepted.Origin.Actor != "reviewer-a" {
+		t.Fatalf("the accepted Decision lost the actor provenance: %+v", accepted.Origin)
 	}
 }

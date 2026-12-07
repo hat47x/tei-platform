@@ -109,3 +109,63 @@ func TestMetaDepthTwoIsRejected(t *testing.T) {
 		t.Fatalf("depth 2 was not rejected: %+v", receipt.Candidates[0])
 	}
 }
+
+func TestMetaGeneratorAndReplayUseTheRecordedContractBytes(t *testing.T) {
+	root := t.TempDir()
+	opts := metaOptions(t, filepath.Join(root, "candidate"))
+	contract, err := os.ReadFile(opts.ContractPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deliberate whitespace verifies that the bytes were not re-encoded.
+	contract = append(contract, ' ', '\n')
+	opts.ContractPath = filepath.Join(root, "caller-contract.json")
+	if err := os.WriteFile(opts.ContractPath, contract, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.GeneratorSourcePath = filepath.Join(root, "digest-generator.go")
+	const generator = `package main
+
+import (
+	"crypto/sha256"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	path := flag.String("contract", "", "")
+	flag.Parse()
+	if filepath.Base(*path) != "contract.json" {
+		panic("generator must receive its staged contract")
+	}
+	raw, err := os.ReadFile(*path)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("package main\n\n// contract sha256:%x\n", sha256.Sum256(raw))
+}
+`
+	if err := os.WriteFile(opts.GeneratorSourcePath, []byte(generator), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := GenerateWithMetaGenerator(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.ReadFile(filepath.Join(opts.OutDir, manifest.Source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := digest(contract)
+	if manifest.Generation.ContractDigest != want || !strings.Contains(string(target), "// contract "+want) {
+		t.Fatalf("recorded contract=%s, generated source=%s", manifest.Generation.ContractDigest, target)
+	}
+	if err := os.WriteFile(opts.ContractPath, []byte("later content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyLineage(context.Background(), opts.OutDir, manifest.Lineage, contract, target); err != nil {
+		t.Fatalf("replay could not use the captured contract bytes: %v", err)
+	}
+}
