@@ -36,7 +36,9 @@ var largeDocumentAllowlist = []string{
 	// ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11 was split on 2026-12-07: §15 (the
 	// 2026-11-13 cross-cutting integration, 165 KB) moved to its own file,
 	// leaving 161 KB here. Its entry was removed in the same change.
-	`plan/design/TECH_VALIDATION_SAMPLES_2026-10.md`,
+	// TECH_VALIDATION_SAMPLES_2026-10 was split on 2026-12-07: §4 (180 KB,
+	// the per-sample design) moved to its own file, leaving 137 KB. Its entry
+	// was removed in the same change.
 }
 
 // TestNoNewDocumentCrossesTheLargeSizeLimit reports two things:

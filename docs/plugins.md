@@ -521,7 +521,49 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 | **解決の関数**（環境が選んだプラグインの要求だけを解く） | **在る。** `Catalog.ResolveEnvironmentScoped`・`Catalog.BuildLockScoped`。**変異（無限定版へ差し替え）で2つの試験が落ちることを私は確認した。** |
 | **製品経路**（`tei plugin-lock` が何を呼ぶか） | **旧来の `plugin.BuildLock` を呼ぶ**（`cmd/tei/cli_result.go:440`）。**`BuildLockScoped` は製品コードから0回しか呼ばれない**（`git grep` で全呼び出しを列挙して確認）。 |
 
-**つまり能力要求は「関数としては実装され、試験で固定されている」が、「製品経路には入っていない」という状態です。** **この3語のどれでも表せないので、私は分けて書きました。**
+**つまり能力要求は「関数としては実装され、試験で固定されている」が、「製品経路には入っていない」という状態です。**
+**この記述は 2026-12-07 に更新されました。** **`fa10f5a154`（#7565）が、四つの製品経路をスコープ付き解決へ切り替えました。**
+
+**私は `git grep` で製品からの呼び出しを数え直しました:**
+**そして呼び出しは `cmd/tei` だけではありません。** **私は最初 `cmd/` だけを検索し、`internal/operations` の経路を見落としました。** **数え直した結果、四つの入口が次のようになっています。**
+
+| 入口 | Scoped を使う箇所 |
+| --- | --- |
+| `plugin-resolve` | `cmd/tei/cli_result.go:390`・`:471` |
+| `plugin-lock` | `cmd/tei/cli_result.go:446`（`BuildLockScoped`） |
+| `plugin-plan` | **`internal/operations/plugin_plan.go:718`**（`activePluginIDs` が `catalog.ResolveEnvironmentScoped(env)` を呼ぶ） |
+| `plugin-runtime-plan` | **`WithLock` のまま**（Lock が固定した実装が正であり、再解決しない） |
+
+**`activePluginIDs` のコメントが理由を述べています:**
+
+```
+// activePluginIDs returns the plugin ids resolved for the environment. It reuses
+// the existing resolver exactly once; when the resolver refuses (a cycle or a
+// version conflict elsewhere) it falls back to the declared selections so the
+// plan can still name the target, and the graph analysis reports the refusal.
+```
+
+**つまり解決が拒否されたときは宣言された選択へ退避し、計画は対象を名指せるようにしています。** **拒否そのものはグラフ分析が報告します。**
+
+
+
+| 関数 | 製品（`cmd/tei`）からの呼び出し |
+| --- | --- |
+| `ResolveEnvironmentScoped` | **`cmd/tei/cli_result.go:390`・`:471`（2件）** |
+| `BuildLockScoped` | **`cmd/tei/cli_result.go:446`（1件）** |
+
+**`cli_result.go:386-390` のコメントが意図を述べています:**
+
+```
+// The scoped path honors the capability requirements the plugins
+// THIS environment selects declare. A requirement declared by an
+// unselected plugin is not this environment's dependency.
+resolved, resolveErr = catalog.ResolveEnvironmentScoped(env)
+```
+
+**従って、能力要求は宣言から解決まで通り、製品経路にも入っています。** **私は前の記述をここで訂正します。** **そして `Lock` が指定されたときは `ResolveEnvironmentWithLock` のままです** （**Lock が既に固定した実装を優先するため**）。
+
+ **この3語のどれでも表せないので、私は分けて書きました。**
 **`capability_scoped.go` のコメントは「This is the product path」と書いていますが、これは現時点の事実ではありません**（**私は `cmd/tei/cli_result.go:440` を読んで確かめました**）。
 **製品経路へ接続されれば、この行は「動く」に変わります。**
 **この投影は能力依存の宣言を提案しません。** **しかし私は、宣言言語が既に能力要求の構文を持っていることを実測しました**（下記）。この入口がするのは、現在の形が何を縛るかを**測れるようにする**ことだけです。
