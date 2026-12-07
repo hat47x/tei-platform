@@ -121,10 +121,18 @@ type DataLinkageCoverage struct {
 
 // DataLinkageProvider states the connection behaviour TEI does not derive.
 type DataLinkageProvider struct {
-	Selected  string `json:"selected"`
-	Host      string `json:"host"`
-	Reachable string `json:"reachable"`
-	Reason    string `json:"reason"`
+	Selected string `json:"selected"`
+	// Environment names the environment whose binding supplied Selected. A
+	// World may declare several, so the answer is not attributable without it.
+	Environment string `json:"environment,omitempty"`
+	// Disagreement lists every (environment:provider) pair when the
+	// environments do not select the same Provider. It is present only then,
+	// and Selected is not-derived in that case: choosing one environment's
+	// answer would be a decision this projection is not entitled to make.
+	Disagreement []string `json:"disagreement,omitempty"`
+	Host         string   `json:"host"`
+	Reachable    string   `json:"reachable"`
+	Reason       string   `json:"reason"`
 }
 
 type DataLinkageGap = ProjectionGap
@@ -217,12 +225,7 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 					Data:           semanticData,
 					Mapping:        mapping.ID,
 					Table:          mapping.Table,
-					Provider: DataLinkageProvider{
-						Selected:  selectedProviderFor(world.Environments, app.ID, alias.Alias),
-						Host:      DataLinkageProviderNotDerived,
-						Reachable: DataLinkageProviderNotDerived,
-						Reason:    "an environment selects a Provider per database instance and binds an alias to it, so the Provider is derived; no declaration names the host serving it or states that a connection succeeds, so those stay not-derived",
-					},
+					Provider:       dataLinkageProviderFor(world.Environments, app.ID, alias.Alias),
 				}
 				for _, requirement := range alias.RequiredContracts {
 					link.RequiredContracts = append(link.RequiredContracts, DataLinkageContract{
@@ -485,16 +488,31 @@ func attributeOwners(world ir.World) map[core.CanonicalID]core.CanonicalID {
 }
 
 // selectedProviderFor returns the Provider an environment selects for an
-// application's alias, or not-derived when no environment binds it.
+// application's alias, which environment selected it, and whether more than one
+// environment disagreed.
 //
 // The chain is the declaration's own: an environment binds (application, alias)
 // to a database instance, and that instance names its Provider. A Provider is
-// therefore a declaration, not an inference. Where no environment binds the
-// alias, this reports not-derived rather than guessing, because "no environment
-// declares this alias" and "the alias needs no Provider" are different
-// statements — and an empty Provider on an instance is likewise treated as
-// nothing stated, not as a generic Provider.
-func selectedProviderFor(environments []environment.Environment, application core.CanonicalID, alias core.LocalName) string {
+// therefore a declaration, not an inference.
+//
+// Which environment is part of the answer, because a World may declare several:
+// the reference workspace binds the same alias in both development and
+// production. Returning just the Provider would make the answer depend on
+// declaration order without saying so. When the environments disagree, the
+// Provider is not one value, so it is reported as not-derived with the names of
+// every environment involved — choosing the first one would be a decision this
+// projection is not entitled to make.
+//
+// Where no environment binds the alias, this reports not-derived rather than
+// guessing, because "no environment declares this alias" and "the alias needs no
+// Provider" are different statements. An empty Provider on an instance is
+// likewise treated as nothing stated, not as a generic Provider.
+func selectedProviderFor(environments []environment.Environment, application core.CanonicalID, alias core.LocalName) (provider string, environmentID string, disagreed []string) {
+	type seen struct {
+		environment core.CanonicalID
+		provider    environment.DatabaseProvider
+	}
+	var found []seen
 	for _, env := range environments {
 		for _, binding := range env.Bindings {
 			if binding.Application != application || binding.Alias != alias {
@@ -504,8 +522,56 @@ func selectedProviderFor(environments []environment.Environment, application cor
 			if !ok || instance.Provider == "" {
 				continue
 			}
-			return string(instance.Provider)
+			found = append(found, seen{environment: env.ID, provider: instance.Provider})
 		}
 	}
-	return DataLinkageProviderNotDerived
+
+	if len(found) == 0 {
+		return DataLinkageProviderNotDerived, "", nil
+	}
+
+	// All environments agreeing is the common case, and the first one's name is
+	// the provenance a reader can check against the declaration.
+	first := found[0].provider
+	for _, entry := range found[1:] {
+		if entry.provider == first {
+			continue
+		}
+		// They differ. Name every environment involved, in a deterministic order,
+		// and return no single Provider.
+		for _, each := range found {
+			disagreed = append(disagreed, string(each.environment)+":"+string(each.provider))
+		}
+		sort.Slice(disagreed, func(i, j int) bool { return disagreed[i] < disagreed[j] })
+		return DataLinkageProviderNotDerived, "", disagreed
+	}
+	return string(first), string(found[0].environment), nil
+}
+
+// dataLinkageProviderFor assembles the provider block for one link.
+//
+// Three outcomes are distinguishable to a reader: one environment answered, no
+// environment bound the alias, and several environments disagreed. The reason
+// string says which one happened, because "no environment declares this alias"
+// and "the environments disagree" are different facts and only one of them can
+// be acted on by adding a declaration.
+func dataLinkageProviderFor(environments []environment.Environment, application core.CanonicalID, alias core.LocalName) DataLinkageProvider {
+	selected, environmentID, disagreed := selectedProviderFor(environments, application, alias)
+
+	provider := DataLinkageProvider{
+		Selected:     selected,
+		Environment:  environmentID,
+		Disagreement: disagreed,
+		Host:         DataLinkageProviderNotDerived,
+		Reachable:    DataLinkageProviderNotDerived,
+	}
+	switch {
+	case len(disagreed) > 0:
+		provider.Reason = "the declared environments select different Providers for this alias, so no single Provider is derived; the disagreement is listed rather than resolved by declaration order, and no declaration names the host serving the instance or states that a connection succeeds"
+	case selected == DataLinkageProviderNotDerived:
+		provider.Reason = "no environment binds this alias to a database instance, so no Provider is derived; that no environment declares the alias is not the same as the alias needing no Provider, and no declaration names a host or states that a connection succeeds"
+	default:
+		provider.Reason = "the named environment selects a Provider per database instance and binds the alias to it, so the Provider and its environment are derived; no declaration names the host serving that instance or states that a connection succeeds, so those stay not-derived"
+	}
+	return provider
 }
