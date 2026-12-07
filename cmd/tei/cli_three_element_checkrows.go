@@ -72,9 +72,28 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 
 	report := threeelement.CheckRows(model, dataset)
 
-	described := make([]string, 0, len(report.Findings))
+	// The described lines are what a caller prints. They covered only the key findings,
+	// so the other four kinds — a type mismatch, an undeclared attribute cell, a null in a
+	// non-nullable column, a row for an undeclared Data element — were in the payload and
+	// invisible in the output. A finding a caller cannot see is a finding they will not act
+	// on.
+	described := make([]string, 0, len(report.Findings)+
+		len(report.TypeMismatches)+len(report.UndeclaredAttributes)+
+		len(report.NullsInNonNullable)+len(report.UndeclaredData))
 	for _, finding := range report.Findings {
 		described = append(described, threeelement.DescribeRowFinding(finding))
+	}
+	for _, mismatch := range report.TypeMismatches {
+		described = append(described, "type mismatch: "+mismatch)
+	}
+	for _, cell := range report.UndeclaredAttributes {
+		described = append(described, "undeclared attribute: "+cell+" (the model does not declare it)")
+	}
+	for _, null := range report.NullsInNonNullable {
+		described = append(described, "null in a non-nullable column: "+null)
+	}
+	for _, id := range report.UndeclaredData {
+		described = append(described, "undeclared data: "+id+" (the model declares no such Data element)")
 	}
 	return writeThreeElementResponse(out, threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.check-rows/v0",

@@ -23,20 +23,23 @@ type checkRowsEnvelope struct {
 		Message string `json:"message"`
 	} `json:"error"`
 	Result struct {
-		SchemaVersion    string                    `json:"schemaVersion"`
-		ModelID          string                    `json:"modelId"`
-		ModelFingerprint string                    `json:"modelFingerprint"`
-		Findings         []threeelement.RowFinding `json:"findings"`
-		Violated         int                       `json:"violated"`
-		Satisfied        int                       `json:"satisfied"`
-		NotEvaluable     int                       `json:"notEvaluable"`
-		GeneratorOutput  bool                      `json:"generatorOutput"`
-		NotCovered       []string                  `json:"notCovered"`
-		AuthorityLimits  []string                  `json:"authorityLimits"`
-		Described        []string                  `json:"described"`
-		RowSetSource     string                    `json:"rowSetSource"`
-		InspectedNoKey   []string                  `json:"inspectedNoKey"`
-		UndeclaredData   []string                  `json:"undeclaredData"`
+		SchemaVersion        string                    `json:"schemaVersion"`
+		ModelID              string                    `json:"modelId"`
+		ModelFingerprint     string                    `json:"modelFingerprint"`
+		Findings             []threeelement.RowFinding `json:"findings"`
+		Violated             int                       `json:"violated"`
+		Satisfied            int                       `json:"satisfied"`
+		NotEvaluable         int                       `json:"notEvaluable"`
+		GeneratorOutput      bool                      `json:"generatorOutput"`
+		NotCovered           []string                  `json:"notCovered"`
+		AuthorityLimits      []string                  `json:"authorityLimits"`
+		Described            []string                  `json:"described"`
+		RowSetSource         string                    `json:"rowSetSource"`
+		InspectedNoKey       []string                  `json:"inspectedNoKey"`
+		UndeclaredData       []string                  `json:"undeclaredData"`
+		UndeclaredAttributes []string                  `json:"undeclaredAttributes"`
+		TypeMismatches       []string                  `json:"typeMismatches"`
+		NullsInNonNullable   []string                  `json:"nullsInNonNullable"`
 	} `json:"result"`
 }
 
@@ -386,5 +389,131 @@ func TestCheckRowsAdvertisesTheRowSetFlag(t *testing.T) {
 	}
 	if !seen {
 		t.Fatalf("the advertisement does not list -rows-file as optional: %v", record.OptionalFlags)
+	}
+}
+
+// The `described` lines are what a caller prints. They covered only the key findings, so
+// a type mismatch, an undeclared attribute cell, a null in a non-nullable column and a
+// row for an undeclared Data element were in the payload and invisible in the output. A
+// finding a caller cannot see is a finding they will not act on.
+func TestCheckRowsDescribesEveryFindingKind(t *testing.T) {
+	dir := t.TempDir()
+
+	write := func(name, content string) string {
+		t.Helper()
+		path := dir + "/" + name
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+
+	model := write("model.json", `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "order", "name": "Order", "compositeKey": ["orderId"],
+     "attributes": [
+       {"id": "orderId", "name": "Order ID", "type": "text", "key": true},
+       {"id": "amount", "name": "Amount", "type": "number"}
+     ]}
+  ]
+}`)
+
+	cases := []struct {
+		name   string
+		rows   string
+		expect string
+	}{
+		{
+			// A type mismatch.
+			name:   "type-mismatch.json",
+			rows:   `{"order": [{"orderId": "o-1", "amount": "not-a-number"}]}`,
+			expect: "type mismatch",
+		},
+		{
+			// An attribute the model does not declare.
+			name:   "undeclared-attribute.json",
+			rows:   `{"order": [{"orderId": "o-1", "nickname": "x"}]}`,
+			expect: "undeclared attribute",
+		},
+		{
+			// A null in a non-nullable column.
+			name:   "null.json",
+			rows:   `{"order": [{"orderId": "o-1", "amount": null}]}`,
+			expect: "null in a non-nullable column",
+		},
+	}
+
+	for _, testCase := range cases {
+		rowsPath := write(testCase.name, testCase.rows)
+		envelope, code := runCheckRows(t, "-model", model, "-rows-file", rowsPath)
+		if code != 0 {
+			t.Fatalf("%s: exited %d", testCase.name, code)
+		}
+		// The payload must carry the finding, or the described lines could not name it.
+		payloadPresent := testCase.expect == "type mismatch" && len(envelope.Result.TypeMismatches) > 0 ||
+			testCase.expect == "undeclared attribute" && len(envelope.Result.UndeclaredAttributes) > 0 ||
+			testCase.expect == "null in a non-nullable column" && len(envelope.Result.NullsInNonNullable) > 0
+		if !payloadPresent {
+			t.Fatalf("%s: the fixture produced no %s finding", testCase.name, testCase.expect)
+		}
+		found := false
+		for _, line := range envelope.Result.Described {
+			if strings.Contains(line, testCase.expect) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s: the described lines do not name %q: %v",
+				testCase.name, testCase.expect, envelope.Result.Described)
+		}
+	}
+}
+
+// A row for an undeclared Data element reaches the described lines too. It needs the
+// nested row-set shape, because the flat reader refuses undeclared Data at load.
+func TestCheckRowsDescribesAnUndeclaredDataRow(t *testing.T) {
+	dir := t.TempDir()
+	modelPath := dir + "/model.json"
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "order", "name": "Order", "compositeKey": ["orderId"],
+     "attributes": [{"id": "orderId", "name": "Order ID", "type": "text", "key": true}]}
+  ]
+}`
+	if err := os.WriteFile(modelPath, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	rowsPath := dir + "/rows.json"
+	rows := `{"schemaVersion": "tei.three-element.row-set/v0", "rows": [
+  {"dataId": "order", "index": 0, "values": [{"attribute": "orderId", "value": "o-1"}]},
+  {"dataId": "ghost", "index": 0, "values": [{"attribute": "x", "value": "1"}]}
+]}`
+	if err := os.WriteFile(rowsPath, []byte(rows), 0o600); err != nil {
+		t.Fatalf("write rows: %v", err)
+	}
+	envelope, code := runCheckRows(t, "-model", modelPath, "-rows-file", rowsPath)
+	if code != 0 {
+		t.Fatalf("exited %d", code)
+	}
+	if len(envelope.Result.UndeclaredData) == 0 {
+		t.Fatalf("the payload does not carry the undeclared Data element")
+	}
+	found := false
+	for _, line := range envelope.Result.Described {
+		if strings.Contains(line, "undeclared data") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the described lines do not name the undeclared Data element: %v",
+			envelope.Result.Described)
 	}
 }
