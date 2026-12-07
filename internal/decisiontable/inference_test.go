@@ -308,9 +308,12 @@ func TestApplyDecisionTableRefusesAValueOfTheWrongKind(t *testing.T) {
 }
 
 // A hit policy this inference does not decide is refused, not guessed at.
+// A policy this evaluator does not decide is refused rather than guessed. `first`
+// is decided (inference_first_test.go pins its meaning), so the test states a
+// policy the syntax does not read either.
 func TestApplyDecisionTableRefusesAnUndecidedHitPolicy(t *testing.T) {
 	table := twoRowTable(t)
-	table.HitPolicy = DecisionHitPolicy("first")
+	table.HitPolicy = DecisionHitPolicy("collect")
 	_, err := ApplyDecisionTable(table, recordWithWeight(t, "5"))
 	if err == nil {
 		t.Fatal("an unsupported hit policy was decided anyway")
