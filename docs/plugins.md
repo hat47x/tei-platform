@@ -466,6 +466,18 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 
 `unresolvedRows[]`は解決できなかった依存です。**版が決まっていない依存について「何を提供するか」を書くと、選ばれなかった定義を説明することになる**ため、`rows[]`とは分けています。未解決の依存は`capabilities[]`を空で返し、`capabilityCount`にも数えません。
 
+
+**私は「宣言」と「解決」を実測で区別しました。** **混同すると、実装の現在地を読み違えます。**
+
+| 層 | 現在地（2026-12-07 に私が実測） |
+| --- | --- |
+| **宣言言語**（`.tei` に能力要求を書けるか） | **書けない。** `internal/semantic/model.go` の `ValidationKind` は6種類で、能力要求の構文は無い。 |
+| **解決の関数**（環境が選んだプラグインの要求だけを解く） | **在る。** `Catalog.ResolveEnvironmentScoped`・`Catalog.BuildLockScoped`。**変異（無限定版へ差し替え）で2つの試験が落ちることを私は確認した。** |
+| **製品経路**（`tei plugin-lock` が何を呼ぶか） | **旧来の `plugin.BuildLock` を呼ぶ**（`cmd/tei/cli_result.go:440`）。**`BuildLockScoped` は製品コードから0回しか呼ばれない**（`git grep` で全呼び出しを列挙して確認）。 |
+
+**つまり能力要求は「関数としては実装され、試験で固定されている」が、「製品経路には入っていない」という状態です。** **この3語のどれでも表せないので、私は分けて書きました。**
+**`capability_scoped.go` のコメントは「This is the product path」と書いていますが、これは現時点の事実ではありません**（**私は `cmd/tei/cli_result.go:440` を読んで確かめました**）。
+**製品経路へ接続されれば、この行は「動く」に変わります。**
 **この投影は能力依存の宣言を提案しません。** 宣言言語は今も一形式で、能力依存は未実装です（`coupling.notEstablished[]`の`capability-requirement-declaration`）。この入口がするのは、現在の形が何を縛るかを**測れるようにする**ことだけです。
 
 
