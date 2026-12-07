@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"tei/internal/database/providers/postgres"
 )
 
 // readerSource writes the generated file that reads real rows with the
@@ -35,15 +36,27 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\"database/sql\"\n")
 	b.WriteString("\t\"fmt\"\n")
 	b.WriteString("\t\"os\"\n")
-	b.WriteString("\t\"strings\"\n")
 	b.WriteString("\t\"time\"\n")
 	b.WriteString("\n")
 	b.WriteString("\t_ \"github.com/jackc/pgx/v5/stdlib\"\n")
 	b.WriteString(")\n\n")
 
-	// The SQL the Workspace declared.
-	b.WriteString("// readerQuery is the Workspace's declared SQL, carried verbatim.\n")
-	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(reader.Source))
+	// The SQL the Workspace declared, bound to PostgreSQL's positional
+	// placeholders here rather than in the generated program.
+	//
+	// The Workspace's SQL uses :name placeholders, which PostgreSQL does not
+	// accept. The product already owns the rule that rewrites them
+	// (postgres.BindNamedParameters, which also leaves quoted text, comments
+	// and dollar-quoted bodies alone). Calling it here means the generated
+	// program carries no rewriting rule of its own, so there is one rule and
+	// not two.
+	bound, err := bindDeclaredSQL(reader)
+	if err != nil {
+		return nil, err
+	}
+	b.WriteString("// readerQuery is the Workspace's declared SQL, with its :name placeholders\n")
+	b.WriteString("// already bound to PostgreSQL's $1, $2, ... by the generator.\n")
+	fmt.Fprintf(&b, "const readerQuery = %s\n\n", quote(bound))
 
 	// The connection variable, named so a reader of the program can see what
 	// it has to set, and the reader identity for diagnostics.
@@ -117,87 +130,24 @@ func openReader(ctx context.Context) (*sql.DB, error) {
 	return db, nil
 }
 
-// bindNamedParameters rewrites the declared SQL's :name placeholders into
-// PostgreSQL's $1, $2, ... and returns the arguments in that order.
-//
-// The Workspace's SQL uses named placeholders; PostgreSQL does not accept
-// them. The product's PostgreSQL runner applies the same rule
-// (postgres.BindNamedParameters). It is restated here because the generated
-// program does not import TEI.
-func bindNamedParameters(source string, parameters map[string]any) (string, []any, error) {
-	var b strings.Builder
-	var args []any
-	ordinal := map[string]int{}
-	for i := 0; i < len(source); i++ {
-		character := source[i]
-		if character != ':' {
-			b.WriteByte(character)
-			continue
-		}
-		// A '::' is a PostgreSQL cast, not a placeholder.
-		if i+1 < len(source) && source[i+1] == ':' {
-			b.WriteString("::")
-			i++
-			continue
-		}
-		start := i + 1
-		if start >= len(source) {
-			b.WriteByte(character)
-			continue
-		}
-		end := start
-		for end < len(source) && isPlaceholderByte(source[end]) {
-			end++
-		}
-		if end == start {
-			// A colon that starts no name belongs to the SQL, so it is copied.
-			b.WriteByte(character)
-			continue
-		}
-		name := source[start:end]
-		position, seen := ordinal[name]
-		if !seen {
-			value, present := parameters[name]
-			if !present {
-				return "", nil, fmt.Errorf("the declared SQL uses :%s but no value was supplied for it", name)
-			}
-			args = append(args, value)
-			position = len(args)
-			ordinal[name] = position
-		}
-		fmt.Fprintf(&b, "$%d", position)
-		i = end - 1
-	}
-	return b.String(), args, nil
-}
-
-// isPlaceholderByte reports whether a byte may appear in a placeholder name.
-func isPlaceholderByte(c byte) bool {
-	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-// readRows runs the declared query with the given parameter values and
-// returns one row per result. A parameter the caller did not supply is
-// refused when the declaration says it is required, and bound as SQL NULL
-// when the declaration says it may be absent.
 func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable map[string]bool) ([]readerRow, error) {
-	bound := map[string]any{}
+	// The declared SQL already carries PostgreSQL's positional placeholders:
+	// the generator bound them with the product's own binder. Here the
+	// arguments are placed in the order the placeholders take them, which is
+	// the order the declaration lists its inputs.
+	args := make([]any, 0, len(readerInputs))
 	for _, parameter := range readerInputs {
 		value, present := values[parameter]
 		if !present || value == nil {
 			if !nullable[parameter] {
 				return nil, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
 			}
-			bound[parameter] = nil
+			args = append(args, nil)
 			continue
 		}
-		bound[parameter] = value
+		args = append(args, value)
 	}
-	source, args, err := bindNamedParameters(readerQuery, bound)
-	if err != nil {
-		return nil, fmt.Errorf("reader %s: %w", readerID, err)
-	}
-	rows, err := db.QueryContext(ctx, source, args...)
+	rows, err := db.QueryContext(ctx, readerQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reader %s could not read the database: %w", readerID, err)
 	}
@@ -303,4 +253,25 @@ func formatSource(b *bytes.Buffer) ([]byte, error) {
 		return nil, fmt.Errorf("generated reader is not valid Go: %w\n%s", err, b.String())
 	}
 	return formatted, nil
+}
+
+// bindDeclaredSQL rewrites the Workspace's SQL into PostgreSQL's positional
+// placeholders, using the product's own binder.
+//
+// The binder refuses SQL that uses a parameter it was not given, so a
+// declaration whose inputs do not cover its placeholders is reported here
+// rather than at run time in the generated application.
+func bindDeclaredSQL(reader Reader) (string, error) {
+	parameters := map[string]any{}
+	for _, input := range reader.Inputs {
+		// A placeholder value stands in for every input: the binder only
+		// checks that each name is present and orders them, and the generated
+		// program passes the real values at run time.
+		parameters[input.Parameter] = nil
+	}
+	bound, err := postgres.BindNamedParameters(reader.Source, parameters)
+	if err != nil {
+		return "", fmt.Errorf("reader %s declares SQL the product cannot bind: %w", reader.ID, err)
+	}
+	return bound.SQL, nil
 }
