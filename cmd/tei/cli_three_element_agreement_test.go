@@ -17,6 +17,18 @@ import (
 // The expectations are properties, not counts: they must hold for every shipped
 // fixture and would fail if either projection drifted.
 
+// agreementFixtures are the models this agreement test compares. They are declared
+// here rather than shared with the dogfood test, so this file stands on its own and
+// can be run against a revision of the projection code whose sibling tests would not
+// compile — which is how this test is proved to catch the fault it is written for.
+var agreementFixtures = []struct {
+	name string
+	path string
+}{
+	{"order-system", "../../testdata/three-element/order-system/model.json"},
+	{"tei-self-model", "../../testdata/three-element/tei-self-model/model.json"},
+}
+
 func loadShippedFixture(t *testing.T, path string) threeelement.ThreeElementModel {
 	t.Helper()
 	model, err := loadThreeElementModel(path)
@@ -30,7 +42,7 @@ func loadShippedFixture(t *testing.T, path string) threeelement.ThreeElementMode
 // obligations for. A row check that judged an element the obligations do not
 // cover, or skipped one they do, would be two answers to the same question.
 func TestAgreementRowCheckCoversTheKeyObligations(t *testing.T) {
-	for _, fixture := range shippedFixtures {
+	for _, fixture := range agreementFixtures {
 		t.Run(fixture.name, func(t *testing.T) {
 			model := loadShippedFixture(t, fixture.path)
 			obligations := threeelement.DiscoverObligations(model)
@@ -53,22 +65,35 @@ func TestAgreementRowCheckCoversTheKeyObligations(t *testing.T) {
 				wanted[obligation.SubjectID] = true
 			}
 
-			// The Data elements the row check judged.
+			// Every finding the row check reports about a key obligation must correspond
+			// to an obligation the model actually states.
+			//
+			// The earlier version of this test skipped not-evaluable findings, on the
+			// reasoning that they were consistent with a `needs-data` obligation. That
+			// escape hatch hid a real fault: check-rows invented two not-evaluable
+			// findings for a Data element that states no key obligation at all, and the
+			// test passed. A finding against an obligation the model does not state is
+			// exactly the fault this agreement test exists to catch, whatever its verdict.
+			for _, finding := range check.Findings {
+				if finding.Obligation != threeelement.ObligationKeyUnique &&
+					finding.Obligation != threeelement.ObligationKeyPresent {
+					continue
+				}
+				if !wanted[finding.DataID] {
+					t.Errorf("%s: the row check reports %s for %q, but the obligation list states no key obligation for it",
+						fixture.name, finding.Obligation, finding.DataID)
+				}
+			}
+
+			// And every element the obligations name a key obligation for is judged.
 			judged := map[string]bool{}
 			for _, finding := range check.Findings {
 				if finding.Obligation != threeelement.ObligationKeyUnique &&
 					finding.Obligation != threeelement.ObligationKeyPresent {
 					continue
 				}
-				if finding.Verdict == threeelement.RowVerdictNotEvaluable {
-					// The obligation list states a key obligation for an element with
-					// no key only if it is `needs-data`; a not-evaluable verdict is
-					// consistent with that, so it is not counted as a judgement.
-					continue
-				}
 				judged[finding.DataID] = true
 			}
-
 			for id := range wanted {
 				if !judged[id] {
 					t.Errorf("%s: the obligation list states a key obligation for %q, but the row check judged nothing",
@@ -89,7 +114,7 @@ func TestAgreementRowCheckCoversTheKeyObligations(t *testing.T) {
 // structurally sound enough to derive obligations: a model with error diagnostics
 // must not claim `stated` obligations as if it were accepted.
 func TestAgreementDiagnoseAndObligationsOnASoundModel(t *testing.T) {
-	for _, fixture := range shippedFixtures {
+	for _, fixture := range agreementFixtures {
 		t.Run(fixture.name, func(t *testing.T) {
 			model := loadShippedFixture(t, fixture.path)
 			diagnosis := threeelement.DiagnoseModel(model)
@@ -116,7 +141,7 @@ func TestAgreementDiagnoseAndObligationsOnASoundModel(t *testing.T) {
 // report the declarations that must resolve. If impact omitted a Function the
 // obligations cover, a developer would miss the reader of a Data element.
 func TestAgreementImpactNamesDeclaredFunctions(t *testing.T) {
-	for _, fixture := range shippedFixtures {
+	for _, fixture := range agreementFixtures {
 		t.Run(fixture.name, func(t *testing.T) {
 			model := loadShippedFixture(t, fixture.path)
 			// Every Function the model declares is a subject impact can be asked
@@ -145,7 +170,7 @@ func TestAgreementImpactNamesDeclaredFunctions(t *testing.T) {
 // A model the row check judges must produce a deterministic answer: two runs give
 // the same verdicts, so a report can be compared across time.
 func TestAgreementRowCheckIsDeterministic(t *testing.T) {
-	for _, fixture := range shippedFixtures {
+	for _, fixture := range agreementFixtures {
 		t.Run(fixture.name, func(t *testing.T) {
 			model := loadShippedFixture(t, fixture.path)
 			firstDataset, err := threeelement.GenerateTestData(model, 2)
