@@ -186,7 +186,7 @@ public sealed record TeiFailure(
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 
-D0の次の一歩は、**実行の入口がjournalを書く経路を実証すること**である。`execution.RunPlan`には製品側の呼出し元がまだ無く、この観測が読むjournalも試験が書いたものである。観測が返す項目（steps・unresolved・stepResults・reads）は、runnerが答えたことを運ぶ形になっており、実行がjournalを書けば同じ項目が実測として届く。
+D0の次の一歩は、**実行の入口からこの答えを届けること**である。`internal/execution.RunStep` が、capabilityの呼出し（既存のdriverのInvocation経路）をrun planのStepFuncの形へ写す器を提供した。実行の入口がこの器を使ってjournalを書けば、観測が返す項目（steps・unresolved・stepResults・reads）が実測として届く。
 
 ## 7. 関連
 
