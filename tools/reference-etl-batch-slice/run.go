@@ -144,7 +144,7 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	}
 	inputDigest := sourceindex.Fingerprint(request.Input)
 	revision := InputRevision(inputDigest, meaningRevision, ratesVersion, RulesVersion)
-	decision, err := startOrResumeDecision(request, meaningRevision, revision)
+	decision, err := startOrResumeDecision(request, meaningRevision, inputDigest, revision)
 	if err != nil {
 		return Response{}, err
 	}
