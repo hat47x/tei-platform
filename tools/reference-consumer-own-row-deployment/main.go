@@ -39,6 +39,29 @@ type config struct {
 	// provider creates its own table name (schema.identity_link), so only the
 	// schema is configured here.
 	IdentityLink struct{} `json:"identityLink"`
+	// PrincipalID is the application principal every verified token maps to.
+	// A real IdP connection maps tokens to principals per identity; that
+	// connection is #3412's P2 and is NOT RUN here.
+	PrincipalID string `json:"principalId"`
+	// ConsumerLink is the external identity (provider, issuer, subject) that
+	// the deployment's identity link row binds to PrincipalID. The link row is
+	// deployment data; this command reads it from the store, never writes it.
+	ConsumerLink struct {
+		ProviderID string `json:"providerId"`
+		Issuer     string `json:"issuer"`
+		Subject    string `json:"subject"`
+	} `json:"consumerLink"`
+	// Verifier is the shipped token boundary's fixed expectations: the header
+	// carrying the compact JWS, the issuer, client, key id and the path of the
+	// trusted Ed25519 public key (base64url of the key bytes).
+	Verifier struct {
+		HeaderName    string `json:"headerName"`
+		ProviderID    string `json:"providerId"`
+		Issuer        string `json:"issuer"`
+		ClientID      string `json:"clientId"`
+		Kid           string `json:"kid"`
+		PublicKeyPath string `json:"publicKeyPath"`
+	} `json:"verifier"`
 	// OwnerRow is the table that records which principal owns a resource row.
 	OwnerRow struct {
 		Table          string `json:"table"`
@@ -61,7 +84,7 @@ func readConfig(path string) (config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return config{}, fmt.Errorf("the deployment config is not a %s document: %w", configSchema, err)
 	}
-	if c.Schema == "" || c.OwnerRow.Table == "" || c.OwnerRow.ResourceColumn == "" ||
+	if c.Schema == "" || c.PrincipalID == "" || c.ConsumerLink.ProviderID == "" || c.ConsumerLink.Issuer == "" || c.ConsumerLink.Subject == "" || c.Verifier.HeaderName == "" || c.Verifier.ProviderID == "" || c.Verifier.Issuer == "" || c.Verifier.ClientID == "" || c.Verifier.Kid == "" || c.Verifier.PublicKeyPath == "" || c.OwnerRow.Table == "" || c.OwnerRow.ResourceColumn == "" ||
 		c.OwnerRow.OwnerColumn == "" || c.ResourceHeader == "" {
 		return config{}, fmt.Errorf("the deployment config needs schema, ownerRow table/resourceColumn/ownerColumn and resourceHeader")
 	}
