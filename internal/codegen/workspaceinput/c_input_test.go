@@ -60,9 +60,9 @@ func TestPrepareCFormatsEverySupportedRule(t *testing.T) {
 }
 
 func TestPrepareCRefusesAWorkspaceWithNoRuleItCanGenerate(t *testing.T) {
-	// The relation fixture's within rule selects no implementation, so no
-	// rule in it can be lowered.
-	loaded := loadFixture(t, "relation")
+	// The unimplemented fixture declares a within rule but selects no
+	// implementation for its operator, so no rule in it can be lowered.
+	loaded := loadFixture(t, "unimplemented")
 	if _, err := workspaceinput.PrepareC(loaded, "sensor", 0); err == nil {
 		t.Fatal("a Workspace with no generatable rule produced an input")
 	}
