@@ -479,6 +479,14 @@ def smoke_operation_panels(browser, base_url):
     )
     assert "order_id" in key_cells, key_cells
 
+    # The reference workspace binds no write, so this form must offer no run
+    # control: an executor-less operation would only produce a button the Host
+    # refuses, which reads to a reader as a broken panel rather than as the
+    # state it is.
+    assert page.locator("#operations-output button[data-execute-operation]").count() == 0, (
+        "an unbound write must not offer a run control"
+    )
+
     # -3- Composed application screen: the per-Data headings and the transitions.
     page.locator("#view-application-screen").click()
     page.wait_for_function(

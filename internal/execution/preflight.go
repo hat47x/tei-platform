@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -117,6 +118,13 @@ type PreflightRequest struct {
 	// attempt did not run under. An empty value claims nothing and keeps the
 	// older behaviour.
 	Binding runlog.Binding
+	// Resolve, when given, is asked about each recorded-unresolved operation.
+	// Without it the preflight reports such operations as blocked, exactly as
+	// the runner does: the runner would stop and wait for a lookup. With it the
+	// preflight can say what a lookup would conclude, so a person reading the
+	// answer sees the resolved state instead of having to run the lookup by
+	// hand. It must read only: the runner is the part that acts on an answer.
+	Resolve StepResolver
 }
 
 // PreflightRun decides what the plan would do, without doing it.
@@ -217,6 +225,38 @@ func PreflightRun(req PreflightRequest) (Preflight, error) {
 		// whatever the period says, because reprocessing a write that may have
 		// landed is what the recovery rule forbids.
 		if containsStep(unresolved, string(operation)) {
+			// A resolver can answer the question the runner would ask. The
+			// answers are reported, not acted on: this preflight never settles
+			// a step, never clears the unresolved record, and never claims the
+			// run may proceed past it.
+			if req.Resolve != nil {
+				outcome, resolveErr := req.Resolve(context.Background(), operation)
+				switch {
+				case resolveErr != nil:
+					detail := reasonUnresolvedEffect + " (the lookup failed: " + resolveErr.Error() + ")"
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepBlocked,
+						Detail:    detail,
+					})
+					out.StopAt = string(operation)
+					continue
+				case outcome == ResolutionApplied:
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepSettled,
+						Detail:    "the earlier attempt's effect was found applied by the lookup",
+					})
+					continue
+				case outcome == ResolutionNotApplied:
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepReady,
+						Detail:    "the earlier attempt's effect was found not applied by the lookup",
+					})
+					continue
+				}
+			}
 			out.Steps = append(out.Steps, PreflightStep{
 				Operation: string(operation),
 				Status:    StepBlocked,

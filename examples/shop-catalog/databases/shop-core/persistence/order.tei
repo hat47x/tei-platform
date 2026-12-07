@@ -1,0 +1,10 @@
+persist shop_core.order {
+    database shop_core
+    semantic shop.order
+    table public.orders
+
+    column shop.order.order_id -> order_id storage int64 required
+    column shop.order.ordered_at -> ordered_at storage datetime-tz required
+
+    primary-key shop.order.order_id
+}

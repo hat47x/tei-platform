@@ -234,7 +234,8 @@ Go候補のreceiptには`buildEvidence`を記録します。
 - `sourceDigest`: buildしたsource
 - `binaryDigest`: 得られた実行ファイル
 - `reproducedDigest`: sourceを別directoryへcopyし、`-trimpath -buildvcs=false`でもう一度buildした実行ファイル
-- `buildInputDigest`: build command・source・toolchain・GOOS/GOARCH・CGO・GOFLAGSを結合したdigest
+- `goSourceFiles`: Go・WASM・WASIの候補をビルドするために複製したGoファイルのパスと指紋の一覧。パス順で記録する。
+- `buildInputDigest`: build command・宣言source・toolchain等を結合した指紋。Goファイルが複数ある場合は、従来の指紋と`goSourceFiles`のパス・指紋を`go-source-set/v1`として結合する。一ファイルの既存指紋は維持する。
 - `reproducibility: path-independent-twice`
 
 同じ候補を`go build -trimpath -buildvcs=false`で2回buildします。2回目はGo sourceを別の一時directoryへcopyしてbuildし、`binaryDigest`と`reproducedDigest`が一致する場合だけ合格します。一致しなければ`reproducibility: mismatch`として候補を拒否します。

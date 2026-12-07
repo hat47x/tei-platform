@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 
 	"tei/internal/application"
 	apprelease "tei/internal/application/release"
@@ -141,6 +142,26 @@ func main() {
 		}
 		return
 	}
+	if command == "target" {
+		code, err := runTargetCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if command == "migration-apply" {
+		code, err := runMigrationApplyCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "three-element" {
 		code, err := runThreeElementCommand(os.Args[2:], os.Stdout)
 		if err != nil {
@@ -192,6 +213,23 @@ func main() {
 		}
 		if code != 0 {
 			os.Exit(code)
+		}
+		return
+	}
+	if command == "init" {
+		// init writes a workspace template into a new directory. It parses its
+		// own FlagSet before the shared one exists, because its whole point is
+		// to create the workspace the shared flags would name: a first-time
+		// caller has no -workspace yet (#6612 C). A help request is answered
+		// with the same listing the dedicated help branch writes.
+		err := runInitCommand(os.Args[2:], os.Stdout)
+		if errors.Is(err, errInitHelp) {
+			fmt.Fprint(os.Stdout, helpText(nil, "init"))
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
 		return
 	}
@@ -303,9 +341,10 @@ func main() {
 	desiredPath := fs.String("desired", "", "desired physical schema JSON")
 	actualPath := fs.String("actual", "", "actual physical schema snapshot JSON")
 	var adoptionObservedPaths pathList
-	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview")
+	fs.Var(&adoptionObservedPaths, "observed", "adoption-plan: observed physical schema snapshot JSON; repeatable for -aspect overview. db-introspect: one saved physical schema snapshot JSON to project instead of reading a database")
 	adoptionAspectFlag := fs.String("aspect", "", "adoption-plan: tables for Data coverage, relations for foreign-key coverage, stages for the release-plan phase, progress for a before/after comparison")
 	adoptionPreviousPath := fs.String("previous", "", "adoption-plan -aspect progress: the earlier observed schema snapshot JSON")
+	adoptionCandidateSetPath := fs.String("candidate-set", "", "adoption-plan -aspect external-evidence: the typed REA CandidateSet/v0 JSON to attach to the observed tables")
 	// graph is the read-only surface of the four view layers. The figure is
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
@@ -320,12 +359,27 @@ func main() {
 	// shared FlagSet rejects a second registration. The selectors are subject IDs,
 	// not display names, and are refused before the Workspace is read when an
 	// operation that needs them does not get them.
-	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable or paths")
+	graphOperation := fs.String("graph-op", "", "graph: degrees, neighborhood, reachable, paths or induced")
 	graphFrom := fs.String("from", "", "graph -graph-op: subject ID to walk from")
 	graphTo := fs.String("to", "", "graph -graph-op paths: subject ID to walk to")
-	graphDepth := fs.Int("depth", 1, "graph -graph-op neighborhood: hop limit from -from")
+	graphDepth := newSetStringFlag(fs, "depth", "1", "graph -graph-op neighborhood: hop limit from -from")
 	graphMaxDepth := fs.Int("max-depth", 0, "graph -graph-op paths: longest path to consider")
 	graphMaxPaths := fs.Int("max-paths", 0, "graph -graph-op paths: number of paths to return")
+	// graph -graph-op induced takes an explicit set of subjects. A subject ID
+	// may contain a dot but not a comma, so one -nodes may list several IDs
+	// separated by commas, and repeating -nodes appends more.
+	var graphNodes graphNodeList
+	fs.Var(&graphNodes, "nodes", "graph -graph-op induced: subject IDs to select, comma separated; repeatable")
+	// graph reuses the shared -subject-kind flag (already registered for the
+	// Source Index commands): a shared FlagSet rejects a second registration.
+	// The vocabulary is the projection's own kind set, which trace also uses.
+	// graph -scope reuses the shared -scope flag the same way: the typed graph
+	// is read in the scope the caller names, and an omitted one takes the
+	// documented default the answer echoes.
+	// graph -diagram reads a document draft's three-element diagram instead of
+	// a Workspace: the walk operations then answer over the model the draft
+	// declares, in the scope the caller names.
+	graphDiagramPath := fs.String("diagram", "", "graph: document draft JSON carrying a three-element diagram; answers -graph-op over it instead of -workspace")
 	// graph -edit is the read-only edit-session surface. A semantic edit is only
 	// ever a proposal; a presentation edit is applied to the placement the caller
 	// supplies. The CLI cannot keep a session between invocations, so the caller
@@ -363,6 +417,12 @@ func main() {
 	var dialogueAnswers inputFlag
 	fs.Var(&dialogueAnswers, "dialogue-answer", "operation-dialogue-session: a slot answer as name=value; repeatable")
 	artifactOutDir := fs.String("out", "", "artifacts: directory to write the derived files")
+	// plan-migration writes one JSON document, which migration-apply reads.
+	// Without a path the plan exists only on stdout, so the shell that
+	// redirects it decides the encoding: on Windows, PowerShell's ">" writes
+	// UTF-16LE and migration-apply cannot read the plan back. The flag lets
+	// the producer control the bytes it hands to the consumer.
+	planMigrationOutPath := fs.String("plan-out", "", "plan-migration: write the Definition here instead of stdout")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
 	stdTypeFlag := fs.String("std-type", "", "type-storage: one standard type (std.date, std.money, ...) to show instead of the whole correspondence")
@@ -378,11 +438,18 @@ func main() {
 	runPlanTimeZone := fs.String("time-zone", "", "run-plan: IANA zone the business date is read in; required with -business-date")
 	runPlanHolidays := fs.String("holidays", "", "run-plan: JSON array of YYYY-MM-DD dates the calendar excludes (business data, supplied by the caller)")
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
+	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
 	dbIntrospectSemanticFlag := fs.Bool("semantic", false, "db-introspect: project physical schema to semantic candidates (not accepted meaning)")
 	dbIntrospectSourceFlag := fs.Bool("semantic-source", false, "db-introspect: render the semantic projection as Workspace source text that `tei validate` can load (implies -semantic)")
+	// db-introspect writes the snapshot plan-migration reads as -actual. Without
+	// a path it exists only on stdout, so the shell that redirects it decides
+	// the encoding: on Windows, PowerShell's ">" writes UTF-16LE and
+	// plan-migration refuses it. The flag lets the producer control the bytes
+	// it hands to the consumer, the same reason plan-migration has -plan-out.
+	dbIntrospectOutPath := fs.String("snapshot-out", "", "db-introspect: write the observed snapshot here instead of stdout")
 	grantsOut := fs.String("grants-out", "", "grants: write the grants document here instead of stdout")
 	grantCapability := fs.String("grant-capability", "", "issue-grant: the capability the grant is issued to")
 	grantKind := fs.String("grant-kind", "filesystem", "issue-grant: permission kind")
@@ -587,15 +654,66 @@ func main() {
 		os.Exit(code)
 	}
 
+	if command == "plugin-dependency-coupling" {
+		code, err := pluginDependencyCouplingJSON(os.Stdout, *pluginPackageVerifyPath,
+			*workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
+	if command == "plugin-candidate-set" {
+		// -capability-kind and -capability-id are shared with plugin-catalog-search:
+		// both ask about a capability, so one name keeps one meaning.
+		code, err := pluginCandidateSetJSON(os.Stdout, *pluginPackageVerifyPath,
+			*catalogSearchCapabilityKind, *catalogSearchCapabilityID,
+			*workspacePath, *worldPath, fs.NArg())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
+	}
+
 	// db-introspect observes a database directly. Like dbcheck it does not
 	// require a TEI Workspace or a derived World. The optional semantic
 	// projection is a candidate view of physical schema, not accepted meaning.
+	//
+	// It reads either a database (-provider and -dsn) or a SAVED schema
+	// snapshot (-observed). The adoption plan is computed from a saved snapshot,
+	// so the model candidate has to be computable from the same snapshot:
+	// otherwise the plan and the model it points at describe two different
+	// moments of the database. The two inputs are exclusive, so a caller never
+	// wonders which one was read.
 	if command == "db-introspect" {
-		if fs.NArg() != 0 || *providerName == "" || *dbCheckDSNFlag == "" {
-			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn and accepts no positional arguments")
+		if fs.NArg() != 0 {
+			fmt.Fprintln(os.Stderr, "db-introspect accepts no positional arguments")
 			os.Exit(2)
 		}
-		if err := runDBIntrospect(context.Background(), *providerName, *dbCheckDSNFlag, os.Stdout,
+		observedSnapshot := ""
+		if len(adoptionObservedPaths) > 0 {
+			observedSnapshot = adoptionObservedPaths[0]
+		}
+		switch {
+		case observedSnapshot != "" && (*providerName != "" || *dbCheckDSNFlag != ""):
+			fmt.Fprintln(os.Stderr, "db-introspect reads either -provider and -dsn or -observed, not both")
+			os.Exit(2)
+		case observedSnapshot != "":
+			if len(adoptionObservedPaths) > 1 {
+				fmt.Fprintln(os.Stderr, "db-introspect -observed reads one saved schema snapshot")
+				os.Exit(2)
+			}
+			if err := runDBIntrospectSnapshot(observedSnapshot, os.Stdout,
+				*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case *providerName == "" || *dbCheckDSNFlag == "":
+			fmt.Fprintln(os.Stderr, "db-introspect requires -provider and -dsn, or -observed with a saved schema snapshot, and accepts no positional arguments")
+			os.Exit(2)
+		}
+		if err := runDBIntrospectTo(context.Background(), *providerName, *dbCheckDSNFlag, *dbIntrospectOutPath, *databaseID,
 			*dbIntrospectSemanticFlag || *dbIntrospectSourceFlag, *dbIntrospectSourceFlag); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -969,16 +1087,17 @@ func main() {
 	// would answer `unsupported command run-plan`.
 	if command == "run-plan" {
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:    *workspacePath,
-			Plan:         *runPlanID,
-			Inputs:       runPlanInputPairs,
-			Periods:      *periodStates,
-			PeriodFile:   *periodStatePath,
-			RunLogPath:   *runPlanLogPath,
-			BusinessDate: *runPlanBusinessDate,
-			TimeZone:     *runPlanTimeZone,
-			Holidays:     *runPlanHolidays,
-			OutputDSN:    *runPlanOutputDSN,
+			Workspace:     *workspacePath,
+			Plan:          *runPlanID,
+			Inputs:        runPlanInputPairs,
+			Periods:       *periodStates,
+			PeriodFile:    *periodStatePath,
+			RunLogPath:    *runPlanLogPath,
+			BusinessDate:  *runPlanBusinessDate,
+			TimeZone:      *runPlanTimeZone,
+			Holidays:      *runPlanHolidays,
+			OutputDSN:     *runPlanOutputDSN,
+			LifecyclePath: *runPlanLifecyclePath,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1011,13 +1130,30 @@ func main() {
 		if traceDirection.set {
 			graphDirectionArg = traceDirection.value
 		}
+		// Pass the depth and whether the caller named it: the flag's advertised
+		// default belongs to neighborhood, and graph must tell "1 by default"
+		// from an explicit -depth (an induced selection takes none).
+		graphDepthArg := 1
+		graphDepthSet := false
+		if graphDepth.set {
+			parsed, parseErr := strconv.Atoi(graphDepth.value)
+			if parseErr != nil {
+				fmt.Fprintf(os.Stderr, "graph: -depth must be a number: %s\n", graphDepth.value)
+				os.Exit(2)
+			}
+			graphDepthArg = parsed
+			graphDepthSet = true
+		}
 		code, err := graphCommand(os.Stdout, graphArgs{
 			Workspace: *workspacePath, Figure: *graphFigure, Layout: *graphLayout,
 			Width: *graphWidth, Height: *graphHeight, Padding: *graphPadding,
 			ExtraArgs: fs.NArg(),
 			Operation: *graphOperation, Direction: graphDirectionArg,
-			From: *graphFrom, To: *graphTo, Depth: *graphDepth,
+			From: *graphFrom, To: *graphTo, Depth: graphDepthArg,
+			DepthSet: graphDepthSet,
 			MaxDepth: *graphMaxDepth, MaxPaths: *graphMaxPaths,
+			Nodes: []string(graphNodes), SubjectKind: *subjectKind,
+			Scope: *traceScope, DiagramPath: *graphDiagramPath,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1121,7 +1257,7 @@ func main() {
 	// to a command that never reads -world. The command answers argument
 	// problems in its own result envelope (#6642).
 	if command == "adoption-plan" {
-		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, fs.NArg())
+		code, err := adoptionPlanJSON(os.Stdout, *workspacePath, adoptionObservedPaths, *adoptionPreviousPath, *adoptionAspectFlag, *adoptionCandidateSetPath, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1129,6 +1265,17 @@ func main() {
 	}
 	// graph is dispatched above, before the generic envelope branch, because its
 	// arguments are not the shared -workspace/-environment/-plugin-lock set.
+	// external-utilization reads one document, so it is dispatched before the
+	// shared workspace-or-world guard for the same reason external-contract is:
+	// that guard's stderr sentence would answer "which of -workspace and -world"
+	// to a command that reads neither.
+	if command == "external-utilization" {
+		if err := runExternalUtilizationCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if command != "dbcheck" && command != "rea-evidence" && (*worldPath == "") == (*workspacePath == "") {
 		fmt.Fprintln(os.Stderr, "exactly one of -workspace or -world is required")
 		os.Exit(2)
@@ -1224,9 +1371,23 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "external-utilization":
+		// Reads a document, like external-contract, so it needs neither a
+		// Workspace nor a derived World.
+		if err := runExternalUtilizationCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "external-contract":
 		// Reads a document, so it needs neither a Workspace nor a derived World.
 		if err := runExternalContractCommand(*externalDocumentPath, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	case "event-envelope":
+		if err := runEventEnvelopeCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -1257,16 +1418,17 @@ func main() {
 		// Dispatched earlier, before the shared result-envelope branch: its
 		// inputs are its own flags, not the shared -workspace/-environment set.
 		code, err := runRunPlanCommand(runPlanInputs{
-			Workspace:    *workspacePath,
-			Plan:         *runPlanID,
-			Inputs:       runPlanInputPairs,
-			Periods:      *periodStates,
-			PeriodFile:   *periodStatePath,
-			RunLogPath:   *runPlanLogPath,
-			BusinessDate: *runPlanBusinessDate,
-			TimeZone:     *runPlanTimeZone,
-			Holidays:     *runPlanHolidays,
-			OutputDSN:    *runPlanOutputDSN,
+			Workspace:     *workspacePath,
+			Plan:          *runPlanID,
+			Inputs:        runPlanInputPairs,
+			Periods:       *periodStates,
+			PeriodFile:    *periodStatePath,
+			RunLogPath:    *runPlanLogPath,
+			BusinessDate:  *runPlanBusinessDate,
+			TimeZone:      *runPlanTimeZone,
+			Holidays:      *runPlanHolidays,
+			OutputDSN:     *runPlanOutputDSN,
+			LifecyclePath: *runPlanLifecyclePath,
 		}, os.Stdout)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -1405,7 +1567,22 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		writeJSON(m)
+		if *planMigrationOutPath == "" {
+			writeJSON(m)
+			return
+		}
+		// migration-apply reads this file, so the bytes are written here rather
+		// than left to the shell's redirection: a plan redirected with
+		// PowerShell's ">" is UTF-16LE, and the consumer refuses it.
+		raw, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if err := os.WriteFile(*planMigrationOutPath, append(raw, '\n'), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	case "migration-fingerprint":
 		validateOrExit(w)
 		if *databaseID == "" || *migrationVersion == "" {
@@ -1463,6 +1640,12 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(reconcile.Build(dbid, hc, diff))
+	case "data-linkage":
+		if err := runDataLinkageCommand(*workspacePath, *applicationID, *artifactOutDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "database-compatibility":
 		validateOrExit(w)
 		if *applicationID == "" {

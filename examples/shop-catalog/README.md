@@ -1,0 +1,94 @@
+# 公開ショップのカタログ（shop-catalog）
+
+`examples/shop-catalog` は、**公開カタログ**という业务的アプリケーションである。参照Workspace（受注入力）と
+在庫台帳に続く、业务アプリケーションの例である。
+
+客が商品一覧を見る場面を表す。_ECサイトや一般公開Webサイトの入口に当たる。_
+
+## 業務
+
+- 商品 `Product` は、商品コード・名称・価格・在庫・分類を持つ。
+- 掲載しています（`listed`）商品だけが一覧に出る。**掲載でない商品は公開しない。**
+- 一覧は分類で絞れる。分類を渡さなければ「絞りなし」になる（省略できる入力 `optional`）。
+- 価格は0以上、在庫は0以上でなければならない。0は有效な値である（0円・品切れ）。
+
+## 規則
+
+| 規則 | 意味 | 判定の単位 |
+| --- | --- | --- |
+| `shop.product.price_non_negative` | 価格は0以上 | 行 |
+| `shop.product.stock_non_negative` | 在庫は0以上 | 行 |
+
+どちらも宣言した Operator `shop.non_negative` と、その実装 `tei.number.non-negative` の選択で表す。
+`positive` は「0より大きい」であり、価格0 synapseも在庫0も不成立にしてしまうため使わない。
+
+## 一覧（browse）
+
+| Pattern | 読むもの | 入力 |
+| --- | --- | --- |
+| `shop_catalog.catalog` | 掲載中の商品 | `category`（`std.identifier`、省略可。渡さなければ絞りなし） |
+
+一覧の応答は **行だけ**ではなく、**Queryが選んだ列**も持つ（`columns`）。商品コード・名称・価格・在庫が
+画面に出ることを、受入で確認する。
+
+## 物理
+
+`shop_core` データベースの `public.products` 一表。
+
+| 列 | 型 | 備考 |
+| --- | --- | --- |
+| `product_id` | bigint | 主キー |
+| `code` | varchar | 商品コード（一意） |
+| `name` | varchar | 商品名 |
+| `price` | numeric | 価格 |
+| `stock` | bigint | 在庫数 |
+| `category` | varchar | 分類 |
+| `listed` | boolean | 掲載中か |
+
+## 受入
+
+`testdata/shop-catalog/` の Seed と独立 Expected を使う。
+
+- `cmd/tei/shop_catalog_pg_test.go` が、使い捨てPostgreSQLに `desired-schema` のDDLとSeedを入れ、
+  `tei view -environment` の一覧をJSONとHTMLで読み、**掲載中の商品だけ**・**分類別の絞り**・
+  **行ごとの規則の答え**・**画面に出る列の値**を照合する。独立ExpectedはSeedとQueryのSQLから手で決めた。
+- DSN未設定ならSKIPする。**SKIPは成功ではない。**
+
+### 手元で実行する
+
+1. **捨ててよいPostgreSQLのデータベースを一つ**。名前は `tei_shop_catalog_e2e`。
+2. `TEI_VIEW_PG_DSN` にその接続文字列。
+3. `TEI_VIEW_PG_CONFIRM_ISOLATED` に**同じデータベース名**。
+
+```sh
+export TEI_VIEW_PG_DSN='postgres://tei:<password>@localhost:5432/tei_shop_catalog_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_shop_catalog_e2e'
+go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' -count=1 -v
+```
+
+## 注文の確定（shop.order.submit）
+
+客が商品を買う操作を、capability `shop.order.submit` として宣言した。
+
+- 結末は `submitted` と `refused`。効果は `shop.order` の **create**。
+- 明細の数量は正である（`shop.order.quantity_positive`）。
+- 参照実行（`tei view -command -execute`）は、計画が整い、参照executorの確定を
+  報告する。ただし **保存はしない**（`persisted:false`・`persistence:not-applicable`・
+  `durability:none`）。実DBへの書込みは、effect-commit 境界（`internal/security/effectcommit`
+  とそのPostgreSQL参照アダプタ）を通す別の段であり、この例はまだ主張しない。
+- 受入は `cmd/tei/shop_order_submit_test.go` が、宣言から導出される計画（capability・
+  結末・効果・入力の不足）と、参照実行の応答を独立Expectedで照合する。
+
+## 確かめていないこと（この例で分かること）
+
+- **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、
+  呼び出し側が渡さなかった入力はSQL NULLとして束縛され、Query自身のSQLが
+  「値が無いこと」の意味（`:category IS NULL` は絞りなし）を決める。既定値は
+  SQLに書く（native SQLが正本であるため、別の既定値の宣言は作らない）。
+  以前はこの宣言が無く、分類 `ALL` を「絞りなし」の値として置くしかなかった。
+- **会員本人に限定した一覧ではない。** 公開カタログは誰でも読める。主体で絞る読み取りの境界は
+  別の項（標準Web APIの担当）で決める。
+- **合计金額（数量×単価の和）は、この例には無い。** 導出値の集約はSQL側で評価する方針が採用済みだが、
+  この例は集約の規則を扱わない。
+- 注文の確定、カート、在庫の引当は、この例には無い。
+- 実ブラウザでの目視確認はしていない。HTMLの内容（列名と値）是文字列で照合しているだけである。

@@ -14,6 +14,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/execution"
+	"tei/internal/executionobservation"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/periodstate"
@@ -39,12 +40,23 @@ type runPlanResult struct {
 	// -output-dsn. Its absence means "not counted", which is different from an
 	// empty list ("counted, nothing declared").
 	OutputRows []execution.OutputResult `json:"outputRows,omitempty"`
+	// OutputReport renders the same counts as a report body. It is present
+	// exactly when OutputRows is, and comes from the same results: two reads
+	// could disagree, one read rendered two ways cannot.
+	OutputReport string `json:"outputReport,omitempty"`
 	// WorldFingerprint and SourceIndexFingerprint identify the version this
 	// answer was read from, with the same computation every other read-only
 	// command uses. They are observations of the read version, not proof that
 	// the Workspace is valid.
 	WorldFingerprint       string `json:"worldFingerprint"`
 	SourceIndexFingerprint string `json:"sourceIndexFingerprint"`
+	// RunObservation is present only when -run-log named a journal. It is the
+	// observation of what that journal recorded for this run key: the steps
+	// that finished, the answers each operation gave, the operations whose
+	// effect is unconfirmed, and the revisions the earlier attempt ran under.
+	// It is a reading of the journal, not a proof that the recorded values are
+	// correct or that an effect landed.
+	RunObservation *executionobservation.Run `json:"runObservation,omitempty"`
 }
 
 // runPlanSummary is one declared plan, as a caller needs to name it.
@@ -71,6 +83,11 @@ type runPlanInputs struct {
 	Periods    string
 	PeriodFile string
 	RunLogPath string
+	// LifecyclePath, when set with -lifecycle, names the command lifecycle
+	// state file to read. With it the preflight can answer what a lookup of an
+	// unresolved operation would conclude; without it such operations stay
+	// blocked and the preflight says a lookup is needed.
+	LifecyclePath string
 	// BusinessDate derives the key values from a business date instead of
 	// reading them from -input. A scheduler knows the date it is firing for,
 	// not the fiscal month and sequence that date identifies; the calendar
@@ -165,6 +182,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			PlanRevision:   planRevision,
 			SourceRevision: sourceFingerprint,
 		},
+		Resolve: runPlanResolver(inputs.LifecyclePath),
 	})
 	if err != nil {
 		return emitResult(out, resultFailure("run-plan", "RUN_PLAN_PREFLIGHT_FAILED", err), 1)
@@ -172,6 +190,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 
 	body := runPlanResult{
 		Preflight:              preflight,
+		RunObservation:         runPlanObservation(inputs.RunLogPath, preflight.RunKey),
 		Plans:                  runPlanSummaries(loaded.World),
 		PeriodState:            runPlanPeriodState{Source: source, States: renderedPeriodStates(states)},
 		WorldFingerprint:       worldFingerprint,
@@ -187,8 +206,37 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			return resultInvalidArgument(out, "run-plan", err.Error())
 		}
 		body.OutputRows = outputs
+		// Render the same results as a report body, so the declared outputs
+		// have one reachable form that is not JSON fields. It is derived from
+		// the results above, not read again: two reads could disagree.
+		body.OutputReport = execution.RenderOutputs(plan, outputs)
 	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
+}
+
+// runPlanObservation reads what the journal recorded for one run key.
+//
+// It is a reading, not a proof: the recorded values are what the earlier
+// attempt wrote, and an uncovered place the plan would leave behind is not
+// shown here. A journal that cannot be read is reported as nil, because the
+// preflight above already answers what it can; hiding the preflight behind a
+// broken observation would be worse than answering without it.
+func runPlanObservation(runLogPath, runKey string) *executionobservation.Run {
+	if strings.TrimSpace(runLogPath) == "" {
+		return nil
+	}
+	observation, err := executionobservation.Observe(runLogPath)
+	if err != nil {
+		return nil
+	}
+	if !observation.Complete {
+		return nil
+	}
+	run, found := observation.Lookup(runKey)
+	if !found {
+		return nil
+	}
+	return &run
 }
 
 // runPlanOutputRows counts the rows of every declared output in the database

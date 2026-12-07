@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/syntax"
@@ -57,6 +58,9 @@ const (
 	// DecisionUnprovedCode: the analysis cannot decide this table, and says so
 	// rather than reporting agreement.
 	DecisionUnprovedCode = "DECISION_UNPROVED"
+	// DecisionCycleCode: two or more decisions wait for each other. The tables
+	// are readable; what they say is that the chain has no first decision.
+	DecisionCycleCode = "DECISION_CYCLE"
 )
 
 // DecisionFindingKind is what one finding proves.
@@ -76,7 +80,21 @@ const (
 	// conditions that happen to intersect: the author wrote one statement twice,
 	// which is usually a paste left behind rather than a business conflict.
 	DecisionFindingDuplicate DecisionFindingKind = "duplicate"
+	// DecisionFindingCycle: two or more decisions wait for each other. This is
+	// a defect the analysis proves, not a question it cannot decide: the tables
+	// say so. What cannot be decided is the answer of a decision in the ring.
+	DecisionFindingCycle DecisionFindingKind = "cycle"
 )
+
+// DecisionFindingSource is one place the author can act: the file the words
+// are in, and the range of those words.
+//
+// A finding about one table uses Ranges, whose file is the table's. A finding
+// about several tables may point into more than one file, so it uses Sources.
+type DecisionFindingSource struct {
+	Path  string
+	Range sourceindex.Range
+}
 
 // DecisionFinding is one finding about one decision table.
 type DecisionFinding struct {
@@ -91,6 +109,15 @@ type DecisionFinding struct {
 	Rows []int
 	// Ranges are where the author can act: the cells the finding is about.
 	Ranges []sourceindex.Range
+	// Decisions are the decisions this finding is about. A finding about one
+	// table names that table; a finding about two decisions names both, so a
+	// reader can attach it to a decision the finding is really about instead of
+	// to whichever decision happens to come first in a list.
+	Decisions []core.CanonicalID
+	// Sources are the places the author can act when the finding is about more
+	// than one table: each is a file and a range in it. A finding about one
+	// table leaves this empty and uses Ranges, whose file is the table's.
+	Sources []DecisionFindingSource
 }
 
 // DecisionWitnessValue is one value of the witness record.
@@ -124,25 +151,24 @@ func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
 			Ranges:  []sourceindex.Range{table.OperatorRange},
 		})
 	}
-	if len(numberColumns) > 1 {
-		return append(findings, DecisionFinding{
-			Kind: DecisionFindingUnproved,
-			Message: fmt.Sprintf(
-				"the decision has %d number inputs; whether their rows leave a record out is decided for one number input today", len(numberColumns)),
-			Ranges: []sourceindex.Range{table.OperatorRange},
-		})
-	}
 
-	column := numberColumns[0]
-	findings = append(findings, decisionGaps(table, column)...)
-	// A decision that states the records it answers for lets the analysis prove
-	// the part below the lowest bound the rows write, which it otherwise leaves
-	// alone. The domain is the business's statement about scope; the analysis
-	// only repeats it.
-	if domain, declared := decisionNumberDomain(table, column); declared {
-		findings = append(findings, decisionDomainGaps(table, column, domain)...)
+	// Each number input is proved on its own: the rows are grouped by every
+	// other input, and the records of one group that the column's own
+	// conditions leave out are gaps. Two number inputs together would need the
+	// product of their ranges, which the rows do not state, so a record left
+	// out by the product alone is not reported here.
+	sort.Slice(numberColumns, func(i, j int) bool { return numberColumns[i] < numberColumns[j] })
+	for _, column := range numberColumns {
+		findings = append(findings, decisionGaps(table, column)...)
+		// A decision that states the records it answers for lets the analysis
+		// prove the part below the lowest bound the rows write, which it
+		// otherwise leaves alone. The domain is the business's statement about
+		// scope; the analysis only repeats it.
+		if domain, declared := decisionNumberDomain(table, column); declared {
+			findings = append(findings, decisionDomainGaps(table, column, domain)...)
+		}
 	}
-	if decisionHasUnwrittenGroupValues(table, column) {
+	if decisionHasUnwrittenGroupValues(table, numberColumns[0]) {
 		findings = append(findings, DecisionFinding{
 			Kind:    DecisionFindingUnproved,
 			Message: "the decision also reads text or truth inputs; the rows state only the values they write, so a record whose values the table does not write is not proved uncovered",
@@ -383,6 +409,12 @@ func decisionGaps(table DecisionTable, column int) []DecisionFinding {
 					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRat(gap.value)})
 					continue
 				}
+				// Another number input writes a range in this group, so the
+				// witness names the range the author wrote, not one value.
+				if input.Input.Type == semantic.OperatorInputNumber {
+					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRange(first.Conditions[i].RangeValue)})
+					continue
+				}
 				witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionExact(input, first.Conditions[i].ExactValue)})
 			}
 			finding.Witness = witness
@@ -393,17 +425,27 @@ func decisionGaps(table DecisionTable, column int) []DecisionFinding {
 }
 
 // decisionGroupKey names the group of rows one record belongs to, by the values
-// the rows write for the inputs that are not the number input.
+// the rows write for every input that is not the column being proved. With two
+// number inputs, proving one column groups the rows by the other column's
+// written ranges too: two rows that write different ranges of the other number
+// never apply to the same record, so they belong to different groups.
 func decisionGroupKey(table DecisionTable, row DecisionTableRow, column int) string {
 	var builder strings.Builder
 	for i, input := range table.Inputs {
 		if i == column {
 			continue
 		}
+		// A number input other than the one being proved writes a range, not
+		// one value: two rows that write different ranges never apply to the
+		// same record, so the range belongs in the key. Its words are what the
+		// author wrote, which is the same distinction the text columns make.
+		value := row.Conditions[i].ExactValue
+		if input.Input.Type == semantic.OperatorInputNumber {
+			value = renderDecisionRange(row.Conditions[i].RangeValue)
+		}
 		// Length prefixes preserve the tuple boundary even when the text
 		// itself contains the old key's separators. Input order and type
 		// are fixed by the resolved table.
-		value := row.Conditions[i].ExactValue
 		fmt.Fprintf(&builder, "%d:%s%d:%s", len(input.Name), input.Name, len(value), value)
 	}
 	return builder.String()

@@ -1,6 +1,6 @@
 # 標準データ型と保存の型の対応：意味の保存と、保存の型の自動提案（2026-12-02）
 
-- **状態**：**試験だけ**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**実データベースで列を作って往復した確認はない**。提案は適用されておらず、適用されたかの確認もしていない。
+- **状態**：**実PostgreSQLで往復を観測済み**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**さらに実PostgreSQL 17.12 で、12種の物理型の列を持つ実表の読み取りと、TEI の生成 DDL の適用→読み戻しの往復を観測した**（[記録](../evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。**規則（`tei view`）が実DBの列から判定を出すこと、Oracle・SQLite での往復、意味の受理は未確認**。提案は適用されておらず、適用されたかの確認もしていない。
 - **対象**：`std.binary`・`std.boolean`・`std.code`・`std.date`・`std.datetime`・`std.decimal`・`std.identifier`・`std.integer`・`std.json`・`std.money`・`std.text`・`std.time`（`internal/stdlib/semantic.go`）と、保存の型 `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean`（`internal/database/persistence/model.go`）。
 - **責務**：本資料は**説明と提案**の設計を扱う。意味の受理、物理表の変更、Provider の能力、実 DB での確認は既存の Owner（[#4359](https://github.com/hat47x/tei-platform/issues/4359) の道⑤、[#1127](https://github.com/hat47x/tei-platform/issues/1127)、[#2497](https://github.com/hat47x/tei-platform/issues/2497)）に留める。第二の Validator・第二の物理投影・第二の型 Registry は作らない。
 
@@ -147,9 +147,174 @@ Workspace 形式の応答は属性ごとに次を持つ。
 
 `schematosemantic.mapPhysicalType` は自前の switch を捨て、`typemapping.SemanticTypeForPhysicalType` を呼ぶ。物理型の解釈は一箇所だけになり、順方向と逆向きが同じ列に対して違う答えを名乗れない。
 
+## 7.3 実PostgreSQL 17.12 での往復（2026-12-05）
+
+対応表は「試験だけ」から「実環境で観測」へ進んだ。使い捨てDBを2個作って測った（記録は[別紙](../evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。
+
+**逆向きを実表で読む**：12種の物理型の列を持つ実表を作り、`tei db-introspect -semantic` で読んだ。`int8`→`std.integer`・`date`→`std.date`・`timestamptz`→`std.datetime`・`numeric(12,3)`→`std.decimal`・`money`→`std.decimal`・`boolean`→`std.boolean`・`varchar(255)`→`std.text`・`text`→`std.text`・`jsonb`→`std.json`・`bytea`→`std.binary` が期待どおりで、**`float8`・`real` は `db.unknown`** となった。
+
+**これが修正の実環境での確認である。** 修正前は浮動小数を `std.decimal` と答えていたが、数の読み手は二進浮動小数を拒否する。つまり射影は、規則が読めない属性を作っていた。**`db.unknown` は「見えたが記述できない」という正直な答え**であり、偽の正確さより正しい。
+
+**意味型→物理型→意味型を実DDLで往復する**：参照 Workspace から DDL を生成して実DBへ適用し、同じDBを読み戻した。読み戻した14属性すべてが `std.*` で、`db.unknown` は0件だった。
+
+**往復は同一視ではない。** `std.money`（`total_amount`・`unit_price`）は `std.decimal` へ一般化されて戻る。表が `std.money` を `declared-convention`（通貨単位は列に無い）と書いていることと一致する。**単位は往復で戻らない**ので、これを「往復で意味が保存された」とは言わない。
+
+## 7.4 整数を小数で保存する（2026-12-06）
+
+設計文書 第 8 節の第 1 項（`std.integer` を `decimal` で保存して `exact` と書いてよいか）を実測で閉じた。
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+CREATE TABLE probe (id int8 PRIMARY KEY, amount numeric(12,3), whole int8);
+INSERT INTO probe VALUES (1, 1.5, 7);            -- amount = 1.500, whole = 7
+INSERT INTO probe (id, whole) VALUES (2, 1.5);   -- whole = 2
+```
+
+- `decimal` 列は `1.5` を受けて `1.500` で保存する。**列は小数を拒まない。**
+- `int8` 列は `1.5` を受けて**黙って `2` にする**。**エラーも警告も無い。**
+- 読み手は `std.integer` を `std.decimal` と同じ数の種類（`kindNumber`）として扱うので、`1.5` は数のまま通る（`internal/driver/validationread/integer_decimal_reader_test.go`）。二進浮動小数は読み手が拒否する。
+
+**これが直した過大主張**：表は `std.integer` の `int64` を `exact` と書いていた。しかし `int8` 列は小数を黙って丸めるので、**呼び手が整数を書いたときだけ値が保たれる**。`exact` ではなく `declared-convention`（書かれた値の形に条件が付く）である。表の側を直した。`decimal` も同じ理由で `declared-convention` のままである。
+
+**往復の法則への影響**：`Preferred(std.integer) = int64` は変えていない。`int64` がその意味を `lossy` で運ぶわけではない（整数を書けば正確に保つ）ので、引き戻しの法則は保たれる。変えたのは「正確」という主張の強さだけである。
+
+## 7.5 小数の精度・位取りも黙って丸める（2026-12-06）
+
+第 7.4 節で整数の過大主張を直したあと、同じ種類の主張が `std.decimal` に残っていないかを実測した。
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+CREATE TABLE probe (narrow numeric(6,2), wide numeric(12,3), bare numeric);
+INSERT INTO probe (narrow, wide, bare) VALUES (1.2345, 1.2345, 1.2345);
+```
+
+| 列 | 保存された値 |
+| --- | --- |
+| `numeric(6,2)` | **`1.23`**（黙って丸めた。エラー無し） |
+| `numeric(12,3)` | **`1.235`**（黙って丸めた） |
+| `numeric`（幅指定なし） | `1.2345`（書いたとおり） |
+
+上限を超える値は**拒否される**：`numeric(6,2)` に `10000.00` を入れると `numeric field overflow`（`精度6、位取り2を持つフィールドは、10^4より小さい絶対値に丸められます`）。
+
+**これが直した過大主張**：表は `std.decimal` の `decimal` を `exact` と書いていた。しかし列は**宣言した精度・位取りが受け付けられる範囲だけ**を保ち、その外は静かに丸めるか、拒否する。`exact` ではなく `declared-convention`（**宣言した幅**に条件が付く）である。
+
+**`std.integer` との違い**：整数は幅を宣言しない（`int64` の範囲は仕様で決まる）ので、条件は「書かれた値の形（整数か）」になる。小数は幅を宣言するので、条件は「宣言した精度・位取り」になる。どちらも `exact` ではないが、**条件の在り処が違う**。
+
+**往復の法則への影響**：`Preferred(std.decimal) = decimal` は変えていない。`decimal` が意味を `lossy` で運ぶわけではない（宣言した幅に収まる値を書けば正確に保つ）ので、引き戻しは保たれる。変えたのは「正確」という主張の強さだけである。
+
+**残る問い**：`decimal(12,3)` を宣言した属性に、位取りを超える値を書いた場合、TEI は今その値を拒否も警告もしない。**列が静かに丸めることを、宣言の側で先に止めるべきか**は未判断である（第 8 節に残す）。
+
+## 7.6 PostgreSQL の `money` 型は decimal ではない（2026-12-06）
+
+第 7.5 節で小数の分類を直したあと、`std.money` の主張も測った。**逆向き（物理型→意味型）の側に過大主張が見つかった。**
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+CREATE TABLE probe (id int8, money_col money, num_col numeric(12,3));
+INSERT INTO probe VALUES (1, 1234.5678, 1234.5678);
+INSERT INTO probe VALUES (2, 0.001, 0.001);
+INSERT INTO probe VALUES (3, 0.005, 0.005);
+```
+
+| 書いた値 | `money` 型の列 | `numeric(12,3)` の列 |
+| --- | --- | --- |
+| `1234.5678` | **`\1,235`**（小数を捨て、3桁区切りと通貨記号が付く） | `1234.568` |
+| `0.001` | **`\0`**（全部捨てる） | `0.001` |
+| `0.005` | **`\0`** | `0.005` |
+
+- **`money` 型の列は小数をすべて捨てる。** この DB の `lc_monetary` は `Japanese_Japan.932` で、通貨の最小単位が 1 なので小数が残らない。
+- **`money` の表示はサーバーのロケール依存。** 通貨記号と桁区切りは `lc_monetary` が決める。同じ値でも別のサーバーでは別の文字列になる。
+- `numeric(12,3)` は第 7.5 節のとおり、宣言した幅の範囲で小数を保つ。
+
+**これが直した過大主張**：逆向きの表は物理型 `money` を `StorageDecimal` に写像していた。つまり射影は `money` 列を **`std.decimal`** と答えていた。しかし小数は捨てられているので、これは「小数を持つ列」と嘘をつく。**`bytea` と同じ形**（意味は記述できるが、忠実に運ぶ保存の型が無い）に直した。`money` は `std.money` を記述し、保存の型を持たない。
+
+**表の `std.money` × `decimal` の分類は変えていない。** `std.money` が提案する保存の型は `decimal` であり、**`numeric` 列は額を保つ**（`1234.568`）。変えたのは「`money` という物理型を `decimal` と読む」という逆向きの主張だけである。
+
+**残る問い**：`std.money` の「金額は正確に保つ」という備考は、保存の型 `decimal` については正しい（`numeric(12,3)` は額を保つ）。ただし**通貨単位は列に無い**（第 1 節からの危険）ので、「正確」は額の話であって意味の話ではない。この区別は表の備考に既に書いてある。
+
+## 7.7 瞬間を規則の入力にする境界（2026-12-06）
+
+第 8 節第 3 項（`readBack` の `unsupported` を使う側でどう扱うか）を、まず**測って**境界を確定した。表は `std.datetime` × `datetime-tz` を、保存と読み戻しの意味では `exact`、**規則**では `unsupported` と書いている。この二つがどう違うかを、読み手の側で固定した（`internal/driver/validationread/moment_readback_boundary_test.go`）。
+
+**測ったこと（合成の行、読み手の側）**
+
+| 入力と読取方法 | 結果 |
+| --- | --- |
+| `ReadDate` に `2026-04-01T23:30Z` を渡す | 拒否。**「その属性は暦日として宣言されていない」** |
+| `ReadDate` に `2026-04-01T00:00Z` を渡す | 拒否。同じ理由 |
+| 瞬間を `ReadNumber`・`ReadTruth` で読む | 拒否 |
+
+**拒否は値より先に来る。** `std.datetime` は読み手の種類（`kindOther`）に落ちるので、読み手は**属性の宣言を見て止まる**。値が真夜中かどうかは問わない。だから「値がたまたま真夜中なら暦日として読める」という抜け道は無い。
+
+**これが `unsupported` の意味である。** 瞬間は保存でき、読み戻せる（表の `exact` はこの話）。しかし**規則の入力種別に瞬間が無い**（`semantic.OperatorInput` は number・date・text・truth・any・presence の6つ）。だから規則は瞬間を判定に使えない。この区別を「保存はできるが規則は読めない」と一箇所に書いた。
+
+**なぜ今は直さないか**：瞬間の入力種別を足すのは、**演算子の署名の語彙**を変えることである。規則の設計判断（[規則の正規形と Operator の署名](../design/RULE_NORMAL_FORM_AND_OPERATOR_SIGNATURE_DECISION_2026-11.md) §3）がその語彙を固定しており、読み手の不具合ではなく Owner の判断である。設計文書の第 8 節第 3 項に、足す場合に何が要るかを名指しで残す。
+
+**足す場合に要ること（未実施）**
+
+1. `semantic.OperatorInput` に瞬間の種別を足し、閉じた語彙の一覧（`.Valid()`）と試験を追随させる。
+2. 例の表（`*.tei.md`）で瞬間をどう書くかを決める。今の値の綴りは number・date・text・truth の4つで、瞬間の綴りが無い。
+3. 読み手が `time.Time` を瞬間として受ける道を作る。今は属性が暦日でない時点で止まる。
+4. 三値判定・行集合形・`absent as` のそれぞれで、瞬間の欠落をどう扱うかを決める。
+5. 決定表・規則の例の照合（`tei validate` が例と実装を比べる経路）へ瞬間を通す。
+
+## 7.8 JSON の列は文書を書いたとおりに返さない（2026-12-07）
+
+第 7.6 節までで `std.money` の過大主張を直したあと、残る `exact` の主張を実測で点検した。**`std.json` にも過大主張があった。**
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB）**
+
+```sql
+SELECT '{"b":1,"a":2}'::json  AS json_text;    -- {"b":1,"a":2}   書いたとおり
+SELECT '{"a":1,"a":2}'::json  AS json_dupes;   -- {"a":1,"a":2}   重複キーも残る
+SELECT '{"b":1,"a":2}'::jsonb AS jsonb_text;   -- {"a": 2, "b": 1} キーを並べ替える
+SELECT '{"a":1,"a":2}'::jsonb AS jsonb_dupes;  -- {"a": 2}        重複キーを落とす
+```
+
+**PostgreSQL は JSON の列型を2つ持ち、返す文書が違う。**
+
+| 物理型 | キーの順序 | 重複キー |
+| --- | --- | --- |
+| `json` | 書いたとおり | 残る |
+| `jsonb` | **並べ替える** | **落とす** |
+
+**これが直した過大主張**：表は `std.json` × `json` を `exact` と書いていた。しかし **どちらの物理型を Provider が選んだかで、文書が書いたとおりに戻るかが決まる**。宣言はどちらを選ぶかを言わない。`exact` ではなく `declared-convention` である。
+
+**逆向きの扱い**：`json` と `jsonb` は**別の文書を返すが、同じ意味の種類**なので、どちらも `std.json` を記述し、どちらも保存の型 `json` を実現する。表は差を消さずに、分類の備考へ実測を書いた。第二の保存の型を発明しない。
+
+**`varchar` の幅は正しかった**（点検して確認）：`varchar(255)` に 300 文字を入れようとすると `値は型character varying(255)としては長すぎます` で**拒否され、切り詰められない**。表の `declared-convention`（「長い text は拒否され、切り詰められない」）と一致する。
+
+## 7.9 残る `exact` の主張を実測で点検する（2026-12-07）
+
+第 8 節第 0 項に残した6つの `exact` の主張を、PostgreSQL 17.12 で測った。**1つが覆った。**
+
+**測ったこと（使い捨てDB）**
+
+| 主張 | 測った結果 |
+| --- | --- |
+| `std.date` × `date` | `'2026-03-31'` を書いて `2026-03-31` が戻る。**一致** |
+| `std.datetime` × `datetime-tz` | `'2026-03-31 12:34:56.789+09'` は、UTC のセッションでは `03:34:56.789+00`、Asia/Tokyo では `12:34:56.789+09` と表示されるが**同じ瞬間**。**一致**（表示の時差が変わるだけで瞬間は保たれる） |
+| `std.text` × `text` | `あ` を 10000 文字書いて 10000 文字で戻る。**一致** |
+| `std.identifier` × `varchar` | `'A-001'` を書いて `A-001` が戻る。**一致** |
+| `std.code` × `varchar` | 同上。**一致** |
+| `std.boolean` × `boolean` | `true` を書いて `t` が戻る。**一致** |
+| **`char` / `bpchar` → `text`** | **`char(10)` に `'ab  '` を書くと `'ab'`（長さ2）で戻り、末尾の空白が落ちる。**`text`・`varchar` は長さ4で保つ。** 覆った** |
+
+**これが直した過大主張**：逆向きの表は物理型 `char`・`bpchar` を `StorageText` に写像していた。つまり射影は `char` 列を **`std.text` の保存の型 `text`** と答えていた。しかし**空白を詰めた文字列を戻すので、書いた値と戻る値が違う**。`bytea`・`money` と同じ形（意味は記述できるが、忠実に運ぶ保存の型が無い）に直した。
+
+**`varchar` は覆らなかった。** 末尾の空白は保ち、幅を超える値は拒否する（第 7.8 節で点検済み）。`identifier`・`code` × `varchar` の `exact` は正しい。
+
+**`timestamptz` の `exact` は「瞬間」の話であって「表示」の話ではない。** セッションの時差で表示文字列は変わるが、同じ瞬間であることは保たれる。表の `exact` はこの意味で正しい。
+
 ## 8. 次に名指しする変更
 
-1. **`std.integer` の `decimal` を `exact` と書かないことの確認**を実 DB で行う：`decimal` 列に `1.5` を保存し、`std.integer` の属性として読み戻すと規則が拒否するか、それとも通るか。表の `declared-convention` はここで確定する。
+0. ~~残る `exact` の主張を点検する~~ **済（2026-12-07、第 7.9 節）**：6つを実測した。`std.date`×`date`・`std.text`×`text`・`std.identifier`×`varchar`・`std.code`×`varchar`・`std.boolean`×`boolean` は一致。`std.datetime`×`datetime-tz` も瞬間としては保たれる（表示の時差だけ変わる）。**`char`・`bpchar` を `text` と読む写像が覆った**（`char(10)` は `'ab  '` を `'ab'` で戻し、末尾の空白を落とす）。`bytea`・`money` と同じ形に直した。
+
+1. ~~`std.integer` を `decimal` で保存して `exact` と書いてよいかの確認~~ **済（2026-12-06、第 7.4 節）**：実 PostgreSQL 17.12 で、`decimal` 列は `1.5` を受けて `1.500` で保存し、`int8` 列は `1.5` を受けて**黙って `2` にする**ことを測った。読み手は `std.integer` を `std.decimal` と同じ数の種類として扱うので `1.5` は数のまま通る。したがって `int64`・`decimal` はどちらも `declared-convention` であり、**`int64` の `exact` は過大主張だった**（表を直した）。
 2. **`tei type-storage` の応答を `tei commands` に載せるか**を D-1 契約（[#3414](https://github.com/hat47x/tei-platform/issues/3414)）で決める（`rule-constraint-plan` と同じ未決）。
-3. **`readBack` の `unsupported` を、使う側でどう扱うか**を決める。`std.datetime` は保存と読み戻しの意味では `exact` だが、規則の評価器に瞬間の入力種別が無いため `unsupported` である。入力種別を足さない限り、危険 2 は残る。
+3. ~~`readBack` の `unsupported` を使う側でどう扱うか~~ **境界を測って固定した（2026-12-06、第 7.7 節）**：読み手は `std.datetime` を暦日の入力として読む要求を、**値を見る前に**拒否する（「その属性は暦日として宣言されていない」）。真夜中の瞬間でも同じで、値の偶然で暦日になる道は無い。**残るのは Owner の判断**：規則の入力種別に瞬間を足すかどうか。足すと演算子の署名の語彙（決定 §3）が変わる。足す場合に要る5点は第 7.7 節に列挙した。
 4. **提案から DDL 候補への接続**。`tei desired-schema` は既に Mapping から DDL を作るので、提案と `desired-schema` の間に第二の経路を作らない。
+5. ~~位取りを超える小数を、宣言の側で先に止めるか~~ **決めて実装した（2026-12-06）**：`validate` が `DECIMAL_WIDTH_ROUNDS_VALUES` の**警告**で名指しする。`varchar` の幅ずれ（`VARCHAR_WIDTH_CORRESPONDENCE`・`MAX_LENGTH_NOT_CARRIED_BY_STORAGE`）と同じ形にした。**エラーにはしない**：固定幅は遺産テーブル・Provider の上限・帳票の固定layoutなど正当な選択であり、DDL では Mapping が勝つ。警告が言うのは「その幅が丸め規則を導入したことを、宣言は言っていない」だけである。実測（第 7.5 節）が根拠。
