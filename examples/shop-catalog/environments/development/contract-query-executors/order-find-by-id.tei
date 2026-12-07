@@ -1,0 +1,8 @@
+contract-query-executor-binding {
+    environment development
+    instance shop_core.dev
+    database shop_core
+    contract shop_core.order
+    query find_by_id
+    executor database.query.postgres
+}
