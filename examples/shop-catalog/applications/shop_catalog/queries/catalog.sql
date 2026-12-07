@@ -9,16 +9,16 @@
 -- `:category IS NULL` が「絞りなし」、`:after IS NULL` が「最初の頁」になる。
 -- 分類の値が NULL の商品は、どのみち比較でも選ばれない。
 --
--- 続き（after）は、前の頁で最後に見えた商品コードである。コード順の頁送りを
--- 安定させるため、等しくない比較（> ）で次の頁を読む。1頁の行数（page_size）
--- は客の読む量であり、渡さなければ全行を返す（LIMIT なし）。
+-- 在庫の有無（orderable）は、在庫が正かどうかを SQL 側で読む（採用済みの
+-- 方針）。客が注文できるかの告知であり、在庫 0 の商品も一覧には出る。
 SELECT
     product_id,
     code,
     name,
     price,
     stock,
-    category
+    category,
+    stock > 0 AS orderable
 FROM public.products
 WHERE listed
   AND (category = :category OR :category IS NULL)

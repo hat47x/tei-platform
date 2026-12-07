@@ -92,6 +92,7 @@ jobs:
             cmd/tei/shop_product_detail_pg_test.go \
             cmd/tei/shop_product_detail_dom_test.go \
             cmd/tei/shop_catalog_pager_pg_test.go \
+            cmd/tei/shop_catalog_orderable_pg_test.go \
             cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_html.go \
             cmd/tei/cli_view_browse_text.go \
@@ -130,7 +131,7 @@ jobs:
           test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
           log="$RUNNER_TEMP/shop-catalog-go-test.log"
           go test -count=1 -v -timeout 15m \
-            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$|^TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres$|^TestShopProductDetailReadsRealPostgresThroughTheProductCLI$|^TestShopCatalogPagesThroughTheListedProducts$' \
+            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$|^TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres$|^TestShopProductDetailReadsRealPostgresThroughTheProductCLI$|^TestShopCatalogPagesThroughTheListedProducts$|^TestShopCatalogTellsTheVisitorWhatCanBeOrdered$' \
             ./cmd/tei | tee "$log"
           # A SKIP that names the DSN means the environment did not reach the
           # test. A skipped test exits 0, so the skip is rejected here instead.
@@ -151,7 +152,8 @@ jobs:
             TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI \
             TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres \
             TestShopProductDetailReadsRealPostgresThroughTheProductCLI \
-            TestShopCatalogPagesThroughTheListedProducts; do
+            TestShopCatalogPagesThroughTheListedProducts \
+            TestShopCatalogTellsTheVisitorWhatCanBeOrdered; do
             grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
           done
           echo "public shop catalog read real-PostgreSQL: PASS"
