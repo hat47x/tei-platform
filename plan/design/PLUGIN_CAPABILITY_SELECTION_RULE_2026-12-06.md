@@ -87,13 +87,13 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 
 このため、`plugin-resolve` は**能力要求の候補集合**を返せるようになる。ただし、**返した候補集合から一つを選ぶのはResolverの仕事**であり、`plugin-resolve` が選んではならない。現在の `plugin-resolve` は単一の解決結果を返す。だから能力要求 resolvability は、**別の読取専用入口**（例如 `plugin-dependency-coupling` が持つ候補情報）で見せるのが素直である。
 
-## 4. 実装しない理由と顺序
+## 4. 実装しない理由と順序
 
 **この増分では実装しない。** 理由は、上の3.3が未決だからである。
 
 能力要求を実装すると、Resolver が「候補が複数ある状態」を返すようになる。現在の `ResolvedSet` は**解決済み**の集合で、候補集合を表す型を持たない。`ResolvedSet` に候補集合の欄を足すのは、**すべての呼び出し元**（`plugin-resolve`・`plugin-runtime-plan`・`plugin-plan`・`plugin-lock`）が「候補が複数なら何をするか」を決める必要があることを意味する。
 
-顺序は次の三つ。
+順序は次の三つ。
 
 1. **候補集合を表す型**を決める（`ResolvedSet` を壊さない形か、新しい型か）
 2. **各呼び出し元が候補集合をどう読むか**を決める（複数なら停止か、選択するか）
