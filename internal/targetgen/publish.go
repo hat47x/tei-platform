@@ -53,7 +53,7 @@ func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (
 		}
 	}
 
-	caller, err := callerSource(app.Emitted, app.Rules)
+	caller, err := callerSource(app.Emitted, app.Rules, app.Reader)
 	if err != nil {
 		return publish.Outcome{}, err
 	}
