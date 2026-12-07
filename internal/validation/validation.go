@@ -135,6 +135,10 @@ func Validate(w ir.World) []Diagnostic {
 	// foreign key type has a field for it and the DDL emits no on delete
 	// clause, so the database does not enforce it.
 	out = append(out, ValidateRelationOnDeleteCorrespondence(w)...)
+	// An attribute that states it is required, carried onto a column the
+	// mapping allows to hold NULL, is a warning: the meaning requires a value
+	// the database does not require.
+	out = append(out, ValidateRequiredNullabilityCorrespondence(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}

@@ -3076,7 +3076,7 @@
     {
       "id": "devCheckReport",
       "name": "Dev check report",
-      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, UndeclaredAttributes, TypeMismatches, NullsInNonNullable, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key. MergeBlocking means the model states a declaration its own contents cannot settle. The three row-finding counts carry the row check's findings into this report.",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, UndeclaredAttributes, TypeMismatches, NullsInNonNullable, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and the row check named no row defect: a key violation, a type mismatch, an undeclared attribute cell, or a null in a non-nullable column. All four are one class, so all four clear the flag. MergeBlocking means merging would land a model that does not hold together — a blocked obligation or a structural error — because the gate branches on this field alone. A row defect alone is a problem with the data that was judged, not with the model, so it does not set MergeBlocking.",
       "attributes": [
         {
           "id": "schemaVersion",
