@@ -306,10 +306,14 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 		len(rows.UndeclaredAttributes) > 0 || len(rows.NullsInNonNullable) > 0
 	out.Clean = validation.ErrorCount == 0 && !rowDefect
 	// A blocked obligation is a declaration the model states but cannot settle, so the
-	// model would land a claim that resolves to nothing. Errors already fail Clean;
-	// this field exists so a gate does not have to read BlockedObligations and decide
-	// for itself what that number means.
-	out.MergeBlocking = out.BlockedObligations > 0
+	// model would land a claim that resolves to nothing. A structural ERROR is worse: the
+	// model does not hold together at all. Both must refuse the merge.
+	//
+	// Only BlockedObligations was counted here, so a model with a validation error and no
+	// blocked obligation reported MergeBlocking=false and `-gate` exited 0. That is a gate
+	// passing a structurally broken model — the failure this field exists to prevent,
+	// because `-gate` branches on this field and never reads Clean.
+	out.MergeBlocking = out.BlockedObligations > 0 || validation.ErrorCount > 0
 
 	// A vacuous step cannot make the run clean-by-row-evidence. Say so in the limits
 	// when it happened, so a reader of the flag learns why.

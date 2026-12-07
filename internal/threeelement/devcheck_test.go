@@ -1082,3 +1082,89 @@ func TestDevCheckASoundSuppliedSetIsStillClean(t *testing.T) {
 			report.UndeclaredAttributes, report.RowViolations)
 	}
 }
+
+// `-gate` branches on MergeBlocking, never on Clean. MergeBlocking counted only blocked
+// obligations, so a model with a structural ERROR and no blocked obligation reported
+// MergeBlocking=false and the gate exited 0 — a gate passing a structurally broken model,
+// which is the failure that field exists to prevent.
+func TestDevCheckAnErrorAloneIsMergeBlocking(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		// A composite key naming an attribute the element does not declare: a structural
+		// error that states no obligation, so BlockedObligations stays zero.
+		CompositeKey: []string{"missing"},
+		Attributes:   []DataAttribute{{ID: "a", Name: "A", Type: "text"}},
+	}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.ErrorFindings == 0 {
+		t.Fatalf("the fixture produced no validation error, so it cannot exercise the case")
+	}
+	if report.BlockedObligations != 0 {
+		t.Fatalf("the fixture produced a blocked obligation, so the no-obligation case is not tested")
+	}
+	if !report.MergeBlocking {
+		t.Fatalf("a model with a structural error is not merge-blocking; `-gate` would pass it")
+	}
+	if report.Clean {
+		t.Fatalf("a model with a structural error is clean")
+	}
+}
+
+// A row defect alone does NOT make the model merge-blocking: the defect is in the data
+// that was judged, not in the model the gate refuses. That is the line the report states.
+func TestDevCheckARowDefectAloneIsNotMergeBlocking(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+		},
+		CompositeKey: []string{"orderId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"},
+				{Attribute: "amount", Value: ""}, // null in a non-nullable column
+			}},
+		},
+	}
+	report, err := RunDevCheckOnRows(model, 1, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.Clean {
+		t.Fatalf("the row defect did not clear clean")
+	}
+	if report.MergeBlocking {
+		t.Fatalf("a data defect made the MODEL merge-blocking; the gate would refuse a sound model")
+	}
+}
+
+// Both sources of refusal at once is still one verdict.
+func TestDevCheckAnErrorAndABlockedObligationAreBothMergeBlocking(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		CompositeKey: []string{"orderId"},
+		Attributes:   []DataAttribute{{ID: "orderId", Name: "Order ID", Type: "text", Key: false}},
+		Relations:    []DataRelation{{ID: "r", TargetID: "ghost", Kind: "many-to-one"}},
+	}}
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.BlockedObligations == 0 && report.ErrorFindings == 0 {
+		t.Fatalf("the fixture produced neither a blocked obligation nor an error")
+	}
+	if !report.MergeBlocking {
+		t.Fatalf("a model with an error and/or a blocked obligation is not merge-blocking")
+	}
+}
