@@ -219,6 +219,65 @@ func TestConcurrentEditingNoticesTheAncestorThatMoved(t *testing.T) {
 	}
 }
 
+// The two version spaces of parallel editing.
+//
+// The semantic side names versions of the analysis-model documents: a merge
+// proposal records its three input fingerprints, and merge-currentness answers
+// whether those documents are still the ones the proposal stands on.
+//
+// The write side names versions of the Workspace Source tree: an acceptance
+// candidate carries BaseModelRevision, and a candidate whose base is not the
+// current revision is refused instead of being applied silently.
+//
+// Both refuse to write over a base that moved. Neither one's base value may
+// stand in for the other's: one fingerprints three model documents, the other
+// snapshots the whole Workspace, and no declared mapping between an analysis
+// model and the Workspace exists in this package. Wiring one to the other is
+// the remaining Owner decision the design records; until then the honest
+// answer is that the two checks are separate, not that either implies the
+// other.
+func TestTheSemanticAndWriteSideBaseChecksAreSeparateBoundaries(t *testing.T) {
+	// The semantic side: a proposal over three model documents goes stale when
+	// its ancestor moves.
+	base := parallelEditingModel("Order")
+	ours := parallelEditingModel("Order (ours)")
+	theirs := parallelEditingModel("Order (theirs)")
+	proposal := threeelement.MergeModels(base, ours, theirs)
+
+	semanticCurrent, err := threeelement.QualifyMergeProposal(proposal, base, ours, theirs)
+	if err != nil {
+		t.Fatalf("qualify: %v", err)
+	}
+	if semanticCurrent.Status != threeelement.MergeProposalCurrent {
+		t.Fatalf("semantic status = %q, want %q", semanticCurrent.Status, threeelement.MergeProposalCurrent)
+	}
+
+	// The write side: a candidate over the Workspace states a base revision of
+	// the Workspace, not of the model documents.
+	root := scratchWorkspace(t)
+	before := revisionOfDir(t, root)
+	candidate := unitPriceCandidate(before)
+	if candidate.BaseModelRevision == "" {
+		t.Fatal("the candidate carries no base revision")
+	}
+	// The full accept-and-refuse behavior is covered by the existing acceptance
+	// tests; here the point is only that the two base spaces are distinct, so a
+	// candidate's revision is checked against the Workspace, never against the
+	// model documents.
+
+	// The values live in different spaces: the proposal's ancestor fingerprint
+	// describes three model documents, the candidate's revision describes the
+	// Workspace. Swapping them would be a lie neither side checks.
+	if proposal.Revisions[0].Fingerprint == "" || candidate.BaseModelRevision == "" {
+		t.Fatal("both sides must state a base")
+	}
+	// Neither side's value is derived from the other's input.
+	workspaceRevision := revisionOfDir(t, root)
+	if workspaceRevision == proposal.Revisions[0].Fingerprint {
+		t.Fatal("the Workspace revision coincided with a model-document fingerprint; the fixture is wrong")
+	}
+}
+
 // The check reads: it changes neither the inputs nor the proposal, and a
 // proposal that records no version is refused rather than judged.
 func TestConcurrentEditingCurrentnessChangesNothingAndRefusesUnrecordedProposals(t *testing.T) {
