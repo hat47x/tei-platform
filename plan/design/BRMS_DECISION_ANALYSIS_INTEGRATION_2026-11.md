@@ -1867,7 +1867,79 @@ hit policy の位置は変わらない。`unique` か `first` のどちらかを
 
 ### 71.6 主張しないこと
 
-- **Go生成（第53節）は `first` をまだ下げていない。** `decisiongen` は `unique` だけを下げ、`first` は「この生成器は unique だけを下げる」と拒否する。解析・推論・CLIでは `first` が使えるが、生成したGoでは使えない。**この非対称は未接続である。**
+- ~~Go生成（第53節）は `first` をまだ下げていない。~~ **第72節で接続した。** この節を書いた時点では解析・推論・CLIだけが `first` を使え、生成したGoでは使えなかった。
 - `first` が重なりを許すことは、その表が業務として正しいことでも、Ownerが受理したことでもない。
 - `first` 以外（`any`・`collect`・`priority` など）は読まないし決めない。
 - 実PostgreSQL の行に対して `first` を通すことは試験で確かめていない（`tei view` は `unique` を想定した経路を持つが、`ApplyDecision` は `first` も決める）。
+
+## 72. `first` を、生成したGoでも同じように下げる（2026-12-07、試験だけ）
+
+第71節は `first` を解析・推論・CLIへ通したが、**Go生成（第53節）は `unique` だけを下げていた。**表が `first` と書いているのに、その表から作ったGoが競合を返す、という非対称が残っていた。**接続した。** 状態は「試験だけ」。
+
+### 72.1 生成される関数の変化
+
+`unique` の生成物は、二行目が当たると `DecisionConflict` を返す。
+
+```go
+if <条件> {
+    if matched != 0 {
+        return DecisionAnswer{Outcome: DecisionConflict}, nil
+    }
+    matched = 1
+    answer = "1"
+}
+```
+
+`first` の生成物は、**先に当たった行があれば後の行は何もしない**。
+
+```go
+if <条件> {
+    if matched == 0 {
+        matched = 1
+        answer = "1"
+    }
+}
+```
+
+生成物は表の順序をそのまま上から並べるので、**最初に当たった行が残る**。これは推論（第71節）と同じ意味である。
+
+### 72.2 生成器が下げる policy
+
+| policy | 生成 |
+| --- | --- |
+| `unique` | 下げる。二行目が当たれば競合 |
+| `first` | 下げる。先に当たった行を残す |
+| それ以外 | 拒否し、下げる二つを名指す（`lowers unique and first only`） |
+
+### 72.3 固定した独立Expected
+
+`internal/codegen/decisiongen/decisiongen_test.go`。期待値は表の範囲から手で書き、生成物の出力を読み返していない。
+
+表は `standard` の `0 ..< 10000 → 1` と `5000 .. → 2`。
+
+| 記録 | 当たる行 | 期待 |
+| --- | --- | --- |
+| `standard/9999` | 1 と 2 | **行1 → `1`**（競合にしない） |
+| `standard/10000` | 2 のみ | 行2 → `2` |
+| `standard/null` | — | `undecided` |
+| `standard/unread` | — | `undecided` |
+
+**生成したGoを実際にビルドして実行し、その出力を照合している**（第53節と同じ方法）。生成物のテキストを読み返すのではなく、動かした結果を見る。
+
+| 確かめたこと | 期待 |
+| --- | --- |
+| `first` の表 | 生成される |
+| 9999 | `outcome=0 row=1 answer=1`（`outcome=2` の競合ではない） |
+| 10000 | `outcome=0 row=2 answer=2` |
+| 知らない policy | 拒否（`collect`） |
+
+### 72.4 既存の前提を一つ書き換えた
+
+`TestGeneratedDecisionRefusesAHitPolicyItDoesNotLower` は `first` で拒否を期待していた。**このPRがその前提を変えた**ので、本当に下げない `collect` で書き換えた。
+
+### 72.5 主張しないこと
+
+- 生成したGoが `first` を下げることは、その表が業務として正しいことでも、Ownerが受理したことでもない。
+- `first` の表で重なりがあることは、生成物では競合として現れない。**解析は重なりを指摘し続ける**（第71.3節）ので、生成物と解析の一致は「答えが同じ」であって「表に問題が無い」ではない。
+- `first` 以外（`any`・`collect` など）は下げないし、読まない。
+- 実PostgreSQL の行に対して `first` を通すことは、まだ確かめていない。
