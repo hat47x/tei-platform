@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"tei/internal/codegen/cemit"
@@ -32,11 +34,12 @@ func TestPrepareCFeedsTheGenerator(t *testing.T) {
 		{"date rule", "date"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			loaded, err := workspace.Load(filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", tc.fixture))
+			workspaceDir := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", tc.fixture)
+			loaded, err := workspace.Load(workspaceDir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			input, err := workspaceinput.PrepareC(loaded, "sensor", 0)
+			input, err := workspaceinput.PrepareC(loaded, "", 0)
 			if err != nil {
 				t.Fatalf("PrepareC: %v", err)
 			}
@@ -81,22 +84,70 @@ func TestPrepareCFeedsTheGenerator(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(outDir, path)); err != nil {
 					t.Errorf("%s is named by the receipt but not on disk", path)
 				}
-			} // The files on disk are the ones the in-process emit produces:
-			// the generator and the caller agree without sharing memory.
+			}
+			directDir := filepath.Join(dir, "workspace-generated")
+			directReceipt := filepath.Join(dir, "workspace-receipt.json")
+			cmd := exec.Command(binary, "-workspace", workspaceDir, "-out", directDir, "-artifact-out", directReceipt)
+			if raw, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the Workspace CLI did not run: %v\n%s", err, raw)
+			}
+			directReceiptRaw, err := os.ReadFile(directReceipt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(directReceiptRaw, receiptRaw) {
+				t.Fatalf("Workspace and JSON inputs produced different receipts:\n%s\n%s", directReceiptRaw, receiptRaw)
+			}
+			// Both routes emit the same bytes as cemit.
 			direct := cemit.Emit(input)
 			if err := direct.Err(); err != nil {
 				t.Fatal(err)
 			}
 			for _, file := range direct.Files {
-				onDisk, err := os.ReadFile(filepath.Join(outDir, file.Path))
-				if err != nil {
-					t.Fatalf("%s: %v", file.Path, err)
-				}
-				if string(onDisk) != string(file.Content) {
-					t.Errorf("%s on disk differs from the in-process emit", file.Path)
+				for _, where := range []string{outDir, directDir} {
+					onDisk, err := os.ReadFile(filepath.Join(where, file.Path))
+					if err != nil {
+						t.Fatalf("%s: %v", file.Path, err)
+					}
+					if !bytes.Equal(onDisk, file.Content) {
+						t.Errorf("%s in %s differs from the in-process emit", file.Path, where)
+					}
 				}
 			}
 		})
+	}
+}
+
+func TestWorkspaceCLIRefusesMissingOperatorSelection(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "decimal")
+	workspaceDir := filepath.Join(root, "workspace")
+	if err := os.CopyFS(workspaceDir, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(workspaceDir, "tei.workspace.yaml")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unselected, _, found := bytes.Cut(raw, []byte("implementations:"))
+	if !found {
+		t.Fatal("missing implementation selection in test fixture")
+	}
+	if err := os.WriteFile(manifest, unselected, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(root, "out")
+	receipt := filepath.Join(root, "receipt.json")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-workspace", workspaceDir, "-out", out, "-artifact-out", receipt}, &stdout, &stderr)
+	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "sales.order_line.quantity_within_limit") {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	for _, path := range []string{out, receipt} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("a failed Workspace preparation wrote %s: %v", path, err)
+		}
 	}
 }
 

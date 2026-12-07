@@ -11,7 +11,8 @@
 //
 //	reference-rule-c-generator -input INPUT.json -out OUTPUT_DIR -artifact-out RECEIPT.json
 //
-// INPUT.json is a cemit.Input. The emitted .h and .c are written into
+// Pass either -input with a cemit.Input JSON document or -workspace with the
+// directory to load. The emitted .h and .c are written into
 // OUTPUT_DIR. Standard output is one JSON object naming the receipt's digest.
 // Exit 0 means a decision was observed and written, whether cemit generated
 // or refused; exit 1 means none was.
@@ -30,8 +31,9 @@ import (
 	"sort"
 
 	"tei/internal/codegen/cemit"
-	"tei/internal/codegen/diag"
 	"tei/internal/codegen/record"
+	"tei/internal/codegen/workspaceinput"
+	"tei/internal/workspace"
 )
 
 // ReceiptSchema names the receipt this command writes.
@@ -72,25 +74,27 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("reference-rule-c-generator", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	inputPath := fs.String("input", "", "cemit.Input JSON (required)")
+	inputPath := fs.String("input", "", "cemit.Input JSON document")
+	workspaceDir := fs.String("workspace", "", "Workspace directory to lower")
 	outDir := fs.String("out", "", "directory the emitted files are written into (required)")
 	artifactOut := fs.String("artifact-out", "", "receipt path (required)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *inputPath == "" || *outDir == "" || *artifactOut == "" {
-		fmt.Fprintln(stderr, "-input, -out and -artifact-out are required")
+	if (*inputPath == "") == (*workspaceDir == "") || *outDir == "" || *artifactOut == "" {
+		fmt.Fprintln(stderr, "exactly one of -input and -workspace, plus -out and -artifact-out, is required")
 		return 2
 	}
-	receipt, err := Generate(*inputPath)
+	input, raw, err := readGenerationInput(*inputPath, *workspaceDir)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	receipt, files := generate(input, raw)
 	// The files are written before the receipt, so a receipt on disk says the
 	// files it names are there too.
 	if receipt.Outcome == "generated" {
-		if err := writeFiles(*outDir, emittedFiles); err != nil {
+		if err := writeFiles(*outDir, files); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -125,27 +129,33 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// emittedFiles holds the files of the last Generate, so main writes what the
-// receipt names and nothing else.
-var emittedFiles []fileToWrite
-
-type fileToWrite struct {
-	Path    string
-	Content []byte
-}
-
-// Generate reads one cemit.Input and returns the receipt of lowering it.
-func Generate(inputPath string) (Receipt, error) {
+func readGenerationInput(inputPath, workspaceDir string) (cemit.Input, []byte, error) {
+	if workspaceDir != "" {
+		loaded, err := workspace.Load(workspaceDir)
+		if err != nil {
+			return cemit.Input{}, nil, fmt.Errorf("load Workspace: %w", err)
+		}
+		input, err := workspaceinput.PrepareC(loaded, "", 0)
+		if err != nil {
+			return cemit.Input{}, nil, fmt.Errorf("prepare Workspace rules: %w", err)
+		}
+		raw, err := json.Marshal(input)
+		return input, raw, err
+	}
 	raw, err := os.ReadFile(inputPath)
 	if err != nil {
-		return Receipt{}, err
+		return cemit.Input{}, nil, err
 	}
 	var input cemit.Input
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		return Receipt{}, fmt.Errorf("read the generation input: %w", err)
+		return cemit.Input{}, nil, fmt.Errorf("read the generation input: %w", err)
 	}
+	return input, raw, nil
+}
+
+func generate(input cemit.Input, raw []byte) (Receipt, []record.FileContent) {
 	sum := sha256.Sum256(raw)
 	receipt := Receipt{Schema: ReceiptSchema, InputDigest: "sha256:" + hex.EncodeToString(sum[:]), Scale: input.Scale}
 	out := cemit.Emit(input)
@@ -159,22 +169,20 @@ func Generate(inputPath string) (Receipt, error) {
 	}
 	receipt.Outcome = "generated"
 	receipt.Files = map[string]string{}
-	emittedFiles = nil
+	files := make([]record.FileContent, 0, len(out.Files))
 	for _, file := range out.Files {
 		fileSum := sha256.Sum256(file.Content)
 		receipt.Files[file.Path] = "sha256:" + hex.EncodeToString(fileSum[:])
-		emittedFiles = append(emittedFiles, fileToWrite{Path: file.Path, Content: file.Content})
+		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
 	receipt.Trace = out.Trace
 	receipt.Bindings = out.Bindings
 	receipt.Attributes = out.Attributes
-	_ = diag.SeverityError
-	_ = record.TraceSchema
-	return receipt, nil
+	return receipt, files
 }
 
 // writeFiles writes the emitted files into dir, creating it when needed.
-func writeFiles(dir string, files []fileToWrite) error {
+func writeFiles(dir string, files []record.FileContent) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
