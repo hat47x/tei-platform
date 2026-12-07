@@ -86,3 +86,30 @@ func TestPostgresDG11SoDExcludesADecidedStagePerPolicy(t *testing.T) {
 	}
 
 }
+
+// DG-11b: SoDの宣言が無い段は、これまでどおり同じactorが複数の段を判断できる。
+func TestPostgresDG11bWithoutSoDDeclarationTheSameActorMayDecideTwoStages(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.PublishPriceList(h.ctx, 1, basePrices); err != nil {
+		t.Fatal(err)
+	}
+	a := h.terminal("term-a", 2, false)
+	if _, err := a.DownloadMaster(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	d1 := createAndSync(t, h, a, "Q-DG11B", 500).Digest
+	if err := h.server.OpenCase(h.ctx, "CASE-DG11B", "Q-DG11B", ""); err != nil {
+		t.Fatal(err)
+	}
+	// policy v1 には Exclude の宣言が無い。mgr-kato が S1 を承認した後、
+	// mgr-kato へ sales-head を委任すれば、同じ actor が S2 も判断できる。
+	h.mustDecide(Decision{CaseID: "CASE-DG11B", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "mgr-kato", "sales-head", "2026-10-10", "2026-10-20", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.SetBusinessDate(h.ctx, "2026-10-15"); err != nil {
+		t.Fatal(err)
+	}
+	h.mustDecide(Decision{CaseID: "CASE-DG11B", Stage: "S2-sales-head", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
+}
