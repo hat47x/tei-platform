@@ -2,6 +2,7 @@ query shop_catalog.catalog {
     input category std.identifier optional
     input after std.identifier optional
     input page_size std.integer optional
+    input q std.identifier optional
     datasource shop
     sql postgres file "catalog.sql"
     result {
