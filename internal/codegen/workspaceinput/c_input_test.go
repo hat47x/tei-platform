@@ -1,7 +1,10 @@
 package workspaceinput_test
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/codegen/cemit"
@@ -82,5 +85,33 @@ func TestPrepareCPreservesRelationUnique(t *testing.T) {
 func TestPrepareCRefusesAWorkspaceWithNoRuleItCanGenerate(t *testing.T) {
 	if _, err := workspaceinput.PrepareC(workspace.Result{}, "sensor", 0); err == nil {
 		t.Fatal("a Workspace with no rule produced an input")
+	}
+}
+
+func TestPrepareCRefusesMissingOperatorSelectionInAMixedWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("testdata/c/decimal")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "tei.workspace.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unselected, _, found := bytes.Cut(raw, []byte("implementations:"))
+	if !found {
+		t.Fatal("fixture does not select an implementation")
+	}
+	if err := os.WriteFile(path, unselected, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := workspaceinput.PrepareC(loaded, "sensor", 0)
+	const rule = "sales.order_line.quantity_within_limit"
+	if err == nil || !strings.Contains(err.Error(), rule) || !strings.Contains(err.Error(), "no implementation selection") {
+		t.Fatalf("prepared %d rules, got %v; want a refusal naming %s and its missing selection", len(input.Rules), err, rule)
 	}
 }

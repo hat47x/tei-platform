@@ -9,8 +9,8 @@ import (
 	"tei/internal/workspace"
 )
 
-// PrepareC lowers every Rule of the loaded Workspace that cemit can generate
-// into one C bundle input.
+// PrepareC lowers every Rule of the loaded Workspace into one C bundle input.
+// It refuses the bundle if any Rule cannot be lowered.
 //
 // Unlike the Go paths, presence and relation-unique rules need no
 // type resolution. A decimal or date rule still resolves its types,
@@ -56,8 +56,11 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 				input.Rules = append(input.Rules, cemit.Rule{Validation: rule, AttributeType: attributeType})
 			case semantic.ValidationOperator:
 				implementation, selected := implementations[rule.Operator]
-				if !selected || implementation != "tei.number.within" {
-					continue
+				if !selected {
+					return cemit.Input{}, fmt.Errorf("validation %s uses operator %s with no implementation selection", rule.ID, rule.Operator)
+				}
+				if implementation != "tei.number.within" {
+					return cemit.Input{}, fmt.Errorf("validation %s selects implementation %s, which cemit does not generate", rule.ID, implementation)
 				}
 				var high core.CanonicalID
 				for _, assignment := range rule.Inputs {
