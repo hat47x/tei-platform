@@ -1421,7 +1421,13 @@ Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読
 固定された。**
 
 **確かめていないこと**：
-- `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
+- **`some-outside` の `low > high` を実DBの行で確かめた（2026年12月7日）**：
+  `cmd/tei/inverted_range_real_db_test.go` が、§18.8 と同じ `number` 双対の行
+  （受注1090の3行・受注1091の2行）で、規則に逆転した範囲 `low: 15 high: 5` を
+  書き、製品の経路（`tei view`）で判定する。**答えではなく評価エラーになること**、
+  エラーが誤った範囲を名指すことを、行数によらず確かめる。**試験が効くことを変異で
+  確かめた**：範囲を正しい `low: 5 high: 15` へ変えると、∃ の答え（`satisfied`）が
+  返り落ちる。
 - 量化の項以外の初期ターゲット（形式検証の規則グラフ検査）は未着手である。
   （`required-if` の物理強制は既に実装済みである——
   `internal/validation` の `PlanRulePhysicalEnforcement` と
