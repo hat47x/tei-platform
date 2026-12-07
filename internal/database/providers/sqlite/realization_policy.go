@@ -29,8 +29,14 @@ func (RealizationPolicy) Provider() environment.DatabaseProvider { return enviro
 //     and enforces no length on either, so declaring VARCHAR(n) would suggest a
 //     limit the database does not apply.
 //   - datetime-tz and date map to TEXT. SQLite stores no timezone and no date
-//     type; the reader converts the stored text (see the PostgreSQL runner's
-//     calendar-day handling for the same day/moment distinction).
+//     type. A calendar date has one spelling (YYYY-MM-DD) and the reader parses
+//     it (`semantic.ParseCalendarDate`), so a day round-trips. A moment has NO
+//     canonical spelling here and nothing normalizes one on write: measured on
+//     modernc.org/sqlite in `:memory:`, binding a `time.Time` stores Go's
+//     `String()` form (`2026-03-31 12:34:56 +0000 UTC`) while a caller's string
+//     is stored as written, so five spellings of one instant coexisted in one
+//     column. There is no moment reader, so a rule that reads this column as
+//     `any` compares spellings, not instants. This is a limit, not a conversion.
 //   - decimal maps to TEXT to keep the value exact. SQLite's NUMERIC affinity
 //     for a DECIMAL declaration converts the value to REAL, which loses
 //     precision: measured on 3.46.0, '123456789012345.678' read back as

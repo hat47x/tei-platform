@@ -109,6 +109,23 @@ type destinationRead struct {
 	// DecisionPerRow holds, per row key, what each decision made of that row.
 	// A row is pointed to by its business key, not by its position.
 	DecisionPerRow map[string]map[string]destinationDecisionAnswer `json:"decisionPerRow,omitempty"`
+	// DecisionNotApplied names the decision tables this read did not apply, and
+	// why. A table the rows cannot supply is skipped rather than failed, but a
+	// skip that is not stated reads as "this decision agreed", which it did not.
+	DecisionNotApplied []destinationDecisionNotApplied `json:"decisionNotApplied,omitempty"`
+}
+
+// destinationDecisionNotApplied is one decision table the read did not apply,
+// with the reason a reader can act on.
+type destinationDecisionNotApplied struct {
+	// Operator is the decision's operator.
+	Operator string `json:"operator"`
+	// File is where the table is written.
+	File string `json:"file"`
+	// Input is the input that could not be resolved, when one could not.
+	Input string `json:"input,omitempty"`
+	// Reason says why the read did not apply the table, in the reader's words.
+	Reason string `json:"reason"`
 }
 
 // destinationDecisionTable is one decision table the read applied.
@@ -535,6 +552,32 @@ func readEnvironmentRowsWithDeciderAndTables(
 	return result, nil
 }
 
+// decisionNotAppliedReason states why a read did not apply one decision table,
+// in words a reader can act on.
+//
+// Two cases look identical to the rows and differ to the reader. An input the
+// rows simply do not carry may be supplied by a read of another Data: reading
+// more could settle it. An input fed by an earlier decision (§78) is not a row
+// item at all: this read decides each table on its own, so no read of these rows
+// will ever supply it, and the reader has to decide the earlier decision first.
+//
+// Naming which of the two it is keeps a reader from waiting for an answer that
+// another read will never produce.
+func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionTable, unresolved string) string {
+	for _, after := range table.After {
+		if after.Takes == unresolved {
+			return fmt.Sprintf(
+				"the input %s is fed by the earlier decision %s, and this read decides each table on its own; reading the rows cannot supply it",
+				unresolved, after.Operator,
+			)
+		}
+	}
+	return fmt.Sprintf(
+		"the rows of %s do not carry the input %s, so this decision was not applied to them",
+		target, unresolved,
+	)
+}
+
 // applyViewDecisionTables applies every decision table over the Data the rows
 // hold, and records one answer per row key.
 //
@@ -546,19 +589,33 @@ func readEnvironmentRowsWithDeciderAndTables(
 func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Detail, result *destinationRead) error {
 	for _, table := range loaded.DecisionTables {
 		itemOf := map[string]core.CanonicalID{}
-		resolved := true
+		unresolved := ""
 		for _, input := range table.Inputs {
 			item, ok := viewDecisionItem(loaded.World, detail, input.Name)
 			if !ok {
-				resolved = false
+				unresolved = input.Name
 				break
 			}
 			itemOf[input.Name] = item
 		}
-		if !resolved {
+		if unresolved != "" {
 			// The table reads an item these rows do not carry, so it is not a
 			// decision about them. It is skipped, not failed: a decision over
 			// another Data that the Workspace also states is not this read.
+			//
+			// The skip is stated, because a skip nobody sees reads as "this
+			// decision agreed with the rows", which it did not. Two cases look
+			// the same to the rows and differ to the reader: an input fed by an
+			// earlier decision (§78) is not a row item at all, and no amount of
+			// reading the rows will supply it; an input of another Data may be
+			// supplied by a read of that Data.
+			reason := decisionNotAppliedReason(detail.TargetData(), table, unresolved)
+			result.DecisionNotApplied = append(result.DecisionNotApplied, destinationDecisionNotApplied{
+				Operator: string(table.Operator),
+				File:     table.File,
+				Input:    unresolved,
+				Reason:   reason,
+			})
 			continue
 		}
 		read, err := detail.ApplyDecision(table.AsDecisionTable(), itemOf)
