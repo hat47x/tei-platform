@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"tei/internal/codegen/buildclosure"
@@ -109,11 +110,19 @@ func Build(opts BuildOptions) (Built, error) {
 	goMod := fmt.Sprintf("module %s\n\ngo %s\n", opts.ModulePath, goVersion)
 	if opts.Generation.Reader != nil {
 		// A generated reader opens a PostgreSQL connection, so the module
-		// needs the driver. The version is the one this repository resolves,
-		// and the sum entries are copied from this repository's go.sum, so the
-		// generated application builds against exactly the driver TEI uses
-		// rather than one resolved otherwise.
-		goMod += "\nrequire " + pgxModule + "\n"
+		// needs the driver and everything the driver requires.
+		//
+		// The requirement set is taken from this repository's own go.mod
+		// rather than resolved here: the repository already states the exact
+		// graph it builds with, and resolving it again would need the network.
+		// The build runs with GOPROXY=off so a build cannot fetch anything, so
+		// a requirement the generated module does not already name is a hard
+		// failure rather than a slow fetch.
+		requirements, err := driverRequirements()
+		if err != nil {
+			return Built{}, err
+		}
+		goMod += requirements
 		hashes, err := driverSumEntries()
 		if err != nil {
 			return Built{}, err
@@ -142,26 +151,6 @@ func Build(opts BuildOptions) (Built, error) {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(),
 		"GOFLAGS=", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
-	if opts.Generation.Reader != nil {
-		// The driver's transitive requirements are resolved by the toolchain,
-		// from the module cache and the sums already written, rather than by
-		// a list this generator maintains: a hand-maintained list drifts, and
-		// a wrong one stops the build instead of being noticed.
-		tidy := exec.Command(goExe, "mod", "tidy")
-		tidy.Dir = dir
-		tidy.Env = append(os.Environ(),
-			"GOFLAGS=-mod=mod", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
-		if output, err := tidy.CombinedOutput(); err != nil {
-			return Built{}, fmt.Errorf("resolve the generated application's driver requirements: %w\n%s", err, output)
-		}
-		// tidy writes requirements as a block. The build closure deliberately
-		// reads only single-line requirements, so the file is rewritten into
-		// the form the closure reads rather than the closure being widened for
-		// one generated case.
-		if err := flattenRequirements(filepath.Join(dir, "go.mod")); err != nil {
-			return Built{}, err
-		}
-	}
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return Built{}, fmt.Errorf("build the target application: %w\n%s", err, output)
 	}
@@ -334,4 +323,50 @@ func flattenRequirements(path string) error {
 		return err
 	}
 	return nil
+}
+
+// driverRequirements returns the require lines a generated reader needs,
+// taken from this repository's own go.mod.
+//
+// The repository already states the exact module graph it builds with, so the
+// generated module copies it instead of resolving one. It is stated as
+// single-line requirements because the build closure reads only that form.
+func driverRequirements() (string, error) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("read the repository go.mod for the driver requirements: %w", err)
+	}
+	var lines []string
+	inBlock := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		text := strings.TrimSpace(line)
+		if inBlock {
+			if text == ")" {
+				inBlock = false
+				continue
+			}
+			if text == "" {
+				continue
+			}
+			// The single-line form drops the "// indirect" comment: the
+			// closure reads "<path> <version>" and nothing after it.
+			if marker := strings.Index(text, "//"); marker >= 0 {
+				text = strings.TrimSpace(text[:marker])
+			}
+			lines = append(lines, "require "+text)
+			continue
+		}
+		if strings.HasPrefix(text, "require (") {
+			inBlock = true
+			continue
+		}
+		if strings.HasPrefix(text, "require ") {
+			lines = append(lines, text)
+		}
+	}
+	if len(lines) == 0 {
+		return "", fmt.Errorf("the repository go.mod declares no requirement to copy")
+	}
+	sort.Strings(lines)
+	return "\n" + strings.Join(lines, "\n") + "\n", nil
 }
