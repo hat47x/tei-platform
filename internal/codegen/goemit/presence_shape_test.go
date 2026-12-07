@@ -42,6 +42,13 @@ func TestRuleShapePackageIsGeneratedFromTheDefinition(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
 			continue
 		}
+		// The generator writes package sources, not tests. A hand-written test
+		// in the generated directory is therefore never in `want`, and treating
+		// it as a generated file would forbid adding one there at all (a change
+		// that added ruleshape_test.go made this check fail on main).
+		if strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
 		committed = append(committed, entry.Name())
 		got, err := os.ReadFile(filepath.Join("internal", "ruleshape", entry.Name()))
 		if err != nil {
