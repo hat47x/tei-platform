@@ -728,3 +728,44 @@ test("error results keep their first line and group into errorFamilies", () => {
   const ok1 = out.calls.find((c) => c.callId === "call_e3");
   assert.equal(ok1.resultIsError, true);
 });
+
+// A call refused for a missing required argument is the shape that dominated one
+// 2026-12-07 session: 211 errors, 196 of them `pwsh` calls sent without
+// `command` (the other fields were filled, so the call looked complete). A run
+// that keeps repeating the same refused shape burns turns without noticing, so
+// the evidence names the tool and the missing argument instead of leaving the
+// pattern in the raw log.
+test("calls refused for a missing required argument are grouped by tool and argument", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_m1", "pwsh", JSON.stringify({ description: "run it" }))
+    + toolResultEvent(2, 1, 1, "call_m1",
+        'Error: invalid arguments: missing required property "command"', true)
+    + toolCallEvent(3, 1, 2, "call_m2", "pwsh", JSON.stringify({ description: "again" }))
+    + toolResultEvent(4, 1, 2, "call_m2",
+        'Error: invalid arguments: missing required property "command"', true)
+    + toolCallEvent(5, 1, 3, "call_m3", "edit", JSON.stringify({ file_path: "a.go" }))
+    + toolResultEvent(6, 1, 3, "call_m3",
+        'Error: invalid arguments: missing required property "content"', true)
+    + toolResultEvent(7, 1, 4, "call_m4", "normal output", false)
+    + ev({ type: "turn/end", seq: 8, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // The same refusal on the same tool groups; a different tool or argument does not.
+  assert.equal(out.missingArgs["pwsh: command"], 2);
+  assert.equal(out.missingArgs["edit: content"], 1);
+
+  // A successful call is not in the map at all.
+  assert.equal(Object.keys(out.missingArgs).length, 2);
+});
+
+// A refusal that is about something else (a type mismatch, an unknown tool) is
+// not counted here: the missing-argument map answers one question only.
+test("refusals that do not name a missing property are not counted", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_t1", "pwsh", JSON.stringify({ command: "echo hi", timeoutMs: "x" }))
+    + toolResultEvent(2, 1, 1, "call_t1",
+        "Error: invalid arguments: \"timeoutMs\" must be a number", true)
+    + ev({ type: "turn/end", seq: 3, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(Object.keys(out.missingArgs).length, 0);
+});

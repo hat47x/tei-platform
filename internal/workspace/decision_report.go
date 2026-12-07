@@ -83,6 +83,29 @@ func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding)
 		}
 		fmt.Fprintf(&page, "- 答える範囲: %s\n", strings.Join(parts, "、"))
 	}
+	if len(table.After) != 0 {
+		// The order and the feed are the table's own statements (§61, §78). A
+		// reader of this page has to see them: the answer a decision gives can
+		// depend on a decision decided before it, and an input it reads can be
+		// an earlier decision's answer. A page that left them out would show a
+		// table that reads an input nobody could see the source of.
+		parts := make([]string, 0, len(table.After))
+		for _, after := range table.After {
+			if after.Takes != "" {
+				parts = append(parts, fmt.Sprintf("`%s` の後に当て、その答えを `%s` に入れる", after.Operator, after.Takes))
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("`%s` の後に当てる（答えは渡さない）", after.Operator))
+		}
+		fmt.Fprintf(&page, "- 順序: %s\n", strings.Join(parts, "、"))
+	}
+	// Whether this table can become code is part of what a reader needs to
+	// know, and of what this product can promise (§80). A page that stayed
+	// quiet would let a reader write an ordered table and then wonder why no
+	// generated function appeared.
+	if verdict := DecisionCodegenVerdictFor(table); !verdict.Lowerable {
+		fmt.Fprintf(&page, "- 生成Go: 下げられない（%s）\n", verdict.Reason)
+	}
 	page.WriteString("\n")
 
 	page.WriteString("## 読む値\n\n")
