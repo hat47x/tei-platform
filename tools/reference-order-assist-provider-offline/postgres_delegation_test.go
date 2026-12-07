@@ -3,6 +3,7 @@ package orderassistoffline
 import (
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestPostgresDG01DelegationRefusesAmplification(t *testing.T) {
 
 	// sales-a は role "sales" を持つ。sales-head を委任すると、委任先は
 	// 委任元が持たない権限を得る。
-	err := h.server.AddDelegation(h.ctx, "sales-a", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20")
+	err := h.server.AddDelegation(h.ctx, "sales-a", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0)
 	if !errors.Is(err, ErrDelegationAmplification) {
 		t.Fatalf("amplification: %v", err)
 	}
@@ -35,7 +36,7 @@ func TestPostgresDG01DelegationRefusesAmplification(t *testing.T) {
 func TestPostgresDG01bDelegationRefusesAnUnknownDelegator(t *testing.T) {
 	requireDSN(t)
 	h := newHarness(t, ServerOptions{})
-	err := h.server.AddDelegation(h.ctx, "no-such-principal", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20")
+	err := h.server.AddDelegation(h.ctx, "no-such-principal", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0)
 	if !errors.Is(err, ErrDelegationAmplification) {
 		t.Fatalf("unknown delegator: %v", err)
 	}
@@ -45,7 +46,7 @@ func TestPostgresDG01bDelegationRefusesAnUnknownDelegator(t *testing.T) {
 func TestPostgresDG02DelegationRefusesSelfDelegation(t *testing.T) {
 	requireDSN(t)
 	h := newHarness(t, ServerOptions{})
-	err := h.server.AddDelegation(h.ctx, "head-sato", "head-sato", "sales-head", "2026-10-10", "2026-10-20")
+	err := h.server.AddDelegation(h.ctx, "head-sato", "head-sato", "sales-head", "2026-10-10", "2026-10-20", 0)
 	if !errors.Is(err, ErrDelegationCycle) {
 		t.Fatalf("self delegation: %v", err)
 	}
@@ -56,18 +57,18 @@ func TestPostgresDG02DelegationRefusesSelfDelegation(t *testing.T) {
 func TestPostgresDG03DelegationRefusesAChain(t *testing.T) {
 	requireDSN(t)
 	h := newHarness(t, ServerOptions{})
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0); err != nil {
 		t.Fatal(err)
 	}
 	// 連鎖は役割ごとに閉じる。deputy-ito が sales-head の委任を持っていても、
 	// dir-mori（director持ち）から director を受けるのは合法である。連鎖の
 	// 拒否は「同じ役割」についてだけ働く。
-	if err := h.server.AddDelegation(h.ctx, "dir-mori", "deputy-ito", "director", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "dir-mori", "deputy-ito", "director", "2026-10-10", "2026-10-20", 0); err != nil {
 		t.Fatalf("a different role must not be read as a chain: %v", err)
 	}
 	// 連鎖そのもの: deputy-ito が sales-head の委任を持つ状態で、
 	// sales-head を deputy-ito へ渡す二件目を作る。
-	err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-11-01", "2026-11-10")
+	err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-11-01", "2026-11-10", 0)
 	if !errors.Is(err, ErrDelegationChain) || !strings.Contains(err.Error(), "already holds") {
 		t.Fatalf("chain: %v", err)
 	}
@@ -90,7 +91,7 @@ func TestPostgresDG04RevocationEndsTheDelegationAndKeepsItsHistory(t *testing.T)
 	}
 	h.mustDecide(Decision{CaseID: "CASE-DG04", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
 
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.server.SetBusinessDate(h.ctx, "2026-10-15"); err != nil {
@@ -139,13 +140,13 @@ func TestPostgresDG04RevocationEndsTheDelegationAndKeepsItsHistory(t *testing.T)
 func TestPostgresDG05ARevokedDelegationFreesTheSlot(t *testing.T) {
 	requireDSN(t)
 	h := newHarness(t, ServerOptions{})
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.server.RevokeDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "hr-sync-job", "re-delegation-2026-12"); err != nil {
 		t.Fatalf("revocation: %v", err)
 	}
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-11-01", "2026-11-10"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-11-01", "2026-11-10", 0); err != nil {
 		t.Fatalf("a fresh delegation after revocation: %v", err)
 	}
 	// 取り消された行は残っており、現行はちょうど一件である。
@@ -163,7 +164,7 @@ func TestPostgresDG05ARevokedDelegationFreesTheSlot(t *testing.T) {
 func TestPostgresDG06RefusalsAreRecorded(t *testing.T) {
 	requireDSN(t)
 	h := newHarness(t, ServerOptions{})
-	if err := h.server.AddDelegation(h.ctx, "sales-a", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err == nil {
+	if err := h.server.AddDelegation(h.ctx, "sales-a", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0); err == nil {
 		t.Fatal("an amplification must be refused")
 	}
 	var kinds []string
@@ -212,7 +213,7 @@ func TestPostgresDG07SelfApprovalIsRefusedEvenWithADelegation(t *testing.T) {
 	// 委任があっても、申請者自身は判断できない。deputy-ito へ委任してから
 	// deputy-ito が判断しても、実操作者が申請者に戻る経路は残る。ここでは
 	// 申請者自身の判断だけを確かめる。
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.server.SetBusinessDate(h.ctx, "2026-10-15"); err != nil {
@@ -264,7 +265,7 @@ func TestPostgresDG08DelegationTermIsAClosedIntervalOnFourBoundaries(t *testing.
 	}
 	d1 := createAndSync(t, h, a, "Q-DG08", 500).Digest
 
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -301,4 +302,85 @@ func TestPostgresDG08DelegationTermIsAClosedIntervalOnFourBoundaries(t *testing.
 			}
 		})
 	}
+}
+
+// DG-09: 委任の金額上限。委任は金額に上限を持てる。上限は委任の一部であり、
+// 委任先は上限を引き継ぐ。委任元の権限の全体を引き継ぐのではない。
+//
+// 上限ちょうどは受理される（閉区間）。上限を1でも超えると拒否される。Host
+// Grant があっても、業務Ruleの委任上限は覆らない。上限は承認だけに効く。
+// 差し戻しと却下は金額についての判断ではない。
+func TestPostgresDG09DelegationAmountCapBoundsTheDelegate(t *testing.T) {
+	requireDSN(t)
+	h := newHarness(t, ServerOptions{})
+	if err := h.server.PublishPriceList(h.ctx, 1, basePrices); err != nil {
+		t.Fatal(err)
+	}
+	a := h.terminal("term-a", 2, false)
+	if _, err := a.DownloadMaster(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := createAndSync(t, h, a, "Q-DG09", 500)
+	var net int64
+	if err := h.server.Pool.QueryRow(h.ctx, `SELECT coalesce((revalidation->'judgment'->'result'->>'netMinor')::bigint, 0) FROM oapo.quote WHERE quote_id=$1`, "Q-DG09").Scan(&net); err != nil {
+		t.Fatal(err)
+	}
+	if net <= 0 {
+		t.Fatalf("net=%d want > 0: the fixture must produce a positive amount", net)
+	}
+
+	// 上限を net にした委任（閉区間の正例）と、net - 1 の委任（負例）は
+	// 同時に持てない（同じ役割の委任は一つ）。そこで二つの委任を順に作る。
+	cases := []struct {
+		name string
+		cap  int64
+		want error
+	}{
+		{name: "上限ちょうど", cap: net, want: nil},
+		{name: "上限未満は1円でも超えると拒否", cap: net - 1, want: ErrDelegationOverCap},
+	}
+	for i, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			// 各ケースで独立した委任を作る。前の委任を取り消して枠を空ける。
+			if i > 0 {
+				if err := h.server.RevokeDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "hr-sync-job", "cap-test-rotation"); err != nil {
+					t.Fatalf("revoke the previous delegation: %v", err)
+				}
+			}
+			if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", tt.cap); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.server.SetBusinessDate(h.ctx, "2026-10-15"); err != nil {
+				t.Fatal(err)
+			}
+			caseID := "CASE-DG09-" + strconv.Itoa(i)
+			if err := h.server.OpenCase(h.ctx, caseID, "Q-DG09", ""); err != nil {
+				t.Fatal(err)
+			}
+			h.mustDecide(Decision{CaseID: caseID, Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: st.Digest})
+			err := h.server.Decide(h.ctx, Decision{CaseID: caseID, Stage: "S2-sales-head", Actor: "deputy-ito", Decision: "approve", IfMatch: st.Digest})
+			if tt.want == nil {
+				if err != nil {
+					t.Fatalf("cap=%d net=%d: %v", tt.cap, net, err)
+				}
+				return
+			}
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("cap=%d net=%d: %v", tt.cap, net, err)
+			}
+		})
+	}
+
+	// 役割持ち自身の判断には上限が効かない。上限は委任に付随する条件である。
+	if err := h.server.RevokeDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "hr-sync-job", "cap-test-end"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.SetBusinessDate(h.ctx, "2026-10-15"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.server.OpenCase(h.ctx, "CASE-DG09-role-holder", "Q-DG09", ""); err != nil {
+		t.Fatal(err)
+	}
+	h.mustDecide(Decision{CaseID: "CASE-DG09-role-holder", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: st.Digest})
+	h.mustDecide(Decision{CaseID: "CASE-DG09-role-holder", Stage: "S2-sales-head", Actor: "head-sato", Decision: "approve", IfMatch: st.Digest})
 }
