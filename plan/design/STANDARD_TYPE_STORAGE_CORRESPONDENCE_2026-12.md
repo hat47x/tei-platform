@@ -422,7 +422,61 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 - 上の表の該当行（PostgreSQL の `decimal`、Oracle の `decimal`・`boolean`・`json`、SQLite の `decimal`・`boolean`）を固定する。
 - **PostgreSQL は 8 種すべてを別の物理型にする**こと、**他の Provider は少なくとも1組を畳む**ことを固定する。畳んだ組は試験のログに出す（実測で Oracle は `text`+`json`、SQLite は `int64`+`boolean` と6種を畳んだ）。
 
-**未確認**：Oracle・SQLite へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。SQLite の `datetime-tz`・`date`（`TEXT`）で規則が何を答えるかも測っていない。
+**未確認**：Oracle へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。
+
+**SQLite の `TEXT` 日付列は 2026-12-07 に測った**（[記録の第 6 節](../evidence/STORAGE_TYPE_IS_NOT_A_PROVIDER_GUARANTEE_2026-12-07/README.md)）。SQLite は型の所属であって制約ではないので、**日付列に瞬間を入れても止めない**（`:memory:` で `'2026-03-31T23:30:00Z'` を受け付けた）。しかし **TEI の読み手 `semantic.ParseCalendarDate` が拒否する**——瞬間・空白付き・先頭ゼロ無し・暦に無い日・末尾空白・末尾改行のすべてを拒否し、`YYYY-MM-DD` だけを読む。**瞬間が暦日として黙って読まれる道は無い。** この拒否を `internal/driver/validationread/sqlite_text_day_refusal_test.go` で固定した。`YYYY-MM-DD` は辞書順＝時系列順なので、日付の文字列比較も壊れない。
+
+**既に試験があった**：`internal/driver/validationread/sqlite_path_test.go` が実 SQLite ファイルに `starts_on text`・`ends_on text`（日付）と `allocation text`（小数）を持つ表を作り、製品の実行器と写像を通して規則を判定している（走らせて PASS を確認）。
+
+**瞬間（`datetime-tz`）は日付より危ない（2026-12-08 に測った）**：SQLite の `TEXT` 瞬間列には**4つの綴りが共存する**——`2026-03-31T12:34:56Z`・`2026-03-31T12:34:56+09:00`・`2026-03-31 12:34:56`・`2026-03-31` のどれも `typeof = text` で入る（`:memory:` で実測）。**`2026-03-31 12:34:56` と `2026-03-31T12:34:56Z` は同じ瞬間なのに、`'2026-03-31 12:34:56' < '2026-03-31T12:34:56Z'` が真**——文字列として順序が壊れる。TEI の読み手は瞬間を**暦日として拒否**する（`kindOther`）が、**`any` で読むと保存されたテキストがそのまま規則へ渡る**ので、瞬間を比較する規則は**綴りを比べている**。日付は `YYYY-MM-DD` の1綴りしかなく辞書順＝時系列順なので壊れなかったが、瞬間はそうではない。`internal/driver/validationread/sqlite_text_moment_test.go` で固定した。**SQLite へ TEI 自身が書き込む経路も綴りを正規化しない（2026-12-08 に測った）**：`internal/standardadapter` の `create`・`update` は呼び手の `values[attribute]` を**そのまま** SQL のパラメータへ渡す。`time.Time` を束縛すると **Go の `String()` 形式（`2026-03-31 12:34:56 +0000 UTC`）が列に入る**——RFC3339 でも ISO 8601 でもなく、`time.Parse(time.RFC3339, …)` では読めない。同じ瞬間でもゾーンが違えば `2026-03-31 21:34:56 +0900 JST` と別の文字列になり、**ゾーンの名前も列に入る**。`:memory:` で5つの綴りが同じ列に共存することを実測した。`internal/database/providers/sqlite/moment_write_spelling_test.go` で固定した。
+
+**この測定の範囲（2026-12-08 に確かめた）**：SQLite の **DDL 生成は製品経路**（`tei desired-schema -provider sqlite` を実行して確認）だが、**行の読み取りと書き込みは製品に合成されていない**——`sqlitequery.Runner` と `standardadapter`＋SQLite 方言を使う非テストのコードはどちらも 0 件で、製品の書き込み合成は `cmd/tei-studio/write_composition.go` の1箇所だけが **Postgres の方言**を渡している。`tei view` にも SQLite の store は無い（`-postgres-store` と `-reference-store` だけ）。**だから上の瞬間の測定は「SQLite という Provider の性格」を述べており、「いま製品で起きている危険」ではない。**
+
+**4つの Provider のどこまでが動くかも測った（2026-12-08）**：`tei desired-schema` を実際に走らせた結果、**DDL の SQL を出せるのは PostgreSQL と SQLite だけ**で、**Oracle は `migration SQL rendering is not implemented for provider "oracle"` で拒否され、MySQL は `physical realization policy is not implemented for provider "mysql"` で拒否される**。ただし **Oracle は `-format json` なら動き、物理型が解決される**（`NUMBER(19)`・`VARCHAR2(255)`・`DATE`・`TIMESTAMP WITH TIME ZONE`・`NUMBER` を実測——対応表の Oracle の列はこの経路で確認できる）。**4つの能力（DDL の SQL・スキーマのスナップショット・行の読み取り・行の書き込み）がすべて揃うのは PostgreSQL だけである。** `internal/database/migration/provider_scope_test.go` で固定した。**実現ポリシーのコメントは「読み手が保存されたテキストを変換する」と書いていたが、瞬間を変換する読み手は無い**（暦日の読み手だけがある）。コメントを実測に合わせて直した。
+## 7.14 出荷している参照 Workspace は、提案と4箇所で食い違う（2026-12-08）
+
+`tei type-storage -workspace reference/workspace` を走らせた。**TEI が出荷している参照 Workspace の宣言が、TEI 自身の提案と4箇所で食い違った。**
+
+| 属性 | 宣言 | 提案 | 分類 |
+| --- | --- | --- | --- |
+| `sales.order.customer_id` | `int64` | `varchar` | `declared-convention` |
+| `sales.order.external_id` | `varchar` | `text` | `declared-convention` |
+| `sales.order.order_id` | `int64` | `varchar` | `declared-convention` |
+| `sales.order_line.order_line_id` | `int64` | `varchar` | `declared-convention` |
+
+**4件すべて `declared-convention` であり `exact` ではない。** コマンドは「意味が保たれるか」の不一致ではなく、「著者が表の提案しない保存の型を選んだ」ことを報告している。
+
+**その選択の代償を実測した**（PostgreSQL 17.12）:
+
+```sql
+SELECT '007'::int8;   -- 7      （先頭ゼロが黙って落ちる。エラーは出ない）
+SELECT 'A-42'::int8;  -- ERROR  （invalid input syntax for type bigint）
+```
+
+**3つの識別子を `int64` で保存しているので、出荷している例は先頭ゼロ付きの識別子も数字以外を含む識別子も保持できない。** これは表の `declared-convention` の備考（「先頭ゼロ・文字・区切りは表せない」）が述べている制限そのものである。
+
+**これは参照 Workspace を非難する話ではない。** 連番の主キーは普通の設計であり、その選択は正当である。記録したいのは、**出荷している例が、意味を完全には保てない保存の型を使っているという事実**である——読者が「TEI の例は意味を全部保つ」と読むと過大主張になる。
+
+`cmd/tei/type_storage_reference_drift_test.go` が、食い違いがちょうど4件であることと各件の分類を固定する。**分類が `exact` になったら失敗する。**
+
+**他の Workspace も全部測った（2026-12-08）**：`reference/` と `examples/` の **22 Workspace** に `tei type-storage -workspace` を走らせた。**食い違いは 5 件・合計 28 箇所、残り 17 件は 0 箇所。**
+
+| Workspace | 属性数 | 食い違い |
+| --- | --- | --- |
+| `reference/model-driven-pattern/workspace` | 22 | 13 |
+| `examples/stock-ledger` | 18 | 6 |
+| `examples/shop-catalog` | 16 | 4 |
+| `reference/workspace` | 22 | 4 |
+| `reference/standard-crud/workspace` | 3 | 1 |
+
+**種類は2つだけ**：`int64`→`varchar` が **22**（識別子を整数で保存）、`varchar`→`text` が **6**（text を長さ付きで保存）。**28 箇所すべて `declared-convention` で、`exact` は 0。**
+
+**だから上の4箇所は参照 Workspace 固有ではなかった**——出荷物に共通の型である。そして **`exact` の食い違いが 1つも無い**ということは、**表の `exact` の主張と出荷物の宣言が衝突していない**ことを意味する。出荷物は、表が「条件付きで意味を運ぶ」と分類している保存の型を好んで選んでいるだけである。
+
+`cmd/tei/type_storage_shipped_workspaces_test.go` が、5 件の食い違い件数と、**28 箇所すべてが `declared-convention` で種類が2つだけ**であることを固定する。
+
+**未確認**：出荷物の宣言を提案に合わせるべきかは決めていない（著者の選択であり Owner の判断）。**`reference/` と `examples/` の外**（`internal/*/testdata` など）は測っていない。`007` や `A-42` を TEI の書き込み経路で書いたときの挙動は測っていない（列に直接キャストした測定である）。
+
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。

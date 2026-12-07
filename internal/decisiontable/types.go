@@ -43,6 +43,21 @@ type DecisionTable struct {
 	// AnswerKind is the kind every answer cell is written as. It is empty when
 	// the mark states none, and the cells are then kept as written.
 	AnswerKind DecisionAnswerKind
+	// After names the decisions this one is applied after. The mark writes the
+	// order; a feed written beside it (§67.2 候補B) names the input the earlier
+	// answer reaches. The order alone makes the earlier decision answer first;
+	// only a feed gives its answer to an input.
+	After []DecisionFeed
+}
+
+// DecisionFeed is one decision this decision is applied after, with the input
+// its answer reaches when the mark states one.
+type DecisionFeed struct {
+	// Operator is the decision that must be decided first.
+	Operator core.CanonicalID
+	// Takes is the input of this decision the earlier answer feeds. It is
+	// empty when the mark states the order alone.
+	Takes string
 }
 
 // DecisionInput is one condition column resolved to a declared operator input.

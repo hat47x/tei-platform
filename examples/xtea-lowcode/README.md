@@ -37,7 +37,7 @@ go run ./cmd/tei view \
   -format text
 ```
 
-`validate`は`UNBOUND_DATASOURCE`を警告として返します。この例は環境へのデータベース束縛を持たないためです。
+`validate`は2つの警告を返します。`UNBOUND_DATASOURCE`は、この例が環境へのデータベース束縛を持たないためです。`HEADER_DETAIL_PATTERN_BINDING_REQUIRED`は、`order_lines`のheader-detail Patternを読むために必要なContract Query bindingを、まだ書いていないためです。Patternは構造を述べ、bindingがその構造を実現するので、実現が無い間はエラーではなく警告になります（文が名指すのは、書くべきbindingです）。
 
 ### 期間の閉塞
 

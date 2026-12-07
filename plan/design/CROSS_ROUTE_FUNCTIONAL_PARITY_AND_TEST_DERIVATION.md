@@ -22,6 +22,22 @@ CLIで到達できるべきものは、画面のpixelやタッチ操作そのも
 
 対応不能なHost制約は認可済み代替実現（例: device入力を明示Resourceを介してCLIから与える、適切なremote Providerに委譲）により同一の業務結果・作用・失敗条件を満たすか判定する。満たせないTarget/profileは配備・実行前の不適合／未解決であり、低機能版を「同等」とは認証しない。純粋な見た目やdevice固有UX品質の差は別のTarget Evidenceへ送る。
 
+## 1.1 記録済みの反例：多対多Relationの中間表は読取にだけ届く
+
+§1 の禁止事項「ある経路だけで生成・取得できる業務Data／FunctionをAcceptanceなしに意味へ追加する」に当たる実例を一つ、実測で確定した。
+
+`semantic.Relation.JoinTable` は多対多Relationの中間表を名指す。**この宣言は読取経路にだけ届き、書込経路には届かない。**
+
+| 層 | `JoinTable` の参照数 | 中間表が mapping に無いとき |
+| --- | --- | --- |
+| 読取 `internal/driver` | **8**（`relation_query_sql.go` が JOIN を組む） | **エラー**（`no persistence mapping for join table …`、`relation_query_sql.go:92`）|
+| 書込 `internal/command`・`internal/saveunit` | **0** | **エラー経路が無い** |
+| 宣言検査 `internal/validation` | **0** | **検査されない** |
+
+書込側は Relation の key 対応（`declaredRelationKeys`）だけを辿り、`JoinTable` を一度も読まない（`saveunit/postgres.go`）。したがって **同じ Accepted Application に対し、多対多の関係は読取では中間表を経由して取得でき、書込では中間表を経由しない**——これは §1 が禁じる「経路によって Function が変わる」形である。
+
+**まだ実装していないこと:** この差を解消する（書込経路が `JoinTable` を解決する）か、逆に「多対多の書込は未対応である」と宣言して読取と同じ語彙で読めるようにするかは、**設計判断である**。判断が下るまで、`JoinTable` を宣言した Workspace は読取と書込で意味が揃わない。
+
 ## 2. 同等性の比較単位
 
 比較対象を、同じAccepted `Application/Scenario` とそのRevision、Semantic/Plugin Lock、業務入力・precondition、Subject、Callerの正規化された実行Authority／Policy Revision、Environment／Resource条件に揃える。Web sessionとCLI identityを同一視せず、同じ業務主体・有効なAuthorityを持つ比較用Contextをそれぞれ正規に作る。
