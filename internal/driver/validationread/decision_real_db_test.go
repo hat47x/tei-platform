@@ -183,3 +183,82 @@ func TestDecisionReadKeepsTheCoverageOfTheRead(t *testing.T) {
 		t.Fatalf("rows=%d, want the two rows the page returned", len(read.Rows))
 	}
 }
+
+// overlappingDecision writes two rows that both accept the same value. The
+// expected answers are written here from the table, not from the run.
+func overlappingDecision(policy syntax.DecisionHitPolicy) decisiontable.DecisionTable {
+	// Both rows accept allocation 1: the first writes [1,1] exactly, the second
+	// writes [0,1]. A record of 1 is accepted by both, whatever the policy.
+	return decisiontable.DecisionTable{
+		Operator:  core.MustCanonicalID("organization.allocation_priority"),
+		HitPolicy: policy,
+		Inputs: []decisiontable.DecisionInput{
+			{Name: "allocation", Input: semantic.OperatorInputDeclaration{Name: "allocation", Type: semantic.OperatorInputNumber}},
+		},
+		Rows: []decisiontable.DecisionTableRow{
+			{
+				Conditions: []decisiontable.DecisionCellValue{
+					{Kind: syntax.DecisionCellNumberRange, RangeValue: decideTestRange("1", true, "1", true)},
+				},
+				Answer: "exact",
+			},
+			{
+				Conditions: []decisiontable.DecisionCellValue{
+					{Kind: syntax.DecisionCellNumberRange, RangeValue: decideTestRange("0", true, "1", true)},
+				},
+				Answer: "wide",
+			},
+		},
+	}
+}
+
+// The same rows, the same overlapping table, and the only difference is the hit
+// policy: `unique` cannot choose between two rows that apply to one record, so
+// it says conflict, and `first` takes the table's order as a priority and
+// answers with the earliest row. The expected answers are written here from the
+// seed (the two rows of D2 hold allocation 1 and 1) and from the tables.
+func TestDecisionFirstPolicyTakesTheTablesOrderOnRowsFromARealDatabase(t *testing.T) {
+	t.Parallel()
+	executor := membershipExecutor(t)
+	// D2 holds two rows whose allocation is 1 and 1: a record of 1 is accepted
+	// by both rows of the overlapping table.
+	detail := readMembers(t, executor, "members", "D2", validationeval.CoverageComplete)
+
+	unique, err := detail.ApplyDecision(overlappingDecision(syntax.DecisionHitPolicyUnique), map[string]core.CanonicalID{
+		"allocation": allocation,
+	})
+	if err != nil {
+		t.Fatalf("the unique decision was refused: %v", err)
+	}
+	for i, row := range unique.Rows {
+		if row.Inference.Outcome != decisiontable.DecisionConflict {
+			t.Fatalf("unique row %d: outcome=%q, want conflict (two rows accept allocation 1)", i, row.Inference.Outcome)
+		}
+		if len(row.Inference.Rows) != 2 {
+			t.Fatalf("unique row %d names rows %v, want the two applying rows", i, row.Inference.Rows)
+		}
+	}
+
+	first, err := detail.ApplyDecision(overlappingDecision(syntax.DecisionHitPolicyFirst), map[string]core.CanonicalID{
+		"allocation": allocation,
+	})
+	if err != nil {
+		t.Fatalf("the first decision was refused: %v", err)
+	}
+	for i, row := range first.Rows {
+		if row.Inference.Outcome != decisiontable.DecisionMatched {
+			t.Fatalf("first row %d: outcome=%q, want matched (the earliest row answers)", i, row.Inference.Outcome)
+		}
+		if row.Inference.Row != 1 {
+			t.Fatalf("first row %d: row=%d, want 1 (the table's first row wins)", i, row.Inference.Row)
+		}
+		if row.Inference.Answer != "exact" {
+			t.Fatalf("first row %d: answer=%q, want the first row's answer", i, row.Inference.Answer)
+		}
+		// The later row that also applies is still reported, so a reader sees
+		// that the answer depended on the order rather than being forced.
+		if len(row.Inference.Rows) != 2 {
+			t.Fatalf("first row %d names rows %v, want the two applying rows", i, row.Inference.Rows)
+		}
+	}
+}

@@ -622,3 +622,19 @@ func hasOperationPrecondition(operation Operation, want string) bool {
 	}
 	return false
 }
+
+// ProjectionGap is one thing a read-only projection could not resolve.
+//
+// Four projections each declared this same {subject, reason, detail} shape —
+// data-linkage, event-envelope, integration-surface and external-contract. The
+// JSON is identical, so one named type serves all four and a reader can compare
+// an unresolved entry from any projection with any other.
+//
+// SurfaceGap is deliberately NOT this type: it publishes `target` and `kind`,
+// which is a different contract, and collapsing it here would change that
+// document's field names.
+type ProjectionGap struct {
+	Subject string `json:"subject"`
+	Reason  string `json:"reason"`
+	Detail  string `json:"detail"`
+}
