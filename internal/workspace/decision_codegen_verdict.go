@@ -3,6 +3,9 @@ package workspace
 import (
 	"fmt"
 	"strings"
+
+	"tei/internal/semantic"
+	"tei/internal/syntax"
 )
 
 // A decision table is lowered into a Go function by internal/codegen/decisiongen.
@@ -34,23 +37,42 @@ type DecisionCodegenVerdict struct {
 // from a table and the generator also needs a package name; asking the
 // generator would couple the page to the generator's signature.
 func DecisionCodegenVerdictFor(table DecisionTable) DecisionCodegenVerdict {
-	switch {
-	case len(table.After) != 0:
-		// The order is checked first because it is the one a reader is most
-		// likely to write without knowing the limit: the table looks complete,
-		// and only the generated code is missing.
+	// The order is checked first because it is the one a reader is most likely
+	// to write without knowing the limit: the table looks complete, and only
+	// the generated code is missing.
+	if len(table.After) != 0 {
 		operators := make([]string, 0, len(table.After))
 		for _, after := range table.After {
 			operators = append(operators, string(after.Operator))
 		}
-		return DecisionCodegenVerdict{
-			Reason: fmt.Sprintf(
-				"この表は %s の後に当てるので、Go の関数へは下げられない。生成した関数は一つの記録だけを見て Workspace を持たないため、先の決定を決めることも、その答えを入力へ入れることもできない",
-				joinDecisionOperators(operators),
-			),
-		}
-	case len(table.Rows) == 0:
+		return DecisionCodegenVerdict{Reason: fmt.Sprintf(
+			"この表は %s の後に当てるので、Go の関数へは下げられない。生成した関数は一つの記録だけを見て Workspace を持たないため、先の決定を決めることも、その答えを入力へ入れることもできない",
+			joinDecisionOperators(operators),
+		)}
+	}
+	// The rest are the generator's own refusals (§82): a verdict that said
+	// "lowerable" about a table the generator refuses would leave a reader
+	// waiting for a function that never appears.
+	switch table.HitPolicy {
+	case syntax.DecisionHitPolicyUnique, syntax.DecisionHitPolicyFirst:
+	default:
+		return DecisionCodegenVerdict{Reason: fmt.Sprintf(
+			"この表の一致方針は `%s` で、Go の関数へ下げられるのは `unique` と `first` だけなので、下げられない",
+			table.HitPolicy,
+		)}
+	}
+	if len(table.Rows) == 0 {
 		return DecisionCodegenVerdict{Reason: "この表は行を述べていないので、Go の関数へは下げられない"}
+	}
+	for _, input := range table.Inputs {
+		switch input.Input.Type {
+		case semantic.OperatorInputNumber, semantic.OperatorInputText, semantic.OperatorInputTruth:
+		default:
+			return DecisionCodegenVerdict{Reason: fmt.Sprintf(
+				"この表は入力を `%s` として読むが、Go の関数へ下げられるのは数・文字・真偽だけなので、下げられない",
+				input.Input.Type,
+			)}
+		}
 	}
 	return DecisionCodegenVerdict{Lowerable: true}
 }
