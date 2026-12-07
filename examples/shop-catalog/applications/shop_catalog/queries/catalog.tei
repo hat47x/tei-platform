@@ -11,5 +11,6 @@ query shop_catalog.catalog {
         column price -> shop.product.price
         column stock -> shop.product.stock
         column category -> shop.product.category
+        column orderable -> shop.product.orderable
     }
 }

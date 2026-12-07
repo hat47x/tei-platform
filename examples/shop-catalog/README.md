@@ -120,6 +120,20 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
   と書く（値が NULL のとき PostgreSQL は全行を返す。単独の `LIMIT :page_size`
   では NULL の型が推定できない）。
 
+## 在庫の有無の告知（orderable）
+
+客が注文できるかの告知を、一覧と単票の両方に足した。
+
+- `orderable` は在庫が正かどうかを SQL 側で読む（採用済みの方針）。
+  **保存する列ではなく、読むときに SQL が作る値**である（persistence mapping
+  には置かない）。
+- 在庫 0 の商品（P-102）は、一覧には出るが注文できない、と告知される。
+  非掲載の商品（P-104）は一覧にも単票にも出ないので、告知も出ない。
+- 受入は `cmd/tei/shop_catalog_orderable_pg_test.go` が、在庫あり・在庫なし・
+  一覧の全行の告知を独立Expectedで照合する。
+- 応答の fields に真偽値（`true`/`false`）が現れる。読まない属性の
+  not-fetched とは別のものである。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、
