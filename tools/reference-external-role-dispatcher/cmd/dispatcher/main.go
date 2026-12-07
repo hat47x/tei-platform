@@ -233,9 +233,11 @@ func resolveHarnessTarget(cfg dispatch.Config, harnessOverride string) string {
 	if harnessOverride != "" {
 		// An accepted alias resolves to the canonical adapter name: the Step
 		// Code adapter reports itself as "step-code" (step.go), so reporting
-		// "step" made model and run disagree for the same input. Unsupported
-		// overrides stay verbatim so the runner's own rejection is visible.
-		if strings.EqualFold(strings.TrimSpace(harnessOverride), "step") {
+		// "step" made model and run disagree for the same input. Only the
+		// EXACT spelling resolves: explicit overrides are deliberately
+		// case-sensitive (buildHarness passes them through verbatim), so a
+		// padded or mixed-case value must still reach the runner's rejection.
+		if harnessOverride == "step" {
 			return "step-code"
 		}
 		return harnessOverride
