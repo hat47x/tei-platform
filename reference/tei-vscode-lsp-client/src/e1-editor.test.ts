@@ -254,6 +254,45 @@ export async function run(): Promise<void> {
     `E1-EDITOR-PASS completions=${items.length} includes-sales.order at ${lineOfUse}:${prefixColumn}`,
   );
 
+  // ---- 5b. a non-ASCII line, to see what a UTF-16 client sends -----------
+  //
+  // The design leaves "a client that talks UTF-16 while the adapter declares
+  // utf-8" unverified. VS Code is such a client when it does not honour the
+  // declaration. This probe opens the file with Japanese prose and asks for
+  // the definition of an operator declared on it, then reports the line the
+  // editor arrived at. Whether the answer matches the declaration is recorded
+  // honestly: if VS Code sent UTF-16 positions, the probe lands elsewhere and
+  // the mismatch is the finding.
+  const mdTarget = vscode.Uri.file(
+    path.join(workspace, "semantic", "sales", "predicates.tei.md"),
+  );
+  const md = await vscode.workspace.openTextDocument(mdTarget);
+  await vscode.window.showTextDocument(md);
+  const mdLines = md.getText().split("\n");
+  const opLine = mdLines.findIndex((l) => l.startsWith("operator sales.code_non_empty:"));
+  assert.ok(opLine >= 0, "the non-ASCII fixture lost its operator declaration");
+  const opColumn = mdLines[opLine].indexOf("code_non_empty");
+  assert.ok(opColumn >= 0, "the operator declaration lost its identifier");
+  const mdDefinitions = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeDefinitionProvider", mdTarget, new vscode.Position(opLine, opColumn));
+  assert.ok(
+    mdDefinitions && mdDefinitions.length > 0,
+    `the editor got no definition for sales.code_non_empty on a non-ASCII line at ` +
+      `${opLine}:${opColumn}`,
+  );
+  const mdDefinition = mdDefinitions[0];
+  const matches = mdDefinition.range.start.line === opLine;
+  console.log(
+    `E1-EDITOR-${matches ? "PASS" : "INFO"} non-ASCII-definition at ` +
+      `${mdDefinition.uri.fsPath}:${mdDefinition.range.start.line}:${mdDefinition.range.start.character}` +
+      ` (asked at ${opLine}:${opColumn}, match=${matches})`,
+  );
+  assert.ok(
+    matches,
+    `the definition on a non-ASCII line landed on line ${mdDefinition.range.start.line}, ` +
+      `but the declaration is on ${opLine}: the editor sent positions the adapter read ` +
+      `in the wrong encoding, which is the mismatch the design leaves unverified`,
+  );
+
   // ---- 6. prepare rename through the editor's command --------------------
   //
   // "Rename" (F2) first calls textDocument/prepareRename. The adapter answers
