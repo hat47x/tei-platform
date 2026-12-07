@@ -133,6 +133,12 @@ var standardDateReading string
 //go:embed internal/stdpart/presence.c
 var standardPresence string
 
+//go:embed internal/stdpart/unique.h
+var standardUniqueHeader string
+
+//go:embed internal/stdpart/unique.c
+var standardUnique string
+
 var (
 	prefixPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	decimalPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
@@ -147,6 +153,8 @@ type compiledRule struct {
 	SubjectAttr  core.CanonicalID
 	ComparedAttr core.CanonicalID
 	IfPresent    bool
+	// RelationAttr is the relation a relation-unique rule reads.
+	RelationAttr core.CanonicalID
 }
 
 func canonical(id core.CanonicalID) bool {
@@ -277,6 +285,19 @@ func Emit(input Input) Output {
 			}
 			b.SubjectAttr, b.ComparedAttr = v.Attribute, v.Compared
 			b.ComparedAttr = v.Compared
+		case v.Kind == semantic.ValidationRelationUnique:
+			// A relation-unique rule reads the keys of a relation, one row at
+			// a time. It resolves no value type: the keys are compared by
+			// content. The relation must be canonical, and the rule reads no
+			// second attribute.
+			b.Kind = "relation-unique"
+			if !canonical(v.Attribute) || !canonical(v.Relation) || v.Compared != "" {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"relation-unique rule %s requires one canonical relation and its key attribute", v.ID)
+				continue
+			}
+			b.RelationAttr = v.Relation
+			b.ValueAttr = v.Attribute
 		default:
 			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses unsupported kind or operator %q", v.ID, v.Kind)
 			continue
@@ -290,6 +311,9 @@ func Emit(input Input) Output {
 		} else if b.Kind == "required-if" {
 			// A presence rule resolves no type: it asks whether a value is
 			// there, and any value answers that.
+		} else if b.Kind == "relation-unique" {
+			// A relation rule resolves no type either: its keys are compared
+			// by content, whatever type the key attribute is declared with.
 		} else if rule.AttributeType != "std.decimal" ||
 			(b.Kind == "within" && rule.Within.HighAttributeType != "std.decimal") {
 			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID, "rule %s requires resolved std.decimal attributes", v.ID)
@@ -326,7 +350,7 @@ func Emit(input Input) Output {
 		// Every attribute the rule reads gets a number, including the second
 		// date of a not-after rule. A date rule reads two attributes, and a
 		// number missing from the header would make the reader receive zero.
-		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr, b.ComparedAttr} {
+		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr, b.ComparedAttr, b.RelationAttr} {
 			if id == "" {
 				continue
 			}
