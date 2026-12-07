@@ -33,7 +33,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 /* The three-valued answers of one comparison. The algebra is the Kleene one:
    one certain counterexample settles it, it is certain only when both sides
@@ -90,10 +89,22 @@ static overlap_tri overlap_starts_by_end(const tei_overlap_row *a, const tei_ove
     return overlap_date_compare(&a->start, &b->end) <= 0 ? OVERLAP_YES : OVERLAP_NO;
 }
 
+/* overlap_group_equal compares two group values by content. A freestanding
+   target has no library memcmp to call, so the comparison walks the bytes
+   itself; the loop is what memcmp would inline to, and it keeps the decision
+   path free of a library dependency. */
 static bool overlap_group_equal(const tei_overlap_row *a, const tei_overlap_row *b)
 {
-    return a->group_length == b->group_length &&
-           memcmp(a->group_text, b->group_text, a->group_length) == 0;
+    size_t i;
+    if (a->group_length != b->group_length) {
+        return false;
+    }
+    for (i = 0; i < a->group_length; ++i) {
+        if (a->group_text[i] != b->group_text[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
