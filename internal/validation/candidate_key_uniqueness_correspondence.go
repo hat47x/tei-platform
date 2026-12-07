@@ -46,11 +46,17 @@ import (
 // the mapping cannot express the combination, so the absence is a property of the
 // mapping's coverage, which its own checks speak about.
 func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
-	mapped := map[core.CanonicalID]persistence.Mapping{}
+	// Every mapping of a Data is checked, not the first one found. A Data may
+	// carry more than one persistence mapping (the store refuses a second one at
+	// write time, but `tei validate` accepts it), and each table that stores the
+	// Data must make the key unique on its own. Checking only the first mapping
+	// reported nothing for a second table that allowed duplicates — measured:
+	// two mappings of one Data, the first with `primary-key` over the key and the
+	// second with no primary key and no unique constraint, validated `ok` and the
+	// check was silent.
+	mapped := map[core.CanonicalID][]persistence.Mapping{}
 	for _, mapping := range w.Persistence {
-		if _, exists := mapped[mapping.SemanticData]; !exists {
-			mapped[mapping.SemanticData] = mapping
-		}
+		mapped[mapping.SemanticData] = append(mapped[mapping.SemanticData], mapping)
 	}
 	if len(mapped) == 0 {
 		return nil
@@ -59,70 +65,72 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 	var out []Diagnostic
 	for _, namespace := range w.Semantics {
 		for _, data := range namespace.Data {
-			mapping, hasTable := mapped[data.ID]
+			mappings, hasTable := mapped[data.ID]
 			if !hasTable {
 				continue
 			}
-			stored := map[core.CanonicalID]bool{}
-			for _, column := range mapping.Columns {
-				stored[column.Attribute] = true
-			}
-			declared := map[string]bool{}
-			// Three physical declarations can carry a candidate key's
-			// uniqueness, and all three must count. Reading only one of them
-			// reports a key the database does enforce as unenforced — measured:
-			// `examples/shop-catalog` declares `candidate-key OrderKey` over
-			// `shop.order.order_id` and maps that attribute as `primary-key`,
-			// so the key is enforced by the PRIMARY KEY and no unique
-			// constraint names it.
-			if len(mapping.PrimaryKey) > 0 {
-				declared[attributeSetKey(mapping.PrimaryKey)] = true
-			}
-			for _, constraint := range mapping.UniqueConstraints {
-				declared[attributeSetKey(constraint.Attributes)] = true
-			}
-			for _, index := range mapping.Indexes {
-				if !index.Unique {
-					// A non-unique index does not make a combination
-					// unique; counting it would accept a duplicate row.
-					continue
+			for _, mapping := range mappings {
+				stored := map[core.CanonicalID]bool{}
+				for _, column := range mapping.Columns {
+					stored[column.Attribute] = true
 				}
-				declared[attributeSetKey(index.Attributes)] = true
-				if len(index.Keys) > 0 {
-					keys := make([]core.CanonicalID, 0, len(index.Keys))
-					for _, key := range index.Keys {
-						if key.Attribute != "" {
-							keys = append(keys, key.Attribute)
+				declared := map[string]bool{}
+				// Three physical declarations can carry a candidate key's
+				// uniqueness, and all three must count. Reading only one of them
+				// reports a key the database does enforce as unenforced — measured:
+				// `examples/shop-catalog` declares `candidate-key OrderKey` over
+				// `shop.order.order_id` and maps that attribute as `primary-key`,
+				// so the key is enforced by the PRIMARY KEY and no unique
+				// constraint names it.
+				if len(mapping.PrimaryKey) > 0 {
+					declared[attributeSetKey(mapping.PrimaryKey)] = true
+				}
+				for _, constraint := range mapping.UniqueConstraints {
+					declared[attributeSetKey(constraint.Attributes)] = true
+				}
+				for _, index := range mapping.Indexes {
+					if !index.Unique {
+						// A non-unique index does not make a combination
+						// unique; counting it would accept a duplicate row.
+						continue
+					}
+					declared[attributeSetKey(index.Attributes)] = true
+					if len(index.Keys) > 0 {
+						keys := make([]core.CanonicalID, 0, len(index.Keys))
+						for _, key := range index.Keys {
+							if key.Attribute != "" {
+								keys = append(keys, key.Attribute)
+							}
+						}
+						if len(keys) > 0 {
+							declared[attributeSetKey(keys)] = true
 						}
 					}
-					if len(keys) > 0 {
-						declared[attributeSetKey(keys)] = true
+				}
+				for _, key := range data.CandidateKeys {
+					if len(key.Attributes) == 0 {
+						continue
 					}
+					if !allStored(key.Attributes, stored) {
+						// The mapping does not store every attribute the key
+						// spans, so no constraint could carry this combination.
+						// Reporting it would ask the mapping to express something
+						// its own coverage checks already speak about.
+						continue
+					}
+					if declared[attributeSetKey(key.Attributes)] {
+						continue
+					}
+					keySubject := subject.Subject{Kind: "semantic-candidate-key", ID: string(key.ID)}
+					out = append(out, Diagnostic{
+						Code:     "CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE",
+						Severity: Warning,
+						Message: fmt.Sprintf(
+							"candidate key %s states that %s identifies a row, but none of the primary key, the unique constraints, or the unique indexes in table %s spans that combination: the database accepts duplicate rows",
+							key.ID, strings.Join(attributeNames(key.Attributes), " and "), mapping.Table),
+						Subject: &keySubject,
+					})
 				}
-			}
-			for _, key := range data.CandidateKeys {
-				if len(key.Attributes) == 0 {
-					continue
-				}
-				if !allStored(key.Attributes, stored) {
-					// The mapping does not store every attribute the key
-					// spans, so no constraint could carry this combination.
-					// Reporting it would ask the mapping to express something
-					// its own coverage checks already speak about.
-					continue
-				}
-				if declared[attributeSetKey(key.Attributes)] {
-					continue
-				}
-				keySubject := subject.Subject{Kind: "semantic-candidate-key", ID: string(key.ID)}
-				out = append(out, Diagnostic{
-					Code:     "CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE",
-					Severity: Warning,
-					Message: fmt.Sprintf(
-						"candidate key %s states that %s identifies a row, but none of the primary key, the unique constraints, or the unique indexes in its mapping spans that combination: the database accepts duplicate rows",
-						key.ID, strings.Join(attributeNames(key.Attributes), " and ")),
-					Subject: &keySubject,
-				})
 			}
 		}
 	}
