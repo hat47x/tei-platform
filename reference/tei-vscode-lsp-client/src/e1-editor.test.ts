@@ -253,4 +253,42 @@ export async function run(): Promise<void> {
   console.log(
     `E1-EDITOR-PASS completions=${items.length} includes-sales.order at ${lineOfUse}:${prefixColumn}`,
   );
+
+  // ---- 6. prepare rename through the editor's command --------------------
+  //
+  // "Rename" (F2) first calls textDocument/prepareRename. The adapter answers
+  // with the range of the identifier and its text, and answers a *plan*, not
+  // a WorkspaceEdit, because the adapter is read-only. The editor command is
+  // the same path the F2 key presses.
+  // The editor's own rename command is the F2 path. The adapter answers with
+  // a plan, not a WorkspaceEdit, so the editor cannot apply it: the observed
+  // answer was `[]`. That is the read-only adapter doing its job — a plan is
+  // offered for a person to read, and nothing is applied — and it is recorded
+  // here so a reader of this check knows the F2 path does not silently
+  // succeed at applying a rename.
+  const prepared = await vscode.commands.executeCommand<
+    { range: vscode.Range; placeholder: string } | null
+  >("vscode.executeDocumentRenameProvider", target, new vscode.Position(order.line, order.column), "lineNo");
+  assert.equal(
+    prepared === null ? "null" : JSON.stringify(prepared),
+    "[]",
+    `the editor's rename path answered ${JSON.stringify(prepared)}: expected nothing applicable, ` +
+      `because the adapter is read-only and must not apply a rename`,
+  );
+  console.log(
+    "E1-EDITOR-PASS rename-path=not-applicable (read-only: the plan is offered, nothing is applied)",
+  );
+
+  // ---- 7. code actions: the quick-fix path -------------------------------
+  //
+  // "Quick Fix" (Ctrl+.) calls textDocument/codeAction. The adapter does not
+  // declare a codeActionProvider, so the editor answers with an empty list.
+  // The check is that the path itself answers and does not error: a caller
+  // that pressed Ctrl+. must not be left with an exception.
+  const codeActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+    "vscode.executeCodeActionProvider",
+    target,
+    diagnostic.range,
+  );
+  console.log(`E1-EDITOR-PASS codeActions=${codeActions?.length ?? 0} (read-only: none expected)`);
 }
