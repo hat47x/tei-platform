@@ -153,7 +153,7 @@ func TestCemitDiagnostics(t *testing.T) {
 	other := rules[0]
 	other.Validation.ID = "sales.order_line_quantity_positive"
 	unsupported := rules[0]
-	unsupported.Validation.Kind = "relation-unique"
+	unsupported.Validation.Kind = "no-overlap"
 	nondecimal := rules[1]
 	nondecimal.AttributeType = "std.text"
 	invalidID := rules[0]
