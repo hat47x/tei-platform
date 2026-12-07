@@ -283,9 +283,31 @@ func TestRowCheckCountsAreDerivedFromTheFindings(t *testing.T) {
 	}
 
 	report := CheckRows(model, dataset)
-	sum := report.Violated + report.Satisfied + report.NotEvaluable
-	if sum != len(report.Findings) {
-		t.Fatalf("counts sum to %d, list has %d", sum, len(report.Findings))
+	// The finding list holds only findings about obligations the model states. An
+	// element with no key states none, so it is counted in notEvaluable without
+	// appearing in the list — that is the whole point of InspectedNoKey.
+	listFindings := report.Violated + report.Satisfied
+	for _, finding := range report.Findings {
+		if finding.Verdict == RowVerdictNotEvaluable {
+			listFindings++
+		}
+	}
+	if listFindings != len(report.Findings) {
+		t.Fatalf("list counts sum to %d, list has %d", listFindings, len(report.Findings))
+	}
+	inspected := len(report.InspectedNoKey) + len(report.UndeclaredData)
+	if report.NotEvaluable != listFindings-report.Violated-report.Satisfied+inspected {
+		// Recompute directly so the assertion says what it means.
+		negated := 0
+		for _, finding := range report.Findings {
+			if finding.Verdict == RowVerdictNotEvaluable {
+				negated++
+			}
+		}
+		if report.NotEvaluable != negated+inspected {
+			t.Fatalf("notEvaluable %d, findings %d + inspected %d",
+				report.NotEvaluable, negated, inspected)
+		}
 	}
 }
 
@@ -353,17 +375,22 @@ func TestRowCheckReportsRowsForAnUndeclaredElement(t *testing.T) {
 		},
 	}
 	report := CheckRows(model, dataset)
+	// The model declares nothing for this element, so no obligation can be named
+	// against it. It is recorded in UndeclaredData instead, and no finding is
+	// invented.
 	found := false
-	for _, finding := range report.Findings {
-		if finding.DataID == "ghost" {
+	for _, id := range report.UndeclaredData {
+		if id == "ghost" {
 			found = true
-			if finding.Verdict != RowVerdictNotEvaluable {
-				t.Fatalf("undeclared element verdict = %q", finding.Verdict)
-			}
 		}
 	}
 	if !found {
-		t.Fatalf("rows for an undeclared element are not reported: %+v", report.Findings)
+		t.Fatalf("rows for an undeclared element are not recorded: %+v", report.UndeclaredData)
+	}
+	for _, finding := range report.Findings {
+		if finding.DataID == "ghost" {
+			t.Fatalf("a finding was invented for an undeclared element: %+v", finding)
+		}
 	}
 }
 
@@ -377,20 +404,23 @@ func TestRowVerdictsAreClosedAndEmitted(t *testing.T) {
 		t.Fatalf("RowVerdicts has %d values, want 3", len(published))
 	}
 
+	// A not-evaluable verdict now comes only from a declared key with no row to
+	// check, because an element with no key states no obligation and is reported in
+	// InspectedNoKey instead. So the fixture states a key and supplies no row for it.
 	model := NewThreeElementModel("probe", "Probe")
 	model.DataElements = []DataElement{
 		{ID: "customer", Name: "Customer",
 			Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
 			CompositeKey: []string{"customerId"}},
-		{ID: "memo", Name: "Memo",
-			Attributes: []DataAttribute{{ID: "text", Name: "Text", Type: "text"}}},
+		{ID: "order", Name: "Order",
+			Attributes:   []DataAttribute{{ID: "orderId", Name: "Order ID", Type: "text", Key: true}},
+			CompositeKey: []string{"orderId"}},
 	}
 	dataset := GeneratedDataset{
 		SchemaVersion: "hand-written",
 		Rows: []GeneratedRow{
 			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
 			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
-			{DataID: "memo", Index: 0, Values: []GeneratedValue{{Attribute: "text", Value: "x"}}},
 		},
 	}
 

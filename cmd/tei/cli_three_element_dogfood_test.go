@@ -198,24 +198,23 @@ func TestDogfoodObligationFixtureKeepsOneUnkeyedElement(t *testing.T) {
 	}
 	report := threeelement.CheckRows(model, dataset)
 
-	if report.NotEvaluable != 2 {
-		t.Fatalf("notEvaluable = %d, want 2 (present and unique for the unkeyed element)", report.NotEvaluable)
+	// The unkeyed element states no key obligation, so the row check reports no
+	// finding against it. What it must do is record that it looked and found
+	// nothing to settle, so an empty finding list is not read as "all keys fine".
+	if len(report.InspectedNoKey) != 1 || report.InspectedNoKey[0] != "orphan" {
+		t.Fatalf("inspectedNoKey = %v, want [orphan]", report.InspectedNoKey)
 	}
-	// The unkeyed element is `orphan`, and both its obligations are named.
-	sawOrphan := map[string]bool{}
+	// And no finding may name an obligation for it, because the model states none.
 	for _, finding := range report.Findings {
-		if finding.DataID != "orphan" {
-			continue
+		if finding.DataID == "orphan" {
+			t.Fatalf("a finding was invented for the unkeyed element: %+v", finding)
 		}
-		if finding.Verdict != threeelement.RowVerdictNotEvaluable {
-			t.Errorf("orphan %s verdict = %q", finding.Obligation, finding.Verdict)
-		}
-		sawOrphan[finding.Obligation] = true
 	}
-	for _, obligation := range []string{threeelement.ObligationKeyPresent, threeelement.ObligationKeyUnique} {
-		if !sawOrphan[obligation] {
-			t.Errorf("the orphan element does not report %q", obligation)
-		}
+	// The four findings that do exist are the two key obligations for each of the
+	// two keyed Data elements.
+	if len(report.Findings) != 4 {
+		t.Fatalf("%d finding(s), want 4 (two key obligations for customer and order)",
+			len(report.Findings))
 	}
 }
 

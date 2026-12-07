@@ -35,6 +35,8 @@ type checkRowsEnvelope struct {
 		AuthorityLimits  []string                  `json:"authorityLimits"`
 		Described        []string                  `json:"described"`
 		RowSetSource     string                    `json:"rowSetSource"`
+		InspectedNoKey   []string                  `json:"inspectedNoKey"`
+		UndeclaredData   []string                  `json:"undeclaredData"`
 	} `json:"result"`
 }
 
@@ -84,27 +86,52 @@ func TestCheckRowsJudgesTheShippedFixture(t *testing.T) {
 	if !foundVacuous {
 		t.Fatalf("the answer does not say the uniqueness verdict is vacuous: %v", r.AuthorityLimits)
 	}
-	// Violations are possible; what must hold is that the counts agree with the list.
-	if sum := r.Violated + r.Satisfied + r.NotEvaluable; sum != len(r.Findings) {
-		t.Fatalf("counts sum to %d, list has %d", sum, len(r.Findings))
-	}
-	// The orphan has no key, so it is reported as not evaluable rather than
-	// silently passing.
-	sawOrphan := false
+	// The finding list holds only findings about obligations the model states. An
+	// element with no key states none, so it is counted in notEvaluable and recorded
+	// in inspectedNoKey without a finding. The two must still agree.
+	listViolated, listSatisfied := 0, 0
 	for _, finding := range r.Findings {
-		if finding.DataID != "orphan" {
-			continue
+		switch finding.Verdict {
+		case threeelement.RowVerdictViolated:
+			listViolated++
+		case threeelement.RowVerdictSatisfied:
+			listSatisfied++
 		}
-		sawOrphan = true
-		if finding.Verdict != threeelement.RowVerdictNotEvaluable {
-			t.Fatalf("orphan verdict = %q, want not-evaluable", finding.Verdict)
+	}
+	if r.Violated != listViolated || r.Satisfied != listSatisfied {
+		t.Fatalf("counts violated=%d satisfied=%d, list has %d/%d",
+			r.Violated, r.Satisfied, listViolated, listSatisfied)
+	}
+	if r.NotEvaluable != len(r.InspectedNoKey)+len(r.Findings) {
+		// Enumerate any not-evaluable findings too.
+		notEvaluableFindings := 0
+		for _, finding := range r.Findings {
+			if finding.Verdict == threeelement.RowVerdictNotEvaluable {
+				notEvaluableFindings++
+			}
 		}
-		if finding.Detail == "" {
-			t.Fatalf("a not-evaluable finding carries no reason")
+		if r.NotEvaluable != notEvaluableFindings+len(r.InspectedNoKey) {
+			t.Fatalf("notEvaluable %d, findings %d + inspected %d",
+				r.NotEvaluable, notEvaluableFindings, len(r.InspectedNoKey))
+		}
+	}
+	// The orphan has no key, so it states no key obligation and the check must not
+	// invent a finding against one. What it must do is record that it looked and
+	// found nothing to settle, so an empty finding list is not read as "all keys
+	// fine".
+	sawOrphan := false
+	for _, id := range r.InspectedNoKey {
+		if id == "orphan" {
+			sawOrphan = true
 		}
 	}
 	if !sawOrphan {
-		t.Fatalf("the orphan element is not reported: %+v", r.Findings)
+		t.Fatalf("the orphan element is not recorded in inspectedNoKey: %+v", r.InspectedNoKey)
+	}
+	for _, finding := range r.Findings {
+		if finding.DataID == "orphan" {
+			t.Fatalf("a finding was invented for the unkeyed element: %+v", finding)
+		}
 	}
 	// Every finding is described, one line each.
 	if len(r.Described) != len(r.Findings) {
