@@ -3058,7 +3058,7 @@
     {
       "id": "devCheckReport",
       "name": "Dev check report",
-      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, Clean, NotCovered and AuthorityLimits. RowSetSupplied says the caller supplied the rows, in which case RowsPerData is zero because that count shaped nothing. Clean means validation found no error and no candidate row violated a key; it does not mean nothing was reported, and WarningFindings and BlockedObligations state what Clean leaves out. It does not mean the model is accepted.",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key. MergeBlocking means the model states a declaration its own contents cannot settle, so merging it would land a claim that resolves to nothing; a dangling cross reference makes MergeBlocking true while Clean stays true, which is why the two are separate fields.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -3114,6 +3114,11 @@
         {
           "id": "clean",
           "name": "Clean",
+          "type": "boolean"
+        },
+        {
+          "id": "mergeBlocking",
+          "name": "Merge blocking",
           "type": "boolean"
         },
         {
