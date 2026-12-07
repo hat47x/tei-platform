@@ -192,8 +192,15 @@ func TestTheGeneratedReaderProgramCompiles(t *testing.T) {
 	output, err := build.CombinedOutput()
 	if err != nil {
 		// A missing module cache is an environment limit, not a generator bug.
+		// "module lookup disabled by GOPROXY=off" is the same limit seen from a
+		// different angle: with an empty go.sum and -mod=mod, `go vet` has to
+		// resolve the whole module graph, and a test-only requirement of a
+		// transitive module (github.com/jackc/pgpassfile requires
+		// github.com/stretchr/testify) is not in the cache, so the lookup is
+		// refused before the generated program is compiled at all.
 		if strings.Contains(string(output), "no required module provides") ||
 			strings.Contains(string(output), "missing go.sum entry") ||
+			strings.Contains(string(output), "module lookup disabled") ||
 			strings.Contains(string(output), "dial tcp") {
 			t.Skipf("the module cache cannot supply pgx here: %s", output)
 		}
