@@ -174,7 +174,7 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 初回の一規則では、既存の [InputRecord](../../internal/codegen/record/input.go) が Source の位置と指紋を、[Trace と Manifest](../../internal/codegen/goemit/records.go) が生成先の記号・役割・ファイルの指紋を記録する。Trace の記号が実ファイルに存在することも照合する。初版の入力記録が持つ規則は一件であり、Plugin の [BuildPlan](../../internal/plugin/build.go) が固定する部品のビルド入力から、要求された意味要素の集合は導けない。
 
-**複数規則の入力記録（案）。** 従来の [Target 生成](../../internal/targetgen/targetgen.go) は複数規則を一度に下げるが、入力記録には先頭の一件を渡す。発行先の Manifest が指す入力記録に、生成したすべての規則の出現位置が含まれるようにする。方式案は、現行の `draft.1` の一規則記録を読み取れるまま、複数規則用の版を追加すること。全規則の ID・原文位置・内容の指紋を同じ Load から得て、ID 順に固定した一つの記録を発行する。入力順だけを入れ替えた場合は同じ指紋とし、二件目だけの定義変更も記録へ反映する。対象の欠落・重複・別の原文版を拒否し、Manifest が実際に発行した入力記録のバイトを指すことを、生成・発行・再読取りの一巡で確かめる。版の形式と導入順は [#5774](https://github.com/hat47x/tei-platform/issues/5774) でレビューする。
+**複数規則の入力記録（案）。** 初期の [Target 生成](../../internal/targetgen/targetgen.go) は複数規則を一度に下げ、入力記録に最初の一件だけを渡していた。発行先の Manifest が指す入力記録に、生成したすべての規則の出現位置が含まれるようにする。方式案は、現行の `draft.1` の一規則記録を読み取れるまま、複数規則用の版を追加すること。全規則の ID・原文位置・内容の指紋を同じ Load から得て、ID 順に固定した一つの記録を発行する。入力順だけを入れ替えた場合は同じ指紋とし、二件目だけの定義変更も記録へ反映する。対象の欠落・重複・別の原文版を拒否し、Manifest が実際に発行した入力記録のバイトを指すことを、生成・発行・再読取りの一巡で確かめる。版の形式と導入順は [#5774](https://github.com/hat47x/tei-platform/issues/5774) でレビューする。
 
 複数規則から一件を削る検収では、ビルドした実行物からも削った規則が消えることを確かめる。現行の [Publish](../../internal/codegen/publish/publish.go) は古いファイルを保持するため、Go Target の検収では [空のディレクトリに展開する Build](../../internal/targetgen/build.go) を使う。Manifest の差分に削除が載ったことと、ビルドの対象から除かれたことは、それぞれ確認する。
 
@@ -273,11 +273,11 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 この反映は実装・検収の順序を定める。生成形式の安定版、ADR-0045の採否、製品受入は対応する担当で引き続き判断する。
 
-**入力記録の実装（#5774、2026-12-02）。** §10.2の「固定する入力と証拠」のうち、生成・ビルド段階の入力記録をdraft.1として置いた。新しい正本は増やさず、既存の[`internal/codegen/record`](../../internal/codegen/record/input.go)へ`InputRecord`（`tei.codegen.input-record/draft.1`、JSON Schema同居）を足し、`goemit.Output.ManifestFor`がそのダイジェストをManifestの`input`へ結ぶ。記録するのは、生成器SourceのID・版・ダイジェスト、ロックのダイジェスト（読んだ場合だけ）、Workspace manifestの指紋、管理対象Sourceのrevision、下げた一規則の原文位置とartifactダイジェスト、Targetの言語とパッケージ、checkoutのコミットと未コミットの追加・変更・削除、checkout外から読んだ入力の指紋である。**受理の状態は持たない。** 記録は`inputrecord.FromLoad`が**下げたのと同じ`Workspace.Load`**から作る。生成後にディレクトリを読み直して記録すると、生成が読んでいない後の状態を名指すことになるため、この入口だけを用意し、再読取りの経路は作らない。`commit`が無いのに`changes`があれば拒否する（checkoutを観測していない記録が、cleanなtreeを観測したように読まれないため）。形式を選ぶときに試すとしていた履歴のない作業ツリー・移動した原文・別Checkoutでの再取得のうち、**移動した原文は試験で固定した**（同じLoadの記録は、後で原文を編集しても変わらない）。履歴のない作業ツリーと別Checkoutでの再取得は未実施である。`commit`と`changes`の実値をGitから取る工程はまだ接続しておらず、呼び手が渡す。したがって現時点の資格は**試験だけ**であり、生成物を書く製品経路はまだこの記録を書かない。
+**入力記録の実装（#5774、2026-12-02）。** §10.2の「固定する入力と証拠」のうち、生成・ビルド段階の入力記録をdraft.1として置いた。新しい正本は増やさず、既存の[`internal/codegen/record`](../../internal/codegen/record/input.go)へ`InputRecord`（`tei.codegen.input-record/draft.1`、JSON Schema同居）を足し、`goemit.Output.ManifestFor`がそのダイジェストをManifestの`input`へ結ぶ。記録するのは、生成器SourceのID・版・ダイジェスト、ロックのダイジェスト（読んだ場合だけ）、Workspace manifestの指紋、管理対象Sourceのrevision、下げた一規則の原文位置とartifactダイジェスト、Targetの言語とパッケージ、checkoutのコミットと未コミットの追加・変更・削除、checkout外から読んだ入力の指紋である。**受理の状態は持たない。** 記録は`inputrecord.FromLoad`が**下げたのと同じ`Workspace.Load`**から作る。生成後にディレクトリを読み直して記録すると、生成が読んでいない後の状態を名指すことになるため、この入口だけを用意し、再読取りの経路は作らない。`commit`が無いのに`changes`があれば拒否する（checkoutを観測していない記録が、cleanなtreeを観測したように読まれないため）。形式を選ぶときに試すとしていた履歴のない作業ツリー・移動した原文・別Checkoutでの再取得のうち、**移動した原文は試験で固定した**（同じLoadの記録は、後で原文を編集しても変わらない）。履歴のない作業ツリーと別Checkoutでの再取得は未実施である。`commit`と`changes`の実値をGitから取る工程はまだ接続しておらず、呼び手が渡す。この時点の検証範囲は試験までだった。現在の発行入口と形式は、後段の「複数規則の入力記録」「利用者向けの発行入口」を参照する。
 
-**差分生成の実装（2026-12-02）。** 同じ`internal/codegen/record`へ`Diff`と`CompareManifests`を足した。前回と今回のManifestをパスとダイジェストで比べ、追加・削除・変更・維持の4群へ全パスを一度ずつ分類する。バイトが一致して来歴欄だけが違う部材は「維持」とする（読む側が消費するのはバイトであり、来歴は生成の説明であって成果物ではないため。逆に扱いたい読者はこの判断を変える必要がある）。`Manifest.Verify`は記録した部材が今も同じバイトかを独立に読み直して確かめる。ただし**一覧に無い古いファイルは見ない**ので、ディレクトリ全体を置き換える生成は`CompareManifests`で部材集合そのものを比べる必要がある。この限界は試験で固定した。§10.3の「生成済みファイルが前回Manifestの指紋と合わなければ上書き前に止める」の**判定部品**までが動き、上書きを止める書出し経路への接続は未実装である。
+**差分生成の実装（2026-12-02）。** 同じ`internal/codegen/record`へ`Diff`と`CompareManifests`を足した。前回と今回のManifestをパスとダイジェストで比べ、追加・削除・変更・維持の4群へ全パスを一度ずつ分類する。バイトが一致して来歴欄だけが違う部材は「維持」とする（読む側が消費するのはバイトであり、来歴は生成の説明であって成果物ではないため。逆に扱いたい読者はこの判断を変える必要がある）。`Manifest.Verify`は記録した部材が今も同じバイトかを独立に読み直して確かめる。ただし**一覧に無い古いファイルは見ない**ので、ディレクトリ全体を置き換える生成は`CompareManifests`で部材集合そのものを比べる必要がある。この限界は試験で固定した。§10.3の「生成済みファイルが前回Manifestの指紋と合わなければ上書き前に止める」の判定部品を実装した。書出し時の扱いは後段の「利用者向けの発行入口」を参照する。
 
-**書出しと成果物管理（2026-12-02、#5774）。** §10.3の「生成先一式を一時領域に作る」「生成済みファイルが前回Manifestの指紋と合わなければ、上書き前に止め」を、`internal/codegen/publish` として置いた。一回の生成先は、生成物・`input-record.json`・`codegen-manifest.json` の三つ組で、Manifestは最後に書く（途中で止まった生成先が、前回のManifestと半端な生成物という読める状態に留まるため）。公開は次の三つで**止まり、ディレクトリを変更しない**：前回Manifestの部材が今も同じバイトでない（人手の編集）、ディレクトリはあるがManifestが無い（所有を確かめられない）、出力先がディレクトリでない。`Replace` を明示した呼び手だけが編集済みの生成を上書きでき、その事実を `ReplacedEdited` で返す。**辞める部材は消さない。** 削除は破壊的で、古い部材は `Diff.Removed` として返るので、呼び手が報告してから決める。消してはいけない生成先では、新しいディレクトリへ出す。一時領域→一括切替の方式は、稼働中の生成先を置き換える具体例が出た段階で扱う（現行の `tools/reference-generator-selection` は、出力先が既にあれば拒否する既定のまま）。**製品の`tei` CLI・Target Generator・self-buildは、まだこの公開経路を呼んでいない。**
+**書出しと成果物管理（2026-12-02、#5774）。** §10.3の「生成先一式を一時領域に作る」「生成済みファイルが前回Manifestの指紋と合わなければ、上書き前に止め」を、`internal/codegen/publish` として置いた。一回の生成先は、生成物・`input-record.json`・`codegen-manifest.json` の三つ組で、Manifestは最後に書く（途中で止まった生成先が、前回のManifestと半端な生成物という読める状態に留まるため）。公開は次の三つで**止まり、ディレクトリを変更しない**：前回Manifestの部材が今も同じバイトでない（人手の編集）、ディレクトリはあるがManifestが無い（所有を確かめられない）、出力先がディレクトリでない。`Replace` を明示した呼び手だけが編集済みの生成を上書きでき、その事実を `ReplacedEdited` で返す。**辞める部材は消さない。** 削除は破壊的で、古い部材は `Diff.Removed` として返るので、呼び手が報告してから決める。消してはいけない生成先では、新しいディレクトリへ出す。一時領域→一括切替の方式は、稼働中の生成先を置き換える具体例が出た段階で扱う（現行の `tools/reference-generator-selection` は、出力先が既にあれば拒否する既定のまま）。当時は試験から呼んでいた。製品CLIへの接続は後段の「利用者向けの発行入口」を参照する。
 
 **型を問わない規則 lowering（2026-12-06）。** goemit は「正値規則は `std.decimal` だけ」と拒んでいたが、**意味の検証側は `std.integer`・`std.decimal`・`std.money` のどれでも正値規則を受け付ける**（`internal/validation` の `isNumericType`）。生成器の意味より狭かったため、出荷済み `reference/workspace` の整数規則（`line_number`）を下げられなかった。今後は同じ集合を受ける。
 
@@ -290,19 +290,25 @@ Conformanceが示すのは、「この契約、このfixture、このTarget成�
 
 **一巡の実証（2026-12-02、試験）。** `internal/codegen/publish` の試験で、製品fixtureのWorkspace（`tei.rule-authoring/v0`を選択済み）から規則を一件下げ、公開し、実`go build`でアプリを組み、実プロセスで答えるところまで通した。期待は規則本文と入力値から手で決め、実行結果から読み返していない。次にMarkdownの述語を別の属性へ書き換えると、生成物のメンバーが変わり、`Diff.Changed` に現れ、入力記録とManifestの`input`も変わる。書き換えた規則を再び下げて公開し、組み直したアプリが同じく動くことも確かめた。最後に生成物を手で編集してから再生成し、`ErrEdited` で止まり、編集が残ることを確かめた。これは**一規則→一Goパッケージ→一実行ファイル**の範囲であり、`tei self-build`、Target Generatorの選択、Studio、実Hostへの配備はこの試験に含まない。
 
-**複数規則の入力記録（#7139、導入候補）。** 組込み Target は選択した規則が一件の場合も [`tei.codegen.input-record/draft.2`](../../internal/codegen/record/schema/input-record-v2.schema.json) を書く。`rules` は ID 順で、各要素の ID・原文位置・原文ファイルの指紋を、生成に使った同じ `Workspace.Load` から採る。組込み Go Target の発行入口は、入力記録・選択した規則・Trace を照合し、Trace が指す関数と、生成済みファイルおよび呼出し側のコードを検査する。不一致では発行先への書込みを始めない。生成器 Source のバイトを観測できたときに `generator.sourceDigest` を記録する。組込み Target がこのバイトを観測しない経路では欄を省く。
+**複数規則の入力記録（[#7139](https://github.com/hat47x/tei-platform/pull/7139)、main統合済み）。** 組込み Target は選択した規則が一件の場合も [`tei.codegen.input-record/draft.2`](../../internal/codegen/record/schema/input-record-v2.schema.json) を書く。`rules` は ID 順で、各要素の ID・原文位置・原文ファイルの指紋を、生成に使った同じ `Workspace.Load` から採る。組込み Go Target の発行入口は、入力記録・選択した規則・Trace を照合し、Trace が指す関数と、生成済みファイルおよび呼出し側のコードを検査する。不一致では発行先への書込みを始めない。生成器 Source のバイトを観測できたときに `generator.sourceDigest` を記録する。組込み Target がこのバイトを観測しない経路では欄を省く。
 
 **読み戻しと移行。** 発行済みの `draft.1` と `draft.2` は `internal/codegen/publish` で読み戻せる。Manifest の `input` が記録を参照する場合は、読み戻したファイルのバイトをその指紋と照合する。外部の読み手が `draft.1` のみを受け付ける場合は、新しい出力を使う前に `draft.2` の読取りへ対応する。Reference の `tools/reference-generator-selection` が出す同名ファイルは同ツールのスキーマに従う。実行物と生成器 Source の照合は [#5774](https://github.com/hat47x/tei-platform/issues/5774) に残る。
 
-**利用者向けの発行入口（[#7260](https://github.com/hat47x/tei-platform/pull/7260)）。** `tei target` は、生成した規則と入力記録の指紋、発行物、前回との差分を報告する。`-build` を使うと、発行するGoのパスと指紋をビルド依存記録とも照合する。`-atomic` は一式を準備してからディレクトリを切り替える。切替の途中では同じ出力先が一時的に存在しない場合がある。過去の発行を引き続き参照する利用者には、世代ごとに固定した発行先を使う。読み手が途切れずに同じ世代を参照し続けられる切替の条件は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検収する。
+**利用者向けの発行入口（[#7260](https://github.com/hat47x/tei-platform/pull/7260)）。** `tei target` は、生成した規則と入力記録の指紋、発行物、前回との差分を報告する。[#7336](https://github.com/hat47x/tei-platform/pull/7336) で通常発行と `-atomic` の両経路に共通の発行前検証を適用した。`-build` を使うと、発行するGoのパスと指紋をビルド依存記録とも照合する。`-atomic` は一式を準備してからディレクトリを切り替える。切替の途中では同じ出力先が一時的に存在しない場合がある。過去の発行を引き続き参照する利用者には、世代ごとに固定した発行先を使う。読み手が途切れずに同じ世代を参照し続けられる切替の条件は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検収する。
 
 **生成モデルへ渡す検証契約（#4553）。** 参照の `tei-generator-context` は、Workspaceで解決した検証規則と、契約の規則ID・種類・対象属性を照合し、規則ID・種類・入力キーを同じ文脈へ出す。検証規則と無関係な既存の算術契約では、従来の文脈を保つ。検収では固定fixtureと文脈のバイト数を照合する。
+
+**関係一意規則の検収（#4553、設計案）。** 公開mainは、`relation-unique` のC99生成とWorkspaceから規則を渡す参照CLIを持つ。評価器と生成Cは、手書きの [共有期待表](../../internal/codegen/uniqueexpectations/table.go) に照らして検証している。[#7449の統合後の確認](https://github.com/hat47x/tei-platform/issues/4553#issuecomment-7475518581)
+
+方式A・Bの比較では、受理済みWorkspaceとの照合で規則ID・関係ID・鍵属性を固定し、同じ読取りの取得範囲と行ごとの鍵の状態を入力にする。完全取得の空集合は成立し、観測行が同じ空集合でも部分取得なら未判定になる。部分取得でも観測済みの重複は不成立にできる。明細が最低一件必要な業務は別の規則で宣言する。取得範囲が不明な入力や、取得状態と値が食い違う入力の扱いも入口で定める。[契約案と受入条件](https://github.com/hat47x/tei-platform/issues/4553#issuecomment-7437830016)
+
+両方式の出力は同じ手書きの判定・理由に照合する。試験ドライバが持つのは各ケースの入力と実行結果で、期待値は外側の比較側に置く。ケース名だけで同じ試験と判断せず、渡した鍵の列・順序・取得範囲が手書き表と一致することを確かめる。実際のProviderが対象行をどこまで取得したかは読取り経路の検収で確認する。参照C99経路の成立に加えて、同じ契約での方式A・Bの生成と選抜が済めば、この検収条件を満たす。
 
 ## 11. 未解決
 
 - decimalをJSON数値で受け取る場合の扱い。指数表記、分数表記、先頭の`+`も独立Expectedで固定していない。
 - Generator Sourceのdigestを載せる欄の整理（`Lineage`と`GenerationProvenance`のどちらへ寄せるか）。
-- `relation-unique`の生成対象（入力が集合になるため、空集合と部分取得の扱いを先に決める必要がある。#4359の調査が示す`EmptyPolicy`の語彙を使う）。
+- `relation-unique`を方式A・Bで比較するための集合入力契約、適合の試験、選抜への接続。受入条件は直前の「関係一意規則の検収」を参照する。
 - 方式Bの生成器に対する、実読込byteの束縛と隔離（#2595、#2515）。
 - メタ生成の深さの上限を、誰がどの単位で決めるか（ADR-0045の未決を引き継ぐ）。
 - ADR-0045の採否。本書はADR-0045が提案中であることを前提にしており、不採用になった場合は本書も見直す。

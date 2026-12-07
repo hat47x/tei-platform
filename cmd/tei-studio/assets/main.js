@@ -383,6 +383,28 @@ function renderExecutionControls(output, plan) {
     form.appendChild(label);
     inputs.push(input);
   }
+  // The business key identifies the row a write changes. It is not part of the
+  // update scope (a key names a row; the scope names what may change), so it is
+  // not an editable field - yet without it the Host cannot build a WHERE clause
+  // and the write is refused with a technical failure. Offering it read here is
+  // what makes the run control usable for an update; for a create the key is
+  // usually among the editable fields already, so dedupe by attribute identity.
+  const offered = new Set(plan.editFields.filter((f) => f.attribute).map((f) => f.attribute));
+  for (const name of plan.businessKey) {
+    const field = (plan.fields || []).find((f) => f.name === name && f.attribute);
+    if (!field || offered.has(field.attribute)) continue;
+    offered.add(field.attribute);
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（業務キー）");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = field.attribute;
+    input.setAttribute("data-attribute", field.attribute);
+    input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
 
   const button = document.createElement("button");
   button.type = "submit";
