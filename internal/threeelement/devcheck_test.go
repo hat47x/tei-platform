@@ -955,3 +955,130 @@ func TestDevCheckDoesNotCarryTheRowFindingLimitForASoundSet(t *testing.T) {
 		}
 	}
 }
+
+// A row defect is one class of thing, so it gets one treatment. A key violation cleared
+// `clean` while a type mismatch, an undeclared cell and a null in a non-nullable column
+// did not — four defects of the same kind giving two opposite verdicts, with nothing
+// saying why. This pins that all four now clear the flag and that a sound set still
+// reads clean.
+func TestDevCheckTreatsEveryRowDefectTheSameWay(t *testing.T) {
+	base := func() ThreeElementModel {
+		model := NewThreeElementModel("probe", "Probe")
+		model.DataElements = []DataElement{{
+			ID: "order", Name: "Order",
+			Attributes: []DataAttribute{
+				{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+				{ID: "amount", Name: "Amount", Type: "number"},
+			},
+			CompositeKey: []string{"orderId"},
+		}}
+		return model
+	}
+
+	cases := []struct {
+		name string
+		rows []GeneratedRow
+	}{
+		{
+			// A key violation: the case that already cleared the flag.
+			name: "key violation",
+			rows: []GeneratedRow{
+				{DataID: "order", Index: 0, Values: []GeneratedValue{
+					{Attribute: "orderId", Value: "o-1"}, {Attribute: "amount", Value: "1"}}},
+				{DataID: "order", Index: 1, Values: []GeneratedValue{
+					{Attribute: "orderId", Value: "o-1"}, {Attribute: "amount", Value: "2"}}},
+			},
+		},
+		{
+			// A type mismatch.
+			name: "type mismatch",
+			rows: []GeneratedRow{
+				{DataID: "order", Index: 0, Values: []GeneratedValue{
+					{Attribute: "orderId", Value: "o-1"}, {Attribute: "amount", Value: "not-a-number"}}},
+			},
+		},
+		{
+			// An undeclared attribute cell.
+			name: "undeclared attribute",
+			rows: []GeneratedRow{
+				{DataID: "order", Index: 0, Values: []GeneratedValue{
+					{Attribute: "orderId", Value: "o-1"}, {Attribute: "nickname", Value: "x"}}},
+			},
+		},
+		{
+			// A null in a non-nullable column.
+			name: "null in a non-nullable column",
+			rows: []GeneratedRow{
+				{DataID: "order", Index: 0, Values: []GeneratedValue{
+					{Attribute: "orderId", Value: "o-1"}, {Attribute: "amount", Value: ""}}},
+			},
+		},
+	}
+
+	for _, testCase := range cases {
+		report, err := RunDevCheckOnRows(base(), 1, GeneratedDataset{
+			SchemaVersion: "hand-written", Rows: testCase.rows,
+		})
+		if err != nil {
+			t.Fatalf("%s: dev check: %v", testCase.name, err)
+		}
+		// Each case must actually have produced the finding it is named for, or the
+		// assertion below would pass for the wrong reason.
+		switch testCase.name {
+		case "key violation":
+			if report.RowViolations == 0 {
+				t.Fatalf("%s: the fixture produced no key violation", testCase.name)
+			}
+		case "type mismatch":
+			if report.TypeMismatches == 0 {
+				t.Fatalf("%s: the fixture produced no type mismatch", testCase.name)
+			}
+		case "undeclared attribute":
+			if report.UndeclaredAttributes == 0 {
+				t.Fatalf("%s: the fixture produced no undeclared attribute", testCase.name)
+			}
+		case "null in a non-nullable column":
+			if report.NullsInNonNullable == 0 {
+				t.Fatalf("%s: the fixture produced no null", testCase.name)
+			}
+		}
+		if report.Clean {
+			t.Errorf("%s: clean is true although the set carries the defect", testCase.name)
+		}
+	}
+}
+
+// A sound supplied set still reads clean, so clearing the flag did not become its
+// default.
+func TestDevCheckASoundSuppliedSetIsStillClean(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+			{ID: "note", Name: "Note", Type: "text", Nullable: true},
+		},
+		CompositeKey: []string{"orderId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"},
+				{Attribute: "amount", Value: "12.50"},
+				// A nullable column with no value is allowed.
+				{Attribute: "note", Value: ""},
+			}},
+		},
+	}
+	report, err := RunDevCheckOnRows(model, 1, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if !report.Clean {
+		t.Fatalf("a sound supplied set is not clean: nulls=%d mismatches=%d undeclared=%d violations=%d",
+			report.NullsInNonNullable, report.TypeMismatches,
+			report.UndeclaredAttributes, report.RowViolations)
+	}
+}

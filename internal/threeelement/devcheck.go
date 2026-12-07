@@ -287,15 +287,24 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 		ProvesNothing: vacuous,
 	})
 
-	// The cycle is clean when validation found no error and no candidate violated a
-	// key. A blocked obligation is a declaration that needs data, not a defect, and a
-	// warning is a finding rather than an error, so neither clears the flag. Both are
-	// counted separately — WarningFindings and BlockedObligations — so a consumer
-	// reading only `clean` can still see that they were found.
+	// The cycle is clean when validation found no error and no row carries a defect the
+	// row check names. A blocked obligation is a declaration that needs data, not a
+	// defect, and a warning is a finding rather than an error, so neither clears the flag.
+	// Both are counted separately — WarningFindings and BlockedObligations — so a
+	// consumer reading only `clean` can still see that they were found.
 	//
-	// What `clean` therefore means: nothing here blocks a merge. What it does not
-	// mean: nothing was reported.
-	out.Clean = validation.ErrorCount == 0 && rows.Violated == 0
+	// A row defect is one class, so it gets one treatment. A key violation cleared the
+	// flag while a type mismatch, an undeclared cell and a null in a non-nullable column
+	// did not — four defects of the same kind giving two opposite verdicts, with nothing
+	// saying why. Either all four clear it or none does; they all name something wrong
+	// with the set that was judged, so all four clear it. A vacuous generated set cannot
+	// reach here with a violation, and the vacuity is stated separately.
+	//
+	// What `clean` therefore means: nothing here found a defect. What it does not mean:
+	// nothing was reported, or that the model is accepted.
+	rowDefect := rows.Violated > 0 || len(rows.TypeMismatches) > 0 ||
+		len(rows.UndeclaredAttributes) > 0 || len(rows.NullsInNonNullable) > 0
+	out.Clean = validation.ErrorCount == 0 && !rowDefect
 	// A blocked obligation is a declaration the model states but cannot settle, so the
 	// model would land a claim that resolves to nothing. Errors already fail Clean;
 	// this field exists so a gate does not have to read BlockedObligations and decide
