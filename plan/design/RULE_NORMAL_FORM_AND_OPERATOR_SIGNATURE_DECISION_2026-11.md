@@ -942,25 +942,25 @@ SQL realization や persistence mapping の不在・重複など、表で扱っ�
 
 `driver.Resolver.QualifyHeaderDetailCoverage` が返す `partial(...)` は17ある。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
 
-| # | partial の理由 | 到達 | 実測した形 / 止まる段 | 試験 |
+| # | 理由（実装の文言） | 到達 | 止まる段・実測した形 | 試験 |
 | --- | --- | --- | --- | --- |
-| 1 | `covers some` | **到達** | binding が「一部だけ」と宣言 | `covers_some_partial_real_db_test.go` |
-| 2 | `covers` 宣言が無い | **到達** | binding から `covers` 行を落とす | `existential_partial_real_db_test.go` |
-| 3 | `covers` が別の relation を指す | 到達不能 | **validate** で `HEADER_DETAIL_BINDING_COVERS_OTHER_RELATION` | `covers_other_relation_unreachable_real_db_test.go` |
-| 4 | realization が重複 | 到達不能 | **ロード**で `already defined` | `realization_unreachable_real_db_test.go` |
-| 5 | realization が無い | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | 同上 |
-| 6 | mapping が重複 | 到達不能 | キー規則が先に `found 2` | `duplicate_mapping_partial_real_db_test.go` |
-| 7 | mapping が無い | 到達不能 | キー規則が先に `found 0` | `missing_mapping_unreachable_real_db_test.go` |
-| 8 | storage を2度宣言 | 到達不能 | **パース**で `declared only once` | `storage_duplicate_unreachable_real_db_test.go` |
-| 9 | storage 無し（コンポーネント0） | 到達不能 | **パース**で `requires at least one component` | `no_storage_declared_real_db_test.go` |
-| 10 | storage の対象表が不一致 | **到達** | Query を別表へ（実行成功が条件） | `table_mismatch_partial_real_db_test.go` |
-| 11 | SQL が素直な1表読みでない | **到達** | `LIMIT`・`OFFSET`・`DISTINCT`・`UNION`・`OR`・`GROUP BY`・`HAVING` | `query_shape_partial_real_db_test.go` |
-| 12 | 同じ条件を2度 | **到達** | 同じ列を同じパラメータで2度 | 同上 |
-| 13 | 比較列数が不一致 | **到達** | 条件2つ・storage 1つ | `compare_count_mismatch_real_db_test.go` |
-| 14 | SQL が別の列を比較 | **到達** | 条件数は同じで列を変える | `compare_other_column_real_db_test.go` |
-| 15 | パラメータが nullable | 到達不能 | **authoring 言語に宣言手段が無い** | `nullable_input_unreachable_real_db_test.go` |
-| 16 | パラメータが入力に無い | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | `undeclared_parameter_real_db_test.go` |
-| 17 | 列の入力が別属性由来 | **到達** | 同じ型の別属性を binding が渡す | `unbound_column_real_db_test.go` |
+| 1 | `the binding states that the Query returns only some rows` | **到達** | binding が「一部だけ」と宣言 | `covers_some_partial_real_db_test.go` |
+| 2 | `the binding does not state that the Query returns every row of %s` | **到達** | binding から `covers` 行を落とす | `existential_partial_real_db_test.go` |
+| 3 | `the binding states that the Query returns every row of %s, but the Pattern reads %s` | 到達不能 | **validate** で `HEADER_DETAIL_BINDING_COVERS_OTHER_RELATION` | `covers_other_relation_unreachable_real_db_test.go` |
+| 4 | `Contract Query %s has more than one SQL realization for %s` | 到達不能 | **ロード**で `already defined` | `realization_unreachable_real_db_test.go` |
+| 5 | `Contract Query %s has no SQL realization for %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | 同上 |
+| 6 | `database %s has more than one persistence mapping of %s` | 到達不能 | キー規則が先に `found 2` | `duplicate_mapping_partial_real_db_test.go` |
+| 7 | `database %s has no persistence mapping of %s` | 到達不能 | キー規則が先に `found 0` | `missing_mapping_unreachable_real_db_test.go` |
+| 8 | `persistence mapping %s declares storage of %s more than once` | 到達不能 | **パース**で `declared only once`／**ロード**で `already defined` | `storage_duplicate_unreachable_real_db_test.go` |
+| 9 | `persistence mapping %s does not say how %s is stored` | **到達** | storage 宣言なし（コンポーネント0はパースで拒否） | `no_storage_declared_real_db_test.go` |
+| 10 | `the SQL reads %s, but %s is stored in %s` | **到達** | Query を別表へ（実行成功が条件） | `table_mismatch_partial_real_db_test.go` |
+| 11 | `the SQL of %s is not a plain read of one table by its parent columns: %v` | **到達** | `LIMIT`・`OFFSET`・`DISTINCT`・`UNION`・`OR`・`GROUP BY`・`HAVING` | `query_shape_partial_real_db_test.go` |
+| 12 | `the SQL compares column %s twice` | **到達** | 同じ列を同じパラメータで2度 | `query_shape_partial_real_db_test.go` |
+| 13 | `the SQL compares %d column(s), but %s is stored in %d` | **到達** | 条件2つ・storage 1つ | `compare_count_mismatch_real_db_test.go` |
+| 14 | `the SQL does not compare column %s, which stores %s of %s` | **到達** | 条件数は同じで列を変える | `compare_other_column_real_db_test.go` |
+| 15 | `parameter %s may be null; a null key reads no rows` | 到達不能 | **authoring 言語に宣言手段が無い** | `nullable_input_unreachable_real_db_test.go` |
+| 16 | `parameter %s is not an input of %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | `undeclared_parameter_real_db_test.go` |
+| 17 | `column %s stores %s, but input %s is not bound to it` | **到達** | 同じ型の別属性を binding が渡す | `unbound_column_real_db_test.go` |
 
 **到達不能の3つの型**（次に読む人が同じ試行を繰り返さないための区別）:
 
