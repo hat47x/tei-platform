@@ -1016,3 +1016,82 @@ func TestRowCheckDeduplicatesNullsInNonNullable(t *testing.T) {
 			report.NullsInNonNullable)
 	}
 }
+
+// "Inspected" has to be true. An element the set carries no rows for was not inspected
+// at all, and listing it under InspectedNoKey said otherwise: a model with one
+// attribute-bearing element and one bare element put both in this list, although only
+// the first had rows. A bare element cannot carry rows at all, so the claim was simply
+// false.
+func TestRowCheckDoesNotCallAnElementWithNoRowsInspected(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		// Carries a value, so it gets rows and no key.
+		{ID: "note", Name: "Note",
+			Attributes: []DataAttribute{{ID: "body", Name: "Body", Type: "text"}}},
+		// Declares nothing, so the set can carry no rows for it.
+		{ID: "tag", Name: "Tag"},
+	}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	// The generator produced rows for `note` only.
+	covered := map[string]bool{}
+	for _, row := range dataset.Rows {
+		covered[row.DataID] = true
+	}
+	if !covered["note"] {
+		t.Fatalf("the generator produced no rows for `note`, so this fixture cannot exercise the case")
+	}
+	if covered["tag"] {
+		t.Fatalf("the generator produced rows for a bare element, so this fixture is wrong")
+	}
+
+	report := CheckRows(model, dataset)
+	if len(report.InspectedNoKey) != 1 {
+		t.Fatalf("inspectedNoKey = %v, want [note] only", report.InspectedNoKey)
+	}
+	if report.InspectedNoKey[0] != "note" {
+		t.Fatalf("inspectedNoKey[0] = %q, want note", report.InspectedNoKey[0])
+	}
+}
+
+// An element with no key AND no rows contributes to no count either: it was not inspected
+// and states no obligation, so claiming a not-evaluable slot for it would inflate the
+// number a reader uses to tell "clean" from "nothing judged".
+func TestRowCheckCountsNoNotEvaluableForAnElementWithNoRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{ID: "tag", Name: "Tag"}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Rows) != 0 {
+		t.Fatalf("the generator produced rows for a bare element")
+	}
+	report := CheckRows(model, dataset)
+	if report.NotEvaluable != 0 {
+		t.Fatalf("notEvaluable = %d for a set with no rows at all", report.NotEvaluable)
+	}
+	if len(report.InspectedNoKey) != 0 {
+		t.Fatalf("inspectedNoKey = %v for a set with no rows", report.InspectedNoKey)
+	}
+}
+
+// The behaviour the fix must preserve: an element WITH rows and no key is still named,
+// because it really was inspected and really states no key obligation.
+func TestRowCheckStillNamesAnUnkeyedElementThatHasRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "note", Name: "Note",
+		Attributes: []DataAttribute{{ID: "body", Name: "Body", Type: "text"}},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report := CheckRows(model, dataset)
+	if len(report.InspectedNoKey) != 1 || report.InspectedNoKey[0] != "note" {
+		t.Fatalf("an unkeyed element with rows is not named: %v", report.InspectedNoKey)
+	}
+}

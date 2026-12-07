@@ -273,16 +273,25 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 	for _, id := range ids {
 		element := data[id]
 		keys := declaredKeys(element)
+		rows := rowsByData[id]
 		if len(keys) == 0 {
 			// The obligation list states no key obligation for this element, so this
 			// check must not report one. What it can say is that it inspected the
 			// element and found nothing to settle. Naming that as a finding against a
 			// key obligation the model does not state would be inventing a verdict
 			// with no subject — the fault the obligation walk was fixed for.
+			//
+			// "Inspected" has to be true, though. An element the set carries no rows for
+			// was not inspected at all, and listing it said otherwise: a model with one
+			// attribute-bearing element and one bare element put both in this list,
+			// although only the first had rows. The bare one belongs in
+			// UndeclaredData-style silence, not in a claim of inspection.
+			if len(rows) == 0 {
+				continue
+			}
 			out.InspectedNoKey = append(out.InspectedNoKey, id)
 			continue
 		}
-		rows := rowsByData[id]
 
 		// Present: every declared key attribute of every row has a non-empty value.
 		absent := []int{}
