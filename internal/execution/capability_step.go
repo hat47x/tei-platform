@@ -202,9 +202,24 @@ type PlanRunRequest struct {
 	Resolve StepResolver
 }
 
-// RunPlanThroughCommands executes the plan for real: it binds to the journal, resolves what a
-// lookup resolves, and runs the operations the preflight leaves ready, through
-// the command boundary.
+// PlanRunResult is what one executed run answered: the decision the journal
+// rules reached and the step results the boundary reported. A run that never
+// ran a step still answers — the decision says why nothing ran.
+type PlanRunResult struct {
+	// Decision is the run decision: start (the run began), resume (it
+	// continued from its checkpoint), or refuse (it may not run now).
+	Decision runlog.Decision `json:"decision"`
+	// Steps are the results of the operations that ran, in the order the plan
+	// declares them. An empty list with a refuse decision means the run was
+	// stopped before its first operation; an empty list with a start decision
+	// means the plan declares no operations, which is a declaration question
+	// rather than a run result.
+	Steps []StepResult `json:"steps,omitempty"`
+}
+
+// RunPlanThroughCommands executes the plan for real: it binds to the journal,
+// resolves what a lookup resolves, and runs the operations the preflight leaves
+// ready, through the command boundary.
 //
 // It returns the run's decision and step results. The run is recorded through
 // the Journal the caller supplied; a run that never runs a step records

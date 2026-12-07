@@ -21,5 +21,6 @@ func (r Result) SettingsStartupInput() settingstartup.Input {
 	in.OperationSheets, in.OperationError = len(operations), err
 	in.OperationDeclarations = operations
 	in.EnvironmentSheets = r.EnvironmentSheets()
+	in.MessageDeclarations = r.ProjectMessageTables()
 	return in
 }
