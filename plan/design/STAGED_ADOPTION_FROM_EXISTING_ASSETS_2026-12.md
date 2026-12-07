@@ -80,6 +80,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `ask-owner` | 意味についての決定が次に要る。再読取では閉じられない | Owner が決定したこと |
 | `none` | この対象に残る採用作業は無い | 対象が正しい・試験済み・移行済みであること |
 
+**再読取の輪は、戻り先まで名指す。** `next-actions`が`author`／`observe`の宛先として名指す`tei db-introspect`は、呼び出し可能だが以前は空中で終わっていた。この計画が読むのは保存済みsnapshotなので、新鮮な読取は**その出力を`tei adoption-plan -observed <snapshot>`へ戻して初めて輪が閉じる**。`owner[].carries`が戻り先を述べ、`owner[].arguments`が`-observed`を読み先つきで運ぶ（呼び出し側は鎖を自分で導出し直さないでよい）。`ask-owner`の宛先にはこの輪を名指さない。再読取では業務キーは決まらないからである。
+
 **`ask-owner` になるのは `accepted-business-key` だけ**である（他の関門は宣言を書けば閉じる）。`verify`（配置できなかった）は `none` ではなく **`observe`** とする — 次段階も関門も持たないが、それは「残作業が無い」ではなく「この観測では決められない」だからである。この区別を間違えると、決められなかった対象を完了として報告してしまう（実装時にこの誤りを試験が検出した）。
 
 この切片は**順序を発明しない**。影響度で並べるには業務上の重要度が要るが、その観測をこのリポジトリは持たない。
@@ -122,7 +124,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | --- | --- | --- | --- |
 | `author-candidate-key` | `tei knowledge-data-design-candidate-review`（`business-identity`） | 業務キーが構造的候補のままの受容済みDataと、候補になり得る物理制約 | その候補が業務キーであるという決定 |
 | `model-table` | `tei adoption-plan -aspect model-candidate`（計画自身の候補報告。同じsnapshotから状態と候補を並べる）＋`tei db-introspect -observed <snapshot> -semantic-source`（同じ候補をSourceの言語で描画）＋`tei knowledge-data-design-candidate-review`（`business-identity`）＋`tei three-element rea-intake` | **未採用表の投影候補**（観測したカタログの投影。状態と並べて読む）+ 同じ候補のSource形式の描画 + 業務キーの決定をする面 + 外部根拠がある場合の受領 | 投影の受理。候補は根拠であって決定ではない。描画は著述ではない |
-| `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実 | どちらが正しいかの決定 |
+| `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実。**再読取の出力は`tei adoption-plan -observed`へ戻す**（この計画が読むのは保存済みsnapshotなので、戻して初めて輪が閉じる） | どちらが正しいかの決定 |
 | `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
 | `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
