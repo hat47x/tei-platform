@@ -113,15 +113,20 @@ func TestARuleIsGeneratedAndWritten(t *testing.T) {
 }
 
 func TestADiagnosticIsReportedAndNoFileIsWritten(t *testing.T) {
-	// A rule whose kind cemit cannot generate is refused. relation-unique is
-	// generated now, so the negative case uses a kind that is still not.
-	refusedInput := strings.Replace(generatedInput, `"Kind": "positive"`, `"Kind": "no-overlap"`, 1)
+	// A rule whose kind cemit cannot generate is refused.
+	//
+	// Every ValidationKind is generated now: the earlier negative case used
+	// no-overlap because it was unsupported, then relation-unique, and both were
+	// added later. The remaining unsupported shape is an operator rule with no
+	// within or presence binding: cemit generates an operator only through those
+	// bindings, so the rule falls to the default branch and is refused.
+	refusedInput := strings.Replace(generatedInput, `"Kind": "positive",`, `"Kind": "operator",`, 1)
 	receipt, dir := receiptFor(t, refusedInput, filepath.Join(t.TempDir(), "out"))
 	if receipt.Outcome != "refused" || len(receipt.Files) != 0 || len(receipt.Diagnostics) != 1 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 	d := receipt.Diagnostics[0]
-	if d.Code != "cemit/UNSUPPORTED_KIND" || !strings.Contains(d.Message, "no-overlap") {
+	if d.Code != "cemit/UNSUPPORTED_KIND" || !strings.Contains(d.Message, "operator") {
 		t.Fatalf("diagnostic = %+v", d)
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, "out"))
