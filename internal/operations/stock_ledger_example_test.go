@@ -27,46 +27,80 @@ func TestStockLedgerExampleProjectsTheOnHandEffectRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive from the stock ledger workspace: %v", err)
 	}
-	if surface.Declarations.EffectRules != 1 {
-		t.Fatalf("read %d effect rules, want the stock ledger's 1: %+v",
+	// The stock ledger declares two effect rules: the movement's on-hand rule
+	// and the stock count's adjustment rule. A projection that collapsed them
+	// into one, or keyed them by trigger, would hide one of the two
+	// connections.
+	if surface.Declarations.EffectRules != 2 {
+		t.Fatalf("read %d effect rules, want the stock ledger's 2: %+v",
 			surface.Declarations.EffectRules, surface.Declarations)
 	}
-	if len(surface.Connections) != 1 {
-		t.Fatalf("projected %d connections, want 1: %+v", len(surface.Connections), surface.Connections)
+	if len(surface.Connections) != 2 {
+		t.Fatalf("projected %d connections, want 2: %+v", len(surface.Connections), surface.Connections)
 	}
 	if len(surface.UnattributedRules) != 0 {
-		t.Fatalf("the stock ledger's rule is unattributed: %+v", surface.UnattributedRules)
+		t.Fatalf("the stock ledger's rules are unattributed: %+v", surface.UnattributedRules)
 	}
 
-	connection := surface.Connections[0]
-	if connection.RuleID != "stock.movement.records_on_hand" {
-		t.Fatalf("ruleId=%q", connection.RuleID)
+	byRule := map[string]IntegrationConnection{}
+	for _, connection := range surface.Connections {
+		if _, seen := byRule[connection.RuleID]; seen {
+			t.Fatalf("the projection repeated %s", connection.RuleID)
+		}
+		byRule[connection.RuleID] = connection
 	}
-	if connection.Trigger != "stock.movement.record" {
-		t.Fatalf("trigger=%q, want stock.movement.record", connection.Trigger)
+	moves, ok := byRule["stock.movement.records_on_hand"]
+	if !ok {
+		t.Fatalf("the movement's on-hand rule was not projected: %+v", surface.Connections)
 	}
 	// The stage is the load-bearing field: after-commit would let the movement
 	// be recorded while the on hand stays behind, or the other way round.
-	if connection.Stage != "in-transaction" {
-		t.Fatalf("stage=%q, want in-transaction", connection.Stage)
+	if moves.Stage != "in-transaction" {
+		t.Fatalf("moves stage=%q, want in-transaction", moves.Stage)
 	}
-	if connection.EffectKind != "update" || connection.EffectData != "stock.stock_item" {
-		t.Fatalf("effect=%+v", connection)
+	if moves.EffectKind != "update" || moves.EffectData != "stock.stock_item" {
+		t.Fatalf("moves effect=%+v", moves)
 	}
-	if connection.ViaCapability != "stock.stock_item.apply_movement" {
-		t.Fatalf("viaCapability=%q, want stock.stock_item.apply_movement", connection.ViaCapability)
+	if moves.ViaCapability != "stock.stock_item.apply_movement" {
+		t.Fatalf("moves viaCapability=%q, want stock.stock_item.apply_movement", moves.ViaCapability)
 	}
 	// A failure of the on-hand update rejects the recording, so the two never
 	// disagree.
-	if connection.OnFailure != "reject" {
-		t.Fatalf("onFailure=%q, want reject", connection.OnFailure)
+	if moves.OnFailure != "reject" {
+		t.Fatalf("moves onFailure=%q, want reject", moves.OnFailure)
 	}
-	if len(connection.Unresolved) != 0 {
-		t.Fatalf("the rule reports gaps although its declared capabilities all exist: %+v", connection.Unresolved)
+	if len(moves.Unresolved) != 0 {
+		t.Fatalf("the rule reports gaps although its declared capabilities all exist: %+v", moves.Unresolved)
 	}
 	// The rule says what runs and when; it does not say where it is reached.
-	if connection.Delivery.Destination != IntegrationBehaviourNotDerived {
-		t.Fatalf("the rule invents a destination: %q", connection.Delivery.Destination)
+	if moves.Delivery.Destination != IntegrationBehaviourNotDerived {
+		t.Fatalf("the movement's rule invents a destination: %q", moves.Delivery.Destination)
+	}
+	// The stock count's adjustment rule is projected with its own trigger and
+	// its own via-capability: the two connections are independent, and a
+	// projection that merged them would make the adjustment look like the
+	// movement's doing.
+	counts, ok := byRule["stock.stock_count.adjusts_on_hand"]
+	if !ok {
+		t.Fatalf("the stock count's adjustment rule was not projected: %+v", surface.Connections)
+	}
+	if counts.Trigger != "stock.stock_count.record" {
+		t.Fatalf("counts trigger=%q, want stock.stock_count.record", counts.Trigger)
+	}
+	if counts.Stage != "in-transaction" {
+		t.Fatalf("counts stage=%q, want in-transaction", counts.Stage)
+	}
+	if counts.EffectKind != "update" || counts.EffectData != "stock.stock_item" {
+		t.Fatalf("counts effect=%+v", counts)
+	}
+	if counts.ViaCapability != "stock.stock_item.adjust_to_count" {
+		t.Fatalf("counts viaCapability=%q, want stock.stock_item.adjust_to_count", counts.ViaCapability)
+	}
+	if counts.OnFailure != "reject" {
+		t.Fatalf("counts onFailure=%q, want reject", counts.OnFailure)
+	}
+	if counts.Delivery.Destination != IntegrationBehaviourNotDerived {
+		t.Fatalf("the count's rule invents a destination: %q", counts.Delivery.Destination)
 	}
 }
 

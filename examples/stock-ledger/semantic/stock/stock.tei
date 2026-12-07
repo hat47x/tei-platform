@@ -94,3 +94,40 @@ effect-rule stock.movement.records_on_hand {
     via capability stock.stock_item.apply_movement
     on-failure reject
 }
+
+// 棚卸を記録する能力。ある時点の実地数量を一件ずつ記録する。既存の棚卸は
+// 書き換えない。実地と現在高の突き合わせは、記録を読む側が行う。
+capability stock.stock_count.record {
+    input count stock.stock_count
+    outcome recorded stock.stock_count
+    outcome refused stock.stock_count
+    effect create stock.stock_count
+}
+
+// 棚卸に基づいて在庫の現在手を持つ在庫行の現在高を訂正する能力。
+//
+// 棚卸の実地数量は、現在高と同じであるとは限らない。差異があるとき、現在高を
+// 実地に合わせるのが棚卸の結果である。この能力は訂正を一件ずつ行い、訂正も
+// 既存の在庫行を書き換えるだけで、過去の入出庫を書き換えない。
+capability stock.stock_item.adjust_to_count {
+    input count stock.stock_count
+    outcome adjusted stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+// 棚卸の記録が成立したとき、同じ取引の中で在庫の現在高を実地に合わせて訂正する。
+//
+// 現在高が既に実地と同じなら、この能力は在庫行を書き換えない（訂正の必要がない）。
+// 記録だけ残る。これは「棚卸は記録するもので、現在高を強制的に合わせるものでは
+// ない」という業務の読み方である。在庫行が存在しないとき、つまり棚卸をしたのに
+// 在庫行が無い SKU については、この能力では新しく作らない（拒否する）。在庫行の
+// 新規作成は在庫行の能力の責務である。
+effect-rule stock.stock_count.adjusts_on_hand {
+    on capability stock.stock_count.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.adjust_to_count
+    on-failure reject
+}
+
