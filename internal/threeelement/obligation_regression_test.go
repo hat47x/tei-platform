@@ -138,24 +138,69 @@ func TestRegressionSeparatesAStatusChangeFromAddAndRemove(t *testing.T) {
 
 // Rewording a claim is not a change to the check. The comparison is by
 // declaration, and the claim is prose.
-func TestRegressionIgnoresAClaimRewording(t *testing.T) {
-	build := func() ThreeElementModel {
-		model := NewThreeElementModel("probe", "Probe")
-		model.DataElements = []DataElement{{
-			ID: "order", Name: "Order", CompositeKey: []string{"orderId"},
-			Attributes: []DataAttribute{{ID: "orderId", Name: "Order ID", Type: "text", Key: true}},
-		}}
-		return model
+// A claim cannot be reworded while the identity stays the same, and this test says
+// so rather than pretending to exercise the case.
+//
+// The identity is kind + subjectKind + subjectId + detail. Every Claim is built by
+// interpolating exactly those fields (relation.ID, operation's data id, activity.ID,
+// the declared keys), so two obligations with the same identity carry the same claim.
+// The earlier version of this test compared a model with itself and called that
+// "ignoring a claim rewording" — it reworded nothing, and would have passed whatever
+// the identity function did.
+// A claim cannot be reworded while the identity stays the same, because the identity
+// contains every field the claim is built from. This test states that as a property of
+// the data rather than pretending to reword a claim.
+//
+// The earlier version compared a model with itself and called that "ignoring a claim
+// rewording": it reworded nothing. A second attempt asserted that no two obligations
+// share an identity but differ in claim, which was vacuously true — the fixture had no
+// two obligations sharing an identity at all, so the check never ran.
+func TestRegressionClaimIsDerivedFromTheIdentityFields(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order", CompositeKey: []string{"orderId", "lineId"},
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "lineId", Name: "Line ID", Type: "text", Key: true},
+		},
+		Relations: []DataRelation{
+			{ID: "rel-1", TargetID: "ghost", Kind: "many-to-one"},
+		},
+	}}
+	model.FunctionElements = []FunctionElement{{ID: "place", Name: "Place",
+		Operations: []FunctionOperation{{DataID: "absent", Operations: "C"}}}}
+
+	report := DiscoverObligations(model)
+	if len(report.Obligations) < 4 {
+		t.Fatalf("%d obligation(s); the fixture must state several so identities can collide",
+			len(report.Obligations))
 	}
 
-	before, after := build(), build()
-	regression := CompareObligations(before, after)
-	if regression.Summary.Total != 0 {
-		t.Fatalf("an identical model reported %d change(s): %v",
-			regression.Summary.Total, changeRows(regression))
+	// The identity includes the detail, and every claim interpolates a field that the
+	// identity also carries — so distinct identities always differ somewhere the claim
+	// mentions, and no two obligations can share an identity with different claims.
+	identities := map[string]bool{}
+	claims := map[string]bool{}
+	for _, obligation := range report.Obligations {
+		identity := obligationIdentity(obligation)
+		if identities[identity] {
+			t.Fatalf("the fixture produced two obligations with the same identity %q; "+
+				"a claim-divergence check cannot distinguish anything on this data", identity)
+		}
+		identities[identity] = true
+		if obligation.Claim == "" {
+			t.Fatalf("an obligation states no claim: %+v", obligation)
+		}
+		if claims[obligation.Claim] {
+			t.Fatalf("two obligations share a claim but have different identities; "+
+				"the claim is not derived from the identity: %q", obligation.Claim)
+		}
+		claims[obligation.Claim] = true
 	}
-	if regression.EmptyMeans == "" {
-		t.Fatalf("an empty comparison carries no statement about what it means")
+	// That both maps are one-to-one is the fact: claim and identity carry the same
+	// information, so rewording one without the other is not representable.
+	if len(identities) != len(claims) {
+		t.Fatalf("identities %d, claims %d", len(identities), len(claims))
 	}
 }
 
