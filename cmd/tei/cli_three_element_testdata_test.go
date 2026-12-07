@@ -101,6 +101,12 @@ func TestTestDataIsDeterministicAcrossRuns(t *testing.T) {
 	model := "../../testdata/three-element/order-system/model.json"
 	first, _ := runTestData(t, "-model", model, "-rows", "3")
 	second, _ := runTestData(t, "-model", model, "-rows", "3")
+	// Determinism over an empty set is trivially true: both loops below would run
+	// zero times. The shipped model must produce rows, so that the comparison has
+	// something to compare.
+	if len(first.Result.Rows) == 0 {
+		t.Fatalf("the shipped model produced no rows, so comparing two runs shows nothing")
+	}
 	if len(first.Result.Rows) != len(second.Result.Rows) {
 		t.Fatalf("two runs disagree in length")
 	}
