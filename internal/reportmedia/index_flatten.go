@@ -13,7 +13,9 @@ func newPDFFlattener() *pdfFlattener {
 }
 
 // flatten lays the document out and keeps the pages. It is the same layout the
-// PDF writer runs, so the pages the index sees are the pages the reader gets.
+// PDF writer runs, including the book's own pages (cover, contents, colophon),
+// so the pages the index sees are the pages the reader gets and a plan counts
+// the same pages the file holds.
 func (f *pdfFlattener) flatten(document Document, options PDFOptions) error {
 	if err := document.Validate(); err != nil {
 		return err
@@ -39,6 +41,10 @@ func (f *pdfFlattener) flatten(document Document, options PDFOptions) error {
 	if options.Book {
 		startPage = 2 + tocPages
 	}
-	f.layout.body(document, startPage)
+	sectionPages := f.layout.body(document, startPage)
+	if options.Book {
+		f.layout.writeTableOfContents(document, sectionPages, tocPages)
+		f.layout.writeColophon(document)
+	}
 	return nil
 }
