@@ -152,6 +152,16 @@ func main() {
 		}
 		return
 	}
+	if command == "target-readers" {
+		code, err := runTargetReadersCommand(os.Args[2:], os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if command == "migration-apply" {
 		code, err := runMigrationApplyCommand(os.Args[2:], os.Stdout)
 		if err != nil {
