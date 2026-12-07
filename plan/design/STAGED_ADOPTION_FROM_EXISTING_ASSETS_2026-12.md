@@ -129,7 +129,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実。**再読取の出力は`tei adoption-plan -observed`へ戻す**（この計画が読むのは保存済みsnapshotなので、戻して初めて輪が閉じる） | どちらが正しいかの決定 |
 | `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
-| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
+| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認。**再読取の出力は`tei adoption-plan -observed`へ戻す**（表の宛先と同じ輪。#7470） | Relation storageそのもの（計画は書かない） |
 
 `arguments`が、その行が知っているフラグと値を順に並べる。値を渡せないフラグは`valueFrom`で読み先を名指す（例: `-data-design-candidate-fingerprint` は `knowledge-context -disclose data-design → businessIdentityCandidates[].fingerprint`）。**値を推測しない**のが要点で、物理表名しか分からない行では `-subject-id` を入れない（表名から semantic-data の id を推測すると存在しない subject を名指すことになる）。
 

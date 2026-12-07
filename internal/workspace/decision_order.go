@@ -88,7 +88,60 @@ func ApplyOrderedDecision(
 	if err != nil {
 		return DecisionOrderedInference{}, err
 	}
-	return applyOrderedDecision(loaded, table, record, bindings, map[core.CanonicalID]bool{})
+	merged, err := mergeTableBindings(table, bindings)
+	if err != nil {
+		return DecisionOrderedInference{}, err
+	}
+	return applyOrderedDecision(loaded, table, record, merged, map[core.CanonicalID]bool{})
+}
+
+// mergeTableBindings joins the feeds the table states with the ones the caller
+// states.
+//
+// A mark may write `after sales.rate takes band` (§67.2 候補B), and a caller may
+// write `-feed sales.rate=band` (§67.4 候補A). Both say which input the earlier
+// answer reaches. When they name the same pair, the table's statement is the
+// one that counts and the caller's duplicate is dropped: the table is the source
+// the business reads, and a caller repeating it is agreeing, not changing it.
+//
+// When they disagree -- the caller feeds an input the table feeds from another
+// decision, or the table feeds an input the caller feeds from another decision
+// -- the two statements cannot both hold, and the pair is refused rather than
+// resolved by precedence. Choosing one would silently ignore what a reader
+// wrote.
+func mergeTableBindings(table DecisionTable, caller []DecisionAnswerBinding) ([]DecisionAnswerBinding, error) {
+	// The table's feeds first, so a caller's identical feed is recognised as a
+	// repeat and a caller's competing feed is caught as a conflict.
+	merged := make([]DecisionAnswerBinding, 0, len(table.After)+len(caller))
+	byInput := map[string]core.CanonicalID{}
+	for _, after := range table.After {
+		if after.Takes == "" {
+			continue
+		}
+		if previous, taken := byInput[after.Takes]; taken && previous != after.Operator {
+			return nil, fmt.Errorf(
+				"decision %s reads input %s from both %s and %s; one input has one predecessor",
+				table.Operator, after.Takes, previous, after.Operator,
+			)
+		}
+		byInput[after.Takes] = after.Operator
+		merged = append(merged, DecisionAnswerBinding{From: after.Operator, To: after.Takes})
+	}
+	for _, binding := range caller {
+		if previous, taken := byInput[binding.To]; taken {
+			if previous == binding.From {
+				// The caller states what the table already states.
+				continue
+			}
+			return nil, fmt.Errorf(
+				"decision %s reads input %s from %s as the mark states, but the caller feeds it from %s",
+				table.Operator, binding.To, previous, binding.From,
+			)
+		}
+		byInput[binding.To] = binding.From
+		merged = append(merged, binding)
+	}
+	return merged, nil
 }
 
 // findDecision returns the one table of an operator.
