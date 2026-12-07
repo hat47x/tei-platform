@@ -67,7 +67,10 @@ A9〜A15を読む過程で、**三製品が同じ問いに対して別々の答�
 
 **これ自体は欠陥ではない。** 取込用の画面では `YYYYMMDD`、照会用の画面では `YYYY/MM/DD` で見せたいことはある。問題は、**その差が「表示の都合」なのか「別の意味」なのかを、宣言から読めない**ことである。書式が出力の宣言に散らばると、同じ項目の見え方が出力ごとに違い、正本には何も残らない。
 
-**TEIの現在地は、この問いに答えていない。** `semantic.Attribute` は `Display`（表示名）を持ち、`labelOf`（`internal/applicationview/view.go`）がそれをラベルに使う。しかし**値の書式**を持つ場所が無い。`std.date` は暦日として型で決まり、`std.money` は金額として型で決まる。型が書式を決めると、同じ型を「取込では数字だけ、照会では区切り付き」に見せ分けられない。
+**TEIの現在地は、この問いに答えていない。** `semantic.Attribute` は `Display`（表示名）を持ち、`labelOf`（`internal/applicationview/view.go`）がそれをラベルに使う。しかし**値の書式**を持つ場所が無い。`std.date` は暦日として型で決まり、`std.money` は金額として型で決まる。型が書式を決まると、同じ型を「取込では数字だけ、照会では区切り付き」に見せ分けられない。
+
+**「型が書式を決める」の実体は `inputKind`（`internal/applicationview/view.go`）である。** `typeRef` を一つの `switch` で入力の種類へ写す——`std.integer`・`std.decimal`・`std.money` → `number`、`std.date` → `date`、`std.datetime` → `datetime-local`、`std.time` → `time`、`std.boolean` → `checkbox`、それ以外 → `text`。**この関数は型だけを読み，属性も出力も見ない**ので、同じ型の項目はどの画面でも同じ入力の種類になる。呼出しは3箇所（`browse.go:156`・`header_detail.go:246`・`view.go:210`）。<br>**これは「値の書式をどこが決めるか」への TEI の現在の答えである**——型が決める。だから同じ型を二つの書式で見せることは、いまはできない。`Display` が見せるのは**ラベル**（人間向けの名前）であって値の書式ではない（`labelOf` は `Display` → `Symbol` の順にフォールバックするだけ）。**A16の反例は、この `inputKind` の設計そのものに対して立つ。**
+
 
 これは [#2497](https://github.com/hat47x/tei-platform/issues/2497)（構造保存写像と多様なProjectionの意味忠実度・編集逆写像）の範囲である。同 Issue は「可視化のグレイン・選択・Snapshot・完全性・編集操作を明示する」「実装上のRendererやPluginを意味の第二正本にしない」を初期の検討事項に挙げている。**A16は、その検討事項に具体的な反例を一つ足す。**
 
