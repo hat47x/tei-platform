@@ -89,6 +89,25 @@ type StepResult struct {
 	Outcome string `json:"outcome"`
 	// Detail is what the runner said about the answer, when it said anything.
 	Detail string `json:"detail,omitempty"`
+	// Reads are the declared inputs the step read, and the value each had when
+	// it was read. A step with no reads here was recorded before this field
+	// existed, or read nothing: "not recorded" and "read nothing" are
+	// different statements, and a reader that needs the difference must look
+	// at the plan's declared inputs to tell which one applies.
+	Reads []ReadValue `json:"reads,omitempty"`
+}
+
+// ReadValue is one declared input as the step read it.
+//
+// Unread is a different state from a value that was read as empty, and the
+// design keeps the two apart.
+type ReadValue struct {
+	// Name is the declared input's name.
+	Name string `json:"name"`
+	// Value is what the step read, when it read something.
+	Value string `json:"value,omitempty"`
+	// Unread is true when the step did not read this input.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // RecordSummary is one journal line for a run.
@@ -129,11 +148,23 @@ func stepResultsFrom(records []runlog.StepResult) []StepResult {
 	}
 	out := make([]StepResult, 0, len(records))
 	for _, record := range records {
-		out = append(out, StepResult{
+		step := StepResult{
 			Operation: record.Operation,
 			Outcome:   record.Outcome,
 			Detail:    record.Detail,
-		})
+		}
+		// The reads are carried through with the answer: a reader of the
+		// observation sees the value each declared input had when the step
+		// read it. An unread input is reported as unread, which is a
+		// different statement from a value that was read as empty.
+		for _, read := range record.Reads {
+			step.Reads = append(step.Reads, ReadValue{
+				Name:   read.Name,
+				Value:  read.Value,
+				Unread: read.Unread,
+			})
+		}
+		out = append(out, step)
 	}
 	return out
 }

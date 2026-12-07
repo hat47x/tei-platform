@@ -57,6 +57,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
 | `unexplained` | `verify` | この観測だけでは段階を決められない |
 
+**段階の行は、投影自身の診断も運ぶ**（`candidateDiagnostics`）。計画が観測ごとに走らせる投影が表ごとに報告した診断コード（`no-candidate-key`、`dangling-foreign-key`など）を、表の行にそのまま載せる。**診断は候補についての事実であって、段階や関門についての発見ではない**。段階と関門は診断なしに決まり、診断は読み手に「投影自身が名指せなかったこと」を知らせるだけである。Relationの行は運ばない（Relationの候補は投影されたDataではなく物理的な外部キーだから）。
+
 ### 2.3 既存システムが複数DBにまたがるとき（`-aspect overview`）
 
 既存システムは1つのDBに収まらないことが多い。1つずつ報告すると「このDBはどこまで進んだか」は答えられても「システム全体でどこまで進んだか」を答えられず、呼び出し側は全部見たかどうかも分からない。
@@ -127,7 +129,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実。**再読取の出力は`tei adoption-plan -observed`へ戻す**（この計画が読むのは保存済みsnapshotなので、戻して初めて輪が閉じる） | どちらが正しいかの決定 |
 | `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
-| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
+| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認。**再読取の出力は`tei adoption-plan -observed`へ戻す**（表の宛先と同じ輪。#7470） | Relation storageそのもの（計画は書かない） |
 
 `arguments`が、その行が知っているフラグと値を順に並べる。値を渡せないフラグは`valueFrom`で読み先を名指す（例: `-data-design-candidate-fingerprint` は `knowledge-context -disclose data-design → businessIdentityCandidates[].fingerprint`）。**値を推測しない**のが要点で、物理表名しか分からない行では `-subject-id` を入れない（表名から semantic-data の id を推測すると存在しない subject を名指すことになる）。
 
