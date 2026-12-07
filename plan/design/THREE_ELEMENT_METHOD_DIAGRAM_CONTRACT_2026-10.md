@@ -1535,6 +1535,36 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
+### 34.8 どの投影が `modelFingerprint` と `structuralOk` を持つか
+
+投影の応答は `schemaVersion` のほかに、**どの版を見たか**（`modelFingerprint`）と
+**構造が ok か**（`structuralOk`）を持つことがある。**持つ投影と持たない投影が混在して
+おり、どちらも一覧が無かった**ので、Consumer は「この投影に fingerprint があるか」を
+当て推量で扱っていた。
+
+実測（11投影を実行。`modelFingerprint` は5投影、`structuralOk` は6投影が持つ）:
+
+| 投影 | `modelFingerprint` | `structuralOk` |
+| --- | --- | --- |
+| `validate` | あり | **なし** |
+| `crud` | **なし** | あり |
+| `crud-snapshot` | あり | あり |
+| `crud-gaps` | あり | あり |
+| `crud-cell` | あり | あり |
+| `cross-reference` | **なし** | **なし** |
+| `diff` | **なし** | **なし** |
+| `obligations` | あり | あり |
+| `impact` | **なし** | あり |
+| `merge` | **なし** | **なし** |
+| `history` | **なし** | **なし** |
+
+**`modelFingerprint` を持たない投影（6つ）は、その応答だけでは「どの版を読んだか」を
+名指せない。** 版を確かめたい Consumer は `-expected-fingerprint` を受ける投影
+（`crud-cell`）か、同じ版から取り直す経路を使う必要がある。**`structuralOk` を持たない投影（5つ: `validate`・`cross-reference`・`diff`・`merge`・`history`）は、構造の可否をその応答では言わない** — 必要なら `validate` を別に読む。
+
+`TestFingerprintAndStructuralOkCarriersMatchTheRuntime` がこの表を実行時の応答と
+突き合わせる（投影が黙って持ち始める／止めると落ちる）。
+
 ### 34.7 `authorityLimits` が投影ごとに言うこと（9投影・44件）
 
 各投影の `result.authorityLimits` は、**その応答を何に使ってはいけないか**を

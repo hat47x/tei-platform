@@ -231,11 +231,21 @@ func harnessForRun(cfg dispatch.Config, harnessOverride string) string {
 // configured default, then to DSH.
 func resolveHarnessTarget(cfg dispatch.Config, harnessOverride string) string {
 	if harnessOverride != "" {
+		// An accepted alias resolves to the canonical adapter name: the Step
+		// Code adapter reports itself as "step-code" (step.go), so reporting
+		// "step" made model and run disagree for the same input. Unsupported
+		// overrides stay verbatim so the runner's own rejection is visible.
+		if strings.EqualFold(strings.TrimSpace(harnessOverride), "step") {
+			return "step-code"
+		}
 		return harnessOverride
 	}
 	target := strings.TrimSpace(strings.ToLower(cfg.Harness.DefaultHarness))
 	if target == "" {
 		return "dsh"
+	}
+	if strings.EqualFold(target, "step") {
+		return "step-code"
 	}
 	return target
 }
