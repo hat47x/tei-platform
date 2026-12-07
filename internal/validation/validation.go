@@ -143,6 +143,10 @@ func Validate(w ir.World) []Diagnostic {
 	// warning: the meaning says which attributes identify a row, and the
 	// database accepts duplicates for that combination.
 	out = append(out, ValidateCandidateKeyUniquenessCorrespondence(w)...)
+	// A primary key column the mapping declares nullable is a warning: providers
+	// disagree about it — PostgreSQL refuses to build the table while SQLite
+	// emits it — so the same declaration does not mean the same schema.
+	out = append(out, ValidatePrimaryKeyNullability(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
