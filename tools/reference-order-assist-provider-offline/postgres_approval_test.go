@@ -72,7 +72,7 @@ func TestPostgresPWF01ApprovalPinnedToQuoteDigest(t *testing.T) {
 	h.mustDecide(Decision{CaseID: "CASE-WF01", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d2})
 
 	// Delegation: deputy-ito may act for head-sato from 10-10 to 10-20.
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0); err != nil {
 		t.Fatal(err)
 	}
 	refusals := map[string]string{}
