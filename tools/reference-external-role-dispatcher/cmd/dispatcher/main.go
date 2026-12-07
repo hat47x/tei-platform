@@ -209,18 +209,31 @@ func sanitizeResult(r *dispatch.RunResult) map[string]any {
 // harness will execute the task, while claim/run honoured it through
 // buildHarness. Both values are reported so the difference stays visible.
 func modelReport(role string, m *dispatch.Model, cfg dispatch.Config, harnessOverride string) map[string]any {
-	harnessForRun := strings.TrimSpace(strings.ToLower(harnessOverride))
-	if harnessForRun == "" {
-		harnessForRun = strings.TrimSpace(strings.ToLower(cfg.Harness.DefaultHarness))
-	}
-	if harnessForRun == "" {
-		harnessForRun = m.Harness
-	}
 	return map[string]any{
-		"role":         role,
-		"model":        m.ID,
-		"harness":      harnessForRun,
+		"role":  role,
+		"model": m.ID,
+		// The harness the runner would actually select (buildHarness's
+		// normalisation), not the raw flag: "-harness step" runs the step-code
+		// adapter, and an empty default falls back to DSH, not to m.Harness.
+		"harness":      harnessForRun(cfg, harnessOverride),
 		"modelHarness": m.Harness,
 		"priority":     m.Priority,
+	}
+}
+
+// harnessForRun applies buildHarness's target selection so the report and the
+// runner can never disagree about which adapter a task will use.
+func harnessForRun(cfg dispatch.Config, harnessOverride string) string {
+	target := strings.TrimSpace(strings.ToLower(harnessOverride))
+	if target == "" {
+		target = strings.TrimSpace(strings.ToLower(cfg.Harness.DefaultHarness))
+	}
+	switch target {
+	case "step-code", "step":
+		return "step-code"
+	case "dsh", "":
+		return "dsh"
+	default:
+		return target
 	}
 }
