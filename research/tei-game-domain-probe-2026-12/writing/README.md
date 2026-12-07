@@ -7,7 +7,17 @@
 
 - 執筆ワークフローの受け渡し記録（入力・実行・断片・作者の決定）をTEI宣言で読む。
 - 帰属ラベルと決定種別の列挙を実データと照合し、集合外を`Finding`として報告する。
-- ordinal の区間規則を、実データの5件に対して判定する。
+- ordinal の区間規則を、fixtureの5件に対して判定する。
+
+**fixtureの性格を限定します。** `cswprobe/testdata/handoff_v0.json` は、先行probeが
+執筆ワークフローの構造を写すために作った**合成の記録**です（`model_ref` が
+`synthetic-proposal-model`、`author_ref` が `author:synthetic` と、文書自身が明示しています）。
+実在の執筆セッションの記録ではありません。**「実在ワークフローの受け渡し記録」というより、
+「実在ワークフローの区別を写した合成fixture」です。**
+
+**宣言は先行probeの縮小版です。** 先行probe（`research/tei-cross-domain-probe-2026-11/csw/`）が
+持つ `bodyRef`・`rationaleSha256`・relation key の指定を省いています。本文の所在と
+根拠のハッシュは運用上重要なので、**この省略は本probeの限界であり、統一すべきではありません**。
 
 ## このprobeがしないこと
 
