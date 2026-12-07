@@ -27,6 +27,12 @@ reference-rule-c-generator -workspace WORKSPACE_DIR -out OUTPUT_DIR -artifact-ou
 | `scale` | 十進のスケール（0は既定） |
 | `diagnostics` | 拒否されたときの理由（コード・規則ID・修正者） |
 
+### Workspace原文の記録（試作）
+
+`-workspace -workspace-origin` を指定すると、通常の生成結果に `workspaceOrigin` を加え、`tei.reference.rule-c-generation/v1` の記録を出す。Workspaceのマニフェスト、管理Sourceの版、処理した規則の定義位置・原文ファイルの指紋は、生成に使った一回のLoadから採る。記録の指紋は標準出力の `artifactDigest` が示す。
+
+既定の記録はv0のままである。`-input` からWorkspaceの来歴を推定しない。importした提供元のバイトを同じLoadから取得できない場合は、出所を記録するモードを拒否する。この記録が示すのはWorkspace原文の観測で、使用した生成器の版や、再生成に必要な依存全体の保管は [#5774](https://github.com/hat47x/tei-platform/issues/5774) の検収に残る。
+
 ## エンドツーエンドの形
 
 生成入力から動くプログラムまで、利用者が歩む経路は次の通りです。
