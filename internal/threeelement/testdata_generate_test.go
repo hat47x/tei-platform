@@ -717,3 +717,77 @@ func TestGeneratorSingleBooleanKeepsAlternation(t *testing.T) {
 		t.Fatalf("two rows of a single boolean key carry the same value %q", first)
 	}
 }
+
+// A composite key of bounded types must be able to reach its whole tuple space. The
+// generator renders each bounded attribute from its own digit of the row index
+// (mixed radix), so two dates reach all 784 of their tuples instead of walking the
+// diagonal — which reached 28 and collided at 30 rows while the types allowed 784.
+func TestGeneratorFillsTheTupleSpaceOfTwoBoundedKeys(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "pair", Name: "Pair", CompositeKey: []string{"a", "b"},
+		Attributes: []DataAttribute{
+			{ID: "a", Name: "A", Type: "date", Key: true},
+			{ID: "b", Name: "B", Type: "date", Key: true},
+		},
+	}}
+
+	// Thirty rows is far below the 784-tuple space, so it must be unique.
+	thirty, err := GenerateTestData(model, 30)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if report := CheckRows(model, thirty); report.Violated != 0 {
+		t.Fatalf("thirty rows over a 784-tuple key collided: %+v", report.Findings)
+	}
+
+	// The full space: every tuple distinct, so no collision.
+	all, err := GenerateTestData(model, 784)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, row := range all.Rows {
+		tuple := ""
+		for _, value := range row.Values {
+			tuple += value.Attribute + "=" + value.Value + "\x00"
+		}
+		if seen[tuple] {
+			t.Fatalf("a tuple repeats inside the declared tuple space: %q", tuple)
+		}
+		seen[tuple] = true
+	}
+	if len(seen) != 784 {
+		t.Fatalf("%d distinct tuple(s), want 784: the tuple space is not reachable", len(seen))
+	}
+
+	// One row past the space must collide, because there is no tuple left.
+	over, err := GenerateTestData(model, 785)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if report := CheckRows(model, over); report.Violated == 0 {
+		t.Fatalf("785 rows over a 784-tuple key did not collide")
+	}
+}
+
+// A single date key keeps its 28 distinct days, so the mixed-radix rendering does not
+// reduce what one attribute can produce.
+func TestGeneratorSingleDateKeepsTwentyEightDays(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "day", Name: "Day", CompositeKey: []string{"d"},
+		Attributes: []DataAttribute{{ID: "d", Name: "D", Type: "date", Key: true}},
+	}}
+	dataset, err := GenerateTestData(model, 28)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	values := map[string]bool{}
+	for _, row := range dataset.Rows {
+		values[row.Values[0].Value] = true
+	}
+	if len(values) != 28 {
+		t.Fatalf("%d distinct date(s), want 28", len(values))
+	}
+}
