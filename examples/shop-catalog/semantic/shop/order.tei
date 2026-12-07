@@ -14,7 +14,12 @@ data Order {
     }
     attribute orderId type shop.order_id
     attribute orderedAt type std.datetime
-
+    attribute lineCount type std.integer
+    attribute orderTotal type std.money
+    // The order's own aggregates. They are read from the order's lines in one
+    // SQL statement (the adopted policy: an aggregate is evaluated on the SQL
+    // side, where the row set is exact), so the read of one order answers with
+    // the total a receipt shows.
     // The lines an order holds. The relation is what a header-detail read of
     // one order traverses; the parent key is carried by the line rows.
     relation lines to shop.order_line many

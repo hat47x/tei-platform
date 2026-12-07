@@ -103,12 +103,7 @@ type EventHookWithoutOutput struct {
 	Phase   string           `json:"phase"`
 }
 
-// EventEnvelopeGap is one thing the projection could not resolve.
-type EventEnvelopeGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type EventEnvelopeGap = ProjectionGap
 
 // EventEnvelopeDeclarations counts the declarations this projection read.
 type EventEnvelopeDeclarations struct {
@@ -221,6 +216,23 @@ func DeriveEventEnvelopeSurface(world ir.World, applicationFilter string) EventE
 						Subject: string(pattern.ID) + "/" + name,
 						Reason:  "unknown-produced",
 						Detail:  "the hook declares it produces " + string(produced) + ", which the World declares as neither Data nor attribute",
+					})
+				}
+				// The hook's `reads` is resolved the same way `uses` and
+				// `produces` are. A hook that reads an attribute nobody declares
+				// would otherwise project as a clean event, which is the silent
+				// pass the other two checks exist to prevent.
+				for _, read := range event.Reads {
+					if _, ok := data[read]; ok {
+						continue
+					}
+					if _, ok := attributes[read]; ok {
+						continue
+					}
+					event.Unresolved = append(event.Unresolved, EventEnvelopeGap{
+						Subject: string(pattern.ID) + "/" + name,
+						Reason:  "unknown-read",
+						Detail:  "the hook declares it reads " + string(read) + ", which the World declares as neither Data nor attribute",
 					})
 				}
 				out.Events = append(out.Events, event)

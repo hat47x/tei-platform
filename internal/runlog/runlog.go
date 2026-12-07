@@ -76,6 +76,27 @@ type StepResult struct {
 	Outcome string `json:"outcome"`
 	// Detail is what the runner said about the answer, when it said anything.
 	Detail string `json:"detail,omitempty"`
+	// Reads are the declared inputs the step read, and the value each had when
+	// it was read. It is additive and optional, so a record written before
+	// this field existed still reads.
+	//
+	// A step in Steps with no entry here was recorded before this field
+	// existed; a reader that needs the answer for every step treats the
+	// absence as "not recorded", not as a success.
+	Reads []ReadValue `json:"reads,omitempty"`
+}
+
+// ReadValue is one declared input as the step read it.
+//
+// Unread is a different state from a value that was read as empty, and the
+// design keeps the two apart.
+type ReadValue struct {
+	// Name is the declared input's name.
+	Name string `json:"name"`
+	// Value is what the step read, when it read something.
+	Value string `json:"value,omitempty"`
+	// Unread is true when the step did not read this input.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // RunKey identifies a run: the plan and the values of its key inputs. The
