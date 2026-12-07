@@ -7,6 +7,8 @@
 
 ## 1. 物理型→意味型（逆向き）を実スキーマで観測
 
+> **2026-12-07 追記**: この節は当時の表に基づく。その後6つの分類を訂正したため、**現行の main での再測を第 5 節に置いた**。`money` の行は第 5 節が訂正する。
+
 `probe` 表を 12 種の列で作り、`tei db-introspect -provider postgres -dsn … -semantic` で投影した。
 
 ```sql
@@ -24,7 +26,7 @@ CREATE TABLE probe (
 | `date` | `std.date` | 一致 |
 | `timestamptz` | `std.datetime` | 一致 |
 | `numeric(12,3)` | `std.decimal` | 一致 |
-| `money` | `std.decimal` | 一致（通貨単位は列に無い。表の `declared-convention` と同じ） |
+| `money` | `std.decimal`（**2026-12-07 に誤りと判明。第 5 節を見る**） | 当時の表と同じ。**現行は `std.money`（保存の型なし）** |
 | `boolean` | `std.boolean` | 一致 |
 | `varchar(255)` | `std.text` | 一致 |
 | `text` | `std.text` | 一致 |
@@ -75,3 +77,47 @@ CREATE TABLE probe (
 ## 4. 使い捨てDBの後始末
 
 `tei_typemap_probe`・`tei_roundtrip` は検証用に作った。検証後は残しても本番DBには影響しないが、再実行時に同名DBを作り直す手順を上に書いた。**既存DBは使っていない。**
+
+2026-12-07 の再測（第 5 節）で使った `tei_recon_probe` も同じ扱いで、測後に削除した。**既存DBは使っていない。**
+
+## 5. 2026-12-07 の再測（表の6つの訂正を反映した状態で）
+
+**この記録の第 1 節は 2026-12-05 時点の表に基づいており、その後6つの分類が訂正された。** 現行の main で測り直した結果をここへ残す。第 1 節の `money` の行（`std.decimal` と書いていた）は**この節が訂正する**。
+
+- 対象: `main` `08621f76d3`（`#7477` 統合後）。
+- 実環境: PostgreSQL 17.12（Windows、`localhost:5432`）。専用DB `tei_recon_probe` を作って使い捨てた（測後は削除）。
+- 測り方: 15 種の列を持つ `probe` 表を作り、`tei db-introspect -provider postgres -dsn … -semantic` で投影した。
+
+```sql
+CREATE TABLE probe (
+  id int8 PRIMARY KEY, day_col date, moment_col timestamptz,
+  amount_col numeric(12,3), money_col money, truth_col boolean,
+  code_col varchar(255), text_col text, json_col jsonb, json_text_col json,
+  bytea_col bytea, float_col float8, real_col real, char_col char(10),
+  ci_col citext
+);
+```
+
+| 物理型 | 投影された TEI 型 | 表の主張 | 一致 |
+| --- | --- | --- | --- |
+| `int8` | `std.integer` | `std.integer` | 一致 |
+| `date` | `std.date` | `std.date` | 一致 |
+| `timestamptz` | `std.datetime` | `std.datetime` | 一致 |
+| `numeric(12,3)` | `std.decimal` | `std.decimal` | 一致 |
+| `money` | **`std.money`**（保存の型なし） | `std.money` | **一致（第 1 節の `std.decimal` は誤りだった）** |
+| `boolean` | `std.boolean` | `std.boolean` | 一致 |
+| `varchar(255)` | `std.text` | `std.text` | 一致 |
+| `text` | `std.text` | `std.text` | 一致 |
+| `jsonb` | `std.json` | `std.json` | 一致 |
+| `json` | `std.json` | `std.json` | 一致 |
+| `bytea` | `std.binary`（保存の型なし） | `std.binary` | 一致 |
+| `float8` | `db.unknown` | 答えない | 一致 |
+| `real` | `db.unknown` | 答えない | 一致 |
+| `char(10)` | `std.text`（保存の型なし） | `std.text` | 一致 |
+| `citext` | `std.text`（保存の型なし） | `std.text` | 一致 |
+
+**15 種すべてが表の主張と一致した。** `money`・`char`・`citext`・`json` の4つは、第 1 節を書いた後に実測で分類を訂正した対象である（`#7332`・`#7441`・`#7467`・`#7425`）。
+
+**この節が言うこと**：表の主張と実環境の投影が一致する。**表の意味の分類（`exact`・`declared-convention` など）が正しいことは、この投影では確かめられない** — 投影は「どの意味型と読むか」を答えるだけで、「その値が書いたとおりに戻るか」は言わない。後者は [`internal/typemapping` の台帳](../../design/STANDARD_TYPE_STORAGE_CORRESPONDENCE_2026-12.md)にある測定が担う。
+
+**この節が言わないこと**：規則（`tei view`）の判定、Oracle・SQLite、意味の受理。
