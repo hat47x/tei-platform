@@ -109,21 +109,46 @@ func TestDiagnosisProgressNamesFixAndIntroductionTogether(t *testing.T) {
 }
 
 // Rewording a message is not a fix: the comparison is by code and subjects.
+// Rewording a message is not a fix. The identity is code plus resolved subjects; the
+// message is prose the projection only forwards. This test changes the declared type
+// from one unknown spelling to another, which rewords the diagnostic's message (it
+// quotes the type) while leaving the code and the subjects identical — so the finding
+// must still be reported as remaining, not as fixed-and-introduced.
+//
+// The earlier version of this test compared a model with itself, so it never reworded
+// anything: it passed on the same vacuity the severity test had.
 func TestDiagnosisProgressIgnoresAMessageRewording(t *testing.T) {
-	model := NewThreeElementModel("probe", "Probe")
-	model.DataElements = []DataElement{{
-		ID: "order", Name: "Order",
-		Attributes: []DataAttribute{{ID: "amount", Name: "Amount", Type: "not-a-type"}},
-	}}
-	// The same model twice produces the same findings, so re-running on an
-	// unedited model reports everything as remaining.
-	comparison := CompareDiagnoses(model, model)
+	build := func(t *testing.T, declaredType string) ThreeElementModel {
+		t.Helper()
+		model := NewThreeElementModel("probe", "Probe")
+		model.DataElements = []DataElement{{
+			ID: "order", Name: "Order",
+			Attributes: []DataAttribute{{ID: "amount", Name: "Amount", Type: declaredType}},
+		}}
+		return model
+	}
+	before := build(t, "not-a-type")
+	after := build(t, "also-bad")
+
+	// The messages really do differ, so the identity must be what decides.
+	beforeReport := DiagnoseModel(before)
+	afterReport := DiagnoseModel(after)
+	if len(beforeReport.Diagnoses) != 1 || len(afterReport.Diagnoses) != 1 {
+		t.Fatalf("each side must produce exactly one finding, got %d and %d",
+			len(beforeReport.Diagnoses), len(afterReport.Diagnoses))
+	}
+	if beforeReport.Diagnoses[0].Message == afterReport.Diagnoses[0].Message {
+		t.Fatalf("the two messages are identical, so this test does not reword anything: %q",
+			beforeReport.Diagnoses[0].Message)
+	}
+
+	comparison := CompareDiagnoses(before, after)
 	if comparison.Fixed != 0 || comparison.Introduced != 0 {
-		t.Fatalf("an unedited model reports fixed=%d introduced=%d",
+		t.Fatalf("a reworded finding is reported as fixed=%d introduced=%d; it is one finding",
 			comparison.Fixed, comparison.Introduced)
 	}
-	if comparison.Remaining != len(comparison.Progress) {
-		t.Fatalf("every finding of an unedited model must be remaining")
+	if comparison.Remaining != 1 {
+		t.Fatalf("remaining = %d, want 1: the finding is still there", comparison.Remaining)
 	}
 }
 
