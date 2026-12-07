@@ -90,7 +90,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"requirements":  {"workspace", "world"},
 	"run-plan": {
 		"workspace", "run-plan", "input", "period-states", "period-state-file", "run-log",
-		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input",
+		"business-date", "time-zone", "holidays", "output-dsn", "lifecycle", "execute", "application", "operation-input", "store-dsn", "store-confirm",
 	},
 	"plugin-lock":         {"workspace", "world", "environment"},
 	"plugin-resolve":      {"workspace", "world", "environment", "plugin-lock", "diagnostic-candidates"},
@@ -157,7 +157,7 @@ var repeatableFlags = map[string]map[string]bool{
 	"business-procedure":                     {},
 	"adoption-plan":                          {"observed": true},
 	"graph":                                  {"nodes": true},
-	"run-plan":                               {"input": true},
+	"run-plan":                               {"input": true, "operation-input": true},
 }
 
 // validateRepeatableArguments refuses a flag that was supplied more than once
@@ -339,7 +339,7 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"run-plan": {
 		"workspace": true, "run-plan": true, "input": true,
 		"period-states": true, "period-state-file": true, "run-log": true,
-		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true,
+		"business-date": true, "time-zone": true, "holidays": true, "output-dsn": true, "lifecycle": true, "execute": true, "application": true, "operation-input": true, "store-dsn": true, "store-confirm": true,
 	},
 	"plugin-lock": {"workspace": true, "environment": true},
 	"plugin-resolve": {
