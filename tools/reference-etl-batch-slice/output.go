@@ -64,6 +64,11 @@ type RunRecord struct {
 	// a reader. A run with no declared rule carries an empty list, which is
 	// "no declared rule ran", not "the data is valid".
 	Quality QualityResult `json:"quality"`
+	// RateQuality is the same gate's answer over the conversion table's rows.
+	// It is a separate answer about a separate Data: the rate table's rule
+	// speaks about the conversion table, not about the input rows, and one
+	// never stands in for the other.
+	RateQuality *QualityResult `json:"rateQuality,omitempty"`
 
 	// Identity is the build identity of the process that ran the slice. It
 	// describes the executable, not the checkout.
