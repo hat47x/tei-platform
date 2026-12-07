@@ -105,6 +105,21 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
 - Query が読まない属性（`listed`）は、応答の fields に **not-fetched** の
   印付きで現れる。値として無いのではなく、読んでいないことを区別する印である。
 
+## 一覧の頁送り（after と page_size）
+
+一覧の頁送りを、Queryの入力として足した。
+
+- `after` は前の頁で最後に見えた商品コードであり、渡すとそのコードの
+  **次から**を読む（コード順の頁送りを安定させる等しくない比較）。
+- `page_size` は1頁の行数であり、渡さなければ全行を返す（LIMIT なし）。
+- どちらも省略できる入力（optional）であり、既存の「分類を渡さなければ
+  絞りなし」の意味論と同じである。
+- 受入は `cmd/tei/shop_catalog_pager_pg_test.go` が、2行の頁・続きの頁・
+  頁送りの全体（どのコードも二度出ない）を独立Expectedで照合する。
+- LIMIT に省略できる入力を渡すときは、`LIMIT (SELECT CAST(:page_size AS bigint))`
+  と書く（値が NULL のとき PostgreSQL は全行を返す。単独の `LIMIT :page_size`
+  では NULL の型が推定できない）。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、

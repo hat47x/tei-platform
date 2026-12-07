@@ -45,6 +45,8 @@ rule stock.stock_item.on_hand_non_negative:
 
 ## 一覧（browse）と明細（header-detail）
 
+棚卸も同じ形で読める。\stock_ledger.stock_counts_list\ は \stock.stock_count\ の一覧で、\stock_ledger.stock_counts\（\ORDER BY counted_on, stock_count_id\）を倉庫ごとに読む。実PostgreSQLの受入は \cmd/tei\ の DSN ゲート試験（\TestStockCountListReadsRealPostgresThroughTheProductCLI\）が確かめる：Seed の棚卸 201（SKU-A、135）と 202（SKU-B、0）が同日のID順に返り、coverage は \partial\、入出庫と在庫行の規則は otAsked\ に理由付きで出る。棚卸の無い倉庫は空の一覧を返し、関係全体の主張はしない。
+
 同じ入出庫を、二つの Pattern 種別で読む。
 
 | Pattern | 種別 | 入力 | 被覆 | 答える規則 |
