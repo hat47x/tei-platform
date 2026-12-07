@@ -235,12 +235,11 @@ func TestHarnessForRunNormalisesLikeBuildHarness(t *testing.T) {
 		Harness: dispatch.HarnessConfig{DefaultHarness: ""},
 	}
 
-	// The resolver and buildHarness share ONE target selection: an override
-	// passes through verbatim (the runner's switch is case-sensitive on
-	// purpose), so "step" reports as "step" -- the same string the switch
-	// receives -- and an unknown value is echoed for the runner to reject.
-	if got := harnessForRun(cfg, "step"); got != "step" {
-		t.Fatalf("harnessForRun(step) = %q, want the verbatim override (buildHarness's contract)", got)
+	// An accepted alias resolves to the canonical adapter name: the Step Code
+	// adapter reports itself as "step-code" (step.go), so model and run must
+	// agree. Unknown values stay verbatim for the runner to reject.
+	if got := harnessForRun(cfg, "step"); got != "step-code" {
+		t.Fatalf("harnessForRun(step) = %q, want the canonical step-code", got)
 	}
 	if got := harnessForRun(cfg, "mystery"); got != "mystery" {
 		t.Fatalf("harnessForRun(mystery) = %q, want the raw value back", got)
