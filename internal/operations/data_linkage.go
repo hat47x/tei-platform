@@ -8,6 +8,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/persistence"
+	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -17,10 +18,13 @@ import (
 // application's data is linked to the databases that hold it.
 const DataLinkageSchemaVersion = "tei.operations.data-linkage/v0"
 
-// DataLinkageProviderNotDerived is the value each link's provider and
-// transport fields carry today. A declaration says which database a Data is
-// stored in and which contract governs it; it says nothing about which Provider
-// is currently selected, which host serves it, or whether it is reachable.
+// DataLinkageProviderNotDerived is the value a field carries when no
+// declaration states it.
+//
+// A Provider IS derivable: an environment declares a database instance with a
+// Provider and binds an application's alias to that instance. What is not
+// derivable is the host serving it and whether it is reachable today, because
+// no declaration names a host or states that a connection succeeds.
 const DataLinkageProviderNotDerived = "not-derived"
 
 // DataLinkageSurface is how an application's data is linked, read without
@@ -30,10 +34,11 @@ const DataLinkageProviderNotDerived = "not-derived"
 // first: "where does this Data live, under which contract, through which
 // alias, and what does the declaration say about who may read or write it?"
 //
-// It answers that from the declaration and stops there. The Provider that is
-// currently selected, the host that serves it, whether the database is
-// reachable and what a read would return are all different questions, and
-// answering them here would turn a declaration into a claim.
+// It answers that from the declaration and stops there. The Provider is
+// derivable — an environment selects one per database instance and binds an
+// alias to it — but the host serving that instance, whether it is reachable
+// today and what a read would return are different questions, and answering
+// them here would turn a declaration into a claim.
 type DataLinkageSurface struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Effect        string `json:"effect"`
@@ -138,7 +143,7 @@ type DataLinkageDeclarations struct {
 func DataLinkageAuthorityLimits() []string {
 	return []string{
 		"data-linkage-is-a-derived-read-only-projection",
-		"declared-storage-is-not-a-currently-selected-provider",
+		"a-selected-provider-is-a-declaration-not-a-connection",
 		"declared-contract-is-not-a-reachable-database",
 		"no-connection-or-read-authority-is-granted",
 	}
@@ -212,10 +217,10 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 					Mapping:        mapping.ID,
 					Table:          mapping.Table,
 					Provider: DataLinkageProvider{
-						Selected:  DataLinkageProviderNotDerived,
+						Selected:  selectedProviderFor(world.Environments, app.ID, alias.Alias),
 						Host:      DataLinkageProviderNotDerived,
 						Reachable: DataLinkageProviderNotDerived,
-						Reason:    "a declaration says which database a Data is stored in; it does not select a Provider, name a host or state that the database is reachable",
+						Reason:    "an environment selects a Provider per database instance and binds an alias to it, so the Provider is derived; no declaration names the host serving it or states that a connection succeeds, so those stay not-derived",
 					},
 				}
 				for _, requirement := range alias.RequiredContracts {
@@ -465,4 +470,30 @@ func attributeOwners(world ir.World) map[core.CanonicalID]core.CanonicalID {
 		}
 	}
 	return out
+}
+
+// selectedProviderFor returns the Provider an environment selects for an
+// application's alias, or not-derived when no environment binds it.
+//
+// The chain is the declaration's own: an environment binds (application, alias)
+// to a database instance, and that instance names its Provider. A Provider is
+// therefore a declaration, not an inference. Where no environment binds the
+// alias, this reports not-derived rather than guessing, because "no environment
+// declares this alias" and "the alias needs no Provider" are different
+// statements — and an empty Provider on an instance is likewise treated as
+// nothing stated, not as a generic Provider.
+func selectedProviderFor(environments []environment.Environment, application core.CanonicalID, alias core.LocalName) string {
+	for _, env := range environments {
+		for _, binding := range env.Bindings {
+			if binding.Application != application || binding.Alias != alias {
+				continue
+			}
+			instance, ok := env.InstanceByID(binding.Instance)
+			if !ok || instance.Provider == "" {
+				continue
+			}
+			return string(instance.Provider)
+		}
+	}
+	return DataLinkageProviderNotDerived
 }

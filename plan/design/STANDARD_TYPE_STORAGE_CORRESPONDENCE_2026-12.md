@@ -335,6 +335,30 @@ SELECT 'AbC'::citext = 'abc'::citext AS ci_equal,  -- t
 
 **`text`・`varchar`・`string`・`name` は保存の型を持つ**（比較は text のもの）。この区別を試験で固定した。
 
+## 7.11 `exact` の主張を台帳で縛る（2026-12-07）
+
+第 7.4〜7.10 節で、表の過大主張を6つ見つけて直した。**すべて、コードを読んで見つけたのではなく、実PostgreSQLを測って見つけた。** この学びを検査へ変えた。
+
+**作ったもの**（`internal/typemapping/exact_claim_ledger_test.go`）
+
+- `measuredExactPairs` は、表が `exact` と名乗ってよい組の台帳である。各項目は**何を測ったか**を書く（測定の無い「測った」は、台帳が防ぎたい主張そのものである）。
+- `TestEveryExactClaimIsInTheLedger` は、表が `exact` と名乗る組が台帳に無ければ落ちる。候補は表自身から取るので、新しい組を足してもこの試験を書き換える必要は無い。
+- `TestTheLedgerHasNoClaimTheTableStoppedMaking` は、逆向きの腐敗を防ぐ。`exact` をやめた組の記録が残っていると、「まだ measured-exact だ」と読者に告げてしまう。
+- `TestTheLedgerRecordSaysWhy` は、記録が裸の鍵にならないよう、測定の内容を書かせる。
+
+**台帳が最初に見つけたもの**：台帳を入れた瞬間、私が数え落としていた**8組目**（`std.identifier` × `text`）を指摘した。第 7.9 節では `identifier` × `varchar` だけを測って、`text` の方を忘れていた。測ったら保たれていた（`USR-42` が長さ6で戻り、`usr-42` と `USR-42` は別の値のまま）ので台帳へ加えた。**検査が著者の見落としを捕まえた最初の例である。**
+
+**検査が本当に効くことの確認**：`std.money` × `decimal` をわざと `exact` に変えて走らせると、狙った理由で落ちた。
+
+```
+std.money|decimal claims exact but no measurement is recorded for it;
+measure the real database and add the result to measuredExactPairs
+```
+
+確認後は元に戻し、`git checkout` で差分が無いことを確かめた。
+
+**この台帳が縛らないもの**：`exact` 以外の分類（`declared-convention`・`lossy`・`unrepresented`）は縛らない。過大主張の実害は「保たれる」と言い切る `exact` に集中していたからである。他の分類も実測で裏づけるべきだが、まずは最も強い主張から縛る。
+
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。

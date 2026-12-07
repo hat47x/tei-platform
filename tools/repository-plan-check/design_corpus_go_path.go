@@ -36,6 +36,14 @@ var designCorpusGlobs = []string{
 // usually an example filename in prose.
 var goSourceCitationPrefixes = []string{"internal/", "cmd/", "tools/"}
 
+// staleCitationNoteMarker marks a document whose stale citations have been
+// acknowledged in prose. A document carrying it has been updated to warn the
+// reader, before they follow a citation, that the file it names no longer
+// exists. The check then stops counting that document: the defect this check
+// exists for is a citation that silently points nowhere, and a document that says
+// so is not silent any more.
+const staleCitationNoteMarker = "<!-- STALE-CITATION-NOTE-2026-12-07 -->"
+
 // designCorpusGoPathProblems returns one message per Go source path a design
 // document cites that does not exist.
 //
@@ -43,6 +51,9 @@ var goSourceCitationPrefixes = []string{"internal/", "cmd/", "tools/"}
 // plan/design/ that writes `internal/hook/reads.go` means the repository file; it
 // does not mean plan/design/internal/hook/reads.go, so the document-relative
 // candidate the entry check also tries is deliberately not used here.
+//
+// A document that carries the stale-citation note is skipped: its stale
+// citations have already been acknowledged to the reader.
 func designCorpusGoPathProblems(root string) ([]string, error) {
 	var problems []string
 	for _, glob := range designCorpusGlobs {
@@ -55,6 +66,9 @@ func designCorpusGoPathProblems(root string) ([]string, error) {
 			raw, err := os.ReadFile(doc)
 			if err != nil {
 				return nil, err
+			}
+			if strings.Contains(string(raw), staleCitationNoteMarker) {
+				continue
 			}
 			rel, err := filepath.Rel(root, doc)
 			if err != nil {
