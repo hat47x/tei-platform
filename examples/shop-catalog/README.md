@@ -79,6 +79,20 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
 - 受入は `cmd/tei/shop_order_submit_test.go` が、宣言から導出される計画（capability・
   結末・効果・入力の不足）と、参照実行の応答を独立Expectedで照合する。
 
+## 注文履歴の一覧（shop.order.history）
+
+客が置いた注文を振り返る一覧を足した。各注文と、明細から SQL 側で集計した
+件数と合計額を、注文時刻の新しい順に返す。
+
+- `since` は省略できる入力（optional）である。渡さなければ「時刻で絞らない」。
+  渡すときは、その時刻以降の注文だけになる。
+- 明細の集計は SQL 側で評価する（採用済みの方針）。行の重複を起こす結合は無い。
+- 受入は `cmd/tei/shop_order_history_pg_test.go` が、Seed から手で決めた
+  行（注文番号・件数・合計）と、省略の有無両方の並び順を独立Expectedで照合する。
+- PostgreSQL は、比較だけに使われる NULL の parameter の型を推定できないため、
+  このQueryのSQLは `CAST(:since AS timestamptz)` と書く。**CAST は省略できる
+  入力を使う Query の作法の一部である。**
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、
