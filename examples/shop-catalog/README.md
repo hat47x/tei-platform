@@ -162,6 +162,17 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
 - 受入は `cmd/tei/shop_category_list_pg_test.go` が、DRINK と STATIONERY の
   2行が名前順で出ることを独立Expectedで照合する。
 
+## 注文明細の規則の例表（order-rules）
+
+注文の確定（#7400）に伴う規則の上承りを、例表で束ねた
+（`semantic/shop/order-rules.tei.md`）。
+
+- 数量は正である（1個から）。0や負の個数の明細は受け付けない。
+- 空の数量は **undecided** になる。満たされないと決めるには、別の規則が
+  要る。これは規則の例表の最後の行が固定する。
+- `tei validate` は例表の各行の答えを、宣言した規則の判定と照合する。
+  例表の答えが宣言と違えば受理しない。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、
