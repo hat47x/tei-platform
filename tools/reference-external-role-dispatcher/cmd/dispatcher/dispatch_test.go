@@ -222,3 +222,27 @@ func TestModelReportsTheHarnessOverride(t *testing.T) {
 		t.Fatalf("harness = %v, want the config default dsh", plain["harness"])
 	}
 }
+
+// harnessForRun must normalise exactly as buildHarness does, so the report and
+// the runner can never disagree (review P2 on the first harness fix): the
+// "step" alias reports as "step-code", and an empty override with an empty
+// default falls back to "dsh", not to the model's own harness.
+func TestHarnessForRunNormalisesLikeBuildHarness(t *testing.T) {
+	model := &dispatch.Model{ID: "worker", Harness: "dsh", Priority: 10}
+	cfg := dispatch.Config{
+		Schema:  dispatch.Schema,
+		Models:  []dispatch.Model{*model},
+		Harness: dispatch.HarnessConfig{DefaultHarness: ""},
+	}
+
+	if got := harnessForRun(cfg, "step"); got != "step-code" {
+		t.Fatalf("harnessForRun(step) = %q, want the step-code adapter's name", got)
+	}
+	if got := harnessForRun(cfg, ""); got != "dsh" {
+		t.Fatalf("harnessForRun(empty) = %q, want dsh (buildHarness's fallback)", got)
+	}
+	// An unknown override is echoed so the runner's own rejection is visible.
+	if got := harnessForRun(cfg, "mystery"); got != "mystery" {
+		t.Fatalf("harnessForRun(mystery) = %q, want the raw value back", got)
+	}
+}
