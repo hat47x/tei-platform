@@ -34,8 +34,10 @@ func TestABlankPaddedCharColumnIsNotATextStorage(t *testing.T) {
 		}
 	}
 	// The text-preserving spellings still hold a storage type, so this is not a
-	// blanket refusal of character columns.
-	for _, name := range []string{"text", "varchar", "citext"} {
+	// blanket refusal of character columns. `citext` is NOT one of them: it
+	// keeps the text but compares case-insensitively, which no storage type
+	// carries, so it is exercised by its own test below.
+	for _, name := range []string{"text", "varchar", "string", "name"} {
 		if _, ok := typemapping.StorageForPhysicalType(name); !ok {
 			t.Fatalf("%q answers no storage; it keeps the text as written", name)
 		}
