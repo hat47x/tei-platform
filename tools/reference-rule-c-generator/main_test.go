@@ -113,15 +113,18 @@ func TestARuleIsGeneratedAndWritten(t *testing.T) {
 }
 
 func TestADiagnosticIsReportedAndNoFileIsWritten(t *testing.T) {
-	// A rule whose kind cemit cannot generate is refused. relation-unique is
-	// generated now, so the negative case uses a kind that is still not.
-	refusedInput := strings.Replace(generatedInput, `"Kind": "positive"`, `"Kind": "no-overlap"`, 1)
+	// A rule whose kind cemit cannot generate is refused. Every kind the
+	// semantic model declares is generated now (positive, operator, not-after,
+	// required-if, relation-unique, no-overlap), so the negative case uses a
+	// kind the model does not declare: otherwise the refusal would be a shape
+	// complaint about a generated kind, not an unsupported-kind diagnostic.
+	refusedInput := strings.Replace(generatedInput, `"Kind": "positive"`, `"Kind": "not-a-kind"`, 1)
 	receipt, dir := receiptFor(t, refusedInput, filepath.Join(t.TempDir(), "out"))
 	if receipt.Outcome != "refused" || len(receipt.Files) != 0 || len(receipt.Diagnostics) != 1 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 	d := receipt.Diagnostics[0]
-	if d.Code != "cemit/UNSUPPORTED_KIND" || !strings.Contains(d.Message, "no-overlap") {
+	if d.Code != "cemit/UNSUPPORTED_KIND" || !strings.Contains(d.Message, "not-a-kind") {
 		t.Fatalf("diagnostic = %+v", d)
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, "out"))
