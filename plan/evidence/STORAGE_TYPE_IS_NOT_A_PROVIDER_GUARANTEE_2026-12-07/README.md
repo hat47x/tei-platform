@@ -280,3 +280,70 @@ DB は `:memory:` のみ。残していない。作業用 worktree は削除し�
 **言わない（未確認）**
 - **SQLite の行の読み書きが将来合成されたとき**に、この記録の測定がそのまま当てはまるかは、合成のされ方（呼び手が `time.Time` を渡すか、文字列を渡すか）に依存する。**合成されてから測る必要がある。**
 - Oracle・MySQL の行の読み書きも、製品に合成されているかは確かめていない（Postgres だけを確かめた）。
+
+## 10. 4つの Provider それぞれで、製品のどこまでが動くか（2026-12-08）
+
+第 9 節で SQLite の範囲を確かめた。**残る Oracle・MySQL も確かめた。**
+
+## 1. 製品コマンドを実際に走らせて測った
+
+```powershell
+tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql   # → DDL が出る
+tei desired-schema -workspace reference/workspace -database sales_core -provider sqlite   -format sql   # → DDL が出る
+tei desired-schema -workspace reference/workspace -database sales_core -provider oracle   -format sql   # → 拒否
+tei desired-schema -workspace reference/workspace -database sales_core -provider mysql    -format sql   # → 拒否
+```
+
+| Provider | `-format sql` | 拒否の言葉 |
+| --- | --- | --- |
+| PostgreSQL | **DDL が出る** | — |
+| SQLite | **DDL が出る** | — |
+| Oracle | **拒否** | `migration SQL rendering is not implemented for provider "oracle"` |
+| MySQL | **拒否** | `physical realization policy is not implemented for provider "mysql"` |
+
+**Oracle と MySQL は、DDL の SQL を出せない。**
+
+## 2. Oracle は「SQL は出せないが、スナップショットは出せる」
+
+`-format json` を試したら**出た**。しかも物理型が解決されている:
+
+```powershell
+tei desired-schema … -provider oracle -format json
+```
+
+```
+order_line_id -> NUMBER(19)
+item_code     -> VARCHAR2(255)
+quantity      -> NUMBER
+shipped_on    -> DATE
+ordered_at    -> TIMESTAMP WITH TIME ZONE
+```
+
+**これは第 1 節の Policy 読み取り（`int64`→`NUMBER(19)`・`varchar`→`VARCHAR2(255)`・`date`→`DATE`・`datetime-tz`→`TIMESTAMP WITH TIME ZONE`・`decimal`→`NUMBER`）と完全に一致する。** 対応表の Oracle の列は、**製品経路で確認できる**（SQL にはならないが、型の解決は動く）。
+
+MySQL は `-format json` も同じ拒否で、**物理型の解決そのものが無い**（`sqlgen/mysql` は方言だけで、実現ポリシーは無い）。
+
+## 3. 4つの Provider × 4つの能力（実測）
+
+| Provider | DDL の SQL | スキーマのスナップショット（物理型） | 行の読み取り | 行の書き込み |
+| --- | --- | --- | --- | --- |
+| PostgreSQL | **動く** | **動く** | **製品経路**（`tei view -environment`） | **製品経路**（Studio の合成） |
+| SQLite | **動く** | **動く** | 試験のみ（第 9 節） | 試験のみ（第 9 節） |
+| Oracle | **拒否** | **動く** | 参照ツールのみ（`tools/reference-oracle-local-fixture`） | 試験のみ |
+| MySQL | **拒否** | **拒否** | 無い | 無い |
+
+**対応表は Provider ごとに列を持つが、4つの能力すべてが揃うのは PostgreSQL だけである。** SQLite は DDL とスナップショットまで、Oracle はスナップショットまで、MySQL は方言だけ。
+
+**Oracle の行の読み取り**：`internal/driver/queryruntime/oracle` は製品コードからは使われていない（非テストの利用は `tools/reference-oracle-local-fixture/observe.go` の1件だけであり、`tools/` は参照ツールである）。
+
+## 4. この記録が言うこと / 言わないこと
+
+**言う**
+- 上の 4×4 の表（製品コマンドを走らせて測った）
+- Oracle の物理型が製品経路（`-format json`）で解決できること、その値が方策の読み取りと一致すること
+- MySQL は実現ポリシーを持たないこと
+
+**言わない（未確認）**
+- **Oracle の実データベースに対する往復**はしていない（Oracle の実インスタンスを用意していない）。
+- **Oracle の行の読み書きが将来製品に合成されたとき**の挙動は測っていない。
+- MySQL を Provider として使う経路（方言だけを持つ状態）が将来どこまで広がるかは分からない。
