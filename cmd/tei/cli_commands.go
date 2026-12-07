@@ -627,7 +627,7 @@ var sharedFlagNamesForDispatch = map[string][]string{
 	"relation-query":                    {},
 	"release-graph":                     {"application", "deployment", "state", "version"},
 	"rule-constraint-plan":              {"format", "out", "workspace"},
-	"run-plan":                          {"business-date", "holidays", "lifecycle", "output-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"run-plan":                          {"application", "business-date", "execute", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
 	"schema-diff":                       {"actual", "desired"},
 	"solution-release-graph":            {"deployment", "solution", "version"},
 	"validate":                          {},

@@ -119,15 +119,17 @@ Capabilityが `effect` を宣言していない `command` は、この投影で�
 
 ```json
 "proposals": [
-  { "kind": "effect", "subject": "sales.order.submit", "where": "sales",
-    "clears": ["order_entry/order_entry.submit_order"], "applications": ["order_entry"] },
   { "kind": "persistence", "subject": "customer.customer", "where": "master_data",
     "clears": ["order_entry/order_entry.customer_reference",
                "repair_intake/repair_intake.customer_reference"],
-    "applications": ["order_entry", "repair_intake"] }
+    "applications": ["order_entry", "repair_intake"] },
+  { "kind": "effect", "subject": "sales.order.submit", "where": "sales",
+    "clears": ["order_entry/order_entry.submit_order"], "applications": ["order_entry"] }
 ],
 "summary": { "unreached": 3, "proposals": 2 }
 ```
+
+**例の並びは、§3.5.3で述べる被覆順（v5）である。** より多くの宣言を届かせる `persistence` が先に来る。アルファベット順（`effect` が先）ではない。
 
 `proposals` は次を守る。
 

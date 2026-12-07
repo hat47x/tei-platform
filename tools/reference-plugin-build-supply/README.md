@@ -1,6 +1,6 @@
 # reference-plugin-build-supply
 
-技術検証用サンプル[`plugin-build-supply`](../../reference/plugin-build-supply/README.md)(サンプル7)の工程1〜4を、一つの通しの記録として実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.7節](../../plan/design/TECH_VALIDATION_SAMPLES_2026-10.md#47-プラグインの構築意図から自己構築成果物の固定までplugin-build-supply)です。
+技術検証用サンプル[`plugin-build-supply`](../../reference/plugin-build-supply/README.md)(サンプル7)の工程1〜4を、一つの通しの記録として実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.7節](../../plan/design/TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md#47-プラグインの構築意図から自己構築成果物の固定までplugin-build-supply)です。
 
 この実装はサンプル固有の処理で、`internal/`の基盤には入れていません。製品コードは、`internal/plugin`(`BuildPlanFingerprint`、`BuildDefinitionFingerprint`、`LockBuildOutput`、`RealizeBuiltDefinition`)、`internal/plugin/runtime`(`BuildPlan`、`BindRuntimeEngineLock`、`DeploymentExecutor`、`StdioProcessLauncher`、`ValidateDeploymentInvocation`)、`internal/syntax`、`internal/workspace`と、`tools/internal/gobuilder`をそのまま呼びます。工程3の自己構築の実行器(`tools/reference-plugin-self-build`)と工程1の構築意図の参照実装(`tools/reference-build-authoring-intent`)は、変更せずにCLIとして構築して呼びます。
 

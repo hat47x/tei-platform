@@ -130,6 +130,112 @@ func (d *Detail) HoldsItem(attribute core.CanonicalID) bool {
 	return known
 }
 
+// OrderedDecisionRead is what applying one decision after its stated
+// predecessors to the rows of a Detail established.
+type OrderedDecisionRead struct {
+	// Decision is the operator the table is of.
+	Decision core.CanonicalID
+	// Coverage is the statement the read made about its own rows.
+	Coverage validationeval.Coverage
+	// Rows holds one ordered inference per row, in the order of the rows.
+	Rows []OrderedDecisionRowInference
+}
+
+// OrderedDecisionRowInference is the ordered inference for one row of a Detail.
+type OrderedDecisionRowInference struct {
+	// Row is the zero-based index of the row in the Detail, in the order the
+	// read returned them.
+	Row int
+	// Ordered is what the later decision, and the predecessors it read, made of
+	// this row.
+	Ordered decisiontable.DecisionOrderedInference
+}
+
+// ApplyOrderedDecision applies a decision after its stated predecessors to
+// every row of the Detail.
+//
+// The tables carry the order (`after`) and the feeds the marks state
+// (`takes`). The predecessors are decided first, each over the same row, and a
+// predecessor that answers offers its answer to the input its feed names. A
+// predecessor that does not answer leaves the bound input not fetched, and the
+// inference says undecided rather than inventing a value.
+//
+// The bindings a caller states name feeds the table does not. A table that
+// states the feed itself (候補B) needs no caller statement, and a caller
+// statement that competes with one is refused by the evaluator, not here.
+//
+// predecessorItems states which item of the rows each predecessor reads, by
+// the predecessor's own input name. The predecessors decide over the same rows,
+// and their inputs are names their operators declare, which are not the later
+// decision's: the correspondence is the caller's statement, as itemOf is for
+// the table itself. A predecessor input with no item reads as not fetched,
+// which is what the inference already means for a value nobody read.
+func (d *Detail) ApplyOrderedDecision(
+	table decisiontable.DecisionTable,
+	predecessors decisiontable.DecisionTables,
+	itemOf map[string]core.CanonicalID,
+	predecessorItems map[string]map[string]core.CanonicalID,
+	bindings []decisiontable.DecisionAnswerBinding,
+) (OrderedDecisionRead, error) {
+	if table.HitPolicy == "" {
+		return OrderedDecisionRead{}, fmt.Errorf("decision %s states no hit policy", table.Operator)
+	}
+	if len(itemOf) != len(table.Inputs) {
+		return OrderedDecisionRead{}, fmt.Errorf("decision %s reads %d inputs, but %d items were named", table.Operator, len(table.Inputs), len(itemOf))
+	}
+	for _, input := range table.Inputs {
+		attribute, named := itemOf[input.Name]
+		if !named {
+			return OrderedDecisionRead{}, fmt.Errorf("decision %s reads input %s, but no item was named for it", table.Operator, input.Name)
+		}
+		if _, err := d.kindOf(attribute); err != nil {
+			return OrderedDecisionRead{}, fmt.Errorf("decision %s, input %s: %w", table.Operator, input.Name, err)
+		}
+	}
+	// The evaluator resolves the predecessors by operator among the tables it is
+	// given, so the table itself leads the set and the predecessors follow.
+	tables := append(decisiontable.DecisionTables{table}, predecessors...)
+	out := OrderedDecisionRead{Decision: table.Operator, Coverage: d.coverage}
+	for index := range d.rows {
+		record := decisiontable.DecisionRecord{}
+		for _, input := range table.Inputs {
+			value, err := d.decisionValue(index, input, itemOf[input.Name])
+			if err != nil {
+				return OrderedDecisionRead{}, fmt.Errorf("row %d: %w", index, err)
+			}
+			record[input.Name] = value
+		}
+		// The predecessors read the same row. A predecessor whose input the
+		// caller did not name reads it as not fetched: the evaluator offers no
+		// answer from it, and the later decision says undecided rather than
+		// being answered from nothing.
+		for _, predecessor := range predecessors {
+			items := predecessorItems[string(predecessor.Operator)]
+			for _, input := range predecessor.Inputs {
+				if _, stated := record[input.Name]; stated {
+					continue
+				}
+				attribute, named := items[input.Name]
+				if !named {
+					record[input.Name] = decisiontable.DecisionInputValue{State: decisiontable.DecisionValueNotFetched}
+					continue
+				}
+				value, err := d.decisionValue(index, input, attribute)
+				if err != nil {
+					return OrderedDecisionRead{}, fmt.Errorf("row %d, predecessor %s, input %s: %w", index, predecessor.Operator, input.Name, err)
+				}
+				record[input.Name] = value
+			}
+		}
+		ordered, err := decisiontable.ApplyOrderedDecision(tables, table.Operator, record, bindings)
+		if err != nil {
+			return OrderedDecisionRead{}, fmt.Errorf("row %d: %w", index, err)
+		}
+		out.Rows = append(out.Rows, OrderedDecisionRowInference{Row: index, Ordered: ordered})
+	}
+	return out, nil
+}
+
 // TargetData returns the Data the rows are records of.
 func (d *Detail) TargetData() core.CanonicalID {
 	return d.relation.Target

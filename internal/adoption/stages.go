@@ -59,6 +59,14 @@ type StageEntry struct {
 	// condition, not a verdict: this report never says a gate is closed, because
 	// the observation it came from is the one where the object was waiting.
 	GateEvidence *GateEvidence `json:"gateEvidence,omitempty"`
+	// CandidateDiagnostics are the codes the projection itself reported for
+	// this table (no-candidate-key, dangling-foreign-key, and so on), carried
+	// from the table plan. They are facts about the candidate, not findings
+	// about the stage: the stage and the gate are decided without them, and a
+	// caller reading them learns what the projection could not name, not that
+	// the stage is wrong. Empty for relation entries, whose candidate is a
+	// physical foreign key rather than a projected Data.
+	CandidateDiagnostics []string `json:"candidateDiagnostics,omitempty"`
 	// Reasons explains the stage in the order it was decided.
 	Reasons []string `json:"reasons"`
 }
@@ -253,7 +261,11 @@ func stageForTable(row TableAdoption) StageEntry {
 		Object:   row.Table,
 		Aspect:   "tables",
 		Coverage: string(row.State),
-		Reasons:  []string{},
+		// The projection's own facts about the candidate travel with the
+		// stage: a caller deciding whether to work on this table should see
+		// what the projection itself could not name. They decide nothing.
+		CandidateDiagnostics: append([]string(nil), row.CandidateDiagnostics...),
+		Reasons:              []string{},
 	}
 	switch row.State {
 	case CoverageCandidateOnly:

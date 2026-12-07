@@ -6,9 +6,10 @@
 
 ```bash
 reference-rule-c-generator -input INPUT.json -out OUTPUT_DIR -artifact-out RECEIPT.json
+reference-rule-c-generator -workspace WORKSPACE_DIR -out OUTPUT_DIR -artifact-out RECEIPT.json
 ```
 
-- `INPUT.json` は `cemit.Input` のJSON。
+- `-input` と `-workspace` のいずれか一方を指定する。`INPUT.json` は `cemit.Input` のJSON。`-workspace` はWorkspaceを読み、規則全体の生成入力を組み立てる。Cの接頭辞と十進スケールは既定値を使う。規則を一件でも組み立てられない場合は、その理由を標準エラーに返して発行へ進まない。
 - 生成した `.h` と `.c` は `OUTPUT_DIR` へ書かれる。
 - `RECEIPT.json` は実行の記録。標準出力には受領のダイジェストを1行出す。
 - 終了コード 0 は、cemitが生成しても拒否しても「判断が観測され書かれた」ことを示す。1 は判断が書けなかったこと。
@@ -18,7 +19,7 @@ reference-rule-c-generator -input INPUT.json -out OUTPUT_DIR -artifact-out RECEI
 | 項目 | 意味 |
 | --- | --- |
 | `outcome` | `generated` または `refused` |
-| `inputDigest` | 入力JSONのSHA-256 |
+| `inputDigest` | `-input` では渡されたJSONの実バイト、`-workspace` では同じ読取りから組み立てた入力をJSON化したバイトのSHA-256。Workspace全体の指紋は別途扱う |
 | `files` | 生成した各ファイルのパスとSHA-256 |
 | `trace` | 生成した各シンボルと、それが来た規則ID・行範囲・役割 |
 | `bindings` | 各規則の属性番号の束縛（読取りコールバックが受ける番号） |
@@ -48,4 +49,3 @@ cemitが生成できない規則は、理由と修正者とともに `diagnostic
 ## 未実施
 
 - `tei` CLI からの入口（`-target c` のような形）は、Go経路のBuild IntentとManifestへどう結ぶかを決めてから。
-- WorkspaceのLoadから直接入力を組み立てる経路（`internal/codegen/workspaceinput` のC対応）。

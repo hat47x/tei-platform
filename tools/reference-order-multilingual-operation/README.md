@@ -1,6 +1,6 @@
 # reference-order-multilingual-operation
 
-技術検証用サンプル[`order-multilingual-operation`](../../reference/order-multilingual-operation/README.md)(サンプル8)の工程1〜6を、一つの通しの記録として実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.8節](../../plan/design/TECH_VALIDATION_SAMPLES_2026-10.md#48-受注業務の英語化運用と原文改訂時の訳の失効order-multilingual-operation)です。
+技術検証用サンプル[`order-multilingual-operation`](../../reference/order-multilingual-operation/README.md)(サンプル8)の工程1〜6を、一つの通しの記録として実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.8節](../../plan/design/TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md#48-受注業務の英語化運用と原文改訂時の訳の失効order-multilingual-operation)です。
 
 この実装はサンプル固有の処理で、`internal/`の基盤には入れていません。既存の多言語資産(`reference/standard-messages`、`message-localization`、`multilingual-overlays`、`multilingual-resources`、`multilingual-business-data`、`multilingual-format`)は変更せずに呼びます。製品コードは`internal/workspace`、`internal/plugin`、`internal/sourceacceptance`、`internal/modelref/derivedbridge`、`internal/index`をそのまま使います。`reference/workspace`は一時ディレクトリへ複製して使い、元は読むだけです。
 

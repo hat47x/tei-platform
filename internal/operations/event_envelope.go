@@ -51,6 +51,11 @@ type EventEnvelopeSurface struct {
 	// HooksWithoutOutput names hooks that declare no `produces`. They run, but
 	// what they carry is not stated by the declaration.
 	HooksWithoutOutput []EventHookWithoutOutput `json:"hooksWithoutOutput,omitempty"`
+	// PatternsWithoutHook names the patterns that declare no hook at all. It
+	// exists for the same reason HooksWithoutOutput does: "this pattern
+	// declares no hook" and "this pattern was never examined" are different
+	// facts, and only declarations.patterns plus this list tells them apart.
+	PatternsWithoutHook []EventPatternWithoutHook `json:"patternsWithoutHook,omitempty"`
 	// Declarations counts what was read, so "no events" is distinguishable from
 	// "nothing was examined".
 	Declarations EventEnvelopeDeclarations `json:"declarations"`
@@ -103,19 +108,24 @@ type EventHookWithoutOutput struct {
 	Phase   string           `json:"phase"`
 }
 
-// EventEnvelopeGap is one thing the projection could not resolve.
-type EventEnvelopeGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
+// EventPatternWithoutHook names one pattern that declared no hook.
+//
+// The application is part of it because a World may declare the same pattern
+// ID under more than one application, and the reader needs to know which.
+type EventPatternWithoutHook struct {
+	Application string `json:"application"`
+	Pattern     string `json:"pattern"`
 }
+
+type EventEnvelopeGap = ProjectionGap
 
 // EventEnvelopeDeclarations counts the declarations this projection read.
 type EventEnvelopeDeclarations struct {
-	Patterns           int `json:"patterns"`
-	Hooks              int `json:"hooks"`
-	HooksWithOutput    int `json:"hooksWithOutput"`
-	HooksWithoutOutput int `json:"hooksWithoutOutput"`
+	Patterns            int `json:"patterns"`
+	Hooks               int `json:"hooks"`
+	HooksWithOutput     int `json:"hooksWithOutput"`
+	HooksWithoutOutput  int `json:"hooksWithoutOutput"`
+	PatternsWithoutHook int `json:"patternsWithoutHook"`
 }
 
 // EventEnvelopeAuthorityLimits is the fixed set of statements this projection
@@ -163,7 +173,17 @@ func DeriveEventEnvelopeSurface(world ir.World, applicationFilter string) EventE
 			out.Declarations.Patterns++
 			// A pattern declares its hooks inside its interaction block, so a
 			// pattern with no interaction declares no hook.
-			if pattern.Interaction == nil {
+			//
+			// A pattern that declares no hook is NAMED rather than skipped
+			// silently. Counting the patterns without naming the ones that
+			// declared nothing leaves a reader unable to tell "declares no hook"
+			// from "was never examined".
+			if pattern.Interaction == nil || len(pattern.Interaction.Hooks) == 0 {
+				out.Declarations.PatternsWithoutHook++
+				out.PatternsWithoutHook = append(out.PatternsWithoutHook, EventPatternWithoutHook{
+					Application: string(app.ID),
+					Pattern:     string(pattern.ID),
+				})
 				continue
 			}
 			hooks := append([]application.Hook(nil), pattern.Interaction.Hooks...)
@@ -221,6 +241,23 @@ func DeriveEventEnvelopeSurface(world ir.World, applicationFilter string) EventE
 						Subject: string(pattern.ID) + "/" + name,
 						Reason:  "unknown-produced",
 						Detail:  "the hook declares it produces " + string(produced) + ", which the World declares as neither Data nor attribute",
+					})
+				}
+				// The hook's `reads` is resolved the same way `uses` and
+				// `produces` are. A hook that reads an attribute nobody declares
+				// would otherwise project as a clean event, which is the silent
+				// pass the other two checks exist to prevent.
+				for _, read := range event.Reads {
+					if _, ok := data[read]; ok {
+						continue
+					}
+					if _, ok := attributes[read]; ok {
+						continue
+					}
+					event.Unresolved = append(event.Unresolved, EventEnvelopeGap{
+						Subject: string(pattern.ID) + "/" + name,
+						Reason:  "unknown-read",
+						Detail:  "the hook declares it reads " + string(read) + ", which the World declares as neither Data nor attribute",
 					})
 				}
 				out.Events = append(out.Events, event)

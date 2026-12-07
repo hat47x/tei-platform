@@ -68,6 +68,18 @@ func (p PlanCommands) Request(operation core.CanonicalID, values map[string]stri
 	}, nil
 }
 
+// capability returns the declared capability the operation names.
+func (p PlanCommands) capability(operation core.CanonicalID) *semantic.Capability {
+	for i := range p.world.Semantics {
+		for j := range p.world.Semantics[i].Capabilities {
+			if p.world.Semantics[i].Capabilities[j].ID == operation {
+				return &p.world.Semantics[i].Capabilities[j]
+			}
+		}
+	}
+	return nil
+}
+
 // patternsFor returns the patterns of the application that run the capability,
 // in declaration order. Both a command pattern that names the capability
 // directly and a record pattern whose interaction commands include it count:
@@ -123,6 +135,31 @@ type CapabilityStepRunner struct {
 	Values map[string]string
 }
 
+// readsFor returns what the step read, for the inputs the capability declares.
+//
+// A declared input the caller supplied a value for is recorded with that
+// value. A declared input the caller did not supply is recorded as unread:
+// "not read" is a different statement from a value that was read as empty,
+// and the design keeps the two apart. Inputs the capability does not declare
+// are not reported here: they are the boundary's business, and the boundary
+// already validates them.
+func (r CapabilityStepRunner) readsFor(operation core.CanonicalID) []ReadValue {
+	capability := r.Commands.capability(operation)
+	if capability == nil {
+		return nil
+	}
+	reads := make([]ReadValue, 0, len(capability.Inputs))
+	for _, parameter := range capability.Inputs {
+		value, supplied := r.Values[string(parameter.Name)]
+		if supplied {
+			reads = append(reads, ReadValue{Name: string(parameter.Name), Value: value})
+			continue
+		}
+		reads = append(reads, ReadValue{Name: string(parameter.Name), Unread: true})
+	}
+	return reads
+}
+
 // StepFunc returns the runner as a StepFunc for `RunPlanBound`.
 //
 // The result's Status is "resolved" when the boundary returned a business
@@ -134,6 +171,11 @@ type CapabilityStepRunner struct {
 func (r CapabilityStepRunner) StepFunc() StepFunc {
 	return func(ctx context.Context, operation core.CanonicalID) StepResult {
 		result := StepResult{Operation: string(operation)}
+		// The reads are recorded whether or not the step runs: what the step
+		// would have read, and what it read, are both facts about the attempt.
+		// A step that fails at the request has read nothing, so its reads are
+		// the declared inputs marked unread.
+		result.Reads = r.readsFor(operation)
 		request, err := r.Commands.Request(operation, r.Values)
 		if err != nil {
 			result.Status = "failed"
@@ -202,9 +244,29 @@ type PlanRunRequest struct {
 	Resolve StepResolver
 }
 
-// RunPlanThroughCommands executes the plan for real: it binds to the journal, resolves what a
-// lookup resolves, and runs the operations the preflight leaves ready, through
-// the command boundary.
+// PlanRunResult is what one executed run answered: the decision the journal
+// rules reached and the step results the boundary reported. A run that never
+// ran a step still answers — the decision says why nothing ran.
+type PlanRunResult struct {
+	// Decision is the run decision: start (the run began), resume (it
+	// continued from its checkpoint), or refuse (it may not run now).
+	Decision runlog.Decision `json:"decision"`
+	// Steps are the results of the operations that ran, in the order the plan
+	// declares them. An empty list with a refuse decision means the run was
+	// stopped before its first operation; an empty list with a start decision
+	// means the plan declares no operations, which is a declaration question
+	// rather than a run result.
+	Steps []StepResult `json:"steps,omitempty"`
+	// Durability names where the declared effects were applied: "none" for the
+	// in-memory reference the command boundary holds, "real-postgres" for a
+	// store the caller named and confirmed. An empty value means the run never
+	// reached a step, so there is nothing to name.
+	Durability string `json:"durability,omitempty"`
+}
+
+// RunPlanThroughCommands executes the plan for real: it binds to the journal,
+// resolves what a lookup resolves, and runs the operations the preflight leaves
+// ready, through the command boundary.
 //
 // It returns the run's decision and step results. The run is recorded through
 // the Journal the caller supplied; a run that never runs a step records

@@ -86,12 +86,38 @@ type decisionsReport struct {
 
 // decisionEntry is one decision table in the list.
 type decisionEntry struct {
-	Operator  string                `json:"operator"`
-	File      string                `json:"file"`
-	HitPolicy string                `json:"hitPolicy"`
-	Inputs    []decisionInputEntry  `json:"inputs"`
-	Rows      []decisionRowEntry    `json:"rows"`
-	Findings  []decisionFindingView `json:"findings,omitempty"`
+	Operator  string               `json:"operator"`
+	File      string               `json:"file"`
+	HitPolicy string               `json:"hitPolicy"`
+	Inputs    []decisionInputEntry `json:"inputs"`
+	Rows      []decisionRowEntry   `json:"rows"`
+	// After are the decisions this one is applied after, in the order the mark
+	// states them, with the input each answer reaches when the mark states one.
+	After []decisionAfterEntry `json:"after,omitempty"`
+	// Codegen says whether this table can be lowered into a Go function, and
+	// why not when it cannot (§80, §81). A reader comparing decisions sees
+	// which ones only answer at run time.
+	Codegen decisionCodegenEntry `json:"codegen"`
+	// Findings  []decisionFindingView
+	Findings []decisionFindingView `json:"findings,omitempty"`
+}
+
+// decisionAfterEntry is one order the list states: an earlier decision and,
+// when the mark writes it, the input its answer feeds.
+type decisionAfterEntry struct {
+	// Operator is the decision that is decided first.
+	Operator string `json:"operator"`
+	// Takes is the input of this decision the earlier answer feeds, when the
+	// mark states one. It is empty when the mark states the order alone.
+	Takes string `json:"takes,omitempty"`
+}
+
+// decisionCodegenEntry says whether a table can become a Go function.
+type decisionCodegenEntry struct {
+	// Lowerable is true when the generator accepts this table.
+	Lowerable bool `json:"lowerable"`
+	// Reason is why not, in the reader's words. It is empty when Lowerable.
+	Reason string `json:"reason,omitempty"`
 }
 
 // decisionInputEntry is one input a decision reads.
@@ -131,6 +157,19 @@ func buildDecisionsReport(loaded workspace.Result, tables []workspace.DecisionTa
 			File:      table.File,
 			HitPolicy: string(table.HitPolicy),
 		}
+		// The order is part of what the table states, so the list shows it: a
+		// reader comparing decisions sees which one waits for which (§61), and
+		// which input an earlier answer reaches (§78).
+		for _, after := range table.After {
+			entry.After = append(entry.After, decisionAfterEntry{
+				Operator: string(after.Operator),
+				Takes:    after.Takes,
+			})
+		}
+		// Whether the table can become code is stated beside the rows, so a
+		// reader does not have to run the generator to learn it (§81).
+		verdict := workspace.DecisionCodegenVerdictFor(table)
+		entry.Codegen = decisionCodegenEntry{Lowerable: verdict.Lowerable, Reason: verdict.Reason}
 		for _, input := range table.Inputs {
 			entry.Inputs = append(entry.Inputs, decisionInputEntry{Name: input.Name, Type: string(input.Input.Type)})
 		}
@@ -228,6 +267,20 @@ func writeDecisionsText(out io.Writer, report decisionsReport) {
 		fmt.Fprintf(out, "%s\t%s\t%s\n", decision.Operator, decision.HitPolicy, decision.File)
 		for _, input := range decision.Inputs {
 			fmt.Fprintf(out, "\treads %s: %s\n", input.Name, input.Type)
+		}
+		// The order is stated per decision, so a reader scanning the list sees
+		// which decisions wait for which, and which input an answer reaches.
+		for _, after := range decision.After {
+			if after.Takes != "" {
+				fmt.Fprintf(out, "\tafter %s\ttakes %s\n", after.Operator, after.Takes)
+				continue
+			}
+			fmt.Fprintf(out, "\tafter %s\n", after.Operator)
+		}
+		// A table that cannot become code says so where the reader is already
+		// looking, rather than only in the generator's refusal (§81).
+		if !decision.Codegen.Lowerable {
+			fmt.Fprintf(out, "\tgenerated Go: not lowered (%s)\n", decision.Codegen.Reason)
 		}
 		for _, row := range decision.Rows {
 			fmt.Fprintf(out, "\trow %d\t%s\tanswer %s\n", row.Row, strings.Join(row.Conditions, " / "), row.Answer)

@@ -117,6 +117,13 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	if operation != nil {
 		options = append(options, withOperationSettings(operation))
 	}
+	// The leaf message tables serve the display-text route. They traveled in
+	// the startup input, so a frozen-World build that excludes the loader still
+	// carries them. The route serves the design's texts; an operator's store
+	// would be attached here by a deployment that supplies one.
+	if len(startup.MessageDeclarations) > 0 {
+		options = append(options, withMessageDeclarations(startup.MessageDeclarations))
+	}
 	target, err := newWebTargetServer(projection, read, command, options...)
 	if err != nil {
 		return err

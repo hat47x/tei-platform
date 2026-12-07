@@ -158,12 +158,22 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 両方とも「基準版が動いたら書き込まない」という同じ規律を守る。**しかし片方の基準値をもう片方に代入してはいけない**: 一方は分析モデル文書の指紋、他方はWorkspace全体のsnapshotであり、このReferenceには分析モデルとWorkspaceを結ぶ宣言された対応がない。結び方こそが残るOwner判断である（§4.2の「まだ無いもの」）。結ばれるまでの正直な答えは「**二つの検査は別であり、一方が他方を意味しない**」——これを`tools/sharedacceptance/parallel_editing_test.go`（`TestTheSemanticAndWriteSideBaseChecksAreSeparateBoundaries`）が固定する。
 
+### 4.5 レビューの役割（Role）は重みにならない（2026-12-07 実装）
+
+レビュー権限の語彙（誰がどのロールで答えられるか）はOwner判断として残る。その決定を待つ間に、**客観的に固定できる境界**が一つある: 集約は権限エンジンではない。
+
+- **集約が生む合意はレビューの`Role`文字列に依存しない。** 二つの回答が一致すれば合意であり、`owner`という役割名は重みを増さず、`assistant`という役割名は重みを減らさない。役割文字列で答えが変わる集約は、与えられていない権限を採点していることになる（`authorityLimits`が禁じている通り）。
+- **回答/無回答の区別は選択に従い、役割に従わない。** 権威のありそうな役割のレビュワーが別の識別子に答えても、競合はunreviewedのまま、その回答はExtraDecisionsとして報告される（適用されない）。
+- この中立性は`ResolveReviews`まで保たれる: 合意した回答は役割の名乗りに関係なく適用され、適用の記録が持つのは選択と合意であって役割ではない。
+
+`internal/threeelement/review_role_boundary_test.go`（3件）が固定する。`Role`文字列自体は`MergeReview`に記録されたままなので、生のレビュー文書を読んだ人は役割を見られる——集約がそれに基づいて動かないだけである。
+
 ## 5. まだ無いもの（状態）
 
-- **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
+- **未実装**：変更履歴の**保持期間**と「誰が記録したかの権限」（記録の**保存と列挙**は2026-12-07に実装済み: 提案台帳 `.tei/proposals` と `reference-shared-acceptance proposals`／`record-proposal`。ただしclaimは申告であって検証されない）、**誰がレビューできるかの権限の語彙**（Owner判断）、**集約結果や`merged`を正本へ適用する経路**（適用そのものは別Issue）、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
 - **PRレビュー中**：なし。**変更履歴（[#6785](https://github.com/hat47x/tei-platform/pull/6785)）と複数レビューの集約（[#6807](https://github.com/hat47x/tei-platform/pull/6807)）はどちらも unmerged で closed**で、実装は別の PR で main に入った（`history`: `5db01729a2`、`review-aggregate`: `c604b0cc0b`、`claims`: `f13ca9919a`）。main を基準に読むこと。
 - **試験だけ**：マージ規則・履歴・集約・提案の現在資格（いずれも合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
-- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`tei three-element merge-currentness` が保存した提案の現在資格（`current`／`stale`と動いた側）を答える。**
+- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`tei three-element merge-currentness` が保存した提案の現在資格（`current`／`stale`と動いた側）を答える。2026-12-07 追加: `review-resolve` が合意したレビューを候補案へ適用し、`reference-shared-acceptance proposals`／`record-proposal` が提案台帳の読み書きをCLIから閉じる（READMEに記載）。**
 
 ## 6. 次の変更
 

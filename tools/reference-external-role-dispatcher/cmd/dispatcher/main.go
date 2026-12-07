@@ -144,10 +144,7 @@ func main() {
 }
 
 func buildHarness(cfg dispatch.Config, harnessOverride string, taskTimeout time.Duration, dryRun bool) (dispatch.Harness, error) {
-	target := strings.TrimSpace(strings.ToLower(cfg.Harness.DefaultHarness))
-	if harnessOverride != "" {
-		target = harnessOverride
-	}
+	target := resolveHarnessTarget(cfg, harnessOverride)
 	switch target {
 	case "step-code", "step":
 		stepCfg := cfg.Harness.StepCode
@@ -224,16 +221,33 @@ func modelReport(role string, m *dispatch.Model, cfg dispatch.Config, harnessOve
 // harnessForRun applies buildHarness's target selection so the report and the
 // runner can never disagree about which adapter a task will use.
 func harnessForRun(cfg dispatch.Config, harnessOverride string) string {
-	target := strings.TrimSpace(strings.ToLower(harnessOverride))
+	return resolveHarnessTarget(cfg, harnessOverride)
+}
+
+// resolveHarnessTarget is the ONE place that decides which harness a task uses.
+// buildHarness switches on its result and modelReport reports it, so the two
+// cannot drift: an override is passed through verbatim (buildHarness's switch
+// is case-sensitive on purpose), and an empty override falls back to the
+// configured default, then to DSH.
+func resolveHarnessTarget(cfg dispatch.Config, harnessOverride string) string {
+	if harnessOverride != "" {
+		// An accepted alias resolves to the canonical adapter name: the Step
+		// Code adapter reports itself as "step-code" (step.go), so reporting
+		// "step" made model and run disagree for the same input. Only the
+		// EXACT spelling resolves: explicit overrides are deliberately
+		// case-sensitive (buildHarness passes them through verbatim), so a
+		// padded or mixed-case value must still reach the runner's rejection.
+		if harnessOverride == "step" {
+			return "step-code"
+		}
+		return harnessOverride
+	}
+	target := strings.TrimSpace(strings.ToLower(cfg.Harness.DefaultHarness))
 	if target == "" {
-		target = strings.TrimSpace(strings.ToLower(cfg.Harness.DefaultHarness))
-	}
-	switch target {
-	case "step-code", "step":
-		return "step-code"
-	case "dsh", "":
 		return "dsh"
-	default:
-		return target
 	}
+	if strings.EqualFold(target, "step") {
+		return "step-code"
+	}
+	return target
 }

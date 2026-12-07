@@ -32,6 +32,7 @@ package settingstartup
 import (
 	"fmt"
 
+	"tei/internal/messagedecl"
 	"tei/internal/settingsenv"
 	"tei/internal/settingsop"
 )
@@ -97,6 +98,14 @@ type Input struct {
 	// sheet, so a frozen-World build that excludes the loader can still carry
 	// the reader (#6871).
 	OperationDeclarations []settingsop.Sheet
+	// MessageDeclarations carries every message table's leaf shape, so a caller
+	// that resolves a display text later does not need the Workspace loader.
+	// The shape is internal/messagedecl's, which the loader projects into
+	// (workspace.Result.ProjectMessageTables) and the resolver reads
+	// (messageresolve.ResolveForLanguage / DisplayText). Neither side imports
+	// the other, so the resolver's dependencies stay out of the transport-
+	// neutral Operation boundary.
+	MessageDeclarations []messagedecl.Table
 }
 
 // Run performs the settings check for one loaded Workspace's declarations.

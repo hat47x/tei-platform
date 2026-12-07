@@ -913,7 +913,64 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **2文目（`; DELETE ...` 等）は実DBで観測できない。** 合成試験は `head + "; DELETE FROM public.order_lines"` を partial の例に挙げるが、実DBで流すと PostgreSQL ドライバが複文を受け付けず `VIEW_EXECUTION_FAILED` になる（実測）。**形状の判定に到達する前に実行が止まる**ため、「形が partial と判定される」ことを実DBの行で観測できない。破壊的な `DELETE` を使わない `; SELECT 1` でも同じ結果だった——拒否は文の内容ではなく複文であること自体による。この理由は**合成試験でしか確かめられない**ままである。
 
+**SQL が別の表を読む分岐は到達する（実測）。** `cmd/tei/table_mismatch_partial_real_db_test.go` が確かめる。`FROM public.order_lines` を `FROM public.order_lines_archive` に変え、mapping は `public.order_lines` のままにすると、読み取りは **partial** になり理由も `is stored in` を名指す。**ただし実行が成功していることが条件である**——アーカイブ表が無いと `VIEW_EXECUTION_FAILED` で実行段階に止まり、coverage に到達しない（実測）。同じ列を持つ表を作ってから走らせると到達する。
+
+**これは realization の不在・重複とは違う結果である。** 不在は実行で止まり、重複はロードで止まる。**この分岐だけが coverage に到達する**——realization が存在し、実行も成功し得るためである。前ラウンドで「到達する可能性がある」と書いた予想は、実測で当たりだった。
+**persistence mapping の「重複」と「不在」は、製品経路では到達不能である（実測）。** どちらも `cmd/tei/cli_view_environment.go` の `environmentRowKey` が「Data はちょうど1つの primary key 付き mapping を持つこと」を要求し、coverage の判定より前に拒否する。行を名指すには主キーが要り、**キーはどの行を報告するかより先に必要**だからである。
+
+- **重複**: mapping を複製すると `validate` は `ok` を通る（index 行を落とした場合）が、読み取りは `found 2` で拒否される。（重複側の試験は別の変更で足す）。
+- **不在**: mapping とその Relation Storage 宣言の両方を削除すると `validate` は `ok` を通るが、読み取りは `found 0` で拒否される。`cmd/tei/missing_mapping_unreachable_real_db_test.go`。
+  mapping **だけ**を削除するとロード段階で `Persistence Mapping ..., where Relation Storage is merged, is not found` となり読み取りより前に止まる（実測）。Relation Storage 宣言も削除する必要があるのはこのため。
+
+いずれも「実DBで確かめていない」ではなく「**製品構成では到達できない（理由も実測）**」である。試験は**どの規則が止めたか**を名指し、`"partial"` が現れないことも確かめる——後で coverage の理由に到達するようになったら FAIL して製品変更を申告させる。
+
+**入力の nullable 宣言は authoring 言語に無く、`may be null` は製品経路で到達不能である（実測）。** `cmd/tei/nullable_input_unreachable_real_db_test.go` が確かめる。realization の `Inputs` を作るパーサは `Input` と `Parameter` だけを書き `Nullable` を設定せず、**リポジトリ全体で `Nullable` に true を代入する非テストコードが無い**（`git grep` で0件）。合成試験は `w.ContractQuerySQLRealizations[i].Inputs[j].Nullable = true` と Go で欄を直接立てて到達させている。
+
+**これは前2つの「到達不能」と種類が違う。** mapping 不在や realization 不在は「書けるが製品が拒む」だが、これは「**書けない**」。条件そのものを真にできない。次に読む人が「nullable を宣言すれば到達する」と考えて試行しても詰まるので、そう書けないことを記録する。試験は「参照 realization は nullable を述べておらず、読み取りは `complete` になる」を表明し、**authoring 言語が将来 nullable を宣言できるようになったら FAIL して変更を申告させる**。
+
+**未宣言パラメータ（`is not an input of`）は到達しない（実測）。** `cmd/tei/undeclared_parameter_real_db_test.go` が確かめる。`validate` は `ok` を通すが、**誰も束縛していないパラメータを持つ Query は実行できない**ので、coverage の判定に到達する前に実行段階で止まる。
+
+**この測定は前ラウンドの誤読を避ける手順で行った。** 手で `go run ./cmd/tei view` を走らせると `VIEW_EXECUTION_FAILED` になるが、それは**手で走らせた環境に読み取りのリソースが無い**ためで、経路の性質ではない。`noOverlapFixture` 経由で測った結果も到達しないだったが、**根拠が違う**（実行が本当に失敗する）。
+
+**Relation Storage のコンポーネントを増やす経路は構造的に塞がっている（実測）。** コンポーネントは relation source Data の属性しか指せず、参照 mapping は1つしか持たない。2つ目を足すと**既に ColumnMapping が対応付けている物理列と重複**して `INVALID_PERSISTENCE_RELATION_STORAGE` で拒否される。
+
 SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
+
+**SQL realization の「不在」と「重複」も coverage には到達しないが、止まる段が違う（実測）。** `cmd/tei/realization_unreachable_real_db_test.go` が確かめる。
+
+### 15.5.1 partial の理由17の分類（実測で確定）
+
+`driver.Resolver.QualifyHeaderDetailCoverage` が返す `partial(...)` は17ある。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
+
+| # | 理由（実装の文言） | 到達 | 止まる段・実測した形 | 試験 |
+| --- | --- | --- | --- | --- |
+| 1 | `the binding states that the Query returns only some rows` | **到達** | binding が「一部だけ」と宣言 | `covers_some_partial_real_db_test.go` |
+| 2 | `the binding does not state that the Query returns every row of %s` | **到達** | binding から `covers` 行を落とす | `existential_partial_real_db_test.go` |
+| 3 | `the binding states that the Query returns every row of %s, but the Pattern reads %s` | 到達不能 | **validate** で `HEADER_DETAIL_BINDING_COVERS_OTHER_RELATION` | `covers_other_relation_unreachable_real_db_test.go` |
+| 4 | `Contract Query %s has more than one SQL realization for %s` | 到達不能 | **ロード**で `already defined` | `realization_unreachable_real_db_test.go` |
+| 5 | `Contract Query %s has no SQL realization for %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | 同上 |
+| 6 | `database %s has more than one persistence mapping of %s` | 到達不能 | キー規則が先に `found 2` | `duplicate_mapping_partial_real_db_test.go` |
+| 7 | `database %s has no persistence mapping of %s` | 到達不能 | キー規則が先に `found 0` | `missing_mapping_unreachable_real_db_test.go` |
+| 8 | `persistence mapping %s declares storage of %s more than once` | 到達不能 | **パース**で `declared only once`／**ロード**で `already defined` | `storage_duplicate_unreachable_real_db_test.go` |
+| 9 | `persistence mapping %s does not say how %s is stored` | **到達** | storage 宣言なし（コンポーネント0はパースで拒否） | `no_storage_declared_real_db_test.go` |
+| 10 | `the SQL reads %s, but %s is stored in %s` | **到達** | Query を別表へ（実行成功が条件） | `table_mismatch_partial_real_db_test.go` |
+| 11 | `the SQL of %s is not a plain read of one table by its parent columns: %v` | **到達** | `LIMIT`・`OFFSET`・`DISTINCT`・`UNION`・`OR`・`GROUP BY`・`HAVING` | `query_shape_partial_real_db_test.go` |
+| 12 | `the SQL compares column %s twice` | **到達** | 同じ列を同じパラメータで2度 | `query_shape_partial_real_db_test.go` |
+| 13 | `the SQL compares %d column(s), but %s is stored in %d` | **到達** | 条件2つ・storage 1つ | `compare_count_mismatch_real_db_test.go` |
+| 14 | `the SQL does not compare column %s, which stores %s of %s` | **到達** | 条件数は同じで列を変える | `compare_other_column_real_db_test.go` |
+| 15 | `parameter %s may be null; a null key reads no rows` | 到達不能 | **authoring 言語に宣言手段が無い** | `nullable_input_unreachable_real_db_test.go` |
+| 16 | `parameter %s is not an input of %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | `undeclared_parameter_real_db_test.go` |
+| 17 | `column %s stores %s, but input %s is not bound to it` | **到達** | 同じ型の別属性を binding が渡す | `unbound_column_real_db_test.go` |
+
+**到達不能の3つの型**（次に読む人が同じ試行を繰り返さないための区別）:
+
+| 型 | 止まる段 | 例 |
+| --- | --- | --- |
+| 製品が拒む（読み取り前） | ロード／パース | 4・5・8・9 |
+| 製品が拒む（読み取り時） | キー規則／実行 | 6・7・16 |
+| **条件を真にできない** | — | **15**（nullable は書けない） |
+
+**17すべてを実測で分類した。** 推測で埋めた行は無い。
 
 ### 15.6 変換時の拒否を維持するか
 
@@ -1397,10 +1454,26 @@ Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読
 **CI への登録**：`tei-postgres-unrun-suites-ci.yml` の4か所（`paths:`・整形・実行・
 `required=`）へ足した。
 
+**`partial` のときの ∃ を、残る4型でも実DBの行から確かめた（2026年12月7日）**：
+`number` と `presence` に続き、`day`・`text`・`truth`・`any` の ∃ の宣言が
+`partial` の読みで同じ答えを返すことを、実DBの行で確かめる試験が `cmd/tei` に揃った。
+
+| 型 | 試験 |
+| --- | --- |
+| `day` | `TestDayExistentialDualsDecidePartialReadsFromPostgres`（`day_existential_partial_real_db_test.go`） |
+| `text` | `TestTextExistentialDualsDecidePartialReadsFromPostgres`（`text_existential_partial_real_db_test.go`） |
+| `truth` | `TestTruthExistentialDualsDecidePartialReadsFromPostgres`（`truth_existential_partial_real_db_test.go`） |
+| `any` | `TestAnyExistentialDualsDecidePartialReadsFromPostgres`（`any_existential_partial_real_db_test.go`） |
+
+どれも同じ作り方である——**`covers` 宣言を外した Workspace** で、同じQueryに同じ行を
+読ませ、coverage が `partial` に下がることを確認してから、証人が読めた問いは
+成立に決まること、証人が読めなかった問いは `relation-partially-read` の理由つきで
+判定不能になることを、Seedから手で決めた期待と照合する。
+
+**これで「量化の束の完成」に伴う ∃ の partial 経路が、6型すべてで実DBの行に
+固定された。**
+
 **確かめていないこと**：
-- **`partial` のときの ∃ は、`number` と `presence` の六つだけで確かめている。** 残る4型
-  （`day`・`text`・`truth`・`any`）の ∃ の宣言が `partial` で同じ答えを
-  返すことは、同じ評価経路を通るので同じはずだが、**実DBの行で確かめていない**。
 - `some-outside` の `low > high` は**実DBで確かめていない**（合成試験のみ）。実データで誤った範囲が現れる経路を作るには、規則の定数を壊す必要がある。
 - 量化の項以外の初期ターゲット（形式検証の規則グラフ検査）は未着手である。
   （`required-if` の物理強制は既に実装済みである——

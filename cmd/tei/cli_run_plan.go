@@ -13,12 +13,15 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"tei/internal/command"
+	"tei/internal/core"
 	"tei/internal/execution"
 	"tei/internal/executionobservation"
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/periodstate"
 	"tei/internal/runlog"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -44,6 +47,10 @@ type runPlanResult struct {
 	// exactly when OutputRows is, and comes from the same results: two reads
 	// could disagree, one read rendered two ways cannot.
 	OutputReport string `json:"outputReport,omitempty"`
+	// Run is present only when the caller asked for the plan to run with
+	// -execute. Its absence means the command stayed read-only, which is the
+	// default and the answer a scheduler reads first.
+	Run *execution.PlanRunResult `json:"run,omitempty"`
 	// WorldFingerprint and SourceIndexFingerprint identify the version this
 	// answer was read from, with the same computation every other read-only
 	// command uses. They are observations of the read version, not proof that
@@ -106,6 +113,30 @@ type runPlanInputs struct {
 	// because the preflight's authority limit says it reads no business data:
 	// adding the count silently would make that limit false.
 	OutputDSN string
+	// Execute, when set with -execute, runs the plan through the command
+	// boundary after the preflight says it is runnable. Without it the command
+	// stays read-only, exactly as before.
+	Execute bool
+	// Application is the application the plan runs inside (-application). A
+	// plan names capabilities; the command boundary needs the application that
+	// registers the patterns serving them.
+	Application string
+	// OperationInputs are the input values for the plan's operations
+	// (-operation-input, repeatable name=value). They are keyed by the
+	// capability's input names, which are not the plan's key names: a key
+	// identifies the run, an input is what the operation is called with. One
+	// name can serve both when the caller repeats it under both spellings.
+	OperationInputs []string
+	// StoreDSN, when set with -execute, names the real PostgreSQL database the
+	// declared effects are applied to, through the general store unit
+	// (internal/saveunit). Without it the run applies the effects to the
+	// in-memory reference only, and the answer says durability: none.
+	StoreDSN string
+	// StoreConfirm is the disposable-database confirmation (-store-confirm):
+	// the name of the database StoreDSN points at. A write to a real database
+	// runs only when the caller named the exact database twice (DSN and
+	// confirmation), so a mistyped DSN cannot write somewhere unintended.
+	StoreConfirm string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -211,8 +242,165 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		// the results above, not read again: two reads could disagree.
 		body.OutputReport = execution.RenderOutputs(plan, outputs)
 	}
+
+	// -execute runs the plan for real, through the command boundary. The
+	// preflight above is the same code the runner consults, so a run only
+	// happens when the answer said it may: runnable=true, no stop, no
+	// unresolved effect left standing.
+	//
+	// The reference configuration is the one `tei view -command -execute`
+	// uses: the reference executor and authorizer, an in-memory unit of work
+	// and recorder. It applies the declared effect to an in-memory reference —
+	// not a database — and the answer says so.
+	if inputs.Execute {
+		if strings.TrimSpace(inputs.RunLogPath) == "" {
+			return resultInvalidArgument(out, "run-plan", "-execute requires -run-log; an executed run records its attempts, and a run nobody recorded cannot be told from one that never happened")
+		}
+		if strings.TrimSpace(inputs.Application) == "" {
+			return resultInvalidArgument(out, "run-plan", "-execute requires -application; a plan names capabilities, and the command boundary needs the application that serves them")
+		}
+		// A real database is opt-in and confirmed twice: the DSN names it and
+		// -store-confirm repeats the name. Either missing or disagreeing means
+		// the run stays on the in-memory reference, because a mistyped DSN must
+		// not turn "reference run" into "wrote somewhere unintended".
+		storeExecutor, err := runPlanStoreExecutor(loaded.World, inputs.StoreDSN, inputs.StoreConfirm)
+		if err != nil {
+			return resultInvalidArgument(out, "run-plan", err.Error())
+		}
+		run, runErr := runPlanExecute(runPlanExecuteInputs{
+			World:         loaded.World,
+			Plan:          plan,
+			KeyValues:     keyValues,
+			Values:        parseRunPlanInputs(inputs.OperationInputs),
+			Application:   core.CanonicalID(strings.TrimSpace(inputs.Application)),
+			Journal:       journal,
+			Preconditions: preconditions,
+			Executor:      storeExecutor,
+			Binding: runlog.Binding{
+				PlanRevision:   planRevision,
+				SourceRevision: sourceFingerprint,
+			},
+			Resolve: runPlanResolver(inputs.LifecyclePath),
+		})
+		if runErr != nil {
+			return emitResult(out, resultFailure("run-plan", "RUN_PLAN_EXECUTE_FAILED", runErr), 1)
+		}
+		body.Run = &run
+		if storeExecutor != nil {
+			body.Run.Durability = "real-postgres"
+		} else {
+			body.Run.Durability = "none"
+		}
+	}
 	return emitResult(out, resultEnvelopeWithWorkspace("run-plan", "preflight", body, workspaceIdentityPointer(loaded)), 0)
 }
+
+// runPlanExecuteInputs is what one executed run needs, gathered from the CLI
+// inputs and the workspace the preflight already read.
+type runPlanExecuteInputs struct {
+	World         ir.World
+	Plan          semantic.RunPlan
+	KeyValues     []string
+	Values        map[string]string
+	Application   core.CanonicalID
+	Journal       execution.Journal
+	Preconditions execution.PreconditionFunc
+	// Executor, when set, replaces the reference executor. A run that names a
+	// real database brings the store executor here; a reference run leaves it
+	// nil and the reference executor is used.
+	Executor command.Executor
+	Binding  runlog.Binding
+	Resolve  execution.StepResolver
+}
+
+// runPlanExecute runs the plan through the command boundary with the reference
+// configuration, and records the run in the journal.
+//
+// The same journal is read before and written after: the runner refuses a
+// resume whose recorded revision differs, and every step that runs leaves a
+// record behind, so a later caller can tell the attempt happened.
+func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error) {
+	commands := execution.NewPlanCommands(inputs.World, inputs.Application)
+	executor := inputs.Executor
+	if executor == nil {
+		executor = command.ReferenceExecutor{World: inputs.World}
+	}
+	invoker := command.Invoker{
+		World:      inputs.World,
+		Executor:   executor,
+		Authorizer: command.ReferenceAuthorizer{},
+		UnitOfWork: &command.MemoryUnitOfWork{},
+	}
+	decision, steps, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{
+		Plan:          inputs.Plan,
+		KeyValues:     inputs.KeyValues,
+		Values:        inputs.Values,
+		Commands:      commands,
+		Invoker:       invoker,
+		Journal:       inputs.Journal,
+		Preconditions: inputs.Preconditions,
+		Binding:       inputs.Binding,
+		Resolve:       inputs.Resolve,
+	})
+	if err != nil {
+		return execution.PlanRunResult{}, err
+	}
+	return execution.PlanRunResult{Decision: decision, Steps: steps}, nil
+}
+
+// runPlanStoreExecutor builds the store executor for a real database, or nil
+// for the in-memory reference run. The confirmation is the database's own name:
+// the DSN is parsed, its database is compared with the confirmation, and a
+// mismatch is refused before any connection is made — a mistyped DSN must not
+// decide where a write lands.
+func runPlanStoreExecutor(world ir.World, dsn, confirm string) (command.Executor, error) {
+	dsn = strings.TrimSpace(dsn)
+	confirm = strings.TrimSpace(confirm)
+	if dsn == "" && confirm == "" {
+		return nil, nil
+	}
+	if dsn == "" || confirm == "" {
+		return nil, fmt.Errorf("-store-dsn and -store-confirm must be given together: a real database write needs both the address and the name it is confirmed by")
+	}
+	parsed, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	parsed.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var actual string
+	if err := parsed.QueryRowContext(ctx, "select current_database()").Scan(&actual); err != nil {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	if actual != confirm {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-confirm %q does not name the database the DSN points at (%q); refusing to write", confirm, actual)
+	}
+	mappings, err := command.PostgresMappingsFromWorld(world)
+	if err != nil {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	store, err := saveunit.NewPostgresStore(parsed, worldSemanticsAdapter{world: world}, mappings)
+	if err != nil {
+		_ = parsed.Close()
+		return nil, fmt.Errorf("-store-dsn: %w", err)
+	}
+	// The connection stays open: the executor holds it for every step of the
+	// run. It is closed when the process exits, which is the CLI's lifetime;
+	// a long-lived host builds its own executor through the same packages.
+	return command.PostgresDataExecutor{World: world, Store: store}, nil
+}
+
+// worldSemanticsAdapter exposes the loaded World's semantics to the store, the
+// same adapter the command package's own tests use.
+type worldSemanticsAdapter struct {
+	world ir.World
+}
+
+func (w worldSemanticsAdapter) Semantics() []semantic.Namespace { return w.world.Semantics }
 
 // runPlanObservation reads what the journal recorded for one run key.
 //

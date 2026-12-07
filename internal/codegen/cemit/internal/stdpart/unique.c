@@ -33,7 +33,21 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
+
+/* tei_unique_equal compares two keys by content. A freestanding target has no
+   library memcmp to call, so the comparison walks the bytes itself; the loop
+   is what memcmp would inline to, and it keeps the decision path free of a
+   library dependency. */
+static bool tei_unique_equal(const char *a, const char *b, size_t length)
+{
+    size_t i;
+    for (i = 0; i < length; ++i) {
+        if (a[i] != b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
 
 tei_status tei_check_relation_unique(tei_unique_relation_read_fn read, void *ctx,
                                      uint32_t relation, uint32_t attribute,
@@ -72,7 +86,7 @@ tei_status tei_check_relation_unique(tei_unique_relation_read_fn read, void *ctx
                else is reported: no unread row can undo it. */
             for (size_t i = 0; i < seen_count; ++i) {
                 if (seen_length[i] == key.length &&
-                    memcmp(seen_text[i], key.text, key.length) == 0) {
+                    tei_unique_equal(seen_text[i], key.text, key.length)) {
                     *result = TEI_NOT_SATISFIED;
                     *reason = TEI_REASON_NONE;
                     *about = relation;
