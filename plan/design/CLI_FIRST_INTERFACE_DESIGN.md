@@ -81,6 +81,9 @@ go run ./cmd/tei validate -workspace reference/workspace -json
 | C1 | `inspect`／`trace`／`diff` を整理 | Canonical、Source Index、三視点の既存Projection | LLMが対象を絞り、根拠へ戻れる |
 | C2 | 変更候補と`preview` | 既存Shared Acceptance／設計Workspace | 仮説、候補、受理済みの区別 |
 | C3 | 制約付き変更と安全な業務Action | Application Driver、Permission、Runtime Authority | stale revision拒否、権限拒否、外部作用の再実行防止 |
+| C4（生成） | `target` でWorkspaceの規則をGoのアプリへ下げ、`-build` で依存閉包を記録する | Target Generator、goemit、inputrecord、buildclosure、publish（[#7260](https://github.com/hat47x/tei-platform/pull/7260)、[#7241](https://github.com/hat47x/tei-platform/pull/7241)） | 入力記録が読んだものを名指す、差分が前回世代を説明する、人手編集を置換の同意なしに上書きしない |
+| C5（移行） | `plan-migration` の計画を `migration-apply` で実PostgreSQLへ適用する | `migration.Plan`／`ApplyPostgresWithFreshObservation`、postgres.Provider（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | -confirm と計画の database が一致する、適用直前の再観測が計画の文と一致しなければ一文も実行しない、DROPを含む計画は明示同意が要る |
+| C6（実行） | 生成アプリを `-serve` で開発サーバとして起動し、1レコードずつHTTPで問い合わせる | targetgenの呼出側、`net/http`（[#7351](https://github.com/hat47x/tei-platform/pull/7351)） | コマンドラインと同じ `evaluate` が答える、値なしはundecidedに留まる、公開interfaceへ出す想定でないことを結果が言う |
 | W0（設計） | Web APIと画面のAdapter契約 | Web構成キット、Authentication、Driver | CLI固有のargv／exitを持ち込まない |
 | D0（設計） | デスクトップIPC／ローカルWorkspace入口 | Wails/WebView候補、Go service | Host権限と業務権限を混同しない |
 
@@ -261,3 +264,65 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 [統合設計](STUDIO_CLI_BACKEND_PROCESS_DISTRIBUTION_UPDATE_2026-11.md)で、DesktopのWails親→ローカル子BackendのIPCを将来候補として、CLIでも同じWails非依存Backendの自己子起動を第一候補として比較する。CLIのversion/help/更新・復旧入口に子Server・ネットワーク・Pluginの正常起動を強制しない。Remote CLIは接続先を明示し、Server側のPlugin選択・実行資格を使用する。CLI本体のWails依存、暗黙のRemote→Local fallback、第二Resolverは採らない。
 
 **採用境界**：現在のDesktop P0は同一Process方式Aを基準とする。本項は実装前の比較計画であり、ADR-0048のローカルCLIプロセス内既定を変更しない。短命子Backend／直接呼出し／再利用Sessionを同一Fixtureで比較し、実測とOwner判断を経て必要な場合にADRを更新する。初回の検証は既存#1158/#3419〜#3421とStudio #1824に引き渡し、Stage1→Stage2セルフビルドを遅らせない。
+
+## 13. 移行の表し方を一つにする（2026-12-06、#7154）
+
+移行を表す経路が三つあった。**どれが正本か**を決め、他の二つをその投影として扱う。
+
+| 経路 | 何を出すか | 位置づけ |
+| --- | --- | --- |
+| `desired-schema -format sql` | 空の観測との差分から CREATE 文 | **初回作成の投影**。適用はしない。0→1 の一方向だけを扱うので「移行」ではない |
+| `plan-migration` | 実DBの観測との差分から migration Definition（JSON） | **正本**。差分・fingerprint・段・文を持つ。`-actual` の観測に基づく |
+| Source に宣言した移行 | `migration-fingerprint`／`database-reconcile` が読む | **宣言された意図の正本**。計画はこの意図と実DBの観測から作る |
+
+`migration-apply` が実行するのは `plan-migration` の Definition だけである。`desired-schema` の SQL を直接流す経路は初回作成に限り、適用の経路ではない。手順書の `psql` へ流す記述は初回作成の説明として読む。
+
+**適用の一経路。** `migration.ApplyPostgresWithFreshObservation` が適用直前の再観測を行い、観測を踏まえた描画が計画の文と一致することを要求する。`migration-apply` はこの検査を緩めない。**適用の経路を増やすときは、この検査を通すこと**を条件にする。
+
+**未解決。** 三つの経路が同じ差分区間を別々に計算している事実は残る。一本化には、初回作成を `plan-migration` の特殊形として表すか、`desired-schema` を「観測が空であることを要求する plan」へ寄せるかの判断が要る。この節は**どれが正本か**を決めただけで、計算の重複は解いていない。
+
+
+## 14. CLIだけで一巡した実測（2026-12-07、実PostgreSQL 17）
+
+手元の使い捨てPostgreSQL 17（`tei_cli_loop`）で、**CLI のコマンドだけで**
+生成・移行・読取りを順に通した。期待は参照Workspaceの宣言と規則本文から
+手で決め、実行結果から読み返していない。
+
+| 段 | 実行 | 実測 |
+| --- | --- | --- |
+| 計画 | `plan-migration -plan-out plan.json`（実際の観測は空） | 19 文の Definition を書いた |
+| 移行 | `migration-apply -plan plan.json -confirm sales_core -apply -dsn ...` | `applied=true`、19 文を実行、`observationFingerprint` を報告 |
+| 検証 | `information_schema` を直接読む | `orders`・`order_lines` の2表、14列。型は宣言どおり（`bigint`・`numeric`・`character varying`・`date`・`timestamp with time zone`） |
+| 読取り | `view -application order_entry -pattern order_entry.order_lines -environment development -input order_id=1001` | 2 行を読み、`coverage: complete` |
+
+規則の答え（明細2行、`quantity` は 2 と 0）:
+
+| 行 | quantity | 期待（positive は 0 より大きい） | 実測 |
+| --- | --- | --- | --- |
+| 1 | 2 | `satisfied` | 一致 |
+| 2 | 0 | `not-satisfied` | 一致 |
+
+`perRelation` の `sales.order.lines.line_number_unique` も `satisfied`。
+
+**この実測が示すこと。** 生成（`target`）を除く計画・移行・読取りの3段が、
+`psql` も `tools/` の別実行ファイルも使わずに `tei` だけで回った。生成の段は
+実ビルドと実HTTP（`-serve`）で別途通しており、`reference/workspace` の
+小数規則と整数規則がそれぞれの型で下がることを確認している。
+
+**この実測が示さないこと。** 実PostgreSQLの行を**生成アプリが直接読む**
+経路はまだ無い。`view` が読むのは既存の Application Driver 経路であり、
+生成アプリは HTTP の本文で1レコードずつ受け取る。両者を繋ぐのは別の変更で
+ある。また、実Chromeでの表示はこの実測に含まない。
+
+**実Chromeの確認が塞がっている理由（2026-12-07、実測）。** 第一Web Target は
+`TEI_WEB_READ_PG_DSN` を設定して起動すると、閲覧を公開する前に
+`SOURCE_ACCEPTANCE_READER_REQUIRED` で止まる。これは**設計された境界**で
+あり、欠陥ではない: Web が現在の Source を読者（署名済みの受理）で確かめ
+なければ、画面は公開されない。`tei` のコマンド一覧にも Source を受理する
+ものは無く、受理は Owner と Host の行為である。
+
+したがって「CLIだけで実Chromeまで」は、**CLI の側に足りないのではなく、
+受理の行為が CLI の権限でないこと**で止まる。CLI だけで回せる範囲は、
+計画・移行・読取り（`view` の JSON／HTML 投影）までである。実Chromeで
+規則の答えを見る経路は、Host が受理 Reader を差し込む既存の手順
+（`tools/reference-first-web-target` の `-host-acceptance-store`）で通す。
