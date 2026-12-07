@@ -81,12 +81,7 @@ type IntegrationDelivery struct {
 	Reason          string `json:"reason"`
 }
 
-// IntegrationGap is one thing the projection could not express.
-type IntegrationGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type IntegrationGap = ProjectionGap
 
 // IntegrationDeclarations counts the declarations this projection read.
 type IntegrationDeclarations struct {
