@@ -2831,7 +2831,7 @@
     {
       "id": "rowCheckReport",
       "name": "Row check report",
-      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, InspectedNoKey, UndeclaredData, UndeclaredAttributes, TypeMismatches, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so. UndeclaredAttributes names row cells whose attribute the Data element does not declare. TypeMismatches names row cells whose value cannot be read as the attribute's declared type, as dataId.attribute=value (want type); a range or format is not needed for that, so the notCovered limit covers ranges and formats only.",
+      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, InspectedNoKey, UndeclaredData, UndeclaredAttributes, TypeMismatches, NullsInNonNullable, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so. TypeMismatches names cells whose value cannot be read as the declared type. NullsInNonNullable names cells carrying no value for an attribute the model declares non-nullable, as dataId.attribute: nullable is stated by the model, so absence there is checkable.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -2895,6 +2895,12 @@
         {
           "id": "typeMismatches",
           "name": "Type mismatches",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "nullsInNonNullable",
+          "name": "Nulls in non-nullable",
           "type": "list",
           "nullable": true
         },
@@ -3070,7 +3076,7 @@
     {
       "id": "devCheckReport",
       "name": "Dev check report",
-      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, UndeclaredAttributes, TypeMismatches, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key. MergeBlocking means the model states a declaration its own contents cannot settle. UndeclaredAttributes and TypeMismatches carry the row check's findings into this report, because a gate that cannot see a finding its own child step produced would call a set with a type mismatch clean.",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, UndeclaredAttributes, TypeMismatches, NullsInNonNullable, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key. MergeBlocking means the model states a declaration its own contents cannot settle. The three row-finding counts carry the row check's findings into this report.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -3131,6 +3137,11 @@
         {
           "id": "typeMismatches",
           "name": "Type mismatches",
+          "type": "number"
+        },
+        {
+          "id": "nullsInNonNullable",
+          "name": "Nulls in non-nullable",
           "type": "number"
         },
         {

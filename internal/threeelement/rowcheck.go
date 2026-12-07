@@ -97,9 +97,14 @@ type RowCheckReport struct {
 	// declared type, rendered as "dataId.attribute=value (want type)". The model states
 	// the type, so this is a fact about the set and the model rather than a judgement
 	// about the business.
-	TypeMismatches  []string `json:"typeMismatches,omitempty"`
-	NotCovered      []string `json:"notCovered"`
-	AuthorityLimits []string `json:"authorityLimits"`
+	TypeMismatches []string `json:"typeMismatches,omitempty"`
+	// NullsInNonNullable names row cells that carry no value for an attribute the model
+	// declares non-nullable, rendered as "dataId.attribute". Nullable is stated by the
+	// model (the field's presence), so "this column has no value" is checkable. It was
+	// not checked: a JSON null decoded to the empty string and was read as mere absence.
+	NullsInNonNullable []string `json:"nullsInNonNullable,omitempty"`
+	NotCovered         []string `json:"notCovered"`
+	AuthorityLimits    []string `json:"authorityLimits"`
 }
 
 // Row check schema version, distinct from the model's own version.
@@ -154,6 +159,7 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		UndeclaredData:       []string{},
 		UndeclaredAttributes: []string{},
 		TypeMismatches:       []string{},
+		NullsInNonNullable:   []string{},
 		GeneratorOutput:      dataset.SchemaVersion == testDataSchemaVersion,
 		NotCovered:           RowCheckNotCoveredValues(),
 		AuthorityLimits: []string{
@@ -208,23 +214,39 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 	// it states the type. Only declared attributes are checked, because an undeclared
 	// cell has no type to check against and is reported separately.
 	typeByAttribute := map[string]map[string]string{}
+	nullableByAttribute := map[string]map[string]bool{}
 	for _, element := range model.DataElements {
 		types := map[string]string{}
+		nullable := map[string]bool{}
 		for _, attribute := range element.Attributes {
 			types[attribute.ID] = attribute.Type
+			nullable[attribute.ID] = attribute.Nullable
 		}
 		typeByAttribute[element.ID] = types
+		nullableByAttribute[element.ID] = nullable
 	}
 	mismatches := map[string]bool{}
+	nulls := map[string]bool{}
 	for _, row := range dataset.Rows {
 		types, ok := typeByAttribute[row.DataID]
 		if !ok {
 			continue
 		}
+		nullable := nullableByAttribute[row.DataID]
 		for _, value := range row.Values {
 			declaredType, declared := types[value.Attribute]
-			if !declared || value.Value == "" {
-				// An empty value is the presence obligation's business, not this one.
+			if !declared {
+				// An undeclared cell has no type and no nullability to judge against.
+				continue
+			}
+			if value.Value == "" {
+				// A cell carrying no value in a NON-nullable column violates what the model
+				// states. In a nullable column it is absence by design. A JSON null decoded
+				// to the empty string and was read as mere absence, so a null in a
+				// non-nullable number column passed unremarked.
+				if !nullable[value.Attribute] {
+					nulls[row.DataID+"."+value.Attribute] = true
+				}
 				continue
 			}
 			if !valueReadsAsType(value.Value, declaredType) {
@@ -236,6 +258,10 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		out.TypeMismatches = append(out.TypeMismatches, key)
 	}
 	sort.Strings(out.TypeMismatches)
+	for key := range nulls {
+		out.NullsInNonNullable = append(out.NullsInNonNullable, key)
+	}
+	sort.Strings(out.NullsInNonNullable)
 
 	data, _, _ := model.Index()
 	ids := make([]string, 0, len(data))
