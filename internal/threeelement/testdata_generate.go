@@ -207,10 +207,15 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 			out.Rows = append(out.Rows, generated)
 			out.Summary.Rows++
 		}
-		// A key whose type cannot render as many distinct values as rows were asked
-		// for makes uniqueness impossible here, and the answer must say why rather
-		// than let a violated verdict look like a data problem. This is stated once
-		// per Data element, not once per row.
+		// A key ATTRIBUTE whose type cannot render as many distinct values as rows were
+		// asked for will repeat. Whether the KEY repeats depends on the whole tuple:
+		// a composite key of (text, boolean) still has unbounded distinct tuples, because
+		// the text part differs every row. The note therefore names the part that
+		// saturates and says plainly whether that makes the key collide. Claiming
+		// "uniqueness is impossible" for a composite key would be false, and would lead
+		// a reader to distrust a verdict that is in fact correct.
+		//
+		// This is stated once per Data element, not once per row.
 		for _, key := range keys {
 			for _, attribute := range element.Attributes {
 				if attribute.ID != key {
@@ -218,9 +223,15 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 				}
 				cardinality := typeCardinality(attribute.Type)
 				if cardinality > 0 && rowsPerData > cardinality {
-					out.Summary.ExhaustedKeyTypes = append(out.Summary.ExhaustedKeyTypes,
-						fmt.Sprintf("%s.%s: type %q renders at most %d distinct values, so at least one of %d rows must repeat",
-							id, attribute.ID, attribute.Type, cardinality, rowsPerData))
+					consequence := fmt.Sprintf(
+						"%s.%s: type %q renders at most %d distinct values, so at least one of %d rows repeats that attribute",
+						id, attribute.ID, attribute.Type, cardinality, rowsPerData)
+					if len(keys) == 1 {
+						consequence += "; the key is that one attribute, so the key repeats too"
+					} else {
+						consequence += "; the key is the whole tuple, so the key may still be unique"
+					}
+					out.Summary.ExhaustedKeyTypes = append(out.Summary.ExhaustedKeyTypes, consequence)
 				}
 			}
 		}
