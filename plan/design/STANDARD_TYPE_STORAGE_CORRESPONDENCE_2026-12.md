@@ -422,7 +422,11 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 - 上の表の該当行（PostgreSQL の `decimal`、Oracle の `decimal`・`boolean`・`json`、SQLite の `decimal`・`boolean`）を固定する。
 - **PostgreSQL は 8 種すべてを別の物理型にする**こと、**他の Provider は少なくとも1組を畳む**ことを固定する。畳んだ組は試験のログに出す（実測で Oracle は `text`+`json`、SQLite は `int64`+`boolean` と6種を畳んだ）。
 
-**未確認**：Oracle・SQLite へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。SQLite の `datetime-tz`・`date`（`TEXT`）で規則が何を答えるかも測っていない。
+**未確認**：Oracle へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。
+
+**SQLite の `TEXT` 日付列は 2026-12-07 に測った**（[記録の第 6 節](../evidence/STORAGE_TYPE_IS_NOT_A_PROVIDER_GUARANTEE_2026-12-07/README.md)）。SQLite は型の所属であって制約ではないので、**日付列に瞬間を入れても止めない**（`:memory:` で `'2026-03-31T23:30:00Z'` を受け付けた）。しかし **TEI の読み手 `semantic.ParseCalendarDate` が拒否する**——瞬間・空白付き・先頭ゼロ無し・暦に無い日・末尾空白・末尾改行のすべてを拒否し、`YYYY-MM-DD` だけを読む。**瞬間が暦日として黙って読まれる道は無い。** この拒否を `internal/driver/validationread/sqlite_text_day_refusal_test.go` で固定した。`YYYY-MM-DD` は辞書順＝時系列順なので、日付の文字列比較も壊れない。
+
+**既に試験があった**：`internal/driver/validationread/sqlite_path_test.go` が実 SQLite ファイルに `starts_on text`・`ends_on text`（日付）と `allocation text`（小数）を持つ表を作り、製品の実行器と写像を通して規則を判定している（走らせて PASS を確認）。
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。
