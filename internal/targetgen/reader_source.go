@@ -35,6 +35,7 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\"database/sql\"\n")
 	b.WriteString("\t\"fmt\"\n")
 	b.WriteString("\t\"os\"\n")
+	b.WriteString("\t\"strings\"\n")
 	b.WriteString("\t\"time\"\n")
 	b.WriteString("\n")
 	b.WriteString("\t_ \"github.com/jackc/pgx/v5/stdlib\"\n")
@@ -116,24 +117,87 @@ func openReader(ctx context.Context) (*sql.DB, error) {
 	return db, nil
 }
 
+// bindNamedParameters rewrites the declared SQL's :name placeholders into
+// PostgreSQL's $1, $2, ... and returns the arguments in that order.
+//
+// The Workspace's SQL uses named placeholders; PostgreSQL does not accept
+// them. The product's PostgreSQL runner applies the same rule
+// (postgres.BindNamedParameters). It is restated here because the generated
+// program does not import TEI.
+func bindNamedParameters(source string, parameters map[string]any) (string, []any, error) {
+	var b strings.Builder
+	var args []any
+	ordinal := map[string]int{}
+	for i := 0; i < len(source); i++ {
+		character := source[i]
+		if character != ':' {
+			b.WriteByte(character)
+			continue
+		}
+		// A '::' is a PostgreSQL cast, not a placeholder.
+		if i+1 < len(source) && source[i+1] == ':' {
+			b.WriteString("::")
+			i++
+			continue
+		}
+		start := i + 1
+		if start >= len(source) {
+			b.WriteByte(character)
+			continue
+		}
+		end := start
+		for end < len(source) && isPlaceholderByte(source[end]) {
+			end++
+		}
+		if end == start {
+			// A colon that starts no name belongs to the SQL, so it is copied.
+			b.WriteByte(character)
+			continue
+		}
+		name := source[start:end]
+		position, seen := ordinal[name]
+		if !seen {
+			value, present := parameters[name]
+			if !present {
+				return "", nil, fmt.Errorf("the declared SQL uses :%s but no value was supplied for it", name)
+			}
+			args = append(args, value)
+			position = len(args)
+			ordinal[name] = position
+		}
+		fmt.Fprintf(&b, "$%d", position)
+		i = end - 1
+	}
+	return b.String(), args, nil
+}
+
+// isPlaceholderByte reports whether a byte may appear in a placeholder name.
+func isPlaceholderByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
 // readRows runs the declared query with the given parameter values and
 // returns one row per result. A parameter the caller did not supply is
 // refused when the declaration says it is required, and bound as SQL NULL
 // when the declaration says it may be absent.
-func readRows(ctx context.Context, db *sql.DB, values map[string]*string, nullable map[string]bool) ([]readerRow, error) {
-	args := make([]any, 0, len(readerInputs))
+func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable map[string]bool) ([]readerRow, error) {
+	bound := map[string]any{}
 	for _, parameter := range readerInputs {
 		value, present := values[parameter]
 		if !present || value == nil {
 			if !nullable[parameter] {
 				return nil, fmt.Errorf("reader %s needs the input %q", readerID, parameter)
 			}
-			args = append(args, nil)
+			bound[parameter] = nil
 			continue
 		}
-		args = append(args, *value)
+		bound[parameter] = value
 	}
-	rows, err := db.QueryContext(ctx, readerQuery, args...)
+	source, args, err := bindNamedParameters(readerQuery, bound)
+	if err != nil {
+		return nil, fmt.Errorf("reader %s: %w", readerID, err)
+	}
+	rows, err := db.QueryContext(ctx, source, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reader %s could not read the database: %w", readerID, err)
 	}
