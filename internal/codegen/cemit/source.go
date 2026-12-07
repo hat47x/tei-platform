@@ -173,10 +173,14 @@ func (o *Output) writeFiles(basename string, scale uint8, maxKeys, maxRows int, 
 			// relation, its two dates, the grouping attribute and the rule's
 			// `or open` declaration are the rule's own facts and go into the
 			// call; the order of the checks lives in the standard part.
+			grouped := rule.GroupByAttr != ""
+			groupAttribute := "0u"
+			if grouped {
+				groupAttribute = attributeName(rule.GroupByAttr)
+			}
 			body = fmt.Sprintf(noOverlapCheck,
 				attributeName(rule.RelationAttr), attributeName(rule.SubjectAttr),
-				attributeName(rule.ComparedAttr), attributeName(rule.GroupByAttr),
-				rule.IfPresent, rule.GroupByAttr != "")
+				attributeName(rule.ComparedAttr), groupAttribute, rule.IfPresent, grouped)
 			emit(rule, rule.Check, "check",
 				fmt.Sprintf("tei_status %s(tei_overlap_read_fn read, void *ctx, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), body)
 			continue
