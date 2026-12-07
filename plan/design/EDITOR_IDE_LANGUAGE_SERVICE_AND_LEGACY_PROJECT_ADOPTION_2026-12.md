@@ -139,6 +139,40 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 2. TEIのWorkspaceを隣に置いても、`dotnet build`の入力が変わらないこと。
 3. `TeiFailure`相当の失敗契約をC#へ写したとき、業務拒否と技術障害が別の軸で出ること（Java側の`TeiFailure.java.tmpl`と同じ四軸）。
 
+#### 5.4.1 失敗契約のC#への写し方（設計・未検証）
+
+Java側の`TeiFailure.java.tmpl`は四軸を一つの型に持つ。C#へ写すとき、**例外ではなくレコード**で写す。理由は二つある。
+
+**C#の例外は制御の流れであり、契約ではない。** Java版が`RuntimeException`を継ぐのは、Javaの例外階層に乗るためである。C#では、呼出し側が`catch`で四軸を受け取る代わりに、戻り値として受け取る。業務拒否は呼出し側が次に何をするか決めることなので、制御の流れとして例外に載せるより、値として渡す方が、呼出し側が四軸を見てから決められる。
+
+**wire名はJava側と同じにする。** Java版が`toJson()`で`{"code","kind","retryable","effectUnknown"}`を出すのは、境界の両側が一つの名前の集合で分岐できるためである。C#の`record`はJSONへ同じ形で出せる。
+
+```csharp
+// 未検証：この環境ではdotnet buildを実行できないため、コンパイルすら確かめていない。
+// Java側 TeiFailure.java.tmpl と同じ四軸・同じwire名。値は文字列の集合で受け渡す。
+public sealed record TeiFailure(
+    string Code,
+    string Kind,        // business_rejection | technical_failure | partial_success
+    string RetryPolicy, // retryable | not_retryable | lookup_first
+    bool EffectUnknown,
+    string Message)
+{
+    // Java版の二つの不変条件を同じ意味で守る:
+    //  - 業務拒否は再試行不可能で、効果不明を持たない（何も変える前に拒まれた）
+    //  - 効果が適用されたかもしれない技術障害は盲目的に再試行不可能（同じidentityで照会してから）
+    public static bool IsValid(TeiFailure failure) => failure switch
+    {
+        { Kind: "business_rejection" } => failure.RetryPolicy == "not_retryable" && !failure.EffectUnknown,
+        { Kind: "technical_failure", EffectUnknown: true } => failure.RetryPolicy == "lookup_first",
+        _ => true,
+    };
+}
+```
+
+写すときにJavaと変えるのは**継承の有無**だけである。Java版が業務拒否と技術障害を別の例外クラスに分けるのは、Javaの`catch`の型で区別するためである。C#の上の形は一つの型に四軸を持つので、分岐は`switch`で書く。**分岐の位置が変わるだけで、軸の意味はJavaと同じ**である。
+
+実行する環境が用意できたとき、最初に確かめるのは**コンパイル**である。次に、`IsValid`の三つの分岐に対応する三つの負例を書き、Java側の`TeiFailure.java.tmpl`の試験と同じ結果になることを確かめる。ここまでで併存方式の第5.3節の第5手（両方の答えの一致）へ進める。
+
 ## 6. 現在地と次の一歩
 
 - **動く**：E0の参照Adapter（診断・definition・references・documentSymbol・hover・補完、stdio、起動時Workspace固定）。E3のJava併存例（`examples/legacy-java-adoption/`）。
@@ -147,9 +181,10 @@ TEI側には既にJava向けの生成物がある（`tools/reference-generator-s
 - **動く（E1、診断とナビゲーション）**：`reference/tei-vscode-lsp-client/`について、`run-in-editor.mjs`が`@vscode/test-electron`で**本物のVS Codeを起動し、拡張ホストの中で試験を走らせ**、エディタのAPIで**実際に保持しているもの**を読む。五つの経路を、**利用者が触るのと同じコマンド**で確かめた。実測は`diagnostics=1 code=RULE_PHYSICAL_ENFORCEMENT_UNDECLARED range=6:11-6:47`、`definition=...order.tei:6:5-6:10`、`references=3 at=["order.tei:21","validation.tei:8","validation.tei:12"]`、`documentSymbols=22`、`completions=24 includes-sales.order`である。対象は読み取り専用の`reference/workspace`。
 - **この一連の検査が実際に見つけて直したもの**：`go run ./tools/...`のcwd誤り（Workspaceを渡すと起動しない）、エージェント環境由来の`ELECTRON_RUN_AS_NODE`でVS CodeがNodeとして起動してしまうこと、`@vscode/test-electron`が自前の user-data を使うため`settings.json`が読まれないこと、`vscode-languageclient` v12がVS Code ^1.91.0を要求すること、**構文エラーのあるWorkspaceにはSource Indexが無くdefinitionに答えられない**こと。**「コマンド文字列がそれらしい」「拡張が受け付けられた」だけでは、いずれも見えなかった。**
 - **一部動く（E2、改名計画の算出と読み取り専用での提示）**：`internal/sourceedit`が計画を作り、`tools/reference-lsp-readonly-adapter`が`textDocument/prepareRename`（名指すべき文字列と範囲）と`textDocument/rename`（**WorkspaceEditではなく計画**）で答える。対象は**名前ではなくSubject**で選び、宣言と使用を同じ計画に載せる。参照集合が確定できないときは`complete: false`と未収載の場所を出して、人が判断できるようにする。実データで確かめたところ、Source Indexは全出行を載せるのでなく、**永続化マッピングとSQL書き換えが書く場所も未収載になる**（参照Workspaceで3件）。このため、計画の完全性は断言できない。
-- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、UTF-16クライアントとの整合、UIの操作経路そのもの）・E2の適用・E3の委譲と生成・C#。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
+- **動く（E1、F2とquick fixの経路）**：`e1-editor.test.ts`が、エディタ自身の `executeDocumentRenameProvider`（F2が押す道）と `executeCodeActionProvider`（quick fixが押す道）を呼び、**読み取り専用の境界そのもの**を確かめた。実測は`rename-path=not-applicable`（改名計画は提供され、何も適用されない）と`codeActions=0`（Adapterが宣言しないので、0件が正しい答え）である。もし改名経路がWorkspaceEditを返していたら、Adapterが読み取り専用の境界を破っており、試験がFAILする。
+- **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、UTF-16クライアントとの整合）・E2の適用・E3の委譲と生成・C#の実行。D0のうち、停止と再開、Stepで読んだ値・判定した値の観測（DAPの変数・スタック相当）、ブレークポイント相当の記録対象指定。
 
-E1の次の一歩は、**UIの操作経路そのものを確かめること**である。五つの能力は編集者が触る標準コマンドで通ったが、右クリックのメニューやquick fixのような経路は見ていない。描画の見た目も、スクリーンショットで確認していない。
+E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。
 
 D0の次の一歩は、**Stepが読んだ値そのものを観測に載せること**である。いま返すのはrunnerが答えた三値とdetailまでで、Stepが読んだ入力の値や判定の中身は返さない。それには`StepFunc`が読んだ値を答えに含める必要があり、`execution.RunPlan`には製品側の呼出し元がまだ無いので、値を載せても合成試験だけになる。先に実呼出し元を作るか、既に実入力を持つ経路へ観測を接続するかを選ぶ必要がある。
 

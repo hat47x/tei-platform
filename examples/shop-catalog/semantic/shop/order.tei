@@ -1,6 +1,7 @@
 namespace shop
 
 type OrderId from std.identifier
+type OrderLineId from std.identifier
 
 // Order is one purchase a customer placed in the public shop.
 //
@@ -12,10 +13,27 @@ data Order {
         field shop.order.order_id
     }
     attribute orderId type shop.order_id
+    attribute orderedAt type std.datetime
+    attribute lineCount type std.integer
+    attribute orderTotal type std.money
+    // The order's own aggregates. They are read from the order's lines in one
+    // SQL statement (the adopted policy: an aggregate is evaluated on the SQL
+    // side, where the row set is exact), so the read of one order answers with
+    // the total a receipt shows.
+    // The lines an order holds. The relation is what a header-detail read of
+    // one order traverses; the parent key is carried by the line rows.
+    relation lines to shop.order_line many
+}
+
+// OrderLine is one product a customer bought, in one order.
+data OrderLine {
+    candidate-key OrderLineKey {
+        field shop.order_line.order_line_id
+    }
+    attribute orderLineId type shop.order_line_id
     attribute productCode type std.code
     attribute quantity type std.integer
     attribute unitPrice type std.money
-    attribute orderedAt type std.datetime
 }
 
 capability shop.order.submit {
@@ -25,6 +43,6 @@ capability shop.order.submit {
     effect create shop.order
 }
 
-validation shop.order.quantity_positive positive {
-    attribute shop.order.quantity
+validation shop.order_line.quantity_positive positive {
+    attribute shop.order_line.quantity
 }

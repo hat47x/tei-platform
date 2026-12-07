@@ -91,7 +91,7 @@ data RuleCandidate {
 
 この2ファイルで `go run ./cmd/tei validate -workspace my-workspace -json` は `ok:true`、`declarationCounts` は `namespaces:1`・`data:1`・`attributes:1`・`total:3` になります（`types` は `std` しか無いため0）。`model catalog` の `entries` には `semantic` / `scn`・`semantic-data` / `scn.rule_candidate`（`symbol:RuleCandidate`）・`semantic-attribute` / `scn.rule_candidate.source_version`（`symbol:sourceVersion`）が出ます。標準定義の `std` は `prelude:true` で印を付けます。
 
-**書き出す手段が要る場合**は、複製して使える形のひな形を[案件を始めるためのテンプレート](../templates/README.md)に置いています。意味だけの最小形、データベースまで含む形、プラグインと環境まで含む形の三つで、どれも複製したまま `tei validate` が通ります。
+**書き出す手段が要る場合**は、`tei init` がひな形を書き出します。`tei init -template minimal -out my-workspace` のように使い、意味だけの最小形（`minimal`）、データベースまで含む形（`with-database`）、プラグインと環境まで含む形（`with-plugin`）の三つから選べます。どれも書き出したまま `tei validate -workspace <out>` が通ります。ひな形の中身と、名前を置き換える規則は[案件を始めるためのテンプレート](../templates/README.md)にあります。`tei init` はファイルを書くだけで、検証も受理もしません。
 
 **宣言名はCanonical IDへ変換されます。** identifier（namespace・data・attributeなど）は、宣言した `symbol` ではなく、次の規則で作ったCanonical IDを `subject.id` として持ちます（`core/identity`）。
 
@@ -319,6 +319,27 @@ go run ./cmd/tei world \
 
 正本となる全体モデルには、入力ファイルの場所を含めません。元ファイルの場所は、次に説明する入力元索引で確認します。
 
+## 3.5 少量の宣言がどこまで機能になっているかを見る
+
+```bash
+go run ./cmd/tei recipes \
+  -workspace reference/workspace \
+  -application order_entry
+```
+
+`tei recipes` は、Applicationごと・Dataごとに、**標準の導出がどこまで機能を担えているか**を読み取り専用で返します。
+
+- `operations`: そのDataに既に導出されている操作種別（`list`・`read`・`create`・`update`）
+- `state`: `usable`（`list`と`read`が揃う）・`partial`（一部）・`blocked`（導出ゼロ）
+- `declarations`: そのDataを名指している宣言済みのPattern
+- `unreached`: どのDataにも届かなかった宣言と、その理由（`no-persistence`など）
+- `proposals`: 届かなかった宣言を畳んだ「書くべき宣言の一覧」。`clears` に何が解消されるか、`rank` に被覆順（多くの宣言を届かせるものが先）を付けます
+
+`state` は導出の読みであって実行許可ではありません。絞った報告（`-application`）の `rank` はフィルタの範囲内の数であり、そのことを `basis` が述べます。
+
+`reference/workspace` の `order_entry` では、`sales.order` と `sales.order_line` が `usable` になり、`order_entry.submit_order`（Capabilityが効果を宣言していないcommand）が `capability-without-effect` として `unreached` に現れます。
+
+設計と境界の詳細は [標準Recipeの構成状態](../plan/design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) を参照してください。
 ## 4. 入力元索引で定義元を確認する
 
 入力元索引の全体を見るには、次のコマンドを実行します。

@@ -113,6 +113,8 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 | レビュー | 受理は既存のAcceptance契約のまま | `review-aggregate`は回答を**集計**する。未レビューは同意ではなく、分裂は選択にならない |
 | 版が動いた | 別の版の上の書き込みは拒否される | `merge-currentness`は提案を `stale` と答え、動いた側を名指す |
 
+**2026-12-07（追補）: 書き込み前のclaimが名指すactorは、受理されたDecisionの`Origin.Actor`として書き込み側が記録する名前と同じである**（`TestClaimActorsMatchTheCandidateOriginsTheWriteSideRecords`）。重なりの報告が読み手に見せる名前と、受理記録が残す名前がずれない。claimもOriginも検証されず、どちらも書込みを許可しない。
+
 **この試験が言わないこと**：三要素分析モデルとWorkspaceのSourceは別の対象である（この試験は一つのシナリオで両方の境界を動かしただけで、三要素モデルがWorkspaceにあるとは主張しない）。`claims`は宣言であり、**これを参照しないWriterは排除されない**（拒否するのは協調ロックで、協調するactorsどうしに限る）。**意味受理は無い**（意味側は提案と報告、書き込み側は既存Acceptance契約の範囲）。
 
 ### 4.2 レビュー集約を候補案へ書く（2026-12-06 実装）
@@ -141,7 +143,20 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 - **claim（`accepted-claimed`）は申告であって検証された事実ではない。** この台帳は権限を解決しない（#4558が決定記録について unresolved としているのと同じ境界）。読み手は claim を**主張として**読む。
 - 台帳はauthorityではない:消しても受理状態もSourceも変わらない。
 
+**2026-12-07（追補2）: 書き込みの出口も実装した。** `reference-shared-acceptance record-proposal -workspace DIR -merge-proposal FILE [-proposal-claim proposed|accepted-claimed] [-proposal-actor NAME] [-proposal-note TEXT]` が提案1件を台帳へ記録する（CLI封筒と素のMergeResultの両方を読む。版の無い提案は終了コード1で拒否）。これで台帳の読み書きがCLIから閉じる。
+
 **2026-12-07（追補）: 読み出しの出口を実装した。** `reference-shared-acceptance proposals -workspace DIR` が台帳を列挙する（改竄した記録は終了コード1で拒否）。記録した提案は `revisions` を持つので、読み手は `threeelement.QualifyMergeProposal` にそのまま渡して「どの三文書の上に立つ提案か」を問える（`tools/sharedacceptance/proposals_cli_test.go` が固定する）。
+
+### 4.4 二つの版空間は別の検査である（2026-12-07 実装）
+
+並行編集には**二つの版空間**がある。
+
+| 版空間 | 名指すもの | 動いたとき |
+| --- | --- | --- |
+| 意味側 | 分析モデル文書3件の指紋（提案の`revisions`、`merge-currentness`が照合） | 提案が`stale`、動いた側を名指す |
+| 書き込み側 | WorkspaceのSource木のrevision（候補の`BaseModelRevision`、受理境界が照合） | 候補が`stale`で拒否され、黙って適用しない |
+
+両方とも「基準版が動いたら書き込まない」という同じ規律を守る。**しかし片方の基準値をもう片方に代入してはいけない**: 一方は分析モデル文書の指紋、他方はWorkspace全体のsnapshotであり、このReferenceには分析モデルとWorkspaceを結ぶ宣言された対応がない。結び方こそが残るOwner判断である（§4.2の「まだ無いもの」）。結ばれるまでの正直な答えは「**二つの検査は別であり、一方が他方を意味しない**」——これを`tools/sharedacceptance/parallel_editing_test.go`（`TestTheSemanticAndWriteSideBaseChecksAreSeparateBoundaries`）が固定する。
 
 ## 5. まだ無いもの（状態）
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/syntax"
 )
 
 // A decision table is written in Markdown so a business reader can read it. The
@@ -34,6 +35,25 @@ type DecisionReport struct {
 	Markdown string
 }
 
+// decisionHitPolicyWords states a hit policy in the words a business reader
+// uses, so the page describes the policy the table actually states.
+//
+// The words are the meaning, not a restatement of the name: unique claims
+// exactly one row, and first makes the table's order a priority so more than
+// one row may apply while the earliest one answers.
+func decisionHitPolicyWords(policy syntax.DecisionHitPolicy) string {
+	switch policy {
+	case syntax.DecisionHitPolicyUnique:
+		return "一つの記録に当たる行はちょうど一つ。二つ当たれば競合として報告する"
+	case syntax.DecisionHitPolicyFirst:
+		return "表の順序が優先順位。上から順に見て最初に当たった行が答え"
+	default:
+		// A policy this reader does not know is not described in words it does
+		// not have: the page states the name and says the meaning is unknown.
+		return "この読み取りが意味を知らない一致方針"
+	}
+}
+
 // RenderDecisionReport writes one decision table as Markdown for a business
 // reader: what it reads, what it answers, and what the analysis proved.
 //
@@ -44,7 +64,12 @@ func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding)
 	var page strings.Builder
 	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
 	fmt.Fprintf(&page, "- 定義: `%s`\n", table.File)
-	fmt.Fprintf(&page, "- 一致方針: `%s`（一つの記録に当たる行はちょうど一つ）\n", table.HitPolicy)
+	// The policy is described in the reader's words, and the words must match
+	// the policy the table states (§71). A page that said "exactly one row
+	// applies" under first would tell a reader the opposite of what the table
+	// does: under first the order is a priority and more than one row may
+	// apply.
+	fmt.Fprintf(&page, "- 一致方針: `%s`（%s）\n", table.HitPolicy, decisionHitPolicyWords(table.HitPolicy))
 	if table.AnswerKind != "" {
 		fmt.Fprintf(&page, "- 答えの型: `%s`\n", table.AnswerKind)
 	}

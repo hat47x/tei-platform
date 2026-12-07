@@ -90,10 +90,7 @@ type templateData struct {
 	ClassName       string
 }
 
-// renderCandidate renders one source and its provenance without touching the
-// filesystem. Generate writes the result; Select calls renderCandidate again to
-// verify that a generated candidate really came from the declared contract and
-// strategy.
+// renderCandidate reads a contract and renders one source and its provenance.
 func renderCandidate(contractPath, strategy string) (renderedCandidate, error) {
 	return renderCandidateVersion(contractPath, strategy, "1")
 }
@@ -132,6 +129,11 @@ func renderCandidateBytes(contractRaw []byte, strategy, version string, world *i
 			return renderedCandidate{}, err
 		}
 	}
+	return renderFixedCandidate(contract, digest(contractRaw), strategy, version)
+}
+
+// renderFixedCandidate uses the contract and digest already accepted by its caller.
+func renderFixedCandidate(contract Contract, contractDigest, strategy, version string) (renderedCandidate, error) {
 	tmpl, ok := generatorTemplates[strategy]
 	if !ok {
 		return renderedCandidate{}, fmt.Errorf("unknown generator strategy %q", strategy)
@@ -171,7 +173,7 @@ func renderCandidateBytes(contractRaw []byte, strategy, version string, world *i
 	}
 	data := templateData{
 		ContractID: contract.ID, ContractVersion: contract.Version,
-		ContractDigest: digest(contractRaw), GeneratorID: tmpl.id, Strategy: tmpl.strategy,
+		ContractDigest: contractDigest, GeneratorID: tmpl.id, Strategy: tmpl.strategy,
 		Currency: "JPY", Precision: contract.Rounding.Precision, Scale: contract.Rounding.Scale,
 		IntegerDigits: integerDigits, ScalePow: scalePow,
 	}

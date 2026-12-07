@@ -100,6 +100,10 @@ CREATE TABLE oapo.delegation (
   valid_from date NOT NULL,
   valid_to date NOT NULL CHECK (valid_to >= valid_from),
   CHECK (delegator <> delegate),
+  -- A delegation may cap the amount the delegate may decide on. NULL means
+  -- no cap. The cap is a business rule the delegate inherits; it can never
+  -- exceed what the delegator's role could itself decide.
+  amount_cap_minor bigint,
   revoked_at timestamptz,
   revoked_by text,
   revoked_basis text,

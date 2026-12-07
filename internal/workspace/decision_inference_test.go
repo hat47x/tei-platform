@@ -251,11 +251,15 @@ func TestDecisionTableKeepsOpenAndClosedEndsApart(t *testing.T) {
 }
 
 // A hit policy the inference does not decide is refused, not guessed.
+// A policy the inference does not decide is refused rather than guessed. The
+// syntax reads `unique` and `first`, and this inference decides both, so the
+// test states a policy neither reads: the point is that the inference never
+// invents a rule for a policy it was not written for.
 func TestDecisionInferenceRefusesAHitPolicyItDoesNotDecide(t *testing.T) {
 	table := discountDecisionTable()
-	table.HitPolicy = syntax.DecisionHitPolicy("first")
+	table.HitPolicy = syntax.DecisionHitPolicy("collect")
 	if _, err := ApplyDecisionTable(table, decisionRecord(t, "standard", "5000")); err == nil {
-		t.Fatalf("apply succeeded for the hit policy first; want a refusal")
+		t.Fatalf("apply succeeded for the hit policy collect; want a refusal")
 	}
 }
 

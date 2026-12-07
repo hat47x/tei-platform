@@ -133,6 +133,18 @@ var standardDateReading string
 //go:embed internal/stdpart/presence.c
 var standardPresence string
 
+//go:embed internal/stdpart/unique.h
+var standardUniqueHeader string
+
+//go:embed internal/stdpart/unique.c
+var standardUnique string
+
+//go:embed internal/stdpart/overlap.h
+var standardOverlapHeader string
+
+//go:embed internal/stdpart/overlap.c
+var standardOverlap string
+
 var (
 	prefixPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	decimalPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
@@ -147,6 +159,10 @@ type compiledRule struct {
 	SubjectAttr  core.CanonicalID
 	ComparedAttr core.CanonicalID
 	IfPresent    bool
+	// RelationAttr is the relation a relation-unique or no-overlap rule
+	// reads, and GroupByAttr the attribute whose value groups the rows.
+	RelationAttr core.CanonicalID
+	GroupByAttr  core.CanonicalID
 }
 
 func canonical(id core.CanonicalID) bool {
@@ -277,6 +293,33 @@ func Emit(input Input) Output {
 			}
 			b.SubjectAttr, b.ComparedAttr = v.Attribute, v.Compared
 			b.ComparedAttr = v.Compared
+		case v.Kind == semantic.ValidationRelationUnique:
+			// A relation-unique rule reads the keys of a relation, one row at
+			// a time. It resolves no value type: the keys are compared by
+			// content. The relation must be canonical, and the rule reads no
+			// second attribute.
+			b.Kind = "relation-unique"
+			if !canonical(v.Attribute) || !canonical(v.Relation) || v.Compared != "" {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"relation-unique rule %s requires one canonical relation and its key attribute", v.ID)
+				continue
+			}
+			b.RelationAttr = v.Relation
+			b.ValueAttr = v.Attribute
+		case v.Kind == semantic.ValidationNoOverlap:
+			// A no-overlap rule reads the periods of the rows of a relation.
+			// Both dates must be resolved std.date. The rule may group rows
+			// by an attribute, and may call a period without a last day open.
+			b.Kind = "no-overlap"
+			if !canonical(v.Attribute) || !canonical(v.Compared) || !canonical(v.Relation) {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID,
+					"no-overlap rule %s requires a canonical relation and the two dates of the period", v.ID)
+				continue
+			}
+			b.RelationAttr = v.Relation
+			b.SubjectAttr, b.ComparedAttr = v.Attribute, v.Compared
+			b.IfPresent = v.OpenEnded
+			b.GroupByAttr = v.GroupBy
 		default:
 			report("UNSUPPORTED_KIND", diag.FixerDesigner, v.ID, "rule %s uses unsupported kind or operator %q", v.ID, v.Kind)
 			continue
@@ -290,6 +333,15 @@ func Emit(input Input) Output {
 		} else if b.Kind == "required-if" {
 			// A presence rule resolves no type: it asks whether a value is
 			// there, and any value answers that.
+		} else if b.Kind == "relation-unique" {
+			// A relation rule resolves no type either: its keys are compared
+			// by content, whatever type the key attribute is declared with.
+		} else if b.Kind == "no-overlap" {
+			if rule.AttributeType != "std.date" || rule.ComparedType != "std.date" {
+				report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID,
+					"no-overlap rule %s requires resolved std.date attributes on both sides", v.ID)
+				continue
+			}
 		} else if rule.AttributeType != "std.decimal" ||
 			(b.Kind == "within" && rule.Within.HighAttributeType != "std.decimal") {
 			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID, "rule %s requires resolved std.decimal attributes", v.ID)
@@ -326,7 +378,7 @@ func Emit(input Input) Output {
 		// Every attribute the rule reads gets a number, including the second
 		// date of a not-after rule. A date rule reads two attributes, and a
 		// number missing from the header would make the reader receive zero.
-		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr, b.ComparedAttr} {
+		for _, id := range []core.CanonicalID{b.ValueAttr, b.HighAttr, b.ComparedAttr, b.RelationAttr, b.GroupByAttr} {
 			if id == "" {
 				continue
 			}

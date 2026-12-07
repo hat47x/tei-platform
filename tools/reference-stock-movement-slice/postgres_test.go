@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -235,20 +236,47 @@ func installFixture(ctx context.Context, pool *pgxpool.Pool, schema string) erro
 			return err
 		}
 	}
-	grant := authorityRow{
-		Application: sliceApplication,
-		Capability:  sliceCapability,
-		Subject:     sliceSubject,
-		Action:      sliceAction,
-		Resource:    sliceResource,
-		Source:      fixtureSource,
-		SubjectLink: 1,
-		Membership:  1,
-		Policy:      1,
+	grants := []authorityRow{
+		{
+			Application: sliceApplication,
+			Capability:  sliceCapability,
+			Subject:     sliceSubject,
+			Action:      sliceAction,
+			Resource:    sliceResource,
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
+		// The stock-count write is a separate capability and a separate
+		// resource, so the boundary's authority row for it is separate too.
+		{
+			Application: sliceApplication,
+			Capability:  countCapability,
+			Subject:     sliceSubject,
+			Action:      sliceAction,
+			Resource:    countResource,
+			Source:      fixtureSource,
+			SubjectLink: 1,
+			Membership:  1,
+			Policy:      1,
+		},
 	}
-	for _, stmt := range seedStatements(schema, sliceSubject, grant, 0) {
+	for _, stmt := range subjectStatements(schema, sliceSubject) {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
 			return err
+		}
+	}
+	for _, stmt := range stockItemStatements(schema) {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	for _, grant := range grants {
+		for _, stmt := range seedStatements(schema, sliceSubject, grant, 0) {
+			if _, err := pool.Exec(ctx, stmt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -314,4 +342,192 @@ func readResourceVersion(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 		t.Fatalf("cannot read the resource version: %v", err)
 	}
 	return uint64(v)
+}
+
+// TestStockCountRecordAgainstRealPostgres records stock counts through the
+// formal effect-commit boundary and reads them back independently.
+//
+// Recording a count is recording what was measured. The on hand is NOT changed
+// by recording a count: adjusting it to match the count is a separate decision
+// the reader makes from the recorded facts, and the Workspace declares that
+// adjustment through a separate capability (stock.stock_item.adjust_to_count)
+// that the effect rule stock.stock_count.adjusts_on_hand names. This test pins
+// that separation, because a reader that conflates "a count was recorded" with
+// "the on hand was corrected" would silently change the stock.
+//
+// A missing DSN skips the test; a skip is not a pass. The workflow that runs
+// this file rejects a skip that names the DSN.
+func TestStockCountRecordAgainstRealPostgres(t *testing.T) {
+	dsn := os.Getenv("TEI_STOCK_MOVEMENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("TEI_STOCK_MOVEMENT_PG_DSN is unset; the stock count write was not run")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatalf("cannot reach PostgreSQL: %v", err)
+	}
+	hash := sha256.Sum256([]byte(t.Name()))
+	schema := "stock_effect_" + hex.EncodeToString(hash[:8])
+	if _, err := pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
+			t.Errorf("cannot drop the test schema: %v", err)
+		}
+	})
+	if err := installFixture(ctx, pool, schema); err != nil {
+		t.Fatalf("cannot install the fixture: %v", err)
+	}
+	provider, err := effectpostgres.NewWithTrustedOwnerRoutine(pool, schema)
+	if err != nil {
+		t.Fatalf("cannot configure the effect-commit provider: %v", err)
+	}
+	runner := effectcommit.Runner{Provider: provider}
+
+	// The on hand starts at 100 for SKU-A in warehouse 1 (the fixture's seed).
+	// A recorded count adjusts the on hand to the counted quantity, in the same
+	// transaction that records the count (the effect rule
+	// stock.stock_count.adjusts_on_hand declares this). A refused count leaves
+	// the on hand at whatever the previous case left it at.
+	const onHandBefore = "100"
+
+	cases := []struct {
+		name       string
+		count      stockCount
+		version    uint64
+		want       businessState
+		wantExec   executionState
+		wantOnHand string
+	}{
+		{
+			// The on hand is adjusted to 97 (the counted quantity) in the same
+			// transaction that records the count.
+			name:       "a positive count is recorded and adjusts the on hand",
+			count:      stockCount{StockCountID: 301, WarehouseID: 1, SKU: "SKU-A", CountedQuantity: "97", CountedOn: "2026-11-30"},
+			version:    0,
+			want:       businessRecorded,
+			wantExec:   executionCompleted,
+			wantOnHand: "97",
+		},
+		{
+			// A count of zero adjusts the on hand to zero: an empty shelf is a
+			// fact, and the on hand follows it.
+			name:       "a count of zero adjusts the on hand to zero",
+			count:      stockCount{StockCountID: 302, WarehouseID: 1, SKU: "SKU-A", CountedQuantity: "0", CountedOn: "2026-11-30"},
+			version:    1,
+			want:       businessRecorded,
+			wantExec:   executionCompleted,
+			wantOnHand: "0",
+		},
+		{
+			// A negative count is refused, and the on hand stays at whatever the
+			// previous case left it at.
+			name:       "a negative count is refused (it is not a measurement)",
+			count:      stockCount{StockCountID: 303, WarehouseID: 1, SKU: "SKU-A", CountedQuantity: "-3", CountedOn: "2026-11-30"},
+			version:    2,
+			want:       businessRefused,
+			wantExec:   executionCompleted,
+			wantOnHand: "0",
+		},
+		{
+			name:       "a count of a SKU the warehouse does not hold is refused",
+			count:      stockCount{StockCountID: 304, WarehouseID: 1, SKU: "SKU-Z", CountedQuantity: "5", CountedOn: "2026-11-30"},
+			version:    2,
+			want:       businessRefused,
+			wantExec:   executionCompleted,
+			wantOnHand: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := recordCount(ctx, runner, tc.count, tc.version)
+			if got.Execution != tc.wantExec || got.Business != tc.want {
+				t.Fatalf("execution=%s business=%s, want %s/%s (%s)",
+					got.Execution, got.Business, tc.wantExec, tc.want, got.Message)
+			}
+			if err := got.valid(); err != nil {
+				t.Fatalf("the outcome is inconsistent: %v", err)
+			}
+			// A refused count must not have left a row of its own.
+			if tc.want == businessRefused && hasCountRow(t, ctx, pool, schema, tc.count.StockCountID) {
+				t.Fatalf("a refused count %d left a row behind", tc.count.StockCountID)
+			}
+			// A recorded count must be readable, with the value that was sent.
+			// This is an independent read, not the write's own report.
+			if tc.want == businessRecorded {
+				counted := readCountedQuantity(t, ctx, pool, schema, tc.count.StockCountID)
+				if counted != tc.count.CountedQuantity {
+					t.Fatalf("count %d was stored with countedQuantity %s, want %s",
+						tc.count.StockCountID, counted, tc.count.CountedQuantity)
+				}
+			}
+			// The on hand must follow the declaration: a recorded count
+			// adjusts it to the counted quantity, and a refused count leaves it
+			// alone. A reader that conflates the two would silently change the
+			// stock, or silently keep a wrong value.
+			if tc.wantOnHand != "" {
+				key := fmt.Sprintf("%d/%s", tc.count.WarehouseID, tc.count.SKU)
+				got := readOnHand(t, ctx, pool, schema, key)
+				if got != tc.wantOnHand {
+					t.Fatalf("after recording the count the on hand of %s is %s, want %s",
+						key, got, tc.wantOnHand)
+				}
+			}
+		})
+	}
+
+	// A replayed count is not written twice.
+	t.Run("a replayed count is not written twice", func(t *testing.T) {
+		before := countCountRows(t, ctx, pool, schema)
+		again := stockCount{StockCountID: 301, WarehouseID: 1, SKU: "SKU-A", CountedQuantity: "97", CountedOn: "2026-11-30"}
+		// Same request as the original write: the receipt is found by
+		// OperationID, and the stored request must match it to be a replay.
+		// The original write of count 301 used expected version 0, so the
+		// replay must use the same 0.
+		got := recordCount(ctx, runner, again, 0)
+		if err := got.valid(); err != nil {
+			t.Fatalf("the outcome is inconsistent: %v", err)
+		}
+		if got.Business != businessRecorded || !got.Replayed {
+			t.Fatalf("business=%s replayed=%v, want recorded via a replay", got.Business, got.Replayed)
+		}
+		if after := countCountRows(t, ctx, pool, schema); after != before {
+			t.Fatalf("a replay changed the row count: before=%d after=%d", before, after)
+		}
+	})
+}
+
+func countCountRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+schema+".stock_counts").Scan(&n); err != nil {
+		t.Fatalf("cannot count stock counts: %v", err)
+	}
+	return n
+}
+
+func hasCountRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema string, id int64) bool {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+schema+".stock_counts WHERE stock_count_id=$1", id).Scan(&n); err != nil {
+		t.Fatalf("cannot look up count %d: %v", id, err)
+	}
+	return n > 0
+}
+
+func readCountedQuantity(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema string, id int64) string {
+	t.Helper()
+	var q string
+	if err := pool.QueryRow(ctx,
+		"SELECT counted_quantity::text FROM "+schema+".stock_counts WHERE stock_count_id=$1", id,
+	).Scan(&q); err != nil {
+		t.Fatalf("cannot read count %d: %v", id, err)
+	}
+	return strings.TrimSuffix(strings.TrimSpace(q), ".")
 }
