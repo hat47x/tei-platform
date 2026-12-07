@@ -130,3 +130,115 @@ TestAFloatingPointColumnIsRefused              PASS (0.11s)
 
 **つまり「SQLite の `TEXT` 列で日付・小数を読むと規則が何を答えるか」は、私が未確認と書いていただけで、既に試験があった。** 第 7.13 節の「未確認」のうち、この項目はこれで閉じる。
 
+## 7. SQLite の `TEXT` 瞬間列では、同じ瞬間が2つの綴りで別の値になる（2026-12-08）
+
+第 6 節で SQLite の `TEXT` **日付**列を測った。残した「瞬間（`datetime-tz`）は測っていない」を測った。**日付より危ない。**
+
+**測ったこと 1（`:memory:`、値の受け付け）**
+
+```sql
+CREATE TABLE probe (ordered_at TEXT);
+INSERT INTO probe VALUES ('2026-03-31T12:34:56Z');
+INSERT INTO probe VALUES ('2026-03-31 12:34:56');
+INSERT INTO probe VALUES ('2026-03-31T12:34:56+09:00');
+INSERT INTO probe VALUES ('2026-03-31');
+```
+
+| 書いた値 | `typeof` | Go の `time.Parse(RFC3339)` |
+| --- | --- | --- |
+| `2026-03-31T12:34:56Z` | `text` | 成功 |
+| `2026-03-31T12:34:56+09:00` | `text` | 成功 |
+| `2026-03-31 12:34:56`（空白区切り） | `text` | **失敗** |
+| `2026-03-31`（日付だけ） | `text` | **失敗** |
+
+**4つの綴りが同じ1列に共存する。** SQLite は型の所属なので、どれも `text` として入る。
+
+**測ったこと 2（順序が壊れること）**
+
+```sql
+SELECT '2026-03-31 12:34:56' < '2026-03-31T12:34:56Z';  -- 真
+SELECT '2026-03-31T12:34:56Z' < '2026-03-31T12:34:57Z';  -- 真
+```
+
+**最初の2つは同じ瞬間である**（`2026-03-31T12:34:56Z` と `2026-03-31 12:34:56` は同じ時刻を指す）。しかし文字列としては別で、**空白区切りの方が「小さい」と判定される**。つまり **`ORDER BY` も比較も、瞬間の順序にならない**。
+
+**測ったこと 3（TEI の側の扱い）**
+
+`internal/driver/validationread` の読み手:
+
+| 要求 | 答え |
+| --- | --- |
+| `ReadDate`（暦日として） | **拒否**「暦日として宣言されていない」（`std.datetime` は `kindOther`） |
+| `ReadAny`（任意の型として） | **通す。値は保存されたテキストそのもの** |
+
+`internal/driver/validationread/sqlite_text_moment_test.go`（新規）で固定した:
+- 瞬間の列は暦日として読まれない（`TestAMomentColumnOnSQLiteIsNotReadAsACalendarDate`）
+- `any` で読むと**保存されたテキストがそのまま規則へ渡る**（`TestAMomentReadAsAnyArrivesAsTheStoredText`、4つの綴りすべてで確認）
+
+**これが意味すること**：SQLite の `datetime-tz` は `TEXT` なので、**瞬間を `any`（または `text`）として読む規則は、瞬間ではなく綴りを比べている**。同じ瞬間が2つの綴りで列にあれば、規則はそれを別の値として扱う。**対応表の `std.datetime` × `datetime-tz` の `exact` は PostgreSQL の話であり、SQLite の `TEXT` 列には当てはまらない。**
+
+**日付（第 6 節）との違い**：日付は `YYYY-MM-DD` の1つの綴りしかなく、辞書順＝時系列順なので比較が壊れなかった。**瞬間は綴りが複数あり、辞書順が時系列順にならない。** だから日付より危ない。
+
+**未確認**：SQLite へ TEI 自身が書き込む経路が綴りを正規化するかは測っていない。`RealizationPolicy` は `datetime-tz`→`TEXT` としか決めておらず、書き込み側の綴りを固定する記述は見つからなかった。**TEI を通した書き込みだけなら綴りが揃う可能性はあるが、確認していない。**
+
+## 8. SQLite へ TEI が瞬間を書くと、Go の `String()` 形式で入る（2026-12-08）
+
+第 7 節で「SQLite へ TEI 自身が書き込む経路が綴りを正規化するかは未確認」と書いた。**測ったら、正規化しない。しかも最も読みにくい形で入る。**
+
+## 1. 測ったこと（`:memory:`、`time.Time` を束縛する）
+
+```go
+CREATE TABLE probe (ordered_at TEXT);
+// 同じ瞬間を、4つの形で束縛する
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, instant)                       // time.Time (UTC)
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, instant.In(JST))               // time.Time (+09:00)
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, instant.Format(time.RFC3339)) // 文字列
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, "2026-03-31 12:34:56")         // 文字列
+db.Exec(`INSERT INTO probe (ordered_at) VALUES (?)`, "2026-03-31T12:34:56+09:00")   // 文字列
+```
+
+| 束縛した値 | 列に入った値 | `typeof` |
+| --- | --- | --- |
+| `time.Time`（UTC） | **`2026-03-31 12:34:56 +0000 UTC`** | `text` |
+| `time.Time`（+09:00） | **`2026-03-31 21:34:56 +0900 JST`** | `text` |
+| `string`（RFC3339） | `2026-03-31T12:34:56Z` | `text` |
+| `string`（空白区切り） | `2026-03-31 12:34:56` | `text` |
+| `string`（オフセット付き） | `2026-03-31T12:34:56+09:00` | `text` |
+
+**2つが重大である。**
+
+1. **`time.Time` を束縛すると、Go の `String()` 形式（`2026-03-31 12:34:56 +0000 UTC`）が入る。** これは RFC3339 でも ISO 8601 でもない。**`time.Parse(time.RFC3339, ...)` では読めない。**
+2. **同じ瞬間が UTC と +09:00 で別の文字列になる**（`12:34:56 +0000 UTC` と `21:34:56 +0900 JST`）。**タイムゾーンの名前も文字列に入る。**
+
+**5つの綴りが同じ1列に共存する。** しかも `ORDER BY` は文字列順なので、`2026-03-31 12:34:56 +0000 UTC` は `2026-03-31T12:34:56Z` より前にも後にもなる（`' '` < `'T'` なので前）。
+
+## 2. TEI の書き込み経路は正規化しない
+
+`internal/standardadapter` の `create`・`update` は、呼び手が渡した `values[attribute]` を**そのまま** SQL のパラメータへ渡す（`adapter.go` の 349・443 行）。**`time.Time` を `string` へ直す処理は無い。** `semantic` パッケージにも瞬間の正準綴りを返す関数は無い（`IsMomentType` はあるが、綴りを決める関数は無い）。
+
+**だから、呼び手が `time.Time` を渡すと、上表の第1・第2行が列に入る。**
+
+## 3. 実現ポリシーのコメントが実際より強く書いている
+
+`internal/database/providers/sqlite/realization_policy.go` の 32 行目はこう書いている:
+
+> `datetime-tz and date map to TEXT.` SQLite stores no timezone and no date type; **the reader converts the stored text** (see the PostgreSQL runner's calendar-day handling for the same day/moment distinction).
+
+**「読み手が保存されたテキストを変換する」と書いてあるが、瞬間を変換する読み手は無い。** 暦日の読み手（`semantic.ParseCalendarDate`）はあるが、瞬間の読み手は `kindOther` として素通りする（第 7 節で実測）。**コメントが実装より強い。**
+
+## 4. この記録が言うこと / 言わないこと
+
+**言う**
+- `time.Time` を SQLite の `TEXT` 列へ束縛すると、Go の `String()` 形式が入る（実測）。
+- 同じ瞬間がゾーンによって別の文字列になる（実測）。
+- TEI の書き込み経路（`standardadapter`）は値をそのまま渡し、正規化しない（コードを読んで確認）。
+- SQLite の実現ポリシーのコメントは「読み手が変換する」と書いているが、瞬間を変換する読み手は無い（コードを読んで確認）。
+
+**言わない（未確認）**
+- **TEI の製品経路が実際に `time.Time` を渡すか**は確かめていない。`values` は `map[string]any` なので、呼び手が文字列を渡すこともある。**製品のどの経路がどの型を渡すかは追えていない。**
+- **`standardadapter` を通した実書き込みを実DBで行ってはいない。** 上の表は `time.Time` を直接束縛した測定であり、`standardadapter` を通した測定ではない。
+- Oracle・MySQL での同じ測定はしていない。
+
+## 5. 後始末
+
+DB は `:memory:` のみ。残していない。作業用 worktree は削除した。
