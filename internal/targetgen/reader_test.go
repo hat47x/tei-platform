@@ -90,14 +90,24 @@ func TestTheShippedWorkspaceDeclaresAReaderForTheRules(t *testing.T) {
 }
 
 // The shipped Workspace declares two readers that fill the same Attributes.
-// A generation is refused rather than silently picking one: which rows an
-// application reads is a decision the caller has to make.
-func TestTwoReadersForTheSameRulesAreRefusedWithoutAChoice(t *testing.T) {
+// A generation that names no reader is not refused: it falls back to reading
+// one record through its input. Naming one settles which rows are read.
+func TestTwoReadersForTheSameRulesAreRefusedOnlyWhenAReaderIsNamed(t *testing.T) {
 	root := filepath.Join(repositoryRoot(t), "reference", "workspace")
 	if _, err := os.Stat(filepath.Join(root, "tei.workspace.yaml")); err != nil {
 		t.Skipf("the reference Workspace is unavailable: %v", err)
 	}
-	_, err := targetgen.ReaderForRules(root, []string{
+	// Naming a reader that is not declared is refused.
+	_, err := targetgen.ReaderByID(root, []string{
+		"sales.order_line.quantity_positive",
+		"sales.order_line.line_number_positive",
+	}, "sales_core/sales_core.order_line/find_by_order_from_day/sql/postgres-does-not-exist")
+	if err == nil {
+		t.Fatal("a reader that is not declared was accepted")
+	}
+	// The chooser reports the ambiguity when asked to choose without a name,
+	// which is what a caller who wants a reader must answer.
+	_, err = targetgen.ReaderForRules(root, []string{
 		"sales.order_line.quantity_positive",
 		"sales.order_line.line_number_positive",
 	})

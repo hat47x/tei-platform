@@ -59,6 +59,10 @@ type Options struct {
 	// without the caller having to read Git. A caller that already observed
 	// the checkout leaves this false and passes Options.Checkout instead.
 	ObserveCheckout bool
+	// ReaderID names the declared reader the application should read rows
+	// with. Without it a generation that finds exactly one fitting reader uses
+	// it, and one that finds several is refused rather than guessing.
+	ReaderID string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -100,6 +104,10 @@ type Application struct {
 	Rules []Rule
 	// Emitted is the goemit output the generated files came from.
 	Emitted goemit.Output
+	// Reader is the declared way this application reads real rows, when the
+	// caller named one or exactly one fits the selected Rules. A nil pointer
+	// means the application reads a record through its input instead.
+	Reader *Reader
 }
 
 // Resources are the Workspace facts a generation needs resolved before it can
@@ -372,6 +380,27 @@ func Generate(opts Options) (Application, error) {
 			}
 		}
 	}
+	// The reader is chosen before anything is emitted, so a generation that
+	// cannot read the values its Rules ask about is refused here rather than
+	// producing an application that answers "undecided" for every row.
+	var reader *Reader
+	if opts.ReaderID != "" {
+		// A caller that named a reader asked for one, so a reader that does
+		// not fit is refused rather than silently dropped.
+		selected, err := resources.ChooseNamedReader(chosen, opts.ReaderID)
+		if err != nil {
+			return Application{}, err
+		}
+		reader = &selected
+	} else if selected, err := resources.ChooseReader(chosen); err == nil {
+		// Exactly one declared reader fills these Rules, so the generation
+		// uses it: the caller asked for an application, and one reader is the
+		// only way to read the values its Rules need.
+		reader = &selected
+	}
+	// No reader, or more than one: the application reads a record through its
+	// input. Several fitting readers is a choice the caller has to make, not
+	// an error in a generation that never asked for one.
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
 		Root: opts.Root,
@@ -396,10 +425,20 @@ func Generate(opts Options) (Application, error) {
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	caller, err := callerSource(out, chosen)
+	caller, err := callerSource(out, chosen, reader)
 	if err != nil {
 		return Application{}, err
 	}
 	files = append(files, record.FileContent{Path: "app.go", Content: caller})
-	return Application{Files: files, Input: input, Rules: chosen, Emitted: out}, nil
+	if reader != nil {
+		// The reader is a second generated file, not part of app.go: it is
+		// the only file that talks to a database, so a reader of it can tell
+		// which code depends on a connection.
+		readerFile, err := readerSource(*reader, chosen)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Emitted: out, Reader: reader}, nil
 }

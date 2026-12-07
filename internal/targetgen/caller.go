@@ -21,7 +21,7 @@ import (
 //
 // The generated program takes no opinion on whether a Rule should hold; it
 // prints the Rule's answer.
-func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
+func callerSource(out goemit.Output, rules []Rule, reader *Reader) ([]byte, error) {
 	if len(out.Trace) == 0 {
 		return nil, fmt.Errorf("no traced Rule to call from the application")
 	}
@@ -47,13 +47,30 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("// It is the Workspace's Rules plus a caller: nothing here imports TEI.\n\n")
 	b.WriteString("package main\n\n")
 	b.WriteString("import (\n")
-	b.WriteString("\t\"encoding/json\"\n")
-	b.WriteString("\t\"fmt\"\n")
-	b.WriteString("\t\"math/big\"\n")
-	b.WriteString("\t\"net/http\"\n")
-	b.WriteString("\t\"os\"\n")
-	b.WriteString("\t\"sort\"\n")
-	b.WriteString(")\n\n")
+	if reader != nil {
+		// readMode opens the database with a context and a timeout, and it
+		// prints each row through the same evaluate the command line uses.
+		// These imports are emitted only when a reader exists: a program that
+		// reads a record does not use them, and an unused import is a compile
+		// error.
+		b.WriteString("\t\"context\"\n")
+		b.WriteString("\t\"encoding/json\"\n")
+		b.WriteString("\t\"fmt\"\n")
+		b.WriteString("\t\"math/big\"\n")
+		b.WriteString("\t\"net/http\"\n")
+		b.WriteString("\t\"os\"\n")
+		b.WriteString("\t\"sort\"\n")
+		b.WriteString("\t\"time\"\n")
+		b.WriteString(")\n\n")
+	} else {
+		b.WriteString("\t\"encoding/json\"\n")
+		b.WriteString("\t\"fmt\"\n")
+		b.WriteString("\t\"math/big\"\n")
+		b.WriteString("\t\"net/http\"\n")
+		b.WriteString("\t\"os\"\n")
+		b.WriteString("\t\"sort\"\n")
+		b.WriteString(")\n\n")
+	}
 	b.WriteString("// record is what the application knows about one row. An attribute the\n")
 	b.WriteString("// map does not hold was not fetched; a null value is held as null.\n")
 	b.WriteString("type record map[string]*string\n\n")
@@ -66,6 +83,23 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\tserve()\n")
 	b.WriteString("\t\treturn\n")
 	b.WriteString("\t}\n")
+	b.WriteString("\tif len(os.Args) < 2 {\n")
+	if reader != nil {
+		b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>, app -read <name=value>..., or app -serve\")\n")
+	} else {
+		b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>, or app -serve\")\n")
+	}
+	b.WriteString("\t\tos.Exit(2)\n")
+	b.WriteString("\t}\n")
+	if reader != nil {
+		// -read runs the Workspace's declared SQL and evaluates every Rule
+		// against each row it returns, so the application reads a real
+		// database instead of being handed a record.
+		b.WriteString("\tif os.Args[1] == \"-read\" {\n")
+		b.WriteString("\t\treadMode(os.Args[2:])\n")
+		b.WriteString("\t\treturn\n")
+		b.WriteString("\t}\n")
+	}
 	b.WriteString("\tif len(os.Args) != 2 {\n")
 	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>, or app -serve\")\n")
 	b.WriteString("\t\tos.Exit(2)\n")
@@ -90,6 +124,67 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\tfmt.Printf(\"%s:%s\\n\", rule, results[rule])\n")
 	b.WriteString("\t}\n")
 	b.WriteString("}\n\n")
+	if reader != nil {
+		// readMode is the command-line form of the declared reader: it reads
+		// real rows and prints each row's answers, one row per line.
+		b.WriteString("// readMode reads rows with the Workspace's declared SQL and prints each\n")
+		b.WriteString("// row's Rule answers. The inputs are name=value pairs; an input the\n")
+		b.WriteString("// declaration says may be absent is bound to SQL NULL when it is not given.\n")
+		b.WriteString("func readMode(pairs []string) {\n")
+		b.WriteString("\tvalues := map[string]*string{}\n")
+		b.WriteString("\tfor _, pair := range pairs {\n")
+		b.WriteString("\t\tkey, value, ok := cutAt(pair, '=')\n")
+		b.WriteString("\t\tif !ok {\n")
+		b.WriteString("\t\t\tfmt.Fprintln(os.Stderr, \"input is not name=value:\", pair)\n")
+		b.WriteString("\t\t\tos.Exit(2)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tvalues[key] = &value\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tnullable := map[string]bool{\n")
+		for _, input := range reader.Inputs {
+			if input.Nullable {
+				fmt.Fprintf(&b, "\t\t%s: true,\n", quote(input.Parameter))
+			}
+		}
+		b.WriteString("\t}\n")
+		b.WriteString("\tctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)\n")
+		b.WriteString("\tdefer cancel()\n")
+		b.WriteString("\tdb, err := openReader(ctx)\n")
+		b.WriteString("\tif err != nil {\n")
+		b.WriteString("\t\tfmt.Fprintln(os.Stderr, err)\n")
+		b.WriteString("\t\tos.Exit(1)\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tdefer db.Close()\n")
+		b.WriteString("\trows, err := readRows(ctx, db, values, nullable)\n")
+		b.WriteString("\tif err != nil {\n")
+		b.WriteString("\t\tfmt.Fprintln(os.Stderr, err)\n")
+		b.WriteString("\t\tos.Exit(1)\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tfor i, row := range rows {\n")
+		b.WriteString("\t\tresults := evaluate(recordOf(row))\n")
+		b.WriteString("\t\tid := make([]string, 0, len(results))\n")
+		b.WriteString("\t\tfor rule := range results {\n")
+		b.WriteString("\t\t\tid = append(id, rule)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tsort.Strings(id)\n")
+		b.WriteString("\t\tfor _, rule := range id {\n")
+		b.WriteString("\t\t\tfmt.Printf(\"%d\\t%s\\t%s\\n\", i+1, rule, results[rule])\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\tif len(rows) == 0 {\n")
+		b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"reader returned no rows\")\n")
+		b.WriteString("\t}\n")
+		b.WriteString("}\n\n")
+		b.WriteString("// cutAt splits text at the first sep.\n")
+		b.WriteString("func cutAt(text string, sep byte) (string, string, bool) {\n")
+		b.WriteString("\tfor i := 0; i < len(text); i++ {\n")
+		b.WriteString("\t\tif text[i] == sep {\n")
+		b.WriteString("\t\t\treturn text[:i], text[i+1:], true\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn text, \"\", false\n")
+		b.WriteString("}\n\n")
+	}
 	b.WriteString("// evaluate asks every generated Rule about the same record.\n")
 	b.WriteString("func evaluate(row record) map[string]string {\n")
 	b.WriteString("\tresults := make(map[string]string, ")
