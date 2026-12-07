@@ -212,6 +212,37 @@ func TestParseAnswersKeepsTheValueExactlyAsWritten(t *testing.T) {
 	}
 }
 
+// TestMatchUtteranceRefusesAPhraseThatNamesMoreThanOneOperation covers the
+// SH-04 negative case the reference workspace alone cannot produce: its
+// derived phrases are measured to be unique per operation, so the "more than
+// one operation" branch of matchUtterance has no real input. The branch is
+// still a promise the entry point makes to its caller, so the test pins it
+// with a hand-built index — the same words two operations publish must refuse
+// with BOTH operation IDs, and confirm nothing.
+func TestMatchUtteranceRefusesAPhraseThatNamesMoreThanOneOperation(t *testing.T) {
+	index := operations.DialogueIndex{
+		Channel: "voice",
+		Entries: []operations.DialogueIndexEntry{
+			{Operation: "roster.read.school.class", Kind: "read", Phrase: "school.class を表示", PhraseDerived: true},
+			{Operation: "roster.read.school.section", Kind: "read", Phrase: "school.class を表示", PhraseDerived: true},
+		},
+	}
+	_, err := matchUtterance(index, "school.class を表示")
+	if err == nil {
+		t.Fatal("a phrase naming two operations was accepted")
+	}
+	// The refusal names BOTH candidates so the caller can pick by ID, and it
+	// does not pick one for the caller.
+	for _, want := range []string{"roster.read.school.class", "roster.read.school.section"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the refusal does not name the candidate %s: %v", want, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "operation ID") {
+		t.Fatalf("the refusal does not say how to disambiguate: %v", err)
+	}
+}
+
 // TestReferenceDialogueUIReportsOnlyAfterCompletion fixes the last turn's
 // honesty: the words for a completed run are spoken only after every slot is
 // answered. Reporting before that would read as if the run had happened, when
