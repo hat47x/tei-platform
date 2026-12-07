@@ -68,6 +68,10 @@ type DevCheckReport struct {
 	// ErrorFindings is the number of error diagnostics, so a gate can branch on it
 	// without reading the diagnose document.
 	ErrorFindings int `json:"errorFindings"`
+	// WarningFindings is the number of warning diagnostics. It is stated separately
+	// because `clean` does not include it: a consumer reading only the flag must be
+	// able to see that findings existed.
+	WarningFindings int `json:"warningFindings"`
 	// BlockedObligations is the number of obligations the model states but cannot
 	// settle. A nonzero count is not a structural defect; it is a declaration that
 	// needs data.
@@ -156,6 +160,7 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 		NotCovered:       DevCheckNotCoveredValues(),
 		AuthorityLimits: []string{
 			"a-clean-run-does-not-mean-the-model-is-accepted",
+			"clean-means-nothing-blocks-a-merge-not-that-nothing-was-reported",
 			"the-row-check-runs-on-generated-candidates-so-its-uniqueness-verdict-is-vacuous",
 			"the-obligations-a-row-cannot-settle-are-not-judged-here",
 			"this-is-a-gate-a-team-runs-repeatedly-not-a-verdict",
@@ -165,6 +170,7 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// 1. validate
 	validation := ValidateModel(model)
 	out.ErrorFindings = validation.ErrorCount
+	out.WarningFindings = validation.WarningCount
 	detail := fmt.Sprintf("errorCount %d, warningCount %d",
 		validation.ErrorCount, validation.WarningCount)
 	ok := validation.OK
@@ -221,8 +227,13 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	})
 
 	// The cycle is clean when validation found no error and no candidate violated a
-	// key. A blocked obligation is a declaration that needs data, not a defect, so it
-	// does not clear the flag; it is counted separately for a gate that wants it.
+	// key. A blocked obligation is a declaration that needs data, not a defect, and a
+	// warning is a finding rather than an error, so neither clears the flag. Both are
+	// counted separately — WarningFindings and BlockedObligations — so a consumer
+	// reading only `clean` can still see that they were found.
+	//
+	// What `clean` therefore means: nothing here blocks a merge. What it does not
+	// mean: nothing was reported.
 	out.Clean = validation.ErrorCount == 0 && rows.Violated == 0
 
 	// A vacuous step cannot make the run clean-by-row-evidence. Say so in the limits

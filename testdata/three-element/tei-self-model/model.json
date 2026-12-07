@@ -3058,7 +3058,7 @@
     {
       "id": "devCheckReport",
       "name": "Dev check report",
-      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, Steps, ErrorFindings, BlockedObligations, RowViolations, Clean, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key; it does not mean the model is accepted.",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, Clean, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key; it does not mean nothing was reported, and WarningFindings and BlockedObligations state what Clean leaves out. It does not mean the model is accepted.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -3089,6 +3089,11 @@
         {
           "id": "errorFindings",
           "name": "Error findings",
+          "type": "number"
+        },
+        {
+          "id": "warningFindings",
+          "name": "Warning findings",
           "type": "number"
         },
         {
