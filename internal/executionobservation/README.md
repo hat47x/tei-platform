@@ -24,7 +24,7 @@ run, found := observation.Lookup(runKey)
 | `planRevision` | その試行が動いた宣言の版。記録していない呼出し元では空 |
 | `sourceRevision` | その試行が読んだSource Indexの版。記録していない呼出し元では空 |
 | `history` | そのキーの全行（試行・状態・段階数）を**ファイル順**に並べたもの |
-| `stepResults` | 各操作が**最新の試行で答えたこと**。`outcome`はrunnerの三値（`resolved`・`blocked`・`failed`）で、**レコードの状態語彙とは別**である。`detail`はrunnerが答えについて述べたこと。`steps`にあって`stepResults`にない操作は、この項目が存在する前に記録されたものであり、「未記録」であって成功ではない |
+| `stepResults` | 各操作が**最新の試行で答えたこと**。`outcome`はrunnerの三値（`resolved`・`blocked`・`failed`）で、**レコードの状態語彙とは別**である。`detail`はrunnerが答えについて述べたこと。`reads`はstepが読んだ宣言済み入力と、読んだときの値（`unread`は「読んでいない」であり、空として読んだこととは別）。`steps`にあって`stepResults`にない操作は、この項目が存在する前に記録されたものであり、「未記録」であって成功ではない |
 
 `stepResults`の`outcome`を知らない値で返すjournalは、読み取りが**失敗**します。推測した結果を返しません。
 
