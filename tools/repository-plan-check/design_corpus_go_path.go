@@ -66,9 +66,11 @@ func designCorpusGoPathProblems(root string) ([]string, error) {
 				if !isGoSourceCitation(span) {
 					continue
 				}
-				candidate := filepath.Join(root, filepath.FromSlash(span))
-				if _, err := os.Stat(candidate); err != nil {
-					problems = append(problems, fmt.Sprintf("%s: `%s` は実在しない Go ソースパス", rel, span))
+				for _, expanded := range braceExpansions(span) {
+					candidate := filepath.Join(root, filepath.FromSlash(expanded))
+					if _, err := os.Stat(candidate); err != nil {
+						problems = append(problems, fmt.Sprintf("%s: `%s` は実在しない Go ソースパス", rel, expanded))
+					}
 				}
 			}
 		}
@@ -85,6 +87,10 @@ func designCorpusGoPathProblems(root string) ([]string, error) {
 // `internal/database/sqlgen/<dialect>/<dialect>.go` to describe a family. Those
 // are skipped, because a check that reports a pattern for not being a path
 // reports the same wrong thing every run and teaches its readers to ignore it.
+//
+// Brace expansion is expanded instead of skipped. The documents write
+// `internal/hook/{reach,sequence,run}.go` to name three real files at once; each
+// expanded path is checked, so a stale name inside a brace still fails.
 func isGoSourceCitation(span string) bool {
 	if !strings.HasSuffix(span, ".go") {
 		return false
@@ -98,4 +104,28 @@ func isGoSourceCitation(span string) bool {
 		}
 	}
 	return false
+}
+
+// braceExpansions expands one brace group in a code span, so
+// `a/{b,c}.go` becomes `a/b.go` and `a/c.go`. A span with no brace returns
+// itself. Only the first group is expanded, which covers how the documents use
+// them.
+func braceExpansions(span string) []string {
+	open := strings.Index(span, "{")
+	if open < 0 {
+		return []string{span}
+	}
+	closeRel := strings.Index(span[open:], "}")
+	if closeRel < 0 {
+		return []string{span}
+	}
+	closeAbs := open + closeRel
+	body := span[open+1 : closeAbs]
+	parts := strings.Split(body, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		expanded := span[:open] + strings.TrimSpace(part) + span[closeAbs+1:]
+		out = append(out, braceExpansions(expanded)...)
+	}
+	return out
 }
