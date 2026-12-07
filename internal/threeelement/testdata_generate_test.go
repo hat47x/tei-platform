@@ -645,3 +645,75 @@ func TestGeneratorDoesNotReportExhaustionWhenRowsFit(t *testing.T) {
 		t.Fatalf("two distinct booleans collided: %+v", report.Findings)
 	}
 }
+
+// Two key attributes of the same small type must not move in lockstep. Before this was
+// fixed, every boolean rendered row%2, so a key of two booleans only ever produced
+// (true,true) and (false,false) — two of the four tuples its types allow. A generator
+// that cannot reach a key's own declared tuple space produces a set that violates the
+// uniqueness obligation it exists to exercise, which is the opposite of useful.
+func TestGeneratorReachesTheTupleSpaceOfASameTypedCompositeKey(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "pair", Name: "Pair", CompositeKey: []string{"x", "y"},
+		Attributes: []DataAttribute{
+			{ID: "x", Name: "X", Type: "boolean", Key: true},
+			{ID: "y", Name: "Y", Type: "boolean", Key: true},
+		},
+	}}
+
+	// Four rows is exactly the number of distinct (boolean, boolean) tuples.
+	dataset, err := GenerateTestData(model, 4)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	tuples := map[string]bool{}
+	for _, row := range dataset.Rows {
+		tuple := ""
+		for _, value := range row.Values {
+			tuple += value.Attribute + "=" + value.Value + "\x00"
+		}
+		tuples[tuple] = true
+	}
+	if len(tuples) != 4 {
+		t.Fatalf("%d distinct tuple(s) over four rows, want 4: the two booleans are still "+
+			"moving in lockstep, so the key space cannot be reached", len(tuples))
+	}
+
+	// And the row check agrees: four rows over a four-tuple key is unique.
+	report := CheckRows(model, dataset)
+	if report.Violated != 0 {
+		t.Fatalf("four rows over a four-tuple key violated uniqueness: %+v", report.Findings)
+	}
+
+	// Five rows must collide, because there are only four tuples. This shows the check
+	// is not simply passing because it stopped looking.
+	five, err := GenerateTestData(model, 5)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if report := CheckRows(model, five); report.Violated == 0 {
+		t.Fatalf("five rows over a four-tuple key did not collide")
+	}
+}
+
+// A single boolean key keeps its original alternation, so the stride fix does not
+// change the values a lone boolean produces.
+func TestGeneratorSingleBooleanKeepsAlternation(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "flag", Name: "Flag", CompositeKey: []string{"ok"},
+		Attributes: []DataAttribute{{ID: "ok", Name: "Ok", Type: "boolean", Key: true}},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Rows) != 2 {
+		t.Fatalf("%d row(s), want 2", len(dataset.Rows))
+	}
+	first := dataset.Rows[0].Values[0].Value
+	second := dataset.Rows[1].Values[0].Value
+	if first == second {
+		t.Fatalf("two rows of a single boolean key carry the same value %q", first)
+	}
+}

@@ -194,7 +194,7 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 				value := GeneratedValue{
 					Attribute: attribute.ID,
 					Type:      attribute.Type,
-					Value:     generatedValueFor(id, attribute, row),
+					Value:     generatedValueForStrided(id, attribute, row, sameTypeIndex(element.Attributes, attribute.ID)),
 					Distinct:  isDistinctAt(attribute, row, keys),
 					Saturated: isSaturatedAt(attribute, row),
 				}
@@ -353,4 +353,53 @@ func TestDataNotCoveredValues() []string {
 		TestDataNotCoveredCrossField,
 		TestDataNotCoveredRuntime,
 	}
+}
+
+// sameTypeIndex returns how many attributes of the same declared type appear before
+// this one. It is the stride a value needs so that two attributes of one type vary
+// independently: without it, every boolean renders the same row%2 and a key of two
+// booleans can never reach its four possible tuples.
+func sameTypeIndex(attributes []DataAttribute, id string) int {
+	index := 0
+	seen := false
+	for _, attribute := range attributes {
+		if attribute.ID == id {
+			seen = true
+			break
+		}
+		if attribute.Type != "" {
+			// Only count attributes that actually render a value.
+			index++
+		}
+	}
+	_ = seen
+	return index
+}
+
+// generatedValueForStrided renders one candidate value from the declared type, with a
+// per-attribute stride so two attributes of the same type do not move in lockstep.
+//
+// A boolean at stride 0 alternates every row; at stride 1 it alternates every two rows,
+// so a pair reaches (true,true), (true,false), (false,true), (false,false) before
+// repeating instead of only two of the four.
+func generatedValueForStrided(dataID string, attribute DataAttribute, row, stride int) string {
+	if attribute.Type == "" {
+		return ""
+	}
+	if attribute.Type == "boolean" {
+		if stride <= 0 {
+			if row%2 == 0 {
+				return "true"
+			}
+			return "false"
+		}
+		// Cycle length 2*(stride+1) with an equal run of each value, so siblings at
+		// different strides separate.
+		period := 2 * (stride + 1)
+		if row%period < period/2 {
+			return "false"
+		}
+		return "true"
+	}
+	return generatedValueFor(dataID, attribute, row)
 }
