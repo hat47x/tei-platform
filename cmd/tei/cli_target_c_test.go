@@ -131,3 +131,39 @@ func TestTargetCommandCBuildIsNotOffered(t *testing.T) {
 		t.Fatalf("-target c with -build did not run the C path (code %d):\n%s", code, stdout.String())
 	}
 }
+
+// TestTargetCommandCCarriesTheManifestLimitIntoTheHeader pins the CLI end of
+// the limits path. The units have their own tests — PrepareC's limits, and
+// GenerateC's (TestGenerateCCarriesTheManifestLimitIntoTheBundle) — but a
+// command that assembled its own generation options instead of handing the
+// Workspace root to GenerateC could drop the declared limit while both of
+// those still passed, and the author who wrote `overlapMaxRows: 16` would
+// receive a bundle built for the default bound.
+func TestTargetCommandCCarriesTheManifestLimitIntoTheHeader(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "overlap")
+	workspaceDir := filepath.Join(root, "workspace")
+	if err := os.CopyFS(workspaceDir, os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(root, "generation")
+
+	var stdout strings.Builder
+	code, err := runTargetCommand([]string{
+		"-workspace", workspaceDir, "-out", outDir, "-target", "c",
+	}, &stdout)
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, stdout.String())
+	}
+	if code != 0 {
+		t.Fatalf("exit code %d\n%s", code, stdout.String())
+	}
+
+	header, err := os.ReadFile(filepath.Join(outDir, "tei_rules.h"))
+	if err != nil {
+		t.Fatalf("the published generation has no header: %v", err)
+	}
+	if !strings.Contains(string(header), "#define TEI_OVERLAP_MAX_ROWS 16") {
+		t.Fatalf("the CLI did not carry the manifest's row limit into the header:\n%s", header)
+	}
+}
