@@ -155,7 +155,7 @@ func isResultEnvelopeCommand(command string) bool {
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
 		"rea-evidence", "recipes", "adoption-plan", "graph",
-		"settings-sheets", "messages", "target", "migration-apply":
+		"settings-sheets", "messages", "target", "target-readers", "migration-apply":
 		return true
 	}
 	return false
