@@ -143,6 +143,8 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 - **claim（`accepted-claimed`）は申告であって検証された事実ではない。** この台帳は権限を解決しない（#4558が決定記録について unresolved としているのと同じ境界）。読み手は claim を**主張として**読む。
 - 台帳はauthorityではない:消しても受理状態もSourceも変わらない。
 
+**2026-12-07（追補2）: 書き込みの出口も実装した。** `reference-shared-acceptance record-proposal -workspace DIR -merge-proposal FILE [-proposal-claim proposed|accepted-claimed] [-proposal-actor NAME] [-proposal-note TEXT]` が提案1件を台帳へ記録する（CLI封筒と素のMergeResultの両方を読む。版の無い提案は終了コード1で拒否）。これで台帳の読み書きがCLIから閉じる。
+
 **2026-12-07（追補）: 読み出しの出口を実装した。** `reference-shared-acceptance proposals -workspace DIR` が台帳を列挙する（改竄した記録は終了コード1で拒否）。記録した提案は `revisions` を持つので、読み手は `threeelement.QualifyMergeProposal` にそのまま渡して「どの三文書の上に立つ提案か」を問える（`tools/sharedacceptance/proposals_cli_test.go` が固定する）。
 
 ## 5. まだ無いもの（状態）
