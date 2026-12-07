@@ -1556,6 +1556,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **`merge-currentness`**（6件）: `currentness-compares-versions-not-meaning`・`a-current-proposal-is-not-owner-accepted-meaning`・`a-stale-proposal-must-be-merged-again-not-patched`・`equal-fingerprints-are-equal-structural-content-not-equal-meaning`・`currentness-does-not-detect-a-writer-that-recorded-no-version`・`currentness-is-read-only-and-writes-no-source`
 - **`review-resolve`**（6件）: `resolution-applies-unanimous-reviews-only`・`a-resolved-model-is-a-proposal-not-a-source-write`・`resolution-does-not-accept-owner-meaning`・`an-ambiguous-declaration-is-not-applied`・`an-unresolved-identity-is-absent-from-the-resolved-model`・`resolution-is-read-only-and-writes-no-source`
 
+> **`authorityLimits`を返さない投影が4つある**（`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`）。これらは`okScope: projection-produced-only`（`crud-cell`は`model-snapshot-cell-inspected-only`）を持つが、**`authorityLimits`も`notCovered`も持たない**。限界は Go の型コメントに書かれている（例: `CRUDSnapshotProjection` は「not a Source locator or an authorization to edit」）が、**JSON の応答には現れない**ので、応答だけを読む Consumer はそれを見られない。**この4つを「限界が無い」と読んではならない** — 応答が何を言わないかは型コメントと本節が正本である。`TestProjectionsWithoutAuthorityLimitsMatchTheRuntime` がこの分割を固定する（投影が黙って`authorityLimits`を出し始める／止めると落ちる）。
+
 > **値を足す・変えるときは、この一覧と検査を同時に更新する。** 散文の文字列は
 > Consumer がそのまま表示し得るので、**「何を言わないか」を実装より弱く書くと、
 > 利用者は根拠の無い結論を導く**。
