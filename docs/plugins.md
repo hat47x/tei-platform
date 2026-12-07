@@ -549,6 +549,19 @@ plugin tei.runtime.needs v1.0.0 {
 ```
 
 **2つの形がモデルで別の欄に保たれます**（**`RequiresCapabilities` と `Requires`**）。**`requires plugin <id> ^<major>` は実装を1つ名指し、`requires capability <kind> <id>` は**必要**を名指し、どの実装が満たすかは Resolver が決めます。** **`optional` は「その必要性なしで動かせる」ことを示し、満たされない `optional` はエラーになりません。**
+**私は `optional` の意味を対照実験で確かめました。** **`examples/first-plugin` を複製し、誰も提供しない能力を要求するプラグインを足して、`optional` の有無だけを変えて走らせました。**
+
+| 宣言 | `plugin-resolve` の結果 |
+| --- | --- |
+| `requires capability optional editor-intelligence editor.absent` | **`ok: true`（exit 0）。** |
+| `requires capability editor-intelligence editor.absent` | **`PLUGIN_RESOLVE_FAILED`（exit 1）。** `plugin tei.runtime.optional_needs requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
+
+**つまり `optional` は、満たされない要求を**成功のまま通す**のではなく、**その要求を拒否の対象から外します。** **`optional` を外すと同じ宣言が解決を止めます。**
+**`validate` も `optional` ありで `ok` でした。**
+
+**そして満たされない `optional` は、要求が消えるわけではありません。** **私の実測では `plugin-resolve` は2プラグインを解決し、要求した能力を提供するプラグインはその中に居ませんでした。** **つまり「無くても動く」であって「満たされた」ではありません。**
+
+
 
 **従って `coupling.notEstablished[]` の `capability-requirement-declaration` は、「宣言の構文が無い」ことを意味しません。** **私はこの語が何を指すかを`internal/plugin/dependency_coupling.go:70` で確認しましたが、**その語の意図（結合の投影が扱わないこと、か、宣言が未実装なのか）は、私には確定できていません。**
 **この行の以前の記述（「能力依存は未実装」）は、少なくとも**宣言の構文**については誤りでした。私はそれを訂正します。**
