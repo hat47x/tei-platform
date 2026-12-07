@@ -3076,7 +3076,7 @@
     {
       "id": "devCheckReport",
       "name": "Dev check report",
-      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, UndeclaredAttributes, TypeMismatches, NullsInNonNullable, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and the row check named no row defect: a key violation, a type mismatch, an undeclared attribute cell, or a null in a non-nullable column. All four are one class, so all four clear the flag. MergeBlocking means merging would land a model that does not hold together — a blocked obligation or a structural error — because the gate branches on this field alone. A row defect alone is a problem with the data that was judged, not with the model, so it does not set MergeBlocking.",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, UndeclaredAttributes, UndeclaredData, TypeMismatches, NullsInNonNullable, Clean, MergeBlocking, NotCovered and AuthorityLimits. Clean means validation found no error and the row check named no row defect: a key violation, a type mismatch, an undeclared attribute cell, a row for an undeclared Data element, or a null in a non-nullable column. All five are one class, so all clear the flag. MergeBlocking means merging would land a model that does not hold together — a blocked obligation or a structural error — because the gate branches on this field alone. A row defect alone is a problem with the data that was judged, not with the model.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -3132,6 +3132,11 @@
         {
           "id": "undeclaredAttributes",
           "name": "Undeclared attributes",
+          "type": "number"
+        },
+        {
+          "id": "undeclaredData",
+          "name": "Undeclared data",
           "type": "number"
         },
         {

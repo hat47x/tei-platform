@@ -1168,3 +1168,87 @@ func TestDevCheckAnErrorAndABlockedObligationAreBothMergeBlocking(t *testing.T) 
 		t.Fatalf("a model with an error and/or a blocked obligation is not merge-blocking")
 	}
 }
+
+// `undeclaredData` is the same kind of mismatch as `undeclaredAttributes`, one level up:
+// rows for a Data element the model does not declare. It reached check-rows but never this
+// report, so a supplied set whose ONLY problem was such a row came back `clean: true` with
+// nothing naming it — the earlier fix covered attributes and stopped there.
+func TestDevCheckCarriesUndeclaredDataIntoItsReport(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			// A valid row for the declared element.
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customerId", Value: "c-1"}}},
+			// A row for an element the model does not declare: the only defect.
+			{DataID: "ghost", Index: 0, Values: []GeneratedValue{
+				{Attribute: "x", Value: "1"}}},
+		},
+	}
+
+	report, err := RunDevCheckOnRows(model, 1, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.UndeclaredData == 0 {
+		t.Fatalf("the undeclared Data element does not reach the report, so a set whose " +
+			"only defect is that row would read clean")
+	}
+	if report.RowViolations != 0 {
+		t.Fatalf("the fixture produced a key violation, so the undeclared-Data case is masked")
+	}
+	if report.Clean {
+		t.Fatalf("a set carrying rows for an undeclared Data element is clean")
+	}
+	// The step line has to name it, or the count and the line disagree.
+	var detail string
+	for _, step := range report.Steps {
+		if step.Step == DevCheckStepCheckRows {
+			detail = step.Detail
+		}
+	}
+	if !containsStr(detail, "undeclared Data element") {
+		t.Fatalf("the check-rows line does not name the undeclared Data element: %q", detail)
+	}
+	// And the gate stance covers this class too.
+	gated := false
+	for _, limit := range report.AuthorityLimits {
+		if containsStr(limit, "gate-refuses-a-blocked-obligation-not-a-row-finding") {
+			gated = true
+		}
+	}
+	if !gated {
+		t.Fatalf("the report does not state the gate's stance on this row finding: %v",
+			report.AuthorityLimits)
+	}
+}
+
+// A set whose rows all name declared elements reports zero and stays clean.
+func TestDevCheckReportsNoUndeclaredDataForASoundSet(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report, err := RunDevCheckOnRows(model, 2, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.UndeclaredData != 0 {
+		t.Fatalf("a sound set reports undeclared Data: %d", report.UndeclaredData)
+	}
+	if !report.Clean {
+		t.Fatalf("a sound set is not clean")
+	}
+}
