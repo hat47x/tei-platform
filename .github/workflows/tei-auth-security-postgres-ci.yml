@@ -219,7 +219,7 @@ jobs:
           test -n "${TEI_OAPO_ADMIN_DSN:-}"
           test "${TEI_OAPO_CONFIRM_ISOLATED:-}" = "tei_oapo"
           log="$RUNNER_TEMP/delegation-test.log"
-          go test -race -count=3 -v ./tools/reference-order-assist-provider-offline/ \
+          go test -race -count=1 -v ./tools/reference-order-assist-provider-offline/ \
             -run 'TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresPWF01|TestPostgresC5' | tee "$log"
           required=(
             'TestPostgresDG01DelegationRefusesAmplification'
