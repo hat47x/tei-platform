@@ -432,8 +432,10 @@ jobs:
             ./internal/command/lifecyclepg | tee -a "$log"
           # The validation-read suite decides row-scoped rules over the rows a
           # database returned. The existential half (the witness statement) was
-          # only in synthetic tests; both databases now answer it.
-          go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$' \
+          # only in synthetic tests; both databases now answer it. D1 is the
+          # cross-DB half: the same requirement read on SQLite and here, with
+          # the answers compared.
+          go test -count=1 -v -timeout 10m -run '^TestAnExistentialRowRuleIsDecidedFromRowsUnderPartialRead$|^TestAnExistentialRowRuleIsDecidedFromPostgreSQLRowsUnderPartialRead$|^TestD1TheSameRequirementAnswersTheSameOnPostgreSQL$' \
             ./internal/driver/validationread | tee -a "$log"
           go test -count=1 -v -timeout 10m -run 'TestStandardCRUDUpdateAgainstIsolatedPostgres' \
             ./internal/driver | tee -a "$log"
