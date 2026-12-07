@@ -7,15 +7,15 @@ import (
 )
 
 // knownStaleDesignCitations is the number of Go source citations the design
-// corpus carried when this check was added.
+// corpus carried when this check was added, after brace groups are expanded.
 //
 // The corpus already carried them: files were renamed and deleted while the
-// documents kept naming the old paths. Fixing 31 citations across a dozen design
+// documents kept naming the old paths. Fixing 28 citations across a dozen design
 // documents is its own change, and a check that arrives red is a check that gets
 // disabled. This number ratchets: it may fall as citations are fixed, and it may
 // not rise. A new citation of a file that does not exist fails the build, which
 // is the behaviour that keeps this class from growing again.
-const knownStaleDesignCitations = 31
+const knownStaleDesignCitations = 28
 
 // The design corpus must not cite more Go source files that do not exist than it
 // already did.
@@ -98,6 +98,40 @@ func TestDesignCorpusGoPathCheckIgnoresProse(t *testing.T) {
 	}
 	if len(problems) != 0 {
 		t.Fatalf("problems=%v, want none: these are prose, not citations", problems)
+	}
+}
+
+// A brace group names several real files at once. Each expansion is checked,
+// so a stale name inside a brace still fails while the group itself does not
+// become a false positive.
+func TestDesignCorpusGoPathCheckExpandsBraceGroups(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "plan", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"run.go", "sequence.go"} {
+		path := filepath.Join(root, "internal", "hook", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("package hook\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// `reach` does not exist; `run` and `sequence` do.
+	doc := "the files are `internal/hook/{reach,sequence,run}.go`\n"
+	if err := os.WriteFile(filepath.Join(root, "plan", "design", "BRACE.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problems, err := designCorpusGoPathProblems(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 {
+		t.Fatalf("problems=%v, want exactly the missing expansion", problems)
+	}
+	if !containsString(problems[0], "internal/hook/reach.go") {
+		t.Fatalf("problem=%q, want the missing expansion named", problems[0])
 	}
 }
 
