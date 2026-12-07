@@ -20,7 +20,7 @@ import (
 //	reference/workspace              4
 //	reference/standard-crud/workspace 1
 //
-// The other 17 workspaces agree everywhere. Every one of the 28 is
+// The other 18 workspaces agree everywhere. Every one of the 28 is
 // `declared-convention` — never `exact` — and there are only two kinds:
 // int64->varchar (22, an identifier kept in an integer column) and
 // varchar->text (6, text kept in a length-bounded column).
