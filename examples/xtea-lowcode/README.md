@@ -1,4 +1,4 @@
-﻿# X-TEAローコード知見の受容例
+# X-TEAローコード知見の受容例
 
 X-TEAのローコード知見から受容した表現を、小さな作業領域で確認するための例です。設計は[受容アーキテクチャ](../../plan/design/XTEA_LOWCODE_RECEPTION_ARCHITECTURE_2026-11.md)、知識の出典は[知識目録](../../plan/research/XTEA_LOWCODE_KNOWLEDGE_INVENTORY_2026-11.md)、受容条件は[受容要件](../../requirements/XTEA_LOWCODE_RECEPTION_REQUIREMENTS_2026-11.md)を参照してください。
 
@@ -15,6 +15,14 @@ X-TEAのローコード知見から受容した表現を、小さな作業領域
 
 ```bash
 go run ./cmd/tei validate -workspace examples/xtea-lowcode
+
+# 上の一覧に `hook` とある宣言を、イベントとして読む。
+# `order_entry.order_record` の `before-update` が、何を運ぶか（`produces`）・
+# どの能力を介すか（`uses`）・何を読み決めるか（`reads`）を返す。
+# channel・宛先・本文形式・配信確認は `not-derived` である。
+go run ./cmd/tei event-envelope \
+  -workspace examples/xtea-lowcode \
+  -application order_entry
 
 go run ./cmd/tei view \
   -workspace examples/xtea-lowcode \
