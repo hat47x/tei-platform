@@ -64,6 +64,14 @@ func run(root, out, pkg, manifest string) error {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
 			continue
 		}
+		// Hand-written tests live beside the generated code. The generator only
+		// owns the files it writes, so a `_test.go` is never stale output: it is
+		// the evidence that the generated code judges the rule (#4032's
+		// "every code is mentioned by a test"). Removing it would make the next
+		// `go generate` delete someone's test.
+		if strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
 		if _, kept := files[entry.Name()]; !kept {
 			if err := os.Remove(filepath.Join(out, entry.Name())); err != nil {
 				return err
