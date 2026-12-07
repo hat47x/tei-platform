@@ -20,6 +20,13 @@ import (
 )
 
 func runDBIntrospect(ctx context.Context, providerName string, dsn string, out io.Writer, convertToSemantic, renderAsSource bool) error {
+	return runDBIntrospectAs(ctx, providerName, dsn, out, "", convertToSemantic, renderAsSource)
+}
+
+// runDBIntrospectAs observes a database, stamping the snapshot with the
+// Database definition the caller named. An unnamed observation keeps the
+// provider stamp.
+func runDBIntrospectAs(ctx context.Context, providerName, dsn string, out io.Writer, databaseDefinition string, convertToSemantic, renderAsSource bool) error {
 	pid := environment.DatabaseProvider(strings.ToLower(strings.TrimSpace(providerName)))
 	if !pid.Known() || pid == environment.ProviderGeneric {
 		return fmt.Errorf("unsupported database provider %q", pid)
@@ -30,15 +37,22 @@ func runDBIntrospect(ctx context.Context, providerName string, dsn string, out i
 
 	switch pid {
 	case environment.ProviderPostgres:
-		snap, err = introspectPostgres(ctx, dsn)
+		snap, err = introspectPostgresAs(ctx, dsn, databaseDefinition)
 	case environment.ProviderSQLite:
 		snap, err = introspectSQLite(ctx, dsn)
 	default:
 		return fmt.Errorf("introspection is not implemented for provider %q", pid)
 	}
-
 	if err != nil {
 		return err
+	}
+	// The snapshot names the Database definition when the caller named one:
+	// plan-migration compares the snapshot's Database with the definition it
+	// plans for, so an observation meant to feed a plan must name it. A
+	// provider whose introspection stamped something else is corrected here
+	// rather than in each provider.
+	if databaseDefinition != "" {
+		snap.Database = core.MustCanonicalID(databaseDefinition)
 	}
 
 	return writeDBIntrospectResult(out, snap, schematosemantic.DefaultOptions(), convertToSemantic, renderAsSource)
@@ -114,6 +128,17 @@ func writeDBIntrospectResult(
 }
 
 func introspectPostgres(ctx context.Context, dsn string) (physical.SchemaSnapshot, error) {
+	return introspectPostgresAs(ctx, dsn, "")
+}
+
+// introspectPostgresAs observes a PostgreSQL database, stamping the snapshot
+// with the Database definition the caller says it belongs to.
+//
+// Without a definition the snapshot is stamped with the provider name, which
+// is what an ad-hoc introspection of an unnamed database can honestly say.
+// plan-migration compares the snapshot's Database with the definition it
+// plans for, so an observation meant to feed a plan must name that definition.
+func introspectPostgresAs(ctx context.Context, dsn, databaseDefinition string) (physical.SchemaSnapshot, error) {
 	if strings.TrimSpace(dsn) == "" {
 		return physical.SchemaSnapshot{}, errors.New("postgres DSN is required")
 	}
@@ -123,13 +148,24 @@ func introspectPostgres(ctx context.Context, dsn string) (physical.SchemaSnapsho
 	}
 	defer conn.Close()
 
+	definition := databaseDefinition
+	if definition == "" {
+		definition = string(environment.ProviderPostgres)
+	}
 	instance := environment.DatabaseInstance{
-		ID:         core.MustCanonicalID(string(environment.ProviderPostgres)),
-		Definition: core.MustCanonicalID(string(environment.ProviderPostgres)),
+		ID:         core.MustCanonicalID(definition),
+		Definition: core.MustCanonicalID(definition),
 		Provider:   environment.ProviderPostgres,
 	}
 	p := postgres.Provider{Catalog: postgres.SQLCatalogReader{DB: conn}}
-	return provider.Introspect(ctx, p, instance)
+	snapshot, err := provider.Introspect(ctx, p, instance)
+	if err != nil {
+		return snapshot, err
+	}
+	// The snapshot names the Database definition, not the instance: the
+	// definition is what the plan is made for, and a plan compares them.
+	snapshot.Database = core.MustCanonicalID(definition)
+	return snapshot, nil
 }
 
 func introspectSQLite(ctx context.Context, dsn string) (physical.SchemaSnapshot, error) {
@@ -149,4 +185,28 @@ func introspectSQLite(ctx context.Context, dsn string) (physical.SchemaSnapshot,
 	}
 	p := sqlite.Provider{Catalog: sqlite.SQLCatalogReader{DB: conn}}
 	return provider.Introspect(ctx, p, instance)
+}
+
+// runDBIntrospectTo writes the observed schema where a caller named, or to out
+// when it named none. The path exists so the bytes handed to plan-migration
+// are the ones this command wrote: a shell that redirects the output decides
+// the encoding, and PowerShell's ">" writes UTF-16LE on Windows.
+func runDBIntrospectTo(ctx context.Context, providerName, dsn, outPath, databaseDefinition string, convertToSemantic, renderAsSource bool) error {
+	if outPath == "" {
+		return runDBIntrospectAs(ctx, providerName, dsn, os.Stdout, databaseDefinition, convertToSemantic, renderAsSource)
+	}
+	// The file is written whole and closed before any success is reported, so
+	// a reader never sees a partial snapshot.
+	file, err := os.Create(outPath)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", outPath, err)
+	}
+	if err := runDBIntrospectAs(ctx, providerName, dsn, file, databaseDefinition, convertToSemantic, renderAsSource); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", outPath, err)
+	}
+	return nil
 }
