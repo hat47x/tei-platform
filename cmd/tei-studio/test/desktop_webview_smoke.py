@@ -30,6 +30,19 @@ VERSION_RE = re.compile(r"(\d+\.\d+\.\d+\.\d+)")
 APP_IMAGE = "tei-studio-desktop-webview-smoke.exe"
 
 
+def expected_workbench_digests(environ):
+    """Ordinary smoke has no pins; generated smoke requires both valid pins."""
+    bundle = environ.get("TEI_GENERATED_WORKBENCH_BUNDLE_SHA256")
+    css = environ.get("TEI_GENERATED_WORKBENCH_CSS_SHA256")
+    if bundle is None and css is None:
+        return None, None
+    if not re.fullmatch(r"[0-9a-f]{64}", bundle or ""):
+        raise RuntimeError("Missing or invalid Workbench bundle SHA-256")
+    if not re.fullmatch(r"[0-9a-f]{64}", css or ""):
+        raise RuntimeError("Missing or invalid Workbench CSS SHA-256")
+    return bundle, css
+
+
 def asset_response_matches(response, pathname, expected_digest):
     """Check the observed resource identity and content, failing closed."""
     return (
@@ -677,15 +690,8 @@ return {
         # Wails Desktop smoke retains its existing behavior and requirements.
         # Match the actual same-origin resource served inside the native WebView2
         # to the bytes pinned before the generated Desktop binary was built.
-        expected_bundle_digest = os.environ.get("TEI_GENERATED_WORKBENCH_BUNDLE_SHA256")
-        expected_css_digest = os.environ.get("TEI_GENERATED_WORKBENCH_CSS_SHA256")
-        if expected_css_digest and not expected_bundle_digest:
-            raise RuntimeError("CSS digest requires generated bundle digest")
+        expected_bundle_digest, expected_css_digest = expected_workbench_digests(os.environ)
         if expected_bundle_digest:
-            if not re.fullmatch(r"[0-9a-f]{64}", expected_css_digest or ""):
-                raise RuntimeError("Missing or invalid Workbench CSS SHA-256")
-            if not re.fullmatch(r"[0-9a-f]{64}", expected_bundle_digest):
-                raise RuntimeError("The generated Workbench bundle digest is not a lowercase SHA-256")
             bundle_probe_script = """
 const done = arguments[arguments.length - 1];
 (async () => {

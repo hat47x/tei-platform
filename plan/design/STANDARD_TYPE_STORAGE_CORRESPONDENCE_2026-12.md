@@ -422,7 +422,13 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 - 上の表の該当行（PostgreSQL の `decimal`、Oracle の `decimal`・`boolean`・`json`、SQLite の `decimal`・`boolean`）を固定する。
 - **PostgreSQL は 8 種すべてを別の物理型にする**こと、**他の Provider は少なくとも1組を畳む**ことを固定する。畳んだ組は試験のログに出す（実測で Oracle は `text`+`json`、SQLite は `int64`+`boolean` と6種を畳んだ）。
 
-**未確認**：Oracle・SQLite へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。SQLite の `datetime-tz`・`date`（`TEXT`）で規則が何を答えるかも測っていない。
+**未確認**：Oracle へ実際に DDL を当てて読み戻すことは**していない**。上の表は `PhysicalType` の戻り値を読んだものである。
+
+**SQLite の `TEXT` 日付列は 2026-12-07 に測った**（[記録の第 6 節](../evidence/STORAGE_TYPE_IS_NOT_A_PROVIDER_GUARANTEE_2026-12-07/README.md)）。SQLite は型の所属であって制約ではないので、**日付列に瞬間を入れても止めない**（`:memory:` で `'2026-03-31T23:30:00Z'` を受け付けた）。しかし **TEI の読み手 `semantic.ParseCalendarDate` が拒否する**——瞬間・空白付き・先頭ゼロ無し・暦に無い日・末尾空白・末尾改行のすべてを拒否し、`YYYY-MM-DD` だけを読む。**瞬間が暦日として黙って読まれる道は無い。** この拒否を `internal/driver/validationread/sqlite_text_day_refusal_test.go` で固定した。`YYYY-MM-DD` は辞書順＝時系列順なので、日付の文字列比較も壊れない。
+
+**既に試験があった**：`internal/driver/validationread/sqlite_path_test.go` が実 SQLite ファイルに `starts_on text`・`ends_on text`（日付）と `allocation text`（小数）を持つ表を作り、製品の実行器と写像を通して規則を判定している（走らせて PASS を確認）。
+
+**瞬間（`datetime-tz`）は日付より危ない（2026-12-08 に測った）**：SQLite の `TEXT` 瞬間列には**4つの綴りが共存する**——`2026-03-31T12:34:56Z`・`2026-03-31T12:34:56+09:00`・`2026-03-31 12:34:56`・`2026-03-31` のどれも `typeof = text` で入る（`:memory:` で実測）。**`2026-03-31 12:34:56` と `2026-03-31T12:34:56Z` は同じ瞬間なのに、`'2026-03-31 12:34:56' < '2026-03-31T12:34:56Z'` が真**——文字列として順序が壊れる。TEI の読み手は瞬間を**暦日として拒否**する（`kindOther`）が、**`any` で読むと保存されたテキストがそのまま規則へ渡る**ので、瞬間を比較する規則は**綴りを比べている**。日付は `YYYY-MM-DD` の1綴りしかなく辞書順＝時系列順なので壊れなかったが、瞬間はそうではない。`internal/driver/validationread/sqlite_text_moment_test.go` で固定した。**SQLite へ TEI 自身が書き込む経路も綴りを正規化しない（2026-12-08 に測った）**：`internal/standardadapter` の `create`・`update` は呼び手の `values[attribute]` を**そのまま** SQL のパラメータへ渡す。`time.Time` を束縛すると **Go の `String()` 形式（`2026-03-31 12:34:56 +0000 UTC`）が列に入る**——RFC3339 でも ISO 8601 でもなく、`time.Parse(time.RFC3339, …)` では読めない。同じ瞬間でもゾーンが違えば `2026-03-31 21:34:56 +0900 JST` と別の文字列になり、**ゾーンの名前も列に入る**。`:memory:` で5つの綴りが同じ列に共存することを実測した。`internal/database/providers/sqlite/moment_write_spelling_test.go` で固定した。**実現ポリシーのコメントは「読み手が保存されたテキストを変換する」と書いていたが、瞬間を変換する読み手は無い**（暦日の読み手だけがある）。コメントを実測に合わせて直した。
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。
