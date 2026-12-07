@@ -130,3 +130,53 @@ TestAFloatingPointColumnIsRefused              PASS (0.11s)
 
 **つまり「SQLite の `TEXT` 列で日付・小数を読むと規則が何を答えるか」は、私が未確認と書いていただけで、既に試験があった。** 第 7.13 節の「未確認」のうち、この項目はこれで閉じる。
 
+## 7. SQLite の `TEXT` 瞬間列では、同じ瞬間が2つの綴りで別の値になる（2026-12-08）
+
+第 6 節で SQLite の `TEXT` **日付**列を測った。残した「瞬間（`datetime-tz`）は測っていない」を測った。**日付より危ない。**
+
+**測ったこと 1（`:memory:`、値の受け付け）**
+
+```sql
+CREATE TABLE probe (ordered_at TEXT);
+INSERT INTO probe VALUES ('2026-03-31T12:34:56Z');
+INSERT INTO probe VALUES ('2026-03-31 12:34:56');
+INSERT INTO probe VALUES ('2026-03-31T12:34:56+09:00');
+INSERT INTO probe VALUES ('2026-03-31');
+```
+
+| 書いた値 | `typeof` | Go の `time.Parse(RFC3339)` |
+| --- | --- | --- |
+| `2026-03-31T12:34:56Z` | `text` | 成功 |
+| `2026-03-31T12:34:56+09:00` | `text` | 成功 |
+| `2026-03-31 12:34:56`（空白区切り） | `text` | **失敗** |
+| `2026-03-31`（日付だけ） | `text` | **失敗** |
+
+**4つの綴りが同じ1列に共存する。** SQLite は型の所属なので、どれも `text` として入る。
+
+**測ったこと 2（順序が壊れること）**
+
+```sql
+SELECT '2026-03-31 12:34:56' < '2026-03-31T12:34:56Z';  -- 真
+SELECT '2026-03-31T12:34:56Z' < '2026-03-31T12:34:57Z';  -- 真
+```
+
+**最初の2つは同じ瞬間である**（`2026-03-31T12:34:56Z` と `2026-03-31 12:34:56` は同じ時刻を指す）。しかし文字列としては別で、**空白区切りの方が「小さい」と判定される**。つまり **`ORDER BY` も比較も、瞬間の順序にならない**。
+
+**測ったこと 3（TEI の側の扱い）**
+
+`internal/driver/validationread` の読み手:
+
+| 要求 | 答え |
+| --- | --- |
+| `ReadDate`（暦日として） | **拒否**「暦日として宣言されていない」（`std.datetime` は `kindOther`） |
+| `ReadAny`（任意の型として） | **通す。値は保存されたテキストそのもの** |
+
+`internal/driver/validationread/sqlite_text_moment_test.go`（新規）で固定した:
+- 瞬間の列は暦日として読まれない（`TestAMomentColumnOnSQLiteIsNotReadAsACalendarDate`）
+- `any` で読むと**保存されたテキストがそのまま規則へ渡る**（`TestAMomentReadAsAnyArrivesAsTheStoredText`、4つの綴りすべてで確認）
+
+**これが意味すること**：SQLite の `datetime-tz` は `TEXT` なので、**瞬間を `any`（または `text`）として読む規則は、瞬間ではなく綴りを比べている**。同じ瞬間が2つの綴りで列にあれば、規則はそれを別の値として扱う。**対応表の `std.datetime` × `datetime-tz` の `exact` は PostgreSQL の話であり、SQLite の `TEXT` 列には当てはまらない。**
+
+**日付（第 6 節）との違い**：日付は `YYYY-MM-DD` の1つの綴りしかなく、辞書順＝時系列順なので比較が壊れなかった。**瞬間は綴りが複数あり、辞書順が時系列順にならない。** だから日付より危ない。
+
+**未確認**：SQLite へ TEI 自身が書き込む経路が綴りを正規化するかは測っていない。`RealizationPolicy` は `datetime-tz`→`TEXT` としか決めておらず、書き込み側の綴りを固定する記述は見つからなかった。**TEI を通した書き込みだけなら綴りが揃う可能性はあるが、確認していない。**
