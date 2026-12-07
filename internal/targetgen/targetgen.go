@@ -111,6 +111,10 @@ type Resources struct {
 	aliases         map[core.CanonicalID]core.CanonicalID
 	implementations map[core.CanonicalID]string
 	operators       map[core.CanonicalID]semantic.Operator
+	// readers are the Workspace's declared Contract Query SQL realizations,
+	// keyed by the attribute each result column maps to. A generated
+	// application can name one and read real rows with it.
+	readers map[core.CanonicalID][]Reader
 }
 
 // Resolve reads the loaded World into the maps a lowering needs. It refuses a
@@ -123,6 +127,7 @@ func Resolve(loaded workspace.Result) (Resources, error) {
 		aliases:         map[core.CanonicalID]core.CanonicalID{},
 		implementations: map[core.CanonicalID]string{},
 		operators:       map[core.CanonicalID]semantic.Operator{},
+		readers:         map[core.CanonicalID][]Reader{},
 	}
 	for _, ns := range loaded.World.Semantics {
 		for _, typ := range ns.Types {
@@ -161,6 +166,20 @@ func Resolve(loaded workspace.Result) (Resources, error) {
 	}
 	if len(res.rules) == 0 {
 		return Resources{}, errors.New("Workspace declares no Rule for the target application to realize")
+	}
+	readers, err := resolveReaders(loaded)
+	if err != nil {
+		return Resources{}, err
+	}
+	// A reader's columns are recorded against every Attribute they fill. The
+	// check that a reader helps a *selected* Rule happens when a reader is
+	// chosen: a Workspace declares readers for its whole application, and a
+	// generation that selects a subset of Rules legitimately ignores columns
+	// no selected Rule reads.
+	for _, reader := range readers {
+		for _, attribute := range reader.Attributes() {
+			res.readers[attribute] = append(res.readers[attribute], reader)
+		}
 	}
 	return res, nil
 }
