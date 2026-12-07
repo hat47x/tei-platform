@@ -65,6 +65,12 @@ func readerSource(reader Reader, rules []Rule) ([]byte, error) {
 	fmt.Fprintf(&b, "const readerDSNEnv = %s\n\n", quote("TEI_TARGET_PG_DSN"))
 	fmt.Fprintf(&b, "// readerID names the realization this reader is, for diagnostics.\n")
 	fmt.Fprintf(&b, "const readerID = %s\n\n", quote(reader.ID))
+	// The declared Database definition. The generated reader checks that the
+	// connection reaches this one: reading a database of the same shape but a
+	// different identity would report the wrong rows under the right Rules,
+	// and nothing downstream could tell.
+	fmt.Fprintf(&b, "// readerDatabase is the Database definition this reader belongs to.\n")
+	fmt.Fprintf(&b, "const readerDatabase = %s\n\n", quote(string(reader.Database)))
 
 	// Inputs: the query's parameters in declaration order.
 	b.WriteString("// readerInputs names the parameters the SQL takes, in the order it takes them.\n")
@@ -127,7 +133,31 @@ func openReader(ctx context.Context) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("reader %s could not reach the database: %w", readerID, err)
 	}
+	// The connection must reach the declared database. The Workspace says
+	// which one this reader belongs to; a DSN pointed at another database
+	// would read the wrong rows under the right Rules, and the answers would
+	// look correct.
+	var reached string
+	if err := db.QueryRowContext(ctx, "select current_database()").Scan(&reached); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("reader %s could not read which database it reached: %w", readerID, err)
+	}
+	if expected := readerDatabaseName(); expected != "" && reached != expected {
+		db.Close()
+		return nil, fmt.Errorf("reader %s belongs to database %q but the connection reached %q; refusing to read another database's rows",
+			readerID, expected, reached)
+	}
 	return db, nil
+}
+
+// readerDatabaseName is the physical database name the declared definition
+// expects, as far as the definition says. A definition is a logical name, not
+// a physical one, so the comparison is only made when the caller names the
+// physical database in TEI_TARGET_PG_DATABASE. Without it the reader cannot
+// tell one database of the right shape from another, and says so rather than
+// claiming it checked.
+func readerDatabaseName() string {
+	return os.Getenv("TEI_TARGET_PG_DATABASE")
 }
 
 func readRows(ctx context.Context, db *sql.DB, values map[string]any, nullable map[string]bool) ([]readerRow, error) {

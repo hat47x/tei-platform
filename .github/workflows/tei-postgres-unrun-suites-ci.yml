@@ -109,6 +109,7 @@ on:
       - 'cmd/tei/typed_row_truth_real_db_test.go'
       - 'internal/targetgen/reader_view_agreement_test.go'
       - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
       - 'internal/targetgen/reader_real_db_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
@@ -119,6 +120,7 @@ on:
       - 'cmd/tei/typed_row_truth_real_db_test.go'
       - 'internal/targetgen/reader_view_agreement_test.go'
       - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
       - 'internal/targetgen/reader_real_db_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
       - 'tools/reference-first-web-target/read_scenario_rule_change_e2e_test.go'
@@ -241,6 +243,7 @@ on:
       - 'cmd/tei/typed_row_truth_real_db_test.go'
       - 'internal/targetgen/reader_view_agreement_test.go'
       - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
       - 'internal/targetgen/reader_real_db_test.go'
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
@@ -252,6 +255,7 @@ on:
       - 'cmd/tei/typed_row_truth_real_db_test.go'
       - 'internal/targetgen/reader_view_agreement_test.go'
       - 'internal/targetgen/reader_serve_real_db_test.go'
+      - 'internal/targetgen/reader_database_identity_test.go'
       - 'internal/targetgen/reader_real_db_test.go'
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/declared_decimal_precision_pg_test.go'
@@ -508,7 +512,7 @@ jobs:
           # answers each Rule per row. The expected answers come from the rule
           # text and from the rows the test inserts, not from the output.
           go test -count=1 -v -timeout 10m \
-            -run 'TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead' \
+            -run 'TestTheGeneratedApplicationReadsRealRows|TestTheGeneratedApplicationRefusesWithoutAConnectionString|TestTheGeneratedApplicationRefusesAMissingRequiredInput|TestTheGeneratedApplicationAgreesWithTheProductReadPath|TestTheGeneratedServerReadsRealRowsOverHTTP|TestTheGeneratedServerWithoutAReaderOffersNoRead|TestTheGeneratedApplicationRefusesAnotherDatabase' \
             ./internal/targetgen | tee -a "$log"
 
       - name: Web画面検証用Chromeの存在を確認
