@@ -291,4 +291,34 @@ export async function run(): Promise<void> {
     diagnostic.range,
   );
   console.log(`E1-EDITOR-PASS codeActions=${codeActions?.length ?? 0} (read-only: none expected)`);
+
+  // ---- 8. the rendering, as the editor drew it ---------------------------
+  //
+  // The checks above read the editor's state through its API. This one
+  // captures the screen the editor painted, so the rendering (the squiggle
+  // over the diagnostic, the outline, the completion list) can be looked at
+  // by a person instead of only asserted by code.
+  //
+  // `vscode.commands.executeCommand("vscode.captureScreenshot")` is not part
+  // of the stable API, so this uses the editor's own screenshot command when
+  // the host provides it, and reports honestly when it cannot.
+  const screenshotPath = process.env.TEI_E1_SCREENSHOT;
+  if (screenshotPath) {
+    try {
+      const captured = await vscode.commands.executeCommand<Uint8Array>(
+        "vscode.captureScreenshot",
+      );
+      if (captured && captured.length > 0) {
+        const fs = require("node:fs") as typeof import("node:fs");
+        fs.writeFileSync(screenshotPath, Buffer.from(captured));
+        console.log(`E1-EDITOR-PASS screenshot=${screenshotPath} bytes=${captured.length}`);
+      } else {
+        console.log("E1-EDITOR-INFO screenshot: the host returned no image");
+      }
+    } catch (error) {
+      // Honest failure: the rendering was not captured. It is not asserted
+      // from nothing.
+      console.log(`E1-EDITOR-INFO screenshot could not be captured: ${String(error)}`);
+    }
+  }
 }
