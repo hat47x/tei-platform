@@ -7,6 +7,7 @@ const names = Object.freeze({
   inspect: "main.StudioBridge.InspectSubject",
   inspectAtSnapshot: "main.StudioBridge.InspectSubjectAtSnapshot",
   observeXead: "main.StudioBridge.ObserveXead",
+  graphProjection: "main.StudioBridge.GraphProjection",
   viewPattern: "main.StudioBridge.ViewPattern",
   viewApplication: "main.StudioBridge.ViewApplication",
   viewPackage: "main.StudioBridge.ViewPackage",
@@ -44,6 +45,10 @@ export function createReadOnlyClient(callByName) {
     inspectSubjectAtSnapshot: (workspaceID, kind, subjectID, expectedSnapshotFingerprint) =>
       call("inspectAtSnapshot", workspaceID, kind, subjectID, expectedSnapshotFingerprint),
     observeXead: (workspaceID, relativePath) => call("observeXead", workspaceID, relativePath),
+    // A rendering of one figure is display state only; the surface ids it
+    // returns mean nothing outside the returned document.
+    graphProjection: (workspaceID, figure, layout = "", width = 0, height = 0) =>
+      call("graphProjection", workspaceID, figure, layout, width, height),
     viewPattern: (workspaceID, applicationID, patternID) => call("viewPattern", workspaceID, applicationID, patternID),
     viewApplication: (workspaceID, applicationID) => call("viewApplication", workspaceID, applicationID),
     viewPackage: (workspaceID, applicationID, packageID) => call("viewPackage", workspaceID, applicationID, packageID),
