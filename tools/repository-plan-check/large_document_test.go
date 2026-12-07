@@ -20,7 +20,8 @@ var largeDocumentAllowlist = []string{
 	// into an index (73 KB) plus three files by date group (238/217/159 KB).
 	// Its entry was removed here in the same change, as the deferral required.
 	// Design and plan documents whose sections are still being appended to.
-	`plan/design/ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md`,
+	// ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11 was split on 2026-12-07 at
+	// §21/§40/§45: 187/198/74/128 KB. Its entry was removed in the same change.
 	// PRODUCT_COMPLETION_PLAN was split on 2026-12-07: three heavy sections
 	// (80/99/82 KB) moved to their own files, leaving 209 KB here. Its entry
 	// was removed in the same change.
