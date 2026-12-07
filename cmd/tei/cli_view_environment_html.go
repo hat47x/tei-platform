@@ -103,6 +103,11 @@ th,td{padding:.3rem .45rem;font-size:.85rem}
 <h2>尋ねなかった規則</h2>
 <ul>{{range .NotAsked}}<li><code>{{.Rule}}</code>: {{.Reason}}</li>{{end}}</ul>
 {{end}}
+{{if .NotApplied}}
+<h2>当てなかった決定</h2>
+<p>この読みは決定表ごとに独立に当てるため、次の決定には当てていない。当てなかったことは、その決定が一致したことではない。</p>
+<ul>{{range .NotApplied}}<li><code>{{.Operator}}</code>: {{.Reason}}</li>{{end}}</ul>
+{{end}}
 </main>
 </body>
 </html>
@@ -117,6 +122,9 @@ type destinationReadPage struct {
 	RelationAnswers []destinationReadAnswerPage
 	Declaration     string
 	NotAsked        []browseReadPageNotAsked
+	// NotApplied are the decision tables this read did not apply, ordered by
+	// operator, so the page states the same set the text form does (§84).
+	NotApplied []destinationDecisionNotApplied
 }
 
 type destinationReadRowPage struct {
@@ -201,6 +209,14 @@ func destinationReadPageOf(read destinationRead) destinationReadPage {
 	sort.Strings(notAsked)
 	for _, id := range notAsked {
 		page.NotAsked = append(page.NotAsked, browseReadPageNotAsked{Rule: id, Reason: read.NotAsked[id]})
+	}
+	// The decision tables this read did not apply are ordered by operator, the
+	// same order the text form prints, so both renderings of one read agree.
+	if len(read.DecisionNotApplied) > 0 {
+		page.NotApplied = append(page.NotApplied, read.DecisionNotApplied...)
+		sort.Slice(page.NotApplied, func(i, j int) bool {
+			return page.NotApplied[i].Operator < page.NotApplied[j].Operator
+		})
 	}
 	return page
 }
