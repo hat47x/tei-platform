@@ -107,3 +107,48 @@ func TestCheckTemplateDoesNotDoubleCountACarriedRequiredField(t *testing.T) {
 func contains(haystack, needle string) bool {
 	return strings.Contains(haystack, needle)
 }
+
+// A field the document carried that the layout does not show is a loss. The
+// reader sees fewer items than the report carried, so the loss is named rather
+// than left to be discovered by comparing the report with the data.
+func TestCheckTemplateNamesALostField(t *testing.T) {
+	document := applyDocument()
+	// The document carries a second field the template does not show.
+	document.Sections[0].Fields = append(document.Sections[0].Fields,
+		reportmedia.Field{Label: "externalId", Value: reportmedia.Value("X-1")})
+	semantics := reportmedia.TemplateSemantics{
+		Name:   "a4v1",
+		Fields: []string{"orderId", "itemCode"},
+	}
+	check := reportmedia.CheckTemplate(document, semantics)
+	if len(check.Lost) != 1 || check.Lost[0] != "externalId" {
+		t.Fatalf("lost = %v", check.Lost)
+	}
+	// The lost field is not reported as unknown: unknown is what the layout
+	// names that the document does not carry, which is the other direction.
+	for _, name := range check.Unknown {
+		if name == "externalId" {
+			t.Fatalf("a lost field was also reported as unknown: %v", check.Unknown)
+		}
+	}
+	if err := reportmedia.AssertTemplate(document, semantics); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A loss is named once, even when the same label appears in a field and a
+// table column.
+func TestCheckTemplateNamesALostFieldOnce(t *testing.T) {
+	document := applyDocument()
+	document.Sections[0].Fields = append(document.Sections[0].Fields,
+		reportmedia.Field{Label: "externalId", Value: reportmedia.Value("X-1")})
+	document.Sections[1].Table.Columns = append(document.Sections[1].Table.Columns, "externalId")
+	semantics := reportmedia.TemplateSemantics{
+		Name:   "a4v1",
+		Fields: []string{"orderId", "itemCode"},
+	}
+	check := reportmedia.CheckTemplate(document, semantics)
+	if len(check.Lost) != 1 {
+		t.Fatalf("lost = %v, want one entry", check.Lost)
+	}
+}

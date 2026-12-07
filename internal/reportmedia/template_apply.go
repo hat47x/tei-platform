@@ -2,6 +2,7 @@ package reportmedia
 
 import (
 	"fmt"
+	"sort"
 )
 
 // The template application contract checks that a document satisfies the rules
@@ -27,7 +28,18 @@ type TemplateCheck struct {
 	// reader should see that the layout names something the report does not
 	// carry.
 	Unknown []string `json:"unknown,omitempty"`
+	// Lost names the fields the document carries that the asset does not show.
+	// A value the report fetched but the layout drops is a loss the reader was
+	// not told about: the reader sees fewer items than the report carried and
+	// has no way to know which were dropped. Naming them keeps the loss from
+	// being silent.
+	Lost []string `json:"lost,omitempty"`
 }
+
+// LostFields returns the fields the document carries that the template does
+// not show, so a caller can tell a reader which values were fetched but
+// dropped by the layout.
+func (c TemplateCheck) LostFields() []string { return c.Lost }
 
 // OK reports whether the document satisfies the template: every required field
 // is carried. A document that does not satisfy its template is not refused by
@@ -57,13 +69,44 @@ func CheckTemplate(document Document, semantics TemplateSemantics) TemplateCheck
 		}
 		check.Missing = append(check.Missing, name)
 	}
+	shown := map[string]bool{}
 	for _, name := range semantics.Fields {
+		shown[name] = true
 		if isRequired(semantics.Required, name) || carried[name] {
 			continue
 		}
 		check.Unknown = append(check.Unknown, name)
 	}
+	// A field the document carried that the layout does not show is a loss. The
+	// reader sees fewer items than the report carried, so the loss is named
+	// rather than left to be discovered by comparing the report with the data.
+	for _, section := range document.Sections {
+		for _, field := range section.Fields {
+			if carried[field.Label] && !shown[field.Label] && !isLost(check.Lost, field.Label) {
+				check.Lost = append(check.Lost, field.Label)
+			}
+		}
+		if section.Table == nil {
+			continue
+		}
+		for _, column := range section.Table.Columns {
+			if carried[column] && !shown[column] && !isLost(check.Lost, column) {
+				check.Lost = append(check.Lost, column)
+			}
+		}
+	}
+	sort.Strings(check.Lost)
 	return check
+}
+
+// isLost reports whether the name is already recorded as lost.
+func isLost(lost []string, name string) bool {
+	for _, item := range lost {
+		if item == name {
+			return true
+		}
+	}
+	return false
 }
 
 // AssertTemplate reports whether the document satisfies the template, and the
