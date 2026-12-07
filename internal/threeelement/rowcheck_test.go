@@ -157,7 +157,16 @@ func TestRowCheckComparesACompositeKeyAsATuple(t *testing.T) {
 
 // A Data element with no declared key has no key obligation, and the verdict says
 // so rather than "satisfied".
-func TestRowCheckReportsNoKeyAsNotEvaluable(t *testing.T) {
+// A Data element with no declared key states no key obligation, so the row check
+// reports no finding for it — inventing one against an obligation the model does not
+// state was the fault this check was fixed for. What it must do is record that it
+// looked and found nothing to settle, so an empty finding list is not read as "all
+// keys fine".
+//
+// The earlier version of this test asserted a not-evaluable finding for the unkeyed
+// element; after the fix that finding no longer exists, and the loop over the findings
+// had become a no-op that passed without checking anything.
+func TestRowCheckRecordsAnUnkeyedElementWithoutInventingAFinding(t *testing.T) {
 	model := NewThreeElementModel("probe", "Probe")
 	model.DataElements = []DataElement{{
 		ID: "memo", Name: "Memo",
@@ -169,16 +178,19 @@ func TestRowCheckReportsNoKeyAsNotEvaluable(t *testing.T) {
 	}
 
 	report := CheckRows(model, dataset)
-	if report.NotEvaluable == 0 {
-		t.Fatalf("an element with no key reported no not-evaluable obligation: %+v", report.Findings)
+	// No finding may name the unkeyed element: the model states no obligation for it.
+	if len(report.Findings) != 0 {
+		t.Fatalf("an unkeyed element produced finding(s): %+v", report.Findings)
 	}
-	for _, finding := range report.Findings {
-		if finding.DataID != "memo" {
-			continue
-		}
-		if finding.Verdict != RowVerdictNotEvaluable {
-			t.Fatalf("%s verdict = %q, want not-evaluable", finding.Obligation, finding.Verdict)
-		}
+	// It is recorded as inspected, which is what keeps the empty list from reading as
+	// "every key checked and clean".
+	if len(report.InspectedNoKey) != 1 || report.InspectedNoKey[0] != "memo" {
+		t.Fatalf("inspectedNoKey = %v, want [memo]", report.InspectedNoKey)
+	}
+	// And it is counted, so the count is not zero for a run that inspected something.
+	if report.NotEvaluable != 1 {
+		t.Fatalf("notEvaluable = %d, want 1 (memo was inspected and settled nothing)",
+			report.NotEvaluable)
 	}
 }
 
@@ -265,6 +277,9 @@ func TestRowCheckOfAHandWrittenSetIsNotVacuous(t *testing.T) {
 }
 
 // The counts are derived from the findings, so they cannot disagree with the list.
+// The counts describe the finding list plus what was inspected without a finding.
+// The earlier version of this test computed a "listFindings" total and then compared
+// it against a recomputation of itself, so it could not fail whatever the code did.
 func TestRowCheckCountsAreDerivedFromTheFindings(t *testing.T) {
 	model := NewThreeElementModel("probe", "Probe")
 	model.DataElements = []DataElement{
@@ -283,31 +298,34 @@ func TestRowCheckCountsAreDerivedFromTheFindings(t *testing.T) {
 	}
 
 	report := CheckRows(model, dataset)
-	// The finding list holds only findings about obligations the model states. An
-	// element with no key states none, so it is counted in notEvaluable without
-	// appearing in the list — that is the whole point of InspectedNoKey.
-	listFindings := report.Violated + report.Satisfied
+
+	// Count the findings by verdict, from the list itself.
+	byVerdict := map[string]int{}
 	for _, finding := range report.Findings {
-		if finding.Verdict == RowVerdictNotEvaluable {
-			listFindings++
-		}
+		byVerdict[finding.Verdict]++
 	}
-	if listFindings != len(report.Findings) {
-		t.Fatalf("list counts sum to %d, list has %d", listFindings, len(report.Findings))
+	if report.Violated != byVerdict[RowVerdictViolated] {
+		t.Errorf("violated %d, list has %d", report.Violated, byVerdict[RowVerdictViolated])
 	}
-	inspected := len(report.InspectedNoKey) + len(report.UndeclaredData)
-	if report.NotEvaluable != listFindings-report.Violated-report.Satisfied+inspected {
-		// Recompute directly so the assertion says what it means.
-		negated := 0
-		for _, finding := range report.Findings {
-			if finding.Verdict == RowVerdictNotEvaluable {
-				negated++
-			}
-		}
-		if report.NotEvaluable != negated+inspected {
-			t.Fatalf("notEvaluable %d, findings %d + inspected %d",
-				report.NotEvaluable, negated, inspected)
-		}
+	if report.Satisfied != byVerdict[RowVerdictSatisfied] {
+		t.Errorf("satisfied %d, list has %d", report.Satisfied, byVerdict[RowVerdictSatisfied])
+	}
+	// notEvaluable covers list findings with that verdict PLUS the elements that were
+	// inspected without stating an obligation. That difference is the whole reason
+	// InspectedNoKey exists, so it is stated as an equality rather than a bound.
+	wantNotEvaluable := byVerdict[RowVerdictNotEvaluable] + len(report.InspectedNoKey) + len(report.UndeclaredData)
+	if report.NotEvaluable != wantNotEvaluable {
+		t.Errorf("notEvaluable %d, want %d (list %d + inspected %d + undeclared %d)",
+			report.NotEvaluable, wantNotEvaluable, byVerdict[RowVerdictNotEvaluable],
+			len(report.InspectedNoKey), len(report.UndeclaredData))
+	}
+	// In this fixture memo has no key, so it is inspected and produces no finding.
+	if len(report.InspectedNoKey) != 1 || report.InspectedNoKey[0] != "memo" {
+		t.Fatalf("inspectedNoKey = %v, want [memo]", report.InspectedNoKey)
+	}
+	if byVerdict[RowVerdictNotEvaluable] != 0 {
+		t.Fatalf("the fixture produced %d not-evaluable finding(s); memo should have none",
+			byVerdict[RowVerdictNotEvaluable])
 	}
 }
 
