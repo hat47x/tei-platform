@@ -310,6 +310,17 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 			"the-row-step-judged-a-supplied-set-so-its-key-verdict-is-evidence-about-that-data")
 	}
 
+	// The gate refuses on a blocked obligation, which is a claim the MODEL states and
+	// cannot settle. A row finding is a fact about the DATA that was judged, so it does
+	// not refuse the model — correct, but silent. A caller running
+	// `-gate -rows-file my-data.json` who sees exit 0 beside a named type mismatch has no
+	// way to know the gate did not weigh it, so the report says which side of that line
+	// the row findings fall on.
+	if out.TypeMismatches > 0 || out.UndeclaredAttributes > 0 {
+		out.AuthorityLimits = append(out.AuthorityLimits,
+			"the-gate-refuses-a-blocked-obligation-not-a-row-finding-the-row-findings-name-a-problem-in-the-supplied-data")
+	}
+
 	// Deterministic order: the steps are appended in cycle order, which is stable.
 	return out, nil
 }

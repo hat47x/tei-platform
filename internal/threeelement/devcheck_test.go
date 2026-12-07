@@ -884,3 +884,74 @@ func TestDevCheckReportsNoRowFindingsForASoundSet(t *testing.T) {
 		}
 	}
 }
+
+// The gate refuses on a blocked obligation — a claim the MODEL states and cannot
+// settle. A row finding is a fact about the DATA that was judged, so it does not refuse
+// the model. That is defensible, but silent: a caller running
+// `-gate -rows-file my-data.json` who sees exit 0 beside a named type mismatch has no
+// way to know the gate did not weigh it. The report has to say which side of that line
+// the row findings fall on.
+func TestDevCheckSaysTheGateDoesNotWeighRowFindings(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+		},
+		CompositeKey: []string{"orderId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"},
+				{Attribute: "amount", Value: "not-a-number"},
+			}},
+		},
+	}
+
+	report, err := RunDevCheckOnRows(model, 2, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	// The model itself is sound, so the gate would NOT refuse it: that is the point.
+	if report.MergeBlocking {
+		t.Fatalf("a sound model with bad data is reported as merge-blocking")
+	}
+	found := false
+	for _, limit := range report.AuthorityLimits {
+		if containsStr(limit, "gate-refuses-a-blocked-obligation-not-a-row-finding") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the report does not say the gate ignores row findings: %v", report.AuthorityLimits)
+	}
+	if report.TypeMismatches == 0 {
+		t.Fatalf("the fixture produced no type mismatch, so the limit was not exercised")
+	}
+}
+
+// A run with no row finding must not carry the limit: a clean answer stays clean.
+func TestDevCheckDoesNotCarryTheRowFindingLimitForASoundSet(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report, err := RunDevCheckOnRows(model, 2, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	for _, limit := range report.AuthorityLimits {
+		if containsStr(limit, "gate-refuses-a-blocked-obligation-not-a-row-finding") {
+			t.Fatalf("a sound set carries the row-finding limit: %v", report.AuthorityLimits)
+		}
+	}
+}
