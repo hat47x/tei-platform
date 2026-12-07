@@ -928,6 +928,12 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **これは前2つの「到達不能」と種類が違う。** mapping 不在や realization 不在は「書けるが製品が拒む」だが、これは「**書けない**」。条件そのものを真にできない。次に読む人が「nullable を宣言すれば到達する」と考えて試行しても詰まるので、そう書けないことを記録する。試験は「参照 realization は nullable を述べておらず、読み取りは `complete` になる」を表明し、**authoring 言語が将来 nullable を宣言できるようになったら FAIL して変更を申告させる**。
 
+**未宣言パラメータ（`is not an input of`）は到達しない（実測）。** `cmd/tei/undeclared_parameter_real_db_test.go` が確かめる。`validate` は `ok` を通すが、**誰も束縛していないパラメータを持つ Query は実行できない**ので、coverage の判定に到達する前に実行段階で止まる。
+
+**この測定は前ラウンドの誤読を避ける手順で行った。** 手で `go run ./cmd/tei view` を走らせると `VIEW_EXECUTION_FAILED` になるが、それは**手で走らせた環境に読み取りのリソースが無い**ためで、経路の性質ではない。`noOverlapFixture` 経由で測った結果も到達しないだったが、**根拠が違う**（実行が本当に失敗する）。
+
+**Relation Storage のコンポーネントを増やす経路は構造的に塞がっている（実測）。** コンポーネントは relation source Data の属性しか指せず、参照 mapping は1つしか持たない。2つ目を足すと**既に ColumnMapping が対応付けている物理列と重複**して `INVALID_PERSISTENCE_RELATION_STORAGE` で拒否される。
+
 SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
 
 ### 15.6 変換時の拒否を維持するか
