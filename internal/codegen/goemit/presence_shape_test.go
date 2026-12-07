@@ -39,7 +39,11 @@ func TestRuleShapePackageIsGeneratedFromTheDefinition(t *testing.T) {
 	}
 	var committed []string
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+		// ruleshape_test.go tests this generated package rather than belonging to
+		// the generated set: the definition names no test file, so requiring the
+		// generator to emit one would ask for output it never produces.
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") ||
+			strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
 		committed = append(committed, entry.Name())
