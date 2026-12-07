@@ -38,6 +38,9 @@ var packageAllowlist = []string{
 	"tools/reference-first-web-target",
 	// One file per operation kind; the kinds are the product surface.
 	"internal/operations",
+	// One file per independent validator; each states one check the product
+	// reports, and the set of checks is the surface an author sees.
+	"internal/validation",
 	// One file per workspace concern (load, validate, index, reachability).
 	"internal/workspace",
 }
