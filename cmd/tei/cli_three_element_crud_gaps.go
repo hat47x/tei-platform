@@ -47,7 +47,7 @@ func runThreeElementCRUDGaps(args []string, out io.Writer) (int, error) {
 	gaps := threeelement.GenerateCRUDGaps(model)
 	report := threeelement.ValidateModel(model)
 	projection := threeelement.CRUDGapProjection{
-		SchemaVersion:    "tei.threeelement.crud-gaps/v0",
+		SchemaVersion:    "tei.three-element.crud-gaps/v0",
 		ModelFingerprint: threeelement.ModelFingerprint(model),
 		Gaps:             gaps,
 		EmptyMeans:       "",
