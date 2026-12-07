@@ -709,3 +709,91 @@ func TestDevCheckSuppliedStillJudgesObligations(t *testing.T) {
 		t.Fatalf("a duplicate key in a supplied set was not detected")
 	}
 }
+
+// Clean and MergeBlocking answer different questions, and a gate needs both. A model
+// whose cross reference names an element that does not exist is not "broken" — no
+// error diagnostic — but merging it would land a claim that resolves to nothing. The
+// earlier version of this report only had `clean` plus a separate count, leaving a
+// consumer to decide for itself what the count meant.
+func TestDevCheckSeparatesCleanFromMergeBlocking(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
+	model.CrossReferences = []CrossReference{
+		{ID: "x-bad", Kind: "function-to-data", FromKind: "function", FromID: "submit",
+			ToKind: "data", ToID: "absent", Directed: true},
+	}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	// A dangling cross reference is a warning, not an error, so nothing is broken.
+	if report.ErrorFindings != 0 {
+		t.Fatalf("a dangling cross reference is reported as an error: %d", report.ErrorFindings)
+	}
+	if !report.Clean {
+		t.Fatalf("a model with no error is not clean")
+	}
+	// But it does state a declaration it cannot settle, so merging it lands a claim
+	// that resolves to nothing.
+	if report.BlockedObligations == 0 {
+		t.Fatalf("a dangling cross reference produced no blocked obligation")
+	}
+	if !report.MergeBlocking {
+		t.Fatalf("a model with a blocked obligation is not merge-blocking; " +
+			"a gate branching on clean alone would merge it")
+	}
+	// The two fields differ on this model — clean is true and mergeBlocking is true —
+	// which is the case the distinction exists for: not broken, but not mergeable
+	// either.
+	if report.Clean != true || report.MergeBlocking != true {
+		t.Fatalf("clean=%v mergeBlocking=%v, want both true on a model that is not broken "+
+			"but states a claim it cannot settle", report.Clean, report.MergeBlocking)
+	}
+}
+
+// A model whose declarations all resolve is neither broken nor merge-blocking.
+func TestDevCheckASoundModelIsNotMergeBlocking(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if !report.Clean {
+		t.Fatalf("a sound model is not clean")
+	}
+	if report.MergeBlocking {
+		t.Fatalf("a sound model is merge-blocking")
+	}
+	if report.BlockedObligations != 0 {
+		t.Fatalf("blockedObligations = %d, want 0", report.BlockedObligations)
+	}
+}
+
+// An error makes the model both unclean and merge-blocking: a broken model must not be
+// merged either.
+func TestDevCheckAnErrorIsMergeBlockingToo(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.FunctionElements = []FunctionElement{{ID: "place", Name: "Place",
+		Operations: []FunctionOperation{{DataID: "ghost", Operations: "C"}}}}
+
+	report, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.Clean {
+		t.Fatalf("a model with an error is clean")
+	}
+	// The operation's target does not resolve, so the model also states a blocked
+	// obligation. Either way it must not be mergeable.
+	if !report.MergeBlocking {
+		t.Fatalf("a model with an unresolvable declaration is not merge-blocking")
+	}
+}

@@ -88,7 +88,14 @@ type DevCheckReport struct {
 	// Clean is true when no step found an error and no row violated a key. It does
 	// NOT mean the model is accepted; NotCovered and AuthorityLimits say what is
 	// outside the check.
-	Clean           bool     `json:"clean"`
+	Clean bool `json:"clean"`
+	// MergeBlocking is true when the model states a declaration its own contents cannot
+	// settle — a blocked obligation — so merging it would land a model whose claims
+	// resolve to nothing. It is separate from Clean because the two questions differ:
+	// Clean asks "is anything broken", MergeBlocking asks "would this land a claim that
+	// cannot be kept". A dangling cross reference makes MergeBlocking true while Clean
+	// stays true, which is exactly the case a gate needs to see.
+	MergeBlocking   bool     `json:"mergeBlocking"`
 	NotCovered      []string `json:"notCovered"`
 	AuthorityLimits []string `json:"authorityLimits"`
 }
@@ -260,6 +267,11 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// What `clean` therefore means: nothing here blocks a merge. What it does not
 	// mean: nothing was reported.
 	out.Clean = validation.ErrorCount == 0 && rows.Violated == 0
+	// A blocked obligation is a declaration the model states but cannot settle, so the
+	// model would land a claim that resolves to nothing. Errors already fail Clean;
+	// this field exists so a gate does not have to read BlockedObligations and decide
+	// for itself what that number means.
+	out.MergeBlocking = out.BlockedObligations > 0
 
 	// A vacuous step cannot make the run clean-by-row-evidence. Say so in the limits
 	// when it happened, so a reader of the flag learns why.
