@@ -459,7 +459,23 @@ SELECT 'A-42'::int8;  -- ERROR  （invalid input syntax for type bigint）
 
 `cmd/tei/type_storage_reference_drift_test.go` が、食い違いがちょうど4件であることと各件の分類を固定する。**分類が `exact` になったら失敗する。**
 
-**未確認**：参照 Workspace を `varchar` へ直すべきかは決めていない（著者の選択であり Owner の判断）。**他の Workspace の食い違いは測っていない**（参照 Workspace は1つだけ測った）。`007` や `A-42` を TEI の書き込み経路で書いたときの挙動は測っていない（列に直接キャストした測定である）。
+**他の Workspace も全部測った（2026-12-08）**：`reference/` と `examples/` の **22 Workspace** に `tei type-storage -workspace` を走らせた。**食い違いは 5 件・合計 28 箇所、残り 17 件は 0 箇所。**
+
+| Workspace | 属性数 | 食い違い |
+| --- | --- | --- |
+| `reference/model-driven-pattern/workspace` | 22 | 13 |
+| `examples/stock-ledger` | 18 | 6 |
+| `examples/shop-catalog` | 16 | 4 |
+| `reference/workspace` | 22 | 4 |
+| `reference/standard-crud/workspace` | 3 | 1 |
+
+**種類は2つだけ**：`int64`→`varchar` が **22**（識別子を整数で保存）、`varchar`→`text` が **6**（text を長さ付きで保存）。**28 箇所すべて `declared-convention` で、`exact` は 0。**
+
+**だから上の4箇所は参照 Workspace 固有ではなかった**——出荷物に共通の型である。そして **`exact` の食い違いが 1つも無い**ということは、**表の `exact` の主張と出荷物の宣言が衝突していない**ことを意味する。出荷物は、表が「条件付きで意味を運ぶ」と分類している保存の型を好んで選んでいるだけである。
+
+`cmd/tei/type_storage_shipped_workspaces_test.go` が、5 件の食い違い件数と、**28 箇所すべてが `declared-convention` で種類が2つだけ**であることを固定する。
+
+**未確認**：出荷物の宣言を提案に合わせるべきかは決めていない（著者の選択であり Owner の判断）。**`reference/` と `examples/` の外**（`internal/*/testdata` など）は測っていない。`007` や `A-42` を TEI の書き込み経路で書いたときの挙動は測っていない（列に直接キャストした測定である）。
 
 ## 8. 次に名指しする変更
 
