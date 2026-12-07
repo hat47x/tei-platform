@@ -527,3 +527,76 @@ func TestDevCheckCountsMatchValidate(t *testing.T) {
 		}
 	}
 }
+
+// The report must not carry two opposite claims about the same step. The vacuity
+// limit was once stated unconditionally, so a run that judged a supplied set carried
+// both "the row check runs on generated candidates so its verdict is vacuous" and
+// "the row step judged a supplied set so its verdict is evidence". A consumer reading
+// the limits was told both things at once.
+func TestDevCheckDoesNotStateOppositeClaimsAboutTheRowStep(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	// Generated form: the row verdict is vacuous, and the report must say exactly that.
+	generated, err := RunDevCheck(model, 2)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	for _, limit := range generated.AuthorityLimits {
+		if containsStr(limit, "evidence-about-that-data") {
+			t.Fatalf("the generated form claims the row step judged a supplied set: %q", limit)
+		}
+	}
+	// Supplied form: the row verdict is evidence, and the report must NOT say vacuous.
+	supplied := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-2"}}},
+		},
+	}
+	report, err := RunDevCheckOnRows(model, 2, supplied)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	for _, limit := range report.AuthorityLimits {
+		// Check the CLAIM, not a spelling: any limit saying the verdict was vacuous is
+		// the contradiction here, whatever word it uses for "run".
+		if containsStr(limit, "vacuous") {
+			t.Fatalf("the supplied form still claims the row verdict was vacuous: %q", limit)
+		}
+	}
+
+	// And the two sets are exactly one of each: a run never carries both, and a run
+	// always carries one, so a consumer cannot read silence as "nothing to know".
+	for _, tc := range []struct {
+		name   string
+		limits []string
+	}{
+		{"generated", generated.AuthorityLimits},
+		{"supplied", report.AuthorityLimits},
+	} {
+		vacuous := false
+		for _, limit := range tc.limits {
+			if containsStr(limit, "vacuous") {
+				vacuous = true
+			}
+		}
+		evidence := false
+		for _, limit := range tc.limits {
+			if containsStr(limit, "evidence-about-that-data") {
+				evidence = true
+			}
+		}
+		if vacuous && evidence {
+			t.Fatalf("%s: both claims present", tc.name)
+		}
+		if !vacuous && !evidence {
+			t.Fatalf("%s: neither claim present, so the row step's standing is unstated", tc.name)
+		}
+	}
+}
