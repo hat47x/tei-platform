@@ -12,22 +12,31 @@ import (
 )
 
 // ValidateCandidateKeyUniquenessCorrespondence reports a candidate key the
-// meaning states that no physical unique constraint carries.
+// meaning states that no physical declaration carries.
 //
 // The two layers are separate on purpose. `semantic.CandidateKey` says which
-// attribute combination identifies a row; `persistence.UniqueConstraintMapping`
-// says which UNIQUE constraint the database creates. Nothing derives one from
-// the other: a unique constraint comes only from a `unique` declaration in the
-// mapping, and `internal/database/realization` never reads a candidate key.
+// attribute combination identifies a row; the mapping says what the database
+// creates. Nothing derives one from the other: `internal/database/realization`
+// never reads a candidate key, so a physical declaration must be written for the
+// uniqueness to exist.
+//
+// Three declarations can carry it, and the check counts all three:
+// `Mapping.PrimaryKey`, `Mapping.UniqueConstraints`, and a `Mapping.Indexes`
+// entry with `Unique`. Counting only one reports a key the database does enforce
+// as unenforced — measured: `examples/shop-catalog` declares
+// `candidate-key OrderKey` over `shop.order.order_id` and maps that attribute as
+// `primary-key`, so the PRIMARY KEY carries it and no unique constraint names it.
+// Counting a non-unique index instead would accept a combination the database
+// lets repeat.
 //
 // Measured: a Data whose `candidate-key OrderCode` holds `field sales.order.code`,
-// mapped with no unique constraint, validates `ok`; its desired-schema emits two
-// columns and a primary key and no UNIQUE at all. The database therefore accepts
-// two rows with the same code, for a combination the meaning says identifies a
-// row.
+// mapped with no primary key over it and no unique constraint, validates `ok`;
+// its desired-schema emits two columns and a primary key over another attribute
+// and no UNIQUE. The database therefore accepts two rows with the same code, for
+// a combination the meaning says identifies a row.
 //
 // This is a warning, not an error. The mapping is the database-owned decision,
-// and a legacy table may genuinely carry no unique constraint — a table with
+// and a legacy table may genuinely carry no unique declaration — a table with
 // duplicate rows already in it cannot gain one. What is wrong is letting a reader
 // believe the meaning's uniqueness is enforced when no constraint carries it.
 //
@@ -59,8 +68,37 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 				stored[column.Attribute] = true
 			}
 			declared := map[string]bool{}
+			// Three physical declarations can carry a candidate key's
+			// uniqueness, and all three must count. Reading only one of them
+			// reports a key the database does enforce as unenforced — measured:
+			// `examples/shop-catalog` declares `candidate-key OrderKey` over
+			// `shop.order.order_id` and maps that attribute as `primary-key`,
+			// so the key is enforced by the PRIMARY KEY and no unique
+			// constraint names it.
+			if len(mapping.PrimaryKey) > 0 {
+				declared[attributeSetKey(mapping.PrimaryKey)] = true
+			}
 			for _, constraint := range mapping.UniqueConstraints {
 				declared[attributeSetKey(constraint.Attributes)] = true
+			}
+			for _, index := range mapping.Indexes {
+				if !index.Unique {
+					// A non-unique index does not make a combination
+					// unique; counting it would accept a duplicate row.
+					continue
+				}
+				declared[attributeSetKey(index.Attributes)] = true
+				if len(index.Keys) > 0 {
+					keys := make([]core.CanonicalID, 0, len(index.Keys))
+					for _, key := range index.Keys {
+						if key.Attribute != "" {
+							keys = append(keys, key.Attribute)
+						}
+					}
+					if len(keys) > 0 {
+						declared[attributeSetKey(keys)] = true
+					}
+				}
 			}
 			for _, key := range data.CandidateKeys {
 				if len(key.Attributes) == 0 {
@@ -81,7 +119,7 @@ func ValidateCandidateKeyUniquenessCorrespondence(w ir.World) []Diagnostic {
 					Code:     "CANDIDATE_KEY_NOT_CARRIED_BY_STORAGE",
 					Severity: Warning,
 					Message: fmt.Sprintf(
-						"candidate key %s states that %s identifies a row, but no unique constraint in its mapping carries it: the database accepts duplicate rows",
+						"candidate key %s states that %s identifies a row, but none of the primary key, the unique constraints, or the unique indexes in its mapping spans that combination: the database accepts duplicate rows",
 						key.ID, strings.Join(attributeNames(key.Attributes), " and ")),
 					Subject: &keySubject,
 				})
