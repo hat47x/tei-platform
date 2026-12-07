@@ -151,6 +151,10 @@ func Validate(w ir.World) []Diagnostic {
 	// PostgreSQL refuses to build the table while SQLite emits the name, so the
 	// same declaration does not build on every provider.
 	out = append(out, ValidateDeclaredConstraintNameLength(w)...)
+	// A database whose mappings declare more than one namespace is a warning:
+	// SQLite holds one namespace and refuses to realize them, while PostgreSQL
+	// accepts several.
+	out = append(out, ValidateDeclaredNamespaceCount(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
