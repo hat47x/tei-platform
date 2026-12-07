@@ -301,7 +301,7 @@ func runDecisionsCommandLine(args []string, out io.Writer) (int, error) {
 	fs.SetOutput(io.Discard)
 	workspacePath := fs.String("workspace", "", "decisions: the Workspace to read")
 	operatorID := fs.String("operator", "", "decisions: list only this decision")
-	format := fs.String("format", "text", "decisions: text or json")
+	format := fs.String("format", "text", "decisions: text, json, markdown or mermaid")
 	if err := fs.Parse(args); err != nil {
 		return 2, fmt.Errorf("decisions: %w", err)
 	}
