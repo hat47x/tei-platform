@@ -84,9 +84,14 @@ type RowCheckReport struct {
 	InspectedNoKey []string `json:"inspectedNoKey,omitempty"`
 	// UndeclaredData names the Data elements the set carries rows for that the model
 	// does not declare. They state no obligation either.
-	UndeclaredData  []string `json:"undeclaredData,omitempty"`
-	NotCovered      []string `json:"notCovered"`
-	AuthorityLimits []string `json:"authorityLimits"`
+	UndeclaredData []string `json:"undeclaredData,omitempty"`
+	// UndeclaredAttributes names row cells whose attribute is not declared on the Data
+	// element the row belongs to, rendered as "dataId.attribute". A misspelled key
+	// column otherwise reaches the report as "a key value is missing", which is true of
+	// the value and wrong about the cause.
+	UndeclaredAttributes []string `json:"undeclaredAttributes,omitempty"`
+	NotCovered           []string `json:"notCovered"`
+	AuthorityLimits      []string `json:"authorityLimits"`
 }
 
 // Row check schema version, distinct from the model's own version.
@@ -132,14 +137,15 @@ func RowCheckNotCoveredValues() []string {
 // construction, and a report that stayed silent would let that pass as evidence.
 func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport {
 	out := RowCheckReport{
-		SchemaVersion:    rowCheckSchemaVersion,
-		ModelID:          model.ModelID,
-		ModelFingerprint: ModelFingerprint(model),
-		Findings:         []RowFinding{},
-		InspectedNoKey:   []string{},
-		UndeclaredData:   []string{},
-		GeneratorOutput:  dataset.SchemaVersion == testDataSchemaVersion,
-		NotCovered:       RowCheckNotCoveredValues(),
+		SchemaVersion:        rowCheckSchemaVersion,
+		ModelID:              model.ModelID,
+		ModelFingerprint:     ModelFingerprint(model),
+		Findings:             []RowFinding{},
+		InspectedNoKey:       []string{},
+		UndeclaredData:       []string{},
+		UndeclaredAttributes: []string{},
+		GeneratorOutput:      dataset.SchemaVersion == testDataSchemaVersion,
+		NotCovered:           RowCheckNotCoveredValues(),
 		AuthorityLimits: []string{
 			RowCheckAuthorityRowsOnly,
 			"only-the-key-obligations-can-be-settled-by-a-row",
@@ -157,6 +163,36 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 	for _, row := range dataset.Rows {
 		rowsByData[row.DataID] = append(rowsByData[row.DataID], row)
 	}
+
+	// A row cell whose attribute the Data element does not declare is a mismatch between
+	// the set and the model, not a missing value. It is collected before the per-element
+	// checks so the answer names every one rather than letting a misspelled key column
+	// appear only as a presence violation.
+	declaredAttributes := map[string]map[string]bool{}
+	for _, element := range model.DataElements {
+		declared := map[string]bool{}
+		for _, attribute := range element.Attributes {
+			declared[attribute.ID] = true
+		}
+		declaredAttributes[element.ID] = declared
+	}
+	undeclaredAttributeCells := map[string]bool{}
+	for _, row := range dataset.Rows {
+		declared, ok := declaredAttributes[row.DataID]
+		if !ok {
+			// The Data element itself is undeclared; UndeclaredData reports that.
+			continue
+		}
+		for _, value := range row.Values {
+			if !declared[value.Attribute] {
+				undeclaredAttributeCells[row.DataID+"."+value.Attribute] = true
+			}
+		}
+	}
+	for key := range undeclaredAttributeCells {
+		out.UndeclaredAttributes = append(out.UndeclaredAttributes, key)
+	}
+	sort.Strings(out.UndeclaredAttributes)
 
 	data, _, _ := model.Index()
 	ids := make([]string, 0, len(data))
