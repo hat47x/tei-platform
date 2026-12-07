@@ -1535,6 +1535,63 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 
 §33.4 は「固定した小さなTEI設計コーパス」から始めよと言うが、**TEI自身の三要素サブシステム**（`internal/threeelement` と `tei three-element` の読み取り専用 CLI）を三要素モデルで記述した実物が無かった。`testdata/three-element/tei-self-model/model.json` がその最初のコーパスである。**自己記述を作る作業そのものが、実装の不足を4件見つけた**（§35.4）。
 
+### 34.9 `notCovered` は4投影が持つが、理由（`notCoveredReasons`）は `validate` だけが持つ
+
+`notCovered` は「この投影が判定しない範囲」を値で並べる。`notCoveredReasons` は
+**その各値が「どの種類の限界か」**を添える欄で、実装のコメントが
+「4値を1つの弱い主張として読ませないために分けた」（#6228）と述べている。
+
+**ところが `notCoveredReasons` を持つのは `validate` だけである。** 実測:
+
+| 投影 | `notCovered` | `notCoveredReasons` |
+| --- | --- | --- |
+| `validate` | 4値 | **あり**（`not-representable`／`not-judged`／`partially-judged`） |
+| `crud-gaps` | 3値 | **なし** |
+| `obligations` | 4値 | **なし** |
+| `impact` | 4値 | **なし** |
+
+つまり **3投影では、値は分かるが「なぜ判定しないか」の種類は分からない**。
+`validate` の4値と `crud-gaps` の3値・`obligations` の4値・`impact` の4値は
+**それぞれ別の集合**であり、`impact` の `owner-acceptance` のように
+「文書に欄が無い」以外の理由を持つものもある。**Consumer が
+`notCovered` を「すべて同じ種類の限界」と読むと、`validate` で守られている区別が
+他の3投影では失われる。**
+
+- 契約の `notCoveredReasons` の説明は `validate` の欄リストの中にしか無く、
+  **他の3投影が持たないことを書いていなかった**。
+- 本節がその分割の正本である。`TestNotCoveredReasonsAreCarriedByValidateOnly` が
+  実行時の応答と突き合わせる（投影が黙って持ち始める／止めると落ちる）。
+
+### 34.8 どの投影が `modelFingerprint` と `structuralOk` を持つか
+
+投影の応答は `schemaVersion` のほかに、**どの版を見たか**（`modelFingerprint`）と
+**構造が ok か**（`structuralOk`）を持つことがある。**持つ投影と持たない投影が混在して
+おり、どちらも一覧が無かった**ので、Consumer は「この投影に fingerprint があるか」を
+当て推量で扱っていた。
+
+実測（11投影を実行。`modelFingerprint` は5投影、`structuralOk` は6投影が持つ）:
+
+| 投影 | `modelFingerprint` | `structuralOk` |
+| --- | --- | --- |
+| `validate` | あり | **なし** |
+| `crud` | **なし** | あり |
+| `crud-snapshot` | あり | あり |
+| `crud-gaps` | あり | あり |
+| `crud-cell` | あり | あり |
+| `cross-reference` | **なし** | **なし** |
+| `diff` | **なし** | **なし** |
+| `obligations` | あり | あり |
+| `impact` | **なし** | あり |
+| `merge` | **なし** | **なし** |
+| `history` | **なし** | **なし** |
+
+**`modelFingerprint` を持たない投影（6つ）は、その応答だけでは「どの版を読んだか」を
+名指せない。** 版を確かめたい Consumer は `-expected-fingerprint` を受ける投影
+（`crud-cell`）か、同じ版から取り直す経路を使う必要がある。**`structuralOk` を持たない投影（5つ: `validate`・`cross-reference`・`diff`・`merge`・`history`）は、構造の可否をその応答では言わない** — 必要なら `validate` を別に読む。
+
+`TestFingerprintAndStructuralOkCarriersMatchTheRuntime` がこの表を実行時の応答と
+突き合わせる（投影が黙って持ち始める／止めると落ちる）。
+
 ### 34.7 `authorityLimits` が投影ごとに言うこと（9投影・44件）
 
 各投影の `result.authorityLimits` は、**その応答を何に使ってはいけないか**を
@@ -1555,6 +1612,8 @@ Feature Workshopのような専門的な編集面も、Featureを設計書とし
 - **`history`**（5件）: `history-records-the-snapshots-it-is-given`・`history-does-not-decide-which-snapshots-were-accepted`・`history-does-not-accept-owner-meaning`・`fingerprint-equality-is-not-an-empty-history`・`history-is-read-only-and-writes-no-source`
 - **`merge-currentness`**（6件）: `currentness-compares-versions-not-meaning`・`a-current-proposal-is-not-owner-accepted-meaning`・`a-stale-proposal-must-be-merged-again-not-patched`・`equal-fingerprints-are-equal-structural-content-not-equal-meaning`・`currentness-does-not-detect-a-writer-that-recorded-no-version`・`currentness-is-read-only-and-writes-no-source`
 - **`review-resolve`**（6件）: `resolution-applies-unanimous-reviews-only`・`a-resolved-model-is-a-proposal-not-a-source-write`・`resolution-does-not-accept-owner-meaning`・`an-ambiguous-declaration-is-not-applied`・`an-unresolved-identity-is-absent-from-the-resolved-model`・`resolution-is-read-only-and-writes-no-source`
+
+> **`authorityLimits`を返さない投影が4つある**（`crud`・`crud-snapshot`・`crud-cell`・`cross-reference`）。これらは`okScope: projection-produced-only`（`crud-cell`は`model-snapshot-cell-inspected-only`）を持つが、**`authorityLimits`も`notCovered`も持たない**。限界は Go の型コメントに書かれている（例: `CRUDSnapshotProjection` は「not a Source locator or an authorization to edit」）が、**JSON の応答には現れない**ので、応答だけを読む Consumer はそれを見られない。**この4つを「限界が無い」と読んではならない** — 応答が何を言わないかは型コメントと本節が正本である。`TestProjectionsWithoutAuthorityLimitsMatchTheRuntime` がこの分割を固定する（投影が黙って`authorityLimits`を出し始める／止めると落ちる）。
 
 > **値を足す・変えるときは、この一覧と検査を同時に更新する。** 散文の文字列は
 > Consumer がそのまま表示し得るので、**「何を言わないか」を実装より弱く書くと、

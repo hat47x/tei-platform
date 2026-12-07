@@ -43,6 +43,9 @@ type Response struct {
 	// present on every run, including partial ones, so the partial result can
 	// be read.
 	Quality QualityResult
+	// RelationQuality is the relation-scope half of the gate: one answer per
+	// declared relation-unique rule the read could judge.
+	RelationQuality QualityRelationResult
 	// Summary is the published summary bytes, or nil when nothing was published.
 	Summary []byte
 }
@@ -115,9 +118,14 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	if err != nil {
 		return Response{}, err
 	}
-	rates, err := ReadRateTable(rateData, TypesOf(world.Semantics), request.Rates, request.RateOptions)
+	rates, err := ReadRateTableWithQuality(worldNamespaces{world: world}, rateData, TypesOf(world.Semantics), request.Rates, request.RateOptions)
 	if err != nil {
 		return Response{}, fmt.Errorf("read the conversion table: %w", err)
+	}
+	if rates.Quality == nil {
+		// The gate could not run over the conversion table: the run carries no
+		// answer for it and must not read that as "the table was checked".
+		return Response{}, fmt.Errorf("the conversion table's quality gate did not run")
 	}
 	contract := DefaultContract(rates)
 	ratesVersion := ratesVersionOf(rates.SourceRevision, rates)
@@ -129,7 +137,24 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	revision := InputRevision(inputDigest, meaningRevision, ratesVersion, RulesVersion)
 	decision := StartDecision()
 
-	reading, err := Read(data, TypesOf(world.Semantics), request.Input, request.ReadOptions)
+	// A declared relation-unique rule over this Data needs its attribute
+	// observed before the read excludes any row, so the read is told which
+	// attribute to keep. The relation rules this read cannot judge are named
+	// in the answer's Unchecked, not half-decided.
+	readOptions := request.ReadOptions
+	relationRuleIDs := RelationUniqueRuleIDs(worldNamespaces{world: world}, data)
+	for _, ruleID := range relationRuleIDs {
+		symbol, err := RelationAttributeSymbol(worldNamespaces{world: world}, data, ruleID)
+		if err != nil {
+			return Response{}, fmt.Errorf("resolve the declared relation-unique rule %s: %w", ruleID, err)
+		}
+		if symbol != "" {
+			readOptions.ObserveAttribute = symbol
+			break // one read observes one attribute; the rest stay unchecked
+		}
+	}
+
+	reading, err := Read(data, TypesOf(world.Semantics), request.Input, readOptions)
 	if err != nil {
 		return Response{}, err
 	}
@@ -150,6 +175,11 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		return Response{}, fmt.Errorf("evaluate the declared quality rules: %w", qualityErr)
 	}
 	response.Quality = quality
+	relationQuality, relationErr := QualityRelationRules(worldNamespaces{world: world}, data, relationRuleIDs, reading)
+	if relationErr != nil {
+		return Response{}, fmt.Errorf("evaluate the declared relation-unique rules: %w", relationErr)
+	}
+	response.RelationQuality = relationQuality
 
 	if reading.Completeness == VPartial && len(reading.Rows) == 0 {
 		// Nothing usable was read. This is unavailable, not an empty complete
@@ -160,6 +190,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 		// No row was evaluated, so the gate's answer is the empty one, with
 		// the same unchecked list: an unavailable read is not a passing gate.
 		record.Quality = quality
+		record.RelationQuality = relationQuality
+		record.RateQuality = rates.Quality
 		response.Record = record
 		return response, nil
 	}
@@ -173,6 +205,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 				reading.SourceRevision, rates, ratesVersion, decision, VPartial, unsupported.Error(), counts, identity,
 				append(append([]string(nil), reading.Unchecked...), "unsupported:"+unsupported.What))
 			record.Quality = quality
+			record.RelationQuality = relationQuality
+			record.RateQuality = rates.Quality
 			response.Record = record
 			return response, nil
 		}
@@ -203,6 +237,12 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	case qualityUndecided(quality) > 0:
 		verdict = VPartial
 		reason = fmt.Sprintf("%d row(s) could not be decided against the declared quality rules", qualityUndecided(quality))
+	case relationRefused(relationQuality) != "":
+		// A relation the rule refuses, or one the run could not decide, stops
+		// the summary the same way a refused row does: the relation-scope
+		// answer is part of what "complete" means.
+		verdict = VPartial
+		reason = "the declared relation-unique rule was " + relationRefused(relationQuality)
 	}
 	unchecked := append([]string(nil), reading.Unchecked...)
 	if request.Workspace != "" && workspaceManifestDigest != "" {
@@ -212,6 +252,8 @@ func Run(world ir.World, workspaceManifestDigest string, request Request, identi
 	record := NewRunRecord(PlanID, inputDigest, revision, meaningRevision, contract.DataID,
 		reading.SourceRevision, rates, ratesVersion, decision, verdict, reason, transformed.Counts, identity, unchecked)
 	record.Quality = quality
+	record.RelationQuality = relationQuality
+	record.RateQuality = rates.Quality
 	summary := renderSummary(transformed.Groups, contract.Output)
 	response.Record = record
 	response.Summary = summary
@@ -285,4 +327,17 @@ func qualityUndecided(quality QualityResult) int {
 		total += rule.Undecided
 	}
 	return total
+}
+
+// relationRefused returns the relation-scope answer's state when it stops the
+// summary, or empty when it does not. Both "not-satisfied" and "undecided"
+// stop it (the summary must not claim a relation it cannot vouch for);
+// "satisfied" and an empty answer do not.
+func relationRefused(quality QualityRelationResult) string {
+	for _, rule := range quality.Rules {
+		if rule.State == "not-satisfied" || rule.State == "undecided" {
+			return rule.State
+		}
+	}
+	return ""
 }

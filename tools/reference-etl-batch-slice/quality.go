@@ -28,6 +28,14 @@ type QualityResult struct {
 	Unchecked []string `json:"unchecked"`
 }
 
+// QualityRelationResult is the relation-scope half of the quality gate: one
+// answer per declared relation-unique rule the read could judge, and the
+// rules it could not, named in Unchecked rather than half-decided.
+type QualityRelationResult struct {
+	Rules     []QualityRelationRule `json:"rules"`
+	Unchecked []string              `json:"unchecked"`
+}
+
 // QualityRule is one declared rule and what the run answered about it.
 type QualityRule struct {
 	ID        string `json:"id"`
@@ -38,6 +46,25 @@ type QualityRule struct {
 	Satisfied    int `json:"satisfied"`
 	NotSatisfied int `json:"notSatisfied"`
 	Undecided    int `json:"undecided"`
+}
+
+// QualityRelationRule is one declared relation-unique rule and the run's
+// answer about the whole relation. It is a relation-scope answer — one per
+// rule per run — and lives beside, never inside, the row-scope answers: a
+// decision about the relation is not a decision about one row.
+type QualityRelationRule struct {
+	ID        string `json:"id"`
+	Relation  string `json:"relation"`
+	Attribute string `json:"attribute"`
+	// State is validationeval's own word: "satisfied", "not-satisfied", or
+	// "undecided". An undecided state carries its reason in Undecided, in
+	// the evaluator's own vocabulary.
+	State     string `json:"state"`
+	Undecided string `json:"undecided,omitempty"`
+	// ObservedKeys counts the key observations the rule was judged over,
+	// including the rows the read excluded. It is the width of the relation
+	// this answer speaks about.
+	ObservedKeys int `json:"observedKeys"`
 }
 
 // QualityRow is one row's declared-rule answer. Codes name which rule did not
@@ -126,6 +153,46 @@ func (s qualitySource) Number(attribute core.CanonicalID) (*big.Rat, error) {
 
 func (s qualitySource) RelationKeys(relation, attribute core.CanonicalID) ([]string, error) {
 	return nil, fmt.Errorf("relation %s is not readable from one row", relation)
+}
+
+// relationSource adapts the read's key observations to the evaluator's
+// stateful contract for one relation-unique rule. The observations were kept
+// before the read excluded any row, so a duplicate the read refused still
+// enters the rule's answer: a relation speaks about every row it carried, and
+// a row dropped from Rows did not stop being a row of the relation.
+type relationSource struct {
+	observations []KeyObservation
+	attribute    core.CanonicalID
+	// coverage is the read's own statement about whether these rows are all
+	// the rows: a read that did not reach its end cannot vouch for the whole
+	// relation, and the evaluator turns that into an undecided answer rather
+	// than a satisfied one.
+	coverage validationeval.Coverage
+}
+
+func (s relationSource) ReadNumber(attribute core.CanonicalID) (validationeval.NumberReading, error) {
+	return validationeval.NumberReading{}, fmt.Errorf("relation-unique %s does not read a number", s.attribute)
+}
+
+func (s relationSource) ReadRelationKeys(relation, attribute core.CanonicalID) (validationeval.RelationReading, error) {
+	if attribute != s.attribute {
+		return validationeval.RelationReading{}, fmt.Errorf("the rule reads %s, but this source observed %s", attribute, s.attribute)
+	}
+	keys := make([]validationeval.KeyReading, 0, len(s.observations))
+	for _, observation := range s.observations {
+		if !observation.HasCells {
+			// The row's cells were never built (field-count mismatch), so
+			// nobody read its value: that is not-fetched, not null.
+			keys = append(keys, validationeval.KeyReading{State: validationeval.ValueNotFetched})
+			continue
+		}
+		if !observation.Present {
+			keys = append(keys, validationeval.KeyReading{State: validationeval.ValueNull})
+			continue
+		}
+		keys = append(keys, validationeval.KeyReading{State: validationeval.ValuePresent, Key: observation.Value})
+	}
+	return validationeval.RelationReading{Coverage: s.coverage, Keys: keys}, nil
 }
 
 // Quality evaluates the declared positive rules over the read rows.
@@ -247,4 +314,155 @@ func Quality(world namespaceSource, data *semantic.Data, ruleIDs []string, readi
 	// byte-stable ordering the rest of the run records.
 	sort.SliceStable(result.Rows, func(i, j int) bool { return result.Rows[i].Row < result.Rows[j].Row })
 	return result, nil
+}
+
+// QualityRelationRules evaluates the declared relation-unique rules that
+// resolve to the read Data, over the key observations the read kept before
+// excluding any row.
+//
+// The scope is the one Codex's decision (2026-12-07) fixed for the first
+// vertical: a rule whose relation resolves to this Data through
+// Data.Relations and whose single attribute the read observed. A rule outside
+// that scope (a relation this read does not carry, a composite comparison) is
+// reported as unchecked here rather than half-decided — naming what the gate
+// did not evaluate is the same discipline as the input's unchecked list.
+func QualityRelationRules(world namespaceSource, data *semantic.Data, ruleIDs []string, reading Reading) (QualityRelationResult, error) {
+	result := QualityRelationResult{Rules: []QualityRelationRule{}, Unchecked: []string{}}
+	if data == nil {
+		return result, nil
+	}
+	declared := map[string]semantic.Validation{}
+	for _, ns := range world.Namespaces() {
+		for _, rule := range ns.Validations {
+			if rule.Kind == semantic.ValidationRelationUnique {
+				declared[string(rule.ID)] = rule
+			}
+		}
+	}
+	// The relations this Data declares, for resolving a rule's Relation to a
+	// target. The read reads the rows of one Data; a rule whose relation does
+	// not resolve to a target Data cannot be judged from these rows.
+	relationTarget := map[core.CanonicalID]core.CanonicalID{}
+	for _, relation := range data.Relations {
+		relationTarget[relation.ID] = relation.Target
+	}
+	for _, id := range ruleIDs {
+		rule, ok := declared[id]
+		if !ok {
+			continue // not a relation-unique rule; the row-scope gate owns it
+		}
+		// The rule's relation must resolve, and its target must be the Data
+		// these rows are rows of: this read reads one Data, so a relation
+		// aimed at another Data is outside the scope of one read.
+		target, resolves := relationTarget[rule.Relation]
+		if !resolves || target != data.ID {
+			result.Unchecked = append(result.Unchecked,
+				"relation-unique:"+string(rule.ID)+":relation-does-not-resolve-to-this-data")
+			continue
+		}
+		// The attribute must be one the read observed. A rule over an
+		// attribute the caller did not ask the read to observe stays
+		// unchecked: judging it from nothing would be an invented answer.
+		observed := len(reading.KeyObservations) > 0
+		var attributeSymbol string
+		for _, attribute := range data.Attributes {
+			if attribute.ID == rule.Attribute {
+				attributeSymbol = attribute.Symbol
+				break
+			}
+		}
+		if !observed || attributeSymbol == "" || attributeSymbol != observeSymbolOf(reading) {
+			result.Unchecked = append(result.Unchecked,
+				"relation-unique:"+string(rule.ID)+":attribute-not-observed-by-this-read")
+			continue
+		}
+		// The coverage the read itself claimed: a read that reached its end
+		// vouches for the rows it read; a cut read vouches for less, and the
+		// evaluator answers undecided instead of satisfied.
+		coverage := validationeval.CoveragePartial
+		if reading.Completeness == VComplete {
+			coverage = validationeval.CoverageComplete
+		}
+		decision, err := validationeval.Decide(rule, relationSource{
+			observations: reading.KeyObservations,
+			attribute:    rule.Attribute,
+			coverage:     coverage,
+		}, validationeval.Operators{})
+		if err != nil {
+			return QualityRelationResult{}, fmt.Errorf("evaluate relation-unique %s: %w", rule.ID, err)
+		}
+		answer := QualityRelationRule{
+			ID:           string(rule.ID),
+			Relation:     string(rule.Relation),
+			Attribute:    string(rule.Attribute),
+			ObservedKeys: len(reading.KeyObservations),
+		}
+		switch {
+		case decision.Undecided != nil:
+			answer.State = "undecided"
+			answer.Undecided = string(decision.Undecided.Reason)
+		default:
+			answer.State = string(decision.Result)
+		}
+		result.Rules = append(result.Rules, answer)
+	}
+	return result, nil
+}
+
+// observeSymbolOf returns the attribute symbol the read observed, or empty.
+// The read keeps observations for one attribute per Read; the symbol is
+// recovered from the first observation's own record only through the option
+// that produced it, so it is carried here beside the observations.
+func observeSymbolOf(reading Reading) string {
+	return reading.ObservedAttribute
+}
+
+// RelationUniqueRuleIDs returns the canonical IDs of the declared
+// relation-unique validations over the given Data's attributes, in
+// declaration order. They are the relation-scope rules this slice may judge
+// from one read.
+func RelationUniqueRuleIDs(world namespaceSource, data *semantic.Data) []string {
+	if data == nil {
+		return nil
+	}
+	attributeIDs := map[core.CanonicalID]bool{}
+	for _, attribute := range data.Attributes {
+		attributeIDs[attribute.ID] = true
+	}
+	var ids []string
+	for _, ns := range world.Namespaces() {
+		for _, rule := range ns.Validations {
+			if rule.Kind != semantic.ValidationRelationUnique {
+				continue
+			}
+			if !attributeIDs[rule.Attribute] {
+				continue
+			}
+			ids = append(ids, string(rule.ID))
+		}
+	}
+	return ids
+}
+
+// RelationAttributeSymbol returns the cell symbol of the attribute a
+// relation-unique rule reads, or empty when the Data does not declare it. The
+// read needs the symbol to know which cell to observe.
+func RelationAttributeSymbol(world namespaceSource, data *semantic.Data, ruleID string) (string, error) {
+	if data == nil {
+		return "", nil
+	}
+	for _, ns := range world.Namespaces() {
+		for _, rule := range ns.Validations {
+			if string(rule.ID) != ruleID || rule.Kind != semantic.ValidationRelationUnique {
+				continue
+			}
+			for _, attribute := range data.Attributes {
+				if attribute.ID == rule.Attribute {
+					return attribute.Symbol, nil
+				}
+			}
+			return "", fmt.Errorf("the rule reads attribute %s, which the Data %s does not declare", rule.Attribute, data.ID)
+		}
+	}
+	return "", nil
 }

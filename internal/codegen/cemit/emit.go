@@ -58,6 +58,12 @@ type Input struct {
 	Prefix string // Defaults to "tei".
 	Scale  uint8  // Zero selects DefaultScale.
 	Rules  []Rule
+	// MaxKeys and MaxRows are the generation-time memory limits of the
+	// relation rules. Zero selects the default the standard part declares;
+	// a value set here is written into the bundle, so the limit a caller
+	// sized for is the limit the bundle holds.
+	MaxKeys int // relation-unique: the most keys one evaluation remembers
+	MaxRows int // no-overlap: the most rows one evaluation remembers
 }
 
 // Output holds the generated files and the records of their bindings.
@@ -413,7 +419,7 @@ func Emit(input Input) Output {
 		b.ComparedNumber = numbers[b.ComparedAttr]
 		out.Bindings = append(out.Bindings, b.Binding)
 	}
-	out.writeFiles(basename, scale, accepted)
+	out.writeFiles(basename, scale, input.MaxKeys, input.MaxRows, accepted)
 	return out
 }
 

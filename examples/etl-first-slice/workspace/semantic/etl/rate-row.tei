@@ -23,3 +23,15 @@ data RateRow {
         field etl.rate_row.base_currency
     }
 }
+
+// rate_positive is the declared quality rule of the conversion table this
+// slice converts with. The path requires a positive rate for every row it
+// reads (rates.go refuses a non-positive rate before the convert), so the
+// declaration moves that contract to the Workspace instead of leaving it as
+// the code's private check: the gate answers with validationeval's three
+// values, and a missing declaration refuses the run rather than letting a
+// zero rate through. The rule speaks about the table's rows only — it is not
+// a constraint on every use of the currency-rate-middle role.
+validation etl.rate_row.rate_positive positive {
+    attribute etl.rate_row.rate
+}

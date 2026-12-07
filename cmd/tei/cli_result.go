@@ -384,7 +384,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 					resolved, resolveErr = catalog.ResolveEnvironmentWithLock(env, lock)
 				}
 			} else {
-				resolved, resolveErr = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare. A requirement declared by an
+				// unselected plugin is not this environment's dependency.
+				resolved, resolveErr = catalog.ResolveEnvironmentScoped(env)
 			}
 			if resolveErr != nil {
 				// Same rule as plugin-runtime-plan: an unusable lock is an input
@@ -437,7 +440,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			}
 			return emitResult(out, resultEnvelopeWithWorkspace(command, mode, lock, identity), 0)
 		}
-		lock, err := plugin.BuildLock(catalog, environments)
+		// The scoped path records what EACH environment resolved: a capability
+		// requirement declared by a plugin an environment does not select never
+		// enters that environment's lock.
+		lock, err := catalog.BuildLockScoped(environments)
 		if err != nil {
 			return emitResult(out, resultFailure(command, resultCodePluginLockFailed, err), 2)
 		}
@@ -460,7 +466,9 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 				r, err = catalog.ResolveEnvironmentWithLock(env, lock)
 			} else {
-				r, err = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare.
+				r, err = catalog.ResolveEnvironmentScoped(env)
 			}
 			if err != nil {
 				if plugin.IsInvalidLock(err) {
