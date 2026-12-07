@@ -35,6 +35,8 @@ type devCheckEnvelope struct {
 		NotCovered         []string                          `json:"notCovered"`
 		AuthorityLimits    []string                          `json:"authorityLimits"`
 		Described          []string                          `json:"described"`
+		MergeBlocking      bool                              `json:"mergeBlocking"`
+		GateRefused        bool                              `json:"gateRefused"`
 	} `json:"result"`
 }
 
@@ -321,5 +323,96 @@ func TestDevCheckAdvertisesTheRowSetFlag(t *testing.T) {
 	}
 	if !seen {
 		t.Fatalf("the advertisement does not list -rows-file: %v", record.OptionalFlags)
+	}
+}
+
+// A gate must be something CI can fail on. Every sibling projection exits 0 with
+// ok:true even when it finds problems, because `ok` describes whether the report was
+// produced. That convention is right for a projection and wrong for a gate, so -gate
+// makes a merge-blocking model exit 3 and leaves the default invocation untouched.
+func TestDevCheckGateExitsNonZeroOnAMergeBlockingModel(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/xref.json"
+	// A dangling cross reference: a warning, not an error, but the model states a
+	// declaration its own contents cannot settle.
+	document := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "xref",
+  "name": "Xref",
+  "dataElements": [{"id": "order", "name": "Order"}],
+  "functionElements": [{"id": "submit", "name": "Submit"}],
+  "crossReferences": [
+    {"id": "x-bad", "kind": "function-to-data", "fromKind": "function", "fromId": "submit",
+     "toKind": "data", "toId": "absent", "directed": true}
+  ]
+}`
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+
+	// With -gate the command refuses the model.
+	envelope, code := runDevCheck(t, "-model", path, "-gate")
+	if code != 3 {
+		t.Fatalf("exited %d, want 3 for a merge-blocking model under -gate", code)
+	}
+	// The payload says the same thing as the exit code, so a caller reading either
+	// learns the same fact.
+	if !envelope.Result.GateRefused {
+		t.Fatalf("the payload does not say the gate refused the model")
+	}
+	if !envelope.Result.MergeBlocking {
+		t.Fatalf("the payload does not say the model is merge-blocking")
+	}
+
+	// Without -gate the projection contract is unchanged: exit 0, ok:true.
+	envelope, code = runDevCheck(t, "-model", path)
+	if code != 0 {
+		t.Fatalf("exited %d without -gate, want 0: only -gate turns the verdict into an exit code", code)
+	}
+	if !envelope.OK {
+		t.Fatalf("the projection did not report ok:true")
+	}
+	if envelope.Result.GateRefused {
+		t.Fatalf("the payload claims the gate refused the model although -gate was not given")
+	}
+}
+
+// A sound model passes the gate: the exit code is about the model, not about whether
+// -gate was given.
+func TestDevCheckGatePassesASoundModel(t *testing.T) {
+	model := "../../testdata/three-element/order-system/model.json"
+	envelope, code := runDevCheck(t, "-model", model, "-gate")
+	if code != 0 {
+		t.Fatalf("exited %d, want 0 for a sound model under -gate", code)
+	}
+	if !envelope.OK || envelope.Result.GateRefused {
+		t.Fatalf("a sound model was refused: ok=%v gateRefused=%v",
+			envelope.OK, envelope.Result.GateRefused)
+	}
+	if envelope.Result.MergeBlocking {
+		t.Fatalf("the shipped model is reported as merge-blocking")
+	}
+}
+
+// The advertisement names -gate, because a caller has to be able to find it.
+func TestDevCheckAdvertisesTheGateFlag(t *testing.T) {
+	var record *cliSubcommandRecord
+	for i := range threeElementSubcommands {
+		if threeElementSubcommands[i].Name == "dev-check" {
+			record = &threeElementSubcommands[i]
+		}
+	}
+	if record == nil {
+		t.Fatalf("the discovery table has no dev-check subcommand")
+	}
+	seen := false
+	for _, name := range record.OptionalFlags {
+		if name == "gate" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("the advertisement does not list -gate: %v", record.OptionalFlags)
 	}
 }

@@ -25,6 +25,7 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet("three-element dev-check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	modelPath := fs.String("model", "", "path to three-element model JSON")
+	gate := fs.Bool("gate", false, "exit non-zero when the model is merge-blocking")
 	rows := fs.String("rows", "3", "how many candidate rows per Data element to generate and check")
 	rowsFile := fs.String("rows-file", "", "path to a row set JSON to check instead of generating one")
 	if err := fs.Parse(args); err != nil {
@@ -76,6 +77,15 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 		}
 		described = append(described, line)
 	}
+	code := 0
+	// -gate turns the verdict into an exit code, so CI can fail on it. The default
+	// invocation keeps the projection contract: exit 0 with ok:true, because `ok`
+	// describes whether the report was produced, not whether the model is mergeable.
+	// Exit 3 is used rather than 1 (which the envelope reserves for ok:false) so a
+	// caller can tell "the gate refused this model" from "the command failed".
+	if *gate && report.MergeBlocking {
+		code = 3
+	}
 	return writeThreeElementResponse(out, threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.dev-check/v0",
 		// The gate ran. `clean` is derived from the steps, and the five limits state
@@ -86,9 +96,13 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 			threeelement.DevCheckReport
 			// Described is the same steps as one line each.
 			Described []string `json:"described"`
+			// GateRefused is true when -gate was given and the model is
+			// merge-blocking, so the exit code and the payload say the same thing.
+			GateRefused bool `json:"gateRefused"`
 		}{
 			DevCheckReport: report,
 			Described:      described,
+			GateRefused:    *gate && report.MergeBlocking,
 		},
-	}, 0)
+	}, code)
 }

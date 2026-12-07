@@ -38,7 +38,7 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "dev-check",
 		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file"},
+		OptionalFlags: []string{"rows", "rows-file", "gate"},
 		Output:        "tei.cli.three-element.dev-check/v0",
 	},
 	{
