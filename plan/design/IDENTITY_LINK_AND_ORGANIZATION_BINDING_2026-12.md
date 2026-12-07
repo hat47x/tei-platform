@@ -347,7 +347,7 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 | 委任の作成時不変条件・失効 | `tools/reference-order-assist-provider-offline/approval.go` | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | 増幅禁止・自己委任禁止・連鎖禁止・取り消し来歴（DG-01〜06、実PostgreSQL） |
 | 自己承認（利益相反）の拒否 | 同上 | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | `approval_case.applicant` を記録し、申請者自身の判断を拒否（DG-07、実PostgreSQL） |
 | 委任期間の閉区間固定 | 同上 | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | 四つの境界日付（前日・初日・末日・翌日）で閉区間であることを実DBで固定（DG-08） |
-| 委任の金額上限 | 同上 | [#7465](https://github.com/hat47x/tei-platform/pull/7465) | **main統合済み** | `amount_cap_minor`。上限ちょうどは受理（閉区間）。承認だけに効く（DG-09、実PostgreSQL） |
+| 委任の金額上限 | 同上 | [#7465](https://github.com/hat47x/tei-platform/pull/7465)（closed。内容は[#7537](https://github.com/hat47x/tei-platform/pull/7537)として統合） | **main統合済み** | `amount_cap_minor`。上限ちょうどは受理（閉区間）。承認だけに効く（DG-09、実PostgreSQL） |
 | 委任の対象Case限定 | 同上 | [#7504](https://github.com/hat47x/tei-platform/pull/7504)・[#7537](https://github.com/hat47x/tei-platform/pull/7537) | **main統合済み** | `case_scope`。限定された委任は対象Caseでしか判断できない。対象外で役割持ちは判断できる（DG-10、実PostgreSQL） |
 | 組織Personの供給口 | `internal/security/orgperson/postgres/directory.go` | [#7478](https://github.com/hat47x/tei-platform/pull/7478) | **main統合済み** | §3.11 の NOT ACCEPTED（供給口が無い）を埋める。配備が固定した表・列から人物識別子を読む。**所属・役職・権限は導出しない**（#2386のOwner境界） |
 | B2Cの行Scope機構と所有者読み | `reference/web-composition/go-host/consumer_own_row.go`・`internal/security/consumerownrow/postgres/owner_table.go` | [#7554](https://github.com/hat47x/tei-platform/pull/7554) | **main統合済み** | 検証済みprincipalと、resource行が記録する所有者を比べる機構。機構であってpolicyではない。列は決めない |
