@@ -223,3 +223,67 @@ func TestAgreementRegressionDirectionOnTwoFixtures(t *testing.T) {
 			forward.Summary.ByKind, reverse.Summary.ByKind)
 	}
 }
+
+// Impact on a shipped model must answer with CONTENT, not merely without error. The
+// earlier agreement test only called AnalyzeChangeImpact and checked the error, so a
+// walk that returned an empty impact list would have passed it. This pins what the
+// answer must contain, measured from the shipped fixture.
+//
+// order-system declares the Data element `order`, which four Functions operate on, four
+// CRUD definitions name, one cross reference points at, and one relation connects to
+// `customer`. Both directions therefore appear in the answer.
+func TestAgreementImpactNamesTheDeclarationsAroundOrder(t *testing.T) {
+	model := loadShippedFixture(t, "../../testdata/three-element/order-system/model.json")
+	analysis, err := threeelement.AnalyzeChangeImpact(model, "order", "data")
+	if err != nil {
+		t.Fatalf("impact on the declared Data element: %v", err)
+	}
+
+	// The answer must not be empty: `order` is referenced by several declarations.
+	if len(analysis.Impacts) == 0 {
+		t.Fatalf("impact on `order` returned no edge, so a walk that finds nothing would pass")
+	}
+
+	kindSeen := map[string]bool{}
+	directionSeen := map[string]bool{}
+	for _, impact := range analysis.Impacts {
+		kindSeen[impact.Impact] = true
+		directionSeen[impact.Direction] = true
+	}
+
+	// Both directions appear, because `order` has outgoing and incoming declarations.
+	if !directionSeen["referenced-by"] {
+		t.Errorf("no incoming edge is named: %+v", analysis.Impacts)
+	}
+	if !directionSeen["references"] {
+		t.Errorf("no outgoing edge is named: %+v", analysis.Impacts)
+	}
+
+	// The Functions that operate on `order` must be named as referencing it.
+	wantFunctions := map[string]bool{}
+	for _, function := range model.FunctionElements {
+		for _, operation := range function.Operations {
+			if operation.DataID == "order" {
+				wantFunctions[function.ID] = true
+			}
+		}
+	}
+	named := map[string]bool{}
+	for _, impact := range analysis.Impacts {
+		if impact.Impact == "operation" && impact.Direction == "referenced-by" {
+			named[impact.SubjectID] = true
+		}
+	}
+	for id := range wantFunctions {
+		if !named[id] {
+			t.Errorf("the Function %q operates on `order` but impact does not name it: %+v",
+				id, analysis.Impacts)
+		}
+	}
+
+	// The limits travel with the answer, so a consumer that reads only the list learns
+	// what was not derived.
+	if len(analysis.NotCovered) == 0 {
+		t.Fatalf("the impact answer states no notCovered limit")
+	}
+}
