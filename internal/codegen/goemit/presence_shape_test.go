@@ -42,6 +42,12 @@ func TestRuleShapePackageIsGeneratedFromTheDefinition(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
 			continue
 		}
+		// A package's own tests are written by hand, not generated. Counting
+		// them here made a hand-written ruleshape_test.go read as a stale
+		// generated file and turned main red (2026-12-07).
+		if strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
 		committed = append(committed, entry.Name())
 		got, err := os.ReadFile(filepath.Join("internal", "ruleshape", entry.Name()))
 		if err != nil {
@@ -57,6 +63,9 @@ func TestRuleShapePackageIsGeneratedFromTheDefinition(t *testing.T) {
 		}
 	}
 	for name := range want {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
 		if !containsString(committed, name) {
 			t.Errorf("the definition generates %s, which internal/ruleshape does not hold; run go generate in internal/codegen/goemit", name)
 		}
