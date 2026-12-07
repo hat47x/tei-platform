@@ -149,6 +149,19 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
   現状この3種（identifier・integer・日付時刻）であり、自由なテキストは
   この型で渡す。
 
+## 分類の一覧（categories）
+
+一覧の絞り込みで客が選べる値の選択肢を、分類の一覧として足した。
+
+- 掲載されている商品が持つ分類を、重複なく、分類名順に返す。
+  非掲載の商品の分類は選択肢に現れない。
+- browse 読み取りは行を一意に並べるため、各行が商品の鍵を持つ必要がある。
+  分類ごとに最小の商品番号をその行の鍵にする（`min(product_id)` と
+  `GROUP BY category`）。**鍵なしの DISTINCT は browse 読み取りでは
+  返せない**（Contract Query が鍵の属性を要求する）。
+- 受入は `cmd/tei/shop_category_list_pg_test.go` が、DRINK と STATIONERY の
+  2行が名前順で出ることを独立Expectedで照合する。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、
