@@ -118,7 +118,7 @@ func TestOutcomeCarriesTheDeclaredProperties(t *testing.T) {
 		migration.Step{
 			Kind:         migration.StepData,
 			SQL:          &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "UPDATE public.orders SET note = '' WHERE note IS NULL"},
-			Declarations: migration.DataStepDeclarations{Idempotent: true, BatchLimit: 100},
+			Declarations: &migration.DataStepDeclarations{Idempotent: true, BatchLimit: 100},
 		},
 	)
 
@@ -133,7 +133,7 @@ func TestOutcomeCarriesTheDeclaredProperties(t *testing.T) {
 	}
 	// A step with no declaration reports an empty struct, which is not the
 	// same claim as "safe to repeat".
-	definition.Steps[0].Declarations = migration.DataStepDeclarations{}
+	definition.Steps[0].Declarations = nil
 	report, err = migration.ApplyDataSteps(context.Background(), definition, environment.ProviderPostgres,
 		recordingExecutor(&statements, []int64{3}), nil)
 	if err != nil {
@@ -152,7 +152,7 @@ func TestReversibleStepInsideNotReversibleDefinitionIsRefused(t *testing.T) {
 		Steps: []migration.Step{{
 			Kind:         migration.StepData,
 			SQL:          &migration.SQLStep{Provider: environment.ProviderPostgres, Source: "DELETE FROM public.orders"},
-			Declarations: migration.DataStepDeclarations{Reversible: true},
+			Declarations: &migration.DataStepDeclarations{Reversible: true},
 		}},
 	}
 	err := migration.ValidateDataStepDeclarations(definition)

@@ -184,6 +184,9 @@ func TestParseMigrationReadsDataStepDeclarations(t *testing.T) {
 		t.Fatalf("steps=%d", len(definition.Steps))
 	}
 	declared := definition.Steps[0].Declarations
+	if declared == nil {
+		t.Fatal("a declared step carried no declarations")
+	}
 	if !declared.Idempotent || declared.BatchLimit != 500 || !declared.Reversible {
 		t.Fatalf("declarations=%+v", declared)
 	}
@@ -204,8 +207,8 @@ func TestParseMigrationReadsDataStepDeclarations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse plain: %v", err)
 	}
-	if !definition.Steps[0].Declarations.Empty() {
-		t.Fatalf("an undeclared step produced declarations: %+v", definition.Steps[0].Declarations)
+	if definition.Steps[0].Declarations != nil {
+		t.Fatalf("an undeclared step produced declarations: %+v", *definition.Steps[0].Declarations)
 	}
 }
 

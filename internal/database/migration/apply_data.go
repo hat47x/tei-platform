@@ -156,7 +156,11 @@ func hasVerifyStep(definition Definition) bool {
 // boundary does not verify the idempotence claim by re-executing the step; a
 // claim the database proves is a different, future question.
 func runDataStep(ctx context.Context, ordinal int, step Step, provider environment.DatabaseProvider, execute MigrationStatementExecutor) (DataStepOutcome, error) {
-	outcome := DataStepOutcome{Step: ordinal, Kind: StepData, Description: step.Description, Declarations: step.Declarations}
+	outcome := DataStepOutcome{Step: ordinal, Kind: StepData, Description: step.Description}
+	if step.Declarations != nil {
+		declared := *step.Declarations
+		outcome.Declarations = declared
+	}
 	if step.SQL == nil {
 		return outcome, fmt.Errorf("the data step carries no sql block")
 	}
@@ -197,7 +201,11 @@ func runDataStep(ctx context.Context, ordinal int, step Step, provider environme
 // checkVerifyStep reads the number a verify step measures and compares it with
 // the expectation the step declares.
 func checkVerifyStep(ctx context.Context, ordinal int, step Step, provider environment.DatabaseProvider, query MigrationQueryFunc) (DataStepOutcome, error) {
-	outcome := DataStepOutcome{Step: ordinal, Kind: StepVerify, Description: step.Description, Declarations: step.Declarations}
+	outcome := DataStepOutcome{Step: ordinal, Kind: StepVerify, Description: step.Description}
+	if step.Declarations != nil {
+		declared := *step.Declarations
+		outcome.Declarations = declared
+	}
 	if step.SQL == nil {
 		return outcome, fmt.Errorf("the verify step carries no sql block")
 	}

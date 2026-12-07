@@ -74,9 +74,12 @@ type Step struct {
 	SQL         *SQLStep           `json:"sql,omitempty"`
 	Description string             `json:"description,omitempty"`
 	// Declarations are the properties a data step declares about the write it
-	// performs (idempotent, batch <n>, reversible). They are optional; the
-	// zero value declares nothing. See DataStepDeclarations.
-	Declarations DataStepDeclarations `json:"declarations,omitempty"`
+	// performs (idempotent, batch <n>, reversible). They are optional; nil
+	// declares nothing. A pointer keeps an undeclared step out of the JSON of
+	// a World: a non-pointer struct with omitempty always marshals, and that
+	// would change every migration's JSON — and with it the reference
+	// Workspace fingerprint — even when nothing was declared.
+	Declarations *DataStepDeclarations `json:"declarations,omitempty"`
 }
 
 type SQLStep struct {

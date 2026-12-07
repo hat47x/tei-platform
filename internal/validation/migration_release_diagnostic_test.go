@@ -177,7 +177,7 @@ func TestMigrationDataStepReversibilityContradictionIsReported(t *testing.T) {
 			Steps: []migration.Step{{
 				Kind:         migration.StepData,
 				SQL:          &migration.SQLStep{Provider: "postgres", Source: "DELETE FROM t"},
-				Declarations: migration.DataStepDeclarations{Reversible: true},
+				Declarations: &migration.DataStepDeclarations{Reversible: true},
 			}},
 		}},
 	}

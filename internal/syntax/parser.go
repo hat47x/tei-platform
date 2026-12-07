@@ -992,7 +992,12 @@ func (p *Parser) ParseMigration() (migration.Definition, error) {
 			} else if kindTok == "verify" {
 				kind = migration.StepVerify
 			}
-			m.Steps = append(m.Steps, migration.Step{Kind: kind, SQL: &migration.SQLStep{Provider: provider, Source: strings.TrimSpace(body)}, Description: description, Declarations: declarations})
+			var stepDeclarations *migration.DataStepDeclarations
+			if !declarations.Empty() {
+				declared := declarations
+				stepDeclarations = &declared
+			}
+			m.Steps = append(m.Steps, migration.Step{Kind: kind, SQL: &migration.SQLStep{Provider: provider, Source: strings.TrimSpace(body)}, Description: description, Declarations: stepDeclarations})
 		default:
 			return m, p.errAt(t, "expected database, parent, recovery, schema, data, or verify")
 		}

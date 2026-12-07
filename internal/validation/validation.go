@@ -760,7 +760,7 @@ func Validate(w ir.World) []Diagnostic {
 			// recovery strategy says not-reversible contradicts itself: the
 			// step claims an undo the migration refuses to have. This is an
 			// error because no execution order can make both true.
-			if step.Kind == migration.StepData && step.Declarations.Reversible && m.Recovery == migration.RecoveryNotReversible {
+			if step.Kind == migration.StepData && step.Declarations != nil && step.Declarations.Reversible && m.Recovery == migration.RecoveryNotReversible {
 				out = append(out, errd("MIGRATION_DATA_STEP_REVERSIBILITY_CONTRADICTION",
 					"migration %s step %d declares reversible but the migration's recovery strategy is not-reversible; a step cannot claim an undo the definition refuses",
 					m.ID, i+1))

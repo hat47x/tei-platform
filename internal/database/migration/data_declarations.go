@@ -148,7 +148,7 @@ func ValidateDataStepDeclarations(definition Definition) error {
 		if step.Kind != StepData {
 			continue
 		}
-		if step.Declarations.Reversible && definition.Recovery == RecoveryNotReversible {
+		if step.Declarations != nil && step.Declarations.Reversible && definition.Recovery == RecoveryNotReversible {
 			return fmt.Errorf("migration %s data step %d declares reversible, but the migration's recovery strategy is %s; a step cannot claim an undo the definition refuses",
 				definition.ID, i+1, RecoveryNotReversible)
 		}
