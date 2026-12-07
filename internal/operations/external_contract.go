@@ -174,12 +174,7 @@ type ExternalTypeMapping struct {
 	Reason string `json:"reason"`
 }
 
-// ExternalUnresolved is one thing the reader could not map.
-type ExternalUnresolved struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type ExternalUnresolved = ProjectionGap
 
 // ExternalContractAuthorityLimits is the fixed set of statements this projection
 // makes about its own authority.
