@@ -1,6 +1,6 @@
 # reference-external-adoption-authority
 
-技術検証用サンプル[`external-adoption-authority`](../../reference/external-adoption-authority/README.md)(サンプル9)の工程1〜4を、一つの通しの記録として実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.9節](../../plan/design/TECH_VALIDATION_SAMPLES_2026-10.md#49-外部アプリの契約を意味として取り込み案件で受理するまでexternal-adoption-authority)です。
+技術検証用サンプル[`external-adoption-authority`](../../reference/external-adoption-authority/README.md)(サンプル9)の工程1〜4を、一つの通しの記録として実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.9節](../../plan/design/TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md#49-外部アプリの契約を意味として取り込み案件で受理するまでexternal-adoption-authority)です。
 
 この実装はサンプル固有の処理で、`internal/`の基盤には入れていません。既存資産は変更せずに呼びます。固定入力(`reference/sui-adoption`、拡張カタログの`testdata/extensions`)は作業ディレクトリへ複製してから使い、リポジトリには書きません。SUIやSEIのリポジトリとネットワークへは取りに行きません。外部側の変化は、固定した入力の複製を書き換えて模擬します。
 
