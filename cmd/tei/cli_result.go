@@ -354,10 +354,11 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 	if diagnostic && command == "plugin-resolve" {
 		report := cliResultEnvelope{SchemaVersion: resultSchemaVersion(command), Mode: "unvalidated-candidates", Error: &cliFailure{Code: "UNVALIDATED_CANDIDATES", Message: "diagnostic only; not validated or authorized for execution"}}
 		detail := struct {
-			WorkspaceValidated bool                    `json:"workspaceValidated"`
-			Diagnostics        []validation.Diagnostic `json:"diagnostics"`
-			Candidates         *plugin.ResolvedSet     `json:"candidates,omitempty"`
-			SelectionError     *cliFailure             `json:"selectionError,omitempty"`
+			WorkspaceValidated   bool                              `json:"workspaceValidated"`
+			Diagnostics          []validation.Diagnostic           `json:"diagnostics"`
+			Candidates           *plugin.ResolvedSet               `json:"candidates,omitempty"`
+			SelectionError       *cliFailure                       `json:"selectionError,omitempty"`
+			OptionalDependencies []plugin.OptionalDependencyReport `json:"optionalDependencies,omitempty"`
 		}{Diagnostics: ds}
 		fail := func(code, message string) {
 			detail.SelectionError = &cliFailure{Code: code, Message: message}
@@ -402,6 +403,25 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 			} else if detail.SelectionError == nil {
 				detail.Candidates = &resolved
+				// Each selected plugin's optional dependencies are projected so a
+				// caller reading the diagnostic sees what the environment would
+				// gain if they were satisfied. An unfilled optional dependency is
+				// not an error; this field only makes the two states visible.
+				for _, definition := range w.Plugins {
+					selected := false
+					for _, identity := range resolved.Plugins {
+						if identity.ID == definition.ID {
+							selected = true
+							break
+						}
+					}
+					if !selected {
+						continue
+					}
+					if report := plugin.ProjectOptionalDependencies(definition, catalog); len(report.Optional) > 0 {
+						detail.OptionalDependencies = append(detail.OptionalDependencies, report)
+					}
+				}
 			}
 		}
 		report.Result = detail
@@ -434,7 +454,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
-			lock, err := plugin.ReissueLock(catalog, environments, previous)
+			// The scoped reissue rebuilds through the same resolution that
+			// created the lock, so a lock that recorded a capability
+			// requirement's answer survives reissue.
+			lock, err := catalog.ReissueLockScoped(environments, previous)
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}

@@ -135,6 +135,22 @@ func Validate(w ir.World) []Diagnostic {
 	// foreign key type has a field for it and the DDL emits no on delete
 	// clause, so the database does not enforce it.
 	out = append(out, ValidateRelationOnDeleteCorrespondence(w)...)
+	// An attribute that states it is required, carried onto a column the
+	// mapping allows to hold NULL, is a warning: the meaning requires a value
+	// the database does not require.
+	out = append(out, ValidateRequiredNullabilityCorrespondence(w)...)
+	// A candidate key that no physical unique constraint carries is a
+	// warning: the meaning says which attributes identify a row, and the
+	// database accepts duplicates for that combination.
+	out = append(out, ValidateCandidateKeyUniquenessCorrespondence(w)...)
+	// A primary key column the mapping declares nullable is a warning: providers
+	// disagree about it — PostgreSQL refuses to build the table while SQLite
+	// emits it — so the same declaration does not mean the same schema.
+	out = append(out, ValidatePrimaryKeyNullability(w)...)
+	// A declared constraint name longer than PostgreSQL accepts is a warning:
+	// PostgreSQL refuses to build the table while SQLite emits the name, so the
+	// same declaration does not build on every provider.
+	out = append(out, ValidateDeclaredConstraintNameLength(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}

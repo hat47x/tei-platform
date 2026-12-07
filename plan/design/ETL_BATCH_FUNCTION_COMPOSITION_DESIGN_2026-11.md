@@ -247,7 +247,7 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 | **Java** | `tools/reference-generator-selection`の`templates/*.java.tmpl`（`Main.java`・`LineAmounts.java`・`TeiFailure.java`）と`java_test.go`・`java_failure_contract_test.go` | 契約・fixture・同じ独立Expectedで候補を生成・選択・検証する。失敗契約（`TeiFailure`）もTarget側で同一の区分を保つ | build入力の対象が基準版で解消できない場合は`unsupported` |
 | **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go`、`wasi_node.js` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
 | **Wasm / WASI** | 同`wasi_test.go`・`wasm_test.go`、`templates/wasi_node.js` | 同一bytesを再現してからbuildする。実行はsandbox/measurementの範囲で行い、OS権限の境界を`reference-generator-selection`側の隔離に委ねる | build入力・OS承認・権限境界が未確認なら実行しない |
-| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | 未評価。[#4435](https://github.com/hat47x/tei-platform/issues/4435)が「追加できる／追加できない（制約付き）」を証拠付きで判定する。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
+| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | **評価済み・追加できない（2026-12-08実測、[#4435](https://github.com/hat47x/tei-platform/issues/4435)）**。検証環境（Windows、.NET SDK無し、Framework 4の`csc.exe`のみ）で、同一ソースの2回ビルドが**byte同一にならない**ことを実測（異なるディレクトリ・同一ディレクトリ再ビルドのいずれもdigestが変わる。`-deterministic`は旧cscで未対応＝CS2007）。既存Generator契約の受入が要求するbuild reproducibility「path-independent-twice」を満たせないため、候補を追加しない。再評価の条件：.NET SDK（Roslyn `-deterministic`付きcsc）が導入された環境での再実測。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
 
 **Target追加の規則（提案）**:
 1. 新しいTargetは「Generator候補」として契約・fixture・同一独立Expectedで検証してから実行単位にする。意味側にTarget名を持ち込まない（`#2510`/`#988`/`#1018`の境界）。

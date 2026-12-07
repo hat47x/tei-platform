@@ -74,6 +74,19 @@ func Generate(table workspace.DecisionTable, packageName string) ([]byte, error)
 	if len(table.Rows) == 0 {
 		return nil, fmt.Errorf("decision %s states no rows", table.Operator)
 	}
+	// A generated function decides one record and nothing else: it has no
+	// Workspace, so it cannot decide the decision a table is applied after, and
+	// it has no earlier answer to feed an input. Lowering such a table would
+	// produce a function that silently ignores the order and the feed, and that
+	// answers from an input the caller never set while the reader who wrote
+	// `takes` believed the answer came from the earlier decision (§61, §78).
+	// Refusing is the honest answer; lowering is not.
+	for _, after := range table.After {
+		return nil, fmt.Errorf(
+			"decision %s is applied after %s, and a generated function has no earlier decision to decide or answer to feed; this generator does not lower a table that states an order",
+			table.Operator, after.Operator,
+		)
+	}
 	for _, input := range table.Inputs {
 		switch input.Input.Type {
 		case semantic.OperatorInputNumber, semantic.OperatorInputText, semantic.OperatorInputTruth:

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -34,6 +35,9 @@ type targetCLIArgs struct {
 	// noCheckout turns off the checkout observation. The record then names
 	// no commit, which a caller outside a repository may want.
 	noCheckout bool
+	// language selects the target language: "go" (the default) lowers the
+	// rules into a Go application, "c" lowers them into a C99 bundle.
+	language string
 }
 
 // stringList collects a repeatable flag.
@@ -60,6 +64,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation before replacing the published directory; the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
+	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
 	return fs
 }
 
@@ -143,6 +148,14 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	}
 	if cli.build && strings.TrimSpace(cli.module) == "" {
 		return resultInvalidArgument(out, targetCommand, "-module is required with -build")
+	}
+	switch cli.language {
+	case "", "go", "c":
+	default:
+		return resultInvalidArgument(out, targetCommand, fmt.Sprintf("-target %q is not go or c", cli.language))
+	}
+	if cli.language == "c" {
+		return runTargetCommandC(cli, out)
 	}
 	app, err := targetgen.Generate(targetgen.Options{
 		Root:  cli.workspace,

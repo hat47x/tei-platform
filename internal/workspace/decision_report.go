@@ -99,6 +99,13 @@ func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding)
 		}
 		fmt.Fprintf(&page, "- 順序: %s\n", strings.Join(parts, "、"))
 	}
+	// Whether this table can become code is part of what a reader needs to
+	// know, and of what this product can promise (§80). A page that stayed
+	// quiet would let a reader write an ordered table and then wonder why no
+	// generated function appeared.
+	if verdict := DecisionCodegenVerdictFor(table); !verdict.Lowerable {
+		fmt.Fprintf(&page, "- 生成Go: 下げられない（%s）\n", verdict.Reason)
+	}
 	page.WriteString("\n")
 
 	page.WriteString("## 読む値\n\n")
