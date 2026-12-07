@@ -716,7 +716,7 @@ func planNotModelled(action string) []string {
 // plan can still name the target, and the graph analysis reports the refusal.
 func activePluginIDs(catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition) map[string]bool {
 	active := map[string]bool{}
-	if resolved, err := catalog.ResolveEnvironment(env); err == nil {
+	if resolved, err := catalog.ResolveEnvironmentScoped(env); err == nil {
 		for _, ident := range resolved.Plugins {
 			active[string(ident.ID)] = true
 		}
@@ -762,7 +762,7 @@ func activePluginIDs(catalog plugin.Catalog, env environment.Environment, plugin
 }
 
 func multipleProviderConflicts(catalog plugin.Catalog, env environment.Environment, plugins []plugin.Definition) []PlanConflict {
-	resolved, err := catalog.ResolveEnvironment(env)
+	resolved, err := catalog.ResolveEnvironmentScoped(env)
 	if err != nil {
 		return nil
 	}
