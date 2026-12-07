@@ -122,12 +122,7 @@ type DataLinkageProvider struct {
 	Reason    string `json:"reason"`
 }
 
-// DataLinkageGap is one thing the projection could not resolve.
-type DataLinkageGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type DataLinkageGap = ProjectionGap
 
 // DataLinkageDeclarations counts the declarations this projection read.
 type DataLinkageDeclarations struct {
