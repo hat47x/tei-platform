@@ -1542,3 +1542,11 @@ TEIのNode View、三要素分析法のモデル、組織モデル、Rule／BRMS
 PCA-01は#951／#1251、PCA-02は#2497／#1124、PCA-03／07は既存Shared Acceptanceと#2600、PCA-04は#2586／#2506、PCA-05は#2831／#4583、PCA-06は組織モデルのOwnerへ渡す。独立Expectedの管理は#1180／#2514に集約する。**新しいResolver、意味正本、Node Runtime、専用Writer、Build Runnerは追加しない。**
 
 これは横断設計の受入候補であり、PCA-01〜07の製品試験、Windows Stage2再入、Ownerの意味受理を実施したことを意味しない。既存の通常CLI実ProviderとStudioセルフビルドのP0を遅らせる追加Hard Gateにはしない。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `cmd/tei-studio/host_three_view.go`
+> - `internal/threeviewadapter/host.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->
