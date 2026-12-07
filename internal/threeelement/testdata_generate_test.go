@@ -579,13 +579,17 @@ func TestGeneratorExhaustionNoteDistinguishesSingleFromCompositeKey(t *testing.T
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
+	// At four rows only the first boolean's digit has repeated: its cycle is 2 rows. The
+	// second boolean's digit cycles every 4 rows, completing exactly at row 4. The KEY is
+	// still unique, which the note must not deny.
 	if len(dataset.Summary.ExhaustedKeyTypes) != 1 {
-		t.Fatalf("exhausted notes = %v, want one for the boolean attribute",
+		t.Fatalf("exhausted notes = %v, want one (only the 2-row digit has repeated)",
 			dataset.Summary.ExhaustedKeyTypes)
 	}
-	note := dataset.Summary.ExhaustedKeyTypes[0]
-	if !containsStr(note, "may still be unique") {
-		t.Fatalf("the composite-key note does not say the key may still be unique: %q", note)
+	for _, note := range dataset.Summary.ExhaustedKeyTypes {
+		if containsStr(note, "the key repeats too") {
+			t.Fatalf("the composite-key note claims the key repeats, but the tuple is unique: %q", note)
+		}
 	}
 	// And the tuple really is unique, so the note matches the data.
 	seen := map[string]bool{}
@@ -613,7 +617,7 @@ func TestGeneratorExhaustionNoteDistinguishesSingleFromCompositeKey(t *testing.T
 	if len(dataset.Summary.ExhaustedKeyTypes) != 1 {
 		t.Fatalf("exhausted notes = %v, want one", dataset.Summary.ExhaustedKeyTypes)
 	}
-	note = dataset.Summary.ExhaustedKeyTypes[0]
+	note := dataset.Summary.ExhaustedKeyTypes[0]
 	if !containsStr(note, "the key repeats too") {
 		t.Fatalf("the single-key note does not say the key repeats: %q", note)
 	}
@@ -789,5 +793,98 @@ func TestGeneratorSingleDateKeepsTwentyEightDays(t *testing.T) {
 	}
 	if len(values) != 28 {
 		t.Fatalf("%d distinct date(s), want 28", len(values))
+	}
+}
+
+// An attribute repeats only once the rows exceed the span of its own mixed-radix
+// digit, not once they exceed the type's cardinality. The least significant digit
+// changes every `cardinality` rows; the next one every `cardinality^2`. Comparing the
+// row count to the cardinality alone announced a repeat that had not happened — at 30
+// rows over two dates, the second date's digit changes only at row 28, so it had not
+// repeated at all.
+func TestGeneratorExhaustionNoteUsesTheDigitsSpan(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "pair", Name: "Pair", CompositeKey: []string{"a", "b"},
+		Attributes: []DataAttribute{
+			{ID: "a", Name: "A", Type: "date", Key: true},
+			{ID: "b", Name: "B", Type: "date", Key: true},
+		},
+	}}
+
+	// Thirty rows: the first date's digit repeats (span 28), the second does not
+	// (span 784). Exactly one note must be reported, and it must be about `a`.
+	dataset, err := GenerateTestData(model, 30)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(dataset.Summary.ExhaustedKeyTypes) != 1 {
+		t.Fatalf("exhausted notes = %v, want exactly one (about the least significant digit)",
+			dataset.Summary.ExhaustedKeyTypes)
+	}
+	note := dataset.Summary.ExhaustedKeyTypes[0]
+	if !containsStr(note, "pair.a") {
+		t.Fatalf("the note is not about the first date: %q", note)
+	}
+	if containsStr(note, "pair.b") {
+		t.Fatalf("the note claims the second date repeated, but its digit had not changed yet: %q", note)
+	}
+	// The data agrees: `b` really has not repeated its round of values yet.
+	bValues := map[string]bool{}
+	for _, row := range dataset.Rows {
+		for _, value := range row.Values {
+			if value.Attribute == "b" {
+				bValues[value.Value] = true
+			}
+		}
+	}
+	if len(bValues) >= 28 {
+		t.Fatalf("`b` already produced %d distinct values, so the digit-span reasoning is wrong",
+			len(bValues))
+	}
+
+	// Past 784 rows both digits have repeated, so both are reported.
+	over, err := GenerateTestData(model, 785)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(over.Summary.ExhaustedKeyTypes) != 2 {
+		t.Fatalf("at 785 rows the notes are %v, want two", over.Summary.ExhaustedKeyTypes)
+	}
+}
+
+// A boolean pair reports both notes only past the second digit's span, which is 4.
+func TestGeneratorExhaustionNoteForABooleanPairStartsAtFiveRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "pair", Name: "Pair", CompositeKey: []string{"x", "y"},
+		Attributes: []DataAttribute{
+			{ID: "x", Name: "X", Type: "boolean", Key: true},
+			{ID: "y", Name: "Y", Type: "boolean", Key: true},
+		},
+	}}
+
+	// Four rows fills the tuple space exactly. The first boolean's digit cycles every
+	// 2 rows, so it has repeated; the second boolean's digit cycles every 4 rows, so it
+	// completes exactly at row 4 and has not repeated yet. One note is therefore the
+	// correct answer, and the KEY is still unique.
+	four, err := GenerateTestData(model, 4)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(four.Summary.ExhaustedKeyTypes) != 1 {
+		t.Fatalf("four rows: notes = %v, want one (only the 2-row digit has repeated)",
+			four.Summary.ExhaustedKeyTypes)
+	}
+	if report := CheckRows(model, four); report.Violated != 0 {
+		t.Fatalf("four rows over a four-tuple key collided")
+	}
+	// Five rows exceeds it: both digits have repeated.
+	five, err := GenerateTestData(model, 5)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(five.Summary.ExhaustedKeyTypes) != 2 {
+		t.Fatalf("five rows: notes = %v, want two", five.Summary.ExhaustedKeyTypes)
 	}
 }
