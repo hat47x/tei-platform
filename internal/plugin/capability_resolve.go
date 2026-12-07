@@ -46,16 +46,16 @@ func (c Catalog) resolveCapabilityRequirement(
 		return chosen, nil
 	}
 
-	// Step 2: the newest version.
+	// Step 2: the newest version. Version is the PRIMARY key: an id-first sort
+	// would put an older version of an alphabetically earlier vendor ahead of a
+	// newer version of a later vendor, and the "newest version wins" rule would
+	// never fire.
 	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].ID != candidates[j].ID {
-			return candidates[i].ID < candidates[j].ID
-		}
 		return CompareVersion(candidates[i].Version, candidates[j].Version) > 0
 	})
 	newest := candidates[0]
 	// Step 3: two candidates of the same newest version cannot be told apart.
-	if len(candidates) > 1 && candidates[1].Version == newest.Version && candidates[1].ID == newest.ID {
+	if len(candidates) > 1 && candidates[1].Version == newest.Version {
 		return Definition{}, diagnose(
 			DiagnosticDuplicatePluginVersion, newest.ID,
 			"plugin %s version %s is declared more than once", newest.ID, newest.Version)
