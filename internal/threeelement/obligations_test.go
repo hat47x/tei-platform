@@ -213,8 +213,8 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	for _, status := range ObligationStatuses() {
 		publishedStatuses[status] = true
 	}
-	if len(publishedKinds) != 6 {
-		t.Fatalf("ObligationKinds has %d values, want 6", len(publishedKinds))
+	if len(publishedKinds) != 7 {
+		t.Fatalf("ObligationKinds has %d values, want 7: the six declaration kinds plus the cross reference kind", len(publishedKinds))
 	}
 	if len(publishedStatuses) != 3 {
 		t.Fatalf("ObligationStatuses has %d values, want 3", len(publishedStatuses))
@@ -243,6 +243,15 @@ func TestObligationVocabulariesAreClosedAndEmitted(t *testing.T) {
 	model.CRUDDefinitions = []CRUDDefinition{
 		{ID: "crud-ok", FunctionID: "submit", DataID: "order", Create: true},
 		{ID: "crud-bad", FunctionID: "ghost", DataID: "order", Read: true},
+	}
+	// A cross reference whose endpoints both resolve, so its kind is emitted as
+	// `stated`. Both endpoints exist in this model: `submit` is a Function and `order`
+	// is a Data element.
+	model.CrossReferences = []CrossReference{
+		{ID: "xref-ok", Kind: "function-to-data", FromKind: "function", FromID: "submit",
+			ToKind: "data", ToID: "order", Directed: true},
+		{ID: "xref-bad", Kind: "function-to-data", FromKind: "function", FromID: "submit",
+			ToKind: "data", ToID: "absent", Directed: true},
 	}
 
 	report := DiscoverObligations(model)
@@ -427,5 +436,61 @@ func TestObligationsDoNotDependOnDeclarationOrder(t *testing.T) {
 			t.Fatalf("declaration order changed the obligations at %d: %q vs %q",
 				i, forward[i], backward[i])
 		}
+	}
+}
+
+// A declared cross reference states two endpoints, so the obligation is that both
+// exist under the kinds the reference names. Validate reports a missing endpoint as
+// UNKNOWN_CROSS_REF_FROM/_TO; the obligation walk must state the same fact, because
+// otherwise the list is silent about a declaration kind the rest of the package
+// checks.
+func TestObligationsCoverACrossReferencesEndpoints(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
+	model.CrossReferences = []CrossReference{
+		// Both endpoints exist, under the stated kinds.
+		{ID: "xref-ok", Kind: "function-to-data", FromKind: "function", FromID: "submit",
+			ToKind: "data", ToID: "order", Directed: true},
+		// The target does not exist.
+		{ID: "xref-bad", Kind: "function-to-data", FromKind: "function", FromID: "submit",
+			ToKind: "data", ToID: "absent", Directed: true},
+	}
+
+	report := DiscoverObligations(model)
+	// The literals are named here so a rename of the vocabulary is visible.
+	if ObligationCrossReferenceResolves != "declared-cross-reference-resolves" {
+		t.Fatalf("ObligationCrossReferenceResolves = %q", ObligationCrossReferenceResolves)
+	}
+
+	if !hasObligation(report, ObligationCrossReferenceResolves, ObligationStated,
+		"cross-reference", "xref-ok", "function:submit->data:order") {
+		t.Errorf("a cross reference whose endpoints resolve is not stated as satisfied: %v",
+			obligationKeys(report))
+	}
+	if !hasObligation(report, ObligationCrossReferenceResolves, ObligationBlocked,
+		"cross-reference", "xref-bad", "function:submit->data:absent") {
+		t.Errorf("a cross reference naming an absent endpoint is not blocked: %v",
+			obligationKeys(report))
+	}
+}
+
+// A cross reference whose endpoint exists under a different kind than the one it
+// states does not resolve: the reference names both an id and a kind, and the kind is
+// part of what it claims.
+func TestObligationsDoNotAcceptAnEndpointUnderTheWrongKind(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	// `submit` is a Function, but the reference says its `from` is a Data element.
+	model.FunctionElements = []FunctionElement{{ID: "submit", Name: "Submit"}}
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.CrossReferences = []CrossReference{
+		{ID: "xref-wrong-kind", Kind: "function-to-data", FromKind: "data", FromID: "submit",
+			ToKind: "data", ToID: "order", Directed: true},
+	}
+
+	report := DiscoverObligations(model)
+	if !hasObligation(report, ObligationCrossReferenceResolves, ObligationBlocked,
+		"cross-reference", "xref-wrong-kind", "data:submit->data:order") {
+		t.Errorf("an endpoint declared under the wrong kind is accepted: %v", obligationKeys(report))
 	}
 }
