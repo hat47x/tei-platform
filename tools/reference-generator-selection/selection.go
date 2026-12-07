@@ -1139,11 +1139,15 @@ func candidateBinaryPath(path string) string {
 const buildCommand = "go build -trimpath -buildvcs=false"
 
 func buildCandidate(ctx context.Context, dir, binaryPath string) error {
+	return buildCandidateForGoTarget(ctx, dir, binaryPath, nil)
+}
+
+func buildCandidateForGoTarget(ctx context.Context, dir, binaryPath string, env []string) error {
 	files, err := goSourceFiles(dir)
 	if err != nil {
 		return err
 	}
-	return buildGoFiles(ctx, "go", nil, dir, binaryPath, files)
+	return buildGoFiles(ctx, "go", env, dir, binaryPath, files)
 }
 
 func buildGoFiles(ctx context.Context, goCommand string, env []string, dir, binaryPath string, files []string) error {
@@ -1431,14 +1435,8 @@ func buildWasmTwice(ctx context.Context, dir, wasmPath string) (string, error) {
 }
 
 func buildWasmCandidate(ctx context.Context, dir, outputPath string) error {
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-o", outputPath, "main.go")
-	build.Dir = dir
-	build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-	out, err := build.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
+	env := append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	return buildCandidateForGoTarget(ctx, dir, outputPath, env)
 }
 
 func resolveWasmRuntime() (nodePath, wasmExecPath, version string, available bool) {
@@ -1507,14 +1505,8 @@ func buildWasiTwice(ctx context.Context, dir, wasmPath string) (string, error) {
 }
 
 func buildWasiCandidate(ctx context.Context, dir, outputPath string) error {
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-o", outputPath, "main.go")
-	build.Dir = dir
-	build.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
-	out, err := build.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
+	env := append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
+	return buildCandidateForGoTarget(ctx, dir, outputPath, env)
 }
 
 func resolveWasiRuntime() (nodePath, version string, available bool) {
