@@ -20,4 +20,9 @@ data Product {
     attribute stock type std.integer
     attribute category type std.identifier
     attribute listed type std.boolean
+    // Whether the product can be ordered now. It is read from the stock in
+    // one SQL statement (the adopted policy: a derived value is evaluated on
+    // the SQL side), so the read answers with what the visitor can act on.
+    // It is not a saved column, and the persistence mapping does not hold it.
+    attribute orderable type std.boolean
 }
