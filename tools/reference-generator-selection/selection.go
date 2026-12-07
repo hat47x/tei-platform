@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -766,6 +767,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 	if len(allowed) > 0 && !allowed[manifest.ID] {
 		return reject("not selected by target profile")
 	}
+	var registeredGoSources []GoBuildSource
 	if registry != nil {
 		if versionEntry, ok := Entry(*registry, manifest.ID, candidateVersion(manifest)); ok {
 			switch versionEntry.Status {
@@ -788,6 +790,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 		if entry.Language != "" && entry.Language != language {
 			return reject("registry language mismatch: active " + entry.Language + ", candidate " + language)
 		}
+		registeredGoSources = entry.GoSourceFiles
 	}
 	if manifest.Generator != nil {
 		if manifest.Generator.ID == "" || manifest.Generator.Version == "" || manifest.Generator.Strategy == "" {
@@ -889,6 +892,9 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selecti
 			return reject("verified source could not be staged for the build: " + err.Error())
 		}
 		defer os.RemoveAll(staged)
+		if registeredGoSources != nil && !slices.Equal(registeredGoSources, inputs) {
+			return reject("registry Go source files do not match the staged build inputs")
+		}
 		buildDir, goInputs = staged, inputs
 	}
 	var snapshotPath string
@@ -1142,11 +1148,15 @@ func candidateBinaryPath(path string) string {
 const buildCommand = "go build -trimpath -buildvcs=false"
 
 func buildCandidate(ctx context.Context, dir, binaryPath string) error {
+	return buildCandidateForGoTarget(ctx, dir, binaryPath, nil)
+}
+
+func buildCandidateForGoTarget(ctx context.Context, dir, binaryPath string, env []string) error {
 	files, err := goSourceFiles(dir)
 	if err != nil {
 		return err
 	}
-	return buildGoFiles(ctx, "go", nil, dir, binaryPath, files)
+	return buildGoFiles(ctx, "go", env, dir, binaryPath, files)
 }
 
 func buildGoFiles(ctx context.Context, goCommand string, env []string, dir, binaryPath string, files []string) error {
@@ -1434,14 +1444,8 @@ func buildWasmTwice(ctx context.Context, dir, wasmPath string) (string, error) {
 }
 
 func buildWasmCandidate(ctx context.Context, dir, outputPath string) error {
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-o", outputPath, "main.go")
-	build.Dir = dir
-	build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-	out, err := build.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
+	env := append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	return buildCandidateForGoTarget(ctx, dir, outputPath, env)
 }
 
 func resolveWasmRuntime() (nodePath, wasmExecPath, version string, available bool) {
@@ -1510,14 +1514,8 @@ func buildWasiTwice(ctx context.Context, dir, wasmPath string) (string, error) {
 }
 
 func buildWasiCandidate(ctx context.Context, dir, outputPath string) error {
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-o", outputPath, "main.go")
-	build.Dir = dir
-	build.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
-	out, err := build.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, out)
-	}
-	return nil
+	env := append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
+	return buildCandidateForGoTarget(ctx, dir, outputPath, env)
 }
 
 func resolveWasiRuntime() (nodePath, version string, available bool) {
@@ -1664,12 +1662,7 @@ func stageVerifiedGoSources(dir, declared string, verified []byte, files []strin
 	for _, file := range files {
 		content := verified
 		if file != name {
-			path, err := candidateSourcePath(dir, file)
-			if err != nil {
-				os.RemoveAll(staged)
-				return "", nil, err
-			}
-			content, err = os.ReadFile(path)
+			content, err = readGoBuildSource(dir, file)
 			if err != nil {
 				os.RemoveAll(staged)
 				return "", nil, err
@@ -1682,6 +1675,14 @@ func stageVerifiedGoSources(dir, declared string, verified []byte, files []strin
 		inputs = append(inputs, GoBuildSource{Path: file, Digest: digest(content)})
 	}
 	return staged, inputs, nil
+}
+
+func readGoBuildSource(dir, file string) ([]byte, error) {
+	path, err := candidateSourcePath(dir, file)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
 }
 
 // snapshotState is what the selector can observe about the execution snapshot

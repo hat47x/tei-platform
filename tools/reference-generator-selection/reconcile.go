@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -168,7 +169,16 @@ func inspectCandidate(dir, fallbackID string, registry Registry, contractDigest 
 		impact.Reason = "candidate source path is invalid: " + err.Error()
 		return impact
 	}
-	source, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(relative)))
+	sourcePath := filepath.Join(dir, filepath.FromSlash(relative))
+	if registry.Schema == RegistrySchemaV2 {
+		sourcePath, err = candidateSourcePath(dir, relative)
+		if err != nil {
+			impact.Status = ReconcileInvalidSource
+			impact.Reason = "candidate source path is invalid: " + err.Error()
+			return impact
+		}
+	}
+	source, err := os.ReadFile(sourcePath)
 	if err != nil {
 		impact.Status = ReconcileInvalidSource
 		impact.Reason = "candidate source is unreadable: " + err.Error()
@@ -247,10 +257,53 @@ func inspectCandidate(dir, fallbackID string, registry Registry, contractDigest 
 		impact.Reason = "candidate source digest does not match the active registry entry"
 		return impact
 	}
+	if registry.Schema == RegistrySchemaV2 && active.Language != candidateLanguage(manifest) {
+		impact.Status = ReconcileInvalidSource
+		impact.Reason = "candidate language does not match the active registry entry"
+		return impact
+	}
+	if active.GoSourceFiles != nil {
+		inputs, err := inspectGoBuildSources(dir, relative, source)
+		if err != nil {
+			impact.Status = ReconcileInvalidSource
+			impact.Reason = "cannot inspect Go build sources: " + err.Error()
+			return impact
+		}
+		if !slices.Equal(active.GoSourceFiles, inputs) {
+			impact.Status = ReconcileStaleSource
+			impact.Action = "regenerate"
+			impact.Reason = "Go source files do not match the active registry entry"
+			return impact
+		}
+	}
 	impact.Status = ReconcileCurrent
 	impact.Action = "none"
 	impact.RequiresReselection = false
 	return impact
+}
+
+// inspectGoBuildSources checks the candidate directory without staging a build.
+func inspectGoBuildSources(dir, declared string, verified []byte) ([]GoBuildSource, error) {
+	files, err := goSourceFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	declared = filepath.FromSlash(declared)
+	if !slices.Contains(files, declared) {
+		return nil, fmt.Errorf("declared source %q is absent from the build input list", declared)
+	}
+	inputs := make([]GoBuildSource, 0, len(files))
+	for _, file := range files {
+		content := verified
+		if file != declared {
+			content, err = readGoBuildSource(dir, file)
+			if err != nil {
+				return nil, err
+			}
+		}
+		inputs = append(inputs, GoBuildSource{Path: file, Digest: digest(content)})
+	}
+	return inputs, nil
 }
 
 func reasonSuffix(reason string) string {
