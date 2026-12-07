@@ -92,6 +92,9 @@ type DevCheckReport struct {
 	// TypeMismatches is how many row cells carry a value that cannot be read as the
 	// attribute's declared type.
 	TypeMismatches int `json:"typeMismatches"`
+	// NullsInNonNullable is how many row cells carry no value for an attribute the model
+	// declares non-nullable.
+	NullsInNonNullable int `json:"nullsInNonNullable"`
 	// Clean is true when no step found an error and no row violated a key. It does
 	// NOT mean the model is accepted; NotCovered and AuthorityLimits say what is
 	// outside the check.
@@ -258,13 +261,15 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// The step ran; whether it established anything is a different field. On a
 	// generated set its uniqueness verdict is vacuous, and this report says so.
 	vacuous := rows.GeneratorOutput
-	// The row check also names cells whose attribute the model does not declare and
-	// cells whose value cannot be read as the declared type. Neither was reaching this
-	// report: dev-check called a set with a type mismatch `clean: true` while the
-	// check-rows step said only "0 violated". A gate that cannot see a finding its own
-	// child step produced is the failure this report exists to avoid.
+	// The row check also names cells whose attribute the model does not declare, cells
+	// whose value cannot be read as the declared type, and cells carrying no value for a
+	// non-nullable attribute. None of them was reaching this report: dev-check called a
+	// set with a type mismatch `clean: true` while the check-rows step said only
+	// "0 violated". A gate that cannot see a finding its own child step produced is the
+	// failure this report exists to avoid.
 	out.UndeclaredAttributes = len(rows.UndeclaredAttributes)
 	out.TypeMismatches = len(rows.TypeMismatches)
+	out.NullsInNonNullable = len(rows.NullsInNonNullable)
 	rowDetail := fmt.Sprintf("%d satisfied, %d violated, %d not evaluable",
 		rows.Satisfied, rows.Violated, rows.NotEvaluable)
 	if out.UndeclaredAttributes > 0 {
@@ -272,6 +277,9 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	}
 	if out.TypeMismatches > 0 {
 		rowDetail += fmt.Sprintf(", %d type mismatch(es)", out.TypeMismatches)
+	}
+	if out.NullsInNonNullable > 0 {
+		rowDetail += fmt.Sprintf(", %d null(s) in a non-nullable column", out.NullsInNonNullable)
 	}
 	out.Steps = append(out.Steps, DevCheckStepResult{
 		Step: DevCheckStepCheckRows, OK: true,
@@ -316,7 +324,7 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// `-gate -rows-file my-data.json` who sees exit 0 beside a named type mismatch has no
 	// way to know the gate did not weigh it, so the report says which side of that line
 	// the row findings fall on.
-	if out.TypeMismatches > 0 || out.UndeclaredAttributes > 0 {
+	if out.TypeMismatches > 0 || out.UndeclaredAttributes > 0 || out.NullsInNonNullable > 0 {
 		out.AuthorityLimits = append(out.AuthorityLimits,
 			"the-gate-refuses-a-blocked-obligation-not-a-row-finding-the-row-findings-name-a-problem-in-the-supplied-data")
 	}

@@ -908,3 +908,111 @@ func TestRowCheckDoesNotCallAnEmptyValueATypeMismatch(t *testing.T) {
 		t.Fatalf("an empty value is reported as a type mismatch: %q", mismatch)
 	}
 }
+
+// Nullable is stated by the model (the field's presence), so "this column has no value"
+// is checkable. Nothing was checking it: a JSON null decoded to the empty string and was
+// read as mere absence, so a null in a NON-nullable number column passed unremarked.
+func TestRowCheckNamesANullInANonNullableColumn(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		Attributes: []DataAttribute{
+			{ID: "id", Name: "ID", Type: "text", Key: true},
+			// No Nullable field means non-nullable: the model states it by omission.
+			{ID: "amount", Name: "Amount", Type: "number"},
+		},
+		CompositeKey: []string{"id"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "row", Index: 0, Values: []GeneratedValue{
+				{Attribute: "id", Value: "r-1"},
+				{Attribute: "amount", Value: ""}, // a JSON null decoded here
+			}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	if len(report.NullsInNonNullable) != 1 {
+		t.Fatalf("nullsInNonNullable = %v, want [row.amount]", report.NullsInNonNullable)
+	}
+	if report.NullsInNonNullable[0] != "row.amount" {
+		t.Fatalf("nullsInNonNullable[0] = %q", report.NullsInNonNullable[0])
+	}
+}
+
+// The same absence in a NULLABLE column is by design and must not be reported.
+func TestRowCheckDoesNotCallANullInANullableColumnAViolation(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		Attributes: []DataAttribute{
+			{ID: "id", Name: "ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number", Nullable: true},
+		},
+		CompositeKey: []string{"id"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "row", Index: 0, Values: []GeneratedValue{
+				{Attribute: "id", Value: "r-1"},
+				{Attribute: "amount", Value: ""},
+			}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	if len(report.NullsInNonNullable) != 0 {
+		t.Fatalf("a nullable column's absence is reported: %v", report.NullsInNonNullable)
+	}
+}
+
+// Generated values fill every declared column, so the generator's own sets never carry a
+// null in a non-nullable column.
+func TestGeneratedRowsHaveNoNullsInNonNullableColumns(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		Attributes: []DataAttribute{
+			{ID: "id", Name: "ID", Type: "identifier", Key: true},
+			{ID: "n", Name: "N", Type: "number"},
+			{ID: "b", Name: "B", Type: "boolean"},
+			{ID: "opt", Name: "Opt", Type: "text", Nullable: true},
+		},
+		CompositeKey: []string{"id"},
+	}}
+	dataset, err := GenerateTestData(model, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report := CheckRows(model, dataset)
+	if len(report.NullsInNonNullable) != 0 {
+		t.Fatalf("the generator's own set carries nulls in non-nullable columns: %v",
+			report.NullsInNonNullable)
+	}
+}
+
+// One entry per (Data element, attribute) however many rows carry the null.
+func TestRowCheckDeduplicatesNullsInNonNullable(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		Attributes: []DataAttribute{
+			{ID: "id", Name: "ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+		},
+		CompositeKey: []string{"id"},
+	}}
+	rows := []GeneratedRow{
+		{DataID: "row", Index: 0, Values: []GeneratedValue{{Attribute: "id", Value: "r-1"}, {Attribute: "amount", Value: ""}}},
+		{DataID: "row", Index: 1, Values: []GeneratedValue{{Attribute: "id", Value: "r-2"}, {Attribute: "amount", Value: ""}}},
+		{DataID: "row", Index: 2, Values: []GeneratedValue{{Attribute: "id", Value: "r-3"}, {Attribute: "amount", Value: ""}}},
+	}
+	report := CheckRows(model, GeneratedDataset{SchemaVersion: "hand-written", Rows: rows})
+	if len(report.NullsInNonNullable) != 1 {
+		t.Fatalf("nullsInNonNullable = %v, want one entry for three rows",
+			report.NullsInNonNullable)
+	}
+}
