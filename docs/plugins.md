@@ -424,6 +424,26 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 **この区別をどう扱うかは未決です**（**要求は`#6055`が持っています**）。**この投影がするのは、いま何が起きるかを測れるようにすることだけです。**
 
 
+
+**私は `examples/first-plugin` から `plugin-package-materialize` で作った SB-1 パッケージでこのコマンドを実走しました。** `result` は二つの部分に分かれます。`package` は受け取ったバイト列の検証結果、`closure` は依存の閉包です。
+
+```
+package:  schemaVersion tei.plugin-package.verify/v0, verified true,
+          bytesDigest sha256:a9e1d5ec..., bytesLength 452, formatVersion 1,
+          plugin tei.memo.store@1.0.0, findings [], checked []
+closure:  root tei.memo.store, version 1.0.0, complete true,
+          nodes [], direct 0, transitive 0, missing []
+```
+
+**そして `notEstablished[]` が二箇所に在り、中身が同じではありません。** **これは私が実測で見つけた区別です。**
+
+| 場所 | 語数 | 語 |
+| --- | --- | --- |
+| `package.notEstablished[]` | **8** | `build-execution` / `source-to-build-binding` / `publication-or-origin` / `publisher-signature` / `contract-conformance` / `consumer-adoption` / `runtime-authority` / `install-or-enable` |
+| `closure.notEstablished[]` | **9** | 上の8語から `source-to-build-binding` を除き、`environment-selection` と `provider-binding-coverage` を加えたもの |
+
+**つまり `package` 側は「このバイト列を検証したことの天井」（Source と構築の対応を含む）を、`closure` 側は「この閉包を歩いたことの天井」（環境選択と提供元の被覆を含む）を示します。** **片方を他方の代用にできません。**
+
 `missing[]`はCatalogに存在しないIDの一覧です。**`complete:true`は「宣言された閉包がこのCatalogで満たされた」という意味だけ**で、環境選択・提供元の被覆・公開・署名・適合・実行権限の資格ではありません。`notEstablished[]`にその天井を毎回列挙します。
 
 パッケージのバイト列が拒否された場合、閉包は歩きません。結果は`closure`を持たず、`reason`で理由を示します。**拒否されたバイト列から依存を読まない**ためです。
