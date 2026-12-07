@@ -21,7 +21,7 @@
 #define END TEI_ATTR_ORGANIZATION_MEMBERSHIP_ENDS_ON
 #define GROUP TEI_ATTR_ORGANIZATION_MEMBERSHIP_PERSON
 
-#define MAX_ROWS 8
+#define MAX_ROWS (TEI_OVERLAP_MAX_ROWS + 1u)
 
 static tei_overlap_row rows_data[MAX_ROWS];
 static size_t rows_count;
@@ -166,7 +166,7 @@ int main(void)
                                       GROUP, open_ended, grouped,
                                       &result, &reason, &about);
         if (status != TEI_OK) {
-            printf("|%s|\n", "error");
+            printf("|%s\n", status == TEI_RANGE_INVALID ? "range-invalid" : "error");
             continue;
         }
         printf("%s|%s\n", result_name(result), reason_name(reason));
