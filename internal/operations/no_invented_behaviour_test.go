@@ -135,6 +135,26 @@ func TestNoProjectionInventsConnectionBehaviour(t *testing.T) {
 		}
 	})
 
+	t.Run("application-api", func(t *testing.T) {
+		document, err := ApplicationAPIWorkspace(referenceRoot, "order_entry")
+		if err != nil {
+			t.Fatalf("%v", err)
+		}
+		if len(document.Operations) == 0 {
+			t.Fatal("the application document lists no operation to check")
+		}
+		for _, operation := range document.Operations {
+			if operation.Transport.Binding != notDerived {
+				t.Fatalf("%s: x-tei-transport.binding=%q; the contract declares no route or verb, "+
+					"so this must stay %q", operation.Operation, operation.Transport.Binding, notDerived)
+			}
+			if operation.Transport.Security != notDerived {
+				t.Fatalf("%s: x-tei-transport.security=%q; the contract declares no security scheme, "+
+					"so this must stay %q", operation.Operation, operation.Transport.Security, notDerived)
+			}
+		}
+	})
+
 	t.Run("external-utilization", func(t *testing.T) {
 		body, err := os.ReadFile(ekiSnapshotPath)
 		if err != nil {
