@@ -125,7 +125,7 @@ type DecisionInputValue struct {
 
 // ApplyDecisionTable applies one decision table to one record.
 func ApplyDecisionTable(table DecisionTable, record DecisionRecord) (DecisionInference, error) {
-	if table.HitPolicy != syntax.DecisionHitPolicyUnique {
+	if table.HitPolicy != syntax.DecisionHitPolicyUnique && table.HitPolicy != syntax.DecisionHitPolicyFirst {
 		return DecisionInference{}, fmt.Errorf("decision %s has hit policy %q, which this inference does not decide", table.Operator, table.HitPolicy)
 	}
 
@@ -177,6 +177,21 @@ func ApplyDecisionTable(table DecisionTable, record DecisionRecord) (DecisionInf
 	case 1:
 		row := table.Rows[matched[0]-1]
 		return DecisionInference{Outcome: DecisionMatched, Row: matched[0], Answer: row.Answer, Rows: matched, Reasons: reasons}, nil
+	}
+	// Under `first` the table's order is a priority: the earliest row that
+	// applies answers, and the later ones are still reported as applying so a
+	// reader can see that the answer depended on the order. Under `unique`
+	// more than one applying row is a conflict, because the table claims
+	// exactly one and the order is not a priority.
+	if table.HitPolicy == syntax.DecisionHitPolicyFirst {
+		row := table.Rows[matched[0]-1]
+		return DecisionInference{
+			Outcome: DecisionMatched,
+			Row:     matched[0],
+			Answer:  row.Answer,
+			Rows:    matched,
+			Reasons: reasons,
+		}, nil
 	}
 	return DecisionInference{Outcome: DecisionConflict, Rows: matched, Reasons: reasons}, nil
 }
