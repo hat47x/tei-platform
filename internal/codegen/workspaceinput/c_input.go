@@ -12,8 +12,8 @@ import (
 // PrepareC lowers every Rule of the loaded Workspace into one C bundle input.
 // It refuses the bundle if any Rule cannot be lowered.
 //
-// Unlike the Go paths, no type has to be resolved for a presence rule: it asks
-// whether a value is there. A decimal or date rule still resolves its types,
+// Unlike the Go paths, presence and relation-unique rules need no
+// type resolution. A decimal or date rule still resolves its types,
 // and a rule whose types cemit cannot generate is refused with the reason.
 //
 // A Workspace with no such rule is an error: a generation that silently
@@ -99,6 +99,8 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 				input.Rules = append(input.Rules, cemit.Rule{
 					Validation: rule, AttributeType: "std.date", ComparedType: "std.date",
 				})
+			case semantic.ValidationRelationUnique:
+				input.Rules = append(input.Rules, cemit.Rule{Validation: rule})
 			case semantic.ValidationRequiredIf:
 				if rule.Compared == "" {
 					return input, fmt.Errorf("validation %s names no attribute that makes %s required", rule.ID, rule.Attribute)
