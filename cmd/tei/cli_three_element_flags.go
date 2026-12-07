@@ -206,6 +206,29 @@ func threeElementCheckRowsFlagSet(command string, a *threeElementCheckRowsArgs) 
 	return fs
 }
 
+// threeElementDevCheckArgs is the grammar of `tei three-element dev-check`. It adds
+// one flag the plain projections do not have: -gate, which turns the command into
+// something CI can fail on.
+type threeElementDevCheckArgs struct {
+	model    string
+	rows     string
+	rowsFile string
+	gates    bool
+}
+
+// threeElementDevCheckFlagSet binds the model, the row count, the row set path and the
+// gate switch. It must accept exactly what the command parses, because the discovery
+// table's advertised flags are compared against this FlagSet.
+func threeElementDevCheckFlagSet(command string, a *threeElementDevCheckArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.model, "model", "", "path to three-element model JSON")
+	fs.StringVar(&a.rows, "rows", "3", "how many candidate rows per Data element to generate and check")
+	fs.StringVar(&a.rowsFile, "rows-file", "", "path to a row set JSON to check instead of generating one")
+	fs.BoolVar(&a.gates, "gate", false, "exit non-zero when the model is merge-blocking")
+	return fs
+}
+
 // threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
 // caller that needs the grammar (help, discovery) reads the same declaration
 // the command reads. It returns nil for a name that is not a subcommand.
@@ -221,8 +244,8 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 		var args threeElementCheckRowsArgs
 		return threeElementCheckRowsFlagSet("three-element check-rows", &args)
 	case "dev-check":
-		var args threeElementCheckRowsArgs
-		return threeElementCheckRowsFlagSet("three-element dev-check", &args)
+		var args threeElementDevCheckArgs
+		return threeElementDevCheckFlagSet("three-element dev-check", &args)
 	case "test-data":
 		var args threeElementTestDataArgs
 		return threeElementTestDataFlagSet("three-element test-data", &args)
