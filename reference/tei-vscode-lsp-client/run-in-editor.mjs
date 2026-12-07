@@ -74,6 +74,9 @@ async function main() {
     ),
   );
   process.env.TEI_E1_WORKSPACE = workspace;
+  // Where the in-editor test writes the captured screen, so the rendering can
+  // be looked at by a person.
+  process.env.TEI_E1_SCREENSHOT = path.join(tmp, "render.png");
 
   try {
     await runTests({
