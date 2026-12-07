@@ -433,6 +433,34 @@ SELECT amount FROM t ORDER BY amount;    -- 先頭は '10'
 **この測定の範囲（2026-12-08 に確かめた）**：SQLite の **DDL 生成は製品経路**（`tei desired-schema -provider sqlite` を実行して確認）だが、**行の読み取りと書き込みは製品に合成されていない**——`sqlitequery.Runner` と `standardadapter`＋SQLite 方言を使う非テストのコードはどちらも 0 件で、製品の書き込み合成は `cmd/tei-studio/write_composition.go` の1箇所だけが **Postgres の方言**を渡している。`tei view` にも SQLite の store は無い（`-postgres-store` と `-reference-store` だけ）。**だから上の瞬間の測定は「SQLite という Provider の性格」を述べており、「いま製品で起きている危険」ではない。**
 
 **4つの Provider のどこまでが動くかも測った（2026-12-08）**：`tei desired-schema` を実際に走らせた結果、**DDL の SQL を出せるのは PostgreSQL と SQLite だけ**で、**Oracle は `migration SQL rendering is not implemented for provider "oracle"` で拒否され、MySQL は `physical realization policy is not implemented for provider "mysql"` で拒否される**。ただし **Oracle は `-format json` なら動き、物理型が解決される**（`NUMBER(19)`・`VARCHAR2(255)`・`DATE`・`TIMESTAMP WITH TIME ZONE`・`NUMBER` を実測——対応表の Oracle の列はこの経路で確認できる）。**4つの能力（DDL の SQL・スキーマのスナップショット・行の読み取り・行の書き込み）がすべて揃うのは PostgreSQL だけである。** `internal/database/migration/provider_scope_test.go` で固定した。**実現ポリシーのコメントは「読み手が保存されたテキストを変換する」と書いていたが、瞬間を変換する読み手は無い**（暦日の読み手だけがある）。コメントを実測に合わせて直した。
+## 7.14 出荷している参照 Workspace は、提案と4箇所で食い違う（2026-12-08）
+
+`tei type-storage -workspace reference/workspace` を走らせた。**TEI が出荷している参照 Workspace の宣言が、TEI 自身の提案と4箇所で食い違った。**
+
+| 属性 | 宣言 | 提案 | 分類 |
+| --- | --- | --- | --- |
+| `sales.order.customer_id` | `int64` | `varchar` | `declared-convention` |
+| `sales.order.external_id` | `varchar` | `text` | `declared-convention` |
+| `sales.order.order_id` | `int64` | `varchar` | `declared-convention` |
+| `sales.order_line.order_line_id` | `int64` | `varchar` | `declared-convention` |
+
+**4件すべて `declared-convention` であり `exact` ではない。** コマンドは「意味が保たれるか」の不一致ではなく、「著者が表の提案しない保存の型を選んだ」ことを報告している。
+
+**その選択の代償を実測した**（PostgreSQL 17.12）:
+
+```sql
+SELECT '007'::int8;   -- 7      （先頭ゼロが黙って落ちる。エラーは出ない）
+SELECT 'A-42'::int8;  -- ERROR  （invalid input syntax for type bigint）
+```
+
+**3つの識別子を `int64` で保存しているので、出荷している例は先頭ゼロ付きの識別子も数字以外を含む識別子も保持できない。** これは表の `declared-convention` の備考（「先頭ゼロ・文字・区切りは表せない」）が述べている制限そのものである。
+
+**これは参照 Workspace を非難する話ではない。** 連番の主キーは普通の設計であり、その選択は正当である。記録したいのは、**出荷している例が、意味を完全には保てない保存の型を使っているという事実**である——読者が「TEI の例は意味を全部保つ」と読むと過大主張になる。
+
+`cmd/tei/type_storage_reference_drift_test.go` が、食い違いがちょうど4件であることと各件の分類を固定する。**分類が `exact` になったら失敗する。**
+
+**未確認**：参照 Workspace を `varchar` へ直すべきかは決めていない（著者の選択であり Owner の判断）。**他の Workspace の食い違いは測っていない**（参照 Workspace は1つだけ測った）。`007` や `A-42` を TEI の書き込み経路で書いたときの挙動は測っていない（列に直接キャストした測定である）。
+
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。
