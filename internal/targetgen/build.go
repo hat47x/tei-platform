@@ -265,30 +265,18 @@ func driverSumEntries() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read the repository go.sum for the driver hashes: %w", err)
 	}
-	var kept []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		// Only the driver's own module and the modules it requires.
-		for _, prefix := range []string{
-			"github.com/jackc/pgx/v5 ",
-			"github.com/jackc/pgpassfile ",
-			"github.com/jackc/pgservicefile ",
-			"github.com/jackc/puddle/v2 ",
-			"golang.org/x/crypto ",
-			"golang.org/x/sync ",
-			"golang.org/x/text ",
-		} {
-			if strings.HasPrefix(line, prefix) {
-				kept = append(kept, line)
-				break
-			}
-		}
+	// The whole file is copied rather than a subset. `go mod tidy` resolves
+	// the driver's complete module graph, including modules the driver only
+	// needs for its own tests (a dependency's go.mod can require them), and a
+	// subset leaves the tidy step looking for a module the sum does not cover.
+	// With GOPROXY off — which the build uses so a build cannot fetch anything
+	// — that is a hard failure.
+	kept := strings.Split(string(raw), "\n")
+	for i := range kept {
+		kept[i] = strings.TrimSpace(kept[i])
 	}
-	if len(kept) == 0 {
-		return "", fmt.Errorf("the repository go.sum carries no entries for %s", pgxModule)
+	if len(kept) == 0 || (len(kept) == 1 && kept[0] == "") {
+		return "", fmt.Errorf("the repository go.sum carries no entries")
 	}
 	return strings.Join(kept, "\n") + "\n", nil
 }
