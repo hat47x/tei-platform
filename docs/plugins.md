@@ -538,6 +538,17 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 **代わりに `pluginruntime.BuildPlan(catalog, env, lock)` を呼び、その中（`internal/plugin/runtime/model.go:114`）で `c.ResolveEnvironmentWithLock(env, lock)` が走ります。** **つまり「`WithLock` のまま」は正しいのですが、呼び出しは `cli_result.go` ではなく`internal/plugin/runtime/model.go` に在ります。**
 
 **そして `plugin-runtime-plan` は `-plugin-lock` を必須とするので、この `WithLock` の経路を必ず通ります**（**`cli_result.go:452` の `command == "plugin-runtime-plan" && pluginLockPath == ""` が引数エラーになる**）。
+**そして私は、Lock のスコープが `plugin-runtime-plan` まで伝播することを実測しました。** **`examples/first-plugin` を複製し、環境が選んでいないプラグインに、誰も提供しない能力を要求させて走らせました。**
+
+| 場合 | `plugin-lock` |
+| --- | --- |
+| そのプラグインを**選択しない** | **`ok: true`（exit 0）。** **`BuildLockScoped` が選ばれていない要求を解決しないため。** |
+| そのプラグインを**選択する** | **`PLUGIN_LOCK_FAILED`（exit 1）。** `environment development: plugin tei.unselected requires capability editor-intelligence editor.absent: no plugin provides capability editor-intelligence editor.absent` |
+
+**つまり同じプラグインの同じ宣言が、環境が選ぶかどうかだけで Lock の成否を変えます。** **`plugin-lock` の `conflicts` ではなく**解決そのもの**が、選ばれた範囲に閉じています。**
+
+**そして選ばれていない場合に作られた Lock を `plugin-runtime-plan` に渡すと、それも `ok: true` で、`plugins` 1件・`capabilities` 1件を返しました。** **`BuildPlan` は `c.ResolveEnvironmentWithLock(env, lock)` で解決し、`out.Capabilities` を `resolved.Capabilities` から作るので、Lock が持っている範囲がそのまま計画の能力一覧になります**（`internal/plugin/runtime/model.go:114-172`）。
+
 
 
 

@@ -502,5 +502,14 @@ func (t DecisionTable) AsDecisionTable() decisiontable.DecisionTable {
 		}
 		out.Rows = append(out.Rows, converted)
 	}
+	// The order and the feed are meaning, not position: a reader that decides a
+	// row follows them, so they travel with the conditions. The source ranges
+	// stay here.
+	for _, after := range t.After {
+		out.After = append(out.After, decisiontable.DecisionFeed{
+			Operator: after.Operator,
+			Takes:    after.Takes,
+		})
+	}
 	return out
 }
