@@ -61,6 +61,15 @@ type DecisionDependency struct {
 	Operator core.CanonicalID
 	// At is where the dependency is written.
 	At sourceindex.Range
+	// Takes is the input of this decision the earlier answer feeds, when the
+	// mark states one. It is empty when the mark states the order alone.
+	//
+	// The table states the feed so the answer a decision reads is written
+	// beside the order that produces it, instead of on a caller's command line
+	// (plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md §67.2 候補B).
+	Takes string
+	// TakesAt is where the input is written, for a refusal at its words.
+	TakesAt sourceindex.Range
 }
 
 // DecisionDomain is one bound a decision states on the records it answers for.
@@ -174,6 +183,8 @@ func resolveDecisionTables(r *Result) error {
 			resolved.After = append(resolved.After, DecisionDependency{
 				Operator: after.Operator,
 				At:       sourceRange(after.Span),
+				Takes:    after.Takes,
+				TakesAt:  sourceRange(after.TakesSpan),
 			})
 		}
 		byName := map[string]semantic.OperatorInputDeclaration{}
@@ -288,6 +299,19 @@ func resolveDecisionTables(r *Result) error {
 			if !declaredDecisions[after.Operator] {
 				if err := reject(dependencyAnchor(after.At), fmt.Sprintf("the decision is applied after %s, but the Workspace states no decision for that operator", after.Operator)); err != nil {
 					return err
+				}
+			}
+			// An input the mark says the earlier answer feeds must be one this
+			// decision reads. A feed into an input the table has no column for
+			// would name nothing: the decision would never see the answer, and
+			// the reader who wrote `takes` would believe it did.
+			if after.Takes != "" {
+				if _, reads := byName[after.Takes]; !reads {
+					if err := reject(dependencyAnchor(after.TakesAt), fmt.Sprintf(
+						"decision %s is applied after %s taking %s, but it reads no input named %s; the answer would reach nothing",
+						resolved.Operator, after.Operator, after.Takes, after.Takes)); err != nil {
+						return err
+					}
 				}
 			}
 		}

@@ -170,10 +170,10 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 ## 5. まだ無いもの（状態）
 
-- **未実装**：変更履歴の**保存・列挙・保持期間**（`history`は与えられた版の列をその場で読むだけで、記録を残さない）、**誰がレビューできるかの権限**、**集約結果や`merged`を正本へ適用する経路**、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
+- **未実装**：変更履歴の**保持期間**と「誰が記録したかの権限」（記録の**保存と列挙**は2026-12-07に実装済み: 提案台帳 `.tei/proposals` と `reference-shared-acceptance proposals`／`record-proposal`。ただしclaimは申告であって検証されない）、**誰がレビューできるかの権限の語彙**（Owner判断）、**集約結果や`merged`を正本へ適用する経路**（適用そのものは別Issue）、実Sourceからの`-base`／`-ours`／`-theirs`／`-model`の自動解決。
 - **PRレビュー中**：なし。**変更履歴（[#6785](https://github.com/hat47x/tei-platform/pull/6785)）と複数レビューの集約（[#6807](https://github.com/hat47x/tei-platform/pull/6807)）はどちらも unmerged で closed**で、実装は別の PR で main に入った（`history`: `5db01729a2`、`review-aggregate`: `c604b0cc0b`、`claims`: `f13ca9919a`）。main を基準に読むこと。
 - **試験だけ**：マージ規則・履歴・集約・提案の現在資格（いずれも合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
-- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`tei three-element merge-currentness` が保存した提案の現在資格（`current`／`stale`と動いた側）を答える。**
+- **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`tei three-element merge-currentness` が保存した提案の現在資格（`current`／`stale`と動いた側）を答える。2026-12-07 追加: `review-resolve` が合意したレビューを候補案へ適用し、`reference-shared-acceptance proposals`／`record-proposal` が提案台帳の読み書きをCLIから閉じる（READMEに記載）。**
 
 ## 6. 次の変更
 
