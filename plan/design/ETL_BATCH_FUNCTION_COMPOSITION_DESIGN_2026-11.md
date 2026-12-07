@@ -1381,3 +1381,12 @@ RB-01〜05は**独立Expectedに追加する候補**であり、この文書内�
 CS-01〜05は[#1180](https://github.com/hat47x/tei-platform/issues/1180)・[#2514](https://github.com/hat47x/tei-platform/issues/2514)へ追加する独立Expectedの候補であり、ここに第二の試験正本を作らない。P0の[#4410](https://github.com/hat47x/tei-platform/issues/4410)は副作用のない固定TSV・単一Result・Go/CLI二入口を優先し、共同公開やDB Commitを初回Gateへ追加しない。実Store/DB/ProviderとConsumerの検証は、必要な要求が定まった後に各Ownerの既存受入へ接続する。
 
 **検証上限**：本節は#5830の再レビューと既存設計の照合、合成例に基づく提案である。新しいGo/CLI/DB/Provider、二Processの公開切替、実Consumer、確定件数の実測、Ownerの意味受理、exact-head CIは NOT RUN / NOT ACCEPTED。新しいETL専用DSL・共通Scheduler・Host・永続Generation Store・分散Transaction Managerは採用しない。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `tools/reference-etl-batch-slice/contract.go`
+> - `tools/reference-etl-batch-slice/evidence.go`
+> - `tools/reference-etl-batch-slice/external.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->
