@@ -319,6 +319,27 @@ go run ./cmd/tei world \
 
 正本となる全体モデルには、入力ファイルの場所を含めません。元ファイルの場所は、次に説明する入力元索引で確認します。
 
+## 3.5 少量の宣言がどこまで機能になっているかを見る
+
+```bash
+go run ./cmd/tei recipes \
+  -workspace reference/workspace \
+  -application order_entry
+```
+
+`tei recipes` は、Applicationごと・Dataごとに、**標準の導出がどこまで機能を担えているか**を読み取り専用で返します。
+
+- `operations`: そのDataに既に導出されている操作種別（`list`・`read`・`create`・`update`）
+- `state`: `usable`（`list`と`read`が揃う）・`partial`（一部）・`blocked`（導出ゼロ）
+- `declarations`: そのDataを名指している宣言済みのPattern
+- `unreached`: どのDataにも届かなかった宣言と、その理由（`no-persistence`など）
+- `proposals`: 届かなかった宣言を畳んだ「書くべき宣言の一覧」。`clears` に何が解消されるか、`rank` に被覆順（多くの宣言を届かせるものが先）を付けます
+
+`state` は導出の読みであって実行許可ではありません。絞った報告（`-application`）の `rank` はフィルタの範囲内の数であり、そのことを `basis` が述べます。
+
+`reference/workspace` の `order_entry` では、`sales.order` と `sales.order_line` が `usable` になり、`order_entry.submit_order`（Capabilityが効果を宣言していないcommand）が `capability-without-effect` として `unreached` に現れます。
+
+設計と境界の詳細は [標準Recipeの構成状態](../plan/design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) を参照してください。
 ## 4. 入力元索引で定義元を確認する
 
 入力元索引の全体を見るには、次のコマンドを実行します。

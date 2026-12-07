@@ -5,7 +5,6 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/settingsop"
-	"tei/internal/workspace"
 )
 
 // This file adds the operation-side text: the current value of a delegated
@@ -80,8 +79,8 @@ type DelegatedText struct {
 // is refused, because reading the store for it would let an operator change a
 // text the design fixed. The caller resolves the language with Resolve first,
 // then asks here for the chosen language's current text.
-func CurrentText(tables []workspace.MessageTable, sheet core.CanonicalID, message core.CanonicalID, language string, store Store) (DelegatedText, error) {
-	var table *workspace.MessageTable
+func CurrentText(tables []Table, sheet core.CanonicalID, message core.CanonicalID, language string, store Store) (DelegatedText, error) {
+	var table *Table
 	for i := range tables {
 		if tables[i].Sheet != sheet {
 			continue
@@ -123,7 +122,7 @@ func CurrentText(tables []workspace.MessageTable, sheet core.CanonicalID, messag
 }
 
 // delegatedLanguage reports whether the table delegated one language column.
-func delegatedLanguage(table *workspace.MessageTable, language string) bool {
+func delegatedLanguage(table *Table, language string) bool {
 	for _, column := range table.Languages {
 		if column.Tag == language {
 			return column.Editable
@@ -139,7 +138,7 @@ func delegatedLanguage(table *workspace.MessageTable, language string) bool {
 // show, and whether the operator currently owns that language's text. A value
 // the operator changed replaces the design's initial text for that language
 // only.
-func DisplayText(tables []workspace.MessageTable, req Request, store Store) (Resolved, error) {
+func DisplayText(tables []Table, req Request, store Store) (Resolved, error) {
 	resolved, err := Resolve(tables, req)
 	if err != nil {
 		return Resolved{}, err
@@ -171,7 +170,7 @@ func DisplayText(tables []workspace.MessageTable, req Request, store Store) (Res
 // delegatedColumns names the language columns one sheet delegated, in table
 // order. A generated maintenance screen reads this rather than guessing from
 // the rows.
-func delegatedColumns(table *workspace.MessageTable) []string {
+func delegatedColumns(table *Table) []string {
 	var tags []string
 	for _, column := range table.Languages {
 		if column.Editable {
@@ -182,7 +181,7 @@ func delegatedColumns(table *workspace.MessageTable) []string {
 }
 
 // DelegatedColumnsFor names the delegated language columns of one sheet.
-func DelegatedColumnsFor(tables []workspace.MessageTable, sheet core.CanonicalID) ([]string, error) {
+func DelegatedColumnsFor(tables []Table, sheet core.CanonicalID) ([]string, error) {
 	for i := range tables {
 		if tables[i].Sheet != sheet {
 			continue
