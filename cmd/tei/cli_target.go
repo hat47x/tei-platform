@@ -24,6 +24,11 @@ type targetCLIArgs struct {
 	rules     stringList
 	build     bool
 	replace   bool
+	// reader names the declared reader the application reads rows with.
+	// Without it a generation that finds exactly one fitting reader uses it,
+	// and one that finds several reads a record through its input instead.
+	reader string
+	// atomic replaces the published directory as a whole, so a reader sees the
 	// atomic stages the whole generation. The destination can briefly be absent.
 	atomic bool
 	// noCheckout turns off the checkout observation. The record then names
@@ -52,6 +57,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.Var(&args.rules, "rule", "rule to lower; repeatable; default is every rule the target can realize")
 	fs.BoolVar(&args.build, "build", false, "build the generated application and record its dependency closure")
 	fs.BoolVar(&args.replace, "replace", false, "replace a published generation whose files were changed after it was written")
+	fs.StringVar(&args.reader, "reader", "", "declared Contract Query SQL realization the application reads rows with; omit when only one fits")
 	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation before replacing the published directory; the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	return fs
@@ -79,8 +85,12 @@ type targetResult struct {
 	// -build was given. It is a name, not a host path: the generation is the
 	// output directory, so a caller joins it to whatever it passed to -out.
 	BinaryPath string `json:"binaryPath,omitempty"`
-	// Boundary states what this result does not claim.
-	Boundary string `json:"boundary"`
+	// Reader names the declared reader this application reads rows with, when
+	// one was chosen. It is empty when the application reads a record instead.
+	Reader string `json:"reader,omitempty"`
+	// A warning is not a refusal: the generation succeeded.
+	Warnings []string `json:"warnings,omitempty"`
+	Boundary string   `json:"boundary"`
 }
 
 // targetRuleResult is one lowered rule.
@@ -142,6 +152,7 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		// which is what makes a generation from a working tree distinguishable
 		// from one from a committed revision.
 		ObserveCheckout: !cli.noCheckout,
+		ReaderID:        cli.reader,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
@@ -195,6 +206,8 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 		Closure:      closure,
 		BinaryDigest: binaryDigest,
 		BinaryPath:   targetBinaryPath(len(binary) != 0),
+		Reader:       targetReaderID(app.Reader),
+		Warnings:     app.Warnings,
 		Boundary:     targetBoundary,
 	}
 	for _, rule := range app.Rules {
@@ -216,4 +229,13 @@ func targetBinaryPath(present bool) string {
 		return ""
 	}
 	return targetgen.BinaryName
+}
+
+// targetReaderID names the reader a generation used, or nothing when the
+// application reads a record through its input.
+func targetReaderID(reader *targetgen.Reader) string {
+	if reader == nil {
+		return ""
+	}
+	return reader.ID
 }
