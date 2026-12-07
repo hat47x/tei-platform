@@ -215,6 +215,11 @@ type PlanRunResult struct {
 	// means the plan declares no operations, which is a declaration question
 	// rather than a run result.
 	Steps []StepResult `json:"steps,omitempty"`
+	// Durability names where the declared effects were applied: "none" for the
+	// in-memory reference the command boundary holds, "real-postgres" for a
+	// store the caller named and confirmed. An empty value means the run never
+	// reached a step, so there is nothing to name.
+	Durability string `json:"durability,omitempty"`
 }
 
 // RunPlanThroughCommands executes the plan for real: it binds to the journal,
