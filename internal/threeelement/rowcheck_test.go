@@ -642,3 +642,109 @@ func TestRowCheckNamesNoKeyValueWhenNothingViolated(t *testing.T) {
 		t.Fatalf("every finding is violated, so nothing was inspected for a key value")
 	}
 }
+
+// A supplied row cell whose attribute the Data element does not declare is a MISMATCH
+// between the set and the model, not a missing value. Before this was reported, a
+// misspelled key column reached the answer as "the key value is missing", which is true
+// of the value and wrong about the cause — a developer would go looking for a null
+// rather than a typo.
+func TestRowCheckNamesAnAttributeTheModelDoesNotDeclare(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			// The key column is misspelled.
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customerIdentifier", Value: "c-1"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	if len(report.UndeclaredAttributes) != 1 {
+		t.Fatalf("undeclaredAttributes = %v, want [customer.customerIdentifier]",
+			report.UndeclaredAttributes)
+	}
+	if report.UndeclaredAttributes[0] != "customer.customerIdentifier" {
+		t.Fatalf("undeclaredAttributes[0] = %q", report.UndeclaredAttributes[0])
+	}
+}
+
+// A row that also carries a declared attribute alongside an undeclared one still
+// reports only the undeclared cell, so the answer is not noisy.
+func TestRowCheckReportsOnlyTheUndeclaredCells(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes: []DataAttribute{
+			{ID: "customerId", Name: "Customer ID", Type: "text", Key: true},
+			{ID: "name", Name: "Name", Type: "text"},
+		},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customerId", Value: "c-1"},
+				{Attribute: "name", Value: "Ada"},
+				{Attribute: "nickname", Value: "A"}, // not declared
+			}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	if len(report.UndeclaredAttributes) != 1 {
+		t.Fatalf("undeclaredAttributes = %v, want exactly the one undeclared cell",
+			report.UndeclaredAttributes)
+	}
+	if report.UndeclaredAttributes[0] != "customer.nickname" {
+		t.Fatalf("undeclaredAttributes[0] = %q", report.UndeclaredAttributes[0])
+	}
+}
+
+// A row whose every attribute is declared reports none.
+func TestRowCheckReportsNoUndeclaredAttributeForValidRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report := CheckRows(model, dataset)
+	if len(report.UndeclaredAttributes) != 0 {
+		t.Fatalf("generated rows report undeclared attributes: %v", report.UndeclaredAttributes)
+	}
+}
+
+// The list is deterministic and deduplicated: one entry per (Data element, attribute)
+// pair however many rows carry it.
+func TestRowCheckDeduplicatesUndeclaredAttributes(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "extra", Value: "a"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "extra", Value: "b"}}},
+			{DataID: "customer", Index: 2, Values: []GeneratedValue{{Attribute: "extra", Value: "c"}}},
+		},
+	}
+	report := CheckRows(model, dataset)
+	if len(report.UndeclaredAttributes) != 1 {
+		t.Fatalf("undeclaredAttributes = %v, want one entry for three rows carrying it",
+			report.UndeclaredAttributes)
+	}
+}

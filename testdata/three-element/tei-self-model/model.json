@@ -2831,7 +2831,7 @@
     {
       "id": "rowCheckReport",
       "name": "Row check report",
-      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, InspectedNoKey, UndeclaredData, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so. InspectedNoKey names the Data elements with no declared key: they state no key obligation, so no finding is invented for them and their presence is recorded here. UndeclaredData names the Data elements the set carries rows for that the model does not declare.",
+      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, InspectedNoKey, UndeclaredData, UndeclaredAttributes, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so. InspectedNoKey names the Data elements with no declared key. UndeclaredData names the Data elements the set carries rows for that the model does not declare. UndeclaredAttributes names row cells whose attribute the Data element does not declare, as dataId.attribute, so a misspelled key column is reported as a mismatch rather than as a missing value.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -2883,6 +2883,12 @@
         {
           "id": "undeclaredData",
           "name": "Undeclared data",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "undeclaredAttributes",
+          "name": "Undeclared attributes",
           "type": "list",
           "nullable": true
         },
