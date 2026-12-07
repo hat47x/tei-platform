@@ -456,6 +456,11 @@ export function collectSession(logText, options = {}) {
       resultSha256: sha256hex(buf),
       cwd: e.data?.meta?.cwd ?? null,
       unknownTool: unknownToolMatch ? unknownToolMatch[1] : null,
+      // The first line of an error result is what names the failure family
+      // ("cannot modify ...: file has not been read", a usage refusal, an
+      // ENOENT). Kept for every error so a classifier does not need the raw
+      // session log to group them.
+      errorHead: msg.isError === true ? text.trim().split("\n")[0].slice(0, 160) : null,
       text,
     });
   }
@@ -479,6 +484,7 @@ export function collectSession(logText, options = {}) {
       resultSeq: r ? r.seq : null, resultReceived: r !== null,
       resultBytes: r ? r.resultBytes : null, resultSha256: r ? r.resultSha256 : null,
       resultIsError: r ? r.isError : null,
+      errorHead: r ? r.errorHead : null,
       argumentsParseError: c.argumentsParseError,
     };
     if (c.tool === "pwsh" && c.arguments && typeof c.arguments.command === "string") {
@@ -579,11 +585,39 @@ export function collectSession(logText, options = {}) {
   // replies, dominated by `pwctl` (843) and `pwash` (193) — both intended as
   // `pwsh`. The counts are observations about the harness, not a claim about
   // the work done.
+  // Error results grouped by their first line with digits blanked, so the same
+  // failure (a path, a row number) groups together. This is what turned the
+  // 2026-12-05 measurement into one actionable finding: 71.7% of a session's
+  // errors were the single "read before editing" shape.
+  const errorFamilies = {};
+  for (const row of calls) {
+    if (!row.resultIsError || !row.errorHead) continue;
+    const key = row.errorHead.replace(/[0-9]+/g, "N").slice(0, 120);
+    errorFamilies[key] = (errorFamilies[key] || 0) + 1;
+  }
+
   const unknownTools = {};
   for (const row of callsOut) {
     const tool = resultByCall.get(row.callId)?.unknownTool;
     if (!tool) continue;
     unknownTools[tool] = (unknownTools[tool] || 0) + 1;
+  }
+
+  // Calls that were refused for a missing required argument, grouped by tool.
+  // This is the shape that dominated one 2026-12-07 session: 211 errors, 196 of
+  // them `pwsh` calls sent without `command` (the other fields were filled, so
+  // the call looked complete). A run that keeps repeating the same refused
+  // shape is burning turns without noticing; naming the tool and the missing
+  // argument makes the pattern visible in the evidence instead of only in the
+  // raw log.
+  const missingArgs = {};
+  for (const row of callsOut) {
+    if (!row.resultIsError) continue;
+    const head = row.errorHead || "";
+    const match = /missing required property "([^"]+)"/.exec(head);
+    if (!match) continue;
+    const key = `${row.tool || "unknown"}: ${match[1]}`;
+    missingArgs[key] = (missingArgs[key] || 0) + 1;
   }
 
   // --- TEI invocation summary --------------------------------------------
@@ -644,7 +678,7 @@ export function collectSession(logText, options = {}) {
     agentPreset: session?.agentPreset ?? null,
     isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
-    permissionCommands, approvalEvidence, policyNotifications,
+    permissionCommands, approvalEvidence, policyNotifications, missingArgs,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
     counts: {
@@ -662,6 +696,7 @@ export function collectSession(logText, options = {}) {
       steps: steps.length,
     },
     unknownToolNames: unknownTools,
+    errorFamilies,
     pairing: {
       unpairedCallIds: unpairedCalls,
       orphanResultCallIds: orphanResults,

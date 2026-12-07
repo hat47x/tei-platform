@@ -1,0 +1,190 @@
+name: TEI 公開ショップのカタログの実PostgreSQL受入
+
+# 公開カタログ（examples/shop-catalog）を実PostgreSQLから読む検収である。DDLは同じ
+# Workspaceの宣言から `desired-schema` で出し、Seedは testdata/shop-catalog/seed.sql、
+# 期待は同ディレクトリの expected.json を使う。独立ExpectedはSeedとQueryのSQLから手で
+# 決めた行・価格・在庫・規則の答えで、製品の出力から写していない。SKIPは成功とみなさない
+# （DSN未設定なら失敗させる）。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/tei-shop-catalog-postgres-ci.yml'
+      - 'examples/shop-catalog/**'
+      - 'testdata/shop-catalog/**'
+      # The job runs `go test ./cmd/tei`, so the package's directory must be in
+      # the filter: a change to the CLI alone must start this job too.
+      - 'cmd/tei/**'
+      - 'internal/workspace/**'
+      - 'internal/validation/**'
+      - 'internal/semantic/**'
+      - 'internal/driver/**'
+      - 'internal/database/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-shop-catalog-postgres-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shop-catalog-postgres:
+    name: Exact PR merge HEAD - public shop catalog read from disposable PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_shop
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_shop -d postgres"
+          --health-interval 3s
+          --health-timeout 4s
+          --health-retries 20
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: 検証対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 実行前のheadとcleanを確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+          read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+          test -z "${extra:-}"
+          test "$merge" = "$GITHUB_SHA"
+          test "$head" = "$PR_HEAD_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+      - name: Go実行環境を準備
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+      - name: 変更したGoソースの整形
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -d cmd/tei/shop_catalog_pg_test.go \
+            cmd/tei/shop_order_record_pg_test.go \
+            cmd/tei/shop_order_view_pg_test.go \
+            cmd/tei/shop_order_history_pg_test.go \
+            cmd/tei/shop_order_history_dom_test.go \
+            cmd/tei/shop_order_history_xlsx_test.go \
+            cmd/tei/shop_product_detail_pg_test.go \
+            cmd/tei/shop_product_detail_dom_test.go \
+            cmd/tei/cli_view_browse.go \
+            cmd/tei/cli_view_browse_html.go \
+            cmd/tei/cli_view_browse_text.go \
+            cmd/tei/cli_view_environment_html.go \
+            cmd/tei/cli_view_environment_html_values_test.go \
+            cmd/tei/cli_view_browse_columns_test.go \
+            | tee "$RUNNER_TEMP/shop-catalog-gofmt.diff"
+          test ! -s "$RUNNER_TEMP/shop-catalog-gofmt.diff"
+      - name: Web画面検証用の Chrome と playwright-core を準備
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          export TEI_PLAYWRIGHT_ROOT="$RUNNER_TEMP/shop-catalog-playwright"
+          node --check tools/reference-browse-read-dom/browse_read_dom.mjs
+          npm install --prefix "$TEI_PLAYWRIGHT_ROOT" \
+            --no-audit --no-fund --ignore-scripts --no-save --no-package-lock \
+            playwright-core@1.56.1
+          test -f "$TEI_PLAYWRIGHT_ROOT/node_modules/playwright-core/index.mjs"
+          {
+            echo "TEI_PLAYWRIGHT_ROOT=$TEI_PLAYWRIGHT_ROOT"
+            echo "TEI_VIEW_BROWSER_BINARY=google-chrome"
+          } >> "$GITHUB_ENV"
+      - name: 使い捨てデータベースを作成
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=local_fixture_only psql -h 127.0.0.1 -U tei_shop -d postgres \
+            -v ON_ERROR_STOP=1 -c "CREATE DATABASE tei_shop_catalog_e2e"
+      - name: 公開カタログを実PostgreSQLから読む
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEI_VIEW_PG_DSN='postgres://tei_shop:local_fixture_only@127.0.0.1:5432/tei_shop_catalog_e2e?sslmode=disable'
+          export TEI_VIEW_PG_CONFIRM_ISOLATED='tei_shop_catalog_e2e'
+          test -n "$TEI_VIEW_PG_DSN" || { echo "TEI_VIEW_PG_DSN is empty; the test would skip" >&2; exit 1; }
+          log="$RUNNER_TEMP/shop-catalog-go-test.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$|^TestShopOrderRecordReadsRealPostgresThroughTheProductCLI$|^TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres$|^TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI$|^TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres$|^TestShopProductDetailReadsRealPostgresThroughTheProductCLI$' \
+            ./cmd/tei | tee "$log"
+          # A SKIP that names the DSN means the environment did not reach the
+          # test. A skipped test exits 0, so the skip is rejected here instead.
+          if grep -Eq -- '^[[:space:]]*--- SKIP: .*TEI_VIEW_PG_DSN' "$log"; then
+            echo "the catalog read skipped although the DSN is set:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "the catalog read failed:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+          for name in \
+            TestShopCatalogReadsRealPostgresThroughTheProductCLI \
+            TestShopOrderRecordReadsRealPostgresThroughTheProductCLI \
+            TestShopOrderViewShowsTheReceiptTotalsFromRealPostgres \
+            TestShopOrderHistoryReadsRealPostgresThroughTheProductCLI \
+            TestShopOrderHistoryWorkbookCarriesTheReceiptFromRealPostgres \
+            TestShopProductDetailReadsRealPostgresThroughTheProductCLI; do
+            grep -q -- "--- PASS: $name" "$log" || { echo "no PASS for $name" >&2; exit 1; }
+          done
+          echo "public shop catalog read real-PostgreSQL: PASS"
+          # The history page the CLI renders from that same database, opened in a
+          # real browser at both widths. A skip here would mean the browser never
+          # ran; the step rejects it instead of counting it as a pass.
+          domlog="$RUNNER_TEMP/shop-history-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopOrderHistoryPageShowsTheReceiptInARealBrowser$' \
+            ./cmd/tei | tee "$domlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$domlog"; then
+            echo "the browser observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$domlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopOrderHistoryPageShowsTheReceiptInARealBrowser' "$domlog"
+          echo "shop order history page observed in a real browser: PASS"
+          # The product page the CLI renders from that same database, opened in
+          # a real browser at both widths. A skip here would mean the browser
+          # never ran; the step rejects it instead of counting it as a pass.
+          pdlog="$RUNNER_TEMP/shop-product-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopProductDetailPageShowsTheProductInARealBrowser$' \
+            ./cmd/tei | tee "$pdlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$pdlog"; then
+            echo "the product page observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$pdlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopProductDetailPageShowsTheProductInARealBrowser' "$pdlog"
+          echo "shop product detail page observed in a real browser: PASS"
+      - name: 検証後の変更を検出
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"

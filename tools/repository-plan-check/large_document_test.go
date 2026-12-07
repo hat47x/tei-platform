@@ -1,36 +1,11 @@
-// This file keeps the largest documents from growing further without anyone
-// noticing.
-//
-// The repository's plan/ tree holds nine documents between 318 KB and 862 KB.
-// A document that size cannot be held in view: a reader opens it, searches for
-// a section number, and gives up. The earlier surveys (Step 5 Preview) measured
-// these same files and recommended index and pointer work rather than moving
-// files, because CI path filters and Go tests name the paths directly.
-//
-// The rule this check enforces is deliberately a ratchet, not a target:
-//
-//   - a document that is already over the limit may stay over it,
-//   - no document may cross the limit for the first time,
-//   - and when a large document is split, its entry is removed from the list in
-//     the same change, so the list cannot drift upward.
-//
-// Splitting is what the list is for; the check exists so the split is a
-// decision someone made rather than something that happened.
 package plancheck
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 )
-
-// largeDocumentLimitKB is the size above which a document needs a decision.
-// 300 KB is roughly the point where the file is longer than a reader will
-// scroll; the nine documents above it are listed below.
-const largeDocumentLimitKB = 300
 
 // largeDocumentAllowlist names the documents that are already over the limit.
 // Each entry is a decision to defer the split, not a claim that the document is
@@ -41,14 +16,23 @@ var largeDocumentAllowlist = []string{
 	// Splitting them would rewrite a record, so the deferral stands until the
 	// owner decides the record can be archived.
 	"plan/MASTER_PLAN.md",
-	`plan/design/ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md`,
+	// ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10 was split on 2026-12-06
+	// into an index (73 KB) plus three files by date group (238/217/159 KB).
+	// Its entry was removed here in the same change, as the deferral required.
 	// Design and plan documents whose sections are still being appended to.
-	`plan/design/ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md`,
-	"plan/workstreams/PRODUCT_COMPLETION_PLAN.md",
+	// ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11 was split on 2026-12-07 at
+	// §21/§40/§45: 187/198/74/128 KB. Its entry was removed in the same change.
+	// PRODUCT_COMPLETION_PLAN was split on 2026-12-07: three heavy sections
+	// (80/99/82 KB) moved to their own files, leaving 209 KB here. Its entry
+	// was removed in the same change.
 	"plan/workstreams/TEI_DOGFOODING_CLI_SELF_DESIGN_2026-11.md",
 	"plan/research/TECH_RESEARCH_INTEGRATION_2026-10.md",
-	`plan/design/ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_2026-11.md`,
-	`plan/design/ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11.md`,
+	// ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_2026-11 was split on
+	// 2026-12-07 at §28: 196 KB here, 134 KB in the companion file. Its entry
+	// was removed in the same change.
+	// ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11 was split on 2026-12-07: §15 (the
+	// 2026-11-13 cross-cutting integration, 165 KB) moved to its own file,
+	// leaving 161 KB here. Its entry was removed in the same change.
 	`plan/design/TECH_VALIDATION_SAMPLES_2026-10.md`,
 }
 
@@ -60,13 +44,16 @@ var largeDocumentAllowlist = []string{
 //     document was split (or trimmed) and the entry must be removed so the list
 //     keeps meaning "still over the limit".
 func TestNoNewDocumentCrossesTheLargeSizeLimit(t *testing.T) {
-	root := fromTestDir(t, "..", "..")
+	root := repositoryRootFrom("..", "..")
 	allowed := map[string]bool{}
 	for _, rel := range largeDocumentAllowlist {
 		allowed[rel] = true
 	}
 
-	measured := measureLargeDocuments(t, root)
+	measured, err := measureLargeDocuments(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var overLimit []string
 	for rel, sizeKB := range measured {
 		overLimit = append(overLimit, fmt.Sprintf("%s (%d KB)", rel, sizeKB))
@@ -94,68 +81,12 @@ func TestNoNewDocumentCrossesTheLargeSizeLimit(t *testing.T) {
 // document is over the limit, so a future edit that empties the list without
 // splitting fails here instead of silently disabling the check.
 func TestLargeDocumentLimitIsMeasured(t *testing.T) {
-	root := fromTestDir(t, "..", "..")
-	measured := measureLargeDocuments(t, root)
+	root := repositoryRootFrom("..", "..")
+	measured, err := measureLargeDocuments(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(measured) > 0 && len(largeDocumentAllowlist) == 0 {
 		t.Fatalf("%d 文書が上限を超えているのに許可リストが空です; 検査が無効化されています", len(measured))
 	}
-}
-
-// measureLargeDocuments returns the tracked Markdown documents over the limit,
-// keyed by repository-relative slash path, valued by size in KB.
-//
-// testdata/ is skipped: those files are test inputs, and their size is a
-// property of the fixture, not of a document a reader opens.
-func measureLargeDocuments(t *testing.T, root string) map[string]int {
-	t.Helper()
-	measured := map[string]int{}
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if err := skipVanishedPath(walkErr); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			rel, _ := filepath.Rel(root, path)
-			slash := filepath.ToSlash(rel)
-			if entry.Name() == ".git" || entry.Name() == "node_modules" || slash == ".local" || slash == "testdata" {
-				return filepath.SkipDir
-			}
-			if strings.HasSuffix(slash, "/testdata") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(entry.Name(), ".md") {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		sizeKB := int(info.Size() / 1024)
-		if sizeKB <= largeDocumentLimitKB {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		measured[filepath.ToSlash(rel)] = sizeKB
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return measured
-}
-
-// fromTestDir resolves a path relative to this test file's directory, so the
-// check works whatever directory `go test` is invoked from.
-func fromTestDir(t *testing.T, parts ...string) string {
-	t.Helper()
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	all := append([]string{wd}, parts...)
-	return filepath.Clean(filepath.Join(all...))
 }

@@ -106,15 +106,23 @@ func TestTypeStorageWritesTheWorkspaceAnswerToOut(t *testing.T) {
 	if !drifted {
 		t.Fatalf("the int64 identifier is not reported as stored-but-not-proposed: %+v", answer.Workspace.StoredButNotProposed)
 	}
-	// The quantity is std.decimal stored as decimal: exact, and therefore not a
-	// question.
+	// The quantity is std.decimal stored as decimal. The proposal matches, so
+	// it is not a question (it does not appear in storedButNotProposed), but the
+	// pair is a declared convention, not exact: the column keeps only what its
+	// declared precision and scale admit (measured on PostgreSQL 17.12:
+	// numeric(6,2) stores 1.2345 as 1.23).
 	quantity, ok := byAttribute["sales.order_line.quantity"]
 	if !ok {
 		t.Fatal("sales.order_line.quantity was not answered")
 	}
-	if quantity.Stored == nil || quantity.Stored.Meaning != typemapping.MeaningExact ||
+	if quantity.Stored == nil || quantity.Stored.Meaning != typemapping.MeaningDeclaredConvention ||
 		quantity.Storage != persistence.StorageDecimal {
 		t.Fatalf("sales.order_line.quantity: %+v", quantity)
+	}
+	for _, drift := range answer.Workspace.StoredButNotProposed {
+		if drift.Attribute == "sales.order_line.quantity" {
+			t.Fatalf("the quantity matches its proposal, so it must not be a question: %+v", drift)
+		}
 	}
 	if len(answer.AuthorityLimits) == 0 {
 		t.Fatal("the answer states no authority limits")

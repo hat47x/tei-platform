@@ -10,6 +10,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+
+	"tei/internal/messagedecl"
+	"tei/internal/messageresolve"
 )
 
 // This server type intentionally contains no html/template imports, template
@@ -25,6 +28,15 @@ type webTargetServer struct {
 	protectedSessionHandler     http.Handler
 	protectedSessionOptionCount int
 	customerLookup              customerLookupRunner
+	// operationSettings serves the operation-owned settings this Target reads
+	// per operation. It is nil when the design declares none.
+	operationSettings *operationSettings
+	// messageDeclarations are the leaf message tables the startup input carried.
+	// They serve the display-text route without the Workspace loader.
+	messageDeclarations []messagedecl.Table
+	// delegatedTextStore reads the operator's current text for a delegated
+	// column. It is nil when no store is supplied.
+	delegatedTextStore messageresolve.Store
 }
 
 type applicationBound interface {
@@ -35,6 +47,24 @@ type webTargetOption func(*webTargetServer)
 
 func withCustomerLookup(runner customerLookupRunner) webTargetOption {
 	return func(s *webTargetServer) { s.customerLookup = runner }
+}
+
+// withOperationSettings attaches the operation-owned settings reader, so the
+// health answer accounts for a value that can no longer be read.
+func withOperationSettings(operation *operationSettings) webTargetOption {
+	return func(s *webTargetServer) { s.operationSettings = operation }
+}
+
+// withMessageDeclarations attaches the leaf message tables, so the display-text
+// route serves the design's texts without the Workspace loader.
+func withMessageDeclarations(tables []messagedecl.Table) webTargetOption {
+	return func(s *webTargetServer) { s.messageDeclarations = tables }
+}
+
+// withDelegatedTextStore attaches the operator's text store, so a delegated
+// column's current wording replaces the design's initial text.
+func withDelegatedTextStore(store messageresolve.Store) webTargetOption {
+	return func(s *webTargetServer) { s.delegatedTextStore = store }
 }
 
 func requireApplicationMatch(kind string, runner any, want string) error {
@@ -88,6 +118,7 @@ func (s *webTargetServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/manifest.json", s.handleManifest)
 	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("/messages/text", s.handleDisplayText)
 	// A diagnostic observation of the exact running Linux process image.
 	// This is NOT signed provenance, a credential, or a Host deployment permit.
 	mux.HandleFunc("/diagnostic-executable.json", handleDiagnosticExecutable)
@@ -109,6 +140,16 @@ func (s *webTargetServer) handleManifest(w http.ResponseWriter, _ *http.Request)
 
 func (s *webTargetServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	// A health answer that ignores an operation-owned value that can no longer
+	// be read tells the caller the application is healthy when its business
+	// answers would be computed from a value the design said must be current.
+	if s.operationSettings != nil {
+		if _, err := s.operationSettings.ValueForOperation(); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("operation settings unavailable\n"))
+			return
+		}
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok\n"))
 }

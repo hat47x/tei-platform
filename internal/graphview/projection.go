@@ -172,6 +172,15 @@ type Edge struct {
 	// never has to parse the surface IDs back into meaning.
 	Source modelref.Key `json:"source"`
 	Target modelref.Key `json:"target"`
+	// DeclarationCount is the number of distinct evidence entries the source
+	// edge carries, when the graph records more than one. A graph without
+	// evidence leaves it 0. A count above one means this one line represents
+	// several declarations: removing or rewiring the line from the picture
+	// would not map back to one source statement, so an edit that would change
+	// meaning must refuse it rather than guess which declaration it stands
+	// for. This is the T03 composite-line irreversibility the design doc
+	// records.
+	DeclarationCount int `json:"declarationCount,omitempty"`
 }
 
 // AuthorityLimits is emitted on every projection so a reader of a view alone
@@ -484,13 +493,14 @@ func buildEdges(figure Figure, edges []modelref.Edge, nodes []Node) ([]Edge, []L
 			seenPair[from+"|"+to+"|"+edge.Relation] = true
 		}
 		out = append(out, Edge{
-			ID:       fmt.Sprintf("edge-%d", len(out)),
-			From:     from,
-			To:       to,
-			Relation: edge.Relation,
-			Label:    edge.Relation,
-			Source:   edge.From,
-			Target:   modelref.Key{Scope: edge.To.Scope, Subject: edge.To.Subject},
+			ID:               fmt.Sprintf("edge-%d", len(out)),
+			From:             from,
+			To:               to,
+			Relation:         edge.Relation,
+			Label:            edge.Relation,
+			Source:           edge.From,
+			Target:           modelref.Key{Scope: edge.To.Scope, Subject: edge.To.Subject},
+			DeclarationCount: len(edge.Evidence),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

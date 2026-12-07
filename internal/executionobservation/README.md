@@ -13,6 +13,21 @@ run, found := observation.Lookup(runKey)
 - 実行の`PlanID`・`Key`・`Attempt`・`FenceEpoch`・`Status`・`Steps`は、そのキーの**最新レコード**から取ります。`Records`は行数、`History`は全行を`RecordSummary`（試行・状態・段階数）として**ファイル順**に並べたものです。
 - ファイルが無い場合は空として読み、`Complete`は`true`です。
 
+## Runが返す項目
+
+`Run`は、そのキーの**最新レコード**の項目を返します。
+
+| 項目 | 意味 |
+| --- | --- |
+| `steps` | その試行が完走させた操作 |
+| `unresolved` | 前の試行が「効果が適用されたか分からない」まま終えた操作。**完走したstepと混ぜません**。runnerは、照会が答えるまでこれを繰り返しません（適用されたかもしれない書込みを繰り返すのが重複の作り方です） |
+| `planRevision` | その試行が動いた宣言の版。記録していない呼出し元では空 |
+| `sourceRevision` | その試行が読んだSource Indexの版。記録していない呼出し元では空 |
+| `history` | そのキーの全行（試行・状態・段階数）を**ファイル順**に並べたもの |
+| `stepResults` | 各操作が**最新の試行で答えたこと**。`outcome`はrunnerの三値（`resolved`・`blocked`・`failed`）で、**レコードの状態語彙とは別**である。`detail`はrunnerが答えについて述べたこと。`reads`はstepが読んだ宣言済み入力と、読んだときの値（`unread`は「読んでいない」であり、空として読んだこととは別）。`steps`にあって`stepResults`にない操作は、この項目が存在する前に記録されたものであり、「未記録」であって成功ではない |
+
+`stepResults`の`outcome`を知らない値で返すjournalは、読み取りが**失敗**します。推測した結果を返しません。
+
 ## 五つの進捗値
 
 `Progress`は最新レコードの`Status`から決まります。

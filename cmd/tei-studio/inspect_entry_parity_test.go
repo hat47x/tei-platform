@@ -241,10 +241,21 @@ func parityFromOperation(t *testing.T, inspection operations.SubjectInspection) 
 		observed.SourcePath = inspection.Sources.Artifacts[0].Path
 		observed.SourceFP = inspection.Sources.Artifacts[0].Fingerprint
 	}
-	if len(inspection.Sources.References) == 1 {
-		reference := inspection.Sources.References[0]
-		observed.SourceRole = string(reference.Role)
-		observed.Offset = reference.Range.Start.Offset
+	// A Subject now has a declaration reference and, when another declaration
+	// reads it, a usage reference as well. The location this case compares is
+	// the DECLARATION's, so the definition role is selected rather than
+	// "the only reference". Requiring a total of one would make the check
+	// silently report no location at all once usage references exist.
+	var definition *sourceindex.Reference
+	for i := range inspection.Sources.References {
+		if inspection.Sources.References[i].Role == sourceindex.RoleDefinition {
+			definition = &inspection.Sources.References[i]
+			break
+		}
+	}
+	if definition != nil {
+		observed.SourceRole = string(definition.Role)
+		observed.Offset = definition.Range.Start.Offset
 	}
 	return observed
 }

@@ -128,6 +128,29 @@ func TestDeclaredReceiptRequirementIsSatisfiedByTheReceiptRoute(t *testing.T) {
 		t.Fatalf("the plain route wrote a receipt (%d), so the routes are not distinguishable", stillOne)
 	}
 
+	// 4. The two answers are distinguishable to a consumer. The receipt route's
+	// receipt count is visible through the operation identity; the plain route's
+	// answer states in its own payload that the declared requirement went unmet.
+	// A consumer reading only "saved" from both routes could not tell them apart,
+	// which is what U9 asked to make visible.
+	plainReceipt, ok := plainResult.Payload.(map[string]any)["receipt"].(bool)
+	if !ok || plainReceipt {
+		t.Fatalf("the plain route did not state that its receipt requirement went unmet: %+v", plainResult.Payload)
+	}
+	plainNote, ok := plainResult.Payload.(map[string]any)["receiptNote"].(string)
+	if !ok || plainNote == "" {
+		t.Fatalf("the plain route states no reason for the unmet requirement")
+	}
+	var receiptForPlain int
+	if err := reader.QueryRow(`SELECT count(*) FROM "`+aggregateEffectSchema+`"."receipts" WHERE operation_id=$1`,
+		plainRequest.operationID()).Scan(&receiptForPlain); err != nil {
+		t.Fatalf("receipt read for the plain route's own operation identity: %v", err)
+	}
+	if receiptForPlain != 0 {
+		t.Fatalf("the plain route left %d receipts, so its answer and the store disagree", receiptForPlain)
+	}
+
 	t.Logf("U9 observed: the contract's receipt requirement is met by the effectcommit route (committed, receipt recorded, " +
-		"retry replays) and is NOT met by the plain transaction route, which satisfies the digest guard but records nothing")
+		"retry replays) and is NOT met by the plain transaction route, which satisfies the digest guard but states in its " +
+		"own answer that the confirmed-result record was not produced")
 }

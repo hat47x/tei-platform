@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,6 +33,7 @@ type browseReadDOMObservation struct {
 	Headers            []string `json:"headers"`
 	Rows               []struct {
 		Key     string   `json:"key"`
+		Values  []string `json:"values"`
 		Answers []string `json:"answers"`
 	} `json:"rows"`
 }
@@ -200,8 +202,20 @@ func TestBrowseListPageShowsTheRealRowsInARealBrowser(t *testing.T) {
 		if len(seen.PageErrors) != 0 {
 			t.Fatalf("the page raised script errors: %v", seen.PageErrors)
 		}
-		if len(seen.Headers) != 1 || seen.Headers[0] != "key" {
-			t.Fatalf("a read of order rows answers no order-line rule, so the table should have only the key column: %v", seen.Headers)
+		// A read of order rows answers no order-line rule, so the table has the
+		// key column followed by the columns the Query selected and no answer
+		// columns. The Query selects five order attributes; the key column is
+		// not one of them.
+		wantHeaders := []string{
+			"key",
+			"sales.order.order_id",
+			"sales.order.customer_id",
+			"sales.order.ordered_at",
+			"sales.order.status",
+			"sales.order.total",
+		}
+		if !reflect.DeepEqual(seen.Headers, wantHeaders) {
+			t.Fatalf("the page headers are %v, expected the key plus the Query's five columns", seen.Headers)
 		}
 		if len(seen.Rows) != len(wantOrder) {
 			t.Fatalf("the page shows %d rows, the Seed has %d", len(seen.Rows), len(wantOrder))
@@ -211,9 +225,15 @@ func TestBrowseListPageShowsTheRealRowsInARealBrowser(t *testing.T) {
 				t.Fatalf("row %d shows key %q, expected independently %q (ORDER BY ordered_at DESC)",
 					index, seen.Rows[index].Key, want)
 			}
-			if len(seen.Rows[index].Answers) != len(seen.Headers)-1 {
-				t.Fatalf("row %s shows %d answers for %d rule columns",
-					seen.Rows[index].Key, len(seen.Rows[index].Answers), len(seen.Headers)-1)
+			if len(seen.Rows[index].Answers) != 0 {
+				t.Fatalf("row %s shows %d answers, but this read answers no rule",
+					seen.Rows[index].Key, len(seen.Rows[index].Answers))
+			}
+			// The columns the Query selected are on the page with their values:
+			// a visitor came for the order's own data, not only for its key.
+			if len(seen.Rows[index].Values) != len(wantHeaders)-1 {
+				t.Fatalf("row %s shows %d values for %d columns",
+					seen.Rows[index].Key, len(seen.Rows[index].Values), len(wantHeaders)-1)
 			}
 			// The business key a reader matches is in the row, not only in a title.
 			if seen.Rows[index].Key == "" {
