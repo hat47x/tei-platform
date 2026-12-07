@@ -1,6 +1,6 @@
 # 既存資産からTEIモデルを作り、段階的に移行する機構（設計・初回切片）
 
-- **状態**：初回切片を実装。`internal/adoption` と `tei adoption-plan` が動く。外部Evidenceの添付もCLIから読める（`-aspect external-evidence -candidate-set`、合成の手書き候補集合で確かめただけ）。Owner意味受理・実DB接続・Source書込み・移行適用は**未実装**。
+- **状態**：初回切片を実装。`internal/adoption` と `tei adoption-plan` が動く。外部Evidenceの添付もCLIから読める（`-aspect external-evidence -candidate-set`、各行が照合の根拠を名指す）。計画と同じ観測からモデル候補を1つの報告に並べる面もある（`-aspect model-candidate`、§5.6）。保存済みsnapshotからモデル候補を作る入口もある（`tei db-introspect -observed`、§5.5）。Owner意味受理・Source書込み・移行適用は**未実装**。
 - **対応課題**：[#6584](https://github.com/hat47x/tei-platform/issues/6584)（移行5段階の進行条件）、[#5877](https://github.com/hat47x/tei-platform/issues/5877)（移行の完了判定）、[#4125](https://github.com/hat47x/tei-platform/issues/4125)（Expand/Backfill/Validate/Cutover/Contract）、[#3394](https://github.com/hat47x/tei-platform/issues/3394)（外部Evidence→候補→三要素レビュー）。
 - **実装**：[`internal/adoption/`](../../internal/adoption/)、[`cmd/tei/cli_adoption_plan.go`](../../cmd/tei/cli_adoption_plan.go)。
 - **再利用した既存機構**：`internal/database/physical`（観測スナップショット）、`internal/database/persistence.Mapping`（受容済みの物理対応）、`internal/database/schematosemantic.Project`（物理→意味の候補投影）、`internal/ir.World`（受容済みモデル）、`internal/workspace.Load`。**新しい正本・第二Registry・Gate Engineは作らない。**
