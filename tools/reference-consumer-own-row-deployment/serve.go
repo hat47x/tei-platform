@@ -1,16 +1,22 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
+	identitylink "tei/internal/security/identitylink"
+	"tei/internal/security/identitylink/oidcjws"
+	"tei/internal/security/identitylink/oidclogin"
 	identitylinkpostgres "tei/internal/security/identitylink/postgres"
 	webcomposition "tei/reference/web-composition/go-host"
 )
@@ -36,7 +42,18 @@ func serve(
 	// owner. It is a mechanic, not a policy: which table records ownership is
 	// the deployment's choice, made in the config.
 	rows := webcomposition.ConsumerOwnsRow{OwnerOf: owners.OwnerOf}
+	// The token verifier runs the real oidclogin boundary over a deployment
+	// supplied key set: the config directory holds the trusted public key and
+	// the issuer/client expectations. A real IdP connection (Discovery, JWKS
+	// fetch) is #3412's P2 and is NOT RUN here; what this wiring proves is
+	// that the four stages run over real PostgreSQL stores with the shipped
+	// token boundary in place.
+	verifier, err := buildVerifier(c, time.Now)
+	if err != nil {
+		return err
+	}
 	handler := webcomposition.ConsumerOwnRowHandler{
+		Verifier: verifier,
 		Route: webcomposition.ConsumerRoute{
 			Store: links,
 			Now:   time.Now,
@@ -65,3 +82,36 @@ func serve(
 
 var _ = errors.New
 var _ = json.Marshal
+
+// buildVerifier builds the shipped token boundary over the deployment's fixed
+// expectations. The config names the issuer, client and provider; the trusted
+// Ed25519 public key is read from the config directory (issuer.pub, base64
+// raw-url of the key bytes). This is the same shape TokenSessionVerifier
+// ships, with the key material the deployment holds instead of a live JWKS.
+func buildVerifier(c config, now func() time.Time) (webcomposition.TokenSessionVerifier, error) {
+	publicRaw, err := os.ReadFile(c.Verifier.PublicKeyPath)
+	if err != nil {
+		return webcomposition.TokenSessionVerifier{}, fmt.Errorf("the deployment verifier needs a trusted public key: %w", err)
+	}
+	keyBytes, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(publicRaw)))
+	if err != nil || len(keyBytes) != ed25519.PublicKeySize {
+		return webcomposition.TokenSessionVerifier{}, fmt.Errorf("the trusted public key must be a base64url Ed25519 public key")
+	}
+	cfg := oidclogin.Config{
+		ProviderID:     c.Verifier.ProviderID,
+		ExpectedIssuer: c.Verifier.Issuer,
+		ClientID:       c.Verifier.ClientID,
+		Keys: []oidcjws.Key{{
+			Kid:    c.Verifier.Kid,
+			Alg:    oidcjws.AlgEdDSA,
+			Public: ed25519.PublicKey(keyBytes),
+		}},
+		ClockSkew: time.Minute,
+	}
+	return webcomposition.TokenSessionVerifier{
+		HeaderName:  c.Verifier.HeaderName,
+		Config:      cfg,
+		PrincipalID: func(identitylink.ExternalIdentity) (string, error) { return c.PrincipalID, nil },
+		Now:         now,
+	}, nil
+}
