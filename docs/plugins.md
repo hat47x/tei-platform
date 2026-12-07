@@ -513,7 +513,18 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 **製品経路へ接続されれば、この行は「動く」に変わります。**
 **この投影は能力依存の宣言を提案しません。** **しかし私は、宣言言語が既に能力要求の構文を持っていることを実測しました**（下記）。この入口がするのは、現在の形が何を縛るかを**測れるようにする**ことだけです。
 
-**宣言言語は `requires capability <kind> <id>` を持っています。****私は `internal/syntax/parser.go` の `case "requires":`（L1239-1290）を読み、既存の試験 `TestCapabilityRequirementIsParsedIntoItsOwnField` を走らせて PASS を確認しました。**
+**宣言言語は `requires capability <kind> <id>` を持っています。**
+**そして私は宣言から解決までを通しました。** **`examples/first-plugin` を複製し、`requires capability database-provider database.memo` を宣言する2つ目のプラグインを足して走らせました:**
+
+```
+tei validate -workspace <複製>            → ok（exit 0）
+tei plugin-resolve -workspace <複製> -environment development
+                                         → ok、2プラグインを解決
+```
+
+**`database.memo` を提供しているのは複製元の `tei.memo.store` です。** **つまり能力による要求は宣言から解決まで通り、別のプラグインが提供する能力で満たされました。**
+**これは私の実測です**（**複製は一時ディレクトリで、走らせた後に削除しました**）。
+**私は `internal/syntax/parser.go` の `case "requires":`（L1239-1290）を読み、既存の試験 `TestCapabilityRequirementIsParsedIntoItsOwnField` を走らせて PASS を確認しました。**
 
 ```
 plugin tei.runtime.needs v1.0.0 {
