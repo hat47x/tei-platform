@@ -73,6 +73,6 @@ void loop(void)
 
 ## 制約
 
-- 現時点は**正値規則と組込み`tei.number.within`だけ**。日付・有無・関係全体の規則は未対応。
-- **実機・実ROS 2・実Arduinoでは動かしていない。** WSLのgccでネイティブに実行し、Cortex-M0+エミュレータで対象命令列を実行しただけである。実機へ書き込んではいない。
+- 生成器（`cemit`）は規則六種別すべて（positive・within・not-after・required-if・relation-unique・no-overlap）をCに落とす。ただし**このアダプタが接続するのは値を受け取る規則**（positive・within・not-after・required-if）である。関係全体を読む規則（relation-unique・no-overlap）は、ホストが関係の行を列挙するreaderを自分で書く形になる。行ごとに鍵や期間を渡すコールバックの形は `cemit/internal/stdpart/unique.h` と `overlap.h` が定める。
+- **実機・実ROS 2・実Arduinoでは動かしていない。** WSLのgccでネイティブに実行し、Cortex-M0+エミュレータで対象命令列を実行しただけである（十進・日付・required-if・relation-unique・no-overlap の五経路）。実機へ書き込んではいない。
 - `float64`で運ばれる値をこのアダプタへ直接渡さない。二進浮動小数から十進への変換は丸めの判断を含むため、丸めた事実はアダプタの外で記録する責任がある。
