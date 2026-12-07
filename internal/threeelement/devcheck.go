@@ -85,6 +85,13 @@ type DevCheckReport struct {
 	// Together with ProvesNothing it tells a reader whether that number means
 	// anything.
 	RowViolations int `json:"rowViolations"`
+	// UndeclaredAttributes is how many row cells name an attribute the model does not
+	// declare. A misspelled key column is the common cause, and counting it separately
+	// from RowViolations keeps "the key value is missing" from standing in for it.
+	UndeclaredAttributes int `json:"undeclaredAttributes"`
+	// TypeMismatches is how many row cells carry a value that cannot be read as the
+	// attribute's declared type.
+	TypeMismatches int `json:"typeMismatches"`
 	// Clean is true when no step found an error and no row violated a key. It does
 	// NOT mean the model is accepted; NotCovered and AuthorityLimits say what is
 	// outside the check.
@@ -251,10 +258,24 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// The step ran; whether it established anything is a different field. On a
 	// generated set its uniqueness verdict is vacuous, and this report says so.
 	vacuous := rows.GeneratorOutput
+	// The row check also names cells whose attribute the model does not declare and
+	// cells whose value cannot be read as the declared type. Neither was reaching this
+	// report: dev-check called a set with a type mismatch `clean: true` while the
+	// check-rows step said only "0 violated". A gate that cannot see a finding its own
+	// child step produced is the failure this report exists to avoid.
+	out.UndeclaredAttributes = len(rows.UndeclaredAttributes)
+	out.TypeMismatches = len(rows.TypeMismatches)
+	rowDetail := fmt.Sprintf("%d satisfied, %d violated, %d not evaluable",
+		rows.Satisfied, rows.Violated, rows.NotEvaluable)
+	if out.UndeclaredAttributes > 0 {
+		rowDetail += fmt.Sprintf(", %d undeclared attribute cell(s)", out.UndeclaredAttributes)
+	}
+	if out.TypeMismatches > 0 {
+		rowDetail += fmt.Sprintf(", %d type mismatch(es)", out.TypeMismatches)
+	}
 	out.Steps = append(out.Steps, DevCheckStepResult{
 		Step: DevCheckStepCheckRows, OK: true,
-		Detail: fmt.Sprintf("%d satisfied, %d violated, %d not evaluable",
-			rows.Satisfied, rows.Violated, rows.NotEvaluable),
+		Detail:        rowDetail,
 		ProvesNothing: vacuous,
 	})
 
