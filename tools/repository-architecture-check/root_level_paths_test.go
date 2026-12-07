@@ -47,6 +47,7 @@ var rootEntriesAreDeclared = []string{
 	"research",
 	"skills",
 	"spikes",
+	"templates",
 	"testdata",
 	"tmp_repro",
 	"tools",
@@ -71,18 +72,23 @@ func TestRootLevelTrackedPathsAreDeclared(t *testing.T) {
 		declared[entry] = true
 	}
 
+	seen := map[string]bool{}
 	var undeclared []string
 	for _, name := range strings.Split(strings.TrimRight(string(out), "\x00"), "\x00") {
 		if name == "" {
 			continue
 		}
-		before, _, nested := strings.Cut(name, "/")
-		if nested {
+		// The controlled entry is the first path segment, whether the tracked
+		// path is a root-level file or a file inside a root-level directory.
+		// Skipping nested paths lets a scratch directory through: a file at
+		// `.scratch/draft.md` is not at the root, but its directory is, and a
+		// directory that nothing declared lands in every clone all the same.
+		before, _, _ := strings.Cut(name, "/")
+		if declared[before] || seen[before] {
 			continue
 		}
-		if !declared[before] {
-			undeclared = append(undeclared, before)
-		}
+		seen[before] = true
+		undeclared = append(undeclared, before)
 	}
 
 	sort.Strings(undeclared)

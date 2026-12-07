@@ -97,6 +97,7 @@ jobs:
             cmd/tei/shop_catalog_search_dom_test.go \
             cmd/tei/shop_catalog_xlsx_test.go \
             cmd/tei/shop_category_list_pg_test.go \
+            cmd/tei/shop_category_list_dom_test.go \
             cmd/tei/cli_view_browse.go \
             cmd/tei/cli_view_browse_html.go \
             cmd/tei/cli_view_browse_text.go \
@@ -206,6 +207,20 @@ jobs:
           fi
           grep -q -- '--- PASS: TestShopCatalogSearchPageShowsTheFoundProductsInARealBrowser' "$splog"
           echo "shop catalog search page observed in a real browser: PASS"
+          # The category page the CLI renders from that same database, opened in
+          # a real browser at both widths. A skip here would mean the browser
+          # never ran; the step rejects it instead of counting it as a pass.
+          catlog="$RUNNER_TEMP/shop-category-dom.log"
+          go test -count=1 -v -timeout 15m \
+            -run '^TestShopCategoryListPageShowsTheChoicesInARealBrowser$' \
+            ./cmd/tei | tee "$catlog"
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$catlog"; then
+            echo "the category page observation skipped although Chrome and playwright-core were prepared:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$catlog" >&2
+            exit 1
+          fi
+          grep -q -- '--- PASS: TestShopCategoryListPageShowsTheChoicesInARealBrowser' "$catlog"
+          echo "shop category list page observed in a real browser: PASS"
       - name: 検証後の変更を検出
         if: always()
         shell: bash
