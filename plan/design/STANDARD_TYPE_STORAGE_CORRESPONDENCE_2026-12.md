@@ -1,6 +1,6 @@
 # 標準データ型と保存の型の対応：意味の保存と、保存の型の自動提案（2026-12-02）
 
-- **状態**：**実PostgreSQLで往復を観測済み**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**さらに実PostgreSQL 17.12 で、12種の物理型の列を持つ実表の読み取りと、TEI の生成 DDL の適用→読み戻しの往復を観測した**（[記録](../evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。**規則（`tei view`）が実DBの列から判定を出すこと、Oracle・SQLite での往復、意味の受理は未確認**。提案は適用されておらず、適用されたかの確認もしていない。
+- **状態**：**実PostgreSQLで往復を観測済み**。対応表（`internal/typemapping`）と、対応と提案を返す読み取り専用コマンド（`tei type-storage`）を実装し、`internal/validation` の判定と全組み合わせで突き合わせた。**さらに実PostgreSQL 17.12 で、12種の物理型の列を持つ実表の読み取りと、TEI の生成 DDL の適用→読み戻しの往復を観測した**（[記録](../evidence/STANDARD_TYPE_STORAGE_REALDB_ROUNDTRIP_2026-12-05/README.md)）。**規則（`tei view`）が実DBの列から判定を出すことは 2026-12-07 に実測で確認した**（第 7.12 節）。**未確認なのは、この対応表が選んだ保存の型で作った実列に対する規則の判定、Oracle・SQLite での往復、意味の受理である**。提案は適用されておらず、適用されたかの確認もしていない。
 - **対象**：`std.binary`・`std.boolean`・`std.code`・`std.date`・`std.datetime`・`std.decimal`・`std.identifier`・`std.integer`・`std.json`・`std.money`・`std.text`・`std.time`（`internal/stdlib/semantic.go`）と、保存の型 `int64`・`varchar`・`text`・`datetime-tz`・`date`・`decimal`・`json`・`boolean`（`internal/database/persistence/model.go`）。
 - **責務**：本資料は**説明と提案**の設計を扱う。意味の受理、物理表の変更、Provider の能力、実 DB での確認は既存の Owner（[#4359](https://github.com/hat47x/tei-platform/issues/4359) の道⑤、[#1127](https://github.com/hat47x/tei-platform/issues/1127)、[#2497](https://github.com/hat47x/tei-platform/issues/2497)）に留める。第二の Validator・第二の物理投影・第二の型 Registry は作らない。
 
@@ -359,6 +359,30 @@ measure the real database and add the result to measuredExactPairs
 
 **この台帳が縛らないもの**：`exact` 以外の分類（`declared-convention`・`lossy`・`unrepresented`）は縛らない。過大主張の実害は「保たれる」と言い切る `exact` に集中していたからである。他の分類も実測で裏づけるべきだが、まずは最も強い主張から縛る。
 
+## 7.12 規則が実DBの列から判定を出すことは、もう未確認ではない（2026-12-07）
+
+第 1 節から第 8 節まで、私は一貫して「**規則（`tei view`）が実DBの列から判定を出すことは未確認**」と書いてきた。**これは古い。実測したら、既に実装され試験されていた。**
+
+**測ったこと（PostgreSQL 17.12、使い捨てDB `tei_destination_order_e2e`）**
+
+```powershell
+$env:TEI_VIEW_PG_DSN='postgres://postgres:postgres@localhost:5432/tei_destination_order_e2e?sslmode=disable'
+$env:TEI_VIEW_PG_CONFIRM_ISOLATED='tei_destination_order_e2e'
+go test ./cmd/tei/ -run 'TestATypedRuleDecidesRealPostgresRows' -v
+```
+
+結果: **PASS（15.67 秒）**。型付き規則（text・truth・any）が、実PostgreSQLの列を読んで判定を返した。さらに暦日の規則・数の規則を含む一群も **PASS（12.62 秒）**。
+
+**`cmd/tei` には実DBで規則を判定する試験が 87 本ある**（`*_real_db_test.go` と `*_pg_test.go`）。そのうち **59 本**が `TEI_VIEW_PG_DSN` を設定したときだけ走り、未設定なら `t.Skip` する。**「未確認」と書いていたのは、私がその環境変数を設定して走らせていなかっただけである。**
+
+**だから何を言えるか、何を言えないか**
+
+- **言える**：規則は実PostgreSQLの行から判定を出す。text・truth・any の型付き規則も、暦日の規則も、数の規則も、実DBの列を読んで答える。
+- **言えない（今も未確認）**：`tei view` の**出力形式**（画面・PDF・xlsx）が実DB経路でも正しいこと。上の試験は判定の答えを確かめるもので、版面は別に試験がある。
+- **言えない（今も未確認）**：**この対応表（`internal/typemapping`）が選んだ保存の型で作った列**に対して、規則が期待どおりに判定するか。上の試験は `cmd/tei` が自分で作った列を使う。対応表を経由した列ではない。
+- **言えない（今も未確認）**：Oracle・SQLite での同じ経路。
+
+**この訂正が意味すること**：私は6つの節で同じ「未確認」を繰り返し、それを根拠に「まだ検証が足りない」と述べてきた。**その根拠の一部は、測っていないことではなく、測る手順を知らなかったことだった。** 環境変数を設定して一度走らせるだけで済んだ。以後、この記録に「未確認」と書くときは、**何をすれば確認できるか**を同じ行に書く。
 ## 8. 次に名指しする変更
 
 -1. ~~`citext` を `text` と読む写像の点検~~ **済（2026-12-07、第 7.10 節）**：`citext` は値を保つが**大文字小文字を無視して比較する**ので、`text` の保存の型を名乗るのをやめた。`bytea`・`money`・`char` と同じ形である。
