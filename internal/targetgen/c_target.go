@@ -7,6 +7,7 @@ import (
 	"tei/internal/codegen/cemit"
 	"tei/internal/codegen/checkout"
 	"tei/internal/codegen/inputrecord"
+	"tei/internal/codegen/publish"
 	"tei/internal/codegen/record"
 	"tei/internal/codegen/workspaceinput"
 	"tei/internal/workspace"
@@ -80,4 +81,19 @@ func GenerateC(opts Options) (CApplication, error) {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
 	return CApplication{Files: files, Input: inputRecord, Emitted: emitted}, nil
+}
+
+// CPublishOptions selects how the verified C bundle is published.
+type CPublishOptions struct {
+	Replace bool
+	Atomic  bool
+}
+
+// PublishOptions keeps the C path on the record discipline the Go path walks.
+func (app CApplication) PublishOptions(dir string, opts CPublishOptions) (publish.Outcome, error) {
+	gen := publish.Generation{Files: app.Files, Input: app.Input, Writer: CGeneration, Replace: opts.Replace}
+	if opts.Atomic {
+		return publish.PublishAtomically(dir, gen)
+	}
+	return publish.Publish(dir, gen)
 }
