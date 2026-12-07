@@ -403,3 +403,94 @@ func TestDiagnosisSubjectKindsAreClosedAndEmitted(t *testing.T) {
 	}
 	_ = seen
 }
+
+// The byCode table counts each finding exactly once, and the counts come from the
+// same list. An earlier version incremented ByCode for an unregistered code in a
+// pre-pass AND again in the loop that builds the diagnoses, so a code whose action
+// was missing would have been counted twice — two findings reported for one. The
+// double count was latent because every code the fixtures produce is registered; this
+// test states the invariant that makes it visible wherever it occurs.
+func TestDiagnosisByCodeCountsEachFindingOnce(t *testing.T) {
+	models := []ThreeElementModel{
+		NewThreeElementModel("empty", "Empty"),
+		func() ThreeElementModel {
+			m := NewThreeElementModel("a", "A")
+			m.DataElements = []DataElement{{
+				ID: "order", Name: "Order",
+				Attributes: []DataAttribute{{ID: "amount", Name: "Amount", Type: "not-a-type"}},
+			}}
+			return m
+		}(),
+		func() ThreeElementModel {
+			m := NewThreeElementModel("b", "B")
+			m.DataElements = []DataElement{
+				{ID: "order", Name: "Order", Relations: []DataRelation{{ID: "r", TargetID: "ghost"}}},
+				{ID: "memo", Name: "Memo", Attributes: []DataAttribute{
+					{ID: "x", Name: "X", Type: "bad"},
+					{ID: "y", Name: "Y", Type: "also-bad"},
+				}},
+			}
+			return m
+		}(),
+	}
+	for _, model := range models {
+		report := DiagnoseModel(model)
+		sum := 0
+		for _, n := range report.ByCode {
+			sum += n
+		}
+		if sum != len(report.Diagnoses) {
+			t.Fatalf("%s: byCode sums to %d, list has %d findings",
+				model.ModelID, sum, len(report.Diagnoses))
+		}
+		// The counts are copied from validate, so they must describe the same list.
+		if len(report.Diagnoses) != report.ErrorCount+report.WarningCount {
+			t.Fatalf("%s: list %d, counts error=%d warning=%d",
+				model.ModelID, len(report.Diagnoses), report.ErrorCount, report.WarningCount)
+		}
+	}
+}
+
+// A code with no registered action is still counted once, and its diagnosis says the
+// table is behind. This exercises the path the old double count lived on.
+func TestDiagnosisCountsAnUnregisteredCodeOnce(t *testing.T) {
+	// Build a report whose only guidance is missing by removing the entry from the
+	// table for this test, then restoring it. The table is package state, so the
+	// restore is unconditional.
+	const code = "UNKNOWN_ATTRIBUTE_TYPE"
+	original := nextActions[code]
+	// Deleting the entry is what makes it unregistered; setting it to "" would still
+	// count as registered because the lookup would succeed.
+	delete(nextActions, code)
+	defer func() {
+		nextActions[code] = original
+	}()
+
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{{ID: "amount", Name: "Amount", Type: "not-a-type"}},
+	}}
+	report := DiagnoseModel(model)
+	sum := 0
+	for _, n := range report.ByCode {
+		sum += n
+	}
+	if sum != len(report.Diagnoses) {
+		t.Fatalf("with an unregistered code: byCode sums to %d, list has %d",
+			sum, len(report.Diagnoses))
+	}
+	if report.ByCode[code] != 1 {
+		t.Fatalf("the unregistered code is counted %d time(s), want 1", report.ByCode[code])
+	}
+	// And its diagnosis says the table is behind rather than inventing an action.
+	for _, diagnosis := range report.Diagnoses {
+		if diagnosis.Code != code {
+			continue
+		}
+		if !containsStr(diagnosis.NextAction, "table is behind") {
+			t.Fatalf("the unregistered code's action does not say the table is behind: %q",
+				diagnosis.NextAction)
+		}
+	}
+}

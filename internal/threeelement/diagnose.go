@@ -160,15 +160,18 @@ func DiagnoseModel(model ThreeElementModel) DiagnosisReport {
 		},
 	}
 
-	// The table is checked against the codes this model actually emitted, so a
-	// code added to Validate cannot lose its guidance silently. The unregistered
-	// ones are reported in the diagnosis itself rather than in a side channel.
+	// The table is checked against the codes this model actually emitted, so a code
+	// added to Validate cannot lose its guidance silently. The unregistered ones are
+	// reported as such in each diagnosis below; they are NOT counted here, because
+	// the loop that builds the diagnoses counts every code once. Counting them here
+	// as well made an unregistered code appear twice in ByCode, which would have
+	// reported two findings where the model had one.
+	unregistered := map[string]bool{}
 	for _, diagnostic := range report.Diagnostics {
 		if _, ok := nextActions[diagnostic.Code]; !ok {
-			out.ByCode[diagnostic.Code]++
+			unregistered[diagnostic.Code] = true
 		}
 	}
-
 	if report.OK && len(report.Diagnostics) == 0 {
 		// Nothing to diagnose. The limits still travel, so a consumer that reads
 		// only the list does not conclude the model is accepted.
@@ -185,7 +188,9 @@ func DiagnoseModel(model ThreeElementModel) DiagnosisReport {
 		if d.NextAction == "" {
 			// An unregistered code is reported as such; a generic sentence would
 			// hide that the table fell behind the codes Validate emits.
-			d.NextAction = "no next action is registered for " + diagnostic.Code + "; the diagnose table is behind the emitted codes"
+			if unregistered[diagnostic.Code] {
+				d.NextAction = "no next action is registered for " + diagnostic.Code + "; the diagnose table is behind the emitted codes"
+			}
 		}
 		for _, id := range diagnostic.SubjectIDs {
 			subject := DiagnosisSubject{ID: id}
