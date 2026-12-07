@@ -86,6 +86,28 @@ func TestAQueryReadingAnotherTableIsAPartialRead(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	createArchiveTable(t, db)
+	// The other table's rows are the source of the expectations. Order 1400 holds
+	// two rows whose periods share a day; every other order holds none, so the
+	// read finds no counterexample there.
+	if _, err := db.Exec(`insert into ` + tableMismatchArchive + `
+			(order_line_id, order_id, line_number, item_code, quantity, unit_price,
+			 shipped_on, period_start, period_end)
+		values
+			(1, 1400, 1, 'M-100', 1, 10, null, '2026-04-01', '2026-04-30'),
+			(2, 1400, 2, 'M-100', 1, 20, null, '2026-04-15', '2026-05-31')
+	`); err != nil {
+		t.Fatalf("cannot seed %s: %v", tableMismatchArchive, err)
+	}
+	var archiveRows, archiveOverlapping int
+	if err := db.QueryRow(`select
+			(select count(*) from `+tableMismatchArchive+` where order_id = 1400),
+			(select count(*) from `+tableMismatchArchive+` where order_id = 1300)
+		from `+tableMismatchArchive+` limit 1`).Scan(&archiveRows, &archiveOverlapping); err != nil {
+		t.Fatal(err)
+	}
+	if archiveRows != 2 || archiveOverlapping != 0 {
+		t.Fatalf("the seeded rows state 1400=%d 1300=%d, not 2/0", archiveRows, archiveOverlapping)
+	}
 	root := noOverlapTableMismatchWorkspace(t)
 	if validated := runCLIProcessWithStreams(t, binary, "validate", "-workspace", root); validated.code != 0 {
 		t.Fatalf("the Workspace reading another table did not validate: %s%s",
@@ -99,9 +121,14 @@ func TestAQueryReadingAnotherTableIsAPartialRead(t *testing.T) {
 		why    string
 	}{
 		{
-			name: "no rows are read", order: "1200",
+			name: "no rows are read", order: "1300",
 			answer: "undecided",
-			why:    "the other table is empty, so no counterexample was read and a partial read cannot claim satisfied",
+			why:    "the other table holds no row for this order, so no counterexample was read and a partial read cannot claim satisfied",
+		},
+		{
+			name: "an overlap is read", order: "1400",
+			answer: "not-satisfied",
+			why:    "the other table holds two rows of this order whose periods share a day, and a counterexample that was read settles the rule whatever else is unknown",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
