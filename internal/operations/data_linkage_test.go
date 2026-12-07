@@ -7,6 +7,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/persistence"
+	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/semantic"
 )
@@ -183,35 +184,89 @@ func TestDataLinkageNamesWhereEachDataLives(t *testing.T) {
 	}
 }
 
-// TestDataLinkageInventsNoProvider pins the central claim. A declaration says
-// which database a Data is stored in; it does not select a Provider, name a
-// host or state that the database is reachable.
-func TestDataLinkageInventsNoProvider(t *testing.T) {
+// linkageWorldWithEnvironment is linkageWorld plus an environment that binds the
+// shop_desk application's sales alias to a postgres database instance. That is
+// the shape a real Workspace has, and the shape the Provider derivation needs.
+func linkageWorldWithEnvironment() ir.World {
+	world := linkageWorld()
+	world.Environments = []environment.Environment{{
+		ID: "development",
+		Instances: []environment.DatabaseInstance{{
+			ID:         "shop_core.dev",
+			Definition: "shop_core",
+			Provider:   environment.ProviderPostgres,
+		}},
+		Bindings: []environment.ApplicationDatabaseBinding{{
+			Application: "shop_desk",
+			Alias:       "sales",
+			Instance:    "shop_core.dev",
+		}},
+	}}
+	return world
+}
+
+// TestDataLinkageDerivesTheSelectedProvider pins the correction this change
+// makes. An environment declares a database instance with a Provider and binds
+// an application's alias to it, so the selected Provider IS derivable. The
+// projection previously reported it as not-derived, which was simply wrong.
+func TestDataLinkageDerivesTheSelectedProvider(t *testing.T) {
+	surface := DeriveDataLinkageSurface(linkageWorldWithEnvironment(), "")
+
+	var bound *DataLinkage
+	for i := range surface.Links {
+		if surface.Links[i].Alias == "sales" {
+			bound = &surface.Links[i]
+		}
+	}
+	if bound == nil {
+		t.Fatalf("the bound alias was not linked: %+v", surface.Links)
+	}
+	if bound.Provider.Selected != string(environment.ProviderPostgres) {
+		t.Fatalf("sales.provider.selected=%q, want %q from the environment's instance",
+			bound.Provider.Selected, environment.ProviderPostgres)
+	}
+
+	// The two fields no declaration supplies stay not-derived, and saying so is
+	// the point: a selected Provider is not a connection.
+	if bound.Provider.Host != DataLinkageProviderNotDerived {
+		t.Fatalf("host=%q, want not-derived: no declaration names a host", bound.Provider.Host)
+	}
+	if bound.Provider.Reachable != DataLinkageProviderNotDerived {
+		t.Fatalf("reachable=%q, want not-derived: no declaration states that a connection succeeds", bound.Provider.Reachable)
+	}
+	if bound.Provider.Reason == "" {
+		t.Fatalf("the link states no reason for the not-derived fields")
+	}
+}
+
+// TestDataLinkageDoesNotInventAProviderForAnUnboundAlias pins the other side. An
+// alias no environment binds has no selected Provider, and the projection must
+// report that as not-derived rather than assume a default. "No environment
+// declares this alias" and "the alias needs no Provider" are different
+// statements.
+func TestDataLinkageDoesNotInventAProviderForAnUnboundAlias(t *testing.T) {
 	surface := DeriveDataLinkageSurface(linkageWorld(), "")
 	if len(surface.Links) == 0 {
 		t.Fatal("no link to check")
 	}
 	for _, link := range surface.Links {
 		provider := link.Provider
-		for name, value := range map[string]string{
-			"selected":  provider.Selected,
-			"host":      provider.Host,
-			"reachable": provider.Reachable,
-		} {
-			if value != DataLinkageProviderNotDerived {
-				t.Fatalf("%s.%s=%q, want %q", link.Alias, name, value, DataLinkageProviderNotDerived)
-			}
+		if provider.Selected != DataLinkageProviderNotDerived {
+			t.Fatalf("%s.provider.selected=%q although no environment binds it", link.Alias, provider.Selected)
+		}
+		if provider.Host != DataLinkageProviderNotDerived || provider.Reachable != DataLinkageProviderNotDerived {
+			t.Fatalf("%s invents a host or reachability: %+v", link.Alias, provider)
 		}
 		if provider.Reason == "" {
 			t.Fatalf("%s states no reason for the not-derived fields", link.Alias)
 		}
 	}
 	for _, limit := range surface.AuthorityLimits {
-		if limit == "declared-storage-is-not-a-currently-selected-provider" {
+		if limit == "a-selected-provider-is-a-declaration-not-a-connection" {
 			return
 		}
 	}
-	t.Fatalf("authorityLimits does not separate a declaration from a selected Provider: %v", surface.AuthorityLimits)
+	t.Fatalf("authorityLimits does not separate a selected Provider from a connection: %v", surface.AuthorityLimits)
 }
 
 // TestDataLinkageNamesAnUnmetContractRequirement pins that a requirement the
