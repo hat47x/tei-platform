@@ -66,6 +66,20 @@ A が `requires capability database-provider postgres` を持ち、B が `requir
 能力依存の解決結果は**どのプラグインIDに落ちたか**で記録する。`Lock` は解決済みプラグインの集合と指紋を持つので、**能力要求の解決結果も Lock の通常の解決済みプラグインとして入る**。Lockの形式は変わらない。
 
 これは重要である。**Lockが変わらないなら、`plugin-lock`・`plugin-resolve`・`plugin-runtime-plan`・`plugin-plan` の既存の意味も変わらない。**
+**この規則が製品経路で実装されている場所（2026-12-07 に私が実測）:**
+
+| 入口 | 規則を実装する呼び出し |
+| --- | --- |
+| `plugin-resolve` | `cmd/tei/cli_result.go:390`・`:471` の `ResolveEnvironmentScoped` |
+| `plugin-lock` | `cmd/tei/cli_result.go:446` の `BuildLockScoped` |
+| `plugin-plan` | `internal/operations/plugin_plan.go:718` の `activePluginIDs` が `ResolveEnvironmentScoped` を呼ぶ |
+| Lock の再発行 | `catalog.ReissueLockScoped`（`internal/plugin/capability_scoped.go`） |
+| `plugin-runtime-plan` | **`internal/plugin/runtime/model.go:114` の `BuildPlan` が `ResolveEnvironmentWithLock` を呼ぶ**（Lock が固定した実装が正であり、再解決しない） |
+
+**既存の `ResolveEnvironment`・`BuildLock`・`ReissueLock` は変更していません。** **従って能力要求を書いていない既存の Workspace の意味は変わらない**（**#7565 の commit message がそう述べています**）。**そして `Lock` の形式も変わらない** — **§3.2 の前提は保たれています。**
+
+**`Scoped` が変えるのは「どのプラグインを解決の対象にするか」だけです。** **解決の結果の形（解決済みプラグインの集合と指紋）は同じです。**
+
 
 ### 3.3 能力要求は「どれを選ぶか」を固定しない
 
