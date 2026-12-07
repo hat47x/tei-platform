@@ -3058,7 +3058,7 @@
     {
       "id": "devCheckReport",
       "name": "Dev check report",
-      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, Clean, NotCovered and AuthorityLimits. Clean means validation found no error and no candidate row violated a key; it does not mean nothing was reported, and WarningFindings and BlockedObligations state what Clean leaves out. It does not mean the model is accepted.",
+      "description": "DevCheckReport: ModelId, ModelFingerprint, RowsPerData, RowSetSupplied, Steps, ErrorFindings, WarningFindings, BlockedObligations, RowViolations, Clean, NotCovered and AuthorityLimits. RowSetSupplied says the caller supplied the rows, in which case RowsPerData is zero because that count shaped nothing. Clean means validation found no error and no candidate row violated a key; it does not mean nothing was reported, and WarningFindings and BlockedObligations state what Clean leaves out. It does not mean the model is accepted.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -3080,6 +3080,11 @@
           "id": "rowsPerData",
           "name": "Rows per data",
           "type": "number"
+        },
+        {
+          "id": "rowSetSupplied",
+          "name": "Row set supplied",
+          "type": "boolean"
         },
         {
           "id": "steps",
