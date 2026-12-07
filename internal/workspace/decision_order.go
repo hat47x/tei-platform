@@ -1,33 +1,27 @@
 package workspace
 
 import (
-	"fmt"
-	"strings"
-
 	"tei/internal/core"
-	"tei/internal/semantic"
+	"tei/internal/decisiontable"
 )
 
-// A decision may state that it is applied after another (§61). This file makes
-// that order visible to the inference: the earlier decision is decided first,
-// and its answer is offered to the later decision as the value of one of its
-// inputs.
+// The ordered evaluation (the order a table states with `after`, and the feed
+// of the earlier answer into an input) lives in the shared decisiontable
+// package, beside ApplyDecisionTable. The reason is written there: evaluation
+// reads a set of tables and a record, and nothing in it reads a Workspace, so
+// a reader that applies a decision to rows that came from a database follows
+// the same order without importing the loader.
 //
-// The order is a statement about deciding, not a promise that an answer exists.
-// A chain that comes back to its start supplies no answer (§61.3), so the
-// decision inside it reads the input as not fetched and the inference says
-// undecided. That is the same meaning the inference already gives an input
-// nobody read: the order does not invent a value.
-//
-// What a caller must state is the binding: which answer of which decision feeds
-// which input. The mark writes only the order (§61.1), so the binding is the
-// caller's statement, not the table's. A binding the table cannot honour -- an
-// input the later decision does not read, or a decision the chain never states
-// -- is refused rather than ignored, because a silently ignored binding would
-// answer a different question than the caller asked.
+// This file keeps the names this package's API already published (the CLI and
+// the tests call them with a loaded Result) and converts to the shared types at
+// the edge. The two evaluators are two implementations of one meaning (§76);
+// the conversions here are the seam between them, written out field by field
+// because Go does not unify two named types with the same shape.
 
 // DecisionOrderedInference is what applying a decision after its stated
-// predecessors established for one record.
+// predecessors established for one record. The inference is this package's own
+// type, because the CLI reads its reasons, missing and unread inputs as the
+// fields the plain inference already publishes.
 type DecisionOrderedInference struct {
 	// Operator is the decision that answered.
 	Operator core.CanonicalID
@@ -56,265 +50,7 @@ type DecisionPredecessorAnswer struct {
 
 // DecisionAnswerBinding states that a decision's answer feeds one input of the
 // decision that is applied after it.
-//
-// From is the predecessor's operator, and To is the input name the later
-// decision reads. The pair is the caller's statement: the mark writes the order
-// alone.
-type DecisionAnswerBinding struct {
-	From core.CanonicalID
-	To   string
-}
-
-// ApplyOrderedDecision decides a decision with the answers of the decisions it
-// is applied after.
-//
-// The predecessors are decided first, each over the same record. A predecessor
-// that does not answer offers nothing, so the later decision reads the bound
-// input as not fetched; that is the case a chain returning to its start reaches,
-// because a cycle supplies no answer.
-//
-// A binding that names an input the decision does not read, or a predecessor the
-// decision does not state it is after, is refused. A predecessor that is stated
-// but has no binding is still decided, and its answer is reported: it was
-// decided first, and the reader is told what it answered even though no input
-// consumed it.
-func ApplyOrderedDecision(
-	loaded Result,
-	operator core.CanonicalID,
-	record DecisionRecord,
-	bindings []DecisionAnswerBinding,
-) (DecisionOrderedInference, error) {
-	table, err := findDecision(loaded, operator)
-	if err != nil {
-		return DecisionOrderedInference{}, err
-	}
-	merged, err := mergeTableBindings(table, bindings)
-	if err != nil {
-		return DecisionOrderedInference{}, err
-	}
-	return applyOrderedDecision(loaded, table, record, merged, map[core.CanonicalID]bool{})
-}
-
-// mergeTableBindings joins the feeds the table states with the ones the caller
-// states.
-//
-// A mark may write `after sales.rate takes band` (§67.2 候補B), and a caller may
-// write `-feed sales.rate=band` (§67.4 候補A). Both say which input the earlier
-// answer reaches. When they name the same pair, the table's statement is the
-// one that counts and the caller's duplicate is dropped: the table is the source
-// the business reads, and a caller repeating it is agreeing, not changing it.
-//
-// When they disagree -- the caller feeds an input the table feeds from another
-// decision, or the table feeds an input the caller feeds from another decision
-// -- the two statements cannot both hold, and the pair is refused rather than
-// resolved by precedence. Choosing one would silently ignore what a reader
-// wrote.
-func mergeTableBindings(table DecisionTable, caller []DecisionAnswerBinding) ([]DecisionAnswerBinding, error) {
-	// The table's feeds first, so a caller's identical feed is recognised as a
-	// repeat and a caller's competing feed is caught as a conflict.
-	merged := make([]DecisionAnswerBinding, 0, len(table.After)+len(caller))
-	byInput := map[string]core.CanonicalID{}
-	for _, after := range table.After {
-		if after.Takes == "" {
-			continue
-		}
-		if previous, taken := byInput[after.Takes]; taken && previous != after.Operator {
-			return nil, fmt.Errorf(
-				"decision %s reads input %s from both %s and %s; one input has one predecessor",
-				table.Operator, after.Takes, previous, after.Operator,
-			)
-		}
-		byInput[after.Takes] = after.Operator
-		merged = append(merged, DecisionAnswerBinding{From: after.Operator, To: after.Takes})
-	}
-	for _, binding := range caller {
-		if previous, taken := byInput[binding.To]; taken {
-			if previous == binding.From {
-				// The caller states what the table already states.
-				continue
-			}
-			return nil, fmt.Errorf(
-				"decision %s reads input %s from %s as the mark states, but the caller feeds it from %s",
-				table.Operator, binding.To, previous, binding.From,
-			)
-		}
-		byInput[binding.To] = binding.From
-		merged = append(merged, binding)
-	}
-	return merged, nil
-}
-
-// findDecision returns the one table of an operator.
-func findDecision(loaded Result, operator core.CanonicalID) (DecisionTable, error) {
-	var found []DecisionTable
-	for _, table := range loaded.DecisionTables {
-		if table.Operator == operator {
-			found = append(found, table)
-		}
-	}
-	switch len(found) {
-	case 0:
-		return DecisionTable{}, fmt.Errorf("the Workspace states no decision of %s", operator)
-	case 1:
-		return found[0], nil
-	default:
-		return DecisionTable{}, fmt.Errorf("the Workspace states %d decisions of %s; one operator has one decision", len(found), operator)
-	}
-}
-
-// applyOrderedDecision is the recursion. OnCycle holds the decisions already
-// being decided, so a chain that returns to one of them offers no answer instead
-// of recursing forever.
-func applyOrderedDecision(
-	loaded Result,
-	table DecisionTable,
-	record DecisionRecord,
-	bindings []DecisionAnswerBinding,
-	onCycle map[core.CanonicalID]bool,
-) (DecisionOrderedInference, error) {
-	// The bindings are checked against this decision first, so a caller statement
-	// the table cannot honour is refused before any predecessor is decided.
-	boundTo := map[string]core.CanonicalID{}
-	boundFrom := map[core.CanonicalID]string{}
-	stated := map[core.CanonicalID]bool{}
-	for _, after := range table.After {
-		stated[after.Operator] = true
-	}
-	for _, binding := range bindings {
-		if !stated[binding.From] {
-			return DecisionOrderedInference{}, fmt.Errorf(
-				"decision %s is not applied after %s, so its answer cannot feed %s",
-				table.Operator, binding.From, binding.To,
-			)
-		}
-		reads := false
-		for _, input := range table.Inputs {
-			if input.Name == binding.To {
-				reads = true
-				break
-			}
-		}
-		if !reads {
-			return DecisionOrderedInference{}, fmt.Errorf(
-				"decision %s reads no input named %s, so the answer of %s cannot feed it",
-				table.Operator, binding.To, binding.From,
-			)
-		}
-		if _, duplicate := boundTo[binding.To]; duplicate {
-			return DecisionOrderedInference{}, fmt.Errorf(
-				"decision %s reads input %s from more than one predecessor",
-				table.Operator, binding.To,
-			)
-		}
-		if _, duplicate := boundFrom[binding.From]; duplicate {
-			return DecisionOrderedInference{}, fmt.Errorf("decision %s feeds more than one input from %s", table.Operator, binding.From)
-		}
-		boundTo[binding.To] = binding.From
-		boundFrom[binding.From] = binding.To
-	}
-
-	// This decision is being decided. A predecessor that names it, directly or
-	// through a chain, is in a cycle and supplies no answer.
-	onCycle[table.Operator] = true
-	defer delete(onCycle, table.Operator)
-
-	out := DecisionOrderedInference{Operator: table.Operator}
-	// Each predecessor reads the original record. Only the final decision reads
-	// the record augmented with the bindings.
-	targetRecord := make(DecisionRecord, len(record)+len(bindings))
-	for name, value := range record {
-		targetRecord[name] = value
-	}
-	for _, after := range table.After {
-		predecessor, err := findDecision(loaded, after.Operator)
-		if err != nil {
-			return DecisionOrderedInference{}, err
-		}
-		entry := DecisionPredecessorAnswer{Operator: after.Operator}
-		if onCycle[after.Operator] {
-			// The chain returns to a decision being decided. It supplies no
-			// answer, so any input bound to it reads as not fetched.
-			entry.Inference = DecisionInference{Outcome: DecisionUndecided}
-		} else {
-			// The bindings the caller stated name this decision's inputs. A
-			// predecessor is decided with its own order, so it receives no feed
-			// from those bindings: it reads the record as the caller wrote it.
-			nested, err := applyOrderedDecision(loaded, predecessor, record, nil, onCycle)
-			if err != nil {
-				return DecisionOrderedInference{}, err
-			}
-			entry.Inference = nested.Inference
-		}
-		if input, bound := boundFrom[after.Operator]; bound {
-			entry.Input = input
-			targetRecord[input] = DecisionInputValue{State: DecisionValueNotFetched}
-			if entry.Inference.Outcome == DecisionMatched {
-				declared, _ := inputDeclaration(table, input)
-				if value, ok := readAnswerAsInput(declared, entry.Inference.Answer); ok {
-					entry.Offered = true
-					targetRecord[input] = value
-				}
-			}
-		}
-		out.Predecessors = append(out.Predecessors, entry)
-	}
-
-	inference, err := ApplyDecisionTable(table, targetRecord)
-	if err != nil {
-		return DecisionOrderedInference{}, err
-	}
-	// The undecided reason is the table's own: an input bound to a predecessor
-	// that did not answer is unread, so the reason names it as not fetched
-	// rather than as missing, which is what the inference already means.
-	out.Inference = inference
-	return out, nil
-}
-
-// inputDeclaration returns the declared input of the table by name.
-func inputDeclaration(table DecisionTable, name string) (semantic.OperatorInputDeclaration, bool) {
-	for _, input := range table.Inputs {
-		if input.Name == name {
-			return input.Input, true
-		}
-	}
-	return semantic.OperatorInputDeclaration{}, false
-}
-
-// readAnswerAsInput reads an answer cell as the value of an input.
-//
-// A number input reads the cell as a number, and a text input reads it as the
-// text without the quotes the table wrote it in. A truth reads true or false.
-// A cell that does not read as its input's type is not converted: the second
-// return is false.
-func readAnswerAsInput(declared semantic.OperatorInputDeclaration, answer string) (DecisionInputValue, bool) {
-	text := strings.TrimSpace(answer)
-	switch declared.Type {
-	case semantic.OperatorInputNumber:
-		if text == "" {
-			return DecisionInputValue{State: DecisionValueNull}, true
-		}
-		number, err := semantic.ParseOperatorCaseValue(text)
-		if err != nil {
-			return DecisionInputValue{}, false
-		}
-		return DecisionInputValue{State: DecisionValuePresent, Number: number}, true
-	case semantic.OperatorInputTruth:
-		switch text {
-		case "true":
-			return DecisionInputValue{State: DecisionValuePresent, Truth: true}, true
-		case "false":
-			return DecisionInputValue{State: DecisionValuePresent, Truth: false}, true
-		}
-		return DecisionInputValue{}, false
-	default:
-		// A text is written in the table inside double quotes (§57). The quotes
-		// are the table's spelling, not part of the value.
-		if len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
-			text = text[1 : len(text)-1]
-		}
-		return DecisionInputValue{State: DecisionValuePresent, Text: text}, true
-	}
-}
+type DecisionAnswerBinding = decisiontable.DecisionAnswerBinding
 
 // DecisionOrderedBatch is what applying an ordered decision to a set of records
 // established.
@@ -336,37 +72,117 @@ type DecisionOrderedBatchRecord struct {
 	Ordered DecisionOrderedInference
 }
 
+// orderedTables returns the decisions of one Load as the shared evaluator reads
+// them: the meaning alone, with the order and the feed the marks state.
+func orderedTables(loaded Result) decisiontable.DecisionTables {
+	tables := make(decisiontable.DecisionTables, 0, len(loaded.DecisionTables))
+	for _, table := range loaded.DecisionTables {
+		tables = append(tables, table.AsDecisionTable())
+	}
+	return tables
+}
+
+// sharedRecord converts a record of this package's types into the shared
+// evaluator's record. The fields are the same; only the package names differ.
+// The conformance test states the same conversion, so one meaning is handed to
+// both evaluators.
+func sharedRecord(record DecisionRecord) decisiontable.DecisionRecord {
+	out := make(decisiontable.DecisionRecord, len(record))
+	for name, value := range record {
+		out[name] = decisiontable.DecisionInputValue{
+			State:  decisiontable.DecisionInputValueState(value.State),
+			Number: value.Number,
+			Text:   value.Text,
+			Truth:  value.Truth,
+		}
+	}
+	return out
+}
+
+// sharedRecords converts records of this package's types.
+func sharedRecords(records []DecisionRecord) []decisiontable.DecisionRecord {
+	out := make([]decisiontable.DecisionRecord, 0, len(records))
+	for _, record := range records {
+		out = append(out, sharedRecord(record))
+	}
+	return out
+}
+
+// workspaceInference converts a shared inference back into this package's type,
+// so the API the CLI already reads keeps its shape.
+func workspaceInference(in decisiontable.DecisionInference) DecisionInference {
+	out := DecisionInference{
+		Outcome: DecisionOutcome(string(in.Outcome)),
+		Row:     in.Row,
+		Answer:  in.Answer,
+		Missing: in.Missing,
+		Unread:  in.Unread,
+	}
+	out.Rows = append(out.Rows, in.Rows...)
+	for _, reason := range in.Reasons {
+		converted := DecisionRowReason{Row: reason.Row, Applies: reason.Applies}
+		for _, condition := range reason.Conditions {
+			converted.Conditions = append(converted.Conditions, DecisionConditionReason{
+				Input:   condition.Input,
+				Stated:  condition.Stated,
+				Held:    condition.Held,
+				Matched: condition.Matched,
+			})
+		}
+		out.Reasons = append(out.Reasons, converted)
+	}
+	return out
+}
+
+// ApplyOrderedDecision decides a decision with the answers of the decisions it
+// is applied after. See decisiontable.ApplyOrderedDecision for the meaning.
+func ApplyOrderedDecision(
+	loaded Result,
+	operator core.CanonicalID,
+	record DecisionRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedInference, error) {
+	ordered, err := decisiontable.ApplyOrderedDecision(orderedTables(loaded), operator, sharedRecord(record), bindings)
+	if err != nil {
+		return DecisionOrderedInference{}, err
+	}
+	return workspaceOrdered(ordered), nil
+}
+
+// workspaceOrdered converts a shared ordered inference into this package's
+// type. The Predecessors and the Inference travel field by field.
+func workspaceOrdered(in decisiontable.DecisionOrderedInference) DecisionOrderedInference {
+	out := DecisionOrderedInference{Operator: in.Operator}
+	for _, predecessor := range in.Predecessors {
+		out.Predecessors = append(out.Predecessors, DecisionPredecessorAnswer{
+			Operator:  predecessor.Operator,
+			Input:     predecessor.Input,
+			Offered:   predecessor.Offered,
+			Inference: workspaceInference(predecessor.Inference),
+		})
+	}
+	out.Inference = workspaceInference(in.Inference)
+	return out
+}
+
 // ApplyOrderedDecisionToRecords applies an ordered decision to every record.
-//
-// Each record is decided independently: a predecessor's answer for one record
-// never feeds another. The order is about deciding one record, so a batch of
-// records is a batch of the same question asked many times, not a chain across
-// them.
-//
-// OnCycle is reset per record, because a cycle is a property of the decisions
-// and is reached the same way for every record. Reusing one map across records
-// would let a record's visit hide the next record's cycle.
+// Each record is decided independently. See
+// decisiontable.ApplyOrderedDecisionToRecords for the meaning.
 func ApplyOrderedDecisionToRecords(
 	loaded Result,
 	operator core.CanonicalID,
 	records []DecisionRecord,
 	bindings []DecisionAnswerBinding,
 ) (DecisionOrderedBatch, error) {
-	if _, err := findDecision(loaded, operator); err != nil {
+	batch, err := decisiontable.ApplyOrderedDecisionToRecords(orderedTables(loaded), operator, sharedRecords(records), bindings)
+	if err != nil {
 		return DecisionOrderedBatch{}, err
 	}
-	batch := DecisionOrderedBatch{
-		Decision: operator,
-		Records:  make([]DecisionOrderedBatchRecord, 0, len(records)),
+	out := DecisionOrderedBatch{Decision: batch.Decision, Records: make([]DecisionOrderedBatchRecord, 0, len(batch.Records))}
+	for _, record := range batch.Records {
+		out.Records = append(out.Records, DecisionOrderedBatchRecord{Index: record.Index, Ordered: workspaceOrdered(record.Ordered)})
 	}
-	for index, record := range records {
-		ordered, err := ApplyOrderedDecision(loaded, operator, record, bindings)
-		if err != nil {
-			return DecisionOrderedBatch{}, fmt.Errorf("record %d: %w", index, err)
-		}
-		batch.Records = append(batch.Records, DecisionOrderedBatchRecord{Index: index, Ordered: ordered})
-	}
-	return batch, nil
+	return out, nil
 }
 
 // Counts counts the outcomes of the later decision, one per record.
