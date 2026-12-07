@@ -326,3 +326,14 @@ build情報にコミットが無い場合（`-buildvcs=false`、checkout外で�
 計画・移行・読取り（`view` の JSON／HTML 投影）までである。実Chromeで
 規則の答えを見る経路は、Host が受理 Reader を差し込む既存の手順
 （`tools/reference-first-web-target` の `-host-acceptance-store`）で通す。
+**診断フラグでは代用できない（2026-12-07、実測）。** 第一Web Target には
+`-diagnostic-unaccepted-source` があり、これを使えば Host の受理 Reader
+無しでも起動できる。しかし**その経路は製品の証拠に数えない**と README が
+明記している（`SOURCE_ACCEPTANCE_NOT_VERIFIED` をログに残す、test-only の
+診断）。したがって「実Chrome で規則の答えを見た」をこのフラグで満たすこと
+はできない。満たすには Host が受理 Reader を差し込み、署名済みの受理を
+現在の Source に照合する経路が要る。CLI 単独ではそこへ到達しない。
+
+この節が確定させる範囲: `tei` のコマンドだけで回せる一巡は、**生成・計画・
+移行・読取り**である。実Chrome の表示は、CLI の外にある受理の行為を
+必要とするため、この一巡に含めない。
