@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"tei/internal/core"
-	"tei/internal/workspace"
 )
 
 // settingsopMapStore is a settingsop.Store over a fixed map, adapted to this
@@ -22,15 +21,15 @@ func (m settingsopMapStore) Lookup(sheet core.CanonicalID, name string) (string,
 
 // delegatedTables is one message table whose Japanese column the design
 // delegated, and whose English column the design fixed.
-func delegatedTables() []workspace.MessageTable {
-	return []workspace.MessageTable{
+func delegatedTables() []Table {
+	return []Table{
 		{
 			Sheet: "sales.messages",
-			Languages: []workspace.MessageLanguage{
+			Languages: []Language{
 				{Tag: "ja", Editable: true},
 				{Tag: "en", Editable: false},
 			},
-			Messages: []workspace.MessageDefinition{
+			Messages: []Message{
 				{
 					ID:   "sales.conflict",
 					Kind: "conflict",
