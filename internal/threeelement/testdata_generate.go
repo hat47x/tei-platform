@@ -194,7 +194,7 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 				value := GeneratedValue{
 					Attribute: attribute.ID,
 					Type:      attribute.Type,
-					Value:     generatedValueForStrided(id, attribute, row, sameTypeIndex(element.Attributes, attribute.ID)),
+					Value:     generatedValueForStrided(id, attribute, row, sameTypeIndex(element.Attributes, attribute.ID, attribute.Type)),
 					Distinct:  isDistinctAt(attribute, row, keys),
 					Saturated: isSaturatedAt(attribute, row),
 				}
@@ -222,10 +222,19 @@ func GenerateTestData(model ThreeElementModel, rowsPerData int) (GeneratedDatase
 					continue
 				}
 				cardinality := typeCardinality(attribute.Type)
-				if cardinality > 0 && rowsPerData > cardinality {
+				if cardinality <= 0 {
+					continue
+				}
+				// The attribute repeats only once the rows exceed the span of its own
+				// mixed-radix digit: digit k changes every cardinality^k rows, so the
+				// span is cardinality^(k+1). The earlier note compared the row count to
+				// the cardinality alone, which understated the span of any digit above
+				// the least significant one and announced a repeat that had not happened.
+				span := powInt(cardinality, sameTypeIndex(element.Attributes, attribute.ID, attribute.Type)+1)
+				if int64(rowsPerData) > int64(span) {
 					consequence := fmt.Sprintf(
-						"%s.%s: type %q renders at most %d distinct values, so at least one of %d rows repeats that attribute",
-						id, attribute.ID, attribute.Type, cardinality, rowsPerData)
+						"%s.%s: type %q renders at most %d distinct values, and this attribute's digit changes every %d rows, so at least one of %d rows repeats it",
+						id, attribute.ID, attribute.Type, cardinality, span, rowsPerData)
 					if len(keys) == 1 {
 						consequence += "; the key is that one attribute, so the key repeats too"
 					} else if tupleSpace := keyTupleSpace(element, keys); tupleSpace >= 0 && rowsPerData > tupleSpace {
@@ -365,20 +374,23 @@ func TestDataNotCoveredValues() []string {
 // this one. It is the stride a value needs so that two attributes of one type vary
 // independently: without it, every boolean renders the same row%2 and a key of two
 // booleans can never reach its four possible tuples.
-func sameTypeIndex(attributes []DataAttribute, id string) int {
+func sameTypeIndex(attributes []DataAttribute, id, targetType string) int {
+	// Count only attributes of the SAME type that appear before this one. Counting
+	// every typed attribute made the digit index and the name disagree: a boolean that
+	// was the second typed attribute but the first boolean got index 1, so its span was
+	// reported as the square of its cardinality when it was really the cardinality.
 	index := 0
-	seen := false
 	for _, attribute := range attributes {
 		if attribute.ID == id {
-			seen = true
 			break
 		}
-		if attribute.Type != "" {
-			// Only count attributes that actually render a value.
+		if attribute.Type == "" {
+			continue
+		}
+		if attribute.Type == targetType {
 			index++
 		}
 	}
-	_ = seen
 	return index
 }
 
