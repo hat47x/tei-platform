@@ -748,3 +748,163 @@ func TestRowCheckDeduplicatesUndeclaredAttributes(t *testing.T) {
 			report.UndeclaredAttributes)
 	}
 }
+
+// The stated limit says the model declares no value RANGE or FORMAT. It does declare a
+// TYPE, and a value that cannot be read as its type is a mismatch the model settles.
+// Leaving that out while saying "no range or format" overstated the limit: a range is
+// not needed to know that "not-a-number" is not a number.
+func TestRowCheckNamesAValueThatCannotBeItsDeclaredType(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+		},
+		CompositeKey: []string{"orderId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"},
+				{Attribute: "amount", Value: "not-a-number"},
+			}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	if len(report.TypeMismatches) != 1 {
+		t.Fatalf("typeMismatches = %v, want one for the number attribute",
+			report.TypeMismatches)
+	}
+	if !containsStr(report.TypeMismatches[0], "amount") {
+		t.Fatalf("the mismatch does not name the attribute: %q", report.TypeMismatches[0])
+	}
+	if !containsStr(report.TypeMismatches[0], "number") {
+		t.Fatalf("the mismatch does not name the declared type: %q", report.TypeMismatches[0])
+	}
+}
+
+// Every declared type rejects a value that cannot be read as it, so the check is not
+// limited to numbers.
+func TestRowCheckChecksEveryDeclaredType(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		Attributes: []DataAttribute{
+			{ID: "id", Name: "ID", Type: "identifier", Key: true},
+			{ID: "n", Name: "N", Type: "number"},
+			{ID: "d", Name: "D", Type: "decimal"},
+			{ID: "b", Name: "B", Type: "boolean"},
+			{ID: "dt", Name: "DT", Type: "date"},
+			{ID: "l", Name: "L", Type: "list"},
+			{ID: "o", Name: "O", Type: "object"},
+		},
+		CompositeKey: []string{"id"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "row", Index: 0, Values: []GeneratedValue{
+				{Attribute: "id", Value: "r-1"},
+				{Attribute: "n", Value: "abc"},
+				{Attribute: "d", Value: "xyz"},
+				{Attribute: "b", Value: "yes"},
+				{Attribute: "dt", Value: "not-a-date"},
+				{Attribute: "l", Value: "not-json"},
+				{Attribute: "o", Value: "not-json"},
+			}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	named := map[string]bool{}
+	for _, mismatch := range report.TypeMismatches {
+		for _, attribute := range []string{"n", "d", "b", "dt", "l", "o"} {
+			if containsStr(mismatch, "."+attribute+"=") {
+				named[attribute] = true
+			}
+		}
+	}
+	for _, attribute := range []string{"n", "d", "b", "dt", "l", "o"} {
+		if !named[attribute] {
+			t.Errorf("attribute %q with an unreadable value is not reported: %v",
+				attribute, report.TypeMismatches)
+		}
+	}
+	// `id` is an identifier and any token reads as one, so it must not be reported.
+	for _, mismatch := range report.TypeMismatches {
+		if containsStr(mismatch, ".id=") {
+			t.Fatalf("an identifier is reported as a type mismatch: %q", mismatch)
+		}
+	}
+}
+
+// The generator's own values read as their declared types, so checking them yields no
+// mismatch. This is what caught the generator emitting `[row-1]` for a list and
+// `{row-1}` for an object, which are not JSON.
+func TestGeneratedValuesReadAsTheirDeclaredTypes(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "row", Name: "Row",
+		Attributes: []DataAttribute{
+			{ID: "id", Name: "ID", Type: "identifier", Key: true},
+			{ID: "n", Name: "N", Type: "number"},
+			{ID: "b", Name: "B", Type: "boolean"},
+			{ID: "dt", Name: "DT", Type: "date"},
+			{ID: "l", Name: "L", Type: "list"},
+			{ID: "o", Name: "O", Type: "object"},
+		},
+		CompositeKey: []string{"id"},
+	}}
+	dataset, err := GenerateTestData(model, 3)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report := CheckRows(model, dataset)
+	if len(report.TypeMismatches) != 0 {
+		t.Fatalf("the generator emitted values that do not read as their types: %v",
+			report.TypeMismatches)
+	}
+	// The list and object values must be parseable JSON, which is the specific defect
+	// this check found.
+	for _, row := range dataset.Rows {
+		for _, value := range row.Values {
+			if value.Attribute != "l" && value.Attribute != "o" {
+				continue
+			}
+			var anything any
+			if err := json.Unmarshal([]byte(value.Value), &anything); err != nil {
+				t.Fatalf("%s value %q is not JSON: %v", value.Attribute, value.Value, err)
+			}
+		}
+	}
+}
+
+// An empty value is the presence obligation's business, not a type mismatch: a null
+// column is absent, not wrongly typed.
+func TestRowCheckDoesNotCallAnEmptyValueATypeMismatch(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+		},
+		CompositeKey: []string{"orderId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"},
+				{Attribute: "amount", Value: ""},
+			}},
+		},
+	}
+	report := CheckRows(model, dataset)
+	for _, mismatch := range report.TypeMismatches {
+		t.Fatalf("an empty value is reported as a type mismatch: %q", mismatch)
+	}
+}
