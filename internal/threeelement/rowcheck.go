@@ -76,7 +76,15 @@ type RowCheckReport struct {
 	// GeneratorOutput is true when the set carries the generator's own schema
 	// version. The report then states that a satisfied uniqueness verdict is
 	// vacuous, because the generator made the keys distinct.
-	GeneratorOutput bool     `json:"generatorOutput"`
+	GeneratorOutput bool `json:"generatorOutput"`
+	// InspectedNoKey names the Data elements the rows cover that declare no key.
+	// They state no key obligation, so nothing was checked for them; naming them
+	// here keeps an empty finding list from reading as "all keys fine" when some
+	// element was simply not subject to a key obligation.
+	InspectedNoKey []string `json:"inspectedNoKey,omitempty"`
+	// UndeclaredData names the Data elements the set carries rows for that the model
+	// does not declare. They state no obligation either.
+	UndeclaredData  []string `json:"undeclaredData,omitempty"`
 	NotCovered      []string `json:"notCovered"`
 	AuthorityLimits []string `json:"authorityLimits"`
 }
@@ -128,6 +136,8 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		ModelID:          model.ModelID,
 		ModelFingerprint: ModelFingerprint(model),
 		Findings:         []RowFinding{},
+		InspectedNoKey:   []string{},
+		UndeclaredData:   []string{},
 		GeneratorOutput:  dataset.SchemaVersion == testDataSchemaVersion,
 		NotCovered:       RowCheckNotCoveredValues(),
 		AuthorityLimits: []string{
@@ -159,14 +169,12 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		element := data[id]
 		keys := declaredKeys(element)
 		if len(keys) == 0 {
-			out.Findings = append(out.Findings,
-				RowFinding{DataID: id, Obligation: ObligationKeyPresent,
-					Verdict: RowVerdictNotEvaluable,
-					Detail:  "the model declares no key attribute for this Data element, so there is no key obligation to check"},
-				RowFinding{DataID: id, Obligation: ObligationKeyUnique,
-					Verdict: RowVerdictNotEvaluable,
-					Detail:  "the model declares no key attribute for this Data element, so there is no key obligation to check"},
-			)
+			// The obligation list states no key obligation for this element, so this
+			// check must not report one. What it can say is that it inspected the
+			// element and found nothing to settle. Naming that as a finding against a
+			// key obligation the model does not state would be inventing a verdict
+			// with no subject — the fault the obligation walk was fixed for.
+			out.InspectedNoKey = append(out.InspectedNoKey, id)
 			continue
 		}
 		rows := rowsByData[id]
@@ -238,10 +246,10 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 	}
 	sort.Strings(undeclared)
 	for _, id := range undeclared {
-		out.Findings = append(out.Findings, RowFinding{
-			DataID: id, Obligation: ObligationKeyPresent, Verdict: RowVerdictNotEvaluable,
-			Detail: "the set carries rows for a Data element the model does not declare, so there is no declaration to check them against",
-		})
+		// The model declares nothing for these rows, so there is no obligation to
+		// name. They are recorded separately, for the same reason as the unkeyed
+		// elements above.
+		out.UndeclaredData = append(out.UndeclaredData, id)
 	}
 
 	for _, finding := range out.Findings {
@@ -254,6 +262,11 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 			out.NotEvaluable++
 		}
 	}
+	// An element with no key states no obligation: it is not in Findings and not in
+	// the counts above. It is counted here so a reader can tell "every key was
+	// checked and clean" from "some element had no key to check". Rows for an
+	// undeclared element are the same case.
+	out.NotEvaluable += len(out.InspectedNoKey) + len(out.UndeclaredData)
 	return out
 }
 

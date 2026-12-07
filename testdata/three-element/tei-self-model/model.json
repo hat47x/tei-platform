@@ -2831,7 +2831,7 @@
     {
       "id": "rowCheckReport",
       "name": "Row check report",
-      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so.",
+      "description": "RowCheckReport: ModelId, ModelFingerprint, Findings, the three verdict counts, GeneratorOutput, InspectedNoKey, UndeclaredData, NotCovered and AuthorityLimits. A satisfied uniqueness verdict on generator output is vacuous and the report says so. InspectedNoKey names the Data elements with no declared key: they state no key obligation, so no finding is invented for them and their presence is recorded here. UndeclaredData names the Data elements the set carries rows for that the model does not declare.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -2873,6 +2873,18 @@
           "id": "generatorOutput",
           "name": "Generator output",
           "type": "boolean"
+        },
+        {
+          "id": "inspectedNoKey",
+          "name": "Inspected no key",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "undeclaredData",
+          "name": "Undeclared data",
+          "type": "list",
+          "nullable": true
         },
         {
           "id": "notCovered",
