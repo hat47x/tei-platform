@@ -293,6 +293,42 @@ export async function run(): Promise<void> {
       `in the wrong encoding, which is the mismatch the design leaves unverified`,
   );
 
+
+  // ---- 5c. an emoji line, whose UTF-16 length differs from its UTF-8 one --
+  //
+  // An emoji outside the BMP is 2 UTF-16 code units but 4 UTF-8 bytes. A
+  // client that talks UTF-16 while the server reads bytes shifts the column
+  // here and nowhere else, which is exactly the mismatch the design names.
+  // The fixture puts one emoji in the Japanese title, and the declaration
+  // below it stays ASCII, so the check is: does the editor still arrive at
+  // the declaration when the file above it carries the emoji?
+  const emojiTarget = vscode.Uri.file(
+    path.join(workspace, "semantic", "sales", "emoji-probe.tei.md"),
+  );
+  const emojiDoc = await vscode.workspace.openTextDocument(emojiTarget);
+  await vscode.window.showTextDocument(emojiDoc);
+  const emojiLines = emojiDoc.getText().split("\n");
+  const probeLine = emojiLines.findIndex((l) => l.startsWith("operator sales.emoji_probe:"));
+  assert.ok(probeLine >= 0, "the emoji fixture lost its operator declaration");
+  const probeColumn = emojiLines[probeLine].indexOf("emoji_probe");
+  assert.ok(probeColumn >= 0, "the emoji declaration lost its identifier");
+  const emojiDefinitions = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeDefinitionProvider", emojiTarget, new vscode.Position(probeLine, probeColumn));
+  assert.ok(
+    emojiDefinitions && emojiDefinitions.length > 0,
+    `the editor got no definition for sales.emoji_probe below an emoji line at ` +
+      `${probeLine}:${probeColumn}`,
+  );
+  const emojiMatch = emojiDefinitions[0].range.start.line === probeLine;
+  console.log(
+    `E1-EDITOR-${emojiMatch ? "PASS" : "INFO"} emoji-definition at ` +
+      `${emojiDefinitions[0].uri.fsPath}:${emojiDefinitions[0].range.start.line}:${emojiDefinitions[0].range.start.character}` +
+      ` (asked at ${probeLine}:${probeColumn}, match=${emojiMatch})`,
+  );
+  assert.ok(
+    emojiMatch,
+    `the definition below an emoji line landed on line ${emojiDefinitions[0].range.start.line}, ` +
+      `but the declaration is on ${probeLine}`,
+  );
   // ---- 6. prepare rename through the editor's command --------------------
   //
   // "Rename" (F2) first calls textDocument/prepareRename. The adapter answers
