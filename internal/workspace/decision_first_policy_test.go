@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"tei/internal/semantic"
+	"tei/internal/syntax"
 )
 
 // A decision states how many rows may apply to one record. `unique` claims
@@ -169,7 +170,7 @@ func TestDecisionMarkReadsFirstAndRefusesAnotherPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if got, want := string(loaded.DecisionTables[0].HitPolicy), "first"; got != want {
+	if got, want := string(loaded.DecisionTables[0].HitPolicy), string(syntax.DecisionHitPolicyFirst); got != want {
 		t.Fatalf("hit policy = %q, want %q", got, want)
 	}
 	// A policy the syntax does not read is refused at its word.
