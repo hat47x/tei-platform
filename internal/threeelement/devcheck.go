@@ -95,6 +95,10 @@ type DevCheckReport struct {
 	// NullsInNonNullable is how many row cells carry no value for an attribute the model
 	// declares non-nullable.
 	NullsInNonNullable int `json:"nullsInNonNullable"`
+	// UndeclaredData is how many Data elements the set carries rows for that the model
+	// does not declare. It is the same mismatch as UndeclaredAttributes one level up, and
+	// it was the one case that reached check-rows but not this report.
+	UndeclaredData int `json:"undeclaredData"`
 	// Clean is true when no step found an error and no row violated a key. It does
 	// NOT mean the model is accepted; NotCovered and AuthorityLimits say what is
 	// outside the check.
@@ -268,12 +272,16 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// "0 violated". A gate that cannot see a finding its own child step produced is the
 	// failure this report exists to avoid.
 	out.UndeclaredAttributes = len(rows.UndeclaredAttributes)
+	out.UndeclaredData = len(rows.UndeclaredData)
 	out.TypeMismatches = len(rows.TypeMismatches)
 	out.NullsInNonNullable = len(rows.NullsInNonNullable)
 	rowDetail := fmt.Sprintf("%d satisfied, %d violated, %d not evaluable",
 		rows.Satisfied, rows.Violated, rows.NotEvaluable)
 	if out.UndeclaredAttributes > 0 {
 		rowDetail += fmt.Sprintf(", %d undeclared attribute cell(s)", out.UndeclaredAttributes)
+	}
+	if out.UndeclaredData > 0 {
+		rowDetail += fmt.Sprintf(", %d undeclared Data element(s)", out.UndeclaredData)
 	}
 	if out.TypeMismatches > 0 {
 		rowDetail += fmt.Sprintf(", %d type mismatch(es)", out.TypeMismatches)
@@ -303,7 +311,8 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// What `clean` therefore means: nothing here found a defect. What it does not mean:
 	// nothing was reported, or that the model is accepted.
 	rowDefect := rows.Violated > 0 || len(rows.TypeMismatches) > 0 ||
-		len(rows.UndeclaredAttributes) > 0 || len(rows.NullsInNonNullable) > 0
+		len(rows.UndeclaredAttributes) > 0 || len(rows.NullsInNonNullable) > 0 ||
+		len(rows.UndeclaredData) > 0
 	out.Clean = validation.ErrorCount == 0 && !rowDefect
 	// A blocked obligation is a declaration the model states but cannot settle, so the
 	// model would land a claim that resolves to nothing. A structural ERROR is worse: the
@@ -337,7 +346,8 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 	// `-gate -rows-file my-data.json` who sees exit 0 beside a named type mismatch has no
 	// way to know the gate did not weigh it, so the report says which side of that line
 	// the row findings fall on.
-	if out.TypeMismatches > 0 || out.UndeclaredAttributes > 0 || out.NullsInNonNullable > 0 {
+	if out.TypeMismatches > 0 || out.UndeclaredAttributes > 0 ||
+		out.NullsInNonNullable > 0 || out.UndeclaredData > 0 {
 		out.AuthorityLimits = append(out.AuthorityLimits,
 			"the-gate-refuses-a-blocked-obligation-not-a-row-finding-the-row-findings-name-a-problem-in-the-supplied-data")
 	}
