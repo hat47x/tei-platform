@@ -327,9 +327,19 @@ func helpText(fs *flag.FlagSet, command string) string {
 			// db-introspect is dispatched but deliberately absent from the
 			// read-only discovery catalog, so it cannot carry an allowlist
 			// entry; the flags it reads are stated here (#3943).
+			//
+			// -snapshot-out and -database are stated because a caller has to
+			// find them: the observation they produce is what plan-migration
+			// reads, and without them the handoff needs a shell redirection
+			// (whose encoding the producer does not control) and an
+			// observation that names no Database definition.
 			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
 			fmt.Fprintf(&out, "  -dsn string\n    \tdatabase connection string\n")
+			fmt.Fprintf(&out, "  -database string\n    \tthe Database definition this observation belongs to; plan-migration compares it with the plan's database\n")
+			fmt.Fprintf(&out, "  -snapshot-out string\n    \twrite the observed snapshot here instead of stdout\n")
 			fmt.Fprintf(&out, "  -semantic\n    \tconvert the physical schema to a TEI semantic namespace\n")
+			fmt.Fprintf(&out, "  -semantic-source\n    \trender the semantic projection as Workspace source text; implies -semantic\n")
+			fmt.Fprintf(&out, "\nreads the tables, columns, keys and foreign keys of one database and answers them as a\nphysical schema snapshot. The snapshot is not accepted meaning, and reading a database\nis not adopting it as a model: this command changes nothing.\n")
 			return out.String()
 		}
 		if command == "type-storage" {
