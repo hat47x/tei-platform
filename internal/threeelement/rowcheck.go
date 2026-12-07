@@ -1,9 +1,12 @@
 package threeelement
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Row checking: evaluate a candidate row set against the obligations that a row
@@ -90,8 +93,13 @@ type RowCheckReport struct {
 	// column otherwise reaches the report as "a key value is missing", which is true of
 	// the value and wrong about the cause.
 	UndeclaredAttributes []string `json:"undeclaredAttributes,omitempty"`
-	NotCovered           []string `json:"notCovered"`
-	AuthorityLimits      []string `json:"authorityLimits"`
+	// TypeMismatches names row cells whose value cannot be read as the attribute's
+	// declared type, rendered as "dataId.attribute=value (want type)". The model states
+	// the type, so this is a fact about the set and the model rather than a judgement
+	// about the business.
+	TypeMismatches  []string `json:"typeMismatches,omitempty"`
+	NotCovered      []string `json:"notCovered"`
+	AuthorityLimits []string `json:"authorityLimits"`
 }
 
 // Row check schema version, distinct from the model's own version.
@@ -106,8 +114,9 @@ const (
 	RowCheckNotCoveredRuntime = "runtime-state"
 	// RowCheckNotCoveredSemantics: a passing set is not accepted business data.
 	RowCheckNotCoveredSemantics = "meaning-acceptance"
-	// RowCheckNotCoveredValueRules: the model declares no value range or format,
-	// so no row can be judged against one.
+	// RowCheckNotCoveredValueRules: the model declares no value range or format, so no
+	// row can be judged against one. It DOES declare a type, and a value that cannot be
+	// read as its declared type is judged (see RowFinding.TypeMismatch).
 	RowCheckNotCoveredValueRules = "attribute-value-ranges-and-formats"
 )
 
@@ -144,6 +153,7 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		InspectedNoKey:       []string{},
 		UndeclaredData:       []string{},
 		UndeclaredAttributes: []string{},
+		TypeMismatches:       []string{},
 		GeneratorOutput:      dataset.SchemaVersion == testDataSchemaVersion,
 		NotCovered:           RowCheckNotCoveredValues(),
 		AuthorityLimits: []string{
@@ -193,6 +203,39 @@ func CheckRows(model ThreeElementModel, dataset GeneratedDataset) RowCheckReport
 		out.UndeclaredAttributes = append(out.UndeclaredAttributes, key)
 	}
 	sort.Strings(out.UndeclaredAttributes)
+
+	// A value that cannot be read as its declared type is a mismatch the model settles:
+	// it states the type. Only declared attributes are checked, because an undeclared
+	// cell has no type to check against and is reported separately.
+	typeByAttribute := map[string]map[string]string{}
+	for _, element := range model.DataElements {
+		types := map[string]string{}
+		for _, attribute := range element.Attributes {
+			types[attribute.ID] = attribute.Type
+		}
+		typeByAttribute[element.ID] = types
+	}
+	mismatches := map[string]bool{}
+	for _, row := range dataset.Rows {
+		types, ok := typeByAttribute[row.DataID]
+		if !ok {
+			continue
+		}
+		for _, value := range row.Values {
+			declaredType, declared := types[value.Attribute]
+			if !declared || value.Value == "" {
+				// An empty value is the presence obligation's business, not this one.
+				continue
+			}
+			if !valueReadsAsType(value.Value, declaredType) {
+				mismatches[row.DataID+"."+value.Attribute+"="+value.Value+" (want "+declaredType+")"] = true
+			}
+		}
+	}
+	for key := range mismatches {
+		out.TypeMismatches = append(out.TypeMismatches, key)
+	}
+	sort.Strings(out.TypeMismatches)
 
 	data, _, _ := model.Index()
 	ids := make([]string, 0, len(data))
@@ -380,4 +423,55 @@ func DescribeRowFinding(finding RowFinding) string {
 		return fmt.Sprintf("%s %s: not evaluable (%s)", finding.DataID, finding.Obligation, finding.Detail)
 	}
 	return ""
+}
+
+// valueReadsAsType reports whether a row cell can be read as the declared attribute
+// type. The model states the type, not a range or a format, so this is the narrowest
+// check the model supports: it says "not a number" and never "out of range".
+//
+// An empty value is not a mismatch: absence is the presence obligation's business.
+func valueReadsAsType(value, declaredType string) bool {
+	if declaredType == "" {
+		// No declared type: there is nothing to read the value as.
+		return true
+	}
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return true
+	}
+	switch declaredType {
+	case "number", "identifier":
+		// A number must parse; an identifier may be any non-empty token, so only a
+		// numeric type is checkable this way.
+		if declaredType == "identifier" {
+			return true
+		}
+		_, err := strconv.ParseFloat(trimmed, 64)
+		return err == nil
+	case "decimal":
+		_, err := strconv.ParseFloat(trimmed, 64)
+		return err == nil
+	case "boolean":
+		return trimmed == "true" || trimmed == "false"
+	case "date":
+		// The generator writes YYYY-MM-DD; a real source may write a timestamp. A date
+		// must at least parse as one of those, so a plainly non-date value is refused.
+		if _, err := time.Parse("2006-01-02", trimmed); err == nil {
+			return true
+		}
+		_, err := time.Parse(time.RFC3339, trimmed)
+		return err == nil
+	case "list":
+		var list []any
+		return json.Unmarshal([]byte(trimmed), &list) == nil
+	case "object":
+		var object map[string]any
+		return json.Unmarshal([]byte(trimmed), &object) == nil
+	case "text":
+		// Any string is text.
+		return true
+	}
+	// A type the vocabulary does not publish has no shape to check against, so the
+	// value is not called a mismatch on a guess.
+	return true
 }

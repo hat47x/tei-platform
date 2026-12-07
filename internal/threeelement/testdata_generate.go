@@ -1,6 +1,7 @@
 package threeelement
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -302,9 +303,16 @@ func generatedValueFor(dataID string, attribute DataAttribute, row int) string {
 		// make each row distinct.
 		return fmt.Sprintf("2026-01-%02d", 1+row%28)
 	case "list":
-		return fmt.Sprintf("[%s-%d]", dataID, row+1)
+		// The value must be valid JSON for the declared type: `[row-1]` is not a list,
+		// it is an unquoted token inside brackets. A consumer that parses the value as
+		// the type it declares would reject it.
+		encoded, _ := json.Marshal(fmt.Sprintf("%s-%d", dataID, row+1))
+		return "[" + string(encoded) + "]"
 	case "object":
-		return fmt.Sprintf("{%s-%d}", dataID, row+1)
+		// Likewise `{row-1}` is not an object: a JSON object needs a key and a value.
+		key, _ := json.Marshal(dataID)
+		value, _ := json.Marshal(fmt.Sprintf("%s-%d", dataID, row+1))
+		return "{" + string(key) + ":" + string(value) + "}"
 	case "identifier":
 		return fmt.Sprintf("%s-%03d", dataID, row+1)
 	default: // text, and any type the vocabulary gains
