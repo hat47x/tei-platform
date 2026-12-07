@@ -1891,3 +1891,10 @@ TEIの宣言は、まず業務専門家が読み取れることを要する。Ma
 **P0の優先順位は変えない。** 通常製品入口から実Providerへ到達し、必要なRead／Effectと独立Consumerの結果を検証すること、ならびにTEI StudioがStage1からStage2を実際に再構築してWindows WebView2で起動することを、並行して進める。
 
 次に各Ownerへ渡すのは、構文候補の一覧ではなく、**同一Subject・現在Source・必要Read・実選択・観測結果・失効理由**を一件で説明できる証拠である。今回の完了範囲は、文字化けした計画文書の復旧、現行設計への参照整理、文書品質回帰の追加までとする。新しいParser、意味モデル、Graph Runner、Writer、Host、Expected Storeは設けない。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/workspace/tei_md_source_guard.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

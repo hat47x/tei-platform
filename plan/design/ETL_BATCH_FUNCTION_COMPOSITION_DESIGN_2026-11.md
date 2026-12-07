@@ -469,7 +469,7 @@ R1のFile byteが完全でも、業務対象母集団がProvider/OwnerによりC
 
 1. **P0 / #4410 W1/W2**：固定TSVのEOFとClaim-relative Population Completenessを別Assertionにする。N-11の真の空/未取得、N-03のGroup merge、#2593の単位を既存独立Expectedで確認。初回SliceへStream/CDC Engineを足さない。
 2. **P1 / #4410 W3/W5、#2604**：Data Output digest、Run Evidence、R1/R2公開Generationと実Consumer readbackを別資格として比較。新Publisher/Manifestを作らない。
-3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。
+3. **P1 / #4411 W6/W7**：Resume/Delta/Restatementの適格性表、Required・Consumed Source Closure、Source改版時の失効、Commit Unknownの照会停止を既存Runlog/Receiptへ接合。新RunKey・Checkpoint正本を追加しない。**W7の最初の接線を実装（2026-12-07/08）**：`tei batch -resume -resume-journal`が、append-onlyなjournal（`runlog.File`そのまま）の最終記録と、この実行が読む版（意味revision＋入力バイトのdigest）を`DecideResumeFromJournal`で照合する。第一級（純粋変換）のみ。拒否は失敗条件（`run-completed`・`plan-revision`・`source-revision`・`attempt-fence`）を名指し、出力ディレクトリには何も書かない。journalは公開成功のたびに追記する。**版が一致しても`attempt-fence`（前attemptのfencing無効の証明）は新CLIプロセスからは不可能で、再開は拒否される**（§9.2の要件どおり。fencingはW8・#4194）。**残るW7**：失敗回復の照会（Receipt lookup）、冪等書込み・非冪等外部作用・Commit結果不明の三級への判定拡張。
 4. **P2 / #2542/#2593/#4502/#4194**：実Provider/TargetのSnapshot・CDC・Event遅着・Trigger occurrence・EKI Resultを実証した範囲から段階的に接続。外部ACKやWorker CompletedはBusiness Acceptedではない。
 5. **Studio / #1124/#4510**：Dataflow/Temporal Dependency/Publication/Evidenceを型付きGraphの用途相対Projectionとし、未取得/非開示を「図に無いので実際に存在しない」と見せない。Source改版後の旧Preview・旧選択は実編集/Effect資格に昇格させない。
 
@@ -1381,3 +1381,12 @@ RB-01〜05は**独立Expectedに追加する候補**であり、この文書内�
 CS-01〜05は[#1180](https://github.com/hat47x/tei-platform/issues/1180)・[#2514](https://github.com/hat47x/tei-platform/issues/2514)へ追加する独立Expectedの候補であり、ここに第二の試験正本を作らない。P0の[#4410](https://github.com/hat47x/tei-platform/issues/4410)は副作用のない固定TSV・単一Result・Go/CLI二入口を優先し、共同公開やDB Commitを初回Gateへ追加しない。実Store/DB/ProviderとConsumerの検証は、必要な要求が定まった後に各Ownerの既存受入へ接続する。
 
 **検証上限**：本節は#5830の再レビューと既存設計の照合、合成例に基づく提案である。新しいGo/CLI/DB/Provider、二Processの公開切替、実Consumer、確定件数の実測、Ownerの意味受理、exact-head CIは NOT RUN / NOT ACCEPTED。新しいETL専用DSL・共通Scheduler・Host・永続Generation Store・分散Transaction Managerは採用しない。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `tools/reference-etl-batch-slice/contract.go`
+> - `tools/reference-etl-batch-slice/evidence.go`
+> - `tools/reference-etl-batch-slice/external.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

@@ -19,7 +19,12 @@ import (
 // A Workspace with no such rule is an error: a generation that silently
 // produces an empty bundle would look like one that checks nothing.
 func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input, error) {
-	input := cemit.Input{Prefix: prefix, Scale: scale}
+	input := cemit.Input{
+		Prefix:  prefix,
+		Scale:   scale,
+		MaxKeys: loaded.Limits.UniqueMaxKeys,
+		MaxRows: loaded.Limits.OverlapMaxRows,
+	}
 	if prefix == "" {
 		input.Prefix = "tei"
 	}
@@ -101,6 +106,13 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 				})
 			case semantic.ValidationRelationUnique:
 				input.Rules = append(input.Rules, cemit.Rule{Validation: rule})
+			case semantic.ValidationNoOverlap:
+				if types[rule.Attribute] != "std.date" || types[rule.Compared] != "std.date" {
+					return input, fmt.Errorf("validation %s requires resolved std.date attributes on both sides", rule.ID)
+				}
+				input.Rules = append(input.Rules, cemit.Rule{
+					Validation: rule, AttributeType: "std.date", ComparedType: "std.date",
+				})
 			case semantic.ValidationRequiredIf:
 				if rule.Compared == "" {
 					return input, fmt.Errorf("validation %s names no attribute that makes %s required", rule.ID, rule.Attribute)

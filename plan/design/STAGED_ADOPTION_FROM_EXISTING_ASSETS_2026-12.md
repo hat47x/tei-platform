@@ -57,6 +57,8 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `modelled`（表・Relationとも） | `contract` | 残る採用作業が無い（退役・掃除だけ） |
 | `unexplained` | `verify` | この観測だけでは段階を決められない |
 
+**段階の行は、投影自身の診断も運ぶ**（`candidateDiagnostics`）。計画が観測ごとに走らせる投影が表ごとに報告した診断コード（`no-candidate-key`、`dangling-foreign-key`など）を、表の行にそのまま載せる。**診断は候補についての事実であって、段階や関門についての発見ではない**。段階と関門は診断なしに決まり、診断は読み手に「投影自身が名指せなかったこと」を知らせるだけである。Relationの行は運ばない（Relationの候補は投影されたDataではなく物理的な外部キーだから）。
+
 ### 2.3 既存システムが複数DBにまたがるとき（`-aspect overview`）
 
 既存システムは1つのDBに収まらないことが多い。1つずつ報告すると「このDBはどこまで進んだか」は答えられても「システム全体でどこまで進んだか」を答えられず、呼び出し側は全部見たかどうかも分からない。
@@ -127,7 +129,7 @@ TEIのNOWが定める状態語は三つだけである（「動く」「試験�
 | `reconcile-mapping` | `tei db-introspect` | 宣言と観測が食い違うので再読取が要るという事実。**再読取の出力は`tei adoption-plan -observed`へ戻す**（この計画が読むのは保存済みsnapshotなので、戻して初めて輪が閉じる） | どちらが正しいかの決定 |
 | `map-data` | `tei db-introspect` | Mappingの無い受容済みDataと、対応する物理表の確認 | Mappingそのもの（計画は宣言を書かない） |
 | `declare-relation`／`declare-and-store` | `tei knowledge-data-design-candidate-review` | 物理的に強制されているが誰も宣言していない外部キー | その物理リンクが業務Relationであるという決定 |
-| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認 | Relation storageそのもの |
+| `store-relation` | `tei db-introspect` | Relationを保存していないMappingと、物理列の確認。**再読取の出力は`tei adoption-plan -observed`へ戻す**（表の宛先と同じ輪。#7470） | Relation storageそのもの（計画は書かない） |
 
 `arguments`が、その行が知っているフラグと値を順に並べる。値を渡せないフラグは`valueFrom`で読み先を名指す（例: `-data-design-candidate-fingerprint` は `knowledge-context -disclose data-design → businessIdentityCandidates[].fingerprint`）。**値を推測しない**のが要点で、物理表名しか分からない行では `-subject-id` を入れない（表名から semantic-data の id を推測すると存在しない subject を名指すことになる）。
 
@@ -236,7 +238,7 @@ CLI側は`cmd/tei/cli_adoption_plan_test.go`が、封筒の`schemaVersion`と計
 
 同じファイルの別試験`TestAdoptionPlanExternalEvidenceMatchesOnlyWhenTheAnalyzerNamesTheTable`は、**照合が効く範囲**を固定する。解析器のノード名をコード要素名（`customers.Customer`）にすると**全表が`none`、全候補が`unmatched`**になる。推測で付けないことを固定し、§2.5の「照合が効く範囲は狭い」という記述を裏づける。
 
-**未実施**: **REAそのものの実行は無い**（文書はREAの出力**形式**に合わせて書いたもので、解析器は走っていない）。よって「既存のソースコードの解析結果がDBの表に載る」ことは**形式とパイプラインと対応付けの規則**までしか確かめていない。**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**のは次の受入である。
+**実REA 6.8.0による実測（2026-12-07）**: 実在のREA 6.8.0（`rea-agents@6.8.0`）を実ソース（customers/ordersのJSアプリ）に走らせ、その実出力を実コマンド`rea-candidates`で候補集合（22候補）に変換し、`adoption-plan -aspect external-evidence`が実SQLiteの実カタログに添付する通しを測った。**結果: 22候補すべて`unmatched`、表に一致した候補は0件。** これは§2.5に書いた「照合が効く範囲は狭い」の**実測**である。実解析器はコード要素（`jag_node_*`）を名指すので、名前照合では表に付かない。添付はそれを隠さず、表を名指す候補が無いことと、表でないものを名指す22候補が`unmatched`であることを、実出力で確認した。**対応付けの機構（#7232）がない限り、実解析器の出力がDBの表に載ることはない**——それが実測で確かめられた。
 ### 5.4 既存DBから作ったモデル候補が読めるところまで（2026-12-06）
 
 「既存DBからTEIのモデルを作る」入口は`tei db-introspect -semantic-source`で、**そのフラグの説明は「`tei validate`が読み込めるWorkspaceのsourceテキスト」**と書いている。**この文面を固定する試験が無く、測定すると成り立っていなかった。**
@@ -314,7 +316,7 @@ tei db-introspect -provider postgres -dsn ... -semantic-source     # モデル�
 3. **Owner受理の記録**：`modelled`の`author-candidate-key`を、既存のShared Acceptanceで受理する経路。**第二の受理正本を作らない**。
 4. **移行段階（Expand/Populate/Transition/Rollout/Contract）**：`-aspect stages`が既存の`releaseplan`段階語への読み替えと`gate`を返すところまで実装した。ただし**関門を満たしたかどうかを判定する機構は未実装**で、段階の進行条件そのもの（何を観測すれば次へ進めるか）は#6584が持つ。
 5. **設計資料からのモデル構築**：外部Evidenceの添付（`AttachExternalEvidence`）まで実装した。`reacandidate`の候補集合を観測済みの表ごとに`none`／`present`／`ambiguous`で添え、`unmatched`で観測に無い表を指す候補を報告する。**外部候補は採用状態もゲートも変えない**（試験で不変を固定）。**CLIの入口も足した**（`-aspect external-evidence -candidate-set`）ので、解析器の候補集合とDBの観測が**同じ表の行**に載る。設計資料（`*.tei.md`）と既存ソースの解析を実際に流し込む経路は未実装。設計資料（`*.tei.md`）と既存ソースの解析は、既存の`reacandidate`（外部Evidence→候補）と`knowledgecontext`（Source Index→根拠）が担う。**同じレビュー票へ合流させる**のが次の縦断である。
-   - 残るもの：①**実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる**（§5.3で確かめたのは「REA出力形式の文書→実コマンド`rea-candidates`→実DBの実カタログ」まで。REAそのものの実行は無い）。②**候補を既存のレビュー票へ実際に流す経路**（`owner`は参照のままで、受理は出ていない）。③**表の行と候補の対応をOwnerが見る画面**（Studioは未実装）。
+   - 残るもの：①~~実ソースを読んだREAの実出力を実DBの実カタログと突き合わせる~~**実測済み（2026-12-07、§5.3）**: 実REA 6.8.0の実出力22候補は実カタログにすべて`unmatched`（名前照合では付かないことが実測で確定）。**次の受入は対応付けの機構そのもの（#7232）**。②**候補を既存のレビュー票へ実際に流す経路**（`owner`は参照のままで、受理は出ていない）。③**表の行と候補の対応をOwnerが見る画面**（Studioは未実装）。
 
 ## 7. 停止条件
 

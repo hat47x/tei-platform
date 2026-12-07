@@ -8,6 +8,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database"
 	"tei/internal/database/persistence"
+	"tei/internal/environment"
 	"tei/internal/ir"
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
@@ -17,10 +18,13 @@ import (
 // application's data is linked to the databases that hold it.
 const DataLinkageSchemaVersion = "tei.operations.data-linkage/v0"
 
-// DataLinkageProviderNotDerived is the value each link's provider and
-// transport fields carry today. A declaration says which database a Data is
-// stored in and which contract governs it; it says nothing about which Provider
-// is currently selected, which host serves it, or whether it is reachable.
+// DataLinkageProviderNotDerived is the value a field carries when no
+// declaration states it.
+//
+// A Provider IS derivable: an environment declares a database instance with a
+// Provider and binds an application's alias to that instance. What is not
+// derivable is the host serving it and whether it is reachable today, because
+// no declaration names a host or states that a connection succeeds.
 const DataLinkageProviderNotDerived = "not-derived"
 
 // DataLinkageSurface is how an application's data is linked, read without
@@ -30,10 +34,11 @@ const DataLinkageProviderNotDerived = "not-derived"
 // first: "where does this Data live, under which contract, through which
 // alias, and what does the declaration say about who may read or write it?"
 //
-// It answers that from the declaration and stops there. The Provider that is
-// currently selected, the host that serves it, whether the database is
-// reachable and what a read would return are all different questions, and
-// answering them here would turn a declaration into a claim.
+// It answers that from the declaration and stops there. The Provider is
+// derivable — an environment selects one per database instance and binds an
+// alias to it — but the host serving that instance, whether it is reachable
+// today and what a read would return are different questions, and answering
+// them here would turn a declaration into a claim.
 type DataLinkageSurface struct {
 	SchemaVersion string `json:"schemaVersion"`
 	Effect        string `json:"effect"`
@@ -48,6 +53,11 @@ type DataLinkageSurface struct {
 	// alias stores. It is stated rather than dropped: a Data with no storage is
 	// a gap somebody must see, not an absence.
 	UnlinkedData []DataLinkageGap `json:"unlinkedData,omitempty"`
+	// UnlinkedAliases names the aliases that produced no link. It exists so
+	// "this alias reaches nothing" is distinguishable from "this alias was
+	// never examined": the declaration count says how many aliases were read,
+	// and this says which of them reached no Data.
+	UnlinkedAliases []DataLinkageGap `json:"unlinkedAliases,omitempty"`
 	// UnmetRequirements names the contract requirements a database does not
 	// satisfy. They are reported at the alias level, because an alias whose
 	// requirement is unmet may reach nothing at all.
@@ -111,25 +121,43 @@ type DataLinkageCoverage struct {
 
 // DataLinkageProvider states the connection behaviour TEI does not derive.
 type DataLinkageProvider struct {
-	Selected  string `json:"selected"`
-	Host      string `json:"host"`
-	Reachable string `json:"reachable"`
-	Reason    string `json:"reason"`
+	Selected string `json:"selected"`
+	// Environment names the environment whose binding supplied Selected. A
+	// World may declare several, so the answer is not attributable without it.
+	Environment string `json:"environment,omitempty"`
+	// Disagreement lists every (environment:provider) pair when the
+	// environments do not select the same Provider. It is present only then,
+	// and Selected is not-derived in that case: choosing one environment's
+	// answer would be a decision this projection is not entitled to make.
+	Disagreement []string `json:"disagreement,omitempty"`
+	Host         string   `json:"host"`
+	Reachable    string   `json:"reachable"`
+	Reason       string   `json:"reason"`
 }
 
-// DataLinkageGap is one thing the projection could not resolve.
-type DataLinkageGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type DataLinkageGap = ProjectionGap
 
 // DataLinkageDeclarations counts the declarations this projection read.
+//
+// The counts are in different units, and a reader must not sum them blindly.
+// Aliases and Applications count declarations. Links counts (alias, Data) pairs,
+// so one alias that reaches two Data contributes two links, and Links plus
+// unlinkedAliases therefore does NOT equal Aliases in a workspace whose aliases
+// reach more than one Data. To check that every alias is accounted for, count the
+// distinct (application, alias) pairs across Links and UnlinkedAliases — that is
+// what the projection's own accounting test does.
 type DataLinkageDeclarations struct {
-	Applications     int `json:"applications"`
-	Aliases          int `json:"aliases"`
-	Links            int `json:"links"`
-	UnlinkedData     int `json:"unlinkedData"`
+	// Applications counts the applications whose linkage was read.
+	Applications int `json:"applications"`
+	// Aliases counts the database aliases those applications declare.
+	Aliases int `json:"aliases"`
+	// Links counts (alias, Data) pairs. It can exceed Aliases.
+	Links int `json:"links"`
+	// UnlinkedData counts Data no alias stores.
+	UnlinkedData int `json:"unlinkedData"`
+	// UnlinkedAliases counts aliases that reached no Data.
+	UnlinkedAliases int `json:"unlinkedAliases"`
+	// MissingContracts counts required contracts the target database does not declare.
 	MissingContracts int `json:"missingContracts"`
 }
 
@@ -138,7 +166,7 @@ type DataLinkageDeclarations struct {
 func DataLinkageAuthorityLimits() []string {
 	return []string{
 		"data-linkage-is-a-derived-read-only-projection",
-		"declared-storage-is-not-a-currently-selected-provider",
+		"a-selected-provider-is-a-declaration-not-a-connection",
 		"declared-contract-is-not-a-reachable-database",
 		"no-connection-or-read-authority-is-granted",
 	}
@@ -177,6 +205,7 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 		sort.Slice(aliases, func(i, j int) bool { return aliases[i].Alias < aliases[j].Alias })
 		for _, alias := range aliases {
 			out.Declarations.Aliases++
+			linksBefore := out.Declarations.Links
 
 			target, hasTarget := databases[alias.TargetDatabase]
 			// An unmet requirement is reported even when the alias reaches
@@ -211,12 +240,7 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 					Data:           semanticData,
 					Mapping:        mapping.ID,
 					Table:          mapping.Table,
-					Provider: DataLinkageProvider{
-						Selected:  DataLinkageProviderNotDerived,
-						Host:      DataLinkageProviderNotDerived,
-						Reachable: DataLinkageProviderNotDerived,
-						Reason:    "a declaration says which database a Data is stored in; it does not select a Provider, name a host or state that the database is reachable",
-					},
+					Provider:       dataLinkageProviderFor(world.Environments, app.ID, alias.Alias),
 				}
 				for _, requirement := range alias.RequiredContracts {
 					link.RequiredContracts = append(link.RequiredContracts, DataLinkageContract{
@@ -281,6 +305,18 @@ func DeriveDataLinkageSurface(world ir.World, applicationFilter string) DataLink
 				}
 				out.Links = append(out.Links, link)
 				out.Declarations.Links++
+			}
+			// An alias that produced no link is reported. Three aliases
+			// declared and two links emitted leaves a reader unable to tell
+			// whether the third reaches nothing or was never examined; that is
+			// exactly the silent drop this projection exists to prevent.
+			if out.Declarations.Links == linksBefore {
+				out.Declarations.UnlinkedAliases++
+				out.UnlinkedAliases = append(out.UnlinkedAliases, DataLinkageGap{
+					Subject: string(app.ID) + "/" + string(alias.Alias),
+					Reason:  "alias-reaches-no-data",
+					Detail:  "the alias targets " + string(alias.TargetDatabase) + " but no contract it requires covers a Data that database stores with a persistence mapping",
+				})
 			}
 		}
 
@@ -465,4 +501,93 @@ func attributeOwners(world ir.World) map[core.CanonicalID]core.CanonicalID {
 		}
 	}
 	return out
+}
+
+// selectedProviderFor returns the Provider an environment selects for an
+// application's alias, which environment selected it, and whether more than one
+// environment disagreed.
+//
+// The chain is the declaration's own: an environment binds (application, alias)
+// to a database instance, and that instance names its Provider. A Provider is
+// therefore a declaration, not an inference.
+//
+// Which environment is part of the answer, because a World may declare several:
+// the reference workspace binds the same alias in both development and
+// production. Returning just the Provider would make the answer depend on
+// declaration order without saying so. When the environments disagree, the
+// Provider is not one value, so it is reported as not-derived with the names of
+// every environment involved — choosing the first one would be a decision this
+// projection is not entitled to make.
+//
+// Where no environment binds the alias, this reports not-derived rather than
+// guessing, because "no environment declares this alias" and "the alias needs no
+// Provider" are different statements. An empty Provider on an instance is
+// likewise treated as nothing stated, not as a generic Provider.
+func selectedProviderFor(environments []environment.Environment, application core.CanonicalID, alias core.LocalName) (provider string, environmentID string, disagreed []string) {
+	type seen struct {
+		environment core.CanonicalID
+		provider    environment.DatabaseProvider
+	}
+	var found []seen
+	for _, env := range environments {
+		for _, binding := range env.Bindings {
+			if binding.Application != application || binding.Alias != alias {
+				continue
+			}
+			instance, ok := env.InstanceByID(binding.Instance)
+			if !ok || instance.Provider == "" {
+				continue
+			}
+			found = append(found, seen{environment: env.ID, provider: instance.Provider})
+		}
+	}
+
+	if len(found) == 0 {
+		return DataLinkageProviderNotDerived, "", nil
+	}
+
+	// All environments agreeing is the common case, and the first one's name is
+	// the provenance a reader can check against the declaration.
+	first := found[0].provider
+	for _, entry := range found[1:] {
+		if entry.provider == first {
+			continue
+		}
+		// They differ. Name every environment involved, in a deterministic order,
+		// and return no single Provider.
+		for _, each := range found {
+			disagreed = append(disagreed, string(each.environment)+":"+string(each.provider))
+		}
+		sort.Slice(disagreed, func(i, j int) bool { return disagreed[i] < disagreed[j] })
+		return DataLinkageProviderNotDerived, "", disagreed
+	}
+	return string(first), string(found[0].environment), nil
+}
+
+// dataLinkageProviderFor assembles the provider block for one link.
+//
+// Three outcomes are distinguishable to a reader: one environment answered, no
+// environment bound the alias, and several environments disagreed. The reason
+// string says which one happened, because "no environment declares this alias"
+// and "the environments disagree" are different facts and only one of them can
+// be acted on by adding a declaration.
+func dataLinkageProviderFor(environments []environment.Environment, application core.CanonicalID, alias core.LocalName) DataLinkageProvider {
+	selected, environmentID, disagreed := selectedProviderFor(environments, application, alias)
+
+	provider := DataLinkageProvider{
+		Selected:     selected,
+		Environment:  environmentID,
+		Disagreement: disagreed,
+		Host:         DataLinkageProviderNotDerived,
+		Reachable:    DataLinkageProviderNotDerived,
+	}
+	switch {
+	case len(disagreed) > 0:
+		provider.Reason = "the declared environments select different Providers for this alias, so no single Provider is derived; the disagreement is listed rather than resolved by declaration order, and no declaration names the host serving the instance or states that a connection succeeds"
+	case selected == DataLinkageProviderNotDerived:
+		provider.Reason = "no environment binds this alias to a database instance, so no Provider is derived; that no environment declares the alias is not the same as the alias needing no Provider, and no declaration names a host or states that a connection succeeds"
+	default:
+		provider.Reason = "the named environment selects a Provider per database instance and binds the alias to it, so the Provider and its environment are derived; no declaration names the host serving that instance or states that a connection succeeds, so those stay not-derived"
+	}
+	return provider
 }

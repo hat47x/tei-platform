@@ -81,16 +81,27 @@ type IntegrationDelivery struct {
 	Reason          string `json:"reason"`
 }
 
-// IntegrationGap is one thing the projection could not express.
-type IntegrationGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type IntegrationGap = ProjectionGap
 
 // IntegrationDeclarations counts the declarations this projection read.
+// IntegrationDeclarations counts the declarations this projection read.
+//
+// Every counter here pairs with a list on the surface, so a reader can check the
+// number against the entries rather than trusting it. EffectRules is the total
+// read; Connections and UnattributedRules split that total, and
+// connections + unattributedRules must equal effectRules because every rule is
+// either attributed to a declared capability or named as unattributed.
 type IntegrationDeclarations struct {
-	EffectRules       int `json:"effectRules"`
+	EffectRules int `json:"effectRules"`
+	// Connections counts the rules projected as connections. It pairs with
+	// surface.connections.
+	Connections int `json:"connections"`
+	// UnattributedRules counts the rules whose trigger capability the World does
+	// not declare. It counts RULES, not gap entries: one such rule can add two
+	// entries (an unknown trigger and an unknown effect target), so this number
+	// pairs with the count of distinct subjects in surface.unattributedRules,
+	// not with its length.
+	UnattributedRules int `json:"unattributedRules"`
 	WithViaCapability int `json:"withViaCapability"`
 	PerConnection     int `json:"perConnection"`
 }
@@ -140,6 +151,10 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 			}
 		}
 		if _, ok := capabilities[rule.OnCapability]; !ok {
+			// This rule is unattributed. Count it once even though it may add two
+			// gap entries below (unknown trigger AND unknown effect Data): the
+			// counter pairs with rules, not with gap entries.
+			out.Declarations.UnattributedRules++
 			out.UnattributedRules = append(out.UnattributedRules, IntegrationGap{
 				Subject: string(rule.ID),
 				Reason:  "unknown-trigger",
@@ -203,6 +218,7 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				Detail:  "the rule declares an effect on " + string(rule.EffectData) + ", which the World does not declare as Data",
 			})
 		}
+		out.Declarations.Connections++
 		out.Connections = append(out.Connections, connection)
 		out.Declarations.PerConnection++
 	}

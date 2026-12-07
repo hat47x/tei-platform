@@ -1,4 +1,16 @@
-# Data-first から標準CRUD・検索・保守画面までの導出（設計候補）
+# Data-first から標準CRUD・検索・保守画面までの導
+**実ブラウザー計測での追加実測（2026-12-07）。** 業務キーの入力欄をrendererの実行UIへ足した後、update を実Chromiumから実行すると、Host合成が語彙を設定していないため次の拒否で止まることを実測した。
+
+```
+capability school.student.save does not declare outcome "updated";
+its declared outcomes are conflict, saved (set Outcomes on this adapter or fix the declaration)
+```
+
+これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+
+1. **Host合成が、bindingが指すCapabilityの宣言から成功語を読んで設定する。** 汎用で、Workspaceを変えても動く。ただし「成功語が1つ」を仮定する規則（例: `conflict` 以外の最初の語）を導入することになる。宣言だけではどれが成功語かは読めない（`saved` も `cancelled` も宣言に書かれた語で、意味はOwnerのもの）。
+2. **Host合成が、起動時に語彙を引数で受ける。** 意味の判断をHostの運用者に残す。Workspaceごとに設定が要る。
+3. **Adapterを、能力IDごとの語彙で設定できる形に広げる。** 1と2の中間。合成は既定を持ち、運用が上書きする。出（設計候補）
 
 - 状態: **提案中（未採用）**
 - 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Critical Product Gap: Data-first から標準CRUD/検索/保守画面までの即時実行）
@@ -255,3 +267,10 @@ Adapter は**宣言外の語を拒否する**（黙って別の語を返さな�
 1. 標準操作の `update` に、版属性の宣言を必須にするか（本稿の案）、それとも既定で期待状態の比較を使うか。前者は意味の追加、後者は実行コストの増加を招く。
 2. `retire` を標準操作に含めるか、それとも #1129 の効果規則だけに任せるか。
 3. 一覧の既定上限（200件）を、製品の既定値として固定してよいか。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `cmd/tei/cli_surface.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

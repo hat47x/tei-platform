@@ -93,6 +93,62 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
   このQueryのSQLは `CAST(:since AS timestamptz)` と書く。**CAST は省略できる
   入力を使う Query の作法の一部である。**
 
+## 商品の単票照会（shop_catalog.product_detail）
+
+客が一覧から選んだ商品を、商品コードで1つ読む照会を足した。
+
+- 掲載されている商品だけを返す。非掲載の商品は、一覧と同じく単票でも
+  見せない（客が URL を直打ちしても読めない）。
+- 受入は `cmd/tei/shop_product_detail_pg_test.go` が、Seed から手で決めた
+  商品（P-101：価格1200・在庫3・DRINK）を照合し、非掲載の P-104 と
+  知らないコード P-999 が **0行** になることを確かめる。
+- Query が読まない属性（`listed`）は、応答の fields に **not-fetched** の
+  印付きで現れる。値として無いのではなく、読んでいないことを区別する印である。
+
+## 一覧の頁送り（after と page_size）
+
+一覧の頁送りを、Queryの入力として足した。
+
+- `after` は前の頁で最後に見えた商品コードであり、渡すとそのコードの
+  **次から**を読む（コード順の頁送りを安定させる等しくない比較）。
+- `page_size` は1頁の行数であり、渡さなければ全行を返す（LIMIT なし）。
+- どちらも省略できる入力（optional）であり、既存の「分類を渡さなければ
+  絞りなし」の意味論と同じである。
+- 受入は `cmd/tei/shop_catalog_pager_pg_test.go` が、2行の頁・続きの頁・
+  頁送りの全体（どのコードも二度出ない）を独立Expectedで照合する。
+- LIMIT に省略できる入力を渡すときは、`LIMIT (SELECT CAST(:page_size AS bigint))`
+  と書く（値が NULL のとき PostgreSQL は全行を返す。単独の `LIMIT :page_size`
+  では NULL の型が推定できない）。
+
+## 在庫の有無の告知（orderable）
+
+客が注文できるかの告知を、一覧と単票の両方に足した。
+
+- `orderable` は在庫が正かどうかを SQL 側で読む（採用済みの方針）。
+  **保存する列ではなく、読むときに SQL が作る値**である（persistence mapping
+  には置かない）。
+- 在庫 0 の商品（P-102）は、一覧には出るが注文できない、と告知される。
+  非掲載の商品（P-104）は一覧にも単票にも出ないので、告知も出ない。
+- 受入は `cmd/tei/shop_catalog_orderable_pg_test.go` が、在庫あり・在庫なし・
+  一覧の全行の告知を独立Expectedで照合する。
+- 応答の fields に真偽値（`true`/`false`）が現れる。読まない属性の
+  not-fetched とは別のものである。
+
+## 商品名の検索（q）
+
+名前の一部で商品を探す入力を、一覧に足した。
+
+- `q` は商品名の部分一致である。大文字小文字を同一視する（ILIKE）。
+- `%` と `_` は SQL の LIKE が持つまさにそのパターンとして読む。
+  QueryのSQLは呼び出し側が書いたパターンを SQL に渡す（解釈し直さない）。
+- `q` は省略できる入力（optional）であり、渡さなければ「絞りなし」。
+  空文字も「絞りなし」として読まれる。
+- 受入は `cmd/tei/shop_catalog_search_pg_test.go` が、名前に含まれる語・
+  含まれない語・分類との重ねがけ・空の語を独立Expectedで照合する。
+- 検索語の型は `std.identifier` である。CLI が束縛できる標準型の種類は
+  現状この3種（identifier・integer・日付時刻）であり、自由なテキストは
+  この型で渡す。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、
