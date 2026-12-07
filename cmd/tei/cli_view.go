@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"tei/internal/application"
 	"tei/internal/applicationview"
@@ -23,6 +26,7 @@ import (
 	"tei/internal/operations"
 	"tei/internal/periodstate"
 	"tei/internal/reportmedia"
+	"tei/internal/saveunit"
 	"tei/internal/semantic"
 	"tei/internal/workspace"
 )
@@ -144,6 +148,7 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	commandID := fs.String("command", "", "command capability to plan")
 	execute := fs.Bool("execute", false, "reference execution of the planned command")
 	referenceStore := fs.Bool("reference-store", false, "with -execute, apply the declared effect to an in-memory reference store and run the after-change hooks; the store is not persistence")
+	postgresStore := fs.Bool("postgres-store", false, "with -execute, apply the declared effect to a real PostgreSQL database through the generic save mechanism; the database comes from TEI_COMMAND_STORE_PG_DSN")
 	periodStateFile := fs.String("period-state", "", "period state JSON for -execute")
 	operationLogFile := fs.String("operation-log", "", "write reference operation records as JSON")
 	lifecycleState := fs.String("lifecycle-state", "", "SQLite state file for restart-safe command lifecycle")
@@ -288,6 +293,14 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 		// option, so no mode may accept it and drop it.
 		return fail("INVALID_ARGUMENT", newArgumentError("view requires -execute with -reference-store").Error(), 2)
 	}
+	if *postgresStore && !*execute {
+		return fail("INVALID_ARGUMENT", newArgumentError("view requires -execute with -postgres-store").Error(), 2)
+	}
+	if *postgresStore && *referenceStore {
+		// Two stores would mean two answers to "where did the change go". The
+		// caller chooses one, so the CLI refuses rather than picking one.
+		return fail("INVALID_ARGUMENT", newArgumentError("view accepts one of -reference-store and -postgres-store").Error(), 2)
+	}
 	if *commandID != "" {
 		if *format != "text" && *format != "json" {
 			return fail("INVALID_ARGUMENT", "view -command supports -format text or json", 2)
@@ -340,14 +353,50 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			referenceStoreInstance := command.NewMemoryStore()
 			var storeSnapshot command.StoreSnapshot
 			var executor command.Executor = command.ReferenceExecutor{World: loaded.World}
+			var postgresStoreInstance *saveunit.PostgresStore
 			if *referenceStore {
 				executor = command.ReferenceDataExecutor{World: loaded.World, Store: referenceStoreInstance}
+			}
+			if *postgresStore {
+				// The real database is named by an environment variable, never by
+				// an argument, so the connection string does not end up in a
+				// process list or a shell history.
+				dsn := os.Getenv("TEI_COMMAND_STORE_PG_DSN")
+				if dsn == "" {
+					return fail("INVALID_ARGUMENT", "TEI_COMMAND_STORE_PG_DSN must be set to use -postgres-store", 2)
+				}
+				db, err := sql.Open("pgx", dsn)
+				if err != nil {
+					return fail("COMMAND_FAILED", err.Error(), 1)
+				}
+				defer db.Close()
+				mappings, err := command.PostgresMappingsFromWorld(loaded.World)
+				if err != nil {
+					return fail("COMMAND_FAILED", err.Error(), 1)
+				}
+				store, err := saveunit.NewPostgresStore(db, command.WorldSemantics{World: loaded.World}, mappings)
+				if err != nil {
+					return fail("COMMAND_FAILED", err.Error(), 1)
+				}
+				postgresStoreInstance = store
+				executor = command.PostgresDataExecutor{World: loaded.World, Store: store}
 			}
 			invoker := command.Invoker{
 				Authorizer: command.ReferenceAuthorizer{},
 				World:      loaded.World,
 				Executor:   executor,
 				UnitOfWork: &command.MemoryUnitOfWork{},
+			}
+			if *postgresStore {
+				// The response must say "persisted" only when a read saw the
+				// row, so the real-database path observes the stored resource
+				// after the commit. Without this the CLI would report a durable
+				// write as "not-applicable persistence", which is false.
+				invoker.DurableStore = true
+				invoker.PersistenceObserver = command.PostgresPersistenceObserver{
+					World: loaded.World,
+					Store: postgresStoreInstance,
+				}
 			}
 			if len(allowedCapabilities) > 0 {
 				authorizer := make(command.AllowListAuthorizer, 0, len(allowedCapabilities))

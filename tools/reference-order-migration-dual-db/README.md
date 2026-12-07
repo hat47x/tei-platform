@@ -1,6 +1,6 @@
 # reference-order-migration-dual-db
 
-技術検証用サンプル[`order-migration-dual-db`](../../reference/order-migration-dual-db/README.md)の工程1〜6を、PostgreSQLの三つのインスタンス(旧DB、新しい受注の主DB、在庫の参照系DB)で実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.10節](../../plan/design/TECH_VALIDATION_SAMPLES_2026-10.md#410-旧受注システムからの移行と並走二つのdbをまたぐ引当order-migration-dual-db新設)です。
+技術検証用サンプル[`order-migration-dual-db`](../../reference/order-migration-dual-db/README.md)の工程1〜6を、PostgreSQLの三つのインスタンス(旧DB、新しい受注の主DB、在庫の参照系DB)で実行する実装です。設計の正本は[技術検証用サンプルの統合設計 4.10節](../../plan/design/TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md#410-旧受注システムからの移行と並走二つのdbをまたぐ引当order-migration-dual-db新設)です。
 
 この実装はサンプル固有の業務処理で、`internal/`の基盤には入れていません。区切りの再開地点、DBをまたぐ確定境界、補償、変更記録の取込み、項目ごとの正本、名前の分割の段階、外部への送信の冪等性、切替の関門、逆同期は、基盤に宣言の手段がないため、ここで最小限に作りました(後述の「基盤の不足」)。
 
