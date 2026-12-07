@@ -22,7 +22,11 @@ typedef struct {
 typedef enum { TEI_SATISFIED, TEI_NOT_SATISFIED, TEI_UNDECIDED } tei_result;
 typedef enum {
     TEI_REASON_NONE, TEI_REASON_VALUE_NULL, TEI_REASON_VALUE_NOT_FETCHED,
-    TEI_REASON_READ_ATTEMPT_UNKNOWN
+    TEI_REASON_READ_ATTEMPT_UNKNOWN,
+    /* The reasons of a relation rule. The undecided reason is about the
+       relation, so the about output names the relation number. */
+    TEI_REASON_RELATION_KEY_NOT_FETCHED, TEI_REASON_RELATION_PARTIALLY_READ,
+    TEI_REASON_RELATION_KEY_NULL
 } tei_reason;
 
 typedef enum {

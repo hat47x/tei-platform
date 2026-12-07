@@ -2,7 +2,7 @@ application shop_catalog {
     uses semantic shop
     uses validation shop.product.price_non_negative
     uses validation shop.product.stock_non_negative
-    uses validation shop.order.quantity_positive
+    uses validation shop.order_line.quantity_positive
 
     database shop {
         target shop_core
@@ -10,6 +10,7 @@ application shop_catalog {
         requires {
             contract shop_core.product ^1
             contract shop_core.order ^1
+            contract shop_core.order_line ^1
         }
     }
 }

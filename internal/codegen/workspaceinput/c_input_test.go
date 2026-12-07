@@ -1,7 +1,10 @@
 package workspaceinput_test
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tei/internal/codegen/cemit"
@@ -58,9 +61,57 @@ func TestPrepareCFormatsEverySupportedRule(t *testing.T) {
 	}
 }
 
+func TestPrepareCPreservesRelationUnique(t *testing.T) {
+	input, err := workspaceinput.PrepareC(loadFixture(t, "relation"), "sensor", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input.Rules) != 1 {
+		t.Fatalf("prepared %d rules, want 1", len(input.Rules))
+	}
+	rule := input.Rules[0].Validation
+	if rule.ID != "sales.order.lines.name_unique" || rule.Relation != "sales.order.lines" || rule.Attribute != "sales.order_line.name" {
+		t.Fatalf("prepared the wrong relation validation: %+v", rule)
+	}
+	output := cemit.Emit(input)
+	if err := output.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Bindings) != 1 || output.Bindings[0].Kind != "relation-unique" || output.Bindings[0].Element != rule.ID {
+		t.Fatalf("emitted the wrong bindings: %+v", output.Bindings)
+	}
+}
+
 func TestPrepareCRefusesAWorkspaceWithNoRuleItCanGenerate(t *testing.T) {
-	loaded := loadFixture(t, "relation")
-	if _, err := workspaceinput.PrepareC(loaded, "sensor", 0); err == nil {
-		t.Fatal("a Workspace with no generatable rule produced an input")
+	if _, err := workspaceinput.PrepareC(workspace.Result{}, "sensor", 0); err == nil {
+		t.Fatal("a Workspace with no rule produced an input")
+	}
+}
+
+func TestPrepareCRefusesMissingOperatorSelectionInAMixedWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("testdata/c/decimal")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "tei.workspace.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unselected, _, found := bytes.Cut(raw, []byte("implementations:"))
+	if !found {
+		t.Fatal("fixture does not select an implementation")
+	}
+	if err := os.WriteFile(path, unselected, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := workspace.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := workspaceinput.PrepareC(loaded, "sensor", 0)
+	const rule = "sales.order_line.quantity_within_limit"
+	if err == nil || !strings.Contains(err.Error(), rule) || !strings.Contains(err.Error(), "no implementation selection") {
+		t.Fatalf("prepared %d rules, got %v; want a refusal naming %s and its missing selection", len(input.Rules), err, rule)
 	}
 }
