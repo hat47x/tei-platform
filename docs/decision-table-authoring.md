@@ -217,6 +217,26 @@ tei decisions -workspace <workspace> -operator sales.final_rate -format mermaid
 
 で関係の図に、`-format markdown` で共有できる一枚のページになります。
 
+### 8.6 その読みが当てなかった決定を見る
+
+`tei view` は、読んだ行に当てる決定表だけを当てます。**当てられなかった決定は、黙って消えません。** 次のように告げます。
+
+```
+decision sales.final_rate not-applied (the input band is fed by the earlier decision
+sales.rate, and this read decides each table on its own; reading the rows cannot supply it)
+```
+
+理由は二種類あり、**次にすることが違います**。
+
+| 理由 | 意味 | 次にすること |
+| --- | --- | --- |
+| `is fed by the earlier decision ...reading the rows cannot supply it` | その入力は**先の決定の答え**。この読みは決定表ごとに独立に当てるので、行をいくら読んでも来ない | 先の決定を別に決める |
+| `do not carry the input` | その入力は**その行に無い**。別の Data を読めば来るかもしれない | その入力を読む Data を読む |
+
+`-format json` では `decisionNotApplied` に、`-format html` では「当てなかった決定」の節に出ます。**三つの形は同じことを告げます。**
+
+**「当てなかった」は「一致した」ではありません。** 答えが出ていないだけです。
+
 ## 9. 結果の読み方
 
 決定を当てると、四つのうち一つが返ります。**実際の出力**は次のとおりです。
