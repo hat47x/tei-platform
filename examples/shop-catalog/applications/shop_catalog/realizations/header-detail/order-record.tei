@@ -1,0 +1,10 @@
+header-detail-contract-query-binding {
+    application shop_catalog
+    pattern shop_catalog.order_record
+    datasource shop
+    database shop_core
+    contract shop_core.order_line
+    query find_by_order
+    input shop.order.order_id to order_id
+    covers shop.order.lines
+}

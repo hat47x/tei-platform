@@ -211,9 +211,14 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdInteger:
 		switch storage {
 		case persistence.StorageInt64:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: inserting 1.5 into an int8 column is
+			// accepted and silently stored as 2. So the column keeps an integer
+			// only when its caller writes one; when the caller writes a
+			// fraction the value changes with no error. Calling that `exact`
+			// was an over-claim, and this label is the correction.
+			return convention("an integer column refuses no fraction: a caller that writes 1.5 gets back 2 with no error (measured on PostgreSQL 17.12), so only a caller that writes a whole number keeps its value"), true
 		case persistence.StorageDecimal:
-			return convention("a decimal column keeps an integer exactly, but it also admits a fraction the integer meaning forbids; nothing at the column rejects 1.5"), true
+			return convention("a decimal column keeps an integer exactly, but it also admits a fraction the integer meaning forbids; nothing at the column rejects 1.5 (measured on PostgreSQL 17.12: 1.5 is stored as 1.500)"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("an integer is kept as its exact decimal spelling, which the number reader accepts"), true
 		case persistence.StorageJSON:
@@ -224,7 +229,13 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdDecimal:
 		switch storage {
 		case persistence.StorageDecimal:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: numeric(6,2) stores 1.2345 as 1.23
+			// with no error, while a value above the declared precision is
+			// refused with an overflow error. So a decimal column keeps the
+			// value the declaration admits, not every value the type can
+			// name: calling it `exact` was an over-claim, and this label is the
+			// correction.
+			return convention("a decimal column keeps only what its declared precision and scale admit: numeric(6,2) stores 1.2345 as 1.23 with no error, and a value above the declared precision is refused as an overflow (measured on PostgreSQL 17.12); a bare numeric keeps 1.2345 as written"), true
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a decimal is kept only as its exact spelling; the reader refuses a binary float and an exponent"), true
 		case persistence.StorageInt64:
@@ -306,7 +317,14 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 	case StdJSON:
 		switch storage {
 		case persistence.StorageJSON:
-			return exact(), true
+			// Measured on PostgreSQL 17.12: the `json` type keeps the document
+			// as written ({"b":1,"a":2} stays in that order and duplicate keys
+			// stay), but `jsonb` normalizes it ({"a": 2, "b": 1}, duplicate keys
+			// dropped). Both project to `std.json` and both are stored as the
+			// `json` storage type, so the table cannot call the pair `exact`:
+			// which physical type the provider chose decides whether the
+			// document comes back as written. This label is the correction.
+			return convention("a json column keeps the document only if the provider chose the text-preserving type: PostgreSQL's `json` returns {\"b\":1,\"a\":2} as written, but `jsonb` returns {\"a\": 2, \"b\": 1} and drops duplicate keys (measured on PostgreSQL 17.12), and the declaration does not say which one the provider will pick"), true
 		case persistence.StorageText:
 			return convention("JSON is kept as its text and is read back only as text"), true
 		case persistence.StorageVarchar:
@@ -423,8 +441,12 @@ func Correspondence() Table {
 			"std.money has no storage that carries the currency unit: decimal keeps the amount exactly and still cannot say 1000 JPY or 1000 USD, so a reader must find the unit in the declaration or in a second column",
 			"std.datetime has a storage (datetime-tz), but the rule evaluator reads no moment kind: a rule cannot be decided from a datetime column today",
 			"std.time and std.binary have no storage type of their own: time can only be spelled in text, and binary cannot be stored in this vocabulary at all; std.boolean does have one (boolean), while spelling a truth in text is a convention that is kept",
+			"a decimal column keeps only what its declared precision and scale admit: numeric(6,2) stores 1.2345 as 1.23 with no error, and a value above the declared precision is refused as an overflow (measured on PostgreSQL 17.12); std.decimal is therefore a convention on the declared width, not an exact type",
 			"a calendar day in varchar or text is read only in the form YYYY-MM-DD; another convention is refused rather than converted",
 			"varchar is bounded by the provider (Oracle's VARCHAR2(255)); a longer text is refused, not truncated, so text-to-varchar is a convention with a limit",
+			"an integer column refuses no fraction: a caller that writes 1.5 into int8 gets 2 back with no error (measured on PostgreSQL 17.12), and a decimal column stores it as 1.500; std.integer is therefore a convention on the written form, not an exact type",
+			"a json column does not return the document as written when the provider chose the normalizing type: PostgreSQL's `jsonb` reorders keys and drops duplicate keys (measured on PostgreSQL 17.12), while `json` keeps the text; since both realize the same storage type, a declaration cannot say which one it will get",
+			"a blank-padded character column is not a text storage: char(10) reads 'ab  ' back as 'ab' with length 2 because a blank-padded column strips the trailing blanks (measured on PostgreSQL 17.12), while text and varchar keep them; so char and bpchar describe std.text without naming a storage",
 		},
 		AuthorityLimits: []string{
 			"the-table-describes-meaning-and-validation-it-does-not-change-a-mapping",
@@ -581,7 +603,15 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "bigint", Storage: persistence.StorageInt64},
 	{Name: "numeric", Storage: persistence.StorageDecimal},
 	{Name: "decimal", Storage: persistence.StorageDecimal},
-	{Name: "money", Storage: persistence.StorageDecimal},
+	// PostgreSQL's `money` type is NOT `decimal`. Measured on 17.12: a money
+	// column stores 1234.5678 as 1,235 and 0.005 as 0, so it drops the fraction
+	// entirely, and its printed form includes the server's currency symbol and
+	// grouping (lc_monetary decides both). Mapping it to `decimal` made the
+	// projection call a column `std.decimal` whose decimals are gone. The column
+	// still describes an amount, and TEI has no storage type that carries a
+	// money column's own behaviour, so it describes the meaning without naming a
+	// storage.
+	{Name: "money", Describes: StdMoney},
 	// varchar and text are different storage types in the vocabulary, so they
 	// are different rows here. Conflating them made the `std.code` proposal
 	// (`varchar`) unreadable: the projection answered `std.text`.
@@ -591,8 +621,15 @@ var PhysicalTypes = []PhysicalType{
 	{Name: "nvarchar2", Storage: persistence.StorageVarchar},
 	{Name: "varchar2", Storage: persistence.StorageVarchar},
 	{Name: "text", Storage: persistence.StorageText},
-	{Name: "char", Storage: persistence.StorageText},
-	{Name: "bpchar", Storage: persistence.StorageText},
+	// `char` is NOT `text`. Measured on PostgreSQL 17.12: char(10) stores
+	// 'ab  ' and reads it back as 'ab' with length 2, because a blank-padded
+	// character column strips the trailing blanks, while text and varchar keep
+	// them (length 4). Mapping it to `text` made the projection call a column
+	// exact whose value has already lost its trailing spaces. The column still
+	// describes text, and TEI has no storage type that carries a char column's
+	// blank padding, so it describes the meaning without naming a storage.
+	{Name: "char", Describes: StdText},
+	{Name: "bpchar", Describes: StdText},
 	{Name: "string", Storage: persistence.StorageText},
 	{Name: "name", Storage: persistence.StorageText},
 	{Name: "citext", Storage: persistence.StorageText},

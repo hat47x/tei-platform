@@ -1,6 +1,6 @@
 # 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
-- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v4、`unreached`・`next`・`proposals` を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
+- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v6、`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
 - 前提: [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](OPERATION_SURFACE_DESIGN_2026-11.md)（特に §14 W3 と「追記（2026-11-07）」）、[Application Pattern v1](APPLICATION_PATTERN_V1_DESIGN.md)、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
 - 参照実装: [操作とPatternの突き合わせ](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)（W3の対応表を試した記録）
@@ -138,6 +138,32 @@ Capabilityが `effect` を宣言していない `command` は、この投影で�
 | **`unreached` を置き換えない** | `proposals` は `unreached` の要約ではなく、別の欄である。どちらも読める。`next` の無い宣言は `proposals` に現れない |
 | **数えるのは宣言だけ** | `summary.proposals` は残作業の件数（宣言の数）であり、`unreached`（宣言の状態）とは別の数である |
 
+### 3.5.3 `rank` は被覆順であり、業務の優先順位ではない
+
+`proposals` が2件以上あるとき、設計者は「どれから書くか」を読みたい。しかし、**どの作業が先に要るかは Owner の判断**（#3796）であり、投影が決められるものではない。v5はこの問いに、**判断ではなく事実**で答える。
+
+| 欄 | 内容 |
+| --- | --- |
+| `rank` | 被覆順での位置（1始まり）。`clears` が多い宣言が先、同数なら `applications` が多い方が先、それでも同数なら `kind`/`subject`/`where` で安定化する |
+| `basis` | その順位がどの数値から来たかを述べる。**`not which work matters first`** という語を必ず含む |
+
+被覆順を選んだ理由は、それが**宣言についての事実**だからである。Workspaceに何件の未解決があり、一つの宣言が何件を届かせるかは、読み取れる数値である。業務上の重要度は読み取れる数値ではなく、読めないものを順序として返すことは、判断の偽装になる。
+
+参照Workspaceでは、`persistence`（2件の宣言を2つのApplicationで届かせる）が `rank` 1、`effect`（1件）が `rank` 2になる。**アルファベット順なら `effect` が先になるため、順序が変わることは、この並びが名前順でないことの観測にもなる。**
+
+`authorityLimits` に `next-step-names-one-derivation-gap-and-does-not-choose-an-implementation` が既にあるように、`rank` も実装の選択をしない。順序は「このWorkspaceで何件届くか」の逆順であり、Ownerが業務の優先順位を付けるときの入力に過ぎない。
+### 3.5.4 順位の数えられる範囲は、順位と一緒に述べる
+
+`rank` の数は、**報告している集合の中で**の数である。`-application` で絞った報告は、フィルタが残した宣言だけを数える。同じ宣言でも、Workspace全体では2件を届かせるのが、絞った報告では1件にしかならない。
+
+v5までは `basis` が被覆の数だけを述べていたため、絞った報告の `rank: 1` が全体の1位と誤って読まれる余地があった。v6は `basis` に範囲を書く。
+
+| 報告 | `basis` の範囲の語 |
+| --- | --- |
+| Workspace全体 | `The counts cover every application in this Workspace` |
+| `-application X` で絞った報告 | `The counts cover application X only, because the report was filtered to it; the same declaration may reach more entries in other applications` |
+
+**なぜ `rank` 自体は変えないか。** 絞った報告の中での被覆順は、その報告の中では正しい。変えるべきは「順位が何を数えているか」の明示であり、順位の値ではない。Node Consumer はこの語を検査する（`cover application X only` が無い絞った報告、`cover every application` が無い全体報告を拒否する）。
 ### 3.6 状態は実行可否ではない
 
 `usable` は「`list` と `read` が導出された」以上の意味を持たない。Providerの存在、権限、効果、画面生成、同時更新の保証は別の資格である。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。

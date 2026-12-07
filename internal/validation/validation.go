@@ -125,6 +125,11 @@ func Validate(w ir.World) []Diagnostic {
 	// is a warning: the mapping wins for the DDL, and a reader must not assume
 	// the two numbers are one bound.
 	out = append(out, ValidateVarcharWidthCorrespondence(w)...)
+	// A decimal column that declares precision and scale rounds values beyond
+	// that width without an error, and the attribute states no width to compare
+	// it with. Measured on PostgreSQL 17.12: numeric(6,2) stores 1.2345 as
+	// 1.23. It is a warning for the same reason as the varchar case.
+	out = append(out, ValidateDecimalWidthRounding(w)...)
 
 	pluginCatalog := plugin.Catalog{Plugins: w.Plugins, Bundles: w.Bundles}
 	seenPluginVersions := map[string]struct{}{}
@@ -171,6 +176,25 @@ func Validate(w ir.World) []Diagnostic {
 		}
 		if err := plugin.ValidateRequirementValues(p.Requires); err != nil {
 			out = append(out, errd("INVALID_PLUGIN_REQUIREMENT", "plugin %s: %v", p.ID, err))
+		}
+		for _, capability := range p.RequiresCapabilities {
+			// The requirement is validated by the resolver: a kind this host does
+			// not model cannot be filled, and a malformed id cannot name a need.
+			// Both are declaration defects the author can fix.
+			if !capability.Kind.Valid() {
+				out = append(out, errFor(
+					subject.Subject{Kind: "plugin", ID: string(p.ID) + "@" + p.Version},
+					"INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND",
+					"plugin %s requires capability %s; valid kinds are %s",
+					p.ID, capability.Key(), validValues(plugin.CapabilityKinds)))
+			}
+			if _, err := core.ParseCanonicalID(string(capability.ID)); err != nil {
+				out = append(out, errFor(
+					subject.Subject{Kind: "plugin", ID: string(p.ID) + "@" + p.Version},
+					"INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID",
+					"plugin %s requires capability %s: %v",
+					p.ID, capability.Key(), err))
+			}
 		}
 		if err := plugin.ValidateUniqueCapabilities(p.Provides); err != nil {
 			out = append(out, errd("DUPLICATE_PLUGIN_CAPABILITY", "plugin %s: %v", p.ID, err))
@@ -584,6 +608,36 @@ func Validate(w ir.World) []Diagnostic {
 			}
 		}
 		seenIndexes := map[string]struct{}{}
+		// A Relation Storage component is a real column of this table that
+		// holds the parent key of the relation. An index key may name it, and
+		// the realization resolves it through ConstraintColumnsByAttribute.
+		//
+		// Measured at 973c8757af: the reference Workspace's detail read filters
+		// the child table by exactly that column (`where order_id = ...`), and
+		// with 276,005 rows the read scanned the whole table because the column
+		// could not be indexed: every header-detail read cost 125 ms where an
+		// index made it 1.6 ms. The author could not express the index.
+		//
+		// A source attribute that is also a mapped column, or that two
+		// components store in different columns, is not a support column here:
+		// the realization leaves it unresolved and reports it, so the validator
+		// must not accept it either.
+		supportColumns := map[core.CanonicalID]struct{}{}
+		componentColumns := map[core.CanonicalID]map[string]bool{}
+		for _, storage := range m.RelationStorage {
+			for _, component := range storage.Components {
+				if componentColumns[component.SourceAttribute] == nil {
+					componentColumns[component.SourceAttribute] = map[string]bool{}
+				}
+				componentColumns[component.SourceAttribute][component.Column] = true
+			}
+		}
+		for attribute, columns := range componentColumns {
+			if _, mapped := seenAttrs[attribute]; mapped || len(columns) != 1 {
+				continue
+			}
+			supportColumns[attribute] = struct{}{}
+		}
 		for _, idx := range m.Indexes {
 			key := strings.ToLower(idx.Name)
 			if _, dup := seenIndexes[key]; dup {
@@ -591,9 +645,13 @@ func Validate(w ir.World) []Diagnostic {
 			}
 			seenIndexes[key] = struct{}{}
 			for _, attr := range idx.Attributes {
-				if _, ok := seenAttrs[attr]; !ok {
-					out = append(out, errd("PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE", "persistence mapping %s index %s refers to unmapped attribute %s", m.ID, idx.Name, attr))
+				if _, ok := seenAttrs[attr]; ok {
+					continue
 				}
+				if _, ok := supportColumns[attr]; ok {
+					continue
+				}
+				out = append(out, errd("PERSISTENCE_INDEX_UNMAPPED_ATTRIBUTE", "persistence mapping %s index %s refers to unmapped attribute %s", m.ID, idx.Name, attr))
 			}
 		}
 	}
@@ -1384,4 +1442,9 @@ func errFor(s subject.Subject, code, format string, args ...any) Diagnostic {
 
 func warnd(code, format string, args ...any) Diagnostic {
 	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...)}
+}
+
+// warnFor is a warning that names the subject it is about.
+func warnFor(s subject.Subject, code, format string, args ...any) Diagnostic {
+	return Diagnostic{Code: code, Severity: Warning, Message: fmt.Sprintf(format, args...), Subject: &s}
 }

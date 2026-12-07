@@ -63,43 +63,67 @@ func TestStockMovementRecordAgainstRealPostgres(t *testing.T) {
 
 	// The rules below are the stock ledger's declarations, decided from the
 	// values alone. They are not read back from the database or the routine.
+	// The on hand starts at 100 (SKU-A, warehouse 1), 50 (SKU-B) and 80 (SKU-D,
+	// warehouse 2), from the fixture's seed. Each case states the on hand it
+	// expects afterwards: an incoming movement adds, an outgoing one subtracts,
+	// and a refused movement leaves it alone. The expectations follow from the
+	// rule meanings and the seed, not from a previous run.
 	cases := []struct {
-		name      string
-		movement  movement
-		version   uint64
-		want      businessState
-		wantExec  executionState
-		rowsAfter int
+		name       string
+		movement   movement
+		version    uint64
+		want       businessState
+		wantExec   executionState
+		rowsAfter  int
+		wantOnHand map[string]string
 	}{
 		{
 			name:     "a positive quantity is recorded",
 			movement: movement{MovementID: 101, WarehouseID: 1, SKU: "SKU-A", Quantity: "30", Direction: "in", MovedOn: "2026-11-01", CountedOn: "2026-11-30"},
 			version:  0, want: businessRecorded, wantExec: executionCompleted, rowsAfter: 1,
+			wantOnHand: map[string]string{"1/SKU-A": "130"},
 		},
 		{
 			name:     "a quantity of zero is refused (positive excludes zero)",
 			movement: movement{MovementID: 102, WarehouseID: 1, SKU: "SKU-B", Quantity: "0", Direction: "in", MovedOn: "2026-11-05", CountedOn: "2026-11-30"},
 			version:  1, want: businessRefused, wantExec: executionCompleted, rowsAfter: 1,
+			wantOnHand: map[string]string{"1/SKU-B": "50"},
 		},
 		{
 			name:     "a negative quantity is refused",
-			movement: movement{MovementID: 103, WarehouseID: 1, SKU: "SKU-C", Quantity: "-5", Direction: "out", MovedOn: "2026-11-10"},
+			movement: movement{MovementID: 103, WarehouseID: 1, SKU: "SKU-A", Quantity: "-5", Direction: "out", MovedOn: "2026-11-10"},
 			version:  1, want: businessRefused, wantExec: executionCompleted, rowsAfter: 1,
+			wantOnHand: map[string]string{"1/SKU-A": "130"},
 		},
 		{
 			name:     "a movement dated after its count date is refused",
 			movement: movement{MovementID: 104, WarehouseID: 1, SKU: "SKU-A", Quantity: "12", Direction: "out", MovedOn: "2026-12-01", CountedOn: "2026-11-30"},
 			version:  1, want: businessRefused, wantExec: executionCompleted, rowsAfter: 1,
+			wantOnHand: map[string]string{"1/SKU-A": "130"},
 		},
 		{
 			name:     "a movement on its count date is recorded",
 			movement: movement{MovementID: 105, WarehouseID: 1, SKU: "SKU-A", Quantity: "15", Direction: "in", MovedOn: "2026-11-30", CountedOn: "2026-11-30"},
 			version:  1, want: businessRecorded, wantExec: executionCompleted, rowsAfter: 2,
+			wantOnHand: map[string]string{"1/SKU-A": "145"},
 		},
 		{
 			name:     "a movement with no count date is recorded",
 			movement: movement{MovementID: 106, WarehouseID: 2, SKU: "SKU-D", Quantity: "5", Direction: "in", MovedOn: "2026-11-10"},
 			version:  2, want: businessRecorded, wantExec: executionCompleted, rowsAfter: 3,
+			wantOnHand: map[string]string{"2/SKU-D": "85"},
+		},
+		{
+			name:     "a withdrawal larger than the on hand is refused and the on hand stays",
+			movement: movement{MovementID: 107, WarehouseID: 1, SKU: "SKU-B", Quantity: "999", Direction: "out", MovedOn: "2026-11-12"},
+			version:  3, want: businessRefused, wantExec: executionCompleted, rowsAfter: 3,
+			wantOnHand: map[string]string{"1/SKU-B": "50"},
+		},
+		{
+			name:     "a movement for an unknown stock item is refused",
+			movement: movement{MovementID: 108, WarehouseID: 1, SKU: "SKU-Z", Quantity: "1", Direction: "in", MovedOn: "2026-11-12"},
+			version:  3, want: businessRefused, wantExec: executionCompleted, rowsAfter: 3,
+			wantOnHand: map[string]string{},
 		},
 	}
 	for _, tc := range cases {
@@ -131,6 +155,15 @@ func TestStockMovementRecordAgainstRealPostgres(t *testing.T) {
 				if quantity != tc.movement.Quantity {
 					t.Fatalf("movement %d was stored with quantity %s, want %s",
 						tc.movement.MovementID, quantity, tc.movement.Quantity)
+				}
+			}
+			// The on hand must have moved with the movement, and only with it.
+			// A refused movement must leave it exactly as it was.
+			for key, want := range tc.wantOnHand {
+				got := readOnHand(t, ctx, pool, schema, key)
+				if got != want {
+					t.Fatalf("after %s the on hand of %s is %s, want %s",
+						tc.name, key, got, want)
 				}
 			}
 		})
@@ -251,6 +284,24 @@ func readQuantity(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema 
 		t.Fatalf("cannot read movement %d: %v", id, err)
 	}
 	return strings.TrimSuffix(strings.TrimSpace(q), ".")
+}
+
+// readOnHand reads one stock item's on hand, independently of the write. The
+// key is "warehouseId/SKU".
+func readOnHand(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema, key string) string {
+	t.Helper()
+	parts := strings.SplitN(key, "/", 2)
+	if len(parts) != 2 {
+		t.Fatalf("the on-hand key %q is not warehouseId/SKU", key)
+	}
+	var onHand string
+	if err := pool.QueryRow(ctx,
+		"SELECT on_hand::text FROM "+schema+".stock_items WHERE warehouse_id=$1 AND sku=$2",
+		parts[0], parts[1],
+	).Scan(&onHand); err != nil {
+		t.Fatalf("cannot read the on hand of %s: %v", key, err)
+	}
+	return strings.TrimSuffix(strings.TrimSpace(onHand), ".")
 }
 
 func readResourceVersion(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema string) uint64 {

@@ -25,6 +25,9 @@ type webTargetServer struct {
 	protectedSessionHandler     http.Handler
 	protectedSessionOptionCount int
 	customerLookup              customerLookupRunner
+	// operationSettings serves the operation-owned settings this Target reads
+	// per operation. It is nil when the design declares none.
+	operationSettings *operationSettings
 }
 
 type applicationBound interface {
@@ -35,6 +38,12 @@ type webTargetOption func(*webTargetServer)
 
 func withCustomerLookup(runner customerLookupRunner) webTargetOption {
 	return func(s *webTargetServer) { s.customerLookup = runner }
+}
+
+// withOperationSettings attaches the operation-owned settings reader, so the
+// health answer accounts for a value that can no longer be read.
+func withOperationSettings(operation *operationSettings) webTargetOption {
+	return func(s *webTargetServer) { s.operationSettings = operation }
 }
 
 func requireApplicationMatch(kind string, runner any, want string) error {
@@ -109,6 +118,16 @@ func (s *webTargetServer) handleManifest(w http.ResponseWriter, _ *http.Request)
 
 func (s *webTargetServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	// A health answer that ignores an operation-owned value that can no longer
+	// be read tells the caller the application is healthy when its business
+	// answers would be computed from a value the design said must be current.
+	if s.operationSettings != nil {
+		if _, err := s.operationSettings.ValueForOperation(); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("operation settings unavailable\n"))
+			return
+		}
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok\n"))
 }

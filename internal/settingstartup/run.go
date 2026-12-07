@@ -33,6 +33,7 @@ import (
 	"fmt"
 
 	"tei/internal/settingsenv"
+	"tei/internal/settingsop"
 )
 
 // Result is what a generated application learned about its settings before it
@@ -70,10 +71,12 @@ type Options struct {
 	// Workspace declares no environment-owned sheet: an application with
 	// nothing to read should not be forced to build a source.
 	Source settingsenv.Source
-	// AllowSecretValues must stay false when Source reads a plain channel such
-	// as a process environment map or an unsealed file. A secret there is
-	// visible to anything that can list processes or read the file.
-	AllowSecretValues bool
+	// SecretDelivery names the channel through which Source delivers secrets.
+	// It is the vocabulary the environment's resource bindings already use, so a
+	// deployment states the channel once. The empty value means no secret may
+	// be collected; a Source built from a plain environment variable map must
+	// leave it empty, because a secret there is visible in a process listing.
+	SecretDelivery settingsenv.SecretDelivery
 }
 
 // Input is the copy of the declarations that Run reads. It does not depend on
@@ -85,6 +88,15 @@ type Input struct {
 	OperationSheets   int
 	OperationError    error // set when an operation sheet's refresh could not be read
 	EnvironmentSheets []settingsenv.Sheet
+	// OperationDeclarations carries the operation-owned sheets themselves, so a
+	// caller that reads an operator's value later does not need the Workspace
+	// loader. The count above is what the startup check reports; this list is
+	// what the runtime reader needs.
+	//
+	// It is the leaf type internal/settingsop declares, not the Workspace's own
+	// sheet, so a frozen-World build that excludes the loader can still carry
+	// the reader (#6871).
+	OperationDeclarations []settingsop.Sheet
 }
 
 // Run performs the settings check for one loaded Workspace's declarations.
@@ -117,7 +129,7 @@ func Run(in Input, options Options) (Result, error) {
 			len(sheets))
 	}
 	resolved, err := settingsenv.Resolve(sheets, options.Source, settingsenv.Options{
-		AllowSecretValues: options.AllowSecretValues,
+		SecretDelivery: options.SecretDelivery,
 	})
 	if err != nil {
 		return Result{}, err

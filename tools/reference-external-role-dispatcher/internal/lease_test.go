@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -358,5 +359,182 @@ func TestRequestPRReviewRecordsTheHeadSHA(t *testing.T) {
 	}
 	if after.PRNumber == nil || *after.PRNumber != 42 {
 		t.Fatalf("PRNumber = %v, want 42", after.PRNumber)
+	}
+}
+
+// The DSH adapter's arguments must be ones the real CLI accepts.
+//
+// Measured:
+//
+//	dsh --profile headless --json --task "x"       -> unknown option '--task'
+//	dsh --profile headless --json --model foo "x"  -> unknown option '--model'
+//	dsh --profile headless --json "x"              -> runs, emits JSON events
+//
+// The adapter built the first shape, and DSH is the harness that ships enabled in
+// config.example.json, so the default worker could not start at all.
+func TestDSHArgsMatchTheRealCLI(t *testing.T) {
+	a := NewDSHAdapter("headless", "dsh", true, time.Minute)
+	got := a.dshArgs("do the thing")
+
+	for _, arg := range got {
+		if arg == "--task" || arg == "--model" {
+			t.Fatalf("argument %q is rejected by the real CLI: %v", arg, got)
+		}
+	}
+	if len(got) < 3 || got[0] != "--profile" || got[1] != "headless" || got[2] != "--json" {
+		t.Fatalf("args do not open with --profile <name> --json: %v", got)
+	}
+	if got[len(got)-1] != "do the thing" {
+		t.Fatalf("the task is not the last positional argument: %v", got)
+	}
+	// No model flag may be invented: the profile chooses the model.
+	for _, arg := range got {
+		if arg == "--model" {
+			t.Fatal("--model is not a dsh option")
+		}
+	}
+}
+
+// The async path must build the same accepted arguments as the sync path.
+//
+// buildAsyncCommand is a second place that constructs CLI arguments. It kept
+// "--json --task" for step and "--task --model" for dsh after those were fixed
+// in stepArgs/dshArgs -- both measured as rejected by the real CLIs. This pins
+// that the async path delegates, so the accepted shape cannot diverge again.
+func TestAsyncCommandUsesTheAcceptedFlags(t *testing.T) {
+	cfg := Config{
+		Schema: Schema,
+		GitHub: GitHubConfig{Repo: "owner/repo", AllowedRepos: []string{"owner/repo"}},
+		Harness: HarnessConfig{
+			DefaultHarness: "dsh",
+			StepCode:       StepCodeConfig{CLI: "step", Plan: "p"},
+			DSH:            DSHConfig{CLI: "dsh", Profile: "headless"},
+		},
+	}
+
+	for _, harness := range []string{"step-code", "dsh"} {
+		claim := &Claim{Harness: harness, ModelID: "m", IssueNumber: 1}
+		cmd := buildAsyncCommand(cfg, claim, "do the thing")
+		if cmd == nil {
+			t.Fatalf("%s: buildAsyncCommand returned nil", harness)
+		}
+		for _, arg := range cmd.Args {
+			// --task is rejected by both CLIs. --json is the wrong spelling for
+			// step (which takes --mode json). --model is fine for step but not
+			// for dsh, whose profile chooses the model.
+			bad := arg == "--task" ||
+				(arg == "--json" && harness == "step-code") ||
+				(arg == "--model" && harness == "dsh")
+			if bad {
+				t.Fatalf("%s: argument %q is rejected by the real CLI: %v",
+					harness, arg, cmd.Args)
+			}
+		}
+		if cmd.Args[len(cmd.Args)-1] != "do the thing" {
+			t.Fatalf("%s: the task is not the last positional argument: %v",
+				harness, cmd.Args)
+		}
+	}
+}
+
+// EscalateClaim must hand an ACTIVE claim to the diagnostician in one
+// transaction, and refuse when nothing is actively claimed.
+//
+// The Release-then-Claim pair it replaced left a moment where a concurrent
+// claimer could take the issue between the two calls (flagged in #7184's
+// NOT RUN). The atomic rewrite leaves no released row to race through.
+func TestEscalateClaimRewritesAnActiveClaim(t *testing.T) {
+	store, _, cleanup := setupLeaseStore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	if _, err := store.ClaimIssue(ctx, 77, "implementer", "worker", "dsh", "", 10*time.Minute); err != nil {
+		t.Fatalf("ClaimIssue: %v", err)
+	}
+	// Seed attempt-specific metadata the way RequestPRReview would, so the
+	// handover's reset is actually exercised: with empty fields this test
+	// passes even if the reset is removed.
+	if err := store.UpdatePR(ctx, 77, 42); err != nil {
+		t.Fatalf("UpdatePR: %v", err)
+	}
+	if err := store.UpdateHeadSHA(ctx, 77, "feature-branch"); err != nil {
+		t.Fatalf("UpdateHeadSHA: %v", err)
+	}
+
+	got, err := store.EscalateClaim(ctx, 77, "implementer", "worker", "diagnostician", "doctor", "dsh", 10*time.Minute)
+	if err != nil {
+		t.Fatalf("EscalateClaim on an active claim: %v", err)
+	}
+	if got.Role != "diagnostician" || got.ModelID != "doctor" {
+		t.Fatalf("escalated claim = %s/%s, want diagnostician/doctor", got.Role, got.ModelID)
+	}
+	after, err := store.GetClaim(ctx, 77)
+	if err != nil {
+		t.Fatalf("GetClaim: %v", err)
+	}
+	if after.State != "working" {
+		t.Fatalf("state after escalation = %q, want working", after.State)
+	}
+	if after.Role != "diagnostician" {
+		t.Fatalf("stored role = %q, want diagnostician", after.Role)
+	}
+	// The failing worker's PR metadata must not survive onto the
+	// diagnostician's claim: it belongs to the attempt that failed.
+	if after.PRNumber != nil {
+		t.Fatalf("PRNumber = %d on the diagnostician's claim, want cleared", *after.PRNumber)
+	}
+	if after.HeadSHA != "" {
+		t.Fatalf("HeadSHA = %q on the diagnostician's claim, want cleared", after.HeadSHA)
+	}
+
+	// EscalateClaim refuses when nothing is actively claimed: Release the
+	// claim first, then the rewrite must fail instead of resurrecting it.
+	if err := store.Release(ctx, 77); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if _, err := store.EscalateClaim(ctx, 77, "implementer", "worker", "diagnostician", "doctor", "dsh", 10*time.Minute); !errors.Is(err, ErrNoActiveClaim) {
+		t.Fatalf("EscalateClaim without an active claim: err = %v, want ErrNoActiveClaim", err)
+	}
+}
+
+// The handover must match the FAILING worker's lease. If that lease was swept
+// and another worker already reclaimed the issue, an escalation that matches by
+// issue alone would overwrite the replacement's lease (found by codex review of
+// the atomic-handover commit). Matching role+model makes this rewrite 0 rows,
+// and the caller sees ErrNoActiveClaim instead of a stolen lease.
+func TestEscalateClaimDoesNotStealAReplacementLease(t *testing.T) {
+	store, _, cleanup := setupLeaseStore(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	// The failing worker claimed with a short TTL, its lease expired and was
+	// swept (row deleted as terminal), and a replacement (different model) then
+	// reclaimed the same issue.
+	if _, err := store.ClaimIssue(ctx, 88, "implementer", "worker", "dsh", "", time.Second); err != nil {
+		t.Fatalf("ClaimIssue original: %v", err)
+	}
+	time.Sleep(3 * time.Second)
+	if _, err := store.SweepExpired(ctx); err != nil {
+		t.Fatalf("SweepExpired: %v", err)
+	}
+	if _, err := store.ClaimIssue(ctx, 88, "implementer", "replacement", "dsh", "", 10*time.Minute); err != nil {
+		t.Fatalf("ClaimIssue replacement: %v", err)
+	}
+
+	// The stale escalation targets the ORIGINAL worker's identity.
+	_, err := store.EscalateClaim(ctx, 88, "implementer", "worker", "diagnostician", "doctor", "dsh", 10*time.Minute)
+	if !errors.Is(err, ErrNoActiveClaim) {
+		t.Fatalf("EscalateClaim against a replaced lease: err = %v, want ErrNoActiveClaim", err)
+	}
+	// The replacement's lease is intact.
+	after, err := store.GetClaim(ctx, 88)
+	if err != nil {
+		t.Fatalf("GetClaim: %v", err)
+	}
+	if after.ModelID != "replacement" {
+		t.Fatalf("the replacement's lease was overwritten: model = %q, want replacement", after.ModelID)
+	}
+	if after.State != "working" {
+		t.Fatalf("the replacement's lease state = %q, want working", after.State)
 	}
 }

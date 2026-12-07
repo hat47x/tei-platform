@@ -179,12 +179,17 @@ type ResolvedSheet struct {
 
 // Options control resolution.
 type Options struct {
-	// AllowSecretValues is true when the caller's Source delivers secrets
-	// through a channel the declaration permits (a secret manager, a mounted
-	// file the design named). A Source built from a plain environment variable
-	// map must leave it false: the design says the value is a secret, so
-	// collecting it from a plain variable would put it in a process listing.
-	AllowSecretValues bool
+	// SecretDelivery names the channel through which the caller's Source
+	// delivers secrets. It is the same vocabulary the environment's resource
+	// bindings use, so a deployment says "this secret arrives as a handle" or
+	// "as an environment variable" once, and the settings check reads that
+	// answer rather than a separate yes/no.
+	//
+	// The empty value means no secret may be collected. A Source built from a
+	// plain environment variable map must leave it empty: the design says the
+	// value is a secret, so collecting it from a plain variable would put it in
+	// a process listing.
+	SecretDelivery SecretDelivery
 	// CollectUndeclared turns a value stated for an undeclared name into a
 	// failure. It is off by default because one deployment commonly carries
 	// values for several applications.
@@ -193,6 +198,61 @@ type Options struct {
 	// sheets. Undeclared values are judged against this set, not against one
 	// sheet, so a value for another sheet is not reported twice.
 	DeclaredNames map[string]bool
+}
+
+// SecretDelivery names the channel a secret arrives through.
+//
+// The three words are the ones an environment's resource bindings already use
+// (handle, environment, file). Reusing them here means a deployment does not
+// have to state the channel twice in two vocabularies, and a reviewer can
+// check one declaration instead of two.
+type SecretDelivery string
+
+const (
+	// SecretDeliveryHandle is an opaque handle the host resolves. The value
+	// never appears in the process's own address space.
+	SecretDeliveryHandle SecretDelivery = "handle"
+	// SecretDeliveryEnvironment is a process environment variable. A value
+	// delivered this way is visible in a process listing, so a design that
+	// names a setting secret should not accept it.
+	SecretDeliveryEnvironment SecretDelivery = "environment"
+	// SecretDeliveryFile is a file the host mounts for the application.
+	SecretDeliveryFile SecretDelivery = "file"
+)
+
+// Valid reports whether d is one of the three delivery channels.
+func (d SecretDelivery) Valid() bool {
+	switch d {
+	case SecretDeliveryHandle, SecretDeliveryEnvironment, SecretDeliveryFile:
+		return true
+	}
+	return false
+}
+
+// PermitsSecret reports whether a secret may be collected through this channel.
+//
+// The environment channel is refused: a value in the process environment is
+// visible to anything that can list processes, so collecting a secret that way
+// contradicts the declaration that made it a secret. A handle and a mounted
+// file are the two channels a host can control.
+func (d SecretDelivery) PermitsSecret() bool {
+	return d == SecretDeliveryHandle || d == SecretDeliveryFile
+}
+
+// secretDeliveryDetail names the channel that refused a secret. The diagnostic
+// names the channel so a deployment can tell "no channel was declared" from
+// "the declared channel may not carry a secret".
+func secretDeliveryDetail(delivery SecretDelivery) string {
+	switch {
+	case delivery == "":
+		return "the design declares this value secret, but the deployment declared no channel for delivering secrets"
+	case delivery == SecretDeliveryEnvironment:
+		return "the design declares this value secret, but the deployment delivers secrets through the process environment, where they are visible in a process listing"
+	case !delivery.Valid():
+		return "the design declares this value secret, but the deployment declared an unknown secret delivery channel"
+	default:
+		return "the design declares this value secret, but the deployment's secret delivery channel may not carry it"
+	}
 }
 
 // Resolve reads every sheet's values from the deployment and checks the design's
@@ -245,14 +305,14 @@ func Resolve(sheets []Sheet, source Source, options Options) (Result, error) {
 				}
 				continue
 			}
-			// A secret collected from a channel the caller did not vouch for is
+			// A secret collected through a channel that may not carry one is
 			// refused rather than used. The design said the value is a secret;
-			// accepting it from a plain source would put it where the design
-			// forbids it.
-			if setting.Secret && !options.AllowSecretValues {
+			// accepting it from a channel the design forbids would put it
+			// where the design says it must not be.
+			if setting.Secret && !options.SecretDelivery.PermitsSecret() {
 				failures = append(failures, Failure{
 					Code: FailureSecretStatedNonSecretly, Sheet: sheet.Sheet, Setting: setting.Name,
-					Detail: "the design declares this value secret, but the source is not permitted to deliver secrets",
+					Detail: secretDeliveryDetail(options.SecretDelivery),
 				})
 				continue
 			}

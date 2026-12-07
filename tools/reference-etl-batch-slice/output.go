@@ -58,6 +58,13 @@ type RunRecord struct {
 	Summary   *SummaryFile `json:"summary,omitempty"`
 	OutputDir string       `json:"outputDir,omitempty"`
 
+	// Quality is the declared quality gate's answer over the read rows. It is
+	// recorded beside the counts, so "which rule refused which row" is
+	// answerable from the record and the per-rule totals are not recomputed by
+	// a reader. A run with no declared rule carries an empty list, which is
+	// "no declared rule ran", not "the data is valid".
+	Quality QualityResult `json:"quality"`
+
 	// Identity is the build identity of the process that ran the slice. It
 	// describes the executable, not the checkout.
 	Identity artifact.CLIBuildIdentity `json:"identity"`

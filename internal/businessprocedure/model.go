@@ -80,6 +80,16 @@ const (
 	ReferenceValidation ReferenceKind = "validation"
 	ReferencePattern    ReferenceKind = "application-pattern"
 	ReferenceData       ReferenceKind = "data"
+	// ReferenceRunPlan points at a declared execution plan. It is the kind that
+	// connects a business procedure to the workflow that carries its work: a
+	// procedure step can name the plan that performs it, so a reader can move
+	// from "what the business does" to "which declared execution runs it"
+	// without either side restating the other.
+	//
+	// It names a plan, not a run. A plan is a declaration that exists before
+	// anything runs; a run is a fact about one execution, and the procedure does
+	// not know which run it is talking about.
+	ReferenceRunPlan ReferenceKind = "run-plan"
 )
 
 // referenceSubjectKinds is the one table that relates a reference kind to the
@@ -90,6 +100,7 @@ var referenceSubjectKinds = map[ReferenceKind]string{
 	ReferenceValidation: "semantic-validation",
 	ReferencePattern:    "application-pattern",
 	ReferenceData:       "semantic-data",
+	ReferenceRunPlan:    "semantic-run-plan",
 }
 
 // subjectKind maps a reference kind to the Source Index subject kind that
@@ -202,6 +213,16 @@ type Step struct {
 	// Function is the existing identity this step uses. A manual step must not
 	// carry one.
 	Function *Reference `json:"function,omitempty"`
+	// RunPlan is the declared execution plan that carries this step's work.
+	// It connects the business procedure to the workflow: the procedure says
+	// what the business does, the plan says which declared execution performs
+	// it, and neither restates the other.
+	//
+	// It names a plan, not a run. The projection never turns a reference into
+	// an invocation, and a manual step may carry a plan reference the same way
+	// it may not carry a Function: a plan says what *could* perform the work,
+	// not that this step performed it.
+	RunPlan *Reference `json:"runPlan,omitempty"`
 }
 
 // Reference points at an existing declared identity. Kind and ID are both

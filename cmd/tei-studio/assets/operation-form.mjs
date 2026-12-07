@@ -297,6 +297,10 @@ export function planOperationForm(form) {
     target: valueOf(form.target),
     effect: valueOf(form.effect),
     businessKey: strings(form.businessKey),
+    // The binding names the capability that WOULD execute this operation. A
+    // screen uses it to decide whether to offer a run control; it is not an
+    // authorisation, and the Host resolves the binding again when it runs.
+    binding: valueOf(form.binding),
     scopeDerived,
     scopeAttributes: scopeDerived ? strings(updateScope.attributes) : [],
     fields,

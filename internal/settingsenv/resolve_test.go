@@ -103,7 +103,9 @@ func TestResolveAllowsMissingOptional(t *testing.T) {
 	}
 }
 
-// A secret must not be collected through a source the caller did not vouch for.
+// A secret must not be collected through a channel that may not carry one. The
+// diagnostic names the channel so a deployment can tell "no channel was
+// declared" from "the declared channel may not carry a secret".
 func TestResolveRefusesSecretFromAPlainSource(t *testing.T) {
 	sheets := []settingsenv.Sheet{
 		sheet("app.connection", secret("password", "std.text")),
@@ -112,12 +114,68 @@ func TestResolveRefusesSecretFromAPlainSource(t *testing.T) {
 	if err == nil {
 		t.Fatal("a secret from a plain source was accepted")
 	}
-	if !strings.Contains(err.Error(), "not permitted to deliver secrets") {
+	if !strings.Contains(err.Error(), "declared no channel for delivering secrets") {
 		t.Fatalf("error=%q", err)
 	}
 	// The value must not appear in the error.
 	if strings.Contains(err.Error(), "hunter2") {
 		t.Fatal("the error contains the secret value")
+	}
+}
+
+// The process environment may not carry a secret: a value there is visible in a
+// process listing, which is what the declaration forbade.
+func TestResolveRefusesSecretFromTheProcessEnvironment(t *testing.T) {
+	sheets := []settingsenv.Sheet{
+		sheet("app.connection", secret("password", "std.text")),
+	}
+	_, err := settingsenv.Resolve(sheets, settingsenv.MapSource{"password": "hunter2"},
+		settingsenv.Options{SecretDelivery: settingsenv.SecretDeliveryEnvironment})
+	if err == nil {
+		t.Fatal("a secret from the process environment was accepted")
+	}
+	if !strings.Contains(err.Error(), "visible in a process listing") {
+		t.Fatalf("error=%q, want it to name the process listing", err)
+	}
+}
+
+// Every declared channel that may not carry a secret is refused, and the
+// diagnostic says which one was declared.
+func TestResolveRefusesEveryChannelThatMayNotCarryASecret(t *testing.T) {
+	sheets := []settingsenv.Sheet{
+		sheet("app.connection", secret("password", "std.text")),
+	}
+	for _, delivery := range []settingsenv.SecretDelivery{
+		settingsenv.SecretDelivery(""),
+		settingsenv.SecretDeliveryEnvironment,
+		settingsenv.SecretDelivery("unknown-channel"),
+	} {
+		_, err := settingsenv.Resolve(sheets, settingsenv.MapSource{"password": "hunter2"},
+			settingsenv.Options{SecretDelivery: delivery})
+		if err == nil {
+			t.Fatalf("delivery %q was accepted", delivery)
+		}
+	}
+}
+
+// The two channels a host controls may carry a secret.
+func TestResolveAcceptsTheChannelsAHostControls(t *testing.T) {
+	sheets := []settingsenv.Sheet{
+		sheet("app.connection", secret("password", "std.text")),
+	}
+	for _, delivery := range []settingsenv.SecretDelivery{
+		settingsenv.SecretDeliveryHandle,
+		settingsenv.SecretDeliveryFile,
+	} {
+		result, err := settingsenv.Resolve(sheets, settingsenv.MapSource{"password": "hunter2"},
+			settingsenv.Options{SecretDelivery: delivery})
+		if err != nil {
+			t.Fatalf("delivery %q was refused: %v", delivery, err)
+		}
+		password, ok := result.Lookup("password")
+		if !ok || password.Value != "hunter2" {
+			t.Fatalf("password=%+v ok=%v", password, ok)
+		}
 	}
 }
 
@@ -128,7 +186,7 @@ func TestResolveAcceptsSecretFromAVouchedSource(t *testing.T) {
 		sheet("app.connection", secret("password", "std.text")),
 	}
 	result, err := settingsenv.Resolve(sheets, settingsenv.MapSource{"password": "hunter2"},
-		settingsenv.Options{AllowSecretValues: true})
+		settingsenv.Options{SecretDelivery: settingsenv.SecretDeliveryHandle})
 	if err != nil {
 		t.Fatalf("a secret from a vouchd source was refused: %v", err)
 	}
