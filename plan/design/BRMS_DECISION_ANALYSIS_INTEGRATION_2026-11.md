@@ -1,4 +1,4 @@
-# TEIのビジネスルール分析・決定表統合（設計候補）
+﻿# TEIのビジネスルール分析・決定表統合（設計候補）
 
 - 状態：**一般Decision Analysisは未採用の横断設計**。限定的な製品実装として、内蔵Markdown Rule Reader→型付きValidation→Go判断処理生成→通常`tei self-build`による実Binary生成・実行まで進展した。ただし正式な生成元束縛、一般Unique決定表、公開Function→実Provider、Studio Stage1→Stage2は別資格。現在の実装・優先順位は§47〜49を参照。
 - 役割：BRMSの有用な機能を、TEI既存のData Script／Validation／Derivation／Operator／Function／Graph／コード生成へ重ねる横断案。新しい製品要件、Gate、Runtime、権限、Canonical schemaを採用する文書ではない。
@@ -2471,18 +2471,69 @@ verdict says lowerable=true but the generator lowered=false
 - 五つの形しか通していない。入力種別・方針のすべての組み合わせではない。
 - 実PostgreSQL の行にこの経路を通すことは、まだ確かめていない。
 
-## 83. 順序の先の答えを、実DBから読んだ行へ渡す（2026-12-08、試験だけ）
+
+## 83. 業務専門家が読む「決定表の書き方」を一冊にする（2026-12-08、実測つき）
+
+第50〜82節は、決定表の記法・解析・推論・順序・束縛・生成を一つずつ設計してきた。**それは開発者向けの設計記録である。** 業務専門家が「どう書けばいいか」を読む資料は無かった。`docs/decision-table-authoring.md` を書いた。状態は「**書いた・例は実測した**」。
+
+### 83.1 何を書いたか
+
+記法・一致方針・条件の書き方・答えの書き方・順序と束縛・`within`・確かめ方・結果の読み方・指摘の読み方・保証することとしないこと・つまずきどころ。設計記録の 33 節を読ませる代わりに、**書く人に必要な 12 節**へ縮めた。
+
+### 83.2 例と出力は、実物の `tei` で走らせて確かめた
+
+**この節の要点はここである。** 業務向けの文書に動かない例を載せるのは、何も無いより悪い。ガイドの例はすべて実 Binary で走らせ、出力をそのまま載せた。
+
+その結果、**書いた当初の誤りを四つ見つけて直した**。
+
+| 誤り | 実測で分かったこと | 直した内容 |
+| --- | --- | --- |
+| 順序の例に穴がある | `band = 3/2` が 1 と 2 の間で未覆盖 | `0 ..< 2` と `2 ..` で数直線を覆う |
+| 「文字が数として読まれる」 | 実際は**解析が拒否**する | 実際のエラー文を載せた |
+| `within` の効き方 | 下側の穴に効く。上側の「行が止まる」は別 | 実測の表を載せた |
+| 警告の意味 | 数値だけの表は無警告、文字を読む表は必ず `UNPROVED` | 四種の指摘を説明した |
+
+### 83.3 実測で確かめた主張
+
+ガイドが読者に約束している事柄は、次のとおり実物で確かめた。
+
+| ガイドの主張 | 実測 |
+| --- | --- |
+| `0 ..< 10000` は 10000 を含まない | `matched` 行 1 / `10000` は行 2 |
+| 数値だけの覆う表は警告なし | `validate` が `ok` |
+| 四つの結果 | `matched` / `no row applies` / `more than one row applies: rows 1, 2` / `undecided` |
+| `no value` と `not read` は別 | `undecided (no value: purchase_amount)` / `undecided (not read: band)` |
+| 順序だけで `takes` が無いと答えが来ない | `undecided (not read: band)` |
+| `takes` があると答えが来る | `before: sales.rate answered 1 (row 1), fed band` |
+| `within` は下側の穴を証明する | 「0 から答えると言っているが行は 10 から始まる」 |
+| 使えない入力名は拒否される | `invalid local name "memberClass" (must match [a-z][a-z0-9_]*)` |
+| 引用符の無い文字は拒否される | `a text in quotes` を含むエラー |
+| ページに生成の可否が出る | `- 生成Go: 下げられない（…）` |
+
+### 83.4 到達性
+
+`docs/README.md` の「知りたいことから探す」に一行足した。`docs/` の入口から辿れない文書は`TestEveryDocsPageIsReachable` が拒否するため、追加だけでは通らない。
+
+### 83.5 主張しないこと
+
+- **ガイドは製品の仕様ではない。** 仕様の正本は設計記録と実装である。ガイドは読み方の入口である。
+- 例は**合成した Workspace** で走らせた。実PostgreSQL の行に対して同じ出力になることは確かめていない。
+- 四種の指摘のうち `DECISION_UNPROVED` の意味（証明できなかった）は、第50節の解析の立場を書き写したもので、すべての場合を実測したわけではない。
+- 生成Goに出せない理由は載せたが、**なぜ両方の経路があるのか**（`tei decide` では使える）は書いていない。
+- 英語の出力（`no row applies` 等）をそのまま載せている。日本語化は別の作業である。
+
+## 84. 順序の先の答えを、実DBから読んだ行へ渡す（2026-12-08、試験だけ）
 
 第69節で順序の先の答えを一枚の記録へ渡し、第70節で記録の集まりへ渡し、第78節で束縛を表に書けるようにした。**どれも記録は呼出し側が書いたもの**で、実DBから読んだ行へは届いていなかった（第69.6節・§70.5・§78.6の「実PostgreSQL の行にこの経路を通すことはまだ確かめていない」）。届けた。**状態は「試験だけ」**。
 
-### 83.1 何を足したか
+### 84.1 何を足したか
 
 - **順序付き評価の本体を、共有の `decisiontable` パッケージへ出した**（`ApplyOrderedDecision`／`ApplyOrderedDecisionToRecords`）。評価は表の集合と記録を読むだけで Workspace を読まないので、`ApplyDecisionTable` を共有へ出したとき（第76節の経緯）と同じ理由である。`internal/workspace` の名前は残り、表を共有型へ写して呼ぶ薄い入れ子になった。
 - 共有の表型に `After`（順序と、答えが入る入力 `Takes`）を足した。`AsDecisionTable` が意味として運ぶ。Source 位置は持たない（第65節の変換と同じ原則）。
 - **`validationread.Detail.ApplyOrderedDecision` を足した。** 実DBの行を記録へ写すのは既存の `ApplyDecision` と同じであり、前段の決定の入力が行のどの項目かを、**前段の入力名ごとに**呼出し側が明示する（`predecessorItems`）。Detail は意味IDだけを持ち、作者が書いた記号を持たないため、対応は推測せず引数で受ける（第52節と同じ規則）。
 - 前段の入力で明示が無いものは **not-fetched** として読む。答えを出す代わりに、後段は `undecided` で未読を名指す。
 
-### 83.2 実走
+### 84.2 実走
 
 既存の実DB決定試験と同じ経路（実SQLiteのファイル→製品のSQL Executor→実現→マッピング→`Detail`）で、二つの表を D1 の四行（allocation `1`、`0.5`、`0`、NULL）へ当てた。
 
@@ -2497,7 +2548,7 @@ verdict says lowerable=true but the generator lowered=false
 
 各行の報告は、前段の演算子・この行についての行番号と答え・答えが入った入力（`band`）・`Offered` を名指す。**読者はこの行について前段がどの行から答えたかを検算できる。**
 
-### 83.3 固定した独立Expected
+### 84.3 固定した独立Expected
 
 `internal/driver/validationread/decision_ordered_real_db_test.go`。期待値は表とseedから手で書き、実行結果を読み返していない。
 
@@ -2509,11 +2560,12 @@ verdict says lowerable=true but the generator lowered=false
 | 前段の入力が読めない行の集まり | 全行 `undecided`（allocation が not-fetched） |
 | 呼出し側の束縛が表の `takes` と競合 | 拒否 |
 
-### 83.4 主張しないこと
+### 84.4 主張しないこと
 
 - **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、まだ確かめていない。
 - `tei view` の行別表示（第65節）に順序の先の答えが載ることは、この実走では確かめていない。
 - `takes` は生成Go（第72節）には下げていない。
 - 前段の答えが業務として正しいことでも、決定を受理したことでもない。前段の答えがこの行について何であったかを、検算できる形で返すだけである。
+
 
 

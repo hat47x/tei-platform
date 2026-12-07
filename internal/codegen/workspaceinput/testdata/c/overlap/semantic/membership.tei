@@ -1,0 +1,7 @@
+namespace organization
+
+data Membership {
+	attribute startsOn type std.date
+	attribute endsOn type std.date
+	attribute person type std.text
+}
