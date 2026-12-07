@@ -157,14 +157,19 @@ func matchUtterance(index operations.DialogueIndex, phrase string) (operations.D
 
 // parseAnswers reads name=value pairs. A pair without "=" is an argument error,
 // not a slot with an empty value.
+//
+// The value is never trimmed: the caller may mean whitespace to be part of the
+// value (a text field whose leading and trailing spaces matter), and deciding
+// that belongs to the slot's binding, not to the argument adapter. Only the
+// NAME is trimmed, because a name with spaces names no slot. The whole string
+// is only tested for emptiness; it is split as the caller wrote it.
 func parseAnswers(raw string) ([][2]string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
 	var out [][2]string
 	seen := map[string]bool{}
-	for _, pair := range strings.Split(trimmed, ",") {
+	for _, pair := range strings.Split(raw, ",") {
 		name, value, ok := strings.Cut(pair, "=")
 		if !ok || strings.TrimSpace(name) == "" {
 			return nil, fmt.Errorf("-answer must be name=value pairs")
