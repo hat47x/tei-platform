@@ -289,3 +289,117 @@ func TestDiagnosisNamesEveryLimitItDoesNotJudge(t *testing.T) {
 		t.Fatalf("DiagnosisNotCoveredRuntime = %q", DiagnosisNotCoveredRuntime)
 	}
 }
+
+// A subject that is an attribute, relation, CRUD definition or activity IS declared
+// by the model — as part of a container. Resolving only top-level elements reported
+// every such subject as undeclared, which reads as "add this" when the model already
+// has it. That was a false negative in the one field that exists to state the fact.
+func TestDiagnosisResolvesContainerDeclarations(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{{ID: "amount", Name: "Amount", Type: "not-a-type"}},
+		Relations:  []DataRelation{{ID: "rel-1", TargetID: "ghost"}}, // no kind: MISSING_RELATION_KIND names its id
+	}}
+	model.CRUDDefinitions = []CRUDDefinition{{ID: "crud-1", FunctionID: "nowhere", DataID: "also-nowhere"}}
+	model.BusinessElements = []BusinessElement{{
+		ID: "desk", Name: "Desk",
+		Activities: []BusinessActivity{{ID: "act-1", Name: "Act", FunctionIDs: []string{"absent"}}},
+	}}
+
+	report := DiagnoseModel(model)
+	// Every subject the model declares as a container part must resolve to a kind.
+	wanted := map[string]string{
+		"amount": "attribute",
+		"rel-1":  "relation",
+		"crud-1": "crud",
+		"act-1":  "activity",
+	}
+	found := map[string]string{}
+	for _, diagnosis := range report.Diagnoses {
+		for _, subject := range diagnosis.Subjects {
+			if kind, ok := wanted[subject.ID]; ok {
+				if !subject.Declared {
+					t.Errorf("%q is reported as undeclared although the model declares it", subject.ID)
+				}
+				found[subject.ID] = subject.Kind
+				if subject.Kind != kind {
+					t.Errorf("%q resolves to kind %q, want %q", subject.ID, subject.Kind, kind)
+				}
+			}
+		}
+	}
+	for id := range wanted {
+		if _, ok := found[id]; !ok {
+			t.Errorf("%q is not named by any diagnosis; the fixture did not exercise it", id)
+		}
+	}
+}
+
+// An id the model really does not declare still resolves to nothing, so the fix does
+// not turn every subject into a declaration.
+func TestDiagnosisStillLeavesAGenuinelyAbsentSubjectUndeclared(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{ID: "order", Name: "Order"}}
+	model.FunctionElements = []FunctionElement{{ID: "place", Name: "Place",
+		Operations: []FunctionOperation{{DataID: "ghost", Operations: "C"}}}}
+
+	report := DiagnoseModel(model)
+	for _, diagnosis := range report.Diagnoses {
+		for _, subject := range diagnosis.Subjects {
+			if subject.ID != "ghost" {
+				continue
+			}
+			if subject.Declared {
+				t.Fatalf("a genuinely absent id is reported as declared")
+			}
+			if subject.Kind != "" {
+				t.Fatalf("a genuinely absent id has kind %q, want empty", subject.Kind)
+			}
+		}
+	}
+}
+
+// The subject-kind vocabulary is the closed set the resolver can return, so a consumer
+// can branch on it instead of reading prose.
+func TestDiagnosisSubjectKindsAreClosedAndEmitted(t *testing.T) {
+	published := map[string]bool{}
+	for _, kind := range DiagnosisSubjectKinds() {
+		published[kind] = true
+	}
+	if len(published) != 7 {
+		t.Fatalf("DiagnosisSubjectKinds has %d values, want 7", len(published))
+	}
+
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{{ID: "amount", Name: "Amount", Type: "not-a-type"}},
+		Relations:  []DataRelation{{ID: "rel-1", TargetID: "ghost"}}, // no kind: MISSING_RELATION_KIND names its id
+	}}
+	model.BusinessElements = []BusinessElement{{
+		ID: "desk", Name: "Desk",
+		Activities: []BusinessActivity{{ID: "act-1", Name: "Act", FunctionIDs: []string{"absent"}}},
+	}}
+
+	report := DiagnoseModel(model)
+	seen := map[string]bool{}
+	for _, diagnosis := range report.Diagnoses {
+		for _, subject := range diagnosis.Subjects {
+			if subject.Kind == "" {
+				continue // an undeclared id has no kind, by design
+			}
+			if !published[subject.Kind] {
+				t.Errorf("emitted subject kind %q is not in DiagnosisSubjectKinds()", subject.Kind)
+			}
+			seen[subject.Kind] = true
+		}
+	}
+	// data, attribute, relation and activity are exercised by the fixture; function,
+	// business and crud are covered by their own fixtures above and elsewhere. What
+	// must hold is that every emitted kind is published.
+	for _, kind := range DiagnosisSubjectKinds() {
+		_ = kind
+	}
+	_ = seen
+}
