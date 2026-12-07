@@ -216,9 +216,15 @@ func ownerForRelationStep(step RelationNextStep) []OwnerHandoff {
 	case RelationStepStoreRelation:
 		return []OwnerHandoff{{
 			Command:      commandObservedSchemaRead,
-			Carries:      "an accepted Relation that no Mapping stores, so the caller can confirm the physical columns before adding relation storage",
-			DoesNotCarry: "the relation storage itself",
+			Carries:      "an accepted Relation that no Mapping stores, confirmed by a fresh read whose snapshot is handed back to `tei adoption-plan -observed <snapshot>`",
+			DoesNotCarry: "the relation storage itself; this plan never writes one",
 			Followable:   true,
+			Arguments: []HandoffArgument{
+				{
+					Flag:      "-observed",
+					ValueFrom: "the fresh snapshot the catalog read writes; hand it back to adoption-plan -observed to re-place the relation",
+				},
+			},
 		}}
 	}
 	return nil

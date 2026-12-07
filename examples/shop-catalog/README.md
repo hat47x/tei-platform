@@ -93,6 +93,18 @@ go test ./cmd/tei -run '^TestShopCatalogReadsRealPostgresThroughTheProductCLI$' 
   このQueryのSQLは `CAST(:since AS timestamptz)` と書く。**CAST は省略できる
   入力を使う Query の作法の一部である。**
 
+## 商品の単票照会（shop_catalog.product_detail）
+
+客が一覧から選んだ商品を、商品コードで1つ読む照会を足した。
+
+- 掲載されている商品だけを返す。非掲載の商品は、一覧と同じく単票でも
+  見せない（客が URL を直打ちしても読めない）。
+- 受入は `cmd/tei/shop_product_detail_pg_test.go` が、Seed から手で決めた
+  商品（P-101：価格1200・在庫3・DRINK）を照合し、非掲載の P-104 と
+  知らないコード P-999 が **0行** になることを確かめる。
+- Query が読まない属性（`listed`）は、応答の fields に **not-fetched** の
+  印付きで現れる。値として無いのではなく、読んでいないことを区別する印である。
+
 ## 確かめていないこと（この例で分かること）
 
 - **「絞りなし」は入力の省略（`optional`）で表す。** Queryの入力に `optional` を書くと、

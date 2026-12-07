@@ -442,6 +442,8 @@ func main() {
 	runPlanOutputDSN := fs.String("output-dsn", "", "run-plan: PostgreSQL DSN; when set, also count each declared output's rows (reads business data, so it is opt-in)")
 	runPlanLifecyclePath := fs.String("lifecycle", "", "run-plan: command lifecycle state JSON; when set, the preflight reports what a lookup of an unresolved operation would conclude (read only)")
 	runPlanExecute := fs.Bool("execute", false, "run-plan: with -run-log and -application, run the plan through the command boundary after the preflight says it is runnable")
+	runPlanStoreDSN := fs.String("store-dsn", "", "run-plan: with -execute, PostgreSQL DSN the declared effects are applied to (reads and writes business data, so it is opt-in)")
+	runPlanStoreConfirm := fs.String("store-confirm", "", "run-plan: with -store-dsn, the name of the database the DSN points at; both must be given and must agree")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -1103,6 +1105,8 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			StoreDSN:        *runPlanStoreDSN,
+			StoreConfirm:    *runPlanStoreConfirm,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
@@ -1437,6 +1441,8 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			StoreDSN:        *runPlanStoreDSN,
+			StoreConfirm:    *runPlanStoreConfirm,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
