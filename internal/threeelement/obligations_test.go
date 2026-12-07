@@ -69,19 +69,38 @@ func TestObligationsFromADeclaredKey(t *testing.T) {
 // A Data element with no declared key obliges nothing: there is nothing to be
 // unique about, and inventing a key would be adding a constraint the model does
 // not state.
+// A Data element with no declared key states no key obligation. The earlier version
+// of this test used a model whose only element had no key, so DiscoverObligations
+// returned nothing and the loop over its output ran zero times — the test passed
+// without inspecting anything. The fixture now states obligations on one element and
+// leaves another unkeyed, so the loop has something to reject.
 func TestObligationsSkipADataElementWithNoDeclaredKey(t *testing.T) {
 	model := NewThreeElementModel("probe", "Probe")
-	model.DataElements = []DataElement{{
-		ID: "memo", Name: "Memo",
-		Attributes: []DataAttribute{{ID: "text", Name: "Text", Type: "text"}},
-	}}
+	model.DataElements = []DataElement{
+		// States key obligations.
+		{ID: "customer", Name: "Customer", CompositeKey: []string{"customerId"},
+			Attributes: []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}}},
+		// States none: no key, no relation, no operation.
+		{ID: "memo", Name: "Memo",
+			Attributes: []DataAttribute{{ID: "text", Name: "Text", Type: "text"}}},
+	}
 
 	report := DiscoverObligations(model)
+	// The loop below must have something to iterate, or it proves nothing.
+	if len(report.Obligations) == 0 {
+		t.Fatalf("the fixture states no obligation, so this test cannot show anything is skipped")
+	}
 	for _, obligation := range report.Obligations {
 		if obligation.SubjectID == "memo" {
 			t.Fatalf("a Data element with no declared key produced %q; the model states no key to check",
 				obligation.Kind)
 		}
+	}
+	// And the keyed element really is covered, so the absence above is about `memo`
+	// rather than about the walk emitting nothing at all.
+	if len(report.Obligations) != 2 {
+		t.Fatalf("%d obligation(s), want 2 (present and unique for customer)",
+			len(report.Obligations))
 	}
 }
 
