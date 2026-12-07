@@ -797,3 +797,90 @@ func TestDevCheckAnErrorIsMergeBlockingToo(t *testing.T) {
 		t.Fatalf("a model with an unresolvable declaration is not merge-blocking")
 	}
 }
+
+// A gate that cannot see a finding its own child step produced is the failure this
+// report exists to avoid. The row check names cells whose attribute the model does not
+// declare and cells whose value cannot be read as the declared type; neither was
+// reaching dev-check, so a set with a type mismatch was reported as `clean: true` and
+// the check-rows line said only "0 violated".
+func TestDevCheckCarriesTheRowCheckFindingsIntoItsReport(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "order", Name: "Order",
+		Attributes: []DataAttribute{
+			{ID: "orderId", Name: "Order ID", Type: "text", Key: true},
+			{ID: "amount", Name: "Amount", Type: "number"},
+		},
+		CompositeKey: []string{"orderId"},
+	}}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "orderId", Value: "o-1"},
+				{Attribute: "amount", Value: "not-a-number"},
+				{Attribute: "nickname", Value: "x"}, // not declared
+			}},
+		},
+	}
+
+	report, err := RunDevCheckOnRows(model, 2, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.TypeMismatches == 0 {
+		t.Fatalf("the type mismatch the row check found does not reach the report")
+	}
+	if report.UndeclaredAttributes == 0 {
+		t.Fatalf("the undeclared attribute the row check found does not reach the report")
+	}
+
+	// The check-rows step line must name them, because a reader comparing that line to
+	// the row check would otherwise see "0 violated" and conclude the set was fine.
+	var detail string
+	for _, step := range report.Steps {
+		if step.Step == DevCheckStepCheckRows {
+			detail = step.Detail
+		}
+	}
+	if detail == "" {
+		t.Fatalf("the report has no check-rows step")
+	}
+	if !containsStr(detail, "type mismatch") {
+		t.Fatalf("the check-rows line does not name the type mismatch: %q", detail)
+	}
+	if !containsStr(detail, "undeclared attribute") {
+		t.Fatalf("the check-rows line does not name the undeclared attribute: %q", detail)
+	}
+}
+
+// A set with none of these findings says nothing about them, so a clean run stays
+// readable and the counts are meaningful rather than always present.
+func TestDevCheckReportsNoRowFindingsForASoundSet(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes: []DataAttribute{
+			{ID: "customerId", Name: "Customer ID", Type: "text", Key: true},
+			{ID: "name", Name: "Name", Type: "text"},
+		},
+		CompositeKey: []string{"customerId"},
+	}}
+	dataset, err := GenerateTestData(model, 2)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	report, err := RunDevCheckOnRows(model, 2, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.TypeMismatches != 0 || report.UndeclaredAttributes != 0 {
+		t.Fatalf("a sound set reported findings: mismatches=%d undeclared=%d",
+			report.TypeMismatches, report.UndeclaredAttributes)
+	}
+	for _, step := range report.Steps {
+		if step.Step == DevCheckStepCheckRows && containsStr(step.Detail, "mismatch") {
+			t.Fatalf("a sound set's step line names a mismatch: %q", step.Detail)
+		}
+	}
+}
