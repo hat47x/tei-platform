@@ -32,6 +32,7 @@ func TestPrepareCFeedsTheGenerator(t *testing.T) {
 	}{
 		{"decimal rules", "decimal"},
 		{"date rule", "date"},
+		{"relation-unique rule", "relation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			workspaceDir := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", tc.fixture)
