@@ -543,7 +543,34 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 // plan can still name the target, and the graph analysis reports the refusal.
 ```
 
-**つまり解決が拒否されたときは宣言された選択へ退避し、計画は対象を名指せるようにしています。** **拒否そのものはグラフ分析が報告します。**
+**つまり解決が拒否されたときは宣言された選択へ退避し、計画は対象を名指せるようにしています。**
+**そして私は `multipleProviderConflicts` の実装と実走を確かめました。** **これは `internal/operations/plugin_plan.go:764` に在り、`ResolveEnvironmentScoped` を呼んで、同じ能力を2つ以上が提供する場合に計画の `conflicts[]` へ1件を積みます。**
+
+**私は `examples/first-plugin` を複製し、同じ `editor-intelligence editor.sqlglot` を提供する2つのプラグインを足して `plugin-plan -action disable` を走らせました:**
+
+```
+conflicts: 1
+   kind:     multiple-providers
+   subject:  editor-intelligence editor.sqlglot
+   ids:      ['tei.editor.intel.a', 'tei.editor.intel.b']
+   message:  capability editor-intelligence editor.sqlglot is provided by more than one plugin
+```
+
+**`ok: true` のまま計画は返り、競合は `conflicts[]` に並びます。** **つまり `plugin-plan` は曖昧を**止めずに並べる**入口です。**
+
+**同じ「2つが同じ能力を提供する」状態が、入口ごとに違う形で現れます:**
+
+| 入口 | 現れ方 |
+| --- | --- |
+| `plugin-resolve` | **拒否しない**（`ok: true` で解決が進む） |
+| `plugin-candidate-set` | **`ambiguous: true`**・`ambiguousRequirements[]` に要求のキー |
+| `plugin-plan` | **`conflicts[]` に `multiple-providers`**・`ids[]` に両方のプラグイン |
+
+**`plugin-plan` だけが両方のプラグイン ID を名指します。** **`plugin-candidate-set` は要求のキーだけを返します。** **どの入口が「どちらを選ぶか」に近い情報を出すかが、この違いです。**
+
+**そして `multipleProviderConflicts` は解決が拒否されたとき `nil` を返します**（**`if err != nil { return nil }`**）。**つまり能力の競合は、解決が成功したときにしか並べられません。**
+
+ **拒否そのものはグラフ分析が報告します。**
 
 
 
