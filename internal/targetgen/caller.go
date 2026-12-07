@@ -50,6 +50,7 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("\t\"encoding/json\"\n")
 	b.WriteString("\t\"fmt\"\n")
 	b.WriteString("\t\"math/big\"\n")
+	b.WriteString("\t\"net/http\"\n")
 	b.WriteString("\t\"os\"\n")
 	b.WriteString("\t\"sort\"\n")
 	b.WriteString(")\n\n")
@@ -57,8 +58,16 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 	b.WriteString("// map does not hold was not fetched; a null value is held as null.\n")
 	b.WriteString("type record map[string]*string\n\n")
 	b.WriteString("func main() {\n")
+	b.WriteString("\t// -serve runs the same evaluation as the command line, once per\n")
+	b.WriteString("\t// request. It is the development server: a caller posts one record and\n")
+	b.WriteString("\t// reads back the rules' answers, so a UI can talk to the generated\n")
+	b.WriteString("\t// application without rebuilding it.\n")
+	b.WriteString("\tif len(os.Args) == 2 && os.Args[1] == \"-serve\" {\n")
+	b.WriteString("\t\tserve()\n")
+	b.WriteString("\t\treturn\n")
+	b.WriteString("\t}\n")
 	b.WriteString("\tif len(os.Args) != 2 {\n")
-	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>\")\n")
+	b.WriteString("\t\tfmt.Fprintln(os.Stderr, \"usage: app <record.json>, or app -serve\")\n")
 	b.WriteString("\t\tos.Exit(2)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("\traw, err := os.ReadFile(os.Args[1])\n")
@@ -89,29 +98,71 @@ func callerSource(out goemit.Output, rules []Rule) ([]byte, error) {
 		fmt.Fprintf(&b, "\tresults[%q] = ", e.Rule.ID)
 		switch e.Kind {
 		case "positive":
-			fmt.Fprintf(&b, "readPositive(%q, row, %s)\n", e.Rule.Attribute, e.Check)
+			fmt.Fprintf(&b, "readPositive(%q, %q, row, %s)\n", e.Rule.Attribute, e.Rule.AttributeType, e.Check)
 		default:
-			fmt.Fprintf(&b, "readWithin(row, %s)\n", e.Check)
+			fmt.Fprintf(&b, "readWithin(%q, %q, %q, row, %s)\n", e.Rule.AttributeType, e.Rule.HighAttributeType, e.Rule.HighAttribute, e.Check)
 		}
 	}
 	b.WriteString("\treturn results\n")
 	b.WriteString("}\n\n")
+	b.WriteString(`// serve answers one POST /evaluate with the rules' answers for the record
+// in the body, and GET /healthz with a fixed line. The port is TEI_TARGET_ADDR
+// and defaults to 127.0.0.1:8099; a caller that binds another interface says so.
+//
+// A record that is not a JSON object is a 400, and a rule that cannot be
+// evaluated is not reported as satisfied: the same evaluate the command line
+// uses answers here.
+func serve() {
+	addr := os.Getenv("TEI_TARGET_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8099"
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "ok")
+	})
+	mux.HandleFunc("/evaluate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "use POST with one record as the JSON body", http.StatusMethodNotAllowed)
+			return
+		}
+		var row record
+		decoder := json.NewDecoder(r.Body)
+		if err := decoder.Decode(&row); err != nil {
+			http.Error(w, "record is not a JSON object: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		encoder := json.NewEncoder(w)
+		if err := encoder.Encode(evaluate(row)); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	})
+	fmt.Fprintln(os.Stderr, "serving on", addr)
+	if err := http.ListenAndServe(addr, mux); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+`)
 	b.WriteString(`// readPositive reads one attribute and evaluates the generated check.
-// A value the record does not hold, or holds as null, is undecided.
-func readPositive(attribute string, row record, check func(*big.Rat) Result) string {
-	value, state := row.number(attribute)
+// A value the record does not hold, or holds as null, is undecided; so is a
+// value the declared type cannot carry.
+func readPositive(attribute, attributeType string, row record, check func(*big.Rat) Result) string {
+	value, state := row.number(attribute, attributeType)
 	switch state {
 	case "present":
 		return string(check(value))
-	case "null":
-		return string(Undecided)
 	default:
 		return string(Undecided)
 	}
 }
 
-// number returns the value of attribute and how the record holds it.
-func (r record) number(attribute string) (*big.Rat, string) {
+// number returns the value of attribute and how the record holds it. The
+// declared type decides which parser reads the value, so a value the type
+// cannot carry is not read as another number.
+func (r record) number(attribute, attributeType string) (*big.Rat, string) {
 	cell, ok := r[attribute]
 	if !ok {
 		return nil, "not-fetched"
@@ -119,7 +170,20 @@ func (r record) number(attribute string) (*big.Rat, string) {
 	if cell == nil {
 		return nil, "null"
 	}
-	value, err := ParseDecimal(*cell)
+`)
+	// The integer parser is part of the emitted package only when a rule
+	// reads an integer, so the caller names it only then.
+	if hasInteger(entries) {
+		b.WriteString(`	if attributeType == "std.integer" {
+		value, err := ParseInteger(*cell)
+		if err != nil {
+			return nil, "not-fetched"
+		}
+		return value, "present"
+	}
+`)
+	}
+	b.WriteString(`	value, err := ParseDecimal(*cell)
 	if err != nil {
 		return nil, "not-fetched"
 	}
@@ -132,10 +196,15 @@ func (r record) number(attribute string) (*big.Rat, string) {
 	if hasWithin(entries) {
 		b.WriteString(`
 // readWithin reads the attributes a generated within check binds and evaluates
-// it with a known Read Attempt.
-func readWithin(row record, check func(func(string) (WithinReading, error)) (Result, string, error)) string {
+// it with a known Read Attempt. The value and its upper bound may have
+// different declared types, so each is read with its own parser.
+func readWithin(valueType, highType, highAttribute string, row record, check func(func(string) (WithinReading, error)) (Result, string, error)) string {
 	read := func(attribute string) (WithinReading, error) {
-		value, state := row.number(attribute)
+		typ := valueType
+		if attribute == highAttribute {
+			typ = highType
+		}
+		value, state := row.number(attribute, typ)
 		return WithinReading{State: state, Value: value, Attempt: "application", AttemptKnown: true}, nil
 	}
 	result, _, err := check(read)
@@ -156,6 +225,18 @@ func readWithin(row record, check func(func(string) (WithinReading, error)) (Res
 func hasWithin(entries []callerEntry) bool {
 	for _, entry := range entries {
 		if entry.Kind != "positive" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasInteger reports whether the application reads an integer. The integer
+// parser is part of the emitted package only then, so the caller names it
+// only then.
+func hasInteger(entries []callerEntry) bool {
+	for _, entry := range entries {
+		if entry.Rule.AttributeType == "std.integer" {
 			return true
 		}
 	}

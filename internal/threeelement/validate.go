@@ -26,6 +26,11 @@ const (
 	// the two sides agree: result.status is `conflicted` when they do not, and a
 	// conflicted identity is left out rather than resolved.
 	OKScopeMergeProposedOnly = "merge-proposed-only"
+	// OKScopeReviewResolvedOnly: ok says a proposal with the unanimously reviewed
+	// identities applied was built. It does not say every conflict was settled:
+	// result.unresolved names the identities that stayed open, and the result is
+	// a proposal, not an acceptance.
+	OKScopeReviewResolvedOnly = "review-resolved-only"
 )
 
 // The closed set of crudConflictStatus values. The status answers "does a declared
@@ -53,7 +58,7 @@ func CRUDConflictStatuses() []string {
 }
 
 var (
-	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly, OKScopeMergeProposedOnly}
+	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly, OKScopeMergeProposedOnly, OKScopeReviewResolvedOnly}
 	okScopes    = sliceToSet(okScopeList)
 )
 

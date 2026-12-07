@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"tei/internal/core"
 	"tei/internal/database/persistence"
 	"tei/internal/failure"
@@ -451,6 +453,74 @@ type rowScanner interface {
 
 // ReadSnapshot reads the current stored values of the requested entities through
 // the pool, so a before-hook of a save sees the stored state and not a value the
+// CheckImmutableChange refuses an update that changes a column whose semantic
+// attribute is declared immutable.
+//
+// The comparison is against the stored row, read before the save unit is
+// applied. That is what makes the refusal business-meaningful: it answers "does
+// this value differ from what the table holds", not "does it differ from what an
+// earlier caller remembered".
+//
+// A column the patch does not address is not compared. A row that is not stored
+// yet has nothing to change, and a value the table holds as NULL is not a
+// declared value, so neither is refused — the reference executor treats
+// "not carried" the same way.
+func (s *PostgresStore) CheckImmutableChange(change EntityChange) error {
+	if change.Kind != ChangeKindUpdate || len(change.Fields) == 0 {
+		return nil
+	}
+	immutable := s.immutableAttributes(change.Data)
+	if len(immutable) == 0 {
+		return nil
+	}
+	if _, err := s.mappingFor(change.Data); err != nil {
+		return nil // a mapping that does not exist is reported by the save itself
+	}
+	snapshot, err := s.ReadSnapshot([]EntityKey{{Data: change.Data, Key: change.Key}})
+	if err != nil {
+		return err
+	}
+	stored, ok := snapshot[EntityKey{Data: change.Data, Key: change.Key}]
+	if !ok {
+		return nil
+	}
+	for attribute := range immutable {
+		patch, named := change.Fields[string(attribute)]
+		if !named || patch.Unchanged || patch.Delete || patch.SetNull || patch.Value == nil {
+			continue
+		}
+		// The snapshot is keyed by attribute, not by column: the store projects
+		// one value per mapped attribute.
+		old, held := stored[string(attribute)]
+		if !held || old == nil {
+			continue
+		}
+		if *old != *patch.Value {
+			return &UnchangedField{Data: change.Data, Field: attribute, Key: change.Key}
+		}
+	}
+	return nil
+}
+
+// immutableAttributes collects the attributes of one Data that the meaning
+// declares immutable.
+func (s *PostgresStore) immutableAttributes(data core.CanonicalID) map[core.CanonicalID]bool {
+	out := map[core.CanonicalID]bool{}
+	for _, namespace := range s.world.Semantics() {
+		for _, d := range namespace.Data {
+			if d.ID != data {
+				continue
+			}
+			for _, attribute := range d.Attributes {
+				if attribute.Immutable {
+					out[attribute.ID] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
 // unit is about to write.
 func (s *PostgresStore) ReadSnapshot(keys []EntityKey) (StoreSnapshot, error) {
 	return s.readSnapshot(keys, func(query string, args []any) rowScanner {
@@ -1094,6 +1164,87 @@ func (s *PostgresStore) expectedStateConflict(ctx context.Context, tx *sql.Tx, c
 	return conflict
 }
 
+// CandidateKeyConflict refuses a create whose fully-named candidate key already
+// appears on a different stored row.
+//
+// The reference executor refuses this. A route that skipped it would accept a
+// different set of business changes for the same accepted Application, which
+// the parity principle forbids
+// (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+//
+// A semantic candidate key is not a physical unique constraint: `desired-schema`
+// derives constraints only from the persistence Mapping, so the declared
+// candidate key never reaches the database. The check therefore reads the table
+// itself. A candidate key that is not fully named says nothing about uniqueness
+// and is skipped.
+func (s *PostgresStore) CandidateKeyConflict(data core.CanonicalID, key string, values map[core.CanonicalID]*string, candidates [][]core.CanonicalID) error {
+	if len(candidates) == 0 || s.db == nil {
+		return nil
+	}
+	entry, err := s.mappingFor(data)
+	if err != nil {
+		return nil // a mapping that does not exist is reported by the save itself
+	}
+	table, err := quotePostgresTable(entry.Mapping.Table)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range candidates {
+		if len(candidate) == 0 {
+			continue
+		}
+		conditions := make([]string, 0, len(candidate))
+		args := make([]any, 0, len(candidate))
+		complete := true
+		for _, attribute := range candidate {
+			value, named := values[attribute]
+			if !named || value == nil {
+				complete = false
+				break
+			}
+			column, found := columnForAttribute(entry.Mapping, attribute)
+			if !found {
+				complete = false
+				break
+			}
+			quoted, err := quotePostgresIdentifier(column.Column)
+			if err != nil {
+				return err
+			}
+			args = append(args, *value)
+			conditions = append(conditions, fmt.Sprintf("%s = $%d", quoted, len(args)))
+		}
+		if !complete {
+			continue
+		}
+		// The row being changed must not match itself. Every write this store
+		// applies names the row by its key, so the key condition identifies it.
+		exclude, excludeArgs, err := s.keyConditionFromKey(data, key, len(args)+1)
+		if err != nil {
+			return err
+		}
+		query := "select 1 from " + table + " where " + strings.Join(conditions, " and ") +
+			" and not (" + exclude + ") limit 1"
+		var probe int
+		err = s.db.QueryRow(query, append(args, excludeArgs...)...).Scan(&probe)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return &SaveError{Code: "SAVE_PG_READ_FAILED", Message: err.Error(), Cause: err}
+		}
+		return &SaveError{
+			Code: "SAVE_APPLY_FAILED",
+			Cause: &ReferenceFailure{
+				Code:    ReferenceCandidateKeyDuplicated,
+				Message: fmt.Sprintf("%s candidate key is already stored", data),
+			},
+			Message: fmt.Sprintf("%s candidate key is already stored", data),
+		}
+	}
+	return nil
+}
+
 func (s *PostgresStore) deleteChange(ctx context.Context, tx *sql.Tx, entry PostgresStoreMapping, change EntityChange) error {
 	table, err := quotePostgresTable(entry.Mapping.Table)
 	if err != nil {
@@ -1137,9 +1288,16 @@ func (s *PostgresStore) keyConditionFromKey(data core.CanonicalID, key string, f
 // A unique violation is the business refusal a caller can act on; every other
 // refusal (NOT NULL, check, foreign key, connection) is a technical failure of the
 // write and stays one.
+//
+// The unique violation is recognised by its SQLSTATE (23505), not by the wording
+// of the message. The server localises the message, so matching an English
+// phrase classified a Japanese-language server's duplicate-key refusal as a
+// technical failure: measured on PostgreSQL 17 with lc_messages=ja_JP.utf8,
+// a duplicate key returned SAVE_PG_WRITE_FAILED instead of RECORD_EXISTS. The
+// message text is still accepted as a fallback for drivers that surface no
+// SQLSTATE.
 func classifyPostgresWriteError(err error, change EntityChange) error {
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "unique constraint") || strings.Contains(message, "duplicate key") {
+	if isPostgresUniqueViolation(err) {
 		return &SaveError{
 			Code:    "SAVE_APPLY_FAILED",
 			Cause:   &ReferenceFailure{Code: ReferenceRecordExists, Message: fmt.Sprintf("%s %s already exists", change.Data, change.Key)},
@@ -1147,4 +1305,21 @@ func classifyPostgresWriteError(err error, change EntityChange) error {
 		}
 	}
 	return &SaveError{Code: "SAVE_PG_WRITE_FAILED", Message: err.Error(), Cause: err}
+}
+
+// isPostgresUniqueViolation reports whether err is SQLSTATE 23505.
+//
+// A message fallback keeps the previous behaviour for errors that carry no
+// SQLSTATE, so a caller does not lose the classification when the driver wraps
+// the error without the code.
+func isPostgresUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "unique constraint") ||
+		strings.Contains(message, "duplicate key") ||
+		strings.Contains(message, "重複したキー値") ||
+		strings.Contains(message, "一意性制約")
 }

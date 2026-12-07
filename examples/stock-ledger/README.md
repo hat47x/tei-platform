@@ -65,6 +65,45 @@ rule stock.stock_item.on_hand_non_negative:
  "notAsked":{"stock.stock_item.on_hand_non_negative":"...not an item of stock.movement..."}}
 ```
 
+## 現在高は入出庫と一緒に動く
+
+在庫の現在高 `on_hand` は、入出庫の記録と**同じ取引の中**で更新される、と宣言している。
+
+```tei
+capability stock.movement.record {
+    input movement stock.movement
+    outcome recorded stock.movement
+    outcome refused stock.movement
+    effect create stock.movement
+}
+
+capability stock.stock_item.apply_movement {
+    input movement stock.movement
+    outcome applied stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.movement.records_on_hand {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.apply_movement
+    on-failure reject
+}
+```
+
+**的能力が二つある理由。** 一つの能力が持てる effect は一つ（`effect create stock.movement` だけ）なので、「記録する」と「現在高を動かす」は一つの能力の二つの effect としては書けない。二つ目は能力として宣言し、effect-rule が「記録が成立したときに、どの能力を介して」を宣言する。
+
+**`stage in-transaction` は読み方である。** 効果-commit 境界の `RunEffect` は `after-commit` と `compensation` だけを扱い、`in-transaction` は拒否する（`which the transaction already covers`）。つまりこの規則は、**能力自身の実装が同じ取引の中で行う**ことを宣言するもので、製品が後から適用するものではない。宣言は次の2つの投影で読める。
+
+- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
+- `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
+
+**実PostgreSQLで確かめた書込み**は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) にある。記録と現在高の更新は同じトランザクションで行われ、片方だけが残ることはない。引出が在庫を超えるときと、在庫にないSKUの入出庫のときは**記録も現在高も残らない**（拒否が全体を取り消す）。
+
+**していないこと。** 現在の実装は原子的な更新である。記録の後で別取引で現在高を動かす派生と、記録は成功したが現在高の更新に失敗したときの補償（取り消し記録）は実装していない。
+
 ## 物理
 
 同じ `stock_core` データベースに4表を持つ。
@@ -128,6 +167,8 @@ DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `
 - ~~**一覧（browse Pattern）の実DB読み取り**~~ **解消。** `tei view -environment` が browse Pattern も読むようになった（PR #6817）。`stock_ledger.warehouse_movements_list` がその実例である。一覧の被覆は常に `partial` で、関係全体の規則は尋ねない。
 - **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
 - **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
+- **棚卸（stock_count）の記録と訂正**: 宣言だけがあって使われていなかった。棚卸を記録する能力（`stock.stock_count.record`）と、現在高を訂正する能力（`stock.stock_item.adjust_to_count`）、両者をつなぐ effect rule（`stock.stock_count.adjusts_on_hand`、`in-transaction`・`on-failure reject`）を足した。実PostgreSQLで確かめた書込みは [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「棚卸（stock count）も同じ形で書ける」にある。**訂正は同じ取引の中で行われる**: 棚卸を記録すれば現在高は実地に揃い、拒否されれば記録も現在高も残らない。実測では、数量97の棚卸で現在高が 100→97、数量0の棚卸で 97→0 に動くことを、独立した読み取りで確かめた。
+- **引当（reserved）は意図的に動かさない。** 引当は受注や出荷指示のような上位の業務が「この数量を確保する」と決めることであり、在庫台帳はその結果を記録する側である。引当を動かす能力を在庫台帳に置くと、上位の業務との契約を在庫台帳が持ち始める。また、`on_hand` は入出庫の記録から動くが、`reserved` を動かす記録はまだ宣言されていない。能力を足すなら、引当を確保・解放する業務能力（受注の側）と、その結果として在庫行を更新する能力の二つが必要になり、在庫台帳単独では完結しない。したがって `reserved` は「読めるが、動かす能力はない」という状態のまま残し、ここでその理由を記録する。
 
 ## この例を作る中で直した製品側の不足（PR #6817）
 

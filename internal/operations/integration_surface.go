@@ -81,12 +81,7 @@ type IntegrationDelivery struct {
 	Reason          string `json:"reason"`
 }
 
-// IntegrationGap is one thing the projection could not express.
-type IntegrationGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type IntegrationGap = ProjectionGap
 
 // IntegrationDeclarations counts the declarations this projection read.
 type IntegrationDeclarations struct {
@@ -124,6 +119,7 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 	}
 
 	capabilities := semanticCapabilityIndex(world)
+	declaredData := semanticDataIndex(world)
 	appCapabilities := capabilities
 	if applicationFilter != "" {
 		appCapabilities = capabilitiesOfApplication(world, core.CanonicalID(applicationFilter))
@@ -144,6 +140,17 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				Reason:  "unknown-trigger",
 				Detail:  "the rule names capability " + string(rule.OnCapability) + ", which the World does not declare",
 			})
+			// The effect target is checked here too. A rule nobody can attach
+			// still names Data, and a target that does not exist is a defect in
+			// the declaration that fixing the trigger would not remove. Listing
+			// only the trigger would hide it.
+			if _, ok := declaredData[rule.EffectData]; !ok {
+				out.UnattributedRules = append(out.UnattributedRules, IntegrationGap{
+					Subject: string(rule.ID),
+					Reason:  "unknown-effect-data",
+					Detail:  "the rule declares an effect on " + string(rule.EffectData) + ", which the World does not declare as Data",
+				})
+			}
 			continue
 		}
 		connection := IntegrationConnection{
@@ -178,6 +185,17 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				Subject: string(rule.ID),
 				Reason:  "no-via-capability",
 				Detail:  "the rule declares no capability to carry the effect, so nothing is declared to perform it",
+			})
+		}
+		// The effect's Data is resolved the same way the trigger and the
+		// via-capability are. A rule naming Data nobody declares would
+		// otherwise project as a clean connection, which is the silent pass the
+		// other checks exist to prevent.
+		if _, ok := declaredData[rule.EffectData]; !ok {
+			connection.Unresolved = append(connection.Unresolved, IntegrationGap{
+				Subject: string(rule.ID),
+				Reason:  "unknown-effect-data",
+				Detail:  "the rule declares an effect on " + string(rule.EffectData) + ", which the World does not declare as Data",
 			})
 		}
 		out.Connections = append(out.Connections, connection)

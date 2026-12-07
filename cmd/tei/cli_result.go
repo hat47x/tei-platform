@@ -75,6 +75,26 @@ const (
 	resultCodeUnknownEnvironment  = "UNKNOWN_ENVIRONMENT"
 	resultCodeInvalidPluginLock   = "INVALID_PLUGIN_LOCK"
 	resultCodeKnowledgeFailed     = "KNOWLEDGE_BUILD_FAILED"
+	// resultCodeTargetBuildFailed is for a generation whose build did not
+	// finish. It is not resultCodeWorkspaceLoadFailed: the workspace was
+	// read, and the failure is in the build of what was lowered.
+	resultCodeTargetBuildFailed = "TARGET_BUILD_FAILED"
+	// resultCodeTargetPublishFailed is for a generation that was lowered but
+	// could not be written, for instance because the published files were
+	// changed after they were written.
+	resultCodeTargetPublishFailed = "TARGET_PUBLISH_FAILED"
+	// resultCodeMigrationScopeRefused is for a plan this command will not
+	// apply: the database it names is not the one the caller confirmed, its
+	// provider is not PostgreSQL, or it drops something without the caller
+	// saying so. Nothing was run.
+	resultCodeMigrationScopeRefused = "MIGRATION_SCOPE_REFUSED"
+	// resultCodeMigrationPreconditionFailed is for a plan whose precondition
+	// no longer holds: the schema observed at the apply boundary no longer
+	// renders the planned statements. Nothing was run.
+	resultCodeMigrationPreconditionFailed = "MIGRATION_PRECONDITION_FAILED"
+	// resultCodeMigrationApplyFailed is for a plan whose statements started
+	// to run and did not finish. Part of the plan may have been applied.
+	resultCodeMigrationApplyFailed = "MIGRATION_APPLY_FAILED"
 )
 
 const (
@@ -104,6 +124,15 @@ const (
 	resultModeAdoptionProgress  = "progress"
 	resultModeAdoptionActions   = "next-actions"
 	resultModeAdoptionOverview  = "overview"
+	// resultModeAdoptionEvidence names the report that attaches the external
+	// structural candidates an analyzer produced. It is separate from the
+	// coverage aspects because the evidence lives outside the database and
+	// changes no coverage state.
+	resultModeAdoptionEvidence = "external-evidence"
+	// resultModeAdoptionModel names the report that states the candidate model
+	// the projection derives for each observed table, from the same snapshot
+	// the plan reads.
+	resultModeAdoptionModel = "model-candidate"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
@@ -119,13 +148,14 @@ func isResultEnvelopeCommand(command string) bool {
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
 		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
 		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
-		"plugin-package-materialize", "plugin-version-compatibility",
+		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
+		"plugin-candidate-set",
 		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
 		"rea-evidence", "recipes", "adoption-plan", "graph",
-		"settings-sheets", "messages":
+		"settings-sheets", "messages", "target", "migration-apply":
 		return true
 	}
 	return false
@@ -354,7 +384,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 					resolved, resolveErr = catalog.ResolveEnvironmentWithLock(env, lock)
 				}
 			} else {
-				resolved, resolveErr = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare. A requirement declared by an
+				// unselected plugin is not this environment's dependency.
+				resolved, resolveErr = catalog.ResolveEnvironmentScoped(env)
 			}
 			if resolveErr != nil {
 				// Same rule as plugin-runtime-plan: an unusable lock is an input
@@ -407,7 +440,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			}
 			return emitResult(out, resultEnvelopeWithWorkspace(command, mode, lock, identity), 0)
 		}
-		lock, err := plugin.BuildLock(catalog, environments)
+		// The scoped path records what EACH environment resolved: a capability
+		// requirement declared by a plugin an environment does not select never
+		// enters that environment's lock.
+		lock, err := catalog.BuildLockScoped(environments)
 		if err != nil {
 			return emitResult(out, resultFailure(command, resultCodePluginLockFailed, err), 2)
 		}
@@ -430,7 +466,9 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 				r, err = catalog.ResolveEnvironmentWithLock(env, lock)
 			} else {
-				r, err = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare.
+				r, err = catalog.ResolveEnvironmentScoped(env)
 			}
 			if err != nil {
 				if plugin.IsInvalidLock(err) {

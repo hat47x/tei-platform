@@ -2,7 +2,7 @@ import {Call} from "/wails/runtime.js";
 import {createReadOnlyClient} from "./client.mjs";
 import {createPreviewScope} from "./preview-scope.mjs";
 import {summarizeView} from "./view-format.mjs";
-import {describeField, OPERATION_CALLS, planApplicationScreen, planOperationForm, planOperationSurface} from "./operation-form.mjs";
+import {describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "./operation-form.mjs";
 
 const api = createReadOnlyClient((name, ...args) => Call.ByName(name, ...args));
 const workspace = document.querySelector("#workspace");
@@ -344,6 +344,126 @@ function renderOperationForm(plan, output = operationsOutput) {
   const limits = document.createElement("ul");
   for (const limit of plan.limits) text(limits, "li", limit);
   output.appendChild(limits);
+
+  // Execution controls exist only for a write operation that DECLARES a binding.
+  // A read has no binding, and an unbound write has none either; offering a run
+  // control for either would present an action the Host refuses.
+  if (WRITE_KINDS.includes(plan.kind) && plan.binding) {
+    renderExecutionControls(output, plan);
+  }
+}
+
+// renderExecutionControls draws the inputs a derived write needs and the button
+// that runs it.
+//
+// The inputs are keyed by the model's attribute identity, not by the short
+// display name, because that is the identity the binding reads. A field the
+// contract made read-only is not offered: the Host reads the operation's
+// declared inputs only.
+function renderExecutionControls(output, plan) {
+  text(output, "h3", "実行");
+  const form = document.createElement("form");
+  form.setAttribute("aria-label", "実行入力");
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    runDerivedOperation(output, plan, form);
+  });
+
+  const inputs = [];
+  for (const field of plan.editFields) {
+    if (!field.attribute) continue; // a synthetic input has no model identity
+    const label = document.createElement("label");
+    text(label, "span", field.label || field.name);
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = field.attribute;
+    input.setAttribute("data-attribute", field.attribute);
+    if (field.required) input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+  // The business key identifies the row a write changes. It is not part of the
+  // update scope (a key names a row; the scope names what may change), so it is
+  // not an editable field - yet without it the Host cannot build a WHERE clause
+  // and the write is refused with a technical failure. Offering it read here is
+  // what makes the run control usable for an update; for a create the key is
+  // usually among the editable fields already, so dedupe by attribute identity.
+  const offered = new Set(plan.editFields.filter((f) => f.attribute).map((f) => f.attribute));
+  for (const name of plan.businessKey) {
+    const field = (plan.fields || []).find((f) => f.name === name && f.attribute);
+    if (!field || offered.has(field.attribute)) continue;
+    offered.add(field.attribute);
+    const label = document.createElement("label");
+    text(label, "span", (field.label || field.name) + "（業務キー）");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = field.attribute;
+    input.setAttribute("data-attribute", field.attribute);
+    input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    inputs.push(input);
+  }
+
+  const button = document.createElement("button");
+  button.type = "submit";
+  button.textContent = "実行";
+  button.setAttribute("data-execute-operation", plan.operation);
+  form.appendChild(button);
+
+  const result = document.createElement("p");
+  result.setAttribute("data-execute-result", plan.operation);
+  form.appendChild(result);
+
+  output.appendChild(form);
+  output.appendChild(result);
+}
+
+// runDerivedOperation sends the entered values to the Host and shows what came
+// back.
+//
+// A business refusal (duplicate, stale expected state) is an ANSWER, not a
+// failure: the operation ran and the contract said no. The panel keeps that
+// distinction, because a reader who saw "duplicate" must not retry the write.
+async function runDerivedOperation(output, plan, form) {
+  const inputs = {};
+  for (const input of form.querySelectorAll("input[data-attribute]")) {
+    inputs[input.getAttribute("data-attribute")] = input.value;
+  }
+  const result = output.querySelector('[data-execute-result="' + plan.operation + '"]');
+  const button = form.querySelector('[data-execute-operation="' + plan.operation + '"]');
+  if (button) button.disabled = true;
+  if (result) result.textContent = "実行中…";
+
+  const response = await callOperation(
+    OPERATION_CALLS.execute,
+    selectedID(),
+    applicationInput.value.trim(),
+    plan.operation,
+    inputs,
+  );
+  if (button) button.disabled = false;
+
+  const planned = planDerivedRun(response);
+  if (!planned.ok) {
+    if (result) result.textContent = "実行結果の形式が不正です: " + planned.problems.join(", ");
+    return;
+  }
+  const ran = planned.ran;
+  if (!ran) {
+    if (result) result.textContent = "実行結果がありません";
+    return;
+  }
+  if (!ran.completed) {
+    // The operation did not run, or ran and could not be attributed. The Host
+    // says whether the effect is unknown, and that changes what a reader may do
+    // next: an unknown effect must be looked up, not resent.
+    const unknown = ran.effectUnknown ? "（効果は不明：再送せず照会してください）" : "";
+    if (result) result.textContent = "実行できず: " + ran.code + " / " + ran.message + unknown;
+    return;
+  }
+  if (result) result.textContent = "結果: " + ran.outcome + "（binding: " + ran.binding + "）";
 }
 function renderApplicationScreen(plan) {
   operationsOutput.replaceChildren();

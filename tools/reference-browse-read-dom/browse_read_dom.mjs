@@ -74,9 +74,16 @@ try {
     // remaining cells. Read them from the DOM, not from the Go struct.
     const rows = Array.from(document.querySelectorAll("tbody tr")).map((tr) => {
       const cells = Array.from(tr.querySelectorAll("td"));
+      // The answer columns carry a class; the columns the Query selected do
+      // not. A row is the key, then the Query's values, then the answers. The
+      // number of value columns comes from the header row, which is also the
+      // order a reader reads them in.
+      const answerCells = Array.from(tr.querySelectorAll("td[class^='answer-']"));
+      const valueCount = cells.length - answerCells.length;
       return {
         key: cells.length > 0 ? cells[0].textContent.trim() : "",
-        answers: cells.slice(1).map((td) => {
+        values: cells.slice(1, 1 + valueCount - 1).map((td) => td.textContent.trim()),
+        answers: answerCells.map((td) => {
           const reason = td.querySelector(".reason");
           const answer = reason ? td.textContent.replace(reason.textContent, "").trim() : td.textContent.trim();
           return answer;

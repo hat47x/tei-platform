@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"tei/internal/core"
+	"tei/internal/failure"
 	"tei/internal/semantic"
 )
 
@@ -708,6 +709,20 @@ type UnchangedField struct {
 func (e *UnchangedField) Error() string {
 	return fmt.Sprintf("saveunit: immutable field changed for %s key=%s field=%s", e.Data, e.Key, e.Field)
 }
+
+// A change of an immutable field is a business rejection: the requested change
+// does not hold against the stored state, and sending it again answers the same
+// way. It carries no effect, because the change was not applied.
+func (e *UnchangedField) FailureCode() string { return "IMMUTABLE_FIELD_CHANGED" }
+func (e *UnchangedField) FailureMessage() string {
+	return fmt.Sprintf("immutable attribute %s cannot change", e.Field)
+}
+func (e *UnchangedField) FailureCause() error            { return nil }
+func (e *UnchangedField) Kind() failure.Kind             { return failure.BusinessRejection }
+func (e *UnchangedField) Retryable() failure.RetryPolicy { return failure.NotRetryable }
+func (e *UnchangedField) HasEffectUnknown() bool         { return false }
+
+var _ failure.Failure = (*UnchangedField)(nil)
 
 // EmptySetReplacement records replacement of a populated relation with an empty
 // set, when the relation did not declare an empty policy that allows it.

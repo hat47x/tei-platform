@@ -36,6 +36,8 @@ const usage = `usage:
   reference-shared-acceptance attach-rmt-transcription -candidate FILE -rmt-transcription FILE [-out FILE]
   reference-shared-acceptance revision -workspace DIR
   reference-shared-acceptance decisions -workspace DIR [-out FILE] [-witness-allowed-signers FILE -witness-verify-time TIME] [-witness-revocation FILE]
+  reference-shared-acceptance proposals -workspace DIR [-out FILE]
+  reference-shared-acceptance record-proposal -workspace DIR -merge-proposal FILE [-proposal-claim proposed|accepted-claimed] [-proposal-actor NAME] [-proposal-note TEXT] [-out FILE]
   reference-shared-acceptance witness-decision -workspace DIR -decision RECORD -workspace-identity TOKEN -key KEYFILE [-witness-issued-at TIME] [-witness-nonce TEXT] [-witness-ssh-keygen PATH] [-witness-allowed-signers FILE -witness-verify-time TIME] [-witness-revocation FILE] [-out FILE]
   reference-shared-acceptance confirm-record -workspace DIR -input FILE [-out FILE] [-allow-reference-baseline]
   reference-shared-acceptance confirm-check -workspace DIR -input FILE [-out FILE]
@@ -52,7 +54,7 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return runApplicationMembershipComparison(args[1:], stdout, stderr)
 	}
 	switch command {
-	case "preview", "review", "accept", "reject", "attach-qualification", "propose-qualified-reference-pattern", "attach-semantic-evaluation", "attach-rmt-transcription", "revision", "decisions", "witness-decision", "confirm-record", "confirm-check", "confirmations":
+	case "preview", "review", "accept", "reject", "attach-qualification", "propose-qualified-reference-pattern", "attach-semantic-evaluation", "attach-rmt-transcription", "revision", "decisions", "proposals", "record-proposal", "witness-decision", "confirm-record", "confirm-check", "confirmations":
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -83,14 +85,19 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	witnessAllowedSigners := flags.String("witness-allowed-signers", "", "witness検証用allowed-signers policy file（operator管理）")
 	witnessVerifyTime := flags.String("witness-verify-time", "", "witness検証時刻（YYYYMMDDHHMMSSZ）")
 	witnessRevocation := flags.String("witness-revocation", "", "witness検証のKRL / revoked-keys file（任意）")
+	mergeProposalPath := flags.String("merge-proposal", "", "record-proposalの入力: 保存したマージ提案JSON（CLI封筒または素のMergeResult）")
+	proposalClaim := flags.String("proposal-claim", "proposed", "record-proposalのclaim: proposed / accepted-claimed")
+	proposalActor := flags.String("proposal-actor", "", "record-proposalのclaimをしたactor名（任意）")
+	proposalNote := flags.String("proposal-note", "", "record-proposalの記録に残す任意の注記")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
 	needsWorkspace := command != "attach-qualification" && command != "attach-semantic-evaluation" && command != "attach-rmt-transcription"
-	needsCandidate := command != "revision" && command != "decisions" && command != "witness-decision" && !strings.HasPrefix(command, "confirm")
+	needsCandidate := command != "revision" && command != "decisions" && command != "proposals" && command != "record-proposal" && command != "witness-decision" && !strings.HasPrefix(command, "confirm")
 	if (needsWorkspace && *workspacePath == "") ||
 		((command == "confirm-record" || command == "confirm-check") && *inputPath == "") ||
 		(needsCandidate && *candidatePath == "") ||
+		(command == "record-proposal" && *mergeProposalPath == "") ||
 		(command == "witness-decision" && (*decisionRecordPath == "" || *workspaceIdentity == "" || *witnessKeyPath == "" || *witnessIdentity == "")) ||
 		(command == "attach-qualification" && *qualificationPath == "") ||
 		(command == "propose-qualified-reference-pattern" && (*qualificationPath == "" || *referenceReusePath == "")) ||
@@ -378,6 +385,34 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return emit(index)
+	}
+
+	if command == "proposals" {
+		index, err := LoadProposalRecords(*workspacePath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return emit(index)
+	}
+
+	if command == "record-proposal" {
+		raw, err := os.ReadFile(*mergeProposalPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		proposal, err := decodeMergeProposalDocument(raw)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		path, err := RecordProposal(*workspacePath, proposal, *proposalClaim, *proposalActor, *proposalNote)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return emit(map[string]string{"proposalRecord": path})
 	}
 
 	if command == "witness-decision" {

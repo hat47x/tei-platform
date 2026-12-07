@@ -1,0 +1,235 @@
+package execution
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"tei/internal/application"
+	"tei/internal/command"
+	"tei/internal/core"
+	"tei/internal/ir"
+	"tei/internal/runlog"
+	"tei/internal/semantic"
+)
+
+// CommandInvoker is the slice of the command boundary a plan step uses.
+//
+// It is the Invoker itself: the boundary that already validates typed inputs,
+// checks the period, authorizes the caller, records the attempt, and reports an
+// unknown effect. A run step must not restate those rules, so it calls the
+// boundary instead of a narrower or wider one.
+type CommandInvoker = command.Invoker
+
+// PlanCommands resolves one plan operation to the command boundary's Request.
+//
+// A plan names capabilities; the command boundary needs an application, a
+// pattern and a capability. The pattern is derived from the application's
+// declarations: the patterns that use the operation's capability. One capability
+// served by exactly one declared command pattern in the application is the case
+// a plan can call without the caller naming the pattern by hand; more than one
+// is ambiguous and is reported, not guessed at.
+type PlanCommands struct {
+	// Application is the application the plan runs inside.
+	Application core.CanonicalID
+	// world is the normalized declarations, read once.
+	world ir.World
+}
+
+// NewPlanCommands builds the resolver over a loaded World.
+func NewPlanCommands(world ir.World, application core.CanonicalID) PlanCommands {
+	return PlanCommands{Application: application, world: world}
+}
+
+// Request resolves one operation to a command Request, with the values the
+// caller supplied for that operation's inputs.
+//
+// The values are keyed by input name (`order=101` names the input `order`), the
+// same spelling `tei view -command -input` uses, so one source of values serves
+// both the single command and the plan that runs it.
+func (p PlanCommands) Request(operation core.CanonicalID, values map[string]string) (command.Request, error) {
+	patterns := p.patternsFor(operation)
+	switch {
+	case len(patterns) == 0:
+		return command.Request{}, fmt.Errorf("operation %s: no declared command pattern in application %s uses this capability, so the plan cannot call it", operation, p.Application)
+	case len(patterns) > 1:
+		names := make([]string, 0, len(patterns))
+		for _, pattern := range patterns {
+			names = append(names, string(pattern.ID))
+		}
+		return command.Request{}, fmt.Errorf("operation %s: %d declared command patterns use this capability (%s); name the one to run instead of letting the plan pick", operation, len(patterns), strings.Join(names, ", "))
+	}
+	pattern := patterns[0]
+	return command.Request{
+		Application: p.Application,
+		Pattern:     pattern.ID,
+		Capability:  operation,
+		Inputs:      values,
+	}, nil
+}
+
+// patternsFor returns the patterns of the application that run the capability,
+// in declaration order. Both a command pattern that names the capability
+// directly and a record pattern whose interaction commands include it count:
+// `BuildCommandPlan` plans both, so the plan may call both.
+func (p PlanCommands) patternsFor(capability core.CanonicalID) []application.Pattern {
+	var found []application.Pattern
+	for i := range p.world.Applications {
+		app := p.world.Applications[i]
+		if app.ID != p.Application {
+			continue
+		}
+		for _, pattern := range app.Patterns {
+			if pattern.Capability == capability {
+				found = append(found, pattern)
+				continue
+			}
+			if pattern.Interaction != nil {
+				for _, command := range pattern.Interaction.Commands {
+					if command.Capability == capability {
+						found = append(found, pattern)
+						break
+					}
+				}
+			}
+		}
+	}
+	return found
+}
+
+// CapabilityStepRunner runs a plan's operations through the command boundary.
+//
+// It is the bridge that was missing between `RunPlanBound` (which takes a
+// StepFunc) and the real execution path (`command.Invoker`). The runner says
+// which operation to run next; this runner derives the command Request from the
+// declarations and hands it to the boundary, which does the rest — typed input
+// validation, the period check, authorization, the lifecycle record, and the
+// unknown-effect marker.
+//
+// What this type does NOT decide: which application runs the plan (the caller
+// names it), where the input values come from (the caller supplies them per
+// operation), and which executor/authorizer/recorder serve the boundary (the
+// caller configures the Invoker). Those are the three open points the design
+// left to the owner, and they stay with the caller — the runner only carries
+// them through.
+type CapabilityStepRunner struct {
+	// Commands resolves each operation to the boundary's Request.
+	Commands PlanCommands
+	// Invoker is the command boundary the step runs through.
+	Invoker CommandInvoker
+	// Values are the input values for the plan's operations, keyed by input
+	// name. One map serves the whole plan: an operation that takes `order`
+	// reads `order`, the same spelling the single-command path uses.
+	Values map[string]string
+}
+
+// StepFunc returns the runner as a StepFunc for `RunPlanBound`.
+//
+// The result's Status is "resolved" when the boundary returned a business
+// result, "rejected" when the boundary refused the call as a business outcome
+// (a closed period, a declined authorization, an invalid input — each already
+// recorded by the boundary), and "failed" otherwise. An execution error that
+// may have applied its effect sets EffectUnknown, so the run records the
+// operation as unresolved instead of repeating a write that may have landed.
+func (r CapabilityStepRunner) StepFunc() StepFunc {
+	return func(ctx context.Context, operation core.CanonicalID) StepResult {
+		result := StepResult{Operation: string(operation)}
+		request, err := r.Commands.Request(operation, r.Values)
+		if err != nil {
+			result.Status = "failed"
+			result.Detail = err.Error()
+			return result
+		}
+		invocation, err := r.Invoker.Invoke(ctx, request)
+		if err != nil {
+			var execErr *command.ExecutionError
+			if asExecutionError(err, &execErr) && execErr.EffectUnknown {
+				result.Status = "failed"
+				result.Detail = err.Error()
+				result.EffectUnknown = true
+				return result
+			}
+			// A business refusal (unauthorized, closed period, invalid input)
+			// is the boundary's answer, not a run failure: the operation did
+			// not run, so it may be retried in a later attempt.
+			result.Status = "rejected"
+			result.Detail = err.Error()
+			return result
+		}
+		result.Status = "resolved"
+		if invocation.Outcome != nil {
+			result.Detail = "outcome " + string(invocation.Outcome.Name)
+		}
+		return result
+	}
+}
+
+// asExecutionError is a local errors.As, so this file does not grow an import
+// for one call.
+func asExecutionError(err error, target **command.ExecutionError) bool {
+	for err != nil {
+		if e, ok := err.(*command.ExecutionError); ok {
+			*target = e
+			return true
+		}
+		u, ok := err.(interface{ Unwrap() error })
+		if !ok {
+			return false
+		}
+		err = u.Unwrap()
+	}
+	return false
+}
+
+// PlanRunRequest is what an unattended firing needs: the plan, its key values,
+// the caller's input values, and the boundary to run through.
+type PlanRunRequest struct {
+	Plan      semantic.RunPlan
+	KeyValues []string
+	Values    map[string]string
+	Commands  PlanCommands
+	Invoker   CommandInvoker
+	// Binding is the declaration this run is bound to, checked against the
+	// journal before anything runs.
+	Binding runlog.Binding
+	// Journal is read for the last record of this run key; Append is called
+	// only when a step actually runs.
+	Journal Journal
+	// Preconditions is the unattended stop condition.
+	Preconditions PreconditionFunc
+	// Resolve, when set, is asked about recorded-unresolved operations before
+	// they would run again.
+	Resolve StepResolver
+}
+
+// PlanRunResult is what one executed run answered: the decision the journal
+// rules reached and the step results the boundary reported. A run that never
+// ran a step still answers — the decision says why nothing ran.
+type PlanRunResult struct {
+	// Decision is the run decision: start (the run began), resume (it
+	// continued from its checkpoint), or refuse (it may not run now).
+	Decision runlog.Decision `json:"decision"`
+	// Steps are the results of the operations that ran, in the order the plan
+	// declares them. An empty list with a refuse decision means the run was
+	// stopped before its first operation; an empty list with a start decision
+	// means the plan declares no operations, which is a declaration question
+	// rather than a run result.
+	Steps []StepResult `json:"steps,omitempty"`
+	// Durability names where the declared effects were applied: "none" for the
+	// in-memory reference the command boundary holds, "real-postgres" for a
+	// store the caller named and confirmed. An empty value means the run never
+	// reached a step, so there is nothing to name.
+	Durability string `json:"durability,omitempty"`
+}
+
+// RunPlanThroughCommands executes the plan for real: it binds to the journal,
+// resolves what a lookup resolves, and runs the operations the preflight leaves
+// ready, through the command boundary.
+//
+// It returns the run's decision and step results. The run is recorded through
+// the Journal the caller supplied; a run that never runs a step records
+// nothing.
+func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
+	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values}
+	return RunPlanBound(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding)
+}

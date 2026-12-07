@@ -22,9 +22,9 @@ func runApplicationScreenCommand(workspacePath, applicationID, format, outPath s
 		return fmt.Errorf("application-screen requires -application")
 	}
 	switch format {
-	case "", "json", "text":
+	case "", "json", "text", "html":
 	default:
-		return fmt.Errorf("application-screen -format supports json or text, not %q", format)
+		return fmt.Errorf("application-screen -format supports json, text or html, not %q", format)
 	}
 	// CLI arguments are untrusted. MustCanonicalID would panic for a typo and
 	// turn an input rejection into a process crash. Refuse it before I/O.
@@ -42,6 +42,13 @@ func runApplicationScreenCommand(workspacePath, applicationID, format, outPath s
 	}
 	if format == "text" {
 		return writeApplicationScreenText(screen)
+	}
+	if format == "html" {
+		markup := operations.BuildScreenMarkup(screen)
+		if outPath == "" {
+			return writeApplicationScreenHTML(markup)
+		}
+		return writeApplicationScreenHTMLFile(markup, outPath)
 	}
 	if outPath == "" {
 		writeJSON(screen)

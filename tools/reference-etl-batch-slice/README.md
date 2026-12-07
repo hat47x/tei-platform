@@ -28,6 +28,15 @@
 
 読取結果は件数だけでなく、**完全性（`complete`/`partial`/`unavailable`）・順序保証（`source-order`）・Source Revision（TSVバイトのSHA-256）**を持ちます。重複・型不一致などを検出した行は、**行番号と理由コードだけ**を残し、セルの値を持ちません。
 
+## 品質ゲート（宣言されたruleの評価、#4410）
+
+読取った行は、Workspaceが`etl.order_row`に宣言した`validation ... positive`を、`internal/semantic/validationeval`の三値評価（`satisfied` / `not-satisfied` / 未決）で通します。ruleはこのパッケージが再宣言せず、Workspaceの宣言をそのまま読みます。
+
+- **宣言されたruleだけを評価する。** `relation-unique`など行スコープで無い種別は、TSV一読では判定できないため、未主張のままにします。
+- **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
+- **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
+- **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
+
 ## 変換（W2）
 
 - **Filter**: `status == "accepted"`。NULLの`status`は三値論理で`undecided`とし、**黙って除外しません**。集計には入れず、行の理由として残します。

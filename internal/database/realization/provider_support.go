@@ -75,10 +75,15 @@ type ProviderCapabilityTable struct {
 //
 // The sqlite rows are the narrow, measured answer. SQLite has an offline
 // physical realization policy: it maps every storage type to a declared type
-// whose affinity stores the value without losing it, and it refuses a declared
-// decimal width because SQLite has no exact decimal type to carry one. It does
-// not yet have a migration renderer, so `tei plan-migration` stays unsupported
-// there even though `tei desired-schema` now works.
+// whose affinity stores the value without losing it, refuses a declared decimal
+// width and a declared varchar length because SQLite has neither type to carry
+// one, and resolves the namespace a mapping names onto the one namespace SQLite
+// holds. Its migration renderer emits the statements SQLite implements and
+// refuses the rest by name, so `tei plan-migration -provider sqlite` produces a
+// plan whose statements run, and a change SQLite cannot perform incrementally
+// is refused instead of being approximated. Its Contract Query executor binds
+// the realization's named parameters and runs the native SQL, so a Database
+// Contract Query answers from a real SQLite database.
 func ProviderCapabilitiesOf() ProviderCapabilityTable {
 	rows := []ProviderCapabilitySupport{
 		{Provider: environment.ProviderPostgres, Capability: CapabilityDesiredSchema, Supported: true},
@@ -97,10 +102,8 @@ func ProviderCapabilitiesOf() ProviderCapabilityTable {
 			Reason: "tei db-introspect implements postgres and sqlite only"},
 
 		{Provider: environment.ProviderSQLite, Capability: CapabilityDesiredSchema, Supported: true},
-		{Provider: environment.ProviderSQLite, Capability: CapabilityMigrationRendering, Supported: false,
-			Reason: "the sqlite renderer emits only the statements SQLite implements (CREATE TABLE, ADD COLUMN, DROP COLUMN, RENAME, CREATE/DROP INDEX); it refuses ALTER COLUMN TYPE, ALTER TABLE ADD/DROP CONSTRAINT and primary-key changes by name because SQLite cannot perform them incrementally"},
-		{Provider: environment.ProviderSQLite, Capability: CapabilityContractQueryExecution, Supported: false,
-			Reason: "the Contract Query SQL executor is composed for postgres and oracle only; sqlite composes the relation-query executor"},
+		{Provider: environment.ProviderSQLite, Capability: CapabilityMigrationRendering, Supported: true},
+		{Provider: environment.ProviderSQLite, Capability: CapabilityContractQueryExecution, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityRelationQueryExecution, Supported: true},
 		{Provider: environment.ProviderSQLite, Capability: CapabilityIntrospection, Supported: true},
 	}

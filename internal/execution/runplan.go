@@ -39,6 +39,29 @@ type StepResult struct {
 	// reprocessing", and repeating a write that may have landed makes a
 	// duplicate.
 	EffectUnknown bool `json:"effectUnknown,omitempty"`
+	// Reads are the declared inputs the step read, and the value each had when
+	// it was read. They are what the DAP would show as variables. A step that
+	// read nothing, or whose runner did not record what it read, leaves this
+	// nil: an absent list is "not recorded", not "no inputs".
+	Reads []ReadValue `json:"reads,omitempty"`
+}
+
+// ReadValue is one declared input as the step read it.
+//
+// The value is carried as a string, because the wire for the observation is
+// text: the reader that knows the input's type reads the value, and the
+// answer records what was read. A value that was not read at all is recorded
+// as Unread, which is a different statement from a value that was read as
+// empty.
+type ReadValue struct {
+	// Name is the declared input's name.
+	Name string `json:"name"`
+	// Value is what the step read, when it read something.
+	Value string `json:"value,omitempty"`
+	// Unread is true when the step did not read this input. "Not read" is a
+	// different state from a value that was read as empty, and the design
+	// keeps the two apart.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // StepFunc performs one operation. A failure is reported in the result, not as
@@ -286,10 +309,50 @@ func appendIfOwned(journal Journal, record runlog.Record, results []StepResult) 
 		return fmt.Errorf("attempt %d (fence %d) no longer owns run %s: recorded attempt %d (fence %d) took it over",
 			record.Attempt, record.FenceEpoch, record.RunKey, last.Attempt, last.FenceEpoch)
 	}
+	// Mirror what each operation answered into the record, so the journal
+	// carries the answers a reader of the observation needs. The answer is
+	// what the runner said, not a proof that an effect landed; the outcome is
+	// carried through and the detail is what the runner said about it.
+	//
+	// A step that finished in an earlier attempt is reported as resolved with
+	// that as the detail, so the answers and the finished steps stay in step.
+	record.StepResults = stepResultsFrom(results)
 	if err := journal.Append(record); err != nil {
 		return err
 	}
 	return nil
+}
+
+// stepResultsFrom projects the runner's answers into the journal's form.
+//
+// The outcome is carried through unchanged: the runner's three-valued answer
+// is the same vocabulary the observation reports. An outcome the runner did
+// not say fails the whole record when it is read, because reporting a made-up
+// outcome would state something the attempt did not.
+func stepResultsFrom(results []StepResult) []runlog.StepResult {
+	if len(results) == 0 {
+		return nil
+	}
+	out := make([]runlog.StepResult, 0, len(results))
+	for _, result := range results {
+		journal := runlog.StepResult{
+			Operation: result.Operation,
+			Outcome:   result.Status,
+			Detail:    result.Detail,
+		}
+		// The reads are carried through with the answer: a reader of the
+		// observation sees the value each declared input had when the step
+		// read it, not only that the step answered.
+		for _, read := range result.Reads {
+			journal.Reads = append(journal.Reads, runlog.ReadValue{
+				Name:   read.Name,
+				Value:  read.Value,
+				Unread: read.Unread,
+			})
+		}
+		out = append(out, journal)
+	}
+	return out
 }
 
 // containsStep reports whether an operation already finished in this run.

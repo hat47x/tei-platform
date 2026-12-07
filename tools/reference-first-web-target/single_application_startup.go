@@ -11,6 +11,7 @@ import (
 
 	"tei/internal/core"
 	"tei/internal/ir"
+	"tei/internal/settingsenv"
 )
 
 // singleApplicationConfig contains startup inputs, not a new declaration of
@@ -81,7 +82,7 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	// A frozen-World build has no Workspace to inspect, so the generic check
 	// reports FrozenWorld rather than a silent pass. A failed check stops the
 	// process before the listener binds.
-	settings, err := resolveStartupSettings(startup, startupEnvironmentSource(startup), false)
+	settings, err := resolveStartupSettings(startup, startupEnvironmentSource(startup), settingsenv.SecretDelivery(""))
 	if err != nil {
 		return fmt.Errorf("resolve deployment settings: %w", err)
 	}
@@ -101,6 +102,27 @@ func runSingleApplicationTarget(application string, factory singleApplicationRun
 	})
 	if err != nil {
 		return err
+	}
+	// The operation-owned values are read per operation, not at startup: a
+	// missing one is reported when the operation runs. The reader is attached
+	// so the health answer accounts for a value that can no longer be read.
+	//
+	// The reference Target has no store of its own, so a design that declares
+	// operation-owned sheets is refused here rather than serving an application
+	// whose values are permanently absent. A deployment supplies the store.
+	operation, err := newOperationSettings(startup.OperationDeclarations, nil)
+	if err != nil {
+		return fmt.Errorf("operation-owned settings: %w", err)
+	}
+	if operation != nil {
+		options = append(options, withOperationSettings(operation))
+	}
+	// The leaf message tables serve the display-text route. They traveled in
+	// the startup input, so a frozen-World build that excludes the loader still
+	// carries them. The route serves the design's texts; an operator's store
+	// would be attached here by a deployment that supplies one.
+	if len(startup.MessageDeclarations) > 0 {
+		options = append(options, withMessageDeclarations(startup.MessageDeclarations))
 	}
 	target, err := newWebTargetServer(projection, read, command, options...)
 	if err != nil {

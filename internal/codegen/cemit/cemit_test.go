@@ -153,7 +153,9 @@ func TestCemitDiagnostics(t *testing.T) {
 	other := rules[0]
 	other.Validation.ID = "sales.order_line_quantity_positive"
 	unsupported := rules[0]
-	unsupported.Validation.Kind = "relation-unique"
+	// Every shipped kind is generated now, so the negative case is an
+	// operator rule with an operator this generator does not ship.
+	unsupported.Validation.Kind = "operator"
 	nondecimal := rules[1]
 	nondecimal.AttributeType = "std.text"
 	invalidID := rules[0]

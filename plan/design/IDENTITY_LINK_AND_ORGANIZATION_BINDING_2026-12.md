@@ -1,8 +1,8 @@
 # 外部IdPの主体と業務主体を結ぶ Identity Link の実装境界
 
-- **状態**：設計と限定実装（2026-12-02）。合成Go試験のみ。実IdP・実Directory・実DB・実Host E2Eは**NOT RUN**。
+- **状態**：設計と限定実装（2026-12-06更新）。合成Go試験のみ。実IdP・実Directory・実DB・実Host E2Eは**NOT RUN**。
 - **Owner**：#3412（認証方式Provider適合契約）、#1043（Web要求経路と複数認証方式）、#68（既存認証Compatibility）、#2386（組織・所属の標準意味契約）、#1656（行・列Scope）、#1174（Authority/Effect）、#2516（用途別開示）、#2845（監査記録の保存・保持・署名）。
-- **実装**：`internal/security/identitylink`（`link.go` 解決、`provision.go` 作成・取り消し、`ledger.go` 履歴）、`reference/web-composition/go-host/identity_link_adapter.go`。
+- **実装**：`internal/security/identitylink`（`link.go` 解決、`provision.go` 作成・取り消し、`ledger.go` 履歴）、`internal/security/personresolution/identity.go`（Identity Link → 組織Person、§3.11）、`reference/web-composition/go-host/identity_link_adapter.go`、`reference/web-composition/go-host/person_subject_links.go`（B2Bの人物ゲート、§3.11）。
 - **関連**：[ADR-0019](../adr/0019-authentication-capability-boundary.md)、[ADR-0044](../adr/0044-authentication-not-a-core-concern.md)、[LEGACY_AUTH_V1_DESIGN](LEGACY_AUTH_V1_DESIGN.md)、[WEB_APPLICATION_COMPOSITION_DESIGN](WEB_APPLICATION_COMPOSITION_DESIGN.md)、[ORGANIZATION_STAGED_MODELING_PLAN_2026-11](ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md) §10.13。
 
 ## 1. 何を決め、何を決めないか
@@ -267,6 +267,100 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 
 **未確認**：永続化（PostgreSQL 1表）、組織モデルの実Dataとの照合、HRシステムからの同期、実DB・実Host経路は**NOT RUN**。#2386 のOwner。
 
+### 3.11 B2B経路へ「組織Personの実在」を入れる — `personresolution/identity.go`・`person_subject_links.go`
+
+**このスライスが埋めた穴。** `internal/security/personresolution` は「退職者・誤登録・削除済みの人物へ結び付いたまま所属や権限の判断へ進む」を防ぐために作られた。しかし**それ自体はHostの経路に入っていなかった**。`reference/web-composition/go-host` のB2B経路は、Identity Link → 業務subject → `security.authorize` までで止まり、人物が組織モデルに実在するかを確認していなかった。層はあったが、**穴を塞いでいなかった**。
+
+経路は三段で、順序は呼出側が選べない。
+
+```
+外部IdPの主体 → Identity Link → 業務認可subject → 組織Personの実在 → 認可
+```
+
+| 実装 | 場所 | 保証 |
+| --- | --- | --- |
+| `personresolution.IdentityResolver.ResolveLink` | `internal/security/personresolution/identity.go` | Identity Link を人物まで解決する。`business-subject` だけを受け付け、`principal-only` は拒否（`no_business_subject`）として返す |
+| `webcomposition.NewPersonResolvedSubjectLinks` | `reference/web-composition/go-host/person_subject_links.go` | B2Bの `SubjectLinkLookup`。人物が組織モデルに実在しなければ「見つからない」を返す |
+| `webcomposition.ComposeBusinessSubjectLinksWithPerson` | 同上 | 上記を既存勘定の有効性判定と一続きにする |
+
+**人物の実在は通行の条件であり、許可ではない。** この関数が返すのは既存の `SubjectLink`（principal と業務subject）だけで、所属・役職・権限は含まれない。権限そのものは既存の `security.authorize`（#1174）が決める。**Membership をこの結び付きから導出しない**という §1 の決めないことを、型と戻り値で保っている。
+
+**B2Cを巻き込まない。** `principal-only` の結び付けは業務subjectを持たないので、人物の保存先もディレクトリも**読まれない**（保存先への到達は呼び出し回数で観測する）。消費者は組織のMembershipを持たず、組織Personを求める対象が居ない。B2Cの読み取り経路（`ConsumerRoute`・`ConsumerHandler`、§3.1.1・§3.9）はこの変更を受けていない。
+
+**拒否と実行エラーを分ける。** 人物の結び付けが無い・失効・期限切れ、および人物が組織モデルに実在しないことは、すべて「見つからない」という一つの拒否になる。保存先やディレクトリの障害は実行エラーとして残る。「この人は組織に居ない」という結論を、障害のために出してはいない。
+
+**独立Expected**（`internal/security/personresolution/identity_test.go`）：
+
+| ID | 入力 | 期待 |
+| --- | --- | --- |
+| IR-01 | `business-subject` の結び付き + 人物の結び付け + 組織に実在 | `resolved`。人物識別子が返る。人物の保存先1回・ディレクトリ1回 |
+| IR-02 | `principal-only` の結び付き | `denied` / `no_business_subject`。**人物の保存先もディレクトリも読まない**（0回・0回） |
+| IR-03 | 人物の結び付けが無い | `denied` / `unknown_subject`。ディレクトリは読まない |
+| IR-04 | 人物の結び付けはあるが組織に無い | `denied` / `person_not_in_organization` |
+| IR-05 | 人物の保存先の障害 | 実行エラー。拒否にしない。元の障害を包む |
+| IR-05b | ディレクトリの障害 | 実行エラー。拒否にしない。元の障害を包む |
+| IR-06 | 業務subjectと名乗りながらsubjectを持たない結び付き | 実行エラー（記録の不整合）。拒否にしない |
+| IR-07 | 保存先・ディレクトリ・時計の欠落 | 実行エラー。要求を処理する前に現れる |
+| IR-08 | context が無い | 実行エラー。保存先を読む前に現れる |
+
+**独立Expected**（`reference/web-composition/go-host/person_subject_links_test.go`）：
+
+| ID | 入力 | 期待 |
+| --- | --- | --- |
+| PS-01 | 従業員・人物が組織に実在 | `found`。`SubjectLink{principal, 業務subject}` がそのまま返る |
+| PS-02 | 人物の結び付けが無い | `found=false`。errorでない。人物の保存先は読んだ（1回） |
+| PS-03 | 人物が組織モデルに実在しない（退職・誤登録） | `found=false`。errorでない |
+| PS-04 | B2Cの消費者（`principal-only`） | `found=false`。**人物の保存先もディレクトリも読まない**（0回・0回） |
+| PS-05 | 結び付きが無い | `found=false`。errorでない |
+| PS-06 | ディレクトリの障害 | 実行エラー。link を作らない。元の障害を包む |
+| PS-07 | 保存先・人物の保存先・ディレクトリ・時計の欠落 | 構成時に拒否。要求を処理しない |
+| PS-08 | 人物が居ないが勘定は有効 | `found=false`。人物のゲートが勘定の有効性より前に効く |
+| PS-09 | 人物が実在し勘定も有効 | `found=true`。既存の業務subjectへ届く |
+| PS-10 | 消費者・この合成でも | `found=false`。人物の保存先へ到達しない |
+
+**変異試験。** 実装を変異させて、試験が実際に落下することを確認した（設計の §3.6 と同じ手順）。
+
+| 変異 | 結果 |
+| --- | --- |
+| Hostが人物のゲートを捨てる | **CAUGHT**（PS-02・PS-03・PS-04・PS-08・PS-10 が落下） |
+| `principal-only` を実行エラーにする | **CAUGHT**（IR-02 が落下） |
+| 組織ディレクトリを一切読まない | **CAUGHT**（IR-01・IR-04・IR-05b と既存の personresolution 試験が落下） |
+| 「人物が居ない」を実行エラーにする | **CAUGHT**（PS-02・PS-03・PS-04・PS-08・PS-10 が落下） |
+| 人物の保存先を読まない | **CAUGHT**（IR-01・IR-03・IR-04・IR-05 と既存の personresolution 試験が落下） |
+
+**未確認（NOT RUN / NOT ACCEPTED）。** このスライスの試験は**すべて合成**である。
+
+- **実Directory（実PostgreSQL・実組織Data）からの人物集合の供給は NOT ACCEPTED。** `orgperson.Directory` の実装は `orgperson.World` で、`PersonValues`（人物識別子の集合）を**呼び出し側が外から渡す**。その供給口を作るコードは**リポジトリに存在しない**。つまり人物の実在確認は、実データと結ばせて初めて意味を持つ。
+- **`reference/org-headless-workspace` は Membership だけ永続化する**（`databases/org-store/persistence/membership.tei`）。Person の行は保存されないので、このワークスペースだけを実Dataの供給元にしても人物の集合は得られない。**Person の永続化は #2386 のOwner**であり、このスライスはそれを決めない。
+- **実IdP・実Host（`net/http`）・実Session・実Cookie/CSRF を伴うE2Eは NOT RUN**（#1043）。IDトークンの検証は `oidclogin`（§3.7）までで、この人物ゲートはHostの合成試験で確かめただけである。
+- **複数Host・複数プロセス間の挙動は NOT RUN。** 人物の保存先には `personlink/postgres` があるが、この経路での実DB試験は走らせていない。
+- **Ownerの意味受理は NOT ACCEPTED。** 「人物が組織モデルに居ないなら、認可へ進まない」のはこの設計が主張する意味である。業務として受け入れるかは #2386 と #1174 のOwnerが判断する。本スライスはその判断を代行しない。
+
+### 3.12 以降の追加スライス（2026-12-05〜07、別PR）
+
+本設計の境界の上に、次のスライスを足した。**マージ済み**のものは現在のmainに存在する。
+
+| スライス | 場所 | PR | 状態 | 要旨 |
+| --- | --- | --- | --- | --- |
+| 実token方式のCSRF境界 | `reference/web-composition/go-host/csrf.go` | [#7247](https://github.com/hat47x/tei-platform/pull/7247) | **main統合済み** | 署名付きダブルサブミット。tokenのHMACだけをHttpOnly cookieに格納し、tokenは検証済みprincipalに結び付ける。§6 item 4 の達成（機構部分） |
+| Same-Origin検査 | `reference/web-composition/go-host/sameorigin.go` | [#7420](https://github.com/hat47x/tei-platform/pull/7420) | **main統合済み** | CSRF tokenと別の防御層。Originによるsame-origin検査。Refererは検査しない |
+| 委任の作成時不変条件・失効 | `tools/reference-order-assist-provider-offline/approval.go` | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | 増幅禁止・自己委任禁止・連鎖禁止・取り消し来歴（DG-01〜06、実PostgreSQL） |
+| 自己承認（利益相反）の拒否 | 同上 | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | `approval_case.applicant` を記録し、申請者自身の判断を拒否（DG-07、実PostgreSQL） |
+| 委任期間の閉区間固定 | 同上 | [#7373](https://github.com/hat47x/tei-platform/pull/7373) | **main統合済み** | 四つの境界日付（前日・初日・末日・翌日）で閉区間であることを実DBで固定（DG-08） |
+| 委任の金額上限 | 同上 | [#7465](https://github.com/hat47x/tei-platform/pull/7465) | open（CI 6/6 pass） | `amount_cap_minor`。上限ちょうどは受理（閉区間）。承認だけに効く（DG-09、実PostgreSQL） |
+| 委任の対象Case限定 | 同上 | [#7504](https://github.com/hat47x/tei-platform/pull/7504) | open（#7465上に積む） | `case_scope`。限定された委任は対象Caseでしか判断できない。対象外で役割持ちは判断できる（DG-10、実PostgreSQL） |
+| 組織Personの供給口 | `internal/security/orgperson/postgres/directory.go` | [#7478](https://github.com/hat47x/tei-platform/pull/7478) | open（CI 8/8 pass） | §3.11 の NOT ACCEPTED（供給口が無い）を埋める。配備が固定した表・列から人物識別子を読む。**所属・役職・権限は導出しない**（#2386のOwner境界） |
+
+**実PostgreSQL検証の共通事項。** 委任スライス（DG-01〜10）と供給口（OP-01〜05）は、Docker `postgres:16-alpine` の使い捨てDBで走らせた。**SKIPは証拠ではない**ため、`TEI_OAPO_ADMIN_DSN`・`TEI_ORGPERSON_PG_DSN` を設定した上での実行である。
+
+**残る共通の限界。**
+
+- **このreferenceを走らせるCI workflowは存在しない**。上記の実DB結果は手元実行であり、CIでの継続実行は未構成。
+- **委任のTenant軸の限定は未実装**（fixtureが単一Tenant）。#2020/#2386 のOwner判断を待つ。
+- **SAML Assertion検証は未実装**（#3412）。
+- **Personの永続化は未実装**（#2386のOwner）。供給口が読む対象として現実に成立するのは、Personの行を保存する配備か、人事Dataの表である。
+- **Ownerの意味受理は NOT ACCEPTED**。委任の金額上限・対象Case限定・供給口の採否は、各Ownerが判断する。
+
 ## 4. 独立Expected（このPRで実行したもの）
 
 `go test ./internal/security/identitylink/ ./reference/web-composition/go-host/` で通る、実装から独立した期待：
@@ -310,6 +404,9 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 - 資格情報の期限・鍵更新・再認証（[#5840](https://github.com/hat47x/tei-platform/issues/5840)）。**未実装**。
 - 委任・再委任の深さと連鎖失効（[#5875](https://github.com/hat47x/tei-platform/issues/5875)）。**未実装**。
 - Tenantの決定。この境界はTenantを知らない。TenantはHostが検証済み資格情報から決め、要求本文から決めないという既存方針（[SUI ADR-0063](SUI_MIGRATION_EXTENSION_AND_SPLIT_DESIGN_2026-10.md) D8）のままである。
+- **組織Personの実在確認の供給口**（§3.11）。`personresolution` と Host の人物ゲートは実装済みで、合成試験と変異試験で確かめた（**試験だけ**）。しかし `orgperson.Directory` に渡す人物集合を**実Dataから得る経路は未実装**であり、呼び出し側が外から渡す `orgperson.World.PersonValues` しか無い。実Directoryの障害と業務拒否の区別も、合成の-directory でしか確かめていない。**実DB・実Directory は NOT RUN**。
+- **Person の永続化**。`reference/org-headless-workspace` は Membership だけを永続化する。人物の集合を実Dataとして持つには Person の永続化か、別の人物供給源が必要である。**未実装**（#2386 のOwner）。
+- **この人物ゲートの実Host経路**。`NewPersonResolvedSubjectLinks` を `NewCanonicalActionAuthorizer` へ実際に接続した配備は**未構成**である。§3.11の試験は Host の合成関数だけを確かめる。実Session・実Cookie/CSRF・実IdP のトークンを伴うE2Eは**NOT RUN**（#1043）。
 
 ## 6. 次の最小差分
 
@@ -318,3 +415,5 @@ IDトークン → 検証済みPrincipal → Identity Link → Ownerのscope →
 3. **外部IdP**: 実IdP（またはローカルOSS IdP）で #3412 AP-03 の負例を確認する。JWKSの取得と鍵更新は `oidcjws` の鍵集合を差し替える形で接続する。ここで初めて `Issuer` が「実際に検証された」意味を持つ。
 4. **Cookie/CSRF**: `VerifyCSRF` を実トークン方式へ置き換える。現在は合成関数。#1043。
 5. **組織連携**: `personlink`（§3.10）で認可subject→Personの橋を置いた。次は (a) 永続化を `identitylink/postgres` と同じ形で足す、(b) 解決した `person_id` を `reference/org-headless-workspace` の実Dataと照合して実在を確かめる、(c) 人事の所属をこの結び付きから導出しないことを実Source 1件で固定する。所属は Person の先にある既存認可の判断であり、どちらのlink層も所属を持たない。**まだ未接続**。
+   - **(b) は §3.11 で半分進んだ。** B2BのHost経路に「組織Personの実在」を入れる合成（`NewPersonResolvedSubjectLinks`）と、`Identity Link → 人物` の解決（`personresolution.IdentityResolver`）を追加し、合成試験と変異試験で確かめた（**試験だけ**）。**残りは供給口である。** `orgperson.Directory` に渡す人物集合を実Dataから得る経路が無い。`reference/org-headless-workspace` は Membership だけを永続化するので、そのままでは人物の集合が得られる所が無い。Person の永続化（#2386 のOwner）か、既存Directory（AD/LDAP/Graph/SCIM/HR）からの人物供給（§5、#5875）のどちらを採るかはOwnerの判断であり、この設計では決めない。**どちらの選択でも、このスライスの差分（人物のゲートをHostへ入れること）は変わらない。**
+   - **(c) は型と戻り値で部分的に固定した。** `personresolution.Result` は人物識別子だけを運び、所属・役職・権限の項目を持たない。`NewPersonResolvedSubjectLinks` も `SubjectLink`（principal と業務subject）だけを返す。**実Source 1件による固定は NOT RUN**。

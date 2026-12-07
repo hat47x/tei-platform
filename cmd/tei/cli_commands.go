@@ -22,6 +22,7 @@ var acceptedCommands = []string{
 	"business-procedure",
 	"commands",
 	"consumer-impact",
+	"data-linkage",
 	"database-compatibility",
 	"database-reconcile",
 	"db-introspect",
@@ -43,10 +44,13 @@ var acceptedCommands = []string{
 	"deployment-status",
 	"external-candidates",
 	"external-contract",
+	"external-utilization",
+	"event-envelope",
 	"desired-schema",
 	"graph",
 	"grants",
 	"index",
+	"init",
 	"inspect",
 	"integration-surface",
 	"inspect-rule-dependencies",
@@ -57,6 +61,7 @@ var acceptedCommands = []string{
 	"knowledge-review-disclose",
 	"knowledge-review-handoff",
 	"knowledge-review-plan",
+	"migration-apply",
 	"migration-fingerprint",
 	"model",
 	"normalize-postgres-plan",
@@ -89,6 +94,7 @@ var acceptedCommands = []string{
 	"three-element",
 	"trace",
 	"type-storage",
+	"target",
 	"validate",
 	"version",
 	"view",
@@ -116,6 +122,8 @@ var helperDispatchedCommands = []string{
 	"plugin-dependency-closure",
 	"plugin-package-materialize",
 	"plugin-version-compatibility",
+	"plugin-dependency-coupling",
+	"plugin-candidate-set",
 }
 
 func init() {
@@ -194,6 +202,8 @@ func entryHelpText() string {
 	out.WriteString("\n")
 	out.WriteString("`tei commands` lists the read-only commands this CLI advertises,\n")
 	out.WriteString("with each one's required flags and output shape.\n")
+	out.WriteString("\n")
+	out.WriteString("To start a new workspace from a template, run `tei init -h`.\n")
 	out.WriteString("\n")
 	out.WriteString("A command name this CLI does not dispatch is refused.\n")
 	return out.String()
@@ -303,13 +313,33 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nthe comparison is read-only. It names which occurrences need\nreconfirmation and never updates the draft, the document or a Source.\n")
 			return out.String()
 		}
+		if command == "init" {
+			// init is dispatched but deliberately absent from the read-only
+			// discovery catalogue: it writes files, so a read-only list is the
+			// wrong place to advertise it (#6612 C). Its flags are stated
+			// here, and the shapes it writes are the shipped templates.
+			fmt.Fprintf(&out, "  -template string\n    \tworkspace template: minimal|with-database|with-plugin (default minimal)\n")
+			fmt.Fprintf(&out, "  -out string\n    \tdirectory to create; it must not exist yet\n")
+			fmt.Fprintf(&out, "\nwrites the template's files and nothing else: no database is contacted, no\nSource is accepted and nothing is validated. Validate what it wrote with\n`tei validate -workspace <out>`; the three templates all validate as shipped.\n")
+			return out.String()
+		}
 		if command == "db-introspect" {
 			// db-introspect is dispatched but deliberately absent from the
 			// read-only discovery catalog, so it cannot carry an allowlist
 			// entry; the flags it reads are stated here (#3943).
+			//
+			// -snapshot-out and -database are stated because a caller has to
+			// find them: the observation they produce is what plan-migration
+			// reads, and without them the handoff needs a shell redirection
+			// (whose encoding the producer does not control) and an
+			// observation that names no Database definition.
 			fmt.Fprintf(&out, "  -provider string\n    \tdatabase provider: postgres|sqlite\n")
 			fmt.Fprintf(&out, "  -dsn string\n    \tdatabase connection string\n")
+			fmt.Fprintf(&out, "  -database string\n    \tthe Database definition this observation belongs to; plan-migration compares it with the plan's database\n")
+			fmt.Fprintf(&out, "  -snapshot-out string\n    \twrite the observed snapshot here instead of stdout\n")
 			fmt.Fprintf(&out, "  -semantic\n    \tconvert the physical schema to a TEI semantic namespace\n")
+			fmt.Fprintf(&out, "  -semantic-source\n    \trender the semantic projection as Workspace source text; implies -semantic\n")
+			fmt.Fprintf(&out, "\nreads the tables, columns, keys and foreign keys of one database and answers them as a\nphysical schema snapshot. The snapshot is not accepted meaning, and reading a database\nis not adopting it as a model: this command changes nothing.\n")
 			return out.String()
 		}
 		if command == "type-storage" {
@@ -366,6 +396,25 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nthe projection is read-only and derived from the operation contract. `operation-api` and\n`application-api` write an OpenAPI-shaped document whose request and response schemas\nare derived; they do NOT derive an HTTP path, verb, status code, media type or\nsecurity scheme, so `paths` is empty and every operation states `not-derived`.\nA business outcome named `conflict` is a business refusal, not an HTTP 409.\nThe document is not a deployment, a conformance claim or Owner meaning acceptance.\n")
 			return out.String()
 		}
+		if command == "target" {
+			// The command parses its own FlagSet, so the listing is derived from
+			// the same FlagSet that parses the arguments. The prose after it
+			// states what the command does not do, because a generation that
+			// wrote files could be mistaken for a deployed application or an
+			// accepted meaning.
+			var args targetCLIArgs
+			writeFlagHelp(&out, targetFlagSet(&args), command, nil)
+			fmt.Fprintf(&out, "\nreads the Workspace, lowers the rules the target can realize, and writes the\ngenerated application with the input record and the manifest beside it. The input\nrecord names what the generation read; the manifest names the files it wrote\nand the change from the previously published generation.\n\nwith -build the application is compiled and its dependency closure is recorded\nbeside it. The closure names the toolchain, the module and the sources the build\nread, and states what it does not fix: the standard library beyond its reported\nversion, the compiler's internal tools and the build environment.\n\nthis command lowers rules and writes files. It does not accept meaning, grant\npermission to run anything, or replace a published generation whose files a\nperson changed after they were written unless -replace says so.\n")
+			return out.String()
+		}
+		if command == "external-utilization" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -document string\n    \tpath to the external API document; it is read, never fetched\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates what consuming one imported external operation would require: the method and\npath the document declares, and on top of that a base URL, a credential, a transport,\na timeout, a retry rule and an idempotency key that no declaration states. Each gap\nis reported as not-derived with the reason it is missing.\nA blocking gap (base URL, credential) means the fragment can never be called; the\nother four make a call unspecified rather than impossible.\nNothing here builds a request, contacts a host or reads a credential.\n")
+			return out.String()
+		}
 		if command == "external-contract" {
 			// Dispatched but absent from the read-only discovery catalogue, so
 			// the fallback below would point at a page that omits it.
@@ -374,9 +423,27 @@ func helpText(fs *flag.FlagSet, command string) string {
 			fmt.Fprintf(&out, "\nreads one external OpenAPI document and states what it declares: each path/method\npair, its path/query/header parameters, its request and response schemas by status\ncode, and the security schemes it names. What the reader could not map is listed\nwith a reason rather than dropped.\nReading a document is NOT accepting it: a parsed schema is not Accepted Meaning, a\ndeclared endpoint is not a currently callable Provider, and nothing here fetches,\nauthenticates or sends a request.\n")
 			return out.String()
 		}
+		if command == "data-linkage" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nstates how an application's data is linked to the databases that hold it: which alias\nreaches which Data, under which contract, through which table, and what the contract\ndeclares as writable. A Data no alias stores is named rather than dropped.\nWhat the declaration does NOT say — which Provider is selected, which host serves it,\nwhether it is reachable — is stated as not-derived. Nothing here connects or reads.\n")
+			return out.String()
+		}
 		if command == "external-candidates" {
 			var args externalCandidatesCLIArgs
 			writeFlagHelp(&out, externalCandidatesCLIFlags(&args), command, nil)
+			return out.String()
+		}
+		if command == "event-envelope" {
+			// Dispatched but absent from the read-only discovery catalogue, so
+			// the fallback below would point at a page that omits it.
+			fmt.Fprintf(&out, "  -workspace string\n    \tTEI workspace directory\n")
+			fmt.Fprintf(&out, "  -application string\n    \toptional application canonical ID; narrows the answer to that application\n")
+			fmt.Fprintf(&out, "  -out string\n    \twrite the projection here instead of stdout\n")
+			fmt.Fprintf(&out, "\nreads the hooks an application's patterns declare and states what each one produces,\nwhich capability runs it and what it reads to decide. What the declaration does NOT\nsay — channel, endpoint, media type, credential, delivery confirmation — is stated\nas not-derived rather than guessed.\nDeclaring an event is not delivering it: nothing here publishes, subscribes or grants\npermission to send.\n")
 			return out.String()
 		}
 		if command == "self-build" {
@@ -513,43 +580,56 @@ func printHelp(out io.Writer, fs *flag.FlagSet, command string) {
 // and fails when the two disagree, so a newly dispatched command or a
 // changed dereference cannot leave this map behind.
 var sharedFlagNamesForDispatch = map[string][]string{
-	"application-api":            {"application", "out", "workspace"},
-	"application-screen":         {"application", "out", "workspace"},
-	"artifacts":                  {"application", "check", "out", "verification-output", "workspace"},
-	"consumer-impact":            {"database", "deployment", "version"},
-	"database-compatibility":     {"application", "deployment"},
-	"database-reconcile":         {"actual", "database", "history", "provider"},
-	"dbcheck":                    {"dsn"},
-	"deployment-abort":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
-	"deployment-pause":           {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
-	"deployment-provider-plan":   {"expected-revision", "plugin-lock", "run", "solution", "version"},
-	"deployment-ready-commands":  {"expected-revision", "plugin-lock", "run", "solution", "version"},
-	"deployment-reconcile":       {"deployment", "expected-revision", "plugin-lock", "run", "solution", "version"},
-	"deployment-record-attempt":  {"attempt", "expected-revision", "plugin-lock", "run", "solution", "version"},
-	"deployment-recovery":        {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "strategy", "target-solution", "target-version", "version"},
-	"deployment-resume":          {"expected-revision", "plugin-lock", "run", "solution", "version"},
-	"deployment-retry":           {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
-	"deployment-simulate":        {"deployment", "solution", "version"},
-	"deployment-start":           {"deployment", "plugin-lock", "run-id", "solution", "version"},
-	"deployment-start-recovery":  {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
-	"desired-schema":             {"database", "format", "provider"},
-	"external-contract":          {"document", "out"},
-	"grants":                     {"application", "grants-out", "workspace"},
-	"index":                      {},
-	"integration-surface":        {"application", "out", "workspace"},
-	"migration-fingerprint":      {"database", "version"},
-	"operation-api":              {"application", "operation", "out", "workspace"},
-	"operation-contract":         {"application", "operation", "out", "workspace"},
-	"operation-dialogue":         {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
-	"operation-dialogue-index":   {"application", "dialogue-channel", "dialogue-format", "out", "workspace"},
-	"operation-dialogue-session": {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
-	"operation-form":             {"application", "operation", "out", "workspace"},
-	"operations":                 {"application", "out", "workspace"},
-	"periods":                    {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
-	"plan-migration":             {"actual", "database", "provider", "version"},
-	"relation-query":             {},
-	"rule-constraint-plan":       {"format", "out", "workspace"},
-	"run-plan":                   {"business-date", "holidays", "output-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
-	"solution-release-graph":     {"deployment", "solution", "version"},
-	"validate":                   {},
+	"application-api":                   {"application", "out", "workspace"},
+	"application-release-compatibility": {"application", "deployment", "state", "version"},
+	"application-screen":                {"application", "out", "workspace"},
+	"artifacts":                         {"application", "check", "out", "verification-output", "workspace"},
+	"consumer-impact":                   {"database", "deployment", "version"},
+	"data-linkage":                      {"application", "out", "workspace"},
+	"database-compatibility":            {"application", "deployment", "state"},
+	"database-reconcile":                {"actual", "database", "history", "provider"},
+	"dbcheck":                           {"dsn"},
+	"deployment-abort":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-pause":                  {"expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-provider-plan":          {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-ready-commands":         {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-reconcile":              {"deployment", "evidence", "expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-record-attempt":         {"attempt", "expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-recovery":               {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "strategy", "target-solution", "target-version", "version"},
+	"deployment-resume":                 {"expected-revision", "plugin-lock", "run", "solution", "version"},
+	"deployment-retry":                  {"action", "expected-revision", "plugin-lock", "reason", "run", "solution", "version"},
+	"deployment-simulate":               {"deployment", "solution", "version"},
+	"deployment-start":                  {"deployment", "plugin-lock", "run-id", "solution", "version"},
+	"deployment-start-recovery":         {"expected-revision", "plugin-lock", "run", "run-id", "solution", "target-plugin-lock", "version"},
+	"desired-schema":                    {"database", "format", "provider"},
+	"external-contract":                 {"document", "out"},
+	"external-utilization":              {"document", "out"},
+	"event-envelope":                    {"application", "out", "workspace"},
+	"grants":                            {"application", "grants-out", "workspace"},
+	"index":                             {},
+	"init":                              {},
+	"integration-surface":               {"application", "out", "workspace"},
+	"issue-grant":                       {"grant-access", "grant-capability", "grant-declaration", "grant-declared-scope", "grant-issuer", "grant-kind", "grant-out", "grant-reason", "grant-resolved-root", "grant-run-key", "grant-scope", "issue-log"},
+	"migration-apply":                   {"allow-destructive", "apply", "confirm", "dsn", "plan"},
+	"migration-fingerprint":             {"database", "version"},
+	"normalize-postgres-plan":           {"database", "explain", "query", "schema"},
+	"observed-index":                    {"analysis", "plan", "schema"},
+	"operation-api":                     {"application", "operation", "out", "workspace"},
+	"operation-contract":                {"application", "operation", "out", "workspace"},
+	"operation-dialogue":                {"application", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-dialogue-index":          {"application", "dialogue-channel", "dialogue-format", "out", "workspace"},
+	"operation-dialogue-session":        {"application", "dialogue-answer", "dialogue-channel", "dialogue-format", "operation", "out", "workspace"},
+	"operation-form":                    {"application", "operation", "out", "workspace"},
+	"operations":                        {"application", "out", "workspace"},
+	"periods":                           {"advance", "application", "close-capability", "period-state-file", "period-states", "workspace"},
+	"plan-migration":                    {"actual", "database", "plan-out", "provider", "version"},
+	"provider-capabilities":             {"out"},
+	"relation-query":                    {},
+	"release-graph":                     {"application", "deployment", "state", "version"},
+	"rule-constraint-plan":              {"format", "out", "workspace"},
+	"run-plan":                          {"application", "business-date", "execute", "holidays", "lifecycle", "operation-input", "output-dsn", "store-confirm", "store-dsn", "period-state-file", "period-states", "run-log", "run-plan", "time-zone", "workspace"},
+	"schema-diff":                       {"actual", "desired"},
+	"solution-release-graph":            {"deployment", "solution", "version"},
+	"validate":                          {},
+	"workbench-model":                   {"analysis", "plan", "schema"},
 }
