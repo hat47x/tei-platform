@@ -86,12 +86,26 @@ type decisionsReport struct {
 
 // decisionEntry is one decision table in the list.
 type decisionEntry struct {
-	Operator  string                `json:"operator"`
-	File      string                `json:"file"`
-	HitPolicy string                `json:"hitPolicy"`
-	Inputs    []decisionInputEntry  `json:"inputs"`
-	Rows      []decisionRowEntry    `json:"rows"`
-	Findings  []decisionFindingView `json:"findings,omitempty"`
+	Operator  string               `json:"operator"`
+	File      string               `json:"file"`
+	HitPolicy string               `json:"hitPolicy"`
+	Inputs    []decisionInputEntry `json:"inputs"`
+	Rows      []decisionRowEntry   `json:"rows"`
+	// After are the decisions this one is applied after, in the order the mark
+	// states them, with the input each answer reaches when the mark states one.
+	After []decisionAfterEntry `json:"after,omitempty"`
+	// Findings  []decisionFindingView
+	Findings []decisionFindingView `json:"findings,omitempty"`
+}
+
+// decisionAfterEntry is one order the list states: an earlier decision and,
+// when the mark writes it, the input its answer feeds.
+type decisionAfterEntry struct {
+	// Operator is the decision that is decided first.
+	Operator string `json:"operator"`
+	// Takes is the input of this decision the earlier answer feeds, when the
+	// mark states one. It is empty when the mark states the order alone.
+	Takes string `json:"takes,omitempty"`
 }
 
 // decisionInputEntry is one input a decision reads.
@@ -130,6 +144,15 @@ func buildDecisionsReport(loaded workspace.Result, tables []workspace.DecisionTa
 			Operator:  string(table.Operator),
 			File:      table.File,
 			HitPolicy: string(table.HitPolicy),
+		}
+		// The order is part of what the table states, so the list shows it: a
+		// reader comparing decisions sees which one waits for which (§61), and
+		// which input an earlier answer reaches (§78).
+		for _, after := range table.After {
+			entry.After = append(entry.After, decisionAfterEntry{
+				Operator: string(after.Operator),
+				Takes:    after.Takes,
+			})
 		}
 		for _, input := range table.Inputs {
 			entry.Inputs = append(entry.Inputs, decisionInputEntry{Name: input.Name, Type: string(input.Input.Type)})
@@ -228,6 +251,15 @@ func writeDecisionsText(out io.Writer, report decisionsReport) {
 		fmt.Fprintf(out, "%s\t%s\t%s\n", decision.Operator, decision.HitPolicy, decision.File)
 		for _, input := range decision.Inputs {
 			fmt.Fprintf(out, "\treads %s: %s\n", input.Name, input.Type)
+		}
+		// The order is stated per decision, so a reader scanning the list sees
+		// which decisions wait for which, and which input an answer reaches.
+		for _, after := range decision.After {
+			if after.Takes != "" {
+				fmt.Fprintf(out, "\tafter %s\ttakes %s\n", after.Operator, after.Takes)
+				continue
+			}
+			fmt.Fprintf(out, "\tafter %s\n", after.Operator)
 		}
 		for _, row := range decision.Rows {
 			fmt.Fprintf(out, "\trow %d\t%s\tanswer %s\n", row.Row, strings.Join(row.Conditions, " / "), row.Answer)

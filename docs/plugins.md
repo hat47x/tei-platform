@@ -424,6 +424,26 @@ tei plugin-dependency-closure -package <パッケージのパス> -workspace <�
 **この区別をどう扱うかは未決です**（**要求は`#6055`が持っています**）。**この投影がするのは、いま何が起きるかを測れるようにすることだけです。**
 
 
+
+**私は `examples/first-plugin` から `plugin-package-materialize` で作った SB-1 パッケージでこのコマンドを実走しました。** `result` は二つの部分に分かれます。`package` は受け取ったバイト列の検証結果、`closure` は依存の閉包です。
+
+```
+package:  schemaVersion tei.plugin-package.verify/v0, verified true,
+          bytesDigest sha256:a9e1d5ec..., bytesLength 452, formatVersion 1,
+          plugin tei.memo.store@1.0.0, findings [], checked []
+closure:  root tei.memo.store, version 1.0.0, complete true,
+          nodes [], direct 0, transitive 0, missing []
+```
+
+**そして `notEstablished[]` が二箇所に在り、中身が同じではありません。** **これは私が実測で見つけた区別です。**
+
+| 場所 | 語数 | 語 |
+| --- | --- | --- |
+| `package.notEstablished[]` | **8** | `build-execution` / `source-to-build-binding` / `publication-or-origin` / `publisher-signature` / `contract-conformance` / `consumer-adoption` / `runtime-authority` / `install-or-enable` |
+| `closure.notEstablished[]` | **9** | 上の8語から `source-to-build-binding` を除き、`environment-selection` と `provider-binding-coverage` を加えたもの |
+
+**つまり `package` 側は「このバイト列を検証したことの天井」（Source と構築の対応を含む）を、`closure` 側は「この閉包を歩いたことの天井」（環境選択と提供元の被覆を含む）を示します。** **片方を他方の代用にできません。**
+
 `missing[]`はCatalogに存在しないIDの一覧です。**`complete:true`は「宣言された閉包がこのCatalogで満たされた」という意味だけ**で、環境選択・提供元の被覆・公開・署名・適合・実行権限の資格ではありません。`notEstablished[]`にその天井を毎回列挙します。
 
 パッケージのバイト列が拒否された場合、閉包は歩きません。結果は`closure`を持たず、`reason`で理由を示します。**拒否されたバイト列から依存を読まない**ためです。
@@ -491,7 +511,24 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 **つまり能力要求は「関数としては実装され、試験で固定されている」が、「製品経路には入っていない」という状態です。** **この3語のどれでも表せないので、私は分けて書きました。**
 **`capability_scoped.go` のコメントは「This is the product path」と書いていますが、これは現時点の事実ではありません**（**私は `cmd/tei/cli_result.go:440` を読んで確かめました**）。
 **製品経路へ接続されれば、この行は「動く」に変わります。**
-**この投影は能力依存の宣言を提案しません。** 宣言言語は今も一形式で、能力依存は未実装です（`coupling.notEstablished[]`の`capability-requirement-declaration`）。この入口がするのは、現在の形が何を縛るかを**測れるようにする**ことだけです。
+**この投影は能力依存の宣言を提案しません。** **しかし私は、宣言言語が既に能力要求の構文を持っていることを実測しました**（下記）。この入口がするのは、現在の形が何を縛るかを**測れるようにする**ことだけです。
+
+**宣言言語は `requires capability <kind> <id>` を持っています。****私は `internal/syntax/parser.go` の `case "requires":`（L1239-1290）を読み、既存の試験 `TestCapabilityRequirementIsParsedIntoItsOwnField` を走らせて PASS を確認しました。**
+
+```
+plugin tei.runtime.needs v1.0.0 {
+    runtime builtin
+
+    requires capability database-provider database.any
+    requires plugin tei.runtime.other ^1
+}
+```
+
+**2つの形がモデルで別の欄に保たれます**（**`RequiresCapabilities` と `Requires`**）。**`requires plugin <id> ^<major>` は実装を1つ名指し、`requires capability <kind> <id>` は**必要**を名指し、どの実装が満たすかは Resolver が決めます。** **`optional` は「その必要性なしで動かせる」ことを示し、満たされない `optional` はエラーになりません。**
+
+**従って `coupling.notEstablished[]` の `capability-requirement-declaration` は、「宣言の構文が無い」ことを意味しません。** **私はこの語が何を指すかを`internal/plugin/dependency_coupling.go:70` で確認しましたが、**その語の意図（結合の投影が扱わないこと、か、宣言が未実装なのか）は、私には確定できていません。**
+**この行の以前の記述（「能力依存は未実装」）は、少なくとも**宣言の構文**については誤りでした。私はそれを訂正します。**
+
 
 
 ### まだ選んでいない選択肢を見る
