@@ -64,6 +64,14 @@ func run(root, out, pkg, manifest string) error {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
 			continue
 		}
+		// A package's own tests are written by hand, not generated, so this
+		// generator must not remove them: regenerating deleted
+		// ruleshape_test.go once and the stage-reentry workflow caught it
+		// (2026-12-07). Generated sources still lose a file whose rule left
+		// the definition.
+		if strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
 		if _, kept := files[entry.Name()]; !kept {
 			if err := os.Remove(filepath.Join(out, entry.Name())); err != nil {
 				return err
