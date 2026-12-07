@@ -159,11 +159,18 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	reportBook := fs.Bool("report-book", false, "with -format pdf, add a title page and a table of contents")
 	reportFont := fs.String("report-font", "", "with -format pdf, a TrueType font file (.ttf) to embed for text the built-in faces cannot carry; the caller is responsible for the font license")
 	reportIssuedAt := fs.String("report-issued-at", "", "record the issuance of the rendered medium at this moment (RFC 3339); the issued bytes carry the issuance identity")
+	reportDeliveryID := fs.String("report-delivery-id", "", "with -report-inquiry, the delivery whose outcome the inquiry asks about")
+	reportDeliveryChain := fs.String("report-delivery-chain", "", "with -report-inquiry, the file holding the recorded delivery chain (JSON)")
+	reportIssuanceChain := fs.String("report-issuance-chain", "", "with -report-inquiry, the file holding the recorded issuance chain (JSON)")
+	reportInquiry := fs.Bool("report-inquiry", false, "print the inquiry about one unconfirmed delivery instead of rendering a medium; needs -report-delivery-id, -report-delivery-chain and -report-issuance-chain")
 	var allowedCapabilities inputFlag
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
 	fs.Var(&inputPairs, "input", "command input as name=value; repeatable")
 	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
+	// The inquiry is a print-out, not a render: it reads the delivery records a
+	// caller keeps and answers what is known. It needs no -workspace and no
+	// -pattern, so it runs before those guards and is checked here.
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "view")
@@ -174,6 +181,12 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	// Each guard names the flag that is wrong. One shared message over a chain of
 	// this length told a caller who had passed exactly one selector that they
 	// had passed more than one, which is the opposite of their argv.
+	if *reportInquiry {
+		if *reportDeliveryID == "" {
+			return fail("INVALID_ARGUMENT", "view -report-inquiry requires -report-delivery-id", 2)
+		}
+		return printDeliveryInquiry(out, *reportDeliveryID, *reportDeliveryChain, *reportIssuanceChain, fail)
+	}
 	switch {
 	case fs.NArg() != 0:
 		return fail("INVALID_ARGUMENT", "view does not take positional arguments", 2)
