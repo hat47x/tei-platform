@@ -229,6 +229,24 @@ func threeElementDevCheckFlagSet(command string, a *threeElementDevCheckArgs) *f
 	return fs
 }
 
+// threeElementRegressionArgs is the grammar of
+// `tei three-element obligation-regression`.
+type threeElementRegressionArgs struct {
+	before string
+	after  string
+	gates  bool
+}
+
+// threeElementRegressionFlagSet binds the two models and the gate switch.
+func threeElementRegressionFlagSet(command string, a *threeElementRegressionArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.before, "before", "", "path to the before model JSON")
+	fs.StringVar(&a.after, "after", "", "path to the after model JSON")
+	fs.BoolVar(&a.gates, "gate", false, "exit non-zero when the change removed a verification obligation")
+	return fs
+}
+
 // threeElementSubcommandFlagSet returns the FlagSet a subcommand parses, so a
 // caller that needs the grammar (help, discovery) reads the same declaration
 // the command reads. It returns nil for a name that is not a subcommand.
@@ -259,8 +277,8 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 		var args threeElementDiffArgs
 		return threeElementDiffFlagSet("three-element diff", &args)
 	case "obligation-regression":
-		var args threeElementDiffArgs
-		return threeElementDiffFlagSet("three-element obligation-regression", &args)
+		var args threeElementRegressionArgs
+		return threeElementRegressionFlagSet("three-element obligation-regression", &args)
 	case "obligations":
 		var modelPath string
 		return threeElementModelFlagSet("three-element obligations", &modelPath)

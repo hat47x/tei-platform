@@ -24,6 +24,7 @@ func runThreeElementObligationRegression(args []string, out io.Writer) (int, err
 	fs.SetOutput(io.Discard)
 	beforePath := fs.String("before", "", "path to the before model JSON")
 	afterPath := fs.String("after", "", "path to the after model JSON")
+	gate := fs.Bool("gate", false, "exit non-zero when the change removed a verification obligation")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element obligation-regression")
@@ -51,6 +52,16 @@ func runThreeElementObligationRegression(args []string, out io.Writer) (int, err
 	for _, change := range regression.Changes {
 		described = append(described, threeelement.DescribeObligationChange(change))
 	}
+	// -gate turns one verdict into an exit code: a removed obligation is a check
+	// nobody will run again, so a CI step should fail on it. Additions are not refused
+	// — an added obligation is new work, not lost coverage. The default invocation keeps
+	// the projection contract: exit 0 with ok:true.
+	code := 0
+	removedKind := regression.Summary.ByKind[threeelement.ObligationChangeRemoved]
+	refused := *gate && removedKind > 0
+	if refused {
+		code = 3
+	}
 	return writeThreeElementResponse(out, threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.obligation-regression/v0",
 		// The comparison was produced. It does not say the change is safe, that the
@@ -61,9 +72,13 @@ func runThreeElementObligationRegression(args []string, out io.Writer) (int, err
 			threeelement.ObligationRegression
 			// Described is the same change list as one line per change.
 			Described []string `json:"described"`
+			// GateRefused is true when -gate was given and the change removed an
+			// obligation, so the exit code and the payload say the same thing.
+			GateRefused bool `json:"gateRefused"`
 		}{
 			ObligationRegression: regression,
 			Described:            described,
+			GateRefused:          refused,
 		},
-	}, 0)
+	}, code)
 }
