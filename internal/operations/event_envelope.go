@@ -103,12 +103,7 @@ type EventHookWithoutOutput struct {
 	Phase   string           `json:"phase"`
 }
 
-// EventEnvelopeGap is one thing the projection could not resolve.
-type EventEnvelopeGap struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+type EventEnvelopeGap = ProjectionGap
 
 // EventEnvelopeDeclarations counts the declarations this projection read.
 type EventEnvelopeDeclarations struct {
