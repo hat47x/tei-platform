@@ -65,6 +65,11 @@ type DevCheckReport struct {
 	ModelFingerprint string               `json:"modelFingerprint"`
 	RowsPerData      int                  `json:"rowsPerData"`
 	Steps            []DevCheckStepResult `json:"steps"`
+	// RowSetSupplied is true when the caller supplied the rows instead of asking this
+	// gate to generate them. It is stated because RowsPerData is zero in that case and
+	// a consumer reading only the count could not tell "zero rows requested" from
+	// "rows supplied".
+	RowSetSupplied bool `json:"rowSetSupplied"`
 	// ErrorFindings is the number of error diagnostics, so a gate can branch on it
 	// without reading the diagnose document.
 	ErrorFindings int `json:"errorFindings"`
@@ -147,17 +152,31 @@ func RunDevCheckOnRows(model ThreeElementModel, rowsPerData int, dataset Generat
 	return runDevCheckSteps(model, rowsPerData, dataset, true)
 }
 
+// rowsPerDataOrZero reports the generated form's row count and zero for a supplied
+// set, where that count was never used.
+func rowsPerDataOrZero(supplied bool, rowsPerData int) int {
+	if supplied {
+		return 0
+	}
+	return rowsPerData
+}
+
 // runDevCheckSteps is the shared walk. supplied says the caller provided the row
-// set, which changes only how the test-data step describes itself.
+// set, which changes how the test-data step describes itself and whether RowsPerData
+// means anything.
 func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset GeneratedDataset, supplied bool) (DevCheckReport, error) {
 
 	out := DevCheckReport{
 		SchemaVersion:    devCheckSchemaVersion,
 		ModelID:          model.ModelID,
 		ModelFingerprint: ModelFingerprint(model),
-		RowsPerData:      rowsPerData,
-		Steps:            []DevCheckStepResult{},
-		NotCovered:       DevCheckNotCoveredValues(),
+		// RowsPerData is the number of candidates per Data element. It is meaningful
+		// only for the generated form; for a supplied set the document's own rows are
+		// what was judged, so the field is zero and the report says which form ran.
+		RowsPerData:    rowsPerDataOrZero(supplied, rowsPerData),
+		RowSetSupplied: supplied,
+		Steps:          []DevCheckStepResult{},
+		NotCovered:     DevCheckNotCoveredValues(),
 		AuthorityLimits: []string{
 			"a-clean-run-does-not-mean-the-model-is-accepted",
 			"clean-means-nothing-blocks-a-merge-not-that-nothing-was-reported",
@@ -202,7 +221,14 @@ func runDevCheckSteps(model ThreeElementModel, rowsPerData int, dataset Generate
 
 	// 4. test-data. When the caller supplied the set, this step reports what it read
 	// rather than claiming to have generated it.
-	detailText := fmt.Sprintf("%d row(s), %d value(s)", len(dataset.Rows), dataset.Summary.Values)
+	// The values are counted from the rows, not read from Summary: Summary is filled by
+	// GenerateTestData, and a supplied document carries whatever it carries — for the
+	// flat shape, nothing. Reading it reported "0 value(s)" for a set with values.
+	valueCount := 0
+	for _, row := range dataset.Rows {
+		valueCount += len(row.Values)
+	}
+	detailText := fmt.Sprintf("%d row(s), %d value(s)", len(dataset.Rows), valueCount)
 	if supplied {
 		detailText = "supplied: " + detailText
 	}

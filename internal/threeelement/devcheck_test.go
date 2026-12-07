@@ -600,3 +600,112 @@ func TestDevCheckDoesNotStateOppositeClaimsAboutTheRowStep(t *testing.T) {
 		}
 	}
 }
+
+// The test-data step counts values from the rows, not from the generator's Summary.
+// A supplied document carries whatever Summary it carries — for the flat shape,
+// nothing — so reading it reported "0 value(s)" for a set that plainly had values.
+func TestDevCheckCountsSuppliedValuesFromTheRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes: []DataAttribute{
+			{ID: "customerId", Name: "Customer ID", Type: "text", Key: true},
+			{ID: "name", Name: "Name", Type: "text"},
+		},
+		CompositeKey: []string{"customerId"},
+	}}
+	// A supplied set with two rows of two attributes each: four values. The Summary is
+	// left empty, which is what the flat loader produces.
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customerId", Value: "c-1"}, {Attribute: "name", Value: "Ada"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{
+				{Attribute: "customerId", Value: "c-2"}, {Attribute: "name", Value: "Bob"}}},
+		},
+	}
+
+	report, err := RunDevCheckOnRows(model, 2, dataset)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	detail := ""
+	for _, step := range report.Steps {
+		if step.Step == DevCheckStepTestData {
+			detail = step.Detail
+		}
+	}
+	if !containsStr(detail, "4 value(s)") {
+		t.Fatalf("the test-data step says %q, want it to count 4 values from the rows", detail)
+	}
+}
+
+// RowsPerData is zero for a supplied set, because that number was never used, and the
+// report states which form ran so zero is not read as "no rows requested".
+func TestDevCheckStatesWhichRowFormRan(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+
+	generated, err := RunDevCheck(model, 4)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if generated.RowSetSupplied {
+		t.Fatalf("the generated form reports a supplied set")
+	}
+	if generated.RowsPerData != 4 {
+		t.Fatalf("rowsPerData = %d, want 4", generated.RowsPerData)
+	}
+
+	supplied := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+		},
+	}
+	report, err := RunDevCheckOnRows(model, 4, supplied)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if !report.RowSetSupplied {
+		t.Fatalf("the supplied form does not report itself")
+	}
+	if report.RowsPerData != 0 {
+		t.Fatalf("rowsPerData = %d for a supplied set, want 0: that count shaped nothing",
+			report.RowsPerData)
+	}
+}
+
+// The counts and the form are independent: a supplied set still records the
+// obligations it judged, so zero RowsPerData does not mean the run did nothing.
+func TestDevCheckSuppliedStillJudgesObligations(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{{
+		ID: "customer", Name: "Customer",
+		Attributes:   []DataAttribute{{ID: "customerId", Name: "Customer ID", Type: "text", Key: true}},
+		CompositeKey: []string{"customerId"},
+	}}
+	supplied := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+			{DataID: "customer", Index: 1, Values: []GeneratedValue{{Attribute: "customerId", Value: "c-1"}}},
+		},
+	}
+	report, err := RunDevCheckOnRows(model, 2, supplied)
+	if err != nil {
+		t.Fatalf("dev check: %v", err)
+	}
+	if report.RowsPerData != 0 {
+		t.Fatalf("rowsPerData = %d, want 0", report.RowsPerData)
+	}
+	// The duplicate key must still be found, so the zero did not disable the check.
+	if report.RowViolations == 0 {
+		t.Fatalf("a duplicate key in a supplied set was not detected")
+	}
+}
