@@ -1,4 +1,4 @@
-﻿name: TEI 実PostgreSQL未実行スイートの検証
+name: TEI 実PostgreSQL未実行スイートの検証
 
 # #3681: 実PostgreSQLを前提にしながら、どのworkflowからも環境変数を設定されて
 # いなかった4系統を、使い捨てのservice containerで実行する。
@@ -752,6 +752,10 @@ jobs:
             'TestServeReadFromDBRefusesAHostSuppliedDatabase'
             'TestServeReadFromDBRequiresTheEnvironmentDSN'
             'TestServeReadFromDBUnusableDoesNotLeakTheDSN'
+            'TestMigrationApplyRunsAPlanAgainstRealPostgres'
+            'TestMigrationApplyRefusesAStalePlanAgainstRealPostgres'
+            'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
+            'TestThePlanFileRoundTripsThroughJSON'
           )
           for name in "${required[@]}"; do
             grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }

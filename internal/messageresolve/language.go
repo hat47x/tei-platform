@@ -6,7 +6,6 @@ import (
 
 	"golang.org/x/text/language"
 	"tei/internal/core"
-	"tei/internal/workspace"
 )
 
 // This file adds language-tag matching: which declared column answers a
@@ -99,7 +98,7 @@ type MatchedColumn struct {
 //
 // An exact match sorts before a sublanguage one. Columns of the same quality
 // keep the table's order, so the design's choice stays the tie-breaker.
-func MatchLanguage(table *workspace.MessageTable, requested string) []MatchedColumn {
+func MatchLanguage(table *Table, requested string) []MatchedColumn {
 	if table == nil {
 		return nil
 	}
@@ -125,7 +124,7 @@ func MatchLanguage(table *workspace.MessageTable, requested string) []MatchedCol
 // An exact match wins over a sublanguage one. Two exact matches are refused:
 // the design has two columns for the same language, and picking one would
 // discard the other's text without a rule.
-func BestMatch(table *workspace.MessageTable, requested string) (MatchedColumn, bool, error) {
+func BestMatch(table *Table, requested string) (MatchedColumn, bool, error) {
 	matches := MatchLanguage(table, requested)
 	if len(matches) == 0 {
 		return MatchedColumn{}, false, nil
@@ -148,7 +147,7 @@ func BestMatch(table *workspace.MessageTable, requested string) (MatchedColumn, 
 // It is Resolve with language matching instead of tag comparison. The
 // delegation, criticality and fallback rules are the same; only the question
 // "does this column answer this request" changes.
-func ResolveForLanguage(tables []workspace.MessageTable, req Request) (Resolved, error) {
+func ResolveForLanguage(tables []Table, req Request) (Resolved, error) {
 	table, err := sheetTable(tables, req.Sheet)
 	if err != nil {
 		return Resolved{}, err
@@ -258,7 +257,7 @@ func validRequestLanguage(tag string) bool {
 
 // bestColumnFor finds the one declared column that best answers a requested
 // language, refusing two exact matches for the same language.
-func bestColumnFor(table *workspace.MessageTable, requested string) (MatchedColumn, bool, error) {
+func bestColumnFor(table *Table, requested string) (MatchedColumn, bool, error) {
 	best, found, err := BestMatch(table, requested)
 	if err != nil {
 		return MatchedColumn{}, false, err
@@ -269,8 +268,8 @@ func bestColumnFor(table *workspace.MessageTable, requested string) (MatchedColu
 // sheetTable returns the one table that declares a sheet, refusing an ambiguous
 // or missing sheet. It is resolve.go's lookup, kept here so this file does not
 // reach into resolve's internals.
-func sheetTable(tables []workspace.MessageTable, sheet core.CanonicalID) (*workspace.MessageTable, error) {
-	var table *workspace.MessageTable
+func sheetTable(tables []Table, sheet core.CanonicalID) (*Table, error) {
+	var table *Table
 	for i := range tables {
 		if tables[i].Sheet != sheet {
 			continue
@@ -294,7 +293,7 @@ func sheetTable(tables []workspace.MessageTable, sheet core.CanonicalID) (*works
 
 // messageIn returns the one message of a table that has an ID, refusing an
 // unknown one.
-func messageIn(table *workspace.MessageTable, message core.CanonicalID) (*workspace.MessageDefinition, error) {
+func messageIn(table *Table, message core.CanonicalID) (*Message, error) {
 	for i := range table.Messages {
 		if table.Messages[i].ID == message {
 			return &table.Messages[i], nil
