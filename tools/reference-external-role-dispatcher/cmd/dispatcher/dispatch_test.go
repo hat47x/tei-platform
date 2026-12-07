@@ -244,6 +244,15 @@ func TestHarnessForRunNormalisesLikeBuildHarness(t *testing.T) {
 	if got := harnessForRun(cfg, "mystery"); got != "mystery" {
 		t.Fatalf("harnessForRun(mystery) = %q, want the raw value back", got)
 	}
+	// Explicit overrides are deliberately case-sensitive and unpadded: a value
+	// the runner would reject must reach that rejection, not be normalised
+	// away by the report (review P2 on the alias resolution).
+	if got := harnessForRun(cfg, " STEP "); got != " STEP " {
+		t.Fatalf("harnessForRun(' STEP ') = %q, want verbatim (the runner rejects it)", got)
+	}
+	if got := harnessForRun(cfg, "Step"); got != "Step" {
+		t.Fatalf("harnessForRun(Step) = %q, want verbatim (case-sensitive contract)", got)
+	}
 	// An empty override falls back to the configured default, then to DSH --
 	// never to the model's own harness.
 	if got := harnessForRun(cfg, ""); got != "dsh" {
