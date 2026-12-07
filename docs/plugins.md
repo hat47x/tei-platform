@@ -492,7 +492,25 @@ tei plugin-candidate-set -package <パッケージのパス> -workspace <作業�
 | `ambiguous` | 候補が複数残っていて、版を選べない |
 | `missing` | 候補が一つもない |
 
-**IDによる要求と機能による要求で、曖昧の意味が違います。** IDによる要求の候補が複数でも、**版が違うなら新しい版が選ばれる**ので曖昧ではありません（`resolvePlugin`と同じ規則）。同じ版が二つあるときだけ曖昧です。機能による要求では、**版が違う別々のベンダーが候補になる**ため、最新版という規則が意味を持ちません。**どちらのベンダーを選ぶかは、その規則がまだ無いため、曖昧のまま残します。**
+**IDによる要求と機能による要求で、曖昧の意味が違います。** IDによる要求の候補が複数でも、**版が違うなら新しい版が選ばれる**ので曖昧ではありません（`resolvePlugin`と同じ規則）。同じ版が二つあるときだけ曖昧です。機能による要求では、**版が違う別々のベンダーが候補になる**ため、最新版という規則が意味を持ちません。**どちらのベンダーを選ぶかは、その規則がまだ無いため、曖昧のまま残します。
+**私は `ambiguous: true` の実例を作って確かめました。** **`reference/workspace` を複製し、`tei.database.postgres` と同じ `database-provider database.postgres` を提供する2つ目のプラグイン（`tei.database.postgres.alt` v1.0.0）を足して走らせました:**
+
+```
+同一の能力を提供するプラグインが2つある場合:
+
+candidates:   2件
+  tei.database.postgres      1.0.0
+  tei.database.postgres.alt  1.0.0
+ambiguous:    true
+missing:      false
+ambiguousRequirements: ['database-provider database.postgres']
+```
+
+**候補が2件あると `ambiguous: true` になり、要求のキー（`kind id`）が `ambiguousRequirements[]` に載ります。** **`missing` は false のままです** — **候補は在るが、どれを選ぶかの規則が無い、という区別です。**
+
+**対照として、`reference/workspace` そのままでは候補1件・`ambiguous: false`・`ambiguousRequirements: []` でした。****つまりこの欄は「たまたま候補が一つだった」ではなく「本当に複数在る」ときだけ true になります。**
+
+**
 
 次のコマンドで、候補が一つある場合、候補がない場合、依存を宣言していない場合を確認できます。リポジトリのルートで実行してください。
 
