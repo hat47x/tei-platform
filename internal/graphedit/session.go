@@ -270,9 +270,17 @@ var LayoutOpKinds = []string{LayoutMove, LayoutAlignLeft, LayoutDistributeEvenly
 // It cannot fail on meaning, only on a malformed op: an unknown kind, a node
 // that is not shown, a point outside the bounds, or a non-finite coordinate. A
 // refused op changes nothing at all, so a caller never has a half-applied edit.
+//
+// A placement the geo layout produced records a transform back to declared
+// coordinates. Moving its points would make that record lie about where the
+// drawn subjects are, so every layout op is refused on such a placement and
+// neither the points nor the history change.
 func (s *Session) ApplyLayout(ops []LayoutOp) error {
 	if len(ops) == 0 {
 		return nil
+	}
+	if s.Placement.Layout == "geo" || s.Placement.Geo != nil {
+		return fmt.Errorf("graphedit: this placement was placed by the geo layout from declared positions; moving a point would break the recorded transform back to declared units")
 	}
 	points := make([]graphview.Point, len(s.Placement.Points))
 	copy(points, s.Placement.Points)

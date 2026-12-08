@@ -1,8 +1,10 @@
 package graphedit_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"tei/internal/graphedit"
@@ -609,5 +611,51 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 		if err := session.ApplyLayout([]graphedit.LayoutOp{op}); err != nil {
 			t.Fatalf("declared layout op %q is not accepted: %v", kind, err)
 		}
+	}
+}
+
+// A placement the geo layout produced records a transform back to declared
+// coordinates. Moving its points would make that record lie, so every layout
+// op is refused, and neither the points nor the undo history change.
+func TestApplyLayoutRefusesGeoPlacedPoints(t *testing.T) {
+	projection, err := graphview.Project(graphview.Request{Figure: graphview.FigureMap, Graph: editGraph()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection, Layout: "geo",
+		Bounds: graphview.Bounds{Width: 300, Height: 200, Padding: 20},
+		Positions: []graphview.DeclaredPosition{
+			{Key: editKey("a"), X: 0, Y: 0},
+			{Key: editKey("b"), X: 10, Y: 0},
+			{Key: editKey("c"), X: 10, Y: 10},
+		},
+		CRS:       "EPSG:4326",
+		AxisOrder: "lat-lon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := graphedit.Open(projection, placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := json.Marshal(session.Placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = session.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeA, X: 250, Y: 30, Reason: "a click"}})
+	if err == nil || !strings.Contains(err.Error(), "declared positions") {
+		t.Fatalf("move on a geo placement = %v, want a refusal that names the declared positions", err)
+	}
+	after, err := json.Marshal(session.Placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("a refused op changed the placement:\n%s\n%s", before, after)
+	}
+	if session.UndoLayout() {
+		t.Fatal("a refused op left something on the undo stack")
 	}
 }

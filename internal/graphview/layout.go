@@ -61,13 +61,22 @@ type Placement struct {
 // independent of which layout draws it, and mismatched pairs are reported.
 var Layouts = []string{"grid", "layered", "radial", "sequence", "geo"}
 
+// AxisOrderLonLat names the axis order whose first axis is longitude; a
+// declared position's X is then the longitude and its Y the latitude.
+const AxisOrderLonLat = "lon-lat"
+
+// AxisOrderLatLon names the axis order whose first axis is latitude — the
+// canonical storage order of EPSG:4326. A declared position's X is then the
+// latitude and its Y the longitude.
+const AxisOrderLatLon = "lat-lon"
+
 // AxisOrders is the closed set of axis-order declarations a geo layout accepts.
 // The order names which declared axis is which, because a coordinate reference
 // system's canonical axis order (EPSG:4326 stores latitude first) cannot be
 // inferred from the values, the shape or the display order. The layout never
 // swaps an axis: it records the declaration and consumes X as the first axis
 // and Y as the second, exactly as the caller declared them.
-var AxisOrders = []string{"lon-lat", "lat-lon"}
+var AxisOrders = []string{AxisOrderLonLat, AxisOrderLatLon}
 
 // DeclaredPosition is one subject's position in the declared coordinate
 // reference system, as the caller declared it. The key is the qualified subject
@@ -82,16 +91,32 @@ type DeclaredPosition struct {
 // GeoFit records what the geo layout did to the declared coordinates: the
 // coordinate reference system and axis order it was given, and the uniform
 // similarity transform it applied to fit them into the bounds. A consumer maps
-// a drawn point back to declared units with (pixel - offset) / scale. The
-// transform is uniform (one scale, no rotation, no axis swap), so relative
-// distances and shapes survive; anything else would silently redraw the
-// geography.
+// a drawn point back to declared units with
+//
+//	declared = origin + (pixel - offset) / scale
+//
+// where origin is the declared minimum of the placed subjects. The transform is
+// uniform (one scale, no rotation, no axis swap), so relative distances and
+// shapes survive; anything else would silently redraw the geography.
+//
+// Precision: the drawn points are rounded to three decimals, so the reverse map
+// of a drawn point carries a quantization error of up to 0.0005/scale per axis,
+// plus ordinary floating-point error. When Scale is 0 nothing was placed and
+// the transform names no drawable point: it is out of the reverse map's scope.
 type GeoFit struct {
 	CRS       string  `json:"crs"`
 	AxisOrder string  `json:"axisOrder"`
 	Scale     float64 `json:"scale"`
-	OffsetX   float64 `json:"offsetX"`
-	OffsetY   float64 `json:"offsetY"`
+	// Origin is the declared minimum of the placed subjects, in declared units.
+	// The transform is written relative to it so a subject far from the
+	// declared origin is not scaled through a huge intermediate value.
+	OriginX float64 `json:"originX"`
+	OriginY float64 `json:"originY"`
+	// Offset is the applied pixel offset, at applied precision (not rounded):
+	// rounding it would make the recorded transform disagree with the points
+	// it produced.
+	OffsetX float64 `json:"offsetX"`
+	OffsetY float64 `json:"offsetY"`
 }
 
 // LayoutRequest asks for coordinates. Layout is required.
@@ -133,9 +158,10 @@ func Lay(request LayoutRequest) (Placement, error) {
 		// nobody can safely read as a place, and an axis order the layout
 		// guessed would be exactly the inference the spatial design forbids.
 		// Two positions for one subject are equally malformed: the layout
-		// cannot know which one was meant. All are refused before anything is
-		// placed.
-		if request.CRS == "" {
+		// cannot know which one was meant. Non-finite declared coordinates
+		// would make the transform and every placement meaningless. All are
+		// refused before anything is placed.
+		if strings.TrimSpace(request.CRS) == "" {
 			return Placement{}, fmt.Errorf("graphview: the geo layout draws declared coordinates; name the coordinate reference system")
 		}
 		if !validAxisOrder(request.AxisOrder) {
@@ -147,6 +173,9 @@ func Lay(request LayoutRequest) (Placement, error) {
 				return Placement{}, fmt.Errorf("graphview: two positions were declared for %s; declare one", position.Key.Subject.ID)
 			}
 			declared[position.Key] = true
+			if !isFinite(position.X) || !isFinite(position.Y) {
+				return Placement{}, fmt.Errorf("graphview: the declared position for %s is not a finite coordinate", position.Key.Subject.ID)
+			}
 		}
 	}
 	placement := Placement{
@@ -161,7 +190,10 @@ func Lay(request LayoutRequest) (Placement, error) {
 		Losses:          []Loss{},
 		AuthorityLimits: append([]string(nil), request.Projection.AuthorityLimits...),
 	}
-	points, losses, fit := request.place()
+	points, losses, fit, placeErr := request.place()
+	if placeErr != nil {
+		return Placement{}, placeErr
+	}
 	placement.Points = points
 	placement.Losses = append(placement.Losses, losses...)
 	placement.Geo = fit
@@ -199,24 +231,24 @@ func figureLayoutMismatch(figure Figure, layout string) *Loss {
 // place dispatches to the layout and returns the points it could place. The geo
 // layout also returns what it was given and the transform it applied, so a
 // consumer can map drawn points back to declared units.
-func (request LayoutRequest) place() ([]Point, []Loss, *GeoFit) {
+func (request LayoutRequest) place() ([]Point, []Loss, *GeoFit, error) {
 	switch request.Layout {
 	case "grid":
 		points, losses := placeGrid(request)
-		return points, losses, nil
+		return points, losses, nil, nil
 	case "layered":
 		points, losses := placeLayered(request)
-		return points, losses, nil
+		return points, losses, nil, nil
 	case "radial":
 		points, losses := placeRadial(request)
-		return points, losses, nil
+		return points, losses, nil, nil
 	case "sequence":
 		points, losses := placeSequence(request)
-		return points, losses, nil
+		return points, losses, nil, nil
 	case "geo":
 		return placeGeo(request)
 	}
-	return nil, []Loss{{Code: LossEdgeNotDrawable, At: "layout", Detail: "no layout named " + request.Layout}}, nil
+	return nil, []Loss{{Code: LossEdgeNotDrawable, At: "layout", Detail: "no layout named " + request.Layout}}, nil, nil
 }
 
 // interior returns the drawing rectangle inside the padding.
@@ -448,22 +480,30 @@ func placeSequence(request LayoutRequest) ([]Point, []Loss) {
 // never applies a non-uniform transform: a map that quietly stretched one axis
 // would redraw the geography while looking like the caller's declaration.
 //
-// The transform is a fit into the bounds' interior with one scale and one
-// offset, recorded in the returned GeoFit so a consumer can map a drawn point
-// back to declared units with (pixel - offset) / scale. Subjects without a
-// declared position get no point and one position-missing loss each; an edge
-// with such an endpoint then has no point at one end, which the renderer input
-// refuses rather than drawing a dangling line.
-func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit) {
+// The transform is written relative to the declared minimum of the placed
+// subjects and scales that relative extent into the bounds' interior, so a
+// subject far from the declared origin is not scaled through a huge
+// intermediate value. The fit (scale, origin, offset) is recorded in the
+// returned GeoFit so a consumer can map a drawn point back to declared units.
+// Subjects without a declared position get no point and one position-missing
+// loss each; an edge with such an endpoint then has no point at one end, which
+// the renderer input refuses rather than drawing a dangling line.
+func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 	nodes := request.Projection.Nodes
 	minX, minY, width, height := request.Bounds.interior()
 	declared := make(map[modelref.Key]DeclaredPosition, len(request.Positions))
 	for _, position := range request.Positions {
 		declared[position.Key] = position
 	}
+	// Placed carries the surface ID next to its declared position: resolving
+	// the ID again per point would walk the whole node list for each subject.
+	type placedPosition struct {
+		id       string
+		position DeclaredPosition
+	}
 	points := make([]Point, 0, len(nodes))
 	var losses []Loss
-	placed := make([]DeclaredPosition, 0, len(nodes))
+	placed := make([]placedPosition, 0, len(nodes))
 	for _, node := range nodes {
 		position, ok := declared[node.Key]
 		if !ok {
@@ -473,68 +513,67 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit) {
 			})
 			continue
 		}
-		placed = append(placed, position)
+		placed = append(placed, placedPosition{id: node.ID, position: position})
 	}
-	if len(placed) > 0 {
-		minDeclX, maxDeclX := placed[0].X, placed[0].X
-		minDeclY, maxDeclY := placed[0].Y, placed[0].Y
-		for _, position := range placed {
-			minDeclX = math.Min(minDeclX, position.X)
-			maxDeclX = math.Max(maxDeclX, position.X)
-			minDeclY = math.Min(minDeclY, position.Y)
-			maxDeclY = math.Max(maxDeclY, position.Y)
-		}
-		spanX, spanY := maxDeclX-minDeclX, maxDeclY-minDeclY
-		scale := math.Inf(1)
-		if spanX > 0 {
-			scale = width / spanX
-		}
-		if spanY > 0 {
-			scale = math.Min(scale, height/spanY)
-		}
-		if math.IsInf(scale, 1) {
-			// Every declared subject sits at one point: there is no span to
-			// fit, so the transform is the identity and the point is centred.
-			scale = 1
-		}
-		offsetX := minX + width/2 - scale*(minDeclX+spanX/2)
-		offsetY := minY + height/2 - scale*(minDeclY+spanY/2)
-		for _, position := range placed {
-			points = append(points, Point{
-				ID: surfaceIDForNode(request.Projection, position.Key),
-				X:  round(offsetX + scale*position.X),
-				Y:  round(offsetY + scale*position.Y),
-			})
-		}
-		sort.SliceStable(points, func(i, j int) bool { return points[i].ID < points[j].ID })
-		losses = append(losses, request.spacingLosses(points)...)
-		return points, losses, &GeoFit{
+	if len(placed) == 0 {
+		return []Point{}, losses, &GeoFit{
 			CRS:       request.CRS,
 			AxisOrder: request.AxisOrder,
-			Scale:     scale,
-			OffsetX:   round(offsetX),
-			OffsetY:   round(offsetY),
-		}
+			Scale:     0,
+		}, nil
 	}
-	return []Point{}, losses, &GeoFit{
+	minDeclX, maxDeclX := placed[0].position.X, placed[0].position.X
+	minDeclY, maxDeclY := placed[0].position.Y, placed[0].position.Y
+	for _, entry := range placed {
+		minDeclX = math.Min(minDeclX, entry.position.X)
+		maxDeclX = math.Max(maxDeclX, entry.position.X)
+		minDeclY = math.Min(minDeclY, entry.position.Y)
+		maxDeclY = math.Max(maxDeclY, entry.position.Y)
+	}
+	spanX, spanY := maxDeclX-minDeclX, maxDeclY-minDeclY
+	var scale float64
+	switch {
+	case spanX > 0 && spanY > 0:
+		scale = math.Min(width/spanX, height/spanY)
+	case spanX > 0:
+		scale = width / spanX
+	case spanY > 0:
+		scale = height / spanY
+	default:
+		// Every declared subject sits at one point: there is no extent to
+		// fit, so the transform keeps the declared units and centres the one
+		// point. This is a magnification of 1, not a no-op — the centring
+		// translation is part of the recorded transform.
+		scale = 1
+	}
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
+		// A span so small that the fit overflows, or so extreme that the
+		// difference overflows: the transform is not representable, and
+		// drawing it would be a lie about the geography. A positive micro
+		// span is refused exactly like a zero span would have been mistaken
+		// for, because the two mean different geographies.
+		return nil, nil, nil, fmt.Errorf("graphview: the declared extent cannot be fitted into these bounds")
+	}
+	offsetX := minX + (width-scale*spanX)/2
+	offsetY := minY + (height-scale*spanY)/2
+	for _, entry := range placed {
+		points = append(points, Point{
+			ID: entry.id,
+			X:  round(offsetX + scale*(entry.position.X-minDeclX)),
+			Y:  round(offsetY + scale*(entry.position.Y-minDeclY)),
+		})
+	}
+	sort.SliceStable(points, func(i, j int) bool { return points[i].ID < points[j].ID })
+	losses = append(losses, request.spacingLosses(points)...)
+	return points, losses, &GeoFit{
 		CRS:       request.CRS,
 		AxisOrder: request.AxisOrder,
-		Scale:     0,
-		OffsetX:   0,
-		OffsetY:   0,
-	}
-}
-
-// surfaceIDForNode resolves the surface ID of the shown node a declared
-// position belongs to. The caller declares positions against qualified keys;
-// the projection's own surface IDs stay projection-local.
-func surfaceIDForNode(projection Projection, key modelref.Key) string {
-	for _, node := range projection.Nodes {
-		if node.Key == key {
-			return node.ID
-		}
-	}
-	return ""
+		Scale:     scale,
+		OriginX:   minDeclX,
+		OriginY:   minDeclY,
+		OffsetX:   offsetX,
+		OffsetY:   offsetY,
+	}, nil
 }
 
 // spacingLosses reports that points are closer together than the caller asked
@@ -602,6 +641,12 @@ func validAxisOrder(axisOrder string) bool {
 		}
 	}
 	return false
+}
+
+// isFinite reports whether the coordinate is a number a placement can carry. A
+// NaN or an infinity would make the transform and every placed point meaningless.
+func isFinite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // PointFor returns the point of one node and whether the layout placed it.

@@ -61,6 +61,18 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 	if len(graphview.Layouts) != 5 {
 		t.Fatalf("layouts = %v, want 5", graphview.Layouts)
 	}
+	axisOrders := map[string]string{
+		"lon-lat": graphview.AxisOrderLonLat,
+		"lat-lon": graphview.AxisOrderLatLon,
+	}
+	if len(axisOrders) != 2 {
+		t.Fatalf("axis orders = %v, want 2", graphview.AxisOrders)
+	}
+	for literal, value := range axisOrders {
+		if value != literal {
+			t.Errorf("axis order constant = %q, want %q", value, literal)
+		}
+	}
 	if len(modelref.WalkDirections) != 3 {
 		t.Fatalf("walk directions = %v, want the trace directions", modelref.WalkDirections)
 	}
