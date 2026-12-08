@@ -170,7 +170,7 @@ func logEntries(pathName, body string, firstLine int, diags *[]Diagnostic) []Log
 			if !logDateLine.MatchString(heading) {
 				*diags = append(*diags, Diagnostic{
 					Code:     CodeLogDateNotISO,
-					Severity: SeverityWarning,
+					Severity: SeverityError,
 					Path:     pathName,
 					Line:     lineNumber,
 					Message:  "OKF v0.2 section 9 requires ISO 8601 YYYY-MM-DD date headings; " + quoteKey(heading) + " is not one",
