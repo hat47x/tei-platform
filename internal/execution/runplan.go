@@ -225,6 +225,19 @@ func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string
 		// An unattended run cannot ask anyone, so it stops when a precondition is
 		// not met. An attended run keeps the previous behaviour: a person is
 		// present to handle the operation's refusal.
+		//
+		// A breakpoint is the design's "pause here" specification: it is a stop
+		// the caller asked for, so it applies to an attended run too — that is
+		// what makes it a breakpoint rather than a refusal. The unattended gate
+		// below keeps its own reason, so the two kinds of stop stay apart.
+		if reason := breakpointStops(operation, preconditions); reason != "" {
+			results = append(results, StepResult{Operation: string(operation), Status: "blocked", Detail: reason})
+			record.Status = runlog.Blocked
+			if err := appendIfOwned(journal, record, results); err != nil {
+				return decision, results, err
+			}
+			return decision, results, nil
+		}
 		if plan.Autonomy == "unattended" {
 			reason := reasonNoPreconditionCheck
 			if preconditions != nil {
