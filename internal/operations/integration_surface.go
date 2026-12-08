@@ -142,7 +142,6 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 	}
 
 	rules := allEffectRules(world)
-	out.Declarations.EffectRules = len(rules)
 
 	for _, rule := range rules {
 		if applicationFilter != "" {
@@ -150,6 +149,14 @@ func DeriveIntegrationSurface(world ir.World, applicationFilter string) Integrat
 				continue
 			}
 		}
+		// Count the rule only once it is actually reported on. Counting before the
+		// filter would make EffectRules include rules the answer never mentions,
+		// which breaks the identity connections + unattributedRules == effectRules
+		// as soon as a filter narrows to an application that uses fewer rules: the
+		// total would keep the unfiltered number while its parts covered only the
+		// filtered ones. A total that cannot be reconciled with its parts is the
+		// defect this projection's counters exist to prevent.
+		out.Declarations.EffectRules++
 		if _, ok := capabilities[rule.OnCapability]; !ok {
 			// This rule is unattributed. Count it once even though it may add two
 			// gap entries below (unknown trigger AND unknown effect Data): the

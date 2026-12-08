@@ -15,9 +15,9 @@ import (
 // and carried in the document, where a reader can read them without opening the
 // asset.
 //
-// The extraction is deliberately small. It reads a JSON object whose keys are
-// the field names the asset shows, in the order the array states them, and an
-// optional `required` array naming the fields the asset will not print without.
+// The extraction is deliberately small. It reads the fields and optional
+// requirements in a JSON object, or the printed expressions and groups in a
+// JRXML layout.
 // A format that cannot be read this way is refused rather than guessed at,
 // because a report whose fields were inferred from an asset the writer did not
 // understand is a report the reader was misled about.
@@ -32,6 +32,10 @@ type TemplateSemantics struct {
 	// Fields lists the field names the asset shows, in the order the asset
 	// states them.
 	Fields []string `json:"fields,omitempty"`
+	// Repeats lists fields printed once per record, in detail-band order.
+	Repeats []string `json:"repeats,omitempty"`
+	// Groups lists the groups declared by the asset, in declaration order.
+	Groups []string `json:"groups,omitempty"`
 	// Required lists the fields the asset will not print without.
 	Required []string `json:"required,omitempty"`
 }
@@ -42,13 +46,14 @@ type TemplateSemantics struct {
 // reader was misled about.
 var ErrUnsupportedTemplate = fmt.Errorf("report template semantics cannot be read")
 
-// TemplateSemanticsOf reads the layout rules a JSON template asset states.
+// TemplateSemanticsOf reads the layout rules a JSON or JRXML template asset states.
 //
 // The asset is a JSON object with an optional `fields` array (the field names
 // the asset shows, in order) and an optional `required` array (the fields the
 // asset will not print without). A field in `required` that `fields` does not
 // show is refused: an asset that requires a field it never prints would make
-// the report impossible to fill.
+// the report impossible to fill. JRXML instead states printed fields, detail
+// repetitions and groups; it does not state required fields.
 func TemplateSemanticsOf(asset TemplateAsset, content []byte) (TemplateSemantics, error) {
 	if strings.TrimSpace(asset.Name) == "" {
 		return TemplateSemantics{}, fmt.Errorf("%w: the asset names no template", ErrUnsupportedTemplate)
@@ -57,12 +62,18 @@ func TemplateSemanticsOf(asset TemplateAsset, content []byte) (TemplateSemantics
 		return TemplateSemantics{}, fmt.Errorf("%w: the asset bytes do not match the fingerprint the workspace recorded", ErrUnsupportedTemplate)
 	}
 	trimmed := strings.TrimSpace(string(content))
-	if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
-		return TemplateSemantics{}, fmt.Errorf("%w: the template asset is not a JSON object", ErrUnsupportedTemplate)
-	}
-	fields, required, err := readTemplateJSON(trimmed)
-	if err != nil {
-		return TemplateSemantics{}, fmt.Errorf("%w: %v", ErrUnsupportedTemplate, err)
+	var fields, required, repeats, groups []string
+	var err error
+	if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
+		fields, required, err = readTemplateJSON(trimmed)
+		if err != nil {
+			return TemplateSemantics{}, fmt.Errorf("%w: %v", ErrUnsupportedTemplate, err)
+		}
+	} else {
+		fields, repeats, groups, err = readTemplateJRXML([]byte(trimmed))
+		if err != nil {
+			return TemplateSemantics{}, fmt.Errorf("%w: the asset is not a JSON object or readable JRXML layout: %v", ErrUnsupportedTemplate, err)
+		}
 	}
 	for _, name := range required {
 		if !containsStringItem(fields, name) {
@@ -75,6 +86,8 @@ func TemplateSemanticsOf(asset TemplateAsset, content []byte) (TemplateSemantics
 		Fingerprint: asset.Fingerprint,
 		Fields:      fields,
 		Required:    required,
+		Repeats:     repeats,
+		Groups:      groups,
 	}, nil
 }
 
