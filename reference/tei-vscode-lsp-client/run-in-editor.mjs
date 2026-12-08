@@ -36,8 +36,27 @@ async function main() {
   //     (RULE_PHYSICAL_ENFORCEMENT_UNDECLARED on semantic/sales/validation.tei),
   //     so the diagnostics check does not pass on a clean Workspace.
   //
-  // The reference Workspace is read-only here; nothing is written to it.
-  const workspace = path.join(repoRoot, "reference", "workspace");
+  // The reference Workspace is read-only here; nothing is written to it. The
+  // editor opens a *copy* under the temp dir, not the tracked tree: a file
+  // added to the tracked reference Workspace would change the model revision
+  // that `tools/reference-first-web-target` pins as its acceptance baseline,
+  // and every session that touches reference/workspace pays for it.
+  const workspace = path.join(tmp, "workspace");
+  fs.cpSync(path.join(repoRoot, "reference", "workspace"), workspace, { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, "semantic", "sales", "emoji-probe.tei.md"),
+    [
+      "# 絵文字の位置の確かめ\ud83d\ude00",
+      "",
+      "```tei",
+      "namespace sales",
+      "",
+      "operator sales.emoji_probe:",
+      "  takes value: text",
+      "```",
+      "",
+    ].join("\n"),
+  );
 
   // Build the server so the extension is configured with a real binary and
   // does not depend on `go run` resolving from inside the editor.
@@ -74,6 +93,9 @@ async function main() {
     ),
   );
   process.env.TEI_E1_WORKSPACE = workspace;
+  // Where the in-editor test writes the captured screen, so the rendering can
+  // be looked at by a person.
+  process.env.TEI_E1_SCREENSHOT = path.join(tmp, "render.png");
 
   try {
     await runTests({

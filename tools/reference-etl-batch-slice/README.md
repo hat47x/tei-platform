@@ -86,7 +86,7 @@ go test ./tools/reference-etl-batch-slice -count=1
 
 - 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
 - チャンク・ストリーミング・差分・増分（設計§5の比較のみ）
-- 再開・回復・外部Effect（W7、`#4411`）
+- 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
 - CLIサブコマンド名の正式採用（O-02はOwner判断。候補名`batch`は`acceptedCommands`へ入れない）
 - Consumerによる実読取・Pin・複数memberの原子的公開（`#2604`）
