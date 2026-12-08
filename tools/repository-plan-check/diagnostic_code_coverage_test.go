@@ -84,17 +84,16 @@ func TestEveryDiagnosticCodeIsMentionedByATest(t *testing.T) {
 // listed rather than removed so the gap is visible and cannot grow. Remove an
 // entry when a test pins the code it names.
 var uncoveredDiagnosticCodesAllowed = map[string]string{
-	"APPLICATION_AMBIGUOUS":                 "declared in internal/documentdraft/draft.go; needs a draft whose subject matches two Applications",
-	"ARTIFACT_REVISION_MISMATCH":            "declared in internal/artifact/consistency.go; needs a revision skew that no fixture builds",
-	"EXTERNAL_CANDIDATE_INCOMPLETE":         "declared in internal/operations/external_candidates.go; needs a partially answered candidate",
-	"PROVISIONAL_GRANT_TRUST_SCOPE_INVALID": "declared in internal/security/provisionaleffectgrant/trustscope.go; the constructor rejects the value before a code can be emitted",
-	"RELATION_NOT_OF_SUBJECT":               "declared in internal/documentdraft/draft.go; needs a relation that exists but belongs to another subject",
+	"APPLICATION_AMBIGUOUS":         "declared in internal/documentdraft/draft.go; needs a draft whose subject matches two Applications",
+	"ARTIFACT_REVISION_MISMATCH":    "declared in internal/artifact/consistency.go; needs a revision skew that no fixture builds",
+	"EXTERNAL_CANDIDATE_INCOMPLETE": "declared in internal/operations/external_candidates.go; needs a partially answered candidate",
+	"RELATION_NOT_OF_SUBJECT":       "declared in internal/documentdraft/draft.go; needs a relation that exists but belongs to another subject",
 }
 
 // TestTheUncoveredCodeAllowlistDoesNotGrow pins the size of the allowlist so a
 // new gap has to be argued for rather than appended.
 func TestTheUncoveredCodeAllowlistDoesNotGrow(t *testing.T) {
-	if len(uncoveredDiagnosticCodesAllowed) > 5 {
+	if len(uncoveredDiagnosticCodesAllowed) > 4 {
 		t.Fatalf("the allowlist has %d entries; remove a fixed one before adding another", len(uncoveredDiagnosticCodesAllowed))
 	}
 	for code, reason := range uncoveredDiagnosticCodesAllowed {
