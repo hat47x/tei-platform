@@ -48,6 +48,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.check-rows/v0",
 	},
 	{
+		Name:          "persistence",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.persistence/v0",
+	},
+	{
 		Name:          "test-data",
 		RequiredFlags: []string{"model"},
 		OptionalFlags: []string{"rows"},

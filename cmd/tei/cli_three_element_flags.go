@@ -261,6 +261,9 @@ func threeElementSubcommandFlagSet(subcommand string) *flag.FlagSet {
 	case "check-rows":
 		var args threeElementCheckRowsArgs
 		return threeElementCheckRowsFlagSet("three-element check-rows", &args)
+	case "persistence":
+		var modelPath string
+		return threeElementModelFlagSet("three-element persistence", &modelPath)
 	case "dev-check":
 		var args threeElementDevCheckArgs
 		return threeElementDevCheckFlagSet("three-element dev-check", &args)

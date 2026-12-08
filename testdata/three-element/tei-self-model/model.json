@@ -63,7 +63,7 @@
     {
       "id": "dataElementDeclaration",
       "name": "Data element declaration",
-      "description": "DataElement: the Data model's identity, attributes, relations and composite key.",
+      "description": "DataElement: Id, Name, Description, Attributes, Relations, CompositeKey, AuthorityLimits and Table. Table is the database table that stores this element's rows; an empty field means the model declares no persistence mapping for this element, so a reader must refuse to read it rather than derive a name from the identity.",
       "attributes": [
         {
           "id": "id",
@@ -105,6 +105,12 @@
           "name": "relations",
           "type": "list",
           "nullable": true
+        },
+        {
+          "id": "table",
+          "name": "Table",
+          "type": "text",
+          "nullable": true
         }
       ],
       "compositeKey": [
@@ -130,7 +136,7 @@
     {
       "id": "dataAttributeDeclaration",
       "name": "Data attribute declaration",
-      "description": "DataAttribute: id, name, type, nullable, key. Type and key/nullable consistency are judged by Validate.",
+      "description": "DataAttribute: Id, Name, Type, Nullable, Key and Column. Column is the database column that stores this attribute; an empty field means the attribute's identity is used as the column name, and the persistence projection states which names came from an explicit declaration and which fell back to the identity.",
       "attributes": [
         {
           "id": "id",
@@ -158,6 +164,12 @@
           "id": "key",
           "name": "Key",
           "type": "boolean",
+          "nullable": true
+        },
+        {
+          "id": "column",
+          "name": "Column",
+          "type": "text",
           "nullable": true
         }
       ],
@@ -3178,6 +3190,157 @@
       "compositeKey": [
         "modelId"
       ]
+    },
+    {
+      "id": "persistenceMapping",
+      "name": "Persistence mapping",
+      "description": "PersistenceMapping: SchemaVersion, ModelId, ModelFingerprint, Tables, UnmappedData, Mapped, NotCovered, EmptyMeans and AuthorityLimits. Tables is what the model declares; UnmappedData names the Data elements it declares no Table for, and those are not readable. Mapped is true when at least one element declares a table. It reads no database.",
+      "compositeKey": [
+        "modelId"
+      ],
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schemaversion",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelId",
+          "name": "Modelid",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelFingerprint",
+          "name": "Modelfingerprint",
+          "type": "text"
+        },
+        {
+          "id": "tables",
+          "name": "Tables",
+          "type": "list"
+        },
+        {
+          "id": "unmappedData",
+          "name": "Unmappeddata",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "mapped",
+          "name": "Mapped",
+          "type": "boolean"
+        },
+        {
+          "id": "notCovered",
+          "name": "Notcovered",
+          "type": "list"
+        },
+        {
+          "id": "emptyMeans",
+          "name": "Emptymeans",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authoritylimits",
+          "type": "list"
+        }
+      ]
+    },
+    {
+      "id": "persistenceTable",
+      "name": "Persistence table",
+      "description": "PersistenceTable: DataId, Table, Columns and KeyColumns. One Data element's declared mapping: the table its rows live in and the columns its attributes use.",
+      "compositeKey": [
+        "dataId"
+      ],
+      "attributes": [
+        {
+          "id": "dataId",
+          "name": "Dataid",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "table",
+          "name": "Table",
+          "type": "text"
+        },
+        {
+          "id": "columns",
+          "name": "Columns",
+          "type": "list"
+        },
+        {
+          "id": "keyColumns",
+          "name": "Keycolumns",
+          "type": "list",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "persistenceColumn",
+      "name": "Persistence column",
+      "description": "PersistenceColumn: Attribute, Column, Source and Key. Source states whether the column name came from an explicit declaration or from the attribute's identity, so a consumer knows which names the model stated.",
+      "compositeKey": [
+        "attribute"
+      ],
+      "attributes": [
+        {
+          "id": "attribute",
+          "name": "Attribute",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "column",
+          "name": "Column",
+          "type": "text"
+        },
+        {
+          "id": "source",
+          "name": "Source",
+          "type": "text"
+        },
+        {
+          "id": "key",
+          "name": "Key",
+          "type": "boolean",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "persistenceProblem",
+      "name": "Persistence problem",
+      "description": "PersistenceProblem: Kind, Subject and Owners. An ambiguity in the declared mapping: two Data elements claiming one table, or two attributes claiming one column. Both sides are named; neither is preferred.",
+      "compositeKey": [
+        "kind",
+        "subject"
+      ],
+      "attributes": [
+        {
+          "id": "kind",
+          "name": "Kind",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "subject",
+          "name": "Subject",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "owners",
+          "name": "Owners",
+          "type": "list"
+        }
+      ]
     }
   ],
   "functionElements": [
@@ -3724,6 +3887,34 @@
           "operations": "R"
         }
       ]
+    },
+    {
+      "id": "persistence",
+      "name": "three-element persistence",
+      "type": "cli-subcommand",
+      "description": "Persistence projection: returns the table and columns the model declares for its Data elements, names the elements it declares none for, and reports the ambiguities in that mapping. It reads no database.",
+      "operations": [
+        {
+          "dataId": "persistenceMapping",
+          "operations": "R"
+        },
+        {
+          "dataId": "persistenceTable",
+          "operations": "R"
+        },
+        {
+          "dataId": "persistenceColumn",
+          "operations": "R"
+        },
+        {
+          "dataId": "persistenceProblem",
+          "operations": "R"
+        },
+        {
+          "dataId": "threeElementModel",
+          "operations": "R"
+        }
+      ]
     }
   ],
   "businessElements": [
@@ -3764,7 +3955,8 @@
             "testData",
             "checkRows",
             "diagnoseProgress",
-            "devCheck"
+            "devCheck",
+            "persistence"
           ]
         }
       ]

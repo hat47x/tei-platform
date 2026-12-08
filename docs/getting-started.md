@@ -463,6 +463,7 @@ go run ./examples/runtime-reattach
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
 | `check-rows` | `-model`（任意で `-rows` / `-rows-file`） | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `persistence` | `-model` | モデルが宣言した永続化写像（Data の `table`・属性の `column`）を返し、宣言の無い要素を `unmappedData` として名指す。**宣言が無い要素は読めない**（識別子からテーブル名を作らない）。同じテーブル・同じ列を二つが主張する曖昧さは `problems` に両方を返す。**データベースは読まない**（`notCovered` が述べる） |
 | `test-data` | `-model`（任意で `-rows`） | 宣言された型だけから作る候補行（値域・書式・属性間規則は `notCovered`） |
 | `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
 | `diagnose-progress` | `-before` `-after` | 編集で診断がどう変わったか（fixed・remaining・introduced を宣言ごとに名指す） |
