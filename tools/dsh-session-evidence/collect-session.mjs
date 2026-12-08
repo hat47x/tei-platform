@@ -727,15 +727,17 @@ export function collectSession(logText, options = {}) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
-    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>]");
+    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>] [--fail-on <key>=<max>[,<key>=<max>...]]");
     process.exit(2);
   }
   let input = argv[0];
   let out = null;
   let taskFile = null;
+  let failOn = null;
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === "-o") { out = argv[++i]; continue; }
     if (argv[i] === "--task-file") { taskFile = argv[++i]; continue; }
+    if (argv[i] === "--fail-on") { failOn = argv[++i]; continue; }
   }
   if (fs.existsSync(input) && fs.statSync(input).isDirectory()) {
     input = path.join(input, "session.v4.jsonl.zstd");
@@ -755,6 +757,65 @@ async function main() {
   if (out) fs.writeFileSync(out, text);
   else console.log(text);
   if (out) console.error(`wrote ${out} (${text.length} bytes)`);
+
+  // --fail-on turns repeated measurement into an automatic check. The decision
+  // is made by evaluateFailOn so it can be tested without running the collector
+  // (this package's tests import the functions rather than spawn the CLI).
+  if (failOn) {
+    const verdict = evaluateFailOn(result, failOn);
+    if (verdict.error) {
+      console.error(verdict.error);
+      process.exit(2);
+    }
+    if (verdict.exceeded.length > 0) {
+      console.error(`--fail-on exceeded: ${verdict.exceeded.join("; ")}`);
+      process.exit(1);
+    }
+  }
+}
+
+// evaluateFailOn decides whether a collected session exceeds the limits a
+// caller declares with `--fail-on <key>=<max>[,...]`.
+//
+// A session whose evidence exceeds a declared limit makes the run fail, so the
+// pattern the knowledge index describes is asserted instead of only observed.
+// Counts come from the same aggregates the summary reports (errorFamilies keys
+// are matched by prefix, digits already blanked).
+//
+// It returns `{error}` for a spec it cannot read, and `{exceeded}` naming each
+// limit the session is over; a run whose limits all hold returns `{exceeded:
+// []}`. An unknown key is not an error: it matches no error family and so
+// counts zero, which keeps "I invented a key" from passing silently as "no
+// evidence of that pattern" only when the caller checks the key spelling.
+export function evaluateFailOn(result, failOn) {
+  const exceeded = [];
+  for (const part of failOn.split(",")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) {
+      return { error: `--fail-on: expected <key>=<max>, got "${part}"` };
+    }
+    const key = part.slice(0, eq).trim();
+    const max = Number(part.slice(eq + 1).trim());
+    if (!Number.isFinite(max) || max < 0) {
+      return { error: `--fail-on: <max> must be a non-negative number, got "${part}"` };
+    }
+    let count;
+    if (key === "errors" || key === "errorCount") {
+      count = (result.calls ?? []).filter((c) => c.resultIsError === true).length;
+    } else if (key === "unknownTools") {
+      count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
+    } else if (key.startsWith("missingArgs:")) {
+      count = result.missingArgs?.[key.slice("missingArgs:".length)] ?? 0;
+    } else {
+      count = Object.entries(result.errorFamilies ?? {})
+        .filter(([family]) => family.startsWith(key))
+        .reduce((a, [, n]) => a + n, 0);
+    }
+    if (count > max) {
+      exceeded.push(`${key}: ${count} > ${max}`);
+    }
+  }
+  return { exceeded };
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
