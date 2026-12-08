@@ -211,6 +211,19 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 - **権限**: 入口ごとに現在のPrincipal・Scope・Grantを判定する。宣言に書いたRole名や能力名を、実行許可の代わりにしない。`internal/execution/permissions.go`の`RequirementsFromCatalog`と`GuardFromGrants`を再利用し、ETL専用の権限エンジンを作らない。
 - **結果**: 入口が違っても、同じ意味ID・同じ入力・同じ意味版なら、生成物のdigestは一致すべきである。一致しない場合は、入口・Binary・Artifact・環境の差を記録し、意味の差と環境の差を混同しない。
 
+### 10.1 EKIへの載せ替え適合判定票（2026-12-09、読み取り専用参照・NOT RUN）
+
+#4411 W8の成果物として、EKIの現行外部契約を**読み取り専用で**参照し、ETL/Batchの意味を外部Taskへ載せられるかを判定した票。接続・実行はしていない。参照した契約の版は次のGit blobに固定する（eki-fabric `256feb8`時点。blob: openapi.json `f41f9ba7bebd2b008970db35a8c330baee8bc76c`、外部README `1df2e911da750193c85517a7d0b6a0e16e51df05`）。作業ツリーは清浄（未コミット変更0件）。
+
+| 載せる対象 | EKI契約が提供するもの（実測） | 意味損失・停止線 | 判定 |
+| --- | --- | --- | --- |
+| 純粋変換級Batchの実行（workspace・入力・換算表の各パスを伴う） | `POST /v1/tasks`（`Idempotency-Key`必須）・`TaskRequest.parameters`（受理は構造検査のみ） | **parametersは実行端末へ配送されない**（外部README「parametersを実行端末へそのまま渡すことはありません」）——実行体が読むべき入力を指定できず、意味損失（O-07） | **NOT RUN**（接続なし） |
+| 純粋変換級の無人実行の前提 | `ReliabilityRequest.effect_mode`のenumは**`none`のみ**（"P0/MVP accepts pure-compute tasks only"） | 第一級（純粋変換）とは整合する。書込みを伴う三級（冪等書込み・非冪等・Commit不明）はこの契約の**外**であり、載せない（O-08） | **NOT RUN** |
+| 実行体の版の指定 | `executor.version_constraint`（指紋値には算入される） | **受理審査で評価されない**（外部README記載）——求めた版の実行体が実際に配られる保証が無い | **NOT RUN** |
+| 実行の同定と記録 | Task ID・Attempt・`Idempotency-Key`の収束（受理記録は無期限保持） | 記録自体は可能だが、TEIのrunlog/journalが運ぶ版・出力世代・fenceとは**別の欄**であり、両者を一つのPASSに畳まない。wire-shape-onlyを「実行済み」と表示しない | **NOT RUN** |
+
+**結論**: parametersの未配送のため、**純粋変換級でさえこの版のEKI Taskへは載せられない**（意味損失）。載せ替えの再評価条件は、parameters配送の契約版が公開されたとき（O-07）、または実行体登録（digest・版・schemaの一体化）が決まって受理審査が形式照合を始めたときである。停止線は設計§14 W8のとおり——EKIの契約版（上記のblob）を固定できないまま接続を主張しない。**この票は読み取り専用の参照であり、接続・実行・EKI側のOwner判断（#4194）を代替しない。**
+
 ## 11. 実行状況・件数・部分成功・失敗行・処理時間・Evidence・Receipt
 
 観測は「実行の記録」と「成果物の証拠」と「外部作用の受領」を分ける。
