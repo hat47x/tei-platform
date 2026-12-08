@@ -34,7 +34,7 @@ func runThreeElementMergeCurrentness(args []string, out io.Writer) (int, error) 
 			printHelp(out, fs, "three-element merge-currentness")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	for _, required := range []struct{ name, value string }{
 		{"proposal", parsed.proposal},
@@ -43,36 +43,36 @@ func runThreeElementMergeCurrentness(args []string, out io.Writer) (int, error) 
 		{"theirs", parsed.theirs},
 	} {
 		if strings.TrimSpace(required.value) == "" {
-			return failThreeElement("INVALID_ARGUMENT",
+			return failThreeElement(resultCodeInvalidArgument,
 				"three-element merge-currentness requires -"+required.name, 2, out)
 		}
 	}
 
 	baseModel, err := loadThreeElementModel(parsed.base)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	oursModel, err := loadThreeElementModel(parsed.ours)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	theirsModel, err := loadThreeElementModel(parsed.theirs)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 
 	// The proposal may be saved as the CLI envelope or as the bare result; the
 	// reader accepts both, so the caller does not have to know which one it kept.
 	proposal, err := decodeMergeResponse(parsed.proposal)
 	if err != nil {
-		return failThreeElement("PROPOSAL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeProposalLoadFailed, err.Error(), 2, out)
 	}
 
 	verdict, err := threeelement.QualifyMergeProposal(proposal, baseModel, oursModel, theirsModel)
 	if err != nil {
 		// A proposal that cannot be judged is refused, not reported as current:
 		// "we do not know" must not read as "nothing moved".
-		return failThreeElement("CURRENTNESS_CHECK_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeCurrentnessCheckFailed, err.Error(), 2, out)
 	}
 
 	// ok says a comparison was computed. It does not say the proposal may be

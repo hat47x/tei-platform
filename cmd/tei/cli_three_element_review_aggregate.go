@@ -33,28 +33,28 @@ func runThreeElementReviewAggregate(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element review-aggregate")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(mergePath) == "" {
-		return failThreeElement("INVALID_ARGUMENT", "three-element review-aggregate requires -merge", 2, out)
+		return failThreeElement(resultCodeInvalidArgument, "three-element review-aggregate requires -merge", 2, out)
 	}
 
 	merge, err := decodeMergeResponse(mergePath)
 	if err != nil {
-		return failThreeElement("MERGE_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeMergeLoadFailed, err.Error(), 2, out)
 	}
 	reviews := make([]threeelement.MergeReview, 0, len(reviewPaths))
 	for _, path := range reviewPaths {
 		review, err := decodeMergeReview(path)
 		if err != nil {
-			return failThreeElement("REVIEW_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeReviewLoadFailed, err.Error(), 2, out)
 		}
 		reviews = append(reviews, review)
 	}
 
 	aggregation, err := threeelement.AggregateReviews(merge, reviews)
 	if err != nil {
-		return failThreeElement("REVIEW_AGGREGATION_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeReviewAggregationFailed, err.Error(), 2, out)
 	}
 	response := threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.review-aggregate/v0",

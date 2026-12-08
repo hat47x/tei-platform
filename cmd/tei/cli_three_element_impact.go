@@ -31,24 +31,24 @@ func runThreeElementImpact(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element impact")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if strings.TrimSpace(parsed.model) == "" || strings.TrimSpace(parsed.subjectID) == "" ||
 		strings.TrimSpace(parsed.subjectKind) == "" {
-		return failThreeElement("INVALID_ARGUMENT",
+		return failThreeElement(resultCodeInvalidArgument,
 			"three-element impact requires -model, -subject-id and -subject-kind", 2, out)
 	}
 	model, err := loadThreeElementModel(parsed.model)
 	if err != nil {
-		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
 	analysis, err := threeelement.AnalyzeChangeImpact(model, parsed.subjectID, parsed.subjectKind)
 	if err != nil {
 		switch {
 		case errors.Is(err, threeelement.ErrImpactSubjectKindUnsupported):
-			return failThreeElement("IMPACT_SUBJECT_KIND_UNSUPPORTED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeImpactSubjectKindUnsupported, err.Error(), 2, out)
 		default:
-			return failThreeElement("IMPACT_SUBJECT_NOT_FOUND", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeImpactSubjectNotFound, err.Error(), 2, out)
 		}
 	}
 	report := threeelement.ValidateModel(model)

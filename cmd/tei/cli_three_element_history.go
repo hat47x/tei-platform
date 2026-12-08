@@ -27,23 +27,23 @@ func runThreeElementHistory(args []string, out io.Writer) (int, error) {
 			printHelp(out, fs, "three-element history")
 			return 0, nil
 		}
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	if len(models) == 0 {
-		return failThreeElement("INVALID_ARGUMENT", "three-element history requires at least one -model, in snapshot order", 2, out)
+		return failThreeElement(resultCodeInvalidArgument, "three-element history requires at least one -model, in snapshot order", 2, out)
 	}
 
 	snapshots := make([]threeelement.ThreeElementModel, 0, len(models))
 	for _, path := range models {
 		model, err := loadThreeElementModel(path)
 		if err != nil {
-			return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+			return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 		}
 		snapshots = append(snapshots, model)
 	}
 	history, err := threeelement.BuildHistory(snapshots)
 	if err != nil {
-		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+		return failThreeElement(resultCodeInvalidArgument, err.Error(), 2, out)
 	}
 	response := threeElementResponse{
 		SchemaVersion: "tei.cli.three-element.history/v0",
