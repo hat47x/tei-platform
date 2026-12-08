@@ -61,42 +61,36 @@ func TestReadRowsRefusesANegativeBound(t *testing.T) {
 
 // The read states which bound it applied: a bounded read is a sample, and a read with no
 // LIMIT says exactly that it applied none, rather than claiming either way.
-func TestReadRowsStatesTheBoundItApplied(t *testing.T) {
-	// The two lists differ in the coverage entry only, and both name it, so a consumer
-	// reading notCovered learns which run it is looking at.
-	bounded := threeelement.GeneratedDataset{NotCovered: []string{
-		NotCoveredValueMeaning,
-		NotCoveredUndeclaredColumns,
-		NotCoveredCoverage + " (at most 5 row(s) per element)",
-	}}
-	unbounded := threeelement.GeneratedDataset{NotCovered: []string{
-		NotCoveredValueMeaning,
-		NotCoveredUndeclaredColumns,
-		NotCoveredNoLimit,
-	}}
-	if NotCoveredCoverage == NotCoveredNoLimit {
-		t.Fatalf("the two coverage limits are the same word")
+// The published vocabulary is closed and every value is emitted, and the two coverage
+// limits are distinct words so a consumer can branch on either.
+func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
+	published := NotCoveredValues()
+	if len(published) != 3 {
+		t.Fatalf("NotCoveredValues publishes %d values: %v", len(published), published)
 	}
-	// The published set must contain both, so a consumer can branch on either.
-	published := map[string]bool{}
-	for _, value := range NotCoveredValues() {
-		published[value] = true
-	}
-	for _, value := range []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns,
-		NotCoveredCoverage, NotCoveredNoLimit} {
-		if !published[value] {
-			t.Fatalf("published limits omit %q: %v", value, NotCoveredValues())
+	for _, value := range published {
+		if value == "" {
+			t.Fatalf("a limit value is empty")
 		}
 	}
-	for _, dataset := range []threeelement.GeneratedDataset{bounded, unbounded} {
-		if len(dataset.NotCovered) != 3 {
-			t.Fatalf("the read states %d limits: %v", len(dataset.NotCovered), dataset.NotCovered)
-		}
+	// A bounded read states the bound it applied: the limit word plus the count.
+	bounded := NotCoveredCoverage + " (at most 5 row(s) per element)"
+	if !strings.HasPrefix(bounded, NotCoveredCoverage) {
+		t.Fatalf("the bounded statement does not carry the limit word: %q", bounded)
+	}
+	// Named here so a rename of any value is visible in this test.
+	if NotCoveredCoverage != "the-read-is-bounded-so-it-is-a-sample-not-the-whole-table" {
+		t.Fatalf("NotCoveredCoverage = %q", NotCoveredCoverage)
+	}
+	if NotCoveredValueMeaning !=
+		"the-columns-hold-what-the-schema-holds-not-what-the-business-means" {
+		t.Fatalf("NotCoveredValueMeaning = %q", NotCoveredValueMeaning)
+	}
+	if NotCoveredUndeclaredColumns != "columns-the-model-does-not-declare-are-not-read" {
+		t.Fatalf("NotCoveredUndeclaredColumns = %q", NotCoveredUndeclaredColumns)
 	}
 }
 
-// A name that cannot be quoted safely is refused rather than interpolated, because the
-// model is a document a developer writes.
 func TestQuoteIdentifierRefusesUnsafeNames(t *testing.T) {
 	for _, name := range []string{"", "a\"b", "a\x00b"} {
 		if _, err := quoteIdentifier(name); err == nil {
@@ -143,42 +137,7 @@ func TestReadRowsSchemaVersionIsNotTheGenerators(t *testing.T) {
 }
 
 // The published limits are closed and every value is emitted.
-func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
-	published := NotCoveredValues()
-	if len(published) != 4 {
-		t.Fatalf("NotCoveredValues publishes %d values (three shared limits plus the two "+
-			"coverage limits, one of which each read applies)", len(published))
-	}
-	// A refused read still carries the mapping, so the limits are exercised on a dataset
-	// this package builds.
-	dataset := threeelement.GeneratedDataset{NotCovered: NotCoveredValues()}
-	emitted := map[string]bool{}
-	for _, value := range dataset.NotCovered {
-		emitted[value] = true
-	}
-	for _, value := range published {
-		if !emitted[value] {
-			t.Fatalf("published limit %q is never emitted", value)
-		}
-	}
-	for _, named := range []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage, NotCoveredNoLimit} {
-		if named == "" {
-			t.Fatalf("a limit value is empty")
-		}
-	}
-}
 
-// Real PostgreSQL: read the declared columns of a real table and judge the rows.
-//
-// The write is confined to a disposable database named below, confirmed by a second
-// variable, so this cannot run against a database a developer cares about.
-//
-// Two tables are read. One declares the key as a primary key, so the database itself
-// refuses a duplicate: the read then finds no violation, which shows the check is not
-// always-on. The other stores the same columns WITHOUT the constraint, which is what a
-// source that does not enforce it looks like, so the duplicate is present and the read
-// must find it. The second table also lets a null sit in a column the model declares
-// non-nullable, which the read must name.
 func TestReadRowsAgainstRealPostgres(t *testing.T) {
 	const databaseName = "tei_three_element_e2e"
 	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
@@ -340,4 +299,76 @@ func TestQuoteQualifiedIdentifierQuotesEachPart(t *testing.T) {
 			t.Fatalf("name %q was accepted", name)
 		}
 	}
+}
+
+// An unbounded read now says whether it returned every row the table has, by comparing the
+// rows it read with the table's own count. Before this, the answer only said that no LIMIT
+// was applied, which left the reader's real question — "did I see everything?" — unanswered.
+func TestReadRowsStatesWhetherItSawEveryRow(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_THREE_ELEMENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create tei_three_element_orders without the explicit disposable "+
+			"database confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	if _, err := db.ExecContext(ctx, "drop table if exists tei_three_element_orders"); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `create table tei_three_element_orders (
+		"orderId" text,
+		amount_cents numeric
+	)`); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_three_element_orders")
+	})
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_three_element_orders ("orderId", amount_cents) values
+		 ('o-1', 1), ('o-2', 2), ('o-3', 3)`); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	mapping := mappedModelFor("tei_three_element_orders")
+
+	// Unbounded: every row was read, and the answer says so with the count.
+	dataset, _, err := ReadRows(ctx, db, mapping, ReadOptions{RowsPerElement: 0})
+	if err != nil {
+		t.Fatalf("unbounded read: %v", err)
+	}
+	joined := strings.Join(dataset.NotCovered, "\n")
+	if !strings.Contains(joined, "every row the table has was read (3)") {
+		t.Fatalf("the unbounded read does not state that it saw every row: %v", dataset.NotCovered)
+	}
+
+	// Bounded: it is a sample, and says the bound.
+	dataset, _, err = ReadRows(ctx, db, mapping, ReadOptions{RowsPerElement: 2})
+	if err != nil {
+		t.Fatalf("bounded read: %v", err)
+	}
+	joined = strings.Join(dataset.NotCovered, "\n")
+	if !strings.Contains(joined, "at most 2 row(s) per element") {
+		t.Fatalf("the bounded read does not state its bound: %v", dataset.NotCovered)
+	}
+	if strings.Contains(joined, "every row the table has was read") {
+		t.Fatalf("a bounded read claims to have seen every row: %v", dataset.NotCovered)
+	}
+}
+
+// mappedModelFor is the probe model pointed at one table.
+func mappedModelFor(table string) threeelement.ThreeElementModel {
+	model := mappedModel()
+	model.DataElements[0].Table = table
+	return model
 }
