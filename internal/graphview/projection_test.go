@@ -142,6 +142,39 @@ func TestProjectionReportsTheUnresolvableEdge(t *testing.T) {
 	}
 }
 
+// The flow figure draws one direction per pair: branching and merging stay,
+// the edge that runs against a shown direction is a back-edge loss.
+func TestFlowFigureKeepsBranchesAndNamesBackEdges(t *testing.T) {
+	graph := modelref.Graph{
+		Schema: "tei.modelref.v0",
+		Nodes: []modelref.Node{
+			{Key: viewKey("a")},
+			{Key: viewKey("b")},
+			{Key: viewKey("c")},
+		},
+		Edges: []modelref.Edge{
+			// A branch out of a and a merge into c are drawn.
+			{From: viewKey("a"), To: viewRef("b"), Relation: "sends"},
+			{From: viewKey("a"), To: viewRef("c"), Relation: "sends"},
+			{From: viewKey("b"), To: viewRef("c"), Relation: "sends"},
+			// b -> a runs against the shown a -> b; it is named, not drawn.
+			{From: viewKey("b"), To: viewRef("a"), Relation: "returns"},
+		},
+	}
+	projection, err := graphview.Project(projectviewRequest(graphview.FigureFlow, graph))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three of the four declared edges share the flow's direction.
+	if len(projection.Edges) != 3 {
+		t.Fatalf("edges = %d, want 3", len(projection.Edges))
+	}
+	counts := graphview.LossCounts(projection)
+	if counts[graphview.LossBackEdge] != 1 {
+		t.Fatalf("losses = %v, want exactly one back-edge", graphview.LossSummary(projection))
+	}
+}
+
 func TestTableFigureReportsEveryEdgeAsALoss(t *testing.T) {
 	projection, err := graphview.Project(projectviewRequest(graphview.FigureTable, viewGraph()))
 	if err != nil {
