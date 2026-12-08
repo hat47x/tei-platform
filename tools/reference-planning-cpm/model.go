@@ -125,11 +125,13 @@ type TaskSchedule struct {
 // the project completion of this scenario after the constraint was added; the
 // unconstrained Completion of the report is unchanged, because the two answers
 // are different questions. A scenario whose order could not be computed carries
-// no completion: an absent answer is not a zero.
+// no completion and states why in Diagnostics: an absent answer is not a zero,
+// and a missing reason would hide the boundary.
 type ResourceSchedule struct {
-	Name       string   `json:"name"`
-	Order      []string `json:"order"`
-	Completion *int     `json:"completion,omitempty"`
+	Name        string       `json:"name"`
+	Order       []string     `json:"order"`
+	Completion  *int         `json:"completion,omitempty"`
+	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // Diagnostic is one named reason the input was rejected. A cycle rejection

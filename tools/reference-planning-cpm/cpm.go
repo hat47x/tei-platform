@@ -321,14 +321,19 @@ func serializeResource(in Input, dependencies []Dependency, resource ExclusiveRe
 	for index := 1; index < len(order); index++ {
 		constrained = append(constrained, Dependency{From: order[index-1], To: order[index]})
 	}
-	serialized, _, ok := forwardPass(in.Tasks, constrained)
+	serialized, rejection, ok := forwardPass(in.Tasks, constrained)
 	if !ok {
 		// The scenario order respects every reachability precedence between
 		// the resource's own tasks, so the added chain edges cannot close a
 		// cycle. What can still fail is the day count: serializing can push a
 		// sum of durations past the representable range. The honest answer is
-		// the order without a completion, not a made-up one.
-		return ResourceSchedule{Name: resource.Name, Order: order}
+		// the order without a completion and with the reason attached, not a
+		// made-up completion and not a silent gap.
+		scenario := ResourceSchedule{Name: resource.Name, Order: order}
+		if rejection != nil {
+			scenario.Diagnostics = []Diagnostic{*rejection}
+		}
+		return scenario
 	}
 	completion := serialized.Completion
 	return ResourceSchedule{Name: resource.Name, Order: order, Completion: &completion}

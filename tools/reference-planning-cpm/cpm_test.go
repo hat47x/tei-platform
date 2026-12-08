@@ -242,6 +242,45 @@ func TestDurationOverflowIsRefusedNotWrapped(t *testing.T) {
 	}
 }
 
+// TestScenarioOverflowKeepsItsReason fixes the boundary the third review found:
+// A takes the largest representable count and B follows it only inside the
+// resource scenario, so the unconstrained answer is representable while the
+// serialized one is not. The report stays computed for the CPM answer, the
+// scenario carries no completion, and the scenario states why — a caller must
+// be able to tell the reason, not see a silent gap.
+func TestScenarioOverflowKeepsItsReason(t *testing.T) {
+	maxDuration := int(^uint(0) >> 1)
+	input := Input{
+		SchemaVersion: InputSchema,
+		TimeUnit:      "day",
+		Tasks: []Task{
+			{ID: "A", Duration: durationOf(maxDuration)},
+			{ID: "B", Duration: durationOf(1)},
+		},
+		ExclusiveResources: []ExclusiveResource{{Name: "rig", Tasks: []string{"A", "B"}}},
+	}
+	report := Compute(input, Options{})
+	if report.Verdict != VerdictComputed {
+		t.Fatalf("verdict = %s, want computed; the unconstrained answer is representable", report.Verdict)
+	}
+	if report.Completion == nil || *report.Completion != maxDuration {
+		t.Fatalf("unconstrained completion = %v, want %d", report.Completion, maxDuration)
+	}
+	if len(report.Resources) != 1 {
+		t.Fatalf("resources = %d, want 1", len(report.Resources))
+	}
+	scenario := report.Resources[0]
+	if scenario.Completion != nil {
+		t.Fatalf("scenario completion = %d; the serialized sum is not representable, so the field must be absent", *scenario.Completion)
+	}
+	if len(scenario.Diagnostics) != 1 || scenario.Diagnostics[0].Code != DiagDurationOverflow {
+		t.Fatalf("scenario diagnostics = %+v, want one %s", scenario.Diagnostics, DiagDurationOverflow)
+	}
+	if got := renderList(scenario.Order); got != "A, B" {
+		t.Fatalf("scenario order = %q, want A, B", got)
+	}
+}
+
 // TestTreatingParentsAsPrecedenceTurnsTheBaseFixtureIntoACycle is the mutant
 // proof for the wbs boundary. By default the base fixture computes (verdict
 // computed); the mutant that reads the parent link D→A as precedence closes
@@ -472,11 +511,26 @@ func TestCompareBites(t *testing.T) {
 	}
 
 	// An expectation that both fixes a completion and requires it absent is a
-	// format error when read, and no report can satisfy it when compared.
+	// format error when read, and no report can satisfy it when compared. The
+	// compared case starts from the correct cycle report and adds only the
+	// Completion field to the expectation, so the contradiction itself is the
+	// only mismatch — a verdict or task-count difference must not carry it.
+	cycleInput, err := LoadInput(filepath.Join(fixtureDir(t), "cycle.json"))
+	if err != nil {
+		t.Fatalf("load cycle input: %v", err)
+	}
+	correctCycle := Compute(cycleInput, Options{})
+	if comparison := Compare(correctCycle, expected); comparison.Status != "ok" {
+		t.Fatalf("the correct cycle report must match before the mutation: %+v", comparison.Mismatches)
+	}
 	contradiction := expected
 	contradiction.Completion = &zero
-	if comparison := Compare(correct, contradiction); comparison.Status != "mismatch" {
-		t.Fatalf("a self-contradictory expectation must mismatch, got %s", comparison.Status)
+	contradictionComparison := Compare(correctCycle, contradiction)
+	if contradictionComparison.Status != "mismatch" {
+		t.Fatalf("a self-contradictory expectation must mismatch, got %s", contradictionComparison.Status)
+	}
+	if len(contradictionComparison.Mismatches) != 1 || contradictionComparison.Mismatches[0].Field != "expected:completion" {
+		t.Fatalf("the only mismatch must be expected:completion, got %+v", contradictionComparison.Mismatches)
 	}
 	if _, err := LoadExpectedRaw([]byte(`{"schemaVersion":"tei.reference.planning-cpm-expected/v0","verdict":"rejected","completion":8,"completionAbsent":true}`)); err == nil {
 		t.Fatalf("an expectation that fixes a completion and requires it absent must fail to load")
