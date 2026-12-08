@@ -49,7 +49,7 @@ type DecisionPredecessorAnswer struct {
 	// Predecessors preserves this predecessor's own evidence, recursively.
 	// A cycle cut is a terminal observation, not a fabricated answer.
 	Predecessors []DecisionPredecessorAnswer
-	CycleCut bool
+	CycleCut     bool
 }
 
 // DecisionAnswerBinding states that a decision's answer feeds one input of the
