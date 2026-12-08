@@ -8,9 +8,9 @@ import "testing"
 func TestEvidenceVocabulariesAreCovered(t *testing.T) {
 	t.Run("provenance", func(t *testing.T) {
 		values := []Provenance{
-			ProvenanceUnspecified, ProvenanceSynthetic, ProvenanceRealPG, ProvenanceProvisionalGrant,
+			ProvenanceUnspecified, ProvenanceSynthetic, ProvenanceRealPG,
 		}
-		want := []string{"unspecified", "synthetic", "real-pg", "provisional-grant"}
+		want := []string{"unspecified", "synthetic", "real-pg"}
 		if len(values) != len(want) {
 			t.Fatalf("a provenance value was dropped: %d values", len(values))
 		}

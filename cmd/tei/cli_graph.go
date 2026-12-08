@@ -1,14 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"sort"
 	"strings"
 
-	"tei/internal/documentdraft"
 	"tei/internal/graphview"
 	"tei/internal/modelref"
 	"tei/internal/modelref/diagrambridge"
@@ -467,11 +465,15 @@ func graphDiagramOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	if err != nil {
 		return resultInvalidArgument(out, graphCommandName, err.Error())
 	}
-	draft, err := readDiagramDraft(args.DiagramPath)
+	raw, err := os.ReadFile(args.DiagramPath)
 	if err != nil {
-		return resultLoadFailure(out, graphCommandName, err)
+		return resultLoadFailure(out, graphCommandName, fmt.Errorf("graph -diagram: %w", err))
 	}
-	graph, unresolved, err := diagrambridge.DiagramGraph(draft.content, args.Scope)
+	content, err := diagrambridge.ParseDiagramDraft(raw)
+	if err != nil {
+		return resultLoadFailure(out, graphCommandName, fmt.Errorf("graph -diagram: %w", err))
+	}
+	graph, unresolved, err := diagrambridge.DiagramGraph(content, args.Scope)
 	if err != nil {
 		return resultLoadFailure(out, graphCommandName, err)
 	}
@@ -484,72 +486,6 @@ func graphDiagramOperationJSON(out io.Writer, args graphArgs) (int, error) {
 		return code, err
 	}
 	return code, nil
-}
-
-// diagramOccurrence is one occurrence of a draft, decoded only as far as the
-// diagram read needs.
-type diagramOccurrence struct {
-	Content struct {
-		Diagram *documentdraft.DiagramContent `json:"diagram"`
-	} `json:"content"`
-}
-
-// diagramDraft is the part of a document draft this entry reads. It decodes
-// only what the conversion needs, so a draft schema extension does not break
-// the read. Both the bare draft and the envelope `model document-draft`
-// writes are accepted; the envelope carries the draft itself under result.
-type diagramDraft struct {
-	Occurrences []diagramOccurrence `json:"occurrences"`
-	// Result is the envelope's draft slot: the CLI answer wraps the draft in
-	// {ok, result}, and result IS the draft object. Ok is checked when the
-	// envelope shape is used.
-	Result  *diagramEnvelope `json:"result,omitempty"`
-	content documentdraft.DiagramContent
-}
-
-// diagramEnvelope is the CLI answer shape whose result slot holds the draft.
-type diagramEnvelope struct {
-	Ok *bool `json:"ok"`
-	// The draft fields the envelope carries, decoded as a diagramDraft without
-	// recursing into the envelope again.
-	Occurrences []diagramOccurrence `json:"occurrences"`
-}
-
-// draftOccurrences returns the occurrence list from whichever shape the file
-// uses: the bare draft, or the CLI envelope around it.
-func (d *diagramDraft) draftOccurrences() []diagramOccurrence {
-	if d.Result != nil {
-		return d.Result.Occurrences
-	}
-	return d.Occurrences
-}
-
-// readDiagramDraft reads a draft document and takes the first occurrence whose
-// content carries a diagram. Both the bare draft and the `model
-// document-draft` CLI envelope are accepted; an envelope that reports
-// ok=false is refused rather than mined for a diagram. A draft without a
-// diagram occurrence is a load failure, not an empty graph: "no diagram" and
-// "a diagram with no nodes" are different answers.
-func readDiagramDraft(path string) (diagramDraft, error) {
-	var draft diagramDraft
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return diagramDraft{}, fmt.Errorf("graph -diagram: %w", err)
-	}
-	if err := json.Unmarshal(raw, &draft); err != nil {
-		return diagramDraft{}, fmt.Errorf("graph -diagram: the draft is not a document draft JSON: %w", err)
-	}
-	if draft.Result != nil && draft.Result.Ok != nil && !*draft.Result.Ok {
-		return diagramDraft{}, fmt.Errorf("graph -diagram: the draft document reports ok=false")
-	}
-	occurrences := draft.draftOccurrences()
-	for _, occurrence := range occurrences {
-		if occurrence.Content.Diagram != nil {
-			draft.content = *occurrence.Content.Diagram
-			return draft, nil
-		}
-	}
-	return diagramDraft{}, fmt.Errorf("graph -diagram: the draft carries no diagram occurrence")
 }
 
 // graphNodeList collects the -nodes values of an induced selection. One value

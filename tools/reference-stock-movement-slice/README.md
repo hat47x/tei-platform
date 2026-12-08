@@ -207,7 +207,7 @@ TEI_STOCK_MOVEMENT_PG_DSN='...' ./sms -mode record -movement 201 -warehouse 1 \
 - **派生と補償の両方ではない。** 現在の実装は「記録と現在高を同じ取引で書き、失敗すれば両方とも戻す」**原子的な更新**である。`after-commit` のように記録の後で別取引で現在高を動かす派生や、記録=":成功"だが現在高の更新が失敗したときの補償（取り消し記録）は実装していない。
 - **本番の権限・認可・耐久性を確かめていない。** 所有者のルーチンは固定フィクスチャで、配備先が設置・検証するもの。`Grant` の実値もこのスライスが渡す。
 - **並行実行を確かめていない。** 1接続・逐次のみ。
-- **`stock.movement.record` を製品のApplication Pattern（command）として接続していない。** 能力の宣言と実書込みの間に、製品の command 経路を置く作業が残っている。
+- **製品の Application Pattern（command）への接続は宣言済み。** `stock_ledger.record_movement`（command Pattern）と `realize stock.movement.record with custom go` が Workspace にあり（PR #7244）、契約の試験（`capability_contract_test.go`）が宣言と書込みの一致を確かめる。実書込み自体はこのスライスが Runner を直接呼ぶ参照実装である。
 
 ## 関連
 

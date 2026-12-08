@@ -51,8 +51,7 @@ type oracleGap struct {
 // oracleKnownGaps is keyed by run id (case id, or variant id for variant cases).
 // Every pin is a Reader-vs-oracle disagreement; the oracle is never edited to
 // match the Reader except by a recorded policy decision (see provenance above).
-var oracleKnownGaps = map[string]oracleGap{
-}
+var oracleKnownGaps = map[string]oracleGap{}
 
 // gapSeen records which pinned (run, field) pairs were observed in this process.
 var gapSeen = map[string]bool{}

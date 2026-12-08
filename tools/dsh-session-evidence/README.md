@@ -48,6 +48,26 @@ node <tai-repo>/evaluations/tools/check-sk02-pair-eligibility.cjs trial-group.js
   --task-file <participant task>
 ```
 
+### `collect-session.mjs` を直接使う
+
+```sh
+node tools/dsh-session-evidence/collect-session.mjs <session.v4.jsonl.zstd|dir> \
+  [-o out.json] [--task-file <task>] [--fail-on <key>=<max>[,<key>=<max>...]]
+```
+
+`--fail-on` は、**測った値が宣言した上限を超えたら非ゼロで終わる**ようにします。観測しただけのパターンを、繰り返しの測定で**自動の検査**にするための道具です。
+
+| 指定 | 何を数えるか |
+| --- | --- |
+| `errors` / `errorCount` | 結果がエラーだったcallの件数 |
+| `unknownTools` | 未知のtool名の件数（合計） |
+| `missingArgs:<tool>` | そのtoolが必須引数の欠落で拒否された件数 |
+| それ以外の語 | `errorFamilies` の**接頭辞一致**の合計（数字は伏せ済み） |
+
+終了コードは `0`（すべて上限内）、`1`（1つ以上超過。超過した指定をstderrに名指し）、`2`（`<key>=<max>` として読めない指定、または負・非数値の上限）。**上限ちょうどの件数は収まります**（超えたときだけ失敗）。数える元は要約が報告する集計と同じなので、要約と`--fail-on`が別の数を数えることはありません。
+
+**存在しない語を書いても失敗しません**（どのfamilyにも一致せず0件になるため）。指定する語は要約に出るfamily名で綴ってください。
+
 ## 回帰テストが守るもの（合成fixture）
 
 - **全frame展開**: 連結zstd frameのうち先頭だけを展開する単一frame復号は
