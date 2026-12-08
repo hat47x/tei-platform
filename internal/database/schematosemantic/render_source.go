@@ -50,7 +50,12 @@ func RenderSource(result ProjectionResult) string {
 
 	var out strings.Builder
 	fmt.Fprintf(&out, "namespace %s\n", string(namespace.ID))
-	fmt.Fprintf(&out, "\n// Generated from live introspection: %s at %s\n", result.Provenance.Source, result.Provenance.CapturedAt)
+	// The comment states where the observation came from, and it follows the
+	// provenance: a projection of a saved schema snapshot is not a live
+	// introspection, and calling it one would be a false claim in the text a
+	// reader reads. The live wording is unchanged.
+	fmt.Fprintf(&out, "\n// Generated from %s: %s at %s\n",
+		observationPhrase(result.Provenance.Source), result.Provenance.Source, result.Provenance.CapturedAt)
 
 	for _, data := range namespace.Data {
 		fmt.Fprintf(&out, "\ndata %s {\n", dataName(data, namespace.ID))
@@ -100,6 +105,20 @@ func RenderSource(result ProjectionResult) string {
 		}
 	}
 	return out.String()
+}
+
+// observationPhrase states, in prose, where the observation the projection
+// describes came from. The live wording is the one the renderer has always
+// used; a saved snapshot says so, because it is not a live introspection.
+func observationPhrase(source string) string {
+	switch source {
+	case liveIntrospectionSource:
+		return "live introspection"
+	case savedSnapshotSource:
+		return "a saved schema snapshot"
+	default:
+		return source
+	}
 }
 
 // dataName returns the symbol a Data is declared by. An empty symbol falls back

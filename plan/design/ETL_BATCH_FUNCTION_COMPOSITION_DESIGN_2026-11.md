@@ -247,7 +247,7 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 | **Java** | `tools/reference-generator-selection`の`templates/*.java.tmpl`（`Main.java`・`LineAmounts.java`・`TeiFailure.java`）と`java_test.go`・`java_failure_contract_test.go` | 契約・fixture・同じ独立Expectedで候補を生成・選択・検証する。失敗契約（`TeiFailure`）もTarget側で同一の区分を保つ | build入力の対象が基準版で解消できない場合は`unsupported` |
 | **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go`、`wasi_node.js` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
 | **Wasm / WASI** | 同`wasi_test.go`・`wasm_test.go`、`templates/wasi_node.js` | 同一bytesを再現してからbuildする。実行はsandbox/measurementの範囲で行い、OS権限の境界を`reference-generator-selection`側の隔離に委ねる | build入力・OS承認・権限境界が未確認なら実行しない |
-| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | 未評価。[#4435](https://github.com/hat47x/tei-platform/issues/4435)が「追加できる／追加できない（制約付き）」を証拠付きで判定する。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
+| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | **評価済み・追加できない（2026-12-08実測、[#4435](https://github.com/hat47x/tei-platform/issues/4435)）**。検証環境（Windows、.NET SDK無し、Framework 4の`csc.exe`のみ）で、同一ソースの2回ビルドが**byte同一にならない**ことを実測（異なるディレクトリ・同一ディレクトリ再ビルドのいずれもdigestが変わる。`-deterministic`は旧cscで未対応＝CS2007）。既存Generator契約の受入が要求するbuild reproducibility「path-independent-twice」を満たせないため、候補を追加しない。再評価の条件：.NET SDK（Roslyn `-deterministic`付きcsc）が導入された環境での再実測。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
 
 **Target追加の規則（提案）**:
 1. 新しいTargetは「Generator候補」として契約・fixture・同一独立Expectedで検証してから実行単位にする。意味側にTarget名を持ち込まない（`#2510`/`#988`/`#1018`の境界）。
@@ -1381,3 +1381,12 @@ RB-01〜05は**独立Expectedに追加する候補**であり、この文書内�
 CS-01〜05は[#1180](https://github.com/hat47x/tei-platform/issues/1180)・[#2514](https://github.com/hat47x/tei-platform/issues/2514)へ追加する独立Expectedの候補であり、ここに第二の試験正本を作らない。P0の[#4410](https://github.com/hat47x/tei-platform/issues/4410)は副作用のない固定TSV・単一Result・Go/CLI二入口を優先し、共同公開やDB Commitを初回Gateへ追加しない。実Store/DB/ProviderとConsumerの検証は、必要な要求が定まった後に各Ownerの既存受入へ接続する。
 
 **検証上限**：本節は#5830の再レビューと既存設計の照合、合成例に基づく提案である。新しいGo/CLI/DB/Provider、二Processの公開切替、実Consumer、確定件数の実測、Ownerの意味受理、exact-head CIは NOT RUN / NOT ACCEPTED。新しいETL専用DSL・共通Scheduler・Host・永続Generation Store・分散Transaction Managerは採用しない。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `tools/reference-etl-batch-slice/contract.go`
+> - `tools/reference-etl-batch-slice/evidence.go`
+> - `tools/reference-etl-batch-slice/external.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

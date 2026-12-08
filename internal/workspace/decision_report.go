@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"tei/internal/core"
+	"tei/internal/syntax"
 )
 
 // A decision table is written in Markdown so a business reader can read it. The
@@ -32,13 +35,41 @@ type DecisionReport struct {
 	Markdown string
 }
 
+// decisionHitPolicyWords states a hit policy in the words a business reader
+// uses, so the page describes the policy the table actually states.
+//
+// The words are the meaning, not a restatement of the name: unique claims
+// exactly one row, and first makes the table's order a priority so more than
+// one row may apply while the earliest one answers.
+func decisionHitPolicyWords(policy syntax.DecisionHitPolicy) string {
+	switch policy {
+	case syntax.DecisionHitPolicyUnique:
+		return "一つの記録に当たる行はちょうど一つ。二つ当たれば競合として報告する"
+	case syntax.DecisionHitPolicyFirst:
+		return "表の順序が優先順位。上から順に見て最初に当たった行が答え"
+	default:
+		// A policy this reader does not know is not described in words it does
+		// not have: the page states the name and says the meaning is unknown.
+		return "この読み取りが意味を知らない一致方針"
+	}
+}
+
 // RenderDecisionReport writes one decision table as Markdown for a business
 // reader: what it reads, what it answers, and what the analysis proved.
-func RenderDecisionReport(table DecisionTable) DecisionReport {
+//
+// The findings about the decisions as a whole are passed in, because the page
+// must not claim that the analysis proved everything while this decision is in
+// a ring whose answer cannot be decided from the tables alone.
+func RenderDecisionReport(table DecisionTable, aboutDecisions []DecisionFinding) DecisionReport {
 	var page strings.Builder
 	fmt.Fprintf(&page, "# %s\n\n", table.Operator)
 	fmt.Fprintf(&page, "- 定義: `%s`\n", table.File)
-	fmt.Fprintf(&page, "- 一致方針: `%s`（一つの記録に当たる行はちょうど一つ）\n", table.HitPolicy)
+	// The policy is described in the reader's words, and the words must match
+	// the policy the table states (§71). A page that said "exactly one row
+	// applies" under first would tell a reader the opposite of what the table
+	// does: under first the order is a priority and more than one row may
+	// apply.
+	fmt.Fprintf(&page, "- 一致方針: `%s`（%s）\n", table.HitPolicy, decisionHitPolicyWords(table.HitPolicy))
 	if table.AnswerKind != "" {
 		fmt.Fprintf(&page, "- 答えの型: `%s`\n", table.AnswerKind)
 	}
@@ -51,6 +82,29 @@ func RenderDecisionReport(table DecisionTable) DecisionReport {
 			parts = append(parts, fmt.Sprintf("`%s %s`", domain.Input, domain.Written))
 		}
 		fmt.Fprintf(&page, "- 答える範囲: %s\n", strings.Join(parts, "、"))
+	}
+	if len(table.After) != 0 {
+		// The order and the feed are the table's own statements (§61, §78). A
+		// reader of this page has to see them: the answer a decision gives can
+		// depend on a decision decided before it, and an input it reads can be
+		// an earlier decision's answer. A page that left them out would show a
+		// table that reads an input nobody could see the source of.
+		parts := make([]string, 0, len(table.After))
+		for _, after := range table.After {
+			if after.Takes != "" {
+				parts = append(parts, fmt.Sprintf("`%s` の後に当て、その答えを `%s` に入れる", after.Operator, after.Takes))
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("`%s` の後に当てる（答えは渡さない）", after.Operator))
+		}
+		fmt.Fprintf(&page, "- 順序: %s\n", strings.Join(parts, "、"))
+	}
+	// Whether this table can become code is part of what a reader needs to
+	// know, and of what this product can promise (§80). A page that stayed
+	// quiet would let a reader write an ordered table and then wonder why no
+	// generated function appeared.
+	if verdict := DecisionCodegenVerdictFor(table); !verdict.Lowerable {
+		fmt.Fprintf(&page, "- 生成Go: 下げられない（%s）\n", verdict.Reason)
 	}
 	page.WriteString("\n")
 
@@ -81,7 +135,7 @@ func RenderDecisionReport(table DecisionTable) DecisionReport {
 	}
 	page.WriteString("\n")
 
-	findings := AnalyzeDecisionTable(table)
+	findings := append(AnalyzeDecisionTable(table), aboutDecisions...)
 	page.WriteString("## 検査結果\n\n")
 	if len(findings) == 0 {
 		page.WriteString("この解析が証明できた重複も漏れもありません。**これは表が正しいという意味ではありません。**\n")
@@ -119,6 +173,8 @@ func decisionFindingTitle(kind DecisionFindingKind) string {
 		return "同じ記録に二つの行が当たる（重複）"
 	case DecisionFindingGap:
 		return "どの行も当たらない記録がある（漏れ）"
+	case DecisionFindingCycle:
+		return "表どうしが互いを待っている（循環）"
 	}
 	return "この解析では決められない"
 }
@@ -140,10 +196,31 @@ func renderReportWitness(witness []DecisionWitnessValue) string {
 
 // RenderDecisionReports renders every decision table of one Load, in the order
 // the Load read them.
+//
+// Each page carries the findings about the decisions as a whole that name it,
+// so a page for a decision in a ring does not claim that the analysis proved
+// everything.
 func RenderDecisionReports(loaded Result) []DecisionReport {
+	graphFindings := DecisionGraphFindings(BuildDecisionGraph(loaded))
 	reports := make([]DecisionReport, 0, len(loaded.DecisionTables))
 	for _, table := range loaded.DecisionTables {
-		reports = append(reports, RenderDecisionReport(table))
+		reports = append(reports, RenderDecisionReport(table, DecisionFindingsAbout(graphFindings, table.Operator)))
 	}
 	return reports
+}
+
+// DecisionFindingsAbout returns the findings that are about one decision: the
+// ones that name it. A finding about several decisions is about each of them,
+// so a page for any decision of a ring carries it.
+func DecisionFindingsAbout(findings []DecisionFinding, operator core.CanonicalID) []DecisionFinding {
+	var out []DecisionFinding
+	for _, finding := range findings {
+		for _, named := range finding.Decisions {
+			if named == operator {
+				out = append(out, finding)
+				break
+			}
+		}
+	}
+	return out
 }

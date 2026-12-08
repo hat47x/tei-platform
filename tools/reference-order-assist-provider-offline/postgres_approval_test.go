@@ -43,7 +43,7 @@ func TestPostgresPWF01ApprovalPinnedToQuoteDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	d1 := createAndSync(t, h, a, "Q-WF01", 500).Digest
-	if err := h.server.OpenCase(h.ctx, "CASE-WF01", "Q-WF01"); err != nil {
+	if err := h.server.OpenCase(h.ctx, "CASE-WF01", "Q-WF01", ""); err != nil {
 		t.Fatal(err)
 	}
 	h.mustDecide(Decision{CaseID: "CASE-WF01", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d1})
@@ -72,7 +72,7 @@ func TestPostgresPWF01ApprovalPinnedToQuoteDigest(t *testing.T) {
 	h.mustDecide(Decision{CaseID: "CASE-WF01", Stage: "S1-manager", Actor: "mgr-kato", Decision: "approve", IfMatch: d2})
 
 	// Delegation: deputy-ito may act for head-sato from 10-10 to 10-20.
-	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20"); err != nil {
+	if err := h.server.AddDelegation(h.ctx, "head-sato", "deputy-ito", "sales-head", "2026-10-10", "2026-10-20", 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	refusals := map[string]string{}
@@ -159,7 +159,7 @@ func TestPostgresPWF02PolicyRevisionAndMigration(t *testing.T) {
 		createAndSync(t, h, a, "Q-"+id, 500)
 	}
 	for _, id := range cases[:4] {
-		if err := h.server.OpenCase(h.ctx, "CASE-"+id, "Q-"+id); err != nil {
+		if err := h.server.OpenCase(h.ctx, "CASE-"+id, "Q-"+id, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -171,7 +171,7 @@ func TestPostgresPWF02PolicyRevisionAndMigration(t *testing.T) {
 	if err := h.server.InstallPolicy(h.ctx, h.policyV2, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.server.OpenCase(h.ctx, "CASE-C5", "Q-C5"); err != nil {
+	if err := h.server.OpenCase(h.ctx, "CASE-C5", "Q-C5", ""); err != nil {
 		t.Fatal(err)
 	}
 	if c := h.caseState("CASE-C5"); c.PolicyVersion != h.policyV2.Version || c.Stage != "T1-manager" {

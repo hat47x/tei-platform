@@ -26,6 +26,7 @@ import (
 	"tei/internal/realization"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
+	"tei/internal/workspace"
 )
 
 // destinationField records what the query actually returned, not an inferred
@@ -101,6 +102,65 @@ type destinationRead struct {
 	// with the reason: rules about other Data, or about the rows of another
 	// relation that another Pattern of the Application reads.
 	NotAsked map[string]string `json:"notAsked,omitempty"`
+	// DecisionTables names the decision tables this read applied to the rows.
+	// It is empty when the Workspace states no decision table over this Data: a
+	// read that applied none is not a read whose decisions agreed.
+	DecisionTables []destinationDecisionTable `json:"decisionTables,omitempty"`
+	// DecisionPerRow holds, per row key, what each decision made of that row.
+	// A row is pointed to by its business key, not by its position.
+	DecisionPerRow map[string]map[string]destinationDecisionAnswer `json:"decisionPerRow,omitempty"`
+	// DecisionNotApplied names the decision tables this read did not apply, and
+	// why. A table the rows cannot supply is skipped rather than failed, but a
+	// skip that is not stated reads as "this decision agreed", which it did not.
+	DecisionNotApplied []destinationDecisionNotApplied `json:"decisionNotApplied,omitempty"`
+}
+
+// destinationDecisionNotApplied is one decision table the read did not apply,
+// with the reason a reader can act on.
+type destinationDecisionNotApplied struct {
+	// Operator is the decision's operator.
+	Operator string `json:"operator"`
+	// File is where the table is written.
+	File string `json:"file"`
+	// Input is the input that could not be resolved, when one could not.
+	Input string `json:"input,omitempty"`
+	// Reason says why the read did not apply the table, in the reader's words.
+	Reason string `json:"reason"`
+}
+
+// destinationDecisionTable is one decision table the read applied.
+type destinationDecisionTable struct {
+	// Operator is the decision's operator.
+	Operator string `json:"operator"`
+	// File is where the table is written.
+	File string `json:"file"`
+	// HitPolicy is the policy the table states.
+	HitPolicy string `json:"hitPolicy"`
+	// Inputs are the table's inputs, resolved to the items of the rows.
+	Inputs []destinationDecisionInput `json:"inputs"`
+}
+
+// destinationDecisionInput is one input of an applied decision.
+type destinationDecisionInput struct {
+	// Name is the input name the table's header states.
+	Name string `json:"name"`
+	// Item is the Data item the rows carry the value in.
+	Item core.CanonicalID `json:"item"`
+}
+
+// destinationDecisionAnswer is what one decision made of one row.
+//
+// The answer is the row's own reading of the table, not an evaluation of the
+// record against a rule. `outcome` distinguishes a row that matched, a row no
+// row answered, a row more than one row answered, and a row the read could not
+// decide from.
+type destinationDecisionAnswer struct {
+	Outcome string   `json:"outcome"`
+	Row     int      `json:"row,omitempty"`
+	Answer  string   `json:"answer,omitempty"`
+	Rows    []int    `json:"rows,omitempty"`
+	Missing []string `json:"missing,omitempty"`
+	Unread  []string `json:"unread,omitempty"`
 }
 
 // postgresPhysicalReadAllowsComplete verifies that the physical table used by
@@ -189,7 +249,27 @@ func readEnvironmentRows(
 	inputs map[string]string,
 	selections []validationeval.ImplementationSelection,
 ) (destinationRead, error) {
-	return readEnvironmentRowsWithDecider(world, appID, patternID, envID, inputs, selections, (*validationread.Detail).Decide)
+	// A Workspace with no decision tables and one that states some differ only in
+	// what the read can answer: the rows, the rules and the coverage are the
+	// same. The empty set states there is no decision table, so this entry keeps
+	// its old signature and applies none.
+	return readEnvironmentRowsWithDecisionTables(workspace.Result{World: world}, appID, patternID, envID, inputs, selections, nil)
+}
+
+// readEnvironmentRowsWithDecisionTables is the same read with the Workspace the
+// decision tables live in. The tables are not part of the World: they are a
+// statement beside it, so they arrive as the Load that read them.
+func readEnvironmentRowsWithDecisionTables(
+	loaded workspace.Result,
+	appID, patternID, envID core.CanonicalID,
+	inputs map[string]string,
+	selections []validationeval.ImplementationSelection,
+	decide func(*validationread.Detail, semantic.Validation, validationeval.Operators) (validationread.Decisions, error),
+) (destinationRead, error) {
+	if decide == nil {
+		decide = (*validationread.Detail).Decide
+	}
+	return readEnvironmentRowsWithDeciderAndTables(loaded, appID, patternID, envID, inputs, selections, decide)
 }
 
 // An already selected consumer can supply its rule decision function at this
@@ -201,6 +281,22 @@ func readEnvironmentRowsWithDecider(
 	selections []validationeval.ImplementationSelection,
 	decide func(*validationread.Detail, semantic.Validation, validationeval.Operators) (validationread.Decisions, error),
 ) (destinationRead, error) {
+	// A read with no decision tables is the same read: the rows, the rules and
+	// the coverage do not depend on a decision table being stated. The empty
+	// Workspace states exactly that, so the old entry keeps its signature.
+	return readEnvironmentRowsWithDeciderAndTables(workspace.Result{World: world}, appID, patternID, envID, inputs, selections, decide)
+}
+
+// readEnvironmentRowsWithDeciderAndTables reads the rows and applies the
+// decision tables the Load states over the Data those rows hold.
+func readEnvironmentRowsWithDeciderAndTables(
+	loaded workspace.Result,
+	appID, patternID, envID core.CanonicalID,
+	inputs map[string]string,
+	selections []validationeval.ImplementationSelection,
+	decide func(*validationread.Detail, semantic.Validation, validationeval.Operators) (validationread.Decisions, error),
+) (destinationRead, error) {
+	world := loaded.World
 	resolver := driver.NewResolver(world)
 	prepared, err := resolver.ResolveHeaderDetailContractQuery(appID, patternID)
 	if err != nil {
@@ -443,10 +539,149 @@ func readEnvironmentRowsWithDecider(
 			}
 		}
 	}
+	// The decision tables the Workspace states over the Data the rows hold are
+	// applied to the same rows, in the same transaction. A table is applied only
+	// when every one of its inputs names an item the rows actually carry: a
+	// decision over values the read did not fetch would answer from nothing.
+	if err := applyViewDecisionTables(loaded, detail, &result); err != nil {
+		return destinationRead{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return destinationRead{}, fmt.Errorf("read-only PostgreSQL transaction did not complete")
 	}
 	return result, nil
+}
+
+// decisionNotAppliedReason states why a read did not apply one decision table,
+// in words a reader can act on.
+//
+// Two cases look identical to the rows and differ to the reader. An input the
+// rows simply do not carry may be supplied by a read of another Data: reading
+// more could settle it. An input fed by an earlier decision (§78) is not a row
+// item at all: this read decides each table on its own, so no read of these rows
+// will ever supply it, and the reader has to decide the earlier decision first.
+//
+// Naming which of the two it is keeps a reader from waiting for an answer that
+// another read will never produce.
+func decisionNotAppliedReason(target core.CanonicalID, table workspace.DecisionTable, unresolved string) string {
+	for _, after := range table.After {
+		if after.Takes == unresolved {
+			return fmt.Sprintf(
+				"the input %s is fed by the earlier decision %s, and this read decides each table on its own; reading the rows cannot supply it",
+				unresolved, after.Operator,
+			)
+		}
+	}
+	return fmt.Sprintf(
+		"the rows of %s do not carry the input %s, so this decision was not applied to them",
+		target, unresolved,
+	)
+}
+
+// applyViewDecisionTables applies every decision table over the Data the rows
+// hold, and records one answer per row key.
+//
+// A table is skipped, not failed, when its inputs cannot all be resolved to
+// items of the rows: a decision over a Data this Pattern does not read is not a
+// decision about these rows. A table whose inputs do resolve is applied, and a
+// row it cannot decide keeps the reason, so the reader sees which value the
+// read lacked rather than an answer nobody asked for.
+func applyViewDecisionTables(loaded workspace.Result, detail *validationread.Detail, result *destinationRead) error {
+	for _, table := range loaded.DecisionTables {
+		itemOf := map[string]core.CanonicalID{}
+		unresolved := ""
+		for _, input := range table.Inputs {
+			item, ok := viewDecisionItem(loaded.World, detail, input.Name)
+			if !ok {
+				unresolved = input.Name
+				break
+			}
+			itemOf[input.Name] = item
+		}
+		if unresolved != "" {
+			// The table reads an item these rows do not carry, so it is not a
+			// decision about them. It is skipped, not failed: a decision over
+			// another Data that the Workspace also states is not this read.
+			//
+			// The skip is stated, because a skip nobody sees reads as "this
+			// decision agreed with the rows", which it did not. Two cases look
+			// the same to the rows and differ to the reader: an input fed by an
+			// earlier decision (§78) is not a row item at all, and no amount of
+			// reading the rows will supply it; an input of another Data may be
+			// supplied by a read of that Data.
+			reason := decisionNotAppliedReason(detail.TargetData(), table, unresolved)
+			result.DecisionNotApplied = append(result.DecisionNotApplied, destinationDecisionNotApplied{
+				Operator: string(table.Operator),
+				File:     table.File,
+				Input:    unresolved,
+				Reason:   reason,
+			})
+			continue
+		}
+		read, err := detail.ApplyDecision(table.AsDecisionTable(), itemOf)
+		if err != nil {
+			return fmt.Errorf("decision %s could not be applied to the rows: %w", table.Operator, err)
+		}
+		entry := destinationDecisionTable{
+			Operator:  string(table.Operator),
+			File:      table.File,
+			HitPolicy: string(table.HitPolicy),
+		}
+		for _, input := range table.Inputs {
+			entry.Inputs = append(entry.Inputs, destinationDecisionInput{
+				Name: input.Name,
+				Item: itemOf[input.Name],
+			})
+		}
+		result.DecisionTables = append(result.DecisionTables, entry)
+		if result.DecisionPerRow == nil {
+			result.DecisionPerRow = map[string]map[string]destinationDecisionAnswer{}
+		}
+		for _, rowRead := range read.Rows {
+			if rowRead.Row >= len(result.Rows) {
+				return fmt.Errorf("decision %s answered row %d, but the read holds %d rows", table.Operator, rowRead.Row, len(result.Rows))
+			}
+			key := result.Rows[rowRead.Row].Key
+			if result.DecisionPerRow[key] == nil {
+				result.DecisionPerRow[key] = map[string]destinationDecisionAnswer{}
+			}
+			inference := rowRead.Inference
+			result.DecisionPerRow[key][string(table.Operator)] = destinationDecisionAnswer{
+				Outcome: string(inference.Outcome),
+				Row:     inference.Row,
+				Answer:  inference.Answer,
+				Rows:    inference.Rows,
+				Missing: inference.Missing,
+				Unread:  inference.Unread,
+			}
+		}
+	}
+	return nil
+}
+
+// viewDecisionItem finds the Data item of the rows a decision input names.
+//
+// The input name is the author's word; the rows carry canonical identities. The
+// lookup uses the Data the detail was built for, so a name that is not an item
+// of that Data is not resolved rather than guessed from another Data.
+func viewDecisionItem(world ir.World, detail *validationread.Detail, name string) (core.CanonicalID, bool) {
+	// A decision input names an item by the author's word. The rows carry
+	// identities, so the name is resolved against the Data the rows are records
+	// of, and only an item those rows hold is offered. A name from another Data
+	// is not this read's decision.
+	for _, namespace := range world.Semantics {
+		for _, data := range namespace.Data {
+			if data.ID != detail.TargetData() {
+				continue
+			}
+			for _, attribute := range data.Attributes {
+				if attribute.Symbol == name && detail.HoldsItem(attribute.ID) {
+					return attribute.ID, true
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 // errViewEnvironmentInput marks an -input the Contract Query cannot take. It

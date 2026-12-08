@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/codegen/presenceexpectations"
 	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
@@ -36,7 +37,7 @@ func requiredIfRule() semantic.Validation {
 
 func presenceReading(text string) validationeval.PresenceReading {
 	switch text {
-	case noValue:
+	case noValue, "null":
 		return validationeval.PresenceReading{State: validationeval.ValueNull}
 	case notRead:
 		return validationeval.PresenceReading{State: validationeval.ValueNotFetched}
@@ -167,31 +168,24 @@ func TestRequiredIfIsDecidedExactlyWhenEveryCompletionAgrees(t *testing.T) {
 // independent definition above covers, stated so a reader can check each row
 // against the rule's meaning without running the code.
 func TestRequiredIfAnswersAndReasons(t *testing.T) {
-	cases := []struct {
+	type acceptanceCase struct {
 		name              string
 		trigger, required string
 		result            validationeval.Result
 		reason            validationeval.UndecidedReason
 		about             core.CanonicalID
-	}{
-		{"the trigger has a value and so does the required attribute",
-			hasValue, hasValue, validationeval.ResultSatisfied, "", ""},
-		{"the trigger has a value and the required attribute does not",
-			hasValue, noValue, validationeval.ResultNotSatisfied, "", ""},
-		{"the trigger has no value, so the rule says nothing",
-			noValue, noValue, validationeval.ResultSatisfied, "", ""},
-		{"the trigger has no value and the required attribute does",
-			noValue, hasValue, validationeval.ResultSatisfied, "", ""},
-		{"neither was read",
-			notRead, notRead, "", validationeval.UndecidedValueNotFetched, triggerAttribute},
-		{"the trigger was not read and the required attribute has a value",
-			notRead, hasValue, validationeval.ResultSatisfied, "", ""},
-		{"the trigger was not read and the required attribute has no value",
-			notRead, noValue, "", validationeval.UndecidedValueNotFetched, triggerAttribute},
-		{"the trigger has a value and the required attribute was not read",
-			hasValue, notRead, "", validationeval.UndecidedValueNotFetched, requiredAttribute},
-		{"the trigger has no value and the required attribute was not read",
-			noValue, notRead, validationeval.ResultSatisfied, "", ""},
+	}
+	// The table is shared with the C generator: both read the same authored
+	// cases, so a disagreement between the evaluator and the generated C shows
+	// up as a case one of them cannot meet.
+	var cases []acceptanceCase
+	for _, authored := range presenceexpectations.Cases() {
+		cases = append(cases, acceptanceCase{
+			name: authored.Name, trigger: authored.Trigger, required: authored.Required,
+			result: validationeval.Result(authored.WantResult),
+			reason: validationeval.UndecidedReason(authored.WantUndecided),
+			about:  core.CanonicalID(authored.WantAbout),
+		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

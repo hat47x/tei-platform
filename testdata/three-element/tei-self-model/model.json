@@ -1813,7 +1813,7 @@
     {
       "id": "mergeResult",
       "name": "Merge result",
-      "description": "MergeResult: the proposal, the status, the per-identity resolutions, and the conflicts the merge refused to resolve. Merged is a proposal; it is not written.",
+      "description": "MergeResult: the proposal, the status, the per-identity resolutions, the conflicts the merge refused to resolve, and the three input versions the proposal was computed from. Merged is a proposal; it is not written.",
       "attributes": [
         {
           "id": "schemaVersion",
@@ -1834,6 +1834,12 @@
           "id": "theirsId",
           "name": "Theirs id",
           "type": "text"
+        },
+        {
+          "id": "revisions",
+          "name": "Revisions",
+          "type": "list",
+          "nullable": true
         },
         {
           "id": "status",
@@ -1879,6 +1885,179 @@
         "baseId",
         "oursId",
         "theirsId"
+      ]
+    },
+    {
+      "id": "mergeProposalRevision",
+      "name": "Merge proposal revision",
+      "description": "MergeProposalRevision: one input version a merge proposal was computed from. Side names which of the three inputs it is, and Fingerprint is the model fingerprint of that version.",
+      "attributes": [
+        {
+          "id": "side",
+          "name": "Side",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "modelId",
+          "name": "Model id",
+          "type": "identifier",
+          "nullable": true
+        },
+        {
+          "id": "fingerprint",
+          "name": "Fingerprint",
+          "type": "identifier"
+        }
+      ],
+      "compositeKey": [
+        "side"
+      ]
+    },
+    {
+      "id": "mergeProposalCurrentness",
+      "name": "Merge proposal currentness",
+      "description": "MergeProposalCurrentness: whether a saved merge proposal still stands on the versions it was computed from. Recorded and Observed are the three sides as the proposal saw them and as they are now; MovedSides names the sides that moved.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "status",
+          "name": "Status",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "recorded",
+          "name": "Recorded versions",
+          "type": "list"
+        },
+        {
+          "id": "observed",
+          "name": "Observed versions",
+          "type": "list"
+        },
+        {
+          "id": "movedSides",
+          "name": "Moved sides",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "status"
+      ]
+    },
+    {
+      "id": "reviewResolution",
+      "name": "Review resolution",
+      "description": "ReviewResolution: the candidate model with the unanimously reviewed identities applied. Applied lists the identities the reviews settled, Unresolved the ones that stayed open and why.",
+      "attributes": [
+        {
+          "id": "schemaVersion",
+          "name": "Schema version",
+          "type": "text"
+        },
+        {
+          "id": "resolved",
+          "name": "Resolved model",
+          "type": "object"
+        },
+        {
+          "id": "applied",
+          "name": "Applied reviews",
+          "type": "list"
+        },
+        {
+          "id": "unresolved",
+          "name": "Unresolved reviews",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "authorityLimits",
+          "name": "Authority limits",
+          "type": "list",
+          "nullable": true
+        }
+      ],
+      "compositeKey": [
+        "schemaVersion"
+      ]
+    },
+    {
+      "id": "appliedReview",
+      "name": "Applied review",
+      "description": "AppliedReview: one identity the reviews settled, with the choice that was applied and the consensus it rests on.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "identifier",
+          "key": true
+        },
+        {
+          "id": "choice",
+          "name": "Choice",
+          "type": "text"
+        },
+        {
+          "id": "consensus",
+          "name": "Consensus",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
+      ]
+    },
+    {
+      "id": "unresolvedReview",
+      "name": "Unresolved review",
+      "description": "UnresolvedReview: one identity the reviews did not settle, with the consensus and the reason it stayed open.",
+      "attributes": [
+        {
+          "id": "category",
+          "name": "Category",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "id",
+          "name": "Id",
+          "type": "identifier",
+          "key": true
+        },
+        {
+          "id": "consensus",
+          "name": "Consensus",
+          "type": "text"
+        },
+        {
+          "id": "reason",
+          "name": "Reason",
+          "type": "text"
+        }
+      ],
+      "compositeKey": [
+        "category",
+        "id"
       ]
     },
     {
@@ -2501,6 +2680,62 @@
         {
           "dataId": "diffInputProblem",
           "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "mergeCurrentness",
+      "name": "three-element merge-currentness",
+      "type": "cli-subcommand",
+      "description": "Says whether a saved merge proposal still stands on the three versions it was computed from.",
+      "operations": [
+        {
+          "dataId": "mergeProposalCurrentness",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeProposalRevision",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        }
+      ]
+    },
+    {
+      "id": "reviewResolve",
+      "name": "three-element review-resolve",
+      "type": "cli-subcommand",
+      "description": "Applies the unanimously reviewed identities of one merge proposal to a candidate model.",
+      "operations": [
+        {
+          "dataId": "reviewResolution",
+          "operations": "R"
+        },
+        {
+          "dataId": "appliedReview",
+          "operations": "R"
+        },
+        {
+          "dataId": "unresolvedReview",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeResult",
+          "operations": "R"
+        },
+        {
+          "dataId": "mergeReview",
+          "operations": "R"
+        },
+        {
+          "dataId": "reviewDecision",
+          "operations": "R"
         }
       ]
     },
@@ -2691,6 +2926,8 @@
             "crossReference",
             "diff",
             "merge",
+            "mergeCurrentness",
+            "reviewResolve",
             "claims",
             "reviewAggregate",
             "reaIntake",

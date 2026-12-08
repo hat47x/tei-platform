@@ -387,6 +387,20 @@ func (s *server) handle(request rpcRequest) (*rpcResponse, []notification) {
 			return response, nil
 		}
 		response.Result = result
+	case "textDocument/prepareRename":
+		result, err := s.prepareRename(request.Params)
+		if err != nil {
+			response.Error = invalidParams(err)
+			return response, nil
+		}
+		response.Result = result
+	case "textDocument/rename":
+		result, err := s.rename(request.Params)
+		if err != nil {
+			response.Error = invalidParams(err)
+			return response, nil
+		}
+		response.Result = result
 	case "textDocument/completion":
 		result, err := s.completion(request.Params)
 		if err != nil {
@@ -460,6 +474,13 @@ func (s *server) initializeResult(params json.RawMessage) map[string]any {
 			"referencesProvider":     true,
 			"documentSymbolProvider": true,
 			"hoverProvider":          true,
+			// The rename provider answers with a *plan*, not a WorkspaceEdit:
+			// the adapter is read-only and never asks the editor to apply a
+			// rename. prepareProvider is on because prepareRename answers which
+			// text would be renamed.
+			"renameProvider": map[string]any{
+				"prepareProvider": true,
+			},
 			"completionProvider": map[string]any{
 				"triggerCharacters": []string{"."},
 				"resolveProvider":   false,
@@ -580,20 +601,25 @@ func (s *server) diagnosticsNotification(uri, rel string) notification {
 }
 
 // collectDiagnostics reads the saved Workspace and returns the LSP diagnostics
-// for one file. It always returns a non-nil slice so an empty answer clears any
-// stale diagnostics on the client.
+// for one file. It always returns a non-nil slice.
+//
+// An empty slice means "this file was inspected and has no findings": the client
+// clears stale diagnostics for it. That is a claim the adapter must not make
+// when the saved Workspace could not be read at all, because the client would
+// show an inspected-and-clean file for what is an inspection failure (#3788).
+// A load failure is therefore reported as an Error diagnostic anchored at the
+// file's first position: it is not a per-file finding, it says the saved
+// Workspace the adapter reads was not inspectable, and it keeps the empty slice
+// meaning exactly one thing.
 func (s *server) collectDiagnostics(rel string) []map[string]any {
 	out := []map[string]any{}
 	result, err := operations.ValidateWorkspace(s.workspace)
 	if err != nil {
 		var failure *operations.ValidationFailure
 		if errors.As(err, &failure) {
-			// The saved Workspace could not be read (load or Source Index).
-			// That is not a per-file finding; publish nothing for this file
-			// rather than claiming the file is clean.
-			return out
+			return append(out, workspaceUnreadableDiagnostic(failure))
 		}
-		return out
+		return append(out, workspaceUnreadableDiagnostic(nil))
 	}
 	report := operations.WorkspaceValidationReportFrom(result)
 	for _, item := range report.Diagnostics {
@@ -622,6 +648,35 @@ func validationDiagnostic(item operations.WorkspaceValidationItem, src operation
 		"code":     item.Diagnostic.Code,
 		"source":   serverName,
 		"message":  item.Diagnostic.Message,
+	}
+}
+
+// workspaceUnreadableCode is the closed diagnostic code for one kind of answer:
+// the saved Workspace could not be inspected, so nothing was checked.
+const workspaceUnreadableCode = "WORKSPACE_UNREADABLE"
+
+// workspaceUnreadableDiagnostic builds the one Error diagnostic a load failure
+// publishes. The range is the file's first position because LSP requires a
+// range and the failure has no per-file position; the message says the saved
+// Workspace was not inspectable rather than claiming anything about this file.
+//
+// It is not a statement about the file, about Workspace validity, or about
+// write authority. It only keeps "inspected with no findings" from also meaning
+// "the inspection could not run".
+func workspaceUnreadableDiagnostic(failure *operations.ValidationFailure) map[string]any {
+	detail := ""
+	if failure != nil {
+		detail = ": " + failure.Error()
+	}
+	return map[string]any{
+		"range": map[string]any{
+			"start": map[string]any{"line": 0, "character": 0},
+			"end":   map[string]any{"line": 0, "character": 0},
+		},
+		"severity": 1, // Error
+		"code":     workspaceUnreadableCode,
+		"source":   serverName,
+		"message":  "the saved Workspace could not be read, so this file was not inspected" + detail,
 	}
 }
 

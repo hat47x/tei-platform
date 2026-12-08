@@ -29,8 +29,14 @@ func (RealizationPolicy) Provider() environment.DatabaseProvider { return enviro
 //     and enforces no length on either, so declaring VARCHAR(n) would suggest a
 //     limit the database does not apply.
 //   - datetime-tz and date map to TEXT. SQLite stores no timezone and no date
-//     type; the reader converts the stored text (see the PostgreSQL runner's
-//     calendar-day handling for the same day/moment distinction).
+//     type. A calendar date has one spelling (YYYY-MM-DD) and the reader parses
+//     it (`semantic.ParseCalendarDate`), so a day round-trips. A moment has NO
+//     canonical spelling here and nothing normalizes one on write: measured on
+//     modernc.org/sqlite in `:memory:`, binding a `time.Time` stores Go's
+//     `String()` form (`2026-03-31 12:34:56 +0000 UTC`) while a caller's string
+//     is stored as written, so five spellings of one instant coexisted in one
+//     column. There is no moment reader, so a rule that reads this column as
+//     `any` compares spellings, not instants. This is a limit, not a conversion.
 //   - decimal maps to TEXT to keep the value exact. SQLite's NUMERIC affinity
 //     for a DECIMAL declaration converts the value to REAL, which loses
 //     precision: measured on 3.46.0, '123456789012345.678' read back as
@@ -131,24 +137,31 @@ func (RealizationPolicy) NormalizeIndexKey(key physical.IndexKey, method string)
 	return key
 }
 
-// DefaultTableName qualifies an unqualified table name with SQLite's main
-// schema.
+// ResolveNamespace returns the namespace SQLite stores a database's tables in.
 //
-// The SQLite catalog reports every table as main.<name> because a table always
-// lives in one of the attached schemas. A mapping that writes the table name
-// unqualified therefore produced a Desired schema that never matched what the
-// database reported, and a correct schema compared as dropped and re-created.
-// Qualifying here makes the Desired and Actual snapshots spell the same table
-// the same way, without requiring every mapping to know SQLite's schema name.
-func (RealizationPolicy) DefaultTableName(declared string) string {
-	trimmed := strings.TrimSpace(declared)
-	if trimmed == "" {
-		return declared
+// SQLite has exactly one namespace in a TEI database: `main`, the attached
+// database that is always present. Its catalog reports every table as
+// main.<name>, so the Desired schema has to say `main` for the two to be
+// compared as the same table.
+//
+// A mapping names the namespace the way the provider that owns the database
+// writes it. The reference Workspace writes `public.orders` because its
+// database is PostgreSQL, and that name does not carry over: measured on 3.46.0,
+// `CREATE TABLE "public"."t"` fails with `unknown database "public"` unless a
+// database is attached under that name, which TEI does not do. So a declared
+// namespace is a label here, and the one namespace SQLite holds is where the
+// table goes.
+//
+// The refusal is the case that matters: a mapping set that names two different
+// namespaces asked for two namespaces, and SQLite holds one. Putting both in
+// `main` would merge tables the mapping deliberately separated, so it is
+// refused by name instead.
+func (RealizationPolicy) ResolveNamespace(declared []string) (string, error) {
+	if len(declared) > 1 {
+		return "", fmt.Errorf("provider %q holds one namespace (main), but the mappings declare %d namespaces (%s), so the tables they separate cannot be realized; give the database's mappings one namespace or keep the database on a provider that holds several",
+			environment.ProviderSQLite, len(declared), strings.Join(declared, ", "))
 	}
-	if strings.Contains(trimmed, ".") {
-		return trimmed
-	}
-	return "main." + trimmed
+	return "main", nil
 }
 
 // SQLiteTruthColumnType is the declared type of a boolean column.
@@ -170,4 +183,4 @@ func (RealizationPolicy) DefaultTableName(declared string) string {
 const SQLiteTruthColumnType = "INTEGER"
 
 var _ persistence.PhysicalRealizationPolicy = RealizationPolicy{}
-var _ persistence.TableNameDefaultingPolicy = RealizationPolicy{}
+var _ persistence.NamespaceResolutionPolicy = RealizationPolicy{}

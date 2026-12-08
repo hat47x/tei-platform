@@ -1238,6 +1238,52 @@ func (p *Parser) ParsePlugin() (plugin.Definition, error) {
 			}
 		case "requires":
 			_, _ = p.next()
+			// `requires plugin <id> ^<major>` names one implementation.
+			// `requires capability <kind> <id>` names a NEED: any plugin that
+			// provides that capability can fill it, and the resolver decides
+			// which one. The two forms are kept apart in the model so a caller
+			// can always tell which kind of dependency it is reading.
+			next, err := p.peek()
+			if err != nil {
+				return d, err
+			}
+			if next.Kind == TokenIdent && next.Text == "capability" {
+				_, _ = p.next()
+				// `optional` marks a need the package can run without. It changes
+				// what the resolver does with the requirement (an unsatisfied one
+				// is not an error), not how the requirement is read.
+				optional := false
+				after, err := p.peek()
+				if err != nil {
+					return d, err
+				}
+				if after.Kind == TokenIdent && after.Text == "optional" {
+					_, _ = p.next()
+					optional = true
+				}
+				kindTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return d, err
+				}
+				kind := plugin.CapabilityKind(kindTok.Text)
+				if !kind.Valid() {
+					return d, p.errAt(kindTok, fmt.Sprintf("capability kind %q is not one of %v", kindTok.Text, plugin.CapabilityKinds))
+				}
+				idTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return d, err
+				}
+				capID, err := core.ParseCanonicalID(idTok.Text)
+				if err != nil {
+					return d, p.errAt(idTok, err.Error())
+				}
+				d.RequiresCapabilities = append(d.RequiresCapabilities, plugin.CapabilityRequirement{
+					Kind:     kind,
+					ID:       capID,
+					Optional: optional,
+				})
+				break
+			}
 			if _, err := p.expectText("plugin"); err != nil {
 				return d, err
 			}

@@ -301,7 +301,7 @@ test("form plan carries a derived update scope as the editable attributes", () =
     updateScope: {derived: true, attributes: ["sales.order.status"]},
     fields: [
       {name: "order_id", label: "orderId", control: "text", required: true, readOnly: true, key: true},
-      {name: "status", label: "status", control: "text"},
+      {name: "status", attribute: "sales.order.status", label: "status", control: "text"},
     ],
   }));
   assert.equal(plan.ok, true, plan.problems);
@@ -558,4 +558,42 @@ test("a malformed answer is reported rather than rendered", () => {
 test("every vocabulary word is reachable from a declared outcome", () => {
   // Guards against a word being added to the list that no contract declares.
   assert.deepEqual([...RUN_OUTCOME_WORDS].sort(), ["cancelled", "conflict", "created", "duplicate", "updated"]);
+});
+
+// The binding is what tells a screen whether a write has an executor. Without it
+// in the form, the renderer would have to offer a run control for every write
+// and let the Host refuse the unbound ones - which reads to a user as "the
+// button is broken" rather than "this operation has no executor".
+test("the form plan carries the binding so a screen can tell a runnable write", () => {
+  const plan = planOperationForm(createForm({binding: "sales.order.register"}));
+  assert.equal(plan.ok, true);
+  assert.equal(plan.binding, "sales.order.register");
+});
+
+test("an unbound write carries no binding", () => {
+  const plan = planOperationForm(createForm());
+  assert.equal(plan.ok, true);
+  assert.equal(plan.binding, "");
+});
+
+test("the binding does not change what the form may edit", () => {
+  // A binding says who WOULD run the operation; it does not widen the editable
+  // scope. The scope rules stay as the contract derived them.
+  const bound = planOperationForm(createForm({binding: "sales.order.register"}));
+  const unbound = planOperationForm(createForm());
+  assert.deepEqual(bound.editFields.map((f) => f.name), unbound.editFields.map((f) => f.name));
+});
+
+test("update scope refuses foreign, missing and key identities without local-name fallback", () => {
+  const base = {name: "status", attribute: "sales.order.status", control: "text"};
+  const plan = field => planOperationForm(createForm({
+    kind: "update",
+    updateScope: {derived: true, attributes: ["sales.order.status"]},
+    fields: [field],
+  }));
+  assert.equal(plan(base).ok, true);
+  for (const field of [{...base, attribute: "other.order.status"}, {...base, attribute: ""}, {...base, key: true}, {...base, role: "detail-digest"}]) {
+    assert.ok(plan(field).problems.includes("EDIT_OUTSIDE_SCOPE:status"));
+  }
+  assert.equal(plan({...base, attribute: "other.order.status", readOnly: true}).ok, true);
 });

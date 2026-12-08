@@ -18,7 +18,8 @@
 - [現行設計の空白と外部方式の調査（2026年10月）](DESIGN_GAP_RESEARCH_2026-10.md)
 - [プラグイン間の依存と入出力に関する他のOSSの調査](PLUGIN_DEPENDENCY_IO_OSS_SURVEY_2026-10.md)
 - [技術調査の統合方針（2026年9月）](TECH_RESEARCH_INTEGRATION_2026-09.md)
-- [技術調査の統合方針（2026年10月）](TECH_RESEARCH_INTEGRATION_2026-10.md)
+- [技術調査の統合方針（2026年10月）](TECH_RESEARCH_INTEGRATION_2026-10.md)。**§1〜15を載せる入口**で、§16（2026-11-15の研究成果の製品還元）は下のファイルへ分かれている（パスは変えていない）
+- [研究成果を汎用能力と製品実証へ還元する（2026-11-15）](TECH_RESEARCH_INTEGRATION_PRODUCT_2026-11.md)（上の §16 を分けたもの）
 - [Model Viewの読取・検証・同一性・被覆・操作の横断資格（2026年11月）](MODEL_VIEW_CROSS_CONSUMER_QUALIFICATION_2026-11.md)：実CLI・Catalog・Studio・Model Mapの局所成功を過剰な設計Claimへ昇格しない受入候補。
 - [直近の技術研究を検証可能な作業に落とす計画（2026年10月16日）](TECH_RESEARCH_EXECUTION_PLAN_2026-10-16.md)
 - [X-TEA（XEAD）のローコード機構に関する知識目録（2026年11月）](XTEA_LOWCODE_KNOWLEDGE_INVENTORY_2026-11.md)

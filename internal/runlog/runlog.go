@@ -52,6 +52,51 @@ type Record struct {
 	// meaning changed, "resume from the checkpoint" would apply the rest of
 	// the work under rules the earlier steps did not follow.
 	SourceRevision string `json:"sourceRevision,omitempty"`
+	// StepResults records what each operation answered, when the caller
+	// recorded it. It is additive and optional, so a record written before
+	// this field existed still reads.
+	//
+	// The outcome is the runner's three-valued answer, carried through, and
+	// the detail is what the runner said about it. A step that is in Steps
+	// but has no entry here was recorded before this field existed; a reader
+	// that needs the answer for every step must treat the absence as
+	// "not recorded", not as a success.
+	StepResults []StepResult `json:"stepResults,omitempty"`
+}
+
+// StepResult is what one operation answered in one attempt.
+//
+// It is a fact about the attempt, not a statement about the world: the
+// answer is what the runner said, not a proof that an effect landed.
+type StepResult struct {
+	// Operation is the operation the answer is about.
+	Operation string `json:"operation"`
+	// Outcome is the runner's three-valued answer: "resolved", "blocked" or
+	// "failed". A value outside these fails the whole record when it is read.
+	Outcome string `json:"outcome"`
+	// Detail is what the runner said about the answer, when it said anything.
+	Detail string `json:"detail,omitempty"`
+	// Reads are the declared inputs the step read, and the value each had when
+	// it was read. It is additive and optional, so a record written before
+	// this field existed still reads.
+	//
+	// A step in Steps with no entry here was recorded before this field
+	// existed; a reader that needs the answer for every step treats the
+	// absence as "not recorded", not as a success.
+	Reads []ReadValue `json:"reads,omitempty"`
+}
+
+// ReadValue is one declared input as the step read it.
+//
+// Unread is a different state from a value that was read as empty, and the
+// design keeps the two apart.
+type ReadValue struct {
+	// Name is the declared input's name.
+	Name string `json:"name"`
+	// Value is what the step read, when it read something.
+	Value string `json:"value,omitempty"`
+	// Unread is true when the step did not read this input.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // RunKey identifies a run: the plan and the values of its key inputs. The

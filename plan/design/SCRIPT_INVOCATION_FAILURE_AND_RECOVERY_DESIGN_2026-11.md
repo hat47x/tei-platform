@@ -624,3 +624,10 @@ UI/CLI/Jobの実行要求は、表示/選択の更新世代（**Selection/Contex
 **一改訂で実験する順番**：P0-LでRequired/Discovered/Loaded/Parsed/Meaning-bound/Build-consumedを別列にし、Contextが`partial`なら**生成資格は保留したまま**P0-R1の実Source解析・実Reader Call Path調査を実施する。P0-R1のExitは**Product Pattern→selected Query Source→Provider Instance+actual SQL/params→Result Slice/Scope→Bound Function Consumer**の一Attempt束縛。DB Reader取得成功だけでも宣言済みTargetSet全件の`Completion holds`には進めない。P0-Wで#3328の限定Go Testと実PG故障注入を独立した段に置く。P0-Hで外部Harness受領・Disclosure・Session Log再送は#2509/#2515側に委譲する。新Runtime/Host/Second Expected Registryを作らない。
 
 **所有と現状の上限**：RC-03/05 Code＝#1174/#2564（Draft #3328）、Function/Query Product Reader＝#2586、Design Context/AI Test Ability＝#3262/#2514、Source/BOM＝#2822/#3267、Operation Drift＝#3254/#2502、External Read/Egress＝#2509/#2515/TAI #168、Evidence Packet＝#1163。§13.7の記述は**新しい計画と実装候補の照合**であり、今回のScript Product E2E・実PG故障注入・正式Host/Owner Meaning・C1測定・実H3隔離は**NOT RUN／UNQUALIFIED**。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/security/legacyauthorization/command_authorizer.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

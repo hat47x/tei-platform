@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"tei/internal/core"
 	"tei/internal/workspace"
 )
 
@@ -49,14 +50,19 @@ func runDecisionsCommand(workspacePath, operatorID, format string, out io.Writer
 	if format == "markdown" {
 		// The Markdown form is the page a business reader shares: one section per
 		// decision, with the rows and the findings. It is a projection of the
-		// same table and analysis the other forms read.
+		// same table and analysis the other forms read. The findings about the
+		// decisions as a whole (two tables that wait for each other) belong to
+		// every page they name, so a shared page does not claim that the
+		// analysis proved everything about a decision in a ring.
+		graphFindings := workspace.DecisionGraphFindings(workspace.BuildDecisionGraph(loaded))
 		for i, table := range decisions {
 			if i != 0 {
 				if _, err := fmt.Fprintln(out); err != nil {
 					return err
 				}
 			}
-			if _, err := fmt.Fprint(out, workspace.RenderDecisionReport(table).Markdown); err != nil {
+			findings := workspace.DecisionFindingsAbout(graphFindings, table.Operator)
+			if _, err := fmt.Fprint(out, workspace.RenderDecisionReport(table, findings).Markdown); err != nil {
 				return err
 			}
 		}
@@ -80,12 +86,38 @@ type decisionsReport struct {
 
 // decisionEntry is one decision table in the list.
 type decisionEntry struct {
-	Operator  string                `json:"operator"`
-	File      string                `json:"file"`
-	HitPolicy string                `json:"hitPolicy"`
-	Inputs    []decisionInputEntry  `json:"inputs"`
-	Rows      []decisionRowEntry    `json:"rows"`
-	Findings  []decisionFindingView `json:"findings,omitempty"`
+	Operator  string               `json:"operator"`
+	File      string               `json:"file"`
+	HitPolicy string               `json:"hitPolicy"`
+	Inputs    []decisionInputEntry `json:"inputs"`
+	Rows      []decisionRowEntry   `json:"rows"`
+	// After are the decisions this one is applied after, in the order the mark
+	// states them, with the input each answer reaches when the mark states one.
+	After []decisionAfterEntry `json:"after,omitempty"`
+	// Codegen says whether this table can be lowered into a Go function, and
+	// why not when it cannot (§80, §81). A reader comparing decisions sees
+	// which ones only answer at run time.
+	Codegen decisionCodegenEntry `json:"codegen"`
+	// Findings  []decisionFindingView
+	Findings []decisionFindingView `json:"findings,omitempty"`
+}
+
+// decisionAfterEntry is one order the list states: an earlier decision and,
+// when the mark writes it, the input its answer feeds.
+type decisionAfterEntry struct {
+	// Operator is the decision that is decided first.
+	Operator string `json:"operator"`
+	// Takes is the input of this decision the earlier answer feeds, when the
+	// mark states one. It is empty when the mark states the order alone.
+	Takes string `json:"takes,omitempty"`
+}
+
+// decisionCodegenEntry says whether a table can become a Go function.
+type decisionCodegenEntry struct {
+	// Lowerable is true when the generator accepts this table.
+	Lowerable bool `json:"lowerable"`
+	// Reason is why not, in the reader's words. It is empty when Lowerable.
+	Reason string `json:"reason,omitempty"`
 }
 
 // decisionInputEntry is one input a decision reads.
@@ -104,10 +136,14 @@ type decisionRowEntry struct {
 
 // decisionFindingView is one finding of the analysis.
 type decisionFindingView struct {
-	Kind    string `json:"kind"`
-	Message string `json:"message"`
-	Witness string `json:"witness,omitempty"`
-	Rows    []int  `json:"rows,omitempty"`
+	Kind string `json:"kind"`
+	// Decisions are the decisions the finding is about, when it is about more
+	// than the decision it is listed under. A reader of the JSON can tell
+	// which decisions a finding concerns without reading the message.
+	Decisions []string `json:"decisions,omitempty"`
+	Message   string   `json:"message"`
+	Witness   string   `json:"witness,omitempty"`
+	Rows      []int    `json:"rows,omitempty"`
 }
 
 // decisionsReport builds the list from the tables and the analysis.
@@ -121,6 +157,19 @@ func buildDecisionsReport(loaded workspace.Result, tables []workspace.DecisionTa
 			File:      table.File,
 			HitPolicy: string(table.HitPolicy),
 		}
+		// The order is part of what the table states, so the list shows it: a
+		// reader comparing decisions sees which one waits for which (§61), and
+		// which input an earlier answer reaches (§78).
+		for _, after := range table.After {
+			entry.After = append(entry.After, decisionAfterEntry{
+				Operator: string(after.Operator),
+				Takes:    after.Takes,
+			})
+		}
+		// Whether the table can become code is stated beside the rows, so a
+		// reader does not have to run the generator to learn it (§81).
+		verdict := workspace.DecisionCodegenVerdictFor(table)
+		entry.Codegen = decisionCodegenEntry{Lowerable: verdict.Lowerable, Reason: verdict.Reason}
 		for _, input := range table.Inputs {
 			entry.Inputs = append(entry.Inputs, decisionInputEntry{Name: input.Name, Type: string(input.Input.Type)})
 		}
@@ -142,17 +191,49 @@ func buildDecisionsReport(loaded workspace.Result, tables []workspace.DecisionTa
 		report.Decisions = append(report.Decisions, entry)
 	}
 	// A finding about two decisions belongs to the list rather than to one
-	// table, so it is attached to the first decision it names.
+	// table, so it is attached to the first decision it names that the list
+	// holds. A finding that names no listed decision is not attached to one:
+	// it is about decisions this listing is not about, and putting it under an
+	// unrelated decision would say something false about that decision.
 	for _, finding := range graphFindings {
-		if len(report.Decisions) == 0 {
-			break
+		entry := decisionNamedBy(report.Decisions, finding.Decisions)
+		if entry == nil {
+			continue
 		}
-		report.Decisions[0].Findings = append(report.Decisions[0].Findings, decisionFindingView{
-			Kind:    string(finding.Kind),
-			Message: finding.Message,
+		entry.Findings = append(entry.Findings, decisionFindingView{
+			Kind:      string(finding.Kind),
+			Decisions: decisionNames(finding.Decisions),
+			Message:   finding.Message,
 		})
 	}
 	return report
+}
+
+// decisionNamedBy finds the first decision the finding is about that the list
+// holds. The finding names the decisions it concerns, so it is attached to one
+// of them and not to whichever decision happens to come first in the list.
+func decisionNamedBy(decisions []decisionEntry, named []core.CanonicalID) *decisionEntry {
+	for _, candidate := range named {
+		for i := range decisions {
+			if decisions[i].Operator == string(candidate) {
+				return &decisions[i]
+			}
+		}
+	}
+	return nil
+}
+
+// decisionNames writes the decisions a finding is about the way a reader names
+// them.
+func decisionNames(named []core.CanonicalID) []string {
+	if len(named) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(named))
+	for _, decision := range named {
+		names = append(names, string(decision))
+	}
+	return names
 }
 
 // renderDecisionCondition writes one condition the way the table writes it.
@@ -187,6 +268,20 @@ func writeDecisionsText(out io.Writer, report decisionsReport) {
 		for _, input := range decision.Inputs {
 			fmt.Fprintf(out, "\treads %s: %s\n", input.Name, input.Type)
 		}
+		// The order is stated per decision, so a reader scanning the list sees
+		// which decisions wait for which, and which input an answer reaches.
+		for _, after := range decision.After {
+			if after.Takes != "" {
+				fmt.Fprintf(out, "\tafter %s\ttakes %s\n", after.Operator, after.Takes)
+				continue
+			}
+			fmt.Fprintf(out, "\tafter %s\n", after.Operator)
+		}
+		// A table that cannot become code says so where the reader is already
+		// looking, rather than only in the generator's refusal (§81).
+		if !decision.Codegen.Lowerable {
+			fmt.Fprintf(out, "\tgenerated Go: not lowered (%s)\n", decision.Codegen.Reason)
+		}
 		for _, row := range decision.Rows {
 			fmt.Fprintf(out, "\trow %d\t%s\tanswer %s\n", row.Row, strings.Join(row.Conditions, " / "), row.Answer)
 		}
@@ -206,7 +301,7 @@ func runDecisionsCommandLine(args []string, out io.Writer) (int, error) {
 	fs.SetOutput(io.Discard)
 	workspacePath := fs.String("workspace", "", "decisions: the Workspace to read")
 	operatorID := fs.String("operator", "", "decisions: list only this decision")
-	format := fs.String("format", "text", "decisions: text or json")
+	format := fs.String("format", "text", "decisions: text, json, markdown or mermaid")
 	if err := fs.Parse(args); err != nil {
 		return 2, fmt.Errorf("decisions: %w", err)
 	}
