@@ -435,6 +435,10 @@ func main() {
 	// redirects it decides the encoding: on Windows, PowerShell's ">" writes
 	// UTF-16LE and migration-apply cannot read the plan back. The flag lets
 	// the producer control the bytes it hands to the consumer.
+	// plan-migration can also emit the declaration form: the `.tei` text a
+	// person places in the Workspace, so the plan becomes a Source declaration
+	// rather than a JSON file beside the tree.
+	planMigrationSourceFlag := fs.Bool("plan-source", false, "plan-migration: emit the .tei migration declaration instead of JSON")
 	planMigrationOutPath := fs.String("plan-out", "", "plan-migration: write the Definition here instead of stdout")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
@@ -1613,6 +1617,26 @@ func main() {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
+		}
+		if *planMigrationSourceFlag {
+			// A declaration a person can place in the tree. It carries the
+			// plan's statements and the recovery strategy, so the judgment the
+			// plan made is written where the Workspace reads declarations
+			// instead of only beside the tree as JSON.
+			declaration, err := migration.RenderSource(m)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if *planMigrationOutPath == "" {
+				fmt.Fprint(os.Stdout, declaration)
+				return
+			}
+			if err := os.WriteFile(*planMigrationOutPath, []byte(declaration), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			return
 		}
 		if *planMigrationOutPath == "" {
 			writeJSON(m)
