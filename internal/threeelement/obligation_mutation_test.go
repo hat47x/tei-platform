@@ -173,13 +173,31 @@ func TestObligationMutationControlsAreNotVacuous(t *testing.T) {
 		t.Fatalf("an empty projection is reported as equal")
 	}
 	// Every difference the controls rely on must name a row, so the fail messages
-	// above stay readable.
+	// above stay readable. The earlier version only looped over the differences and
+	// rejected an empty one, so if dropKind produced no difference at all the loop ran
+	// zero times and the test passed — the guard against vacuity was itself vacuous.
 	diff := obligationDiff(dropKind(real, ObligationKeyUnique), expected.Obligations)
+	if len(diff) == 0 {
+		t.Fatalf("dropping the %s obligations produced no difference, so the controls "+
+			"that rely on that mutation cannot distinguish anything", ObligationKeyUnique)
+	}
 	sort.Strings(diff)
 	for _, row := range diff {
 		if row == "" {
 			t.Fatalf("a difference row is empty")
 		}
+	}
+	// And the fixture really does state obligations of that kind, so the mutation has
+	// something to remove rather than being a no-op on this data.
+	count := 0
+	for _, obligation := range real {
+		if obligation.Kind == ObligationKeyUnique {
+			count++
+		}
+	}
+	if count == 0 {
+		t.Fatalf("the fixture states no %s obligation, so dropKind is a no-op on it",
+			ObligationKeyUnique)
 	}
 }
 
