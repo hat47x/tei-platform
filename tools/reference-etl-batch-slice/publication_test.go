@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/runlog"
 	"tei/internal/workspace"
 	etlbatchslice "tei/tools/reference-etl-batch-slice"
 )
@@ -242,6 +243,145 @@ func TestVerifyPublishedNamesARecordThatDisagreesAboutTheSummary(t *testing.T) {
 	}
 	if !named {
 		t.Fatalf("problems=%v do not name the summary disagreement", report.Problems)
+	}
+}
+
+// The published set's record agrees with the journal the run appended to:
+// the run key is found, the set's own attempt matches on every column the
+// journal carries, and the history has not continued past it.
+func TestVerifyPublishedJournalAgreesWithTheSet(t *testing.T) {
+	dir := t.TempDir()
+	journal := etlbatchslice.JournalPath(dir)
+	published := runWithJournal(t, true, journal, dir, fixedInput(t), etlbatchslice.ReadOptions{})
+	if !published.Complete() {
+		t.Fatalf("verdict=%s, want complete", published.Record.Verdict)
+	}
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: journal})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !report.Found || !report.AttemptMatched {
+		t.Fatalf("found=%t attemptMatched=%t; problems=%v", report.Found, report.AttemptMatched, report.Problems)
+	}
+	if report.LastAttempt != 1 {
+		t.Fatalf("lastAttempt=%d, want 1", report.LastAttempt)
+	}
+	if len(report.Problems) != 0 {
+		t.Fatalf("problems=%v, want none", report.Problems)
+	}
+}
+
+// A set published without a journal has no history, and the answer names it
+// instead of reading the absence as "nothing happened".
+func TestVerifyPublishedJournalNamesAMissingHistory(t *testing.T) {
+	dir := t.TempDir()
+	run(t, etlbatchslice.ReadOptions{}, fixedInput(t), dir)
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: filepath.Join(dir, "absent.jsonl")})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.Found {
+		t.Fatal("found=true: the journal was never written")
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "no record for this run key") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the missing history", report.Problems)
+	}
+}
+
+// A history that continued after the set was published is named: the set is
+// an older snapshot of the run, and its own attempt still matches.
+func TestVerifyPublishedJournalNamesAContinuedHistory(t *testing.T) {
+	dir := t.TempDir()
+	journal := etlbatchslice.JournalPath(dir)
+	published := runWithJournal(t, true, journal, dir, fixedInput(t), etlbatchslice.ReadOptions{})
+	if !published.Complete() {
+		t.Fatalf("verdict=%s, want complete", published.Record.Verdict)
+	}
+	// A later attempt of the same run recorded in the journal: the run's
+	// history continued (whatever became of that attempt is the journal's
+	// own record to say).
+	if err := (runlog.File{Path: journal}).Append(runlog.Record{
+		RunKey:     published.Record.RunKey,
+		PlanID:     published.Record.PlanID,
+		Attempt:    2,
+		FenceEpoch: 2,
+		Status:     runlog.Running,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: journal})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.LastAttempt != 2 {
+		t.Fatalf("lastAttempt=%d, want 2", report.LastAttempt)
+	}
+	if !report.AttemptMatched {
+		t.Fatalf("attemptMatched=%t; the set's own attempt must still match: %v", report.AttemptMatched, report.Problems)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "freshness") && strings.Contains(problem, "attempt 2") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the continued history", report.Problems)
+	}
+}
+
+// A journal record that disagrees with the published record on a column the
+// journal carries is named: the two writers must not drift apart.
+func TestVerifyPublishedJournalNamesADisagreeingColumn(t *testing.T) {
+	dir := t.TempDir()
+	journal := etlbatchslice.JournalPath(dir)
+	published := runWithJournal(t, true, journal, dir, fixedInput(t), etlbatchslice.ReadOptions{})
+	if !published.Complete() {
+		t.Fatalf("verdict=%s, want complete", published.Record.Verdict)
+	}
+
+	// Rewrite the journal so the set's own attempt carries a different source
+	// revision than the published record says.
+	records, err := (runlog.File{Path: journal}).Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journal, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range records {
+		if entry.Attempt == published.Record.Attempt {
+			entry.SourceRevision = "tampered-revision"
+		}
+		if err := (runlog.File{Path: journal}).Append(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	report, err := etlbatchslice.VerifyPublishedJournal(dir, runlog.File{Path: journal})
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if report.AttemptMatched {
+		t.Fatal("attemptMatched=true: the journal disagrees on the source revision")
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "source revision") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the disagreeing column", report.Problems)
 	}
 }
 

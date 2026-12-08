@@ -115,6 +115,8 @@ go test ./tools/reference-etl-batch-slice -count=1
 
 **部分公開の昇格を拒否する負例：** 完了済みのsummaryが残る出力先で部分実行を公開しようとすると、`PublishPartial`は`order-summary.tsv`が既に存在することを名指して拒否します（この実行が作っていないsummaryの隣に部分一式を置き、残ったbyteを「この実行の完成結果」として読めるようにしない）。また、先頭memberが既存と同byteで通った後、後続memberが衝突した公開は**何も書かず**に拒否され、旧attemptの一式がbyte一致で残ります。
 
+**journalとの照合（W6受入表の「実行由来」行）：** `VerifyPublishedJournal(dir, journal)`が、公開一式のrun.jsonと、実行が追記したjournalを`JournalRecord`と同じ写像で突き合わせます。run keyがjournalに在ること、セット自身のattemptのstatus・fence・plan/source revisionが一致すること、そしてjournalの最終記録がセットより先のattemptに進んでいないことを別々に答え、食い違い・履歴の不在・経過（セットは古いsnapshot）を`Problems`に名指します。journalは実行版（build identity）を運ばないので、実行版の対応はrun.json自身の`Identity`欄が名指すものであり、この照合では比べません（列の形は`#1130`の担当）。
+
 ## この版で未実施のこと
 
 - 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
