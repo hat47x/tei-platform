@@ -91,6 +91,8 @@ data RuleCandidate {
 
 この2ファイルで `go run ./cmd/tei validate -workspace my-workspace -json` は `ok:true`、`declarationCounts` は `namespaces:1`・`data:1`・`attributes:1`・`total:3` になります（`types` は `std` しか無いため0）。`model catalog` の `entries` には `semantic` / `scn`・`semantic-data` / `scn.rule_candidate`（`symbol:RuleCandidate`）・`semantic-attribute` / `scn.rule_candidate.source_version`（`symbol:sourceVersion`）が出ます。標準定義の `std` は `prelude:true` で印を付けます。
 
+**書き出す手段が要る場合**は、`tei init` がひな形を書き出します。`tei init -template minimal -out my-workspace` のように使い、意味だけの最小形（`minimal`）、データベースまで含む形（`with-database`）、プラグインと環境まで含む形（`with-plugin`）の三つから選べます。どれも書き出したまま `tei validate -workspace <out>` が通ります。ひな形の中身と、名前を置き換える規則は[案件を始めるためのテンプレート](../templates/README.md)にあります。`tei init` はファイルを書くだけで、検証も受理もしません。
+
 **宣言名はCanonical IDへ変換されます。** identifier（namespace・data・attributeなど）は、宣言した `symbol` ではなく、次の規則で作ったCanonical IDを `subject.id` として持ちます（`core/identity`）。
 
 | 宣言 | 変換 | 例 |
@@ -192,7 +194,11 @@ go run ./cmd/tei model catalog -workspace reference/workspace -namespace sales
 
 - `path`：最上位から親までの経路
 - `children`・`siblings`：子と兄弟。`-limit`件（既定50、上限500）で切り、`total`・`omitted`・種類ごとの件数`kindCounts`を添える
-- `outgoing`・`incoming`：宣言された参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityを、`role`で区別して返す。参照先のIDが存在しなければ`resolved:false`として残す
+- `outgoing`・`incoming`：`coverage.derived`に挙がる種類の宣言参照。Relationの参照先、属性の型、Patternが使うData・Relation・Query・Capabilityに加え、規則が名指す属性・関係・比較先・グルーピング属性、能力の入出力と結末、導出型の基底型、Applicationが使う名前空間と規則、関係key対応の両側を、`role`で区別して返す。参照先のIDが存在しなければ`resolved:false`として残す
+
+**同じ宣言を両方向から辿れます。** 規則が属性を制約していれば、属性の`incoming`にその規則が`validation-attribute`で現れ、規則の`outgoing`にも同じ属性が現れます。片方向だけを返すと、属性を見ている人が「この項目を制約する規則は無い」と読み、変更影響の起点を取り違えます（2026-12-02に修正）。
+
+**`tei trace`とは辺の集合が違います。** `locate`は`coverage.derived`の族だけを歩き、`trace`はDerived Indexの依存辺（`maps-column`・`reads`・`writes`・`realizes`など）を返します。重なりはありますが、どちらも他方の上位集合ではありません。同じSubjectで行数が違っても、片方が誤りとは限りません。
 
 `coverage.notDerived`に挙がる関係（業務イベントの流れ、状態遷移、Queryのデータ依存、実装・試験との対応）は、まだ導出していません。`incoming`が空でも「その種類の関係が無い」とは読まないでください。存在しない要素は`SUBJECT_NOT_FOUND`、重複宣言された要素は`SUBJECT_AMBIGUOUS`（どちらも終了コード1）で返し、どちらかの宣言を選んで位置を答えることはしません。`worldFingerprint`・`sourceIndexFingerprint`・`modelRevision`は`model catalog`と同じ読込みから出るため、図表とこの結果が同じ版かを照合できます。MCPの参照adapterでは`tei_model_locate`が同じ結果を返します。設計上の位置づけは[三要素Method §19.8](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
 
@@ -313,6 +319,27 @@ go run ./cmd/tei world \
 
 正本となる全体モデルには、入力ファイルの場所を含めません。元ファイルの場所は、次に説明する入力元索引で確認します。
 
+## 3.5 少量の宣言がどこまで機能になっているかを見る
+
+```bash
+go run ./cmd/tei recipes \
+  -workspace reference/workspace \
+  -application order_entry
+```
+
+`tei recipes` は、Applicationごと・Dataごとに、**標準の導出がどこまで機能を担えているか**を読み取り専用で返します。
+
+- `operations`: そのDataに既に導出されている操作種別（`list`・`read`・`create`・`update`）
+- `state`: `usable`（`list`と`read`が揃う）・`partial`（一部）・`blocked`（導出ゼロ）
+- `declarations`: そのDataを名指している宣言済みのPattern
+- `unreached`: どのDataにも届かなかった宣言と、その理由（`no-persistence`など）
+- `proposals`: 届かなかった宣言を畳んだ「書くべき宣言の一覧」。`clears` に何が解消されるか、`rank` に被覆順（多くの宣言を届かせるものが先）を付けます
+
+`state` は導出の読みであって実行許可ではありません。絞った報告（`-application`）の `rank` はフィルタの範囲内の数であり、そのことを `basis` が述べます。
+
+`reference/workspace` の `order_entry` では、`sales.order` と `sales.order_line` が `usable` になり、`order_entry.submit_order`（Capabilityが効果を宣言していないcommand）が `capability-without-effect` として `unreached` に現れます。
+
+設計と境界の詳細は [標準Recipeの構成状態](../plan/design/STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) を参照してください。
 ## 4. 入力元索引で定義元を確認する
 
 入力元索引の全体を見るには、次のコマンドを実行します。
@@ -435,12 +462,27 @@ go run ./examples/runtime-reattach
 
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
-| `validate` | `-model` | 構造診断・`unusedData`・`notCovered`・`notCoveredReasons` |
+| `check-rows` | `-model`（任意で `-rows` / `-rows-file`） | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `test-data` | `-model`（任意で `-rows`） | 宣言された型だけから作る候補行（値域・書式・属性間規則は `notCovered`） |
+| `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
+| `diagnose-progress` | `-before` `-after` | 編集で診断がどう変わったか（fixed・remaining・introduced を宣言ごとに名指す） |
+| `diagnose` | `-model` | 各診断の対象宣言の種別と、次に見る欄（修正の証明ではない） |
+| `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
 | `crud` | `-model` | 宣言と派生から導いた CRUD 表 |
 | `crud-snapshot` | `-model` | CRUD 表と、その元宣言を同じスナップショットから |
+| `crud-gaps` | `-model` | 宣言された function→data 参照のうち、CRUD セルが覆っていないもの（空なら `emptyMeans` が何を言ったかを述べる） |
 | `crud-cell` | `-model` `-expected-fingerprint` `-function` `-data` | 一つのセルとその裏の宣言（古い指紋は拒否） |
 | `cross-reference` | `-model` | 型付き相互参照（Business/Function/Data の各方向） |
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
+| `obligation-regression` | `-before` `-after`（任意で `-gate`） | 二つのモデルで検証義務がどう変わったか（追加・削除・状態変化を宣言ごとに名指す） |
+| `obligations` | `-model` | そのモデルが課す検証義務の候補（由来の宣言・出所・状態つき）。値域・件数上下限・二宣言の組合せ・実行時状態は `notCovered` |
+| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する** |
+| `merge-currentness` | `-proposal` `-base` `-ours` `-theirs` | 保存したマージ提案が、いまの三文書の上の提案かどうか（`current`／`stale`と動いた側。**判定は読み取り専用で、書き込み資格でも受理でもない**） |
+| `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（`references`／`referenced-by` の両方向）。**宣言された参照を1段だけ返し、推移閉包ではない**。**辺はEffectの見積もりではなく、「その編集が何を壊すか」も言わない**。対象外は `notCovered`（`transitive-dependencies`・`runtime-consumers`・`source-references`・`owner-acceptance`） |
+| `review-aggregate` | `-merge`（任意で `-review` を複数） | 競合した識別子への複数レビューの集約（一致は提案。競合は解かない） |
+| `review-resolve` | `-merge` `-ours` `-theirs`（任意で `-review` を複数） | 合意したレビュー（unanimous）を候補モデルへ適用する。**split・defer・未レビューの識別子は開いたまま残る**（`unresolved` が理由を名指す）。**結果は提案であって書き込みではない** |
+| `history` | `-model`（版の順に繰り返し可） | 要素IDごとの変更履歴。以前と同じ内容に戻っても、途中の変更を保持する |
+| `claims` | `-scope`（複数可）`-merge`（任意） | 書き込み前の変更意図の重なり（報告であって強制ではない） |
 | `rea-intake` | `-evidence` | 外部逆解析 Evidence の受領（任意で `-model`） |
 | `rea-candidates` | `-evidence` | 受領した Evidence からの候補 |
 | `rea-compare` | `-before` `-after` | 二つの候補集合の比較 |
@@ -448,11 +490,24 @@ go run ./examples/runtime-reattach
 ```bash
 go run ./cmd/tei three-element validate -model testdata/three-element/order-system/model.json
 go run ./cmd/tei three-element crud -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element crud-gaps -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element obligations -model testdata/three-element/order-system/model.json
+go run ./cmd/tei three-element obligation-regression -before testdata/three-element/order-system/model.json -after testdata/three-element/obligation-fixture/model.json
+go run ./cmd/tei three-element impact -model testdata/three-element/order-system/model.json -subject-kind data -subject-id order
 ```
 
-### 読み方で取り違えやすい7点
+`crud-gaps` は、既にあるセルを並べる `crud` とは別の問いに答えます。**宣言された function→data 参照のうち、CRUD セルが覆っていないものを返します。** 覆っていないセルは `crud` の行として現れないので、この比較をしないと見つかりません。
 
-1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は4値の閉集合**で、値は `OKScopes()` から読めます。
+`gaps[].missing` の値は2種類で、意味が違います。
+
+- `CRUD`: その Function/Data 対の CRUD 宣言が**まったく無い**。
+- `R`: CRUD 宣言はあるが、`read` を宣言していない。**この方向だけが欠けている**ので、直す場所が1つに定まる。
+
+`gaps` が空のときは `emptyMeans` が付きます。**「空だから問題なし」ではありません。** 「宣言された参照にはすべて read を持つ CRUD セルがある」ことだけを言い、モデルの完全性・実装の有無・Function の実呼出し・Owner の受理は判定しません（`notCovered` と `authorityLimits` が値で並びます）。
+
+### 読み方で取り違えやすい10点
+
+1. **`ok` は構造診断だけを言う。** `okScope` は `structural-diagnostics-only` で、`ok:true` は「矛盾する CRUD も不完全な CRUD も無いと承認した」意味ではありません。`crud`・`cross-reference`・`crud-snapshot`・`crud-gaps`・`impact`・`rea-intake`・`rea-candidates`・`rea-compare` の `ok` は `projection-produced-only`（投影を作っただけ）、`crud-cell` は `model-snapshot-cell-inspected-only`、`diff` は `comparison-produced-only` です。**`okScope` は6値の閉集合**で、値は `OKScopes()` から読めます。`merge` は `merge-proposed-only`（マージ案を作っただけ。両側が一致したとは言わず、`result.status` が `conflicted` なら競合した識別子は `merged` から除かれています）。
 2. **`notCovered` は「この報告が判定しない範囲」。** `value-presence`・`source-position`・`runtime-use`・`disclosure-scope` の4値です。`notCoveredReasons` が各値の理由を `not-representable`（モデルに欄が無いので誰も書けない）・`not-judged`（欄はあるが判定していない）・`partially-judged`（一部だけ判定）で区別します。**「報告に無い」を「問題が無い」と読まないでください。**
 3. **空の `unusedData` は「未使用の証明」ではありません。** それは「文書内に宣言された参照が無い」という意味です。実業務での使用は、このモデル文書からは判定しません。
 4. **空の `diff` は「同一の証明」ではありません。** 応答自身が `identical-fingerprints-are-not-guaranteed-by-empty-diff` と表明します。逆に、**モデル自身の `name`・`description`・`effect` の変更は `category: model`** として出ます（要素の変更は `data`・`function`・`business`・`cross-reference`・`crud`）。
@@ -460,10 +515,13 @@ go run ./cmd/tei three-element crud -model testdata/three-element/order-system/m
 5. **構造診断が見つかっても終了コードは0です。** `validate` は `ok:false` と `diagnostics` を返しますが、`tei three-element` の終了コードは **0（応答を返した）か 2（引数・読込みの失敗）だけ**です。`ok:false` を終了コードで判定しないでください。**`ok` を読むか、`diagnostics` の `severity:"error"` を数えてください。**
 6. **`cross-reference` は宣言された `crossReferences` から導きません。** 4つの配列は `Function.Operations`・`BusinessElement.Activities.FunctionIDs`・`DataElement.Relations` から導出します。**宣言したのに投影に出ない相互参照は `DECLARED_CROSS_REF_NOT_PROJECTED`（warning）で名指しされます。****辺は投影で出るのに、宣言した `role` が導出値と食い違う場合は `DECLARED_CROSS_REF_CONFLICTS_WITH_DERIVED`（warning）で両方の値が並びます**（投影は導出のままです）。 図（`tei model document-draft -document-kind three-element-diagram`）は逆に**宣言をそのまま写す**ので、同じモデルでも2つの投影の辺の集合は異なります。
 7. **`crud-cell` は古い指紋を拒否します。** `-expected-fingerprint` は表示していたスナップショットのものでなければならず、`functionId`・`dataId` だけでは過去のスナップショットを資格づけられません。古い値は `STALE_SNAPSHOT` で返ります。
+8. **応答の欄は「キーが無い」と「値が `null`」の2通りで欠けます。** `omitempty` が付いた欄は**ゼロ値のときキーごと消えます**（bool なら false、list なら空）。`omitempty` が無い欄は**キーが残り値が `null`** になります。**この2つは別物です** — 前者は「その欄を持たない版かもしれない」、後者は「欄は在るが値が無い」。バージョンを判定するときはキーの有無を、空かどうかは値を見てください。この区別はモデルに書く欄が無いため（[§34.2b](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)、#6676）、**Consumer 側で読み分ける必要があります。**
+9. **`obligations` は「検証義務の候補」であって、受理された要求ではありません。** モデルが宣言していること（キー・関係・操作・活動・CRUD）から、テストが確かめるべきことを1件ずつ導きます。各候補は `subjectKind`/`subjectId` で由来の宣言を名指し、`source` で読んだ欄を示し、`status` が `stated`（モデルだけで判定できる）・`needs-data`（行の事実が要る）・`blocked`（宣言先が無い）のいずれかを言います。**一覧に無い義務が不要とは限らず、一覧があることはモデルの完全性の証明ではありません。**値域・件数の上下限・二宣言間の組合せ・実行時の状態は導きません（`notCovered`）。テストケースの生成も実装の選択もしません。
+10. **`impact` の一覧は「影響の大きさ」ではなく「宣言された参照」です。** 三要素モデルに載っている辺だけを、両方向に返します。`direction` は `referenced-by`（その要素が対象を参照している）か `references`（対象がその要素を参照している）で、**どちらの宣言から出た辺か**を言います。`impact` は `relation`・`cross-reference`・`crud-definition`・`operation`・`invoke`・`activity` の閉集合です。**空の一覧は「依存が無い」の証明ではありません**（`emptyMeans` がそう書きます）。推移的な依存、Source の位置、実行時の利用者（Consumer）は判定しません（`notCovered`）。対象の種別は `data`・`function`・`business` だけで、それ以外や未宣言の ID は `IMPACT_SUBJECT_KIND_UNSUPPORTED`／`IMPACT_SUBJECT_NOT_FOUND` で拒否されます。
 
 ### この CLI が示さないこと
 
-上の7点に加えて、次は**この CLI の出力からは判定できません**。設計上の位置づけは[三要素Method §29.1・§34・§35](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
+上の8点に加えて、次は**この CLI の出力からは判定できません**。設計上の位置づけは[三要素Method §29.1・§34・§35](../plan/design/THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)を参照してください。
 
 - モデル文書の**値の有無**（NULL・欠損・空集合・未取得の区別）と**出典位置**（Source の path・span・版）は、モデルに欄が無いため判定できません。
 - 実業務での**未使用**、**開示範囲**（AuthorityLimits の評価）は判定していません。

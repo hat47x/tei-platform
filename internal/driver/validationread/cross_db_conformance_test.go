@@ -1,0 +1,412 @@
+package validationread_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite"
+
+	"tei/internal/core"
+	"tei/internal/driver"
+	postgresquery "tei/internal/driver/queryruntime/postgres"
+	sqlquery "tei/internal/driver/queryruntime/sql"
+	sqlitequery "tei/internal/driver/queryruntime/sqlite"
+	"tei/internal/driver/validationread"
+	"tei/internal/environment"
+	"tei/internal/ir"
+	"tei/internal/query"
+	"tei/internal/realization"
+	"tei/internal/semantic/validationeval"
+	"tei/internal/workspace"
+)
+
+// D1 of the cross-DB conformance plan (plan/design/DATA_PROVIDER_CROSS_DB_CONFORMANCE_2026-11.md):
+// one business requirement 驕ｯ・ｶ郢晢ｽｻthe reference Workspace's `find_by_order` read of
+// an order's lines 驕ｯ・ｶ郢晢ｽｻrealized on two providers, with the answers compared.
+//
+// What makes this D1 and not "we wrote the same SQL twice": the two
+// realizations differ where the providers differ, and the test says where. The
+// tables live in different namespaces (public vs main); decimal is carried by
+// numeric on PostgreSQL and by TEXT on SQLite; the answers are then compared as
+// the same business statement. A common SQL text alone would have answered
+// nothing: each provider needs its own realization, and the comparison is of
+// the answers, not of the SQL.
+
+const d1SQLiteSchema = `
+create table main.order_lines (
+  order_line_id integer primary key,
+  order_id      integer not null,
+  line_number   integer not null,
+  item_code     text not null,
+  quantity      text not null,
+  unit_price    text not null,
+  shipped_on    text
+);
+`
+
+// d1SQLiteSeed holds the same business rows as the PostgreSQL seed of
+// postgres_path_test.go. The decimals are written the way the mapping stores
+// them on SQLite: exact text. A value like 2.5 is stored as "2.5", not as
+// numeric(12,3) would render it.
+const d1SQLiteSeed = `
+insert into main.order_lines values
+  (11, 1001, 1, 'ITEM-A', '2.5',   '1000',   '2026-04-01'),
+  (12, 1001, 2, 'ITEM-B', '1',     '500.5',  null),
+  (13, 1001, 3, 'ITEM-C', '0',     '10',     '2026-04-03');
+`
+
+// d1SQLiteRealization is the SQLite reading of the same business requirement.
+// The reference Workspace's own file reads public.order_lines; SQLite's catalog
+// holds the table in main, so this realization names it there. The columns and
+// the parameter name are the same as the reference declaration.
+func d1SQLiteRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order_line",
+			Query:    "find_by_order",
+		},
+		Provider: environment.ProviderSQLite,
+		Source: `SELECT
+    order_line_id,
+    line_number,
+    item_code,
+    quantity,
+    unit_price,
+    shipped_on
+FROM main.order_lines
+WHERE order_id = :order_id
+ORDER BY line_number, order_line_id;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "order_id", Parameter: "order_id"},
+		},
+		ResultColumns: d1ResultColumns(),
+	}
+}
+
+func d1ResultColumns() []query.ResultColumnMapping {
+	return []query.ResultColumnMapping{
+		{Column: "order_line_id", Attribute: "sales.order_line.order_line_id"},
+		{Column: "line_number", Attribute: "sales.order_line.line_number"},
+		{Column: "item_code", Attribute: "sales.order_line.item_code"},
+		{Column: "quantity", Attribute: "sales.order_line.quantity"},
+		{Column: "unit_price", Attribute: "sales.order_line.unit_price"},
+		{Column: "shipped_on", Attribute: "sales.order_line.shipped_on"},
+	}
+}
+
+// d1SQLiteOpen opens a real SQLite file, creates the table and seeds the same
+// business rows the PostgreSQL test seeds.
+func d1SQLiteOpen(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "d1.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(d1SQLiteSchema + d1SQLiteSeed); err != nil {
+		t.Fatalf("seeding SQLite failed: %v", err)
+	}
+	return db
+}
+
+// TestD1TheSameRequirementAnswersTheSameOnSQLite reads the reference
+// requirement from a real SQLite database through the product path and pins the
+// answers. The expected values are written from the seed above and the rules'
+// meaning, not from the reader's output.
+//
+// PostgreSQL runs the other half of the comparison in
+// TestD1TheSameRequirementAnswersTheSameOnPostgreSQL; the two answer lists are
+// written to be compared by a reader side by side, and the equality that D1
+// claims is claimed there, where both databases are actually observed.
+func TestD1TheSameRequirementAnswersTheSameOnSQLite(t *testing.T) {
+	world := d1SQLiteWorld(t)
+	db := d1SQLiteOpen(t)
+	executor := sqlquery.Executor{
+		Provider: environment.ProviderSQLite,
+		Runner:   sqlitequery.Runner{DB: db},
+		Realizations: []realization.ContractQuerySQLRealization{
+			d1SQLiteRealization(),
+		},
+	}
+
+	observed := d1Execute(t, world, executor, "database.query.sqlite", 1001)
+	if len(observed.Execution.Result.Rows) != 3 {
+		t.Fatalf("rows=%#v", observed.Execution.Result.Rows)
+	}
+	// A SQLite driver hands an integer column back as int64 and the exact
+	// decimal text back as the string it stored. The date is text on SQLite:
+	// the mapping stores it as TEXT, and there is no moment type to read into.
+	if got := observed.Execution.Result.Rows[0].Attributes["sales.order_line.quantity"]; got != "2.5" {
+		t.Fatalf("SQLite handed over quantity %v, want the exact text \"2.5\"", got)
+	}
+	if got := observed.Execution.Result.Rows[0].Attributes["sales.order_line.order_line_id"]; got != int64(11) {
+		t.Fatalf("SQLite handed over order_line_id %v, want int64(11)", got)
+	}
+
+	sameAnswers(t, "order 1001 (sqlite)", d1Answers(t, world, observed.Execution), []string{
+		"sales.order_line.quantity_positive: rows satisfied, satisfied, not-satisfied",
+		"sales.order.lines.line_number_unique: relation satisfied",
+		"sales.order_line.line_number_positive: rows satisfied, satisfied, satisfied",
+	})
+}
+
+// TestD1TheSameRequirementAnswersTheSameOnPostgreSQL runs the other half of D1.
+//
+// It needs a real, disposable PostgreSQL. Point TEI_VALIDATION_READ_PG_DSN at
+// one named tei_validation_read_e2e and set
+// TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED=tei_validation_read_e2e. The
+// expected answers are the same list the SQLite half pins, because D1's claim
+// is that one business requirement gives one set of answers on both providers.
+func TestD1TheSameRequirementAnswersTheSameOnPostgreSQL(t *testing.T) {
+	dsn := os.Getenv("TEI_VALIDATION_READ_PG_DSN")
+	if dsn == "" {
+		t.Skip("D1 cross-DB comparison NOT RUN: TEI_VALIDATION_READ_PG_DSN unset")
+	}
+	if os.Getenv("TEI_VALIDATION_READ_PG_CONFIRM_ISOLATED") != "tei_validation_read_e2e" {
+		t.Fatal("refusing to create public.order_lines without the explicit disposable database confirmation")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("cannot initialize the PostgreSQL driver")
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var name string
+	if err := db.QueryRow(`select current_database()`).Scan(&name); err != nil || name != "tei_validation_read_e2e" {
+		t.Fatalf("isolated database check failed: actual=%q err=%v", name, err)
+	}
+	if _, err := db.Exec(`drop table if exists public.order_lines cascade`); err != nil {
+		t.Fatalf("reset order_lines: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `drop table if exists public.order_lines cascade`)
+	})
+	seed := `
+create table public.order_lines (
+  order_line_id bigint primary key,
+  order_id      bigint not null,
+  line_number   bigint not null,
+  item_code     varchar not null,
+  quantity      numeric(12,3) not null,
+  unit_price    numeric(12,2) not null,
+  shipped_on    date
+);
+insert into public.order_lines values
+  (11, 1001, 1, 'ITEM-A', 2.5,   1000,   '2026-04-01'),
+  (12, 1001, 2, 'ITEM-B', 1,     500.5,  null),
+  (13, 1001, 3, 'ITEM-C', 0,     10,     '2026-04-03');
+`
+	if _, err := db.Exec(seed); err != nil {
+		t.Fatalf("seeding PostgreSQL failed: %v", err)
+	}
+
+	world := d1World(t)
+	executor := sqlquery.Executor{
+		Provider: environment.ProviderPostgres,
+		Runner:   postgresquery.Runner{DB: db},
+		Realizations: []realization.ContractQuerySQLRealization{
+			d1PostgresRealization(),
+		},
+	}
+
+	observed := d1Execute(t, world, executor, "database.query.postgres", 1001)
+	if len(observed.Execution.Result.Rows) != 3 {
+		t.Fatalf("rows=%#v", observed.Execution.Result.Rows)
+	}
+	// numeric(12,3) arrives with its declared scale: 2.5 is "2.500". The value
+	// equals SQLite's "2.5" after the scale each declaration gave it; that
+	// equality of value, not of rendering, is what D1 compares.
+	if got := observed.Execution.Result.Rows[0].Attributes["sales.order_line.quantity"]; got != "2.500" {
+		t.Fatalf("PostgreSQL handed over quantity %v, want \"2.500\"", got)
+	}
+
+	sameAnswers(t, "order 1001 (postgres)", d1Answers(t, world, observed.Execution), []string{
+		"sales.order_line.quantity_positive: rows satisfied, satisfied, not-satisfied",
+		"sales.order.lines.line_number_unique: relation satisfied",
+		"sales.order_line.line_number_positive: rows satisfied, satisfied, satisfied",
+	})
+}
+
+// d1PostgresRealization is the PostgreSQL reading: the reference Workspace's
+// own file, namespace and all.
+func d1PostgresRealization() realization.ContractQuerySQLRealization {
+	return realization.ContractQuerySQLRealization{
+		Target: realization.ContractQueryTarget{
+			Database: "sales_core",
+			Contract: "sales_core.order_line",
+			Query:    "find_by_order",
+		},
+		Provider: environment.ProviderPostgres,
+		Source: `SELECT
+    order_line_id,
+    line_number,
+    item_code,
+    quantity,
+    unit_price,
+    shipped_on
+FROM public.order_lines
+WHERE order_id = :order_id
+ORDER BY line_number, order_line_id;`,
+		Inputs: []realization.ContractQueryInputParameterMapping{
+			{Input: "order_id", Parameter: "order_id"},
+		},
+		ResultColumns: d1ResultColumns(),
+	}
+}
+
+// d1World loads the shipped reference Workspace, the one whose requirement both
+// halves realize. PostgreSQL needs no variant: the declarations already name
+// public.* and provider postgres.
+func d1World(t *testing.T) ir.World {
+	t.Helper()
+	loaded, err := workspace.Load(filepath.Join(repositoryRoot(t), "reference", "workspace"))
+	if err != nil {
+		t.Fatalf("the reference Workspace did not load: %v", err)
+	}
+	return loaded.World
+}
+
+// d1SQLiteWorld loads the reference Workspace with its database instance
+// declared as provider sqlite: the same declarations as the shipped Workspace,
+// with the one line a person changes when they run the same database on SQLite.
+// Everything else — the mappings that name public.*, the rules, the SQL
+// realization — is untouched, which is the point: the same standard
+// description must resolve on both providers.
+func d1SQLiteWorld(t *testing.T) ir.World {
+	t.Helper()
+	root := sqliteVariantWorkspace(t)
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		t.Fatalf("the SQLite-variant Workspace did not load: %v", err)
+	}
+	return loaded.World
+}
+
+// sqliteVariantWorkspace copies the reference Workspace to a temporary
+// directory and points the same declarations at SQLite. Four lines change, and
+// they are the four a person changes to run the same database on SQLite; the
+// mappings, rules, contracts and queries stay byte-identical:
+//
+//   - the instance's provider becomes sqlite;
+//   - a plugin declaring the sqlite contract-query capability is added and
+//     joined to the bundle, because a capability is provider-owned;
+//   - the executor binding names that capability;
+//   - the SQL realization names its provider and its table's namespace.
+func sqliteVariantWorkspace(t *testing.T) string {
+	t.Helper()
+	source := filepath.Join(repositoryRoot(t), "reference", "workspace")
+	root := filepath.Join(t.TempDir(), "d1-sqlite-workspace")
+	if err := os.CopyFS(root, os.DirFS(source)); err != nil {
+		t.Fatalf("copying the reference Workspace failed: %v", err)
+	}
+
+	// 1. The instance runs on SQLite.
+	envPath := filepath.Join(root, "environments", "development", "environment.tei")
+	if err := replaceInFile(envPath, "provider postgres", "provider sqlite"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. The capability is provider-owned, so SQLite has one of its own.
+	pluginDir := filepath.Join(root, "plugins", "tei-database-sqlite", "1.0.0")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plugin := "plugin tei.database.sqlite v1.0.0 {\n\truntime builtin\n\n\tprovides database-provider database.sqlite {\n\t\tprovider sqlite\n\t}\n\n\tprovides contract-query-executor database.query.sqlite {\n\t\tprovider sqlite\n\t}\n}\n"
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.tei"), []byte(plugin), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundlePath := filepath.Join(root, "bundles", "tei-reference-providers", "1.0.0", "bundle.tei")
+	if err := replaceInFile(bundlePath, "    plugin tei.database.postgres ^1", "    plugin tei.database.postgres ^1\n    plugin tei.database.sqlite ^1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. The executor binding names the SQLite capability.
+	bindingPath := filepath.Join(root, "environments", "development", "contract-query-executors", "order-line-find-by-order.tei")
+	if err := replaceInFile(bindingPath, "executor database.query.postgres", "executor database.query.sqlite"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. The realization names its provider and the namespace SQLite holds.
+	realizationPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.tei")
+	if err := replaceInFile(realizationPath, `sql postgres file`, `sql sqlite file`); err != nil {
+		t.Fatal(err)
+	}
+	sqlPath := filepath.Join(root, "databases", "sales-core", "query-realizations", "order-line-find-by-order.sql")
+	if err := replaceInFile(sqlPath, "FROM public.order_lines", "FROM main.order_lines"); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// replaceInFile replaces one exact occurrence and fails when the text is not
+// there, so a Workspace whose shape changed stops the test instead of passing
+// with a half-switched copy.
+func replaceInFile(path, old, new string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	switched := strings.Replace(string(raw), old, new, 1)
+	if switched == string(raw) {
+		return fmt.Errorf("%s does not contain %q", filepath.Base(path), old)
+	}
+	return os.WriteFile(path, []byte(switched), 0o644)
+}
+
+// d1Execute runs the reference header-detail Pattern through the given
+// executor. The registry key is the executor capability the Workspace variant
+// declares, so the lookup is the one the product resolves and not a key only
+// the test knows.
+func d1Execute(t *testing.T, world ir.World, executor sqlquery.Executor, capability string, orderID int64) driver.HeaderDetailContractQueryEnvironmentExecution {
+	t.Helper()
+	execution, err := driver.NewResolver(world).ExecuteHeaderDetailContractQueryInEnvironment(
+		context.Background(),
+		"development", "order_entry", "order_entry.order_lines",
+		orderHeader(orderID), 0,
+		driver.ContractQueryExecutorMap{
+			{Environment: "development", Instance: "sales_core.dev", Capability: core.MustCanonicalID(capability)}: executor,
+		},
+	)
+	if err != nil {
+		t.Fatalf("the order lines were not read: %v", err)
+	}
+	return execution
+}
+
+// d1Answers asks every rule the Application uses and formats the answers the
+// same way both halves write them.
+func d1Answers(t *testing.T, world ir.World, execution driver.HeaderDetailContractQueryExecution) []string {
+	t.Helper()
+	detail, err := validationread.FromHeaderDetail(world.Semantics, execution, validationeval.CoverageComplete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := driver.NewResolver(world).ResolveApplicationValidations("order_entry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, rule := range rules {
+		decisions, err := detail.Decide(rule, validationeval.Operators{})
+		if err != nil {
+			t.Fatalf("%s: %v", rule.ID, err)
+		}
+		if decisions.Relation != nil {
+			out = append(out, string(rule.ID)+": relation "+told(*decisions.Relation))
+			continue
+		}
+		rows := make([]string, 0, len(decisions.Rows))
+		for _, decision := range decisions.Rows {
+			rows = append(rows, told(decision))
+		}
+		out = append(out, string(rule.ID)+": rows "+strings.Join(rows, ", "))
+	}
+	return out
+}

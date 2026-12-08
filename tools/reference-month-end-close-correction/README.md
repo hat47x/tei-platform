@@ -1,6 +1,6 @@
 # reference-month-end-close-correction
 
-技術検証用サンプル[`month-end-close-correction`](../../reference/month-end-close-correction/README.md)の工程1〜6を、PostgreSQLの一つのインスタンス(専用のDB`tei_mecc`)で実行する実装です。工程6の税額の照合だけは、SQLiteのメモリ上のDBでも計算します(後述の「SQLiteの経路」)。設計の正本は[技術検証用サンプルの統合設計 4.11節](../../plan/design/TECH_VALIDATION_SAMPLES_2026-10.md#411-月次締めと締め後に届く訂正の計上month-end-close-correction新設)です。
+技術検証用サンプル[`month-end-close-correction`](../../reference/month-end-close-correction/README.md)の工程1〜6を、PostgreSQLの一つのインスタンス(専用のDB`tei_mecc`)で実行する実装です。工程6の税額の照合だけは、SQLiteのメモリ上のDBでも計算します(後述の「SQLiteの経路」)。設計の正本は[技術検証用サンプルの統合設計 4.11節](../../plan/design/TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md#411-月次締めと締め後に届く訂正の計上month-end-close-correction新設)です。
 
 この実装はサンプル固有の業務処理で、`internal/`の基盤には入れていません。版つきの暦、ファイル仕様と取込み単位、ジョブの業務キー、貸与の永続化、期間の状態、事象の順序の鍵と遅延到着の方針、二つの時間軸の単価、赤黒の伝票、端数処理の規則は、基盤に宣言の手段がないため、ここで最小限に作りました(後述の「基盤の不足」)。製品コードからは、`internal/resource`の`SupervisorOwnershipStore`のインターフェースだけを使っています。
 

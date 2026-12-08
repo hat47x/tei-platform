@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"tei/internal/operations"
@@ -41,14 +40,7 @@ func TestProductInspectCLIMarkedDataTableMatchesDirectOperation(t *testing.T) {
 	copySource("tei.workspace.yaml")
 	original := copySource(sourcePath)
 
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build product CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	invoke := func(subject sourceindex.Subject, wantExit int) cliInspectionReport {
 		t.Helper()
 		cmd := exec.Command(binary, "inspect", "-workspace", root,

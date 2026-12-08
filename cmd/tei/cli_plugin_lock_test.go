@@ -72,13 +72,7 @@ func TestBrokenPluginLockIsClassifiedTheSameByBothCommands(t *testing.T) {
 			`{"id":"tei.database.postgres","version":"9.9.9","fingerprint":"` + repeatHex(64) + `"}]}]}`},
 	}
 
-	binary := filepath.Join(t.TempDir(), "tei")
-	if os.PathSeparator == '\\' {
-		binary += ".exe"
-	}
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
+	binary := sharedCLIBinary(t)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

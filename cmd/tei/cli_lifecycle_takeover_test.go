@@ -7,25 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 )
-
-// buildCLIForTakeover builds the CLI once for the takeover cases.
-func buildCLIForTakeover(t *testing.T) string {
-	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
-	return binary
-}
 
 // runTakeoverCLI runs one invocation and returns the decoded envelope.
 func runTakeoverCLI(t *testing.T, binary string, args ...string) (map[string]any, int) {
@@ -77,7 +62,7 @@ func takeoverArgs(state string, owner string, generation int, takeover bool) []s
 // fails. That is what the stage store is for, and it is the same store the CLI
 // opens.
 func TestLifecycleTakeoverRecoversAnUnknownOutcome(t *testing.T) {
-	binary := buildCLIForTakeover(t)
+	binary := sharedCLIBinary(t)
 	state := filepath.Join(t.TempDir(), "lifecycle.db")
 	prepareUnknownAttempt(t, state, "cmd-takeover")
 
@@ -105,7 +90,7 @@ func TestLifecycleTakeoverRecoversAnUnknownOutcome(t *testing.T) {
 // be used to re-run a command that is not unknown. Without this, the flag would
 // be a way around the observed-once rule.
 func TestLifecycleTakeoverRefusesAClaimedCommand(t *testing.T) {
-	binary := buildCLIForTakeover(t)
+	binary := sharedCLIBinary(t)
 	state := filepath.Join(t.TempDir(), "lifecycle.db")
 
 	first, code := runTakeoverCLI(t, binary, takeoverArgs(state, "owner-a", 1, false)...)

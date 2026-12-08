@@ -38,8 +38,9 @@ func subcommandHelpFlagNames(t *testing.T, subcommand string) []string {
 // between two independent statements, not between a table and itself.
 func dispatchedSubcommandNames() []string {
 	return []string{
-		"validate", "crud", "crud-snapshot", "crud-cell", "cross-reference",
-		"diff", "rea-intake", "rea-candidates", "rea-compare",
+		"dev-check", "check-rows", "test-data", "diagnose-progress", "diagnose", "validate", "crud", "crud-snapshot", "crud-gaps", "crud-cell",
+		"cross-reference", "diff", "obligation-regression", "obligations", "impact", "merge",
+		"merge-currentness", "review-aggregate", "review-resolve", "history", "claims", "rea-intake", "rea-candidates", "rea-compare",
 	}
 }
 
@@ -165,15 +166,30 @@ func TestAdvertisedOptionalSubcommandFlagsAreReadable(t *testing.T) {
 // can tell a subcommand's response apart before running it.
 func TestAdvertisedSubcommandOutputsAreTheDocumentedVersions(t *testing.T) {
 	want := map[string]string{
-		"validate":        "tei.cli.three-element.validate/v0",
-		"crud":            "tei.cli.three-element.crud/v0",
-		"crud-snapshot":   "tei.cli.three-element.crud-snapshot/v0",
-		"crud-cell":       "tei.cli.three-element.crud-cell/v0",
-		"cross-reference": "tei.cli.three-element.cross-reference/v0",
-		"diff":            "tei.cli.three-element.diff/v0",
-		"rea-intake":      "tei.cli.three-element.rea-intake/v0",
-		"rea-candidates":  "tei.cli.three-element.rea-candidates/v0",
-		"rea-compare":     "tei.cli.three-element.rea-compare/v0",
+		"check-rows":            "tei.cli.three-element.check-rows/v0",
+		"test-data":             "tei.cli.three-element.test-data/v0",
+		"dev-check":             "tei.cli.three-element.dev-check/v0",
+		"diagnose-progress":     "tei.cli.three-element.diagnose-progress/v0",
+		"diagnose":              "tei.cli.three-element.diagnose/v0",
+		"validate":              "tei.cli.three-element.validate/v0",
+		"crud":                  "tei.cli.three-element.crud/v0",
+		"crud-snapshot":         "tei.cli.three-element.crud-snapshot/v0",
+		"crud-gaps":             "tei.cli.three-element.crud-gaps/v0",
+		"crud-cell":             "tei.cli.three-element.crud-cell/v0",
+		"cross-reference":       "tei.cli.three-element.cross-reference/v0",
+		"diff":                  "tei.cli.three-element.diff/v0",
+		"obligation-regression": "tei.cli.three-element.obligation-regression/v0",
+		"obligations":           "tei.cli.three-element.obligations/v0",
+		"impact":                "tei.cli.three-element.impact/v0",
+		"merge":                 "tei.cli.three-element.merge/v0",
+		"merge-currentness":     "tei.cli.three-element.merge-currentness/v0",
+		"review-aggregate":      "tei.cli.three-element.review-aggregate/v0",
+		"review-resolve":        "tei.cli.three-element.review-resolve/v0",
+		"history":               "tei.cli.three-element.history/v0",
+		"claims":                "tei.cli.three-element.claims/v0",
+		"rea-intake":            "tei.cli.three-element.rea-intake/v0",
+		"rea-candidates":        "tei.cli.three-element.rea-candidates/v0",
+		"rea-compare":           "tei.cli.three-element.rea-compare/v0",
 	}
 	subs := advertisedSubcommands(t)
 	if len(want) != len(subs) {

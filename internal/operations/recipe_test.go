@@ -1,7 +1,10 @@
 package operations
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -227,7 +230,9 @@ func TestStandardRecipesReportDeclarationsBesideTheDerivation(t *testing.T) {
 }
 
 // A command whose capability declares no effect names no Data of this
-// derivation. It must stay unnamed rather than be attached by guess.
+// derivation. It must stay unnamed rather than be attached by guess, and it must
+// be reported as unreached so a designer who declared it gets an answer instead
+// of silence.
 func TestStandardRecipesDoNotAttachAnEffectlessCommandToAData(t *testing.T) {
 	world := recipeWorld()
 	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
@@ -245,6 +250,115 @@ func TestStandardRecipesDoNotAttachAnEffectlessCommandToAData(t *testing.T) {
 				t.Fatalf("an effectless command was attached to %s: %+v", composition.Data, declaration)
 			}
 		}
+	}
+	// The absence is explained: the declaration is reported as unreached and the
+	// reason names the effectless capability.
+	got := unreachedOf(t, report, "order_entry.preview_quote")
+	if got.Reason != UnreachedCapabilityNoEffect || got.Subject != "sales.order.quote" || got.Kind != "command" {
+		t.Fatalf("preview_quote unreached = %+v, want the effectless-capability reason", got)
+	}
+}
+
+// unreachedOf returns the one unreached declaration for a pattern, failing when
+// it is missing or reported twice.
+func unreachedOf(t *testing.T, report StandardRecipeReport, pattern string) UnreachedDeclaration {
+	t.Helper()
+	var found []UnreachedDeclaration
+	for _, declaration := range report.Unreached {
+		if declaration.Pattern == pattern {
+			found = append(found, declaration)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%s unreached declarations = %+v, want exactly one", pattern, found)
+	}
+	return found[0]
+}
+
+// A declaration that names something this projection cannot place beside a Data
+// must be reported with the reason, not dropped. The four reasons below are
+// written from the fixture's declarations, one per stop point.
+func TestStandardRecipesReportDeclarationsThatReachNoData(t *testing.T) {
+	world := recipeWorld()
+	// An unresolvable relation: the reference names a relation no Data declares.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.gone_relation", Kind: application.PatternReference, Relation: "sales.order.gone", Datasource: "master",
+	})
+	// A browse that names no data at all.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.no_data", Kind: application.PatternBrowse,
+	})
+	// A reference whose relation target is a Data with no persistence mapping
+	// reachable through this application's aliases. customer.customer has a
+	// mapping in recipeWorld, so this uses a Data the fixture declares but never
+	// maps.
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "sales.orphan", Symbol: "Orphan",
+		CandidateKeys: []semantic.CandidateKey{{ID: "sales.orphan.id", Attributes: []core.CanonicalID{"sales.orphan.orphan_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.orphan", Symbol: "orphan", Target: "sales.orphan", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.orphan_reference", Kind: application.PatternReference, Relation: "sales.order.orphan", Datasource: "master",
+	})
+
+	report := DeriveStandardRecipes(world, "order_entry")
+
+	if got := unreachedOf(t, report, "order_entry.gone_relation"); got.Reason != UnreachedRelationUnresolved ||
+		got.Subject != "sales.order.gone" {
+		t.Fatalf("gone_relation = %+v, want %s", got, UnreachedRelationUnresolved)
+	}
+	if got := unreachedOf(t, report, "order_entry.no_data"); got.Reason != UnreachedMissingDeclaration || got.Subject != "" {
+		t.Fatalf("no_data = %+v, want %s with no subject", got, UnreachedMissingDeclaration)
+	}
+	if got := unreachedOf(t, report, "order_entry.orphan_reference"); got.Reason != UnreachedNoPersistence ||
+		got.Subject != "sales.orphan" {
+		t.Fatalf("orphan_reference = %+v, want %s on sales.orphan", got, UnreachedNoPersistence)
+	}
+	if report.Summary.Unreached != len(report.Unreached) || report.Summary.Unreached != 3 {
+		t.Fatalf("summary unreached=%d, list=%d, want 3", report.Summary.Unreached, len(report.Unreached))
+	}
+	// An unplaceable declaration never silently joins a composition.
+	for _, composition := range report.Compositions {
+		for _, declaration := range composition.Declarations {
+			switch declaration.Pattern {
+			case "order_entry.gone_relation", "order_entry.no_data", "order_entry.orphan_reference":
+				t.Fatalf("%s was placed beside %s: %+v", declaration.Pattern, composition.Data, declaration)
+			}
+		}
+	}
+}
+
+// A declaration whose Kind this rule does not read is named with the
+// unsupported-kind reason rather than skipped. The fixture uses a Kind the
+// projection's rule text does not cover.
+func TestStandardRecipesReportAnUnsupportedKind(t *testing.T) {
+	world := recipeWorld()
+	// A kind outside the five the rule reads. It is declared here to prove the
+	// report names it instead of dropping it.
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.unread_kind", Kind: application.PatternKind("dashboard"), Data: "sales.order",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+	got := unreachedOf(t, report, "order_entry.unread_kind")
+	if got.Reason != UnreachedUnsupportedKind || got.Kind != "dashboard" {
+		t.Fatalf("unread_kind = %+v, want %s", got, UnreachedUnsupportedKind)
+	}
+}
+
+// A report with nothing unplaced states that as an empty list rather than an
+// absent field, so a reader never has to tell "none" from "not reported".
+func TestStandardRecipesStateAnEmptyUnreachedList(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	if report.Unreached == nil {
+		t.Fatal("unreached is nil; an empty list must be stated as []")
+	}
+	if len(report.Unreached) != 0 {
+		t.Fatalf("the fixture places every declaration, but unreached = %+v", report.Unreached)
+	}
+	if report.Summary.Unreached != 0 {
+		t.Fatalf("summary unreached = %d, want 0", report.Summary.Unreached)
 	}
 }
 
@@ -313,5 +427,545 @@ func TestStandardRecipesWorkspaceReference(t *testing.T) {
 	}
 	if len(order.Declarations) == 0 {
 		t.Fatalf("sales.order declarations = %+v, want the reference patterns", order.Declarations)
+	}
+}
+
+// The point of the projection is that a small declaration buys a whole
+// function. This test fixes that claim on the reference Workspace: one
+// persistence mapping added to a COPY of the workspace turns a declaration that
+// reached no Data into a usable composition, and the derived operation IDs are
+// the ones a caller would use next.
+//
+// The expectations below are written from the two declaration sets, not from a
+// run: before the mapping, customer.customer has no persistence mapping inside
+// repair_intake's alias, so its reference reaches no Data; after the mapping,
+// list and read derive for that Data.
+func TestStandardRecipesOneDeclarationBuysOneFunction(t *testing.T) {
+	const reference = "../../reference/workspace"
+
+	before, err := StandardRecipesWorkspace(reference, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Compositions) != 0 {
+		t.Fatalf("repair_intake composes nothing before the mapping, but the report has %+v", before.Compositions)
+	}
+	if len(before.Unreached) != 1 || before.Unreached[0].Reason != UnreachedNoPersistence ||
+		before.Unreached[0].Pattern != "repair_intake.customer_reference" {
+		t.Fatalf("before: unreached = %+v, want the one reference stopped at no-persistence", before.Unreached)
+	}
+
+	// Add exactly one declaration: a persistence mapping for the Data the
+	// reference already names. Nothing else changes.
+	copied := t.TempDir()
+	if err := os.CopyFS(copied, os.DirFS(reference)); err != nil {
+		t.Fatal(err)
+	}
+	mapping := filepath.Join(copied, "databases", "master-data", "persistence")
+	if err := os.MkdirAll(mapping, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const customerMapping = `persist master_data.customer {
+    database master_data
+    semantic customer.customer
+    table public.customer
+
+    column customer.customer.customer_id -> customer_id storage int64 required
+    column customer.customer.name -> name storage varchar required
+
+    primary-key customer.customer.customer_id
+}
+`
+	if err := os.WriteFile(filepath.Join(mapping, "customer.tei"), []byte(customerMapping), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Unreached) != 0 {
+		t.Fatalf("after: unreached = %+v, want every declaration placed", after.Unreached)
+	}
+	if len(after.Compositions) != 1 {
+		t.Fatalf("after: compositions = %+v, want one", after.Compositions)
+	}
+	composition := after.Compositions[0]
+	if composition.Data != "customer.customer" || composition.State != CompositionUsable {
+		t.Fatalf("after: composition = %+v, want customer.customer usable", composition)
+	}
+	// The same declaration that reached no Data now sits beside the composition,
+	// read through its relation target.
+	if len(composition.Declarations) != 1 ||
+		composition.Declarations[0].Pattern != "repair_intake.customer_reference" ||
+		composition.Declarations[0].Via != CompositionViaRelation {
+		t.Fatalf("after: declarations = %+v", composition.Declarations)
+	}
+	wantIDs := []string{"repair_intake.list.customer.customer", "repair_intake.read.customer.customer"}
+	if !reflect.DeepEqual(composition.OperationIDs, wantIDs) {
+		t.Fatalf("after: operationIds = %v, want %v", composition.OperationIDs, wantIDs)
+	}
+	// The one declaration moved the counts by exactly one composition and two
+	// operations; it did not touch any other Data of the Workspace.
+	if after.Summary.Compositions != before.Summary.Compositions+1 {
+		t.Fatalf("compositions %d -> %d, want exactly one more", before.Summary.Compositions, after.Summary.Compositions)
+	}
+	if after.Summary.Operations != before.Summary.Operations+2 {
+		t.Fatalf("operations %d -> %d, want exactly two more", before.Summary.Operations, after.Summary.Operations)
+	}
+}
+
+// An unreached declaration is a diagnosis; the next proposal turns it into the
+// one declaration that would clear it. The expectations below are written from
+// the fixture's declarations: the quote capability has an input and an output on
+// sales.order and declares no effect, and customer.customer has no persistence
+// mapping while master_data already declares the customer namespace.
+func TestStandardRecipesProposeTheNextDeclaration(t *testing.T) {
+	world := recipeWorld()
+	// A capability that names its Data but declares no effect, and a command that
+	// uses it. This is the shape the reference Workspace's submit_order has.
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
+		ID: "sales.order.quote", Symbol: "quote",
+		Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+		Output: "sales.order",
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.preview_quote", Kind: application.PatternCommand, Capability: "sales.order.quote",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+
+	// capability-without-effect: propose an effect on the capability, naming the
+	// Data the capability already mentions. The same Data appears as an input
+	// and as an output, so it must be named once, not twice.
+	effect := unreachedOf(t, report, "order_entry.preview_quote")
+	if effect.Next == nil {
+		t.Fatalf("preview_quote has no next declaration: %+v", effect)
+	}
+	if effect.Next.Kind != "effect" || effect.Next.Subject != "sales.order.quote" {
+		t.Fatalf("effect proposal = %+v, want an effect on sales.order.quote", effect.Next)
+	}
+	if !reflect.DeepEqual(effect.Next.Elements, []string{"sales.order"}) {
+		t.Fatalf("effect elements = %v, want the one Data the capability mentions, deduplicated", effect.Next.Elements)
+	}
+	if effect.Next.Where != "sales" {
+		t.Fatalf("effect where = %q, want the namespace sales", effect.Next.Where)
+	}
+	if effect.Next.Detail == "" || effect.Next.Basis == "" {
+		t.Fatalf("effect proposal states no detail or basis: %+v", effect.Next)
+	}
+}
+
+// The proposal never invents an element. A persistence proposal names only a
+// Data the declaration already named and a database the Workspace already
+// declares; when no database declares the Data's namespace, Where stays empty
+// rather than inventing a name.
+func TestStandardRecipesNextProposalNamesOnlyExistingElements(t *testing.T) {
+	world := recipeWorld()
+	// Orphan data: declared, no persistence mapping, and no database claims its
+	// namespace, so the projection must not invent a database name.
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "unowned.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "unowned.thing.id", Attributes: []core.CanonicalID{"unowned.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "unowned.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+
+	report := DeriveStandardRecipes(world, "order_entry")
+	proposal := unreachedOf(t, report, "order_entry.thing_reference").Next
+	if proposal == nil {
+		t.Fatal("thing_reference has no next declaration")
+	}
+	if proposal.Kind != "persistence" || proposal.Subject != "unowned.thing" {
+		t.Fatalf("proposal = %+v, want a persistence mapping for unowned.thing", proposal)
+	}
+	if proposal.Where != "" {
+		t.Fatalf("proposal invented a database %q for a namespace no database declares", proposal.Where)
+	}
+	// Every element it names is a subject the fixture already declares.
+	for _, element := range proposal.Elements {
+		if element != "unowned.thing" {
+			t.Fatalf("proposal named %q, which the proposal is not entitled to name", element)
+		}
+	}
+}
+
+// A relation proposal cannot invent a target, so it names the relation the
+// declaration already used and leaves the target to the author.
+func TestStandardRecipesRelationProposalDoesNotInventATarget(t *testing.T) {
+	world := recipeWorld()
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.gone_relation", Kind: application.PatternReference, Relation: "sales.order.gone", Datasource: "master",
+	})
+	report := DeriveStandardRecipes(world, "order_entry")
+	proposal := unreachedOf(t, report, "order_entry.gone_relation").Next
+	if proposal == nil {
+		t.Fatal("gone_relation has no next declaration")
+	}
+	if proposal.Kind != "relation" || proposal.Subject != "sales.order.gone" {
+		t.Fatalf("proposal = %+v, want a relation proposal for sales.order.gone", proposal)
+	}
+	if len(proposal.Elements) != 0 {
+		t.Fatalf("relation proposal named elements %v, but no target exists to name", proposal.Elements)
+	}
+}
+
+// A declaration that names nothing, or a Kind this rule does not read, gets no
+// proposal: there is no single declaration to name until the author decides what
+// it is about. The absence is explicit rather than a guessed proposal.
+func TestStandardRecipesDoNotProposeForUndecidableDeclarations(t *testing.T) {
+	world := recipeWorld()
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
+		application.Pattern{ID: "order_entry.no_data", Kind: application.PatternBrowse},
+		application.Pattern{ID: "order_entry.unread_kind", Kind: application.PatternKind("dashboard"), Data: "sales.order"},
+	)
+	report := DeriveStandardRecipes(world, "order_entry")
+	for _, pattern := range []string{"order_entry.no_data", "order_entry.unread_kind"} {
+		if proposal := unreachedOf(t, report, pattern).Next; proposal != nil {
+			t.Fatalf("%s got the proposal %+v, want none", pattern, proposal)
+		}
+	}
+}
+
+// Applying a proposal must do what the proposal says it does. This closes the
+// loop the projection exists for: take the ONE declaration `next` names, write
+// it against the subjects `next` named, and check that the unreached declaration
+// becomes a usable composition and the report says nothing is left unplaced.
+//
+// The expectation is derived from the proposal's own words (kind=persistence,
+// subject=customer.customer, where=master_data), not from a run of the
+// projection: the test writes the mapping and then re-reads the report.
+func TestStandardRecipesApplyingTheProposalClearsTheGap(t *testing.T) {
+	const reference = "../../reference/workspace"
+	copied := t.TempDir()
+	if err := os.CopyFS(copied, os.DirFS(reference)); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Unreached) != 1 || before.Unreached[0].Next == nil {
+		t.Fatalf("before: want one unreached declaration with a proposal, got %+v", before.Unreached)
+	}
+	proposal := before.Unreached[0].Next
+	// The test only applies a proposal it can follow mechanically. A proposal
+	// that named no subject or no place could not be applied this way, which is
+	// itself the property worth pinning.
+	if proposal.Kind != "persistence" || proposal.Subject != "customer.customer" || proposal.Where != "master_data" {
+		t.Fatalf("proposal = %+v, want persistence/customer.customer/master_data", proposal)
+	}
+
+	// Write exactly the declaration the proposal named, in the database it named.
+	dir := filepath.Join(copied, "databases", "master-data", "persistence")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mapping := `persist master_data.customer {
+    database master_data
+    semantic customer.customer
+    table public.customer
+
+    column customer.customer.customer_id -> customer_id storage int64 required
+    column customer.customer.name -> name storage varchar required
+
+    primary-key customer.customer.customer_id
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "customer.tei"), []byte(mapping), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := StandardRecipesWorkspace(copied, "repair_intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Unreached) != 0 {
+		t.Fatalf("after applying the proposal: unreached = %+v, want none", after.Unreached)
+	}
+	if len(after.Compositions) != 1 {
+		t.Fatalf("after applying the proposal: compositions = %+v, want one", after.Compositions)
+	}
+	composition := after.Compositions[0]
+	if composition.Data != "customer.customer" || composition.State != CompositionUsable {
+		t.Fatalf("after applying the proposal: composition = %+v", composition)
+	}
+	if len(composition.Declarations) != 1 ||
+		composition.Declarations[0].Pattern != "repair_intake.customer_reference" {
+		t.Fatalf("after applying the proposal: declarations = %+v, want the original reference placed", composition.Declarations)
+	}
+}
+
+// Two Applications that need the SAME missing declaration share one proposal.
+// This is the report-level question a designer asks: "how many declarations do I
+// have to write?" — not "how many entries are unreached?".
+//
+// The fixture declares two Applications, each with a reference through a
+// relation to a Data that has no persistence mapping reachable through its
+// alias. Since both name the same Data in the same database, one persistence
+// mapping would clear both.
+func TestStandardRecipesGroupTheSameDeclarationAcrossApplications(t *testing.T) {
+	world := recipeWorld()
+	// A Data the fixture declares but never maps, so a reference to it reaches
+	// no composition. Both Applications name it through the SAME relation, so
+	// both need the same persistence mapping.
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "shared.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "shared.thing.id", Attributes: []core.CanonicalID{"shared.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "shared.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+	// A second Application reaching the same unowned Data through the same
+	// database alias, with its own reference pattern.
+	world.Applications = append(world.Applications, application.Application{
+		ID: "claims",
+		Databases: []application.DatabaseRequirement{
+			{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+		},
+		Patterns: []application.Pattern{
+			{ID: "claims.thing_reference", Kind: application.PatternReference,
+				Relation: "sales.order.thing", Datasource: "master"},
+		},
+	})
+	report := DeriveStandardRecipes(world, "")
+
+	// Two entries, because two declarations are unreached...
+	if len(report.Unreached) != 2 {
+		t.Fatalf("unreached = %+v, want the two references", report.Unreached)
+	}
+	// ...but ONE proposal, because both name one declaration.
+	if len(report.Proposals) != 1 {
+		t.Fatalf("proposals = %+v, want one shared declaration", report.Proposals)
+	}
+	proposal := report.Proposals[0]
+	if proposal.Kind != "persistence" || proposal.Subject != "shared.thing" {
+		t.Fatalf("proposal = %+v, want persistence on shared.thing", proposal)
+	}
+	if !reflect.DeepEqual(proposal.Clears, []string{
+		"claims/claims.thing_reference",
+		"order_entry/order_entry.thing_reference",
+	}) {
+		t.Fatalf("clears = %v, want both references, sorted", proposal.Clears)
+	}
+	if !reflect.DeepEqual(proposal.Applications, []string{"claims", "order_entry"}) {
+		t.Fatalf("applications = %v, want both, deduplicated", proposal.Applications)
+	}
+	if report.Summary.Proposals != 1 || report.Summary.Unreached != 2 {
+		t.Fatalf("summary = %+v, want 2 unreached but 1 proposal", report.Summary)
+	}
+}
+func TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces(t *testing.T) {
+	// The grouping key is kind+subject+where. This test builds two entries whose
+	// proposals have the SAME kind and subject but DIFFERENT where, and asserts
+	// they stay separate: a mapping in one database does not clear a declaration
+	// that needs the mapping in another.
+	//
+	// It exercises groupProposals directly because the derivation picks one
+	// database per Data, so two places for one subject cannot both come out of a
+	// single Application.
+	unreached := []UnreachedDeclaration{
+		{Application: "a", Pattern: "a.ref", Kind: "reference", Subject: "shared.thing", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "shared.thing", Where: "db_one", Detail: "d"}},
+		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "shared.thing", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "shared.thing", Where: "db_two", Detail: "d"}},
+	}
+	proposals := groupProposals(unreached, "")
+	if len(proposals) != 2 {
+		t.Fatalf("proposals = %+v, want two: different places are different declarations", proposals)
+	}
+	if proposals[0].Where == proposals[1].Where {
+		t.Fatalf("proposals = %+v, want distinct places", proposals)
+	}
+	// Same kind+subject+where merges.
+	merged := groupProposals([]UnreachedDeclaration{
+		{Application: "a", Pattern: "a.ref", Kind: "reference", Subject: "s", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
+		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "s", Reason: UnreachedNoPersistence,
+			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
+	}, "")
+	if len(merged) != 1 {
+		t.Fatalf("proposals = %+v, want one merged declaration", merged)
+	}
+	if !reflect.DeepEqual(merged[0].Applications, []string{"a", "b"}) {
+		t.Fatalf("applications = %v", merged[0].Applications)
+	}
+	if !reflect.DeepEqual(merged[0].Clears, []string{"a/a.ref", "b/b.ref"}) {
+		t.Fatalf("clears = %v", merged[0].Clears)
+	}
+}
+func TestStandardRecipesProposalsAreRankedByCoverageNotBusinessPriority(t *testing.T) {
+	// The ranking is a fact about the declarations: how many unreached entries
+	// each declaration reaches, in how many Applications. It is NOT a business
+	// priority, which is the Owner's judgement.
+	//
+	// The fixture: a Data two Applications name but nobody maps, plus the
+	// effectless command. That gives three unreached entries and two proposals:
+	// the shared persistence mapping reaches two entries in two Applications,
+	// the effect reaches one.
+	world := recipeWorld()
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "shared.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "shared.thing.id", Attributes: []core.CanonicalID{"shared.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "shared.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+	world.Applications = append(world.Applications, application.Application{
+		ID: "claims",
+		Databases: []application.DatabaseRequirement{
+			{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+		},
+		Patterns: []application.Pattern{
+			{ID: "claims.thing_reference", Kind: application.PatternReference,
+				Relation: "sales.order.thing", Datasource: "master"},
+		},
+	})
+	// A second, narrower proposal: an effectless capability plus the command
+	// that uses it. It reaches ONE entry, so coverage order must put the shared
+	// mapping ahead of it whatever the kinds sort as.
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
+		ID: "sales.order.quote", Symbol: "quote",
+		Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+		Output: "sales.order",
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.preview_quote", Kind: application.PatternCommand, Capability: "sales.order.quote",
+	})
+	// No filter: the ranking compares across Applications, so both must be in.
+	report := DeriveStandardRecipes(world, "")
+	if len(report.Proposals) != 2 {
+		t.Fatalf("proposals = %+v, want two", report.Proposals)
+	}
+	// Coverage order puts the wider declaration first, whatever its kind sorts as.
+	if report.Proposals[0].Subject != "shared.thing" || report.Proposals[0].Kind != "persistence" {
+		t.Fatalf("rank 1 = %+v, want the shared persistence mapping", report.Proposals[0])
+	}
+	if report.Proposals[0].Rank != 1 || report.Proposals[1].Rank != 2 {
+		t.Fatalf("ranks = %d and %d, want 1 and 2", report.Proposals[0].Rank, report.Proposals[1].Rank)
+	}
+	if len(report.Proposals[0].Clears) != 2 || len(report.Proposals[1].Clears) != 1 {
+		t.Fatalf("coverage = %+v, want 2 clears then 1", report.Proposals)
+	}
+	// The basis names the counts, so a reader can see the order is coverage and
+	// not a judgement.
+	if report.Proposals[0].Basis == "" || report.Proposals[1].Basis == "" {
+		t.Fatalf("basis missing: %+v", report.Proposals)
+	}
+	// The repeatability check now runs on the ranked list.
+	second := DeriveStandardRecipes(world, "")
+	if !reflect.DeepEqual(report.Proposals, second.Proposals) {
+		t.Fatal("proposal list is not repeatable")
+	}
+}
+
+// Ties in coverage fall back to kind/subject/where, so the order stays stable
+// when two declarations reach the same number of entries.
+func TestStandardRecipesProposalRankTieBreaksAreStable(t *testing.T) {
+	// Two proposals of the same coverage must stay in a stable order. The
+	// fixture builds two effectless commands, each with its own capability: both
+	// proposals reach exactly one entry, so the tie is broken by kind and
+	// subject, never by map iteration.
+	world := recipeWorld()
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities,
+		semantic.Capability{ID: "sales.order.quote", Symbol: "quote",
+			Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+			Output: "sales.order"},
+		semantic.Capability{ID: "sales.order.archive", Symbol: "archive",
+			Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+			Output: "sales.order"},
+	)
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
+		application.Pattern{ID: "order_entry.preview_quote", Kind: application.PatternCommand, Capability: "sales.order.quote"},
+		application.Pattern{ID: "order_entry.archive_order", Kind: application.PatternCommand, Capability: "sales.order.archive"},
+	)
+	report := DeriveStandardRecipes(world, "order_entry")
+	if len(report.Proposals) != 2 {
+		t.Fatalf("proposals = %+v, want two tied proposals", report.Proposals)
+	}
+	for i := 1; i < len(report.Proposals); i++ {
+		left, right := report.Proposals[i-1], report.Proposals[i]
+		if len(left.Clears) < len(right.Clears) {
+			t.Fatalf("coverage order broken: %+v before %+v", left, right)
+		}
+		if len(left.Clears) == len(right.Clears) && left.Subject > right.Subject {
+			t.Fatalf("tie not broken by subject: %+v", report.Proposals)
+		}
+		if left.Rank >= right.Rank {
+			t.Fatalf("ranks are not ascending: %d then %d", left.Rank, right.Rank)
+		}
+	}
+}
+
+// A report with nothing unreached states an empty proposal list, not a missing
+// field, so "no work left" is a stated answer.
+func TestStandardRecipesStateAnEmptyProposalList(t *testing.T) {
+	report := DeriveStandardRecipes(recipeWorld(), "order_entry")
+	if report.Proposals == nil {
+		t.Fatal("proposals is nil; an empty list must be stated as []")
+	}
+	if len(report.Unreached) == 0 && len(report.Proposals) != 0 {
+		t.Fatalf("no unreached declarations but %d proposals", len(report.Proposals))
+	}
+}
+
+// A filtered report ranks within the filter. The same declaration that is rank
+// 1 workspace-wide with two clears is rank 1 with ONE clear in a report
+// filtered to a single application, and its basis must say so: a reader who
+// takes the filtered rank for a workspace-wide one would overstate the
+// declaration's reach.
+func TestStandardRecipesRankBasisStatesTheReportScope(t *testing.T) {
+	world := recipeWorld()
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "shared.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "shared.thing.id", Attributes: []core.CanonicalID{"shared.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "shared.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+	world.Applications = append(world.Applications, application.Application{
+		ID: "claims",
+		Databases: []application.DatabaseRequirement{
+			{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+		},
+		Patterns: []application.Pattern{
+			{ID: "claims.thing_reference", Kind: application.PatternReference,
+				Relation: "sales.order.thing", Datasource: "master"},
+		},
+	})
+
+	wide := DeriveStandardRecipes(world, "")
+	if wide.Summary.Proposals != 1 {
+		t.Fatalf("proposals = %+v, want one shared mapping", wide.Proposals)
+	}
+	if wide.Proposals[0].Basis == "" || !strings.Contains(wide.Proposals[0].Basis,
+		"The counts cover every application in this Workspace") {
+		t.Fatalf("wide basis = %q, want the workspace-wide scope", wide.Proposals[0].Basis)
+	}
+
+	narrow := DeriveStandardRecipes(world, "order_entry")
+	if narrow.Summary.Proposals != 1 {
+		t.Fatalf("proposals = %+v, want one", narrow.Proposals)
+	}
+	if !strings.Contains(narrow.Proposals[0].Basis, "cover application order_entry only") {
+		t.Fatalf("narrow basis = %q, want the filter scope", narrow.Proposals[0].Basis)
+	}
+	// The filtered counts are smaller, and the basis says the reach may be
+	// larger outside the filter.
+	if strings.Contains(narrow.Proposals[0].Basis, "in 2 application(s)") {
+		t.Fatalf("a filtered report must not claim the workspace-wide reach: %q", narrow.Proposals[0].Basis)
 	}
 }

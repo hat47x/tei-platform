@@ -185,6 +185,29 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 			})
 			continue
 		}
+		if operator.ConfirmsOnSomeRows && !anyInputReadsEachRow(declarations) {
+			// The dual statement: a witnessed row that satisfies the rule is
+			// decisive, and that too is about rows the rule reads.
+			issues = append(issues, RuleConversionIssue{
+				RuleID: operator.ID, Span: operator.ConfirmsOnSomeRowsSpan,
+				Msg: "operator " + string(operator.ID) + " states \"confirms on some rows\" but declares no input read over all rows; " +
+					"a witness is about the rows a rule reads",
+			})
+			continue
+		}
+		if operator.RefutesOnSomeRows && operator.ConfirmsOnSomeRows {
+			// The two statements are duals. Stating both would say a rule is
+			// settled by a refutation and by a witness at once, so a read
+			// that found neither would be settled by nothing and a read that
+			// found either would be settled both ways. Refuse rather than
+			// pick one.
+			issues = append(issues, RuleConversionIssue{
+				RuleID: operator.ID, Span: operator.ConfirmsOnSomeRowsSpan,
+				Msg: "operator " + string(operator.ID) + " states both \"refutes on some rows\" and \"confirms on some rows\"; " +
+					"the two statements are duals and a rule cannot be settled by both a refutation and a witness",
+			})
+			continue
+		}
 		// A rule whose operator reads every row has to say which rows. The
 		// scope is the relation the rule is written against, and a rule that
 		// names none cannot be answered from any set of rows.
@@ -194,10 +217,11 @@ func RuleNamespace(file RuleAuthoringFile) (semantic.Namespace, []RuleConversion
 		}
 		out.Operators = append(out.Operators, semantic.Operator{
 			ID: operator.ID, Symbol: operator.Symbol, Input: input,
-			InputName:         operator.InputName,
-			AbsentAs:          operator.AbsentAs,
-			Inputs:            declarations,
-			RefutesOnSomeRows: operator.RefutesOnSomeRows,
+			InputName:          operator.InputName,
+			AbsentAs:           operator.AbsentAs,
+			Inputs:             declarations,
+			RefutesOnSomeRows:  operator.RefutesOnSomeRows,
+			ConfirmsOnSomeRows: operator.ConfirmsOnSomeRows,
 		})
 	}
 	// A rule that names an operator this conversion refused has no operator

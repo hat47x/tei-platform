@@ -36,6 +36,93 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		// tei.number.within asks of one record: low <= value <= high, read by
 		// the three input names. Its expectations are the rows and the answer the
 		// contract states for them.
+		// The four existential duals of the remaining `number` universals.
+		// Each expectation is the mirror of its universal partner's: the row
+		// that refutes the universal rule witnesses the existential one, and
+		// the empty relation answers the opposite way (decision section 18).
+		"tei.number.some-zero": {
+			{name: "one value is zero", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0"),
+			}, want: validationeval.TriYes},
+			{name: "no value is zero", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2"),
+			}, want: validationeval.TriNo},
+			{name: "a zero row and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValueNotFetched},
+					{State: validationeval.ValuePresent, Value: big.NewRat(0, 1)},
+				},
+			}, want: validationeval.TriYes},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{"value": {}}, want: validationeval.TriNo},
+		},
+		"tei.number.some-below": {
+			{name: "one value below its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-1"),
+				"floor": presentRows("0", "0"),
+			}, want: validationeval.TriYes},
+			{name: "every value on or above its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0", "5"),
+				"floor": presentRows("0", "5"),
+			}, want: validationeval.TriNo},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "floor": {},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValueNotFetched},
+					{State: validationeval.ValuePresent, Value: big.NewRat(5, 1)},
+				},
+				"floor": presentRows("0", "0"),
+			}, want: validationeval.TriMaybe},
+		},
+		"tei.number.some-above": {
+			{name: "one value above its limit", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "11"),
+				"limit": presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			{name: "every value on or below its limit", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("10", "5"),
+				"limit": presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "limit": {},
+			}, want: validationeval.TriNo},
+		},
+		"tei.number.some-outside": {
+			{name: "one value below its low", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-1"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			{name: "one value above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "11"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriYes},
+			// A value on either bound is inside, so it is not a witness: the
+			// bounds are the same inclusive ones every-within uses.
+			{name: "every value on its bounds", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("0", "10"),
+				"low":   presentRows("0", "0"),
+				"high":  presentRows("10", "10"),
+			}, want: validationeval.TriNo},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {}, "low": {}, "high": {},
+			}, want: validationeval.TriNo},
+			// A low above its high is a wrong range specification, not a
+			// witness, so it is reported as an error.
+			{name: "a low above its high", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("5"),
+				"low":   presentRows("10"),
+				"high":  presentRows("0"),
+			}, wantErr: true},
+		},
 		"tei.number.every-within": {
 			{name: "every value within its range", rows: map[string][]validationeval.NumberReading{
 				"value": presentRows("1", "5"),
@@ -106,6 +193,38 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "no rows", rows: map[string][]validationeval.NumberReading{
 				"value": {}, "low": {}, "high": {},
 			}, want: validationeval.TriYes},
+		},
+
+		"tei.number.some-negative": {
+			{name: "one negative value", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "-0.01"),
+			}, want: validationeval.TriYes},
+			{name: "every value not negative", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "0", "0.5"),
+			}, want: validationeval.TriNo},
+			// A witness that was seen is a witness however many rows around
+			// it were not read, so the certainty is reported (section 8).
+			{name: "a negative row and a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {
+					{State: validationeval.ValuePresent, Value: big.NewRat(-1, 1)},
+					{State: validationeval.ValueNotFetched},
+				},
+			}, want: validationeval.TriYes},
+			// A row that holds no value is not negative, so it leaves the
+			// answer open rather than refuting the rule with a value the
+			// author never wrote.
+			{name: "a row that holds no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// The empty relation refutes "some row is negative": there is no
+			// row that could be a witness. This is the opposite of
+			// every-non-negative's empty answer.
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {},
+			}, want: validationeval.TriNo},
 		},
 
 		"tei.number.every-non-negative": {
@@ -216,6 +335,49 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 				"value": presentRows("1"),
 			}, wantErr: true},
 		},
+		// tei.number.every-at-least is the mirror of every-at-most: the same
+		// row-against-row comparison with the inequality turned around. Equal
+		// to its floor counts as satisfying the lower bound.
+		"tei.number.every-at-least": {
+			{name: "every value at least its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2", "3"),
+				"floor": presentRows("1", "1", "1"),
+			}, want: validationeval.TriYes},
+			{name: "a value equal to its floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("5"),
+				"floor": presentRows("5"),
+			}, want: validationeval.TriYes},
+			{name: "one value below its own floor", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("2", "1"),
+				"floor": presentRows("1", "2"),
+			}, want: validationeval.TriNo},
+			{name: "a later floor hides an earlier one", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("3", "4"),
+				"floor": presentRows("1", "10"),
+			}, want: validationeval.TriNo},
+			{name: "a row with no value", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNull}},
+				"floor": presentRows("1"),
+			}, want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: map[string][]validationeval.NumberReading{
+				"value": {{State: validationeval.ValueNotFetched}},
+				"floor": presentRows("1"),
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.NumberReading{
+				"value": {},
+				"floor": {},
+			}, want: validationeval.TriYes},
+			{name: "columns of different lengths", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1", "2"),
+				"floor": presentRows("1"),
+			}, wantErr: true},
+			{name: "no value input", rows: map[string][]validationeval.NumberReading{
+				"floor": presentRows("1"),
+			}, wantErr: true},
+			{name: "no floor input", rows: map[string][]validationeval.NumberReading{
+				"value": presentRows("1"),
+			}, wantErr: true},
+		},
 	}
 	multiInputWant := map[string][]struct {
 		name    string
@@ -233,6 +395,19 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "a negative limit", values: map[string]*big.Rat{"value": big.NewRat(-2, 1), "limit": big.NewRat(-1, 1)}, want: true},
 			{name: "no value input", values: map[string]*big.Rat{"limit": big.NewRat(10, 1)}, wantErr: true},
 			{name: "no limit input", values: map[string]*big.Rat{"value": big.NewRat(1, 1)}, wantErr: true},
+		},
+
+		// tei.number.at-least asks the mirror question: is the value at least
+		// its floor? Equality satisfies it, so value == floor is true. Its
+		// expectations come from the contract's own words, not from the run.
+		"tei.number.at-least": {
+			{name: "value above its floor", values: map[string]*big.Rat{"value": big.NewRat(11, 1), "floor": big.NewRat(10, 1)}, want: true},
+			{name: "value on its floor", values: map[string]*big.Rat{"value": big.NewRat(10, 1), "floor": big.NewRat(10, 1)}, want: true},
+			{name: "value below its floor", values: map[string]*big.Rat{"value": big.NewRat(1, 1), "floor": big.NewRat(10, 1)}, want: false},
+			{name: "a negative floor", values: map[string]*big.Rat{"value": big.NewRat(-1, 1), "floor": big.NewRat(-2, 1)}, want: true},
+			{name: "a negative value below a negative floor", values: map[string]*big.Rat{"value": big.NewRat(-3, 1), "floor": big.NewRat(-2, 1)}, want: false},
+			{name: "no value input", values: map[string]*big.Rat{"floor": big.NewRat(10, 1)}, wantErr: true},
+			{name: "no floor input", values: map[string]*big.Rat{"value": big.NewRat(1, 1)}, wantErr: true},
 		},
 
 		"tei.number.within": {
@@ -262,6 +437,20 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "before the deadline", values: dayValues("2026-03-31", "2026-04-01"), want: false},
 			{name: "no value input", values: dayValues("", "2026-04-01"), wantErr: true},
 			{name: "no deadline input", values: dayValues("2026-04-01", ""), wantErr: true},
+		},
+		// tei.day.not-after is the upper bound of the same comparison: the day
+		// is at or before the cut-off. Its expectations are the two days and
+		// the answer the contract states for them, written from the meaning
+		// rather than from the other direction's answers.
+		"tei.day.not-after": {
+			{name: "the day is the cutoff", values: cutoffValues("2026-04-01", "2026-04-01"), want: true},
+			{name: "before the cutoff", values: cutoffValues("2026-03-31", "2026-04-01"), want: true},
+			{name: "after the cutoff", values: cutoffValues("2026-04-02", "2026-04-01"), want: false},
+			// The two directions disagree on the same pair of days, which is
+			// what makes them two questions rather than one written backwards.
+			{name: "one day past the cutoff by a month", values: cutoffValues("2026-05-01", "2026-04-01"), want: false},
+			{name: "no value input", values: cutoffValues("", "2026-04-01"), wantErr: true},
+			{name: "no cutoff input", values: cutoffValues("2026-04-01", ""), wantErr: true},
 		},
 		"tei.text.non-empty": {
 			{name: "empty text", values: map[string]semantic.OperatorValue{"value": {Text: textValue("")}}},
@@ -377,6 +566,59 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 				"value": {},
 			}, want: validationeval.TriYes},
 		},
+		// tei.presence.some-present is the existential dual: one row that
+		// holds a value is a witness and answers TriYes, and only reading
+		// every row without a witness answers TriNo. The expectations are the
+		// mirror of every-present's, and the empty relation answers the
+		// opposite, because "some row holds" is refuted by no rows.
+		"tei.presence.some-present": {
+			{name: "one row holds a value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValueNull}, {State: validationeval.ValuePresent}},
+			}, want: validationeval.TriYes},
+			{name: "no row holds a value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValueNull}, {State: validationeval.ValueNull}},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValueNull}, {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read, for the same reason a refutation is.
+			{name: "a row that holds a value and a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValueNotFetched}, {State: validationeval.ValuePresent}},
+			}, want: validationeval.TriYes},
+			// The empty relation refutes "some row holds": there is no row
+			// that could be a witness.
+			{name: "no rows", rows: map[string][]validationeval.PresenceReading{
+				"value": {},
+			}, want: validationeval.TriNo},
+		},
+		// tei.presence.some-absent is the existential dual of every-absent:
+		// one row that holds no value is a witness and answers TriYes, and
+		// only reading every row without a witness answers TriNo. The
+		// expectations are the mirror of every-absent's, and the empty
+		// relation answers the opposite, because "some row holds no value"
+		// is refuted by no rows.
+		"tei.presence.some-absent": {
+			{name: "one row holds no value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValueNull}},
+			}, want: validationeval.TriYes},
+			{name: "every row holds a value", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValuePresent}},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValuePresent}, {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read, for the same reason a refutation is.
+			{name: "a row that holds no value and a row nobody read", rows: map[string][]validationeval.PresenceReading{
+				"value": {{State: validationeval.ValueNotFetched}, {State: validationeval.ValueNull}},
+			}, want: validationeval.TriYes},
+			// The empty relation refutes "some row holds no value": there is
+			// no row that could be a witness.
+			{name: "no rows", rows: map[string][]validationeval.PresenceReading{
+				"value": {},
+			}, want: validationeval.TriNo},
+		},
 	}
 	// tei.day.every-not-before decides days through the one value shape section
 	// 8.4 fixes, over the rows of a relation. Its expectations are the rows as
@@ -427,6 +669,112 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 				"deadline": {dayCell("2026-04-01")},
 			}, wantErr: true},
 		},
+		// tei.day.every-not-after decides, over the rows of a relation, that
+		// each day is at or before its own cut-off. The expectations are the
+		// rows as the reader hands them over and the answer the contract
+		// states; they are written from the meaning of the comparison, not
+		// carried over from the opposite direction.
+		// The existential duals of the two `day` universals. Each expectation
+		// is the mirror of its universal partner's: what refutes the universal
+		// rule witnesses the existential one, and the empty relation answers
+		// the opposite way (decision section 18).
+		"tei.day.some-before": {
+			{name: "one day before its own deadline", rows: deadlineColumns(
+				[2]string{"2026-03-31", "2026-04-01"}, [2]string{"2026-04-01", "2026-04-01"},
+			), want: validationeval.TriYes},
+			{name: "every day on or after its deadline", rows: deadlineColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriNo},
+			// The per-row comparison is what makes this TriYes: the second row
+			// is before its own late deadline. Comparing it against the first
+			// row's early deadline would not call it a witness at all.
+			{name: "a later deadline on one row", rows: deadlineColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-04-01", "2026-06-01"},
+			), want: validationeval.TriYes},
+			{name: "a row that holds no value", rows: deadlineColumns(
+				[2]string{semantic.RowCellNoValue, "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: deadlineColumns(
+				[2]string{semantic.RowCellNotFetched, "2026-04-01"}, [2]string{"2026-04-02", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			// A witnessed answer settles the rule however many other rows were
+			// not read (decision section 8).
+			{name: "a witness among unread rows", rows: deadlineColumns(
+				[2]string{"2026-03-31", "2026-04-02"}, [2]string{"2026-04-01", semantic.RowCellNotFetched},
+			), want: validationeval.TriYes},
+			// The empty relation holds no witness, so "some row is before its
+			// deadline" is refuted.
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "deadline": nil,
+			}, want: validationeval.TriNo},
+		},
+		"tei.day.some-after": {
+			{name: "one day after its own cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-02", "2026-04-01"}, [2]string{"2026-04-01", "2026-04-01"},
+			), want: validationeval.TriYes},
+			{name: "every day on or before its cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: cutoffColumns(
+				[2]string{semantic.RowCellNoValue, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: cutoffColumns(
+				[2]string{semantic.RowCellNotFetched, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			// The per-row comparison is what makes this TriYes: the second row
+			// is after its own early cutoff.
+			{name: "an earlier cutoff on one row", rows: cutoffColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-06-01", "2026-03-01"},
+			), want: validationeval.TriYes},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "cutoff": nil,
+			}, want: validationeval.TriNo},
+		},
+		"tei.day.every-not-after": {
+			{name: "every day not after its cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-01", "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriYes},
+			{name: "one day after its own cutoff", rows: cutoffColumns(
+				[2]string{"2026-04-02", "2026-04-01"}, [2]string{"2026-04-01", "2026-04-01"},
+			), want: validationeval.TriNo},
+			{name: "a later cutoff hides an earlier one", rows: cutoffColumns(
+				// The per-row comparison is what makes this TriNo: the second
+				// row is after its own early cut-off, and comparing it against
+				// the first row's later cut-off would not call it a
+				// counterexample at all.
+				[2]string{"2026-04-01", "2026-06-01"}, [2]string{"2026-06-01", "2026-05-01"},
+			), want: validationeval.TriNo},
+			{name: "a row that holds no value", rows: cutoffColumns(
+				[2]string{semantic.RowCellNoValue, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			{name: "a row nobody read", rows: cutoffColumns(
+				[2]string{semantic.RowCellNotFetched, "2026-04-01"}, [2]string{"2026-03-31", "2026-04-01"},
+			), want: validationeval.TriMaybe},
+			// A witnessed counterexample settles the rule however many other
+			// rows were not read (decision section 8).
+			{name: "a counterexample among unread rows", rows: cutoffColumns(
+				[2]string{"2026-04-02", "2026-04-01"}, [2]string{semantic.RowCellNotFetched, "2026-04-01"},
+			), want: validationeval.TriNo},
+			// Section 8.1: the empty relation is one example. No row is after
+			// its cut-off, so the answer is the operator's own.
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": {}, "cutoff": {},
+			}, want: validationeval.TriYes},
+			{name: "columns of different lengths", rows: map[string][]validationeval.RowValueReading{
+				"value":  {dayCell("2026-04-01"), dayCell("2026-04-02")},
+				"cutoff": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{
+				"cutoff": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "no cutoff input", rows: map[string][]validationeval.RowValueReading{
+				"value": {dayCell("2026-04-01")},
+			}, wantErr: true},
+			{name: "a cutoff that is not a day", rows: map[string][]validationeval.RowValueReading{
+				"value":  {dayCell("2026-04-01")},
+				"cutoff": {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Number: big.NewRat(20260401, 1)}}},
+			}, wantErr: true},
+		},
 		// The row forms of the text, truth and any implementations compare the
 		// rows the reader hands over. The expected answers are read from their
 		// definitions: the row form answers about the rows as the one-record form
@@ -434,6 +782,58 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 		"tei.text.every-non-empty": {
 			{name: "no rows", rows: map[string][]validationeval.RowValueReading{"value": nil}, want: validationeval.TriYes},
 			{name: "an empty string", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValuePresent, Value: semantic.OperatorValue{Text: textValue("")}}}}, want: validationeval.TriNo},
+		},
+		// The existential duals of the two `text` universals. Each expectation
+		// is the mirror of its universal partner's: the row that refutes the
+		// universal rule witnesses the existential one, and the empty relation
+		// answers the opposite way (decision section 18).
+		"tei.text.some-empty": {
+			{name: "one row's text is empty", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), textCell("\"\"")},
+			}, want: validationeval.TriYes},
+			{name: "every row's text is not empty", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), textCell("\"B-2\"")},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read.
+			{name: "an empty row and a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNotFetched}, textCell("\"\"")},
+			}, want: validationeval.TriYes},
+			// A row that holds no value is not the empty text: it is a value
+			// the author never wrote, so it leaves the answer open.
+			{name: "a row that holds no value", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			// The empty relation holds no witness.
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{"value": nil}, want: validationeval.TriNo},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{}, wantErr: true},
+		},
+		"tei.text.some-different-from": {
+			{name: "one row's texts differ", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-3\""},
+			), want: validationeval.TriYes},
+			{name: "every row's texts are the same", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{"\"B-2\"", "\"B-2\""},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: textColumns(
+				[2]string{"\"A-100\"", "\"A-100\""}, [2]string{semantic.RowCellNotFetched, "\"B-3\""},
+			), want: validationeval.TriMaybe},
+			{name: "a differing row and a row nobody read", rows: textColumns(
+				[2]string{semantic.RowCellNotFetched, "\"A-100\""}, [2]string{"\"B-2\"", "\"B-3\""},
+			), want: validationeval.TriYes},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "other": nil,
+			}, want: validationeval.TriNo},
+			{name: "columns of different lengths", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\""), textCell("\"B-2\"")},
+				"other": {textCell("\"A-100\"")},
+			}, wantErr: true},
+			{name: "no other input", rows: map[string][]validationeval.RowValueReading{
+				"value": {textCell("\"A-100\"")},
+			}, wantErr: true},
 		},
 		"tei.text.every-same-as": {
 			{name: "every row's texts are the same", rows: textColumns(
@@ -460,6 +860,53 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "known true refutes despite unread", rows: map[string][]validationeval.RowValueReading{"value": {{State: validationeval.ValueNotFetched}, truthCell("true")}}, want: validationeval.TriNo},
 			{name: "malformed present row after refutation", rows: map[string][]validationeval.RowValueReading{"value": {truthCell("true"), {State: validationeval.ValuePresent}}}, wantErr: true},
 		},
+		"tei.truth.some-is-true": {
+			{name: "one row holds true", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), truthCell("true")},
+			}, want: validationeval.TriYes},
+			{name: "no row holds true", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), truthCell("false")},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read.
+			{name: "a true row and a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNotFetched}, truthCell("true")},
+			}, want: validationeval.TriYes},
+			// A row that holds no value is not true, so it leaves the answer
+			// open rather than refuting the rule with a value the author
+			// never wrote.
+			{name: "a row that holds no value", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil,
+			}, want: validationeval.TriNo},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{}, wantErr: true},
+		},
+		"tei.truth.some-is-false": {
+			{name: "one row holds false", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), truthCell("false")},
+			}, want: validationeval.TriYes},
+			{name: "no row holds false", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), truthCell("true")},
+			}, want: validationeval.TriNo},
+			{name: "a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("true"), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriMaybe},
+			{name: "a false row and a row nobody read", rows: map[string][]validationeval.RowValueReading{
+				"value": {truthCell("false"), {State: validationeval.ValueNotFetched}},
+			}, want: validationeval.TriYes},
+			{name: "a row that holds no value", rows: map[string][]validationeval.RowValueReading{
+				"value": {{State: validationeval.ValueNull}},
+			}, want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil,
+			}, want: validationeval.TriNo},
+			{name: "no value input", rows: map[string][]validationeval.RowValueReading{}, wantErr: true},
+		},
 		"tei.truth.every-is-true": {
 			{name: "every row holds true", rows: map[string][]validationeval.RowValueReading{
 				"value": {truthCell("true"), truthCell("true")},
@@ -482,6 +929,52 @@ func TestBuiltinImplementationsDecideByTheirDefinitions(t *testing.T) {
 			{name: "unread pair", rows: anyColumns([2]string{semantic.RowCellNotFetched, "100"}), want: validationeval.TriMaybe},
 			{name: "equal pair refutes despite unread", rows: anyColumns([2]string{semantic.RowCellNotFetched, "100"}, [2]string{"100", "100"}), want: validationeval.TriNo},
 			{name: "unequal column lengths", rows: map[string][]validationeval.RowValueReading{"value": {anyCell("100")}, "other": nil}, wantErr: true},
+		},
+		// The existential duals of the two `any` universals. Each expectation
+		// is the mirror of its universal partner's, and the two must not be
+		// confused: some-same-as is the dual of every-different-from, and
+		// some-different-from is the dual of every-same-as (decision section
+		// 18). A relation where every row's values are the same therefore
+		// satisfies every-same-as, refutes some-different-from, refutes
+		// every-different-from, and has a witness for some-same-as.
+		"tei.any.some-same-as": {
+			{name: "one row's values are the same", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"200", "100"},
+			), want: validationeval.TriYes},
+			{name: "every row's values differ", rows: anyColumns(
+				[2]string{"100", "\"100\""}, [2]string{"200", "100"},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: anyColumns(
+				[2]string{"100", "\"100\""}, [2]string{semantic.RowCellNotFetched, "100"},
+			), want: validationeval.TriMaybe},
+			// A witness that was seen is a witness however many rows around it
+			// were not read.
+			{name: "a same row and a row nobody read", rows: anyColumns(
+				[2]string{semantic.RowCellNotFetched, "100"}, [2]string{"100", "100"},
+			), want: validationeval.TriYes},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "other": nil,
+			}, want: validationeval.TriNo},
+			{name: "no other input", rows: map[string][]validationeval.RowValueReading{
+				"value": {anyCell("100")},
+			}, wantErr: true},
+		},
+		"tei.any.some-different-from": {
+			{name: "one row's values differ", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"200", "100"},
+			), want: validationeval.TriYes},
+			{name: "a number and a text are not the same", rows: anyColumns(
+				[2]string{"100", "\"100\""},
+			), want: validationeval.TriYes},
+			{name: "every row's values are the same", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{"\"100\"", "\"100\""},
+			), want: validationeval.TriNo},
+			{name: "a row nobody read", rows: anyColumns(
+				[2]string{"100", "100"}, [2]string{semantic.RowCellNotFetched, "200"},
+			), want: validationeval.TriMaybe},
+			{name: "no rows", rows: map[string][]validationeval.RowValueReading{
+				"value": nil, "other": nil,
+			}, want: validationeval.TriNo},
 		},
 		"tei.any.every-same-as": {
 			{name: "every row's values are the same", rows: anyColumns(
@@ -723,6 +1216,32 @@ func dayColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading 
 	return rows
 }
 
+// cutoffColumns builds the two input columns tei.day.every-not-after reads. The
+// second input has its own name, so it gets its own helper: a test that reused
+// dayColumns would file the cut-off under "deadline" and the implementation
+// would report a missing input instead of comparing the days.
+func cutoffColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading {
+	rows := map[string][]validationeval.RowValueReading{}
+	for _, pair := range pairs {
+		rows["value"] = append(rows["value"], dayCell(pair[0]))
+		rows["cutoff"] = append(rows["cutoff"], dayCell(pair[1]))
+	}
+	return rows
+}
+
+// deadlineColumns is cutoffColumns for the operators whose second input is
+// named `deadline` rather than `cutoff`. The two names are the ones the
+// shipped declarations state, so a test that mixes them would be asking about
+// an input the operator never reads.
+func deadlineColumns(pairs ...[2]string) map[string][]validationeval.RowValueReading {
+	rows := map[string][]validationeval.RowValueReading{}
+	for _, pair := range pairs {
+		rows["value"] = append(rows["value"], dayCell(pair[0]))
+		rows["deadline"] = append(rows["deadline"], dayCell(pair[1]))
+	}
+	return rows
+}
+
 // dayCell reads one cell the way a reader hands it over: a day, a row that
 // holds no value, or a row nobody read.
 func dayCell(text string) validationeval.RowValueReading {
@@ -757,6 +1276,30 @@ func dayValues(value, deadline string) map[string]semantic.OperatorValue {
 			panic(err)
 		}
 		values["deadline"] = semantic.OperatorValue{Date: &day}
+	}
+	return values
+}
+
+// cutoffValues builds the two inputs tei.day.not-after reads. It is a separate
+// helper from dayValues because the second input has its own name: the two
+// directions compare against differently named days, and a test that reused
+// dayValues would pass the cut-off under the wrong input name and fail for a
+// reason that says nothing about the comparison.
+func cutoffValues(value, cutoff string) map[string]semantic.OperatorValue {
+	values := map[string]semantic.OperatorValue{}
+	if value != "" {
+		day, err := semantic.ParseCalendarDate(value)
+		if err != nil {
+			panic(err)
+		}
+		values["value"] = semantic.OperatorValue{Date: &day}
+	}
+	if cutoff != "" {
+		day, err := semantic.ParseCalendarDate(cutoff)
+		if err != nil {
+			panic(err)
+		}
+		values["cutoff"] = semantic.OperatorValue{Date: &day}
 	}
 	return values
 }

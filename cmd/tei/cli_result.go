@@ -61,6 +61,12 @@ func pluginResolveFailure(code string, cause error) *cliFailure {
 const (
 	resultCodeInvalidArgument     = "INVALID_ARGUMENT"
 	resultCodeWorkspaceLoadFailed = "WORKSPACE_LOAD_FAILED"
+	// resultCodeInputLoadFailed is for a single input file the caller named
+	// (a package, an intent, a draft) that could not be opened. It is not
+	// resultCodeWorkspaceLoadFailed: that code says the workspace itself
+	// could not be loaded, and a caller that sees it looks at the workspace
+	// rather than at the path it passed (#7053).
+	resultCodeInputLoadFailed     = "INPUT_LOAD_FAILED"
 	resultCodeSourceIndexFailed   = "SOURCE_INDEX_FAILED"
 	resultCodeValidationFailed    = "WORKSPACE_VALIDATION_FAILED"
 	resultCodePluginLockFailed    = "PLUGIN_LOCK_FAILED"
@@ -69,6 +75,26 @@ const (
 	resultCodeUnknownEnvironment  = "UNKNOWN_ENVIRONMENT"
 	resultCodeInvalidPluginLock   = "INVALID_PLUGIN_LOCK"
 	resultCodeKnowledgeFailed     = "KNOWLEDGE_BUILD_FAILED"
+	// resultCodeTargetBuildFailed is for a generation whose build did not
+	// finish. It is not resultCodeWorkspaceLoadFailed: the workspace was
+	// read, and the failure is in the build of what was lowered.
+	resultCodeTargetBuildFailed = "TARGET_BUILD_FAILED"
+	// resultCodeTargetPublishFailed is for a generation that was lowered but
+	// could not be written, for instance because the published files were
+	// changed after they were written.
+	resultCodeTargetPublishFailed = "TARGET_PUBLISH_FAILED"
+	// resultCodeMigrationScopeRefused is for a plan this command will not
+	// apply: the database it names is not the one the caller confirmed, its
+	// provider is not PostgreSQL, or it drops something without the caller
+	// saying so. Nothing was run.
+	resultCodeMigrationScopeRefused = "MIGRATION_SCOPE_REFUSED"
+	// resultCodeMigrationPreconditionFailed is for a plan whose precondition
+	// no longer holds: the schema observed at the apply boundary no longer
+	// renders the planned statements. Nothing was run.
+	resultCodeMigrationPreconditionFailed = "MIGRATION_PRECONDITION_FAILED"
+	// resultCodeMigrationApplyFailed is for a plan whose statements started
+	// to run and did not finish. Part of the plan may have been applied.
+	resultCodeMigrationApplyFailed = "MIGRATION_APPLY_FAILED"
 )
 
 const (
@@ -80,11 +106,33 @@ const (
 	resultModePlan          = "plan"
 	resultModeHandoff       = "handoff"
 	resultModeReview        = "review"
+	resultModeBundle        = "bundle"
+	resultModeConcept       = "concept"
 	// resultModeInventoryDetail selects one plugin's row plus the report-level
 	// context; resultModeInventoryDiagnose restricts the report to rows that
 	// carry a reason code. Both are plugin-inventory shapes (#4376).
 	resultModeInventoryDetail   = "detail"
 	resultModeInventoryDiagnose = "diagnose"
+	// resultModeAdoptionTables, resultModeAdoptionRelations and
+	// resultModeAdoptionStages name the three shapes `adoption-plan -aspect`
+	// selects. They are named constants, not literals at the call site, because
+	// the discovery check requires every advertised mode to be a name the
+	// catalogue and a test can share (#6813).
+	resultModeAdoptionTables    = "tables"
+	resultModeAdoptionRelations = "relations"
+	resultModeAdoptionStages    = "stages"
+	resultModeAdoptionProgress  = "progress"
+	resultModeAdoptionActions   = "next-actions"
+	resultModeAdoptionOverview  = "overview"
+	// resultModeAdoptionEvidence names the report that attaches the external
+	// structural candidates an analyzer produced. It is separate from the
+	// coverage aspects because the evidence lives outside the database and
+	// changes no coverage state.
+	resultModeAdoptionEvidence = "external-evidence"
+	// resultModeAdoptionModel names the report that states the candidate model
+	// the projection derives for each observed table, from the same snapshot
+	// the plan reads.
+	resultModeAdoptionModel = "model-candidate"
 )
 
 // isResultEnvelopeCommand reports whether the command wraps its output in the
@@ -96,13 +144,18 @@ const (
 // separate contract decision recorded on #2354.
 func isResultEnvelopeCommand(command string) bool {
 	switch command {
-	case "workspace-files", "source-index", "requirements",
+	case "workspace-files", "source-index", "requirements", "okf-bundle",
 		"plugin-lock", "plugin-resolve", "plugin-runtime-plan", "plugin-inventory",
-		"plugin-plan",
+		"plugin-plan", "plugin-package-verify", "plugin-package-adoption", "plugin-package-switch",
+		"plugin-catalog-search", "plugin-package-conformance", "plugin-dependency-closure",
+		"plugin-package-materialize", "plugin-version-compatibility", "plugin-dependency-coupling",
+		"plugin-candidate-set",
+		"run-plan",
 		"knowledge-context", "knowledge-qualify",
 		"knowledge-review-plan", "knowledge-review-handoff",
 		"knowledge-review-disclose", "knowledge-data-design-candidate-review",
-		"rea-evidence", "recipes":
+		"rea-evidence", "recipes", "adoption-plan", "graph",
+		"settings-sheets", "messages", "target", "target-readers", "migration-apply":
 		return true
 	}
 	return false
@@ -166,6 +219,13 @@ func resultInvalidArgument(out io.Writer, command, message string) (int, error) 
 
 func resultLoadFailure(out io.Writer, command string, cause error) (int, error) {
 	return emitResult(out, resultFailure(command, resultCodeWorkspaceLoadFailed, cause), 2)
+}
+
+// resultInputLoadFailure reports an input file the caller named that could not
+// be opened. It exists so the envelope distinguishes "the workspace is broken"
+// from "the path you passed is not there" (#7053).
+func resultInputLoadFailure(out io.Writer, command string, cause error) (int, error) {
+	return emitResult(out, resultFailure(command, resultCodeInputLoadFailed, cause), 2)
 }
 
 // resultValidationFailure keeps the pre-envelope exit semantics of
@@ -294,10 +354,11 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 	if diagnostic && command == "plugin-resolve" {
 		report := cliResultEnvelope{SchemaVersion: resultSchemaVersion(command), Mode: "unvalidated-candidates", Error: &cliFailure{Code: "UNVALIDATED_CANDIDATES", Message: "diagnostic only; not validated or authorized for execution"}}
 		detail := struct {
-			WorkspaceValidated bool                    `json:"workspaceValidated"`
-			Diagnostics        []validation.Diagnostic `json:"diagnostics"`
-			Candidates         *plugin.ResolvedSet     `json:"candidates,omitempty"`
-			SelectionError     *cliFailure             `json:"selectionError,omitempty"`
+			WorkspaceValidated   bool                              `json:"workspaceValidated"`
+			Diagnostics          []validation.Diagnostic           `json:"diagnostics"`
+			Candidates           *plugin.ResolvedSet               `json:"candidates,omitempty"`
+			SelectionError       *cliFailure                       `json:"selectionError,omitempty"`
+			OptionalDependencies []plugin.OptionalDependencyReport `json:"optionalDependencies,omitempty"`
 		}{Diagnostics: ds}
 		fail := func(code, message string) {
 			detail.SelectionError = &cliFailure{Code: code, Message: message}
@@ -324,7 +385,10 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 					resolved, resolveErr = catalog.ResolveEnvironmentWithLock(env, lock)
 				}
 			} else {
-				resolved, resolveErr = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare. A requirement declared by an
+				// unselected plugin is not this environment's dependency.
+				resolved, resolveErr = catalog.ResolveEnvironmentScoped(env)
 			}
 			if resolveErr != nil {
 				// Same rule as plugin-runtime-plan: an unusable lock is an input
@@ -339,6 +403,25 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 			} else if detail.SelectionError == nil {
 				detail.Candidates = &resolved
+				// Each selected plugin's optional dependencies are projected so a
+				// caller reading the diagnostic sees what the environment would
+				// gain if they were satisfied. An unfilled optional dependency is
+				// not an error; this field only makes the two states visible.
+				for _, definition := range w.Plugins {
+					selected := false
+					for _, identity := range resolved.Plugins {
+						if identity.ID == definition.ID {
+							selected = true
+							break
+						}
+					}
+					if !selected {
+						continue
+					}
+					if report := plugin.ProjectOptionalDependencies(definition, catalog); len(report.Optional) > 0 {
+						detail.OptionalDependencies = append(detail.OptionalDependencies, report)
+					}
+				}
 			}
 		}
 		report.Result = detail
@@ -371,13 +454,19 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
-			lock, err := plugin.ReissueLock(catalog, environments, previous)
+			// The scoped reissue rebuilds through the same resolution that
+			// created the lock, so a lock that recorded a capability
+			// requirement's answer survives reissue.
+			lock, err := catalog.ReissueLockScoped(environments, previous)
 			if err != nil {
 				return emitResult(out, resultFailure(command, resultCodeInvalidPluginLock, err), 2)
 			}
 			return emitResult(out, resultEnvelopeWithWorkspace(command, mode, lock, identity), 0)
 		}
-		lock, err := plugin.BuildLock(catalog, environments)
+		// The scoped path records what EACH environment resolved: a capability
+		// requirement declared by a plugin an environment does not select never
+		// enters that environment's lock.
+		lock, err := catalog.BuildLockScoped(environments)
 		if err != nil {
 			return emitResult(out, resultFailure(command, resultCodePluginLockFailed, err), 2)
 		}
@@ -400,7 +489,9 @@ func resultCommandJSON(out io.Writer, command, workspacePath, worldPath, environ
 				}
 				r, err = catalog.ResolveEnvironmentWithLock(env, lock)
 			} else {
-				r, err = catalog.ResolveEnvironment(env)
+				// The scoped path honors the capability requirements the plugins
+				// THIS environment selects declare.
+				r, err = catalog.ResolveEnvironmentScoped(env)
 			}
 			if err != nil {
 				if plugin.IsInvalidLock(err) {

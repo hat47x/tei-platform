@@ -2,6 +2,7 @@ package driver
 
 import (
 	"fmt"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/database/persistence"
@@ -124,9 +125,9 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 		if err != nil {
 			return nil, err
 		}
-		kind := "LEFT"
-		if step.Step.JoinKind != "" {
-			kind = step.Step.JoinKind
+		kind, err := joinKindFor(step.Step.JoinKind, i)
+		if err != nil {
+			return nil, err
 		}
 		alias := fmt.Sprintf("rel_%d", i)
 		if step.Step.Alias != "" {
@@ -140,6 +141,49 @@ func (b *RelationQuerySQL) buildJoins(mappings []persistence.Mapping) ([]sqlgen.
 		})
 	}
 	return joins, nil
+}
+
+// joinKinds is the closed set of JOIN kinds a Relation Query may ask for,
+// spelled as the SQL keyword the generator emits. It is closed because the
+// kind is written into the statement as text: a value outside this set would
+// let a declaration put arbitrary SQL where a join keyword belongs.
+//
+// The set is the four join kinds the SQL standard names for a two-table join.
+// A natural join is not here: it derives its condition from matching column
+// names, which is a different meaning from the key condition this builder
+// writes, so accepting the word would silently change what is joined.
+var joinKinds = map[string]string{
+	"INNER": "INNER",
+	"LEFT":  "LEFT",
+	"RIGHT": "RIGHT",
+	"FULL":  "FULL",
+}
+
+// defaultJoinKind is what a step that states no kind joins with. It is a left
+// join because a relation traversal must not drop the parent row when the
+// related row is absent; dropping it would silently narrow the result.
+const defaultJoinKind = "LEFT"
+
+// joinKindFor returns the SQL join keyword for a declared kind, or the default
+// when the step states none.
+//
+// The accepted spelling is the SQL keyword itself. Matching is case-insensitive
+// so `left` and `LEFT` mean the same join, and a value outside the closed set is
+// refused with the step it appeared in. Refusing rather than falling back keeps
+// a typo from silently becoming the default: a step that asked for `LEFT OJTER`
+// joins nothing the author asked for, and answering anyway would hide it.
+func joinKindFor(declared string, step int) (string, error) {
+	if declared == "" {
+		return defaultJoinKind, nil
+	}
+	kind, ok := joinKinds[strings.ToUpper(strings.TrimSpace(declared))]
+	if !ok {
+		return "", fmt.Errorf(
+			"relation query step %d states the join kind %q, which is not one of INNER, LEFT, RIGHT or FULL; "+
+				"the kind is written into the statement, so a value outside that set is refused rather than passed through",
+			step, declared)
+	}
+	return kind, nil
 }
 
 func (b *RelationQuerySQL) buildJoinCondition(step query.ResolvedRelationStep, mappings []persistence.Mapping) ([]sqlgen.Condition, error) {

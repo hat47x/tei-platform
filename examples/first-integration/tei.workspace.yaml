@@ -1,0 +1,5 @@
+workspace: first_integration
+formatVersion: 1
+sources:
+  - semantic
+  - applications

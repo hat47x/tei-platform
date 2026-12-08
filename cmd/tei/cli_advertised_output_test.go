@@ -37,6 +37,16 @@ func TestAdvertisedOutputAgreesWithJSONContract(t *testing.T) {
 			if output != "json" {
 				t.Errorf("%s is raw but advertises output %q", cmd.Name, output)
 			}
+		case "plain":
+			// A plain contract writes its result as JSON when the caller asks
+			// for json, with no envelope around it. Because there is no
+			// envelope, nothing in the contract table gives the declared
+			// schemaVersion a home; `TestPlainContractCommandsNameTheirSchemaVersion`
+			// names it instead. The output column still has to say json, or a
+			// caller would not know the command can print any.
+			if !saysJSON {
+				t.Errorf("%s is plain but advertises output %q", cmd.Name, output)
+			}
 		default:
 			t.Errorf("%s has an unknown jsonContract %q", cmd.Name, cmd.JSONContract)
 		}
@@ -94,6 +104,7 @@ func TestTextDefaultsDoNotEmitTheJSONEnvelope(t *testing.T) {
 		{"inspect"},
 		{"trace"},
 		{"source-index"},
+		{"okf-bundle"},
 		{"plugin-lock"},
 	} {
 		stdout, code := run(args...)

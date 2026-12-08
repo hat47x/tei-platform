@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -14,14 +12,7 @@ import (
 // database implementation without first demanding a TEI Workspace or World.
 // These negative cases deliberately connect to no real database.
 func TestDBIntrospectCLIDispatchAndArgumentRefusals(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	cases := []struct {
 		name string

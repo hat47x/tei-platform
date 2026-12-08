@@ -23,6 +23,7 @@ func TestWithinManifestBindsWorkspaceSourceAndSelection(t *testing.T) {
 		name, path, from, to string
 		sameOutput, refuse   bool
 	}{
+		{name: "unparsed managed README", path: "semantic/README.md", from: "notes initial", to: "notes updated", sameOutput: true},
 		{name: "Markdown provenance", path: markdown, from: "# 受注明細の数量範囲", to: "# 数量範囲", sameOutput: true},
 		{name: "manifest provenance outside Source Index", path: manifestPath, from: "formatVersion: 1", to: "# selection unchanged\nformatVersion: 1", sameOutput: true},
 		{name: "different resolved bounds", path: markdown, from: "or zero low: 0", to: "or zero low: 1"},
@@ -43,6 +44,10 @@ func TestWithinManifestBindsWorkspaceSourceAndSelection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if err := os.WriteFile(filepath.Join(root, "semantic", "README.md"), []byte("notes initial\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+
 			loaded, err := workspace.Load(root)
 			if err != nil {
 				t.Fatal(err)

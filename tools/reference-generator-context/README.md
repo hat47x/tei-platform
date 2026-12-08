@@ -17,12 +17,13 @@ go run ./tools/reference-generator-context/cmd/tei-generator-context \
 - 契約のid・version・status・digest
 - 受理済み属性とprimitiveの組
 - 出力primitiveと丸め設定
+- 検証契約では、Workspaceと照合した規則のID・種類と契約の入力キー（例: positive 検証の quantity）
 - fixtureのcontract id・version・digestと全case
 - WorkspaceのSource Index revision
 - 生成時の制約（属性を追加しない、fixtureに一致する、秘密情報を含めない）
 - 最大byte数と実際のbyte数
 
-`max-bytes`を超える場合は、切り詰めずにエラーにします。fixtureや契約を黙って落としません。
+`max-bytes`を超える場合は、切り詰めずにエラーにします。fixtureや契約を黙って落としません。検証規則がWorkspaceに存在しない場合、契約の種類・属性と食い違う場合、入力キーが空または無効な場合も、文脈を出力せずエラーにします。
 
 ## 守っている境界
 

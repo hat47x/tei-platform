@@ -49,6 +49,23 @@ func (RealizationPolicy) DecimalType(precision, scale int) (string, error) {
 	return fmt.Sprintf("NUMBER(%d,%d)", precision, scale), nil
 }
 
+// VarcharType renders a declared maximum length as Oracle's VARCHAR2(n).
+// Oracle measures a VARCHAR2 length in bytes by default, so a declaration in
+// characters can exceed the column's capacity for multibyte text. The
+// byte-semantics variant (`VARCHAR2(n CHAR)`) is a separate decision this
+// policy does not take on its own; the caller is told the width was carried as
+// a plain VARCHAR2 so the difference stays visible.
+func (RealizationPolicy) VarcharType(maxLength int) (string, error) {
+	if maxLength < 1 || maxLength > maxOracleVarcharLength {
+		return "", fmt.Errorf("varchar length %d is outside 1..%d for Oracle", maxLength, maxOracleVarcharLength)
+	}
+	return fmt.Sprintf("VARCHAR2(%d)", maxLength), nil
+}
+
+// maxOracleVarcharLength is the largest length Oracle accepts on a VARCHAR2
+// declaration.
+const maxOracleVarcharLength = 4000
+
 func (RealizationPolicy) IndexDefaults() persistence.IndexDefaults {
 	return persistence.IndexDefaults{}
 }

@@ -53,13 +53,13 @@ git grep -n "ADR-0035" -- . ':!plan/adr/0035-autonomy-levels-and-verification-pa
 - [ADR-0019: アプリケーション利用者の認証・認可を意味上の機能として扱う](0019-authentication-capability-boundary.md)
 - [ADR-0020: 機能の業務上の結果と実行エラーを分ける](0020-capability-business-outcome-boundary.md)
 - [ADR-0021: キーを使わない見出し・明細間の関連をたどる処理は構成パターン外の実現方式で扱う](0021-header-detail-relation-traversal-realization.md)
-- [ADR-0022: AIによる変更提案と意味の正本の受理境界を分ける](0022-ai-proposal-canonical-acceptance-boundary.md)
+- [ADR-0022: AIによる変更提案と意味の正本の受理境界を分ける](0022-ai-proposal-canonical-acceptance-boundary.md)（採用。2026-12-05改訂、統合は人が決めた統合規則で決め、変更ごとの受理を外す）
 - [ADR-0023: 命令後の観測を独立した明示的な読取りの境界として扱う](0023-command-observation-explicit-read-boundary.md)
 - [ADR-0024: 業務上の状態遷移の正本を意味の定義に置き、状態の識別子と物理コードを分ける](0024-business-lifecycle-ownership.md)（提案中。ADR-0046へ統合を提案）
 - [ADR-0025: 遷移の評価順序を固定し、成立しなかった遷移を業務結果として返す](0025-transition-evaluation-and-conflict-result.md)（提案中。ADR-0046へ統合を提案）
 - [ADR-0026: 分割テーブルの子表を提供実装が管理する実現方式とし、共通のスキーマ差分検査から分ける](0026-partition-child-provider-realization-boundary.md)
 - [ADR-0027: 分割テーブルを伴うPostgreSQLのDropTableは提供実装の実行前条件を満たさなければ拒否する](0027-postgres-partition-drop-execution-precondition.md)
-- [ADR-0028: TEIの成果物を人間・構築に携わるAI・業務を扱うAIの共通知識基盤として扱う](0028-human-ai-builder-agent-shared-knowledge-plane.md)
+- [ADR-0028: TEIの成果物を人間・構築に携わるAI・業務を扱うAIの共通知識基盤として扱う](0028-human-ai-builder-agent-shared-knowledge-plane.md)（採用。2026-12-05改訂、ADR-0022の改訂に合わせる）
 - [ADR-0029: アプリケーションが評価する検証規則を、正本の`uses validation`宣言から選ぶ](0029-application-validation-selection-from-canonical-declaration.md)
 - [ADR-0030: 生成AIが扱う情報を文脈付きの認識状態として保持する](0030-context-scoped-epistemic-knowledge.md)
 - [ADR-0031: 標準開発環境とGit-native authoringを第一級の開発経路として扱う](0031-tool-neutral-git-native-development.md)

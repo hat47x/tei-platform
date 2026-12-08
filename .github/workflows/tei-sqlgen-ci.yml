@@ -26,6 +26,20 @@ jobs:
   sqlgen-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tei_sqlgen
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: tei_sqlgen
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei_sqlgen -d tei_sqlgen"
+          --health-interval 3s
+          --health-timeout 4s
+          --health-retries 20
     env:
       GOENV: off
       GOWORK: off
@@ -50,6 +64,17 @@ jobs:
         run: |
           set -euo pipefail
           go test ./internal/database/sqlgen/... -count=1
+
+      - name: Check generated NULL ordering against real PostgreSQL
+        shell: bash
+        env:
+          TEI_VALIDATION_READ_PG_DSN: postgres://tei_sqlgen:local_fixture_only@127.0.0.1:5432/tei_sqlgen?sslmode=disable
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/sqlgen-null-order.log"
+          go test ./internal/database/sqlgen -run '^TestGeneratedSelectNullOrderWithLimitAcrossProviders$' -count=1 -v | tee "$log"
+          grep -F -- '--- PASS: TestGeneratedSelectNullOrderWithLimitAcrossProviders/postgres' "$log"
+          ! grep -E -- '^[[:space:]]*--- (SKIP|FAIL):' "$log"
 
       - name: Run plugin tests
         shell: bash

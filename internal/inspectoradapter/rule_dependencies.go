@@ -6,7 +6,6 @@ import (
 	"tei/internal/composition"
 	"tei/internal/core"
 	"tei/internal/operations"
-	"tei/internal/workspace"
 )
 
 // RuleDependencyContract is the internal candidate contract for the typed
@@ -23,19 +22,20 @@ type RuleDependencyRegistration struct {
 	ArtifactDigest string
 	Entry          string
 	Read           func(string, core.CanonicalID, operations.InspectOptions) (operations.RuleDependencyInspection, error)
+	// CurrentSourceInspect has the meaning of Registration.CurrentSourceInspect.
+	// The adapter does not derive it from Entry; only the composing Host sets it.
+	CurrentSourceInspect bool
 }
 
 // SelectedRuleDependencies is an internal typed consumer of an existing
 // composition selection. It neither selects a Provider nor creates a registry.
 type SelectedRuleDependencies struct {
-	coordinator      *composition.Coordinator
+	core             selectedCore
 	registration     RuleDependencyRegistration
 	trustedRoot      string
 	parentProviderID string
 	observer         func(Invocation)
 }
-
-const canonicalRuleDependencyEntry = "tei/internal/operations.ReadWorkspaceRuleDependencies"
 
 // BindRuleDependencies requires a selection of the actual additional contract.
 // Selecting ordinary inspect/v0 is not sufficient to enter this operation.
@@ -47,31 +47,25 @@ func BindRuleDependencies(
 	trustedRoot string,
 	currentHostGuard func(composition.Binding) error,
 ) (*SelectedRuleDependencies, error) {
-	if selection.Scope != "authoring-tool" || selection.Contract != RuleDependencyContract() {
-		return nil, errors.New("rule dependency selection or contract mismatch")
-	}
-	if trustedRoot == "" || registration.ProviderID == "" ||
-		registration.ProviderID != selection.ProviderID ||
-		registration.ProviderID != binding.ProviderID ||
-		registration.ArtifactDigest != binding.ArtifactDigest ||
-		registration.Read == nil || registration.Entry == "" ||
-		observedEntry(registration.Read) != registration.Entry {
-		return nil, errors.New("rule dependency selected and registered implementation differ")
-	}
-	coordinator, err := composition.NewSelectedCoordinator(registry, selection, binding, composition.NewScope(), currentHostGuard)
+	// The Entry check compares the declared symbol with the function value
+	// to be called; it is an observation, not a current-Source qualification.
+	implemented := trustedRoot != "" && registration.Read != nil && registration.Entry != "" &&
+		observedEntry(registration.Read) == registration.Entry
+	shared, err := bindSelectedCore("rule dependency", registry, selection, binding, RuleDependencyContract(),
+		registration.ProviderID, registration.ArtifactDigest, implemented, currentHostGuard)
 	if err != nil {
 		return nil, err
 	}
-	return &SelectedRuleDependencies{coordinator: coordinator, registration: registration, trustedRoot: trustedRoot}, nil
+	return &SelectedRuleDependencies{core: shared, registration: registration, trustedRoot: trustedRoot}, nil
 }
 
 // Read validates one response while holding the selected binding lease.
-// A nonempty expected snapshot additionally requires a current-Source reader;
-// this first bounded adapter qualifies only the linked canonical operation.
+// A nonempty expected snapshot additionally requires the Host's
+// CurrentSourceInspect declaration on the registration.
 // The Host compares the returned fingerprints independently of the Provider.
 // Manifest equality is not proof of all Source bytes or disclosure authority.
 func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapshot string) (result operations.RuleDependencyInspection, err error) {
-	if s == nil || s.coordinator == nil {
+	if s == nil || !s.core.available() {
 		return operations.RuleDependencyInspection{}, errors.New("selected rule dependency service unavailable")
 	}
 	seen := Invocation{
@@ -91,16 +85,12 @@ func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapsho
 			s.observer(seen)
 		}()
 	}
-	lease, err := s.coordinator.Acquire()
+	lease, err := s.core.acquire()
 	if err != nil {
 		return operations.RuleDependencyInspection{}, err
 	}
 	defer lease.Release()
-	if lease.Binding.ProviderID != s.registration.ProviderID ||
-		lease.Binding.ArtifactDigest != s.registration.ArtifactDigest {
-		return operations.RuleDependencyInspection{}, errors.New("rule dependency actual binding differs from registration")
-	}
-	if expectedSnapshot != "" && s.registration.Entry != canonicalRuleDependencyEntry {
+	if expectedSnapshot != "" && !s.registration.CurrentSourceInspect {
 		return operations.RuleDependencyInspection{}, &operations.InspectionError{
 			Code:    operations.InspectionSnapshotUnsupported,
 			Message: "selected rule dependency service does not support current Source inspection",
@@ -117,9 +107,7 @@ func (s *SelectedRuleDependencies) Read(ruleID core.CanonicalID, expectedSnapsho
 		claim := *value.Inspection.Workspace
 		seen.ReturnedWorkspace = &claim
 	}
-	manifest, err := workspace.ObserveManifestIdentity(s.trustedRoot)
-	seen.HostManifest = manifest
-	seen.OriginVerified = err == nil && seen.ReturnedWorkspace != nil && seen.ReturnedWorkspace.Manifest == manifest
+	seen.HostManifest, seen.OriginVerified = observeWorkspaceOrigin(s.trustedRoot, value.Inspection.Workspace)
 	if !seen.OriginVerified {
 		return operations.RuleDependencyInspection{}, ErrWorkspaceOriginUnverified
 	}

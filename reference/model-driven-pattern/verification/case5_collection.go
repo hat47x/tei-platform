@@ -52,6 +52,13 @@ type saveEnrollmentsResult struct {
 	CourseID int64
 	Detail   int
 	Replayed bool
+	// Receipt states whether this save left a confirmed-result record that a
+	// later retry or lookup could consult. The plain transaction route cannot set
+	// it: it has no operation identity. A consumer that requires the declared
+	// `receipt required` must be able to see the requirement go unmet here rather
+	// than read both routes as the same successful save.
+	Receipt     bool
+	ReceiptNote string
 }
 
 // collectionAdapter implements school.enrollment.save_all through one
@@ -273,7 +280,15 @@ func (a *collectionAdapter) save(ctx context.Context, capability core.CanonicalI
 		Capability: capability,
 		Mode:       capabilityinvoke.ResultOutcome,
 		Outcome:    "saved",
-		Payload:    map[string]any{"courseId": request.CourseID, "detail": inserted, "operationId": request.operationID()},
+		Payload: map[string]any{
+			"courseId": request.CourseID,
+			"detail":   inserted,
+			// This route has no operation identity, so the declared `receipt
+			// required` goes unmet here. The payload says so instead of reading
+			// both routes as the same successful save.
+			"receipt":     false,
+			"receiptNote": "this plain transaction route carries no operation identity, so the confirmed-result record the capability declares was not produced",
+		},
 	}, nil
 }
 

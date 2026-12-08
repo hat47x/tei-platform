@@ -1,0 +1,455 @@
+// Package targetgen turns an accepted Workspace into a runnable application
+// (#1121, #5774).
+//
+// It is the piece between the two halves that already existed:
+//
+//   - goemit lowers individual Rules to Go functions;
+//   - publish writes a generation plus its input record and manifest.
+//
+// targetgen chooses which Rules a Workspace can realize, resolves the types and
+// operator implementations they need, lowers them through goemit, writes a
+// caller that reads a record of values and prints each Rule's answer, and
+// hands the whole set to publish.
+//
+// A target application is therefore the Workspace's Rules plus a generated
+// caller. Nothing in the emitted code imports TEI; the application builds and
+// runs on its own, which is what makes it a target rather than a reference.
+//
+// What it does not do: it does not accept meaning, grant execution authority,
+// select a Provider, or decide that a Rule is correct. A generated answer is
+// the Rule's answer evaluated by generated code, not an owner's approval.
+package targetgen
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"tei/internal/codegen/checkout"
+	"tei/internal/codegen/goemit"
+	"tei/internal/codegen/inputrecord"
+	"tei/internal/codegen/record"
+	"tei/internal/core"
+	"tei/internal/semantic"
+	"tei/internal/workspace"
+)
+
+// Generation names the target application this package produces.
+const Generation = "tei.targetgen/go-application/v0"
+
+// Options are the inputs of one generation.
+type Options struct {
+	// Root is the Workspace directory to load.
+	Root string
+	// Rules is the Rule IDs to lower. Empty selects every Rule the generator
+	// can realize. A named Rule that cannot be realized is an error, not a
+	// silently skipped one.
+	Rules []string
+	// PackageName is the package clause of the emitted Go. It is "main" for
+	// a runnable application.
+	PackageName string
+	// Checkout describes the checkout the generation runs in, when the caller
+	// knows it. It is passed through to the input record.
+	Checkout Checkout
+	// ObserveCheckout makes Generate observe the checkout itself, with
+	// checkout.Observe. It fills Options.Checkout from the Workspace path,
+	// so the input record names the commit and the uncommitted changes
+	// without the caller having to read Git. A caller that already observed
+	// the checkout leaves this false and passes Options.Checkout instead.
+	ObserveCheckout bool
+	// ReaderID names the declared reader the application should read rows
+	// with. Without it a generation that finds exactly one fitting reader uses
+	// it, and one that finds several is refused rather than guessing.
+	ReaderID string
+}
+
+// Checkout is what the caller observed about its checkout. It is optional: a
+// generation outside a checkout leaves it zero and the input record then
+// reports no commit.
+type Checkout struct {
+	Commit  string
+	Changes []record.ChangedFile
+}
+
+// Rule is one Rule chosen for the target application.
+type Rule struct {
+	ID   string
+	Kind semantic.ValidationKind
+	// Attribute is the value the Rule constrains.
+	Attribute string
+	// AttributeType is the resolved numeric type of that Attribute: the
+	// root type, not an alias of one. It tells the generated caller which
+	// parser reads the value, so a value the type cannot carry is refused
+	// instead of being rounded into the Rule.
+	AttributeType string
+	// HighAttribute is the upper bound of a within Rule.
+	HighAttribute string
+	// HighAttributeType is the resolved numeric type of that upper bound.
+	// It may differ from AttributeType, so the generated caller reads each
+	// with its own parser.
+	HighAttributeType string
+	// File is the generated Go file, relative to the output directory.
+	File string
+}
+
+// Application is one generated target application, before it is published.
+type Application struct {
+	// Files are the generated Go files plus the caller.
+	Files []record.FileContent
+	// Input is what the generation read.
+	Input record.InputRecord
+	// Rules lists the Rules that were lowered, sorted by ID.
+	Rules []Rule
+	// Emitted is the goemit output the generated files came from.
+	Emitted goemit.Output
+	// Reader is the declared way this application reads real rows, when the
+	// caller named one or exactly one fits the selected Rules. A nil pointer
+	// means the application reads a record through its input instead.
+	Reader *Reader
+	// Warnings are the Workspace diagnostics the product reports but still reads.
+	// They are carried so a caller can report them; a warning is not a refusal.
+	Warnings []string
+}
+
+// Resources are the Workspace facts a generation needs resolved before it can
+// lower anything: the Rules by ID, the type of every Attribute, and the
+// selected operator implementation for each Operator.
+type Resources struct {
+	rules           map[core.CanonicalID]semantic.Validation
+	types           map[core.CanonicalID]core.CanonicalID
+	aliases         map[core.CanonicalID]core.CanonicalID
+	implementations map[core.CanonicalID]string
+	operators       map[core.CanonicalID]semantic.Operator
+	// readers are the Workspace's declared Contract Query SQL realizations,
+	// keyed by the attribute each result column maps to. A generated
+	// application can name one and read real rows with it.
+	readers map[core.CanonicalID][]Reader
+}
+
+// Resolve reads the loaded World into the maps a lowering needs. It refuses a
+// World that names the same Rule, Attribute or Operator twice with different
+// content, because a generator cannot tell which one was meant.
+func Resolve(loaded workspace.Result) (Resources, error) {
+	res := Resources{
+		rules:           map[core.CanonicalID]semantic.Validation{},
+		types:           map[core.CanonicalID]core.CanonicalID{},
+		aliases:         map[core.CanonicalID]core.CanonicalID{},
+		implementations: map[core.CanonicalID]string{},
+		operators:       map[core.CanonicalID]semantic.Operator{},
+		readers:         map[core.CanonicalID][]Reader{},
+	}
+	for _, ns := range loaded.World.Semantics {
+		for _, typ := range ns.Types {
+			if typ.Kind != semantic.TypeAlias {
+				continue
+			}
+			if prior, ok := res.aliases[typ.ID]; ok && prior != typ.Underlying {
+				return Resources{}, fmt.Errorf("Workspace gives type %s two underlying types: %s and %s", typ.ID, prior, typ.Underlying)
+			}
+			res.aliases[typ.ID] = typ.Underlying
+		}
+		for _, rule := range ns.Validations {
+			if prior, ok := res.rules[rule.ID]; ok && !sameValidation(prior, rule) {
+				return Resources{}, fmt.Errorf("Workspace declares Rule %s twice with different content", rule.ID)
+			}
+			res.rules[rule.ID] = rule
+		}
+		for _, data := range ns.Data {
+			for _, attribute := range data.Attributes {
+				if prior, ok := res.types[attribute.ID]; ok && prior != attribute.TypeRef {
+					return Resources{}, fmt.Errorf("Workspace gives Attribute %s two types: %s and %s", attribute.ID, prior, attribute.TypeRef)
+				}
+				res.types[attribute.ID] = attribute.TypeRef
+			}
+		}
+		for _, operator := range ns.Operators {
+			res.operators[operator.ID] = operator
+		}
+	}
+	for _, selection := range loaded.OperatorImplementations {
+		id := core.MustCanonicalID(selection.Operator)
+		if prior, ok := res.implementations[id]; ok && prior != selection.Implementation {
+			return Resources{}, fmt.Errorf("Workspace selects two implementations of %s: %s and %s", id, prior, selection.Implementation)
+		}
+		res.implementations[id] = selection.Implementation
+	}
+	if len(res.rules) == 0 {
+		return Resources{}, errors.New("Workspace declares no Rule for the target application to realize")
+	}
+	readers, err := resolveReaders(loaded)
+	if err != nil {
+		return Resources{}, err
+	}
+	// A reader's columns are recorded against every Attribute they fill. The
+	// check that a reader helps a *selected* Rule happens when a reader is
+	// chosen: a Workspace declares readers for its whole application, and a
+	// generation that selects a subset of Rules legitimately ignores columns
+	// no selected Rule reads.
+	for _, reader := range readers {
+		for _, attribute := range reader.Attributes() {
+			res.readers[attribute] = append(res.readers[attribute], reader)
+		}
+	}
+	return res, nil
+}
+
+// sameValidation compares the parts of a Rule a generator reads.
+func sameValidation(a, b semantic.Validation) bool {
+	return a.ID == b.ID && a.Kind == b.Kind && a.Attribute == b.Attribute &&
+		a.Relation == b.Relation && a.Operator == b.Operator
+}
+
+// Select chooses the Rules to lower. When opts.Rules is empty every Rule the
+// generator can realize is chosen; otherwise exactly the named Rules are
+// chosen, and one that cannot be realized is an error.
+func (r Resources) Select(opts Options) ([]Rule, []goemit.Rule, error) {
+	var ids []string
+	if len(opts.Rules) == 0 {
+		for id := range r.rules {
+			ids = append(ids, string(id))
+		}
+		sort.Strings(ids)
+	} else {
+		ids = append(ids, opts.Rules...)
+		sort.Strings(ids)
+	}
+	var chosen []Rule
+	var lowered []goemit.Rule
+	for _, id := range ids {
+		canonical := core.MustCanonicalID(id)
+		rule, ok := r.rules[canonical]
+		if !ok {
+			return nil, nil, fmt.Errorf("Rule %s is not declared in the Workspace", id)
+		}
+		loweredRule, err := r.lower(rule)
+		if err != nil {
+			if len(opts.Rules) != 0 {
+				return nil, nil, err
+			}
+			// Selecting every realizable Rule may skip the kinds this
+			// generator does not lower; naming one is still an error above.
+			continue
+		}
+		chosen = append(chosen, Rule{
+			ID:                string(rule.ID),
+			Kind:              rule.Kind,
+			Attribute:         string(rule.Attribute),
+			AttributeType:     string(loweredRule.AttributeType),
+			HighAttribute:     string(highAttributeOf(rule)),
+			HighAttributeType: string(highTypeOf(loweredRule)),
+			File:              "",
+		})
+		lowered = append(lowered, loweredRule)
+	}
+	if len(chosen) == 0 {
+		return nil, nil, fmt.Errorf("none of the Workspace's Rules can be lowered to a go target")
+	}
+	return chosen, lowered, nil
+}
+
+// highTypeOf returns the resolved type of a within Rule's upper bound, or the
+// empty name when the Rule has no upper bound.
+func highTypeOf(rule goemit.Rule) core.CanonicalID {
+	if rule.Within == nil {
+		return ""
+	}
+	return rule.Within.HighAttributeType
+}
+
+// rootType follows a type alias to the type it stands for. An alias of a
+// numeric root is that root, so a Rule about an aliased integer is lowered
+// as an integer rather than refused for naming an alias. A cycle or an
+// unknown type is left as it is: the caller then sees a type the generator
+// does not lower, and says so.
+func (r Resources) rootType(id core.CanonicalID) core.CanonicalID {
+	seen := map[core.CanonicalID]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		underlying, ok := r.aliases[id]
+		if !ok {
+			return id
+		}
+		id = underlying
+	}
+	return id
+}
+
+// lower turns one Rule into a goemit Rule, resolving the type of its
+// Attribute and, for a within Rule, its upper bound.
+func (r Resources) lower(rule semantic.Validation) (goemit.Rule, error) {
+	declared, ok := r.types[rule.Attribute]
+	if !ok {
+		return goemit.Rule{}, fmt.Errorf("Rule %s constrains Attribute %s, which the Workspace does not declare", rule.ID, rule.Attribute)
+	}
+	attributeType := r.rootType(declared)
+	switch rule.Kind {
+	case semantic.ValidationPositive:
+		return goemit.Rule{Validation: rule, AttributeType: attributeType}, nil
+	case semantic.ValidationOperator:
+		binding, err := r.withinBinding(rule)
+		if err != nil {
+			return goemit.Rule{}, err
+		}
+		return goemit.Rule{Validation: rule, AttributeType: attributeType, Within: binding}, nil
+	default:
+		return goemit.Rule{}, fmt.Errorf("Rule %s has kind %q, which the Go application target does not lower", rule.ID, rule.Kind)
+	}
+}
+
+// withinBinding resolves the operator, implementation and upper bound of a
+// within Rule. It is deliberately strict: it refuses an operator the
+// Workspace gives no implementation, an implementation other than the built-in
+// numeric within, and an upper bound that is not a declared decimal Attribute.
+func (r Resources) withinBinding(rule semantic.Validation) (*goemit.WithinBinding, error) {
+	operator, ok := r.operators[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace does not declare", rule.ID, rule.Operator)
+	}
+	implementation, ok := r.implementations[rule.Operator]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s uses Operator %s, which the Workspace gives no implementation", rule.ID, rule.Operator)
+	}
+	high := highAttributeOf(rule)
+	if high == "" {
+		return nil, fmt.Errorf("Rule %s is an operator rule without a named upper bound", rule.ID)
+	}
+	highType, ok := r.types[high]
+	if !ok {
+		return nil, fmt.Errorf("Rule %s upper bound %s is not a declared Attribute", rule.ID, high)
+	}
+	return &goemit.WithinBinding{
+		Operator:          operator,
+		Implementation:    implementation,
+		HighAttribute:     high,
+		HighAttributeType: r.rootType(highType),
+	}, nil
+}
+
+// highAttributeOf returns the Attribute a within Rule binds as its high input,
+// or the empty name when it binds none. The assignment's Value holds the
+// Attribute ID when the rule reads it from the record, and a decimal constant
+// when it is fixed; only a canonical ID is an Attribute.
+func highAttributeOf(rule semantic.Validation) core.CanonicalID {
+	for _, assignment := range rule.Inputs {
+		if assignment.Name != "high" || assignment.Value == "" {
+			continue
+		}
+		if _, err := core.ParseCanonicalID(assignment.Value); err != nil {
+			return ""
+		}
+		return core.CanonicalID(assignment.Value)
+	}
+	return ""
+}
+
+// Generate loads the Workspace, selects and lowers its Rules, and returns the
+// application that implements them.
+func Generate(opts Options) (Application, error) {
+	if strings.TrimSpace(opts.Root) == "" {
+		return Application{}, fmt.Errorf("target generation needs a Workspace root")
+	}
+	if opts.PackageName == "" {
+		opts.PackageName = "main"
+	}
+	if opts.ObserveCheckout {
+		observation, err := checkout.Observe(context.Background(), opts.Root)
+		if err != nil {
+			return Application{}, fmt.Errorf("observe the checkout: %w", err)
+		}
+		opts.Checkout = Checkout{Commit: observation.Commit, Changes: observation.Changes}
+	}
+	loaded, err := workspace.Load(opts.Root)
+	if err != nil {
+		return Application{}, fmt.Errorf("load the Workspace: %w", err)
+	}
+	// A Workspace the product refuses to read is not one to generate an
+	// application from: the generated reader would fill an Attribute the
+	// Workspace never declared, and the failure would surface at run time in
+	// the generated program instead of here.
+	warnings, err := refuseInvalidWorkspace(loaded)
+	if err != nil {
+		return Application{}, err
+	}
+	resources, err := Resolve(loaded)
+	if err != nil {
+		return Application{}, err
+	}
+	chosen, lowered, err := resources.Select(opts)
+	if err != nil {
+		return Application{}, err
+	}
+	out := goemit.Emit(goemit.Input{PackageName: opts.PackageName, Rules: lowered})
+	if err := out.Err(); err != nil {
+		return Application{}, fmt.Errorf("lower the selected Rules: %w", err)
+	}
+	for i := range chosen {
+		for _, trace := range out.Trace {
+			if string(trace.Element) == chosen[i].ID {
+				chosen[i].File = trace.File
+			}
+		}
+	}
+	// The reader is chosen before anything is emitted, so a generation that
+	// cannot read the values its Rules ask about is refused here rather than
+	// producing an application that answers "undecided" for every row.
+	var reader *Reader
+	if opts.ReaderID != "" {
+		// A caller that named a reader asked for one, so a reader that does
+		// not fit is refused rather than silently dropped.
+		selected, err := resources.ChooseNamedReader(chosen, opts.ReaderID)
+		if err != nil {
+			return Application{}, err
+		}
+		reader = &selected
+	} else if selected, err := resources.ChooseReader(chosen); err == nil {
+		// Exactly one declared reader fills these Rules, so the generation
+		// uses it: the caller asked for an application, and one reader is the
+		// only way to read the values its Rules need.
+		reader = &selected
+	}
+	// No reader, or more than one: the application reads a record through its
+	// input. Several fitting readers is a choice the caller has to make, not
+	// an error in a generation that never asked for one.
+	// The input record comes from the same Load the Rules were lowered from.
+	recordOptions := inputrecord.Options{
+		Root: opts.Root,
+		Generator: record.GeneratorPin{
+			ID: Generation, Version: "1.0.0",
+		},
+		Target:  record.TargetPin{Language: "go", Package: opts.PackageName},
+		Commit:  opts.Checkout.Commit,
+		Changes: opts.Checkout.Changes,
+	}
+	// The built-in path knows its identity, but has not observed its own
+	// Source bytes. Use the record format that represents that distinction.
+	recordOptions.Rules = make([]string, 0, len(chosen))
+	for _, rule := range chosen {
+		recordOptions.Rules = append(recordOptions.Rules, rule.ID)
+	}
+	input, err := inputrecord.FromLoad(loaded, recordOptions)
+	if err != nil {
+		return Application{}, fmt.Errorf("record the inputs of this generation: %w", err)
+	}
+	files := make([]record.FileContent, 0, len(out.Files)+1)
+	for _, file := range out.Files {
+		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
+	}
+	caller, err := callerSource(out, chosen, reader)
+	if err != nil {
+		return Application{}, err
+	}
+	files = append(files, record.FileContent{Path: "app.go", Content: caller})
+	if reader != nil {
+		// The reader is a second generated file, not part of app.go: it is
+		// the only file that talks to a database, so a reader of it can tell
+		// which code depends on a connection.
+		readerFile, err := readerSource(*reader, chosen)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Emitted: out, Reader: reader, Warnings: warnings}, nil
+}

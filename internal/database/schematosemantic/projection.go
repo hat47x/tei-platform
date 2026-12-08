@@ -10,6 +10,7 @@ import (
 	"tei/internal/core"
 	"tei/internal/database/physical"
 	"tei/internal/semantic"
+	"tei/internal/typemapping"
 )
 
 // Provenance tracks the origin and derivation basis of a generated semantic
@@ -58,6 +59,12 @@ type Options struct {
 	// GenerateRelationsFromFK creates semantic Relations for every foreign key.
 	// When false, FKs are recorded but no Relations are emitted.
 	GenerateRelationsFromFK bool
+
+	// Source names where the observation came from, and it is carried into the
+	// projection's provenance. A projection of a saved schema snapshot is not a
+	// live introspection, and saying it was would be a false claim about the
+	// moment the model describes. Empty means the default.
+	Source string
 }
 
 // DefaultOptions returns the default projection options.
@@ -65,8 +72,24 @@ func DefaultOptions() Options {
 	return Options{
 		RequireOwnerAcceptance:  true,
 		GenerateRelationsFromFK: true,
+		Source:                  "live-introspection",
 	}
 }
+
+// liveIntrospectionSource names the observation a projection of a database read
+// through a provider makes. A projection of a saved snapshot names something
+// else, because the two describe different moments.
+const liveIntrospectionSource = "live-introspection"
+
+// savedSnapshotSource names the observation a projection of a saved schema
+// snapshot makes.
+const savedSnapshotSource = "saved-schema-snapshot"
+
+// SavedSnapshotSource is the provenance name for a projection of a saved
+// schema snapshot. It is exported because the command that reads a saved
+// snapshot chooses it, and a projection must not claim a live introspection it
+// did not make.
+const SavedSnapshotSource = savedSnapshotSource
 
 // Project converts a physical schema snapshot into a TEI semantic model namespace.
 // It does not mutate the input snapshot.
@@ -77,8 +100,12 @@ func Project(snapshot physical.SchemaSnapshot, opts Options) (ProjectionResult, 
 		return ProjectionResult{}, fmt.Errorf("schema fingerprint: %w", err)
 	}
 
+	source := strings.TrimSpace(opts.Source)
+	if source == "" {
+		source = liveIntrospectionSource
+	}
 	provenance := Provenance{
-		Source:             "live-introspection",
+		Source:             source,
 		CapturedAt:         normalized.CapturedAt,
 		ContentFingerprint: fp,
 		ReasoningBasis:     "primary-key-and-unique-constraint-to-candidate-key",
@@ -213,7 +240,17 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		for i := range fk.Columns {
 			rel.Keys = append(rel.Keys, semantic.RelationKey{
 				SourceAttribute: sanitizeAttributeID(table.QualifiedName(), fk.Columns[i]),
-				TargetAttribute: sanitizeAttributeID(fk.ReferencedSchema+"."+fk.ReferencedTable, fk.ReferencedColumns[i]),
+				// The target attribute is named by the same rule every projected
+				// attribute is named with: the RESOLVED target table's qualified
+				// name. The raw referenced fields do not carry it when the
+				// provider reports no referenced schema — SQLite reports none —
+				// and the key then names an attribute that does not exist. I
+				// measured the consequence on a real SQLite catalog: the
+				// rendered source stated `… -> sqlite.customers.customers_customer_id`
+				// and `tei validate` refused it with
+				// UNKNOWN_SEMANTIC_RELATION_KEY_TARGET_ATTRIBUTE, so the model
+				// built from an existing database could not be read back.
+				TargetAttribute: sanitizeAttributeID(targetName, fk.ReferencedColumns[i]),
 			})
 		}
 	} else {
@@ -224,12 +261,15 @@ func projectForeignKey(table physical.Table, fk physical.ForeignKey, index int, 
 		})
 	}
 
-	// Check if referenced table exists in snapshot
-	if _, ok := snapshot.Table(fk.ReferencedSchema + "." + fk.ReferencedTable); !ok {
+	// Check if referenced table exists in snapshot. The resolved name is the one
+	// to look up: with no referenced schema the raw fields spell ".customers",
+	// which no snapshot holds, and every valid foreign key was reported as
+	// dangling.
+	if _, ok := snapshot.Table(targetName); !ok {
 		diagnostics = append(diagnostics, Diagnostic{
 			Code:    "dangling-foreign-key",
 			Table:   table.QualifiedName(),
-			Message: fmt.Sprintf("foreign key %s references %s.%s which is not in the schema snapshot", fk.Name, fk.ReferencedSchema, fk.ReferencedTable),
+			Message: fmt.Sprintf("foreign key %s references %s which is not in the schema snapshot", fk.Name, targetName),
 		})
 	}
 
@@ -247,6 +287,15 @@ func fingerprintSchema(snapshot physical.SchemaSnapshot) (string, error) {
 
 func sanitizeNamespaceID(id core.CanonicalID) core.CanonicalID {
 	return core.MustCanonicalID(strings.ToLower(string(id)))
+}
+
+// TableDataID is the Data identity Project derives for one physical table. It
+// is exported so a consumer that holds an observed table can name the same
+// candidate Project would produce, instead of re-deriving the rule and drifting
+// from it. The returned identity is a candidate in the projection, not accepted
+// meaning.
+func TableDataID(table physical.Table) core.CanonicalID {
+	return sanitizeDataID(table.QualifiedName())
 }
 
 func sanitizeDataID(qualifiedName string) core.CanonicalID {
@@ -356,22 +405,41 @@ func ComputeDiffImpact(oldSnap, newSnap physical.SchemaSnapshot) SchemaDiffImpac
 	return impact
 }
 
+// mapPhysicalType names the semantic type a physical column type carries.
+//
+// The introspector states the type the server itself reported, which for
+// PostgreSQL is a schema-qualified name (`pg_catalog.int8`, `pg_catalog.bool`).
+// Comparing only the bare spelling answered `db.unknown` for every column of
+// every table: I measured `tei db-introspect -semantic` on a live table and all
+// ten columns came back unknown, whatever their type. The qualifier is dropped
+// before the comparison, and the bare spellings are kept for the providers whose
+// introspection states them without a schema.
+//
+// The answer is a `std.*` type, which is what the Workspace declares: the
+// standard library namespace (`internal/stdlib`) is the set of types a source
+// can name, and no `db.*` type exists. An earlier version returned `db.integer`,
+// `db.text` and so on, so writing the projection into a Workspace produced
+// `UNKNOWN_SEMANTIC_ATTRIBUTE_TYPE` for every attribute and the source could not
+// load at all — the projection described a namespace nobody could use. A
+// PostgreSQL `jsonb` column is `std.json` for the same reason: the type exists,
+// so the reader gets a name it can resolve.
+//
+// A physical type with no semantic counterpart still answers `db.unknown`: the
+// projection then says the column was seen and could not be described, rather
+// than naming a type the catalog does not hold.
+// mapPhysicalType turns a column's physical type into the `std.*` type a
+// Workspace can declare. It reads the one reverse table in `internal/typemapping`
+// instead of keeping its own switch: the forward table (semantic type -> storage)
+// and this direction then cannot name different answers for the same column.
+//
+// A physical type the table does not hold answers `db.unknown`: the projection
+// says the column was seen and could not be described. A floating-point type is
+// in that group on purpose — the number reader refuses a binary float, so
+// naming it `std.decimal` would produce an attribute a rule cannot read.
 func mapPhysicalType(physicalType string) string {
-	normalized := strings.ToLower(strings.TrimSpace(physicalType))
-	switch normalized {
-	case "integer", "int", "int4", "int8", "smallint", "bigint":
-		return "db.integer"
-	case "real", "double precision", "float", "float8", "numeric", "decimal":
-		return "db.decimal"
-	case "text", "varchar", "char", "string":
-		return "db.text"
-	case "boolean", "bool":
-		return "db.boolean"
-	case "date", "timestamp", "timestamptz", "datetime":
-		return "db.timestamp"
-	case "blob", "bytea", "binary":
-		return "db.blob"
-	default:
+	std, ok := typemapping.SemanticTypeForPhysicalType(physicalType)
+	if !ok {
 		return "db.unknown"
 	}
+	return string(std)
 }

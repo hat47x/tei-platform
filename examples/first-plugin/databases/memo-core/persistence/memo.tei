@@ -1,0 +1,10 @@
+persist memo_core.memo {
+    database memo_core
+    semantic memo.memo
+    table public.memos
+
+    column memo.memo.memo_id -> memo_id storage varchar required
+    column memo.memo.body -> body storage text required
+
+    primary-key memo.memo.memo_id
+}

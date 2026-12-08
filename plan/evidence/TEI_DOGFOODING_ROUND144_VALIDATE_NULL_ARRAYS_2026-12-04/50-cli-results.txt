@@ -1,0 +1,26 @@
+main a2c54bf74, CLI sha256:8eaf1d82...
+
+Scan of the 11 three-element subcommands for literal null arrays:
+  validate          exit 0  nulls: diagnostics, unusedData, unreferencedFunctions, missingBusinessMapping
+  crud              exit 0  nulls: none
+  crud-snapshot     exit 0  nulls: none
+  crud-gaps         exit 0  nulls: gaps   (#7003, fixed by PR #7005)
+  crud-cell         exit 2  nulls: none (names 4 required flags)
+  cross-reference   exit 0  nulls: none
+  diff              exit 2  none (names -before and -after)
+  impact            exit 2  none
+  merge             exit 2  none (names -base, -ours, -theirs)
+  review-aggregate  exit 2  none
+
+validate result:
+  ok=true errorCount=0 warningCount=0 infoCount=0
+  NULL: diagnostics, unusedData, unreferencedFunctions, missingBusinessMapping
+  list: notCovered(4), notCoveredReasons(4), authorityLimits(4)
+
+The repository already states the principle (cmd/tei/cli_business_procedure_test.go:158):
+  t.Fatal("diagnostics is null; a reader cannot tell 'none' from 'absent'")
+
+Other projections emit no null arrays at all (measured):
+  workspace-files 0, source-index 0, requirements 0, recipes 0
+
+Filed: https://github.com/hat47x/tei-platform/issues/7007

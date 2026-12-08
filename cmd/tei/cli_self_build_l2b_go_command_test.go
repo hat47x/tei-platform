@@ -34,9 +34,7 @@ type l2bGoBuildResult struct {
 	PlanCrossCheck *struct {
 		State string `json:"state"`
 	} `json:"planCrossCheck"`
-	PlanArtifactBinding *struct {
-		State string `json:"state"`
-	} `json:"planArtifactBinding"`
+	PlanArtifactBinding     *planArtifactBinding `json:"planArtifactBinding"`
 	ArtifactReproducibility *struct {
 		State string `json:"state"`
 	} `json:"artifactReproducibility"`
@@ -226,16 +224,17 @@ func TestSelfBuildEstablishesL2BFromARealGoBuild(t *testing.T) {
 	if report.L2B == nil || !report.L2B.Claimed {
 		t.Fatalf("l2b was not claimed: %+v", report.L2B)
 	}
+	if report.PlanArtifactBinding == nil || report.PlanArtifactBinding.State != planArtifactBound {
+		t.Fatalf("planArtifactBinding was not bound: %+v", report.PlanArtifactBinding)
+	}
 	for name, state := range map[string]string{
 		"planReceipt":             receiptState(report.PlanReceipt),
 		"planCrossCheck":          recordState(report.PlanCrossCheck),
-		"planArtifactBinding":     recordState(report.PlanArtifactBinding),
 		"artifactReproducibility": recordState(report.ArtifactReproducibility),
 	} {
 		want := map[string]string{
 			"planReceipt":             intentResolutionResolved,
 			"planCrossCheck":          planCrossCheckMatched,
-			"planArtifactBinding":     planArtifactBound,
 			"artifactReproducibility": reproducibilityReproduced,
 		}[name]
 		if state != want {

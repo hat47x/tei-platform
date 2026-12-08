@@ -13,29 +13,24 @@ import (
 
 	"tei/internal/sourceindex"
 	"tei/internal/workspace"
+	generatorselection "tei/tools/reference-generator-selection"
 )
 
 const Schema = "tei.reference.generator-context/v0"
 
-type Input struct {
-	Attribute string `json:"attribute"`
-	Primitive string `json:"primitive"`
-}
+type Input = generatorselection.InputSpec
 
-type Rounding struct {
-	Precision int    `json:"precision"`
-	Scale     int    `json:"scale"`
-	Mode      string `json:"mode"`
-}
+type Rounding = generatorselection.Rounding
 
 type ContractInfo struct {
-	ID              string   `json:"id"`
-	Version         string   `json:"version"`
-	Status          string   `json:"status"`
-	Digest          string   `json:"digest"`
-	Inputs          []Input  `json:"inputs"`
-	OutputPrimitive string   `json:"outputPrimitive"`
-	Rounding        Rounding `json:"rounding"`
+	ID              string                             `json:"id"`
+	Version         string                             `json:"version"`
+	Status          string                             `json:"status"`
+	Digest          string                             `json:"digest"`
+	Inputs          []Input                            `json:"inputs"`
+	OutputPrimitive string                             `json:"outputPrimitive"`
+	Rounding        Rounding                           `json:"rounding"`
+	Validation      *generatorselection.ValidationSpec `json:"validation,omitempty"`
 }
 
 type FixtureInfo struct {
@@ -59,20 +54,6 @@ type Context struct {
 	ActualBytes int           `json:"actualBytes"`
 }
 
-type contractFile struct {
-	ID      string `json:"id"`
-	Version string `json:"version"`
-	Status  string `json:"status"`
-	Inputs  []struct {
-		Attribute string `json:"attribute"`
-		Primitive string `json:"primitive"`
-	} `json:"inputs"`
-	Output struct {
-		Primitive string `json:"primitive"`
-	} `json:"output"`
-	Rounding Rounding `json:"rounding"`
-}
-
 type fixtureFile struct {
 	Schema          string            `json:"schema"`
 	ContractID      string            `json:"contractId"`
@@ -93,7 +74,7 @@ func Build(workspaceDir, contractPath, fixturePath string, maxBytes int) (Contex
 	if err != nil {
 		return Context{}, nil, err
 	}
-	var contract contractFile
+	var contract generatorselection.Contract
 	if err := json.Unmarshal(contractRaw, &contract); err != nil {
 		return Context{}, nil, fmt.Errorf("%s: %w", contractPath, err)
 	}
@@ -119,20 +100,22 @@ func Build(workspaceDir, contractPath, fixturePath string, maxBytes int) (Contex
 	if err != nil {
 		return Context{}, nil, fmt.Errorf("load Workspace: %w", err)
 	}
+	if contract.Validation != nil {
+		if err := generatorselection.CheckContract(contract, loaded.World); err != nil {
+			return Context{}, nil, fmt.Errorf("validate the generator contract: %w", err)
+		}
+	}
 	index, err := workspace.BuildSourceIndex(workspaceDir, loaded)
 	if err != nil {
 		return Context{}, nil, fmt.Errorf("build Source Index: %w", err)
-	}
-	inputs := make([]Input, len(contract.Inputs))
-	for i, input := range contract.Inputs {
-		inputs[i] = Input{Attribute: input.Attribute, Primitive: input.Primitive}
 	}
 	context := Context{
 		Schema: Schema,
 		Contract: ContractInfo{
 			ID: contract.ID, Version: contract.Version, Status: contract.Status,
-			Digest: digestBytes(contractRaw), Inputs: inputs,
+			Digest: digestBytes(contractRaw), Inputs: contract.Inputs,
 			OutputPrimitive: contract.Output.Primitive, Rounding: contract.Rounding,
+			Validation: contract.Validation,
 		},
 		Fixtures: FixtureInfo{
 			ContractID: fixtures.ContractID, ContractVersion: fixtures.ContractVersion,
@@ -148,11 +131,17 @@ func Build(workspaceDir, contractPath, fixturePath string, maxBytes int) (Contex
 		},
 		MaxBytes: maxBytes,
 	}
+	if contract.Validation != nil {
+		context.Constraints = append(context.Constraints, "Use the named Validation and its declared input key.")
+	}
 	var raw []byte
-	for i := 0; i < 2; i++ {
+	for {
 		raw, err = json.Marshal(context)
 		if err != nil {
 			return Context{}, nil, err
+		}
+		if context.ActualBytes == len(raw) {
+			break
 		}
 		context.ActualBytes = len(raw)
 	}

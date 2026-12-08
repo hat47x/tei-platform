@@ -107,6 +107,19 @@ type Store interface {
 - トランザクション境界をシミュレート
 - ロールバック、再試行、フックの動作を確認可能
 
+### 参照実装: PostgresStore（実DB）
+
+`internal/saveunit/postgres.go` は、同じ `Store` 契約を実 PostgreSQL で満たす。
+
+- 表名・列名・業務キーの属性は、データベース側の永続化マッピング（`persistence.Mapping`）から取る。意味IDから名前を推測しない。
+- `EntityChange.Key` の文字列は、明示した `KeyPart`（ラベル→属性）で列へ解決する。解決できないラベル・欠けたラベルは拒否する。
+- 部分更新は、変更が名指した列だけを書く。名指さない列は保存済みの値を保つ。`SetNull` は NULL、`Delete` は関係列では拒否、`Unchanged` は書かない。
+- 宣言した Relation の子行は、親側の関係キー列を親のキー値から埋める。アプリケーションが外部キー列を繰り返さない。
+- 一つの保存単位は一つのDBトランザクションで適用し、途中の失敗は全ての行をロールバックする。**二つのDBインスタンスにまたがる原子性は主張しない。**
+- 制約はDBが執行する。一意違反は業務拒否 `RECORD_EXISTS`、更新・削除が0行なら `RECORD_MISSING`、それ以外のDB拒否は技術障害として扱う。
+
+実DBでの検収は `internal/saveunit/postgres_pg_test.go`（`TEI_SAVEUNIT_PG_DSN`）が行う。DSN未設定ならSKIPし、SKIPを成功とみなさない。
+
 ### DBアダプタの実装指針
 
 実際のDBアダプタ（PostgreSQL, SQLite等）は以下の責務を持つ:

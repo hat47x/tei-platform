@@ -115,7 +115,7 @@ enabled(order.submit) = not exists approval.pending
 
 ## 7. 既存Decision Indexも特殊画面なしに構造と資格を別々に投影する
 
-現main `b1c019fec4f05ca65e3d7491608cb849ce523d29`の`tools/reference-shared-acceptance/decision.go`（blob `9c203ea6f43781e68e63e03704900a2363aae99f`）は`DecisionIndex{schema,modelRevision,records[]}`を返し、各Recordに**別々の**`status`（current/superseded）、`sourceEdits`、`evidenceStatus`、`reviewBindingStatus`、`decisionActorStatus`、`decisionAuthorityStatus`、`decisionWitnessStatus`、`witnessDiagnostics`等が存在する。既存[PR #2311](https://github.com/hat47x/tei-platform/pull/2311)の`decisionWitnessStatus=verified`は、Decision署名のexactな検証条件であって、Ownerの業務意味受理・Current Source適用・実Target実行資格ではない。
+現main `b1c019fec4f05ca65e3d7491608cb849ce523d29`の`tools/sharedacceptance/decision.go`（blob `9c203ea6f43781e68e63e03704900a2363aae99f`）は`DecisionIndex{schema,modelRevision,records[]}`を返し、各Recordに**別々の**`status`（current/superseded）、`sourceEdits`、`evidenceStatus`、`reviewBindingStatus`、`decisionActorStatus`、`decisionAuthorityStatus`、`decisionWitnessStatus`、`witnessDiagnostics`等が存在する。既存[PR #2311](https://github.com/hat47x/tei-platform/pull/2311)の`decisionWitnessStatus=verified`は、Decision署名のexactな検証条件であって、Ownerの業務意味受理・Current Source適用・実Target実行資格ではない。
 
 一方、現`reference/tei-studio-workbench/presentation.ts`（blob `518ba999383fa11fe7c5162a18b425c162e22a8e`）の`readCatalog`/`readInspection`はread-only CatalogとモデルのCanonical JSON投影であり、DecisionIndexを読み込む既成のStudio経路ではない（`main.ts` blob `11815ab583dbcf6bb28baab83d7854389c1043be`）。したがって**実Studioに署名Decisionの資格がすでに表示されているとは扱わない**。
 

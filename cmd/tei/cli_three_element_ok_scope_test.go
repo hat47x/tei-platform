@@ -45,6 +45,11 @@ func emittedOKScopes(t *testing.T) map[string]string {
 	run("crud-snapshot", "crud-snapshot", "-model", selfModelPath)
 	run("cross-reference", "cross-reference", "-model", selfModelPath)
 	run("diff", "diff", "-before", selfModelPath, "-after", selfModelPath)
+	run("merge", "merge", "-base", selfModelPath, "-ours", selfModelPath, "-theirs", selfModelPath)
+	run("review-aggregate", "review-aggregate", "-merge", mergeResponsePath(t))
+	run("review-resolve", "review-resolve", "-merge", mergeResponsePath(t),
+		"-ours", selfModelPath, "-theirs", selfModelPath)
+	run("claims", "claims", "-scope", claimScopePath(t))
 
 	// crud-cell needs the fingerprint and a cell from the snapshot.
 	projection := runThreeElementJSON(t, "crud-snapshot")
@@ -114,7 +119,7 @@ func TestPublishedOKScopeListIsDuplicateFree(t *testing.T) {
 		}
 		seen[scope] = true
 	}
-	if len(threeelement.OKScopes()) != 4 {
-		t.Fatalf("the published okScope list has %d values; the four documented values are structural-diagnostics-only, projection-produced-only, model-snapshot-cell-inspected-only and comparison-produced-only", len(threeelement.OKScopes()))
+	if len(threeelement.OKScopes()) != 6 {
+		t.Fatalf("the published okScope list has %d values; the six documented values are structural-diagnostics-only, projection-produced-only, model-snapshot-cell-inspected-only, comparison-produced-only, merge-proposed-only and review-resolved-only", len(threeelement.OKScopes()))
 	}
 }

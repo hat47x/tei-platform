@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"tei/internal/operations"
@@ -20,14 +19,7 @@ import (
 // Markdown Rule is readable, but it is not a published Function Entry.
 // Neither CLI inspection nor Source Index publication is an execution grant.
 func TestProductInspectCLISelectedMarkdownRuleIsNotCapability(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build actual product CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 
 	root := filepath.Join("..", "..", "internal", "workspace", "testdata", "tei-md-rule")
 	const ruleID = "sales.order_line.quantity_positive"

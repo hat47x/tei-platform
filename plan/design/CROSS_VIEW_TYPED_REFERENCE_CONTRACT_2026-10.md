@@ -323,7 +323,7 @@ PR #1139がmainへ統合された後、現行`modelref.Impact`を再点検した
 
 共通参照機構を受理機構とは別に設計しているため、型付き参照の試験だけでは「提案→検証→受理→Source更新→再読み込み」の間にIDと出典が保持される保証にならない。逆に、Shared Acceptanceの既存テストだけでは `modelref.Key{Scope,Subject}` とSource Indexとの同時整合が検証されていなかった。
 
-`tools/reference-shared-acceptance/modelref_identity_lineage_test.go`を追加した。既存の `scratchWorkspaceBeforeSecondApplication`、`unitPriceCandidate`、`takeSnapshot`、`acceptViaCLI`、`decisionsOf`を利用し、受理経路を複製しない。
+`tools/sharedacceptance/modelref_identity_lineage_test.go`を追加した。既存の `scratchWorkspaceBeforeSecondApplication`、`unitPriceCandidate`、`takeSnapshot`、`acceptViaCLI`、`decisionsOf`を利用し、受理経路を複製しない。
 
 検証シナリオは次のとおり。
 
@@ -342,7 +342,7 @@ PR #1139がmainへ統合された後、現行`modelref.Impact`を再点検した
 
 旧資産取り込みとTEI受理後の識別子追跡を、独立した二つの検証だけで済ませると、どちらのSourceから得た根拠で、どのReviewを経て、どの意味IDが受理されたかが失われる。
 
-`tools/reference-shared-acceptance/modelref_rmt_lineage_test.go`に、既存の`reference-xead-source-adapter`を**実際に起動して生成するSource Token**を使い、受理前からDecision Indexまでを追う試験を追加した。
+`tools/sharedacceptance/modelref_rmt_lineage_test.go`に、既存の`reference-xead-source-adapter`を**実際に起動して生成するSource Token**を使い、受理前からDecision Indexまでを追う試験を追加した。
 
 1. 一時複製したReference Workspaceの既存型付きID（Data）とSource Index定義を読み、受理前には追加Validationが存在しないことを確認する。
 2. 独立した合成X-TEA XMLを実Source Adapterで読み、Artifact digest、mapping契約の指紋、元Source要素に結び付くTokenを得る。手書きの注記を根拠の代わりにしない。
@@ -389,7 +389,7 @@ PR #1139がmainへ統合された後、現行`modelref.Impact`を再点検した
 
 #1301の統合試験では、出典Token・Review・Decision・新しい型付き定義を同じ試験で個別に確認した。しかし、**保存後のDecision Indexから読み直した記録**と現在のSource revision・Source Indexを突き合わせる、再利用可能な一つの検証口はまだなかった。記録上のDecisionを単独で信用すると、後日のSource変更や受理対象のすり替えを見落とす。
 
-`tools/reference-shared-acceptance/modelref_rmt_lineage.go`に、読み取り専用の`traceRMTIdentityAcrossAcceptance`を加える。X-TEAの元要素の意味を推論するものではなく、既存の公開されている各判定を厳密に結合する試験用・参照用の監査関数である。
+`tools/sharedacceptance/modelref_rmt_lineage.go`に、読み取り専用の`traceRMTIdentityAcrossAcceptance`を加える。X-TEAの元要素の意味を推論するものではなく、既存の公開されている各判定を厳密に結合する試験用・参照用の監査関数である。
 
 - **出典**：`rmtlink.Verify`が元資料の指紋、Source Token、候補・Review指紋と変更対象を結んでいることを確認する。意味相関の状態は常に`proposed`・`unresolved`。
 - **決定**：Workspace内のDecision記録を現在のソースに照合する既存`loadDecisionRecords`を用い、一意なCandidate/Reviewの組が`accepted`であること、保存した出典根拠が一致すること、記録のSource書込みがなお`intact`であることを確認する。`Origin.Kind=ai`は提案の発信元にすぎず、決定主体の資格とはみなさない。
@@ -402,3 +402,45 @@ PR #1139がmainへ統合された後、現行`modelref.Impact`を再点検した
 この監査は受理・正本編集を行わず、既存のSource AdapterやShared Acceptanceを迂回する第二の処理経路を導入しない。利用可能な旧資産は合成XMLであり、顧客の実データは入力していない。Scope文字列自体の権限と意味同値性は、別の証明段階が必要である。
 
 検証結果は、この変更を含むPull Requestの正確なheadに対するGitHub Actionsを確認した上で追記する。
+
+## R14 — 影響候補に経路（推移閉包の証人）を付ける（2026-12-02）
+
+R7〜R8 は「影響の空」と「未解決」を区別し、両Snapshotで新たなConsumerを回収するところまでを定めた。しかし `Affected` が運ぶのは `Changed`・`Consumer`・`Reason` の三つだけで、**その Consumer が Changed から何本の参照をたどって到達したのかを答えられなかった**。直接の読み手と、五段先の利用者が同じ一票で並ぶため、レビューする人は経路を自分で引き直すか、距離を推測するしかなかった。
+
+### 何を足したか
+
+`modelref.Affected` に `Path`（Changed から Consumer までの主体の列）と `Hops`（その列が含む参照の本数）を足した。`Impact` は逆向き参照の**幅優先探索**であり、各主体を最初に到達した辺を覚えておき、到達した Consumer ごとにその辺を Changed まで逆向きにたどって経路を組み立てる。
+
+| 欄 | 内容 |
+| --- | --- |
+| `Path` | `[Changed, …, Consumer]`。両端を含む。長さは `Hops+1` |
+| `Hops` | `Path` が含む参照の本数。直接の読み手は 1 |
+
+### なぜ幅優先か
+
+グラフ理論では、幅優先探索が**最短経路木**（shortest-path tree）を張ることはよく知られている。ある主体を最初に到達した辺は、必ず最短の経路の最後の辺であり、二度目以降の到達はより短い経路を作れない。したがって「最初に到達した辺だけを覚える」だけで、各 Consumer に**最短経路の一つ**を証人として与えられる。深さ優先では最初の到達が最短とは限らないため、この性質は使えない。
+
+同じ Consumer に複数の最短経路がある場合、結果は**辺の宣言順に依存してはならない**。そのため、各主体の逆向き辺を `keyLess` で安定に整列してから探索する。`TestImpactPathsDoNotDependOnEdgeDeclarationOrder` がこれを固定する。
+
+### 巡回（サイクル）
+
+参照グラフは一般には非巡回ではない。`AcyclicGroup` を宣言した関係だけが循環を禁じられ（`Validate` が `cycle` を出す）、それ以外の関係は循環し得る。幅優先探索は「到達済みの主体は再訪しない」ため、**循環があっても停止する**。`TestImpactPathEndsInACycle` が、循環を含むグラフで各 Consumer がちょうど一度だけ現れることを固定する。同時に、変更対象自身は自分自身の Consumer として報告されない（すでに訪問済みとして始める）。
+
+**経路は参照の実在に支えられている。** `TestImpactPathIsBackedByEdges` が、返された `Path` の隣接する主体の組がすべて実際の辺（逆向き）として存在することを確かめる。これは「証人」という主張そのものを検査する試験であり、経路を計算せずに作る実装を拒否する。
+
+### 等価性の扱い
+
+`Affected` が slice を持つため**比較可能ではなくなった**。`ReviewImpactDiff` の重複除去は `Affected` を map のキーにしていたので、長さ前置きの**単射な符号化**（`affectedKey`）へ置き換えた。ここで区切り文字で連結すると、`Kind="data", ID="x\0y"` と `Kind="data\0x", ID="y"` が同じ表現になる——R9・`TestTypedKeyDiffAndImpactOrderingWithEmbeddedSeparator` がまさに守っている性質である。長さ前置きは単射であり、この衝突を起こさない。**この誤りは実際に一度混入し、既存の試験が検出した。** 経緯は `affectedKey` のコメントに残した。
+
+### 変えていないもの
+
+- `Impact`・`ReviewImpact`・`ReviewImpactDiff` の**関数シグネチャ**は変えていない。`Affected` への欄の追加だけで、既存の呼び出し側はそのまま動く。
+- 候補の**集合**（誰が影響を受けるか）は変えていない。経路は候補に付く証人であって、候補を増減させない。既存の `modelref` 試験はすべて無改変で PASS する。
+- `Path`・`Hops` は `omitempty` である。経路を持たない既存の JSON 記録は、読み書きのどちらでも従来どおりに扱える。
+
+### 確かめていないこと
+
+- この変更は**実Workspaceで動かしていない**。`internal/modelref` の合成試験だけであり、状態の言葉では「試験だけ」にあたる。実Referenceからの投影・実CLIでの表示は別の試験が担う。
+- **経路は「最短の一つ」であって唯一の経路ではない。** 同じ Consumer に複数の最短経路がある場合、どれが返るかは辺の `keyLess` 順で決まる。すべての経路を列挙しない。
+- **経路の各辺がどの規則で選ばれたかは運んでいない。** `CompiledEdge` のような関係名・契約IDは `Path` に含まれない。レビューで「なぜこの辺が経路に入ったか」を問うには、Graph 側の辺を引き直す必要がある。必要になった時点で、`Path` を辺の列へ広げる判断をする。
+- 経路の長さは**参照の本数**であり、実行時の呼出し回数・コスト・遅延ではない。`Hops` を性能の指標として読まない。

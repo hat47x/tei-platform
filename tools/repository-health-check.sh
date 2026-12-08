@@ -8,7 +8,7 @@ set -uo pipefail
 # 一律の統合条件とはしない（AGENTS.mdとCONTRIBUTING.mdを参照）。
 #
 # Usage:
-#   tools/repository-health-check.sh          # gofmt, go vet, go test, nested modules, workspace validate
+#   tools/repository-health-check.sh          # gofmt, go build, go vet, go test, nested modules, workspace validate
 #   tools/repository-health-check.sh --fast   # skip go test, including in nested modules
 #   tools/repository-health-check.sh --fix    # gofmt -w on drifted files first, then check
 #   (--fast and --fix can be combined)
@@ -70,6 +70,16 @@ run_step() {
 
 gofmt_clean() {
   local drift
+  # Say which gofmt this is. gofmt is a STANDALONE binary with no --version flag,
+  # so GOTOOLCHAIN does not change it; a local run and a CI run can therefore
+  # differ for the same commit with no visible clue. Only the resolved path is
+  # reported: `go env GOROOT` names the *go* installation, which can be a
+  # different one than the gofmt found on PATH (measured with a 1.26.11 gofmt
+  # symlinked ahead of a 1.27 go), so printing GOROOT would misidentify the
+  # formatter this check actually used. The toolchain directory in the path
+  # carries the version, which is what main #7150 needed.
+  printf 'gofmt: %s\n' \
+    "$(command -v gofmt 2>/dev/null || echo not-found)" >&2
   drift="$(gofmt -l . 2>&1)"
   if [[ -n "$drift" ]]; then
     printf 'gofmt drift in:\n%s\n' "$drift" >&2
@@ -98,6 +108,13 @@ if [[ "$fix" == true ]]; then
 fi
 
 run_step "gofmt -l . is empty" gofmt_clean
+# go build is not implied by go vet or go test: a non-test file that names a
+# symbol defined only in a _test.go file passes both (vet type-checks with the
+# test files included, and test also compiles them) while `go build` alone
+# fails. Measured in a scratch module: build exits 1 with "undefined: helper",
+# vet and test exit 0. main went red this way once, and the only job that caught
+# it was govulncheck, which loads packages the way go build does.
+run_step "go build ./..." go build ./...
 run_step "go vet ./..." go vet ./...
 if [[ "$fast" == false ]]; then
   run_step "go test -count=1 -timeout 60m ./..." go test -count=1 -timeout 60m ./...

@@ -36,6 +36,34 @@ type cliSubcommandRecord struct {
 // The order is the dispatch order in runThreeElementCommand.
 var threeElementSubcommands = []cliSubcommandRecord{
 	{
+		Name:          "dev-check",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"rows", "rows-file", "gate"},
+		Output:        "tei.cli.three-element.dev-check/v0",
+	},
+	{
+		Name:          "check-rows",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"rows", "rows-file"},
+		Output:        "tei.cli.three-element.check-rows/v0",
+	},
+	{
+		Name:          "test-data",
+		RequiredFlags: []string{"model"},
+		OptionalFlags: []string{"rows"},
+		Output:        "tei.cli.three-element.test-data/v0",
+	},
+	{
+		Name:          "diagnose-progress",
+		RequiredFlags: []string{"before", "after"},
+		Output:        "tei.cli.three-element.diagnose-progress/v0",
+	},
+	{
+		Name:          "diagnose",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.diagnose/v0",
+	},
+	{
 		Name:          "validate",
 		RequiredFlags: []string{"model"},
 		Output:        "tei.cli.three-element.validate/v0",
@@ -51,6 +79,11 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Output:        "tei.cli.three-element.crud-snapshot/v0",
 	},
 	{
+		Name:          "crud-gaps",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.crud-gaps/v0",
+	},
+	{
 		Name:          "crud-cell",
 		RequiredFlags: []string{"model", "expected-fingerprint", "function", "data"},
 		Output:        "tei.cli.three-element.crud-cell/v0",
@@ -64,6 +97,56 @@ var threeElementSubcommands = []cliSubcommandRecord{
 		Name:          "diff",
 		RequiredFlags: []string{"before", "after"},
 		Output:        "tei.cli.three-element.diff/v0",
+	},
+	{
+		Name:          "obligation-regression",
+		RequiredFlags: []string{"before", "after"},
+		OptionalFlags: []string{"gate"},
+		Output:        "tei.cli.three-element.obligation-regression/v0",
+	},
+	{
+		Name:          "obligations",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.obligations/v0",
+	},
+	{
+		Name:          "impact",
+		RequiredFlags: []string{"model", "subject-id", "subject-kind"},
+		Output:        "tei.cli.three-element.impact/v0",
+	},
+	{
+		Name:          "merge",
+		RequiredFlags: []string{"base", "ours", "theirs"},
+		OptionalFlags: []string{"expected-base-fingerprint"},
+		Output:        "tei.cli.three-element.merge/v0",
+	},
+	{
+		Name:          "merge-currentness",
+		RequiredFlags: []string{"proposal", "base", "ours", "theirs"},
+		Output:        "tei.cli.three-element.merge-currentness/v0",
+	},
+	{
+		Name:          "review-aggregate",
+		RequiredFlags: []string{"merge"},
+		OptionalFlags: []string{"review"},
+		Output:        "tei.cli.three-element.review-aggregate/v0",
+	},
+	{
+		Name:          "review-resolve",
+		RequiredFlags: []string{"merge", "ours", "theirs"},
+		OptionalFlags: []string{"review"},
+		Output:        "tei.cli.three-element.review-resolve/v0",
+	},
+	{
+		Name:          "history",
+		RequiredFlags: []string{"model"},
+		Output:        "tei.cli.three-element.history/v0",
+	},
+	{
+		Name:          "claims",
+		RequiredFlags: []string{"scope"},
+		OptionalFlags: []string{"merge"},
+		Output:        "tei.cli.three-element.claims/v0",
 	},
 	{
 		Name:                    "rea-intake",

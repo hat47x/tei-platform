@@ -10,6 +10,7 @@ package inputrecord
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"tei/internal/codegen/record"
@@ -24,6 +25,8 @@ type Options struct {
 	Root string
 	// Rule is the Canonical ID of the design element the generation lowered.
 	Rule string
+	// Rules names all lowered elements for a draft.2 generation.
+	Rules []string
 	// Generator pins the generator Source. Required.
 	Generator record.GeneratorPin
 	// Target names where the output is written. Required.
@@ -46,76 +49,148 @@ type Options struct {
 }
 
 // FromLoad builds the input record of a generation from loaded, the same
-// Workspace Load the caller lowered. It indexes that Load, resolves the one
-// Source definition of opts.Rule, checks that the indexed byte range really
-// spells the rule ID in the bytes it reads, and records the manifest identity,
-// the managed Source revision and the artifact digest of that same Load.
+// Workspace Load the caller lowered. It indexes that Load once and resolves
+// each rule to its single Source definition. It checks the indexed byte ranges
+// against the same loaded bytes before recording the manifest identity,
+// managed Source revision and declaring artifact digests.
 //
-// It does not re-load the Workspace. A caller that edits the Sources between
-// this call and Emit gets a record that no longer describes what was lowered,
-// which is why the intended order is Load -> FromLoad -> Emit -> ManifestFor.
+// It does not re-load the Workspace. The caller must lower and record the
+// same loaded snapshot.
 func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error) {
+	input, _, err := FromLoadWithObservation(loaded, opts)
+	return input, err
+}
+
+// FromLoadWithObservation returns the input record and the same observation
+// used to build it, for publishers that also retain its Source inventory.
+func FromLoadWithObservation(loaded workspace.Result, opts Options) (record.InputRecord, WorkspaceObservation, error) {
 	kind := opts.Kind
 	if kind == "" {
 		kind = "semantic-validation"
 	}
 	if kind != "semantic-validation" {
-		return record.InputRecord{}, fmt.Errorf("input record does not know how to observe design kind %q", kind)
+		return record.InputRecord{}, WorkspaceObservation{}, fmt.Errorf("input record does not know how to observe design kind %q", kind)
 	}
-	if strings.TrimSpace(opts.Root) == "" {
-		return record.InputRecord{}, fmt.Errorf("input record needs the Workspace root the Load was made from")
+	ids := opts.Rules
+	if ids == nil {
+		if strings.TrimSpace(opts.Rule) == "" {
+			return record.InputRecord{}, WorkspaceObservation{}, fmt.Errorf("input record needs the rule Canonical ID that was lowered")
+		}
+		ids = []string{opts.Rule}
+	} else if opts.Rule != "" || len(ids) == 0 {
+		return record.InputRecord{}, WorkspaceObservation{}, fmt.Errorf("input record needs either a singular rule or a nonempty rules list")
 	}
-	if strings.TrimSpace(opts.Rule) == "" {
-		return record.InputRecord{}, fmt.Errorf("input record needs the rule Canonical ID that was lowered")
-	}
-	if len(loaded.Imports) != 0 {
-		// An imported Workspace contributes semantics whose bytes are not
-		// part of this Load, so the record could not name them. Refuse
-		// instead of recording a partial observation as if it were whole.
-		return record.InputRecord{}, fmt.Errorf("input record cannot observe a Workspace with imports; its provider bytes are not part of this Load")
-	}
-	index, read, err := workspace.IndexedLoadedSnapshot(opts.Root, loaded)
+	observation, err := ObserveRules(loaded, opts.Root, ids)
 	if err != nil {
-		return record.InputRecord{}, fmt.Errorf("index the generation's own Load: %w", err)
+		return record.InputRecord{}, WorkspaceObservation{}, err
 	}
-	subject := sourceindex.Subject{Kind: "semantic-validation", ID: opts.Rule}
-	refs := index.ReferencesFor(subject)
-	if len(refs) != 1 {
-		return record.InputRecord{}, fmt.Errorf("input record needs exactly one Source definition for %s, found %d", opts.Rule, len(refs))
-	}
-	ref := refs[0]
-	if ref.Role != sourceindex.RoleDefinition {
-		return record.InputRecord{}, fmt.Errorf("input record found a %s reference for %s, want a definition", ref.Role, opts.Rule)
-	}
-	artifact, err := read(ref.ArtifactPath)
-	if err != nil {
-		return record.InputRecord{}, fmt.Errorf("read the artifact of %s: %w", opts.Rule, err)
-	}
-	start, end := ref.Range.Start.Offset, ref.Range.End.Offset
-	if start < 0 || end > len(artifact) || start >= end || string(artifact[start:end]) != opts.Rule {
-		return record.InputRecord{}, fmt.Errorf("indexed range of %s does not spell the rule ID in %s", opts.Rule, ref.ArtifactPath)
-	}
-	manifest := loaded.ManifestIdentity()
-	revision := sourceindex.ModelRevision(index)
-	return record.NewInputRecord(record.InputRecord{
+	input := record.InputRecord{
 		Schema:         record.InputRecordSchema,
 		Generator:      opts.Generator,
 		Lock:           opts.Lock,
-		Workspace:      record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
-		SourceRevision: revision,
-		Rule: record.SourcePin{
-			Subject:      record.SubjectPin{Kind: string(ref.Subject.Kind), ID: ref.Subject.ID},
-			ArtifactPath: ref.ArtifactPath,
-			Range: record.SourceRange{
-				Start: record.SourcePosition{Offset: ref.Range.Start.Offset, Line: ref.Range.Start.Line, Column: ref.Range.Start.Column},
-				End:   record.SourcePosition{Offset: ref.Range.End.Offset, Line: ref.Range.End.Line, Column: ref.Range.End.Column},
-			},
-			Role:   string(ref.Role),
-			Digest: record.Fingerprint(artifact),
-		},
+		Workspace:      observation.Workspace,
+		SourceRevision: observation.SourceRevision,
 		Target:         opts.Target,
 		Commit:         opts.Commit,
 		Changes:        opts.Changes,
 		ExternalInputs: opts.ExternalInputs,
+	}
+	if opts.Rules == nil {
+		input.Rule = observation.Rules[0]
+	} else {
+		input.Schema = record.InputRecordSchemaV2
+		input.Rules = observation.Rules
+	}
+	validated, err := record.NewInputRecord(input)
+	if err != nil {
+		return record.InputRecord{}, WorkspaceObservation{}, err
+	}
+	return validated, observation, nil
+}
+
+// WorkspaceObservation pins the declaring source of each lowered validation
+// and the managed source revision in the generation's Workspace load.
+type WorkspaceObservation struct {
+	Workspace      record.WorkspacePin `json:"workspace"`
+	SourceRevision string              `json:"sourceRevision"`
+	// SourceArtifacts lists the members of SourceRevision in path order.
+	SourceArtifacts []sourceindex.Artifact `json:"sourceArtifacts"`
+	Rules           []record.SourcePin     `json:"rules"`
+}
+
+// ObserveRules reads pins in canonical rule order from the same loaded
+// snapshot used for lowering. The observation does not include the generator
+// or toolchain identity.
+func ObserveRules(loaded workspace.Result, root string, ids []string) (WorkspaceObservation, error) {
+	if strings.TrimSpace(root) == "" {
+		return WorkspaceObservation{}, fmt.Errorf("input record needs the Workspace root the Load was made from")
+	}
+	if len(ids) == 0 {
+		return WorkspaceObservation{}, fmt.Errorf("input record needs at least one lowered rule")
+	}
+	if len(loaded.Imports) != 0 {
+		return WorkspaceObservation{}, fmt.Errorf("input record cannot observe a Workspace with imports; its provider bytes are not part of this Load")
+	}
+	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
+	if err != nil {
+		return WorkspaceObservation{}, fmt.Errorf("index the generation's own Load: %w", err)
+	}
+	manifest := loaded.ManifestIdentity()
+	observation := WorkspaceObservation{
+		Workspace:       record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
+		SourceRevision:  sourceindex.ModelRevision(index),
+		SourceArtifacts: index.Artifacts,
+		Rules:           make([]record.SourcePin, 0, len(ids)),
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, repeated := seen[id]; repeated {
+			return WorkspaceObservation{}, fmt.Errorf("input record contains duplicate rule %s", id)
+		}
+		seen[id] = struct{}{}
+		pin, err := pinRule(loaded, index, id)
+		if err != nil {
+			return WorkspaceObservation{}, err
+		}
+		observation.Rules = append(observation.Rules, pin)
+	}
+	sort.Slice(observation.Rules, func(i, j int) bool {
+		return observation.Rules[i].Subject.ID < observation.Rules[j].Subject.ID
 	})
+	return observation, nil
+}
+
+func pinRule(loaded workspace.Result, index sourceindex.Index, id string) (record.SourcePin, error) {
+	subject := sourceindex.Subject{Kind: "semantic-validation", ID: id}
+	refs := index.ReferencesFor(subject)
+	if len(refs) != 1 {
+		return record.SourcePin{}, fmt.Errorf("input record needs exactly one Source definition for %s, found %d", id, len(refs))
+	}
+	ref := refs[0]
+	if ref.Role != sourceindex.RoleDefinition {
+		return record.SourcePin{}, fmt.Errorf("input record found a %s reference for %s, want a definition", ref.Role, id)
+	}
+	// Read only the artifact that declares the Rule, from the same Load. A
+	// real Workspace manages files no domain loader parses (README next to a
+	// database, for instance), and those are not what this record is about;
+	// requiring every artifact to be parsed would refuse a Workspace for a
+	// file the generation never read.
+	artifact, err := workspace.ReadSourceFromLoad(loaded, ref.ArtifactPath)
+	if err != nil {
+		return record.SourcePin{}, fmt.Errorf("read the artifact of %s from the generation's Load: %w", id, err)
+	}
+	start, end := ref.Range.Start.Offset, ref.Range.End.Offset
+	if start < 0 || end > len(artifact) || start >= end || string(artifact[start:end]) != id {
+		return record.SourcePin{}, fmt.Errorf("indexed range of %s does not spell the rule ID in %s", id, ref.ArtifactPath)
+	}
+	return record.SourcePin{
+		Subject:      record.SubjectPin{Kind: string(ref.Subject.Kind), ID: ref.Subject.ID},
+		ArtifactPath: ref.ArtifactPath,
+		Range: record.SourceRange{
+			Start: record.SourcePosition{Offset: ref.Range.Start.Offset, Line: ref.Range.Start.Line, Column: ref.Range.Start.Column},
+			End:   record.SourcePosition{Offset: ref.Range.End.Offset, Line: ref.Range.End.Line, Column: ref.Range.End.Column},
+		},
+		Role:   string(ref.Role),
+		Digest: record.Fingerprint(artifact),
+	}, nil
 }

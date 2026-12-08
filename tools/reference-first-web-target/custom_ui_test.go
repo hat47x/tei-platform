@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,6 +155,85 @@ func TestCustomSubmitUIUsesSameCommandScenarioRunnerAsJSONEndpoint(t *testing.T)
 	if !strings.Contains(externalBody, "処理の実行結果と、その後に読み取った状態は別の証拠です。") ||
 		strings.Contains(externalBody, "これは参照用の合成状態を読み取った結果です。") {
 		t.Fatal("external observation was confused with a synthetic observation")
+	}
+}
+
+// A large read must not be repeated in the page as a pretty-printed diagnostic
+// copy. Measured at 290a2a7 on the real-PostgreSQL read: 20,000 detail rows made
+// a 40,276,199-byte page of which 26,132,949 bytes (65%) were that block. The
+// page keeps its rows and answers; only the duplicated bytes are bounded, and a
+// bound that was hit has to say so rather than leave a partial view looking
+// complete.
+func TestCustomSubmitDiagnosticJSONIsBoundedAndStatesOmission(t *testing.T) {
+	if customSubmitDiagnosticJSONLimit <= 0 {
+		t.Fatal("the diagnostic JSON bound must be a positive size")
+	}
+
+	small := commandScenarioResult{
+		ScenarioID:    "order-entry.submit-order-web-slice",
+		ApplicationID: "order_entry",
+		Stage:         "completed",
+	}
+	body, omission, err := customSubmitDiagnosticJSON(small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if omission != "" {
+		t.Fatalf("a small result was omitted as if large: %q", omission)
+	}
+	var decoded commandScenarioResult
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatalf("the diagnostic copy is not the result's own JSON: %v", err)
+	}
+	if decoded.ScenarioID != small.ScenarioID || decoded.Stage != small.Stage {
+		t.Fatalf("the diagnostic copy changed the result: %+v", decoded)
+	}
+	// The indented copy exists so a person can read it; keep it indented.
+	if !strings.Contains(body, "\n  \"") {
+		t.Fatalf("the diagnostic copy lost its indentation: %q", body)
+	}
+
+	// One large payload stands in for the tens of thousands of order lines a
+	// real read returns. It must be measured, not repeated.
+	large := commandScenarioResult{
+		ScenarioID:    "order-entry.submit-order-web-slice",
+		ApplicationID: "order_entry",
+		Stage:         "completed",
+		Observation: &observationProjection{
+			ReadIdentity: "synthetic.order_state.read",
+			Nature:       "synthetic",
+			Result:       strings.Repeat("x", 2*customSubmitDiagnosticJSONLimit),
+		},
+	}
+	body, omission, err = customSubmitDiagnosticJSON(large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "" {
+		t.Fatalf("an oversized result was still repeated in the page")
+	}
+	if !strings.Contains(omission, "were not repeated in this page") ||
+		!strings.Contains(omission, strconv.Itoa(customSubmitDiagnosticJSONLimit)) {
+		t.Fatalf("an omitted diagnostic block did not state its size and bound: %q", omission)
+	}
+
+	// The page, not just the helper, has to show that omission.
+	custom, _, err := referenceScenarioTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &webTargetServer{customSubmit: custom}
+	response := httptest.NewRecorder()
+	server.renderCustomSubmit(response, http.StatusOK, customSubmitPageData{
+		ResultJSONOmitted: omission,
+	})
+	page := response.Body.String()
+	if !strings.Contains(page, `id="diagnostic-result-omitted"`) ||
+		!strings.Contains(page, "were not repeated in this page") {
+		t.Fatalf("the page hid a diagnostic block that was not shown: %q", page)
+	}
+	if strings.Contains(page, "<summary>Diagnostic raw Scenario result</summary>") {
+		t.Fatal("the page rendered an empty diagnostic block as if it were complete")
 	}
 }
 

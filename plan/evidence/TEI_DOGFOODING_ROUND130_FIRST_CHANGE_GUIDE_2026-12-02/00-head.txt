@@ -1,0 +1,8 @@
+HEAD=
+DATE=2026-12-02T20:48:07+09:00
+CLI sha256=04f833db36e95638ae7439dfa16a8211caff5248632f3308ac98eabf7d21148a
+go=go version go1.27.3 linux/amd64
+uname=Linux 6.18.58.1-microsoft-standard-WSL2 x86_64
+psql (PostgreSQL) 14.24 (Ubuntu 14.24-0ubuntu0.22.04.1)
+tables_before=0
+EVID_FILES=7

@@ -14,7 +14,9 @@ import (
 
 	"tei/internal/codegen/goemit"
 	"tei/internal/codegen/goemit/goemittest"
+	"tei/internal/codegen/withinexpectations"
 	"tei/internal/core"
+	"tei/internal/execution"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
 	"tei/internal/validation"
@@ -78,36 +80,36 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 		}
 		return validationeval.NumberReading{State: validationeval.ValuePresent, Value: number}
 	}
-	null := validationeval.NumberReading{State: validationeval.ValueNull}
-	unread := validationeval.NumberReading{State: validationeval.ValueNotFetched}
-
-	cases := []struct {
+	type acceptanceCase struct {
 		name          string
 		value         string
+		valueAttempt  string
 		high          validationeval.NumberReading
 		highAttempt   string
 		rule          core.CanonicalID
 		result        validationeval.Result
 		undecided     validationeval.UndecidedReason
 		errorContains string
-	}{
-		{name: "inclusive low", value: "0", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultSatisfied},
-		{name: "inclusive high", value: "2.5", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultSatisfied},
-		{name: "just above high", value: "2.5000000000000000001", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultNotSatisfied},
-		{name: "below low", value: "-1", high: present("2.5"), highAttempt: "a", rule: mappedID, result: validationeval.ResultNotSatisfied},
-		{name: "mapped null includes zero", value: "0", high: null, highAttempt: "a", rule: mappedID, result: validationeval.ResultSatisfied},
-		{name: "mapped null excludes positive", value: "0.1", high: null, highAttempt: "a", rule: mappedID, result: validationeval.ResultNotSatisfied},
-		{name: "null without a rule mapping", value: "0", high: null, highAttempt: "a", rule: strictID, undecided: validationeval.UndecidedValueNull},
-		{name: "unread cannot use the mapping", value: "0", high: unread, highAttempt: "a", rule: mappedID, undecided: validationeval.UndecidedValueNotFetched},
-		{name: "reversed bounds", value: "0", high: present("-1"), highAttempt: "a", rule: mappedID, errorContains: "the range specification is wrong"},
-		{name: "read attempt unavailable", value: "0", high: present("2.5"), rule: mappedID, undecided: validationeval.UndecidedReadAttemptUnknown},
-		{name: "mixed read attempts", value: "0", high: present("2.5"), highAttempt: "b", rule: mappedID, errorContains: "cannot mix read attempts"},
+	}
+	authored := withinexpectations.Cases()
+	cases := make([]acceptanceCase, 0, len(authored))
+	for _, tc := range authored {
+		high := validationeval.NumberReading{State: validationeval.ValueState(tc.HighState)}
+		if high.State == validationeval.ValuePresent {
+			high = present(tc.HighText)
+		}
+		cases = append(cases, acceptanceCase{
+			name: tc.Name, value: tc.Value, valueAttempt: tc.ValueAttempt,
+			high: high, highAttempt: tc.HighAttempt, rule: core.MustCanonicalID(tc.Rule),
+			result: validationeval.Result(tc.WantResult), undecided: validationeval.UndecidedReason(tc.WantUndecided),
+			errorContains: tc.WantError,
+		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			source := withinSource{
 				readings: map[core.CanonicalID]validationeval.NumberReading{valueID: present(tc.value), highID: tc.high},
-				attempts: map[core.CanonicalID]string{valueID: "a", highID: tc.highAttempt},
+				attempts: map[core.CanonicalID]string{valueID: tc.valueAttempt, highID: tc.highAttempt},
 			}
 			got, err := validationeval.Decide(rules[tc.rule], source, operators)
 			if tc.errorContains != "" {
@@ -172,7 +174,7 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 				data := withinProcessInput{
 					Rule: string(tc.rule),
 					Attributes: map[string]withinProcessReading{
-						valueID: {State: "present", Number: tc.value, Attempt: "a", AttemptKnown: true},
+						valueID: {State: "present", Number: tc.value, Attempt: tc.valueAttempt, AttemptKnown: tc.valueAttempt != ""},
 						highID:  {State: string(tc.high.State), Number: highText, Attempt: tc.highAttempt, AttemptKnown: tc.highAttempt != ""},
 					},
 				}
@@ -186,6 +188,7 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 					!slices.Equal(got.Reads, []string{valueID, highID}) {
 					t.Fatalf("generated response %+v, want result=%q reason=%q error fragment=%q", got, wantResult, tc.undecided, tc.errorContains)
 				}
+				testWithinGeneratedPreflight(t, tc.name, got)
 			})
 		}
 
@@ -216,6 +219,55 @@ func TestWithinCodegenMatchesAuthoredExpectations(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The four precondition outcomes are specified independently of the generated
+// response. The test-only policy does not select operation preconditions (#5801).
+func testWithinGeneratedPreflight(t *testing.T, name string, generated withinProcessResponse) {
+	t.Helper()
+	const operation core.CanonicalID = "sales.order_line.accept_quantity"
+	expectations := map[string]struct {
+		status execution.StepStatus
+		detail string
+	}{
+		"mapped null includes zero":     {status: execution.StepReady},
+		"mapped null excludes positive": {status: execution.StepBlocked, detail: "not-satisfied"},
+		"null without a rule mapping":   {status: execution.StepBlocked, detail: "undecided: value-null"},
+		"unread cannot use the mapping": {status: execution.StepBlocked, detail: "undecided: value-not-fetched"},
+	}
+	want, ok := expectations[name]
+	if !ok {
+		return
+	}
+	precondition := func(core.CanonicalID) string {
+		switch generated.Result {
+		case "satisfied":
+			return ""
+		case "undecided":
+			return "undecided: " + generated.Reason
+		default:
+			return generated.Result
+		}
+	}
+	got, err := execution.PreflightRun(execution.PreflightRequest{
+		Plan:          semantic.RunPlan{ID: "sales.order_line.accept", Operations: []core.CanonicalID{operation}, Autonomy: "unattended", Resume: "none"},
+		Preconditions: precondition,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRunnable := want.status == execution.StepReady
+	if got.Runnable != wantRunnable || len(got.Steps) != 1 {
+		t.Fatalf("preflight = %+v, want runnable %t and one step", got, wantRunnable)
+	}
+	step := got.Steps[0]
+	wantStopAt := ""
+	if !wantRunnable {
+		wantStopAt = string(operation)
+	}
+	if step.Operation != string(operation) || step.Status != want.status || step.Detail != want.detail || got.StopAt != wantStopAt {
+		t.Fatalf("preflight = %+v, want step status %q detail %q stopAt %q", got, want.status, want.detail, wantStopAt)
+	}
 }
 
 type withinSource struct {

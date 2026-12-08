@@ -14,8 +14,10 @@ import (
 // goemit.Emit returns together with this file.
 //
 // The caller must first select and resolve the Rule and its Attribute type in
-// the product Workspace. This lowering accepts only std.decimal and positive.
-// It is not a Plugin selection, signed artifact, or Owner acceptance.
+// the product Workspace. This lowering accepts a positive rule over any
+// numeric type (std.integer, std.decimal, std.money), which is the set the
+// semantic validator accepts for a rule about a number. It is not a Plugin
+// selection, signed artifact, or Owner acceptance.
 //
 // The work is done by goemit. This function remains until its callers move to
 // goemit.Emit (#5770).

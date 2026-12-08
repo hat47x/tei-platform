@@ -59,8 +59,19 @@ var fixers = map[string]string{
 type Rule struct {
 	Validation    semantic.Validation
 	AttributeType core.CanonicalID
+	// ComparedType is the resolved type of Validation.Compared, for the kinds
+	// that name a second Attribute. It is empty when the kind has none.
+	ComparedType core.CanonicalID
 	// Within supplies the resolved operator and upper-bound type for built-in within.
 	Within *WithinBinding
+	// NonNegative states that this operator rule's selected implementation is
+	// the built-in tei.number.non-negative: the rule accepts zero. The C
+	// target lowers it as its own kind; the Go target resolves it like a
+	// positive rule.
+	NonNegative bool
+	// Presence supplies the resolved operator and built-in presence
+	// implementation of an operator rule that reads whether a value exists.
+	Presence *PresenceBinding
 	// DisplayName is the business name of the rule, when the caller has one.
 	// It appears only in doc comments.
 	DisplayName string
@@ -132,14 +143,33 @@ func (o Output) Err() error {
 	return errors.New(strings.Join(messages, "; "))
 }
 
-const decimalType core.CanonicalID = "std.decimal"
+// The numeric types a rule may read. The semantic validator accepts exactly
+// these for a rule about a number (std.integer, std.decimal, std.money), so a
+// generator that refused one of them would be narrower than the meaning it
+// lowers. The evaluator carries every number as a rational, so the generated
+// decision is the same for all three; what differs is how a value is read,
+// which the caller does with the parser for the declared type.
+const (
+	integerType core.CanonicalID = "std.integer"
+	decimalType core.CanonicalID = "std.decimal"
+	moneyType   core.CanonicalID = "std.money"
+)
+
+// isNumericType reports whether a type is one of the numeric roots.
+func isNumericType(id core.CanonicalID) bool {
+	switch id {
+	case integerType, decimalType, moneyType:
+		return true
+	}
+	return false
+}
 
 // maxFileNameBytes is the longest emitted file name Emit accepts. Common file
 // systems refuse names over 255 bytes; the margin leaves room for a suffix a
 // tool may add, such as an editor's backup or a "_test" variant.
 const maxFileNameBytes = 200
 
-//go:embed internal/stdpart/result.go internal/stdpart/decimal.go internal/stdpart/within_read.go
+//go:embed internal/stdpart/result.go internal/stdpart/decimal.go internal/stdpart/integer.go internal/stdpart/within_read.go internal/stdpart/presence_read.go
 var standardParts embed.FS
 
 // Emit produces the Go package for the given rules. The same input gives the
@@ -170,9 +200,10 @@ func Emit(input Input) Output {
 	}
 
 	type named struct {
-		rule   Rule
-		names  ruleNames
-		within *withinRule
+		rule     Rule
+		names    ruleNames
+		within   *withinRule
+		presence *presenceRule
 	}
 	var accepted []named
 	owner := map[string]core.CanonicalID{}
@@ -180,8 +211,23 @@ func Emit(input Input) Output {
 		v := rule.Validation
 		var names ruleNames
 		var within *withinRule
+		var presence *presenceRule
 		var ok bool
 		switch {
+		case rule.Within != nil && rule.Presence != nil:
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a rule binds either within or presence, not both", v.ID)
+			continue
+		case v.Kind == semantic.ValidationOperator && rule.Presence != nil:
+			resolved, err := resolvePresenceRule(rule)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "%v", err)
+				continue
+			}
+			presence = &resolved
+			names, ok = nameRule(string(v.ID), "", "_presence.go")
+		case rule.Presence != nil:
+			report(CodeInvalidRuleShape, v.ID, "semantic validation %s: a presence binding requires an operator rule", v.ID)
+			continue
 		case v.Kind == semantic.ValidationOperator && rule.Within != nil:
 			resolved, err := resolveWithinRule(rule)
 			if err != nil {
@@ -196,20 +242,26 @@ func Emit(input Input) Output {
 		case v.Kind != semantic.ValidationPositive:
 			report(CodeUnsupportedKind, v.ID, "semantic validation %s: unsupported generated kind %q", v.ID, v.Kind)
 			continue
-		case v.ID == "" || v.Attribute == "" || v.Relation != "":
-			report(CodeInvalidRuleShape, v.ID, "positive validation must have an ID, one Attribute, and no Relation: %+v", v)
+		case !positiveShapeHolds(v):
+			failed, err := positiveShapeFailures(v)
+			if err != nil {
+				report(CodeInvalidRuleShape, v.ID, "positive validation must have an ID, one Attribute, and no Relation; the shape could not be checked: %v: %+v", err, v)
+			} else {
+				report(CodeInvalidRuleShape, v.ID, "positive validation must have an ID, one Attribute, and no Relation (fails %s): %+v", strings.Join(failed, ", "), v)
+			}
 			continue
 		case !commentText(string(v.ID)) || !commentText(string(v.Attribute)) || !commentText(rule.DisplayName):
 			report(CodeInvalidRuleShape, v.ID, "semantic validation %q: the ID, Attribute or display name holds a line break, another control character or invalid UTF-8, so it cannot be written into a Go comment", v.ID)
 			continue
-		case rule.AttributeType != decimalType:
-			report(CodeUnsupportedType, v.ID, "semantic validation %s: unsupported Attribute type %q (requires resolved std.decimal)", v.ID, rule.AttributeType)
+		case !isNumericType(rule.AttributeType):
+			report(CodeUnsupportedType, v.ID, "semantic validation %s: unsupported Attribute type %q (requires a resolved numeric type: std.integer, std.decimal or std.money)", v.ID, rule.AttributeType)
 			continue
 		default:
 			names, ok = namePositive(string(v.Attribute))
 		}
+		byReader := within != nil || presence != nil
 		if !ok {
-			if within != nil {
+			if byReader {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: rule ID does not give a Go name", v.ID)
 			} else {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: attribute %s does not give a Go name; rename it with ASCII letters and digits that start with a letter", v.ID, v.Attribute)
@@ -217,14 +269,14 @@ func Emit(input Input) Output {
 			continue
 		}
 		if len(names.File) > maxFileNameBytes {
-			if within != nil {
+			if byReader {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: the file name %s exceeds %d bytes; shorten the rule ID", v.ID, names.File, maxFileNameBytes)
 			} else {
 				report(CodeNameInvalid, v.ID, "semantic validation %s: attribute %s gives the file name %s of %d bytes, longer than %d; shorten the attribute name", v.ID, v.Attribute, names.File, len(names.File), maxFileNameBytes)
 			}
 			continue
 		}
-		if why := reservedName(names.Parameter); within == nil && why != "" {
+		if why := reservedName(names.Parameter); !byReader && why != "" {
 			report(CodeNameReserved, v.ID, "semantic validation %s: the parameter name %q from attribute %s is %s; rename the attribute", v.ID, names.Parameter, v.Attribute, why)
 			continue
 		}
@@ -233,7 +285,7 @@ func Emit(input Input) Output {
 		// check_quantity) can equal another rule's check name.
 		collided := false
 		for _, name := range []string{names.Decision, names.Check} {
-			if within != nil && packageNames[name] {
+			if byReader && packageNames[name] {
 				report(CodeNameReserved, v.ID, "semantic validation %s: the Go name %s belongs to a standard part", v.ID, name)
 				collided = true
 				break
@@ -249,14 +301,14 @@ func Emit(input Input) Output {
 		}
 		owner[names.Decision] = v.ID
 		owner[names.Check] = v.ID
-		accepted = append(accepted, named{rule: rule, names: names, within: within})
+		accepted = append(accepted, named{rule: rule, names: names, within: within, presence: presence})
 	}
 	if len(diagnostics) > 0 {
 		return Output{Diagnostics: diagnostics}
 	}
 
 	var out Output
-	var hasWithin bool
+	var hasWithin, hasPresence, hasInteger bool
 	for _, item := range accepted {
 		v := item.rule.Validation
 		var content []byte
@@ -267,8 +319,18 @@ func Emit(input Input) Output {
 			hasWithin = true
 			trace.WithinHigh = item.within.high
 			trace.Parameter = "read"
+			if item.rule.AttributeType == integerType {
+				hasInteger = true
+			}
 			content, err = withinFile(input.PackageName, item.rule, item.names, *item.within)
+		} else if item.presence != nil {
+			hasPresence = true
+			trace.Parameter = "read"
+			content, err = presenceFile(input.PackageName, item.rule, item.names, *item.presence)
 		} else {
+			if item.rule.AttributeType == integerType {
+				hasInteger = true
+			}
 			content, err = positiveFile(input.PackageName, item.rule, item.names)
 		}
 		if err != nil {
@@ -282,11 +344,20 @@ func Emit(input Input) Output {
 		{"result.go", "// Code generated by TEI; DO NOT EDIT."},
 		{"decimal.go", "// Code generated by TEI from std.decimal; DO NOT EDIT."},
 	}
+	if hasInteger {
+		// A rule about an integer is read with the integer parser, so the
+		// caller that reads a record can refuse a value the type cannot
+		// carry instead of rounding it into the rule.
+		parts = append(parts, struct{ name, header string }{"integer.go", "// Code generated by TEI from std.integer; DO NOT EDIT."})
+	}
 	if hasWithin {
 		parts = append(parts,
 			struct{ name, header string }{"number_within.go", "// Code generated by TEI from the built-in numeric within implementation; DO NOT EDIT."},
 			struct{ name, header string }{"within_read.go", "// Code generated by TEI; DO NOT EDIT."},
 		)
+	}
+	if hasPresence {
+		parts = append(parts, struct{ name, header string }{"presence_read.go", "// Code generated by TEI; DO NOT EDIT."})
 	}
 	for _, part := range parts {
 		content, err := standardPart(part.name, input.PackageName, part.header)

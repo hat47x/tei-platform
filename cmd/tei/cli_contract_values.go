@@ -4,6 +4,7 @@ import (
 	"tei/internal/knowledgecontext"
 	"tei/internal/modelref"
 	"tei/internal/operations"
+	"tei/internal/reportmedia"
 )
 
 // Closed value sets advertised by `tei commands` (#3242). They point at the
@@ -17,8 +18,11 @@ var (
 	traceSubjectKinds = operations.TraceSubjectKinds
 	traceDirections   = modelref.TraceDirections
 	traceModes        = modelref.TraceModes
-	// view renders text, json, and the two HTML documents.
-	viewFormats = []string{"text", "json", "html", "print"}
+	// view renders text, json, the two HTML documents, and the two media the
+	// neutral report document is rendered into (XLSX, PDF). The renderers live
+	// in internal/reportmedia; this list is the one the command gates on and
+	// `tei commands` advertises, so the two cannot disagree.
+	viewFormats = []string{"text", "json", "html", "print", reportmedia.FormatXLSX, reportmedia.FormatPDF}
 	// discloses are the Knowledge sections a disclosure call may select.
 	discloses = knowledgecontext.SelectableDisclosureSections
 	// candidateKinds are the two Data Design candidate families.
@@ -56,6 +60,13 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 	case "view":
 		return map[string][]string{"format": viewFormats},
 			map[string]string{"format": "string"}
+	case "operations-timeline":
+		// The vocabulary must be stated by whoever looks an identifier up: the
+		// same text can name a run key in one record and a capability in
+		// another, and matching across them would assert an identity no record
+		// establishes.
+		return map[string][]string{"find-kind": correlationKindNames()},
+			map[string]string{"find-kind": "string"}
 	case "knowledge-context":
 		return map[string][]string{"disclose": discloses},
 			map[string]string{"disclose": "comma-separated string"}
@@ -67,6 +78,20 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 		// apply, because applying is a separate qualified operation (#2550).
 		return map[string][]string{"action": operations.PlanActions()},
 			map[string]string{"action": "string"}
+	case "adoption-plan":
+		// Tables and relations advance on different evidence, so the caller says
+		// which half it is asking about instead of reading one merged answer.
+		aspects := make([]string, 0, len(adoptionAspects()))
+		for _, aspect := range adoptionAspects() {
+			aspects = append(aspects, string(aspect))
+		}
+		return map[string][]string{"aspect": aspects},
+			map[string]string{"aspect": "string"}
+	case "graph":
+		// The vocabulary is the projection's own kind set: a kind outside it
+		// would resolve to nothing and read as "no such subject".
+		return map[string][]string{"subject-kind": graphSubjectKinds},
+			map[string]string{"subject-kind": "string"}
 	}
 	return nil, nil
 }

@@ -29,6 +29,12 @@ type OperationForm struct {
 	Actions       []FormAction     `json:"actions,omitempty"`
 	Messages      []FormMessage    `json:"messages,omitempty"`
 	BusinessKey   []core.LocalName `json:"businessKey,omitempty"`
+	// Binding is the capability that executes this operation, when the
+	// workspace declares one. It is carried unchanged from the contract so a
+	// screen can tell a write it may offer to run from one with no executor.
+	// The form itself stays a read projection: the binding says who WOULD run,
+	// not that running is authorised.
+	Binding string `json:"binding,omitempty"`
 	// UpdateScope is carried unchanged from the contract so a screen cannot
 	// present an editable form for an update whose scope was never derived.
 	UpdateScope *UpdateScope `json:"updateScope,omitempty"`
@@ -40,14 +46,17 @@ type OperationForm struct {
 
 // FormField is one input control a screen renders.
 type FormField struct {
-	Name     core.LocalName   `json:"name"`
-	Label    string           `json:"label"`
-	Type     core.CanonicalID `json:"type,omitempty"`
-	Control  string           `json:"control"`
-	Required bool             `json:"required"`
-	ReadOnly bool             `json:"readOnly,omitempty"`
-	Key      bool             `json:"key,omitempty"`
-	Values   []string         `json:"values,omitempty"`
+	// Attribute preserves the contract identity; Name remains the transport name.
+	// Synthetic inputs such as a detail digest have no attribute identity.
+	Attribute core.CanonicalID `json:"attribute,omitempty"`
+	Name      core.LocalName   `json:"name"`
+	Label     string           `json:"label"`
+	Type      core.CanonicalID `json:"type,omitempty"`
+	Control   string           `json:"control"`
+	Required  bool             `json:"required"`
+	ReadOnly  bool             `json:"readOnly,omitempty"`
+	Key       bool             `json:"key,omitempty"`
+	Values    []string         `json:"values,omitempty"`
 	// Role carries the contract's role when it is not a plain attribute. A
 	// detail-set field is a set of rows, so a screen must not render it as a
 	// scalar control.
@@ -76,7 +85,19 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	if err != nil {
 		return OperationForm{}, err
 	}
+	return formForContract(world, contract), nil
+}
+
+// formForContract is the body BuildOperationForm runs once the contract is
+// derived. It is shared with the dialogue channel so both projections read the
+// same contract value instead of deriving the surface twice.
+func formForContract(world ir.World, contract OperationContract) OperationForm {
 	labels, values, types := attributeLabelsAndValues(world)
+	// The declared type of each field resolves to the primitive it denotes, so
+	// an alias gets the same control as the primitive it names. This is the
+	// same resolution the API projection reads, which is what keeps the screen
+	// and the API from disagreeing on what one declared type means.
+	declared := semanticTypeIndex(world)
 	keyNames := namesFor(contract.BusinessKey)
 
 	out := OperationForm{
@@ -87,6 +108,7 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 		Kind:          contract.Kind,
 		Target:        contract.Target,
 		BusinessKey:   keyNames,
+		Binding:       contract.Binding,
 		UpdateScope:   contract.UpdateScope,
 		DetailSet:     contract.DetailSet,
 		AuthorityLimits: []string{
@@ -114,13 +136,14 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 			continue
 		}
 		field := FormField{
-			Name:     name,
-			Label:    labels[input.Attribute],
-			Type:     input.Type,
-			Control:  controlFor(input.Type),
-			Required: input.Required,
-			Key:      keyed[input.Attribute],
-			Values:   values[input.Type],
+			Attribute: input.Attribute,
+			Name:      name,
+			Label:     labels[input.Attribute],
+			Type:      input.Type,
+			Control:   controlFor(input.Type, declared),
+			Required:  input.Required,
+			Key:       keyed[input.Attribute],
+			Values:    values[input.Type],
 		}
 		// A detail set is a set of rows, not a scalar. Its control says so, and
 		// its label falls back to the reader-facing name of the relation so the
@@ -169,11 +192,12 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 				continue
 			}
 			field := FormField{
-				Name:    name,
-				Label:   labels[attributeID],
-				Type:    attributeTypeOf(types, attributeID),
-				Control: controlFor(attributeTypeOf(types, attributeID)),
-				Values:  values[attributeTypeOf(types, attributeID)],
+				Attribute: attributeID,
+				Name:      name,
+				Label:     labels[attributeID],
+				Type:      attributeTypeOf(types, attributeID),
+				Control:   controlFor(attributeTypeOf(types, attributeID), declared),
+				Values:    values[attributeTypeOf(types, attributeID)],
 			}
 			emit(field)
 		}
@@ -196,7 +220,7 @@ func BuildOperationForm(world ir.World, applicationID, operationID core.Canonica
 	sort.Slice(out.Fields, func(i, j int) bool { return out.Fields[i].Name < out.Fields[j].Name })
 	sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].Outcome < out.Actions[j].Outcome })
 	sort.Slice(out.Messages, func(i, j int) bool { return out.Messages[i].Rule < out.Messages[j].Rule })
-	return out, nil
+	return out
 }
 
 func titleFor(contract OperationContract) string {
@@ -242,7 +266,15 @@ func localNameFor(attributeID core.CanonicalID) (core.LocalName, bool) {
 	return core.LocalName(raw[index+1:]), true
 }
 
-func controlFor(typeRef core.CanonicalID) string {
+// controlFor maps one declared type to the input control a screen renders. The
+// declared type is resolved to the primitive it denotes first, so an alias of
+// std.integer gets a number input instead of a free-text box. A type that does
+// not resolve falls back to the raw reference, which keeps the behaviour a
+// Workspace declared for its own vocabulary.
+func controlFor(typeRef core.CanonicalID, declared map[core.CanonicalID]semantic.Type) string {
+	if primitive, ok := primitiveOf(typeRef, declared); ok {
+		typeRef = primitive
+	}
 	switch typeRef {
 	case "std.boolean":
 		return "checkbox"

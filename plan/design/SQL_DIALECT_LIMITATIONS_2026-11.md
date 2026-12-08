@@ -1,8 +1,12 @@
 # SQL Dialect Abstraction の制限事項
 
-- **状態**: 実装済みの範囲と未対応の記録（2026-11-11 時点）
-- **対象**: `internal/database/sqlgen` と各 dialect adapter
-- **関連文書**: [プラグインと配布一式](../../docs/plugins.md)、[全体構成](../../docs/architecture.md)
+- **状態**: 実装済みの範囲と未対応の記録（2026-12-02 更新: SQLite の Desired 実現と移行描画を追加）
+- **対象**: `internal/database/sqlgen`、`internal/database/providers/{postgres,oracle,sqlite}`、`internal/database/persistence`、`internal/database/migration`
+- **関連文書**: [プラグインと配布一式](../../docs/plugins.md)、[全体構成](../../docs/architecture.md)、[オフライン物理実現ポリシーのADR](../adr/0013-offline-physical-realization-policy.md)
+
+## 0. この文書の対象範囲は二つに分かれる
+
+同じ「方言」でも、**読む/書くためのSQLを組み立てる層**（`sqlgen` と各 dialect adapter）と、**Persistence Mapping から物理スキーマと移行SQLを作る層**（`persistence.RealizeDesired` と各 provider の realization policy／migration renderer）は別の契約である。前者は §2〜§5、後者は §4b〜§4d で扱う。片方の対応を他方の対応と読み替えない。
 
 ## 1. この文書の役割
 
@@ -52,6 +56,95 @@ SQL方言の共通契約（`internal/database/sqlgen`）が何を吸収し、何
 | 制約違反の判定 | SQLSTATE（`pgconn.PgError`） | 結果コード | メッセージ一致（コード未公開） |
 
 `RETURNING` は adapter が版を判定せずに生成する。SQLite 3.35.0 未満を扱う場合は、呼出し側が版を確認するか native SQL realization を使う。
+
+## 4b. SQLite の Desired 物理実現（`persistence.RealizeDesired`）
+
+`internal/database/providers/sqlite/realization_policy.go` が実装する。PostgreSQL／Oracle と同じ `persistence.PhysicalRealizationPolicy` であり、`tei desired-schema -provider sqlite` が通る。**SQLite は動的型付けであり、宣言型は「型アフィニティ」であって値の制約ではない。** 判断はすべて「その宣言で DB に何を強制できるか」で決めている。
+
+| 正規の保存型 | SQLite の宣言型 | 理由 |
+| --- | --- | --- |
+| `int64` | `INTEGER` | |
+| `varchar` / `text` | `TEXT` | SQLite はどちらも TEXT アフィニティで、長さ制限を強制しない。`VARCHAR(n)` と書くと DB が課さない制限を示唆する |
+| `datetime-tz` / `date` | `TEXT` | SQLite に日付型・時刻帯は無い。暦日と瞬間の区別は読取り側が担う |
+| `decimal` | `TEXT` | **精度を保つため。** `DECIMAL(12,3)` 宣言は NUMERIC アフィニティで値が REAL へ変換され、`'123456789012345.678'` は `123456789012346.0` に落ちる（3.46.0 で実測）。代価は `ORDER BY` が辞書順になることで、数値順序が要る呼出し側は明示する |
+| `boolean` | `INTEGER` | SQLite に真偽型は無い。`BOOLEAN` 宣言は NUMERIC アフィニティで `2` も保存する（3.46.0 実測）。実際に保存される 1/0 を宣言し、Oracle の `NUMBER(1)` と同じ扱いにする |
+| `json` | `TEXT` | |
+
+- **真偽の値域は DB が強制しない。** `INTEGER` も `BOOLEAN` も `2` を受け付ける。`CHECK (flag IN (0,1))` を付ければ拒否できるが、**物理モデルに列 CHECK を表す欄が無いため、その CHECK を落としても差分はゼロのまま**になる。強制しているつもりで読者を誤らせないよう、この層は CHECK を出さず、強制しないことを明記する。
+- **`varchar(n)` の長さ宣言も拒否する。** SQLite は TEXT に長さ制限を課さず、`VARCHAR(5)` 宣言の列へ 10 文字を入れてもそのまま保存・読み出しできる（3.46.0 実測）。`decimal` の幅と同じ理由で、落として成功させると Workspace が列を有界と誤認する。`CHECK (length(col) <= n)` なら強制できるが、物理モデルに列 CHECK の欄が無いため、その CHECK を落としても差分はゼロのままになる。
+- **`decimal(N,S)` の幅宣言は拒否する。** SQLite に正確な小数型が無く、幅を運ぶ宣言型が存在しないため。幅を落として成功させると Workspace が列を制約付きと誤認する。同じ Mapping は PostgreSQL では通る（試験で両方を固定）。
+- **索引の既定値は `Method: "sqlite"`。** PostgreSQL の `"btree"` を既定にすると、Desired と観測が同じ索引でも毎回差が出る。SQLite の索引実装は一つで、別の方法を選ぶ構文も無い。
+- **`NULLS FIRST/LAST` は宣言できない。** 3.46.0 で `CREATE INDEX ... (x NULLS LAST)` は `unsupported use of NULLS LAST` で失敗する。NULL の位置は並び方向に従う（ASC は NULL が先、DESC は後）。その2通りは既定として畳み、表現できない2通り（ASC NULLS LAST / DESC NULLS FIRST）は残して renderer が拒否する。
+- **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。参照Workspace は `table public.orders` と書く（PostgreSQL 向けの宣言）なので、宣言された名前空間をどう解釈するかを **provider 自身の規則**として決め、SQLite は `main` へ解決する。規則は provider ごとのもので、persistence 層は他 provider の名前を知らない。修飾なしの表名も同じ規則で「provider の既定の名前空間」になる。
+- **宣言された名前空間は provider が解決する（`persistence.NamespaceResolutionPolicy`、2026-12-06 追加）。** 上の `DefaultTableName` は修飾なしの名前の話であり、**修飾あり**の名前の話ではない。参照Workspace は `table public.orders` と書く（PostgreSQL 向け）。SQLite のカタログは `main` 固定で、3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"` になる（`ATTACH` すれば同名スキーマは作れるが、カタログ読取りが `main` 固定なので attached schema は報告できない）。そのため SQLite は **宣言された名前空間を持つ将自己的规则**で `main` へ解決する。解決は provider ごとにOwn であり、persistence 層が他 provider の名前を知っているわけではない。
+  - **名前空間が 2 つ以上なら拒否する。** 1 つの名前空間は SQLite が持てる 1 つの場所へ写すだけで足りるが、2 つは「表を分けて置きたい」という宣言なので、`main` へ潰すのは宣言を失う。どちらの名前空間だったかを名指しで拒否する（`TestSQLiteRefusesTwoNamespacesItCannotHold`）。
+  - 修飾なしの表名は「provider の既定の名前空間」を意味するので、名前空間の衝突件数には数えない（宣言された名前空間だけを数える）。
+  - PostgreSQL／Oracle はこのフックを実装しないので、宣言された名前空間をそのまま使う（既存挙動は変わらない）。
+
+## 4c. SQLite の移行SQL描画（`migration.Render` → `providers/sqlite.RenderMigrationSQL`）
+
+**SQLite の `ALTER TABLE` が実装するのは `ADD COLUMN`・`RENAME COLUMN`・`RENAME TO`・`DROP COLUMN` だけ**である（3.46.0 で実測）。制約の追加・削除、列の型変更、既存表への主キー追加は構文として存在しない。したがって PostgreSQL の差分を文へ写すことはできず、**できる部分だけを出し、残りは変更種別ごとに名前を付けて拒否する。** 拒否は答えであり、失敗ではない。
+
+| 変更 | SQLite 描画 | 備考 |
+| --- | --- | --- |
+| `CREATE TABLE` | 列・主キー・UNIQUE・FK を1文に含めて出す | PostgreSQL 実装は `CREATE TABLE x ();` ＋ `ADD COLUMN` だが、SQLite は空の `CREATE TABLE t0 ()` が構文誤りで、`ADD COLUMN ... UNIQUE` も不可 |
+| `ADD COLUMN` | 出す | **既定値なしの `NOT NULL` は拒否**する。行のある表では SQLite が失敗し、renderer は行を見られないため |
+| `DROP COLUMN` / `DROP TABLE` | 出す | |
+| `CREATE INDEX` / `DROP INDEX` | 出す | **索引名はスキーマ修飾、`ON` の表名は非修飾**。3.46.0 で `CREATE INDEX i ON "main"."t"(c)` と `ON other.t(c)` は構文誤り、`CREATE INDEX other.i ON t(c)` は通る |
+| `ALTER COLUMN TYPE` / 主キー変更 / UNIQUE・FK の追加削除 / 制約名変更 | **拒否**（変更種別を名指し） | SQLite に増分の構文が無く、唯一の忠実な形は表の再構築。再構築は rowid を変えるため、この層が独断で決めない |
+| `main` 以外のスキーマ修飾 | **拒否** | 3.46.0 で `CREATE TABLE "public"."t"` は `unknown database "public"`。解決されるのは **Desired を作る段階**（§4b の `NamespaceResolutionPolicy`）で、この描画段へ到達する Desired は既に `main` を持つ。手書きで `public` を持つ快照を渡せば拒否する（安全網）。接続時に `ATTACH` すれば同名スキーマは作れる（実測）が、**カタログ読取りが `main` 固定**（`sqlite_master` と `Schema: "main"` 決め打ち）なので `tei db-introspect` は attached schema を報告できず、Desired と観測が一致しない |
+
+**この描画は `plan-migration` の経路に接續している（2026-12-06 実測）。** `tei plan-migration -workspace reference/workspace -database sales_core -provider sqlite` は `main` を持つ表の `CREATE TABLE` と `CREATE INDEX` を含む文を返す。`tei provider-capabilities` の `sqlite/migration-rendering` も `supported` になった。型変更・制約追加削除・主キー変更という **変更種別ごとの制限**は、この行ではなく描画側の拒否と §4c の表が担う（PostgreSQL の行も同じ扱い）。
+
+## 4d. SQLite の Contract Query 実行（2026-12-06 実測）
+
+`internal/driver/queryruntime/sqlite.Runner` が `sqlquery.Runner` を実装し、`sqlquery.Executor` 経由で Database Contract Query を実行する。実装は `internal/database/providers/sqlite/query_parameters.go` の束縛に乗る。
+
+**SQL 文は書き換えない。** SQLite 自身が `:name` を解釈するので、この層が決めるのは「どの `:name` が parameter か」と「その値をどの順で渡すか」だけである。書き換えると SQLite の読み方と食い違いうる。
+
+SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま返り、クエリは実行された）は parameter として扱わない:
+
+| 場所 | 実測 |
+| --- | --- |
+| 単一引用符文字列 `':v'` | `:v` がそのまま返る |
+| 二重引用符識別子 `":v"` / `[…]` / `` `…` `` | 識別子であり parameter ではない |
+| `--` 行コメント / `/* */` block コメント | 無視される（block コメントは**入れ子にしない**） |
+| blob リテラル `x'…'` | リテラル |
+
+**同一名の再出現は1つの値に束ねる。** `WHERE id = :id OR id = :id` に `id` を1つ渡すと両方が束縛される（実測）。**名前無しの `?` と混在したら拒否する**（位置で値が決まり、呼出し側が宣言した対応と食い違う）。**値の無い `:name` と、SQL が読まない値は名指しで拒否する**（どちらも「どのクエリを呼んでいるか」の食い違いであり、SQLite の文言や黙った破棄に任せない）。
+
+**主張しないこと**: 実業務DBの Contract Query、`?` 形 realization の実行、複数接続下での同時実行。
+
+## 4d. 実DBでの往復検証（2026-12-02 実測）
+
+`internal/database/providers/sqlite/migration_sql_test.go` が、実 SQLite（3.46.0、`modernc.org/sqlite`）に対して次を固定する。期待値は Mapping と SQLite の仕様から手で書き、Desired（オフライン生成）と Actual（実DB読取り）の**別々に得た2つの事実**と突き合わせる。renderer の出力を期待値にしない。
+
+- Mapping → Desired → DDL → 実DB適用 → 再 introspect で差分ゼロ。
+- 併せて、適用後の列の宣言型・NULL 可否・主キー・索引のキー列を独立期待と照合する（両側が対称に誤っても通らないようにするため）。
+- `decimal` が桁を保つこと、**同じ値を `DECIMAL(18,3)` 宣言の列に入れると REAL へ落ちること**の対比。
+- `decimal(12,3)` の拒否と、同じ Mapping が PostgreSQL では通ること。
+- 増分変更の拒否（型変更・主キー・制約）と、`ADD COLUMN`／`CREATE INDEX` が実表に適用され読み戻せること。
+
+**主張しないこと**: 本物の業務DBの移行、既存データのある表への破壊的変更、表再構築の実装、SQLite 以外の異種DBとの同値、`plan-migration` の **適用**（文を出すところまで）、複数接続・WAL・同時実行下での適用。
+
+## 4e. D1 — 同一業務要件の SQLite・PostgreSQL 比較（2026-12-07 実測）
+
+`internal/driver/validationread/cross_db_conformance_test.go` が、出荷する参照 Workspace の `find_by_order`（受注明細の読み）を2つの provider で実現し、答えを比較する。計画 [DPC の D1](DATA_PROVIDER_CROSS_DB_CONFORMANCE_2026-11.md) の実装である。
+
+**SQLite 側（実測 PASS）**: 参照 Workspace を写して4か所を変える（instance の provider、SQLite の capability plugin を bundle へ登録、executor binding、SQL realization の provider と名前空間）。mapping・rule・contract・query は1バイトも変わらない。実 SQLite ファイルへ seed し、`sqlitequery.Runner` で読み、Rule の三値を独立 Expected と照合する。
+
+**PostgreSQL 側（opt-in、本環境では NOT RUN）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**両側を実際に観測した同値の確定は、`tei-postgres-unrun-suites-ci.yml` が DSN を設定する環境で行われる（この PR で -run 式へ登録済み）。
+
+実測で名指しできた方言差:
+
+| 項目 | SQLite | PostgreSQL | D1 の扱い |
+| --- | --- | --- | --- |
+| decimal の保持 | TEXT に正確な桁（`2.5`） | numeric(12,3) は宣言 scale で返す（`2.500`） | **値は等しい、表記は違う。** 比較対象は値であって表記ではない |
+| 日付 | TEXT（moment 型に読めない） | date → time.Time | 型差。Rule の判定には影響しない |
+| 名前空間 | `main` に解決される（§4b） | 宣言どおり `public` | Desired と Actual が同じ綴りになる |
+| SQL 文 | realization が SQLite 向け | realization が PostgreSQL 向け | **共通 SQL は存在しない。** 各 provider に1つの realization — 「共通 SQL の存在だけで Equivalent としない」はこの形で実測される |
+
+**主張しないこと**: 両DBを実際に観測した同値の確定（実 PostgreSQL のある環境でのみ行える）、CTE・JOIN fanout・COUNT の比較（参照 Workspace の要件が単一の header-detail 読みであるため）、実業務DBでの適用。
 
 ## 5. 既知の制限（呼出し側の契約）
 

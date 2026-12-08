@@ -195,6 +195,21 @@ func TestDesignTestCountMatchesTheTestFiles(t *testing.T) {
 	if got != total {
 		t.Fatalf("the doc's total is %d; the named files contain %d Test functions", got, total)
 	}
+
+	// The file count is stated separately ("次のNファイル"); it must match the
+	// number of listed entries. Checking only the test total let the file count
+	// be wrong (found by mutation: 38 -> 24 passed).
+	fileCount := regexp.MustCompile(`次の(\d+)ファイルの`).FindStringSubmatch(section)
+	if fileCount == nil {
+		t.Fatalf("the tests section does not state a file count")
+	}
+	declaredFiles, err := strconv.Atoi(fileCount[1])
+	if err != nil {
+		t.Fatalf("file count %q is not a number", fileCount[1])
+	}
+	if declaredFiles != len(entries) {
+		t.Fatalf("the doc says %d files; the paragraph names %d", declaredFiles, len(entries))
+	}
 }
 
 // The old names-only scan is gone: every named file must carry a count, so a file

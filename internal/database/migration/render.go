@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"tei/internal/database/providers/postgres"
+	"tei/internal/database/providers/sqlite"
 	"tei/internal/database/schemadiff"
 	"tei/internal/environment"
 )
@@ -23,6 +24,13 @@ func Render(provider environment.DatabaseProvider, diff schemadiff.Diff) ([]stri
 			}
 		}
 		return postgres.RenderMigrationSQL(diff)
+	case environment.ProviderSQLite:
+		// SQLite's renderer owns its own refusals: the statement forms SQLite
+		// supports are a strict subset of PostgreSQL's, so the provider itself
+		// names the changes it cannot perform. No destructive-table readiness
+		// observation is required here because DROP TABLE is an ordinary
+		// statement in SQLite and has no partition/SELECT INHERITS equivalent.
+		return sqlite.RenderMigrationSQL(diff)
 	default:
 		return nil, fmt.Errorf("migration SQL rendering is not implemented for provider %q", provider)
 	}

@@ -1,0 +1,32 @@
+namespace etl
+
+// OrderRow is the meaning of one row of the fixed input TSV. The attribute
+// symbols are the TSV column names, so the header is read through the
+// declaration instead of a second column list.
+//
+// The declaration says what a row *means*. It does not say which rows the
+// Batch keeps (that is the Filter), which currency table applies (that is the
+// Convert), or what the summary groups by (that is the Aggregate). Those three
+// are declared in tools/reference-etl-batch-slice, not here.
+data OrderRow {
+    attribute order_id type std.identifier
+    attribute customer type std.identifier
+    attribute status type std.code
+    attribute quantity type std.integer
+    attribute unit_price type std.decimal
+    attribute currency type std.code
+    candidate-key business_order {
+        field etl.order_row.order_id
+    }
+}
+
+// quantity_positive is the declared data-quality rule of this example. The
+// reference slice evaluates it over the rows it reads, through
+// internal/semantic/validationeval's three-valued answer, so a zero or negative
+// quantity and an empty cell each end in a different state instead of all
+// becoming "not a positive number". The rule is part of what "complete" means
+// for a run: a row the rule refuses is reported, and the summary is not
+// published (N-10's discipline, applied to declared rules).
+validation etl.order_row.quantity_positive positive {
+    attribute etl.order_row.quantity
+}

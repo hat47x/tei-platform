@@ -7,9 +7,7 @@ import (
 	"flag"
 	"io"
 	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -42,6 +40,8 @@ func TestCommandCatalogFlagsMatchAcceptedFlags(t *testing.T) {
 			record.Name == "model overview" || record.Name == "model document-draft" ||
 			record.Name == "model document-reconcile" || record.Name == "model search" ||
 			record.Name == "three-element" ||
+			record.Name == "operations-timeline" ||
+			record.Name == "deployment-status" ||
 			record.Name == "business-procedure" {
 			continue // parses its own arguments, not the shared FlagSet
 		}
@@ -91,13 +91,7 @@ func TestAdvertisedCommandsRejectUnrelatedFlags(t *testing.T) {
 }
 
 func TestAdvertisedCommandsRejectUnrelatedFlagsAtProcessBoundary(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	root := t.TempDir()
 	writeWorkspaceFile(t, root, "tei.workspace.yaml", "workspace: cli_flags\nformatVersion: 1\nsources:\n  - semantic\n")
 	writeWorkspaceFile(t, root, "semantic/sales/empty.tei", "namespace sales\n")

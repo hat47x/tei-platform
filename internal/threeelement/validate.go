@@ -22,6 +22,15 @@ const (
 	// the compared inputs are structurally sound; result.inputProblems names a side
 	// that is not.
 	OKScopeComparisonProducedOnly = "comparison-produced-only"
+	// OKScopeMergeProposedOnly: ok says a merge proposal was built. It does not say
+	// the two sides agree: result.status is `conflicted` when they do not, and a
+	// conflicted identity is left out rather than resolved.
+	OKScopeMergeProposedOnly = "merge-proposed-only"
+	// OKScopeReviewResolvedOnly: ok says a proposal with the unanimously reviewed
+	// identities applied was built. It does not say every conflict was settled:
+	// result.unresolved names the identities that stayed open, and the result is
+	// a proposal, not an acceptance.
+	OKScopeReviewResolvedOnly = "review-resolved-only"
 )
 
 // The closed set of crudConflictStatus values. The status answers "does a declared
@@ -49,7 +58,7 @@ func CRUDConflictStatuses() []string {
 }
 
 var (
-	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly}
+	okScopeList = []string{OKScopeStructuralDiagnosticsOnly, OKScopeProjectionProducedOnly, OKScopeModelSnapshotCellInspectedOnly, OKScopeComparisonProducedOnly, OKScopeMergeProposedOnly, OKScopeReviewResolvedOnly}
 	okScopes    = sliceToSet(okScopeList)
 )
 
@@ -196,9 +205,24 @@ func ValidateModel(model ThreeElementModel) ValidationReport {
 		}
 	}
 	report.OK = report.ErrorCount == 0
+	// These four are reported even when empty: a nil slice marshals to `null`, which
+	// a caller cannot tell apart from "this check did not run" (#7007). The same rule
+	// is stated in crud_gaps.go for Gaps.
+	if report.Diagnostics == nil {
+		report.Diagnostics = []Diagnostic{}
+	}
 	report.UnusedData = model.UnusedData()
+	if report.UnusedData == nil {
+		report.UnusedData = []string{}
+	}
 	report.UnreferencedFunctions = model.UnreferencedFunctions()
+	if report.UnreferencedFunctions == nil {
+		report.UnreferencedFunctions = []string{}
+	}
 	report.MissingBusinessMapping = model.MissingBusinessFunctionMapping()
+	if report.MissingBusinessMapping == nil {
+		report.MissingBusinessMapping = []string{}
+	}
 	report.ContradictoryCRUDs = model.ContradictoryCRUDs()
 	report.OpposingCRUDPairs = model.OpposingCRUDPairs()
 	report.CRUDConflictStatus = CRUDConflictNone

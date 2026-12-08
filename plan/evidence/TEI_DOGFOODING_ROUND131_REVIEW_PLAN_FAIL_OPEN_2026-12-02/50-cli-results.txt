@@ -1,0 +1,20 @@
+main 5c7f7a868, CLI sha256:1909c6e9...
+
+Argument refusals (exit codes measured on the CLI):
+  no flags        exit 2  "requires -workspace and does not accept -world"
+  -workspace only exit 2  "requires -subject-kind and -subject-id"
+  -world          exit 2  "does not accept -world"
+
+Subject cases:
+  kind=frobnicate  id=sales.order      ok=true  seq=7   unresolved=[source-reference-unavailable]
+  kind=semantic-data id=no.such.subject ok=true  seq=7   unresolved=[semantic-element-not-found-in-derived-index,
+                                                                     source-reference-unavailable]
+  kind=semantic-data id=sales.order     ok=true  seq=11  unresolved=null
+
+So a missing subject still yields a plan, but the plan says so:
+  - unresolved names the gap
+  - reviewSequence is shorter (7 instead of 11)
+  - stopRules includes
+      do-not-treat-omitted-or-unavailable-knowledge-as-negative-evidence
+
+The real plan carries 12 stopRules and 11 ordered steps.

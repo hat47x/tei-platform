@@ -200,18 +200,24 @@ type CaseResult struct {
 // candidate. It is not a signature or an attestation, and it does not claim
 // that the binary is reproducible across environments.
 type BuildEvidence struct {
-	Language         string `json:"language"`
-	Command          string `json:"command"`
-	Toolchain        string `json:"toolchain,omitempty"`
-	GOOS             string `json:"goos,omitempty"`
-	GOARCH           string `json:"goarch,omitempty"`
-	CGOEnabled       string `json:"cgoEnabled,omitempty"`
-	GOFLAGS          string `json:"goflags,omitempty"`
-	SourceDigest     string `json:"sourceDigest"`
-	BinaryDigest     string `json:"binaryDigest,omitempty"`
-	ReproducedDigest string `json:"reproducedDigest,omitempty"`
-	BuildInputDigest string `json:"buildInputDigest"`
-	Reproducibility  string `json:"reproducibility"`
+	GoSourceFiles    []GoBuildSource `json:"goSourceFiles,omitempty"`
+	Language         string          `json:"language"`
+	Command          string          `json:"command"`
+	Toolchain        string          `json:"toolchain,omitempty"`
+	GOOS             string          `json:"goos,omitempty"`
+	GOARCH           string          `json:"goarch,omitempty"`
+	CGOEnabled       string          `json:"cgoEnabled,omitempty"`
+	GOFLAGS          string          `json:"goflags,omitempty"`
+	SourceDigest     string          `json:"sourceDigest"`
+	BinaryDigest     string          `json:"binaryDigest,omitempty"`
+	ReproducedDigest string          `json:"reproducedDigest,omitempty"`
+	BuildInputDigest string          `json:"buildInputDigest"`
+	Reproducibility  string          `json:"reproducibility"`
+}
+
+type GoBuildSource struct {
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
 }
 
 type CandidateReceipt struct {
@@ -322,7 +328,7 @@ func verifyGenerationFiles(dir string, g *GenerationProvenance) error {
 	return nil
 }
 
-func verifyLineage(ctx context.Context, dir, contractPath string, lineage *Lineage, source []byte) error {
+func verifyLineage(ctx context.Context, dir string, lineage *Lineage, contractRaw, source []byte) error {
 	if lineage.Depth != 1 {
 		return fmt.Errorf("generator lineage depth %d is not supported; only depth 1 is allowed", lineage.Depth)
 	}
@@ -345,11 +351,7 @@ func verifyLineage(ctx context.Context, dir, contractPath string, lineage *Linea
 	if actual := digest(generatorSource); actual != lineage.GeneratorSourceDigest {
 		return fmt.Errorf("generator source digest mismatch: declared %s, actual %s", lineage.GeneratorSourceDigest, actual)
 	}
-	absoluteContract, err := filepath.Abs(contractPath)
-	if err != nil {
-		return err
-	}
-	generated, err := runMetaGenerator(ctx, generatorSource, absoluteContract, 2*time.Minute)
+	generated, err := runMetaGenerator(ctx, generatorSource, contractRaw, 2*time.Minute)
 	if err != nil {
 		return err
 	}
@@ -368,6 +370,9 @@ func readJSON(path string, into any) ([]byte, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(bytes.Trim(raw[decoder.InputOffset():], " \t\r\n")) != 0 {
+		return nil, fmt.Errorf("%s: trailing content after JSON document", path)
 	}
 	return raw, nil
 }
@@ -505,6 +510,15 @@ func findAttribute(world ir.World, id string) (semantic.Attribute, bool) {
 	return semantic.Attribute{}, false
 }
 
+// CheckContract checks the generator contract and its bindings to an already loaded World.
+// It does not select a generator or grant acceptance.
+func CheckContract(contract Contract, world ir.World) error {
+	if err := validateContract(contract); err != nil {
+		return err
+	}
+	return validateAgainstWorkspace(contract, world)
+}
+
 func validateAgainstWorkspace(contract Contract, world ir.World) error {
 	types := typeIndex(world)
 	for _, input := range contract.Inputs {
@@ -614,12 +628,9 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	if err != nil {
 		return Receipt{}, fmt.Errorf("build Source Index: %w", err)
 	}
-	contractRaw, err := os.ReadFile(contractPath)
-	if err != nil {
-		return Receipt{}, err
-	}
 	var contract Contract
-	if _, err := readJSON(contractPath, &contract); err != nil {
+	contractRaw, err := readJSON(contractPath, &contract)
+	if err != nil {
 		return Receipt{}, err
 	}
 	if err := validateContract(contract); err != nil {
@@ -628,20 +639,22 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	if err := validateAgainstWorkspace(contract, loaded.World); err != nil {
 		return Receipt{}, err
 	}
+	selection := selectionContract{path: contractPath, contract: contract, raw: contractRaw, digest: digest(contractRaw)}
+	if contract.Validation != nil {
+		selection.validation, _ = findValidation(loaded.World, contract.Validation.ID)
+		selection.validationInput = contract.Validation.Input
+	}
 	var registry *Registry
 	if registryPath != "" {
-		loadedRegistry, err := LoadRegistry(registryPath, contractPath)
+		loadedRegistry, err := loadRegistryForContract(registryPath, selection.path, selection.contract, selection.digest)
 		if err != nil {
 			return Receipt{}, err
 		}
 		registry = &loadedRegistry
 	}
-	fixtureRaw, err := os.ReadFile(fixturePath)
-	if err != nil {
-		return Receipt{}, err
-	}
 	var fixture Fixture
-	if _, err := readJSON(fixturePath, &fixture); err != nil {
+	fixtureRaw, err := readJSON(fixturePath, &fixture)
+	if err != nil {
 		return Receipt{}, err
 	}
 	if err := validateFixture(fixture, contract); err != nil {
@@ -681,7 +694,7 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	}
 	sort.Strings(directories)
 	for _, name := range directories {
-		candidate, err := evaluateCandidate(ctx, filepath.Join(candidatesDir, name), fixture, contractPath, digest(contractRaw), registry, allowed, execution)
+		candidate, err := evaluateCandidate(ctx, filepath.Join(candidatesDir, name), fixture, selection, registry, allowed, execution)
 		if err != nil {
 			return Receipt{}, err
 		}
@@ -700,7 +713,16 @@ func selectWithRegistryAndFilter(ctx context.Context, workspaceDir, contractPath
 	return receipt, nil
 }
 
-func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contractPath, contractDigest string, registry *Registry, allowed map[string]bool, executionOptions ExecutionOptions) (CandidateReceipt, error) {
+type selectionContract struct {
+	contract        Contract
+	path            string
+	digest          string
+	raw             []byte
+	validation      semantic.Validation
+	validationInput string
+}
+
+func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, selection selectionContract, registry *Registry, allowed map[string]bool, executionOptions ExecutionOptions) (CandidateReceipt, error) {
 	var manifest CandidateManifest
 	if _, err := readJSON(filepath.Join(dir, "candidate.json"), &manifest); err != nil {
 		return CandidateReceipt{}, err
@@ -768,7 +790,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if manifest.Generator.ID == "" || manifest.Generator.Version == "" || manifest.Generator.Strategy == "" {
 			return reject("generator provenance is incomplete")
 		}
-		if manifest.Generator.ContractDigest != contractDigest {
+		if manifest.Generator.ContractDigest != selection.digest {
 			return reject("generator contract digest mismatch")
 		}
 		if manifest.Generator.Language != "" && manifest.Generator.Language != language {
@@ -782,7 +804,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if err := validateGeneration(manifest.Generation); err != nil {
 			return reject(err.Error())
 		}
-		if manifest.Generation.ContractDigest != contractDigest {
+		if manifest.Generation.ContractDigest != selection.digest {
 			return reject("generation contract digest mismatch")
 		}
 	}
@@ -798,27 +820,32 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 	if actualDigest != manifest.SourceDigest {
 		return reject("source digest mismatch: declared " + manifest.SourceDigest + ", actual " + actualDigest)
 	}
+	var goFiles []string
 	if expectedExtension == ".go" {
-		built, err := goSourceFiles(dir)
+		goFiles, err = goSourceFiles(dir)
 		if err != nil {
 			return reject("go source selection failed: " + err.Error())
 		}
 		declaredName := filepath.Clean(filepath.FromSlash(manifest.Source))
 		bound := false
-		for _, name := range built {
+		for _, name := range goFiles {
 			if name == declaredName {
 				bound = true
 				break
 			}
 		}
 		if !bound {
-			return reject("declared source " + manifest.Source + " is not among the files passed to go build: " + strings.Join(built, ", "))
+			return reject("declared source " + manifest.Source + " is not among the files passed to go build: " + strings.Join(goFiles, ", "))
 		}
 	}
 	if manifest.Generation != nil && manifest.Generation.OutputDigest != actualDigest {
 		return reject("generation output digest does not match the candidate source")
 	}
-	if manifest.Generation != nil {
+	if manifest.Origin == TransformOrigin {
+		if err := verifyTransformEvaluation(dir, manifest, selection.validation, selection.validationInput, selection.digest, source); err != nil {
+			return reject("transform verification failed: " + err.Error())
+		}
+	} else if manifest.Generation != nil {
 		if err := verifyGenerationFiles(dir, manifest.Generation); err != nil {
 			return reject("generation file verification failed: " + err.Error())
 		}
@@ -827,7 +854,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if len(executionOptions.CommandPrefix) > 0 {
 			return reject("lineage execution is unsupported with a command wrapper")
 		}
-		if err := verifyLineage(ctx, dir, contractPath, manifest.Lineage, source); err != nil {
+		if err := verifyLineage(ctx, dir, manifest.Lineage, selection.raw, source); err != nil {
 			return reject("generator lineage verification failed: " + err.Error())
 		}
 	}
@@ -836,7 +863,7 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 		if declared.Language == "" {
 			declared.Language = language
 		}
-		rendered, err := renderCandidateVersion(contractPath, declared.Strategy, declared.Version)
+		rendered, err := renderFixedCandidate(selection.contract, selection.digest, declared.Strategy, declared.Version)
 		if err != nil {
 			return reject("generator provenance cannot be reproduced: " + err.Error())
 		}
@@ -852,13 +879,14 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 	// read again for it: a build runs from a selector-private staging directory
 	// and a script runs from a selector-private execution snapshot.
 	buildDir := dir
+	var goInputs []GoBuildSource
 	if expectedExtension == ".go" {
-		staged, err := stageVerifiedGoSources(dir, manifest.Source, source)
+		staged, inputs, err := stageVerifiedGoSources(dir, manifest.Source, source, goFiles)
 		if err != nil {
 			return reject("verified source could not be staged for the build: " + err.Error())
 		}
 		defer os.RemoveAll(staged)
-		buildDir = staged
+		buildDir, goInputs = staged, inputs
 	}
 	var snapshotPath string
 	var snapshot snapshotState
@@ -879,7 +907,8 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 			Language: LanguageGo, Command: buildCommand, Toolchain: toolchain,
 			GOOS: goos, GOARCH: goarch, CGOEnabled: cgo, GOFLAGS: goflags,
 			SourceDigest:     manifest.SourceDigest,
-			BuildInputDigest: buildInputDigest(source, toolchain, goos, goarch, cgo, goflags),
+			BuildInputDigest: withGoBuildSources(buildInputDigest(source, toolchain, goos, goarch, cgo, goflags), goInputs),
+			GoSourceFiles:    goInputs,
 			Reproducibility:  "not-tested",
 		}
 		buildCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -985,7 +1014,8 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 			Language: LanguageWasm, Command: "GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false",
 			Toolchain: toolchain, GOOS: "js", GOARCH: "wasm", CGOEnabled: "0",
 			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(binary),
-			ReproducedDigest: reproduced, BuildInputDigest: wasmBuildInputDigest(source, toolchain),
+			ReproducedDigest: reproduced, BuildInputDigest: withGoBuildSources(wasmBuildInputDigest(source, toolchain), goInputs),
+			GoSourceFiles:   goInputs,
 			Reproducibility: "path-independent-twice",
 		}
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
@@ -1024,7 +1054,8 @@ func evaluateCandidate(ctx context.Context, dir string, fixture Fixture, contrac
 			Language: LanguageWasi, Command: "GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false",
 			Toolchain: toolchain, GOOS: "wasip1", GOARCH: "wasm", CGOEnabled: "0",
 			SourceDigest: manifest.SourceDigest, BinaryDigest: digest(binary),
-			ReproducedDigest: reproduced, BuildInputDigest: wasiBuildInputDigest(source, toolchain),
+			ReproducedDigest: reproduced, BuildInputDigest: withGoBuildSources(wasiBuildInputDigest(source, toolchain), goInputs),
+			GoSourceFiles:   goInputs,
 			Reproducibility: "path-independent-twice",
 		}
 		receipt.BinaryDigest = receipt.BuildEvidence.BinaryDigest
@@ -1256,6 +1287,19 @@ func buildInputDigest(source []byte, toolchain, goos, goarch, cgoEnabled, goflag
 	return digest([]byte(strings.Join([]string{
 		buildCommand, LanguageGo, digest(source), toolchain, goos, goarch, cgoEnabled, goflags,
 	}, "\x00")))
+}
+
+// withGoBuildSources keeps the historical single-file digest. Multi-file
+// builds add the ordered names and digests of the exact staged Go sources.
+func withGoBuildSources(base string, files []GoBuildSource) string {
+	if len(files) <= 1 {
+		return base
+	}
+	fields := []string{"go-source-set/v1", base}
+	for _, file := range files {
+		fields = append(fields, file.Path, file.Digest)
+	}
+	return digest([]byte(strings.Join(fields, "\x00")))
 }
 
 func javaBuildInputDigest(source []byte, toolchain string) string {
@@ -1604,27 +1648,37 @@ func candidateSourcePath(dir, declared string) (string, error) {
 	return path, nil
 }
 
-// stageVerifiedGoSources copies the Go build inputs into a selector-private
-// directory and writes the declared source from the bytes that were checked
-// against the manifest digest, so the build cannot read a declared source that
-// differs from the verified one. Both reproducibility builds copy from this
-// directory. Other Go files of a multi-file candidate are read once here; the
-// manifest carries no digest for them and they are not verified.
-func stageVerifiedGoSources(dir, declared string, verified []byte) (string, error) {
+// stageVerifiedGoSources copies the already selected Go source paths into a
+// private directory and records the bytes written there. The declared source
+// is staged from the bytes checked against the candidate manifest.
+func stageVerifiedGoSources(dir, declared string, verified []byte, files []string) (string, []GoBuildSource, error) {
 	staged, err := os.MkdirTemp("", "tei-generator-verified-*")
 	if err != nil {
-		return "", err
-	}
-	if err := copyGoSources(dir, staged); err != nil {
-		os.RemoveAll(staged)
-		return "", err
+		return "", nil, err
 	}
 	name := filepath.Clean(filepath.FromSlash(declared))
-	if err := os.WriteFile(filepath.Join(staged, name), verified, 0o644); err != nil {
-		os.RemoveAll(staged)
-		return "", err
+	inputs := make([]GoBuildSource, 0, len(files))
+	for _, file := range files {
+		content := verified
+		if file != name {
+			path, err := candidateSourcePath(dir, file)
+			if err != nil {
+				os.RemoveAll(staged)
+				return "", nil, err
+			}
+			content, err = os.ReadFile(path)
+			if err != nil {
+				os.RemoveAll(staged)
+				return "", nil, err
+			}
+		}
+		if err := os.WriteFile(filepath.Join(staged, file), content, 0o644); err != nil {
+			os.RemoveAll(staged)
+			return "", nil, err
+		}
+		inputs = append(inputs, GoBuildSource{Path: file, Digest: digest(content)})
 	}
-	return staged, nil
+	return staged, inputs, nil
 }
 
 // snapshotState is what the selector can observe about the execution snapshot

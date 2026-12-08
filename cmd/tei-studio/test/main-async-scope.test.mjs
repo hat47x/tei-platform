@@ -6,7 +6,7 @@ import {runInNewContext} from "node:vm";
 import {createReadOnlyClient} from "../assets/client.mjs";
 import {createPreviewScope} from "../assets/preview-scope.mjs";
 import {summarizeView} from "../assets/view-format.mjs";
-import {describeField, OPERATION_CALLS, planOperationForm, planOperationSurface} from "../assets/operation-form.mjs";
+import {describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS} from "../assets/operation-form.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -71,7 +71,7 @@ async function boot() {
   // an injected Wails bridge and a minimal deterministic DOM.
   await runInNewContext("(async () => {\n" + src + "\n})()", {
     document, Call, createReadOnlyClient, createPreviewScope, summarizeView,
-    describeField, OPERATION_CALLS, planOperationForm, planOperationSurface,
+    describeField, OPERATION_CALLS, planApplicationScreen, planDerivedRun, planOperationForm, planOperationSurface, WRITE_KINDS,
   });
   return {
     calls,
@@ -252,4 +252,113 @@ test("Operation lane: editing the operation ID invalidates the shown form", asyn
   h.fire("operation-id", "input");
   assert.equal(h.element("operations-state").textContent, "");
   assert.equal(h.element("operations-output").children.length, 0);
+});
+
+test("Operation lane: changing the Application clears an already displayed form", async () => {
+  const h = await boot();
+  h.element("application-id").value = "order_entry";
+  h.fire("application-id", "input");
+  const first = h.fire("view-operation-form");
+  assert.deepEqual(h.calls[0].args, ["W1", "order_entry", "order_entry.create.sales.order"]);
+  h.calls[0].resolve(success({
+    effect: "read-only",
+    operation: "order_entry.create.sales.order",
+    title: "create sales.order",
+    kind: "create",
+    fields: [{name: "order_id", label: "orderId", control: "text", required: true, key: true}],
+    businessKey: ["order_id"],
+    authorityLimits: ["form-is-not-execution-authority"],
+  }));
+  await first;
+  assert.match(h.element("operations-state").textContent, /導出結果/);
+  assert.ok(h.element("operations-output").children.length > 0);
+  h.element("application-id").value = "other_app";
+  h.fire("application-id", "input");
+  assert.equal(h.element("operations-state").textContent, "");
+  assert.equal(h.element("operations-output").children.length, 0);
+  assert.equal(h.element("view-operation-form").disabled, false);
+  // An Application switch never executes an operation by itself.
+  assert.equal(h.calls.length, 1);
+});
+
+for (const outcome of ["late success", "late refusal"]) {
+  test("Operation lane: Application A→B→A discards " + outcome + " without unlocking the fresh request", async () => {
+    const h = await boot();
+    const changeApplication = value => {
+      h.element("application-id").value = value;
+      h.fire("application-id", "input");
+    };
+    changeApplication("order_entry");
+    const first = h.fire("view-operation-surface");
+    assert.deepEqual(h.calls[0].args, ["W1", "order_entry"]);
+    changeApplication("other_app");
+    assert.equal(h.element("operations-state").textContent, "");
+    assert.equal(h.element("operations-output").children.length, 0);
+    changeApplication("order_entry");
+    const second = h.fire("view-operation-form");
+    assert.equal(h.calls.length, 2);
+    assert.deepEqual(h.calls[1].args, ["W1", "order_entry", "order_entry.create.sales.order"]);
+    if (outcome === "late success") {
+      h.calls[0].resolve(success({
+        effect: "read-only",
+        application: "order_entry",
+        operations: [{id: "order_entry.read.sales.order", kind: "read", target: "sales.order", origin: "derived", autonomy: "unattended"}],
+        gaps: [],
+        summary: {operations: 1, derived: 1, declared: 0, unattended: 1, gaps: 0},
+        authorityLimits: ["operation-surface-is-not-execution-authority"],
+      }));
+    } else {
+      h.calls[0].resolve({ok: false, failure: {code: "OLD_APPLICATION_REFUSAL"}});
+    }
+    await first;
+    assert.equal(h.element("operations-output").children.length, 0);
+    assert.equal(h.element("operations-state").textContent, "実行中…");
+    assert.equal(h.element("view-operation-surface").disabled, true);
+    assert.equal(h.element("view-operation-form").disabled, true);
+    h.calls[1].resolve(success({
+      effect: "read-only",
+      operation: "order_entry.create.sales.order",
+      title: "create sales.order",
+      kind: "create",
+      fields: [{name: "order_id", label: "orderId", control: "text", required: true, key: true}],
+      businessKey: ["order_id"],
+      authorityLimits: ["form-is-not-execution-authority"],
+    }));
+    await second;
+    assert.match(h.element("operations-state").textContent, /入力項目：導出結果/);
+    assert.ok(h.element("operations-output").children.length > 0);
+    assert.equal(h.element("view-operation-form").disabled, false);
+  });
+}
+
+test("Application screen: shared lane discards stale screen and renders fresh placement", async () => {
+  const h = await boot();
+  const change = value => { h.element("application-id").value = value; h.fire("application-id", "input"); };
+  change("old");
+  const first = h.fire("view-application-screen");
+  assert.equal(h.calls[0].method, "main.StudioBridge.ViewApplicationScreen");
+  assert.deepEqual(h.calls[0].args, ["W1", "old"]);
+  change("new");
+  const second = h.fire("view-application-screen");
+  const screen = application => ({
+    application, effect: "read-only",
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: "sales.order", title: "Order", kind: "record", operations: [{
+      id: "read.order", kind: "read", form: {operation: "read.order", kind: "read", target: "sales.order", effect: "read-only", fields: [], authorityLimits: ["form-is-not-execution-authority"]}
+    }]}],
+    unplaced: [{operation: "other", kind: "create", reason: "not derived"}]
+  });
+  h.calls[0].resolve(success(screen("old")));
+  await first;
+  assert.equal(h.element("operations-output").children.length, 0);
+  assert.equal(h.element("view-application-screen").disabled, true);
+  h.calls[1].resolve(success(screen("new")));
+  await second;
+  assert.match(h.element("operations-state").textContent, /画面構成：導出結果/);
+  const children = h.element("operations-output").children;
+  assert.ok(children.some(node => node.textContent === "new / read-only"));
+  assert.ok(children.some(node => node.textContent === "other：not derived"));
+  assert.ok(children.some(node => node.id === "section" && node.children.length > 0));
+  assert.equal(h.element("view-application-screen").disabled, false);
+  assert.equal(h.calls.length, 2);
 });

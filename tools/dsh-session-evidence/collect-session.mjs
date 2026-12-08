@@ -371,6 +371,50 @@ export function collectSession(logText, options = {}) {
   const sandboxModes = events.filter((e) => e.type === "sandbox/mode").map((e) => ({ seq: e.seq, ...e.data }));
   const approvalPolicies = events.filter((e) => e.type === "approval/policy").map((e) => ({ seq: e.seq, ...e.data }));
 
+  // Who raised the privilege, and by what. A mid-session change to
+  // danger-full-access is a fact a reviewer has to be able to attribute: the
+  // three mode events say what changed, but not who asked for it. Measured on
+  // session-cb952526 (2026-12-01): seq 425 approval/asked -> 426 allowed-once
+  // for a single `worktree add`, then seq 434 command/run with
+  // source.kind = "user" and args " danger-full-access", then 435/436/437 all
+  // three modes flip together, then 438 agent/inbox/spliced tells the model the
+  // policy changed. Recording the command ties the flip to its cause.
+  const permissionCommands = events
+    .filter((e) => e.type === "command/run")
+    .filter((e) => e.data?.name === "permission")
+    .map((e) => ({
+      seq: e.seq,
+      commandId: e.data?.commandId ?? null,
+      name: e.data?.name ?? null,
+      args: typeof e.data?.args === "string" ? e.data.args.trim() : null,
+      sourceKind: e.data?.source?.kind ?? null,
+    }));
+  // The `reason` on approval/asked is the requester's own sentence for why the
+  // privilege was needed. Measured on session-cb952526 (2026-12-01, seq 425):
+  // "escalate sandbox to danger-full-access: Issue #2016の作業を隔離ブランチで
+  // 進めるため、リポジトリの.git参照とworktree管理領域への書き込みが必要です。"
+  // Without it the evidence says an escalation was approved but not why anyone
+  // thought it was needed, so a reviewer cannot separate a justified escalation
+  // from one the requester could not explain.
+  const approvalEvidence = events
+    .filter((e) => e.type === "approval/asked" || e.type === "approval/decided")
+    .map((e) => ({
+      seq: e.seq,
+      phase: e.type === "approval/asked" ? "asked" : "decided",
+      approvalId: e.data?.id ?? null,
+      toolName: e.data?.toolName ?? null,
+      callId: e.data?.callId ?? null,
+      outcome: e.data?.outcome ?? null,
+      reason: e.type === "approval/asked" ? (e.data?.reason ?? null) : null,
+      reasonBytes: e.type === "approval/asked" && typeof e.data?.reason === "string"
+        ? Buffer.byteLength(e.data.reason, "utf8")
+        : null,
+    }));
+  const policyNotifications = events
+    .filter((e) => e.type === "agent/inbox/spliced")
+    .filter((e) => JSON.stringify(e.data ?? "").includes("approval policy"))
+    .map((e) => ({ seq: e.seq, target: e.data?.target ?? null }));
+
   const userMessages = events.filter((e) => e.type === "user/message").map((e) => {
     const text = (e.data?.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
     const bytes = Buffer.byteLength(text, "utf8");
@@ -412,6 +456,11 @@ export function collectSession(logText, options = {}) {
       resultSha256: sha256hex(buf),
       cwd: e.data?.meta?.cwd ?? null,
       unknownTool: unknownToolMatch ? unknownToolMatch[1] : null,
+      // The first line of an error result is what names the failure family
+      // ("cannot modify ...: file has not been read", a usage refusal, an
+      // ENOENT). Kept for every error so a classifier does not need the raw
+      // session log to group them.
+      errorHead: msg.isError === true ? text.trim().split("\n")[0].slice(0, 160) : null,
       text,
     });
   }
@@ -435,6 +484,7 @@ export function collectSession(logText, options = {}) {
       resultSeq: r ? r.seq : null, resultReceived: r !== null,
       resultBytes: r ? r.resultBytes : null, resultSha256: r ? r.resultSha256 : null,
       resultIsError: r ? r.isError : null,
+      errorHead: r ? r.errorHead : null,
       argumentsParseError: c.argumentsParseError,
     };
     if (c.tool === "pwsh" && c.arguments && typeof c.arguments.command === "string") {
@@ -535,11 +585,39 @@ export function collectSession(logText, options = {}) {
   // replies, dominated by `pwctl` (843) and `pwash` (193) — both intended as
   // `pwsh`. The counts are observations about the harness, not a claim about
   // the work done.
+  // Error results grouped by their first line with digits blanked, so the same
+  // failure (a path, a row number) groups together. This is what turned the
+  // 2026-12-05 measurement into one actionable finding: 71.7% of a session's
+  // errors were the single "read before editing" shape.
+  const errorFamilies = {};
+  for (const row of calls) {
+    if (!row.resultIsError || !row.errorHead) continue;
+    const key = row.errorHead.replace(/[0-9]+/g, "N").slice(0, 120);
+    errorFamilies[key] = (errorFamilies[key] || 0) + 1;
+  }
+
   const unknownTools = {};
   for (const row of callsOut) {
     const tool = resultByCall.get(row.callId)?.unknownTool;
     if (!tool) continue;
     unknownTools[tool] = (unknownTools[tool] || 0) + 1;
+  }
+
+  // Calls that were refused for a missing required argument, grouped by tool.
+  // This is the shape that dominated one 2026-12-07 session: 211 errors, 196 of
+  // them `pwsh` calls sent without `command` (the other fields were filled, so
+  // the call looked complete). A run that keeps repeating the same refused
+  // shape is burning turns without noticing; naming the tool and the missing
+  // argument makes the pattern visible in the evidence instead of only in the
+  // raw log.
+  const missingArgs = {};
+  for (const row of callsOut) {
+    if (!row.resultIsError) continue;
+    const head = row.errorHead || "";
+    const match = /missing required property "([^"]+)"/.exec(head);
+    if (!match) continue;
+    const key = `${row.tool || "unknown"}: ${match[1]}`;
+    missingArgs[key] = (missingArgs[key] || 0) + 1;
   }
 
   // --- TEI invocation summary --------------------------------------------
@@ -600,6 +678,7 @@ export function collectSession(logText, options = {}) {
     agentPreset: session?.agentPreset ?? null,
     isSeeded: session?.isSeeded ?? false,
     presets, sandboxModes, approvalPolicies,
+    permissionCommands, approvalEvidence, policyNotifications, missingArgs,
     userMessages: userMessages.map(({ text, ...rest }) => rest),
     participantTaskMatched: participantTask ? { seq: participantTask.seq, sha256: participantTask.sha256, bytes: participantTask.bytes } : null,
     counts: {
@@ -617,6 +696,7 @@ export function collectSession(logText, options = {}) {
       steps: steps.length,
     },
     unknownToolNames: unknownTools,
+    errorFamilies,
     pairing: {
       unpairedCallIds: unpairedCalls,
       orphanResultCallIds: orphanResults,
@@ -647,15 +727,17 @@ export function collectSession(logText, options = {}) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
-    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>]");
+    console.error("usage: node collect-session.mjs <session.v4.jsonl.zstd|dir> [-o out.json] [--task-file <task>] [--fail-on <key>=<max>[,<key>=<max>...]]");
     process.exit(2);
   }
   let input = argv[0];
   let out = null;
   let taskFile = null;
+  let failOn = null;
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === "-o") { out = argv[++i]; continue; }
     if (argv[i] === "--task-file") { taskFile = argv[++i]; continue; }
+    if (argv[i] === "--fail-on") { failOn = argv[++i]; continue; }
   }
   if (fs.existsSync(input) && fs.statSync(input).isDirectory()) {
     input = path.join(input, "session.v4.jsonl.zstd");
@@ -675,6 +757,65 @@ async function main() {
   if (out) fs.writeFileSync(out, text);
   else console.log(text);
   if (out) console.error(`wrote ${out} (${text.length} bytes)`);
+
+  // --fail-on turns repeated measurement into an automatic check. The decision
+  // is made by evaluateFailOn so it can be tested without running the collector
+  // (this package's tests import the functions rather than spawn the CLI).
+  if (failOn) {
+    const verdict = evaluateFailOn(result, failOn);
+    if (verdict.error) {
+      console.error(verdict.error);
+      process.exit(2);
+    }
+    if (verdict.exceeded.length > 0) {
+      console.error(`--fail-on exceeded: ${verdict.exceeded.join("; ")}`);
+      process.exit(1);
+    }
+  }
+}
+
+// evaluateFailOn decides whether a collected session exceeds the limits a
+// caller declares with `--fail-on <key>=<max>[,...]`.
+//
+// A session whose evidence exceeds a declared limit makes the run fail, so the
+// pattern the knowledge index describes is asserted instead of only observed.
+// Counts come from the same aggregates the summary reports (errorFamilies keys
+// are matched by prefix, digits already blanked).
+//
+// It returns `{error}` for a spec it cannot read, and `{exceeded}` naming each
+// limit the session is over; a run whose limits all hold returns `{exceeded:
+// []}`. An unknown key is not an error: it matches no error family and so
+// counts zero, which keeps "I invented a key" from passing silently as "no
+// evidence of that pattern" only when the caller checks the key spelling.
+export function evaluateFailOn(result, failOn) {
+  const exceeded = [];
+  for (const part of failOn.split(",")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) {
+      return { error: `--fail-on: expected <key>=<max>, got "${part}"` };
+    }
+    const key = part.slice(0, eq).trim();
+    const max = Number(part.slice(eq + 1).trim());
+    if (!Number.isFinite(max) || max < 0) {
+      return { error: `--fail-on: <max> must be a non-negative number, got "${part}"` };
+    }
+    let count;
+    if (key === "errors" || key === "errorCount") {
+      count = (result.calls ?? []).filter((c) => c.resultIsError === true).length;
+    } else if (key === "unknownTools") {
+      count = Object.values(result.unknownToolNames ?? {}).reduce((a, b) => a + b, 0);
+    } else if (key.startsWith("missingArgs:")) {
+      count = result.missingArgs?.[key.slice("missingArgs:".length)] ?? 0;
+    } else {
+      count = Object.entries(result.errorFamilies ?? {})
+        .filter(([family]) => family.startsWith(key))
+        .reduce((a, [, n]) => a + n, 0);
+    }
+    if (count > max) {
+      exceeded.push(`${key}: ${count} > ${max}`);
+    }
+  }
+  return { exceeded };
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;

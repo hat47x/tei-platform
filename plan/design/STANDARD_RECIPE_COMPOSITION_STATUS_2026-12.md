@@ -1,6 +1,6 @@
 # 標準Recipeの構成状態：少量の宣言から、どこまで機能になるかを読む
 
-- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
+- 状態: **実装済みの読み取り専用投影**。`tei recipes` と `internal/operations` の `DeriveStandardRecipes` が現行mainに入る版（規則v6、`unreached`・`next`・`proposals`（coverage順・順位の範囲を明示）を含む）の設計記録である。実行・権限・画面生成・Recipeの上書き規則は**この文書では決めない**。
 - 関連: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Data-firstから標準CRUDまで）、[#3796](https://github.com/hat47x/tei-platform/issues/3796)（標準構成の製品受入）、[#5862](https://github.com/hat47x/tei-platform/issues/5862)（Recipe更新で案件の明示設定を失わない）、[#5931](https://github.com/hat47x/tei-platform/issues/5931)（P番号からRecipeへ到達する手段）
 - 前提: [標準CRUDの導出](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md)、[操作面の導出](OPERATION_SURFACE_DESIGN_2026-11.md)（特に §14 W3 と「追記（2026-11-07）」）、[Application Pattern v1](APPLICATION_PATTERN_V1_DESIGN.md)、[モデル駆動パターンの保証境界](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md)
 - 参照実装: [操作とPatternの突き合わせ](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)（W3の対応表を試した記録）
@@ -33,6 +33,18 @@ TEIの標準化の目的は、**少量の宣言から実用的な機能を構築
 
 `via` は宣言がDataをどう名指したかを示す。`data`（`browse`・`record`）、`relation`（`reference`・`header-detail`はRelationのtarget Data）、`capability`（`command`はCapabilityの効果の対象Data）。
 
+さらに、**どのDataにも並べられなかった宣言**を `unreached` に列挙する（`application`・`pattern`・`kind`・`subject`・`reason`・`detail`）。`subject` は宣言が名指したData・Relation・Capabilityで、何も名指していなければ空である。
+
+| `reason` | 意味 | `subject` |
+| --- | --- | --- |
+| `relation-unresolved` | 名指したRelationがこのWorkspaceに無い、またはtargetを宣言していない | Relation ID |
+| `capability-without-effect` | `command`のCapabilityがDataへの効果を宣言していない（導出される書込み操作が無い） | Capability ID |
+| `no-persistence` | 宣言が名指したDataに、そのApplicationのaliasから届くpersistence mappingが無い | Data ID |
+| `missing-semantics` | 宣言が必須の対象（`data`・`relation`・`capability`）を名指していない、または名指したDataがWorkspaceに無い | 名指した値、無ければ空 |
+| `unsupported-kind` | 本規則が読む五種類（`browse`・`record`・`reference`・`command`・`header-detail`）以外のKind | 空 |
+
+**`unreached` は宣言の誤りを判定しない。** 効果を持たない `command` やpersistence mappingの無い `reference` は宣言の**状態**であり、本投影はその状態が機能導出に届かないことを理由付きで述べるだけである。理由は宣言の読みから決まり、`detail` にその読みを書く。並べられた宣言は `declarations` に、並べられなかった宣言は `unreached` に入り、**黙って消える宣言は無い**。
+
 ## 3. 何を導出し、何を導出しないか
 
 ### 3.1 操作は再導出しない
@@ -45,13 +57,116 @@ W3（宣言と導出の優先順位）は[操作面の設計](OPERATION_SURFACE_
 
 ### 3.3 効果を持たない `command` はDataを名指さない
 
-Capabilityが `effect` を宣言していない `command` は、この投影ではどのDataにも付かない。既定値で埋めない。参照Workspaceの `order_entry.submit_order` はこの形で、`declarations` に現れない（参照実装の[観測](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)と同じ読み）。
+Capabilityが `effect` を宣言していない `command` は、この投影ではどのDataにも付かない。既定値で埋めない。参照Workspaceの `order_entry.submit_order` はこの形で、`declarations` に現れず、**`unreached` に `capability-without-effect` として理由付きで現れる**（参照実装の[観測](../../plan/evidence/OPERATION_PATTERN_CROSSWALK_REFERENCE_2026-11-07/README.md)と同じ読み）。
 
-### 3.4 `nextStep` は助言を発明しない
+### 3.4 `unreached` は黙って消えない
+
+規則v1では、並べられない宣言はどこにも現れなかった。`reference` が名指すDataにpersistence mappingが無い場合（参照Workspaceの `repair_intake.customer_reference` と `order_entry.customer_reference`）や、`command` のCapabilityが効果を宣言していない場合、そのApplicationの応答は**空のcomposition一覧だけ**になり、設計者は「宣言が足りない」以外の何も読めなかった。規則v2はこれを直す。
+
+- 並べられなかった宣言は必ず `unreached` に入る。応答に現れない宣言は無い。
+- `reason` は五つの閉じた語彙である（§2の表）。
+- `unreached` を空にする場合も `[]` として述べる。欠落と「無い」を区別する。
+
+### 3.5 `nextStep` は助言を発明しない
 
 `nextStep` は `gaps` の要素の一つを選ぶだけで、新しい理由を書かない。順序は操作種別（`list` < `read` < `create` < `update` < `retire`）、次に種別名と理由で決まる。未解決が無ければ `nextStep` は**付かない**。空の助言で「次はこれ」と言わない。
 
-### 3.5 状態は実行可否ではない
+`unreached` は `nextStep` と別の欄である。`nextStep` は**Dataの導出を一つ増やす**ための未解決を指し、`unreached` は**Dataに届かなかった宣言**を指す。同じ宣言が両方に現れることはない。
+
+### 3.5.1 `next` は診断を次の一手に変える
+
+`unreached` の各要素は `reason` で止まった理由を述べるが、それだけでは「では何を書けばよいか」は読めない。規則v3は、要素ごとに**一つだけ** `next` を付ける。
+
+```json
+"unreached": [{
+  "pattern": "repair_intake.customer_reference",
+  "reason": "no-persistence",
+  "next": {
+    "kind": "persistence",
+    "subject": "customer.customer",
+    "elements": ["customer.customer", "master_data"],
+    "where": "master_data",
+    "detail": "adds the persistence mapping for customer.customer, which turns its unreached declarations into a usable composition with list and read",
+    "basis": "the declaration names customer.customer; no persistence mapping for it is reachable through the application's database aliases"
+  }
+}]
+```
+
+`next` は次を守る。
+
+| 規則 | 意味 |
+| --- | --- |
+| **要素を発明しない** | `elements` と `where` に入るのは、Workspaceが既に宣言している要素だけである。`where` が決まらなければ**空**にし、名前を作らない（`TestStandardRecipesNextProposalNamesOnlyExistingElements`が、どのデータベースも名乗らないnamespaceで固定する） |
+| **Sourceを書かない** | `next` は宣言の**種類**と対象を名指すだけで、`*.tei`を生成しない。適用は#5862の担当である |
+| **一つに限る** | 複数の候補を並べて選ばせない。`next` は一つの欄で、無ければ**付かない** |
+| **判断をしない** | 「この宣言だけが正しい」とは言わない。`basis` に読みの根拠を書き、`detail` に**この応答で何が変わるか**だけを書く |
+| **決められないときは付けない** | 対象を名指さない宣言・本規則が読まないKindは `next` を持たない。何についての宣言かを著者が決めるまで、対象は名指せない（`TestStandardRecipesDoNotProposeForUndecidableDeclarations`） |
+
+`reason` と `next.kind` の対応:
+
+| `reason` | `next.kind` | 名指す要素 |
+| --- | --- | --- |
+| `no-persistence` | `persistence` | 宣言が名指したData、そのnamespaceを既に名乗るデータベース |
+| `capability-without-effect` | `effect` | そのCapability、それが既に挙げている入力・出力のData（重複は畳む） |
+| `relation-unresolved` | `relation` | そのRelation。**targetは発明しない**（`elements` は空） |
+| `missing-semantics` / `unsupported-kind` | （なし） | 対象が決まらないため付けない |
+
+### 3.5.2 `proposals` は「書くべき宣言の数」を返す
+
+`unreached` と `next` だけでは、設計者の問いに答えられない。**「宣言をいくつ書けばよいか」**である。同じ宣言が複数のApplicationの宣言を同時に届かせることがあるため、`unreached` の件数は残作業の件数ではない。
+
+参照Workspaceでは `unreached` が3件、`next` も3件あるが、**実際に書く宣言は2つ**である。`customer.customer` へのpersistence mappingは `order_entry` と `repair_intake` の両方の宣言を同時に届かせる。
+
+```json
+"proposals": [
+  { "kind": "persistence", "subject": "customer.customer", "where": "master_data",
+    "clears": ["order_entry/order_entry.customer_reference",
+               "repair_intake/repair_intake.customer_reference"],
+    "applications": ["order_entry", "repair_intake"] },
+  { "kind": "effect", "subject": "sales.order.submit", "where": "sales",
+    "clears": ["order_entry/order_entry.submit_order"], "applications": ["order_entry"] }
+],
+"summary": { "unreached": 3, "proposals": 2 }
+```
+
+**例の並びは、§3.5.3で述べる被覆順（v5）である。** より多くの宣言を届かせる `persistence` が先に来る。アルファベット順（`effect` が先）ではない。
+
+`proposals` は次を守る。
+
+| 規則 | 意味 |
+| --- | --- |
+| **同一宣言は一つに畳む** | 同じ `kind`・`subject`・`where` の三つ組は同じ宣言である。`clears` に全対象を、`applications` に重複を除いたApplicationを並べる |
+| **場所が違えば畳まない** | `where` が違えば別の宣言である。あるデータベースのmappingは、別のデータベースを必要とする宣言を届かせない |
+| **`unreached` を置き換えない** | `proposals` は `unreached` の要約ではなく、別の欄である。どちらも読める。`next` の無い宣言は `proposals` に現れない |
+| **数えるのは宣言だけ** | `summary.proposals` は残作業の件数（宣言の数）であり、`unreached`（宣言の状態）とは別の数である |
+
+### 3.5.3 `rank` は被覆順であり、業務の優先順位ではない
+
+`proposals` が2件以上あるとき、設計者は「どれから書くか」を読みたい。しかし、**どの作業が先に要るかは Owner の判断**（#3796）であり、投影が決められるものではない。v5はこの問いに、**判断ではなく事実**で答える。
+
+| 欄 | 内容 |
+| --- | --- |
+| `rank` | 被覆順での位置（1始まり）。`clears` が多い宣言が先、同数なら `applications` が多い方が先、それでも同数なら `kind`/`subject`/`where` で安定化する |
+| `basis` | その順位がどの数値から来たかを述べる。**`not which work matters first`** という語を必ず含む |
+
+被覆順を選んだ理由は、それが**宣言についての事実**だからである。Workspaceに何件の未解決があり、一つの宣言が何件を届かせるかは、読み取れる数値である。業務上の重要度は読み取れる数値ではなく、読めないものを順序として返すことは、判断の偽装になる。
+
+参照Workspaceでは、`persistence`（2件の宣言を2つのApplicationで届かせる）が `rank` 1、`effect`（1件）が `rank` 2になる。**アルファベット順なら `effect` が先になるため、順序が変わることは、この並びが名前順でないことの観測にもなる。**
+
+`authorityLimits` に `next-step-names-one-derivation-gap-and-does-not-choose-an-implementation` が既にあるように、`rank` も実装の選択をしない。順序は「このWorkspaceで何件届くか」の逆順であり、Ownerが業務の優先順位を付けるときの入力に過ぎない。
+### 3.5.4 順位の数えられる範囲は、順位と一緒に述べる
+
+`rank` の数は、**報告している集合の中で**の数である。`-application` で絞った報告は、フィルタが残した宣言だけを数える。同じ宣言でも、Workspace全体では2件を届かせるのが、絞った報告では1件にしかならない。
+
+v5までは `basis` が被覆の数だけを述べていたため、絞った報告の `rank: 1` が全体の1位と誤って読まれる余地があった。v6は `basis` に範囲を書く。
+
+| 報告 | `basis` の範囲の語 |
+| --- | --- |
+| Workspace全体 | `The counts cover every application in this Workspace` |
+| `-application X` で絞った報告 | `The counts cover application X only, because the report was filtered to it; the same declaration may reach more entries in other applications` |
+
+**なぜ `rank` 自体は変えないか。** 絞った報告の中での被覆順は、その報告の中では正しい。変えるべきは「順位が何を数えているか」の明示であり、順位の値ではない。Node Consumer はこの語を検査する（`cover application X only` が無い絞った報告、`cover every application` が無い全体報告を拒否する）。
+### 3.6 状態は実行可否ではない
 
 `usable` は「`list` と `read` が導出された」以上の意味を持たない。Providerの存在、権限、効果、画面生成、同時更新の保証は別の資格である。`authorityLimits` の `composition-status-is-not-execution-authority` がその境界を明示する。
 
@@ -65,8 +180,16 @@ Capabilityが `effect` を宣言していない `command` は、この投影で�
 | `state` | `list`+`read` の有無だけで決まること（`sales.note` は `partial`） |
 | `nextStep` | 報告順ではなく操作種別順で選ばれること、`gaps` の要素と同一であること |
 | `declarations` | `data`/`relation`/`capability` の三経路と `subject`、効果なし `command` が付かないこと |
+| `unreached` | 五つの理由語彙、`subject` が名指した値であること、空のとき `[]` であること、並べられなかった宣言が応答から消えないこと |
 | 決定性 | 同じWorldから二回導出して同一になること |
 | フィルタ | 絞るだけで広げないこと、未知のApplicationで空になること |
+
+参照Workspaceでの実CLI期待（宣言から手で書いたもの）:
+
+| Application | 期待 |
+| --- | --- |
+| `order_entry` | 2 composition（`sales.order`・`sales.order_line`、いずれも`usable`）。`submit_order` が `capability-without-effect`、`customer_reference` が `no-persistence` で `unreached` に各1件 |
+| `repair_intake` | composition 0件。`customer_reference` が `no-persistence` で `unreached` に1件 |
 
 ## 5. 実行方法
 
@@ -79,9 +202,24 @@ go test ./cmd/tei -run TestRecipesCommand -count=1
 
 引数誤りは他の読み取り専用コマンドと同じく、stdoutに一つの `INVALID_ARGUMENT` 封筒・終了コード2で答える。
 
+## 5.1 「宣言一つで機能が一つ増える」ことの実測
+
+この投影の目的は**少量の宣言から実用的な機能を構築できること**であり、その主張は次の形で測れる。参照Workspaceの `repair_intake` は `customer.customer` へのpersistence mappingを持たないため、`unreached` に `no-persistence` が1件出て `compositions` は0だった。**宣言を一つだけ**（`persist master_data.customer { ... }`）足すと、次のように変わった。
+
+| | 足す前 | 足した後 |
+| --- | --- | --- |
+| `compositions` | 0 | 1（`customer.customer`） |
+| `state` | — | `usable` |
+| `operations` | 0 | 2（`list`・`read`） |
+| `unreached` | 1（`no-persistence`） | 0 |
+
+意味・Pattern・Applicationの宣言は変えていない。元の宣言 `repair_intake.customer_reference` は `unreached` から `declarations` へ移り、宣言自体は消えていない。
+
+**この観測が示すのは「宣言の組が変われば投影が変わる」ことだけである。** `usable` は実行可否ではなく、足した表名・列名は合成であり、実DB・実Provider・画面・Ownerの意味受理は未検証のままである。記録と再現手順は[宣言一つで機能が一つ増えることの実測](../evidence/RECIPE_ONE_DECLARATION_DELTA_2026-12-03/README.md)、機械で固定した同じ観測は `TestStandardRecipesOneDeclarationBuysOneFunction` にある。
+
 ## 6. 今回の確定範囲と、次に決めること
 
-**確定したこと**は、少量の宣言から**どこまで機能になっているか**と**次に何を宣言すれば一つ増えるか**を、既存の導出と宣言から一つの読み取り専用投影として返せること、そしてその読みが独立Expectedで固定されていることである。新しいDSL構文、Recipeの保存形式、第二の導出規則は追加していない。
+**確定したこと**は、少量の宣言から**どこまで機能になっているか**と**次に何を宣言すれば一つ増えるか**を、既存の導出と宣言から一つの読み取り専用投影として返せること、そして**機能に届かなかった宣言も理由付きで応答から読めること**、その読みが独立Expectedで固定されていることである。新しいDSL構文、Recipeの保存形式、第二の導出規則は追加していない。
 
 **決めていないこと**（既存の担当へ返す）:
 

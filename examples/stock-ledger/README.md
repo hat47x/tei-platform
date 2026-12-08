@@ -18,6 +18,7 @@
 | `stock.stock_item.on_hand_non_negative` | 手持ちは負でない（0 は許す） | 行 |
 | `stock.movement.quantity_positive` | 入出庫の数量は正（0 は許さない） | 行 |
 | `stock.warehouse.stock.sku_unique` | 一つの倉庫の中で SKU は重複しない | 関係全体 |
+| `stock.stock_count.counted_quantity_non_negative` | 棚卸の実地数量は負でない（0 は空の棚という事実で受理） | 行 |
 
 `on_hand_non_negative` は、`positive` 述語ではなく、**宣言した Operator** `stock.non_negative` と、その実装 `tei.number.non-negative` の選択で表現する。`positive` は「0 より大きい」であり、手持ち 0 を不成立にしてしまうため使わない。
 
@@ -40,7 +41,72 @@ rule stock.stock_item.on_hand_non_negative:
 - `stock_ledger` — 在庫行（`stock.warehouse.stock`）を読み、手持ちの規則と SKU の一意を答える。
 - `stock_movements` — 入出庫（`stock.warehouse.movements`）を読み、数量の規則を答える。
 
+
 **これは製品の制約から来ている。** `tei validate` は、Application が使う規則が、その Application のすべての header-detail Binding の関係から答えられることを要求する（`HEADER_DETAIL_BINDING_RULE_OTHER_RELATION`）。一つの Application に両方の関係を入れると、どちらかの規則が他方の関係では答えられないと判定される。規則の対象関係ごとに Application を分けるのが、現在の標準機構での正しい形である。
+
+## 一覧（browse）と明細（header-detail）
+
+棚卸も同じ形で読める。\stock_ledger.stock_counts_list\ は \stock.stock_count\ の一覧で、\stock_ledger.stock_counts\（\ORDER BY counted_on, stock_count_id\）を倉庫ごとに読む。実PostgreSQLの受入は \cmd/tei\ の DSN ゲート試験（\TestStockCountListReadsRealPostgresThroughTheProductCLI\）が確かめる：Seed の棚卸 201（SKU-A、135）と 202（SKU-B、0）が同日のID順に返り、coverage は \partial\、入出庫と在庫行の規則は otAsked\ に理由付きで出る。棚卸の無い倉庫は空の一覧を返し、関係全体の主張はしない。
+
+同じ入出庫を、二つの Pattern 種別で読む。
+
+| Pattern | 種別 | 入力 | 被覆 | 答える規則 |
+| --- | --- | --- | --- | --- |
+| `stock_ledger.warehouse_movements` | header-detail | 倉庫1件 | `complete` | 関係の明細行の規則 |
+| `stock_ledger.warehouse_movements_list` | browse | 倉庫1件 | **常に `partial`** | 返した頁の行の規則 |
+
+**一覧は「関係の全行」を主張しない。** browse Query は `WHERE` と `ORDER BY` を著者が書き、この読み取りはその SQL を関係の保存定義と照合しない。だから `coverage: partial` とその理由を返す。関係全体の規則（`relation-unique` など）は尋ねず、`notAsked` に理由を付す。頁に反例が無いことを「関係が満たす」と読ませないためである。
+
+`stock_ledger` の Application は在庫行の規則（`stock.stock_item.on_hand_non_negative`・`stock.warehouse.stock.sku_unique`）も `uses` しているが、一覧が返す行は入出庫であり、それらの属性は入出庫の項目ではない。**これらの規則も `notAsked` に理由付きで出る。** Application の規則を全部答えようとして別の Data の行に答えを付けることはしない。
+
+一覧の実例:
+
+```json
+{"application":"stock_ledger","pattern":"stock_ledger.warehouse_movements_list","coverage":"partial",
+ "rows":[{"key":"101"},{"key":"102"},{"key":"104"},{"key":"103"}],
+ "perRow":{"102":{"stock.movement.quantity_positive":"not-satisfied"}, ...},
+ "notAsked":{"stock.stock_item.on_hand_non_negative":"...not an item of stock.movement..."}}
+```
+
+## 現在高は入出庫と一緒に動く
+
+在庫の現在高 `on_hand` は、入出庫の記録と**同じ取引の中**で更新される、と宣言している。
+
+```tei
+capability stock.movement.record {
+    input movement stock.movement
+    outcome recorded stock.movement
+    outcome refused stock.movement
+    effect create stock.movement
+}
+
+capability stock.stock_item.apply_movement {
+    input movement stock.movement
+    outcome applied stock.stock_item
+    outcome refused stock.stock_item
+    effect update stock.stock_item
+}
+
+effect-rule stock.movement.records_on_hand {
+    on capability stock.movement.record
+    stage in-transaction
+    effect update stock.stock_item
+    via capability stock.stock_item.apply_movement
+    on-failure reject
+}
+```
+
+**的能力が二つある理由。** 一つの能力が持てる effect は一つ（`effect create stock.movement` だけ）なので、「記録する」と「現在高を動かす」は一つの能力の二つの effect としては書けない。二つ目は能力として宣言し、effect-rule が「記録が成立したときに、どの能力を介して」を宣言する。
+
+**`stage in-transaction` は読み方である。** 効果-commit 境界の `RunEffect` は `after-commit` と `compensation` だけを扱い、`in-transaction` は拒否する（`which the transaction already covers`）。つまりこの規則は、**能力自身の実装が同じ取引の中で行う**ことを宣言するもので、製品が後から適用するものではない。宣言は次の2つの投影で読める。
+
+- `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
+- `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
+- `tei data-linkage -workspace examples/stock-ledger` → 別名 `stock` が `stock.movement`・`stock.stock_item` の2つのDataに届き、**選ばれているProviderとそれを選んだenvironment**を返す。`host`・`reachable` は `not-derived` のままである（宣言は格納先とProviderを述べるが、そのinstanceを提供するhostも到達性も述べていない）。
+
+**実PostgreSQLで確かめた書込み**は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) にある。記録と現在高の更新は同じトランザクションで行われ、片方だけが残ることはない。引出が在庫を超えるときと、在庫にないSKUの入出庫のときは**記録も現在高も残らない**（拒否が全体を取り消す）。
+
+**していないこと。** 現在の実装は原子的な更新である。記録の後で別取引で現在高を動かす派生と、記録は成功したが現在高の更新に失敗したときの補償（取り消し記録）は実装していない。
 
 ## 物理
 
@@ -73,8 +139,43 @@ SKU 単独の一意制約を付けると、別の倉庫に同じ SKU を持つ�
 - `cmd/tei/stock_ledger_pg_test.go` が、使い捨て PostgreSQL に `desired-schema` の DDL と Seed を投入し、`tei view -environment` の行別三値・関係全体の答え・Coverage を `expected.json` と照合する。
 - DSN 未設定なら SKIP する。**SKIP は成功ではない。** CI では DSN を設定して実行し、SKIP が残っていないことを確かめる。
 
+### 手元で実行する
+
+このディレクトリには**この例だけを動かす単体のコマンドがありません**。受入は `cmd/tei` の試験として書かれています。動かすには、次の三つを用意します。
+
+1. **捨ててよい PostgreSQL のデータベースを一つ**。名前は `tei_stock_ledger_e2e` にします。試験はこの名前以外を受け付けません。
+2. `TEI_VIEW_PG_DSN` にその接続文字列。
+3. `TEI_VIEW_PG_CONFIRM_ISOLATED` に**同じデータベース名**。名前を二か所で突き合わせるのは、既存のデータベースへ誤って書き込む事故を防ぐためです。
+
+```bash
+createdb tei_stock_ledger_e2e
+export TEI_VIEW_PG_DSN='postgres://<利用者>@localhost:5432/tei_stock_ledger_e2e?sslmode=disable'
+export TEI_VIEW_PG_CONFIRM_ISOLATED=tei_stock_ledger_e2e
+go test ./cmd/tei -run TestStockLedgerReadsRealPostgresThroughTheProductCLI -count=1 -v
+```
+
+WindowsのPowerShellでは、変数の入れ方が変わります。
+
+```powershell
+$env:TEI_VIEW_PG_DSN = 'postgres://<利用者>@localhost:5432/tei_stock_ledger_e2e?sslmode=disable'
+$env:TEI_VIEW_PG_CONFIRM_ISOLATED = 'tei_stock_ledger_e2e'
+go test ./cmd/tei -run TestStockLedgerReadsRealPostgresThroughTheProductCLI -count=1 -v
+```
+
+DSNを設定しない場合、試験は `TEI_VIEW_PG_DSN is unset; the stock ledger real PostgreSQL read was not run` で **SKIP** します（実測）。`ok` と出ても、実DBの読み取りは行われていません。
+
+DDLとSeedだけを手で流したい場合は、`desired-schema` の出力を `psql` へ渡します。CLIの使い方は[TEIを動かす](../../docs/getting-started.md)の「PostgreSQLで期待状態と実際の状態を比較する」を参照してください。
+
 ## 使っていない標準機構（発見した不足）
 
-- **一覧（browse Pattern）の実DB読み取り**: `tei view -environment` は header-detail Pattern だけを読み、browse Pattern は `Pattern ... は header-detail ではありません: browse` で拒否する。一覧を実DBから読む製品CLI経路は無く、参照ツール（`tools/reference-browse-read`）と第一Web Target だけが持つ。
+- ~~**一覧（browse Pattern）の実DB読み取り**~~ **解消。** `tei view -environment` が browse Pattern も読むようになった（PR #6817）。`stock_ledger.warehouse_movements_list` がその実例である。一覧の被覆は常に `partial` で、関係全体の規則は尋ねない。
 - **Application を跨いだ規則の答え**: 一つの Application が複数の関係を持つと、規則の対象関係が揃わない限り `validate` が拒否する。現在は関係ごとに Application を分ける必要がある。
 - **Relation Storage の列を含む複合一意制約**: 上記のとおり、規則の属性を完全一致でしか強制済みと認めないため、親キー列を含む一意性を物理制約で表せない。
+- **棚卸（stock_count）の記録と訂正**: 宣言だけがあって使われていなかった。棚卸を記録する能力（`stock.stock_count.record`）と、現在高を訂正する能力（`stock.stock_item.adjust_to_count`）、両者をつなぐ effect rule（`stock.stock_count.adjusts_on_hand`、`in-transaction`・`on-failure reject`）を足した。実PostgreSQLで確かめた書込みは [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) の「棚卸（stock count）も同じ形で書ける」にある。**訂正は同じ取引の中で行われる**: 棚卸を記録すれば現在高は実地に揃い、拒否されれば記録も現在高も残らない。実測では、数量97の棚卸で現在高が 100→97、数量0の棚卸で 97→0 に動くことを、独立した読み取りで確かめた。
+- **引当（reserved）は意図的に動かさない。** 引当は受注や出荷指示のような上位の業務が「この数量を確保する」と決めることであり、在庫台帳はその結果を記録する側である。引当を動かす能力を在庫台帳に置くと、上位の業務との契約を在庫台帳が持ち始める。また、`on_hand` は入出庫の記録から動くが、`reserved` を動かす記録はまだ宣言されていない。能力を足すなら、引当を確保・解放する業務能力（受注の側）と、その結果として在庫行を更新する能力の二つが必要になり、在庫台帳単独では完結しない。したがって `reserved` は「読めるが、動かす能力はない」という状態のまま残し、ここでその理由を記録する。
+
+## この例を作る中で直した製品側の不足（PR #6817）
+
+- **browse Query の宣言型入力が束縛できなかった。** `internal/driver` の browse 経路は入力を `std.datetime`・`std.date` の**型名の完全一致**でしか束縛せず、Workspace が宣言した型（`stock.warehouse_id` = `std.identifier` の別名）を拒否していた。整数で表される値を整数として受け取れるようにした。宣言した型の意味は変えていない。
+- **CLI の入力値の束縛が型名の対応表だった。** `cmd/tei` の browse 読み取りは、入力の型を Persistence Mapping の storage（int64・date・datetime・varchar）へ辿って値を読むようにした。header-detail の経路が既に使っている規則と同じであり、Workspace ごとの型名を CLI が知る必要がない。
+

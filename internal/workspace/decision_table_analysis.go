@@ -1,0 +1,757 @@
+package workspace
+
+import (
+	"fmt"
+	"math/big"
+	"sort"
+	"strings"
+
+	"tei/internal/core"
+	"tei/internal/semantic"
+	"tei/internal/sourceindex"
+	"tei/internal/syntax"
+)
+
+// A decision table answers one question about one record: which row applies.
+// This file states what can be proved about that from the table and the
+// declarations alone, and what cannot.
+//
+// Three findings are reported, and they are different claims:
+//
+//	overlap   two rows apply to the same record under a hit policy that
+//	          selects exactly one row. The finding carries a record both rows
+//	          accept and the two rows that accept it.
+//	gap       a record matches no row, in a part of the domain the table itself
+//	          states. The finding carries a record no row accepts.
+//	unproved  this analysis cannot decide part of the question, and says so
+//	          instead of reporting "no finding".
+//
+// The analysis proves what it reports. An overlap is a non-empty intersection
+// of two written conditions. A gap is a number outside every merged interval
+// the rows of one group write. It does not sample, and it never turns "no
+// finding" into "the decision is right".
+//
+// What it does not claim:
+//
+//   - It does not read a database. A row over a number no stored record happens
+//     to hold is still an overlap, and a gap is a gap even when no record falls
+//     in it today.
+//   - It does not decide whether an answer is the business's answer, and it
+//     does not accept the decision on the owner's behalf.
+//   - It says nothing below the lowest bound the rows write. Whether a record
+//     below that bound (a negative amount, say) is out of scope is the
+//     business's statement about the input's domain, not a hole in the table.
+//   - It decides coverage only for one number input, and only for the
+//     combinations of text and truth values the rows write. A combination the
+//     table never writes is reported as unproved, never as covered.
+
+// Diagnostic codes of the decision analysis. They are separate from the example
+// codes because a decision is not an example: an overlap is a statement two
+// rows make, and a gap is a record no row answers.
+const (
+	// DecisionOverlapCode: two rows apply to one record under unique.
+	DecisionOverlapCode = "DECISION_OVERLAP"
+	// DecisionGapCode: a record in the region the rows state matches no row.
+	DecisionGapCode = "DECISION_GAP"
+	// DecisionDuplicateCode: two rows write the same conditions.
+	DecisionDuplicateCode = "DECISION_DUPLICATE"
+	// DecisionUnprovedCode: the analysis cannot decide this table, and says so
+	// rather than reporting agreement.
+	DecisionUnprovedCode = "DECISION_UNPROVED"
+	// DecisionCycleCode: two or more decisions wait for each other. The tables
+	// are readable; what they say is that the chain has no first decision.
+	DecisionCycleCode = "DECISION_CYCLE"
+)
+
+// DecisionFindingKind is what one finding proves.
+type DecisionFindingKind string
+
+const (
+	// DecisionFindingOverlap: two rows accept one record under unique.
+	DecisionFindingOverlap DecisionFindingKind = "overlap"
+	// DecisionFindingGap: a record no row accepts, inside a region the rows
+	// state or above it.
+	DecisionFindingGap DecisionFindingKind = "gap"
+	// DecisionFindingUnproved: this analysis cannot decide this part of the
+	// question.
+	DecisionFindingUnproved DecisionFindingKind = "unproved"
+	// DecisionFindingDuplicate: two rows write the same conditions. Under unique
+	// this is always an overlap, but it is a different defect from two different
+	// conditions that happen to intersect: the author wrote one statement twice,
+	// which is usually a paste left behind rather than a business conflict.
+	DecisionFindingDuplicate DecisionFindingKind = "duplicate"
+	// DecisionFindingCycle: two or more decisions wait for each other. This is
+	// a defect the analysis proves, not a question it cannot decide: the tables
+	// say so. What cannot be decided is the answer of a decision in the ring.
+	DecisionFindingCycle DecisionFindingKind = "cycle"
+)
+
+// DecisionFindingSource is one place the author can act: the file the words
+// are in, and the range of those words.
+//
+// A finding about one table uses Ranges, whose file is the table's. A finding
+// about several tables may point into more than one file, so it uses Sources.
+type DecisionFindingSource struct {
+	Path  string
+	Range sourceindex.Range
+}
+
+// DecisionFinding is one finding about one decision table.
+type DecisionFinding struct {
+	Kind    DecisionFindingKind
+	Message string
+	// Witness is one record the finding is about, rendered for a business
+	// reader. For an overlap it is a record both rows accept; for a gap, a
+	// record no row accepts; for an unproved question, empty.
+	Witness []DecisionWitnessValue
+	// Rows are the row numbers the finding is about, counted from 1 as a
+	// business reader counts the rows of the table.
+	Rows []int
+	// Ranges are where the author can act: the cells the finding is about.
+	Ranges []sourceindex.Range
+	// Decisions are the decisions this finding is about. A finding about one
+	// table names that table; a finding about two decisions names both, so a
+	// reader can attach it to a decision the finding is really about instead of
+	// to whichever decision happens to come first in a list.
+	Decisions []core.CanonicalID
+	// Sources are the places the author can act when the finding is about more
+	// than one table: each is a file and a range in it. A finding about one
+	// table leaves this empty and uses Ranges, whose file is the table's.
+	Sources []DecisionFindingSource
+}
+
+// DecisionWitnessValue is one value of the witness record.
+type DecisionWitnessValue struct {
+	Input string
+	Value string
+}
+
+// AnalyzeDecisionTable states what can be proved about one resolved decision
+// table.
+func AnalyzeDecisionTable(table DecisionTable) []DecisionFinding {
+	if table.HitPolicy != syntax.DecisionHitPolicyUnique && table.HitPolicy != syntax.DecisionHitPolicyFirst {
+		return []DecisionFinding{{
+			Kind:    DecisionFindingUnproved,
+			Message: fmt.Sprintf("hit policy %q is not one this analysis decides", table.HitPolicy),
+			Ranges:  []sourceindex.Range{table.OperatorRange},
+		}}
+	}
+
+	// Both policies are analysed. Under `first` an overlap is not a wrong
+	// answer -- the order selects one row -- but it is still reported: two rows
+	// that both apply mean the answer depends on the order, so a reader must be
+	// told which pair competes. The finding says which rows, not that the
+	// answer is unknown.
+	findings := decisionDuplicates(table)
+	findings = append(findings, decisionOverlaps(table)...)
+
+	numberColumns := decisionNumberColumns(table)
+	if len(numberColumns) == 0 {
+		// A decision over texts and truths only: the set of values each input
+		// takes is not stated by the table, so a record it does not write is
+		// not proved uncovered.
+		return append(findings, DecisionFinding{
+			Kind:    DecisionFindingUnproved,
+			Message: "the decision has no number input, so the set of records it must answer for is not stated by the table; a record with values it does not write is not proved uncovered",
+			Ranges:  []sourceindex.Range{table.OperatorRange},
+		})
+	}
+
+	// Each number input is proved on its own: the rows are grouped by every
+	// other input, and the records of one group that the column's own
+	// conditions leave out are gaps. Two number inputs together would need the
+	// product of their ranges, which the rows do not state, so a record left
+	// out by the product alone is not reported here.
+	sort.Slice(numberColumns, func(i, j int) bool { return numberColumns[i] < numberColumns[j] })
+	for _, column := range numberColumns {
+		findings = append(findings, decisionGaps(table, column)...)
+		// A decision that states the records it answers for lets the analysis
+		// prove the part below the lowest bound the rows write, which it
+		// otherwise leaves alone. The domain is the business's statement about
+		// scope; the analysis only repeats it.
+		if domain, declared := decisionNumberDomain(table, column); declared {
+			findings = append(findings, decisionDomainGaps(table, column, domain)...)
+		}
+	}
+	if decisionHasUnwrittenGroupValues(table, numberColumns[0]) {
+		findings = append(findings, DecisionFinding{
+			Kind:    DecisionFindingUnproved,
+			Message: "the decision also reads text or truth inputs; the rows state only the values they write, so a record whose values the table does not write is not proved uncovered",
+			Ranges:  []sourceindex.Range{table.OperatorRange},
+		})
+	}
+	return findings
+}
+
+// decisionNumberDomain returns the declared bound of one number column.
+func decisionNumberDomain(table DecisionTable, column int) (DecisionDomain, bool) {
+	name := table.Inputs[column].Name
+	for _, domain := range table.Domains {
+		if domain.Input == name {
+			return domain, true
+		}
+	}
+	return DecisionDomain{}, false
+}
+
+// decisionOverlapWords states why an overlap is reported, in the words of the
+// policy the table states.
+//
+// Under unique two applying rows contradict the table's claim of exactly one.
+// Under first the table does not claim exactly one, and the overlap is still
+// reported because the answer then depends on the order: a reader who cannot
+// see the order cannot verify the answer.
+func decisionOverlapWords(policy syntax.DecisionHitPolicy) string {
+	switch policy {
+	case syntax.DecisionHitPolicyFirst:
+		return "hit policy first answers from the earlier row, so the answer depends on the table's order"
+	default:
+		return "hit policy unique needs exactly one row to apply"
+	}
+}
+
+// decisionNumberColumns lists the columns whose input reads a number.
+func decisionNumberColumns(table DecisionTable) []int {
+	var columns []int
+	for i, input := range table.Inputs {
+		if input.Input.Type == semantic.OperatorInputNumber {
+			columns = append(columns, i)
+		}
+	}
+	return columns
+}
+
+// decisionHasUnwrittenGroupValues reports whether the decision groups rows by a
+// text or truth value. Such a grouping proves nothing about the values the
+// table never writes.
+func decisionHasUnwrittenGroupValues(table DecisionTable, numberColumn int) bool {
+	for i, input := range table.Inputs {
+		if i == numberColumn {
+			continue
+		}
+		if input.Input.Type == semantic.OperatorInputText || input.Input.Type == semantic.OperatorInputTruth {
+			return true
+		}
+	}
+	return false
+}
+
+// decisionDomainGaps reports the records the decision's stated domain includes
+// but no row answers, outside the part the rows themselves bound.
+//
+// The domain is a statement by the business: "this decision answers every
+// amount from zero". The analysis compares that statement with the rows. A
+// domain that reaches below the lowest bound the rows write leaves the records
+// between the domain's start and the rows' start uncovered, unless a row
+// already reaches there.
+func decisionDomainGaps(table DecisionTable, column int, domain DecisionDomain) []DecisionFinding {
+	intervals := make([]decisionInterval, 0, len(table.Rows))
+	for rowIndex, row := range table.Rows {
+		condition := row.Conditions[column]
+		if condition.Kind != syntax.DecisionCellNumberRange {
+			return nil
+		}
+		intervals = append(intervals, decisionInterval{
+			from: condition.RangeValue,
+			row:  rowIndex + 1,
+			at:   condition.Range,
+		})
+	}
+	if len(intervals) == 0 {
+		return nil
+	}
+	// The rows must not leave a hole of their own between the domain's start
+	// and their span: that is the gap the table-level analysis already
+	// reports, and reporting it twice would name one defect twice.
+	var lowest *big.Rat
+	for _, interval := range intervals {
+		if interval.from.Lower == nil {
+			// A row already reaches below every bound, so the domain adds
+			// nothing.
+			return nil
+		}
+		if lowest == nil || interval.from.Lower.Cmp(lowest) < 0 {
+			lowest = interval.from.Lower
+		}
+	}
+	if lowest == nil || domain.Range.Lower == nil {
+		return nil
+	}
+	// A domain whose lower bound is at or after the rows' lowest bound adds
+	// nothing the rows did not already state.
+	comparison := domain.Range.Lower.Cmp(lowest)
+	if comparison >= 0 {
+		return nil
+	}
+	// The records between the domain's start and the rows' start.
+	upperClosed := domain.Range.LowerClosed
+	point := new(big.Rat).Set(domain.Range.Lower)
+	if upperClosed {
+		// The domain's own first record is included; a point above it is the
+		// witness, so the record below the rows is named exactly.
+		point = new(big.Rat).Add(point, big.NewRat(1, 1))
+	}
+	// A row that already reaches below the rows' lowest bound would cover this
+	// point; the lowest bound was computed from the rows, so the point is
+	// below every row's lower bound and no row covers it.
+	return []DecisionFinding{{
+		Kind: DecisionFindingGap,
+		Message: fmt.Sprintf(
+			"the decision says it answers from %s, but its rows start at %s; a record between them is not answered",
+			renderDecisionBound(domain.Range.Lower), renderDecisionBound(lowest)),
+		Witness: []DecisionWitnessValue{{Input: table.Inputs[column].Name, Value: renderDecisionRat(point)}},
+		Ranges:  []sourceindex.Range{domain.At, intervals[0].at},
+	}}
+}
+
+// decisionOverlaps reports every pair of rows that accept a common record.
+//
+// Two rows overlap when, for every input, their conditions share at least one
+// value. For a number input that is a non-empty intersection of two ranges; for
+// a text or truth input it is the same written value. Under unique, any such
+// pair is a finding whatever the answers are: two rows that answer the same
+// value still make "exactly one row applies" false.
+func decisionOverlaps(table DecisionTable) []DecisionFinding {
+	var findings []DecisionFinding
+	for i := 0; i < len(table.Rows); i++ {
+		for j := i + 1; j < len(table.Rows); j++ {
+			// A row that repeats another one's conditions is a paste, not a
+			// business conflict: it is reported as a duplicate and left out of
+			// the overlap findings, so one defect is named once.
+			if sameDecisionConditions(table.Rows[i], table.Rows[j]) {
+				continue
+			}
+			witness, ok := sharedDecisionRecord(table, table.Rows[i], table.Rows[j])
+			if !ok {
+				continue
+			}
+			finding := DecisionFinding{
+				Kind: DecisionFindingOverlap,
+				Message: fmt.Sprintf(
+					"row %d and row %d both apply to one record; %s",
+					i+1, j+1, decisionOverlapWords(table.HitPolicy)),
+				Witness: witness,
+				Rows:    []int{i + 1, j + 1},
+			}
+			for column := range table.Rows[i].Conditions {
+				finding.Ranges = append(finding.Ranges,
+					table.Rows[i].Conditions[column].Range,
+					table.Rows[j].Conditions[column].Range)
+			}
+			findings = append(findings, finding)
+		}
+	}
+	return findings
+}
+
+// sharedDecisionRecord returns one record both rows accept, or false when no
+// record is shared.
+func sharedDecisionRecord(table DecisionTable, a, b DecisionTableRow) ([]DecisionWitnessValue, bool) {
+	witness := make([]DecisionWitnessValue, 0, len(table.Inputs))
+	for i, input := range table.Inputs {
+		left, right := a.Conditions[i], b.Conditions[i]
+		switch input.Input.Type {
+		case semantic.OperatorInputNumber:
+			if left.Kind != syntax.DecisionCellNumberRange || right.Kind != syntax.DecisionCellNumberRange {
+				return nil, false
+			}
+			shared, ok := intersectDecisionRanges(left.RangeValue, right.RangeValue)
+			if !ok {
+				return nil, false
+			}
+			witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRange(shared)})
+		default:
+			// A text or truth input takes one written value. Two rows share a
+			// record only when they write the same value.
+			if left.Kind != right.Kind || left.ExactValue != right.ExactValue {
+				return nil, false
+			}
+			witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionExact(input, left.ExactValue)})
+		}
+	}
+	return witness, true
+}
+
+// decisionGaps reports the records the rows of one group leave out.
+//
+// The rows are grouped by the values they write for every input other than the
+// number input: a record carries one value for each, and two rows that write
+// different values never apply to the same record. Inside one group the number
+// input's conditions are intervals; merging them shows the records the group
+// answers, and every other record is a gap.
+//
+// Only the part of the number line the group's rows write is reported, plus the
+// part above it. Below the lowest written bound this analysis says nothing: a
+// record there is a question about the input's domain, not about the table.
+func decisionGaps(table DecisionTable, column int) []DecisionFinding {
+	type group struct {
+		rows      []int
+		intervals []decisionInterval
+	}
+	groups := map[string]*group{}
+	var order []string
+	for rowIndex, row := range table.Rows {
+		key := decisionGroupKey(table, row, column)
+		if _, known := groups[key]; !known {
+			groups[key] = &group{}
+			order = append(order, key)
+		}
+		condition := row.Conditions[column]
+		if condition.Kind != syntax.DecisionCellNumberRange {
+			return []DecisionFinding{{
+				Kind:    DecisionFindingUnproved,
+				Message: "a row states a condition on the number input that this analysis cannot compare with the others",
+				Ranges:  []sourceindex.Range{condition.Range},
+			}}
+		}
+		groups[key].rows = append(groups[key].rows, rowIndex+1)
+		groups[key].intervals = append(groups[key].intervals, decisionInterval{
+			from: condition.RangeValue,
+			row:  rowIndex + 1,
+			at:   condition.Range,
+		})
+	}
+	sort.Strings(order)
+
+	var findings []DecisionFinding
+	for _, key := range order {
+		collected := groups[key]
+		for _, gap := range decisionGroupGaps(collected.intervals) {
+			finding := DecisionFinding{
+				Kind:    DecisionFindingGap,
+				Message: gap.message,
+				Rows:    collected.rows,
+				Ranges:  gap.ranges,
+			}
+			witness := make([]DecisionWitnessValue, 0, len(table.Inputs))
+			first := table.Rows[collected.rows[0]-1]
+			for i, input := range table.Inputs {
+				if i == column {
+					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRat(gap.value)})
+					continue
+				}
+				// Another number input writes a range in this group, so the
+				// witness names the range the author wrote, not one value.
+				if input.Input.Type == semantic.OperatorInputNumber {
+					witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionRange(first.Conditions[i].RangeValue)})
+					continue
+				}
+				witness = append(witness, DecisionWitnessValue{Input: input.Name, Value: renderDecisionExact(input, first.Conditions[i].ExactValue)})
+			}
+			finding.Witness = witness
+			findings = append(findings, finding)
+		}
+	}
+	return findings
+}
+
+// decisionGroupKey names the group of rows one record belongs to, by the values
+// the rows write for every input that is not the column being proved. With two
+// number inputs, proving one column groups the rows by the other column's
+// written ranges too: two rows that write different ranges of the other number
+// never apply to the same record, so they belong to different groups.
+func decisionGroupKey(table DecisionTable, row DecisionTableRow, column int) string {
+	var builder strings.Builder
+	for i, input := range table.Inputs {
+		if i == column {
+			continue
+		}
+		// A number input other than the one being proved writes a range, not
+		// one value: two rows that write different ranges never apply to the
+		// same record, so the range belongs in the key. Its words are what the
+		// author wrote, which is the same distinction the text columns make.
+		value := row.Conditions[i].ExactValue
+		if input.Input.Type == semantic.OperatorInputNumber {
+			value = renderDecisionRange(row.Conditions[i].RangeValue)
+		}
+		// Length prefixes preserve the tuple boundary even when the text
+		// itself contains the old key's separators. Input order and type
+		// are fixed by the resolved table.
+		fmt.Fprintf(&builder, "%d:%s%d:%s", len(input.Name), input.Name, len(value), value)
+	}
+	return builder.String()
+}
+
+// decisionInterval is one row's condition on the number input, with the row
+// number and the cell it is written at.
+type decisionInterval struct {
+	from syntax.DecisionRange
+	row  int
+	at   sourceindex.Range
+}
+
+// decisionGapFinding is one record no interval covers, with what to tell the
+// author about it.
+type decisionGapFinding struct {
+	value   *big.Rat
+	message string
+	ranges  []sourceindex.Range
+}
+
+// decisionGroupGaps merges one group's intervals and reports the records no
+// merged interval covers.
+func decisionGroupGaps(intervals []decisionInterval) []decisionGapFinding {
+	if len(intervals) == 0 {
+		return nil
+	}
+	sorted := make([]decisionInterval, len(intervals))
+	copy(sorted, intervals)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		left, right := sorted[i].from.Lower, sorted[j].from.Lower
+		switch {
+		case left == nil && right == nil:
+			return false
+		case left == nil:
+			return true
+		case right == nil:
+			return false
+		}
+		return left.Cmp(right) < 0
+	})
+
+	type merged struct {
+		low        *big.Rat
+		lowClosed  bool
+		high       *big.Rat
+		highClosed bool
+		at         sourceindex.Range
+	}
+	var union []merged
+	for _, interval := range sorted {
+		current := merged{
+			low:        interval.from.Lower,
+			lowClosed:  interval.from.Lower != nil && interval.from.LowerClosed,
+			high:       interval.from.Upper,
+			highClosed: interval.from.Upper != nil && interval.from.UpperClosed,
+			at:         interval.at,
+		}
+		if len(union) == 0 {
+			union = append(union, current)
+			continue
+		}
+		last := &union[len(union)-1]
+		if intervalsTouch(*last, current) {
+			// The union of the two is one interval; extend the last one.
+			if last.high == nil || current.high == nil {
+				last.high, last.highClosed = nil, false
+			} else if comparison := current.high.Cmp(last.high); comparison > 0 {
+				last.high, last.highClosed = current.high, current.highClosed
+			} else if comparison == 0 {
+				last.highClosed = last.highClosed || current.highClosed
+			}
+			if current.low == nil {
+				last.low, last.lowClosed = nil, false
+			}
+			continue
+		}
+		union = append(union, current)
+	}
+
+	var findings []decisionGapFinding
+	for i := 0; i+1 < len(union); i++ {
+		left, right := union[i], union[i+1]
+		point := decisionGapBetween(left.high, left.highClosed, right.low, right.lowClosed)
+		if point == nil {
+			continue
+		}
+		findings = append(findings, decisionGapFinding{
+			value: point,
+			message: fmt.Sprintf(
+				"no row of this group applies to a record between %s and %s; the rows stop on one side and start after it",
+				renderDecisionBound(left.high), renderDecisionBound(right.low)),
+			ranges: []sourceindex.Range{left.at, right.at},
+		})
+	}
+	last := union[len(union)-1]
+	if last.high != nil {
+		findings = append(findings, decisionGapFinding{
+			value: new(big.Rat).Add(last.high, big.NewRat(1, 1)),
+			message: fmt.Sprintf(
+				"no row of this group applies to a record above %s; the rows stop there and nothing covers what is above",
+				renderDecisionRat(last.high)),
+			ranges: []sourceindex.Range{last.at},
+		})
+	}
+	return findings
+}
+
+// intervalsTouch reports whether two intervals overlap or touch so their union
+// is one interval.
+func intervalsTouch(left, right struct {
+	low        *big.Rat
+	lowClosed  bool
+	high       *big.Rat
+	highClosed bool
+	at         sourceindex.Range
+}) bool {
+	if left.high == nil || right.low == nil {
+		return true
+	}
+	switch comparison := right.low.Cmp(left.high); {
+	case comparison < 0:
+		return true
+	case comparison == 0:
+		return left.highClosed || right.lowClosed
+	}
+	return false
+}
+
+// decisionGapBetween returns a number between two bounds that neither includes,
+// or nil when the two bounds meet at a number one of them includes.
+func decisionGapBetween(high *big.Rat, highClosed bool, low *big.Rat, lowClosed bool) *big.Rat {
+	if high == nil || low == nil {
+		return nil
+	}
+	switch comparison := low.Cmp(high); {
+	case comparison > 0:
+		sum := new(big.Rat).Add(high, low)
+		return sum.Quo(sum, big.NewRat(2, 1))
+	case comparison == 0:
+		if highClosed || lowClosed {
+			return nil
+		}
+		return new(big.Rat).Set(high)
+	}
+	return nil
+}
+
+// intersectDecisionRanges returns the numbers both ranges contain.
+func intersectDecisionRanges(a, b syntax.DecisionRange) (syntax.DecisionRange, bool) {
+	out := syntax.DecisionRange{}
+	// The lower bound is the higher of the two.
+	switch {
+	case a.Lower == nil:
+		out.Lower, out.LowerClosed = b.Lower, b.LowerClosed
+	case b.Lower == nil:
+		out.Lower, out.LowerClosed = a.Lower, a.LowerClosed
+	default:
+		switch comparison := a.Lower.Cmp(b.Lower); {
+		case comparison > 0:
+			out.Lower, out.LowerClosed = a.Lower, a.LowerClosed
+		case comparison < 0:
+			out.Lower, out.LowerClosed = b.Lower, b.LowerClosed
+		default:
+			out.Lower, out.LowerClosed = a.Lower, a.LowerClosed && b.LowerClosed
+		}
+	}
+	// The upper bound is the lower of the two.
+	switch {
+	case a.Upper == nil:
+		out.Upper, out.UpperClosed = b.Upper, b.UpperClosed
+	case b.Upper == nil:
+		out.Upper, out.UpperClosed = a.Upper, a.UpperClosed
+	default:
+		switch comparison := a.Upper.Cmp(b.Upper); {
+		case comparison < 0:
+			out.Upper, out.UpperClosed = a.Upper, a.UpperClosed
+		case comparison > 0:
+			out.Upper, out.UpperClosed = b.Upper, b.UpperClosed
+		default:
+			out.Upper, out.UpperClosed = a.Upper, a.UpperClosed && b.UpperClosed
+		}
+	}
+	if out.Lower == nil && out.Upper == nil {
+		return syntax.DecisionRange{}, false
+	}
+	if out.Lower != nil && out.Upper != nil {
+		switch comparison := out.Lower.Cmp(out.Upper); {
+		case comparison > 0:
+			return syntax.DecisionRange{}, false
+		case comparison == 0 && (!out.LowerClosed || !out.UpperClosed):
+			return syntax.DecisionRange{}, false
+		}
+	}
+	return out, true
+}
+
+// renderDecisionRange writes a range the way a business reader reads it.
+func renderDecisionRange(r syntax.DecisionRange) string {
+	if r.Lower != nil && r.Upper != nil && r.Lower.Cmp(r.Upper) == 0 && r.LowerClosed && r.UpperClosed {
+		return r.Lower.RatString()
+	}
+	left, right := "(", ")"
+	lower, upper := "-inf", "+inf"
+	if r.Lower != nil {
+		lower = r.Lower.RatString()
+		if r.LowerClosed {
+			left = "["
+		}
+	}
+	if r.Upper != nil {
+		upper = r.Upper.RatString()
+		if r.UpperClosed {
+			right = "]"
+		}
+	}
+	return left + lower + ", " + upper + right
+}
+
+// renderDecisionBound writes one end of a range.
+func renderDecisionBound(value *big.Rat) string {
+	if value == nil {
+		return "+inf"
+	}
+	return value.RatString()
+}
+
+// renderDecisionExact writes one exact value the way the input reads it.
+func renderDecisionExact(input DecisionInput, value string) string {
+	if input.Input.Type == semantic.OperatorInputText {
+		return `"` + value + `"`
+	}
+	return value
+}
+
+// renderDecisionRat writes one number.
+func renderDecisionRat(value *big.Rat) string {
+	if value == nil {
+		return ""
+	}
+	return value.RatString()
+}
+
+// decisionDuplicates reports every pair of rows that write the same conditions.
+// Under unique such a pair always overlaps, but the defect is not an
+// intersection of two different statements: the author wrote one statement
+// twice, and the second row can never be the one that applies on its own.
+func decisionDuplicates(table DecisionTable) []DecisionFinding {
+	var findings []DecisionFinding
+	for i := 0; i < len(table.Rows); i++ {
+		for j := i + 1; j < len(table.Rows); j++ {
+			if !sameDecisionConditions(table.Rows[i], table.Rows[j]) {
+				continue
+			}
+			finding := DecisionFinding{
+				Kind: DecisionFindingDuplicate,
+				Message: fmt.Sprintf(
+					"row %d and row %d write the same conditions; under unique one statement is written once",
+					i+1, j+1),
+				Rows: []int{i + 1, j + 1},
+			}
+			for column := range table.Rows[i].Conditions {
+				finding.Ranges = append(finding.Ranges,
+					table.Rows[i].Conditions[column].Range,
+					table.Rows[j].Conditions[column].Range)
+			}
+			if table.Rows[i].Answer != table.Rows[j].Answer {
+				finding.Message += fmt.Sprintf(" (their answers differ: %q and %q)", table.Rows[i].Answer, table.Rows[j].Answer)
+			}
+			findings = append(findings, finding)
+		}
+	}
+	return findings
+}
+
+// sameDecisionConditions reports whether two rows write the same conditions in
+// every column.
+func sameDecisionConditions(a, b DecisionTableRow) bool {
+	if len(a.Conditions) != len(b.Conditions) {
+		return false
+	}
+	for i := range a.Conditions {
+		if a.Conditions[i].Written != b.Conditions[i].Written {
+			return false
+		}
+	}
+	return true
+}

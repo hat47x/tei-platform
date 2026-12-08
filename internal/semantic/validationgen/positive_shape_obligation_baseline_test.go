@@ -94,12 +94,12 @@ func TestPositiveRuleShapeIndependentBaseline(t *testing.T) {
 		{
 			name:      "non numeric resolved type",
 			typeRef:   "std.text",
-			wantError: "requires resolved std.decimal",
+			wantError: "requires a resolved numeric type",
 		},
 		{
 			name:      "unrecognized attribute type",
 			typeRef:   "unknown.type",
-			wantError: "requires resolved std.decimal",
+			wantError: "requires a resolved numeric type",
 		},
 	}
 	for _, tc := range cases {

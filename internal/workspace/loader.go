@@ -63,6 +63,10 @@ type Result struct {
 	// running tei carries the named implementation is decided where a rule is
 	// evaluated, not by Load.
 	OperatorImplementations []OperatorImplementationSelection
+	// Limits are the `limits:` section of the manifest, exactly as written.
+	// The loader attaches no meaning to the numbers: a generator decides
+	// whether a limit applies to its output and what an unset one means.
+	Limits WorkspaceLimits
 
 	// Exact declaration ranges recorded by the Load-time parse of sources whose
 	// language is not the native .tei grammar. Keyed like Sources.
@@ -77,6 +81,21 @@ type Result struct {
 	// the World. They are not part of the World.
 	RuleExamples        []RuleExample
 	pendingRuleExamples []pendingRuleExample
+	// DecisionTables are the business decisions written as tables, resolved
+	// against the operators their marks name. They are not part of the World:
+	// a decision states an answer for a record, it does not change what the
+	// Data, the items or the rules are.
+	DecisionTables        []DecisionTable
+	pendingDecisionTables []pendingDecisionTable
+	// SettingsSheets are the settings tables of the Workspace, resolved against
+	// the World's types. They are not part of the World: a sheet's structure is
+	// a definition, but which owner holds its values is a separate decision.
+	SettingsSheets        []SettingsSheet
+	pendingSettingsSheets []pendingSettingsSheet
+	// MessageTables are the message tables of the Workspace. They are not part
+	// of the World: a display text is not a business rule, and a translation
+	// change must not read as a model change.
+	MessageTables []MessageTable
 
 	// Private, transient read provenance. Not part of Canonical World or a
 	// serialized Source Index; only Load may populate this snapshot.
@@ -217,6 +236,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 	var imports []WorkspaceImport
 	var languages []AuthoringLanguageSelection
 	var operatorImplementations []OperatorImplementationSelection
+	var manifestLimits WorkspaceLimits
 	var manifestID ManifestIdentity
 	var manifestRaw []byte
 	manifestName := ""
@@ -245,6 +265,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		manifestName = manifest.Name
 		roots, imports, languages = manifest.Sources, manifest.Imports, manifest.Languages
 		operatorImplementations = manifest.OperatorImplementations
+		manifestLimits = manifest.Limits
 		manifestID = ManifestIdentity{Path: "tei.workspace.yaml", SHA256: sourceindex.Fingerprint(src)}
 		manifestRaw = append([]byte(nil), src...)
 	} else if src, legacyErr := readPinnedWorkspaceFile(sourceRoot, "tei.workspace.tei"); legacyErr == nil {
@@ -392,6 +413,12 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 	if err := resolveRuleExamples(&r); err != nil {
 		return Result{}, err
 	}
+	if err := resolveDecisionTables(&r); err != nil {
+		return Result{}, err
+	}
+	if err := resolveSettingsSheets(&r); err != nil {
+		return Result{}, err
+	}
 	if r.syntaxErrors != nil && len(r.syntaxErrors.Errors) > 0 {
 		return Result{}, r.syntaxErrors
 	}
@@ -414,6 +441,7 @@ func loadWithStackHooks(root string, visiting map[string]bool, hooks loadHooks) 
 		return Result{}, fmt.Errorf("%s: %w", manifestYAML, err)
 	}
 	r.OperatorImplementations = operatorImplementations
+	r.Limits = manifestLimits
 	markManagedFilesReadByLoader(&r)
 	// Only now is ReadByLoader known, so the unread-source report has to come
 	// after the marking rather than with the other managed-file findings.
@@ -748,6 +776,23 @@ func loadSemantics(root string, r *Result) error {
 		}
 		for _, validation := range ns.Validations {
 			r.Sources["semantic-validation:"+string(validation.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		// Periods, calendars, effect rules and run plans are declared semantic
+		// elements. The loader parsed and validated them but recorded no source
+		// for them, so the Source Index could not place them and inspect
+		// reported them as `not-indexed` with no sources, even though the
+		// declaration is in a file the Workspace already read (#1130).
+		for _, period := range ns.Periods {
+			r.Sources["semantic-period:"+string(period.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		for _, calendar := range ns.Calendars {
+			r.Sources["semantic-calendar:"+string(calendar.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		for _, rule := range ns.EffectRules {
+			r.Sources["semantic-effect-rule:"+string(rule.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
+		}
+		for _, plan := range ns.RunPlans {
+			r.Sources["semantic-run-plan:"+string(plan.ID)] = SourceLocation{File: relPath(root, path), Line: 1, Column: 1}
 		}
 	}
 	return nil

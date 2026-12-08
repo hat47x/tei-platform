@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -80,13 +79,7 @@ func TestInspectLoadFailureMatchesTheMCPAdapter(t *testing.T) {
 		t.Skip("builds the CLI")
 	}
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
+	binary := sharedCLIBinary(t)
 	missing := filepath.Join(dir, "no-such-workspace")
 	var out bytes.Buffer
 	command := exec.Command(binary, "inspect", "-workspace", missing, "-subject-kind", "semantic-data",

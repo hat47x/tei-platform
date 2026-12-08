@@ -47,10 +47,7 @@ func TableDefinitionSnapshotWith(mapping persistence.Mapping, element semantic.D
 			Ordinal:      len(table.Columns) + 1,
 		})
 	}
-	columnOf := map[core.CanonicalID]string{}
-	for _, column := range mapping.Columns {
-		columnOf[column.Attribute] = column.Column
-	}
+	columnOf := persistence.ConstraintColumnsByAttribute(mapping)
 	for _, index := range mapping.Indexes {
 		entry := physical.Index{Name: index.Name, Unique: index.Unique}
 		for _, attribute := range index.Attributes {

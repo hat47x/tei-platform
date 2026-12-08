@@ -14,6 +14,7 @@ import (
 	"tei/internal/application"
 	"tei/internal/ir"
 	"tei/internal/semantic"
+	"tei/internal/sourceindex"
 )
 
 const Schema = "tei.reference.function-definition-document/v0"
@@ -27,6 +28,13 @@ type Document struct {
 }
 
 func Render(world ir.World) (Document, error) {
+	return RenderWithSourceIndex(world, nil)
+}
+
+// RenderWithSourceIndex adds definition locations from the caller's same-load
+// Source Index. The caller must pair the World and Index from the same load;
+// an Index revision alone is not a proof of semantic equivalence or authority.
+func RenderWithSourceIndex(world ir.World, index *sourceindex.Index) (Document, error) {
 	raw, err := json.Marshal(struct{ S, A interface{} }{world.Semantics, world.Applications})
 	if err != nil {
 		return Document{}, err
@@ -62,6 +70,9 @@ func Render(world ir.World) (Document, error) {
 	w("# 機能定義書\n\n")
 	w("> 受理済みの意味から導出した文書です。この文書を編集しても、意味の正本には反映されません。\n\n")
 	w("- 導出元の構造の版: `%s`\n", rev)
+	if index != nil {
+		w("- 導出元Sourceの版: `%s`\n", sourceindex.ModelRevision(*index))
+	}
 	w("- Application: %d件\n", len(apps))
 	w("- 記載は宣言された内容だけです。画面の見た目、実行時の副作用の実績、権限の付与は含みません。\n\n")
 
@@ -160,6 +171,22 @@ func Render(world ir.World) (Document, error) {
 		for _, id := range ids {
 			v := validations[id]
 			w("### 規則 `%s`\n\n", id)
+			if index != nil {
+				var definitions []sourceindex.Reference
+				for _, ref := range index.ReferencesFor(sourceindex.Subject{Kind: "semantic-validation", ID: id}) {
+					if ref.Role == sourceindex.RoleDefinition {
+						definitions = append(definitions, ref)
+					}
+				}
+				if len(definitions) == 1 {
+					ref := definitions[0]
+					w("- 定義IDの位置: %s（%d行%d列、byte範囲 [%d, %d)）\n", orDash(ref.ArtifactPath),
+						ref.Range.Start.Line, ref.Range.Start.Column, ref.Range.Start.Offset, ref.Range.End.Offset)
+				} else {
+					w("- 定義IDの位置: 未解決（定義参照 %d件）\n", len(definitions))
+					note("規則 %s の定義参照が一意でない（%d件）", id, len(definitions))
+				}
+			}
 			w("- 種類: %s\n", orDash(string(v.Kind)))
 			if v.Attribute != "" {
 				w("- 対象属性: %s\n", orDash(string(v.Attribute)))

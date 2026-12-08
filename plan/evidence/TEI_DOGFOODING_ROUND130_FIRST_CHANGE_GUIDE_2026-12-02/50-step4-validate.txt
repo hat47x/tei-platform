@@ -1,0 +1,6 @@
+semantic/sales/validation.tei:7:12	warning	RULE_PHYSICAL_ENFORCEMENT_UNDECLARED	relation-unique semantic validation sales.order.lines.line_number_unique is declared, but no persistence mapping of sales.order_line declares a physical unique constraint over sales.order_line.line_number; the declaration does not make the database reject a duplicate. Add a unique constraint or a unique index to the persistence mapping, or treat the rule as unenforced
+warning	APPLICATION_RELEASE_CONTRACT_NOT_CURRENT	application release order_entry@3.7.0 requires historical contract sales_core.order_legacy which has no current definition
+warning	DATABASE_RELEASE_CONTRACT_NOT_CURRENT	database sales_core release 4.0.0 provides historical contract sales_core.order_legacy which has no current definition
+warning	DATABASE_RELEASE_CONTRACT_NOT_CURRENT	database sales_core release 4.1.0 provides historical contract sales_core.order_legacy which has no current definition
+ok
+step4_exit=0
