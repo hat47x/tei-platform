@@ -312,6 +312,8 @@ func main() {
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
 	renameTo := fs.String("new-name", "", "rename-plan: the new spelling")
+	var runPlanBreakpoints pathList
+	fs.Var(&runPlanBreakpoints, "breakpoint", "run-plan -execute: stop before this operation; repeatable")
 	renameApply := fs.Bool("apply", false, "rename-plan: write the rename to the Source (default: answer the plan only)")
 	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
 	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
@@ -1145,6 +1147,7 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
 			GrantEnv:        *runPlanGrantEnv,
@@ -1482,6 +1485,7 @@ func main() {
 			LifecyclePath:   *runPlanLifecyclePath,
 			Execute:         *runPlanExecute,
 			OperationInputs: runPlanOperationPairs,
+			Breakpoints:     runPlanBreakpoints,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
 			GrantEnv:        *runPlanGrantEnv,
