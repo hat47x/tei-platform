@@ -183,6 +183,19 @@ limit: relation-storage-is-derived-but-a-relations-own-rows-are-not-read
 
 **格納先は導いたが、関係自身の行は読んでいない**ので、限度の言葉を「導出していない」から「導出したが行を読まない」へ直した。制御実行で確かめた: `relation-storage` のファイルを飛ばすと `TestPersistenceAttachesARelationStorageDeclaration` が「relationStorages = [], want one」で落ちる。
 
+## 関係自身の行を実DBから読み、親の無い組を見つけた（同じ使い捨てクラスタ）
+
+格納先を導くだけだった段を進め、**関係の格納表そのものを読んで判定**するようにした。関係の行は Data 要素の行ではないので `GeneratedDataset.RelationRows` に載せ、義務種別 `declared-relation-storage-resolves` で「関係の行が持つ値は、その元の Data 要素の行に存在する」ことを判定する。
+
+実表は「注文 o-1 は在るが o-9 は無い」形にし、関係表は**制約を課さずに**作った（制約を課す源では違反が存在できない）。実測:
+
+```
+--- PASS: TestReadRelationStorageAgainstRealPostgres (0.13s)
+# 関係表から 2 行を読み、o-9 の組が元の要素に無いことを violated として報告
+```
+
+**元の要素の行が集合に無いときは not-evaluable**（空の親集合は何も決めない）。制御実行で確かめた: 関係行の判定を外すと `TestReadRelationStorageAgainstRealPostgres` が「no finding is stated for the relation storage」で落ちる。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。

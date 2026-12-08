@@ -91,6 +91,7 @@ var selfModelTypes = map[string]any{
 	"UniqueConstraint":      threeelement.UniqueConstraint{},
 	"ForeignKeyConstraint":  threeelement.ForeignKeyConstraint{},
 	"RelationStorageColumn": threeelement.RelationStorageColumn{},
+	"RelationRow":           threeelement.RelationRow{},
 	"PersistenceMapping":    threeelement.PersistenceMapping{},
 	"PersistenceTable":      threeelement.PersistenceTable{},
 	"PersistenceColumn":     threeelement.PersistenceColumn{},
