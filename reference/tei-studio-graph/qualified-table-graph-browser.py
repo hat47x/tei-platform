@@ -140,6 +140,7 @@ def main():
                             assert len(emitted) == 2, emitted
                             assert [e["medium"] for e in emitted] == ["table", "graph"]
                             assert [e["read"] for e in emitted] == ["B1", "B1"]
+                            assert [e["status"] for e in emitted] == ["resolved", "resolved"]
                             actual = [e["ref"] for e in emitted]
                             oracle = {"scope": "W", "subject": {"kind": "edge-record", "id": target}, "version": "v1"}
                             other = {"scope": "W", "subject": {"kind": "edge-record", "id": "E-2" if target == "E-1" else "E-1"}, "version": "v1"}
