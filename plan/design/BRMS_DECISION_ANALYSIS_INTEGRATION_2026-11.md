@@ -2841,3 +2841,45 @@ DSNが無ければスキップする。**スキップは合格ではない。** 
 - 順序が**環**になる場合の実DB挙動は、まだ確かめていない（前段が答えない点は共通だが、環特有の経路は別である）。
 - 前段が **SQL NULL** を読む場合の挙動は、この試験では確かめていない（覆わない値で代用した）。
 - 実装を変えていない。第89節で統合した挙動を、より厳しい条件で確かめただけである。
+
+## 91. ガイドの二つの主張を、実物の `tei` で確かめる（2026-12-08、実測）
+
+業務向けガイドに書いた二つの主張を、実物の `tei` で確かめた。**どちらも正しかった。**状態は「実測」。コードは変えていない。
+
+### 91.1 `takes` があれば `-feed` は要らない（ガイド §8.3）
+
+ガイドは「表に `takes` があれば `-feed` を渡さなくてよい」と書いている。前段 `rate` と後段 `final_rate`（`after rate takes band`）を用意して走らせた。
+
+```
+$ tei decide -operator final_rate -values purchase_amount=5000
+before: sales.rate answered 1 (row 1), fed band
+sales.final_rate	row 1	answer 10
+```
+
+**`-feed` を渡さずに前段が決まり、後段が 10 を答えた。** 同じ値を `-feed rate=band` でもう一度渡しても結果は同じで、**呼出し側が表の束縛を繰り返しても答えは変わらない**（第78節の「表の `takes` が正本で、呼出し側の重複は落とす」どおり）。
+
+### 91.2 環になっている決定は答えを出せない（ガイド §6・§10）
+
+ガイドは「環になっている決定はどれも答えを出せない」と書き、`DECISION_CYCLE` を指摘の一覧に載せている。`a` が `b` の後に、`b` が `a` の後に当て、**互いの答えを`takes band` で読み合う**二枚で走らせた。
+
+```
+$ tei validate
+semantic/sales/decisions.tei.md:1:44	warning	DECISION_CYCLE	the decisions wait for each other: sales.a -> sales.b; ...
+ok
+
+$ tei decide -operator sales.a -values purchase_amount=5000
+before: sales.b did not answer (undecided)
+sales.a	undecided (not read: band)
+```
+
+**警告と `undecided` が一致している。** 環の外側の決定は前段の答えを受けられないので、束縛先の入力は未読になる。`validate` が `ok` を返すのは、警告が**指摘であって失敗ではない**からであり、これは第84節の「指摘」と「失敗」の区別と同じである。
+
+### 91.3 計測の副作用について（開発知識）
+
+同じ出力を Python の `subprocess` で取り込むと、日本語の部分が `\ufffd` に化けた。**製品の不具合ではなく、Windows のパイプ経由の取得側の問題である。** PowerShell から直接実行すると正しい日本語が出る。日本語を含む CLI 出力を機械的に検査するときは、`subprocess` の取得結果だけを根拠にしない。
+
+### 91.4 主張しないこと
+
+- どちらも**実装を変えていない。** ガイドの記述が実装と合っていることを確かめただけである。
+- 環の**実DB**挙動（`tei view` 経由）は、まだ確かめていない（第90.4節に残る）。
+- 実測は合成した作業領域で行った。実PostgreSQL ではない。
