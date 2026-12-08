@@ -45,6 +45,11 @@ const (
 	// ObligationCRUDTarget: a CRUD definition names a Function and a Data the
 	// model declares, and states at least one operation.
 	ObligationCRUDResolves = "declared-crud-resolves"
+	// ObligationCrossReferenceResolves: a declared cross reference names elements the
+	// model declares, under the kinds it states. Validate reports this as
+	// UNKNOWN_CROSS_REF_FROM/_TO; the obligation walk did not, so the list was silent
+	// about a declaration kind the rest of the package checks.
+	ObligationCrossReferenceResolves = "declared-cross-reference-resolves"
 )
 
 var obligationKindList = []string{
@@ -54,6 +59,7 @@ var obligationKindList = []string{
 	ObligationActivityResolves,
 	ObligationOperationResolves,
 	ObligationCRUDResolves,
+	ObligationCrossReferenceResolves,
 }
 
 // ObligationKinds returns the closed set of obligation kinds.
@@ -220,6 +226,29 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 		}
 	}
 
+	// --- Cross references: declared endpoints resolve ----------------------
+	//
+	// A cross reference states a kind and two endpoints. Its obligation is that both
+	// endpoints exist under the kinds the reference states — the same fact validate
+	// reports as UNKNOWN_CROSS_REF_FROM and UNKNOWN_CROSS_REF_TO. Without this the
+	// obligation list was silent about one of the declaration kinds the package
+	// otherwise checks.
+	for _, reference := range model.CrossReferences {
+		fromExists := elementExistsAs(model, reference.FromKind, reference.FromID)
+		toExists := elementExistsAs(model, reference.ToKind, reference.ToID)
+		status := ObligationStated
+		if !fromExists || !toExists {
+			status = ObligationBlocked
+		}
+		report.add(Obligation{
+			Kind: ObligationCrossReferenceResolves, Status: status,
+			SubjectKind: "cross-reference", SubjectID: reference.ID,
+			Claim:  fmt.Sprintf("cross reference %s names declared elements at both ends", reference.ID),
+			Source: "crossReferences[].fromKind/fromId/toKind/toId",
+			Detail: reference.FromKind + ":" + reference.FromID + "->" + reference.ToKind + ":" + reference.ToID,
+		})
+	}
+
 	// --- Function: declared operations -------------------------------------
 	for _, function := range model.FunctionElements {
 		for _, operation := range function.Operations {
@@ -345,4 +374,35 @@ func joinAll(values []string) string {
 		out += value
 	}
 	return out
+}
+
+// elementExistsAs reports whether the model declares id under the given kind. An
+// unknown kind is treated as not resolving: the reference states a kind, and a kind
+// the model vocabulary does not publish cannot name a declaration.
+func elementExistsAs(model ThreeElementModel, kind, id string) bool {
+	switch kind {
+	case "data":
+		for _, element := range model.DataElements {
+			if element.ID == id {
+				return true
+			}
+		}
+	case "function":
+		for _, element := range model.FunctionElements {
+			if element.ID == id {
+				return true
+			}
+		}
+	case "function-to-data", "data-to-function":
+		// These kinds describe an edge between two elements, so either endpoint may be
+		// a Data or a Function element; the caller checks both against their own kind.
+		return elementExistsAs(model, "function", id) || elementExistsAs(model, "data", id)
+	case "business":
+		for _, element := range model.BusinessElements {
+			if element.ID == id {
+				return true
+			}
+		}
+	}
+	return false
 }

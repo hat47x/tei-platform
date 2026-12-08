@@ -26,7 +26,7 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 		return emitResult(out, resultFailure(targetCommand, resultCodeWorkspaceLoadFailed, err), 2)
 	}
 	outcome, err := app.PublishOptions(cli.out, targetgen.CPublishOptions{
-		Replace: cli.replace, Atomic: cli.atomic,
+		Replace: cli.replace, Atomic: cli.atomic, SourceInventory: cli.sourceInventory,
 	})
 	if err != nil {
 		return emitResult(out, resultFailure(targetCommand, resultCodeTargetPublishFailed, err), 1)
@@ -43,6 +43,9 @@ func runTargetCommandC(cli targetCLIArgs, out io.Writer) (int, error) {
 			Kept:    outcome.Diff.Kept,
 		},
 		Boundary: targetBoundaryC,
+	}
+	if cli.sourceInventory {
+		result.ManifestDigest = outcome.ManifestDigest
 	}
 	for _, trace := range app.Emitted.Trace {
 		if err := trace.Validate(); err != nil {

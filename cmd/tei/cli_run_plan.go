@@ -20,6 +20,7 @@ import (
 	"tei/internal/ir"
 	"tei/internal/operations"
 	"tei/internal/periodstate"
+	"tei/internal/permission"
 	"tei/internal/runlog"
 	"tei/internal/saveunit"
 	"tei/internal/semantic"
@@ -137,6 +138,11 @@ type runPlanInputs struct {
 	// runs only when the caller named the exact database twice (DSN and
 	// confirmation), so a mistyped DSN cannot write somewhere unintended.
 	StoreConfirm string
+	// GrantEnv is the environment whose declared permission grants authorize
+	// the run (-grant-env). The environment is the declaration a host
+	// approved; the run carries no credential of its own. Without it the run
+	// keeps the reference authorizer, which is the read-only path.
+	GrantEnv string
 }
 
 // runRunPlanCommand answers what a declared run plan would do, without doing
@@ -267,6 +273,14 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 		if err != nil {
 			return resultInvalidArgument(out, "run-plan", err.Error())
 		}
+		// Authorization is an explicit choice: -grant-env names the environment
+		// whose declared grants this run runs under. Without it the run keeps
+		// the reference authorizer, which allows everything and says so — the
+		// shape a reference execution has always used.
+		authorizer, authErr := runPlanAuthorizer(loaded.World, inputs.GrantEnv)
+		if authErr != nil {
+			return resultInvalidArgument(out, "run-plan", authErr.Error())
+		}
 		run, runErr := runPlanExecute(runPlanExecuteInputs{
 			World:         loaded.World,
 			Plan:          plan,
@@ -276,6 +290,7 @@ func runRunPlanCommand(inputs runPlanInputs, out io.Writer) (int, error) {
 			Journal:       journal,
 			Preconditions: preconditions,
 			Executor:      storeExecutor,
+			Authorizer:    authorizer,
 			Binding: runlog.Binding{
 				PlanRevision:   planRevision,
 				SourceRevision: sourceFingerprint,
@@ -309,8 +324,12 @@ type runPlanExecuteInputs struct {
 	// real database brings the store executor here; a reference run leaves it
 	// nil and the reference executor is used.
 	Executor command.Executor
-	Binding  runlog.Binding
-	Resolve  execution.StepResolver
+	// Authorizer, when set, replaces the reference authorizer. A run that
+	// names a grant environment brings the grant authorizer here; a reference
+	// run leaves it nil and the reference authorizer is used.
+	Authorizer command.Authorizer
+	Binding    runlog.Binding
+	Resolve    execution.StepResolver
 }
 
 // runPlanExecute runs the plan through the command boundary with the reference
@@ -325,10 +344,14 @@ func runPlanExecute(inputs runPlanExecuteInputs) (execution.PlanRunResult, error
 	if executor == nil {
 		executor = command.ReferenceExecutor{World: inputs.World}
 	}
+	authorizer := inputs.Authorizer
+	if authorizer == nil {
+		authorizer = command.ReferenceAuthorizer{}
+	}
 	invoker := command.Invoker{
 		World:      inputs.World,
 		Executor:   executor,
-		Authorizer: command.ReferenceAuthorizer{},
+		Authorizer: authorizer,
 		UnitOfWork: &command.MemoryUnitOfWork{},
 	}
 	decision, steps, err := execution.RunPlanThroughCommands(execution.PlanRunRequest{
@@ -392,6 +415,49 @@ func runPlanStoreExecutor(world ir.World, dsn, confirm string) (command.Executor
 	// run. It is closed when the process exits, which is the CLI's lifetime;
 	// a long-lived host builds its own executor through the same packages.
 	return command.PostgresDataExecutor{World: world, Store: store}, nil
+}
+
+// runPlanAuthorizer builds the run's authorizer from a named environment's
+// declared grants. The requirement side comes from the World's plugins: a
+// capability whose declared permissions the environment does not cover is
+// refused before it runs, not discovered by a failed write. A capability that
+// declares no permissions is refused too — silence is not a grant.
+//
+// An empty environment name keeps the reference authorizer, which allows every
+// call and says so. That is the reference run's shape; naming an environment
+// is what turns the run into one that answers to a declaration.
+func runPlanAuthorizer(world ir.World, environment string) (command.Authorizer, error) {
+	if strings.TrimSpace(environment) == "" {
+		return nil, nil
+	}
+	envID := core.CanonicalID(strings.TrimSpace(environment))
+	found := false
+	for _, env := range world.Environments {
+		if env.ID == envID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("-grant-env %s names no declared environment", environment)
+	}
+	return command.GrantAuthorizer{
+		Declared: declaredPermissions(world),
+		Grants:   execution.GrantsFromEnvironment(world, envID),
+	}, nil
+}
+
+// declaredPermissions keys every plugin-provided capability's declared
+// permissions by capability identity, for the grant authorizer's requirement
+// side.
+func declaredPermissions(world ir.World) map[core.CanonicalID][]permission.Spec {
+	declared := map[core.CanonicalID][]permission.Spec{}
+	for _, definition := range world.Plugins {
+		for _, capability := range definition.Provides {
+			declared[capability.ID] = append([]permission.Spec(nil), capability.Permissions...)
+		}
+	}
+	return declared
 }
 
 // worldSemanticsAdapter exposes the loaded World's semantics to the store, the

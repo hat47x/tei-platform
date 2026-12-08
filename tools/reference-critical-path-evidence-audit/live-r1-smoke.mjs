@@ -272,7 +272,6 @@ async function main() {
   const serverLog = openSync(join(temp, "server.log"), "wx", 0o600);
   try {
     child = spawn(binary, [
-      "-diagnostic-unaccepted-source",
     "-workspace", workspace, "-application", "order_entry", "-baseline-id", "B",
     "-baseline-revision", expectedR, "-target-revision", head,
     "-legacy-users", "reference/legacy-auth/users.json",
@@ -344,7 +343,6 @@ async function main() {
   const staleLog = openSync(join(temp, "stale-source-server.log"), "wx", 0o600);
   try {
     child = spawn(binary, [
-      "-diagnostic-unaccepted-source",
       "-workspace", baseline, "-application", "order_entry", "-baseline-id", "B",
       "-baseline-revision", expectedR, "-target-revision", head,
       "-legacy-users", "reference/legacy-auth/users.json",
@@ -408,7 +406,6 @@ async function main() {
   const equivalentLog = openSync(join(temp, "equivalent-source-server.log"), "wx", 0o600);
   try {
     child = spawn(binary, [
-      "-diagnostic-unaccepted-source",
       "-workspace", equivalentWorkspace, "-application", "order_entry",
       "-baseline-id", "B", "-baseline-revision", expectedR,
       "-target-revision", head,
@@ -454,7 +451,6 @@ async function main() {
   const negativeLog = openSync(join(temp, "negative-server.log"), "wx", 0o600);
   try {
     child = spawn(negativeBinary, [
-      "-diagnostic-unaccepted-source",
       "-workspace", workspace, "-application", "order_entry", "-baseline-id", "B",
       "-baseline-revision", expectedR, "-target-revision", head,
       "-legacy-users", "reference/legacy-auth/users.json",
@@ -511,7 +507,6 @@ async function main() {
   const n11Log = openSync(join(temp, "n11-server.log"), "wx", 0o600);
   try {
     child = spawn(n11Binary, [
-      "-diagnostic-unaccepted-source",
       "-workspace", workspace, "-application", "order_entry", "-baseline-id", "B",
       "-baseline-revision", expectedR, "-target-revision", head,
       "-legacy-users", "reference/legacy-auth/users.json",
