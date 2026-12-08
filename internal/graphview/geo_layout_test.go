@@ -117,9 +117,9 @@ func TestGeoLayoutPlacesDeclaredPositionsAndRecordsTheTransform(t *testing.T) {
 	if fit.OriginX != 0 || fit.OriginY != 0 {
 		t.Fatalf("geo fit origin = (%g, %g), want the declared minimum (0, 0)", fit.OriginX, fit.OriginY)
 	}
-	// The drawn point is rounded to three decimals, so the reverse map carries
-	// the documented quantization error: here the offset and origin are exact,
-	// so c's drawn x maps back to exactly 10.
+	// The layout does not round, so the reverse map of the drawn point is the
+	// recorded transform's own arithmetic: here the offset, origin and scale
+	// are exact, so c's drawn x maps back to exactly 10.
 	if back := fit.OriginX + (drawn.X-fit.OffsetX)/fit.Scale; back != 10 {
 		t.Fatalf("the reverse map of %g gives %g, want the declared 10", drawn.X, back)
 	}

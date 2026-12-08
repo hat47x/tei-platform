@@ -102,7 +102,7 @@ Canonical / candidate Graph（modelref.Graph, schema tei.modelref.v0）
 - **単位試験**：`internal/modelref/graphops_test.go` と `internal/graphview/projection_test.go`、`internal/graphview/vocabulary_test.go`。期待はフィクスチャを読んで手で決めた値であり、実装の出力を写したものではない。循環・自己ループ・平行辺・未解決辺・曖昧な根・打ち切りを負例として持つ。
 - **固定した性質**：全レイアウトで投影が不変、同一入力が同一の JSON、図法ごとの Loss が実際に発生すること、語彙の文字列が固定であること、`RendererInput` が端点のない辺を拒否すること。
 - **リポジトリ検査**：`tools/repository-plan-check` の診断コード・schema 識別子・文字列定数の検査を通した。新しい語彙には試験を付けた。
-- **未確認**：実 CLI からの呼出し、Studio 画面、実ブラウザでの描画、実 Workspace のグラフに対する投影、三要素モデル以外のスキーマとの対応。**単体試験の成功は、図法の意味上の正しさや受理を意味しない。**
+- **未確認**：Studio 画面、実ブラウザでの描画、三要素モデル以外のスキーマとの対応、`-figure`／`-layout` 以外の入力面（位置・CRS・軸順の CLI フラグは未実装）。実 CLI からの呼出しと実 Workspace のグラフに対する投影は §6.2／§6.3 の実測（`reference/workspace`）が記録しており、この節の単体試験の範囲ではない。**単体試験の成功は、図法の意味上の正しさや受理を意味しない。**
 
 ## 6. 次に決めること
 

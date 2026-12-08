@@ -165,10 +165,10 @@ func Lay(request LayoutRequest) (Placement, error) {
 	if !isFinite(request.Bounds.Width) || !isFinite(request.Bounds.Height) || !isFinite(request.Bounds.Padding) {
 		return Placement{}, fmt.Errorf("graphview: bounds must be finite numbers")
 	}
-	// Beyond this size the drawn coordinates' own binary64 ulp grows past the
-	// 0.0005 the three-decimal contract promises, so the rounding error of
-	// every placed point would exceed what the recorded transform can honour.
-	// Such a canvas is refused rather than drawn loosely.
+	// This is the implementation restriction maxRoundableCanvas documents, not
+	// a precision guarantee: past the limit the rounding layouts' error has no
+	// bound and the geo layout's canvas-edge adjustment would exceed its own
+	// ulp budget. Such a canvas is refused rather than drawn loosely.
 	if request.Bounds.Width > maxRoundableCanvas || request.Bounds.Height > maxRoundableCanvas {
 		return Placement{}, fmt.Errorf("graphview: bounds are larger than the drawing precision can round to three decimals")
 	}
