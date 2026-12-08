@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
 	"strconv"
@@ -489,6 +491,10 @@ func main() {
 	environmentID := fs.String("environment", "", "environment canonical ID")
 	solutionID := fs.String("solution", "", "solution release canonical ID")
 	historyPath := fs.String("history", "", "normalized migration history JSON")
+	// The record TEI writes when it applies a declared migration lives in the
+	// database it describes, so a caller can reconcile against what actually
+	// ran instead of a file a person had to produce.
+	historyDSN := fs.String("history-dsn", "", "database-reconcile: read the applied-migration record from this PostgreSQL instead of -history")
 	deploymentPath := fs.String("deployment", "", "observed deployment state JSON")
 	runPath := fs.String("run", "", "durable deployment run JSON")
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
@@ -1674,8 +1680,13 @@ func main() {
 		fmt.Println(fp)
 	case "database-reconcile":
 		validateOrExit(w)
-		if *databaseID == "" || *providerName == "" || *actualPath == "" || *historyPath == "" {
-			fmt.Fprintln(os.Stderr, "-database, -provider, -actual and -history are required")
+		if *databaseID == "" || *providerName == "" || *actualPath == "" ||
+			(*historyPath == "" && *historyDSN == "") {
+			fmt.Fprintln(os.Stderr, "-database, -provider, -actual and one of -history or -history-dsn are required")
+			os.Exit(2)
+		}
+		if *historyPath != "" && *historyDSN != "" {
+			fmt.Fprintln(os.Stderr, "-history and -history-dsn are exclusive: they are two sources of the same record")
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
@@ -1701,7 +1712,23 @@ func main() {
 			os.Exit(2)
 		}
 		var h migration.HistorySnapshot
-		if err := decodeJSONFile(*historyPath, &h); err != nil {
+		if *historyDSN != "" {
+			conn, err := sql.Open("pgx", *historyDSN)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			defer conn.Close()
+			if err := conn.PingContext(context.Background()); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			h, err = migration.ReadHistoryFromDatabase(context.Background(), conn, dbid)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+		} else if err := decodeJSONFile(*historyPath, &h); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
