@@ -533,6 +533,10 @@ tei plugin-dependency-coupling -package <パッケージのパス> -workspace <�
 
 `capabilityCount`は解決された依存が持ち込む**能力の種類数**です。この数が大きいほど、一つのIDを名指しすることで受け入れる範囲が広いことを示します。
 
+
+`directCount`と`transitiveCount`は、`rows[]`を深さで分けた件数です（**直接依存と推移的依存**）。**私は `plugin-dependency-coupling` の応答でこの2欄を実測しました**（**依存の無いパッケージでは `0` と `0`**）。
+
+**そして能力による要求は、この2欄のどちらにも入りません。** **私は `requires capability database-provider database.postgres` を宣言するパッケージで実測しました** — **`rows[]` は空で、その要求は `unresolvedRows[]` に1件載りました** （**`capability-requirement-declaration` と `alternative-provider-availability` が `notEstablished[]` に並びます**）。 **環境の選択が無い状態では、どの実装が満たすかが決まらないためです** （**`environment-selection` も `notEstablished[]` に在ります**）。
 `unresolvedRows[]`は解決できなかった依存です。**版が決まっていない依存について「何を提供するか」を書くと、選ばれなかった定義を説明することになる**ため、`rows[]`とは分けています。未解決の依存は`capabilities[]`を空で返し、`capabilityCount`にも数えません。
 
 
