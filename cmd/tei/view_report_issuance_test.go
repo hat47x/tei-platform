@@ -6,6 +6,26 @@ import (
 	"testing"
 )
 
+func TestIssuedPDFNamesTheFaceItWasPrintedIn(t *testing.T) {
+	stdout, code, stderr := runViewMedium(t, "-application", "order_entry", "-pattern", "order_entry.order_lines", "-format", "pdf", "-report-issued-at", "2026-12-06T09:00:00Z")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+	if face := issuanceField(string(stdout), "face="); face != "Helvetica" {
+		t.Fatalf("face = %q, want Helvetica", face)
+	}
+}
+
+func TestIssuedXLSXNamesTheWorkbookFace(t *testing.T) {
+	stdout, code, stderr := runViewMedium(t, "-application", "order_entry", "-pattern", "order_entry.order_lines", "-format", "xlsx", "-report-issued-at", "2026-12-06T09:00:00Z")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+	if face := issuanceField(string(stdout), "face="); face != "Calibri" {
+		t.Fatalf("face = %q, want Calibri", face)
+	}
+}
+
 // An issued medium carries the issuance identity in a header comment, so a
 // reader who is handed the file again can tell a re-delivery from a new issue.
 // The bytes after the header are the file itself: the header is a comment, not
