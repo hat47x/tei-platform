@@ -1,16 +1,18 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"tei/internal/graphview"
 	"tei/internal/modelref"
 	"tei/internal/modelref/diagrambridge"
 	"tei/internal/operations"
+	"tei/internal/subject"
 )
 
 // The graph command is the read-only surface of the four view layers: it reads
@@ -66,16 +68,6 @@ var GraphOperations = []GraphOperation{
 // would resolve to nothing and read as "no such subject".
 var graphSubjectKinds = operations.TraceSubjectKinds
 
-// validGraphSubjectKind reports whether a kind is in the closed set.
-func validGraphSubjectKind(kind string) bool {
-	for _, known := range graphSubjectKinds {
-		if known == kind {
-			return true
-		}
-	}
-	return false
-}
-
 // graphOperationNames returns the operation names as strings for a usage line.
 func graphOperationNames() []string {
 	names := make([]string, 0, len(GraphOperations))
@@ -119,8 +111,7 @@ type graphWalkReport struct {
 	To   string `json:"to,omitempty"`
 	// Depth is the depth limit the caller asked for (neighborhood only).
 	Depth int `json:"depth,omitempty"`
-	// Nodes are the subject IDs an induced selection resolved to, in the order
-	// the caller listed them. Other operations leave it empty.
+	// Nodes echoes the induced <kind>:<id> selectors in input order.
 	Nodes []string `json:"nodes,omitempty"`
 	// GraphFingerprint identifies the typed graph the answer was computed from.
 	// It is not a revision of any Source and not Acceptance evidence.
@@ -162,13 +153,13 @@ type graphArgs struct {
 	Padding   float64
 	ExtraArgs int
 	// Operation selects a walk instead of a projection.
-	Operation string
-	Direction string
-	// From and To are subject IDs, not surface IDs: the CLI addresses a subject
-	// the way trace does, so a caller never passes a display name.
-	From  string
-	To    string
-	Depth int
+	Operation     string
+	Direction     string
+	SubjectKind   string
+	SubjectID     string
+	ToSubjectKind string
+	ToSubjectID   string
+	Depth         int
 	// DepthSet records whether the caller named -depth at all. The flag's
 	// advertised default (1) belongs to neighborhood; an operation that takes
 	// no depth must refuse an explicitly named one but accept the untouched
@@ -177,13 +168,8 @@ type graphArgs struct {
 	// MaxDepth and MaxPaths bound a path search.
 	MaxDepth int
 	MaxPaths int
-	// Nodes lists the subjects of an induced selection. They are subject IDs
-	// like From and To, resolved the same way and in the order given.
+	// Nodes lists the induced selection as <kind>:<id> selectors.
 	Nodes []string
-	// SubjectKind narrows the resolution of an ambiguous ID. It is optional:
-	// a caller that names one must mean that kind, so a kind that does not
-	// match the resolution is refused rather than silently overriding it.
-	SubjectKind string
 	// Scope names the scope the typed graph is read in. An empty value takes
 	// the documented default, which the answer echoes so the caller does not
 	// have to assume it.
@@ -192,6 +178,10 @@ type graphArgs struct {
 	// graph is then read from the draft's Diagram content instead of a
 	// Workspace, and -workspace must not be given.
 	DiagramPath string
+}
+
+func (args graphArgs) hasSubjectFlags() bool {
+	return args.SubjectKind != "" || args.SubjectID != "" || args.ToSubjectKind != "" || args.ToSubjectID != ""
 }
 
 // graphCommand validates the arguments, reads the graph source once, and answers.
@@ -207,6 +197,9 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 		return resultInvalidArgument(out, graphCommandName, "graph does not accept positional arguments")
 	}
 	if args.Operation != "" {
+		if args.Figure != "" {
+			return resultInvalidArgument(out, graphCommandName, "graph takes either -figure or -graph-op")
+		}
 		return graphOperationJSON(out, args)
 	}
 	if args.DiagramPath != "" && (args.Figure != "" || args.Layout != "") {
@@ -218,6 +211,9 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 	}
 	if args.Figure == "" {
 		return resultInvalidArgument(out, graphCommandName, "graph requires -figure or -graph-op")
+	}
+	if args.hasSubjectFlags() || len(args.Nodes) != 0 {
+		return resultInvalidArgument(out, graphCommandName, "graph subject selectors require -graph-op")
 	}
 	if args.Layout != "" {
 		if args.Width <= 0 || args.Height <= 0 {
@@ -255,9 +251,6 @@ func graphCommand(out io.Writer, args graphArgs) (int, error) {
 // Every argument problem is refused before the Workspace is read, so a typo in an
 // operation name does not read as a broken Workspace.
 func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
-	if args.DiagramPath != "" {
-		return graphDiagramOperationJSON(out, args)
-	}
 	if !validGraphOperation(args.Operation) {
 		return resultInvalidArgument(out, graphCommandName,
 			"graph requires -graph-op to be one of "+strings.Join(graphOperationNames(), ", "))
@@ -266,28 +259,50 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	if err != nil {
 		return resultInvalidArgument(out, graphCommandName, err.Error())
 	}
-	// A degree is the count of edges in and out of a subject. It has no
-	// direction to narrow by, so naming one is refused rather than echoed
-	// back as if the count had been directional.
-	if GraphOperation(args.Operation) == GraphOperationDegrees && args.Direction != "" {
-		return resultInvalidArgument(out, graphCommandName,
-			"graph -graph-op degrees counts both directions and takes no -direction")
-	}
-	// An induced selection takes a set of subjects, not a direction: the edges
-	// it keeps are decided by membership, and an echoed direction would read as
-	// if the selection had been narrowed by it.
-	if GraphOperation(args.Operation) == GraphOperationInduced {
+	operation := GraphOperation(args.Operation)
+	switch operation {
+	case GraphOperationDegrees:
+		if args.Direction != "" {
+			return resultInvalidArgument(out, graphCommandName,
+				"graph -graph-op degrees counts both directions and takes no -direction")
+		}
+		if args.hasSubjectFlags() || len(args.Nodes) != 0 {
+			return resultInvalidArgument(out, graphCommandName, "graph -graph-op degrees takes no subject selectors")
+		}
+	case GraphOperationInduced:
 		if args.Direction != "" {
 			return resultInvalidArgument(out, graphCommandName,
 				"graph -graph-op induced selects by membership and takes no -direction")
 		}
-		if args.From != "" || args.To != "" {
-			return resultInvalidArgument(out, graphCommandName,
-				"graph -graph-op induced takes -nodes and no -from or -to")
-		}
-		if args.DepthSet && args.Depth != 0 {
+		if args.DepthSet {
 			return resultInvalidArgument(out, graphCommandName,
 				"graph -graph-op induced selects the listed subjects exactly and takes no -depth")
+		}
+		if args.hasSubjectFlags() {
+			return resultInvalidArgument(out, graphCommandName,
+				"graph -graph-op induced takes -nodes and no -subject-* or -to-subject-* flags")
+		}
+		if len(args.Nodes) == 0 {
+			return resultInvalidArgument(out, graphCommandName, "graph -graph-op induced requires -nodes")
+		}
+	default:
+		if len(args.Nodes) != 0 {
+			return resultInvalidArgument(out, graphCommandName, "graph -nodes requires -graph-op induced")
+		}
+		if args.SubjectKind == "" || strings.TrimSpace(args.SubjectID) == "" {
+			return resultInvalidArgument(out, graphCommandName,
+				"graph -graph-op "+args.Operation+" requires -subject-kind and -subject-id")
+		}
+		if operation == GraphOperationPaths {
+			if args.ToSubjectKind == "" || strings.TrimSpace(args.ToSubjectID) == "" {
+				return resultInvalidArgument(out, graphCommandName,
+					"graph -graph-op paths requires -to-subject-kind and -to-subject-id")
+			}
+			if args.MaxDepth <= 0 || args.MaxPaths <= 0 {
+				return resultInvalidArgument(out, graphCommandName, "graph -graph-op paths requires positive -max-depth and -max-paths")
+			}
+		} else if args.ToSubjectKind != "" || args.ToSubjectID != "" {
+			return resultInvalidArgument(out, graphCommandName, "graph -to-subject-* flags require -graph-op paths")
 		}
 	}
 	if args.DepthSet && args.Depth < 0 {
@@ -296,48 +311,53 @@ func graphOperationJSON(out io.Writer, args graphArgs) (int, error) {
 	if args.MaxDepth < 0 || args.MaxPaths < 0 {
 		return resultInvalidArgument(out, graphCommandName, "graph requires non-negative -max-depth and -max-paths")
 	}
-	// A subject kind narrows an ambiguous ID, so it is only meaningful where an
-	// ID is named. An unknown kind would silently resolve to nothing, which a
-	// reader would take for "no such subject"; refuse it before any read.
-	if args.SubjectKind != "" && !validGraphSubjectKind(args.SubjectKind) {
-		return resultInvalidArgument(out, graphCommandName,
-			"graph requires -subject-kind to be one of "+strings.Join(graphSubjectKinds, ", "))
+
+	kinds := graphSubjectKinds
+	if args.DiagramPath != "" {
+		if strings.TrimSpace(args.Scope) == "" {
+			return resultInvalidArgument(out, graphCommandName,
+				"graph -diagram requires -scope: the draft names its model but not the reading context")
+		}
+		kinds = diagrambridge.DiagramSubjectKinds
 	}
-	// A subject kind narrows an ambiguous ID, so it is only meaningful where an
-	// ID is named. Refusing it where no ID is named keeps the resolution of
-	// every selector inside one helper.
-	if args.SubjectKind != "" && args.From == "" && args.To == "" && len(args.Nodes) == 0 {
-		return resultInvalidArgument(out, graphCommandName,
-			"graph -subject-kind narrows an ID and requires -from, -to or -nodes")
+	if err := validateGraphSubjectKinds(args, kinds); err != nil {
+		return resultInvalidArgument(out, graphCommandName, err.Error())
 	}
-	// Each operation needs its own selectors; a missing one is the caller's
-	// argument problem, not an empty answer.
-	operation := GraphOperation(args.Operation)
-	switch operation {
-	case GraphOperationNeighborhood, GraphOperationReachable:
-		if args.From == "" {
-			return resultInvalidArgument(out, graphCommandName, "graph -graph-op "+args.Operation+" requires -from")
-		}
-	case GraphOperationPaths:
-		if args.From == "" || args.To == "" {
-			return resultInvalidArgument(out, graphCommandName, "graph -graph-op paths requires -from and -to")
-		}
-		if args.MaxDepth <= 0 || args.MaxPaths <= 0 {
-			return resultInvalidArgument(out, graphCommandName, "graph -graph-op paths requires positive -max-depth and -max-paths")
-		}
-	case GraphOperationInduced:
-		// An induced selection without subjects would be an empty graph, which
-		// is indistinguishable from a failed read, so it is refused like the
-		// other selectors before the Workspace is read.
-		if len(args.Nodes) == 0 {
-			return resultInvalidArgument(out, graphCommandName, "graph -graph-op induced requires -nodes")
-		}
+
+	var graph modelref.Graph
+	usedScope := args.Scope
+	if args.DiagramPath != "" {
+		graph, err = readGraphDiagram(args.DiagramPath, usedScope)
+	} else {
+		graph, usedScope, err = operations.WorkspaceGraphWithScope(args.Workspace, args.Scope)
 	}
-	graph, usedScope, err := operations.WorkspaceGraphWithScope(args.Workspace, args.Scope)
 	if err != nil {
 		return resultLoadFailure(out, graphCommandName, err)
 	}
 	return graphOperationAnswer(out, args, operation, direction, usedScope, graph)
+}
+
+func validateGraphSubjectKinds(args graphArgs, kinds []string) error {
+	if args.SubjectKind != "" && !slices.Contains(kinds, args.SubjectKind) {
+		return fmt.Errorf("graph requires -subject-kind to be one of %s", strings.Join(kinds, ", "))
+	}
+	if args.ToSubjectKind != "" && !slices.Contains(kinds, args.ToSubjectKind) {
+		return fmt.Errorf("graph requires -to-subject-kind to be one of %s", strings.Join(kinds, ", "))
+	}
+	for _, node := range args.Nodes {
+		kind, id, found := strings.Cut(node, ":")
+		if !found || kind == "" || strings.TrimSpace(id) == "" {
+			return fmt.Errorf("graph -nodes requires <kind>:<id> entries, got %q", node)
+		}
+		if !slices.Contains(kinds, kind) {
+			return fmt.Errorf("graph -nodes kind must be one of %s, got %q", strings.Join(kinds, ", "), kind)
+		}
+	}
+	return nil
+}
+
+func graphSubjectKey(scope, kind, id string) modelref.Key {
+	return modelref.Key{Scope: scope, Subject: subject.Subject{Kind: kind, ID: id}}
 }
 
 // graphOperationAnswer runs one already-validated operation over the given
@@ -351,26 +371,12 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 		return resultLoadFailure(out, graphCommandName, err)
 	}
 	adjacency := modelref.NewAdjacency(graph)
-	// Resolve every selector the operation needs before walking, so a bad ID is
-	// reported once as an argument problem rather than as a partial walk.
-	var fromKey, toKey modelref.Key
-	if args.From != "" {
-		fromKey, err = graphRootKey(graph, args.From, args.SubjectKind)
-		if err != nil {
-			return graphWalkFailure(out, err)
-		}
-	}
-	if args.To != "" {
-		toKey, err = graphRootKey(graph, args.To, args.SubjectKind)
-		if err != nil {
-			return graphWalkFailure(out, err)
-		}
-	}
+	fromKey := graphSubjectKey(usedScope, args.SubjectKind, args.SubjectID)
 	report := graphWalkReport{
 		Operation:        args.Operation,
 		Direction:        direction,
-		From:             args.From,
-		To:               args.To,
+		From:             args.SubjectID,
+		To:               args.ToSubjectID,
 		GraphFingerprint: fingerprint,
 		Scope:            usedScope,
 		AuthorityLimits: []string{
@@ -383,7 +389,7 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 	switch operation {
 	case GraphOperationDegrees:
 		report.Result = adjacency.Degrees()
-		report.From, report.To, report.Direction = "", "", ""
+		report.Direction = ""
 	case GraphOperationNeighborhood:
 		subgraph, err := adjacency.Neighborhood([]modelref.Key{fromKey}, direction, args.Depth)
 		if err != nil {
@@ -400,6 +406,7 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 		report.Result = reachable
 		report.Skipped = reachable.Skipped
 	case GraphOperationPaths:
+		toKey := graphSubjectKey(usedScope, args.ToSubjectKind, args.ToSubjectID)
 		paths, err := adjacency.SimplePaths(fromKey, toKey, direction,
 			modelref.PathLimits{MaxDepth: args.MaxDepth, MaxPaths: args.MaxPaths})
 		if err != nil {
@@ -408,21 +415,16 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 		report.Result = paths
 		report.Skipped = paths.Skipped
 	case GraphOperationInduced:
-		// Every -nodes entry resolves before anything is selected, so one bad
-		// ID is one argument error, not a partial selection.
 		keys := make([]modelref.Key, 0, len(args.Nodes))
 		for _, node := range args.Nodes {
-			key, err := graphRootKey(graph, node, args.SubjectKind)
-			if err != nil {
-				return graphWalkFailure(out, err)
-			}
-			keys = append(keys, key)
+			kind, id, _ := strings.Cut(node, ":")
+			keys = append(keys, graphSubjectKey(usedScope, kind, id))
 		}
 		subgraph, err := adjacency.Induced(keys)
 		if err != nil {
 			return graphWalkFailure(out, err)
 		}
-		// Echo the IDs as given. The selection itself is in canonical order;
+		// Echo the selectors as given. The selection itself is in canonical order;
 		// the echo shows what the caller named. The direction is not echoed:
 		// an induced selection keeps edges by membership, not by walking a
 		// direction, and the subgraph's own direction field is "both" by
@@ -435,75 +437,35 @@ func graphOperationAnswer(out io.Writer, args graphArgs, operation GraphOperatio
 	return emitResult(out, resultEnvelope(graphCommandName, "", report), 0)
 }
 
-// graphDiagramOperationJSON answers one walk over the typed graph converted
-// from a document draft's three-element diagram (the diagrambridge path).
-//
-// The draft is a JSON document; the diagram content lives in the first
-// occurrence whose content carries one. The scope is required: a diagram names
-// its model but not the context it is read in, and a silent default would let
-// a Workspace graph and a diagram graph share keys the caller never compared.
-// The figure surface is not offered here: a figure of a diagram graph is the
-// next acceptance step, and the walk operations are the read this entry
-// certifies first.
-func graphDiagramOperationJSON(out io.Writer, args graphArgs) (int, error) {
-	if args.Workspace != "" {
-		return resultInvalidArgument(out, graphCommandName,
-			"graph -diagram reads the draft's diagram and takes no -workspace")
-	}
-	if !validGraphOperation(args.Operation) {
-		return resultInvalidArgument(out, graphCommandName,
-			"graph requires -graph-op to be one of "+strings.Join(graphOperationNames(), ", "))
-	}
-	if args.Scope == "" {
-		return resultInvalidArgument(out, graphCommandName,
-			"graph -diagram requires -scope: the draft names its model but not the reading context")
-	}
-	// The Workspace path validates the direction inside graphOperationJSON; the
-	// diagram path answers through graphOperationAnswer directly, so it
-	// validates here.
-	direction, err := graphDirection(args.Direction)
+// readGraphDiagram projects the first diagram occurrence of the document draft.
+func readGraphDiagram(path, scope string) (modelref.Graph, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return resultInvalidArgument(out, graphCommandName, err.Error())
-	}
-	raw, err := os.ReadFile(args.DiagramPath)
-	if err != nil {
-		return resultLoadFailure(out, graphCommandName, fmt.Errorf("graph -diagram: %w", err))
+		return modelref.Graph{}, fmt.Errorf("graph -diagram: %w", err)
 	}
 	content, err := diagrambridge.ParseDiagramDraft(raw)
 	if err != nil {
-		return resultLoadFailure(out, graphCommandName, fmt.Errorf("graph -diagram: %w", err))
+		return modelref.Graph{}, fmt.Errorf("graph -diagram: %w", err)
 	}
-	graph, unresolved, err := diagrambridge.DiagramGraph(content, args.Scope)
+	graph, unresolved, err := diagrambridge.DiagramGraph(content, scope)
 	if err != nil {
-		return resultLoadFailure(out, graphCommandName, err)
+		return modelref.Graph{}, err
 	}
 	if len(graph.Nodes) == 0 {
-		return resultLoadFailure(out, graphCommandName,
-			fmt.Errorf("graph -diagram: the draft %s carries no mappable diagram node (unresolved: %v)", args.DiagramPath, unresolved))
+		return modelref.Graph{},
+			fmt.Errorf("graph -diagram: the draft %s carries no mappable diagram node (unresolved: %v)", path, unresolved)
 	}
-	code, err := graphOperationAnswer(out, args, GraphOperation(args.Operation), direction, args.Scope, graph)
-	if err != nil {
-		return code, err
-	}
-	return code, nil
+	return graph, nil
 }
 
-// graphNodeList collects the -nodes values of an induced selection. One value
-// may carry several subject IDs separated by commas, because subject IDs are
-// dotted names and never contain a comma; repeating -nodes appends more.
+// graphNodeList collects comma-separated, repeatable -nodes values in input order.
 type graphNodeList []string
 
 func (l *graphNodeList) String() string { return strings.Join(*l, ",") }
 
 func (l *graphNodeList) Set(value string) error {
 	for _, part := range strings.Split(value, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			// An empty entry cannot name a subject, so it is refused here
-			// instead of becoming a SUBJECT_NOT_FOUND after the read.
-			return &graphArgumentError{"graph -nodes does not accept an empty subject ID"}
-		}
-		*l = append(*l, part)
+		*l = append(*l, strings.TrimSpace(part))
 	}
 	return nil
 }
@@ -520,85 +482,15 @@ func graphDirection(direction string) (string, error) {
 			return direction, nil
 		}
 	}
-	return "", &graphArgumentError{"graph requires -direction to be one of " + strings.Join(modelref.WalkDirections, ", ")}
+	return "", fmt.Errorf("graph requires -direction to be one of %s", strings.Join(modelref.WalkDirections, ", "))
 }
 
-// graphArgumentError is an argument problem that carries its own message, so a
-// helper can refuse without knowing the command name.
-type graphArgumentError struct{ message string }
-
-func (e *graphArgumentError) Error() string { return e.message }
-
-// graphWalkFailure maps a walk error to the envelope. A missing or ambiguous
-// subject is the caller's problem (exit 2); anything else is a load-class
-// failure. The walk never invents a subject to keep going.
+// graphWalkFailure preserves modelref's distinction between a missing subject
+// and an invalid walk request.
 func graphWalkFailure(out io.Writer, err error) (int, error) {
-	if typed, ok := err.(*modelref.TraceError); ok {
-		switch typed.Code {
-		case "SUBJECT_NOT_FOUND", "SUBJECT_AMBIGUOUS", "SUBJECT_REQUIRED",
-			"INVALID_DIRECTION", "INVALID_DEPTH", "INVALID_LIMIT":
-			return resultInvalidArgument(out, graphCommandName, typed.Message)
-		}
+	var typed *modelref.TraceError
+	if errors.As(err, &typed) {
+		return emitResult(out, resultFailure(graphCommandName, typed.Code, typed), envelopeExitCode(typed.Code))
 	}
 	return resultLoadFailure(out, graphCommandName, err)
-}
-
-// graphRootKey resolves a subject ID the caller passed to the qualified key the
-// graph declares.
-//
-// A modelref.Key carries a kind as well as an ID, and the CLI does not ask for
-// the kind by default: a caller says "sales.order.customer", not
-// "semantic-relation sales.order.customer". So the key is resolved by looking
-// the ID up in the graph's own node set, and the resolution refuses rather than
-// guesses when the ID is unknown or matches more than one kind. Guessing a kind
-// would walk a different subject than the caller named.
-//
-// wantKind is the optional -subject-kind the caller named to pick one of those
-// kinds. An unknown kind is refused earlier; a kind that names none of the ID's
-// declarations is refused here, because it would address a different subject
-// than the one the graph declares.
-func graphRootKey(graph modelref.Graph, subjectID, wantKind string) (modelref.Key, error) {
-	var found []modelref.Key
-	for _, node := range graph.Nodes {
-		if node.Key.Subject.ID != subjectID {
-			continue
-		}
-		found = append(found, node.Key)
-	}
-	switch len(found) {
-	case 0:
-		return modelref.Key{}, &modelref.TraceError{
-			Code:    "SUBJECT_NOT_FOUND",
-			Message: "the graph declares no subject with ID " + subjectID,
-		}
-	case 1:
-		if wantKind != "" && found[0].Subject.Kind != wantKind {
-			return modelref.Key{}, &modelref.TraceError{
-				Code: "SUBJECT_NOT_FOUND",
-				Message: "the ID " + subjectID + " is declared as " + found[0].Subject.Kind +
-					", not as " + wantKind + "; the graph declares no such subject",
-			}
-		}
-		return found[0], nil
-	}
-	kinds := make([]string, 0, len(found))
-	for _, key := range found {
-		if wantKind != "" && key.Subject.Kind == wantKind {
-			return key, nil
-		}
-		kinds = append(kinds, key.Subject.Kind)
-	}
-	if wantKind != "" {
-		return modelref.Key{}, &modelref.TraceError{
-			Code: "SUBJECT_NOT_FOUND",
-			Message: "the ID " + subjectID + " is declared by several kinds (" +
-				strings.Join(kinds, ", ") + ") but as none named " + wantKind,
-		}
-	}
-	sort.Strings(kinds)
-	return modelref.Key{}, &modelref.TraceError{
-		Code: "SUBJECT_AMBIGUOUS",
-		Message: "the ID " + subjectID + " is declared by several kinds (" +
-			strings.Join(kinds, ", ") + "); the CLI cannot choose one for you",
-	}
 }

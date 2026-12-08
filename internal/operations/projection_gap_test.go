@@ -37,12 +37,14 @@ func TestProjectionGapAliasesAreTheSameType(t *testing.T) {
 	var asEventEnvelope EventEnvelopeGap = gap
 	var asIntegration IntegrationGap = gap
 	var asExternalUnresolved ExternalUnresolved = gap
+	var asAPIUnresolved APIUnresolved = gap
 
 	for name, value := range map[string]ProjectionGap{
 		"DataLinkageGap":     asDataLinkage,
 		"EventEnvelopeGap":   asEventEnvelope,
 		"IntegrationGap":     asIntegration,
 		"ExternalUnresolved": asExternalUnresolved,
+		"APIUnresolved":      asAPIUnresolved,
 	} {
 		if value != gap {
 			t.Fatalf("%s is not the shared type: %+v", name, value)
