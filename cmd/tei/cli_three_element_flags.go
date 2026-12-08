@@ -36,6 +36,7 @@ type threeElementMergeArgs struct {
 	ours                    string
 	theirs                  string
 	expectedBaseFingerprint string
+	inputs                  string
 }
 
 // threeElementMergeCurrentnessArgs is the grammar of
@@ -105,7 +106,9 @@ func threeElementDiffFlagSet(command string, a *threeElementDiffArgs) *flag.Flag
 	return fs
 }
 
-// threeElementMergeFlagSet binds the three models a merge reads.
+// threeElementMergeFlagSet binds the three models a merge reads. A caller
+// names the three files, or names a directory with -inputs and lets the
+// resolver find base.json / ours.json / theirs.json.
 func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.FlagSet {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -114,6 +117,8 @@ func threeElementMergeFlagSet(command string, a *threeElementMergeArgs) *flag.Fl
 	fs.StringVar(&a.theirs, "theirs", "", "path to their model JSON")
 	fs.StringVar(&a.expectedBaseFingerprint, "expected-base-fingerprint", "",
 		"fingerprint of the base version the caller read; a moved base is refused")
+	fs.StringVar(&a.inputs, "inputs", "",
+		"directory holding base.json / ours.json / theirs.json; resolves the three sides instead of -base/-ours/-theirs")
 	return fs
 }
 
