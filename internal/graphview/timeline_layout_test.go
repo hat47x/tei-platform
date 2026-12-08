@@ -340,6 +340,55 @@ func TestTimelineLayoutKeepsALargeMiddleInstantExact(t *testing.T) {
 	}
 }
 
+// A declared extent the fit cannot represent is refused, not drawn: a span so
+// small that the scale overflows would place every subject through a value the
+// clock cannot hold. The review's fractional counterexample for geo applies
+// here too: a fractional width whose scale multiplies the span back past the
+// interior would place an endpoint outside the bounds.
+func TestTimelineLayoutRefusesATransformItCannotRepresent(t *testing.T) {
+	projection := timelineProjection(t)
+	tiny := math.Nextafter(0, 1)
+	request := timelineRequest(projection, []graphview.DeclaredInstant{
+		{Key: viewKey("a"), At: 0},
+		{Key: viewKey("b"), At: tiny},
+		{Key: viewKey("c"), At: tiny * 2},
+	})
+	// width / tiny overflows to +Inf, so the fit is not representable.
+	if _, err := graphview.Lay(request); err == nil || !strings.Contains(err.Error(), "cannot be fitted") {
+		t.Fatalf("an unrepresentable fit = %v, want a refusal", err)
+	}
+}
+
+// The review's rounding counterexample for geo applies to the timeline too: a
+// fractional width whose scale multiplies the span back past the interior
+// would place an endpoint outside the bounds. The fit steps the scale down
+// until the extent fits, so both ends stay inside.
+func TestTimelineLayoutKeepsTheFittedExtentInsideTheBounds(t *testing.T) {
+	projection := timelineProjection(t)
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection,
+		Layout:     "timeline",
+		Bounds:     graphview.Bounds{Width: 100.0006, Height: 100, Padding: 0},
+		Instants: []graphview.DeclaredInstant{
+			{Key: viewKey("a"), At: 0},
+			{Key: viewKey("b"), At: 5},
+			{Key: viewKey("c"), At: 5},
+		},
+		Clock: "unix-seconds-utc",
+	})
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	a, okA := pointOf(placement.Points, "view-v1/data/a")
+	b, okB := pointOf(placement.Points, "view-v1/data/b")
+	if !okA || !okB {
+		t.Fatalf("points = %+v, want a and b placed", placement.Points)
+	}
+	if a.X < 0 || a.X > 100.0006 || b.X < 0 || b.X > 100.0006 {
+		t.Fatalf("the endpoints left the bounds: a=%g b=%g", a.X, b.X)
+	}
+}
+
 // A canvas the drawing precision cannot round to three decimals is refused at
 // the door, for every layout including the timeline: the rounding layouts'
 // error has no bound at that size, and the timeline's canvas-edge adjustment
