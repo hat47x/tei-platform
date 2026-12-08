@@ -1,6 +1,7 @@
 package etlbatchslice_test
 
 import (
+	"strings"
 	"testing"
 
 	"tei/internal/failure"
@@ -241,6 +242,153 @@ func TestEveryFailedConditionIsReported(t *testing.T) {
 	}
 	if decision.Reason == "" {
 		t.Error("a refusal has no reason")
+	}
+}
+
+// A required version that one or both sides leave blank is not a match: a
+// blank claims nothing, so two blanks are not "both read the same" (#4411 W7
+// acceptance). The refusal names the condition, not just "mismatch".
+func TestARequiredVersionBlankOnEitherSideIsNotAMatch(t *testing.T) {
+	cases := []struct {
+		name      string
+		change    func(req etlbatchslice.ResumeRequest) etlbatchslice.ResumeRequest
+		condition string
+	}{
+		{
+			name: "both sides leave the plan revision blank",
+			change: func(req etlbatchslice.ResumeRequest) etlbatchslice.ResumeRequest {
+				req.Version.Plan = ""
+				recorded := *req.RecordedVersion
+				recorded.Plan = ""
+				req.RecordedVersion = &recorded
+				return req
+			},
+			condition: etlbatchslice.ConditionPlanRevision,
+		},
+		{
+			name: "only the request names a plan revision",
+			change: func(req etlbatchslice.ResumeRequest) etlbatchslice.ResumeRequest {
+				req.Version.Plan = ""
+				return req
+			},
+			condition: etlbatchslice.ConditionPlanRevision,
+		},
+		{
+			name: "only the checkpoint names a plan revision",
+			change: func(req etlbatchslice.ResumeRequest) etlbatchslice.ResumeRequest {
+				recorded := *req.RecordedVersion
+				recorded.Plan = ""
+				req.RecordedVersion = &recorded
+				return req
+			},
+			condition: etlbatchslice.ConditionPlanRevision,
+		},
+		{
+			name: "both sides leave the source revision blank",
+			change: func(req etlbatchslice.ResumeRequest) etlbatchslice.ResumeRequest {
+				req.Version.Source = ""
+				recorded := *req.RecordedVersion
+				recorded.Source = ""
+				req.RecordedVersion = &recorded
+				return req
+			},
+			condition: etlbatchslice.ConditionSourceRevision,
+		},
+		{
+			name: "only the checkpoint names a source revision",
+			change: func(req etlbatchslice.ResumeRequest) etlbatchslice.ResumeRequest {
+				recorded := *req.RecordedVersion
+				recorded.Source = ""
+				req.RecordedVersion = &recorded
+				return req
+			},
+			condition: etlbatchslice.ConditionSourceRevision,
+		},
+	}
+	for _, tc := range cases {
+		req := tc.change(aRunningRequest(etlbatchslice.ClassPureConversion))
+		decision := etlbatchslice.DecideResume(req)
+		if decision.Action != runlog.Refuse {
+			t.Errorf("%s: action=%s, want refuse: a blank required version is not a match", tc.name, decision.Action)
+		}
+		if !contains(decision.FailedConditions, tc.condition) {
+			t.Errorf("%s: failedConditions=%v does not name %q", tc.name, decision.FailedConditions, tc.condition)
+		}
+	}
+}
+
+// A condition neither side carries is not decided either way. The decision
+// grants the resume on the conditions it did compare and names the ones it did
+// not, so "output not needed" and "output not observed" stay distinguishable
+// instead of both reading as "agreed".
+func TestTheDecisionNamesTheConditionsItDidNotCompare(t *testing.T) {
+	// The recorded shape the journal actually produces: the plan and source
+	// revisions only, no input digest or output generation (the run log's
+	// revision columns belong to #1130 and do not include them).
+	req := aRunningRequest(etlbatchslice.ClassPureConversion)
+	recorded := etlbatchslice.Version{Plan: "plan-v1", Source: "source-A"}
+	req.RecordedVersion = &recorded
+
+	decision := etlbatchslice.DecideResume(req)
+	if decision.Action != runlog.Resume {
+		t.Fatalf("action=%s, want resume; reason=%s", decision.Action, decision.Reason)
+	}
+	want := []string{etlbatchslice.ConditionInputDigest, etlbatchslice.ConditionOutputVersion}
+	if len(decision.NotCompared) != len(want) {
+		t.Fatalf("notCompared=%v, want %v", decision.NotCompared, want)
+	}
+	for _, condition := range want {
+		if !contains(decision.NotCompared, condition) {
+			t.Errorf("notCompared=%v lacks %q", decision.NotCompared, condition)
+		}
+	}
+	if !strings.Contains(decision.Reason, "not compared") {
+		t.Errorf("reason=%q does not say the conditions were not compared", decision.Reason)
+	}
+	if contains(decision.FailedConditions, etlbatchslice.ConditionInputDigest) ||
+		contains(decision.FailedConditions, etlbatchslice.ConditionOutputVersion) {
+		t.Fatalf("failedConditions=%v turns a not-compared condition into a failure", decision.FailedConditions)
+	}
+	// A condition both sides carry is still compared: a disagreement in one of
+	// them refuses, whatever the not-compared list says.
+	req.Version.Input = "input-B"
+	recorded.Input = "input-A"
+	req.RecordedVersion = &recorded
+	if refused := etlbatchslice.DecideResume(req); refused.Action != runlog.Refuse {
+		t.Fatalf("a compared disagreement was granted: action=%s", refused.Action)
+	}
+}
+
+// The recovery rule's durable state outranks the declared class: a recorded
+// attempt that left steps unresolved stops the resume for every class, because
+// "my class has no effects" does not unsay what the journal recorded. The
+// answer is lookup-first, never a resend (internal/execution.RunPlan's
+// recovery rule, runlog.Record.Unresolved).
+func TestRecordedUnresolvedStepsStopTheResumeForEveryClass(t *testing.T) {
+	for _, class := range []etlbatchslice.ResumeClass{
+		etlbatchslice.ClassPureConversion,
+		etlbatchslice.ClassIdempotentWrite,
+		etlbatchslice.ClassNonIdempotentEffect,
+		etlbatchslice.ClassEffectUnknown,
+	} {
+		req := aRunningRequest(class)
+		req.RecordedUnresolved = []string{"etl.send_notice"}
+		decision := etlbatchslice.DecideResume(req)
+		if decision.Action != runlog.Refuse {
+			t.Errorf("class %s: action=%s, want refuse while a step's effect is unresolved", class, decision.Action)
+		}
+		if !decision.LookupRequired {
+			t.Errorf("class %s: lookupRequired=false; the unresolved step must be looked up first", class)
+		}
+		if decision.EffectState != etlbatchslice.EffectNotObservable {
+			t.Errorf("class %s: effectState=%q, want %q; the decision must not round the effect", class, decision.EffectState, etlbatchslice.EffectNotObservable)
+		}
+		if !contains(decision.FailedConditions, etlbatchslice.ConditionUnresolvedSteps) {
+			t.Errorf("class %s: failedConditions=%v does not name the unresolved steps", class, decision.FailedConditions)
+		}
+		if !strings.Contains(decision.Reason, "etl.send_notice") {
+			t.Errorf("class %s: reason=%q does not name the unresolved step", class, decision.Reason)
+		}
 	}
 }
 
