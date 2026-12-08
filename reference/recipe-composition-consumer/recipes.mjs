@@ -176,6 +176,7 @@ export function projectRecipes(envelope) {
   // one declaration can clear entries in several Applications. The CLI already
   // grouped them; this reads and checks the grouping rather than forming a
   // second one.
+  const envelopeApplication = result.application ?? "";
   const proposals = requireArray(result.proposals ?? [], "result.proposals").map((entry, i) => {
     const where = "result.proposals[" + i + "]";
     if (!isObject(entry)) fail(where + " must be an object");
@@ -189,6 +190,25 @@ export function projectRecipes(envelope) {
     if (entry.where !== undefined && typeof entry.where !== "string") {
       fail(where + ".where must be a string when present");
     }
+    // The rank is a coverage order, not a business priority. The consumer
+    // checks that the ranks form 1..n and that the reported coverage agrees
+    // with the ranks, so a response that silently swapped the order fails here
+    // instead of quietly advising the reader wrong.
+    if (!Number.isInteger(entry.rank) || entry.rank < 1) {
+      fail(where + ".rank must be a positive integer");
+    }
+    requireText(entry.basis, where + ".basis");
+    // The basis must state its scope. A filtered report counts only the entries
+    // the filter kept, so a basis that claims a workspace-wide reach while the
+    // report names one application would let a reader promote a filtered rank
+    // into a global one.
+    if (envelopeApplication !== "" && !entry.basis.includes("cover application " + envelopeApplication + " only")) {
+      fail(where + ".basis does not state that its counts cover application " +
+        envelopeApplication + " only: " + entry.basis);
+    }
+    if (envelopeApplication === "" && !entry.basis.includes("cover every application")) {
+      fail(where + ".basis does not state that its counts cover every application: " + entry.basis);
+    }
     return {
       kind: entry.kind,
       subject: entry.subject,
@@ -196,9 +216,26 @@ export function projectRecipes(envelope) {
       elements: (entry.elements ?? []).slice(),
       clears: [...clears].sort(),
       applications: [...applications],
+      rank: entry.rank,
       detail: entry.detail ?? "",
+      basis: entry.basis,
     };
   });
+
+  // The ranks must be exactly 1..n and follow the coverage they claim: a
+  // proposal with more clears cannot come after one with fewer.
+  const byRank = proposals.map((p, i) => ({rank: p.rank, clears: p.clears.length, index: i}));
+  byRank.sort((a, b) => a.rank - b.rank);
+  for (let i = 0; i < byRank.length; i++) {
+    if (byRank[i].rank !== i + 1) {
+      fail("result.proposals ranks must be 1..n without gaps or duplicates");
+    }
+    if (i > 0 && byRank[i].clears > byRank[i - 1].clears) {
+      fail("result.proposals rank order contradicts the coverage: rank " +
+        byRank[i].rank + " clears " + byRank[i].clears +
+        " but is placed after rank " + byRank[i - 1].rank + " clearing " + byRank[i - 1].clears);
+    }
+  }
 
   // Every proposal must be reachable from at least one unreached entry, and
   // every followable entry must be covered by exactly one proposal. A mismatch

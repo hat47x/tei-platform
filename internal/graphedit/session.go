@@ -538,6 +538,15 @@ func (s *Session) Propose(intent Intent) (Proposal, error) {
 			proposal.Blocked = "origin-is-not-an-edge-in-this-view"
 			break
 		}
+		// A line that represents several declarations does not map back to one
+		// source statement: removing it would have to mean removing all of
+		// them, and the picture cannot tell which ones the editor meant. The
+		// design contract (T03) forbids inferring a source edit from such a
+		// line, so the proposal is refused instead of guessed.
+		if edge.DeclarationCount > 1 {
+			proposal.Blocked = "composite-edge-represents-several-declarations"
+			break
+		}
 		proposal.Changes = append(proposal.Changes, PlannedChange{
 			Operation: SemanticRemoveEdge,
 			Subject:   edge.Source,

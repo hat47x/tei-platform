@@ -1,0 +1,17 @@
+query shop_catalog.catalog {
+    input category std.identifier optional
+    input after std.identifier optional
+    input page_size std.integer optional
+    input q std.identifier optional
+    datasource shop
+    sql postgres file "catalog.sql"
+    result {
+        column product_id -> shop.product.product_id
+        column code -> shop.product.code
+        column name -> shop.product.name
+        column price -> shop.product.price
+        column stock -> shop.product.stock
+        column category -> shop.product.category
+        column orderable -> shop.product.orderable
+    }
+}

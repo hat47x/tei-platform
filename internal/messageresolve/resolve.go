@@ -42,7 +42,6 @@ import (
 	"strings"
 
 	"tei/internal/core"
-	"tei/internal/workspace"
 )
 
 // Request is one display request.
@@ -94,6 +93,16 @@ const (
 	// name, which the Load refuses; this code exists so a caller that built
 	// tables by hand cannot silently pick one.
 	FailureAmbiguousSheet FailureCode = "ambiguous-sheet"
+	// FailureNotDelegated is a request for a delegated text of a column the
+	// design did not delegate. The design's text is the only one there is;
+	// asking the store for it would let an operator change a text the design
+	// fixed.
+	FailureNotDelegated FailureCode = "not-delegated"
+	// FailureReadFailed is a store error on a delegated text. The caller must
+	// not fall back to the design's initial text silently: the operator's
+	// correction would be invisible, and the message shown would be the one the
+	// operator replaced.
+	FailureReadFailed FailureCode = "read-failed"
 )
 
 // Failure names why a text could not be resolved. It never carries a text.
@@ -135,8 +144,8 @@ type Resolved struct {
 // in the declaration, so a caller that wants the operator's current text must
 // read it from the operation store and substitute it for the design's initial
 // text before calling this function, keeping the same language key.
-func Resolve(tables []workspace.MessageTable, req Request) (Resolved, error) {
-	var table *workspace.MessageTable
+func Resolve(tables []Table, req Request) (Resolved, error) {
+	var table *Table
 	for i := range tables {
 		if tables[i].Sheet != req.Sheet {
 			continue
@@ -155,7 +164,7 @@ func Resolve(tables []workspace.MessageTable, req Request) (Resolved, error) {
 			Detail: "no message table declares this sheet",
 		}}
 	}
-	var message *workspace.MessageDefinition
+	var message *Message
 	for i := range table.Messages {
 		if table.Messages[i].ID == req.Message {
 			message = &table.Messages[i]
@@ -229,7 +238,7 @@ func isCritical(kind string) bool {
 // caller that wants to offer a language switch reads this rather than guessing
 // from the message rows, which may state fewer languages than the table has
 // columns.
-func LanguagesFor(tables []workspace.MessageTable, sheet core.CanonicalID) ([]string, error) {
+func LanguagesFor(tables []Table, sheet core.CanonicalID) ([]string, error) {
 	for i := range tables {
 		if tables[i].Sheet != sheet {
 			continue

@@ -28,6 +28,15 @@
 
 読取結果は件数だけでなく、**完全性（`complete`/`partial`/`unavailable`）・順序保証（`source-order`）・Source Revision（TSVバイトのSHA-256）**を持ちます。重複・型不一致などを検出した行は、**行番号と理由コードだけ**を残し、セルの値を持ちません。
 
+## 品質ゲート（宣言されたruleの評価、#4410）
+
+読取った行は、Workspaceが`etl.order_row`に宣言した`validation ... positive`を、`internal/semantic/validationeval`の三値評価（`satisfied` / `not-satisfied` / 未決）で通します。ruleはこのパッケージが再宣言せず、Workspaceの宣言をそのまま読みます。
+
+- **宣言されたruleだけを評価する。** `relation-unique`など行スコープで無い種別は、TSV一読では判定できないため、未主張のままにします。
+- **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
+- **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
+- **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
+
 ## 変換（W2）
 
 - **Filter**: `status == "accepted"`。NULLの`status`は三値論理で`undecided`とし、**黙って除外しません**。集計には入れず、行の理由として残します。
@@ -77,7 +86,7 @@ go test ./tools/reference-etl-batch-slice -count=1
 
 - 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
 - チャンク・ストリーミング・差分・増分（設計§5の比較のみ）
-- 再開・回復・外部Effect（W7、`#4411`）
+- 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
 - EKI・既存Hostへの委任（W8、`#4194`）
 - CLIサブコマンド名の正式採用（O-02はOwner判断。候補名`batch`は`acceptedCommands`へ入れない）
 - Consumerによる実読取・Pin・複数memberの原子的公開（`#2604`）

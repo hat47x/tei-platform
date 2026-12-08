@@ -37,6 +37,10 @@ func main() {
 	channelName := flag.String("channel", "natural-language", "channel: natural-language or voice")
 	utterance := flag.String("say", "", "the phrase to match against the derivation; omit to list what can be said")
 	answers := flag.String("answer", "", "slot answers as name=value,name=value")
+	// -report names the outcome the existing route answered with, after a
+	// complete conversation. It prints the words the contract declared for
+	// that result; it does not run the operation or judge the outcome.
+	reportName := flag.String("report", "", "after the run, the outcome the existing route answered with")
 	jsonOut := flag.Bool("json", false, "print the JSON state instead of text")
 	flag.Parse()
 
@@ -94,6 +98,21 @@ func main() {
 		return
 	}
 	printSession(session)
+	// After a COMPLETE conversation, print the words the contract declared for
+	// the outcome the existing route answered with. Reporting before the
+	// conversation is complete would read as if the run had happened; the
+	// reference UI does not run the operation, so it refuses to speak the
+	// words until every slot is answered.
+	if *reportName != "" {
+		if !session.Complete() {
+			fail(fmt.Sprintf("the conversation is not complete; %s is still to answer", strings.Join(session.Remaining, ", ")))
+		}
+		report, err := session.Report(*reportName)
+		if err != nil {
+			fail(err.Error())
+		}
+		fmt.Printf("  報告: %s\n", report.Message)
+	}
 }
 
 // matchUtterance finds the one entry the phrase names. An exact match is the
@@ -214,6 +233,18 @@ func printSession(session operations.DialogueSession) {
 		sort.Strings(names)
 		for _, name := range names {
 			fmt.Printf("    %s = %s\n", name, session.Inputs[name])
+		}
+		// A name that differs from the slot it collected is carried by the
+		// channel's mapping. Say the pair, so the caller can see why the input
+		// name differs from the question the conversation asked. Sorted by
+		// slot so two runs print the same lines.
+		pairs := make([]string, 0, len(session.ParameterNames))
+		for slot, parameter := range session.ParameterNames {
+			pairs = append(pairs, fmt.Sprintf("    （%s はスロット %s の値）", parameter, slot))
+		}
+		sort.Strings(pairs)
+		for _, pair := range pairs {
+			fmt.Println(pair)
 		}
 		if line := session.CommandLine(); line != "" {
 			fmt.Printf("  cli: tei view %s\n", line)

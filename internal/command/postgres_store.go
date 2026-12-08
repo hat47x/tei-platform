@@ -1,0 +1,457 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"tei/internal/applicationview"
+	"tei/internal/core"
+	"tei/internal/database/persistence"
+	"tei/internal/ir"
+	"tei/internal/saveunit"
+	"tei/internal/semantic"
+)
+
+// PostgresDataExecutor は、宣言された効果を実 PostgreSQL へ適用する実行器である。
+//
+// 参照実装の ReferenceDataExecutor と同じ契約（Executor）を満たし、違うのは
+// 保存先だけである。参照実装は Process 内のメモリへ書くので、プロセス終了と
+// ともに消える。この実行器は汎用保存機構（internal/saveunit）を通して
+// 実DBの取引で書くので、書込みは単位として確定し、失敗すれば全行が残らない。
+//
+// アプリ側が書かないもの: 表名、列名、SQL、キーの並び。.keyLabel は
+// 属性の局所名（"course_id" など）であり、これは呼び出し側が入力として使う
+// 名前そのものである。キーの属性の並びは候補キー（無ければ主キー）から
+// 導出するので、アプリケーション側が入れるBusinessKeyの並びを使わなくてよい。
+type PostgresDataExecutor struct {
+	World ir.World
+	// Store は実DBの Store。World の永続化マッピングから導出して組み立てる。
+	Store *saveunit.PostgresStore
+	// Saver は保存単位を実行する。nil なら Store から組み立てる。
+	Saver *saveunit.Saver
+}
+
+// Execute は要求された宣言効果を一つの保存単位として実DBへ適用する。
+func (e PostgresDataExecutor) Execute(ctx context.Context, request Request) (Result, error) {
+	if e.Store == nil {
+		return Result{}, fmt.Errorf("the PostgreSQL store is not configured")
+	}
+	capability := findCapability(e.World, request.Capability)
+	if capability == nil {
+		return Result{}, fmt.Errorf("capability %s is not defined", request.Capability)
+	}
+	if capability.Effect == nil {
+		return Result{}, fmt.Errorf("capability %s declares no effect", request.Capability)
+	}
+
+	plan, err := applicationview.BuildCommandPlan(e.World, request.Application, request.Pattern, request.Capability, request.Inputs)
+	if err != nil {
+		return Result{}, err
+	}
+
+	// A value outside the closed domain its attribute's type declares is a
+	// business refusal. The reference executor refuses it; a route that skipped
+	// it would accept a different set of business values for the same accepted
+	// Application, which the parity principle forbids
+	// (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+	if err := checkValueDomains(e.World, plan); err != nil {
+		return Result{}, err
+	}
+	values, err := postgresAttributeValues(e.World, plan, capability.Effect.Data)
+	if err != nil {
+		return Result{}, err
+	}
+
+	change, err := postgresEntityChange(e.World, capability.Effect, values)
+	if err != nil {
+		return Result{}, err
+	}
+
+	// An update must not change an attribute the meaning declares immutable.
+	// The reference executor refuses this (checkImmutableInputs); a route that
+	// skipped it would let the same accepted Application change a different set
+	// of business values depending on which executor ran it, which the parity
+	// principle forbids (plan/design/CROSS_ROUTE_FUNCTIONAL_PARITY_AND_TEST_DERIVATION.md §1).
+	// The comparison is against the stored row, read before the save unit is
+	// applied.
+	if capability.Effect.Kind == semantic.DataEffectUpdate {
+		if err := e.Store.CheckImmutableChange(*change); err != nil {
+			return Result{}, err
+		}
+	}
+
+	// A create whose candidate-key values already appear on another stored row
+	// is refused here too. The reference executor refuses it; the declared
+	// candidate key is not a physical unique constraint (`desired-schema`
+	// derives constraints only from the persistence Mapping), so the table has
+	// to be read rather than trusting the server to refuse the row.
+	if capability.Effect.Kind == semantic.DataEffectCreate {
+		if err := e.Store.CandidateKeyConflict(
+			capability.Effect.Data, change.Key,
+			candidateKeyValues(change.Fields), candidateKeyAttributes(e.World, capability.Effect.Data),
+		); err != nil {
+			return Result{}, err
+		}
+	}
+
+	saver := e.Saver
+	if saver == nil {
+		saver = saveunit.NewSaver(
+			saveunit.WithStore(e.Store),
+			saveunit.WithUnitOfWork(e.Store.UnitOfWork()),
+			saveunit.WithWorld(WorldSemantics{World: e.World}),
+		)
+	}
+	unit := &saveunit.SaveUnit{
+		Application: request.Application,
+		Pattern:     request.Pattern,
+		World:       WorldSemantics{World: e.World},
+		Changes:     []saveunit.EntityChange{*change},
+	}
+	if _, err := saver.Save(ctx, unit); err != nil {
+		return Result{}, err
+	}
+
+	applied := []AppliedOperation{{Kind: capability.Effect.Kind, Data: capability.Effect.Data, Key: change.Key}}
+	result := Result{Effect: capability.Effect, Applied: applied}
+	switch len(capability.Outcomes) {
+	case 0:
+	case 1:
+		outcome := capability.Outcomes[0]
+		result.Outcome = &outcome
+	default:
+		result.OutcomeUndetermined = fmt.Sprintf(
+			"capability %s declares %d outcomes and no declared rule selects one",
+			capability.ID, len(capability.Outcomes),
+		)
+	}
+	return result, nil
+}
+
+// findCapability は World の宣言から要求された能力を探す。
+func findCapability(world ir.World, id core.CanonicalID) *semantic.Capability {
+	for i := range world.Semantics {
+		for j := range world.Semantics[i].Capabilities {
+			if world.Semantics[i].Capabilities[j].ID == id {
+				return &world.Semantics[i].Capabilities[j]
+			}
+		}
+	}
+	return nil
+}
+
+// candidateKeyValues turns the patch into the attribute-to-value map the
+// candidate-key check reads. A field the patch does not state is absent, which
+// is how a partially named candidate key is recognised and skipped.
+func candidateKeyValues(fields saveunit.PatchSet) map[core.CanonicalID]*string {
+	out := make(map[core.CanonicalID]*string, len(fields))
+	for name, field := range fields {
+		if field.Value == nil {
+			continue
+		}
+		attribute := core.CanonicalID(name)
+		value := field.Value
+		out[attribute] = value
+	}
+	return out
+}
+
+// candidateKeyAttributes collects the attribute lists of the candidate keys one
+// Data declares. An empty result means the meaning declares no candidate key,
+// so no uniqueness is claimed and nothing is checked.
+func candidateKeyAttributes(world ir.World, data core.CanonicalID) [][]core.CanonicalID {
+	var out [][]core.CanonicalID
+	for _, namespace := range world.Semantics {
+		for _, d := range namespace.Data {
+			if d.ID != data {
+				continue
+			}
+			for _, candidate := range d.CandidateKeys {
+				out = append(out, candidate.Attributes)
+			}
+		}
+	}
+	return out
+}
+
+// postgresAttributeValues は、解決済みの入力-plan を「属性→値」の形にする。
+//
+// command パターンの plan は入力の**名前**しか持たない（属性の解決は
+// record などの view 側で行う）。実DBへ書くには、どの属性の値かわからなければ
+// ならないので、ここでは名前から属性を決める。決め手は Pattern が宣言した
+// 入力の結びつけ（CommandInputBinding）であり、それが無いときは Data の
+// 属性の局所名と入力名が一致するものだけを当てる。
+func postgresAttributeValues(world ir.World, plan applicationview.CommandPlan, data core.CanonicalID) (map[core.CanonicalID]string, error) {
+	bindings := commandInputBindings(world, plan.Application, plan.Pattern, plan.Capability)
+	attributes := dataAttributes(world, data)
+	out := map[core.CanonicalID]string{}
+	for _, input := range plan.Inputs {
+		if !input.Provided {
+			continue
+		}
+		attribute, ok := bindings[input.Name]
+		if !ok {
+			attribute, ok = localNameMatch(attributes, input.Name)
+		}
+		if !ok {
+			return nil, fmt.Errorf("input %s does not name an attribute of %s, so the effect has no column to write", input.Name, data)
+		}
+		out[attribute] = input.Value
+	}
+	return out, nil
+}
+
+// commandInputBindings は、Pattern が宣言した入力の結びつけを読む。
+func commandInputBindings(world ir.World, applicationID, patternID, capabilityID core.CanonicalID) map[string]core.CanonicalID {
+	out := map[string]core.CanonicalID{}
+	for _, application := range world.Applications {
+		if application.ID != applicationID {
+			continue
+		}
+		for _, pattern := range application.Patterns {
+			if pattern.ID != patternID || pattern.Interaction == nil {
+				continue
+			}
+			for _, command := range pattern.Interaction.Commands {
+				if command.Capability != capabilityID {
+					continue
+				}
+				for _, binding := range command.Inputs {
+					out[binding.Name] = binding.Attribute
+				}
+			}
+		}
+	}
+	return out
+}
+
+// dataAttributes は Data の属性を ID で引く。
+func dataAttributes(world ir.World, data core.CanonicalID) map[core.CanonicalID]semantic.Attribute {
+	out := map[core.CanonicalID]semantic.Attribute{}
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID != data {
+				continue
+			}
+			for _, attribute := range candidate.Attributes {
+				out[attribute.ID] = attribute
+			}
+		}
+	}
+	return out
+}
+
+// localNameMatch は、入力名と局所名が一致する属性を一つ見つける。
+// 二つ以上あれば、どれか一つを選べないので拒否する。
+func localNameMatch(attributes map[core.CanonicalID]semantic.Attribute, name string) (core.CanonicalID, bool) {
+	var found core.CanonicalID
+	count := 0
+	for id := range attributes {
+		if localAttributeName(id) != name {
+			continue
+		}
+		found = id
+		count++
+	}
+	if count != 1 {
+		return "", false
+	}
+	return found, true
+}
+
+// postgresEntityChange は、宣言効果と入力値から保存機構の変更指示を作る。
+//
+// キーの属性は候補キー（無ければ主キー）から導出する。キーの値は入力が
+// 持つ値を使い、足りなければ「どの行か特定できない」として拒否する。黙って
+// 別の行へ書くより、その呼び出しを失敗にしたほうが安全である。
+func postgresEntityChange(world ir.World, effect *semantic.DataEffect, values map[core.CanonicalID]string) (*saveunit.EntityChange, error) {
+	if effect == nil {
+		return nil, fmt.Errorf("the capability declares no effect")
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return nil, fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	keyAttributes := keyAttributesFor(world, effect.Data, mapping)
+	if len(keyAttributes) == 0 {
+		return nil, fmt.Errorf("%s declares no candidate key and no primary key, so a row cannot be addressed", effect.Data)
+	}
+	parts := make([]string, 0, len(keyAttributes))
+	keyAttributeSet := map[core.CanonicalID]bool{}
+	for _, attribute := range keyAttributes {
+		value, provided := values[attribute]
+		if !provided {
+			return nil, fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
+		}
+		keyAttributeSet[attribute] = true
+		parts = append(parts, fmt.Sprintf("%s=%s", localAttributeName(attribute), value))
+	}
+
+	fields := saveunit.PatchSet{}
+	for attribute, value := range values {
+		if keyAttributeSet[attribute] {
+			continue
+		}
+		bound := value
+		fields[string(attribute)] = saveunit.FieldChange{Value: &bound}
+	}
+
+	kind := saveunit.ChangeKindUpdate
+	switch effect.Kind {
+	case semantic.DataEffectCreate:
+		kind = saveunit.ChangeKindCreate
+	case semantic.DataEffectUpdate:
+		kind = saveunit.ChangeKindUpdate
+	case semantic.DataEffectDelete:
+		kind = saveunit.ChangeKindDelete
+	default:
+		return nil, fmt.Errorf("the effect kind %s cannot be applied by the generic save path", effect.Kind)
+	}
+
+	return &saveunit.EntityChange{
+		Data:   effect.Data,
+		Kind:   kind,
+		Key:    strings.Join(parts, "/"),
+		Fields: fields,
+	}, nil
+}
+
+// persistence.MappingFor は Data の永続化マッピングを一つ選ぶ。
+// 同じ Data が複数あれば、どの表へ書くかを一意に決められないので、
+// 推測せずに拒否する。
+func persistenceMappingFor(world ir.World, data core.CanonicalID) (persistence.Mapping, bool) {
+	var found persistence.Mapping
+	seen := false
+	for _, mapping := range world.Persistence {
+		if mapping.SemanticData != data {
+			continue
+		}
+		if seen {
+			return persistence.Mapping{}, false
+		}
+		found = mapping
+		seen = true
+	}
+	return found, seen
+}
+
+// keyAttributesFor は Data の業務キーを属性の並びで返す。候補キーがあれば
+// それを、無ければ永続化マッピングの主キーを使う。
+func keyAttributesFor(world ir.World, data core.CanonicalID, mapping persistence.Mapping) []core.CanonicalID {
+	for _, namespace := range world.Semantics {
+		for _, candidate := range namespace.Data {
+			if candidate.ID != data {
+				continue
+			}
+			if len(candidate.CandidateKeys) > 0 {
+				return candidate.CandidateKeys[0].Attributes
+			}
+		}
+	}
+	return mapping.PrimaryKey
+}
+
+// localAttributeName は属性の局所名を返す。呼び出し側が入力に使う名前
+// （"course_id"）がこれである。
+func localAttributeName(attribute core.CanonicalID) string {
+	text := string(attribute)
+	if dot := strings.LastIndex(text, "."); dot >= 0 {
+		return text[dot+1:]
+	}
+	return text
+}
+
+// WorldSemantics adapts a World to the save mechanism's minimal view.
+// It is exported so a caller can hand the loaded World to the store and the
+// observer without a second adapter type.
+type WorldSemantics struct {
+	World ir.World
+}
+
+func (w WorldSemantics) Semantics() []semantic.Namespace { return w.World.Semantics }
+
+// PostgresPersistenceObserver observes the stored resource after a committed
+// write, so a response can say "persisted" only when a read saw it.
+//
+// The observation is a read of the stored resource's current value. It is not a
+// receipt: nothing here records an operation identity, so the method is a
+// resource observation and the response says so.
+type PostgresPersistenceObserver struct {
+	World ir.World
+	Store *saveunit.PostgresStore
+}
+
+// Observe re-reads the affected row and reports whether it is there.
+func (o PostgresPersistenceObserver) Observe(ctx context.Context, request Request, declared semantic.DataEffect) error {
+	if o.Store == nil {
+		return errors.New("the PostgreSQL store is not configured")
+	}
+	key, err := PostgresEffectKey(o.World, request, &declared)
+	if err != nil {
+		return err
+	}
+	snapshot, err := o.Store.ReadSnapshot([]saveunit.EntityKey{{Data: declared.Data, Key: key}})
+	if err != nil {
+		return err
+	}
+	if _, present := snapshot[saveunit.EntityKey{Data: declared.Data, Key: key}]; !present {
+		return fmt.Errorf("%s %s is not in the store after the commit", declared.Data, key)
+	}
+	return nil
+}
+
+// PostgresEffectKey is the key string one effect addresses, derived from the
+// declaration. It is the same value the executor writes, so an observer reads
+// the row the write named.
+func PostgresEffectKey(world ir.World, request Request, effect *semantic.DataEffect) (string, error) {
+	if effect == nil {
+		return "", fmt.Errorf("the capability declares no effect")
+	}
+	plan, err := applicationview.BuildCommandPlan(world, request.Application, request.Pattern, request.Capability, request.Inputs)
+	if err != nil {
+		return "", err
+	}
+	values, err := postgresAttributeValues(world, plan, effect.Data)
+	if err != nil {
+		return "", err
+	}
+	mapping, ok := persistenceMappingFor(world, effect.Data)
+	if !ok {
+		return "", fmt.Errorf("%s has no persistence mapping, so the effect has nowhere to be applied", effect.Data)
+	}
+	keyAttributes := keyAttributesFor(world, effect.Data, mapping)
+	if len(keyAttributes) == 0 {
+		return "", fmt.Errorf("%s declares no candidate key and no primary key, so a row cannot be addressed", effect.Data)
+	}
+	parts := make([]string, 0, len(keyAttributes))
+	for _, attribute := range keyAttributes {
+		value, provided := values[attribute]
+		if !provided {
+			return "", fmt.Errorf("%s needs the key value of %s to address a row", effect.Data, attribute)
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s", localAttributeName(attribute), value))
+	}
+	return strings.Join(parts, "/"), nil
+}
+
+// PostgresMappingsFromWorld は、Workspace の宣言から Store のマッピング一覧を
+// 導く。表名・列名は永続化マッピングから、キー属性の並びは候補キー（無ければ
+// 主キー）から取る。アプリ側がこれを書かなくてよい理由がここにある。
+func PostgresMappingsFromWorld(world ir.World) ([]saveunit.PostgresStoreMapping, error) {
+	out := make([]saveunit.PostgresStoreMapping, 0, len(world.Persistence))
+	for _, mapping := range world.Persistence {
+		attributes := keyAttributesFor(world, mapping.SemanticData, mapping)
+		parts := make([]saveunit.KeyPart, 0, len(attributes))
+		for _, attribute := range attributes {
+			parts = append(parts, saveunit.KeyPart{Label: localAttributeName(attribute), Attribute: attribute})
+		}
+		out = append(out, saveunit.PostgresStoreMapping{Mapping: mapping, Key: parts})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Mapping.SemanticData < out[j].Mapping.SemanticData
+	})
+	return out, nil
+}

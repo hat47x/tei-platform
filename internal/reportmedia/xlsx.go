@@ -95,6 +95,18 @@ func xlsxSheet(document Document) (string, []int, []int) {
 	if document.Source.SemanticFingerprint != "" {
 		add(0, "semantics", document.Source.SemanticFingerprint)
 	}
+	// The template asset the report was rendered from. Its fingerprint, not its
+	// name, is what identifies the layout: the same name can point at different
+	// bytes after the asset is edited.
+	if template := document.Source.Template; template != nil {
+		add(0, "template", template.Name)
+		if template.Path != "" {
+			add(0, "template path", template.Path)
+		}
+		if template.Fingerprint != "" {
+			add(0, "template fingerprint", template.Fingerprint)
+		}
+	}
 	add(0)
 
 	// breaks and headerRows record where the detail grid begins and where the

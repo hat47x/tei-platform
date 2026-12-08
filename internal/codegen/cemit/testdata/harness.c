@@ -1,4 +1,4 @@
-#include "tei_rules.h"
+﻿#include "tei_rules.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -178,3 +178,4 @@ int main(void)
     }
     return ferror(stdin) ? 10 : 0;
 }
+

@@ -66,6 +66,9 @@ type DecisionHitPolicy = decisiontable.DecisionHitPolicy
 
 const DecisionHitPolicyUnique = decisiontable.DecisionHitPolicyUnique
 
+// DecisionHitPolicyFirst is the first row in table order that applies.
+const DecisionHitPolicyFirst = decisiontable.DecisionHitPolicyFirst
+
 type DecisionCellKind = decisiontable.DecisionCellKind
 
 const (
@@ -76,6 +79,31 @@ const (
 type DecisionRange = decisiontable.DecisionRange
 
 type DecisionAnswerKind = decisiontable.DecisionAnswerKind
+
+// DecisionDependency is one decision this decision is applied after, written
+// `after <operator>` in the mark. It states an order between two tables: the
+// named decision must be decided first, and a chain that comes back to its
+// start is reported as a cycle.
+//
+// The span is a source position, so this type lives here rather than with the
+// meaning the shared decisiontable package holds.
+type DecisionDependency struct {
+	// Operator is the decision that must be decided first.
+	Operator core.CanonicalID
+	// Span is the bytes of the reference.
+	Span Anchor
+	// Takes is the input of THIS decision that the earlier answer feeds, when
+	// the mark states one. It is empty when the mark states only the order.
+	//
+	// The order and the feed are stated in one word of the mark so the table
+	// says which answer it reads, instead of the caller saying it on the
+	// command line (plan/design/BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md
+	// §67.2 候補B). A dependency without Takes is an order alone: the earlier
+	// decision is decided first, and nothing it answers is offered.
+	Takes string
+	// TakesSpan is where the input is written, for a refusal at its words.
+	TakesSpan Anchor
+}
 
 const (
 	DecisionAnswerNumber = decisiontable.DecisionAnswerNumber
@@ -133,6 +161,9 @@ type DecisionAuthoring struct {
 	// A table with no domain answers only what its rows say; the gap analysis
 	// then proves nothing below the lowest bound the rows write.
 	Domains []DecisionDomain
+	// After names the decisions this one is applied after, written
+	// `after <operator>` in the mark.
+	After []DecisionDependency
 	// AnswerKind is the kind every answer cell is written as. It is empty when
 	// the mark states none; the table then keeps each cell as written and
 	// nothing checks it.
@@ -161,18 +192,20 @@ const decisionAnswerHeader = "answer"
 // policy. Each bound is written `<input> <range>`, with the range in the same
 // writing a condition cell uses.
 // parseDecisionMarkTail reads what a decision's mark states after the hit
-// policy: the bounds on the records the decision answers for, and the kind its
-// answers are written as.
+// policy: the bounds on the records the decision answers for, the kind its
+// answers are written as, and the decisions it is applied after.
 //
 //	within <input> <range>   the records the decision claims to answer for
 //	answers <kind>           number, text or truth; every answer cell must be one
+//	after <operator>         a decision this one is applied after
 //
-// The two may appear in either order, and `within` may appear once per input.
-// The words of a range are one cell in a table but several words here, so the
-// reader takes the range as every word up to the next `within` or `answers`.
-func parseDecisionMarkTail(words []MarkdownCell, mark Anchor) ([]DecisionDomain, DecisionAnswerKind, Anchor, error) {
+// The three may appear in any order. `within` may appear once per input,
+// `answers` once per table, and `after` once per decision. The words of a range
+// are one cell in a table but several words here, so the reader takes the range
+// as every word up to the next keyword.
+func parseDecisionMarkTail(words []MarkdownCell, mark Anchor) ([]DecisionDomain, DecisionAnswerKind, Anchor, []DecisionDependency, error) {
 	if len(words) == 0 {
-		return nil, "", Anchor{}, nil
+		return nil, "", Anchor{}, nil, nil
 	}
 	markError := func(message string) error {
 		return &ParseError{Pos: mark.Start, End: mark.End, Msg: message}
@@ -180,50 +213,86 @@ func parseDecisionMarkTail(words []MarkdownCell, mark Anchor) ([]DecisionDomain,
 	var domains []DecisionDomain
 	var answerKind DecisionAnswerKind
 	var answerKindSpan Anchor
+	var afters []DecisionDependency
+	seenDecisions := map[core.CanonicalID]bool{}
 	seen := map[string]bool{}
 	i := 0
 	for i < len(words) {
 		switch words[i].Text {
+		case "after":
+			if i+1 >= len(words) {
+				return nil, "", Anchor{}, nil, markError("after names a decision: after <operator>")
+			}
+			reference := words[i+1]
+			if !strings.Contains(reference.Text, ".") {
+				return nil, "", Anchor{}, nil, cellError(reference, fmt.Sprintf("decision %q is not a qualified canonical id; write it with its namespace", reference.Text))
+			}
+			operator, err := core.ParseCanonicalID(reference.Text)
+			if err != nil {
+				return nil, "", Anchor{}, nil, cellError(reference, err.Error())
+			}
+			if seenDecisions[operator] {
+				return nil, "", Anchor{}, nil, cellError(reference, fmt.Sprintf("decision %s is named more than once after; one decision is applied after another once", operator))
+			}
+			seenDecisions[operator] = true
+			dependency := DecisionDependency{Operator: operator, Span: reference.Anchor}
+			i += 2
+			// The mark may state which input of this decision the earlier
+			// answer feeds: `after sales.rate takes band`. The order alone is
+			// still read when no input is stated.
+			if i < len(words) && words[i].Text == "takes" {
+				if i+1 >= len(words) {
+					return nil, "", Anchor{}, nil, cellError(words[i], "takes names the input the earlier answer feeds: takes <input>")
+				}
+				input := words[i+1]
+				if _, err := core.ParseLocalName(input.Text); err != nil {
+					return nil, "", Anchor{}, nil, cellError(input, fmt.Sprintf("input %q is not a usable input name: %v", input.Text, err))
+				}
+				dependency.Takes = input.Text
+				dependency.TakesSpan = input.Anchor
+				i += 2
+			}
+			afters = append(afters, dependency)
 		case "answers":
 			if answerKind != "" {
-				return nil, "", Anchor{}, cellError(words[i], "the answer kind is stated more than once; one table has one answer kind")
+				return nil, "", Anchor{}, nil, cellError(words[i], "the answer kind is stated more than once; one table has one answer kind")
 			}
 			if i+1 >= len(words) {
-				return nil, "", Anchor{}, markError("answers names a kind: answers number, answers text or answers truth")
+				return nil, "", Anchor{}, nil, markError("answers names a kind: answers number, answers text or answers truth")
 			}
 			kindCell := words[i+1]
 			switch DecisionAnswerKind(kindCell.Text) {
 			case DecisionAnswerNumber, DecisionAnswerText, DecisionAnswerTruth:
 				answerKind, answerKindSpan = DecisionAnswerKind(kindCell.Text), kindCell.Anchor
 			default:
-				return nil, "", Anchor{}, cellError(kindCell, fmt.Sprintf("answer kind %q is not one this tei reads; write number, text or truth", kindCell.Text))
+				return nil, "", Anchor{}, nil, cellError(kindCell, fmt.Sprintf("answer kind %q is not one this tei reads; write number, text or truth", kindCell.Text))
 			}
 			i += 2
 		case "within":
 			if i+1 >= len(words) {
-				return nil, "", Anchor{}, markError("within names an input and a range: <!-- tei: decision of <operator> unique within 0 .. -->")
+				return nil, "", Anchor{}, nil, markError("within names an input and a range: <!-- tei: decision of <operator> unique within 0 .. -->")
 			}
 			name := words[i+1].Text
 			if seen[name] {
-				return nil, "", Anchor{}, cellError(words[i+1], fmt.Sprintf("input %q is bounded more than once; one input has one domain", name))
+				return nil, "", Anchor{}, nil, cellError(words[i+1], fmt.Sprintf("input %q is bounded more than once; one input has one domain", name))
 			}
 			seen[name] = true
 			i += 2
 			start := i
-			for i < len(words) && words[i].Text != "within" && words[i].Text != "answers" {
+			for i < len(words) && words[i].Text != "within" && words[i].Text != "answers" && words[i].Text != "after" {
 				i++
 			}
 			if start == i {
-				return nil, "", Anchor{}, markError(fmt.Sprintf("within %s states no range", name))
+				return nil, "", Anchor{}, nil, markError(fmt.Sprintf("within %s states no range", name))
 			}
 			written := joinDecisionWords(words[start:i])
 			cell := MarkdownCell{Text: written, Anchor: anchorOf(words[start], words[i-1])}
 			condition, err := parseDecisionCell(cell)
 			if err != nil {
-				return nil, "", Anchor{}, err
+				return nil, "", Anchor{}, nil, err
 			}
 			if condition.Kind != DecisionCellNumberRange {
-				return nil, "", Anchor{}, cellError(cell, fmt.Sprintf("the domain of input %s is %q; a domain bounds a number with a range", name, written))
+				return nil, "", Anchor{}, nil, cellError(cell, fmt.Sprintf("the domain of input %s is %q; a domain bounds a number with a range", name, written))
 			}
 			domains = append(domains, DecisionDomain{
 				Input:   name,
@@ -232,10 +301,10 @@ func parseDecisionMarkTail(words []MarkdownCell, mark Anchor) ([]DecisionDomain,
 				Span:    cell.Anchor,
 			})
 		default:
-			return nil, "", Anchor{}, cellError(words[i], fmt.Sprintf("after the hit policy, write within <input> <range> or answers <kind>, not %q", words[i].Text))
+			return nil, "", Anchor{}, nil, cellError(words[i], fmt.Sprintf("after the hit policy, write within <input> <range>, answers <kind> or after <operator>, not %q", words[i].Text))
 		}
 	}
-	return domains, answerKind, answerKindSpan, nil
+	return domains, answerKind, answerKindSpan, afters, nil
 }
 
 // joinDecisionWords writes a range the way the author wrote it, with single
@@ -280,19 +349,22 @@ func ParseDecisionTable(table MarkdownTable) (DecisionAuthoring, error) {
 	switch DecisionHitPolicy(policyCell.Text) {
 	case DecisionHitPolicyUnique:
 		out.HitPolicy = DecisionHitPolicyUnique
+	case DecisionHitPolicyFirst:
+		out.HitPolicy = DecisionHitPolicyFirst
 	default:
-		return out, cellError(policyCell, fmt.Sprintf("hit policy %q is not one this tei reads; write unique", policyCell.Text))
+		return out, cellError(policyCell, fmt.Sprintf("hit policy %q is not one this tei reads; write unique or first", policyCell.Text))
 	}
 	// The mark may bound the records the decision answers for, after the hit
 	// policy: `within <input> <range>`, and a second `within` for a second
 	// input. The bound keeps the bytes the author wrote and is read the way a
 	// condition cell is, so a reader learns one range writing rather than two.
-	domains, answerKind, answerKindSpan, err := parseDecisionMarkTail(words[4:], table.Mark)
+	domains, answerKind, answerKindSpan, afters, err := parseDecisionMarkTail(words[4:], table.Mark)
 	if err != nil {
 		return out, err
 	}
 	out.Domains = domains
 	out.AnswerKind, out.AnswerKindSpan = answerKind, answerKindSpan
+	out.After = afters
 	if len(table.Header) < 2 {
 		return out, markError("a decision table needs at least one condition column and the answer column")
 	}

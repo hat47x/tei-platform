@@ -49,11 +49,12 @@ func TestViewAdvertisesEveryFormatItAccepts(t *testing.T) {
 	}
 
 	// A generic format list cannot imply that every format works in every
-	// mode: the environment-backed read supports html but must refuse print.
+	// mode: the environment-backed read supports html and the two media but
+	// must refuse print.
 	optional := strings.Join(view.Optional, "\n")
 	for _, want := range []string{
-		"text|json|html for -environment with -pattern",
-		"print, xlsx and pdf rejected",
+		"text|json|html|xlsx|pdf for -environment with -pattern",
+		"print rejected; the media carry the read values",
 		"text|json|html|print|xlsx|pdf for a record, header-detail or browse -pattern",
 		"text|json for a command -pattern",
 	} {

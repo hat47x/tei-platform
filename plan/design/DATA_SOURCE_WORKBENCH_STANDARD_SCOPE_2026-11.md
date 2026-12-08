@@ -482,3 +482,12 @@ R2が返すObservation 1件と有向Relation 1件は**選択された二つの�
 **配賦**：外部REA Receiver/Tool版とR3独立Consumerは#3394・#1158/#3419、三要素CRUD/Modelerは#4472/#4475/#1124、通常Editorの参照移動/未使用表示は#3788、Pin/開示は#4515/#4503、実Storage Readerは#4307、正式Source/SHOは#3346/#4317/#4467へ戻す。次の独立Consumer実受領はCLIと一つの別Consumerを同一受領Attemptで比較し、selected/invoked/received・Scope・欠損と失効を観測する。TEI Studio Desktop実起動/セルフビルド（#1824/#2831）と実Provider Function Read（#2586）は**優先P0として並行**し、R2・REA 6.9再資格化・SHO/Graph全対応を前提としない。追加のHost/Parser/Registry/Meaning承認Engine、外部解析の巨大Raw EvidenceのGit必須保存は設けない。
 
 **資格上限**：本節は既存main・PR・公式リリースの照合にもとづく検収設計であり、REA 6.9実走、REA-CX-01〜07の新規E2E、実Studio操作、実OS/Provider/DB Effect、Owner意味受理は**NOT RUN**。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `cmd/tei/cli_view_browse_read.go`
+> - `internal/driver/browse_parameters.go`
+> - `internal/driver/query_execution_environment.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

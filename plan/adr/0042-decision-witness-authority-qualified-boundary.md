@@ -5,7 +5,7 @@
 - 関連ADR: ADR-0022 / ADR-0035 / ADR-0041
 - 関連Issue: #974 / #267 / #2017
 - 関連文書: [`plan/research/AUTHORING_DECISION_AUTHORITY_EVIDENCE_GATE_2026-10.md`](../research/AUTHORING_DECISION_AUTHORITY_EVIDENCE_GATE_2026-10.md)（Evidence Gate E1〜E6の設計正本）
-- 関連実装: [`tools/reference-shared-acceptance/README.md`](../../tools/reference-shared-acceptance/README.md)・[`tools/reference-shared-acceptance/witness.go`](../../tools/reference-shared-acceptance/witness.go)・[`tools/internal/opensshwitness/README.md`](../../tools/internal/opensshwitness/README.md)
+- 関連実装: [`tools/reference-shared-acceptance/README.md`](../../tools/reference-shared-acceptance/README.md)・[`tools/sharedacceptance/witness.go`](../../tools/sharedacceptance/witness.go)・[`tools/internal/opensshwitness/README.md`](../../tools/internal/opensshwitness/README.md)
 
 ## 背景
 

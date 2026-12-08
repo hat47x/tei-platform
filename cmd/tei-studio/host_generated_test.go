@@ -27,11 +27,14 @@ func TestGeneratedGoServicesRunThroughRealHost(t *testing.T) {
 	// names all of them instead of letting a count of five stand in for the UI's
 	// expectations. The two SHO methods are Go-facing: no bootstrap calls them
 	// yet, and this guard is what keeps the surface from growing silently.
+	// The three RequiredCellChange methods are the Workbench save client's
+	// (#4583); they refuse unless the Host was started with a write grant.
 	want := []string{
+		"AcceptRequiredCellChange",
 		"CatalogWorkspace", "ExecuteCommand", "ExecuteCommandWithPeriods",
 		"ExecuteCommandWithPolicy", "ExecuteCommandWithReferenceStore", "ExecuteDerivedOperation",
-		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "ObserveXead", "OpenShoDocument",
-		"PlanCommand", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
+		"InspectSubject", "InspectSubjectAtSnapshot", "ListWorkspaces", "LookupRequiredCellChange", "ObserveXead", "OpenShoDocument",
+		"PlanCommand", "PlanRequiredCellChange", "ResumeShoDocument", "SettingsProjection", "ValidateWorkspace",
 		"ViewApplication", "ViewApplicationScreen", "ViewOperationForm", "ViewOperationSurface",
 		"ViewPackage", "ViewPattern",
 	}

@@ -1508,3 +1508,10 @@ Navigateが成功してもPin/Changeの許可を意味しない。Graph→Tree�
 **最初の変更パケット**：E0とN0とB0は並走可能。N0では新しいIndex Engineを設計する前に、現存CLIのSource-backed定義・参照・位置・Coverage・欠落を一件の実Workspaceで照合する。V0はParser由来の値spanと変更の資格が揃った局所一属性だけに限定。P0はベースラインを先に取得する。CLI/Editorの成功を実Wails/実DB/外部Harnessの成功へ転用しない。
 
 **優先順位は不変**：実Plugin Invoke #1251と実Function→Provider Read #2586のP0を、Desktopの参照ナビゲーションや実Wails整備でブロックしない。適格な実装が出たものから既存OwnerへEvidenceを渡す。DT-01〜38/NAV-01〜08/ED-01〜12/PIN-S0の重複試験票を再作成せず、必要な異なる観測だけをOwnerに追加する。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `internal/workspace/tei_md_source_guard.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

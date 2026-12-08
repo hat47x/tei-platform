@@ -42,6 +42,13 @@ func TestRuleShapePackageIsGeneratedFromTheDefinition(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
 			continue
 		}
+		// A hand-written test lives beside the generated code but is not a
+		// generated artifact: it is not in the generator's output, so comparing
+		// it against `want` would report "not generated from the definition"
+		// for a file that was never meant to be generated.
+		if strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
 		committed = append(committed, entry.Name())
 		got, err := os.ReadFile(filepath.Join("internal", "ruleshape", entry.Name()))
 		if err != nil {

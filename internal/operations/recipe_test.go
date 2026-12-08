@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"tei/internal/application"
@@ -776,7 +777,7 @@ func TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces(t *testing.T)
 		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "shared.thing", Reason: UnreachedNoPersistence,
 			Next: &NextDeclaration{Kind: "persistence", Subject: "shared.thing", Where: "db_two", Detail: "d"}},
 	}
-	proposals := groupProposals(unreached)
+	proposals := groupProposals(unreached, "")
 	if len(proposals) != 2 {
 		t.Fatalf("proposals = %+v, want two: different places are different declarations", proposals)
 	}
@@ -789,7 +790,7 @@ func TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces(t *testing.T)
 			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
 		{Application: "b", Pattern: "b.ref", Kind: "reference", Subject: "s", Reason: UnreachedNoPersistence,
 			Next: &NextDeclaration{Kind: "persistence", Subject: "s", Where: "db", Detail: "d"}},
-	})
+	}, "")
 	if len(merged) != 1 {
 		t.Fatalf("proposals = %+v, want one merged declaration", merged)
 	}
@@ -800,19 +801,108 @@ func TestStandardRecipesDoNotMergeProposalsThatNameDifferentPlaces(t *testing.T)
 		t.Fatalf("clears = %v", merged[0].Clears)
 	}
 }
-func TestStandardRecipesProposalsAreOrderedAndRepeatable(t *testing.T) {
-	first := DeriveStandardRecipes(recipeWorld(), "order_entry")
-	second := DeriveStandardRecipes(recipeWorld(), "order_entry")
-	if !reflect.DeepEqual(first.Proposals, second.Proposals) {
+func TestStandardRecipesProposalsAreRankedByCoverageNotBusinessPriority(t *testing.T) {
+	// The ranking is a fact about the declarations: how many unreached entries
+	// each declaration reaches, in how many Applications. It is NOT a business
+	// priority, which is the Owner's judgement.
+	//
+	// The fixture: a Data two Applications name but nobody maps, plus the
+	// effectless command. That gives three unreached entries and two proposals:
+	// the shared persistence mapping reaches two entries in two Applications,
+	// the effect reaches one.
+	world := recipeWorld()
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "shared.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "shared.thing.id", Attributes: []core.CanonicalID{"shared.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "shared.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+	world.Applications = append(world.Applications, application.Application{
+		ID: "claims",
+		Databases: []application.DatabaseRequirement{
+			{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+		},
+		Patterns: []application.Pattern{
+			{ID: "claims.thing_reference", Kind: application.PatternReference,
+				Relation: "sales.order.thing", Datasource: "master"},
+		},
+	})
+	// A second, narrower proposal: an effectless capability plus the command
+	// that uses it. It reaches ONE entry, so coverage order must put the shared
+	// mapping ahead of it whatever the kinds sort as.
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities, semantic.Capability{
+		ID: "sales.order.quote", Symbol: "quote",
+		Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+		Output: "sales.order",
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.preview_quote", Kind: application.PatternCommand, Capability: "sales.order.quote",
+	})
+	// No filter: the ranking compares across Applications, so both must be in.
+	report := DeriveStandardRecipes(world, "")
+	if len(report.Proposals) != 2 {
+		t.Fatalf("proposals = %+v, want two", report.Proposals)
+	}
+	// Coverage order puts the wider declaration first, whatever its kind sorts as.
+	if report.Proposals[0].Subject != "shared.thing" || report.Proposals[0].Kind != "persistence" {
+		t.Fatalf("rank 1 = %+v, want the shared persistence mapping", report.Proposals[0])
+	}
+	if report.Proposals[0].Rank != 1 || report.Proposals[1].Rank != 2 {
+		t.Fatalf("ranks = %d and %d, want 1 and 2", report.Proposals[0].Rank, report.Proposals[1].Rank)
+	}
+	if len(report.Proposals[0].Clears) != 2 || len(report.Proposals[1].Clears) != 1 {
+		t.Fatalf("coverage = %+v, want 2 clears then 1", report.Proposals)
+	}
+	// The basis names the counts, so a reader can see the order is coverage and
+	// not a judgement.
+	if report.Proposals[0].Basis == "" || report.Proposals[1].Basis == "" {
+		t.Fatalf("basis missing: %+v", report.Proposals)
+	}
+	// The repeatability check now runs on the ranked list.
+	second := DeriveStandardRecipes(world, "")
+	if !reflect.DeepEqual(report.Proposals, second.Proposals) {
 		t.Fatal("proposal list is not repeatable")
 	}
-	for i := 1; i < len(first.Proposals); i++ {
-		left, right := first.Proposals[i-1], first.Proposals[i]
-		if left.Kind > right.Kind {
-			t.Fatalf("proposals are not ordered by kind: %+v", first.Proposals)
+}
+
+// Ties in coverage fall back to kind/subject/where, so the order stays stable
+// when two declarations reach the same number of entries.
+func TestStandardRecipesProposalRankTieBreaksAreStable(t *testing.T) {
+	// Two proposals of the same coverage must stay in a stable order. The
+	// fixture builds two effectless commands, each with its own capability: both
+	// proposals reach exactly one entry, so the tie is broken by kind and
+	// subject, never by map iteration.
+	world := recipeWorld()
+	world.Semantics[0].Capabilities = append(world.Semantics[0].Capabilities,
+		semantic.Capability{ID: "sales.order.quote", Symbol: "quote",
+			Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+			Output: "sales.order"},
+		semantic.Capability{ID: "sales.order.archive", Symbol: "archive",
+			Inputs: []semantic.Parameter{{Name: "order", Type: "sales.order"}},
+			Output: "sales.order"},
+	)
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns,
+		application.Pattern{ID: "order_entry.preview_quote", Kind: application.PatternCommand, Capability: "sales.order.quote"},
+		application.Pattern{ID: "order_entry.archive_order", Kind: application.PatternCommand, Capability: "sales.order.archive"},
+	)
+	report := DeriveStandardRecipes(world, "order_entry")
+	if len(report.Proposals) != 2 {
+		t.Fatalf("proposals = %+v, want two tied proposals", report.Proposals)
+	}
+	for i := 1; i < len(report.Proposals); i++ {
+		left, right := report.Proposals[i-1], report.Proposals[i]
+		if len(left.Clears) < len(right.Clears) {
+			t.Fatalf("coverage order broken: %+v before %+v", left, right)
 		}
-		if left.Kind == right.Kind && left.Subject > right.Subject {
-			t.Fatalf("proposals are not ordered by subject: %+v", first.Proposals)
+		if len(left.Clears) == len(right.Clears) && left.Subject > right.Subject {
+			t.Fatalf("tie not broken by subject: %+v", report.Proposals)
+		}
+		if left.Rank >= right.Rank {
+			t.Fatalf("ranks are not ascending: %d then %d", left.Rank, right.Rank)
 		}
 	}
 }
@@ -826,5 +916,56 @@ func TestStandardRecipesStateAnEmptyProposalList(t *testing.T) {
 	}
 	if len(report.Unreached) == 0 && len(report.Proposals) != 0 {
 		t.Fatalf("no unreached declarations but %d proposals", len(report.Proposals))
+	}
+}
+
+// A filtered report ranks within the filter. The same declaration that is rank
+// 1 workspace-wide with two clears is rank 1 with ONE clear in a report
+// filtered to a single application, and its basis must say so: a reader who
+// takes the filtered rank for a workspace-wide one would overstate the
+// declaration's reach.
+func TestStandardRecipesRankBasisStatesTheReportScope(t *testing.T) {
+	world := recipeWorld()
+	world.Semantics[0].Data = append(world.Semantics[0].Data, semantic.Data{
+		ID: "shared.thing", Symbol: "Thing",
+		CandidateKeys: []semantic.CandidateKey{{ID: "shared.thing.id", Attributes: []core.CanonicalID{"shared.thing.thing_id"}}},
+	})
+	world.Semantics[0].Data[0].Relations = append(world.Semantics[0].Data[0].Relations, semantic.Relation{
+		ID: "sales.order.thing", Symbol: "thing", Target: "shared.thing", Cardinality: semantic.CardinalityOne,
+	})
+	world.Applications[0].Patterns = append(world.Applications[0].Patterns, application.Pattern{
+		ID: "order_entry.thing_reference", Kind: application.PatternReference, Relation: "sales.order.thing", Datasource: "master",
+	})
+	world.Applications = append(world.Applications, application.Application{
+		ID: "claims",
+		Databases: []application.DatabaseRequirement{
+			{Alias: "master", TargetDatabase: "master_data", Access: database.AccessRead},
+		},
+		Patterns: []application.Pattern{
+			{ID: "claims.thing_reference", Kind: application.PatternReference,
+				Relation: "sales.order.thing", Datasource: "master"},
+		},
+	})
+
+	wide := DeriveStandardRecipes(world, "")
+	if wide.Summary.Proposals != 1 {
+		t.Fatalf("proposals = %+v, want one shared mapping", wide.Proposals)
+	}
+	if wide.Proposals[0].Basis == "" || !strings.Contains(wide.Proposals[0].Basis,
+		"The counts cover every application in this Workspace") {
+		t.Fatalf("wide basis = %q, want the workspace-wide scope", wide.Proposals[0].Basis)
+	}
+
+	narrow := DeriveStandardRecipes(world, "order_entry")
+	if narrow.Summary.Proposals != 1 {
+		t.Fatalf("proposals = %+v, want one", narrow.Proposals)
+	}
+	if !strings.Contains(narrow.Proposals[0].Basis, "cover application order_entry only") {
+		t.Fatalf("narrow basis = %q, want the filter scope", narrow.Proposals[0].Basis)
+	}
+	// The filtered counts are smaller, and the basis says the reach may be
+	// larger outside the filter.
+	if strings.Contains(narrow.Proposals[0].Basis, "in 2 application(s)") {
+		t.Fatalf("a filtered report must not claim the workspace-wide reach: %q", narrow.Proposals[0].Basis)
 	}
 }

@@ -43,6 +43,21 @@ type DecisionTable struct {
 	// AnswerKind is the kind every answer cell is written as. It is empty when
 	// the mark states none, and the cells are then kept as written.
 	AnswerKind DecisionAnswerKind
+	// After names the decisions this one is applied after. The mark writes the
+	// order; a feed written beside it (§67.2 候補B) names the input the earlier
+	// answer reaches. The order alone makes the earlier decision answer first;
+	// only a feed gives its answer to an input.
+	After []DecisionFeed
+}
+
+// DecisionFeed is one decision this decision is applied after, with the input
+// its answer reaches when the mark states one.
+type DecisionFeed struct {
+	// Operator is the decision that must be decided first.
+	Operator core.CanonicalID
+	// Takes is the input of this decision the earlier answer feeds. It is
+	// empty when the mark states the order alone.
+	Takes string
 }
 
 // DecisionInput is one condition column resolved to a declared operator input.
@@ -129,6 +144,16 @@ const (
 	// record. No row and more than one row are findings, never an implicit
 	// answer.
 	DecisionHitPolicyUnique DecisionHitPolicy = "unique"
+	// DecisionHitPolicyFirst states that the first row in table order that
+	// applies is the answer. More than one row may apply; the earlier one wins,
+	// so the table's order is a priority rather than a way of writing rows.
+	//
+	// It is not a licence to overlap by accident: the analysis still reports
+	// an overlap as a finding, because two rows that both apply mean the
+	// answer depends on the order, and a reader who cannot see the order
+	// cannot verify the answer. `first` makes the order meaningful; it does not
+	// make an accidental overlap correct.
+	DecisionHitPolicyFirst DecisionHitPolicy = "first"
 )
 
 // DecisionCellKind is what one condition cell states.
