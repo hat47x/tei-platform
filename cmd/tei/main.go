@@ -360,7 +360,7 @@ func main() {
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
 	// would this figure show" does not have to invent coordinates.
-	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence")
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow")
 	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
@@ -455,6 +455,7 @@ func main() {
 	runPlanExecute := fs.Bool("execute", false, "run-plan: with -run-log and -application, run the plan through the command boundary after the preflight says it is runnable")
 	runPlanStoreDSN := fs.String("store-dsn", "", "run-plan: with -execute, PostgreSQL DSN the declared effects are applied to (reads and writes business data, so it is opt-in)")
 	runPlanStoreConfirm := fs.String("store-confirm", "", "run-plan: with -store-dsn, the name of the database the DSN points at; both must be given and must agree")
+	runPlanGrantEnv := fs.String("grant-env", "", "run-plan: with -execute, the environment whose declared permission grants authorize the run; without it the run keeps the reference authorizer")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -1118,6 +1119,7 @@ func main() {
 			OperationInputs: runPlanOperationPairs,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
+			GrantEnv:        *runPlanGrantEnv,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
@@ -1454,6 +1456,7 @@ func main() {
 			OperationInputs: runPlanOperationPairs,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
+			GrantEnv:        *runPlanGrantEnv,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
