@@ -66,7 +66,9 @@ TEI は「宣言を書けば機構が動く」形を採る。**だが機構が�
 
 ## 5. 既に記録されていたこと（本稿の新発見ではない）
 
-`internal/execution` には**本番呼出し元0件の exported 関数が7つ**ある——`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・`PermissionPreconditions`・`RequirementsFromCatalog`・`RulePreconditions`・`RunStep`。**このうち `RulePreconditions` の0件は既に上記の設計文書に記録されている。** 他の6つは本稿で初めて名指すが、**「効果の外部呼出しが未実装である」ことは `plan/NOW.md` に記録済み**であり、`Compensate`・`EffectsOutsideTransaction` はその範囲にある。
+`internal/execution` には**本番呼出し元0件の exported 関数が7つ**ある——`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・`PermissionPreconditions`・`RequirementsFromCatalog`・`RulePreconditions`・`RunStep`。**このうち `RulePreconditions` の0件は既に上記の設計文書に記録されている。**
+
+**当初この節は「他の6つは本稿で初めて名指す」と書いたが、それは誤りだった。** §12 で7つを1つずつ設計文書と突き合わせたところ、**`GuardFromGrants` は「配線はまだです」と明記されており、`PermissionPreconditions` も近い記述がある。** **本稿が初めて名指すのは `RunStep` だけである。**
 
 ## 6. 欄の側から見た同じ問い：宣言されるが判定に使われない欄
 
@@ -325,7 +327,41 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 
 **型を追う解析は、`golang.org/x/tools` を依存に加えられるようになったら再試行する。** 本稿の §6 と §9 は**その粗い方法の結果**であり、**型で追った結果ではない**と読む必要がある。
 
-## 12. この文書が主張しないこと
+## 12. 未接続の7関数は、設計文書でどう書かれているか（2026-12-09 追記）
+
+§5 の`internal/execution` の7関数を、**設計文書と1つずつ突き合わせた。** 結果は「未記録が多い」ではなく、**記述の仕方が三種類に分かれる**ことだった。
+
+| 関数 | 設計文書の書き方 | 記述の種類 |
+| --- | --- | --- |
+| `GuardFromGrants` | `PERMISSION_ADOPTION_PLAN_2026-11.md:58`「これで…の入口ができました。**プラグイン実行の直前に呼ぶ配線はまだです**」 | **(a) 未接続と明記** |
+| `RulePreconditions` | `HOOK_OUTCOME_AND_STEP_SKIP_DECLARATION_BOUNDARY_2026-12.md:271`「本番呼出し元 **0件**（参照は試験のみ）」 | **(a) 未接続と明記** |
+| `PermissionPreconditions` | `PERMISSION_ENFORCEMENT_SURVEY_2026-11.md:54` 追加の記述、`:96`「**プロファイルと宣言の一致を実行時に確かめる配線はまだです**」 | **(a) に近い（対象が関数そのものではない）** |
+| `Compensate` | `UNIFIED_FAILURE_MODEL_2026-11.md:152`「…を宣言順に全て試行します。1件が適用され別の1件が適用できなかった場合、従来は error も nil も返さない…」 | **(b) 振る舞いだけ記述** |
+| `EffectsOutsideTransaction` | `EFFECT_RULE_AUTHORING_DESIGN_2026-11.md:221`「…独立に観測すべき対象として切り出しました」 | **(b) 振る舞いだけ記述** |
+| `RequirementsFromCatalog` | `PERMISSION_ADOPTION_PLAN_2026-11.md:61`「追加しました」＋`:64` 使用例（`RunPlan` と組み合わせた断片） | **(b) 振る舞いだけ記述**（使用例は `RunPlan` 自体が本番0件） |
+| `RunStep` | **`plan/design`・`docs` に言及が1件も無い**（この文書を除く） | **(c) 記述なし** |
+
+### 12.1 三種類のうち、どれが危ないか
+
+| 種類 | 件数 | 読者に何を伝えるか |
+| --- | --- | --- |
+| (a) 未接続と明記 | 3 | **「まだ動かない」が伝わる** |
+| **(b) 振る舞いだけ記述** | **3** | **「動く」と読ませる。未接続とは書いていない** |
+| (c) 記述なし | 1 | 読者は存在に気づかない |
+
+**危ないのは (b) である。** `UNIFIED_FAILURE_MODEL_2026-11.md:152` は `Compensate` の振る舞いを**現在形で詳しく**書き、「従来は…でした」という**改善の記述**まで含む。**この文書だけを読んだ人は、補償が製品で動いていると読む。** だが本番の呼出し元は0件である。
+
+**「実装の改善を詳しく書いた文書」は、「未接続と書いた文書」より強く「動く」と読ませる。** 詳細さが、未接続の事実を覆い隠す。
+
+### 12.2 この棚卸しの価値は何か
+
+**新しい穴の発見ではない。** 設計文書は未接続をよく書いている——少なくとも (a) が3つあり、他にも `RunSequence`（`HOOK_OUTCOME...:122`）・`RunPlan`（`RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:464`・`UNIFIED_FAILURE_MODEL...:167`）・`servicehost`（`VERIFIED_COMPOSITION_BOM_AND_MATRIX_DESIGN_2026-11.md:325`）などが明記されている。
+
+**価値は、散在する記録を一つの表にすることである。** 記録は**それぞれ別の文書・別の節に、別の目的で**書かれている（権限の導入計画、失敗モデル、フックの境界、RunPlan の設計）。**「この製品で今どれが動くか」を知りたい読者は、それらを全部読む必要がある。**
+
+**そして (b) と (c) は、この表を作るまで誰も指摘していなかった。** (b) は「動く」と読ませ、(c) は存在が見えない。
+
+## 13. この文書が主張しないこと
 
 - **「dead な関数は消すべき」とは書かない。** 残す・除く・接続するのいずれも設計判断であり、本稿は状態を測って名指すまでである。
 - **`internal/directexecution` が不要だとは書かない。** 本番未到達と文書0件という**事実**だけを書く。意図的に試験専用として置かれた可能性を排除しない。
@@ -345,3 +381,6 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 - **§10.4 の誤りは、私が一度出した数を訂正した記録である。** 28 と 17 のどちらが正しいかは「何を数えるか」で決まり、**本稿は外部テストパッケージからの import を数える側（28）を採る。** 採らなかった側の数（17）も、**別の問い（「別のパッケージから使われているか」）への答えとしては正しい。**
 - **§11 の型追跡の数（78・225パッケージの型検査失敗）は、私が2つの実装を試したときの実測である。** **この環境（`golang.org/x/tools` 不在）での結果であり、「TEI の型検査が壊れている」とは書かない**——`go build ./...` も `go test ./...` も通っており、**壊れたのは私の解析器の依存解決**である。
 - **§11.2 は `semantic.Attribute.Value` を欠陥と書かない。** 符号化だけが読むのは、欄のコメントが述べる目的（形式の三状態を保つ）どおりである。**他の低頻度欄も同じ形でありうる**——§6 の4件を「効かない欄」と断定しない。
+- **§12 の三分類は、私が `plan/design`・`docs` を文字列で検索して見つけた記述に基づく。** **`plan/evidence`・Issue・PR コメント・非公開資料は対象外**であり、**(c)「記述なし」は「どこにも書かれていない」ではなく「この検索範囲で見つからなかった」である。**
+- **§12.1 の「(b) が最も危ない」は評価であり、測定ではない。** 読者がどう読むかは測っていない。**私が (b) の文書だけを読んで「動く」と読んだ**という一事例に基づく。
+- **§12 の表は `internal/execution` の7関数に限った。** `internal/hook` の `RunSequence` などは §12.2 で名前を挙げたが、**同じ表には入れていない**。

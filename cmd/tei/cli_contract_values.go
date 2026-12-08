@@ -1,8 +1,11 @@
 package main
 
 import (
+	"slices"
+
 	"tei/internal/knowledgecontext"
 	"tei/internal/modelref"
+	"tei/internal/modelref/diagrambridge"
 	"tei/internal/operations"
 	"tei/internal/reportmedia"
 )
@@ -88,10 +91,11 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 		return map[string][]string{"aspect": aspects},
 			map[string]string{"aspect": "string"}
 	case "graph":
-		// The vocabulary is the projection's own kind set: a kind outside it
-		// would resolve to nothing and read as "no such subject".
-		return map[string][]string{"subject-kind": graphSubjectKinds},
-			map[string]string{"subject-kind": "string"}
+		// The catalog has one value set per flag. The graph source determines
+		// which of the two vocabularies applies to both endpoints.
+		kinds := slices.Concat(graphSubjectKinds, diagrambridge.DiagramSubjectKinds)
+		return map[string][]string{"subject-kind": kinds, "to-subject-kind": kinds},
+			map[string]string{"subject-kind": "string", "to-subject-kind": "string"}
 	}
 	return nil, nil
 }
