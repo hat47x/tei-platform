@@ -239,6 +239,11 @@ type PlanRunRequest struct {
 	Journal Journal
 	// Preconditions is the unattended stop condition.
 	Preconditions PreconditionFunc
+	// Breakpoints are the design's "pause here" specification: the operations
+	// the run must stop before. They apply to an attended run as well — that
+	// is what makes them breakpoints rather than refusals — and they ride the
+	// unattended stop hook there.
+	Breakpoints Breakpoints
 	// Resolve, when set, is asked about recorded-unresolved operations before
 	// they would run again.
 	Resolve StepResolver
@@ -273,5 +278,5 @@ type PlanRunResult struct {
 // nothing.
 func RunPlanThroughCommands(req PlanRunRequest) (runlog.Decision, []StepResult, error) {
 	step := CapabilityStepRunner{Commands: req.Commands, Invoker: req.Invoker, Values: req.Values}
-	return RunPlanBound(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding)
+	return RunPlanWithBreakpoints(context.Background(), req.Plan, req.KeyValues, req.Journal, step.StepFunc(), req.Preconditions, req.Resolve, req.Binding, req.Breakpoints)
 }

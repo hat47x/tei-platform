@@ -140,7 +140,16 @@ def main():
     require(len(options.expected_head) == 40
             and all(c in "0123456789abcdef" for c in options.expected_head),
             "expected-head must be a full lower-case commit SHA")
-    version = run(binary, "version", "-json")
+    version_envelope = run(binary, "version", "-json")
+    # The response moved into the result envelope in #6961; the build identity
+    # record is what the provenance checks below read.
+    require(version_envelope.get("schemaVersion") == "tei.cli.version/v1"
+            and version_envelope.get("ok") is True
+            and isinstance(version_envelope.get("result"), dict),
+            "version did not answer with the result envelope")
+    version = version_envelope["result"]
+    require(version.get("schemaVersion") == "tei.cli.version/v0",
+            "unexpected CLI identity record version")
     require(version.get("source") == "build-info"
             and version.get("vcsRevision") == options.expected_head
             and version.get("vcsModified", False) is False,
