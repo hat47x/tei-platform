@@ -50,6 +50,8 @@ export TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e
 export TEI_STANDARD_CRUD_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_standard_crud_e2e?sslmode=disable"
 export TEI_STANDARD_CRUD_PG_CONFIRM_ISOLATED=tei_standard_crud_e2e
 export TEI_SAVEUNIT_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_saveunit_e2e?sslmode=disable"
+export TEI_THREE_ELEMENT_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_three_element_e2e?sslmode=disable"
+export TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED="tei_three_element_e2e"   # 使い捨てDBであることの明示（このDBにだけ書き込む）
 export TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e
 export TEI_EXPECTED_STATE_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_expected_state_e2e?sslmode=disable"
 export TEI_EXPECTED_STATE_PG_CONFIRM_ISOLATED=tei_expected_state_e2e

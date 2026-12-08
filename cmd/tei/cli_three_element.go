@@ -51,6 +51,10 @@ func runThreeElementCommand(args []string, out io.Writer) (int, error) {
 	case "check-rows":
 		// Generate a candidate set, then judge it against the key obligations.
 		return runThreeElementCheckRows(args[1:], out)
+	case "persistence":
+		// Which table and columns the model declares for its Data elements, and where
+		// it declares none. This reads no database.
+		return runThreeElementPersistence(args[1:], out)
 	case "test-data":
 		// Candidate rows from the declared attribute types only.
 		return runThreeElementTestData(args[1:], out)

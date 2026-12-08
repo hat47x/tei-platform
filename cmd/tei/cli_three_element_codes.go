@@ -17,6 +17,8 @@ const (
 	threeElementCodeMergeFailed                  = "MERGE_FAILED"
 	threeElementCodeMergeLoadFailed              = "MERGE_LOAD_FAILED"
 	threeElementCodeModelLoadFailed              = "MODEL_LOAD_FAILED"
+	threeElementCodePersistenceUnmapped          = "PERSISTENCE_UNMAPPED"
+	threeElementCodePersistDeclarationFailed     = "PERSIST_DECLARATION_FAILED"
 	threeElementCodeProposalLoadFailed           = "PROPOSAL_LOAD_FAILED"
 	threeElementCodeReviewAggregationFailed      = "REVIEW_AGGREGATION_FAILED"
 	threeElementCodeReviewLoadFailed             = "REVIEW_LOAD_FAILED"
