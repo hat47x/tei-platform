@@ -152,6 +152,20 @@ type DataRelation struct {
 	Kind     string `json:"kind"`
 	Directed bool   `json:"directed,omitempty"`
 	Role     string `json:"role,omitempty"`
+	// StorageTable is the table that holds this relation's rows, as the declaration
+	// states it. Empty means the model declares no storage for the relation, and a reader
+	// must not read one rather than guess a name.
+	StorageTable string `json:"storageTable,omitempty"`
+	// StorageColumns are the columns that hold the relation's source attributes. They are
+	// what a read of the relation's rows would select.
+	StorageColumns []RelationStorageColumn `json:"storageColumns,omitempty"`
+}
+
+// RelationStorageColumn is one column of a relation's storage, holding one source
+// attribute of the relation.
+type RelationStorageColumn struct {
+	SourceAttribute string `json:"sourceAttribute"`
+	Column          string `json:"column"`
 }
 
 // FunctionElement is a stable Identity for a function in the Function Model.

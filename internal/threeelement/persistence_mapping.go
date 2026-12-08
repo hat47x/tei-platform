@@ -35,6 +35,14 @@ type PersistenceColumn struct {
 	Key bool `json:"key,omitempty"`
 }
 
+// RelationStorageDeclaration is one relation's declared storage.
+type RelationStorageDeclaration struct {
+	DataID     string                  `json:"dataId"`
+	RelationID string                  `json:"relationId"`
+	Table      string                  `json:"table"`
+	Columns    []RelationStorageColumn `json:"columns"`
+}
+
 // PersistenceTable is one Data element's mapping.
 type PersistenceTable struct {
 	DataID  string              `json:"dataId"`
@@ -53,6 +61,13 @@ type PersistenceMapping struct {
 	// UnmappedData names the Data elements that declare no Table. A reader must not
 	// read them: the model states nothing about where their rows live.
 	UnmappedData []string `json:"unmappedData,omitempty"`
+	// RelationStorages are the relations whose rows the model declares a table for, with
+	// the columns that hold their source attributes. A relation with no declared storage
+	// is named in UnmappedRelations instead.
+	RelationStorages []RelationStorageDeclaration `json:"relationStorages,omitempty"`
+	// UnmappedRelations names the declared relations with no storage. A reader must not
+	// read a relation whose table nothing states.
+	UnmappedRelations []string `json:"unmappedRelations,omitempty"`
 	// Mapped is true when at least one Data element declares a Table.
 	Mapped          bool     `json:"mapped"`
 	NotCovered      []string `json:"notCovered"`
@@ -74,8 +89,9 @@ const (
 	PersistenceNotCoveredRowsRead = "nowhere-does-this-read-a-database"
 	// PersistenceNotCoveredValueMeaning: the mapping says where, not what it means.
 	PersistenceNotCoveredValueMeaning = "the-columns-hold-what-the-schema-holds-not-what-the-business-means"
-	// PersistenceNotCoveredJoinSemantics: a relation's storage is not derived here.
-	PersistenceNotCoveredJoinSemantics = "relation-storage-is-not-derived"
+	// PersistenceNotCoveredJoinSemantics: a relation's storage IS derived, but a relation's
+	// own rows are not read, so the pairs a relation records are not judged.
+	PersistenceNotCoveredJoinSemantics = "relation-storage-is-derived-but-a-relations-own-rows-are-not-read"
 )
 
 // PersistenceNotCoveredValues returns the closed list of what this derivation does not do.
@@ -145,6 +161,32 @@ func DerivePersistenceMapping(model ThreeElementModel) PersistenceMapping {
 		}
 		out.Tables = append(out.Tables, table)
 	}
+
+	// A relation's storage is derived from the model, so a relation whose table the model
+	// declares is reported here and one whose table it does not is named as unmapped. The
+	// rows a relation records are still not read; the limit says so.
+	for _, element := range model.DataElements {
+		for _, relation := range element.Relations {
+			if strings.TrimSpace(relation.StorageTable) == "" {
+				out.UnmappedRelations = append(out.UnmappedRelations, relation.ID)
+				continue
+			}
+			out.RelationStorages = append(out.RelationStorages, RelationStorageDeclaration{
+				DataID:     element.ID,
+				RelationID: relation.ID,
+				Table:      relation.StorageTable,
+				Columns:    relation.StorageColumns,
+			})
+		}
+	}
+	// Deterministic order: by Data element then relation.
+	sort.Slice(out.RelationStorages, func(i, j int) bool {
+		if out.RelationStorages[i].DataID != out.RelationStorages[j].DataID {
+			return out.RelationStorages[i].DataID < out.RelationStorages[j].DataID
+		}
+		return out.RelationStorages[i].RelationID < out.RelationStorages[j].RelationID
+	})
+	sort.Strings(out.UnmappedRelations)
 
 	if len(out.Tables) == 0 {
 		out.EmptyMeans = fmt.Sprintf(

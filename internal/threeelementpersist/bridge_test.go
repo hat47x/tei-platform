@@ -526,3 +526,109 @@ func TestApplyIgnoresAReferenceWithNoAttributes(t *testing.T) {
 			applied.UnresolvedRefs, applied.Model.DataElements[0].ForeignKeys)
 	}
 }
+
+// TEI's declaration can state where a relation's rows live (a `relation-storage` block on
+// the mapping whose table holds them). Carrying it lets the projection report the storage
+// and name the relations nothing is declared for, instead of claiming it is not derived.
+func TestApplyCarriesADeclaredRelationStorage(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order_line"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_order_lines",
+		RelationStorage: []persistence.RelationStorageMapping{
+			{
+				Relation: core.CanonicalID("sales.order.lines"),
+				Components: []persistence.RelationStorageComponentMapping{
+					{SourceAttribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
+					{SourceAttribute: core.CanonicalID("sales.order.status"), Column: "status"},
+				},
+			},
+		},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
+		},
+	}
+
+	// The relation lives on the source element.
+	model := probeModel()
+	model.DataElements[0].Relations = []threeelement.DataRelation{
+		{ID: "sales.order.lines", TargetID: "sales.order", Kind: "one-to-many"},
+		// A relation the declaration says nothing about.
+		{ID: "sales.order.notes", TargetID: "sales.order", Kind: "one-to-many"},
+	}
+
+	applied := ApplyPersistenceDeclarations(model, []persistence.Mapping{mapping})
+	relations := applied.Model.DataElements[0].Relations
+	if relations[0].StorageTable != "public.xtea_order_lines" {
+		t.Fatalf("the declared relation storage was not carried: %+v", relations[0])
+	}
+	if len(relations[0].StorageColumns) != 2 {
+		t.Fatalf("storage columns = %+v, want two", relations[0].StorageColumns)
+	}
+	if relations[0].StorageColumns[0].SourceAttribute != "sales.order.order_id" ||
+		relations[0].StorageColumns[0].Column != "order_id" {
+		t.Fatalf("first column = %+v", relations[0].StorageColumns[0])
+	}
+	// The stated relations are not reported as unresolved.
+	for _, unresolved := range applied.UnresolvedRefs {
+		if unresolved.ReferencedMapping == "sales.order.lines" {
+			t.Fatalf("the attached relation storage is reported unresolved: %+v", unresolved)
+		}
+	}
+
+	// The projection reports the storage and names the relation with none.
+	persisting := threeelement.DerivePersistenceMapping(applied.Model)
+	if len(persisting.RelationStorages) != 1 {
+		t.Fatalf("relationStorages = %+v, want one", persisting.RelationStorages)
+	}
+	if persisting.RelationStorages[0].Table != "public.xtea_order_lines" {
+		t.Fatalf("relation table = %q", persisting.RelationStorages[0].Table)
+	}
+	if len(persisting.UnmappedRelations) != 1 ||
+		persisting.UnmappedRelations[0] != "sales.order.notes" {
+		t.Fatalf("unmappedRelations = %v", persisting.UnmappedRelations)
+	}
+	// And the limit states that relation rows are not read, rather than that storage is not
+	// derived.
+	found := false
+	for _, limit := range persisting.NotCovered {
+		if limit == threeelement.PersistenceNotCoveredJoinSemantics {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the limit does not state the relation-rows gap: %v", persisting.NotCovered)
+	}
+	if threeelement.PersistenceNotCoveredJoinSemantics == "relation-storage-is-not-derived" {
+		t.Fatalf("the limit still claims relation storage is not derived")
+	}
+}
+
+// A relation storage naming a relation the model does not declare cannot be attached, so it
+// is reported rather than dropped.
+func TestApplyReportsARelationStorageTheModelDoesNotDeclare(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order_line"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_order_lines",
+		RelationStorage: []persistence.RelationStorageMapping{
+			{Relation: core.CanonicalID("sales.order.ghost"),
+				Components: []persistence.RelationStorageComponentMapping{
+					{SourceAttribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
+				}},
+		},
+	}
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	found := false
+	for _, unresolved := range applied.UnresolvedRefs {
+		if unresolved.ReferencedMapping == "sales.order.ghost" {
+			found = true
+			if unresolved.Reason == "" {
+				t.Fatalf("the unresolved storage states no reason")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the unattachable relation storage is not reported: %+v", applied.UnresolvedRefs)
+	}
+}
