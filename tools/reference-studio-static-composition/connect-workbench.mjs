@@ -156,9 +156,20 @@ const WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE = Object.freeze({
 // responses.ts and graph.ts keep the blobs the settings pin holds — so only
 // the client source is re-pinned, per the documented new-pin flow.
 export const WORKBENCH_GRAPH_PROJECTION_HEAD = '8ce5db2e9582f6cd32ce84c665ca7501a5cb929a';
-const WORKBENCH_GRAPH_PROJECTION_CLOSURE = Object.freeze({
+// The exact-head commit that qualified the ViewRecipes client revision.
+export const WORKBENCH_VIEW_RECIPES_HEAD = '16f10cbefafbf8800d5525907220f75b8369c917';
+export const WORKBENCH_GRAPH_PROJECTION_CLOSURE = Object.freeze({
   ...WORKBENCH_REQUIRED_SAVE_SETTINGS_CLOSURE,
   'cmd/tei-studio/assets/client.mjs': 'd6efdaa62c202c679faed6da6281b5d3d7f8570b',
+});
+
+// #7800: the same closure with the client source that registers the
+// ViewRecipes read projection. Nothing else moved — main.ts, command.ts,
+// responses.ts and graph.ts keep the blobs the GraphProjection pin holds — so
+// only the client source is re-pinned, per the documented new-pin flow.
+export const WORKBENCH_VIEW_RECIPES_CLOSURE = Object.freeze({
+  ...WORKBENCH_GRAPH_PROJECTION_CLOSURE,
+  'cmd/tei-studio/assets/client.mjs': 'd487f9e444f509e0d79cede6bcb0c7082018a9ad',
 });
 
 export const WORKBENCH_PINS = Object.freeze([
@@ -276,6 +287,15 @@ export const WORKBENCH_PINS = Object.freeze([
     responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
     graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
     closureBlobs: WORKBENCH_GRAPH_PROJECTION_CLOSURE}),
+  // ViewRecipes read projection: the same Workbench sources with the client
+  // that names viewRecipes. One derivation, one coverage rank, no grant.
+  Object.freeze({head: WORKBENCH_VIEW_RECIPES_HEAD,
+    mainBlob: WORKBENCH_REQUIRED_SAVE_MAIN_BLOB,
+    commandHead: WORKBENCH_MAIN_CONSUMER_HEAD,
+    commandBlob: 'bb56f3dba6387f7d9bf9604de9b519fb68feb50d',
+    responsesBlob: 'e1fa0d6b8e07af1158416d6c6d2469a408f64495',
+    graphBlob: 'af8b16e88fd9a065446a2c7663098a15bb0da760',
+    closureBlobs: WORKBENCH_VIEW_RECIPES_CLOSURE}),
 ]);
 const graphImport = 'import { mountReadonlyGraph } from "../tei-studio-graph/graph.ts";\n';
 const commandImport = 'import { mountCommandPanel } from "../tei-studio-command/command.ts";\n';
