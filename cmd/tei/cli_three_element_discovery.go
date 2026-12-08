@@ -38,13 +38,13 @@ var threeElementSubcommands = []cliSubcommandRecord{
 	{
 		Name:          "dev-check",
 		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "persist", "gate"},
+		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist", "gate"},
 		Output:        "tei.cli.three-element.dev-check/v0",
 	},
 	{
 		Name:          "check-rows",
 		RequiredFlags: []string{"model"},
-		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "persist"},
+		OptionalFlags: []string{"rows", "rows-file", "rows-dsn", "db-limit", "persist"},
 		Output:        "tei.cli.three-element.check-rows/v0",
 	},
 	{

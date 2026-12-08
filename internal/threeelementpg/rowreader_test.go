@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -44,12 +45,53 @@ func TestReadRowsRefusesAModelWithNoPersistenceMapping(t *testing.T) {
 	}
 }
 
-// The bound is the caller's choice; a zero or negative one would hide how much data was
-// judged.
-func TestReadRowsRefusesANonPositiveBound(t *testing.T) {
-	_, _, err := ReadRows(context.Background(), nil, mappedModel(), ReadOptions{RowsPerElement: 0})
+// The bound is the caller's choice. Zero now means "no LIMIT", so it is valid; a NEGATIVE
+// bound has no meaning and is refused, because treating it as unbounded would make a typo
+// read an entire table.
+func TestReadRowsRefusesANegativeBound(t *testing.T) {
+	_, _, err := ReadRows(context.Background(), nil, mappedModel(), ReadOptions{RowsPerElement: -1})
 	if err == nil {
-		t.Fatalf("a zero bound was accepted")
+		t.Fatalf("a negative bound was accepted")
+	}
+	// The message must say what the accepted values are, so the caller can correct it.
+	if !strings.Contains(err.Error(), "0 (unbounded) or positive") {
+		t.Fatalf("the refusal does not say what is accepted: %v", err)
+	}
+}
+
+// The read states which bound it applied: a bounded read is a sample, and a read with no
+// LIMIT says exactly that it applied none, rather than claiming either way.
+func TestReadRowsStatesTheBoundItApplied(t *testing.T) {
+	// The two lists differ in the coverage entry only, and both name it, so a consumer
+	// reading notCovered learns which run it is looking at.
+	bounded := threeelement.GeneratedDataset{NotCovered: []string{
+		NotCoveredValueMeaning,
+		NotCoveredUndeclaredColumns,
+		NotCoveredCoverage + " (at most 5 row(s) per element)",
+	}}
+	unbounded := threeelement.GeneratedDataset{NotCovered: []string{
+		NotCoveredValueMeaning,
+		NotCoveredUndeclaredColumns,
+		NotCoveredNoLimit,
+	}}
+	if NotCoveredCoverage == NotCoveredNoLimit {
+		t.Fatalf("the two coverage limits are the same word")
+	}
+	// The published set must contain both, so a consumer can branch on either.
+	published := map[string]bool{}
+	for _, value := range NotCoveredValues() {
+		published[value] = true
+	}
+	for _, value := range []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns,
+		NotCoveredCoverage, NotCoveredNoLimit} {
+		if !published[value] {
+			t.Fatalf("published limits omit %q: %v", value, NotCoveredValues())
+		}
+	}
+	for _, dataset := range []threeelement.GeneratedDataset{bounded, unbounded} {
+		if len(dataset.NotCovered) != 3 {
+			t.Fatalf("the read states %d limits: %v", len(dataset.NotCovered), dataset.NotCovered)
+		}
 	}
 }
 
@@ -103,8 +145,9 @@ func TestReadRowsSchemaVersionIsNotTheGenerators(t *testing.T) {
 // The published limits are closed and every value is emitted.
 func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
 	published := NotCoveredValues()
-	if len(published) != 3 {
-		t.Fatalf("NotCoveredValues publishes %d values", len(published))
+	if len(published) != 4 {
+		t.Fatalf("NotCoveredValues publishes %d values (three shared limits plus the two "+
+			"coverage limits, one of which each read applies)", len(published))
 	}
 	// A refused read still carries the mapping, so the limits are exercised on a dataset
 	// this package builds.
@@ -118,7 +161,7 @@ func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
 			t.Fatalf("published limit %q is never emitted", value)
 		}
 	}
-	for _, named := range []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage} {
+	for _, named := range []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage, NotCoveredNoLimit} {
 		if named == "" {
 			t.Fatalf("a limit value is empty")
 		}

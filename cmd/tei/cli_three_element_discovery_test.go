@@ -178,6 +178,7 @@ func TestAdvertisedSubcommandOutputsAreTheDocumentedVersions(t *testing.T) {
 		"crud-cell":             "tei.cli.three-element.crud-cell/v0",
 		"cross-reference":       "tei.cli.three-element.cross-reference/v0",
 		"diff":                  "tei.cli.three-element.diff/v0",
+		"persistence":           "tei.cli.three-element.persistence/v0",
 		"obligation-regression": "tei.cli.three-element.obligation-regression/v0",
 		"obligations":           "tei.cli.three-element.obligations/v0",
 		"impact":                "tei.cli.three-element.impact/v0",

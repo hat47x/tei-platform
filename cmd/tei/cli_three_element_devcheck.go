@@ -36,7 +36,9 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 	rowsDSN := fs.String("rows-dsn", "",
 		"read rows from this PostgreSQL DSN using the mapping the model declares")
 	persist := fs.String("persist", "",
-		"path to a TEI .tei file holding a persist declaration to take the mapping from")
+		"path to a TEI .tei file or directory holding persist declarations to take the mapping from")
+	dbLimit := fs.String("db-limit", "100",
+		"most rows read per mapped element from the database (0 = no limit)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element dev-check")
@@ -93,8 +95,13 @@ func runThreeElementDevCheck(args []string, out io.Writer) (int, error) {
 			return failThreeElement("ROWS_LOAD_FAILED", openErr.Error(), 2, out)
 		}
 		defer func() { _ = db.Close() }()
+		limit, convErr := strconv.Atoi(strings.TrimSpace(*dbLimit))
+		if convErr != nil {
+			return failThreeElement("INVALID_ARGUMENT",
+				"three-element dev-check -db-limit must be an integer", 2, out)
+		}
 		supplied, _, readErr := threeelementpg.ReadRows(context.Background(), db, model,
-			threeelementpg.ReadOptions{RowsPerElement: rowCount})
+			threeelementpg.ReadOptions{RowsPerElement: limit})
 		if readErr != nil {
 			return failThreeElement("ROWS_LOAD_FAILED", readErr.Error(), 2, out)
 		}
