@@ -462,9 +462,10 @@ go run ./examples/runtime-reattach
 
 | サブコマンド | 必須フラグ | 返すもの |
 | --- | --- | --- |
-| `check-rows` | `-model`（任意で `-rows` / `-rows-file`） | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `check-rows` | `-model`（任意で `-rows` / `-rows-file` / `-rows-dsn`） / `-persist` / `-db-limit` | 生成した候補行を、行が判定できる義務（キーの存在・一意性）に照らす |
+| `persistence` | `-model`（任意で `-persist`） | モデルが宣言した永続化写像（Data の `table`・属性の `column`）を返し、宣言の無い要素を `unmappedData` として名指す。**宣言が無い要素は読めない**（識別子からテーブル名を作らない）。同じテーブル・同じ列を二つが主張する曖昧さは `problems` に両方を返す。**データベースは読まない**（`notCovered` が述べる） |
 | `test-data` | `-model`（任意で `-rows`） | 宣言された型だけから作る候補行（値域・書式・属性間規則は `notCovered`） |
-| `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
+| `dev-check` | `-model`（任意で `-rows` / `-rows-file` / `-gate`） / `-rows-dsn` / `-persist` / `-db-limit` | 開発支援の一周（validate・diagnose・obligations・test-data・check-rows）を1回で走る |
 | `diagnose-progress` | `-before` `-after` | 編集で診断がどう変わったか（fixed・remaining・introduced を宣言ごとに名指す） |
 | `diagnose` | `-model` | 各診断の対象宣言の種別と、次に見る欄（修正の証明ではない） |
 | `validate` | `-model` | **主なもの**: `ok`・`okScope`・`diagnostics`・`unusedData`・`missingBusinessMapping`・`crudConflictStatus`・`notCovered`・`notCoveredReasons`。**全欄は CLI 契約表が正本**（20欄。うち4欄は空のときキーごと消える） |
@@ -476,7 +477,7 @@ go run ./examples/runtime-reattach
 | `diff` | `-before` `-after` | 二つのモデルの差分 |
 | `obligation-regression` | `-before` `-after`（任意で `-gate`） | 二つのモデルで検証義務がどう変わったか（追加・削除・状態変化を宣言ごとに名指す） |
 | `obligations` | `-model` | そのモデルが課す検証義務の候補（由来の宣言・出所・状態つき）。値域・件数上下限・二宣言の組合せ・実行時状態は `notCovered` |
-| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する** |
+| `merge` | `-base` `-ours` `-theirs`（任意で `-expected-base-fingerprint`、または `-inputs` DIR） | 共通の祖先と二つの編集の三方向マージ（提案。競合は解かずに残す。祖先が動いていれば拒否）。**提案は依拠した三版（`revisions`）も報告する**。`-inputs DIR` は `base.json`／`ours.json`／`theirs.json` を置いたdirectoryから三側を解決する（片方だけ欠ければ `INPUT_RESOLUTION_FAILED` で拒否し、勝手に補わない） |
 | `merge-currentness` | `-proposal` `-base` `-ours` `-theirs` | 保存したマージ提案が、いまの三文書の上の提案かどうか（`current`／`stale`と動いた側。**判定は読み取り専用で、書き込み資格でも受理でもない**） |
 | `impact` | `-model` `-subject-id` `-subject-kind` | 一つの要素を変えたときに、モデル文書が宣言している参照（`references`／`referenced-by` の両方向）。**宣言された参照を1段だけ返し、推移閉包ではない**。**辺はEffectの見積もりではなく、「その編集が何を壊すか」も言わない**。対象外は `notCovered`（`transitive-dependencies`・`runtime-consumers`・`source-references`・`owner-acceptance`） |
 | `review-aggregate` | `-merge`（任意で `-review` を複数） | 競合した識別子への複数レビューの集約（一致は提案。競合は解かない） |

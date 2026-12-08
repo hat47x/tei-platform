@@ -70,6 +70,10 @@ const (
 	GapStateMachineFacet = "state-machine-facet-absent"
 	GapArityFacet        = "arity-facet-absent"
 	GapUnnamedPosition   = "positional-composition-absent"
+	// GapPresenceFacet: a statistics family distinguishes null, missing and
+	// not-fetched, and the descriptor must say so. Folding a missing value
+	// into null silently changes what an observation means.
+	GapPresenceFacet = "presence-facet-absent"
 )
 
 // Diagnostic codes explain a judgment. They never grant a destination.
@@ -319,7 +323,7 @@ func ContractDescription() Contract {
 		Gaps: []string{GapUnitFacet, GapScaleFacet, GapNamespaceFacet, GapCRSFacet, GapDimensionFacet,
 			GapTimeAxisFacet, GapKeyEqualityFacet, GapOccurrenceFacet, GapCompletenessFacet,
 			GapEdgeIdentityFacet, GapRecursionFacet, GapEffectFacet, GapStateMachineFacet,
-			GapArityFacet, GapUnnamedPosition},
+			GapArityFacet, GapUnnamedPosition, GapPresenceFacet},
 		Rules: []string{
 			"fits: the Facet description carries the family and no Core type is required",
 			"gap: the family needs a meaning the current Source cannot express; the gap is listed",

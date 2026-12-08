@@ -171,6 +171,8 @@ public sealed record TeiFailure(
 
 写すときにJavaと変えるのは**継承の有無**だけである。Java版が業務拒否と技術障害を別の例外クラスに分けるのは、Javaの`catch`の型で区別するためである。C#の上の形は一つの型に四軸を持つので、分岐は`switch`で書く。**分岐の位置が変わるだけで、軸の意味はJavaと同じ**である。
 
+この設計の位置づけは、**E2の改名計画のC#への写し方と同じ**である（§5.2の`PlanRename`）。計画は値であり、適用は呼出し側の判断である。失敗契約も同様に、C#の`record`は**値として渡されるもの**であり、Java側の`catch`は**制御の流れとして受け取るもの**である。どちらも軸の意味は同じであり、受け取る側の言語の慣習に従う。
+
 実行する環境が用意できたとき、最初に確かめるのは**コンパイル**である。次に、`IsValid`の三つの分岐に対応する三つの負例を書き、Java側の`TeiFailure.java.tmpl`の試験と同じ結果になることを確かめる。ここまでで併存方式の第5.3節の第5手（両方の答えの一致）へ進める。
 
 ## 6. 現在地と次の一歩
@@ -186,7 +188,7 @@ public sealed record TeiFailure(
 - **動く（E1、絵文字行の整合）**：`e1-editor.test.ts`が、**BMP外の絵文字（😀）を日本語の見出しに含む**`emoji-probe.tei.md`の`sales.emoji_probe`を、エディタの標準コマンドで問い、**宣言位置へ届いた**ことを確かめた（実測： `match=true`）。fixtureはlauncherが作る一時copyへ置く。**tracked な `reference/workspace` に置くと、受理baselineを固定している定数が壊れる**（実測： CIの`tagged-target-binaries`が赤になった）。確かめ用のfixtureは共有の対象ではなく、各自の一時copyに置く。
 - **動く（E2、CLI入口）**：`tei rename-plan` が、計画の算出と適用の**二つの入口のうちのCLI側**を提供する。既定は読み取り専用（計画を答えて何も書かない）、`-apply` で `ApplyRename` 経由の**全体か無か**の適用（diskが計画と違えば `RENAME_APPLY_REFUSED` で拒否し、何も書かない）。旗は `{-workspace, -subject-kind, -subject-id, -new-name, -apply}`。**計画することと適用することは二つの決断**であり、既定が書かないのはそのためである。
 - **一部動く（E2、適用）**：`internal/sourceedit.ApplyRename` が、改名計画をSourceへ書く。**計画は適用されるか、何も起きないかのどちらか**である。全fileをまず検査し、どれか一つでも計画が記録したtextとdisk上のbytesが違えば、**1バイトも書かずに拒否する**（`stale_plan`）。部分的な改名は、Subjectが二つの綴りで呼ばれるSourceを残すので、設計が禁じる。部分的な計画（`Complete: false`）は、未収載の場所を読むまで適用を拒む（`incomplete_plan`）。
-- **動く（D0、ブレークポイント相当の停止）**：`internal/execution.Breakpoints` が、**どの操作の前で止めるか**を名指す（行番号ではなく操作単位）。CLI入口は `tei run-plan -execute -breakpoint <operation>`（繰返し可能）である。`RunPlanWithBreakpoints` が止まり、**recordはそこまでに動いたStepを保持する**ので、同じrun keyで再実行すれば止まった位置の続きから始まる。止まったStepのdetailは「ブレークポイントで止まった」ことを名指し、**操作が拒んだのと区別できる**。呼出し側自身の停止理由はそのまま保たれる（ブレークポイントに付け替えない）。
+- **動く（D0、ブレークポイント相当の停止）**：`internal/execution.Breakpoints` が、**どの操作の前で止めるか**を名指す（行番号ではなく操作単位）。CLI入口は `tei run-plan -execute -breakpoint <operation>`（繰返し可能）である。**boundaryは止まった操作を1度も実行しない**（`PlanRunRequest.Breakpoints` の試験が確かめた）。`RunPlanWithBreakpoints` が止まり、**recordはそこまでに動いたStepを保持する**ので、同じrun keyで再実行すれば止まった位置の続きから始まる。止まったStepのdetailは「ブレークポイントで止まった」ことを名指し、**操作が拒んだのと区別できる**。呼出し側自身の停止理由はそのまま保たれる（ブレークポイントに付け替えない）。
 - **未実装**：E1の残り（描画の見た目、Eclipse LSP4E、**宣言を無視する他のクライアント**）・E2の適用の実IDE経由の接続（CLI入口は動いた。LSP Adapterは読み取り専用のまま）・E3の委譲と生成・C#の実行。D0のうち、Stepが読んだ入力の**型**と判定の中身（DAPの変数・スタック相当の残り）。
 
 E1の次の一歩は、**描画の見た目をスクリーンショットで確認すること**である。経路は揃った。見た目は別の受入である。

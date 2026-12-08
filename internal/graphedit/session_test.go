@@ -1,8 +1,10 @@
 package graphedit_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"tei/internal/graphedit"
@@ -609,5 +611,150 @@ func TestDeclaredVocabularyHasExactWireValues(t *testing.T) {
 		if err := session.ApplyLayout([]graphedit.LayoutOp{op}); err != nil {
 			t.Fatalf("declared layout op %q is not accepted: %v", kind, err)
 		}
+	}
+}
+
+// A placement the geo layout produced records a transform back to declared
+// coordinates. Moving its points would make that record lie, so every layout
+// op is refused, and neither the points nor the undo history change.
+func TestApplyLayoutRefusesGeoPlacedPoints(t *testing.T) {
+	projection, err := graphview.Project(graphview.Request{Figure: graphview.FigureMap, Graph: editGraph()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection, Layout: "geo",
+		Bounds: graphview.Bounds{Width: 300, Height: 200, Padding: 20},
+		Positions: []graphview.DeclaredPosition{
+			{Key: editKey("a"), X: 0, Y: 0},
+			{Key: editKey("b"), X: 10, Y: 0},
+			{Key: editKey("c"), X: 10, Y: 10},
+		},
+		CRS:       "EPSG:4326",
+		AxisOrder: "lat-lon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := graphedit.Open(projection, placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := json.Marshal(session.Placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = session.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeA, X: 250, Y: 30, Reason: "a click"}})
+	if err == nil || !strings.Contains(err.Error(), "declared positions") {
+		t.Fatalf("move on a geo placement = %v, want a refusal that names the declared positions", err)
+	}
+	after, err := json.Marshal(session.Placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("a refused op changed the placement:\n%s\n%s", before, after)
+	}
+	if session.UndoLayout() {
+		t.Fatal("a refused op left something on the undo stack")
+	}
+}
+
+// A session saved before the geo refusal existed can come back from JSON with
+// layout history attached to a geo placement. Every history entry point must
+// refuse it — undoing or redoing would move points the recorded transform
+// claims are where the declared coordinates put them — and neither the points
+// nor the stacks may change.
+func TestRestoredGeoSessionWithHistoryRefusesUndoAndRedo(t *testing.T) {
+	projection, err := graphview.Project(graphview.Request{Figure: graphview.FigureMap, Graph: editGraph()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection, Layout: "grid",
+		Bounds: graphview.Bounds{Width: 300, Height: 200, Padding: 20},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := graphedit.Open(projection, placement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fill both stacks the way a pre-refusal session could have: two applied
+	// moves (undo stack) and one undone move (redo stack), so a restored
+	// session carries one entry on each side.
+	if err := legacy.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeA, X: 120, Y: 40, Reason: "a click"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeB, X: 200, Y: 90, Reason: "another click"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !legacy.UndoLayout() {
+		t.Fatal("the preconditions of the legacy scenario changed: undo must succeed on a grid session")
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]any
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	// Rewrite the saved session into the shape the pre-refusal era could
+	// have produced: a geo placement carrying the history.
+	savedPlacement, ok := saved["placement"].(map[string]any)
+	if !ok {
+		t.Fatal("the saved session carries no placement")
+	}
+	savedPlacement["layout"] = "geo"
+	savedPlacement["geo"] = map[string]any{
+		"crs": "EPSG:4326", "axisOrder": "lat-lon",
+		"scale": 1.0, "originX": 0.0, "originY": 0.0,
+		"offsetX": 0.0, "offsetY": 0.0,
+	}
+	restoredRaw, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored graphedit.Session
+	if err := json.Unmarshal(restoredRaw, &restored); err != nil {
+		t.Fatal(err)
+	}
+	// The restoration must actually carry the legacy scenario: one entry on
+	// each stack. A test that only filled the redo stack would pass even
+	// without the undo guard.
+	restoredState, err := json.Marshal(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(restoredState, &state); err != nil {
+		t.Fatal(err)
+	}
+	undoStack, _ := state["layoutUndo"].([]any)
+	redoStack, _ := state["layoutRedo"].([]any)
+	if len(undoStack) != 1 || len(redoStack) != 1 {
+		t.Fatalf("restored stacks = undo %d, redo %d; the legacy scenario needs one on each", len(undoStack), len(redoStack))
+	}
+	before, err := json.Marshal(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.CanUndoLayout() || restored.CanRedoLayout() {
+		t.Fatal("a restored geo session must not offer layout history")
+	}
+	if restored.UndoLayout() || restored.RedoLayout() {
+		t.Fatal("a restored geo session must not restore layout history")
+	}
+	if err := restored.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeB, X: 10, Y: 10, Reason: "another click"}}); err == nil {
+		t.Fatal("a restored geo session must refuse layout ops")
+	}
+	after, err := json.Marshal(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("the refused history entries changed the session (points or stacks):\n%s\n%s", before, after)
 	}
 }
