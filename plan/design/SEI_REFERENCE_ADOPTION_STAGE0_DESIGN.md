@@ -308,7 +308,7 @@ TEI側で追加code/config変更なしにderived Projectionへ追随できるな
 
 反対に、同じ一件のObservation追加のために複数TEI assetを手動同期する必要があるなら、TEI-firstを狭めるEvidenceです。
 
-## 10.1 Change 1 actual comparison result
+### 10.1 Change 1 actual comparison result
 
 Change 1を実装・実行した結果、TEI Reference checkerはProjection codeを変更せず、後続Observationだけを`changes since decision`へ追加できた。
 
@@ -344,7 +344,7 @@ therefore:
 
 のように、Application Planeそのものへ圧力をかけるchangeを優先する。ただしGate B / C未成立の機能をproduction-readyとして先取りしない。
 
-## 10.2 Change 2はGate-awareにdeferする
+### 10.2 Change 2はGate-awareにdeferする
 
 Change 1の次候補として、canonical meaningを変えず表示順やprogressive disclosureだけを変更するChange 2を検討した。
 
@@ -386,7 +386,7 @@ SEIはtemporal integrity、Decision memory、Evidence / GovernanceをPressureし
 
 ただし二Applicationで使えただけでCore primitiveにはしません。Target component、Plugin、Adapterで意味追加なしに扱えるかを先に比較します。
 
-## 11.1 Challenge B — Evidence / Governance mapping
+### 11.1 Challenge B — Evidence / Governance mapping
 
 Change 2のProduct behaviorをGate-awareにdeferした後、Target実装なしでも検証できるChallenge Bの意味所有境界を監査した。
 
