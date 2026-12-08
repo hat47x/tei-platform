@@ -40,7 +40,7 @@ func selectedReadOnlyFlagError(out io.Writer, command string, err error) (int, e
 var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"plugin-inventory":             {"workspace", "world", "environment", "plugin-lock", "plugin", "diagnose"},
 	"plugin-plan":                  {"workspace", "world", "environment", "action", "plugin", "plugin-lock", "target-lock", "source-index"},
-	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature"},
+	"plugin-package-verify":        {"package", "expected-build-plan-fingerprint", "expected-definition-fingerprint", "expected-artifact-digest", "signature", "trusted-key"},
 	"plugin-package-adoption":      {"package", "workspace", "world", "environment", "expected-build-plan-fingerprint"},
 	"plugin-package-switch":        {"current", "target", "workspace", "world", "environment"},
 	"plugin-catalog-search":        {"workspace", "world", "plugin", "version", "capability-kind", "capability-id", "plugin-feature", "database-provider", "permission-kind", "runtime", "requires-plugin", "term", "catalog-limit"},
@@ -81,7 +81,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 		"expected-data-design-candidate-evidence-requirement-fingerprint",
 		"expected-data-design-candidate-review-fingerprint"},
 	"adoption-plan": {"workspace", "observed", "aspect", "previous", "candidate-set"},
-	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "from", "to", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
+	"graph":         {"workspace", "figure", "layout", "width", "height", "padding", "graph-op", "to-subject-kind", "to-subject-id", "direction", "depth", "max-depth", "max-paths", "nodes", "subject-kind", "subject-id", "scope", "diagram", "edit", "placement", "layout-ops", "intent"},
 	"version":       {"json"},
 	"validate":      {"workspace", "world", "json"},
 	"decide":        {"workspace", "operator", "values", "records", "format"},
@@ -331,9 +331,9 @@ var emptyStringGuardedFlags = map[string]map[string]bool{
 	"graph": {
 		"workspace": true, "figure": true, "layout": true,
 		"width": true, "height": true, "padding": true,
-		"graph-op": true, "from": true, "to": true, "direction": true,
+		"graph-op": true, "to-subject-kind": true, "to-subject-id": true, "direction": true,
 		"depth": true, "max-depth": true, "max-paths": true, "nodes": true,
-		"subject-kind": true, "scope": true, "diagram": true,
+		"subject-kind": true, "subject-id": true, "scope": true, "diagram": true,
 		"edit": true, "placement": true, "layout-ops": true, "intent": true,
 	},
 	"run-plan": {
