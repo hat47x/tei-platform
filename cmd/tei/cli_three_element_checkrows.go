@@ -37,6 +37,8 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 	rowsFile := fs.String("rows-file", "", "path to a row set JSON to check instead of generating one")
 	rowsDSN := fs.String("rows-dsn", "",
 		"read rows from this PostgreSQL DSN using the mapping the model declares")
+	persistFile := fs.String("persist-file", "",
+		"path to a TEI .tei file holding a persist declaration to take the mapping from")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element check-rows")
@@ -67,6 +69,13 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
 		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+	}
+	if strings.TrimSpace(*persistFile) != "" {
+		resolved, _, resolveErr := resolveModelWithDeclaration(model, strings.TrimSpace(*persistFile))
+		if resolveErr != nil {
+			return failThreeElement("PERSIST_DECLARATION_FAILED", resolveErr.Error(), 2, out)
+		}
+		model = resolved
 	}
 
 	var dataset threeelement.GeneratedDataset
