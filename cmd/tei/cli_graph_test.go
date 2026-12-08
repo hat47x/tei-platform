@@ -162,7 +162,7 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 			args: func() (map[string]any, string, int) {
 				return graphOutcome(t, graphTestWorkspace, "spiral", "", 0, 0, 0, 0)
 			},
-			wantMsg: "network, hierarchy, matrix, table, sequence, flow, state",
+			wantMsg: "network, hierarchy, matrix, table, sequence, flow, state, map",
 		},
 		{
 			name: "layout without a canvas",
@@ -215,7 +215,7 @@ func TestGraphCommandRejectsBadArguments(t *testing.T) {
 
 func TestGraphFigureNamesMatchTheClosedSet(t *testing.T) {
 	names := graphview.FigureNames()
-	want := []string{"network", "hierarchy", "matrix", "table", "sequence", "flow", "state"}
+	want := []string{"network", "hierarchy", "matrix", "table", "sequence", "flow", "state", "map"}
 	if len(names) != len(want) {
 		t.Fatalf("figure names = %v, want %v", names, want)
 	}

@@ -1,0 +1,310 @@
+package graphview_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"tei/internal/graphview"
+	"tei/internal/modelref"
+	"tei/internal/subject"
+)
+
+// The geo layout fixture is the projection of viewGraph with a map figure and
+// the declared positions below. The expected points are hand-computed from the
+// declared coordinates and the bounds, never from the implementation's output.
+//
+//	declared (CRS units)    interior 1000x500 (padding 0)
+//	a (0, 0)                spanX = 10, spanY = 10
+//	b (10, 0)               scale = min(1000/10, 500/10) = 50
+//	c (10, 10)              offsetX = 500 - 50*5 = 250, offsetY = 250 - 50*5 = 0
+//
+//	a -> (250, 0)   b -> (750, 0)   c -> (750, 500)
+func mapProjection(t *testing.T) graphview.Projection {
+	t.Helper()
+	projection, err := graphview.Project(graphview.Request{Figure: graphview.FigureMap, Graph: viewGraph()})
+	if err != nil {
+		t.Fatalf("project the map figure: %v", err)
+	}
+	return projection
+}
+
+func geoRequest(projection graphview.Projection, positions []graphview.DeclaredPosition) graphview.LayoutRequest {
+	return graphview.LayoutRequest{
+		Projection: projection,
+		Layout:     "geo",
+		Bounds:     graphview.Bounds{Width: 1000, Height: 500, Padding: 0},
+		Positions:  positions,
+		CRS:        "EPSG:4326",
+		AxisOrder:  "lat-lon",
+	}
+}
+
+func declaredPositions() []graphview.DeclaredPosition {
+	return []graphview.DeclaredPosition{
+		{Key: viewKey("a"), X: 0, Y: 0},
+		{Key: viewKey("b"), X: 10, Y: 0},
+		{Key: viewKey("c"), X: 10, Y: 10},
+	}
+}
+
+func pointOf(points []graphview.Point, id string) (graphview.Point, bool) {
+	for _, point := range points {
+		if point.ID == id {
+			return point, true
+		}
+	}
+	return graphview.Point{}, false
+}
+
+func lossText(losses []graphview.Loss) string {
+	out := ""
+	for index, loss := range losses {
+		out += fmt.Sprintf("{%s at %s: %s}", loss.Code, loss.At, loss.Detail)
+		if index < len(losses)-1 {
+			out += " "
+		}
+	}
+	return out
+}
+
+func TestGeoLayoutPlacesDeclaredPositionsAndRecordsTheTransform(t *testing.T) {
+	projection := mapProjection(t)
+	placement, err := graphview.Lay(geoRequest(projection, declaredPositions()))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	want := map[string][2]float64{
+		"view-v1/data/a": {250, 0},
+		"view-v1/data/b": {750, 0},
+		"view-v1/data/c": {750, 500},
+	}
+	for id, xy := range want {
+		point, ok := pointOf(placement.Points, id)
+		if !ok {
+			t.Fatalf("subject %s has no point: %+v", id, placement.Points)
+		}
+		if point.X != xy[0] || point.Y != xy[1] {
+			t.Fatalf("subject %s = (%g, %g), want (%g, %g)", id, point.X, point.Y, xy[0], xy[1])
+		}
+	}
+	// The recorded transform maps a drawn point back to declared units. Take
+	// c, whose declared position is (10, 10).
+	drawn, ok := pointOf(placement.Points, "view-v1/data/c")
+	if !ok {
+		t.Fatalf("subject c has no point: %+v", placement.Points)
+	}
+	fit := placement.Geo
+	if fit == nil {
+		t.Fatal("the placement carries no geo fit; a consumer could not map points back to declared units")
+	}
+	if fit.CRS != "EPSG:4326" || fit.AxisOrder != "lat-lon" {
+		t.Fatalf("geo fit = %+v, want the declared CRS and axis order", fit)
+	}
+	if fit.Scale != 50 || fit.OffsetX != 250 || fit.OffsetY != 0 {
+		t.Fatalf("geo fit = %+v, want scale 50 offset (250, 0)", fit)
+	}
+	if back := (drawn.X - fit.OffsetX) / fit.Scale; back != 10 {
+		t.Fatalf("the reverse map of %g gives %g, want the declared 10", drawn.X, back)
+	}
+	if len(placement.Losses) != 0 {
+		t.Fatalf("losses = %s, want none when every subject has a declared position", lossText(placement.Losses))
+	}
+	// The layout must not have changed what the projection says.
+	if !graphview.EqualProjection(placement.Projection, projection) {
+		t.Fatal("the geo layout changed the projection")
+	}
+}
+
+// A subject the caller declared no position for cannot be shown on a map: it
+// gets no point and one position-missing loss each, and the placement carries
+// the transform of what was placed.
+func TestGeoLayoutNamesTheSubjectsItWasGivenNoPositionFor(t *testing.T) {
+	projection := mapProjection(t)
+	placement, err := graphview.Lay(geoRequest(projection, declaredPositions()[:2]))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	if _, ok := pointOf(placement.Points, "view-v1/data/c"); ok {
+		t.Fatal("a subject without a declared position got a point; the layout invented one")
+	}
+	missing := 0
+	for _, loss := range placement.Losses {
+		if loss.Code == graphview.LossPositionMissing && loss.At == "view-v1/data/c" {
+			missing++
+		}
+	}
+	if missing != 1 {
+		t.Fatalf("position-missing losses for c = %d, want exactly one: %+v", missing, placement.Losses)
+	}
+	// The remaining two are placed by the transform of what was declared:
+	// spanX = 10, spanY = 0, so scale = 1000/10 = 100 and the single y is
+	// centred at 250.
+	if point, _ := pointOf(placement.Points, "view-v1/data/a"); point.X != 0 || point.Y != 250 {
+		t.Fatalf("a = (%g, %g), want (0, 250)", point.X, point.Y)
+	}
+	if point, _ := pointOf(placement.Points, "view-v1/data/b"); point.X != 1000 || point.Y != 250 {
+		t.Fatalf("b = (%g, %g), want (1000, 250)", point.X, point.Y)
+	}
+	if unplaced := placement.UnplacedNodes(); len(unplaced) != 1 || unplaced[0] != "view-v1/data/c" {
+		t.Fatalf("unplaced = %v, want exactly c", unplaced)
+	}
+}
+
+// A renderer input is refused while an edge endpoint lacks a point: a line to a
+// subject that has no place would dangle, and a dangling line looks like the
+// model has no such relation.
+func TestRendererInputRefusesAnEdgeToEndOfUnplacedSubject(t *testing.T) {
+	projection := mapProjection(t)
+	placement, err := graphview.Lay(geoRequest(projection, declaredPositions()[:2]))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	if _, err := graphview.RendererInput(placement); err == nil {
+		t.Fatal("the renderer input accepted an edge whose endpoint has no place")
+	}
+}
+
+// Without any declared position the map places nothing and says so for every
+// subject; it does not fall back to a layout the caller did not choose.
+func TestGeoLayoutWithoutPositionsPlacesNothingAndSaysSo(t *testing.T) {
+	projection := mapProjection(t)
+	placement, err := graphview.Lay(geoRequest(projection, nil))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	if len(placement.Points) != 0 {
+		t.Fatalf("points = %d, want none", len(placement.Points))
+	}
+	if len(placement.Losses) != 3 {
+		t.Fatalf("losses = %d, want one per subject: %v", len(placement.Losses), placement.Losses)
+	}
+	if placement.Geo == nil || placement.Geo.Scale != 0 {
+		t.Fatalf("geo fit = %+v, want scale 0 for nothing placed", placement.Geo)
+	}
+}
+
+// The geo layout refuses to draw coordinates without a declared CRS, without a
+// declared axis order, with an unknown axis order, and with two positions for
+// one subject. Each refusal is the design's no-inference rule, not a formality.
+func TestGeoLayoutRefusesUndeclaredSpatialMeaning(t *testing.T) {
+	projection := mapProjection(t)
+	request := geoRequest(projection, declaredPositions())
+
+	withoutCRS := request
+	withoutCRS.CRS = ""
+	if _, err := graphview.Lay(withoutCRS); err == nil || !strings.Contains(err.Error(), "coordinate reference system") {
+		t.Fatalf("a geo layout without a CRS = %v, want a refusal that names the coordinate reference system", err)
+	}
+
+	withoutAxisOrder := request
+	withoutAxisOrder.AxisOrder = ""
+	if _, err := graphview.Lay(withoutAxisOrder); err == nil || !strings.Contains(err.Error(), "axis order") {
+		t.Fatalf("a geo layout without an axis order = %v, want a refusal that names the axis order", err)
+	}
+
+	unknownAxisOrder := request
+	unknownAxisOrder.AxisOrder = "east-north"
+	if _, err := graphview.Lay(unknownAxisOrder); err == nil || !strings.Contains(err.Error(), "lon-lat") {
+		t.Fatalf("a geo layout with an unknown axis order = %v, want a refusal that names the closed set", err)
+	}
+
+	duplicated := append(declaredPositions(), graphview.DeclaredPosition{Key: viewKey("a"), X: 1, Y: 1})
+	if _, err := graphview.Lay(geoRequest(projection, duplicated)); err == nil || !strings.Contains(err.Error(), "two positions") {
+		t.Fatalf("a geo layout with two positions for one subject = %v, want a refusal", err)
+	}
+}
+
+// A map drawn by another layout is drawn, but not faithfully: the pair is named
+// as a loss instead of being refused, because a caller may deliberately want a
+// rough picture.
+func TestMapDrawnByAnotherLayoutNamesThePair(t *testing.T) {
+	projection := mapProjection(t)
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection,
+		Layout:     "grid",
+		Bounds:     graphview.Bounds{Width: 1000, Height: 500, Padding: 0},
+	})
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	found := false
+	for _, loss := range placement.Losses {
+		if loss.Code == graphview.LossEdgeNotDrawable && strings.Contains(loss.Detail, "a map is drawn faithfully only by the geo layout") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("losses = %+v, want the map/geo pair loss", placement.Losses)
+	}
+	if placement.Geo != nil {
+		t.Fatalf("a grid placement carries a geo fit %+v; the transform belongs to the geo layout", placement.Geo)
+	}
+}
+
+// The same declared input produces the same bytes, so a diff of two renders
+// means a change in the declaration, not in map iteration order.
+func TestGeoLayoutIsDeterministic(t *testing.T) {
+	projection := mapProjection(t)
+	first, err := graphview.Lay(geoRequest(projection, declaredPositions()))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	second, err := graphview.Lay(geoRequest(projection, declaredPositions()))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	firstJSON, err := json.Marshal(first)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	secondJSON, err := json.Marshal(second)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !bytes.Equal(firstJSON, secondJSON) {
+		t.Fatalf("the same declared input produced different bytes:\n%s\n%s", firstJSON, secondJSON)
+	}
+}
+
+// Every declared subject at one point has no span to fit: the transform is the
+// identity and the point is centred.
+func TestGeoLayoutWithOneDeclaredPointCentresIt(t *testing.T) {
+	projection := mapProjection(t)
+	placement, err := graphview.Lay(geoRequest(projection, []graphview.DeclaredPosition{
+		{Key: viewKey("a"), X: 5, Y: 5},
+		{Key: viewKey("b"), X: 5, Y: 5},
+		{Key: viewKey("c"), X: 5, Y: 5},
+	}))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	if placement.Geo == nil || placement.Geo.Scale != 1 {
+		t.Fatalf("geo fit = %+v, want scale 1 when there is no span to fit", placement.Geo)
+	}
+	point, ok := pointOf(placement.Points, "view-v1/data/a")
+	if !ok || point.X != 500 || point.Y != 250 {
+		t.Fatalf("a = (%g, %g), want the interior centre (500, 250)", point.X, point.Y)
+	}
+}
+
+// The declared position is keyed by the qualified subject, not by the surface
+// ID. A position for a subject outside the view is out of scope and ignored,
+// and the projection still says the same thing it said before the layout ran.
+func TestGeoLayoutIgnoresPositionsOfSubjectsOutsideTheView(t *testing.T) {
+	projection := mapProjection(t)
+	outside := modelref.Key{Scope: "view-v1", Subject: subject.Subject{Kind: "data", ID: "elsewhere"}}
+	placement, err := graphview.Lay(geoRequest(projection, append(declaredPositions(),
+		graphview.DeclaredPosition{Key: outside, X: 99, Y: 99})))
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	if _, ok := pointOf(placement.Points, "view-v1/data/elsewhere"); ok {
+		t.Fatal("a subject outside the view got a point")
+	}
+	if !graphview.EqualProjection(placement.Projection, projection) {
+		t.Fatal("the geo layout changed the projection")
+	}
+}

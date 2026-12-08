@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"tei/internal/modelref"
 )
@@ -46,6 +47,10 @@ type Placement struct {
 	// projection's losses so a reader can tell "the figure cannot show this"
 	// from "this layout could not place it".
 	Losses []Loss `json:"losses"`
+	// Geo is present only for the geo layout: what was declared and what
+	// transform was applied. A consumer maps a drawn point back to declared
+	// units through it instead of guessing.
+	Geo *GeoFit `json:"geo,omitempty"`
 	// AuthorityLimits repeats the projection's limits so a saved placement
 	// carries them without its projection.
 	AuthorityLimits []string `json:"authorityLimits"`
@@ -54,7 +59,40 @@ type Placement struct {
 // Layouts is the closed set of layouts this package implements. A layout is
 // responsible for positions only; which figure a projection declares is
 // independent of which layout draws it, and mismatched pairs are reported.
-var Layouts = []string{"grid", "layered", "radial", "sequence"}
+var Layouts = []string{"grid", "layered", "radial", "sequence", "geo"}
+
+// AxisOrders is the closed set of axis-order declarations a geo layout accepts.
+// The order names which declared axis is which, because a coordinate reference
+// system's canonical axis order (EPSG:4326 stores latitude first) cannot be
+// inferred from the values, the shape or the display order. The layout never
+// swaps an axis: it records the declaration and consumes X as the first axis
+// and Y as the second, exactly as the caller declared them.
+var AxisOrders = []string{"lon-lat", "lat-lon"}
+
+// DeclaredPosition is one subject's position in the declared coordinate
+// reference system, as the caller declared it. The key is the qualified subject
+// the position belongs to; the layout resolves it to the projection's surface
+// ID, so a caller never has to know one.
+type DeclaredPosition struct {
+	Key modelref.Key `json:"key"`
+	X   float64      `json:"x"`
+	Y   float64      `json:"y"`
+}
+
+// GeoFit records what the geo layout did to the declared coordinates: the
+// coordinate reference system and axis order it was given, and the uniform
+// similarity transform it applied to fit them into the bounds. A consumer maps
+// a drawn point back to declared units with (pixel - offset) / scale. The
+// transform is uniform (one scale, no rotation, no axis swap), so relative
+// distances and shapes survive; anything else would silently redraw the
+// geography.
+type GeoFit struct {
+	CRS       string  `json:"crs"`
+	AxisOrder string  `json:"axisOrder"`
+	Scale     float64 `json:"scale"`
+	OffsetX   float64 `json:"offsetX"`
+	OffsetY   float64 `json:"offsetY"`
+}
 
 // LayoutRequest asks for coordinates. Layout is required.
 type LayoutRequest struct {
@@ -64,6 +102,18 @@ type LayoutRequest struct {
 	// NodeSpacing is the minimum distance between neighbouring points. Zero
 	// means the layout derives it from the bounds and the node count.
 	NodeSpacing float64 `json:"nodeSpacing,omitempty"`
+	// Positions are the declared positions the geo layout places at. Every
+	// other layout ignores them. A position for a subject that is not shown is
+	// out of this view's scope and is ignored; two positions for one subject
+	// are refused, because the layout cannot know which one the caller meant.
+	Positions []DeclaredPosition `json:"positions,omitempty"`
+	// CRS names the coordinate reference system the positions are declared in.
+	// The geo layout requires it: an undeclared CRS turns coordinates into
+	// numbers nobody can safely read as a place.
+	CRS string `json:"crs,omitempty"`
+	// AxisOrder declares which axis is which, from AxisOrders. The geo layout
+	// requires it and never infers it.
+	AxisOrder string `json:"axisOrder,omitempty"`
 }
 
 // Lay builds a Placement. It never removes a node from the projection; a node it
@@ -78,6 +128,27 @@ func Lay(request LayoutRequest) (Placement, error) {
 	if !validLayout(request.Layout) {
 		return Placement{}, fmt.Errorf("graphview: unknown layout %q", request.Layout)
 	}
+	if request.Layout == "geo" {
+		// A map without a declared CRS or axis order would draw coordinates
+		// nobody can safely read as a place, and an axis order the layout
+		// guessed would be exactly the inference the spatial design forbids.
+		// Two positions for one subject are equally malformed: the layout
+		// cannot know which one was meant. All are refused before anything is
+		// placed.
+		if request.CRS == "" {
+			return Placement{}, fmt.Errorf("graphview: the geo layout draws declared coordinates; name the coordinate reference system")
+		}
+		if !validAxisOrder(request.AxisOrder) {
+			return Placement{}, fmt.Errorf("graphview: the geo layout does not infer the axis order; declare one of %s", strings.Join(AxisOrders, ", "))
+		}
+		declared := make(map[modelref.Key]bool, len(request.Positions))
+		for _, position := range request.Positions {
+			if declared[position.Key] {
+				return Placement{}, fmt.Errorf("graphview: two positions were declared for %s; declare one", position.Key.Subject.ID)
+			}
+			declared[position.Key] = true
+		}
+	}
 	placement := Placement{
 		SchemaVersion: SchemaVersion,
 		Layout:        request.Layout,
@@ -90,9 +161,10 @@ func Lay(request LayoutRequest) (Placement, error) {
 		Losses:          []Loss{},
 		AuthorityLimits: append([]string(nil), request.Projection.AuthorityLimits...),
 	}
-	points, losses := request.place()
+	points, losses, fit := request.place()
 	placement.Points = points
 	placement.Losses = append(placement.Losses, losses...)
+	placement.Geo = fit
 	sortLosses(placement.Losses)
 	// A figure and a layout are chosen independently, but some pairs cannot
 	// express the figure's claim. The pair is reported instead of refused,
@@ -118,23 +190,33 @@ func figureLayoutMismatch(figure Figure, layout string) *Loss {
 		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a state figure is drawn faithfully only by the layered layout"}
 	case figure == FigureMatrix && layout != "grid":
 		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a matrix is drawn faithfully only by the grid layout"}
+	case figure == FigureMap && layout != "geo":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a map is drawn faithfully only by the geo layout"}
 	}
 	return nil
 }
 
-// place dispatches to the layout and returns the points it could place.
-func (request LayoutRequest) place() ([]Point, []Loss) {
+// place dispatches to the layout and returns the points it could place. The geo
+// layout also returns what it was given and the transform it applied, so a
+// consumer can map drawn points back to declared units.
+func (request LayoutRequest) place() ([]Point, []Loss, *GeoFit) {
 	switch request.Layout {
 	case "grid":
-		return placeGrid(request)
+		points, losses := placeGrid(request)
+		return points, losses, nil
 	case "layered":
-		return placeLayered(request)
+		points, losses := placeLayered(request)
+		return points, losses, nil
 	case "radial":
-		return placeRadial(request)
+		points, losses := placeRadial(request)
+		return points, losses, nil
 	case "sequence":
-		return placeSequence(request)
+		points, losses := placeSequence(request)
+		return points, losses, nil
+	case "geo":
+		return placeGeo(request)
 	}
-	return nil, []Loss{{Code: LossEdgeNotDrawable, At: "layout", Detail: "no layout named " + request.Layout}}
+	return nil, []Loss{{Code: LossEdgeNotDrawable, At: "layout", Detail: "no layout named " + request.Layout}}, nil
 }
 
 // interior returns the drawing rectangle inside the padding.
@@ -360,6 +442,101 @@ func placeSequence(request LayoutRequest) ([]Point, []Loss) {
 	return points, request.spacingLosses(points)
 }
 
+// placeGeo places every subject that the caller declared a position for, at the
+// uniform transform of that declared position, and names every subject it was
+// given no position for. It never computes a position, never swaps an axis, and
+// never applies a non-uniform transform: a map that quietly stretched one axis
+// would redraw the geography while looking like the caller's declaration.
+//
+// The transform is a fit into the bounds' interior with one scale and one
+// offset, recorded in the returned GeoFit so a consumer can map a drawn point
+// back to declared units with (pixel - offset) / scale. Subjects without a
+// declared position get no point and one position-missing loss each; an edge
+// with such an endpoint then has no point at one end, which the renderer input
+// refuses rather than drawing a dangling line.
+func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit) {
+	nodes := request.Projection.Nodes
+	minX, minY, width, height := request.Bounds.interior()
+	declared := make(map[modelref.Key]DeclaredPosition, len(request.Positions))
+	for _, position := range request.Positions {
+		declared[position.Key] = position
+	}
+	points := make([]Point, 0, len(nodes))
+	var losses []Loss
+	placed := make([]DeclaredPosition, 0, len(nodes))
+	for _, node := range nodes {
+		position, ok := declared[node.Key]
+		if !ok {
+			losses = append(losses, Loss{
+				Code: LossPositionMissing, At: node.ID,
+				Detail: "no position was declared for this subject; the map does not invent one",
+			})
+			continue
+		}
+		placed = append(placed, position)
+	}
+	if len(placed) > 0 {
+		minDeclX, maxDeclX := placed[0].X, placed[0].X
+		minDeclY, maxDeclY := placed[0].Y, placed[0].Y
+		for _, position := range placed {
+			minDeclX = math.Min(minDeclX, position.X)
+			maxDeclX = math.Max(maxDeclX, position.X)
+			minDeclY = math.Min(minDeclY, position.Y)
+			maxDeclY = math.Max(maxDeclY, position.Y)
+		}
+		spanX, spanY := maxDeclX-minDeclX, maxDeclY-minDeclY
+		scale := math.Inf(1)
+		if spanX > 0 {
+			scale = width / spanX
+		}
+		if spanY > 0 {
+			scale = math.Min(scale, height/spanY)
+		}
+		if math.IsInf(scale, 1) {
+			// Every declared subject sits at one point: there is no span to
+			// fit, so the transform is the identity and the point is centred.
+			scale = 1
+		}
+		offsetX := minX + width/2 - scale*(minDeclX+spanX/2)
+		offsetY := minY + height/2 - scale*(minDeclY+spanY/2)
+		for _, position := range placed {
+			points = append(points, Point{
+				ID: surfaceIDForNode(request.Projection, position.Key),
+				X:  round(offsetX + scale*position.X),
+				Y:  round(offsetY + scale*position.Y),
+			})
+		}
+		sort.SliceStable(points, func(i, j int) bool { return points[i].ID < points[j].ID })
+		losses = append(losses, request.spacingLosses(points)...)
+		return points, losses, &GeoFit{
+			CRS:       request.CRS,
+			AxisOrder: request.AxisOrder,
+			Scale:     scale,
+			OffsetX:   round(offsetX),
+			OffsetY:   round(offsetY),
+		}
+	}
+	return []Point{}, losses, &GeoFit{
+		CRS:       request.CRS,
+		AxisOrder: request.AxisOrder,
+		Scale:     0,
+		OffsetX:   0,
+		OffsetY:   0,
+	}
+}
+
+// surfaceIDForNode resolves the surface ID of the shown node a declared
+// position belongs to. The caller declares positions against qualified keys;
+// the projection's own surface IDs stay projection-local.
+func surfaceIDForNode(projection Projection, key modelref.Key) string {
+	for _, node := range projection.Nodes {
+		if node.Key == key {
+			return node.ID
+		}
+	}
+	return ""
+}
+
 // spacingLosses reports that points are closer together than the caller asked
 // for. It does not move them: a layout that silently re-spaced would make the
 // requested spacing meaningless.
@@ -409,6 +586,18 @@ func copyProjection(projection Projection) Projection {
 func validLayout(layout string) bool {
 	for _, known := range Layouts {
 		if layout == known {
+			return true
+		}
+	}
+	return false
+}
+
+// validAxisOrder reports whether the axis-order declaration is in the closed
+// set. An unknown order is a malformed request, not a free-form string, so a
+// typo cannot silently mean "the layout guessed".
+func validAxisOrder(axisOrder string) bool {
+	for _, known := range AxisOrders {
+		if axisOrder == known {
 			return true
 		}
 	}
