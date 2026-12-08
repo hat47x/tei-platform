@@ -89,9 +89,10 @@ const (
 	PersistenceNotCoveredRowsRead = "nowhere-does-this-read-a-database"
 	// PersistenceNotCoveredValueMeaning: the mapping says where, not what it means.
 	PersistenceNotCoveredValueMeaning = "the-columns-hold-what-the-schema-holds-not-what-the-business-means"
-	// PersistenceNotCoveredJoinSemantics: a relation's storage IS derived, but a relation's
-	// own rows are not read, so the pairs a relation records are not judged.
-	PersistenceNotCoveredJoinSemantics = "relation-storage-is-derived-but-a-relations-own-rows-are-not-read"
+	// PersistenceNotCoveredJoinSemantics: this projection DERIVES a relation's storage but
+	// reads no database, so whether the pairs a relation records exist is judged elsewhere
+	// (check-rows with a row source), not here.
+	PersistenceNotCoveredJoinSemantics = "relation-storage-is-derived-here-and-its-rows-are-read-only-with-a-row-source"
 )
 
 // PersistenceNotCoveredValues returns the closed list of what this derivation does not do.

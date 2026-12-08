@@ -348,3 +348,142 @@ func TestCheckRowsStatesTheDatabaseBoundItApplied(t *testing.T) {
 		t.Fatalf("the unbounded read does not say it applied no limit: %v", got["joined"])
 	}
 }
+
+// A relation's own rows reach the CLI: the declaration directory states which table holds
+// the relation, the reader reads it, and a pair pointing at a value the source element does
+// not have is reported in the printed line.
+//
+// This pins the wiring between the declaration reader, the row reader and the row check at
+// the CLI, which the library-level test cannot see.
+func TestCheckRowsJudgesARelationsOwnRowsFromTheCli(t *testing.T) {
+	const databaseName = "tei_three_element_e2e"
+	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
+	if dsn == "" {
+		t.Skip("real PostgreSQL evidence unavailable: TEI_THREE_ELEMENT_PG_DSN unset")
+	}
+	if os.Getenv("TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED") != databaseName {
+		t.Fatalf("refusing to create the relation tables without the explicit disposable "+
+			"database confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
+	}
+
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	if _, err := db.ExecContext(ctx, "drop table if exists tei_cli_rs_lines"); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "drop table if exists tei_cli_rs_orders"); err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	for _, statement := range []string{
+		`create table tei_cli_rs_orders ("orderId" varchar)`,
+		`create table tei_cli_rs_lines ("orderId" varchar)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_cli_rs_lines")
+		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_cli_rs_orders")
+	})
+	if _, err := db.ExecContext(ctx, `insert into tei_cli_rs_orders values ('o-1')`); err != nil {
+		t.Fatalf("insert source: %v", err)
+	}
+	// o-9 has no source row.
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_cli_rs_lines values ('o-1'), ('o-9')`); err != nil {
+		t.Fatalf("insert relation: %v", err)
+	}
+
+	declarationDir := t.TempDir()
+	for name, text := range map[string]string{
+		"order.tei": `persist sales_core.order {
+    database sales_core
+    semantic sales.order
+    table tei_cli_rs_orders
+
+    column sales.order.order_id -> orderId storage varchar required
+
+    primary-key sales.order.order_id
+}
+`,
+		"lines.tei": `persist sales_core.lines {
+    database sales_core
+    semantic sales.order
+    table tei_cli_rs_lines
+
+    column sales.order.order_id -> orderId storage varchar required
+}
+`,
+		"lines-storage.tei": `relation-storage sales_core.lines {
+    relation sales.order.lines
+
+    component sales.order.order_id -> orderId storage varchar required
+}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(declarationDir, name), []byte(text), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	modelPath := filepath.Join(t.TempDir(), "model.json")
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "sales-core",
+  "name": "Sales core",
+  "dataElements": [{"id": "sales.order", "name": "Order", "attributes": [
+    {"id": "sales.order.order_id", "name": "Order ID", "type": "text"}
+  ], "relations": [
+    {"id": "sales.order.lines", "targetId": "sales.order", "kind": "one-to-many"}
+  ]}]
+}`
+	if err := os.WriteFile(modelPath, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+
+	var out bytes.Buffer
+	code, err := runThreeElementCommand([]string{"check-rows", "-model", modelPath,
+		"-persist", declarationDir, "-rows-dsn", dsn}, &out)
+	if err != nil {
+		t.Fatalf("check-rows: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("check-rows exited %d: %s", code, out.String())
+	}
+	var envelope struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Violated  int      `json:"violated"`
+			Described []string `json:"described"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatalf("invalid JSON: %v (%s)", err, out.String())
+	}
+	if !envelope.OK {
+		t.Fatalf("the check reported not ok: %s", out.String())
+	}
+	if envelope.Result.Violated == 0 {
+		t.Fatalf("the dangling pair read from the relation table was not reported")
+	}
+	// The printed line names the obligation and the value, so a caller sees it without
+	// parsing the payload.
+	named := false
+	for _, line := range envelope.Result.Described {
+		if strings.Contains(line, "declared-relation-storage-resolves") &&
+			strings.Contains(line, "o-9") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("the described lines do not name the relation violation: %v",
+			envelope.Result.Described)
+	}
+}

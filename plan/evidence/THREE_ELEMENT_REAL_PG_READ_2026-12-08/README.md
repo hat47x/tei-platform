@@ -181,7 +181,7 @@ relationStorages: [{dataId: sales.order, relationId: sales.order.lines,
 limit: relation-storage-is-derived-but-a-relations-own-rows-are-not-read
 ```
 
-**格納先は導いたが、関係自身の行は読んでいない**ので、限度の言葉を「導出していない」から「導出したが行を読まない」へ直した。制御実行で確かめた: `relation-storage` のファイルを飛ばすと `TestPersistenceAttachesARelationStorageDeclaration` が「relationStorages = [], want one」で落ちる。
+格納先を導いた当初は関係自身の行を読んでいなかったので、限度の言葉を「導出していない」から「導出したが行を読まない」へ直した（**その後の段で関係自身の行も読むようになった**ので、限度の言葉はさらに「この投影は導出するが、行を読むのは行の出所を渡した check-rows だけ」へ直した）。制御実行で確かめた: `relation-storage` のファイルを飛ばすと `TestPersistenceAttachesARelationStorageDeclaration` が「relationStorages = [], want one」で落ちる。
 
 ## 関係自身の行を実DBから読み、親の無い組を見つけた（同じ使い捨てクラスタ）
 
