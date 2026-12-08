@@ -161,10 +161,11 @@ violated: 1 | satisfied: 4
 -db-limit 5 → {} the-read-is-bounded-so-it-is-a-sample-not-the-whole-table (at most 5 row(s) per element)
 -db-limit 0 → the-columns-hold-what-the-schema-holds-not-what-the-business-means
               columns-the-model-does-not-declare-are-not-read
+              no-limit-was-applied-what-the-table-contains-beyond-the-query-is-not-established
               table public.xtea_bound: every row the table has was read (4)
 ```
 
-`-db-limit 0` は「LIMIT を適用しなかった」という一般論ではなく、**各表の実際の行数と突き合わせて「全行を読んだか」を述べる**（無制限読みの方が強い主張なので、そちらを採った）。
+`-db-limit 0` は **2つを並べて述べる**。一般論として「LIMIT を適用しなかった」（`no-limit-was-applied-…`：その表が問い合わせの外に何を持つかはこの読みでは分からない）を述べ、加えて**各表の実際の行数と突き合わせて「全行を読んだか」**を述べる。前者だけでは「全行を読んだか」が分からず、後者だけでは「上限を掛けていない」ことが読み手に伝わらないため、**両方を載せる**。後者の突き合わせは無制限読みのときにしか成立しない強い主張である。
 
 `-db-limit 0` は `LIMIT 0`（0行）ではなく **LIMIT 句を付けない**。最初この2つを取り違えて 0 行を読み、行判定が空になった——自分で書いた変更を実測して直した。
 
