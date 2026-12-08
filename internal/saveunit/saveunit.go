@@ -83,6 +83,34 @@ type SaveUnit struct {
 	Generation  int
 	Changes     []EntityChange
 	Hooks       HookPlan
+	// OperationID is the operation identity this save carries. A capability that
+	// declares `receipt required` needs one: a caller that retries the same
+	// operation must be recognisable, and a confirmed-result record must say
+	// which operation it confirms.
+	// An empty value means the unit carries no identity; a store that could
+	// record a receipt but is asked for none must not invent one.
+	OperationID string
+}
+
+// SaveReceipt is the confirmed-result record of one committed save unit: the
+// operation identity plus what was applied. It is written after Commit
+// succeeded, so a record that exists means the commit happened.
+type SaveReceipt struct {
+	OperationID string
+	Owner       string
+	Generation  int
+	Application core.CanonicalID
+	Pattern     core.CanonicalID
+	Applied     []AppliedChange
+}
+
+// ReceiptRecorder is the optional capability a store needs in order to honour a
+// declared `receipt required`. The Saver asks for it BEFORE applying the unit, so
+// a store that cannot record a receipt refuses with no effect; a record that
+// fails after Commit is reported as an unknown effect, because the rows are
+// already stored and only the record is missing.
+type ReceiptRecorder interface {
+	RecordReceipt(ctx context.Context, receipt SaveReceipt) error
 }
 
 // HookPlan declares pre/post/validation hooks around a save unit.
@@ -601,6 +629,22 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 		return nil, err
 	}
 
+	// A unit that carries an operation identity needs a recorder. The check sits
+	// before any write: a store that cannot record the confirmed result must
+	// refuse while the refusal still has no effect, not after the rows are stored.
+	var recorder ReceiptRecorder
+	if unit.OperationID != "" {
+		detailed, ok := s.Store.(ReceiptRecorder)
+		if !ok {
+			_ = tx.Rollback(ctx)
+			return nil, &SaveError{
+				Code:    "SAVE_RECEIPT_UNSUPPORTED",
+				Message: "the save carries an operation identity, but the store cannot record a confirmed result; the declared receipt is not dropped silently",
+			}
+		}
+		recorder = detailed
+	}
+
 	// A change that states the detail-set digest it read is compared here, inside
 	// the same transaction that applies the change. A store that cannot read the
 	// digest refuses instead of applying the change unguarded.
@@ -634,6 +678,25 @@ func (s *Saver) attemptSave(ctx context.Context, unit *SaveUnit, plan *PlanResul
 	if err := tx.Commit(ctx); err != nil {
 		_ = tx.Rollback(ctx)
 		return NewSaveResultBuilder().BuildPtr(), &SaveError{Code: "SAVE_TRANSACTION_COMMIT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
+	}
+
+	// The rows are committed at this point. If the confirmed-result record
+	// cannot be written, the effect is unknown rather than absent: a caller must
+	// look the operation up instead of retrying it blind.
+	if recorder != nil {
+		if err := recorder.RecordReceipt(ctx, SaveReceipt{
+			OperationID: unit.OperationID,
+			Owner:       unit.Owner,
+			Generation:  unit.Generation,
+			Application: unit.Application,
+			Pattern:     unit.Pattern,
+			Applied:     applied,
+		}); err != nil {
+			// Report what was applied, so a caller can see the rows are stored
+			// even though the record is missing.
+			return NewSaveResultBuilder().WithApplied(applied).WithCommitted().BuildPtr(),
+				&SaveError{Code: "SAVE_RECEIPT_FAILED", Message: err.Error(), Cause: err, EffectUnknown: true}
+		}
 	}
 
 	after := s.AfterHooks
