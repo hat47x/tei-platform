@@ -53,7 +53,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"external-candidates":          {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                      {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies":    {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-issued-at"},
+	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "period-state", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
 	"trace": {
 		"workspace", "scope", "subject-kind", "subject-id",
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
@@ -63,7 +63,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"settings-sheets": {"workspace"},
 	"messages":        {"workspace"},
 	"source-index":    {"workspace", "subject-kind", "subject-id"},
-	"okf-bundle":      {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts"},
+	"okf-bundle":      {"root", "concept", "workspace", "expected-bundle-revision", "max-file-bytes", "max-bundle-bytes", "max-concepts", "project"},
 	"knowledge-context": {
 		"workspace", "subject-kind", "subject-id", "disclose",
 		"expected-data-design-fingerprint", "expected-disclosure-fingerprint",

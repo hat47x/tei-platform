@@ -94,6 +94,10 @@ type decisionEntry struct {
 	// After are the decisions this one is applied after, in the order the mark
 	// states them, with the input each answer reaches when the mark states one.
 	After []decisionAfterEntry `json:"after,omitempty"`
+	// Codegen says whether this table can be lowered into a Go function, and
+	// why not when it cannot (§80, §81). A reader comparing decisions sees
+	// which ones only answer at run time.
+	Codegen decisionCodegenEntry `json:"codegen"`
 	// Findings  []decisionFindingView
 	Findings []decisionFindingView `json:"findings,omitempty"`
 }
@@ -106,6 +110,14 @@ type decisionAfterEntry struct {
 	// Takes is the input of this decision the earlier answer feeds, when the
 	// mark states one. It is empty when the mark states the order alone.
 	Takes string `json:"takes,omitempty"`
+}
+
+// decisionCodegenEntry says whether a table can become a Go function.
+type decisionCodegenEntry struct {
+	// Lowerable is true when the generator accepts this table.
+	Lowerable bool `json:"lowerable"`
+	// Reason is why not, in the reader's words. It is empty when Lowerable.
+	Reason string `json:"reason,omitempty"`
 }
 
 // decisionInputEntry is one input a decision reads.
@@ -154,6 +166,10 @@ func buildDecisionsReport(loaded workspace.Result, tables []workspace.DecisionTa
 				Takes:    after.Takes,
 			})
 		}
+		// Whether the table can become code is stated beside the rows, so a
+		// reader does not have to run the generator to learn it (§81).
+		verdict := workspace.DecisionCodegenVerdictFor(table)
+		entry.Codegen = decisionCodegenEntry{Lowerable: verdict.Lowerable, Reason: verdict.Reason}
 		for _, input := range table.Inputs {
 			entry.Inputs = append(entry.Inputs, decisionInputEntry{Name: input.Name, Type: string(input.Input.Type)})
 		}
@@ -261,6 +277,11 @@ func writeDecisionsText(out io.Writer, report decisionsReport) {
 			}
 			fmt.Fprintf(out, "\tafter %s\n", after.Operator)
 		}
+		// A table that cannot become code says so where the reader is already
+		// looking, rather than only in the generator's refusal (§81).
+		if !decision.Codegen.Lowerable {
+			fmt.Fprintf(out, "\tgenerated Go: not lowered (%s)\n", decision.Codegen.Reason)
+		}
 		for _, row := range decision.Rows {
 			fmt.Fprintf(out, "\trow %d\t%s\tanswer %s\n", row.Row, strings.Join(row.Conditions, " / "), row.Answer)
 		}
@@ -280,7 +301,7 @@ func runDecisionsCommandLine(args []string, out io.Writer) (int, error) {
 	fs.SetOutput(io.Discard)
 	workspacePath := fs.String("workspace", "", "decisions: the Workspace to read")
 	operatorID := fs.String("operator", "", "decisions: list only this decision")
-	format := fs.String("format", "text", "decisions: text or json")
+	format := fs.String("format", "text", "decisions: text, json, markdown or mermaid")
 	if err := fs.Parse(args); err != nil {
 		return 2, fmt.Errorf("decisions: %w", err)
 	}

@@ -40,6 +40,11 @@ var ErrInvalidDelivery = fmt.Errorf("report delivery is not consistent")
 
 // Delivery records one handover of one issued report.
 type Delivery struct {
+	// ID identifies this delivery within the chain, so an inquiry about one
+	// handover names the handover rather than the first delivery of the
+	// issuance. It is derived from the recipient and the moment.
+	ID string `json:"id"`
+	// Kind is what happened to the issued report.
 	Kind DeliveryKind `json:"kind"`
 	// Report is the business identity of the report that was delivered.
 	Report string `json:"report"`
@@ -76,6 +81,7 @@ func NewDelivery(kind DeliveryKind, issuance Issuance, recipient, attemptedAt, c
 		return Delivery{}, fmt.Errorf("%w: a delivery names the issuance it hands over", ErrInvalidDelivery)
 	}
 	delivery := Delivery{
+		ID:          deliveryID(recipient, attemptedAt),
 		Kind:        kind,
 		Report:      issuance.Report,
 		IssuanceID:  issuance.ID,
@@ -155,4 +161,21 @@ func (c DeliveryChain) Unknown() []Delivery {
 		}
 	}
 	return unknown
+}
+
+// deliveryID derives the identity of one delivery from the recipient and the
+// moment, so the same handover recorded twice keeps one identity.
+func deliveryID(recipient, attemptedAt string) string {
+	return fingerprintOfBytes([]byte(recipient + " at " + attemptedAt))
+}
+
+// Find returns the delivery with this identity, so an inquiry names the
+// handover it asks about rather than the first delivery of the issuance.
+func (c DeliveryChain) Find(id string) (Delivery, bool) {
+	for _, delivery := range c.Deliveries {
+		if delivery.ID == id {
+			return delivery, true
+		}
+	}
+	return Delivery{}, false
 }

@@ -101,6 +101,7 @@ effect-rule stock.movement.records_on_hand {
 
 - `tei operations -workspace examples/stock-ledger -application stock_ledger` → `stock_ledger.create.stock.movement` が `effectRules: ["stock.movement.records_on_hand"]` を持つ。
 - `tei integration-surface -workspace examples/stock-ledger` → `stage: in-transaction`・`viaCapability: stock.stock_item.apply_movement`・`onFailure: reject` を持つ接続として出る。宛先・認証・再試行は `not-derived` のままである（規則は「何が・いつ・どの能力を介して」だけを述べ、宛先を決めない）。
+- `tei data-linkage -workspace examples/stock-ledger` → 別名 `stock` が `stock.movement`・`stock.stock_item` の2つのDataに届き、**選ばれているProviderとそれを選んだenvironment**を返す。`host`・`reachable` は `not-derived` のままである（宣言は格納先とProviderを述べるが、そのinstanceを提供するhostも到達性も述べていない）。
 
 **実PostgreSQLで確かめた書込み**は [`tools/reference-stock-movement-slice`](../../tools/reference-stock-movement-slice/README.md) にある。記録と現在高の更新は同じトランザクションで行われ、片方だけが残ることはない。引出が在庫を超えるときと、在庫にないSKUの入出庫のときは**記録も現在高も残らない**（拒否が全体を取り消す）。
 

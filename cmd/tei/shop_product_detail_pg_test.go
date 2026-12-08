@@ -124,7 +124,7 @@ func TestShopProductDetailReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 				if field.State == "not-fetched" {
 					continue
 				}
-				fields[name] = catalogText(t, field.Value)
+				fields[name] = productDetailText(t, field.Value)
 			}
 			rows = append(rows, fields)
 		}
@@ -187,4 +187,20 @@ func TestShopProductDetailReadsRealPostgresThroughTheProductCLI(t *testing.T) {
 			}
 		}
 	})
+}
+
+// productDetailText renders one value the read carried. The product page now
+// answers whether the product can be ordered (a boolean), beside the numeric
+// and text columns; every fetched value is compared as the text of the value.
+func productDetailText(t *testing.T, value any) string {
+	t.Helper()
+	switch typed := value.(type) {
+	case bool:
+		if typed {
+			return "true"
+		}
+		return "false"
+	default:
+		return catalogText(t, value)
+	}
 }

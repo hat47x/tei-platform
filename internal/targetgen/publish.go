@@ -53,12 +53,22 @@ func (app Application) PublishWithOptions(dir string, opts PublicationOptions) (
 		}
 	}
 
-	caller, err := callerSource(app.Emitted, app.Rules)
+	caller, err := callerSource(app.Emitted, app.Rules, app.Reader)
 	if err != nil {
 		return publish.Outcome{}, err
 	}
-	expected := make(map[string][]byte, len(app.Emitted.Files)+1)
+	expected := make(map[string][]byte, len(app.Emitted.Files)+2)
 	expected["app.go"] = caller
+	if app.Reader != nil {
+		// The reader is a second generated file. It is part of the set a
+		// publish checks, so a caller cannot hand over a generation whose
+		// reader.go was dropped or replaced.
+		readerText, err := readerSource(*app.Reader, app.Rules)
+		if err != nil {
+			return publish.Outcome{}, err
+		}
+		expected["reader.go"] = readerText
+	}
 	for _, file := range app.Emitted.Files {
 		if _, exists := expected[file.Path]; exists {
 			return publish.Outcome{}, fmt.Errorf("generated file path %s is repeated or reserved", file.Path)

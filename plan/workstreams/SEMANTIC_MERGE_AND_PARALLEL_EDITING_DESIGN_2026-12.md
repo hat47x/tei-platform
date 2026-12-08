@@ -119,7 +119,7 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 ### 4.2 レビュー集約を候補案へ書く（2026-12-06 実装）
 
-`review-aggregate` は「レビューたちが何を言ったか」を**集計**する。合意した答え（`unanimous-keep-ours`／`unanimous-keep-theirs`／`unanimous-omit`）は、その識別子のどちらの宣言を取るかを实质的に 말っている。`threeelement.ResolveReviews` はその答えを**候補モデル**へ書く。
+`review-aggregate` は「レビューたちが何を言ったか」を**集計**する。合意した答え（`unanimous-keep-ours`／`unanimous-keep-theirs`／`unanimous-omit`）は、その識別子のどちらの宣言を取るかを実质的に 迸べている。`threeelement.ResolveReviews` はその答えを**候補モデル**へ書く。
 
 | 集約の答え | 結果 | 根拠 |
 | --- | --- | --- |

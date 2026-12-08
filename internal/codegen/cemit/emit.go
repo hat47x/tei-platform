@@ -176,6 +176,20 @@ func canonical(id core.CanonicalID) bool {
 	return err == nil && normalized == id
 }
 
+// isNumericCType reports whether a declared attribute type is one of the
+// numeric roots the C bundle represents. The evaluator carries every number
+// as a rational, and the C decimal is a fixed-point 96-bit at the generation's
+// scale, so std.integer and std.money lower to the same representation as
+// std.decimal: what differs is how a host reads the value, which the caller
+// does with the parser for the declared type.
+func isNumericCType(id core.CanonicalID) bool {
+	switch id {
+	case "std.integer", "std.decimal", "std.money":
+		return true
+	}
+	return false
+}
+
 func snake(id core.CanonicalID) string {
 	// Both '.' and '_' are already the only non-alphanumeric canonical bytes.
 	return strings.ReplaceAll(string(id), ".", "_")
@@ -275,6 +289,16 @@ func Emit(input Input) Output {
 			}
 		case v.Kind == semantic.ValidationOperator && rule.Within != nil:
 			b.Kind = "within"
+		case v.Kind == semantic.ValidationOperator && rule.NonNegative:
+			// A non-negative rule is an operator rule whose selected
+			// implementation is the built-in tei.number.non-negative. It
+			// accepts zero, which the positive kind does not; the decision
+			// is one comparison against the value's sign bit.
+			b.Kind, b.Decision = "non-negative", stem+"_decision"
+			if !canonical(v.Attribute) || v.Relation != "" || rule.Within != nil {
+				report("INVALID_RULE_SHAPE", diag.FixerDesigner, v.ID, "non-negative rule %s requires one canonical attribute and no relation or within binding", v.ID)
+				continue
+			}
 		case v.Kind == semantic.ValidationNotAfter:
 			// A not-after rule compares two dates of one record. The
 			// evaluator decides it from the two date readings and their
@@ -348,9 +372,10 @@ func Emit(input Input) Output {
 					"no-overlap rule %s requires resolved std.date attributes on both sides", v.ID)
 				continue
 			}
-		} else if rule.AttributeType != "std.decimal" ||
-			(b.Kind == "within" && rule.Within.HighAttributeType != "std.decimal") {
-			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID, "rule %s requires resolved std.decimal attributes", v.ID)
+		} else if !isNumericCType(rule.AttributeType) ||
+			(b.Kind == "within" && !isNumericCType(rule.Within.HighAttributeType)) {
+			report("UNSUPPORTED_TYPE", diag.FixerDesigner, v.ID,
+				"rule %s requires a resolved numeric attribute (std.integer, std.decimal or std.money)", v.ID)
 			continue
 		}
 		if b.Kind == "within" {
