@@ -183,3 +183,17 @@ func TestProseFieldsAreKept(t *testing.T) {
 		t.Fatalf("view no longer states the at-most-one rule: %v", view.Optional)
 	}
 }
+
+func TestGraphSelectorFlagDiscovery(t *testing.T) {
+	record := catalogRecord(t, "graph")
+	wantRequired := []string{"diagram", "edit", "figure", "graph-op", "workspace"}
+	wantOptional := []string{
+		"depth", "direction", "height", "intent", "layout", "layout-ops", "max-depth",
+		"max-paths", "nodes", "padding", "placement", "scope", "subject-id", "subject-kind",
+		"to-subject-id", "to-subject-kind", "width",
+	}
+	if !sameStrings(sortedFlagNames(record.RequiredFlags), wantRequired) ||
+		!sameStrings(sortedFlagNames(record.OptionalFlags), wantOptional) {
+		t.Fatalf("graph requiredFlags=%v optionalFlags=%v", record.RequiredFlags, record.OptionalFlags)
+	}
+}
