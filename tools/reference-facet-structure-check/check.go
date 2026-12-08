@@ -36,6 +36,7 @@ var gapForFacet = map[string]string{
 	"timeAxes":  GapTimeAxisFacet,
 	"key":       GapKeyEqualityFacet,
 	"arity":     GapArityFacet,
+	"presence":  GapPresenceFacet,
 }
 
 // Check judges every case.
@@ -171,6 +172,9 @@ func checkDeclaredFacets(e *evaluation, c Case) {
 	if needsArity(c.Structure.Family) && f.Arity == "" && !contains(c.Structure.Unsupported, GapArityFacet) {
 		e.gapWith(GapArityFacet, "the family has relations and no arity is declared")
 	}
+	if needsPresence(c.Structure.Family) && len(f.Presence) == 0 {
+		e.gapWith(GapPresenceFacet, "the family distinguishes missing from null and no presence is declared")
+	}
 	if needsStateSpace(c.Structure.Family) && f.StateSpace == "" {
 		e.gapWith(GapStateMachineFacet, "the family carries state and no state space is declared")
 	}
@@ -181,7 +185,9 @@ func checkDeclaredFacets(e *evaluation, c Case) {
 
 func needsUnit(family string) bool {
 	switch family {
-	case "quantity":
+	// A quantity carries a unit, and a planning task's duration carries the
+	// declared time unit the schedule reads: a bare number is not a duration.
+	case "quantity", "planning":
 		return true
 	}
 	return false
@@ -212,11 +218,21 @@ func needsKey(family string) bool {
 }
 
 func needsArity(family string) bool {
-	return family == "relation" || family == "graph"
+	// A planning family's dependency DAG is a relation structure: its
+	// direction and multiplicity are declared, never inferred from the
+	// hierarchy.
+	return family == "relation" || family == "graph" || family == "planning"
 }
 
 func needsStateSpace(family string) bool {
 	return family == "state"
+}
+
+// needsPresence reports whether the family carries observations whose missing
+// values must be told apart from nulls. A statistics descriptor that declares
+// no presence cannot say what an absent reading meant.
+func needsPresence(family string) bool {
+	return family == "statistics"
 }
 
 func needsPurity(family string) bool {
