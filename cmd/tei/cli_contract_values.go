@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 
+	"tei/internal/graphview"
 	"tei/internal/knowledgecontext"
 	"tei/internal/modelref"
 	"tei/internal/modelref/diagrambridge"
@@ -94,8 +95,22 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 		// The catalog has one value set per flag. The graph source determines
 		// which of the two vocabularies applies to both endpoints.
 		kinds := slices.Concat(graphSubjectKinds, diagrambridge.DiagramSubjectKinds)
-		return map[string][]string{"subject-kind": kinds, "to-subject-kind": kinds},
-			map[string]string{"subject-kind": "string", "to-subject-kind": "string"}
+		return map[string][]string{
+				"subject-kind":    kinds,
+				"to-subject-kind": kinds,
+				// The figure, operation and direction sets are the ones the
+				// command validates against (graphview's closed figure set,
+				// the GraphOperation list, and the walk directions). Advertising
+				// them lets a caller read the accepted spellings before running
+				// anything (#6961 acceptance 6).
+				"figure":    graphview.FigureNames(),
+				"graph-op":  graphOperationNames(),
+				"direction": modelref.WalkDirections,
+			},
+			map[string]string{
+				"subject-kind": "string", "to-subject-kind": "string",
+				"figure": "string", "graph-op": "string", "direction": "string",
+			}
 	}
 	return nil, nil
 }
