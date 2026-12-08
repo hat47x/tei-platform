@@ -219,19 +219,21 @@ tei decisions -workspace <workspace> -operator sales.final_rate -format mermaid
 
 ### 8.6 その読みが当てなかった決定を見る
 
-`tei view` は、読んだ行に当てる決定表だけを当てます。**当てられなかった決定は、黙って消えません。** 次のように告げます。
+`tei view` は、読んだ行に当てる決定表だけを当てます。**順序を述べる決定は、前段と一緒に当てます**（`after ... takes band` と書いてあれば、前段を先に決め、その答えを `band` に入れてから当てます）。
+
+それでも当てられなかった決定は、**黙って消えません。** 次のように告げます。
 
 ```
-decision sales.final_rate not-applied (the input band is fed by the earlier decision
-sales.rate, and this read decides each table on its own; reading the rows cannot supply it)
+decision sales.final_rate not-applied (the rows of sales.order_line do not carry the input band,
+so this decision was not applied to them)
 ```
 
 理由は二種類あり、**次にすることが違います**。
 
 | 理由 | 意味 | 次にすること |
 | --- | --- | --- |
-| `is fed by the earlier decision ...reading the rows cannot supply it` | その入力は**先の決定の答え**。この読みは決定表ごとに独立に当てるので、行をいくら読んでも来ない | 先の決定を別に決める |
 | `do not carry the input` | その入力は**その行に無い**。別の Data を読めば来るかもしれない | その入力を読む Data を読む |
+| `is fed by the earlier decision ... reading the rows cannot supply it` | その入力は**先の決定の答え**なのに、前段と一緒に当てられなかった（行に同じ型の項目が無い等） | 表の `takes` と、行が持つ項目の型を見る |
 
 `-format json` では `decisionNotApplied` に、`-format html` では「当てなかった決定」の節に出ます。**三つの形は同じことを告げます。**
 
