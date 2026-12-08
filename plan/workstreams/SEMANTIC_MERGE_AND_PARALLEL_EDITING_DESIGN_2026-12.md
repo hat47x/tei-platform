@@ -132,9 +132,24 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 **この関数も提案であり、書き込みではない**（`authorityLimits`に書いてある）。Ownerの意味受理は無く、正本への適用は既存Acceptance／Writer資格の領域。
 
-**まだ無いもの**: この候補案を既存Acceptanceの入力へ写す経路（候補の`baseModelRevision`・`Evidence`・`Delta`との対応づけを含む）。**CLIには2026-12-06に公開済み**: `tei three-element review-resolve -merge <merge.json> -ours <ours.json> -theirs <theirs.json> [-review <review.json> ...]`。
+**まだ無いもの**: この候補案を既存Acceptanceの入力へ写す経路（候補の`baseModelRevision`・`Evidence`・`Delta`との対応づけを含む）。**CLIには2026-12-06に公開済み**: `tei three-element review-resolve -merge <merge.json> -ours <ours.json> -theirs <theirs.json> [-review <review.json> ...]`。**写像の設計は §4.6 に記した（2026-12-09）。**
 
-### 4.3 提案の記録台帳（2026-12-06 実装）
+### 4.6 解決済み候補を受理入力へ写すときの問い（2026-12-09 設計記録）
+
+`ResolveReviews` が返す `resolved`（三要素分析モデル）と、受理境界が読む `Candidate`（`baseModelRevision`＋`Evidence`＋`Delta`）は**別の型**であり、直接の代入は成立しない。写しを作る前に決めるべき問いを、決めずに名指す。
+
+| 問い | なぜ自明でないか |
+| --- | --- |
+| `resolved` のどこを見て `Delta` を作るか | モデル全体は差分ではない。受理に必要なのは**識別子ごとの意味差分**で、差分の取り方（誰の宣言と誰の宣言を比べるか）を選ばないと作れない。競合を閉じた識別子と、マージが無競合で適用した識別子で、根拠となる側が違う |
+| `baseModelRevision` に何を書くか | 受理境界はworkspaceのrevisionを要求する（§4.4の版空間）。分析モデルの指紋を書いても受理は通らない。**「どのworkspace版をこの提案の土台と見なすか」の宣言が無いと書けない** |
+| `Evidence` に何を添えるか | レビューの合意は**三側のモデル文書とレビュー文書**に由来する。Evidenceの型は既存の`subjectKind`＋Source位置かArtifactのどちらかであり、レビュー文書を直接運べる形ではない |
+| `Origin` は誰にするか | claimのactor（#7437で結んだ名前）をそのまま写せる。ただしOriginは来歴であって権限ではない |
+
+**この表が決めないこと**（Owner判断として残す）: `Delta` の差分取り方の正本、workspace版と分析モデルの対応宣言、Evidenceへのレビュー文書の載せ方。決まってから初めて、写す関数は独立Expectedつきで書ける。
+
+**今できること**: 台帳の提案は `revisions` を持つので、「どの三文書の上の提案か」は `merge-currentness` で検証できる（§4.3追補）。写しの検証（`Delta` が `resolved` と意味一致するか）は、写す経路ができたときの試験の一部になる。
+
+## 4.7 提案の記録台帳（2026-12-06 実装）
 
 §6-3 の「履歴の保存と列挙」のうち、**マージ提案の記録**を実装した（`tools/sharedacceptance/proposal_record.go`）。決定記録（`.tei/decisions`）と同じ形で、`.tei/proposals` に**内容アドレス・create-only**で保存する。
 
@@ -170,7 +185,7 @@ stale判定の後の**手順**は、新しい関数を要らない。既存の `
 
 ## 5. まだ無いもの（状態）
 
-- **未実装**：変更履歴の**保持期間の決定**と「誰が記録したかの権限」（記録の**保存と列挙**は2026-12-07に実装済み: 提案台帳 `.tei/proposals` と `reference-shared-acceptance proposals`／`record-proposal`。ただしclaimは申告であって検証されない。**2026-12-09: 台帳の寿命について保証する3つの事実——自動失効なし・削除は手作業・内容アドレス——をindexの`retention`として機械可読に述べるようにした。保持期間そのものの決定はOwner判断として残る**）、**誰がレビューできるかの権限の語彙**（Owner判断）、**集約結果や`merged`を正本へ適用する経路**（適用そのものは別Issue）。**2026-12-08: 実Sourceからの`-base`／`-ours`／`-theirs`の自動解決は `tei three-element merge -inputs DIR` として実装**（`base.json`／`ours.json`／`theirs.json` の固定名。片方だけ欠ければ `INPUT_RESOLUTION_FAILED` で拒否。ハードリンク・シンボリックリンクで二側が同一fileになる場合も `os.SameFile` で拒否する。`internal/threeelement/merge_inputs.go`）。`-model`の自動解決は引き続き未実装。
+- **未実装**：変更履歴の**保持期間の決定**と「誰が記録したかの権限」（記録の**保存と列挙**は2026-12-07に実装済み: 提案台帳 `.tei/proposals` と `reference-shared-acceptance proposals`／`record-proposal`。ただしclaimは申告であって検証されない。**2026-12-09: 台帳の寿命について保証する3つの事実——自動失効なし・削除は手作業・内容アドレス——をindexの`retention`として機械可読に述べるようにした。保持期間そのものの決定はOwner判断として残る**）、**誰がレビューできるかの権限の語彙**（Owner判断）、**集約結果や`merged`を正本へ適用する経路**（適用そのものは別Issue。**写しを作る前に決めるべき問いは2026-12-09に§4.6として名指した**）。**2026-12-08: 実Sourceからの`-base`／`-ours`／`-theirs`の自動解決は `tei three-element merge -inputs DIR` として実装**（`base.json`／`ours.json`／`theirs.json` の固定名。片方だけ欠ければ `INPUT_RESOLUTION_FAILED` で拒否。ハードリンク・シンボリックリンクで二側が同一fileになる場合も `os.SameFile` で拒否する。`internal/threeelement/merge_inputs.go`）。`-model`の自動解決は引き続き未実装。
 - **PRレビュー中**：なし。**変更履歴（[#6785](https://github.com/hat47x/tei-platform/pull/6785)）と複数レビューの集約（[#6807](https://github.com/hat47x/tei-platform/pull/6807)）はどちらも unmerged で closed**で、実装は別の PR で main に入った（`history`: `5db01729a2`、`review-aggregate`: `c604b0cc0b`、`claims`: `f13ca9919a`）。main を基準に読むこと。
 - **試験だけ**：マージ規則・履歴・集約・提案の現在資格（いずれも合成モデル文書）。実PostgreSQL・実Source・実Studio・実Windowsは未検証。
 - **動く（main）**：`diff`・`merge`のCLI応答（モデル文書を入力にする経路）、自己記述fixtureへの反映。**2026-12-06 追加: `merge`の応答が依拠した三版（`revisions`）を報告し、`tei three-element merge-currentness` が保存した提案の現在資格（`current`／`stale`と動いた側）を答える。2026-12-07 追加: `review-resolve` が合意したレビューを候補案へ適用し、`reference-shared-acceptance proposals`／`record-proposal` が提案台帳の読み書きをCLIから閉じる（READMEに記載）。**
