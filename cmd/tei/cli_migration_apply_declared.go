@@ -1,0 +1,157 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"tei/internal/database/migration"
+	"tei/internal/environment"
+	"tei/internal/validation"
+	"tei/internal/workspace"
+)
+
+// runDeclaredMigrationApply applies a migration the Workspace declares as
+// Source, instead of a plan file.
+//
+// A declared migration is the form a person maintains, so applying it is the
+// step that makes the declaration the one place a migration's judgment lives.
+// It is a different input from a plan and is guarded differently: a plan is
+// re-rendered against a fresh observation before it runs, while a declaration
+// carries the SQL its author wrote and has no diff to re-render. The shared
+// guards still hold — -confirm must name the database, the provider must be
+// PostgreSQL, and a destructive declaration needs -allow-destructive.
+func runDeclaredMigrationApply(cli migrationApplyArgs, out io.Writer) (int, error) {
+	loaded, err := workspace.Load(cli.workspace)
+	if err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeWorkspaceLoadFailed, err), 2)
+	}
+	if diagnostics := validationErrorsOfWorkspace(loaded); len(diagnostics) != 0 {
+		return emitResult(out, resultFailure("migration-apply", resultCodeValidationFailed,
+			fmt.Errorf("the Workspace does not validate:\n  %s", strings.Join(diagnostics, "\n  "))), 1)
+	}
+	definition, found := declaredMigration(loaded, cli.version)
+	if !found {
+		return emitResult(out, resultFailure("migration-apply", resultCodeInputLoadFailed,
+			fmt.Errorf("the Workspace declares no migration %s", cli.version)), 2)
+	}
+	if strings.TrimSpace(cli.confirm) != string(definition.Database) {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
+			fmt.Errorf("the declared migration names database %s but -confirm names %s; a migration is applied only to the database it was declared for",
+				definition.Database, cli.confirm)), 1)
+	}
+	destructive := declaredIsDestructive(definition)
+	if destructive && !cli.allowDestructive {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationScopeRefused,
+			errors.New("the declared migration drops or narrows something; -allow-destructive is required because the declaration alone does not show whether the current rows survive it")), 1)
+	}
+	result := migrationApplyResult{
+		Planned: migrationApplyPlanIdentity{
+			ID: definition.ID, Database: string(definition.Database), Provider: string(environment.ProviderPostgres),
+		},
+		Statements: declaredStatementsOf(definition),
+		Boundary:   migrationApplyBoundary,
+	}
+	if !cli.apply {
+		return emitResult(out, resultEnvelope("migration-apply", "declared-plan", result), 0)
+	}
+	if strings.TrimSpace(cli.dsn) == "" {
+		return resultInvalidArgument(out, "migration-apply", "-dsn is required with -apply")
+	}
+	conn, err := sql.Open("pgx", cli.dsn)
+	if err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed,
+			fmt.Errorf("connect: %w", err)), 1)
+	}
+	defer conn.Close()
+	if err := conn.PingContext(context.Background()); err != nil {
+		return emitResult(out, resultFailure("migration-apply", resultCodeMigrationApplyFailed,
+			fmt.Errorf("connect: %w", err)), 1)
+	}
+	// The whole declaration lands in one transaction or none of it does. A
+	// declaration whose second statement fails must not leave the first
+	// applied, because the next attempt would then start from a state the
+	// declaration does not describe.
+	failed := false
+	err = migration.ApplyDeclaredSteps(context.Background(), definition,
+		func(ctx context.Context, statements []string) error {
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			for _, statement := range statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					failed = true
+					_ = tx.Rollback()
+					return err
+				}
+			}
+			return tx.Commit()
+		})
+	if err != nil {
+		return emitResult(out, resultFailureMigrationApply(resultCodeMigrationApplyFailed, err, failed, len(result.Statements)), 1)
+	}
+	result.Applied = true
+	return emitResult(out, resultEnvelope("migration-apply", "declared-apply", result), 0)
+}
+
+// validationErrorsOfWorkspace returns the Workspace diagnostics that stop a
+// command, as report lines. A declared migration comes from a Workspace, so
+// the Workspace has to validate before its declaration is applied: a
+// declaration read out of an invalid Workspace is one the product would not
+// stand behind.
+func validationErrorsOfWorkspace(loaded workspace.Result) []string {
+	var out []string
+	for _, diagnostic := range validation.Validate(loaded.World) {
+		if diagnostic.Severity != validation.Error {
+			continue
+		}
+		out = append(out, diagnostic.Code+": "+diagnostic.Message)
+	}
+	return out
+}
+
+// declaredMigration returns the migration with this ID, and whether the
+// Workspace declares it.
+func declaredMigration(loaded workspace.Result, version string) (migration.Definition, bool) {
+	for _, candidate := range loaded.World.Migrations {
+		if candidate.ID == version {
+			return candidate, true
+		}
+	}
+	return migration.Definition{}, false
+}
+
+// declaredIsDestructive reports whether a declared migration drops or narrows
+// something. The SQL text is read, because a declaration has no flag saying so.
+func declaredIsDestructive(definition migration.Definition) bool {
+	for _, step := range definition.Steps {
+		if step.SQL == nil {
+			continue
+		}
+		upper := strings.ToUpper(step.SQL.Source)
+		for _, word := range []string{"DROP ", "TRUNCATE ", "DELETE "} {
+			if strings.Contains(upper, word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// declaredStatementsOf returns the SQL the declaration carries, for a report.
+func declaredStatementsOf(definition migration.Definition) []string {
+	var out []string
+	for _, step := range definition.Steps {
+		if step.SQL != nil && strings.TrimSpace(step.SQL.Source) != "" {
+			out = append(out, step.SQL.Source)
+		}
+	}
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
