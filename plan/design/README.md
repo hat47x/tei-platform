@@ -35,6 +35,7 @@
 | [`APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md`](APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md) | 文書のスコープ・Role・引用・図表・履歴を既存Data／Function／Projection／Pluginへ編み込み、構造・意味・表現・実現・現在資格の合成判定と独立Expected DW-01〜10を定める横断設計（実装前）。 |
 | [`CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md`](CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md) | 業務意味・生成・実Call・Effect・Consumerの受入資格、失効、Owner間の受渡しを整理する横断検収記録。 |
 | [`DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md`](DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md) | 宣言的な構文、共通の意味合成、ノード／Port／Relationの投影と型付き接続を横断する設計。 |
+| [`DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md`](DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md) | 宣言的機構を持つ7パッケージについて、本番経路からの到達性と呼出し元を測り、未接続のもの（`internal/directexecution` 全体、`decision_inference.go` の複製3件）を名指す棚卸し。呼出し元の数え方で誤りやすい点と、`EffectRule.EffectKind` が実行層に読まれないことも記録する。 |
 | [`EDITOR_IDE_LANGUAGE_SERVICE_AND_LEGACY_PROJECT_ADOPTION_2026-12.md`](EDITOR_IDE_LANGUAGE_SERVICE_AND_LEGACY_PROJECT_ADOPTION_2026-12.md) | 既存の開発環境（Eclipse・VS Code 等）へTEIを統合する段階E0〜E3と、Scenario実行の観測をデバッグ相当として読むD0、既存Java/C#プロジェクトへの併存・委譲・生成の導入順を定める設計。E0のみ参照Adapterが動く。 |
 | [`GUI_CUI_PINNED_CONTEXT_WORKBENCH_2026-11.md`](GUI_CUI_PINNED_CONTEXT_WORKBENCH_2026-11.md) | GUI/CUIでの対象固定、Source／Selection／Contextの寿命、非同期応答の失効と引継ぎを扱う設計。 |
 | [`HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md`](HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md) | 人間と生成AIが共通操作・対象固定・差分提案・検証を介してStudioで協業するためのUX設計。 |
