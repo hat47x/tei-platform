@@ -132,6 +132,11 @@ def main():
                 for st in (False, True):
                     for sg in (False, True):
                         page.evaluate("args=>install(read,...args)", [reverse, False, st, sg])
+                        before_stale = page.evaluate('events.length')
+                        page.evaluate('oldCallbacks[1]()')
+                        stale = page.evaluate('n=>events.slice(n)', before_stale)
+                        assert len(stale) == 1 and stale[0]["status"] == "stale", stale
+                        assert "ref" not in stale[0], stale
                         for row, y, target in [('row-a', 65, 'E-1'), ('row-b', 150, 'E-2')]:
                             before = page.evaluate('events.length')
                             page.locator(f'[data-row-id="{row}"]').click()
