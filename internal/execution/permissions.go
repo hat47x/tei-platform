@@ -5,6 +5,7 @@ import (
 
 	"tei/internal/access"
 	"tei/internal/core"
+	"tei/internal/ir"
 	"tei/internal/permission"
 	"tei/internal/plugin"
 )
@@ -60,4 +61,29 @@ func RequirementsFromCatalog(cat plugin.Catalog) func(core.CanonicalID) []permis
 	return func(capabilityID core.CanonicalID) []permission.Spec {
 		return declared[capabilityID]
 	}
+}
+
+// RequirementsFromWorld returns the permissions a capability declares in the
+// loaded World's plugins. It is RequirementsFromCatalog over the World, so a
+// caller that already loaded the Workspace does not rebuild a catalog.
+func RequirementsFromWorld(world ir.World) func(core.CanonicalID) []permission.Spec {
+	return RequirementsFromCatalog(plugin.Catalog{Plugins: world.Plugins, Bundles: world.Bundles})
+}
+
+// GrantsFromEnvironment returns the permissions one environment declares. It
+// is the grant side of the unattended run: the environment is the declaration
+// a host approved, and the run carries no credential of its own. An
+// environment that names no grant grants nothing, which is the fail-closed
+// direction.
+func GrantsFromEnvironment(world ir.World, environmentID core.CanonicalID) []permission.Spec {
+	var granted []permission.Spec
+	for _, env := range world.Environments {
+		if env.ID != environmentID {
+			continue
+		}
+		for _, grant := range env.PermissionGrants {
+			granted = append(granted, grant.Permission)
+		}
+	}
+	return granted
 }
