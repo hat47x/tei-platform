@@ -12,6 +12,9 @@ type bodyLink struct {
 	Target string `json:"target"`
 	// Line is the 1-based line inside the document.
 	Line int `json:"line"`
+	// ref is the Reader's resolution against the whole bundle file set, set once
+	// every file is known; the projection reuses it instead of resolving again.
+	ref ResolvedRef
 }
 
 // bodyFootnote is one Markdown footnote reference and its matching definition.

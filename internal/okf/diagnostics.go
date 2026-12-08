@@ -60,7 +60,10 @@ const (
 
 // F1 observation codes. None of these changes the F0 verdict.
 const (
-	CodeLinkUnresolved              = "LINK_UNRESOLVED"
+	CodeLinkUnresolved = "LINK_UNRESOLVED"
+	// CodeTypeBlank: `type` is a non-empty string of whitespace only. Section 11(2)
+	// asks only for a non-empty string, so this is TEI's warning, not an F0 error.
+	CodeTypeBlank                   = "TYPE_BLANK"
 	CodeIndexMissing                = "INDEX_MISSING"
 	CodeConceptNotIndexed           = "CONCEPT_NOT_INDEXED"
 	CodeIndexEntryTargetMissing     = "INDEX_ENTRY_TARGET_MISSING"
