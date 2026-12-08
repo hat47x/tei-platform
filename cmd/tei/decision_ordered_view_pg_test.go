@@ -142,6 +142,41 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 			t.Fatalf("the ordered decision was reported as not applied: %s", notApplied.Reason)
 		}
 	}
+
+	// A SQL NULL quantity is a different reason from an uncovered one, and both
+	// decisions state their own: the earlier decision reads the value and says it
+	// has none, while the later decision says the fed input was not read (§90.4).
+	// The two are told apart by the words, not by the reader guessing.
+	if _, err := db.Exec("update public.order_lines set quantity = null where order_line_id = 3"); err != nil {
+		t.Fatalf("cannot set quantity to null on line 3: %v", err)
+	}
+	nullReport := readOrderLinesWithDecisions(t, binary, workspaceRoot, "1001")
+	earlier := nullReport.Result.DecisionPerRow["3"]["sales.quantity_band"]
+	if earlier.Outcome != "undecided" {
+		t.Fatalf("line 3 earlier decision: outcome = %q, want undecided for a null quantity", earlier.Outcome)
+	}
+	var namesQuantity bool
+	for _, missing := range earlier.Missing {
+		if missing == "quantity" {
+			namesQuantity = true
+		}
+	}
+	if !namesQuantity {
+		t.Fatalf("line 3 earlier decision: missing = %v, want it to name quantity", earlier.Missing)
+	}
+	nullLater := nullReport.Result.DecisionPerRow["3"]["sales.final_rate"]
+	if nullLater.Outcome != "undecided" {
+		t.Fatalf("line 3 later decision: outcome = %q, want undecided", nullLater.Outcome)
+	}
+	var namesBandWhenNull bool
+	for _, unread := range nullLater.Unread {
+		if unread == "band" {
+			namesBandWhenNull = true
+		}
+	}
+	if !namesBandWhenNull {
+		t.Fatalf("line 3 later decision: unread = %v, want it to name band", nullLater.Unread)
+	}
 }
 
 // writeOrderedDecisionSources adds the two decisions to the copied Workspace:
