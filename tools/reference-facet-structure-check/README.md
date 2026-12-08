@@ -31,7 +31,7 @@ go run ./tools/reference-facet-structure-check/cmd/tei-facet-structure-check \
 
 `unit-facet-absent`、`scale-facet-absent`、`namespace-facet-absent`、`crs-facet-absent`、`dimension-facet-absent`、`time-axis-facet-absent`、`key-equality-facet-absent`、`occurrence-facet-absent`、`completeness-facet-absent`、`edge-identity-facet-absent`、`recursion-facet-absent`、`effect-facet-absent`、`state-machine-facet-absent`、`arity-facet-absent`、`positional-composition-absent`、`presence-facet-absent`。
 
-## fixture（13件＋負例5件＝18ケース）
+## fixture（DSF 12件＋負例 MCT 6件＝18ケース）
 
 `plan/fixtures/facet-structure/`の`cases.json`が入力、`expected.json`が**手書きの独立Expected**です。Expectedは本ツールの出力から写していません。根拠は#4350のDSF-01〜10表と#2495／#2544の本文です。DSF-11／12とMCT-05／06は、分野横断計画（#4660）の計画構造実証（TA-02）と統計の観測をカタログへ還元したもので、`planning`族は期間の時間単位と依存DAGのarityを、`statistics`族は欠測とnullの区別を**checker自身が要求**します。
 
