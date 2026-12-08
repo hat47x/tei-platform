@@ -913,7 +913,7 @@ $ tei decide -workspace . -operator sales.rate -values "member_class=standard,pu
 sales.rate	row 1	answer 0
 ```
 
-- `-format json` で同じ結果を機械可読に返す（`tei.cli.decide/v0`）。
+- `-format json` で同じ結果を機械可読に返す。応答は封筒（`schemaVersion`は`tei.cli.decide/v1`、`ok`、`result`）で、判定の報告は`result`の中にある（2026-12-09、#6961の順序6）。失敗は同じ封筒の`error`（`code`・`message`）で返し、`-format json`を要求した呼出しだけが標準出力へ1件書いて標準エラーを空にする。要求しなければ従来どおり標準エラーへ自由文を書く。判定の答え（`matched`・`no-match`・`conflict`・`undecided`）は成功応答であり、失敗ではない。text形式のバイトは変えない。
 - 値の書き方は表のセルと同じ（数値は十進、文字は引用符の有無どちらでも同じ値、真偽は `true`／`false`）。`null` は値がないことを表す。
 - 表にない入力名は拒否し、読む入力名を列挙する。表がない決定も拒否し、Workspaceが持つ決定を列挙する。
 - 読み取り専用で、Sourceを変更しない（試験で byte 一致を固定）。
@@ -1034,7 +1034,7 @@ sales.rate	unique	semantic/sales/decisions.tei.md
 
 - **決定・入力・行・答え**を、表が述べたとおりに出す。行番号は業務の読者が数える1始まり。
 - 解析が見つけた finding（`overlap`／`gap`／`unproved`）と、その**反例の記録**も並べる。表を開かなくても、なぜ指摘されたかが読める。
-- `-operator` で一つに絞れる。`-format json` で同じ内容を機械可読に返す（`tei.cli.decisions/v0`）。
+- `-operator` で一つに絞れる。`-format json` で同じ内容を機械可読に返す。応答は封筒（`schemaVersion`は`tei.cli.decisions/v1`、`ok`、`result`）で、一覧は`result`の中にある（2026-12-09、#6961の順序6）。失敗は同じ封筒の`error`（`code`・`message`）で、`-format json`を要求した呼出しだけが標準出力へ1件返す。markdown・mermaidのページと図は従来のバイトのままである。
 - 読み取り専用。表の一覧を出すだけで、決定を受理したことにはならない。
 
 ### 54.2 固定した独立Expected
