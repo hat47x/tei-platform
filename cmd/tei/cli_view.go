@@ -168,6 +168,8 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 	fs.Var(&allowedCapabilities, "allow-capability", "capability allowed by the reference authorizer; repeatable")
 	var inputPairs inputFlag
 	fs.Var(&inputPairs, "input", "command input as name=value; repeatable")
+	rowInputs := fs.String("rows", "", "detail rows as a JSON array of objects; each object is one row keyed by attribute local name, plus \"_kind\" (create, update or delete)")
+	detailDigest := fs.String("detail-digest", "", "the detail-set digest the caller read; required when the operation declares detailGuard digest")
 	format := fs.String("format", "text", "text, json, html, print, xlsx or pdf")
 	// The inquiry is a print-out, not a render: it reads the delivery records a
 	// caller keeps and answers what is known. It needs no -workspace and no
@@ -428,11 +430,22 @@ func runViewCommand(args []string, out io.Writer) (int, error) {
 			}
 			recorder := &command.MemoryRecorder{}
 			invoker.Recorder = recorder
+			rows, err := parseRowInputs(*rowInputs)
+			if err != nil {
+				return fail("INVALID_ARGUMENT", err.Error(), 2)
+			}
+			if *detailDigest != "" && len(rows) == 0 {
+				// A digest states an expectation about a set the caller is not
+				// changing; that is a caller mistake, not a silent no-op.
+				return fail("INVALID_ARGUMENT", "view requires -rows with -detail-digest", 2)
+			}
 			request := command.Request{
-				Application: core.CanonicalID(*applicationID),
-				Pattern:     core.CanonicalID(*patternID),
-				Capability:  core.CanonicalID(*commandID),
-				Inputs:      values,
+				Application:  core.CanonicalID(*applicationID),
+				Pattern:      core.CanonicalID(*patternID),
+				Capability:   core.CanonicalID(*commandID),
+				Inputs:       values,
+				Rows:         rows,
+				DetailDigest: *detailDigest,
 			}
 			var result command.Result
 			if *lifecycleState != "" {
@@ -1283,6 +1296,34 @@ func (f *inputFlag) String() string { return strings.Join(*f, ",") }
 func (f *inputFlag) Set(value string) error {
 	*f = append(*f, value)
 	return nil
+}
+
+// parseRowInputs reads -rows: a JSON array of objects, each one detail row.
+// Every value must be a string, because the save path's row contract is strings
+// (the store converts to the declared storage type). The reserved key "_kind"
+// names the row's operation; the save path refuses a row without it, so this
+// parser does not invent one.
+func parseRowInputs(raw string) ([]map[string]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		return nil, newArgumentError("view -rows must be a JSON array of objects: " + err.Error())
+	}
+	rows := make([]map[string]string, 0, len(decoded))
+	for i, row := range decoded {
+		converted := make(map[string]string, len(row))
+		for name, value := range row {
+			text, ok := value.(string)
+			if !ok {
+				return nil, newArgumentError(fmt.Sprintf("view -rows: row %d field %q must be a string", i+1, name))
+			}
+			converted[name] = text
+		}
+		rows = append(rows, converted)
+	}
+	return rows, nil
 }
 
 func parseInputPairs(pairs inputFlag) (map[string]string, error) {
