@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"io"
 	"strconv"
 	"strings"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"tei/internal/threeelement"
+	"tei/internal/threeelementpg"
 )
 
 // runThreeElementCheckRows closes the #4134 loop: it judges a row set against the
@@ -30,6 +35,12 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 	modelPath := fs.String("model", "", "path to three-element model JSON")
 	rows := fs.String("rows", "3", "how many candidate rows per Data element to generate and check")
 	rowsFile := fs.String("rows-file", "", "path to a row set JSON to check instead of generating one")
+	rowsDSN := fs.String("rows-dsn", "",
+		"read rows from this PostgreSQL DSN using the mapping the model declares")
+	persist := fs.String("persist", "",
+		"path to a TEI .tei file or directory holding persist declarations to take the mapping from")
+	dbLimit := fs.String("db-limit", "100",
+		"most rows read per mapped element from the database (0 = no limit)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printHelp(out, fs, "three-element check-rows")
@@ -43,17 +54,60 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 	}
 	// Supplying both is ambiguous, so it is refused rather than silently preferring
 	// one: a caller who passes both does not know which was checked.
-	if strings.TrimSpace(*rowsFile) != "" && *rows != "3" {
+	rowSources := 0
+	if strings.TrimSpace(*rowsFile) != "" {
+		rowSources++
+	}
+	if strings.TrimSpace(*rowsDSN) != "" {
+		rowSources++
+	}
+	if *rows != "3" {
+		rowSources++
+	}
+	if rowSources > 1 {
 		return failThreeElement(resultCodeInvalidArgument,
-			"three-element check-rows accepts -rows or -rows-file, not both", 2, out)
+			"three-element check-rows accepts one of -rows, -rows-file or -rows-dsn, not more", 2, out)
 	}
 	model, err := loadThreeElementModel(*modelPath)
 	if err != nil {
 		return failThreeElement(threeElementCodeModelLoadFailed, err.Error(), 2, out)
 	}
+	if strings.TrimSpace(*persist) != "" {
+		resolved, _, resolveErr := resolveModelWithDeclaration(model, strings.TrimSpace(*persist))
+		if resolveErr != nil {
+			return failThreeElement(threeElementCodePersistDeclarationFailed, resolveErr.Error(), 2, out)
+		}
+		model = resolved
+	}
 
 	var dataset threeelement.GeneratedDataset
-	if strings.TrimSpace(*rowsFile) != "" {
+	if strings.TrimSpace(*rowsDSN) != "" {
+		// The mapping is checked before the database is opened. A model that declares no
+		// table states nothing about where its rows live, so connecting would be pointless
+		// and deriving a table name from the identity would invent a declaration the model
+		// never made. This refusal happens without a connection, which the test proves by
+		// passing a DSN that cannot be reached.
+		if !threeelement.DerivePersistenceMapping(model).Mapped {
+			return failThreeElement(threeElementCodePersistenceUnmapped,
+				"the model declares no persistence mapping: no Data element has a table, so "+
+					"there is nothing to read and no name is derived from an identity", 2, out)
+		}
+		db, openErr := sql.Open("pgx", *rowsDSN)
+		if openErr != nil {
+			return failThreeElement(threeElementCodeRowsLoadFailed, openErr.Error(), 2, out)
+		}
+		defer func() { _ = db.Close() }()
+		limit, convErr := strconv.Atoi(strings.TrimSpace(*dbLimit))
+		if convErr != nil {
+			return failThreeElement(resultCodeInvalidArgument,
+				"three-element check-rows -db-limit must be an integer", 2, out)
+		}
+		dataset, _, err = threeelementpg.ReadRows(context.Background(), db, model,
+			threeelementpg.ReadOptions{RowsPerElement: limit})
+		if err != nil {
+			return failThreeElement(threeElementCodeRowsLoadFailed, err.Error(), 2, out)
+		}
+	} else if strings.TrimSpace(*rowsFile) != "" {
 		dataset, err = threeelement.DecodeRowSetFile(*rowsFile, model)
 		if err != nil {
 			return failThreeElement(threeElementCodeRowsLoadFailed, err.Error(), 2, out)
@@ -109,10 +163,16 @@ func runThreeElementCheckRows(args []string, out io.Writer) (int, error) {
 			// RowSetSource says who produced the set, so a reader learns the
 			// provenance from the answer rather than from the invocation.
 			RowSetSource string `json:"rowSetSource"`
+			// RowSetNotCovered is what the SOURCE of the rows does not establish, as the
+			// loader stated it. A database read states the bound it applied here, so a
+			// caller who passed -db-limit sees what the read actually did rather than
+			// having to remember what they asked for.
+			RowSetNotCovered []string `json:"rowSetNotCovered"`
 		}{
-			RowCheckReport: report,
-			Described:      described,
-			RowSetSource:   threeelement.DescribeRowSetSource(dataset),
+			RowCheckReport:   report,
+			Described:        described,
+			RowSetSource:     threeelement.DescribeRowSetSource(dataset),
+			RowSetNotCovered: dataset.NotCovered,
 		},
 	}, 0)
 }
