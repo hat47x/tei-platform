@@ -185,6 +185,36 @@ func ApplyOrderedDecisionToRecords(
 	return out, nil
 }
 
+// DecisionScopedRecord carries a row's independent operator-local inputs.
+type DecisionScopedRecord map[core.CanonicalID]DecisionRecord
+
+// ApplyOrderedDecisionToScopedRecords adapts a scoped caller to the existing
+// shared evaluator without flattening the input names.
+func ApplyOrderedDecisionToScopedRecords(
+	loaded Result,
+	operator core.CanonicalID,
+	records []DecisionScopedRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedBatch, error) {
+	shared := make([]decisiontable.DecisionScopedRecord, 0, len(records))
+	for _, record := range records {
+		scoped := decisiontable.DecisionScopedRecord{}
+		for id, local := range record {
+			scoped[id] = sharedRecord(local)
+		}
+		shared = append(shared, scoped)
+	}
+	batch, err := decisiontable.ApplyOrderedDecisionToScopedRecords(orderedTables(loaded), operator, shared, bindings)
+	if err != nil {
+		return DecisionOrderedBatch{}, err
+	}
+	out := DecisionOrderedBatch{Decision: batch.Decision, Records: make([]DecisionOrderedBatchRecord, 0, len(batch.Records))}
+	for _, record := range batch.Records {
+		out.Records = append(out.Records, DecisionOrderedBatchRecord{Index: record.Index, Ordered: workspaceOrdered(record.Ordered)})
+	}
+	return out, nil
+}
+
 // Counts counts the outcomes of the later decision, one per record.
 func (b DecisionOrderedBatch) Counts() DecisionBatchCounts {
 	var counts DecisionBatchCounts
