@@ -596,3 +596,95 @@ func TestCheckRowsRefusesTwoRowSources(t *testing.T) {
 		t.Fatalf("the message does not say only one source is accepted: %q", envelope.Error.Message)
 	}
 }
+
+// The mapping can come from TEI's own `persist` declaration instead of from the model file.
+// Two behaviours pin that:
+//
+//   - a model that declares nothing, with no declaration, is refused as unmapped;
+//   - the same model WITH a declaration naming a table is not refused — the read is
+//     attempted, which proves the declaration supplied the mapping.
+//
+// The second case uses an unreachable DSN, so "attempted" is observable as a read failure
+// rather than as a silent success.
+func TestCheckRowsTakesTheMappingFromADeclaration(t *testing.T) {
+	dir := t.TempDir()
+	modelPath := dir + "/model.json"
+	// The model states no table and no column: everything about where the rows live comes
+	// from the declaration.
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "sales.order", "name": "Order", "attributes": [
+      {"id": "sales.order.order_id", "name": "Order ID", "type": "text"}
+    ]}
+  ]
+}`
+	if err := os.WriteFile(modelPath, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	unreachable := "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"
+
+	// No declaration: the model itself states nothing, so the read is refused.
+	envelope, code := runCheckRows(t, "-model", modelPath, "-rows-dsn", unreachable)
+	if code != 2 {
+		t.Fatalf("without a declaration: exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "PERSISTENCE_UNMAPPED" {
+		t.Fatalf("without a declaration: error = %+v, want PERSISTENCE_UNMAPPED", envelope.Error)
+	}
+
+	// With the declaration: the table comes from it, so the read is attempted.
+	declarationPath := dir + "/order.tei"
+	declaration := `persist sales_core.order {
+    database sales_core
+    semantic sales.order
+    table public.xtea_orders
+
+    column sales.order.order_id -> order_id storage varchar required
+
+    primary-key sales.order.order_id
+}
+`
+	if err := os.WriteFile(declarationPath, []byte(declaration), 0o600); err != nil {
+		t.Fatalf("write declaration: %v", err)
+	}
+	envelope, code = runCheckRows(t, "-model", modelPath,
+		"-persist-file", declarationPath, "-rows-dsn", unreachable)
+	if code != 2 {
+		t.Fatalf("with a declaration: exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "ROWS_LOAD_FAILED" {
+		t.Fatalf("with a declaration: error = %+v, want ROWS_LOAD_FAILED "+
+			"(the declaration's table was used)", envelope.Error)
+	}
+}
+
+// A declaration that does not parse is refused with its own code here too, so every
+// subcommand taking one reports the same fault the same way.
+func TestCheckRowsRefusesADeclarationThatDoesNotParse(t *testing.T) {
+	dir := t.TempDir()
+	modelPath := dir + "/model.json"
+	if err := os.WriteFile(modelPath, []byte(`{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [{"id": "sales.order", "name": "Order"}]
+}`), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	badPath := dir + "/bad.tei"
+	if err := os.WriteFile(badPath, []byte("persist {"), 0o600); err != nil {
+		t.Fatalf("write declaration: %v", err)
+	}
+	envelope, code := runCheckRows(t, "-model", modelPath, "-persist-file", badPath)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "PERSIST_DECLARATION_FAILED" {
+		t.Fatalf("error = %+v, want PERSIST_DECLARATION_FAILED", envelope.Error)
+	}
+}
