@@ -19,12 +19,19 @@ import (
 // a diff of two views means a change in the graph, not in map iteration order.
 
 // Bounds is the drawing area a layout places into. Width and Height must be
-// positive; Padding must be non-negative and leave a usable interior.
+// positive, finite and no larger than maxRoundableCanvas; Padding must be
+// non-negative, finite and leave a usable interior.
 type Bounds struct {
 	Width   float64 `json:"width"`
 	Height  float64 `json:"height"`
 	Padding float64 `json:"padding"`
 }
+
+// maxRoundableCanvas is the largest canvas whose coordinates the drawing
+// precision can still round to three decimals: multiplying a larger value by
+// 1000 would overflow the 53-bit mantissa, and the rounding error would grow
+// past the 0.0005 the drawn-point contract promises.
+const maxRoundableCanvas = (1 << 53) / 1000
 
 // Point is one node's position. It is the only coordinate shape the layouts
 // produce, so a renderer does not need a per-figure coordinate type.
@@ -149,6 +156,14 @@ func Lay(request LayoutRequest) (Placement, error) {
 	// points that no renderer can draw.
 	if !isFinite(request.Bounds.Width) || !isFinite(request.Bounds.Height) || !isFinite(request.Bounds.Padding) {
 		return Placement{}, fmt.Errorf("graphview: bounds must be finite numbers")
+	}
+	// Beyond this size the three-decimal rounding is no longer representable
+	// in binary64: multiplying by 1000 overflows the 53-bit mantissa, so the
+	// rounding error grows past the 0.0005 the drawn-point contract promises.
+	// A canvas that large cannot honour the rounding contract at all and is
+	// refused rather than drawn loosely.
+	if request.Bounds.Width > maxRoundableCanvas || request.Bounds.Height > maxRoundableCanvas {
+		return Placement{}, fmt.Errorf("graphview: bounds are larger than the drawing precision can round to three decimals")
 	}
 	if request.Bounds.Width <= 0 || request.Bounds.Height <= 0 || request.Bounds.Padding < 0 {
 		return Placement{}, fmt.Errorf("graphview: bounds require positive width and height and a non-negative padding")
@@ -584,18 +599,18 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 			return nil, nil, nil, fmt.Errorf("graphview: the fitted coordinates are not representable at drawing precision")
 		}
 		// The three-decimal rounding can move an edge-of-extent point by at
-		// most half a thousandth past the interior; pulling it back stays
-		// within the documented quantization budget (0.0005 per axis) and
-		// keeps every drawn point inside the bounds.
-		if x < minX {
-			x = minX
-		} else if x > minX+width {
-			x = minX + width
+		// most half a thousandth past the interior; pulling it back into the
+		// canvas stays within the documented quantization budget (0.0005 per
+		// axis) and keeps every drawn point inside the canvas bounds.
+		if x < 0 {
+			x = 0
+		} else if x > request.Bounds.Width {
+			x = request.Bounds.Width
 		}
-		if y < minY {
-			y = minY
-		} else if y > minY+height {
-			y = minY + height
+		if y < 0 {
+			y = 0
+		} else if y > request.Bounds.Height {
+			y = request.Bounds.Height
 		}
 		points = append(points, Point{ID: entry.id, X: x, Y: y})
 	}

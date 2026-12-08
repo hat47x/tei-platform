@@ -450,10 +450,9 @@ func TestGeoLayoutRefusesATransformItCannotRepresent(t *testing.T) {
 }
 
 // The review's rounding counterexamples: a fractional width whose scale
-// multiplies the span back past the interior, and an integer width so large
-// that the product rounds past it. Both would place an endpoint outside the
-// bounds; the fit steps the scale down until the extent fits, so both ends
-// stay inside without clamping the declared geography away.
+// multiplies the span back past the interior, and a width so large that the
+// product rounds past it. Both would place an endpoint outside the bounds; the
+// fit steps the scale down until the extent fits, so both ends stay inside.
 func TestGeoLayoutKeepsTheFittedExtentInsideTheBounds(t *testing.T) {
 	projection := mapProjection(t)
 	for _, tc := range []struct {
@@ -462,7 +461,7 @@ func TestGeoLayoutKeepsTheFittedExtentInsideTheBounds(t *testing.T) {
 		height float64
 	}{
 		{name: "fractional width", width: 100.0006, height: 100},
-		{name: "huge width", width: 1e13, height: 100},
+		{name: "wide width", width: 1e12, height: 100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			placement, err := graphview.Lay(graphview.LayoutRequest{
@@ -495,27 +494,35 @@ func TestGeoLayoutKeepsTheFittedExtentInsideTheBounds(t *testing.T) {
 	}
 }
 
-// A canvas whose drawing precision overflows is refused, not drawn: the fit
-// survives in declared units, but the drawn point would round past any
-// representable coordinate and no JSON document could carry it.
-func TestGeoLayoutRefusesADrawnPointThePrecisionCannotHold(t *testing.T) {
+// A canvas the drawing precision cannot round to three decimals is refused at
+// the door: past this size the rounding error grows past the 0.0005 the
+// drawn-point contract promises, and a placement drawn loosely would make the
+// recorded transform lie.
+func TestLayRefusesACanvasTheDrawingPrecisionCannotRound(t *testing.T) {
 	projection := mapProjection(t)
-	placement, err := graphview.Lay(graphview.LayoutRequest{
-		Projection: projection,
-		Layout:     "geo",
-		Bounds:     graphview.Bounds{Width: 1e306, Height: 100, Padding: 0},
-		Positions: []graphview.DeclaredPosition{
-			{Key: viewKey("a"), X: 0, Y: 0},
-			{Key: viewKey("b"), X: 1, Y: 0},
-			{Key: viewKey("c"), X: 1, Y: 0},
-		},
-		CRS:       "EPSG:4326",
-		AxisOrder: "lon-lat",
-	})
-	if err == nil || !strings.Contains(err.Error(), "not representable at drawing precision") {
-		t.Fatalf("an overflowing draw = %v, want a refusal", err)
+	request := geoRequest(projection, declaredPositions())
+	request.Bounds = graphview.Bounds{Width: 1e13, Height: 100, Padding: 0}
+	if _, err := graphview.Lay(request); err == nil || !strings.Contains(err.Error(), "round to three decimals") {
+		t.Fatalf("a canvas past the rounding precision = %v, want a refusal", err)
 	}
-	_ = placement
+	// The review's middle-point counterexample (a canvas of
+	// 10000000000001) is the same refusal: at that size the three-decimal
+	// rounding is not representable, so the honest answer is to refuse the
+	// canvas instead of drawing points whose reverse map lies.
+	request.Bounds = graphview.Bounds{Width: 10000000000001, Height: 100, Padding: 0}
+	if _, err := graphview.Lay(request); err == nil || !strings.Contains(err.Error(), "round to three decimals") {
+		t.Fatalf("a 10000000000001-wide canvas = %v, want a refusal", err)
+	}
+	// The same canvas is refused for every layout, not only geo: the rounding
+	// contract belongs to the drawing, not to one layout.
+	networkRequest := graphview.LayoutRequest{
+		Projection: projection,
+		Layout:     "grid",
+		Bounds:     graphview.Bounds{Width: 1e13, Height: 100, Padding: 0},
+	}
+	if _, err := graphview.Lay(networkRequest); err == nil || !strings.Contains(err.Error(), "round to three decimals") {
+		t.Fatalf("a grid layout on the same canvas = %v, want a refusal", err)
+	}
 }
 
 // A canvas of undefined size is refused before anything is placed: a NaN bound
