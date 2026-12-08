@@ -225,7 +225,7 @@ func Project(bundle *Bundle) Projection {
 		return a.Path < b.Path
 	})
 
-	seenIDs := map[string]int{}
+	seenIDs := map[string]bool{}
 	notProjected := 0
 	conceptBack := map[string]string{}
 	for _, index := range order {
@@ -249,16 +249,22 @@ func Project(bundle *Bundle) Projection {
 			}
 			return own[i].ProposedID < own[j].ProposedID
 		})
+		written := map[string]bool{}
+		for _, candidate := range own {
+			written[candidate.ProposedID] = true
+		}
 		for _, candidate := range own {
 			if len(projection.Candidates) >= MaxProjectedCandidates {
 				notProjected++
 				continue
 			}
+			// A suffix must not take an ID another candidate wrote (same, same,
+			// same~2) nor one already assigned, so the written same~2 keeps its ID.
 			base := candidate.ProposedID
-			seenIDs[base]++
-			if n := seenIDs[base]; n > 1 {
+			for n := 2; seenIDs[candidate.ProposedID] || (candidate.ProposedID != base && written[candidate.ProposedID]); n++ {
 				candidate.ProposedID = base + "~" + itoa(n)
 			}
+			seenIDs[candidate.ProposedID] = true
 			projection.Candidates = append(projection.Candidates, candidate)
 		}
 		projection.Losses = append(projection.Losses, conceptLosses(concept, len(relations))...)
@@ -370,17 +376,16 @@ func computationCandidate(concept *Concept) Candidate {
 	}
 }
 
-// relationCandidates proposes one relation per body link that resolves to another
-// concept of this bundle. A link that resolves to nothing, to a URL, to a non-concept
-// file, or ambiguously is not proposed; conceptLosses counts it.
+// relationCandidates proposes one relation per body link that the Reader resolved,
+// against the whole bundle file set, to exactly one file that is a concept read
+// here. A link that resolves to nothing, to a URL, to a non-concept file, to a
+// concept outside a partial read, or ambiguously is not proposed; conceptLosses
+// counts it.
 func relationCandidates(concept *Concept, byPath map[string]*Concept) []Candidate {
 	var out []Candidate
 	for _, link := range concept.Links {
-		ref := resolveTarget(concept.Path, link.Target, "body-link", link.Line, func(candidate string) bool {
-			_, ok := byPath[candidate]
-			return ok
-		})
-		if (ref.Resolution != ResolutionDocumentRelative && ref.Resolution != ResolutionBundleRoot) || len(ref.Resolved) == 0 {
+		ref := link.ref
+		if (ref.Resolution != ResolutionDocumentRelative && ref.Resolution != ResolutionBundleRoot) || len(ref.Resolved) != 1 {
 			continue
 		}
 		target := byPath[ref.Resolved[0]]
