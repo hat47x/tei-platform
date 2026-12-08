@@ -53,7 +53,7 @@ var selectedReadOnlyFlagAllowlist = map[string][]string{
 	"external-candidates":          {"evidence-path", "tool-version", "observation-id", "relation-id", "expected-evidence-id", "expected-received-digest", "expected-source-revision"},
 	"inspect":                      {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
 	"inspect-rule-dependencies":    {"workspace", "subject-kind", "subject-id", "expected-fingerprint"},
-	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
+	"view":                         {"workspace", "application", "pattern", "package", "format", "command", "input", "execute", "reference-store", "postgres-store", "period-state", "row-limit", "allow-capability", "operation-log", "lifecycle-state", "lifecycle-command", "lifecycle-owner", "lifecycle-generation", "lifecycle-takeover", "environment", "report-book", "report-font", "report-template-place", "report-issued-at", "report-inquiry", "report-delivery-id", "report-delivery-chain", "report-issuance-chain"},
 	"trace": {
 		"workspace", "scope", "subject-kind", "subject-id",
 		"direction", "mode", "offset", "limit", "expected-fingerprint",
