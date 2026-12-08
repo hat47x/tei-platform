@@ -24,7 +24,7 @@
 | [`tei-ai-tuning-reference-ci.yml`](tei-ai-tuning-reference-ci.yml) | TEI AI tuning observation reference | `pull_request`, `push` | はい |
 | [`tei-annotation-ui-node-ci.yml`](tei-annotation-ui-node-ci.yml) | TEI annotation read-only UI Node qualification | `pull_request`, `push`, `workflow_dispatch` | はい |
 | [`tei-api-only-isolation-ci.yml`](tei-api-only-isolation-ci.yml) | TEI API専用Go成果物の画面依存除外 | `workflow_dispatch`, `pull_request`, `push` | はい |
-| [`tei-auth-security-postgres-ci.yml`](tei-auth-security-postgres-ci.yml) | TEI 認証・認可の実PostgreSQLスイート | `pull_request` | はい |
+| [`tei-auth-security-postgres-ci.yml`](tei-auth-security-postgres-ci.yml) | TEI 認証・認可の実PostgreSQLスイート | `schedule`, `pull_request` | はい |
 | [`tei-binding-execution-reference-ci.yml`](tei-binding-execution-reference-ci.yml) | TEI C-1/C-2 bounded invocation evidence | `pull_request`, `push` | はい |
 | [`tei-browse-read-postgres-ci.yml`](tei-browse-read-postgres-ci.yml) | TEI 一覧（browse）の実PostgreSQL受入 | `pull_request` | はい |
 | [`tei-browser-json-api-e1-ci.yml`](tei-browser-json-api-e1-ci.yml) | TEI BrowserからJSON API専用バイナリへの実経路検証 | `workflow_dispatch`, `pull_request`, `push` | はい |
