@@ -53,14 +53,11 @@ const (
 	NotCoveredUndeclaredColumns = "columns-the-model-does-not-declare-are-not-read"
 	// NotCoveredCoverage: the read is bounded, so it is a sample.
 	NotCoveredCoverage = "the-read-is-bounded-so-it-is-a-sample-not-the-whole-table"
-	// NotCoveredNoLimit: no LIMIT was applied, so every row the query returned was read;
-	// whether that is the whole table is not established here.
-	NotCoveredNoLimit = "no-limit-was-applied-what-the-table-contains-beyond-the-query-is-not-established"
 )
 
 // NotCoveredValues returns the closed list of what a read does not establish.
 func NotCoveredValues() []string {
-	return []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage, NotCoveredNoLimit}
+	return []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns, NotCoveredCoverage}
 }
 
 // ReadRows reads up to options.RowsPerElement rows from each table the model declares, and
@@ -120,21 +117,45 @@ func ReadRows(ctx context.Context, db *sql.DB, model threeelement.ThreeElementMo
 		dataset.RelationRows = append(dataset.RelationRows, relationRows...)
 	}
 
+	// With no bound, the read can say whether it returned every row the table has: the
+	// rows read are compared with the table's own count. A bounded read says it is a
+	// sample; an unbounded read that fell short says exactly how far, which is a fact a
+	// caller can act on.
+	if options.RowsPerElement == 0 {
+		note := []string{NotCoveredValueMeaning, NotCoveredUndeclaredColumns}
+		for _, table := range mapping.Tables {
+			actual, countErr := tableRowCount(ctx, db, table.Table)
+			if countErr != nil {
+				note = append(note, fmt.Sprintf(
+					"table %s: the row count could not be read, so whether every row was returned is not established (%v)",
+					table.Table, countErr))
+				continue
+			}
+			read := 0
+			for _, row := range dataset.Rows {
+				if row.DataID == table.DataID {
+					read++
+				}
+			}
+			if read == actual {
+				note = append(note, fmt.Sprintf(
+					"table %s: every row the table has was read (%d)", table.Table, actual))
+			} else {
+				note = append(note, fmt.Sprintf(
+					"table %s: %d of %d row(s) were read", table.Table, read, actual))
+			}
+		}
+		dataset.NotCovered = note
+	}
+
 	dataset.RowsPerData = options.RowsPerElement
-	// The read states what bounded it, so the notCovered list is true for this run rather
-	// than for the worst case. A run with no LIMIT is not a sample; it still does not
-	// establish that the query returned the whole table.
+	// A bounded read is a sample, and says so with the bound it applied. An unbounded read
+	// was already measured against each table's own count above, so it carries that instead.
 	if options.RowsPerElement > 0 {
 		dataset.NotCovered = []string{
 			NotCoveredValueMeaning,
 			NotCoveredUndeclaredColumns,
 			fmt.Sprintf("%s (at most %d row(s) per element)", NotCoveredCoverage, options.RowsPerElement),
-		}
-	} else {
-		dataset.NotCovered = []string{
-			NotCoveredValueMeaning,
-			NotCoveredUndeclaredColumns,
-			NotCoveredNoLimit,
 		}
 	}
 	return dataset, mapping, nil
@@ -376,4 +397,18 @@ func readRelationStorage(ctx context.Context, db *sql.DB, model threeelement.Thr
 		return nil, err
 	}
 	return out, nil
+}
+
+// tableRowCount reads how many rows a table holds, so an unbounded read can say whether it
+// returned all of them.
+func tableRowCount(ctx context.Context, db *sql.DB, table string) (int, error) {
+	quoted, err := quoteQualifiedIdentifier(table)
+	if err != nil {
+		return 0, err
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+quoted).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
 }
