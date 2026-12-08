@@ -347,3 +347,81 @@ func TestProjectAmbiguousLinkIsNotARelationInAPartialRead(t *testing.T) {
 		}
 	}
 }
+
+// #7755 item 3: Reader and K3 decide from the same type classification. Every
+// case keeps the source and relation candidates; only the subject depends on type.
+func TestTypeClassDrivesReaderAndProjection(t *testing.T) {
+	const fullWidthSpace = "　"
+	cases := []struct {
+		name, typeLine string
+		class          string
+		conformant     bool
+		code           string
+		severity       Severity
+		subject        bool
+		raw            string
+	}{
+		{"half-width blank", `type: "   "`, "blank", true, CodeTypeBlank, SeverityWarning, false, "   "},
+		{"full-width blank", `type: "` + fullWidthSpace + `"`, "blank", true, CodeTypeBlank, SeverityWarning, false, fullWidthSpace},
+		{"empty string", `type: ""`, "empty", false, CodeTypeEmpty, SeverityError, false, ""},
+		{"missing key", ``, "missing", false, CodeTypeMissing, SeverityError, false, ""},
+		{"null", `type: ~`, "empty", false, CodeTypeEmpty, SeverityError, false, ""},
+		{"non-string", `type: 7`, "not-string", false, CodeTypeNotString, SeverityError, false, "7"},
+		{"unknown non-empty type", `type: Something Unheard Of`, "string", true, "", "", true, "Something Unheard Of"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTree(t, dir, map[string]string{
+				"a.md": "---\n" + tc.typeLine + "\nsources:\n  - id: s\n    resource: b.md\n---\n\nsee [b](b.md)\n",
+				"b.md": "---\ntype: Note\n---\n\nb\n",
+			})
+			bundle, err := Read(dir, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := findConcept(bundle, "a")
+			if a == nil {
+				t.Fatal("missing a")
+			}
+			if a.TypeClass != tc.class || a.Type != tc.raw {
+				t.Fatalf("type = %q class = %q, want %q %q", a.Type, a.TypeClass, tc.raw, tc.class)
+			}
+			if bundle.Format.Conformant != tc.conformant {
+				t.Fatalf("conformant = %v, want %v; %+v", bundle.Format.Conformant, tc.conformant, bundle.Format.FormatErrors)
+			}
+			for _, code := range []string{CodeTypeBlank, CodeTypeEmpty, CodeTypeMissing, CodeTypeNotString} {
+				for _, d := range a.Diagnostics {
+					if d.Code != code {
+						continue
+					}
+					if code != tc.code || d.Severity != tc.severity {
+						t.Fatalf("diagnostic %s/%s, want %q/%q", d.Code, d.Severity, tc.code, tc.severity)
+					}
+				}
+			}
+			if tc.code != "" && !hasCode(a.Diagnostics, tc.code) {
+				t.Fatalf("codes = %v, want %s", codes(a.Diagnostics), tc.code)
+			}
+			p := Project(bundle)
+			kinds := map[CandidateKind]bool{}
+			for _, c := range p.Candidates {
+				if strings.HasPrefix(c.ProposedID, "candidate:a") {
+					kinds[c.Kind] = true
+				}
+			}
+			if kinds[CandidateSubject] != tc.subject {
+				t.Fatalf("subject candidate = %v, want %v; %+v", kinds[CandidateSubject], tc.subject, p.Candidates)
+			}
+			if !kinds[CandidateSourceKind] || !kinds[CandidateRelation] {
+				t.Fatalf("source and relation candidates must stay: %v", kinds)
+			}
+			if hasLoss(p, "a", "no subject candidate") == tc.subject {
+				t.Fatalf("subject loss present = %v, want %v; %v", !tc.subject, !tc.subject, lossesOf(p, "a"))
+			}
+			if tc.class == "blank" && !hasLoss(p, "a", "type class \"blank\"") {
+				t.Fatalf("losses = %v", lossesOf(p, "a"))
+			}
+		})
+	}
+}
