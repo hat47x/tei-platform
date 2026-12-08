@@ -46,6 +46,10 @@ type DecisionPredecessorAnswer struct {
 	// to the later decision. It is false when the predecessor did not answer, in
 	// which case the later decision reads the input as not fetched.
 	Offered bool
+	// Predecessors preserves this predecessor's own evidence, recursively.
+	// A cycle cut is a terminal observation, not a fabricated answer.
+	Predecessors []DecisionPredecessorAnswer
+	CycleCut     bool
 }
 
 // DecisionAnswerBinding states that a decision's answer feeds one input of the
@@ -153,15 +157,23 @@ func ApplyOrderedDecision(
 // type. The Predecessors and the Inference travel field by field.
 func workspaceOrdered(in decisiontable.DecisionOrderedInference) DecisionOrderedInference {
 	out := DecisionOrderedInference{Operator: in.Operator}
-	for _, predecessor := range in.Predecessors {
-		out.Predecessors = append(out.Predecessors, DecisionPredecessorAnswer{
-			Operator:  predecessor.Operator,
-			Input:     predecessor.Input,
-			Offered:   predecessor.Offered,
-			Inference: workspaceInference(predecessor.Inference),
+	out.Predecessors = workspacePredecessors(in.Predecessors)
+	out.Inference = workspaceInference(in.Inference)
+	return out
+}
+
+func workspacePredecessors(in []decisiontable.DecisionPredecessorAnswer) []DecisionPredecessorAnswer {
+	var out []DecisionPredecessorAnswer
+	for _, predecessor := range in {
+		out = append(out, DecisionPredecessorAnswer{
+			Operator:     predecessor.Operator,
+			Input:        predecessor.Input,
+			Offered:      predecessor.Offered,
+			Inference:    workspaceInference(predecessor.Inference),
+			Predecessors: workspacePredecessors(predecessor.Predecessors),
+			CycleCut:     predecessor.CycleCut,
 		})
 	}
-	out.Inference = workspaceInference(in.Inference)
 	return out
 }
 
@@ -175,6 +187,36 @@ func ApplyOrderedDecisionToRecords(
 	bindings []DecisionAnswerBinding,
 ) (DecisionOrderedBatch, error) {
 	batch, err := decisiontable.ApplyOrderedDecisionToRecords(orderedTables(loaded), operator, sharedRecords(records), bindings)
+	if err != nil {
+		return DecisionOrderedBatch{}, err
+	}
+	out := DecisionOrderedBatch{Decision: batch.Decision, Records: make([]DecisionOrderedBatchRecord, 0, len(batch.Records))}
+	for _, record := range batch.Records {
+		out.Records = append(out.Records, DecisionOrderedBatchRecord{Index: record.Index, Ordered: workspaceOrdered(record.Ordered)})
+	}
+	return out, nil
+}
+
+// DecisionScopedRecord carries a row's independent operator-local inputs.
+type DecisionScopedRecord map[core.CanonicalID]DecisionRecord
+
+// ApplyOrderedDecisionToScopedRecords adapts a scoped caller to the existing
+// shared evaluator without flattening the input names.
+func ApplyOrderedDecisionToScopedRecords(
+	loaded Result,
+	operator core.CanonicalID,
+	records []DecisionScopedRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedBatch, error) {
+	shared := make([]decisiontable.DecisionScopedRecord, 0, len(records))
+	for _, record := range records {
+		scoped := decisiontable.DecisionScopedRecord{}
+		for id, local := range record {
+			scoped[id] = sharedRecord(local)
+		}
+		shared = append(shared, scoped)
+	}
+	batch, err := decisiontable.ApplyOrderedDecisionToScopedRecords(orderedTables(loaded), operator, shared, bindings)
 	if err != nil {
 		return DecisionOrderedBatch{}, err
 	}

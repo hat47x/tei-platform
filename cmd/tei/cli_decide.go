@@ -1,12 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -24,6 +24,10 @@ import (
 // one the caller wrote on the command line, so the answer is about that record
 // and no other.
 func runDecideCommand(workspacePath, operatorID, values string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
+	return runDecideCommandWithScope(workspacePath, operatorID, values, bindings, format, out, false)
+}
+
+func runDecideCommandWithScope(workspacePath, operatorID, values string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer, scoped bool) error {
 	if workspacePath == "" {
 		return fmt.Errorf("decide requires -workspace")
 	}
@@ -38,16 +42,30 @@ func runDecideCommand(workspacePath, operatorID, values string, bindings []works
 	if err != nil {
 		return err
 	}
-	record, err := parseDecisionRecord(decision, values)
+	inputs, addresses, err := decisionInputVocabulary(loaded, decision, scoped)
+	if err != nil {
+		return err
+	}
+	record, err := parseDecisionRecord(inputs, values)
 	if err != nil {
 		return err
 	}
 	// The order is stated on the table, so the evaluation decides the
 	// predecessors first and offers their answers to the inputs the caller
 	// bound. With no bindings this is the same inference as before.
-	ordered, err := workspace.ApplyOrderedDecision(loaded, decision.Operator, record, bindings)
-	if err != nil {
-		return err
+	var ordered workspace.DecisionOrderedInference
+	if scoped {
+		batch, err := workspace.ApplyOrderedDecisionToScopedRecords(loaded, decision.Operator,
+			[]workspace.DecisionScopedRecord{scopeDecisionRecord(record, addresses)}, bindings)
+		if err != nil {
+			return err
+		}
+		ordered = batch.Records[0].Ordered
+	} else {
+		ordered, err = workspace.ApplyOrderedDecision(loaded, decision.Operator, record, bindings)
+		if err != nil {
+			return err
+		}
 	}
 	for _, predecessor := range ordered.Predecessors {
 		if _, err := writeDecisionPredecessor(out, predecessor, format); err != nil {
@@ -88,9 +106,84 @@ func findDecisionTable(loaded workspace.Result, operator core.CanonicalID) (work
 	return workspace.DecisionTable{}, fmt.Errorf("operator %s has %d decision tables; one decision is stated once", operator, len(found))
 }
 
-// parseDecisionRecord reads the `-values` pairs against the inputs the decision
-// reads. A value that is not written for any input, an input left out, and a
-// value that is not the input's kind are all refused with the input's name.
+// decisionInputAddress is a CLI adapter address, not a new DSL identifier.
+// The declaration's operator ID and local port remain separate in evaluation.
+type decisionInputAddress struct {
+	operator core.CanonicalID
+	port     string
+}
+
+// decisionInputVocabulary collects reachable input declarations. The old
+// flat spelling remains the default. Explicit scoped mode uses operator:port
+// and never accepts a bare port or infers sharing from its local name.
+func decisionInputVocabulary(loaded workspace.Result, root workspace.DecisionTable, scoped bool) (workspace.DecisionTable, map[string]decisionInputAddress, error) {
+	result := root
+	result.Inputs = nil
+	seen := map[core.CanonicalID]bool{}
+	names := map[string]workspace.DecisionInput{}
+	addresses := map[string]decisionInputAddress{}
+	var visit func(workspace.DecisionTable) error
+	visit = func(table workspace.DecisionTable) error {
+		if seen[table.Operator] {
+			return nil
+		}
+		seen[table.Operator] = true
+		for _, input := range table.Inputs {
+			port := input.Name
+			if scoped {
+				input.Name = string(table.Operator) + ":" + port
+			}
+			if prior, exists := names[input.Name]; exists {
+				if scoped {
+					return fmt.Errorf("decision %s declares input %q more than once", table.Operator, port)
+				}
+				if prior.Input.Type != input.Input.Type {
+					return fmt.Errorf("input %q has incompatible kinds in %s (%s) and %s (%s); use -scoped with operator:port",
+						input.Name, addresses[input.Name].operator, prior.Input.Type, table.Operator, input.Input.Type)
+				}
+				continue
+			}
+			names[input.Name] = input
+			addresses[input.Name] = decisionInputAddress{operator: table.Operator, port: port}
+			result.Inputs = append(result.Inputs, input)
+		}
+		for _, after := range table.After {
+			predecessor, err := findDecisionTable(loaded, after.Operator)
+			if err != nil {
+				return err
+			}
+			if err := visit(predecessor); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := visit(root); err != nil {
+		return workspace.DecisionTable{}, nil, err
+	}
+	return result, addresses, nil
+}
+
+// scopeDecisionRecord receives only keys already checked against the explicit
+// vocabulary. No unqualified fallback or cross-operator copying is performed.
+func scopeDecisionRecord(record workspace.DecisionRecord, addresses map[string]decisionInputAddress) workspace.DecisionScopedRecord {
+	scoped := workspace.DecisionScopedRecord{}
+	for key, value := range record {
+		address := addresses[key]
+		local := scoped[address.operator]
+		if local == nil {
+			local = workspace.DecisionRecord{}
+			scoped[address.operator] = local
+		}
+		local[address.port] = value
+	}
+	return scoped
+}
+
+// parseDecisionRecord reads the `-values` pairs against the input vocabulary.
+// Unknown names and incorrect kinds are refused with the input's name.
+// An omitted input remains unread; evaluation, not parsing, decides whether
+// it is required.
 func parseDecisionRecord(decision workspace.DecisionTable, values string) (workspace.DecisionRecord, error) {
 	inputs := map[string]semantic.OperatorInputDeclaration{}
 	var order []string
@@ -203,25 +296,54 @@ type decisionConditionReport struct {
 }
 
 type decisionPredecessorReport struct {
-	Operator string `json:"operator"`
-	Outcome  string `json:"outcome"`
-	Row      int    `json:"row,omitempty"`
-	Answer   string `json:"answer,omitempty"`
-	Input    string `json:"input,omitempty"`
-	Offered  bool   `json:"offered"`
+	Operator     string                      `json:"operator"`
+	Outcome      string                      `json:"outcome"`
+	Row          int                         `json:"row,omitempty"`
+	Answer       string                      `json:"answer,omitempty"`
+	Input        string                      `json:"input,omitempty"`
+	Offered      bool                        `json:"offered"`
+	Rows         []int                       `json:"rows,omitempty"`
+	Missing      []string                    `json:"missing,omitempty"`
+	Unread       []string                    `json:"unread,omitempty"`
+	Reasons      []decisionRowReasonReport   `json:"reasons,omitempty"`
+	Predecessors []decisionPredecessorReport `json:"predecessors,omitempty"`
+	CycleCut     bool                        `json:"cycleCut,omitempty"`
+}
+
+func decisionPredecessorEvidence(predecessor workspace.DecisionPredecessorAnswer) decisionPredecessorReport {
+	report := decisionPredecessorReport{
+		Operator:  string(predecessor.Operator),
+		Outcome:   string(predecessor.Inference.Outcome),
+		Row:       predecessor.Inference.Row,
+		Answer:    predecessor.Inference.Answer,
+		Input:     predecessor.Input,
+		Offered:   predecessor.Offered,
+		Rows:      predecessor.Inference.Rows,
+		Missing:   predecessor.Inference.Missing,
+		Unread:    predecessor.Inference.Unread,
+		Reasons:   decideReasonReports(predecessor.Inference.Reasons),
+		CycleCut:  predecessor.CycleCut,
+	}
+	for _, earlier := range predecessor.Predecessors {
+		report.Predecessors = append(report.Predecessors, decisionPredecessorEvidence(earlier))
+	}
+	return report
 }
 
 func writeDecisionPredecessor(out io.Writer, predecessor workspace.DecisionPredecessorAnswer, format string) (*decisionPredecessorReport, error) {
-	report := &decisionPredecessorReport{
-		Operator: string(predecessor.Operator),
-		Outcome:  string(predecessor.Inference.Outcome),
-		Row:      predecessor.Inference.Row,
-		Answer:   predecessor.Inference.Answer,
-		Input:    predecessor.Input,
-		Offered:  predecessor.Offered,
-	}
+	evidence := decisionPredecessorEvidence(predecessor)
+	report := &evidence
 	if format == "json" {
 		return report, nil
+	}
+	for _, earlier := range predecessor.Predecessors {
+		if _, err := writeDecisionPredecessor(out, earlier, format); err != nil {
+			return report, err
+		}
+	}
+	if predecessor.CycleCut {
+		_, err := fmt.Fprintf(out, "before: %s did not answer (cycle cut)\n", predecessor.Operator)
+		return report, err
 	}
 	if predecessor.Offered {
 		_, err := fmt.Fprintf(out, "before: %s answered %s (row %d), fed %s\n",
@@ -360,6 +482,7 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 	feeds := fs.String("feed", "", "decide: how a predecessor's answer reaches an input, as <operator>=<input> pairs separated by commas")
 	recordsPath := fs.String("records", "", "decide: a JSON file of records, each an object of name to value")
 	format := fs.String("format", "text", "decide: text or json")
+	scoped := fs.Bool("scoped", false, "decide: input names are operator:port in -values or -records; no bare names")
 	if err := fs.Parse(args); err != nil {
 		return 2, fmt.Errorf("decide: %w", err)
 	}
@@ -379,12 +502,12 @@ func runDecideCommandLine(args []string, out io.Writer) (int, error) {
 		return 2, fmt.Errorf("decide: %w", err)
 	}
 	if *recordsPath != "" {
-		if err := runDecideRecordsCommand(*workspacePath, *operatorID, *recordsPath, bindings, *format, out); err != nil {
+		if err := runDecideRecordsCommandWithScope(*workspacePath, *operatorID, *recordsPath, bindings, *format, out, *scoped); err != nil {
 			return 1, err
 		}
 		return 0, nil
 	}
-	if err := runDecideCommand(*workspacePath, *operatorID, *values, bindings, *format, out); err != nil {
+	if err := runDecideCommandWithScope(*workspacePath, *operatorID, *values, bindings, *format, out, *scoped); err != nil {
 		return 1, err
 	}
 	return 0, nil
@@ -423,22 +546,12 @@ func parseDecisionFeeds(feeds string) ([]workspace.DecisionAnswerBinding, error)
 	return bindings, nil
 }
 
-// decideRecordFile is the JSON shape of the records file: an array of objects,
-// each mapping an input name to the value the record holds.
-//
-//	[
-//	  {"member_class": "standard", "purchase_amount": "5000"},
-//	  {"member_class": "premium", "purchase_amount": "0"}
-//	]
-//
-// A value is written the way `-values` writes it: a number as decimal digits, a
-// text in quotes or bare, a truth as true or false, and null for no value. A
-// whole number is accepted as a JSON number too, because a file of records
-// written by hand usually has one.
-type decideRecordFile []map[string]any
-
 // runDecideRecordsCommand applies one decision table to every record in a file.
 func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
+	return runDecideRecordsCommandWithScope(workspacePath, operatorID, recordsPath, bindings, format, out, false)
+}
+
+func runDecideRecordsCommandWithScope(workspacePath, operatorID, recordsPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer, scoped bool) error {
 	if workspacePath == "" {
 		return fmt.Errorf("decide requires -workspace")
 	}
@@ -453,14 +566,27 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	if err != nil {
 		return err
 	}
-	records, err := readDecisionRecords(decision, recordsPath)
+	inputs, addresses, err := decisionInputVocabulary(loaded, decision, scoped)
+	if err != nil {
+		return err
+	}
+	records, err := readDecisionRecords(inputs, recordsPath)
 	if err != nil {
 		return err
 	}
 	// The order is stated on the table and the bindings are the caller's, so a
 	// batch asks the same ordered question of every record independently. A
 	// predecessor's answer for one record never feeds another.
-	ordered, err := workspace.ApplyOrderedDecisionToRecords(loaded, decision.Operator, records, bindings)
+	var ordered workspace.DecisionOrderedBatch
+	if scoped {
+		scopedRecords := make([]workspace.DecisionScopedRecord, 0, len(records))
+		for _, record := range records {
+			scopedRecords = append(scopedRecords, scopeDecisionRecord(record, addresses))
+		}
+		ordered, err = workspace.ApplyOrderedDecisionToScopedRecords(loaded, decision.Operator, scopedRecords, bindings)
+	} else {
+		ordered, err = workspace.ApplyOrderedDecisionToRecords(loaded, decision.Operator, records, bindings)
+	}
 	if err != nil {
 		return err
 	}
@@ -471,64 +597,150 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	return nil
 }
 
-// readDecisionRecords reads the records file and turns each object into a
-// decision record. A value of the wrong kind for its input is refused with the
-// input's name and the record's position, so the caller knows which row of the
-// file to fix.
+// readDecisionRecords decodes JSON records directly against the input vocabulary.
+// JSON strings are data, not fragments of the comma-separated -values syntax.
+// An absent key, JSON null, and a literal text "null" have different meanings.
+// Decimal strings and true/false strings remain supported for existing files.
 func readDecisionRecords(decision workspace.DecisionTable, path string) ([]workspace.DecisionRecord, error) {
 	encoded, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("decide: %w", err)
 	}
-	var file decideRecordFile
-	if err := json.Unmarshal(encoded, &file); err != nil {
-		return nil, fmt.Errorf("decide: %s is not a JSON array of records: %w", path, err)
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	inputs := make(map[string]semantic.OperatorInputDeclaration, len(decision.Inputs))
+	for _, input := range decision.Inputs {
+		inputs[input.Name] = input.Input
 	}
-	records := make([]workspace.DecisionRecord, 0, len(file))
-	for index, object := range file {
-		values := make([]string, 0, len(object))
-		names := make([]string, 0, len(object))
-		for name := range object {
-			names = append(names, name)
+	open, err := decoder.Token()
+	if err != nil || open != json.Delim('[') {
+		return nil, fmt.Errorf("decide: %s is not a JSON array of records", path)
+	}
+	records := make([]workspace.DecisionRecord, 0)
+	for decoder.More() {
+		index := len(records)
+		open, err := decoder.Token()
+		if err != nil || open != json.Delim('{') {
+			return nil, fmt.Errorf("decide: record %d is not a JSON object", index)
 		}
-		sort.Strings(names)
-		for _, name := range names {
-			text, err := decideCellText(object[name])
+		record := workspace.DecisionRecord{}
+		for decoder.More() {
+			key, err := decoder.Token()
+			if err != nil {
+				return nil, fmt.Errorf("decide: record %d: %w", index, err)
+			}
+			name, ok := key.(string)
+			if !ok {
+				return nil, fmt.Errorf("decide: record %d has a non-string key", index)
+			}
+			if _, duplicate := record[name]; duplicate {
+				return nil, fmt.Errorf("decide: record %d, input %q is supplied more than once", index, name)
+			}
+			input, declared := inputs[name]
+			if !declared {
+				return nil, fmt.Errorf("decide: record %d, unknown input %q", index, name)
+			}
+			var raw any
+			if err := decoder.Decode(&raw); err != nil {
+				return nil, fmt.Errorf("decide: record %d, %s: %w", index, name, err)
+			}
+			value, err := decisionJSONValue(input, raw)
 			if err != nil {
 				return nil, fmt.Errorf("decide: record %d, %s: %w", index, name, err)
 			}
-			values = append(values, name+"="+text)
+			record[name] = value
 		}
-		record, err := parseDecisionRecord(decision, strings.Join(values, ","))
-		if err != nil {
-			return nil, fmt.Errorf("decide: record %d: %w", index, err)
+		close, err := decoder.Token()
+		if err != nil || close != json.Delim('}') {
+			return nil, fmt.Errorf("decide: record %d has no closing object delimiter", index)
 		}
 		records = append(records, record)
+	}
+	close, err := decoder.Token()
+	if err != nil || close != json.Delim(']') {
+		return nil, fmt.Errorf("decide: %s has no closing array delimiter", path)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("decide: %s has data after the JSON array of records", path)
 	}
 	return records, nil
 }
 
-// decideCellText writes one JSON value the way `-values` writes it, so a file
-// and a command line spell the same value the same way.
-func decideCellText(value any) (string, error) {
-	switch typed := value.(type) {
-	case nil:
-		return "null", nil
-	case string:
-		return typed, nil
-	case bool:
-		if typed {
-			return "true", nil
-		}
-		return "false", nil
-	case float64:
-		// A JSON number arrives as a float. A decimal with a fraction is
-		// written exactly enough to round-trip; a whole number is written
-		// without a fraction, because `5000` and `5000.0` are the same number
-		// and the shorter spelling is the one a reader expects.
-		return strconv.FormatFloat(typed, 'f', -1, 64), nil
+func decisionJSONValue(input semantic.OperatorInputDeclaration, raw any) (workspace.DecisionInputValue, error) {
+	if raw == nil {
+		return workspace.DecisionInputValue{State: workspace.DecisionValueNull}, nil
 	}
-	return "", fmt.Errorf("the value %v is not a text, a number, a truth or null", value)
+	switch input.Type {
+	case semantic.OperatorInputText:
+		if text, ok := raw.(string); ok {
+			return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Text: text}, nil
+		}
+	case semantic.OperatorInputNumber:
+		var text string
+		switch value := raw.(type) {
+		case json.Number:
+			var err error
+			text, err = decisionJSONNumberText(value)
+			if err != nil {
+				return workspace.DecisionInputValue{}, err
+			}
+		case string:
+			text = strings.TrimSpace(value)
+		default:
+			return workspace.DecisionInputValue{}, fmt.Errorf("expected a JSON number or decimal string, got %T", raw)
+		}
+		number, err := semantic.ParseOperatorCaseValue(text)
+		if err != nil {
+			return workspace.DecisionInputValue{}, err
+		}
+		return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Number: number}, nil
+	case semantic.OperatorInputTruth:
+		switch value := raw.(type) {
+		case bool:
+			return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Truth: value}, nil
+		case string:
+			switch strings.TrimSpace(value) {
+			case "true":
+				return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Truth: true}, nil
+			case "false":
+				return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Truth: false}, nil
+			}
+		}
+	}
+	return workspace.DecisionInputValue{}, fmt.Errorf("expected a %s value, got %T (%v)", input.Type, raw, raw)
+}
+
+// decisionJSONNumberText preserves the exact decimal value of a JSON number.
+// The DSL number reader accepts decimal digits, not exponent notation. Expand
+// JSON exponent notation without a binary float or rounding. Bound expansion
+// explicitly so a short input cannot request an arbitrarily large allocation.
+func decisionJSONNumberText(number json.Number) (string, error) {
+	text := number.String()
+	i := strings.IndexAny(text, "eE")
+	if i < 0 {
+		return text, nil
+	}
+	exponent, err := strconv.Atoi(text[i+1:])
+	if err != nil || exponent < -10000 || exponent > 10000 {
+		return "", fmt.Errorf("JSON number %q has an exponent outside the supported range -10000..10000", text)
+	}
+	mantissa := text[:i]
+	sign := ""
+	if strings.HasPrefix(mantissa, "-") {
+		sign, mantissa = "-", mantissa[1:]
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+	point := len(whole) + exponent
+	switch {
+	case point <= 0:
+		return sign + "0." + strings.Repeat("0", -point) + digits, nil
+	case point >= len(digits):
+		return sign + digits + strings.Repeat("0", point-len(digits)), nil
+	default:
+		return sign + digits[:point] + "." + digits[point:], nil
+	}
 }
 
 // decideBatchReport is the JSON form of one decision applied to many records.
@@ -541,13 +753,14 @@ type decideBatchReport struct {
 
 // decideBatchRecordReport is one record's answer in the batch report.
 type decideBatchRecordReport struct {
-	Index   int      `json:"index"`
-	Outcome string   `json:"outcome"`
-	Row     int      `json:"row,omitempty"`
-	Answer  string   `json:"answer,omitempty"`
-	Rows    []int    `json:"rows,omitempty"`
-	Missing []string `json:"missing,omitempty"`
-	Unread  []string `json:"unread,omitempty"`
+	Index   int                       `json:"index"`
+	Outcome string                    `json:"outcome"`
+	Row     int                       `json:"row,omitempty"`
+	Answer  string                    `json:"answer,omitempty"`
+	Rows    []int                     `json:"rows,omitempty"`
+	Missing []string                  `json:"missing,omitempty"`
+	Unread  []string                  `json:"unread,omitempty"`
+	Reasons []decisionRowReasonReport `json:"reasons,omitempty"`
 	// Predecessors are the earlier decisions whose answers fed this record,
 	// in the order they were decided. They are stated by the table's `after`
 	// and the caller's -feed binding.
@@ -571,16 +784,10 @@ func writeDecideOrderedBatchJSON(out io.Writer, decision workspace.DecisionTable
 			Rows:    record.Ordered.Inference.Rows,
 			Missing: record.Ordered.Inference.Missing,
 			Unread:  record.Ordered.Inference.Unread,
+			Reasons: decideReasonReports(record.Ordered.Inference.Reasons),
 		}
 		for _, predecessor := range record.Ordered.Predecessors {
-			entry.Predecessors = append(entry.Predecessors, decisionPredecessorReport{
-				Operator: string(predecessor.Operator),
-				Outcome:  string(predecessor.Inference.Outcome),
-				Row:      predecessor.Inference.Row,
-				Answer:   predecessor.Inference.Answer,
-				Input:    predecessor.Input,
-				Offered:  predecessor.Offered,
-			})
+			entry.Predecessors = append(entry.Predecessors, decisionPredecessorEvidence(predecessor))
 		}
 		report.Records = append(report.Records, entry)
 	}

@@ -59,6 +59,10 @@ type DecisionPredecessorAnswer struct {
 	// to the later decision. It is false when the predecessor did not answer, in
 	// which case the later decision reads the input as not fetched.
 	Offered bool
+	// Predecessors preserves this predecessor's own evidence, recursively.
+	// A cycle cut is a terminal observation, not a fabricated answer.
+	Predecessors []DecisionPredecessorAnswer
+	CycleCut     bool
 }
 
 // DecisionAnswerBinding states that a decision's answer feeds one input of the
@@ -94,15 +98,63 @@ func ApplyOrderedDecision(
 	record DecisionRecord,
 	bindings []DecisionAnswerBinding,
 ) (DecisionOrderedInference, error) {
-	table, err := findOrderedDecision(tables, operator)
+	table, merged, err := prepareOrderedDecision(tables, operator, bindings)
 	if err != nil {
 		return DecisionOrderedInference{}, err
 	}
-	merged, err := mergeOrderedBindings(table, bindings)
+	return applyOrderedDecision(tables, table, func(core.CanonicalID) DecisionRecord { return record }, merged, map[core.CanonicalID]bool{})
+}
+
+// prepareOrderedDecision validates the reachable declaration graph independently
+// of the records. A valid empty batch is still a valid question; an invalid
+// question must not become valid just because there are no records.
+// Revisiting a decision stops the structural walk, not the existing cycle
+// semantics of evaluation. Caller bindings belong only to the root.
+func prepareOrderedDecision(
+	tables DecisionTables,
+	operator core.CanonicalID,
+	bindings []DecisionAnswerBinding,
+) (DecisionTable, []DecisionAnswerBinding, error) {
+	root, err := findOrderedDecision(tables, operator)
 	if err != nil {
-		return DecisionOrderedInference{}, err
+		return DecisionTable{}, nil, err
 	}
-	return applyOrderedDecision(tables, table, record, merged, map[core.CanonicalID]bool{})
+	merged, err := mergeOrderedBindings(root, bindings)
+	if err != nil {
+		return DecisionTable{}, nil, err
+	}
+	seen := map[core.CanonicalID]bool{}
+	var visit func(DecisionTable, []DecisionAnswerBinding) error
+	visit = func(table DecisionTable, feeds []DecisionAnswerBinding) error {
+		if seen[table.Operator] {
+			return nil
+		}
+		seen[table.Operator] = true
+		if _, err := validateOrderedBindings(table, feeds); err != nil {
+			return err
+		}
+		for _, after := range table.After {
+			predecessor, err := findOrderedDecision(tables, after.Operator)
+			if err != nil {
+				return err
+			}
+			if seen[predecessor.Operator] {
+				continue
+			}
+			nested, err := mergeOrderedBindings(predecessor, nil)
+			if err != nil {
+				return err
+			}
+			if err := visit(predecessor, nested); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := visit(root, merged); err != nil {
+		return DecisionTable{}, nil, err
+	}
+	return root, merged, nil
 }
 
 // mergeOrderedBindings joins the feeds the table states with the ones the
@@ -170,16 +222,9 @@ func findOrderedDecision(tables DecisionTables, operator core.CanonicalID) (Deci
 	}
 }
 
-// applyOrderedDecision is the recursion. onCycle holds the decisions already
-// being decided, so a chain that returns to one of them offers no answer instead
-// of recursing forever.
-func applyOrderedDecision(
-	tables DecisionTables,
-	table DecisionTable,
-	record DecisionRecord,
-	bindings []DecisionAnswerBinding,
-	onCycle map[core.CanonicalID]bool,
-) (DecisionOrderedInference, error) {
+// validateOrderedBindings checks the structure without evaluating any record.
+// It returns the input name fed by each predecessor.
+func validateOrderedBindings(table DecisionTable, bindings []DecisionAnswerBinding) (map[core.CanonicalID]string, error) {
 	// The bindings are checked against this decision first, so a caller statement
 	// the table cannot honour is refused before any predecessor is decided.
 	boundTo := map[string]core.CanonicalID{}
@@ -190,7 +235,7 @@ func applyOrderedDecision(
 	}
 	for _, binding := range bindings {
 		if !stated[binding.From] {
-			return DecisionOrderedInference{}, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"decision %s is not applied after %s, so its answer cannot feed %s",
 				table.Operator, binding.From, binding.To,
 			)
@@ -203,22 +248,40 @@ func applyOrderedDecision(
 			}
 		}
 		if !reads {
-			return DecisionOrderedInference{}, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"decision %s reads no input named %s, so the answer of %s cannot feed it",
 				table.Operator, binding.To, binding.From,
 			)
 		}
 		if _, duplicate := boundTo[binding.To]; duplicate {
-			return DecisionOrderedInference{}, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"decision %s reads input %s from more than one predecessor",
 				table.Operator, binding.To,
 			)
 		}
 		if _, duplicate := boundFrom[binding.From]; duplicate {
-			return DecisionOrderedInference{}, fmt.Errorf("decision %s feeds more than one input from %s", table.Operator, binding.From)
+			return nil, fmt.Errorf("decision %s feeds more than one input from %s", table.Operator, binding.From)
 		}
 		boundTo[binding.To] = binding.From
 		boundFrom[binding.From] = binding.To
+	}
+
+	return boundFrom, nil
+}
+
+// applyOrderedDecision is the recursion. onCycle holds the decisions already
+// being decided, so a chain that returns to one of them offers no answer instead
+// of recursing forever.
+func applyOrderedDecision(
+	tables DecisionTables,
+	table DecisionTable,
+	recordFor func(core.CanonicalID) DecisionRecord,
+	bindings []DecisionAnswerBinding,
+	onCycle map[core.CanonicalID]bool,
+) (DecisionOrderedInference, error) {
+	boundFrom, err := validateOrderedBindings(table, bindings)
+	if err != nil {
+		return DecisionOrderedInference{}, err
 	}
 
 	// This decision is being decided. A predecessor that names it, directly or
@@ -227,8 +290,9 @@ func applyOrderedDecision(
 	defer delete(onCycle, table.Operator)
 
 	out := DecisionOrderedInference{Operator: table.Operator}
-	// Each predecessor reads the original record. Only the final decision reads
-	// the record augmented with the bindings.
+	// Each decision starts from its own original inputs for this row. Only its
+	// local copy is augmented by the feeds that reach this decision.
+	record := recordFor(table.Operator)
 	targetRecord := make(DecisionRecord, len(record)+len(bindings))
 	for name, value := range record {
 		targetRecord[name] = value
@@ -243,15 +307,20 @@ func applyOrderedDecision(
 			// The chain returns to a decision being decided. It supplies no
 			// answer, so any input bound to it reads as not fetched.
 			entry.Inference = DecisionInference{Outcome: DecisionUndecided}
+			entry.CycleCut = true
 		} else {
-			// The bindings the caller stated name this decision's inputs. A
-			// predecessor is decided with its own order, so it receives no feed
-			// from those bindings: it reads the record as the caller wrote it.
-			nested, err := applyOrderedDecision(tables, predecessor, record, nil, onCycle)
+			// Caller bindings name this decision's inputs. The predecessor
+			// instead reads its own declared feeds, never the root's bindings.
+			feeds, err := mergeOrderedBindings(predecessor, nil)
+			if err != nil {
+				return DecisionOrderedInference{}, err
+			}
+			nested, err := applyOrderedDecision(tables, predecessor, recordFor, feeds, onCycle)
 			if err != nil {
 				return DecisionOrderedInference{}, err
 			}
 			entry.Inference = nested.Inference
+			entry.Predecessors = nested.Predecessors
 		}
 		if input, bound := boundFrom[after.Operator]; bound {
 			entry.Input = input
@@ -360,15 +429,50 @@ func ApplyOrderedDecisionToRecords(
 	records []DecisionRecord,
 	bindings []DecisionAnswerBinding,
 ) (DecisionOrderedBatch, error) {
-	if _, err := findOrderedDecision(tables, operator); err != nil {
+	return applyOrderedDecisionBatch(tables, operator, len(records), func(index int, _ core.CanonicalID) DecisionRecord {
+		return records[index]
+	}, bindings)
+}
+
+// DecisionScopedRecord is one row's inputs, partitioned by the operator that
+// declares them. Different operators may have the same local input name
+// without reading the same attribute. An absent scope or input is unread;
+// there is no fallback to a different operator's record.
+type DecisionScopedRecord map[core.CanonicalID]DecisionRecord
+
+// ApplyOrderedDecisionToScopedRecords uses the same evaluator and graph
+// validation as the flat-record entry. A provider resolves attribute identity
+// before this boundary; the evaluator consumes only operator-local values.
+func ApplyOrderedDecisionToScopedRecords(
+	tables DecisionTables,
+	operator core.CanonicalID,
+	records []DecisionScopedRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedBatch, error) {
+	return applyOrderedDecisionBatch(tables, operator, len(records), func(index int, id core.CanonicalID) DecisionRecord {
+		return records[index][id]
+	}, bindings)
+}
+
+func applyOrderedDecisionBatch(
+	tables DecisionTables,
+	operator core.CanonicalID,
+	count int,
+	recordFor func(int, core.CanonicalID) DecisionRecord,
+	bindings []DecisionAnswerBinding,
+) (DecisionOrderedBatch, error) {
+	table, merged, err := prepareOrderedDecision(tables, operator, bindings)
+	if err != nil {
 		return DecisionOrderedBatch{}, err
 	}
 	batch := DecisionOrderedBatch{
 		Decision: operator,
-		Records:  make([]DecisionOrderedBatchRecord, 0, len(records)),
+		Records:  make([]DecisionOrderedBatchRecord, 0, count),
 	}
-	for index, record := range records {
-		ordered, err := ApplyOrderedDecision(tables, operator, record, bindings)
+	for index := 0; index < count; index++ {
+		ordered, err := applyOrderedDecision(tables, table, func(id core.CanonicalID) DecisionRecord {
+			return recordFor(index, id)
+		}, merged, map[core.CanonicalID]bool{})
 		if err != nil {
 			return DecisionOrderedBatch{}, fmt.Errorf("record %d: %w", index, err)
 		}
