@@ -62,7 +62,10 @@ type GeneratedDataset struct {
 	// reason. An element with no declared attribute cannot be filled, and inventing
 	// a column would be adding a declaration the model does not make.
 	Skipped []SkippedDataElement `json:"skippedDataElements,omitempty"`
-	Summary DatasetSummary       `json:"summary"`
+	// RelationRows are the rows of a relation's own storage, when a set carries
+	// them. A relation is not a Data element, so its rows cannot live in Rows.
+	RelationRows []RelationRow  `json:"relationRows,omitempty"`
+	Summary      DatasetSummary `json:"summary"`
 	// Flat is the same rows in the table shape a real source produces:
 	// Data element id → array of attribute→value objects. It is emitted so a
 	// developer can copy the part they want to edit and hand it back with
@@ -492,4 +495,17 @@ func powInt(base, exp int) int {
 		out *= base
 	}
 	return out
+}
+
+// RelationRow is one row of a relation's declared storage: the values its columns hold for
+// one recorded pair.
+type RelationRow struct {
+	// DataID identifies the Data element the relation belongs to.
+	DataID string `json:"dataId"`
+	// RelationID identifies the relation whose storage this row is from.
+	RelationID string `json:"relationId"`
+	// Index is the row's position in the read.
+	Index int `json:"index"`
+	// Values are the column values, keyed by the source attribute they hold.
+	Values []GeneratedValue `json:"values"`
 }

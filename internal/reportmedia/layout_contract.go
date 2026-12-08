@@ -33,19 +33,37 @@ type LayoutContract struct {
 // The prior continuation, when given, continues the chapter sequence from the
 // volume before this one.
 func LayoutContractOf(document Document, options PDFOptions, prior *BookContinuation) (LayoutContract, error) {
-	texts, err := PageTexts(document, options)
+	texts, body, err := pageTextsBreakdown(document, options)
 	if err != nil {
 		return LayoutContract{}, err
 	}
 	pages := len(texts)
-	sectionPages := sectionPagesOf(document, texts)
+	sectionPages := sectionPagesOf(document, body)
+	offset := 0
+	if options.Book {
+		offset = 1
+		if len(texts) > 1 && len(texts[1]) > 0 && texts[1][0] == "Contents" {
+			offset++
+		}
+		for heading, page := range sectionPages {
+			sectionPages[heading] = page + offset
+		}
+	}
 	numbering := BookNumberingOf(document, sectionPages, pages)
 	if prior != nil {
 		numbering = ContinueFrom(document, sectionPages, pages, *prior)
 	}
+	index := BookIndexOf(document, body)
+	if options.Book {
+		for i := range index {
+			for j := range index[i].Pages {
+				index[i].Pages[j] += offset
+			}
+		}
+	}
 	return LayoutContract{
 		Numbering: numbering,
-		Index:     BookIndexOf(document, texts),
+		Index:     index,
 	}, nil
 }
 

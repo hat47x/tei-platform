@@ -92,9 +92,16 @@ func terms(text string) []string {
 // holds, and the contents page is held apart from the page list, so it is
 // inserted where the reader will see it — after the cover, before the body.
 func PageTexts(document Document, options PDFOptions) ([][]string, error) {
+	all, _, err := pageTextsBreakdown(document, options)
+	return all, err
+}
+
+func (l *pdfLayout) bodyTexts() [][]string { return pageTexts(l.pages[1:]) }
+
+func pageTextsBreakdown(document Document, options PDFOptions) ([][]string, [][]string, error) {
 	layout := newPDFFlattener()
 	if err := layout.flatten(document, options); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	l := layout.layout
 	var pages []*pdfPage
@@ -104,6 +111,10 @@ func PageTexts(document Document, options PDFOptions) ([][]string, error) {
 	} else {
 		pages = append(pages, l.pages...)
 	}
+	return pageTexts(pages), layout.bodyTexts, nil
+}
+
+func pageTexts(pages []*pdfPage) [][]string {
 	texts := make([][]string, 0, len(pages))
 	for _, page := range pages {
 		var pageTexts []string
@@ -112,5 +123,5 @@ func PageTexts(document Document, options PDFOptions) ([][]string, error) {
 		}
 		texts = append(texts, pageTexts)
 	}
-	return texts, nil
+	return texts
 }

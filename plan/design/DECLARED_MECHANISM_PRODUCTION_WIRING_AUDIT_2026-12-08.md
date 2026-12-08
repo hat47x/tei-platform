@@ -66,7 +66,9 @@ TEI は「宣言を書けば機構が動く」形を採る。**だが機構が�
 
 ## 5. 既に記録されていたこと（本稿の新発見ではない）
 
-`internal/execution` には**本番呼出し元0件の exported 関数が7つ**ある——`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・`PermissionPreconditions`・`RequirementsFromCatalog`・`RulePreconditions`・`RunStep`。**このうち `RulePreconditions` の0件は既に上記の設計文書に記録されている。** 他の6つは本稿で初めて名指すが、**「効果の外部呼出しが未実装である」ことは `plan/NOW.md` に記録済み**であり、`Compensate`・`EffectsOutsideTransaction` はその範囲にある。
+`internal/execution` には**本番呼出し元0件の exported 関数が7つ**ある——`Compensate`・`EffectsOutsideTransaction`・`GuardFromGrants`・`PermissionPreconditions`・`RequirementsFromCatalog`・`RulePreconditions`・`RunStep`。**このうち `RulePreconditions` の0件は既に上記の設計文書に記録されている。**
+
+**当初この節は「他の6つは本稿で初めて名指す」と書いたが、それは誤りだった。** §12 で7つを1つずつ設計文書と突き合わせたところ、**`GuardFromGrants` は「配線はまだです」と明記されており、`PermissionPreconditions` も近い記述がある。** **本稿が初めて名指すのは `RunStep` だけである。**
 
 ## 6. 欄の側から見た同じ問い：宣言されるが判定に使われない欄
 
@@ -249,7 +251,172 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 
 **ただし、これも「不要」とは書かない。** ①将来の経路のために先に置かれた、②別のバイナリ（`cmd/tei-studio` など別モジュール）から使う予定である、③この測定が `import` しか数えていない——**どれも排除していない。** 本稿が書くのは**「今この瞬間、本番の経路からは呼ばれない」**という事実だけである。
 
-## 10. この文書が主張しないこと
+## 10. 試験専用の28件を四つに分けた（2026-12-09 追記）
+
+§8.1 で「試験だけが import する28件」と書いたが、**28件を一括して扱うと意味が薄い。** 誰の試験が import しているかで性質が違うので、四つに分けた。
+
+**分類の軸:** (1) 自分のディレクトリに試験を持つか、(2) **別のパッケージの試験**から import されているか。**同じディレクトリの外部テストパッケージ（`package X_test`）からの import は「自ディレクトリの試験」として数える。**
+
+| 分類 | 件数 | 何を言えるか |
+| --- | --- | --- |
+| **HELPER** | **7** | 自分の試験を持たず、**別のパッケージの試験から2つ以上** import される。**試験の補助として正しい** |
+| **IMPL-n** | **3** | 自分の試験を持ち、**別のパッケージの試験から2つ以上** import される |
+| **IMPL-1** | **7** | 自分の試験を持ち、**別のパッケージの試験から1つ** import される |
+| **SELF-ONLY** | **11** | **自分のディレクトリの外部テストパッケージからしか import されない** |
+
+### 10.1 内訳
+
+| 分類 | パッケージ |
+| --- | --- |
+| **HELPER**（試験補助） | `codegen/dateexpectations`・`codegen/goemit/goemittest`・`codegen/nonnegativeexpectations`・`codegen/overlapexpectations`・`codegen/presenceexpectations`・`codegen/uniqueexpectations`・`codegen/withinexpectations` |
+| **IMPL-1** | `command/lifecyclepg`（226行/試験333）・`currencyrate`（873/877）・`desktophost`（559/812）・`driver/queryruntime/sqlite`（262/231）・**`query/standard`（2,296/1,459）**・`taxrate`（361/341）・`usersetting`（484/428） |
+| **IMPL-n** | `plugin/inputprofile`（415/115）・`security/effectcommit/commandadapter`（176/688）・`semantic/validationgen`（34/3,313） |
+| **SELF-ONLY** | `codegen/constrainedadapter`・`codegen/decisiongen`・`codegen/diag/fromworkspace`・**`directexecution`**・`formatversion/teicodec`・`numberingcommand`・`numberingsqlite`・`plugin/database`・`security/legacyauthorization/commandbinding`・`security/orgperson/postgres`・`security/personresolution` |
+
+### 10.2 SELF-ONLY の意味
+
+**SELF-ONLY の11件は、自分のディレクトリの外部テストパッケージからしか import されない。** 例: `internal/directexecution` の importer は `direct_test.go:11` と `negative_test.go:8` の**2つだけで、どちらも同じディレクトリ**にある。
+
+**つまり「試験が在る」ことは「誰かが使っている」ことを意味しない。** 自分の試験が自分を呼ぶのは、**閉じた輪**である。別のパッケージの試験からも本番からも呼ばれない。
+
+### 10.3 見出しの数
+
+**§8.1 の6件（参照0件）と、ここで分けた11件（自ディレクトリの試験のみ）を合わせると、17件になる。**
+
+> **`internal` の179パッケージのうち、17パッケージは「自分以外に呼び出す者が居ない」（6件は誰も、11件は自分の試験だけ）。**
+
+**これは欠陥とは書かない。** 試験専用に置かれたもの、将来の経路のために先に置かれたもの、別モジュールから使う予定のものを排除しない。**本稿が書くのは、外から呼ぶ者が今いないという事実だけである。**
+
+### 10.4 分類を作るときに踏んだ誤り
+
+**最初の分類は28件を17件と数えた。** 原因は、`imp == p`（同じパッケージへの import）を一律に除外したことである。**Go の外部テストパッケージ（`package X_test`）は同じディレクトリに在り、`import "tei/internal/X"` と書く。** この形を除外すると、**自ディレクトリの試験しか無い11件が「試験専用」から消える。**
+
+**「同じパッケージへの import を除く」は、通常のコードでは正しい（自分を import できない）。だが外部テストパッケージでは誤りである。** 数える対象に `_test.go` が入るときは、この除外を外す。
+
+## 11. 欄を型で追う解析は、この環境では成立しなかった（2026-12-09 追記）
+
+§6 の分類は「パッケージ名を代理指標にした」粗いものだった。**型を追えば正確になるはずだと考えて、`go/types` で実装を試みた。成立しなかった。**
+
+### 11.1 何を試したか
+
+**狙い:** `*types.Selection`（フィールド選択）の `Obj()` が指す `*types.Var` を、`internal/semantic` の構造体の欄のオブジェクトと**同一性で照合**する。名前一致ではなく**同じ欄**を数える。これで「同じ名前を持つ別の型の欄」を拾わない。
+
+**方法1: ソースから型検査** — `go/importer` の `source` 版で依存を再帰的に型検査する。**179パッケージのうち78パッケージで型検査が失敗した**（外部依存の解決に失敗し、`pgx` などの型が壊れて代入不一致が連鎖する）。**壊れた型検査は部分的な `Selections` しか返さないが、エラーを捨てれば「静かに通る」。** これは本稿が §1 から追っている「静かに素通りする」形そのものである。
+
+**方法2: `go list -export` の export data から型検査** — `importer.ForCompiler(fset,"gc",lookup)` で export ファイルを引く。**225パッケージで型検査が失敗した**（方法1より悪化）。`golang.org/x/tools/go/packages` が無いこの環境では、モジュール解決を正しく扱う手段が無い。
+
+**どちらの方法でも、結果は下限値であり、公表できない。**
+
+### 11.2 それでも分かったこと
+
+**壊れた解析でも、低頻度の欄は候補として出た。** その一つ `semantic.Attribute.Value` を実読で確かめた。
+
+| 何を確かめたか | 結果 |
+| --- | --- |
+| 設定する箇所 | `internal/syntax/parser.go:2229`（`Value: declaredValue`）|
+| **読む箇所** | **`internal/formatversion/teicodec/teicodec.go:124`・`:126`・`:129` の3箇所だけ** |
+| 他の読み | **無い**（`.Value` の他の出現はすべて別の型の欄）|
+
+**だが、これは欠陥ではない。** `semantic.Attribute` の `Value` のコメントが目的を書いている——**「書かれた `value "..."` の三状態（Absent・空・値）を形式の層で保つ」**。**形式の往復のために在り、振る舞いを決める欄ではない。** 符号化だけが読むのは**設計どおり**である。
+
+**一般化: 「読む箇所が1つだけ」は「効かない」ではない。** その1つが**その欄の目的**であるかを、コメントと使われ方で確かめる。**欄のコメントが「形式のため」と言っているなら、判定に読まれないことは欠陥ではない。**
+
+### 11.3 残った方法
+
+**名前で検索して、当たった行を読む。** ただし**名前検索は同じ欄名の別型を数える**ので、**頻度の低い欄は必ず実読で確かめる**（`Attribute.Value` は名前検索で474件、型を追えば3件だった——**471件は別の型**）。
+
+**型を追う解析は、`golang.org/x/tools` を依存に加えられるようになったら再試行する。** 本稿の §6 と §9 は**その粗い方法の結果**であり、**型で追った結果ではない**と読む必要がある。
+
+## 12. 未接続の7関数は、設計文書でどう書かれているか（2026-12-09 追記）
+
+§5 の`internal/execution` の7関数を、**設計文書と1つずつ突き合わせた。** 結果は「未記録が多い」ではなく、**記述の仕方が三種類に分かれる**ことだった。
+
+| 関数 | 設計文書の書き方 | 記述の種類 |
+| --- | --- | --- |
+| `GuardFromGrants` | `PERMISSION_ADOPTION_PLAN_2026-11.md:58`「これで…の入口ができました。**プラグイン実行の直前に呼ぶ配線はまだです**」 | **(a) 未接続と明記** |
+| `RulePreconditions` | `HOOK_OUTCOME_AND_STEP_SKIP_DECLARATION_BOUNDARY_2026-12.md:271`「本番呼出し元 **0件**（参照は試験のみ）」 | **(a) 未接続と明記** |
+| `PermissionPreconditions` | `PERMISSION_ENFORCEMENT_SURVEY_2026-11.md:54` 追加の記述、`:96`「**プロファイルと宣言の一致を実行時に確かめる配線はまだです**」 | **(a) に近い（対象が関数そのものではない）** |
+| `Compensate` | `UNIFIED_FAILURE_MODEL_2026-11.md:152`「…を宣言順に全て試行します。1件が適用され別の1件が適用できなかった場合、従来は error も nil も返さない…」 | **(b) 振る舞いだけ記述** |
+| `EffectsOutsideTransaction` | `EFFECT_RULE_AUTHORING_DESIGN_2026-11.md:221`「…独立に観測すべき対象として切り出しました」 | **(b) 振る舞いだけ記述** |
+| `RequirementsFromCatalog` | `PERMISSION_ADOPTION_PLAN_2026-11.md:61`「追加しました」＋`:64` 使用例（`RunPlan` と組み合わせた断片） | **(b) 振る舞いだけ記述**（使用例は `RunPlan` 自体が本番0件） |
+| `RunStep` | **`plan/design`・`docs` に言及が1件も無い**（この文書を除く） | **(c) 記述なし** |
+
+### 12.1 三種類のうち、どれが危ないか
+
+| 種類 | 件数 | 読者に何を伝えるか |
+| --- | --- | --- |
+| (a) 未接続と明記 | 3 | **「まだ動かない」が伝わる** |
+| **(b) 振る舞いだけ記述** | **3** | **「動く」と読ませる。未接続とは書いていない** |
+| (c) 記述なし | 1 | 読者は存在に気づかない |
+
+**危ないのは (b) である。** `UNIFIED_FAILURE_MODEL_2026-11.md:152` は `Compensate` の振る舞いを**現在形で詳しく**書き、「従来は…でした」という**改善の記述**まで含む。**この文書だけを読んだ人は、補償が製品で動いていると読む。** だが本番の呼出し元は0件である。
+
+**「実装の改善を詳しく書いた文書」は、「未接続と書いた文書」より強く「動く」と読ませる。** 詳細さが、未接続の事実を覆い隠す。
+
+### 12.2 この棚卸しの価値は何か
+
+**新しい穴の発見ではない。** 設計文書は未接続をよく書いている——少なくとも (a) が3つあり、他にも `RunSequence`（`HOOK_OUTCOME...:122`）・`RunPlan`（`RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:464`・`UNIFIED_FAILURE_MODEL...:167`）・`servicehost`（`VERIFIED_COMPOSITION_BOM_AND_MATRIX_DESIGN_2026-11.md:325`）などが明記されている。
+
+**ただし `RunPlan` について書かれた「実行そのものは未接続」は、2026-12-07 の `-execute` 配線で古くなっている。** §13 で確かめた。**名前の呼出し元0件は今も0件であり、数は変わっていないが、結論は変わっている。**
+
+**価値は、散在する記録を一つの表にすることである。** 記録は**それぞれ別の文書・別の節に、別の目的で**書かれている（権限の導入計画、失敗モデル、フックの境界、RunPlan の設計）。**「この製品で今どれが動くか」を知りたい読者は、それらを全部読む必要がある。**
+
+**そして (b) と (c) は、この表を作るまで誰も指摘していなかった。** (b) は「動く」と読ませ、(c) は存在が見えない。
+
+## 13. 「呼出し元0件」は、配線が入っても0件のままである（2026-12-09 追記）
+
+§12 の表で (c) に分類した `RunStep` を追ったところ、**この棚卸しの方法そのものの弱点**が出た。
+
+### 13.1 `RunStep` は、既に解かれていた問題を解き直した第二実装である
+
+`plan/design/RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:462-474`（**2026-12-05**）は、`RunPlan` が本番未接続である理由を**宣言の欠け**として特定している。
+
+> `RunPlan` の `StepFunc` は `func(ctx, operation core.CanonicalID) StepResult` です。ところが、操作を実際に起動する `driver.Resolver.InvokeCapability` は `(ctx, applicationID, capabilityID, adapters, input any)` を要求します。…`semantic.RunPlan` は `applicationID` も、操作ごとの `input` の値も宣言しません。…**推測で書いた StepFunc は「実行した」と報告しながら、実際には違う入力で能力を呼ぶ危険があります。**
+
+**その二日後、同じ問題に対して二つの解決が作られた。**
+
+| 時刻 | commit | 何をしたか | 本番での状態 |
+| --- | --- | --- | --- |
+| **2026-12-07 15:01** | `dcad414d6`「`-execute` で計画を command 境界を通して実行できるようにする」 | `CapabilityStepRunner`＋`RunPlanThroughCommands` を配線 | **本番到達** |
+| 2026-12-07 16:54 | `5d5dfff36`「`-store-dsn` で宣言した効果を実PostgreSQLへ適用」 | 効果の適用を追加 | 本番到達 |
+| **2026-12-07 17:24** | `199225a4c`「run planの`StepFunc`にcapabilityの呼出しを接続する`RunStep`を足す」 | **`RunStep`＋`StepInvoker`＋`RunStepInput` を追加** | **本番呼出し元0件。試験も自分のファイルだけ** |
+
+**`RunStep` は、2時間23分前に既に配線されていた解決（`CapabilityStepRunner`）の後に足された。** `runstep.go`（91行）の全シンボル——`RunStep`・`StepInvoker`・`RunStepInput`・`stepOutcomeFromInvocation`——は、**ファイルの外から一度も参照されない**（`internal/execution` の中でさえ0件）。設計文書にも**1件も登場しない**。
+
+### 13.2 ところで、`RunPlan` の「実行そのものは未接続」は古い
+
+同じ文書 `RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:464`（2026-12-05）はこう書いている。
+
+> `execution.RunPlan`（と `RunPlanBound`）を**本番から呼ぶコードは0件**です。実行前判定（`PreflightRun`）と出力の件数（`MappedRowReader`）は CLI から到達しますが、**実行そのもの**は未接続のままです。
+
+**2026-12-09 の main では、実行は本番から到達する。** 連鎖を1行ずつ確かめた。
+
+```text
+cmd/tei/cli_run_plan.go:368   execution.RunPlanThroughCommands(...)      ← -execute で呼ばれる
+internal/execution/capability_step.go:279   func RunPlanThroughCommands(...)
+internal/execution/capability_step.go:280   step := CapabilityStepRunner{...}
+internal/execution/capability_step.go:281   return RunPlanWithBreakpoints(...)
+internal/execution/runplan_breakpoint.go:26 return RunPlanBound(...)
+```
+
+**`-execute` は広告された旗である**（`cmd/tei/cli_contract.go:121` の `Optional` に `"-execute (with -run-log and -application: runs the plan)"`、`cmd/tei/cli_run_plan.go:257` に「-execute runs the plan for real, through the command boundary」）。**したがって `RunPlanBound` は本番で呼ばれる。**
+
+### 13.3 この方法の弱点（本題）
+
+**`execution.RunPlanBound(` という修飾呼出しは、2026-12-05 から今日まで一度も無い。** 新しい入口（`RunPlanThroughCommands`）が足され、その中で**非修飾**に `RunPlanBound` を呼ぶ。**だから「`RunPlanBound` の外部呼出し元は0件」という数は、配線が入っても変わらない。**
+
+| | 2026-12-05（配線前）| 2026-12-09（配線後）|
+| --- | --- | --- |
+| `execution.RunPlanBound(` の外部呼出し | **0** | **0** |
+| 実行が本番から到達するか | **しない** | **する** |
+
+**数は同じで、事実は逆である。** **「修飾呼出しを数える」方法は、新しい入口が足されて旧名が内部で呼ばれる形の配線を、まったく見えない。**
+
+**これが、この棚卸しの方法（`パッケージ名.関数名(` を数える）の限界である。** §5 の7関数・§12 の分類はこの方法で作った。**「0件」は「その名前を外から呼ぶ者が居ない」であり、「その機構が未接続」ではない。**
+
+**正しい問いは「この機構に到達する入口が在るか」であり、そのためには入口の集合（`cmd/` から始まる呼出しの連鎖）を数える必要がある。** 名前ごとの数は、その一部しか見ていない。
+
+## 14. この文書が主張しないこと
 
 - **「dead な関数は消すべき」とは書かない。** 残す・除く・接続するのいずれも設計判断であり、本稿は状態を測って名指すまでである。
 - **`internal/directexecution` が不要だとは書かない。** 本番未到達と文書0件という**事実**だけを書く。意図的に試験専用として置かれた可能性を排除しない。
@@ -264,3 +431,15 @@ internal/database/sqlgen/sqlite/window_standard_boundary_test.go   (試験)
 - **§9.2 の「利用経路が見えない」は、この測定の範囲での話である。** `numbering` の保存先を選ぶ経路が別の形（設定・環境変数・プラグイン登録）で存在する可能性を排除しない。
 - **§9.4 の行数は `Get-Content` の行数であり、`parse.go` 1,319＋`generate.go` 661＋`model.go` 207 = 2,187 行である。** 改行文字を数える別の方法では 2,296 と出た——**数え方で 100 行以上違う**ので、行数を引用するときは数え方を添える。
 - **§9.4 の「1つの試験ファイルだけが import する」は、`import` 文の数である。** 別モジュール（`cmd/tei-studio/go.mod`）や、文字列・リフレクションによる参照は数えていない。
+- **§10 の分類は「試験が import しているか」だけを見ている。** 試験が**そのパッケージの何を**確かめているか（公開 API の一部だけか、全体か）は読んでいない。**HELPER の7件が「補助として正しい」と断定するのは、名前と使われ方からの推測であり、中身を1行ずつ確かめた結論ではない。**
+- **§10.3 の17件は、`internal` の179パッケージのうちである。** `cmd/`・`tools/`・`core/` のパッケージは含めていない。
+- **§10.4 の誤りは、私が一度出した数を訂正した記録である。** 28 と 17 のどちらが正しいかは「何を数えるか」で決まり、**本稿は外部テストパッケージからの import を数える側（28）を採る。** 採らなかった側の数（17）も、**別の問い（「別のパッケージから使われているか」）への答えとしては正しい。**
+- **§11 の型追跡の数（78・225パッケージの型検査失敗）は、私が2つの実装を試したときの実測である。** **この環境（`golang.org/x/tools` 不在）での結果であり、「TEI の型検査が壊れている」とは書かない**——`go build ./...` も `go test ./...` も通っており、**壊れたのは私の解析器の依存解決**である。
+- **§11.2 は `semantic.Attribute.Value` を欠陥と書かない。** 符号化だけが読むのは、欄のコメントが述べる目的（形式の三状態を保つ）どおりである。**他の低頻度欄も同じ形でありうる**——§6 の4件を「効かない欄」と断定しない。
+- **§12 の三分類は、私が `plan/design`・`docs` を文字列で検索して見つけた記述に基づく。** **`plan/evidence`・Issue・PR コメント・非公開資料は対象外**であり、**(c)「記述なし」は「どこにも書かれていない」ではなく「この検索範囲で見つからなかった」である。**
+- **§12.1 の「(b) が最も危ない」は評価であり、測定ではない。** 読者がどう読むかは測っていない。**私が (b) の文書だけを読んで「動く」と読んだ**という一事例に基づく。
+- **§12 の表は `internal/execution` の7関数に限った。** `internal/hook` の `RunSequence` などは §12.2 で名前を挙げたが、**同じ表には入れていない**。
+- **§13 は私の方法の弱点を書いた節であり、「RunPlan は未接続」と訂正した節ではない。** **`-execute` の到達はコードの連鎖で確かめたが、実際に `-execute` を実行して効果を観測したわけではない**（実行には実DB・権限環境が要る）。**「到達する」は「動かした」ではない。**
+- **§13.2 は `RUN_PLAN_AND_UNATTENDED_EXECUTION_DESIGN_2026-11.md:464` を「古い」と書く。** 同文書の**他の記述**（宣言の欠けの分析など）が古いとは書かない。**私が確かめたのは `-execute` の経路が在ることだけである。**
+- **§13.1 の「第二実装」は、`RunStep` が不要だったという主張ではない。** **0件の呼出し元と、先行する `CapabilityStepRunner` の存在という事実**だけを書く。**`RunStep` を残す判断（将来の差し替え等）を排除しない。**
+- **この文書の行番号は、`Select-String`（PowerShell）と Python の行分割で一致する値を採った。** **PowerShell の `Get-Content` 配列索引では1行ずれが出た**（同じファイルで `$lines[366]` が367行目、`Select-String` は368行目）。**行番号を引用するときは、2つの方法で一致することを確かめる。**
