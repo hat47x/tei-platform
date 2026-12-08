@@ -30,6 +30,17 @@ VERSION_RE = re.compile(r"(\d+\.\d+\.\d+\.\d+)")
 APP_IMAGE = "tei-studio-desktop-webview-smoke.exe"
 
 
+def observed_workbench_assets(expected, observed):
+    """Compare observed paths, not the complete embedded or executed asset set."""
+    if not isinstance(observed, list) or any(not isinstance(p, str) for p in observed):
+        return {"status": "unknown", "missing": None, "unexpected_workbench": None}
+    paths = set(observed)
+    missing = sorted(expected - paths)
+    unexpected = sorted(p for p in paths - expected if p.startswith("/workbench/"))
+    return {"status": "missing" if missing else "observed",
+            "missing": missing, "unexpected_workbench": unexpected}
+
+
 def expected_workbench_digests(environ):
     """Ordinary smoke has no pins; generated smoke requires both valid pins."""
     bundle = environ.get("TEI_GENERATED_WORKBENCH_BUNDLE_SHA256")
@@ -681,8 +692,10 @@ return {
         if page_state.get("workspaceOptions") != expected_options:
             raise RuntimeError(f"Initial workspace option was not rendered: {page_state.get('workspaceOptions')!r}")
         expected_assets = {"/workbench/main.js", "/workbench/style.css", "/wails/runtime.js"}
-        if not expected_assets.issubset(set(page_state.get("assets", []))):
-            raise RuntimeError(f"Workbench did not load all embedded runtime assets: {page_state.get('assets')!r}")
+        asset_observation = observed_workbench_assets(expected_assets, page_state.get("assets"))
+        facts["workbench_asset_observation"] = asset_observation
+        if asset_observation["status"] != "observed":
+            raise RuntimeError(f"Workbench required asset observation failed: {asset_observation!r}")
         if page_state.get("editorEditable") != "false" or page_state.get("graphLabel") != "読取り専用グラフ":
             raise RuntimeError("Workbench source or graph is not marked read-only")
 
