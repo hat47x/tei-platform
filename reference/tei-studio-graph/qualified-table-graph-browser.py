@@ -37,7 +37,7 @@ def main():
                 {id:'E-1',version:'v1',from:'A',to:'B',weight:10,row:'row-a',line:'line-1',y:65},
                 {id:'E-2',version:'v1',from:'A',to:'B',weight:10,row:'row-b',line:'line-2',y:150}]};
               const binding=(r,viewId)=>({viewId,scope:'W',kind:'edge-record',id:r.id,version:r.version});
-              window.install=(read, reverse=false, probeDuring=false)=>{
+              window.install=(read, reverse=false, probeDuring=false, swapTable=false, swapGraph=false)=>{
                 const attempt={}; activeAttempt=null;
                 document.querySelector('#publication').textContent='pending';
                 document.querySelector('#coverage').textContent='';
@@ -47,8 +47,9 @@ def main():
                 tableGuard.invalidate(); graphGuard.invalidate();
                 tableGuard.observeSource(source); graphGuard.observeSource(source);
                 const rows=reverse?[...read.rows].reverse():read.rows;
-                const t=tableGuard.stage({...source,bindings:rows.map(r=>binding(r,r.row))});
-                const g=graphGuard.stage({...source,bindings:[],edgeBindings:rows.map(r=>binding(r,r.line))});
+                const swapped=(r,swap)=>swap?{...r,id:r.id==='E-1'?'E-2':'E-1'}:r;
+                const t=tableGuard.stage({...source,bindings:rows.map(r=>binding(swapped(r,swapTable),r.row))});
+                const g=graphGuard.stage({...source,bindings:[],edgeBindings:rows.map(r=>binding(swapped(r,swapGraph),r.line))});
                 const emit=(medium,resolve)=>events.push({medium,read:read.revision,...(activeAttempt===attempt?resolve():{status:'stale'})});
                 const tableResult=tableGuard.publish(t,()=>{
                   const tbody=document.querySelector('#rows');
@@ -126,6 +127,27 @@ def main():
             assert page.locator('#coverage').inner_text() == 'unestablished'
             assert page.locator('#publication').inner_text() == 'published'
             print('PASS selection during publication is stale; fresh read restores both selection paths')
+            controls = detected = pair_misses = 0
+            for reverse in (False, True):
+                for st in (False, True):
+                    for sg in (False, True):
+                        page.evaluate("args=>install(read,...args)", [reverse, False, st, sg])
+                        for row, y, target in [('row-a', 65, 'E-1'), ('row-b', 150, 'E-2')]:
+                            page.locator(f'[data-row-id="{row}"]').click()
+                            click_edge(240, y)
+                            actual = page.evaluate('events.slice(-2).map(e=>e.ref)')
+                            oracle = {"scope": "W", "subject": {"kind": "edge-record", "id": target}, "version": "v1"}
+                            other = {"scope": "W", "subject": {"kind": "edge-record", "id": "E-2" if target == "E-1" else "E-1"}, "version": "v1"}
+                            assert actual == [other if st else oracle, other if sg else oracle]
+                            if st or sg:
+                                assert actual != [oracle, oracle]
+                                detected += 1
+                                pair_misses += int(actual[0] == actual[1])
+                            else:
+                                assert actual == [oracle, oracle]
+                                controls += 1
+            assert (controls, detected, pair_misses) == (4, 12, 4)
+            print('PASS independent oracle mutation matrix', controls, detected, pair_misses)
             assert not errors, errors
             print('Chromium', browser.version, 'no page errors')
         finally:
