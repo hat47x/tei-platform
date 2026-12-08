@@ -2183,6 +2183,8 @@ seedのD2は、allocation が `1` と `1` の二行を持つ。二行とも当�
 ### 77.4 主張しないこと
 
 - **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから `first` の表を流すことは、まだ確かめていない。
+
+> **2026-12-09 実走追記**：順序つき決定の**実PostgreSQLでの実走**を手元で確認した。契約のDB名（`tei_browse_read_e2e`）の使い捨てPostgreSQLへ `TEI_VIEW_PG_DSN` と `TEI_VIEW_PG_CONFIRM_ISOLATED` を設定し、`TestOrderedDecisionIsAppliedToSerializedRows`（第89節、#7774 が main に入れた実PostgreSQLの試験）が **PASS（7.78s）**。前段の band が後段の答えへ渡ることを、手元の実PostgreSQL 17.12 で確かめた。CI の postgres-suites でも同じ試験が名指しで走る。**ただしこの試験の表は `unique` であり、`first` の表の実PostgreSQL走行は、まだ確かめていない。**
 - `tei view` の行別表示（第65節）に `first` の答えが出ることは、この実走では確かめていない。
 - `first` の表の重なりが解析で指摘され続けることは変わらない（第71.3節）。実DBで答えが出ることは、表に問題が無いことを意味しない。
 - `first` が重なりを許すことは、その表が業務として正しいことでも、Ownerが受理したことでもない。
@@ -2614,7 +2616,8 @@ verdict says lowerable=true but the generator lowered=false
 ### 85.4 主張しないこと
 
 - **実PostgreSQL は使っていない。** 既存の実DB決定試験と同じ実SQLiteの経路である。PostgreSQLのCIスイートから流すことは、まだ確かめていない。
-- `tei view` の行別表示（第65節）に順序の先の答えが載ることは、この実走では確かめていない。
+
+> **2026-12-09 実走追記**：この経路の**実PostgreSQLでの実走**を手元で確認した（第77.4節の追記と同じ試験、`TestOrderedDecisionIsAppliedToSerializedRows`、PASS 7.78s）。第89節の `tei view` の行別表示に順序の先の答えが載ることも、この試験が実PostgreSQLで確かめている。
 - `takes` は生成Go（第72節）には下げていない。
 - 前段の答えが業務として正しいことでも、決定を受理したことでもない。前段の答えがこの行について何であったかを、検算できる形で返すだけである。
 
