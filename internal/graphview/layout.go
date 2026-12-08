@@ -27,14 +27,15 @@ type Bounds struct {
 	Padding float64 `json:"padding"`
 }
 
-// maxRoundableCanvas is the largest canvas this package places into. At 2^42
-// and above, the coordinate's own ulp is 0.0009765625 — already past the
-// half-thousandth a three-decimal rounding would promise — and the rounding
-// chain round(v*1000)/1000 adds its multiply, integer-round and divide errors
-// on top, so no bound follows from it. The layouts that still round (grid,
-// sequence) lose their rounding contract at that size, and the geo layout's
-// canvas-edge adjustment would exceed its own ulp budget. Such a canvas is
-// refused rather than drawn loosely.
+// maxRoundableCanvas is the largest canvas this package places into. This is
+// an implementation restriction, not a precision guarantee: at 2^42 and above,
+// the coordinate's own ulp is 0.0009765625 — past the half-thousandth — and
+// the rounding chain round(v*1000)/1000 adds its multiply, integer-round and
+// divide errors on top, so the layouts that still round (grid, sequence) have
+// no error bound at all there, and the geo layout's canvas-edge adjustment
+// would exceed its own ulp budget. The geo layout does not round, so its
+// drawn points are the transform output; the limit keeps that output's
+// canvas-edge adjustment within one ulp.
 const maxRoundableCanvas = 1 << 42
 
 // Point is one node's position. It is the only coordinate shape the layouts
@@ -111,10 +112,12 @@ type DeclaredPosition struct {
 // shapes survive; anything else would silently redraw the geography.
 //
 // Precision: the geo layout does not round the drawn points, so the reverse
-// map of a drawn point carries only the ordinary floating-point error of the
-// recorded arithmetic — orders of magnitude below the half-thousandth a
-// three-decimal quantization would add. When Scale is 0 nothing was placed and
-// the transform names no drawable point: it is out of the reverse map's scope.
+// map of a drawn point adds no three-decimal quantization. What it can restore
+// still depends on the offset, the scale and the declared range: a declared
+// difference smaller than the drawing space's ulp divided by the scale does
+// not survive into the drawn points, and the reverse map cannot return it.
+// When Scale is 0 nothing was placed and the transform names no drawable
+// point: it is out of the reverse map's scope.
 type GeoFit struct {
 	CRS       string  `json:"crs"`
 	AxisOrder string  `json:"axisOrder"`

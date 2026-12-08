@@ -87,13 +87,13 @@ Canonical / candidate Graph（modelref.Graph, schema tei.modelref.v0）
 
 ### 4.2 配置
 
-`graphview.Lay(LayoutRequest) (Placement, error)`。レイアウトは `grid`、`layered`、`radial`、`sequence`、`geo` の閉じた集合。bounds は有限で、**描画座標の契約が binary64 で成立する上限（2^42）を超える canvas は拒否する**——2^42 以上では座標自身の ulp が 0.0009765625 と 3桁契約の 0.0005 を超え、round(v*1000)/1000 の積と除算の丸めを足しても誤差の上限は導けないためである（どの layout も守れないので共通の拒否である）。
+`graphview.Lay(LayoutRequest) (Placement, error)`。レイアウトは `grid`、`layered`、`radial`、`sequence`、`geo` の閉じた集合。bounds は有限で、**2^42 を超える canvas は拒否する**（2^42 ちょうどは受理する）。この上限は**実装上の制限であって精度の保証ではない**: 2^42 以上では座標自身の ulp が 0.0009765625 と 3桁契約の 0.0005 を超え、round(v*1000)/1000 の丸め連鎖が加わるため、**丸める layout（grid／sequence）の丸め誤差には bound が無い**（既存の挙動。分数の幅で丸めが端を canvas 幅のわずかに外へ出すのも同じく既存の挙動）。上限は、丸めない geo の外枠補正が canvas の ulp 以内に収まることと、丸める layout の誤差が大きさと共に伸びることを抑えるために置いたものである。
 
 **レイアウトは投影を変更しない。** `Placement.Projection` は受け取った投影の複製であり、テストは全レイアウトでこれが等しいことを固定する。レイアウトが返すのは点（`Point{ID, X, Y}`）だけである。配置できなかったノードがあれば `UnplacedNodes` と `Losses` に出す。要求した最小間隔を満たせない場合は点を黙って動かさず `node-limit` として報告する。**`grid`／`layered`／`radial`／`sequence` は座標を小数第3位へ丸める**（分数の幅で丸めが端を canvas 幅のわずかに外へ出し得るのは既存の挙動である）。同じ入力が同じ点を返す。
 
 **`geo` 配置は描画点を丸めない。** 丸め連鎖 `round(v*1000)/1000` は乗算・整数化・除算のそれぞれで丸め、大きい座標では誤差の上限を導けない（B=3·2^40、v=B+21/2048 で 2/2048 px ずれる反例がある）。そこで geo は**変換の出力を float64 のまま返し**、決定性は binary64 の決定論で保つ。描画点を canvas の外枠 `[0, Width] × [0, Height]` 内に収める補正だけを行い、その幅は canvas の ulp 以内である（上限を超える canvas は拒否済み）。
 
-**`geo` 配置は宣言された座標を描く。** CRS と軸順（`lon-lat`／`lat-lon`）の宣言が必須で、無宣言・空白のみ・非有限な座標は配置前に拒否する。適用する変換は宣言最小値を原点とする相対への一様相似（等比・無回転・無軸交換）に限り、`GeoFit`（scale・origin・offset、未丸めの適用精度）として記録する。逆写像 `declared = origin + (pixel - offset) / scale` の誤差は**浮動小数点演算の数 ulp のみ**であり、3桁の量子化は加わらない。表現できない変換（微小 span で scale が溢れる場合）は拒否する。
+**`geo` 配置は宣言された座標を描く。** CRS と軸順（`lon-lat`／`lat-lon`）の宣言が必須で、無宣言・空白のみ・非有限な座標は配置前に拒否する。適用する変換は宣言最小値を原点とする相対への一様相似（等比・無回転・無軸交換）に限り、`GeoFit`（scale・origin・offset、未丸めの適用精度）として記録する。逆写像 `declared = origin + (pixel - offset) / scale` の誤差は **3桁の量子化を含まない**が、**復元できる精度は offset・scale・宣言範囲に依存する**: 宣言座標の差が描画空間の ulp を scale 倍した値より小さいとき（offset 50 px の座標系へ 1e-20 の差を宣言するなど）、その差は描画点に残らず、逆写像もそれを戻せない。表現できない変換（微小 span で scale が溢れる場合）は拒否する。
 
 **描画部品への変換は別関数。** `RendererInput(Placement)` は `reference/tei-studio-graph/graph.ts` の `GraphInput`（width、height、nodes の id/label/x/y、edges の id/source/target/label）に合わせる。端点に座標のない辺が一本でもあればエラーで拒否する。**このパッケージは DOM に触らない。** 描画の成否は既存の参照部品と実ブラウザでの確認に属する。
 

@@ -339,6 +339,14 @@ func TestGeoLayoutKeepsNearCoincidentFarSubjectsInsideTheBounds(t *testing.T) {
 	if !okA || !okB {
 		t.Fatalf("points = %+v, want a and b placed", placement.Points)
 	}
+	// The two ends of the fitted extent land at the canvas edges: the first
+	// at (or within floating-point dust of) 0, the second at 1000.
+	if a.X > 1e-9 || a.X < 0 {
+		t.Fatalf("a.X = %g, want the left edge of the fitted extent", a.X)
+	}
+	if b.X < 1000-1e-9 || b.X > 1000 {
+		t.Fatalf("b.X = %g, want the right edge of the fitted extent (1000)", b.X)
+	}
 	if a.X < 0 || a.X > 1000 || b.X < 0 || b.X > 1000 {
 		t.Fatalf("the near-coincident subjects left the bounds: a=%g b=%g", a.X, b.X)
 	}
@@ -359,6 +367,35 @@ func TestGeoLayoutKeepsNearCoincidentFarSubjectsInsideTheBounds(t *testing.T) {
 		if math.Abs(got-want.x) > 1e-9 {
 			t.Fatalf("the reverse map of %g gives %g, want the declared %g", want.point.X, got, want.x)
 		}
+	}
+}
+
+// The canvas limit is "above 2^42": the boundary itself and the width just
+// below it are accepted, the width just above it is refused. The test pins the
+// exact boundary so the documentation and the implementation cannot drift.
+func TestLayCanvasLimitBoundary(t *testing.T) {
+	projection := mapProjection(t)
+	limit := float64(1 << 42)
+	for _, tc := range []struct {
+		name    string
+		width   float64
+		refused bool
+	}{
+		{name: "just below the limit", width: math.Nextafter(limit, 0)},
+		{name: "exactly at the limit", width: limit},
+		{name: "just above the limit", width: math.Nextafter(limit, math.MaxFloat64), refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := geoRequest(projection, declaredPositions())
+			request.Bounds = graphview.Bounds{Width: tc.width, Height: 100, Padding: 0}
+			_, err := graphview.Lay(request)
+			if tc.refused && (err == nil || !strings.Contains(err.Error(), "round to three decimals")) {
+				t.Fatalf("width %g = %v, want a refusal", tc.width, err)
+			}
+			if !tc.refused && err != nil {
+				t.Fatalf("width %g = %v, want it accepted", tc.width, err)
+			}
+		})
 	}
 }
 
