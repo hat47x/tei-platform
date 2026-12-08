@@ -34,7 +34,7 @@ func TestDecideMultiHopRetainsSourceEvidence(t *testing.T) {
 	}
 	for _, c := range []struct {
 		values, answer, final string
-		missing, unread bool
+		missing, unread       bool
 	}{
 		{"purchase_amount=5000", "1", "100", false, false},
 		{"purchase_amount=null", "", "", true, false},

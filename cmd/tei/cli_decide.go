@@ -296,12 +296,12 @@ type decisionConditionReport struct {
 }
 
 type decisionPredecessorReport struct {
-	Operator string `json:"operator"`
-	Outcome  string `json:"outcome"`
-	Row      int    `json:"row,omitempty"`
-	Answer   string `json:"answer,omitempty"`
-	Input    string `json:"input,omitempty"`
-	Offered  bool   `json:"offered"`
+	Operator     string                      `json:"operator"`
+	Outcome      string                      `json:"outcome"`
+	Row          int                         `json:"row,omitempty"`
+	Answer       string                      `json:"answer,omitempty"`
+	Input        string                      `json:"input,omitempty"`
+	Offered      bool                        `json:"offered"`
 	Rows         []int                       `json:"rows,omitempty"`
 	Missing      []string                    `json:"missing,omitempty"`
 	Unread       []string                    `json:"unread,omitempty"`
@@ -312,17 +312,17 @@ type decisionPredecessorReport struct {
 
 func decisionPredecessorEvidence(predecessor workspace.DecisionPredecessorAnswer) decisionPredecessorReport {
 	report := decisionPredecessorReport{
-		Operator: string(predecessor.Operator),
-		Outcome: string(predecessor.Inference.Outcome),
-		Row: predecessor.Inference.Row,
-		Answer: predecessor.Inference.Answer,
-		Input: predecessor.Input,
-		Offered: predecessor.Offered,
-		Rows: predecessor.Inference.Rows,
-		Missing: predecessor.Inference.Missing,
-		Unread: predecessor.Inference.Unread,
-		Reasons: decideReasonReports(predecessor.Inference.Reasons),
-		CycleCut: predecessor.CycleCut,
+		Operator:  string(predecessor.Operator),
+		Outcome:   string(predecessor.Inference.Outcome),
+		Row:       predecessor.Inference.Row,
+		Answer:    predecessor.Inference.Answer,
+		Input:     predecessor.Input,
+		Offered:   predecessor.Offered,
+		Rows:      predecessor.Inference.Rows,
+		Missing:   predecessor.Inference.Missing,
+		Unread:    predecessor.Inference.Unread,
+		Reasons:   decideReasonReports(predecessor.Inference.Reasons),
+		CycleCut:  predecessor.CycleCut,
 	}
 	for _, earlier := range predecessor.Predecessors {
 		report.Predecessors = append(report.Predecessors, decisionPredecessorEvidence(earlier))
@@ -753,13 +753,13 @@ type decideBatchReport struct {
 
 // decideBatchRecordReport is one record's answer in the batch report.
 type decideBatchRecordReport struct {
-	Index   int      `json:"index"`
-	Outcome string   `json:"outcome"`
-	Row     int      `json:"row,omitempty"`
-	Answer  string   `json:"answer,omitempty"`
-	Rows    []int    `json:"rows,omitempty"`
-	Missing []string `json:"missing,omitempty"`
-	Unread  []string `json:"unread,omitempty"`
+	Index   int                       `json:"index"`
+	Outcome string                    `json:"outcome"`
+	Row     int                       `json:"row,omitempty"`
+	Answer  string                    `json:"answer,omitempty"`
+	Rows    []int                     `json:"rows,omitempty"`
+	Missing []string                  `json:"missing,omitempty"`
+	Unread  []string                  `json:"unread,omitempty"`
 	Reasons []decisionRowReasonReport `json:"reasons,omitempty"`
 	// Predecessors are the earlier decisions whose answers fed this record,
 	// in the order they were decided. They are stated by the table's `after`
