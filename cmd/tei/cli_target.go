@@ -37,7 +37,8 @@ type targetCLIArgs struct {
 	noCheckout bool
 	// language selects the target language: "go" (the default) lowers the
 	// rules into a Go application, "c" lowers them into a C99 bundle.
-	language string
+	language        string
+	sourceInventory bool
 }
 
 // stringList collects a repeatable flag.
@@ -65,6 +66,7 @@ func targetFlagSet(args *targetCLIArgs) *flag.FlagSet {
 	fs.BoolVar(&args.atomic, "atomic", false, "prepare the whole generation before replacing the published directory; the destination can briefly be absent")
 	fs.BoolVar(&args.noCheckout, "no-checkout", false, "do not observe the checkout; the input record then names no commit")
 	fs.StringVar(&args.language, "target", "go", "target language: go (default) or c")
+	fs.BoolVar(&args.sourceInventory, "source-inventory", false, "include the managed Source inventory in a C publication (experimental)")
 	return fs
 }
 
@@ -153,6 +155,9 @@ func runTargetCommand(args []string, out io.Writer) (int, error) {
 	case "", "go", "c":
 	default:
 		return resultInvalidArgument(out, targetCommand, fmt.Sprintf("-target %q is not go or c", cli.language))
+	}
+	if cli.sourceInventory && cli.language != "c" {
+		return resultInvalidArgument(out, targetCommand, "-source-inventory requires -target c")
 	}
 	if cli.language == "c" {
 		return runTargetCommandC(cli, out)
