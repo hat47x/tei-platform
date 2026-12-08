@@ -2,8 +2,16 @@
   "description": "在庫台帳の受入で使う独立 Expected。Seed の行と、業務上の意味から手で決めた。製品の出力から書き写していない。",
   "warehouses": {
     "1": {
-      "keys": ["11", "12", "13"],
-      "skuOrder": ["SKU-A", "SKU-B", "SKU-C"],
+      "keys": [
+        "11",
+        "12",
+        "13"
+      ],
+      "skuOrder": [
+        "SKU-A",
+        "SKU-B",
+        "SKU-C"
+      ],
       "onHand": {
         "11": "120",
         "12": "0",
@@ -17,8 +25,14 @@
       "skuUnique": "satisfied"
     },
     "2": {
-      "keys": ["21", "22"],
-      "skuOrder": ["SKU-A", "SKU-D"],
+      "keys": [
+        "21",
+        "22"
+      ],
+      "skuOrder": [
+        "SKU-A",
+        "SKU-D"
+      ],
       "onHand": {
         "21": "40",
         "22": "75"
@@ -51,5 +65,45 @@
       "quantityPositive": "satisfied",
       "movedOnNotAfterCountedOn": "undecided"
     }
+  },
+  "stockCounts": {
+    "description": "一覧 stock_ledger.stock_counts を warehouse_id=1 で読んだときの期待。棚卸は倉庫ごとに、実地数量と実施日を一件ずつ記録する。Query は counted_on, stock_count_id の順に並べる。",
+    "warehouse1": {
+      "keys": ["201", "202", "204"],
+      "rows": {
+        "201": {"sku": "SKU-A", "countedQuantity": "135", "countedOn": "2026-11-30"},
+        "202": {"sku": "SKU-B", "countedQuantity": "0", "countedOn": "2026-11-30"},
+        "204": {"sku": "SKU-A", "countedQuantity": "-3", "countedOn": "2026-11-30"}
+      },
+      "countedQuantityNonNegative": {
+        "201": "satisfied",
+        "202": "satisfied",
+        "204": "not-satisfied"
+      }
+    },
+    "emptyWarehouse": {
+      "note": "棚卸の無い倉庫は空の一覧を返す。関係が空だと主張しない（coverage は partial のまま）。",
+      "keys": []
+    }
+  },
+  "lowStock": {
+    "description": "一覧 stock_ledger.low_stock を below=50 で読んだときの期待。手持ちが50未満の在庫行を、手持ちの少ない順（同じなら主キー順）に全倉庫から並べる。",
+    "below": "50",
+    "keys": [
+      "13",
+      "12",
+      "21"
+    ],
+    "onHandNonNegative": {
+      "13": "not-satisfied",
+      "12": "satisfied",
+      "21": "satisfied"
+    },
+    "notAsked": [
+      "stock.movement.moved_on_not_after_counted_on",
+      "stock.movement.quantity_positive",
+      "stock.stock_count.counted_quantity_non_negative",
+      "stock.warehouse.stock.sku_unique"
+    ]
   }
 }

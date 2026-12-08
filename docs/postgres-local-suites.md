@@ -24,7 +24,9 @@ export PGPASSWORD='<パスワード>'   # リポジトリへ書かない
 
 for name in \
   tei_command_e2e \
+  tei_command_pg_e2e \
   tei_standard_crud_e2e \
+  tei_saveunit_e2e \
   tei_expected_state_e2e \
   tei_web_scoped_e2e \
   tei_org_axis_e2e \
@@ -43,8 +45,12 @@ workflow の `env:` と同じ変数を設定します。`PGUSER`・`PGPASSWORD` 
 
 ```bash
 export TEI_COMMAND_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_command_e2e?sslmode=disable"
+export TEI_COMMAND_STORE_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_command_pg_e2e?sslmode=disable"
+export TEI_COMMAND_STORE_PG_CONFIRM_ISOLATED=tei_command_pg_e2e
 export TEI_STANDARD_CRUD_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_standard_crud_e2e?sslmode=disable"
 export TEI_STANDARD_CRUD_PG_CONFIRM_ISOLATED=tei_standard_crud_e2e
+export TEI_SAVEUNIT_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_saveunit_e2e?sslmode=disable"
+export TEI_SAVEUNIT_PG_CONFIRM_ISOLATED=tei_saveunit_e2e
 export TEI_EXPECTED_STATE_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_expected_state_e2e?sslmode=disable"
 export TEI_EXPECTED_STATE_PG_CONFIRM_ISOLATED=tei_expected_state_e2e
 export TEI_WEB_SCOPED_PG_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/tei_web_scoped_e2e?sslmode=disable"
@@ -66,6 +72,8 @@ export TEI_TEST_POSTGRES_DSN="postgres://${PGUSER}:${PGPASSWORD}@localhost:5432/
 | --- | --- | --- |
 | コマンドのライフサイクル | `TEI_COMMAND_PG_DSN` | `internal/command/lifecyclepg` |
 | 標準CRUD | `TEI_STANDARD_CRUD_PG_DSN` | `internal/driver/standard_crud_pg_roundtrip_test.go` |
+| 汎用保存機構（親子を一取引で保存） | `TEI_SAVEUNIT_PG_DSN` | `internal/saveunit/postgres_pg_test.go` |
+| 宣言効果の実PostgreSQL適用（Command経路・CLI入口） | `TEI_COMMAND_STORE_PG_DSN` | `internal/command/postgres_store_pg_test.go`・`cmd/tei/cli_postgres_store_pg_test.go` |
 | 期待状態の更新 | `TEI_EXPECTED_STATE_PG_DSN` | `tools/reference-expected-state-update` |
 | Webのスコープ | `TEI_WEB_SCOPED_PG_DSN` | `reference/web-api-contract` |
 | 組織軸の as-of | `TEI_ORG_AXIS_PG_DSN` | `internal/operations/org_axis_*` |

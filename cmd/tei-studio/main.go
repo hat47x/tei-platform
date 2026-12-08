@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"flag"
 	"fmt"
@@ -27,7 +28,38 @@ func (w *workspaces) Set(value string) error {
 // StudioBridge is a Wails-only surface. Semantics and authorization are not
 // reimplemented here; the preconfigured read-only host is the sole delegate.
 // Keep the exported method set intentionally small.
-type StudioBridge struct{ host *studiohost.ReadOnly }
+type StudioBridge struct {
+	host *studiohost.ReadOnly
+	// save is the one-cell Source change. It is nil-safe: without a
+	// -source-write-grant every Accept is refused as not configured.
+	save *studioSourceSave
+}
+
+// PlanRequiredCellChange asks the selected Inspector Provider for a one-cell
+// required change at the caller's previous snapshot and returns the Shared
+// Acceptance Review. Nothing is written.
+func (b *StudioBridge) PlanRequiredCellChange(workspaceID, dataID, attributeID, snapshotFingerprint string, required bool) RequiredCellChangeResponse {
+	return sourceSaveOf(b).Plan(workspaceID, dataID, attributeID, snapshotFingerprint, required)
+}
+
+// AcceptRequiredCellChange saves a reviewed candidate through Shared
+// Acceptance after re-checking Workspace, Provider, snapshot and Writer Grant.
+func (b *StudioBridge) AcceptRequiredCellChange(workspaceID, candidateFingerprint, reviewFingerprint string) RequiredCellAcceptanceResponse {
+	return sourceSaveOf(b).Accept(workspaceID, candidateFingerprint, reviewFingerprint)
+}
+
+// LookupRequiredCellChange is the result inquiry for an Accept whose outcome
+// is unknown. It never writes.
+func (b *StudioBridge) LookupRequiredCellChange(workspaceID, candidateFingerprint string) RequiredCellAcceptanceResponse {
+	return sourceSaveOf(b).Lookup(workspaceID, candidateFingerprint)
+}
+
+func sourceSaveOf(b *StudioBridge) *studioSourceSave {
+	if b.save == nil {
+		b.save = &studioSourceSave{host: b.host, pending: map[pendingKey]*pendingChange{}}
+	}
+	return b.save
+}
 
 func (b *StudioBridge) ListWorkspaces() studiohost.ListResponse {
 	return b.host.ListWorkspaces()
@@ -40,6 +72,14 @@ func (b *StudioBridge) ValidateWorkspace(workspaceID string) studiohost.Validati
 }
 func (b *StudioBridge) InspectSubject(workspaceID, kind, subjectID string) studiohost.InspectionResponse {
 	return b.host.InspectSubject(workspaceID, kind, subjectID)
+}
+
+// GraphProjection shows one Workspace graph as a read-only figure and, when a
+// layout is named, the placement and the input shape the graph reference
+// renderer takes. It is a rendering, not an acceptance: the surface IDs mean
+// nothing outside the returned document.
+func (b *StudioBridge) GraphProjection(workspaceID, figure, layout string, width, height float64) studiohost.GraphProjectionResponse {
+	return b.host.GraphProjection(workspaceID, figure, layout, width, height)
 }
 
 // InspectSubjectAtSnapshot is a read-only freshness check for an earlier
@@ -85,6 +125,57 @@ func (b *StudioBridge) ViewApplication(workspaceID, applicationID string) studio
 func (b *StudioBridge) ViewPackage(workspaceID, applicationID, packageID string) studiohost.PackageResponse {
 	return b.host.ViewPackage(workspaceID, applicationID, packageID)
 }
+
+// SettingsProjection serves the declared settings structure, the value owner of
+// each sheet, and the message tables with their delegated language columns. It
+// reads no current value, no deployment configuration and no secret: Studio is a
+// design surface, and a value shown there would read as the design.
+func (b *StudioBridge) SettingsProjection(workspaceID string) studiohost.SettingsProjectionResponse {
+	return b.host.SettingsProjection(workspaceID)
+}
+
+// ViewRecipes exposes the standard-recipe composition status: how far the
+// standard derivation already carries each Data of one application, which
+// declared patterns reach nothing and why, and the declarations that would move
+// the design forward, ranked by coverage. It is the same read-only projection
+// the CLI prints (`tei recipes`), so the Studio screen and the CLI answer from
+// one derivation. The rank it carries is a coverage order within the reported
+// set, not a business priority, and the report grants no execution authority.
+func (b *StudioBridge) ViewRecipes(workspaceID, applicationID string) studiohost.RecipesResponse {
+	return b.host.ViewRecipes(workspaceID, applicationID)
+}
+
+// ViewOperationSurface and ViewOperationForm expose the derived operation
+// surface and one operation's screen form. Both are the same read-only
+// projections the CLI prints (`tei operations`, `tei operation-form`), so the
+// Studio screen and the CLI answer from one derivation (#1127). Neither method
+// executes an operation: the surface's autonomy class is not a runtime grant.
+func (b *StudioBridge) ViewOperationSurface(workspaceID, applicationID string) studiohost.OperationSurfaceResponse {
+	return b.host.ViewOperationSurface(workspaceID, applicationID)
+}
+func (b *StudioBridge) ViewOperationForm(workspaceID, applicationID, operationID string) studiohost.OperationFormResponse {
+	return b.host.ViewOperationForm(workspaceID, applicationID, operationID)
+}
+func (b *StudioBridge) ViewApplicationScreen(workspaceID, applicationID string) studiohost.ApplicationScreenResponse {
+	return b.host.ViewApplicationScreen(workspaceID, applicationID)
+}
+
+// ExecuteDerivedOperation runs the write the derived surface named for one
+// operation of one application.
+//
+// This is the Studio's first entrance that can change data. It is deliberately
+// shaped like the projections above it: the caller names an operation the
+// surface already showed, and the Host reads the binding from the same
+// derivation. A caller cannot supply a capability, so a screen cannot invoke one
+// it never displayed.
+//
+// The Host answers EXECUTION_UNSERVICEABLE when it composes no write service,
+// which is the state every unbound write is in. A business refusal (duplicate,
+// stale expected state) is a value with an outcome word, not a Failure: the
+// operation ran and said no.
+func (b *StudioBridge) ExecuteDerivedOperation(workspaceID, applicationID, operationID string, inputs map[string]string) studiohost.DerivedOperationRunResponse {
+	return b.host.ExecuteDerivedOperation(workspaceID, applicationID, operationID, inputs)
+}
 func (b *StudioBridge) PlanCommand(workspaceID, applicationID, patternID, capabilityID string, inputs map[string]string) studiohost.CommandPlanResponse {
 	return b.host.PlanCommand(workspaceID, applicationID, patternID, capabilityID, inputs)
 }
@@ -113,8 +204,16 @@ func main() {
 	var paths workspaces
 	var port int
 	var webviewDebugPort int
+	// -write-dsn is opt-in for the same reason the CLI's -output-dsn is: a
+	// write changes business data, so the Host must be told which database to
+	// reach rather than discovering one. Without it every Studio entrance stays
+	// a read projection and a derived write answers EXECUTION_UNSERVICEABLE.
+	var writeDSN string
 	flag.Var(&paths, "workspace", "read-only allowed workspace directory (repeatable)")
+	flag.StringVar(&writeDSN, "write-dsn", "", "write-dsn: PostgreSQL DSN for derived writes; when set, the Studio can execute a bound create/update (changes business data, so it is opt-in; requires exactly one -workspace)")
 	flag.IntVar(&port, "port", 43123, "loopback HTTP port for server build")
+	var sourceWriteGrant string
+	flag.StringVar(&sourceWriteGrant, "source-write-grant", "", "operator-issued grant file (outside every workspace) that lets Studio save listed Sources")
 	flag.IntVar(&webviewDebugPort, "webview-debug-port", 0, "loopback WebView2 debugging port for desktop smoke checks")
 	flag.Parse()
 	// Wails server mode honors WAILS_SERVER_HOST over ServerOptions.Host.
@@ -131,14 +230,18 @@ func main() {
 	if err := validateBuildConfiguration(); err != nil {
 		log.Fatal(err)
 	}
-	host, err := newStudioHost(paths)
+	host, err := newStudioHostWithWriteService(context.Background(), paths, writeDSN)
 	if err != nil {
 		log.Fatal(err)
 	}
 	// The HTTP route is local-only and opt-in. The existing Wails Bridge
 	// remains available without an API token; neither entrance shells out
 	// to the CLI or supplies a new workspace/meaning authority.
-	services := []application.Service{application.NewService(&StudioBridge{host: host})}
+	save, err := newStudioSourceSave(host, sourceWriteGrant, host.TrustedRoots())
+	if err != nil {
+		log.Fatal(err)
+	}
+	services := []application.Service{application.NewService(&StudioBridge{host: host, save: save})}
 	if token, set := os.LookupEnv(inspectionHTTPTokenEnv); set {
 		api, err := newInspectionHTTPService(host, token)
 		if err != nil {

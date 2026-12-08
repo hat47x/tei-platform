@@ -71,7 +71,6 @@ func TestFirstChangeWalkthroughWebUsesEditedWorkspace(t *testing.T) {
 		"export TEI_WEB_READ_PG_DSN=",
 		`-workspace "$TEI_FIRST_WORKSPACE" -application order_entry`,
 		"-serve-read-from-db",
-		"-diagnostic-unaccepted-source",
 		"sales.order_line.unit_price_positive",
 		"sales.order.lines.line_number_unique",
 		"`not-satisfied`",

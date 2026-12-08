@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,14 +17,7 @@ import (
 // runExternalCandidatesCommand or operations.ExternalCandidates directly is
 // not evidence that the advertised command is really reachable.
 func TestExternalCandidatesR3AActualCLIProcess(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", binary, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tei CLI: %v\n%s", err, out)
-	}
+	binary := sharedCLIBinary(t)
 
 	// The selected Graph exists only in this explicit synthetic contract
 	// fixture. The original captured 6.8.0 file is receipt-only.

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -48,14 +47,7 @@ func runExecuteForTest(t *testing.T, binary, workspace string, extra ...string) 
 
 func buildExecuteCLI(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "tei")
-	if os.PathSeparator == '\\' {
-		binary += ".exe"
-	}
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
-	return binary
+	return sharedCLIBinary(t)
 }
 
 // A reference execution can fail for reasons the caller fixes differently:

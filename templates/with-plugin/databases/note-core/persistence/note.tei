@@ -1,0 +1,10 @@
+persist note_core.note {
+    database note_core
+    semantic change_me.note
+    table public.notes
+
+    column change_me.note.note_id -> note_id storage varchar required
+    column change_me.note.body -> body storage text required
+
+    primary-key change_me.note.note_id
+}

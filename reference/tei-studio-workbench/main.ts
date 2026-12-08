@@ -25,6 +25,14 @@ import {
 } from "./presentation.ts";
 // The production Inspector is the contract-generated Reader, never a local copy.
 import { readInspection } from "./inspection-reader.generated.ts";
+import {
+  createSourceSaveClient,
+  describeFailure,
+  inspectedSnapshot,
+  requiredChangeTarget,
+  type RequiredCellAcceptance,
+  type RequiredCellChange,
+} from "./source-save.ts";
 import type { Entry, Subject, Finding, Catalog } from "./presentation.ts";
 
 type Reply =
@@ -68,8 +76,124 @@ type RequiredPreviewContext = {
   inspection: unknown;
 };
 let requiredPreviewContext: RequiredPreviewContext | null = null;
+// The save path (#4583). The Host keeps the candidate; this screen keeps only
+// the fingerprints the Host returned, and the context they were made in.
+let saveClient: ReturnType<typeof createSourceSaveClient> | null = null;
+let reviewedChange: { context: RequiredPreviewContext; change: RequiredCellChange } | null = null;
+// An Accept whose outcome is unknown survives a workspace switch: the only
+// allowed next step is to look it up, never to send it again.
+let unknownAccept: { workspaceID: string; candidateFingerprint: string } | null = null;
+function currentRequiredContext(): RequiredPreviewContext | null {
+  const current = requiredPreviewContext;
+  if (!current || disposed || current.workspaceID !== workspace.value ||
+      current.workspaceEpoch !== workspaceEpoch ||
+      current.inspectionEpoch !== inspectionEpoch ||
+      current.catalog !== catalogSnapshot || !selected ||
+      subjectKey(current.subject) !== subjectKey(selected)) return null;
+  return current;
+}
+function clearRequiredReview() {
+  reviewedChange = null;
+  element<HTMLButtonElement>("accept-required").disabled = true;
+  const review = element<HTMLElement>("required-review");
+  review.hidden = true;
+  review.textContent = "";
+}
+function showSaveStatus(text: string, state: string) {
+  const status = element("required-save-status");
+  status.textContent = text;
+  status.dataset.state = state;
+}
+async function reviewRequired() {
+  const current = currentRequiredContext();
+  clearRequiredReview();
+  if (!current || !saveClient) {
+    clearRequiredPreview();
+    return;
+  }
+  let target: { dataID: string; attributeID: string }, snapshot: string;
+  try {
+    target = requiredChangeTarget(current.catalog, current.subject);
+    snapshot = inspectedSnapshot(current.inspection);
+  } catch (error) {
+    showSaveStatus("Reviewを取得できません：" + (error instanceof Error ? error.message : "INVALID"), "refused");
+    return;
+  }
+  showSaveStatus("Shared AcceptanceのReviewを取得しています。", "pending");
+  const reply = await saveClient.plan(current.workspaceID, target.dataID, target.attributeID, snapshot, true);
+  if (currentRequiredContext() !== current) return; // a later selection owns the screen
+  if (!reply.ok || !reply.value) {
+    showSaveStatus("Reviewを取得できません：" + describeFailure(reply.failure), "refused");
+    return;
+  }
+  const change = reply.value;
+  reviewedChange = { context: current, change };
+  const review = element<HTMLElement>("required-review");
+  review.textContent =
+    `${change.sourcePath}: ${change.before} → ${change.after}（Provider ${change.providerId}）\n` +
+    `書込許可: ${change.writerGrant}\n\n${change.reviewText}`;
+  review.hidden = false;
+  const ready = change.acceptable && change.writerGrant === "granted" && !unknownAccept;
+  element<HTMLButtonElement>("accept-required").disabled = !ready;
+  showSaveStatus(ready
+    ? "Reviewを表示しています。内容を確認して「受理して保存」を押すと、元の定義資産へ保存します。"
+    : "このReviewは保存できません（受理不可、書込許可なし、または結果不明の保存があります）。", ready ? "reviewed" : "refused");
+}
+function showAccepted(result: RequiredCellAcceptance) {
+  const saved = result.saved!;
+  const status = element("required-save-status");
+  // The driver of the Windows check reads these, not the prose.
+  status.dataset.savedSourcePath = saved.sourcePath;
+  status.dataset.savedSourceFingerprint = saved.sourceFingerprint;
+  status.dataset.savedSnapshotFingerprint = saved.snapshotFingerprint;
+  status.dataset.decisionRecord = result.decisionRecord ?? "";
+  showSaveStatus(
+    `保存しました：${saved.sourcePath}（${saved.attributeId} required=${saved.required}）。` +
+    `再読込したSourceの指紋 ${saved.sourceFingerprint}、Snapshot ${saved.snapshotFingerprint}。`, "saved");
+}
+async function acceptRequired() {
+  const reviewed = reviewedChange;
+  if (!reviewed || !saveClient || unknownAccept) return;
+  element<HTMLButtonElement>("accept-required").disabled = true;
+  showSaveStatus("Shared Acceptanceで受理しています。", "pending");
+  const { workspaceId, candidateFingerprint, reviewFingerprint } = reviewed.change;
+  const reply = await saveClient.accept(workspaceId, candidateFingerprint, reviewFingerprint);
+  reviewedChange = null;
+  if (reply.ok && reply.value?.state === "accepted" && reply.value.saved) {
+    showAccepted(reply.value);
+    // The World changed; every projection of the old one is stale.
+    await loadWorkspace();
+    return;
+  }
+  if (reply.failure?.effectUnknown || reply.failure?.retryable === "lookup_first") {
+    unknownAccept = { workspaceID: workspaceId, candidateFingerprint };
+    element("lookup-required").hidden = false;
+  }
+  showSaveStatus("保存できません：" + describeFailure(reply.failure), unknownAccept ? "unknown" : "refused");
+}
+async function lookupRequired() {
+  const pending = unknownAccept;
+  if (!pending || !saveClient) return;
+  const reply = await saveClient.lookup(pending.workspaceID, pending.candidateFingerprint);
+  if (!reply.ok || !reply.value) {
+    showSaveStatus("照会できません：" + describeFailure(reply.failure), "unknown");
+    return;
+  }
+  if (reply.value.state === "accepted" && reply.value.saved) {
+    unknownAccept = null;
+    element("lookup-required").hidden = true;
+    showAccepted(reply.value);
+    await loadWorkspace();
+    return;
+  }
+  unknownAccept = null;
+  element("lookup-required").hidden = true;
+  showSaveStatus("保存は記録されていません。Sourceを観測し直してから、改めてReviewを取得してください。", "refused");
+}
 function clearRequiredPreview() {
   requiredPreviewContext = null;
+  clearRequiredReview();
+  element<HTMLButtonElement>("review-required").disabled = true;
   element<HTMLButtonElement>("preview-required").disabled = true;
   element("required-preview-status").textContent =
     "Data属性をInspectしてから、候補を作成できます。";
@@ -446,6 +570,7 @@ async function inspect(subject: Subject) {
         subject, catalog, inspection: raw,
       };
       element<HTMLButtonElement>("preview-required").disabled = false;
+      element<HTMLButtonElement>("review-required").disabled = saveClient === null;
       element("required-preview-status").textContent =
         "現在のInspect結果から、未審査の候補を作成できます。";
     }
@@ -671,6 +796,9 @@ element("inspect-pinned").addEventListener("click", () => {
 renderPin();
 search.addEventListener("input", renderList);
 element("preview-required").addEventListener("click", showRequiredPreview);
+element("review-required").addEventListener("click", () => void reviewRequired());
+element("accept-required").addEventListener("click", () => void acceptRequired());
+element("lookup-required").addEventListener("click", () => void lookupRequired());
 element("validate").addEventListener(
   "click",
   () => void panel.execute("validate"),
@@ -699,6 +827,9 @@ async function connect() {
   client = createReadOnlyClient((name: string, ...args: unknown[]) =>
     runtime.Call.ByName(name, ...args),
   ) as Client;
+  saveClient = createSourceSaveClient((name: string, ...args: unknown[]) =>
+    runtime.Call.ByName(name, ...args),
+  );
   const refs = unwrap(await client.listWorkspaces());
   if (
     !Array.isArray(refs) ||

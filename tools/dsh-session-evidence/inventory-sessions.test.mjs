@@ -17,6 +17,7 @@ import {
   PRESENT,
   UNREADABLE,
   goalShapeUnderstood,
+  goalStateFor,
   inventorySessions,
   renderTable,
   resolveSessionCacheDir,
@@ -399,4 +400,154 @@ test("a reshaped goal row is reported by name instead of printing a clean table"
   const table = renderTable(inv, { nowMs: NOW });
   assert.match(table, /goal unreadable/);
   assert.doesNotMatch(table, /\(no goal\)/);
+});
+
+// --- the `current` slot's own shape ------------------------------------------
+// The version guard covers format moves DSH announces, and `goalShapeUnderstood`
+// covers a renamed `current` key. Neither covers the case where the key is
+// still there and holds something that is not a goal.
+//
+// Measured 2026-12-06 against the live cache: 938 projections, all version 7;
+// `goal.val` carried `current` in every one; `current` was `null` in 793 and a
+// goal object in 145; all 145 goals carried `objective` as a non-empty string.
+// So every shape below is one the installed DSH does not write today — which
+// is exactly why it needs a fixture rather than a live observation: a future
+// DSH may write one of them, and the reader must not announce a goal-less
+// workspace when it does.
+
+test("a `current` slot holding a shape that is not a goal is UNREADABLE, not ABSENT", () => {
+  // Each of these puts something in `current` that is neither null nor a goal
+  // object with a readable objective. The reader cannot say "there is no
+  // goal" about them, so ABSENT would be a claim it has no basis for.
+  const shapes = [
+    {},
+    { goal: null },
+    { goal: {} },
+    { goal: { id: "g" } },
+    { goal: { id: "g", objective: "" } },
+    { goal: { id: "g", objective: 7 } },
+    { goal: { id: "g", objective: null } },
+    "current",
+    7,
+    [],
+  ];
+  for (const current of shapes) {
+    const doc = projection({ objective: "unused" });
+    doc.record.rows.goal = { ver: 6, seq: 1, val: { current } };
+    const summary = summarizeProjection(doc, "session-badcurrent.json");
+    assert.equal(
+      summary.goal.state,
+      UNREADABLE,
+      `current=${JSON.stringify(current)} must not read as absent`,
+    );
+    assert.equal(summary.goal.objective, null);
+  }
+});
+
+test("a goal whose objective cannot be quoted is UNREADABLE, not PRESENT with a null objective", () => {
+  // The key `objective` exists but carries nothing quotable. Reporting
+  // PRESENT here would say "this Session has a goal" while showing no goal
+  // text — the reader would have to guess what the row meant.
+  const doc = projection({ objective: "unused" });
+  doc.record.rows.goal = {
+    ver: 6,
+    seq: 1,
+    val: { current: { goal: { id: "g", phase: "active" }, roundsStarted: 1 } },
+  };
+  const summary = summarizeProjection(doc, "session-noobjective.json");
+  assert.equal(summary.goal.state, UNREADABLE);
+});
+
+test("an unreadable `current` never prints as '(no goal)'", () => {
+  const doc = projection({ objective: "unused" });
+  doc.record.rows.goal = { ver: 6, seq: 1, val: { current: {} } };
+  const dir = writeCache({ "session-emptycurrent.json": doc });
+  const inv = inventorySessions({ cacheDir: dir, nowMs: NOW });
+  assert.equal(inv.sessions.length, 1);
+  assert.equal(inv.sessions[0].goal.state, UNREADABLE);
+  const table = renderTable(inv, { nowMs: NOW });
+  assert.match(table, /goal unreadable/);
+  assert.doesNotMatch(table, /\(no goal\)/, "a shape the reader cannot interpret must not claim there is no goal");
+});
+
+test("goalStateFor separates 'no goal' from 'a goal' from 'a shape I cannot read'", () => {
+  assert.equal(goalStateFor({ state: PRESENT, value: { current: null } }), ABSENT);
+  assert.equal(goalStateFor({ state: PRESENT, value: { current: { goal: { objective: "o" } } } }), PRESENT);
+  assert.equal(goalStateFor({ state: PRESENT, value: { current: {} } }), UNREADABLE);
+  assert.equal(goalStateFor({ state: PRESENT, value: { current: { goal: { id: "g" } } } }), UNREADABLE);
+  assert.equal(goalStateFor({ state: PRESENT, value: { active: {} } }), UNREADABLE);
+  assert.equal(goalStateFor({ state: PRESENT, value: null }), UNREADABLE);
+  assert.equal(goalStateFor({ state: ABSENT, value: null }), UNREADABLE);
+});
+
+// --- working directory attribution --------------------------------------------
+// `--cwd` answers "which Sessions are working in this directory?". A Session
+// whose working directory this reader could not read cannot be placed in this
+// directory OR in another one, so excluding it without saying so turns a
+// partial answer into a complete-looking one.
+
+test("a Session whose working directory cannot be read is reported, not silently dropped", () => {
+  const dir = writeCache({
+    "session-here.json": projection({ cwd: path.join(os.tmpdir(), "ws-here"), objective: "here" }),
+    "session-unknown.json": projection({ cwd: null, objective: "unknown home" }),
+  });
+  const inv = inventorySessions({
+    cacheDir: dir,
+    nowMs: NOW,
+    cwdFilter: path.join(os.tmpdir(), "ws-here"),
+  });
+  assert.equal(inv.counts.parsed, 2);
+  assert.equal(inv.counts.shown, 1);
+  assert.equal(inv.sessions[0].goal.objective, "here", "the matching Session is still listed");
+  assert.equal(inv.counts.unattributed, 1, "the Session with no readable cwd is counted, not hidden");
+  const problems = inv.problems.filter((p) => p.kind === "cwd-filter-unattributed");
+  assert.equal(problems.length, 1);
+  assert.match(problems[0].message, /1 projection/);
+  assert.match(problems[0].message, /working directory could not be read/);
+});
+
+test("a Session in a known different working directory is excluded without being called a read failure", () => {
+  // Its cwd IS readable and it IS elsewhere. That is a fact, not a partial
+  // read, so it must not be reported as unreadable.
+  const dir = writeCache({
+    "session-here.json": projection({ cwd: path.join(os.tmpdir(), "ws-here"), objective: "here" }),
+    "session-elsewhere.json": projection({ cwd: path.join(os.tmpdir(), "ws-else"), objective: "elsewhere" }),
+  });
+  const inv = inventorySessions({
+    cacheDir: dir,
+    nowMs: NOW,
+    cwdFilter: path.join(os.tmpdir(), "ws-here"),
+  });
+  assert.equal(inv.counts.shown, 1);
+  assert.equal(inv.counts.unattributed, 0);
+  assert.equal(inv.problems.filter((p) => p.kind === "cwd-filter-unattributed").length, 0);
+});
+
+test("a cwd filter that matched nothing but had an unreadable cwd reports the unreadable one", () => {
+  // The filter matched nothing AND one Session could not be placed. The
+  // "excluded all" message must not claim a comparison that never happened:
+  // it has to say how many projections could actually be checked, and the
+  // unreadable one is reported on its own.
+  const dir = writeCache({
+    "session-unknown.json": projection({ cwd: null, objective: "unknown home" }),
+  });
+  const inv = inventorySessions({
+    cacheDir: dir,
+    nowMs: NOW,
+    cwdFilter: path.join(os.tmpdir(), "ws-nope"),
+  });
+  assert.equal(inv.counts.shown, 0);
+  assert.equal(inv.counts.unattributed, 1);
+
+  const unattributed = inv.problems.filter((p) => p.kind === "cwd-filter-unattributed");
+  assert.equal(unattributed.length, 1);
+
+  const excludedAll = inv.problems.filter((p) => p.kind === "cwd-filter-excluded-all");
+  assert.equal(excludedAll.length, 1);
+  assert.match(excludedAll[0].message, /could not be checked/);
+  assert.doesNotMatch(
+    excludedAll[0].message,
+    /1 projections parsed, none with this working directory/,
+    "the old wording claimed the unreadable projection was compared against the path",
+  );
 });

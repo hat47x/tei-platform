@@ -1,0 +1,114 @@
+# 標準グラフの演算と、意味投影／視覚表現の分離
+
+- **作成**：2026-12-02
+- **状態**：**設計と参照実装（`internal/modelref` の graph operations、`internal/graphview`）**。CLI への公開、Studio への接続、製品の図法としての受入は未実施。ここに書く型・schema 識別子は採用済みの製品契約ではない。
+- **主な文献・根拠**：TEI 製品要求（[RQ-013](../../requirements/TEI_PRODUCT_REQUIREMENTS.md) の図表体系と標準表現型）、[ノード表現の共通化](DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md)、[三要素Methodと図法](THREE_ELEMENT_METHOD_DIAGRAM_CONTRACT_2026-10.md)、[三視点図と cross-reference の投影](THREE_VIEW_DIAGRAM_CROSS_REFERENCE_PROJECTION_2026-11.md)、[トポロジーの横断表現](TOPOLOGY_COMPOSITE_VIEWS_AND_PIPELINE_2026-10.md)。コードは `internal/modelref`（標準グラフと演算）と `internal/graphview`（投影と配置）、表示部品は `reference/tei-studio-graph`。
+
+## 1. 何を足し、何を足していないか
+
+**足したもの。** 標準グラフ（`modelref.Graph`、schema `tei.modelref.v0`）に対する**読み取り専用のグラフ演算**と、そのグラフを**図へ射影する型**である。演算は `Validate`／`Diff`／`Impact`／`Trace` が扱わなかった問い、すなわち「ある対象からどこまで辿れるか」「どの辺が循環を閉じるか」「二つのグラフを合わせると何が衝突するか」に答える。投影は「何を見せるか」と「どこに描くか」を二つの層に分ける。
+
+**足していないもの。** 新しいグラフ正本、第二の Resolver、図の描画エンジン、CLI の公開コマンド、Studio の画面、特定図法の製品採用である。`internal/graphview` は DOM も SVG も持たない。描画は既存の `reference/tei-studio-graph`（読取り専用 SVG）へ**入力形状を変換するところまで**で、接続はまだしていない。
+
+## 2. なぜ二層に分けるか
+
+一つの失敗を防ぐためである。**「この図に描かれていない」を「モデルに存在しない」と読むこと。**
+
+同じ合併症は既にこのリポジトリで個別に記録されている。三要素の図は宣言された crossReference だけを描き、`cross-reference` サブコマンドは宣言が含意する辺を出すため、二つの辺集合は異なる（[#6472](https://github.com/hat47x/tei-platform/issues/6472)）。`realize X with custom go` は二つの索引経路から同じ辺として二度現れ、一度に畳まないと「二つの実装がある」と読まれた（[#4024](https://github.com/hat47x/tei-platform/pull/4024)）。平行辺と自己ループは表と図の往復で取り違えられる（[#6091](https://github.com/hat47x/tei-platform/issues/6091)）。どれも**表現の欠落を意味の欠落として読んだ**結果である。
+
+そこで層を分ける。
+
+```text
+Canonical / candidate Graph（modelref.Graph, schema tei.modelref.v0）
+        │
+        ├─ graph operations  近傍・到達閉包・単純経路・次数・誘導部分グラフ・和結合
+        │      （意味は変えない。辿れない辺は理由つきで報告する）
+        │
+        ├─ Projection        どの Node/Edge を、どの図法で見せるか
+        │      ＋ Losses（この図法が表現できないもの）を必ず併記する
+        │
+        └─ Layout            座標だけを決める。Projection を変更しない
+               ＋ 配置できなかったものを Losses として返す
+```
+
+**上から下へは一方向である。** Layout は Projection を受け取るが、Projection は Layout を知らない。したがって同じ投影を、グリッドでも階層でも放射でも描ける。座標を持たない表・テキストへも同じ投影から出せる。図法（figure）は「何を主張する図か」であり、配置（layout）は「どう並べるか」であって、両者は独立に選べる。ただし両者が噛み合わない組（例：階層図をグリッドで描く）は描いたうえで Loss として明示する。
+
+**意味モデルと視覚表現の分離は、ID の層でも守る。** 投影が持つ `Node.ID` は、その投影の中だけで意味を持つ表示キーである。`modelref.Key`（scope と kind と ID）から導出するが、`InspectSubject` の引数、Source のパス、権限のトークンではない。呼出し側は `graphview.KeyOf` で qualified Key に戻してから既存 Operation へ渡す。この規約は [Graph 表示部品の Consumer 契約](../../reference/tei-studio-graph/README.md)（表示 ID と qualified Key の対応を Consumer が所有する）と同じであり、[#1124](https://github.com/hat47x/tei-platform/issues/1124) の選択 epoch 設計と衝突しない。
+
+## 3. グラフ演算（`internal/modelref`）
+
+`modelref` に置いた理由は、**辺の同一性と key の順序の定義が既にそこにある**からである。新しいパッケージに演算を置くと、平行辺の比較、evidence を集合として扱う規約、`invalid-source` などの理由語彙を写すことになり、二つの定義が食い違う余地ができる。`internal/modelref/derivedbridge` が既に「modelref の型を読む投影」であるのと同じ位置づけで、演算も modelref の読み取りとして置く。
+
+| 演算 | 入口 | 答える問い |
+| --- | --- | --- |
+| 近傍 | `Adjacency.Neighborhood(roots, direction, depth)` | 指定した深さまでに何が見えるか |
+| 到達閉包 | `Adjacency.ReachableFrom(roots, direction)` | 到達可能な全体と、循環を閉じる成分 |
+| 単純経路 | `Adjacency.SimplePaths(from, to, direction, limits)` | 二点を結ぶ反復なしの経路。上限で打ち切ったら申告する |
+| 次数 | `Adjacency.Degrees()` | 各ノードの入次数・出次数・自己ループ |
+| 誘導部分グラフ | `Adjacency.Induced(keys)` | 指定したノード集合の間の全辺 |
+| 和結合 | `Union(graphs...)` | 同じ key の衝突、同じ辺の重複 |
+
+**すべての演算が守る三つの規則。**
+
+1. **辿れない辺は捨てず、理由を付して報告する。** 始点が未宣言・曖昧、終点が未解決、型不一致、版不一致。理由語彙は `TraceRow.Issue` と同じ文字列を使う（`invalid-source`、`ambiguous-source`、`missing-reference`、`ambiguous-reference`、`wrong-kind`、`version-mismatch`、`invalid-reference`）。Trace と walk で「なぜ辿れなかったか」の言い方が違うと、二つの結果を比べられない。
+2. **結果は常に正規順序である。** key は `CompareKeys`（scope、kind、ID の順）、辺は `CompareEdges`（始点、終点、関係、evidence 集合）。map の反復順を出力へ漏らさない。同じグラフと同じ要求は同じバイトを返す。
+3. **打ち切りは申告する。** 深さ・経路数・ノード数の上限で切った結果は「すべて」ではない。`Truncated` を立て、嘘の完全性を主張しない。
+
+**和結合（`Union`）が衝突を黙って解決しない理由。** 同じ key の宣言が内容まで同じなら一つのノードへ畳むが、名前や版が違えば `conflicting-node` を返し、先の宣言を残す。`Validate` は `duplicate-node-key` を拒否するので、どちらを採るかは呼出し側が選ぶべき判断であり、登録順で決めてよいものではない。scope が違えば同じ kind/ID でも別のノードであり、衝突ではない。
+
+**循環の扱い。** `ReachableFrom` は Tarjan の強連結成分で循環を求め、自己ループも一つの成分として返す。閉包は循環で止まらない。深さ付き近傍は幅優先で、各ノードを一度だけ展開するので循環でも終わる。単純経路は経路内の訪問済み集合で打ち切るので、循環グラフでも有限である。
+
+**指紋。** `GraphFingerprint` は宣言順と evidence の順序に依存しない SHA-256 であり、既存の `traceGraphSnapshotBytes` をそのまま使う。別の正規化を書くと、同じグラフに二つの指紋ができる。これは受理の証拠でも版でもない。
+
+## 4. 投影と配置（`internal/graphview`）
+
+### 4.1 投影
+
+`graphview.Project(Request) (Projection, error)`。schema 識別子は `tei.graphview.v0`。
+
+選択は三つのいずれか一つだけを許す。**根からの近傍**（`Roots`＋`Direction`＋`Depth`）、**明示したノード集合の誘導部分グラフ**（`Keys`）、**全体**（どれも指定しない）。二つ以上を同時に指定した要求は拒否する。二つの選択を併合すると、誰も要求していないグラフができる。
+
+図法（`Figure`）は閉じた集合で、それぞれ**表現できること**が違う。違いを型で持つのは、自由文字列だと「階層図」の名前で非階層の約束を表示できてしまうからである。
+
+| 図法 | 表現できること | 表現できないもの（Loss） |
+| --- | --- | --- |
+| `network` | ノードとノード間の辺 | 自己ループ、同一の平行辺 |
+| `hierarchy` | 各ノードにつき親一つ | 二つ目以降の親（`second-parent`）、自己ループ |
+| `matrix` | 一つの関係についてノード×ノードのセル | 他の関係（`relation-not-in-matrix`）、同一セルの平行辺、対角の自己ループ |
+| `table` | 一行一ノード | すべての辺（`edge-not-drawable`） |
+| `sequence` | 一軸上の順序 | 逆行する辺・分岐（`edge-not-drawable`、`parallel-edge`） |
+| `flow`（2026-12-07追加） | 一方向の流れ。分岐と合流は描ける | 同じ2点間を逆向きに流れる2本目の辺（`back-edge`）、自己ループ。忠実な配置は sequence レイアウトだけ（他の layout は `edge-not-drawable` の layout Loss で申告） |
+| `state`（2026-12-08追加） | 状態遷移。ノードは状態、辺は関係（イベント）をラベルとする遷移。自己遷移は正当なので描く。同じ2状態の異なるイベントは別遷移として描く | イベントの無い弧（`transition-without-event`）——イベントを名指さない弧は誰も発火できない遷移。同一の状態対＋同一イベントの繰り返し（`parallel-edge`）。忠実な配置は layered レイアウトだけ |
+
+**投影の核は `Losses` である。** 「この図法では描けない」を空のリストと区別して返す。`Loss` は閉じた `Code`（`edge-not-drawable`、`second-parent`、`relation-not-in-matrix`、`self-edge`、`parallel-edge`、`unresolvable-edge`、`truncated`、`node-limit`）、対象の位置、短い説明を持つ。**`Losses: []` は「この図法が与えられたものを全部描いた」を意味し、「モデルが完全である」ではない。** その区別を `AuthorityLimits`（`rendering-is-not-acceptance` ほか）と `SkippedEdges`（解決できなかった宣言辺）で重ねて明示する。
+
+**ラベルの短縮は意味を変えない。** 表示幅の都合で `Label` を切ったときは `LabelCut` を立て、`LabelFull` に元の文字列を残す。`Node.Key` は変わらない。表示名と同一性を混ぜない。
+
+### 4.2 配置
+
+`graphview.Lay(LayoutRequest) (Placement, error)`。レイアウトは `grid`、`layered`、`radial`、`sequence` の閉じた集合。
+
+**レイアウトは投影を変更しない。** `Placement.Projection` は受け取った投影の複製であり、テストは全レイアウトでこれが等しいことを固定する。レイアウトが返すのは点（`Point{ID, X, Y}`）だけである。配置できなかったノードがあれば `UnplacedNodes` と `Losses` に出す。要求した最小間隔を満たせない場合は点を黙って動かさず `node-limit` として報告する。座標は小数第 3 位で丸め、同じ入力が同じ点を返す。
+
+**描画部品への変換は別関数。** `RendererInput(Placement)` は `reference/tei-studio-graph/graph.ts` の `GraphInput`（width、height、nodes の id/label/x/y、edges の id/source/target/label）に合わせる。端点に座標のない辺が一本でもあればエラーで拒否する。**このパッケージは DOM に触らない。** 描画の成否は既存の参照部品と実ブラウザでの確認に属する。
+
+## 5. 決定性と検証
+
+- **単位試験**：`internal/modelref/graphops_test.go` と `internal/graphview/projection_test.go`、`internal/graphview/vocabulary_test.go`。期待はフィクスチャを読んで手で決めた値であり、実装の出力を写したものではない。循環・自己ループ・平行辺・未解決辺・曖昧な根・打ち切りを負例として持つ。
+- **固定した性質**：全レイアウトで投影が不変、同一入力が同一の JSON、図法ごとの Loss が実際に発生すること、語彙の文字列が固定であること、`RendererInput` が端点のない辺を拒否すること。
+- **リポジトリ検査**：`tools/repository-plan-check` の診断コード・schema 識別子・文字列定数の検査を通した。新しい語彙には試験を付けた。
+- **未確認**：実 CLI からの呼出し、Studio 画面、実ブラウザでの描画、実 Workspace のグラフに対する投影、三要素モデル以外のスキーマとの対応。**単体試験の成功は、図法の意味上の正しさや受理を意味しない。**
+
+## 6. 次に決めること
+
+1. **CLI に出すか。** 出すなら `tei graph` 系の read-only サブコマンドとして、`tei.commands` のカタログ、schema version、引数契約へ載せる。今は Go パッケージとテストだけに留める。CLI の公開面は既存の `trace`／`inspect` と同程度の証拠（実 Workspace、独立 Expected、実表示）を要求するためである。
+2. **投影の入力粒度。** ~~現在の `Project` は `modelref.Graph` しか受け取らない。`derivedbridge.Projection` や三要素の `DiagramContent` から同じ型へ落とす変換を誰が所有するかは決めていない。~~ **半分を決めた（2026-12-06）。** `derivedbridge.Projection` は `modelref.Graph` を**欄として既に持つ**ので、変換は不要（`Project` に `proj.Graph` を渡すだけ。`internal/operations` の `WorkspaceGraph` がまさにそれをしている）。三要素の `DiagramContent` については、新設の `internal/modelref/diagrambridge` が所有する（`derivedbridge` と同じ位置づけ——**modelref への読み取り専用の投影**であり、入力を変えない）。`diagrambridge.DiagramGraph(content, scope)` は、ノードをモデル自身の layer（data | function | business）に応じた閉じた kind 集合 `three-element-data`／`three-element-function`／`three-element-business` へ置く。**Workspace 投影の kind を借用しない**——Function を application-pattern として置くと、モデルが宣言していない意味を読ませることになる。したがって trace はこの種を `UNSUPPORTED_SUBJECT_KIND` で拒否する。これは正直な答えである（三要素モデルは Workspace ではない）。未知の layer はノードごとに `unknown-layer:<id>:<layer>` と名指し、両端点が materializeできない辺は `edge-materializes-no-<side>:<edgeID>` と名指して graph に入れない（derivedbridge と同じ「捨てずに名指す」規約）。scope は必須（図はモデルを名指すが文脈を名指さないため、既定を作らない）。**CLI 入口も公開した（2026-12-06、同日）。** `tei graph -diagram <draft.json> -graph-op <op> -scope <s>` として、文書ドラフト（`model document-draft -document-kind three-element-diagram` の出力。CLI封筒の形と素のドラフトの形の両方を受け、封筒が `ok:false` を報告していれば採掘せず拒否する）の最初の diagram occurrence を読み、ウォーク演算をその変換グラフへ答える。`-workspace` とは排他（同時指定は `INVALID_ARGUMENT`）。図法への投影（`-figure`）は**意図的に出していない**——変換グラフの図としての正しさは別の受入であり、まずウォークで内容を読めることを証拠にする段階である。direction 検査は Workspace 経路と同じ `graphDirection` で行う（`-diagram` は `graphOperationAnswer` を直接呼ぶため、検査を入口に置いた）。**実測（`testdata/three-element/order-system` から生成した実ドラフト、2026-12-06）**：`degrees` は9ノード（`three-element-*` のkindつき）、`induced -nodes order,customer` は2ノード、`reachable -from salesDesk -direction outgoing` は4ノード・4辺・非循環。**ドラフトの解析を共有の front に寄せた（2026-12-07）**：`diagrambridge.ParseDiagramDraft(raw []byte)` が CLI封筒の形と素のドラフトの形の両方を受け、`ok:false` の封筒は採掘せず拒否する。CLI はこれを通して読み、Studio がドラフトを文字列として受け取る案（GRAPH_CLI §5.5 の (b) 案）も同じ関数を読むため、**2つの入口が「ドラフトとは何か」について食い違う余地がない**。**残る未決**：CRUD 欄の扱い、図法への投影の受入。
+3. **図法の追加。** ~~状態遷移図・時系列・地図などは、それぞれ「表現できないもの」が違う。図法を足すときは Loss の語彙も一緒に足す。~~ **`flow` を足した（2026-12-07）。** 一方向の流れを主張する図法——分岐と合流は描け、同じ2点間を逆向きに流れる2本目の辺は `back-edge` として名指す（先に処理された向きが描かれ、逆向きが Loss になる。辺は正規順序で処理されるため、どちらが先かは宣言順ではなく key 順で決まる）。`sequence` との違いは、sequence が同じ向きの平行辺を `parallel-edge` とする一方、flow は同じペアの**逆向き**を `back-edge` とする点である。忠実な配置は sequence レイアウトだけで、他の layout との組は `edge-not-drawable`（at: layout）の Loss で申告する。実測（`reference/workspace`、2026-12-07）: 81ノード・107辺・Loss 0（参照グラフに逆方向辺は無い）、`-layout sequence` との組は layout mismatch 無し。合成試験で `back-edge` の発火を固定（`TestFlowFigureKeepsBranchesAndNamesBackEdges`）。**状態遷移図は `state` として実装した（2026-12-08）**——状態chartの意味論に合わせ、自己遷移と同一対の異なるイベントを描き、イベントの無い弧を `transition-without-event` として名指す。合成試験は `TestStateFigureDrawsTransitionsAndNamesEventlessArcs`。実測（`reference/workspace`、2026-12-08）: 81ノード107辺Loss 0（空の関係は無い）、`-layout grid` では layout mismatch 1件を申告、`-layout layered` では mismatch 無し。**時系列・地図は引き続き未着手**——必要になったときに Loss の語彙と一緒に足す。
+4. **Studio 接続。** `reference/tei-studio-graph` は座標を Consumer が用意する規約なので、`RendererInput` をそのまま渡せる。実画面での投影の正しさは別の受入である。
+
+## 7. この文書が主張しないこと
+
+- ここで定めた型・schema 識別子・図法は**採用済みの製品契約ではない**。CLI、Studio、Plugin、生成物のどこにも接続していない。
+- 投影が完全でも、元のグラフがモデルのすべてを含むとは主張しない。`Losses: []` は図法に対する主張であり、モデルに対する主張ではない。
+- 単純経路・閉包の結果は**候補グラフ上の計算**であり、受理済みの依存や業務影響ではない。
+- 図の表示は受理ではなく、表示 ID は正本の識別子ではない。

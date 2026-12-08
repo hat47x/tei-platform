@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -126,13 +125,7 @@ func digestTree(t *testing.T, root string) string {
 // reference Workspace: a disable plan and two update plans, and proves the
 // on-disk Workspace tree is byte-identical before and after every run.
 func TestPluginPlanCLIEnvelopesAndNonMutation(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "tei")
-	if runtime.GOOS == "windows" {
-		binary += ".exe"
-	}
-	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, output)
-	}
+	binary := sharedCLIBinary(t)
 	reference := filepath.Join("..", "..", "reference", "workspace")
 
 	run := func(expectedCode int, args ...string) cliResultEnvelope {

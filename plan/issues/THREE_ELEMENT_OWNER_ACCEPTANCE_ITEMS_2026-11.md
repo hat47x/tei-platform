@@ -76,7 +76,7 @@
    - **Owner が判断すべき残り**: これらはいずれも「実装と記述の一致」であり、**業務意味の受理ではない**。`ok`／`notCovered`／`inputProblems` の読み方が業務上それで足りるかは、下の「次のステップ」で Owner が受理する。
 
 8. **`crossReferences` は、いまは「宣言」であって投影の入力ではない（2026-12-01追記、#6472）**
-   - モデル文書の `crossReferences` は**どこでも投影の入力になっていない**。`cross-reference` の4配列は `Function.Operations`・`BusinessElement.Activities.FunctionIDs`・`DataElement.Relations` から導出し、宣言は読まない。宣言を読むのは端点検査（`UNKNOWN_CROSS_REF_*`）・`unusedData` の使用判定・`diff` の配列比較・到達不能な `GenerateCRUDGaps` だけである。
+   - モデル文書の `crossReferences` は**どこでも投影の入力になっていない**。`cross-reference` の4配列は `Function.Operations`・`BusinessElement.Activities.FunctionIDs`・`DataElement.Relations` から導出し、宣言は読まない。宣言を読むのは端点検査（`UNKNOWN_CROSS_REF_*`）・`unusedData` の使用判定・`diff` の配列比較・`crud-gaps` が使う `GenerateCRUDGaps` だけである。
    - **宣言したが出ないことは、いまは `DECLARED_CROSS_REF_NOT_PROJECTED`（warning）で名指す**（PR #6505）。端点が解決するのに導出されない宣言だけを対象にし、端点未解決は従来どおり `UNKNOWN_CROSS_REF_FROM/TO` が名指す。
    - **図は逆に宣言をそのまま写す**（`tei model document-draft -document-kind three-element-diagram`）。同じモデルで図8辺・`cross-reference` 82件と数が違うのは、**「宣言」と「含意」という別の問い**に答えているためである（PR #6495）。
    - **Owner が決めること**: `crossReferences` を (a) 投影の入力にする（宣言と導出を併記し、食い違えば `conflictingDeclarations` のように両方見せる）、(b) 別層の記録として「このコマンドは読まない」と確定する、(c) 図だけが読む現状を正式な分担として受理する、のいずれか。**現状は (c) に近いが、受理はまだない。**
@@ -91,4 +91,5 @@
 - [ ] #1126（Data/Relation）との複合キー・FD統合
 - [ ] 自己記述の読み方（`ok`／`okScope`／`notCovered`／`inputProblems`）が業務上十分か
 - [ ] `crossReferences` を投影の入力にするか、別層の記録として確定するか、図だけが読む現状を受理するか（#6472）
-- [ ] CLI から到達しない公開型（`CRUDGap`・`ModelChangeImpact`）を製品面へ出すか、実装から外すか
+- [ ] 自己記述の `nullable` が「キーが丸ごと消える」（`omitempty`）と「キーは在り値が `null`」の**2種類の無さを1語で表している**。Consumer は版の差とデータの無さを取り違える。2語に分けるか、`omitempty` を外して全欄を常に書くか、現状を「キーと値の両方を区別して読む」と明記して受理するか（#6676）
+- [x] CLI から到達しない公開型（`CRUDGap`・`ModelChangeImpact`）を製品面へ出すか、実装から外すか — **決着済み**: `crud-gaps` が `CRUDGap` を `gaps[]` として、`impact` が `ModelChangeImpact` を `impacts[]` として返すようになり、どちらも製品面に出る。自己記述も `crudGapProjection`・`changeImpact` として記述する（型照合テストが要求する）。

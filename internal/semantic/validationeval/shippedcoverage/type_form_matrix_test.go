@@ -38,7 +38,7 @@ func TestEveryTypeAndFormCellHasAShippedImplementation(t *testing.T) {
 	seen := map[string]map[string]bool{}
 	for _, implementation := range validationeval.BuiltinImplementations() {
 		kind := string(implementation.Input)
-		form := implementationForm(implementation)
+		form := implementationFormFromFunctions(implementation)
 		if form == "" {
 			t.Errorf("implementation %s carries no decision function, so its form is unknown",
 				implementation.ID)
@@ -77,7 +77,7 @@ func TestEveryTypeAndFormCellHasAShippedImplementation(t *testing.T) {
 // implementationForm reports whether the implementation decides one record or
 // all rows of a relation. It reads the decision function the registry carries,
 // not the implementation's name, so a misnamed entry cannot fake a cell.
-func implementationForm(i validationeval.NamedImplementation) string {
+func implementationFormFromFunctions(i validationeval.NamedImplementation) string {
 	switch {
 	case i.Number != nil, i.Numbers != nil, i.Values != nil, i.Presence != nil:
 		return "one-record"

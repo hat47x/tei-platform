@@ -1,0 +1,21 @@
+{
+  "formatVersion": 1,
+  "providers": [
+    {
+      "plugin": "tei.builder.package.author",
+      "version": "1.0.0",
+      "implementation": "package",
+      "contract": "tei.plugin-build",
+      "contractMajor": 1,
+      "authorityScope": "build-tool",
+      "artifactDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "recipeKinds": ["tei-plugin-package"],
+      "targets": ["plugin-package"],
+      "profiles": ["author"]
+    }
+  ],
+  "dependencies": [],
+  "targets": [
+    {"target": "plugin-package", "profiles": ["author"]}
+  ]
+}

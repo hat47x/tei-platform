@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tei/internal/codegen/dateexpectations"
 	"tei/internal/core"
 	"tei/internal/semantic"
 	"tei/internal/semantic/validationeval"
@@ -139,27 +140,32 @@ func TestNotAfterIsDecidedExactlyWhenEveryCompletionAgrees(t *testing.T) {
 
 // The answers and the reasons, written by hand.
 func TestNotAfterAnswersAndReasons(t *testing.T) {
-	cases := []struct {
+	type acceptanceCase struct {
 		name       string
 		start, end string
 		ifPresent  bool
 		result     validationeval.Result
 		reason     validationeval.UndecidedReason
 		about      core.CanonicalID
-	}{
-		{"the start is before the end", early, late, false, validationeval.ResultSatisfied, "", ""},
-		{"a period of one day", early, early, false, validationeval.ResultSatisfied, "", ""},
-		{"the start is after the end", late, early, false, validationeval.ResultNotSatisfied, "", ""},
-		{"the start is after the end, if present", late, early, true, validationeval.ResultNotSatisfied, "", ""},
-		{"no end, and the rule speaks only of records with one", early, none, true, validationeval.ResultSatisfied, "", ""},
-		{"no end, and the rule does not say so", early, none, false, "", validationeval.UndecidedValueNull, endsOn},
-		{"no start", none, late, true, "", validationeval.UndecidedValueNull, startsOn},
-		{"no start and no end, if present", none, none, true, validationeval.ResultSatisfied, "", ""},
-		{"the start was not read and there is no end, if present", unread, none, true, validationeval.ResultSatisfied, "", ""},
-		{"the end was not read", early, unread, true, "", validationeval.UndecidedValueNotFetched, endsOn},
-		{"the start was not read", unread, late, false, "", validationeval.UndecidedValueNotFetched, startsOn},
-		{"neither was read", unread, unread, true, "", validationeval.UndecidedValueNotFetched, startsOn},
-		{"the end was not read and there is no start", none, unread, true, "", validationeval.UndecidedValueNotFetched, endsOn},
+	}
+	// The table is shared with the C generator: both read the same authored
+	// cases, so a disagreement between the evaluator and the generated C shows
+	// up as a case one of them cannot meet.
+	var cases []acceptanceCase
+	for _, authored := range dateexpectations.Cases() {
+		start := authored.Start
+		if start == "" {
+			start = none
+		}
+		end := authored.End
+		if end == "" {
+			end = none
+		}
+		cases = append(cases, acceptanceCase{
+			name: authored.Name, start: start, end: end, ifPresent: authored.IfPresent,
+			result: validationeval.Result(authored.WantResult), reason: validationeval.UndecidedReason(authored.WantUndecided),
+			about: core.CanonicalID(authored.WantAbout),
+		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -129,16 +129,9 @@ func BuildOperationContract(world ir.World, applicationID, operationID core.Cano
 			return contractForOperation(world, applicationID, surface.Operations[i])
 		}
 	}
-	// The operation may belong to an application the filter excluded, so try
-	// every application before deciding the ID is unknown.
-	for _, app := range world.Applications {
-		candidate := DeriveOperationSurface(world, string(app.ID))
-		for i := range candidate.Operations {
-			if candidate.Operations[i].ID == string(operationID) {
-				return contractForOperation(world, app.ID, candidate.Operations[i])
-			}
-		}
-	}
+	// An operation belongs to the application the caller selected. Do not
+	// search other applications: that would return a valid-looking contract for
+	// a different selection and could misbind a generated form or navigation.
 	return OperationContract{}, &ValidationFailure{
 		Stage: StageLoad,
 		Err:   fmt.Errorf("operation %s is not derived for application %s", operationID, applicationID),

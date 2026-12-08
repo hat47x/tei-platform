@@ -1,0 +1,96 @@
+namespace writing
+
+// A writing-workflow domain, structurally unlike the game domain: the records
+// are not ticks and actors but inputs, runs, fragments and author decisions.
+// The trio (declaration, rules, independent expectations) has to hold here the
+// way it holds in the game domain, or the trio is a game pattern rather than a
+// domain pattern.
+//
+// The four labels and four decision kinds are the distinctions
+// skills/cultural-substrate-weaving/SKILL.md asks the author to keep. The source
+// of each enumeration is that file, the same way the game's enumerations came
+// from the game's own constants.
+
+type RunId from std.identifier
+type FragmentId from std.identifier
+type Sha256 from std.text
+
+// The label a human gives a fragment: what the material already said, what a
+// cultural system produced, what the contact between the two newly produced,
+// and what the author decided. "仮説" and "問い" are deliberately not values.
+type Attribution from std.code values {
+    "source_material"
+    "generated_proposal"
+    "contact_reading"
+    "author_stated"
+}
+
+// What the author decided about a fragment.
+type DecisionKind from std.code values {
+    "adopt"
+    "reject"
+    "hold"
+    "unresolved"
+}
+
+// One material actually handed to a run.
+data StudyInput {
+    attribute inputId type writing.run_id required immutable
+    attribute sourceRevision type std.text required
+    attribute contentSha256 type writing.sha256 required
+    attribute ordinal type std.integer required
+}
+
+// One independent run of one model over the material.
+data StudyRun {
+    attribute runId type writing.run_id required immutable
+    attribute modelRef type std.text required
+    attribute harnessRef type std.text
+    attribute independentContext type std.boolean required
+    attribute startedAt type std.datetime required
+    relation fragments to writing.candidate_fragment many
+}
+
+// One fragment the author chose to hand off. The body stays outside the typed
+// boundary; only its identity, hash and declared attribution are modeled.
+data CandidateFragment {
+    attribute fragmentId type writing.fragment_id required immutable
+    attribute studyInputId type writing.run_id required immutable
+    attribute runId type writing.run_id required immutable
+    attribute ordinal type std.integer required
+    attribute attribution type writing.attribution required
+    attribute bodySha256 type writing.sha256 required
+    relation study to writing.study_input one
+    relation run to writing.study_run one
+}
+
+// One author decision. The author reference and time are required so that a
+// decision cannot be recorded as if a process had made it.
+data AuthorDecision {
+    attribute decisionId type writing.fragment_id required immutable
+    attribute fragmentId type writing.fragment_id required immutable
+    attribute decision type writing.decision_kind required
+    attribute authorRef type std.text required
+    attribute decidedAt type std.datetime required
+    relation fragment to writing.candidate_fragment one
+}
+
+capability writing.handoff.record_input {
+    input study_input writing.study_input
+    output writing.study_input
+}
+
+capability writing.handoff.record_run {
+    input study_run writing.study_run
+    output writing.study_run
+}
+
+capability writing.handoff.record_fragment {
+    input candidate_fragment writing.candidate_fragment
+    output writing.candidate_fragment
+}
+
+capability writing.handoff.record_decision {
+    input author_decision writing.author_decision
+    output writing.author_decision
+}

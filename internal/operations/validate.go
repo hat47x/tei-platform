@@ -136,6 +136,7 @@ func ValidateWorkspace(root string) (WorkspaceValidation, error) {
 	diagnostics = append(diagnostics, CheckOperatorSelection(loaded, index, validationeval.BuiltinImplementations())...)
 	if definitionsAccepted {
 		diagnostics = append(diagnostics, CheckRuleExamples(loaded, validationeval.BuiltinImplementations())...)
+		diagnostics = append(diagnostics, CheckDecisionTables(loaded)...)
 	}
 	return WorkspaceValidation{
 		Diagnostics:            diagnostics,

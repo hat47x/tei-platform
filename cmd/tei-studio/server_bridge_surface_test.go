@@ -40,14 +40,31 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ObserveXead":                      "bounded source read",
 		"ViewPattern":                      "read projection",
 		"ViewApplication":                  "read projection",
+		"ViewApplicationScreen":            "read projection",
 		"ViewPackage":                      "read projection",
+		"ViewOperationSurface":             "read projection",
+		"ViewRecipes":                      "read projection",
+		"ViewOperationForm":                "read projection",
+		"SettingsProjection":               "read projection",
+		"GraphProjection":                  "read projection",
 		"PlanCommand":                      "command plan",
 		"ExecuteCommand":                   "reference command",
 		"ExecuteCommandWithPeriods":        "reference command",
 		"ExecuteCommandWithPolicy":         "reference command; client allowed list is not Host grant",
 		"ExecuteCommandWithReferenceStore": "reference command with memory effect",
-		"OpenShoDocument":                  "external child process / file path",
-		"ResumeShoDocument":                "external child process / file path",
+		// ExecuteDerivedOperation runs a DERIVED write against a real database,
+		// not the in-memory reference executor. It is the first entrance here that
+		// can change durable data, so it is classified apart from the reference
+		// commands above.
+		"ExecuteDerivedOperation": "derived write against a composed execution service",
+		"OpenShoDocument":         "external child process / file path",
+		"ResumeShoDocument":       "external child process / file path",
+		// #4583: the only Source-writing entrance. It writes only after Shared
+		// Acceptance accepts, and only when the operator started Studio with a
+		// -source-write-grant file outside every Workspace naming the Source.
+		"PlanRequiredCellChange":   "source write plan + Shared Acceptance review (no write)",
+		"AcceptRequiredCellChange": "source write through Shared Acceptance; operator grant required",
+		"LookupRequiredCellChange": "decision ledger read for an unknown Accept outcome",
 	}
 	found := map[string]bool{}
 	// Reflection inspects the effective Go method set, including methods

@@ -3,6 +3,8 @@ package execution
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"tei/internal/core"
 	"tei/internal/operations"
@@ -16,16 +18,84 @@ type Journal interface {
 	Last(string) (runlog.Record, bool, error)
 }
 
+// reasonNoPreconditionCheck is why an unattended run stops when the caller
+// supplied no check at all. It lives here as one value so the runner and the
+// preflight cannot describe the same condition in two different words.
+const reasonNoPreconditionCheck = "no precondition check is configured"
+
+// reasonUnresolvedEffect is why a run stops before a step whose earlier attempt
+// ended without telling whether its effect was applied. It is one value for the
+// same reason as the one above.
+const reasonUnresolvedEffect = "an earlier attempt ended without telling whether this operation was applied; look its result up before reprocessing"
+
 // StepResult is the outcome of one operation in the plan.
 type StepResult struct {
 	Operation string `json:"operation"`
 	Status    string `json:"status"`
 	Detail    string `json:"detail,omitempty"`
+	// EffectUnknown marks a step whose attempt ended without saying whether its
+	// effect was applied. The run must not process it again until a lookup
+	// answers that; the design's rule is "resolve the unknown before
+	// reprocessing", and repeating a write that may have landed makes a
+	// duplicate.
+	EffectUnknown bool `json:"effectUnknown,omitempty"`
+	// Reads are the declared inputs the step read, and the value each had when
+	// it was read. They are what the DAP would show as variables. A step that
+	// read nothing, or whose runner did not record what it read, leaves this
+	// nil: an absent list is "not recorded", not "no inputs".
+	Reads []ReadValue `json:"reads,omitempty"`
+}
+
+// ReadValue is one declared input as the step read it.
+//
+// The value is carried as a string, because the wire for the observation is
+// text: the reader that knows the input's type reads the value, and the
+// answer records what was read. A value that was not read at all is recorded
+// as Unread, which is a different statement from a value that was read as
+// empty.
+type ReadValue struct {
+	// Name is the declared input's name.
+	Name string `json:"name"`
+	// Value is what the step read, when it read something.
+	Value string `json:"value,omitempty"`
+	// Unread is true when the step did not read this input. "Not read" is a
+	// different state from a value that was read as empty, and the design
+	// keeps the two apart.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // StepFunc performs one operation. A failure is reported in the result, not as
 // an error, so the plan can decide how to record it.
 type StepFunc func(ctx context.Context, operation core.CanonicalID) StepResult
+
+// Resolution is what a lookup of an earlier attempt's effect concluded.
+//
+// It is a closed set because "we looked and could not tell" is the answer a
+// run must act on, and a free-form string would let a resolver's typo read as
+// a decision.
+type Resolution string
+
+const (
+	// ResolutionApplied means the earlier attempt's effect was applied. The
+	// step is recorded as finished and is not run again.
+	ResolutionApplied Resolution = "applied"
+	// ResolutionNotApplied means the earlier attempt's effect was not
+	// applied. The step is cleared and may run in this attempt.
+	ResolutionNotApplied Resolution = "not-applied"
+	// ResolutionUnknown means the lookup could not decide. The run stops
+	// again: not knowing is not "not applied".
+	ResolutionUnknown Resolution = "unknown"
+)
+
+// StepResolver looks up the result of an earlier attempt of one operation. It
+// is how the design's "resolve the unknown before reprocessing" rule is
+// satisfied: the run itself cannot look an effect up, so the caller supplies
+// the operation-specific lookup (a command lifecycle, a receipt lookup, a
+// business reading).
+//
+// A resolver that returns ResolutionUnknown, or fails, keeps the step
+// unresolved. It never becomes a permission to run.
+type StepResolver func(ctx context.Context, operation core.CanonicalID) (Resolution, error)
 
 // RunPlan identifies the run, applies the start/resume/refuse rules, and runs the
 // operations in the declared order. The refusal is returned as a decision, not an
@@ -37,29 +107,66 @@ type StepFunc func(ctx context.Context, operation core.CanonicalID) StepResult
 // say resuming was unimplemented; by the time the steps were journaled that was
 // false, and the tests below pin the actual behaviour (a finished step is
 // reported as resolved, not run again).
+//
+// A step whose earlier attempt ended without saying whether its effect landed is
+// not run again: the run stops unless a resolver answers the lookup. See
+// RunPlanWithResolution for the form that supplies one.
 func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, journal Journal, step StepFunc, preconditions PreconditionFunc) (runlog.Decision, []StepResult, error) {
+	return RunPlanWithResolution(ctx, plan, keyValues, journal, step, preconditions, nil)
+}
+
+// RunPlanWithResolution is RunPlan with the lookup that clears an unresolved
+// step.
+//
+// The design's rule is "resolve the unknown before reprocessing", which needs
+// two halves: the run must stop (RunPlan already does that) and something must
+// be able to answer. resolve is that second half. It is asked only about steps
+// recorded unresolved, and only once per run, before the step would run.
+//
+// A nil resolve is not a permission to proceed: the run stops exactly as it
+// does without one. There is no default lookup, because "what would tell me
+// whether this landed" is operation-specific: a command lifecycle, a receipt,
+// a business reading. Inventing a general one would be a second rule.
+func RunPlanWithResolution(ctx context.Context, plan semantic.RunPlan, keyValues []string, journal Journal, step StepFunc, preconditions PreconditionFunc, resolve StepResolver) (runlog.Decision, []StepResult, error) {
+	return RunPlanBound(ctx, plan, keyValues, journal, step, preconditions, resolve, runlog.Binding{})
+}
+
+// RunPlanBound is RunPlanWithResolution with the declaration the attempt runs
+// under. The binding is compared with the recorded attempt's: a plan or source
+// change since the earlier attempt refuses the resume, because "continue after
+// step N" then describes a sequence the earlier steps did not run.
+//
+// The binding is also written into the record, so the next attempt can make the
+// same comparison. An empty binding claims nothing and keeps the previous
+// behaviour.
+func RunPlanBound(ctx context.Context, plan semantic.RunPlan, keyValues []string, journal Journal, step StepFunc, preconditions PreconditionFunc, resolve StepResolver, binding runlog.Binding) (runlog.Decision, []StepResult, error) {
 	runKey := runlog.RunKey(string(plan.ID), keyValues)
 	last, found, err := journal.Last(runKey)
 	if err != nil {
 		return runlog.Decision{}, nil, err
 	}
-	decision := runlog.Decide(plan.Resume, last, found)
+	decision := runlog.DecideFor(plan.Resume, last, found, binding)
 	if decision.Action == runlog.Refuse {
 		return decision, nil, nil
 	}
 	var done []string
+	var unresolved []string
 	if decision.Action == runlog.Resume {
 		done = append([]string(nil), last.Steps...)
+		unresolved = append([]string(nil), last.Unresolved...)
 	}
 
 	record := runlog.Record{
-		RunKey:     runKey,
-		PlanID:     string(plan.ID),
-		Key:        append([]string(nil), keyValues...),
-		Attempt:    decision.Attempt,
-		FenceEpoch: decision.FenceEpoch,
-		Status:     runlog.Running,
-		Steps:      append([]string(nil), done...),
+		RunKey:         runKey,
+		PlanID:         string(plan.ID),
+		Key:            append([]string(nil), keyValues...),
+		Attempt:        decision.Attempt,
+		FenceEpoch:     decision.FenceEpoch,
+		Status:         runlog.Running,
+		Steps:          append([]string(nil), done...),
+		Unresolved:     append([]string(nil), unresolved...),
+		PlanRevision:   binding.PlanRevision,
+		SourceRevision: binding.SourceRevision,
 	}
 	if err := journal.Append(record); err != nil {
 		return decision, nil, err
@@ -71,11 +178,55 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 			results = append(results, StepResult{Operation: string(operation), Status: "resolved", Detail: "already finished in an earlier attempt"})
 			continue
 		}
+		// A step whose earlier attempt left the effect unknown must not run
+		// again before a lookup answers what happened. Repeating it would
+		// either duplicate the effect or, worse, report success for a second
+		// application nobody counted.
+		if containsStep(unresolved, string(operation)) {
+			cleared, outcome, resolveErr := resolveUnresolved(ctx, resolve, operation)
+			if resolveErr != nil {
+				return decision, results, fmt.Errorf("look up run %s step %s: %w", runKey, operation, resolveErr)
+			}
+			switch outcome {
+			case ResolutionApplied:
+				// The effect landed. Record the step as finished so it is not
+				// asked about again, and report it as settled rather than run.
+				done = appendUnique(done, string(operation))
+				unresolved = removeStep(unresolved, string(operation))
+				record.Steps = append([]string(nil), done...)
+				record.Unresolved = append([]string(nil), unresolved...)
+				results = append(results, StepResult{
+					Operation: string(operation),
+					Status:    "resolved",
+					Detail:    "the earlier attempt's effect was found applied by the lookup",
+				})
+				continue
+			case ResolutionNotApplied:
+				// The effect did not land. Clearing it lets this attempt run
+				// the step normally.
+				unresolved = removeStep(unresolved, string(operation))
+				record.Unresolved = append([]string(nil), unresolved...)
+				_ = cleared
+			default:
+				// Unknown, or no resolver: the run stops again.
+				results = append(results, StepResult{
+					Operation: string(operation),
+					Status:    "blocked",
+					Detail:    reasonUnresolvedEffect,
+				})
+				record.Status = runlog.Blocked
+				record.Unresolved = append([]string(nil), unresolved...)
+				if err := appendIfOwned(journal, record, results); err != nil {
+					return decision, results, err
+				}
+				return decision, results, nil
+			}
+		}
 		// An unattended run cannot ask anyone, so it stops when a precondition is
 		// not met. An attended run keeps the previous behaviour: a person is
 		// present to handle the operation's refusal.
 		if plan.Autonomy == "unattended" {
-			reason := "no precondition check is configured"
+			reason := reasonNoPreconditionCheck
 			if preconditions != nil {
 				reason = preconditions(operation)
 			}
@@ -89,9 +240,26 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 			}
 		}
 		result := step(ctx, operation)
+		// An attended run does not stop on an unmet precondition: a person is
+		// present to handle the operation's refusal. The reason is still written
+		// to the result, because otherwise "the step ran" and "the step ran while
+		// a precondition was unmet" look the same to whoever reads the record. A
+		// precondition is a declared rule, and whether it held is a fact about
+		// the step that the record must carry.
+		if result.Status == "resolved" && preconditions != nil {
+			if reason := preconditions(operation); reason != "" {
+				result.Detail = joinDetail(result.Detail, reason)
+			}
+		}
 		results = append(results, result)
 		if result.Status != "resolved" {
 			record.Status = runlog.Failed
+			// A step that ended without saying whether its effect landed is
+			// recorded as unresolved, so the next attempt stops before it
+			// instead of reprocessing it blind.
+			if result.EffectUnknown {
+				record.Unresolved = appendUnique(record.Unresolved, string(operation))
+			}
 			if err := appendIfOwned(journal, record, results); err != nil {
 				return decision, results, err
 			}
@@ -110,9 +278,19 @@ func RunPlan(ctx context.Context, plan semantic.RunPlan, keyValues []string, jou
 	return decision, results, nil
 }
 
+// joinDetail appends a reason to a step's detail without losing what the step
+// itself reported. A step that says nothing keeps only the reason; a step that
+// already explained itself keeps both, separated so neither is read as part of
+// the other.
+func joinDetail(existing, reason string) string {
+	if existing == "" {
+		return reason
+	}
+	return existing + "; " + reason
+}
+
 // appendIfOwned writes the attempt's record only while the attempt still holds
 // the run.
-//
 // The fence epoch is the mechanism that lets a resumed attempt take over from a
 // stale one. Nothing enforced it before: `runlog.Owns` existed and only the
 // tests called it, so a superseded attempt could keep appending records after a
@@ -131,10 +309,50 @@ func appendIfOwned(journal Journal, record runlog.Record, results []StepResult) 
 		return fmt.Errorf("attempt %d (fence %d) no longer owns run %s: recorded attempt %d (fence %d) took it over",
 			record.Attempt, record.FenceEpoch, record.RunKey, last.Attempt, last.FenceEpoch)
 	}
+	// Mirror what each operation answered into the record, so the journal
+	// carries the answers a reader of the observation needs. The answer is
+	// what the runner said, not a proof that an effect landed; the outcome is
+	// carried through and the detail is what the runner said about it.
+	//
+	// A step that finished in an earlier attempt is reported as resolved with
+	// that as the detail, so the answers and the finished steps stay in step.
+	record.StepResults = stepResultsFrom(results)
 	if err := journal.Append(record); err != nil {
 		return err
 	}
 	return nil
+}
+
+// stepResultsFrom projects the runner's answers into the journal's form.
+//
+// The outcome is carried through unchanged: the runner's three-valued answer
+// is the same vocabulary the observation reports. An outcome the runner did
+// not say fails the whole record when it is read, because reporting a made-up
+// outcome would state something the attempt did not.
+func stepResultsFrom(results []StepResult) []runlog.StepResult {
+	if len(results) == 0 {
+		return nil
+	}
+	out := make([]runlog.StepResult, 0, len(results))
+	for _, result := range results {
+		journal := runlog.StepResult{
+			Operation: result.Operation,
+			Outcome:   result.Status,
+			Detail:    result.Detail,
+		}
+		// The reads are carried through with the answer: a reader of the
+		// observation sees the value each declared input had when the step
+		// read it, not only that the step answered.
+		for _, read := range result.Reads {
+			journal.Reads = append(journal.Reads, runlog.ReadValue{
+				Name:   read.Name,
+				Value:  read.Value,
+				Unread: read.Unread,
+			})
+		}
+		out = append(out, journal)
+	}
+	return out
 }
 
 // containsStep reports whether an operation already finished in this run.
@@ -147,6 +365,49 @@ func containsStep(steps []string, operation string) bool {
 	return false
 }
 
+// appendUnique adds a value once. The unresolved list is read to decide
+// whether a step may run, so a repeat in it must not change the answer.
+func appendUnique(values []string, value string) []string {
+	if containsStep(values, value) {
+		return values
+	}
+	return append(values, value)
+}
+
+// removeStep removes one value. Removing a step that is absent leaves the list
+// unchanged, so clearing an unresolved step twice is not an error.
+func removeStep(values []string, value string) []string {
+	out := make([]string, 0, len(values))
+	for _, existing := range values {
+		if existing == value {
+			continue
+		}
+		out = append(out, existing)
+	}
+	return out
+}
+
+// resolveUnresolved asks the resolver about one step. A nil resolver answers
+// ResolutionUnknown: with nothing to look the effect up with, "not applied" is
+// not available, and the caller must not read the absence as permission.
+func resolveUnresolved(ctx context.Context, resolve StepResolver, operation core.CanonicalID) (bool, Resolution, error) {
+	if resolve == nil {
+		return false, ResolutionUnknown, nil
+	}
+	outcome, err := resolve(ctx, operation)
+	if err != nil {
+		return false, ResolutionUnknown, err
+	}
+	switch outcome {
+	case ResolutionApplied, ResolutionNotApplied, ResolutionUnknown:
+		return true, outcome, nil
+	default:
+		// An unchecked word is not a decision. Refusing to read it as "not
+		// applied" keeps a resolver's typo from unlocking a write.
+		return false, ResolutionUnknown, fmt.Errorf("resolver returned %q, which is not a resolution", string(outcome))
+	}
+}
+
 // PreconditionFunc reports whether an operation may run. It returns a reason
 // when the precondition is not met; an empty reason means it is met. A nil
 // function means nothing is known, which for an unattended run is not enough.
@@ -155,14 +416,53 @@ type PreconditionFunc func(operation core.CanonicalID) string
 // PeriodPreconditions adapts the period guard to the run plan: a capability
 // whose period refuses it returns the refusal as the reason, so an unattended
 // run stops before it reaches the capability.
+//
+// A capability that reaches more than one period is refused rather than guessed
+// at. GuardCapability returns the first operation it finds for the capability,
+// so a surface holding two applications that bind the same capability to
+// different periods would answer with whichever came first. That is not a
+// period rule, it is an ordering accident, and an unattended run must not act on
+// one. The caller narrows the surface (one application) to get an answer.
 func PeriodPreconditions(surface operations.OperationSurface, states map[string]operations.PeriodState) PreconditionFunc {
+	periods := periodsByCapability(surface)
 	return func(capabilityID core.CanonicalID) string {
+		declared := periods[string(capabilityID)]
+		if len(declared) > 1 {
+			return "the capability is bound to more than one period (" +
+				strings.Join(declared, ", ") +
+				"); the run cannot tell which period governs it"
+		}
 		rejection, refused := operations.GuardCapability(surface, states, capabilityID)
 		if !refused {
 			return ""
 		}
 		return rejection.Detail
 	}
+}
+
+// periodsByCapability maps a capability to the distinct periods the surface
+// binds it to, sorted so the answer does not depend on operation order.
+func periodsByCapability(surface operations.OperationSurface) map[string][]string {
+	seen := map[string]map[string]bool{}
+	for _, operation := range surface.Operations {
+		if operation.Binding == "" || operation.Period == "" {
+			continue
+		}
+		if seen[operation.Binding] == nil {
+			seen[operation.Binding] = map[string]bool{}
+		}
+		seen[operation.Binding][operation.Period] = true
+	}
+	out := make(map[string][]string, len(seen))
+	for capability, periods := range seen {
+		names := make([]string, 0, len(periods))
+		for period := range periods {
+			names = append(names, period)
+		}
+		sort.Strings(names)
+		out[capability] = names
+	}
+	return out
 }
 
 // EffectPreconditions adapts the effect rules to the run plan: a capability with

@@ -1,0 +1,195 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"tei/internal/core"
+	"tei/internal/settingmaint"
+	"tei/internal/settingsop"
+)
+
+// screenSheet is one operation-owned sheet with a required, an optional and a
+// secret setting, so the tests can name real rows and rules.
+func screenSheet() settingsop.Sheet {
+	return settingsop.Sheet{
+		Sheet: "sales.stock_message",
+		Mode:  settingsop.ReadModeInterval,
+		Settings: []settingsop.Setting{
+			{Name: "short", Type: "std.text", Initial: "在庫が足りません", HasInitial: true},
+			{Name: "threshold", Type: "std.decimal", Required: true, Initial: "5", HasInitial: true},
+			{Name: "api_key", Type: "std.text", Required: true, Secret: true},
+		},
+	}
+}
+
+// screenMemoryStore records what the screen saved, so the tests can prove the
+// judgment stood between the form and the store.
+type screenMemoryStore struct {
+	values map[string]string
+	saves  int
+}
+
+func (m *screenMemoryStore) Save(sheet core.CanonicalID, name string, value string) error {
+	m.saves++
+	m.values[name] = value
+	return nil
+}
+
+func (m *screenMemoryStore) Current(sheet core.CanonicalID, name string) (string, bool, error) {
+	value, ok := m.values[name]
+	return value, ok, nil
+}
+
+// screenServer builds a server with the screen attached. A nil store means the
+// read-only screen.
+func screenServer(t *testing.T, store settingmaint.Store) *webTargetServer {
+	t.Helper()
+	sheet := screenSheet()
+	server := &webTargetServer{}
+	withSettingMaintenance(&sheet, store)(server)
+	return server
+}
+
+// The screen renders the declared rows with the current and the initial values
+// side by side, and marks the secret so no input is rendered for it.
+func TestSettingScreenRendersTheDeclaredRows(t *testing.T) {
+	store := &screenMemoryStore{values: map[string]string{"short": "在庫がわずかしかありません"}}
+	server := screenServer(t, store)
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	for _, fragment := range []string{"short", "threshold", "api_key", "在庫がわずかしかありません", "在庫が足りません", "この値は画面から書けません"} {
+		if !strings.Contains(body, fragment) {
+			t.Fatalf("body lacks %q", fragment)
+		}
+	}
+}
+
+// A POST through the judgment stores an accepted value and re-renders with the
+// outcome.
+func TestSettingScreenStoresAnAcceptedSave(t *testing.T) {
+	store := &screenMemoryStore{values: map[string]string{}}
+	server := screenServer(t, store)
+	form := url.Values{"name": {"short"}, "value": {"在庫がわずかしかありません"}}
+	request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if store.saves != 1 || store.values["short"] != "在庫がわずかしかありません" {
+		t.Fatalf("saves=%d values=%v", store.saves, store.values)
+	}
+	if !strings.Contains(recorder.Body.String(), "保存しました") {
+		t.Fatalf("body=%q does not state the acceptance", recorder.Body.String())
+	}
+}
+
+// A save that breaks a rule never reaches the store, and the page states the
+// rule without echoing the value.
+func TestSettingScreenRefusesWithoutEchoingTheValue(t *testing.T) {
+	store := &screenMemoryStore{values: map[string]string{}}
+	server := screenServer(t, store)
+	form := url.Values{"name": {"threshold"}, "value": {"   "}}
+	request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d", recorder.Code)
+	}
+	if store.saves != 0 {
+		t.Fatalf("saves=%d after a refusal, want 0", store.saves)
+	}
+	if !strings.Contains(recorder.Body.String(), "保存できませんでした") {
+		t.Fatalf("body=%q does not state the refusal", recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "cannot be emptied") {
+		t.Fatalf("body=%q does not name the rule", recorder.Body.String())
+	}
+	// The value must not be echoed into the page.
+	if strings.Contains(recorder.Body.String(), "   ") {
+		// The whitespace value is the refused one; the body renders the store's
+		// current values, not the refused proposal.
+		t.Fatal("the refused value was echoed into the page")
+	}
+}
+
+// A secret save is refused, and the secret never reaches the store or the page.
+func TestSettingScreenNeverStoresASecret(t *testing.T) {
+	store := &screenMemoryStore{values: map[string]string{}}
+	server := screenServer(t, store)
+	form := url.Values{"name": {"api_key"}, "value": {"hunter2"}}
+	request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d", recorder.Code)
+	}
+	if store.saves != 0 {
+		t.Fatalf("saves=%d after a secret save, want 0", store.saves)
+	}
+	if strings.Contains(recorder.Body.String(), "hunter2") {
+		t.Fatal("the secret was echoed into the page")
+	}
+}
+
+// A store-less deployment renders the screen read-only: the rows are visible,
+// the forms are gone, and a POST states that nothing was saved.
+func TestSettingScreenWithoutAStoreIsReadOnly(t *testing.T) {
+	server := screenServer(t, nil)
+	recorder := httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d", recorder.Code)
+	}
+	body := recorder.Body.String()
+	if !strings.Contains(body, "閲覧のみ") {
+		t.Fatalf("body=%q does not state the read-only mode", body)
+	}
+	// No form is rendered, because saving would be a lie.
+	if strings.Contains(body, "<form") {
+		t.Fatal("the read-only screen rendered a form")
+	}
+	form := url.Values{"name": {"short"}, "value": {"任意"}}
+	request := httptest.NewRequest(http.MethodPost, "/settings/maintenance", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recorder = httptest.NewRecorder()
+	server.handleSettingMaintenance(recorder, request)
+	if !strings.Contains(recorder.Body.String(), "保存しませんでした") {
+		t.Fatalf("body=%q does not state the no-store outcome", recorder.Body.String())
+	}
+}
+
+// The route is registered when a sheet is declared and answers through the
+// handler.
+func TestSettingScreenRouteIsRegistered(t *testing.T) {
+	server := screenServer(t, &screenMemoryStore{values: map[string]string{}})
+	handler := server.Handler()
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d", recorder.Code)
+	}
+}
+
+// The route is not registered when no sheet is declared: a screen for nothing
+// would invent a maintenance surface.
+func TestSettingScreenRouteIsNotRegisteredWithoutASheet(t *testing.T) {
+	server := &webTargetServer{}
+	handler := server.Handler()
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/settings/maintenance", nil))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status=%d, want 404", recorder.Code)
+	}
+}

@@ -31,6 +31,12 @@ func (RealizationPolicy) PhysicalType(storage persistence.StorageType) (string, 
 		return "pg_catalog.numeric", nil
 	case persistence.StorageJSON:
 		return "pg_catalog.jsonb", nil
+	case persistence.StorageBoolean:
+		// PostgreSQL names its boolean type `bool`; `boolean` is the SQL
+		// spelling and is not a type name the DDL can create. I measured both
+		// (`'pg_catalog.bool'::regtype` resolves, `'pg_catalog.boolean'::regtype`
+		// does not), so the generated DDL states the name that exists.
+		return "pg_catalog.bool", nil
 	default:
 		return "", fmt.Errorf("unsupported storage type %q for provider %q", storage, environment.ProviderPostgres)
 	}
@@ -43,6 +49,22 @@ func (RealizationPolicy) DecimalType(precision, scale int) (string, error) {
 	}
 	return fmt.Sprintf("pg_catalog.numeric(%d,%d)", precision, scale), nil
 }
+
+// VarcharType renders a declared maximum length as PostgreSQL's varchar(n).
+// PostgreSQL accepts a length up to 10485760 on a varchar; a declaration past
+// that is refused here rather than being truncated to something the database
+// would accept, because a silently narrower column is a constraint the Source
+// never stated.
+func (RealizationPolicy) VarcharType(maxLength int) (string, error) {
+	if maxLength < 1 || maxLength > maxPostgresVarcharLength {
+		return "", fmt.Errorf("varchar length %d is outside 1..%d for PostgreSQL", maxLength, maxPostgresVarcharLength)
+	}
+	return fmt.Sprintf("pg_catalog.varchar(%d)", maxLength), nil
+}
+
+// maxPostgresVarcharLength is the largest length PostgreSQL accepts on a
+// varchar declaration.
+const maxPostgresVarcharLength = 10485760
 
 func (RealizationPolicy) IndexDefaults() persistence.IndexDefaults {
 	return persistence.IndexDefaults{

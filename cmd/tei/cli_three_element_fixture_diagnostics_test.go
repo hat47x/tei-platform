@@ -84,7 +84,7 @@ func TestShippedFixturesValidateWithoutDiagnostics(t *testing.T) {
 func TestShippedFixturesHaveStableFingerprints(t *testing.T) {
 	want := map[string]string{
 		"order-system":   "sha256:d790bf3f67343cc5866d05dbe31e288e9755d04b4fb516aa3f5f5d4fe0ac9f2e",
-		"tei-self-model": "sha256:f9da54d0144d489bc8c5112f61c944e2e72637f4d797c5e3d0d13c8c0c731dcd",
+		"tei-self-model": "sha256:a02ab2590791da1539227c39708eff7f21b3a7b59acd7ec4bfa8920828b8a77f",
 	}
 	for name, path := range map[string]string{
 		"order-system":   "../../testdata/three-element/order-system/model.json",

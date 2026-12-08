@@ -31,6 +31,9 @@ func TestOperationFormIsAConsumerOfTheContract(t *testing.T) {
 		t.Fatalf("fields=%+v", form.Fields)
 	}
 	for _, field := range form.Fields {
+		if field.Attribute != core.CanonicalID("sales.customer."+string(field.Name)) {
+			t.Fatalf("field %s lost canonical identity: %s", field.Name, field.Attribute)
+		}
 		if field.Label == "" {
 			t.Fatalf("field %s has no label", field.Name)
 		}
@@ -98,5 +101,13 @@ func TestOperationFormDoesNotOfferAnEditScopeTheContractLacks(t *testing.T) {
 func TestOperationFormUnknownOperationIsAnError(t *testing.T) {
 	if _, err := BuildOperationForm(contractWorld(), "app", "app.save.sales.customer"); err == nil {
 		t.Fatal("an underived operation received a form")
+	}
+}
+
+func TestOperationFormDoesNotFallBackToAnotherApplication(t *testing.T) {
+	// Form construction is a consumer of the selected application contract,
+	// not a way to discover a similarly named operation in another app.
+	if _, err := BuildOperationForm(contractWorld(), "other_app", "app.create.sales.customer"); err == nil {
+		t.Fatal("a different application's operation was exposed as a form")
 	}
 }

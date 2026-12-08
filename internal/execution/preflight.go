@@ -1,0 +1,408 @@
+package execution
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"tei/internal/core"
+	"tei/internal/ir"
+	"tei/internal/runlog"
+	"tei/internal/semantic"
+)
+
+// PreflightSchemaVersion names the shape of a plan preflight.
+const PreflightSchemaVersion = "tei.run-plan.preflight/v0"
+
+// ErrRunPlanNotFound names a plan ID that no namespace declares.
+var ErrRunPlanNotFound = errors.New("run plan not found")
+
+// ErrRunPlanAmbiguous names a plan ID that matches more than one declaration
+// once a short name is expanded.
+var ErrRunPlanAmbiguous = errors.New("run plan ID is ambiguous")
+
+// StepStatus is what the preflight says about one operation of a plan.
+//
+// The words are few, and each means one thing. "settled" is an operation an
+// earlier attempt already finished, "ready" is one the next attempt would run,
+// "blocked" is one a stop condition refuses before it starts, and
+// "not-reached" is one after a refusal. A preflight never says "ran".
+type StepStatus string
+
+const (
+	// StepSettled marks an operation recorded as finished in an earlier attempt.
+	StepSettled StepStatus = "settled"
+	// StepReady marks an operation the next attempt would run.
+	StepReady StepStatus = "ready"
+	// StepBlocked marks an operation a stop condition refuses before it starts.
+	StepBlocked StepStatus = "blocked"
+	// StepNotReached marks an operation the plan would not reach.
+	StepNotReached StepStatus = "not-reached"
+)
+
+// PreflightStep is one operation of a plan, as the preflight reads it.
+type PreflightStep struct {
+	Operation string     `json:"operation"`
+	Status    StepStatus `json:"status"`
+	Detail    string     `json:"detail,omitempty"`
+}
+
+// Preflight is what a plan would do, decided without running anything.
+//
+// It answers the three questions a person asks before starting an unattended
+// run: which run is this (runKey, attempt, fence epoch), what would happen to
+// each operation, and which outputs the plan declares.
+//
+// It is not a second rule set. Decide, the recorded-steps skip and the
+// unattended stop condition are the same code RunPlan uses, so a preflight
+// that says "start" and a runner that refuses would be a defect here rather
+// than a difference of opinion.
+//
+// It is also not an execution. No operation runs, no journal record is
+// written, no business row is read. "ready" is what the declarations predict,
+// not proof that the run will succeed.
+type Preflight struct {
+	SchemaVersion string   `json:"schemaVersion"`
+	Effect        string   `json:"effect"`
+	PlanID        string   `json:"planId"`
+	RunKey        string   `json:"runKey"`
+	Key           []string `json:"key"`
+	KeyValues     []string `json:"keyValues"`
+	Action        string   `json:"action"`
+	Attempt       int      `json:"attempt"`
+	FenceEpoch    int      `json:"fenceEpoch"`
+	Decision      string   `json:"decision"`
+	Autonomy      string   `json:"autonomy,omitempty"`
+	Resume        string   `json:"resume,omitempty"`
+	Concurrency   string   `json:"concurrency,omitempty"`
+	// PreconditionsChecked says whether the stop conditions were consulted.
+	// Only an unattended plan consults them, which is also true of the runner:
+	// an attended plan leaves the refusal to the operation itself.
+	PreconditionsChecked bool            `json:"preconditionsChecked"`
+	Steps                []PreflightStep `json:"steps"`
+	// StopAt names the operation the plan would stop before, when a stop
+	// condition refuses it. Empty when every step would run.
+	StopAt string `json:"stopAt,omitempty"`
+	// Outputs lists the declared outputs. They are named, not read: reading
+	// them would be a business-data read, and a preflight reads no data.
+	Outputs []string `json:"outputs"`
+	// Journal says whether a run record was observed: "absent" when no state
+	// file was given, "missing" when one was given and holds no record for
+	// this run key, "observed" when an earlier attempt was read.
+	Journal string `json:"journal"`
+	// Runnable is the one-line answer: the plan may start or resume now.
+	// A refusal or a blocked step makes it false. It is a declaration-time
+	// answer, not a reservation: another process may start the run first.
+	Runnable        bool     `json:"runnable"`
+	AuthorityLimits []string `json:"authorityLimits"`
+}
+
+// PreflightRequest is what a preflight reads. Nothing here writes.
+type PreflightRequest struct {
+	Plan semantic.RunPlan
+	// KeyValues are the values of the plan's declared keys, in declaration
+	// order. A caller that has them by name uses KeyValuesFromInputs first.
+	KeyValues []string
+	// Journal is read for the last record of this run key; Append is never
+	// called. A nil journal means the run state was not given: no earlier
+	// attempt is visible, so the decision is to start.
+	Journal Journal
+	// Preconditions is the unattended stop condition. A nil value means no
+	// check is configured, which for an unattended plan is not enough to run.
+	Preconditions PreconditionFunc
+	// Binding is the declaration this preflight is asking about. When it names
+	// a plan or source revision and the recorded attempt names a different one,
+	// the answer is "refuse": resuming would continue a declaration the earlier
+	// attempt did not run under. An empty value claims nothing and keeps the
+	// older behaviour.
+	Binding runlog.Binding
+	// Resolve, when given, is asked about each recorded-unresolved operation.
+	// Without it the preflight reports such operations as blocked, exactly as
+	// the runner does: the runner would stop and wait for a lookup. With it the
+	// preflight can say what a lookup would conclude, so a person reading the
+	// answer sees the resolved state instead of having to run the lookup by
+	// hand. It must read only: the runner is the part that acts on an answer.
+	Resolve StepResolver
+}
+
+// PreflightRun decides what the plan would do, without doing it.
+func PreflightRun(req PreflightRequest) (Preflight, error) {
+	plan := req.Plan
+	out := Preflight{
+		SchemaVersion: PreflightSchemaVersion,
+		Effect:        "read-only",
+		PlanID:        string(plan.ID),
+		RunKey:        runlog.RunKey(string(plan.ID), req.KeyValues),
+		KeyValues:     append([]string{}, req.KeyValues...),
+		Key:           make([]string, 0, len(plan.Key)),
+		Autonomy:      plan.Autonomy,
+		Resume:        plan.Resume,
+		Concurrency:   plan.Concurrency,
+		Steps:         make([]PreflightStep, 0, len(plan.Operations)),
+		Outputs:       []string{},
+		Journal:       "absent",
+		AuthorityLimits: []string{
+			"a-preflight-does-not-execute-any-operation",
+			"a-preflight-does-not-write-a-run-record",
+			"a-preflight-does-not-read-business-data",
+			"runnable-does-not-reserve-the-run",
+			"preflight-does-not-accept-business-meaning",
+		},
+	}
+	for _, key := range plan.Key {
+		out.Key = append(out.Key, string(key))
+	}
+	for _, output := range plan.Outputs {
+		out.Outputs = append(out.Outputs, string(output))
+	}
+
+	var last runlog.Record
+	found := false
+	if req.Journal != nil {
+		record, ok, err := req.Journal.Last(out.RunKey)
+		if err != nil {
+			return Preflight{}, err
+		}
+		last, found = record, ok
+		if found {
+			out.Journal = "observed"
+		} else {
+			out.Journal = "missing"
+		}
+	}
+
+	decision := runlog.DecideFor(plan.Resume, last, found, req.Binding)
+	out.Action = string(decision.Action)
+	out.Attempt = decision.Attempt
+	out.FenceEpoch = decision.FenceEpoch
+	out.Decision = decision.Reason
+
+	// A refusal decided nothing about the operations. Listing them as ready
+	// would read as "these would have run", which is exactly the inference the
+	// refusal exists to prevent.
+	if decision.Action == runlog.Refuse {
+		for _, operation := range plan.Operations {
+			out.Steps = append(out.Steps, PreflightStep{
+				Operation: string(operation),
+				Status:    StepNotReached,
+				Detail:    decision.Reason,
+			})
+		}
+		out.Runnable = false
+		return out, nil
+	}
+
+	var settled, unresolved []string
+	if decision.Action == runlog.Resume {
+		settled = append([]string{}, last.Steps...)
+		unresolved = append([]string{}, last.Unresolved...)
+	}
+	out.PreconditionsChecked = plan.Autonomy == "unattended"
+
+	for _, operation := range plan.Operations {
+		if containsStep(settled, string(operation)) {
+			out.Steps = append(out.Steps, PreflightStep{
+				Operation: string(operation),
+				Status:    StepSettled,
+				Detail:    "already finished in an earlier attempt",
+			})
+			continue
+		}
+		// The runner stops at the first blocked operation, so every operation
+		// after it is not reached. The preflight says the same thing instead of
+		// listing later operations as ready.
+		if out.StopAt != "" {
+			out.Steps = append(out.Steps, PreflightStep{
+				Operation: string(operation),
+				Status:    StepNotReached,
+			})
+			continue
+		}
+		// An unresolved effect is a stop condition of its own and it is
+		// checked before the unattended conditions: the run would stop here
+		// whatever the period says, because reprocessing a write that may have
+		// landed is what the recovery rule forbids.
+		if containsStep(unresolved, string(operation)) {
+			// A resolver can answer the question the runner would ask. The
+			// answers are reported, not acted on: this preflight never settles
+			// a step, never clears the unresolved record, and never claims the
+			// run may proceed past it.
+			if req.Resolve != nil {
+				outcome, resolveErr := req.Resolve(context.Background(), operation)
+				switch {
+				case resolveErr != nil:
+					detail := reasonUnresolvedEffect + " (the lookup failed: " + resolveErr.Error() + ")"
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepBlocked,
+						Detail:    detail,
+					})
+					out.StopAt = string(operation)
+					continue
+				case outcome == ResolutionApplied:
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepSettled,
+						Detail:    "the earlier attempt's effect was found applied by the lookup",
+					})
+					continue
+				case outcome == ResolutionNotApplied:
+					out.Steps = append(out.Steps, PreflightStep{
+						Operation: string(operation),
+						Status:    StepReady,
+						Detail:    "the earlier attempt's effect was found not applied by the lookup",
+					})
+					continue
+				}
+			}
+			out.Steps = append(out.Steps, PreflightStep{
+				Operation: string(operation),
+				Status:    StepBlocked,
+				Detail:    reasonUnresolvedEffect,
+			})
+			out.StopAt = string(operation)
+			continue
+		}
+		if out.PreconditionsChecked {
+			reason := reasonNoPreconditionCheck
+			if req.Preconditions != nil {
+				reason = req.Preconditions(operation)
+			}
+			if reason != "" {
+				out.Steps = append(out.Steps, PreflightStep{
+					Operation: string(operation),
+					Status:    StepBlocked,
+					Detail:    reason,
+				})
+				out.StopAt = string(operation)
+				continue
+			}
+		}
+		out.Steps = append(out.Steps, PreflightStep{Operation: string(operation), Status: StepReady})
+	}
+
+	out.Runnable = out.StopAt == ""
+	return out, nil
+}
+
+// KeyValuesFromInputs orders the values a caller supplied by name into the
+// declaration order of the plan's keys.
+//
+// A key is named either by its canonical attribute ID (`sales.period.month`)
+// or by its local name (`month`). The local name is accepted only when it
+// names exactly one declared key: two namespaces that both declare `month`
+// must be told apart, not guessed. A declared key with no value, or a value
+// that names no declared key, is an error: a run key built from a partial or
+// misspelled set would identify a different run.
+func KeyValuesFromInputs(plan semantic.RunPlan, given map[string]string) ([]string, error) {
+	if len(plan.Key) == 0 {
+		return nil, fmt.Errorf("run plan %s declares no key, so a run cannot be identified", plan.ID)
+	}
+	// A name that matches no declared key is checked first. Otherwise a caller
+	// that misspelled the only key would be told the key has no value, which
+	// hides the typo behind a claim about the plan.
+	declared := make(map[string]bool, len(plan.Key)*2)
+	for _, key := range plan.Key {
+		declared[string(key)] = true
+		if index := strings.LastIndex(string(key), "."); index >= 0 && index+1 < len(string(key)) {
+			declared[string(key)[index+1:]] = true
+		}
+	}
+	var unknown []string
+	for name := range given {
+		if !declared[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return nil, fmt.Errorf("run plan %s: %s names no declared key (%s)",
+			plan.ID, strings.Join(unknown, ", "), joinCanonicalIDs(plan.Key))
+	}
+	chosen := make(map[core.CanonicalID]string, len(plan.Key))
+	used := make(map[string]bool, len(given))
+	for _, key := range plan.Key {
+		candidates := []string{string(key)}
+		if index := strings.LastIndex(string(key), "."); index >= 0 && index+1 < len(string(key)) {
+			candidates = append(candidates, string(key)[index+1:])
+		}
+		found := ""
+		for _, candidate := range candidates {
+			if _, ok := given[candidate]; !ok || used[candidate] {
+				continue
+			}
+			if found != "" {
+				return nil, fmt.Errorf("run plan %s: %q and %q both name key %s; give one",
+					plan.ID, found, candidate, key)
+			}
+			found = candidate
+		}
+		if found == "" {
+			return nil, fmt.Errorf("run plan %s: no value was given for key %s", plan.ID, key)
+		}
+		chosen[key] = found
+		used[found] = true
+	}
+	values := make([]string, 0, len(plan.Key))
+	for _, key := range plan.Key {
+		values = append(values, given[chosen[key]])
+	}
+	return values, nil
+}
+
+// joinCanonicalIDs renders IDs for an error message.
+func joinCanonicalIDs(ids []core.CanonicalID) string {
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, string(id))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// FindRunPlan resolves a plan ID against the World.
+//
+// An exact canonical ID wins. A short name (`monthly_close`) is expanded only
+// when exactly one declared plan ends with `.monthly_close`; two matches are
+// reported as ambiguous rather than resolved by declaration order.
+func FindRunPlan(world ir.World, id string) (semantic.RunPlan, error) {
+	plans := DeclaredRunPlans(world)
+	var exact, short []semantic.RunPlan
+	suffix := "." + id
+	for _, plan := range plans {
+		if string(plan.ID) == id {
+			exact = append(exact, plan)
+			continue
+		}
+		if strings.HasSuffix(string(plan.ID), suffix) {
+			short = append(short, plan)
+		}
+	}
+	if len(exact) == 1 {
+		return exact[0], nil
+	}
+	if len(exact) > 1 {
+		return semantic.RunPlan{}, fmt.Errorf("%w: %q is declared more than once", ErrRunPlanAmbiguous, id)
+	}
+	switch len(short) {
+	case 1:
+		return short[0], nil
+	case 0:
+		return semantic.RunPlan{}, fmt.Errorf("%w: no declaration matches %q", ErrRunPlanNotFound, id)
+	default:
+		return semantic.RunPlan{}, fmt.Errorf("%w: %q matches %d declared plans; give the canonical ID",
+			ErrRunPlanAmbiguous, id, len(short))
+	}
+}
+
+// DeclaredRunPlans lists every plan the World declares, ordered by ID so the
+// answer does not depend on the order the namespaces were loaded.
+func DeclaredRunPlans(world ir.World) []semantic.RunPlan {
+	var plans []semantic.RunPlan
+	for _, namespace := range world.Semantics {
+		plans = append(plans, namespace.RunPlans...)
+	}
+	sort.Slice(plans, func(i, j int) bool { return plans[i].ID < plans[j].ID })
+	return plans
+}

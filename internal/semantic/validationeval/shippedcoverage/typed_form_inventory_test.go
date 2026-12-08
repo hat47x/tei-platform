@@ -19,7 +19,6 @@
 package shippedcoverage_test
 
 import (
-	"strings"
 	"testing"
 
 	"tei/internal/semantic/validationeval"
@@ -29,20 +28,19 @@ import (
 // calendar date, text, truth, any, and presence. `presence` reads whether a
 // value is there rather than which value it is (section 5), and it is listed
 // here because it answers satisfied/not-satisfied like the others.
-var predicateTypes = []string{"number", "day", "text", "truth", "any", "presence"}
+var predicateTypes = []string{"number", "date", "text", "truth", "any", "presence"}
 
-// implementationForm reports which range an implementation name states. The
-// registry names the row-set form with `every-`, which is the spelling the
-// examples use (`of each row`).
-func implementationForm(id string) (typ, form string) {
-	parts := strings.Split(id, ".")
-	if len(parts) != 3 {
-		return "", ""
-	}
-	typ, name := parts[1], parts[2]
-	form = "one"
-	if strings.HasPrefix(name, "every-") {
-		form = "row"
+// inventoryCell reports which (type, form) cell an implementation occupies. The
+// type is the one the registry states for the implementation's input; the form
+// is read from the decision function the registry carries, the same way
+// type_form_matrix_test.go reads it, so a name cannot fake a cell.
+func inventoryCell(i validationeval.NamedImplementation) (typ, form string) {
+	typ = string(i.Input)
+	switch {
+	case i.Number != nil, i.Numbers != nil, i.Values != nil, i.Presence != nil:
+		form = "one-record"
+	case i.NumberRows != nil, i.ValueRows != nil, i.PresenceRows != nil:
+		form = "all-rows"
 	}
 	return typ, form
 }
@@ -63,9 +61,9 @@ func TestEveryTypeIsDecidedInBothFormsOnRealRows(t *testing.T) {
 	// cell holds the implementations of one (type, form), each with its evidence.
 	cell := map[string]map[string][]string{}
 	for _, implementation := range validationeval.BuiltinImplementations() {
-		typ, form := implementationForm(implementation.ID)
-		if typ == "" {
-			t.Fatalf("implementation %q does not name a type and a form", implementation.ID)
+		typ, form := inventoryCell(implementation)
+		if typ == "" || form == "" {
+			t.Fatalf("implementation %q carries no input type or no decision function", implementation.ID)
 		}
 		key := typ + "/" + form
 		if cell[key] == nil {
@@ -76,7 +74,7 @@ func TestEveryTypeIsDecidedInBothFormsOnRealRows(t *testing.T) {
 	}
 
 	for _, typ := range predicateTypes {
-		for _, form := range []string{"one", "row"} {
+		for _, form := range []string{"one-record", "all-rows"} {
 			key := typ + "/" + form
 			implementations := cell[key]
 			if len(implementations) == 0 {
@@ -110,7 +108,7 @@ func TestEveryTypeIsDecidedInBothFormsOnRealRows(t *testing.T) {
 	// incomplete in the other direction: the inventory would silently skip a
 	// type someone added.
 	for _, implementation := range validationeval.BuiltinImplementations() {
-		typ, _ := implementationForm(implementation.ID)
+		typ, _ := inventoryCell(implementation)
 		listed := false
 		for _, want := range predicateTypes {
 			if typ == want {

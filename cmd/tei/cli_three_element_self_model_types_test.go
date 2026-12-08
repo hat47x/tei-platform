@@ -40,31 +40,100 @@ var selfModelWrapperFields = map[string]map[string]string{
 		"structuralOk":       "the CLI wrapper's structural verdict from the same snapshot",
 		"crudConflictStatus": "the CLI wrapper's CRUD conflict verdict from the same snapshot",
 	},
+	// impact carries the same structural verdict beside the projection.
+	"ImpactAnalysis": {
+		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
+	},
+	// the obligations report carries it too.
+	"ObligationReport": {
+		"structuralOk": "the CLI wrapper's structural verdict from the same loaded model",
+	},
+	// the regression's CLI result adds one described line per change.
+	"ObligationRegression": {
+		"described": "the CLI wrapper's one line per change, built from the same change list",
+	},
+	// the row check's CLI result adds one described line per finding.
+	"RowCheckReport": {
+		"described": "the CLI wrapper's one line per finding, built from the same finding list",
+	},
+	// the diagnosis comparison's CLI result adds one described line per entry.
+	"DiagnosisComparison": {
+		"described": "the CLI wrapper's one line per progress entry, built from the same progress list",
+	},
+	"DevCheckReport": {
+		"described": "the CLI wrapper's one line per step, built from the same step list",
+	},
 }
 
 // selfModelTypes maps the type name a Data description starts with to a zero
 // value of that Go type.
 var selfModelTypes = map[string]any{
-	"ThreeElementModel": threeelement.ThreeElementModel{},
-	"DataElement":       threeelement.DataElement{},
-	"DataAttribute":     threeelement.DataAttribute{},
-	"DataRelation":      threeelement.DataRelation{},
-	"FunctionElement":   threeelement.FunctionElement{},
-	"FunctionOperation": threeelement.FunctionOperation{},
-	"BusinessElement":   threeelement.BusinessElement{},
-	"BusinessActivity":  threeelement.BusinessActivity{},
-	"CrossReference":    threeelement.CrossReference{},
-	"CRUDDefinition":    threeelement.CRUDDefinition{},
-	"Diagnostic":        threeelement.Diagnostic{},
-	"ValidationReport":  threeelement.ValidationReport{},
-	"CRUDTable":         threeelement.CRUDTable{},
-	"DiffResult":        threeelement.DiffResult{},
+	"ThreeElementModel":   threeelement.ThreeElementModel{},
+	"DataElement":         threeelement.DataElement{},
+	"DataAttribute":       threeelement.DataAttribute{},
+	"DataRelation":        threeelement.DataRelation{},
+	"FunctionElement":     threeelement.FunctionElement{},
+	"FunctionOperation":   threeelement.FunctionOperation{},
+	"BusinessElement":     threeelement.BusinessElement{},
+	"BusinessActivity":    threeelement.BusinessActivity{},
+	"CrossReference":      threeelement.CrossReference{},
+	"CRUDDefinition":      threeelement.CRUDDefinition{},
+	"Diagnostic":          threeelement.Diagnostic{},
+	"Diagnosis":           threeelement.Diagnosis{},
+	"DiagnosisReport":     threeelement.DiagnosisReport{},
+	"DiagnosisProgress":   threeelement.DiagnosisProgress{},
+	"DiagnosisComparison": threeelement.DiagnosisComparison{},
+	"DevCheckReport":      threeelement.DevCheckReport{},
+	"DevCheckStep":        threeelement.DevCheckStepResult{},
+	"GeneratedRow":        threeelement.GeneratedRow{},
+	"RowFinding":          threeelement.RowFinding{},
+	"RowCheckReport":      threeelement.RowCheckReport{},
+	"GeneratedDataset":    threeelement.GeneratedDataset{},
+	"ValidationReport":    threeelement.ValidationReport{},
+	"CRUDTable":           threeelement.CRUDTable{},
+	"CRUDGapProjection":   threeelement.CRUDGapProjection{},
+	"DiffResult":          threeelement.DiffResult{},
 	// The elements of a diff's arrays and of notCoveredReasons are reachable in
 	// CLI output, so the self-description names them too.
-	"DiffEntry":                      threeelement.DiffEntry{},
-	"AmbiguousIdentity":              threeelement.AmbiguousIdentity{},
-	"NotCoveredReason":               threeelement.NotCoveredReason{},
-	"DiffInputProblem":               threeelement.DiffInputProblem{},
+	"DiffEntry":         threeelement.DiffEntry{},
+	"AmbiguousIdentity": threeelement.AmbiguousIdentity{},
+	"NotCoveredReason":  threeelement.NotCoveredReason{},
+	"DiffInputProblem":  threeelement.DiffInputProblem{},
+	// The merge response types are reachable in CLI output under `merge`.
+	"MergeResult":     threeelement.MergeResult{},
+	"MergeConflict":   threeelement.MergeConflict{},
+	"MergeResolution": threeelement.MergeResolution{},
+	// The proposal's version record is reachable under `merge` too: it says
+	// which three versions the proposal was computed from.
+	"MergeProposalRevision": threeelement.MergeProposalRevision{},
+	// The currentness verdict is reachable under `merge-currentness`.
+	"MergeProposalCurrentness": threeelement.MergeProposalCurrentness{},
+	// The resolution is reachable under `review-resolve`.
+	"ReviewResolution": threeelement.ReviewResolution{},
+	"AppliedReview":    threeelement.AppliedReview{},
+	"UnresolvedReview": threeelement.UnresolvedReview{},
+	// The review-aggregation response types are reachable under `review-aggregate`.
+	"ReviewAggregation": threeelement.ReviewAggregation{},
+	"IdentityReview":    threeelement.IdentityReview{},
+	"MergeReview":       threeelement.MergeReview{},
+	"ReviewDecision":    threeelement.ReviewDecision{},
+	"ExtraDecision":     threeelement.ExtraDecision{},
+	// The claim-check response types are reachable under `claims`.
+	"ClaimReport":   threeelement.ClaimReport{},
+	"EditScope":     threeelement.EditScope{},
+	"Claim":         threeelement.Claim{},
+	"ClaimConflict": threeelement.ClaimConflict{},
+	// The impact projection's result: the CLI result embeds ImpactAnalysis and adds
+	// the structural verdict, the same way the CRUD projections add theirs.
+	"ImpactAnalysis":                 threeelement.ImpactAnalysis{},
+	"Obligation":                     threeelement.Obligation{},
+	"ObligationChange":               threeelement.ObligationChange{},
+	"ObligationRegression":           threeelement.ObligationRegression{},
+	"ObligationReport":               threeelement.ObligationReport{},
+	"History":                        threeelement.History{},
+	"HistoryRevision":                threeelement.HistoryRevision{},
+	"HistoryEvent":                   threeelement.HistoryEvent{},
+	"HistoryAmbiguity":               threeelement.HistoryAmbiguity{},
 	"CRUDSnapshotProjection":         threeelement.CRUDSnapshotProjection{},
 	"CRUDCellInspection":             threeelement.CRUDCellInspection{},
 	"CRUDFactOccurrence":             threeelement.CRUDFactOccurrence{},

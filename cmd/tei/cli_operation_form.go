@@ -70,15 +70,20 @@ func runOperationFormCommand(workspacePath, applicationID, operationID, format, 
 	default:
 		return fmt.Errorf("operation-form -format supports json or html, not %q", format)
 	}
+	// A CLI spelling error must not panic after reading a Workspace.
+	application, err := core.ParseCanonicalID(applicationID)
+	if err != nil {
+		return fmt.Errorf("operation-form -application: %w", err)
+	}
+	operation, err := core.ParseCanonicalID(operationID)
+	if err != nil {
+		return fmt.Errorf("operation-form -operation: %w", err)
+	}
 	loaded, err := workspace.Load(workspacePath)
 	if err != nil {
 		return err
 	}
-	form, err := operations.BuildOperationForm(
-		loaded.World,
-		core.MustCanonicalID(applicationID),
-		core.MustCanonicalID(operationID),
-	)
+	form, err := operations.BuildOperationForm(loaded.World, application, operation)
 	if err != nil {
 		return err
 	}

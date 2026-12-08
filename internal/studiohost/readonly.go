@@ -12,6 +12,7 @@ import (
 
 	"tei/internal/command"
 	"tei/internal/failure"
+	"tei/internal/graphview"
 	"tei/internal/operations"
 	"tei/internal/sourceindex"
 	"tei/internal/validation"
@@ -80,6 +81,12 @@ var studioFailureCodes = map[string]studioFailureClassification{
 	"SUBJECT_AMBIGUOUS":         {"business_rejection", "not_retryable", false},
 	"XEAD_UNSUPPORTED_FORMAT":   {"business_rejection", "not_retryable", false},
 	"XEAD_SOURCE_TOO_LARGE":     {"business_rejection", "not_retryable", false},
+	// The operation-surface entrances refuse a request the caller can change.
+	// INVALID_ARGUMENT names a missing identifier; OPERATION_NOT_DERIVED names an
+	// operation the derivation does not produce. Neither ran anything, so
+	// resending the same request answers the same way.
+	"INVALID_ARGUMENT":      {"business_rejection", "not_retryable", false},
+	"OPERATION_NOT_DERIVED": {"business_rejection", "not_retryable", false},
 
 	// The host or a provider failed. Whether anything was applied is not
 	// decidable from the code alone, so the caller must look the result up
@@ -169,6 +176,26 @@ type InspectionResponse struct {
 	Failure *Failure                      `json:"failure,omitempty"`
 }
 
+// GraphProjectionResponse carries one figure's projection and, when a layout
+// was requested, the placement and the input shape the read-only graph
+// reference renderer takes. The renderer input is the adapter's documented
+// shape (graphview.RendererInput): coordinates from points, labels and ids
+// from the projection. The view is a candidate read-only rendering: it is not
+// Acceptance evidence, and the surface IDs mean nothing outside this
+// document — a consumer that wants to act on a node resolves it back through
+// the qualified keys the projection carries.
+type GraphProjectionResponse struct {
+	OK    bool                  `json:"ok"`
+	Value *graphview.Projection `json:"value,omitempty"`
+	// Placement is present only when a layout was requested with a canvas.
+	Placement *graphview.Placement `json:"placement,omitempty"`
+	// RendererInput is the shape reference/tei-studio-graph's
+	// mountReadonlyGraph takes, derived from the placement. It is nil unless
+	// a placement exists.
+	RendererInput *graphview.RendererInputValue `json:"rendererInput,omitempty"`
+	Failure       *Failure                      `json:"failure,omitempty"`
+}
+
 // ReadOnly has no per-browser or selected-workspace state. The host supplies
 // and fixes the workspace allowlist on startup; browser calls supply IDs only.
 // The services expose the generated operations through concrete, typed
@@ -199,6 +226,11 @@ type RootServices struct {
 	Catalog    CatalogService
 	Validation ValidationService
 	Inspection InspectionService
+	// Execution is the write service for THIS root. A Host that composes one
+	// adapter per workspace sets it here, so a workspace the Host treats as
+	// read-only supplies none and a write to it is refused for that workspace
+	// alone. When nil, the host-level ReadOnly.Execution is used instead.
+	Execution ExecutionService
 }
 
 // ServiceFactory is called only after the host has resolved an allowlisted ID.
@@ -217,6 +249,17 @@ type ReadOnly struct {
 	// in this store; the other ExecuteCommand methods keep their in-memory
 	// behaviour.
 	CommandLifecycle command.StageLifecycle
+
+	// Execution is composed by the host. When set, ExecuteDerivedOperation can
+	// run a derived write operation through it. When nil, that entrance answers
+	// EXECUTION_UNSERVICEABLE instead of pretending a write ran: every Studio
+	// entrance in this package is a read projection, and a write needs a Host
+	// that supplies an adapter for the binding.
+	//
+	// A per-root Execution in RootServices takes precedence over this field, so a
+	// Host that composes one adapter per workspace (or none for a read-only
+	// workspace) is not forced into a single shared writer.
+	Execution ExecutionService
 }
 
 func NewReadOnly(paths []string) (*ReadOnly, error) {
@@ -367,6 +410,55 @@ func (h *ReadOnly) CatalogWorkspace(id, namespace string) CatalogResponse {
 // Existing callers keep their original behavior.
 func (h *ReadOnly) InspectSubject(id, kind, subjectID string) InspectionResponse {
 	return h.inspectSubject(id, kind, subjectID, "", false)
+}
+
+// GraphProjection reads one Workspace graph, projects it into the named
+// figure and, when a layout and canvas are named, places it and derives the
+// input the read-only graph reference renderer takes. It is the same read the
+// `tei graph` command answers: no Source is written, nothing is accepted, and
+// the placement never changes the projection.
+//
+// An unknown figure is a business rejection before the Workspace is read, so a
+// typo does not read as a broken workspace. A layout requires both dimensions.
+func (h *ReadOnly) GraphProjection(id, figure, layout string, width, height float64) GraphProjectionResponse {
+	root, denied := h.workspace(id)
+	if denied != nil {
+		return GraphProjectionResponse{Failure: denied}
+	}
+	if !graphview.ValidFigure(graphview.Figure(figure)) {
+		return GraphProjectionResponse{Failure: businessRejection(
+			"INVALID_ARGUMENT", "unknown figure "+figure+"; the closed set is "+strings.Join(graphview.FigureNames(), ", "),
+		)}
+	}
+	layoutRequested := strings.TrimSpace(layout) != ""
+	if layoutRequested && (width <= 0 || height <= 0) {
+		return GraphProjectionResponse{Failure: businessRejection(
+			"INVALID_ARGUMENT", "a layout requires positive width and height",
+		)}
+	}
+	projected, _, err := operations.ProjectWorkspaceGraphInScope(root, graphview.Figure(figure), "")
+	if err != nil {
+		return GraphProjectionResponse{Failure: operationFailure(err)}
+	}
+	response := GraphProjectionResponse{OK: true, Value: &projected}
+	if !layoutRequested {
+		return response
+	}
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projected,
+		Layout:     layout,
+		Bounds:     graphview.Bounds{Width: width, Height: height},
+	})
+	if err != nil {
+		return GraphProjectionResponse{OK: true, Value: &projected, Failure: operationFailure(err)}
+	}
+	renderer, err := graphview.RendererInput(placement)
+	if err != nil {
+		return GraphProjectionResponse{OK: true, Value: &projected, Placement: &placement, Failure: operationFailure(err)}
+	}
+	response.Placement = &placement
+	response.RendererInput = &renderer
+	return response
 }
 
 // InspectSubjectAtSnapshot re-reads the exact subject only when its current

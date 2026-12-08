@@ -1,0 +1,34 @@
+CI failure log for a docs-only PR (#6632):
+
+  --- FAIL: TestContractDocumentCoversEveryAdvertisedCommand
+          recipes is advertised but has no row in the CLI JSON contract table
+  --- FAIL: TestExamplesReadmeMentionsEveryExample
+          stock-ledger: README.md に載っていない
+  FAIL  go test -count=1 -timeout 60m ./...
+
+Root causes (all pre-existing on main 162cde423, not caused by the PR):
+
+  1. cmd/tei/cli_commands.go:64 and cli_contract.go:101 advertise `recipes`,
+     but plan/design/CLI_JSON_OUTPUT_CONTRACT_2026-10.md has no table row.
+
+  2. examples/stock-ledger/ has a README but is absent from the
+     examples/README.md table.
+
+  3. internal/semantic/validationeval/shippedcoverage declares
+     implementationForm twice:
+       type_form_matrix_test.go:80   (NamedImplementation) string
+       typed_form_inventory_test.go:37 (id string) (typ, form string)
+     which breaks go vet ./... and go test ./... repo-wide.
+
+After:
+
+  TestContractDocumentCoversEveryAdvertisedCommand   ok
+  TestExamplesReadmeMentionsEveryExample             ok
+  go vet ./...                                       PASS
+  go build ./...                                     clean
+  shippedcoverage                                    ok
+  CI gate 6 stages                                   all PASS
+
+Still failing (environmental, not code):
+  reference/web-composition/go-host TestE1NodePlanContracts
+  -> /usr/bin/node: bad option: --test

@@ -27,9 +27,15 @@ func TestNormalStudioBridgeUsesHostSelectedLocalInspector(t *testing.T) {
 	//
 	// The two SHO relay methods are counted here too: they are Go-facing, so
 	// assets/client.mjs does not name them, and this count is what keeps the
-	// surface from growing without anyone saying so. 13 client-named + 3
-	// Go-facing = 16 exported methods on the bridge and nothing else.
-	if reflect.TypeOf(bridge).NumMethod() != 16 {
+	// surface from growing without anyone saying so. The derived operation
+	// surface, form, and application screen are read projections over the
+	// same World the CLI reads (#1127). The screen has no panel consumer yet.
+	// SettingsProjection is the fourth read projection (#4583): the declared
+	// settings structure and its value owners, read through the same World.
+	// ExecuteDerivedOperation is the first WRITE entrance: it runs a derived
+	// operation through the host-composed execution service.
+	// Required-cell changes use the separate Workbench save client (#4583).
+	if reflect.TypeOf(bridge).NumMethod() != 26 {
 		t.Fatal("Studio Bridge exported surface changed")
 	}
 	got := bridge.InspectSubject("workspace-1", "semantic-data", "sales.order")

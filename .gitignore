@@ -30,3 +30,12 @@ __pycache__/
 # リポジトリの直下に作った実行ファイル。誤って登録しない。
 /tei
 /reference-build-plan-authoring
+
+# Scratch files an agent writes while developing (command output dumps, drafts).
+# They belong in a temporary directory; this rule stops git add . from
+# committing one, and TestRootLevelTrackedPathsAreDeclared catches it if one is
+# ever tracked anyway (it reads git ls-files, so ignore rules do not hide it).
+.tmp*
+*.tmp-diagram.json
+*.tmp-validate.json
+.scratch/

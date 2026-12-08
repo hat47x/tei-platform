@@ -64,7 +64,14 @@ func TestReadWorkspaceSubjectAnswersOneLoad(t *testing.T) {
 }
 
 // TestReadWorkspaceSubjectKeepsInspectionErrorCodes pins the failure codes a
-// document projection depends on: a missing element is not a generic failure.
+// document projection depends on: a missing element is not a generic failure,
+// and an undeclared kind stays a distinct code.
+//
+// The second case used to use `semantic-period` as its example of an
+// unsupported kind. Periods became a supported kind when the index learned to
+// place them (#1130), so the example is now a kind that really is outside the
+// closed set; keeping the old one would have asserted the limitation the change
+// removed.
 func TestReadWorkspaceSubjectKeepsInspectionErrorCodes(t *testing.T) {
 	root := documentDraftFixture(t)
 	_, err := ReadWorkspaceSubject(root, sourceindex.Subject{Kind: "semantic-data", ID: "sales.nothing"})
@@ -72,8 +79,14 @@ func TestReadWorkspaceSubjectKeepsInspectionErrorCodes(t *testing.T) {
 	if !errors.As(err, &inspectionErr) || inspectionErr.Code != InspectionNotFound {
 		t.Fatalf("err=%v", err)
 	}
-	_, err = ReadWorkspaceSubject(root, sourceindex.Subject{Kind: "semantic-period", ID: "sales.close"})
+	_, err = ReadWorkspaceSubject(root, sourceindex.Subject{Kind: "semantic-scheduler", ID: "sales.close"})
 	if !errors.As(err, &inspectionErr) || inspectionErr.Code != InspectionUnsupportedKind {
+		t.Fatalf("err=%v", err)
+	}
+	// A declared kind that names nothing is "not found", not "unsupported": the
+	// two say different things to a caller.
+	_, err = ReadWorkspaceSubject(root, sourceindex.Subject{Kind: "semantic-period", ID: "sales.nothing"})
+	if !errors.As(err, &inspectionErr) || inspectionErr.Code != InspectionNotFound {
 		t.Fatalf("err=%v", err)
 	}
 }

@@ -1,19 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
-	"tei/internal/codegen/goemit"
 	"tei/internal/codegen/goemit/goemittest"
-	"tei/internal/core"
-	"tei/internal/semantic"
-	"tei/internal/sourceindex"
+	"tei/internal/codegen/workspaceinput"
+	"tei/internal/plugin"
 	"tei/internal/workspace"
 )
 
@@ -35,57 +36,19 @@ func TestSelectedWithinGoThroughRealCLISelfBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	const ruleID, highID = "sales.order_line.quantity_within_limit", "sales.order_line.max_quantity"
-	var rule semantic.Validation
-	var operator semantic.Operator
-	types := map[core.CanonicalID]core.CanonicalID{}
-	for _, ns := range loaded.World.Semantics {
-		for _, candidate := range ns.Validations {
-			if candidate.ID == ruleID {
-				rule = candidate
-			}
-		}
-		for _, candidate := range ns.Operators {
-			if candidate.ID == "sales.within" {
-				operator = candidate
-			}
-		}
-		for _, data := range ns.Data {
-			for _, attribute := range data.Attributes {
-				types[attribute.ID] = attribute.TypeRef
-			}
-		}
-	}
-
-	if len(loaded.OperatorImplementations) != 1 ||
-		loaded.OperatorImplementations[0].Operator != string(operator.ID) {
-		t.Fatalf("expected the authored operator selection: %+v", loaded.OperatorImplementations)
-	}
-	index, err := workspace.BuildSourceIndexFromLoad(fixture, loaded)
+	input, err := workspaceinput.PrepareWithin(fixture, loaded, ruleID, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := func(path string) ([]byte, error) {
-		return os.ReadFile(filepath.Join(fixture, filepath.FromSlash(path)))
+	ref, original := input.Source()
+	if ref.ArtifactPath != "semantic/range.tei.md" {
+		t.Fatalf("need the authored range rule source: %+v", ref)
 	}
-	if err := index.Validate(read); err != nil {
-		t.Fatal(err)
-	}
-	refs := index.ReferencesFor(sourceindex.Subject{Kind: "semantic-validation", ID: ruleID})
-	if len(refs) != 1 || refs[0].ArtifactPath != "semantic/range.tei.md" || refs[0].Role != sourceindex.RoleDefinition {
-		t.Fatalf("need the authored range rule source: %+v", refs)
-	}
-	original, err := read(refs[0].ArtifactPath)
+	emitted, manifest, err := input.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	emitted := goemit.Emit(goemit.Input{PackageName: "main", Rules: []goemit.Rule{{
-		Validation: rule, AttributeType: types[rule.Attribute], Within: &goemit.WithinBinding{
-			Operator: operator, Implementation: loaded.OperatorImplementations[0].Implementation,
-			HighAttribute: highID, HighAttributeType: types[highID],
-		},
-	}}})
-	if err := emitted.Err(); err != nil {
+	if err := input.MatchManifestInput(manifest); err != nil {
 		t.Fatal(err)
 	}
 	if len(emitted.Trace) != 1 || emitted.Trace[0].Element != ruleID ||
@@ -94,19 +57,62 @@ func TestSelectedWithinGoThroughRealCLISelfBuild(t *testing.T) {
 	}
 	trace := emitted.Trace[0]
 	program := goemittest.Files(emitted)
+	program[workspaceinput.WithinInputMember] = input.Record()
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program[workspaceinput.WithinManifestMember] = manifestBytes
 	program["main.go"] = []byte(fmt.Sprintf(withinCLIProgram, trace.Check))
 	if imports, err := goemittest.TEIImports(program); err != nil || len(imports) != 0 {
 		t.Fatalf("generated command must use only the standard library: %v, %v", imports, err)
 	}
-	got := buildSelectedRuleThroughCLI(t, repoRoot, goExe, emitted, trace.File, program, original)
 	const reads = "sales.order_line.quantity,sales.order_line.max_quantity"
-	want := fmt.Sprintf("source-sha256:%x\n", sha256.Sum256(original)) +
+	want := fmt.Sprintf("source-sha256:%x\ninput-sha256:%s\nmanifest-sha256:%x\n",
+		sha256.Sum256(original), manifest.Input, sha256.Sum256(manifestBytes)) +
 		"boundary:satisfied::" + reads + "\n" +
 		"exact:not-satisfied::" + reads + "\n" +
 		"null:satisfied::" + reads + "\n" +
 		"missing:undecided:value-not-fetched:" + reads + "\n" +
 		"mixed:error:within cannot mix read attempts for sales.order_line.quantity and sales.order_line.max_quantity:" + reads + "\n" +
 		"reversed:error:within: low (0) is greater than high (-1); the range specification is wrong:" + reads + "\n"
+	verify := func(plan plugin.BuildPlan, locked plugin.LockedBuild, artifact string, actual []byte) {
+		if err := input.VerifyBuiltArtifact(repoRoot, plan, locked, actual); err != nil {
+			t.Fatalf("verify the CLI-built within artifact: %v", err)
+		}
+		// The Linux ELF loader ignores trailing bytes. Independently show
+		// that the altered image gives the same decisions, then reject its
+		// digest before a caller could select it using the original lock.
+		changed := append(bytes.Clone(actual), []byte("different image")...)
+		path := filepath.Join(filepath.Dir(artifact), "same-answers-different-image")
+		if err := os.WriteFile(path, changed, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if result, err := exec.CommandContext(t.Context(), path).CombinedOutput(); err != nil || string(result) != want {
+			t.Fatalf("replacement artifact must give the same test answers: %v, %q", err, result)
+		}
+		if err := input.VerifyBuiltArtifact(repoRoot, plan, locked, changed); err == nil || !strings.Contains(err.Error(), "executable digest differs") {
+			t.Fatalf("different image was not refused by digest: %v", err)
+		}
+		changedLock := locked
+		changedLock.Target = "host/linux/arm64"
+		if err := input.VerifyBuiltArtifact(repoRoot, plan, changedLock, actual); err == nil || !strings.Contains(err.Error(), "does not match the selected plan") {
+			t.Fatalf("wrong target was not refused: %v", err)
+		}
+		recordPath := filepath.Join(repoRoot, filepath.FromSlash(plan.Recipe.Entrypoint), workspaceinput.WithinInputMember)
+		originalRecord := input.Record()
+		if err := os.WriteFile(recordPath, append(bytes.Clone(originalRecord), '\n'), 0600); err != nil {
+			t.Fatal(err)
+		}
+		verifyErr := input.VerifyBuiltArtifact(repoRoot, plan, locked, actual)
+		if err := os.WriteFile(recordPath, originalRecord, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if verifyErr == nil || !strings.Contains(verifyErr.Error(), "entry package bytes differ") {
+			t.Fatalf("changed package with an unchanged executable was not refused: %v", verifyErr)
+		}
+	}
+	got := buildSelectedRuleThroughCLI(t, repoRoot, goExe, emitted, trace.File, program, original, verify)
 	if string(got) != want {
 		t.Fatalf("CLI-built program:\n%s\nwant:\n%s", got, want)
 	}
@@ -115,11 +121,21 @@ func TestSelectedWithinGoThroughRealCLISelfBuild(t *testing.T) {
 const withinCLIProgram = `package main
 
 import (
+	"crypto/sha256"
+	_ "embed"
 	"fmt"
 	"strings"
 )
 
+//go:embed within-input.json
+var inputRecord []byte
+
+//go:embed codegen-manifest.json
+var generationManifest []byte
+
 func main() {
+	fmt.Printf("input-sha256:%%x\n", sha256.Sum256(inputRecord))
+	fmt.Printf("manifest-sha256:%%x\n", sha256.Sum256(generationManifest))
 	for _, input := range []struct { name, quantity, upper, state, attempt string }{
 		{"boundary", "2.5", "2.5", "present", "first"},
 		{"exact", "2.5000000000000000001", "2.5", "present", "first"},

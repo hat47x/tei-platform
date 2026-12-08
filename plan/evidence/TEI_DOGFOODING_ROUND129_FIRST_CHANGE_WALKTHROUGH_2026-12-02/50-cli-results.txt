@@ -1,0 +1,19 @@
+main d00f97bb99, CLI sha256:43fc6b97...
+
+Step 0 (doc line 25, verbatim):
+  ./tei desired-schema -workspace reference/workspace -database sales_core \
+       -provider postgres -format sql
+    -> exit 0, 1428 bytes, empty stderr
+
+Step 2 (doc line 55, verbatim, no TEI_VIEW_PG_DSN):
+  -> ok=false VIEW_EXECUTION_FAILED
+     "TEI_VIEW_PG_DSN must be set outside the Workspace"
+  The doc discloses this: :9 requires PostgreSQL/psql, :13 exports the DSN.
+
+Step 1 (doc lines 130-137): copy unit-price.tei.md into semantic/sales/
+Step 4 (doc line 168, verbatim):
+  ./tei validate -workspace "$TEI_FIRST_WORKSPACE"
+    -> exit 0, 0 errors (3 known warnings)
+
+The added rule is present in the Workspace:
+  workspace-files output mentions unit-price once

@@ -1,0 +1,71 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"io"
+	"strings"
+
+	"tei/internal/threeelement"
+)
+
+// runThreeElementMerge produces a three-way merge proposal from a common
+// ancestor and the two edits made against it.
+//
+// It never writes: the merged model is a proposal in the response, and
+// result.status says whether every identity was applied. A conflicted identity
+// is absent from the proposal rather than guessed, and result.conflicts names
+// both sides' values so a person can decide.
+func runThreeElementMerge(args []string, out io.Writer) (int, error) {
+	if requestedHelp(args) {
+		var args threeElementMergeArgs
+		printHelp(out, threeElementMergeFlagSet("three-element merge", &args), "three-element merge")
+		return 0, nil
+	}
+	var parsed threeElementMergeArgs
+	fs := threeElementMergeFlagSet("three-element merge", &parsed)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printHelp(out, fs, "three-element merge")
+			return 0, nil
+		}
+		return failThreeElement("INVALID_ARGUMENT", err.Error(), 2, out)
+	}
+	if strings.TrimSpace(parsed.base) == "" || strings.TrimSpace(parsed.ours) == "" || strings.TrimSpace(parsed.theirs) == "" {
+		return failThreeElement("INVALID_ARGUMENT", "three-element merge requires -base, -ours and -theirs", 2, out)
+	}
+
+	baseModel, err := loadThreeElementModel(parsed.base)
+	if err != nil {
+		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+	}
+	oursModel, err := loadThreeElementModel(parsed.ours)
+	if err != nil {
+		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+	}
+	theirsModel, err := loadThreeElementModel(parsed.theirs)
+	if err != nil {
+		return failThreeElement("MODEL_LOAD_FAILED", err.Error(), 2, out)
+	}
+
+	merge, err := threeelement.MergeModelsWithExpectedBase(
+		baseModel, oursModel, theirsModel, strings.TrimSpace(parsed.expectedBaseFingerprint))
+	if err != nil {
+		// A moved base is refused, not merged against the wrong history. The
+		// caller stated which version it read; refusing is the only answer that
+		// keeps the proposal tied to that version.
+		if errors.Is(err, threeelement.ErrStaleMergeBase) {
+			return failThreeElement("STALE_BASE", err.Error(), 2, out)
+		}
+		return failThreeElement("MERGE_FAILED", err.Error(), 2, out)
+	}
+	// ok says the proposal was produced, not that the sides agreed: a conflicted
+	// merge still answers, and result.status carries the verdict.
+	response := threeElementResponse{
+		SchemaVersion: "tei.cli.three-element.merge/v0",
+		OK:            true,
+		OKScope:       threeelement.OKScopeMergeProposedOnly,
+		Result:        merge,
+	}
+	return writeThreeElementResponse(out, response, 0)
+}

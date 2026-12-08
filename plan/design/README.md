@@ -29,10 +29,14 @@
 
 | 文書 | 対象 |
 | --- | --- |
+| [`REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md`](REPORT_MEDIA_EXPANSION_FROM_STANDARD_DATA_2026-12.md) | 帳票・Excel・PDF・印刷・書籍を、解決済み投影から作る媒体中立の文書と二つの媒体Rendererへ分ける設計。改ページ・見出し繰返しは宣言を写し、空と未取得を区別し、書体が運べない文字は拒否する。`tei view -format xlsx\|pdf`の初版が動く（#3815/#1130/#5846/#3827/#5864、実装中）。 |
 | [`DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md`](DERIVED_PROJECTIONS_RUNTIME_AND_MIGRATION_ACCEPTANCE_2026-11.md) | 設計書・図・帳票・実ロード版・DB移行に加え、Web／API／一括取込の更新Intent、開示、NULL・省略、確定・採番同期の受入を既存Scenarioへつなぐ横断計画（実装前）。 |
+| [`STAGED_ADOPTION_FROM_EXISTING_ASSETS_2026-12.md`](STAGED_ADOPTION_FROM_EXISTING_ASSETS_2026-12.md) | 既存DBと受容済みWorldを表ごとに突き合わせ、移行状態と最小の次の一手を読み取り専用で返す初回切片（`tei adoption-plan`）。共存・部分導入の語彙、独立Expected、未実装の境界。 |
 | [`APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md`](APPLICATION_ABSTRACTION_DOCUMENT_METHOD_WEAVING_2026-11.md) | 文書のスコープ・Role・引用・図表・履歴を既存Data／Function／Projection／Pluginへ編み込み、構造・意味・表現・実現・現在資格の合成判定と独立Expected DW-01〜10を定める横断設計（実装前）。 |
 | [`CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md`](CROSS_CUTTING_ACCEPTANCE_BOUNDARIES_2026-11-12.md) | 業務意味・生成・実Call・Effect・Consumerの受入資格、失効、Owner間の受渡しを整理する横断検収記録。 |
 | [`DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md`](DECLARATIVE_COMPOSITION_AND_NODE_SURFACE_CONTRACT_2026-11.md) | 宣言的な構文、共通の意味合成、ノード／Port／Relationの投影と型付き接続を横断する設計。 |
+| [`DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md`](DECLARED_MECHANISM_PRODUCTION_WIRING_AUDIT_2026-12-08.md) | 宣言的機構を持つ7パッケージについて、本番経路からの到達性と呼出し元を測り、未接続のもの（`internal/directexecution` 全体、`decision_inference.go` の複製3件）を名指す棚卸し。呼出し元の数え方で誤りやすい点と、`EffectRule.EffectKind` が実行層に読まれないことも記録する。 |
+| [`EDITOR_IDE_LANGUAGE_SERVICE_AND_LEGACY_PROJECT_ADOPTION_2026-12.md`](EDITOR_IDE_LANGUAGE_SERVICE_AND_LEGACY_PROJECT_ADOPTION_2026-12.md) | 既存の開発環境（Eclipse・VS Code 等）へTEIを統合する段階E0〜E3と、Scenario実行の観測をデバッグ相当として読むD0、既存Java/C#プロジェクトへの併存・委譲・生成の導入順を定める設計。E0のみ参照Adapterが動く。 |
 | [`GUI_CUI_PINNED_CONTEXT_WORKBENCH_2026-11.md`](GUI_CUI_PINNED_CONTEXT_WORKBENCH_2026-11.md) | GUI/CUIでの対象固定、Source／Selection／Contextの寿命、非同期応答の失効と引継ぎを扱う設計。 |
 | [`HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md`](HUMAN_AI_COLLABORATIVE_STUDIO_UX_2026-11.md) | 人間と生成AIが共通操作・対象固定・差分提案・検証を介してStudioで協業するためのUX設計。 |
 | [`IMPLEMENTATION_TO_MODEL_DOGFOOD_2026-11.md`](IMPLEMENTATION_TO_MODEL_DOGFOOD_2026-11.md) | TEI自身の実装から意味あるData／Function／Rule／Processを抽出し、図・DSL・生成と照合するdogfooding計画。 |
@@ -47,7 +51,7 @@
 | [`WEB_STANDARD_COMPONENT_AND_AGENT_HARNESS_2026-11.md`](WEB_STANDARD_COMPONENT_AND_AGENT_HARNESS_2026-11.md) | Web標準CSS・Web ComponentsとAI開発ハーネスの横断規約。Lit/TypeScript/JSDocを比較し、CEM・Design Tokens・WebView実機・TEIセルフビルドへの接続を段階検証する設計（#997/#1824/#2831/#1180、実装前） |
 | [`TEI_DESKTOP_WEB_STANDARD_UI_IMPLEMENTATION_2026-11.md`](TEI_DESKTOP_WEB_STANDARD_UI_IMPLEMENTATION_2026-11.md) | 現行TypeScriptを基線にWeb Components／LitとWeb標準CSSを比較し、AI開発の型・Lint・DOM/IME/ARIA・正規Bundle・実Wails Consumerを段階検収する実装指針（設計、製品未受入） |
 | [`TEI_DESKTOP_PRODUCT_CONTRACT_2026-11.md`](TEI_DESKTOP_PRODUCT_CONTRACT_2026-11.md) | Studio Desktopの製品契約。Sourceから実Consumer、非Plugin Stage1→Stage2セルフビルド、Pin・Backend・配布／復旧／実験Mobileの受入境界（#1824/#2831/#4583。§0.17が現在の統合判断） |
-| [`IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md`](IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md) | 外部IdPの主体を業務主体へ結ぶ Identity Link の解決境界。Claim の同一性、Organization への束縛、未確認・不一致・期限切れの拒否を定め、正式な認可や Owner の意味受理とは区別する（設計・実装前）。 |
+| [`IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md`](IDENTITY_LINK_AND_ORGANIZATION_BINDING_2026-12.md) | 外部IdPの主体を業務主体へ結ぶ Identity Link の解決・作成・取り消し・永続化の境界。三つ組の完全一致、scopeと内容の一致、不在/失効/期限切れを区別しない一つの拒否、B2Bの業務subject経路とB2Cのprincipal-only経路の分離を定める。実DBはCIで6件確認済み、実IdP・実Hostは未確認。 |
 | [`BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md`](BRMS_DECISION_ANALYSIS_INTEGRATION_2026-11.md) | 業務ルールを既存Data／Function／Operatorと生成コードへ接続する横断設計。有限Unique決定表、partial時の判断可能性、判断理由、変更影響、Sourceから実Consumerまでの検証順（未採用設計） |
 | [`SEMANTIC_STRUCTURE_MAPPING_AND_DECLARATIVE_SYNTAX_VIEW_2026-11.md`](SEMANTIC_STRUCTURE_MAPPING_AND_DECLARATIVE_SYNTAX_VIEW_2026-11.md) | 標準データ構造の意味特性・構造間変換、JSON Schemaの図解、DSL構文・View定義、Source編集の可逆性と段階的な検証計画（#2495/#2497/#988/#2620/#1124。横断設計・未採用） |
 | [`PROCESS_LIFECYCLE_TRIGGER_OPERATION_SEMANTICS_2026-11.md`](PROCESS_LIFECYCLE_TRIGGER_OPERATION_SEMANTICS_2026-11.md) | Trigger・Invocation・State／Effect・Outcome／Responseを共通の意味から図・DSL・Mock・Targetへつなぐ検討。既存Application API／Script LaunchのOwnerへ返す |
@@ -69,10 +73,14 @@
 | [`PLUGIN_PORTABLE_CONTRIBUTION_CONFORMANCE_2026-11.md`](PLUGIN_PORTABLE_CONTRIBUTION_CONFORMANCE_2026-11.md) | 型付き貢献の意味・実現方式・実行配置・公開入口を分離し、CLI／Wails／Stage2の独立EvidenceとPCON-01〜09を既存Ownerへ渡す設計案。 |
 | [`REA_THREE_ELEMENT_CANDIDATE_INTAKE_2026-11.md`](REA_THREE_ELEMENT_CANDIDATE_INTAKE_2026-11.md) | REA同一Attemptの外部Observation/有向RelationからData/Function/Business構造候補を作り、意味受理前にレビューする読み取り専用の取り込み（[#3394](https://github.com/hat47x/tei-platform/issues/3394)、実装は候補抽出まで） |
 | [`REA_ONE_FUNCTION_EVIDENCE_TO_DESIGN_VERTICAL_SLICE_2026-11.md`](REA_ONE_FUNCTION_EVIDENCE_TO_DESIGN_VERTICAL_SLICE_2026-11.md) | 外部REAの観測と三要素の設計候補を、一FunctionのQuestion・Evidence・Owner受理・Source再読取・生成・旧新実測へ接続する縦断設計。実Consumer・正式意味受理を別資格として扱う（#3394/#1124/#4661） |
-| [`ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11.md`](ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11.md) | Issue→Design Context→Scenario/独立Expected→実CLIを通してMVPのCLI/CUI・Skill・Coverageを検収する計画（[#3273](https://github.com/hat47x/tei-platform/issues/3273)） |
+| [`ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11.md`](ISSUE_TO_DESIGN_DOGFOOD_MVP_2026-11.md) | Issue→Design Context→Scenario/独立Expected→実CLIを通してMVPのCLI/CUI・Skill・Coverageを検収する計画（[#3273](https://github.com/hat47x/tei-platform/issues/3273)）。**§1〜14 を載せる入口**で、§15（2026-11-13 の横断統合）は下のファイルへ分かれている（パスは変えていない） |
+| [`ISSUE_TO_DESIGN_DOGFOOD_MVP_EXECUTION_2026-11.md`](ISSUE_TO_DESIGN_DOGFOOD_MVP_EXECUTION_2026-11.md) | 上の続き（§15、2026-11-13 横断統合）。TEI MVP dogfoodingの実行順と製品資格 |
 | [`TEI_PRODUCT_SKILL_HARNESS_BINDING_2026-11.md`](TEI_PRODUCT_SKILL_HARNESS_BINDING_2026-11.md) | TEI read-only Product Skillを既存CLIへ正確に結び、外部Harness/Consumerの受理・許可・開示・実実行と分ける設計候補（[#2605](https://github.com/hat47x/tei-platform/issues/2605)、未採用） |
 | [`TEI_MEANING_TO_CAPABILITY_SKILL_WITNESS_2026-11.md`](TEI_MEANING_TO_CAPABILITY_SKILL_WITNESS_2026-11.md) | Everything is Dataの意味Role→標準Operation→限定CLI発見→Product Skill/Harness→実Host/SHO受渡しの資格差とSource-static・合成検証（#2619/#2605/#2614、未採用） |
-| [`ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md`](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md) | Everything is DataにおけるRole/Operator自己記述の有限bootstrap、eager/deferred循環、Pinと実利用資格を分離する設計案（[#2619](https://github.com/hat47x/tei-platform/issues/2619)／[#2620](https://github.com/hat47x/tei-platform/issues/2620)、未採用） |
+| [`ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md`](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md)。**§1〜20を載せる入口**で、§21以降は下の3ファイルへ分かれている（パスは変えていない） | Everything is DataにおけるRole/Operator自己記述の有限bootstrap、eager/deferred循環、Pinと実利用資格を分離する設計案（[#2619](https://github.com/hat47x/tei-platform/issues/2619)／[#2620](https://github.com/hat47x/tei-platform/issues/2620)、未採用） |
+| [`ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_ROLES_2026-11.md`](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_ROLES_2026-11.md) | [最小Bootstrap・Role解釈循環の接続計画](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_2026-11.md) の一部。**§21〜39（2026-11-08〜11-14）**。実Role・業務規則・Prelude・Desktop自己構築の接続 |
+| [`ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md`](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_PRODUCT_2026-11.md) | 同上。**§40〜44（2026-11-14）**。製品診断・外部宣言の投影・説明/図解/実行の展開・コード生成 |
+| [`ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_REBUILD_2026-11.md`](ROLE_BOOTSTRAP_AND_SELF_DESCRIPTION_REBUILD_2026-11.md) | 同上。**§45以降（2026-11-15）**。「読める仕様」から「再構築できる実装」へ |
 | [`TEI_CONFIGURATION_DISCUSSION_REVIEW_2026-10-28.md`](TEI_CONFIGURATION_DISCUSSION_REVIEW_2026-10-28.md) | 10月28日時点の構成議論の再精査。三規則合成正常系の訂正、統合された参照実装と次の比較 |
 | [`APPLICATION_PATTERN_V1_DESIGN.md`](APPLICATION_PATTERN_V1_DESIGN.md) | アプリケーションの構成パターンの設計・実装基準（ISSUE-000005 / ADR-0017 / ADR-0018） |
 | [`LEGACY_AUTH_V1_DESIGN.md`](LEGACY_AUTH_V1_DESIGN.md) | 既存の認証仕様を保ち、認証・認可の機能へ接続する設計（ISSUE-000003 / ADR-0019） |
@@ -102,7 +110,10 @@
 | [`SUI_TEI_MIGRATION_IMPLEMENTATION_PACKET_2026-11.md`](SUI_TEI_MIGRATION_IMPLEMENTATION_PACKET_2026-11.md) | SUI→TEI移行のM1〜M6を、変更範囲・型・試験・受入・Owner判断・完了条件までPR単位に具体化した実装前の提案（[#3401](https://github.com/hat47x/sui-sensemaking/issues/3401)、[#2497](https://github.com/hat47x/tei-platform/issues/2497)、未採用） |
 | [`CROSS_VIEW_CHANGE_QUALIFICATION_REFERENCE_DRAFT.md`](CROSS_VIEW_CHANGE_QUALIFICATION_REFERENCE_DRAFT.md) | Issue #1143で検討中の、複数の視点にまたがる変更の適格性確認案。参照用の契約としては未採用 |
 | [`STUDIO_CONSUMER_FRESHNESS_BOUNDARY_2026-10.md`](STUDIO_CONSUMER_FRESHNESS_BOUNDARY_2026-10.md) | #1124の非Host Studio Consumerが非同期応答・Graph描画選択・Source/Accepted/readinessの鮮度を別々に検査する未採用の設計補足 |
-| [`PLUGIN_MANAGEMENT_CONTRACT_2026-11.md`](PLUGIN_MANAGEMENT_CONTRACT_2026-11.md) | プラグイン管理の状態分離・理由コード対応・role契約対応表・データlevel導出を1箇所にまとめる管理契約（[#2044](https://github.com/hat47x/tei-platform/issues/2044)、S1は[#4376](https://github.com/hat47x/tei-platform/issues/4376)で実装、S2〜S5は追記） |
+| [`PLUGIN_MANAGEMENT_CONTRACT_2026-11.md`](PLUGIN_MANAGEMENT_CONTRACT_2026-11.md) | プラグイン管理の状態分離・理由コード対応・role契約対応表・データlevel導出を1箇所にまとめる管理契約（[#2044](https://github.com/hat47x/tei-platform/issues/2044)、S1は[#4376](https://github.com/hat47x/tei-platform/issues/4376)で実装、S2〜S5は追記）。§10は配布パッケージの受取り検証、§11は外部作者のプラグインを迎える五つの入口（verify／adoption／switch／catalog-search／inventory）の分担と、語彙・未検証範囲の扱いを定める |
+| [`PLUGIN_REQUIREMENT_FORMS_2026-12-05.md`](PLUGIN_REQUIREMENT_FORMS_2026-12-05.md) | 外部作者の依存宣言の現在形（`requires plugin <id> ^<major>` の一形式）と、**表現できない三つ**（能力による依存・任意依存・依存スコープ）を実装から読める事実として残す設計の増分。能力依存は候補選択の規則が、任意依存はLockの意味が未決であることを明記し、いずれも未実装と書く（[#2044](https://github.com/hat47x/tei-platform/issues/2044)・[#5877](https://github.com/hat47x/tei-platform/issues/5877)・[#5931](https://github.com/hat47x/tei-platform/issues/5931)） |
+| [`PLUGIN_CAPABILITY_SELECTION_RULE_2026-12-06.md`](PLUGIN_CAPABILITY_SELECTION_RULE_2026-12-06.md) | 能力による依存を足す場合の**候補選択の規則**（環境が明示したもの→新しい版→同版重複は停止）を定め、既存の`resolvePlugin`・`ResolvedSet`・`Lock`・拒否コードへどう載せるかを書く設計。**実装は含まない**。候補集合を表す型と、各呼び出し元が候補が複数のとき何をするかが未決のため、その二つを先に決める順序も記す（[#2044](https://github.com/hat47x/tei-platform/issues/2044)・[#5877](https://github.com/hat47x/tei-platform/issues/5877)・[#6055](https://github.com/hat47x/tei-platform/issues/6055)） |
+| [`PLUGIN_SIGNATURE_VERIFY_2026-12-08.md`](PLUGIN_SIGNATURE_VERIFY_2026-12-08.md) | Publisher署名検証の設計。SB-1パッケージのバイト列そのものへの ed25519 署名を sidecar 形式で行い、検証の規則（ダイジェスト一致・鍵形式・署名一致）を決める。**「署名が有効」は「Publisherが信頼できる」とは違う**ため、publisher-key-binding・evocation・install-or-enable は notEstablished に残す。作成は materialize とは別の `SignPluginPackage` とし、検査の語彙は入口ごとに閉じる（[#2044](https://github.com/hat47x/tei-platform/issues/2044)・[#5877](https://github.com/hat47x/tei-platform/issues/5877)・[#6055](https://github.com/hat47x/tei-platform/issues/6055)）。設計済み・未実装。 |
 | [`BUSINESS_EFFECT_LIFECYCLE_DESIGN_2026-10.md`](BUSINESS_EFFECT_LIFECYCLE_DESIGN_2026-10.md) | 副作用を伴う実行の段階、確定後の外部効果、冪等の識別子、確定状態、補償、一括処理の再開をまとめる、評価待ちの設計（[GitHub #1129](https://github.com/hat47x/tei-platform/issues/1129)、[#1130](https://github.com/hat47x/tei-platform/issues/1130)） |
 | [`BUSINESS_ACTION_COMPLETION_EVIDENCE_DESIGN_2026-11.md`](BUSINESS_ACTION_COMPLETION_EVIDENCE_DESIGN_2026-11.md) | Business Actionの完了述語、必要対象集合の完全性、Function利用箇所・実確定Effect・外部証拠の接合を区別する未採用の設計（[#1125](https://github.com/hat47x/tei-platform/issues/1125)、[#1119](https://github.com/hat47x/tei-platform/issues/1119)） |
 | [`EXECUTION_CORRELATION_DESIGN_2026-10.md`](EXECUTION_CORRELATION_DESIGN_2026-10.md) | 一つの業務操作を実行先から提供元まで追跡し、意味の版・ビルド・ロックへ戻るための識別子と記録の規則。担当Issueは無く、評価待ち |
@@ -118,7 +129,8 @@
 | [`DSH_DEVELOPMENT_PLUGIN_PROPOSAL_2026-10.md`](DSH_DEVELOPMENT_PLUGIN_PROPOSAL_2026-10.md) | DeepSeek HarnessをTEI開発の薄いAdapterとして使うためのプラグイン・スキル提案（未実装） |
 | [`PRODUCTIVITY_BENCHMARK_PROTOCOL_2026-10.md`](PRODUCTIVITY_BENCHMARK_PROTOCOL_2026-10.md) | 従来型コーディング・ローコード・TEIを同じ業務変更で比較する手順、指標、不確かさ、撤回条件（[GitHub #2018](https://github.com/hat47x/tei-platform/issues/2018)、未実施） |
 | [`DELIVERY_PLUGIN_COMPOSITION_2026-10.md`](DELIVERY_PLUGIN_COMPOSITION_2026-10.md) | 個人・SIer・SaaSの提供形態を、形態別実装ではなくプラグインの選択で構成する設計案（[GitHub #2020](https://github.com/hat47x/tei-platform/issues/2020)、[ADR-0036](../adr/0036-delivery-forms-as-plugin-composition.md)） |
-| [`TECH_VALIDATION_SAMPLES_2026-10.md`](TECH_VALIDATION_SAMPLES_2026-10.md) | ピーキーな要件の目録と、それを一つの作業の流れで同時に起こす技術検証用サンプル(既存の検証用資産の再編と新設)の構成案(未採用) |
+| [`TECH_VALIDATION_SAMPLES_2026-10.md`](TECH_VALIDATION_SAMPLES_2026-10.md)。**§1〜3・§5〜8を載せる入口**で、§4（サンプルごとの設計）は下のファイルへ分かれている（パスは変えていない） | ピーキーな要件の目録と、それを一つの作業の流れで同時に起こす技術検証用サンプル(既存の検証用資産の再編と新設)の構成案(未採用) |
+| [`TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md`](TECH_VALIDATION_SAMPLES_DESIGN_2026-10.md) | [技術検証用サンプルの統合設計](TECH_VALIDATION_SAMPLES_2026-10.md) の一部。**§4（サンプルごとの設計）**を載せる |
 | [`AI_NATIVE_PLUGIN_COMPOSITION_DESIGN_2026-10.md`](AI_NATIVE_PLUGIN_COMPOSITION_DESIGN_2026-10.md) | 標準機能を含む製品構成を交換可能にし、生成AIの設計・実装・検証の足場にもする最小プラグイン規約の設計候補（[GitHub #1223](https://github.com/hat47x/tei-platform/issues/1223)ほか） |
 | [`BUSINESS_PROCEDURE_DESIGN_QUALITY_MODEL_2026-09.md`](BUSINESS_PROCEDURE_DESIGN_QUALITY_MODEL_2026-09.md) | 業務手順の設計品質を、業務意味を根拠を失わずに説明・検証・修正できる程度で評価するモデル（RQ-025・RQ-026） |
 | [`CLI_C2_DISCLOSURE_BOUNDARY_DESIGN.md`](CLI_C2_DISCLOSURE_BOUNDARY_DESIGN.md) | CLIのinspect・traceで、開示してよい内容を既存のAuthorization Capabilityで判定する境界の設計候補（[GitHub #1178](https://github.com/hat47x/tei-platform/issues/1178)） |
@@ -157,6 +169,7 @@
 | [`RUNTIME_TARGET_BINARY_COMPOSITION_DESIGN.md`](RUNTIME_TARGET_BINARY_COMPOSITION_DESIGN.md) | 多様な実行環境に向けた最小ランタイムと配備単位の設計候補（評価待ち） |
 | [`SEI_REFERENCE_ADOPTION_STAGE0_DESIGN.md`](SEI_REFERENCE_ADOPTION_STAGE0_DESIGN.md) | SEIの既存実装をTEIの参照として取り込む段階0（Resume・Review Projection）の設計。固定した版のみに対する検証 |
 | [`STANDARD_MESSAGE_AND_LOCALIZATION_PLUGIN_2026-10.md`](STANDARD_MESSAGE_AND_LOCALIZATION_PLUGIN_2026-10.md) | 標準メッセージと多言語拡張をプラグインとして分離する候補契約とGo参照実装 |
+| [`SETTINGS_TABLE_AND_OPERATION_DELEGATION_2026-12.md`](SETTINGS_TABLE_AND_OPERATION_DELEGATION_2026-12.md) | `*.tei.md` の設定の表で、値の持ち主（設計・運用・環境）を表ごとに宣言する設計。三種の委譲、型の解決、`refresh` の規則、負例、未決。読み取りと `tei settings-sheets` の投影は動き、委譲先の保存・保守画面・移行は未実装 |
 | [`SUI_MIGRATION_EXTENSION_AND_SPLIT_DESIGN_2026-10.md`](SUI_MIGRATION_EXTENSION_AND_SPLIT_DESIGN_2026-10.md) | SUIの移管に向けたTEIの拡張方針とSUIの分割案（評価待ち・未採用） |
 | [`SUI_TEI_MIGRATION_TASKS_2026-11.md`](SUI_TEI_MIGRATION_TASKS_2026-11.md) | read-only参照の実装知見（SUI PR #3429）を*.tei.md＋Pluginの移行タスクへ分解したもの。M0〜M6を「目的・変更境界・依存・契約案・受入・負例・未実施・委譲先・撤退条件」の作業票に整形し、順序とブロッカーを明記する（評価待ち・未採用） |
 | [`TYPE_SPLIT_AND_REPLACE_PROPOSAL_2026-10.md`](TYPE_SPLIT_AND_REPLACE_PROPOSAL_2026-10.md) | 意味の型の分割・置換を変更案として扱う最小経路の設計案（[GitHub #1806](https://github.com/hat47x/tei-platform/issues/1806)、PoC） |
@@ -164,9 +177,12 @@
 | [`WEB_READ_WRITE_API_ADAPTER_DESIGN.md`](WEB_READ_WRITE_API_ADAPTER_DESIGN.md) | 標準Webの読込・書込API Adapterの設計候補と合成Reference。OData準拠・実DB書込・本番適合は未確認 |
 | [`XTEA_STARTUP_JAR_DISTRIBUTION_EVIDENCE_2026-10.md`](XTEA_STARTUP_JAR_DISTRIBUTION_EVIDENCE_2026-10.md) | X-TEAのstartup JARの配布・版・更新に関する、外部Referenceの静的な証拠整理。実行検証・TEIの更新機構への受入証明ではない |
 | [`OPERATION_SURFACE_DESIGN_2026-11.md`](OPERATION_SURFACE_DESIGN_2026-11.md) | 操作面（何ができて何が足りないか）の導出規則・来歴・未解決の分類・自律区分を定める共通設計（[#1127](https://github.com/hat47x/tei-platform/issues/1127)〜[#2144](https://github.com/hat47x/tei-platform/issues/2144)、提案中） |
+| [`OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md`](OPERATION_DIALOGUE_CHANNEL_DESIGN_2026-12.md) | 操作一件の契約から、GUI・CLI・HTTP API・自然言語・音声の各入口が読む材料（スロット名・発話・確定結果・入口ごとの対応可否）を一つの導出で作る方式。`tei operation-dialogue`の参照実装を含む（実音声・実NLU・実HTTPは未実施） |
+| [`OPERATIONS_TIMELINE_AND_RECOVERY_DIAGNOSIS_2026-12.md`](OPERATIONS_TIMELINE_AND_RECOVERY_DIAGNOSIS_2026-12.md) | 既存5記録（実行ログ・効果ジャーナル・アクセスジャーナル・発行ログ・操作ログ）と配備宣言を一つの運用の問いとして読み、識別子ごとに記録が支持する状態と次の行動を出す標準機構の設計と実装。記録をまたぐ順序は不明であることを出力に明記し、業務上の拒否を障害扱いせず、状態を終了コードに埋めない（実装済み・実運用基盤との接続は未検証）。 |
 | [`DERIVED_CRUD_OPERATION_DESIGN_2026-11.md`](DERIVED_CRUD_OPERATION_DESIGN_2026-11.md) | Data-firstから標準CRUD・検索・保守画面までの導出と、同時更新・廃止・提示の受入（[#1127](https://github.com/hat47x/tei-platform/issues/1127)、提案中） |
+| [`MULTI_LEVEL_SAVE_INPUT_DESIGN_2026-12.md`](MULTI_LEVEL_SAVE_INPUT_DESIGN_2026-12.md) | 親子（見出し＋明細）を一つの保存単位として実DBへ適用するための、明細行の受け渡し形式・適用の意味・削除の表現の型の設計。実装はしない（[#1127](https://github.com/hat47x/tei-platform/issues/1127)・[#2622](https://github.com/hat47x/tei-platform/issues/2622)、提案中） |
 | [`MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md`](MODEL_DRIVEN_PATTERN_GUARANTEE_BOUNDARY_2026-11.md) | 標準定義・Native SQL・手書きコードの三経路で同じ操作契約を扱うときの保証範囲と未対応条件U1-U8。実PostgreSQL検収の観測を仕様へ戻す（[#1127](https://github.com/hat47x/tei-platform/issues/1127)、観測記録を含む設計候補） |
-| [`STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md`](STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) | 少量の宣言からDataごとに「どこまで機能になったか・次に何を宣言すれば一つ増えるか」を返す読み取り専用投影`tei recipes`の設計と独立Expected。W3の上書き規則は決めない（[#1127](https://github.com/hat47x/tei-platform/issues/1127)・[#3796](https://github.com/hat47x/tei-platform/issues/3796)、実装済みの読み取り専用投影） |
+| [`STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md`](STANDARD_RECIPE_COMPOSITION_STATUS_2026-12.md) | 少量の宣言からDataごとに「どこまで機能になったか・次に何を宣言すれば一つ増えるか」と、どのDataにも届かなかった宣言の理由を返す読み取り専用投影`tei recipes`の設計と独立Expected。W3の上書き規則は決めない（[#1127](https://github.com/hat47x/tei-platform/issues/1127)・[#3796](https://github.com/hat47x/tei-platform/issues/3796)、実装済みの読み取り専用投影） |
 | [`LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md`](LEGACY_LOWCODE_BACKEND_RECEPTION_2026-11.md) | 旧ローコード製品のバックエンド構造のうち、TEIが採用する知見と取り入れない設計を、実証済みの範囲とともに固定する（[#1127](https://github.com/hat47x/tei-platform/issues/1127)、設計候補） |
 | [`HOOK_OUTCOME_AND_STEP_SKIP_DECLARATION_BOUNDARY_2026-12.md`](HOOK_OUTCOME_AND_STEP_SKIP_DECLARATION_BOUNDARY_2026-12.md) | 結末名の語彙と「この段を実行しない」の表現について、宣言した名前を名乗る実装が構成に存在するかを確かめる検査が無いこと、段を飛ばす語が語彙に無いことを、現行コードと旧製品の構造から固定する（[#1127](https://github.com/hat47x/tei-platform/issues/1127)、設計候補） |
 | [`EFFECT_RULE_AUTHORING_DESIGN_2026-11.md`](EFFECT_RULE_AUTHORING_DESIGN_2026-11.md) | 効果規則の宣言・所有者境界の診断・仮想項目の保存境界。実行時の段階は業務副作用の設計が正本（[#1129](https://github.com/hat47x/tei-platform/issues/1129)、提案中） |
@@ -201,9 +217,13 @@
 | [`PLUGIN_REGISTRY_PUBLICATION_VERIFICATION_DESIGN_2026-11.md`](PLUGIN_REGISTRY_PUBLICATION_VERIFICATION_DESIGN_2026-11.md) | 分散型Plugin公開・登録・検証プロトコル（設計候補、2026-11-02） |
 | [`FUNCTION_DATA_CONTEXT_PATTERN_PRESSURE_2026-11.md`](FUNCTION_DATA_CONTEXT_PATTERN_PRESSURE_2026-11.md) | Function Data Contextと機能パターンの横断設計・圧力試験（2026-11） |
 | [`JAVA_LIBRARY_PORTABLE_CONSUMER_AND_STORE_GATES_2026-10.md`](JAVA_LIBRARY_PORTABLE_CONSUMER_AND_STORE_GATES_2026-10.md) | Java Libraryの外部Consumer・Artifact Store受入計画（2026-10-30） |
-| [`ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md`](ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md) | 組織関係・時点・統制の標準意味モデル：横断設計と最小検証計画 |
+| [`ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md`](ORGANIZATION_RELATION_GOVERNANCE_MODEL_2026-10.md) | 組織関係・時点・統制の標準意味モデル：横断設計と最小検証計画。**§1〜18（概念の基盤）を載せる入口**で、§19以降は日付の区切りごとに下の3ファイルへ分かれている（パスは変えていない） |
+| [`ORGANIZATION_RELATION_GOVERNANCE_MODEL_APPLICATIONS_2026-10.md`](ORGANIZATION_RELATION_GOVERNANCE_MODEL_APPLICATIONS_2026-10.md) | 上の続き（§19〜54、2026-10-30〜11-03）。組織ドメインの直交概念、P0検証、Data Facet・可視化・承継への適用 |
+| [`ORGANIZATION_RELATION_GOVERNANCE_MODEL_TENANCY_2026-11.md`](ORGANIZATION_RELATION_GOVERNANCE_MODEL_TENANCY_2026-11.md) | 上の続き（§55〜70、2026-11-03〜11-06）。What-if世界、E2実Read、テナント接続、商用製品との差分 |
+| [`ORGANIZATION_RELATION_GOVERNANCE_MODEL_CUTOVER_2026-11.md`](ORGANIZATION_RELATION_GOVERNANCE_MODEL_CUTOVER_2026-11.md) | 上の続き（§71以降、2026-11-06〜11-11）。実効Scope Binding、配備切替、実効責務Cutover、Admission |
 | [`ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md`](ORGANIZATION_STAGED_MODELING_PLAN_2026-11.md) | 高度組織モデリングの段階計画：5段階の基本設計（Identity・Relation・Cardinality・Time・Validation・Query・表示形式）と作業単位WU-01〜14（[#2386](https://github.com/hat47x/tei-platform/issues/2386)、設計・未受理） |
 | [`ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_2026-11.md`](ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_2026-11.md) | 組織C1の人物・所属関係、二時点履歴、Case責任、実Provider読取とConsumer受領を、既存r7と担当Ownerに結び付ける横断受入補遺（#2386/#4490/#4501、意味受理・実DB完了前） |
+| [`ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_LATER_2026-11.md`](ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_LATER_2026-11.md) | [組織C1 横断受入補遺](ORGANIZATION_C1_TEMPORAL_DECISION_CONFORMANCE_2026-11.md) の続き。**§28以降（2026-11-15 以降の設計判断）**を載せる |
 | [`ORGANIZATION_C1_CLAIM_SUFFICIENCY_DELIVERY_2026-11.md`](ORGANIZATION_C1_CLAIM_SUFFICIENCY_DELIVERY_2026-11.md) | 組織C1の観測の十分性と業務判断・Consumerの受入条件。段階的な実装順、反例、完了条件を整理する（新しい業務意味の受理ではない） |
 | [`DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md`](DSL_NEUTRAL_UNICODE_AUTHORING_AND_SAFE_AI_2026-11.md) | TEI DSL：グローバル共通構文・Unicode表層名・Studio表示・AI入力安全性の統合計画（2026-11-03） |
 | [`ETL_ELT_MFT_CROSSBOUNDARY_CONTRACT_PRESSURE_2026-11.md`](ETL_ELT_MFT_CROSSBOUNDARY_CONTRACT_PRESSURE_2026-11.md) | ETL/ELT・MFT/ファイルリレー横断契約の圧力試験（設計候補・2026-11-04） |
@@ -373,8 +393,12 @@ S1 realistic intent / candidate frontier
 | [`FOUNDATIONAL_DATA_CONCEPT_SPACE_2026-11.md`](FOUNDATIONAL_DATA_CONCEPT_SPACE_2026-11.md) | （追記） |
 | [`REPRESENTATION_CROSSVIEW_COORDINATION_2026-11.md`](REPRESENTATION_CROSSVIEW_COORDINATION_2026-11.md) | （追記） |
 | [`SCRIPT_MACRO_AUTHORITY_AND_EFFECT_TARGET_BINDING_2026-11.md`](SCRIPT_MACRO_AUTHORITY_AND_EFFECT_TARGET_BINDING_2026-11.md) | （追記） |
+| [`STANDARD_TYPE_STORAGE_CORRESPONDENCE_2026-12.md`](STANDARD_TYPE_STORAGE_CORRESPONDENCE_2026-12.md) | 標準データ型と保存の型（persistence storage）の対応を、閉じた語彙（exact・declared-convention・lossy・unrepresented）で述べ、validate の判定を別の列に置く。意味を運ばない型には提案しない `tei type-storage`（読み取り専用）が提案と問いを返す（実装済み・試験だけ） |
 | [`SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md`](SELF_BUILD_REENTRY_CONTRACT_SB0C_2026-11.md) | （追記） |
 | [`STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md`](STANDARD_REPRESENTATION_TOPOLOGY_AND_MEDIA_AXES_2026-11.md) | （追記） |
+| [`STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md`](STANDARD_GRAPH_OPERATIONS_AND_VIEW_SEPARATION_2026-12.md) | 標準グラフ（`tei.modelref.v0`）の近傍・到達閉包・単純経路・次数・誘導部分グラフ・和結合と、意味投影／配置を分けた図への射影（隠れた欠落を Loss として明示）。Go 参照実装と単体試験のみで、CLI・Studio・製品図法の採用は未実施。 |
+| [`NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md`](NODE_EDIT_SESSION_LAYOUT_AND_PROPOSAL_SEPARATION_2026-12.md) | ノードベース編集を配置の編集と意味の提案に型で分け、配置は受理を要さず意味の変更は提案に留めて sourceWrites を空にする編集セッション（stale 判定・原子的適用・配置のみの Undo）。Go 参照実装と単体試験のみで、画面・Source 書込み・受理接続は未実施。 |
+| [`GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md`](GRAPH_CLI_READ_ONLY_SURFACE_2026-12.md) | `tei graph` として、図法への投影と任意の配置を読み取り専用のCLI面に出す。図法ごとの Loss を返し、未知の図法は読み込み前の引数エラーにする。実参照Workspaceでの実測つき、Studio・書込み・受理は未接続。 |
 | [`HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md`](HASH_DERIVED_ID_SCHEME_DESIGN_2026-11.md) | （追記） |
 
 判定段階の前に確定していない領域について、先回りして設計文書は作りません。
@@ -384,6 +408,7 @@ S1 realistic intent / candidate frontier
 - [TEI構成議論の整理と次の設計判断（2026-10-24）](TEI_CONFIGURATION_DISCUSSION_SYNTHESIS_2026-10-24.md)：独自Host非必須、TEI内での業務シミュレーション、DSL・プラグインの交差的利用、同じ版からのコード・設計書出力を既存Issueへ対応付ける検討メモ。採用・実装完了の宣言ではありません。
 - [定義形式の版と変換の境界（2026-11）](FORMAT_VERSION_CONVERSION_2026-11.md)：`.tei`と作業領域manifestの形式版、中心表現経由の変換、プラグインが実行する変換境界、三状態属性の文法提案と残作業（#1920）。
 - [実行先の現状調査](HOST_TARGET_SURVEY_2026-11.md)（Web・デスクトップ・サービス・Wasmの現在地。モバイル・組み込みは未着手）
+- [制約環境向けコード生成（C99）の適用方式](CONSTRAINED_TARGET_CODE_GENERATION_2026-12.md)（同じ受理済み規則から、組込み・RTOS・ROS 2・Arduino向けのC99を出す。実機は未実施）
 - [権限の現状調査](PERMISSION_ENFORCEMENT_SURVEY_2026-11.md)（宣言の検証はあるが、実行時の強制は無い）
 - [アクセス経路の棚卸し](ACCESS_PATH_INVENTORY_2026-11.md)（実行の中核が直接触るファイル操作は1件。実際のアクセスはアダプタ側）
 - [権限の強制の適用計画](PERMISSION_ADOPTION_PLAN_2026-11.md)（要求＝能力、付与＝環境。実行時に再確認して記録する）
@@ -416,3 +441,4 @@ S1 realistic intent / candidate frontier
 - [Studio・CLI Backendの起動・互換性・更新復旧とRelease Closure](STUDIO_BACKEND_LAUNCH_COMPATIBILITY_RECOVERY_CONTRACT_2026-11.md)：Bootstrapの最小責務、子Backendの比較、Wails UpdaterとD2／D3配布、Plugin Lock・設定Schema・実Imageの閉包検証、Mobile実験、独立Expected BRC-01〜09を扱う設計案。
 - [RDB・SQL・NoSQLの横断適合と製品実証計画](DATA_PROVIDER_CROSS_DB_CONFORMANCE_2026-11.md)：業務データモデルとFunction Data Contextを中心に、RDB・Document・Key/Index・Graph・ファイル／APIの取得・導出・更新を一貫して扱う設計統合。通常の業務DSLにDB製品・SQL方言・Go構文を露出せず、Native SQL等の原文・出典・方言・Bindingは保持する。
 - [図表から実装へ：解釈実行・コード生成・委譲・フック拡張の選択設計](DIAGRAM_TO_REALIZATION_STRATEGY_AND_HOOKS_2026-11.md)：`*.tei.md`の図表と定義から、汎用Functionによる解釈実行・Targetコード生成・Provider委譲・その組合せを選ぶ。生成物は原則ノータッチとし、既存Applicationへは契約で定めた接続点を通して取り込む。
+| [`BROWSE_PATTERN_DATABASE_READ_GAP_2026-12.md`](BROWSE_PATTERN_DATABASE_READ_GAP_2026-12.md) | `browse` Pattern を実PostgreSQLから読む経路が製品CLIに無いことの記録（実装前設計）。`tei view -environment` が `header-detail` を前提に拒否する二箇所、Driver 層と参照Consumer には経路があること、Environment の binding に browse 用の型が無いこと、拒否文言を試験で固定していないことを扱う（[#2586](https://github.com/hat47x/tei-platform/issues/2586)・[#1119](https://github.com/hat47x/tei-platform/issues/1119)） |

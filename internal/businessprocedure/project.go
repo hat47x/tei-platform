@@ -98,6 +98,14 @@ type StepView struct {
 	// UnresolvedFunction is the raw reference the projection could not resolve.
 	// It is kept and named, not guessed at.
 	UnresolvedFunction *Reference `json:"unresolvedFunction,omitempty"`
+	// RunPlan is the resolved execution plan this step names, if it names one
+	// and it resolves to exactly one declared plan. It is a navigation link, not
+	// an invocation: naming a plan says which declared execution *could* carry
+	// the work, never that it ran.
+	RunPlan *ResolvedReference `json:"runPlan,omitempty"`
+	// UnresolvedRunPlan is the raw plan reference the projection could not
+	// resolve. It is kept and named, like UnresolvedFunction.
+	UnresolvedRunPlan *Reference `json:"unresolvedRunPlan,omitempty"`
 }
 
 // ResolvedReference is a reference that resolved to exactly one declared
@@ -496,6 +504,27 @@ func Project(fixture Fixture, procedureFingerprint string, resolver *Resolver) P
 				// look as if the step never named anything.
 				unresolved := *step.Function
 				view.UnresolvedFunction = &unresolved
+			}
+		}
+
+		// The run plan is resolved independently of the Function. A step can
+		// name the plan that carries its work without naming a Function (the
+		// plan owns the operations), and the two references answer different
+		// questions: "which declared execution could perform this" against
+		// "which existing identity this step uses".
+		//
+		// A manual step may carry a plan reference. The plan says what *could*
+		// perform the work; it does not say the step was performed by it, so
+		// holding the reference out would misstate it rather than protect the
+		// reader.
+		if step.RunPlan != nil {
+			resolution := resolver.Resolve(*step.RunPlan)
+			recordReferenceDiagnostic(add, id, "run plan", *step.RunPlan, resolution)
+			if resolution.Resolved != nil {
+				view.RunPlan = resolution.Resolved
+			} else {
+				unresolved := *step.RunPlan
+				view.UnresolvedRunPlan = &unresolved
 			}
 		}
 

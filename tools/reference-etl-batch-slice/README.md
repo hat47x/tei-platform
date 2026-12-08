@@ -1,0 +1,131 @@
+# reference-etl-batch-slice: 副作用のない決定論的Batch（#4410 / W1・W2・W3・W5）
+
+[ETL・Batch設計](../..//plan/design/ETL_BATCH_FUNCTION_COMPOSITION_DESIGN_2026-11.md)の§12「最初の縦断実装」と§14のW1・W2・W3・W5を、**参照実装**として一つに通したものです。固定した小さなTSVを型付きで読み、Filter→Convert→Aggregateを実行し、決定的な出力ファイルと`run.json`・`manifest.json`を書きます。**DB書込み・外部API呼出し・メッセージ送出は行いません。**
+
+このパッケージは**製品パッケージではありません**。ここでのPASSは、製品CLIの受理・業務意味の受理・本番の完全性を意味しません。
+
+## 何を作らないか
+
+- 第二のReader型・第二の型システム（読み取りは`encoding/csv`と`semantic.Data`/`Attribute`の宣言に照合）
+- 第二の演算子DSL・第二の集計エンジン（Filter/Convert/Aggregateはこのパッケージの3段に固定）
+- 第二のJournal形式（`internal/runlog.File`をそのまま使う）
+- 第二のManifest正本（`internal/artifact.NewManifest`の規則を写し、`artifact.NewManifest`が要求するRule/Generatorを持たない出力は`Manifest`の同形値で表す）
+
+## 入力（W1）
+
+`examples/etl-first-slice/input/orders.tsv`（固定・合成データ）。
+
+| 列 | 型宣言 | 規則 |
+| --- | --- | --- |
+| `order_id` | `std.identifier` | 各行必須・重複は業務キーの重複として拒否 |
+| `customer` | `std.identifier` | 集計のGroup Key。空は`rejected` |
+| `status` | `std.code` | `accepted`だけをFilterで通す。大文字小文字は区別する |
+| `quantity` | `std.integer` | 整数。負値は受け取るが集計では隠さない |
+| `unit_price` | `std.decimal` | 十進数。指数表記は拒否 |
+| `currency` | `std.code` | `JPY`/`USD`/`EUR`。未宣言は`rejected`（0円へ置換しない） |
+
+**空文字とNULLと未取得を区別します。** TSVの空セルは「値なし（NULL）」として読み、型検査はせず、行の結果を`undecided`にします。空文字列の値はTSVでは表現できないため、`""`とNULLを同じに扱いません。取得できなかった行（Reader失敗）は「0件の成功」ではなく`unavailable`として返します（N-11）。
+
+読取結果は件数だけでなく、**完全性（`complete`/`partial`/`unavailable`）・順序保証（`source-order`）・Source Revision（TSVバイトのSHA-256）**を持ちます。重複・型不一致などを検出した行は、**行番号と理由コードだけ**を残し、セルの値を持ちません。
+
+## 品質ゲート（宣言されたruleの評価、#4410）
+
+読取った行は、Workspaceが`etl.order_row`に宣言した`validation ... positive`を、`internal/semantic/validationeval`の三値評価（`satisfied` / `not-satisfied` / 未決）で通します。ruleはこのパッケージが再宣言せず、Workspaceの宣言をそのまま読みます。
+
+- **宣言されたruleだけを評価する。** `relation-unique`など行スコープで無い種別は、TSV一読では判定できないため、未主張のままにします。
+- **未知のrule参照は実行前に拒否する。** 宣言より少ないruleで評価すると、ゲートは静かに下がるためです。
+- **ゼロや負の数量は`not-satisfied`、空セルは読取側の`undecided`（`cell-absent`）。** 空セルを0として評価しません（N-01）。ゲートは読取が既に名付けた行を二重に報告しません。
+- **ruleに拒否された行があるときは要約を公開しない。** 判定は`partial`になり、`run.json`の`quality`欄がrule別の行数を持ちます。宣言されたruleは「完全」の一部です。
+
+## 変換（W2）
+
+- **Filter**: `status == "accepted"`。NULLの`status`は三値論理で`undecided`とし、**黙って除外しません**。集計には入れず、行の理由として残します。
+- **Convert**: `unit_price`を宣言した変換表の版（`rates-v1`）でJPYへ直します。rateは`(currency, rate)`の固定表で、**変換不能な通貨は拒否**し、0や空文字へ置換しません。
+- **Aggregate**: `customer`ごとの`quantity`合計と`amount`合計。**金額は十進固定小数点（scale 3）**で計算し、丸めは最後に一度だけ行います。合計の精度・丸めの時点を出力に宣言します。
+
+落とせない変換は`unsupported`として返します（`unsupported`を成功に丸めない）。
+
+## 出力（W3）
+
+- `order-summary.tsv`: 列順`customer, quantity, amount_jpy`、LF改行、金額はscale 3の十進文字列。内容で決定的。
+- `run.json`: runKey・attempt・fenceEpoch・段ごとの状態・件数・出所（入力digest・変換表版）・実行版。試行ごとに変わりうる。
+- `manifest.json`: 出力ファイルのSHA-256・member集合・入力Revision。
+
+書き込みは**一時領域へ書いてから最後に公開**し、途中失敗で公開領域へ部分ファイルを残しません。同名の別内容は拒否します。
+
+## 二入口（W5）
+
+同じ関数を直接Go実行（`go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice`）と、CLIの候補入口（`tei batch`、**未採用の候補名**）から呼びます。二入口の比較は五つの列を別々に記録します。
+
+| 比較列 | 直接Go実行 | CLI実行 |
+| --- | --- | --- |
+| Input | 入力TSVのdigest | 同じdigest |
+| Expected | 独立に用意した期待出力 | 同じ期待出力 |
+| 実Output | 出力TSVのdigest | 同じdigest |
+| 生成Artifact | memberごとのdigest | 同じData output digest。Manifest全体のbyte一致は要求しない |
+| 実行版 | 関数を含むBinaryの版 | `cliBuildIdentity` |
+
+**出力digestの一致は、意味の受理でも業務確定でもありません。**
+
+**journalは入口ごとではなくrunKeyごとの履歴である（W7、#4411）。** どちらの入口が実行を完了しても、もう一方の入口の-resumeは同じ記録を照合して同じ拒否（un-completed）を返す。両方向（直接Go完了→CLI拒否、CLI完了→直接Go拒否）を試験で固定し、journalを入口ごとに分けた変異で試験が落ちることを確かめた。
+
+## 実行
+
+```text
+go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
+  -workspace examples/etl-first-slice/workspace \
+  -input examples/etl-first-slice/input/orders.tsv \
+  -out <dir>
+```
+
+**再開判定（W7、#4411）も直接Go入口に旗がある**（2026-12-08）：
+
+```text
+go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
+  -workspace examples/etl-first-slice/workspace \
+  -input examples/etl-first-slice/input/orders.tsv \
+  -expected examples/etl-first-slice/expected/order-summary.tsv \
+  -rates examples/etl-first-slice/input/rates.tsv \
+  -rate-base-currency JPY -rate-fiscal-year 2026 -rate-month 4 \
+  -out <dir> \
+  -resume -resume-journal <dir>/run-journal.jsonl
+```
+
+- `-resume-journal`を名指すと、公開成功のたびに`run-journal.jsonl`へ追記する（`runlog.File`そのまま）。
+- `-resume`と一緒に名指すと、開始前にjournalの最終記録と版を照合する。同一版の完了済み実行は`run-completed`で拒否され、応答は`verdict: refused`・終了コード3・出力ディレクトリには何も書かない。
+- `-resume`に`-resume-journal`が無い場合は引数として拒否する（終了コード2）。
+- `-resume`なしの実行はjournalに書かず、従来どおり無条件で開始する。
+
+**`-workspace` は例の作業領域を指します。** 2026-12-03 までここは `reference/workspace` と書かれていましたが、その作業領域は `etl.order_row` を宣言していないため `Data "etl.order_row" is not defined` で失敗します。
+
+```text
+go test ./tools/reference-etl-batch-slice -count=1
+```
+
+## 公開一式の読み戻し（#4411 W7受入の(2)）
+
+`VerifyPublished(dir)`が、公開済みの一式を読み戻し、**run.jsonが記録した入力・rate・規則の由来と、実際にdisk上にあるmember**を照合します（`publication.go`）。検査を別の答えとして返し、一つに畳みません。
+
+| 検査するもの | 実際に照合する情報 |
+| --- | --- |
+| Manifest自体の整合 | `manifest.json`のdigestがmember一覧と一致するか（`Manifest.Verify`） |
+| 実memberの状態 | manifestが挙げる各memberの実ファイルの存在・digest・byte数（欠落・改変は`Problems`に名指し） |
+| 世代の一致 | `run.json`と`manifest.json`の`inputRevision`が同じ非空の値か（食い違いは世代混在として名指す） |
+| Recordとmanifestの束縛 | `run.json`の`Summary`欄のdigest・byte数がmanifestの同名memberと一致するか |
+
+読み戻しは**Consumerによる実読取ではない**し、`VerifyPublished`の無問題は「この一式を誰かが読んだ」ことを意味しません。manifestの無いディレクトリは公開一式ではなく、読み戻しで一式を捏造しないためエラーとして返します。
+
+**部分公開の昇格を拒否する負例：** 完了済みのsummaryが残る出力先で部分実行を公開しようとすると、`PublishPartial`は`order-summary.tsv`が既に存在することを名指して拒否します（この実行が作っていないsummaryの隣に部分一式を置き、残ったbyteを「この実行の完成結果」として読めるようにしない）。また、先頭memberが既存と同byteで通った後、後続memberが衝突した公開は**何も書かず**に拒否され、旧attemptの一式がbyte一致で残ります。
+
+## この版で未実施のこと
+
+- 実DB・REST/OData・メッセージからの取得（`#2622`/`#2542`/`#1656`）
+- チャンク・ストリーミング・差分・増分（設計§5の比較のみ）
+- 再開・回復の**残り**（W7、`#4411`）：**`-resume-journal`による級つきの再開判定は実装済み**（`-resume`がjournalの最終記録と版を照合し、不一致は`CHECKPOINT_*`の条件つきで拒否する。実装は`journal.go`と`resume.go`、CLIの`tei batch -resume`）。**判定の精度（#4411受入の(1)）：** 必須の版（plan/source revision）は片側だけでも両側空欄でも一致扱いにしない。journalが運ばない入力digest・出力世代は両側が値を持つときだけ比較し、比べられない条件は`ResumeDecision.NotCompared`として名指す（「出力が不要」と「出力を観測していない」を区別する。revision列の形は`#1130`の担当）。**回復規則との接続：** journalの記録が`runlog.Record.Unresolved`（効果が適用されたか分からないまま終わった操作）を持つとき、判定は級の宣言に関わらず`unresolved-steps`で拒否しlookup firstを要求する——`internal/execution.RunPlan`の回復規則の耐久状態を、この判定が迂回しない。入口からの再開はfencingの証明がない限り`attempt-fence`で拒否され、出力・journalともに何も書かない（`#4194` W8）。**残るのは失敗回復の照会（Receipt lookup）と外部Effectの委任（W8、`#4194`）**
+- EKI・既存Hostへの委任（W8、`#4194`）
+- CLIサブコマンド名の正式採用（O-02はOwner判断。候補名`batch`は`acceptedCommands`へ入れない）
+- Consumerによる実読取・Pin・複数memberの原子的公開（`#2604`）
+
+## 独立Expected
+
+`examples/etl-first-slice/expected/`の期待値は**実装出力から生成していません**。手計算で固定し、実装がそれに一致することを`expected_test.go`が検査します。負例はN-01・N-02・N-04（入力切断部分）・N-08・N-11を対象にします。

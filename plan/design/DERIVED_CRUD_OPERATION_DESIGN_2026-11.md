@@ -1,4 +1,24 @@
-# Data-first から標準CRUD・検索・保守画面までの導出（設計候補）
+# Data-first から標準CRUD・検索・保守画面までの導
+**実ブラウザー計測での追加実測（2026-12-07）。** 業務キーの入力欄をrendererの実行UIへ足した後、update を実Chromiumから実行すると、Host合成が語彙を設定していないため次の拒否で止まることを実測した。
+
+```
+capability school.student.save does not declare outcome "updated";
+its declared outcomes are conflict, saved (set Outcomes on this adapter or fix the declaration)
+```
+
+これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+**実験の結果（2026-12-08、選択肢1を実装して実測）。** 業務キーの入力欄を足した renderer（#7563）と、宣言から語彙を導出する合成（規則: 拒否語は create なら `duplicate`・update なら `conflict`、成功語は宣言順で最初の非拒否語）で、update を実Chromium＋実PostgreSQL 17.12 で実行した。
+
+| 手順 | 実測 |
+| --- | --- |
+| `roster.update.school.student` を `student_id=1`・`status=active` で実行 | 結果DOMに **`結果: saved（binding: school.student.save）`** |
+| 独立読取 | `full_name=Ada Lovelace status=active` — **status列だけが pending→active**、full_name は無傷 |
+
+**選択肢1は実在Fixtureに対して動いた。** ただし採用は未決のままである。位置規則（宣言順の最初の非拒否語を成功語とする）が業務として正しいかは Owner の判断であり、この実験は「動くこと」を示しただけで、意味の正しさを述べていない。過程で renderer の閉じた語彙リストが宣言語（`saved`）を拒否する逆説も見つけ、語の形だけを検査する形へ直した（宣言語の照合は capabilityinvoke が既に担う）。
+
+1. **Host合成が、bindingが指すCapabilityの宣言から成功語を読んで設定する。** 汎用で、Workspaceを変えても動く。ただし「成功語が1つ」を仮定する規則（例: `conflict` 以外の最初の語）を導入することになる。宣言だけではどれが成功語かは読めない（`saved` も `cancelled` も宣言に書かれた語で、意味はOwnerのもの）。
+2. **Host合成が、起動時に語彙を引数で受ける。** 意味の判断をHostの運用者に残す。Workspaceごとに設定が要る。
+3. **Adapterを、能力IDごとの語彙で設定できる形に広げる。** 1と2の中間。合成は既定を持ち、運用が上書きする。出（設計候補）
 
 - 状態: **提案中（未採用）**
 - 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Critical Product Gap: Data-first から標準CRUD/検索/保守画面までの即時実行）
@@ -155,6 +175,88 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 
 `go test ./internal/operations -run Surface` が通り、参照用作業領域 `order_entry` では `list`・`read`・`create`・`update` が出ます。書き込みは、同じ効果を宣言した能力への `binding` として実行へ渡します（[PoCの仮説](../workstreams/POC_HYPOTHESES_2026-11.md) H4）。負例の作業領域では `sales.order.register`（create）と `sales.order.cancel`（update）を実現へ解決して実行し、期待状態の不一致が `outcome conflict` の業務結果として返り、行が変わらないことを合成の保存領域で確かめました。実DB・並行トランザクションの競合は未検証です。負例の作業領域は [`reference/standard-crud/`](../../reference/standard-crud/README.md) にあり、識別キーの欠落・ライフサイクルの欠落・書込み専用の別名を固定しています。W5（CLI）、W7・W8（Scenario・Web）は未着手です。
 
+### W5とW7の間に残る隙間（2026-12-05 実測）
+
+W7 の「束縛ありの create・update が能力呼出しを通る」は `internal/driver/bound_write_test.go` で成立しており、実 PostgreSQL の縦検証も `internal/driver/standard_crud_pg_roundtrip_test.go` にある。**しかし、導出した操作を外から実行する入口は無い。** 私は次を実測して、阻害要因が1点に絞られることを確認した。
+
+| 事実 | 確認方法 |
+| --- | --- |
+| `driver.Resolver.InvokeCapability(ctx, applicationID, capabilityID, adapters, input)` は `patternID` を要求しない | `internal/driver/invocation.go` の署名 |
+| 結線を持つ作業領域が実在する（create 3・update 3・save_collection 3 の9件） | `tei operations -workspace reference/model-driven-pattern/workspace` |
+| CLI の全44コマンドに、導出書込みを実行するものが無い | `tei commands`。`run-plan` は「no operation runs」と明記 |
+| Studio の `studiohost.ReadOnly` は実行 Adapter を保持しない | `readonly.go` の構造。Inspector は読取り専用 |
+| **本番の `capabilityinvoke.Adapter` 実装が無い** | `ResolveAdapter` の定義9件を列挙。すべてテスト用か、特定の binding に固定した参照ツール内（`tools/reference-order-entry-persistence` の `submitAdapter` 等） |
+
+`BindingAdapterResolver` は「どの binding をどの実装で動かすか」を Host が決める境界であり、Driver も `realization` も既定実装を持たない。したがって**阻害要因は「任意の導出書込みに応える汎用 Adapter が1つも無い」ことである**。`ExecuteCommand` を拡張しても、Adapter が無ければ書込みは実行できない。
+
+**次のコード変更（Owner判断が要る点）。** この隙間を埋めるには、次のどれを選ぶかを決める必要がある。
+
+1. **汎用 Adapter を1つ実装する。** binding が宣言した `custom go` の identity から、保存先（persistence mapping）と効果（create/update/delete）を読み、SQL を組み立てて実行する。`internal/driver` に置くと Driver が SQL を知ることになるため、`internal/realization` 側の新しい境界が候補になる。
+2. **Host ごとに Adapter を注入する。** 各運用環境が自前の Adapter を供給し、Studio は Host が選んだ Adapter だけを使う。汎用実装を作らない代わりに、Studio から導出書込みを実行するには各 Host の実装が要る。
+3. **書込みを実行しないまま、未結線を表示し続ける。** 現状の Studio 表示（`binding` が空なら「未結線」）を維持し、実行は CLI の別経路に任せる。
+
+いずれも**この文書の停止条件**（操作面を実行可否の判定に使わない・`update` の `concurrency` を落とさない）を守れる。判断は #1127 の Owner が行い、本節はその材料として実測値を残す。**私は採用を決めていない。**
+
+### 選択肢1の実装状況（2026-12-05 実測）
+
+Owner 判断を待たずに確かめられる部分から着手し、**汎用 Adapter を実装した**。ただし実測の結果、**結末の語彙が契約ごとに違う**という、実装だけでは閉じない問題が出た。以下は「実装が適合しているか」の記録であり、**意味受理ではない**。
+
+| 実装 | 状態 | 根拠 |
+| --- | --- | --- |
+| `internal/standardadapter`（汎用 Adapter） | **動く** | `go test ./internal/standardadapter`。create/update を実DBへ1行書く |
+| Driver 連鎖からの到達 | **動く** | `chain_test.go`。`InvokeCapability` → Adapter |
+| Studio の Host 入口 `ExecuteDerivedOperation` | **動く** | `internal/studiohost/derived_operation_run_test.go` |
+| 実 PostgreSQL での create/duplicate/期待状態CAS | **動く** | `postgres_test.go`（17.12、日本語ロケール） |
+| Studio 入口 → 実 PostgreSQL の縦 | **動く** | `internal/studiohost/end_to_end_postgres_test.go` |
+| Studio の `-write-dsn` 合成 | **動く**（起動まで実測） | `cmd/tei-studio/write_composition.go` |
+| Studio の Wails Bridge メソッド | **提案中**（#7122） | `ExecuteDerivedOperation` |
+| **画面（renderer）からの実行** | **未実装** | `main.js` に実行操作が無い |
+| **`save_collection` の実行** | **拒否する**（実装しない） | `declared_requirements_test.go`。`detailGuard`/`receipt` を宣言した能力を拒否 |
+
+**語彙の問題（実測）。** Adapter は結末の語を既定値（`created`/`updated`/`conflict`/`duplicate`）で持ち、Host が上書きできる。しかし実在の契約は語が揃っていない。
+
+| 作業領域 | 能力 | 宣言された語 | Adapter 既定で足りるか |
+| --- | --- | --- | --- |
+| `reference/standard-crud` | `sales.order.register` | `created` / `duplicate` | 足りる |
+| `reference/standard-crud` | `sales.order.cancel` | **`cancelled`** / `conflict` | **足りない**（既定は `updated`） |
+| `reference/model-driven-pattern` | `school.student.register` | `created` / `duplicate` | 足りる |
+| `reference/model-driven-pattern` | `school.student.save` | **`saved`** / `conflict` | **足りない**（既定は `updated`） |
+| `reference/model-driven-pattern` | `school.enrollment.save_all` | `saved` / `conflict` | 実装対象外（`detailGuard`/`receipt`） |
+
+Adapter は**宣言外の語を拒否する**（黙って別の語を返さない）ので、既定のままでは2つの作業領域の update が実行できない。実行には Host が語彙を設定する必要がある。**語彙を宣言から自動で選ぶ実装は未着手**であり、これは「単一の正解語」が無いため設計判断を含む（`saved` と `cancelled` のどちらも業務的には正しい）。
+
+**束縛の実測値。** `reference/model-driven-pattern/workspace` の導出は75操作で、うち結線ありは**9件**（create 3・update 3・save_collection 3、対象は `school.student` と `school.course`）。残る**30件の create/update は未結線**である。したがって「全書込みが未結線」ではなく、**結線済み9件・未結線30件**が現状の正確な記述である。
+### 結線済み9件のうち、契約が実行を許すのは4件（2026-12-05 実測）
+
+選択肢1（汎用 Adapter）を実装した後で測った結果、**「結線されている」と「実行できる」は別**であることが分かった。`reference/model-driven-pattern/workspace` の結線済み9件を、契約が実行を許すかで分類した。
+
+| 操作 | 種別 | 実行 | 阻害する宣言 |
+| --- | --- | --- | --- |
+| `roster.create.school.student` | create | **可** | — |
+| `courses.create.school.student` | create | **可** | — |
+| `enrollments.create.school.student` | create | **可** | — |
+| `roster.update.school.student` | update | **可**（範囲は `school.student.status` のみ） | — |
+| `courses.update.school.student` | update | **不可** | `updateScope.derived=false`（対象 Datasource の必須 Contract が、mapping が保存する書込み可能属性を宣言していない） |
+| `enrollments.update.school.student` | update | **不可** | 同上 |
+| `courses.save_collection.school.course` | save_collection | **不可** | `detailGuard digest` と `receipt required`（明細集合のダイジェスト照合と操作ID／確定結果の記録を要求） |
+| `enrollments.save_collection.school.course` | save_collection | **不可** | 同上 |
+| `roster.save_collection.school.course` | save_collection | **不可** | 同上 |
+
+**したがって「全書込みが未結線」は現状の正確な記述ではない。** 正確には、結線済み9件のうち**4件が契約どおり実行でき、5件はモデル側の宣言が足りないため実行できない**。
+
+### 実行できない5件を実行可能にするには、モデルの変更が要る
+
+これは実装の不足ではなく、**モデルが宣言していないことを実装が勝手に補わない**という正しい振る舞いの結果である。実行可能にする選択肢は、いずれも**モデル（`*.tei`）の変更**を含む。
+
+| 対象 | 必要な宣言 | 意味 |
+| --- | --- | --- |
+| `courses`／`enrollments` の update | 対象 Datasource の必須 Contract に `write <属性>` を足す（例: `school_core.student` に `write school.student.status` を追加、または新 Contract） | このアプリケーションがその属性を変更してよい、と Owner が宣言する |
+| 3件の save_collection | binding 側に明細ダイジェスト照合と操作ID／確定結果の記録を実装する | `detailGuard digest`／`receipt required` を満たす binding を用意する |
+
+**私はどちらも決めていない。** 1つ目は「そのアプリケーションがその属性を変更してよいか」という**意味の判断**であり、2つ目は「明細保存の保証をどう実装するか」という**実装方式の判断**である。どちらも #1127 の Owner のもので、実装の都合で決めてはならない。
+
+**この節が示す実務的な結論。** 導出UIを「操作できる」段階へ持っていくには、実装だけでは足りない。**モデルに書込みの宣言を足す作業が、対象ごとに必ず1回発生する。** その作業を誰がどの単位で行うか（Owner が手で足すか、導出が候補を提示するか）が、次の設計判断になる。
+
 ## 7. 停止条件
 
 - 操作面を実行の可否判定に使い始めた場合は停止する（操作面の設計の15章が未決のため）。
@@ -173,3 +275,10 @@ W1〜W4 は独立して進められる。W5 は W1〜W4 の後、W6 は W3 と�
 1. 標準操作の `update` に、版属性の宣言を必須にするか（本稿の案）、それとも既定で期待状態の比較を使うか。前者は意味の追加、後者は実行コストの増加を招く。
 2. `retire` を標準操作に含めるか、それとも #1129 の効果規則だけに任せるか。
 3. 一覧の既定上限（200件）を、製品の既定値として固定してよいか。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `cmd/tei/cli_surface.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

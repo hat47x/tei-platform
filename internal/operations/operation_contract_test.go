@@ -267,3 +267,16 @@ func TestOperationContractUnknownOperationIsAnError(t *testing.T) {
 		t.Fatal("an unknown operation received a contract")
 	}
 }
+
+func TestOperationContractDoesNotFallBackToAnotherApplication(t *testing.T) {
+	world := contractWorld()
+	// This operation exists, but only in "app". A caller that selected a
+	// different application must not receive "app"'s contract.
+	if _, err := BuildOperationContract(world, "other_app", "app.create.sales.customer"); err == nil {
+		t.Fatal("operation contract crossed the selected application boundary")
+	}
+	contract, err := BuildOperationContract(world, "app", "app.create.sales.customer")
+	if err != nil || contract.Operation != "app.create.sales.customer" {
+		t.Fatalf("the selected application's own operation was rejected: %+v, %v", contract, err)
+	}
+}
