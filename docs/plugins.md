@@ -360,7 +360,7 @@ TEIの外でプラグインを作る作者と、それを受け取る利用者�
 
 ### 作者側：渡す前に自分で確かめる
 
-1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
+1. **宣言を書く。** `plugin <id> v<major>.<minor>.<patch> { ... }` に`runtime`・`provides`・`requires plugin <id> ^<major>`を書きます。**`requires capability <kind> <id>`（と`requires capability optional <kind> <id>`）も書けます** — **ID を名指す代わりに「必要な能力」を名指し、どの実装が満たすかは Resolver が決めます**（下の「能力による依存」と「任意依存」）。IDは`tei.contrib.*`など、自分が所有すると宣言できる範囲にします。
 2. **`tei validate -workspace <自分の作業領域>`を通す。** 宣言の誤りはここで出ます。
 3. **パッケージを作る。** SB-1の構築経路（`tei self-build`）で作った成果物、または同じ正規形で作ったシリアライズが対象です。
 4. **`tei plugin-package-verify -package <自分のパッケージ>`で読み直す。** `verified:true`でも、`notEstablished[]`に並ぶ「構築の実行」「Source対応」「公開・署名」「契約の意味適合」「実行権限」「導入」は**まだ確かめていません**。作者が保証できるのは、渡すバイト列が正規形であることだけです。
