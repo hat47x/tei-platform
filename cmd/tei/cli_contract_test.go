@@ -20,6 +20,15 @@ func TestCommandCatalogReadOnlyDiscovery(t *testing.T) {
 		}
 		switch cmd.JSONContract {
 		case "enveloped":
+			if cmd.Name == "version" {
+				// `version` is the first command whose response moved into the
+				// envelope in #6961, so its response version is v1 while the
+				// build identity record inside result stays v0.
+				if cmd.SchemaVersion != versionResponseSchemaVersion {
+					t.Fatalf("%s has an unexpected schemaVersion %q", cmd.Name, cmd.SchemaVersion)
+				}
+				break
+			}
 			// A subcommand's schema joins its words with "-" (model locate ->
 			// tei.cli.model-locate/v0); model catalog keeps its older name.
 			if cmd.SchemaVersion != "tei.cli."+strings.ReplaceAll(cmd.Name, " ", "-")+"/v0" && cmd.SchemaVersion != "tei.cli.model/v0" {
@@ -71,6 +80,15 @@ func TestDiscoveryAdvertisesTheCommandsOwnSchemaVersion(t *testing.T) {
 		}
 		if cmd.SchemaVersion == "" {
 			t.Errorf("%s advertises no schemaVersion", cmd.Name)
+		}
+		if cmd.Name == "version" {
+			// The response moved into the result envelope in #6961, so the
+			// advertised version is the envelope's v1, not the identity record's
+			// v0.
+			if cmd.SchemaVersion != versionResponseSchemaVersion {
+				t.Errorf("%s schemaVersion=%q", cmd.Name, cmd.SchemaVersion)
+			}
+			continue
 		}
 		// A subcommand's schema joins its words with "-" (model locate ->
 		// tei.cli.model-locate/v0); model catalog keeps its older name.
