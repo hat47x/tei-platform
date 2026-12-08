@@ -302,19 +302,48 @@ type decisionPredecessorReport struct {
 	Answer   string `json:"answer,omitempty"`
 	Input    string `json:"input,omitempty"`
 	Offered  bool   `json:"offered"`
+	Rows         []int                       `json:"rows,omitempty"`
+	Missing      []string                    `json:"missing,omitempty"`
+	Unread       []string                    `json:"unread,omitempty"`
+	Reasons      []decisionRowReasonReport   `json:"reasons,omitempty"`
+	Predecessors []decisionPredecessorReport `json:"predecessors,omitempty"`
+	CycleCut     bool                        `json:"cycleCut,omitempty"`
+}
+
+func decisionPredecessorEvidence(predecessor workspace.DecisionPredecessorAnswer) decisionPredecessorReport {
+	report := decisionPredecessorReport{
+		Operator: string(predecessor.Operator),
+		Outcome: string(predecessor.Inference.Outcome),
+		Row: predecessor.Inference.Row,
+		Answer: predecessor.Inference.Answer,
+		Input: predecessor.Input,
+		Offered: predecessor.Offered,
+		Rows: predecessor.Inference.Rows,
+		Missing: predecessor.Inference.Missing,
+		Unread: predecessor.Inference.Unread,
+		Reasons: decideReasonReports(predecessor.Inference.Reasons),
+		CycleCut: predecessor.CycleCut,
+	}
+	for _, earlier := range predecessor.Predecessors {
+		report.Predecessors = append(report.Predecessors, decisionPredecessorEvidence(earlier))
+	}
+	return report
 }
 
 func writeDecisionPredecessor(out io.Writer, predecessor workspace.DecisionPredecessorAnswer, format string) (*decisionPredecessorReport, error) {
-	report := &decisionPredecessorReport{
-		Operator: string(predecessor.Operator),
-		Outcome:  string(predecessor.Inference.Outcome),
-		Row:      predecessor.Inference.Row,
-		Answer:   predecessor.Inference.Answer,
-		Input:    predecessor.Input,
-		Offered:  predecessor.Offered,
-	}
+	evidence := decisionPredecessorEvidence(predecessor)
+	report := &evidence
 	if format == "json" {
 		return report, nil
+	}
+	for _, earlier := range predecessor.Predecessors {
+		if _, err := writeDecisionPredecessor(out, earlier, format); err != nil {
+			return report, err
+		}
+	}
+	if predecessor.CycleCut {
+		_, err := fmt.Fprintf(out, "before: %s did not answer (cycle cut)\n", predecessor.Operator)
+		return report, err
 	}
 	if predecessor.Offered {
 		_, err := fmt.Fprintf(out, "before: %s answered %s (row %d), fed %s\n",
@@ -731,6 +760,7 @@ type decideBatchRecordReport struct {
 	Rows    []int    `json:"rows,omitempty"`
 	Missing []string `json:"missing,omitempty"`
 	Unread  []string `json:"unread,omitempty"`
+	Reasons []decisionRowReasonReport `json:"reasons,omitempty"`
 	// Predecessors are the earlier decisions whose answers fed this record,
 	// in the order they were decided. They are stated by the table's `after`
 	// and the caller's -feed binding.
@@ -754,16 +784,10 @@ func writeDecideOrderedBatchJSON(out io.Writer, decision workspace.DecisionTable
 			Rows:    record.Ordered.Inference.Rows,
 			Missing: record.Ordered.Inference.Missing,
 			Unread:  record.Ordered.Inference.Unread,
+			Reasons: decideReasonReports(record.Ordered.Inference.Reasons),
 		}
 		for _, predecessor := range record.Ordered.Predecessors {
-			entry.Predecessors = append(entry.Predecessors, decisionPredecessorReport{
-				Operator: string(predecessor.Operator),
-				Outcome:  string(predecessor.Inference.Outcome),
-				Row:      predecessor.Inference.Row,
-				Answer:   predecessor.Inference.Answer,
-				Input:    predecessor.Input,
-				Offered:  predecessor.Offered,
-			})
+			entry.Predecessors = append(entry.Predecessors, decisionPredecessorEvidence(predecessor))
 		}
 		report.Records = append(report.Records, entry)
 	}
