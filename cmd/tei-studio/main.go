@@ -134,6 +134,17 @@ func (b *StudioBridge) SettingsProjection(workspaceID string) studiohost.Setting
 	return b.host.SettingsProjection(workspaceID)
 }
 
+// ViewRecipes exposes the standard-recipe composition status: how far the
+// standard derivation already carries each Data of one application, which
+// declared patterns reach nothing and why, and the declarations that would move
+// the design forward, ranked by coverage. It is the same read-only projection
+// the CLI prints (`tei recipes`), so the Studio screen and the CLI answer from
+// one derivation. The rank it carries is a coverage order within the reported
+// set, not a business priority, and the report grants no execution authority.
+func (b *StudioBridge) ViewRecipes(workspaceID, applicationID string) studiohost.RecipesResponse {
+	return b.host.ViewRecipes(workspaceID, applicationID)
+}
+
 // ViewOperationSurface and ViewOperationForm expose the derived operation
 // surface and one operation's screen form. Both are the same read-only
 // projections the CLI prints (`tei operations`, `tei operation-form`), so the
