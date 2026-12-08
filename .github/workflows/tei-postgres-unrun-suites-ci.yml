@@ -74,6 +74,7 @@ on:
       - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
+      - 'cmd/tei/cli_migration_declaration_real_db_test.go'
       - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_existential_real_db_test.go'
@@ -209,6 +210,7 @@ on:
       - 'cmd/tei/typed_absent_row_mapping_real_db_test.go'
       - 'cmd/tei/cli_target_readers_loop_test.go'
       - 'cmd/tei/cli_migration_apply_real_db_test.go'
+      - 'cmd/tei/cli_migration_declaration_real_db_test.go'
       - 'cmd/tei/text_truth_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_truth_row_absent_mapping_real_db_test.go'
       - 'cmd/tei/text_existential_real_db_test.go'
@@ -846,6 +848,7 @@ jobs:
             'TestMigrationApplyRefusesAStalePlanAgainstRealPostgres'
             'TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres'
             'TestThePlanFileRoundTripsThroughJSON'
+            'TestTheMigrationRoleFromObservationToAppliedDeclaration'
           )
           for name in "${required[@]}"; do
             grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
