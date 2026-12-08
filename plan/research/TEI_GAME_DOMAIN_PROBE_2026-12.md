@@ -217,7 +217,9 @@ TEI Workspaceは1つで、宣言数は49（型8・Data 6・属性25・capability
 | GAME-13 | `implementer` | Unity・Unreal・Godotの3エンジンで同一ゲーム記録が同一の規則解答になることを実証する | **実施済み**（5件の同値試験。単位変換の変異試験で確認） |
 | GAME-14 | `implementer` | 異ジャンル（執筆ワークフロー）で同じ三つ組が成立することを実証する | **実施済み**（`writing/`。実在ワークフローの受け渡し記録で6件の試験。対応整理は[GAME_DESIGN_RESEARCH_CORRESPONDENCE_2026-12.md](GAME_DESIGN_RESEARCH_CORRESPONDENCE_2026-12.md)） |
 | GAME-15 | `reviewer` | 3例目（Godot実データ）と異ジャンル実証（執筆ワークフロー）の独立レビュー | **実施済み**（2026-12-07、Codex CLI `gpt-6.1-terra` read-only。両方とも ACCEPT WITH FIXES、指摘6件を修正。詳細は§8.1） |
-| GAME-16 | `implementer` | 実Unity／実Unrealの実機で同値を検証する（ライセンスと実機が整った後） | 未着手（環境制約） |
+| GAME-15a | `integrator` | probe branch のpushとPR作成 | **実施済み**（2026-12-08、Owner承認を得て実施。branch push後 [PR #7822](https://github.com/hat47x/tei-platform/pull/7822) を作成。PR前に build・試験87件・plan-check・architecture-check・check-public-boundary を通した） |
+| GAME-15a | `integrator` | probe branch のpushとPR作成 | **実施済み**（2026-12-08、Owner承認を得て実施。branch push後 [PR #7822](https://github.com/hat47x/tei-platform/pull/7822) を作成。PR前に build・試験87件・plan-check・architecture-check・check-public-boundary を通した） |
+| GAME-16 | `implementer` | 実Unity／実Unrealの実機で同値を検証する（ライセンスと実機が整った後） | 未着手（環境制約。2026-12-08再確認: Unity・Unreal・Epicのインストール無し） |
 | GAME-17 | `implementer` | 残る停止理由のうち `requested`・`error` 以外の観測（シナリオ経由のタイミング差）を広げる | 未着手（4値はscheduler経由でカバー済み。） |
 
 共通の非目標：製品の受入Gateへの接続、CI必須検査の追加、エンジンコードの生成、第二の意味正本の作成。
