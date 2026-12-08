@@ -38,7 +38,11 @@ func runDecideCommand(workspacePath, operatorID, values string, bindings []works
 	if err != nil {
 		return err
 	}
-	record, err := parseDecisionRecord(decision, values)
+	inputs, err := decisionRecordInputs(loaded, decision)
+	if err != nil {
+		return err
+	}
+	record, err := parseDecisionRecord(inputs, values)
 	if err != nil {
 		return err
 	}
@@ -88,9 +92,56 @@ func findDecisionTable(loaded workspace.Result, operator core.CanonicalID) (work
 	return workspace.DecisionTable{}, fmt.Errorf("operator %s has %d decision tables; one decision is stated once", operator, len(found))
 }
 
-// parseDecisionRecord reads the `-values` pairs against the inputs the decision
-// reads. A value that is not written for any input, an input left out, and a
-// value that is not the input's kind are all refused with the input's name.
+// decisionRecordInputs builds the input vocabulary of the reachable decision
+// graph, for decoding a caller's flat record only. It does not change the
+// table, choose a feed, or establish that distinct business attributes share
+// an identity. The existing record contract shares a name across decisions;
+// incompatible kinds cannot be represented by that contract.
+func decisionRecordInputs(loaded workspace.Result, root workspace.DecisionTable) (workspace.DecisionTable, error) {
+	result := root
+	result.Inputs = nil
+	seen := map[core.CanonicalID]bool{}
+	names := map[string]workspace.DecisionInput{}
+	owners := map[string]core.CanonicalID{}
+	var visit func(workspace.DecisionTable) error
+	visit = func(table workspace.DecisionTable) error {
+		if seen[table.Operator] {
+			return nil
+		}
+		seen[table.Operator] = true
+		for _, input := range table.Inputs {
+			if prior, exists := names[input.Name]; exists {
+				if prior.Input.Type != input.Input.Type {
+					return fmt.Errorf("input %q has incompatible kinds in %s (%s) and %s (%s); a flat decision record cannot represent both",
+						input.Name, owners[input.Name], prior.Input.Type, table.Operator, input.Input.Type)
+				}
+				continue
+			}
+			names[input.Name] = input
+			owners[input.Name] = table.Operator
+			result.Inputs = append(result.Inputs, input)
+		}
+		for _, after := range table.After {
+			predecessor, err := findDecisionTable(loaded, after.Operator)
+			if err != nil {
+				return err
+			}
+			if err := visit(predecessor); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := visit(root); err != nil {
+		return workspace.DecisionTable{}, err
+	}
+	return result, nil
+}
+
+// parseDecisionRecord reads the `-values` pairs against the input vocabulary.
+// Unknown names and incorrect kinds are refused with the input's name.
+// An omitted input remains unread; evaluation, not parsing, decides whether
+// it is required.
 func parseDecisionRecord(decision workspace.DecisionTable, values string) (workspace.DecisionRecord, error) {
 	inputs := map[string]semantic.OperatorInputDeclaration{}
 	var order []string
@@ -453,7 +504,11 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	if err != nil {
 		return err
 	}
-	records, err := readDecisionRecords(decision, recordsPath)
+	inputs, err := decisionRecordInputs(loaded, decision)
+	if err != nil {
+		return err
+	}
+	records, err := readDecisionRecords(inputs, recordsPath)
 	if err != nil {
 		return err
 	}
