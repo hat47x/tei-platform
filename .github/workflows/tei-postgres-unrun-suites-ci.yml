@@ -528,6 +528,12 @@ jobs:
           go test -count=1 -v -timeout 10m \
             -run 'TestMigrationApplyRunsAPlanAgainstRealPostgres|TestMigrationApplyRefusesAStalePlanAgainstRealPostgres|TestMigrationApplyRefusesADestructivePlanAgainstRealPostgres|TestThePlanFileRoundTripsThroughJSON' \
             ./cmd/tei | tee -a "$log"
+          # The declared migration the Workspace carries, applied by the CLI: a
+          # report changes nothing, applying creates what the declaration says,
+          # and a failing statement leaves the whole declaration unapplied.
+          go test -count=1 -v -timeout 10m \
+            -run 'TestTheDeclaredMigrationIsAppliedFromTheWorkspace|TestADeclaredMigrationThatFailsChangesNothing|TestDeclaredMigrationRefusals' \
+            ./cmd/tei | tee -a "$log"
           
           # The whole reader loop a user runs: list the declared readers, name
           # one, generate, build, serve, and read rows over HTTP.
