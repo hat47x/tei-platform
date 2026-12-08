@@ -144,9 +144,11 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 | 名前空間 | `main` に解決される（§4b） | 宣言どおり `public` | Desired と Actual が同じ綴りになる |
 | SQL 文 | realization が SQLite 向け | realization が PostgreSQL 向け | **共通 SQL は存在しない。** 各 provider に1つの realization — 「共通 SQL の存在だけで Equivalent としない」はこの形で実測される |
 
-**CTE と COUNT の拡張（2026-12-08 実測）**: 同一業務要件の一つの読みを「一日以降に出荷された行を CTE で選び、品目ごとに count(*) で数える」業務質問として2つの provider で実現し、答えを比較した（`TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders`）。**両 provider とも同じ数え上げを返した**（ITEM-A: 1、ITEM-C: 1。`shipped_on` の無い ITEM-B は日付の条件で除かれる）。方言差は parameter の渡し方に現れた: SQLite は `:ordered_on` を TEXT と比較し（SQLite に date 型は無い）、PostgreSQL は `:ordered_on::date` の cast を要した。数え上げの結果は等しい。
+**CTE と COUNT の拡張（2026-12-08 実測）**: 同一業務要件の一つの読みを「一日以降に出荷された行を CTE で選び、品目ごとに count(*) で数える」業務質問として2つの provider で実現し、答えを比較した（`TestD1ExtensionCountViaCTEAnswersTheSameOnBothProviders`）。COUNT の読みと JOIN fanout の読みは、参照 Workspace の契約ファイルに無い **新しい query 宣言**（`find_by_customer`）として名指しした。既存の `query find_by_id` は input が合わないため再利用しない。**両 provider とも同じ数え上げを返した**（ITEM-A: 1、ITEM-C: 1。`shipped_on` の無い ITEM-B は日付の条件で除かれる）。方言差は parameter の渡し方に現れた: SQLite は `:ordered_on` を TEXT と比較し（SQLite に date 型は無い）、PostgreSQL は `:ordered_on::date` の cast を要した。数え上げの結果は等しい。
 
-**主張しないこと**: JOIN fanout の比較（次の工程）、実業務DBでの適用、使い捨て DB 以外（本番・共有環境）での適用。
+**JOIN fanout の拡張（2026-12-08 実測）**: 一人の顧客が持つ複数の受注と、それぞれの受注が持つ複数の明細を、header と明細を結合して一つの読みで答えた（`TestD1ExtensionJoinFanoutAnswersTheSameOnBothProviders`）。**両 provider とも同じ状態ごとの明細数を返した**（submitted: 3、draft: 1）。fanout は header を明細の数だけ繰り返す形なので、読みは繰り返し行を生で返さず、受注ごとに GROUP BY して数える。方言差は名前空間（main/public）と、driver が返す列の型に現れた。数え上げの結果は等しい。測定で得た制約: **SQLite の FK 参照は schema 修飾を受けない**（`references main.customers(...)` は `near "."` で失敗し、`references customers(...)` は通る。3.46.0 で実測）。
+
+**主張しないこと**: 実業務DBでの適用、使い捨て DB 以外（本番・共有環境）での適用。
 
 ## 5. 既知の制限（呼出し側の契約）
 
