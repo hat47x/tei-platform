@@ -176,6 +176,8 @@ RUNTIME_EXPECTED = (
     # dependencies are runtime too. They are listed here rather than in
     # KNOWN_INTRUSION because they are not build-time or presentation code:
     # the API uses them to verify an identity link.
+    # INTERIM (#6963 class b): the artifact should not need tei/internal for
+    # this; migration and removal from this list: #7760.
     "tei/internal/security/identitylink",
     "tei/internal/security/identitylink/oidcclaim",
     "tei/internal/security/identitylink/oidcjws",
@@ -190,6 +192,8 @@ RUNTIME_EXPECTED = (
     #   tei/tools/reference-first-web-target -> tei/internal/settingstartup
     #   tei/internal/settingstartup -> tei/internal/settingsenv
     # so settingsenv is a direct runtime import of the API unit, not a stray.
+    # INTERIM (#6963 class b): the artifact should not need tei/internal for
+    # startup settings; migration and removal from this list: #7761.
     "tei/internal/settingsenv",
     "tei/internal/settingstartup",
     "tei/internal/settingsop",
