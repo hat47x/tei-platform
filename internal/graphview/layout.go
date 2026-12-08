@@ -27,13 +27,14 @@ type Bounds struct {
 	Padding float64 `json:"padding"`
 }
 
-// maxRoundableCanvas is the largest canvas whose drawn coordinates can honour
-// the three-decimal contract in binary64. At 2^42 and above, the coordinate's
-// own ulp is 0.0009765625 — already past the 0.0005 the contract promises —
-// and no rounding of the value can recover that: round(v*1000)/1000 adds the
-// product's and the division's rounding on top. Below 2^42 the coordinate's
-// ulp is at most 0.00048828125, and the total rounding error of
-// round(v*1000)/1000 stays within half a thousandth of a pixel.
+// maxRoundableCanvas is the largest canvas this package places into. At 2^42
+// and above, the coordinate's own ulp is 0.0009765625 — already past the
+// half-thousandth a three-decimal rounding would promise — and the rounding
+// chain round(v*1000)/1000 adds its multiply, integer-round and divide errors
+// on top, so no bound follows from it. The layouts that still round (grid,
+// sequence) lose their rounding contract at that size, and the geo layout's
+// canvas-edge adjustment would exceed its own ulp budget. Such a canvas is
+// refused rather than drawn loosely.
 const maxRoundableCanvas = 1 << 42
 
 // Point is one node's position. It is the only coordinate shape the layouts
@@ -109,9 +110,10 @@ type DeclaredPosition struct {
 // uniform (one scale, no rotation, no axis swap), so relative distances and
 // shapes survive; anything else would silently redraw the geography.
 //
-// Precision: the drawn points are rounded to three decimals, so the reverse map
-// of a drawn point carries a quantization error of up to 0.0005/scale per axis,
-// plus ordinary floating-point error. When Scale is 0 nothing was placed and
+// Precision: the geo layout does not round the drawn points, so the reverse
+// map of a drawn point carries only the ordinary floating-point error of the
+// recorded arithmetic — orders of magnitude below the half-thousandth a
+// three-decimal quantization would add. When Scale is 0 nothing was placed and
 // the transform names no drawable point: it is out of the reverse map's scope.
 type GeoFit struct {
 	CRS       string  `json:"crs"`
@@ -592,18 +594,27 @@ func placeGeo(request LayoutRequest) ([]Point, []Loss, *GeoFit, error) {
 	offsetX := minX + (width-contentW)/2
 	offsetY := minY + (height-contentH)/2
 	for _, entry := range placed {
-		x := round(offsetX + scale*(entry.position.X-minDeclX))
-		y := round(offsetY + scale*(entry.position.Y-minDeclY))
+		// The geo layout does NOT round the drawn point to three decimals.
+		// The rounding chain round(v*1000)/1000 multiplies, integer-rounds and
+		// divides, and each step rounds: at large coordinates its error
+		// exceeds the half-thousandth the reverse map would have to promise,
+		// and no bound follows from it. The unrounded transform output is
+		// exactly what GeoFit records, so the reverse map carries only the
+		// ordinary floating-point error of the recorded arithmetic.
+		// Determinism does not need the rounding: the same input computes the
+		// same binary64 value on every run.
+		x := offsetX + scale*(entry.position.X-minDeclX)
+		y := offsetY + scale*(entry.position.Y-minDeclY)
 		if !isFinite(x) || !isFinite(y) {
 			// A huge declared extent can survive the fit in declared units
 			// yet overflow the drawing precision; drawing it would produce a
 			// placement no renderer or JSON document can carry.
 			return nil, nil, nil, fmt.Errorf("graphview: the fitted coordinates are not representable at drawing precision")
 		}
-		// The three-decimal rounding can move an edge-of-extent point by at
-		// most half a thousandth past the interior; pulling it back into the
-		// canvas stays within the documented quantization budget (0.0005 per
-		// axis) and keeps every drawn point inside the canvas bounds.
+		// Floating-point arithmetic on a canvas at its representational limit
+		// can place an edge-of-extent point a fraction of a unit past the
+		// canvas edge; pulling it back keeps every drawn point inside the
+		// canvas bounds, and the adjustment is within the canvas' own ulp.
 		if x < 0 {
 			x = 0
 		} else if x > request.Bounds.Width {
