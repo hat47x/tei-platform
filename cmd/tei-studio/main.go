@@ -74,6 +74,14 @@ func (b *StudioBridge) InspectSubject(workspaceID, kind, subjectID string) studi
 	return b.host.InspectSubject(workspaceID, kind, subjectID)
 }
 
+// GraphProjection shows one Workspace graph as a read-only figure and, when a
+// layout is named, the placement and the input shape the graph reference
+// renderer takes. It is a rendering, not an acceptance: the surface IDs mean
+// nothing outside the returned document.
+func (b *StudioBridge) GraphProjection(workspaceID, figure, layout string, width, height float64) studiohost.GraphProjectionResponse {
+	return b.host.GraphProjection(workspaceID, figure, layout, width, height)
+}
+
 // InspectSubjectAtSnapshot is a read-only freshness check for an earlier
 // Inspect result. It neither verifies raw Source bytes nor authorizes a save.
 func (b *StudioBridge) InspectSubjectAtSnapshot(workspaceID, kind, subjectID, expectedSnapshotFingerprint string) studiohost.InspectionResponse {
