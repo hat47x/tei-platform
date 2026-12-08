@@ -425,3 +425,97 @@ func TestTypeClassDrivesReaderAndProjection(t *testing.T) {
 		})
 	}
 }
+
+// #7755 item 5: the Reader classifies and resolves body links once; K3 uses that
+// result. One document carries every case from the decision.
+func TestBodyLinkCasesReaderAndProjection(t *testing.T) {
+	body := strings.Join([]string{
+		"[self](#top) and [ext](https://x.example/a.md#f)",
+		"[missing](missing.md) [amb](t.md) [reserved](index.md) [query](b.md?x=1)",
+		"[frag](b.md#heading) [again](b.md)",
+		`\[escaped](b.md) ` + "``[double](b.md)`` and `` ` ``",
+		"`unclosed [open](c.md)",
+		"",
+		"a span `that starts here",
+		"[inside](missing2.md) and ends` here",
+	}, "\n")
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"t.md":            "---\ntype: Note\n---\n\nroot\n",
+		"nested/t.md":     "---\ntype: Note\n---\n\nnested\n",
+		"nested/b.md":     "---\ntype: Note\n---\n\nb\n",
+		"nested/c.md":     "---\ntype: Note\n---\n\nc\n",
+		"nested/index.md": "# Nested\n\n* [B](b.md) - b\n",
+		"nested/a.md":     "---\ntype: Note\n---\n\n" + body + "\n",
+	})
+	bundle, err := Read(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := findConcept(bundle, "nested/a")
+	if a == nil {
+		t.Fatal("missing nested/a")
+	}
+	got := map[string]Resolution{}
+	var targets []string
+	for _, l := range a.Links {
+		got[l.Target] = l.ref.Resolution
+		targets = append(targets, l.Target)
+	}
+	wantTargets := []string{"#top", "https://x.example/a.md#f", "missing.md", "t.md", "index.md", "b.md?x=1", "b.md#heading", "b.md", "c.md"}
+	if strings.Join(targets, " ") != strings.Join(wantTargets, " ") {
+		t.Fatalf("links = %v, want %v (escaped, code-span and cross-line code-span links excluded)", targets, wantTargets)
+	}
+	want := map[string]Resolution{
+		"#top": ResolutionSameDocument, "https://x.example/a.md#f": ResolutionAbsoluteURL,
+		"missing.md": ResolutionUnresolved, "t.md": ResolutionAmbiguous, "index.md": ResolutionDocumentRelative,
+		"b.md?x=1": ResolutionUnresolved, "b.md#heading": ResolutionDocumentRelative, "b.md": ResolutionDocumentRelative,
+		"c.md": ResolutionDocumentRelative,
+	}
+	for target, resolution := range want {
+		if got[target] != resolution {
+			t.Fatalf("%s resolved %q, want %q", target, got[target], resolution)
+		}
+	}
+	var unresolved []string
+	for _, ref := range bundle.UnresolvedReferences {
+		if ref.Kind == "body-link" {
+			unresolved = append(unresolved, ref.Raw)
+		}
+	}
+	if strings.Join(unresolved, " ") != "b.md?x=1 missing.md t.md" { // the Reader sorts this list
+		t.Fatalf("unresolved = %v", unresolved)
+	}
+	for _, l := range a.Links {
+		if l.Target == "b.md#heading" && l.ref.Fragment != "heading" {
+			t.Fatalf("fragment = %q", l.ref.Fragment)
+		}
+	}
+
+	p := Project(bundle)
+	relations := map[string]int{}
+	for _, c := range p.Candidates {
+		if c.Kind == CandidateRelation && c.Source.ConceptID == "nested/a" {
+			relations[c.ProposedID] = c.LinkCount
+		}
+	}
+	wantRelations := map[string]int{"candidate:nested/a->nested/b": 2, "candidate:nested/a->nested/c": 1}
+	if len(relations) != len(wantRelations) {
+		t.Fatalf("relations = %v, want %v", relations, wantRelations)
+	}
+	for id, n := range wantRelations {
+		if relations[id] != n {
+			t.Fatalf("relations = %v, want %v", relations, wantRelations)
+		}
+	}
+	// 9 links, 3 of them projected (b.md#heading, b.md, c.md).
+	if !hasLoss(p, "nested/a", "body links not projected (6)") {
+		t.Fatalf("losses = %v", lossesOf(p, "nested/a"))
+	}
+	// The shared extractor still reads index entries.
+	for _, index := range bundle.Indexes {
+		if index.Path == "nested/index.md" && (len(index.Entries) != 1 || index.Entries[0].Target != "b.md") {
+			t.Fatalf("index entries = %+v", index.Entries)
+		}
+	}
+}
