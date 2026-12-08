@@ -140,6 +140,59 @@ func TestBaseTypeNeverEstablishesAUnit(t *testing.T) {
 	assertHasDiagnostic(t, got, GapUnitFacet)
 }
 
+// A planning family reads its durations through a declared time unit, exactly
+// as a quantity reads its unit: the base type never establishes one.
+func TestPlanningFamilyNeedsADeclaredTimeUnit(t *testing.T) {
+	c := Case{
+		ID:        "planning",
+		Structure: Structure{ID: "s", Family: "planning", BaseType: "std.decimal"},
+		Judgment:  Judgment{Destination: DestPlugin, Evidence: []string{"both are std.decimal"}},
+	}
+	report := Check(CaseFile{SchemaVersion: InputSchema, Cases: []Case{c}}, Options{})
+	got := report.Results[0]
+	if got.Verdict != VerdictGap {
+		t.Fatalf("a missing time unit must be a gap, got %q", got.Verdict)
+	}
+	assertGap(t, got, GapUnitFacet)
+	assertHasDiagnostic(t, got, GapUnitFacet)
+}
+
+// A statistics family must say what an absent reading is: null and missing are
+// different observations, and a descriptor that declares neither is a gap.
+func TestStatisticsFamilyNeedsDeclaredPresence(t *testing.T) {
+	c := Case{
+		ID: "statistics",
+		Structure: Structure{ID: "s", Family: "statistics",
+			Facets: Facets{Identity: "occurrence", Composition: "sequence"}},
+		Judgment: Judgment{Destination: DestPlugin, Evidence: []string{"absent readings are assumed null"}},
+	}
+	report := Check(CaseFile{SchemaVersion: InputSchema, Cases: []Case{c}}, Options{})
+	got := report.Results[0]
+	if got.Verdict != VerdictGap {
+		t.Fatalf("a missing presence must be a gap, got %q", got.Verdict)
+	}
+	assertGap(t, got, GapPresenceFacet)
+	assertHasDiagnostic(t, got, GapPresenceFacet)
+}
+
+// A planning family's dependency DAG is a relation structure, so its direction
+// and multiplicity are declared facets, not inferences from the hierarchy.
+func TestPlanningFamilyNeedsADeclaredArity(t *testing.T) {
+	c := Case{
+		ID: "planning",
+		Structure: Structure{ID: "s", Family: "planning", BaseType: "std.decimal",
+			Facets: Facets{Identity: "subject", Unit: "day"}},
+		Judgment: Judgment{Destination: DestPlugin, Evidence: []string{"the dependencies are read from the hierarchy"}},
+	}
+	report := Check(CaseFile{SchemaVersion: InputSchema, Cases: []Case{c}}, Options{})
+	got := report.Results[0]
+	if got.Verdict != VerdictGap {
+		t.Fatalf("a missing arity must be a gap, got %q", got.Verdict)
+	}
+	assertGap(t, got, GapArityFacet)
+	assertHasDiagnostic(t, got, GapArityFacet)
+}
+
 func TestCorpusRefMustBeUnique(t *testing.T) {
 	raw := []byte(`{"schemaVersion":"tei.reference.facet-structure-input/v0","cases":[
 		{"id":"a","structure":{"id":"a","family":"collection","corpusRef":"PC-01"}},
