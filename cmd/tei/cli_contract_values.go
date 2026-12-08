@@ -26,6 +26,10 @@ var (
 	// in internal/reportmedia; this list is the one the command gates on and
 	// `tei commands` advertises, so the two cannot disagree.
 	viewFormats = []string{"text", "json", "html", "print", reportmedia.FormatXLSX, reportmedia.FormatPDF}
+	// viewTemplatePlaces are the conventions a declared XLSX template's fixed
+	// area can pair a label with its value by: the fill puts the value beside
+	// the label (right) or under it (below).
+	viewTemplatePlaces = []string{string(reportmedia.PlaceRight), string(reportmedia.PlaceBelow)}
 	// discloses are the Knowledge sections a disclosure call may select.
 	discloses = knowledgecontext.SelectableDisclosureSections
 	// candidateKinds are the two Data Design candidate families.
@@ -61,8 +65,8 @@ func argumentValueSets(name string) (map[string][]string, map[string]string) {
 				"subject-kind": "string", "direction": "string", "mode": "string",
 			}
 	case "view":
-		return map[string][]string{"format": viewFormats},
-			map[string]string{"format": "string"}
+		return map[string][]string{"format": viewFormats, "report-template-place": viewTemplatePlaces},
+			map[string]string{"format": "string", "report-template-place": "string"}
 	case "operations-timeline":
 		// The vocabulary must be stated by whoever looks an identifier up: the
 		// same text can name a run key in one record and a capability in
@@ -128,7 +132,7 @@ func argumentDefaults(name string) map[string]string {
 			"mode":      modelref.TraceDefaultMode,
 		}
 	case "view":
-		return map[string]string{"format": "text"}
+		return map[string]string{"format": "text", "report-template-place": "right"}
 	}
 	return nil
 }
