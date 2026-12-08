@@ -71,8 +71,7 @@ func scanBody(body string, firstLine int) bodyScan {
 	footnoteLine := map[string]int{}
 
 	lines := splitLines(body)
-	inFence := false
-	fenceIndent := ""
+	var fence markdownFence
 	// Links are read per paragraph (lines up to a blank line, a fence or a
 	// heading), because a code span can cross a line break inside a paragraph.
 	var paragraph []string
@@ -91,19 +90,11 @@ func scanBody(body string, firstLine int) bodyScan {
 		lineNumber := firstLine + i
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+		if skip, opened, info := fence.consume(line); skip {
 			flush()
-			if !inFence {
-				inFence = true
-				fenceIndent = trimmed[:3]
-				info := strings.TrimSpace(strings.TrimLeft(trimmed, "`~"))
+			if opened {
 				scan.FencedLanguages = append(scan.FencedLanguages, info)
-			} else if strings.HasPrefix(trimmed, fenceIndent) {
-				inFence = false
 			}
-			continue
-		}
-		if inFence {
 			continue
 		}
 		if trimmed == "" {
