@@ -97,6 +97,11 @@ type Setting struct {
 	// HasInitial distinguishes "the design states no initial value" from "the
 	// design states the empty text".
 	HasInitial bool
+	// Secret is true when the design says the value must not travel a plain
+	// channel. The read side never uses it (a read returns whatever the store
+	// holds); the write side refuses to store such a value through a screen,
+	// because a form body is exactly the channel the design forbade.
+	Secret bool
 }
 
 // Sheet is one operation-owned settings sheet, in the shape a store provides.

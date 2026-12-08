@@ -222,6 +222,17 @@ tei plugin-package-verify \
 **つまり導入判断は、環境が選んだプラグインの能力要求を同じ規則で解きます。** **そして「環境が選んでいない」は、能力の充足より手前の理由として先に出ます** （**私は「能力を別のプラグインが提供していても、環境がそのプラグインを選ばなければ`adoptable` は `false`」を実測しました**）。
 
 **この3つの場合の一時ディレクトリは削除しました。** **`reference/workspace` は変更していません**（**複製の環境宣言に1行足して対照を作りました**）。
+**そして私は `optional` の有無だけを変えて、同じ能力（誰も提供しない）を要求するパッケージを環境が選ぶ場合を実測しました。**
+
+| 宣言 | `adoption.adoptable` | `blockers[]` |
+| --- | --- | --- |
+| `requires capability optional editor-intelligence editor.absent` | **`true`** | **なし** |
+| `requires capability editor-intelligence editor.absent` | **`false`** | **`ADOPTION_DEPENDENCY_UNRESOLVED` が2件** |
+
+**`optional` の意味は導入判断にも伝わります。** **満たされない `optional` は`adoptable` を false にしません。**
+
+**そして `blockers[]` の件数は、Resolver が返す診断の件数です。** **私は `internal/plugin/adoption.go` の `for _, diagnostic := range ResolveDiagnostics(resolveErr)` を読みました** — **診断1件につき blocker 1件を積みます。** **つまり2件出たのは、Resolver が2つの診断を返したためであり、導入判断が件数を増やしたのではありません。**
+
 
 
 ```bash
@@ -772,5 +783,19 @@ requires capability optional observation-provider observation.extra
 - 満たされた任意依存は、通常の解決済みプラグインとして解決に参加します
 - 満たされているかは、環境ごとに `plugin-optional-dependency` 相当の投影（`ProjectOptionalDependencies`）で確かめられます。満たされた場合に何を得るかも同じところに現れます
 - `optional` を plugin-ID 依存に付けることはできません。plugin-ID依存の任意依存には、今日のResolverが担える意味が無いためです
+  **書いた場合は構文エラーになります。** **私は `requires plugin optional <id> ^<major>` を宣言した Workspace で実測しました。** **修正前は `unexpected token "tei.runtime.absent"` という、著者が書いていない位置を名指すメッセージで拒否されていました** （**`optional` が plugin ID として読まれ、その次の `^` を期待した位置で落ちていたため**）。 **修正後は `` `optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a plugin id requirement is always required `` と、書いた語と正しい形を名指します。** **そして `requires capability optional <kind> <id>` は引き続き `ok` です** （**`internal/syntax/optional_id_requirement_test.go` の2つの試験が固定しています**）。
 
 validate は、kind が未知のとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_KIND`、IDが正規IDでないとき `INVALID_PLUGIN_CAPABILITY_REQUIREMENT_ID` を返します。**任意の要求でも、IDの誤りは拒否されます。** Resolverの許容は環境についてのものであって、作者の綴りについてのものではありません。
+
+
+### 製品経路の現在地（2026-12-08）
+
+能力依存と任意依存は、**入口ごとに別の規則ではなく、Resolverの規則一つを全入口が共有する**形で製品経路に入っています。
+
+- **`plugin-resolve`**: 環境が選んだプラグインの能力要求だけを解決します（選ばれていないプラグインの要求は、この環境の依存ではありません）。`-diagnostic-candidates` を付けると、選択された各プラグインの任意依存が `optionalDependencies` に出ます。満たされているか、満たされた場合に何が得られるかを呼び手が読めます
+- **`plugin-lock`**: 作成も再発行も、Lockを作ったのと同じ解決で行われます。再発行は、解決が変わったときだけ拒否します。能力依存を含むLockは、解決が同じなら生き残ります
+- **`plugin-plan`**: 計画が見る環境の構成も、同じ解決から来ます
+- **`plugin-package-adoption`**: 導入可否の判断も同じ解決で行われます。誰も満たせない要求は Resolverの診断を伴って拒否され、**満たされない任意要求は導入を妨げません**
+- **`plugin-dependency-closure`**: 能力要求も同じ幅優先 walk で辿ります。誰も満たせない要求は Resolver自身のコード付きで `missing` に現れ、任意要求は missing になりません
+
+**同じ宣言が、どの入口から見ても同じ答えになります。** 入口ごとに規則がずれていたら、作者はどれを信じて書けばよいかわからない。

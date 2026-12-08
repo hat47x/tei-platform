@@ -144,3 +144,73 @@ func TestTheBridgeDoesNotInventUnstoredVersions(t *testing.T) {
 		t.Fatalf("the bridge invented an unstored version field: %+v", version)
 	}
 }
+
+// A record whose earlier attempt left a step unresolved carries the recovery
+// rule's durable state, and the bridge reads it into the decision. The class
+// the caller claims does not unsay it: the recovery rule
+// (internal/execution.RunPlan's recovery, runlog.Record.Unresolved) stops the
+// next attempt until a lookup answers, and this decision repeats that stop
+// instead of bypassing it (#4411 W7 acceptance).
+func TestTheBridgeCarriesUnresolvedStepsIntoTheDecision(t *testing.T) {
+	journal := runlog.File{Path: filepath.Join(t.TempDir(), "run.jsonl")}
+	const runKey = "etl.first-slice\x1fkey"
+	if err := journal.Append(runlog.Record{
+		RunKey: runKey, PlanID: "etl.first-slice",
+		Attempt: 1, FenceEpoch: 1, Status: runlog.Running,
+		PlanRevision:   "plan-v1",
+		SourceRevision: "source-A",
+		// The recovery rule wrote this list: the earlier attempt ended without
+		// saying whether the step's effect was applied.
+		Unresolved: []string{"etl.send_notice"},
+	}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	decision, err := etlbatchslice.DecideResumeFromJournal(journal, runKey, aRequest("plan-v1", "source-A"))
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if decision.Action != runlog.Refuse {
+		t.Fatalf("action=%s, want refuse while the recorded attempt left a step unresolved", decision.Action)
+	}
+	if !decision.LookupRequired {
+		t.Fatal("lookupRequired=false; the unresolved step must be looked up first")
+	}
+	if !contains(decision.FailedConditions, etlbatchslice.ConditionUnresolvedSteps) {
+		t.Fatalf("failedConditions=%v does not name the unresolved steps", decision.FailedConditions)
+	}
+}
+
+// A granted resume over a real journal names the conditions the decision did
+// not compare: the journal's revision columns carry the plan and source
+// revisions, not the input digest or the output generation, so the decision
+// grants the resume on what it compared and reports the rest.
+func TestTheBridgeNamesTheConditionsItDidNotCompare(t *testing.T) {
+	journal := runlog.File{Path: filepath.Join(t.TempDir(), "run.jsonl")}
+	const runKey = "etl.first-slice\x1fkey"
+	if err := journal.Append(runlog.Record{
+		RunKey: runKey, PlanID: "etl.first-slice",
+		Attempt: 1, FenceEpoch: 1, Status: runlog.Running,
+		PlanRevision:   "plan-v1",
+		SourceRevision: "source-A",
+	}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	decision, err := etlbatchslice.DecideResumeFromJournal(journal, runKey, aRequest("plan-v1", "source-A"))
+	if err != nil {
+		t.Fatalf("decide: %v", err)
+	}
+	if decision.Action != runlog.Resume {
+		t.Fatalf("action=%s, want resume; reason=%s", decision.Action, decision.Reason)
+	}
+	if !contains(decision.NotCompared, etlbatchslice.ConditionInputDigest) ||
+		!contains(decision.NotCompared, etlbatchslice.ConditionOutputVersion) {
+		t.Fatalf("notCompared=%v does not name the unstored conditions", decision.NotCompared)
+	}
+	// The not-compared conditions are not failures: the refusal list must stay
+	// free of them.
+	for _, condition := range decision.NotCompared {
+		if contains(decision.FailedConditions, condition) {
+			t.Fatalf("the not-compared condition %q was also reported as a failure", condition)
+		}
+	}
+}

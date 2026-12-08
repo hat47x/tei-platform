@@ -31,6 +31,7 @@ import (
 	"sort"
 
 	"tei/internal/codegen/cemit"
+	"tei/internal/codegen/inputrecord"
 	"tei/internal/codegen/record"
 	"tei/internal/codegen/workspaceinput"
 	"tei/internal/workspace"
@@ -38,16 +39,20 @@ import (
 )
 
 // ReceiptSchema names the receipt this command writes.
-const ReceiptSchema = "tei.reference.rule-c-generation/v0"
+const (
+	ReceiptSchema           = "tei.reference.rule-c-generation/v0"
+	receiptWithOriginSchema = "tei.reference.rule-c-generation/v1"
+)
 
 // Receipt is the observation of one cemit generation.
 type Receipt struct {
 	Schema string `json:"schema"`
 	// Outcome is "generated" when cemit emitted files and "refused" when it
 	// returned diagnostics instead.
-	Outcome     string       `json:"outcome"`
-	InputDigest string       `json:"inputDigest"`
-	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
+	Outcome         string                            `json:"outcome"`
+	InputDigest     string                            `json:"inputDigest"`
+	WorkspaceOrigin *inputrecord.WorkspaceObservation `json:"workspaceOrigin,omitempty"`
+	Diagnostics     []Diagnostic                      `json:"diagnostics,omitempty"`
 	// Files maps each emitted path to the SHA-256 of its content.
 	Files map[string]string `json:"files,omitempty"`
 	// Trace ties each generated symbol to the Rule it came from.
@@ -77,6 +82,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	inputPath := fs.String("input", "", "cemit.Input JSON document")
 	workspaceDir := fs.String("workspace", "", "Workspace directory to lower")
+	observeOrigin := fs.Bool("workspace-origin", false, "record the source pins of the Workspace snapshot (requires -workspace)")
 	outDir := fs.String("out", "", "directory the emitted files are written into (required)")
 	artifactOut := fs.String("artifact-out", "", "receipt path (required)")
 	if err := fs.Parse(args); err != nil {
@@ -86,12 +92,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "exactly one of -input and -workspace, plus -out and -artifact-out, is required")
 		return 2
 	}
-	input, raw, err := readGenerationInput(*inputPath, *workspaceDir)
+	if *observeOrigin && *workspaceDir == "" {
+		fmt.Fprintln(stderr, "-workspace-origin requires -workspace")
+		return 2
+	}
+	input, err := readGenerationInput(*inputPath, *workspaceDir, *observeOrigin)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	receipt, files := generate(input, raw)
+	receipt, files := generate(input.value, input.raw)
+	if input.origin != nil {
+		receipt.Schema = receiptWithOriginSchema
+		receipt.WorkspaceOrigin = input.origin
+	}
 	// The files are written before the receipt, so a receipt on disk says the
 	// files it names are there too.
 	if receipt.Outcome == "generated" {
@@ -133,7 +147,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		SchemaVersion  string `json:"schemaVersion"`
 		ArtifactDigest string `json:"artifactDigest"`
 		Outcome        string `json:"outcome"`
-	}{ReceiptSchema, "sha256:" + hex.EncodeToString(sum[:]), receipt.Outcome})
+	}{receipt.Schema, "sha256:" + hex.EncodeToString(sum[:]), receipt.Outcome})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -142,30 +156,51 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func readGenerationInput(inputPath, workspaceDir string) (cemit.Input, []byte, error) {
+type generationInput struct {
+	value  cemit.Input
+	raw    []byte
+	origin *inputrecord.WorkspaceObservation
+}
+
+func readGenerationInput(inputPath, workspaceDir string, observeOrigin bool) (generationInput, error) {
 	if workspaceDir != "" {
 		loaded, err := workspace.Load(workspaceDir)
 		if err != nil {
-			return cemit.Input{}, nil, fmt.Errorf("load Workspace: %w", err)
+			return generationInput{}, fmt.Errorf("load Workspace: %w", err)
 		}
-		input, err := workspaceinput.PrepareC(loaded, "", 0)
+		value, err := workspaceinput.PrepareC(loaded, "", 0)
 		if err != nil {
-			return cemit.Input{}, nil, fmt.Errorf("prepare Workspace rules: %w", err)
+			return generationInput{}, fmt.Errorf("prepare Workspace rules: %w", err)
 		}
-		raw, err := json.Marshal(input)
-		return input, raw, err
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return generationInput{}, err
+		}
+		input := generationInput{value: value, raw: raw}
+		if observeOrigin {
+			ids := make([]string, 0, len(value.Rules))
+			for _, rule := range value.Rules {
+				ids = append(ids, string(rule.Validation.ID))
+			}
+			origin, err := inputrecord.ObserveRules(loaded, workspaceDir, ids)
+			if err != nil {
+				return generationInput{}, fmt.Errorf("observe Workspace origin: %w", err)
+			}
+			input.origin = &origin
+		}
+		return input, nil
 	}
 	raw, err := os.ReadFile(inputPath)
 	if err != nil {
-		return cemit.Input{}, nil, err
+		return generationInput{}, err
 	}
-	var input cemit.Input
+	var value cemit.Input
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
-		return cemit.Input{}, nil, fmt.Errorf("read the generation input: %w", err)
+	if err := decoder.Decode(&value); err != nil {
+		return generationInput{}, fmt.Errorf("read the generation input: %w", err)
 	}
-	return input, raw, nil
+	return generationInput{value: value, raw: raw}, nil
 }
 
 func generate(input cemit.Input, raw []byte) (Receipt, []record.FileContent) {

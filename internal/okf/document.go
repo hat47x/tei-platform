@@ -12,6 +12,9 @@ type bodyLink struct {
 	Target string `json:"target"`
 	// Line is the 1-based line inside the document.
 	Line int `json:"line"`
+	// ref is the Reader's resolution against the whole bundle file set, set once
+	// every file is known; the projection reuses it instead of resolving again.
+	ref ResolvedRef
 }
 
 // bodyFootnote is one Markdown footnote reference and its matching definition.
@@ -68,27 +71,38 @@ func scanBody(body string, firstLine int) bodyScan {
 	footnoteLine := map[string]int{}
 
 	lines := splitLines(body)
-	inFence := false
-	fenceIndent := ""
+	var fence markdownFence
+	// Links are read per paragraph (lines up to a blank line, a fence or a
+	// heading), because a code span can cross a line break inside a paragraph.
+	var paragraph []string
+	paragraphStart := 0
+	flush := func() {
+		if len(paragraph) == 0 {
+			return
+		}
+		masked := strings.Split(maskCodeSpans(strings.Join(paragraph, "\n")), "\n")
+		for k, line := range paragraph {
+			scan.Links = append(scan.Links, linksIn(line, maskEscapedBrackets(masked[k]), paragraphStart+k)...)
+		}
+		paragraph = nil
+	}
 	for i, raw := range lines {
 		lineNumber := firstLine + i
 		line := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			if !inFence {
-				inFence = true
-				fenceIndent = trimmed[:3]
-				info := strings.TrimSpace(strings.TrimLeft(trimmed, "`~"))
+		if skip, opened, info := fence.consume(line); skip {
+			flush()
+			if opened {
 				scan.FencedLanguages = append(scan.FencedLanguages, info)
-			} else if strings.HasPrefix(trimmed, fenceIndent) {
-				inFence = false
 			}
 			continue
 		}
-		if inFence {
+		if trimmed == "" {
+			flush()
 			continue
 		}
 		if strings.HasPrefix(trimmed, "#") {
+			flush() // a heading is a block of its own
 			level := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
 			if level == 1 {
 				heading := strings.TrimSpace(trimmed[level:])
@@ -101,8 +115,12 @@ func scanBody(body string, firstLine int) bodyScan {
 				}
 			}
 		}
-		for _, link := range linksInLine(line, lineNumber) {
-			scan.Links = append(scan.Links, link)
+		if len(paragraph) == 0 {
+			paragraphStart = lineNumber
+		}
+		paragraph = append(paragraph, line)
+		if strings.HasPrefix(trimmed, "#") {
+			flush()
 		}
 		for _, label := range footnoteReferencesInLine(line) {
 			footnoteUses[label]++
@@ -114,6 +132,8 @@ func scanBody(body string, firstLine int) bodyScan {
 			footnoteDefined[label] = true
 		}
 	}
+
+	flush()
 
 	labels := make([]string, 0, len(footnoteUses)+len(footnoteDefined))
 	seen := map[string]bool{}
@@ -142,34 +162,94 @@ func scanBody(body string, firstLine int) bodyScan {
 // are unwrapped; a title in quotes is stripped, and both are recorded as
 // normalization the reader performed rather than as a rewrite of the source.
 func linksInLine(line string, lineNumber int) []bodyLink {
+	return linksIn(line, maskEscapedBrackets(line), lineNumber)
+}
+
+// linksIn finds links using masked (same length as line, with code spans and
+// escaped brackets blanked) to decide where a link is, and line for its text.
+// A "](" with no unescaped "[" before it is not a link.
+func linksIn(line, masked string, lineNumber int) []bodyLink {
 	var out []bodyLink
-	for offset := 0; offset < len(line); {
-		open := strings.Index(line[offset:], "]( ")
-		if open < 0 {
-			open = strings.Index(line[offset:], markdownLinkOpen)
-		}
+	for offset := 0; offset < len(masked); {
+		open := strings.Index(masked[offset:], markdownLinkOpen)
 		if open < 0 {
 			break
 		}
 		openAt := offset + open
-		labelStart := strings.LastIndex(line[:openAt], "[")
-		closeAt := strings.Index(line[openAt+2:], markdownLinkClose)
+		closeAt := strings.Index(masked[openAt+2:], markdownLinkClose)
 		if closeAt < 0 {
 			break
 		}
-		target := line[openAt+2 : openAt+2+closeAt]
-		var text string
-		if labelStart >= 0 {
-			text = line[labelStart+1 : openAt]
+		next := openAt + 2 + closeAt + 1
+		labelStart := strings.LastIndex(masked[offset:openAt], "[")
+		if labelStart < 0 {
+			offset = next
+			continue
 		}
+		labelStart += offset
 		out = append(out, bodyLink{
-			Text:   unescapeMarkdownText(text),
-			Target: normalizeLinkTarget(target),
+			Text:   unescapeMarkdownText(line[labelStart+1 : openAt]),
+			Target: normalizeLinkTarget(line[openAt+2 : openAt+2+closeAt]),
 			Line:   lineNumber,
 		})
-		offset = openAt + 2 + closeAt + 1
+		offset = next
 	}
 	return out
+}
+
+// maskCodeSpans blanks every CommonMark code span in a paragraph, keeping line
+// breaks so line numbers survive: a run of N backticks opens a span that the next
+// run of exactly N backticks closes; a run with no closer is literal text. A
+// backtick after a backslash is literal.
+// shortcut: this is the code-span rule only, not a CommonMark parser (no HTML
+// blocks, link reference definitions or autolinks); move to a real parser if a
+// bundle needs those.
+func maskCodeSpans(text string) string {
+	b := []byte(text)
+	run := func(at int) int {
+		n := 0
+		for at+n < len(b) && b[at+n] == '`' {
+			n++
+		}
+		return n
+	}
+	for i := 0; i < len(b); {
+		if b[i] != '`' || (i > 0 && b[i-1] == '\\') {
+			i++
+			continue
+		}
+		n := run(i)
+		closeAt := -1
+		for k := i + n; k < len(b); {
+			if b[k] != '`' {
+				k++
+				continue
+			}
+			m := run(k)
+			if m == n {
+				closeAt = k
+				break
+			}
+			k += m
+		}
+		if closeAt < 0 {
+			i += n
+			continue
+		}
+		for k := i; k < closeAt+n; k++ {
+			if b[k] != '\n' {
+				b[k] = ' '
+			}
+		}
+		i = closeAt + n
+	}
+	return string(b)
+}
+
+// maskEscapedBrackets blanks `\[` and `\]`, which CommonMark reads as literal
+// brackets, so they cannot open or close a link label.
+func maskEscapedBrackets(s string) string {
+	return strings.NewReplacer(`\[`, "  ", `\]`, "  ").Replace(s)
 }
 
 // normalizeLinkTarget strips an optional title and angle brackets. It does not

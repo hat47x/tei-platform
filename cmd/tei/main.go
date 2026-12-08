@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
 	"strconv"
@@ -309,12 +311,15 @@ func main() {
 	pluginDiagnostic := fs.Bool("diagnostic-candidates", false, "show unvalidated plugin candidates; never authorizes execution")
 	subjectKind := fs.String("subject-kind", "", "Source Index subject kind")
 	subjectID := fs.String("subject-id", "", "Source Index subject ID")
+	renameTo := fs.String("new-name", "", "rename-plan: the new spelling")
+	renameApply := fs.Bool("apply", false, "rename-plan: write the rename to the Source (default: answer the plan only)")
 	okfRoot := fs.String("root", "", "okf-bundle: OKF bundle directory to read (read-only, no network, no execution)")
 	okfConcept := fs.String("concept", "", "okf-bundle: exact concept ID for the single-concept projection")
 	okfExpectedRevision := fs.String("expected-bundle-revision", "", "okf-bundle: expected bundle revision; the command fails on mismatch")
 	okfMaxFileBytes := fs.Int64("max-file-bytes", 0, "okf-bundle: per-file byte limit; 0 uses the reader default")
 	okfMaxBundleBytes := fs.Int64("max-bundle-bytes", 0, "okf-bundle: total byte limit; 0 uses the reader default")
 	okfMaxConcepts := fs.Int64("max-concepts", 0, "okf-bundle: concept count limit; 0 uses the reader default")
+	okfProject := fs.Bool("project", false, "okf-bundle: also emit read-only TEI structure candidates and a loss manifest; proposals only, never an acceptance")
 	traceScope := fs.String("scope", "", "scope for typed modelref trace projection")
 	// The CLI flag default, `tei commands` and the MCP adapter read these two
 	// values from modelref instead of each keeping a copy (#3605).
@@ -359,7 +364,7 @@ func main() {
 	// required for a projection because a view without a figure is not a view;
 	// the layout and its canvas are optional so a caller that only wants "what
 	// would this figure show" does not have to invent coordinates.
-	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence")
+	graphFigure := fs.String("figure", "", "graph: one of network, hierarchy, matrix, table, sequence, flow, state")
 	graphLayout := fs.String("layout", "", "graph: optional grid, layered, radial or sequence layout")
 	graphWidth := fs.Float64("width", 0, "graph: canvas width; required with -layout")
 	graphHeight := fs.Float64("height", 0, "graph: canvas height; required with -layout")
@@ -432,6 +437,10 @@ func main() {
 	// redirects it decides the encoding: on Windows, PowerShell's ">" writes
 	// UTF-16LE and migration-apply cannot read the plan back. The flag lets
 	// the producer control the bytes it hands to the consumer.
+	// plan-migration can also emit the declaration form: the `.tei` text a
+	// person places in the Workspace, so the plan becomes a Source declaration
+	// rather than a JSON file beside the tree.
+	planMigrationSourceFlag := fs.Bool("plan-source", false, "plan-migration: emit the .tei migration declaration instead of JSON")
 	planMigrationOutPath := fs.String("plan-out", "", "plan-migration: write the Definition here instead of stdout")
 	// The storage correspondence is answered for one standard type or, with a
 	// Workspace, for every attribute it declares; the two are not combined.
@@ -454,6 +463,7 @@ func main() {
 	runPlanExecute := fs.Bool("execute", false, "run-plan: with -run-log and -application, run the plan through the command boundary after the preflight says it is runnable")
 	runPlanStoreDSN := fs.String("store-dsn", "", "run-plan: with -execute, PostgreSQL DSN the declared effects are applied to (reads and writes business data, so it is opt-in)")
 	runPlanStoreConfirm := fs.String("store-confirm", "", "run-plan: with -store-dsn, the name of the database the DSN points at; both must be given and must agree")
+	runPlanGrantEnv := fs.String("grant-env", "", "run-plan: with -execute, the environment whose declared permission grants authorize the run; without it the run keeps the reference authorizer")
 	periodAdvance := fs.String("advance", "", "periods: move this period one step toward closed and record it")
 	periodCloseCapability := fs.String("close-capability", "", "periods: the capability that already ran, satisfying close-requires when closing and correction when reopening")
 	dbCheckDSNFlag := fs.String("dsn", "", "dbcheck: PostgreSQL DSN (defaults to TEI_TEST_POSTGRES_DSN)")
@@ -481,6 +491,10 @@ func main() {
 	environmentID := fs.String("environment", "", "environment canonical ID")
 	solutionID := fs.String("solution", "", "solution release canonical ID")
 	historyPath := fs.String("history", "", "normalized migration history JSON")
+	// The record TEI writes when it applies a declared migration lives in the
+	// database it describes, so a caller can reconcile against what actually
+	// ran instead of a file a person had to produce.
+	historyDSN := fs.String("history-dsn", "", "database-reconcile: read the applied-migration record from this PostgreSQL instead of -history")
 	deploymentPath := fs.String("deployment", "", "observed deployment state JSON")
 	runPath := fs.String("run", "", "durable deployment run JSON")
 	runPlanLogPath := fs.String("run-log", "", "run-plan: read the last run record for this run key from this JSON Lines file (read only; never appended)")
@@ -925,7 +939,7 @@ func main() {
 	}
 	if command == "okf-bundle" {
 		code, err := okfBundleJSON(os.Stdout, *okfRoot, *okfConcept, *okfExpectedRevision,
-			*workspacePath, *worldPath, *okfMaxFileBytes, *okfMaxBundleBytes, *okfMaxConcepts, fs.NArg())
+			*workspacePath, *worldPath, *okfMaxFileBytes, *okfMaxBundleBytes, *okfMaxConcepts, *okfProject, fs.NArg())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -1019,6 +1033,22 @@ func main() {
 			os.Exit(2)
 		}
 		writeJSON(w)
+		return
+	}
+	if command == "rename-plan" {
+		code, err := runRenamePlanCommand(renamePlanInputs{
+			Workspace:   *workspacePath,
+			SubjectKind: *subjectKind,
+			SubjectID:   *subjectID,
+			To:          *renameTo,
+			Apply:       *renameApply,
+		}, os.Stdout)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
 		return
 	}
 	if command == "knowledge-context" {
@@ -1117,6 +1147,7 @@ func main() {
 			OperationInputs: runPlanOperationPairs,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
+			GrantEnv:        *runPlanGrantEnv,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
@@ -1453,6 +1484,7 @@ func main() {
 			OperationInputs: runPlanOperationPairs,
 			StoreDSN:        *runPlanStoreDSN,
 			StoreConfirm:    *runPlanStoreConfirm,
+			GrantEnv:        *runPlanGrantEnv,
 			Application:     *applicationID,
 		}, os.Stdout)
 		if err != nil {
@@ -1592,6 +1624,26 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
+		if *planMigrationSourceFlag {
+			// A declaration a person can place in the tree. It carries the
+			// plan's statements and the recovery strategy, so the judgment the
+			// plan made is written where the Workspace reads declarations
+			// instead of only beside the tree as JSON.
+			declaration, err := migration.RenderSource(m)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			if *planMigrationOutPath == "" {
+				fmt.Fprint(os.Stdout, declaration)
+				return
+			}
+			if err := os.WriteFile(*planMigrationOutPath, []byte(declaration), 0o644); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			return
+		}
 		if *planMigrationOutPath == "" {
 			writeJSON(m)
 			return
@@ -1628,8 +1680,13 @@ func main() {
 		fmt.Println(fp)
 	case "database-reconcile":
 		validateOrExit(w)
-		if *databaseID == "" || *providerName == "" || *actualPath == "" || *historyPath == "" {
-			fmt.Fprintln(os.Stderr, "-database, -provider, -actual and -history are required")
+		if *databaseID == "" || *providerName == "" || *actualPath == "" ||
+			(*historyPath == "" && *historyDSN == "") {
+			fmt.Fprintln(os.Stderr, "-database, -provider, -actual and one of -history or -history-dsn are required")
+			os.Exit(2)
+		}
+		if *historyPath != "" && *historyDSN != "" {
+			fmt.Fprintln(os.Stderr, "-history and -history-dsn are exclusive: they are two sources of the same record")
 			os.Exit(2)
 		}
 		dbid := canonicalOrExit("database", *databaseID)
@@ -1655,7 +1712,23 @@ func main() {
 			os.Exit(2)
 		}
 		var h migration.HistorySnapshot
-		if err := decodeJSONFile(*historyPath, &h); err != nil {
+		if *historyDSN != "" {
+			conn, err := sql.Open("pgx", *historyDSN)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			defer conn.Close()
+			if err := conn.PingContext(context.Background()); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			h, err = migration.ReadHistoryFromDatabase(context.Background(), conn, dbid)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+		} else if err := decodeJSONFile(*historyPath, &h); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}

@@ -3,6 +3,51 @@
 > 状態: Proposed / Owner未受理 / 新規Go・Web・Desktop・SHO E2E NOT RUN。正式Canonical/API/Renderer採用やG0〜G4資格を宣言しない。
 > 所有: TEI #1124（統合モデル編集）, #1126（Data）, #1125（Business）, #1031（Legacy cross-view）, #2497（Projection/逆写像）。製品横断の順序は #1119。SHO側は sho-composer #5/#6/#19。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 狙いと採否判断](#1-狙いと採否判断)
+- [2. 標準構造、Diagram Profile、図面インスタンス](#2-標準構造diagram-profile図面インスタンス)
+- [3. データ図の表現力を汎用Graphへ落とし込む](#3-データ図の表現力を汎用graphへ落とし込む)
+- [4. クロスリファレンスは根拠付きRelation集計](#4-クロスリファレンスは根拠付きrelation集計)
+- [5. 編集を四分類する](#5-編集を四分類する)
+- [6. SHOテキスト図とTEI参照図](#6-shoテキスト図とtei参照図)
+- [7. 実証用Reference（元モデルとは独立したExpected）](#7-実証用reference元モデルとは独立したexpected)
+- [8. 開発順・責務・停止線](#8-開発順責務停止線)
+- [9. 2026-11-07 横断成熟化：三つのトポロジーを跨ぐ選択・編集資格](#9-2026-11-07-横断成熟化三つのトポロジーを跨ぐ選択編集資格)
+- [10. Pluginとしての図解・CRUD基盤と互換性BOM](#10-pluginとしての図解crud基盤と互換性bom)
+- [11. 再生成・鮮度・描画規模・読みやすさ](#11-再生成鮮度描画規模読みやすさ)
+- [12. 新しい実行可能Referenceへの橋渡し（保存済みだが実行なし）](#12-新しい実行可能referenceへの橋渡し保存済みだが実行なし)
+- [13. Source AdmissionとCLI実装Fit/Gap（11/07実Sourceに基づくP-1停止線）](#13-source-admissionとcli実装fitgap1107実sourceに基づくp-1停止線)
+- [14. 最小のFixture監査を実Go Testへ追加](#14-最小のfixture監査を実go-testへ追加)
+- [15. 次の最小実装への判定（図面Tooling側で独立に所有しないもの）](#15-次の最小実装への判定図面tooling側で独立に所有しないもの)
+- [16. 複数キャンバスと意味要素の多重配置（SUIのCard/Islandとの横断成熟差分）](#16-複数キャンバスと意味要素の多重配置suiのcardislandとの横断成熟差分)
+- [17. 最新実装・CIを反映した実証優先順位（11/07）](#17-最新実装ciを反映した実証優先順位1107)
+- [18. 不完全なFunction CRUD宣言で「既知」を消さない（11/07 実コード修正）](#18-不完全なfunction-crud宣言で既知を消さない1107-実コード修正)
+- [19. 現mainへ追随したSource入場の最小縦断（2026-11-08）](#19-現mainへ追随したsource入場の最小縦断2026-11-08)
+- [20. 実modelrefのGraph受入とEdge Identity欠落の独立実証（11/08）](#20-実modelrefのgraph受入とedge-identity欠落の独立実証1108)
+- [21. 外部逆解析・Provider Source変化・同一Consumer受入（11/08）](#21-外部逆解析provider-source変化同一consumer受入1108)
+- [22. 実Workspaceの限定M1入場とADR-0048の共通API契約（2026-11-08）](#22-実workspaceの限定m1入場とadr-0048の共通api契約2026-11-08)
+- [23. 標準Model MapとGraphライフサイクルの図解統合（2026-11-08 横断成果）](#23-標準model-mapとgraphライフサイクルの図解統合2026-11-08-横断成果)
+- [24. Reader三入口同一性とRQ-036/037・実Providerの接合（2026-11-08 後半の横断反映）](#24-reader三入口同一性とrq-036037実providerの接合2026-11-08-後半の横断反映)
+- [25. 実RelationのParentとTargetを同じCanonical Worldへ結ぶ（11/08後半の成熟差分）](#25-実relationのparentとtargetを同じcanonical-worldへ結ぶ1108後半の成熟差分)
+- [26. F→M→S→P→C→E の同一Attempt検収とSHO文書編集境界（2026-11-09横断差分）](#26-fmspce-の同一attempt検収とsho文書編集境界2026-11-09横断差分)
+- [27. Source-indexed Relationの三点閉包をM1bに昇格させる条件（2026-11-09）](#27-source-indexed-relationの三点閉包をm1bに昇格させる条件2026-11-09)
+- [28. Source Locatorの実Byte資格と意味・編集資格の分離（2026-11-09）](#28-source-locatorの実byte資格と意味編集資格の分離2026-11-09)
+- [29. Source IndexのByte妥当性とSemantic Bindingの認証を区別（2026-11-09）](#29-source-indexのbyte妥当性とsemantic-bindingの認証を区別2026-11-09)
+- [30. 型付きModel Map M0の実Workspace対照と三視点・実行証拠の切断面（2026-11-09）](#30-型付きmodel-map-m0の実workspace対照と三視点実行証拠の切断面2026-11-09)
+- [31. M0実装Ownerの現行PRと合格条件（2026-11-09）](#31-m0実装ownerの現行prと合格条件2026-11-09)
+- [32. Source-only RevisionとH0/H1/H2の次段検収（2026-11-09横断更新）](#32-source-only-revisionとh0h1h2の次段検収2026-11-09横断更新)
+- [33. 選択した実RelationのModel Map／model locate同一性とHarnessへの限定Context（2026-11-10）](#33-選択した実relationのmodel-mapmodel-locate同一性とharnessへの限定context2026-11-10)
+- [34. TEA三要素×三層を「問い相対の証拠」として投影する（2026-11-12、採用前）](#34-tea三要素三層を問い相対の証拠として投影する2026-11-12採用前)
+- [35. TEA最初の実Source縦断を既存Consumerで成立させる（2026-11-12、採用前）](#35-tea最初の実source縦断を既存consumerで成立させる2026-11-12採用前)
+- [36. 実X-TEA三視点PluginとTEI-native三視点を別資格で合流する（2026-11-13、設計追補）](#36-実x-tea三視点pluginとtei-native三視点を別資格で合流する2026-11-13設計追補)
+- [37. 三要素CRUDをサブシステムの更新責任へ昇格させる条件（2026-11-13、採用前）](#37-三要素crudをサブシステムの更新責任へ昇格させる条件2026-11-13採用前)
+- [38. 三視点の局所completeと「図中になければ無い」の成立範囲（2026-11-13、設計追補）](#38-三視点の局所completeと図中になければ無いの成立範囲2026-11-13設計追補)
+- [39. 異種Producerの三要素Evidenceを結ぶ際の禁止推移（2026-11-13、採用前・他領域横断）](#39-異種producerの三要素evidenceを結ぶ際の禁止推移2026-11-13採用前他領域横断)
+- [40. 原典準拠のMethod検収と、構造不変でも変わる検証資格（2026-11-14、採用前）](#40-原典準拠のmethod検収と構造不変でも変わる検証資格2026-11-14採用前)
+
 ## 1. 狙いと採否判断
 
 X-TEA Modelerが担う Data / Function / Business の各図面表示・編集と、CRUDなどのクロスリファレンスはTEI Modelerの根幹機能であり、Sourceをinspectできるだけで代替しない。SHOでは、通常Markdownから記述量の少ない図解を作成し、またTEIの同一図面を文書に参照・注釈できることを目指す。

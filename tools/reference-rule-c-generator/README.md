@@ -29,6 +29,12 @@ reference-rule-c-generator -workspace WORKSPACE_DIR -out OUTPUT_DIR -artifact-ou
 | `scale` | 十進のスケール（0は既定） |
 | `diagnostics` | 拒否されたときの理由（コード・規則ID・修正者） |
 
+### Workspace原文の記録（試作）
+
+`-workspace -workspace-origin` を指定すると、通常の生成結果に `workspaceOrigin` を加え、`tei.reference.rule-c-generation/v1` の記録を出す。Workspaceのマニフェスト、管理Sourceの版、処理した規則の定義位置・原文ファイルの指紋は、生成に使った一回のLoadから採る。記録の指紋は標準出力の `artifactDigest` が示す。 `sourceArtifacts` は管理Sourceの版を構成する相対パスとファイル指紋の一覧で、規則と別ファイルの型宣言も照合できる。
+
+既定の記録はv0のままである。`-input` からWorkspaceの来歴を推定しない。importした提供元のバイトを同じLoadから取得できない場合は、出所を記録するモードを拒否する。この記録が示すのはWorkspace原文の観測で、使用した生成器の版や、再生成に必要な依存全体の保管は [#5774](https://github.com/hat47x/tei-platform/issues/5774) の検収に残る。
+
 ## エンドツーエンドの形
 
 生成入力から動くプログラムまで、利用者が歩む経路は次の通りです。
@@ -50,4 +56,4 @@ cemitが生成できない規則は、理由と修正者とともに `diagnostic
 
 ## 未実施
 
-- `tei` CLI からの入口（`-target c` のような形）は、Go経路のBuild IntentとManifestへどう結ぶかを決めてから。
+- 製品CLIの試作では `tei target -target c -source-inventory` を指定すると、既存の入力記録とともに `source-inventory.json` を発行する。CLIが返す `manifestDigest`（`sha256:<hex>`）は、発行時の `codegen-manifest.json` の実バイトを指す。この指紋を発行先と別に控え、マニフェストのメンバー一覧で、この世代のファイルとその指紋を確かめる。入力記録と一覧の `sourceRevision` は同じLoadに基づく。通常発行でこのオプションを外すと、旧一覧は出力先に残り、`diff.removed` に現れる。現在の一覧を読む条件は、新しいマニフェストにそのファイルが載っていることである。原文バイトの保管、世代ごとの保持期間、製品側の採用は [#5774](https://github.com/hat47x/tei-platform/issues/5774) で検討する。
