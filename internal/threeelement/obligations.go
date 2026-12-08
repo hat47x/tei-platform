@@ -54,6 +54,10 @@ const (
 	// across rows. Stated once per declared constraint, apart from the key, because a
 	// source can require uniqueness on a column that is not the primary key.
 	ObligationUniqueConstraint = "declared-unique-constraint-is-unique"
+	// ObligationForeignKeyResolves: every value a row stores in the declared reference
+	// attributes exists in the target element's rows. Without it a dangling reference read
+	// as ordinary data.
+	ObligationForeignKeyResolves = "declared-foreign-key-resolves"
 )
 
 var obligationKindList = []string{
@@ -65,6 +69,7 @@ var obligationKindList = []string{
 	ObligationCRUDResolves,
 	ObligationCrossReferenceResolves,
 	ObligationUniqueConstraint,
+	ObligationForeignKeyResolves,
 }
 
 // ObligationKinds returns the closed set of obligation kinds.
@@ -210,6 +215,31 @@ func DiscoverObligations(model ThreeElementModel) ObligationReport {
 				Claim:  fmt.Sprintf("every row of %s has a value for key attribute %s", element.ID, key),
 				Source: "dataElements[].attributes[].nullable",
 				Detail: key,
+			})
+		}
+	}
+
+	// A declared reference into another element. The status depends on whether the target
+	// element is declared at all: a reference to nothing cannot be settled.
+	for _, element := range model.DataElements {
+		for _, reference := range element.ForeignKeys {
+			if len(reference.Attributes) == 0 || len(reference.TargetAttributes) == 0 {
+				// A reference naming no attribute states nothing to resolve.
+				continue
+			}
+			status := ObligationStated
+			if _, ok := data[reference.TargetDataID]; !ok {
+				status = ObligationBlocked
+			}
+			report.add(Obligation{
+				Kind:        ObligationForeignKeyResolves,
+				Status:      status,
+				SubjectKind: "data", SubjectID: element.ID,
+				Claim: fmt.Sprintf("every row of %s has a value in %v that exists in %s.%v",
+					element.ID, reference.Attributes, reference.TargetDataID,
+					reference.TargetAttributes),
+				Source: "dataElements[].foreignKeys[]",
+				Detail: joinAll(reference.Attributes),
 			})
 		}
 	}

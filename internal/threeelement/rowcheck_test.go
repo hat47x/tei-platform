@@ -1200,3 +1200,136 @@ func TestRowCheckIgnoresAUniqueConstraintWithNoAttributes(t *testing.T) {
 		}
 	}
 }
+
+// A declared reference can only be resolved against the target element's rows. When this
+// set carries no parent row, the finding must be not-evaluable rather than satisfied: an
+// absent parent set settles nothing, and calling it satisfied would claim the references
+// resolve without having looked.
+func TestRowCheckCannotJudgeAReferenceWithoutParentRows(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "order", Name: "Order", CompositeKey: []string{"order_id"},
+			Attributes: []DataAttribute{{ID: "order_id", Name: "Order ID", Type: "text", Key: true}},
+			ForeignKeys: []ForeignKeyConstraint{{
+				Attributes:       []string{"order_id"},
+				TargetDataID:     "customer",
+				TargetAttributes: []string{"customer_id"},
+			}}},
+		{ID: "customer", Name: "Customer", CompositeKey: []string{"customer_id"},
+			Attributes: []DataAttribute{{ID: "customer_id", Name: "Customer ID", Type: "text", Key: true}}},
+	}
+	// Rows for `order` only.
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "order_id", Value: "o-1"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	seen := false
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationForeignKeyResolves {
+			continue
+		}
+		seen = true
+		if finding.Verdict != RowVerdictNotEvaluable {
+			t.Fatalf("the reference is %q without parent rows, want not-evaluable", finding.Verdict)
+		}
+	}
+	if !seen {
+		t.Fatalf("no finding is stated for the declared reference")
+	}
+}
+
+// With parent rows present, a child value that has no parent is a violation, and the row
+// that carries it is named.
+func TestRowCheckFindsADanglingReference(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "order", Name: "Order", CompositeKey: []string{"order_id"},
+			Attributes: []DataAttribute{
+				{ID: "order_id", Name: "Order ID", Type: "text", Key: true},
+				{ID: "customer_id", Name: "Customer ID", Type: "text"},
+			},
+			ForeignKeys: []ForeignKeyConstraint{{
+				Attributes:       []string{"customer_id"},
+				TargetDataID:     "customer",
+				TargetAttributes: []string{"customer_id"},
+			}}},
+		{ID: "customer", Name: "Customer", CompositeKey: []string{"customer_id"},
+			Attributes: []DataAttribute{{ID: "customer_id", Name: "Customer ID", Type: "text", Key: true}}},
+	}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customer_id", Value: "c-1"}}},
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "order_id", Value: "o-1"},
+				{Attribute: "customer_id", Value: "c-1"}}},
+			// No customer c-9 exists.
+			{DataID: "order", Index: 1, Values: []GeneratedValue{
+				{Attribute: "order_id", Value: "o-2"},
+				{Attribute: "customer_id", Value: "c-9"}}},
+		},
+	}
+
+	report := CheckRows(model, dataset)
+	seen := false
+	for _, finding := range report.Findings {
+		if finding.Obligation != ObligationForeignKeyResolves {
+			continue
+		}
+		seen = true
+		if finding.Verdict != RowVerdictViolated {
+			t.Fatalf("the dangling reference is %q, want violated", finding.Verdict)
+		}
+		if len(finding.Rows) != 1 || finding.Rows[0] != 1 {
+			t.Fatalf("the violated rows are %v, want [1]", finding.Rows)
+		}
+		if finding.KeyValue == "" {
+			t.Fatalf("the violation does not name the unresolved value")
+		}
+	}
+	if !seen {
+		t.Fatalf("no finding is stated for the declared reference")
+	}
+}
+
+// A reference every row satisfies is satisfied, so the check is not always-on.
+func TestRowCheckSatisfiesAResolvedReference(t *testing.T) {
+	model := NewThreeElementModel("probe", "Probe")
+	model.DataElements = []DataElement{
+		{ID: "order", Name: "Order", CompositeKey: []string{"order_id"},
+			Attributes: []DataAttribute{
+				{ID: "order_id", Name: "Order ID", Type: "text", Key: true},
+				{ID: "customer_id", Name: "Customer ID", Type: "text"},
+			},
+			ForeignKeys: []ForeignKeyConstraint{{
+				Attributes:       []string{"customer_id"},
+				TargetDataID:     "customer",
+				TargetAttributes: []string{"customer_id"},
+			}}},
+		{ID: "customer", Name: "Customer", CompositeKey: []string{"customer_id"},
+			Attributes: []DataAttribute{{ID: "customer_id", Name: "Customer ID", Type: "text", Key: true}}},
+	}
+	dataset := GeneratedDataset{
+		SchemaVersion: "hand-written",
+		Rows: []GeneratedRow{
+			{DataID: "customer", Index: 0, Values: []GeneratedValue{
+				{Attribute: "customer_id", Value: "c-1"}}},
+			{DataID: "order", Index: 0, Values: []GeneratedValue{
+				{Attribute: "order_id", Value: "o-1"},
+				{Attribute: "customer_id", Value: "c-1"}}},
+		},
+	}
+	report := CheckRows(model, dataset)
+	for _, finding := range report.Findings {
+		if finding.Obligation == ObligationForeignKeyResolves &&
+			finding.Verdict != RowVerdictSatisfied {
+			t.Fatalf("a resolved reference is %q, want satisfied", finding.Verdict)
+		}
+	}
+}
