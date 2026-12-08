@@ -517,3 +517,82 @@ func TestCheckRowsDescribesAnUndeclaredDataRow(t *testing.T) {
 			envelope.Result.Described)
 	}
 }
+
+// A model that declares no table states nothing about where its rows live. With
+// -rows-dsn the command must refuse that model BEFORE opening a connection: connecting
+// would be pointless, and deriving a table name from the identity would invent a
+// declaration the model never made.
+//
+// The proof that no connection was attempted is that the DSN below cannot be reached. If
+// the refusal happened after connecting, the error would be the dial failure instead of
+// PERSISTENCE_UNMAPPED.
+func TestCheckRowsRefusesAnUnmappedModelWithoutConnecting(t *testing.T) {
+	unreachable := "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"
+	// order-system declares no table on any Data element.
+	envelope, code := runCheckRows(t,
+		"-model", "../../testdata/three-element/order-system/model.json",
+		"-rows-dsn", unreachable)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.OK {
+		t.Fatalf("an unmapped model was accepted")
+	}
+	if envelope.Error == nil || envelope.Error.Code != "PERSISTENCE_UNMAPPED" {
+		t.Fatalf("error = %+v, want PERSISTENCE_UNMAPPED", envelope.Error)
+	}
+	// The message must not be a connection failure: that would mean the read was attempted.
+	if strings.Contains(envelope.Error.Message, "connect") {
+		t.Fatalf("the refusal mentions a connection, so the read was attempted: %q",
+			envelope.Error.Message)
+	}
+}
+
+// A model that DOES declare a table is not refused up front: the read is attempted, and
+// with an unreachable DSN it fails as a read failure rather than as an unmapped model.
+func TestCheckRowsAttemptsTheReadForAMappedModel(t *testing.T) {
+	dir := t.TempDir()
+	modelPath := dir + "/model.json"
+	mapped := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "probe",
+  "name": "Probe",
+  "dataElements": [
+    {"id": "order", "name": "Order", "table": "shop_order", "compositeKey": ["orderId"],
+     "attributes": [{"id": "orderId", "name": "Order ID", "type": "text", "key": true}]}
+  ]
+}`
+	if err := os.WriteFile(modelPath, []byte(mapped), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	unreachable := "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"
+	envelope, code := runCheckRows(t, "-model", modelPath, "-rows-dsn", unreachable)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "ROWS_LOAD_FAILED" {
+		t.Fatalf("error = %+v, want ROWS_LOAD_FAILED (the read was attempted)", envelope.Error)
+	}
+}
+
+// The row sources are mutually exclusive: a caller who passes two does not know which was
+// judged, so both is refused rather than one silently preferred.
+func TestCheckRowsRefusesTwoRowSources(t *testing.T) {
+	model := "../../testdata/three-element/order-system/model.json"
+	rowsPath := t.TempDir() + "/rows.json"
+	if err := os.WriteFile(rowsPath, []byte(`{"customer": [{"customerId": "c-1"}]}`), 0o600); err != nil {
+		t.Fatalf("write rows: %v", err)
+	}
+	envelope, code := runCheckRows(t,
+		"-model", model, "-rows-file", rowsPath, "-rows-dsn", "postgres://nobody@127.0.0.1:1/none")
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("error = %+v, want INVALID_ARGUMENT", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "not more") {
+		t.Fatalf("the message does not say only one source is accepted: %q", envelope.Error.Message)
+	}
+}
