@@ -87,9 +87,11 @@ Canonical / candidate Graph（modelref.Graph, schema tei.modelref.v0）
 
 ### 4.2 配置
 
-`graphview.Lay(LayoutRequest) (Placement, error)`。レイアウトは `grid`、`layered`、`radial`、`sequence`、`geo` の閉じた集合。bounds は有限で、**3桁の丸めが表現できる上限（2^53/1000）を超える canvas は拒否する**——それ以上の大きさでは丸め誤差が 0.0005 を超え、描画点の契約を守れないためである。
+`graphview.Lay(LayoutRequest) (Placement, error)`。レイアウトは `grid`、`layered`、`radial`、`sequence`、`geo` の閉じた集合。bounds は有限で、**描画座標の契約が binary64 で成立する上限（2^42）を超える canvas は拒否する**——2^42 以上では座標自身の ulp が 0.0009765625 と 3桁契約の 0.0005 を超え、round(v*1000)/1000 の積と除算の丸めを足しても誤差の上限は導けないためである（どの layout も守れないので共通の拒否である）。
 
-**レイアウトは投影を変更しない。** `Placement.Projection` は受け取った投影の複製であり、テストは全レイアウトでこれが等しいことを固定する。レイアウトが返すのは点（`Point{ID, X, Y}`）だけである。配置できなかったノードがあれば `UnplacedNodes` と `Losses` に出す。要求した最小間隔を満たせない場合は点を黙って動かさず `node-limit` として報告する。座標は小数第 3 位で丸め、丸めが canvas 境界を跨ぐ端点は内側へ収める（補正は丸め幅と同じ 0.0005 以内）。同じ入力が同じ点を返す。
+**レイアウトは投影を変更しない。** `Placement.Projection` は受け取った投影の複製であり、テストは全レイアウトでこれが等しいことを固定する。レイアウトが返すのは点（`Point{ID, X, Y}`）だけである。配置できなかったノードがあれば `UnplacedNodes` と `Losses` に出す。要求した最小間隔を満たせない場合は点を黙って動かさず `node-limit` として報告する。座標は小数第 3 位で丸め、同じ入力が同じ点を返す。
+
+**`geo` 配置は描画点を canvas の外枠 `[0, Width] × [0, Height]` 内に収める**——丸めが境界を跨ぐ端点は内側へ収め、補正幅は丸め幅と同じ 0.0005 以内である。padding の内域との差は canvas の ulp 未満に収まる大きさでは区別できず、その大きさの canvas は上記の上限で拒否済みである。**grid／sequence など他の layout は、分数の幅で丸めが端を canvas 幅のわずかに外へ出し得る**（既存の挙動であり、canvas 外枠の補正を約束するのは geo だけである）。
 
 **`geo` 配置は宣言された座標を描く。** CRS と軸順（`lon-lat`／`lat-lon`）の宣言が必須で、無宣言・空白のみ・非有限な座標は配置前に拒否する。適用する変換は宣言最小値を原点とする相対への一様相似（等比・無回転・無軸交換）に限り、`GeoFit`（scale・origin・offset、未丸めの適用精度）として記録する。逆写像 `declared = origin + (pixel - offset) / scale` は、描画点が3桁に丸められるため軸ごとに約 `0.0005/scale` の量子化誤差を持つ。表現できない変換（微小 span で scale が溢れる場合）は拒否する。
 

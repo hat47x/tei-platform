@@ -681,9 +681,13 @@ func TestRestoredGeoSessionWithHistoryRefusesUndoAndRedo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Fill both stacks the way a pre-refusal session could have: one applied
-	// move (undo stack) and one undone move (redo stack).
+	// Fill both stacks the way a pre-refusal session could have: two applied
+	// moves (undo stack) and one undone move (redo stack), so a restored
+	// session carries one entry on each side.
 	if err := legacy.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeA, X: 120, Y: 40, Reason: "a click"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeB, X: 200, Y: 90, Reason: "another click"}}); err != nil {
 		t.Fatal(err)
 	}
 	if !legacy.UndoLayout() {
@@ -717,7 +721,23 @@ func TestRestoredGeoSessionWithHistoryRefusesUndoAndRedo(t *testing.T) {
 	if err := json.Unmarshal(restoredRaw, &restored); err != nil {
 		t.Fatal(err)
 	}
-	before, err := json.Marshal(restored.Placement)
+	// The restoration must actually carry the legacy scenario: one entry on
+	// each stack. A test that only filled the redo stack would pass even
+	// without the undo guard.
+	restoredState, err := json.Marshal(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(restoredState, &state); err != nil {
+		t.Fatal(err)
+	}
+	undoStack, _ := state["layoutUndo"].([]any)
+	redoStack, _ := state["layoutRedo"].([]any)
+	if len(undoStack) != 1 || len(redoStack) != 1 {
+		t.Fatalf("restored stacks = undo %d, redo %d; the legacy scenario needs one on each", len(undoStack), len(redoStack))
+	}
+	before, err := json.Marshal(restored)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,11 +750,11 @@ func TestRestoredGeoSessionWithHistoryRefusesUndoAndRedo(t *testing.T) {
 	if err := restored.ApplyLayout([]graphedit.LayoutOp{{Kind: graphedit.LayoutMove, Node: nodeB, X: 10, Y: 10, Reason: "another click"}}); err == nil {
 		t.Fatal("a restored geo session must refuse layout ops")
 	}
-	after, err := json.Marshal(restored.Placement)
+	after, err := json.Marshal(restored)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(before, after) {
-		t.Fatalf("the refused history entries changed the placement:\n%s\n%s", before, after)
+		t.Fatalf("the refused history entries changed the session (points or stacks):\n%s\n%s", before, after)
 	}
 }
