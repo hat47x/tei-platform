@@ -1,0 +1,102 @@
+name: TEI Planning CPM Reference CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'tools/reference-planning-cpm/**'
+      - 'plan/fixtures/planning-cpm/**'
+      - '.github/workflows/tei-planning-cpm-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/reference-planning-cpm/**'
+      - 'plan/fixtures/planning-cpm/**'
+      - '.github/workflows/tei-planning-cpm-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-planning-cpm-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  planning-cpm-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      - name: Run planning CPM reference tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./tools/reference-planning-cpm/ -count=1
+
+      - name: Check the fixtures through the built CLI against the hand-written expectations
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o tei-planning-cpm ./tools/reference-planning-cpm/cmd/tei-planning-cpm
+          ./tei-planning-cpm -input plan/fixtures/planning-cpm/base.json \
+            -expected plan/fixtures/planning-cpm/base-expected.json > /dev/null
+          ./tei-planning-cpm -input plan/fixtures/planning-cpm/resource.json \
+            -expected plan/fixtures/planning-cpm/resource-expected.json > /dev/null
+          ./tei-planning-cpm -input plan/fixtures/planning-cpm/cycle.json \
+            -expected plan/fixtures/planning-cpm/cycle-expected.json > /dev/null
+
+      - name: Check the CLI exit-code contract on the paths a caller actually takes
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o tei-planning-cpm ./tools/reference-planning-cpm/cmd/tei-planning-cpm
+          work="$RUNNER_TEMP/planning-cpm-contract"
+          mkdir -p "$work"
+
+          # A rejected report is this reference's answer, not a failure: with
+          # no expectation the run exits 0 even though the verdict is rejected.
+          ./tei-planning-cpm -input plan/fixtures/planning-cpm/cycle.json > /dev/null
+
+          # A mismatch against the hand-written expectation exits 1.
+          sed 's/"completion": 8/"completion": 99/' \
+            plan/fixtures/planning-cpm/base-expected.json > "$work/wrong-expected.json"
+          status=0
+          ./tei-planning-cpm -input plan/fixtures/planning-cpm/base.json \
+            -expected "$work/wrong-expected.json" > /dev/null 2>&1 || status=$?
+          if [ "$status" -ne 1 ]; then
+            echo "a mismatched expectation exited $status, want 1" >&2
+            exit 1
+          fi
+
+          # A malformed input exits 2.
+          printf '{ not json' > "$work/broken.json"
+          status=0
+          ./tei-planning-cpm -input "$work/broken.json" > /dev/null 2>&1 || status=$?
+          if [ "$status" -ne 2 ]; then
+            echo "a malformed input exited $status, want 2" >&2
+            exit 1
+          fi
+
+      - name: Check formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l tools/reference-planning-cpm)"
