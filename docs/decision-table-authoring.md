@@ -176,7 +176,7 @@ tei decide -workspace <workspace> -operator sales.band \
 sales.band	row 1	answer "small"
 ```
 
-`-format json` で機械可読にもできます。
+`-format json` で機械可読にもできます（応答は封筒で、判定の報告は `result` の中にあります。詳しくは §13.3）。
 
 ### 8.3 順序のある決定を試す
 
@@ -356,24 +356,30 @@ $ tei decide -workspace <workspace> -operator sales.band -values purchase_amount
 sales.band	row 1	answer "small"
 ```
 
-`-format json` を付けると、**なぜその行か**まで出ます。
+`-format json` を付けると、**なぜその行か**まで出ます。応答は封筒で、判定の報告は `result` の中にあります（`schemaVersion` は `tei.cli.decide/v1`）。
 
 ```json
 {
-  "operator": "sales.band",
-  "outcome": "matched",
-  "row": 1,
-  "answer": "\"small\"",
-  "reasons": [
-    { "row": 1, "applies": true,
-      "conditions": [ { "input": "purchase_amount", "stated": "[0, 10000)",
-                        "held": "5000", "matched": true } ] },
-    { "row": 2, "applies": false,
-      "conditions": [ { "input": "purchase_amount", "stated": "[10000, +inf)",
-                        "held": "5000", "matched": false } ] }
-  ]
+  "schemaVersion": "tei.cli.decide/v1",
+  "ok": true,
+  "result": {
+    "operator": "sales.band",
+    "outcome": "matched",
+    "row": 1,
+    "answer": "\"small\"",
+    "reasons": [
+      { "row": 1, "applies": true,
+        "conditions": [ { "input": "purchase_amount", "stated": "[0, 10000)",
+                          "held": "5000", "matched": true } ] },
+      { "row": 2, "applies": false,
+        "conditions": [ { "input": "purchase_amount", "stated": "[10000, +inf)",
+                          "held": "5000", "matched": false } ] }
+    ]
+  }
 }
 ```
+
+失敗のときは同じ封筒が `ok:false` と `error`（`code`・`message`）を持ち、標準エラーは空です。`-format` を付けない text の出力は従来のままです。`matched`・`no-match`・`conflict`・`undecided` は判定の答えであり、失敗ではありません。
 
 `stated` が**表に書いた範囲**、`held` が**記録の値**、`matched` が**その条件が成り立ったか**です。業務専門家はこの3つを見て、答えが正しいかを自分で確かめられます。
 
@@ -393,6 +399,6 @@ $ tei decisions -workspace <workspace> -operator sales.band -format markdown
 | --- | --- |
 | 表が読める | `tei validate` が `ok` |
 | どの行が当たるか | `tei decide` の `row` |
-| **なぜその行か** | `-format json` の `reasons` |
+| **なぜその行か** | `-format json` の `result` の `reasons` |
 | 関係者へ渡せる形 | `tei decisions -format markdown` |
 
