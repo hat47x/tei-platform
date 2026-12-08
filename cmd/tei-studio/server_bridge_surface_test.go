@@ -46,6 +46,7 @@ func TestServerBridgeExportedMethodInventoryRequiresReview(t *testing.T) {
 		"ViewRecipes":                      "read projection",
 		"ViewOperationForm":                "read projection",
 		"SettingsProjection":               "read projection",
+		"SettingsDesignView":               "read projection",
 		"GraphProjection":                  "read projection",
 		"PlanCommand":                      "command plan",
 		"ExecuteCommand":                   "reference command",
