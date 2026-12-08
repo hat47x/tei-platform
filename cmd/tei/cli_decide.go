@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -475,20 +474,6 @@ func parseDecisionFeeds(feeds string) ([]workspace.DecisionAnswerBinding, error)
 	return bindings, nil
 }
 
-// decideRecordFile is the JSON shape of the records file: an array of objects,
-// each mapping an input name to the value the record holds.
-//
-//	[
-//	  {"member_class": "standard", "purchase_amount": "5000"},
-//	  {"member_class": "premium", "purchase_amount": "0"}
-//	]
-//
-// A value is written the way `-values` writes it: a number as decimal digits, a
-// text in quotes or bare, a truth as true or false, and null for no value. A
-// whole number is accepted as a JSON number too, because a file of records
-// written by hand usually has one.
-type decideRecordFile []map[string]any
-
 // runDecideRecordsCommand applies one decision table to every record in a file.
 func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bindings []workspace.DecisionAnswerBinding, format string, out io.Writer) error {
 	if workspacePath == "" {
@@ -527,68 +512,118 @@ func runDecideRecordsCommand(workspacePath, operatorID, recordsPath string, bind
 	return nil
 }
 
-// readDecisionRecords reads the records file and turns each object into a
-// decision record. A value of the wrong kind for its input is refused with the
-// input's name and the record's position, so the caller knows which row of the
-// file to fix.
+// readDecisionRecords decodes JSON records directly against the input vocabulary.
+// JSON strings are data, not fragments of the comma-separated -values syntax.
+// An absent key, JSON null, and a literal text "null" have different meanings.
+// Decimal strings and true/false strings remain supported for existing files.
 func readDecisionRecords(decision workspace.DecisionTable, path string) ([]workspace.DecisionRecord, error) {
 	encoded, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("decide: %w", err)
 	}
-	var file decideRecordFile
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.UseNumber()
-	if err := decoder.Decode(&file); err != nil {
-		return nil, fmt.Errorf("decide: %s is not a JSON array of records: %w", path, err)
+	inputs := make(map[string]semantic.OperatorInputDeclaration, len(decision.Inputs))
+	for _, input := range decision.Inputs {
+		inputs[input.Name] = input.Input
 	}
-	// Decode alone accepts a second JSON value; keep the original whole-file
-	// validation rather than accepting only a prefix of the input.
+	open, err := decoder.Token()
+	if err != nil || open != json.Delim('[') {
+		return nil, fmt.Errorf("decide: %s is not a JSON array of records", path)
+	}
+	records := make([]workspace.DecisionRecord, 0)
+	for decoder.More() {
+		index := len(records)
+		open, err := decoder.Token()
+		if err != nil || open != json.Delim('{') {
+			return nil, fmt.Errorf("decide: record %d is not a JSON object", index)
+		}
+		record := workspace.DecisionRecord{}
+		for decoder.More() {
+			key, err := decoder.Token()
+			if err != nil {
+				return nil, fmt.Errorf("decide: record %d: %w", index, err)
+			}
+			name, ok := key.(string)
+			if !ok {
+				return nil, fmt.Errorf("decide: record %d has a non-string key", index)
+			}
+			if _, duplicate := record[name]; duplicate {
+				return nil, fmt.Errorf("decide: record %d, input %q is supplied more than once", index, name)
+			}
+			input, declared := inputs[name]
+			if !declared {
+				return nil, fmt.Errorf("decide: record %d, unknown input %q", index, name)
+			}
+			var raw any
+			if err := decoder.Decode(&raw); err != nil {
+				return nil, fmt.Errorf("decide: record %d, %s: %w", index, name, err)
+			}
+			value, err := decisionJSONValue(input, raw)
+			if err != nil {
+				return nil, fmt.Errorf("decide: record %d, %s: %w", index, name, err)
+			}
+			record[name] = value
+		}
+		close, err := decoder.Token()
+		if err != nil || close != json.Delim('}') {
+			return nil, fmt.Errorf("decide: record %d has no closing object delimiter", index)
+		}
+		records = append(records, record)
+	}
+	close, err := decoder.Token()
+	if err != nil || close != json.Delim(']') {
+		return nil, fmt.Errorf("decide: %s has no closing array delimiter", path)
+	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("decide: %s has data after the JSON array of records", path)
 	}
-	records := make([]workspace.DecisionRecord, 0, len(file))
-	for index, object := range file {
-		values := make([]string, 0, len(object))
-		names := make([]string, 0, len(object))
-		for name := range object {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			text, err := decideCellText(object[name])
-			if err != nil {
-				return nil, fmt.Errorf("decide: record %d, %s: %w", index, name, err)
-			}
-			values = append(values, name+"="+text)
-		}
-		record, err := parseDecisionRecord(decision, strings.Join(values, ","))
-		if err != nil {
-			return nil, fmt.Errorf("decide: record %d: %w", index, err)
-		}
-		records = append(records, record)
-	}
 	return records, nil
 }
 
-// decideCellText writes one JSON value the way `-values` writes it, so a file
-// and a command line spell the same value the same way.
-func decideCellText(value any) (string, error) {
-	switch typed := value.(type) {
-	case nil:
-		return "null", nil
-	case string:
-		return typed, nil
-	case bool:
-		if typed {
-			return "true", nil
-		}
-		return "false", nil
-	case json.Number:
-		return decisionJSONNumberText(typed)
+func decisionJSONValue(input semantic.OperatorInputDeclaration, raw any) (workspace.DecisionInputValue, error) {
+	if raw == nil {
+		return workspace.DecisionInputValue{State: workspace.DecisionValueNull}, nil
 	}
-	return "", fmt.Errorf("the value %v is not a text, a number, a truth or null", value)
+	switch input.Type {
+	case semantic.OperatorInputText:
+		if text, ok := raw.(string); ok {
+			return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Text: text}, nil
+		}
+	case semantic.OperatorInputNumber:
+		var text string
+		switch value := raw.(type) {
+		case json.Number:
+			var err error
+			text, err = decisionJSONNumberText(value)
+			if err != nil {
+				return workspace.DecisionInputValue{}, err
+			}
+		case string:
+			text = strings.TrimSpace(value)
+		default:
+			return workspace.DecisionInputValue{}, fmt.Errorf("expected a JSON number or decimal string, got %T", raw)
+		}
+		number, err := semantic.ParseOperatorCaseValue(text)
+		if err != nil {
+			return workspace.DecisionInputValue{}, err
+		}
+		return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Number: number}, nil
+	case semantic.OperatorInputTruth:
+		switch value := raw.(type) {
+		case bool:
+			return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Truth: value}, nil
+		case string:
+			switch strings.TrimSpace(value) {
+			case "true":
+				return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Truth: true}, nil
+			case "false":
+				return workspace.DecisionInputValue{State: workspace.DecisionValuePresent, Truth: false}, nil
+			}
+		}
+	}
+	return workspace.DecisionInputValue{}, fmt.Errorf("expected a %s value, got %T (%v)", input.Type, raw, raw)
 }
 
 // decisionJSONNumberText preserves the exact decimal value of a JSON number.
