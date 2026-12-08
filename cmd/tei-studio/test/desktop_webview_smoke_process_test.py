@@ -60,6 +60,21 @@ class ProcessSnapshotTests(unittest.TestCase):
 
 
 class AssetResponseTests(unittest.TestCase):
+    def test_observed_assets_distinguish_missing_extra_and_unknown(self):
+        expected = {"/workbench/main.js", "/workbench/style.css", "/wails/runtime.js"}
+        normal = sorted(expected)
+        self.assertEqual(smoke.observed_workbench_assets(expected, normal),
+                         {"status": "observed", "missing": [], "unexpected_workbench": []})
+        result = smoke.observed_workbench_assets(expected, normal + ["/workbench/extra.js", "/rpc"])
+        self.assertEqual(result["unexpected_workbench"], ["/workbench/extra.js"])
+        self.assertEqual(result["status"], "observed")
+        result = smoke.observed_workbench_assets(expected, ["/workbench/main.js"])
+        self.assertEqual(result["status"], "missing")
+        self.assertEqual(result["missing"], ["/wails/runtime.js", "/workbench/style.css"])
+        for invalid in (None, "invalid", [None]):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(smoke.observed_workbench_assets(expected, invalid)["status"], "unknown")
+
     def test_generated_digest_contract_requires_both_valid_pins(self):
         js = "TEI_GENERATED_WORKBENCH_BUNDLE_SHA256"
         css = "TEI_GENERATED_WORKBENCH_CSS_SHA256"
