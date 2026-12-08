@@ -123,6 +123,22 @@ func VerifyPublished(dir string) (PublicationReport, error) {
 			manifest.InputRevision, record.InputRevision))
 	}
 
+	// The record's own provenance must derive its revision: the input revision
+	// is the compound hash over the input digest, the meaning revision, the
+	// rates version and the rules version the record carries. A record whose
+	// revision disagrees with its own fields was edited or rebuilt beside a
+	// manifest that was rebuilt with it — the manifest digest over the record's
+	// bytes does not catch that, so the derivation is checked here (W6's
+	// input-origin row: the provenance and the InputRevision correspond).
+	if record.InputRevision != "" {
+		derived := InputRevision(record.InputDigest, record.MeaningRevision, record.RatesVersion, record.RulesVersion)
+		if derived != record.InputRevision {
+			report.Problems = append(report.Problems, fmt.Sprintf(
+				"record: the input revision %s is not the compound of the provenance the record carries (input digest %s, meaning revision %s, rates version %s, rules version %s derives %s)",
+				record.InputRevision, record.InputDigest, record.MeaningRevision, record.RatesVersion, record.RulesVersion, derived))
+		}
+	}
+
 	// The members: what the manifest says against what is on disk.
 	for _, member := range manifest.Members {
 		state := PublicationMemberState{Name: member.Name, Digest: member.Digest, Bytes: member.Bytes}

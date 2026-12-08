@@ -9,6 +9,7 @@ package etlbatchslice_test
 // none of them is read as a finished result.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -382,6 +383,84 @@ func TestVerifyPublishedJournalNamesADisagreeingColumn(t *testing.T) {
 	}
 	if !named {
 		t.Fatalf("problems=%v do not name the disagreeing column", report.Problems)
+	}
+}
+
+// A record whose revision disagrees with the provenance it carries is named,
+// even when the manifest was rebuilt to cover the edited record's bytes: the
+// manifest digest over run.json does not catch a record edited beside a
+// rebuilt manifest, so the derivation (input digest × meaning revision ×
+// rates version × rules version → input revision) is checked on its own.
+func TestVerifyPublishedNamesARecordWhoseRevisionDisagreesWithItsProvenance(t *testing.T) {
+	dir := t.TempDir()
+	publishComplete(t, dir)
+
+	// Edit one provenance field in run.json, then rebuild the manifest over
+	// the edited bytes, so every existing check alone would pass.
+	recordPath := filepath.Join(dir, etlbatchslice.RecordFileName)
+	rawRecord, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(rawRecord, &record); err != nil {
+		t.Fatal(err)
+	}
+	record["ratesVersion"] = "tampered-rates-v9"
+	edited, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited = append(edited, '\n')
+	if err := os.WriteFile(recordPath, edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestPath := filepath.Join(dir, etlbatchslice.ManifestFileName)
+	rawManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest etlbatchslice.Manifest
+	if err := json.Unmarshal(rawManifest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for i := range manifest.Members {
+		if manifest.Members[i].Name == etlbatchslice.RecordFileName {
+			manifest.Members[i].Digest = etlbatchslice.DigestOf(edited)
+			manifest.Members[i].Bytes = len(edited)
+		}
+	}
+	rebuilt, err := etlbatchslice.NewManifest(manifest.InputRevision, manifest.Members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebuiltBytes, err := json.MarshalIndent(rebuilt, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, append(rebuiltBytes, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := etlbatchslice.VerifyPublished(dir)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	// The rebuilt manifest and the edited record agree on every byte check;
+	// only the derivation names the tamper.
+	if !report.ManifestVerified || !report.GenerationMatched {
+		t.Fatalf("the byte-level checks should pass on a rebuilt pair: manifest=%t generation=%t problems=%v",
+			report.ManifestVerified, report.GenerationMatched, report.Problems)
+	}
+	named := false
+	for _, problem := range report.Problems {
+		if strings.Contains(problem, "is not the compound of the provenance") {
+			named = true
+		}
+	}
+	if !named {
+		t.Fatalf("problems=%v do not name the derivation disagreement", report.Problems)
 	}
 }
 
