@@ -57,6 +57,13 @@ var measuredAgainstARealColumn = map[string]string{
 	"std.integer|text":     "§7.19",
 	"std.code|decimal":     "§7.19",
 	"std.identifier|int64": "§7.19",
+	// §7.20 — lossy pairs where the loss was measured.
+	"std.date|int64":     "§7.20",
+	"std.date|decimal":   "§7.20",
+	"std.datetime|int64": "§7.20",
+	"std.money|int64":    "§7.20",
+	"std.text|int64":     "§7.20",
+	"std.code|json":      "§7.20",
 }
 
 // TestTheMeasuredLedgerNamesOnlyRealPairs keeps the ledger from claiming a pair
