@@ -143,6 +143,13 @@ func (o *Output) writeFiles(basename string, scale uint8, maxKeys, maxRows int, 
 				fmt.Sprintf("tei_result %s(tei_decimal value)", rule.Decision),
 				"    return tei_decimal_is_positive(value) ? TEI_SATISFIED : TEI_NOT_SATISFIED;\n")
 			body = fmt.Sprintf(positiveCheck, attributeName(rule.ValueAttr), rule.Decision)
+		} else if rule.Kind == "non-negative" {
+			// A non-negative rule accepts zero: the value's sign bit alone
+			// decides, so the check is one comparison against zero.
+			emit(rule, rule.Decision, "decision",
+				fmt.Sprintf("tei_result %s(tei_decimal value)", rule.Decision),
+				"    return value.negative ? TEI_NOT_SATISFIED : TEI_SATISFIED;\n")
+			body = fmt.Sprintf(positiveCheck, attributeName(rule.ValueAttr), rule.Decision)
 		} else if rule.Kind == "not-after" {
 			// A date rule's check takes the two attributes as arguments
 			// rather than embedding them, so one body serves every such
@@ -173,10 +180,14 @@ func (o *Output) writeFiles(basename string, scale uint8, maxKeys, maxRows int, 
 			// relation, its two dates, the grouping attribute and the rule's
 			// `or open` declaration are the rule's own facts and go into the
 			// call; the order of the checks lives in the standard part.
+			grouped := rule.GroupByAttr != ""
+			groupAttribute := "0u"
+			if grouped {
+				groupAttribute = attributeName(rule.GroupByAttr)
+			}
 			body = fmt.Sprintf(noOverlapCheck,
 				attributeName(rule.RelationAttr), attributeName(rule.SubjectAttr),
-				attributeName(rule.ComparedAttr), attributeName(rule.GroupByAttr),
-				rule.IfPresent, rule.GroupByAttr != "")
+				attributeName(rule.ComparedAttr), groupAttribute, rule.IfPresent, grouped)
 			emit(rule, rule.Check, "check",
 				fmt.Sprintf("tei_status %s(tei_overlap_read_fn read, void *ctx, tei_result *result, tei_reason *reason, uint32_t *about)", rule.Check), body)
 			continue

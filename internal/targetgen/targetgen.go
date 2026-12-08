@@ -59,6 +59,10 @@ type Options struct {
 	// without the caller having to read Git. A caller that already observed
 	// the checkout leaves this false and passes Options.Checkout instead.
 	ObserveCheckout bool
+	// ReaderID names the declared reader the application should read rows
+	// with. Without it a generation that finds exactly one fitting reader uses
+	// it, and one that finds several is refused rather than guessing.
+	ReaderID string
 }
 
 // Checkout is what the caller observed about its checkout. It is optional: a
@@ -100,6 +104,13 @@ type Application struct {
 	Rules []Rule
 	// Emitted is the goemit output the generated files came from.
 	Emitted goemit.Output
+	// Reader is the declared way this application reads real rows, when the
+	// caller named one or exactly one fits the selected Rules. A nil pointer
+	// means the application reads a record through its input instead.
+	Reader *Reader
+	// Warnings are the Workspace diagnostics the product reports but still reads.
+	// They are carried so a caller can report them; a warning is not a refusal.
+	Warnings []string
 }
 
 // Resources are the Workspace facts a generation needs resolved before it can
@@ -111,6 +122,10 @@ type Resources struct {
 	aliases         map[core.CanonicalID]core.CanonicalID
 	implementations map[core.CanonicalID]string
 	operators       map[core.CanonicalID]semantic.Operator
+	// readers are the Workspace's declared Contract Query SQL realizations,
+	// keyed by the attribute each result column maps to. A generated
+	// application can name one and read real rows with it.
+	readers map[core.CanonicalID][]Reader
 }
 
 // Resolve reads the loaded World into the maps a lowering needs. It refuses a
@@ -123,6 +138,7 @@ func Resolve(loaded workspace.Result) (Resources, error) {
 		aliases:         map[core.CanonicalID]core.CanonicalID{},
 		implementations: map[core.CanonicalID]string{},
 		operators:       map[core.CanonicalID]semantic.Operator{},
+		readers:         map[core.CanonicalID][]Reader{},
 	}
 	for _, ns := range loaded.World.Semantics {
 		for _, typ := range ns.Types {
@@ -161,6 +177,20 @@ func Resolve(loaded workspace.Result) (Resources, error) {
 	}
 	if len(res.rules) == 0 {
 		return Resources{}, errors.New("Workspace declares no Rule for the target application to realize")
+	}
+	readers, err := resolveReaders(loaded)
+	if err != nil {
+		return Resources{}, err
+	}
+	// A reader's columns are recorded against every Attribute they fill. The
+	// check that a reader helps a *selected* Rule happens when a reader is
+	// chosen: a Workspace declares readers for its whole application, and a
+	// generation that selects a subset of Rules legitimately ignores columns
+	// no selected Rule reads.
+	for _, reader := range readers {
+		for _, attribute := range reader.Attributes() {
+			res.readers[attribute] = append(res.readers[attribute], reader)
+		}
 	}
 	return res, nil
 }
@@ -334,6 +364,14 @@ func Generate(opts Options) (Application, error) {
 	if err != nil {
 		return Application{}, fmt.Errorf("load the Workspace: %w", err)
 	}
+	// A Workspace the product refuses to read is not one to generate an
+	// application from: the generated reader would fill an Attribute the
+	// Workspace never declared, and the failure would surface at run time in
+	// the generated program instead of here.
+	warnings, err := refuseInvalidWorkspace(loaded)
+	if err != nil {
+		return Application{}, err
+	}
 	resources, err := Resolve(loaded)
 	if err != nil {
 		return Application{}, err
@@ -353,6 +391,27 @@ func Generate(opts Options) (Application, error) {
 			}
 		}
 	}
+	// The reader is chosen before anything is emitted, so a generation that
+	// cannot read the values its Rules ask about is refused here rather than
+	// producing an application that answers "undecided" for every row.
+	var reader *Reader
+	if opts.ReaderID != "" {
+		// A caller that named a reader asked for one, so a reader that does
+		// not fit is refused rather than silently dropped.
+		selected, err := resources.ChooseNamedReader(chosen, opts.ReaderID)
+		if err != nil {
+			return Application{}, err
+		}
+		reader = &selected
+	} else if selected, err := resources.ChooseReader(chosen); err == nil {
+		// Exactly one declared reader fills these Rules, so the generation
+		// uses it: the caller asked for an application, and one reader is the
+		// only way to read the values its Rules need.
+		reader = &selected
+	}
+	// No reader, or more than one: the application reads a record through its
+	// input. Several fitting readers is a choice the caller has to make, not
+	// an error in a generation that never asked for one.
 	// The input record comes from the same Load the Rules were lowered from.
 	recordOptions := inputrecord.Options{
 		Root: opts.Root,
@@ -377,10 +436,20 @@ func Generate(opts Options) (Application, error) {
 	for _, file := range out.Files {
 		files = append(files, record.FileContent{Path: file.Path, Content: file.Content})
 	}
-	caller, err := callerSource(out, chosen)
+	caller, err := callerSource(out, chosen, reader)
 	if err != nil {
 		return Application{}, err
 	}
 	files = append(files, record.FileContent{Path: "app.go", Content: caller})
-	return Application{Files: files, Input: input, Rules: chosen, Emitted: out}, nil
+	if reader != nil {
+		// The reader is a second generated file, not part of app.go: it is
+		// the only file that talks to a database, so a reader of it can tell
+		// which code depends on a connection.
+		readerFile, err := readerSource(*reader, chosen)
+		if err != nil {
+			return Application{}, err
+		}
+		files = append(files, record.FileContent{Path: "reader.go", Content: readerFile})
+	}
+	return Application{Files: files, Input: input, Rules: chosen, Emitted: out, Reader: reader, Warnings: warnings}, nil
 }

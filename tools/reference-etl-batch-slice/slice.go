@@ -14,6 +14,7 @@ package etlbatchslice
 
 import (
 	"fmt"
+	"strings"
 
 	"tei/internal/ir"
 	"tei/internal/runlog"
@@ -240,11 +241,62 @@ func RunKey(planID, inputRevision string) string {
 }
 
 // StartDecision is the start/resume decision for a run that has no journal yet.
-// W7 (resume and recovery) is out of scope for this slice, so the decision is
-// always the start decision; it is still taken through runlog.Decide so the
-// attempt and fence values come from the one rule that defines them.
+// It is still taken through runlog.Decide so the attempt and fence values come
+// from the one rule that defines them.
 func StartDecision() runlog.Decision {
 	return runlog.Decide("", runlog.Record{}, false)
+}
+
+// startOrResumeDecision decides whether this attempt may start, resume, or must
+// be refused (#4411 W7, design §9.2).
+//
+// Without -resume-journal there is no history to consult and the answer is the
+// unconditional start decision, exactly as runs have always decided. With it,
+// the journal's last record for this run's key is read through
+// DecideResumeFromJournal: the recorded versions are compared with the ones
+// this attempt would read, and a mismatch is a refusal naming the failed
+// condition — never a silent restart.
+//
+// The compared versions are the ones both sides know at the same moment: the
+// plan half is the meaning revision of the declarations, and the source half is
+// the digest of the input bytes — the same value the read records as its source
+// revision and the journal carries. Comparing the input revision (the compound
+// hash over bytes, meaning, rates and rules) against a recorded source revision
+// would compare two different quantities and refuse every resume.
+func startOrResumeDecision(request Request, meaningRevision, inputDigest, inputRevision string) (runlog.Decision, error) {
+	if strings.TrimSpace(request.ResumeJournal) == "" || !request.Resume {
+		return StartDecision(), nil
+	}
+	req := ResumeRequest{
+		// The batch slice is a deterministic transformation with no external
+		// effect: a repeat over the same versions produces the same output
+		// digest (design §9.1's first class). A batch that sends mail is a
+		// different batch with a different class, and this decision would not
+		// be the right one for it.
+		Class:   ClassPureConversion,
+		Version: Version{Plan: meaningRevision, Source: inputDigest},
+	}
+	decision, err := DecideResumeFromJournal(
+		runlog.File{Path: request.ResumeJournal},
+		RunKey(PlanID, inputRevision),
+		req,
+	)
+	if err != nil {
+		return runlog.Decision{}, err
+	}
+	if decision.Action == runlog.Refuse {
+		return runlog.Decision{}, fmt.Errorf("resume refused: %s (failed: %v)",
+			decision.Reason, decision.FailedConditions)
+	}
+	// Run consumes only the attempt identity the record carries; the richer
+	// answer (class, failed conditions) reached the caller through the error
+	// above or stays in the journal.
+	return runlog.Decision{
+		Action:     decision.Action,
+		Attempt:    decision.Attempt,
+		FenceEpoch: decision.FenceEpoch,
+		Reason:     decision.Reason,
+	}, nil
 }
 
 // DigestOf is the one digest function the slice uses for file bytes. Keeping it

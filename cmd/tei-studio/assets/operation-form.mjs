@@ -270,6 +270,16 @@ export function planOperationForm(form) {
     }
   }
 
+  if (kind === "update" && scopeDerived) {
+    const allowed = new Set(strings(updateScope.attributes));
+    for (const field of fields) {
+      if (field.readOnly) continue;
+      if (field.key || field.role || !field.attribute || !allowed.has(field.attribute)) {
+        problems.push(`EDIT_OUTSIDE_SCOPE:${field.name}`);
+      }
+    }
+  }
+
   const limits = strings(form.authorityLimits);
   if (!limits.includes(FORM_AUTHORITY_LIMIT)) problems.push("MISSING_AUTHORITY_LIMIT");
 

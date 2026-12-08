@@ -29,3 +29,5 @@ Web実行先の構成と、その判定根拠を集める参照ツール。各�
 | [`reference-first-web-frozen-world-verify/`](../reference-first-web-frozen-world-verify/) | 同じ型付きIRとencoding/json規約でWorldを再直列化する読取り専用の診断 |
 | [`reference-first-web-host-admission/`](../reference-first-web-host-admission/) | E1のApplication単位の選択を、Hostが保持する現在の受理snapshotと照合する検査 |
 | [`reference-first-web-two-unit-e1/`](../reference-first-web-two-unit-e1/) | 第一Web TargetをBrowserとLinux/APIの二成果物へ生成し、局所的に確かめるE1実証（#1182） |
+| [`reference-consumer-own-row-deployment/`](../reference-consumer-own-row-deployment/) | 消費者の行Scopeの四段を実PostgreSQLの保存先で組み立てる配備参照 |
+

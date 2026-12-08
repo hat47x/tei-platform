@@ -75,15 +75,22 @@ static bool overlap_date_is_present(const tei_overlap_date *d)
    the rule calls it open; when the rule does not, the row states no period.
    A date that was not read leaves the answer unknown. */
 static overlap_tri overlap_starts_by_end(const tei_overlap_row *a, const tei_overlap_row *b,
-                                         bool open_ended)
+                                         bool open_ended, uint32_t start, uint32_t end,
+                                         uint32_t *date_not_fetched)
 {
     if (b->end.state == TEI_NULL) {
         return open_ended ? OVERLAP_YES : OVERLAP_NO;
     }
     if (b->end.state == TEI_NOT_FETCHED) {
+        if (*date_not_fetched == 0u) {
+            *date_not_fetched = end;
+        }
         return OVERLAP_MAYBE;
     }
     if (a->start.state == TEI_NOT_FETCHED) {
+        if (*date_not_fetched == 0u) {
+            *date_not_fetched = start;
+        }
         return OVERLAP_MAYBE;
     }
     return overlap_date_compare(&a->start, &b->end) <= 0 ? OVERLAP_YES : OVERLAP_NO;
@@ -114,8 +121,8 @@ tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
     size_t row_count = 0;
     bool coverage = true;
     tei_overlap_read_state state;
-    tei_reason note_reason = TEI_REASON_NONE;
-    uint32_t note_about = 0;
+    uint32_t date_not_fetched = 0u;
+    uint32_t date_null = 0u;
     bool overlap_seen = false;
     bool date_maybe = false;
     bool group_not_fetched = false;
@@ -146,31 +153,27 @@ tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
         }
         if (row->start.state == TEI_NULL) {
             any_silent = true;
-            if (note_reason == TEI_REASON_NONE) {
-                note_reason = TEI_REASON_VALUE_NULL;
-                note_about = start;
+            if (date_null == 0u) {
+                date_null = start;
             }
         }
         if (row->start.state == TEI_NOT_FETCHED) {
             any_unsure = true;
-            if (note_reason == TEI_REASON_NONE) {
-                note_reason = TEI_REASON_VALUE_NOT_FETCHED;
-                note_about = start;
+            if (date_not_fetched == 0u) {
+                date_not_fetched = start;
             }
         }
         if (!open_ended) {
             if (row->end.state == TEI_NULL) {
                 any_silent = true;
-                if (note_reason == TEI_REASON_NONE) {
-                    note_reason = TEI_REASON_VALUE_NULL;
-                    note_about = end;
+                if (date_null == 0u) {
+                    date_null = end;
                 }
             }
             if (row->end.state == TEI_NOT_FETCHED) {
                 any_unsure = true;
-                if (note_reason == TEI_REASON_NONE) {
-                    note_reason = TEI_REASON_VALUE_NOT_FETCHED;
-                    note_about = end;
+                if (date_not_fetched == 0u) {
+                    date_not_fetched = end;
                 }
             }
         }
@@ -210,9 +213,15 @@ tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
             if (same_group == OVERLAP_NO) {
                 continue;
             }
-            overlap_tri share = overlap_and(
-                overlap_starts_by_end(a, b, open_ended),
-                overlap_starts_by_end(b, a, open_ended));
+            /* Keep a note only when the paired date comparisons are still
+               inconclusive. Evaluate them in the same order as the evaluator. */
+            uint32_t previous = date_not_fetched;
+            overlap_tri first = overlap_starts_by_end(a, b, open_ended, start, end, &date_not_fetched);
+            overlap_tri second = overlap_starts_by_end(b, a, open_ended, start, end, &date_not_fetched);
+            overlap_tri share = overlap_and(first, second);
+            if (share != OVERLAP_MAYBE) {
+                date_not_fetched = previous;
+            }
             if (share == OVERLAP_NO) {
                 continue;
             }
@@ -245,7 +254,7 @@ tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
     if (any_unsure || date_maybe) {
         *result = TEI_UNDECIDED;
         *reason = TEI_REASON_VALUE_NOT_FETCHED;
-        *about = note_about != 0 ? note_about : relation;
+        *about = date_not_fetched;
         return TEI_OK;
     }
     if (group_not_fetched) {
@@ -263,7 +272,7 @@ tei_status tei_check_no_overlap(tei_overlap_read_fn read, void *ctx,
     if (any_silent) {
         *result = TEI_UNDECIDED;
         *reason = TEI_REASON_VALUE_NULL;
-        *about = note_about != 0 ? note_about : relation;
+        *about = date_null;
         return TEI_OK;
     }
     if (group_null) {

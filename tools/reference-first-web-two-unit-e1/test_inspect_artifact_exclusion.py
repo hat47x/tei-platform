@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 NAME = "inspect_artifact_exclusion"
@@ -438,6 +439,57 @@ class BrowserScanTests(unittest.TestCase):
     def test_missing_index_fails(self):
         self.write("browser-command.js", "x")
         self.assertFalse(module.scan_browser(str(self.root))["passed"])
+
+
+class EffectiveAllowanceTests(unittest.TestCase):
+    """#6963 C3: what the judge accepts per profile x package x symbol kind.
+
+    Each case edits the tables the way a PR would and compares the measured
+    allowance with the reviewed snapshot (effective_allowance.json)."""
+
+    def edited(self, **tables):
+        with mock.patch.multiple(module, **tables):
+            return module.compare_allowance(module.load_allowance(), module.effective_allowance())
+
+    def test_current_tables_do_not_widen_the_reviewed_snapshot(self):
+        self.assertEqual(module.table_problems(), [])
+        diff = module.compare_allowance(module.load_allowance(), module.effective_allowance())
+        self.assertEqual(diff["widened"], [],
+                         "the tables widen the allowance: rerun with --write-allowance and review the diff")
+        if diff["narrowed"]:
+            # shortcut: narrowing passes with a stale (wider) snapshot; refresh it with --write-allowance.
+            print("allowance narrowed (snapshot not yet refreshed): %s" % diff["narrowed"])
+
+    def test_moving_a_package_between_tables_widens_although_the_union_is_unchanged(self):
+        pkg = "tei/internal/workspace"
+        known = tuple(p for p in module.KNOWN_INTRUSION if p != pkg)
+        diff = self.edited(KNOWN_INTRUSION=known, RUNTIME_EXPECTED=module.RUNTIME_EXPECTED + (pkg,))
+        self.assertEqual(diff["widened"], ["frozen-world %s code" % pkg,
+                                           "frozen-world %s type-descriptor" % pkg])
+        self.assertEqual(diff["narrowed"], [])
+
+    def test_a_new_type_only_exception_widens(self):
+        pkg = "tei/internal/newleaf"
+        diff = self.edited(TYPE_ONLY_LINKAGE=module.TYPE_ONLY_LINKAGE + (pkg,))
+        self.assertEqual(diff["widened"], ["json-api %s type-descriptor" % pkg])
+
+    def test_removing_or_narrowing_only_narrows(self):
+        pkg = "tei/internal/settingsop"
+        runtime = tuple(p for p in module.RUNTIME_EXPECTED if p != pkg)
+        diff = self.edited(RUNTIME_EXPECTED=runtime)
+        self.assertEqual(diff["widened"], [])
+        self.assertEqual(diff["narrowed"], ["frozen-world %s code" % pkg, "frozen-world %s type-descriptor" % pkg,
+                                            "json-api %s code" % pkg, "json-api %s type-descriptor" % pkg])
+        moved = self.edited(RUNTIME_EXPECTED=runtime, TYPE_ONLY_LINKAGE=module.TYPE_ONLY_LINKAGE + (pkg,))
+        self.assertEqual(moved["widened"], [])
+
+    def test_duplicates_and_overlaps_are_reported(self):
+        with mock.patch.multiple(module, RUNTIME_EXPECTED=module.RUNTIME_EXPECTED + ("tei/internal/driver",),
+                                 TYPE_ONLY_LINKAGE=module.TYPE_ONLY_LINKAGE + ("tei/internal/workspace",)):
+            self.assertEqual(module.table_problems(), [
+                "RUNTIME_EXPECTED lists tei/internal/driver more than once",
+                "tei/internal/workspace is in both KNOWN_INTRUSION and TYPE_ONLY_LINKAGE",
+            ])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,354 @@
+name: TEI 認証・認可の実PostgreSQLスイート
+
+# 認証・認可・権限管理の実DB試験を、SKIPを証拠にしないために名指しで実行する。
+# 対象は三つ。orgperson の供給口（internal/security/orgperson/postgres）、
+# 消費者の行の所有者（internal/security/consumerownrow/postgres）、
+# 権限委譲の不変条件と失効（tools/reference-order-assist-provider-offline）、
+# 消費者の行Scopeの配備一往復（tools/reference-consumer-own-row-deployment）。
+# 本CIの試験スキーマは配備の適合性認証にはならない。
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'internal/security/orgperson/**'
+      - 'internal/security/consumerownrow/**'
+      - 'internal/security/personresolution/**'
+      - 'tools/reference-order-assist-provider-offline/**'
+      - 'tools/reference-consumer-own-row-deployment/**'
+      - 'reference/web-composition/go-host/**'
+      - '.github/workflows/tei-auth-security-postgres-ci.yml'
+      - 'go.mod'
+      - 'go.sum'
+
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tei-auth-security-postgres-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  security-stores:
+    name: 供給口と所有者の読み経路
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tei
+          POSTGRES_PASSWORD: tei_integration_only
+          POSTGRES_DB: tei_consumer_own_row
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_consumer_own_row"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      TEI_ORGPERSON_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_orgperson?sslmode=disable
+      TEI_ORGPERSON_PG_CONFIRM_ISOLATED: tei_orgperson
+      TEI_CONSUMER_OWN_ROW_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_consumer_own_row?sslmode=disable
+      TEI_CONSUMER_OWN_ROW_PG_CONFIRM_ISOLATED: tei_consumer_own_row
+    steps:
+      - name: 検証対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Gitの版と作業領域を検証
+        id: source_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+            read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+            test -z "${extra:-}"
+            test "$merge" = "$GITHUB_SHA"
+            test "$head" = "${{ github.event.pull_request.head.sha }}"
+          fi
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+
+      - name: Go実行環境を準備
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      - name: 使い捨てデータベースを用意する
+        shell: bash
+        env:
+          PGPASSWORD: tei_integration_only
+        run: |
+          set -euo pipefail
+          # The orgperson suite requires a database named tei_orgperson. The
+          # service container only creates the one named in POSTGRES_DB, so
+          # this step creates the second disposable database by name.
+          docker_id="$(docker ps --filter "ancestor=postgres:16" --format "{{.ID}}" | head -1)"
+          docker exec "$docker_id" psql -U tei -d tei_consumer_own_row \
+            -c 'CREATE DATABASE tei_orgperson OWNER tei'
+
+      - name: 供給口と所有者の読み経路を実試験で検証する
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./internal/security/orgperson/postgres/ ./internal/security/consumerownrow/postgres/
+          test -z "$(gofmt -l internal/security/orgperson internal/security/consumerownrow)"
+          # DSNが空だと実DBの試験はSKIPして緑に見える。ここで空を拒否する。
+          test -n "${TEI_ORGPERSON_PG_DSN:-}"
+          test -n "${TEI_CONSUMER_OWN_ROW_PG_DSN:-}"
+          log="$RUNNER_TEMP/security-stores-test.log"
+          go test -race -count=3 -v ./internal/security/orgperson/postgres/ ./internal/security/consumerownrow/postgres/ | tee "$log"
+          required=(
+            'TestDirectoryReadsTheOrganizationPersonTable'
+            'TestDirectoryFailsClosedWhenNotConfigured'
+            'TestDirectoryRefusesInvalidIdentifiers'
+            'TestOwnerTableReadsTheRecordedOwner'
+            'TestOwnerTableFailsClosed'
+            'TestOwnerTableRefusesInvalidIdentifiers'
+          )
+          for name in "${required[@]}"; do
+            grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "unexpected SKIP in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "unexpected FAIL in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+
+      - name: 検証後の変更を拒否
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+
+  delegation:
+    name: 権限委譲の不変条件と失効
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tei
+          POSTGRES_PASSWORD: tei_integration_only
+          POSTGRES_DB: tei_oapo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_oapo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      TEI_OAPO_ADMIN_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_oapo?sslmode=disable
+      TEI_OAPO_CONFIRM_ISOLATED: tei_oapo
+    steps:
+      - name: 検証対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Gitの版と作業領域を検証
+        id: source_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+            read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+            test -z "${extra:-}"
+            test "$merge" = "$GITHUB_SHA"
+            test "$head" = "${{ github.event.pull_request.head.sha }}"
+          fi
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+
+      - name: Go実行環境を準備
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      - name: 委譲ハーネスのログイン役割を用意する
+        shell: bash
+        env:
+          PGPASSWORD: tei_integration_only
+        run: |
+          set -euo pipefail
+          # The delegation harness reuses the admin DSN's password for the
+          # oapo_server and oapo_credit login roles (roleDSN keeps the
+          # password). The service container does not create those roles with
+          # a password, so this step sets it. ResetSchemas creates the roles
+          # if missing; the password is what makes the swap work.
+          docker_id="$(docker ps --filter "ancestor=postgres:16" --format "{{.ID}}" | head -1)"
+          docker exec "$docker_id" psql -U tei -d tei_oapo \
+            -c "ALTER ROLE oapo_server PASSWORD 'tei_integration_only'" \
+            -c "ALTER ROLE oapo_credit PASSWORD 'tei_integration_only'" \
+            || docker exec "$docker_id" psql -U tei -d tei_oapo \
+            -c "CREATE ROLE oapo_server LOGIN PASSWORD 'tei_integration_only'" \
+            -c "CREATE ROLE oapo_credit LOGIN PASSWORD 'tei_integration_only'"
+
+      - name: 権限委譲の不変条件と失効を実試験で検証する
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./tools/reference-order-assist-provider-offline/
+          test -z "$(gofmt -l tools/reference-order-assist-provider-offline)"
+          test -n "${TEI_OAPO_ADMIN_DSN:-}"
+          test "${TEI_OAPO_CONFIRM_ISOLATED:-}" = "tei_oapo"
+          log="$RUNNER_TEMP/delegation-test.log"
+          go test -race -count=1 -v ./tools/reference-order-assist-provider-offline/ \
+            -run 'TestPostgresDG01|TestPostgresDG02|TestPostgresDG03|TestPostgresDG04|TestPostgresDG05|TestPostgresDG06|TestPostgresDG07|TestPostgresDG08|TestPostgresDG09|TestPostgresDG10|TestPostgresDG11|TestPostgresPWF01|TestPostgresC5' | tee "$log"
+          required=(
+            'TestPostgresDG01DelegationRefusesAmplification'
+            'TestPostgresDG01bDelegationRefusesAnUnknownDelegator'
+            'TestPostgresDG02DelegationRefusesSelfDelegation'
+            'TestPostgresDG03DelegationRefusesAChain'
+            'TestPostgresDG04RevocationEndsTheDelegationAndKeepsItsHistory'
+            'TestPostgresDG05ARevokedDelegationFreesTheSlot'
+            'TestPostgresDG06RefusalsAreRecorded'
+            'TestPostgresDG07SelfApprovalIsRefusedEvenWithADelegation'
+            'TestPostgresDG07bOpenCaseRefusesAnUnknownApplicant'
+            'TestPostgresDG08DelegationTermIsAClosedIntervalOnFourBoundaries'
+            'TestPostgresDG09DelegationAmountCapBoundsTheDelegate'
+            'TestPostgresDG10DelegationCaseScopeDoesNotTravel'
+            'TestPostgresDG11SoDExcludesADecidedStagePerPolicy'
+            'TestPostgresDG11bWithoutSoDDeclarationTheSameActorMayDecideTwoStages'
+            'TestPostgresPWF01ApprovalPinnedToQuoteDigest'
+          )
+          for name in "${required[@]}"; do
+            grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "unexpected SKIP in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "unexpected FAIL in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+
+      - name: 検証後の変更を拒否
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+
+  consumer-deployment:
+    name: 消費者の行Scopeの配備一往復
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tei
+          POSTGRES_PASSWORD: tei_integration_only
+          POSTGRES_DB: tei_consumer_own_row
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tei -d tei_consumer_own_row"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GOENV: off
+      GOWORK: off
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      TEI_CONSUMER_OWN_ROW_PG_DSN: postgres://tei:tei_integration_only@localhost:5432/tei_consumer_own_row?sslmode=disable
+      TEI_CONSUMER_OWN_ROW_PG_CONFIRM_ISOLATED: tei_consumer_own_row
+    steps:
+      - name: 検証対象を取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Gitの版と作業領域を検証
+        id: source_check
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+            read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+            test -z "${extra:-}"
+            test "$merge" = "$GITHUB_SHA"
+            test "$head" = "${{ github.event.pull_request.head.sha }}"
+          fi
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
+
+      - name: Go実行環境を準備
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          check-latest: false
+          cache: false
+
+      - name: 消費者の行Scopeの配備一往復を実試験で検証する
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./tools/reference-consumer-own-row-deployment/
+          test -z "$(gofmt -l tools/reference-consumer-own-row-deployment)"
+          test -n "${TEI_CONSUMER_OWN_ROW_PG_DSN:-}"
+          test "${TEI_CONSUMER_OWN_ROW_PG_CONFIRM_ISOLATED:-}" = "tei_consumer_own_row"
+          log="$RUNNER_TEMP/consumer-deployment-test.log"
+          go test -race -count=3 -v ./tools/reference-consumer-own-row-deployment/ | tee "$log"
+          required=(
+            'TestDeploymentServesTheOwnRowOverRealPostgres'
+          )
+          for name in "${required[@]}"; do
+            grep -Eq -- "^[[:space:]]*--- PASS: ${name} \(" "$log" || { echo "required test did not PASS: ${name}" >&2; exit 1; }
+          done
+          if grep -Eq -- '^[[:space:]]*--- SKIP:' "$log"; then
+            echo "unexpected SKIP in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- SKIP:' "$log" >&2
+            exit 1
+          fi
+          if grep -Eq -- '^[[:space:]]*--- FAIL:' "$log"; then
+            echo "unexpected FAIL in the real-PG run:" >&2
+            grep -E -- '^[[:space:]]*--- FAIL:' "$log" >&2
+            exit 1
+          fi
+
+      - name: 検証後の変更を拒否
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all --ignored=matching)"
