@@ -119,3 +119,25 @@ func TestPrepareCWithoutDeclaredLimitsKeepsTheDefaults(t *testing.T) {
 		t.Fatalf("a Workspace with no declared limits produced %d/%d", input.MaxKeys, input.MaxRows)
 	}
 }
+
+func TestPrepareCPreservesOverlapScope(t *testing.T) {
+	input, err := workspaceinput.PrepareC(loadFixture(t, "overlap-scope"), "sensor", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input.Rules) != 2 {
+		t.Fatalf("prepared %d rules, want 2", len(input.Rules))
+	}
+	grouped, ungrouped := input.Rules[0], input.Rules[1]
+	if grouped.Validation.Relation != "organization.department.members" ||
+		grouped.Validation.Attribute != "organization.membership.starts_on" ||
+		grouped.Validation.Compared != "organization.membership.ends_on" ||
+		grouped.Validation.GroupBy != "organization.membership.person_id" ||
+		!grouped.Validation.OpenEnded ||
+		grouped.AttributeType != "std.date" || grouped.ComparedType != "std.date" {
+		t.Fatalf("wrong scoped period: %+v", grouped)
+	}
+	if ungrouped.Validation.GroupBy != "" || ungrouped.Validation.OpenEnded {
+		t.Fatalf("applied grouping or open periods without a declaration: %+v", ungrouped)
+	}
+}

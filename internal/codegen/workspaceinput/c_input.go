@@ -5,7 +5,9 @@ import (
 
 	"tei/internal/codegen/cemit"
 	"tei/internal/core"
+	"tei/internal/ir"
 	"tei/internal/semantic"
+	"tei/internal/validation"
 	"tei/internal/workspace"
 )
 
@@ -47,6 +49,7 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 		}
 		implementations[id] = selection.Implementation
 	}
+	var overlapDiagnostics map[string]string
 	for _, namespace := range loaded.World.Semantics {
 		for _, rule := range namespace.Validations {
 			switch rule.Kind {
@@ -104,15 +107,18 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 				input.Rules = append(input.Rules, cemit.Rule{
 					Validation: rule, AttributeType: "std.date", ComparedType: "std.date",
 				})
-			case semantic.ValidationRelationUnique:
-				input.Rules = append(input.Rules, cemit.Rule{Validation: rule})
 			case semantic.ValidationNoOverlap:
-				if types[rule.Attribute] != "std.date" || types[rule.Compared] != "std.date" {
-					return input, fmt.Errorf("validation %s requires resolved std.date attributes on both sides", rule.ID)
+				if overlapDiagnostics == nil {
+					overlapDiagnostics = semanticRuleErrors(loaded.World)
+				}
+				if reason, bad := overlapDiagnostics[string(rule.ID)]; bad {
+					return cemit.Input{}, fmt.Errorf("invalid no-overlap rule %s: %s", rule.ID, reason)
 				}
 				input.Rules = append(input.Rules, cemit.Rule{
 					Validation: rule, AttributeType: "std.date", ComparedType: "std.date",
 				})
+			case semantic.ValidationRelationUnique:
+				input.Rules = append(input.Rules, cemit.Rule{Validation: rule})
 			case semantic.ValidationRequiredIf:
 				if rule.Compared == "" {
 					return input, fmt.Errorf("validation %s names no attribute that makes %s required", rule.ID, rule.Attribute)
@@ -127,6 +133,22 @@ func PrepareC(loaded workspace.Result, prefix string, scale uint8) (cemit.Input,
 		return input, fmt.Errorf("the Workspace has no rule cemit can generate")
 	}
 	return input, nil
+}
+
+// semanticRuleErrors reuses Workspace validation for rules that require
+// resolved types and a subject inside the declared relation.
+func semanticRuleErrors(world ir.World) map[string]string {
+	reasons := make(map[string]string)
+	for _, diagnostic := range validation.Validate(world) {
+		if diagnostic.Severity == validation.Error && diagnostic.Subject != nil &&
+			diagnostic.Subject.Kind == "semantic-validation" {
+			id := diagnostic.Subject.ID
+			if _, recorded := reasons[id]; !recorded {
+				reasons[id] = diagnostic.Code + ": " + diagnostic.Message
+			}
+		}
+	}
+	return reasons
 }
 
 // slicesClone is slices.Clone for the rule inputs, kept here so the file does
