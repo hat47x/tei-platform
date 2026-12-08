@@ -45,6 +45,34 @@ var packageAllowlist = []string{
 	"internal/workspace",
 }
 
+// packageTestFileLimit is the number of _test.go files above which a package
+// needs a decision. It is higher than the production limit because a test file
+// is smaller and narrower in scope: one test file per behaviour is a reasonable
+// shape, while 100 production files in one namespace is not. 100 is where
+// finding one test starts to mean scanning instead of looking.
+const packageTestFileLimit = 100
+
+// packageTestAllowlist names the packages that are already over the test limit.
+// Each entry is a decision to defer the split, not a claim that the package is
+// fine as it is. Remove an entry when the tests are split (usually by moving
+// them to a _test package); never add one without a stated reason.
+var packageTestAllowlist = []string{
+	// cmd/tei: one test file per CLI behaviour, and the CLI surface is what the
+	// contract tests cover. Splitting means moving tests to a _test package or
+	// grouping them by command family; both are worth doing but neither is done.
+	"cmd/tei",
+	// One test file per procedure shape the tool reads.
+	"tools/reference-business-procedure-check",
+	// One test file per operation kind, mirroring the production layout.
+	"internal/operations",
+	// One test file per workspace concern, mirroring the production layout.
+	"internal/workspace",
+	// One test file per grammar construct, mirroring the parser.
+	"internal/syntax",
+	// One test file per validation rule family.
+	"internal/validation",
+}
+
 // packageSize is one package and how many files it holds.
 type packageSize struct {
 	rel       string
