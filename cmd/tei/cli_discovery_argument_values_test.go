@@ -183,7 +183,7 @@ func TestDiscoveryArgumentValuesMatchImplementation(t *testing.T) {
 			"direction":    modelref.TraceDirections,
 			"mode":         modelref.TraceModes,
 		},
-		"view":              {"format": []string{"text", "json", "html", "print", "xlsx", "pdf"}},
+		"view":              {"format": []string{"text", "json", "html", "print", "xlsx", "pdf"}, "report-template-place": []string{"right", "below"}},
 		"knowledge-context": {"disclose": knowledgecontext.SelectableDisclosureSections},
 	} {
 		got, ok := sets[name]
