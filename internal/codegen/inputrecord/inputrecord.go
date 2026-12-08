@@ -10,6 +10,7 @@ package inputrecord
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"tei/internal/codegen/record"
@@ -53,9 +54,8 @@ type Options struct {
 // against the same loaded bytes before recording the manifest identity,
 // managed Source revision and declaring artifact digests.
 //
-// It does not re-load the Workspace. A caller that edits the Sources between
-// this call and Emit gets a record that no longer describes what was lowered,
-// which is why the intended order is Load -> FromLoad -> Emit -> ManifestFor.
+// It does not re-load the Workspace. The caller must lower and record the
+// same loaded snapshot.
 func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error) {
 	kind := opts.Kind
 	if kind == "" {
@@ -63,9 +63,6 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 	}
 	if kind != "semantic-validation" {
 		return record.InputRecord{}, fmt.Errorf("input record does not know how to observe design kind %q", kind)
-	}
-	if strings.TrimSpace(opts.Root) == "" {
-		return record.InputRecord{}, fmt.Errorf("input record needs the Workspace root the Load was made from")
 	}
 	ids := opts.Rules
 	if ids == nil {
@@ -76,41 +73,80 @@ func FromLoad(loaded workspace.Result, opts Options) (record.InputRecord, error)
 	} else if opts.Rule != "" || len(ids) == 0 {
 		return record.InputRecord{}, fmt.Errorf("input record needs either a singular rule or a nonempty rules list")
 	}
-	if len(loaded.Imports) != 0 {
-		// An imported Workspace contributes semantics whose bytes are not
-		// part of this Load, so the record could not name them. Refuse
-		// instead of recording a partial observation as if it were whole.
-		return record.InputRecord{}, fmt.Errorf("input record cannot observe a Workspace with imports; its provider bytes are not part of this Load")
-	}
-	index, err := workspace.BuildSourceIndexFromLoad(opts.Root, loaded)
+	observation, err := ObserveRules(loaded, opts.Root, ids)
 	if err != nil {
-		return record.InputRecord{}, fmt.Errorf("index the generation's own Load: %w", err)
+		return record.InputRecord{}, err
 	}
-	manifest := loaded.ManifestIdentity()
 	input := record.InputRecord{
 		Schema:         record.InputRecordSchema,
 		Generator:      opts.Generator,
 		Lock:           opts.Lock,
-		Workspace:      record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
-		SourceRevision: sourceindex.ModelRevision(index),
+		Workspace:      observation.Workspace,
+		SourceRevision: observation.SourceRevision,
 		Target:         opts.Target,
 		Commit:         opts.Commit,
 		Changes:        opts.Changes,
 		ExternalInputs: opts.ExternalInputs,
 	}
-	for _, id := range ids {
-		pin, err := pinRule(loaded, index, id)
-		if err != nil {
-			return record.InputRecord{}, err
-		}
-		if opts.Rules == nil {
-			input.Rule = pin
-		} else {
-			input.Schema = record.InputRecordSchemaV2
-			input.Rules = append(input.Rules, pin)
-		}
+	if opts.Rules == nil {
+		input.Rule = observation.Rules[0]
+	} else {
+		input.Schema = record.InputRecordSchemaV2
+		input.Rules = observation.Rules
 	}
 	return record.NewInputRecord(input)
+}
+
+// WorkspaceObservation pins the declaring source of each lowered validation
+// and the managed source revision in the generation's Workspace load.
+type WorkspaceObservation struct {
+	Workspace      record.WorkspacePin `json:"workspace"`
+	SourceRevision string              `json:"sourceRevision"`
+	// SourceArtifacts lists the members of SourceRevision in path order.
+	SourceArtifacts []sourceindex.Artifact `json:"sourceArtifacts"`
+	Rules           []record.SourcePin     `json:"rules"`
+}
+
+// ObserveRules reads pins in canonical rule order from the same loaded
+// snapshot used for lowering. The observation does not include the generator
+// or toolchain identity.
+func ObserveRules(loaded workspace.Result, root string, ids []string) (WorkspaceObservation, error) {
+	if strings.TrimSpace(root) == "" {
+		return WorkspaceObservation{}, fmt.Errorf("input record needs the Workspace root the Load was made from")
+	}
+	if len(ids) == 0 {
+		return WorkspaceObservation{}, fmt.Errorf("input record needs at least one lowered rule")
+	}
+	if len(loaded.Imports) != 0 {
+		return WorkspaceObservation{}, fmt.Errorf("input record cannot observe a Workspace with imports; its provider bytes are not part of this Load")
+	}
+	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
+	if err != nil {
+		return WorkspaceObservation{}, fmt.Errorf("index the generation's own Load: %w", err)
+	}
+	manifest := loaded.ManifestIdentity()
+	observation := WorkspaceObservation{
+		Workspace:       record.WorkspacePin{Path: manifest.Path, SHA256: manifest.SHA256},
+		SourceRevision:  sourceindex.ModelRevision(index),
+		SourceArtifacts: index.Artifacts,
+		Rules:           make([]record.SourcePin, 0, len(ids)),
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, repeated := seen[id]; repeated {
+			return WorkspaceObservation{}, fmt.Errorf("input record contains duplicate rule %s", id)
+		}
+		seen[id] = struct{}{}
+		pin, err := pinRule(loaded, index, id)
+		if err != nil {
+			return WorkspaceObservation{}, err
+		}
+		observation.Rules = append(observation.Rules, pin)
+	}
+	sort.Slice(observation.Rules, func(i, j int) bool {
+		return observation.Rules[i].Subject.ID < observation.Rules[j].Subject.ID
+	})
+	return observation, nil
 }
 
 func pinRule(loaded workspace.Result, index sourceindex.Index, id string) (record.SourcePin, error) {
