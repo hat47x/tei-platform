@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"tei/internal/runlog"
 	"tei/internal/sourceindex"
 )
 
@@ -212,4 +213,116 @@ func manifestMemberNamed(manifest Manifest, name string) (ManifestMember, bool) 
 		}
 	}
 	return ManifestMember{}, false
+}
+
+// PublicationJournalReport is the answer to "does the journal's history agree
+// with the published set" — the execution-origin row of the W6 acceptance
+// table (#4411 round of 2026-12-04): the run key, the plan and source
+// revisions, the attempt and fence, and the status the journal carries for
+// the set's own attempt.
+//
+// The journal does not carry the build identity (that column shape belongs to
+// #1130), so the execution version is not cross-checked here; the published
+// record's own Identity field is what names it.
+type PublicationJournalReport struct {
+	// Found is whether the journal holds any record for the set's run key.
+	// A set published without a journal has no history, and the resume
+	// decision over it would start, not resume.
+	Found bool `json:"found"`
+	// AttemptMatched is true when a journal record for the set's own attempt
+	// agrees with the published record on status, fence, plan and source
+	// revisions — the same mapping AppendJournal wrote with. When it is
+	// false, the disagreement is named in Problems.
+	AttemptMatched bool `json:"attemptMatched"`
+	// LastAttempt is the attempt number of the journal's last record for the
+	// run key. A number past the set's own attempt means the history
+	// continued after this set was published: the set is an older snapshot
+	// of the run, not its latest state, and the answer names that instead of
+	// reading freshness from optimism.
+	LastAttempt int `json:"lastAttempt,omitempty"`
+	// Problems names every disagreement the checks found. An empty list means
+	// "the checks that ran found nothing".
+	Problems []string `json:"problems,omitempty"`
+}
+
+// VerifyPublishedJournal cross-checks the published set's run record against
+// the journal the runs append to. The journal is the history the resume
+// decision reads; a published set whose record disagrees with what the
+// journal recorded — or whose history continued past the set's attempt — is
+// named, not rounded away.
+//
+// The published record and the journal record are compared through the same
+// mapping AppendJournal uses (JournalRecord), so a drift is a change in one
+// of the two writers, not a difference between two vocabularies.
+func VerifyPublishedJournal(dir string, journal runlog.File) (PublicationJournalReport, error) {
+	if dir == "" {
+		return PublicationJournalReport{}, fmt.Errorf("output directory is required")
+	}
+	rawRecord, err := os.ReadFile(filepath.Join(dir, RecordFileName))
+	if err != nil {
+		return PublicationJournalReport{}, fmt.Errorf("read the run record: %w", err)
+	}
+	var record RunRecord
+	if err := json.Unmarshal(rawRecord, &record); err != nil {
+		return PublicationJournalReport{}, fmt.Errorf("decode the run record: %w", err)
+	}
+	if record.RunKey == "" {
+		return PublicationJournalReport{}, fmt.Errorf("the run record carries no run key; the journal lookup cannot name what to look for")
+	}
+	records, err := journal.Records()
+	if err != nil {
+		return PublicationJournalReport{}, fmt.Errorf("read the run log: %w", err)
+	}
+
+	expected := JournalRecord(record)
+	report := PublicationJournalReport{}
+	sawOwnAttempt := false
+	var attemptProblems []string
+	for _, entry := range records {
+		if entry.RunKey != record.RunKey {
+			continue
+		}
+		report.Found = true
+		if entry.Attempt > report.LastAttempt {
+			report.LastAttempt = entry.Attempt
+		}
+		if entry.Attempt != record.Attempt {
+			continue
+		}
+		sawOwnAttempt = true
+		// The set's own attempt: the columns the journal carries must be the
+		// ones the published record maps to.
+		if entry.Status != expected.Status {
+			attemptProblems = append(attemptProblems, fmt.Sprintf(
+				"status: the journal says %q, the published record's verdict maps to %q", entry.Status, expected.Status))
+		}
+		if entry.FenceEpoch != expected.FenceEpoch {
+			attemptProblems = append(attemptProblems, fmt.Sprintf(
+				"fence: the journal says %d, the published record says %d", entry.FenceEpoch, expected.FenceEpoch))
+		}
+		if entry.PlanRevision != expected.PlanRevision {
+			attemptProblems = append(attemptProblems, fmt.Sprintf(
+				"plan revision: the journal says %q, the published record says %q", entry.PlanRevision, expected.PlanRevision))
+		}
+		if entry.SourceRevision != expected.SourceRevision {
+			attemptProblems = append(attemptProblems, fmt.Sprintf(
+				"source revision: the journal says %q, the published record says %q", entry.SourceRevision, expected.SourceRevision))
+		}
+	}
+	if sawOwnAttempt && len(attemptProblems) == 0 {
+		report.AttemptMatched = true
+	}
+	if len(attemptProblems) > 0 {
+		report.Problems = append(report.Problems, attemptProblems...)
+	}
+	if !report.Found {
+		report.Problems = append(report.Problems,
+			"the journal has no record for this run key; the published set has no history the resume decision could consult")
+	}
+	if report.Found && report.LastAttempt != record.Attempt {
+		report.Problems = append(report.Problems, fmt.Sprintf(
+			"freshness: the journal's last record for this run key is attempt %d, the set is attempt %d; the set is an older snapshot of the run",
+			report.LastAttempt, record.Attempt))
+	}
+	return report, nil
 }
