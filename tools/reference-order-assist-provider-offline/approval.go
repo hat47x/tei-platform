@@ -17,6 +17,13 @@ type Stage struct {
 	Role         string `json:"role"`
 	CreditBefore bool   `json:"creditBefore,omitempty"` // the external credit must be consumed before this stage decides
 	SendbackTo   string `json:"sendbackTo,omitempty"`
+	// Exclude declares stage IDs whose decisions this stage may not share an
+	// actor with. A policy uses it to separate duties (SoD): whoever decided
+	// an excluded stage on the same case cannot also decide this stage, no
+	// matter which role they hold or which delegation they present. The pair
+	// is symmetric: declaring S2 excludes S1 means the S1 approver cannot
+	// decide S2 and the S2 approver cannot decide S1.
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // Policy is a versioned approval policy. A case is pinned to the version
@@ -138,7 +145,11 @@ var (
 	ErrDelegationOutOfTerm = errors.New("delegation does not cover the business date")
 	// ErrSelfApproval is a decision on the actor's own case. A delegation
 	// does not cure it: the interest conflict stands whoever holds the pen.
-	ErrSelfApproval   = errors.New("the actor is the case's own applicant")
+	ErrSelfApproval = errors.New("the actor is the case's own applicant")
+	// ErrSoDConflict: the actor already decided a stage the policy declares
+	// excluded from this one, on the same case. 職務分掌の排他は、役職や委任が
+	// あっても免除されない。
+	ErrSoDConflict    = errors.New("the actor already decided a stage excluded from this one")
 	ErrCreditNotReady = errors.New("external credit is not consumed for this quote digest")
 	ErrNoSendback     = errors.New("stage declares no sendback target")
 	ErrUnmappedStage  = errors.New("case is at a stage the migration does not map")
@@ -464,6 +475,7 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 	if applicant != nil && *applicant != "" && *applicant == d.Actor {
 		return refuse(ErrSelfApproval, map[string]any{"applicant": *applicant})
 	}
+
 	var qStatus, qDigest, bizDate string
 	if err := tx.QueryRow(ctx, `SELECT status, digest FROM oapo.quote WHERE quote_id=$1 FOR SHARE`, c.QuoteID).Scan(&qStatus, &qDigest); err != nil {
 		return err
@@ -486,6 +498,21 @@ func (s *Server) Decide(ctx context.Context, d Decision) error {
 		return refuse(ErrWrongStage, map[string]any{"caseStage": c.Stage})
 	}
 	stage := p.Stages[idx]
+	// 職務分掌の排他。Policy がこの段に Exclude を宣言していれば、同じ案件で
+	// 排他対象の段を既に判断した actor は、役職・委任の如何を問わず、この段を
+	// 判断できない。排他は対称である。判定は、有効な判断の記録（approval_action）
+	// を読んで行う。差し戻しで無効化された判断は、排他の根拠にならない。
+	if len(stage.Exclude) > 0 {
+		var excludedStage string
+		err := tx.QueryRow(ctx, `SELECT stage FROM oapo.approval_action
+			WHERE case_id=$1 AND actor=$2 AND valid AND decision='approve' AND stage = ANY($3) LIMIT 1`,
+			d.CaseID, d.Actor, stage.Exclude).Scan(&excludedStage)
+		if err == nil {
+			return refuse(ErrSoDConflict, map[string]any{"decidedStage": excludedStage, "thisStage": d.Stage})
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
 	var role string
 	if err := tx.QueryRow(ctx, `SELECT role FROM oapo.principal WHERE principal_id=$1`, d.Actor).Scan(&role); err != nil {
 		return refuse(ErrNotAuthorized, map[string]any{})

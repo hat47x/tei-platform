@@ -33,6 +33,7 @@ func TestPrepareCFeedsTheGenerator(t *testing.T) {
 		{"decimal rules", "decimal"},
 		{"date rule", "date"},
 		{"relation-unique rule", "relation"},
+		{"no-overlap rules", "overlap-scope"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			workspaceDir := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", tc.fixture)
@@ -162,4 +163,50 @@ func cGeneratorBinary(t *testing.T) string {
 		t.Fatalf("build the generator: %v\n%s", err, raw)
 	}
 	return binary
+}
+
+func TestWorkspaceCLIRefusesInvalidOverlapScope(t *testing.T) {
+	source := filepath.Join("..", "..", "internal", "codegen", "workspaceinput", "testdata", "c", "overlap-scope")
+	for _, tc := range []struct {
+		name string
+		file string
+		from string
+		to   string
+		code string
+	}{
+		{"single-valued relation", "membership.tei", "membership many", "membership one", "SEMANTIC_VALIDATION_RELATION_NOT_MANY"},
+		{"group outside the relation", "periods.tei.md", "organization.membership.person_id", "organization.department.name", "SEMANTIC_VALIDATION_ATTRIBUTE_OUTSIDE_RELATION_TARGET"},
+		{"time instant instead of date", "membership.tei", "CalendarDay from std.date", "CalendarDay from std.datetime", "SEMANTIC_VALIDATION_NO_OVERLAP_REQUIRES_DATE_ATTRIBUTES"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			workspaceDir := filepath.Join(root, "workspace")
+			if err := os.CopyFS(workspaceDir, os.DirFS(source)); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(workspaceDir, "semantic", tc.file)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Count(raw, []byte(tc.from)) != 1 {
+				t.Fatal("test edit must match exactly once")
+			}
+			if err := os.WriteFile(path, bytes.Replace(raw, []byte(tc.from), []byte(tc.to), 1), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(root, "out")
+			receipt := filepath.Join(root, "receipt.json")
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"-workspace", workspaceDir, "-out", out, "-artifact-out", receipt}, &stdout, &stderr)
+			if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.code) {
+				t.Fatalf("exit=%d stdout=%q stderr=%q; want %s", code, stdout.String(), stderr.String(), tc.code)
+			}
+			for _, path := range []string{out, receipt} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("invalid scope published %s: %v", path, err)
+				}
+			}
+		})
+	}
 }

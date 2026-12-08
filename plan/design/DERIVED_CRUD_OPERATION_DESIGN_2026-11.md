@@ -1,4 +1,16 @@
-# Data-first から標準CRUD・検索・保守画面までの導出（設計候補）
+# Data-first から標準CRUD・検索・保守画面までの導
+**実ブラウザー計測での追加実測（2026-12-07）。** 業務キーの入力欄をrendererの実行UIへ足した後、update を実Chromiumから実行すると、Host合成が語彙を設定していないため次の拒否で止まることを実測した。
+
+```
+capability school.student.save does not declare outcome "updated";
+its declared outcomes are conflict, saved (set Outcomes on this adapter or fix the declaration)
+```
+
+これはAdapterの宣言照合が**正しく働いている**証拠である（宣言外の語で書いたふりをしない）。したがって、update実行の残りの阻害要因は1点に絞られた。**Host合成（`-write-dsn`）が契約の語を設定していない**ことである。選べる道と意味は次のとおりで、判断は #1127 の Owner のもの。**私は採用を決めていない。**
+
+1. **Host合成が、bindingが指すCapabilityの宣言から成功語を読んで設定する。** 汎用で、Workspaceを変えても動く。ただし「成功語が1つ」を仮定する規則（例: `conflict` 以外の最初の語）を導入することになる。宣言だけではどれが成功語かは読めない（`saved` も `cancelled` も宣言に書かれた語で、意味はOwnerのもの）。
+2. **Host合成が、起動時に語彙を引数で受ける。** 意味の判断をHostの運用者に残す。Workspaceごとに設定が要る。
+3. **Adapterを、能力IDごとの語彙で設定できる形に広げる。** 1と2の中間。合成は既定を持ち、運用が上書きする。出（設計候補）
 
 - 状態: **提案中（未採用）**
 - 対応課題: [#1127](https://github.com/hat47x/tei-platform/issues/1127)（Critical Product Gap: Data-first から標準CRUD/検索/保守画面までの即時実行）

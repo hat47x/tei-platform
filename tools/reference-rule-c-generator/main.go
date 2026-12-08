@@ -35,6 +35,7 @@ import (
 	"tei/internal/codegen/record"
 	"tei/internal/codegen/workspaceinput"
 	"tei/internal/workspace"
+	"tei/tools/internal/outputpath"
 )
 
 // ReceiptSchema names the receipt this command writes.
@@ -108,6 +109,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// The files are written before the receipt, so a receipt on disk says the
 	// files it names are there too.
 	if receipt.Outcome == "generated" {
+		for _, file := range files {
+			path := filepath.Join(*outDir, filepath.FromSlash(file.Path))
+			collision, err := outputpath.SameFile(*artifactOut, path)
+			if err != nil {
+				fmt.Fprintln(stderr, "resolve receipt and generated file destinations:", err)
+				return 1
+			}
+			if collision {
+				fmt.Fprintf(stderr, "receipt path overlaps generated file %q\n", file.Path)
+				return 1
+			}
+		}
 		if err := writeFiles(*outDir, files); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
