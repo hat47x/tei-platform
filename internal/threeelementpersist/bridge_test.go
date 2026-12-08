@@ -12,7 +12,7 @@ func probeModel() threeelement.ThreeElementModel {
 	model := threeelement.NewThreeElementModel("probe", "Probe")
 	model.DataElements = []threeelement.DataElement{{
 		ID: "sales.order", Name: "Order",
-		CompositeKey: []string{"order_id"},
+		CompositeKey: []string{"sales.order.order_id"},
 		Attributes: []threeelement.DataAttribute{
 			{ID: "sales.order.order_id", Name: "Order ID", Type: "text", Key: true},
 			{ID: "sales.order.status", Name: "Status", Type: "text"},
@@ -42,10 +42,11 @@ func TestApplyCopiesTheDeclaredTableAndColumns(t *testing.T) {
 		},
 	}
 
-	model, unmatched := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
-	if len(unmatched) != 0 {
-		t.Fatalf("unmatched = %+v, want none", unmatched)
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	if len(applied.Unmatched) != 0 {
+		t.Fatalf("unmatched = %+v, want none", applied.Unmatched)
 	}
+	model := applied.Model
 
 	var order *threeelement.DataElement
 	for i := range model.DataElements {
@@ -99,20 +100,21 @@ func TestApplyReportsAMappingTheModelDoesNotDeclare(t *testing.T) {
 		},
 	}
 
-	_, unmatched := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
-	if len(unmatched) != 1 {
-		t.Fatalf("unmatched = %+v, want one", unmatched)
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	if len(applied.Unmatched) != 1 {
+		t.Fatalf("unmatched = %+v, want one", applied.Unmatched)
 	}
-	if unmatched[0].DataID != "sales.ghost" {
-		t.Fatalf("dataId = %q", unmatched[0].DataID)
+	unmatched := applied.Unmatched[0]
+	if unmatched.DataID != "sales.ghost" {
+		t.Fatalf("dataId = %q", unmatched.DataID)
 	}
-	if unmatched[0].Table != "public.ghost_table" {
-		t.Fatalf("table = %q", unmatched[0].Table)
+	if unmatched.Table != "public.ghost_table" {
+		t.Fatalf("table = %q", unmatched.Table)
 	}
-	if unmatched[0].Reason == "" {
+	if unmatched.Reason == "" {
 		t.Fatalf("the disagreement states no reason")
 	}
-	if line := DescribeUnmatched(unmatched[0]); line == "" {
+	if line := DescribeUnmatched(unmatched); line == "" {
 		t.Fatalf("DescribeUnmatched returned an empty line")
 	}
 }
@@ -131,7 +133,7 @@ func TestApplyLeavesAnUndeclaredColumnEmpty(t *testing.T) {
 		},
 	}
 
-	model, _ := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	model := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping}).Model
 	for _, element := range model.DataElements {
 		if element.ID != "sales.order" {
 			continue
@@ -166,7 +168,7 @@ func TestApplyDoesNotMutateTheCallersModel(t *testing.T) {
 			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id"},
 		},
 	}
-	_, _ = ApplyPersistenceDeclarations(original, []persistence.Mapping{mapping})
+	_ = ApplyPersistenceDeclarations(original, []persistence.Mapping{mapping})
 
 	for _, element := range original.DataElements {
 		if element.Table != "" {
@@ -183,11 +185,138 @@ func TestApplyDoesNotMutateTheCallersModel(t *testing.T) {
 
 // An empty mapping list leaves the model as it was: nothing declared, so nothing applied.
 func TestApplyWithNoMappingsChangesNothing(t *testing.T) {
-	model, unmatched := ApplyPersistenceDeclarations(probeModel(), nil)
-	if len(unmatched) != 0 {
-		t.Fatalf("unmatched = %+v", unmatched)
+	applied := ApplyPersistenceDeclarations(probeModel(), nil)
+	if len(applied.Unmatched) != 0 {
+		t.Fatalf("unmatched = %+v", applied.Unmatched)
 	}
+	model := applied.Model
 	if persisting := threeelement.DerivePersistenceMapping(model); persisting.Mapped {
 		t.Fatalf("a model with no declared mapping is reported as mapped")
+	}
+}
+
+// TEI's declaration also names the primary key. Carrying it makes the model's key
+// obligations come from that declaration instead of from a developer restating them.
+func TestApplyCarriesTheDeclaredPrimaryKey(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		PrimaryKey:   []core.CanonicalID{core.CanonicalID("sales.order.order_id")},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id",
+				Nullability: persistence.Required},
+		},
+	}
+
+	// A model that states no key of its own.
+	model := probeModel()
+	model.DataElements[0].CompositeKey = nil
+	for i := range model.DataElements[0].Attributes {
+		model.DataElements[0].Attributes[i].Key = false
+	}
+
+	applied := ApplyPersistenceDeclarations(model, []persistence.Mapping{mapping})
+	if len(applied.KeyDisagreements) != 0 {
+		t.Fatalf("key disagreements = %+v, want none", applied.KeyDisagreements)
+	}
+	if got := applied.Model.DataElements[0].CompositeKey; len(got) != 1 ||
+		got[0] != "sales.order.order_id" {
+		t.Fatalf("compositeKey = %v, want [sales.order.order_id]", got)
+	}
+	// The attribute is marked as a key too, so the row check's key obligations exist.
+	marked := false
+	for _, attribute := range applied.Model.DataElements[0].Attributes {
+		if attribute.ID == "sales.order.order_id" && attribute.Key {
+			marked = true
+		}
+	}
+	if !marked {
+		t.Fatalf("the declared key attribute is not marked as a key")
+	}
+	// And the row check now states key obligations for this element.
+	obligations := threeelement.DiscoverObligations(applied.Model)
+	seen := false
+	for _, obligation := range obligations.Obligations {
+		if obligation.Kind == threeelement.ObligationKeyPresent &&
+			obligation.SubjectID == "sales.order" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("no key obligation was derived from the declaration")
+	}
+}
+
+// A key the model already states is NOT overwritten: two statements of the key that
+// disagree are reported and neither is preferred.
+func TestApplyReportsAKeyDisagreementInsteadOfChoosing(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		PrimaryKey:   []core.CanonicalID{core.CanonicalID("sales.order.status")},
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.status"), Column: "status"},
+		},
+	}
+
+	// probeModel already states sales.order.order_id as its key.
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	if len(applied.KeyDisagreements) != 1 {
+		t.Fatalf("key disagreements = %+v, want one", applied.KeyDisagreements)
+	}
+	disagreement := applied.KeyDisagreements[0]
+	if disagreement.DataID != "sales.order" {
+		t.Fatalf("dataId = %q", disagreement.DataID)
+	}
+	// The model's key is kept, not replaced by the declaration's.
+	if got := applied.Model.DataElements[0].CompositeKey; len(got) != 1 ||
+		got[0] != "sales.order.order_id" {
+		t.Fatalf("compositeKey = %v, want the model's own key unchanged", got)
+	}
+	if disagreement.ModelSays[0] != "sales.order.order_id" {
+		t.Fatalf("modelSays = %v", disagreement.ModelSays)
+	}
+	if disagreement.TEISays[0] != "sales.order.status" {
+		t.Fatalf("teiSays = %v", disagreement.TEISays)
+	}
+	if line := DescribeKeyDisagreement(disagreement); line == "" {
+		t.Fatalf("DescribeKeyDisagreement returned an empty line")
+	}
+}
+
+// The nullability the declaration states is the model's: a column that is not `required`
+// becomes nullable, so the row check does not report a null there.
+func TestApplyCarriesTheDeclaredNullability(t *testing.T) {
+	mapping := persistence.Mapping{
+		ID:           core.CanonicalID("sales_core.order"),
+		SemanticData: core.CanonicalID("sales.order"),
+		Table:        "public.xtea_orders",
+		Columns: []persistence.ColumnMapping{
+			{Attribute: core.CanonicalID("sales.order.order_id"), Column: "order_id",
+				Nullability: persistence.Required},
+			{Attribute: core.CanonicalID("sales.order.status"), Column: "status",
+				Nullability: persistence.Optional},
+		},
+	}
+
+	applied := ApplyPersistenceDeclarations(probeModel(), []persistence.Mapping{mapping})
+	for _, element := range applied.Model.DataElements {
+		if element.ID != "sales.order" {
+			continue
+		}
+		for _, attribute := range element.Attributes {
+			switch attribute.ID {
+			case "sales.order.order_id":
+				if attribute.Nullable {
+					t.Fatalf("a required column became nullable")
+				}
+			case "sales.order.status":
+				if !attribute.Nullable {
+					t.Fatalf("an optional column stayed non-nullable")
+				}
+			}
+		}
 	}
 }

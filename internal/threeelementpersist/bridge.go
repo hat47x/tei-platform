@@ -33,12 +33,13 @@ import (
 // declare is returned in Unmatched so a caller sees the disagreement instead of a silent
 // no-op.
 func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
-	mappings []persistence.Mapping) (threeelement.ThreeElementModel, []Unmatched) {
+	mappings []persistence.Mapping) Applied {
 
 	// Build the declarations the mapping states, keyed by Data element identity and then
 	// by attribute identity.
 	tables := map[string]string{}
 	columns := map[string]map[string]DeclaredColumn{}
+	primaryKeys := map[string][]string{}
 	for i := range mappings {
 		mapping := mappings[i]
 		dataID := strings.TrimSpace(string(mapping.SemanticData))
@@ -60,12 +61,20 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 			}
 		}
 		columns[dataID] = byAttribute
+		if len(mapping.PrimaryKey) > 0 {
+			key := make([]string, 0, len(mapping.PrimaryKey))
+			for _, attribute := range mapping.PrimaryKey {
+				key = append(key, strings.TrimSpace(string(attribute)))
+			}
+			primaryKeys[dataID] = key
+		}
 	}
 
 	out := model
 	out.DataElements = make([]threeelement.DataElement, len(model.DataElements))
 	matched := map[string]bool{}
 	unmatched := []Unmatched{}
+	keyDisagreements := []KeyDisagreement{}
 
 	for i := range model.DataElements {
 		element := model.DataElements[i]
@@ -96,6 +105,31 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 			// check can report a null there.
 			attributes[j].Nullable = declared.Nullable
 		}
+		// The declared primary key becomes the model's composite key, so the key
+		// obligations come from TEI's declaration rather than from a developer restating
+		// them. A key the model already states is NOT overwritten: two statements of the
+		// key that disagree are reported, and neither is preferred.
+		if declaredKey, ok := primaryKeys[element.ID]; ok && len(declaredKey) > 0 {
+			stated := strings.TrimSpace(strings.Join(element.CompositeKey, "\x00"))
+			if stated == "" {
+				element.CompositeKey = declaredKey
+				for j := range attributes {
+					for _, keyAttribute := range declaredKey {
+						if attributes[j].ID == keyAttribute {
+							attributes[j].Key = true
+						}
+					}
+				}
+				element.Attributes = attributes
+			} else if stated != strings.TrimSpace(strings.Join(declaredKey, "\x00")) {
+				keyDisagreements = append(keyDisagreements, KeyDisagreement{
+					DataID:    element.ID,
+					ModelSays: append([]string(nil), element.CompositeKey...),
+					TEISays:   declaredKey,
+				})
+			}
+		}
+
 		element.Attributes = attributes
 		out.DataElements[i] = element
 	}
@@ -114,8 +148,11 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 	sort.Slice(unmatched, func(i, j int) bool {
 		return unmatched[i].DataID < unmatched[j].DataID
 	})
+	sort.Slice(keyDisagreements, func(i, j int) bool {
+		return keyDisagreements[i].DataID < keyDisagreements[j].DataID
+	})
 
-	return out, unmatched
+	return Applied{Model: out, Unmatched: unmatched, KeyDisagreements: keyDisagreements}
 }
 
 // Unmatched is a persistence mapping that names a Data element the model does not
@@ -135,4 +172,29 @@ func DescribeUnmatched(u Unmatched) string {
 type DeclaredColumn struct {
 	Column   string
 	Nullable bool
+}
+
+// Applied is the result of applying TEI's persistence declarations to a model.
+type Applied struct {
+	// Model is the model with the declared tables, columns and nullability.
+	Model threeelement.ThreeElementModel
+	// Unmatched names the declarations that identify a Data element the model does not
+	// declare.
+	Unmatched []Unmatched
+	// KeyDisagreements names the elements whose key the model states differently from the
+	// declaration. Neither side is preferred.
+	KeyDisagreements []KeyDisagreement
+}
+
+// KeyDisagreement is a key the model states differently from TEI's declaration.
+type KeyDisagreement struct {
+	DataID    string   `json:"dataId"`
+	ModelSays []string `json:"modelSays"`
+	TEISays   []string `json:"teiSays"`
+}
+
+// DescribeKeyDisagreement renders one disagreement as a line a caller can print.
+func DescribeKeyDisagreement(d KeyDisagreement) string {
+	return fmt.Sprintf("%s: the model says %v, the declaration says %v",
+		d.DataID, d.ModelSays, d.TEISays)
 }

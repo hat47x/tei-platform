@@ -74,11 +74,18 @@ func runThreeElementPersistence(args []string, out io.Writer) (int, error) {
 			// Problems are the ambiguities in the declared mapping: two elements
 			// claiming one table, two attributes claiming one column.
 			Problems []threeelement.PersistenceProblem `json:"problems"`
+			// ColumnSources and ProblemKinds are the closed vocabularies a consumer
+			// reads against, so it can tell "no problem of a kind I know" from "a kind
+			// this build does not know".
+			ColumnSources []string `json:"columnSources"`
+			ProblemKinds  []string `json:"problemKinds"`
 			// Described is the same answer as one line each.
 			Described []string `json:"described"`
 		}{
 			PersistenceMapping: mapping,
 			Problems:           problems,
+			ColumnSources:      threeelement.PersistenceColumnSources(),
+			ProblemKinds:       threeelement.PersistenceProblemKinds(),
 			Described:          described,
 		},
 	}, 0)
