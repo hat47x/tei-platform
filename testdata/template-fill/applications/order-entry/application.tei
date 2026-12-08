@@ -1,0 +1,7 @@
+application order_entry {
+    uses semantic sales
+    database sales {
+        target sales_core
+        access read
+    }
+}
