@@ -129,6 +129,13 @@ func TestReadRowsLimitsAreClosedAndEmitted(t *testing.T) {
 //
 // The write is confined to a disposable database named below, confirmed by a second
 // variable, so this cannot run against a database a developer cares about.
+//
+// Two tables are read. One declares the key as a primary key, so the database itself
+// refuses a duplicate: the read then finds no violation, which shows the check is not
+// always-on. The other stores the same columns WITHOUT the constraint, which is what a
+// source that does not enforce it looks like, so the duplicate is present and the read
+// must find it. The second table also lets a null sit in a column the model declares
+// non-nullable, which the read must name.
 func TestReadRowsAgainstRealPostgres(t *testing.T) {
 	const databaseName = "tei_three_element_e2e"
 	dsn := os.Getenv("TEI_THREE_ELEMENT_PG_DSN")
@@ -136,8 +143,8 @@ func TestReadRowsAgainstRealPostgres(t *testing.T) {
 		t.Skip("real PostgreSQL evidence unavailable: TEI_THREE_ELEMENT_PG_DSN unset")
 	}
 	if os.Getenv("TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED") != databaseName {
-		t.Fatalf("refusing to create tei_three_element_orders without the explicit disposable "+
-			"database confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
+		t.Fatalf("refusing to create tables without the explicit disposable database "+
+			"confirmation (want TEI_THREE_ELEMENT_PG_CONFIRM_ISOLATED=%s)", databaseName)
 	}
 
 	db, err := sql.Open("pgx", dsn)
@@ -155,33 +162,78 @@ func TestReadRowsAgainstRealPostgres(t *testing.T) {
 		t.Fatalf("connected to %q, want %q", actual, databaseName)
 	}
 
-	if _, err := db.ExecContext(ctx, "drop table if exists tei_three_element_orders"); err != nil {
-		t.Fatalf("drop: %v", err)
+	drops := []string{
+		"drop table if exists tei_three_element_orders",
+		"drop table if exists tei_three_element_orders_unconstrained",
 	}
-	if _, err := db.ExecContext(ctx, `create table tei_three_element_orders (
-		"orderId" text primary key,
-		amount_cents numeric
-	)`); err != nil {
-		t.Fatalf("create: %v", err)
+	creates := []string{
+		// The source that enforces the key the model declares.
+		`create table tei_three_element_orders (
+			"orderId" text primary key,
+			amount_cents numeric
+		)`,
+		// A source that stores the same columns but does not enforce the key, so a
+		// duplicate can exist and the model's obligation has something to find.
+		`create table tei_three_element_orders_unconstrained (
+			"orderId" text,
+			amount_cents numeric
+		)`,
+	}
+	for _, statement := range drops {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("drop: %v", err)
+		}
+	}
+	for _, statement := range creates {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create: %v", err)
+		}
 	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), "drop table if exists tei_three_element_orders")
+		for _, statement := range drops {
+			_, _ = db.ExecContext(context.Background(), statement)
+		}
 	})
 
-	// Two rows with the same key: the duplicate must be found by the row check, which
-	// proves the read is evidence rather than a vacuous pass.
 	if _, err := db.ExecContext(ctx,
-		`insert into tei_three_element_orders ("orderId", amount_cents) values
+		`insert into tei_three_element_orders ("orderId", amount_cents) values ('o-1', 12.5), ('o-2', 7)`); err != nil {
+		t.Fatalf("insert into the enforcing table: %v", err)
+	}
+	// A duplicate and a null: the database accepts both because it enforces neither.
+	if _, err := db.ExecContext(ctx,
+		`insert into tei_three_element_orders_unconstrained ("orderId", amount_cents) values
 		 ('o-1', 12.5), ('o-1', 7), ('o-2', null)`); err != nil {
-		t.Fatalf("insert: %v", err)
+		t.Fatalf("insert into the unconstrained table: %v", err)
 	}
 
-	dataset, mapping, err := ReadRows(ctx, db, mappedModel(), ReadOptions{RowsPerElement: 100})
+	// 1. The table that enforces the key: the read finds no violation.
+	enforcing := mappedModelTo("tei_three_element_orders")
+	dataset, mapping, err := ReadRows(ctx, db, enforcing, ReadOptions{RowsPerElement: 100})
 	if err != nil {
-		t.Fatalf("read: %v", err)
+		t.Fatalf("read the enforcing table: %v", err)
+	}
+	if len(dataset.Rows) != 2 {
+		t.Fatalf("read %d row(s) from the enforcing table, want 2", len(dataset.Rows))
+	}
+	if len(mapping.Tables) != 1 || mapping.Tables[0].Table != "tei_three_element_orders" {
+		t.Fatalf("the mapping names %+v", mapping.Tables)
+	}
+	enforcingReport := threeelement.CheckRows(enforcing, dataset)
+	if enforcingReport.GeneratorOutput {
+		t.Fatalf("the row check treats database rows as generator output, so its verdict is vacuous")
+	}
+	if enforcingReport.Violated != 0 {
+		t.Fatalf("a table that enforces the key produced a violation")
+	}
+
+	// 2. The table without the constraint: the duplicate is present and is found.
+	unconstrained := mappedModelTo("tei_three_element_orders_unconstrained")
+	dataset, _, err = ReadRows(ctx, db, unconstrained, ReadOptions{RowsPerElement: 100})
+	if err != nil {
+		t.Fatalf("read the unconstrained table: %v", err)
 	}
 	if len(dataset.Rows) != 3 {
-		t.Fatalf("read %d row(s), want 3", len(dataset.Rows))
+		t.Fatalf("read %d row(s) from the unconstrained table, want 3", len(dataset.Rows))
 	}
 	// Only the declared columns were read: two values per row, not the table's width.
 	for _, row := range dataset.Rows {
@@ -190,20 +242,12 @@ func TestReadRowsAgainstRealPostgres(t *testing.T) {
 				row.Index, len(row.Values))
 		}
 	}
-	if len(mapping.Tables) != 1 || mapping.Tables[0].Table != "tei_three_element_orders" {
-		t.Fatalf("the mapping names %+v", mapping.Tables)
-	}
-
-	report := threeelement.CheckRows(mappedModel(), dataset)
-	// Rows read from a database are not the generator's output, so the verdict is evidence.
-	if report.GeneratorOutput {
-		t.Fatalf("the row check treats database rows as generator output, so its verdict is vacuous")
-	}
+	report := threeelement.CheckRows(unconstrained, dataset)
 	if report.Violated == 0 {
 		t.Fatalf("the duplicate key in the real table was not reported as a violation")
 	}
-	// The declared number type: `12.5` and `7` read as numbers, and the null is absence in
-	// a non-nullable column, which the row check names.
+	// The values read from the table parse as their declared types: 12.5 and 7 are
+	// numbers. Only the null is a problem, and it is absence in a non-nullable column.
 	if len(report.TypeMismatches) != 0 {
 		t.Fatalf("values read from the table do not read as their declared types: %v",
 			report.TypeMismatches)
@@ -211,4 +255,12 @@ func TestReadRowsAgainstRealPostgres(t *testing.T) {
 	if len(report.NullsInNonNullable) != 1 {
 		t.Fatalf("the null in a non-nullable column is not named: %v", report.NullsInNonNullable)
 	}
+}
+
+// mappedModelTo is the probe model with its table name replaced, so one model shape
+// exercises both tables.
+func mappedModelTo(table string) threeelement.ThreeElementModel {
+	model := mappedModel()
+	model.DataElements[0].Table = table
+	return model
 }
