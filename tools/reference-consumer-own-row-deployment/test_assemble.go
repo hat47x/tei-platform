@@ -1,12 +1,6 @@
 package main
 
 import (
-	"context"
-	"fmt"
-	"net/http"
-	"strings"
-	"time"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownerpostgres "tei/internal/security/consumerownrow/postgres"
@@ -24,51 +18,16 @@ func newOwnersForTest(pool *pgxpool.Pool, schema, table, resourceColumn, ownerCo
 	return ownerpostgres.New(pool, schema, table, resourceColumn, ownerColumn)
 }
 
-// buildHandler assembles the four-stage handler exactly as serve() does. The
-// E2E test calls it so the test owns the listener instead of a port.
+// buildHandler assembles the four-stage handler exactly as serve() does — by
+// calling the same composeHandler, not by copying its wiring. The E2E test calls
+// it so the test owns the listener instead of a port.
 func buildHandler(
 	links identitylinkpostgres.Provider,
 	owners ownerpostgres.OwnerTable,
 	columns *ownerpostgres.ColumnTable,
 	c config,
 ) (webcomposition.ConsumerOwnRowHandler, error) {
-	verifier, err := buildVerifier(c, func() time.Time { return time.Now() })
-	if err != nil {
-		return webcomposition.ConsumerOwnRowHandler{}, err
-	}
-	var columnScope *webcomposition.ConsumerColumnScope
-	if columns != nil {
-		ot := *columns
-		columnScope = &webcomposition.ConsumerColumnScope{ColumnsOf: func(ctx context.Context, principal webcomposition.ConsumerPrincipal, resource string) ([]string, bool, error) {
-			return ot.ColumnsOf(ctx, principal.PrincipalID, resource)
-		}}
-	}
-	handler := webcomposition.ConsumerOwnRowHandler{
-		Verifier: verifier,
-		Route: webcomposition.ConsumerRoute{
-			Store: links,
-			Now:   func() time.Time { return time.Now() },
-		},
-		Rows:           webcomposition.ConsumerOwnsRow{OwnerOf: owners.OwnerOf},
-		ResourceHeader: c.ResourceHeader,
-		Body: func(w http.ResponseWriter, principal webcomposition.ConsumerPrincipal, scope webcomposition.ConsumerScope) error {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			if columnScope != nil && scope.Rows != nil {
-				resource, _ := scope.Rows.(string)
-				cols, err := columnScope.DecideColumns(context.Background(), principal, resource)
-				if err != nil {
-					return fmt.Errorf("the column decision could not be read: %w", err)
-				}
-				_, err = fmt.Fprintf(w, `{"rows":%q,"columns":["%s"]}`, fmt.Sprintf("%v", scope.Rows), strings.Join(cols, `","`))
-				return err
-			}
-			_, err := fmt.Fprintf(w, `{"rows":%q}`, fmt.Sprintf("%v", scope.Rows))
-			return err
-		},
-		Audit: func(webcomposition.ConsumerAuditRecord) {},
-	}
-	return handler, handler.Validate()
+	return composeHandler(links, owners, columns, c, func(webcomposition.ConsumerAuditRecord) {})
 }
 
 // newColumnsForTest builds the column table the same way assemble does.
