@@ -147,6 +147,14 @@ func TestOrderedDecisionIsAppliedToSerializedRows(t *testing.T) {
 	// decisions state their own: the earlier decision reads the value and says it
 	// has none, while the later decision says the fed input was not read (§90.4).
 	// The two are told apart by the words, not by the reader guessing.
+	//
+	// The generated DDL declares quantity not null, because the Workspace
+	// declares it required. The value can still be absent in a table the
+	// Workspace did not generate: the nullable case is what the decisions must
+	// answer from. The disposable database is where that case is made.
+	if _, err := db.Exec("alter table public.order_lines alter column quantity drop not null"); err != nil {
+		t.Fatalf("cannot allow a null quantity in the disposable database: %v", err)
+	}
 	if _, err := db.Exec("update public.order_lines set quantity = null where order_line_id = 3"); err != nil {
 		t.Fatalf("cannot set quantity to null on line 3: %v", err)
 	}
