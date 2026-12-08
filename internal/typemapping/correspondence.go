@@ -310,7 +310,13 @@ func classify(std StdType, storage persistence.StorageType) (classification, boo
 		case persistence.StorageVarchar, persistence.StorageText:
 			return convention("a truth is kept only as the words true or false; the reader refuses any other spelling instead of reading it as false"), true
 		case persistence.StorageJSON:
-			return convention("a JSON true/false keeps the truth, but the reader takes JSON back only as a value of an `any` input"), true
+			// Measured on PostgreSQL 17.12: a jsonb `true` reaches a Go caller as
+			// bytes holding the bare word `true`, the truth reader accepts it (so
+			// a truth rule IS decided from a JSON boolean), and an `any` input
+			// REFUSES it because the bare word reads as both a text and a truth.
+			// The earlier note had this backwards: it said JSON was readable only
+			// as `any`, when in fact `any` is the one reader that refuses it.
+			return convention("a JSON true/false arrives as the bare word without quotes, so the truth reader accepts it and a truth rule is decided from it; an `any` input refuses the same word because it reads as both a text and a truth"), true
 		case persistence.StorageInt64, persistence.StorageDecimal, persistence.StorageDateTimeTZ, persistence.StorageDate:
 			return lossy("a number or a date is not a truth; the reader refuses it rather than reading a zero or a non-zero as false or true"), true
 		}

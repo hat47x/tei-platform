@@ -76,6 +76,24 @@ go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
   -out <dir>
 ```
 
+**再開判定（W7、#4411）も直接Go入口に旗がある**（2026-12-08）：
+
+```text
+go run ./tools/reference-etl-batch-slice/cmd/tei-etl-batch-slice \
+  -workspace examples/etl-first-slice/workspace \
+  -input examples/etl-first-slice/input/orders.tsv \
+  -expected examples/etl-first-slice/expected/order-summary.tsv \
+  -rates examples/etl-first-slice/input/rates.tsv \
+  -rate-base-currency JPY -rate-fiscal-year 2026 -rate-month 4 \
+  -out <dir> \
+  -resume -resume-journal <dir>/run-journal.jsonl
+```
+
+- `-resume-journal`を名指すと、公開成功のたびに`run-journal.jsonl`へ追記する（`runlog.File`そのまま）。
+- `-resume`と一緒に名指すと、開始前にjournalの最終記録と版を照合する。同一版の完了済み実行は`run-completed`で拒否され、応答は`verdict: refused`・終了コード3・出力ディレクトリには何も書かない。
+- `-resume`に`-resume-journal`が無い場合は引数として拒否する（終了コード2）。
+- `-resume`なしの実行はjournalに書かず、従来どおり無条件で開始する。
+
 **`-workspace` は例の作業領域を指します。** 2026-12-03 までここは `reference/workspace` と書かれていましたが、その作業領域は `etl.order_row` を宣言していないため `Data "etl.order_row" is not defined` で失敗します。
 
 ```text
