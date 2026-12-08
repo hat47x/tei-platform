@@ -13,13 +13,14 @@ record can be re-made rather than only trusted.
   the checkout it observes. The file is a read-only observation tool; it changes
   no product behaviour, physics, time scale or tick rate.
 
-**The runner is not committed to the game repository.** It exists only as an
-untracked file in the checkout the probe used. Its content at the time of the
-recorded runs hashes to
+**The runner is committed to the game repository** on branch
+`tools/tei-step-observation-runner` (commit `a09afa4`, pushed 2026-12-08 with the
+owner's approval). Its content hashes to
 `97407c47bfee386440fc12234b822006ba45e938` (`git hash-object`). **Until that
-file is committed upstream, a fresh checkout cannot reproduce the recorded
-runs**, and the digests in the test record runs that cannot be independently
-re-made. Getting the runner committed is a prerequisite for treating the runs as
+branch is merged into the game's `main`, a checkout of `main` alone cannot
+reproduce the recorded runs** — the branch must be checked out. Once merged, the
+runs become reproducible from a fresh checkout, and the digests in the test
+record runs that can be independently re-made. Getting the runner committed is a prerequisite for treating the runs as
 reproducible rather than as one-time observations.
 
 ## The command
