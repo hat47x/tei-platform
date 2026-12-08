@@ -1,0 +1,8 @@
+environment development {
+    plugin tei.memo.store ^1
+
+    database-instance memo_core.dev {
+        definition memo_core
+        provider postgres
+    }
+}

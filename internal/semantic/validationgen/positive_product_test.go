@@ -132,7 +132,6 @@ func TestPositiveGoLoweringRejectsUnsupportedOrUnresolvedMeaning(t *testing.T) {
 	}{
 		{"unsupported-kind", semantic.Validation{ID: "x", Kind: semantic.ValidationRelationUnique, Attribute: "x", Relation: "y"}, "std.decimal", "main"},
 		{"unknown-type", good, "", "main"},
-		{"money-is-not-decimal", good, "std.money", "main"},
 		{"missing-attribute", semantic.Validation{ID: "x", Kind: semantic.ValidationPositive}, "std.decimal", "main"},
 		{"unexpected-relation", semantic.Validation{ID: "x", Kind: semantic.ValidationPositive, Attribute: "x", Relation: "y"}, "std.decimal", "main"},
 		{"invalid-package", good, "std.decimal", "not-a-package"},
@@ -141,6 +140,20 @@ func TestPositiveGoLoweringRejectsUnsupportedOrUnresolvedMeaning(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if generated, err := validationgen.GeneratePositive(tc.rule, tc.kind, tc.pkg); err == nil {
 				t.Fatalf("unsupported lowering was accepted: %s", generated)
+			}
+		})
+	}
+	// The semantic validator accepts every numeric root for a rule about a
+	// number, so the generator accepts them too. std.money is read with the
+	// decimal parser, because a money value carries a decimal fraction.
+	for _, numeric := range []core.CanonicalID{"std.integer", "std.decimal", "std.money"} {
+		t.Run("numeric-"+string(numeric), func(t *testing.T) {
+			generated, err := validationgen.GeneratePositive(good, numeric, "main")
+			if err != nil {
+				t.Fatalf("%s was refused: %v", numeric, err)
+			}
+			if !bytes.Contains(generated, []byte("return quantity.Sign() > 0")) {
+				t.Fatalf("%s did not produce the Rule's decision:\n%s", numeric, generated)
 			}
 		})
 	}

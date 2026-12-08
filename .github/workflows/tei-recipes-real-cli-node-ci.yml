@@ -1,0 +1,115 @@
+name: TEI recipes real CLI to independent Node consumer
+
+# Actual Go CLI read -> independent Node projection of the standard-recipe status.
+# The Source is the reference Workspace in THIS repository (public). There is no
+# actual Studio browser, no Source Owner acceptance, no database read and no
+# execution of a derived operation. The consumer only reads and re-states the
+# published JSON contract.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - 'reference/recipe-composition-consumer/**'
+      - 'reference/workspace/**'
+      - 'cmd/tei/**'
+      - 'internal/operations/**'
+      - 'internal/workspace/**'
+      - 'internal/sourceindex/**'
+      - 'internal/validation/**'
+      - 'internal/syntax/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/tei-recipes-real-cli-node-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'reference/recipe-composition-consumer/**'
+      - 'reference/workspace/**'
+      - 'cmd/tei/**'
+      - 'internal/operations/**'
+      - 'internal/workspace/**'
+      - 'internal/sourceindex/**'
+      - 'internal/validation/**'
+      - 'internal/syntax/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/tei-recipes-real-cli-node-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recipes-real-cli-node-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  recipes-real-cli-node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      GOENV: off
+      GOWORK: off
+      GOTOOLCHAIN: local
+      TEI_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      TEI_REFERENCE_WORKSPACE: ${{ github.workspace }}/reference/workspace
+    steps:
+      - name: Checkout exact candidate HEAD
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Setup Go from current main-owned go.mod
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Pin independent Node runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.16.0
+          check-latest: false
+
+      - name: Verify exact HEAD and Source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          printf 'recipes-real-head=%s\n' "$TARGET_SHA"
+          go version
+          node --version
+          for file in \
+            reference/recipe-composition-consumer/recipes.mjs \
+            reference/recipe-composition-consumer/recipes.test.mjs \
+            reference/recipe-composition-consumer/real-cli.test.mjs \
+            internal/operations/recipe.go \
+            cmd/tei/cli_recipes_test.go; do
+            test -f "$file"
+            printf 'blob=%s file=%s\n' "$(git hash-object "$file")" "$file"
+          done
+
+      - name: Run the Go-side contract tests for the same record
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The Node consumer must not be the only thing that pins the contract.
+          go test ./internal/operations -run '^TestStandardRecipes' -count=1 -timeout=10m
+
+      - name: Run the synthetic contract tests of the consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test reference/recipe-composition-consumer/recipes.test.mjs
+
+      - name: Build actual CLI and run separate Node consumer against it
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/tei-real-cli" ./cmd/tei
+          TEI_CLI_BINARY="$RUNNER_TEMP/tei-real-cli" node --test \
+            reference/recipe-composition-consumer/real-cli.test.mjs

@@ -1,0 +1,609 @@
+package graphview
+
+import (
+	"fmt"
+	"math"
+	"sort"
+
+	"tei/internal/modelref"
+)
+
+// This file is the visual half of a view: a layout turns a Projection into
+// coordinates. It may not filter, rename or drop a node or an edge. Everything it
+// cannot place is returned as a LayoutLoss, never as a silent absence, because a
+// layout that quietly omits a node looks like a graph that does not contain it.
+//
+// A layout is intentionally deterministic: the same projection and bounds
+// produce the same points, so a rendered view can be compared byte for byte and
+// a diff of two views means a change in the graph, not in map iteration order.
+
+// Bounds is the drawing area a layout places into. Width and Height must be
+// positive; Padding must be non-negative and leave a usable interior.
+type Bounds struct {
+	Width   float64 `json:"width"`
+	Height  float64 `json:"height"`
+	Padding float64 `json:"padding"`
+}
+
+// Point is one node's position. It is the only coordinate shape the layouts
+// produce, so a renderer does not need a per-figure coordinate type.
+type Point struct {
+	ID string  `json:"id"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+}
+
+// Placement is the laid-out view: the projection's own nodes and edges, plus one
+// point per node. It carries the Projection unchanged so a consumer can render
+// the same view in another layout without re-projecting.
+type Placement struct {
+	SchemaVersion string     `json:"schemaVersion"`
+	Layout        string     `json:"layout"`
+	Bounds        Bounds     `json:"bounds"`
+	Projection    Projection `json:"projection"`
+	Points        []Point    `json:"points"`
+	// Losses is what the layout could not place. It is separate from the
+	// projection's losses so a reader can tell "the figure cannot show this"
+	// from "this layout could not place it".
+	Losses []Loss `json:"losses"`
+	// AuthorityLimits repeats the projection's limits so a saved placement
+	// carries them without its projection.
+	AuthorityLimits []string `json:"authorityLimits"`
+}
+
+// Layouts is the closed set of layouts this package implements. A layout is
+// responsible for positions only; which figure a projection declares is
+// independent of which layout draws it, and mismatched pairs are reported.
+var Layouts = []string{"grid", "layered", "radial", "sequence"}
+
+// LayoutRequest asks for coordinates. Layout is required.
+type LayoutRequest struct {
+	Projection Projection `json:"-"`
+	Layout     string     `json:"layout"`
+	Bounds     Bounds     `json:"bounds"`
+	// NodeSpacing is the minimum distance between neighbouring points. Zero
+	// means the layout derives it from the bounds and the node count.
+	NodeSpacing float64 `json:"nodeSpacing,omitempty"`
+}
+
+// Lay builds a Placement. It never removes a node from the projection; a node it
+// cannot place is reported and left without a point.
+func Lay(request LayoutRequest) (Placement, error) {
+	if request.Bounds.Width <= 0 || request.Bounds.Height <= 0 || request.Bounds.Padding < 0 {
+		return Placement{}, fmt.Errorf("graphview: bounds require positive width and height and a non-negative padding")
+	}
+	if request.Bounds.Padding*2 >= request.Bounds.Width || request.Bounds.Padding*2 >= request.Bounds.Height {
+		return Placement{}, fmt.Errorf("graphview: padding leaves no interior to place into")
+	}
+	if !validLayout(request.Layout) {
+		return Placement{}, fmt.Errorf("graphview: unknown layout %q", request.Layout)
+	}
+	placement := Placement{
+		SchemaVersion: SchemaVersion,
+		Layout:        request.Layout,
+		Bounds:        request.Bounds,
+		// Copy the projection so a caller that mutates the placement's copy
+		// cannot silently change the caller's own projection. A struct copy is
+		// not enough: Nodes, Edges and Losses are slices and would still share
+		// their backing arrays with the input.
+		Projection:      copyProjection(request.Projection),
+		Losses:          []Loss{},
+		AuthorityLimits: append([]string(nil), request.Projection.AuthorityLimits...),
+	}
+	points, losses := request.place()
+	placement.Points = points
+	placement.Losses = append(placement.Losses, losses...)
+	sortLosses(placement.Losses)
+	// A figure and a layout are chosen independently, but some pairs cannot
+	// express the figure's claim. The pair is reported instead of refused,
+	// because a caller may deliberately want a rough picture.
+	if loss := figureLayoutMismatch(request.Projection.Figure, request.Layout); loss != nil {
+		placement.Losses = append(placement.Losses, *loss)
+		sortLosses(placement.Losses)
+	}
+	return placement, nil
+}
+
+// figureLayoutMismatch names the pairs this package will draw but cannot draw
+// faithfully. It returns a Loss, not an error, so the picture is still produced.
+func figureLayoutMismatch(figure Figure, layout string) *Loss {
+	switch {
+	case figure == FigureHierarchy && layout != "layered":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a hierarchy is drawn faithfully only by the layered layout"}
+	case figure == FigureSequence && layout != "sequence":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a sequence is drawn faithfully only by the sequence layout"}
+	case figure == FigureFlow && layout != "sequence":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a flow is drawn faithfully only by the sequence layout"}
+	case figure == FigureState && layout != "layered":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a state figure is drawn faithfully only by the layered layout"}
+	case figure == FigureMatrix && layout != "grid":
+		return &Loss{Code: LossEdgeNotDrawable, At: "layout", Detail: "a matrix is drawn faithfully only by the grid layout"}
+	}
+	return nil
+}
+
+// place dispatches to the layout and returns the points it could place.
+func (request LayoutRequest) place() ([]Point, []Loss) {
+	switch request.Layout {
+	case "grid":
+		return placeGrid(request)
+	case "layered":
+		return placeLayered(request)
+	case "radial":
+		return placeRadial(request)
+	case "sequence":
+		return placeSequence(request)
+	}
+	return nil, []Loss{{Code: LossEdgeNotDrawable, At: "layout", Detail: "no layout named " + request.Layout}}
+}
+
+// interior returns the drawing rectangle inside the padding.
+func (bounds Bounds) interior() (minX, minY, width, height float64) {
+	return bounds.Padding, bounds.Padding,
+		bounds.Width - 2*bounds.Padding, bounds.Height - 2*bounds.Padding
+}
+
+// placeGrid lays nodes on a square-ish grid in projection order. Projection order
+// is canonical key order, so the same graph always yields the same grid.
+func placeGrid(request LayoutRequest) ([]Point, []Loss) {
+	nodes := request.Projection.Nodes
+	minX, minY, width, height := request.Bounds.interior()
+	if len(nodes) == 0 {
+		return []Point{}, nil
+	}
+	columns := int(math.Ceil(math.Sqrt(float64(len(nodes)))))
+	rows := int(math.Ceil(float64(len(nodes)) / float64(columns)))
+	stepX := width / float64(max(columns-1, 1))
+	stepY := height / float64(max(rows-1, 1))
+	points := make([]Point, 0, len(nodes))
+	for position, node := range nodes {
+		column, row := position%columns, position/columns
+		x := minX + float64(column)*stepX
+		y := minY + float64(row)*stepY
+		if len(nodes) == 1 {
+			x, y = minX+width/2, minY+height/2
+		}
+		points = append(points, Point{ID: node.ID, X: round(x), Y: round(y)})
+	}
+	return points, request.spacingLosses(points)
+}
+
+// placeLayered lays nodes in layers by longest path from a root, which is what a
+// hierarchy figure needs. Nodes in a cycle share a layer, because no longest path
+// exists through a cycle; the cycle is reported by the graph operations, not
+// hidden here.
+func placeLayered(request LayoutRequest) ([]Point, []Loss) {
+	nodes := request.Projection.Nodes
+	minX, minY, width, height := request.Bounds.interior()
+	if len(nodes) == 0 {
+		return []Point{}, nil
+	}
+	layer := layeredDepths(request.Projection)
+	maxLayer := 0
+	for _, depth := range layer {
+		if depth > maxLayer {
+			maxLayer = depth
+		}
+	}
+	byLayer := make(map[int][]string, maxLayer+1)
+	for _, node := range nodes {
+		byLayer[layer[node.ID]] = append(byLayer[layer[node.ID]], node.ID)
+	}
+	stepY := 0.0
+	if maxLayer > 0 {
+		stepY = height / float64(maxLayer)
+	}
+	points := make([]Point, 0, len(nodes))
+	var losses []Loss
+	for depth := 0; depth <= maxLayer; depth++ {
+		ids := byLayer[depth]
+		if len(ids) == 0 {
+			continue
+		}
+		stepX := 0.0
+		if len(ids) > 1 {
+			stepX = width / float64(len(ids)-1)
+		}
+		for position, id := range ids {
+			x := minX + width/2
+			if len(ids) > 1 {
+				x = minX + float64(position)*stepX
+			}
+			points = append(points, Point{ID: id, X: round(x), Y: round(minY + float64(depth)*stepY)})
+		}
+	}
+	losses = append(losses, request.spacingLosses(points)...)
+	sort.SliceStable(points, func(i, j int) bool { return points[i].ID < points[j].ID })
+	return points, losses
+}
+
+// layeredDepths computes the longest-path layer of each node. A node on a cycle
+// is given the layer at which the search first reached it, and its back edges are
+// ignored for layering; the projection already names the cycle as a loss when the
+// figure cannot show it.
+func layeredDepths(projection Projection) map[string]int {
+	layer := make(map[string]int, len(projection.Nodes))
+	for _, node := range projection.Nodes {
+		layer[node.ID] = 0
+	}
+	// Longest path by repeated relaxation over the edges in a fixed order. The
+	// node count is a bound on the longest simple path, so the loop terminates
+	// even with a cycle: a cycle's back edges never improve a node that is
+	// already on it.
+	outgoing := make(map[string][]string, len(projection.Nodes))
+	for _, edge := range projection.Edges {
+		outgoing[edge.From] = append(outgoing[edge.From], edge.To)
+	}
+	for _, ids := range outgoing {
+		sort.Strings(ids)
+	}
+	for pass := 0; pass < len(projection.Nodes); pass++ {
+		changed := false
+		for _, node := range projection.Nodes {
+			for _, target := range outgoing[node.ID] {
+				if next := layer[node.ID] + 1; next > layer[target] {
+					layer[target] = next
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return layer
+}
+
+// placeRadial places the first node at the centre and the rest on rings by
+// shortest distance from it. It is a network layout for views where one subject
+// is the focus.
+func placeRadial(request LayoutRequest) ([]Point, []Loss) {
+	nodes := request.Projection.Nodes
+	minX, minY, width, height := request.Bounds.interior()
+	if len(nodes) == 0 {
+		return []Point{}, nil
+	}
+	centreX, centreY := minX+width/2, minY+height/2
+	points := []Point{{ID: nodes[0].ID, X: round(centreX), Y: round(centreY)}}
+	if len(nodes) == 1 {
+		return points, nil
+	}
+	ring := radialRings(request.Projection, nodes[0].ID)
+	maxRing := 0
+	for _, depth := range ring {
+		if depth > maxRing {
+			maxRing = depth
+		}
+	}
+	byRing := make(map[int][]string, maxRing)
+	for _, node := range nodes[1:] {
+		depth := ring[node.ID]
+		if depth == 0 {
+			// Not reachable from the centre along the shown edges. It is placed
+			// on the outermost ring and named, rather than left out.
+			depth = maxRing + 1
+		}
+		byRing[depth] = append(byRing[depth], node.ID)
+	}
+	radiusStep := math.Min(width, height) / 2 / float64(maxRing+1)
+	var losses []Loss
+	for depth := 1; depth <= maxRing+1; depth++ {
+		ids := byRing[depth]
+		sort.Strings(ids)
+		for position, id := range ids {
+			angle := 2 * math.Pi * float64(position) / float64(len(ids))
+			radius := radiusStep * float64(depth)
+			points = append(points, Point{
+				ID: id,
+				X:  round(centreX + radius*math.Cos(angle)),
+				Y:  round(centreY + radius*math.Sin(angle)),
+			})
+		}
+	}
+	sort.SliceStable(points, func(i, j int) bool { return points[i].ID < points[j].ID })
+	return points, losses
+}
+
+// radialRings returns the shortest distance from the centre along shown edges.
+func radialRings(projection Projection, centre string) map[string]int {
+	ring := make(map[string]int, len(projection.Nodes))
+	for _, node := range projection.Nodes {
+		ring[node.ID] = -1
+	}
+	ring[centre] = 0
+	outgoing := make(map[string][]string, len(projection.Nodes))
+	for _, edge := range projection.Edges {
+		outgoing[edge.From] = append(outgoing[edge.From], edge.To)
+	}
+	frontier := []string{centre}
+	for depth := 1; len(frontier) > 0; depth++ {
+		var next []string
+		for _, id := range frontier {
+			for _, target := range outgoing[id] {
+				if ring[target] >= 0 {
+					continue
+				}
+				ring[target] = depth
+				next = append(next, target)
+			}
+		}
+		frontier = next
+	}
+	for id, depth := range ring {
+		if depth < 0 {
+			ring[id] = 0
+		}
+	}
+	return ring
+}
+
+// placeSequence places nodes in one row in projection order. It is the layout a
+// sequence figure needs: one axis, no branching.
+func placeSequence(request LayoutRequest) ([]Point, []Loss) {
+	nodes := request.Projection.Nodes
+	minX, minY, width, height := request.Bounds.interior()
+	if len(nodes) == 0 {
+		return []Point{}, nil
+	}
+	step := 0.0
+	if len(nodes) > 1 {
+		step = width / float64(len(nodes)-1)
+	}
+	points := make([]Point, 0, len(nodes))
+	for position, node := range nodes {
+		x := minX + float64(position)*step
+		if len(nodes) == 1 {
+			x = minX + width/2
+		}
+		points = append(points, Point{ID: node.ID, X: round(x), Y: round(minY + height/2)})
+	}
+	return points, request.spacingLosses(points)
+}
+
+// spacingLosses reports that points are closer together than the caller asked
+// for. It does not move them: a layout that silently re-spaced would make the
+// requested spacing meaningless.
+func (request LayoutRequest) spacingLosses(points []Point) []Loss {
+	if request.NodeSpacing <= 0 || len(points) < 2 {
+		return nil
+	}
+	closest := math.Inf(1)
+	for i := 0; i < len(points); i++ {
+		for j := i + 1; j < len(points); j++ {
+			distance := math.Hypot(points[i].X-points[j].X, points[i].Y-points[j].Y)
+			if distance < closest {
+				closest = distance
+			}
+		}
+	}
+	if closest >= request.NodeSpacing {
+		return nil
+	}
+	return []Loss{{
+		Code: LossNodeLimit, At: "layout",
+		Detail: fmt.Sprintf("the closest pair is %.1f apart, below the requested %.1f", closest, request.NodeSpacing),
+	}}
+}
+
+// round trims coordinates to three decimals so the same layout reproduces the
+// same text and a comparison of two renders is not defeated by float noise.
+func round(value float64) float64 {
+	return math.Round(value*1000) / 1000
+}
+
+// copyProjection deep-copies the slices of a projection. It exists because a
+// Placement embeds a Projection, and a shallow copy would let a caller that
+// edits one copy's Nodes change the other's.
+func copyProjection(projection Projection) Projection {
+	copied := projection
+	copied.Nodes = append([]Node(nil), projection.Nodes...)
+	copied.Edges = append([]Edge(nil), projection.Edges...)
+	copied.Losses = append([]Loss(nil), projection.Losses...)
+	copied.Roots = append([]modelref.Key(nil), projection.Roots...)
+	copied.SkippedEdges = append([]modelref.SkippedEdge(nil), projection.SkippedEdges...)
+	copied.AuthorityLimits = append([]string(nil), projection.AuthorityLimits...)
+	return copied
+}
+
+// validLayout reports whether a layout name is in the closed set.
+func validLayout(layout string) bool {
+	for _, known := range Layouts {
+		if layout == known {
+			return true
+		}
+	}
+	return false
+}
+
+// PointFor returns the point of one node and whether the layout placed it.
+func (p Placement) PointFor(id string) (Point, bool) {
+	for _, point := range p.Points {
+		if point.ID == id {
+			return point, true
+		}
+	}
+	return Point{}, false
+}
+
+// UnplacedNodes names the nodes the layout produced no point for. An empty list
+// means every shown node has a coordinate; it does not mean the layout was
+// faithful to the figure.
+func (p Placement) UnplacedNodes() []string {
+	placed := make(map[string]bool, len(p.Points))
+	for _, point := range p.Points {
+		placed[point.ID] = true
+	}
+	var out []string
+	for _, node := range p.Projection.Nodes {
+		if !placed[node.ID] {
+			out = append(out, node.ID)
+		}
+	}
+	return out
+}
+
+// RendererInput converts a placement to the shape the read-only SVG reference
+// accepts (reference/tei-studio-graph/graph.ts: width, height, nodes with
+// id/label/x/y, edges with id/source/target/label). It is an adapter, not a
+// renderer: this package never touches a DOM.
+//
+// The conversion refuses rather than guesses: an edge whose endpoints were not
+// both placed would be a dangling line, so the returned error names it.
+func RendererInput(placement Placement) (RendererInputValue, error) {
+	value := RendererInputValue{
+		Width:  placement.Bounds.Width,
+		Height: placement.Bounds.Height,
+		Nodes:  make([]RendererNode, 0, len(placement.Points)),
+		Edges:  make([]RendererEdge, 0, len(placement.Projection.Edges)),
+	}
+	labels := make(map[string]string, len(placement.Projection.Nodes))
+	for _, node := range placement.Projection.Nodes {
+		labels[node.ID] = node.Label
+	}
+	placed := make(map[string]bool, len(placement.Points))
+	for _, point := range placement.Points {
+		placed[point.ID] = true
+		value.Nodes = append(value.Nodes, RendererNode{
+			ID:    point.ID,
+			Label: labels[point.ID],
+			X:     point.X,
+			Y:     point.Y,
+		})
+	}
+	sort.SliceStable(value.Nodes, func(i, j int) bool { return value.Nodes[i].ID < value.Nodes[j].ID })
+	for _, edge := range placement.Projection.Edges {
+		if !placed[edge.From] || !placed[edge.To] {
+			return RendererInputValue{}, fmt.Errorf("graphview: edge %s has an endpoint without a point", edge.ID)
+		}
+		value.Edges = append(value.Edges, RendererEdge{
+			ID: edge.ID, Source: edge.From, Target: edge.To, Label: edge.Relation,
+		})
+	}
+	return value, nil
+}
+
+// RendererInputValue mirrors the reference renderer's GraphInput. It is a copy of
+// that shape on purpose: the reference is a TypeScript module this package must
+// not depend on, and a shared type would tie the Go core to a UI reference.
+type RendererInputValue struct {
+	Width  float64        `json:"width"`
+	Height float64        `json:"height"`
+	Nodes  []RendererNode `json:"nodes"`
+	Edges  []RendererEdge `json:"edges"`
+}
+
+// RendererNode is one node as the reference renderer expects it.
+type RendererNode struct {
+	ID    string  `json:"id"`
+	Label string  `json:"label"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+}
+
+// RendererEdge is one edge as the reference renderer expects it.
+type RendererEdge struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Label  string `json:"label,omitempty"`
+}
+
+// FigureOf returns the figure the projection was built for. It is a convenience
+// so a consumer does not reach into the struct for one field.
+func (p Projection) FigureOf() Figure { return p.Figure }
+
+// NodeByID looks a node up by surface ID. Surface IDs are unique within one
+// projection; the bool distinguishes "no such node" from a zero Node.
+func (p Projection) NodeByID(id string) (Node, bool) {
+	for _, node := range p.Nodes {
+		if node.ID == id {
+			return node, true
+		}
+	}
+	return Node{}, false
+}
+
+// KeyOf resolves a surface ID back to the qualified key it was derived from. A
+// consumer uses this to pass a real Inspect argument; it must never pass the
+// surface ID itself. The second return distinguishes a miss from a zero key.
+func KeyOf(projection Projection, surfaceID string) (modelref.Key, bool) {
+	node, found := projection.NodeByID(surfaceID)
+	if !found {
+		return modelref.Key{}, false
+	}
+	return node.Key, true
+}
+
+// EqualProjection reports whether two projections say the same thing. It treats
+// a nil slice and an empty one as the same view, because they carry the same
+// information; reflect.DeepEqual does not, and a layout that copies a slice can
+// turn a nil into an empty one without changing what the view says.
+//
+// It compares the fields a reader sees: the figure, the graph the view came from,
+// the shown nodes with their labels and qualified keys, the drawn edges, and the
+// losses. It does not compare coordinates, because a projection has none.
+func EqualProjection(a, b Projection) bool {
+	if a.SchemaVersion != b.SchemaVersion || a.Authority != b.Authority ||
+		a.Figure != b.Figure || a.GraphFingerprint != b.GraphFingerprint ||
+		a.Direction != b.Direction || a.Depth != b.Depth || a.NodeLimit != b.NodeLimit {
+		return false
+	}
+	if !equalKeys(a.Roots, b.Roots) {
+		return false
+	}
+	if !equalStrings(a.AuthorityLimits, b.AuthorityLimits) {
+		return false
+	}
+	if len(a.Nodes) != len(b.Nodes) || len(a.Edges) != len(b.Edges) || len(a.Losses) != len(b.Losses) {
+		return false
+	}
+	for index := range a.Nodes {
+		if a.Nodes[index] != b.Nodes[index] {
+			return false
+		}
+	}
+	for index := range a.Edges {
+		if a.Edges[index].ID != b.Edges[index].ID ||
+			a.Edges[index].From != b.Edges[index].From ||
+			a.Edges[index].To != b.Edges[index].To ||
+			a.Edges[index].Relation != b.Edges[index].Relation ||
+			a.Edges[index].Label != b.Edges[index].Label ||
+			a.Edges[index].Source != b.Edges[index].Source ||
+			a.Edges[index].Target != b.Edges[index].Target {
+			return false
+		}
+	}
+	for index := range a.Losses {
+		if a.Losses[index] != b.Losses[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// equalKeys compares two key slices as sequences, treating nil and empty alike.
+func equalKeys(a, b []modelref.Key) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index] != b[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// equalStrings compares two string slices as sequences, treating nil and empty
+// alike.
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index] != b[index] {
+			return false
+		}
+	}
+	return true
+}

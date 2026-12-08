@@ -5,6 +5,62 @@
 - 基点: 2026-10-10時点の既存Issue/PR・Repository文書による調査。進行中PRや実行結果は着手時に再取得する。
 - 関係: [Product triage #982](https://github.com/hat47x/tei-platform/issues/982)、[三視点業務設計の既存方針](../../docs/business-system-design.md)、[現在の実装状況](../../docs/status.md)、[Requirement gap audit](../evidence/PRODUCT_REQUIREMENT_GAP_AUDIT.md)。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. この計画が決めること](#1-この計画が決めること)
+- [2. 既存能力の評価と未成立の製品契約](#2-既存能力の評価と未成立の製品契約)
+- [3. 変更される可能性が高い最小共有契約](#3-変更される可能性が高い最小共有契約)
+- [4. 共通最小受入シナリオ（P0）](#4-共通最小受入シナリオp0)
+- [5. 並列レーンと境界の優先順](#5-並列レーンと境界の優先順)
+- [6. Gate と必要証跡](#6-gate-と必要証跡)
+- [7. 担当チャットの同期・引継ぎ](#7-担当チャットの同期引継ぎ)
+- [8. 現段階での非主張](#8-現段階での非主張)
+- [9. G0 横断依存台帳（2026-10-10・暫定）](#9-g0-横断依存台帳2026-10-10暫定)
+- [10. G0証跡受付の最小フォーマット](#10-g0証跡受付の最小フォーマット)
+- [11. 最新PRを用いた契約の実地監査（2026-10-10）](#11-最新prを用いた契約の実地監査2026-10-10)
+- [12. G1→G2接合部：設計の受理と実DBへの適用を分離する](#12-g1g2接合部設計の受理と実dbへの適用を分離する)
+- [13. 初期consumer・lowering候補の横断照合（2026-10-10）](#13-初期consumerlowering候補の横断照合2026-10-10)
+- [14. G2のRevision系譜とEnd-to-end受入packet（候補）](#14-g2のrevision系譜とend-to-end受入packet候補)
+- [15. G1実consumer間のスコープ・Kind・Authority接合（2026-10-10）](#15-g1実consumer間のスコープkindauthority接合2026-10-10)
+- [16. P0最短実演の実装済み接点を特定する（2026-10-10）](#16-p0最短実演の実装済み接点を特定する2026-10-10)
+- [17. E1の「追加した単価ルール」を正負の両方で観測するためのfixture境界](#17-e1の追加した単価ルールを正負の両方で観測するためのfixture境界)
+- [18. 既存のGo横断テストの再利用と残るG2接合点](#18-既存のgo横断テストの再利用と残るg2接合点)
+- [19. G2証跡packetの静的Preflightを実装（2026-10-10）](#19-g2証跡packetの静的preflightを実装2026-10-10)
+- [20. Studio 2操作接続の進捗反映とWeb負例のE1境界（2026-10-10）](#20-studio-2操作接続の進捗反映とweb負例のe1境界2026-10-10)
+- [21. G2証跡監査の敵対的入力対策と現状負例（2026-10-10）](#21-g2証跡監査の敵対的入力対策と現状負例2026-10-10)
+- [22. G1 Studio consumerの実Source照合とPreflightコスト上限（2026-10-10）](#22-g1-studio-consumerの実source照合とpreflightコスト上限2026-10-10)
+- [23. WebのSource revisionとB/R/Tは異なる証拠である（2026-10-10）](#23-webのsource-revisionとbrtは異なる証拠である2026-10-10)
+- [24. trusted full checkoutの実行手順を固定する（2026-10-10）](#24-trusted-full-checkoutの実行手順を固定する2026-10-10)
+- [25. 合成worktreeでStudio→R1→Webの実接続を圧力試験する（2026-10-10）](#25-合成worktreeでstudior1webの実接続を圧力試験する2026-10-10)
+- [26. 最新main統合後の横断再判定（2026-10-12）](#26-最新main統合後の横断再判定2026-10-12)
+- [27. 現行mainで横断試験を実行する入口（2026-10-12）](#27-現行mainで横断試験を実行する入口2026-10-12)
+- [28. GitHub Actionsで得られた実行証拠と次の停止条件（2026-10-12）](#28-github-actionsで得られた実行証拠と次の停止条件2026-10-12)
+- [29. E1保存結果とSource版拘束の横断判定（2026-10-12、追補）](#29-e1保存結果とsource版拘束の横断判定2026-10-12追補)
+- [30. 変更集中と影響範囲による優先順位の更新（2026-10-12）](#30-変更集中と影響範囲による優先順位の更新2026-10-12)
+- [31. G0の実Consumer検証と実PostgreSQL先行実証を踏まえた接合順（2026-10-13）](#31-g0の実consumer検証と実postgresql先行実証を踏まえた接合順2026-10-13)
+- [32. X-TEA包含 #8：初回read-onlyと更新系の証拠・依存を分離する（2026-10-25）](#32-x-tea包含-8初回read-onlyと更新系の証拠依存を分離する2026-10-25)
+- [34. 2026-11-02 横断追補：読める業務設計からClaim・操作候補・成果物へつなぐ最短一往復（計画候補）](#34-2026-11-02-横断追補読める業務設計からclaim操作候補成果物へつなぐ最短一往復計画候補)
+- [33. Studio Consumer P0とHeadless-first E0〜E4の接合（2026-11-02）](#33-studio-consumer-p0とheadless-first-e0e4の接合2026-11-02)
+- [35. 2026-11-05 TEI全体セルフビルド Fit/Gap再評価：G4のP0並行縦切り](#35-2026-11-05-tei全体セルフビルド-fitgap再評価g4のp0並行縦切り)
+- [35. 2026-11-05 TEI全体セルフビルド Fit/Gap：G4の最短実証をP0並行に昇格（提案）](#35-2026-11-05-tei全体セルフビルド-fitgapg4の最短実証をp0並行に昇格提案)
+- [35. #2583/#2457統合後のStudio・Headless優先順（2026-11-03）](#35-25832457統合後のstudioheadless優先順2026-11-03)
+- [36. 2026-11-05 Studio M0〜M4 / Headless E0〜E4 / EV-R0 現行証拠による優先順位更新](#36-2026-11-05-studio-m0m4--headless-e0e4--ev-r0-現行証拠による優先順位更新)
+- [37. 2026-11-05 #1/#4/#8/W1分担：M0〜M4・E0〜E4 一枚ロードマップ](#37-2026-11-05-148w1分担m0m4e0e4-一枚ロードマップ)
+- [38. 2026-11-07 #2775統合後：M0→M1 / #4・#8独立レビュー / #2833の新しい証拠資格](#38-2026-11-07-2775統合後m0m1--48独立レビュー--2833の新しい証拠資格)
+- [39. 2026-11-08 #1環境未確認・#3117 CI変更経路・#2833 W1/W2の資格更新](#39-2026-11-08-1環境未確認3117-ci変更経路2833-w1w2の資格更新)
+- [40. 2026-11-08 #1/#3/#9 idle・#6 systemError後の担当再整理とP0 Blocker](#40-2026-11-08-139-idle6-systemerror後の担当再整理とp0-blocker)
+- [2026-11-13 横断収束：Studio自己再構築を中心にした作業順と検収](#2026-11-13-横断収束studio自己再構築を中心にした作業順と検収)
+- [2026-11-13 第2次横断レビュー：実消費の証拠、Pin非干渉、Providerの実同梱](#2026-11-13-第2次横断レビュー実消費の証拠pin非干渉providerの実同梱)
+- [2026-11-14 第3次横断収束：自己再構築の連鎖、自己記述DSL、汎用Operatorへの展開](#2026-11-14-第3次横断収束自己再構築の連鎖自己記述dsl汎用operatorへの展開)
+- [2026-11-14 第4次横断収束：最新実装資格と最短統合順の修正](#2026-11-14-第4次横断収束最新実装資格と最短統合順の修正)
+- [2026-11-15 Bootstrap／Plugin実体構成のP0実装パケット（前節と同じOwner・Expectedを使用）](#2026-11-15-bootstrapplugin実体構成のp0実装パケット前節と同じownerexpectedを使用)
+- [2026-11-15 継続パケット：Plugin公開文書の事前検査とStudio資産の実消費（§27）](#2026-11-15-継続パケットplugin公開文書の事前検査とstudio資産の実消費27)
+- [2026-11-15 実装回収の最小順：旧HEADの合格を新Releaseへ移転しない（Bootstrap §28）](#2026-11-15-実装回収の最小順旧headの合格を新releaseへ移転しないbootstrap-28)
+- [2026-11-15 Bootstrap実行証拠の最小統合：三経路・四つの直近PR（§29）](#2026-11-15-bootstrap実行証拠の最小統合三経路四つの直近pr29)
+- [2026-11-17 横断Plugin：型付き配線から用途別の利用適格性へ](#2026-11-17-横断plugin型付き配線から用途別の利用適格性へ)
+
 ## 1. この計画が決めること
 
 TEIで最も重要な製品上の検証を、「設計要素を並べられる」ことではなく、**一つの受理済み業務意味を業務・データ・機能から理解し、不整合を見つけ、正本を変更し、同じ実行契約を使って確かめられること**と定める。
@@ -540,7 +596,7 @@ Gate G2の最初の実行は、既存Shared Acceptanceを使ったscratch `R0→
 | Step | 既存の足場 | 提出する証跡と注意 |
 | --- | --- | --- |
 | A | `reference/studio-authoring/bridge.mjs`（#1137） | PR #1137の更新版は`applicationUse`指定で2操作候補を生成できる。次はscratch E2Eのactual試験・Review/Source再投影・G1 consumer証跡を取得。単独ルール追加はRuntime利用と混同しない |
-| B | `tools/reference-shared-acceptance/practical_validation_loop_test.go`（main） | scratch R0、Preview時のsource byte不変、Review fingerprint、人間のAccepted Decision、R1再読込。既存testの成立はテスト対象時点の証拠であり、#1137 exact headのactual実行を代用しない |
+| B | `tools/sharedacceptance/practical_validation_loop_test.go`（main） | scratch R0、Preview時のsource byte不変、Review fingerprint、人間のAccepted Decision、R1再読込。既存testの成立はテスト対象時点の証拠であり、#1137 exact headのactual実行を代用しない |
 | C | `driver.Resolver.ResolveApplicationValidations`（main） | R1の`order_entry`に4件のrule IDが宣言順で現れること。UIの見かけの検証一覧ではなく、Driverの解決結果で確認 |
 | D | `tools/reference-first-web-target/command_scenario.go`（main） | R1由来Worldを読み、`sales.order_line.unit_price`の正/非正値を隔離fixtureで変え、`satisfied`と`validation-not-satisfied`の差・Command未実行を検証。未評価/欠損/不正数値を成功に変えない |
 | E | 同Web Targetの`commandScenarioRunner`とObservation | Context/current Authorization、Command、別readを区別。synthetic storeの成功はactual external DB writeやS02 schema互換を証明しない |
@@ -591,7 +647,7 @@ E1-Bでは、既存の数量0が単価の不満足を**隠さない**よう、�
 
 §16の最短実演のため、新しい単価Validation専用Runnerをもう一つ作る必要はない。現在のmainに既に次のテストソースが存在することを確認した。
 
-- `tools/reference-shared-acceptance/practical_validation_loop_test.go`: `TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection`。一つのcandidateで「Validation追加＋Application利用宣言」を受理し、Driverが4規則を解決する。
+- `tools/sharedacceptance/practical_validation_loop_test.go`: `TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection`。一つのcandidateで「Validation追加＋Application利用宣言」を受理し、Driverが4規則を解決する。
 - `tools/reference-first-web-target/practical_business_rule_test.go`: `TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList`。scratch WorkspaceでShared Acceptance CLIの`revision→preview→review→accept→reload`を経て、旧3規則と新4規則のCommand動作を比べる。2行目の単価をテスト内で0に変え、旧規則は満たすが新規規則だけが拒否する。さらに`httptest`で`POST /scenario/submit`の拒否とCommand/Observation未実行を確認し、単価を正に戻せば成功する。
 - 同じGoファイルの`TestReferenceCommandScenarioRejectsMissingValuesAcrossAllLines`は追加規則の参照値が欠落したケースで、成功扱い・通常の業務Validation拒否に丸めずExecution Errorにする。
 
@@ -609,7 +665,7 @@ E1-Bでは、既存の数量0が単価の不満足を**隠さない**よう、�
 trustedなactual full checkoutでの最初の対象コマンド（今回の作業では**実行していない**）:
 
 ```bash
-go test -count=1 ./tools/reference-shared-acceptance -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$'
+go test -count=1 ./tools/sharedacceptance -run '^TestPracticalRuleChangePreviewsAndAcceptsBothMeaningAndApplicationSelection$'
 go test -count=1 ./tools/reference-first-web-target -run '^(TestPracticalBusinessRuleChangeReachesDriverAndWebWithoutTargetRuleList|TestReferenceCommandScenarioRejectsMissingValuesAcrossAllLines)$'
 bash tools/repository-health-check.sh
 ```

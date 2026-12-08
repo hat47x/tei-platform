@@ -1,0 +1,4 @@
+contract shop_core.order v1.0 {
+    read shop.order
+    write shop.order
+}

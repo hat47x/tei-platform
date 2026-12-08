@@ -40,6 +40,35 @@ const LocalInspectorProviderID = "tei.reference.inspector.local"
 // accepted because its Subject ID and fingerprints are valid.
 var ErrWorkspaceOriginUnverified = errors.New("workspace-source-unverified: the Provider's Workspace is not the Host-selected root")
 
+// observeWorkspaceOrigin is the Host's own read of its bound root, compared
+// with the Workspace the Provider says it read. It never asks the Provider
+// where the answer came from and then believes it. Only manifest identity is
+// compared; semantic Source bytes are not.
+func observeWorkspaceOrigin(trustedRoot string, claim *workspace.WorkspaceIdentity) (workspace.ManifestIdentity, bool) {
+	manifest, err := workspace.ObserveManifestIdentity(trustedRoot)
+	return manifest, err == nil && claim != nil && claim.Manifest == manifest
+}
+
+// Linked canonical Operations, by symbol. newLocalInspectorHost has already
+// compared each inventory Entry with the function value it would call.
+const (
+	canonicalInspectEntry        = "tei/internal/operations.InspectSubject"
+	canonicalRuleDependencyEntry = "tei/internal/operations.ReadWorkspaceRuleDependencies"
+)
+
+// hostVerifiedCurrentSource is this Host's single decision of which linked
+// entries re-load the current authoritative Workspace on every call. Both
+// selected operations receive it as a registration declaration
+// (CurrentSourceInspect); neither adapter decides it. A wrapper with identical
+// output is not on this list.
+func hostVerifiedCurrentSource(entry string) bool {
+	switch entry {
+	case canonicalInspectEntry, canonicalRuleDependencyEntry:
+		return true
+	}
+	return false
+}
+
 // LocalProvider is one authoring Inspector implementation compiled into this
 // Host. Inspect must be a named Go function, and Entry must be its linked
 // symbol. The Host reads the symbol of the function value it is about to
@@ -59,6 +88,10 @@ type LocalProvider struct {
 	// Additional typed operation, explicitly offered by this same inventory member.
 	RuleDependencyEntry  string
 	ReadRuleDependencies func(string, core.CanonicalID, operations.InspectOptions) (operations.RuleDependencyInspection, error)
+	// PlanRequiredCell is the one-cell Source change plan this same member
+	// offers (#4583). A member without it does not support Studio's required
+	// cell change; the Host must not fall back to another Reader.
+	PlanRequiredCell func(trustedRoot, dataID, attributeID, expectedSnapshot string, required bool) (operations.RequiredCellPreview, error)
 }
 
 // Invocation is what the Host observed about one call. Each field names its
@@ -112,11 +145,12 @@ const (
 func ReferenceInventory() []LocalProvider {
 	return []LocalProvider{{
 		ID:                   LocalInspectorProviderID,
-		Entry:                "tei/internal/operations.InspectSubject",
+		Entry:                canonicalInspectEntry,
 		Inspect:              operations.InspectSubject,
 		CanonicalMessages:    true,
 		RuleDependencyEntry:  canonicalRuleDependencyEntry,
 		ReadRuleDependencies: operations.ReadWorkspaceRuleDependencies,
+		PlanRequiredCell:     operations.PlanRequiredCellAtSnapshot,
 	}}
 }
 
@@ -269,12 +303,7 @@ func (h *LocalInspectorHost) Bind(trustedRoot string) (*Selected, error) {
 			value, err := entry.Inspect(trustedRoot, subject)
 			if err == nil {
 				seen.ReturnedWorkspace = value.Workspace
-				// The Host reads its own root. It does not ask the Provider
-				// where the answer came from and then believe it.
-				manifest, observeErr := workspace.ObserveManifestIdentity(trustedRoot)
-				seen.HostManifest = manifest
-				seen.OriginVerified = observeErr == nil && value.Workspace != nil &&
-					value.Workspace.Manifest == manifest
+				seen.HostManifest, seen.OriginVerified = observeWorkspaceOrigin(trustedRoot, value.Workspace)
 				if !seen.OriginVerified {
 					value, err = operations.SubjectInspection{}, ErrWorkspaceOriginUnverified
 				}
@@ -285,11 +314,13 @@ func (h *LocalInspectorHost) Bind(trustedRoot string) (*Selected, error) {
 			}
 			return value, err
 		},
-		CanonicalMessages: entry.CanonicalMessages,
-		// The named canonical Operation is already checked against the
-		// function pointer in newLocalInspectorHost. Unlike a wrapper with
-		// identical output, operations.InspectSubject re-loads current Source.
-		CurrentSourceInspect: entry.Entry == "tei/internal/operations.InspectSubject",
+		CanonicalMessages:    entry.CanonicalMessages,
+		CurrentSourceInspect: hostVerifiedCurrentSource(entry.Entry),
+	}
+	if plan := entry.PlanRequiredCell; plan != nil {
+		registration.PlanRequiredCell = func(dataID, attributeID, expectedSnapshot string, required bool) (operations.RequiredCellPreview, error) {
+			return plan(trustedRoot, dataID, attributeID, expectedSnapshot, required)
+		}
 	}
 	// This guard enforces the Host's immutable registration binding.
 	// It deliberately claims no user/tenant privilege or OS resource grant.
@@ -338,6 +369,7 @@ func (h *LocalInspectorHost) BindRuleDependencies(trustedRoot string) (*Selected
 	selected, err := BindRuleDependencies(h.registry, selection, binding, RuleDependencyRegistration{
 		ProviderID: selection.ProviderID, ArtifactDigest: h.digest,
 		Entry: entry.RuleDependencyEntry, Read: entry.ReadRuleDependencies,
+		CurrentSourceInspect: hostVerifiedCurrentSource(entry.RuleDependencyEntry),
 	}, trustedRoot, func(current composition.Binding) error {
 		if current != binding {
 			return errors.New("local rule dependency registration was changed")

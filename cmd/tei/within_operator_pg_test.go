@@ -186,4 +186,13 @@ func TestWithinOperatorDecidesRealPostgresRows(t *testing.T) {
 				answer, answers)
 		}
 	})
+
+	t.Run("generated decision using the same view reader", func(t *testing.T) {
+		if _, err := db.Exec(`insert into public.order_lines
+			(order_line_id, order_id, line_number, item_code, quantity, unit_price)
+			values (6, 1003, 1, 'D-400', null, 10)`); err != nil {
+			t.Fatal(err)
+		}
+		testWithinViewReader(t, root)
+	})
 }

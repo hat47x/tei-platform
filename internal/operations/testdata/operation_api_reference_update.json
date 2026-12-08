@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "tei.operations.operation-api/v0",
+  "effect": "read-only",
+  "openapi": "3.1.0",
+  "operation": "order_entry.update.sales.order",
+  "info": {
+    "title": "update sales.order",
+    "version": "tei.operations.operation-api/v0",
+    "description": "Derived from one TEI operation contract. The request and response schemas are derived; the HTTP route is not.",
+    "x-tei-source": {
+      "contractSchemaVersion": "tei.operations.operation-contract/v0",
+      "surfaceRule": "tei.operation-surface/standard-crud/v1",
+      "worldFingerprint": "sha256:5ef6099a03bdad60de798bbb2c2b4428232d33ea950a42bcb0f39517de8bcd74",
+      "modelRevision": "sha256:3127732a3b7fc6031e1fac679c576d903a6be15b4faa3270059cf704e2b00fdc",
+      "workspace": {
+        "name": "tei_reference",
+        "formatVersion": 1,
+        "manifest": {
+          "path": "tei.workspace.yaml",
+          "sha256": "sha256:aa29381fc7f27bea0b0fd6b47afcf2b9c168ed8668dd5d98019152a2bc870f9c"
+        }
+      }
+    }
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "order_entry.update.sales.orderInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["order_id"],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "x-tei-attribute": "sales.order.order_id",
+            "x-tei-type": "sales.order_id",
+            "x-tei-storage": "int64",
+            "x-tei-column": "order_id"
+          },
+          "status": {
+            "type": "string",
+            "x-tei-attribute": "sales.order.status",
+            "x-tei-type": "sales.order_status",
+            "x-tei-storage": "varchar",
+            "x-tei-column": "status"
+          }
+        }
+      },
+      "order_entry.update.sales.orderOutput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "x-tei-attribute": "sales.order.customer_id",
+            "x-tei-type": "customer.customer_id",
+            "x-tei-storage": "int64",
+            "x-tei-column": "customer_id"
+          },
+          "external_id": {
+            "type": "string",
+            "x-tei-attribute": "sales.order.external_id",
+            "x-tei-type": "std.text",
+            "x-tei-storage": "varchar",
+            "x-tei-column": "external_id"
+          },
+          "order_id": {
+            "type": "string",
+            "x-tei-attribute": "sales.order.order_id",
+            "x-tei-type": "sales.order_id",
+            "x-tei-storage": "int64",
+            "x-tei-column": "order_id"
+          },
+          "ordered_at": {
+            "type": "string",
+            "format": "date-time",
+            "x-tei-attribute": "sales.order.ordered_at",
+            "x-tei-type": "std.datetime",
+            "x-tei-storage": "datetime-tz",
+            "x-tei-column": "ordered_at"
+          },
+          "ordered_on": {
+            "type": "string",
+            "format": "date",
+            "x-tei-attribute": "sales.order.ordered_on",
+            "x-tei-type": "std.date",
+            "x-tei-storage": "date",
+            "x-tei-column": "ordered_on"
+          },
+          "status": {
+            "type": "string",
+            "x-tei-attribute": "sales.order.status",
+            "x-tei-type": "sales.order_status",
+            "x-tei-storage": "varchar",
+            "x-tei-column": "status"
+          },
+          "total": {
+            "type": "string",
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "x-tei-attribute": "sales.order.total",
+            "x-tei-type": "std.money",
+            "x-tei-storage": "decimal",
+            "x-tei-column": "total_amount"
+          }
+        }
+      }
+    }
+  },
+  "x-tei-operation": {
+    "kind": "update",
+    "target": "sales.order",
+    "origin": "derived",
+    "autonomy": "attended",
+    "concurrency": "expected-state",
+    "basis": "sha256:3fffc2ae72ebfc6baf68ef167ee58ebdab9e9475d69fb18e8a2e4f20cc1321a9",
+    "updateScope": {
+      "derived": true,
+      "attributes": ["sales.order.status"]
+    },
+    "businessKey": ["order_id"]
+  },
+  "x-tei-transport": {
+    "binding": "not-derived",
+    "reason": "the contract declares no route, verb, media type or security scheme, so none is derived; a path invented from the operation kind would be read as a deployed endpoint",
+    "security": "not-derived"
+  },
+  "unresolved": [
+    {
+      "subject": "outcomes",
+      "reason": "not-derived",
+      "detail": "the operation declares no bound capability with confirmed outcomes, so the successful answers of this operation are not stated"
+    }
+  ],
+  "authorityLimits": [
+    "operation-api-is-derived-from-the-operation-contract",
+    "openapi-document-is-not-execution-authority",
+    "http-path-and-method-are-not-derived",
+    "document-is-not-a-deployment-or-conformance-claim",
+    "document-is-not-owner-meaning-acceptance"
+  ]
+}

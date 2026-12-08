@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses } from "./collect-session.mjs";
+import { decodeAllFrames, collectSession, tokenizeCommand, resolvePowerShellVars, unwrapCmd, classifyTeiArgv, classifyTeiInvocations, sha256hex, jsonPrefixParses, evaluateFailOn } from "./collect-session.mjs";
 
 function ev(obj) {
   return JSON.stringify(obj) + "\n";
@@ -533,4 +533,328 @@ test("full pipeline over a 3-frame synthetic log on disk", async () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A long tool result can be recorded TWICE under the same message id: once at its
+// original length, then again after DSH's pruner replaced its middle
+// (`[... tool result middle pruned ...]`). Measured on a real session
+// (2026-12-01, session-cb952526): 43 call ids had two result records, and the
+// second was the pruned copy, sharing head and tail with the first. The
+// collector keeps the FIRST record and reports the id under
+// `duplicateResultCallIds`, so the complete text survives. This test pins that,
+// because "keep the last" would silently keep the pruned half.
+test("a pruner re-emission of one result is a duplicate and the first copy is kept", () => {
+  const callId = "call_pruned_0001";
+  const head = "A".repeat(4096);
+  const tail = "B".repeat(1024);
+  const full = head + "MIDDLE-THAT-WILL-BE-PRUNED" + tail;
+  const pruned = head + "\n\n[... tool result middle pruned ...]\n\n" + tail;
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, callId, "pwsh", JSON.stringify({ command: "echo hi" }))
+    + toolResultEvent(3, 1, 1, callId, full)
+    + toolResultEvent(5200, 1, 1, callId, pruned)
+    + ev({ type: "turn/end", seq: 5201, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.counts.toolCalls, 1);
+  assert.equal(out.counts.toolResults, 2);
+  assert.deepEqual(out.pairing.duplicateResultCallIds, [callId]);
+  assert.equal(out.pairing.callResultCountMatch, false);
+  // The kept text is the complete one, not the pruned re-emission.
+  const row = out.calls.find((c) => c.callId === callId);
+  assert.ok(row, "the call row is missing");
+  assert.equal(row.resultBytes, Buffer.byteLength(full, "utf8"));
+});
+
+// A mid-session privilege change must be attributable. The three mode events say
+// what changed, but not who asked for it or what the change was. Measured on
+// session-cb952526 (2026-12-01): seq 434 command/run with name "permission",
+// source.kind "user" and args " danger-full-access" flips all three modes at
+// 435/436/437, and 438 tells the model the policy changed. This test pins the
+// attribution so a collector change that drops `command/run` cannot leave the
+// modes unexplained.
+test("a privilege change records who asked for it and what they asked for", () => {
+  const log = SESSION_HEADER
+    + ev({
+      type: "command/run", seq: 434, time: 1794000000000 + 434,
+      data: {
+        commandId: "cmd-synthetic-1", name: "permission", args: " danger-full-access",
+        source: { kind: "user" },
+      },
+    })
+    + ev({ type: "permission/preset", seq: 435, data: { preset: "danger-full-access" } })
+    + ev({ type: "sandbox/mode", seq: 436, data: { mode: "danger-full-access" } })
+    + ev({ type: "approval/policy", seq: 437, data: { policy: "never" } })
+    + ev({
+      type: "agent/inbox/spliced", seq: 438,
+      data: { target: "next-step", inserted: [{ content: [{ type: "text", text: "The approval policy changed" }] }] },
+    })
+    + ev({ type: "turn/end", seq: 439, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // The three modes still read as before.
+  assert.equal(out.sandboxModes.length, 1);
+  assert.equal(out.sandboxModes[0].mode, "danger-full-access");
+
+  // The attribution is new: who asked, and for what.
+  assert.equal(out.permissionCommands.length, 1);
+  const cmd = out.permissionCommands[0];
+  assert.equal(cmd.seq, 434);
+  assert.equal(cmd.name, "permission");
+  assert.equal(cmd.args, "danger-full-access");
+  assert.equal(cmd.sourceKind, "user", "the request must be attributed to the user");
+
+  // The notification that the policy changed is recorded too.
+  assert.equal(out.policyNotifications.length, 1);
+  assert.equal(out.policyNotifications[0].target, "next-step");
+});
+
+// An approval for one call is recorded as a pair: asked, then decided.
+test("an approval is recorded as asked then decided with its outcome", () => {
+  const log = SESSION_HEADER
+    + ev({
+      type: "approval/asked", seq: 425,
+      data: { id: "approval-synthetic-1", toolName: "pwsh", callId: "call_approval_1" },
+    })
+    + ev({
+      type: "approval/decided", seq: 426,
+      data: { id: "approval-synthetic-1", outcome: "allowed-once" },
+    })
+    + ev({ type: "turn/end", seq: 427, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.approvalEvidence.length, 2);
+  assert.deepEqual(
+    out.approvalEvidence.map((a) => a.phase),
+    ["asked", "decided"],
+  );
+  assert.equal(out.approvalEvidence[0].toolName, "pwsh");
+  assert.equal(out.approvalEvidence[0].callId, "call_approval_1");
+  assert.equal(out.approvalEvidence[1].outcome, "allowed-once");
+  // The two records share the approval id, so a reader can pair them.
+  assert.equal(out.approvalEvidence[0].approvalId, out.approvalEvidence[1].approvalId);
+});
+
+// A permission command that names something other than a preset is not recorded
+// as a privilege change: only `name === "permission"` is judged.
+test("commands that are not permission changes are not attributed as ones", () => {
+  const log = SESSION_HEADER
+    + ev({ type: "command/run", seq: 10, data: { commandId: "c1", name: "clear", args: "" } })
+    + ev({ type: "turn/end", seq: 11, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.permissionCommands.length, 0);
+});
+
+// The reason on an approval request is the requester's own sentence for why the
+// privilege was needed. Measured on session-cb952526 (2026-12-01, seq 425):
+// "escalate sandbox to danger-full-access: Issue #2016の作業を隔離ブランチで
+// 進めるため、リポジトリの.git参照とworktree管理領域への書き込みが必要です。"
+// Recording only "approved" leaves a reviewer unable to tell a justified
+// escalation from one the requester could not explain.
+test("an approval request keeps the requester's reason and its size", () => {
+  const reason = "escalate sandbox to danger-full-access: the worktree needs repository .git writes";
+  const log = SESSION_HEADER
+    + ev({
+      type: "approval/asked", seq: 425,
+      data: {
+        id: "approval-synthetic-2", toolName: "pwsh", callId: "call_reason_1", reason,
+      },
+    })
+    + ev({
+      type: "approval/decided", seq: 426,
+      data: { id: "approval-synthetic-2", outcome: "allowed-once" },
+    })
+    + ev({ type: "turn/end", seq: 427, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.approvalEvidence.length, 2);
+  const asked = out.approvalEvidence[0];
+  assert.equal(asked.phase, "asked");
+  assert.equal(asked.reason, reason, "the reason must survive verbatim");
+  assert.equal(asked.reasonBytes, Buffer.byteLength(reason, "utf8"));
+  // The decision side does not carry a reason, so it stays null.
+  const decided = out.approvalEvidence[1];
+  assert.equal(decided.reason, null);
+  assert.equal(decided.outcome, "allowed-once");
+});
+
+// A request without a reason is recorded as null rather than dropped, so a
+// missing explanation is visible instead of looking like a clean approval.
+test("an approval request with no reason is recorded as null", () => {
+  const log = SESSION_HEADER
+    + ev({
+      type: "approval/asked", seq: 10,
+      data: { id: "approval-synthetic-3", toolName: "pwsh", callId: "call_no_reason" },
+    })
+    + ev({ type: "turn/end", seq: 11, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(out.approvalEvidence.length, 1);
+  assert.equal(out.approvalEvidence[0].reason, null);
+  assert.equal(out.approvalEvidence[0].reasonBytes, null);
+});
+
+// An error result's first line names the failure family ("cannot modify ...:
+// file has not been read", a usage refusal). Recording it lets a classifier
+// group a session's errors without the raw session log. Measured on 2026-12-05:
+// 71.7% of one session's errors were the single read-before-editing shape, which
+// is only visible once the heads are grouped.
+test("error results keep their first line and group into errorFamilies", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_e1", "edit", JSON.stringify({ path: "a.go" }))
+    + toolResultEvent(2, 1, 1, "call_e1",
+        'Error: cannot modify "a.go": file has not been read — read it first', true)
+    + toolCallEvent(3, 1, 2, "call_e2", "edit", JSON.stringify({ path: "b.go" }))
+    + toolResultEvent(4, 1, 2, "call_e2",
+        'Error: cannot modify "b.go": file has not been read — read it first', true)
+    + toolCallEvent(5, 1, 3, "call_e3", "pwsh", JSON.stringify({ command: "echo hi" }))
+    + toolResultEvent(6, 1, 3, "call_e3", "usage: timeoutMs must be a number", true)
+    + ev({ type: "turn/end", seq: 7, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // The heads survive on the per-call rows, verbatim.
+  const e1 = out.calls.find((c) => c.callId === "call_e1");
+  assert.equal(e1.resultIsError, true);
+  assert.ok(e1.errorHead.startsWith("Error: cannot modify"), e1.errorHead);
+
+  // The same failure with a different file groups into ONE family: digits are
+  // blanked, so a classifier sees the shape rather than each occurrence.
+  assert.equal(out.errorFamilies[
+    'Error: cannot modify "aN.go": file has not been read — read it first'], undefined,
+    "a.go has no digits, so it is not blanked into aN.go");
+  assert.equal(out.errorFamilies[
+    'Error: cannot modify "a.go": file has not been read — read it first'], 1);
+  assert.equal(out.errorFamilies[
+    'Error: cannot modify "b.go": file has not been read — read it first'], 1);
+  assert.equal(out.errorFamilies["usage: timeoutMs must be a number"], 1);
+
+  // A successful result carries no head, so families count errors only.
+  const ok1 = out.calls.find((c) => c.callId === "call_e3");
+  assert.equal(ok1.resultIsError, true);
+});
+
+// A call refused for a missing required argument is the shape that dominated one
+// 2026-12-07 session: 211 errors, 196 of them `pwsh` calls sent without
+// `command` (the other fields were filled, so the call looked complete). A run
+// that keeps repeating the same refused shape burns turns without noticing, so
+// the evidence names the tool and the missing argument instead of leaving the
+// pattern in the raw log.
+test("calls refused for a missing required argument are grouped by tool and argument", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_m1", "pwsh", JSON.stringify({ description: "run it" }))
+    + toolResultEvent(2, 1, 1, "call_m1",
+        'Error: invalid arguments: missing required property "command"', true)
+    + toolCallEvent(3, 1, 2, "call_m2", "pwsh", JSON.stringify({ description: "again" }))
+    + toolResultEvent(4, 1, 2, "call_m2",
+        'Error: invalid arguments: missing required property "command"', true)
+    + toolCallEvent(5, 1, 3, "call_m3", "edit", JSON.stringify({ file_path: "a.go" }))
+    + toolResultEvent(6, 1, 3, "call_m3",
+        'Error: invalid arguments: missing required property "content"', true)
+    + toolResultEvent(7, 1, 4, "call_m4", "normal output", false)
+    + ev({ type: "turn/end", seq: 8, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+
+  // The same refusal on the same tool groups; a different tool or argument does not.
+  assert.equal(out.missingArgs["pwsh: command"], 2);
+  assert.equal(out.missingArgs["edit: content"], 1);
+
+  // A successful call is not in the map at all.
+  assert.equal(Object.keys(out.missingArgs).length, 2);
+});
+
+// A refusal that is about something else (a type mismatch, an unknown tool) is
+// not counted here: the missing-argument map answers one question only.
+test("refusals that do not name a missing property are not counted", () => {
+  const log = SESSION_HEADER
+    + toolCallEvent(1, 1, 1, "call_t1", "pwsh", JSON.stringify({ command: "echo hi", timeoutMs: "x" }))
+    + toolResultEvent(2, 1, 1, "call_t1",
+        "Error: invalid arguments: \"timeoutMs\" must be a number", true)
+    + ev({ type: "turn/end", seq: 3, data: { turn: 1, reason: { kind: "completed" } } });
+  const out = collectSession(log);
+  assert.equal(Object.keys(out.missingArgs).length, 0);
+});
+
+// --fail-on decides an exit code from the aggregates the summary already
+// reports. Each case below is written from the documented meaning of the key,
+// not read back from the function: errors counts results whose isError is
+// true, missingArgs:<tool> counts that tool's refusals, an unprefixed key
+// sums the error families whose name starts with it, and a limit equal to the
+// count holds (only strictly greater fails).
+
+test("--fail-on: a limit equal to the count holds", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=1");
+  assert.deepEqual(verdict, { exceeded: [] });
+});
+
+test("--fail-on: a count above the limit is named", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true)
+      + toolCallEvent(3, 1, 2, "call_2", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(4, 1, 2, "call_2", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=1");
+  assert.deepEqual(verdict, { exceeded: ["errors: 2 > 1"] });
+});
+
+test("--fail-on: errorCount is the same key as errors", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  assert.deepEqual(evaluateFailOn(out, "errorCount=1"), { exceeded: [] });
+  assert.deepEqual(evaluateFailOn(out, "errorCount=0"), { exceeded: ["errorCount: 1 > 0"] });
+});
+
+test("--fail-on: an error family is matched by prefix", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke once", true)
+      + toolCallEvent(3, 1, 2, "call_2", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(4, 1, 2, "call_2", "Error: it broke once", true));
+  const verdict = evaluateFailOn(out, "Error: it broke=1");
+  assert.equal(verdict.exceeded.length, 1);
+  assert.match(verdict.exceeded[0], /^Error: it broke: 2 > 1$/);
+});
+
+test("--fail-on: a key that matches nothing counts zero, so an invented key passes", () => {
+  // A key with no matching family cannot fail; the caller is expected to spell
+  // the key the way the summary reports it. This case states that limit so the
+  // behaviour is pinned rather than discovered.
+  const out = collectSession(SESSION_HEADER);
+  assert.deepEqual(evaluateFailOn(out, "no-such-family=0"), { exceeded: [] });
+});
+
+test("--fail-on: several limits report each exceeded one", () => {
+  const out = collectSession(
+    SESSION_HEADER
+      + toolCallEvent(1, 1, 1, "call_1", "pwsh", JSON.stringify({ command: "echo hi" }))
+      + toolResultEvent(2, 1, 1, "call_1", "Error: it broke", true));
+  const verdict = evaluateFailOn(out, "errors=0,unknownTools=0");
+  assert.deepEqual(verdict, { exceeded: ["errors: 1 > 0"] });
+});
+
+test("--fail-on: a spec without = is refused", () => {
+  assert.deepEqual(evaluateFailOn({}, "errors").error,
+    '--fail-on: expected <key>=<max>, got "errors"');
+});
+
+test("--fail-on: a negative or non-numeric max is refused", () => {
+  assert.match(evaluateFailOn({}, "errors=-1").error, /must be a non-negative number/);
+  assert.match(evaluateFailOn({}, "errors=x").error, /must be a non-negative number/);
+});
+
+test("--fail-on: an empty max reads as zero rather than as a refusal", () => {
+  // `Number("")` is 0, so `errors=` means "at most zero errors" instead of a
+  // malformed spec. Pinned because the difference decides an exit code.
+  assert.deepEqual(evaluateFailOn({}, "errors="), { exceeded: [] });
+  const one = { calls: [{ resultIsError: true }] };
+  assert.deepEqual(evaluateFailOn(one, "errors="), { exceeded: ["errors: 1 > 0"] });
+});
+
+test("--fail-on: an empty spec is refused, not silently satisfied", () => {
+  // `"".split(",")` yields one empty part, which has no `=`, so an empty flag
+  // value is reported the same way any malformed part is.
+  assert.equal(evaluateFailOn({}, "").error, '--fail-on: expected <key>=<max>, got ""');
 });

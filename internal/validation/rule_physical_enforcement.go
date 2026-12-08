@@ -61,7 +61,7 @@ func ValidateRulePhysicalEnforcement(w ir.World) []Diagnostic {
 			var columns []string
 			for _, mapping := range mappings {
 				columns = append(columns, storedColumns(mapping, attributes)...)
-				if constraintCovers(mapping, attributes) {
+				if constraintCovers(mapping, attributes, relationScope(mapping, rule.Relation)) {
 					enforced = true
 					break
 				}
@@ -74,10 +74,11 @@ func ValidateRulePhysicalEnforcement(w ir.World) []Diagnostic {
 				Severity: Warning,
 				Subject:  &ruleSubject,
 				Message: fmt.Sprintf(
-					"relation-unique semantic validation %s is declared, but no persistence mapping of %s declares a physical unique constraint over %s; the declaration does not make the database reject a duplicate. Add a unique constraint or a unique index to the persistence mapping, or treat the rule as unenforced",
+					"relation-unique semantic validation %s is declared, but no persistence mapping of %s declares a physical unique constraint over %s (alone, or together with the parent key that Relation Storage keeps for %s); the declaration does not make the database reject a duplicate. Add a unique constraint or a unique index to the persistence mapping, or treat the rule as unenforced",
 					rule.ID,
 					targetID,
 					joinAttributes(attributes),
+					rule.Relation,
 				),
 			})
 		}
@@ -110,26 +111,80 @@ func storedColumns(mapping persistence.Mapping, attributes map[core.CanonicalID]
 	return out
 }
 
+// relationScope returns the parent-key attributes that the mapping's Relation
+// Storage keeps for relation, in this table. A relation-unique rule speaks about
+// the rows of one parent at a time, so a unique constraint over these attributes
+// plus the rule attributes enforces exactly the rule. It returns nil when the
+// mapping does not store the relation, or when a component cannot be named by a
+// constraint (see persistence.ConstraintColumnsByAttribute).
+func relationScope(mapping persistence.Mapping, relation core.CanonicalID) map[core.CanonicalID]bool {
+	resolvable := persistence.ConstraintColumnsByAttribute(mapping)
+	mapped := map[core.CanonicalID]bool{}
+	for _, column := range mapping.Columns {
+		mapped[column.Attribute] = true
+	}
+	var scope map[core.CanonicalID]bool
+	for _, storage := range mapping.RelationStorage {
+		if storage.Relation != relation {
+			continue
+		}
+		if scope != nil || len(storage.Components) == 0 {
+			// The same relation stored twice in one table is ambiguous.
+			return nil
+		}
+		scope = map[core.CanonicalID]bool{}
+		for _, component := range storage.Components {
+			if mapped[component.SourceAttribute] || resolvable[component.SourceAttribute] != component.Column {
+				return nil
+			}
+			scope[component.SourceAttribute] = true
+		}
+	}
+	return scope
+}
+
 // constraintCovers reports whether a unique constraint or a unique index in the
-// mapping covers exactly the given attributes. A constraint over a superset does
-// not enforce the rule (two rows could share the rule attributes while differing
-// in the extra column), so a superset is not accepted.
-func constraintCovers(mapping persistence.Mapping, attributes map[core.CanonicalID]bool) bool {
-	covers := func(declared []core.CanonicalID) bool {
-		if len(declared) != len(attributes) {
+// mapping enforces a relation-unique rule over the given attributes. Two shapes
+// are accepted:
+//
+//   - exactly the rule attributes. This is unique over the whole table, which
+//     is at least as strict as unique within each parent.
+//   - the rule attributes plus exactly the parent key in scope (see
+//     relationScope). This is unique within each parent, which is the rule.
+//
+// Any other superset does not enforce the rule: two rows could share the rule
+// attributes while differing in the extra column.
+func constraintCovers(mapping persistence.Mapping, attributes, scope map[core.CanonicalID]bool) bool {
+	exact := func(declared []core.CanonicalID, want map[core.CanonicalID]bool) bool {
+		if len(want) == 0 || len(declared) != len(want) {
 			return false
 		}
 		seen := map[core.CanonicalID]bool{}
 		for _, attribute := range declared {
-			if !attributes[attribute] {
-				return false
-			}
-			if seen[attribute] {
+			if !want[attribute] || seen[attribute] {
 				return false
 			}
 			seen[attribute] = true
 		}
 		return true
+	}
+	scoped := map[core.CanonicalID]bool{}
+	if len(scope) > 0 {
+		for attribute := range attributes {
+			scoped[attribute] = true
+		}
+		for attribute := range scope {
+			if scoped[attribute] {
+				// A parent key that is also a rule attribute makes the
+				// scoped shape collapse into the exact one.
+				scoped = nil
+				break
+			}
+			scoped[attribute] = true
+		}
+	}
+	covers := func(declared []core.CanonicalID) bool {
+		return exact(declared, attributes) || exact(declared, scoped)
 	}
 	for _, constraint := range mapping.UniqueConstraints {
 		if covers(constraint.Attributes) {

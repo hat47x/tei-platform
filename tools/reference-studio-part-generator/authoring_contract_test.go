@@ -315,3 +315,56 @@ func TestAuthoringRejectsPropertiesAbsentOrIncompatibleWithInspectSubject(t *tes
 		})
 	}
 }
+
+func TestSavedAuthoringRejectsDriftOutsideTheSelectedSource(t *testing.T) {
+	for _, changed := range []string{"none", "other-source", "manifest"} {
+		t.Run(changed, func(t *testing.T) {
+			root, selected := makeStudioAuthoringWorkspace(t, "| snapshotFingerprint | std.text | yes | Snapshot |\n")
+			other := filepath.Join(filepath.Dir(selected), "other.tei.md")
+			otherBytes := bytes.Replace(read(t, selected), []byte("data InspectionResponse"), []byte("data OtherResponse"), 1)
+			if err := os.WriteFile(other, otherBytes, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			manifest := filepath.Join(root, "tei.workspace.yaml")
+			inspection, err := operations.InspectSubject(root, sourceindex.Subject{
+				Kind: "semantic-data", ID: "studio.inspection_response",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifestFingerprint := sourceindex.Fingerprint(read(t, manifest))
+			switch changed {
+			case "other-source":
+				if err := os.WriteFile(other, append(otherBytes, []byte("\n<!-- later edit -->\n")...), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "manifest":
+				if err := os.WriteFile(manifest, []byte(studioAuthoringManifest+"# later edit\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			artifact := filepath.Join(t.TempDir(), "reader.ts")
+			err = run([]string{
+				"-transform", transformFile, "-contract", contractFile, "-artifact-out", artifact,
+				"-authoring-root", root, "-authoring-data", "studio.inspection_response",
+				"-authoring-expected-snapshot", inspection.SnapshotFingerprint,
+				"-authoring-expected-manifest", manifestFingerprint,
+			}, &bytes.Buffer{})
+			if changed == "none" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Contains(read(t, artifact), []byte("snapshotFingerprint")) {
+					t.Fatal("the generated Reader lost the saved required field")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "differs from the saved snapshot or manifest") {
+				t.Fatalf("changed Workspace was not refused at the save boundary: %v", err)
+			}
+			if _, err := os.Stat(artifact); !os.IsNotExist(err) {
+				t.Fatalf("refusal left a Reader artifact: %v", err)
+			}
+		})
+	}
+}

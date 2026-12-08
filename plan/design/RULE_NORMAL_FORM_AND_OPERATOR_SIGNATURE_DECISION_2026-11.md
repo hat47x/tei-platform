@@ -525,7 +525,7 @@ type OperatorValue struct {
 
 | 型 | 出荷実装が述べる名前 | 名指す値 | 欄を述べる実装 |
 | --- | --- | --- | --- |
-| `date` | `open` | 期限なし。どの日もこれより後なので、期限を課さない | `tei.day.not-before`・`tei.day.every-not-before` |
+| `date` | `open` | 期限なし。**向きによって指す日が違う**（下の追記） | `tei.day.not-before`・`tei.day.every-not-before`・`tei.day.not-after`・`tei.day.every-not-after` |
 | `text` | `empty` | 長さ0の文字 | `tei.text.same-as`・`tei.text.every-same-as` |
 | `truth` | `false` | 成り立たない真偽 | `tei.truth.is-true`・`tei.truth.every-is-true` |
 | `number` | `zero` | 十進の0（従来の `Absent`） | 数値の出荷実装 |
@@ -534,6 +534,46 @@ type OperatorValue struct {
 **評価器が欄を問う場所は三つ**（一件の主語・一件の名前付き入力・行集合の列）。**どれも「値がない（`ValueNull`）」と分かった入力だけに問い、「読んでいない（`ValueNotFetched`）」には問わない。** 行集合では値がない行だけを置き換え、読んでいない行はその状態を保つ。
 
 **宣言の受理を外した型と、外していない型。** `date`・`text`・`truth` の宣言は受理し、`any` の宣言は §8.7 の決定どおり拒否する（`any` は型を宣言しないので、名前が指す型を決める材料が無い）。
+
+#### 追記（2026年12月4日）：`open` は向きによって指す日が違う
+
+**表の上の `date` の行だけでは `open` の意味が全面化していない。** `open` は「期限を
+課さない」という一つの意味だが、**その意味を表す日は比較の向きによって違わなければ
+ならない。**
+
+- **下側（`not-before`）**では `open` は**最も早い日**（`0001-01-01`）を表す。
+  「その日はこの期限より前ではない」は、期限が最も早い日なら**どの日もそうなる**。
+  期限なしは何も課さないので、規則は成立する。
+- **上側（`not-after`）**では `open` は**最も遅い日**（`9999-12-31`）を表さなければ
+  ならない。下側の値をそのまま使うと、**その日より後のすべての日が反例**になり、
+  期限なしが課さないはずのものを課してしまう。`absentOpenCutoff` は上側の向きに
+  応えた別の値を持ち、`absentOpenDeadline` は下側の向きの値を持つ。
+
+**なぜ一つの名前で二つの値なのか**：`open` は作者が書く**意味**の名前であり、意味は
+「期限を課さない」である。値を比べるのは実装の側であり、向きを知るのも実装の側
+である（§8.7 が「名前がどの型を意味するかを知っているのは、その名前を宣言した
+実装だけが決めている」と決めたのと同じ理由）。**作者に二つの名前を書かせない**のは
+正しいが、**実装が一つの名前で二つの値を持つことを許さない**と、上側の規則は
+期限なしを反例として読む。
+
+**この判断を確かめたもの**：`tei.day.not-after`・`tei.day.every-not-after` は
+`cmd/tei/day_not_after_real_db_test.go` の `TestTheDayNotAfterImplementationsDecideRealPostgresRows`
+が実 PostgreSQL の行で判定する（受注2001の3行・受注2002の2行）。**実装の比較を
+`<=` から `>=` へ変えると二層（意味の期待値表と実DB試験）が共に落ちる**ことを変異で
+確かめた。
+
+**この節を書くときに実測した欠落**：`absent as open` を**上側の `not-after` が
+読む**ことを固定する試験が無かった。`not-before` の下側は
+`typed_absent_row_shipped_test.go` が同じ名前の読み替えを確かめているが、上側には
+対応する試験が無かった。**向きが違うという判断は、コードのコメントに書かれて
+いるだけでは検査にならない。** だから `operator_selection_test.go` に、上側の二実装
+が `open` を読み、**下側の値（最も早い日）ではないこと**を確かめる試験を足した。
+既存の下側の試験が「`zero` は読まない」を確かめているのと同じ形である。
+
+**確かめていないこと**：`absent as open` を持つ**上側の `not-after` の行集合形**を
+実 PostgreSQL の NULL の行で走らせていない。実DB試験は値が NULL でない行だけで
+判定しており、`open` の読み替えが**実DBの NULL の行**でどう効くかは合成試験に
+とどまる。**この点は「試験だけ」であり、「動く」とは言えない。**
 
 **実 PostgresSQL の NULL の行で確かめたこと。** `date` の `open`（受注1001の3行のうち期限が NULL の行が `satisfied`）、`text` の `empty` と `truth` の `false`（同じ3行のうち両方が NULL の行が `undecided` ではなく `not-satisfied`）を、Seedから手で決めた期待と照合した。**評価器の欄を外すと、その行が `undecided` に戻って試験が落ちることを変異で確かめた。**
 
@@ -850,6 +890,166 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 
 **要件／条件**：実DB（SQLite/PostgreSQL）を要するもの（reader・製品）と合成で足りるもの（validationeval・構文）を上記で分離する。independent expected は実装とは別に手で決める。
 
+**実施状況（2026-12-06 実測）**：`covers some` は `cmd/tei/covers_some_partial_real_db_test.go`、`LIMIT` は `cmd/tei/limit_partial_real_db_test.go` が実PostgreSQLの行で確かめる。両方とも、反例を読んだ側は `not-satisfied` で確定し、読まなかった側は `undecided: relation-partially-read` になることを、seed の行から手で決めた期待で固定した。
+
+`LIMIT` 側には**行数と coverage が別である**ことを示す対を置いた。`LIMIT 2` が表の2行をたまたま全部返しても coverage は partial のままであり、行数だけを数える試験なら complete と誤る。同時に返った2行が重なるので規則は `not-satisfied` で確定する——partial でも見た反例は確定させる。
+
+`driver.Resolver.QualifyHeaderDetailCoverage` が `partial(...)` を返す箇所は17ある。その一つであるSQL形状の検査を複数の問い合わせで試しているため、表の例の数と実装の分岐数は異なる。
+
+| 理由 | 実DBの行で観測した試験 |
+| --- | --- |
+| `covers some` | `cmd/tei/covers_some_partial_real_db_test.go` |
+| `LIMIT` | `cmd/tei/limit_partial_real_db_test.go` |
+| `OFFSET` | `cmd/tei/query_shape_partial_real_db_test.go` |
+| `FETCH` | 同上 |
+| `UNION` | 同上 |
+| `DISTINCT` | 同上 |
+| 同じ列を2度比較 | 同上 |
+| `OR` で条件を広げる | 同上 |
+| `GROUP BY` | 同上 |
+| `HAVING` | 同上 |
+
+`UNION` の試験では二つの `SELECT` の列を揃え、PostgreSQLが返した二行で `partial` と規則の `not-satisfied` を確認する。`UNION ALL` は同じキーを重ねて返すため、`cmd/tei/union_all_order_probe_test.go` ではCLIが重複キーを報告して失敗することを確認する。
+
+**2文目（`; DELETE ...` 等）は実DBで観測できない。** 合成試験は `head + "; DELETE FROM public.order_lines"` を partial の例に挙げるが、実DBで流すと PostgreSQL ドライバが複文を受け付けず `VIEW_EXECUTION_FAILED` になる（実測）。**形状の判定に到達する前に実行が止まる**ため、「形が partial と判定される」ことを実DBの行で観測できない。破壊的な `DELETE` を使わない `; SELECT 1` でも同じ結果だった——拒否は文の内容ではなく複文であること自体による。この理由は**合成試験でしか確かめられない**ままである。
+
+**SQL が別の表を読む分岐は到達する（実測）。** `cmd/tei/table_mismatch_partial_real_db_test.go` が確かめる。`FROM public.order_lines` を `FROM public.order_lines_archive` に変え、mapping は `public.order_lines` のままにすると、読み取りは **partial** になり理由も `is stored in` を名指す。**ただし実行が成功していることが条件である**——アーカイブ表が無いと `VIEW_EXECUTION_FAILED` で実行段階に止まり、coverage に到達しない（実測）。同じ列を持つ表を作ってから走らせると到達する。
+
+**これは realization の不在・重複とは違う結果である。** 不在は実行で止まり、重複はロードで止まる。**この分岐だけが coverage に到達する**——realization が存在し、実行も成功し得るためである。前ラウンドで「到達する可能性がある」と書いた予想は、実測で当たりだった。
+**persistence mapping の「重複」と「不在」は、製品経路では到達不能である（実測）。** どちらも `cmd/tei/cli_view_environment.go` の `environmentRowKey` が「Data はちょうど1つの primary key 付き mapping を持つこと」を要求し、coverage の判定より前に拒否する。行を名指すには主キーが要り、**キーはどの行を報告するかより先に必要**だからである。
+
+- **重複**: mapping を複製すると `validate` は `ok` を通る（index 行を落とした場合）が、読み取りは `found 2` で拒否される。（重複側の試験は別の変更で足す）。
+- **不在**: mapping とその Relation Storage 宣言の両方を削除すると `validate` は `ok` を通るが、読み取りは `found 0` で拒否される。`cmd/tei/missing_mapping_unreachable_real_db_test.go`。
+  mapping **だけ**を削除するとロード段階で `Persistence Mapping ..., where Relation Storage is merged, is not found` となり読み取りより前に止まる（実測）。Relation Storage 宣言も削除する必要があるのはこのため。
+
+いずれも「実DBで確かめていない」ではなく「**製品構成では到達できない（理由も実測）**」である。試験は**どの規則が止めたか**を名指し、`"partial"` が現れないことも確かめる——後で coverage の理由に到達するようになったら FAIL して製品変更を申告させる。
+
+**入力の nullable 宣言は authoring 言語に無く、`may be null` は製品経路で到達不能である（実測）。** `cmd/tei/nullable_input_unreachable_real_db_test.go` が確かめる。realization の `Inputs` を作るパーサは `Input` と `Parameter` だけを書き `Nullable` を設定せず、**リポジトリ全体で `Nullable` に true を代入する非テストコードが無い**（`git grep` で0件）。合成試験は `w.ContractQuerySQLRealizations[i].Inputs[j].Nullable = true` と Go で欄を直接立てて到達させている。
+
+**これは前2つの「到達不能」と種類が違う。** mapping 不在や realization 不在は「書けるが製品が拒む」だが、これは「**書けない**」。条件そのものを真にできない。次に読む人が「nullable を宣言すれば到達する」と考えて試行しても詰まるので、そう書けないことを記録する。試験は「参照 realization は nullable を述べておらず、読み取りは `complete` になる」を表明し、**authoring 言語が将来 nullable を宣言できるようになったら FAIL して変更を申告させる**。
+
+**未宣言パラメータ（`is not an input of`）は到達しない（実測）。** `cmd/tei/undeclared_parameter_real_db_test.go` が確かめる。`validate` は `ok` を通すが、**誰も束縛していないパラメータを持つ Query は実行できない**ので、coverage の判定に到達する前に実行段階で止まる。
+
+**この測定は前ラウンドの誤読を避ける手順で行った。** 手で `go run ./cmd/tei view` を走らせると `VIEW_EXECUTION_FAILED` になるが、それは**手で走らせた環境に読み取りのリソースが無い**ためで、経路の性質ではない。`noOverlapFixture` 経由で測った結果も到達しないだったが、**根拠が違う**（実行が本当に失敗する）。
+
+**Relation Storage のコンポーネントを増やす経路は構造的に塞がっている（実測）。** コンポーネントは relation source Data の属性しか指せず、参照 mapping は1つしか持たない。2つ目を足すと**既に ColumnMapping が対応付けている物理列と重複**して `INVALID_PERSISTENCE_RELATION_STORAGE` で拒否される。
+
+SQL realization や persistence mapping の不在・重複など、表で扱っていない分岐には実DBでの確認が残る。設定不備を含む例では、製品の受理診断が先に止める場合があるため、読み取りまで到達する条件を確かめる必要がある。
+
+**SQL realization の「不在」と「重複」も coverage には到達しないが、止まる段が違う（実測）。** `cmd/tei/realization_unreachable_real_db_test.go` が確かめる。
+
+### 15.5.1 partial の理由17の分類（実測で確定）
+
+`driver.Resolver.QualifyHeaderDetailCoverage` が返す `partial(...)` は17ある。それぞれを実DBの行で実測し、**到達するか、到達しないならどこで止まるか**を分類した。**推測は残っていない**——各行は少なくとも1つの試験が実測で示している。
+
+| # | 理由（実装の文言） | 到達 | 止まる段・実測した形 | 試験 |
+| --- | --- | --- | --- | --- |
+| 1 | `the binding states that the Query returns only some rows` | **到達** | binding が「一部だけ」と宣言 | `covers_some_partial_real_db_test.go` |
+| 2 | `the binding does not state that the Query returns every row of %s` | **到達** | binding から `covers` 行を落とす | `existential_partial_real_db_test.go` |
+| 3 | `the binding states that the Query returns every row of %s, but the Pattern reads %s` | 到達不能 | **validate** で `HEADER_DETAIL_BINDING_COVERS_OTHER_RELATION` | `covers_other_relation_unreachable_real_db_test.go` |
+| 4 | `Contract Query %s has more than one SQL realization for %s` | 到達不能 | **ロード**で `already defined` | `realization_unreachable_real_db_test.go` |
+| 5 | `Contract Query %s has no SQL realization for %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | 同上 |
+| 6 | `database %s has more than one persistence mapping of %s` | 到達不能 | キー規則が先に `found 2` | `duplicate_mapping_partial_real_db_test.go` |
+| 7 | `database %s has no persistence mapping of %s` | 到達不能 | キー規則が先に `found 0` | `missing_mapping_unreachable_real_db_test.go` |
+| 8 | `persistence mapping %s declares storage of %s more than once` | 到達不能 | **パース**で `declared only once`／**ロード**で `already defined` | `storage_duplicate_unreachable_real_db_test.go` |
+| 9 | `persistence mapping %s does not say how %s is stored` | **到達** | storage 宣言なし（コンポーネント0はパースで拒否） | `no_storage_declared_real_db_test.go` |
+| 10 | `the SQL reads %s, but %s is stored in %s` | **到達** | Query を別表へ（実行成功が条件） | `table_mismatch_partial_real_db_test.go` |
+| 11 | `the SQL of %s is not a plain read of one table by its parent columns: %v` | **到達** | `LIMIT`・`OFFSET`・`DISTINCT`・`UNION`・`OR`・`GROUP BY`・`HAVING` | `query_shape_partial_real_db_test.go` |
+| 12 | `the SQL compares column %s twice` | **到達** | 同じ列を同じパラメータで2度 | `query_shape_partial_real_db_test.go` |
+| 13 | `the SQL compares %d column(s), but %s is stored in %d` | **到達** | 条件2つ・storage 1つ | `compare_count_mismatch_real_db_test.go` |
+| 14 | `the SQL does not compare column %s, which stores %s of %s` | **到達** | 条件数は同じで列を変える | `compare_other_column_real_db_test.go` |
+| 15 | `parameter %s may be null; a null key reads no rows` | 到達不能 | **authoring 言語に宣言手段が無い** | `nullable_input_unreachable_real_db_test.go` |
+| 16 | `parameter %s is not an input of %s` | 到達不能 | **実行**で `VIEW_EXECUTION_FAILED` | `undeclared_parameter_real_db_test.go` |
+| 17 | `column %s stores %s, but input %s is not bound to it` | **到達** | 同じ型の別属性を binding が渡す | `unbound_column_real_db_test.go` |
+
+**到達不能の3つの型**（次に読む人が同じ試行を繰り返さないための区別）:
+
+| 型 | 止まる段 | 例 |
+| --- | --- | --- |
+| 製品が拒む（読み取り前） | ロード／パース | 4・5・8・9 |
+| 製品が拒む（読み取り時） | キー規則／実行 | 6・7・16 |
+| **条件を真にできない** | — | **15**（nullable は書けない） |
+
+**17すべてを実測で分類した。** 推測で埋めた行は無い。
+
+### 15.5.2 undecided の理由6の分類（実測で確定）
+
+`validationeval` の `UndecidedReason` は6ある。`partial` の17（§15.5.1）と同じ方法で、**製品経路（実PostgreSQL + 実CLI）で観測できるか**を1つずつ実測した。
+
+| # | 理由（実装の文言） | 実DB経路 | 実測した形 / 止まる理由 | 試験 |
+| --- | --- | --- | --- | --- |
+| 1 | `value-null` | **到達** | 最後の日を持たない行を、`or open` を述えない期間規則が読む | `TestANoOverlapRuleReportsARowThatStatesNoPeriod`（`no_overlap_null_branches_real_db_test.go`）|
+| 2 | `value-not-fetched` | **到達** | Query が期間の終わりの日を SELECT しない | `TestANoOverlapRuleReportsAnUnreadPeriodEnd`（`no_overlap_unread_branches_real_db_test.go`）|
+| 3 | `relation-key-not-fetched` | **到達** | Query が group の値を SELECT しない | `TestANoOverlapRuleReportsAnUnreadGroupKey`（`no_overlap_unread_branches_real_db_test.go`）|
+| 4 | `relation-partially-read` | **到達** | binding は全行と宣言したまま、Query の WHERE に述語を足して関係の一部だけを読む | `TestAnExistentialRuleDecidesAPartlyReadRelation`（`existential_partial_real_db_test.go`）。この理由を名指す実DB試験は13ファイルあり、うち12が CLI 経由（2026年12月8日に実測。ファイル数は増減しうる）|
+| 5 | `relation-key-null` | **到達** | 2行の group がどちらも NULL で、期間が日を共有する | `TestANoOverlapRuleReportsAnUnknownGroupKey`（`no_overlap_null_branches_real_db_test.go`）|
+| 6 | `read-attempt-unknown` | **到達しない** | 実DBのリーダは常に read attempt を述べる | `undecided_read_attempt_real_db_test.go` |
+
+**5つの行は、実DB + CLI の経路で断言されていることを実測で確かめた**（2026年12月8日、`tei_destination_order_e2e`）。`TestANoOverlapRuleReportsAnUnknownGroupKey`・`TestANoOverlapRuleReportsARowThatStatesNoPeriod`・`TestANoOverlapRuleReportsAnUnreadGroupKey`・`TestANoOverlapRuleReportsAnUnreadPeriodEnd` はすべて CLI 経由で、PASS した。
+
+**実DB + CLI 経由の観測があるのは5つである（2026年12月8日に実測）。6つ目はその経路では観測できない（次項）。** 薄い2行の試験（`TestANoOverlapRuleReportsAnUnknownGroupKey`・`TestANoOverlapRuleReportsAnUnreadGroupKey`）は、`no_overlap_null_branches_real_db_test.go` と `no_overlap_unread_branches_real_db_test.go` にあり、どちらも `.github/workflows/tei-postgres-unrun-suites-ci.yml` の `paths`・整形式・`-run`・`required=` に登録されている（実測）。**ローカルで通るだけでなく CI でも走る。**
+
+**#6 だけが実DB経路で観測できない。** 理由は「読む値が足りない」ではなく「**リーダが attempt を述べない**」であり、実DB経路の2つのリーダはどちらも常に述べる:
+
+- `validationread.Detail` は構築時に `readAttemptIdentity()` で `read:<n>` を無条件に設定する（プロセス通番）。空になる経路が無い。
+- `validationeval.legacySource`（状態を報告できない旧 Source の包み）は `legacy-single-record` を返す。
+
+**同じ理由が、scenario 経路では到達する。** `tei scenario run` が使う `scenarioValidationSource` は `AttributedSource` を実装しない。Validation Fixture は名前付きの値の集まりで、attempt の概念を持たないためである。`cmd/tei/undecided_read_attempt_scenario_test.go` が、**データ由来の入力が2つある規則**（`quantity is within low: 0 high: unit_price`）に対して `TEI_VALIDATION_UNDECIDED: … read-attempt-unknown` が返ることを実測する。
+
+**両面を測ることで「条件が実際に踏まれた」ことを示す。** 実DB側の試験は、まず規則が本物の判定（受注1001の3行で satisfied/satisfied/not-satisfied）を返すことを要求し、そのうえで報告に `read-attempt-unknown` が現れないことを確かめる。**文字列が無いことだけを見る試験は、規則が一度も評価されなくても通る。**
+
+**試験が本物であることを両方向で確かめた**（実測）:
+
+- `validationread.Detail.ReadAttempt` を一時的に「述べない」に変えると、実DB側の試験は **FAIL** した。
+- `scenarioValidationSource` に `ReadAttempt`（述べる）を一時的に足すと、scenario 側の試験は **FAIL** した。
+
+どちらも元に戻して PASS を再確認している。
+
+**棚卸しの方法を一度誤った（記録）。** 最初は「DSN 環境変数名をファイル内に含む試験」だけを実DB試験として数え、`relation-key-null` と `relation-key-not-fetched` を「実DB未検証」と誤判定した。実際には両方とも共通 fixture（`noOverlapFixture`）経由で DSN gate されており、実DBで断言されていた。**共通ヘルパ経由の gate を見落とす数え方は誤りである。**
+
+### 15.5.3 undecided の理由が二つの経路で同じ名前か（実測で確定）
+
+undecided の理由は**二つの語彙**に存在する。
+
+| 経路 | 語彙 | 在処 |
+| --- | --- | --- |
+| Go 評価器 | ワイヤ文字列6つ | `internal/semantic/validationeval/reading.go` |
+| 組み込み（生成C） | `tei_reason` enum 6つ＋`NONE` | `internal/codegen/cemit/internal/stdpart/api.h` |
+
+**6つは一致している**（`value-null`・`value-not-fetched`・`read-attempt-unknown`・`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null`）。
+
+**宣言順は意図的に違う**: Go は `read-attempt-unknown` が6番目（最後）、C は3番目（`TEI_REASON_READ_ATTEMPT_UNKNOWN`）。**したがって順序を突き合わせてはならない。** 位置の安定性は組み込みアダプタの試験が `value-null=1 … relation-key-null=6` の対応で押さえている。
+
+**測定した穴**: このリポジトリには**両方の語彙を同時に名指す試験が1つも無かった**。そのため
+
+- 評価器に理由を足しても enum が追随しない（組み込み経路はその理由を報告できない）
+- 理由を消しても enum の成員が残る（どの規則も止まれない理由を名指す）
+
+のどちらも、**何も失敗せずに起こる**。
+
+**検査を2つ足した**（`tools/repository-architecture-check/reason_vocabulary_parity_test.go`）:
+
+| 検査 | 何を見るか |
+| --- | --- |
+| `TestTheUndecidedReasonsMatchTheEmbeddedReasonEnum` | `reading.go` の6文字列と `api.h` の enum 成員が**集合として一致**するか（`NONE` は除く）|
+| `TestEveryEmbeddedReasonIsSetBySomeEmbeddedSource` | enum が宣言する理由を、**どれかの `.c` が実際に設定しているか**（宣言だけで誰も設定しない理由＝決して報告されない理由）|
+
+**両方向・独立して機能することを実測した**:
+
+| 一時的な変更 | 結果 |
+| --- | --- |
+| `reading.go` にだけ理由を足す | 検査1 **FAIL**（「enum に成員が無い」）|
+| `api.h` にだけ成員を足す | 検査1 **FAIL**（「評価器が返さない」）／検査2 **FAIL**（「どの `.c` も設定しない」）|
+| 両方に足し、`.c` は触らない | 検査1 **PASS**、検査2 **FAIL**（**独立して効く**）|
+
+すべて元に戻して PASS を再確認している。
+
+**6理由すべてが期待表に現れることを実測した**（`internal/codegen/*expectations/table.go` の `WantUndecided`）: `value-null` は date・nonnegative・overlap・within、`value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は within、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique。**組み込み経路の意味の対応は、この期待表と組み込みアダプタの試験が担っている。**
+
+**組み込み経路の6理由が実際に発火することを、エミュレータ上で実測した**（2026年12月9日、main `24cdc6ab1` で実行）。対象は `internal/codegen/constrainedadapter` の6試験 `TestCortexMRunsADateRule`・`TestCortexMRunsANonNegativeRule`・`TestCortexMRunsNoOverlap`・`TestCortexMRunsAPresenceRule`・`TestCortexMEmulatedRunAgrees`・`TestCortexMRunsARelationUniqueRule` で、**6件すべて PASS（SKIP ではない）**。理由の割り当ては期待表の対応で、`value-null` と `value-not-fetched` は date・nonnegative・overlap・presence・within、`read-attempt-unknown` は `TestCortexMEmulatedRunAgrees`（within 期待表）、`relation-key-not-fetched`・`relation-partially-read`・`relation-key-null` は overlap・unique の試験が実行する。
+
+**これらの検査が見ていないこと**: 二つの経路が**同じ条件で**その理由を報告するかは見ていない。意味の対応は期待表（`internal/codegen/*expectations/table.go`）と組み込みアダプタの試験が測っている。検査は語彙の集合だけを扱う。
+
 ### 15.6 変換時の拒否を維持するか
 
 **結論**：変換時の拒否は、評価経路（行読み取り＋行関数＋dispatch＋`tri × Coverage × RefutesOnSomeRows`）と `Detail.ReadRelationNumbers` が揃い、実DBの反例で通るまで**維持する**。そしてその経路を**同一変更で**外す。「意味へ取り込んだが判定できない」半端状態を作らないのはこちらである。
@@ -910,3 +1110,518 @@ S式のForm、中置`expr:`、KaTeX、Markdown表、Graphvizは、ここで確�
 ### 16.5 次にこの代数を使う変更
 
 `tei.presence.every-present`・`tei.text.every-same-as` などの残るループも同じ畳み込みへ寄せられるが、**答えが変わらない置き換えを広げること自体には製品価値が無い。** 次に価値があるのは、`TriOr` を実際に必要とする演算子を一つ出荷することである（例：「いずれかの行が…」を問う `tei.presence.some-present`）。そのとき、この節の代数と真理表が設計の根拠になる。
+
+## 17. 2026年12月2日：部分読みの宣言を二つの量化の双対にする
+
+- **状態**：実装（`internal/syntax`・`internal/semantic`・`internal/semantic/validationeval`・`cmd/tei`。合成試験と実PostgreSQL試験を追加）。§6・§15.2 の意味を変えず、その §6 の表が扱っていなかった**もう半分の量化**を足す。
+- **何を足したか**：演算子宣言 `confirms on some rows`、`semantic.Operator.ConfirmsOnSomeRows` と `Operator.PartialWrite()`、`validationeval.PartialWrite`（`None`／`Refutation`／`Witness`）、出荷実装 `tei.presence.some-present`。
+- **何を変えなかったか**：`refutes on some rows` の意味、`Coverage` の決め方、`Decide` 一経路、`read_attempt.go` の B-10 判定。既存の宣言はすべて従来どおりに読まれ、従来どおりに判定される。
+
+### 17.1 見つかった欠落
+
+§15.2 の表と `decideRowScoped` は、`refutes on some rows` という**一つの宣言**だけを扱う。これは `every row holds`（∀）の反例宣言である——読んだ行に反例が1つでもあれば、規則を不成立と言ってよい。
+
+**その双対が無かった。** `some row holds`（∃）の規則は、読んだ行に証人が1つでもあれば成立と言ってよいはずだが、それを宣言する語が無い。そのため ∃ の規則は、`coverage: partial` のとき**決して確定しない**——証人が見えていても undecided のままで、関係の全行を読むまで答えが出なかった。実測では、参照Workspaceの行集合演算子はすべて ∀ 側（`every-present`・`every-absent`・`every-at-most` など）であり、∃ を問う演算子は一件も無い。
+
+### 17.2 論理的な根拠
+
+古典論理では ∃x.P ≡ ¬∀x.¬P である。TEI の答えは二値ではなく三値だが、**この双対は三値の上でも成り立つ**——ただし「否定」の意味を正しく取る必要がある。
+
+`TriNot` は `TriYes`↔`TriNo` を入れ替え、`TriMaybe` は `TriMaybe` のままにする（§16 で固定した）。このとき「規則 P を規則 ¬P に置き換える」ことは、**確定した答えを入れ替える**ことに等しい。したがって：
+
+| | ∀（`every row holds`） | ∃（`some row holds`） |
+| --- | --- | --- |
+| 決める答え | `TriNo`（反例を見た） | `TriYes`（証人を見た） |
+| 部分読みで決まるか | `refutes on some rows` があれば決まる | `confirms on some rows` があれば決まる |
+| 決めない答え | `TriYes`（反例が無い） | `TriNo`（証人が無い） |
+| 決めない答えが部分読みで | undecided（未読の行に反例があり得る） | undecided（未読の行に証人があり得る） |
+| 空の関係 | 成立（0行は反例を持たない） | 不成立（0行は証人を持たない） |
+
+**この表の最後の行が要である。** ∀ と ∃ は空の関係で**逆の答え**を返す。`tei.presence.every-present` が空の関係で `TriYes` を返すのに対し、`tei.presence.some-present` は `TriNo` を返す。これは畳み込みの単位元が違うことの現れである（§16：`TriAnd` の単位元は `TriYes`、`TriOr` の単位元は `TriNo`）。
+
+### 17.3 なぜ両方の宣言を同時に拒否するか
+
+`refutes on some rows` と `confirms on some rows` を同時に宣言すると、一つの規則が「反例を見たら不成立」かつ「証人を見たら成立」と名乗ることになる。すると：
+
+- 反例も証人も見なかった部分読みは、どちらの宣言でも決まらない——しかし二つの宣言を合わせると「どちらかを見たら決まる」以上の意味を持たない。
+- 反例と証人の**両方**を見た場合、規則は成立でも不成立でもあると主張される。
+
+これは量化の混同であり、論理的に矛盾する。§15.6 が「意味に入ったが黙って判定不能」を作らないと定めたのと同じ理由で、**宣言の時点で Source 位置付きの診断で拒否する**。実装では `RuleNamespace` が拒否し、`partialWriteOf` も防御的に同じ矛盾を拒む。
+
+### 17.4 `some-present` は `every-absent` の否定と一致するか
+
+**一致しない。** これは見落としやすいので明示する。
+
+- `every-absent` は「すべての行が値を一つも持たない」＝ ∀x.¬Present(x)。
+- `some-present` は「いずれかの行が値を持つ」＝ ∃x.Present(x)。
+
+論理的には ∃x.Present(x) ≡ ¬∀x.¬Present(x) であるから、**coverage: complete では両者は一致する**（一方が TriYes なら他方は TriNo）。しかし**部分読みでは一致しない**：
+
+- `every-absent` が `refutes on some rows` を持つ場合、値を持つ行を1つ見れば不成立が決まる。
+- `some-present` が `confirms on some rows` を持つ場合、値を持つ行を1つ見れば成立が決まる。
+
+つまり同じ「値を持つ行を1つ見た」という事実が、**∀ 側では不成立を決め、∃ 側では成立を決める**。両者は同じ事実から逆の答えを導くので、一方の宣言をもう一方の宣言の代用にはできない。**`every-absent` に `confirms on some rows` を書けば `some-present` になる、という読み替えは誤りである。**
+
+### 17.5 独立Expectedで固定したこと
+
+- `decideRowScoped` の真理表を20行に広げ、**witness 側の全組み合わせ**を §6 の定義から書いた（`operator_rows_test.go`）。反例側の9行は変えていない。
+- `Tri` の代数（§16）との整合：witness 側の表は refutation 側の表の**鏡像**であり、`TriNot` が確定した答えを入れ替えることから導ける。
+- `some-present` の期待値を、行の状態（値がある／値がない／読んでいない）から手で書いた（`operator_selection_test.go`）。空の関係で `TriNo` になることを含む。
+- `confirms on some rows` の構文・意味への変換・両宣言の拒否・行集合入力なしでの拒否・綴り誤りの診断（`rule_authoring_confirmation_test.go`）。
+- **実PostgreSQLの行**で、∀ と ∃ の規則を同じデータから同時に判定し、1041（証人あり）・1042（証人なし）・1043（空）で期待どおり**逆の答え**になることを確かめる（`cmd/tei/presence_row_existential_real_db_test.go`）。
+
+### 17.6 確かめていないこと
+
+- **∃ の演算子は `presence` 型でしか出荷していない。** `number`・`text`・`date`・`truth` の ∃ 形（「いずれかの行の値が範囲内」など）は未実装である。`PartialWrite` の合成規則は型に依存しないので、足すのは実装関数だけだが、それぞれ実DB試験が要る。
+- **`partial` のときの `some-present` は実DBで確かめていない。** 実DB試験は `coverage: complete` の読みで行っている。`partial` の経路は合成試験（`operator_rows_test.go` の witness 行）で固定しただけで、「試験だけ」にあたる。
+- **`some-present` を使う参照Workspaceの規則は置いていない。** 参照Workspaceに規則を足すと `tei view` の出力と既存の期待が変わるため、この変更では試験専用のWorkspaceで確かめた。参照Workspaceへの採用は別の変更として判断する。
+- **∃ の行集合例（`cases of <operator> expecting ...`）は書いていない。** 例の表の機構は ∀ 側と同じだが、∃ の例を実際に置いて実装と照合する試験は未追加である。
+
+### 17.7 2026年12月4日：存在量化の欠如側（`some-absent`）を出荷する
+
+§17 で ∃ の演算子を `presence` 型へ一つ出荷した（`tei.presence.some-present`）。そのとき ∄ 側、すなわち「いずれかの行が値を持たない」を問う演算子が無いままだった。`every-absent`（∀ 側の欠如）しか無く、§17.4 で述べた双対の**もう一つの組**が書けなかった。
+
+`tei.presence.some-absent` を出荷した。畳み込みは「この行は値を持たない」についての選言であり、`TriOr` を使う。単位元は `TriNo`（0行は証人を持たない）。
+
+| 行の状態 | `every-absent`（∀ ¬P） | `some-absent`（∃ ¬P） |
+| --- | --- | --- |
+| 値を持つ | TriNo（反例） | TriNo（¬P の反例） |
+| 値を持たない | TriYes | TriYes（証人） |
+| 読んでいない | TriMaybe | TriMaybe |
+| 行が無い | TriYes | **TriNo** |
+
+`some-absent` は `some-present` の**否定ではない**ことに注意する。∃x.¬P(x) と ¬∃x.P(x)（＝∀x.¬P(x)）は別であり、後者は `every-absent` である。
+
+**反例**：行が「値を持つ行1つ」と「値を持たない行1つ」の2行からなるとき、`some-present` は証人を見て `TriYes`、その否定 `TriNot` は `TriNo` になる。一方 `some-absent` は値を持たない行を証人として見て `TriYes` になる。同じ2行に対して `TriNot(some-present)` は `TriNo`、`some-absent` は `TriYes` であり、一致しない。**四つの存在・全称の組を混同しないためには、`TriNot` で代用せず、それぞれを独立した演算子として持つ必要がある。**
+
+**実DBで確かめた。** 既存の `TestARowScopedExistentialPresenceRuleDecidesRealPostgresRows` に、欠如側の二規則（`some-absent` を `confirms on some rows`、`every-absent` を `refutes on some rows` で使う）を足し、同じ隔離PostgreSQLの受注1041・1042・1043 から四つの規則を**同じRead**で判定する。1041（値あり1行・値なし1行）で `some-absent` は成立、1042（全行値なし）でも成立、1043（0行）で不成立——`every-absent` が 1041・1042 で不成立、1043 で成立となるのと対になる。期待は Seed の行から手で決め、実装の出力を読み返していない。
+
+`partial` のときの `some-absent` は合成試験で固定しただけで、実DBでは未実行である（§17.6 と同じ制約）。
+
+
+## 18. 2026年12月5日：量化の束を型ごとに完成させる
+
+- **状態**：実装の第一歩（`internal/semantic/validationeval`・`cmd/tei`）。§17 で確立した四つの量化の組を、`presence` 型の外へ広げ始める。
+- **測った欠落**：出荷済み演算子を型と量化で数えると次の表になる（`operator_selection.go` の `ID:` を数えた実測）。
+
+  | 型 | 単一レコード | ∀（`every-`） | ∃（`some-`） |
+  | --- | --- | --- | --- |
+  | `number` | 5 | 5 | **0** |
+  | `day` | 2 | 2 | **0** |
+  | `text` | 2 | 2 | **0** |
+  | `truth` | 2 | 2 | **0** |
+  | `any` | 2 | 2 | **0** |
+  | `presence` | 2 | 2 | 2 |
+
+  **17個の量化演算子のうち13個が ∀ のみで、∃ は `presence` の2個だけである。** §17.7 で「四つの量化を独立に持つ必要がある」と定めたのに、実装は一つの型でしか満たしていない。これが本節の動機である。
+
+### 18.1 最初の一対：`tei.number.some-negative`
+
+`tei.number.every-non-negative` は ∀x. x ≥ 0 を問う。その双対は ∃x. ¬(x ≥ 0)、すなわち **∃x. x < 0** である。`tei.number.some-negative` をその意味で出荷した。
+
+**双対を取り違えないこと。** 名前に引きずられて `some-non-negative`（∃x. x ≥ 0）を作ると、これは `every-non-negative` の否定ではなく**別の問い**になる。§17.7 で `some-absent` と `some-present` について示したのと同じ罠である。`some-negative` という名前は「∃x. x < 0」を指す。
+
+| 行の状態 | `every-non-negative`（∀x≥0） | `some-negative`（∃x<0） |
+| --- | --- | --- |
+| 負の値 | TriNo（反例） | TriYes（証人） |
+| 非負の値 | TriYes | TriNo（反例） |
+| 値がない | TriMaybe | TriMaybe |
+| 読んでいない | TriMaybe | TriMaybe |
+| 行が無い | TriYes | **TriNo** |
+
+畳み込みは `TriFold(TriNo, TriOr, ...)`。空の関係で TriNo になるのが ∃ の印である。
+
+**`absent as zero` を読まない理由**：`every-non-negative` は `absent as zero` を読む（宣言が `zero` を述べ、規則がそれを名指したときだけ）。0 は非負なので、その読み替えは ∀x≥0 を成立させる側に働く。`some-negative` が同じ読み替えをすると、値のない行が 0 になり、0 は負でないので、**その行が ∃ の反例になる**。作者が書いていない値を規則の側へ持ち込むことになるため、この実装は読み替えを受けない（`Absent` が常に `nil, false`）。
+
+### 18.2 独立Expectedで固定したこと
+
+- `operator_selection_test.go` に6行（証人・全非負・証人と未読・値なし・未読・空の関係）を、行の状態から手で書いた。
+- **実PostgreSQL**：`TestAnEveryNonNegativeRowRuleIsAnsweredFromPostgres` に ∃ の規則を足し、受注1050（10, 0, 2.5）と 1051（10, -0.01）を**同じRead**で判定する。1050 で `every-non-negative` は成立・`some-negative` は不成立、1051 で逆になる。期待は Seed の行から手で決め、CLI の出力を読み返していない。`tei validate` が演算子の例と実装を照合するところも通している。
+
+### 18.3 確かめていないこと
+
+- **`partial` のときの `some-negative` は実DBで確かめていない。** 実DB試験は `coverage: complete` の読みである。`partial` 経路は合成試験で固定しただけで「試験だけ」にあたる。
+- **残る4型（`day`・`text`・`truth`・`any`）の ∃ は未実装である。** 同じ型の ∀ 演算子それぞれについて双対を決める必要があり、名前の取り違え（`some-non-X` と `some-X`）を一つずつ判断しなければならない。
+- **∃ の規則を使う参照Workspaceの規則は置いていない。** 既存の `tei view` 出力の期待が変わるため、試験専用のWorkspaceで確かめた。
+- 演算子の連言・選言を DSL で書けるようにするかは、まだ判断していない（§18 の範囲外）。
+
+
+### 18.4 2026年12月5日：`truth` 型の量化を完成させる
+
+`truth` 型は ∀ を2つ（`every-is-true`・`every-is-false`）持ちながら ∃ を一つも持っていなかった。§18.1 の `number` と同じ欠落である。**この型は今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.truth.every-is-true` | ∀x. x = true | `some-is-false` |
+| `tei.truth.every-is-false` | ∀x. x = false | `some-is-true` |
+| `tei.truth.some-is-true`（新） | ∃x. x = true | `every-is-false` |
+| `tei.truth.some-is-false`（新） | ∃x. x = false | `every-is-true` |
+
+**双対の対応を取り違えないこと。** `every-is-true`（∀x. x=true）の否定は ∃x. x≠true、すなわち **∃x. x=false** であり、これは `some-is-false` である。名前の見た目で `every-is-true` の双対を `some-is-true` とすると、同じ語を二度言うだけで否定にならない。§17.7・§18.1 と同じ罠であり、表で一対一に対応づけてから実装した。
+
+**`absent as false` を持たない理由**：`every-is-true` は `false` の読み替えを読む（値のない行は true でないので、∀ を不成立にする側に働く）。`some-is-true` が同じ読み替えをすると、値のない行が `false` になり、**その行が ∃ の反例になる**。作者が書いていない値で存在量化を反証することになるので、∃ 側は読み替えを受けない（`some-is-false` も同様で、`true` の読み替えを受けると反例を作る）。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に各7行（証人・全反対・未読・証人と未読・値なし・空の関係・入力欠落）。空の関係で `TriNo` になることを含む。
+- **実PostgreSQL**：`TestTruthExistentialDualsDecideRealPostgresRows` を新設。`settled boolean` 列を持つ `public.order_lines` に4つの受注を入れ、両方の ∃ 規則を**同じRead**で判定する。
+
+  | 受注 | 行 | `some-is-true` | `some-is-false` |
+  | --- | --- | --- | --- |
+  | 1060 | true, false | satisfied | satisfied |
+  | 1061 | true, true | satisfied | not-satisfied |
+  | 1062 | false, false | not-satisfied | satisfied |
+  | 1063 | 0行 | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。`tei validate` が演算子の例と実装を照合するところも通している（例の表に空の関係・証人あり・証人なしの三通りを書いた）。
+
+- CI 登録4点（`paths` 2箇所・整形・実行・`required`）と `shippedcoverage` の evidence 表を更新した。`TestWorkflowRequiredNamesAreStartedByTheirPaths` が通ることも確かめた（前回この検査に CI の登録漏れを捕まえられている）。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残る3型（`day`・`text`・`any`）の ∃ は未実装。`number` も ∀5・∃1 で、`every-within`・`every-non-zero`・`every-at-least`・`every-at-most` の双対が残っている。
+- `some-is-true` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.5 2026年12月5日：`day` 型の量化を完成させる
+
+`day` 型も ∀ を2つ（`every-not-before`・`every-not-after`）持ちながら ∃ を持っていなかった。前節までの `number`・`truth` と同じ欠落である。**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.day.every-not-before` | ∀x. x ≥ deadline | `some-before` |
+| `tei.day.every-not-after` | ∀x. x ≤ cutoff | `some-after` |
+| `tei.day.some-before`（新） | ∃x. x < deadline | `every-not-before` |
+| `tei.day.some-after`（新） | ∃x. x > cutoff | `every-not-after` |
+
+**双対を取ると不等式の向きが反転する。** `every-not-before`（x ≥ deadline）の否定は ∃x. x < deadline であり、`some-not-before`（∃x. x ≥ deadline）ではない。`every-not-after`（x ≤ cutoff）の否定は ∃x. x > cutoff であり、`some-not-after` ではない。**名前を「some-」に置き換えるだけでは双対にならない**——これは §17.7・§18.1・§18.4 と同じ罠で、四度目である。
+
+**入力の名前は演算子ごとに違う。** `every-not-before` は第2入力を `deadline`、`every-not-after` は `cutoff` と名指す。双対もそれぞれの名前を引き継ぐ（`some-before` は `deadline`、`some-after` は `cutoff`）。試験の補助関数を書き分けないと、実装が読まない名前で試験してしまう——実際に一度これで落とした（`cutoffColumns` を `some-before` に使って「deadline が無い」と拒否された）。補助関数 `deadlineColumns` を足して分けた。
+
+**境界は両端を含む。** `every-not-after` は「cutoff と同じ日」を違反にしない（x ≤ cutoff）。その双対 `some-after` は「cutoff と同じ日」を**証人にしない**（x > cutoff が要る）。この非対称は `not-after` の境界の取り方から来ており、`some-after` が「以上」ではなく「より後」であることを設計文書と試験の両方で固定した。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-before` 7行・`some-after` 6行。空の関係で `TriNo`、未読で `TriMaybe`、per-row 比較（隣の行の締切で判定していないこと）を含む。
+- **実PostgreSQL**：既存の `TestTheDayNotAfterImplementationsDecideRealPostgresRows` に `some-after` の規則を足した。受注2001（03-31・04-02・05-01）は「2026-04-01 より後」の証人を2つ持ち、`some-after` は satisfied。受注2002（04-01・03-15）は境界を含め証人が無く、not-satisfied。**同じRead**で ∀ と ∃ を判定し、両者が逆になることを確かめている。
+- CI 登録と evidence 表：既存の試験名を使い回したため `paths`・`required` は追加不要だった（既に3点登録済み）。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- `some-before` は**実DBで動かしていない**。実DB試験に足したのは `some-after` だけで、`some-before` は合成試験のみ（「試験だけ」）。理由は、既存の実DB試験が `not-after` の形（cutoff 側）で組まれており、`some-before` を同じ試行に混ぜると Workspace と規則が二倍になり、この変更の範囲を超えるため。次に `not-before` 側の実DB試験を足すときに一緒に確かめる。
+- 残る2型（`text`・`any`）の ∃ と、`number` の残り4双対は未実装。
+
+
+### 18.6 2026年12月5日：`text` 型の量化を完成させる
+
+`text` 型も ∀ を2つ（`every-non-empty`・`every-same-as`）持ちながら ∃ を持っていなかった。`number`・`truth`・`day` と同じ欠落であり、**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.text.every-non-empty` | ∀x. x ≠ "" | `some-empty` |
+| `tei.text.every-same-as` | ∀x. x = other | `some-different-from` |
+| `tei.text.some-empty`（新） | ∃x. x = "" | `every-non-empty` |
+| `tei.text.some-different-from`（新） | ∃x. x ≠ other | `every-same-as` |
+
+**双対の取り違え（五度目）**：`every-non-empty`（x ≠ ""）の否定は ∃x. x = "" であり、`some-non-empty`（∃x. x ≠ ""）ではない。`every-same-as`（x = other）の否定は ∃x. x ≠ other であり、`some-same-as` ではない。§17.7・§18.1・§18.4・§18.5 と同じ罠である。「some-」に置き換えるだけでは双対にならない。
+
+**`some-different-from` は per-row で比較する。** `every-same-as` と同じく、各行の `value` を**その行の** `other` と比べる。隣の行の `other` と比べる実装にすると、列の対応が崩れたときに誤った答えを出す。試験にも per-row 比較を固定する行を置いた。
+
+**`absent` を読まない理由**：`every-same-as` は `empty` の読み替えを読むが、`some-empty` が同じ読み替えをすると値のない行が空文字になり、**その行が「空の行がある」の証人になってしまう**。作者が書いていない値を規則の側へ持ち込むことになるので、∃ 側は読み替えを受け取らない。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-empty` 7行・`some-different-from` 7行。空の関係で `TriNo`、未読で `TriMaybe`、証人と未読の混在、列長不一致と入力欠落のエラーを含む。
+- **実PostgreSQL**：`TestTextExistentialDualsDecideRealPostgresRows` を新設。`code_text`・`expected_code` の2列を持つ `public.order_lines` に4受注を入れる。
+
+  | 受注 | code_text | expected_code | `some-empty` | `some-different-from` |
+  | --- | --- | --- | --- | --- |
+  | 1070 | A-100, "" | A-100, A-100 | satisfied | satisfied |
+  | 1071 | A-100, A-100 | A-100, A-100 | not-satisfied | satisfied |
+  | 1072 | B-200, C-300 | A-100, A-100 | not-satisfied | satisfied |
+  | 1073 | 0行 | — | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**CI 登録で踏んだ検査**：`paths` に足したファイルを未追跡のままにすると `TestEveryWorkflowPathFilterMatchesATrackedFile` が FAIL する（「paths が何にも一致しない workflow は起動しない」）。`git add` した後に PASS することを確かめた。この検査は前ゴールでも別の登録漏れを捕まえており、workflow を触る変更では必ず通すべきものである。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残る型は `any` のみ（∃未実装）、加えて `number` の残り4双対（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）。
+- `some-different-from` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.7 2026年12月5日：`any` 型の量化を完成させる
+
+`any` 型も ∀ を2つ（`every-same-as`・`every-different-from`）持ちながら ∃ を持っていなかった。`number`・`truth`・`day`・`text` と同じ欠落であり、**この型も今回で量化の組が完成する**（∀2・∃2）。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `tei.any.every-same-as` | ∀x. x = other | `some-different-from` |
+| `tei.any.every-different-from` | ∀x. x ≠ other | `some-same-as` |
+| `tei.any.some-same-as`（新） | ∃x. x = other | `every-different-from` |
+| `tei.any.some-different-from`（新） | ∃x. x ≠ other | `every-same-as` |
+
+**双対の対応が入れ替わる（六度目）**：`some-same-as` は `every-different-from` の双対であり、`every-same-as` の双対ではない。`some-different-from` は `every-same-as` の双対であり、`every-different-from` の双対ではない。§17.7・§18.1・§18.4・§18.5・§18.6 と同じ罠である。**「some-」に付ける語を反転させるだけでは双対にならない。**
+
+**per-row 比較と共通の比較関数**：各行の `value` を**その行の** `other` と比べる（`every-same-as`／`every-different-from` と同じ）。共通の畳み込み `someAnyComparison` を1つ置き、`wantSame` だけを変えて2つの双対を作る。**同じ比較関数 `sameAnyOperatorValue` を使うので、等値の意味が ∀ 側と ∃ 側で食い違わない**——これは `any` 型で特に重要である。`any` の値は読まれた型を保つので、数値 `100` とテキスト `"100"` は等しくない。この区別が証人・反例の両方で効くことを試験で固定した。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-same-as` 6行・`some-different-from` 5行。`any` の型の違いが効くこと、空の関係で `TriNo`、未読で `TriMaybe`、証人と未読の混在を含む。
+- **実PostgreSQL**：`TestAnyExistentialDualsDecideRealPostgresRows` を新設。
+
+  | 受注 | code_text | `some-same-as` | `some-different-from` |
+  | --- | --- | --- | --- |
+  | 1080 | A-100, A-100 | satisfied | not-satisfied |
+  | 1081 | A-100, B-200 | satisfied | satisfied |
+  | 1082 | B-200, C-300 | not-satisfied | satisfied |
+  | 1083 | 0行 | not-satisfied | not-satisfied |
+
+  期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**CI 登録で踏んだ検査（二度目）**：`paths` に足したファイルを未追跡のままにすると `TestEveryWorkflowPathFilterMatchesATrackedFile` が FAIL する。前節と同じく `git add` した後に PASS することを確かめた。
+
+**確かめていないこと**：
+- **`partial` のときの両 ∃ は実DBで確かめていない。** 合成試験で固定しただけである。
+- 残るは **`number` の残り4双対**（`every-within`・`every-non-zero`・`every-at-least`・`every-at-most`）のみ。これを埋めれば初期ターゲット「量化の束の完成」が達成される。
+- `some-same-as` を使う参照Workspaceの規則は置いていない。
+
+
+### 18.8 2026年12月5日：`number` 型の量化を完成させ、量化の束を閉じる
+
+`number` 型は ∀ を5つ持ちながら ∃ を1つ（`some-negative`）しか持っていなかった。残る4双対を出荷し、**この型も量化の組が完成する**。
+
+| 演算子 | 意味 | 双対の相手 |
+| --- | --- | --- |
+| `every-non-zero` | ∀x. x ≠ 0 | `some-zero`（新） |
+| `every-at-least` | ∀x. x ≥ floor | `some-below`（新） |
+| `every-at-most` | ∀x. x ≤ limit | `some-above`（新） |
+| `every-within` | ∀x. low ≤ x ≤ high | `some-outside`（新） |
+
+| 演算子 | 意味 |
+| --- | --- |
+| `tei.number.some-zero` | ∃x. x = 0 |
+| `tei.number.some-below` | ∃x. x < floor |
+| `tei.number.some-above` | ∃x. x > limit |
+| `tei.number.some-outside` | ∃x. x < low ∨ x > high |
+
+**双対で不等式が反転する（七度目）**：`every-at-least`（x ≥ floor）の否定は **∃x. x < floor** であり、`some-at-least` ではない。`every-at-most`（x ≤ limit）の否定は **∃x. x > limit** であり、`some-at-most` ではない。`every-within`（low ≤ x ≤ high）の否定は **∃x. x < low ∨ x > high** であり、範囲の外に出た値が証人になる。§17.7・§18.1・§18.4・§18.5・§18.6・§18.7 と同じ罠である。
+
+**境界の扱い**：`every-within` は両端を含むので、`some-outside` の証人は**両端を含まない**（x < low または x > high）。値がちょうど low や high にある行は範囲内であり、証人にならない。試験でこれを固定した。
+
+**`low > high` は範囲指定の誤り**：`every-within` は `low > high` を評価エラーとして拒否する。`some-outside` も同じ生成規則を引き継ぎ、**証人として扱わずエラーにする**。範囲の指定が壊れているときに「範囲外の値がある」と答えると、作者の誤りを規則の不成立として隠してしまう。
+
+**`absent` を読まない理由（4つとも）**：`some-zero` は特に危険で、`absent as zero` を読むと**値のない行がそのまま証人になる**。`some-below`／`some-above`／`some-outside` も、読み替えた値が証人・反例のどちらに転ぶかは範囲次第で、作者が書いていない値で量化を決めることになる。4つとも読み替えを受け取らない。
+
+**独立Expectedで固定したこと**：
+- `operator_selection_test.go` に `some-zero` 6行・`some-below` 4行・`some-above` 3行・`some-outside` 5行。空の関係で `TriNo`、未読で `TriMaybe`、境界が証人にならないこと、`low > high` がエラーになることを含む。
+- **実PostgreSQL**：`TestNumberExistentialDualsDecideRealPostgresRows` を新設。4つの規則を**同じRead**で判定する。
+
+  | 受注 | amounts | `some-zero` | `some-below` | `some-above` | `some-outside` |
+  | --- | --- | --- | --- | --- | --- |
+  | 1090 | 10, 0, 20 | satisfied | satisfied | satisfied | satisfied |
+  | 1091 | 10, 20 | not-satisfied | not-satisfied | satisfied | satisfied |
+
+  床は 5、上限は 15、範囲は 5〜15。期待は Seed の行から手で決め、CLI の出力を読み返していない。
+
+**これで初期ターゲット「量化の束の完成」が達成された。** 6型すべてが ∀ と ∃ の両方を持つ。
+
+| 型 | 単一 | ∀ | ∃ |
+| --- | --- | --- | --- |
+| `number` | 5 | 5 | 5 |
+| `day` | 2 | 2 | 2 |
+| `text` | 2 | 2 | 2 |
+| `truth` | 2 | 2 | 2 |
+| `any` | 2 | 2 | 2 |
+| `presence` | 2 | 2 | 2 |
+
+**この表を検査で守る（2026年12月6日）**：この表は設計文書の一節にある散文なので、
+実装を足すたびに古くなりうる。型と形の軸には既に
+`internal/semantic/validationeval/shippedcoverage/type_form_matrix_test.go` があって、
+各型の一件形と行集合形が出荷されていることを守る。**量化の軸には検査が無かった。**
+`some-` の実装が登记表から消えても、ほかの `every-` が実DB証拠を持っていれば
+哪一个も落下しない。
+
+そこで `quantifier_form_matrix_test.go` を足した。各型の行集合形が ∀ と ∃ の両方を
+持つことを守る。判定は**実装の名前**を読む（`every-` と `some-` は同じ形の決定関数を
+持つので、形では区別できない。量化は作者が宣言で名づけた問いであり、形の差では
+ない）。名前がどちらの量化も名指さない行集合の実装は「量化なしの行集合」と報告する。
+
+**この検査が効くことを変異で確かめた**：`tei.presence.some-absent` の名前を量化の
+語を含まない名前に変えると、この検査が「存在の読みがいない」と落とした。表が古くなる
+のを検査が拾えることの確認である。
+
+**`partial` のときの存在量化を、実DBの行で確かめた（2026年12月6日）**：この節は
+「`partial` のときの4つの ∃ は実DBで確かめていない」と記していた。**その制約は存在量化の**宣言**そのものが試されていなかった、という意味ではない**——`confirms on some rows`
+を宣言した規則が実DBの行で判定されることは、`cmd/tei` の各型の存在双対試験が
+示していた（`TestNumberExistentialDualsDecideRealPostgresRows` など）。欠けていたのは
+**`partial`（一部しか読めていない）経路**で、既存の実DB試験は全て
+`coverage: complete` の読みだった。
+
+そこで `internal/driver/validationread` に二つの試験を足した。
+`rowscope_existential_real_db_test.go`（SQLite の経路）と
+`rowscope_existential_postgres_test.go`（PostgreSQL の経路）が、**同じ行**で
+
+- 証人（witness）が見えたとき、`confirms on some rows` の宣言があれば **partial でも
+  成立に決まる**（読めなかった行が何であれ、証人は取り消せない）、
+- 証人が見えなかったとき、partial なら**判定不能**（どの行にも上側の行があるとは
+  言えない）、complete なら**不成立**、
+- complete でも、行が値を持たないなら**その行の理由のまま**（不成立を主張するには
+  すべての行に答えを出す必要がある）
+
+ことを確かめる。**`refutes on some rows` 側が既に同じ行で決められていたので、双対が
+同じ行で同じ結論になることが観察できる**。
+
+**どちらのデータベースでも確かめた理由**：このパッケージは SQL方言ごとに試験が分か
+れていて、同じ行をSQLiteの経路とPostgreSQLの経路が別々に読む。片方で確かめて他方で
+仮定すると、一方の方言でだけ成り立つ答えを両方に広めてしまう。**同じ
+問いを両方のデータベースで観測した**ので、「方言によらず同じ答えになる」ことが
+分かった。
+
+**この試験が効くことを変異で確かめた**：両方の試験について、`confirms on some rows`
+の宣言を外すと、証人を見た partial の読みが `undecided: relation-partially-read` に
+なり落ちる。PostgreSQL 側は実DB（隔離DB `tei_validation_read_e2e`）で同じ変異が落ちる
+ことを確かめた。
+
+**CI への登録**：`.github/workflows/tei-postgres-unrun-suites-ci.yml` に、隔離DB
+`tei_validation_read_e2e` の作成・DSN・空DSNの拒否・`go test -run`・`required=` を足し
+た。**この suite は DSN が無ければ SKIP して終了コード0になる**ので、DSNが空なら
+落とすことを先に確かめている。
+
+**`partial` のときの4つの ∃ を、number 型で実DBの行から確かめた（2026年12月6日）**：
+`cmd/tei/number_duals_partial_real_db_test.go` が、§18.8 と同じ四つの ∃
+（`some-zero`・`some-below`・`some-above`・`some-outside`）を、**`covers` 宣言を外した
+Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読み、**coverage が
+`partial` に下がる**（製品が約束する唯一の partial の作り方である）。
+
+期待は Seed から手で決めた：
+
+| 受注 | amounts | `some-zero` | `some-below` | `some-above` | `some-outside` |
+| --- | --- | --- | --- | --- | --- |
+| 1090 | 10, 0, 20 | satisfied | satisfied | satisfied | satisfied |
+| 1091 | 10, 20 | undecided（relation-partially-read） | undecided（同） | satisfied | satisfied |
+
+**証人が見えた4問は partial でも決まり、証人が見えなかった2問は partial では決まらない。**
+これが §15.2 の表を ∃ 側から実DBで固定したものである。**試験が効くことを変異で確かめた**：
+受注1090の `some-zero` の期待を undecided へ変えると落ちる（証人が見えた partial の読みは
+成立に決まるからである）。
+
+**CI への登録**：`tei-postgres-unrun-suites-ci.yml` の4か所（`paths:`・整形・実行・
+`required=`）へ足した。**この検査は、DSN-gated の試験がどの workflow にも `-run` で
+名指されていないと落ちる**（`TestDSNGatedTestsAreNamedByAWorkflow`）——登録前に
+実際に落ちて、登録後に PASS した。
+
+**`partial` のときの ∃ を、`presence` 型でも実DBの行から確かめた（2026年12月6日）**：
+`cmd/tei/presence_row_partial_real_db_test.go` が、§18.6 の四つの presence 演算子
+（`some-present`・`every-present`・`some-absent`・`every-absent`）を、**`covers` 宣言を
+外した Workspace** で判定する。`covers` を外すと同じQueryが同じ行を読み、**coverage
+が `partial` に下がる**。
+
+期待は Seed から手で決めた：
+
+| 受注 | unit_price | `some-present` | `every-present` | `some-absent` | `every-absent` |
+| --- | --- | --- | --- | --- | --- |
+| 1041 | NULL, 0 | satisfied | not-satisfied | satisfied | not-satisfied |
+| 1042 | NULL, NULL | undecided（relation-partially-read） | not-satisfied | satisfied | undecided（同） |
+
+**証人も反例も読めた受注は4問とも partial でも決まり、反例だけ読めた受注は、反証の
+宣言が付いた2問だけが決まり、証人の宣言が付いた2問は決まらない。** number 型と同じ
+結果である。
+
+**試験が効くことを変異で確かめた**：受注1042の `some-absent` の期待を undecided へ
+変えると落ちる（NULL の行が証人として読めたので、partial でも成立に決まるから
+である）。
+
+**CI への登録**：`tei-postgres-unrun-suites-ci.yml` の4か所（`paths:`・整形・実行・
+`required=`）へ足した。
+
+**`partial` のときの ∃ を、残る4型でも実DBの行から確かめた（2026年12月7日）**：
+`number` と `presence` に続き、`day`・`text`・`truth`・`any` の ∃ の宣言が
+`partial` の読みで同じ答えを返すことを、実DBの行で確かめる試験が `cmd/tei` に揃った。
+
+| 型 | 試験 |
+| --- | --- |
+| `day` | `TestDayExistentialDualsDecidePartialReadsFromPostgres`（`day_existential_partial_real_db_test.go`） |
+| `text` | `TestTextExistentialDualsDecidePartialReadsFromPostgres`（`text_existential_partial_real_db_test.go`） |
+| `truth` | `TestTruthExistentialDualsDecidePartialReadsFromPostgres`（`truth_existential_partial_real_db_test.go`） |
+| `any` | `TestAnyExistentialDualsDecidePartialReadsFromPostgres`（`any_existential_partial_real_db_test.go`） |
+
+どれも同じ作り方である——**`covers` 宣言を外した Workspace** で、同じQueryに同じ行を
+読ませ、coverage が `partial` に下がることを確認してから、証人が読めた問いは
+成立に決まること、証人が読めなかった問いは `relation-partially-read` の理由つきで
+判定不能になることを、Seedから手で決めた期待と照合する。
+
+**これで「量化の束の完成」に伴う ∃ の partial 経路が、6型すべてで実DBの行に
+固定された。**
+
+**確かめていないこと**：
+- **`some-outside` の `low > high` を実DBの行で確かめた（2026年12月7日）**：
+  `cmd/tei/inverted_range_real_db_test.go` が、§18.8 と同じ `number` 双対の行
+  （受注1090の3行・受注1091の2行）で、規則に逆転した範囲 `low: 15 high: 5` を
+  書き、製品の経路（`tei view`）で判定する。**答えではなく評価エラーになること**、
+  エラーが誤った範囲を名指すことを、行数によらず確かめる。**試験が効くことを変異で
+  確かめた**：範囲を正しい `low: 5 high: 15` へ変えると、∃ の答え（`satisfied`）が
+  返り落ちる。
+- 量化の項以外の初期ターゲット（形式検証の規則グラフ検査）は未着手である。
+  （`required-if` の物理強制は既に実装済みである——
+  `internal/validation` の `PlanRulePhysicalEnforcement` と
+  `rule_constraint_plan_required_if_test.go`。関係代数の連言・選言は §18.9 が
+  意味の判断を先送りした。）
+
+### 18.9 2026年12月6日：規則の連言・選言を DSL に書くという判断を先送りする理由
+
+**結論**：規則の conjunctive／disjunctive な組み合わせを `*.tei.md` の宣言に書く
+という案は、**いま採用しない**。§9 が「式の入れ子は入れない」と決めたのと同じ
+理屈で、**構文と結果の型の変更を伴い、その変更の正準がまだない**ためである。
+ただし、これは「将来もしない」という決定ではない。**何を決める必要があるかを
+ここで残し**、次にこの項目に進む人が、実測せずに始められるようにする。
+
+**いま必要なものが何なのか（実測）**：`internal/syntax/rule_authoring.go` の
+`RuleAuthoring` は**一つの述語**を持つ（`Predicate`・`Operator`・`Inputs`・
+`Compared`）。規則の宣言は `rule <id>:` の次の一文で、
+`<subject> is <predicate> ...` の形を取る。連言を書くとすれば、
+
+```
+rule sales.order_line.both:
+  sales.order_line.quantity is sales.at_least floor: 0
+  and sales.order_line.unit_price is sales.at_most limit: 100
+```
+
+のように**一つの規則文の続き**に `and` を書く形が自然だが、これは `RuleAuthoring` に
+述語が一つしかない形とは**別物**の構造になる（述語の列か、規則の列か）。
+
+**それを入れる前に決めること**：
+
+1. **組み合わさるものは「規則」か「述語」か。** `rule A:` と `rule B:` の両方が
+   成り立つことを `rule C:` が表すなら、C は**規則**であり A・B の**参照**である。
+   一つの文の途中が `and` で繋がるなら、それは**述語**の組み合せであり、同じ
+   項目を一件の規則の中に置くことになる。**この二つは別の意味**で、同じ `and` に
+   見える書き方をしてはいけない。§18.7 が `some-same-as` と `some-different-from` を
+   入れ替えたのと同じ罠である。
+2. **組み合わさった規則の答えは、一つの規則として届くのか。** §15 の経路は
+   `Validation` 一件ごとに `Decision` を一つ書く。連言の規則を「A と B の答えの
+   組合せ」にするなら、**どこで組み合わせるか**を決める必要がある。評価器の中に
+   新しい合成器を足すか、**規則の評価の場所で各規則を別々に decided してから
+   参照する**か。前者は新しい意味の種類（前者は新しい結果分類になり得る）、
+   後者は既存の合成規則（§16 のクリーネ代数）を**DSLの構文が使う**ことになる。
+   **前者は新しい意味の種類を持ち込むので採らず**、後者の形が自然である。
+3. **部分的に読めたときと、片方だけが成り立つときの答え。** §16 のクリーネ代数は
+   三値の合成を既に定義している（`TriAnd`・`TriOr`）。規則の連言がこれをそのまま
+   使えば、**片方が判定不能なら連言も判定不能**という答えが導かれる。これは
+   数学的には正しいが、**業務的には「片方は確かで片方はまだ分からない」を
+   「満たさない」と読むかもしれない**。どちらを採るかは**意味の受理**の事項で、
+   実装者が勝手に決めてよいものではない。
+4. **参照される側の規則は、その規則自身として成立する必要があるか。** A を
+   単独で書いて別途検査するなら、A は自分の規則として判定される。連言のCの
+   中だけにAが現れるなら、A は**それ自体は規則でない**。**前者は二つの規則が
+   二つの答えを持つ**ので、`tei view` の出力に A と C の両方が現れ得る。
+   **出力の形が変わる**ので、既存の参照Workspaceの期待値に影響する。
+
+**この項目を「未着手」に残すのは、この四つをまだ決めていないからである。**
+§18.1〜§18.8 は、**意味の決まっていること**（量化の双対という問いは何か）を
+実装へ落とす作業だった。連言・選言は**意味がまだ決まっていない**ので、同じ
+型で「実装出来的的东西」を作ると、実装が意味を置き換えることになる。
+
+**関連する実装済みの近縁**：§16 のクリーネ代数は**行集合の全ての行**の答えを
+合成する代数である（`every-` と `some-` の畳み込み）。連言・選言が**規則の列**を
+合成するものなら、その代数と**別の次元の合成**になり、同じ `TriAnd`・`TriOr` を
+両方で使うのは**意味の混同**である。**代数は共有しても、合成する対象が違えば
+別の意味になる**——これは `some-same-as` と `every-different-from` が同じ等値を
+使うが別の問いであるのと同じである。

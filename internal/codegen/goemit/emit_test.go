@@ -30,6 +30,35 @@ func positiveRule(id, attribute core.CanonicalID) goemit.Rule {
 
 var quantityRule = positiveRule("sales.order_line.quantity_positive", "sales.order_line.quantity")
 
+func TestResolveWithin(t *testing.T) {
+	const highID = "sales.order_line.max_quantity"
+	rule := quantityRule
+	rule.Validation.Kind = semantic.ValidationOperator
+	rule.Validation.Operator = "sales.within"
+	rule.Validation.Inputs = []semantic.ValidationInputAssignment{
+		{Name: "low", Value: "-0.01"}, {Name: "high", Value: highID, AbsentAs: "zero"},
+	}
+	rule.Within = &goemit.WithinBinding{
+		Implementation: "tei.number.within", HighAttribute: highID, HighAttributeType: "std.decimal",
+		Operator: semantic.Operator{
+			ID: "sales.within", Input: semantic.OperatorInputNumber,
+			Inputs: []semantic.OperatorInputDeclaration{
+				{Name: "value", Type: semantic.OperatorInputNumber},
+				{Name: "low", Type: semantic.OperatorInputNumber},
+				{Name: "high", Type: semantic.OperatorInputNumber, AbsentAs: "zero"},
+			},
+		},
+	}
+	low, high, highAsZero, err := rule.ResolveWithin()
+	if err != nil || low != "-0.01" || high != highID || !highAsZero {
+		t.Fatalf("ResolveWithin = (%q, %q, %t, %v)", low, high, highAsZero, err)
+	}
+	rule.Within = nil
+	if _, _, _, err := rule.ResolveWithin(); err == nil {
+		t.Fatal("ResolveWithin accepted a missing binding")
+	}
+}
+
 // The standalone module is written by hand here, not by goemit: the test
 // states what a caller outside TEI writes, and the expected answers are
 // typed in, not taken from the generator.
@@ -456,7 +485,7 @@ func TestRejectedInputGivesItsDiagnosticAndNoFiles(t *testing.T) {
 		{"relation", goemit.Input{PackageName: "main", Rules: []goemit.Rule{relation}},
 			"INVALID_RULE_SHAPE", "positive validation must have an ID, one Attribute, and no Relation"},
 		{"type", goemit.Input{PackageName: "main", Rules: []goemit.Rule{text}},
-			"UNSUPPORTED_TYPE", "requires resolved std.decimal"},
+			"UNSUPPORTED_TYPE", "requires a resolved numeric type"},
 	}
 	// Text written into comments must not end the comment. Each of these
 	// once made Emit panic in format.Source.

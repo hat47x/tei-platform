@@ -1238,12 +1238,65 @@ func (p *Parser) ParsePlugin() (plugin.Definition, error) {
 			}
 		case "requires":
 			_, _ = p.next()
+			// `requires plugin <id> ^<major>` names one implementation.
+			// `requires capability <kind> <id>` names a NEED: any plugin that
+			// provides that capability can fill it, and the resolver decides
+			// which one. The two forms are kept apart in the model so a caller
+			// can always tell which kind of dependency it is reading.
+			next, err := p.peek()
+			if err != nil {
+				return d, err
+			}
+			if next.Kind == TokenIdent && next.Text == "capability" {
+				_, _ = p.next()
+				// `optional` marks a need the package can run without. It changes
+				// what the resolver does with the requirement (an unsatisfied one
+				// is not an error), not how the requirement is read.
+				optional := false
+				after, err := p.peek()
+				if err != nil {
+					return d, err
+				}
+				if after.Kind == TokenIdent && after.Text == "optional" {
+					_, _ = p.next()
+					optional = true
+				}
+				kindTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return d, err
+				}
+				kind := plugin.CapabilityKind(kindTok.Text)
+				if !kind.Valid() {
+					return d, p.errAt(kindTok, fmt.Sprintf("capability kind %q is not one of %v", kindTok.Text, plugin.CapabilityKinds))
+				}
+				idTok, err := p.expect(TokenIdent)
+				if err != nil {
+					return d, err
+				}
+				capID, err := core.ParseCanonicalID(idTok.Text)
+				if err != nil {
+					return d, p.errAt(idTok, err.Error())
+				}
+				d.RequiresCapabilities = append(d.RequiresCapabilities, plugin.CapabilityRequirement{
+					Kind:     kind,
+					ID:       capID,
+					Optional: optional,
+				})
+				break
+			}
 			if _, err := p.expectText("plugin"); err != nil {
 				return d, err
 			}
 			refTok, err := p.expect(TokenIdent)
 			if err != nil {
 				return d, err
+			}
+			// `optional` belongs to the capability form only. Read as an id, it
+			// would consume the word and then fail on the next token, which names
+			// the wrong place: the author wrote a flag, not a plugin id.
+			if refTok.Text == "optional" {
+				return d, p.errAt(refTok,
+					"`optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a plugin id requirement is always required")
 			}
 			ref, err := core.ParseCanonicalID(refTok.Text)
 			if err != nil {
@@ -1415,6 +1468,13 @@ func (p *Parser) ParseBundle() (plugin.Bundle, error) {
 		pidTok, err := p.expect(TokenIdent)
 		if err != nil {
 			return b, err
+		}
+		// `optional` belongs to the capability form of a plugin requirement, not
+		// to a bundle entry. Read as an id it would consume the word and then
+		// fail on the version caret, naming a token the author never wrote there.
+		if pidTok.Text == "optional" {
+			return b, p.errAt(pidTok,
+				"`optional` applies only to a capability requirement (`requires capability optional <kind> <id>`); a bundle lists plugins the bundle always contains")
 		}
 		pid, err := core.ParseCanonicalID(pidTok.Text)
 		if err != nil {
@@ -1658,8 +1718,27 @@ func (p *Parser) ParsePersistence() (persistence.Mapping, error) {
 			// An optional "(precision,scale)" may follow the storage type. It is
 			// consumed from the lexer's source rather than as new tokens, so a
 			// Source without a width keeps the same token sequence.
-			if st.Text != string(persistence.StorageDecimal) && p.lx.PeekOpenParen() {
-				return m, p.errAt(st, fmt.Sprintf("storage %q cannot carry decimal precision", st.Text))
+			if st.Text != string(persistence.StorageDecimal) && st.Text != string(persistence.StorageVarchar) && p.lx.PeekOpenParen() {
+				return m, p.errAt(st, fmt.Sprintf("storage %q cannot carry a width", st.Text))
+			}
+			if st.Text == string(persistence.StorageVarchar) {
+				maxLength, hasLength, lenErr := p.lx.TryConsumeVarcharWidth()
+				if lenErr != nil {
+					return m, lenErr
+				}
+				n, err := p.expect(TokenIdent)
+				if err != nil {
+					return m, err
+				}
+				column := persistence.ColumnMapping{Attribute: attr, Column: c.Text, Storage: persistence.StorageType(st.Text), Nullability: persistence.Nullability(n.Text)}
+				if hasLength {
+					column.MaxLength = &maxLength
+				}
+				if err := column.ValidateVarcharWidth(); err != nil {
+					return m, p.errAt(a, err.Error())
+				}
+				m.Columns = append(m.Columns, column)
+				continue
 			}
 			precision, scale, hasWidth, err := p.lx.TryConsumeDecimalWidth()
 			if err != nil {
@@ -2074,6 +2153,7 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 			role := ""
 			roleDeclared := false
 			var declaredValue *string
+			var maxLength *int
 		attributeOptions:
 			for {
 				nt, err := p.peek()
@@ -2106,6 +2186,23 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 				case "required":
 					_, _ = p.next()
 					required = true
+				case "max-length":
+					if maxLength != nil {
+						return d, p.errAt(nt, "duplicate max-length option for attribute "+aSym.Text)
+					}
+					_, _ = p.next()
+					lengthTok, err := p.expect(TokenIdent)
+					if err != nil {
+						return d, err
+					}
+					n, convErr := strconv.Atoi(lengthTok.Text)
+					if convErr != nil || n < 1 {
+						// A declared width of zero or a non-number is not a
+						// width. Refusing it here keeps "no declaration" and
+						// "declared zero" from meaning the same thing.
+						return d, p.errAt(lengthTok, "max-length must be a positive whole number of characters, not "+lengthTok.Text)
+					}
+					maxLength = &n
 				case "immutable":
 					_, _ = p.next()
 					immutable = true
@@ -2129,7 +2226,7 @@ func (p *Parser) parseSemanticData(namespace core.CanonicalID) (semantic.Data, e
 				return d, p.errAt(aSym, err.Error())
 			}
 			aid, _ := core.ParseCanonicalID(string(id) + "." + aseg)
-			d.Attributes = append(d.Attributes, semantic.Attribute{ID: aid, Symbol: aSym.Text, Description: desc, Display: disp, TypeRef: typeRef, Required: required, Immutable: immutable, Role: role, Value: declaredValue})
+			d.Attributes = append(d.Attributes, semantic.Attribute{ID: aid, Symbol: aSym.Text, Description: desc, Display: disp, TypeRef: typeRef, Required: required, Immutable: immutable, Role: role, Value: declaredValue, MaxLength: maxLength})
 		case "description":
 			_, _ = p.next()
 			descTok, err := p.expect(TokenString)

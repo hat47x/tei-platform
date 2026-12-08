@@ -8,6 +8,46 @@
 - **横断設計の発展**：[宣言的な成果物要求とプロセス合成](DECLARATIVE_RESULT_PROCESS_COMPOSITION_2026-11.md)は、同じData/Operator/Functionから複数の成果物を導出する場合の出力粒度、計算・集約単位、分類多重所属、条件依存と型付きNode Flowとの棲み分けを扱う。C0→C1は本稿の縦断実装を置き換えず並行するread-only確認であり、新DSL・新Host・Optimizerの採用ではない。
 - **本文が決めないこと**: 新しいETL専用DSL、第二のデータモデル、第二のWorkflow Engine、TEI専用の常駐Scheduler/共通実行Host、正式なCLI文法、`effect_mode`の拡張。これらは§15のOwner判断事項として残す。
 
+## 節の索引
+
+各節はこの文書の一番上の見出しです。
+
+- [1. 問題と結論](#1-問題と結論)
+- [2. 六つの顔の分離：Batch Function定義・入口・予定・場所・権限・結果](#2-六つの顔の分離batch-function定義入口予定場所権限結果)
+- [3. 取得：DB・CSV・TSV・JSON・JSONL・固定長・REST/OData・メッセージ](#3-取得dbcsvtsvjsonjsonl固定長restodataメッセージ)
+- [4. 変換：Filter・Map・Join・Aggregate・Lookup・Validate・Convert・Enrich](#4-変換filtermapjoinaggregatelookupvalidateconvertenrich)
+- [5. 実行方式の比較：一括・チャンク・ストリーミング・差分・増分](#5-実行方式の比較一括チャンクストリーミング差分増分)
+- [6. 業務処理の類型：単純変換・定期バッチ・締め・移行・バックフィル・再集計](#6-業務処理の類型単純変換定期バッチ締め移行バックフィル再集計)
+- [7. 出力先：DB・ファイル・オブジェクトストレージ・外部API・メッセージ](#7-出力先dbファイルオブジェクトストレージ外部apiメッセージ)
+- [8. 依存関係・条件分岐・並列化](#8-依存関係条件分岐並列化)
+- [9. 再実行・Checkpoint・再開・失敗回復](#9-再実行checkpoint再開失敗回復)
+- [10. 実行入口・予定・場所・権限・結果の接続](#10-実行入口予定場所権限結果の接続)
+- [11. 実行状況・件数・部分成功・失敗行・処理時間・Evidence・Receipt](#11-実行状況件数部分成功失敗行処理時間evidencereceipt)
+- [12. 最初の縦断実装（副作用のない決定論的Batch）](#12-最初の縦断実装副作用のない決定論的batch)
+- [13. 独立Expected（負例）](#13-独立expected負例)
+- [14. 作業単位と実装計画](#14-作業単位と実装計画)
+- [15. Owner判断事項（未受理の実行契約・副作用規則）](#15-owner判断事項未受理の実行契約副作用規則)
+- [16. 主張しないこと](#16-主張しないこと)
+- [17. 引継ぎ（下位モデル向け）](#17-引継ぎ下位モデル向け)
+- [18. 入力閉包と業務期間の再集計：Claim相対の完全性・遅着・訂正（2026-11-12、設計候補）](#18-入力閉包と業務期間の再集計claim相対の完全性遅着訂正2026-11-12設計候補)
+- [19. 最適化の意味保存：宣言Graph・選択Graph・実観測を照合する（2026-11-12、設計候補）](#19-最適化の意味保存宣言graph選択graph実観測を照合する2026-11-12設計候補)
+- [20. 複数Sourceの整合Cut・用途別Graph・実装責務（2026-11-12、設計候補）](#20-複数sourceの整合cut用途別graph実装責務2026-11-12設計候補)
+- [21. 部分入力でも保持できるClaim：Witness・Bound・Finalの資格（2026-11-12、設計候補）](#21-部分入力でも保持できるclaimwitnessboundfinalの資格2026-11-12設計候補)
+- [22. Change Streamと再計算の受入：Snapshot接合・撤回可能性・回復（2026-11-12、設計候補）](#22-change-streamと再計算の受入snapshot接合撤回可能性回復2026-11-12設計候補)
+- [23. 再集計Generationの受領とConsumer使用資格：公開・読取・適用を分ける（2026-11-13、設計候補）](#23-再集計generationの受領とconsumer使用資格公開読取適用を分ける2026-11-13設計候補)
+- [24. 依存Graph改版によるETL再計算：削除辺・否定依存・局所再資格化（2026-11-13、設計候補）](#24-依存graph改版によるetl再計算削除辺否定依存局所再資格化2026-11-13設計候補)
+- [25. Generation退役とConsumer到達の閉包：Pin・Retention・GCと訂正受理を分ける（2026-11-13、設計候補）](#25-generation退役とconsumer到達の閉包pinretentiongcと訂正受理を分ける2026-11-13設計候補)
+- [26. 変更前後Graphと同一CandidateのFull対Selective：過少・過大再計算の独立検収（2026-11-13、設計候補）](#26-変更前後graphと同一candidateのfull対selective過少過大再計算の独立検収2026-11-13設計候補)
+- [27. 下流Effectの旧Generation適用拒否と業務補償：Accepted Supersessionを別契約にする（2026-11-13、設計候補）](#27-下流effectの旧generation適用拒否と業務補償accepted-supersessionを別契約にする2026-11-13設計候補)
+- [28. 実行・省略工程の観測閉包：Planと同一Attemptの実Traceを突き合わせる（2026-11-13、設計候補）](#28-実行省略工程の観測閉包planと同一attemptの実traceを突き合わせる2026-11-13設計候補)
+- [29. 下流Applyの競合粒度：Full Replace・Scoped Replace・Deltaと不変条件（2026-11-13、設計候補）](#29-下流applyの競合粒度full-replacescoped-replacedeltaと不変条件2026-11-13設計候補)
+- [30. 要件選択を跨ぐETL/Batchの使用資格：即時不変条件・保留許容・補償の境界（2026-11-14、設計候補）](#30-要件選択を跨ぐetlbatchの使用資格即時不変条件保留許容補償の境界2026-11-14設計候補)
+- [31. 期間締め・訂正再開とBatch Effect：旧Open資格のABA失効（2026-11-14、設計候補）](#31-期間締め訂正再開とbatch-effect旧open資格のaba失効2026-11-14設計候補)
+- [32. Checkpointと途中集計の同一Cut：位置だけの再開で二重計上・欠落を起こさない（2026-11-14、設計候補）](#32-checkpointと途中集計の同一cut位置だけの再開で二重計上欠落を起こさない2026-11-14設計候補)
+- [33. Batch完了と業務解消は別：失敗許容Envelopeの時間・運用容量を検収する（2026-11-14、設計候補）](#33-batch完了と業務解消は別失敗許容envelopeの時間運用容量を検収する2026-11-14設計候補)
+- [34. 処理件数と実反映を、対象集合・試行・効果の別々の証拠として扱う（2026-11-19、設計候補）](#34-処理件数と実反映を対象集合試行効果の別々の証拠として扱う2026-11-19設計候補)
+- [35. 公開単位とDB反映の確認範囲（2026-11-26、設計候補）](#35-公開単位とdb反映の確認範囲2026-11-26設計候補)
+
 ## 1. 問題と結論
 
 TEIには既に、型付き意味（`semantic.Data`・`Attribute`・`Relation`）、操作（`semantic.Capability`）、実行計画（`semantic.RunPlan`）、業務規則（`semantic.Validation`・`EffectRule`）、期間（`semantic.Period`）、DB取得（`internal/query`の`RelationQuery`・`DerivedSelect`・`standard`Query IR）、実DB実行（`internal/driver/queryruntime`）、実行同定と再開（`internal/runlog`・`internal/execution/runplan.go`）、成果物とManifest（`internal/artifact`）、期間状態（`internal/periodstate`）がある。**足りないのは能力の総量ではなく、それらをETL/Batchの一連の流れとして結ぶ契約と、実行入口・予定・場所・権限・結果の分離である。**
@@ -247,7 +287,7 @@ Checkpointは「どこまで進んだか」の記録であり、**「同じ意�
 | **Java** | `tools/reference-generator-selection`の`templates/*.java.tmpl`（`Main.java`・`LineAmounts.java`・`TeiFailure.java`）と`java_test.go`・`java_failure_contract_test.go` | 契約・fixture・同じ独立Expectedで候補を生成・選択・検証する。失敗契約（`TeiFailure`）もTarget側で同一の区分を保つ | build入力の対象が基準版で解消できない場合は`unsupported` |
 | **Python / JavaScript** | 同`templates/*.py.tmpl`・`*.js.tmpl`と`python_test.go`・`javascript_test.go`、`wasi_node.js` | 同一契約の別Target候補として扱う。interpreterのsnapshot digest・file同一性・size・更新時刻を記録し、実行中にsourceが変わったらcaseを拒否する（`source changed during execution`） | snapshot digestが取れない場合は実行として扱わない |
 | **Wasm / WASI** | 同`wasi_test.go`・`wasm_test.go`、`templates/wasi_node.js` | 同一bytesを再現してからbuildする。実行はsandbox/measurementの範囲で行い、OS権限の境界を`reference-generator-selection`側の隔離に委ねる | build入力・OS承認・権限境界が未確認なら実行しない |
-| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | 未評価。[#4435](https://github.com/hat47x/tei-platform/issues/4435)が「追加できる／追加できない（制約付き）」を証拠付きで判定する。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
+| **.NET / C#** | **基準版にGenerator・テンプレートは確認できない** | **評価済み・追加できない（2026-12-08実測、[#4435](https://github.com/hat47x/tei-platform/issues/4435)）**。検証環境（Windows、.NET SDK無し、Framework 4の`csc.exe`のみ）で、同一ソースの2回ビルドが**byte同一にならない**ことを実測（異なるディレクトリ・同一ディレクトリ再ビルドのいずれもdigestが変わる。`-deterministic`は旧cscで未対応＝CS2007）。既存Generator契約の受入が要求するbuild reproducibility「path-independent-twice」を満たせないため、候補を追加しない。再評価の条件：.NET SDK（Roslyn `-deterministic`付きcsc）が導入された環境での再実測。ETL/Batchの設計はTarget非依存なので、`.NET`実装の不在はblocking条件ではない | 候補が無ければ`unsupported`。黙ってGoへ読み替えない |
 
 **Target追加の規則（提案）**:
 1. 新しいTargetは「Generator候補」として契約・fixture・同一独立Expectedで検証してから実行単位にする。意味側にTarget名を持ち込まない（`#2510`/`#988`/`#1018`の境界）。
@@ -1381,3 +1421,12 @@ RB-01〜05は**独立Expectedに追加する候補**であり、この文書内�
 CS-01〜05は[#1180](https://github.com/hat47x/tei-platform/issues/1180)・[#2514](https://github.com/hat47x/tei-platform/issues/2514)へ追加する独立Expectedの候補であり、ここに第二の試験正本を作らない。P0の[#4410](https://github.com/hat47x/tei-platform/issues/4410)は副作用のない固定TSV・単一Result・Go/CLI二入口を優先し、共同公開やDB Commitを初回Gateへ追加しない。実Store/DB/ProviderとConsumerの検証は、必要な要求が定まった後に各Ownerの既存受入へ接続する。
 
 **検証上限**：本節は#5830の再レビューと既存設計の照合、合成例に基づく提案である。新しいGo/CLI/DB/Provider、二Processの公開切替、実Consumer、確定件数の実測、Ownerの意味受理、exact-head CIは NOT RUN / NOT ACCEPTED。新しいETL専用DSL・共通Scheduler・Host・永続Generation Store・分散Transaction Managerは採用しない。
+
+> **後続 main による状態更新(2026-12-07)**: 本文が名指す次の Go ソースパスは、本文を書いた後に削除または改名され、現在の main には存在しない。本文の主張は書いた時点の事実として残す。読者がこれらのファイルを開こうとしても見つからない。
+>
+
+> - `tools/reference-etl-batch-slice/contract.go`
+> - `tools/reference-etl-batch-slice/evidence.go`
+> - `tools/reference-etl-batch-slice/external.go`
+
+<!-- STALE-CITATION-NOTE-2026-12-07 -->

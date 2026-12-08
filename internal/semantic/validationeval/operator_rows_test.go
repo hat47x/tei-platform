@@ -26,15 +26,15 @@ var rowScopedRule = semantic.Validation{
 	Operator:  "sales.below_limit",
 }
 
-func rowScopedDecision(t *testing.T, coverage validationeval.Coverage, refutes bool, answer validationeval.Tri, reason *validationeval.Undecided) validationeval.Decision {
+func rowScopedDecision(t *testing.T, coverage validationeval.Coverage, partialWrite validationeval.PartialWrite, answer validationeval.Tri, reason *validationeval.Undecided) validationeval.Decision {
 	t.Helper()
 	rule := rowScopedRule
 	// decideRowScoped is the package's one place for this composition; the
 	// tests reach it through the exported entry so a wrong composition is
 	// caught even when the rule's own evaluator changes.
-	decision, err := validationeval.DecideRowScoped(rule, coverage, refutes, answer, reason)
+	decision, err := validationeval.DecideRowScoped(rule, coverage, partialWrite, answer, reason)
 	if err != nil {
-		t.Fatalf("coverage=%q refutes=%v answer=%d: err=%v", coverage, refutes, answer, err)
+		t.Fatalf("coverage=%q partialWrite=%v answer=%d: err=%v", coverage, partialWrite, answer, err)
 	}
 	return decision
 }
@@ -44,26 +44,26 @@ func TestRowScopedDecisionTable(t *testing.T) {
 		Reason: validationeval.UndecidedValueNull, Relation: rowScopedRule.Relation, Attribute: rowScopedRule.Attribute,
 	}
 	cases := []struct {
-		name     string
-		coverage validationeval.Coverage
-		refutes  bool
-		answer   validationeval.Tri
-		reason   *validationeval.Undecided
-		want     validationeval.Result
-		wantWhy  validationeval.UndecidedReason
+		name         string
+		coverage     validationeval.Coverage
+		partialWrite validationeval.PartialWrite
+		answer       validationeval.Tri
+		reason       *validationeval.Undecided
+		want         validationeval.Result
+		wantWhy      validationeval.UndecidedReason
 	}{
 		// (a) a counterexample in a partly read relation, with the statement
 		// that a witnessed counterexample is enough.
-		{name: "counterexample, partial, refutes", coverage: validationeval.CoveragePartial, refutes: true, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
+		{name: "counterexample, partial, refutes", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteRefutation, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
 		// (b) the same counterexample without that statement is not enough.
-		{name: "counterexample, partial, no refutation", coverage: validationeval.CoveragePartial, refutes: false, answer: validationeval.TriNo, wantWhy: validationeval.UndecidedRelationPartiallyRead},
+		{name: "counterexample, partial, no refutation", coverage: validationeval.CoveragePartial, answer: validationeval.TriNo, wantWhy: validationeval.UndecidedRelationPartiallyRead},
 		// (c) every row was read, so the statement does not matter.
-		{name: "counterexample, complete, refutes", coverage: validationeval.CoverageComplete, refutes: true, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
-		{name: "counterexample, complete, no refutation", coverage: validationeval.CoverageComplete, refutes: false, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
+		{name: "counterexample, complete, refutes", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteRefutation, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
+		{name: "counterexample, complete, no refutation", coverage: validationeval.CoverageComplete, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
 		// (d) no counterexample in a partly read relation: unread rows may
 		// still hold one.
-		{name: "no counterexample, partial", coverage: validationeval.CoveragePartial, refutes: true, answer: validationeval.TriYes, wantWhy: validationeval.UndecidedRelationPartiallyRead},
-		{name: "no counterexample, complete", coverage: validationeval.CoverageComplete, refutes: false, answer: validationeval.TriYes, want: validationeval.ResultSatisfied},
+		{name: "no counterexample, partial", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteRefutation, answer: validationeval.TriYes, wantWhy: validationeval.UndecidedRelationPartiallyRead},
+		{name: "no counterexample, complete", coverage: validationeval.CoverageComplete, answer: validationeval.TriYes, want: validationeval.ResultSatisfied},
 		// (e) a reason inside the rows is reported before the coverage. An
 		// implementation that already answered TriYes or TriNo around such a
 		// row is refused instead: it cannot have decided around a value it
@@ -73,10 +73,29 @@ func TestRowScopedDecisionTable(t *testing.T) {
 		// (f) the operator could not tell from what it read.
 		{name: "maybe", coverage: validationeval.CoverageComplete, answer: validationeval.TriMaybe, wantWhy: validationeval.UndecidedValueNotFetched},
 		{name: "maybe, partial", coverage: validationeval.CoveragePartial, answer: validationeval.TriMaybe, wantWhy: validationeval.UndecidedValueNotFetched},
+		// (g) the witness statement is the dual of the refutation statement.
+		// A rule over `some row holds` is settled by TriYes, not by TriNo, so
+		// every row of the table above is mirrored: what settled the rule
+		// before now needs every row, and what needed every row now settles
+		// it. These rows are the duality ∃x.P ≡ ¬∀x.¬P read on the answers.
+		{name: "witness, partial, confirms", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteWitness, answer: validationeval.TriYes, want: validationeval.ResultSatisfied},
+		{name: "witness, partial, no confirmation", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteNone, answer: validationeval.TriYes, wantWhy: validationeval.UndecidedRelationPartiallyRead},
+		{name: "witness, complete, confirms", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteWitness, answer: validationeval.TriYes, want: validationeval.ResultSatisfied},
+		{name: "witness, complete, no confirmation", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteNone, answer: validationeval.TriYes, want: validationeval.ResultSatisfied},
+		// The mirrored half: a refutation in a partly read relation does not
+		// settle `some row holds`, because unread rows may still hold a
+		// witness.
+		{name: "refutation, partial, confirms", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteWitness, answer: validationeval.TriNo, wantWhy: validationeval.UndecidedRelationPartiallyRead},
+		{name: "refutation, partial, no confirmation", coverage: validationeval.CoveragePartial, partialWrite: validationeval.PartialWriteNone, answer: validationeval.TriNo, wantWhy: validationeval.UndecidedRelationPartiallyRead},
+		{name: "refutation, complete, confirms", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteWitness, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
+		{name: "refutation, complete, no confirmation", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteNone, answer: validationeval.TriNo, want: validationeval.ResultNotSatisfied},
+		// A certain witness settles `some row holds` even when another row
+		// holds no value; the mirror of the refutation rule in section 6.
+		{name: "witness beside a null row, confirms", coverage: validationeval.CoverageComplete, partialWrite: validationeval.PartialWriteWitness, answer: validationeval.TriYes, reason: nullReason, want: validationeval.ResultSatisfied},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			decision := rowScopedDecision(t, tc.coverage, tc.refutes, tc.answer, tc.reason)
+			decision := rowScopedDecision(t, tc.coverage, tc.partialWrite, tc.answer, tc.reason)
 			if tc.want != "" {
 				if decision.Result != tc.want {
 					t.Fatalf("got result %q, want %q (decision=%+v)", decision.Result, tc.want, decision)
@@ -109,7 +128,7 @@ func TestRowScopedDecisionRowReasonWithADecidedAnswer(t *testing.T) {
 	}
 	// TriNo: the counterexample stands, so an absent row elsewhere does not
 	// turn it into an error or into undecided.
-	decision, err := validationeval.DecideRowScoped(rowScopedRule, validationeval.CoverageComplete, true, validationeval.TriNo, reason)
+	decision, err := validationeval.DecideRowScoped(rowScopedRule, validationeval.CoverageComplete, validationeval.PartialWriteRefutation, validationeval.TriNo, reason)
 	if err != nil {
 		t.Fatalf("a witnessed counterexample with an absent row was refused: %v", err)
 	}
@@ -118,7 +137,7 @@ func TestRowScopedDecisionRowReasonWithADecidedAnswer(t *testing.T) {
 	}
 	// TriYes: the absent row might break the rule, so the answer is undecided
 	// with that row's reason rather than satisfied.
-	decision, err = validationeval.DecideRowScoped(rowScopedRule, validationeval.CoverageComplete, true, validationeval.TriYes, reason)
+	decision, err = validationeval.DecideRowScoped(rowScopedRule, validationeval.CoverageComplete, validationeval.PartialWriteRefutation, validationeval.TriYes, reason)
 	if err != nil {
 		t.Fatalf("answer TriYes with a row reason returned an error: %v", err)
 	}
@@ -131,7 +150,7 @@ func TestRowScopedDecisionRowReasonWithADecidedAnswer(t *testing.T) {
 // answer: the evaluator must not guess which half it means.
 func TestRowScopedDecisionRefusesUnknownCoverage(t *testing.T) {
 	for _, coverage := range []validationeval.Coverage{"", "unknown", "all"} {
-		decision, err := validationeval.DecideRowScoped(rowScopedRule, coverage, true, validationeval.TriNo, nil)
+		decision, err := validationeval.DecideRowScoped(rowScopedRule, coverage, validationeval.PartialWriteRefutation, validationeval.TriNo, nil)
 		if err == nil {
 			t.Fatalf("coverage %q was accepted: %+v", coverage, decision)
 		}
@@ -144,7 +163,7 @@ func TestRowScopedDecisionRefusesUnknownCoverage(t *testing.T) {
 // A row-scoped answer that is not one of the three is a programming error in
 // the implementation, not a not-satisfied rule.
 func TestRowScopedDecisionRefusesAnUnknownAnswer(t *testing.T) {
-	decision, err := validationeval.DecideRowScoped(rowScopedRule, validationeval.CoverageComplete, true, validationeval.Tri(99), nil)
+	decision, err := validationeval.DecideRowScoped(rowScopedRule, validationeval.CoverageComplete, validationeval.PartialWriteRefutation, validationeval.Tri(99), nil)
 	if err == nil {
 		t.Fatalf("an unknown answer was accepted: %+v", decision)
 	}

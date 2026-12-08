@@ -19,6 +19,10 @@ tools/reference-external-role-dispatcher/
     lease.go         # ローカルSQLiteによる排他claim/lease/heartbeat/sweep
     github.go        # gh CLI薄いadapter
     dsh.go           # DSH headless/CLI薄いadapter
+    step.go          # Step Code CLI の薄いadapter（--mode json -p で起動する）
+    unavailable.go   # 「worker が起動できない」と「作業が失敗した」の区別
+    fallback.go      # 優先modelが起動できない時に同じroleの別modelへ渡す
+    util.go          # lease DB のディレクトリを作る小さな共有関数
     dispatch.go      # 取得・実行・エスカレーション・レビュー依頼の orchestration
     *_test.go        # 合成試験
   cmd/dispatcher/

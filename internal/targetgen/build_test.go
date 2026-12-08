@@ -1,0 +1,159 @@
+package targetgen_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"tei/internal/codegen/publish"
+	"tei/internal/codegen/record"
+	"tei/internal/targetgen"
+)
+
+// The whole chain: a Workspace becomes generated source, the source is built
+// into an executable, the build's closure is recorded, the generation and its
+// closure are published together, and the executable answers from the Rules.
+func TestWorkspaceBecomesABuiltApplicationWithAClosure(t *testing.T) {
+	root := fixtureRoot(t, "within")
+	app, err := targetgen.Generate(targetgen.Options{Root: root})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	const modulePath = "example.com/generated-app"
+	built, err := targetgen.Build(targetgen.BuildOptions{
+		Generation: app,
+		Dir:        filepath.Join(t.TempDir(), "build"),
+		ModulePath: modulePath,
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if err := built.Closure.Validate(); err != nil {
+		t.Fatalf("closure: %v", err)
+	}
+	if built.BinaryDigest == "" || len(built.Binary) == 0 {
+		t.Fatal("the build produced no binary")
+	}
+	if built.Closure.Module.Path != modulePath {
+		t.Fatalf("closure module %q, want %q", built.Closure.Module.Path, modulePath)
+	}
+	if len(built.Closure.Requirements) != 0 {
+		t.Fatalf("the generated application required modules: %+v", built.Closure.Requirements)
+	}
+	if built.Closure.Binary != built.BinaryDigest {
+		t.Fatalf("closure binary %q, build digest %q", built.Closure.Binary, built.BinaryDigest)
+	}
+	// Every generated file the build read is named by the closure.
+	named := map[string]bool{}
+	for _, source := range built.Closure.Sources {
+		named[source.Path] = true
+	}
+	for _, file := range app.Files {
+		if !named[file.Path] {
+			t.Fatalf("the closure does not name %s, which the build read", file.Path)
+		}
+	}
+
+	// Publishing the generation and its closure together is one directory.
+	outDir := filepath.Join(t.TempDir(), "published")
+	closureRaw, err := built.Closure.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := append([]record.FileContent(nil), app.Files...)
+	files = append(files, record.FileContent{Path: "build-closure.json", Content: append(closureRaw, '\n')})
+	outcome, err := publish.Publish(outDir, publish.Generation{
+		Files: files, Input: app.Input, Writer: targetgen.Generation,
+	})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if !outcome.Diff.Empty() {
+		t.Fatalf("a first publish reported a change: %+v", outcome.Diff)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "build-closure.json")); err != nil {
+		t.Fatalf("the closure was not published: %v", err)
+	}
+	// The published closure is the one the build observed, byte for byte.
+	publishedRaw, err := os.ReadFile(filepath.Join(outDir, "build-closure.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(publishedRaw)) != string(closureRaw) {
+		t.Fatal("the published closure differs from the built one")
+	}
+
+	// The executable answers from the Rules it was generated from.
+	binaryPath := filepath.Join(t.TempDir(), "app")
+	if runtime.GOOS == "windows" {
+		binaryPath += ".exe"
+	}
+	if err := os.WriteFile(binaryPath, built.Binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	row := map[string]any{
+		"sales.order_line.quantity":     "5",
+		"sales.order_line.max_quantity": "10",
+	}
+	recordPath := filepath.Join(t.TempDir(), "record.json")
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command(binaryPath, recordPath)
+	output, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run the built application: %v\n%s", err, output)
+	}
+	want := "sales.order_line.quantity_within_limit:satisfied\nsales.order_line.quantity_within_limit_strict:satisfied\n"
+	if string(output) != want {
+		t.Fatalf("the built application answered %q, want %q", output, want)
+	}
+}
+
+// Building into a directory that already holds files must be refused: the
+// build writes its own module and must not mix with an older generation.
+func TestBuildRefusesANonEmptyDirectory(t *testing.T) {
+	root := fixtureRoot(t, "within")
+	app, err := targetgen.Generate(targetgen.Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "old.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = targetgen.Build(targetgen.BuildOptions{
+		Generation: app, Dir: dir, ModulePath: "example.com/app",
+	})
+	if err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("a non-empty build directory was accepted: %v", err)
+	}
+}
+
+// A generation with no files cannot be built, and a build without a module
+// path has nothing to be built as.
+func TestBuildRefusesIncompleteInputs(t *testing.T) {
+	root := fixtureRoot(t, "within")
+	app, err := targetgen.Generate(targetgen.Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := targetgen.Build(targetgen.BuildOptions{
+		Generation: app, Dir: t.TempDir(),
+	}); err == nil {
+		t.Fatal("a build without a module path was accepted")
+	}
+	if _, err := targetgen.Build(targetgen.BuildOptions{
+		Generation: targetgen.Application{}, Dir: t.TempDir(), ModulePath: "example.com/app",
+	}); err == nil {
+		t.Fatal("a build of an empty generation was accepted")
+	}
+}

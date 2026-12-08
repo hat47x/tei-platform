@@ -100,3 +100,37 @@ func (h *ReadOnly) ViewOperationForm(workspaceID, applicationID, operationID str
 	}
 	return OperationFormResponse{OK: true, Value: &value}
 }
+
+// ApplicationScreenResponse carries the existing application screen projection,
+// not a new UI model or permission to execute any of its operations.
+type ApplicationScreenResponse struct {
+	OK      bool                          `json:"ok"`
+	Value   *operations.ApplicationScreen `json:"value,omitempty"`
+	Failure *Failure                      `json:"failure,omitempty"`
+}
+
+// ViewApplicationScreen loads one allowed Workspace and derives its screen
+// using the same World and implementation as the CLI.
+func (h *ReadOnly) ViewApplicationScreen(workspaceID, applicationID string) ApplicationScreenResponse {
+	root, denied := h.workspace(workspaceID)
+	if denied != nil {
+		return ApplicationScreenResponse{Failure: denied}
+	}
+	id, err := core.ParseCanonicalID(strings.TrimSpace(applicationID))
+	if err != nil {
+		return ApplicationScreenResponse{Failure: businessRejection(
+			"INVALID_ARGUMENT", "viewing a screen requires a valid application ID",
+		)}
+	}
+	loaded, err := workspace.Load(root)
+	if err != nil {
+		return ApplicationScreenResponse{Failure: operationFailure(err)}
+	}
+	value, err := operations.BuildApplicationScreen(loaded.World, id)
+	if err != nil {
+		return ApplicationScreenResponse{Failure: businessRejection(
+			"APPLICATION_NOT_DERIVED", "the requested application screen is not derived",
+		)}
+	}
+	return ApplicationScreenResponse{OK: true, Value: &value}
+}

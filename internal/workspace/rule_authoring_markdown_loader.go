@@ -57,8 +57,11 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 	tables := make([]syntax.DataTableAuthoring, 0, len(document.Tables))
 	var caseTables []syntax.OperatorCasesAuthoring
 	var rowCaseTables []syntax.OperatorRowCasesAuthoring
+	var decisionTables []syntax.DecisionAuthoring
 	rows := 0
 	var exampleTables []syntax.RuleExampleAuthoring
+	var settingsTables []syntax.SettingSheetAuthoring
+	var messageTables []syntax.MessageTableAuthoring
 	for _, table := range document.Tables {
 		// The first word of the mark says what the table defines.
 		switch table.Words[0].Text {
@@ -68,6 +71,24 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 				return 0, 0, r.collectSourceError(filename, err)
 			}
 			tables = append(tables, parsed)
+		case "decision":
+			parsed, err := syntax.ParseDecisionTable(table)
+			if err != nil {
+				return 0, 0, r.collectSourceError(filename, err)
+			}
+			decisionTables = append(decisionTables, parsed)
+		case "settings":
+			parsed, err := syntax.ParseSettingsTable(table)
+			if err != nil {
+				return 0, 0, r.collectSourceError(filename, err)
+			}
+			settingsTables = append(settingsTables, parsed)
+		case "messages":
+			parsed, err := syntax.ParseMessageTable(table)
+			if err != nil {
+				return 0, 0, r.collectSourceError(filename, err)
+			}
+			messageTables = append(messageTables, parsed)
 		case "cases":
 			// Two forms share the mark. The one-record form has no answer in
 			// the mark; the row form states it there (section 8.1).
@@ -96,7 +117,7 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 			exampleTables = append(exampleTables, parsed)
 		default:
 			return 0, 0, r.collectSourceError(filename, &syntax.ParseError{Pos: table.Mark.Start, End: table.Mark.End,
-				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: cases of <operator> --> or <!-- tei: example of <data> -->"})
+				Msg: "unknown tei mark; a table is marked <!-- tei: data <Name> in <namespace> -->, <!-- tei: settings <name> [owner=<owner>] [refresh=<when>] -->, <!-- tei: messages <name> [editable=text@<lang>,...] [refresh=<when>] -->, <!-- tei: cases of <operator> -->, <!-- tei: example of <data> --> or <!-- tei: decision of <operator> unique -->"})
 		}
 	}
 	regionCount, definitions, err := mergeAuthoringMarkdown(root, r, filename, regions, tables)
@@ -125,7 +146,30 @@ func loadAuthoringMarkdown(root string, r *Result, filename string, src []byte) 
 			filename: filename, relative: relative, table: table,
 		})
 	}
-	return regionCount + len(caseTables) + rows + len(exampleTables), definitions + len(caseTables) + rows, nil
+	// A decision table names an operator the document may not declare, so it is
+	// resolved after every source is read and kept beside the World.
+	for _, table := range decisionTables {
+		r.pendingDecisionTables = append(r.pendingDecisionTables, pendingDecisionTable{
+			filename: filename, relative: relative, table: table,
+		})
+	}
+	// A settings sheet's structure is a definition, but the types it names may
+	// be declared in a document read later, so its types are resolved after
+	// every source is read, like an example's subjects.
+	for _, table := range settingsTables {
+		r.pendingSettingsSheets = append(r.pendingSettingsSheets, pendingSettingsSheet{
+			filename: filename, relative: relative, table: table,
+		})
+	}
+	// A message table needs no deferred resolution: its placeholder contract is
+	// checked against itself, and its identities are the table's own. It is
+	// kept as its own declaration so a projection can read which texts are
+	// delegated without consulting a settings sheet.
+	for _, table := range messageTables {
+		r.MessageTables = append(r.MessageTables, messageTableOf(relative, table))
+	}
+	return regionCount + len(caseTables) + rows + len(exampleTables) + len(decisionTables) + len(settingsTables) + len(messageTables),
+		definitions + len(caseTables) + rows + len(decisionTables) + len(settingsTables) + len(messageTables), nil
 }
 
 // pendingOperatorCases is a case table read during Load and not yet attached

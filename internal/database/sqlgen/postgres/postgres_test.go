@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -327,3 +328,46 @@ func intPtr(i int) *int {
 
 // Ensure Dialect implements the common Dialect interface.
 var _ sqlgen.Dialect = (*Dialect)(nil)
+
+// TestUniqueViolationIsRecognisedBySQLSTATE fixes the defect a real PostgreSQL
+// server exposed: a localized instance (17.12, Japanese locale) reported a
+// duplicate as
+//
+//	重複したキー値は一意性制約"adapter_students_pkey"違反となります (SQLSTATE 23505)
+//
+// which contains none of the English phrases the message match looks for. The
+// adapter then reported a declared `duplicate` business outcome as an execution
+// failure. The SQLSTATE is 23505 in every locale, so the classification must be
+// by code.
+func TestUniqueViolationIsRecognisedBySQLSTATE(t *testing.T) {
+	dialect := NewDialect()
+
+	// A coded carrier, as FailureOf builds it from pgconn.PgError.
+	coded := &pgCodedError{state: "23505", err: errors.New(`ERROR: 重複したキー値は一意性制約"x_pkey"違反となります (SQLSTATE 23505)`)}
+	if !dialect.IsUniqueViolation(coded) {
+		t.Fatal("a 23505 carrier in a non-English message must be recognised")
+	}
+
+	// A carrier wrapped by the caller's own context message must still be
+	// recognised: errors.As walks the chain.
+	wrapped := fmt.Errorf("execute write on public.orders: %w", coded)
+	if !dialect.IsUniqueViolation(wrapped) {
+		t.Fatal("a wrapped 23505 must be recognised")
+	}
+
+	// A different SQLSTATE is not a duplicate, even with a misleading message.
+	other := &pgCodedError{state: "23502", err: errors.New("not-null constraint violation")}
+	if dialect.IsUniqueViolation(other) {
+		t.Fatal("a non-23505 code must not be classified as a duplicate")
+	}
+
+	// The message fallback still works for an error carrying no code, so a
+	// driver that does not expose SQLSTATE is not silently abandoned.
+	if !dialect.IsUniqueViolation(errors.New("pq: duplicate key value violates unique constraint \"x_pkey\"")) {
+		t.Fatal("the message fallback must still recognise an English duplicate")
+	}
+
+	if dialect.IsUniqueViolation(nil) {
+		t.Fatal("nil is not a violation")
+	}
+}

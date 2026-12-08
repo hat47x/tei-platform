@@ -93,20 +93,32 @@ func TestSQLiteProviderIntrospectsPhysicalSchema(t *testing.T) {
 		t.Fatalf("fk=%#v", orders.ForeignKeys[0])
 	}
 
-	// Check unique constraint was captured
-	if len(customers.UniqueConstraints) != 1 {
-		t.Fatalf("unique constraints=%#v", customers.UniqueConstraints)
-	}
-	if customers.UniqueConstraints[0].Columns[0] != "email" {
-		t.Fatalf("unique constraint columns=%#v", customers.UniqueConstraints[0].Columns)
+	// `CREATE UNIQUE INDEX idx_customers_email` is an index, not a UNIQUE
+	// constraint declared in CREATE TABLE. SQLite reports it with origin "c",
+	// and counting it here as a constraint too made one object appear twice:
+	// the same index came back as both a UniqueConstraint and an Index, so a
+	// Desired schema that declared one unique index could never converge.
+	// The declared-constraint case is covered by
+	// TestSQLiteProviderSeparatesDeclaredUniqueConstraintsFromIndexes.
+	if len(customers.UniqueConstraints) != 0 {
+		t.Fatalf("a CREATE UNIQUE INDEX is reported as a declared unique constraint: %#v", customers.UniqueConstraints)
 	}
 
-	// Check index was captured
+	// Check the index was captured, with its key column and direction. The key
+	// columns used to be dropped, so every index looked like an index with no
+	// keys.
 	if len(customers.Indexes) != 1 {
 		t.Fatalf("indexes=%#v", customers.Indexes)
 	}
-	if customers.Indexes[0].Name != "idx_customers_email" {
-		t.Fatalf("index name=%q", customers.Indexes[0].Name)
+	emailIndex := customers.Indexes[0]
+	if emailIndex.Name != "idx_customers_email" {
+		t.Fatalf("index name=%q", emailIndex.Name)
+	}
+	if !emailIndex.Unique {
+		t.Fatalf("unique index lost its uniqueness: %#v", emailIndex)
+	}
+	if len(emailIndex.Keys) != 1 || emailIndex.Keys[0].Column != "email" {
+		t.Fatalf("index keys=%#v", emailIndex.Keys)
 	}
 }
 

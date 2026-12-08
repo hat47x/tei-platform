@@ -1,0 +1,4 @@
+pattern stock_ledger.stock_counts_list browse {
+    data stock.stock_count
+    query stock_ledger.stock_counts
+}

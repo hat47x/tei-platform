@@ -31,11 +31,22 @@ h1{font-size:1.35rem;margin-bottom:.25rem}
 h2{font-size:1.05rem;margin-top:2rem}
 .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.35rem 1.25rem;margin:1rem 0}
 .meta span{color:#666;font-variant-numeric:tabular-nums}
+/* The answers table can be wider than a telephone. The wrapper scrolls it
+   sideways instead of widening the page, so the row key and the coverage
+   statement stay in place while the reader moves along the answers. */
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{width:100%;border-collapse:collapse;margin-top:.75rem}
 th,td{border:1px solid #bbb;padding:.35rem .6rem;text-align:left;vertical-align:top;font-size:.9rem}
 th{background:rgba(127,127,127,.12)}
 tr.answer-satisfied td:first-child{font-weight:600}
 .empty{color:#666;font-style:italic}
+td.null{color:#888;font-style:italic}
+@media (max-width:640px){
+main{padding:1rem .75rem 3rem}
+h1{font-size:1.2rem}
+.meta{grid-template-columns:1fr;gap:.2rem}
+th,td{padding:.3rem .45rem;font-size:.85rem}
+}
 </style>
 </head>
 <body>
@@ -51,28 +62,51 @@ tr.answer-satisfied td:first-child{font-weight:600}
 <span>rows: {{len .Read.Rows}}</span>
 </div>
 {{if .Declaration}}<p><strong>declaration:</strong> {{.Declaration}}</p>{{end}}
-<h2>行ごとの答え</h2>
 {{if .Rows}}
+<h2>行ごとの値と答え</h2>
 {{range .Rows}}
 <h3>{{.Key}}</h3>
+{{if .Values}}
+<div class="scroll">
+<table>
+<thead><tr>{{range .ValueColumns}}<th>{{.}}</th>{{end}}</tr></thead>
+<tbody>
+<tr>{{range .Values}}{{if .Null}}<td class="null">NULL</td>{{else}}<td>{{.Text}}</td>{{end}}{{end}}</tr>
+</tbody>
+</table>
+</div>
+{{end}}
 {{if .Answers}}
+<div class="scroll">
 <table>
 <thead><tr><th>rule</th><th>answer</th><th>reason</th></tr></thead>
 <tbody>
 {{range .Answers}}<tr class="answer-{{.Class}}"><td>{{.Rule}}</td><td>{{.Answer}}</td><td>{{.Reason}}</td></tr>
 {{end}}</tbody>
 </table>
+</div>
 {{else}}<p class="empty">この行に答えはない。</p>{{end}}
 {{end}}
 {{else}}<p class="empty">明細の行はない。</p>{{end}}
 {{if .RelationAnswers}}
 <h2>関係全体の答え</h2>
+<div class="scroll">
 <table>
 <thead><tr><th>rule</th><th>answer</th><th>reason</th></tr></thead>
 <tbody>
 {{range .RelationAnswers}}<tr class="answer-{{.Class}}"><td>{{.Rule}}</td><td>{{.Answer}}</td><td>{{.Reason}}</td></tr>
 {{end}}</tbody>
 </table>
+</div>
+{{end}}
+{{if .NotAsked}}
+<h2>尋ねなかった規則</h2>
+<ul>{{range .NotAsked}}<li><code>{{.Rule}}</code>: {{.Reason}}</li>{{end}}</ul>
+{{end}}
+{{if .NotApplied}}
+<h2>当てなかった決定</h2>
+<p>この読みは決定表ごとに独立に当てるため、次の決定には当てていない。当てなかったことは、その決定が一致したことではない。</p>
+<ul>{{range .NotApplied}}<li><code>{{.Operator}}</code>: {{.Reason}}</li>{{end}}</ul>
 {{end}}
 </main>
 </body>
@@ -87,11 +121,20 @@ type destinationReadPage struct {
 	Rows            []destinationReadRowPage
 	RelationAnswers []destinationReadAnswerPage
 	Declaration     string
+	NotAsked        []browseReadPageNotAsked
+	// NotApplied are the decision tables this read did not apply, ordered by
+	// operator, so the page states the same set the text form does (§84).
+	NotApplied []destinationDecisionNotApplied
 }
 
 type destinationReadRowPage struct {
-	Key     string
-	Answers []destinationReadAnswerPage
+	Key string
+	// Values are the columns the read carried for this row, in the order the
+	// relation's attributes are declared. They are what a reader came for; the
+	// answers below are about the values, not instead of them.
+	Values       []browseReadPageCell
+	ValueColumns []string
+	Answers      []destinationReadAnswerPage
 }
 
 type destinationReadAnswerPage struct {
@@ -128,19 +171,85 @@ func destinationReadPageOf(read destinationRead) destinationReadPage {
 		}
 		page.Declaration = declared + " (" + checked + ")"
 	}
+	// The columns a row carries, in the order the relation declares its
+	// attributes. They are read once, from the first row that holds them, so
+	// every row shows the same columns in the same order.
+	var valueColumns []string
+	for _, row := range read.Rows {
+		if len(row.Fields) > 0 {
+			for attribute := range row.Fields {
+				valueColumns = append(valueColumns, string(attribute))
+			}
+			sort.Strings(valueColumns)
+			break
+		}
+	}
 	keys := make([]string, 0, len(read.Rows))
 	for _, row := range read.Rows {
 		keys = append(keys, row.Key)
 	}
 	sort.Strings(keys)
+	rowsByID := map[string]destinationRow{}
+	for _, row := range read.Rows {
+		rowsByID[row.Key] = row
+	}
 	for _, key := range keys {
 		page.Rows = append(page.Rows, destinationReadRowPage{
-			Key:     key,
-			Answers: destinationReadAnswers(read.PerRow[key], read.PerRowUndecided[key]),
+			Key:          key,
+			Values:       destinationReadValues(rowsByID[key], valueColumns),
+			ValueColumns: valueColumns,
+			Answers:      destinationReadAnswers(read.PerRow[key], read.PerRowUndecided[key]),
 		})
 	}
 	page.RelationAnswers = destinationReadAnswers(read.PerRelation, read.PerRelationUndecided)
+	notAsked := make([]string, 0, len(read.NotAsked))
+	for id := range read.NotAsked {
+		notAsked = append(notAsked, id)
+	}
+	sort.Strings(notAsked)
+	for _, id := range notAsked {
+		page.NotAsked = append(page.NotAsked, browseReadPageNotAsked{Rule: id, Reason: read.NotAsked[id]})
+	}
+	// The decision tables this read did not apply are ordered by operator, the
+	// same order the text form prints, so both renderings of one read agree.
+	if len(read.DecisionNotApplied) > 0 {
+		page.NotApplied = append(page.NotApplied, read.DecisionNotApplied...)
+		sort.Slice(page.NotApplied, func(i, j int) bool {
+			return page.NotApplied[i].Operator < page.NotApplied[j].Operator
+		})
+	}
 	return page
+}
+
+// destinationReadValues renders one row's values, in the column order the page
+// declared. A field the read did not fetch is written as such, and a field that
+// holds no value is written as NULL: neither is the empty string, and a page
+// that shows an empty cell for both would let a reader believe a value it never
+// saw.
+func destinationReadValues(row destinationRow, columns []string) []browseReadPageCell {
+	values := make([]browseReadPageCell, 0, len(columns))
+	for _, column := range columns {
+		field, held := row.Fields[column]
+		if !held {
+			values = append(values, browseReadPageCell{Text: "not fetched"})
+			continue
+		}
+		if field.State == "null" || field.Value == nil {
+			values = append(values, browseReadPageCell{Text: "NULL", Null: true})
+			continue
+		}
+		text := ""
+		switch value := field.Value.(type) {
+		case string:
+			text = value
+		case []byte:
+			text = string(value)
+		default:
+			text = fmt.Sprint(value)
+		}
+		values = append(values, browseReadPageCell{Text: text})
+	}
+	return values
 }
 
 // destinationReadAnswers orders the union of the answered and the undecided

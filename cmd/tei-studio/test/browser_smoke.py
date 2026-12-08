@@ -392,6 +392,131 @@ def smoke_workbench(browser, base_url):
     page.close()
 
 
+
+
+def smoke_operation_panels(browser, base_url):
+    """Drive the three derived-operation panels through a real browser DOM.
+
+    The panels are the Studio's read of the derived operation surface, one
+    operation's form, and the composed application screen. Each is exercised by
+    clicking the real button and reading the rendered DOM, so the assertion is on
+    what a reader sees rather than on the JSON the Host returned.
+
+    The expected values are written from the reference workspace's declarations:
+    order_entry derives 8 standard operations over sales.order and
+    sales.order_line; create sales.order asks for 7 attributes with order_id as
+    the business key; the screen composition places 2 maintenance screens and
+    offers a list-to-record transition for each.
+
+    The reference workspace declares no capability with a write effect, so the
+    surface reports no execution binding for any write. This smoke asserts the
+    panel renders the operations without inventing an executor; it does not
+    assert a write can run, because it cannot.
+    """
+    calls = []
+    page = browser.new_page()
+
+    def capture_request(request):
+        call = runtime_call(request)
+        if call is not None:
+            calls.append(call)
+
+    page.on("request", capture_request)
+    page.goto(base_url, wait_until="load", timeout=10_000)
+    page.wait_for_function(
+        "document.querySelector('#workspace option')?.value === 'workspace-1'",
+        timeout=10_000,
+    )
+
+    # Fill the real inputs so the panels' own listeners run and enable the buttons.
+    page.locator("#application-id").fill("order_entry")
+    page.locator("#operation-id").fill("order_entry.create.sales.order")
+    page.wait_for_function(
+        "!document.querySelector('#view-operation-surface').disabled"
+        " && !document.querySelector('#view-operation-form').disabled"
+        " && !document.querySelector('#view-application-screen').disabled",
+        timeout=10_000,
+    )
+
+    # -1- Operation surface: one table per target Data, with the derived operation IDs.
+    page.locator("#view-operation-surface").click()
+    page.wait_for_function(
+        "() => document.querySelector('#operations-state').textContent.includes('導出結果')",
+        timeout=10_000,
+    )
+    assert ("main.StudioBridge.ViewOperationSurface", ["workspace-1", "order_entry"]) in calls, calls
+    surface_cells = page.locator("#operations-output td").evaluate_all(
+        "(cells) => cells.map((cell) => cell.textContent)"
+    )
+    for want in [
+        "order_entry.list.sales.order",
+        "order_entry.read.sales.order",
+        "order_entry.create.sales.order",
+        "order_entry.update.sales.order",
+        "order_entry.list.sales.order_line",
+        "order_entry.read.sales.order_line",
+        "order_entry.create.sales.order_line",
+        "order_entry.update.sales.order_line",
+    ]:
+        assert want in surface_cells, (want, surface_cells)
+
+    # -2- One operation's form: the declared attribute names and the business key.
+    page.locator("#view-operation-form").click()
+    page.wait_for_function(
+        "() => document.querySelector('#operations-state').textContent.includes('入力項目')",
+        timeout=10_000,
+    )
+    assert ("main.StudioBridge.ViewOperationForm", [
+        "workspace-1", "order_entry", "order_entry.create.sales.order"]) in calls, calls
+    form_cells = page.locator("#operations-output td").evaluate_all(
+        "(cells) => cells.map((cell) => cell.textContent)"
+    )
+    for want in ["customer_id", "external_id", "order_id", "ordered_at", "ordered_on", "status", "total"]:
+        assert want in form_cells, (want, form_cells)
+    # The business key is marked in the DOM (data-business-key), not only in JSON.
+    key_cells = page.locator("#operations-output tr[data-business-key='true'] td").evaluate_all(
+        "(cells) => cells.map((cell) => cell.textContent)"
+    )
+    assert "order_id" in key_cells, key_cells
+
+    # The reference workspace binds no write, so this form must offer no run
+    # control: an executor-less operation would only produce a button the Host
+    # refuses, which reads to a reader as a broken panel rather than as the
+    # state it is.
+    assert page.locator("#operations-output button[data-execute-operation]").count() == 0, (
+        "an unbound write must not offer a run control"
+    )
+
+    # -3- Composed application screen: the per-Data headings and the transitions.
+    page.locator("#view-application-screen").click()
+    page.wait_for_function(
+        "() => document.querySelector('#operations-state').textContent.includes('導出結果')"
+        " && document.querySelector('#operations-output').querySelectorAll('h3').length >= 2",
+        timeout=10_000,
+    )
+    assert ("main.StudioBridge.ViewApplicationScreen", ["workspace-1", "order_entry"]) in calls, calls
+    headings = page.locator("#operations-output h3").evaluate_all(
+        "(nodes) => nodes.map((node) => node.textContent)"
+    )
+    # The renderer writes "<title> (<target> / <kind>)" for each placed screen.
+    screen_headings = [text for text in headings if " / " in text and "maintenance" in text]
+    assert len(screen_headings) == 2, (screen_headings, headings)
+    assert any("Order (sales.order / maintenance)" == text for text in screen_headings), screen_headings
+    assert any("OrderLine (sales.order_line / maintenance)" == text for text in screen_headings), screen_headings
+    # Transitions render as label + from -> to paragraphs under a named heading.
+    body = page.locator("#operations-output").inner_text()
+    assert "画面遷移（定義）" in body, body
+    assert "order_entry.list.sales.order → order_entry.read.sales.order" in body, body
+    assert "order_entry.list.sales.order_line → order_entry.read.sales.order_line" in body, body
+
+    print(
+        "Operation panels: surface=8 derived operations; "
+        f"form=7 fields with order_id as key; screen=2 maintenance screens "
+        f"({screen_headings[0]!r}, {screen_headings[1]!r}) with list-to-record transitions"
+    )
+    page.close()
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: browser_smoke.py http://127.0.0.1:PORT/")
@@ -406,6 +531,7 @@ def main() -> None:
         try:
             smoke_bootstrap(browser, base_url)
             smoke_workbench(browser, base_url)
+            smoke_operation_panels(browser, base_url)
         finally:
             browser.close()
 

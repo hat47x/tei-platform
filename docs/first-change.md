@@ -6,7 +6,31 @@
 
 ## 用意するもの
 
-Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けで、WindowsではWSLなどの環境で実行する。PowerShell上での実行は未確認である。リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
+Go、PostgreSQL（`psql`を含む）、Git、およびGitの履歴を参照できるこのリポジトリの作業コピー。手順5は`git rev-parse HEAD`を使うため、ZIPを展開しただけのファイル一式では実行できない。**`go`・`psql`・`git`・`awk`は、手順0〜5を実行するシェルから呼び出せることを先に確かめる。**WSLを使う場合、Windows側にインストールしたGoやpsqlはWSL内からは見えないため、WSL内にもGoを入れるか、WSLではなくWindowsのシェルで実行する。以下のコマンドは`awk`を使うPOSIXシェル向けである。**WindowsのPowerShellからも手順0〜5を実行できるが、`>`による書き出しだけは書き換える必要がある**（私はWindowsの実PostgreSQL 17で手順0〜5を通して確かめた）。
+
+**PowerShellの`>`はUTF-16LEで書く。** そのため手順0の
+
+```powershell
+./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql > schema.sql
+```
+
+は、`psql`が読む時点で
+
+```text
+psql:schema.sql:1: ERROR:  invalid byte sequence for encoding "UTF8": 0xff
+```
+
+で止まる。**BOMが付いたUTF-16のファイルをPostgreSQLが拒否する**ためで、CLIやSQLの内容の問題ではない。**手順0だけ次の形に置き換える:**
+
+```powershell
+$schema = Join-Path $env:TEMP 'schema.sql'
+$sql = ./tei desired-schema -workspace reference/workspace -database sales_core -provider postgres -format sql
+[System.IO.File]::WriteAllText($schema, ($sql -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+psql $env:TEI_VIEW_PG_DSN -v ON_ERROR_STOP=1 -1 -f $schema -f testdata/destination-order-change/seed-orders.sql -f testdata/destination-order-change/seed.sql
+Remove-Item $schema
+```
+
+**`Join-Path $env:TEMP`の一時ファイルは、POSIX側の`mktemp`と同じ役割**である（終了時に消す）。**手順1〜4の`tei`の呼び出しはそのまま動く**（`export`を`$env:NAME = '...'`に置き換え、`$TEI_FIRST_WORKSPACE`を`$env:TEI_FIRST_WORKSPACE`にする）。**手順5の`go run`も同じ形で起動でき、私はHTTP 200と画面の描画まで確かめた。**リポジトリのルートディレクトリで、手順0〜5を同じシェルから順に実行する。試してよい空のデータベースを一つ作り、接続先を環境変数へ入れる。接続先は作業領域へ書かない。
 
 ```bash
 go build -o tei ./cmd/tei
@@ -183,17 +207,13 @@ CLIと同じ定義・接続先を使うが、各HTTP要求は別の読取であ�
 export TEI_WEB_READ_PG_DSN="$TEI_VIEW_PG_DSN"
 go run ./tools/reference-first-web-target \
   -serve-read-from-db \
-  -diagnostic-unaccepted-source \
   -workspace "$TEI_FIRST_WORKSPACE" -application order_entry \
   -baseline-id B -baseline-revision "$(git rev-parse HEAD)" \
   -target-revision "$(git rev-parse HEAD)" \
   -listen 127.0.0.1:8080
 ```
 
-`-diagnostic-unaccepted-source` は必須である。出荷する CLI は Host の Source Reader を
-注入しないため、このフラグが無いと `SOURCE_ACCEPTANCE_READER_REQUIRED` で**起動しない**
-（作業領域を未受理として読む診断経路を使う）。CI の
-`TestShippedWebPageShowsRealPostgresRowAnswers` も同じフラグで起動している。
+作業領域に検証エラーがあると、起動は診断を表示して `WORKSPACE_INVALID` で止まる。
 
 ブラウザで `http://127.0.0.1:8080/custom-submit` を開く。`Login ID` には `legacy-order-editor`、`Credential` には参照用の合成値 `editor-secret`、`Browse from` には `2026-09-01T00:00:00Z`、`Selected row` には `0` を入力して送信する。**明細の行ごとの答え**が出る。これらはローカルの参照実装を検査するための合成ログイン情報であり、本番用の認証情報ではない。
 
@@ -207,9 +227,74 @@ go run ./tools/reference-first-web-target \
 `-serve-read-from-db` を付けたのに `TEI_WEB_READ_PG_DSN` が無い場合は、
 起動が `WEB_READ_DATABASE_UNCONFIGURED` で止まる（合成の行へ黙って落ちない）。
 
-CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業務主キーごとの独立した期待値へ照合する（[#5492](https://github.com/hat47x/tei-platform/pull/5492)・[#5588](https://github.com/hat47x/tei-platform/pull/5588)）。第一Webも実際の読取トランザクションで全件性を確認できる場合だけ一意性を成立とし、RLSで確認できないときは保留する（[#5571](https://github.com/hat47x/tei-platform/pull/5571)・[#5583](https://github.com/hat47x/tei-platform/pull/5583)）。出荷用Web入口を実ビルド・別OSプロセスで使う検査は[#5602](https://github.com/hat47x/tei-platform/pull/5602)、手順5の`go run`で同じ実DBとChromeを使う検査は[#5633](https://github.com/hat47x/tei-platform/pull/5633)で追加した。加えて、実PostgreSQLを使う公開手順のE2Eでは、製品の`GET /custom-submit`を実Chromeで開き、四つの入力欄に値を入れ、表示されたSubmitボタンを押して受注1001／1002を照合する（[#5642](https://github.com/hat47x/tei-platform/pull/5642)）。出荷相当のWebバイナリと公開した`go run`の両方で確かめ、判定は独立した期待値に照合する。これはブラウザーの**自動操作**であり、初回利用者自身が手順0〜5を完走したことではない。試験時のSource読込は診断用であり、正式なSource受理や本番認可を保証しない。
+CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業務主キーごとの独立した期待値へ照合する（[#5492](https://github.com/hat47x/tei-platform/pull/5492)・[#5588](https://github.com/hat47x/tei-platform/pull/5588)）。第一Webも実際の読取トランザクションで全件性を確認できる場合だけ一意性を成立とし、RLSで確認できないときは保留する（[#5571](https://github.com/hat47x/tei-platform/pull/5571)・[#5583](https://github.com/hat47x/tei-platform/pull/5583)）。出荷用Web入口を実ビルド・別OSプロセスで使う検査は[#5602](https://github.com/hat47x/tei-platform/pull/5602)、手順5の`go run`で同じ実DBとChromeを使う検査は[#5633](https://github.com/hat47x/tei-platform/pull/5633)で追加した。加えて、実PostgreSQLを使う公開手順のE2Eでは、製品の`GET /custom-submit`を実Chromeで開き、四つの入力欄に値を入れ、表示されたSubmitボタンを押して受注1001／1002を照合する（[#5642](https://github.com/hat47x/tei-platform/pull/5642)）。出荷相当のWebバイナリと公開した`go run`の両方で確かめ、判定は独立した期待値に照合する。これはブラウザーの**自動操作**であり、初回利用者自身が手順0〜5を完走したことではない。試験で使う認可は参照用の合成ファイルであり、本番認可ではない。
 
 さらに[#5715](https://github.com/hat47x/tei-platform/pull/5715)・[#5719](https://github.com/hat47x/tei-platform/pull/5719)では、この試行の終了時に実PostgreSQLの受注3件（受注ID・顧客ID・受注日時・状態・金額）と明細5行（明細ID・受注ID・明細番号・品目・数量・単価）を、あらかじめ定めたSeedの値と独立SQLで照合した。**確認できたのは、検査対象の2表が終了時点でSeedと一致することだけ**である。途中の変更と復元、DB全体への副作用、実際の受注確定やCommit・Receiptを確かめたものではない。
+
+
+## 6. CLIのコマンドだけで移行を適用する
+
+手順0では`desired-schema -format sql`の出力を`psql`へ流している。これは
+**空の観測から作る初回作成**の道であり、既にある表との差分を埋める道では
+ない。既存のデータベースを相手にするときは、計画と適用を`tei`の中で
+行う。
+
+計画は、そのとき観測したスキーマとの差分から作る。`-actual`には
+`db-introspect`が書いた観測を渡す。
+
+```bash
+./tei db-introspect -provider postgres -dsn "$TEI_VIEW_PG_DSN" \
+  -out observed.json
+./tei plan-migration -workspace "$TEI_FIRST_WORKSPACE" \
+  -database sales_core -provider postgres \
+  -actual observed.json -version 1 -plan-out plan.json
+```
+
+`-plan-out`は必須ではないが、**付けることを勧める**。付けないと計画は
+標準出力にしか出ず、シェルのリダイレクトが選んだ符号化で書かれる。Windows
+のPowerShellの`>`はUTF-16LEで書くため、次の`migration-apply`が
+`INPUT_LOAD_FAILED`で計画を読めない。`-plan-out`は生成側が渡すバイトを
+決める。
+
+適用は、計画が名指すデータベースを`-confirm`で言い直してから実行する。
+`-apply`を省くと、**何を実行するかを報告するだけで、接続もしない**。
+
+```bash
+./tei migration-apply -plan plan.json -confirm sales_core
+./tei migration-apply -plan plan.json -confirm sales_core \
+  -apply -dsn "$TEI_VIEW_PG_DSN"
+```
+
+適用の直前に、`migration-apply`は**同じ接続でスキーマを観測し直し、
+観測を踏まえた描画が計画の文と一致することを要求する**。計画を立てた後に
+誰かが表を変えていれば、**一文も実行せずに**`MIGRATION_PRECONDITION_FAILED`
+で止まる。この検査は緩められない。
+
+`DROP`・`TRUNCATE`・`DELETE`を含む計画は、`-allow-destructive`を明示する
+まで拒否される（`MIGRATION_SCOPE_REFUSED`、何も実行しない）。計画だけでは
+現在の行がその操作を生き残るか分からないためである。
+
+失敗の語彙は、データベースが変わったかどうかで分かれる。
+
+| コード | 意味 | 変わったか |
+| --- | --- | --- |
+| `INVALID_ARGUMENT` | 引数の不足・未知 | いいえ |
+| `INPUT_LOAD_FAILED` | 計画を読めない | いいえ |
+| `INVALID_PLUGIN_LOCK` | 計画が database・ID・provider・realizationを名指していない | いいえ |
+| `MIGRATION_SCOPE_REFUSED` | `-confirm`の不一致・非PostgreSQL・破壊的計画に同意が無い | いいえ |
+| `MIGRATION_PRECONDITION_FAILED` | 適用直前の再観測が計画と一致しない | **いいえ** |
+| `MIGRATION_APPLY_FAILED` | 文の実行が途中で失敗した | **一部の可能性あり** |
+
+**移行の正本は`plan-migration`のDefinitionだけである。**
+`desired-schema`のSQLは初回作成の投影であり、適用の経路ではない。Sourceに
+宣言した移行の意図は`migration-fingerprint`と`database-reconcile`が読む。
+三つの経路が同じ差分区間を別々に計算している事実は残っており、一本化は
+未着手である（[CLI_FIRST_INTERFACE_DESIGN §13](../plan/design/CLI_FIRST_INTERFACE_DESIGN.md)）。
+
+実測（2026-12-07、使い捨てPostgreSQL 17）: 空の観測から作った計画の19文を
+`migration-apply -apply`で実行し、`information_schema`を直接読んで
+`orders`・`order_lines`の2表14列が宣言どおりの型で作られたことを確認した。
+
 
 ## 初回利用者による完走の受入
 
@@ -221,5 +306,6 @@ CIでは、規則変更前後の行別Rule回答を実PostgreSQLとChromeで業�
 
 - 異なる属性集合を持つ**さらに別の**業務モデル。**列構成・主キー・Query入力が異なるモデルは通った**（`testdata/destination-order-change/alternate-model/`・`cmd/tei/destination_order_alternate_pg_case_test.go`・#5362）。
 - 行を落とすQueryや宣言のない束縛から、一意性の「成立」を証明すること。取得範囲が確認できない場合は、理由を残して`undecided`にする。
+
 
 

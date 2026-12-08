@@ -10,31 +10,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"tei/internal/sourceacceptance"
-	"tei/internal/sourceindex"
-	"tei/internal/workspace"
 )
 
 // The real combined Web listener and its Command runner must stop when the
-// embedding Host lifetime ends. Reader/Decision in this test are synthetic;
-// successful HTTP startup is not a real Human Acceptance or Host grant.
+// embedding Host lifetime ends.
 func TestCombinedWebHostLifetimeStopsListener(t *testing.T) {
 	root := referenceWorkspacePath(t)
-	loaded, err := workspace.Load(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	index, err := workspace.BuildSourceIndexFromLoad(root, loaded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	accepted := sourceacceptance.Record{
-		ApplicationID: "order_entry", DecisionRef: "test-only-host-runtime",
-		AuthorityRevision: "test-only-host-lifetime",
-		ModelRevision:     sourceindex.ModelRevision(index), Artifacts: index.Artifacts,
-	}
-	reader := &requestSourceReader{record: accepted}
 	reservation, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +29,7 @@ func TestCombinedWebHostLifetimeStopsListener(t *testing.T) {
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
 	go func() {
-		done <- runCombinedWebTarget(ctx, reader, []string{
+		done <- runCombinedWebTarget(ctx, []string{
 			"-workspace", root, "-application", "order_entry",
 			"-baseline-id", "B", "-baseline-revision", testBaselineRevision,
 			"-target-revision", testTargetRevision, "-listen", addr,
@@ -76,7 +57,7 @@ func TestCombinedWebHostLifetimeStopsListener(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	if !opened {
-		t.Fatal("Host-bound Web did not begin serving an accepted test Source")
+		t.Fatal("Host-bound Web did not begin serving the reference workspace")
 	}
 
 	cancel()

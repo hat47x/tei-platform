@@ -1,0 +1,254 @@
+// Package buildclosure records the dependency closure of one generated target
+// application (#1121, #5774).
+//
+// A generated application is not only its own files. It is also the toolchain
+// that built it, the module file that gave it a module path, and whatever the
+// build actually consulted. This package names those and fixes the identity of
+// each one, so a later reader can tell whether a binary was built from the
+// closure it claims.
+//
+// It is deliberately narrow: it describes a Go target built from a set of
+// generated source files with no third-party module requirements. A closure
+// with a dependency this package cannot account for is refused rather than
+// reported as complete, because an incomplete closure that reads as complete is
+// worse than no record.
+package buildclosure
+
+import (
+	"bytes"
+	"debug/buildinfo"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"tei/internal/codegen/record"
+)
+
+// Schema is the schema identifier of Closure.
+const Schema = "tei.codegen.build-closure/draft.1"
+
+// Closure is the dependency closure of one generated Go target.
+type Closure struct {
+	Schema string `json:"schema"`
+	// Target names the language and package, as the input record does.
+	Target record.TargetPin `json:"target"`
+	// Toolchain is the Go toolchain that built the target. Version is the
+	// version the driver reports; DriverDigest is the digest of the driver
+	// executable itself. Neither states anything about the standard library's
+	// contents beyond the version.
+	Toolchain Toolchain `json:"toolchain"`
+	// Module is the module file the build used. A generated application is
+	// built in a module the receiving project supplies, so its digest is part
+	// of the closure and not an assumption.
+	Module Module `json:"module"`
+	// Sources are the generated files supplied by the caller whose bytes
+	// matched the build directory at observation time, sorted by path.
+	// This does not enumerate the files the toolchain opened.
+	Sources []Source `json:"sources"`
+	// Requirements are the module requirements the build declared. An empty
+	// list means the module required nothing, which is what a standard-library
+	// only build must show. It is not the same as "not checked".
+	Requirements []Requirement `json:"requirements"`
+	// Binary is the digest of the executable the closure produced, when the
+	// caller built one.
+	Binary string `json:"binary,omitempty"`
+	// StandardLibrary is what this record does not fix: the contents of the
+	// standard library beyond its version, the compiler's internal tools, and
+	// the environment. The field is written rather than left implicit so a
+	// reader does not mistake the closure for a hermetic build.
+	StandardLibrary string `json:"standardLibraryNotFixed"`
+}
+
+// Toolchain names the Go toolchain.
+type Toolchain struct {
+	// Version is what the driver reports, such as "go1.27.0".
+	Version string `json:"version"`
+	// DriverDigest is the digest of the driver executable.
+	DriverDigest string `json:"driverDigest"`
+	// GOOS and GOARCH are the target platform.
+	GOOS   string `json:"goos"`
+	GOARCH string `json:"goarch"`
+}
+
+// Module is the module file of the build.
+type Module struct {
+	// Path is the module path, the module file's content and the build's
+	// identity.
+	Path string `json:"path"`
+	// Digest covers the exact module file bytes.
+	Digest string `json:"digest"`
+	// GoVersion is the `go` directive the module declares.
+	GoVersion string `json:"goVersion"`
+}
+
+// Source is one file the build read.
+type Source struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+// Requirement is one module requirement the build declared.
+type Requirement struct {
+	Path    string `json:"path"`
+	Version string `json:"version"`
+}
+
+// StandardLibraryNotFixed is the text Closure.StandardLibrary carries.
+const StandardLibraryNotFixed = "the Go standard library beyond its reported version, the compiler's internal tools and the build environment are not fixed by this record"
+
+// Options are the facts a caller observes and hands in.
+type Options struct {
+	// Dir is the directory the build ran in. It must hold the module file and
+	// the sources.
+	Dir string
+	// Target is the language and package the sources declare.
+	Target record.TargetPin
+	// Sources are the expected generated files, relative to Dir, with the
+	// exact contents the caller provided to the build.
+	Sources []record.FileContent
+	// Toolchain is the toolchain the caller pinned before building.
+	Toolchain Toolchain
+	// Binary is the path of the built executable, when one was built. It is
+	// read for its build info and its digest.
+	Binary string
+}
+
+// Observe builds the closure of one target from the files on disk and checks
+// that the toolchain and module agree with what the caller declared.
+//
+// It refuses when:
+//
+//   - the module declares a requirement, because this package does not verify
+//     a module graph's contents and a closure it cannot account for must not
+//     read as complete;
+//   - a named source is missing or its current bytes differ from what the
+//     caller provided to the build;
+//   - the binary's build info names a different toolchain, platform or module
+//     than the closure records.
+func Observe(opts Options) (Closure, error) {
+	if strings.TrimSpace(opts.Dir) == "" {
+		return Closure{}, fmt.Errorf("build closure needs the directory the build ran in")
+	}
+	moduleRaw, err := os.ReadFile(filepath.Join(opts.Dir, "go.mod"))
+	if err != nil {
+		return Closure{}, fmt.Errorf("read the module file: %w", err)
+	}
+	modulePath, goVersion, requirements, err := parseModule(moduleRaw, opts.Target.Package)
+	if err != nil {
+		return Closure{}, err
+	}
+	if len(requirements) != 0 {
+		return Closure{}, fmt.Errorf("build closure refuses a module that requires %d module(s) (%s): this record does not verify a module graph",
+			len(requirements), requirementNames(requirements))
+	}
+	sources := append([]Source(nil), nil...)
+	for _, file := range opts.Sources {
+		content, err := os.ReadFile(filepath.Join(opts.Dir, filepath.FromSlash(file.Path)))
+		if err != nil {
+			return Closure{}, fmt.Errorf("read source %s: %w", file.Path, err)
+		}
+		if !bytes.Equal(content, file.Content) {
+			return Closure{}, fmt.Errorf("source %s differs from the bytes supplied to the build", file.Path)
+		}
+		sources = append(sources, Source{Path: file.Path, SHA256: record.DigestHex(content)})
+	}
+	sort.Slice(sources, func(i, j int) bool { return sources[i].Path < sources[j].Path })
+	if len(sources) == 0 {
+		return Closure{}, fmt.Errorf("build closure has no source to name")
+	}
+	closure := Closure{
+		Schema:          Schema,
+		Target:          opts.Target,
+		Toolchain:       opts.Toolchain,
+		Module:          Module{Path: modulePath, Digest: record.Fingerprint(moduleRaw), GoVersion: goVersion},
+		Sources:         sources,
+		Requirements:    []Requirement{},
+		StandardLibrary: StandardLibraryNotFixed,
+	}
+	if err := closure.Validate(); err != nil {
+		return Closure{}, err
+	}
+	if opts.Binary != "" {
+		if err := observeBinary(&closure, opts.Binary); err != nil {
+			return Closure{}, err
+		}
+	}
+	return closure, nil
+}
+
+// observeBinary reads the built executable and checks it against the closure.
+func observeBinary(closure *Closure, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read the built binary: %w", err)
+	}
+	info, err := buildinfo.Read(bytesReader(raw))
+	if err != nil {
+		return fmt.Errorf("read the built binary's build info: %w", err)
+	}
+	settings := make(map[string]string, len(info.Settings))
+	for _, setting := range info.Settings {
+		settings[setting.Key] = setting.Value
+	}
+	switch {
+	case info.Path != closure.Module.Path:
+		return fmt.Errorf("the binary was built as module %q, the closure records %q", info.Path, closure.Module.Path)
+	case info.GoVersion != closure.Toolchain.Version:
+		return fmt.Errorf("the binary was built by %q, the closure pins %q", info.GoVersion, closure.Toolchain.Version)
+	case settings["GOOS"] != closure.Toolchain.GOOS:
+		return fmt.Errorf("the binary targets %q, the closure records %q", settings["GOOS"], closure.Toolchain.GOOS)
+	case settings["GOARCH"] != closure.Toolchain.GOARCH:
+		return fmt.Errorf("the binary targets %q, the closure records %q", settings["GOARCH"], closure.Toolchain.GOARCH)
+	}
+	closure.Binary = record.Fingerprint(raw)
+	return nil
+}
+
+// Validate reports the first way c breaks the closure schema, or nil.
+func (c Closure) Validate() error {
+	switch {
+	case c.Schema != Schema:
+		return fmt.Errorf("closure schema %q, want %q", c.Schema, Schema)
+	case c.Target.Language == "":
+		return fmt.Errorf("closure has no target language")
+	case c.Target.Package == "":
+		return fmt.Errorf("closure has no target package")
+	case c.Toolchain.Version == "":
+		return fmt.Errorf("closure has no toolchain version")
+	case c.Toolchain.DriverDigest == "":
+		return fmt.Errorf("closure has no toolchain driver digest")
+	case c.Toolchain.GOOS == "" || c.Toolchain.GOARCH == "":
+		return fmt.Errorf("closure has no target platform")
+	case c.Module.Path == "":
+		return fmt.Errorf("closure has no module path")
+	case c.Module.Digest == "":
+		return fmt.Errorf("closure has no module digest")
+	case len(c.Sources) == 0:
+		return fmt.Errorf("closure has no source")
+	case c.Requirements == nil:
+		return fmt.Errorf("closure has no requirements list; a standard-library only build lists none")
+	case c.StandardLibrary == "":
+		return fmt.Errorf("closure does not state what it leaves unfixed")
+	case c.Binary != "" && c.Binary[0] != 's':
+		return fmt.Errorf("closure binary %q is not a fingerprint", c.Binary)
+	}
+	for i, source := range c.Sources {
+		switch {
+		case source.Path == "":
+			return fmt.Errorf("closure source %d has no path", i)
+		case i > 0 && c.Sources[i-1].Path >= source.Path:
+			return fmt.Errorf("closure sources are not sorted by path with no repeats: %s after %s", source.Path, c.Sources[i-1].Path)
+		}
+	}
+	return nil
+}
+
+// Bytes returns the closure as JSON, after Validate accepts it.
+func (c Closure) Bytes() ([]byte, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return jsonMarshal(c)
+}

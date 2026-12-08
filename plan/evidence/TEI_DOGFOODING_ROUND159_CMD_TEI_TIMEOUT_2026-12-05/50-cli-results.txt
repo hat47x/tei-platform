@@ -1,0 +1,35 @@
+main 9da7d24d3, CI run 47401204061
+
+PR #7089's repository-health failed. What the log says:
+
+  19:25:58  ==> go test -count=1 -timeout 60m ./...
+  19:40:38  FAIL	tei/cmd/tei	862.041s
+  19:46:55  PASS  gofmt / go build / go vet / nested modules / validate / claim / ADR
+
+So six stages passed; only the go test stage failed, and within it only cmd/tei.
+
+Reproduced on clean main:
+  go test ./cmd/tei -count=1 -timeout 890s
+  exit=1  elapsed=896s
+  panic: test timed out after 14m50s
+
+The test named in the timeout ("running tests: TestViewKeepsInputWithCommand (0s)")
+is not the cause:
+  clean main, alone:        ok (3.246s)
+  my branch, alone:         ok (3.234s)
+
+Cause, measured:
+  97 call sites build the CLI (grep -c 'buildCLI')
+  6 helper functions, each doing:
+    binary := filepath.Join(t.TempDir(), "tei")
+    exec.Command("go", "build", "-o", binary, ".")
+  t.TempDir() is per-test, so no binary is shared.
+  one build here: 2s; three in a row: 4s, 4s, 3s  -> 97 * 3-4s = 300-400s
+  plus four self-build tests: 68.68 + 47.75 + 46.56 + 38.53 = ~200s
+  total ~862s, matching the observation.
+
+Also: the four failures also present in that log (TestShippedFixturesHaveStableFingerprints
+and three TestDesignCorpus tests) all pass on main 9da7d24d3 now. Syncing #7089 to main
+made it green. A failure log describes that run, not the current tree.
+
+Filed: https://github.com/hat47x/tei-platform/issues/7111

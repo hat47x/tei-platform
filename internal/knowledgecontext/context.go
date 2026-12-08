@@ -9,6 +9,7 @@ import (
 	"tei/internal/ir"
 	"tei/internal/sourceindex"
 	"tei/internal/subject"
+	"tei/internal/validation"
 )
 
 type Edge struct {
@@ -29,6 +30,20 @@ type Context struct {
 	Incoming           []Edge                              `json:"incoming,omitempty"`
 	Unresolved         []string                            `json:"unresolved,omitempty"`
 	AuthorityLimits    []string                            `json:"authorityLimits"`
+	// Validation carries the model's own validation result. Without it the
+	// review plan could not tell a healthy subject from a subject whose
+	// surrounding model no longer validates, and a pin over the plan agreed
+	// with a broken model (#6713).
+	Validation *ValidationSummary `json:"validation,omitempty"`
+}
+
+// ValidationSummary is the part of the model's validation that the knowledge
+// projections need to refuse confidently: whether any error exists, and which
+// codes they were. Warnings are not carried, because a warning does not make a
+// subject unusable and the count would move for unrelated reasons.
+type ValidationSummary struct {
+	ErrorCount int      `json:"errorCount"`
+	Codes      []string `json:"codes,omitempty"`
 }
 
 func Build(w ir.World, sources sourceindex.Index, target subject.Subject) Context {
@@ -44,6 +59,12 @@ func Build(w ir.World, sources sourceindex.Index, target subject.Subject) Contex
 			// Their count is not a count of named business outcomes.
 			"dependency-occurrences-are-retained-without-outcome-names",
 		},
+	}
+
+	// Record the model's validation result before deriving anything from it, so
+	// a broken model makes the context say so rather than look empty (#6713).
+	if errors := validationErrors(w); errors.ErrorCount > 0 {
+		ctx.Validation = &errors
 	}
 
 	ctx.References = append(ctx.References, sources.ReferencesFor(target)...)
@@ -218,4 +239,20 @@ func sortEdges(values []Edge) {
 		}
 		return a.Alias < b.Alias
 	})
+}
+
+// validationErrors reduces the model's diagnostics to the part the projections
+// act on. It reads the same validation the CLI's `validate` command reads, so the
+// two cannot disagree about whether the model is broken.
+func validationErrors(w ir.World) ValidationSummary {
+	diagnostics := validation.Validate(w)
+	codes := make([]string, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Severity != validation.Error {
+			continue
+		}
+		codes = append(codes, diagnostic.Code)
+	}
+	sort.Strings(codes)
+	return ValidationSummary{ErrorCount: len(codes), Codes: codes}
 }

@@ -13,6 +13,9 @@ import {
   OPERATION_KINDS,
   WRITE_KINDS,
   describeField,
+  planDerivedRun,
+  isPlausibleOutcomeWord,
+  planApplicationScreen,
   planOperationForm,
   planOperationSurface,
 } from "../assets/operation-form.mjs";
@@ -99,7 +102,11 @@ test("control and role vocabularies are the ones the Go derivation emits", () =>
   assert.deepEqual([...FIELD_ROLES], ["detail-set", "detail-digest"]);
   assert.deepEqual([...AUTONOMY_CLASSES], ["unattended", "attended"]);
   assert.ok(OPERATION_KINDS.includes("save_collection"));
-  for (const kind of ["create", "update", "delete", "save_collection"]) {
+  // "delete" is not a derived kind: a lifecycle-declaring Data gets a `retire`
+  // GAP, not a delete operation. Asserting its absence keeps this list honest
+  // against the Go derivation, which the Go side checks from both files.
+  assert.ok(!OPERATION_KINDS.includes("delete"), OPERATION_KINDS);
+  for (const kind of ["create", "update", "save_collection"]) {
     assert.ok(WRITE_KINDS.includes(kind), kind);
   }
   for (const kind of ["list", "read"]) {
@@ -154,17 +161,17 @@ test("surface plan refuses a write reported as unattended", () => {
 test("surface plan refuses a write with no declared effect", () => {
   const plan = planOperationSurface(surface({
     operations: [{
-      id: "order_entry.delete.sales.order",
-      kind: "delete",
+      id: "order_entry.create.sales.order",
+      kind: "create",
       target: "sales.order",
       origin: "derived",
       autonomy: "attended",
-      basis: "sha256:delete",
+      basis: "sha256:create",
     }],
     summary: {operations: 1, derived: 1, declared: 0, unattended: 0, gaps: 0},
   }));
   assert.equal(plan.ok, false);
-  assert.ok(plan.problems.includes("WRITE_WITHOUT_EFFECT:order_entry.delete.sales.order"), plan.problems);
+  assert.ok(plan.problems.includes("WRITE_WITHOUT_EFFECT:order_entry.create.sales.order"), plan.problems);
 });
 
 test("surface plan reports an unknown kind, an unknown autonomy and a duplicate ID", () => {
@@ -209,6 +216,15 @@ test("surface plan refuses a projection that does not state it is not authority"
   const plan = planOperationSurface(surface({authorityLimits: ["something-else"]}));
   assert.equal(plan.ok, false);
   assert.ok(plan.problems.includes("MISSING_AUTHORITY_LIMIT"), plan.problems);
+});
+
+test("surface plan requires an explicitly read-only projection", () => {
+  assert.equal(planOperationSurface(surface()).ok, true);
+  for (const effect of ["write", "", undefined, null]) {
+    const plan = planOperationSurface(surface({effect}));
+    assert.equal(plan.ok, false);
+    assert.ok(plan.problems.includes("SURFACE_CLAIMS_EFFECT"), plan.problems);
+  }
 });
 
 test("surface plan answers an absent surface with a named problem", () => {
@@ -285,7 +301,7 @@ test("form plan carries a derived update scope as the editable attributes", () =
     updateScope: {derived: true, attributes: ["sales.order.status"]},
     fields: [
       {name: "order_id", label: "orderId", control: "text", required: true, readOnly: true, key: true},
-      {name: "status", label: "status", control: "text"},
+      {name: "status", attribute: "sales.order.status", label: "status", control: "text"},
     ],
   }));
   assert.equal(plan.ok, true, plan.problems);
@@ -380,4 +396,216 @@ test("surface accepts the Go collection kind and rejects unattended collection w
   assert.equal(planOperationSurface(fixture).ok, true);
   const rejected = planOperationSurface({...fixture, operations: [{...operation, autonomy: "unattended"}], summary: {...fixture.summary, unattended: 1}});
   assert.ok(rejected.problems.includes("UNATTENDED_WRITE:roster.save_collection.school.course"));
+});
+
+test("application screen preserves declared placement and rejects inconsistent contracts", () => {
+  const form = createForm();
+  const screen = {
+    effect: "read-only", application: "order_entry",
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: form.target, kind: "maintenance", title: "Order", operations: [{id: form.operation, kind: form.kind, form}]}],
+    unplaced: [{operation: "other", kind: "read", reason: "not derived"}],
+  };
+  const plan = planApplicationScreen(screen);
+  assert.equal(plan.ok, true, plan.problems);
+  assert.equal(plan.screens[0].operations[0].form.fields.length, 5);
+  assert.equal(plan.unplaced[0].reason, "not derived");
+  assert.equal(planApplicationScreen({...screen, screens: []}).ok, true);
+  assert.ok(planApplicationScreen({...screen, effect: "write"}).problems.includes("SCREEN_CLAIMS_EFFECT"));
+  assert.ok(planApplicationScreen({...screen, navigation: [{from: form.operation, to: "missing"}]}).problems.includes("UNPLACED_TRANSITION"));
+  const invalid = structuredClone(screen);
+  invalid.screens[0].operations[0].kind = "update";
+  assert.ok(planApplicationScreen(invalid).problems.includes("PLACEMENT_MISMATCH:" + form.operation));
+});
+
+test("application screen refuses a kind that disagrees with the operations it places", () => {
+  // The composition computes each screen's kind from the operations it places.
+  // A projection that labels a screen differently would tell a reader either
+  // "no write exists here" when one does, or the reverse. The plan restates the
+  // composition's rule and reports the disagreement instead of rendering it.
+  const create = createForm();
+  const list = createForm({kind: "list", operation: "app.list.sales.order", fields: []});
+  const base = {
+    effect: "read-only", application: "app",
+    authorityLimits: ["screen-is-composed-from-operation-forms-only", "screen-is-not-execution-authority", "placement-does-not-create-an-operation"],
+    screens: [{target: "sales.order", kind: "maintenance", title: "Order", operations: [
+      {id: list.operation, kind: "list", form: list},
+      {id: create.operation, kind: "create", form: create},
+    ]}],
+    navigation: [], unplaced: [],
+  };
+  // The correct label for a screen holding a create is maintenance.
+  assert.equal(planApplicationScreen(base).ok, true, planApplicationScreen(base).problems);
+  for (const [kind, expected] of [["read-only", "maintenance"], ["collection", "maintenance"], ["record", "maintenance"]]) {
+    const plan = planApplicationScreen({...base, screens: [{...base.screens[0], kind}]});
+    assert.ok(plan.problems.includes("SCREEN_KIND_MISMATCH:sales.order:" + kind + "!=" + expected), plan.problems);
+  }
+  // The rule in both directions: a read-only screen holding only a list must not
+  // be labelled maintenance, and a collection screen must carry the save.
+  const readOnly = {...base, screens: [{target: "sales.order", kind: "read-only", title: "Order", operations: [{id: list.operation, kind: "list", form: list}]}]};
+  assert.equal(planApplicationScreen(readOnly).ok, true);
+  assert.ok(planApplicationScreen({...readOnly, screens: [{...readOnly.screens[0], kind: "maintenance"}]}).problems
+    .includes("SCREEN_KIND_MISMATCH:sales.order:maintenance!=read-only"));
+  // A collection screen is decided by save_collection, not by update.
+  const save = createForm({kind: "save_collection", operation: "app.save_collection.sales.order", target: "sales.order"});
+  assert.ok(planApplicationScreen({...base, screens: [{target: "sales.order", kind: "maintenance", title: "Order", operations: [{id: save.operation, kind: "save_collection", form: save}]}]}).problems
+    .includes("SCREEN_KIND_MISMATCH:sales.order:maintenance!=collection"));
+});
+
+// Independent expectations for the derived-write run plan.
+//
+// The fixtures below are written from the contract vocabulary the reference
+// workspace declares (`created`/`duplicate` for create, `cancelled`/`conflict`
+// for update), not from the Host's answer, so a run plan that starts accepting
+// a word outside that vocabulary fails here instead of rendering it.
+//
+// The distinction this fixes: a completed write that answered "no" (duplicate,
+// conflict) is NOT a failure - the operation ran and the contract carried the
+// refusal. A Failure means the operation did not run, or ran with an unknown
+// effect. Flattening those would make a caller resend a write that already
+// happened.
+
+test("a completed write carries the declared outcome word", () => {
+  const plan = planDerivedRun({
+    ok: true,
+    value: {
+      operation: "ledger.create.sales.order",
+      binding: "sales.order.register",
+      outcome: "created",
+      payload: {table: "public.orders"},
+    },
+  });
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.problems, []);
+  assert.equal(plan.ran.completed, true);
+  assert.equal(plan.ran.binding, "sales.order.register");
+  assert.equal(plan.ran.outcome, "created");
+});
+
+test("a business refusal is a completed run, not a failure", () => {
+  for (const outcome of ["duplicate", "conflict"]) {
+    const plan = planDerivedRun({
+      ok: true,
+      value: {operation: "ledger.update.sales.order", binding: "sales.order.cancel", outcome},
+    });
+    assert.equal(plan.ok, true, outcome + " must be a completed run");
+    assert.equal(plan.ran.completed, true);
+    assert.equal(plan.ran.outcome, outcome);
+  }
+});
+
+test("the fixture's update word is accepted", () => {
+  // sales.order.cancel declares `cancelled`, which is NOT the adapter's default
+  // `updated`. A hard-coded vocabulary would reject the real contract here.
+  const plan = planDerivedRun({
+    ok: true,
+    value: {operation: "ledger.update.sales.order", binding: "sales.order.cancel", outcome: "cancelled"},
+  });
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.problems, []);
+});
+
+test("an outcome that is not a word is reported", () => {
+  // A shaped token passes (declared words are the contract's business); only a
+  // non-word is reported, because the Host and capabilityinvoke already checked
+  // the word against the declaration.
+  const plan = planDerivedRun({
+    ok: true,
+    value: {operation: "ledger.create.sales.order", binding: "sales.order.register", outcome: "not a word"},
+  });
+  assert.equal(plan.ok, false);
+  assert.deepEqual(plan.problems, ["UNKNOWN_RUN_OUTCOME:not a word"]);
+});
+
+test("a completed run without its identity is reported", () => {
+  const plan = planDerivedRun({ok: true, value: {outcome: "created"}});
+  assert.equal(plan.ok, false);
+  assert.deepEqual(plan.problems, ["RUN_WITHOUT_OPERATION", "RUN_WITHOUT_BINDING"]);
+});
+
+test("a failure keeps its unknown effect visible", () => {
+  const plan = planDerivedRun({
+    ok: false,
+    failure: {
+      code: "DERIVED_OPERATION_EXECUTION_FAILED",
+      message: "connection lost mid-statement",
+      kind: "technical_failure",
+      retryable: "lookup_first",
+      effectUnknown: true,
+    },
+  });
+  // ok:true means "the answer was understood", NOT "the write succeeded".
+  assert.equal(plan.ok, true);
+  assert.equal(plan.ran.completed, false);
+  assert.equal(plan.ran.code, "DERIVED_OPERATION_EXECUTION_FAILED");
+  assert.equal(plan.ran.effectUnknown, true);
+});
+
+test("an unbound write names why nothing ran", () => {
+  const plan = planDerivedRun({
+    ok: false,
+    failure: {code: "OPERATION_UNBOUND", message: "no execution binding"},
+  });
+  assert.equal(plan.ran.code, "OPERATION_UNBOUND");
+  // The flag is always a boolean so a reader never has to tell "absent" from
+  // "false": a refusal that did not run has a known (empty) effect.
+  assert.equal(plan.ran.effectUnknown, false);
+});
+
+test("a malformed answer is reported rather than rendered", () => {
+  assert.deepEqual(planDerivedRun(null).problems, ["MISSING_RUN_RESPONSE"]);
+  assert.deepEqual(planDerivedRun({ok: true}).problems, ["MISSING_RUN_VALUE"]);
+  assert.deepEqual(planDerivedRun({ok: false}).problems, ["MISSING_FAILURE_CODE"]);
+});
+
+test("declared words the fixtures use pass the shape check", () => {
+  // The reference fixtures answer saved and cancelled; a closed list would
+  // refuse declared words and grow on every new model name.
+  for (const word of ["created", "duplicate", "saved", "cancelled", "conflict"]) {
+    assert.equal(isPlausibleOutcomeWord(word), true, word);
+  }
+});
+
+test("an outcome that is not a word fails the shape check", () => {
+  for (const bad of ["", "1created", "has space", "UPPER", null, undefined, 42]) {
+    assert.equal(isPlausibleOutcomeWord(bad), false, String(bad));
+  }
+});
+
+// The binding is what tells a screen whether a write has an executor. Without it
+// in the form, the renderer would have to offer a run control for every write
+// and let the Host refuse the unbound ones - which reads to a user as "the
+// button is broken" rather than "this operation has no executor".
+test("the form plan carries the binding so a screen can tell a runnable write", () => {
+  const plan = planOperationForm(createForm({binding: "sales.order.register"}));
+  assert.equal(plan.ok, true);
+  assert.equal(plan.binding, "sales.order.register");
+});
+
+test("an unbound write carries no binding", () => {
+  const plan = planOperationForm(createForm());
+  assert.equal(plan.ok, true);
+  assert.equal(plan.binding, "");
+});
+
+test("the binding does not change what the form may edit", () => {
+  // A binding says who WOULD run the operation; it does not widen the editable
+  // scope. The scope rules stay as the contract derived them.
+  const bound = planOperationForm(createForm({binding: "sales.order.register"}));
+  const unbound = planOperationForm(createForm());
+  assert.deepEqual(bound.editFields.map((f) => f.name), unbound.editFields.map((f) => f.name));
+});
+
+test("update scope refuses foreign, missing and key identities without local-name fallback", () => {
+  const base = {name: "status", attribute: "sales.order.status", control: "text"};
+  const plan = field => planOperationForm(createForm({
+    kind: "update",
+    updateScope: {derived: true, attributes: ["sales.order.status"]},
+    fields: [field],
+  }));
+  assert.equal(plan(base).ok, true);
+  for (const field of [{...base, attribute: "other.order.status"}, {...base, attribute: ""}, {...base, key: true}, {...base, role: "detail-digest"}]) {
+    assert.ok(plan(field).problems.includes("EDIT_OUTSIDE_SCOPE:status"));
+  }
+  assert.equal(plan({...base, attribute: "other.order.status", readOnly: true}).ok, true);
 });

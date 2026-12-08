@@ -7,5 +7,6 @@ environment development {
     }
 
     bind roster.school -> school_core.dev
+    bind enrollments.school -> school_core.dev
     bind courses.school -> school_core.dev
 }
