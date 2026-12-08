@@ -313,7 +313,9 @@ func TestGeoLayoutWithAllSubjectsAtOneDeclaredPointCentresIt(t *testing.T) {
 // coincide far from the declared origin. Scaling the declared coordinate
 // itself would push the first point far outside the bounds through a huge
 // intermediate value; scaling the extent relative to the declared minimum
-// keeps both points inside, at the ends of the fitted extent.
+// keeps both points inside, at the ends of the fitted extent. The layout does
+// not round, so the drawn points are the transform's own output and the
+// reverse map carries no quantization.
 func TestGeoLayoutKeepsNearCoincidentFarSubjectsInsideTheBounds(t *testing.T) {
 	projection := mapProjection(t)
 	near := math.Nextafter(35, 36)
@@ -337,22 +339,34 @@ func TestGeoLayoutKeepsNearCoincidentFarSubjectsInsideTheBounds(t *testing.T) {
 	if !okA || !okB {
 		t.Fatalf("points = %+v, want a and b placed", placement.Points)
 	}
-	if a.X != 0 {
-		t.Fatalf("a.X = %g, want 0", a.X)
-	}
-	if b.X < 999.999 || b.X > 1000.001 {
-		t.Fatalf("b.X = %g, want the other end of the fitted extent (1000)", b.X)
-	}
 	if a.X < 0 || a.X > 1000 || b.X < 0 || b.X > 1000 {
 		t.Fatalf("the near-coincident subjects left the bounds: a=%g b=%g", a.X, b.X)
 	}
+	fit := placement.Geo
+	if fit == nil {
+		t.Fatal("the placement carries no geo fit")
+	}
+	// The reverse map returns the declared positions without quantization:
+	// the drawn points are the unrounded transform output.
+	for _, want := range []struct {
+		point graphview.Point
+		x     float64
+	}{
+		{a, 35},
+		{b, near},
+	} {
+		got := fit.OriginX + (want.point.X-fit.OffsetX)/fit.Scale
+		if math.Abs(got-want.x) > 1e-9 {
+			t.Fatalf("the reverse map of %g gives %g, want the declared %g", want.point.X, got, want.x)
+		}
+	}
 }
 
-// The reverse map of a drawn point carries the documented quantization error:
-// the drawn point is rounded to three decimals, so
-// |declared - reverse| <= 0.0005/scale per axis, plus floating-point slack.
-// This exercises fractional offsets and a small scale on both axes.
-func TestGeoLayoutReverseMapStaysWithinTheDocumentedQuantization(t *testing.T) {
+// The reverse map of a drawn point carries only the floating-point error of
+// the recorded arithmetic: the layout does not round, so there is no
+// quantization to add. This exercises fractional offsets and a small scale on
+// both axes.
+func TestGeoLayoutReverseMapStaysWithinTheFloatingPointError(t *testing.T) {
 	projection := mapProjection(t)
 	// Asymmetric fractional declared positions; the y extent dominates the
 	// fit, so the scale is small and the x offset is fractional.
@@ -376,10 +390,9 @@ func TestGeoLayoutReverseMapStaysWithinTheDocumentedQuantization(t *testing.T) {
 		}
 		reverseX := fit.OriginX + (drawn.X-fit.OffsetX)/fit.Scale
 		reverseY := fit.OriginY + (drawn.Y-fit.OffsetY)/fit.Scale
-		tolerance := 0.0005/fit.Scale + 1e-9
-		if math.Abs(reverseX-want.X) > tolerance || math.Abs(reverseY-want.Y) > tolerance {
-			t.Fatalf("subject %s reverse-maps to (%g, %g), want (%g, %g) within %g",
-				want.Key.Subject.ID, reverseX, reverseY, want.X, want.Y, tolerance)
+		if math.Abs(reverseX-want.X) > 1e-9 || math.Abs(reverseY-want.Y) > 1e-9 {
+			t.Fatalf("subject %s reverse-maps to (%g, %g), want (%g, %g) within the floating-point slack",
+				want.Key.Subject.ID, reverseX, reverseY, want.X, want.Y)
 		}
 	}
 }
@@ -494,10 +507,49 @@ func TestGeoLayoutKeepsTheFittedExtentInsideTheBounds(t *testing.T) {
 	}
 }
 
+// The review's rounding counterexample, now fixed by not rounding: at
+// B = 3*2^40 the three-decimal chain round(v*1000)/1000 moved a declared
+// middle point by 2/2048 px, because the multiply, the integer rounding and
+// the divide each round. Without rounding, the drawn middle point is exactly
+// the declared v and the reverse map returns it exactly.
+func TestGeoLayoutKeepsALargeMiddleCoordinateExact(t *testing.T) {
+	projection := mapProjection(t)
+	b := 3 * float64(1<<40)
+	v := b + 21.0/2048
+	placement, err := graphview.Lay(graphview.LayoutRequest{
+		Projection: projection,
+		Layout:     "geo",
+		Bounds:     graphview.Bounds{Width: b + 1, Height: 100, Padding: 0},
+		Positions: []graphview.DeclaredPosition{
+			{Key: viewKey("a"), X: 0, Y: 0},
+			{Key: viewKey("b"), X: v, Y: 0},
+			{Key: viewKey("c"), X: b + 1, Y: 0},
+		},
+		CRS:       "EPSG:4326",
+		AxisOrder: "lon-lat",
+	})
+	if err != nil {
+		t.Fatalf("lay: %v", err)
+	}
+	drawn, ok := pointOf(placement.Points, "view-v1/data/b")
+	if !ok {
+		t.Fatalf("subject b has no point: %+v", placement.Points)
+	}
+	if drawn.X != v {
+		t.Fatalf("the drawn middle point = %g, want the declared %g exactly; a rounding step moved it", drawn.X, v)
+	}
+	fit := placement.Geo
+	if fit == nil {
+		t.Fatal("the placement carries no geo fit")
+	}
+	if got := fit.OriginX + (drawn.X-fit.OffsetX)/fit.Scale; got != v {
+		t.Fatalf("the reverse map of the drawn point gives %g, want the declared %g exactly", got, v)
+	}
+}
+
 // A canvas the drawing precision cannot round to three decimals is refused at
-// the door: past this size the rounding error grows past the 0.0005 the
-// drawn-point contract promises, and a placement drawn loosely would make the
-// recorded transform lie.
+// the door. The refusal also protects the layouts that still round (grid and
+// sequence): at this size their rounding has no bound either.
 func TestLayRefusesACanvasTheDrawingPrecisionCannotRound(t *testing.T) {
 	projection := mapProjection(t)
 	request := geoRequest(projection, declaredPositions())
