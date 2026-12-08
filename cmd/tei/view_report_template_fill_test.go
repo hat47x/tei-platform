@@ -13,7 +13,16 @@ import (
 	"tei/internal/reportmedia"
 )
 
-const fillSheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Order lines</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>item</t></is></c><c r="B2" t="inlineStr"><is><t>quantity</t></is></c></row></sheetData></worksheet>`
+// fillSheet is the fixture asset's own form: a fixed area whose label cells
+// name the places beside them, and the table's header row lower down. The
+// record's field labels (受注番号, 顧客名) are named in the fixed area; the
+// header row (item, quantity) is the table's own.
+const fillSheet = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+	`<row r="1"><c r="A1" t="inlineStr"><is><t>Order lines</t></is></c></row>` +
+	`<row r="2"><c r="B2" t="inlineStr"><is><t>受注番号</t></is></c></row>` +
+	`<row r="3"><c r="B3" t="inlineStr"><is><t>顧客名</t></is></c></row>` +
+	`<row r="4"><c r="A4" t="inlineStr"><is><t>item</t></is></c><c r="B4" t="inlineStr"><is><t>quantity</t></is></c></row>` +
+	`</sheetData></worksheet>`
 
 func fillTemplate(t *testing.T) []byte {
 	t.Helper()
@@ -104,7 +113,7 @@ func TestViewXLSXRenderIntoTheDeclaredTemplate(t *testing.T) {
 		t.Fatalf("handled=%v err=%v", ok, err)
 	}
 	sheet = xlsxSheetOf(t, filled)
-	if !strings.Contains(sheet, `r="A3"`) || !strings.Contains(sheet, "apple") || !strings.Contains(sheet, `r="B3"`) || !strings.Contains(sheet, `r="A4"`) || !strings.Contains(sheet, "after row") {
+	if !strings.Contains(sheet, `r="A5"`) || !strings.Contains(sheet, "apple") || !strings.Contains(sheet, `r="B5"`) || !strings.Contains(sheet, `r="A6"`) || !strings.Contains(sheet, "after row") {
 		t.Fatalf("row and note: %s", sheet)
 	}
 }
@@ -115,13 +124,33 @@ func TestViewXLSXFillPlacesTheNotes(t *testing.T) {
 		t.Fatalf("exit=%d stderr=%q output=%s", code, stderr, stdout)
 	}
 	sheet := xlsxSheetOf(t, stdout)
-	if !strings.Contains(sheet, `r="A3"`) || !strings.Contains(sheet, "The row set of this table was not fetched") {
+	if !strings.Contains(sheet, `r="A5"`) || !strings.Contains(sheet, "The row set of this table was not fetched") {
 		t.Fatalf("missing note: %s", sheet)
 	}
 }
 
-func TestViewXLSXFillRefusesADocumentWithFields(t *testing.T) {
-	stdout, code, _ := runFillView(t, fillWorkspace(t), "record")
+func TestViewXLSXFillPlacesTheFieldsBesideTheirLabels(t *testing.T) {
+	stdout, code, stderr := runFillView(t, fillWorkspace(t), "record")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit=%d stderr=%q output=%s", code, stderr, stdout)
+	}
+	sheet := xlsxSheetOf(t, stdout)
+	for _, want := range []string{
+		// The label cells keep their text and the values sit in the empty
+		// cells beside them.
+		`<c r="B2" t="inlineStr"><is><t>受注番号</t></is></c>`,
+		`<c r="C2" t="inlineStr"><is><t xml:space="preserve">—</t></is></c>`,
+		`<c r="B3" t="inlineStr"><is><t>顧客名</t></is></c>`,
+		`<c r="C3" t="inlineStr"><is><t xml:space="preserve">—</t></is></c>`,
+	} {
+		if !strings.Contains(sheet, want) {
+			t.Fatalf("missing %q: %s", want, sheet)
+		}
+	}
+}
+
+func TestViewXLSXFillRefusesAFieldTheAssetDoesNotName(t *testing.T) {
+	stdout, code, _ := runFillView(t, fillWorkspace(t), "record_gap")
 	var result struct {
 		OK    bool                           `json:"ok"`
 		Error struct{ Code, Message string } `json:"error"`
@@ -129,7 +158,7 @@ func TestViewXLSXFillRefusesADocumentWithFields(t *testing.T) {
 	if err := json.Unmarshal(stdout, &result); err != nil {
 		t.Fatal(err)
 	}
-	if code != 1 || result.OK || result.Error.Code != "VIEW_FAILED" || !strings.Contains(result.Error.Message, "item") || !strings.Contains(result.Error.Message, "fixed area") {
+	if code != 1 || result.OK || result.Error.Code != "VIEW_FAILED" || !strings.Contains(result.Error.Message, "備考") {
 		t.Fatalf("exit=%d result=%s", code, stdout)
 	}
 }
