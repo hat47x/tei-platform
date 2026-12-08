@@ -72,6 +72,22 @@ ok: true | violated: 1 | generatorOutput: False | nulls: ['order.amount']
 `TEI_THREE_ELEMENT_PG_DSN` が無い環境では SKIP する（この観測は上のクラスタを
 立てたときにだけ実行される）。
 
+## サイクル全体を実DBで回した観測（同じ使い捨てクラスタ）
+
+`dev-check` にも `-rows-dsn` を足したので、5つの段（validate・diagnose・obligations・test-data・check-rows）を1コマンドで実DBの行に対して回せる。実測:
+
+```
+clean: False | rowSetSupplied: True | violated: 1 | nulls: 1
+  test-data : supplied: 3 row(s), 6 value(s)
+  check-rows : 1 satisfied, 1 violated, 0 not evaluable, 1 null(s) in a non-nullable column
+```
+
+`rowSetSupplied: True` なので行の段は生成物ではなく実データを判定している。宣言の無いモデルに到達不能な DSN を渡すと、`check-rows` と同じく**接続の前に** `PERSISTENCE_UNMAPPED` で拒む。
+
+## TEI 自身の保存経路との関係
+
+TEI の `-postgres-store`（X-TEA の宣言効果を実DBへ当てる経路）を同じ使い捨てクラスタで走らせ、`TestCLIAppliesADeclaredEffectToRealPostgres` が **PASS** した。TEI が自分で `public.xtea_orders` を作り、行を書いている。ただしこの試験は終了時に表を落とすので、**その表を後から写像で読む観測はまだ行っていない**。TEI 自身の保存データに写像を当てるには、TEI が宣言するデータモデル（X-TEA の `sales.order` など）と三要素モデルの対応を決める必要があり、その対応は未決である。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。
