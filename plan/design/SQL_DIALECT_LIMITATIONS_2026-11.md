@@ -133,7 +133,7 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 
 **SQLite 側（実測 PASS）**: 参照 Workspace を写して4か所を変える（instance の provider、SQLite の capability plugin を bundle へ登録、executor binding、SQL realization の provider と名前空間）。mapping・rule・contract・query は1バイトも変わらない。実 SQLite ファイルへ seed し、`sqlitequery.Runner` で読み、Rule の三値を独立 Expected と照合する。
 
-**PostgreSQL 側（opt-in、本環境では NOT RUN）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**両側を実際に観測した同値の確定は、`tei-postgres-unrun-suites-ci.yml` が DSN を設定する環境で行われる（この PR で -run 式へ登録済み）。
+**PostgreSQL 側（opt-in、2026-12-08 に実 PostgreSQL で実測 PASS）**: 参照 Workspace をそのまま使い（変更0行）、`postgresquery.Runner` で同じ行を読む。DSN 未設定では SKIP する。**SKIP を PASS とは読まない。**2026-12-08 に、WSL Docker の実 PostgreSQL 16（使い捨て DB `tei_validation_read_e2e`、DSN `postgres://tei_fixture:…@localhost:55432/…`）で **`TestD1TheSameRequirementAnswersTheSameOnPostgreSQL` が PASS した**。同じ時刻に SQLite 側も PASS し、**同一業務要件が両 provider で同じ Rule 三値を返すことを両側の実測で確かめた**。CI では `tei-postgres-unrun-suites-ci.yml` が DSN を設定して同じ試験を選ぶ（-run 式へ登録済み）。
 
 実測で名指しできた方言差:
 
@@ -144,7 +144,7 @@ SQLite が代入しない場所（3.46.0 で実測。リテラルはそのまま
 | 名前空間 | `main` に解決される（§4b） | 宣言どおり `public` | Desired と Actual が同じ綴りになる |
 | SQL 文 | realization が SQLite 向け | realization が PostgreSQL 向け | **共通 SQL は存在しない。** 各 provider に1つの realization — 「共通 SQL の存在だけで Equivalent としない」はこの形で実測される |
 
-**主張しないこと**: 両DBを実際に観測した同値の確定（実 PostgreSQL のある環境でのみ行える）、CTE・JOIN fanout・COUNT の比較（参照 Workspace の要件が単一の header-detail 読みであるため）、実業務DBでの適用。
+**主張しないこと**: CTE・JOIN fanout・COUNT の比較（参照 Workspace の要件が単一の header-detail 読みであるため。2026-12-08 時点で未着手）、実業務DBでの適用、使い捨て DB 以外（本番・共有環境）での適用。
 
 ## 5. 既知の制限（呼出し側の契約）
 

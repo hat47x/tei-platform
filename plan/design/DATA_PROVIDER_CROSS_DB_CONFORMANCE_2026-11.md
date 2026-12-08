@@ -46,6 +46,8 @@ TEIの業務データモデルとFunction Data Contextを中心に、RDB・Docum
 
 D0の実証前にD2〜D4のFixtureを設計してよいが、製品P0の受入を遅らせない。各段階で実DB/実Provider、合成Fixture、静的解析を別票とする。
 
+**D1 の現在地（2026-12-08 実測）**: `internal/driver/validationread/cross_db_conformance_test.go` が、出荷する参照 Workspace の `find_by_order`（受注明細の読み）を2つの provider で実現し、Rule の三値を比較する。**SQLite 側と PostgreSQL 側の両方が PASS した**（SQLite は実ファイル、PostgreSQL は WSL Docker の実 PostgreSQL 16、使い捨て DB `tei_validation_read_e2e`、2026-12-08）。方言差（decimal の保持・日付の型差・名前空間・「共通 SQL は存在しない」）は `SQL_DIALECT_LIMITATIONS_2026-11.md` §4e に名指しで記録した。**CTE・JOIN fanout・COUNT の比較は未着手** — 参照 Workspace の要件が単一の header-detail 読みであるためで、D1 の拡張は次の工程。
+
 ## 5. Studio・Plugin・セルフビルドへの還元
 
 WorkbenchはSQL Editor専用品ではなく、Schema/Collection/Indexの開発者向け作成・変更・削除、構造観測、データ検索・編集を対象とする。DBA/インフラ運用は標準外。CUIとStudioは同一の受理済みData Context/Operationを投影し、表示選択と更新対象として固定したSelectionを分離する。
