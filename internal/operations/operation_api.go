@@ -145,11 +145,14 @@ type APIOutcome struct {
 }
 
 // APIUnresolved records one thing the derivation could not express.
-type APIUnresolved struct {
-	Subject string `json:"subject"`
-	Reason  string `json:"reason"`
-	Detail  string `json:"detail"`
-}
+//
+// It is an alias of ProjectionGap rather than a separate struct with the same
+// three fields. Five projections publish the same "subject / reason / detail"
+// shape, and an earlier change consolidated four of them into ProjectionGap; this
+// one was missed, so the package carried a second declaration of an identical
+// type. Keeping one type means a change to the published shape (a new field, a
+// renamed tag) cannot land in one projection and leave the others behind.
+type APIUnresolved = ProjectionGap
 
 const (
 	apiRequestSchemaSuffix  = "Input"
