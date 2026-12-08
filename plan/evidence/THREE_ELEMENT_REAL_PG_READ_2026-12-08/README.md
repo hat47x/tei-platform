@@ -134,6 +134,23 @@ violated: 1 | satisfied: 4
 
 制御実行で確かめた: ディレクトリの先頭ファイルだけを読む実装へ変えると `TestPersistenceResolvesAReferenceAcrossADirectory` が落ちる。
 
+## TEI 自身の保存経路が書いた行を、TEI 自身の行判定が読んだ（自己適用の最終段）
+
+これまでの観測は、試験が作った表と行を読むものが多かった。ここでは **TEI 自身の保存経路**（`tei view -execute -postgres-store`）に実DBへ 2 行を書かせ、**その同じ行を TEI 自身の行判定**が、TEI 自身の `persist` 宣言から導いた写像で読んで判定した。試験が書いた行は無い。
+
+宣言に主キー以外の一意制約（`unique by_status { attribute sales.order.status }`）を述べ、TEI に status が同じ 2 行を書かせた。実測:
+
+```
+--- PASS: TestTEIsOwnStoreWritesRowsItsOwnRowCheckReads (8.11s)
+# TEI の保存経路が 2 行を書き、comitted/persisted を報告
+# その行を写像で読み、declared-key-is-unique は satisfied、
+# declared-unique-constraint-is-unique は violated（status が同じ 2 行）
+```
+
+**キーは満たされ、宣言した一意制約だけが破れている。** 制御実行で確かめた: 宣言から `unique by_status` を外すと「no finding is stated for the declared unique constraint」で落ちる（判定は宣言から来ている）。
+
+表は宣言が述べる制約を課さずに作った（制約を課す源では違反が存在できないため）。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。
