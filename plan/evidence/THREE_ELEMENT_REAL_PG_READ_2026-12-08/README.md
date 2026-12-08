@@ -166,6 +166,23 @@ violated: 1 | satisfied: 4
 
 制御実行で確かめた: 固定の3に戻すと `TestCheckRowsStatesTheDatabaseBoundItApplied` が「the answer does not state the applied bound」で落ちる。
 
+## 関係の格納先を宣言から導いた（未読であることを明示して）
+
+TEI の宣言は関係の格納先も述べられる（`relation-storage <mapping> { relation … component … }`）。これは `persist` とは**別のトップレベルの宣言**で、対象の mapping の名前を持つ。三要素モデルの `DataRelation` に `storageTable` / `storageColumns` を足し、写像の導出が `relationStorages` と `unmappedRelations` を返すようにした。
+
+`-persist` の読み取りは、`persist` で始まらないファイルを宣言ではないとして飛ばしていた。そのため関係の格納先は**実ワークスペースからは決して運ばれなかった**。`relation-storage` を別種の宣言として読み、名前の指す mapping に attach するようにした（指す mapping が無ければ `PERSIST_DECLARATION_FAILED` で拒む——付く先が無いのに黙って捨てない）。
+
+実測（実DBは不要。宣言の解釈のみ）:
+
+```
+relationStorages: [{dataId: sales.order, relationId: sales.order.lines,
+                    table: public.xtea_order_lines,
+                    columns: [{sourceAttribute: sales.order.order_id, column: order_id}]}]
+limit: relation-storage-is-derived-but-a-relations-own-rows-are-not-read
+```
+
+**格納先は導いたが、関係自身の行は読んでいない**ので、限度の言葉を「導出していない」から「導出したが行を読まない」へ直した。制御実行で確かめた: `relation-storage` のファイルを飛ばすと `TestPersistenceAttachesARelationStorageDeclaration` が「relationStorages = [], want one」で落ちる。
+
 ## この観測が確かめないこと
 
 - **Owner の意味受理**ではない。列に入っている値が業務の意味で正しいかは判定しない。

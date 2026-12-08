@@ -32,7 +32,18 @@ type persistenceEnvelope struct {
 			} `json:"columns"`
 			KeyColumns []string `json:"keyColumns"`
 		} `json:"tables"`
-		Unmatched []struct {
+		NotCovered       []string `json:"notCovered"`
+		RelationStorages []struct {
+			DataID     string `json:"dataId"`
+			RelationID string `json:"relationId"`
+			Table      string `json:"table"`
+			Columns    []struct {
+				SourceAttribute string `json:"sourceAttribute"`
+				Column          string `json:"column"`
+			} `json:"columns"`
+		} `json:"relationStorages"`
+		UnmappedRelations []string `json:"unmappedRelations"`
+		Unmatched         []struct {
 			DataID string `json:"dataId"`
 			Table  string `json:"table"`
 			Reason string `json:"reason"`
@@ -385,4 +396,113 @@ func writeSalesModelWithCustomer(t *testing.T) string {
 		t.Fatalf("write model: %v", err)
 	}
 	return path
+}
+
+// A relation's storage is declared by its own top-level `relation-storage` block, which
+// names the mapping whose table holds it. Skipping such files meant relation storage could
+// never be carried from a real workspace, even though the model and the projection support
+// it.
+func TestPersistenceAttachesARelationStorageDeclaration(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	write("order_line.tei", `persist sales_core.order_line {
+    database sales_core
+    semantic sales.order
+    table public.xtea_order_lines
+
+    column sales.order.order_id -> order_id storage int64 required
+
+    primary-key sales.order.order_id
+}
+`)
+	// The storage is its own declaration, naming that mapping.
+	write("lines-storage.tei", `relation-storage sales_core.order_line {
+    relation sales.order.lines
+
+    component sales.order.order_id -> order_id storage int64 required
+}
+`)
+
+	model := `{
+  "schemaVersion": "tei.three-element.model/v0",
+  "effect": "read-only",
+  "modelId": "sales-core",
+  "name": "Sales core",
+  "dataElements": [{"id": "sales.order", "name": "Order", "attributes": [
+    {"id": "sales.order.order_id", "name": "Order ID", "type": "text"}
+  ], "relations": [
+    {"id": "sales.order.lines", "targetId": "sales.order", "kind": "one-to-many"}
+  ]}]
+}`
+	modelPath := filepath.Join(t.TempDir(), "model.json")
+	if err := os.WriteFile(modelPath, []byte(model), 0o600); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+
+	envelope, code := runPersistence(t, "-model", modelPath, "-persist", dir)
+	if code != 0 {
+		t.Fatalf("exited %d", code)
+	}
+	if !envelope.OK {
+		t.Fatalf("the projection failed: %+v", envelope.Error)
+	}
+	// The storage is attached to the relation the model declares.
+	if len(envelope.Result.RelationStorages) != 1 {
+		t.Fatalf("relationStorages = %+v, want one", envelope.Result.RelationStorages)
+	}
+	storage := envelope.Result.RelationStorages[0]
+	if storage.RelationID != "sales.order.lines" {
+		t.Fatalf("relationId = %q", storage.RelationID)
+	}
+	if storage.Table != "public.xtea_order_lines" {
+		t.Fatalf("table = %q", storage.Table)
+	}
+	if len(storage.Columns) != 1 || storage.Columns[0].Column != "order_id" {
+		t.Fatalf("columns = %+v", storage.Columns)
+	}
+	// Nothing is named as an unmapped relation, because the one declared has a storage.
+	if len(envelope.Result.UnmappedRelations) != 0 {
+		t.Fatalf("unmappedRelations = %v", envelope.Result.UnmappedRelations)
+	}
+	// And the limit states that the relation's own ROWS are not read, rather than that the
+	// storage is not derived.
+	stated := false
+	for _, limit := range envelope.Result.NotCovered {
+		if limit == "relation-storage-is-derived-but-a-relations-own-rows-are-not-read" {
+			stated = true
+		}
+	}
+	if !stated {
+		t.Fatalf("the limit does not state the relation-rows gap: %v",
+			envelope.Result.NotCovered)
+	}
+}
+
+// A relation-storage naming a mapping no declaration declares is refused, because the
+// storage would attach to nothing and the caller would not learn why.
+func TestPersistenceRefusesARelationStorageWithNoMapping(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "orphan.tei"), []byte(`relation-storage sales_core.ghost {
+    relation sales.order.lines
+
+    component sales.order.order_id -> order_id storage int64 required
+}
+`), 0o600); err != nil {
+		t.Fatalf("write declaration: %v", err)
+	}
+	envelope, code := runPersistence(t, "-model", writeSalesModel(t), "-persist", dir)
+	if code != 2 {
+		t.Fatalf("exited %d, want 2", code)
+	}
+	if envelope.Error == nil || envelope.Error.Code != "PERSIST_DECLARATION_FAILED" {
+		t.Fatalf("error = %+v, want PERSIST_DECLARATION_FAILED", envelope.Error)
+	}
+	if !strings.Contains(envelope.Error.Message, "sales_core.ghost") {
+		t.Fatalf("the refusal does not name the missing mapping: %q", envelope.Error.Message)
+	}
 }

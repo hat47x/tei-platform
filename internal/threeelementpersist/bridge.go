@@ -44,6 +44,9 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 	primaryKeys := map[string][]string{}
 	uniqueConstraints := map[string][][]string{}
 	foreignKeys := map[string][]threeelement.ForeignKeyConstraint{}
+	// Relation storage keyed by relation identity, because the relation lives on the
+	// source Data element and the storage does not repeat which element that is.
+	relationStorage := map[string]threeelement.DataRelation{}
 	// The referenced mapping's identity resolves to a semantic Data through this lookup.
 	// A reference to a mapping that is not among the mappings given here cannot be
 	// resolved, and guessing the target from a name would invent a declaration.
@@ -115,6 +118,28 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 				foreignKeys[dataID] = references
 			}
 		}
+		for _, storage := range mapping.RelationStorage {
+			relationID := strings.TrimSpace(string(storage.Relation))
+			if relationID == "" {
+				continue
+			}
+			columns := make([]threeelement.RelationStorageColumn, 0, len(storage.Components))
+			for _, component := range storage.Components {
+				attribute := strings.TrimSpace(string(component.SourceAttribute))
+				column := strings.TrimSpace(component.Column)
+				if attribute == "" || column == "" {
+					continue
+				}
+				columns = append(columns, threeelement.RelationStorageColumn{
+					SourceAttribute: attribute,
+					Column:          column,
+				})
+			}
+			relationStorage[relationID] = threeelement.DataRelation{
+				StorageTable:   table,
+				StorageColumns: columns,
+			}
+		}
 		if len(mapping.PrimaryKey) > 0 {
 			key := make([]string, 0, len(mapping.PrimaryKey))
 			for _, attribute := range mapping.PrimaryKey {
@@ -129,6 +154,7 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 	matched := map[string]bool{}
 	unmatched := []Unmatched{}
 	keyDisagreements := []KeyDisagreement{}
+	storedRelations := map[string]bool{}
 
 	for i := range model.DataElements {
 		element := model.DataElements[i]
@@ -196,6 +222,22 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 			element.UniqueConstraints = constraints
 		}
 
+		// The declared relation storage becomes the relation's, so the projection can
+		// state where a relation's rows live. A relation the model does not declare is
+		// reported below rather than invented.
+		if len(relationStorage) > 0 {
+			relations := make([]threeelement.DataRelation, len(element.Relations))
+			copy(relations, element.Relations)
+			for j := range relations {
+				if stored, ok := relationStorage[relations[j].ID]; ok {
+					relations[j].StorageTable = stored.StorageTable
+					relations[j].StorageColumns = stored.StorageColumns
+					storedRelations[relations[j].ID] = true
+				}
+			}
+			element.Relations = relations
+		}
+
 		// The declared references become the model's, so the row check can tell that a
 		// child value has no parent.
 		if declared, ok := foreignKeys[element.ID]; ok && len(declared) > 0 {
@@ -223,6 +265,21 @@ func ApplyPersistenceDeclarations(model threeelement.ThreeElementModel,
 	sort.Slice(keyDisagreements, func(i, j int) bool {
 		return keyDisagreements[i].DataID < keyDisagreements[j].DataID
 	})
+	// A relation storage naming a relation the model does not declare cannot be attached
+	// anywhere, so it is reported rather than dropped.
+	for relationID, stored := range relationStorage {
+		if storedRelations[relationID] {
+			continue
+		}
+		unresolved = append(unresolved, UnresolvedReference{
+			DataID:            "",
+			Attributes:        nil,
+			ReferencedMapping: relationID,
+			Reason: fmt.Sprintf("the model declares no relation with this identity, so its storage (%s) is not attached",
+				stored.StorageTable),
+		})
+	}
+
 	sort.Slice(unresolved, func(i, j int) bool {
 		if unresolved[i].DataID != unresolved[j].DataID {
 			return unresolved[i].DataID < unresolved[j].DataID

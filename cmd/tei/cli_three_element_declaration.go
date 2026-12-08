@@ -54,7 +54,16 @@ func readDeclarations(path string) ([]persistence.Mapping, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return parseDeclarationFile(path)
+		mappings, storages, err := parseDeclarationFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if len(storages) > 0 {
+			return nil, fmt.Errorf(
+				"%s holds only relation-storage declarations; pass the directory so the "+
+					"mapping they name is read too", path)
+		}
+		return mappings, nil
 	}
 
 	entries, err := os.ReadDir(path)
@@ -70,13 +79,43 @@ func readDeclarations(path string) ([]persistence.Mapping, error) {
 	}
 	sort.Strings(names)
 
-	out := make([]persistence.Mapping, 0, len(names))
+	mappings := map[string]persistence.Mapping{}
+	order := []string{}
+	storages := map[string][]persistence.RelationStorageMapping{}
+
 	for _, name := range names {
-		parsed, parseErr := parseDeclarationFile(filepath.Join(path, name))
+		fileMappings, fileStorages, parseErr := parseDeclarationFile(filepath.Join(path, name))
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		out = append(out, parsed...)
+		for _, mapping := range fileMappings {
+			id := strings.TrimSpace(string(mapping.ID))
+			if _, seen := mappings[id]; !seen {
+				order = append(order, id)
+			}
+			mappings[id] = mapping
+		}
+		for mappingID, storage := range fileStorages {
+			storages[mappingID] = append(storages[mappingID], storage...)
+		}
+	}
+
+	// A storage names the mapping whose table holds it, so it is attached after every file
+	// has been read; the two declarations are usually in different files.
+	for mappingID, attached := range storages {
+		mapping, ok := mappings[mappingID]
+		if !ok {
+			return nil, fmt.Errorf(
+				"relation-storage names mapping %q, which no `persist` declaration in %s declares",
+				mappingID, path)
+		}
+		mapping.RelationStorage = append(mapping.RelationStorage, attached...)
+		mappings[mappingID] = mapping
+	}
+
+	out := make([]persistence.Mapping, 0, len(order))
+	for _, id := range order {
+		out = append(out, mappings[id])
 	}
 	return out, nil
 }
@@ -88,20 +127,49 @@ func readDeclarations(path string) ([]persistence.Mapping, error) {
 // discarding parse failures: a workspace's persistence directory also holds capability
 // files, and treating their parse errors as declaration faults would report every run as
 // broken. A file that DOES begin with `persist` must parse.
-func parseDeclarationFile(path string) ([]persistence.Mapping, error) {
+func parseDeclarationFile(path string) ([]persistence.Mapping,
+	map[string][]persistence.RelationStorageMapping, error) {
+
 	text, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	trimmed := strings.TrimSpace(string(text))
+
+	if startsKeyword(trimmed, "relation-storage") {
+		authoring, parseErr := syntax.NewParser(trimmed).ParseRelationStorage()
+		if parseErr != nil {
+			return nil, nil, fmt.Errorf("%s: %w", path, parseErr)
+		}
+		mappingID := strings.TrimSpace(string(authoring.Mapping))
+		return nil, map[string][]persistence.RelationStorageMapping{
+			mappingID: {authoring.Storage},
+		}, nil
+	}
+
 	if !startsPersistence(trimmed) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	declaration, err := syntax.NewParser(trimmed).ParsePersistence()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	declaration, parseErr := syntax.NewParser(trimmed).ParsePersistence()
+	if parseErr != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, parseErr)
 	}
-	return []persistence.Mapping{declaration}, nil
+	return []persistence.Mapping{declaration}, nil, nil
+}
+
+// startsKeyword reports whether the text begins with the given keyword as a whole word.
+func startsKeyword(text, keyword string) bool {
+	if !strings.HasPrefix(text, keyword) {
+		return false
+	}
+	if len(text) == len(keyword) {
+		return true
+	}
+	switch text[len(keyword)] {
+	case ' ', '\n', '\r', '\t':
+		return true
+	}
+	return false
 }
 
 // startsPersistence reports whether the text begins with the `persist` keyword, which is

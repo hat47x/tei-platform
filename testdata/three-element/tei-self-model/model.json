@@ -192,7 +192,7 @@
     {
       "id": "dataRelationDeclaration",
       "name": "Data relation declaration",
-      "description": "DataRelation: targetId, kind (closed vocabulary), directed, role.",
+      "description": "DataRelation: Id, Name, TargetId, Kind, Directed, Role, StorageTable and StorageColumns. StorageTable is the table that holds this relation's rows, as the declaration states it; empty means no storage is declared and a reader must not read one. StorageColumns are the columns holding the relation's source attributes.",
       "attributes": [
         {
           "id": "id",
@@ -226,6 +226,18 @@
           "id": "role",
           "name": "Role",
           "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "storageTable",
+          "name": "Storage table",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "id": "storageColumns",
+          "name": "Storage columns",
+          "type": "list",
           "nullable": true
         }
       ],
@@ -3206,7 +3218,7 @@
     {
       "id": "persistenceMapping",
       "name": "Persistence mapping",
-      "description": "PersistenceMapping: SchemaVersion, ModelId, ModelFingerprint, Tables, UnmappedData, Mapped, NotCovered, EmptyMeans and AuthorityLimits. Tables is what the model declares; UnmappedData names the Data elements it declares no Table for, and those are not readable. Mapped is true when at least one element declares a table. It reads no database.",
+      "description": "PersistenceMapping: SchemaVersion, ModelId, ModelFingerprint, Tables, UnmappedData, RelationStorages, UnmappedRelations, Mapped, NotCovered, EmptyMeans and AuthorityLimits. Tables is what the model declares; UnmappedData names the Data elements it declares no Table for. RelationStorages are the relations whose rows the model declares a table for, and UnmappedRelations are the relations it declares no storage for. It reads no database, and a relation's own rows are not read.",
       "compositeKey": [
         "modelId"
       ],
@@ -3259,6 +3271,18 @@
           "id": "authorityLimits",
           "name": "Authoritylimits",
           "type": "list"
+        },
+        {
+          "id": "relationStorages",
+          "name": "Relation storages",
+          "type": "list",
+          "nullable": true
+        },
+        {
+          "id": "unmappedRelations",
+          "name": "Unmapped relations",
+          "type": "list",
+          "nullable": true
         }
       ]
     },
@@ -3394,6 +3418,27 @@
           "id": "targetAttributes",
           "name": "Target attributes",
           "type": "list"
+        }
+      ]
+    },
+    {
+      "id": "relationStorageColumnDeclaration",
+      "name": "Relation storage column",
+      "description": "RelationStorageColumn: SourceAttribute and Column. One column of a relation's storage, holding one source attribute of the relation.",
+      "compositeKey": [
+        "sourceAttribute"
+      ],
+      "attributes": [
+        {
+          "id": "sourceAttribute",
+          "name": "Source attribute",
+          "type": "text",
+          "key": true
+        },
+        {
+          "id": "column",
+          "name": "Column",
+          "type": "text"
         }
       ]
     }
@@ -3975,6 +4020,10 @@
         },
         {
           "dataId": "foreignKeyConstraintDeclaration",
+          "operations": "R"
+        },
+        {
+          "dataId": "relationStorageColumnDeclaration",
           "operations": "R"
         }
       ]
