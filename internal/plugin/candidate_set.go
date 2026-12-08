@@ -149,9 +149,10 @@ func ResolveCandidates(definition Definition, catalog Catalog, capabilityRequire
 // CapabilityRequirement is a requirement expressed by the capability a plugin
 // provides rather than by a plugin id.
 //
-// It is a type, not a declaration: the declaration language has one requirement
-// form today. This type exists so the candidate lookup that a capability
-// requirement would need can be built and tested before the syntax exists.
+// The declaration language has two requirement forms today; `requires capability
+// <kind> <id>` produces this type, and the lookup that decides which definitions
+// can fill it is candidatesForCapabilityRequirement (ResolveCandidates chooses
+// the answer a caller reads).
 type CapabilityRequirement struct {
 	// Kind and ID name the capability that must be provided.
 	Kind CapabilityKind
