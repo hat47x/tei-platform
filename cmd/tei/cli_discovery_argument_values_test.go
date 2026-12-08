@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"tei/internal/graphview"
 	"tei/internal/knowledgecontext"
 	"tei/internal/modelref"
 	"tei/internal/modelref/diagrambridge"
@@ -176,7 +177,13 @@ func TestDiscoveryArgumentValuesMatchImplementation(t *testing.T) {
 	}
 	graphKinds := append(append([]string(nil), operations.TraceSubjectKinds...), diagrambridge.DiagramSubjectKinds...)
 	for name, want := range map[string]map[string][]string{
-		"graph":   {"subject-kind": graphKinds, "to-subject-kind": graphKinds},
+		"graph": {
+			"subject-kind":    graphKinds,
+			"to-subject-kind": graphKinds,
+			"figure":          graphview.FigureNames(),
+			"graph-op":        graphOperationNames(),
+			"direction":       modelref.WalkDirections,
+		},
 		"inspect": {"subject-kind": operations.InspectionSubjectKinds},
 		"trace": {
 			"subject-kind": operations.TraceSubjectKinds,
