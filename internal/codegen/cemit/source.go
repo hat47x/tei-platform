@@ -145,11 +145,13 @@ func (o *Output) writeFiles(basename string, scale uint8, maxKeys, maxRows int, 
 			body = fmt.Sprintf(positiveCheck, attributeName(rule.ValueAttr), rule.Decision)
 		} else if rule.Kind == "non-negative" {
 			// A non-negative rule accepts zero: the value's sign bit alone
-			// decides, so the check is one comparison against zero.
+			// decides, so the check is one comparison against zero. The
+			// reason the rule is undecided is the reading's own state, so
+			// the check names it rather than a bare undecided.
 			emit(rule, rule.Decision, "decision",
 				fmt.Sprintf("tei_result %s(tei_decimal value)", rule.Decision),
 				"    return value.negative ? TEI_NOT_SATISFIED : TEI_SATISFIED;\n")
-			body = fmt.Sprintf(positiveCheck, attributeName(rule.ValueAttr), rule.Decision)
+			body = fmt.Sprintf(nonNegativeCheck, attributeName(rule.ValueAttr), rule.Decision)
 		} else if rule.Kind == "not-after" {
 			// A date rule's check takes the two attributes as arguments
 			// rather than embedding them, so one body serves every such
@@ -217,6 +219,37 @@ const positiveCheck = `    tei_reading value;
     *result = value.state == TEI_PRESENT ? %s(value.value) : TEI_UNDECIDED;
     *reason = TEI_REASON_NONE;
     return TEI_OK;
+`
+
+// nonNegativeCheck is the rule body of a non-negative rule. It is the
+// positive check plus the reason the evaluator reports when the rule is
+// undecided: a null value is undecided because there is nothing to compare,
+// and an unread value is undecided because the read has not happened.
+const nonNegativeCheck = `    tei_reading value;
+    tei_status status;
+
+    if (result == NULL || reason == NULL) {
+        return TEI_RANGE_INVALID;
+    }
+    status = tei_read_number(read, ctx, %s, &value);
+    if (status != TEI_OK) {
+        return status;
+    }
+    switch (value.state) {
+    case TEI_PRESENT:
+        *result = %s(value.value);
+        *reason = TEI_REASON_NONE;
+        return TEI_OK;
+    case TEI_NULL:
+        *result = TEI_UNDECIDED;
+        *reason = TEI_REASON_VALUE_NULL;
+        return TEI_OK;
+    case TEI_NOT_FETCHED:
+        *result = TEI_UNDECIDED;
+        *reason = TEI_REASON_VALUE_NOT_FETCHED;
+        return TEI_OK;
+    }
+    return TEI_INVALID_READING;
 `
 
 // notAfterCheck is the rule body. The two attributes and the `if present`
